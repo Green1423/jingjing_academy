@@ -1,0 +1,581 @@
+/** 会话与舞台动作：打开/新建/删除会话、空白画布与拍照转笔记。（自 useAcademyStore.ts 原样拆分，动作体保持原逻辑） */
+import type {
+  CanvasCard,
+  CanvasDocument,
+  ChatDrawerItem,
+  NotebookSource,
+  RuntimeConfig,
+  SessionStageData,
+  StageKind,
+  StudySession,
+  TeachingMode,
+  WorkspaceTab,
+} from '@/types/models';
+import * as api from '@/api/kernel';
+import {
+  createEmptySessionStageData,
+  sessionTurnKey,
+  syncWorkingStageIntoSession,
+} from '../documentHelpers';
+import type { AcademyStore } from '../types';
+import type { StoreActionContext } from '../actionContext';
+
+export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
+  AcademyStore,
+  | 'setMobileSessionPane'
+  | 'openSession'
+  | 'startNewSession'
+  | 'deleteSession'
+  | 'launchStageForSession'
+  | 'createBlankCanvasSession'
+  | 'createNotesFromPhotos'
+  | 'renameSession'
+> => ({
+  setMobileSessionPane: (mobileSessionPane) => set({ mobileSessionPane }),
+
+  openSession: async (sessionId) => {
+    const flushed = syncWorkingStageIntoSession(get().doc, get().activeSessionId);
+    const sess = (flushed.sessions ?? []).find((s) => s.id === sessionId);
+    if (!sess) return;
+    const targetStage = sess.stageData ?? createEmptySessionStageData(sess.id, sess.title);
+    const nextDoc: CanvasDocument = {
+      ...flushed,
+      revision: flushed.revision + 1,
+      activeSessionId: sess.id,
+      ...targetStage,
+      inkStrokes: targetStage.inkStrokes ?? [],
+      sessions: (flushed.sessions ?? []).map((s) =>
+        s.id === sess.id ? { ...s, stageData: { ...targetStage, inkStrokes: targetStage.inkStrokes ?? [] } } : s,
+      ),
+    };
+
+    const stageTab: WorkspaceTab =
+      sess.activeStage === 'mindmap'
+        ? 'mindmap'
+        : sess.activeStage === 'slide'
+          ? 'slide'
+          : sess.activeStage === 'exam'
+            ? 'exam'
+            : sess.activeStage === 'flashcard'
+              ? 'flashcard'
+              : 'canvas';
+    const lastSnap =
+      targetStage.steps.length > 0
+        ? targetStage.steps[targetStage.steps.length - 1]
+        : null;
+
+    const targetTurnKey = sessionTurnKey(nextDoc.id, sess.id);
+    const isRunningTarget = Boolean(get().runningTurns[targetTurnKey]);
+    const isThinkingTarget = Boolean(get().thinkingTurns[targetTurnKey]);
+    const targetStreamMsgId = get().streamingMsgByTurn[targetTurnKey] ?? null;
+    const targetFocusBubble = get().focusBubbleByTurn[targetTurnKey] ?? null;
+    set({
+      doc: nextDoc,
+      viewMode: 'session',
+      activeSessionId: sess.id,
+      activeTab: stageTab,
+      chatItems: sess.messages.length > 0 ? sess.messages : [],
+      mobileSessionPane: sess.activeStage === 'none' ? 'chat' : 'stage',
+      activeStepIndex: targetStage.steps.length,
+      focusTargetCardId: lastSnap?.focus.targetCardId ?? targetStage.cards[0]?.id ?? null,
+      chatDrawerOpen: false,
+      stepMode: false,
+      prefetchReady: false,
+      marqueeMode: false,
+      selectedCardId: null,
+      selectedMindmapNodeId: null,
+      selectedSlideBlockId: null,
+      editingCardId: null,
+      pendingTextAsk: null,
+      focusManualOffset: { dx: 0, dy: 0 },
+      handoverActive: false,
+      handoverTitle: null,
+      handoverQuestions: [],
+      socraticModalOpen: false,
+      activeBranchStep: null,
+      pendingQuestion: null,
+      pendingApproval: null,
+      activeSwarm: null,
+      docUndoStack: [],
+      docRedoStack: [],
+      isRunning: isRunningTarget,
+      isThinking: isThinkingTarget,
+      streamingAssistantId: isRunningTarget ? targetStreamMsgId : null,
+      focusPose: isRunningTarget ? (isThinkingTarget ? 'thinking' : 'explaining') : 'idle',
+      focusBubble: isRunningTarget ? targetFocusBubble : null,
+      lessonCompleted: Boolean(lastSnap?.isFinal),
+      lessonNextSuggestions: lastSnap?.nextSuggestions ?? [],
+    });
+
+    if (!isRunningTarget) {
+      await get().updateConfigPartial({
+        teachingMode:
+          sess.activeStage === 'none'
+            ? 'general-chat'
+            : sess.teachingMode || 'canvas-step',
+        selectiveSkills: [],
+      });
+    }
+    await api.saveDocument(nextDoc);
+  },
+
+  startNewSession: async (initialPrompt, customTitle, opts) => {
+    const flushed = syncWorkingStageIntoSession(get().doc, get().activeSessionId);
+    const trimmed = initialPrompt?.trim() ?? '';
+    const title =
+      customTitle?.trim() ||
+      (trimmed ? trimmed.slice(0, 22) : `新学习会话 ${(flushed.sessions?.length ?? 0) + 1}`);
+    const id = `sess-${Date.now().toString(36)}`;
+    const nowIso = new Date().toISOString();
+    const targetStage: StageKind = opts?.targetStage ?? 'none';
+    const teachingMode: TeachingMode =
+      opts?.teachingMode ??
+      (targetStage === 'canvas'
+        ? 'canvas-step'
+        : targetStage === 'mindmap'
+          ? 'mindmap-step'
+          : targetStage === 'slide'
+            ? 'slide-step'
+            : targetStage === 'exam'
+              ? 'exam-mode'
+              : targetStage === 'flashcard'
+                ? 'flashcard-mode'
+                : 'general-chat');
+    const stageTab: WorkspaceTab =
+      targetStage === 'mindmap'
+        ? 'mindmap'
+        : targetStage === 'slide'
+          ? 'slide'
+          : targetStage === 'exam'
+            ? 'exam'
+            : targetStage === 'flashcard'
+              ? 'flashcard'
+              : 'canvas';
+    const welcome: ChatDrawerItem[] = trimmed
+      ? []
+      : [
+          {
+            id: `w-${Date.now()}`,
+            role: 'assistant',
+            text: `你好！欢迎来到《${flushed.title}》的新会话。告诉我你想学什么，我会按需只拉起最合适的一种讲解板块（画布 / 导图 / Slide / 试卷 / 词卡）。`,
+            createdAt: nowIso,
+          },
+        ];
+    const freshStage = createEmptySessionStageData(id, title);
+    const newSession: StudySession = {
+      id,
+      title,
+      teachingMode,
+      activeStage: targetStage,
+      messages: welcome,
+      stageData: freshStage,
+      updatedAt: nowIso,
+    };
+    const nextDoc: CanvasDocument = {
+      ...flushed,
+      revision: flushed.revision + 1,
+      activeSessionId: id,
+      ...freshStage,
+      inkStrokes: [],
+      sessions: [newSession, ...(flushed.sessions ?? [])],
+    };
+
+    set({
+      doc: nextDoc,
+      viewMode: 'session',
+      activeSessionId: id,
+      activeTab: stageTab,
+      chatItems: welcome,
+      mobileSessionPane: targetStage === 'none' ? 'chat' : 'stage',
+      activeStepIndex: 0,
+      focusTargetCardId: null,
+      chatDrawerOpen: false,
+      stepMode: false,
+      prefetchReady: false,
+      marqueeMode: false,
+      selectedCardId: null,
+      selectedMindmapNodeId: null,
+      selectedSlideBlockId: null,
+      editingCardId: null,
+      pendingTextAsk: null,
+      focusManualOffset: { dx: 0, dy: 0 },
+      handoverActive: false,
+      handoverTitle: null,
+      handoverQuestions: [],
+      socraticModalOpen: false,
+      activeBranchStep: null,
+      pendingQuestion: null,
+      pendingApproval: null,
+      activeSwarm: null,
+      docUndoStack: [],
+      docRedoStack: [],
+      isRunning: false,
+      isThinking: false,
+      streamingAssistantId: null,
+      focusPose: 'idle',
+      focusBubble: null,
+      lessonCompleted: false,
+      lessonNextSuggestions: [],
+    });
+
+    await get().updateConfigPartial({
+      teachingMode,
+      selectiveSkills: opts?.skills ?? [],
+    });
+    await api.saveDocument(nextDoc);
+
+    if (trimmed || (opts?.images && opts.images.length > 0)) {
+      await get().sendPrompt(trimmed || '请结合我附带的资料开始讲解或整理笔记。', false, null, opts?.images);
+    }
+  },
+
+  deleteSession: (sessionId) => {
+    const nbId = get().doc.id;
+    const isCurrent = get().activeSessionId === sessionId;
+    void api.clearSessionState(nbId, sessionId);
+    get().mutateDocument((d) => ({
+      ...d,
+      activeSessionId: isCurrent ? null : d.activeSessionId,
+      sessions: (d.sessions ?? []).filter((s) => s.id !== sessionId),
+    }));
+    if (isCurrent) {
+      set({
+        viewMode: 'hub',
+        activeSessionId: null,
+        stepMode: false,
+        chatDrawerOpen: false,
+        isRunning: false,
+        isThinking: false,
+        streamingAssistantId: null,
+        docUndoStack: [],
+        docRedoStack: [],
+        lessonCompleted: false,
+        lessonNextSuggestions: [],
+      });
+    }
+  },
+
+  launchStageForSession: (stage, reason) => {
+    const sid = get().activeSessionId;
+    const nextTab: WorkspaceTab =
+      stage === 'mindmap'
+        ? 'mindmap'
+        : stage === 'slide'
+          ? 'slide'
+          : stage === 'exam'
+            ? 'exam'
+            : stage === 'flashcard'
+              ? 'flashcard'
+              : 'canvas';
+    const nextMode: TeachingMode =
+      stage === 'mindmap'
+        ? 'mindmap-step'
+        : stage === 'slide'
+          ? 'slide-step'
+          : stage === 'exam'
+            ? 'exam-mode'
+            : stage === 'flashcard'
+              ? 'flashcard-mode'
+              : 'canvas-step';
+
+    if (sid) {
+      get().mutateDocument((d) => ({
+        ...d,
+        sessions: (d.sessions ?? []).map((s) =>
+          s.id === sid
+            ? { ...s, activeStage: stage, teachingMode: nextMode, updatedAt: new Date().toISOString() }
+            : s,
+        ),
+      }));
+    }
+    set({
+      activeTab: nextTab,
+      mobileSessionPane: stage === 'none' ? 'chat' : 'stage',
+    });
+    void get().updateConfigPartial({ teachingMode: nextMode });
+    if (stage !== 'none') {
+      const label =
+        stage === 'canvas'
+          ? '自由画布'
+          : stage === 'mindmap'
+            ? '思维导图'
+            : stage === 'slide'
+              ? 'Slide 演示'
+              : stage === 'exam'
+                ? '互动试题'
+                : '知识小卡';
+      get().showToast(reason ? `AI 已拉起「${label}」：${reason}` : `AI 已拉起「${label}」讲解板块`);
+    }
+  },
+
+  createBlankCanvasSession: async (customTitle, opts) => {
+    const isSketch = Boolean(opts?.sketchMode);
+    const id = `sess-${isSketch ? 'sketch' : 'canvas'}-${Date.now().toString(36)}`;
+    const now = new Date().toISOString();
+    const count = (get().doc.sessions ?? []).length + 1;
+    const title = customTitle?.trim() || (isSketch ? `空白草图 ${count}` : `自由画布 ${count}`);
+    const baseStage = createEmptySessionStageData(id, title);
+    const initialCards: CanvasCard[] = isSketch
+      ? []
+      : [
+          {
+            id: `card-${Date.now().toString(36)}`,
+            kind: 'note',
+            title,
+            x: 120,
+            y: 100,
+            width: 400,
+            height: 200,
+            markdown:
+              '双击编辑 **Markdown** 与 $LaTeX$ 公式，或使用顶部工具栏添加**文本 / 图片**，以及**圆珠笔 / 荧光笔 / 直尺 / 形状**自由书写与批注。',
+            digestion: 'internalized',
+            revealed: true,
+            lockedPreview: false,
+          },
+        ];
+    const stageData: SessionStageData = {
+      ...baseStage,
+      cards: initialCards,
+    };
+    const newSession: StudySession = {
+      id,
+      title,
+      teachingMode: 'canvas-step',
+      activeStage: 'canvas',
+      messages: [
+        {
+          id: `m-${Date.now().toString(36)}`,
+          role: 'assistant',
+          text: isSketch
+            ? `已为你新建空白草图「**${title}**」，画笔已就绪！你可以直接手写推导、用直尺画几何图形、插入图片或文本框，也可以随时在抽屉里让小鲸鱼读取并整理你的草图。`
+            : `已为你新建空白自由画布「**${title}**」。你可以直接添加笔记卡、自由文本、图片或手写推导，也可以展开右侧抽屉随时让小鲸鱼读取画布并协助讲解。`,
+          launchedStage: 'canvas',
+          createdAt: now,
+        },
+      ],
+      stageData,
+      updatedAt: now,
+    };
+
+    const prevSid = get().activeSessionId;
+    const baseDoc = prevSid ? syncWorkingStageIntoSession(get().doc, prevSid) : get().doc;
+    const nextDoc: CanvasDocument = {
+      ...baseDoc,
+      revision: baseDoc.revision + 1,
+      paperTheme: opts?.paperTheme ?? baseDoc.paperTheme,
+      paperPattern: opts?.paperPattern ?? (isSketch ? 'grid' : baseDoc.paperPattern),
+      activeSessionId: id,
+      cards: stageData.cards,
+      edges: stageData.edges,
+      mindmap: stageData.mindmap,
+      slideDeck: stageData.slideDeck,
+      examPaper: stageData.examPaper,
+      flashcardDeck: stageData.flashcardDeck,
+      steps: stageData.steps,
+      branches: stageData.branches,
+      pinTags: stageData.pinTags,
+      inkStrokes: [],
+      sessions: [newSession, ...(baseDoc.sessions ?? [])],
+    };
+
+    set({
+      doc: nextDoc,
+      viewMode: 'session',
+      activeSessionId: id,
+      activeTab: 'canvas',
+      mobileSessionPane: 'stage',
+      stepMode: false,
+      chatDrawerOpen: false,
+      selectedCardId: null,
+      selectedMindmapNodeId: null,
+      selectedSlideBlockId: null,
+      editingCardId: null,
+      pendingTextAsk: null,
+      focusManualOffset: { dx: 0, dy: 0 },
+      handoverActive: false,
+      handoverTitle: null,
+      handoverQuestions: [],
+      socraticModalOpen: false,
+      activeBranchStep: null,
+      pendingQuestion: null,
+      pendingApproval: null,
+      activeSwarm: null,
+      docUndoStack: [],
+      docRedoStack: [],
+      isRunning: false,
+      isThinking: false,
+      streamingAssistantId: null,
+      focusTargetCardId: initialCards[0]?.id ?? null,
+      focusPose: 'idle',
+      focusBubble: null,
+      lessonCompleted: false,
+      lessonNextSuggestions: [],
+      chatItems: newSession.messages.map((m) => ({
+        id: m.id,
+        role: m.role,
+        text: m.text,
+        launchedStage: m.launchedStage,
+        createdAt: m.createdAt,
+      })),
+    });
+    await api.saveDocument(nextDoc);
+    get().showToast(isSketch ? `已新建空白草图「${title}」` : `已新建自由画布「${title}」`);
+  },
+
+  createNotesFromPhotos: async ({ title, photos, targetStage, instruction }) => {
+    if (photos.length === 0) return;
+    // If user triggers Photo-to-Notes before creating any notebook (fresh install), auto-create one first!
+    if (get().notebooks.length === 0 || get().doc.id === '__empty__') {
+      await get().createNewNotebook(title?.trim() || '拍照学习笔记');
+    }
+    const now = new Date().toISOString();
+    const timeTag = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+    const sessionTitle = title?.trim() || `拍照转笔记 (${timeTag})`;
+    const id = `sess-photo-${Date.now().toString(36)}`;
+    const baseStage = createEmptySessionStageData(id, sessionTitle);
+    const teachingMode: TeachingMode =
+      targetStage === 'mindmap'
+        ? 'mindmap-step'
+        : targetStage === 'flashcard'
+          ? 'flashcard-mode'
+          : 'canvas-step';
+
+    // Embed original photo(s) as image cards on canvas so user can compare side-by-side with AI notes
+    const photoCards: CanvasCard[] = photos.map((p, idx) => {
+      const aspect = p.width / Math.max(1, p.height);
+      const cardW = Math.min(400, Math.max(260, Math.round(280 * Math.min(1.5, aspect))));
+      const cardH = Math.min(340, Math.max(180, Math.round(cardW / Math.max(0.55, aspect)) + 52));
+      return {
+        id: `photo-card-${Date.now().toString(36)}-${idx}`,
+        kind: 'image',
+        title: photos.length > 1 ? `原始照片 #${idx + 1}` : `原始照片 · ${p.name.replace(/\.[^.]+$/, '')}`,
+        x: 80,
+        y: 90 + idx * (cardH + 36),
+        width: cardW,
+        height: cardH,
+        markdown: `![${p.name}](${p.dataUrl})`,
+        digestion: 'internalized',
+        sourceAnchor: '拍照原图',
+        revealed: true,
+        lockedPreview: false,
+      };
+    });
+
+    const stageData: SessionStageData = {
+      ...baseStage,
+      cards: photoCards,
+    };
+
+    const newSession: StudySession = {
+      id,
+      title: sessionTitle,
+      teachingMode,
+      activeStage: targetStage,
+      messages: [],
+      stageData,
+      updatedAt: now,
+    };
+
+    // Persist uploaded photos into `doc.sources` so they can also be opened & annotated in MaterialViewerModal
+    const nbIdForPhotos = get().doc.id;
+    const savedPhotoSources: NotebookSource[] = [];
+    for (const p of photos) {
+      if (p.base64Data) {
+        try {
+          const saved = await api.saveUploadedStudyMaterial(
+            nbIdForPhotos,
+            p.name,
+            p.mediaType || 'image/jpeg',
+            p.base64Data,
+          );
+          savedPhotoSources.push(saved);
+        } catch {
+          // non-fatal
+        }
+      }
+    }
+
+    const prevSid = get().activeSessionId;
+    const baseDoc = prevSid ? syncWorkingStageIntoSession(get().doc, prevSid) : get().doc;
+    const nextDoc: CanvasDocument = {
+      ...baseDoc,
+      revision: baseDoc.revision + 1,
+      activeSessionId: id,
+      cards: stageData.cards,
+      edges: stageData.edges,
+      mindmap: stageData.mindmap,
+      slideDeck: stageData.slideDeck,
+      examPaper: stageData.examPaper,
+      flashcardDeck: stageData.flashcardDeck,
+      steps: stageData.steps,
+      branches: stageData.branches,
+      pinTags: stageData.pinTags,
+      inkStrokes: [],
+      sources: [...savedPhotoSources, ...(baseDoc.sources ?? [])],
+      sessions: [newSession, ...(baseDoc.sessions ?? [])],
+    };
+
+    const nextCfg: RuntimeConfig = { ...get().config, teachingMode, selectiveSkills: [] };
+    set({
+      doc: nextDoc,
+      config: nextCfg,
+      viewMode: 'session',
+      activeSessionId: id,
+      activeTab: targetStage,
+      mobileSessionPane: 'stage',
+      stepMode: false,
+      chatDrawerOpen: true,
+      selectedCardId: null,
+      selectedMindmapNodeId: null,
+      selectedSlideBlockId: null,
+      editingCardId: null,
+      docUndoStack: [],
+      docRedoStack: [],
+      focusTargetCardId: photoCards[0]?.id ?? null,
+      focusPose: 'thinking',
+      focusBubble: null,
+      lessonCompleted: false,
+      lessonNextSuggestions: [],
+      chatItems: [],
+      createModalOpen: false,
+    });
+    await api.saveDocument(nextDoc);
+    await api.updateRuntimeConfig(nextCfg);
+
+    const targetDesc =
+      targetStage === 'mindmap'
+        ? '思维导图（调用 mindmap_upsert_node 搭建结构化知识树）'
+        : targetStage === 'flashcard'
+          ? '知识小卡（调用 flashcard_create_deck 提取核心概念/词条/公式卡）'
+          : '自由画布笔记卡（调用 canvas_upsert_card + canvas_connect 整理成结构化 Markdown + $LaTeX$ 笔记，并与左侧原始照片并排）';
+
+    const extraNote = instruction?.trim() ? `\n用户额外要求：${instruction.trim()}` : '';
+    const prompt = `我刚刚拍摄/上传了 ${photos.length} 张学习照片（可能是板书、书页、手写草稿或题目）。请仔细识别图片中的全部文字、数学公式（转为规范 LaTeX）和核心逻辑，帮我整理成「${targetDesc}」并给出重点提炼与易错提示。${extraNote}`;
+
+    await get().sendPrompt(
+      prompt,
+      false,
+      null,
+      photos.map((p) => ({ mediaType: p.mediaType, base64Data: p.base64Data })),
+    );
+  },
+
+  renameSession: (sessionId, newTitle) => {
+    const clean = newTitle.trim();
+    if (!clean) return;
+    const now = new Date().toISOString();
+    const cur = get().doc;
+    const exists = (cur.sessions ?? []).some((s) => s.id === sessionId);
+    if (!exists) return;
+    const nextDoc: CanvasDocument = {
+      ...cur,
+      revision: cur.revision + 1,
+      sessions: (cur.sessions ?? []).map((s) =>
+        s.id === sessionId ? { ...s, title: clean, updatedAt: now } : s,
+      ),
+    };
+    set({ doc: nextDoc });
+    void api.saveDocument(nextDoc);
+    get().showToast(`会话已重命名为「${clean}」`);
+  },
+});

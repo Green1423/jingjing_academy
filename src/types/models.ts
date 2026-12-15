@@ -28,7 +28,7 @@ export interface MessageAttachmentPreview {
   dataUrl?: string;
 }
 export type ReasoningEffort = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
-export type WorkspaceTab = 'canvas' | 'mindmap' | 'slide' | 'exam' | 'flashcard' | 'outline';
+export type WorkspaceTab = 'canvas' | 'mindmap' | 'slide' | 'exam' | 'flashcard';
 export type StageKind = 'none' | 'canvas' | 'mindmap' | 'slide' | 'exam' | 'flashcard';
 export type TeachingMode =
   | 'general-chat'

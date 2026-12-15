@@ -1,0 +1,154 @@
+//! Applies a consumed speculative prefetch buffer to the live runtime state.
+
+use super::*;
+use chrono::Utc;
+use kernel_vault::SessionMessage;
+use std::sync::Arc;
+use tokio::sync::mpsc;
+use uuid::Uuid;
+
+impl AcademyRuntime {
+    /// Applies a valid one-step speculative prefetch result to the live runtime state.
+    /// Returns `true` when the buffer was consumed and the caller should return immediately.
+    /// `None` is not returned for a stale buffer: stale buffers are dropped and normal
+    /// turn execution continues after `invalidate_prefetch` in the caller.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn try_apply_prefetched_turn(
+        self: &Arc<Self>,
+        is_next_step: bool,
+        branch_parent_step: Option<u32>,
+        turn_key: String,
+        origin_doc_id: String,
+        origin_session_id: Option<String>,
+        assistant_msg_id: Option<String>,
+        tx: &mpsc::Sender<RuntimeEvent>,
+        run_id: u64,
+    ) -> bool {
+        if is_next_step && branch_parent_step.is_none() {
+            let maybe_buf = self.prefetch_slot.write().await.take();
+            if let Some(buf) = maybe_buf {
+                let live_view = {
+                    let live = self.document.read().await;
+                    (live.id.clone(), live.active_session_id.clone(), live.revision)
+                };
+                if buf.turn_key == turn_key
+                    && buf.base_canvas_rev == live_view.2
+                    && buf.resulting_document.id == origin_doc_id
+                    && buf.resulting_document.active_session_id == origin_session_id
+                    && live_view.0 == origin_doc_id
+                    && live_view.1 == origin_session_id
+                {
+                    let resulting_document = buf.resulting_document;
+                    let resulting_focus = buf.resulting_focus;
+                    let resulting_history = buf.resulting_history;
+                    let resulting_mode = buf.resulting_mode;
+                    let recorded_events = buf.recorded_events;
+                    let resulting_telemetry = buf.resulting_telemetry;
+                    let assistant_text = buf.assistant_text;
+                    let assistant_reasoning = buf.assistant_reasoning;
+                    let tool_session_msgs = buf.tool_session_msgs;
+
+                    let asst_id = assistant_msg_id
+                        .unwrap_or_else(|| format!("a-bg-{}", &Uuid::new_v4().to_string()[..8]));
+                    let mut should_prefetch_next = self.config.read().await.prefetch_next_step;
+                    let mut lesson_completed = false;
+                    for ev in &recorded_events {
+                        if let RuntimeEvent::TurnFinished {
+                            handover,
+                            lesson_completed: lc,
+                            ..
+                        } = ev
+                        {
+                            if *handover || *lc {
+                                should_prefetch_next = false;
+                            }
+                            if *lc {
+                                lesson_completed = true;
+                            }
+                        }
+                    }
+                    let fallback_text = resulting_document
+                        .steps
+                        .last()
+                        .and_then(|s| s.focus.bubble.clone())
+                        .unwrap_or_default();
+                    let final_text = if assistant_text.trim().is_empty() {
+                        fallback_text
+                    } else {
+                        assistant_text
+                    };
+                    let mut persisted: Vec<SessionMessage> = Vec::new();
+                    if !final_text.trim().is_empty()
+                        || !assistant_reasoning.trim().is_empty()
+                        || !tool_session_msgs.is_empty()
+                    {
+                        persisted.push(SessionMessage {
+                            id: asst_id,
+                            role: "assistant".into(),
+                            text: final_text,
+                            reasoning: if assistant_reasoning.is_empty() {
+                                None
+                            } else {
+                                Some(assistant_reasoning)
+                            },
+                            tool_name: None,
+                            is_error: None,
+                            branch_label: None,
+                            launched_stage: None,
+                            is_lesson_completed: if lesson_completed { Some(true) } else { None },
+                            next_suggestions: resulting_document
+                                .steps
+                                .last()
+                                .map(|s| s.next_suggestions.clone())
+                                .filter(|v| !v.is_empty()),
+                            thinking_duration_sec: None,
+                            created_at: Utc::now(),
+                        });
+                        persisted.extend(tool_session_msgs);
+                    }
+
+                    // Promote the speculative result into the live global state AND the
+                    // per-session conversation state (previously the latter was skipped,
+                    // so the next slow turn silently lost the prefetched step).
+                    {
+                        let mut states = self.session_states.write().await;
+                        let st = states.entry(turn_key.clone()).or_default();
+                        st.history = resulting_history.clone();
+                        st.teaching_mode = resulting_mode;
+                    }
+                    *self.history.write().await = resulting_history.clone();
+                    *self.focus.write().await = resulting_focus.clone();
+                    *self.telemetry.write().await = resulting_telemetry;
+                    self.persist_turn_doc_update(
+                        &resulting_document,
+                        &origin_doc_id,
+                        origin_session_id.as_deref(),
+                        None,
+                        Some(resulting_mode),
+                        &persisted,
+                    )
+                    .await;
+
+                    let _ = tx.send(RuntimeEvent::PrefetchStatus { ready: false }).await;
+                    for ev in recorded_events {
+                        let _ = tx.send(ev).await;
+                    }
+                    self.clear_turn_cancel(&turn_key, run_id).await;
+                    if should_prefetch_next {
+                        self.maybe_spawn_prefetch(
+                            turn_key.clone(),
+                            resulting_mode,
+                            resulting_document,
+                            resulting_focus,
+                            resulting_history,
+                            tx.clone(),
+                        )
+                        .await;
+                    }
+                    return true;
+                }
+            }
+        }
+        false
+    }
+}

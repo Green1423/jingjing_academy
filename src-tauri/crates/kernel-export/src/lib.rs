@@ -199,7 +199,7 @@ pub fn export_slide_deck_pptx(deck: &SlideDeck) -> Result<Vec<u8>, ExportError> 
             r#"<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>"#,
         );
         let mut next_rel_id = 2u32;
-        let mut next_shape_id = 2u32;
+        let mut next_shape_id = 3u32;
 
         // Subtle top cobalt accent bar (executive deck polish)
         shapes_xml.push_str(
@@ -208,8 +208,6 @@ pub fn export_slide_deck_pptx(deck: &SlideDeck) -> Result<Vec<u8>, ExportError> 
   <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="12192000" cy="76200"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="365899"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr>
 </p:sp>"#,
         );
-        next_shape_id = 3;
-
         for block in &frame.blocks {
             let x = px_to_emu_x(block.x);
             let y = px_to_emu_y(block.y);

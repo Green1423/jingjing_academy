@@ -1,0 +1,133 @@
+import React from 'react';
+import { ArrowDown, ArrowUp, Copy, Plus, Trash2 } from 'lucide-react';
+import type { SlideFrame } from '@/types/models';
+import type { SlideThemeId, SlideThemeSpec } from './slidePresets';
+import { slideBlockPercentStyle } from './slideBlockStyle';
+
+interface SlideFrameStripProps {
+  frames: SlideFrame[];
+  safeFrameIdx: number;
+  theme: SlideThemeSpec;
+  slideTheme: SlideThemeId;
+  onSelectFrame: (idx: number) => void;
+  onMoveFrame: (idx: number, dir: -1 | 1) => void;
+  onDuplicateFrame: (idx: number) => void;
+  onDeleteFrame: (idx: number) => void;
+  onAddFrame: () => void;
+}
+
+/** Left-hand frame strip with proportional mini-previews and per-frame actions. */
+export const SlideFrameStrip: React.FC<SlideFrameStripProps> = ({
+  frames,
+  safeFrameIdx,
+  theme,
+  slideTheme,
+  onSelectFrame,
+  onMoveFrame,
+  onDuplicateFrame,
+  onDeleteFrame,
+  onAddFrame,
+}) => {
+  return (
+    <div className="no-print flex md:flex-col w-full md:w-44 shrink-0 p-2 md:p-2.5 gap-2 overflow-x-auto md:overflow-x-hidden md:overflow-y-auto bg-[var(--md-sys-color-surface-container-low)] border-b md:border-b-0 md:border-r border-[var(--md-sys-color-outline-variant)]">
+      {frames.map((f, idx) => {
+        const active = idx === safeFrameIdx;
+        return (
+          <div
+            key={f.id}
+            data-ctx-slide-frame-idx={idx}
+            onClick={() => onSelectFrame(idx)}
+            onContextMenu={() => onSelectFrame(idx)}
+            className={`group w-32 md:w-full shrink-0 text-left p-1.5 rounded-xl border cursor-pointer transition-all ${
+              active
+                ? 'border-[var(--md-sys-color-primary)] bg-[var(--md-sys-color-primary-container)]/35'
+                : 'border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)]'
+            }`}
+          >
+            {/* Mini proportional 16:9 thumbnail showing real block positions */}
+            <div
+              style={{ backgroundColor: theme.bg, color: theme.text }}
+              className="relative aspect-video rounded-lg overflow-hidden mb-1.5 border border-black/15"
+            >
+              {f.blocks.map((b) => (
+                <div
+                  key={b.id}
+                  style={slideBlockPercentStyle(b)}
+                  className={`absolute rounded-[2px] ${
+                    b.content.kind === 'callout'
+                      ? 'bg-amber-400/55'
+                      : b.content.kind === 'table'
+                        ? 'bg-blue-400/45'
+                        : b.content.kind === 'image'
+                          ? 'bg-emerald-400/45'
+                          : slideTheme === 'dark'
+                            ? 'bg-white/25'
+                            : 'bg-slate-600/20'
+                  }`}
+                />
+              ))}
+              <span className="absolute bottom-0.5 right-1 text-[8px] font-mono opacity-75">
+                {String(idx + 1).padStart(2, '0')}
+              </span>
+            </div>
+
+            <div className="flex items-center justify-between gap-1">
+              <div className="text-[11px] font-medium truncate flex-1">
+                {idx + 1}. {f.title}
+              </div>
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="hidden md:flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity"
+              >
+                <button
+                  type="button"
+                  disabled={idx === 0}
+                  onClick={() => onMoveFrame(idx, -1)}
+                  className="p-0.5 rounded hover:bg-white/10 disabled:opacity-30"
+                  title="上移"
+                >
+                  <ArrowUp className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  disabled={idx === frames.length - 1}
+                  onClick={() => onMoveFrame(idx, 1)}
+                  className="p-0.5 rounded hover:bg-white/10 disabled:opacity-30"
+                  title="下移"
+                >
+                  <ArrowDown className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onDuplicateFrame(idx)}
+                  className="p-0.5 rounded hover:bg-white/10"
+                  title="复制页"
+                >
+                  <Copy className="w-3 h-3" />
+                </button>
+                {frames.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => onDeleteFrame(idx)}
+                    className="p-0.5 rounded text-red-400 hover:bg-red-500/20"
+                    title="删除页"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })}
+      <button
+        type="button"
+        onClick={onAddFrame}
+        className="w-24 md:w-full shrink-0 py-2.5 rounded-xl border border-dashed border-[var(--md-sys-color-outline-variant)] text-xs text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)] hover:border-[var(--md-sys-color-primary)]/60 flex flex-col md:flex-row items-center justify-center gap-1 transition-colors"
+      >
+        <Plus className="w-3.5 h-3.5" />
+        <span>新增幻灯片</span>
+      </button>
+    </div>
+  );
+};

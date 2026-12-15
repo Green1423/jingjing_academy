@@ -1,0 +1,36 @@
+import type { FC } from 'react';
+
+interface InkSteppedSliderProps {
+  values: number[];
+  current: number;
+  unit: string;
+  onPick: (v: number) => void;
+}
+
+export const InkSteppedSlider: FC<InkSteppedSliderProps> = ({ values, current, unit, onPick }) => (
+  <div className="space-y-1.5">
+    <div className="flex items-center justify-between text-[11px]">
+      <span className="text-[var(--md-sys-color-on-surface-variant)]">粗细</span>
+      <span className="font-mono font-medium">{current} {unit}</span>
+    </div>
+    <div className="flex items-center justify-between gap-1 px-2 py-1.5 rounded-full bg-[var(--md-sys-color-surface-container)]">
+      {values.map((v) => {
+        const active = v <= current;
+        const isCur = Math.abs(v - current) < 0.01;
+        return (
+          <button
+            key={v}
+            type="button"
+            onClick={() => onPick(v)}
+            className={`w-4 h-4 rounded-full flex items-center justify-center transition-transform ${
+              isCur ? 'scale-125 bg-amber-400 ring-2 ring-white' : active ? 'bg-amber-400/75' : 'bg-white/20'
+            }`}
+            title={`${v} ${unit}`}
+          >
+            <span className="w-1.5 h-1.5 rounded-full bg-white/90" />
+          </button>
+        );
+      })}
+    </div>
+  </div>
+);

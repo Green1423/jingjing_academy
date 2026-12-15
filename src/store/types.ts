@@ -4,13 +4,11 @@ import type {
   AskUserQuestionItem,
   AskUserRequest,
   AuthStatusView,
-  CanvasCard,
   CanvasDocument,
   ChatDrawerItem,
   CommandApprovalRequest,
   CompanionPose,
   ComposerAttachment,
-  ConciergeSession,
   CustomProviderConfig,
   ModelDescriptor,
   NotebookMeta,
@@ -21,15 +19,11 @@ import type {
   PinTag,
   ReasoningEffort,
   RuntimeConfig,
-  RuntimeEvent,
-  SessionMessage,
-  SessionStageData,
   SkillMetadata,
   SpeechCacheStats,
   SpeechConfig,
   StageKind,
   StudySchedule,
-  StudySession,
   SwarmUpdateEvent,
   TeachingMode,
   TelemetryStats,
@@ -285,4 +279,3 @@ export interface AcademyStore {
   dismissDueSchedule: () => void;
   dismissSwarm: () => void;
 }
-

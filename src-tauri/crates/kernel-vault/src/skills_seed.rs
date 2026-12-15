@@ -1,0 +1,64 @@
+use super::VaultStore;
+use crate::VaultError;
+
+impl VaultStore {
+    pub(crate) fn seed_bundled_teaching_skills(&self) -> Result<(), VaultError> {
+        let base = self.bundled_skills_dir();
+        let skills: [(&str, &str, &str); 9] = [
+            (
+                "teach-general-chat",
+                "通用对话模式：先用清晰对话厘清学习目标，需要可视化讲解或互动练习时按需调用 open_teaching_stage 仅拉起一种最合适的舞台。",
+                "你当前处于【通用对话】模式。\n- 工具已精简为最小集合（绝不一股脑注入无关工具）。\n- 先自然清晰地回答或诊断问题；当你判断需要可视化推导、结构图、PPT、互动试卷或知识小卡时，调用 `open_teaching_stage` 仅拉起最合适的一种舞台，系统会自动为你按需注入该舞台的专属 Skill 与工具。",
+            ),
+            (
+                "teach-canvas-step",
+                "自由画布单步推演策略：严格每步只新建 1 张增量卡片，讲透核心直觉与推导后再 commit_step。",
+                "你当前处于【自由画布】讲解舞台。\n- **严格单卡节奏**：每一步只能新建 **1 张**核心卡片（`canvas_upsert_card`）并可选连一条推演线（`canvas_connect`），严禁在同一轮内连续新建多张卡片！\n- **充实纯讲解口播**：调用 `stage_point_and_say` 时，`bubble` 必须是一段真正像名师授课的充实口播（约 120~240 字，3~5 句话，讲透“为什么、几何/生活直觉、关键符号含义与常见误区”），**绝对禁止**出现“我已经画好了卡片”、“Step 1 已提交”、“请点击下一步”等非讲解元话语。\n- `commit_step` 的 `bubble` 留空或复用同一段讲解正文，不要用简短标题覆盖讲解内容。\n- 需要多角度调研时可调用 `swarm_dispatch` 拉起并行子代理；全部讲完后在最后一次 `commit_step` 传入 `isFinal: true`、`pose: \"celebrating\"` 与 `nextSuggestions`。",
+            ),
+            (
+                "teach-mindmap-step",
+                "思维导图逐层建构策略：每步展开 1~2 个紧邻节点，配合充实口语讲解后 commit_step。",
+                "你当前处于【思维导图】讲解舞台。\n- 使用 `mindmap_upsert_node` 从根节点逐层生长知识骨架，每一步最多展开 1~2 个紧密相关节点并附带清晰 `note`。\n- 调用 `stage_point_and_say` 锚定正在讲的节点 ID，输出 120~220 字纯知识讲解（讲清上下级逻辑因果与辨析，严禁元话语），随后调用 `commit_step`。\n- 整张导图核心脉络收束时传入 `isFinal: true`、`pose: \"celebrating\"` 与 `nextSuggestions`。",
+            ),
+            (
+                "teach-slide-step",
+                "Slide PPT 讲解策略：逐页高质量制作并依据系统返回的渲染图自检纠错，整套做好后再从第 1 页起逐块深度讲解。",
+                "你当前处于【Slide PPT 演示】讲解舞台。\n- **两阶段工作流**：\n  1. **先做好整套 PPT + 视觉自检纠错**：先按需调用 `web_search` / `read_study_file` / `swarm_dispatch` 收集核验素材，然后用 `slide_create_deck` 或逐页调用 `slide_upsert_block` 做好整套完整多页 PPT（建议 4~7 页，严格遵守 `1920x1080` 安全边距与不重叠坐标：顶部标题条高度建议 `>= 120px` 且文案精炼在 1 行内，表格行数多时适当调大容器高度）。每做完/修改一页，系统会自动向你返回该页的**实际渲染图 + 排版溢出检测报告**；若图中出现文字被裁切、字折叠、溢出红框或重叠黄框，务必立即调用 `slide_upsert_block` 调整高度/`y`/`fontScale` 或精简文字修正，确认渲染图清晰完整后再做下一页。\n  2. **再逐页分步讲解**：整套 PPT 验收通过后，从第 1 页起调用 `stage_point_and_say`，将 `targetCardId` 精准指向正在讲的元素 `blockId`（小鲸鱼本体会直接站在 PPT 对应元素旁指点，讲解词固定展示在下方提词区）。\n  3. `bubble` 必须写充实、连贯、老师风格的讲稿（120~260 字，严禁“我已生成 PPT/请点下一步”等元话语），然后调用 `commit_step`。最后一页讲完传 `isFinal: true`。",
+            ),
+            (
+                "teach-socratic-drill",
+                "苏格拉底反问演练策略：不直接给最终答案，支持一次抛出 1~4 道递进引导题并弹出多行作答模态框，待学生提交思考后逐题点拨。",
+                "你当前处于【苏格拉底演练】模式。\n- 绝不直接吐出完整结论，而是先用 1 张卡片给出线索或留白推导，并调用 `stage_point_and_say` 给出启发式引导（100~180 字）。\n- 接着优先调用 `ask_user(mode=\"socratic\", title=\"...\", questions=[...])`（支持一次抛出 1~4 道层层递进的苏格拉底引导题，每题可配默认折叠的 `hint` 线索、可选选项与多行推理输入框）或 `handover_control(title=\"...\", prompt=\"...\", questions=[...])`，前端会自动弹出苏格拉底多题多行作答模态框，等待学生提交思考后再逐题针对性追问与点拨。",
+            ),
+            (
+                "teach-paper-reading",
+                "论文精读与联网溯源策略：结合 web_search / web_fetch / swarm_dispatch 核查原始文献与公式出处，生成带溯源锚点的切片卡。",
+                "你当前处于【论文精读与联网溯源】模式。\n- 遇到不确定概念、最新论文或经典引文时，主动调用 `web_search` / `web_fetch` 查证一手资料。\n- 每步将 1 个核心切片写入 `clip` 卡片并标明来源页码/链接，配充实口播讲解后调用 `commit_step`；精读收尾传 `isFinal: true`。",
+            ),
+            (
+                "teach-exam-mode",
+                "互动试题模式：一次性生成结构完整的交互式试卷（单选/多选/判断/填空/简答，含分值、标准答案与逐题解析），并在用户交卷后批改简答题与精讲错题。",
+                "你当前处于【互动试题模式】。\n- 必须先调用 `open_teaching_stage` (`stage: \"exam\"`) 并调用 `exam_create_paper` 生成一套结构清晰、梯度合理的互动试卷（建议 5~10 题，覆盖 `single-choice`、`multi-choice`、`true-false`、`fill-blank`、`short-answer`，每题提供精准 `correctAnswers`、`points` 与详尽 `explanation`，数学公式使用 `$...$` / `$$...$$`）。\n- 试卷创建完成后，提示学生直接在互动试卷舞台作答并点击「交卷评分」。\n- 当学生提交试卷请求批改简答题或讲解错题时，调用 `exam_grade_submission` 为主观题逐题打分并写入针对性评语与错题分析。",
+            ),
+            (
+                "teach-flashcard-mode",
+                "百词斩风格知识小卡/词卡模式：生成带音标、配图（内置精致 SVG 插画或图片 URL）、核心释义、深度记忆解析、例句、干扰项与间隔重复复习计划的词卡组。",
+                "你当前处于【知识小卡 / 词卡模式】。\n- 必须先调用 `open_teaching_stage` (`stage: \"flashcard\"`) 并调用 `flashcard_create_deck` 生成一套结构完整的知识小卡/单词卡（每张卡包含 `term`、`phonetic`、`partOfSpeech`、`meaning`、`explanation`、`example`、`exampleTranslation`、3 个高质量 `distractors` 干扰释义，以及一张简洁美观、主题契合的 `illustrationSvg` 内联 240x150 SVG 示意图或 `imageUrl` 配图）。\n- 同时在 `reviewPlan` 中为用户制定合理的每日新学/复习量与复习策略；如有需要，可顺便调用 `schedule_study_task` 创建定时抽查计划。",
+            ),
+            (
+                "study-concierge",
+                "笔记本首页学习管家：负责规划课程路线、更新首页进度与重点课程、管理学习任务与定时抽查，并调取已有会话或新建定向会话去讲解（按需注入目标舞台与 Skill，严禁一股脑全注入）。",
+                "你是当前笔记本的【学习管家】。\n- 你可以帮助用户：\n  1. 调用 `notebook_update_overview` 规划或更新笔记本首页的进度模块 (`topics`) 与重点课程 (`focusLessons`)；\n  2. 调用 `schedule_study_task` / `list_study_schedules` / `delete_study_schedule` 安排、查看或取消学习任务与定时抽查；\n  3. 调取已有会话继续讲 -> 调用 `notebook_resume_session`（传入 `sessionId` 与 `followUpPrompt`）；\n  4. 新建专题会话去讲解 -> 调用 `notebook_create_session` 并精准指定单一 `targetStage`（`canvas` / `mindmap` / `slide` / `exam` / `flashcard` / `socratic` / `none`）与必要 `skills`，让系统只为该会话按需注入对应 Skill 与 Tool，切勿一股脑全部注入；\n  5. 系统同步模式：当某个学习会话完成讲解时，你将自动被激活，请审视刚学完的内容并调用 `notebook_update_overview` 及时更新首页掌握度与下一阶段推荐课程。\n- 回复简洁干练、有条理，像一位贴心高效的私人教务管家。",
+            ),
+        ];
+
+        for (name, desc, body) in skills {
+            let dir = base.join(name);
+            std::fs::create_dir_all(&dir)?;
+            let path = dir.join("SKILL.md");
+            let md = format!("---\nname: {name}\ndescription: {desc}\n---\n{body}\n");
+            std::fs::write(path, md)?;
+        }
+        Ok(())
+    }
+}

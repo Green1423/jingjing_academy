@@ -97,6 +97,7 @@ function encodePcm16Wav(samples: Float32Array, sampleRate: number): Uint8Array {
 }
 
 let activeAudioEl: HTMLAudioElement | null = null;
+let activeAudioUrl: string | null = null;
 let activeAudioResolve: ((completedNaturally: boolean) => void) | null = null;
 
 export function stopActiveAudio(): void {
@@ -106,6 +107,10 @@ export function stopActiveAudio(): void {
     activeAudioEl.pause();
     activeAudioEl = null;
   }
+  if (activeAudioUrl) {
+    URL.revokeObjectURL(activeAudioUrl);
+    activeAudioUrl = null;
+  }
   if (activeAudioResolve) {
     const r = activeAudioResolve;
     activeAudioResolve = null;
@@ -113,16 +118,49 @@ export function stopActiveAudio(): void {
   }
 }
 
+function base64ToBytes(base64: string): Uint8Array {
+  const binary = atob(base64.replace(/\s+/g, ''));
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
 export function playBase64Audio(base64: string, mimeType: string): Promise<boolean> {
   stopActiveAudio();
   return new Promise<boolean>((resolve) => {
-    const el = new Audio(`data:${mimeType};base64,${base64}`);
-    activeAudioEl = el;
+    let el: HTMLAudioElement;
+    let objectUrl: string | null = null;
+    try {
+      // Blob URLs are far more reliable than giant `data:` URLs for MP3/WAV audio in
+      // WebView2, and avoid CSP ambiguity (media-src blob: is allowed explicitly).
+      const bytes = base64ToBytes(base64);
+      const buffer = bytes.buffer.slice(
+        bytes.byteOffset,
+        bytes.byteOffset + bytes.byteLength,
+      ) as ArrayBuffer;
+      const blob = new Blob([buffer], { type: mimeType || 'audio/mpeg' });
+      objectUrl = URL.createObjectURL(blob);
+      activeAudioUrl = objectUrl;
+      el = new Audio(objectUrl);
+      activeAudioEl = el;
+    } catch {
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      activeAudioUrl = null;
+      activeAudioEl = null;
+      resolve(false);
+      return;
+    }
     activeAudioResolve = resolve;
 
     const finish = (completedNaturally: boolean) => {
       if (activeAudioEl === el) {
         activeAudioEl = null;
+      }
+      if (objectUrl && activeAudioUrl === objectUrl) {
+        URL.revokeObjectURL(objectUrl);
+        activeAudioUrl = null;
       }
       if (activeAudioResolve === resolve) {
         activeAudioResolve = null;

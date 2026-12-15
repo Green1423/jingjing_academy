@@ -1,0 +1,106 @@
+import React from 'react';
+import { Plus } from 'lucide-react';
+import type { SlideFrame } from '@/types/models';
+import type { SlideThemeId, SlideThemeSpec } from './slidePresets';
+import { slideBlockPercentStyle } from './slideBlockStyle';
+
+interface SlideOverviewProps {
+  deckTitle: string;
+  frames: SlideFrame[];
+  safeFrameIdx: number;
+  theme: SlideThemeSpec;
+  slideTheme: SlideThemeId;
+  onOpenFrame: (idx: number) => void;
+  onClose: () => void;
+  onAddFrame: () => void;
+}
+
+/** Grid overview of every slide frame; clicking a card jumps back to the editor on that frame. */
+export const SlideOverview: React.FC<SlideOverviewProps> = ({
+  deckTitle,
+  frames,
+  safeFrameIdx,
+  theme,
+  slideTheme,
+  onOpenFrame,
+  onClose,
+  onAddFrame,
+}) => {
+  return (
+    <div className="flex-1 overflow-y-auto p-5 md:p-8 bg-[var(--md-sys-color-surface)]">
+      <div className="max-w-6xl mx-auto space-y-4">
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-semibold">
+            全部幻灯片总览（{deckTitle} · 共 {frames.length} 页）
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-3 py-1 rounded-full text-xs bg-[var(--md-sys-color-surface-container-high)] hover:bg-[var(--md-sys-color-surface-container-highest)]"
+          >
+            返回编辑视图
+          </button>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {frames.map((f, idx) => (
+            <div
+              key={f.id}
+              data-ctx-slide-frame-idx={idx}
+              onClick={() => onOpenFrame(idx)}
+              className={`p-3 rounded-2xl border cursor-pointer transition-all space-y-2 ${
+                idx === safeFrameIdx
+                  ? 'border-[var(--md-sys-color-primary)] bg-[var(--md-sys-color-primary-container)]/30'
+                  : 'border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] hover:bg-[var(--md-sys-color-surface-container)]'
+              }`}
+            >
+              <div
+                style={{ backgroundColor: theme.bg, color: theme.text }}
+                className="relative aspect-video rounded-xl overflow-hidden border border-black/15"
+              >
+                {f.blocks.map((b) => (
+                  <div
+                    key={b.id}
+                    style={slideBlockPercentStyle(b)}
+                    className={`absolute rounded px-1 py-0.5 text-[7px] overflow-hidden border ${
+                      b.content.kind === 'callout'
+                        ? 'bg-amber-400/35 border-amber-500/40'
+                        : b.content.kind === 'table'
+                          ? 'bg-blue-400/25 border-blue-500/35'
+                          : b.content.kind === 'image'
+                            ? 'bg-emerald-400/25 border-emerald-500/35'
+                            : slideTheme === 'dark'
+                              ? 'bg-white/10 border-white/15'
+                              : 'bg-black/5 border-black/10'
+                    }`}
+                  >
+                    {b.content.kind === 'text'
+                      ? b.content.markdown.replace(/[#*$]/g, '').slice(0, 36)
+                      : b.content.kind === 'callout'
+                        ? b.content.title
+                        : b.content.kind}
+                  </div>
+                ))}
+              </div>
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-medium truncate">
+                  {idx + 1}. {f.title}
+                </span>
+                <span className="text-[11px] text-[var(--md-sys-color-on-surface-variant)] shrink-0">
+                  {f.blocks.length} 块
+                </span>
+              </div>
+            </div>
+          ))}
+          <button
+            type="button"
+            onClick={onAddFrame}
+            className="aspect-video rounded-2xl border-2 border-dashed border-[var(--md-sys-color-outline-variant)] hover:border-[var(--md-sys-color-primary)] flex flex-col items-center justify-center gap-1.5 text-xs text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)]"
+          >
+            <Plus className="w-5 h-5" />
+            <span>新增幻灯片</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

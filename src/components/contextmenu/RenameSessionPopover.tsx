@@ -1,0 +1,65 @@
+import type { Dispatch, SetStateAction } from 'react';
+import { X } from 'lucide-react';
+import type { RenamingSessionState } from './types';
+
+interface RenameSessionPopoverProps {
+  session: RenamingSessionState;
+  setSession: Dispatch<SetStateAction<RenamingSessionState | null>>;
+  onRename: (sessionId: string, newTitle: string) => void;
+}
+
+export function RenameSessionPopover({
+  session,
+  setSession,
+  onRename,
+}: RenameSessionPopoverProps) {
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (session.draft.trim()) {
+          onRename(session.id, session.draft);
+        }
+        setSession(null);
+      }}
+      style={{ left: session.x, top: session.y }}
+      className="no-print fixed z-[95] w-[280px] p-3 rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-primary)]/45 shadow-2xl space-y-2.5"
+    >
+      <div className="flex items-center justify-between text-xs font-semibold">
+        <span>重命名学习会话</span>
+        <button
+          type="button"
+          onClick={() => setSession(null)}
+          className="p-0.5 rounded-full hover:bg-white/10"
+        >
+          <X className="w-3.5 h-3.5" />
+        </button>
+      </div>
+      <input
+        type="text"
+        autoFocus
+        value={session.draft}
+        onChange={(e) =>
+          setSession((prev) => (prev ? { ...prev, draft: e.target.value } : null))
+        }
+        className="w-full px-3 py-1.5 rounded-xl text-xs bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] outline-none focus:border-[var(--md-sys-color-primary)]"
+      />
+      <div className="flex justify-end gap-1.5">
+        <button
+          type="button"
+          onClick={() => setSession(null)}
+          className="px-3 py-1 rounded-full text-xs text-[var(--md-sys-color-on-surface-variant)]"
+        >
+          取消
+        </button>
+        <button
+          type="submit"
+          disabled={!session.draft.trim()}
+          className="px-3.5 py-1 rounded-full text-xs font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] disabled:opacity-45"
+        >
+          保存
+        </button>
+      </div>
+    </form>
+  );
+}

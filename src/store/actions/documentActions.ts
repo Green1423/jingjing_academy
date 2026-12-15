@@ -1,0 +1,118 @@
+/** 文档与权限动作：文档整份变更/撤销重做、审批与提问响应、视图弹层开关。（自 useAcademyStore.ts 原样拆分，动作体保持原逻辑） */
+import type { CanvasDocument, PermissionPreset } from '@/types/models';
+import * as api from '@/api/kernel';
+import { syncWorkingStageIntoSession } from '../documentHelpers';
+import type { AcademyStore } from '../types';
+import type { StoreActionContext } from '../actionContext';
+
+export const createDocumentActions = ({ set, get }: StoreActionContext): Pick<
+  AcademyStore,
+  | 'openTextAsk'
+  | 'closeTextAsk'
+  | 'mutateDocument'
+  | 'undoDocument'
+  | 'redoDocument'
+  | 'setFocusManualOffset'
+  | 'resetFocusManualOffset'
+  | 'setPermissionPreset'
+  | 'openMaterialViewer'
+  | 'closeMaterialViewer'
+  | 'openCreateModal'
+  | 'closeCreateModal'
+  | 'setSocraticModalOpen'
+  | 'respondCommandApproval'
+  | 'respondAskUser'
+> => ({
+  openTextAsk: (pendingTextAsk) => set({ pendingTextAsk }),
+
+  closeTextAsk: () => set({ pendingTextAsk: null }),
+
+  mutateDocument: (updater) => {
+    const prev = get().doc;
+    const synced = syncWorkingStageIntoSession(updater(prev), get().activeSessionId);
+    const bumped: CanvasDocument = { ...synced, revision: prev.revision + 1 };
+    const nextUndo = [...get().docUndoStack.slice(-29), prev];
+    set({ doc: bumped, docUndoStack: nextUndo, docRedoStack: [], prefetchReady: false });
+    void api.saveDocument(bumped);
+  },
+
+  undoDocument: () => {
+    const stack = get().docUndoStack;
+    if (stack.length === 0) return;
+    const prevDoc = stack[stack.length - 1];
+    const current = get().doc;
+    set({
+      doc: prevDoc,
+      docUndoStack: stack.slice(0, -1),
+      docRedoStack: [...get().docRedoStack.slice(-29), current],
+    });
+    void api.saveDocument(prevDoc);
+  },
+
+  redoDocument: () => {
+    const stack = get().docRedoStack;
+    if (stack.length === 0) return;
+    const nextDoc = stack[stack.length - 1];
+    const current = get().doc;
+    set({
+      doc: nextDoc,
+      docUndoStack: [...get().docUndoStack.slice(-29), current],
+      docRedoStack: stack.slice(0, -1),
+    });
+    void api.saveDocument(nextDoc);
+  },
+
+  setFocusManualOffset: (focusManualOffset) => set({ focusManualOffset }),
+
+  resetFocusManualOffset: () => set({ focusManualOffset: { dx: 0, dy: 0 } }),
+
+  setPermissionPreset: async (permissionPreset) => {
+    set((s) => ({ config: { ...s.config, permissionPreset } }));
+    await api.setPermissionPreset(permissionPreset);
+    const labels: Record<PermissionPreset, string> = {
+      'read-only-safe': '只读安全',
+      'workspace-write': '工作区内修改',
+      'full-access': '完全访问',
+      'strict-silent': '静默拦截',
+    };
+    get().showToast(`本地命令权限已切换为「${labels[permissionPreset]}」`);
+  },
+
+  openMaterialViewer: (sourceId) => set({ viewingMaterialId: sourceId }),
+
+  closeMaterialViewer: () => set({ viewingMaterialId: null }),
+
+  openCreateModal: (tab = 'menu') => set({ createModalOpen: true, createModalTab: tab }),
+
+  closeCreateModal: () => set({ createModalOpen: false }),
+
+  setSocraticModalOpen: (open) => set({ socraticModalOpen: open }),
+
+  respondCommandApproval: async (decision) => {
+    const req = get().pendingApproval;
+    if (!req) return;
+    try {
+      await api.resolveCommandApproval(req.requestId, decision);
+      // Only dismiss the card after the backend accepted the decision; on a failed
+      // invoke the user can retry instead of silently cancelling the request.
+      if (get().pendingApproval?.requestId === req.requestId) {
+        set({ pendingApproval: null });
+      }
+    } catch (e) {
+      get().showToast(`审批回传失败：${String(e)}`);
+    }
+  },
+
+  respondAskUser: async (answer) => {
+    const req = get().pendingQuestion;
+    if (!req) return;
+    try {
+      await api.resolveAskUser(req.requestId, answer);
+      if (get().pendingQuestion?.requestId === req.requestId) {
+        set({ pendingQuestion: null, socraticModalOpen: false });
+      }
+    } catch (e) {
+      get().showToast(`回答回传失败：${String(e)}`);
+    }
+  },
+});

@@ -7,6 +7,7 @@
 - 本目录是 v0.1.11 源码的接手副本；原项目位于 `C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`，**不要修改原目录**。
 - `node_modules/`、`dist/`、`release/`、`src-tauri/target/`、Android/Gradle 产物不纳入版本控制；详见 `.gitignore`。
 - 每次改动前先 `git status`；完成后跑验证并提交。版本号需同步三处：`package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` workspace。
+- 2026-12-15 第二轮拆分后，前端 store 入口为 `src/store/useAcademyStore.ts`（38 行）+ `src/store/actions/*`；各舞台组件在 `src/components/{slide,flashcard,canvas,mindmap,ink,contextmenu,settings,hub}/`；Rust 大文件拆为 `kernel-tools/src/dispatch_*.rs`、`kernel-runtime/src/turn*.rs` 等同级模块。当前没有 >1000 行的 TS/Rust 源文件；先用附录 B 的模块地图定位，不要按旧文档行号跳转。
 
 ## 构建与验证
 
@@ -17,13 +18,14 @@ pnpm build                                                       # tsc + vite bu
 $env:Path = "$env:USERPROFILE\.cargo\bin;$env:Path"
 cd src-tauri
 cargo +stable-x86_64-pc-windows-gnu check --workspace --locked   # 当前通过
-cargo +stable-x86_64-pc-windows-gnu test --workspace --locked    # 41 passed, 1 ignored
+cargo +stable-x86_64-pc-windows-gnu test --workspace --locked    # 41 passed, 2 ignored (Edge TTS 联网测试)
 ```
 
 - 必须用 GNU 工具链（默认 MSVC 缺 `link.exe`；原项目也使用 `x86_64-pc-windows-gnu`）。
 - gcc 编译 C 依赖时需要可写的 TEMP；在 DSH 沙箱中把 `TEMP`/`TMP` 指向 `D:\Projects\jingjing_academy\.tmp`（已忽略）。
 - `pnpm install` / `pnpm build` 在受限沙箱中可能因 esbuild 启动子进程报 `spawn EPERM`，需要放宽权限。
 - 本次未验证 `pnpm tauri dev/build`、Android 构建与真实模型调用。Android 构建前按 `src-tauri/Cargo.toml` 注释把 `crate-type` 恢复为 `["staticlib", "cdylib", "rlib"]`。
+- `tsconfig.json` 已启用 `noUnusedLocals`/`noUnusedParameters`；`pnpm build` 会因为未使用符号失败。Rust 的 `cargo check --workspace --locked --tests` 当前应保持 **0 warning**，不要重新引入未使用字段/依赖。
 
 ## 改代码前必须知道的不变量
 
@@ -45,6 +47,8 @@ cargo +stable-x86_64-pc-windows-gnu test --workspace --locked    # 41 passed, 1 
 
 ## 文档与测试
 
-- 无前端测试与 lint；Rust 现有 42 个单测（41 通过、1 个联网 ignored），但仍缺少 `run_turn`/预取/压缩的集成测试。改核心逻辑请先补测试。
+- 无前端测试与 lint；Rust 现有 43 个单测（41 通过、2 个 Edge TTS 联网 ignored），但仍缺少 `run_turn`/预取/压缩的集成测试。改核心逻辑请先补测试。
+- Edge TTS 对微软 WebSocket 偶发重置最多重试 3 次（每次新连接/新 token，必须收到 `Path:turn.end`）；前端用 Blob URL 播放（不再用 `data:` URL），失败会 toast 并回退 Web Speech。改语音链路不要退回单次尝试或静默失败。
+- 与 DSH 的差异审计（权限非沙箱、压缩/系统头问题、技能/日志/凭据差异等）见 `HANDOVER.md` §12.4 与 `DSH_COMPARISON.md`；那些是未修事项，不要当作已对齐。
 - `pnpm dev` 是浏览器预览（AI 回复与后端均为 mock）；验收必须在 Tauri 桌面/移动端进行。
-- `HANDOVER.md` 是接手文档（原始风险见 §8，本次修复与未处理项见 §11）；如架构或流程有变，请同步更新它。
+- `HANDOVER.md` 是接手文档（原始风险见 §8，第一轮修复见 §11，第二轮拆分与 DSH/设计规范审计见 §12）；如架构或流程有变，请同步更新它。

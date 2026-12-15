@@ -5,6 +5,8 @@
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
 > 依据：源码通读 + 本机实际构建/测试验证；未做真机 UI、Android 安装包和真实模型调用的端到端验证。
+>
+> 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11、§12 与附录 B 为准。
 
 ---
 
@@ -23,8 +25,8 @@
 - 产品名：鲸鲸大学堂（AI 深度融合学习软件）
 - 标识符：`com.jingjing.academy`
 - 技术栈：
-  - 前端：React 19、TypeScript 5.8（lock 安装到 5.9）、Vite 6、Tailwind CSS v4、Zustand 5、Radix UI、TipTap、@xyflow/react、d3-hierarchy、KaTeX、PDF.js、lucide-react、@material/material-color-utilities。
-  - 壳：Tauri v2（插件：opener、dialog），配置见 `src-tauri/tauri.conf.json`（窗口 1380×880，最小 390×640，CSP `null`）。
+  - 前端：React 19、TypeScript 5.8（lock 安装到 5.9）、Vite 6、Tailwind CSS v4、Zustand 5、Radix UI、@xyflow/react、d3-hierarchy、KaTeX、PDF.js、lucide-react、@material/material-color-utilities。
+  - 壳：Tauri v2（插件：opener、dialog），配置见 `src-tauri/tauri.conf.json`（窗口 1380×880，最小 390×640，CSP 见该文件及 §11）。
   - 内核：Rust 2021，9 个内部 crate；`reqwest`（rustls）、`tokio`、`tokio-tungstenite`、`rustpython-vm`（仅 Android 目标内置 Python；桌面端 Python 工具调用系统解释器）、`zip`。
   - 语音：系统/本地/Edge TTS 三种 provider（见 §6）。
 - 产物（原项目的 `release/`，未复制进工作副本，仅作参考）：v0.1.9 / 0.1.10 / 0.1.11 的 `jingjing-academy-vX.Y.Z-windows-x64.zip` 与 `...-android-arm64.apk`。
@@ -520,7 +522,7 @@ cargo +stable-x86_64-pc-windows-gnu test --workspace --locked
 
 - **非 OS 级沙箱**：`run_command` 仍是命令字符串分类 + 审批；`strict-silent` 现在能挡住需审批的 shell/Python/联网，但只读命令仍可读取工作区内/分类器未识别的文件；会话级批准仍是全应用共享、前缀较粗。要彻底解决需系统级沙箱或每命令授权。
 - **上下文窗口硬编码 1,048,576**、自动压缩阈值按全局 telemetry 判定、压缩结果只在内存（重启回退到最近 16 条消息）——未改。
-- **branch 仍未实现**（只改提示词与标签）；Step 回放仍仅限 canvas；`activeTab`/`OutlineView` 仍未使用。
+- **branch 仍未实现**（只改提示词与标签）；Step 回放仍仅限 canvas；`activeTab` 仍只写不读（未挂载的 `OutlineView` 与无引用的 `handleExport` 已在本轮删除，见 §12.3）。
 - **预取仍是单 pass、无视觉自检，且持有 turn 通道导致 `run_agent_turn` 的 Promise 被预取拖长**——未改；如遇异常可先把 `prefetchNextStep` 关掉验证。
 - **调度/考试/闪卡计划**：仍依赖前台 App、倒计时不自动交卷、闪卡 `reviewPlan` 限额未接入——未改。
 - **凭据**：`.secrets.json` 回退仍是明文（仅桌面 keyring 可用时优先 keyring，并清理同名旧值）；DSH grant 的 issuer/version/过期仍未校验；`storageBackend` 字段未做到如实反映实际存储；`get_speech_config` 仍把 localApiKey 返回给 WebView；custom provider 删除仍不删密钥。
@@ -528,6 +530,75 @@ cargo +stable-x86_64-pc-windows-gnu test --workspace --locked
 - **Android 构建**：`crate-type=["rlib"]` 的 MinGW hack 未改；Android 包未实测。
 - **CSP 需桌面端实测**：若 `pnpm tauri dev` 出现 IPC/资源被拦，优先检查 `connect-src ipc: http://ipc.localhost` 与所需资源协议，再调整。
 - 其余：测试仍无前端自动化与集成测试；主包仍 3MB 级；Vault 并发写入仍是 last-write-wins（仅原子写与前端串行化）；`web_fetch` 的 DNS 解析与实际请求之间仍有 DNS rebinding 窗口；`run_command` 派生子进程清理、超时、资源上限等未重构。
+
+---
+
+## 12. 第二轮：Edge TTS、模块拆分、审计与 DSH 对比（2026-12-15）
+
+> 本轮未改版本号；提交见 `git log`。重构后文件位置变化很大：§0–§10 的路径/行号是 `dc5e5e8` 基线的，当前入口见本节和附录 B。完整 DSH 对照见 [DSH_COMPARISON.md](DSH_COMPARISON.md)（其行号同样按拆分前基线）。
+
+### 12.1 Edge TTS 不可用
+
+- **复现**：Rust 直连的 `live_edge_tts_synthesis_returns_mp3` 通过，但经 `SpeechService::synthesize_speech` 的路径首次报 `Edge TTS stream error: IO error: 远程主机强迫关闭了一个现有的连接 (os error 10054)`；随后重复运行又通过（直连 3/3、服务路径随后 3/3）。说明微软 WebSocket 端点会在建连后偶发重置，而原实现只有一次机会。
+- **后端修复**（`crates/kernel-speech/src/edge_tts.rs`）：`synthesize_edge_tts` 最多尝试 3 次（每次新建连接/重算 GEC token，400ms、800ms 退避）；发送 config/SSML 加 10s 超时、读取加 45s 超时；必须读到 `Path:turn.end` 才接受音频，连接提前关闭/EOF 报错并重试；最终错误注明重试次数。
+- **MIME/缓存**（`crates/kernel-speech/src/lib.rs`）：缓存 `.mime` 缺失或为空时按 provider 回退（`edge-tts` → `audio/mpeg`，否则 `audio/wav`）；新增联网 ignored 回归 `live_edge_tts_through_speech_service_roundtrip`（合成 → 缓存命中 → MIME/内容一致）。
+- **前端播放**（`src/utils/audio.ts`、`src/store/actions/speechActions.ts` 的 `speakText`）：`new Audio(data:...)` 改为 Blob URL，并在 stop/finish 时 `revokeObjectURL`；解码/播放失败会 toast 并回退 Web Speech；缓存统计失败不再让成功合成回退系统朗读。
+- **验证**：`cargo test -p kernel-speech --lib -- --ignored` 两条联网用例均通过（多次运行）。仍不能保证第三方端点长期稳定；若重试后仍失败，现在 UI 会给出原因并回退。桌面 UI 仍未实测（本环境 WebView2 创建失败，见 §11.2）。
+
+### 12.2 超大文件拆分（子代理并行重构，共 174 个新模块文件）
+
+14 个 >1000 行源码文件全部拆分；拆分后**没有 >1000 行的 TS/Rust 源码**（最大 TS 为 `MaterialViewerModal.tsx` 796 行，最大 Rust 为 `kernel-vault/src/models.rs` 882 行）。公共入口/导出 API 不变，逻辑由搬移得到；子代理用 AST 对照、逐字比对、SSR 对拍/纯函数对拍核对等价性，并分别通过 `tsc --noEmit` 与对应 crate 测试（没有前端 E2E，见 §11.2）。
+
+| 原文件 | 原行数 → 新入口行数 | 新模块 |
+|---|---:|---|
+| `src/store/useAcademyStore.ts` | 3241 → 38 | `initialState.ts`、`storeSettings.ts`、`actionContext.ts` + `actions/*` 11 个（88 个 action 按领域拆分） |
+| `src/components/SlideEditorView.tsx` | 2272 → 469 | `components/slide/*` 18 个（工具条、总览、缩略图、舞台、检查器、放映、4 个 hooks 等） |
+| `src/components/SettingsView.tsx` | 1635 → 423 | `components/settings/*` 12 个（5 个 tab、模型/自定义提供商区、导航/头部） |
+| `src/components/FlashcardStageView.tsx` | 1422 → 237 | `components/flashcard/*` 12 个（学习 hook、SM-2 逻辑、各题型视图、计划/加词） |
+| `src/components/NotebookHubView.tsx` | 1313 → 281 | `components/hub/*` 14 个（进度/任务/课程/会话/资料、导入 hooks、管家线程） |
+| `src/components/CanvasWorkspace.tsx` | 1214 → 316 | `components/canvas/*` 18 个（节点、连线、工具条、浮层、相机/搜索/手写 hooks 等） |
+| `src/components/AppContextMenu.tsx` | 1119 → 61 | `components/contextmenu/*` 16 个（8 组领域菜单项、controller hook、弹层） |
+| `src/components/InkAnnotationStudio.tsx` | 1076 → 10（barrel） | `components/ink/*` 15 个（工具栏、各笔型弹层、绘制 hook、擦除几何、SVG 渲染） |
+| `src/components/MindmapView.tsx` | 1057 → 242 | `components/mindmap/*` 12 个（布局/图生成/编辑/快捷键 hooks、节点/工具条/检查器） |
+| `kernel-tools/src/lib.rs` | 3018 → 702 | 15 个：`approval.rs`、`args.rs`、`text.rs`、`dispatch_{ask_user,canvas,exam,exec,flashcard,notebook,read,schedule,slide,stage,swarm,web}.rs` |
+| `kernel-runtime/src/lib.rs` | 2024 → 419 | `config.rs`、`approvals.rs`、`materials.rs`、`documents.rs`、`compaction.rs`、`pin.rs`、`turn.rs`、`turn_prefetch.rs`、`turn_context.rs`、`turn_narration.rs` |
+| `kernel-auth/src/lib.rs` | 1210 → 32 | `types.rs`、`manager.rs`、`secrets.rs`、`providers.rs`、`oauth.rs`、`http.rs`、`tests.rs` |
+| `kernel-vault/src/lib.rs` | 1147 → 292 | `ids.rs`、`persistence.rs`、`materials.rs`、`skills_seed.rs`（另删除 `sample_wiring.rs`，见 §12.3） |
+| `kernel-llm/src/discovery.rs` | 1032 → 19 | `discovery/{urls,fields,parse,efforts,protocol,fetch,tests}.rs` |
+
+注意：部分 hooks 的 `useEffect`/`useMemo` 依赖数组沿用原实现（包括原本就不完整的依赖），这是为保持行为等价，不是新引入的规范；真实 Tauri 前端仍需按 §11.2 做人工冒烟。
+
+### 12.3 未引用清理与编译器警告
+
+- **TypeScript**：把 `noUnusedLocals` / `noUnusedParameters` 在 `tsconfig.json` 中设为 `true`，将 19 个未使用诊断清零（新增 flashcard 子组件的多余 `React` import、store/types 多余类型 import、`handleExport` 等）；删除未挂载的 `src/components/OutlineView.tsx`、`MindmapView.handleExport` 及 `WorkspaceTab` 中的 `'outline'`。
+- **npm 依赖**：删除 6 个源码已无引用的依赖：`@tiptap/extension-placeholder`、`@tiptap/pm`、`@tiptap/react`、`@tiptap/starter-kit`、`@radix-ui/react-tooltip`、`@tauri-apps/plugin-opener`；`pnpm install` 更新 lock 后共移除 64 个包（TipTap 自 §11 移除编辑器后彻底无用）。
+- **Rust**：删除未被引用的 `kernel-vault/src/sample_wiring.rs`（含 `seed_default_notebooks` 与线性代数示例）；`kernel-export` 的 `next_shape_id` 初始值改 3 去掉无效赋值；根 package 继承 workspace 的 `license`/`authors` 并删除 workspace 未使用的 `async-trait` 依赖（Cargo.lock 同步）。`cargo check --workspace --locked --tests` 与 `cargo test --workspace --locked` **0 条 compiler warning**。
+- **验证**：`pnpm build` 通过（tsc + Vite）；`cargo test --workspace --locked` = **41 passed / 0 failed / 2 ignored**（两条 ignored 均为 Edge TTS 联网测试；新增的是服务路径那条）；`git diff --check` 通过。`pnpm build` 仍只有 Vite 的「主 chunk > 500 kB」体积提示（`index-*.js` 约 2.77 MB），不是编译警告，未在本轮处理。
+
+### 12.4 与 DeepSeek Harness（DSH 0.3.0-rc.2）的行为差异摘要
+
+结论：本项目是面向教学场景重写的简化内核，**借用了 DSH 的名字与概念，但不是 DSH 的语义实现**。显著差异（详见 [DSH_COMPARISON.md](DSH_COMPARISON.md)）：
+
+1. **权限**：DSH 的 `workspace-write`/`danger-full-access` 有真实 OS 沙箱与 fail-closed；本项目 `SandboxMode` 只参与命令字符串分类，`run_command` 批准后直接起 shell/Python。DSH 默认 `danger-full-access` 绑定 `approval: never`，项目 `full-access` 却是 `danger-full-access + ask`；“DSH Permission Presets / 对齐 never”文案不准确。
+2. **审批**：DSH 只有一次性审批、无记忆；项目有 `AllowedSession`，`session_allowed` 是进程级共享（切换预设不清空、未找到 clear 调用），UI 的“本会话记住”并非按会话隔离。
+3. **压缩**：DSH 按当前路由模型的真实 contextWindow 计算 token 预算、保留 16% 尾部、校验摘要必须更小并事务化；项目固定按 1,048,576 窗口、上次 telemetry ≥75% 才触发，保留 4 条，摘要失败仍以占位句替换历史。**额外发现（未修）**：压缩后的系统提示词重建用 `history.insert(0, 新头)`，旧的 system 头仍留在位置 0；`last_injected_mode_skill` 清零而 `last_skill_hash` 未清，可能重复注入 mode skill 或丢失技能目录。
+4. **系统提示词与技能**：DSH 的 section 由插件注册并持久投影；项目硬编码两个 section、`CommittedSectionsState` 仅在内存。DSH 技能是模型按需 `skill` 加载、支持工作区 `.git` 根/watcher；项目把 9 个教学模式提示词自动注入，扫描根是 AppData vault，不是真实项目，也没有 watcher。
+5. **工具**：DSH 是类型化 `defineTool` + 作用域 + pre/post/guard 管线，`pwsh`/`bash` + `write/edit/apply_patch`，`web_search {queries[]}`；项目是 36 个手写 JSON schema + `match`，`run_command`/`run_python`/`ask_user`，`ToolOutcome` 还承担 `concludes_turn`/UI 效果。`skill`/`web_search`/`web_fetch` 同名但不是可直接互换的兼容实现。
+6. **会话日志/恢复**：DSH 以每会话 append-only JSONL 的 surface 为权威并可恢复工具结果；项目每个进程随机 UUID 一份明文 JSONL、仅 3 类事件，重启只从 `canvas.json` 恢复最近 16 条 user/assistant 文本，丢工具调用/结果与系统状态。
+7. **凭据**：确实兼容读取 DSH 的 grant record key（`deepseek-account-platform/default`）与 `x-dsh-auth-token`/`x-client-platform` 头名；但只是单向、宽松读取子集，没有 version/issuer/过期校验与热重载；`x-client-version` 硬编码 `0.1.0`（既非项目也非 DSH 版本）。`storageBackend` 等 UI 文案可能夸大实际存储。
+8. **预取**：DSH 安装包源码/文档中未发现“提前跑下一步”机制；这是项目独有的推测执行，不能以 DSH 作为语义/安全依据。
+
+本轮只报告差异，**未修改上述行为**（除 Edge TTS 与测试修复外）。
+
+### 12.5 源码中的前端设计规范
+
+**没有成文的前端设计规范文档**：原目录与当前仓库均没有 README、docs/、DESIGN.md，也没有 Storybook（`.stories.*`/`.mdx`）、Figma 链接或 stylelint/eslint/prettier 配置；`package.json` 只有 dev/build/preview/tauri 四个脚本。原项目连 README/docs/CI 都没有。
+
+**存在“代码即规范”的事实设计系统**：
+
+- `src/theme/m3Theme.ts` 用 `@material/material-color-utilities` 按 5 个种子色（`M3_SEED_PRESETS`）生成 Material Design 3 明/暗色，写入 `--md-sys-color-*` CSS 变量；`src/styles/index.css` 定义默认（暗色）变量、字体栈、纸张主题/图案（`.paper-dark/.paper-light/.pattern-*`）与 spotlight 等视觉规则。
+- 组件普遍使用 Tailwind v4 工具类和 `bg-[var(--md-sys-color-surface-container)]` 这类任意值来引用 M3 token；页面/舞台组件按产品区域组织在 `src/components/`（拆分后为 `slide/`、`flashcard/`、`canvas/`、`mindmap/` 等子目录）。
+- 没有写出间距/字号比例/圆角层级/组件 API/可访问性/交互状态的设计规范，也没有视觉回归或 Storybook 证明这些约定的覆盖范围；颜色、圆角、阴影等仍有不少硬编码值。因此新贡献者只能沿用现有代码风格，不能把它当作完整设计系统。
 
 ---
 
@@ -545,15 +616,15 @@ cargo +stable-x86_64-pc-windows-gnu test --workspace --locked
 | 想改什么 | 先看哪里 |
 |---|---|
 | 增加/修改 Tauri 命令 | `src-tauri/src/lib.rs`（注册到 `generate_handler!`），前端 `src/api/kernel.ts` |
-| 改工具或权限 | `src-tauri/crates/kernel-tools/src/{schemas.rs,lib.rs,permissions.rs}`，模式白名单在 `kernel-vault/src/models.rs:85+` |
-| 改教学流程/事件/预取/压缩 | `src-tauri/crates/kernel-runtime/src/{lib.rs,sessions.rs,concierge.rs,prefetch.rs,visual_feedback.rs}` |
-| 改系统提示词/技能 | `kernel-prompt/src/lib.rs`、`kernel-vault/src/lib.rs:79-137`（内置 SKILL.md 正文）、`kernel-skills/src/lib.rs` |
-| 改模型/协议/模型发现 | `kernel-llm/src/{lib.rs,openai.rs,anthropic.rs,discovery.rs,types.rs}` |
-| 改登录/密钥 | `kernel-auth/src/lib.rs` |
-| 改存储格式/资料解析 | `kernel-vault/src/{lib.rs,models.rs,extractors.rs}` |
+| 改工具或权限 | `src-tauri/crates/kernel-tools/src/{lib.rs,schemas.rs,permissions.rs,approval.rs,dispatch_*.rs}`，模式白名单在 `kernel-vault/src/models.rs:85+` |
+| 改教学流程/事件/预取/压缩 | `src-tauri/crates/kernel-runtime/src/{lib.rs,turn.rs,turn_*.rs,compaction.rs,pin.rs,documents.rs,config.rs,sessions.rs,concierge.rs,prefetch.rs,visual_feedback.rs}` |
+| 改系统提示词/技能 | `kernel-prompt/src/lib.rs`、`kernel-vault/src/skills_seed.rs`（内置 SKILL.md 正文）、`kernel-skills/src/lib.rs` |
+| 改模型/协议/模型发现 | `kernel-llm/src/{lib.rs,openai.rs,anthropic.rs,discovery.rs,types.rs}` + `kernel-llm/src/discovery/*.rs` |
+| 改登录/密钥 | `kernel-auth/src/{lib.rs,oauth.rs,providers.rs,secrets.rs,http.rs}` |
+| 改存储格式/资料解析 | `kernel-vault/src/{lib.rs,models.rs,extractors.rs,persistence.rs,materials.rs,ids.rs}` |
 | 改语音/导出 | `kernel-speech/src/{lib.rs,edge_tts.rs,edge_tts_drm.rs}`、`kernel-export/src/lib.rs` |
-| 改前端状态机/事件处理 | `src/store/useAcademyStore.ts`（`sendPrompt` 1821-2557、`sendConciergePrompt` 2639+）、`src/store/documentHelpers.ts` |
-| 改 UI/舞台 | `src/components/`，入口 `src/App.tsx` |
+| 改前端状态机/事件处理 | `src/store/useAcademyStore.ts`（入口 38 行，聚合 `src/store/actions/*`）；教学回合 `actions/sendPromptAction.ts`、管家 `actions/conciergeActions.ts`、`src/store/documentHelpers.ts` |
+| 改 UI/舞台 | `src/components/`，入口 `src/App.tsx`；各舞台的子目录 `slide/`、`flashcard/`、`canvas/`、`mindmap/`、`ink/`、`contextmenu/`、`settings/`、`hub/` |
 | 改主题/样式 | `src/theme/m3Theme.ts`、`src/styles/index.css` |
 
 ## 附录 C：术语表

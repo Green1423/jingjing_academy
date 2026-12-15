@@ -1,0 +1,179 @@
+import { BookOpen, Copy, FileText, MessageSquare, Pencil, Sparkles, Trash2 } from 'lucide-react';
+import {
+  ContextMenuHeader,
+  ContextMenuItem,
+  ContextMenuSeparator,
+} from '../ContextMenuPrimitives';
+import type { NotebookTarget, SessionTarget, SourceTarget } from '../types';
+
+interface SourceMenuItemsProps {
+  target: SourceTarget;
+  onClose: () => void;
+  showToast: (message: string) => void;
+  openMaterialViewer: (sourceId: string) => void;
+  sendConciergePrompt: (prompt: string) => Promise<void>;
+  deleteNotebookSource: (sourceId: string) => void;
+}
+
+export function SourceMenuItems({
+  target,
+  onClose,
+  showToast,
+  openMaterialViewer,
+  sendConciergePrompt,
+  deleteNotebookSource,
+}: SourceMenuItemsProps) {
+  return (
+    <>
+      <ContextMenuHeader
+        label={`学习资料 · ${target.sourceKind.toUpperCase()}`}
+        subtitle={target.title}
+      />
+      <ContextMenuItem
+        icon={<FileText className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)] shrink-0" />}
+        onClick={() => {
+          openMaterialViewer(target.sourceId);
+          onClose();
+        }}
+      >
+        应用内打开阅读与批注
+      </ContextMenuItem>
+      <ContextMenuItem
+        icon={<Sparkles className="w-3.5 h-3.5 text-[var(--md-sys-color-tertiary)] shrink-0" />}
+        onClick={() => {
+          void sendConciergePrompt(
+            `请基于学习资料《${target.title}》（sourceId: ${target.sourceId}），为我布置一个专门的学习会话进行精读与笔记整理。`,
+          );
+          onClose();
+        }}
+      >
+        让教务处布置精读会话
+      </ContextMenuItem>
+      <ContextMenuItem
+        icon={<Copy className="w-3.5 h-3.5 opacity-80 shrink-0" />}
+        onClick={() => {
+          void navigator.clipboard?.writeText(target.title);
+          showToast('已复制资料名称');
+          onClose();
+        }}
+      >
+        复制文件名
+      </ContextMenuItem>
+      <ContextMenuSeparator />
+      <ContextMenuItem
+        icon={<Trash2 className="w-3.5 h-3.5 shrink-0" />}
+        tone="danger"
+        onClick={() => {
+          deleteNotebookSource(target.sourceId);
+          showToast(`已移除资料「${target.title}」`);
+          onClose();
+        }}
+      >
+        移除此学习资料
+      </ContextMenuItem>
+    </>
+  );
+}
+
+interface SessionMenuItemsProps {
+  target: SessionTarget;
+  onClose: () => void;
+  openSession: (sessionId: string) => Promise<void>;
+  startRenamingSession: (target: SessionTarget) => void;
+  deleteSession: (sessionId: string) => void;
+}
+
+export function SessionMenuItems({
+  target,
+  onClose,
+  openSession,
+  startRenamingSession,
+  deleteSession,
+}: SessionMenuItemsProps) {
+  return (
+    <>
+      <ContextMenuHeader label="学习会话" subtitle={target.title} />
+      <ContextMenuItem
+        icon={<MessageSquare className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)] shrink-0" />}
+        onClick={() => {
+          void openSession(target.sessionId);
+          onClose();
+        }}
+      >
+        打开此会话
+      </ContextMenuItem>
+      <ContextMenuItem
+        icon={<Pencil className="w-3.5 h-3.5 opacity-80 shrink-0" />}
+        onClick={() => startRenamingSession(target)}
+      >
+        重命名会话
+      </ContextMenuItem>
+      <ContextMenuSeparator />
+      <ContextMenuItem
+        icon={<Trash2 className="w-3.5 h-3.5 shrink-0" />}
+        tone="danger"
+        onClick={() => {
+          deleteSession(target.sessionId);
+          onClose();
+        }}
+      >
+        删除此会话
+      </ContextMenuItem>
+    </>
+  );
+}
+
+interface NotebookMenuItemsProps {
+  target: NotebookTarget;
+  confirmDeleteId: string | null;
+  onClose: () => void;
+  selectNotebook: (notebookId: string) => Promise<void>;
+  deleteNotebook: (notebookId: string) => Promise<void>;
+  setConfirmDeleteId: (notebookId: string | null) => void;
+}
+
+export function NotebookMenuItems({
+  target,
+  confirmDeleteId,
+  onClose,
+  selectNotebook,
+  deleteNotebook,
+  setConfirmDeleteId,
+}: NotebookMenuItemsProps) {
+  return (
+    <>
+      <ContextMenuHeader label="笔记本" subtitle={target.title} />
+      <ContextMenuItem
+        icon={<BookOpen className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)] shrink-0" />}
+        onClick={() => {
+          void selectNotebook(target.notebookId);
+          onClose();
+        }}
+      >
+        打开笔记本主页
+      </ContextMenuItem>
+      <ContextMenuSeparator />
+      {confirmDeleteId === target.notebookId ? (
+        <ContextMenuItem
+          icon={<Trash2 className="w-3.5 h-3.5 shrink-0" />}
+          tone="confirm"
+          onClick={() => {
+            void deleteNotebook(target.notebookId);
+            setConfirmDeleteId(null);
+            onClose();
+          }}
+        >
+          再次点击确认删除
+        </ContextMenuItem>
+      ) : (
+        <ContextMenuItem
+          icon={<Trash2 className="w-3.5 h-3.5 shrink-0" />}
+          tone="danger"
+          onClick={() => setConfirmDeleteId(target.notebookId)}
+        >
+          删除此笔记本
+        </ContextMenuItem>
+      )}
+    </>
+  );
+}

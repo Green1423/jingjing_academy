@@ -3,7 +3,6 @@ import { getOrLoadPdfDocument, renderPdfPageToJpeg } from '@/utils/pdfEngine';
 import type {
   MindmapDoc,
   MindmapNode,
-  SlideBlock,
   SlideFrame,
   VisualInspectRequest,
   VisualInspectResult,

@@ -1,0 +1,779 @@
+//! The teaching turn loop (`run_turn`) and the shared LLM retry helper.
+
+use super::*;
+use crate::sessions::session_turn_key;
+use crate::turn_context::build_user_turn_message;
+use crate::turn_narration::sync_final_narration;
+use crate::visual_feedback::strip_visual_inspect_images;
+use chrono::Utc;
+use futures_util::StreamExt;
+use kernel_llm::types::*;
+use kernel_prompt::PromptAssembler;
+use kernel_skills::SkillRegistry;
+use kernel_tools::{AskUserRequest, CommandApprovalRequest, StudyToolContext, StudyUiEffect, SwarmUpdateEvent};
+use kernel_vault::{SessionMessage, StageKind, TeachingMode};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::Instant;
+use tokio::sync::{mpsc, RwLock};
+use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
+
+impl AcademyRuntime {
+    pub async fn run_turn(
+        self: &Arc<Self>,
+        user_prompt: String,
+        is_next_step: bool,
+        branch_parent_step: Option<u32>,
+        notebook_id: Option<String>,
+        session_id: Option<String>,
+        assistant_msg_id: Option<String>,
+        images: Option<Vec<TurnImageInput>>,
+        tx: mpsc::Sender<RuntimeEvent>,
+    ) {
+        let live_doc_snap = self.document.read().await.clone();
+        let origin_doc_id = notebook_id.unwrap_or_else(|| live_doc_snap.id.clone());
+        let origin_session_id = session_id.or_else(|| live_doc_snap.active_session_id.clone());
+        let turn_key = session_turn_key(&origin_doc_id, origin_session_id.as_deref());
+
+        // Only cancel a previous run of THIS EXACT session — NEVER interrupt other sessions or concierge!
+        let (run_id, cancel) = self.register_turn_cancel(&turn_key).await;
+
+        // Automatic pressure compaction strictly scoped to THIS session if context >= 75%
+        if self.telemetry.read().await.context_usage_pct >= 75.0 {
+            if let Ok(report) = self
+                .compact_session(Some(&origin_doc_id), origin_session_id.as_deref())
+                .await
+            {
+                if report.shadowed_messages > 0 {
+                    let _ = tx.send(RuntimeEvent::Compacted { report }).await;
+                }
+            }
+        }
+
+        let prefetched = self
+            .try_apply_prefetched_turn(
+                is_next_step,
+                branch_parent_step,
+                turn_key.clone(),
+                origin_doc_id.clone(),
+                origin_session_id.clone(),
+                assistant_msg_id.clone(),
+                &tx,
+                run_id,
+            )
+            .await;
+        if prefetched {
+            return;
+        }
+
+        self.invalidate_prefetch().await;
+
+        let cfg = self.config.read().await.clone();
+        let turn_num = {
+            let mut tel = self.telemetry.write().await;
+            tel.turn_count += 1;
+            tel.turn_count
+        };
+        let _ = tx.send(RuntimeEvent::TurnStarted { turn: turn_num }).await;
+
+        let mut assembler = PromptAssembler::new();
+        assembler.set_variable("model", &cfg.model);
+        if let Some(parent_step) = branch_parent_step {
+            assembler.register_section(kernel_prompt::PromptSection {
+                name: "mode:branch".into(),
+                order: 500,
+                text: format!(
+                    "当前处于 Step {parent_step} 的非线性分支追问（Step {parent_step}.1）。请直接精炼回答用户卡点（附公式推导），不要推进主线 Step。"
+                ),
+                interpolate: false,
+                complete: false,
+            });
+        }
+
+        // Snapshot an isolated working document for THIS (notebook, session) so concurrent
+        // background sessions never collide with the user navigating to another session or notebook!
+        let doc_snapshot = self
+            .snapshot_turn_doc(&origin_doc_id, origin_session_id.as_deref())
+            .await;
+        let turn_doc = Arc::new(RwLock::new(doc_snapshot.clone()));
+        // Clear previous step's stale bubble at the start of every new turn so Step N's
+        // narration (especially the final step!) is never blocked or shadowed by Step N-1.
+        let mut initial_focus = self.focus.read().await.clone();
+        initial_focus.bubble = None;
+        let turn_focus = Arc::new(RwLock::new(initial_focus));
+
+        let mut session_state = {
+            let states = self.session_states.read().await;
+            states.get(&turn_key).cloned().unwrap_or_else(|| {
+                let mut st = SessionConversationState::default();
+                if let Some(sess) = doc_snapshot
+                    .sessions
+                    .iter()
+                    .find(|s| Some(s.id.as_str()) == origin_session_id.as_deref())
+                {
+                    st.teaching_mode = sess.teaching_mode;
+                    // Hydrate prior turns from persisted session messages on cold reopen (strictly isolated to this session)
+                    let recent_start = sess.messages.len().saturating_sub(16);
+                    for m in &sess.messages[recent_start..] {
+                        if m.role == "user" && !m.text.trim().is_empty() {
+                            st.history.push(Message::user(&m.text));
+                        } else if m.role == "assistant" && !m.text.trim().is_empty() {
+                            st.history.push(Message {
+                                role: MessageRole::Assistant,
+                                content: vec![ContentBlock::Text {
+                                    text: m.text.clone(),
+                                }],
+                                tool_call_id: None,
+                                is_error: Some(false),
+                                source_kind: None,
+                            });
+                        }
+                    }
+                } else {
+                    st.teaching_mode = cfg.teaching_mode;
+                }
+                st
+            })
+        };
+        // Always respect THIS session's own persisted teaching_mode so other sessions never bleed in!
+        let active_teaching_mode = doc_snapshot
+            .sessions
+            .iter()
+            .find(|s| Some(s.id.as_str()) == origin_session_id.as_deref())
+            .map(|s| s.teaching_mode)
+            .unwrap_or(session_state.teaching_mode);
+        session_state.teaching_mode = active_teaching_mode;
+
+        let workspace_root = self
+            .apply_canvas_context(&mut assembler, &doc_snapshot, active_teaching_mode)
+            .await;
+
+        let mut new_msgs: Vec<Message> = Vec::new();
+        if let Ok((is_head, Some(sys_msg))) =
+            assembler.compute_system_update(&mut session_state.committed_prompt)
+        {
+            if is_head {
+                session_state.history.insert(0, sys_msg);
+            } else {
+                new_msgs.push(sys_msg);
+            }
+        }
+        if let Some(ctx_msg) =
+            assembler.compute_runtime_context_delta(&mut session_state.last_runtime_ctx)
+        {
+            new_msgs.push(ctx_msg);
+        }
+        {
+            let reg = self.skills.read().await;
+            if let Some(cat) = reg.render_catalog_delta(&mut session_state.last_skill_hash) {
+                new_msgs.push(Message::user_reminder("skill-catalog", cat));
+            }
+            // Proactive Mode-Aware Skill Injection: ONLY inject the active mode's single skill
+            // (plus any explicitly requested selective_skills from Study Concierge — never dump all!)
+            let mode_skill_name = active_teaching_mode.skill_name();
+            if session_state.last_injected_mode_skill.as_deref() != Some(mode_skill_name) {
+                if let Ok(loaded) = reg.load(mode_skill_name, true) {
+                    new_msgs.push(Message::user_reminder(
+                        "teaching-mode-skill",
+                        SkillRegistry::render_skill_content(&loaded),
+                    ));
+                    session_state.last_injected_mode_skill = Some(mode_skill_name.to_string());
+                }
+                for extra in &cfg.selective_skills {
+                    if extra != mode_skill_name {
+                        if let Ok(loaded) = reg.load(extra, true) {
+                            new_msgs.push(Message::user_reminder(
+                                "concierge-selective-skill",
+                                SkillRegistry::render_skill_content(&loaded),
+                            ));
+                        }
+                    }
+                }
+            }
+            for invoked in reg.resolve_user_gestures(&user_prompt) {
+                new_msgs.push(Message::user_reminder("skill-invocation", invoked));
+            }
+        }
+
+        let user_msg = build_user_turn_message(&user_prompt, images);
+        self.append_session_jsonl("user/message", &serde_json::json!({ "text": user_prompt }));
+        new_msgs.push(user_msg);
+        let my_epoch = self.history_epoch.load(Ordering::SeqCst);
+        session_state.history.extend(new_msgs);
+        let mut local_history = session_state.history.clone();
+
+        let (approval_tx, mut approval_rx) = mpsc::channel::<CommandApprovalRequest>(8);
+        let tx_for_approvals = tx.clone();
+        tokio::spawn(async move {
+            while let Some(req) = approval_rx.recv().await {
+                if tx_for_approvals
+                    .send(RuntimeEvent::CommandApprovalRequired { request: req })
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
+
+        let (ask_tx, mut ask_rx) = mpsc::channel::<AskUserRequest>(8);
+        let tx_for_asks = tx.clone();
+        tokio::spawn(async move {
+            while let Some(req) = ask_rx.recv().await {
+                if tx_for_asks
+                    .send(RuntimeEvent::AskUserRequired { request: req })
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
+
+        let (swarm_tx, mut swarm_rx) = mpsc::channel::<SwarmUpdateEvent>(16);
+        let tx_for_swarm = tx.clone();
+        tokio::spawn(async move {
+            while let Some(update) = swarm_rx.recv().await {
+                if tx_for_swarm
+                    .send(RuntimeEvent::SwarmUpdate { update })
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
+
+        let tool_ctx = StudyToolContext {
+            document: Arc::clone(&turn_doc),
+            skills: Arc::clone(&self.skills),
+            current_focus: Arc::clone(&turn_focus),
+            auth: Arc::clone(&self.auth),
+            http: self.http.clone(),
+            workspace_root,
+            approval_gate: Arc::clone(&self.approval_gate),
+            approval_tx: Some(approval_tx),
+            ask_user_gate: Arc::clone(&self.ask_user_gate),
+            ask_user_tx: Some(ask_tx),
+            llm: Some(Arc::clone(&self.llm)),
+            active_provider: cfg.provider.clone(),
+            active_model: cfg.model.clone(),
+            web_search_provider: cfg.web_search_provider.clone(),
+            swarm_tx: Some(swarm_tx),
+            cards_inserted_this_step: Arc::new(AtomicUsize::new(0)),
+            nodes_inserted_this_step: Arc::new(AtomicUsize::new(0)),
+            prefetch: false,
+        };
+
+        // Proactive Mode-Aware Tool Injection: pass curated tool subset for active TeachingMode
+        let mut mode_tools = self.tools.schemas_for_mode(active_teaching_mode);
+
+        let mut step_committed = false;
+        let mut handover = false;
+        let mut suppress_prefetch = false;
+        let mut lesson_completed = false;
+        let mut launched_stage: Option<StageKind> = None;
+        let mut current_mode = active_teaching_mode;
+        let mut accumulated_text = String::new();
+        let mut accumulated_reasoning = String::new();
+        let mut tool_session_msgs: Vec<SessionMessage> = Vec::new();
+        let asst_msg_id = assistant_msg_id
+            .unwrap_or_else(|| format!("a-bg-{}", &Uuid::new_v4().to_string()[..8]));
+        let mut thinking_started_at: Option<Instant> = None;
+        let mut thinking_duration_sec: Option<f64> = None;
+        let mut visual_inspect_counts: HashMap<String, u8> = HashMap::new();
+
+        for _sub_step in 0..24 {
+            if cancel.is_cancelled() {
+                break;
+            }
+            let req = GenerateRequest {
+                provider: cfg.provider.clone(),
+                model: cfg.model.clone(),
+                messages: local_history.clone(),
+                tools: mode_tools.clone(),
+                max_tokens: max_tokens_for_effort(cfg.reasoning_effort),
+                reasoning_effort: cfg.reasoning_effort,
+                session_id: Some(turn_key.clone()),
+            };
+
+            let started = Instant::now();
+            let mut stream_res = self.run_with_retry(req, cancel.clone()).await;
+            // Graceful fallback for text-only models that reject visual-inspect image blocks:
+            // strip images while keeping the programmatic overflow/overlap diagnostics text and retry once!
+            if let Err(ref e) = stream_res {
+                let err_lower = e.message.to_lowercase();
+                if e.code == LlmFailureCode::InvalidRequest
+                    && (err_lower.contains("image")
+                        || err_lower.contains("vision")
+                        || err_lower.contains("multimodal")
+                        || err_lower.contains("unsupported"))
+                    && strip_visual_inspect_images(&mut local_history)
+                {
+                    let retry_req = GenerateRequest {
+                        provider: cfg.provider.clone(),
+                        model: cfg.model.clone(),
+                        messages: local_history.clone(),
+                        tools: mode_tools.clone(),
+                        max_tokens: max_tokens_for_effort(cfg.reasoning_effort),
+                        reasoning_effort: cfg.reasoning_effort,
+                        session_id: Some(turn_key.clone()),
+                    };
+                    stream_res = self.run_with_retry(retry_req, cancel.clone()).await;
+                }
+            }
+            let mut stream = match stream_res {
+                Ok(s) => s,
+                Err(e) => {
+                    if cancel.is_cancelled() {
+                        self.clear_turn_cancel(&turn_key, run_id).await;
+                        return;
+                    }
+                    if e.code != LlmFailureCode::Aborted && !cancel.is_cancelled() {
+                        let _ = tx
+                            .send(RuntimeEvent::Error {
+                                message: e.to_string(),
+                            })
+                            .await;
+                    }
+                    session_state.history = local_history;
+                    session_state.teaching_mode = current_mode;
+                    self.session_states
+                        .write()
+                        .await
+                        .insert(turn_key.clone(), session_state);
+                    self.clear_turn_cancel(&turn_key, run_id).await;
+                    let _ = tx
+                        .send(RuntimeEvent::TurnFinished {
+                            step_committed: false,
+                            handover: false,
+                            lesson_completed: false,
+                        })
+                        .await;
+                    return;
+                }
+            };
+
+            let mut assembler_blk = BlockAssembler::default();
+            let mut announced_thinking = false;
+            let mut last_usage: Option<TokenUsage> = None;
+            let mut stream_failed = false;
+
+            while let Some(item) = stream.next().await {
+                match item {
+                    Ok(chunk) => {
+                        assembler_blk.push(&chunk);
+                        match &chunk {
+                            StreamChunk::ReasoningDelta { delta, .. } => {
+                                if !announced_thinking {
+                                    announced_thinking = true;
+                                    if thinking_started_at.is_none() {
+                                        thinking_started_at = Some(Instant::now());
+                                    }
+                                    let _ = tx.send(RuntimeEvent::ThinkingStarted).await;
+                                }
+                                accumulated_reasoning.push_str(delta);
+                                let _ = tx
+                                    .send(RuntimeEvent::ReasoningDelta {
+                                        delta: delta.clone(),
+                                    })
+                                    .await;
+                            }
+                            StreamChunk::TextDelta { delta, .. } => {
+                                if let Some(st) = thinking_started_at.take() {
+                                    thinking_duration_sec =
+                                        Some(st.elapsed().as_secs_f64().max(1.0).round());
+                                }
+                                accumulated_text.push_str(delta);
+                                let _ = tx
+                                    .send(RuntimeEvent::TextDelta {
+                                        delta: delta.clone(),
+                                    })
+                                    .await;
+                            }
+                            StreamChunk::ToolCallStart { id, name, .. } => {
+                                let _ = tx
+                                    .send(RuntimeEvent::ToolStarted {
+                                        id: id.clone(),
+                                        name: name.clone(),
+                                    })
+                                    .await;
+                            }
+                            StreamChunk::Usage { usage } => {
+                                last_usage = Some(usage.clone());
+                                let elapsed = started.elapsed().as_secs_f64().max(0.05);
+                                let mut tel = self.telemetry.write().await;
+                                tel.total_tokens = usage.total_tokens();
+                                tel.tokens_per_sec = usage.output_tokens as f64 / elapsed;
+                                tel.cache_hit_pct = usage.cache_hit_rate();
+                                tel.context_usage_pct =
+                                    ((usage.total_tokens() as f64 / 1_048_576.0) * 100.0).min(100.0);
+                                let _ = tx
+                                    .send(RuntimeEvent::Telemetry { stats: tel.clone() })
+                                    .await;
+                            }
+                            _ => {}
+                        }
+                    }
+                    Err(e) => {
+                        if e.code != LlmFailureCode::Aborted && !cancel.is_cancelled() {
+                            let _ = tx
+                                .send(RuntimeEvent::Error {
+                                    message: e.to_string(),
+                                })
+                                .await;
+                        }
+                        // A mid-stream failure is NOT a normal EOF: never turn a partial
+                        // assistant message into tool calls or continue the agent loop.
+                        stream_failed = true;
+                        break;
+                    }
+                }
+            }
+
+            if stream_failed {
+                if cancel.is_cancelled() {
+                    self.clear_turn_cancel(&turn_key, run_id).await;
+                    return;
+                }
+                session_state.history = local_history;
+                session_state.teaching_mode = current_mode;
+                self.session_states
+                    .write()
+                    .await
+                    .insert(turn_key.clone(), session_state);
+                self.clear_turn_cancel(&turn_key, run_id).await;
+                let _ = tx
+                    .send(RuntimeEvent::TurnFinished {
+                        step_committed: false,
+                        handover: false,
+                        lesson_completed: false,
+                    })
+                    .await;
+                return;
+            }
+
+            {
+                let mut tel = self.telemetry.write().await;
+                tel.step_count += 1;
+                let stats_snapshot = tel.clone();
+                drop(tel);
+                let _ = tx
+                    .send(RuntimeEvent::Telemetry {
+                        stats: stats_snapshot.clone(),
+                    })
+                    .await;
+                let nb_id = self.document.read().await.id.clone();
+                self.persist_telemetry(&stats_snapshot, last_usage.as_ref(), Some(&nb_id));
+            }
+
+            let assistant_msg = assembler_blk.into_message();
+            let mut tool_calls: Vec<(String, String, String)> = assistant_msg
+                .content
+                .iter()
+                .filter_map(|b| match b {
+                    ContentBlock::ToolCall {
+                        id,
+                        name,
+                        arguments,
+                    } => Some((id.clone(), name.clone(), arguments.clone())),
+                    _ => None,
+                })
+                .collect();
+            // Stably order concluding tools (`commit_step`, `handover_control`) LAST within
+            // a single tool batch so `stage_point_and_say` and stage edits always run first
+            // and populate `turn_focus.bubble` BEFORE the final step snapshot is frozen!
+            tool_calls.sort_by_key(|(_, name, _)| {
+                if name == "commit_step" || name == "handover_control" {
+                    1u8
+                } else {
+                    0u8
+                }
+            });
+
+            self.append_session_jsonl(
+                "assistant/message",
+                &serde_json::to_value(&assistant_msg).unwrap_or_default(),
+            );
+            local_history.push(assistant_msg.clone());
+            if self.history_epoch.load(Ordering::SeqCst) == my_epoch {
+                self.history.write().await.push(assistant_msg);
+            }
+
+            if tool_calls.is_empty() {
+                break;
+            }
+
+            let mut conclude_now = false;
+            // CRITICAL (Fixes Anthropic HTTP 400): NEVER push user reminders into `self.history`
+            // before ALL `tool_result` blocks for this assistant turn have been pushed!
+            let mut deferred_reminders: Vec<Message> = Vec::new();
+            let mut executed_for_visual: Vec<(String, String)> = Vec::new();
+            for (tc_id, tc_name, tc_args) in tool_calls {
+                if cancel.is_cancelled() {
+                    let aborted_res = Message::tool_result(
+                        &tc_id,
+                        "已由用户中止，跳过该工具调用。",
+                        true,
+                    );
+                    local_history.push(aborted_res.clone());
+                    if self.history_epoch.load(Ordering::SeqCst) == my_epoch {
+                        self.history.write().await.push(aborted_res);
+                    }
+                    continue;
+                }
+                let outcome = self
+                    .tools
+                    .execute_one_allowed(&tc_id, &tc_name, &tc_args, &tool_ctx, current_mode)
+                    .await;
+                if !outcome.is_error {
+                    executed_for_visual.push((tc_name.clone(), tc_args.clone()));
+                }
+                if outcome.concludes_turn {
+                    conclude_now = true;
+                    step_committed = true;
+                }
+                if outcome.suppress_prefetch {
+                    suppress_prefetch = true;
+                }
+                if outcome.concludes_turn && outcome.suppress_prefetch && !outcome.lesson_completed {
+                    handover = true;
+                }
+                if outcome.lesson_completed {
+                    lesson_completed = true;
+                    suppress_prefetch = true;
+                }
+                if let Some(effect) = &outcome.ui_effect {
+                    // When AI invokes `open_teaching_stage`, dynamically switch TeachingMode,
+                    // defer that stage's SKILL.md injection until AFTER all tool_results are pushed,
+                    // and refresh the curated Tool subset mid-turn!
+                    if let StudyUiEffect::OpenStage { stage, .. } = effect {
+                        launched_stage = Some(*stage);
+                        let new_mode = match stage {
+                            StageKind::Mindmap => TeachingMode::MindmapStep,
+                            StageKind::Slide => TeachingMode::SlideStep,
+                            StageKind::Exam => TeachingMode::ExamMode,
+                            StageKind::Flashcard => TeachingMode::FlashcardMode,
+                            StageKind::Canvas | StageKind::None => TeachingMode::CanvasStep,
+                        };
+                        current_mode = new_mode;
+                        if self.history_epoch.load(Ordering::SeqCst) == my_epoch {
+                            let mut cfg_w = self.config.write().await;
+                            cfg_w.teaching_mode = new_mode;
+                        }
+                        mode_tools = self.tools.schemas_for_mode(new_mode);
+                        let reg = self.skills.read().await;
+                        let skill_name = new_mode.skill_name();
+                        if let Ok(loaded) = reg.load(skill_name, true) {
+                            deferred_reminders.push(Message::user_reminder(
+                                "teaching-mode-skill",
+                                SkillRegistry::render_skill_content(&loaded),
+                            ));
+                            session_state.last_injected_mode_skill = Some(skill_name.to_string());
+                        }
+                    }
+                    let _ = tx
+                        .send(RuntimeEvent::UiEffect {
+                            effect: effect.clone(),
+                        })
+                        .await;
+                }
+                tool_session_msgs.push(SessionMessage {
+                    id: format!("t-{}", outcome.tool_call_id),
+                    role: "tool".into(),
+                    text: outcome.content.clone(),
+                    reasoning: None,
+                    tool_name: Some(outcome.tool_name.clone()),
+                    is_error: Some(outcome.is_error),
+                    branch_label: None,
+                    launched_stage: None,
+                    is_lesson_completed: None,
+                    next_suggestions: None,
+                    thinking_duration_sec: None,
+                    created_at: Utc::now(),
+                });
+                let tool_res_msg = Message::tool_result(
+                    &outcome.tool_call_id,
+                    &outcome.content,
+                    outcome.is_error,
+                );
+                local_history.push(tool_res_msg.clone());
+                if self.history_epoch.load(Ordering::SeqCst) == my_epoch {
+                    self.history.write().await.push(tool_res_msg);
+                }
+                let _ = tx.send(RuntimeEvent::ToolFinished { outcome }).await;
+            }
+            if !deferred_reminders.is_empty() {
+                local_history.extend(deferred_reminders.clone());
+                if self.history_epoch.load(Ordering::SeqCst) == my_epoch {
+                    self.history.write().await.extend(deferred_reminders);
+                }
+            }
+
+            // Persist incremental stage progress back to originating notebook & session
+            let tdoc_snap = turn_doc.read().await.clone();
+            self.persist_turn_doc_update(
+                &tdoc_snap,
+                &origin_doc_id,
+                origin_session_id.as_deref(),
+                launched_stage,
+                Some(current_mode),
+                &[],
+            )
+            .await;
+
+            // Visual self-correction feedback loop: right after building/editing a Slide page or Mindmap,
+            // request a live rendered PNG + overflow diagnostics from the frontend and inject it for the model!
+            if !conclude_now && !cancel.is_cancelled() && !executed_for_visual.is_empty() {
+                let visual_msgs = self
+                    .collect_visual_feedback_messages(
+                        &executed_for_visual,
+                        &tdoc_snap,
+                        &mut visual_inspect_counts,
+                        &tx,
+                    )
+                    .await;
+                if !visual_msgs.is_empty() {
+                    local_history.extend(visual_msgs.clone());
+                    if self.history_epoch.load(Ordering::SeqCst) == my_epoch {
+                        self.history.write().await.extend(visual_msgs);
+                    }
+                }
+            }
+
+            if conclude_now {
+                break;
+            }
+        }
+
+        // A replaced/stopped run must not persist stale stage/messages or emit a late
+        // TurnFinished (it would clear the newer run's UI flags).
+        if cancel.is_cancelled() {
+            self.clear_turn_cancel(&turn_key, run_id).await;
+            return;
+        }
+
+        // Persist final turn messages + stage snapshot durably (survives switching sessions OR notebooks!)
+        let mut final_persisted_msgs = Vec::new();
+        let mut final_tdoc = turn_doc.read().await.clone();
+
+        sync_final_narration(
+            &accumulated_text,
+            lesson_completed,
+            step_committed,
+            &mut final_tdoc,
+            &turn_doc,
+            &turn_focus,
+            &tx,
+        )
+        .await;
+
+        let fallback_bubble = final_tdoc
+            .steps
+            .last()
+            .and_then(|s| s.focus.bubble.clone())
+            .unwrap_or_default();
+        let final_text = if accumulated_text.trim().is_empty() && !fallback_bubble.trim().is_empty() {
+            fallback_bubble
+        } else {
+            accumulated_text
+        };
+        if !final_text.trim().is_empty() || !accumulated_reasoning.trim().is_empty() || !tool_session_msgs.is_empty() {
+            final_persisted_msgs.push(SessionMessage {
+                id: asst_msg_id,
+                role: "assistant".into(),
+                text: final_text,
+                reasoning: if accumulated_reasoning.is_empty() {
+                    None
+                } else {
+                    Some(accumulated_reasoning)
+                },
+                tool_name: None,
+                is_error: None,
+                branch_label: branch_parent_step.map(|s| format!("Step {s}.1")),
+                launched_stage,
+                is_lesson_completed: if lesson_completed { Some(true) } else { None },
+                next_suggestions: final_tdoc
+                    .steps
+                    .last()
+                    .map(|s| s.next_suggestions.clone())
+                    .filter(|v| !v.is_empty()),
+                thinking_duration_sec,
+                created_at: Utc::now(),
+            });
+            final_persisted_msgs.extend(tool_session_msgs);
+        }
+
+        self.persist_turn_doc_update(
+            &final_tdoc,
+            &origin_doc_id,
+            origin_session_id.as_deref(),
+            launched_stage,
+            Some(current_mode),
+            &final_persisted_msgs,
+        )
+        .await;
+
+        // Save per-session LLM conversation state for future turns on this session
+        session_state.history = local_history.clone();
+        session_state.teaching_mode = current_mode;
+        self.session_states
+            .write()
+            .await
+            .insert(turn_key.clone(), session_state);
+        if self.history_epoch.load(Ordering::SeqCst) == my_epoch {
+            *self.history.write().await = local_history.clone();
+            *self.focus.write().await = turn_focus.read().await.clone();
+        }
+        self.clear_turn_cancel(&turn_key, run_id).await;
+
+        let _ = tx
+            .send(RuntimeEvent::TurnFinished {
+                step_committed,
+                handover,
+                lesson_completed,
+            })
+            .await;
+
+        if step_committed
+            && !suppress_prefetch
+            && cfg.prefetch_next_step
+            && !cancel.is_cancelled()
+            && self.history_epoch.load(Ordering::SeqCst) == my_epoch
+        {
+            self.maybe_spawn_prefetch(
+                turn_key.clone(),
+                current_mode,
+                final_tdoc.clone(),
+                turn_focus.read().await.clone(),
+                local_history.clone(),
+                tx,
+            )
+            .await;
+        }
+    }
+
+    pub(crate) async fn run_with_retry(
+        &self,
+        req: GenerateRequest,
+        cancel: CancellationToken,
+    ) -> Result<kernel_llm::ChunkStream, LlmError> {
+        let mut delay_ms = 500u64;
+        for attempt in 0..3 {
+            match self.llm.stream(req.clone(), cancel.clone()).await {
+                Ok(s) => return Ok(s),
+                Err(e) if e.code.is_retryable() && attempt < 2 => {
+                    tokio::select! {
+                        _ = cancel.cancelled() => return Err(LlmError::new(LlmFailureCode::Aborted, "Cancelled")),
+                        _ = tokio::time::sleep(std::time::Duration::from_millis(delay_ms)) => {}
+                    }
+                    delay_ms = (delay_ms * 2).min(10_000);
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        Err(LlmError::new(LlmFailureCode::Server, "Exhausted retries"))
+    }
+}

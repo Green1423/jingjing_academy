@@ -224,7 +224,28 @@ async fn open_edge_ws(
 
 /// Synthesizes text to MP3 bytes (`audio/mpeg`) via Microsoft Edge Neural TTS WebSocket endpoint
 /// using the latest `Sec-MS-GEC` v2 protocol + automatic server clock-skew retry + proxy fallback.
+///
+/// Microsoft's read-aloud endpoint occasionally resets a freshly opened WebSocket
+/// (os error 10054) or drops the stream before `Path:turn.end`. Those are transient:
+/// retry a few times with a fresh connection and freshly computed GEC token before
+/// surfacing an error to the UI.
 pub async fn synthesize_edge_tts(text: &str, voice_raw: &str) -> Result<Vec<u8>, String> {
+    const MAX_ATTEMPTS: u32 = 3;
+    let mut last_error = String::new();
+    for attempt in 0..MAX_ATTEMPTS {
+        match synthesize_edge_tts_once(text, voice_raw).await {
+            Ok(mp3) if !mp3.is_empty() => return Ok(mp3),
+            Ok(_) => last_error = "Edge TTS returned empty audio stream".into(),
+            Err(e) => last_error = e,
+        }
+        if attempt + 1 < MAX_ATTEMPTS {
+            tokio::time::sleep(std::time::Duration::from_millis(400 * (attempt as u64 + 1))).await;
+        }
+    }
+    Err(format!("{last_error}（已自动重试 {MAX_ATTEMPTS} 次）"))
+}
+
+async fn synthesize_edge_tts_once(text: &str, voice_raw: &str) -> Result<Vec<u8>, String> {
     let voice = normalize_edge_voice(voice_raw);
     let lang = voice_locale(&voice);
     let host = "speech.platform.bing.com";
@@ -262,8 +283,12 @@ pub async fn synthesize_edge_tts(text: &str, voice_raw: &str) -> Result<Vec<u8>,
         "X-Timestamp:{timestamp}\r\nContent-Type:application/json; charset=utf-8\r\nPath:speech.config\r\n\r\n\
          {{\"context\":{{\"synthesis\":{{\"audio\":{{\"metadataoptions\":{{\"sentenceBoundaryEnabled\":\"false\",\"wordBoundaryEnabled\":\"false\"}},\"outputFormat\":\"audio-24khz-48kbitrate-mono-mp3\"}}}}}}}}"
     );
-    ws.send(WsMessage::Text(config_msg.into()))
+    tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        ws.send(WsMessage::Text(config_msg.into())),
+    )
         .await
+        .map_err(|_| "Edge TTS send config timed out".to_string())?
         .map_err(|e| format!("Edge TTS send config failed: {e}"))?;
 
     let req_id = Uuid::new_v4().simple().to_string();
@@ -274,12 +299,17 @@ pub async fn synthesize_edge_tts(text: &str, voice_raw: &str) -> Result<Vec<u8>,
          <voice name='{voice}'><prosody pitch='+0Hz' rate='+0%' volume='+0%'>{escaped}</prosody></voice>\
          </speak>"
     );
-    ws.send(WsMessage::Text(ssml_msg.into()))
+    tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        ws.send(WsMessage::Text(ssml_msg.into())),
+    )
         .await
+        .map_err(|_| "Edge TTS send SSML timed out".to_string())?
         .map_err(|e| format!("Edge TTS send SSML failed: {e}"))?;
 
     let mut mp3_bytes: Vec<u8> = Vec::with_capacity(32_768);
-    let read_res = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+    let mut completed = false;
+    let read_res = tokio::time::timeout(std::time::Duration::from_secs(45), async {
         while let Some(msg) = ws.next().await {
             match msg {
                 Ok(WsMessage::Binary(bin)) => {
@@ -289,6 +319,7 @@ pub async fn synthesize_edge_tts(text: &str, voice_raw: &str) -> Result<Vec<u8>,
                 }
                 Ok(WsMessage::Text(txt)) => {
                     if txt.contains("Path:turn.end") {
+                        completed = true;
                         break;
                     }
                 }
@@ -308,6 +339,9 @@ pub async fn synthesize_edge_tts(text: &str, voice_raw: &str) -> Result<Vec<u8>,
         Err(_) => return Err("Edge TTS synthesis timed out".into()),
     }
 
+    if !completed {
+        return Err("Edge TTS stream ended before Path:turn.end (connection reset or closed early)".into());
+    }
     if mp3_bytes.is_empty() {
         return Err("Edge TTS returned empty audio stream".into());
     }

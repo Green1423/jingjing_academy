@@ -1,0 +1,288 @@
+import { useEffect, useRef, useState } from 'react';
+import type { FormEvent } from 'react';
+import { useAcademyStore } from '@/store/useAcademyStore';
+import type { StageKind } from '@/types/models';
+import { clampMenuPosition } from './clampMenuPosition';
+import { readContextTargetData, resolveContextTarget } from './resolveContextTarget';
+import type { ContextMenuState, RenamingSessionState, SessionTarget } from './types';
+
+/**
+ * Owns the context-menu lifecycle, target resolution, text-ask form state, and
+ * document mutations triggered from the menu. Presentational menu items receive
+ * the callbacks they need from the returned controller.
+ */
+export function useAppContextMenuController() {
+  const store = useAcademyStore();
+  const {
+    viewMode,
+    activeSessionId,
+    doc,
+    notebooks,
+    pendingTextAsk,
+    setChatDrawerOpen,
+    setSelectedCardId,
+    setSelectedMindmapNodeId,
+    setSelectedSlideBlockId,
+    openTextAsk,
+    closeTextAsk,
+    askRegionAndPin,
+    sendPrompt,
+    mutateDocument,
+    showToast,
+  } = store;
+
+  const [menu, setMenu] = useState<ContextMenuState | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [renamingSession, setRenamingSession] = useState<RenamingSessionState | null>(null);
+  const [textQuestion, setTextQuestion] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  const activeSession =
+    viewMode === 'session'
+      ? (doc.sessions ?? []).find((s) => s.id === activeSessionId) ?? null
+      : null;
+  const activeStage: StageKind = activeSession?.activeStage ?? 'none';
+
+  const closeMenu = () => setMenu(null);
+
+  useEffect(() => {
+    const onContextMenu = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      // Preserve native OS copy/paste menu inside editable inputs
+      if (target.closest('input, textarea, [contenteditable="true"]')) {
+        return;
+      }
+
+      e.preventDefault();
+      const data = readContextTargetData(target);
+
+      // Auto-select whichever stage object sits directly under the mouse pointer
+      if (data.cardId) setSelectedCardId(data.cardId);
+      if (data.mindmapNodeId) setSelectedMindmapNodeId(data.mindmapNodeId);
+      if (data.slideBlockId) setSelectedSlideBlockId(data.slideBlockId);
+
+      const resolved = resolveContextTarget({
+        data,
+        doc,
+        notebooks,
+        viewMode,
+        activeStage,
+      });
+      const position = clampMenuPosition(e.clientX, e.clientY);
+
+      setConfirmDeleteId(null);
+      setMenu({ ...position, target: resolved });
+    };
+
+    const onClose = (e: Event) => {
+      if (e.type === 'keydown' && (e as KeyboardEvent).key !== 'Escape') return;
+      if (e.type === 'mousedown' && menuRef.current?.contains(e.target as Node)) return;
+      setMenu(null);
+    };
+
+    window.addEventListener('contextmenu', onContextMenu);
+    window.addEventListener('mousedown', onClose);
+    window.addEventListener('keydown', onClose);
+    window.addEventListener('scroll', onClose, true);
+    return () => {
+      window.removeEventListener('contextmenu', onContextMenu);
+      window.removeEventListener('mousedown', onClose);
+      window.removeEventListener('keydown', onClose);
+      window.removeEventListener('scroll', onClose, true);
+    };
+  }, [
+    doc,
+    notebooks,
+    viewMode,
+    activeStage,
+    setSelectedCardId,
+    setSelectedMindmapNodeId,
+    setSelectedSlideBlockId,
+  ]);
+
+  const handleOpenTextAskFromMenu = (text: string, cardId: string | null) => {
+    if (!menu || !text) return;
+    let flowX: number | undefined;
+    let flowY: number | undefined;
+    if (cardId) {
+      const card = doc.cards.find((c) => c.id === cardId);
+      if (card) {
+        flowX = card.x + card.width - 40;
+        flowY = card.y + 18;
+      }
+    }
+    openTextAsk({
+      screenX: Math.max(12, Math.min(menu.x, window.innerWidth - 360)),
+      screenY: Math.max(56, Math.min(menu.y, window.innerHeight - 280)),
+      selectedText: text,
+      stageKind: activeStage,
+      flowX,
+      flowY,
+    });
+    setTextQuestion('');
+    closeMenu();
+  };
+
+  const handleSubmitTextAsk = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!pendingTextAsk || !textQuestion.trim() || submitting) return;
+    setSubmitting(true);
+    try {
+      const q = textQuestion.trim();
+      const sel = pendingTextAsk.selectedText;
+      if (pendingTextAsk.stageKind !== 'none' && activeStage !== 'none') {
+        const pinX = pendingTextAsk.flowX ?? 260;
+        const pinY = pendingTextAsk.flowY ?? 120;
+        await askRegionAndPin({
+          x: pinX,
+          y: pinY,
+          question: q,
+          askMode: 'text',
+          selectedText: sel,
+        });
+      } else {
+        await sendPrompt(`针对以下选中内容：\n> ${sel}\n\n${q}`, false, null);
+      }
+      closeTextAsk();
+      setTextQuestion('');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const askTutor = (prompt: string) => {
+    setChatDrawerOpen(true);
+    void sendPrompt(prompt, false, null);
+  };
+
+  const startRenamingSession = (target: SessionTarget) => {
+    setRenamingSession({
+      id: target.sessionId,
+      draft: target.title,
+      x: Math.max(12, Math.min(menu?.x ?? 100, window.innerWidth - 300)),
+      y: Math.max(56, Math.min(menu?.y ?? 100, window.innerHeight - 160)),
+    });
+    closeMenu();
+  };
+
+  const adjustSlideBlockFont = (blockId: string, delta: number) => {
+    mutateDocument((d) => ({
+      ...d,
+      slideDeck: {
+        ...d.slideDeck,
+        frames: d.slideDeck.frames.map((f) => ({
+          ...f,
+          blocks: f.blocks.map((b) =>
+            b.id === blockId
+              ? {
+                  ...b,
+                  fontScale: Math.max(
+                    0.65,
+                    Math.min(1.8, Number(((b.fontScale ?? 1) + delta).toFixed(2))),
+                  ),
+                }
+              : b,
+          ),
+        })),
+      },
+    }));
+  };
+
+  const deleteSlideBlock = (blockId: string) => {
+    mutateDocument((d) => ({
+      ...d,
+      slideDeck: {
+        ...d.slideDeck,
+        frames: d.slideDeck.frames.map((f) => ({
+          ...f,
+          blocks: f.blocks.filter((b) => b.id !== blockId),
+        })),
+      },
+    }));
+    setSelectedSlideBlockId(null);
+    showToast('已删除此 Slide 内容块');
+  };
+
+  const addBlankSlideAfter = (idx: number) => {
+    const newId = `frame-${Date.now().toString(36)}`;
+    mutateDocument((d) => {
+      const next = [...d.slideDeck.frames];
+      next.splice(idx + 1, 0, {
+        id: newId,
+        title: `新页面 ${next.length + 1}`,
+        blocks: [
+          {
+            id: `blk-${Date.now().toString(36)}`,
+            x: 96,
+            y: 96,
+            width: 1728,
+            height: 160,
+            revealOrder: 0,
+            content: { kind: 'text', markdown: `# 新页面 ${next.length + 1}` },
+          },
+        ],
+      });
+      return { ...d, slideDeck: { ...d.slideDeck, frames: next } };
+    });
+    showToast('已插入新幻灯片页');
+  };
+
+  const duplicateSlideAt = (idx: number) => {
+    mutateDocument((d) => {
+      const src = d.slideDeck.frames[idx];
+      if (!src) return d;
+      const copy = {
+        ...src,
+        id: `frame-${Date.now().toString(36)}`,
+        title: `${src.title} (副本)`,
+        blocks: src.blocks.map((b, bi) => ({
+          ...b,
+          id: `blk-${Date.now().toString(36)}-${bi}`,
+        })),
+      };
+      const next = [...d.slideDeck.frames];
+      next.splice(idx + 1, 0, copy);
+      return { ...d, slideDeck: { ...d.slideDeck, frames: next } };
+    });
+    showToast('已复制该幻灯片页');
+  };
+
+  const deleteSlideAt = (idx: number) => {
+    if (doc.slideDeck.frames.length <= 1) return;
+    mutateDocument((d) => ({
+      ...d,
+      slideDeck: {
+        ...d.slideDeck,
+        frames: d.slideDeck.frames.filter((_, i) => i !== idx),
+      },
+    }));
+    showToast('已删除该幻灯片页');
+  };
+
+  return {
+    store,
+    menu,
+    menuRef,
+    confirmDeleteId,
+    setConfirmDeleteId,
+    renamingSession,
+    setRenamingSession,
+    textQuestion,
+    setTextQuestion,
+    submitting,
+    closeMenu,
+    handleOpenTextAskFromMenu,
+    handleSubmitTextAsk,
+    askTutor,
+    startRenamingSession,
+    adjustSlideBlockFont,
+    deleteSlideBlock,
+    addBlankSlideAfter,
+    duplicateSlideAt,
+    deleteSlideAt,
+  };
+}
+
+export type AppContextMenuController = ReturnType<typeof useAppContextMenuController>;

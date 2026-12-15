@@ -1,0 +1,104 @@
+import { BookMarked, FolderOpen, LayoutGrid, Plus, Trash2 } from 'lucide-react';
+
+interface HubHeaderProps {
+  title: string;
+  sourceCount: number;
+  importing: boolean;
+  confirmDelete: boolean;
+  onCreateNew: () => void;
+  onTriggerUpload: () => void;
+  onOpenPaste: () => void;
+  onRequestDelete: () => void;
+  onConfirmDelete: () => void;
+  onCancelDelete: () => void;
+}
+
+/** Notebook title area and the Hub-level create/upload/delete actions. */
+export function HubHeader({
+  title,
+  sourceCount,
+  importing,
+  confirmDelete,
+  onCreateNew,
+  onTriggerUpload,
+  onOpenPaste,
+  onRequestDelete,
+  onConfirmDelete,
+  onCancelDelete,
+}: HubHeaderProps) {
+  return (
+    <div className="flex items-start justify-between gap-3">
+      <div className="space-y-2.5 min-w-0">
+        <div className="w-10 h-11 rounded-xl bg-gradient-to-br from-[#8b6fd9] to-[#4c3a7d] border border-white/15 shadow-md flex items-center justify-center relative overflow-hidden">
+          <div className="absolute left-0 inset-y-0 w-1.5 bg-black/25" />
+          <BookMarked className="w-5 h-5 text-white/95" />
+        </div>
+        <h1 className="text-2xl md:text-3xl font-semibold tracking-tight truncate">
+          {title}
+        </h1>
+      </div>
+
+      <div className="flex items-center gap-2 shrink-0 mt-1 flex-wrap justify-end">
+        <button
+          type="button"
+          onClick={onCreateNew}
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs md:text-[13px] font-medium bg-[var(--md-sys-color-surface-container-high)] hover:bg-[var(--md-sys-color-surface-container-highest)] border border-[var(--md-sys-color-outline-variant)] transition-colors"
+          title="新建空画布、空草图或导入学习资料"
+        >
+          <LayoutGrid className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)]" />
+          <span>新建</span>
+        </button>
+        <button
+          type="button"
+          disabled={importing}
+          onClick={onTriggerUpload}
+          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs md:text-[13px] font-medium bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] hover:opacity-90 border border-[var(--md-sys-color-primary)]/30 transition-colors"
+        >
+          <FolderOpen className="w-3.5 h-3.5" />
+          <span>{importing ? '上传中...' : '添加学习文件'}</span>
+          {sourceCount > 0 && (
+            <span className="ml-0.5 px-1.5 py-0.2 rounded-full text-[10.5px] bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)]">
+              {sourceCount}
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
+          onClick={onOpenPaste}
+          className="p-2 rounded-full bg-[var(--md-sys-color-surface-container-high)] hover:bg-[var(--md-sys-color-surface-container-highest)] border border-[var(--md-sys-color-outline-variant)] transition-colors"
+          title="粘贴链接或文本摘录"
+        >
+          <Plus className="w-3.5 h-3.5" />
+        </button>
+        {confirmDelete ? (
+          <div className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-red-500/15 border border-red-400/40 text-xs">
+            <span className="text-red-300 font-medium px-1">确认删除？</span>
+            <button
+              type="button"
+              onClick={onConfirmDelete}
+              className="px-2 py-0.5 rounded-full bg-red-500 text-white hover:bg-red-600 transition-colors"
+            >
+              删除
+            </button>
+            <button
+              type="button"
+              onClick={onCancelDelete}
+              className="px-2 py-0.5 rounded-full bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)]"
+            >
+              取消
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={onRequestDelete}
+            className="p-2 rounded-full bg-[var(--md-sys-color-surface-container-high)] hover:bg-red-500/15 text-[var(--md-sys-color-on-surface-variant)] hover:text-red-300 border border-[var(--md-sys-color-outline-variant)] transition-colors"
+            title="删除当前笔记本"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}

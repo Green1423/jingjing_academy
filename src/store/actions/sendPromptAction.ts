@@ -1,0 +1,759 @@
+/** 教学回合 sendPrompt：附件持久化、RuntimeEvent 流处理与回合收尾。（自 useAcademyStore.ts 原样拆分，动作体保持原逻辑） */
+import type { ChatDrawerItem, NotebookSource, RuntimeEvent, StageKind } from '@/types/models';
+import { autoLayoutCards, hasCardOverlaps } from '@/utils/canvasLayout';
+import { fulfillVisualInspectRequest } from '@/utils/visualRender';
+import { shouldUseSocraticModal } from '@/utils/socratic';
+import { buildTurnPayloadFromAttachments } from '@/utils/attachments';
+import * as api from '@/api/kernel';
+import {
+  inferStageFromTool,
+  isAbortErrorMessage,
+  pickStableNarration,
+  sessionTurnKey,
+  syncWorkingStageIntoSession,
+} from '../documentHelpers';
+import type { AcademyStore } from '../types';
+import type { StoreActionContext } from '../actionContext';
+
+export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
+  AcademyStore,
+  | 'sendPrompt'
+> => ({
+  sendPrompt: async (prompt, isNextStep = false, branchStep = null, explicitImages, attachments) => {
+    const resolved = buildTurnPayloadFromAttachments(prompt, attachments ?? []);
+    const allImages = [...(explicitImages ?? []), ...resolved.images];
+    let trimmed = resolved.modelPrompt.trim();
+    if (!trimmed && allImages.length === 0) return;
+
+    const originSessionId = get().activeSessionId;
+    const originNotebookId = get().doc.id;
+
+    // Persist newly uploaded attachments (photos, images, PDFs, Office docs, Markdown, code)
+    // into Vault & `doc.sources`; skip re-uploading attachments reused from existing `doc.sources`!
+    if ((attachments ?? []).length > 0) {
+      const newlySaved: NotebookSource[] = [];
+      const reusedSources: NotebookSource[] = [];
+      for (const att of attachments ?? []) {
+        if (att.existingSourceId) {
+          const existing = (get().doc.sources ?? []).find((s) => s.id === att.existingSourceId);
+          if (existing) reusedSources.push(existing);
+          continue;
+        }
+        if (!att.base64Data) continue;
+        try {
+          const saved = await api.saveUploadedStudyMaterial(
+            originNotebookId,
+            att.name,
+            att.mediaType || null,
+            att.base64Data,
+          );
+          newlySaved.push(saved);
+        } catch (e) {
+          console.warn('Save uploaded attachment to sources failed:', e);
+        }
+      }
+      if (newlySaved.length > 0) {
+        set((s) => {
+          if (s.doc.id !== originNotebookId) return {};
+          return {
+            doc: {
+              ...s.doc,
+              revision: s.doc.revision + 1,
+              sources: [...newlySaved, ...(s.doc.sources ?? [])],
+            },
+          };
+        });
+      }
+      const allAttachedSources = [...newlySaved, ...reusedSources];
+      if (allAttachedSources.length > 0) {
+        const refs = allAttachedSources
+          .map((src) =>
+            src.kind === 'pdf'
+              ? `- 《${src.title}》（sourceId: \`${src.id}\`, PDF — 如含公式/图表/扫描页请调用 \`read_pdf_pages\` 截图视觉精读）`
+              : `- 《${src.title}》（sourceId: \`${src.id}\`, ${src.kind}）`,
+          )
+          .join('\n');
+        trimmed = `${trimmed}\n\n[本轮引用的学习资料库文件，可按 sourceId 读取：\n${refs}]`;
+      }
+    }
+    const originSessionTitle =
+      (get().doc.sessions ?? []).find((s) => s.id === originSessionId)?.title ?? '学习会话';
+    const turnKey = sessionTurnKey(originNotebookId, originSessionId);
+    const isViewingOrigin = (s: AcademyStore) =>
+      s.doc.id === originNotebookId && s.activeSessionId === originSessionId;
+
+    const clearTurnFlags = (s: AcademyStore) => {
+      const nextRunning = { ...s.runningTurns };
+      delete nextRunning[turnKey];
+      const nextThinking = { ...s.thinkingTurns };
+      delete nextThinking[turnKey];
+      const nextStreaming = { ...s.streamingMsgByTurn };
+      delete nextStreaming[turnKey];
+      return {
+        runningTurns: nextRunning,
+        thinkingTurns: nextThinking,
+        streamingMsgByTurn: nextStreaming,
+        runningSessionId: s.runningSessionId === originSessionId ? null : s.runningSessionId,
+      };
+    };
+
+    const patchOriginMessages = (
+      s: AcademyStore,
+      fn: (msgs: ChatDrawerItem[]) => ChatDrawerItem[],
+    ): Pick<AcademyStore, 'chatItems' | 'doc'> => {
+      const sameNb = s.doc.id === originNotebookId;
+      const viewing = isViewingOrigin(s);
+      const nextChatItems = viewing ? fn(s.chatItems) : s.chatItems;
+      if (!sameNb || !originSessionId) {
+        return { chatItems: nextChatItems, doc: s.doc };
+      }
+      const nextSessions = (s.doc.sessions ?? []).map((sess) => {
+        if (sess.id !== originSessionId) return sess;
+        const base = viewing ? s.chatItems : sess.messages;
+        return {
+          ...sess,
+          messages: fn(base),
+          updatedAt: new Date().toISOString(),
+        };
+      });
+      return {
+        chatItems: nextChatItems,
+        doc: { ...s.doc, sessions: nextSessions },
+      };
+    };
+
+    const userItem: ChatDrawerItem = {
+      id: `u-${Date.now()}`,
+      role: 'user',
+      text: resolved.displayText || trimmed,
+      branchLabel: branchStep ? `Step ${branchStep}.1` : undefined,
+      attachments: resolved.previews.length > 0 ? resolved.previews : undefined,
+      createdAt: new Date().toISOString(),
+    };
+    const assistantId = `a-${Date.now() + 1}`;
+    const assistantPlaceholder: ChatDrawerItem = {
+      id: assistantId,
+      role: 'assistant',
+      text: '',
+      reasoning: '',
+      branchLabel: branchStep ? `Step ${branchStep}.1` : undefined,
+      createdAt: new Date().toISOString(),
+    };
+
+    set((s) => ({
+      isRunning: true,
+      runningSessionId: originSessionId,
+      runningTurns: { ...s.runningTurns, [turnKey]: true },
+      thinkingTurns: { ...s.thinkingTurns, [turnKey]: true },
+      streamingMsgByTurn: { ...s.streamingMsgByTurn, [turnKey]: assistantId },
+      // Reset per-turn bubble tracker so the new step's narration is NEVER blocked by Step N-1's bubble!
+      focusBubbleByTurn: { ...s.focusBubbleByTurn, [turnKey]: null },
+      isThinking: true,
+      streamingAssistantId: assistantId,
+      focusPose: 'thinking',
+      // Keep previous narration smoothly until the new step's `stage_point_and_say` arrives so captions never flash/disappear!
+      focusBubble: s.stepMode ? s.focusBubble : null,
+      handoverActive: false,
+      handoverTitle: null,
+      handoverQuestions: [],
+      socraticModalOpen: false,
+      lessonCompleted: false,
+      lessonNextSuggestions: [],
+      activeBranchStep: branchStep,
+      ...patchOriginMessages(s, (msgs) => [...msgs, userItem, assistantPlaceholder]),
+    }));
+
+    // Persist user message immediately so background persistence stays in sync if user navigates away
+    void api.saveDocument(get().doc);
+
+    if (!api.isTauriRuntime()) {
+      // Clean preview simulation when running in pure Vite browser outside Tauri
+      await new Promise((r) => setTimeout(r, 650));
+      let simStage: StageKind | undefined;
+      if (/导图|思维导图|mindmap|梳理/i.test(trimmed)) simStage = 'mindmap';
+      else if (/slide|幻灯片|ppt|分镜/i.test(trimmed)) simStage = 'slide';
+      else if (/画布|推导|公式|一步步|canvas/i.test(trimmed)) simStage = 'canvas';
+
+      const replyText = simStage
+        ? `好的！针对你的问题，我按需为你拉起了**${
+            simStage === 'canvas' ? '自由画布' : simStage === 'mindmap' ? '思维导图' : 'Slide 分镜'
+          }**单一讲解板块（不会一次性堆叠其他未请求的板块）。在桌面端或 Android 端接入 DeepSeek / opencode-go 后，我会在此板块里逐步为你推演！`
+        : '收到！我们可以在当前对话里先梳理清楚思路；如果你希望我用**自由画布**、**思维导图**或 **Slide** 中的某一种方式带你一步步可视化讲解，随时告诉我，我会在对话中按需拉起对应的单一板块！';
+
+      if (simStage && isViewingOrigin(get())) {
+        get().launchStageForSession(simStage, '根据当前对话需求按需拉起');
+      }
+
+      set((s) => {
+        const patched = patchOriginMessages(s, (msgs) =>
+          msgs.map((it) =>
+            it.id === assistantId
+              ? {
+                  ...it,
+                  reasoning: '分析用户提问意图 → 决定是否按需拉起单一讲解板块（严禁一次生成多种板块）。',
+                  thinkingDurationSec: 1,
+                  text: replyText,
+                  launchedStage: simStage,
+                }
+              : it,
+          ),
+        );
+        const viewing = isViewingOrigin(s);
+        return {
+          ...patched,
+          ...clearTurnFlags(s),
+          ...(viewing
+            ? {
+                isRunning: false,
+                isThinking: false,
+                streamingAssistantId: null,
+                focusPose: 'explaining' as const,
+                focusBubble: simStage ? '已为你拉起专属讲解舞台！' : null,
+              }
+            : {}),
+        };
+      });
+      return;
+    }
+
+    let thinkingStartedAt: number | null = null;
+    let thinkingFinalized = false;
+    const finalizeThinkingIfNeeded = () => {
+      if (thinkingStartedAt !== null && !thinkingFinalized) {
+        thinkingFinalized = true;
+        const durationSec = Math.max(1, Math.round((Date.now() - thinkingStartedAt) / 1000));
+        set((s) =>
+          patchOriginMessages(s, (msgs) =>
+            msgs.map((it) =>
+              it.id === assistantId ? { ...it, thinkingDurationSec: durationSec } : it,
+            ),
+          ),
+        );
+      }
+    };
+
+    try {
+      await api.runAgentTurn(
+        trimmed,
+        isNextStep,
+        branchStep,
+        (ev: RuntimeEvent) => {
+          switch (ev.type) {
+          case 'thinking-started':
+            if (thinkingStartedAt === null) thinkingStartedAt = Date.now();
+            thinkingFinalized = false;
+            set((s) => ({
+              thinkingTurns: { ...s.thinkingTurns, [turnKey]: true },
+              ...(isViewingOrigin(s) ? { isThinking: true, focusPose: 'thinking' } : {}),
+            }));
+            break;
+          case 'reasoning-delta':
+            if (thinkingStartedAt === null) thinkingStartedAt = Date.now();
+            thinkingFinalized = false;
+            set((s) => {
+              const patched = patchOriginMessages(s, (msgs) =>
+                msgs.map((it) =>
+                  it.id === assistantId
+                    ? { ...it, reasoning: (it.reasoning ?? '') + ev.delta }
+                    : it,
+                ),
+              );
+              return {
+                ...patched,
+                thinkingTurns: { ...s.thinkingTurns, [turnKey]: true },
+                ...(isViewingOrigin(s) ? { isThinking: true, focusPose: 'thinking' } : {}),
+              };
+            });
+            break;
+          case 'text-delta':
+            finalizeThinkingIfNeeded();
+            set((s) => {
+              const patched = patchOriginMessages(s, (msgs) =>
+                msgs.map((it) =>
+                  it.id === assistantId ? { ...it, text: it.text + ev.delta } : it,
+                ),
+              );
+              const nextThinking = { ...s.thinkingTurns, [turnKey]: false };
+              return {
+                ...patched,
+                thinkingTurns: nextThinking,
+                ...(isViewingOrigin(s)
+                  ? {
+                      isThinking: false,
+                      focusPose: s.focusPose === 'thinking' ? 'explaining' : s.focusPose,
+                    }
+                  : {}),
+              };
+            });
+            break;
+          case 'tool-started': {
+            finalizeThinkingIfNeeded();
+            if (isViewingOrigin(get())) {
+              set({ isThinking: false, focusPose: 'writing' });
+            }
+            const inferred = inferStageFromTool(ev.name);
+            if (inferred) {
+              if (isViewingOrigin(get())) {
+                const sess = (get().doc.sessions ?? []).find((s) => s.id === originSessionId);
+                if (!sess || sess.activeStage === 'none') {
+                  get().launchStageForSession(inferred);
+                }
+              } else if (get().doc.id === originNotebookId && originSessionId) {
+                set((s) => ({
+                  doc: {
+                    ...s.doc,
+                    sessions: (s.doc.sessions ?? []).map((sess) =>
+                      sess.id === originSessionId && sess.activeStage === 'none'
+                        ? { ...sess, activeStage: inferred }
+                        : sess,
+                    ),
+                  },
+                }));
+              }
+              set((s) =>
+                patchOriginMessages(s, (msgs) =>
+                  msgs.map((it) =>
+                    it.id === assistantId ? { ...it, launchedStage: inferred } : it,
+                  ),
+                ),
+              );
+            }
+            break;
+          }
+          case 'tool-finished':
+            set((s) =>
+              patchOriginMessages(s, (msgs) => [
+                ...msgs,
+                {
+                  id: `t-${ev.outcome.toolCallId}`,
+                  role: 'tool',
+                  toolName: ev.outcome.toolName,
+                  text: ev.outcome.content,
+                  isError: ev.outcome.isError,
+                  createdAt: new Date().toISOString(),
+                },
+              ]),
+            );
+            break;
+          case 'ui-effect': {
+            const eff = ev.effect;
+            if (eff.kind === 'canvas-mutated') {
+              const incomingCards = hasCardOverlaps(eff.document.cards)
+                ? autoLayoutCards(eff.document.cards, eff.document.edges)
+                : eff.document.cards;
+              set((s) => {
+                if (s.doc.id !== originNotebookId) return {};
+                const updatedTitle = eff.document.title || s.doc.title;
+                if (s.activeSessionId === originSessionId) {
+                  return {
+                    focusTargetCardId: eff.focusTargetId || s.focusTargetCardId,
+                    notebooks: s.notebooks.map((n) =>
+                      n.id === s.doc.id ? { ...n, title: updatedTitle } : n,
+                    ),
+                    doc: syncWorkingStageIntoSession(
+                      {
+                        ...s.doc,
+                        title: updatedTitle,
+                        revision: eff.document.revision,
+                        cards: incomingCards,
+                        edges: eff.document.edges,
+                        mindmap: eff.document.mindmap,
+                        slideDeck: eff.document.slideDeck,
+                        examPaper: eff.document.examPaper ?? s.doc.examPaper,
+                        flashcardDeck: eff.document.flashcardDeck ?? s.doc.flashcardDeck,
+                        steps: eff.document.steps,
+                        branches: eff.document.branches,
+                        pinTags: eff.document.pinTags ?? s.doc.pinTags,
+                        inkStrokes: eff.document.inkStrokes ?? s.doc.inkStrokes ?? [],
+                        topics: eff.document.topics ?? s.doc.topics,
+                        focusLessons: eff.document.focusLessons ?? s.doc.focusLessons,
+                        schedules: eff.document.schedules ?? s.doc.schedules,
+                      },
+                      originSessionId,
+                    ),
+                  };
+                }
+                // User navigated to Hub or another session in the same notebook:
+                // persist the stage snapshot directly inside originSessionId without clobbering current view!
+                return {
+                  notebooks: s.notebooks.map((n) =>
+                    n.id === s.doc.id ? { ...n, title: updatedTitle } : n,
+                  ),
+                  doc: {
+                    ...s.doc,
+                    title: updatedTitle,
+                    revision: eff.document.revision,
+                    topics: eff.document.topics ?? s.doc.topics,
+                    focusLessons: eff.document.focusLessons ?? s.doc.focusLessons,
+                    schedules: eff.document.schedules ?? s.doc.schedules,
+                    sessions: (s.doc.sessions ?? []).map((sess) =>
+                      sess.id === originSessionId
+                        ? {
+                            ...sess,
+                            updatedAt: new Date().toISOString(),
+                            stageData: {
+                              cards: incomingCards,
+                              edges: eff.document.edges,
+                              mindmap: eff.document.mindmap,
+                              slideDeck: eff.document.slideDeck,
+                              examPaper: eff.document.examPaper ?? sess.stageData?.examPaper ?? null,
+                              flashcardDeck:
+                                eff.document.flashcardDeck ?? sess.stageData?.flashcardDeck ?? null,
+                              steps: eff.document.steps,
+                              branches: eff.document.branches,
+                              pinTags: eff.document.pinTags ?? sess.stageData?.pinTags ?? [],
+                              inkStrokes:
+                                eff.document.inkStrokes ?? sess.stageData?.inkStrokes ?? [],
+                            },
+                          }
+                        : sess,
+                    ),
+                  },
+                };
+              });
+            } else if (eff.kind === 'point-and-say') {
+              set((s) => {
+                // Compare ONLY against narrations from THIS turn (never stale Step N-1 bubble!)
+                const nextBubble = pickStableNarration(
+                  s.focusBubbleByTurn[turnKey] ?? null,
+                  eff.bubble,
+                  null,
+                );
+                return {
+                  focusBubbleByTurn: { ...s.focusBubbleByTurn, [turnKey]: nextBubble },
+                  ...(isViewingOrigin(s)
+                    ? {
+                        isThinking: false,
+                        focusTargetCardId: eff.targetCardId ?? s.focusTargetCardId,
+                        focusPose: eff.pose,
+                        focusBubble: nextBubble,
+                      }
+                    : {}),
+                };
+              });
+            } else if (eff.kind === 'focus-camera') {
+              set((s) =>
+                isViewingOrigin(s) ? { focusTargetCardId: eff.targetCardId } : {},
+              );
+            } else if (eff.kind === 'step-committed') {
+              if (isViewingOrigin(get())) {
+                const sess = (get().doc.sessions ?? []).find((s) => s.id === originSessionId);
+                if (!sess || sess.activeStage === 'none') {
+                  const mode = get().config.teachingMode;
+                  const inferred: StageKind =
+                    mode === 'mindmap-step'
+                      ? 'mindmap'
+                      : mode === 'slide-step'
+                        ? 'slide'
+                        : mode === 'exam-mode'
+                          ? 'exam'
+                          : mode === 'flashcard-mode'
+                            ? 'flashcard'
+                            : 'canvas';
+                  get().launchStageForSession(inferred);
+                }
+              }
+              const isFinal = Boolean(eff.snapshot.isFinal);
+              const nextSuggestions = eff.snapshot.nextSuggestions ?? [];
+              set((s) => {
+                if (s.doc.id !== originNotebookId) return {};
+                const viewing = isViewingOrigin(s);
+                const stableBubble = pickStableNarration(
+                  s.focusBubbleByTurn[turnKey] ?? null,
+                  eff.snapshot.focus.bubble,
+                  eff.snapshot.summary,
+                );
+                const patched = patchOriginMessages(s, (msgs) =>
+                  msgs.map((it) => {
+                    if (it.id !== assistantId) return it;
+                    return {
+                      ...it,
+                      text:
+                        !it.text.trim() && stableBubble
+                          ? stableBubble
+                          : it.text,
+                      ...(isFinal ? { isLessonCompleted: true, nextSuggestions } : {}),
+                    };
+                  }),
+                );
+                if (viewing) {
+                  return {
+                    ...patched,
+                    focusBubbleByTurn: { ...s.focusBubbleByTurn, [turnKey]: stableBubble },
+                    isThinking: false,
+                    stepMode: true,
+                    activeStepIndex: eff.snapshot.stepIndex,
+                    focusTargetCardId: eff.snapshot.focus.targetCardId ?? s.focusTargetCardId,
+                    focusPose: isFinal ? 'celebrating' : eff.snapshot.focus.pose,
+                    focusBubble: stableBubble,
+                    prefetchReady: isFinal ? false : s.prefetchReady,
+                    lessonCompleted: isFinal,
+                    lessonNextSuggestions: nextSuggestions,
+                    doc: syncWorkingStageIntoSession(
+                      {
+                        ...patched.doc,
+                        steps: [
+                          ...patched.doc.steps.filter((x) => x.stepIndex !== eff.snapshot.stepIndex),
+                          eff.snapshot,
+                        ],
+                      },
+                      originSessionId,
+                    ),
+                  };
+                }
+                return {
+                  ...patched,
+                  doc: {
+                    ...patched.doc,
+                    sessions: (patched.doc.sessions ?? []).map((sess) => {
+                      if (sess.id !== originSessionId || !sess.stageData) return sess;
+                      return {
+                        ...sess,
+                        stageData: {
+                          ...sess.stageData,
+                          steps: [
+                            ...sess.stageData.steps.filter(
+                              (x) => x.stepIndex !== eff.snapshot.stepIndex,
+                            ),
+                            eff.snapshot,
+                          ],
+                        },
+                      };
+                    }),
+                  },
+                };
+              });
+              if (isFinal) {
+                get().showToast('本节讲解已完成 ✓');
+              }
+            } else if (eff.kind === 'open-stage') {
+              if (isViewingOrigin(get())) {
+                get().launchStageForSession(eff.stage, eff.reason);
+              } else if (get().doc.id === originNotebookId && originSessionId) {
+                set((s) => ({
+                  doc: {
+                    ...s.doc,
+                    sessions: (s.doc.sessions ?? []).map((sess) =>
+                      sess.id === originSessionId
+                        ? { ...sess, activeStage: eff.stage }
+                        : sess,
+                    ),
+                  },
+                }));
+              }
+              set((s) =>
+                patchOriginMessages(s, (msgs) =>
+                  msgs.map((it) =>
+                    it.id === assistantId ? { ...it, launchedStage: eff.stage } : it,
+                  ),
+                ),
+              );
+            } else if (eff.kind === 'handover-control') {
+              set((s) =>
+                isViewingOrigin(s)
+                  ? {
+                      isThinking: false,
+                      focusTargetCardId: eff.targetCardId ?? s.focusTargetCardId,
+                      focusPose: 'handover',
+                      focusBubble: eff.prompt,
+                      handoverActive: true,
+                      handoverTitle: eff.title ?? null,
+                      handoverQuestions: eff.questions ?? [],
+                      socraticModalOpen: true,
+                    }
+                  : {},
+              );
+            }
+            break;
+          }
+          case 'swarm-update':
+            set((s) => (isViewingOrigin(s) ? { activeSwarm: ev.update } : {}));
+            break;
+          case 'telemetry':
+            set({ telemetry: ev.stats });
+            break;
+          case 'prefetch-status':
+            set((s) => (isViewingOrigin(s) ? { prefetchReady: ev.ready } : {}));
+            break;
+          case 'compacted':
+            get().showToast(`已自动压缩上下文（收拢 ${ev.report.shadowedMessages} 条历史）`);
+            break;
+          case 'command-approval-required':
+            set((s) =>
+              isViewingOrigin(s)
+                ? { pendingApproval: ev.request, isThinking: false, focusPose: 'caution' }
+                : {},
+            );
+            break;
+          case 'ask-user-required':
+            set((s) =>
+              isViewingOrigin(s)
+                ? {
+                    pendingQuestion: ev.request,
+                    socraticModalOpen: shouldUseSocraticModal(ev.request, s.config.teachingMode),
+                    isThinking: false,
+                    focusPose: 'curious',
+                    focusTargetCardId: ev.request.targetCardId ?? s.focusTargetCardId,
+                  }
+                : {},
+            );
+            break;
+          case 'visual-inspect-required': {
+            void fulfillVisualInspectRequest(ev.request)
+              .then((result) => api.resolveVisualInspect(ev.request.requestId, result))
+              .catch((e) =>
+                api.resolveVisualInspect(ev.request.requestId, {
+                  mediaType: 'image/png',
+                  imageBase64: '',
+                  diagnostics: `渲染失败：${String(e)}`,
+                }),
+              );
+            break;
+          }
+          case 'turn-finished': {
+            finalizeThinkingIfNeeded();
+            const wasViewing = isViewingOrigin(get());
+            const completed = Boolean(ev.lessonCompleted) || (wasViewing && get().lessonCompleted);
+            set((s) => {
+              const viewing = isViewingOrigin(s);
+              const originSess = (s.doc.sessions ?? []).find((x) => x.id === originSessionId);
+              const asstText = (
+                originSess?.messages.find((m) => m.id === assistantId)?.text ??
+                s.chatItems.find((m) => m.id === assistantId)?.text ??
+                ''
+              ).trim();
+              const syncedBubble =
+                asstText && (s.stepMode || (originSess && originSess.activeStage !== 'none'))
+                  ? pickStableNarration(s.focusBubbleByTurn[turnKey] ?? null, asstText, null)
+                  : s.focusBubbleByTurn[turnKey] ?? null;
+
+              const patched = completed
+                ? patchOriginMessages(s, (msgs) =>
+                    msgs.map((it) =>
+                      it.id === assistantId && !it.isLessonCompleted
+                        ? { ...it, isLessonCompleted: true, nextSuggestions: s.lessonNextSuggestions }
+                        : it,
+                    ),
+                  )
+                : { chatItems: s.chatItems, doc: s.doc };
+              return {
+                ...patched,
+                ...clearTurnFlags(s),
+                ...(syncedBubble
+                  ? { focusBubbleByTurn: { ...s.focusBubbleByTurn, [turnKey]: syncedBubble } }
+                  : {}),
+                ...(viewing
+                  ? {
+                      isRunning: false,
+                      isThinking: false,
+                      streamingAssistantId: null,
+                      pendingApproval: null,
+                      pendingQuestion: null,
+                      handoverActive: Boolean(ev.handover) || s.handoverActive,
+                      ...(Boolean(ev.handover) || s.handoverActive
+                        ? {}
+                        : {
+                            handoverTitle: null,
+                            handoverQuestions: [],
+                            socraticModalOpen: false,
+                          }),
+                      lessonCompleted: completed,
+                      ...(syncedBubble ? { focusBubble: syncedBubble } : {}),
+                      ...(completed ? { focusPose: 'celebrating' as const } : {}),
+                    }
+                  : {}),
+              };
+            });
+            if (!wasViewing) {
+              get().showToast(`后台会话「${originSessionTitle}」已完成 ✓`);
+            }
+            if (originSessionId && get().doc.id === originNotebookId) {
+              void api.saveDocument(get().doc);
+              // Auto-activate System Concierge whenever a teaching session finishes a lesson!
+              if (completed) {
+                const sess = (get().doc.sessions ?? []).find((s) => s.id === originSessionId);
+                const sessSteps = sess?.stageData?.steps ?? get().doc.steps;
+                const lastSummary =
+                  sessSteps[sessSteps.length - 1]?.summary ??
+                  get().focusBubble?.slice(0, 80) ??
+                  '已完成本节讲解';
+                void get().triggerSystemConciergeSync(
+                  `学习会话「${sess?.title ?? '专题讲解'}」（舞台：${sess?.activeStage ?? 'canvas'}）刚刚完成了本节全部讲解！收束摘要：${lastSummary}。请更新首页进度模块掌握状态与推荐课程。`,
+                );
+              }
+            }
+            break;
+          }
+          case 'error': {
+            finalizeThinkingIfNeeded();
+            if (isAbortErrorMessage(ev.message)) {
+              set((s) => ({
+                ...clearTurnFlags(s),
+                ...(isViewingOrigin(s)
+                  ? { isRunning: false, isThinking: false, streamingAssistantId: null }
+                  : {}),
+              }));
+              break;
+            }
+            set((s) => {
+              const patched = patchOriginMessages(s, (msgs) =>
+                msgs.map((it) =>
+                  it.id === assistantId
+                    ? { ...it, text: `⚠️ ${ev.message}` }
+                    : it,
+                ),
+              );
+              return {
+                ...patched,
+                ...clearTurnFlags(s),
+                ...(isViewingOrigin(s)
+                  ? {
+                      isRunning: false,
+                      isThinking: false,
+                      streamingAssistantId: null,
+                      focusPose: 'caution' as const,
+                      focusBubble: ev.message,
+                    }
+                  : {}),
+              };
+            });
+            get().showToast(ev.message);
+            break;
+          }
+        }
+        },
+        {
+          notebookId: originNotebookId,
+          sessionId: originSessionId,
+          assistantMsgId: assistantId,
+          images: allImages.length > 0 ? allImages : null,
+        },
+      );
+    } catch (err) {
+      finalizeThinkingIfNeeded();
+      const msg = String(err);
+      if (isAbortErrorMessage(msg)) {
+        set((s) => ({
+          ...clearTurnFlags(s),
+          ...(isViewingOrigin(s)
+            ? { isRunning: false, isThinking: false, streamingAssistantId: null }
+            : {}),
+        }));
+        return;
+      }
+      set((s) => ({
+        ...clearTurnFlags(s),
+        ...(isViewingOrigin(s)
+          ? {
+              isRunning: false,
+              isThinking: false,
+              streamingAssistantId: null,
+              focusPose: 'caution' as const,
+              focusBubble: msg,
+            }
+          : {}),
+      }));
+      get().showToast(msg);
+    }
+  },
+});

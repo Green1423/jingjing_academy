@@ -1,0 +1,470 @@
+use super::ids::{atomic_write, safe_file_stem};
+use super::VaultStore;
+use crate::extractors::{
+    extract_basic_pdf_text, extract_docx_sections, extract_ooxml_text, extract_pptx_sections,
+};
+use crate::models::{
+    MaterialAnnotationFile, MaterialSection, MaterialViewPayload, NotebookSource,
+};
+use crate::VaultError;
+use base64::Engine;
+use chrono::Utc;
+use std::path::Path;
+use uuid::Uuid;
+
+impl VaultStore {
+    /// Extracts readable text from an uploaded file's raw bytes (supports PDF, DOCX, PPTX, Markdown, TXT, Code)
+    /// so composer attachments work identically on Android and Windows without requiring POSIX file paths.
+    pub fn extract_uploaded_bytes(&self, file_name: &str, bytes: &[u8]) -> Result<String, VaultError> {
+        let ext = Path::new(file_name)
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let tmp_path = std::env::temp_dir().join(format!(
+            "jj_upload_{}.{}",
+            Uuid::new_v4().simple(),
+            if ext.is_empty() { "bin" } else { &ext }
+        ));
+        std::fs::write(&tmp_path, bytes)?;
+        let res = match ext.as_str() {
+            "pdf" => Ok(extract_basic_pdf_text(bytes)),
+            "docx" => extract_docx_sections(&tmp_path).map(|secs| {
+                secs.into_iter()
+                    .map(|s| format!("## {}\n{}", s.title, s.blocks.join("\n")))
+                    .collect::<Vec<_>>()
+                    .join("\n\n")
+            }),
+            "pptx" => extract_pptx_sections(&tmp_path).map(|secs| {
+                secs.into_iter()
+                    .map(|s| format!("## {}\n{}", s.title, s.blocks.join("\n")))
+                    .collect::<Vec<_>>()
+                    .join("\n\n")
+            }),
+            "xlsx" | "odt" | "ods" | "odp" => extract_ooxml_text(&tmp_path, &ext),
+            _ => Ok(String::from_utf8_lossy(bytes).into_owned()),
+        };
+        let _ = std::fs::remove_file(&tmp_path);
+        res
+    }
+
+    pub fn extract_uploaded_base64(
+        &self,
+        file_name: &str,
+        base64_data: &str,
+    ) -> Result<String, VaultError> {
+        let cleaned = base64_data
+            .split_once(";base64,")
+            .map(|(_, b)| b)
+            .unwrap_or(base64_data)
+            .trim();
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(cleaned)
+            .map_err(|e| {
+                VaultError::Io(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("Base64 decode failed: {e}"),
+                ))
+            })?;
+        self.extract_uploaded_bytes(file_name, &bytes)
+    }
+
+    /// Saves raw uploaded bytes (from Hub file upload OR any composer photo/file attachment,
+    /// including Android `content://` WebView reads) durably into `notebooks/<notebook_id>/sources/`,
+    /// parses its readable text, and returns a full `NotebookSource` that can be opened in-app!
+    pub fn save_uploaded_bytes(
+        &self,
+        notebook_id: &str,
+        file_name: &str,
+        mime_type_hint: Option<&str>,
+        bytes: &[u8],
+    ) -> Result<NotebookSource, VaultError> {
+        let sources_dir = self.notebook_dir(notebook_id).join("sources");
+        std::fs::create_dir_all(&sources_dir)?;
+
+        let orig_name = Path::new(file_name)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("study_file")
+            .to_string();
+        let safe_name: String = orig_name
+            .chars()
+            .map(|c| {
+                if matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') {
+                    '_'
+                } else {
+                    c
+                }
+            })
+            .collect();
+        let stamp = &Uuid::new_v4().to_string()[..6];
+        let dest_path = sources_dir.join(format!("{stamp}_{safe_name}"));
+        std::fs::write(&dest_path, bytes)?;
+
+        let size_bytes = bytes.len() as u64;
+        let ext = Path::new(&orig_name)
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let mime_hint = mime_type_hint.unwrap_or("").to_ascii_lowercase();
+
+        let (kind, mime_type, extracted) = if matches!(
+            ext.as_str(),
+            "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp"
+        ) || mime_hint.starts_with("image/")
+        {
+            let mime = if mime_hint.starts_with("image/") {
+                mime_hint
+            } else {
+                match ext.as_str() {
+                    "jpg" | "jpeg" => "image/jpeg".to_string(),
+                    "webp" => "image/webp".to_string(),
+                    "gif" => "image/gif".to_string(),
+                    "bmp" => "image/bmp".to_string(),
+                    _ => "image/png".to_string(),
+                }
+            };
+            (
+                "image".to_string(),
+                mime,
+                format!(
+                    "[学习图片资料] 文件名：{orig_name}（{size_bytes} 字节），可在应用内打开查看与批注。"
+                ),
+            )
+        } else if ext == "pdf" || mime_hint == "application/pdf" {
+            let text = extract_basic_pdf_text(bytes);
+            let body = if text.trim().is_empty() {
+                format!(
+                    "[PDF 资料] {orig_name}（{size_bytes} 字节）。该 PDF 含公式/图表或为扫描件，已保存至本地 Vault，请调用 `read_pdf_pages` 获取高清页面截图视觉精读。"
+                )
+            } else {
+                text.chars().take(24_000).collect()
+            };
+            ("pdf".to_string(), "application/pdf".to_string(), body)
+        } else if matches!(ext.as_str(), "docx" | "pptx" | "xlsx") {
+            let text = extract_ooxml_text(&dest_path, &ext).unwrap_or_else(|_| {
+                format!(
+                    "[Office 文档] {orig_name}（{size_bytes} 字节），路径：{}",
+                    dest_path.display()
+                )
+            });
+            (
+                "doc".to_string(),
+                "application/vnd.openxmlformats-officedocument".to_string(),
+                text.chars().take(24_000).collect(),
+            )
+        } else if matches!(
+            ext.as_str(),
+            "py" | "rs" | "ts" | "tsx" | "js" | "jsx" | "c" | "cpp" | "h" | "java" | "go"
+                | "sql" | "sh" | "ps1"
+        ) {
+            let text = String::from_utf8_lossy(bytes).into_owned();
+            (
+                "code".to_string(),
+                "text/plain".to_string(),
+                text.chars().take(24_000).collect(),
+            )
+        } else {
+            let text = String::from_utf8_lossy(bytes).into_owned();
+            (
+                "note".to_string(),
+                if mime_hint.is_empty() {
+                    "text/plain".to_string()
+                } else {
+                    mime_hint
+                },
+                text.chars().take(24_000).collect(),
+            )
+        };
+
+        Ok(NotebookSource {
+            id: format!("src-{}", &Uuid::new_v4().to_string()[..8]),
+            title: orig_name,
+            kind,
+            content: extracted,
+            file_path: Some(dest_path.to_string_lossy().into_owned()),
+            size_bytes: Some(size_bytes),
+            mime_type: Some(mime_type),
+            added_at: Utc::now(),
+        })
+    }
+
+    pub fn save_uploaded_base64(
+        &self,
+        notebook_id: &str,
+        file_name: &str,
+        mime_type_hint: Option<&str>,
+        base64_data: &str,
+    ) -> Result<NotebookSource, VaultError> {
+        let cleaned = base64_data
+            .split_once(";base64,")
+            .map(|(_, b)| b)
+            .unwrap_or(base64_data)
+            .trim();
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(cleaned)
+            .map_err(|e| {
+                VaultError::Io(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("Base64 decode failed: {e}"),
+                ))
+            })?;
+        self.save_uploaded_bytes(notebook_id, file_name, mime_type_hint, &bytes)
+    }
+
+    /// Import a local study file into `notebooks/<notebook_id>/sources/`, extracting
+    /// readable text (UTF-8 text/code/markdown, OOXML `.docx`/`.pptx`/`.xlsx`, basic `.pdf` text,
+    /// or image metadata) so the AI can immediately reference and inspect it.
+    pub fn import_study_file(
+        &self,
+        notebook_id: &str,
+        src_path: &Path,
+    ) -> Result<NotebookSource, VaultError> {
+        if !src_path.exists() {
+            return Err(VaultError::NotFound(format!(
+                "文件不存在：{}",
+                src_path.display()
+            )));
+        }
+        let sources_dir = self.notebook_dir(notebook_id).join("sources");
+        std::fs::create_dir_all(&sources_dir)?;
+
+        let orig_name = src_path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("study_file")
+            .to_string();
+        let safe_name: String = orig_name
+            .chars()
+            .map(|c| {
+                if matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') {
+                    '_'
+                } else {
+                    c
+                }
+            })
+            .collect();
+        let stamp = &Uuid::new_v4().to_string()[..6];
+        let dest_path = sources_dir.join(format!("{stamp}_{safe_name}"));
+        std::fs::copy(src_path, &dest_path)?;
+
+        let meta = std::fs::metadata(&dest_path)?;
+        let size_bytes = meta.len();
+        let ext = src_path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+
+        let (kind, mime_type, extracted) = match ext.as_str() {
+            "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" => {
+                let mime = match ext.as_str() {
+                    "jpg" | "jpeg" => "image/jpeg",
+                    "webp" => "image/webp",
+                    "gif" => "image/gif",
+                    "bmp" => "image/bmp",
+                    _ => "image/png",
+                };
+                (
+                    "image".to_string(),
+                    mime.to_string(),
+                    format!(
+                        "[本地图片资料] 文件名：{orig_name}（{size_bytes} 字节），保存路径：{}",
+                        dest_path.display()
+                    ),
+                )
+            }
+            "pdf" => {
+                let bytes = std::fs::read(&dest_path)?;
+                let text = extract_basic_pdf_text(&bytes);
+                let body = if text.trim().is_empty() {
+                    format!(
+                        "[PDF 资料] {orig_name}（{size_bytes} 字节）。该 PDF 可能为扫描件或压缩流，已保存至 `{}`，可结合本地脚本/工具解析。",
+                        dest_path.display()
+                    )
+                } else {
+                    text.chars().take(24_000).collect()
+                };
+                ("pdf".to_string(), "application/pdf".to_string(), body)
+            }
+            "docx" | "pptx" | "xlsx" => {
+                let text = extract_ooxml_text(&dest_path, &ext).unwrap_or_else(|_| {
+                    format!(
+                        "[Office 文档] {orig_name}（{size_bytes} 字节），路径：{}",
+                        dest_path.display()
+                    )
+                });
+                (
+                    "doc".to_string(),
+                    "application/vnd.openxmlformats-officedocument".to_string(),
+                    text.chars().take(24_000).collect(),
+                )
+            }
+            "py" | "rs" | "ts" | "tsx" | "js" | "jsx" | "c" | "cpp" | "h" | "java" | "go"
+            | "sql" | "sh" | "ps1" => {
+                let raw = std::fs::read(&dest_path)?;
+                let text = String::from_utf8_lossy(&raw).into_owned();
+                (
+                    "code".to_string(),
+                    "text/plain".to_string(),
+                    text.chars().take(24_000).collect(),
+                )
+            }
+            _ => {
+                let raw = std::fs::read(&dest_path)?;
+                let text = String::from_utf8_lossy(&raw).into_owned();
+                (
+                    "note".to_string(),
+                    "text/plain".to_string(),
+                    text.chars().take(24_000).collect(),
+                )
+            }
+        };
+
+        Ok(NotebookSource {
+            id: format!("src-{}", &Uuid::new_v4().to_string()[..8]),
+            title: orig_name,
+            kind,
+            content: extracted,
+            file_path: Some(dest_path.to_string_lossy().into_owned()),
+            size_bytes: Some(size_bytes),
+            mime_type: Some(mime_type),
+            added_at: Utc::now(),
+        })
+    }
+
+    pub fn load_material_view(
+        &self,
+        notebook_id: &str,
+        source: &NotebookSource,
+    ) -> Result<MaterialViewPayload, VaultError> {
+        let ann_path = self
+            .notebook_dir(notebook_id)
+            .join("annotations")
+            .join(format!("{}.json", safe_file_stem(&source.id)));
+        let annotations: MaterialAnnotationFile = if ann_path.exists() {
+            std::fs::read_to_string(&ann_path)
+                .ok()
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .unwrap_or_default()
+        } else {
+            MaterialAnnotationFile::default()
+        };
+
+        let fp_opt = source.file_path.as_deref().map(Path::new).filter(|p| p.exists());
+        let ext = fp_opt
+            .and_then(|p| p.extension())
+            .and_then(|e| e.to_str())
+            .or_else(|| Path::new(&source.title).extension().and_then(|e| e.to_str()))
+            .unwrap_or("")
+            .to_ascii_lowercase();
+
+        if ext == "pdf" {
+            let b64 = fp_opt
+                .and_then(|p| std::fs::read(p).ok())
+                .map(|bytes| base64::engine::general_purpose::STANDARD.encode(bytes));
+            return Ok(MaterialViewPayload {
+                source: source.clone(),
+                render_kind: "pdf".into(),
+                binary_base64: b64,
+                sections: vec![],
+                annotations,
+            });
+        }
+
+        if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp")
+            || source.kind == "image"
+        {
+            let mime = source.mime_type.as_deref().unwrap_or("image/png");
+            let b64 = fp_opt.and_then(|p| std::fs::read(p).ok()).map(|bytes| {
+                format!(
+                    "data:{mime};base64,{}",
+                    base64::engine::general_purpose::STANDARD.encode(bytes)
+                )
+            });
+            return Ok(MaterialViewPayload {
+                source: source.clone(),
+                render_kind: "image".into(),
+                binary_base64: b64,
+                sections: vec![],
+                annotations,
+            });
+        }
+
+        if ext == "docx" {
+            let sections = fp_opt
+                .and_then(|p| extract_docx_sections(p).ok())
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| {
+                    vec![MaterialSection {
+                        index: 1,
+                        title: source.title.clone(),
+                        blocks: source.content.lines().map(String::from).collect(),
+                        tables: vec![],
+                        notes: None,
+                    }]
+                });
+            return Ok(MaterialViewPayload {
+                source: source.clone(),
+                render_kind: "docx".into(),
+                binary_base64: None,
+                sections,
+                annotations,
+            });
+        }
+
+        if ext == "pptx" {
+            let sections = fp_opt
+                .and_then(|p| extract_pptx_sections(p).ok())
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| {
+                    vec![MaterialSection {
+                        index: 1,
+                        title: source.title.clone(),
+                        blocks: source.content.lines().map(String::from).collect(),
+                        tables: vec![],
+                        notes: None,
+                    }]
+                });
+            return Ok(MaterialViewPayload {
+                source: source.clone(),
+                render_kind: "pptx".into(),
+                binary_base64: None,
+                sections,
+                annotations,
+            });
+        }
+
+        let full_text = fp_opt
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .unwrap_or_else(|| source.content.clone());
+        Ok(MaterialViewPayload {
+            source: source.clone(),
+            render_kind: "text".into(),
+            binary_base64: None,
+            sections: vec![MaterialSection {
+                index: 1,
+                title: source.title.clone(),
+                blocks: vec![full_text],
+                tables: vec![],
+                notes: None,
+            }],
+            annotations,
+        })
+    }
+
+    pub fn save_material_annotations(
+        &self,
+        notebook_id: &str,
+        source_id: &str,
+        annotations: &MaterialAnnotationFile,
+    ) -> Result<(), VaultError> {
+        let dir = self.notebook_dir(notebook_id).join("annotations");
+        std::fs::create_dir_all(&dir)?;
+        let path = dir.join(format!("{}.json", safe_file_stem(source_id)));
+        atomic_write(&path, serde_json::to_string_pretty(annotations)?.as_bytes())?;
+        Ok(())
+    }
+}

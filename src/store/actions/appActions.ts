@@ -1,0 +1,152 @@
+/** 应用外壳动作：bootstrap、布局/弹层开关、主题与 Toast。（自 useAcademyStore.ts 原样拆分，动作体保持原逻辑） */
+import type { RuntimeConfig } from '@/types/models';
+import { applyM3Theme } from '@/theme/m3Theme';
+import * as api from '@/api/kernel';
+import { resolveEffortForModel } from '@/components/ReasoningEffortSlider';
+import { normalizeDoc } from '../documentHelpers';
+import { THEME_MODE_KEY, THEME_SEED_KEY, writeStoredSetting } from '../storeSettings';
+import type { AcademyStore } from '../types';
+import type { StoreActionContext } from '../actionContext';
+
+export const createAppActions = ({ set, get }: StoreActionContext): Pick<
+  AcademyStore,
+  | 'bootstrap'
+  | 'setSidebarOpen'
+  | 'setChatDrawerOpen'
+  | 'setSettingsOpen'
+  | 'setActiveTab'
+  | 'setMarqueeMode'
+  | 'setEditingCardId'
+  | 'setSelectedCardId'
+  | 'setSelectedMindmapNodeId'
+  | 'setSelectedSlideBlockId'
+  | 'setZoomPct'
+  | 'setTheme'
+  | 'setPaperBackground'
+  | 'showToast'
+> => ({
+  bootstrap: async () => {
+    const { seedColor, uiMode } = get();
+    applyM3Theme(seedColor, uiMode);
+
+    try {
+      const [
+        auth,
+        customProviders,
+        models,
+        config,
+        speechConfig,
+        speechCacheStats,
+        savedTelemetry,
+        vaultPath,
+        skills,
+        nbs,
+      ] = await Promise.all([
+        api.getAuthStatus(),
+        api.listCustomProviders(),
+        api.listModels(),
+        api.getRuntimeConfig(),
+        api.getSpeechConfig(),
+        api.getSpeechCacheStats(),
+        api.getTelemetry(),
+        api.getVaultPath(),
+        api.listSkills(),
+        api.listNotebooks(),
+      ]);
+
+      const matchedModel = models.find(
+        (m) => m.provider === config.provider && m.id === config.model,
+      );
+      const effectiveEffort = matchedModel
+        ? resolveEffortForModel(matchedModel, config.reasoningEffort)
+        : config.reasoningEffort;
+      const effectiveConfig: RuntimeConfig =
+        effectiveEffort !== config.reasoningEffort
+          ? { ...config, reasoningEffort: effectiveEffort }
+          : config;
+      if (effectiveConfig !== config) {
+        void api.updateRuntimeConfig(effectiveConfig);
+      }
+
+      set({
+        auth,
+        customProviders,
+        models,
+        config: effectiveConfig,
+        speechConfig,
+        speechCacheStats,
+        vaultPath,
+        skills,
+        telemetry: {
+          ...savedTelemetry,
+          provider: effectiveConfig.provider,
+          model: effectiveConfig.model,
+          reasoningEffort: effectiveConfig.reasoningEffort,
+        },
+      });
+
+      if (nbs.length > 0) {
+        const first = nbs[0];
+        const loaded = normalizeDoc(await api.loadNotebook(first.id));
+        set({
+          notebooks: nbs,
+          doc: { ...loaded, activeConciergeSessionId: null },
+          viewMode: 'hub',
+          activeSessionId: null,
+        });
+      } else {
+        set({
+          notebooks: [],
+          viewMode: 'new-notebook',
+          activeSessionId: null,
+        });
+      }
+    } catch (err) {
+      console.warn('Bootstrap running in preview fallback:', err);
+    }
+  },
+
+  setSidebarOpen: (sidebarOpen) => set({ sidebarOpen }),
+
+  setChatDrawerOpen: (chatDrawerOpen) => set({ chatDrawerOpen }),
+
+  setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
+
+  setActiveTab: (activeTab) => set({ activeTab }),
+
+  setMarqueeMode: (marqueeMode) => set({ marqueeMode }),
+
+  setEditingCardId: (editingCardId) => set({ editingCardId }),
+
+  setSelectedCardId: (selectedCardId) => set({ selectedCardId }),
+
+  setSelectedMindmapNodeId: (selectedMindmapNodeId) => set({ selectedMindmapNodeId }),
+
+  setSelectedSlideBlockId: (selectedSlideBlockId) => set({ selectedSlideBlockId }),
+
+  setZoomPct: (zoomPct) => set({ zoomPct }),
+
+  setTheme: (seedColor, uiMode) => {
+    applyM3Theme(seedColor, uiMode);
+    writeStoredSetting(THEME_MODE_KEY, uiMode);
+    writeStoredSetting(THEME_SEED_KEY, seedColor);
+    set({ seedColor, uiMode });
+  },
+
+  setPaperBackground: (paperTheme, paperPattern) => {
+    get().mutateDocument((d) => ({
+      ...d,
+      paperTheme,
+      paperPattern,
+    }));
+  },
+
+  showToast: (msg) => {
+    set({ toastMessage: msg });
+    window.setTimeout(() => {
+      if (get().toastMessage === msg) {
+        set({ toastMessage: null });
+      }
+    }, 3200);
+  },
+});

@@ -361,7 +361,15 @@ impl SpeechService {
             if let Ok(bytes) = std::fs::read(&cache_file) {
                 if !bytes.is_empty() {
                     let mime = std::fs::read_to_string(&meta_file)
-                        .unwrap_or_else(|_| "audio/wav".into());
+                        .ok()
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| match cfg.tts_provider {
+                            SpeechProviderKind::EdgeTts => "audio/mpeg".to_string(),
+                            SpeechProviderKind::DeepseekOfficial | SpeechProviderKind::LocalApi => {
+                                "audio/wav".to_string()
+                            }
+                        });
                     return Ok(TtsResult {
                         audio_base64: STANDARD.encode(bytes),
                         mime_type: mime,
@@ -486,5 +494,40 @@ mod tests {
         assert_eq!(&wav[8..12], b"WAVE");
         assert_eq!(&wav[36..40], b"data");
         assert_eq!(wav.len(), 44 + pcm.len());
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn live_edge_tts_through_speech_service_roundtrip() {
+        let tmp = std::env::temp_dir().join(format!("jj_speech_edge_{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let cfg = SpeechConfig {
+            tts_provider: SpeechProviderKind::EdgeTts,
+            tts_voice: "zh-CN-XiaoxiaoNeural".into(),
+            cache_enabled: true,
+            ..SpeechConfig::default()
+        };
+        std::fs::write(
+            tmp.join("speech_config.json"),
+            serde_json::to_string_pretty(&cfg).unwrap(),
+        )
+        .unwrap();
+        let auth = Arc::new(CredentialManager::new(tmp.clone()));
+        let service = SpeechService::new(auth, tmp.clone());
+        let first = service
+            .synthesize_speech("你好呀，我是鲸鲸大学堂的小鲸鱼助教！", Some("zh-CN-XiaoxiaoNeural"))
+            .await
+            .expect("Edge TTS via SpeechService should succeed");
+        assert_eq!(first.mime_type, "audio/mpeg");
+        assert!(!first.cached);
+        assert!(first.audio_base64.len() > 1000);
+        let second = service
+            .synthesize_speech("你好呀，我是鲸鲸大学堂的小鲸鱼助教！", Some("zh-CN-XiaoxiaoNeural"))
+            .await
+            .expect("cached Edge TTS should succeed");
+        assert!(second.cached);
+        assert_eq!(second.mime_type, "audio/mpeg");
+        assert_eq!(second.audio_base64, first.audio_base64);
+        let _ = std::fs::remove_dir_all(tmp);
     }
 }

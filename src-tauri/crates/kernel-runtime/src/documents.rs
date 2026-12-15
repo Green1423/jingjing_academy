@@ -1,0 +1,111 @@
+//! Document and notebook view lifecycle (`set_document`, switching, deletion, cancellation).
+
+use super::*;
+use kernel_prompt::CommittedSectionsState;
+use kernel_vault::{CanvasDocument, NotebookMeta, VaultError};
+use std::sync::atomic::Ordering;
+
+impl AcademyRuntime {
+    pub async fn get_document(&self) -> CanvasDocument {
+        self.document.read().await.clone()
+    }
+
+    pub async fn set_document(&self, mut doc: CanvasDocument) {
+        // Switching the visible notebook/session (or saving one from another view) must
+        // retire the global prompt/history state just like switch_notebook does, so an
+        // in-flight background turn from the previous view can never write its history
+        // or focus into the newly-opened session's global runtime state.
+        let view_changed = {
+            let live = self.document.read().await;
+            live.id != doc.id || live.active_session_id != doc.active_session_id
+        };
+        if view_changed {
+            self.history_epoch.fetch_add(1, Ordering::SeqCst);
+            self.history.write().await.clear();
+            *self.committed_prompt.write().await = CommittedSectionsState::default();
+            *self.last_runtime_ctx.write().await = None;
+            *self.last_skill_hash.write().await = None;
+            *self.last_injected_mode_skill.write().await = None;
+        }
+        self.invalidate_prefetch().await;
+        doc.sync_active_session_stage();
+        let _ = self.vault.save_notebook(&doc);
+        *self.document.write().await = doc;
+    }
+
+    pub async fn reset_conversation(&self) {
+        // Switching pages/sessions must NOT abort an in-flight LLM turn;
+        // bump history_epoch so any background turn finishes cleanly with its local history.
+        self.history_epoch.fetch_add(1, Ordering::SeqCst);
+        self.invalidate_prefetch().await;
+        self.history.write().await.clear();
+        *self.committed_prompt.write().await = CommittedSectionsState::default();
+        *self.last_runtime_ctx.write().await = None;
+        *self.last_skill_hash.write().await = None;
+        *self.last_injected_mode_skill.write().await = None;
+    }
+
+    pub async fn switch_notebook(&self, id: &str) -> Result<CanvasDocument, VaultError> {
+        // Switching notebooks must NOT abort an in-flight LLM turn either.
+        self.history_epoch.fetch_add(1, Ordering::SeqCst);
+        self.invalidate_prefetch().await;
+        let doc = self.vault.load_notebook(id)?;
+        *self.document.write().await = doc.clone();
+        self.history.write().await.clear();
+        *self.committed_prompt.write().await = CommittedSectionsState::default();
+        *self.last_runtime_ctx.write().await = None;
+        *self.last_skill_hash.write().await = None;
+        *self.last_injected_mode_skill.write().await = None;
+        Ok(doc)
+    }
+
+    pub async fn delete_notebook(
+        &self,
+        id: &str,
+    ) -> Result<(Vec<NotebookMeta>, Option<CanvasDocument>), VaultError> {
+        // Drop cached per-session model history/cancellations belonging to this notebook.
+        let session_prefix = format!("session:{id}:");
+        let concierge_prefix = format!("concierge:{id}:");
+        let belongs = |key: &str| key.starts_with(&session_prefix) || key.starts_with(&concierge_prefix);
+        {
+            let mut cancels = self.turn_cancels.write().await;
+            let stale: Vec<String> = cancels.keys().filter(|k| belongs(k)).cloned().collect();
+            for key in stale {
+                if let Some((_, token)) = cancels.remove(&key) {
+                    token.cancel();
+                }
+            }
+        }
+        self.session_states.write().await.retain(|key, _| !belongs(key));
+        self.vault.delete_notebook(id)?;
+        let remaining = self.vault.list_notebooks()?;
+        let is_current = self.document.read().await.id == id;
+        if is_current {
+            self.history_epoch.fetch_add(1, Ordering::SeqCst);
+            self.invalidate_prefetch().await;
+            self.history.write().await.clear();
+            *self.committed_prompt.write().await = CommittedSectionsState::default();
+            *self.last_runtime_ctx.write().await = None;
+            *self.last_skill_hash.write().await = None;
+            *self.last_injected_mode_skill.write().await = None;
+            if let Some(first) = remaining.first() {
+                if let Ok(next_doc) = self.vault.load_notebook(&first.id) {
+                    *self.document.write().await = next_doc.clone();
+                    return Ok((remaining, Some(next_doc)));
+                }
+            }
+        }
+        Ok((remaining, None))
+    }
+
+    pub async fn cancel_active(&self) {
+        self.cancel_turn(None).await;
+    }
+
+    pub async fn invalidate_prefetch(&self) {
+        if let Some(c) = self.prefetch_cancel.write().await.take() {
+            c.cancel();
+        }
+        *self.prefetch_slot.write().await = None;
+    }
+}

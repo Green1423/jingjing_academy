@@ -3,7 +3,6 @@ import type {
   ConciergeSession,
   SessionStageData,
   StageKind,
-  StudySession,
 } from '@/types/models';
 
 function isMetaChatterText(text: string): boolean {
@@ -562,4 +561,3 @@ export function sessionTurnKey(notebookId: string, sessionId?: string | null): s
 export function conciergeTurnKey(notebookId: string, conciergeSessionId?: string | null): string {
   return `concierge:${notebookId}:${conciergeSessionId ?? 'default'}`;
 }
-

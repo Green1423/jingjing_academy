@@ -1,0 +1,217 @@
+import { useMemo } from 'react';
+import { ArrowRight, Bot } from 'lucide-react';
+import type { TopicProgress } from '@/types/models';
+
+interface ProgressSectionProps {
+  topics: TopicProgress[] | undefined;
+  conciergeRunning: boolean;
+  onInitialize: () => void;
+  onStartTopic: (title: string) => void;
+}
+
+/** "你的进度": empty-state CTA, donut chart, topic bars and legend. */
+export function ProgressSection({
+  topics,
+  conciergeRunning,
+  onInitialize,
+  onStartTopic,
+}: ProgressSectionProps) {
+  const progress = useMemo(() => {
+    const list = topics ?? [];
+    let total = 0;
+    let strong = 0;
+    let needsWork = 0;
+    for (const t of list) {
+      total += Math.max(t.total, 1);
+      if (t.status === 'strong') {
+        strong += t.completed;
+      } else if (t.status === 'needs-work') {
+        needsWork += t.completed;
+      }
+    }
+    const safeTotal = Math.max(total, 1);
+    const notStarted = Math.max(0, total - strong - needsWork);
+    const pct = Math.round((strong / safeTotal) * 100);
+    return { total: safeTotal, strong, needsWork, notStarted, pct };
+  }, [topics]);
+
+  // Donut SVG geometry (matching reference screenshot)
+  const size = 210;
+  const strokeWidth = 9;
+  const radius = (size - strokeWidth * 2 - 20) / 2;
+  const cx = size / 2;
+  const cy = size / 2;
+  const circumference = 2 * Math.PI * radius;
+
+  const strongFrac = progress.strong / progress.total;
+  const needsFrac = progress.needsWork / progress.total;
+  const strongLen = circumference * strongFrac;
+  const needsLen = circumference * needsFrac;
+
+  // Badge anchor angles (starting from top -90deg)
+  const strongMidAngle = -Math.PI / 2 + Math.PI * strongFrac;
+  const strongBadgeX = cx + radius * Math.cos(strongMidAngle);
+  const strongBadgeY = cy + radius * Math.sin(strongMidAngle);
+
+  const remMidAngle =
+    -Math.PI / 2 + 2 * Math.PI * (strongFrac + needsFrac + (1 - strongFrac - needsFrac) / 2);
+  const remBadgeX = cx + radius * Math.cos(remMidAngle);
+  const remBadgeY = cy + radius * Math.sin(remMidAngle);
+
+  return (
+    <section className="space-y-3">
+      <h2 className="text-sm font-medium text-[var(--md-sys-color-on-surface)]">你的进度</h2>
+
+      {(topics ?? []).length === 0 ? (
+        <div className="rounded-3xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] p-6 text-center space-y-3">
+          <p className="text-sm font-medium text-[var(--md-sys-color-on-surface)]">
+            首页课程与进度由「系统学习管家」初始化并自动同步
+          </p>
+          <p className="text-xs text-[var(--md-sys-color-on-surface-variant)] max-w-md mx-auto leading-relaxed">
+            新建笔记本后，系统学习管家会根据你的目标与资料自动生成学习进度模块与重点课程；也可随时点击下方按钮立即初始化。
+          </p>
+          <div className="pt-1">
+            <button
+              type="button"
+              disabled={conciergeRunning}
+              onClick={onInitialize}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-medium bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] hover:opacity-90 disabled:opacity-50"
+            >
+              <Bot className="w-3.5 h-3.5" />
+              <span>{conciergeRunning ? '系统管家正在初始化...' : '由系统学习管家初始化首页'}</span>
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="rounded-3xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] p-5 md:p-7 space-y-5">
+          <div className="grid grid-cols-1 sm:grid-cols-[220px_minmax(0,1fr)] items-center gap-6 md:gap-8">
+            {/* Donut Ring */}
+            <div className="relative mx-auto w-[210px] h-[210px] flex items-center justify-center">
+              <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
+                {/* Base track (尚未开始) */}
+                <circle
+                  cx={cx}
+                  cy={cy}
+                  r={radius}
+                  fill="none"
+                  stroke="rgba(255,255,255,0.12)"
+                  strokeWidth={strokeWidth}
+                />
+                {/* Strong arc (Blue) */}
+                {strongLen > 0 && (
+                  <circle
+                    cx={cx}
+                    cy={cy}
+                    r={radius}
+                    fill="none"
+                    stroke="#3b82f6"
+                    strokeWidth={strokeWidth}
+                    strokeDasharray={`${strongLen} ${circumference}`}
+                    strokeLinecap="round"
+                    transform={`rotate(-90 ${cx} ${cy})`}
+                  />
+                )}
+                {/* Needs-work arc (Pink) */}
+                {needsLen > 0 && (
+                  <circle
+                    cx={cx}
+                    cy={cy}
+                    r={radius}
+                    fill="none"
+                    stroke="#f48fb1"
+                    strokeWidth={strokeWidth}
+                    strokeDasharray={`${needsLen} ${circumference}`}
+                    strokeDashoffset={-strongLen}
+                    strokeLinecap="round"
+                    transform={`rotate(-90 ${cx} ${cy})`}
+                  />
+                )}
+              </svg>
+
+              {/* Center percentage label */}
+              <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+                <span className="text-[11.5px] text-[var(--md-sys-color-on-surface-variant)]">
+                  你擅长的主题
+                </span>
+                <span className="text-3xl font-semibold tracking-tight mt-0.5 tabular-nums">
+                  {progress.pct}%
+                </span>
+              </div>
+
+              {/* Floating count pills matching screenshot */}
+              {progress.strong > 0 && (
+                <span
+                  style={{ left: strongBadgeX, top: strongBadgeY }}
+                  className="absolute -translate-x-1/2 -translate-y-1/2 min-w-[26px] h-[22px] px-1.5 rounded-full bg-[#3b82f6] text-white text-[11px] font-semibold flex items-center justify-center shadow-md"
+                >
+                  {progress.strong}
+                </span>
+              )}
+              {progress.notStarted > 0 && (
+                <span
+                  style={{ left: remBadgeX, top: remBadgeY }}
+                  className="absolute -translate-x-1/2 -translate-y-1/2 min-w-[26px] h-[22px] px-1.5 rounded-full bg-[#242629] border border-white/15 text-[var(--md-sys-color-on-surface)] text-[11px] font-semibold flex items-center justify-center shadow-md"
+                >
+                  {progress.notStarted}
+                </span>
+              )}
+            </div>
+
+            {/* Right Topic Progress Bars */}
+            <div className="space-y-4 min-w-0">
+              {(topics ?? []).map((topic) => {
+                const ratio = Math.min(100, Math.round((topic.completed / Math.max(topic.total, 1)) * 100));
+                const barColor =
+                  topic.status === 'strong'
+                    ? 'bg-[#3b82f6]'
+                    : topic.status === 'needs-work'
+                      ? 'bg-[#f48fb1]'
+                      : 'bg-white/20';
+                return (
+                  <button
+                    key={topic.id}
+                    type="button"
+                    onClick={() => onStartTopic(topic.title)}
+                    className="w-full text-left group space-y-1.5 hover:opacity-95 transition-opacity"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[13.5px] font-medium truncate group-hover:text-[var(--md-sys-color-primary)] transition-colors">
+                        {topic.title}
+                      </span>
+                      <ArrowRight className="w-4 h-4 text-[var(--md-sys-color-on-surface-variant)] group-hover:translate-x-0.5 transition-transform shrink-0" />
+                    </div>
+                    <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
+                      <div
+                        style={{ width: `${ratio}%` }}
+                        className={`h-full rounded-full transition-all ${barColor}`}
+                      />
+                    </div>
+                    <div className="text-[11px] text-[var(--md-sys-color-on-surface-variant)] tabular-nums">
+                      {topic.completed > 0 ? `${topic.completed} / ${topic.total}` : topic.total}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Legend */}
+          <div className="flex items-center justify-center gap-5 pt-1 text-[11.5px] text-[var(--md-sys-color-on-surface-variant)]">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-full bg-[#3b82f6]" />
+              <span>强项</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-full bg-[#f48fb1]" />
+              <span>待提升领域</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-full bg-white/20" />
+              <span>尚未开始</span>
+            </span>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
