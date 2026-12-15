@@ -14,6 +14,8 @@ import {
 import { InkAnnotationToolbar, type InkToolConfig } from '@/components/InkAnnotationStudio';
 import { StageActionControls } from '@/components/StageActionControls';
 import type { PaperPattern, PaperTheme } from '@/types/models';
+import type { FlowchartNodeKind } from '@/utils/flowchartCatalog';
+import type { ChartTemplateId } from '@/utils/chartTemplates';
 import type { TypedCardKind } from './types';
 
 interface CanvasToolbarProps {
@@ -36,6 +38,8 @@ interface CanvasToolbarProps {
   onToggleMiniMap: () => void;
   onFitView: () => void;
   onAutoLayout: () => void;
+  onInsertFlowchart?: (kind: FlowchartNodeKind) => void;
+  onInsertChartTemplate?: (id: ChartTemplateId) => void;
 }
 
 /** Pro Canvas Studio floating toolbar: card creation, history, ink tools, view actions and search. */
@@ -59,6 +63,8 @@ export const CanvasToolbar: React.FC<CanvasToolbarProps> = ({
   onToggleMiniMap,
   onFitView,
   onAutoLayout,
+  onInsertFlowchart,
+  onInsertChartTemplate,
 }) => (
   <div className="no-print absolute top-2.5 left-2.5 right-2.5 z-20 flex flex-wrap items-center justify-between gap-1.5 pointer-events-none">
     <div className="pointer-events-auto flex items-center gap-1 p-1 rounded-full bg-[var(--md-sys-color-surface-container-low)]/95 backdrop-blur-md border border-[var(--md-sys-color-outline-variant)] shadow-lg overflow-x-auto no-scrollbar max-w-full">
@@ -123,6 +129,8 @@ export const CanvasToolbar: React.FC<CanvasToolbarProps> = ({
         paperTheme={paperTheme}
         paperPattern={paperPattern}
         onPaperChange={onPaperChange}
+        onInsertFlowchart={onInsertFlowchart}
+        onInsertChartTemplate={onInsertChartTemplate}
       />
 
       <button

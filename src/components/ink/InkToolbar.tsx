@@ -7,6 +7,10 @@ import { InkHighlighterPopover } from './InkHighlighterPopover';
 import { InkShapePopover } from './InkShapePopover';
 import { InkEraserPopover } from './InkEraserPopover';
 import { InkPaperPopover } from './InkPaperPopover';
+import { FlowchartInsertPopover } from '@/components/diagram/FlowchartInsertPopover';
+import { ChartTemplatePopover } from '@/components/diagram/ChartTemplatePopover';
+import type { FlowchartNodeKind } from '@/utils/flowchartCatalog';
+import type { ChartTemplateId } from '@/utils/chartTemplates';
 
 interface InkToolbarProps {
   config: InkToolConfig;
@@ -18,6 +22,8 @@ interface InkToolbarProps {
   paperTheme?: PaperTheme;
   paperPattern?: PaperPattern;
   onPaperChange?: (theme: PaperTheme, pattern: PaperPattern) => void;
+  onInsertFlowchart?: (kind: FlowchartNodeKind) => void;
+  onInsertChartTemplate?: (id: ChartTemplateId) => void;
 }
 
 /**
@@ -38,6 +44,8 @@ export const InkAnnotationToolbar: FC<InkToolbarProps> = ({
   paperTheme,
   paperPattern,
   onPaperChange,
+  onInsertFlowchart,
+  onInsertChartTemplate,
 }) => {
   const setTool = (activeTool: InkActiveTool) => onChange({ ...config, activeTool });
 
@@ -65,6 +73,10 @@ export const InkAnnotationToolbar: FC<InkToolbarProps> = ({
 
       {/* 3. Shapes (10 Reference Shapes) */}
       <InkShapePopover config={config} onChange={onChange} />
+
+      {/* 3.5 Insert flowchart / chart diagram cards */}
+      {onInsertFlowchart && <FlowchartInsertPopover onInsert={onInsertFlowchart} />}
+      {onInsertChartTemplate && <ChartTemplatePopover onInsert={onInsertChartTemplate} />}
 
       {/* 4. Eraser (笔画擦除 / 精细擦除 / 全部擦除) */}
       <InkEraserPopover

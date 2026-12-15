@@ -1,13 +1,13 @@
 import {
   BookOpen,
   Copy,
-  Download,
   FileText,
   MessageSquare,
   MessageSquarePlus,
   Pencil,
   Sparkles,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import {
   ContextMenuHeader,
@@ -221,7 +221,7 @@ export function NotebookMenuItems({
         打开笔记本主页
       </ContextMenuItem>
       <ContextMenuItem
-        icon={<Download className="w-3.5 h-3.5 opacity-80 shrink-0" />}
+        icon={<Upload className="w-3.5 h-3.5 opacity-80 shrink-0" />}
         onClick={() => {
           void exportNotebook(target.notebookId);
           onClose();

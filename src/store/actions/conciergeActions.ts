@@ -369,6 +369,8 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
                     focusLessons: incoming.focusLessons ?? s.doc.focusLessons,
                     schedules: incoming.schedules ?? s.doc.schedules,
                     examPapers: incoming.examPapers ?? s.doc.examPapers ?? [],
+                    notes: incoming.notes ?? s.doc.notes,
+                    activeNoteId: incoming.activeNoteId ?? s.doc.activeNoteId,
                     revision: incoming.revision,
                   },
                 };
@@ -671,6 +673,8 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
                   focusLessons: incoming.focusLessons ?? s.doc.focusLessons,
                   schedules: incoming.schedules ?? s.doc.schedules,
                   examPapers: incoming.examPapers ?? s.doc.examPapers ?? [],
+                  notes: incoming.notes ?? s.doc.notes,
+                  activeNoteId: incoming.activeNoteId ?? s.doc.activeNoteId,
                   revision: incoming.revision,
                 },
               };

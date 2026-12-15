@@ -1,5 +1,10 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import katex from 'katex';
+import {
+  diagramKindForFence,
+  diagramPlaceholderHtml,
+  hydrateDiagramBlocks,
+} from '@/utils/diagramRuntime';
 
 interface MathMarkdownProps {
   content: string;
@@ -38,8 +43,11 @@ export function renderKatex(expr: string, displayMode: boolean, fallback: string
  */
 export const MathMarkdown: React.FC<MathMarkdownProps> = ({ content, className = '' }) => {
   const html = useMemo(() => renderMarkdownWithKatex(content ?? ''), [content]);
+  const containerRef = useRef<HTMLDivElement>(null);
+  useEffect(() => hydrateDiagramBlocks(containerRef.current as HTMLElement), [html]);
   return (
     <div
+      ref={containerRef}
       className={`prose-math text-jj-13-5 leading-relaxed break-words ${className}`}
       dangerouslySetInnerHTML={{ __html: html }}
     />
@@ -222,10 +230,17 @@ function renderMarkdownWithKatex(md: string): string {
   };
 
   // 1. Protect fenced code blocks first so `$` inside code blocks is never parsed as math
-  let working = normalized.replace(/```[^\n]*\n([\s\S]*?)```/g, (_m, codeBody: string) =>
-    pushBlock(
-      `<pre class="my-2 p-2.5 rounded-xl bg-[var(--md-sys-color-surface-container-lowest)]/80 border border-white/10 overflow-x-auto text-jj-12 font-mono leading-relaxed"><code>${escapeHtml(codeBody.replace(/\n$/, ''))}</code></pre>`,
-    ),
+  let working = normalized.replace(
+    /```([^\n]*)\n([\s\S]*?)```/g,
+    (_m, info: string, codeBody: string) => {
+      const diagramKind = diagramKindForFence(info);
+      if (diagramKind) {
+        return pushBlock(diagramPlaceholderHtml(diagramKind, codeBody.replace(/\n$/, '')));
+      }
+      return pushBlock(
+        `<pre class="my-2 p-2.5 rounded-xl bg-[var(--md-sys-color-surface-container-lowest)]/80 border border-white/10 overflow-x-auto text-jj-12 font-mono leading-relaxed"><code>${escapeHtml(codeBody.replace(/\n$/, ''))}</code></pre>`,
+      );
+    },
   );
 
   // 2. Extract standalone/multiline display math blocks ($$...$$ and \[...\])

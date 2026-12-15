@@ -33,6 +33,10 @@ import {
   MarkdownNotePreview,
 } from '@/components/MarkdownNotePreview';
 import { InlineMath } from '@/components/MathMarkdown';
+import { FlowchartInsertPopover } from '@/components/diagram/FlowchartInsertPopover';
+import { ChartTemplatePopover } from '@/components/diagram/ChartTemplatePopover';
+import { buildFlowchartBlock } from '@/utils/flowchartCatalog';
+import { buildChartBlock } from '@/utils/chartTemplates';
 import type { MarkdownNote } from '@/types/models';
 
 type EditorMode = 'edit' | 'split' | 'preview';
@@ -81,7 +85,6 @@ export const NoteEditorView: React.FC = () => {
     activeSessionId,
     updateSessionNote,
     createSessionNote,
-    selectSessionNote,
     deleteSessionNote,
     showToast,
   } = useAcademyStore();
@@ -101,6 +104,7 @@ export const NoteEditorView: React.FC = () => {
   const imageInputRef = useRef<HTMLInputElement>(null);
   const timerRef = useRef<number | null>(null);
   const pendingRef = useRef<{ noteId: string; markdown: string } | null>(null);
+  const lastSyncedMarkdownRef = useRef(activeNote?.markdown ?? '');
 
   const flushPending = useCallback(() => {
     if (timerRef.current !== null) {
@@ -121,10 +125,21 @@ export const NoteEditorView: React.FC = () => {
 
   useEffect(() => {
     flushPending();
+    lastSyncedMarkdownRef.current = activeNote?.markdown ?? '';
     setDraft(activeNote?.markdown ?? '');
     setFileNameDraft(activeNote?.fileName ?? '');
     setSaved(true);
   }, [activeNote?.id, flushPending]);
+
+  // AI tools (markdown_note_upsert) / other windows can replace the active
+  // note while it is still open; adopt that content unless local edits are
+  // waiting to be saved.
+  useEffect(() => {
+    const incoming = activeNote?.markdown ?? '';
+    if (incoming === lastSyncedMarkdownRef.current) return;
+    lastSyncedMarkdownRef.current = incoming;
+    if (!pendingRef.current && saved) setDraft(incoming);
+  }, [activeNote?.markdown, saved]);
 
   useEffect(() => {
     if (!zenMode) return;
@@ -335,12 +350,6 @@ export const NoteEditorView: React.FC = () => {
     }, 30);
   };
 
-  const switchToNote = (noteId: string) => {
-    if (noteId === activeNote.id) return;
-    flushPending();
-    selectSessionNote(noteId);
-  };
-
   const onDelete = async () => {
     if (!window.confirm(`删除「${fileNameDraft || activeNote.fileName}」？此操作不可撤销。`)) return;
     if (timerRef.current !== null) {
@@ -479,6 +488,10 @@ export const NoteEditorView: React.FC = () => {
         >
           <span className="font-mono text-jj-11">{'</>'}</span>
         </ToolButton>
+        <span className="w-px h-4 mx-1 bg-[var(--md-sys-color-outline-variant)]" />
+        <FlowchartInsertPopover onInsert={(kind) => insertBlock(buildFlowchartBlock(kind))} />
+        <ChartTemplatePopover onInsert={(id) => insertBlock(buildChartBlock(id))} />
+        <span className="w-px h-4 mx-1 bg-[var(--md-sys-color-outline-variant)]" />
         <ToolButton
           title="复制 Markdown 源码"
           onClick={() => {
@@ -505,64 +518,25 @@ export const NoteEditorView: React.FC = () => {
       </div>
 
       <div className="flex-1 min-h-0 flex overflow-hidden">
-        {notes.length > 0 && (
+        {showOutline && outline.length > 0 && (
           <aside className="w-44 shrink-0 border-r border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-lowest)] overflow-y-auto p-2 hidden md:block">
             <div className="px-1.5 pb-1.5 text-jj-10 font-semibold uppercase tracking-wide text-[var(--md-sys-color-on-surface-variant)]">
-              笔记文件
+              大纲
             </div>
             <div className="space-y-0.5">
-              {notes.map((note) => {
-                const active = note.id === activeNote.id;
-                return (
-                  <button
-                    key={note.id}
-                    type="button"
-                    onClick={() => switchToNote(note.id)}
-                    className={`w-full flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-left text-jj-11 truncate transition-colors ${
-                      active
-                        ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] font-medium'
-                        : 'text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)]'
-                    }`}
-                    title={note.fileName}
-                  >
-                    <FileText className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">{note.fileName}</span>
-                  </button>
-                );
-              })}
+              {outline.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => scrollToHeading(item.id)}
+                  style={{ paddingLeft: `${Math.max(0, item.level - 1) * 8 + 6}px` }}
+                  className="w-full text-left py-1 pr-1 rounded-md text-jj-10-5 text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)] truncate"
+                  title={item.text}
+                >
+                  {item.text}
+                </button>
+              ))}
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                flushPending();
-                void createSessionNote();
-              }}
-              className="mt-2 w-full inline-flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-jj-11 text-[var(--md-sys-color-primary)] hover:bg-[var(--md-sys-color-primary-container)]/40"
-            >
-              <Plus className="w-3.5 h-3.5" /> 新建 .md
-            </button>
-
-            {showOutline && outline.length > 0 && (
-              <div className="mt-4 pt-3 border-t border-[var(--md-sys-color-outline-variant)]">
-                <div className="px-1.5 pb-1.5 text-jj-10 font-semibold uppercase tracking-wide text-[var(--md-sys-color-on-surface-variant)]">
-                  大纲
-                </div>
-                <div className="space-y-0.5">
-                  {outline.map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => scrollToHeading(item.id)}
-                      style={{ paddingLeft: `${Math.max(0, item.level - 1) * 8 + 6}px` }}
-                      className="w-full text-left py-1 pr-1 rounded-md text-jj-10-5 text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)] truncate"
-                      title={item.text}
-                    >
-                      {item.text}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
           </aside>
         )}
 

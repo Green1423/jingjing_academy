@@ -88,6 +88,7 @@ impl TeachingMode {
             Self::GeneralChat => &[
                 "open_teaching_stage",
                 "notebook_update_overview",
+                "markdown_note_upsert",
                 "notebook_read_state",
                 "stage_read_canvas",
                 "stage_read_mindmap",

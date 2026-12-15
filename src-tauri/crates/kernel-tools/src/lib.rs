@@ -314,6 +314,7 @@ impl ToolEngine {
             "notebook_update_overview" => dispatch_notebook::update_overview(args, ctx).await,
             "open_teaching_stage" => dispatch_stage::open_teaching_stage(args, ctx).await,
             "canvas_upsert_card" => dispatch_canvas::upsert_card(args, ctx).await,
+            "markdown_note_upsert" => dispatch_canvas::markdown_note_upsert(args, ctx).await,
             "canvas_connect" => dispatch_canvas::connect(args, ctx).await,
             "mindmap_upsert_node" => dispatch_canvas::upsert_mindmap_node(args, ctx).await,
             "slide_create_deck" => dispatch_slide::create_deck(args, ctx).await,
@@ -1139,6 +1140,291 @@ mod tests {
         assert!(!third.is_error, "{}", third.content);
         assert!(third.content.contains("已安排定时抽查任务"));
         assert_eq!(ctx.document.read().await.schedules.len(), 3);
+
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    fn note_stage_from_doc(doc: &CanvasDocument) -> SessionStageData {
+        SessionStageData {
+            cards: doc.cards.clone(),
+            edges: doc.edges.clone(),
+            mindmap: doc.mindmap.clone(),
+            slide_deck: doc.slide_deck.clone(),
+            exam_paper: None,
+            flashcard_deck: None,
+            notes: doc.notes.clone(),
+            active_note_id: doc.active_note_id.clone(),
+            steps: vec![],
+            branches: vec![],
+            pin_tags: vec![],
+            ink_strokes: vec![],
+        }
+    }
+
+    #[tokio::test]
+    async fn markdown_note_upsert_creates_appends_replaces_and_syncs_stage() {
+        let tmp = std::env::temp_dir().join(format!("jj_note_tool_{}", uuid::Uuid::new_v4()));
+        let ctx = test_ctx(&tmp, false);
+        {
+            let mut doc = ctx.document.write().await;
+            let stage = note_stage_from_doc(&doc);
+            let mut sess = lightweight_session("sess-note");
+            sess.active_stage = StageKind::Note;
+            sess.stage_data = Some(stage);
+            doc.sessions = vec![sess];
+            doc.active_session_id = Some("sess-note".into());
+        }
+        let engine = ToolEngine::default();
+
+        // `markdown_note_upsert` belongs only to GeneralChat (the note stage's mode).
+        assert!(TeachingMode::GeneralChat
+            .allowed_tools()
+            .contains(&"markdown_note_upsert"));
+        for mode in [
+            TeachingMode::CanvasStep,
+            TeachingMode::MindmapStep,
+            TeachingMode::SlideStep,
+            TeachingMode::SocraticDrill,
+            TeachingMode::PaperReading,
+            TeachingMode::ExamMode,
+            TeachingMode::FlashcardMode,
+            TeachingMode::Concierge,
+        ] {
+            assert!(!mode.allowed_tools().contains(&"markdown_note_upsert"));
+            assert!(engine
+                .schemas_for_mode(mode)
+                .iter()
+                .all(|s| s.name != "markdown_note_upsert"));
+        }
+        let schema = engine
+            .schemas_for_mode(TeachingMode::GeneralChat)
+            .into_iter()
+            .find(|s| s.name == "markdown_note_upsert")
+            .expect("markdown_note_upsert schema");
+        let schema_text = schema.parameters.to_string();
+        assert!(schema_text.contains("\"required\":[\"markdown\"]"));
+        for needle in [
+            "noteId",
+            "fileName",
+            "replace",
+            "append",
+            "flowchart",
+            "chart",
+            "A([开始])",
+            "C -->|是| B",
+        ] {
+            assert!(schema_text.contains(needle), "schema missing {needle}");
+        }
+
+        // A mode that does not expose the tool is rejected before dispatch.
+        let denied = engine
+            .execute_one_allowed(
+                "tc-note-denied",
+                "markdown_note_upsert",
+                r##"{"fileName":"越权.md","markdown":"x"}"##,
+                &ctx,
+                TeachingMode::CanvasStep,
+            )
+            .await;
+        assert!(denied.is_error);
+        assert!(denied.content.contains("TOOL_NOT_ALLOWED"));
+        assert!(ctx.document.read().await.notes.is_empty());
+
+        // No note and no fileName: helpful hint, no mutation and no error.
+        let rev0 = ctx.document.read().await.revision;
+        let empty = engine
+            .execute_one_allowed(
+                "tc-note-empty",
+                "markdown_note_upsert",
+                r##"{"markdown":"# 标题"}"##,
+                &ctx,
+                TeachingMode::GeneralChat,
+            )
+            .await;
+        assert!(!empty.is_error, "{}", empty.content);
+        assert!(empty.content.contains("笔记舞台"));
+        assert!(empty.content.contains("fileName"));
+        assert!(empty.ui_effect.is_none());
+        assert_eq!(ctx.document.read().await.revision, rev0);
+
+        // Create a new note with `.md` suffix and sync the active session snapshot.
+        let flow = "```flowchart\nflowchart TD\n  A([开始]) --> B[处理]\n  B --> C{判断?}\n  C -->|是| D[[子流程]]\n  C -->|否| E[/输入输出/]\n  D --> F((连接点))\n```\n\n```chart\n{\"type\":\"bar\",\"title\":\"成绩\",\"labels\":[\"一\",\"二\"],\"series\":[{\"name\":\"分数\",\"data\":[80,92]}]}\n```";
+        let created = engine
+            .execute_one_allowed(
+                "tc-note-create",
+                "markdown_note_upsert",
+                &serde_json::json!({"fileName": " 学习笔记 ", "markdown": flow}).to_string(),
+                &ctx,
+                TeachingMode::GeneralChat,
+            )
+            .await;
+        assert!(!created.is_error, "{}", created.content);
+        let (note_id, created_rev, created_effect) = {
+            let doc = ctx.document.read().await;
+            assert_eq!(doc.notes.len(), 1);
+            let note = &doc.notes[0];
+            assert!(note.id.starts_with("note-"));
+            assert_eq!(note.file_name, "学习笔记.md");
+            assert_eq!(note.markdown, flow);
+            assert_eq!(doc.active_note_id.as_deref(), Some(note.id.as_str()));
+            let stage = doc.sessions[0].stage_data.as_ref().unwrap();
+            assert_eq!(stage.notes.len(), 1);
+            assert_eq!(stage.notes[0].id, note.id);
+            assert_eq!(stage.active_note_id.as_deref(), Some(note.id.as_str()));
+            assert_eq!(doc.revision, rev0 + 1);
+            (note.id.clone(), doc.revision, created.ui_effect.clone())
+        };
+        match created_effect {
+            Some(StudyUiEffect::CanvasMutated {
+                document,
+                focus_target_id,
+            }) => {
+                assert_eq!(document.revision, created_rev);
+                assert_eq!(document.notes[0].id, note_id);
+                assert!(focus_target_id.is_none());
+            }
+            other => panic!("expected CanvasMutated, got {other:?}"),
+        }
+
+        // Append to the chosen note with a blank line, rename it, and bump updated_at.
+        let old_updated = {
+            let mut doc = ctx.document.write().await;
+            let past = chrono::Utc::now() - chrono::Duration::hours(1);
+            doc.notes[0].updated_at = past;
+            doc.sessions[0]
+                .stage_data
+                .as_mut()
+                .unwrap()
+                .notes[0]
+                .updated_at = past;
+            past
+        };
+        let appended = engine
+            .execute_one_allowed(
+                "tc-note-append",
+                "markdown_note_upsert",
+                &serde_json::json!({
+                    "noteId": format!("  {note_id}  "),
+                    "fileName": "改名后",
+                    "markdown": "## 追加\n\n$$a^2+b^2=c^2$$",
+                    "mode": "append",
+                })
+                .to_string(),
+                &ctx,
+                TeachingMode::GeneralChat,
+            )
+            .await;
+        assert!(!appended.is_error, "{}", appended.content);
+        {
+            let doc = ctx.document.read().await;
+            let note = &doc.notes[0];
+            assert_eq!(note.markdown, format!("{flow}\n\n## 追加\n\n$$a^2+b^2=c^2$$"));
+            assert_eq!(note.file_name, "改名后.md");
+            assert!(note.updated_at > old_updated);
+            assert_eq!(doc.revision, created_rev + 1);
+            let stage = doc.sessions[0].stage_data.as_ref().unwrap();
+            assert_eq!(stage.notes[0].markdown, note.markdown);
+            assert_eq!(stage.notes[0].file_name, "改名后.md");
+            assert_eq!(stage.active_note_id.as_deref(), Some(note_id.as_str()));
+        }
+
+        // Replace with implicit active note; omitted fileName keeps the current name.
+        let replaced = engine
+            .execute_one_allowed(
+                "tc-note-replace",
+                "markdown_note_upsert",
+                r###"{"markdown":"## 全新正文\n\n$$E=mc^2$$"}"###,
+                &ctx,
+                TeachingMode::GeneralChat,
+            )
+            .await;
+        assert!(!replaced.is_error, "{}", replaced.content);
+        {
+            let doc = ctx.document.read().await;
+            assert_eq!(doc.notes.len(), 1);
+            assert_eq!(doc.notes[0].markdown, "## 全新正文\n\n$$E=mc^2$$");
+            assert_eq!(doc.notes[0].file_name, "改名后.md");
+            assert_eq!(
+                doc.sessions[0].stage_data.as_ref().unwrap().notes[0].markdown,
+                "## 全新正文\n\n$$E=mc^2$$"
+            );
+        }
+
+        // A nonexistent explicit noteId never falls back to overwriting another note.
+        let missing = engine
+            .execute_one_allowed(
+                "tc-note-missing",
+                "markdown_note_upsert",
+                r##"{"noteId":"note-not-here","markdown":"不应写入"}"##,
+                &ctx,
+                TeachingMode::GeneralChat,
+            )
+            .await;
+        assert!(!missing.is_error, "{}", missing.content);
+        assert!(missing.content.contains("未找到"));
+        assert!(missing.content.contains(&note_id));
+        assert!(missing.ui_effect.is_none());
+        {
+            let doc = ctx.document.read().await;
+            assert_eq!(doc.notes.len(), 1);
+            assert_eq!(doc.notes[0].markdown, "## 全新正文\n\n$$E=mc^2$$");
+        }
+
+        // Explicit noteId can target another note and makes it active.
+        {
+            let mut doc = ctx.document.write().await;
+            doc.notes.push(MarkdownNote {
+                id: "note-user-created".into(),
+                file_name: "用户手记.md".into(),
+                markdown: "原有内容".into(),
+                updated_at: chrono::Utc::now() - chrono::Duration::hours(2),
+            });
+        }
+        let second = engine
+            .execute_one_allowed(
+                "tc-note-second",
+                "markdown_note_upsert",
+                r##"{"noteId":"note-user-created","markdown":"补充内容","mode":"append"}"##,
+                &ctx,
+                TeachingMode::GeneralChat,
+            )
+            .await;
+        assert!(!second.is_error, "{}", second.content);
+        {
+            let doc = ctx.document.read().await;
+            assert_eq!(doc.notes.len(), 2);
+            let target = doc.notes.iter().find(|n| n.id == "note-user-created").unwrap();
+            assert_eq!(target.markdown, "原有内容\n\n补充内容");
+            assert_eq!(doc.active_note_id.as_deref(), Some("note-user-created"));
+            let stage = doc.sessions[0].stage_data.as_ref().unwrap();
+            assert_eq!(stage.notes.len(), 2);
+            assert_eq!(stage.active_note_id.as_deref(), Some("note-user-created"));
+        }
+
+        // Unknown mode is rejected before touching the document.
+        let bad_mode = engine
+            .execute_one_allowed(
+                "tc-note-bad-mode",
+                "markdown_note_upsert",
+                r##"{"noteId":"note-user-created","markdown":"x","mode":"merge"}"##,
+                &ctx,
+                TeachingMode::GeneralChat,
+            )
+            .await;
+        assert!(bad_mode.is_error);
+        assert!(bad_mode.content.contains("INVALID_ARGS"));
+        assert!(bad_mode.content.contains("mode"));
+        assert_eq!(
+            ctx.document
+                .read()
+                .await
+                .notes
+                .iter()
+                .find(|n| n.id == "note-user-created")
+                .unwrap()
+                .markdown,
+            "原有内容\n\n补充内容"
+        );
 
         let _ = std::fs::remove_dir_all(tmp);
     }

@@ -1,6 +1,12 @@
 import { useCallback, useEffect } from 'react';
 import type { AcademyStore } from '@/store/types';
 import { compressImageFile } from '@/utils/imageCompress';
+import {
+  FLOWCHART_NODE_PRESETS,
+  buildFlowchartBlock,
+  type FlowchartNodeKind,
+} from '@/utils/flowchartCatalog';
+import { CHART_TEMPLATES, buildChartBlock, type ChartTemplateId } from '@/utils/chartTemplates';
 import type { TypedCardKind } from './types';
 
 interface UseCanvasCardCreationParams {
@@ -130,6 +136,73 @@ export function useCanvasCardCreation({
     [mutateDocument, showToast],
   );
 
+  const addFlowchartCard = useCallback(
+    (kind: FlowchartNodeKind) => {
+      const preset =
+        FLOWCHART_NODE_PRESETS.find((item) => item.kind === kind) ?? FLOWCHART_NODE_PRESETS[0];
+      const id = `flowchart-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
+      mutateDocument((d) => {
+        const n = d.cards.length;
+        return {
+          ...d,
+          cards: [
+            ...d.cards,
+            {
+              id,
+              kind: 'note',
+              title: `流程图 · ${preset.label}`,
+              x: 140 + (n % 2) * 580,
+              y: 120 + Math.floor(n / 2) * 420,
+              width: 520,
+              height: 380,
+              markdown: buildFlowchartBlock(kind),
+              digestion: 'internalized',
+              sourceAnchor: null,
+              revealed: true,
+              lockedPreview: false,
+            },
+          ],
+        };
+      });
+      setEditingCardId(id);
+      showToast(`已插入流程图：${preset.label}`);
+    },
+    [mutateDocument, setEditingCardId, showToast],
+  );
+
+  const addChartCard = useCallback(
+    (templateId: ChartTemplateId) => {
+      const template = CHART_TEMPLATES.find((item) => item.id === templateId) ?? CHART_TEMPLATES[0];
+      const id = `chart-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
+      mutateDocument((d) => {
+        const n = d.cards.length;
+        return {
+          ...d,
+          cards: [
+            ...d.cards,
+            {
+              id,
+              kind: 'note',
+              title: `图表 · ${template.label}`,
+              x: 140 + (n % 2) * 580,
+              y: 120 + Math.floor(n / 2) * 420,
+              width: 520,
+              height: 380,
+              markdown: buildChartBlock(templateId),
+              digestion: 'internalized',
+              sourceAnchor: null,
+              revealed: true,
+              lockedPreview: false,
+            },
+          ],
+        };
+      });
+      setEditingCardId(id);
+      showToast(`已插入图表：${template.label}`);
+    },
+    [mutateDocument, setEditingCardId, showToast],
+  );
+
   // Support Ctrl+V pasting screenshots/images directly onto the canvas
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
@@ -155,5 +228,5 @@ export function useCanvasCardCreation({
     return () => window.removeEventListener('paste', onPaste);
   }, [addImageFilesToCanvas]);
 
-  return { addTypedCard, addImageFilesToCanvas };
+  return { addTypedCard, addImageFilesToCanvas, addFlowchartCard, addChartCard };
 }

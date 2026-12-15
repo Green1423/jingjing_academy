@@ -1,6 +1,11 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import MarkdownIt from 'markdown-it';
 import { renderKatex } from '@/components/MathMarkdown';
+import {
+  diagramKindForFence,
+  diagramPlaceholderHtml,
+  hydrateDiagramBlocks,
+} from '@/utils/diagramRuntime';
 
 export interface MarkdownOutlineItem {
   id: string;
@@ -140,6 +145,14 @@ function createMarkdownRenderer() {
     tokens[idx].attrSet('rel', 'noopener noreferrer');
     return self.renderToken(tokens, idx, options);
   };
+  const defaultFence = md.renderer.rules.fence;
+  md.renderer.rules.fence = (tokens, idx, options, env, self) => {
+    const token = tokens[idx];
+    const kind = diagramKindForFence(token.info);
+    if (kind) return diagramPlaceholderHtml(kind, token.content.replace(/\n$/, ''));
+    if (defaultFence) return defaultFence(tokens, idx, options, env, self);
+    return `<pre><code>${token.content.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</code></pre>\n`;
+  };
 
   return md;
 }
@@ -184,8 +197,11 @@ export const MarkdownNotePreview: React.FC<{ content: string; className?: string
     const md = createMarkdownRenderer();
     return enhanceTaskLists(md.render(content ?? ''));
   }, [content]);
+  const previewRef = useRef<HTMLDivElement>(null);
+  useEffect(() => hydrateDiagramBlocks(previewRef.current as HTMLElement), [html]);
   return (
     <div
+      ref={previewRef}
       className={`prose-math md-note-preview text-jj-14 leading-relaxed break-words ${className}`}
       dangerouslySetInnerHTML={{ __html: html }}
     />

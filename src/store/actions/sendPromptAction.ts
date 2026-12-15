@@ -508,6 +508,8 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                         examPaper: null,
                         examPapers: eff.document.examPapers ?? s.doc.examPapers ?? [],
                         flashcardDeck: eff.document.flashcardDeck ?? s.doc.flashcardDeck,
+                        notes: eff.document.notes ?? s.doc.notes ?? [],
+                        activeNoteId: eff.document.activeNoteId ?? s.doc.activeNoteId ?? null,
                         steps: eff.document.steps,
                         branches: eff.document.branches,
                         pinTags: eff.document.pinTags ?? s.doc.pinTags,
@@ -547,6 +549,9 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                               examPaper: null,
                               flashcardDeck:
                                 eff.document.flashcardDeck ?? sess.stageData?.flashcardDeck ?? null,
+                              notes: eff.document.notes ?? sess.stageData?.notes ?? [],
+                              activeNoteId:
+                                eff.document.activeNoteId ?? sess.stageData?.activeNoteId ?? null,
                               steps: eff.document.steps,
                               branches: eff.document.branches,
                               pinTags: eff.document.pinTags ?? sess.stageData?.pinTags ?? [],

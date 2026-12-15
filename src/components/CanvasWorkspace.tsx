@@ -119,12 +119,13 @@ const CanvasInner: React.FC = () => {
     setExpandedPinId((cur) => (cur === pinId ? null : pinId));
   }, []);
 
-  const { addTypedCard, addImageFilesToCanvas } = useCanvasCardCreation({
-    cardCount: doc.cards.length,
-    mutateDocument,
-    setEditingCardId,
-    showToast,
-  });
+  const { addTypedCard, addImageFilesToCanvas, addFlowchartCard, addChartCard } =
+    useCanvasCardCreation({
+      cardCount: doc.cards.length,
+      mutateDocument,
+      setEditingCardId,
+      showToast,
+    });
 
   const { setSelectedEdgeId, selectedEdge, edges, handleConnect } = useCanvasConnections({
     doc,
@@ -229,6 +230,8 @@ const CanvasInner: React.FC = () => {
         inkStrokeCount={inkStrokes.length}
         onAddTypedCard={addTypedCard}
         onAddImage={() => imageInputRef.current?.click()}
+        onInsertFlowchart={addFlowchartCard}
+        onInsertChartTemplate={addChartCard}
         onClearInk={handleClearInk}
         paperTheme={doc.paperTheme}
         paperPattern={doc.paperPattern}

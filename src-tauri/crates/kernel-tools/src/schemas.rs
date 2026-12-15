@@ -57,19 +57,33 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "canvas_upsert_card".into(),
-                description: "在自由画布上创建或更新一张卡片（note/clip/mindmap/slide-stage/live）。每步只做最小认知增量。".into(),
+                description: "在自由画布上创建或更新一张卡片（note/clip/mindmap/slide-stage/live）。每步只做最小认知增量。`markdown` 支持完整 Markdown 与 `$LaTeX$` 公式，并可内嵌 ```flowchart（Mermaid 流程图）或 ```chart（JSON 图表）围栏块直接渲染图形。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
                         "id": { "type": "string", "description": "卡片唯一 ID（如 step-node-4）" },
                         "kind": { "type": "string", "enum": ["note", "clip", "mindmap", "slide-stage", "live", "text", "image"] },
                         "title": { "type": "string" },
-                        "markdown": { "type": "string", "description": "卡片正文，支持 Markdown 和 $LaTeX$ 公式" },
+                        "markdown": { "type": "string", "description": "卡片正文，支持 Markdown 和 $LaTeX$ 公式；还可内嵌两种围栏块渲染图形：```flowchart（Mermaid flowchart：首行 `flowchart TD`；节点 `A([开始])`、`B[处理]`、`C{判断?}`、`D[[子流程]]`、`E[/输入输出/]`、`F((连接点))`；箭头 `A --> B`、带标签 `C -->|是| B`）与 ```chart（严格 JSON：{\"type\":\"bar\"|\"line\"|\"area\"|\"pie\"|\"scatter\",\"title\":\"标题\",\"labels\":[\"类别1\",\"类别2\"],\"series\":[{\"name\":\"系列名\",\"data\":[10,20]}]}；pie 用单系列数值，scatter 的 data 为 [x,y] 坐标对）。" },
                         "x": { "type": "number" },
                         "y": { "type": "number" },
                         "stepBadge": { "type": "integer" }
                     },
                     "required": ["id", "title", "markdown"]
+                }),
+            },
+            ToolSchema {
+                name: "markdown_note_upsert".into(),
+                description: "创建或更新当前学习会话的 Markdown 笔记文件（笔记舞台 / note 舞台中的 .md 笔记）。正文为完整 Markdown：支持 GFM（标题、列表、表格、任务清单、引用、代码块）与 `$行内$` / `$$块级$$` LaTeX 公式，还可内嵌两种特殊围栏代码块直接渲染图形：\n1. ```flowchart 围栏块（Mermaid flowchart 语法）：首行 `flowchart TD`；节点形状 `A([开始])` 圆角起止、`B[处理]` 矩形、`C{判断?}` 菱形、`D[[子流程]]`、`E[/输入输出/]` 平行四边形、`F((连接点))` 圆形；连线 `A --> B`，带标签 `C -->|是| B`。完整示例：\n```flowchart\nflowchart TD\n  A([开始]) --> B[处理]\n  B --> C{判断?}\n  C -->|是| D[[子流程]]\n  C -->|否| E[/输入输出/]\n  D --> F((连接点))\n```\n2. ```chart 围栏块（严格 JSON，不能写注释）：{\"type\":\"bar\"|\"line\"|\"area\"|\"pie\"|\"scatter\",\"title\":\"标题\",\"labels\":[\"类别1\",\"类别2\"],\"series\":[{\"name\":\"系列名\",\"data\":[10,20]}]}；bar/line/area 的 data 为数值数组，pie 用单系列数值（与 labels 对应），scatter 的 data 用 [x,y] 坐标对。完整示例：\n```chart\n{\"type\":\"bar\",\"title\":\"两次成绩\",\"labels\":[\"第一次\",\"第二次\"],\"series\":[{\"name\":\"分数\",\"data\":[78,92]}]}\n```\n写入后笔记舞台会实时刷新；默认整体替换正文，可传 mode=\"append\" 在原文末尾另起一段追加。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "noteId": { "type": "string", "description": "可选：要更新的笔记 ID。省略时依次使用当前活跃笔记（activeNoteId）或当前会话的第一篇笔记；传入不存在的 ID 时不改动其他笔记。" },
+                        "fileName": { "type": "string", "description": "可选：笔记文件名（自动补全 .md 后缀）。当前会话没有可更新的笔记时会用它在笔记舞台新建一篇；更新已有笔记时传入则重命名该笔记。" },
+                        "markdown": { "type": "string", "description": "要写入的完整 Markdown 正文。支持 GFM 与 $LaTeX$ / $$LaTeX$$，并可用 ```flowchart（Mermaid：`A([开始])`、`B[处理]`、`C{判断?}`、`D[[子流程]]`、`E[/输入输出/]`、`F((连接点))`、`A --> B`、`C -->|是| B`）与 ```chart（JSON：{\"type\":\"bar\"|\"line\"|\"area\"|\"pie\"|\"scatter\",\"title\":\"...\",\"labels\":[...],\"series\":[{\"name\":\"...\",\"data\":[...]}]}）围栏块嵌入流程图/图表。" },
+                        "mode": { "type": "string", "enum": ["replace", "append"], "default": "replace", "description": "写入方式：replace（默认，用 markdown 整体替换原笔记正文）或 append（在原文末尾追加，使用空行分隔段落）。" }
+                    },
+                    "required": ["markdown"]
                 }),
             },
             ToolSchema {

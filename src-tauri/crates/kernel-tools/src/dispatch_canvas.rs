@@ -2,9 +2,11 @@
 
 use super::{DispatchOutput, StudyToolContext, StudyUiEffect, ToolError};
 use crate::args::req_str;
+use chrono::Utc;
 use kernel_vault::*;
 use serde_json::Value;
 use std::sync::atomic::Ordering;
+use uuid::Uuid;
 
 pub(super) async fn upsert_card(
     args: &Value,
@@ -183,6 +185,156 @@ pub(super) async fn upsert_mindmap_node(
             focus_target_id: Some(id),
         }),
     ))
+}
+
+/// Creates or updates one Markdown note file owned by the active study session.
+///
+/// Target resolution: explicit `noteId` -> `doc.activeNoteId` -> first note.
+/// When no target exists, a `fileName` creates a fresh `note-<uuid>` note;
+/// otherwise the tool returns a plain-language hint instead of an error.
+pub(super) async fn markdown_note_upsert(
+    args: &Value,
+    ctx: &StudyToolContext,
+) -> Result<DispatchOutput, ToolError> {
+    let markdown = req_str(args, "markdown")?;
+    let requested_note_id = args
+        .get("noteId")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    let requested_file_name = args
+        .get("fileName")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ensure_md_file_name);
+    let mode = args
+        .get("mode")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("replace");
+    if mode != "replace" && mode != "append" {
+        return Err(ToolError::InvalidArgs(format!(
+            "不支持的 mode `{mode}`，仅支持 `replace` 或 `append`"
+        )));
+    }
+
+    let mut doc = ctx.document.write().await;
+
+    let target_idx = if let Some(id) = requested_note_id.as_deref() {
+        doc.notes.iter().position(|n| n.id == id)
+    } else {
+        doc.active_note_id
+            .as_deref()
+            .and_then(|id| doc.notes.iter().position(|n| n.id == id))
+            .or_else(|| if doc.notes.is_empty() { None } else { Some(0) })
+    };
+
+    if let Some(idx) = target_idx {
+        let now = Utc::now();
+        let note = &mut doc.notes[idx];
+        if mode == "append" {
+            note.markdown.push_str("\n\n");
+            note.markdown.push_str(&markdown);
+        } else {
+            note.markdown = markdown;
+        }
+        if let Some(file_name) = requested_file_name {
+            note.file_name = file_name;
+        }
+        note.updated_at = now;
+        let note_id = note.id.clone();
+        let file_name = note.file_name.clone();
+        let char_count = note.markdown.chars().count();
+        doc.active_note_id = Some(note_id.clone());
+        doc.revision += 1;
+        sync_active_session_notes(&mut doc);
+        let snapshot = doc.clone();
+        let action = if mode == "append" {
+            "已追加更新"
+        } else {
+            "已更新"
+        };
+        Ok(DispatchOutput::step(
+            format!(
+                "{action} Markdown 笔记《{file_name}》（ID: {note_id}，共 {char_count} 字），笔记舞台已同步最新内容。"
+            ),
+            Some(StudyUiEffect::CanvasMutated {
+                document: snapshot,
+                focus_target_id: None,
+            }),
+        ))
+    } else if let Some(file_name) = requested_file_name {
+        let note = MarkdownNote {
+            id: format!("note-{}", Uuid::new_v4()),
+            file_name,
+            markdown,
+            updated_at: Utc::now(),
+        };
+        let note_id = note.id.clone();
+        let file_name = note.file_name.clone();
+        let char_count = note.markdown.chars().count();
+        doc.notes.push(note);
+        doc.active_note_id = Some(note_id.clone());
+        doc.revision += 1;
+        sync_active_session_notes(&mut doc);
+        let snapshot = doc.clone();
+        Ok(DispatchOutput::step(
+            format!(
+                "已新建 Markdown 笔记《{file_name}》（ID: {note_id}，共 {char_count} 字）并写入当前会话的笔记舞台。"
+            ),
+            Some(StudyUiEffect::CanvasMutated {
+                document: snapshot,
+                focus_target_id: None,
+            }),
+        ))
+    } else {
+        let content = if let Some(missing) = requested_note_id.as_deref() {
+            let available = if doc.notes.is_empty() {
+                "当前会话没有任何笔记".to_string()
+            } else {
+                doc.notes
+                    .iter()
+                    .map(|n| format!("《{}》（{}）", n.file_name, n.id))
+                    .collect::<Vec<_>>()
+                    .join("、")
+            };
+            format!(
+                "未找到 ID 为 `{missing}` 的 Markdown 笔记。{available}。请改用已有笔记的 noteId，或传入 `fileName` 新建一篇笔记；也可以请用户先在笔记舞台新建 Markdown 笔记。"
+            )
+        } else {
+            "当前会话还没有 Markdown 笔记。请用户先在笔记舞台新建一篇 Markdown 笔记，或传入 `fileName`（例如 \"学习笔记.md\"）直接创建。".to_string()
+        };
+        Ok(DispatchOutput::step(content, None))
+    }
+}
+
+fn ensure_md_file_name(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.to_ascii_lowercase().ends_with(".md") {
+        trimmed.to_string()
+    } else {
+        format!("{trimmed}.md")
+    }
+}
+
+fn sync_active_session_notes(doc: &mut CanvasDocument) {
+    let Some(session_id) = doc.active_session_id.clone() else {
+        return;
+    };
+    let notes = doc.notes.clone();
+    let active_note_id = doc.active_note_id.clone();
+    if let Some(stage) = doc
+        .sessions
+        .iter_mut()
+        .find(|s| s.id == session_id)
+        .and_then(|s| s.stage_data.as_mut())
+    {
+        stage.notes = notes;
+        stage.active_note_id = active_note_id;
+    }
 }
 
 fn mindmap_contains_id(node: &MindmapNode, target: &str) -> bool {

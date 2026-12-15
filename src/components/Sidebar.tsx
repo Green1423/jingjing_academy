@@ -4,6 +4,7 @@ import {
   BookOpen,
   Check,
   ClipboardList,
+  Download,
   MessageSquare,
   PanelLeftClose,
   Pencil,
@@ -11,7 +12,6 @@ import {
   Search,
   Settings,
   Trash2,
-  Upload,
   X,
 } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
@@ -159,7 +159,7 @@ export const Sidebar: React.FC = () => {
             className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-full text-jj-13-5 text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)] transition-colors"
             title="从 .jingjing-notebook.json 导入为一本新笔记本"
           >
-            <Upload className="w-4 h-4" />
+            <Download className="w-4 h-4" />
             <span>导入笔记本</span>
           </button>
 

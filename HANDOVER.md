@@ -6,7 +6,7 @@
 > 接手工作副本：`D:\Projects\jingjing_academy`
 > 依据：源码通读 + 本机实际构建/测试验证；未做真机 UI、Android 安装包和真实模型调用的端到端验证。
 >
-> 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11–§18 与附录 B 为准。
+> 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11–§19 与附录 B 为准。
 
 ---
 
@@ -893,6 +893,37 @@ cargo +stable-x86_64-pc-windows-gnu test --workspace --locked
 - Playwright headless Edge（新 devDep `playwright-core`，使用本机 Edge）验证：浏览器预览创建 notebook → 新建 note 会话，编辑器输入 Markdown 后 `.md-note-preview` 渲染 H1/H2、3 个 KaTeX 公式、table、2 个 task checkbox、code block、blockquote；`getComputedStyle` 的 user-select=text；创建第二个笔记后文件列表显示 `马尔可夫链笔记.md` + `笔记 2.md` 两行且 active 第二行；浏览器 ZIP 导出/导入 roundtrip 生成新 notebook（fallback zip 只含 manifest+canvas，无附件）。
 - 真实 Tauri（dev）验证：从 CreateResource menu 可见新「新建 Markdown 笔记 .md」→ 创建 `Markdown 笔记 2.md`，NoteEditorView 全高显示/大纲/侧栏/文件条（对话抽屉内「本会话文件 1」）正常，中文/LaTeX 源码输入框存在；Hub 导出对话框默认 `.jingjing-notebook.zip`，保存后 Rust 生成 52,933 bytes ZIP，entries=8（manifest/canvas/markdown/sess-note-.../Markdown 笔记 2.md + cards/sessions 文件），toast 成功。Tauri 原生 import open dialog 的 `cua.typeText` 在文件名/地址栏遇到 USER_ACTIVE 未能完成输入，故真实原生 picker UI 未跑完，但 Rust zip roundtrip 与浏览器 fallback roundtrip 均通过。smoke 后 kill dev watcher/进程并用 `.tmp/dev-vault-before-round9` 恢复 dev vault（sessions=1 notes=0）。
 - 限制：`captureSlideRegionPng` 框选返图仍是旧 canvas 简版（不渲染 KaTeX）；旧 MathMarkdown 仍是轻量自研 parser（只有新 note preview 使用完整 markdown-it GFM）；ZIP 浏览器 fallback 不含真实附件（Tauri 打包完整）；Markdown note 无版本历史/多人并发，图片是 base64 内嵌会增大 canvas.json；无真实 LLM 端到端自动测；`SessionArtifactsBar` 仍按每个 stage 单 live 数据（notes 可多个）文件命名派生于 session/stage title，重命名文件只改 note 的文件名，画布/导图等不能单独改文件名。
+
+---
+
+## 19. 第九轮：笔记舞台去文件栏、流程图 / ECharts 图表与 AI 生成（2026-12-15）
+
+### 19.1 笔记舞台左侧只保留大纲
+- `NoteEditorView` 删除左侧「笔记文件」列表、`+ 新建 .md` 按钮、`selectSessionNote`/`switchToNote` 逻辑；aside 只在 `showOutline && outline.length > 0` 时出现，只显示标题大纲（大纲开关、点击跳转仍在）。Markdown 文件多文件管理和新建仍由会话文件条 `+ 笔记`、CreateResourceModal 与空状态按钮提供（未删文件功能）。
+
+### 19.2 流程图（Mermaid）与图表（Apache ECharts）
+- 新依赖 `mermaid` 12 + `echarts` 6（都动态 import）。新语法：```flowchart（或 ```mermaid）代码块内是 Mermaid 源码；```chart（或 ```echarts）代码块内是 JSON：`{type:"bar"|"line"|"area"|"pie"|"scatter",title?,labels?:string[],series:[{name,data}]}`（scatter data 为 [x,y] 对；pie 用 labels+第一 series data）。
+- 新 `src/utils/flowchartCatalog.ts`：六种节点 `start-end / process / decision / subprocess / input-output / connector`，对应参考图符号，预设 snippet 可生成完整 Mermaid 代码块。`chartTemplates.ts`：5 模板柱状/折线/面积/饼/散点及默认数据、`buildChartBlock`。`diagramRuntime.ts`：将 diagram fence 转 placeholder，客户端 `hydrateDiagramBlocks(root)` 动态加载并串行渲染 Mermaid（`securityLevel:'strict'`, htmlLabels:false；按容器 computed color 选 default/dark 主题），ECharts 用 SVG renderer、transparent bg、从 CSS 计算文字/边框色，自带 ResizeObserver 与 dispose；失败显示错误+源码。`diagramPlaceholderHtml` 使用 data-jj-diagram/data-jj-source(encodeURIComponent)/data-jj-state。
+- `MathMarkdown` 的 fenced code 分支与 `MarkdownNotePreview`(markdown-it fence renderer) 都识别 flowchart/chart fence 并注册 useEffect hydration；所以 canvas 卡片、canvas NoteEditorModal 预览、消息、Slide、MD 笔记预览都支持。CSS `.jj-diagram*`（无新 hex/rgb/hsl 色字面量，currentColor color-mix/ token）。Mermaid 大图会自然增高；图表块高 310px，容器可横向滚动。
+
+### 19.3 工具栏入口与画布卡片
+- 新 `src/components/diagram/FlowchartNodeIcon.tsx`（六种 currentColor SVG 符号）、`FlowchartInsertPopover.tsx`（`Workflow` 触发按钮，六个节点类型+说明+hint）、`ChartTemplatePopover.tsx`（`ChartColumnBig` 触发，五模板+对应图标+hint）。
+- `InkToolbar` 增可选 `onInsertFlowchart(kind)`/`onInsertChartTemplate(id)`；在画布 `CanvasToolbar`/`CanvasWorkspace` 传入 `useCanvasCardCreation.addFlowchartCard(kind)` / `addChartCard(templateId)`：生成普通 `note` kind 卡片（title `流程图 · …` / `图表 · …`，markdown 为 ```flowchart / ```chart，520×380 staggered），然后 `setEditingCardId(id)` 打开原 NoteEditorModal（保留原笔记卡功能，不新增 CardKind/不改原笔记数据）。弹窗预览由 MathMarkdown hydrate 出图。节点选择不是在画布上拖画，而是选择节点类型后生成对应可编辑 Mermaid 模板卡片。
+- `NoteEditorView` 工具栏（Markdown 工具区右侧）新增同一对 popover，`insertBlock(buildFlowchartBlock(kind))` / `buildChartBlock(id)`；图表数据直接编辑 chart JSON（复制/模板/自定义字段）；用户可修改模板 JSON (labels / series / title / type) 即实时重绘。未引入独立表格拖拽型 chart builder——自定义数据通过可编辑 JSON 源码。
+
+### 19.4 AI 可以生成/更新 Markdown 笔记与图表 / 流程图
+- 新 Rust 工具 `markdown_note_upsert`：只加入 `TeachingMode::GeneralChat.allowed_tools()`（note 舞台用的 teachingMode；其它 mode 仍被 execute_one_allowed 拒绝）。schema 参数 `{noteId?,fileName?,markdown,mode?("replace"|"append", default replace)}`。`dispatch_canvas::markdown_note_upsert`：解析目标（显式 noteId 仅完全匹配；否则 active_note_id/first note；无 note 且给 fileName 则新建 uuid note 并 set active；无 note 且无 fileName 返回提示不修改）；replace/append（append 用两个换行拼接），fileName 自动补 .md；更新 updated_at/active_note_id/revision；同时 sync_active_session_notes 写入 active session 的 stageData；返回 `CanvasMutated` effect（focusTargetId null）。新工具 schema/description 与 `teach-general-chat`、`teach-canvas-step` seeded skill 都写明 ```flowchart / ```chart 语法，AI 可在 note 中生成/追加或画布 note 卡里生成。
+- `sendPromptAction.ts` 两个 canvas-mutated 分支 & `conciergeActions.ts` 两个 handler 现在都会 merge effect.document.notes / activeNoteId（包含 origin session stageData 的 notes/activeNoteId），不会在 AI 写 note 后被旧快照覆盖。`NoteEditorView` 新增 lastSyncedMarkdownRef + effect：当 store 中 activeNote.markdown 被 AI/其它窗口替换且本地无 pending 编辑时采用新内容；本地未保存 debounce 时仍优先保留用户编辑。
+- 限制/预期：仍走真实 LLM 才有 AI 生成；Rust 工具级测试验证调用语义，未做真实 LLM 端到端；普通聊天无 note 时会得到提示。
+
+### 19.5 导入/导出图标方向
+- 按用户反馈纠正：Sidebar「导入笔记本」改用 `Download`，HubHeader「导出」与 notebook 右键「导出笔记本」改用 `Upload`（导入=向下进入、导出=向上送出）。其余 import/export 位置保持相同语义。
+
+### 19.6 验证
+- `pnpm exec tsc --noEmit`、`pnpm build` 通过（新 Mermaid/ECharts 动态 chunk 较大但 build ok）；`cargo check --workspace --locked --tests` 0 warning；`cargo test --workspace --locked` **104 passed / 0 failed / 2 ignored**（新增 `markdown_note_upsert_creates_appends_replaces_and_syncs_stage`）。
+- Playwright headless Edge 验证：note 舞台 `笔记文件` 与 `+ 新建 .md` 不再出现；点流程图触发器显示六种节点（开始/结束、节点、判定、子流程、输入/输出、连接线），选择「判定」后源码插入完整 ```flowchart 块，`.md-note-preview` 渲染 `.jj-diagram-flowchart` 的 svg；选择「柱状图」模板后 ```chart 块插入、`.jj-diagram-chart` 出现 svg；canvas 普通笔记卡中添加 flowchart+chart markdown 后两者都渲染（MathMarkdown hydrate）；画布工具栏触发器实际点击「子流程」生成 `流程图 · 子流程` note 卡并自动打开 NoteEditorModal，随后插入「饼图」卡也成功；`updateSessionNote` 外部替换 note（模拟 AI）后 textarea 自动采用新内容（AI 生成同步 UI 验收）。控制台只有既有的 404 favicon 错误；Mermaid/ECharts 运行在 headless 均无 pageerror。
+- Tauri dev 实机（CSP）也验证：新建 Markdown 笔记后打开流程图菜单（六种标准符号 + 说明），插入「判定」后 Mermaid SVG 在预览中正常渲染；再打开图表菜单插入「柱状图」，ECharts SVG 在预览中正常渲染；左侧只剩大纲。smoke 后 kill dev watcher 并恢复 `.tmp/dev-vault-before-round10`（sessions=1 notes=0）。
+- 限制：Mermaid/ECharts 在 dev 中按需动态加载；首次加载可能较慢（测试显示 3–6 秒量级，状态会显示正在渲染）。流程图为 Mermaid 源码编辑+模板，不是自由拖拽画布；图表的自定义数据用 JSON 源码编辑（无独立数据表格 UI）；框选返图旧版仍不支持 KaTeX（§18 限制保留）。流程图为节点模板+源码编辑（不是点击后在画布任意位置连续拖画每个节点）；所有导出 ZIP 的 notes 仍包含这些 fence 源码。
 
 ---
 
