@@ -112,7 +112,9 @@ pub(super) async fn create_session(
         "canvas" => (StageKind::Canvas, TeachingMode::CanvasStep),
         "mindmap" => (StageKind::Mindmap, TeachingMode::MindmapStep),
         "slide" => (StageKind::Slide, TeachingMode::SlideStep),
-        "exam" => (StageKind::Exam, TeachingMode::ExamMode),
+        // Exam authoring no longer occupies the teaching stage: keep the exam tools
+        // enabled through ExamMode while leaving active_stage at None.
+        "exam" => (StageKind::None, TeachingMode::ExamMode),
         "flashcard" => (StageKind::Flashcard, TeachingMode::FlashcardMode),
         "socratic" => (StageKind::Canvas, TeachingMode::SocraticDrill),
         _ => (StageKind::None, TeachingMode::GeneralChat),

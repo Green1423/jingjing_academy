@@ -72,18 +72,17 @@ function formatTimer(secs: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
-export const ExamStageView: React.FC = () => {
+export const ExamStageView: React.FC<{ paperId: string }> = ({ paperId }) => {
   const {
     doc,
     mutateDocument,
-    sendPrompt,
     isRunning,
-    setChatDrawerOpen,
     triggerSystemConciergeSync,
     showToast,
+    sendExamFollowUp,
   } = useAcademyStore();
 
-  const paper = doc.examPaper ?? null;
+  const paper = (doc.examPapers ?? []).find((item) => item.id === paperId) ?? null;
   const [activeIdx, setActiveIdx] = useState(0);
   const [filterMode, setFilterMode] = useState<'all' | 'unanswered' | 'flagged' | 'wrong'>('all');
   const [timerRunning, setTimerRunning] = useState(true);
@@ -105,7 +104,12 @@ export const ExamStageView: React.FC = () => {
   }, [paper?.id, paper?.submitted, timerRunning]);
 
   const updatePaper = (fn: (p: ExamPaper) => ExamPaper) => {
-    mutateDocument((d) => (d.examPaper ? { ...d, examPaper: fn(d.examPaper) } : d));
+    mutateDocument((d) => ({
+      ...d,
+      examPapers: (d.examPapers ?? []).map((item) =>
+        item.id === paperId ? fn(item) : item,
+      ),
+    }));
   };
 
   const questions = paper?.questions ?? [];
@@ -196,7 +200,8 @@ export const ExamStageView: React.FC = () => {
     setTimerRunning(false);
     showToast(`已交卷！客观题自动评分：${total} / ${paper.maxScore} 分`);
     void triggerSystemConciergeSync(
-      `学习者刚刚完成了互动试卷《${paper.title}》（得分 ${total}/${paper.maxScore}）。请更新首页相关模块的掌握进度，如有薄弱点可安排复习任务。`,
+      `学习者刚刚完成了试题集中的试卷《${paper.title}》（得分 ${total}/${paper.maxScore}）。请更新首页相关模块的掌握进度；除非用户明确要求，否则不要新增定时学习任务，优先复用已有任务。`,
+      { sourceSessionId: paper.sourceSessionId ?? null },
     );
   };
 
@@ -209,11 +214,10 @@ export const ExamStageView: React.FC = () => {
           : q.userAnswer?.trim() || '（未作答）';
       return `${i + 1}. [${q.id} / ${KIND_LABELS[q.kind]} / ${q.points}分] 题干：${q.stem}\n   用户作答：${ans}\n   参考答案：${q.correctAnswers.join(' / ')}\n   当前客观分：${q.earnedPoints ?? '待批改'}`;
     });
-    setChatDrawerOpen(true);
-    await sendPrompt(
-      `我已经提交了互动试卷《${paper.title}》，请调用 \`exam_grade_submission\` 为所有待批改的主观题/填空题打分，并对错题给出针对性评语与总评！\n\n${summaryLines.join('\n\n')}`,
-      false,
-      null,
+    await sendExamFollowUp(
+      paper.id,
+      `我已经提交了试题集中的试卷《${paper.title}》（paperId: \`${paper.id}\`），请调用 \`exam_grade_submission\` 并传入 paperId: \`${paper.id}\`，为所有待批改的主观题/填空题打分，并对错题给出针对性评语与总评！\n\n${summaryLines.join('\n\n')}`,
+      { mode: 'grade' },
     );
   };
 
@@ -246,26 +250,11 @@ export const ExamStageView: React.FC = () => {
           <FileCheck2 className="w-7 h-7" />
         </div>
         <div className="space-y-1 max-w-md">
-          <h2 className="text-lg font-semibold">互动试题模式</h2>
+          <h2 className="text-lg font-semibold">试卷不存在</h2>
           <p className="text-xs text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">
-            AI 会根据当前笔记本《{doc.title}》为你命制一套包含单选、多选、判断、填空与简答题的可互动试卷，支持计时、自动判分与主观题 AI 批改。
+            这份试卷可能已从当前笔记本的「试题集」中移除；请返回试题集重新选择，或请命题老师出新卷。
           </p>
         </div>
-        <button
-          type="button"
-          disabled={isRunning}
-          onClick={() =>
-            void sendPrompt(
-              `请围绕《${doc.title}》调用 exam_create_paper 出一套 6 题的高质量互动测试卷（覆盖单选、多选、判断、填空与 1 道简答题，含 $LaTeX$ 公式与详尽解析）。`,
-              false,
-              null,
-            )
-          }
-          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-xs font-semibold bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90 disabled:opacity-45"
-        >
-          <Sparkles className="w-4 h-4" />
-          <span>{isRunning ? '正在命制试卷...' : '让 AI 立即出卷'}</span>
-        </button>
       </div>
     );
   }

@@ -699,4 +699,447 @@ mod tests {
         assert_eq!(f1.blocks[2].width, 868.0);
         let _ = std::fs::remove_dir_all(tmp);
     }
+
+    fn lightweight_session(id: &str) -> StudySession {
+        StudySession {
+            id: id.into(),
+            title: format!("会话 {id}"),
+            teaching_mode: TeachingMode::GeneralChat,
+            active_stage: StageKind::None,
+            messages: vec![],
+            stage_data: None,
+            view_state: None,
+            updated_at: chrono::Utc::now(),
+        }
+    }
+
+    #[tokio::test]
+    async fn exam_papers_go_to_notebook_collection_and_grade_by_paper_id() {
+        let tmp = std::env::temp_dir().join(format!("jj_exam_bank_{}", uuid::Uuid::new_v4()));
+        let ctx = test_ctx(&tmp, false);
+        {
+            let mut doc = ctx.document.write().await;
+            doc.sessions = vec![lightweight_session("sess-a"), lightweight_session("sess-b")];
+            doc.active_session_id = Some("sess-a".into());
+        }
+        let engine = ToolEngine::default();
+        let rev0 = ctx.document.read().await.revision;
+
+        let create_args = serde_json::json!({
+            "title": "线性代数小测",
+            "durationMinutes": 20,
+            "sourceSessionId": " sess-b ",
+            "questions": [
+                {
+                    "kind": "single-choice",
+                    "stem": "1 + 1 = ?",
+                    "options": ["A. 2", "B. 3"],
+                    "correctAnswers": ["A"],
+                    "points": 5,
+                    "explanation": "2"
+                },
+                {
+                    "kind": "short-answer",
+                    "stem": "简述特征值的定义",
+                    "correctAnswers": ["存在非零向量 v 使得 Av = λv"],
+                    "points": 15,
+                    "explanation": "按定义作答"
+                }
+            ]
+        });
+        let created = engine
+            .execute_one(
+                "tc-exam-1",
+                "exam_create_paper",
+                &create_args.to_string(),
+                &ctx,
+            )
+            .await;
+        assert!(!created.is_error, "{}", created.content);
+        assert!(created.content.contains("试题集"));
+        assert!(created.content.contains("线性代数小测"));
+        assert!(!created.content.contains("互动试卷舞台"));
+        assert!(matches!(
+            created.ui_effect,
+            Some(StudyUiEffect::CanvasMutated { .. })
+        ));
+        {
+            let doc = ctx.document.read().await;
+            assert!(doc.exam_paper.is_none());
+            assert_eq!(doc.exam_papers.len(), 1);
+            let paper = &doc.exam_papers[0];
+            assert_eq!(paper.title, "线性代数小测");
+            assert_eq!(paper.source_session_id.as_deref(), Some("sess-b"));
+            assert!(paper.created_at.is_some());
+            assert_eq!(paper.questions.len(), 2);
+            assert_eq!(paper.max_score, 20);
+            assert_eq!(doc.revision, rev0 + 1);
+            assert!(doc.sessions.iter().all(|s| s.stage_data.is_none()));
+        }
+
+        // Invalid sourceSessionId is ignored → fall back to the active session.
+        let create_args2 = serde_json::json!({
+            "title": "概率论小测",
+            "sourceSessionId": "sess-missing",
+            "questions": [{
+                "kind": "true-false",
+                "stem": "概率不超过 1",
+                "correctAnswers": ["正确"],
+                "points": 10,
+                "explanation": "由公理可得"
+            }]
+        });
+        let created2 = engine
+            .execute_one(
+                "tc-exam-2",
+                "exam_create_paper",
+                &create_args2.to_string(),
+                &ctx,
+            )
+            .await;
+        assert!(!created2.is_error, "{}", created2.content);
+        let picked_id;
+        {
+            let doc = ctx.document.read().await;
+            assert_eq!(doc.exam_papers.len(), 2);
+            assert_eq!(doc.exam_papers[0].title, "概率论小测");
+            assert_eq!(doc.exam_papers[0].source_session_id.as_deref(), Some("sess-a"));
+            assert!(doc.exam_papers[0].created_at.is_some());
+
+            // stage_read_exam without paperId → newest paper from the active session.
+            let read: serde_json::Value = serde_json::from_str(&read_tools::execute_stage_read_exam(
+                &doc,
+                &serde_json::json!({}),
+            ))
+            .unwrap();
+            assert_eq!(read["hasExam"], true);
+            assert_eq!(read["title"], "概率论小测");
+            assert_eq!(read["sourceSessionId"], "sess-a");
+            assert!(read.get("createdAt").is_some());
+            assert_eq!(read["questions"].as_array().unwrap().len(), 1);
+
+            // An explicit paperId selects that paper, even from another session.
+            picked_id = doc.exam_papers[1].id.clone();
+            let read2: serde_json::Value =
+                serde_json::from_str(&read_tools::execute_stage_read_exam(
+                    &doc,
+                    &serde_json::json!({"paperId": picked_id}),
+                ))
+                .unwrap();
+            assert_eq!(read2["hasExam"], true);
+            assert_eq!(read2["id"], picked_id);
+            assert_eq!(read2["title"], "线性代数小测");
+            assert_eq!(read2["maxScore"], 20);
+
+            // notebook_read_state exposes compact exam/schedule summaries.
+            let state: serde_json::Value = serde_json::from_str(
+                &read_tools::execute_notebook_read_state(&doc, &tmp, &serde_json::json!({})),
+            )
+            .unwrap();
+            assert_eq!(state["currentStageCounts"]["hasExam"], true);
+            assert_eq!(state["examPapers"].as_array().unwrap().len(), 2);
+            assert_eq!(state["examPapers"][0]["questionCount"], 1);
+            assert_eq!(state["examPapers"][0]["sourceSessionId"], "sess-a");
+            assert!(state.get("schedules").is_some());
+        }
+
+        // Submitted + ungraded paper is preferred when paperId is omitted.
+        {
+            let mut doc = ctx.document.write().await;
+            doc.exam_papers[1].submitted = true;
+            doc.exam_papers[1].questions[1].user_answer = Some("Av = λv".into());
+        }
+        let grade_args = serde_json::json!({
+            "overallFeedback": "基础不错，注意定义中的非零向量",
+            "grades": [{"questionId": "q-2", "earnedPoints": 12, "feedback": "推理清晰"}]
+        });
+        let graded = engine
+            .execute_one(
+                "tc-grade-1",
+                "exam_grade_submission",
+                &grade_args.to_string(),
+                &ctx,
+            )
+            .await;
+        assert!(!graded.is_error, "{}", graded.content);
+        assert!(graded.content.contains("线性代数小测"));
+        assert!(graded.content.contains("12.0 / 20"));
+        assert!(matches!(
+            graded.ui_effect,
+            Some(StudyUiEffect::CanvasMutated { .. })
+        ));
+        {
+            let doc = ctx.document.read().await;
+            assert!(doc.exam_paper.is_none());
+            assert_eq!(doc.exam_papers[1].total_score, Some(12.0));
+            assert_eq!(
+                doc.exam_papers[1].overall_feedback.as_deref(),
+                Some("基础不错，注意定义中的非零向量")
+            );
+            assert!(doc.exam_papers[1].submitted);
+            assert_eq!(doc.exam_papers[0].total_score, None);
+        }
+
+        // Explicit paperId grades exactly that paper and reports its title.
+        let first_id = ctx.document.read().await.exam_papers[0].id.clone();
+        let grade_args2 = serde_json::json!({
+            "paperId": first_id,
+            "overallFeedback": "概率公理掌握尚可",
+            "grades": [{"questionId": "q-1", "earnedPoints": 8, "feedback": "基本正确"}]
+        });
+        let graded2 = engine
+            .execute_one(
+                "tc-grade-2",
+                "exam_grade_submission",
+                &grade_args2.to_string(),
+                &ctx,
+            )
+            .await;
+        assert!(!graded2.is_error, "{}", graded2.content);
+        assert!(graded2.content.contains("概率论小测"));
+        {
+            let doc = ctx.document.read().await;
+            assert_eq!(doc.exam_papers[0].total_score, Some(8.0));
+            assert_eq!(
+                doc.exam_papers[0].overall_feedback.as_deref(),
+                Some("概率公理掌握尚可")
+            );
+            assert!(doc.exam_papers[0].submitted);
+        }
+
+        // An empty exam bank yields the clear error message.
+        let empty_tmp = tmp.join("empty");
+        let empty_ctx = test_ctx(&empty_tmp, false);
+        let none = engine
+            .execute_one(
+                "tc-grade-empty",
+                "exam_grade_submission",
+                &serde_json::json!({"overallFeedback": "x", "grades": []}).to_string(),
+                &empty_ctx,
+            )
+            .await;
+        assert!(none.is_error);
+        assert!(none
+            .content
+            .contains("当前笔记本的试题集中没有可批改的试卷"));
+
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
+    async fn schedule_study_task_updates_existing_and_throttles_auto_additions() {
+        let tmp = std::env::temp_dir().join(format!("jj_sched_test_{}", uuid::Uuid::new_v4()));
+        let ctx = test_ctx(&tmp, false);
+        {
+            let mut doc = ctx.document.write().await;
+            doc.sessions = vec![lightweight_session("sess-a"), lightweight_session("sess-b")];
+            doc.active_session_id = Some("sess-a".into());
+        }
+        let engine = ToolEngine::default();
+        let call = |title: &str,
+                    topic: &str,
+                    prompt: &str,
+                    user_requested: bool,
+                    source: Option<&str>,
+                    delay: i64| {
+            serde_json::json!({
+                "title": title,
+                "topic": topic,
+                "prompt": prompt,
+                "kind": "quiz",
+                "scheduleLabel": "每天 20:30",
+                "delayMinutes": delay,
+                "intervalMinutes": 1440,
+                "userRequested": user_requested,
+                "sourceSessionId": source
+            })
+            .to_string()
+        };
+
+        let rev0 = ctx.document.read().await.revision;
+        let first = engine
+            .execute_one(
+                "tc-sched-1",
+                "schedule_study_task",
+                &call(
+                    "Linear Algebra Quiz",
+                    "Eigenvalues",
+                    "v1",
+                    true,
+                    Some(" sess-b "),
+                    60,
+                ),
+                &ctx,
+            )
+            .await;
+        assert!(!first.is_error, "{}", first.content);
+        assert!(first.content.contains("已安排定时抽查任务"));
+        assert!(matches!(
+            first.ui_effect,
+            Some(StudyUiEffect::CanvasMutated { .. })
+        ));
+        let (first_id, first_created_at, first_last_run) = {
+            let mut doc = ctx.document.write().await;
+            assert_eq!(doc.schedules.len(), 1);
+            assert_eq!(doc.revision, rev0 + 1);
+            let s = &mut doc.schedules[0];
+            assert_eq!(s.source_session_id.as_deref(), Some("sess-b"));
+            assert_eq!(s.interval_minutes, Some(1440));
+            assert!(s.last_run_at.is_none());
+            s.last_run_at = Some(chrono::Utc::now() - chrono::Duration::hours(2));
+            (s.id.clone(), s.created_at, s.last_run_at)
+        };
+
+        // Same title (case-insensitive, trimmed) updates the existing enabled task in place.
+        let updated = engine
+            .execute_one(
+                "tc-sched-2",
+                "schedule_study_task",
+                &call(
+                    " linear algebra quiz ",
+                    "Linear Operators",
+                    "v2",
+                    false,
+                    Some("sess-missing"),
+                    120,
+                ),
+                &ctx,
+            )
+            .await;
+        assert!(!updated.is_error, "{}", updated.content);
+        assert!(updated.content.contains("已更新现有学习任务"));
+        assert!(updated.content.contains("未重复新增"));
+        assert!(!updated.content.contains("未新增学习任务"));
+        assert!(matches!(
+            updated.ui_effect,
+            Some(StudyUiEffect::CanvasMutated { .. })
+        ));
+        {
+            let doc = ctx.document.read().await;
+            assert_eq!(doc.schedules.len(), 1);
+            let s = &doc.schedules[0];
+            assert_eq!(s.id, first_id);
+            assert_eq!(s.title, " linear algebra quiz ");
+            assert_eq!(s.topic, "Linear Operators");
+            assert_eq!(s.prompt, "v2");
+            assert_eq!(s.schedule_label, "每天 20:30");
+            assert_eq!(s.interval_minutes, Some(1440));
+            assert_eq!(s.created_at, first_created_at);
+            assert_eq!(s.last_run_at, first_last_run);
+            assert!(s.enabled);
+            // Invalid explicit source → fallback to the active session replaces the source.
+            assert_eq!(s.source_session_id.as_deref(), Some("sess-a"));
+            assert_eq!(doc.revision, rev0 + 2);
+        }
+
+        // Automatic (userRequested=false) add is throttled while a recent enabled task exists.
+        let before_throttle = ctx.document.read().await.revision;
+        let throttled = engine
+            .execute_one(
+                "tc-sched-3",
+                "schedule_study_task",
+                &call("Another Task", "Limits", "v3", false, None, 30),
+                &ctx,
+            )
+            .await;
+        assert!(!throttled.is_error, "{}", throttled.content);
+        assert!(throttled
+            .content
+            .contains("未新增学习任务：本笔记本已有进行中的学习任务"));
+        assert!(throttled.content.contains("避免高频重复安排"));
+        assert!(throttled.content.contains("只有用户明确要求时才新增"));
+        assert!(throttled.ui_effect.is_none());
+        {
+            let doc = ctx.document.read().await;
+            assert_eq!(doc.schedules.len(), 1);
+            assert_eq!(doc.revision, before_throttle);
+        }
+
+        // Explicit user request bypasses the throttle and adds a new task.
+        let second = engine
+            .execute_one(
+                "tc-sched-4",
+                "schedule_study_task",
+                &call("Another Task", "Limits", "v4", true, None, 30),
+                &ctx,
+            )
+            .await;
+        assert!(!second.is_error, "{}", second.content);
+        assert!(second.content.contains("已安排定时抽查任务"));
+        let second_id = {
+            let doc = ctx.document.read().await;
+            assert_eq!(doc.schedules.len(), 2);
+            assert_eq!(doc.schedules[0].title, "Another Task");
+            assert_eq!(doc.schedules[0].source_session_id.as_deref(), Some("sess-a"));
+            doc.schedules[0].id.clone()
+        };
+
+        // Age both tasks past 24h so only the ">= 2 enabled tasks" rule can throttle.
+        {
+            let mut doc = ctx.document.write().await;
+            let old = chrono::Utc::now() - chrono::Duration::days(3);
+            for s in &mut doc.schedules {
+                s.created_at = old;
+            }
+        }
+        let rev_before_second_throttle = ctx.document.read().await.revision;
+        let throttled2 = engine
+            .execute_one(
+                "tc-sched-5",
+                "schedule_study_task",
+                &call("Third Task", "Derivatives", "v5", false, None, 30),
+                &ctx,
+            )
+            .await;
+        assert!(!throttled2.is_error, "{}", throttled2.content);
+        assert!(throttled2
+            .content
+            .contains("未新增学习任务：本笔记本已有进行中的学习任务"));
+        assert!(throttled2.ui_effect.is_none());
+        {
+            let doc = ctx.document.read().await;
+            assert_eq!(doc.schedules.len(), 2);
+            assert_eq!(doc.revision, rev_before_second_throttle);
+        }
+
+        // Same topic + kind updates the matching enabled task even with a different title.
+        let renamed = engine
+            .execute_one(
+                "tc-sched-6",
+                "schedule_study_task",
+                &call("Renamed Limits Check", "Limits", "v6", false, None, 45),
+                &ctx,
+            )
+            .await;
+        assert!(!renamed.is_error, "{}", renamed.content);
+        assert!(renamed.content.contains("已更新现有学习任务"));
+        {
+            let doc = ctx.document.read().await;
+            assert_eq!(doc.schedules.len(), 2);
+            let s = doc
+                .schedules
+                .iter()
+                .find(|s| s.id == second_id)
+                .unwrap();
+            assert_eq!(s.title, "Renamed Limits Check");
+            assert_eq!(s.prompt, "v6");
+            assert_eq!(s.topic, "Limits");
+            assert_eq!(s.kind, "quiz");
+        }
+
+        // userRequested=true bypasses the throttle even with >= 2 enabled tasks.
+        let third = engine
+            .execute_one(
+                "tc-sched-7",
+                "schedule_study_task",
+                &call("Fourth Task", "Series", "v7", true, None, 30),
+                &ctx,
+            )
+            .await;
+        assert!(!third.is_error, "{}", third.content);
+        assert!(third.content.contains("已安排定时抽查任务"));
+        assert_eq!(ctx.document.read().await.schedules.len(), 3);
+
+        let _ = std::fs::remove_dir_all(tmp);
+    }
 }

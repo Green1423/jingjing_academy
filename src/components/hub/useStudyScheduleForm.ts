@@ -29,7 +29,7 @@ export function useStudyScheduleForm(
         ? `请开启词卡模式（flashcard）带我复习「${topic}」的核心概念与高频术语，考释义和拼写。`
         : taskKind === 'socratic-check'
           ? `请用苏格拉底反问模式对我进行「${topic}」深度抽查，通过提问检验真实理解。`
-          : `请拉起互动试题模式（exam）为我出一套 5 题的「${topic}」限时抽查小测卷！`;
+          : `请为「${topic}」命制一套 5 题的限时抽查小测卷并收入试题集。`;
     const label =
       taskRepeatMins > 0
         ? taskRepeatMins === 1440

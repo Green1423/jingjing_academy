@@ -224,6 +224,7 @@ impl TeachingMode {
                 "schedule_study_task",
                 "list_study_schedules",
                 "delete_study_schedule",
+                "exam_create_paper",
                 "read_study_file",
                 "read_pdf_pages",
                 "web_search",
@@ -386,6 +387,12 @@ pub struct ExamPaper {
     pub max_score: u32,
     #[serde(default)]
     pub overall_feedback: Option<String>,
+    /// The learning session this paper was authored for, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_session_id: Option<String>,
+    /// ISO timestamp; legacy papers migrated from `exam_paper` may not have one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<DateTime<Utc>>,
 }
 
 fn default_exam_duration() -> u32 {
@@ -515,6 +522,9 @@ pub struct StudySchedule {
     #[serde(default = "default_schedule_enabled")]
     pub enabled: bool,
     pub created_at: DateTime<Utc>,
+    /// The learning session that created this task, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_session_id: Option<String>,
 }
 
 fn default_schedule_enabled() -> bool {
@@ -842,6 +852,9 @@ pub struct CanvasDocument {
     pub slide_deck: SlideDeck,
     #[serde(default)]
     pub exam_paper: Option<ExamPaper>,
+    /// Per-notebook exam collection. Legacy `exam_paper` fields migrate here.
+    #[serde(default)]
+    pub exam_papers: Vec<ExamPaper>,
     #[serde(default)]
     pub flashcard_deck: Option<FlashcardDeck>,
     pub steps: Vec<StepSnapshot>,
@@ -871,6 +884,99 @@ pub struct CanvasDocument {
 }
 
 impl CanvasDocument {
+    /// Upserts papers into the notebook-wide exam collection by id.
+    /// Existing papers are replaced by the incoming version; new papers are
+    /// prepended (newest-first). An empty slice never clears the collection.
+    pub fn merge_exam_papers(&mut self, incoming: &[ExamPaper]) {
+        if incoming.is_empty() {
+            return;
+        }
+        let mut new_papers: Vec<ExamPaper> = Vec::new();
+        for paper in incoming {
+            if let Some(existing) = self.exam_papers.iter_mut().find(|p| p.id == paper.id) {
+                *existing = paper.clone();
+            } else if let Some(pending) = new_papers.iter_mut().find(|p| p.id == paper.id) {
+                *pending = paper.clone();
+            } else {
+                new_papers.push(paper.clone());
+            }
+        }
+        if !new_papers.is_empty() {
+            new_papers.append(&mut self.exam_papers);
+            self.exam_papers = new_papers;
+        }
+    }
+
+    /// Moves legacy single-paper fields (`exam_paper` at the top level and in
+    /// every session's `stage_data`) into the notebook-wide `exam_papers` bank.
+    /// Existing bank entries win on content but may have their missing source
+    /// session filled in. Legacy exam stages stop occupying the teaching stage.
+    pub fn migrate_legacy_exam_papers(&mut self) {
+        let active_sid = self
+            .active_session_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from);
+        let mut legacy: Vec<(Option<String>, ExamPaper)> = Vec::new();
+
+        if let Some(paper) = self.exam_paper.take() {
+            let hint = paper
+                .source_session_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+                .or_else(|| active_sid.clone());
+            legacy.push((hint, paper));
+        }
+
+        for sess in &mut self.sessions {
+            if let Some(paper) = sess
+                .stage_data
+                .as_mut()
+                .and_then(|stage| stage.exam_paper.take())
+            {
+                let hint = paper
+                    .source_session_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(String::from)
+                    .or_else(|| Some(sess.id.clone()));
+                legacy.push((hint, paper));
+            }
+            if sess.active_stage == StageKind::Exam {
+                sess.active_stage = StageKind::None;
+            }
+        }
+
+        for (source_hint, mut paper) in legacy {
+            if paper
+                .source_session_id
+                .as_deref()
+                .map(str::trim)
+                .unwrap_or("")
+                .is_empty()
+            {
+                paper.source_session_id = source_hint;
+            }
+            if let Some(existing) = self.exam_papers.iter_mut().find(|p| p.id == paper.id) {
+                let existing_has_source = existing
+                    .source_session_id
+                    .as_deref()
+                    .map(str::trim)
+                    .map(|s| !s.is_empty())
+                    .unwrap_or(false);
+                if !existing_has_source {
+                    existing.source_session_id = paper.source_session_id;
+                }
+            } else {
+                self.exam_papers.push(paper);
+            }
+        }
+    }
+
     /// Mirrors the working top-level stage fields into `sessions[active_session_id].stage_data`
     /// so every session owns an isolated snapshot on disk and in memory.
     pub fn sync_active_session_stage(&mut self) {

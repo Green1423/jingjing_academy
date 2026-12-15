@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
 import {
+  BookX,
   BookOpen,
   Check,
+  ClipboardList,
   MessageSquare,
   PanelLeftClose,
   Pencil,
@@ -12,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
+import { countWrongQuestions } from '@/utils/examCollection';
 
 /**
  * Clean Gemini-style collapsible sidebar for 鲸鲸大学堂:
@@ -27,6 +30,8 @@ export const Sidebar: React.FC = () => {
     activeSessionId,
     openNewNotebookWizard,
     openSession,
+    openExamBank,
+    openWrongBook,
     renameSession,
     openCreateModal,
     notebooks,
@@ -64,6 +69,8 @@ export const Sidebar: React.FC = () => {
       customProviders.some((cp) => cp.models.length > 0),
   );
   const sessions = doc.sessions ?? [];
+  const examCount = (doc.examPapers ?? []).length;
+  const wrongCount = countWrongQuestions(doc.examPapers);
 
   return (
     <>
@@ -236,6 +243,48 @@ export const Sidebar: React.FC = () => {
                       <Plus className="w-3.5 h-3.5 shrink-0" />
                       <span className="truncate">新建画布 / 草图 / 资料</span>
                     </button>
+                    {examCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          openExamBank();
+                          closeIfMobile();
+                        }}
+                        className={`w-full flex items-center gap-2 px-3 py-1.5 rounded-full text-jj-11-5 transition-colors ${
+                          viewMode === 'exam-bank'
+                            ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] font-medium'
+                            : 'text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)]'
+                        }`}
+                        title="本笔记本的试题集（出卷统一收录在这里）"
+                      >
+                        <ClipboardList className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate flex-1 text-left">试题集</span>
+                        <span className="px-1.5 rounded-full text-jj-9-5 bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)]">
+                          {examCount}
+                        </span>
+                      </button>
+                    )}
+                    {wrongCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          openWrongBook();
+                          closeIfMobile();
+                        }}
+                        className={`w-full flex items-center gap-2 px-3 py-1.5 rounded-full text-jj-11-5 transition-colors ${
+                          viewMode === 'wrong-book'
+                            ? 'bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-tertiary)] font-medium'
+                            : 'text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)]'
+                        }`}
+                        title="本笔记本的错题本"
+                      >
+                        <BookX className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate flex-1 text-left">错题本</span>
+                        <span className="px-1.5 rounded-full text-jj-9-5 bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)]">
+                          {wrongCount}
+                        </span>
+                      </button>
+                    )}
                     {sessions.slice(0, 8).map((sess) => {
                       const sessActive = viewMode === 'session' && activeSessionId === sess.id;
                       const sessBgRunning = Boolean(runningTurns[`session:${doc.id}:${sess.id}`]);

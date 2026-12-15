@@ -18,6 +18,7 @@ interface UseFlashcardStudyOptions {
   updateDeck: FlashcardDeckUpdater;
   addStudySchedule: AcademyStore['addStudySchedule'];
   triggerSystemConciergeSync: AcademyStore['triggerSystemConciergeSync'];
+  sourceSessionId?: string | null;
   showToast: AcademyStore['showToast'];
 }
 
@@ -33,6 +34,7 @@ export function useFlashcardStudy({
   updateDeck,
   addStudySchedule,
   triggerSystemConciergeSync,
+  sourceSessionId,
   showToast,
 }: UseFlashcardStudyOptions) {
   const [subMode, setSubMode] = useState<StudySubMode>('meaning-quiz');
@@ -165,11 +167,13 @@ export function useFlashcardStudy({
         intervalMinutes: finalMissedCount > 0 ? 720 : 1440,
         nextRunAt: new Date(Date.now() + nextReviewHours * 3600 * 1000).toISOString(),
         enabled: true,
+        sourceSessionId: sourceSessionId ?? null,
       });
     }
 
     void triggerSystemConciergeSync(
       `学习者刚刚通关了知识小卡《${deck.title}》的释义与拼写双阶段测试（共 ${total} 词，错词重练 ${finalMissedCount} 词，已自动生成复习计划）。请同步更新首页掌握度！`,
+      { sourceSessionId: sourceSessionId ?? null },
     );
   };
 

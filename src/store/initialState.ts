@@ -8,6 +8,7 @@ const initialDoc = normalizeDoc(buildFallbackSampleDoc());
 export const createInitialState = (): AcademyStoreState => ({
   viewMode: 'new-notebook',
   activeSessionId: null,
+  selectedExamPaperId: null,
   mobileSessionPane: 'chat',
   sidebarOpen: typeof window !== 'undefined' ? window.innerWidth >= 768 : true,
   chatDrawerOpen: false, // 严格默认关闭

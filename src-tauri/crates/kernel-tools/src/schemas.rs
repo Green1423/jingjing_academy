@@ -422,13 +422,14 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "exam_create_paper".into(),
-                description: "创建一套完整可互动的测验/考试试卷（支持 single-choice 单选、multi-choice 多选、true-false 判断、fill-blank 填空、short-answer 简答/证明，全部支持 Markdown 与 $LaTeX$）。".into(),
+                description: "命制一套完整可互动的测验/考试试卷并收入本笔记本「试题集」（不占用讲解舞台；支持 single-choice 单选、multi-choice 多选、true-false 判断、fill-blank 填空、short-answer 简答/证明，全部支持 Markdown 与 $LaTeX$）。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
                         "title": { "type": "string", "description": "试卷标题" },
                         "subtitle": { "type": "string", "description": "试卷副标题/考察范围说明" },
                         "durationMinutes": { "type": "integer", "description": "建议作答时长（分钟，默认 30）" },
+                        "sourceSessionId": { "type": "string", "description": "可选：若试卷来源于已有学习会话则传入对应 sessionId；学习管家出卷不要新建会话" },
                         "questions": {
                             "type": "array",
                             "description": "完整试题列表（建议 5~10 题）",
@@ -453,10 +454,11 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "exam_grade_submission".into(),
-                description: "对用户已提交的互动试卷主观题（填空/简答）逐题打分并写入评语与总评。".into(),
+                description: "对用户已提交的试题集试卷主观题（填空/简答）逐题打分并写入评语与总评。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
+                        "paperId": { "type": "string", "description": "可选：要批改的试卷 ID（位于本笔记本「试题集」）；省略时优先选择已提交待批改的最新试卷" },
                         "overallFeedback": { "type": "string", "description": "整份试卷的综合诊断与薄弱点建议" },
                         "grades": {
                             "type": "array",
@@ -542,7 +544,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "notebook_create_session".into(),
-                description: "由学习管家在当前笔记本内新建一个专题学习会话，并按需精准指定单一目标舞台（targetStage）与需注入的专属技能（skills），严禁一股脑注入无关工具与技能。".into(),
+                description: "由学习管家在当前笔记本内新建一个专题学习会话，并按需精准指定单一目标舞台（targetStage）与需注入的专属技能（skills），严禁一股脑注入无关工具与技能。同一节知识点的补充优先调取已有会话；出卷/命题不要新建学习会话，直接调用 exam_create_paper 收入试题集。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
@@ -550,7 +552,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
                         "initialPrompt": { "type": "string", "description": "进入该会话后自动发给 AI 讲师的开讲要求" },
                         "targetStage": {
                             "type": "string",
-                            "enum": ["none", "canvas", "mindmap", "slide", "exam", "flashcard", "socratic"],
+                            "enum": ["none", "canvas", "mindmap", "slide", "flashcard", "socratic"],
                             "description": "该会话定向激活的单一讲解形态（仅注入此形态所需的 Skill 和 Tool；默认为 none 通用对话）"
                         },
                         "skills": {
@@ -565,7 +567,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "notebook_resume_session".into(),
-                description: "由学习管家调取当前笔记本内已有的学习会话继续深入讲解、追问或巩固，可附带新的衔接指令（followUpPrompt）并按需切换或保持舞台。".into(),
+                description: "由学习管家调取当前笔记本内已有的学习会话继续深入讲解、追问或巩固，可附带新的衔接指令（followUpPrompt）并按需切换或保持舞台。同一节知识点的补充优先用本工具；若只是出卷/命题则不要调取会话来新建考场，直接调用 exam_create_paper。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
@@ -573,7 +575,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
                         "followUpPrompt": { "type": "string", "description": "调取打开该会话后继续向 AI 讲师发出的衔接讲解指令" },
                         "targetStage": {
                             "type": "string",
-                            "enum": ["none", "canvas", "mindmap", "slide", "exam", "flashcard", "socratic"],
+                            "enum": ["none", "canvas", "mindmap", "slide", "flashcard", "socratic"],
                             "description": "可选：若需要定向切换舞台与对应工具则传入"
                         },
                         "skills": {
@@ -588,7 +590,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "schedule_study_task".into(),
-                description: "安排或更新一条笔记本定时学习/抽查任务（支持周期性抽查、背词复习、随堂小测）。到点后应用会自动弹窗提醒并支持一键开考。".into(),
+                description: "安排或更新一条笔记本定时学习/抽查任务（支持周期性抽查、背词复习、随堂小测）。仅当用户明确要求安排/修改任务时调用；大多数轮次不要安排。已有相同标题（忽略大小写和首尾空白）或相同 topic+kind 的启用任务会就地更新而非重复新增；自动建议（userRequested=false）在本笔记本已有 2 个及以上启用任务、或任何启用任务在最近 24 小时内新增过时会节流而不新增（只有用户明确要求 userRequested=true 才不受限）。到点后应用会自动弹窗提醒并支持一键开考。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
@@ -598,7 +600,9 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
                         "kind": { "type": "string", "enum": ["quiz", "flashcard-review", "socratic-check", "lesson-reminder"] },
                         "scheduleLabel": { "type": "string", "description": "可读周期说明（如：每 2 小时、每天 20:30、30 分钟后）" },
                         "delayMinutes": { "type": "integer", "description": "距离下一次触发的分钟数（如 30 表示 30 分钟后，1440 表示明天此时）" },
-                        "intervalMinutes": { "type": "integer", "description": "可选：循环间隔分钟数（如 1440 表示每天循环）" }
+                        "intervalMinutes": { "type": "integer", "description": "可选：循环间隔分钟数（如 1440 表示每天循环）" },
+                        "userRequested": { "type": "boolean", "description": "仅当用户在当前消息中明确要求安排/修改学习任务时为 true；AI 自动建议/系统同步应为 false（默认 false）" },
+                        "sourceSessionId": { "type": "string", "description": "可选：设置该任务的学习会话 id（若来自某个学习会话）；后端会校验该会话存在，否则回退当前活跃会话" }
                     },
                     "required": ["title", "topic", "prompt", "scheduleLabel"]
                 }),
@@ -652,10 +656,12 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "stage_read_exam".into(),
-                description: "读取当前互动试卷的全部题目、用户作答内容、客观题得分、标记与解析，用于批改主观题或针对错题精讲。".into(),
+                description: "读取本笔记本「试题集」中一份试卷的全部题目、用户作答内容、客观题得分、标记与解析，用于批改主观题或针对错题精讲。省略 paperId 时优先读取当前学习会话来源的最新试卷，其次试题集中的第一份。".into(),
                 parameters: json!({
                     "type": "object",
-                    "properties": {}
+                    "properties": {
+                        "paperId": { "type": "string", "description": "可选：指定要读取的试卷 ID（位于本笔记本「试题集」）" }
+                    }
                 }),
             },
             ToolSchema {

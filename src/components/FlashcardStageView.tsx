@@ -22,6 +22,7 @@ import { useQuickAddCard } from './flashcard/useQuickAddCard';
 export const FlashcardStageView: React.FC = () => {
   const {
     doc,
+    activeSessionId,
     mutateDocument,
     sendPrompt,
     isRunning,
@@ -82,6 +83,7 @@ export const FlashcardStageView: React.FC = () => {
     updateDeck,
     addStudySchedule,
     triggerSystemConciergeSync,
+    sourceSessionId: activeSessionId,
     showToast,
   });
 

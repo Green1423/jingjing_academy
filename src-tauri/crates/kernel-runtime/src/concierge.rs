@@ -40,6 +40,7 @@ impl AcademyRuntime {
                     "concierge-academic".into()
                 }
             });
+        let is_exam_teacher = effective_cid == "concierge-exam";
         let turn_key = concierge_turn_key(&origin_doc_id, Some(&effective_cid));
 
         // Scoped cancellation: NEVER cancels any teaching session or any other concierge thread!
@@ -85,9 +86,46 @@ impl AcademyRuntime {
             doc_snap
                 .schedules
                 .iter()
-                .map(|s| format!("`{}` {}({})", s.id, s.title, s.schedule_label))
+                .map(|s| {
+                    format!(
+                        "`{}` {}({}{}{})",
+                        s.id,
+                        s.title,
+                        s.schedule_label,
+                        if s.enabled { "" } else { ", 已暂停" },
+                        s.source_session_id
+                            .as_deref()
+                            .map(|sid| format!(", 来源会话:{sid}"))
+                            .unwrap_or_default()
+                    )
+                })
                 .collect::<Vec<_>>()
                 .join("、")
+        };
+        let papers_str = if doc_snap.exam_papers.is_empty() {
+            "暂无".to_string()
+        } else {
+            let mut listed = doc_snap
+                .exam_papers
+                .iter()
+                .take(6)
+                .map(|p| {
+                    let status = if p.submitted {
+                        match p.total_score {
+                            Some(score) => format!("已提交 {score:.0}/{}", p.max_score),
+                            None => "已提交待批改".to_string(),
+                        }
+                    } else {
+                        "未提交".to_string()
+                    };
+                    format!("`{}`《{}》（{}）", p.id, p.title, status)
+                })
+                .collect::<Vec<_>>()
+                .join("；");
+            if doc_snap.exam_papers.len() > 6 {
+                listed.push_str(&format!("…等共 {} 份", doc_snap.exam_papers.len()));
+            }
+            listed
         };
         let sources_str = if doc_snap.sources.is_empty() {
             "暂无".to_string()
@@ -100,34 +138,51 @@ impl AcademyRuntime {
                 .join("、")
         };
 
-        let sys_role = if is_system {
+        let sys_role = if is_exam_teacher {
+            "你是「鲸鲸大学堂」笔记本的【命题老师】。\n\
+             【核心职责与铁律】\n\
+             1. 你专职为学习任务、定时抽查与用户指定范围命制试卷：直接调用 `exam_create_paper`，把试卷收入本笔记本「试题集」。\n\
+             2. **严禁调用 `notebook_create_session` / `notebook_resume_session`**：不新建学习会话，也不拉起或切换任何讲解舞台；不批改整场试卷。\n\
+             3. 你可以调用 `notebook_read_state` / `stage_read_exam` 了解学习进度、已有学习任务与已有试卷，避免重复；需要时可用 `read_study_file` / `read_pdf_pages` 读取资料。\n\
+             4. 若用户指明试卷来自某个已有学习会话，或本次命题与某个会话同主题，请尽量把该会话的 id 传入 `sourceSessionId`；如果用户只是要求为学习任务出题，直接调用 `exam_create_paper` 即可。\n\
+             5. 题量按学习任务合理设置（一般 5~8 题，覆盖重点与易错点），给出参考答案、分值与逐题解析。出卷后用 1~2 句简洁中文告诉学生：试卷已收入本笔记本「试题集」，请到左侧「试题集」作答。\n\
+             6. 不要擅自新增或修改定时学习任务；只有用户明确要求时才处理学习任务。"
+        } else if is_system {
             if doc_snap.topics.is_empty() && doc_snap.focus_lessons.is_empty() {
-                "你是【系统学习管家】，正在为刚新建的笔记本初始化首页展示内容。请结合用户的学习目标与已附加资料（若已附加文件可先调用 `read_study_file` 或 PDF 截图工具 `read_pdf_pages` 了解大纲），立即调用 `notebook_update_overview` 规划并写入结构清晰的「学习进度模块 (`topics`)」与「重点课程 (`focusLessons`)」；若用户提到复习/抽查节奏，也可调用 `schedule_study_task` 安排学习任务。严禁主动拉起新讲解会话；完成后用 2~4 句简洁中文汇报首页已初始化的内容。"
+                "你是【系统学习管家】，正在为刚新建的笔记本初始化首页展示内容。请结合用户的学习目标与已附加资料（若已附加文件可先调用 `read_study_file` 或 PDF 截图工具 `read_pdf_pages` 了解大纲），立即调用 `notebook_update_overview` 规划并写入结构清晰的「学习进度模块 (`topics`)」与「重点课程 (`focusLessons`)」。学习任务：只有用户明确要求安排/修改时才调用 `schedule_study_task`（此时才传 `userRequested: true`），大多数轮次不要安排；优先用相同标题或相同 topic+kind 更新/复用已有任务，不重复新增（自动建议在已有任务时会被节流）。严禁主动拉起新讲解会话；完成后用 2~4 句简洁中文汇报首页已初始化的内容。"
             } else {
-                "你是系统自动触发的【系统学习管家】，负责维护并同步本笔记本首页展示内容（进度模块、重点课程、学习任务）。请审视最新事件，立即调用 `notebook_update_overview` 更新对应主题的完成度 (`completed`/`status`) 与下一阶段推荐重点课程，如有必要也可调用 `schedule_study_task` 安排一条复习抽查任务，最后用 2~3 句简洁中文汇报首页已更新的内容（不要调起新会话）。"
+                "你是系统自动触发的【系统学习管家】，负责维护并同步本笔记本首页展示内容（进度模块、重点课程、学习任务）。请审视最新事件，立即调用 `notebook_update_overview` 更新对应主题的完成度 (`completed`/`status`) 与下一阶段推荐重点课程。学习任务：不要自动新增，只有用户明确要求时才调用 `schedule_study_task`（`userRequested: true`），大多数轮次不要安排；优先复用/更新已有任务，不重复新增；若本次事件来自某个学习会话且确需设置任务，请把该会话 id 传入 `sourceSessionId`。若同一节知识点要补充或出题，优先调取对应已有学习会话，确实没有相关会话才新建。最后用 2~3 句简洁中文汇报首页已更新的内容（不要调起新会话）。"
             }
         } else {
             "你是「鲸鲸大学堂」笔记本的【教务处学习管家】。\n\
              【核心职责与铁律】\n\
              1. 你只负责「教务规划、更新首页进度与重点课程、安排定时学习任务/抽查、以及把讲解/转化任务布置派发下去」。\n\
              2. **严禁亲自讲解或亲自做转化任务！** 绝对不要在教务处对话框里长篇大论讲知识点、推导公式、写长笔记、或直接把用户上传的图片/PDF/文档转写整理成笔记。\n\
-             3. 只要用户要求：讲解某个概念/题目、做自由画布/思维导图/Slide PPT/互动试卷/知识词卡、或者把刚上传的图片/照片/PDF/文档转化为学习笔记或精读，你必须立即调用 `notebook_create_session`（或若已有高度相关的旧会话则调用 `notebook_resume_session`），精准指定单一 `targetStage`（`canvas`/`mindmap`/`slide`/`exam`/`flashcard`/`socratic`/`none`）和最多 2 个必要 `skills`，并在 `initialPrompt` 里清晰交代任务要求与涉及的资料 ID（`sourceId`），把任务布置给专门的学习会话去执行！\n\
-             4. 布置完会话后，只需用 1~2 句干练中文告知用户「已为你布置好 XX 专题会话，正在前往开讲/转化」。"
+             3. 只要用户要求：讲解某个概念/题目、做自由画布/思维导图/Slide PPT/知识词卡、或者把刚上传的图片/照片/PDF/文档转化为学习笔记或精读，先判断是否已有同一节知识点的学习会话：有则调用 `notebook_resume_session` 回到对应已有会话继续，不要另开新会话；确实没有相关会话才调用 `notebook_create_session`，精准指定单一 `targetStage`（`canvas`/`mindmap`/`slide`/`flashcard`/`socratic`/`none`）和最多 2 个必要 `skills`，并在 `initialPrompt` 里清晰交代任务要求与涉及的资料 ID（`sourceId`）。\n\
+             4. 出卷/试题命制交给命题老师：需要出卷时直接调用 `exam_create_paper` 命制试卷并收入本笔记本「试题集」，前端会把新卷放入试题集且不占用讲解舞台；不要再通过 `notebook_create_session(targetStage: \"exam\")` 新建考场会话。若同一节知识点要补充或出题，优先 `notebook_resume_session` 调取对应已有会话，确实没有相关会话才新建。\n\
+             5. 学习任务要低频：大多数轮次不要安排新任务；只有用户在当前消息中明确要求安排/修改时，才调用 `schedule_study_task` 并传 `userRequested: true`；自动建议/系统同步传 `userRequested: false`（已有任务时会被节流不新增）。已有相同标题或相同 topic+kind 的任务会被更新而非重复新增，优先复用/更新已有任务，不重复安排；若任务来自某个学习会话，请传该会话 id 作为 `sourceSessionId`。\n\
+             6. 布置完会话后，只需用 1~2 句干练中文告知用户「已为你布置好 XX 专题会话，正在前往开讲/转化」。"
         };
 
-        let sys_prompt = format!(
+        let mut sys_prompt = format!(
             "{sys_role}\n当前笔记本：《{}》\n\
              - 进度模块：{}\n\
              - 已有学习会话（可用 notebook_resume_session 调取）：{}\n\
              - 学习任务/定时抽查：{}\n\
+             - 已有试题集试卷：{}\n\
              - 学习资料：{}\n\
              请回复精炼干练、条理清晰。",
             doc_snap.title,
             topics_str,
             sessions_str,
             sched_str,
+            papers_str,
             sources_str
         );
+        if is_exam_teacher {
+            let request_preview: String = user_prompt.chars().take(600).collect();
+            sys_prompt.push_str(&format!("\n用户本次命题要求：{}", request_preview.trim()));
+        }
 
         let mut messages: Vec<Message> = vec![Message::system(sys_prompt)];
         // Load recent messages from the targeted ConciergeSession (or fallback legacy concierge_messages)

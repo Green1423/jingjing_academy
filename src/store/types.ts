@@ -39,8 +39,9 @@ export interface RetryPrompt {
 
 export interface AcademyStore {
   // Navigation & Layout
-  viewMode: 'hub' | 'session' | 'new-notebook';
+  viewMode: 'hub' | 'session' | 'new-notebook' | 'exam-bank' | 'wrong-book';
   activeSessionId: string | null;
+  selectedExamPaperId: string | null;
   mobileSessionPane: 'chat' | 'stage';
   sidebarOpen: boolean;
   chatDrawerOpen: boolean; // DEFAULT FALSE per user design!
@@ -152,6 +153,14 @@ export interface AcademyStore {
 
   // Notebook, Hub & Session actions
   openNotebookHub: () => void;
+  openExamBank: (paperId?: string | null) => void;
+  openWrongBook: () => void;
+  sendExamFollowUp: (
+    paperId: string,
+    prompt: string,
+    opts?: { mode?: 'explain' | 'grade' },
+  ) => Promise<void>;
+  generateExamForSchedule: (scheduleId: string) => Promise<void>;
   openNewNotebookWizard: () => void;
   createNotebookFromWizard: (args: {
     title: string;
@@ -281,6 +290,7 @@ export interface AcademyStore {
       userDisplayText?: string;
       toastOnDone?: string;
       images?: TurnImageInput[];
+      sourceSessionId?: string | null;
     },
   ) => Promise<void>;
   addStudySchedule: (sched: Omit<StudySchedule, 'id' | 'createdAt' | 'lastRunAt'>) => void;

@@ -18,7 +18,7 @@ pnpm build                                                       # tsc + vite bu
 $env:Path = "$env:USERPROFILE\.cargo\bin;$env:Path"
 cd src-tauri
 cargo +stable-x86_64-pc-windows-gnu check --workspace --locked   # 当前通过
-cargo +stable-x86_64-pc-windows-gnu test --workspace --locked    # 97 passed, 2 ignored (Edge TTS 联网测试)
+cargo +stable-x86_64-pc-windows-gnu test --workspace --locked    # 101 passed, 2 ignored (Edge TTS 联网测试)
 ```
 
 - 必须用 GNU 工具链（默认 MSVC 缺 `link.exe`；原项目也使用 `x86_64-pc-windows-gnu`）。
@@ -43,6 +43,7 @@ cargo +stable-x86_64-pc-windows-gnu test --workspace --locked    # 97 passed, 2 
 6. 运行时设置（RuntimeConfig）持久化在 `<app_data>/runtime_config.json`，主题在 localStorage（`jj_theme_mode`/`jj_theme_seed`）。新增配置字段请同步 `RuntimeConfig` 类型与持久化测试。
 7. 对话的展示顺序以 `SessionMessage.timeline` / `ChatDrawerItem.timeline` 为准（思考/正文/工具按到达顺序）；顶层 `text`/`reasoning` 仍是聚合字段。新增流式事件必须同步维护 timeline（`src/utils/messageTimeline.ts` 的 helpers）；`SessionView`/`ChatDrawer` 会隐藏 timeline 已包含的独立 `t-<toolCallId>` 工具行，避免重复。
 8. 每个会话的 Step/焦点/交接/pending 等展示状态保存在 `StudySession.viewState`（`SessionViewState`，Rust 为 `Option<serde_json::Value>`）。切换会话 `openSession` 会 capture 当前状态、restore 目标状态；新增会话级 UI 状态字段时同步 `src/store/sessionViewState.ts` 与 `sendPromptAction`/`stepActions` 的写回。`timeline` 与 `viewState` 虽是可选的，但后端合并时不要丢掉它们（见 `merge_session_messages`）。
+9. 试卷统一在 `CanvasDocument.examPapers`（Rust `exam_papers`），旧 `examPaper`/stageData.examPaper 只在 load/save/set_document/normalizeDoc 迁移；不要再写旧单卷字段或渲染 `activeStage === 'exam'` 的笔记舞台。`ExamPaper.sourceSessionId` / `StudySchedule.sourceSessionId` 是讲评与定时抽查路由到「设置该任务/来源学习会话」的依据（找不到才用固定 `concierge-exam` 命题老师线程，不新建学习会话）。`schedule_study_task` 有 enabled 同标题或 topic+kind 去重更新 + 非 userRequested 节流（enabled≥2 或 24h 内有新任务则不新增），改任务/触发逻辑要保留 `persist_*_doc_update` 的 `merge_exam_papers` 和 exam 的 activeStage/teachingMode 保护。
 
 ## 安全红线（详见 HANDOVER §8-A）
 
@@ -55,7 +56,7 @@ cargo +stable-x86_64-pc-windows-gnu test --workspace --locked    # 97 passed, 2 
 
 ## 文档与测试
 
-- 无前端自动化测试与 lint；Rust 现有 99 个单测（97 通过、2 个 Edge TTS 联网 ignored），但仍缺少 `run_turn`/预取/真实 LLM 的端到端测试。改核心逻辑请先补测试。
+- 无前端自动化测试与 lint；Rust 现有 103 个单测（101 通过、2 个 Edge TTS 联网 ignored），但仍缺少 `run_turn`/预取/真实 LLM 的端到端测试。改核心逻辑请先补测试。
 - Edge TTS 对微软 WebSocket 偶发重置最多重试 3 次（每次新连接/新 token，必须收到 `Path:turn.end`）；前端用 Blob URL 播放（不再用 `data:` URL），失败会 toast 并回退 Web Speech。改语音链路不要退回单次尝试或静默失败。
 - 与 DSH 的差异：第三轮修了权限会话记忆、压缩系统头/技能哈希/失败事务化、凭据版本校验、误导文案；第四轮修了会话状态/提示词 sections 持久恢复、按真实模型窗口+token 预算压缩、技能发现根/frontmatter/空目录失效（§14）。**仍显著未对齐**：无 OS 沙箱、非事件溯源日志（仅状态快照）、工具 schema/管线与教学编排、技能自动注入、凭据仅单向读 DSH/明文回退、预取为项目独有、token 估算非真实 tokenizer——见 `HANDOVER.md` §14.4 与 `DSH_COMPARISON.md` 第九节，不要当作已完全对齐。
 - `pnpm dev` 是浏览器预览（AI 回复与后端均为 mock）；验收必须在 Tauri 桌面/移动端进行。

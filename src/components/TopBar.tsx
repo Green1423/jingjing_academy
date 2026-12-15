@@ -201,13 +201,31 @@ export const TopBar: React.FC = () => {
                 className="w-6 h-6 rounded-full object-contain bg-[var(--md-sys-color-primary-container)] p-0.5 shrink-0 md:hidden"
               />
             )}
-            <span className="text-jj-14 font-semibold truncate">
-              {viewMode === 'new-notebook'
-                ? '新建笔记本'
-                : sidebarOpen
-                  ? doc.title
-                  : '鲸鲸大学堂'}
-            </span>
+            {viewMode === 'exam-bank' || viewMode === 'wrong-book' ? (
+              <>
+                <button
+                  type="button"
+                  onClick={openNotebookHub}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] shrink-0"
+                  title="返回笔记本入口"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline max-w-[130px] truncate">{doc.title}</span>
+                </button>
+                <span className="text-[var(--md-sys-color-outline-variant)]">/</span>
+                <span className="text-jj-14 font-semibold truncate">
+                  {viewMode === 'exam-bank' ? '试题集' : '错题本'}
+                </span>
+              </>
+            ) : (
+              <span className="text-jj-14 font-semibold truncate">
+                {viewMode === 'new-notebook'
+                  ? '新建笔记本'
+                  : sidebarOpen
+                    ? doc.title
+                    : '鲸鲸大学堂'}
+              </span>
+            )}
           </div>
         )}
       </div>

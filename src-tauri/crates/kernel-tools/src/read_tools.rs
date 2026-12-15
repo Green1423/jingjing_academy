@@ -1,5 +1,5 @@
 use kernel_vault::models::{
-    CanvasCard, CanvasDocument, CanvasEdge, MindmapNode, SlideBlockContent, SlideDeck,
+    CanvasCard, CanvasDocument, CanvasEdge, ExamPaper, MindmapNode, SlideBlockContent, SlideDeck,
 };
 use serde_json::{json, Value};
 
@@ -215,9 +215,49 @@ pub fn execute_stage_read_slides(doc: &CanvasDocument, args: &Value) -> String {
         .unwrap_or_else(|_| "{}".into())
 }
 
-pub fn execute_stage_read_exam(doc: &CanvasDocument) -> String {
-    let Some(paper) = &doc.exam_paper else {
-        return json!({ "hasExam": false, "message": "当前会话尚未创建试卷。" }).to_string();
+fn newest_exam_paper<'a>(papers: impl Iterator<Item = &'a ExamPaper>) -> Option<&'a ExamPaper> {
+    let mut best: Option<&ExamPaper> = None;
+    for paper in papers {
+        if best.map_or(true, |b| paper.created_at > b.created_at) {
+            best = Some(paper);
+        }
+    }
+    best
+}
+
+/// Reads a paper from the notebook-wide exam collection. `paperId` selects an
+/// exact paper; otherwise prefer the newest paper sourced from the active
+/// learning session, and finally fall back to the first paper in the bank.
+pub fn execute_stage_read_exam(doc: &CanvasDocument, args: &Value) -> String {
+    let requested_id = args
+        .get("paperId")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let selected = match requested_id {
+        Some(pid) => doc.exam_papers.iter().find(|p| p.id == pid),
+        None => doc
+            .active_session_id
+            .as_deref()
+            .and_then(|sid| {
+                newest_exam_paper(
+                    doc.exam_papers
+                        .iter()
+                        .filter(|p| p.source_session_id.as_deref() == Some(sid)),
+                )
+            })
+            .or_else(|| doc.exam_papers.first()),
+    };
+    let Some(paper) = selected else {
+        let message = if let Some(pid) = requested_id {
+            format!(
+                "当前笔记本的试题集中未找到 ID 为 `{pid}` 的试卷（现有 {} 份）；请省略 paperId 或传入正确的试卷 ID。",
+                doc.exam_papers.len()
+            )
+        } else {
+            "当前笔记本的试题集中还没有试卷。请先调用 exam_create_paper 命制试卷并收入本笔记本「试题集」，再读取试题。".to_string()
+        };
+        return json!({ "hasExam": false, "message": message }).to_string();
     };
     let questions: Vec<Value> = paper
         .questions
@@ -246,6 +286,9 @@ pub fn execute_stage_read_exam(doc: &CanvasDocument) -> String {
         "id": paper.id,
         "title": paper.title,
         "subtitle": paper.subtitle,
+        "createdAt": paper.created_at,
+        "sourceSessionId": paper.source_session_id,
+        "durationMinutes": paper.duration_minutes,
         "submitted": paper.submitted,
         "totalScore": paper.total_score,
         "maxScore": paper.max_score,
@@ -375,6 +418,43 @@ pub fn execute_notebook_read_state(
         })
         .collect();
 
+    let exam_papers: Vec<Value> = doc
+        .exam_papers
+        .iter()
+        .map(|p| {
+            json!({
+                "id": p.id,
+                "title": p.title,
+                "submitted": p.submitted,
+                "totalScore": p.total_score,
+                "maxScore": p.max_score,
+                "questionCount": p.questions.len(),
+                "sourceSessionId": p.source_session_id,
+                "createdAt": p.created_at,
+            })
+        })
+        .collect();
+
+    let schedules: Vec<Value> = doc
+        .schedules
+        .iter()
+        .map(|s| {
+            json!({
+                "id": s.id,
+                "title": s.title,
+                "topic": s.topic,
+                "kind": s.kind,
+                "scheduleLabel": s.schedule_label,
+                "intervalMinutes": s.interval_minutes,
+                "nextRunAt": s.next_run_at,
+                "lastRunAt": s.last_run_at,
+                "enabled": s.enabled,
+                "createdAt": s.created_at,
+                "sourceSessionId": s.source_session_id,
+            })
+        })
+        .collect();
+
     let ann_dir = workspace_root.join("annotations");
     let sources: Vec<Value> = doc
         .sources
@@ -425,6 +505,8 @@ pub fn execute_notebook_read_state(
         "topics": doc.topics,
         "focusLessons": doc.focus_lessons,
         "sessions": sessions,
+        "schedules": schedules,
+        "examPapers": exam_papers,
         "sources": sources,
         "currentStageCounts": {
             "cards": doc.cards.len(),
@@ -432,7 +514,7 @@ pub fn execute_notebook_read_state(
             "inkStrokes": doc.ink_strokes.len(),
             "slideFrames": doc.slide_deck.frames.len(),
             "steps": doc.steps.len(),
-            "hasExam": doc.exam_paper.is_some(),
+            "hasExam": !doc.exam_papers.is_empty(),
             "hasFlashcards": doc.flashcard_deck.is_some(),
         }
     }))

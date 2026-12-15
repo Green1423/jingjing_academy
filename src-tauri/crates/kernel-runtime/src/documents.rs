@@ -28,6 +28,9 @@ impl AcademyRuntime {
             *self.last_injected_mode_skill.write().await = None;
         }
         self.invalidate_prefetch().await;
+        // Frontend saves may still carry legacy examPaper fields from older builds;
+        // normalize them into the notebook-wide exam collection on every save.
+        doc.migrate_legacy_exam_papers();
         doc.sync_active_session_stage();
         let _ = self.vault.save_notebook(&doc);
         *self.document.write().await = doc;

@@ -7,6 +7,8 @@ import { TelemetryBar } from '@/components/TelemetryBar';
 import { NotebookHubView } from '@/components/NotebookHubView';
 import { NewNotebookView } from '@/components/NewNotebookView';
 import { SessionView } from '@/components/SessionView';
+import { ExamBankView } from '@/components/ExamBankView';
+import { WrongBookView } from '@/components/WrongBookView';
 import { NoteEditorModal } from '@/components/NoteEditorModal';
 import { CreateResourceModal } from '@/components/CreateResourceModal';
 import { SocraticQuestionModal } from '@/components/SocraticQuestionModal';
@@ -64,6 +66,10 @@ export const App: React.FC = () => {
             <NewNotebookView />
           ) : viewMode === 'hub' ? (
             <NotebookHubView />
+          ) : viewMode === 'exam-bank' ? (
+            <ExamBankView />
+          ) : viewMode === 'wrong-book' ? (
+            <WrongBookView />
           ) : (
             <SessionView />
           )}

@@ -26,6 +26,7 @@ import type { StoreActionContext } from '../actionContext';
 /** Prepared concierge request kept for a no-duplicate-bubble retry of the same turn. */
 interface ConciergePromptRetryState {
   notebookId: string;
+  conciergeSessionId: string;
   assistantId: string;
   preparedPrompt: string;
   images: TurnImageInput[];
@@ -57,10 +58,25 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
   openConciergeSession: (id) => {
     set((s) => {
       const ck = conciergeTurnKey(s.doc.id, id);
+      const exists = (s.doc.conciergeSessions ?? []).some((c) => c.id === id);
+      const nextList =
+        exists || (id !== 'concierge-academic' && id !== 'concierge-exam')
+          ? s.doc.conciergeSessions
+          : [
+              ...(s.doc.conciergeSessions ?? []),
+              {
+                id,
+                title: id === 'concierge-exam' ? '命题老师' : '教务处',
+                isSystem: false,
+                messages: [],
+                updatedAt: new Date().toISOString(),
+              },
+            ];
       return {
         conciergeRunning: Boolean(s.runningTurns[ck]),
         doc: {
           ...s.doc,
+          conciergeSessions: nextList,
           activeConciergeSessionId: id,
         },
       };
@@ -68,8 +84,8 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
   },
 
   deleteConciergeSession: (id) => {
-    // Only two fixed Study Concierges exist (`concierge-system` & `concierge-academic`); never delete them!
-    if (id === 'concierge-system' || id === 'concierge-academic') return;
+    // Fixed Study Concierges (`系统`, `教务处`, `命题老师`) are never deletable.
+    if (id === 'concierge-system' || id === 'concierge-academic' || id === 'concierge-exam') return;
     get().mutateDocument((d) => ({
       ...d,
       conciergeSessions: (d.conciergeSessions ?? []).filter((c) => c.id !== id),
@@ -144,8 +160,12 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
       }
     }
 
-    // ALL Hub conversations strictly go to the fixed 「教务处」 Study Concierge (`concierge-academic`)!
-    const targetCid = 'concierge-academic';
+    // The exam-setter teacher has its own fixed thread. Everything else stays
+    // in the fixed 「教务处」 Study Concierge (`concierge-academic`).
+    const activeCid = get().doc.activeConciergeSessionId;
+    const targetCid =
+      retryState?.conciergeSessionId ??
+      (activeCid === 'concierge-exam' ? 'concierge-exam' : 'concierge-academic');
     if (!retryState) {
       set((s) => {
         if (s.doc.id !== originNotebookId) return {};
@@ -156,7 +176,7 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
               ...(s.doc.conciergeSessions ?? []),
               {
                 id: targetCid,
-                title: '教务处',
+                title: targetCid === 'concierge-exam' ? '命题老师' : '教务处',
                 isSystem: false,
                 messages: [],
                 updatedAt: nowIso,
@@ -257,6 +277,7 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
     let retryOffered = false;
     const retryStateForNext: ConciergePromptRetryState = retryState ?? {
       notebookId: originNotebookId,
+      conciergeSessionId: targetCid,
       assistantId,
       preparedPrompt: trimmed,
       images: resolvedImages,
@@ -347,6 +368,7 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
                     topics: incoming.topics ?? s.doc.topics,
                     focusLessons: incoming.focusLessons ?? s.doc.focusLessons,
                     schedules: incoming.schedules ?? s.doc.schedules,
+                    examPapers: incoming.examPapers ?? s.doc.examPapers ?? [],
                     revision: incoming.revision,
                   },
                 };
@@ -504,6 +526,9 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
     const sysId = 'concierge-system';
     const nowIso = new Date().toISOString();
     const openInHub = Boolean(opts?.openInHub);
+    const summaryWithSource = opts?.sourceSessionId
+      ? `${summary}\n\n【来源学习会话】${opts.sourceSessionId}。若本次确需安排学习任务或定时抽查，请调用 schedule_study_task 时把 sourceSessionId 传为该值，并复用已有任务、降低安排频率；同一节内容的后续补充优先 notebook_resume_session，不要新建会话。`
+      : summary;
 
     const sysTurnKey = conciergeTurnKey(originNotebookId, sysId);
 
@@ -584,7 +609,7 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
 
     try {
       await api.runConciergeTurn(
-        summary,
+        summaryWithSource,
         (ev: RuntimeEvent) => {
           if (ev.type === 'reasoning-delta') {
             appendSys((msgs) =>
@@ -645,6 +670,7 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
                   topics: incoming.topics ?? s.doc.topics,
                   focusLessons: incoming.focusLessons ?? s.doc.focusLessons,
                   schedules: incoming.schedules ?? s.doc.schedules,
+                  examPapers: incoming.examPapers ?? s.doc.examPapers ?? [],
                   revision: incoming.revision,
                 },
               };

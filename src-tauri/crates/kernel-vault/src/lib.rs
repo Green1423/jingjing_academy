@@ -60,6 +60,7 @@ impl VaultStore {
                 frames: vec![],
             },
             exam_paper: None,
+            exam_papers: vec![],
             flashcard_deck: None,
             steps: vec![],
             branches: vec![],
@@ -158,6 +159,7 @@ impl VaultStore {
             pin_tags: vec![],
             ink_strokes: vec![],
             exam_paper: None,
+            exam_papers: vec![],
             flashcard_deck: None,
             topics: vec![],
             focus_lessons: vec![],
@@ -178,6 +180,163 @@ impl VaultStore {
 mod tests {
     use super::*;
     use chrono::Utc;
+
+    fn legacy_exam_paper(id: &str, title: &str) -> ExamPaper {
+        ExamPaper {
+            id: id.into(),
+            title: title.into(),
+            subtitle: None,
+            duration_minutes: 30,
+            questions: vec![ExamQuestion {
+                id: "q1".into(),
+                kind: "single-choice".into(),
+                stem: "1 + 1 = ?".into(),
+                options: vec!["A. 2".into(), "B. 3".into()],
+                correct_answers: vec!["A".into()],
+                points: 5,
+                explanation: "显然".into(),
+                tags: vec![],
+                user_answer: None,
+                user_selections: vec![],
+                earned_points: None,
+                ai_feedback: None,
+                flagged: false,
+            }],
+            submitted: false,
+            submitted_at: None,
+            total_score: None,
+            max_score: 5,
+            overall_feedback: None,
+            source_session_id: None,
+            created_at: None,
+        }
+    }
+
+    fn legacy_session(
+        doc: &CanvasDocument,
+        id: &str,
+        paper: Option<ExamPaper>,
+        active_stage: StageKind,
+    ) -> StudySession {
+        StudySession {
+            id: id.into(),
+            title: format!("会话 {id}"),
+            teaching_mode: TeachingMode::ExamMode,
+            active_stage,
+            messages: vec![],
+            stage_data: Some(SessionStageData {
+                cards: vec![],
+                edges: vec![],
+                mindmap: doc.mindmap.clone(),
+                slide_deck: doc.slide_deck.clone(),
+                exam_paper: paper,
+                flashcard_deck: None,
+                steps: vec![],
+                branches: vec![],
+                pin_tags: vec![],
+                ink_strokes: vec![],
+            }),
+            view_state: None,
+            updated_at: Utc::now(),
+        }
+    }
+
+    #[test]
+    fn legacy_exam_papers_migrate_to_collection_without_exam_stage() {
+        let tmp = std::env::temp_dir().join(format!("jj_vault_exam_mig_{}", Uuid::new_v4()));
+        let store = VaultStore::new(tmp.clone()).unwrap();
+        let mut doc = store.create_notebook("试题集迁移").unwrap();
+        assert!(doc.exam_papers.is_empty());
+
+        doc.exam_paper = Some(legacy_exam_paper("exam-top", "顶层旧卷"));
+        let mut existing_source = legacy_exam_paper("exam-existing", "已有卷");
+        existing_source.source_session_id = Some("keep-session".into());
+        doc.exam_papers = vec![existing_source, legacy_exam_paper("exam-b", "题库中已存在的 B 卷")];
+        let sessions = vec![
+            legacy_session(
+                &doc,
+                "sess-a",
+                Some(legacy_exam_paper("exam-top", "顶层旧卷")),
+                StageKind::Exam,
+            ),
+            legacy_session(
+                &doc,
+                "sess-b",
+                Some(legacy_exam_paper("exam-b", "会话 B 的旧卷")),
+                StageKind::Exam,
+            ),
+            legacy_session(&doc, "sess-c", None, StageKind::Canvas),
+        ];
+        doc.sessions = sessions;
+        doc.active_session_id = Some("sess-a".into());
+
+        // Write the legacy-shaped JSON straight to disk, then exercise load_notebook's migration.
+        let raw = serde_json::to_string_pretty(&doc).unwrap();
+        std::fs::write(tmp.join("notebooks").join(&doc.id).join("canvas.json"), raw).unwrap();
+
+        let loaded = store.load_notebook(&doc.id).unwrap();
+        assert!(loaded.exam_paper.is_none());
+        assert_eq!(loaded.exam_papers.len(), 3);
+        assert!(loaded
+            .sessions
+            .iter()
+            .all(|s| s.stage_data.as_ref().unwrap().exam_paper.is_none()));
+        let stage = |sid: &str| {
+            loaded
+                .sessions
+                .iter()
+                .find(|s| s.id == sid)
+                .unwrap()
+                .active_stage
+        };
+        assert_eq!(stage("sess-a"), StageKind::None);
+        assert_eq!(stage("sess-b"), StageKind::None);
+        assert_eq!(stage("sess-c"), StageKind::Canvas);
+        let paper = |id: &str| loaded.exam_papers.iter().find(|p| p.id == id).unwrap();
+        assert_eq!(paper("exam-top").source_session_id.as_deref(), Some("sess-a"));
+        assert_eq!(paper("exam-b").source_session_id.as_deref(), Some("sess-b"));
+        assert_eq!(
+            paper("exam-existing").source_session_id.as_deref(),
+            Some("keep-session")
+        );
+        // Existing bank content is kept when the legacy duplicate is older.
+        assert_eq!(paper("exam-b").title, "题库中已存在的 B 卷");
+
+        // Loading again is idempotent.
+        let again = store.load_notebook(&doc.id).unwrap();
+        assert_eq!(again.exam_papers.len(), 3);
+
+        // save_notebook must never write legacy fields back to disk.
+        store.save_notebook(&doc).unwrap();
+        let saved: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(tmp.join("notebooks").join(&doc.id).join("canvas.json"))
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(saved.get("examPaper").map_or(true, |v| v.is_null()));
+        assert_eq!(saved["examPapers"].as_array().unwrap().len(), 3);
+
+        // merge_exam_papers: upsert by id, keep collection on empty input, prepend new ids.
+        let mut merged = loaded.clone();
+        let mut updated = legacy_exam_paper("exam-top", "更新后的卷");
+        updated.source_session_id = Some("sess-new".into());
+        merged.merge_exam_papers(&[updated]);
+        assert_eq!(merged.exam_papers.len(), 3);
+        let top = merged
+            .exam_papers
+            .iter()
+            .find(|p| p.id == "exam-top")
+            .unwrap();
+        assert_eq!(top.title, "更新后的卷");
+        assert_eq!(top.source_session_id.as_deref(), Some("sess-new"));
+        merged.merge_exam_papers(&[]);
+        assert_eq!(merged.exam_papers.len(), 3);
+        merged.merge_exam_papers(&[legacy_exam_paper("exam-new", "新卷")]);
+        assert_eq!(merged.exam_papers.len(), 4);
+        assert_eq!(merged.exam_papers[0].id, "exam-new");
+
+        let _ = std::fs::remove_dir_all(tmp);
+    }
 
     #[test]
     fn vault_persists_markdown_and_canvas_json_separately() {

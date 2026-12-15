@@ -1,5 +1,5 @@
 import React from 'react';
-import { Bot, Cpu, GraduationCap } from 'lucide-react';
+import { Bot, Cpu, FilePenLine, GraduationCap } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 
 function formatShortTime(iso: string): string {
@@ -49,6 +49,14 @@ export const StudyConciergeCard: React.FC<StudyConciergeCardProps> = ({ onSelect
       messages: [],
       updatedAt: new Date().toISOString(),
     };
+  const examTeacherSession =
+    conciergeSessions.find((c) => c.id === 'concierge-exam') ?? {
+      id: 'concierge-exam',
+      title: '命题老师',
+      isSystem: false,
+      messages: [],
+      updatedAt: new Date().toISOString(),
+    };
 
   const fixedPair = [
     {
@@ -58,6 +66,14 @@ export const StudyConciergeCard: React.FC<StudyConciergeCardProps> = ({ onSelect
       isSystem: false,
       subtitle: '课程规划 · 安排抽查 · 布置讲解与转化任务',
       badge: '教务处',
+    },
+    {
+      ...examTeacherSession,
+      id: 'concierge-exam',
+      title: '命题老师',
+      isSystem: false,
+      subtitle: '学习任务 · 定时抽查命题',
+      badge: '命题老师',
     },
     {
       ...sysSession,
@@ -79,7 +95,7 @@ export const StudyConciergeCard: React.FC<StudyConciergeCardProps> = ({ onSelect
         <div className="min-w-0">
           <h2 className="text-jj-13 font-semibold leading-tight truncate">学习管家</h2>
           <p className="text-jj-10-5 text-[var(--md-sys-color-on-surface-variant)] truncate">
-            教务处布置讲解任务 · 系统自动同步进度
+            教务处规划 · 命题老师出卷 · 系统同步进度
           </p>
         </div>
       </div>
@@ -89,7 +105,7 @@ export const StudyConciergeCard: React.FC<StudyConciergeCardProps> = ({ onSelect
         {[
           { label: '规划课程', prompt: `请帮我梳理并更新《${doc.title}》的首页进度模块与重点课程。` },
           { label: '安排抽查', prompt: `请为《${doc.title}》安排一条 60 分钟后的核心概念定时抽查学习任务。` },
-          { label: '布置测试卷', prompt: `请为我布置一个互动试题会话（targetStage: exam），出一套《${doc.title}》随堂小测卷。` },
+          { label: '布置测试卷', prompt: `请命题老师为《${doc.title}》出一套随堂小测卷，直接收入笔记本的「试题集」，不要新建学习会话。` },
           { label: '布置词卡', prompt: `请为我布置一个知识词卡会话（targetStage: flashcard），制作《${doc.title}》百词斩风格知识小卡与复习计划。` },
         ].map((q) => (
           <button
@@ -98,6 +114,7 @@ export const StudyConciergeCard: React.FC<StudyConciergeCardProps> = ({ onSelect
             disabled={conciergeRunning}
             onClick={() => {
               onSelectSession?.();
+              if (q.label === '布置测试卷') openConciergeSession('concierge-exam');
               void sendConciergePrompt(q.prompt);
             }}
             className="px-2.5 py-1 rounded-full text-jj-10-5 bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)]/70 text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)] transition-colors disabled:opacity-45"
@@ -134,6 +151,8 @@ export const StudyConciergeCard: React.FC<StudyConciergeCardProps> = ({ onSelect
                 <div className="flex items-center gap-1.5 min-w-0">
                   {cs.isSystem ? (
                     <Cpu className="w-3.5 h-3.5 text-[var(--md-sys-color-tertiary)] shrink-0" />
+                  ) : cs.id === 'concierge-exam' ? (
+                    <FilePenLine className="w-3.5 h-3.5 text-[var(--md-sys-color-tertiary)] shrink-0" />
                   ) : (
                     <GraduationCap className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)] shrink-0" />
                   )}

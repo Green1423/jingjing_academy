@@ -505,7 +505,8 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                         edges: eff.document.edges,
                         mindmap: eff.document.mindmap,
                         slideDeck: eff.document.slideDeck,
-                        examPaper: eff.document.examPaper ?? s.doc.examPaper,
+                        examPaper: null,
+                        examPapers: eff.document.examPapers ?? s.doc.examPapers ?? [],
                         flashcardDeck: eff.document.flashcardDeck ?? s.doc.flashcardDeck,
                         steps: eff.document.steps,
                         branches: eff.document.branches,
@@ -532,6 +533,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                     topics: eff.document.topics ?? s.doc.topics,
                     focusLessons: eff.document.focusLessons ?? s.doc.focusLessons,
                     schedules: eff.document.schedules ?? s.doc.schedules,
+                    examPapers: eff.document.examPapers ?? s.doc.examPapers ?? [],
                     sessions: (s.doc.sessions ?? []).map((sess) =>
                       sess.id === originSessionId
                         ? {
@@ -542,7 +544,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                               edges: eff.document.edges,
                               mindmap: eff.document.mindmap,
                               slideDeck: eff.document.slideDeck,
-                              examPaper: eff.document.examPaper ?? sess.stageData?.examPaper ?? null,
+                              examPaper: null,
                               flashcardDeck:
                                 eff.document.flashcardDeck ?? sess.stageData?.flashcardDeck ?? null,
                               steps: eff.document.steps,
@@ -692,9 +694,10 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                 get().showToast('本节讲解已完成 ✓');
               }
             } else if (eff.kind === 'open-stage') {
+              const isExamStage = eff.stage === 'exam';
               if (isViewingOrigin(get())) {
                 get().launchStageForSession(eff.stage, eff.reason);
-              } else if (get().doc.id === originNotebookId && originSessionId) {
+              } else if (!isExamStage && get().doc.id === originNotebookId && originSessionId) {
                 set((s) => ({
                   doc: {
                     ...s.doc,
@@ -706,13 +709,15 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                   },
                 }));
               }
-              set((s) =>
-                patchOriginMessages(s, (msgs) =>
-                  msgs.map((it) =>
-                    it.id === assistantId ? { ...it, launchedStage: eff.stage } : it,
+              if (!isExamStage) {
+                set((s) =>
+                  patchOriginMessages(s, (msgs) =>
+                    msgs.map((it) =>
+                      it.id === assistantId ? { ...it, launchedStage: eff.stage } : it,
+                    ),
                   ),
-                ),
-              );
+                );
+              }
             } else if (eff.kind === 'handover-control') {
               set((s) => {
                 if (isViewingOrigin(s)) {
@@ -876,6 +881,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                   '已完成本节讲解';
                 void get().triggerSystemConciergeSync(
                   `学习会话「${sess?.title ?? '专题讲解'}」（舞台：${sess?.activeStage ?? 'canvas'}）刚刚完成了本节全部讲解！收束摘要：${lastSummary}。请更新首页进度模块掌握状态与推荐课程。`,
+                  { sourceSessionId: originSessionId },
                 );
               }
             }

@@ -56,6 +56,25 @@ export const NotebookHubView: React.FC = () => {
   const [sessionTitleDraft, setSessionTitleDraft] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [confirmDeleteCurrent, setConfirmDeleteCurrent] = useState(false);
+  const startOrOpenSession = async (title: string, prompt: string) => {
+    const normalize = (value: string) => value.toLowerCase().replace(/\s+/g, '');
+    const wanted = normalize(title);
+    const existing =
+      wanted.length >= 2
+        ? (doc.sessions ?? []).find((session) => {
+            const current = normalize(session.title);
+            return (
+              current.length >= 2 &&
+              (current === wanted || current.includes(wanted) || wanted.includes(current))
+            );
+          })
+        : undefined;
+    if (existing) {
+      await openSession(existing.id);
+      return;
+    }
+    await startNewSession(prompt, title);
+  };
 
   const hubImport = useHubSourceImport(addNotebookSource, uploadStudyFiles);
   const scheduleForm = useStudyScheduleForm(doc.title, addStudySchedule);
@@ -167,9 +186,9 @@ export const NotebookHubView: React.FC = () => {
             conciergeRunning={conciergeRunning}
             onInitialize={handleInitializeHub}
             onStartTopic={(title) =>
-              void startNewSession(
-                `请带我学习「${title}」，先了解我的掌握情况，再按需拉起最合适的讲解板块一步步讲清楚。`,
+              void startOrOpenSession(
                 title,
+                `请带我学习「${title}」，先了解我的掌握情况，再按需拉起最合适的讲解板块一步步讲清楚。`,
               )
             }
           />
@@ -177,7 +196,7 @@ export const NotebookHubView: React.FC = () => {
           {/* "重点课程" Section */}
           <FocusLessonsSection
             lessons={doc.focusLessons}
-            onStartLesson={(lesson) => void startNewSession(lesson.prompt, lesson.title)}
+            onStartLesson={(lesson) => void startOrOpenSession(lesson.title, lesson.prompt)}
           />
 
           {/* "学习任务" Section right in the red-circled area (below Focus Lessons, above blue-line Divider!) */}

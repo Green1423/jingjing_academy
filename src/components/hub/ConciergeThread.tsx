@@ -60,7 +60,9 @@ export function ConciergeThread({
             <span className="text-xs md:text-jj-13 font-semibold truncate">
               {concierge.isSystem
                 ? '系统学习管家 · 初始化与进度同步'
-                : '教务处学习管家 · 规划课程与布置讲解任务'}
+                : concierge.id === 'concierge-exam'
+                  ? '命题老师 · 学习任务与定时抽查命题'
+                  : '教务处学习管家 · 规划课程与布置讲解任务'}
             </span>
           </div>
           <button

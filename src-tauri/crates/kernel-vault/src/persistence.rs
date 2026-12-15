@@ -65,6 +65,9 @@ impl VaultStore {
                 }
             }
         }
+        // Always return legacy single-paper fields migrated into the notebook's
+        // exam collection (and legacy exam stages no longer occupying the stage).
+        doc.migrate_legacy_exam_papers();
         Ok(doc)
     }
 
@@ -79,6 +82,24 @@ impl VaultStore {
                 doc.id
             )));
         }
+        // Never persist legacy single-paper fields: normalize a copy on the way out
+        // (only pay for the clone when the document actually still carries legacy data).
+        let normalized;
+        let doc = if doc.exam_paper.is_some()
+            || doc.sessions.iter().any(|s| {
+                s.active_stage == crate::models::StageKind::Exam
+                    || s.stage_data
+                        .as_ref()
+                        .is_some_and(|stage| stage.exam_paper.is_some())
+            })
+        {
+            let mut owned = doc.clone();
+            owned.migrate_legacy_exam_papers();
+            normalized = owned;
+            &normalized
+        } else {
+            doc
+        };
         let dir = self.notebook_dir(&doc.id);
         let cards_dir = dir.join("cards");
         std::fs::create_dir_all(&cards_dir)?;

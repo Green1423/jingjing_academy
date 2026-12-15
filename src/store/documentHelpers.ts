@@ -1,6 +1,7 @@
 import type {
   CanvasDocument,
   ConciergeSession,
+  ExamPaper,
   SessionStageData,
   StageKind,
 } from '@/types/models';
@@ -465,6 +466,37 @@ export function normalizeDoc(doc: CanvasDocument): CanvasDocument {
     return { ...s, stageData: createEmptySessionStageData(s.id, s.title) };
   });
 
+  // Migrate the old single exam paper (top-level working copy + session stage
+  // snapshots) into the per-notebook exam collection. The collection is the
+  // only place papers live now; legacy stages must stop rendering ExamStageView.
+  const examPapers = [...(doc.examPapers ?? [])];
+  const mergeLegacyExam = (
+    legacy: ExamPaper | null | undefined,
+    sourceSessionId: string | null,
+  ) => {
+    if (!legacy) return;
+    const existing = examPapers.find((paper) => paper.id === legacy.id);
+    if (existing) {
+      if (!existing.sourceSessionId && sourceSessionId) {
+        existing.sourceSessionId = sourceSessionId;
+      }
+      return;
+    }
+    examPapers.push({
+      ...legacy,
+      sourceSessionId: legacy.sourceSessionId ?? sourceSessionId ?? null,
+    });
+  };
+  mergeLegacyExam(doc.examPaper, doc.activeSessionId ?? null);
+  for (const sess of sessions) {
+    mergeLegacyExam(sess.stageData?.examPaper, sess.id);
+  }
+  const normalizedSessions = sessions.map((sess) => ({
+    ...sess,
+    activeStage: (sess.activeStage === 'exam' ? 'none' : sess.activeStage) as StageKind,
+    ...(sess.stageData ? { stageData: { ...sess.stageData, examPaper: null } } : {}),
+  }));
+
   const nowIso = new Date().toISOString();
   const existingConcierge = doc.conciergeSessions ?? [];
 
@@ -481,8 +513,13 @@ export function normalizeDoc(doc: CanvasDocument): CanvasDocument {
   };
 
   const academicExisting = existingConcierge.find((c) => c.id === 'concierge-academic');
+  const examTeacherExisting = existingConcierge.find((c) => c.id === 'concierge-exam');
   const legacyUserSessions = existingConcierge.filter(
-    (c) => !c.isSystem && c.id !== 'concierge-system' && c.id !== 'concierge-academic',
+    (c) =>
+      !c.isSystem &&
+      c.id !== 'concierge-system' &&
+      c.id !== 'concierge-academic' &&
+      c.id !== 'concierge-exam',
   );
   const mergedAcademicMsgs = [
     ...(doc.conciergeMessages ?? []),
@@ -503,11 +540,19 @@ export function normalizeDoc(doc: CanvasDocument): CanvasDocument {
     messages: uniqueAcademicMsgs,
     updatedAt: academicExisting?.updatedAt ?? legacyUserSessions[0]?.updatedAt ?? nowIso,
   };
+  const examTeacher: ConciergeSession = {
+    id: 'concierge-exam',
+    title: '命题老师',
+    isSystem: false,
+    messages: examTeacherExisting?.messages ?? [],
+    updatedAt: examTeacherExisting?.updatedAt ?? nowIso,
+  };
 
-  const fixedConcierges: ConciergeSession[] = [systemConcierge, academicConcierge];
+  const fixedConcierges: ConciergeSession[] = [systemConcierge, academicConcierge, examTeacher];
   const validActiveCid =
     doc.activeConciergeSessionId === 'concierge-system' ||
-    doc.activeConciergeSessionId === 'concierge-academic'
+    doc.activeConciergeSessionId === 'concierge-academic' ||
+    doc.activeConciergeSessionId === 'concierge-exam'
       ? doc.activeConciergeSessionId
       : null;
 
@@ -518,7 +563,9 @@ export function normalizeDoc(doc: CanvasDocument): CanvasDocument {
     topics: doc.topics ?? [],
     focusLessons: doc.focusLessons ?? [],
     sources: doc.sources ?? [],
-    sessions,
+    examPaper: null,
+    examPapers,
+    sessions: normalizedSessions,
     conciergeMessages: [],
     conciergeSessions: fixedConcierges,
     activeConciergeSessionId: validActiveCid,
@@ -539,9 +586,6 @@ export function inferStageFromTool(toolName: string): StageKind | null {
     case 'slide_upsert_block':
     case 'slide_create_deck':
       return 'slide';
-    case 'exam_create_paper':
-    case 'exam_grade_submission':
-      return 'exam';
     case 'flashcard_create_deck':
     case 'flashcard_upsert_card':
       return 'flashcard';

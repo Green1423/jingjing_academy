@@ -66,6 +66,11 @@ export const createScheduleActions = ({ set, get }: StoreActionContext): Pick<
       ),
     }));
     set({ dueSchedule: null });
+    if (sched.kind === 'quiz') {
+      // 命题老师 / 原学习会话负责出卷，试卷直接进入试题集，不新建学习会话。
+      await get().generateExamForSchedule(id);
+      return;
+    }
     await get().startNewSession(sched.prompt, `抽查 · ${sched.title}`);
   },
 

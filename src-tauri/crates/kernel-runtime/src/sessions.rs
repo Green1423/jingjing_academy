@@ -245,8 +245,10 @@ impl AcademyRuntime {
         persisted_msgs: &[SessionMessage],
     ) {
         let stage_snap = extract_stage_data(turn_doc);
+        let launched_exam = launched_stage == Some(StageKind::Exam);
         let apply_to = |doc: &mut CanvasDocument| {
             doc.revision = doc.revision.max(turn_doc.revision);
+            doc.merge_exam_papers(&turn_doc.exam_papers);
             if !turn_doc.topics.is_empty() {
                 doc.topics = turn_doc.topics.clone();
             }
@@ -260,12 +262,21 @@ impl AcademyRuntime {
                 if let Some(sess) = doc.sessions.iter_mut().find(|s| s.id == sid) {
                     sess.stage_data = Some(stage_snap.clone());
                     if let Some(st) = launched_stage {
-                        if sess.active_stage == StageKind::None || st != StageKind::None {
+                        // `open_teaching_stage(stage=exam)` is only a transient mode switch for
+                        // authoring/grading: the paper lives in the notebook exam bank, never on
+                        // the teaching stage. Don't persist an Exam active stage.
+                        if st != StageKind::Exam
+                            && (sess.active_stage == StageKind::None || st != StageKind::None)
+                        {
                             sess.active_stage = st;
                         }
                     }
                     if let Some(m) = updated_mode {
-                        sess.teaching_mode = m;
+                        // Likewise don't make the temporary exam-mode the session's permanent
+                        // teaching mode; the original stage keeps its tools after this turn.
+                        if !launched_exam {
+                            sess.teaching_mode = m;
+                        }
                     }
                     if !persisted_msgs.is_empty() {
                         merge_session_messages(&mut sess.messages, persisted_msgs);
@@ -307,6 +318,7 @@ impl AcademyRuntime {
     ) {
         let apply_to = |doc: &mut CanvasDocument| {
             doc.revision = doc.revision.max(turn_doc.revision);
+            doc.merge_exam_papers(&turn_doc.exam_papers);
             if !turn_doc.title.trim().is_empty() {
                 doc.title = turn_doc.title.clone();
             }
@@ -329,7 +341,9 @@ impl AcademyRuntime {
                             0,
                             ConciergeSession {
                                 id: cid.to_string(),
-                                title: if is_system {
+                                title: if cid == "concierge-exam" {
+                                    "命题老师".into()
+                                } else if is_system {
                                     "系统".into()
                                 } else {
                                     "教务处".into()
@@ -367,7 +381,9 @@ mod tests {
     use kernel_llm::LlmRegistry;
     use kernel_llm::types::{Message, MessageRole};
     use kernel_skills::SkillRegistry;
-    use kernel_vault::{CanvasCard, CardKind, DigestionState, StudySession, VaultStore};
+    use kernel_vault::{
+        CanvasCard, CardKind, DigestionState, ExamPaper, ExamQuestion, StudySession, VaultStore,
+    };
     use std::sync::Arc;
     use tokio::sync::RwLock;
     use uuid::Uuid;
@@ -524,6 +540,89 @@ mod tests {
             .messages
             .iter()
             .any(|m| m.id == "a-bg-1" && m.text.contains("后台完成")));
+
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
+    async fn exam_stage_launch_does_not_persist_exam_stage_or_mode_and_merges_exam_papers() {
+        let (rt, tmp) = make_test_runtime();
+        let mut doc = rt.get_document().await;
+        let sess_id = "sess-exam-temp";
+        doc.sessions.push(StudySession {
+            id: sess_id.into(),
+            title: "画布会话".into(),
+            teaching_mode: TeachingMode::CanvasStep,
+            active_stage: StageKind::Canvas,
+            messages: vec![],
+            stage_data: None,
+            view_state: None,
+            updated_at: Utc::now(),
+        });
+        doc.active_session_id = Some(sess_id.into());
+        rt.set_document(doc.clone()).await;
+
+        let mut turn_doc = rt.snapshot_turn_doc(&doc.id, Some(sess_id)).await;
+        turn_doc.exam_papers.insert(
+            0,
+            ExamPaper {
+                id: "exam-persist-1".into(),
+                title: "瞬态命题卷".into(),
+                subtitle: None,
+                duration_minutes: 30,
+                questions: vec![ExamQuestion {
+                    id: "q-1".into(),
+                    kind: "true-false".into(),
+                    stem: "1 + 1 = 2".into(),
+                    options: vec![],
+                    correct_answers: vec!["正确".into()],
+                    points: 10,
+                    explanation: "显然".into(),
+                    tags: vec![],
+                    user_answer: None,
+                    user_selections: vec![],
+                    earned_points: None,
+                    ai_feedback: None,
+                    flagged: false,
+                }],
+                submitted: false,
+                submitted_at: None,
+                total_score: None,
+                max_score: 10,
+                overall_feedback: None,
+                source_session_id: Some(sess_id.into()),
+                created_at: Some(Utc::now()),
+            },
+        );
+
+        // Simulate `open_teaching_stage(stage=exam)` in a canvas-step session:
+        // the turn ends with launched_stage=Exam and current_mode=ExamMode.
+        rt.persist_turn_doc_update(
+            &turn_doc,
+            &doc.id,
+            Some(sess_id),
+            Some(StageKind::Exam),
+            Some(TeachingMode::ExamMode),
+            &[],
+        )
+        .await;
+
+        let live = rt.get_document().await;
+        let sess = live.sessions.iter().find(|s| s.id == sess_id).unwrap();
+        assert_eq!(sess.active_stage, StageKind::Canvas);
+        assert_eq!(sess.teaching_mode, TeachingMode::CanvasStep);
+        assert!(live.exam_paper.is_none());
+        assert_eq!(live.exam_papers.len(), 1);
+        assert_eq!(live.exam_papers[0].id, "exam-persist-1");
+        assert_eq!(live.exam_papers[0].source_session_id.as_deref(), Some(sess_id));
+
+        // The exam paper must also be durable on disk and loading is migrated/normalized.
+        let reloaded = rt.vault.load_notebook(&doc.id).unwrap();
+        assert_eq!(reloaded.exam_papers.len(), 1);
+        assert_eq!(reloaded.exam_papers[0].id, "exam-persist-1");
+        let reloaded_sess = reloaded.sessions.iter().find(|s| s.id == sess_id).unwrap();
+        assert_eq!(reloaded_sess.active_stage, StageKind::Canvas);
+        assert_eq!(reloaded_sess.teaching_mode, TeachingMode::CanvasStep);
 
         let _ = std::fs::remove_dir_all(tmp);
     }

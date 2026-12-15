@@ -235,12 +235,12 @@ pub(super) async fn stage_read_slides(
 }
 
 pub(super) async fn stage_read_exam(
-    _args: &Value,
+    args: &Value,
     ctx: &StudyToolContext,
 ) -> Result<DispatchOutput, ToolError> {
     let doc = ctx.document.read().await;
     Ok(DispatchOutput::step(
-        read_tools::execute_stage_read_exam(&doc),
+        read_tools::execute_stage_read_exam(&doc, args),
         None,
     ))
 }

@@ -38,9 +38,6 @@ const MindmapView = lazy(() =>
 const SlideEditorView = lazy(() =>
   import('@/components/SlideEditorView').then((m) => ({ default: m.SlideEditorView })),
 );
-const ExamStageView = lazy(() =>
-  import('@/components/ExamStageView').then((m) => ({ default: m.ExamStageView })),
-);
 const FlashcardStageView = lazy(() =>
   import('@/components/FlashcardStageView').then((m) => ({ default: m.FlashcardStageView })),
 );
@@ -572,7 +569,6 @@ export const SessionView: React.FC = () => {
           {activeStage === 'canvas' && <CanvasWorkspace key={activeSessionId ?? 'none'} />}
           {activeStage === 'mindmap' && <MindmapView key={activeSessionId ?? 'none'} />}
           {activeStage === 'slide' && <SlideEditorView key={activeSessionId ?? 'none'} />}
-          {activeStage === 'exam' && <ExamStageView key={activeSessionId ?? 'none'} />}
           {activeStage === 'flashcard' && <FlashcardStageView key={activeSessionId ?? 'none'} />}
         </Suspense>
 
@@ -596,7 +592,7 @@ export const SessionView: React.FC = () => {
           </button>
         )}
 
-        {activeStage !== 'exam' && activeStage !== 'flashcard' && (
+        {activeStage !== 'flashcard' && (
           <>
             <StepAutoController />
             <StepControlBar />

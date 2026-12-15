@@ -28,7 +28,7 @@ pub(super) async fn open_teaching_stage(
     };
     let next_hint = match stage {
         StageKind::Slide => "请先调用 slide_create_deck 一次性完成整套多页高质感 PPT，再从第 1 页起逐块深度讲解并 commit_step。",
-        StageKind::Exam => "请调用 exam_create_paper 一次性出好完整互动试卷，随后交由学习者作答。",
+        StageKind::Exam => "请调用 exam_create_paper 将试卷收入本笔记本「试题集」，然后回到对话或让学生到左侧「试题集」作答；试卷不占用讲解舞台。",
         StageKind::Flashcard => "请调用 flashcard_create_deck 一次性生成完整知识小卡组（含音标、SVG配图、干扰项与复习计划）。",
         _ => "现在请严格只新建 1 张核心卡片（或 1~2 个导图节点），调用 stage_point_and_say 输出 120~260 字充实纯讲解口播，最后调用 commit_step。",
     };

@@ -205,7 +205,7 @@ export const createNotebookActions = ({ set, get }: StoreActionContext): Pick<
               .join('\n')}\n\n`
           : '';
       const initPrompt = req
-        ? `${sourceBlock}【新建笔记本初始化】笔记本：《${clean}》\n用户目标与要求：${req}\n\n请立即调用 \`notebook_update_overview\` 初始化本笔记本首页的「学习进度模块」与「重点课程」（若有需要也可安排定时学习任务），完成后简洁汇报初始化结果。`
+        ? `${sourceBlock}【新建笔记本初始化】笔记本：《${clean}》\n用户目标与要求：${req}\n\n请立即调用 \`notebook_update_overview\` 初始化本笔记本首页的「学习进度模块」与「重点课程」，完成后简洁汇报初始化结果。除非用户明确要求，不要自动新增定时学习任务，优先复用/更新已有任务。`
         : `${sourceBlock}【新建笔记本初始化】笔记本：《${clean}》\n用户刚导入了以上学习资料或图片，请先识别读取并立即调用 \`notebook_update_overview\` 初始化本笔记本首页的「学习进度模块」与「重点课程」，完成后简洁汇报初始化结果。`;
       await get().triggerSystemConciergeSync(initPrompt, {
         openInHub: true,

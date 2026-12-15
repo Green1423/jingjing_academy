@@ -269,26 +269,33 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
 
   launchStageForSession: (stage, reason) => {
     const sid = get().activeSessionId;
+    if (stage === 'exam') {
+      // Papers live in the notebook's 试题集; refreshing the exam tool mode
+      // must not replace the current teaching stage or create a session.
+      void get().updateConfigPartial({ teachingMode: 'exam-mode' });
+      get().showToast(
+        reason
+          ? `试卷统一收入「试题集」：${reason}`
+          : '试卷统一收入左侧「试题集」，不占用笔记舞台',
+      );
+      return;
+    }
     const nextTab: WorkspaceTab =
       stage === 'mindmap'
         ? 'mindmap'
         : stage === 'slide'
           ? 'slide'
-          : stage === 'exam'
-            ? 'exam'
-            : stage === 'flashcard'
-              ? 'flashcard'
-              : 'canvas';
+          : stage === 'flashcard'
+            ? 'flashcard'
+            : 'canvas';
     const nextMode: TeachingMode =
       stage === 'mindmap'
         ? 'mindmap-step'
         : stage === 'slide'
           ? 'slide-step'
-          : stage === 'exam'
-            ? 'exam-mode'
-            : stage === 'flashcard'
-              ? 'flashcard-mode'
-              : 'canvas-step';
+          : stage === 'flashcard'
+            ? 'flashcard-mode'
+            : 'canvas-step';
 
     if (sid) {
       get().mutateDocument((d) => ({
@@ -313,9 +320,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
             ? '思维导图'
             : stage === 'slide'
               ? 'Slide 演示'
-              : stage === 'exam'
-                ? '互动试题'
-                : '知识小卡';
+              : '知识小卡';
       get().showToast(reason ? `AI 已拉起「${label}」：${reason}` : `AI 已拉起「${label}」讲解板块`);
     }
   },

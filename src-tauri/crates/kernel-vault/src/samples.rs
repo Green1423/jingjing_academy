@@ -273,6 +273,7 @@ pub fn build_sample_transformer_notebook() -> CanvasDocument {
         mindmap,
         slide_deck,
         exam_paper: None,
+        exam_papers: vec![],
         flashcard_deck: None,
         steps: vec![],
         branches: vec![],
@@ -405,4 +406,3 @@ pub fn build_sample_transformer_notebook() -> CanvasDocument {
         active_session_id: None,
     }
 }
-

@@ -6,7 +6,7 @@
 > 接手工作副本：`D:\Projects\jingjing_academy`
 > 依据：源码通读 + 本机实际构建/测试验证；未做真机 UI、Android 安装包和真实模型调用的端到端验证。
 >
-> 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11–§15 与附录 B 为准。
+> 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11–§16 与附录 B 为准。
 
 ---
 
@@ -769,6 +769,47 @@ cargo +stable-x86_64-pc-windows-gnu test --workspace --locked
 - 结果：切到其他会话/笔记本再切回，原会话的 Step 讲解态（Step 模式、当前步、气泡/姿态、是否完成/建议）恢复；离开期间后台新建的 Step 会在回来后前进到最新步；待回答的审批/苏格拉底提问不会因为切走而直接消失（受后端 120 秒超时约束）。
 - 测试：Node 类型剥离纯测试（derive/stepMode=false 保留、更新 Step 时前进、运行中 bubble/pose、patch/with viewState）；`pnpm exec tsc --noEmit`、`pnpm build` 通过；Rust schema 编译/测试通过（SessionMessage 11 处、StudySession 8 处构造点已补字段）。
 - 仍有限制：状态快照只在外显式切换/相关动作时写回，若未切换直接强杀应用可能丢失最后几秒的 UI 状态；pending 请求仍受后端超时限制，后端已过期的请求恢复后点确认会报错并可重试；Hub 的 Concierge 会话未纳入 `viewState` 恢复（它没有 Step 舞台状态；本次只修其对话时间线），且管家线程的审批/提问卡在切走后仍可能丢失；没有前端 E2E 自动化，切换流程通过纯函数测试 + 类型检查/构建 + 实机启动确认，未在真实桌面里点击两个已有 Step 会话验证（当前 dev 数据为空）。
+
+---
+
+## 16. 第六轮：错题本 / 试题集、命题老师与学习任务节流（2026-12-15）
+
+### 16.1 数据模型与旧卷迁移
+
+- `ExamPaper` 新增 `sourceSessionId?: string|null`、`createdAt?: string|null`；`StudySchedule` 新增 `sourceSessionId?: string|null`（Rust 均为 serde default 且 None 不序列化）。`CanvasDocument` 新增 `examPapers: ExamPaper[]`（Rust `exam_papers`，serde default；TS 可选）；旧 `examPaper` 字段保留仅供反序列化/旧代码兼容，新数据不再写入。
+- Rust `CanvasDocument::migrate_legacy_exam_papers()`：在 `load_notebook`、`save_notebook`（若残留 legacy）与 `runtime.set_document` 调用；把顶层 `examPaper` 及各 `StudySession.stageData.examPaper` 去重收进 `examPapers`，缺 `sourceSessionId` 时顶层用 `activeSessionId`、会话用其 sessionId；把 `activeStage == Exam` 迁移为 None 并清空 legacy。TS `normalizeDoc` 做同样迁移并设置 `examPaper: null`、session `stageData.examPaper: null`、`activeStage: exam → none`；旧数据首次加载即进入试题集。
+- `ExamStageView` 改为接收 `paperId`，只读写 `doc.examPapers`；`SessionView` 不再渲染 exam 舞台，`inferStageFromTool` 不再把 exam 工具当作拉起 stage。`open_teaching_stage(stage=exam)` 只临时启用 ExamMode/工具，不写 activeStage；Rust `persist_turn_doc_update` 在 `launched_stage == Some(Exam)` 时绝不把 activeStage 写成 Exam，也不把临时 ExamMode 永久写回 `StudySession.teachingMode`。`notebook_create_session` 的 targetStage=exam 兼容映射为 `(StageKind::None, TeachingMode::ExamMode)`；schemas 的 create/resume targetStage 枚举已去掉 `exam`（命题统一 exam_create_paper）。
+- `exam_create_paper`：新增可选 `sourceSessionId`（校验存在，否则回退 turn doc 的 active session），写 `created_at=Some(Utc::now())`，`doc.exam_papers.insert(0, paper)`，不写 `doc.exam_paper`，文案改为进入「试题集」。`exam_grade_submission` 新增可选 `paperId`，在 `doc.exam_papers` 里按 id 批改（省略时按已提交未批改优先、否则第一份）；`stage_read_exam` 读 `exam_papers`（支持 paperId，优先当前 active session 来源最新卷）；`notebook_read_state` 输出 `examPapers` 摘要与 schedules 摘要（含 sourceSessionId）。`persist_turn_doc_update` 与 `persist_concierge_doc_update` 都用 `merge_exam_papers` 合并 `turn_doc.exam_papers`（按 id 覆盖、新 id 前置、空入参不清空）。
+
+### 16.2 左侧栏与页面
+
+- `viewMode` 增加 `'exam-bank' | 'wrong-book'`；新增 `selectedExamPaperId`。新 action 文件 `src/store/actions/examCollectionActions.ts`：`openExamBank(paperId?)`、`openWrongBook`、`sendExamFollowUp(paperId,prompt,{mode:'explain'|'grade'})`、`generateExamForSchedule(scheduleId)`。
+- 新组件 `ExamBankView.tsx`：按笔记本显示试卷列表（未作答/已交卷/得分/时间），右侧复用 `ExamStageView paperId`；顶部「请命题老师出新卷」会进入 `concierge-exam` 线程发送命题请求。`WrongBookView.tsx`：从 `examPapers` 中已交卷/已批改且 `earnedPoints < points` 的题派生错题（不单独存一份错题状态），显示题干、我的作答、参考答案、解析/批改、标签，并可「打开这份试卷」或「让对应会话老师接着讲这题」。
+- `Sidebar.tsx` 在当前 notebook 的会话列表上方按数据显隐：有试卷显示「试题集（数量）」，有失分错题显示「错题本（数量）」（没有数据的 notebook 不显示这两项）。`App.tsx` 路由新视图；`TopBar.tsx` 为新视图加返回笔记本 + 面包屑。
+- 讲评/同节补充路由：`findSessionForPaper` 先看 `paper.sourceSessionId`，其次标题/标签/副标题匹配现有会话；找到就 `openSession` 后 `sendPrompt`（不新建），找不到则 toast「未找到对应学习会话」，不会随意新建；`sendExamFollowUp` 的 grade 模式临时把该会话 `teachingMode` 设为 `exam-mode`（让 `exam_grade_submission` 可用），回合后 80ms 等保存完成后恢复原 mode 并存盘；explain 模式用会话原 mode。hub 的「重点课程/进度主题」点击也改为先找同名已有会话，找到就 `openSession`，找不到才 `startNewSession`。
+- Hub 新增第三位固定管家「命题老师」：`normalizeDoc` 固定生成/保留 `concierge-exam`（不并入教务处 legacy 消息；`deleteConciergeSession` 不可删；`openConciergeSession` 可补建）；`StudyConciergeCard` 显示「命题老师 · 学习任务·定时抽查命题」卡片与「布置测试卷」快捷按钮（`openConciergeSession('concierge-exam')` 后发给该线程）；`ConciergeThread` 标题区分命题老师；`sendConciergePrompt` 的 targetCid 取当前 active 的 `concierge-exam`（其它仍归教务处），retryState 保存目标线程。
+
+### 16.3 「命题老师」与学习任务命题
+
+- Rust `run_concierge_turn` 按 `concierge_session_id == "concierge-exam"` 加 `is_exam_teacher` 系统提示：身份为命题老师，只负责学习任务/定时抽查/指定范围的命制，直接调用 `exam_create_paper` 收入试题集，禁 notebook_create_session/notebook_resume_session，不新建会话、不占讲解舞台、不批改整场；可读 notebook_read_state/stage_read_exam；若明确来源会话则传 sourceSessionId；sys_prompt 附已有试题集试卷摘要。`TeachingMode::Concierge.allowed_tools` 加 `exam_create_paper`。`persist_concierge_doc_update` 缺会话时 `concierge-exam` 标题为命题老师。
+- `StudySchedule.sourceSessionId`：`dispatch_schedule` 优先取显式 `sourceSessionId`（校验存在），否则回退 turn doc 的 active session（teaching turn 即 origin session）。前端 `useFlashcardStudy` 自动安排的复习任务带 `sourceSessionId: activeSessionId`；`triggerSystemConciergeSync` 新增 `sourceSessionId` opt，完成讲解时传 originSessionId 并在模型消息中提示 `schedule_study_task` 带上它。
+- `scheduleActions.triggerStudyScheduleNow`：`kind === 'quiz'` 不再 `startNewSession`。调用 `generateExamForSchedule`：
+  - 若 `sched.sourceSessionId` 对应会话仍存在：找到「设置该任务的学习会话」→ `openSession`，临时把它的 teachingMode 设为 exam-mode（保存）→ `sendPrompt` 要求它直接 `exam_create_paper`（sourceSessionId 自动为该会话）→ finally 恢复原 mode；新卷出现后打开试题集对应试卷。
+  - 找不到对应会话：走 `openNotebookHub` + `openConciergeSession('concierge-exam')`，让命题老师线程直接命题进试题集；同样不新建学习会话，完成后若无新卷留线程提示。
+  - 非 quiz 的 flashcard-review/socratic-check/lesson-reminder 保持原有立即抽查会话行为；命题老师的职责只在 `quiz` 试卷命制与快捷出卷。
+
+### 16.4 学习任务节流
+
+- Rust `schedule_study_task` 新增可选 `userRequested`（默认 false）与 `sourceSessionId`；schema 描述同步。
+- 去重/更新：存在 enabled 且 title（trim、忽略大小写）相同，或 topic+kind 相同的任务 → 就地更新该任务（保留 id/createdAt/lastRunAt，刷新 prompt/interval/nextRunAt/source 等），返回「已更新现有学习任务…未重复新增」，发 CanvasMutated，不新增。
+- 自动节流：没有匹配可更新且 `userRequested != true` 时，如果 enabled 任务数 ≥ 2 或任一 enabled 任务在最近 24h 内创建 → 不新增、不递增 revision、无 UI effect，返回非错误提示「未新增学习任务：…避免高频重复安排…只有用户明确要求时才新增；可更新/复用现有任务」。`userRequested == true` 的用户明确请求不受限。
+- 提示同步：`concierge.rs` 的学术/系统 prompts、`study-concierge`/`teach-flashcard-mode`/`teach-exam-mode` skills、`kernel-prompt` pedagogy、`notebookActions` 新建笔记本初始化 prompt 都改为「只有用户明确要求才安排新任务、大多数轮次不安排、优先更新/复用、有来源会话要带 sourceSessionId」；`ExamStageView` 交卷后的系统同步不再邀请安排复习任务。`StudyConciergeCard` 的「布置测试卷」不再说新建 exam 会话。
+
+### 16.5 验证与限制
+
+- 验证：`pnpm exec tsc --noEmit`、`pnpm build` 通过；`cargo check --workspace --locked --tests` 0 warning；`cargo test --workspace --locked` **101 passed / 0 failed / 2 ignored**（新增 4 个 Rust 单测：legacy 迁移、试题集创建/批改、任务更新与节流、exam 不持久化舞台/模式且合并 exam_papers）。Node 类型剥离纯测试：legacy 迁移（examPaper→examPapers、stageData 清理、exam teacher 保留）、错题分组、findSessionForPaper（sourceSessionId/标题匹配）、排序、提示构建。
+- 实机 smoke（`.tmp/dev-data` 里给测试笔记本写入一条 legacy `examPaper` 后启动 `pnpm tauri dev`）：Rust 迁移后 Hub 正常显示；左侧栏出现「试题集 1」「错题本 1」；打开试题集看到列表 + 已交卷试卷的作答/答案/解析，打开错题本看到失分题、我的作答/参考答案/折叠解析；命题老师卡片显示；测试后已恢复 dev canvas 备份并停掉 watcher。
+- 限制：错题本是从已批改试卷派生，不记录独立复习状态/手动移出做题；无源会话的讲评按钮会提示不会新建会话；`resume_session` 后端仍兼容 `targetStage: exam`，但前端 `launchStageForSession('exam')` 只提示不切舞台、prompt/schema 已禁止新流程使用；`generateExamForSchedule` 的临时 mode 恢复依赖回合回调与 80ms 保存窗口（极快强杀/连续输入可能竞争，真实模型端到端未跑）；非 quiz 定时抽查仍会创建学习会话。
 
 ---
 

@@ -260,6 +260,10 @@ export interface ExamPaper {
   id: string;
   title: string;
   subtitle?: string | null;
+  /** The learning session that generated/assigned this paper, when known. */
+  sourceSessionId?: string | null;
+  /** ISO timestamp; legacy papers migrated from examPaper may not have one. */
+  createdAt?: string | null;
   durationMinutes: number;
   questions: ExamQuestion[];
   submitted: boolean;
@@ -318,6 +322,8 @@ export interface StudySchedule {
   lastRunAt?: string | null;
   enabled: boolean;
   createdAt: string;
+  /** The learning session that created this task, if any. */
+  sourceSessionId?: string | null;
 }
 
 export interface SwarmWorkerStatus {
@@ -443,6 +449,8 @@ export interface CanvasDocument {
   mindmap: MindmapDoc;
   slideDeck: SlideDeck;
   examPaper?: ExamPaper | null;
+  /** Per-notebook exam collection. Legacy `examPaper` fields migrate here. */
+  examPapers?: ExamPaper[];
   flashcardDeck?: FlashcardDeck | null;
   steps: StepSnapshot[];
   branches: StepBranch[];

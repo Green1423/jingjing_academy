@@ -35,6 +35,85 @@ pub(super) async fn schedule_study_task(
         .get("intervalMinutes")
         .and_then(|v| v.as_u64())
         .map(|n| n.clamp(5, 43_200) as u32);
+    let user_requested = args
+        .get("userRequested")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let requested_source = args
+        .get("sourceSessionId")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+
+    let now = Utc::now();
+    let next_run_at = now + Duration::minutes(delay_mins);
+    let mut doc = ctx.document.write().await;
+
+    // Only trust session ids that actually exist; otherwise fall back to the
+    // notebook's active learning session (if any).
+    let valid_session = |sid: &str| doc.sessions.iter().any(|s| s.id == sid);
+    let source_session_id = requested_source
+        .filter(|sid| valid_session(sid))
+        .or_else(|| doc.active_session_id.clone().filter(|sid| valid_session(sid)));
+
+    // De-duplicate / update: an enabled task with the same (case-insensitive,
+    // trimmed) title, or the same topic + kind, is updated in place instead of
+    // adding another schedule.
+    let title_key = title.trim().to_lowercase();
+    let topic_key = topic.trim();
+    let existing_idx = doc.schedules.iter().position(|s| {
+        s.enabled
+            && (s.title.trim().to_lowercase() == title_key
+                || (s.topic.trim() == topic_key && s.kind == kind))
+    });
+    if let Some(idx) = existing_idx {
+        let existing = &mut doc.schedules[idx];
+        existing.title = title;
+        existing.topic = topic;
+        existing.prompt = prompt;
+        existing.kind = kind;
+        existing.schedule_label = schedule_label;
+        existing.interval_minutes = interval_minutes;
+        existing.next_run_at = next_run_at;
+        existing.enabled = true;
+        if source_session_id.is_some() {
+            existing.source_session_id = source_session_id;
+        }
+        let updated_id = existing.id.clone();
+        let updated_title = existing.title.clone();
+        doc.revision += 1;
+        let snapshot_doc = doc.clone();
+        return Ok(DispatchOutput::step(
+            format!("已更新现有学习任务「{updated_title}」（ID {updated_id}），未重复新增。"),
+            Some(StudyUiEffect::CanvasMutated {
+                document: snapshot_doc,
+                focus_target_id: None,
+            }),
+        ));
+    }
+
+    // Throttle automatic (not explicitly user-requested) additions: never pile
+    // up schedules when the notebook already has active tasks or one was created
+    // within the last 24 hours. Explicit user requests bypass this limit.
+    let enabled_count = doc.schedules.iter().filter(|s| s.enabled).count();
+    let has_recent_enabled = doc
+        .schedules
+        .iter()
+        .any(|s| s.enabled && s.created_at > now - Duration::hours(24));
+    if !user_requested && (enabled_count >= 2 || has_recent_enabled) {
+        return Ok(DispatchOutput::step(
+            format!(
+                "未新增学习任务：本笔记本已有进行中的学习任务（已启用 {enabled_count} 个{}）。为避免高频重复安排，本次没有新增；只有用户明确要求时才新增；可更新/复用现有任务（传入相同标题，或相同 topic 且相同 kind 即可更新）。",
+                if has_recent_enabled {
+                    "，且最近 24 小时内新增过任务"
+                } else {
+                    ""
+                }
+            ),
+            None,
+        ));
+    }
 
     let sched = StudySchedule {
         id: format!("sched-{}", &Uuid::new_v4().to_string()[..8]),
@@ -44,13 +123,13 @@ pub(super) async fn schedule_study_task(
         kind,
         schedule_label: schedule_label.clone(),
         interval_minutes,
-        next_run_at: Utc::now() + Duration::minutes(delay_mins),
+        next_run_at,
         last_run_at: None,
         enabled: true,
-        created_at: Utc::now(),
+        created_at: now,
+        source_session_id,
     };
     let sched_id = sched.id.clone();
-    let mut doc = ctx.document.write().await;
     doc.schedules.insert(0, sched);
     doc.revision += 1;
     let snapshot_doc = doc.clone();
@@ -75,14 +154,21 @@ pub(super) async fn list_study_schedules(
             .schedules
             .iter()
             .map(|s| {
+                let source = s
+                    .source_session_id
+                    .as_deref()
+                    .filter(|v| !v.trim().is_empty())
+                    .map(|v| format!(" · 来源会话：`{v}`"))
+                    .unwrap_or_default();
                 format!(
-                    "- `{}` 「{}」({}) · {} · 下次触发：{} · 状态：{}",
+                    "- `{}` 「{}」({}) · {} · 下次触发：{} · 状态：{}{}",
                     s.id,
                     s.title,
                     s.topic,
                     s.schedule_label,
                     s.next_run_at.format("%m-%d %H:%M"),
-                    if s.enabled { "已启用" } else { "已暂停" }
+                    if s.enabled { "已启用" } else { "已暂停" },
+                    source
                 )
             })
             .collect();
