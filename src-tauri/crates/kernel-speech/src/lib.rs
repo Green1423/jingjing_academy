@@ -166,8 +166,10 @@ impl SpeechService {
             for e in rd.flatten() {
                 if let Ok(m) = e.metadata() {
                     if m.is_file() {
-                        asr_entries += 1;
                         total_bytes += m.len();
+                        if e.path().extension().and_then(|s| s.to_str()) == Some("json") {
+                            asr_entries += 1;
+                        }
                     }
                 }
             }
@@ -176,8 +178,12 @@ impl SpeechService {
             for e in rd.flatten() {
                 if let Ok(m) = e.metadata() {
                     if m.is_file() {
-                        tts_entries += 1;
                         total_bytes += m.len();
+                        // Audio entries are `<hash>.bin`; `<hash>.mime` is metadata,
+                        // not a second cached utterance.
+                        if e.path().extension().and_then(|s| s.to_str()) == Some("bin") {
+                            tts_entries += 1;
+                        }
                     }
                 }
             }

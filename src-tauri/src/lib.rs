@@ -32,6 +32,40 @@ pub struct AppState {
     pub runtime: Arc<AcademyRuntime>,
 }
 
+/// Storage ids are path components in the vault (`notebooks/<id>`,
+/// `sessions/<session>/cards`, `annotations/<source>`). Reject anything that
+/// could escape those directories when it crosses the IPC boundary.
+fn validate_storage_id(kind: &str, value: &str) -> Result<(), String> {
+    let ok = !value.is_empty()
+        && value.len() <= 128
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if ok {
+        Ok(())
+    } else {
+        Err(format!("非法的{kind}标识：{value}"))
+    }
+}
+
+fn validate_optional_storage_id(kind: &str, value: Option<&str>) -> Result<(), String> {
+    if let Some(v) = value {
+        validate_storage_id(kind, v)?;
+    }
+    Ok(())
+}
+
+fn validate_document_ids(doc: &CanvasDocument) -> Result<(), String> {
+    validate_storage_id("笔记本", &doc.id)?;
+    for sess in &doc.sessions {
+        validate_storage_id("会话", &sess.id)?;
+    }
+    for source in &doc.sources {
+        validate_storage_id("资料", &source.id)?;
+    }
+    Ok(())
+}
+
 #[tauri::command]
 async fn get_auth_status(state: State<'_, AppState>) -> Result<AuthStatusView, String> {
     Ok(state.auth.status().await)
@@ -262,6 +296,7 @@ async fn load_notebook(
     state: State<'_, AppState>,
     notebook_id: String,
 ) -> Result<CanvasDocument, String> {
+    validate_storage_id("笔记本", &notebook_id)?;
     state
         .runtime
         .switch_notebook(&notebook_id)
@@ -294,6 +329,7 @@ async fn delete_notebook(
     state: State<'_, AppState>,
     notebook_id: String,
 ) -> Result<DeleteNotebookResult, String> {
+    validate_storage_id("笔记本", &notebook_id)?;
     let (notebooks, next_document) = state
         .runtime
         .delete_notebook(&notebook_id)
@@ -310,6 +346,7 @@ async fn save_document(
     state: State<'_, AppState>,
     document: CanvasDocument,
 ) -> Result<(), String> {
+    validate_document_ids(&document)?;
     state.runtime.set_document(document).await;
     Ok(())
 }
@@ -336,6 +373,8 @@ async fn run_agent_turn(
     images: Option<Vec<TurnImageInput>>,
     on_event: Channel<RuntimeEvent>,
 ) -> Result<(), String> {
+    validate_optional_storage_id("笔记本", notebook_id.as_deref())?;
+    validate_optional_storage_id("会话", session_id.as_deref())?;
     let (tx, mut rx) = mpsc::channel::<RuntimeEvent>(64);
     let runtime = Arc::clone(&state.runtime);
     tokio::spawn(async move {
@@ -371,6 +410,8 @@ async fn run_concierge_turn(
     images: Option<Vec<TurnImageInput>>,
     on_event: Channel<RuntimeEvent>,
 ) -> Result<(), String> {
+    validate_optional_storage_id("笔记本", notebook_id.as_deref())?;
+    validate_optional_storage_id("会话", concierge_session_id.as_deref())?;
     let (tx, mut rx) = mpsc::channel::<RuntimeEvent>(64);
     let runtime = Arc::clone(&state.runtime);
     tokio::spawn(async move {
@@ -427,6 +468,8 @@ async fn compact_session(
     notebook_id: Option<String>,
     session_id: Option<String>,
 ) -> Result<CompactionReport, String> {
+    validate_optional_storage_id("笔记本", notebook_id.as_deref())?;
+    validate_optional_storage_id("会话", session_id.as_deref())?;
     state
         .runtime
         .compact_session(notebook_id.as_deref(), session_id.as_deref())
@@ -439,6 +482,8 @@ async fn clear_session_state(
     notebook_id: String,
     session_id: String,
 ) -> Result<(), String> {
+    validate_storage_id("笔记本", &notebook_id)?;
+    validate_storage_id("会话", &session_id)?;
     state
         .runtime
         .clear_session_state(&notebook_id, &session_id)
@@ -458,6 +503,8 @@ async fn ask_region_pin(
     notebook_id: Option<String>,
     session_id: Option<String>,
 ) -> Result<PinAskResult, String> {
+    validate_optional_storage_id("笔记本", notebook_id.as_deref())?;
+    validate_optional_storage_id("会话", session_id.as_deref())?;
     state
         .runtime
         .ask_region_pin(
@@ -571,6 +618,8 @@ async fn load_study_material_view(
     notebook_id: String,
     source_id: String,
 ) -> Result<MaterialViewPayload, String> {
+    validate_storage_id("笔记本", &notebook_id)?;
+    validate_storage_id("资料", &source_id)?;
     state
         .runtime
         .load_study_material_view(&notebook_id, &source_id)
@@ -584,6 +633,8 @@ async fn save_study_material_annotations(
     source_id: String,
     annotations: MaterialAnnotationFile,
 ) -> Result<(), String> {
+    validate_storage_id("笔记本", &notebook_id)?;
+    validate_storage_id("资料", &source_id)?;
     state
         .runtime
         .save_study_material_annotations(&notebook_id, &source_id, annotations)
@@ -596,6 +647,7 @@ async fn import_study_files(
     notebook_id: String,
     paths: Vec<String>,
 ) -> Result<Vec<NotebookSource>, String> {
+    validate_storage_id("笔记本", &notebook_id)?;
     state
         .runtime
         .import_study_files(&notebook_id, paths)
@@ -610,6 +662,7 @@ async fn save_uploaded_study_material(
     mime_type: Option<String>,
     bytes_base64: String,
 ) -> Result<NotebookSource, String> {
+    validate_storage_id("笔记本", &notebook_id)?;
     state
         .runtime
         .save_uploaded_study_material(&notebook_id, &file_name, mime_type, bytes_base64)

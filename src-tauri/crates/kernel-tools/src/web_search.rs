@@ -1,7 +1,87 @@
 use crate::{strip_html_tags, StudyToolContext, ToolError};
+use futures_util::StreamExt;
 use kernel_auth::{CredentialManager, INFERENCE_ORIGIN_DEFAULT};
 use serde_json::{json, Value};
+use std::net::IpAddr;
 use std::time::Duration;
+
+/// Hard cap for the direct-GET fallback body (2 MiB) so a hostile/huge page cannot
+/// exhaust memory before the text reaches the model.
+const MAX_DIRECT_FETCH_BYTES: usize = 2 * 1024 * 1024;
+
+fn is_blocked_fetch_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            v4.is_private()
+                || v4.is_loopback()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.is_multicast()
+                || v4.is_documentation()
+        }
+        IpAddr::V6(v6) => {
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_unique_local()
+                || v6.is_unicast_link_local()
+                || v6.is_multicast()
+        }
+    }
+}
+
+/// Rejects non-HTTP(S), credentialed, local/private and link-local fetch targets.
+/// DNS names are resolved and every returned address is checked (best-effort SSRF guard;
+/// DNS rebinding between this check and the actual request is still possible).
+async fn validate_fetch_url(raw: &str) -> Result<reqwest::Url, ToolError> {
+    let parsed = reqwest::Url::parse(raw)
+        .map_err(|e| ToolError::InvalidArgs(format!("无效的 URL：{e}")))?;
+    if parsed.scheme() != "http" && parsed.scheme() != "https" {
+        return Err(ToolError::InvalidArgs(
+            "只允许抓取 http/https 网页".into(),
+        ));
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(ToolError::InvalidArgs(
+            "不允许在 URL 中携带用户名/密码".into(),
+        ));
+    }
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| ToolError::InvalidArgs("URL 缺少主机名".into()))?;
+    let host_lower = host.trim_end_matches('.').to_ascii_lowercase();
+    if host_lower == "localhost"
+        || host_lower.ends_with(".localhost")
+        || host_lower.ends_with(".local")
+        || host_lower.ends_with(".internal")
+    {
+        return Err(ToolError::ExecutionFailed(
+            "BLOCKED_URL: 拒绝抓取本机或内网地址。".into(),
+        ));
+    }
+    if let Ok(ip) = host_lower.parse::<IpAddr>() {
+        if is_blocked_fetch_ip(ip) {
+            return Err(ToolError::ExecutionFailed(
+                "BLOCKED_URL: 拒绝抓取本机或内网地址。".into(),
+            ));
+        }
+        return Ok(parsed);
+    }
+
+    let port = parsed
+        .port_or_known_default()
+        .unwrap_or(if parsed.scheme() == "https" { 443 } else { 80 });
+    if let Ok(addrs) = tokio::net::lookup_host((host, port)).await {
+        for addr in addrs {
+            if is_blocked_fetch_ip(addr.ip()) {
+                return Err(ToolError::ExecutionFailed(
+                    "BLOCKED_URL: 目标域名解析到本机或内网地址，已拒绝抓取。".into(),
+                ));
+            }
+        }
+    }
+    Ok(parsed)
+}
 
 pub const ANYSEARCH_SEARCH_URL: &str = "https://api.anysearch.com/v1/search";
 pub const ANYSEARCH_EXTRACT_URL: &str = "https://api.anysearch.com/v1/extract";
@@ -270,6 +350,8 @@ pub async fn execute_web_fetch(
     ctx: &StudyToolContext,
     target_url: &str,
 ) -> Result<String, ToolError> {
+    // Validate before handing the URL to any provider (DeepSeek / AnySearch / direct GET).
+    let validated = validate_fetch_url(target_url).await?;
     let mode = ctx.web_search_provider.trim().to_ascii_lowercase();
     let endpoint = format!("{INFERENCE_ORIGIN_DEFAULT}/v1/tools/fetch");
 
@@ -299,16 +381,35 @@ pub async fn execute_web_fetch(
         }
     }
 
-    // Clean direct HTTP GET fallback
-    let resp = ctx
-        .http
-        .get(target_url)
+    // Direct HTTP GET fallback. No redirects are followed (so a 3xx cannot bounce the
+    // request to an internal address after validation), and the body is size-capped.
+    let direct_http = kernel_auth::build_http_client(false, Some(Duration::from_secs(20)));
+    let resp = direct_http
+        .get(validated)
         .header("user-agent", "JingJingAcademy/0.1.0")
         .timeout(Duration::from_secs(20))
         .send()
         .await
         .map_err(|e| ToolError::ExecutionFailed(format!("Fetch failed: {e}")))?;
-    let raw = resp.text().await.unwrap_or_default();
+    if !resp.status().is_success() {
+        return Err(ToolError::ExecutionFailed(format!(
+            "Fetch failed: HTTP {}",
+            resp.status()
+        )));
+    }
+    let mut body: Vec<u8> = Vec::new();
+    let mut stream = resp.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|e| ToolError::ExecutionFailed(format!("Fetch failed: {e}")))?;
+        if body.len() + chunk.len() > MAX_DIRECT_FETCH_BYTES {
+            return Err(ToolError::ExecutionFailed(format!(
+                "抓取内容超过 {} MB 上限，已中止。",
+                MAX_DIRECT_FETCH_BYTES / (1024 * 1024)
+            )));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    let raw = String::from_utf8_lossy(&body);
     Ok(strip_html_tags(&raw))
 }
 
@@ -391,5 +492,16 @@ mod tests {
         }"#;
         let out = parse_anysearch_extract(sample).unwrap();
         assert_eq!(out, "# Example Domain\n\nClean markdown body.");
+    }
+
+    #[tokio::test]
+    async fn validate_fetch_url_rejects_local_private_and_non_http_targets() {
+        assert!(validate_fetch_url("file:///etc/passwd").await.is_err());
+        assert!(validate_fetch_url("http://localhost:1420").await.is_err());
+        assert!(validate_fetch_url("http://127.0.0.1:1420").await.is_err());
+        assert!(validate_fetch_url("http://10.0.0.1/").await.is_err());
+        assert!(validate_fetch_url("http://192.168.1.1/").await.is_err());
+        assert!(validate_fetch_url("http://169.254.169.254/latest/meta-data/").await.is_err());
+        assert!(validate_fetch_url("https://example.com/article").await.is_ok());
     }
 }

@@ -25,7 +25,7 @@ use kernel_skills::SkillRegistry;
 use kernel_vault::*;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use thiserror::Error;
@@ -165,6 +165,119 @@ pub struct StudyToolContext {
     pub swarm_tx: Option<mpsc::Sender<SwarmUpdateEvent>>,
     pub cards_inserted_this_step: Arc<AtomicUsize>,
     pub nodes_inserted_this_step: Arc<AtomicUsize>,
+    /// True for speculative 1-step prefetch runs: side-effecting tools (shell,
+    /// Python, network, swarm) must never execute for real in a shadow run.
+    pub prefetch: bool,
+}
+
+/// Shared fail-closed approval flow used by every side-effecting tool
+/// (`run_command`, `run_python`, `web_search`, `web_fetch`). Evaluates the label
+/// through the active permission preset, asks the learner when required, honors
+/// session-scoped grants, and records an audit line. Does not run anything.
+async fn require_tool_approval(
+    ctx: &StudyToolContext,
+    command_label: &str,
+    cwd: &Path,
+) -> Result<(), ToolError> {
+    let verdict = ctx
+        .approval_gate
+        .evaluate(command_label, cwd, &ctx.workspace_root)
+        .await;
+
+    match verdict {
+        CommandVerdict::Allow => {
+            ctx.approval_gate
+                .record_audit(command_label, cwd, "auto-allow", None);
+        }
+        CommandVerdict::Deny { reason, matched_rule } => {
+            ctx.approval_gate
+                .record_audit(command_label, cwd, &format!("deny:{matched_rule}"), None);
+            return Err(ToolError::ExecutionFailed(format!(
+                "PERMISSION_DENIED ({matched_rule}): {reason}"
+            )));
+        }
+        CommandVerdict::RequireApproval {
+            risk,
+            reason,
+            matched_rule,
+            prefix_key,
+        } => {
+            let Some(ref tx) = ctx.approval_tx else {
+                // Fail closed when no interactive answerer is mounted (per dsh-user-approval)
+                ctx.approval_gate.record_audit(
+                    command_label,
+                    cwd,
+                    "unavailable-fail-closed",
+                    None,
+                );
+                return Err(ToolError::ExecutionFailed(
+                    "APPROVAL_UNAVAILABLE: 当前环境没有可用的审批通道，已按 fail-closed 原则拒绝执行。".into(),
+                ));
+            };
+            let request_id = format!("apr-{}", &Uuid::new_v4().to_string()[..8]);
+            let rx = ctx
+                .approval_gate
+                .register_pending(request_id.clone(), prefix_key.clone())
+                .await;
+            let req = CommandApprovalRequest {
+                request_id: request_id.clone(),
+                command: command_label.to_string(),
+                cwd: cwd.to_string_lossy().into_owned(),
+                risk,
+                reason: reason.clone(),
+                matched_rule: matched_rule.clone(),
+                prefix_key,
+                preset: ctx.approval_gate.preset().await,
+            };
+            if tx.send(req).await.is_err() {
+                ctx.approval_gate.remove_pending(&request_id).await;
+                return Err(ToolError::ExecutionFailed(
+                    "APPROVAL_UNAVAILABLE: 审批通道已关闭，拒绝执行。".into(),
+                ));
+            }
+
+            let decision = match tokio::time::timeout(
+                std::time::Duration::from_secs(120),
+                rx,
+            )
+            .await
+            {
+                Ok(Ok(dec)) => dec,
+                _ => {
+                    ctx.approval_gate.remove_pending(&request_id).await;
+                    ctx.approval_gate
+                        .record_audit(command_label, cwd, "approval-timeout", None);
+                    return Err(ToolError::ExecutionFailed(
+                        "APPROVAL_TIMEOUT: 等待用户审批超时，已按安全策略拒绝执行。".into(),
+                    ));
+                }
+            };
+
+            match decision {
+                ApprovalDecision::AllowedOnce => {
+                    ctx.approval_gate
+                        .record_audit(command_label, cwd, "approved-once", None);
+                }
+                ApprovalDecision::AllowedSession => {
+                    ctx.approval_gate
+                        .record_audit(command_label, cwd, "approved-session", None);
+                }
+                ApprovalDecision::Rejected { reason: note } => {
+                    ctx.approval_gate
+                        .record_audit(command_label, cwd, "user-rejected", None);
+                    let extra = note
+                        .as_deref()
+                        .filter(|s| !s.trim().is_empty())
+                        .map(|s| format!("（用户说明：{s}）"))
+                        .unwrap_or_default();
+                    return Err(ToolError::ExecutionFailed(format!(
+                        "USER_REJECTED: 用户拒绝了该操作的执行{extra}。请不要绕过限制，改用其他方式回答。"
+                    )));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 pub struct ToolEngine {
@@ -255,6 +368,35 @@ impl ToolEngine {
                 ui_effect: None,
             },
         }
+    }
+
+    /// Execute a tool only if the active teaching mode exposes it in its curated
+    /// tool list. `schemas_for_mode()` alone is *not* an authorization boundary:
+    /// a prompt-injected model can still emit the name of a hidden tool, so the
+    /// same whitelist is re-checked here right before dispatch.
+    pub async fn execute_one_allowed(
+        &self,
+        tool_call_id: &str,
+        name: &str,
+        raw_args: &str,
+        ctx: &StudyToolContext,
+        mode: TeachingMode,
+    ) -> ToolOutcome {
+        if !mode.allowed_tools().contains(&name) {
+            return ToolOutcome {
+                tool_call_id: tool_call_id.into(),
+                tool_name: name.into(),
+                content: format!(
+                    "Error: TOOL_NOT_ALLOWED — 工具 `{name}` 不在当前教学模式 {mode:?} 允许的工具集中，已拒绝执行。"
+                ),
+                is_error: true,
+                concludes_turn: false,
+                suppress_prefetch: false,
+                lesson_completed: false,
+                ui_effect: None,
+            };
+        }
+        self.execute_one(tool_call_id, name, raw_args, ctx).await
     }
 
     async fn dispatch(
@@ -991,6 +1133,11 @@ impl ToolEngine {
                 ))
             }
             "web_search" => {
+                if ctx.prefetch {
+                    return Err(ToolError::ExecutionFailed(
+                        "PREFETCH_BLOCKED: 预取回合不执行联网搜索，请在正式回合调用。".into(),
+                    ));
+                }
                 let query = req_str(args, "query")?;
                 let count = args
                     .get("maxResults")
@@ -998,11 +1145,24 @@ impl ToolEngine {
                     .unwrap_or(6)
                     .clamp(1, 10);
                 let tag = args.get("tag").and_then(|v| v.as_str());
+                require_tool_approval(
+                    ctx,
+                    "curl https://api.anysearch.com/v1/search",
+                    &ctx.workspace_root,
+                )
+                .await?;
                 let out = web_search::execute_web_search(ctx, &query, count, tag).await?;
                 Ok(DispatchOutput::step(out, None))
             }
             "web_fetch" => {
+                if ctx.prefetch {
+                    return Err(ToolError::ExecutionFailed(
+                        "PREFETCH_BLOCKED: 预取回合不抓取网页，请在正式回合调用。".into(),
+                    ));
+                }
                 let target_url = req_str(args, "url")?;
+                let label: String = target_url.chars().take(600).collect();
+                require_tool_approval(ctx, &format!("curl {label}"), &ctx.workspace_root).await?;
                 let out = web_search::execute_web_fetch(ctx, &target_url).await?;
                 Ok(DispatchOutput::step(out, None))
             }
@@ -1221,12 +1381,24 @@ impl ToolEngine {
                 ))
             }
             "run_python" => {
+                if ctx.prefetch {
+                    return Err(ToolError::ExecutionFailed(
+                        "PREFETCH_BLOCKED: 预取回合不执行 Python 代码，请在正式回合调用。".into(),
+                    ));
+                }
                 let code = req_str(args, "code")?;
                 let timeout_secs = args
                     .get("timeoutSecs")
                     .and_then(|v| v.as_u64())
                     .unwrap_or(20)
                     .clamp(2, 60);
+                let snippet: String = code.chars().take(500).collect();
+                require_tool_approval(
+                    ctx,
+                    &format!("python -c {}", snippet.replace('\n', " ")),
+                    &ctx.workspace_root,
+                )
+                .await?;
                 let _ = std::fs::create_dir_all(&ctx.workspace_root);
                 let out = embedded_python::run_embedded_python(
                     code,
@@ -1257,6 +1429,11 @@ impl ToolEngine {
                 Ok(DispatchOutput::step(rendered, None))
             }
             "run_command" => {
+                if ctx.prefetch {
+                    return Err(ToolError::ExecutionFailed(
+                        "PREFETCH_BLOCKED: 预取回合不执行本地命令，请在正式回合调用。".into(),
+                    ));
+                }
                 let command = req_str(args, "command")?;
                 let timeout_secs = args
                     .get("timeoutSecs")
@@ -1272,101 +1449,7 @@ impl ToolEngine {
                     .unwrap_or_else(|| ctx.workspace_root.clone());
                 let _ = std::fs::create_dir_all(&ctx.workspace_root);
 
-                let verdict = ctx
-                    .approval_gate
-                    .evaluate(&command, &cwd, &ctx.workspace_root)
-                    .await;
-
-                match verdict {
-                    CommandVerdict::Allow => {
-                        ctx.approval_gate.record_audit(&command, &cwd, "auto-allow", None);
-                    }
-                    CommandVerdict::Deny { reason, matched_rule } => {
-                        ctx.approval_gate
-                            .record_audit(&command, &cwd, &format!("deny:{matched_rule}"), None);
-                        return Err(ToolError::ExecutionFailed(format!(
-                            "PERMISSION_DENIED ({matched_rule}): {reason}"
-                        )));
-                    }
-                    CommandVerdict::RequireApproval {
-                        risk,
-                        reason,
-                        matched_rule,
-                        prefix_key,
-                    } => {
-                        let Some(ref tx) = ctx.approval_tx else {
-                            // Fail closed when no interactive answerer is mounted (per dsh-user-approval)
-                            ctx.approval_gate.record_audit(
-                                &command,
-                                &cwd,
-                                "unavailable-fail-closed",
-                                None,
-                            );
-                            return Err(ToolError::ExecutionFailed(
-                                "APPROVAL_UNAVAILABLE: 当前环境没有可用的审批通道，已按 fail-closed 原则拒绝执行。".into(),
-                            ));
-                        };
-                        let request_id = format!("apr-{}", &Uuid::new_v4().to_string()[..8]);
-                        let rx = ctx
-                            .approval_gate
-                            .register_pending(request_id.clone(), prefix_key.clone())
-                            .await;
-                        let req = CommandApprovalRequest {
-                            request_id: request_id.clone(),
-                            command: command.clone(),
-                            cwd: cwd.to_string_lossy().into_owned(),
-                            risk,
-                            reason: reason.clone(),
-                            matched_rule: matched_rule.clone(),
-                            prefix_key,
-                            preset: ctx.approval_gate.preset().await,
-                        };
-                        if tx.send(req).await.is_err() {
-                            ctx.approval_gate.remove_pending(&request_id).await;
-                            return Err(ToolError::ExecutionFailed(
-                                "APPROVAL_UNAVAILABLE: 审批通道已关闭，拒绝执行。".into(),
-                            ));
-                        }
-
-                        let decision = match tokio::time::timeout(
-                            std::time::Duration::from_secs(120),
-                            rx,
-                        )
-                        .await
-                        {
-                            Ok(Ok(dec)) => dec,
-                            _ => {
-                                ctx.approval_gate.remove_pending(&request_id).await;
-                                ctx.approval_gate.record_audit(&command, &cwd, "approval-timeout", None);
-                                return Err(ToolError::ExecutionFailed(
-                                    "APPROVAL_TIMEOUT: 等待用户审批超时，已按安全策略拒绝执行。".into(),
-                                ));
-                            }
-                        };
-
-                        match decision {
-                            ApprovalDecision::AllowedOnce => {
-                                ctx.approval_gate
-                                    .record_audit(&command, &cwd, "approved-once", None);
-                            }
-                            ApprovalDecision::AllowedSession => {
-                                ctx.approval_gate
-                                    .record_audit(&command, &cwd, "approved-session", None);
-                            }
-                            ApprovalDecision::Rejected { reason: note } => {
-                                ctx.approval_gate.record_audit(&command, &cwd, "user-rejected", None);
-                                let extra = note
-                                    .as_deref()
-                                    .filter(|s| !s.trim().is_empty())
-                                    .map(|s| format!("（用户说明：{s}）"))
-                                    .unwrap_or_default();
-                                return Err(ToolError::ExecutionFailed(format!(
-                                    "USER_REJECTED: 用户拒绝了该命令的执行{extra}。请不要绕过限制，改用其他方式回答。"
-                                )));
-                            }
-                        }
-                    }
-                }
+                require_tool_approval(ctx, &command, &cwd).await?;
 
                 // On Android (where system python does not exist and SELinux blocks execve from data dir),
                 // transparently execute python/python3 commands in our embedded in-process Python 3 VM!
@@ -2136,6 +2219,11 @@ impl ToolEngine {
                 }
             }
             "swarm_dispatch" => {
+                if ctx.prefetch {
+                    return Err(ToolError::ExecutionFailed(
+                        "PREFETCH_BLOCKED: 预取回合不启动 Swarm 子代理，请在正式回合调用。".into(),
+                    ));
+                }
                 let goal = req_str(args, "goal")?;
                 let raw_workers = args
                     .get("workers")
@@ -2584,6 +2672,116 @@ pub(crate) fn strip_html_tags(input: &str) -> String {
 mod tests {
     use super::*;
 
+    fn test_ctx(tmp: &std::path::Path, prefetch: bool) -> StudyToolContext {
+        let vault = VaultStore::new(tmp.join("vault")).unwrap();
+        let doc = vault.create_notebook("工具权限测试").unwrap();
+        StudyToolContext {
+            document: Arc::new(RwLock::new(doc)),
+            skills: Arc::new(RwLock::new(SkillRegistry::new(None, vec![], None))),
+            current_focus: Arc::new(RwLock::new(FocusState {
+                target_card_id: None,
+                pose: CompanionPose::Idle,
+                bubble: None,
+                highlighted_edge_id: None,
+                handover: false,
+            })),
+            auth: Arc::new(CredentialManager::new(tmp.to_path_buf())),
+            http: reqwest::Client::new(),
+            workspace_root: tmp.to_path_buf(),
+            approval_gate: Arc::new(ApprovalGate::new(tmp.join("audit.jsonl"))),
+            approval_tx: None,
+            ask_user_gate: Arc::new(AskUserGate::new()),
+            ask_user_tx: None,
+            llm: None,
+            active_provider: "deepseek-official".into(),
+            active_model: "deepseek-flash".into(),
+            web_search_provider: "auto".into(),
+            swarm_tx: None,
+            cards_inserted_this_step: Arc::new(AtomicUsize::new(0)),
+            nodes_inserted_this_step: Arc::new(AtomicUsize::new(0)),
+            prefetch,
+        }
+    }
+
+    #[tokio::test]
+    async fn hidden_tools_are_rejected_before_dispatch() {
+        let tmp = std::env::temp_dir().join(format!("jj_tool_allow_{}", uuid::Uuid::new_v4()));
+        let ctx = test_ctx(&tmp, false);
+        let engine = ToolEngine::default();
+
+        // GeneralChat does not expose run_command, so even a prompt-injected tool name is refused.
+        let out = engine
+            .execute_one_allowed(
+                "tc-hidden",
+                "run_command",
+                r#"{"command":"echo hi"}"#,
+                &ctx,
+                TeachingMode::GeneralChat,
+            )
+            .await;
+        assert!(out.is_error);
+        assert!(out.content.contains("TOOL_NOT_ALLOWED"));
+
+        // The overview tool is part of the general-chat starter set (used by the initial prompt).
+        assert!(TeachingMode::GeneralChat
+            .allowed_tools()
+            .contains(&"notebook_update_overview"));
+
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
+    async fn side_effect_tools_require_approval_or_fail_closed() {
+        let tmp = std::env::temp_dir().join(format!("jj_tool_gate_{}", uuid::Uuid::new_v4()));
+        let ctx = test_ctx(&tmp, false);
+        let engine = ToolEngine::default();
+
+        // ExamMode exposes run_python; with no approval channel the new gate must fail closed.
+        let out = engine
+            .execute_one_allowed(
+                "tc-py",
+                "run_python",
+                r#"{"code":"print(1)"}"#,
+                &ctx,
+                TeachingMode::ExamMode,
+            )
+            .await;
+        assert!(out.is_error);
+        assert!(out.content.contains("APPROVAL_UNAVAILABLE"));
+
+        let out = engine
+            .execute_one_allowed(
+                "tc-web",
+                "web_search",
+                r#"{"query":"any"}"#,
+                &ctx,
+                TeachingMode::GeneralChat,
+            )
+            .await;
+        assert!(out.is_error);
+        assert!(out.content.contains("APPROVAL_UNAVAILABLE"));
+
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
+    async fn prefetch_cannot_run_real_side_effects() {
+        let tmp = std::env::temp_dir().join(format!("jj_tool_prefetch_{}", uuid::Uuid::new_v4()));
+        let ctx = test_ctx(&tmp, true);
+        let engine = ToolEngine::default();
+        let out = engine
+            .execute_one(
+                "tc-prefetch",
+                "run_python",
+                r#"{"code":"print(1)"}"#,
+                &ctx,
+            )
+            .await;
+        assert!(out.is_error);
+        assert!(out.content.contains("PREFETCH_BLOCKED"));
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
     #[test]
     fn teaching_mode_filters_tool_schemas() {
         let reg = ToolEngine::default();
@@ -2647,6 +2845,7 @@ mod tests {
             swarm_tx: None,
             cards_inserted_this_step: Arc::new(AtomicUsize::new(0)),
             nodes_inserted_this_step: Arc::new(AtomicUsize::new(0)),
+            prefetch: false,
         };
 
         let engine = ToolEngine::default();
@@ -2715,6 +2914,7 @@ mod tests {
             swarm_tx: None,
             cards_inserted_this_step: Arc::new(AtomicUsize::new(0)),
             nodes_inserted_this_step: Arc::new(AtomicUsize::new(0)),
+            prefetch: false,
         };
 
         let engine = ToolEngine::default();
@@ -2769,6 +2969,7 @@ mod tests {
             swarm_tx: None,
             cards_inserted_this_step: Arc::new(AtomicUsize::new(0)),
             nodes_inserted_this_step: Arc::new(AtomicUsize::new(0)),
+            prefetch: false,
         };
 
         let engine = ToolEngine::default();

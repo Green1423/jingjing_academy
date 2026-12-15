@@ -46,6 +46,29 @@ export type { AcademyStore };
 
 const initialDoc = normalizeDoc(buildFallbackSampleDoc());
 
+const THEME_MODE_KEY = 'jj_theme_mode';
+const THEME_SEED_KEY = 'jj_theme_seed';
+
+function readStoredSetting(key: string): string | null {
+  try {
+    return typeof window !== 'undefined' ? window.localStorage.getItem(key) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredSetting(key: string, value: string): void {
+  try {
+    if (typeof window !== 'undefined') window.localStorage.setItem(key, value);
+  } catch {
+    // localStorage can be unavailable in hardened WebViews; ignore.
+  }
+}
+
+const initialUiMode: 'dark' | 'light' =
+  readStoredSetting(THEME_MODE_KEY) === 'light' ? 'light' : 'dark';
+const initialSeedColor = readStoredSetting(THEME_SEED_KEY) || '#365899';
+
 export const useAcademyStore = create<AcademyStore>((set, get) => ({
   viewMode: 'new-notebook',
   activeSessionId: null,
@@ -62,8 +85,8 @@ export const useAcademyStore = create<AcademyStore>((set, get) => ({
   selectedSlideBlockId: null,
   zoomPct: 100,
 
-  uiMode: 'dark',
-  seedColor: '#365899',
+  uiMode: initialUiMode,
+  seedColor: initialSeedColor,
 
   notebooks: [],
   doc: initialDoc,
@@ -80,7 +103,7 @@ export const useAcademyStore = create<AcademyStore>((set, get) => ({
     reasoningEffort: 'max',
     prefetchNextStep: true,
     proactivity: 'gentle',
-    teachingMode: 'canvas-step',
+    teachingMode: 'general-chat',
     permissionPreset: 'workspace-write',
   },
   speechConfig: {
@@ -249,6 +272,8 @@ export const useAcademyStore = create<AcademyStore>((set, get) => ({
 
   setTheme: (seedColor, uiMode) => {
     applyM3Theme(seedColor, uiMode);
+    writeStoredSetting(THEME_MODE_KEY, uiMode);
+    writeStoredSetting(THEME_SEED_KEY, seedColor);
     set({ seedColor, uiMode });
   },
 
@@ -1151,6 +1176,8 @@ export const useAcademyStore = create<AcademyStore>((set, get) => ({
       edges: stageData.edges,
       mindmap: stageData.mindmap,
       slideDeck: stageData.slideDeck,
+      examPaper: stageData.examPaper,
+      flashcardDeck: stageData.flashcardDeck,
       steps: stageData.steps,
       branches: stageData.branches,
       pinTags: stageData.pinTags,
@@ -1285,6 +1312,8 @@ export const useAcademyStore = create<AcademyStore>((set, get) => ({
       edges: stageData.edges,
       mindmap: stageData.mindmap,
       slideDeck: stageData.slideDeck,
+      examPaper: stageData.examPaper,
+      flashcardDeck: stageData.flashcardDeck,
       steps: stageData.steps,
       branches: stageData.branches,
       pinTags: stageData.pinTags,
@@ -1360,9 +1389,13 @@ export const useAcademyStore = create<AcademyStore>((set, get) => ({
   respondCommandApproval: async (decision) => {
     const req = get().pendingApproval;
     if (!req) return;
-    set({ pendingApproval: null });
     try {
       await api.resolveCommandApproval(req.requestId, decision);
+      // Only dismiss the card after the backend accepted the decision; on a failed
+      // invoke the user can retry instead of silently cancelling the request.
+      if (get().pendingApproval?.requestId === req.requestId) {
+        set({ pendingApproval: null });
+      }
     } catch (e) {
       get().showToast(`审批回传失败：${String(e)}`);
     }
@@ -1371,9 +1404,11 @@ export const useAcademyStore = create<AcademyStore>((set, get) => ({
   respondAskUser: async (answer) => {
     const req = get().pendingQuestion;
     if (!req) return;
-    set({ pendingQuestion: null, socraticModalOpen: false });
     try {
       await api.resolveAskUser(req.requestId, answer);
+      if (get().pendingQuestion?.requestId === req.requestId) {
+        set({ pendingQuestion: null, socraticModalOpen: false });
+      }
     } catch (e) {
       get().showToast(`回答回传失败：${String(e)}`);
     }
@@ -2847,6 +2882,12 @@ export const useAcademyStore = create<AcademyStore>((set, get) => ({
             }
           } else if (ev.type === 'swarm-update') {
             set({ activeSwarm: ev.update });
+          } else if (ev.type === 'command-approval-required') {
+            set((s) =>
+              s.doc.id === originNotebookId
+                ? { pendingApproval: ev.request, isThinking: false, focusPose: 'caution' as const }
+                : {},
+            );
           } else if (ev.type === 'ask-user-required') {
             set((s) => ({
               pendingQuestion: ev.request,
@@ -2868,6 +2909,10 @@ export const useAcademyStore = create<AcademyStore>((set, get) => ({
                 msgs.map((m) => (m.id === assistantId ? { ...m, text: `⚠️ ${ev.message}` } : m)),
               );
             }
+          } else if (ev.type === 'turn-finished') {
+            // Approval/ask cards belong to this concierge turn; clear any request
+            // that timed out or was superseded when the turn ends.
+            set({ pendingApproval: null, pendingQuestion: null, socraticModalOpen: false });
           }
         },
         {

@@ -127,6 +127,7 @@ fn default_web_search_provider() -> String {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[serde(default)]
 pub struct RuntimeConfig {
     pub provider: String,
     pub model: String,
@@ -194,6 +195,7 @@ pub struct AcademyRuntime {
     session_log_path: PathBuf,
     telemetry_path: PathBuf,
     telemetry_log_path: PathBuf,
+    config_path: PathBuf,
     auth: Arc<CredentialManager>,
     http: reqwest::Client,
     llm: Arc<LlmRegistry>,
@@ -235,7 +237,13 @@ impl AcademyRuntime {
         let session_log_path = sessions_dir.join(format!("{session_id}.jsonl"));
         let telemetry_path = app_data_dir.join("telemetry.json");
         let telemetry_log_path = app_data_dir.join("telemetry_history.jsonl");
-        let cfg = RuntimeConfig::default();
+        let config_path = app_data_dir.join("runtime_config.json");
+        // Persisted user settings (provider/model/effort/mode/preset/...). Missing or
+        // malformed files silently fall back to defaults; unknown fields are ignored.
+        let cfg = std::fs::read_to_string(&config_path)
+            .ok()
+            .and_then(|raw| serde_json::from_str::<RuntimeConfig>(&raw).ok())
+            .unwrap_or_default();
 
         let initial_telemetry = std::fs::read_to_string(&telemetry_path)
             .ok()
@@ -263,13 +271,17 @@ impl AcademyRuntime {
             session_log_path,
             telemetry_path,
             telemetry_log_path,
+            config_path,
             auth,
             http: kernel_auth::build_http_client(true, Some(std::time::Duration::from_secs(30))),
             llm,
             vault,
             skills,
             tools: Arc::new(ToolEngine::default()),
-            approval_gate: Arc::new(ApprovalGate::new(app_data_dir.join("command_audit.jsonl"))),
+            approval_gate: Arc::new(ApprovalGate::with_preset(
+                app_data_dir.join("command_audit.jsonl"),
+                cfg.permission_preset,
+            )),
             ask_user_gate: Arc::new(AskUserGate::new()),
             visual_inspect_gate: Arc::new(VisualInspectGate::new()),
             telemetry: Arc::new(RwLock::new(initial_telemetry)),
@@ -362,14 +374,29 @@ impl AcademyRuntime {
             let mut tel = self.telemetry.write().await;
             tel.provider = next.provider.clone();
             tel.model = next.model.clone();
-            tel.reasoning_effort = next.reasoning_effort;
+                tel.reasoning_effort = next.reasoning_effort;
         }
+        self.persist_config(&next);
         *self.config.write().await = next;
     }
 
     pub async fn set_permission_preset(&self, preset: PermissionPreset) {
         self.approval_gate.set_preset(preset).await;
-        self.config.write().await.permission_preset = preset;
+        let cfg = {
+            let mut guard = self.config.write().await;
+            guard.permission_preset = preset;
+            guard.clone()
+        };
+        self.persist_config(&cfg);
+    }
+
+    fn persist_config(&self, cfg: &RuntimeConfig) {
+        if let Some(parent) = self.config_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Ok(text) = serde_json::to_string_pretty(cfg) {
+            let _ = std::fs::write(&self.config_path, text);
+        }
     }
 
     pub async fn resolve_command_approval(
@@ -489,6 +516,22 @@ impl AcademyRuntime {
     }
 
     pub async fn set_document(&self, mut doc: CanvasDocument) {
+        // Switching the visible notebook/session (or saving one from another view) must
+        // retire the global prompt/history state just like switch_notebook does, so an
+        // in-flight background turn from the previous view can never write its history
+        // or focus into the newly-opened session's global runtime state.
+        let view_changed = {
+            let live = self.document.read().await;
+            live.id != doc.id || live.active_session_id != doc.active_session_id
+        };
+        if view_changed {
+            self.history_epoch.fetch_add(1, Ordering::SeqCst);
+            self.history.write().await.clear();
+            *self.committed_prompt.write().await = CommittedSectionsState::default();
+            *self.last_runtime_ctx.write().await = None;
+            *self.last_skill_hash.write().await = None;
+            *self.last_injected_mode_skill.write().await = None;
+        }
         self.invalidate_prefetch().await;
         doc.sync_active_session_stage();
         let _ = self.vault.save_notebook(&doc);
@@ -525,6 +568,20 @@ impl AcademyRuntime {
         &self,
         id: &str,
     ) -> Result<(Vec<NotebookMeta>, Option<CanvasDocument>), VaultError> {
+        // Drop cached per-session model history/cancellations belonging to this notebook.
+        let session_prefix = format!("session:{id}:");
+        let concierge_prefix = format!("concierge:{id}:");
+        let belongs = |key: &str| key.starts_with(&session_prefix) || key.starts_with(&concierge_prefix);
+        {
+            let mut cancels = self.turn_cancels.write().await;
+            let stale: Vec<String> = cancels.keys().filter(|k| belongs(k)).cloned().collect();
+            for key in stale {
+                if let Some((_, token)) = cancels.remove(&key) {
+                    token.cancel();
+                }
+            }
+        }
+        self.session_states.write().await.retain(|key, _| !belongs(key));
         self.vault.delete_notebook(id)?;
         let remaining = self.vault.list_notebooks()?;
         let is_current = self.document.read().await.id == id;
@@ -641,7 +698,13 @@ impl AcademyRuntime {
             .unwrap_or(false);
         let start_idx = if has_sys_head { 1 } else { 0 };
         let keep_tail = 4usize.min(hist.len().saturating_sub(start_idx));
-        let end_idx = hist.len().saturating_sub(keep_tail);
+        let mut end_idx = hist.len().saturating_sub(keep_tail);
+        // Never start the kept tail at a tool_result: an orphaned tool result without
+        // its preceding assistant tool_use gets rejected by Anthropic/OpenAI. Walk the
+        // boundary back to the assistant message that issued those tool calls.
+        while end_idx > start_idx && hist[end_idx].role == MessageRole::Tool {
+            end_idx -= 1;
+        }
         if end_idx <= start_idx {
             return Ok(CompactionReport {
                 shadowed_messages: 0,
@@ -909,43 +972,128 @@ impl AcademyRuntime {
             }
         }
 
-        // Fast path: consume valid 1-step speculative prefetch ONLY if notebook, session, AND rev match!
+        // Fast path: consume valid 1-step speculative prefetch ONLY if the turn key,
+        // live view, notebook, session AND canvas revision all still match.
         if is_next_step && branch_parent_step.is_none() {
-            let current_rev = self.document.read().await.revision;
             let maybe_buf = self.prefetch_slot.write().await.take();
-            if let Some(mut buf) = maybe_buf {
-                if buf.base_canvas_rev == current_rev
+            if let Some(buf) = maybe_buf {
+                let live_view = {
+                    let live = self.document.read().await;
+                    (live.id.clone(), live.active_session_id.clone(), live.revision)
+                };
+                if buf.turn_key == turn_key
+                    && buf.base_canvas_rev == live_view.2
                     && buf.resulting_document.id == origin_doc_id
                     && buf.resulting_document.active_session_id == origin_session_id
+                    && live_view.0 == origin_doc_id
+                    && live_view.1 == origin_session_id
                 {
-                    buf.resulting_document.sync_active_session_stage();
-                    *self.document.write().await = buf.resulting_document.clone();
-                    *self.focus.write().await = buf.resulting_focus.clone();
-                    self.history.write().await.extend(buf.appended_messages);
-                    *self.telemetry.write().await = buf.resulting_telemetry.clone();
-                    let _ = self.vault.save_notebook(&buf.resulting_document);
+                    let resulting_document = buf.resulting_document;
+                    let resulting_focus = buf.resulting_focus;
+                    let resulting_history = buf.resulting_history;
+                    let resulting_mode = buf.resulting_mode;
+                    let recorded_events = buf.recorded_events;
+                    let resulting_telemetry = buf.resulting_telemetry;
+                    let assistant_text = buf.assistant_text;
+                    let assistant_reasoning = buf.assistant_reasoning;
+                    let tool_session_msgs = buf.tool_session_msgs;
 
+                    let asst_id = assistant_msg_id
+                        .unwrap_or_else(|| format!("a-bg-{}", &Uuid::new_v4().to_string()[..8]));
                     let mut should_prefetch_next = self.config.read().await.prefetch_next_step;
-                    for ev in &buf.recorded_events {
+                    let mut lesson_completed = false;
+                    for ev in &recorded_events {
                         if let RuntimeEvent::TurnFinished {
                             handover,
-                            lesson_completed,
+                            lesson_completed: lc,
                             ..
                         } = ev
                         {
-                            if *handover || *lesson_completed {
+                            if *handover || *lc {
                                 should_prefetch_next = false;
+                            }
+                            if *lc {
+                                lesson_completed = true;
                             }
                         }
                     }
+                    let fallback_text = resulting_document
+                        .steps
+                        .last()
+                        .and_then(|s| s.focus.bubble.clone())
+                        .unwrap_or_default();
+                    let final_text = if assistant_text.trim().is_empty() {
+                        fallback_text
+                    } else {
+                        assistant_text
+                    };
+                    let mut persisted: Vec<SessionMessage> = Vec::new();
+                    if !final_text.trim().is_empty()
+                        || !assistant_reasoning.trim().is_empty()
+                        || !tool_session_msgs.is_empty()
+                    {
+                        persisted.push(SessionMessage {
+                            id: asst_id,
+                            role: "assistant".into(),
+                            text: final_text,
+                            reasoning: if assistant_reasoning.is_empty() {
+                                None
+                            } else {
+                                Some(assistant_reasoning)
+                            },
+                            tool_name: None,
+                            is_error: None,
+                            branch_label: None,
+                            launched_stage: None,
+                            is_lesson_completed: if lesson_completed { Some(true) } else { None },
+                            next_suggestions: resulting_document
+                                .steps
+                                .last()
+                                .map(|s| s.next_suggestions.clone())
+                                .filter(|v| !v.is_empty()),
+                            thinking_duration_sec: None,
+                            created_at: Utc::now(),
+                        });
+                        persisted.extend(tool_session_msgs);
+                    }
+
+                    // Promote the speculative result into the live global state AND the
+                    // per-session conversation state (previously the latter was skipped,
+                    // so the next slow turn silently lost the prefetched step).
+                    {
+                        let mut states = self.session_states.write().await;
+                        let st = states.entry(turn_key.clone()).or_default();
+                        st.history = resulting_history.clone();
+                        st.teaching_mode = resulting_mode;
+                    }
+                    *self.history.write().await = resulting_history.clone();
+                    *self.focus.write().await = resulting_focus.clone();
+                    *self.telemetry.write().await = resulting_telemetry;
+                    self.persist_turn_doc_update(
+                        &resulting_document,
+                        &origin_doc_id,
+                        origin_session_id.as_deref(),
+                        None,
+                        Some(resulting_mode),
+                        &persisted,
+                    )
+                    .await;
 
                     let _ = tx.send(RuntimeEvent::PrefetchStatus { ready: false }).await;
-                    for ev in buf.recorded_events {
+                    for ev in recorded_events {
                         let _ = tx.send(ev).await;
                     }
                     self.clear_turn_cancel(&turn_key, run_id).await;
                     if should_prefetch_next {
-                        self.maybe_spawn_prefetch(tx.clone()).await;
+                        self.maybe_spawn_prefetch(
+                            turn_key.clone(),
+                            resulting_mode,
+                            resulting_document,
+                            resulting_focus,
+                            resulting_history,
+                            tx.clone(),
+                        )
+                        .await;
                     }
                     return;
                 }
@@ -1243,6 +1391,7 @@ impl AcademyRuntime {
             swarm_tx: Some(swarm_tx),
             cards_inserted_this_step: Arc::new(AtomicUsize::new(0)),
             nodes_inserted_this_step: Arc::new(AtomicUsize::new(0)),
+            prefetch: false,
         };
 
         // Proactive Mode-Aware Tool Injection: pass curated tool subset for active TeachingMode
@@ -1305,6 +1454,10 @@ impl AcademyRuntime {
             let mut stream = match stream_res {
                 Ok(s) => s,
                 Err(e) => {
+                    if cancel.is_cancelled() {
+                        self.clear_turn_cancel(&turn_key, run_id).await;
+                        return;
+                    }
                     if e.code != LlmFailureCode::Aborted && !cancel.is_cancelled() {
                         let _ = tx
                             .send(RuntimeEvent::Error {
@@ -1333,6 +1486,7 @@ impl AcademyRuntime {
             let mut assembler_blk = BlockAssembler::default();
             let mut announced_thinking = false;
             let mut last_usage: Option<TokenUsage> = None;
+            let mut stream_failed = false;
 
             while let Some(item) = stream.next().await {
                 match item {
@@ -1398,9 +1552,34 @@ impl AcademyRuntime {
                                 })
                                 .await;
                         }
+                        // A mid-stream failure is NOT a normal EOF: never turn a partial
+                        // assistant message into tool calls or continue the agent loop.
+                        stream_failed = true;
                         break;
                     }
                 }
+            }
+
+            if stream_failed {
+                if cancel.is_cancelled() {
+                    self.clear_turn_cancel(&turn_key, run_id).await;
+                    return;
+                }
+                session_state.history = local_history;
+                session_state.teaching_mode = current_mode;
+                self.session_states
+                    .write()
+                    .await
+                    .insert(turn_key.clone(), session_state);
+                self.clear_turn_cancel(&turn_key, run_id).await;
+                let _ = tx
+                    .send(RuntimeEvent::TurnFinished {
+                        step_committed: false,
+                        handover: false,
+                        lesson_completed: false,
+                    })
+                    .await;
+                return;
             }
 
             {
@@ -1474,7 +1653,7 @@ impl AcademyRuntime {
                 }
                 let outcome = self
                     .tools
-                    .execute_one(&tc_id, &tc_name, &tc_args, &tool_ctx)
+                    .execute_one_allowed(&tc_id, &tc_name, &tc_args, &tool_ctx, current_mode)
                     .await;
                 if !outcome.is_error {
                     executed_for_visual.push((tc_name.clone(), tc_args.clone()));
@@ -1596,6 +1775,13 @@ impl AcademyRuntime {
             }
         }
 
+        // A replaced/stopped run must not persist stale stage/messages or emit a late
+        // TurnFinished (it would clear the newer run's UI flags).
+        if cancel.is_cancelled() {
+            self.clear_turn_cancel(&turn_key, run_id).await;
+            return;
+        }
+
         // Persist final turn messages + stage snapshot durably (survives switching sessions OR notebooks!)
         let mut final_persisted_msgs = Vec::new();
         let mut final_tdoc = turn_doc.read().await.clone();
@@ -1700,7 +1886,7 @@ impl AcademyRuntime {
             .await
             .insert(turn_key.clone(), session_state);
         if self.history_epoch.load(Ordering::SeqCst) == my_epoch {
-            *self.history.write().await = local_history;
+            *self.history.write().await = local_history.clone();
             *self.focus.write().await = turn_focus.read().await.clone();
         }
         self.clear_turn_cancel(&turn_key, run_id).await;
@@ -1719,7 +1905,15 @@ impl AcademyRuntime {
             && !cancel.is_cancelled()
             && self.history_epoch.load(Ordering::SeqCst) == my_epoch
         {
-            self.maybe_spawn_prefetch(tx).await;
+            self.maybe_spawn_prefetch(
+                turn_key.clone(),
+                current_mode,
+                final_tdoc.clone(),
+                turn_focus.read().await.clone(),
+                local_history.clone(),
+                tx,
+            )
+            .await;
         }
     }
 
@@ -1745,4 +1939,86 @@ impl AcademyRuntime {
         Err(LlmError::new(LlmFailureCode::Server, "Exhausted retries"))
     }
 
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kernel_llm::types::ReasoningEffort;
+    use kernel_skills::SkillRegistry;
+    use tokio::sync::RwLock;
+
+    fn make_runtime_at(tmp: &std::path::Path) -> Arc<AcademyRuntime> {
+        let vault = Arc::new(VaultStore::new(tmp.join("vault")).unwrap());
+        let initial = VaultStore::empty_placeholder_document();
+        let auth = Arc::new(CredentialManager::new(tmp.to_path_buf()));
+        let llm = Arc::new(LlmRegistry::new(Arc::clone(&auth)));
+        let skills = Arc::new(RwLock::new(SkillRegistry::new(None, vec![], None)));
+        Arc::new(AcademyRuntime::new(
+            tmp.to_path_buf(),
+            auth,
+            llm,
+            vault,
+            skills,
+            initial,
+        ))
+    }
+
+    #[tokio::test]
+    async fn runtime_config_is_persisted_and_reloaded() {
+        let tmp = std::env::temp_dir().join(format!("jj_rt_cfg_{}", Uuid::new_v4()));
+        let rt = make_runtime_at(&tmp);
+        let mut cfg = rt.get_config().await;
+        cfg.model = "deepseek-v4-pro".into();
+        cfg.teaching_mode = TeachingMode::CanvasStep;
+        cfg.reasoning_effort = ReasoningEffort::High;
+        cfg.permission_preset = PermissionPreset::ReadOnlySafe;
+        rt.update_config(cfg).await;
+        assert!(tmp.join("runtime_config.json").is_file());
+        drop(rt);
+
+        let reloaded = make_runtime_at(&tmp);
+        let loaded = reloaded.get_config().await;
+        assert_eq!(loaded.model, "deepseek-v4-pro");
+        assert_eq!(loaded.teaching_mode, TeachingMode::CanvasStep);
+        assert_eq!(loaded.reasoning_effort, ReasoningEffort::High);
+        assert_eq!(loaded.permission_preset, PermissionPreset::ReadOnlySafe);
+        assert_eq!(
+            reloaded.approval_gate.preset().await,
+            PermissionPreset::ReadOnlySafe
+        );
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
+    async fn set_document_bumps_history_epoch_only_when_view_changes() {
+        let tmp = std::env::temp_dir().join(format!("jj_rt_epoch_{}", Uuid::new_v4()));
+        let rt = make_runtime_at(&tmp);
+        let e0 = rt.history_epoch.load(Ordering::SeqCst);
+
+        let vault = Arc::clone(&rt.vault);
+        let mut doc = vault.create_notebook("epoch 测试").unwrap();
+        rt.set_document(doc.clone()).await; // placeholder -> notebook
+        let e1 = rt.history_epoch.load(Ordering::SeqCst);
+        assert_eq!(e1, e0 + 1);
+
+        doc.sessions.push(StudySession {
+            id: "sess-epoch-1".into(),
+            title: "会话一".into(),
+            teaching_mode: TeachingMode::CanvasStep,
+            active_stage: StageKind::Canvas,
+            messages: vec![],
+            stage_data: None,
+            updated_at: Utc::now(),
+        });
+        doc.active_session_id = Some("sess-epoch-1".into());
+        rt.set_document(doc.clone()).await; // session switched inside same notebook
+        let e2 = rt.history_epoch.load(Ordering::SeqCst);
+        assert_eq!(e2, e1 + 1);
+
+        rt.set_document(doc).await; // same view again -> no bump
+        assert_eq!(rt.history_epoch.load(Ordering::SeqCst), e2);
+
+        let _ = std::fs::remove_dir_all(tmp);
+    }
 }

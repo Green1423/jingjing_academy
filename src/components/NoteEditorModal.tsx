@@ -1,8 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
-import { useEditor, EditorContent } from '@tiptap/react';
-import StarterKit from '@tiptap/starter-kit';
-import Placeholder from '@tiptap/extension-placeholder';
 import { CheckCircle2, Image as ImageIcon, Sparkles, Trash2, X } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { MathMarkdown } from '@/components/MathMarkdown';
@@ -23,17 +20,6 @@ export const NoteEditorModal: React.FC = () => {
   const [imgCaption, setImgCaption] = useState('');
   const replaceImgRef = useRef<HTMLInputElement>(null);
 
-  const editor = useEditor({
-    extensions: [
-      StarterKit,
-      Placeholder.configure({ placeholder: '输入 Markdown 或 $LaTeX$ 公式...' }),
-    ],
-    content: '',
-    onUpdate: ({ editor: ed }) => {
-      setRawMd(ed.getText({ blockSeparator: '\n' }));
-    },
-  });
-
   useEffect(() => {
     if (card) {
       setTitle(card.title);
@@ -46,10 +32,9 @@ export const NoteEditorModal: React.FC = () => {
         setImgSrc('');
         setImgCaption('');
         setRawMd(card.markdown);
-        editor?.commands.setContent(card.markdown.replace(/\n/g, '<br/>'));
       }
     }
-  }, [card?.id, editor]);
+  }, [card?.id]);
 
   if (!card) return null;
 
@@ -178,7 +163,7 @@ export const NoteEditorModal: React.FC = () => {
             <div className="flex-1 grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-[var(--md-sys-color-outline-variant)] overflow-hidden">
               <div className="p-4 flex flex-col overflow-y-auto">
                 <div className="text-[11px] font-medium text-[var(--md-sys-color-on-surface-variant)] mb-2">
-                  Markdown / LaTeX 编辑（TipTap）
+                  Markdown / LaTeX 源码编辑
                 </div>
                 <textarea
                   value={rawMd}
@@ -186,9 +171,6 @@ export const NoteEditorModal: React.FC = () => {
                   className="flex-1 w-full bg-transparent text-[13.5px] font-mono leading-relaxed outline-none resize-none"
                   placeholder="支持 Markdown、$行内公式$ 与 $$块级公式$$"
                 />
-                <div className="hidden">
-                  <EditorContent editor={editor} />
-                </div>
               </div>
               <div className="p-4 overflow-y-auto bg-[var(--md-sys-color-surface)]/55">
                 <div className="text-[11px] font-medium text-[var(--md-sys-color-on-surface-variant)] mb-2">

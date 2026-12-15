@@ -14,7 +14,7 @@
 2. **代码在哪**：前端 `src/`（54 个 TS/TSX ≈ 2.8 万行），Tauri 命令与启动入口 `src-tauri/src/lib.rs`（47 个命令），业务内核在 `src-tauri/crates/kernel-*` 九个 crate（≈ 1.9 万行 Rust）。没有 README、没有 docs、没有 CI、原目录不是 git 仓库。
 3. **已验证可用**：`pnpm install --frozen-lockfile`、`pnpm build`（tsc + Vite，通过）、`cargo check --workspace`（通过）、`cargo test --workspace`（33 passed / 1 ignored / 0 failed）均在本工作副本跑通。**未验证**：`pnpm tauri dev/build`、Android 构建、真实模型/语音联网调用。
 4. **构建环境坑**：Rust 必须用 **GNU 工具链**（`stable-x86_64-pc-windows-gnu`，项目注释与原始 `target` 都证明如此），默认的 MSVC 工具链在本机缺 `link.exe`；`cargo` 不在 PATH，需用 `~/.cargo/bin`。`src-tauri/Cargo.toml` 当前把 `crate-type` 改成 `["rlib"]` 以避开 MinGW 调试构建导出表上限，**打 Android 包前必须按注释恢复 `["staticlib","cdylib","rlib"]`**。
-5. **最值得优先修的问题**：运行时设置（provider/model/思考强度/教学模式/权限档/联网搜索）**不落盘**，每次重启回到 Rust 默认值；主题（`seedColor`/`uiMode`）也不持久化。静态阅读还发现几处更重的隐患：同 notebook 切换会话时运行时不重置 `history_epoch`（后台旧轮次可能污染新会话的全局 history/focus 与预取槽）、预取快速路径只更新全局 history 不更新 `session_states`（下一步起模型可能“失忆”）、`probe_provider_models` 可把已存密钥发往任意 base URL、`run_command` 的沙箱只是策略层而非系统级隔离。另有纯文本 `.secrets.json` 回退、CSP 为 `null`、`canvas.json` 非原子写等安全/稳定性注意点。详见第 8 节。
+5. **最值得优先修的问题**：运行时设置不持久化、会话切换缺少 epoch 隔离、预取快速路径不更新 `session_states`、流错误被当作正常结束、工具白名单只筛 schema 不限制执行、`run_python`/联网工具绕过审批、`probe_provider_models` 可把已存密钥发往任意 base URL、CSP 为 `null`、`.secrets.json` 明文回退、`canvas.json` 非原子写等。**其中大部分已在本次修复批次处理，修复清单与仍未处理项见 §11；§8 保留原始问题描述供追溯。**
 
 ---
 
@@ -490,6 +490,44 @@ cargo +stable-x86_64-pc-windows-gnu test --workspace --locked
 - `run_python`（桌面=系统 Python、无审批）与联网工具不受权限档约束，是有意设计还是遗漏？branch 与预取是否已知为半成品、是否有后续计划？
 - 旧的遥测/日志数据是否需要清理或迁移策略？vault 是否有历史损坏案例？
 - 语音（尤其是 Edge TTS 的 DRM 实现）与联网搜索的第三方服务条款/合规要求。
+
+---
+
+## 11. 本次修复记录（2026-12-15）
+
+> 提交见 `git log`（`fix: harden runtime isolation, approvals and persistence`）。以下均已在工作副本验证：`pnpm build` 通过；`cargo +stable-x86_64-pc-windows-gnu test --workspace` **41 passed / 0 failed / 1 ignored**（新增 8 个回归测试）。**仍未验证**：`pnpm tauri dev` 下 CSP 与新审批流程的桌面端实际表现、真实模型/工具的端到端、Android 构建。
+
+### 11.1 已修复
+
+| 类别 | 修复内容 | 主要位置 |
+|---|---|---|
+| 配置持久化 | `RuntimeConfig` 读写 `<app_data>/runtime_config.json`（读取失败回退默认值），`update_config` / `set_permission_preset` 落盘，启动时把持久化的权限档应用到 ApprovalGate；前端主题 `seedColor`/`uiMode` 写入 localStorage（`jj_theme_seed`/`jj_theme_mode`）并在启动时恢复；前后端默认 `teachingMode` 统一为 `general-chat` | `kernel-runtime/src/lib.rs`、`src/store/useAcademyStore.ts`、`src/api/kernel.ts`、`kernel-auth` 调用链 |
+| 会话隔离 | `set_document()` 发现当前可见的笔记本或 `activeSessionId` 变更时，与切换笔记本一样递增 `history_epoch`、清空全局 history/prompt 缓存并失效预取，后台旧轮次不再污染新会话全局状态；删除笔记本时清理对应 `session_states` 与取消令牌 | `kernel-runtime/src/lib.rs` |
+| 预取一致性 | 预取缓冲绑定 `turn_key` 与模式；快速路径校验 turn key + 当前视图 + revision，命中后把历史/教学模式写入 `session_states`、持久化 assistant/tool 消息与 stage、更新 telemetry/focus，并可继续预取下下一步；流中断/视图变化/epoch 变化时丢弃缓冲；预取中禁止真实副作用工具（shell/Python/联网/Swarm） | `kernel-runtime/src/prefetch.rs`、`kernel-runtime/src/lib.rs` |
+| 取消/替换轮次 | 被停止或被新请求替换的旧轮次在持久化前检查取消令牌，直接返回：不再写旧 stage/messages、不覆盖 `session_states`、不发送尾随 `TurnFinished`/`Error`（Concierge 同理） | `kernel-runtime/src/lib.rs`、`concierge.rs` |
+| 流错误语义 | 模型流中途出错时丢弃不完整 assistant 消息，不执行半截参数的工具、不继续 agent loop（教学与 Concierge 两处） | `kernel-runtime/src/lib.rs`、`concierge.rs` |
+| 工具授权 | 新增 `ToolEngine::execute_one_allowed()`：在执行层按 `TeachingMode::allowed_tools()` 二次校验，教学/预取/Concierge 路径全部改用它；GeneralChat 工具集补上 `notebook_update_overview` | `kernel-tools/src/lib.rs`、`kernel-runtime/*`、`kernel-vault/src/models.rs` |
+| 审批边界 | 抽取共享 `require_tool_approval()`；`run_command` 改用它，`run_python`、`web_search`、`web_fetch` 现在也走 ApprovalGate（需审批/静默拒绝/无审批通道 fail-closed）；concierge 交互轮次接上审批事件通道（系统后台同步仍 fail-closed）；前端 concierge 处理 `command-approval-required`/`turn-finished` | `kernel-tools/src/lib.rs`、`kernel-runtime/src/concierge.rs`、`src/store/useAcademyStore.ts` |
+| 命令分类 | 只读快路现在先过敏感路径/网络模式检查；移除 `rg` 自动放行与 `git branch` 只读判定，拦截 `--output`/`-o`/`--pre` 参数 | `kernel-tools/src/permissions.rs` |
+| web_fetch | 校验 URL：仅 http/https、禁止 URL 携带凭据、拒绝 localhost/.local/.internal、回环/私有/链路本地/多播 IP 及解析到这些地址的域名；直接 GET 改用不跟随重定向的客户端，检查 HTTP 状态码，响应体上限 2 MiB | `kernel-tools/src/web_search.rs` |
+| 凭据边界 | `authorize_provider()` 为所有 provider 校验目标 origin（deepseek 官方 = api.deepseek.com / 回环 / `DEEPSEEK_BASE_URL` 的 origin；opencode-go = 已配置 base URL；custom = 已存 base URL；未知 provider 保持原错误）；keyring 写入成功后清理 `.secrets.json` 中同名旧值 | `kernel-auth/src/lib.rs` |
+| 存储安全 | Vault 的 `canvas.json`、`notebooks.json`、卡片 `.md`、标注 JSON 改为临时文件 + rename 原子写；卡片/会话/资料 id 在文件路径中经过 `safe_file_stem()` 处理；`save_notebook` 拒绝非法 notebook id；所有 Tauri 命令入口校验 notebook/session/source id，`save_document` 校验文档、会话、资料 id | `kernel-vault/src/lib.rs`、`src-tauri/src/lib.rs` |
+| 前端数据一致性 | 新建空白画布/草图/拍照会话显式重置 `examPaper`/`flashcardDeck`；`saveDocument` 改为串行写队列并记录失败；审批/提问只有在后端接受后才清空卡片（失败可重试）；笔记编辑器去掉隐藏 TipTap 同步，仅保留 Markdown 源码 + KaTeX 预览 | `src/store/useAcademyStore.ts`、`src/api/kernel.ts`、`src/components/NoteEditorModal.tsx` |
+| XSS/CSP | 闪卡 `illustrationSvg` 先经 `sanitizeSvgIllustration()`（SVG 解析 + 标签/属性白名单净化）再注入；`tauri.conf.json` 增加 CSP（`script-src 'self'`、`object-src 'none'`、限制 `connect-src`/`frame-src`，允许本地/数据/HTTPS 图片与 `unsafe-inline` 样式） | `src/utils/svgSanitize.ts`、`FlashcardStageView.tsx`、`src-tauri/tauri.conf.json` |
+| 小项 | 压缩保留的尾部不再以 `tool_result` 开头；语音缓存统计不再把 `.mime` 计为一条缓存；移除未使用依赖 `chrono`(auth)、`async-trait`(llm/tools)、`serde_json`(skills)，更新 `Cargo.lock` | 多处 |
+
+### 11.2 仍未处理 / 需要后续决策（勿当作已安全）
+
+- **非 OS 级沙箱**：`run_command` 仍是命令字符串分类 + 审批；`strict-silent` 现在能挡住需审批的 shell/Python/联网，但只读命令仍可读取工作区内/分类器未识别的文件；会话级批准仍是全应用共享、前缀较粗。要彻底解决需系统级沙箱或每命令授权。
+- **上下文窗口硬编码 1,048,576**、自动压缩阈值按全局 telemetry 判定、压缩结果只在内存（重启回退到最近 16 条消息）——未改。
+- **branch 仍未实现**（只改提示词与标签）；Step 回放仍仅限 canvas；`activeTab`/`OutlineView` 仍未使用。
+- **预取仍是单 pass、无视觉自检，且持有 turn 通道导致 `run_agent_turn` 的 Promise 被预取拖长**——未改；如遇异常可先把 `prefetchNextStep` 关掉验证。
+- **调度/考试/闪卡计划**：仍依赖前台 App、倒计时不自动交卷、闪卡 `reviewPlan` 限额未接入——未改。
+- **凭据**：`.secrets.json` 回退仍是明文（仅桌面 keyring 可用时优先 keyring，并清理同名旧值）；DSH grant 的 issuer/version/过期仍未校验；`storageBackend` 字段未做到如实反映实际存储；`get_speech_config` 仍把 localApiKey 返回给 WebView；custom provider 删除仍不删密钥。
+- **DSH 兼容默认开启**（`read_dsh_compat=true`）未改变。
+- **Android 构建**：`crate-type=["rlib"]` 的 MinGW hack 未改；Android 包未实测。
+- **CSP 需桌面端实测**：若 `pnpm tauri dev` 出现 IPC/资源被拦，优先检查 `connect-src ipc: http://ipc.localhost` 与所需资源协议，再调整。
+- 其余：测试仍无前端自动化与集成测试；主包仍 3MB 级；Vault 并发写入仍是 last-write-wins（仅原子写与前端串行化）；`web_fetch` 的 DNS 解析与实际请求之间仍有 DNS rebinding 窗口；`run_command` 派生子进程清理、超时、资源上限等未重构。
 
 ---
 

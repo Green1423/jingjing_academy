@@ -13,6 +13,47 @@ use extractors::{
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
+/// Write via a sibling temp file + rename so a crash or concurrent read never sees
+/// a half-written canvas/index/annotation file.
+fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), VaultError> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("file");
+    let stamp = &Uuid::new_v4().to_string()[..8];
+    let tmp = path.with_file_name(format!(".{name}.tmp-{stamp}"));
+    std::fs::write(&tmp, bytes)?;
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(VaultError::Io(e));
+    }
+    Ok(())
+}
+
+/// Map an arbitrary document id to a single safe path component. Normal ids
+/// (`nb-...`, `sess-...`, `card-...`, `src-...`) are unchanged; any separator,
+/// `..`, whitespace or reserved character is replaced with `_`.
+fn safe_file_stem(value: &str) -> String {
+    let mut out: String = value
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(128)
+        .collect();
+    if out.is_empty() || out == "." || out == ".." {
+        out = "item".into();
+    }
+    out
+}
+
 pub struct VaultStore {
     root: PathBuf,
 }
@@ -342,7 +383,7 @@ impl VaultStore {
     }
 
     fn notebook_dir(&self, id: &str) -> PathBuf {
-        self.root.join("notebooks").join(id)
+        self.root.join("notebooks").join(safe_file_stem(id))
     }
 
     pub fn notebook_workspace_dir(&self, id: &str) -> PathBuf {
@@ -480,7 +521,7 @@ impl VaultStore {
         let ann_path = self
             .notebook_dir(notebook_id)
             .join("annotations")
-            .join(format!("{}.json", source.id));
+            .join(format!("{}.json", safe_file_stem(&source.id)));
         let annotations: MaterialAnnotationFile = if ann_path.exists() {
             std::fs::read_to_string(&ann_path)
                 .ok()
@@ -600,8 +641,8 @@ impl VaultStore {
     ) -> Result<(), VaultError> {
         let dir = self.notebook_dir(notebook_id).join("annotations");
         std::fs::create_dir_all(&dir)?;
-        let path = dir.join(format!("{source_id}.json"));
-        std::fs::write(path, serde_json::to_string_pretty(annotations)?)?;
+        let path = dir.join(format!("{}.json", safe_file_stem(source_id)));
+        atomic_write(&path, serde_json::to_string_pretty(annotations)?.as_bytes())?;
         Ok(())
     }
 
@@ -616,7 +657,7 @@ impl VaultStore {
 
     fn save_index(&self, list: &[NotebookMeta]) -> Result<(), VaultError> {
         let index_path = self.root.join("notebooks.json");
-        std::fs::write(index_path, serde_json::to_string_pretty(list)?)?;
+        atomic_write(&index_path, serde_json::to_string_pretty(list)?.as_bytes())?;
         Ok(())
     }
 
@@ -633,9 +674,12 @@ impl VaultStore {
         let mut active_session_cards: Option<Vec<CanvasCard>> = None;
         for sess in &mut doc.sessions {
             if let Some(stage) = sess.stage_data.as_mut() {
-                let sess_cards_dir = dir.join("sessions").join(&sess.id).join("cards");
+                let sess_cards_dir = dir
+                    .join("sessions")
+                    .join(safe_file_stem(&sess.id))
+                    .join("cards");
                 for card in &mut stage.cards {
-                    let md_path = sess_cards_dir.join(format!("{}.md", card.id));
+                    let md_path = sess_cards_dir.join(format!("{}.md", safe_file_stem(&card.id)));
                     if md_path.exists() {
                         if let Ok(md) = std::fs::read_to_string(&md_path) {
                             card.markdown = md;
@@ -654,7 +698,7 @@ impl VaultStore {
             // Legacy fallback: hydrate top-level cards from flat cards/*.md
             let cards_dir = dir.join("cards");
             for card in &mut doc.cards {
-                let md_path = cards_dir.join(format!("{}.md", card.id));
+                let md_path = cards_dir.join(format!("{}.md", safe_file_stem(&card.id)));
                 if md_path.exists() {
                     if let Ok(md) = std::fs::read_to_string(&md_path) {
                         card.markdown = md;
@@ -670,28 +714,37 @@ impl VaultStore {
     /// - Writes working cards to `notebooks/<id>/cards/<cardId>.md`
     /// - Writes spatial coordinates, mindmap, slide deck, and Step snapshots to `notebooks/<id>/canvas.json`
     pub fn save_notebook(&self, doc: &CanvasDocument) -> Result<(), VaultError> {
+        if safe_file_stem(&doc.id) != doc.id {
+            return Err(VaultError::NotFound(format!(
+                "Invalid notebook id: {}",
+                doc.id
+            )));
+        }
         let dir = self.notebook_dir(&doc.id);
         let cards_dir = dir.join("cards");
         std::fs::create_dir_all(&cards_dir)?;
 
         for card in &doc.cards {
-            let md_path = cards_dir.join(format!("{}.md", card.id));
-            std::fs::write(md_path, &card.markdown)?;
+            let md_path = cards_dir.join(format!("{}.md", safe_file_stem(&card.id)));
+            atomic_write(&md_path, card.markdown.as_bytes())?;
         }
 
         for sess in &doc.sessions {
             if let Some(stage) = &sess.stage_data {
-                let sess_cards_dir = dir.join("sessions").join(&sess.id).join("cards");
+                let sess_cards_dir = dir
+                    .join("sessions")
+                    .join(safe_file_stem(&sess.id))
+                    .join("cards");
                 std::fs::create_dir_all(&sess_cards_dir)?;
                 for card in &stage.cards {
-                    let md_path = sess_cards_dir.join(format!("{}.md", card.id));
-                    std::fs::write(md_path, &card.markdown)?;
+                    let md_path = sess_cards_dir.join(format!("{}.md", safe_file_stem(&card.id)));
+                    atomic_write(&md_path, card.markdown.as_bytes())?;
                 }
             }
         }
 
         let canvas_path = dir.join("canvas.json");
-        std::fs::write(canvas_path, serde_json::to_string_pretty(doc)?)?;
+        atomic_write(&canvas_path, serde_json::to_string_pretty(doc)?.as_bytes())?;
 
         let mut list = self.list_notebooks()?;
         if let Some(meta) = list.iter_mut().find(|n| n.id == doc.id) {

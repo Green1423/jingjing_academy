@@ -569,6 +569,10 @@ impl CredentialManager {
         {
             if let Ok(entry) = keyring::Entry::new(KEYRING_SERVICE, key) {
                 if entry.set_password(value).is_ok() {
+                    // Never leave an older plaintext copy behind after a successful
+                    // keyring write: if the keyring later becomes unavailable, the
+                    // stale fallback file would otherwise silently win.
+                    self.prune_fallback_secret(key);
                     return Ok(());
                 }
             }
@@ -587,6 +591,21 @@ impl CredentialManager {
             serde_json::to_string_pretty(&map).map_err(|e| AuthError::Storage(e.to_string()))?;
         std::fs::write(&path, serialized).map_err(|e| AuthError::Storage(e.to_string()))?;
         Ok(())
+    }
+
+    fn prune_fallback_secret(&self, key: &str) {
+        let path = self.fallback_secrets_path();
+        let Ok(raw) = std::fs::read_to_string(&path) else {
+            return;
+        };
+        let Ok(mut map) = serde_json::from_str::<HashMap<String, String>>(&raw) else {
+            return;
+        };
+        if map.remove(key).is_some() {
+            if let Ok(serialized) = serde_json::to_string_pretty(&map) {
+                let _ = std::fs::write(&path, serialized);
+            }
+        }
     }
 
     async fn delete_secret(&self, key: &str) {
@@ -714,20 +733,53 @@ impl CredentialManager {
         endpoint_url: &str,
     ) -> Result<ResolvedHeaders, AuthError> {
         let revoked = self.revoked_token.read().await.clone();
+        // Never send stored credentials to an arbitrary host. Every provider's
+        // allowed origin is derived from its configured/default endpoint, so the
+        // Settings "probe models" command cannot exfiltrate existing keys by
+        // passing an attacker-controlled base URL.
+        let parsed_endpoint = Url::parse(endpoint_url)
+            .map_err(|e| AuthError::OriginMismatch(e.to_string()))?;
+        let endpoint_origin = parsed_endpoint.origin().ascii_serialization();
+        let origin_allowed = match provider {
+            "deepseek-account" => {
+                endpoint_origin == INFERENCE_ORIGIN_DEFAULT
+                    || endpoint_origin.starts_with("http://127.0.0.1")
+            }
+            "deepseek-official" => {
+                let env_origin = std::env::var("DEEPSEEK_BASE_URL")
+                    .ok()
+                    .filter(|s| !s.trim().is_empty())
+                    .and_then(|base| Url::parse(base.trim()).ok())
+                    .map(|u| u.origin().ascii_serialization());
+                endpoint_origin == INFERENCE_ORIGIN_DEFAULT
+                    || endpoint_origin.starts_with("http://127.0.0.1")
+                    || env_origin.as_deref() == Some(endpoint_origin.as_str())
+            }
+            "opencode-go" => {
+                let base = self.opencode_base_url().await;
+                Url::parse(&base)
+                    .map(|u| u.origin().ascii_serialization() == endpoint_origin)
+                    .unwrap_or(false)
+            }
+            other => match self.get_custom_provider(other).await {
+                Some(cp) => Url::parse(&cp.base_url)
+                    .map(|u| u.origin().ascii_serialization() == endpoint_origin)
+                    .unwrap_or(false),
+                // Unknown provider: let the match below return its normal error.
+                None => true,
+            },
+        };
+        if !origin_allowed {
+            return Err(AuthError::OriginMismatch(format!(
+                "Refusing to send stored credentials for `{provider}` to an untrusted origin: {endpoint_origin}"
+            )));
+        }
         match provider {
             "deepseek-account" => {
                 let grant = self
                     .read_deepseek_account_grant()
                     .await
                     .ok_or_else(|| AuthError::MissingCredential("DeepSeek account not signed in".into()))?;
-                let parsed = Url::parse(endpoint_url)
-                    .map_err(|e| AuthError::OriginMismatch(e.to_string()))?;
-                let origin = parsed.origin().ascii_serialization();
-                if origin != INFERENCE_ORIGIN_DEFAULT && !origin.starts_with("http://127.0.0.1") {
-                    return Err(AuthError::OriginMismatch(format!(
-                        "Refusing to send account token to non-DeepSeek origin: {origin}"
-                    )));
-                }
                 Ok(ResolvedHeaders {
                     kind: "account".into(),
                     headers: vec![
@@ -1206,5 +1258,27 @@ mod tests {
         assert!(np.contains("127.0.0.1"));
         assert!(np.contains("tauri.localhost"));
         let _client = build_http_client(false, Some(std::time::Duration::from_secs(10)));
+    }
+
+    #[tokio::test]
+    async fn stored_credentials_are_bound_to_provider_origin() {
+        let tmp = std::env::temp_dir().join(format!("jj_auth_origin_{}", uuid::Uuid::new_v4()));
+        let manager = CredentialManager::new(tmp.clone());
+
+        // Arbitrary hosts must be refused before any credential lookup/header build.
+        let res = manager
+            .authorize_provider("deepseek-official", "https://evil.example/v1")
+            .await;
+        assert!(matches!(res, Err(AuthError::OriginMismatch(_))));
+
+        // The legitimate origin must pass the origin gate. (What happens next depends
+        // on whether this machine has a key/DSH credentials, so don't assert a specific
+        // error variant here.)
+        let res = manager
+            .authorize_provider("deepseek-official", "https://api.deepseek.com/anthropic")
+            .await;
+        assert!(!matches!(res, Err(AuthError::OriginMismatch(_))));
+
+        let _ = std::fs::remove_dir_all(tmp);
     }
 }

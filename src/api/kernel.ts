@@ -189,7 +189,7 @@ export async function getRuntimeConfig(): Promise<RuntimeConfig> {
       reasoningEffort: 'max',
       prefetchNextStep: true,
       proactivity: 'gentle',
-      teachingMode: 'canvas-step',
+      teachingMode: 'general-chat',
       permissionPreset: 'workspace-write',
     };
   }
@@ -325,9 +325,23 @@ export async function createNotebook(title: string): Promise<CanvasDocument> {
   return invoke<CanvasDocument>('create_notebook', { title });
 }
 
+// Serialize whole-document writes. Rapid edits (typing in a note, dragging a
+// Slide block, streaming UI effects) fire many fire-and-forget save_document
+// invokes; without ordering a slower earlier write could overwrite a newer one.
+let saveDocumentChain: Promise<void> = Promise.resolve();
+
 export async function saveDocument(document: CanvasDocument): Promise<void> {
   if (!isTauriRuntime()) return;
-  await invoke('save_document', { document });
+  const run = async () => {
+    try {
+      await invoke('save_document', { document });
+    } catch (err) {
+      console.error('[save_document] 保存失败:', err);
+    }
+  };
+  const next = saveDocumentChain.then(run, run);
+  saveDocumentChain = next.catch(() => undefined);
+  await next;
 }
 
 export async function deleteNotebook(notebookId: string): Promise<{

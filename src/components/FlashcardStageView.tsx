@@ -21,6 +21,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
+import { sanitizeSvgIllustration } from '@/utils/svgSanitize';
 import { InlineMath, MathMarkdown } from '@/components/MathMarkdown';
 import type { FlashcardDeck, FlashcardItem } from '@/types/models';
 
@@ -71,13 +72,16 @@ function renderCardVisual(card: FlashcardItem): React.ReactNode {
       />
     );
   }
-  if (card.illustrationSvg && card.illustrationSvg.includes('<svg')) {
-    return (
-      <div
-        className="w-full h-full flex items-center justify-center rounded-2xl overflow-hidden bg-gradient-to-br from-[#1d2842] to-[#121722] p-2 [&>svg]:w-full [&>svg]:h-full [&>svg]:max-h-[170px]"
-        dangerouslySetInnerHTML={{ __html: card.illustrationSvg }}
-      />
-    );
+  if (card.illustrationSvg) {
+    const safeSvg = sanitizeSvgIllustration(card.illustrationSvg);
+    if (safeSvg) {
+      return (
+        <div
+          className="w-full h-full flex items-center justify-center rounded-2xl overflow-hidden bg-gradient-to-br from-[#1d2842] to-[#121722] p-2 [&>svg]:w-full [&>svg]:h-full [&>svg]:max-h-[170px]"
+          dangerouslySetInnerHTML={{ __html: safeSvg }}
+        />
+      );
+    }
   }
   const hue =
     Math.abs(

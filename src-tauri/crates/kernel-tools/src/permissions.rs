@@ -233,13 +233,21 @@ fn is_pure_read_only_command(command: &str) -> bool {
     let Some(&cmd) = tokens.first() else {
         return false;
     };
+    // `rg --pre` / `git diff --output=...` can execute programs or write files despite
+    // the harmless-looking first token. Keep the auto-allow surface intentionally small.
+    if tokens
+        .iter()
+        .any(|t| t.starts_with("--output") || *t == "-o" || *t == "--pre" || t.starts_with("--pre="))
+    {
+        return false;
+    }
     match cmd {
         "ls" | "dir" | "pwd" | "get-location" | "get-childitem" | "cat" | "type"
-        | "get-content" | "head" | "tail" | "wc" | "rg" | "findstr" | "select-string"
+        | "get-content" | "head" | "tail" | "wc" | "findstr" | "select-string"
         | "echo" | "write-output" | "whoami" | "date" | "get-date" => true,
         "git" => matches!(
             tokens.get(1).copied(),
-            Some("status" | "log" | "diff" | "branch" | "show")
+            Some("status" | "log" | "diff" | "show")
         ),
         "python" | "python3" | "node" | "rustc" | "cargo" => {
             matches!(tokens.get(1).copied(), Some("--version" | "-v" | "-V"))
@@ -293,9 +301,14 @@ pub fn evaluate_command(
         };
     }
 
-    // 2. Pure read-only commands inside workspace: safe fast path across all modes
+    // 2. Pure read-only commands inside workspace: safe fast path across all modes.
+    //    Sensitive-path/network patterns are checked BEFORE this fast path so a
+    //    syntactically read-only command cannot bypass them (e.g. reading ~/.ssh keys).
     let in_ws = is_within_workspace(cwd, workspace_root);
-    if in_ws && is_pure_read_only_command(trimmed) {
+    if in_ws
+        && is_pure_read_only_command(trimmed)
+        && contains_outside_or_network_pattern(&lower).is_none()
+    {
         return CommandVerdict::Allow;
     }
 
@@ -382,8 +395,12 @@ pub struct ApprovalGate {
 
 impl ApprovalGate {
     pub fn new(audit_log_path: PathBuf) -> Self {
+        Self::with_preset(audit_log_path, PermissionPreset::WorkspaceWrite)
+    }
+
+    pub fn with_preset(audit_log_path: PathBuf, preset: PermissionPreset) -> Self {
         Self {
-            preset: RwLock::new(PermissionPreset::WorkspaceWrite),
+            preset: RwLock::new(preset),
             session_allowed: RwLock::new(Vec::new()),
             pending: RwLock::new(HashMap::new()),
             audit_log_path,
@@ -505,5 +522,42 @@ mod tests {
             ),
             CommandVerdict::Allow
         );
+    }
+
+    #[test]
+    fn read_only_fast_path_does_not_bypass_sensitive_paths_or_git_branch() {
+        let ws = std::env::temp_dir();
+        match evaluate_command(
+            "type C:\\Users\\someone\\.ssh\\id_rsa",
+            &ws,
+            &ws,
+            PermissionPreset::WorkspaceWrite,
+            &[],
+        ) {
+            CommandVerdict::RequireApproval { risk, .. } => {
+                assert_eq!(risk, CommandRisk::OutsideOrNetwork)
+            }
+            other => panic!("expected sensitive path to require approval, got {other:?}"),
+        }
+        match evaluate_command(
+            "git branch -D main",
+            &ws,
+            &ws,
+            PermissionPreset::WorkspaceWrite,
+            &[],
+        ) {
+            CommandVerdict::RequireApproval { .. } => {}
+            other => panic!("expected git branch mutation to require approval, got {other:?}"),
+        }
+        assert!(matches!(
+            evaluate_command(
+                "rg --pre sh pattern",
+                &ws,
+                &ws,
+                PermissionPreset::WorkspaceWrite,
+                &[]
+            ),
+            CommandVerdict::RequireApproval { .. }
+        ));
     }
 }

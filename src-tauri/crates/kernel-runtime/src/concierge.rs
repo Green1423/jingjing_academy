@@ -4,7 +4,9 @@ use crate::{AcademyRuntime, RuntimeEvent, TurnImageInput};
 use chrono::Utc;
 use futures_util::StreamExt;
 use kernel_llm::types::*;
-use kernel_tools::{AskUserRequest, StudyToolContext, SwarmUpdateEvent};
+use kernel_tools::{
+    AskUserRequest, CommandApprovalRequest, StudyToolContext, SwarmUpdateEvent,
+};
 use kernel_vault::{SessionMessage, TeachingMode};
 use std::sync::atomic::AtomicUsize;
 use std::sync::Arc;
@@ -191,6 +193,22 @@ impl AcademyRuntime {
             }
         });
 
+        // Concierge tools (web_search / web_fetch / ask_user, and any hidden dispatch
+        // attempt) now go through the same approval gate as teaching turns.
+        let (approval_tx, mut approval_rx) = mpsc::channel::<CommandApprovalRequest>(8);
+        let tx_for_approvals = tx.clone();
+        tokio::spawn(async move {
+            while let Some(req) = approval_rx.recv().await {
+                if tx_for_approvals
+                    .send(RuntimeEvent::CommandApprovalRequired { request: req })
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
+
         let (swarm_tx, mut swarm_rx) = mpsc::channel::<SwarmUpdateEvent>(16);
         let tx_for_swarm = tx.clone();
         tokio::spawn(async move {
@@ -213,7 +231,9 @@ impl AcademyRuntime {
             http: self.http.clone(),
             workspace_root,
             approval_gate: Arc::clone(&self.approval_gate),
-            approval_tx: None,
+            // Interactive Hub turns can ask the learner; automatic System Concierge
+            // syncs must fail closed instead of blocking on an invisible prompt.
+            approval_tx: if is_system { None } else { Some(approval_tx) },
             ask_user_gate: Arc::clone(&self.ask_user_gate),
             ask_user_tx: Some(ask_tx),
             llm: Some(Arc::clone(&self.llm)),
@@ -223,6 +243,7 @@ impl AcademyRuntime {
             swarm_tx: Some(swarm_tx),
             cards_inserted_this_step: Arc::new(AtomicUsize::new(0)),
             nodes_inserted_this_step: Arc::new(AtomicUsize::new(0)),
+            prefetch: false,
         };
         let concierge_tools = self.tools.schemas_for_mode(TeachingMode::Concierge);
         let mut accumulated_text = String::new();
@@ -269,6 +290,10 @@ impl AcademyRuntime {
             let mut stream = match stream_res {
                 Ok(s) => s,
                 Err(e) => {
+                    if cancel.is_cancelled() {
+                        self.clear_turn_cancel(&turn_key, run_id).await;
+                        return;
+                    }
                     if e.code != LlmFailureCode::Aborted && !cancel.is_cancelled() {
                         let _ = tx
                             .send(RuntimeEvent::Error {
@@ -290,6 +315,7 @@ impl AcademyRuntime {
 
             let mut blk = BlockAssembler::default();
             let mut announced_thinking = false;
+            let mut stream_failed = false;
             while let Some(item) = stream.next().await {
                 match item {
                     Ok(chunk) => {
@@ -333,9 +359,26 @@ impl AcademyRuntime {
                                 })
                                 .await;
                         }
+                        stream_failed = true;
                         break;
                     }
                 }
+            }
+
+            if stream_failed {
+                if cancel.is_cancelled() {
+                    self.clear_turn_cancel(&turn_key, run_id).await;
+                    return;
+                }
+                self.clear_turn_cancel(&turn_key, run_id).await;
+                let _ = tx
+                    .send(RuntimeEvent::TurnFinished {
+                        step_committed: false,
+                        handover: false,
+                        lesson_completed: false,
+                    })
+                    .await;
+                return;
             }
 
             let assistant_msg = blk.into_message();
@@ -362,7 +405,13 @@ impl AcademyRuntime {
                 }
                 let outcome = self
                     .tools
-                    .execute_one(&tc_id, &tc_name, &tc_args, &tool_ctx)
+                    .execute_one_allowed(
+                        &tc_id,
+                        &tc_name,
+                        &tc_args,
+                        &tool_ctx,
+                        TeachingMode::Concierge,
+                    )
                     .await;
                 if !outcome.is_error {
                     executed_for_visual.push((tc_name.clone(), tc_args.clone()));
@@ -417,6 +466,13 @@ impl AcademyRuntime {
                     messages.extend(visual_msgs);
                 }
             }
+        }
+
+        // Stopped/replaced concierge turns must not overwrite newer state or fire a late
+        // TurnFinished (the Hub clears its running flags on cancel itself).
+        if cancel.is_cancelled() {
+            self.clear_turn_cancel(&turn_key, run_id).await;
+            return;
         }
 
         // Durably persist final concierge reply + overview updates even if user switched notebooks!

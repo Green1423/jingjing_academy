@@ -87,6 +87,7 @@ impl TeachingMode {
             // Minimal starter toolset BEFORE any stage is opened — includes read tools so AI can inspect user content!
             Self::GeneralChat => &[
                 "open_teaching_stage",
+                "notebook_update_overview",
                 "notebook_read_state",
                 "stage_read_canvas",
                 "stage_read_mindmap",
@@ -879,4 +880,3 @@ pub struct NotebookMeta {
     pub icon: String,
     pub updated_at: DateTime<Utc>,
 }
-
