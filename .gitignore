@@ -22,6 +22,14 @@
 /src-tauri/gen/android/app/build/
 /src-tauri/gen/android/app/src/main/jniLibs/
 
+# Local build scratch (TEMP/TMP used by Cargo/GCC in this workspace)
+/.tmp/
+/.pnpm-store/
+
+# Build / test logs
+/cargo-check.log
+/cargo-test.log
+
 # Local env & editor
 .env
 .env.local

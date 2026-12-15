@@ -1,0 +1,533 @@
+# 鲸鲸大学堂（jingjing-academy）项目接手文档
+
+> 版本：0.1.11（`package.json` / `tauri.conf.json` / Cargo workspace 三处一致）
+> 生成日期：2026-12-15
+> 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
+> 接手工作副本：`D:\Projects\jingjing_academy`
+> 依据：源码通读 + 本机实际构建/测试验证；未做真机 UI、Android 安装包和真实模型调用的端到端验证。
+
+---
+
+## 0. 先看这里：接手要点
+
+1. **它是什么**：一个本地优先的 AI 伴学应用（Windows 桌面 + Android），Tauri v2 壳 + React 19 前端 + 纯 Rust 内核。AI 老师「小鲸鱼」不只会聊天，而是通过 36 个工具在 5 种学习舞台（自由画布 / 思维导图 / Slide 课件 / 互动试卷 / 知识闪卡）上按 "Step" 教学，并有「系统 / 教务处」两个学习管家维护首页进度、课程推荐和定时抽查。
+2. **代码在哪**：前端 `src/`（54 个 TS/TSX ≈ 2.8 万行），Tauri 命令与启动入口 `src-tauri/src/lib.rs`（47 个命令），业务内核在 `src-tauri/crates/kernel-*` 九个 crate（≈ 1.9 万行 Rust）。没有 README、没有 docs、没有 CI、原目录不是 git 仓库。
+3. **已验证可用**：`pnpm install --frozen-lockfile`、`pnpm build`（tsc + Vite，通过）、`cargo check --workspace`（通过）、`cargo test --workspace`（33 passed / 1 ignored / 0 failed）均在本工作副本跑通。**未验证**：`pnpm tauri dev/build`、Android 构建、真实模型/语音联网调用。
+4. **构建环境坑**：Rust 必须用 **GNU 工具链**（`stable-x86_64-pc-windows-gnu`，项目注释与原始 `target` 都证明如此），默认的 MSVC 工具链在本机缺 `link.exe`；`cargo` 不在 PATH，需用 `~/.cargo/bin`。`src-tauri/Cargo.toml` 当前把 `crate-type` 改成 `["rlib"]` 以避开 MinGW 调试构建导出表上限，**打 Android 包前必须按注释恢复 `["staticlib","cdylib","rlib"]`**。
+5. **最值得优先修的问题**：运行时设置（provider/model/思考强度/教学模式/权限档/联网搜索）**不落盘**，每次重启回到 Rust 默认值；主题（`seedColor`/`uiMode`）也不持久化。静态阅读还发现几处更重的隐患：同 notebook 切换会话时运行时不重置 `history_epoch`（后台旧轮次可能污染新会话的全局 history/focus 与预取槽）、预取快速路径只更新全局 history 不更新 `session_states`（下一步起模型可能“失忆”）、`probe_provider_models` 可把已存密钥发往任意 base URL、`run_command` 的沙箱只是策略层而非系统级隔离。另有纯文本 `.secrets.json` 回退、CSP 为 `null`、`canvas.json` 非原子写等安全/稳定性注意点。详见第 8 节。
+
+---
+
+## 1. 项目简介
+
+- 产品名：鲸鲸大学堂（AI 深度融合学习软件）
+- 标识符：`com.jingjing.academy`
+- 技术栈：
+  - 前端：React 19、TypeScript 5.8（lock 安装到 5.9）、Vite 6、Tailwind CSS v4、Zustand 5、Radix UI、TipTap、@xyflow/react、d3-hierarchy、KaTeX、PDF.js、lucide-react、@material/material-color-utilities。
+  - 壳：Tauri v2（插件：opener、dialog），配置见 `src-tauri/tauri.conf.json`（窗口 1380×880，最小 390×640，CSP `null`）。
+  - 内核：Rust 2021，9 个内部 crate；`reqwest`（rustls）、`tokio`、`tokio-tungstenite`、`rustpython-vm`（仅 Android 目标内置 Python；桌面端 Python 工具调用系统解释器）、`zip`。
+  - 语音：系统/本地/Edge TTS 三种 provider（见 §6）。
+- 产物（原项目的 `release/`，未复制进工作副本，仅作参考）：v0.1.9 / 0.1.10 / 0.1.11 的 `jingjing-academy-vX.Y.Z-windows-x64.zip` 与 `...-android-arm64.apk`。
+
+### 产品核心概念（读代码前先建立心智模型）
+
+| 概念 | 含义 |
+|---|---|
+| 笔记本 Notebook | 一个学习主题。内含画布/导图/Slide/试卷/闪卡、对话会话、学习资料、学习管家、日程。 |
+| 学习会话 Session | 笔记本内的一次学习对话，有 `teachingMode` 与 `activeStage`；每个会话拥有独立的 `stageData` 快照（卡片、导图、Slide、步骤、框选标签、手写等）。 |
+| 舞台 Stage | `canvas` / `mindmap` / `slide` / `exam` / `flashcard` / `none`。 |
+| 教学模式 TeachingMode | `general-chat` / `canvas-step` / `mindmap-step` / `slide-step` / `socratic-drill` / `paper-reading` / `exam-mode` / `flashcard-mode` / `concierge`。决定注入哪个 Skill 和哪批工具。 |
+| Step | 一次教学"最小认知增量"。AI 调 `commit_step` 冻结一个 `StepSnapshot`（卡片布局、焦点角色、口播气泡、是否最终步、下一步建议），把节奏交还用户。 |
+| 框选 Pin | 用户在画布/舞台上框选一块区域提问，AI 回答后生成 `PinTag` 固定在画布上。 |
+| 学习管家 Concierge | 每个笔记本固定只有两个会话：`concierge-system`（系统：初始化、课后同步进度）与 `concierge-academic`（教务处：规划、建课、调度）。 |
+| Skill | 以 `SKILL.md` 存放的提示词技能包；9 个内置教学/管家 Skill 启动时写入 vault。 |
+
+---
+
+## 2. 本次克隆/接手准备工作（已完成）
+
+### 2.1 复制范围
+
+采用「源码 + 可重建资源」复制，排除可再生的依赖与构建产物，随后重新安装/编译：
+
+| 已复制 | 未复制（可重建） |
+|---|---|
+| `src/`、`public/`（含 PDF.js 资源、精灵图）、`src-tauri/crates/`、`src-tauri/src/`、`icons/`、`capabilities/`、`Cargo.toml`、`Cargo.lock`、`tauri.conf.json`、`build.rs`、`index.html`、`package.json`、`pnpm-lock.yaml`、`pnpm-workspace.yaml`、`tsconfig.json`、`vite.config.ts` | `node_modules/`（约 249MB，已用 pnpm 重新安装） |
+| Android 工程**源码**：`src-tauri/gen/android/`（去掉 `build/`、`.gradle/`、`.kotlin/`、`.tauri/`、`jniLibs/` 里的 .so）及 `gen/schemas/` | `dist/`（约 8MB，已重新构建） |
+| — | `release/`（约 245MB 的旧安装包） |
+| — | `src-tauri/target/`（约 36GB 的编译缓存，已重新生成一份小得多的缓存） |
+
+- 校验：工作副本 371 个文件（6.88MB），逐个与源文件 SHA-256 比对，**0 不一致**。
+- 保留 Android 工程源码是为了不丢失 `AndroidManifest.xml`、`tauri.properties` 等可能的定制；`jniLibs/*.so` 属于编译产物，需重新构建生成。`.gitignore` 已忽略上述构建产物目录。
+- 原目录保持原样，未做任何改动。
+
+### 2.2 Git
+
+- 在工作副本执行 `git init -b main`，初始提交：`chore: import jingjing-academy v0.1.11 source`（提交 `3744a80`，351 个文件）。
+- 新增 `.gitignore`（排除 `node_modules`、`dist`、`release`、`src-tauri/target`、Tauri 生成的 schema、Android/Gradle 产物、本地临时目录、日志、`.env` 等）。
+- 原项目无 git 历史；本仓库历史从本次导入开始，无法追溯 0.1.11 之前的演进。**建议尽快推到远端私有仓库做备份。**
+
+### 2.3 本机工具链与验证记录
+
+| 项 | 版本 / 结果 |
+|---|---|
+| Node | v24.18.0 |
+| pnpm | 11.23.0 |
+| git | 2.55.0.windows.3 |
+| Rust | rustc 1.100.1，已安装 `x86_64-pc-windows-gnu`（原项目实际使用）与 `aarch64-linux-android` 目标；`x86_64-pc-windows-msvc` 也在但缺 MSVC `link.exe` |
+| MinGW gcc | CLion 自带 `gcc 15.2.0`（`C:\Users\wkr56\AppData\Local\Programs\CLion\bin\mingw\bin`），已在 PATH |
+| Tauri CLI | `@tauri-apps/cli` 2.13.1（作为 devDependency 由 pnpm 安装） |
+
+| 命令 | 结果 |
+|---|---|
+| `pnpm install --frozen-lockfile` | 成功（lockfile 未变） |
+| `pnpm build`（`tsc && vite build`） | **成功**，约 7 秒；产物 275 个文件；警告：主 chunk `index-*.js` 约 3,076KB（gzip 934KB）超过 500KB，建议按需拆包 |
+| `cargo +stable-x86_64-pc-windows-gnu check --workspace --locked` | **成功**（增量 15 秒）；警告：`kernel-auth` 未使用依赖 `chrono`、`kernel-llm` 未使用 `async-trait`、`kernel-skills` 未使用 `serde_json` |
+| `cargo +stable-x86_64-pc-windows-gnu test --workspace --locked` | **成功**：33 passed / 0 failed / 1 ignored；被忽略的是需联网的 `edge_tts::tests::live_edge_tts_synthesis_returns_mp3`；无前端测试 |
+| `cargo check`（默认 msvc） | 失败：缺 `link.exe`（本机 Visual Studio 目录无 C++ 工具链）；不是项目问题，改用 GNU 工具链即可 |
+
+**本会话（DSH 沙箱）特有的环境备注**（不是项目缺陷）：
+- 在受限沙箱里跑 `pnpm install` / `pnpm build` 时，esbuild 启动子进程报 `spawn EPERM`，需要提权到完全权限执行。
+- gcc/cc-rs 编译 `ring` 等 C 依赖时需要写临时目录；沙箱默认 TEMP 不可用时会报 `Cannot create temporary file ... Permission denied` 并崩溃。解决办法：把 `TEMP`/`TMP` 指到 `D:\Projects\jingjing_academy\.tmp`（已加入 `.gitignore`）后再跑 `cargo check/test`，沙箱内即可完成。
+- 工作区目录最初缺少 `WRITE_OWNER` 权限导致沙箱无法授予写权限，已用诊断技能修复并留恢复脚本于 `D:\Projects\dsh-acl-recovery\`（与项目无关）。
+
+---
+
+## 3. 目录结构（关键文件）
+
+```
+jingjing_academy/
+├─ index.html / package.json / pnpm-lock.yaml / tsconfig.json / vite.config.ts
+├─ public/
+│  ├─ pdfjs/ (cmaps, standard_fonts, wasm)      # PDF.js 本地资源
+│  └─ sprites/                                  # 小鲸鱼 8 个姿态 PNG
+├─ src/                                          # React 前端
+│  ├─ main.tsx, App.tsx
+│  ├─ api/kernel.ts                             # 所有 Tauri invoke 的薄封装（含浏览器预览降级）
+│  ├─ store/useAcademyStore.ts (≈3,200 行)      # Zustand 全局 store，88 个 action
+│  ├─ store/types.ts, store/documentHelpers.ts  # 状态类型；文档/会话归一化与事件辅助
+│  ├─ types/models.ts                           # 前后端共享数据模型的 TS 镜像
+│  ├─ components/ (36 个)                        # 视图、舞台、弹窗、卡片
+│  ├─ utils/ (attachments/canvasLayout/stageCapture/visualRender/pdfEngine/audio/socratic/imageCompress)
+│  ├─ theme/m3Theme.ts                          # Material 3 动态配色
+│  └─ styles/index.css                          # Tailwind v4 + CSS 变量
+├─ src-tauri/
+│  ├─ src/main.rs, src/lib.rs                   # Tauri 入口；47 个 #[tauri::command]
+│  ├─ Cargo.toml / Cargo.lock                   # workspace，含 9 个路径 crate
+│  ├─ tauri.conf.json, build.rs, capabilities/default.json, icons/
+│  ├─ crates/
+│  │  ├─ kernel-runtime/   # AcademyRuntime：turn 循环、会话隔离、prefetch、concierge、压缩
+│  │  ├─ kernel-tools/     # 36 个 Agent 工具、schema、权限/审批、Python、Swarm、联网
+│  │  ├─ kernel-prompt/    # 系统提示词分段与 KV-cache 友好的增量装配
+│  │  ├─ kernel-llm/       # Provider 注册、模型发现、OpenAI/Anthropic 流式协议
+│  │  ├─ kernel-auth/      # 凭据、DeepSeek OAuth、自定义 Provider、DSH 兼容读取
+│  │  ├─ kernel-vault/     # 笔记本/会话/资料/标注的本地存储与提取
+│  │  ├─ kernel-skills/    # SKILL.md 发现与加载
+│  │  ├─ kernel-speech/    # ASR/TTS（DeepSeek 工具端点 / 本地 OpenAI 兼容 / Edge TTS）
+│  │  └─ kernel-export/    # PPTX/XMind/FreeMind/Excalidraw/SVG/Mermaid 导出
+│  └─ gen/                 # Tauri 生成的 Android 工程与 schema（大部分已忽略）
+└─ HANDOVER.md             # 本文档
+```
+
+规模速览：前端 54 个 TS/TSX 文件、约 28,116 行；`src-tauri/src` + `crates` 共 32 个 Rust 文件、约 19,018 行（含测试）；组件 36 个；store action 88 个；Rust 单元测试 34 个（33 通过、1 联网测试默认忽略）；前端自动化测试 0 个；源码中没有 `TODO/FIXME/HACK/XXX`。
+
+---
+
+## 4. 运行时架构与数据流
+
+### 4.1 启动
+
+`src-tauri/src/lib.rs::run()`：
+
+1. `kernel_auth::ensure_loopback_no_proxy()` 设置 loopback 直连环境。
+2. 注册 opener / dialog 插件。
+3. `setup` 中取 `app.path().app_data_dir()`（失败回退到 `dirs::data_local_dir()/jingjing-academy`），创建 `vault/`。
+4. 构造并 `app.manage(AppState { auth, llm, speech, vault, skills, runtime })`：
+   - `VaultStore::new(vault_root)`：建目录并写入 9 个内置 `SKILL.md`。
+   - 初始文档 = 第一个笔记本（若存在），否则内存占位文档（不写盘）。
+   - `CredentialManager(app_data)`、`LlmRegistry(auth)`、`SpeechService(auth, app_data)`、`SkillRegistry(vault_root, bundled_skills)`、`AcademyRuntime(app_data, auth, llm, vault, skills, initial_doc)`。
+5. 注册 47 个 Tauri 命令并 `run`。
+
+前端 `App.tsx` 挂载后调用 store 的 `bootstrap()`：并行拉取 auth、custom providers、models、runtime config、speech config、speech cache stats、telemetry、vault path、skills、notebooks；有笔记本则加载第一个并进入 `hub`（首页/笔记本聚合视图），没有则进入 `new-notebook` 向导。没有路由库，界面由 `viewMode: 'hub' | 'session' | 'new-notebook'` 切换。
+
+### 4.2 关键数据流（一轮教学）
+
+```
+React 组件 → store.sendPrompt()
+  → api.runAgentTurn(prompt, isNextStep, branchStep, onEvent, {notebookId, sessionId, assistantMsgId, images})
+      → Tauri Channel<RuntimeEvent> + invoke('run_agent_turn')
+          → lib.rs run_agent_turn：创建 mpsc 通道、tokio::spawn(runtime.run_turn)，把事件转发到 Channel
+              → AcademyRuntime::run_turn()
+                  1. 按 turn_key=session:<notebook>:<session> 注册取消令牌（同会话新请求会取消旧请求，不影响其他会话）
+                  2. 若 telemetry.context_usage_pct ≥ 75% 自动压缩当前会话
+                  3. 若「下一步」且有匹配的预取槽（notebook + session + canvas revision 一致）→ 直接重放预取事件，跳过模型调用
+                  4. PromptAssembler 组装系统提示/运行上下文/技能目录/当前教学 Skill/选择性技能
+                  5. 生成请求循环（最多 24 个子步）：LlmRegistry.stream（OpenAI 兼容或 Anthropic 协议）→ 流式 Reasoning/Text/ToolCall 事件
+                  6. 工具调用排序（commit_step / handover_control 放到同批最后）→ ToolEngine::execute_one → RuntimeEvent::ToolFinished + StudyUiEffect
+                  7. Slide/Mindmap 编辑后走「视觉自检回环」：emit VisualInspectRequired，等前端渲染截图回传，把图片/溢出诊断作为工具结果回灌给模型
+                  8. 工具执行后把事件文档持久化回原笔记本的对应会话（若用户已切走，不覆盖当前视图）
+                  9. 对话流结束 → 组装最终 assistant 消息，持久化到 canvas.json 的会话消息与 stageData
+                 10. emit TurnFinished{stepCommitted,handover,lessonCompleted}；如允许则启动下一步预取
+  ← 前端 onEvent 逐条更新 store：reasoning/text 增量、tool 记录、ui-effect（更新文档/焦点/弹出审批或提问/步骤快照）、telemetry、prefetch 状态、turn 完成等
+```
+
+`RuntimeEvent` 定义在 `kernel-runtime/src/lib.rs:70-121`；前端 `sendPrompt` 的事件 switch 在 `src/store/useAcademyStore.ts:2039-2523`；`StudyUiEffect` 的 TS 定义在 `src/types/models.ts:619-652`。
+
+### 4.3 UI Effect 的种类
+
+`canvas-mutated`（整体更新文档并自动避让重叠卡片，可能同步到当前会话）、`focus-camera`、`point-and-say`（焦点角色/口播气泡，带防抖的 `pickStableNarration`）、`trace-path`、`reveal-layer`、`step-committed`（写入步骤快照，最终步标记课程完成）、`handover-control`（打开苏格拉底多题弹窗）、`open-stage`（按需打开舞台）、`session-created` / `session-resumed`（管家创建或续讲会话）。
+
+### 4.4 会话隔离
+
+- Rust 侧 `SessionConversationState`（`kernel-runtime/src/sessions.rs`）按 `session:<notebook>:<session>` 保存 `history`、系统提示提交状态、上次上下文/技能哈希、教学模式；冷启动时从 `canvas.json` 里该会话最近 16 条 user/assistant 消息回填对话历史。
+- 每轮开始时 `snapshot_turn_doc()` 会取出该会话自己的 `stageData` 作为工作文档；工具只改这份隔离副本。结束时 `persist_turn_doc_update()` 用 `revision = max` 合并，并 upsert 消息 id，避免后台会话与当前视图互相覆盖（`sessions.rs:134-...`）。
+- 取消令牌按 turn key 精确取消，只有同会话的旧运行会被新请求打断。
+
+### 4.5 预取（Prefetch）
+
+`prefetch.rs`：一轮以 `commit_step` 结束且配置开了 `prefetchNextStep`、未被 handover/final 抑制时，在**影子文档**上后台预跑下一步（不弹审批：`approval_tx: None`，遇需审批操作按 fail-closed 处理），记录事件与结果快照。用户点下一步时若笔记本、会话、画布 revision 都匹配则直接重放，无需再调模型；否则丢弃。预取不写 vault。
+
+已知边界（静态阅读发现，建议写测试固定行为）：
+- 影子只隔离**文档与焦点**；`workspace_root` 仍是真实的 `vault/notebooks/<id>`，预取中自动放行的只读命令/已会话批准的命令仍会真实执行、写文件工具仍会真实落盘；需审批的操作则直接失败不弹窗。
+- 快速路径只把 `appended_messages` 合并进全局 `self.history`，**不更新 `session_states[turn_key]`，也不持久化预取步骤的消息与 usage**；用户接下来发自由文本/分支问句时走慢路径，读到的仍是预取前的会话历史，可能“忘掉”刚展示的下一步。前端会在 `turn-finished` 时把回放出的文本存进当前文档，但模型侧上下文并未同步。
+- 预取完成时向原 turn 的 Channel 发 `PrefetchStatus{ready:true}`；`run_agent_turn` 的转发循环要等所有发送端（包括预取任务）释放后才返回，因此前端的 `await runAgentTurn` 会被预取拖长（UI 已由事件驱动，不一定察觉）。且预取即使没有调用 `commit_step`（`committed=false`）也会把槽位标为就绪。
+- 预取不排序 `commit_step`/`handover_control` 到同批最后、不因 `conclude_now` 提前停止、不做视觉自检，因此同一步的预取结果与慢路径可能存在差异。
+
+### 4.6 学习管家（Concierge）
+
+- 前端 `normalizeDoc()` 强制每个笔记本只有 `concierge-system`（系统）与 `concierge-academic`（教务处）两个管家会话，并合并旧版本的 `conciergeMessages`/其他会话。
+- `run_concierge_turn` 走 `kernel-runtime/src/concierge.rs`，使用 `study-concierge` Skill 与管家工具（`notebook_update_overview`、`notebook_create_session`、`notebook_resume_session`、`schedule_study_task`、`list_study_schedules`、`delete_study_schedule` 等）。
+- 每轮教学 `lessonCompleted` 后，前端自动调用 `triggerSystemConciergeSync(summary)` 让「系统」管家更新首页进度。
+- 定时抽查：`App.tsx` 每 30 秒调 `checkDueSchedules()`，到点显示提醒卡片，可「立即抽查」。
+
+### 4.7 技能与提示词
+
+- `kernel-prompt::PromptAssembler`：基础身份段 + 教学法段，动态段（教学模式、分支提示等）按 `name+order` 管理；`compute_system_update()` 只输出变更段（KV-cache 友好），压缩后重建完整系统消息；`compute_runtime_context_delta()` 将当前笔记本/画布/资料/权限策略摘要作为 `<system-reminder>` 仅在变化时追加。
+- `kernel-skills::SkillRegistry`：从 vault 内置技能目录与工作区加载 `SKILL.md`（frontmatter: name/description）；支持目录渐进披露、用户显式点名调用（`$skill` 手势）和按模式注入。
+- 教学模式 → Skill：general-chat→`teach-general-chat`、canvas→`teach-canvas-step`、mindmap→`teach-mindmap-step`、slide→`teach-slide-step`、socratic→`teach-socratic-drill`、paper→`teach-paper-reading`、exam→`teach-exam-mode`、flashcard→`teach-flashcard-mode`、concierge→`study-concierge`（`kernel-vault/src/models.rs:71-83`）。
+- 9 个内置 Skill 的正文写在 `kernel-vault/src/lib.rs:79-137`（每次启动都会重写这些文件，用户若要自定义不要直接改这里，除非改源码）。
+
+---
+
+## 5. 前端要点
+
+- **状态管理**：单一 Zustand store（`src/store/useAcademyStore.ts`），没有分 slice 文件。88 个 action 覆盖导航、主题、笔记本、会话、资料、舞台、步骤、语音、配置、管家、日程等；`src/store/types.ts` 是其类型清单。
+- **数据切换细节**：每次 `mutateDocument` 会自增 `revision` 并异步 `api.saveDocument`，同时维护 `docUndoStack`/`docRedoStack`（内存中、最多 30 份整份文档、不落盘）。切换会话/笔记本前会把当前舞台同步进会话的 `stageData`（`syncWorkingStageIntoSession`）。`openNotebookHub` 会把当前会话刷回后再离开会话。核心不变量：`CanvasDocument` 顶层的 cards/edges/mindmap/slideDeck/examPaper/flashcardDeck/steps/branches/pinTags/inkStrokes 是“活跃会话工作副本”，`sessions[].stageData` 才是各会话自己的快照；`StudySession.activeStage` 决定实际渲染哪个舞台（`SessionView.tsx:455-482`），`activeTab` 只写不读（旧版 Tab 语义已死）。
+- **前端兼容旧数据**：`normalizeDoc` 负责给旧会话补齐 `stageData`、修复/合并学习管家会话、补空数组。
+- **浏览器预览模式**：`src/api/kernel.ts` 的每个函数在 `!isTauriRuntime()` 时返回 mock 数据，`sendPrompt` 也在非 Tauri 下走模拟回复（按关键词拉起舞台）。因此 `pnpm dev` 可以看 UI，但**不会调用任何模型/后端**。
+- **主题**：Material 3 动态色（`src/theme/m3Theme.ts`，初始种子色 `#365899`，默认暗色）。`setTheme` 只修改内存状态和 CSS 变量，**不持久化**。
+- **消息/事件流**：`sendPrompt`（`useAcademyStore.ts:1821-2557`）先把新附件存入 vault 并插入 user/assistant 占位消息，再通过 Tauri `Channel<RuntimeEvent>` 接收事件；switch 在 `:2039-2523`，处理 reasoning/text 流、tool-started/finished、所有 `ui-effect`、telemetry、prefetch 状态、compaction、审批、提问、视觉检查请求、turn-finished（完成时自动触发系统管家同步）与 error。`run_concierge_turn` 的回调是另一套更精简的 switch（`:2794-2871`），只处理文本、工具、部分 ui-effect、swarm/ask/visual/error；两套逻辑没有共享 reducer。正在查看其他笔记本或切走的事件会被丢弃/不写入当前视图（后台托管仅对同一笔记本的会话有效）；`workspace` 不可见时 `turn-finished` 只 toast 不保存。
+- **审批/提问交互细节**：`respondCommandApproval`/`respondAskUser` 都是先清空 pending 再调用后端，调用失败只 toast、原请求无法重试（`useAcademyStore.ts:1360-1379`）；`handover_control` 不是 pendingQuestion，而是置 `handoverActive` 并打开苏格拉底弹窗，提交时拼成新的 `sendPrompt` 回合发给模型（`socratic.ts:112-146`）。`ask_user` 提交走 `resolve_ask_user`。视觉检查由 `visualRender.ts` 用离屏 Canvas 近似绘制舞台/PDF 页（不是真实 DOM 截图）并附布局诊断后自动 `resolve_visual_inspect`。
+- **学习管家编排**：Hub 主输入固定发给 `concierge-academic`；系统同步（新建笔记本初始化、课程完成、交卷、闪卡通关）走 `concierge-system`。管家 `session-created`/`session-resumed` 效果先暂存在局部变量，回合结束后的前端代码再创建/打开会话并发起首轮（`useAcademyStore.ts:2894-2937`、`2942-3103`）；如果同一回合产生多个自动打开效果，只保留最后一个。定时抽查只在应用打开且该笔记本已加载时由 `App.tsx` 每 30 秒轮询，触发后由前端 `startNewSession` 发起抽查，不是系统级后台定时器（`useAcademyStore.ts:3162-3186`）。
+- **Step 引擎**：`enterStepMode`/`jumpToStep` 基于 `StepSnapshot` 回放；但快照只保存 cards/edges/focus，跳步时只替换 `doc.cards/edges`，导图/Slide/试卷/闪卡/手写不会回退（`useAcademyStore.ts:1803-1819`）；`steps.length` 被当作“最大步号”，重复 stepIndex 或删除步骤时容易错乱。`StepAutoController` 可按字幕/TTS 估算自动推进，开关是唯一写 localStorage 的设置；`branch` 只体现在消息标签（`branchLabel: Step N.1`）与传参，前端不写 `branches`（后端也不写）。
+- **主要视图/组件**（`src/components/`，36 个）：
+  - 外壳：`Sidebar`、`TopBar`、`TelemetryBar`、`AppContextMenu (1119 行)`、`SettingsView (1635 行)`、`NotebookHubView (1313 行)`、`NewNotebookView`。
+  - 会话：`SessionView`、`ChatDrawer`、`UnifiedComposer`（761 行，输入/附件/语音/模型选择）、`StudyConciergeCard`、`StepControlBar`、`StepAutoController`、`StageActionControls`、`CompanionAvatar`（含 8 种姿态）。
+  - 舞台：`CanvasWorkspace (1214 行)`、`MindmapView (1057 行)`、`SlideEditorView (2272 行)` + `slide/slidePresets.tsx`、`ExamStageView (688 行)`、`FlashcardStageView (1418 行)`、`OutlineView`（已定义但**从未挂载**，`WorkspaceTab` 里的 `outline` 永不渲染）。
+  - 交互卡片/弹窗：`SocraticQuestionModal`、`AskUserCard`、`CommandApprovalCard`、`CreateResourceModal (743 行)`、`MaterialViewerModal (796 行)`、`InkAnnotationStudio (1076 行)`（手写/荧光笔/形状 + 贴纸）、`NoteEditorModal`、`SwarmPanel`、`ModelAndEffortControls`、`ReasoningEffortSlider`、`StageMarqueeOverlay`、`CanvasRulerOverlay`、`PinTagNode`、`MessageAttachmentsRow`。
+  - Markdown/公式：自研轻量 `MathMarkdown`（不使用 marked）；文本先 HTML 转义再拼生成的 HTML，KaTeX `trust:false`，因此常规内容注入风险低。但 `FlashcardStageView.tsx:78` 直接把模型生成的 `illustrationSvg` 用 `dangerouslySetInnerHTML` 渲染，**没有净化**，属于潜在 XSS 面，建议后续加白名单/净化。
+- **工具审批/提问闭环**：后端事件 → store 的 `pendingApproval` / `pendingQuestion` → `CommandApprovalCard` / `AskUserCard`（或 `SocraticQuestionModal`）→ 用户操作 → `api.resolveCommandApproval/resolveAskUser`。注意 pending 只有单槽位，多个并发审批/提问会互相覆盖。
+- **各舞台实现边界**（详见代码，接手前需知道）：
+  - Canvas：React Flow 拖拽/连线/标签/撤销重做/自动排版/手写层/框选提问；笔迹按屏幕像素存（`inkStrokes`），不随画布缩放/平移变换，缩放后会错位。
+  - Mindmap：d3-hierarchy 自动布局（右向/双向/向下三种），无持久化节点坐标，拖拽不保存；键入逐字符触发整份文档保存。
+  - Slide：固定 1920×1080 逻辑画布，按容器缩放；主题（paper/academic/dark）存在组件本地 state，不进文档；拖拽/缩放每个 pointermove 都 mutateDocument，逐次全量 IPC。
+  - Exam：答题/计时/客观题本地自动判分，主观题通过 AI 工具回填；倒计时到 0 不自动交卷、刷新丢计时；筛选只影响题号网格。
+  - Flashcard：四选一/拼写/翻转/复习计划子模式，本地 SM-2 更新；**本地队列与错题不持久化**，卸载重进从全部卡开始；`reviewPlan` 的每日限额/提醒时间未接入调度，通关同步总是 now+24h。
+- **资料/标注**：PDF.js 由 `pdfEngine.ts` 自挂 worker；`MaterialViewerModal` 支持 PDF 逐页 canvas、图片、docx/pptx 文本分页、便签、手写标注，标注 350ms debounce 保存且无显式 flush；标注中的手写坐标同样按屏幕像素存，缩放后会错位。舞台框选截图（`stageCapture.ts`）是用 Canvas 手绘的近似图（非真实 DOM 截图）。
+- **前端测试与 lint**：package.json 没有 test/lint 脚本，实际也没有测试文件。
+- 其他现状：`autoAdvanceStep` 是**唯一**写入 localStorage 的设置（key `jj_auto_advance_step`）。
+
+---
+
+## 6. Rust 内核各 crate
+
+### 6.1 kernel-runtime（核心，最该先读的文件）
+
+`AcademyRuntime` 字段见 `kernel-runtime/src/lib.rs:192-221`：配置、当前文档、焦点、历史、会话状态表、取消令牌表、预取槽、审批/提问/视觉检查的 gate、技能注册表、工具引擎等。
+
+关键行为（均以实际代码为准）：
+- 一轮最多 **24 个子步**，流式解析后用 `BlockAssembler` 组装消息；调用失败时最多重试 3 次（退避 500ms 起、上限 10s）；若模型不支持图片但请求里有视觉检查图片，则剥离图片重试一次（保留文字诊断）。
+- 模型输出上限按思考强度：off 8192 / minimal 12288 / low 16384 / medium 24576 / high 32768 / xhigh 49152 / max 65536（`lib.rs:163-173`）。
+- `commit_step` / `handover_control` 在同批工具调用里被排到最后执行，确保同批的 `stage_point_and_say` 等先生效。
+- 工具执行中若 `open_teaching_stage` 切换舞台，会**中途切换教学模式**、更新 cfg、切换工具子集，并把新 Skill 排到本轮所有 tool_result 之后再注入（避免 Anthropic 协议下 tool_result 未配齐导致 400）。
+- 视觉自检：Slide 或 Mindmap 修改后（非本轮结束）请求前端渲染截图与布局诊断，最多 4 页/次的读取等限制由工具侧与 `visual_feedback.rs` 控制，结果回灌模型用于自我纠错。
+- 每轮结束会同步最长的口播气泡到最终快照；若 `lesson_completed` 置 `Celebrating` 姿态。
+- 自动压缩：`context_usage_pct >= 75%` 时调 `compact_session()`；`compact_session()` 支持指定 notebook/session，否则用当前；`clear_session_state` 取消并清掉某会话内存态。
+- **注意**：`context_usage_pct` 是按 1,048,576 固定窗口算的（`lib.rs:1384-1385`），对上下文窗口较小的模型会不准确。
+- 每个应用进程有一个 `sessions/<uuid>.jsonl` 事件日志（不是按对话拆分）；telemetry 写入 `telemetry.json` 与 `telemetry_history.jsonl`。
+- `RuntimeConfig` 字段：provider、model、reasoningEffort、prefetchNextStep、proactivity、teachingMode、permissionPreset、selectiveSkills、webSearchProvider。**`update_config()` 只改内存与受影响的 telemetry，没有持久化文件**（`lib.rs:358-368`）。
+
+### 6.2 kernel-tools
+
+- 工具 schema 在 `kernel-tools/src/schemas.rs`，共 36 个；`TeachingMode::allowed_tools()`（`kernel-vault/src/models.rs:85-...`）决定每种模式注入哪些工具，例如 general-chat 不给画布写入工具，只给 `open_teaching_stage`、读取类、搜索、Python、ask_user 等；canvas-step 才有 `canvas_upsert_card`/`canvas_connect`/`run_command` 等。**这个白名单只筛掉发给模型的 schema，不限制执行**：`ToolEngine::dispatch()` 对全部 36 个工具名都能执行（`kernel-tools/src/lib.rs:184-265`）。因此一旦模型被提示注入（例如来自网页/资料的不可信文本）而猜中未暴露的工具名，隐藏工具仍可被调用——权限边界不能依赖这个白名单。
+- 工具按用途分：
+  - 首页/进度：`notebook_update_overview`。
+  - 舞台控制：`open_teaching_stage`、`stage_point_and_say`、`stage_trace_path`、`stage_focus_camera`、`commit_step`、`handover_control`。
+  - 画布：`canvas_upsert_card`、`canvas_connect`；导图：`mindmap_upsert_node`；Slide：`slide_create_deck`、`slide_upsert_block`；试卷：`exam_create_paper`、`exam_grade_submission`；闪卡：`flashcard_create_deck`、`flashcard_upsert_card`。
+  - 读取：`stage_read_canvas/mindmap/slides/exam/flashcards`、`notebook_read_state`、`read_study_file`、`read_pdf_pages`。
+  - 知识与执行：`web_search`、`web_fetch`、`run_python`（桌面=系统 Python，Android=内置 RustPython；有超时但不经审批）、`run_command`（PowerShell / sh，审批网关）、`ask_user`、`swarm_dispatch`（最多 5 个并发子代理）、`skill`。
+  - 管家：`notebook_create_session`、`notebook_resume_session`、`schedule_study_task`、`list_study_schedules`、`delete_study_schedule`。
+- 工具结果超长会被首尾截断（`execute_one` 里的 max_inline_chars 逻辑）。
+- 审批/权限：
+  - `PermissionPreset`: `read-only-safe`、`workspace-write`（默认）、`full-access`、`strict-silent`，映射到 `(SandboxMode, ApprovalPolicy)`（`permissions.rs:24-88`）。
+  - 风险分级 `CommandRisk`: `safe-read-only` / `workspace-mutation` / `outside-or-network` / `destructive`；`ApprovalGate::evaluate(cmd, cwd, workspace_root)` 给出 Allow / RequireApproval / Deny。判定顺序（`permissions.rs:260-373`）：空命令拒绝 → 破坏性子串一律要求审批（静默模式直接拒绝，FullAccess 也不豁免）→ **工作区内“纯只读”命令直接放行（所有预设）** → 出界/网络/敏感路径子串（FullAccess 放行，静默拒绝，其他要求审批）→ cwd 在工作区外（非 FullAccess 需审批/静默拒绝）→ FullAccess 放行 → WorkspaceWrite 下已记住的会话前缀放行 → 静默模式拒绝 → 其余要求审批。
+  - 审批决定 `allowed-once` / `allowed-session`（按命令前缀记住，如 `python`、`powershell` 或 `git status` 两词键，粒度较粗，例如批准过任意 `python -c ...` 后同类都会放行）/ `rejected`；命令审批等待 120 秒超时即拒绝；`ask_user` 等待最长 900 秒；审批与执行写入 `command_audit.jsonl`。`session_allowed` 是**整个应用共享的内存列表**，不按笔记本/会话隔离、持久化或提供清理入口（`clear_session_grants` 无调用者）。
+  - **重要安全边界**：这里的 "sandbox" 只是策略层字符串分类，`run_command` 实际是 `powershell.exe -Command` / `sh -c` 执行（带超时与审批），**不是 OS 级文件/网络/进程隔离**；只检查启动 cwd 与命令文本，不约束命令内部的 `cd`/绝对路径/脚本内容。只读快路在敏感路径检查之前返回（第 2 步先于第 3 步，`permissions.rs:296-319`），因此像 `type C:\Users\...\.ssh\id_rsa` 这类语法上“只读”的命令在工作区内无需审批；`git` 只检查第二个词（`git branch -D` 也会被当作只读），`rg --pre` 等可执行外部命令；大量字符串/变量/编码绕过可能。`full-access` 意味着除高危强拦截外常规命令自动放行。工具说明里的 "DSH 权限拦截" 指模拟 DSH 语义，并未真正接入 DSH 的沙箱机制。
+  - **`run_python` 不经过审批门**（`kernel-tools/src/lib.rs:1223-1258`），只有 `run_command` 调用 `ApprovalGate::evaluate`。`run_python` 在桌面端实际是用系统 `python`/`py`/`python3 -c` 执行代码（无 Python 时会报错），在 Android 上才使用进程内 RustPython 3.12（`embedded_python.rs:14-91`；RustPython 依赖仅在 `target_os = "android"` 下引入，见 `kernel-tools/Cargo.toml:22-25`）。所以 StrictSilent/WorkSpace 权限档并不能阻止模型通过 `run_python` 写文件、联网（只要该模式暴露了该工具）；输出里的 `runtime: embedded-python-3.12 (RustPython)` 在桌面端也是不准确的固定文案。Android 线程内 Python 超时只是不再等待，线程无法被取消。
+  - 其他无审批的门：`web_search`/`web_fetch` 可在所有模式下出网；`web_fetch` 的最终回退会对任意 URL 直接 GET、不检查状态码/类型/大小、无 SSRF 防护（`web_search.rs:269-313`），抓取内容是进入提示词的不可信文本；上述特征使其成为数据外传与提示注入的入口。Concierge 回合只有 `ask_user` 通道，预取回合 `approval_tx/ask_user_tx` 均为 `None`（需审批的操作直接失败），但 `run_python`、只读快路和已会话放行的命令仍可真实执行。
+- web 搜索 provider：`auto`（配了 DeepSeek 时用 DeepSeek，否则 AnySearch 匿名兜底）、`anysearch`、`deepseek-official`（具体端点与实现见 `web_search.rs`）。
+
+### 6.3 kernel-llm
+
+- Provider：`deepseek-official`（Anthropic Messages 协议，端点默认 `https://api.deepseek.com/anthropic`，可用 `DEEPSEEK_BASE_URL` 覆盖）；`opencode-go`（base URL 可在设置里改，默认 `https://opencode.ai/zen/go/v1`，按模型协议走 Anthropic 或 OpenAI 兼容）；以及用户自定义 Provider（id 以 `custom-` 开头，协议二选一）。
+- 模型发现：内置了若干静态模型描述，并在 `discovery.rs` 里调用各 provider 的 `/models` 获取（含思考强度/上下文长度等推断）；`LlmRegistry` 缓存模型列表，auth/config 变更时 `invalidate_models_cache()`。`probe_provider_models` 用于设置页"拉取模型"。
+- 流式：`openai.rs` 与 `anthropic.rs` 分别解析两家的 SSE 事件流，统一成 `StreamChunk`（ReasoningDelta/TextDelta/ToolCallStart/ToolCallDelta/Usage 等）；`stream()` 按 provider 分流。Anthropic 的历史消息要求 tool_result 紧随对应 tool_use，见运行时注释。
+- 思考强度到 `max_tokens` 的映射在 runtime；模型可选 effort 由 `ModelDescriptor.supportedEfforts` 与前端 `resolveEffortForModel` 约束。
+
+### 6.4 kernel-auth
+
+- 凭据优先级：OS Keyring（service `com.jingjing.academy`）→ 可选读取 `~/.dsh/.credentials.yaml`（或 `DSH_HOME/.credentials.yaml`，默认开启 `read_dsh_compat=true`）→ 环境变量（`DEEPSEEK_API_KEY`、`OPENCODE_API_KEY`）。DeepSeek 账号 grant 也存在 keyring 或 DSH 兼容文件里；显式退出登录会写 `auth_prefs.json` 防止又被 DSH 兼容自动登录。
+- Keyring 失败时回退到 `<app_data>/.secrets.json`，**这是明文 JSON**（代码注释称 "encrypted-dir fallback"，但实现只是读 JSON 文件）；桌面通常走 keyring，移动端/无 keyring 环境会落到这里。
+- `custom_providers.json` 存自定义 provider 定义（不含 key，key 用 `custom_provider_key_ref(id)` 存 keyring/回退文件）。
+- `auth_prefs.json` 存 `read_dsh_compat`、`opencode_base_url`、`deepseek_account_signed_out`。
+- DeepSeek 账号 OAuth：`start_deepseek_oauth()` 在 `127.0.0.1:0` 起本地回环监听，`redirect_uri=http://127.0.0.1:<port>/oauth/callback`；向平台换取 `authorize_url`/`authorize_id`，浏览器打开后等待回调并换取 token；入参校验 authorize URL 必须为 `platform.deepseek.com/dsh/authorize`；有取消流程。OAuth 进行中状态由 `oauth_in_progress` 暴露。
+- OAuth 细节：PKCE S256（32 字节 verifier），`POST https://platform.deepseek.com/auth-api/v0/dsh/auth_init` → 浏览器授权 → 回环回调（超时 600 秒，只 accept 一次，state 常量时间比较，收到错误/不匹配即结束）→ `POST /auth-api/v0/dsh/auth_exchange` 换 token；grant 仅含 `{version, token, issuer, email?, display_name?}`，**没有过期时间/refresh token**；跨重启靠 keyring/DSH 文件里的 grant。取消调用 `auth_cancel`；登出时只有来源为 App keychain 的 grant 才尝试远端注销，不会动用户的 `~/.dsh` 文件。`x-client-version` 请求头硬编码 `0.1.0`，与包版本 0.1.11 不一致。
+- **凭据发送边界（重要）**：`authorize_provider(provider, endpoint_url)` 只对 `deepseek-account` 校验 origin；`deepseek-official`（API key 或账号 grant 回退）、`opencode-go`、custom 均**不校验目标 origin**。配合 `probe_provider_models`（设置页“拉取模型”）：当不传 `api_key` 但传已有 `provider_id` 时，会用该 provider 已存凭据给任意传入的 `base_url` 发请求（`kernel-llm/src/lib.rs:311-343` → `kernel-auth/src/lib.rs:711-816`）。此外 custom provider 的 `base_url` 只做 trim，不校验 scheme/host；`DEEPSEEK_BASE_URL` 环境变量可改端点。在 WebView 内容被注入/被攻破时，这是可外带已存密钥的攻击面，建议收紧 URL/origin 绑定（详见 §8）。
+- keyring 写入成功后不会清除旧的 `.secrets.json` 残留值；若之后 keyring 不可用，会读回旧 key。`AuthStatusView.storageBackend` 无论实际是否落到明文回退文件，都报告 OS Keychain / Mobile Secure Store。
+- `build_http_client(with_tools_origin, timeout)` 处理系统代理与 loopback 直连；`ensure_loopback_no_proxy()` 修改 NO_PROXY 环境变量以覆盖 localhost/127.0.0.1/tauri.localhost 等。
+
+### 6.5 kernel-vault
+
+- 根：`<app_data>/vault`。索引 `vault/notebooks.json`；笔记本目录 `vault/notebooks/<notebookId>/`：
+  - `canvas.json`：完整 `CanvasDocument`（含各会话 `stageData`、steps、messages 等）。
+  - `cards/<cardId>.md` 与 `sessions/<sessionId>/cards/<cardId>.md`：卡片 Markdown 正文单独存文件，加载时回填进 `canvas.json` 对应卡片（`load_notebook` 优先用当前活动会话的 cards，旧数据回退 `cards/`）。
+  - `sources/`：导入/上传的学习资料原件（重命名加 6 位随机前缀防重名；文件名非法字符替换为 `_`）。
+  - `annotations/<sourceId>.json`：学习资料手写/便签标注（`MaterialAnnotationFile`）。
+  - 笔记本目录本身就是工具的 `workspace_root`（`notebook_workspace_dir`）。
+- 支持的资料：文本/代码/Markdown/CSV/JSON/YAML/HTML 等直接读；`.docx`/`.pptx`/`.xlsx` 用 zip 解包解析 OOXML；`.pdf` 做基础文本提取；图片存原件并返回元数据。`load_study_material_view` 对 PDF/图片返回 `binaryBase64` 给前端 PDF.js/图片渲染，对 docx/pptx 返回解析出的 sections，其余返回文本。提取细节见 `extractors.rs`。
+- 抽取能力边界（别被格式列表骗了）：
+  - PDF 的 `extract_basic_pdf_text` 只是把整个 PDF 当 lossy 字符串、抓未压缩内容里 `(...)` 字面串，上限约 30 KB；**不做 Flate 解压、CMap/ToUnicode、对象流处理，扫描件/压缩 PDF 基本提取不到文本**——这也是产品提供 `read_pdf_pages` 视觉读页的原因。
+  - DOCX 按 `</w:p>` 拆段、每 18 段伪分页，表格/图片/页码都没有；PPTX 枚举 `ppt/slides/slideN.xml` 并猜同号 notes，无表格；XLSX 把 sharedStrings/工作表字符串直接拼接，丢单元格结构；`odt/ods/odp` 进入分支但实际返回空。
+  - 无 OCR；资料元数据/原件都保存在 `sources/`；标注保存的 `sourceId` 只做字符串 join，不校验存在性。
+  - 提取用的 ZIP/XML 读取无大小/解压上限（存在 zip bomb/超大文件占满内存的风险）；上传/导入无大小限制。
+- 写入大多是同步 `std::fs::write`，无原子替换/锁；`revision` 用于前端与运行时合并判断，但不是乐观锁。备份/损坏恢复能力弱，需注意。
+- 路径校验不完整：`delete_notebook` 会拒绝空 / `/` / `\` / `..`，但 `load_notebook`/`save_notebook`/`notebook_workspace_dir`/标注保存都直接 join `notebook_id`、`source_id`，未做同等校验；`save_document` 接受前端传来的任意 `CanvasDocument.id`。在 WebView 被攻破的场景下可能读写 vault 之外路径。
+- 删除笔记本：移除目录与索引项；`delete_notebook` 运行时命令会返回下一个可加载文档。
+
+### 6.6 kernel-speech
+
+- `SpeechConfig` 存 `<app_data>/speech_config.json`（默认 ttsVoice `stella`、缓存开启、本地 ASR/TTS URL 等，见前端 mock 默认）。
+- ASR/TTS providers：`deepseek-official`（走 `https://api.deepseek.com/v1/tools/asr` / `/v1/tools/tts`，OAuth/API key 授权）、`local-api`（OpenAI 兼容的本地服务，Bearer localApiKey）、`edge-tts`（仅 TTS，第三方 Edge TTS WebSocket + DRM 实现，见 `edge_tts.rs` / `edge_tts_drm.rs`）。
+- 缓存：`<app_data>/cache/speech/asr/<sha>.json`、`tts/<sha>.bin` + `.mime`；按文本/voice/provider 哈希；设置页可清空并查看统计。已知小问题：哈希键混入了与当前 provider 无关的 `local_tts_model`/`local_asr_model`；`tts_entries` 把 `.mime` 也计成一条（统计翻倍）；无 TTL/容量上限；ASR 缓存键不含本地 URL。
+- ASR 输入是 WAV 字节（前端 `audio.ts` 负责录音编码），TTS 返回 base64 音频，前端 `playBase64Audio` 播放；可配置 `autoReadStepBubble`。
+- `edge_tts.rs` 是逆向实现的微软 Edge Read-Aloud WebSocket 客户端（非官方接口）；`edge_tts_drm.rs` 不是内容解密，而是生成 `Sec-MS-GEC` v2 请求签名，硬编码了 TrustedClientToken 与 Chromium 版本 `143.0.3650.75`。这类接口/常量随时可能失效，唯一联网测试 `live_edge_tts_synthesis_returns_mp3` 被 `#[ignore]`，CI 不会发现失效。
+- 隐私/配置注意：`get_speech_config` 把 `localApiKey` 原文返回给 WebView；所谓“本地 API”不要求 URL 为 loopback，localApiKey 会以 Bearer 发给配置的任意 URL；TTS 文本会发给所选 provider（Edge 即微软）。
+
+### 6.7 kernel-export
+
+- `export_artifact(format, output_path)`（Tauri 命令）读取当前运行时文档并按格式写出：
+  - `pptx`：`kernel-export::export_slide_deck_pptx`（自实现 OOXML zip）；
+  - `xmind`：`export_mindmap_xmind`；`mm`：FreeMind XML；
+  - `excalidraw`：`export_canvas_excalidraw`；`svg`：`export_canvas_svg`；`mmd`/`mermaid`：`export_canvas_mermaid`。
+- 前端 `exportArtifactWithDialog` 用 dialog 的 `save` 选择路径；`pdf` 实际调用 `window.print()`。
+- 导出全部基于当前 `AcademyRuntime.document`，**不是**当前查看的某个会话快照（用户若在 Hub 或多会话间切换，需留意导出内容）。
+- 导出是简化手写 exporter，能打开但不等于完整保真：PPTX 只支持有限 Markdown（不渲染 LaTeX），webp 等图片会按 PNG 误标嵌入；SVG 只画卡片标题与边框、不画正文/公式/导图/幻灯片；Mermaid 注释提到导图但实际只导画布 flowchart，标题中的换行/括号等未转义；Excalidraw 只导顶层卡片与边；XMind/FreeMind 导出的导图不包含卡片/幻灯片。仅有检查 ZIP 成员存在与文本包含的单测，未用真实 Office/XMind 应用打开验证。
+
+### 6.8 kernel-skills / kernel-prompt
+
+见 §4.7。补充：`SkillRegistry::new(Some(vault_root), vec![], Some(bundled_skills_dir))`；目录型 Skill 与 `SKILL.md` 兼容；对未知名/不存在 Skill 的处理见 `kernel-skills/src/lib.rs`。
+
+---
+
+## 7. 数据存放与安全
+
+### 7.1 `app_data` 文件清单（Windows 通常为 `%APPDATA%\com.jingjing.academy\`）
+
+| 路径 | 内容 |
+|---|---|
+| `vault/notebooks.json`、`vault/notebooks/<id>/canvas.json`、`cards/`、`sessions/<sid>/cards/`、`sources/`、`annotations/` | 全部学习数据（见 §6.5） |
+| `vault/bundled-skills/<name>/SKILL.md` | 9 个内置技能，启动时重写 |
+| `custom_providers.json` | 自定义模型提供商定义 |
+| `auth_prefs.json` | 是否读取 DSH 凭据、openCode base URL、账号是否显式退出 |
+| `.secrets.json` | keyring 不可用时的**明文**密钥回退文件 |
+| `.anonymous-user-id` | 匿名设备标识 |
+| `speech_config.json`、`cache/speech/{asr,tts}/` | 语音配置与缓存 |
+| `sessions/<uuid>.jsonl` | 每个应用进程一份的模型消息日志（含还原用消息） |
+| `telemetry.json`、`telemetry_history.jsonl` | 用量统计 |
+| `command_audit.jsonl` | 命令审批审计 |
+
+### 7.2 安全注意
+
+- 后端 `run_command` 的权限档只是策略判定，不是系统级沙箱；`full-access` 下除高危命令外自动放行，工作目录可被工具参数 `cwd` 覆盖（受 gate 评估但非强隔离）。`run_python`（桌面系统 Python）与 `web_search`/`web_fetch` 不经权限门，工具白名单也只筛 schema 不限制 dispatch；`strict-silent` 因而并不严格。详见 §6.2 与 §8-A。
+- CSP 为 `null`，WebView 同时允许 opener/dialog 插件；`additionalBrowserArgs` 为本地开发方便显式禁用了代理并绕过 loopback。结合工具命令 `probe_provider_models` 可把已存密钥发往任意 base URL，若 WebView 出现 XSS（见下条），影响会被放大；应补 CSP 并收紧 IPC 输入。
+- 通知/调度/预览等仅在前端进程中生效；“界面看起来有”不等于有后台能力（见 §5 各舞台边界与 §8-A 第 20 条）。
+- `.secrets.json` 明文；DeepSeek OAuth 回环监听为一次性随机端口，流程中有 URL 校验与取消逻辑，但任何本机进程理论上可访问回环回调端口（需评估是否可接受）。
+- AI 生成的闪卡 SVG 未净化就注入 DOM（`FlashcardStageView.tsx:78`）；自研 Markdown 渲染器一般安全，但也应加回归测试。
+- 学习资料原件会复制进 vault 的 `sources/`；导入时只清理了文件名字符，读取时由 AI 工具按 sourceId 定位；路径穿越风险主要看 `read_tools.rs` 里的路径校验，建议后续审计。
+- 所有数据都在本地，无云同步/账号后端（除了模型与搜索/语音 API 调用）。
+
+---
+
+## 8. 风险、技术债与待办（按优先级）
+
+### A. 静态审查发现的高风险问题（按影响排序，建议先写复现测试再修）
+
+以下来自对 `kernel-runtime`/`kernel-tools`/`kernel-auth`/`kernel-llm`/`kernel-vault` 与前端 store/components 的逐行阅读，条条有代码依据，但**没有动态复现**；接手后应先用 fake LLM 或真实模型写最小复现。
+
+1. **同 notebook 内切换会话缺少 epoch 隔离**。真正的会话隔离靠 `session_states[turn_key]`，但 `self.document`、`self.history`、`self.focus`、单个 `prefetch_slot` 都是全局单例。`set_document()`（前端 `saveDocument`）只失效预取，不会 `history_epoch++`（`kernel-runtime/src/lib.rs:491-496`）；只有 `switch_notebook` / `reset_conversation` / 删除当前笔记本会 bump（`lib.rs:498-547`）。而前端 `openSession` 只调 `saveDocument`，`resetConversation` 这个 Tauri 命令在前端**没有任何调用点**（grep 全仓库仅定义）。因此：在会话 A 发起一轮后切到同笔记本的会话 B，A 的旧轮次结束时若 `history_epoch` 未变仍会覆盖全局 `history/focus`，并可能在 B 的 live document 上触发/消费预取。建议：会话切换也 bump epoch（或彻底改成每会话独立上下文），前端 `openSession` 调 `resetConversation` 或等价新命令。
+2. **预取快速路径与会话状态不同步**（详见 §4.5）。`buffer.appended_messages` 只并入全局 `self.history`，不更新 `session_states`，也不持久化预取消息/usage；下一轮慢路径会用旧历史；快速路径不校验 epoch。排查“模型忘掉刚讲的步骤/重做下一步”时首先看这里；必要时先默认关闭 `prefetchNextStep`（Rust 默认开启）。
+3. **取消是协作式的，旧轮次仍可能落盘**。`cancel_turn` 只触发 token，不 join/中断正在执行或等待审批/提问/视觉响应的任务，也不阻止旧任务稍后调用 `persist_turn_doc_update`、写 `session_states` 或发 `TurnFinished`；`clear_session_state` 后旧任务仍可能把已删会话的状态重新插入（`sessions.rs:86-132`）。run_id 只保护取消表项的清理，不保护持久化。
+4. **LLM 流中途出错被当作正常 EOF**。流内 `Err` 只发 `Error` 事件并 `break` 内层循环，随后仍会对已累计的部分消息调用 `into_message()`、继续执行已收到的工具调用并进入下一子步（`lib.rs:1393-1402`）；`run_with_retry` 只重试“建立流”阶段的错误（`lib.rs:1726-1746`），不重试已开始的流。`run_concierge_turn` 同样处理，且建流失败早退时不会保存本轮已产生的 assistant/tool 消息。
+5. **整文档 last-write-wins 与吞错误**。前端每次 `mutateDocument`/`openSession` 都把整份 `CanvasDocument` 通过 `save_document` 写回；Rust 后台轮次对非当前笔记本是 load→apply→save 无锁流程（`sessions.rs:207-218`、`271-282`）；`save_notebook` 直接 `std::fs::write` 无原子替换/锁/fsync，且大量 `let _ = save_notebook(...)` 吞掉 I/O 错误。同 notebook 的后台会话与前端保存可能互相覆盖；崩溃可能留下截断的 JSON/MD。`revision = max` 不是冲突检测。
+6. **压缩（compaction）只存在于内存且很激进**。压缩结果只写回 `session_states`；进程重启后仍从 `canvas.json` 最近 16 条消息重建原始历史，压缩白做。压缩保留“首个 system + 摘要 + 任意最后 4 条消息”，**不校验 role/tool_call 配对**（尾部若从 tool_result 开始，Anthropic 等协议会 400）；触发阈值用全局 telemetry 且 `context_usage_pct` 固定按 1,048,576 窗口算（`lib.rs:1377-1388`、`900-910`），后台/其他会话也可能触发；telemetry 的 provider/model/effort 在启动时被重置为默认。所谓 “extractive fallback” 实际只是固定中文句子（`lib.rs:681-697`）。
+7. **branch（Step 分支追问）是半成品**。`branch_parent_step` 只做三件事：禁用预取快速路径、追加 `mode:branch` 系统提示段（“不要推进主线 Step”）、给最终 assistant 打 `branch_label`（`lib.rs:967-977`、`1671`）。runtime **从不写 `CanvasDocument.branches`**；分支与主线共用同一会话历史/工具集/工作文档，分支里的模型仍可调用写工具甚至 `commit_step` 改动主线。`branches` 字段在前端也永远为空。
+8. **路径与 IPC 输入校验不完整**（见 §6.5）：`load_notebook`/`save_notebook`/`notebook_workspace_dir`/`save_material_annotations` 不校验 id 中的路径成分；`save_document` 接受任意 id。建议统一做白名单/路径规范校验。
+9. **已存密钥可被发往任意主机**（见 §6.4）：`probe_provider_models` + `authorize_provider` 的 origin 校验缺口；应给所有 provider 的已存凭据绑定允许的端点（含 `DEEPSEEK_BASE_URL` 覆盖场景），`probe` 复用已存凭据时只能发往已配置且校验通过的 base URL。
+10. **流式/视觉自检的其它边界**：视觉自检等待 6 秒（slide/mindmap）或 30 秒（PDF），超时静默跳过、不感知取消；`slide_create_deck` 固定只渲染前 4 页；同批含 `commit_step` 时跳过视觉自检；预取完全不跑视觉自检；PDF 请求不再传 base64 但响应仍回传整页图片。`ask_region_pin` 无取消/重试/超时，`thumbnail_data_url` 把原图 base64 永久写进 `canvas.json`，若目标会话不存在或无 `stage_data` 则 pin 会“成功但丢失”。
+11. **工具白名单不是授权（潜在提示注入放大）**：`TeachingMode::allowed_tools()` 只过滤模型可见的 schema；`dispatch()` 能执行任何已实现工具（`kernel-tools/src/lib.rs:184-265`）。模型本可调用未暴露的 `run_command`/`run_python`/`web_fetch` 等，尤其是提示中已出现这些工具名时。修复方向：在 `execute_one` 按当前模式二次校验工具名，或给隐藏能力加独立开关。
+12. **审批外的高危执行面**：`run_python` 完全不经审批且桌面端就是系统 Python；`web_search`/`web_fetch` 不受权限预设约束，`web_fetch` 无 SSRF/响应体限制。也就是说 `strict-silent` 并不能挡死写入/联网。详见 §6.2。
+13. **只读快路的越界读取与会话前缀过粗**（§6.2）：工作区内只读命令在敏感路径检查前直接放行（`permissions.rs:296-319`），可读任意用户文件的 `type`/`get-content` 等都会被放行；会话记住的命令前缀（如 `python`、`powershell`）范围远大于弹窗展示的命令，且授权是全应用共享内存态。
+14. **AI 生成 SVG 未净化 + CSP 为空 → 存储型 XSS 风险**：闪卡 `illustrationSvg` 直接 `dangerouslySetInnerHTML`（`src/components/FlashcardStageView.tsx:78`），CSP 为 `null`；在 Tauri 中 XSS 可调用所有暴露的 Tauri 命令，结合第 9 条的凭据外发面，是应优先处理的安全链路。需做 SVG 白名单净化、增加 CSP，并收紧 IPC 命令的输入校验。
+15. **技能与提示注入面**：技能从 `<vault>/.dsh/skills`、`<vault>/.agents/skills`、`~/.dsh/skills`、`~/.agents/skills`、`<vault>/bundled-skills` 发现（rank 小者优先），项目级/用户级技能可同名覆盖内置技能；9 个内置技能每次启动被无条件重写；`cfg.selective_skills` 的注入被包在“模式技能刚变化”的 `if` 里，只改 selective skills 而模式未变时不会生效。技能正文与资料/网页内容一样可成为提示注入载体。
+16. **新建空白画布/草图/拍照会话会继承旧试卷与闪卡**：`createBlankCanvasSession` 与 `createNotesFromPhotos` 的 `nextDoc` 用 `...baseDoc` 后只覆盖 cards/edges/mindmap/slideDeck/steps/branches/pinTags/inkStrokes，**没有把 `examPaper`/`flashcardDeck` 置空**（`useAcademyStore.ts:1118-1159`、`1280-1294`）；新的 `stageData` 来自 `createEmptySessionStageData`（exam/flashcard 为 null），但随后的任何 `mutateDocument` 都会调用 `extractStageData(doc)` 把旧的 examPaper/flashcardDeck 同步进新会话。结果是“新空画布”可能带着上一个会话的试卷/词卡。修复：显式 `examPaper: baseStage.examPaper, flashcardDeck: baseStage.flashcardDeck`。
+17. **TipTap 笔记编辑会破坏 Markdown**：`NoteEditorModal` 初始 `setContent(card.markdown.replace(/\n/g,'<br/>'))`，`onUpdate` 用 `ed.getText({blockSeparator:'\n'})` 回写（`NoteEditorModal.tsx:26-35,49,56-69`）。只要在编辑器里改动，`#`/`**`/列表/`$公式$` 等 Markdown 源标记会被 flatten 掉；应在源码/富文本双模式或序列化回 Markdown，加往返测试。
+18. **前端保存放大与乱序**：每次键入/每次 Slide 拖拽 pointermove 都触发 `mutateDocument` → 整份文档 `save_document`（无 debounce、不 await、失败无提示、请求无顺序保证，`useAcademyStore.ts:1038-1045`；`SlideEditorView.tsx:303-347`），undo 栈为 30 份整份文档。叠加 Rust 侧非原子写与后台轮次合并，慢写可能覆盖新写，是数据丢失的主要来源之一。
+19. **Step 回放仅限 Canvas**：`jumpToStep` 只替换 `doc.cards/edges`（`useAcademyStore.ts:1803-1819`），而 StepSnapshot 不含 mindmap/slide/exam/flashcard/ink；在导图/Slide/试卷/闪卡里“上一步/跳步”只有口播与焦点变化，图形内容不会回退。`steps.length` 被当作最大步号，重复提交旧 stepIndex 时显示与推进可能错乱。
+20. **仅进程内有效的“调度”**：学习抽查依赖 App 前台每 30 秒轮询且对应笔记本已加载；闪卡 `reviewPlan` 的每日限额/提醒时间未接入调度；考试倒计时到 0 不自动交卷、刷新即丢；闪卡本地答题队列不持久化。这些是功能完成度边界，不应对外承诺为成熟特性。
+
+### P0（接手后建议先确认/修复）
+
+1. **运行时设置不持久化**：`update_runtime_config` 仅写内存；Rust `RuntimeConfig::default()` 是 `provider=deepseek-official, model=deepseek-flash, reasoningEffort=max, prefetchNextStep=true, teachingMode=GeneralChat, permissionPreset=workspace-write, webSearchProvider=auto`。而前端初始默认 `teachingMode=canvas-step`，bootstrap 会被后端值覆盖。用户每次重启都要重设模型/模式/权限。需要加 `runtime_config.json` 持久化（或存进 vault/偏好文件），并给默认值定论。
+2. **主题与界面偏好不持久化**：`uiMode`、`seedColor` 每次启动回默认（暗色、`#365899`），仅 `autoAdvanceStep` 用 localStorage。
+3. **Android 构建可能失败**：`Cargo.toml` 的 `crate-type = ["rlib"]` 注释明确写着 Android 构建前要恢复 `["staticlib","cdylib","rlib"]`；如果没改回来，`pnpm tauri android build` 缺 cdylib 会失败。建议用平台条件或脚本切换，而不是靠人记。
+4. **构建环境/发布流程未文档化**：原目录无 README，本机缺 MSVC 工具链，默认 cargo 是 msvc 而项目要 gnu；release/ 里的包怎么打的、Android 签名怎么配的都不清楚。尽快向原维护者确认并写下发布步骤。
+
+### P1（稳定性与质量）
+
+5. **密钥回退文件是明文**：`.secrets.json`；移动端（无桌面 keyring）更可能走它。至少加文件权限收紧/加密或明确文档告知。
+6. **会话恢复的上下文截断**：进程重启后只回填最近 16 条 user/assistant 文本消息，工具调用/工具结果、思考内容、系统提示提交状态、技能注入状态都在内存中丢失；压缩后重建等逻辑对新会话可用，但跨重启后的长对话上下文与运行时状态不一致，可能出现模型"忘了画布细节"。
+7. **上下文窗口写死 1,048,576** 计算 `context_usage_pct` 与自动压缩阈值；对其他模型（Claude 200k、Kimi 256k 等）不准。
+8. **无前端测试/E2E、无 lint、无 CI**；Rust 测试 34 个但多为解析/工具单测，联网的 Edge TTS 测试默认 ignored；核心的 run_turn/预取/会话隔离没有端到端自动化覆盖。建议补 `pnpm typecheck`（已有 `tsc`）、lint、关键 store action 与事件处理的单测，以及最小 Tauri 集成测试。
+9. **前端主包 3MB+**：SettingsView、MaterialViewerModal 虽已 lazy 加载，但 `index` 仍 3MB；后续应拆分重包（PDF.js、KaTeX、TipTap、xyflow 等）。
+10. **代码集中度**：`useAcademyStore.ts` 约 3,200 行/88 action，`SlideEditorView.tsx` 2,272 行、`SettingsView.tsx` 1,635 行、`FlashcardStageView.tsx` 1,418 行、`NotebookHubView.tsx` 1,313 行、`CanvasWorkspace.tsx` 1,214 行。改动时容易冲突、难以测试，建议渐进拆 slice/子组件。
+11. **无原子写与并发保护**：`canvas.json`、索引、消息等直接 `std::fs::write`；并发保存（前端 `mutateDocument` 异步保存 + 运行时后台保存）靠 revision/message id 合并，仍存在最后写入者覆盖或中断损坏的风险；建议写临时文件再 rename，并考虑文件锁/串行化写队列。
+12. **vault 无迁移版本号**：`CanvasDocument` 无 schema version；字段演进依赖 serde default 与前端 `normalizeDoc`。改模型时需向后兼容。
+13. **`runtime_config` 默认模式不一致**：Rust 默认 `general-chat`，前端默认 `canvas-step`，且 `autoAdvanceStep` 等前端默认值与后端无关。接手后统一。
+
+### P2（小项/卫生）
+
+14. 三个未使用依赖（chrono@kernel-auth、async-trait@kernel-llm、serde_json@kernel-skills）以及 `seed_default_notebooks` 未使用、`next_shape_id` 未读取、`authors` 字段未用等 dead code 警告。
+15. 工具描述与实现有轻微漂移（例如闪卡 Schema 写"3 个 distractor"，Skill 写"3 个"，而部分 UI/文档可能写 4；`ask_user` 题目数 Schema/Skill 一处写 1~4、一处写 1~5），需要在改提示词/工具时对齐。
+16. 前后端数据模型是手工镜像（TS `models.ts` 与 Rust structs）；字段改名需两边同步，容易漏。考虑生成类型或契约测试。
+17. 代码/目录没有任何 README、LICENSE 文件（Cargo 声明 MIT 但无 LICENSE 正文）、贡献指南。
+18. `public/pdfjs` 是打包的第三方静态资源（cmaps/fonts/wasm），升级 PDF.js 时要注意 `pdfEngine.ts` 的 worker 路径与版本匹配。
+19. 依赖版本与 lock 不完全一致：`package.json` 写 `^` 范围，本次安装得到 React 19.3.3、Vite 6.4.6、Tailwind 4.3.5、TypeScript 5.9.3、Tauri CLI 2.13.1 等；升级时以 `pnpm-lock.yaml` 为准。
+20. 预览 mock 数据与 Rust 内置模型列表不一致（预览只有 4 个模型，Rust 还有更多 opencode-go 模型等），仅影响浏览器预览。
+
+---
+
+## 9. 开发与构建手册
+
+### 9.1 常规命令（在工作副本根目录）
+
+```powershell
+cd D:\Projects\jingjing_academy
+pnpm install --frozen-lockfile
+
+# 浏览器预览（无后端，AI 回复为 mock；默认 http://localhost:1420）
+pnpm dev
+
+# 桌面开发（需要 Rust GNU 工具链与 MinGW 在 PATH 中，且 cargo 在 PATH）
+pnpm tauri dev
+
+# 仅前端类型检查 + 构建
+pnpm build
+
+# Rust 检查与测试（PowerShell）
+$env:Path = "$env:USERPROFILE\.cargo\bin;$env:Path"
+cd src-tauri
+cargo +stable-x86_64-pc-windows-gnu check --workspace --locked
+cargo +stable-x86_64-pc-windows-gnu test --workspace --locked
+```
+
+提示：
+- 由于默认 rustup toolchain 是 msvc，请始终带 `+stable-x86_64-pc-windows-gnu`，或执行 `rustup override set stable-x86_64-pc-windows-gnu`（在 `src-tauri` 目录下，会生成 `rust-toolchain.toml`，需团队决定是否提交）。
+- 若 gcc 报无法创建临时文件，先设置 `$env:TEMP`、`$env:TMP` 到一个可写目录（本工作区用 `D:\Projects\jingjing_academy\.tmp`，并 `New-Item -ItemType Directory -Force .tmp`）。
+- `pnpm tauri build` 会再次执行 `pnpm build` 并把产物放到 `src-tauri/target/release/bundle/`；本次未实际运行。
+- 依赖安装在受限沙箱中可能因 esbuild 子进程失败（`spawn EPERM`），需要放宽权限/在普通终端执行。
+
+### 9.2 Android
+
+- 已安装 `aarch64-linux-android` rustup 目标；原项目里有 `target/aarch64-linux-android` 构建缓存与 `gen/android`（工作副本只复制了 Android 工程源码，构建产物需重生成）。
+- 预期流程（按原 Cargo.toml 注释推断，**未在本机验证**）：修改 `src-tauri/Cargo.toml` 的 `crate-type` 为 `["staticlib","cdylib","rlib"]` → `pnpm tauri android init`（工程已存在时可能不需要）→ `pnpm tauri android build --apk`（或 `pnpm tauri android dev`）。还需要 Android SDK/NDK、JDK、Gradle 环境；Android 签名配置请向原维护者确认（发布包已存在但签名信息未在仓库中）。
+- `gen/` 下按 Tauri 生成物对待：`gen/schemas` 被忽略；`gen/android` 保留源码但忽略 `build/`、`.gradle/`、`.kotlin/`、`.tauri/`、`jniLibs/`。
+
+### 9.3 配置与环境变量
+
+- `DEEPSEEK_API_KEY` / `OPENCODE_API_KEY` 可作为环境变量兜底（优先级低于 keyring 与已启用的 DSH 兼容读取）。
+- `DSH_HOME`：指向包含 `.credentials.yaml` 的目录（默认 `~/.dsh`）。
+- `DEEPSEEK_BASE_URL`：覆盖 deepseek-official 端点（默认 `https://api.deepseek.com/anthropic`）。
+- `TAURI_DEV_HOST`：Vite 开发服务器对外监听/手机调试用（`vite.config.ts`）。
+- 其余设置都在应用内「设置」里；运行时设置目前不持久化（见 P0）。
+
+---
+
+## 10. 接手建议（建议的第一个迭代）
+
+1. **跑通端到端**：在普通终端用 GNU 工具链执行 `pnpm tauri dev`；配置一个真实 DeepSeek API Key（或 DeepSeek 账号登录），分别测试：新笔记本向导→首页进度→建会话→canvas/mindmap/slide/exam/flashcard 任一舞台的一轮讲解→点下一步/停止/审批/提问。先手动复现 §8-A 的会话切换、预取与流错误行为。
+2. **建立安全与正确性基线（最高优先）**：按 §8-A 排序修复并补最小测试——① 会话切换 bump `history_epoch`/按会话隔离全局 history/focus/prefetch；② 预取快速路径同步 `session_states` 与持久化（修好前可先默认关闭预取）；③ 流中途错误不得当正常结束、不得执行半截参数的工具；④ 工具白名单在执行层也生效；⑤ `run_python`/网络工具纳入权限门，`web_fetch` 加 SSRF/大小限制，收紧只读快路与会话前缀；⑥ `probe_provider_models`/`authorize_provider`origin 绑定；⑦ 闪卡 SVG 净化 + WebView CSP + 路径 id 校验。相关建议先写 fake LLM 的 run_turn/prefetch 集成测试。
+3. **先修持久化**：给 `RuntimeConfig`（模型、思考强度、教学模式、权限档、联网搜索、预取开关、selectiveSkills）与前端主题做持久化；统一后端/前端默认 `teachingMode`。
+4. **补工程基线**：写 README（参照本文档）、LICENSE、`pnpm lint/test`、GitHub Actions（`pnpm build` + GNU/或对应平台 `cargo test`）、远端私有仓库备份；把 `HANDOVER.md` 纳入版本控制。
+5. **修复 Android 构建脚本**：用 `cfg` 条件或脚本自动切换 `crate-type`，并实际打一次 Android 包验证。
+6. **可维护性**：拆分 `useAcademyStore.ts` 与超大视图组件；补前端关键路径测试；考虑从 Rust 模型生成 TS 类型；把 Vault 写盘改成原子写并做写入串行化。
+
+### 需要向原维护者/产品确认的问题
+
+- 运行时设置不持久化是有意为之还是遗漏？默认教学模式应该是哪一种？
+- Windows/Android 发布包的具体构建命令、Android 签名与 keystore 归属、版本号同步规则（`package.json`、`tauri.conf.json`、Cargo workspace 目前都是 0.1.11）。
+- DSH 兼容读取（`~/.dsh/.credentials.yaml`）是否要在发布版默认开启？（当前默认 `true`。）
+- `run_command` 的权限设计是否允许"完全访问"档下自动执行网络类命令？是否要接入真正的沙箱？
+- `run_python`（桌面=系统 Python、无审批）与联网工具不受权限档约束，是有意设计还是遗漏？branch 与预取是否已知为半成品、是否有后续计划？
+- 旧的遥测/日志数据是否需要清理或迁移策略？vault 是否有历史损坏案例？
+- 语音（尤其是 Edge TTS 的 DRM 实现）与联网搜索的第三方服务条款/合规要求。
+
+---
+
+## 附录 A：Tauri 命令清单（47 个，`src-tauri/src/lib.rs`）
+
+- 认证/Provider（14）：`get_auth_status`、`set_api_key`、`set_dsh_compat`、`set_opencode_base_url`、`start_deepseek_sign_in`、`cancel_deepseek_sign_in`、`sign_out_deepseek`、`test_provider_connection`、`test_web_search`、`list_models`、`probe_provider_models`、`list_custom_providers`、`upsert_custom_provider`、`delete_custom_provider`
+- 运行时配置/遥测（3）：`get_runtime_config`、`get_telemetry`、`update_runtime_config`
+- Vault/资料（12）：`list_notebooks`、`load_notebook`、`create_notebook`、`delete_notebook`、`save_document`、`get_vault_path`、`list_skills`、`extract_uploaded_file`、`load_study_material_view`、`save_study_material_annotations`、`import_study_files`、`save_uploaded_study_material`
+- Agent/会话（11）：`run_agent_turn`、`run_concierge_turn`、`cancel_agent_turn`、`reset_conversation`、`compact_session`、`clear_session_state`、`ask_region_pin`、`set_permission_preset`、`resolve_command_approval`、`resolve_ask_user`、`resolve_visual_inspect`
+- 语音（6）：`get_speech_config`、`update_speech_config`、`get_speech_cache_stats`、`clear_speech_cache`、`transcribe_audio`、`synthesize_speech`
+- 导出（1）：`export_artifact`
+
+## 附录 B：关键文件速查
+
+| 想改什么 | 先看哪里 |
+|---|---|
+| 增加/修改 Tauri 命令 | `src-tauri/src/lib.rs`（注册到 `generate_handler!`），前端 `src/api/kernel.ts` |
+| 改工具或权限 | `src-tauri/crates/kernel-tools/src/{schemas.rs,lib.rs,permissions.rs}`，模式白名单在 `kernel-vault/src/models.rs:85+` |
+| 改教学流程/事件/预取/压缩 | `src-tauri/crates/kernel-runtime/src/{lib.rs,sessions.rs,concierge.rs,prefetch.rs,visual_feedback.rs}` |
+| 改系统提示词/技能 | `kernel-prompt/src/lib.rs`、`kernel-vault/src/lib.rs:79-137`（内置 SKILL.md 正文）、`kernel-skills/src/lib.rs` |
+| 改模型/协议/模型发现 | `kernel-llm/src/{lib.rs,openai.rs,anthropic.rs,discovery.rs,types.rs}` |
+| 改登录/密钥 | `kernel-auth/src/lib.rs` |
+| 改存储格式/资料解析 | `kernel-vault/src/{lib.rs,models.rs,extractors.rs}` |
+| 改语音/导出 | `kernel-speech/src/{lib.rs,edge_tts.rs,edge_tts_drm.rs}`、`kernel-export/src/lib.rs` |
+| 改前端状态机/事件处理 | `src/store/useAcademyStore.ts`（`sendPrompt` 1821-2557、`sendConciergePrompt` 2639+）、`src/store/documentHelpers.ts` |
+| 改 UI/舞台 | `src/components/`，入口 `src/App.tsx` |
+| 改主题/样式 | `src/theme/m3Theme.ts`、`src/styles/index.css` |
+
+## 附录 C：术语表
+
+- **Step / StepSnapshot**：一次教学节奏单元；快照含当步卡片、连线、焦点、口播与是否最终步。
+- **commit_step / handover_control**：结束本轮并冻结步骤 / 停驻并交出控制权（可带苏格拉底问题）。
+- **stage_point_and_say**：移动小鲸鱼并播报一段讲稿（bubble）。
+- **预取 Prefetch**：在影子文档上提前算好下一步，用户点「下一步」时直接重放。
+- **视觉自检 VisualInspect**：后端请求前端渲染 Slide/导图/PDF 页截图，并把图片+溢出诊断回灌模型自纠。
+- **Concierge**：系统/教务处两个学习管家会话。
+- **DSH 兼容**：从 DeepSeek Harness CLI 的 `~/.dsh/.credentials.yaml` 只读复用凭据/账号 grant。
+
+---
+
+*本文档由接手时的代码阅读与构建验证整理；环境相关（沙箱、工具链）说明只针对本次会话机器。*
