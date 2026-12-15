@@ -19,7 +19,7 @@ const KATEX_MACROS: Record<string, string> = {
   '\\C': '\\mathbb{C}',
 };
 
-function renderKatex(expr: string, displayMode: boolean, fallback: string): string {
+export function renderKatex(expr: string, displayMode: boolean, fallback: string): string {
   try {
     return katex.renderToString(expr.trim(), {
       displayMode,

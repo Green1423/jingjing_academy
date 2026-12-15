@@ -8,6 +8,7 @@ import {
   LayoutGrid,
   Menu,
   MessageSquare,
+  NotebookPen,
   PanelLeftOpen,
   Pencil,
   Play,
@@ -36,6 +37,7 @@ function stageShortLabel(stage: StageKind): string {
   if (stage === 'slide') return 'Slide';
   if (stage === 'exam') return '试卷';
   if (stage === 'flashcard') return '词卡';
+  if (stage === 'note') return '笔记';
   return '讲解';
 }
 
@@ -178,6 +180,7 @@ export const TopBar: React.FC = () => {
                 {activeStage === 'slide' && <Presentation className="w-3 h-3" />}
                 {activeStage === 'exam' && <FileCheck2 className="w-3 h-3" />}
                 {activeStage === 'flashcard' && <Layers className="w-3 h-3" />}
+                {activeStage === 'note' && <NotebookPen className="w-3 h-3" />}
                 <span>{stageShortLabel(activeStage)}舞台</span>
               </span>
             )}
@@ -360,7 +363,7 @@ export const TopBar: React.FC = () => {
         </div>
 
         {/* Step 讲解 button */}
-        {viewMode === 'session' && activeStage !== 'none' &&
+        {viewMode === 'session' && activeStage !== 'none' && activeStage !== 'note' &&
           (stepMode ? (
             <button
               type="button"

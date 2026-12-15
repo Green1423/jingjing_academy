@@ -15,6 +15,7 @@ import type {
   NotebookSource,
   PaperPattern,
   PaperTheme,
+  MarkdownNote,
   PermissionPreset,
   PinTag,
   ReasoningEffort,
@@ -109,7 +110,7 @@ export interface AcademyStore {
   dueSchedule: StudySchedule | null;
   viewingMaterialId: string | null;
   createModalOpen: boolean;
-  createModalTab: 'menu' | 'canvas' | 'mindmap' | 'import' | 'photo';
+  createModalTab: 'menu' | 'canvas' | 'mindmap' | 'note' | 'import' | 'photo';
   docUndoStack: CanvasDocument[];
   docRedoStack: CanvasDocument[];
 
@@ -184,7 +185,7 @@ export interface AcademyStore {
   }) => Promise<void>;
   setMobileSessionPane: (p: 'chat' | 'stage') => void;
   openSession: (sessionId: string) => Promise<void>;
-  switchSessionArtifact: (stage: 'canvas' | 'mindmap' | 'slide' | 'flashcard') => void;
+  switchSessionArtifact: (stage: 'canvas' | 'mindmap' | 'slide' | 'flashcard' | 'note') => void;
   startNewSession: (
     initialPrompt?: string,
     customTitle?: string,
@@ -197,9 +198,20 @@ export interface AcademyStore {
   ) => Promise<void>;
   createBlankCanvasSession: (
     customTitle?: string,
-    opts?: { stage?: 'canvas' | 'mindmap'; paperPattern?: PaperPattern; paperTheme?: PaperTheme },
+    opts?: {
+      stage?: 'canvas' | 'mindmap' | 'note';
+      paperPattern?: PaperPattern;
+      paperTheme?: PaperTheme;
+    },
   ) => Promise<void>;
-  openCreateModal: (tab?: 'menu' | 'canvas' | 'mindmap' | 'import' | 'photo') => void;
+  createSessionNote: (fileName?: string) => Promise<string | null>;
+  updateSessionNote: (
+    noteId: string,
+    patch: Partial<Pick<MarkdownNote, 'fileName' | 'markdown'>>,
+  ) => void;
+  selectSessionNote: (noteId: string) => void;
+  deleteSessionNote: (noteId: string) => void;
+  openCreateModal: (tab?: 'menu' | 'canvas' | 'mindmap' | 'note' | 'import' | 'photo') => void;
   closeCreateModal: () => void;
   createNotesFromPhotos: (args: {
     title?: string;

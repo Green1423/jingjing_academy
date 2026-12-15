@@ -175,6 +175,8 @@ pub(super) async fn create_session(
                     slide_deck: welcome_slide,
                     exam_paper: None,
                     flashcard_deck: None,
+                    notes: vec![],
+                    active_note_id: None,
                     steps: vec![],
                     branches: vec![],
                     pin_tags: vec![],

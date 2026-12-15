@@ -260,3 +260,148 @@ body {
 .prose-math th {
   overflow-wrap: anywhere;
 }
+
+/* Rendered messages/notes/questions/cards must stay selectable, even inside
+   draggable stages that use select-none on their outer shell. */
+.prose-math,
+.prose-math * {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+/* Full Markdown note preview (markdown-it + KaTeX). */
+.md-note-preview {
+  color: var(--md-sys-color-on-surface);
+  font-size: 14px;
+  line-height: 1.8;
+}
+.md-note-preview > :first-child {
+  margin-top: 0;
+}
+.md-note-preview > :last-child {
+  margin-bottom: 0;
+}
+.md-note-preview h1,
+.md-note-preview h2,
+.md-note-preview h3,
+.md-note-preview h4,
+.md-note-preview h5,
+.md-note-preview h6 {
+  margin: 1.1em 0 0.45em;
+  font-weight: 650;
+  line-height: 1.35;
+  color: var(--md-sys-color-on-surface);
+}
+.md-note-preview h1 {
+  font-size: 1.9em;
+  border-bottom: 1px solid var(--md-sys-color-outline-variant);
+  padding-bottom: 0.25em;
+}
+.md-note-preview h2 {
+  font-size: 1.5em;
+}
+.md-note-preview h3 {
+  font-size: 1.24em;
+}
+.md-note-preview h4 {
+  font-size: 1.08em;
+}
+.md-note-preview h5,
+.md-note-preview h6 {
+  font-size: 1em;
+}
+.md-note-preview p {
+  margin: 0.6em 0;
+}
+.md-note-preview ul,
+.md-note-preview ol {
+  margin: 0.6em 0;
+  padding-left: 1.55em;
+}
+.md-note-preview ul {
+  list-style: disc;
+}
+.md-note-preview ol {
+  list-style: decimal;
+}
+.md-note-preview li {
+  margin: 0.22em 0;
+}
+.md-note-preview li > ul,
+.md-note-preview li > ol {
+  margin: 0.2em 0;
+}
+.md-note-preview a {
+  color: var(--md-sys-color-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.md-note-preview blockquote {
+  margin: 0.8em 0;
+  border-left: 3px solid var(--md-sys-color-primary);
+  padding: 0.1em 0 0.1em 1em;
+  opacity: 0.9;
+}
+.md-note-preview hr {
+  margin: 1.25em 0;
+  border: 0;
+  border-top: 1px solid var(--md-sys-color-outline-variant);
+}
+.md-note-preview code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.88em;
+  padding: 0.12em 0.35em;
+  border-radius: 5px;
+  background: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+}
+.md-note-preview pre {
+  margin: 0.8em 0;
+  padding: 0.85em 1em;
+  border-radius: 12px;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-lowest);
+  overflow-x: auto;
+  line-height: 1.6;
+}
+.md-note-preview pre code {
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--md-sys-color-on-surface);
+}
+.md-note-preview table {
+  width: 100%;
+  margin: 0.8em 0;
+  border-collapse: collapse;
+  font-size: 0.94em;
+}
+.md-note-preview th,
+.md-note-preview td {
+  padding: 0.45em 0.7em;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  vertical-align: top;
+}
+.md-note-preview th {
+  font-weight: 600;
+  background: var(--md-sys-color-surface-container);
+}
+.md-note-preview img {
+  display: block;
+  max-width: 100%;
+  max-height: 520px;
+  margin: 0.8em auto;
+  border-radius: 12px;
+}
+.md-note-preview .md-math-block {
+  margin: 0.75em 0;
+  padding: 0.2em 0.4em;
+  overflow-x: auto;
+  max-width: 100%;
+}
+.md-note-preview .md-task-checkbox {
+  margin: 0 0.45em 0 0;
+  vertical-align: middle;
+  accent-color: var(--md-sys-color-primary);
+  user-select: none;
+}

@@ -9,6 +9,7 @@ import {
   Layers,
   LayoutGrid,
   Loader2,
+  NotebookPen,
   Sparkles,
   Trash2,
   Upload,
@@ -21,7 +22,7 @@ import { compressImageFile, type CompressedImageResult } from '@/utils/imageComp
 import { isTauriRuntime } from '@/api/kernel';
 import { InlineMath } from '@/components/MathMarkdown';
 
-type ModalTab = 'menu' | 'canvas' | 'mindmap' | 'import' | 'photo';
+type ModalTab = 'menu' | 'canvas' | 'mindmap' | 'note' | 'import' | 'photo';
 
 const PAPER_OPTIONS: { id: PaperPattern; label: string }[] = [
   { id: 'dot', label: '点阵' },
@@ -100,7 +101,7 @@ export const CreateResourceModal: React.FC = () => {
     closeCreateModal();
   };
 
-  const handleCreateCanvasOrMindmap = async (stage: 'canvas' | 'mindmap') => {
+  const handleCreateCanvasOrMindmap = async (stage: 'canvas' | 'mindmap' | 'note') => {
     setBusy(true);
     try {
       await createBlankCanvasSession(title.trim() || undefined, {
@@ -346,6 +347,7 @@ export const CreateResourceModal: React.FC = () => {
               )}
               {tab === 'canvas' && '新建空画布'}
               {tab === 'mindmap' && '新建思维导图'}
+              {tab === 'note' && '新建 Markdown 笔记'}
               {tab === 'import' && '导入学习资料'}
               {tab === 'photo' && '拍照转笔记'}
             </h2>
@@ -410,6 +412,25 @@ export const CreateResourceModal: React.FC = () => {
 
               <button
                 type="button"
+                onClick={() => setTab('note')}
+                className="group text-left p-4 rounded-2xl bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] hover:border-[var(--md-sys-color-primary)]/60 transition-all space-y-2"
+              >
+                <div className="w-10 h-10 rounded-2xl bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] flex items-center justify-center">
+                  <NotebookPen className="w-5 h-5" />
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-sm font-semibold">新建 Markdown 笔记</span>
+                  <span className="px-1.5 py-0.5 rounded-full text-jj-10 font-medium bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]">
+                    .md
+                  </span>
+                </div>
+                <p className="text-xs text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">
+                  完整 Markdown 编辑器与分屏预览，支持 GFM 表格、代码、任务列表、图片和 KaTeX 数学公式。
+                </p>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setTab('photo')}
                 className="group text-left p-4 rounded-2xl bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] hover:border-[var(--md-sys-color-tertiary)]/60 transition-all space-y-2"
               >
@@ -429,17 +450,27 @@ export const CreateResourceModal: React.FC = () => {
             </div>
           )}
 
-          {(tab === 'canvas' || tab === 'mindmap') && (
+          {(tab === 'canvas' || tab === 'mindmap' || tab === 'note') && (
             <div className="space-y-4">
               <div className="space-y-1.5">
                 <label className="text-xs font-medium text-[var(--md-sys-color-on-surface-variant)]">
-                  {tab === 'mindmap' ? '导图名称（可选）' : '画布名称（可选）'}
+                  {tab === 'mindmap'
+                    ? '导图名称（可选）'
+                    : tab === 'note'
+                      ? '笔记文件名（可选）'
+                      : '画布名称（可选）'}
                 </label>
                 <input
                   type="text"
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  placeholder={tab === 'mindmap' ? '例如：线性代数知识结构' : '例如：量子力学自由推导画布'}
+                  placeholder={
+                    tab === 'mindmap'
+                      ? '例如：线性代数知识结构'
+                      : tab === 'note'
+                        ? '例如：线性代数复习笔记.md'
+                        : '例如：量子力学自由推导画布'
+                  }
                   autoFocus
                   className="w-full px-3.5 py-2.5 rounded-2xl text-sm bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] focus:border-[var(--md-sys-color-primary)] outline-none"
                 />
@@ -483,11 +514,21 @@ export const CreateResourceModal: React.FC = () => {
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => void handleCreateCanvasOrMindmap(tab === 'mindmap' ? 'mindmap' : 'canvas')}
+                  onClick={() =>
+                    void handleCreateCanvasOrMindmap(
+                      tab === 'mindmap' ? 'mindmap' : tab === 'note' ? 'note' : 'canvas',
+                    )
+                  }
                   className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full text-xs font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90 disabled:opacity-50"
                 >
                   {busy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                  <span>{tab === 'mindmap' ? '创建并进入导图' : '创建并进入画布'}</span>
+                  <span>
+                    {tab === 'mindmap'
+                      ? '创建并进入导图'
+                      : tab === 'note'
+                        ? '创建并编辑笔记'
+                        : '创建并进入画布'}
+                  </span>
                 </button>
               </div>
             </div>

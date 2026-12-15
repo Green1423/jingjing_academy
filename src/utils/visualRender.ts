@@ -1,5 +1,7 @@
 import { hierarchy, tree } from 'd3-hierarchy';
+import { domToCanvas } from 'modern-screenshot';
 import { getOrLoadPdfDocument, renderPdfPageToJpeg } from '@/utils/pdfEngine';
+import { renderSlideInspectMarkup } from '@/utils/slideInspectDom';
 import type {
   MindmapDoc,
   MindmapNode,
@@ -55,10 +57,38 @@ function cleanInlineMd(raw: string): string {
  * computes exact block overflow, out-of-bounds, and pairwise overlap diagnostics
  * so the model can visually inspect every page and self-correct immediately.
  */
-export function renderSlideFrameForInspect(
+async function captureSlideInspectDom(
   frame: SlideFrame,
   frameIndex?: number | null,
-): VisualInspectResult {
+): Promise<string> {
+  const host = document.createElement('div');
+  host.setAttribute('aria-hidden', 'true');
+  host.style.cssText =
+    'position:fixed;left:-12000px;top:0;width:1920px;height:1080px;pointer-events:none;z-index:-1;';
+  host.innerHTML = renderSlideInspectMarkup(frame, frameIndex);
+  document.body.appendChild(host);
+  try {
+    if (document.fonts?.ready) await document.fonts.ready;
+    await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+    const canvas = await domToCanvas(host, {
+      scale: 0.5,
+      backgroundColor: VISUAL_INSPECT_COLORS.slideBackground,
+      timeout: 20000,
+    });
+    return canvas
+      .toDataURL('image/png')
+      .replace(/^data:image\/\w+;base64,/, '');
+  } catch {
+    return '';
+  } finally {
+    host.remove();
+  }
+}
+
+export async function renderSlideFrameForInspect(
+  frame: SlideFrame,
+  frameIndex?: number | null,
+): Promise<VisualInspectResult> {
   const outW = 960;
   const outH = 540;
   const scale = 0.5;
@@ -335,8 +365,13 @@ export function renderSlideFrameForInspect(
     outH - 8,
   );
 
-  const dataUrl = canvas.toDataURL('image/png');
-  const imageBase64 = dataUrl.replace(/^data:image\/\w+;base64,/, '');
+  const fallbackBase64 = canvas
+    .toDataURL('image/png')
+    .replace(/^data:image\/\w+;base64,/, '');
+  // Use the real DOM + KaTeX rendering for the PNG the model sees. The old
+  // canvas pass above stays as the overflow/overlap diagnostic estimator and
+  // as a safe fallback if the offscreen DOM capture fails.
+  const imageBase64 = (await captureSlideInspectDom(frame, frameIndex)) || fallbackBase64;
   const diagnostics =
     issues.length === 0
       ? `✅ 自动排版检查通过：本页共 ${frame.blocks.length} 个元素，无越界、无重叠、无文本溢出。`

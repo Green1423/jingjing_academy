@@ -245,6 +245,7 @@ pub enum StageKind {
     Slide,
     Exam,
     Flashcard,
+    Note,
 }
 
 impl Default for StageKind {
@@ -533,6 +534,16 @@ fn default_schedule_enabled() -> bool {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct MarkdownNote {
+    pub id: String,
+    pub file_name: String,
+    #[serde(default)]
+    pub markdown: String,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SessionStageData {
     #[serde(default)]
     pub cards: Vec<CanvasCard>,
@@ -544,6 +555,10 @@ pub struct SessionStageData {
     pub exam_paper: Option<ExamPaper>,
     #[serde(default)]
     pub flashcard_deck: Option<FlashcardDeck>,
+    #[serde(default)]
+    pub notes: Vec<MarkdownNote>,
+    #[serde(default)]
+    pub active_note_id: Option<String>,
     #[serde(default)]
     pub steps: Vec<StepSnapshot>,
     #[serde(default)]
@@ -857,6 +872,10 @@ pub struct CanvasDocument {
     pub exam_papers: Vec<ExamPaper>,
     #[serde(default)]
     pub flashcard_deck: Option<FlashcardDeck>,
+    #[serde(default)]
+    pub notes: Vec<MarkdownNote>,
+    #[serde(default)]
+    pub active_note_id: Option<String>,
     pub steps: Vec<StepSnapshot>,
     pub branches: Vec<StepBranch>,
     #[serde(default)]
@@ -991,6 +1010,8 @@ impl CanvasDocument {
                 slide_deck: self.slide_deck.clone(),
                 exam_paper: self.exam_paper.clone(),
                 flashcard_deck: self.flashcard_deck.clone(),
+                notes: self.notes.clone(),
+                active_note_id: self.active_note_id.clone(),
                 steps: self.steps.clone(),
                 branches: self.branches.clone(),
                 pin_tags: self.pin_tags.clone(),

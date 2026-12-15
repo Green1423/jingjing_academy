@@ -67,6 +67,8 @@ fn extract_stage_data(doc: &CanvasDocument) -> SessionStageData {
         slide_deck: doc.slide_deck.clone(),
         exam_paper: doc.exam_paper.clone(),
         flashcard_deck: doc.flashcard_deck.clone(),
+        notes: doc.notes.clone(),
+        active_note_id: doc.active_note_id.clone(),
         steps: doc.steps.clone(),
         branches: doc.branches.clone(),
         pin_tags: doc.pin_tags.clone(),
@@ -81,6 +83,8 @@ fn apply_stage_data(doc: &mut CanvasDocument, stage: &SessionStageData) {
     doc.slide_deck = stage.slide_deck.clone();
     doc.exam_paper = stage.exam_paper.clone();
     doc.flashcard_deck = stage.flashcard_deck.clone();
+    doc.notes = stage.notes.clone();
+    doc.active_note_id = stage.active_note_id.clone();
     doc.steps = stage.steps.clone();
     doc.branches = stage.branches.clone();
     doc.pin_tags = stage.pin_tags.clone();

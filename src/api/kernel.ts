@@ -1,5 +1,6 @@
 import { invoke, Channel } from '@tauri-apps/api/core';
 import { open, save } from '@tauri-apps/plugin-dialog';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { retryWithBackoff } from '@/utils/retry';
 import type {
   ApprovalDecision,
@@ -657,26 +658,33 @@ export async function exportNotebookToFile(
   document: CanvasDocument,
   defaultName: string,
 ): Promise<string | null> {
-  const payload = {
+  const manifest = {
     format: 'jingjing-academy-notebook',
-    version: 1,
+    version: 2,
     exportedAt: new Date().toISOString(),
-    document,
+    document: 'canvas.json',
   };
   if (!isTauriRuntime()) {
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const zipped = zipSync(
+      {
+        'manifest.json': strToU8(JSON.stringify(manifest, null, 2)),
+        'canvas.json': strToU8(JSON.stringify(document, null, 2)),
+      },
+      { level: 6 },
+    );
+    const blob = new Blob([zipped], { type: 'application/zip' });
     const url = URL.createObjectURL(blob);
     const link = window.document.createElement('a');
     link.href = url;
-    link.download = `${defaultName}.jingjing-notebook.json`;
+    link.download = `${defaultName}.jingjing-notebook.zip`;
     link.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     return 'download';
   }
   const outputPath = await save({
     title: '导出笔记本',
-    defaultPath: `${defaultName}.jingjing-notebook.json`,
-    filters: [{ name: '鲸鲸大学堂笔记本', extensions: ['json'] }],
+    defaultPath: `${defaultName}.jingjing-notebook.zip`,
+    filters: [{ name: '鲸鲸大学堂笔记本 ZIP', extensions: ['zip'] }],
   });
   if (!outputPath) return null;
   return invoke<string>('export_notebook_file', { document, outputPath });
@@ -705,11 +713,18 @@ function pickBrowserFile(accept: string): Promise<File | null> {
  */
 export async function importNotebookFromFile(): Promise<CanvasDocument | null> {
   if (!isTauriRuntime()) {
-    const file = await pickBrowserFile('.json,application/json');
+    const file = await pickBrowserFile('.zip,.json,application/zip,application/json');
     if (!file) return null;
-    const parsed = JSON.parse(await file.text()) as {
-      document?: CanvasDocument;
-    } & Partial<CanvasDocument>;
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    let parsed: ({ document?: CanvasDocument } & Partial<CanvasDocument>) | null = null;
+    if (bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b) {
+      const entries = unzipSync(bytes);
+      const canvas = entries['canvas.json'];
+      if (!canvas) throw new Error('笔记本 ZIP 中缺少 canvas.json');
+      parsed = JSON.parse(strFromU8(canvas)) as { document?: CanvasDocument } & Partial<CanvasDocument>;
+    } else {
+      parsed = JSON.parse(strFromU8(bytes)) as { document?: CanvasDocument } & Partial<CanvasDocument>;
+    }
     const source = parsed.document ?? (parsed as CanvasDocument);
     if (!source || !source.id || !source.title) {
       throw new Error('不是有效的笔记本导出文件');
@@ -726,7 +741,8 @@ export async function importNotebookFromFile(): Promise<CanvasDocument | null> {
     directory: false,
     title: '导入笔记本',
     filters: [
-      { name: '鲸鲸大学堂笔记本', extensions: ['json'] },
+      { name: '鲸鲸大学堂笔记本 ZIP', extensions: ['zip'] },
+      { name: '旧版 JSON 笔记本', extensions: ['json'] },
       { name: '所有文件', extensions: ['*'] },
     ],
   });

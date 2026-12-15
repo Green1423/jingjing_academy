@@ -176,11 +176,12 @@ export const ChatDrawer: React.FC = () => {
       </div>
 
       {/* Messages Stream */}
-      <div
-        ref={scrollRef}
-        onScroll={handleScroll}
-        className="flex-1 overflow-y-auto px-3.5 py-3 space-y-3"
-      >
+      <div className="relative flex-1 min-h-0">
+        <div
+          ref={scrollRef}
+          onScroll={handleScroll}
+          className="h-full overflow-y-auto px-3.5 py-3 space-y-3"
+        >
         {chatItems.map((item) => {
           if (item.role === 'tool') {
             if (timelineRowIds.has(item.id)) return null;
@@ -372,17 +373,23 @@ export const ChatDrawer: React.FC = () => {
               {item.launchedStage && item.launchedStage !== 'none' && (
                 <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-jj-11 font-medium bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]">
                   <span>
-                    ✨ AI 已拉起「
-                    {item.launchedStage === 'canvas'
-                      ? '自由画布'
-                      : item.launchedStage === 'mindmap'
-                        ? '思维导图'
-                        : item.launchedStage === 'slide'
-                          ? 'Slide 分镜'
-                          : item.launchedStage === 'exam'
-                            ? '互动试题'
-                            : '知识小卡'}
-                    」讲解板块
+                    {item.launchedStage === 'note' ? (
+                      '📝 已打开「Markdown 笔记」'
+                    ) : (
+                      <>
+                        ✨ AI 已拉起「
+                        {item.launchedStage === 'canvas'
+                          ? '自由画布'
+                          : item.launchedStage === 'mindmap'
+                            ? '思维导图'
+                            : item.launchedStage === 'slide'
+                              ? 'Slide 分镜'
+                              : item.launchedStage === 'exam'
+                                ? '互动试题'
+                                : '知识小卡'}
+                        」讲解板块
+                      </>
+                    )}
                   </span>
                 </div>
               )}
@@ -414,22 +421,23 @@ export const ChatDrawer: React.FC = () => {
           );
         })}
         <SwarmPanel compact />
-        <div className="h-2" />
-      </div>
-
-      {showScrollDown && (
-        <div className="pointer-events-none absolute bottom-40 left-0 right-0 flex justify-center z-30">
-          <button
-            type="button"
-            onClick={resumeAutoFollow}
-            className="pointer-events-auto inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[var(--md-sys-color-surface-container-high)]/95 hover:bg-[var(--md-sys-color-surface-container-highest)] border border-[var(--md-sys-color-outline-variant)] text-jj-11 font-medium shadow-xl backdrop-blur-md animate-fade-in-up"
-            title="一键回到末尾并恢复自动跟随"
-          >
-            <ArrowDown className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)]" />
-            <span>{isRunning ? '继续跟随' : '回到底部'}</span>
-          </button>
+          <div className="h-2" />
         </div>
-      )}
+
+        {showScrollDown && (
+          <div className="pointer-events-none absolute bottom-3 left-0 right-0 flex justify-center z-30">
+            <button
+              type="button"
+              onClick={resumeAutoFollow}
+              className="pointer-events-auto inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[var(--md-sys-color-surface-container-high)]/95 hover:bg-[var(--md-sys-color-surface-container-highest)] border border-[var(--md-sys-color-outline-variant)] text-jj-11 font-medium shadow-xl backdrop-blur-md animate-fade-in-up"
+              title="一键回到末尾并恢复自动跟随"
+            >
+              <ArrowDown className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)]" />
+              <span>{isRunning ? '继续跟随' : '回到底部'}</span>
+            </button>
+          </div>
+        )}
+      </div>
 
       {/* Standard AI Composer inside Drawer */}
       <div className="p-2.5 border-t border-[var(--md-sys-color-outline-variant)]">

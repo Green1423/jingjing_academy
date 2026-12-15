@@ -32,6 +32,10 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
   | 'setMobileSessionPane'
   | 'openSession'
   | 'switchSessionArtifact'
+  | 'createSessionNote'
+  | 'updateSessionNote'
+  | 'selectSessionNote'
+  | 'deleteSessionNote'
   | 'startNewSession'
   | 'deleteSession'
   | 'launchStageForSession'
@@ -72,6 +76,8 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
             ? 'exam'
             : sess.activeStage === 'flashcard'
               ? 'flashcard'
+              : sess.activeStage === 'note'
+                ? 'note'
               : 'canvas';
     const targetTurnKey = sessionTurnKey(nextDoc.id, sess.id);
     const isRunningTarget = Boolean(get().runningTurns[targetTurnKey]);
@@ -165,6 +171,123 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
     void get().updateConfigPartial({ teachingMode: nextMode });
   },
 
+  createSessionNote: async (customFileName) => {
+    const sid = get().activeSessionId;
+    if (!sid) return null;
+    const cur = get().doc;
+    const session = (cur.sessions ?? []).find((s) => s.id === sid);
+    if (!session) return null;
+    const existing = cur.notes ?? [];
+    const now = new Date().toISOString();
+    const titleNumber = existing.length + 1;
+    let fileName = (customFileName ?? '').trim();
+    if (!fileName) {
+      let n = titleNumber;
+      do {
+        fileName = `笔记 ${n}.md`;
+        n += 1;
+      } while (existing.some((note) => note.fileName === fileName));
+    } else if (!/\.md$/i.test(fileName)) {
+      fileName = `${fileName}.md`;
+    }
+    const noteId = `note-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const note = {
+      id: noteId,
+      fileName,
+      markdown: `# ${fileName.replace(/\.md$/i, '')}\n\n`,
+      updatedAt: now,
+    };
+    get().mutateDocument((d) => ({
+      ...d,
+      notes: [...(d.notes ?? []), note],
+      activeNoteId: noteId,
+      sessions: (d.sessions ?? []).map((s) =>
+        s.id === sid
+          ? {
+              ...s,
+              activeStage: 'note' as const,
+              teachingMode: 'general-chat' as const,
+              updatedAt: now,
+            }
+          : s,
+      ),
+    }));
+    set({
+      activeTab: 'note',
+      mobileSessionPane: 'stage',
+      stepMode: false,
+      chatDrawerOpen: false,
+      prefetchReady: false,
+    });
+    void get().updateConfigPartial({ teachingMode: 'general-chat' });
+    get().showToast(`已新建 Markdown 笔记「${fileName}」`);
+    return noteId;
+  },
+
+  updateSessionNote: (noteId, patch) => {
+    const prev = get().doc;
+    if (!(prev.notes ?? []).some((note) => note.id === noteId)) return;
+    const now = new Date().toISOString();
+    const next = {
+      ...prev,
+      revision: prev.revision + 1,
+      notes: (prev.notes ?? []).map((note) =>
+        note.id === noteId ? { ...note, ...patch, updatedAt: now } : note,
+      ),
+    };
+    const synced = syncWorkingStageIntoSession(next, get().activeSessionId);
+    set({ doc: synced });
+    void api.saveDocument(synced);
+  },
+
+  selectSessionNote: (noteId) => {
+    const prev = get().doc;
+    if (!(prev.notes ?? []).some((note) => note.id === noteId)) return;
+    const next = syncWorkingStageIntoSession(
+      { ...prev, activeNoteId: noteId },
+      get().activeSessionId,
+    );
+    set({ doc: next });
+    void api.saveDocument(next);
+  },
+
+  deleteSessionNote: (noteId) => {
+    const prev = get().doc;
+    const notes = prev.notes ?? [];
+    if (!notes.some((note) => note.id === noteId)) return;
+    const remaining = notes.filter((note) => note.id !== noteId);
+    const nextActive =
+      prev.activeNoteId === noteId ? remaining[0]?.id ?? null : prev.activeNoteId ?? null;
+    const current = (prev.sessions ?? []).find((s) => s.id === get().activeSessionId);
+    const leavingNoteStage = Boolean(
+      current && current.activeStage === 'note' && remaining.length === 0,
+    );
+    const now = new Date().toISOString();
+    const next = {
+      ...prev,
+      revision: prev.revision + 1,
+      notes: remaining,
+      activeNoteId: nextActive,
+      sessions: (prev.sessions ?? []).map((s) =>
+        s.id === get().activeSessionId && leavingNoteStage
+          ? {
+              ...s,
+              activeStage: 'none' as const,
+              teachingMode: 'general-chat' as const,
+              updatedAt: now,
+            }
+          : s,
+      ),
+    };
+    const synced = syncWorkingStageIntoSession(next, get().activeSessionId);
+    set({
+      doc: synced,
+      ...(leavingNoteStage ? { activeTab: 'canvas' as WorkspaceTab, mobileSessionPane: 'chat' as const } : {}),
+    });
+    void api.saveDocument(synced);
+    get().showToast(leavingNoteStage ? '已删除最后一个 Markdown 笔记，返回会话对话' : '已删除 Markdown 笔记');
+  },
+
   startNewSession: async (initialPrompt, customTitle, opts) => {
     const flushed = syncWorkingStageIntoSession(get().doc, get().activeSessionId);
     const trimmed = initialPrompt?.trim() ?? '';
@@ -196,6 +319,8 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
             ? 'exam'
             : targetStage === 'flashcard'
               ? 'flashcard'
+              : targetStage === 'note'
+                ? 'note'
               : 'canvas';
     const welcome: ChatDrawerItem[] = trimmed
       ? []
@@ -314,6 +439,10 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       );
       return;
     }
+    if (stage === 'note') {
+      get().showToast('Markdown 笔记是手动编辑文件，不会作为 AI 讲解舞台拉起');
+      return;
+    }
     const nextTab: WorkspaceTab =
       stage === 'mindmap'
         ? 'mindmap'
@@ -360,14 +489,27 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
   },
 
   createBlankCanvasSession: async (customTitle, opts) => {
-    const targetStage = opts?.stage === 'mindmap' ? 'mindmap' : 'canvas';
+    const targetStage = opts?.stage === 'mindmap' ? 'mindmap' : opts?.stage === 'note' ? 'note' : 'canvas';
     const isMindmap = targetStage === 'mindmap';
-    const id = `sess-${isMindmap ? 'mindmap' : 'canvas'}-${Date.now().toString(36)}`;
+    const isNote = targetStage === 'note';
+    const id = `sess-${isNote ? 'note' : isMindmap ? 'mindmap' : 'canvas'}-${Date.now().toString(36)}`;
     const now = new Date().toISOString();
     const count = (get().doc.sessions ?? []).length + 1;
-    const title = customTitle?.trim() || (isMindmap ? `思维导图 ${count}` : `自由画布 ${count}`);
+    const title =
+      customTitle?.trim() ||
+      (isNote ? `Markdown 笔记 ${count}` : isMindmap ? `思维导图 ${count}` : `自由画布 ${count}`);
     const baseStage = createEmptySessionStageData(id, title);
-    const initialCards: CanvasCard[] = isMindmap
+    const noteId = `note-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const noteFileName = `${title.replace(/[\\/:*?"<>|\r\n]+/g, '_').slice(0, 100) || '未命名笔记'}.md`;
+    const initialNote = isNote
+      ? {
+          id: noteId,
+          fileName: noteFileName,
+          markdown: `# ${title.replace(/\.md$/i, '')}\n\n`,
+          updatedAt: now,
+        }
+      : null;
+    const initialCards: CanvasCard[] = isMindmap || isNote
       ? []
       : [
           {
@@ -388,17 +530,21 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
     const stageData: SessionStageData = {
       ...baseStage,
       cards: initialCards,
+      notes: initialNote ? [initialNote] : [],
+      activeNoteId: initialNote?.id ?? null,
     };
     const newSession: StudySession = {
       id,
       title,
-      teachingMode: isMindmap ? 'mindmap-step' : 'canvas-step',
+      teachingMode: isNote ? 'general-chat' : isMindmap ? 'mindmap-step' : 'canvas-step',
       activeStage: targetStage,
       messages: [
         {
           id: `m-${Date.now().toString(36)}`,
           role: 'assistant',
-          text: isMindmap
+          text: isNote
+            ? `已为你新建 Markdown 笔记「**${title}**」。可以在主区域使用完整 Markdown / LaTeX 编辑器，支持分屏预览、工具栏与大纲；笔记文件会出现在本会话的文件列表里。`
+            : isMindmap
             ? `已为你新建空白思维导图「**${title}**」。你可以直接添加分支节点、编辑节点说明，也可以展开右侧抽屉让小鲸鱼读取导图并协助扩展。`
             : `已为你新建空白自由画布「**${title}**」。你可以直接添加笔记卡、自由文本、图片或手写推导，也可以展开右侧抽屉随时让小鲸鱼读取画布并协助讲解。`,
           launchedStage: targetStage,
@@ -423,6 +569,8 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       slideDeck: stageData.slideDeck,
       examPaper: stageData.examPaper,
       flashcardDeck: stageData.flashcardDeck,
+      notes: stageData.notes,
+      activeNoteId: stageData.activeNoteId,
       steps: stageData.steps,
       branches: stageData.branches,
       pinTags: stageData.pinTags,
@@ -471,7 +619,13 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       })),
     });
     await api.saveDocument(nextDoc);
-    get().showToast(isMindmap ? `已新建思维导图「${title}」` : `已新建自由画布「${title}」`);
+    get().showToast(
+      isNote
+        ? `已新建 Markdown 笔记「${title}」`
+        : isMindmap
+          ? `已新建思维导图「${title}」`
+          : `已新建自由画布「${title}」`,
+    );
   },
 
   createNotesFromPhotos: async ({ title, photos, targetStage, instruction }) => {
@@ -559,6 +713,8 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       slideDeck: stageData.slideDeck,
       examPaper: stageData.examPaper,
       flashcardDeck: stageData.flashcardDeck,
+      notes: stageData.notes,
+      activeNoteId: stageData.activeNoteId,
       steps: stageData.steps,
       branches: stageData.branches,
       pinTags: stageData.pinTags,

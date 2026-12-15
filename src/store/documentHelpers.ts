@@ -2,6 +2,7 @@ import type {
   CanvasDocument,
   ConciergeSession,
   ExamPaper,
+  MarkdownNote,
   SessionStageData,
   StageKind,
 } from '@/types/models';
@@ -81,6 +82,8 @@ export function createEmptySessionStageData(sessionId: string, title: string): S
     },
     examPaper: null,
     flashcardDeck: null,
+    notes: [],
+    activeNoteId: null,
     steps: [],
     branches: [],
     pinTags: [],
@@ -96,6 +99,8 @@ function extractStageData(doc: CanvasDocument): SessionStageData {
     slideDeck: doc.slideDeck,
     examPaper: doc.examPaper ?? null,
     flashcardDeck: doc.flashcardDeck ?? null,
+    notes: doc.notes ?? [],
+    activeNoteId: doc.activeNoteId ?? null,
     steps: doc.steps ?? [],
     branches: doc.branches ?? [],
     pinTags: doc.pinTags ?? [],
@@ -449,6 +454,25 @@ export function buildFallbackSampleDoc(): CanvasDocument {
 }
 
 export function normalizeDoc(doc: CanvasDocument): CanvasDocument {
+  const normalizeNotes = (notes: MarkdownNote[] | null | undefined): MarkdownNote[] => {
+    const seen = new Set<string>();
+    const clean: MarkdownNote[] = [];
+    for (const [idx, note] of (notes ?? []).entries()) {
+      if (!note) continue;
+      const id = note.id?.trim() || `note-${Date.now().toString(36)}-${idx}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const rawName = (note.fileName ?? '').trim() || `笔记 ${idx + 1}.md`;
+      const fileName = /\.md$/i.test(rawName) ? rawName : `${rawName}.md`;
+      clean.push({
+        id,
+        fileName,
+        markdown: note.markdown ?? '',
+        updatedAt: note.updatedAt || new Date().toISOString(),
+      });
+    }
+    return clean;
+  };
   const baseSessions = doc.sessions ?? [];
   const anyAlreadyHasStage = baseSessions.some((s) => Boolean(s.stageData));
   const legacyOwnerIdx = anyAlreadyHasStage
@@ -491,11 +515,25 @@ export function normalizeDoc(doc: CanvasDocument): CanvasDocument {
   for (const sess of sessions) {
     mergeLegacyExam(sess.stageData?.examPaper, sess.id);
   }
-  const normalizedSessions = sessions.map((sess) => ({
-    ...sess,
-    activeStage: (sess.activeStage === 'exam' ? 'none' : sess.activeStage) as StageKind,
-    ...(sess.stageData ? { stageData: { ...sess.stageData, examPaper: null } } : {}),
-  }));
+  const normalizedSessions = sessions.map((sess) => {
+    const notes = normalizeNotes(sess.stageData?.notes);
+    const activeNoteId =
+      sess.stageData?.activeNoteId && notes.some((n) => n.id === sess.stageData?.activeNoteId)
+        ? sess.stageData.activeNoteId
+        : notes[0]?.id ?? null;
+    return {
+      ...sess,
+      activeStage: (sess.activeStage === 'exam' ? 'none' : sess.activeStage) as StageKind,
+      ...(sess.stageData
+        ? { stageData: { ...sess.stageData, examPaper: null, notes, activeNoteId } }
+        : {}),
+    };
+  });
+  const notes = normalizeNotes(doc.notes);
+  const activeNoteId =
+    doc.activeNoteId && notes.some((n) => n.id === doc.activeNoteId)
+      ? doc.activeNoteId
+      : notes[0]?.id ?? null;
 
   const nowIso = new Date().toISOString();
   const existingConcierge = doc.conciergeSessions ?? [];
@@ -565,6 +603,8 @@ export function normalizeDoc(doc: CanvasDocument): CanvasDocument {
     sources: doc.sources ?? [],
     examPaper: null,
     examPapers,
+    notes,
+    activeNoteId,
     sessions: normalizedSessions,
     conciergeMessages: [],
     conciergeSessions: fixedConcierges,

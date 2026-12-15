@@ -9,6 +9,7 @@ import {
   GitFork,
   Layers,
   LayoutGrid,
+  NotebookPen,
   Presentation,
   RotateCw,
   Sparkles,
@@ -42,6 +43,9 @@ const SlideEditorView = lazy(() =>
 const FlashcardStageView = lazy(() =>
   import('@/components/FlashcardStageView').then((m) => ({ default: m.FlashcardStageView })),
 );
+const NoteEditorView = lazy(() =>
+  import('@/components/NoteEditorView').then((m) => ({ default: m.NoteEditorView })),
+);
 
 const StageLoadingFallback: React.FC = () => (
   <div className="w-full h-full flex flex-col items-center justify-center gap-3 bg-[var(--md-sys-color-surface)] animate-fade-in-up">
@@ -66,6 +70,7 @@ const STAGE_META: Record<Exclude<StageKind, 'none'>, { label: string; icon: Reac
   slide: { label: 'Slide · 分镜讲解', icon: <Presentation className="w-4 h-4" /> },
   exam: { label: '互动试题 · 测验评卷', icon: <FileCheck2 className="w-4 h-4" /> },
   flashcard: { label: '知识小卡 · 百词斩背诵', icon: <Layers className="w-4 h-4" /> },
+  note: { label: 'Markdown 笔记 · 编辑', icon: <NotebookPen className="w-4 h-4" /> },
 };
 
 /**
@@ -182,11 +187,12 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind }> = ({ activeStage }
   return (
     <div className="w-full h-full flex flex-col bg-[var(--md-sys-color-surface)] overflow-hidden relative">
       {/* Centered Gemini-style Conversation Stream */}
-      <div
-        ref={scrollRef}
-        onScroll={handleScroll}
-        className="flex-1 overflow-y-auto px-3.5 md:px-6 py-5"
-      >
+      <div className="relative flex-1 min-h-0">
+        <div
+          ref={scrollRef}
+          onScroll={handleScroll}
+          className="h-full overflow-y-auto px-3.5 md:px-6 py-5"
+        >
         <div className="max-w-3xl mx-auto space-y-5">
           {chatItems.map((item) => {
             if (item.role === 'tool') {
@@ -477,37 +483,31 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind }> = ({ activeStage }
 
           <SwarmPanel />
 
-          <div className="h-52" />
+          <div className="h-8" />
         </div>
+        </div>
+        {showScrollDown && (
+          <div className="pointer-events-none absolute bottom-3 left-0 right-0 flex justify-center z-30">
+            <button
+              type="button"
+              onClick={resumeAutoFollow}
+              className="pointer-events-auto inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--md-sys-color-surface-container-high)]/95 hover:bg-[var(--md-sys-color-surface-container-highest)] border border-[var(--md-sys-color-outline-variant)] text-xs font-medium text-[var(--md-sys-color-on-surface)] shadow-xl backdrop-blur-md transition-all animate-fade-in-up"
+              title="一键回到末尾并恢复自动跟随"
+            >
+              <ArrowDown className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)]" />
+              <span>{isRunning ? '回到底部继续跟随' : '回到底部'}</span>
+            </button>
+          </div>
+        )}
       </div>
 
-      {/* Inline Interactive AskUser Options when NOT in a visual teaching stage */}
-      {activeStage === 'none' && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-32 px-3 md:px-6 z-20">
-          <div className="max-w-3xl mx-auto pointer-events-auto">
+      {/* Bottom composer is a real flex item, so the follow chip always sits
+          right above the chat viewport even when the composer / file list grows. */}
+      <div className="shrink-0 px-3 md:px-6 pb-3.5 pt-1 z-20 bg-[var(--md-sys-color-surface)]">
+        <div className="max-w-3xl mx-auto pointer-events-auto">
+          <div className="mb-2">
             <AskUserCard variant="inline" />
           </div>
-        </div>
-      )}
-
-      {/* Floating Back-to-Bottom Button — always visible whenever NOT at bottom! */}
-      {showScrollDown && (
-        <div className="pointer-events-none absolute bottom-36 left-0 right-0 flex justify-center z-30">
-          <button
-            type="button"
-            onClick={resumeAutoFollow}
-            className="pointer-events-auto inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--md-sys-color-surface-container-high)]/95 hover:bg-[var(--md-sys-color-surface-container-highest)] border border-[var(--md-sys-color-outline-variant)] text-xs font-medium text-[var(--md-sys-color-on-surface)] shadow-xl backdrop-blur-md transition-all animate-fade-in-up"
-            title="一键回到末尾并恢复自动跟随"
-          >
-            <ArrowDown className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)]" />
-            <span>{isRunning ? '回到底部继续跟随' : '回到底部'}</span>
-          </button>
-        </div>
-      )}
-
-      {/* Transparent Floating Bottom Composer (no opaque full-width occluding strip!) */}
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 px-3 md:px-6 pb-3.5 pt-1 z-20">
-        <div className="max-w-3xl mx-auto pointer-events-auto">
           <UnifiedComposer
             value={input}
             onChange={setInput}
@@ -574,6 +574,7 @@ export const SessionView: React.FC = () => {
           {activeStage === 'mindmap' && <MindmapView key={activeSessionId ?? 'none'} />}
           {activeStage === 'slide' && <SlideEditorView key={activeSessionId ?? 'none'} />}
           {activeStage === 'flashcard' && <FlashcardStageView key={activeSessionId ?? 'none'} />}
+          {activeStage === 'note' && <NoteEditorView key={activeSessionId ?? 'none'} />}
         </Suspense>
 
         {/* Idle Whale-chan Companion docked cleanly in bottom-right corner when NOT in explanation mode */}

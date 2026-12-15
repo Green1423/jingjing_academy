@@ -575,7 +575,9 @@ impl AcademyRuntime {
                             StageKind::Slide => TeachingMode::SlideStep,
                             StageKind::Exam => TeachingMode::ExamMode,
                             StageKind::Flashcard => TeachingMode::FlashcardMode,
-                            StageKind::Canvas | StageKind::None => TeachingMode::CanvasStep,
+                            StageKind::Canvas | StageKind::None | StageKind::Note => {
+                                TeachingMode::CanvasStep
+                            }
                         };
                         current_mode = new_mode;
                         if self.history_epoch.load(Ordering::SeqCst) == my_epoch {

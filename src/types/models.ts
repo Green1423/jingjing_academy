@@ -28,8 +28,8 @@ export interface MessageAttachmentPreview {
   dataUrl?: string;
 }
 export type ReasoningEffort = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
-export type WorkspaceTab = 'canvas' | 'mindmap' | 'slide' | 'exam' | 'flashcard';
-export type StageKind = 'none' | 'canvas' | 'mindmap' | 'slide' | 'exam' | 'flashcard';
+export type WorkspaceTab = 'canvas' | 'mindmap' | 'slide' | 'exam' | 'flashcard' | 'note';
+export type StageKind = 'none' | 'canvas' | 'mindmap' | 'slide' | 'exam' | 'flashcard' | 'note';
 export type TeachingMode =
   | 'general-chat'
   | 'canvas-step'
@@ -310,6 +310,14 @@ export interface FlashcardDeck {
   reviewPlan: FlashcardReviewPlan;
 }
 
+/** User-authored Markdown note file owned by the active session. */
+export interface MarkdownNote {
+  id: string;
+  fileName: string;
+  markdown: string;
+  updatedAt: string;
+}
+
 export interface StudySchedule {
   id: string;
   title: string;
@@ -350,6 +358,9 @@ export interface SessionStageData {
   slideDeck: SlideDeck;
   examPaper?: ExamPaper | null;
   flashcardDeck?: FlashcardDeck | null;
+  /** Markdown note files belonging to this session (multiple files per session). */
+  notes?: MarkdownNote[] | null;
+  activeNoteId?: string | null;
   steps: StepSnapshot[];
   branches: StepBranch[];
   pinTags: PinTag[];
@@ -452,6 +463,9 @@ export interface CanvasDocument {
   /** Per-notebook exam collection. Legacy `examPaper` fields migrate here. */
   examPapers?: ExamPaper[];
   flashcardDeck?: FlashcardDeck | null;
+  /** Working copies of the active session's Markdown note files. */
+  notes?: MarkdownNote[] | null;
+  activeNoteId?: string | null;
   steps: StepSnapshot[];
   branches: StepBranch[];
   pinTags: PinTag[];

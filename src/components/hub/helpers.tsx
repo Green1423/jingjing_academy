@@ -8,6 +8,7 @@ import {
   Globe,
   Layers,
   LayoutGrid,
+  NotebookPen,
   Presentation,
 } from 'lucide-react';
 import type { NotebookSource, StageKind } from '@/types/models';
@@ -41,6 +42,9 @@ export function stageBadge(stage: StageKind): { label: string; icon: React.React
   }
   if (stage === 'flashcard') {
     return { label: '词卡', icon: <Layers className="w-3 h-3" /> };
+  }
+  if (stage === 'note') {
+    return { label: 'Markdown', icon: <NotebookPen className="w-3 h-3" /> };
   }
   return null;
 }

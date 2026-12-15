@@ -712,17 +712,197 @@ async fn export_artifact(
     Ok(output_path)
 }
 
-fn notebook_export_bundle(document: &CanvasDocument) -> Result<String, String> {
+const NOTEBOOK_BUNDLE_FORMAT: &str = "jingjing-academy-notebook";
+const NOTEBOOK_BUNDLE_VERSION: u32 = 2;
+
+fn normalized_bundle_entry(raw: &str) -> Option<PathBuf> {
+    let cleaned = raw.replace('\\', "/");
+    let mut out = PathBuf::new();
+    for component in std::path::Path::new(&cleaned).components() {
+        match component {
+            std::path::Component::Normal(part) => out.push(part),
+            _ => return None,
+        }
+    }
+    if out.as_os_str().is_empty() {
+        None
+    } else {
+        Some(out)
+    }
+}
+
+fn collect_workspace_files(
+    root: &std::path::Path,
+    dir: &std::path::Path,
+    out: &mut Vec<(PathBuf, PathBuf)>,
+) -> Result<(), String> {
+    let mut entries: Vec<_> = std::fs::read_dir(dir)
+        .map_err(|e| format!("无法读取笔记本文件目录：{e}"))?
+        .filter_map(Result::ok)
+        .collect();
+    entries.sort_by_key(|entry| entry.file_name());
+    for entry in entries {
+        let path = entry.path();
+        let Ok(rel) = path.strip_prefix(root) else {
+            continue;
+        };
+        if path.is_dir() {
+            collect_workspace_files(root, &path, out)?;
+        } else if path.is_file() && rel != std::path::Path::new("canvas.json") {
+            out.push((rel.to_path_buf(), path));
+        }
+    }
+    Ok(())
+}
+
+/// Makes an export self-contained: workspace files stay relative under `files/`;
+/// sources that live outside the notebook workspace get an `external/` slot.
+fn build_portable_export(
+    document: &CanvasDocument,
+    vault: &VaultStore,
+) -> Result<(CanvasDocument, Vec<(PathBuf, PathBuf)>), String> {
     validate_document_ids(document)?;
     let mut doc = document.clone();
     doc.migrate_legacy_exam_papers();
-    let payload = serde_json::json!({
-        "format": "jingjing-academy-notebook",
-        "version": 1,
+    let notebook_dir = vault.notebook_workspace_dir(&doc.id);
+    let mut files: Vec<(PathBuf, PathBuf)> = Vec::new();
+    collect_workspace_files(&notebook_dir, &notebook_dir, &mut files)?;
+
+    for source in &mut doc.sources {
+        let Some(raw_path) = source.file_path.clone() else {
+            continue;
+        };
+        let path = PathBuf::from(&raw_path);
+        let candidate = if path.is_absolute() {
+            path
+        } else {
+            notebook_dir.join(&path)
+        };
+        if !candidate.is_file() {
+            continue;
+        }
+        if let Ok(relative) = candidate.strip_prefix(&notebook_dir) {
+            if let Some(clean) = normalized_bundle_entry(&relative.to_string_lossy()) {
+                source.file_path = Some(clean.to_string_lossy().replace('\\', "/"));
+            }
+        } else {
+            let file_name = candidate
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("attachment.bin");
+            let relative = PathBuf::from("external")
+                .join(&source.id)
+                .join(file_name);
+            files.push((relative.clone(), candidate));
+            source.file_path = Some(relative.to_string_lossy().replace('\\', "/"));
+        }
+    }
+    Ok((doc, files))
+}
+
+fn notebook_export_bundle(
+    document: &CanvasDocument,
+    vault: &VaultStore,
+) -> Result<Vec<u8>, String> {
+    let (doc, files) = build_portable_export(document, vault)?;
+    let mut markdown_notes: Vec<(String, String)> = Vec::new();
+    let mut seen_note_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut seen_note_paths: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut push_note = |session_id: &str,
+                         note: &kernel_vault::MarkdownNote,
+                         target: &mut Vec<(String, String)>| {
+        if !seen_note_ids.insert(note.id.clone()) {
+            return;
+        }
+        let safe_name: String = note
+            .file_name
+            .chars()
+            .map(|c| {
+                if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\r' | '\n')
+                {
+                    '_'
+                } else {
+                    c
+                }
+            })
+            .collect();
+        let file_name = if safe_name.trim().is_empty() {
+            format!("{}.md", note.id)
+        } else if safe_name.to_lowercase().ends_with(".md") {
+            safe_name
+        } else {
+            format!("{safe_name}.md")
+        };
+        let safe_session: String = session_id
+            .chars()
+            .map(|c| if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') { '_' } else { c })
+            .collect();
+        let base = format!("markdown/{safe_session}/{file_name}");
+        let path = if seen_note_paths.insert(base.clone()) {
+            base
+        } else {
+            format!("markdown/{safe_session}/{}-{file_name}", note.id)
+        };
+        target.push((path, note.markdown.clone()));
+    };
+    for sess in &doc.sessions {
+        if let Some(stage_data) = &sess.stage_data {
+            for note in &stage_data.notes {
+                push_note(&sess.id, note, &mut markdown_notes);
+            }
+        }
+    }
+    for note in &doc.notes {
+        push_note(
+            doc.active_session_id.as_deref().unwrap_or("notebook"),
+            note,
+            &mut markdown_notes,
+        );
+    }
+    let manifest = serde_json::json!({
+        "format": NOTEBOOK_BUNDLE_FORMAT,
+        "version": NOTEBOOK_BUNDLE_VERSION,
         "exportedAt": chrono::Utc::now().to_rfc3339(),
-        "document": doc,
+        "document": "canvas.json",
+        "files": files
+            .iter()
+            .map(|(rel, _)| format!("files/{}", rel.to_string_lossy().replace('\\', "/")))
+            .collect::<Vec<_>>(),
+        "markdownFiles": markdown_notes.iter().map(|(path, _)| path).collect::<Vec<_>>(),
     });
-    serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())
+    let manifest_json = serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?;
+    let canvas_json = serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())?;
+
+    use std::io::Write;
+    let mut cursor = std::io::Cursor::new(Vec::new());
+    {
+        let mut zip = zip::ZipWriter::new(&mut cursor);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        zip.start_file("manifest.json", options)
+            .map_err(|e| e.to_string())?;
+        zip.write_all(manifest_json.as_bytes())
+            .map_err(|e| e.to_string())?;
+        zip.start_file("canvas.json", options)
+            .map_err(|e| e.to_string())?;
+        zip.write_all(canvas_json.as_bytes())
+            .map_err(|e| e.to_string())?;
+        for (entry, markdown) in &markdown_notes {
+            zip.start_file(entry.as_str(), options)
+                .map_err(|e| e.to_string())?;
+            zip.write_all(markdown.as_bytes())
+                .map_err(|e| e.to_string())?;
+        }
+        for (relative, absolute) in files {
+            let bytes = std::fs::read(&absolute).map_err(|e| e.to_string())?;
+            let entry = format!("files/{}", relative.to_string_lossy().replace('\\', "/"));
+            zip.start_file(entry, options)
+                .map_err(|e| e.to_string())?;
+            zip.write_all(&bytes).map_err(|e| e.to_string())?;
+        }
+        zip.finish().map_err(|e| e.to_string())?;
+    }
+    Ok(cursor.into_inner())
 }
 
 fn notebook_document_from_bundle(raw: &str) -> Result<CanvasDocument, String> {
@@ -732,9 +912,54 @@ fn notebook_document_from_bundle(raw: &str) -> Result<CanvasDocument, String> {
     serde_json::from_value(doc_value).map_err(|e| format!("笔记本内容格式不匹配：{e}"))
 }
 
+fn notebook_document_from_zip(bytes: &[u8]) -> Result<CanvasDocument, String> {
+    use std::io::Read;
+    let cursor = std::io::Cursor::new(bytes);
+    let mut archive =
+        zip::ZipArchive::new(cursor).map_err(|e| format!("不是有效的笔记本 ZIP：{e}"))?;
+    let mut canvas = String::new();
+    archive
+        .by_name("canvas.json")
+        .map_err(|_| "笔记本 ZIP 中缺少 canvas.json".to_string())?
+        .read_to_string(&mut canvas)
+        .map_err(|e| e.to_string())?;
+    notebook_document_from_bundle(&canvas)
+}
+
+fn extract_bundle_files(bytes: &[u8], workspace: &std::path::Path) -> Result<(), String> {
+    use std::io::Read;
+    let cursor = std::io::Cursor::new(bytes);
+    let mut archive =
+        zip::ZipArchive::new(cursor).map_err(|e| format!("笔记本 ZIP 无法打开：{e}"))?;
+    for index in 0..archive.len() {
+        let mut entry = archive
+            .by_index(index)
+            .map_err(|e| format!("读取笔记本 ZIP 条目失败：{e}"))?;
+        let entry_name = entry.name().to_string();
+        let Some(relative_raw) = entry_name.strip_prefix("files/") else {
+            continue;
+        };
+        if entry.is_dir() {
+            continue;
+        }
+        let Some(relative) = normalized_bundle_entry(relative_raw) else {
+            return Err(format!("笔记本 ZIP 含有不安全的文件路径：{entry_name}"));
+        };
+        let destination = workspace.join(relative);
+        if let Some(parent) = destination.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let mut buffer = Vec::with_capacity(entry.size() as usize);
+        entry.read_to_end(&mut buffer).map_err(|e| e.to_string())?;
+        std::fs::write(&destination, buffer).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 fn store_imported_notebook(
     vault: &VaultStore,
     mut doc: CanvasDocument,
+    bundle_zip: Option<&[u8]>,
 ) -> Result<CanvasDocument, String> {
     let title: String = {
         let trimmed = doc.title.trim();
@@ -753,6 +978,25 @@ fn store_imported_notebook(
     doc.migrate_legacy_exam_papers();
     doc.active_session_id = None;
     doc.active_concierge_session_id = None;
+    if let Some(zip_bytes) = bundle_zip {
+        let workspace = vault.notebook_workspace_dir(&doc.id);
+        extract_bundle_files(zip_bytes, &workspace)?;
+        for source in &mut doc.sources {
+            let Some(raw_path) = source.file_path.clone() else {
+                continue;
+            };
+            if PathBuf::from(&raw_path).is_absolute() {
+                continue;
+            }
+            let Some(relative) = normalized_bundle_entry(&raw_path) else {
+                continue;
+            };
+            let destination = workspace.join(relative);
+            if destination.is_file() {
+                source.file_path = Some(destination.to_string_lossy().into_owned());
+            }
+        }
+    }
     validate_document_ids(&doc)?;
     vault
         .save_notebook(&doc)
@@ -760,36 +1004,41 @@ fn store_imported_notebook(
     Ok(doc)
 }
 
-/// Export the active notebook as a portable JSON bundle (all stages, sessions,
-/// schedules, papers and messages included). The frontend passes its live
-/// document so unsaved in-memory edits are included as well.
+/// Export the active notebook as a portable ZIP bundle: canonical canvas.json,
+/// manifest.json and every workspace / source attachment under files/.
 #[tauri::command]
 async fn export_notebook_file(
+    state: State<'_, AppState>,
     document: CanvasDocument,
     output_path: String,
 ) -> Result<String, String> {
-    let json = notebook_export_bundle(&document)?;
+    let bytes = notebook_export_bundle(&document, &state.vault)?;
     let path = PathBuf::from(&output_path);
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    std::fs::write(&path, json).map_err(|e| e.to_string())?;
+    std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
     Ok(output_path)
 }
 
-/// Import a notebook bundle (or a raw canvas.json) as a brand-new notebook so
-/// the current notebook/index is never overwritten. File-backed study sources
-/// keep their metadata; text/notes/mind maps/slides/cards/sessions are all
-/// restored from the bundle.
+/// Import a ZIP bundle (or legacy JSON) as a brand-new notebook, copying all
+/// attachments under files/ and rewiring source paths to the new workspace.
 #[tauri::command]
 async fn import_notebook_file(
     state: State<'_, AppState>,
     input_path: String,
 ) -> Result<CanvasDocument, String> {
-    let raw = std::fs::read_to_string(&input_path)
+    let bytes = std::fs::read(&input_path)
         .map_err(|e| format!("无法读取所选文件：{e}"))?;
-    let doc = notebook_document_from_bundle(&raw)?;
-    let doc = store_imported_notebook(&state.vault, doc)?;
+    let is_zip = bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(b"PK\x05\x06");
+    let doc = if is_zip {
+        let doc = notebook_document_from_zip(&bytes)?;
+        store_imported_notebook(&state.vault, doc, Some(&bytes))?
+    } else {
+        let raw = String::from_utf8_lossy(&bytes);
+        let doc = notebook_document_from_bundle(&raw)?;
+        store_imported_notebook(&state.vault, doc, None)?
+    };
     state.runtime.set_document(doc.clone()).await;
     Ok(doc)
 }
@@ -807,14 +1056,60 @@ mod notebook_transfer_tests {
         ));
         let _ = std::fs::remove_dir_all(&root);
         let vault = VaultStore::new(root.join("vault")).unwrap();
-        let original = vault.create_notebook("导出测试笔记本").unwrap();
-        let bundle = notebook_export_bundle(&original).unwrap();
-        assert!(bundle.contains("jingjing-academy-notebook"));
-        let parsed = notebook_document_from_bundle(&bundle).unwrap();
-        let imported = store_imported_notebook(&vault, parsed).unwrap();
+        let mut original = vault.create_notebook("导出测试笔记本").unwrap();
+        let workspace = vault.notebook_workspace_dir(&original.id);
+        let source_path = workspace.join("sources").join("roundtrip-attachment.txt");
+        std::fs::write(&source_path, b"all attachments travel in the zip").unwrap();
+        original.sources.push(NotebookSource {
+            id: "src-roundtrip".into(),
+            title: "附件".into(),
+            kind: "doc".into(),
+            content: "附件正文".into(),
+            file_path: Some(source_path.to_string_lossy().into_owned()),
+            size_bytes: Some(33),
+            mime_type: Some("text/plain".into()),
+            added_at: chrono::Utc::now(),
+        });
+        original.notes.push(kernel_vault::MarkdownNote {
+            id: "note-roundtrip".into(),
+            file_name: "公式笔记.md".into(),
+            markdown: "# 公式\n\n$\\int_0^1 x^2 dx = \\frac13$".into(),
+            updated_at: chrono::Utc::now(),
+        });
+        original.active_note_id = Some("note-roundtrip".into());
+        vault.save_notebook(&original).unwrap();
+
+        let bundle = notebook_export_bundle(&original, &vault).unwrap();
+        assert!(bundle.starts_with(b"PK\x03\x04"));
+        let parsed = notebook_document_from_zip(&bundle).unwrap();
+        assert_eq!(
+            parsed.sources[0].file_path.as_deref(),
+            Some("sources/roundtrip-attachment.txt")
+        );
+        assert_eq!(parsed.notes[0].file_name, "公式笔记.md");
+        {
+            let mut archive =
+                zip::ZipArchive::new(std::io::Cursor::new(bundle.as_slice())).unwrap();
+            let mut bundled_note = String::new();
+            use std::io::Read;
+            archive
+                .by_name("markdown/notebook/公式笔记.md")
+                .unwrap()
+                .read_to_string(&mut bundled_note)
+                .unwrap();
+            assert!(bundled_note.contains("\\frac13"));
+        }
+        let imported = store_imported_notebook(&vault, parsed, Some(&bundle)).unwrap();
         assert_ne!(imported.id, original.id);
         assert_eq!(imported.title, original.title);
         assert!(imported.active_session_id.is_none());
+        assert_eq!(imported.notes[0].markdown, original.notes[0].markdown);
+        let imported_source = imported.sources[0].file_path.as_deref().unwrap();
+        assert!(imported_source.contains(&imported.id));
+        assert_eq!(
+            std::fs::read(imported_source).unwrap(),
+            b"all attachments travel in the zip"
+        );
         let loaded = vault.load_notebook(&imported.id).unwrap();
         assert_eq!(loaded.id, imported.id);
         assert_eq!(loaded.title, original.title);
@@ -830,6 +1125,7 @@ mod notebook_transfer_tests {
     fn notebook_import_rejects_invalid_bundle() {
         assert!(notebook_document_from_bundle("{not-json").is_err());
         assert!(notebook_document_from_bundle("{}").is_err());
+        assert!(notebook_document_from_zip(b"not a zip").is_err());
     }
 }
 

@@ -159,12 +159,13 @@ export const NotebookHubView: React.FC = () => {
         inputRef={hubImport.fileInputRef}
         onFilesSelected={hubImport.handleHubFilesSelected}
       />
-      <div
-        ref={hubScrollRef}
-        onScroll={handleHubScroll}
-        className="flex-1 overflow-y-auto scroll-smooth"
-      >
-        <div className="max-w-6xl mx-auto px-4 pt-5 pb-44 md:px-8 md:pt-7 md:pb-48 space-y-6 animate-fade-in-up">
+      <div className="relative flex-1 min-h-0">
+        <div
+          ref={hubScrollRef}
+          onScroll={handleHubScroll}
+          className="h-full overflow-y-auto scroll-smooth"
+        >
+        <div className="max-w-6xl mx-auto px-4 pt-5 pb-8 md:px-8 md:pt-7 md:pb-10 space-y-6 animate-fade-in-up">
         {!activeConcierge && (
         <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_330px] gap-6 md:gap-8">
           {/* Main Column: Header + Progress Card + Focus Lessons */}
@@ -261,25 +262,27 @@ export const NotebookHubView: React.FC = () => {
           />
         )}
         </div>
+        </div>
+
+        {/* The follow chip lives inside the scroll viewport, so it stays glued
+            to the bottom of the chat area when the composer changes height. */}
+        {showScrollDown && (
+          <div className="pointer-events-none absolute bottom-3 left-0 right-0 flex justify-center z-30">
+            <button
+              type="button"
+              onClick={scrollHubToBottom}
+              className="pointer-events-auto inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--md-sys-color-surface-container-high)]/95 hover:bg-[var(--md-sys-color-surface-container-highest)] border border-[var(--md-sys-color-outline-variant)] text-xs font-medium text-[var(--md-sys-color-on-surface)] shadow-xl backdrop-blur-md transition-all animate-fade-in-up"
+            >
+              <ArrowDown className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)]" />
+              <span>{conciergeRunning ? '回到底部继续跟随' : '回到底部'}</span>
+            </button>
+          </div>
+        )}
       </div>
 
-      {/* Floating Back-to-Bottom Button when Concierge conversation is open & not at bottom */}
-      {showScrollDown && (
-        <div className="pointer-events-none absolute bottom-36 left-0 right-0 flex justify-center z-30">
-          <button
-            type="button"
-            onClick={scrollHubToBottom}
-            className="pointer-events-auto inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--md-sys-color-surface-container-high)]/95 hover:bg-[var(--md-sys-color-surface-container-highest)] border border-[var(--md-sys-color-outline-variant)] text-xs font-medium text-[var(--md-sys-color-on-surface)] shadow-xl backdrop-blur-md transition-all animate-fade-in-up"
-          >
-            <ArrowDown className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)]" />
-            <span>{conciergeRunning ? '回到底部继续跟随' : '回到底部'}</span>
-          </button>
-        </div>
-      )}
-
-      {/* Transparent Floating Bottom Composer — talks directly to Study Concierge! */}
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 px-3.5 md:px-8 pb-3 pt-1 z-20">
-        <div className="max-w-3xl mx-auto pointer-events-auto">
+      {/* Bottom composer is a real flex item — talks directly to Study Concierge! */}
+      <div className="shrink-0 px-3.5 md:px-8 pb-3 pt-1 z-20 bg-[var(--md-sys-color-surface)]">
+        <div className="max-w-3xl mx-auto">
           <UnifiedComposer
             value={promptInput}
             onChange={setComposerDraft}

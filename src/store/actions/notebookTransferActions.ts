@@ -1,4 +1,4 @@
-/** 笔记本导出 / 导入动作（便携 JSON 文件，不覆盖现有笔记本）。 */
+/** 笔记本导出 / 导入动作（便携 ZIP，包含全部附件与文件，不覆盖现有笔记本）。 */
 import * as api from '@/api/kernel';
 import { normalizeDoc, syncWorkingStageIntoSession } from '../documentHelpers';
 import type { AcademyStore } from '../types';

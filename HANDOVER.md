@@ -6,7 +6,7 @@
 > 接手工作副本：`D:\Projects\jingjing_academy`
 > 依据：源码通读 + 本机实际构建/测试验证；未做真机 UI、Android 安装包和真实模型调用的端到端验证。
 >
-> 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11–§17 与附录 B 为准。
+> 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11–§18 与附录 B 为准。
 
 ---
 
@@ -846,6 +846,53 @@ cargo +stable-x86_64-pc-windows-gnu test --workspace --locked
 - Node 类型剥离纯测试：`collectSessionArtifacts`（空/activeStage/消息/词卡）、`stageToTeachingMode`、`resolveContextTarget` 的 focus-lesson/topic 分支通过。
 - 实机 smoke（有真实 dev 会话数据）：右键重点课程卡出现「添加进对话框」，点击后 toast 且 Hub composer 自动填入含 `$a^2+b^2=c^2$` 的原提示词可修改；右键进度主题 → 也出现同名菜单项；打开已有 Slide 会话的对话抽屉，底部出现「本会话 画布 Slide + 画布 + 导图」产物条；点「画布」chip 成功切到画布舞台且 active chip 更新；侧栏/菜单打开新建 modal 可见「新建空画布 / 新建思维导图 / 导入学习资料 / 拍照转笔记」，无「新建空草图」重复；用弹窗创建了空白思维导图会话（id 含 mindmap、activeStage mindmap、产物条只显示「思维导图」）；Hub 点击导出→原生保存对话框→保存出 `round8-export.jingjing-notebook.json`（376,764 bytes，format/version/document.sessions=2 正常）且 toast 成功；原生导入选择器打开成功但本轮 UI smoke 没有完成键盘输入导入（由 Rust bundle roundtrip 单测覆盖核心 store/import 路径）。smoke 后已停止 dev watcher 并恢复 `.tmp/canvas-before-round8.json`（保留用户测试数据）。
 - 限制：产物条是 stageData/消息派生，同一会话同一 type 只有一个 live stageData（多张画布/导图并存不支持），没有产物删除/重命名；LaTeX 覆盖主要展示文本，可编辑输入框与极少数工具属性/静态小标签仍显示源码；导出不打包以 filePath 引用的大资料原文件；原生导入对话框的 UI 键盘选择未完成实机冒烟（命令/单测已通过）。
+
+---
+
+## 18. 第八轮：跟随按钮定位、可选择文本、Slide 返图 LaTeX、Markdown 笔记文件与 ZIP 笔记本（2026-12-15）
+
+### 18.1 「继续跟随 / 回到底部」跟随聊天框
+
+- ChatDrawer、InlineSessionChat（SessionView）、NotebookHubView 的聊天区都改为「relative flex-1 min-h-0 滚动容器 + 内部 absolute bottom-3 跟随按钮」，把原来的 `absolute bottom-36/40` 外挂按钮从外层 aside/main 移入滚动视口。
+- InlineSessionChat / Hub 的底部 composer 不再是 absolute 浮层，而是 flex-col 的 `shrink-0` 底部块（AskUserCard 内联在 composer 上方）；ChatDrawer 沿用 header + 滚动区 + composer 的 flex 布局。这样输入框长高、ArtifactBar 文件列表变高、切换抽屉/文件区时，继续跟随按钮会跟着聊天区底边移动，不再固定在旧偏移量或被文件列表压住。移除 InlineSessionChat 的 h-52 占位（h-8 保留）与 Hub 的 pb-44/48 大占位。
+
+### 18.2 文本可选择
+
+- `src/styles/index.css` 新增无 layer 规则 `.prose-math, .prose-math * { user-select:text; -webkit-user-select:text }`，优先级覆盖 Stage 外层 `select-none`（slide 舞台、canvas 卡等）。消息正文/思考、题目与选项、词卡 term/meaning、Markdown note 预览等所有走 MathMarkdown / InlineMath 的文本（包括公式）都可选中复制；纯静态标签不属于数学文本。
+- 可编辑输入框（composer、NoteEditor textarea、填空题）保持原始 LaTeX 源码编辑，不渲染成 KaTeX（原有约定）。
+
+### 18.3 Slide 给模型的视觉返图渲染 KaTeX
+
+- `src/utils/visualRender.ts` 的 `renderSlideFrameForInspect` 改为 async；先保留原来的 Canvas 诊断估计（越界/重叠/文本溢出/兜底 PNG），最终图片改为 `modern-screenshot` 的 `domToCanvas` 对真实 DOM 截图（960×540，0.5x）。
+- 新 `src/utils/slideInspectDom.tsx` 用 React DOM 渲染 `SLIDE_THEMES.paper` + `SlideBlockBody`/`MathMarkdown`/`InlineMath` + `slide-paper-scope`，用 Playwright 已确认真实 PNG 中 heading、inline math、`$$...$$`、callout、table 的 KaTeX 全部渲染（`.tmp/slide-inspect-katex.png` 测试样例）。`fulfillVisualInspectRequest` 已是 async，无需改事件链。
+- `modern-screenshot` 新依赖仅用于此视觉返图；若 DOM 截图失败会回退旧 PNG。其他 `captureSlideRegionPng` 框选返图仍为旧 canvas 简版（未在本轮改）。
+
+### 18.4 Markdown 笔记文件
+
+- 数据模型：`MarkdownNote { id, fileName, markdown, updatedAt }`；`StageKind`/`WorkspaceTab` 新增 `note`；`CanvasDocument` 与 `SessionStageData` 新增 `notes: MarkdownNote[]`、`activeNoteId`（Rust `MarkdownNote { id, file_name, markdown, updated_at }`、`notes`/`active_note_id` serde default；StageKind 加 Note，turn.rs 的 stage->TeachingMode 映射将 Note 归 GeneralChat）。会话可拥有多个 `.md` 文件，同一会话工作副本放在顶层 notes/activeNoteId，切会话由 extractStageData/applyStageData 写入/恢复 stageData；Rust `sync_active_session_stage` 也同步 notes/activeNoteId。normalizeDoc 会规范化文件名（补 `.md`）、去重 id、修复 activeNoteId。
+- Store：`createSessionNote`（当前会话新建，mutateDocument 自动 sync、切到 note 舞台/general-chat）、`updateSessionNote`（不推 undo 栈的轻保存；更新顶层并 sync），`selectSessionNote`、`deleteSessionNote`；均已在 store types/useAcademyStore 注册（sessionActions 返回对象）。新建空白会话 `createBlankCanvasSession(title,{stage:'note'})` 建 `sess-note-*`、默认 `Markdown 笔记 N.md`、welcome；CreateResourceModal 新菜单卡「新建 Markdown 笔记 .md」与 `note` tab；创建画布/导图/笔记表单共享。
+- 新 `NoteEditorView`（SessionView lazy 加载；TopBar badge、StageMeta、hub badge/helpers 支持 note；note 不显示 Step 讲解按钮；launchStageForSession 拒绝 AI 直接切 note 舞台）：
+  - 完整编辑器：编辑/分屏/预览三模式、专注全屏（Esc 退出）、大纲侧栏（rank 1–6 标题跳转）、文件重命名、删除、词/行/字符统计、自动保存（450ms debounce + 切换 flush）、Ctrl+S/B/I/K、Tab 缩进、列表/任务续行、标题 1–3、粗体/斜体/删除线/行内代码、无序/有序/任务/引用、表格、代码块、行内/块级公式、链接、图片上传（base64 插入）与图片粘贴、复制 MD 源码。
+  - 完整 Markdown/LaTeX 预览：新增 `MarkdownNotePreview.tsx`（markdown-it 15 CommonMark + GFM 表格/删除线 + 自定义 `$...$`, `\\(...\\)`, `$$...$$`, `\\[...\\]` KaTeX 规则，html:false 无 raw HTML，链接 target=_blank rel，任务列表 checkbox 后处理，标题 id 用于大纲）。样式在 index.css `.md-note-preview`；`MathMarkdown.tsx` 仅导出 renderKatex 供复用；旧的 MathMarkdown 组件仍服务全 UI（支持基础公式/Markdown，未替换为 markdown-it）。图片以 base64 dataURL 存在 markdown 里，随 canvas.json 进 ZIP。
+  - `createSessionNote` 使用当前会话 notes；可从侧边栏 NewResource menu、会话文件条「+ 笔记」、编辑器侧栏「+ 新建 .md」进入；新建 note 文件后 `SessionArtifactsBar` 立即显示。
+
+### 18.5 会话文件条文件管理器样式
+
+- `src/utils/sessionArtifacts.ts` 重写：descriptor 含 `kind/key/fileName/label`、`noteId/paperId`；`ArtifactStage` 包含 note；文件顺序 canvas→mindmap→slide→flashcard→笔记→试卷；文件名由 stage 数据导出（`会话.canvas`, `导图.mindmap`, `幻灯片.slides`, `词卡.flashcards`, `笔记.md`, `试卷.exam.json`），笔记保留自身文件名；试卷只显示 sourceSessionId 对应当前会话的；notes 从 stageData.notes 读取，每个文件单独一行；`stageToTeachingMode('note')` 返回 general-chat。
+- `SessionArtifactsBar` 改为「本会话文件 (N)」标题栏 + `+ 笔记 / + 画布 / + 导图` 按钮 + 可滚动文件行（类型图标、文件名、类型标签、active 高亮；compact 最大高度 28，内联 44）；点击笔记先 selectSessionNote 再 switchSessionArtifact('note')，点击试卷跳 exam bank，普通文件切 stage；不再是无文件名 chips。
+
+### 18.6 笔记本 ZIP v2（含全部附件/文件）
+
+- Rust `export_notebook_file` / `import_notebook_file`：`notebook_export_bundle(document, vault)` 生成 zip bytes：`manifest.json`（format/version=2/exportedAt/document/files/markdownFiles）、`canvas.json`（映射后的 Canonical CanvasDocument，sources 的 filePath 改成相对路径）、`files/<workspace 相对路径>`（遍历 notebooks/<id> 下所有非 canvas.json 文件：cards、sessions、sources、annotations 等）、`files/external/<sourceId>/<fileName>`（原 path 在 workspace 外的附件也打包）、`markdown/<sessionId>/<fileName>.md`（所有 session stageData notes + 顶层 notes 的独立 md 文件，按 id 去重，重名加 note id）。`collect_workspace_files`、`build_portable_export`、`extract_bundle_files` helper。
+- Import：按文件头 `PK..` 判断 ZIP；`notebook_document_from_zip` 读 canvas.json；`store_imported_notebook(vault, doc, Option<&[u8]>)` 新建 id/title/revision、清 active、迁移 legacy；ZIP 解压 `files/`（path traversal 归一化拒绝）、把 doc.sources 相对 filePath 重定位到 `vault.notebook_workspace_dir(newId)` 下新绝对路径，再保存。旧的 `{format,version:1,document}` JSON / raw canvas.json 仍走 legacy 解析，不丢兼容性；新建 notebook 永不覆盖原 notebook。
+- Frontend `api/kernel.ts`：Tauri export dialog 默认 `.jingjing-notebook.zip`、filter ZIP；import dialog filter ZIP + 旧版 JSON；浏览器预览用 `fflate zipSync/unzipSync` 生成/读取最小 zip（仅 manifest.json + canvas.json，浏览器无真实附件文件，属预览 fallback）。`exportNotebookToFile`/`importNotebookFromFile` 名字未改，store 动作不变；测试覆盖 Tauri Rust zip 往返（含 source 文件、MarkdownNote 内容、imported source 实际可读 & 新 workspace 路径、md 独立条目）。
+
+### 18.7 验证/限制
+
+- `pnpm exec tsc --noEmit`、`pnpm build` 通过（Vite 仍有 chunk size warning）；`cargo check --workspace --locked --tests` 0 warning；`cargo test --workspace --locked` **103 passed / 0 failed / 2 ignored**（旧的 2 个 transfer 测试升级为 zip 往返 + attachments + notes 条目断言；总单测数仍 105）。
+- Playwright headless Edge（新 devDep `playwright-core`，使用本机 Edge）验证：浏览器预览创建 notebook → 新建 note 会话，编辑器输入 Markdown 后 `.md-note-preview` 渲染 H1/H2、3 个 KaTeX 公式、table、2 个 task checkbox、code block、blockquote；`getComputedStyle` 的 user-select=text；创建第二个笔记后文件列表显示 `马尔可夫链笔记.md` + `笔记 2.md` 两行且 active 第二行；浏览器 ZIP 导出/导入 roundtrip 生成新 notebook（fallback zip 只含 manifest+canvas，无附件）。
+- 真实 Tauri（dev）验证：从 CreateResource menu 可见新「新建 Markdown 笔记 .md」→ 创建 `Markdown 笔记 2.md`，NoteEditorView 全高显示/大纲/侧栏/文件条（对话抽屉内「本会话文件 1」）正常，中文/LaTeX 源码输入框存在；Hub 导出对话框默认 `.jingjing-notebook.zip`，保存后 Rust 生成 52,933 bytes ZIP，entries=8（manifest/canvas/markdown/sess-note-.../Markdown 笔记 2.md + cards/sessions 文件），toast 成功。Tauri 原生 import open dialog 的 `cua.typeText` 在文件名/地址栏遇到 USER_ACTIVE 未能完成输入，故真实原生 picker UI 未跑完，但 Rust zip roundtrip 与浏览器 fallback roundtrip 均通过。smoke 后 kill dev watcher/进程并用 `.tmp/dev-vault-before-round9` 恢复 dev vault（sessions=1 notes=0）。
+- 限制：`captureSlideRegionPng` 框选返图仍是旧 canvas 简版（不渲染 KaTeX）；旧 MathMarkdown 仍是轻量自研 parser（只有新 note preview 使用完整 markdown-it GFM）；ZIP 浏览器 fallback 不含真实附件（Tauri 打包完整）；Markdown note 无版本历史/多人并发，图片是 base64 内嵌会增大 canvas.json；无真实 LLM 端到端自动测；`SessionArtifactsBar` 仍按每个 stage 单 live 数据（notes 可多个）文件命名派生于 session/stage title，重命名文件只改 note 的文件名，画布/导图等不能单独改文件名。
 
 ---
 

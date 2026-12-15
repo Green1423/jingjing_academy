@@ -1,23 +1,29 @@
 import React from 'react';
 import {
   FileCheck2,
+  FileText,
+  FolderOpen,
   GitFork,
   Layers,
   LayoutGrid,
+  NotebookPen,
   Plus,
   Presentation,
 } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import {
   collectSessionArtifacts,
-  type ArtifactStage,
+  type SessionArtifactDescriptor,
+  type SessionArtifactKind,
 } from '@/utils/sessionArtifacts';
 
-const STAGE_ICON: Record<ArtifactStage, React.ReactNode> = {
+const ARTIFACT_ICON: Record<SessionArtifactKind, React.ReactNode> = {
   canvas: <LayoutGrid className="w-3.5 h-3.5" />,
   mindmap: <GitFork className="w-3.5 h-3.5" />,
   slide: <Presentation className="w-3.5 h-3.5" />,
   flashcard: <Layers className="w-3.5 h-3.5" />,
+  note: <FileText className="w-3.5 h-3.5" />,
+  exam: <FileCheck2 className="w-3.5 h-3.5" />,
 };
 
 interface SessionArtifactsBarProps {
@@ -26,10 +32,10 @@ interface SessionArtifactsBarProps {
 }
 
 /**
- * Sits directly under a session composer and lists every presentation file
- * that belongs to the current session: canvas, mind map, slide deck, cards.
- * Selecting one switches the stage; the trailing buttons create a new blank
- * canvas or mind map session (the old duplicate "sketch" entry was removed).
+ * File-manager-style session shelf under the composer. Every row is a real
+ * session file with its own filename (Markdown notes are multi-file, canvas /
+ * mindmap / slide / flashcard use their live stage data, papers route to the
+ * exam bank).
  */
 export const SessionArtifactsBar: React.FC<SessionArtifactsBarProps> = ({
   compact = false,
@@ -39,74 +45,130 @@ export const SessionArtifactsBar: React.FC<SessionArtifactsBarProps> = ({
     doc,
     activeSessionId,
     switchSessionArtifact,
+    selectSessionNote,
+    createSessionNote,
     openCreateModal,
     openExamBank,
   } = useAcademyStore();
 
   const session = (doc.sessions ?? []).find((item) => item.id === activeSessionId) ?? null;
   if (!session) return null;
-  const artifacts = collectSessionArtifacts(session);
-  const papers = (doc.examPapers ?? []).filter((paper) => paper.sourceSessionId === session.id);
+  const files = collectSessionArtifacts(session, doc.examPapers);
+
+  const openFile = (file: SessionArtifactDescriptor) => {
+    if (file.kind === 'exam') {
+      if (file.paperId) openExamBank(file.paperId);
+      return;
+    }
+    if (file.kind === 'note') {
+      if (file.noteId) selectSessionNote(file.noteId);
+      switchSessionArtifact('note');
+      return;
+    }
+    if (file.stage) switchSessionArtifact(file.stage);
+  };
+
+  const isActive = (file: SessionArtifactDescriptor) => {
+    if (file.kind === 'exam') return false;
+    if (file.kind === 'note') {
+      return session.activeStage === 'note' && doc.activeNoteId === file.noteId;
+    }
+    return session.activeStage === file.stage;
+  };
 
   return (
     <div
-      className={`flex flex-wrap items-center gap-1.5 ${
-        compact ? 'px-1 pt-1.5' : 'px-1.5 pt-2'
+      className={`rounded-xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-lowest)]/92 overflow-hidden ${
+        compact ? 'mt-1.5' : 'mt-2'
       } ${className}`}
-      aria-label="本会话的展示文件"
+      aria-label="本会话文件列表"
     >
-      <span className={`text-[var(--md-sys-color-on-surface-variant)] shrink-0 ${compact ? 'text-jj-9-5' : 'text-jj-10-5'}`}>
-        本会话
-      </span>
-      {artifacts.map((artifact) => {
-        const active = session.activeStage === artifact.stage;
-        return (
+      <div className="flex flex-wrap items-center justify-between gap-1 px-2 py-1.5 border-b border-[var(--md-sys-color-outline-variant)]">
+        <span className="inline-flex items-center gap-1.5 text-jj-10 text-[var(--md-sys-color-on-surface-variant)] shrink-0">
+          <FolderOpen className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)]" />
+          本会话文件
+          <span className="px-1.5 rounded-full bg-[var(--md-sys-color-surface-container-high)] text-jj-9-5 tabular-nums">
+            {files.length}
+          </span>
+        </span>
+        <span className="flex flex-wrap items-center justify-end gap-0.5">
           <button
-            key={artifact.stage}
             type="button"
-            onClick={() => switchSessionArtifact(artifact.stage)}
-            className={`inline-flex items-center gap-1 px-2 py-1 rounded-full border text-jj-10-5 transition-colors ${
-              active
-                ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] border-[var(--md-sys-color-primary)]/45 font-medium'
-                : 'bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)] border-[var(--md-sys-color-outline-variant)] hover:text-[var(--md-sys-color-on-surface)]'
-            }`}
-            title={`切换到本会话的${artifact.label}`}
+            onClick={() => void createSessionNote()}
+            className="inline-flex items-center gap-0.5 px-1.5 py-1 rounded-md text-jj-10 text-[var(--md-sys-color-primary)] hover:bg-[var(--md-sys-color-primary-container)]/50 transition-colors"
+            title="在当前会话新建一个 Markdown 笔记文件"
           >
-            {STAGE_ICON[artifact.stage]}
-            <span>{artifact.label}</span>
+            <Plus className="w-3 h-3" />
+            <NotebookPen className="w-3 h-3" />
+            <span>笔记</span>
           </button>
-        );
-      })}
-      {papers.length > 0 && (
-        <button
-          type="button"
-          onClick={() => openExamBank(papers[0].id)}
-          className="inline-flex items-center gap-1 px-2 py-1 rounded-full border text-jj-10-5 bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)] border-[var(--md-sys-color-outline-variant)] hover:text-[var(--md-sys-color-on-surface)] transition-colors"
-          title="打开本会话生成的试卷（试题集）"
+          <button
+            type="button"
+            onClick={() => openCreateModal('canvas')}
+            className="inline-flex items-center gap-0.5 px-1.5 py-1 rounded-md text-jj-10 text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)] transition-colors"
+            title="新建画布会话"
+          >
+            <Plus className="w-3 h-3" />
+            <LayoutGrid className="w-3 h-3" />
+            <span>画布</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => openCreateModal('mindmap')}
+            className="inline-flex items-center gap-0.5 px-1.5 py-1 rounded-md text-jj-10 text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)] transition-colors"
+            title="新建思维导图会话"
+          >
+            <Plus className="w-3 h-3" />
+            <GitFork className="w-3 h-3" />
+            <span>导图</span>
+          </button>
+        </span>
+      </div>
+
+      {files.length > 0 ? (
+        <div
+          className={`overflow-y-auto divide-y divide-[var(--md-sys-color-outline-variant)]/70 ${
+            compact ? 'max-h-28' : 'max-h-44'
+          }`}
         >
-          <FileCheck2 className="w-3.5 h-3.5" />
-          <span>试卷 {papers.length}</span>
-        </button>
+          {files.map((file) => {
+            const active = isActive(file);
+            return (
+              <button
+                key={file.key}
+                type="button"
+                onClick={() => openFile(file)}
+                title={`打开 ${file.fileName}`}
+                className={`w-full flex items-center gap-2 px-2 py-1.5 text-left transition-colors ${
+                  active
+                    ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]'
+                    : 'text-[var(--md-sys-color-on-surface)] hover:bg-[var(--md-sys-color-surface-container-high)]'
+                }`}
+              >
+                <span
+                  className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 ${
+                    active
+                      ? 'bg-[var(--md-sys-color-primary)]/20 text-[var(--md-sys-color-primary)]'
+                      : 'bg-[var(--md-sys-color-surface-container)] text-[var(--md-sys-color-on-surface-variant)]'
+                  }`}
+                >
+                  {ARTIFACT_ICON[file.kind]}
+                </span>
+                <span className="flex-1 min-w-0 truncate text-jj-11 font-medium" title={file.fileName}>
+                  {file.fileName}
+                </span>
+                <span className="text-jj-9-5 text-[var(--md-sys-color-on-surface-variant)] shrink-0">
+                  {file.label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="px-2 py-2 text-jj-10 text-[var(--md-sys-color-on-surface-variant)]">
+          暂无文件 · 可在上方新建 Markdown 笔记
+        </div>
       )}
-      <span className="flex-1" />
-      <button
-        type="button"
-        onClick={() => openCreateModal('canvas')}
-        className="inline-flex items-center gap-0.5 px-2 py-1 rounded-full text-jj-10-5 text-[var(--md-sys-color-primary)] hover:bg-[var(--md-sys-color-primary-container)]/40 transition-colors"
-        title="新建空白画布会话"
-      >
-        <Plus className="w-3 h-3" />
-        <span>画布</span>
-      </button>
-      <button
-        type="button"
-        onClick={() => openCreateModal('mindmap')}
-        className="inline-flex items-center gap-0.5 px-2 py-1 rounded-full text-jj-10-5 text-[var(--md-sys-color-primary)] hover:bg-[var(--md-sys-color-primary-container)]/40 transition-colors"
-        title="新建空白思维导图会话"
-      >
-        <Plus className="w-3 h-3" />
-        <span>导图</span>
-      </button>
     </div>
   );
 };
