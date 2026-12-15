@@ -24,6 +24,7 @@ cargo +stable-x86_64-pc-windows-gnu test --workspace --locked    # 41 passed, 2 
 - 必须用 GNU 工具链（默认 MSVC 缺 `link.exe`；原项目也使用 `x86_64-pc-windows-gnu`）。
 - gcc 编译 C 依赖时需要可写的 TEMP；在 DSH 沙箱中把 `TEMP`/`TMP` 指向 `D:\Projects\jingjing_academy\.tmp`（已忽略）。
 - `pnpm install` / `pnpm build` 在受限沙箱中可能因 esbuild 启动子进程报 `spawn EPERM`，需要放宽权限。
+- `pnpm tauri ...` 通过 `scripts/tauri.mjs` 启动 Tauri CLI：会自动把 `%USERPROFILE%\.cargo\bin` 补进子进程 PATH，并在 Windows 上默认设 `RUSTUP_TOOLCHAIN=stable-x86_64-pc-windows-gnu`（调用方已设值时不覆盖）。`pnpm tauri info` 已验证能找到 cargo；直接运行裸 `cargo` 仍按 AGENTS 下方命令显式加 `+stable-x86_64-pc-windows-gnu`。
 - 本次未验证 `pnpm tauri dev/build`、Android 构建与真实模型调用。Android 构建前按 `src-tauri/Cargo.toml` 注释把 `crate-type` 恢复为 `["staticlib", "cdylib", "rlib"]`。
 - `tsconfig.json` 已启用 `noUnusedLocals`/`noUnusedParameters`；`pnpm build` 会因为未使用符号失败。Rust 的 `cargo check --workspace --locked --tests` 当前应保持 **0 warning**，不要重新引入未使用字段/依赖。
 

@@ -600,6 +600,13 @@ cargo +stable-x86_64-pc-windows-gnu test --workspace --locked
 - 组件普遍使用 Tailwind v4 工具类和 `bg-[var(--md-sys-color-surface-container)]` 这类任意值来引用 M3 token；页面/舞台组件按产品区域组织在 `src/components/`（拆分后为 `slide/`、`flashcard/`、`canvas/`、`mindmap/` 等子目录）。
 - 没有写出间距/字号比例/圆角层级/组件 API/可访问性/交互状态的设计规范，也没有视觉回归或 Storybook 证明这些约定的覆盖范围；颜色、圆角、阴影等仍有不少硬编码值。因此新贡献者只能沿用现有代码风格，不能把它当作完整设计系统。
 
+### 12.6 `pnpm tauri dev` 报 `cargo metadata ... program not found`
+
+- **原因**：本机 `%USERPROFILE%\.cargo\bin` 不在用户 PATH 中（rustup 的 PATH 项缺失），且 rustup 默认工具链是 MSVC（本机缺 `link.exe`）。Tauri CLI 启动子进程 `cargo metadata` 时因此失败。
+- **修复**：新增 `scripts/tauri.mjs`，并把 `package.json` 的 `tauri` 脚本改为 `node scripts/tauri.mjs`。包装器只对子进程生效：若 `~/.cargo/bin` 存在则补到 PATH 前面；Windows 上若调用方未设置 `RUSTUP_TOOLCHAIN` 则设为已安装的 `stable-x86_64-pc-windows-gnu`；随后以 `node_modules/@tauri-apps/cli/tauri.js` 启动 Tauri CLI，参数/退出码原样传递。
+- **系统环境**：已把 `C:\Users\wkr56\.cargo\bin` 追加进当前用户的持久 PATH（新开的终端可直接用 `cargo`；已打开的终端需重开）。没有修改全局默认 rustup 工具链；裸 `cargo` 仍建议加 `+stable-x86_64-pc-windows-gnu`。
+- **验证**：在本会话 PATH 里没有 cargo 的 shell 中运行 `pnpm tauri info` → exit 0，输出识别到 `cargo 1.100.1`、`rustc 1.100.1`、`Rust toolchain: stable-x86_64-pc-windows-gnu (overridden by environment variable RUSTUP_TOOLCHAIN)`；`pnpm tauri info` 仍会提示缺 Visual Studio MSVC 组件（这是本机既有情况，用 GNU 工具链即可）。桌面 WebView2 创建失败的问题见 §11.2，与本错误无关。
+
 ---
 
 ## 附录 A：Tauri 命令清单（47 个，`src-tauri/src/lib.rs`）
