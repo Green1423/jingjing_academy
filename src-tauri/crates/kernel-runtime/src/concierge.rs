@@ -435,6 +435,7 @@ impl AcademyRuntime {
                     is_lesson_completed: None,
                     next_suggestions: None,
                     thinking_duration_sec: None,
+                    timeline: Vec::new(),
                     created_at: Utc::now(),
                 });
                 messages.push(Message::tool_result(
@@ -490,6 +491,7 @@ impl AcademyRuntime {
                 is_lesson_completed: None,
                 next_suggestions: None,
                 thinking_duration_sec: None,
+                timeline: Vec::new(),
                 created_at: Utc::now(),
             });
             final_msgs.extend(tool_msgs);

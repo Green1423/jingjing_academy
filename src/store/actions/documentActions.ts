@@ -2,6 +2,7 @@
 import type { CanvasDocument, PermissionPreset } from '@/types/models';
 import * as api from '@/api/kernel';
 import { syncWorkingStageIntoSession } from '../documentHelpers';
+import { patchSessionViewState } from '../sessionViewState';
 import type { AcademyStore } from '../types';
 import type { StoreActionContext } from '../actionContext';
 
@@ -86,7 +87,13 @@ export const createDocumentActions = ({ set, get }: StoreActionContext): Pick<
 
   closeCreateModal: () => set({ createModalOpen: false }),
 
-  setSocraticModalOpen: (open) => set({ socraticModalOpen: open }),
+  setSocraticModalOpen: (open) =>
+    set((s) => ({
+      socraticModalOpen: open,
+      ...(s.activeSessionId
+        ? { doc: patchSessionViewState(s.doc, s.activeSessionId, { socraticModalOpen: open }) }
+        : {}),
+    })),
 
   respondCommandApproval: async (decision) => {
     const req = get().pendingApproval;
@@ -96,7 +103,12 @@ export const createDocumentActions = ({ set, get }: StoreActionContext): Pick<
       // Only dismiss the card after the backend accepted the decision; on a failed
       // invoke the user can retry instead of silently cancelling the request.
       if (get().pendingApproval?.requestId === req.requestId) {
-        set({ pendingApproval: null });
+        set((s) => ({
+          pendingApproval: null,
+          ...(s.activeSessionId
+            ? { doc: patchSessionViewState(s.doc, s.activeSessionId, { pendingApproval: null }) }
+            : {}),
+        }));
       }
     } catch (e) {
       get().showToast(`审批回传失败：${String(e)}`);
@@ -109,7 +121,18 @@ export const createDocumentActions = ({ set, get }: StoreActionContext): Pick<
     try {
       await api.resolveAskUser(req.requestId, answer);
       if (get().pendingQuestion?.requestId === req.requestId) {
-        set({ pendingQuestion: null, socraticModalOpen: false });
+        set((s) => ({
+          pendingQuestion: null,
+          socraticModalOpen: false,
+          ...(s.activeSessionId
+            ? {
+                doc: patchSessionViewState(s.doc, s.activeSessionId, {
+                  pendingQuestion: null,
+                  socraticModalOpen: false,
+                }),
+              }
+            : {}),
+        }));
       }
     } catch (e) {
       get().showToast(`回答回传失败：${String(e)}`);

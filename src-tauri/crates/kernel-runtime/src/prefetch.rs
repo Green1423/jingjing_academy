@@ -204,6 +204,7 @@ impl AcademyRuntime {
                     is_lesson_completed: None,
                     next_suggestions: None,
                     thinking_duration_sec: None,
+                    timeline: Vec::new(),
                     created_at: Utc::now(),
                 });
                 recorded_events.push(RuntimeEvent::ToolFinished { outcome });

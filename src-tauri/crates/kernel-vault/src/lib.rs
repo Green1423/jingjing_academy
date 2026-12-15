@@ -240,6 +240,7 @@ mod tests {
                 pin_tags: vec![],
                 ink_strokes: vec![],
             }),
+            view_state: None,
             updated_at: Utc::now(),
         };
         let sess_b = StudySession {
@@ -260,6 +261,7 @@ mod tests {
                 pin_tags: vec![],
                 ink_strokes: vec![],
             }),
+            view_state: None,
             updated_at: Utc::now(),
         };
 

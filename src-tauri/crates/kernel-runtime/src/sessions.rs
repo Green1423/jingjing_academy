@@ -92,7 +92,14 @@ fn apply_stage_data(doc: &mut CanvasDocument, stage: &SessionStageData) {
 fn merge_session_messages(target: &mut Vec<SessionMessage>, incoming: &[SessionMessage]) {
     for msg in incoming {
         if let Some(existing) = target.iter_mut().find(|m| m.id == msg.id) {
+            let preserved_timeline = (msg.role == "assistant"
+                && msg.timeline.is_empty()
+                && !existing.timeline.is_empty())
+            .then(|| existing.timeline.clone());
             *existing = msg.clone();
+            if let Some(timeline) = preserved_timeline {
+                existing.timeline = timeline;
+            }
         } else {
             target.push(msg.clone());
         }
@@ -442,6 +449,7 @@ mod tests {
             active_stage: StageKind::Canvas,
             messages: vec![],
             stage_data: None,
+            view_state: None,
             updated_at: Utc::now(),
         });
         doc_a.active_session_id = Some(sess_id.into());
@@ -483,6 +491,7 @@ mod tests {
             is_lesson_completed: None,
             next_suggestions: None,
             thinking_duration_sec: None,
+            timeline: Vec::new(),
             created_at: Utc::now(),
         };
 

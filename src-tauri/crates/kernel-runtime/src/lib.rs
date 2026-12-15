@@ -423,6 +423,7 @@ mod tests {
             active_stage: StageKind::Canvas,
             messages: vec![],
             stage_data: None,
+            view_state: None,
             updated_at: Utc::now(),
         });
         doc.active_session_id = Some("sess-epoch-1".into());

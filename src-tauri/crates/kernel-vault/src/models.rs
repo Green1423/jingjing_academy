@@ -290,6 +290,24 @@ pub struct NotebookSource {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum MessageTimelineEntry {
+    Reasoning { text: String },
+    Text { text: String },
+    Tool {
+        #[serde(rename = "toolCallId")]
+        tool_call_id: String,
+        #[serde(rename = "toolName")]
+        tool_name: String,
+        text: String,
+        #[serde(default, rename = "isError", skip_serializing_if = "Option::is_none")]
+        is_error: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pending: Option<bool>,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionMessage {
     pub id: String,
@@ -312,6 +330,8 @@ pub struct SessionMessage {
     pub next_suggestions: Option<Vec<String>>,
     #[serde(default)]
     pub thinking_duration_sec: Option<f64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub timeline: Vec<MessageTimelineEntry>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -549,6 +569,8 @@ pub struct StudySession {
     pub messages: Vec<SessionMessage>,
     #[serde(default)]
     pub stage_data: Option<SessionStageData>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view_state: Option<serde_json::Value>,
     pub updated_at: DateTime<Utc>,
 }
 

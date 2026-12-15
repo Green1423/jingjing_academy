@@ -41,6 +41,8 @@ cargo +stable-x86_64-pc-windows-gnu test --workspace --locked    # 97 passed, 2 
 4. 教学回合事件流是 `RuntimeEvent`（Rust）→ Tauri `Channel` → `sendPrompt` 的 switch；Concierge 走另一个精简 switch。改事件必须两边都查。
 5. StepSnapshot 只含 cards/edges/focus；branch 目前只是提示词标签，不写 `branches`。
 6. 运行时设置（RuntimeConfig）持久化在 `<app_data>/runtime_config.json`，主题在 localStorage（`jj_theme_mode`/`jj_theme_seed`）。新增配置字段请同步 `RuntimeConfig` 类型与持久化测试。
+7. 对话的展示顺序以 `SessionMessage.timeline` / `ChatDrawerItem.timeline` 为准（思考/正文/工具按到达顺序）；顶层 `text`/`reasoning` 仍是聚合字段。新增流式事件必须同步维护 timeline（`src/utils/messageTimeline.ts` 的 helpers）；`SessionView`/`ChatDrawer` 会隐藏 timeline 已包含的独立 `t-<toolCallId>` 工具行，避免重复。
+8. 每个会话的 Step/焦点/交接/pending 等展示状态保存在 `StudySession.viewState`（`SessionViewState`，Rust 为 `Option<serde_json::Value>`）。切换会话 `openSession` 会 capture 当前状态、restore 目标状态；新增会话级 UI 状态字段时同步 `src/store/sessionViewState.ts` 与 `sendPromptAction`/`stepActions` 的写回。`timeline` 与 `viewState` 虽是可选的，但后端合并时不要丢掉它们（见 `merge_session_messages`）。
 
 ## 安全红线（详见 HANDOVER §8-A）
 

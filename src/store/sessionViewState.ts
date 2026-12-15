@@ -1,0 +1,133 @@
+import type {
+  CanvasDocument,
+  SessionStageData,
+  SessionViewState,
+  StudySession,
+} from '@/types/models';
+import type { AcademyStore } from './types';
+
+/**
+ * Capture the currently displayed per-session view state (step explanation,
+ * focus bubble/pose, handover prompt, pending approval/question) before the
+ * user navigates to another session.
+ */
+export function captureSessionViewState(
+  s: Pick<
+    AcademyStore,
+    | 'stepMode'
+    | 'activeStepIndex'
+    | 'focusTargetCardId'
+    | 'focusPose'
+    | 'focusBubble'
+    | 'lessonCompleted'
+    | 'lessonNextSuggestions'
+    | 'handoverActive'
+    | 'handoverTitle'
+    | 'handoverQuestions'
+    | 'socraticModalOpen'
+    | 'pendingApproval'
+    | 'pendingQuestion'
+  >,
+): SessionViewState {
+  return {
+    stepMode: s.stepMode,
+    activeStepIndex: s.activeStepIndex,
+    focusTargetCardId: s.focusTargetCardId,
+    focusPose: s.focusPose,
+    focusBubble: s.focusBubble,
+    lessonCompleted: s.lessonCompleted,
+    lessonNextSuggestions: s.lessonNextSuggestions,
+    handoverActive: s.handoverActive,
+    handoverTitle: s.handoverTitle,
+    handoverQuestions: s.handoverQuestions,
+    socraticModalOpen: s.socraticModalOpen,
+    pendingApproval: s.pendingApproval,
+    pendingQuestion: s.pendingQuestion,
+  };
+}
+
+/**
+ * Default view state for a session: persisted `viewState` wins, otherwise
+ * derive a sensible state from its latest Step snapshot so old/reopened
+ * sessions still land on the last explanation instead of an empty canvas.
+ */
+export function deriveSessionViewState(
+  sess: Pick<StudySession, 'viewState' | 'stageData' | 'activeStage'>,
+  stageData?: SessionStageData | null,
+): SessionViewState {
+  const stage = stageData ?? sess.stageData ?? null;
+  const lastSnap = stage && stage.steps.length > 0 ? stage.steps[stage.steps.length - 1] : null;
+  const fallback: SessionViewState = {
+    stepMode: Boolean(lastSnap),
+    activeStepIndex: lastSnap?.stepIndex ?? stage?.steps.length ?? 0,
+    focusTargetCardId: lastSnap?.focus.targetCardId ?? stage?.cards[0]?.id ?? null,
+    focusPose: lastSnap?.focus.pose ?? 'idle',
+    focusBubble: lastSnap?.focus.bubble ?? lastSnap?.summary ?? null,
+    lessonCompleted: Boolean(lastSnap?.isFinal),
+    lessonNextSuggestions: lastSnap?.nextSuggestions ?? [],
+    handoverActive: false,
+    handoverTitle: null,
+    handoverQuestions: [],
+    socraticModalOpen: false,
+    pendingApproval: null,
+    pendingQuestion: null,
+  };
+  return sess.viewState ? { ...fallback, ...sess.viewState } : fallback;
+}
+
+/**
+ * Resolve the state to apply when opening a session. If newer Step snapshots
+ * arrived while the user was away (e.g. a background turn committed a step),
+ * advance to that latest snapshot; otherwise restore the saved view verbatim.
+ */
+export function resolveSessionViewState(
+  sess: Pick<StudySession, 'viewState' | 'stageData' | 'activeStage'>,
+  stageData: SessionStageData | null | undefined,
+  opts: { runningBubble?: string | null; isRunning?: boolean; isThinking?: boolean },
+): SessionViewState {
+  const view = deriveSessionViewState(sess, stageData);
+  const stage = stageData ?? sess.stageData ?? null;
+  const latestSnap = stage && stage.steps.length > 0 ? stage.steps[stage.steps.length - 1] : null;
+  if (latestSnap && latestSnap.stepIndex > view.activeStepIndex) {
+    view.stepMode = true;
+    view.activeStepIndex = latestSnap.stepIndex;
+    view.focusTargetCardId = latestSnap.focus.targetCardId ?? view.focusTargetCardId;
+    view.focusPose = latestSnap.isFinal ? 'celebrating' : latestSnap.focus.pose;
+    view.focusBubble = latestSnap.focus.bubble ?? latestSnap.summary;
+    view.lessonCompleted = Boolean(latestSnap.isFinal);
+    view.lessonNextSuggestions = latestSnap.nextSuggestions ?? [];
+  }
+  if (opts.runningBubble) view.focusBubble = opts.runningBubble;
+  if (opts.isRunning) view.focusPose = opts.isThinking ? 'thinking' : 'explaining';
+  return view;
+}
+
+/** Write a session's view snapshot into its persisted StudySession record. */
+export function withSessionViewState(
+  doc: CanvasDocument,
+  sessionId: string,
+  viewState: SessionViewState,
+): CanvasDocument {
+  return {
+    ...doc,
+    sessions: (doc.sessions ?? []).map((sess) =>
+      sess.id === sessionId ? { ...sess, viewState } : sess,
+    ),
+  };
+}
+
+/** Patch one session's view snapshot from a state updater. */
+export function patchSessionViewState(
+  doc: CanvasDocument,
+  sessionId: string,
+  patch: Partial<SessionViewState>,
+): CanvasDocument {
+  return {
+    ...doc,
+    sessions: (doc.sessions ?? []).map((sess) => {
+      if (sess.id !== sessionId) return sess;
+      const base = sess.viewState ?? deriveSessionViewState(sess, sess.stageData);
+      return { ...sess, viewState: { ...base, ...patch } };
+    }),
+  };
+}

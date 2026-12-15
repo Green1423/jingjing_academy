@@ -178,6 +178,7 @@ pub(super) async fn create_session(
                     pin_tags: vec![],
                     ink_strokes: vec![],
                 }),
+                view_state: None,
                 updated_at: Utc::now(),
             },
         );

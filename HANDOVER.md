@@ -6,7 +6,7 @@
 > 接手工作副本：`D:\Projects\jingjing_academy`
 > 依据：源码通读 + 本机实际构建/测试验证；未做真机 UI、Android 安装包和真实模型调用的端到端验证。
 >
-> 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11–§14 与附录 B 为准。
+> 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11–§15 与附录 B 为准。
 
 ---
 
@@ -743,6 +743,32 @@ cargo +stable-x86_64-pc-windows-gnu test --workspace --locked
 - 状态快照含图片 base64 时可能很大；未做大小上限/压缩；同步 fs 写可能阻塞异步回合（仓库现有写法）。
 - `reset_conversation` 清全部 session 状态是命令无参数下的取值；若将来前端只期望当前会话，应改为带 session 参数。
 - `prefetch` 生成不自动压缩、技能自动注入、预取本身均未改；OS 沙箱/工具合同/凭据双写未做。
+
+---
+
+## 15. 第五轮：对话时间序与切换会话状态保持（2026-12-15）
+
+### 15.1 思考 / 工具调用 / 正文按到达时间排序
+
+- 新增 `MessageTimelineEntry`（`src/types/models.ts` + `kernel-vault/src/models.rs`）：
+  `reasoning{text}`、`text{text}`、`tool{toolCallId, toolName, text, isError?, pending?}`；`SessionMessage.timeline` 是可选数组（serde default，空不序列化）。`ChatDrawerItem` 同步。旧消息没有 `timeline` 时仍按旧方式渲染（思考折叠块 → 正文），不会报错。
+- 新增 `src/utils/messageTimeline.ts`：`appendTimelineDelta`（同类型连续 delta 合并，遇到其他类型则新建条目）、`upsertTimelineToolStart`（tool-started 时插入 `pending` 工具条）、`upsertTimelineToolFinish`（immutable 更新结果）、`timelineToolRowIds`（列出已进入 timeline 的独立 tool 消息 id）。
+- `src/store/actions/sendPromptAction.ts` 事件流：`reasoning-delta`/`text-delta` 同时更新顶层聚合字段（copy/TTS/retry 兼容）和 timeline；`tool-started` 用 `{id,name}` 插入 pending 工具条；`tool-finished` 更新 timeline 中对应 `toolCallId` 条目并仍追加独立 `t-<id>` 工具消息（持久化兼容）；`step-committed` 补 bubble 时若 `timeline` 存在也追加为 text 条目；`error` 将警告文本追加为 timeline 的 text 条目。
+- `SessionView.tsx` 与 `ChatDrawer.tsx`：assistant 统一生成 `displayEntries`（有 timeline 用 timeline，无 timeline 用旧的 reasoning/text）；先渲染 thinking/正文/tool 按时间序，原独立 `role:'tool'` 消息若对应 id 已在 timeline 中则跳过，避免重复显示。reasoning 折叠状态按条目 key（`<messageId>:e:<index>`）独立；每个 reasoning 段仍可展开，工具执行中显示 pending“执行中…”，完成后显示结果/错误。每次有正文/思考增量会保留原来顶部大块 reasoning → 正文/工具的顺序。
+- Rust `merge_session_messages` 增加保护：incoming assistant 的 timeline 为空且 existing 有 timeline 时保留 existing，避免 runtime 结束时覆盖前端刚记录的 timeline；其他字段照旧覆盖。
+- 未改 Hub 的 `ConciergeThread`：它当前不显示 reasoning，仍只展示 text + tool 行（不在本次“主对话时间线”修复范围；如果要求管家线程也按时间序需另加）。
+- 验证：`pnpm exec tsc --noEmit`、`pnpm build` 通过；Node 类型剥离纯测试验证 delta 顺序（reasoning→text→tool→text）、同类型合并、tool pending/finish upsert、隐藏 tool id；`cargo check --workspace --locked --tests` 0 warning；`cargo test --workspace --locked` 97 passed / 2 ignored；`pnpm tauri dev` 实机启动并截图确认界面正常。
+
+### 15.2 切换会话保留当前会话状态（Step 讲解等）
+
+- `StudySession.viewState?: SessionViewState | null`（TS typed，Rust 为 `Option<serde_json::Value>`，camelCase `viewState`，serde default 可选）持久化每个会话的展示状态：
+  `stepMode`、`activeStepIndex`、`focusTargetCardId`、`focusPose`、`focusBubble`、`lessonCompleted`、`lessonNextSuggestions`、`handoverActive`、`handoverTitle`、`handoverQuestions`、`socraticModalOpen`、`pendingApproval?`、`pendingQuestion?`。
+- 新增 `src/store/sessionViewState.ts`：`captureSessionViewState(state)`、`deriveSessionViewState(sess, stageData)`（无快照时从最后一个 StepSnapshot 推导：stepMode/当前步/气泡/pose/isFinal/suggestions）、`resolveSessionViewState`（若离开期间产生更新的 Step，跳到最新步；有运行中气泡则覆盖，运行中 pose 用 thinking/explaining）、`withSessionViewState`、`patchSessionViewState`。
+- `src/store/actions/sessionActions.ts` 的 `openSession`：切走前把当前全局视图字段 capture 进当前 session 的 `viewState`；`syncWorkingStageIntoSession` 后先写入旧会话；读取目标 session 与它的 Step 数据，通过 `resolveSessionViewState` 恢复 `stepMode`、`activeStepIndex`、`focus*`、`lesson*`、`handover*`、`socraticModalOpen`、`pendingApproval`、`pendingQuestion`，并把恢复后的快照写回目标 session，`saveDocument(finalDoc)` 一起持久化。不再无条件 `stepMode:false / focusBubble:null / pending*:null`。
+- 状态写入点：`step-committed` 在**非当前查看会话**的后台回合里更新 `sessions[].viewState`（stepMode=true、stepIndex、focus 字段、lesson 完成/建议）；查看中的分支也把 viewState 写回 `doc.sessions`，后台重载后仍能恢复。`handover-control` 在非查看时也写 `handoverActive/title/questions/socraticModalOpen/focusBubble/pose` 到对应 session 的 viewState；`command-approval-required` / `ask-user-required` 在非查看时把 pending 请求写入原 session 的 viewState（前提后端 pending 请求未超时）；`stepActions` 的 `enterStepMode/exitStepMode/jumpToStep`、`documentActions.setSocraticModalOpen` 同步写回当前 session 的 viewState；`respondCommandApproval`/`respondAskUser` 成功后同时清除 viewState 内 pending 字段。
+- 结果：切到其他会话/笔记本再切回，原会话的 Step 讲解态（Step 模式、当前步、气泡/姿态、是否完成/建议）恢复；离开期间后台新建的 Step 会在回来后前进到最新步；待回答的审批/苏格拉底提问不会因为切走而直接消失（受后端 120 秒超时约束）。
+- 测试：Node 类型剥离纯测试（derive/stepMode=false 保留、更新 Step 时前进、运行中 bubble/pose、patch/with viewState）；`pnpm exec tsc --noEmit`、`pnpm build` 通过；Rust schema 编译/测试通过（SessionMessage 11 处、StudySession 8 处构造点已补字段）。
+- 仍有限制：状态快照只在外显式切换/相关动作时写回，若未切换直接强杀应用可能丢失最后几秒的 UI 状态；pending 请求仍受后端超时限制，后端已过期的请求恢复后点确认会报错并可重试；Hub `ConciergeThread` 的会话切换状态未纳入这次修复；没有前端 E2E 自动化，切换流程通过纯函数测试 + 类型检查/构建 + 实机启动确认，未在真实桌面里点击两个已有 Step 会话验证（当前 dev 数据为空）。
 
 ---
 

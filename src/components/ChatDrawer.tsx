@@ -16,6 +16,7 @@ import { UnifiedComposer } from '@/components/UnifiedComposer';
 import { SwarmPanel } from '@/components/SwarmPanel';
 import { MessageAttachmentsRow } from '@/components/MessageAttachmentsRow';
 import { isChatRetryLabel } from '@/utils/retry';
+import { timelineToolRowIds } from '@/utils/messageTimeline';
 import type { ComposerAttachment } from '@/types/models';
 
 /**
@@ -45,6 +46,7 @@ export const ChatDrawer: React.FC = () => {
   const [input, setInput] = useState('');
   const [expandedReasoning, setExpandedReasoning] = useState<Record<string, boolean>>({});
   const [showScrollDown, setShowScrollDown] = useState(false);
+  const timelineRowIds = timelineToolRowIds(chatItems);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const autoFollowRef = useRef(true);
@@ -180,6 +182,7 @@ export const ChatDrawer: React.FC = () => {
       >
         {chatItems.map((item) => {
           if (item.role === 'tool') {
+            if (timelineRowIds.has(item.id)) return null;
             return (
               <div
                 key={item.id}
@@ -220,7 +223,47 @@ export const ChatDrawer: React.FC = () => {
           }
 
           const isItemThinking = isThinking && isRunning && item.id === streamingAssistantId;
-          const reasoningOpen = expandedReasoning[item.id] ?? false;
+          const displayEntries: Array<
+            | { kind: 'reasoning'; text: string; entryKey: string }
+            | { kind: 'text'; text: string; entryKey: string }
+            | {
+                kind: 'tool';
+                toolCallId: string;
+                toolName: string;
+                text: string;
+                isError?: boolean;
+                pending?: boolean;
+                entryKey: string;
+              }
+          > = item.timeline?.length
+            ? item.timeline.map((entry, idx) => ({
+                ...entry,
+                entryKey: `${item.id}:e:${idx}`,
+              }))
+            : [
+                ...(item.reasoning
+                  ? [
+                      {
+                        kind: 'reasoning' as const,
+                        text: item.reasoning,
+                        entryKey: `${item.id}:legacy-reasoning`,
+                      },
+                    ]
+                  : []),
+                ...(item.text
+                  ? [
+                      {
+                        kind: 'text' as const,
+                        text: item.text,
+                        entryKey: `${item.id}:legacy-text`,
+                      },
+                    ]
+                  : []),
+              ];
+          const lastReasoningIdx = displayEntries.reduce(
+            (last, entry, idx) => (entry.kind === 'reasoning' ? idx : last),
+            -1,
+          );
           return (
             <div
               key={item.id}
@@ -228,52 +271,86 @@ export const ChatDrawer: React.FC = () => {
               data-ctx-msg-text={item.text}
               className="space-y-1.5"
             >
-              {item.reasoning && (
-                <div className="rounded-xl bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] overflow-hidden">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setExpandedReasoning((prev) => ({
-                        ...prev,
-                        [item.id]: !reasoningOpen,
-                      }))
-                    }
-                    className={`w-full px-3 py-1.5 flex items-center gap-1.5 text-jj-11-5 ${
-                      isItemThinking
-                        ? 'text-[var(--md-sys-color-primary)] font-medium'
-                        : 'text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)]'
-                    }`}
-                  >
-                    {reasoningOpen ? (
-                      <ChevronDown className="w-3.5 h-3.5" />
-                    ) : (
-                      <ChevronRight className="w-3.5 h-3.5" />
-                    )}
-                    {isItemThinking ? (
-                      <>
-                        <span className="w-1.5 h-1.5 rounded-full bg-[var(--md-sys-color-primary)] animate-pulse" />
-                        <span>思考中... ({item.reasoning.length} 字)</span>
-                      </>
-                    ) : (
-                      <span>
-                        已完成思考 ({item.reasoning.length} 字
-                        {item.thinkingDurationSec ? ` · ${item.thinkingDurationSec}s` : ''})
-                      </span>
-                    )}
-                  </button>
-                  {reasoningOpen && (
-                    <div className="px-3 pb-2.5 text-jj-12 leading-relaxed text-[var(--md-sys-color-on-surface-variant)] whitespace-pre-wrap border-t border-[var(--md-sys-color-outline-variant)] pt-2">
-                      {item.reasoning}
+              {displayEntries.map((entry, entryIdx) => {
+                if (entry.kind === 'reasoning') {
+                  const open = expandedReasoning[entry.entryKey] ?? false;
+                  const activeThinking = isItemThinking && entryIdx === displayEntries.length - 1;
+                  return (
+                    <div
+                      key={entry.entryKey}
+                      className="rounded-xl bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] overflow-hidden"
+                    >
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedReasoning((prev) => ({
+                            ...prev,
+                            [entry.entryKey]: !open,
+                          }))
+                        }
+                        className={`w-full px-3 py-1.5 flex items-center gap-1.5 text-jj-11-5 ${
+                          activeThinking
+                            ? 'text-[var(--md-sys-color-primary)] font-medium'
+                            : 'text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)]'
+                        }`}
+                      >
+                        {open ? (
+                          <ChevronDown className="w-3.5 h-3.5" />
+                        ) : (
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        )}
+                        {activeThinking ? (
+                          <>
+                            <span className="w-1.5 h-1.5 rounded-full bg-[var(--md-sys-color-primary)] animate-pulse" />
+                            <span>思考中... ({entry.text.length} 字)</span>
+                          </>
+                        ) : (
+                          <span>
+                            已完成思考 ({entry.text.length} 字
+                            {entryIdx === lastReasoningIdx && item.thinkingDurationSec
+                              ? ` · ${item.thinkingDurationSec}s`
+                              : ''})
+                          </span>
+                        )}
+                      </button>
+                      {open && (
+                        <div className="px-3 pb-2.5 text-jj-12 leading-relaxed text-[var(--md-sys-color-on-surface-variant)] whitespace-pre-wrap border-t border-[var(--md-sys-color-outline-variant)] pt-2">
+                          {entry.text}
+                        </div>
+                      )}
                     </div>
-                  )}
-                </div>
-              )}
-
-              {item.text && (
-                <div className="px-1 text-[var(--md-sys-color-on-surface)]">
-                  <MathMarkdown content={item.text} />
-                </div>
-              )}
+                  );
+                }
+                if (entry.kind === 'text') {
+                  if (!entry.text) return null;
+                  return (
+                    <div
+                      key={entry.entryKey}
+                      className="px-1 text-[var(--md-sys-color-on-surface)]"
+                    >
+                      <MathMarkdown content={entry.text} />
+                    </div>
+                  );
+                }
+                return (
+                  <div
+                    key={entry.entryKey}
+                    className={`px-3 py-1.5 rounded-xl text-jj-11-5 flex items-center gap-2 border ${
+                      entry.isError
+                        ? 'bg-red-500/10 border-red-500/30 text-red-300'
+                        : 'bg-[var(--md-sys-color-surface-container)] border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-on-surface-variant)]'
+                    } ${entry.pending ? 'animate-pulse' : ''}`}
+                  >
+                    <Wrench className="w-3.5 h-3.5 shrink-0 text-[var(--md-sys-color-primary)]" />
+                    <span className="font-mono text-jj-11 text-[var(--md-sys-color-primary)]">
+                      {entry.toolName}
+                    </span>
+                    <span className="truncate flex-1">
+                      {entry.pending && !entry.text ? '执行中…' : entry.text}
+                    </span>
+                  </div>
+                );
+              })}
 
               {item.text.startsWith('⚠️') &&
                 retryPrompt &&

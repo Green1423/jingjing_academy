@@ -17,6 +17,11 @@ import {
   sessionTurnKey,
   syncWorkingStageIntoSession,
 } from '../documentHelpers';
+import {
+  captureSessionViewState,
+  resolveSessionViewState,
+  withSessionViewState,
+} from '../sessionViewState';
 import type { AcademyStore } from '../types';
 import type { StoreActionContext } from '../actionContext';
 
@@ -34,7 +39,13 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
   setMobileSessionPane: (mobileSessionPane) => set({ mobileSessionPane }),
 
   openSession: async (sessionId) => {
-    const flushed = syncWorkingStageIntoSession(get().doc, get().activeSessionId);
+    const before = get();
+    const previousSessionId = before.activeSessionId;
+    const previousViewState = previousSessionId ? captureSessionViewState(before) : null;
+    let flushed = syncWorkingStageIntoSession(before.doc, previousSessionId);
+    if (previousSessionId && previousViewState) {
+      flushed = withSessionViewState(flushed, previousSessionId, previousViewState);
+    }
     const sess = (flushed.sessions ?? []).find((s) => s.id === sessionId);
     if (!sess) return;
     const targetStage = sess.stageData ?? createEmptySessionStageData(sess.id, sess.title);
@@ -59,27 +70,28 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
             : sess.activeStage === 'flashcard'
               ? 'flashcard'
               : 'canvas';
-    const lastSnap =
-      targetStage.steps.length > 0
-        ? targetStage.steps[targetStage.steps.length - 1]
-        : null;
-
     const targetTurnKey = sessionTurnKey(nextDoc.id, sess.id);
     const isRunningTarget = Boolean(get().runningTurns[targetTurnKey]);
     const isThinkingTarget = Boolean(get().thinkingTurns[targetTurnKey]);
     const targetStreamMsgId = get().streamingMsgByTurn[targetTurnKey] ?? null;
     const targetFocusBubble = get().focusBubbleByTurn[targetTurnKey] ?? null;
+    const restoredView = resolveSessionViewState(sess, targetStage, {
+      runningBubble: targetFocusBubble,
+      isRunning: isRunningTarget,
+      isThinking: isThinkingTarget,
+    });
+    const finalDoc = withSessionViewState(nextDoc, sess.id, restoredView);
     set({
-      doc: nextDoc,
+      doc: finalDoc,
       viewMode: 'session',
       activeSessionId: sess.id,
       activeTab: stageTab,
       chatItems: sess.messages.length > 0 ? sess.messages : [],
       mobileSessionPane: sess.activeStage === 'none' ? 'chat' : 'stage',
-      activeStepIndex: targetStage.steps.length,
-      focusTargetCardId: lastSnap?.focus.targetCardId ?? targetStage.cards[0]?.id ?? null,
+      activeStepIndex: restoredView.activeStepIndex,
+      focusTargetCardId: restoredView.focusTargetCardId,
       chatDrawerOpen: false,
-      stepMode: false,
+      stepMode: restoredView.stepMode,
       prefetchReady: false,
       marqueeMode: false,
       selectedCardId: null,
@@ -88,23 +100,23 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       editingCardId: null,
       pendingTextAsk: null,
       focusManualOffset: { dx: 0, dy: 0 },
-      handoverActive: false,
-      handoverTitle: null,
-      handoverQuestions: [],
-      socraticModalOpen: false,
+      handoverActive: restoredView.handoverActive,
+      handoverTitle: restoredView.handoverTitle,
+      handoverQuestions: restoredView.handoverQuestions,
+      socraticModalOpen: restoredView.socraticModalOpen,
       activeBranchStep: null,
-      pendingQuestion: null,
-      pendingApproval: null,
+      pendingQuestion: restoredView.pendingQuestion ?? null,
+      pendingApproval: restoredView.pendingApproval ?? null,
       activeSwarm: null,
       docUndoStack: [],
       docRedoStack: [],
       isRunning: isRunningTarget,
       isThinking: isThinkingTarget,
       streamingAssistantId: isRunningTarget ? targetStreamMsgId : null,
-      focusPose: isRunningTarget ? (isThinkingTarget ? 'thinking' : 'explaining') : 'idle',
-      focusBubble: isRunningTarget ? targetFocusBubble : null,
-      lessonCompleted: Boolean(lastSnap?.isFinal),
-      lessonNextSuggestions: lastSnap?.nextSuggestions ?? [],
+      focusPose: restoredView.focusPose,
+      focusBubble: restoredView.focusBubble,
+      lessonCompleted: restoredView.lessonCompleted,
+      lessonNextSuggestions: restoredView.lessonNextSuggestions,
     });
 
     if (!isRunningTarget) {
@@ -116,7 +128,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
         selectiveSkills: [],
       });
     }
-    await api.saveDocument(nextDoc);
+    await api.saveDocument(finalDoc);
   },
 
   startNewSession: async (initialPrompt, customTitle, opts) => {

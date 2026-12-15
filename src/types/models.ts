@@ -217,8 +217,28 @@ export interface SessionMessage {
   nextSuggestions?: string[];
   thinkingDurationSec?: number;
   attachments?: MessageAttachmentPreview[];
+  /** Chronological reasoning/text/tool segments for this assistant turn. */
+  timeline?: MessageTimelineEntry[];
   createdAt: string;
 }
+
+/**
+ * Ordered display segments of one assistant turn.  `reasoning` and `text`
+ * entries are appended as deltas arrive; `tool` entries are inserted when a
+ * tool starts (`pending: true`) and filled in when it finishes.  Legacy
+ * messages have no timeline and fall back to the old aggregated rendering.
+ */
+export type MessageTimelineEntry =
+  | { kind: 'reasoning'; text: string }
+  | { kind: 'text'; text: string }
+  | {
+      kind: 'tool';
+      toolCallId: string;
+      toolName: string;
+      text: string;
+      isError?: boolean;
+      pending?: boolean;
+    };
 
 export interface ExamQuestion {
   id: string;
@@ -338,6 +358,27 @@ export interface ConciergeSession {
   updatedAt: string;
 }
 
+/**
+ * Per-session UI snapshot. Persisted as opaque JSON (`StudySession.viewState`)
+ * so switching away and back restores an in-progress step explanation,
+ * handover prompt and pending approval/question instead of resetting the view.
+ */
+export interface SessionViewState {
+  stepMode: boolean;
+  activeStepIndex: number;
+  focusTargetCardId: string | null;
+  focusPose: CompanionPose;
+  focusBubble: string | null;
+  lessonCompleted: boolean;
+  lessonNextSuggestions: string[];
+  handoverActive: boolean;
+  handoverTitle: string | null;
+  handoverQuestions: AskUserQuestionItem[];
+  socraticModalOpen: boolean;
+  pendingApproval?: CommandApprovalRequest | null;
+  pendingQuestion?: AskUserRequest | null;
+}
+
 export interface StudySession {
   id: string;
   title: string;
@@ -345,6 +386,7 @@ export interface StudySession {
   activeStage: StageKind;
   messages: SessionMessage[];
   stageData?: SessionStageData | null;
+  viewState?: SessionViewState | null;
   updatedAt: string;
 }
 
@@ -615,6 +657,7 @@ export interface ChatDrawerItem {
   nextSuggestions?: string[];
   thinkingDurationSec?: number;
   attachments?: MessageAttachmentPreview[];
+  timeline?: MessageTimelineEntry[];
   createdAt: string;
 }
 

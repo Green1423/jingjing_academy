@@ -19,6 +19,11 @@ import {
   RETRY_LABEL_SEND_PROMPT,
   withRetryHint,
 } from '@/utils/retry';
+import {
+  appendTimelineDelta,
+  upsertTimelineToolFinish,
+  upsertTimelineToolStart,
+} from '@/utils/messageTimeline';
 import * as api from '@/api/kernel';
 import {
   inferStageFromTool,
@@ -27,6 +32,7 @@ import {
   sessionTurnKey,
   syncWorkingStageIntoSession,
 } from '../documentHelpers';
+import { deriveSessionViewState, patchSessionViewState } from '../sessionViewState';
 import type { AcademyStore } from '../types';
 import type { StoreActionContext } from '../actionContext';
 
@@ -179,6 +185,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
       role: 'assistant',
       text: '',
       reasoning: '',
+      timeline: [],
       branchLabel: branchStep ? `Step ${branchStep}.1` : undefined,
       createdAt: new Date().toISOString(),
     };
@@ -223,6 +230,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                         ...it,
                         text: '',
                         reasoning: '',
+                        timeline: [],
                         thinkingDurationSec: undefined,
                         launchedStage: undefined,
                         isLessonCompleted: undefined,
@@ -366,7 +374,11 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
               const patched = patchOriginMessages(s, (msgs) =>
                 msgs.map((it) =>
                   it.id === assistantId
-                    ? { ...it, reasoning: (it.reasoning ?? '') + ev.delta }
+                    ? {
+                        ...it,
+                        reasoning: (it.reasoning ?? '') + ev.delta,
+                        timeline: appendTimelineDelta(it.timeline, 'reasoning', ev.delta),
+                      }
                     : it,
                 ),
               );
@@ -382,7 +394,13 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
             set((s) => {
               const patched = patchOriginMessages(s, (msgs) =>
                 msgs.map((it) =>
-                  it.id === assistantId ? { ...it, text: it.text + ev.delta } : it,
+                  it.id === assistantId
+                    ? {
+                        ...it,
+                        text: it.text + ev.delta,
+                        timeline: appendTimelineDelta(it.timeline, 'text', ev.delta),
+                      }
+                    : it,
                 ),
               );
               const nextThinking = { ...s.thinkingTurns, [turnKey]: false };
@@ -430,12 +448,28 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                 ),
               );
             }
+            set((s) =>
+              patchOriginMessages(s, (msgs) =>
+                msgs.map((it) =>
+                  it.id === assistantId
+                    ? {
+                        ...it,
+                        timeline: upsertTimelineToolStart(it.timeline, ev.id, ev.name),
+                      }
+                    : it,
+                ),
+              ),
+            );
             break;
           }
           case 'tool-finished':
             set((s) =>
               patchOriginMessages(s, (msgs) => [
-                ...msgs,
+                ...msgs.map((it) =>
+                  it.id === assistantId
+                    ? { ...it, timeline: upsertTimelineToolFinish(it.timeline, ev.outcome) }
+                    : it,
+                ),
                 {
                   id: `t-${ev.outcome.toolCallId}`,
                   role: 'tool',
@@ -578,39 +612,46 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                 const patched = patchOriginMessages(s, (msgs) =>
                   msgs.map((it) => {
                     if (it.id !== assistantId) return it;
+                    const fillBubble = !it.text.trim() && Boolean(stableBubble);
                     return {
                       ...it,
-                      text:
-                        !it.text.trim() && stableBubble
-                          ? stableBubble
-                          : it.text,
+                      text: fillBubble ? stableBubble! : it.text,
+                      ...(fillBubble && it.timeline
+                        ? { timeline: [...it.timeline, { kind: 'text' as const, text: stableBubble! }] }
+                        : {}),
                       ...(isFinal ? { isLessonCompleted: true, nextSuggestions } : {}),
                     };
                   }),
                 );
                 if (viewing) {
+                  const syncedStage = syncWorkingStageIntoSession(
+                    {
+                      ...patched.doc,
+                      steps: [
+                        ...patched.doc.steps.filter((x) => x.stepIndex !== eff.snapshot.stepIndex),
+                        eff.snapshot,
+                      ],
+                    },
+                    originSessionId,
+                  );
+                  const viewPatch = {
+                    stepMode: true,
+                    activeStepIndex: eff.snapshot.stepIndex,
+                    focusTargetCardId: eff.snapshot.focus.targetCardId ?? s.focusTargetCardId,
+                    focusPose: isFinal ? ('celebrating' as const) : eff.snapshot.focus.pose,
+                    focusBubble: stableBubble,
+                    lessonCompleted: isFinal,
+                    lessonNextSuggestions: nextSuggestions,
+                  };
                   return {
                     ...patched,
                     focusBubbleByTurn: { ...s.focusBubbleByTurn, [turnKey]: stableBubble },
                     isThinking: false,
-                    stepMode: true,
-                    activeStepIndex: eff.snapshot.stepIndex,
-                    focusTargetCardId: eff.snapshot.focus.targetCardId ?? s.focusTargetCardId,
-                    focusPose: isFinal ? 'celebrating' : eff.snapshot.focus.pose,
-                    focusBubble: stableBubble,
+                    ...viewPatch,
                     prefetchReady: isFinal ? false : s.prefetchReady,
-                    lessonCompleted: isFinal,
-                    lessonNextSuggestions: nextSuggestions,
-                    doc: syncWorkingStageIntoSession(
-                      {
-                        ...patched.doc,
-                        steps: [
-                          ...patched.doc.steps.filter((x) => x.stepIndex !== eff.snapshot.stepIndex),
-                          eff.snapshot,
-                        ],
-                      },
-                      originSessionId,
-                    ),
+                    doc: originSessionId
+                      ? patchSessionViewState(syncedStage, originSessionId, viewPatch)
+                      : syncedStage,
                   };
                 }
                 return {
@@ -619,6 +660,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                     ...patched.doc,
                     sessions: (patched.doc.sessions ?? []).map((sess) => {
                       if (sess.id !== originSessionId || !sess.stageData) return sess;
+                      const baseView = sess.viewState ?? deriveSessionViewState(sess, sess.stageData);
                       return {
                         ...sess,
                         stageData: {
@@ -629,6 +671,17 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                             ),
                             eff.snapshot,
                           ],
+                        },
+                        viewState: {
+                          ...baseView,
+                          stepMode: true,
+                          activeStepIndex: eff.snapshot.stepIndex,
+                          focusTargetCardId:
+                            eff.snapshot.focus.targetCardId ?? baseView.focusTargetCardId,
+                          focusPose: isFinal ? 'celebrating' : eff.snapshot.focus.pose,
+                          focusBubble: stableBubble,
+                          lessonCompleted: isFinal,
+                          lessonNextSuggestions: nextSuggestions,
                         },
                       };
                     }),
@@ -661,20 +714,32 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                 ),
               );
             } else if (eff.kind === 'handover-control') {
-              set((s) =>
-                isViewingOrigin(s)
-                  ? {
-                      isThinking: false,
-                      focusTargetCardId: eff.targetCardId ?? s.focusTargetCardId,
-                      focusPose: 'handover',
-                      focusBubble: eff.prompt,
-                      handoverActive: true,
-                      handoverTitle: eff.title ?? null,
-                      handoverQuestions: eff.questions ?? [],
-                      socraticModalOpen: true,
-                    }
-                  : {},
-              );
+              set((s) => {
+                if (isViewingOrigin(s)) {
+                  return {
+                    isThinking: false,
+                    focusTargetCardId: eff.targetCardId ?? s.focusTargetCardId,
+                    focusPose: 'handover',
+                    focusBubble: eff.prompt,
+                    handoverActive: true,
+                    handoverTitle: eff.title ?? null,
+                    handoverQuestions: eff.questions ?? [],
+                    socraticModalOpen: true,
+                  };
+                }
+                if (s.doc.id !== originNotebookId || !originSessionId) return {};
+                return {
+                  doc: patchSessionViewState(s.doc, originSessionId, {
+                    handoverActive: true,
+                    handoverTitle: eff.title ?? null,
+                    handoverQuestions: eff.questions ?? [],
+                    socraticModalOpen: true,
+                    focusPose: 'handover',
+                    focusBubble: eff.prompt,
+                    ...(eff.targetCardId ? { focusTargetCardId: eff.targetCardId } : {}),
+                  }),
+                };
+              });
             }
             break;
           }
@@ -691,24 +756,44 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
             get().showToast(`已自动压缩上下文（收拢 ${ev.report.shadowedMessages} 条历史）`);
             break;
           case 'command-approval-required':
-            set((s) =>
-              isViewingOrigin(s)
-                ? { pendingApproval: ev.request, isThinking: false, focusPose: 'caution' }
-                : {},
-            );
+            set((s) => {
+              if (isViewingOrigin(s)) {
+                return { pendingApproval: ev.request, isThinking: false, focusPose: 'caution' };
+              }
+              if (s.doc.id !== originNotebookId || !originSessionId) return {};
+              return {
+                doc: patchSessionViewState(s.doc, originSessionId, {
+                  pendingApproval: ev.request,
+                }),
+              };
+            });
             break;
           case 'ask-user-required':
-            set((s) =>
-              isViewingOrigin(s)
-                ? {
+            set((s) => {
+              if (isViewingOrigin(s)) {
+                return {
                     pendingQuestion: ev.request,
                     socraticModalOpen: shouldUseSocraticModal(ev.request, s.config.teachingMode),
                     isThinking: false,
                     focusPose: 'curious',
                     focusTargetCardId: ev.request.targetCardId ?? s.focusTargetCardId,
-                  }
-                : {},
-            );
+                };
+              }
+              if (s.doc.id !== originNotebookId || !originSessionId) return {};
+              const originSess = (s.doc.sessions ?? []).find((sess) => sess.id === originSessionId);
+              return {
+                doc: patchSessionViewState(s.doc, originSessionId, {
+                  pendingQuestion: ev.request,
+                  socraticModalOpen: shouldUseSocraticModal(
+                    ev.request,
+                    originSess?.teachingMode ?? s.config.teachingMode,
+                  ),
+                  ...(ev.request.targetCardId
+                    ? { focusTargetCardId: ev.request.targetCardId }
+                    : {}),
+                }),
+              };
+            });
             break;
           case 'visual-inspect-required': {
             void fulfillVisualInspectRequest(ev.request)
@@ -812,7 +897,14 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
               const patched = patchOriginMessages(s, (msgs) =>
                 msgs.map((it) =>
                   it.id === assistantId
-                    ? { ...it, text: `⚠️ ${ev.message}` }
+                    ? {
+                        ...it,
+                        text: `⚠️ ${ev.message}`,
+                        timeline: [
+                          ...(it.timeline ?? []),
+                          { kind: 'text' as const, text: `⚠️ ${ev.message}` },
+                        ],
+                      }
                     : it,
                 ),
               );

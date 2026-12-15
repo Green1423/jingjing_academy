@@ -611,6 +611,7 @@ impl AcademyRuntime {
                     is_lesson_completed: None,
                     next_suggestions: None,
                     thinking_duration_sec: None,
+                    timeline: Vec::new(),
                     created_at: Utc::now(),
                 });
                 let tool_res_msg = Message::tool_result(
@@ -720,6 +721,7 @@ impl AcademyRuntime {
                     .map(|s| s.next_suggestions.clone())
                     .filter(|v| !v.is_empty()),
                 thinking_duration_sec,
+                timeline: Vec::new(),
                 created_at: Utc::now(),
             });
             final_persisted_msgs.extend(tool_session_msgs);

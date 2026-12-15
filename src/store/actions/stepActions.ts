@@ -1,6 +1,7 @@
 /** Step 模式与回合控制动作：进入/退出/跳转、自动推进与停止生成。（自 useAcademyStore.ts 原样拆分，动作体保持原逻辑） */
 import * as api from '@/api/kernel';
 import { conciergeTurnKey, sessionTurnKey } from '../documentHelpers';
+import { patchSessionViewState } from '../sessionViewState';
 import type { AcademyStore } from '../types';
 import type { StoreActionContext } from '../actionContext';
 
@@ -35,24 +36,41 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
   enterStepMode: () => {
     const { doc } = get();
     const lastSnap = doc.steps.length > 0 ? doc.steps[doc.steps.length - 1] : null;
-    set({
+    const focusPose = lastSnap?.focus.pose ?? 'explaining';
+    const focusTargetCardId = lastSnap?.focus.targetCardId ?? doc.cards[0]?.id ?? null;
+    const focusBubble = lastSnap
+      ? lastSnap.focus.bubble ?? '点击「下一步」继续实时单步推演。'
+      : '准备好了！点「下一步」我会一步步在画布上带你推导，不会一次性刷屏。';
+    const lessonCompleted = Boolean(lastSnap?.isFinal);
+    const lessonNextSuggestions = lastSnap?.nextSuggestions ?? [];
+    set((s) => ({
       stepMode: true,
       sidebarOpen: false, // 聚光灯入场自动折叠左侧栏
       activeTab: 'canvas',
-      focusPose: lastSnap?.focus.pose ?? 'explaining',
-      focusTargetCardId: lastSnap?.focus.targetCardId ?? doc.cards[0]?.id ?? null,
-      focusBubble:
-        lastSnap
-          ? lastSnap.focus.bubble ?? '点击「下一步」继续实时单步推演。'
-          : '准备好了！点「下一步」我会一步步在画布上带你推导，不会一次性刷屏。',
+      focusPose,
+      focusTargetCardId,
+      focusBubble,
       activeStepIndex: doc.steps.length,
-      lessonCompleted: Boolean(lastSnap?.isFinal),
-      lessonNextSuggestions: lastSnap?.nextSuggestions ?? [],
-    });
+      lessonCompleted,
+      lessonNextSuggestions,
+      ...(s.activeSessionId
+        ? {
+            doc: patchSessionViewState(s.doc, s.activeSessionId, {
+              stepMode: true,
+              activeStepIndex: doc.steps.length,
+              focusPose,
+              focusTargetCardId,
+              focusBubble,
+              lessonCompleted,
+              lessonNextSuggestions,
+            }),
+          }
+        : {}),
+    }));
   },
 
   exitStepMode: () => {
-    set({
+    set((s) => ({
       stepMode: false,
       sidebarOpen: typeof window !== 'undefined' ? window.innerWidth >= 768 : true,
       activeBranchStep: null,
@@ -64,7 +82,22 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
       socraticModalOpen: false,
       lessonCompleted: false,
       lessonNextSuggestions: [],
-    });
+      ...(s.activeSessionId
+        ? {
+            doc: patchSessionViewState(s.doc, s.activeSessionId, {
+              stepMode: false,
+              focusPose: 'idle',
+              focusBubble: null,
+              handoverActive: false,
+              handoverTitle: null,
+              handoverQuestions: [],
+              socraticModalOpen: false,
+              lessonCompleted: false,
+              lessonNextSuggestions: [],
+            }),
+          }
+        : {}),
+    }));
   },
 
   jumpToStep: (stepIndex) => {
@@ -77,11 +110,19 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
       focusBubble: snap.focus.bubble ?? snap.summary,
       lessonCompleted: Boolean(snap.isFinal),
       lessonNextSuggestions: snap.nextSuggestions ?? [],
-      doc: {
-        ...s.doc,
-        cards: snap.cards,
-        edges: snap.edges,
-      },
+      doc: (() => {
+        const next = { ...s.doc, cards: snap.cards, edges: snap.edges };
+        return s.activeSessionId
+          ? patchSessionViewState(next, s.activeSessionId, {
+              activeStepIndex: stepIndex,
+              focusTargetCardId: snap.focus.targetCardId ?? null,
+              focusPose: snap.focus.pose,
+              focusBubble: snap.focus.bubble ?? snap.summary,
+              lessonCompleted: Boolean(snap.isFinal),
+              lessonNextSuggestions: snap.nextSuggestions ?? [],
+            })
+          : next;
+      })(),
     }));
   },
 

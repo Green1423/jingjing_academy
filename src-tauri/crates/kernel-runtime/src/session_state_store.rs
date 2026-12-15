@@ -292,6 +292,7 @@ mod tests {
             is_lesson_completed: None,
             next_suggestions: None,
             thinking_duration_sec: None,
+            timeline: Vec::new(),
             created_at: Utc::now(),
         }
     }
@@ -309,6 +310,7 @@ mod tests {
                 session_message("m2", "assistant", "旧文本回答"),
             ],
             stage_data: None,
+            view_state: None,
             updated_at: Utc::now(),
         });
         doc.active_session_id = Some("sess-1".into());

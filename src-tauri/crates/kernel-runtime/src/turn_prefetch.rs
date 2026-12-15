@@ -102,6 +102,7 @@ impl AcademyRuntime {
                                 .map(|s| s.next_suggestions.clone())
                                 .filter(|v| !v.is_empty()),
                             thinking_duration_sec: None,
+                            timeline: Vec::new(),
                             created_at: Utc::now(),
                         });
                         persisted.extend(tool_session_msgs);
