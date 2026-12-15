@@ -1,10 +1,20 @@
-import type { Ref } from 'react';
-import { ArrowLeft, Bot, Check, Copy, Volume2, Wrench } from 'lucide-react';
+import { useState, type Ref } from 'react';
+import {
+  ArrowLeft,
+  Bot,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  Volume2,
+  Wrench,
+} from 'lucide-react';
 import type { ConciergeSession } from '@/types/models';
 import { MathMarkdown } from '@/components/MathMarkdown';
 import { SwarmPanel } from '@/components/SwarmPanel';
 import { AskUserCard } from '@/components/AskUserCard';
 import { MessageAttachmentsRow } from '@/components/MessageAttachmentsRow';
+import { timelineToolRowIds } from '@/utils/messageTimeline';
 
 interface ConciergeThreadProps {
   threadRef: Ref<HTMLDivElement>;
@@ -28,6 +38,12 @@ export function ConciergeThread({
   onCopy,
   onSpeak,
 }: ConciergeThreadProps) {
+  const [expandedReasoning, setExpandedReasoning] = useState<Record<string, boolean>>({});
+  const timelineRowIds = timelineToolRowIds(
+    concierge.messages,
+    concierge.isSystem ? 'sys-t-' : 'cm-t-',
+  );
+
   return (
     <section ref={threadRef} className="space-y-5 animate-fade-in-up">
       {/* Top Back-to-Home Bar — highlighted when scrolled to top to return to Hub & fold this session */}
@@ -64,6 +80,7 @@ export function ConciergeThread({
       <div className="max-w-3xl mx-auto space-y-4">
         {concierge.messages.map((m) => {
           if (m.role === 'tool') {
+            if (timelineRowIds.has(m.id)) return null;
             return (
               <div
                 key={m.id}
@@ -91,16 +108,133 @@ export function ConciergeThread({
               </div>
             );
           }
+          const displayEntries: Array<
+            | { kind: 'reasoning'; text: string; entryKey: string }
+            | { kind: 'text'; text: string; entryKey: string }
+            | {
+                kind: 'tool';
+                toolCallId: string;
+                toolName: string;
+                text: string;
+                isError?: boolean;
+                pending?: boolean;
+                entryKey: string;
+              }
+          > = m.timeline?.length
+            ? m.timeline.map((entry, idx) => ({
+                ...entry,
+                entryKey: `${m.id}:e:${idx}`,
+              }))
+            : [
+                ...(m.reasoning
+                  ? [
+                      {
+                        kind: 'reasoning' as const,
+                        text: m.reasoning,
+                        entryKey: `${m.id}:legacy-reasoning`,
+                      },
+                    ]
+                  : []),
+                ...(m.text
+                  ? [
+                      {
+                        kind: 'text' as const,
+                        text: m.text,
+                        entryKey: `${m.id}:legacy-text`,
+                      },
+                    ]
+                  : []),
+              ];
+          const lastReasoningIdx = displayEntries.reduce(
+            (last, entry, idx) => (entry.kind === 'reasoning' ? idx : last),
+            -1,
+          );
           return (
             <div key={m.id} className="space-y-1.5" data-ctx-msg-id={m.id} data-ctx-msg-text={m.text}>
-              <div className="text-jj-14 leading-relaxed text-[var(--md-sys-color-on-surface)]">
-                {m.text ? (
-                  <MathMarkdown content={m.text} />
-                ) : conciergeRunning ? (
+              <div className="space-y-1.5 text-jj-14 leading-relaxed text-[var(--md-sys-color-on-surface)]">
+                {displayEntries.map((entry, entryIdx) => {
+                  if (entry.kind === 'reasoning') {
+                    const open = expandedReasoning[entry.entryKey] ?? false;
+                    const activeThinking =
+                      conciergeRunning && entryIdx === displayEntries.length - 1;
+                    return (
+                      <div
+                        key={entry.entryKey}
+                        className="rounded-xl bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] overflow-hidden"
+                      >
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedReasoning((prev) => ({
+                              ...prev,
+                              [entry.entryKey]: !open,
+                            }))
+                          }
+                          className={`w-full px-3 py-1.5 flex items-center gap-1.5 text-jj-11-5 ${
+                            activeThinking
+                              ? 'text-[var(--md-sys-color-primary)] font-medium'
+                              : 'text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)]'
+                          }`}
+                        >
+                          {open ? (
+                            <ChevronDown className="w-3.5 h-3.5" />
+                          ) : (
+                            <ChevronRight className="w-3.5 h-3.5" />
+                          )}
+                          {activeThinking ? (
+                            <>
+                              <span className="w-1.5 h-1.5 rounded-full bg-[var(--md-sys-color-primary)] animate-pulse" />
+                              <span>思考中...</span>
+                            </>
+                          ) : (
+                            <span>
+                              已完成思考
+                              {entryIdx === lastReasoningIdx && m.thinkingDurationSec
+                                ? `，用时 ${m.thinkingDurationSec} 秒`
+                                : ''}
+                            </span>
+                          )}
+                        </button>
+                        {open && (
+                          <div className="px-3 pb-2.5 text-jj-12 leading-relaxed text-[var(--md-sys-color-on-surface-variant)] whitespace-pre-wrap border-t border-[var(--md-sys-color-outline-variant)] pt-2">
+                            {entry.text}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  }
+                  if (entry.kind === 'text') {
+                    if (!entry.text) return null;
+                    return (
+                      <div key={entry.entryKey}>
+                        <MathMarkdown content={entry.text} />
+                      </div>
+                    );
+                  }
+                  return (
+                    <div
+                      key={entry.entryKey}
+                      className={`px-3 py-1.5 rounded-xl text-jj-11-5 flex items-center gap-2 border ${
+                        entry.isError
+                          ? 'bg-red-500/10 border-red-500/30 text-red-300'
+                          : 'bg-[var(--md-sys-color-surface-container-low)] border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-on-surface-variant)]'
+                      } ${entry.pending ? 'animate-pulse' : ''}`}
+                    >
+                      <Wrench className="w-3.5 h-3.5 shrink-0 text-[var(--md-sys-color-primary)]" />
+                      <span className="font-mono text-jj-11 text-[var(--md-sys-color-primary)] shrink-0">
+                        {entry.toolName}
+                      </span>
+                      <span className="truncate flex-1">
+                        {entry.pending && !entry.text ? '执行中…' : entry.text}
+                      </span>
+                    </div>
+                  );
+                })}
+                {displayEntries.length === 0 && conciergeRunning && (
                   <span className="text-xs text-[var(--md-sys-color-primary)] animate-pulse">
                     学习管家正在规划与调度中...
                   </span>
-                ) : null}
+                )}
               </div>
               {m.text && (
                 <div className="flex items-center gap-2 text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">

@@ -13,6 +13,11 @@ import { fulfillVisualInspectRequest } from '@/utils/visualRender';
 import { shouldUseSocraticModal } from '@/utils/socratic';
 import { buildTurnPayloadFromAttachments } from '@/utils/attachments';
 import { withRetryHint } from '@/utils/retry';
+import {
+  appendTimelineDelta,
+  upsertTimelineToolFinish,
+  upsertTimelineToolStart,
+} from '@/utils/messageTimeline';
 import * as api from '@/api/kernel';
 import { conciergeTurnKey, isAbortErrorMessage } from '../documentHelpers';
 import type { AcademyStore } from '../types';
@@ -179,6 +184,7 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
       id: assistantId,
       role: 'assistant',
       text: '',
+      timeline: [],
       createdAt: nowIso,
     };
 
@@ -201,7 +207,7 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
     if (retryState) {
       // Reuse the failed turn's message ids: never append another user bubble.
       appendToTarget((msgs) =>
-        msgs.map((m) => (m.id === assistantId ? { ...m, text: '' } : m)),
+        msgs.map((m) => (m.id === assistantId ? { ...m, text: '', reasoning: '', timeline: [] } : m)),
       );
     } else {
       appendToTarget((msgs) => [...msgs, userMsg, assistantMsg]);
@@ -281,13 +287,45 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
       await api.runConciergeTurn(
         trimmed,
         (ev: RuntimeEvent) => {
-          if (ev.type === 'text-delta') {
+          if (ev.type === 'reasoning-delta') {
             appendToTarget((msgs) =>
-              msgs.map((m) => (m.id === assistantId ? { ...m, text: m.text + ev.delta } : m)),
+              msgs.map((m) =>
+                m.id === assistantId
+                  ? {
+                      ...m,
+                      reasoning: (m.reasoning ?? '') + ev.delta,
+                      timeline: appendTimelineDelta(m.timeline, 'reasoning', ev.delta),
+                    }
+                  : m,
+              ),
+            );
+          } else if (ev.type === 'text-delta') {
+            appendToTarget((msgs) =>
+              msgs.map((m) =>
+                m.id === assistantId
+                  ? {
+                      ...m,
+                      text: m.text + ev.delta,
+                      timeline: appendTimelineDelta(m.timeline, 'text', ev.delta),
+                    }
+                  : m,
+              ),
+            );
+          } else if (ev.type === 'tool-started') {
+            appendToTarget((msgs) =>
+              msgs.map((m) =>
+                m.id === assistantId
+                  ? { ...m, timeline: upsertTimelineToolStart(m.timeline, ev.id, ev.name) }
+                  : m,
+              ),
             );
           } else if (ev.type === 'tool-finished') {
             appendToTarget((msgs) => [
-              ...msgs,
+              ...msgs.map((m) =>
+                m.id === assistantId
+                  ? { ...m, timeline: upsertTimelineToolFinish(m.timeline, ev.outcome) }
+                  : m,
+              ),
               {
                 id: `cm-t-${ev.outcome.toolCallId}`,
                 role: 'tool',
@@ -360,7 +398,18 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
             if (!isAbortErrorMessage(ev.message)) {
               attemptFailed = true;
               appendToTarget((msgs) =>
-                msgs.map((m) => (m.id === assistantId ? { ...m, text: `⚠️ ${ev.message}` } : m)),
+                msgs.map((m) =>
+                  m.id === assistantId
+                    ? {
+                        ...m,
+                        text: `⚠️ ${ev.message}`,
+                        timeline: [
+                          ...(m.timeline ?? []),
+                          { kind: 'text' as const, text: `⚠️ ${ev.message}` },
+                        ],
+                      }
+                    : m,
+                ),
               );
               get().showToast(withRetryHint(ev.message));
               if (!retryOffered) offerConciergeRetry();
@@ -496,6 +545,7 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
       id: assistantId,
       role: 'assistant',
       text: '',
+      timeline: [],
       createdAt: nowIso,
     };
 
@@ -536,13 +586,45 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
       await api.runConciergeTurn(
         summary,
         (ev: RuntimeEvent) => {
-          if (ev.type === 'text-delta') {
+          if (ev.type === 'reasoning-delta') {
             appendSys((msgs) =>
-              msgs.map((m) => (m.id === assistantId ? { ...m, text: m.text + ev.delta } : m)),
+              msgs.map((m) =>
+                m.id === assistantId
+                  ? {
+                      ...m,
+                      reasoning: (m.reasoning ?? '') + ev.delta,
+                      timeline: appendTimelineDelta(m.timeline, 'reasoning', ev.delta),
+                    }
+                  : m,
+              ),
+            );
+          } else if (ev.type === 'text-delta') {
+            appendSys((msgs) =>
+              msgs.map((m) =>
+                m.id === assistantId
+                  ? {
+                      ...m,
+                      text: m.text + ev.delta,
+                      timeline: appendTimelineDelta(m.timeline, 'text', ev.delta),
+                    }
+                  : m,
+              ),
+            );
+          } else if (ev.type === 'tool-started') {
+            appendSys((msgs) =>
+              msgs.map((m) =>
+                m.id === assistantId
+                  ? { ...m, timeline: upsertTimelineToolStart(m.timeline, ev.id, ev.name) }
+                  : m,
+              ),
             );
           } else if (ev.type === 'tool-finished') {
             appendSys((msgs) => [
-              ...msgs,
+              ...msgs.map((m) =>
+                m.id === assistantId
+                  ? { ...m, timeline: upsertTimelineToolFinish(m.timeline, ev.outcome) }
+                  : m,
+              ),
               {
                 id: `sys-t-${ev.outcome.toolCallId}`,
                 role: 'tool',
@@ -580,7 +662,18 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
           } else if (ev.type === 'error') {
             if (!isAbortErrorMessage(ev.message)) {
               appendSys((msgs) =>
-                msgs.map((m) => (m.id === assistantId ? { ...m, text: `⚠️ ${ev.message}` } : m)),
+                msgs.map((m) =>
+                  m.id === assistantId
+                    ? {
+                        ...m,
+                        text: `⚠️ ${ev.message}`,
+                        timeline: [
+                          ...(m.timeline ?? []),
+                          { kind: 'text' as const, text: `⚠️ ${ev.message}` },
+                        ],
+                      }
+                    : m,
+                ),
               );
             }
           }
