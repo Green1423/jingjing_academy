@@ -1,0 +1,565 @@
+import type {
+  CanvasDocument,
+  ConciergeSession,
+  SessionStageData,
+  StageKind,
+  StudySession,
+} from '@/types/models';
+
+function isMetaChatterText(text: string): boolean {
+  const t = text.trim();
+  if (!t) return true;
+  if (t.length <= 24 && /^(Step\s*\d|已提交|落笔[:：]|等待用户|本步已|继续下一步|好的|收到)/i.test(t)) {
+    return true;
+  }
+  return /^(我已调用|我将调用|现在调用|接下来调用|已更新画布|已高亮路径|已更新角色焦点)/.test(t);
+}
+
+export function pickStableNarration(
+  existing: string | null,
+  incoming?: string | null,
+  fallback?: string | null,
+): string | null {
+  const cleanIn = (incoming ?? '').trim();
+  const cleanExisting = (existing ?? '').trim();
+  if (cleanIn && !isMetaChatterText(cleanIn)) {
+    if (cleanExisting && !isMetaChatterText(cleanExisting) && cleanExisting.length > cleanIn.length + 18) {
+      return cleanExisting;
+    }
+    return cleanIn;
+  }
+  if (cleanExisting && !isMetaChatterText(cleanExisting)) {
+    return cleanExisting;
+  }
+  const cleanFallback = (fallback ?? '').trim();
+  if (cleanFallback && !isMetaChatterText(cleanFallback)) {
+    return cleanFallback;
+  }
+  return existing;
+}
+
+export function createEmptySessionStageData(sessionId: string, title: string): SessionStageData {
+  const cleanTitle = title.trim() || '新主题';
+  return {
+    cards: [],
+    edges: [],
+    mindmap: {
+      id: `mm-${sessionId}`,
+      title: cleanTitle,
+      root: {
+        id: 'mm-root',
+        text: cleanTitle,
+        note: '核心主题根节点',
+        mastery: 'ai-draft',
+        collapsed: false,
+        children: [],
+      },
+    },
+    slideDeck: {
+      id: `sl-${sessionId}`,
+      title: `${cleanTitle} · 分镜卡`,
+      frames: [
+        {
+          id: 'frame-1',
+          title: cleanTitle,
+          blocks: [
+            {
+              id: 'blk-1',
+              x: 96,
+              y: 120,
+              width: 1728,
+              height: 240,
+              revealOrder: 0,
+              content: {
+                kind: 'text',
+                markdown: `# ${cleanTitle}\n\n等待 AI 分步生成本页内容，或手动添加元素块。`,
+              },
+            },
+          ],
+        },
+      ],
+    },
+    examPaper: null,
+    flashcardDeck: null,
+    steps: [],
+    branches: [],
+    pinTags: [],
+    inkStrokes: [],
+  };
+}
+
+function extractStageData(doc: CanvasDocument): SessionStageData {
+  return {
+    cards: doc.cards ?? [],
+    edges: doc.edges ?? [],
+    mindmap: doc.mindmap,
+    slideDeck: doc.slideDeck,
+    examPaper: doc.examPaper ?? null,
+    flashcardDeck: doc.flashcardDeck ?? null,
+    steps: doc.steps ?? [],
+    branches: doc.branches ?? [],
+    pinTags: doc.pinTags ?? [],
+    inkStrokes: doc.inkStrokes ?? [],
+  };
+}
+
+export function syncWorkingStageIntoSession(
+  doc: CanvasDocument,
+  sessionId: string | null,
+): CanvasDocument {
+  if (!sessionId) {
+    return doc.activeSessionId === null ? doc : { ...doc, activeSessionId: null };
+  }
+  const hasSession = (doc.sessions ?? []).some((s) => s.id === sessionId);
+  if (!hasSession) {
+    return doc;
+  }
+  const stageData = extractStageData(doc);
+  return {
+    ...doc,
+    activeSessionId: sessionId,
+    sessions: (doc.sessions ?? []).map((s) =>
+      s.id === sessionId ? { ...s, stageData } : s,
+    ),
+  };
+}
+
+export function buildFallbackSampleDoc(): CanvasDocument {
+  return {
+    id: 'nb-ai-transformer',
+    title: '人工智能',
+    revision: 1,
+    paperTheme: 'dark',
+    paperPattern: 'dot',
+    cards: [
+      {
+        id: 'card-note-attn',
+        kind: 'note',
+        title: 'Scaled Dot-Product Attention',
+        x: 80,
+        y: 70,
+        width: 390,
+        height: 225,
+        markdown:
+          '$$\\text{Attention}(Q,K,V) = \\text{softmax}\\left(\\frac{QK^T}{\\sqrt{d_k}}\\right)V$$\n\n通过除以 $\\sqrt{d_k}$ 防止点积方差过大导致 Softmax 进入饱和区、梯度消失。',
+        digestion: 'internalized',
+        stepBadge: 1,
+        revealed: true,
+        lockedPreview: false,
+      },
+      {
+        id: 'card-clip-paper',
+        kind: 'clip',
+        title: 'Attention Is All You Need',
+        x: 560,
+        y: 70,
+        width: 370,
+        height: 225,
+        markdown:
+          '> "We suspect that for large values of $d_k$, the dot products grow large in magnitude, pushing the softmax function into regions where it has extremely small gradients."',
+        digestion: 'internalized',
+        sourceAnchor: '论文 P.4 · Section 3.2.1',
+        stepBadge: 2,
+        revealed: true,
+        lockedPreview: false,
+      },
+      {
+        id: 'card-mindmap-dep',
+        kind: 'mindmap',
+        title: '核心依赖图',
+        x: 80,
+        y: 365,
+        width: 390,
+        height: 215,
+        markdown:
+          '- **Transformer**\n  - 自注意力机制 (Self-Attention)\n  - 位置编码 (Positional Encoding)\n  - 残差连接与 LayerNorm',
+        digestion: 'internalized',
+        stepBadge: 3,
+        revealed: true,
+        lockedPreview: false,
+        refDocId: 'mm-transformer',
+      },
+      {
+        id: 'card-slide-mha',
+        kind: 'slide-stage',
+        title: '多头注意力拆解',
+        x: 560,
+        y: 365,
+        width: 370,
+        height: 215,
+        markdown:
+          '将 $Q,K,V$ 并行投影至 $h$ 个低维子空间，分别计算注意力后再拼接融合 `Concat(head_1, ..., head_h) W^O`。',
+        digestion: 'ai-draft',
+        sourceAnchor: 'Slide 01 / 02',
+        stepBadge: 4,
+        revealed: true,
+        lockedPreview: false,
+        refDocId: 'sl-transformer',
+      },
+    ],
+    edges: [
+      {
+        id: 'edge-1',
+        source: 'card-note-attn',
+        target: 'card-clip-paper',
+        label: '方差缩放依据',
+        highlighted: true,
+        animated: true,
+      },
+      {
+        id: 'edge-2',
+        source: 'card-mindmap-dep',
+        target: 'card-slide-mha',
+        label: '并行扩展',
+        highlighted: false,
+        animated: false,
+      },
+    ],
+    mindmap: {
+      id: 'mm-transformer',
+      title: 'Transformer 架构核心依赖图',
+      root: {
+        id: 'n-root',
+        text: 'Transformer 架构',
+        note: '抛弃 RNN 递推，纯注意力并行建模长距离依赖',
+        mastery: 'internalized',
+        collapsed: false,
+        children: [
+          {
+            id: 'n-attn',
+            text: '自注意力机制 (Self-Attention)',
+            note: '核心是 Q/K 点积相似度与 √d_k 缩放',
+            mastery: 'internalized',
+            collapsed: false,
+            children: [
+              {
+                id: 'n-scale',
+                text: '除以 √d_k 稳定方差',
+                note: 'Var(q·k) = d_k → 除以 √d_k 后方差归 1',
+                mastery: 'internalized',
+                collapsed: false,
+                children: [],
+              },
+              {
+                id: 'n-mha',
+                text: '多头注意力 Multi-Head',
+                note: '多子空间并行捕获句法与语义特征',
+                mastery: 'ai-draft',
+                collapsed: false,
+                children: [],
+              },
+            ],
+          },
+          {
+            id: 'n-pos',
+            text: '位置编码 (Positional Encoding)',
+            note: '正余弦或 RoPE 注入序列顺序信息',
+            mastery: 'ai-draft',
+            collapsed: false,
+            children: [],
+          },
+          {
+            id: 'n-norm',
+            text: '残差连接与 LayerNorm',
+            note: '缓解深层梯度消失，Pre-LN 训练更稳',
+            mastery: 'internalized',
+            collapsed: false,
+            children: [],
+          },
+        ],
+      },
+    },
+    slideDeck: {
+      id: 'sl-transformer',
+      title: '多头注意力机制拆解 · 分镜卡',
+      frames: [
+        {
+          id: 'frame-1',
+          title: '多头并行投影',
+          blocks: [
+            {
+              id: 'blk-title',
+              x: 80,
+              y: 60,
+              width: 1760,
+              height: 110,
+              revealOrder: 0,
+              content: { kind: 'text', markdown: '# 多头注意力：并行捕获不同子空间特征' },
+            },
+            {
+              id: 'blk-formula',
+              x: 80,
+              y: 210,
+              width: 840,
+              height: 760,
+              revealOrder: 1,
+              content: {
+                kind: 'text',
+                markdown:
+                  '### 核心数学表达\n\n$$\\text{MultiHead}(Q,K,V) = \\text{Concat}(\\text{head}_1, \\dots, \\text{head}_h)W^O$$\n\n- 每个头独立投影到低维空间 $d_k = d_{\\text{model}} / h$\n- 并行计算 Scaled Dot-Product Attention\n- 保留局部句法与全局语义的互补表征',
+              },
+            },
+            {
+              id: 'blk-table',
+              x: 980,
+              y: 210,
+              width: 860,
+              height: 360,
+              revealOrder: 2,
+              content: {
+                kind: 'table',
+                headers: ['维度', '单头注意力', '多头注意力 (h=8)'],
+                rows: [
+                  ['关注焦点', '单一平均权重', '多子空间并行'],
+                  ['表达能力', '易受长距稀释', '句法/语义解耦'],
+                  ['计算开销', 'O(n²·d)', '同量级（维度均分）'],
+                ],
+              },
+            },
+            {
+              id: 'blk-callout',
+              x: 980,
+              y: 610,
+              width: 860,
+              height: 360,
+              revealOrder: 3,
+              content: {
+                kind: 'callout',
+                title: '为什么需要最后的 W^O 矩阵？',
+                body: 'Concat 只是把各头结果并排拼起来，彼此还没交换信息；乘上可学习矩阵 W^O 才能跨头融合特征。',
+                tone: 'amber',
+              },
+            },
+          ],
+        },
+        {
+          id: 'frame-2',
+          title: '为什么除以 √d_k',
+          blocks: [
+            {
+              id: 'blk-f2-1',
+              x: 80,
+              y: 80,
+              width: 1760,
+              height: 400,
+              revealOrder: 1,
+              content: {
+                kind: 'text',
+                markdown:
+                  '# 为什么是 $\\sqrt{d_k}$ 而不是 $d_k$？\n\n假设 $q_i, k_i$ 独立且均值 0、方差 1，则点积方差为：\n\n$$\\text{Var}(q \\cdot k) = \\sum_{i=1}^{d_k} \\text{Var}(q_i k_i) = d_k$$\n\n因为 $\\text{Var}(X/c) = \\text{Var}(X)/c^2$，令 $c = \\sqrt{d_k}$ 恰好把方差拉回 $1$！',
+              },
+            },
+          ],
+        },
+      ],
+    },
+    steps: [],
+    branches: [],
+    pinTags: [
+      {
+        id: 'pin-demo-1',
+        x: 315,
+        y: 22,
+        title: '为什么除以 √d_k？',
+        question: '框选公式里的 √d_k 为什么不是 d_k？',
+        answer:
+          '因为 $\\text{Var}(X/c) = \\text{Var}(X)/c^2$，点积方差是 $d_k$，所以必须除以 $\\sqrt{d_k}$ 才能让方差恰好归一化为 $1$！',
+        askMode: 'text',
+        createdAt: new Date().toISOString(),
+      },
+    ],
+    inkStrokes: [],
+    topics: [
+      { id: 'ai-t1', title: 'Prerequisites', completed: 2, total: 2, status: 'strong' },
+      { id: 'ai-t2', title: '面向 AI 的 Python 库', completed: 0, total: 3, status: 'not-started' },
+      { id: 'ai-t3', title: 'AI 核心概念初探', completed: 0, total: 2, status: 'not-started' },
+    ],
+    focusLessons: [
+      {
+        id: 'ai-l1',
+        category: '面向 AI 的 Python 库',
+        title: 'NumPy 简介',
+        prompt: '请带我学习 NumPy 数组与广播机制，先聊直觉，需要时再帮我拉起合适的讲解板块一步步演示。',
+      },
+      {
+        id: 'ai-l2',
+        category: '面向 AI 的 Python 库',
+        title: 'Pandas 简介',
+        prompt: '请一步步带我入门 Pandas DataFrame 的核心思维与高频操作。',
+      },
+      {
+        id: 'ai-l3',
+        category: 'AI 核心概念初探',
+        title: 'Transformer 自注意力',
+        prompt: '请用自由画布帮我一步步推导 Transformer 的 Scaled Dot-Product Attention，每轮只推一步。',
+      },
+    ],
+    sources: [
+      {
+        id: 'src-attn-paper',
+        title: 'Attention Is All You Need (Section 3.2)',
+        kind: 'note',
+        content: 'Scaled Dot-Product Attention computes softmax(QK^T / sqrt(d_k)) V.',
+        addedAt: new Date().toISOString(),
+      },
+    ],
+    sessions: [
+      {
+        id: 'sess-ai-attn',
+        title: 'Transformer 自注意力推导',
+        teachingMode: 'canvas-step',
+        activeStage: 'canvas',
+        messages: [
+          {
+            id: 'm-1',
+            role: 'user',
+            text: '用自由画布帮我一步步讲明白 Transformer 的自注意力公式。',
+            createdAt: new Date().toISOString(),
+          },
+          {
+            id: 'm-2',
+            role: 'assistant',
+            text: '没问题！我为你拉起了**自由画布**讲解板块，先从 `Scaled Dot-Product Attention` 和为什么要除以 $\\sqrt{d_k}$ 开始。你可以直接框选画布上的公式问我，或者点「下一步」继续推演！',
+            launchedStage: 'canvas',
+            createdAt: new Date().toISOString(),
+          },
+        ],
+        stageData: null,
+        updatedAt: new Date().toISOString(),
+      },
+      {
+        id: 'sess-ai-numpy',
+        title: 'NumPy 广播机制速通',
+        teachingMode: 'canvas-step',
+        activeStage: 'none',
+        messages: [
+          {
+            id: 'm-np-1',
+            role: 'assistant',
+            text: '欢迎来到新会话！你想先从 NumPy 的向量化直觉聊起，还是直接让我拉起画布或导图带你推演广播规则？',
+            createdAt: new Date().toISOString(),
+          },
+        ],
+        stageData: createEmptySessionStageData('sess-ai-numpy', 'NumPy 广播机制速通'),
+        updatedAt: new Date().toISOString(),
+      },
+    ],
+    activeSessionId: null,
+  };
+}
+
+export function normalizeDoc(doc: CanvasDocument): CanvasDocument {
+  const baseSessions = doc.sessions ?? [];
+  const anyAlreadyHasStage = baseSessions.some((s) => Boolean(s.stageData));
+  const legacyOwnerIdx = anyAlreadyHasStage
+    ? -1
+    : baseSessions.findIndex((s) => s.activeStage !== 'none');
+
+  const sessions = baseSessions.map((s, idx) => {
+    if (s.stageData) return s;
+    if (
+      idx === legacyOwnerIdx ||
+      (legacyOwnerIdx === -1 && !anyAlreadyHasStage && idx === 0 && (doc.cards?.length ?? 0) > 0)
+    ) {
+      return { ...s, stageData: extractStageData(doc) };
+    }
+    return { ...s, stageData: createEmptySessionStageData(s.id, s.title) };
+  });
+
+  const nowIso = new Date().toISOString();
+  const existingConcierge = doc.conciergeSessions ?? [];
+
+  // Strictly enforce ONLY two fixed Study Concierges per notebook:
+  // 1. 「系统」(concierge-system): initialization & post-lesson progress sync
+  // 2. 「教务处」(concierge-academic): ALL interactive Hub planning, scheduling & task dispatch
+  const sysExisting = existingConcierge.find((c) => c.id === 'concierge-system' || c.isSystem);
+  const systemConcierge: ConciergeSession = {
+    id: 'concierge-system',
+    title: '系统',
+    isSystem: true,
+    messages: sysExisting?.messages ?? [],
+    updatedAt: sysExisting?.updatedAt ?? nowIso,
+  };
+
+  const academicExisting = existingConcierge.find((c) => c.id === 'concierge-academic');
+  const legacyUserSessions = existingConcierge.filter(
+    (c) => !c.isSystem && c.id !== 'concierge-system' && c.id !== 'concierge-academic',
+  );
+  const mergedAcademicMsgs = [
+    ...(doc.conciergeMessages ?? []),
+    ...legacyUserSessions.flatMap((c) => c.messages ?? []),
+    ...(academicExisting?.messages ?? []),
+  ];
+  // Deduplicate by message id while preserving chronological order
+  const seenMsgIds = new Set<string>();
+  const uniqueAcademicMsgs = mergedAcademicMsgs.filter((m) => {
+    if (seenMsgIds.has(m.id)) return false;
+    seenMsgIds.add(m.id);
+    return true;
+  });
+  const academicConcierge: ConciergeSession = {
+    id: 'concierge-academic',
+    title: '教务处',
+    isSystem: false,
+    messages: uniqueAcademicMsgs,
+    updatedAt: academicExisting?.updatedAt ?? legacyUserSessions[0]?.updatedAt ?? nowIso,
+  };
+
+  const fixedConcierges: ConciergeSession[] = [systemConcierge, academicConcierge];
+  const validActiveCid =
+    doc.activeConciergeSessionId === 'concierge-system' ||
+    doc.activeConciergeSessionId === 'concierge-academic'
+      ? doc.activeConciergeSessionId
+      : null;
+
+  return {
+    ...doc,
+    pinTags: doc.pinTags ?? [],
+    inkStrokes: doc.inkStrokes ?? [],
+    topics: doc.topics ?? [],
+    focusLessons: doc.focusLessons ?? [],
+    sources: doc.sources ?? [],
+    sessions,
+    conciergeMessages: [],
+    conciergeSessions: fixedConcierges,
+    activeConciergeSessionId: validActiveCid,
+    schedules: doc.schedules ?? [],
+    activeSessionId: doc.activeSessionId ?? null,
+  };
+}
+
+export function inferStageFromTool(toolName: string): StageKind | null {
+  switch (toolName) {
+    case 'canvas_upsert_card':
+    case 'canvas_connect':
+    case 'stage_trace_path':
+    case 'stage_focus_camera':
+      return 'canvas';
+    case 'mindmap_upsert_node':
+      return 'mindmap';
+    case 'slide_upsert_block':
+    case 'slide_create_deck':
+      return 'slide';
+    case 'exam_create_paper':
+    case 'exam_grade_submission':
+      return 'exam';
+    case 'flashcard_create_deck':
+    case 'flashcard_upsert_card':
+      return 'flashcard';
+    default:
+      return null;
+  }
+}
+
+export function isAbortErrorMessage(msg: string): boolean {
+  return /\bAborted\b|\bCancelled\b|已由用户中止/i.test(msg);
+}
+
+export function sessionTurnKey(notebookId: string, sessionId?: string | null): string {
+  return `session:${notebookId}:${sessionId ?? 'default'}`;
+}
+
+export function conciergeTurnKey(notebookId: string, conciergeSessionId?: string | null): string {
+  return `concierge:${notebookId}:${conciergeSessionId ?? 'default'}`;
+}
+

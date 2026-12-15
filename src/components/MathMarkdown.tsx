@@ -1,0 +1,339 @@
+import React, { useMemo } from 'react';
+import katex from 'katex';
+
+interface MathMarkdownProps {
+  content: string;
+  className?: string;
+}
+
+interface InlineMathProps {
+  text: string;
+  className?: string;
+}
+
+const KATEX_MACROS: Record<string, string> = {
+  '\\R': '\\mathbb{R}',
+  '\\N': '\\mathbb{N}',
+  '\\Z': '\\mathbb{Z}',
+  '\\Q': '\\mathbb{Q}',
+  '\\C': '\\mathbb{C}',
+};
+
+function renderKatex(expr: string, displayMode: boolean, fallback: string): string {
+  try {
+    return katex.renderToString(expr.trim(), {
+      displayMode,
+      throwOnError: false,
+      strict: 'ignore',
+      trust: false,
+      macros: KATEX_MACROS,
+    });
+  } catch {
+    return escapeHtml(fallback);
+  }
+}
+
+/**
+ * Lightweight, zero-bloat Markdown + KaTeX + GFM Table renderer for Cards, Slides, and Chat Drawer.
+ */
+export const MathMarkdown: React.FC<MathMarkdownProps> = ({ content, className = '' }) => {
+  const html = useMemo(() => renderMarkdownWithKatex(content ?? ''), [content]);
+  return (
+    <div
+      className={`prose-math text-[13.5px] leading-relaxed break-words ${className}`}
+      dangerouslySetInnerHTML={{ __html: html }}
+    />
+  );
+};
+
+/**
+ * Single-line / compact inline Markdown + KaTeX renderer for Companion bubbles,
+ * Card titles, Mindmap nodes, Slide table cells/callouts, and Pin tags.
+ */
+export const InlineMath: React.FC<InlineMathProps> = ({ text, className = '' }) => {
+  const html = useMemo(() => renderInline(text ?? ''), [text]);
+  return (
+    <span
+      className={`prose-math break-words ${className}`}
+      dangerouslySetInnerHTML={{ __html: html }}
+    />
+  );
+};
+
+function escapeHtml(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function renderInline(line: string): string {
+  const tokens: string[] = [];
+  const pushToken = (html: string): string => {
+    const idx = tokens.length;
+    tokens.push(html);
+    return `\uE000T${idx}\uE001`;
+  };
+
+  // 1. Protect escaped dollars (\$ -> literal $)
+  let working = line.replace(/\\\$/g, () => pushToken('$'));
+
+  // 2. Protect inline code (`...`) before math extraction so `$VAR` in code stays literal
+  working = working.replace(/`([^`\n]+)`/g, (_m, code) =>
+    pushToken(
+      `<code class="px-1.5 py-0.5 rounded bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] font-mono text-[0.86em]">${escapeHtml(code)}</code>`,
+    ),
+  );
+
+  // 3. Extract $$...$$, \[...\], \(...\), and $...$ math expressions into rendered KaTeX tokens
+  //    so **bold**, *italic*, ~~strike~~ wrapping math render cleanly!
+  working = working.replace(
+    /(\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|\$(?:\\.|[^$\\\n])+?\$)/g,
+    (part) => {
+      if (part.startsWith('$$') && part.endsWith('$$') && part.length > 4) {
+        return pushToken(renderKatex(part.slice(2, -2), true, part));
+      }
+      if (part.startsWith('\\[') && part.endsWith('\\]') && part.length > 4) {
+        return pushToken(renderKatex(part.slice(2, -2), true, part));
+      }
+      if (part.startsWith('\\(') && part.endsWith('\\)') && part.length > 4) {
+        return pushToken(renderKatex(part.slice(2, -2), false, part));
+      }
+      if (part.startsWith('$') && part.endsWith('$') && part.length > 2) {
+        return pushToken(renderKatex(part.slice(1, -1), false, part));
+      }
+      return pushToken(escapeHtml(part));
+    },
+  );
+
+  // 4. Escape HTML on remaining text, apply inline Markdown formatting
+  let safe = escapeHtml(working);
+  safe = safe.replace(/\*\*(.+?)\*\*/g, '<strong class="font-semibold">$1</strong>');
+  safe = safe.replace(/~~(.+?)~~/g, '<del class="opacity-70">$1</del>');
+  safe = safe.replace(/(?<!\*)\*(?!\s)([^*]+?)(?<!\s)\*(?!\*)/g, '<em class="italic">$1</em>');
+
+  // 5. Restore protected HTML / KaTeX tokens using function replacer ($-safe)
+  return safe.replace(/\uE000T(\d+)\uE001/g, (_m, i) => tokens[Number(i)] ?? '');
+}
+
+/**
+ * Splits a GFM pipe table row on top-level `|` characters only, ignoring `|` inside
+ * inline/display math (`$...$`, `$$...$$`, `\(...\)`, `\[...\]`), inline code (`` `...` ``),
+ * or escaped `\|`.
+ */
+function splitTableRow(rowLine: string): string[] {
+  const cells: string[] = [];
+  let cur = '';
+  let inCode = false;
+  let inSingleDollar = false;
+  let inDoubleDollar = false;
+  let inParenMath = false;
+  let inBracketMath = false;
+
+  const s = rowLine.trim();
+  let start = 0;
+  let end = s.length;
+  if (s.startsWith('|')) start += 1;
+  if (end > start && s.endsWith('|') && s[end - 2] !== '\\') {
+    end -= 1;
+  }
+
+  for (let i = start; i < end; i++) {
+    const ch = s[i];
+    const next = i + 1 < end ? s[i + 1] : '';
+
+    if (ch === '\\' && i + 1 < end) {
+      if (!inCode) {
+        if (next === '(' && !inSingleDollar && !inDoubleDollar && !inBracketMath) {
+          inParenMath = true;
+          cur += '\\(';
+          i += 1;
+          continue;
+        }
+        if (next === ')' && inParenMath) {
+          inParenMath = false;
+          cur += '\\)';
+          i += 1;
+          continue;
+        }
+        if (next === '[' && !inSingleDollar && !inDoubleDollar && !inParenMath) {
+          inBracketMath = true;
+          cur += '\\[';
+          i += 1;
+          continue;
+        }
+        if (next === ']' && inBracketMath) {
+          inBracketMath = false;
+          cur += '\\]';
+          i += 1;
+          continue;
+        }
+      }
+      // Escaped char (including \|, \$)
+      cur += ch + next;
+      i += 1;
+      continue;
+    }
+
+    if (ch === '`' && !inSingleDollar && !inDoubleDollar && !inParenMath && !inBracketMath) {
+      inCode = !inCode;
+      cur += ch;
+      continue;
+    }
+
+    if (!inCode && !inParenMath && !inBracketMath) {
+      if (ch === '$' && next === '$' && !inSingleDollar) {
+        inDoubleDollar = !inDoubleDollar;
+        cur += '$$';
+        i += 1;
+        continue;
+      }
+      if (ch === '$' && !inDoubleDollar) {
+        inSingleDollar = !inSingleDollar;
+        cur += ch;
+        continue;
+      }
+    }
+
+    const insideAny = inCode || inSingleDollar || inDoubleDollar || inParenMath || inBracketMath;
+    if (ch === '|' && !insideAny) {
+      cells.push(cur.trim());
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  cells.push(cur.trim());
+  return cells;
+}
+
+function isTableSeparatorLine(line: string): boolean {
+  const t = line.trim();
+  return t.includes('|') && /^\|?(\s*:?-{2,}:?\s*\|)+\s*(:?-{2,}:?)?\s*\|?$/.test(t);
+}
+
+function renderMarkdownWithKatex(md: string): string {
+  const normalized = md.replace(/\r\n?/g, '\n');
+  const blockTokens: string[] = [];
+  const pushBlock = (html: string): string => {
+    const idx = blockTokens.length;
+    blockTokens.push(html);
+    return `\n\uE000B${idx}\uE001\n`;
+  };
+
+  // 1. Protect fenced code blocks first so `$` inside code blocks is never parsed as math
+  let working = normalized.replace(/```[^\n]*\n([\s\S]*?)```/g, (_m, codeBody: string) =>
+    pushBlock(
+      `<pre class="my-2 p-2.5 rounded-xl bg-[var(--md-sys-color-surface-container-lowest)]/80 border border-white/10 overflow-x-auto text-[12px] font-mono leading-relaxed"><code>${escapeHtml(codeBody.replace(/\n$/, ''))}</code></pre>`,
+    ),
+  );
+
+  // 2. Extract standalone/multiline display math blocks ($$...$$ and \[...\])
+  //    Wait to leave inline `$$...$$` on a line with other text (tables/lists) for renderInline.
+  working = working.replace(/(^|\n)[ \t]*(\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\])[ \t]*(?=\n|$)/g, (full, lead: string, mathBlk: string) => {
+    const inner = mathBlk.startsWith('$$') ? mathBlk.slice(2, -2) : mathBlk.slice(2, -2);
+    // Avoid swallowing multiple separate $$...$$ inline items on a single line if non-math text lies between them
+    if (mathBlk.startsWith('$$') && inner.includes('$$')) {
+      return full;
+    }
+    const rendered = renderKatex(inner, true, mathBlk);
+    return (
+      lead +
+      pushBlock(
+        `<div class="my-2 px-3 py-2 rounded-xl bg-[var(--md-sys-color-surface-container-lowest)]/70 overflow-x-auto max-w-full">${rendered}</div>`,
+      )
+    );
+  });
+
+  const out: string[] = [];
+  const lines = working.split('\n');
+  let i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i].trimEnd();
+    const trimmed = line.trim();
+    if (!trimmed) {
+      i += 1;
+      continue;
+    }
+
+    const blkMatch = trimmed.match(/^\uE000B(\d+)\uE001$/);
+    if (blkMatch) {
+      out.push(blockTokens[Number(blkMatch[1])] ?? '');
+      i += 1;
+      continue;
+    }
+
+    // GFM pipe table: header row + separator row (`|---|---|`) + 0+ body rows
+    if (
+      trimmed.includes('|') &&
+      i + 1 < lines.length &&
+      isTableSeparatorLine(lines[i + 1])
+    ) {
+      const headers = splitTableRow(line);
+      i += 2;
+      const bodyRows: string[][] = [];
+      while (i < lines.length && lines[i].trim().includes('|') && lines[i].trim().length > 1) {
+        bodyRows.push(splitTableRow(lines[i]));
+        i += 1;
+      }
+
+      const thHtml = headers
+        .map(
+          (h) =>
+            `<th class="px-2.5 py-1.5 text-left font-semibold border-b border-white/15 bg-white/[0.04]">${renderInline(h)}</th>`,
+        )
+        .join('');
+      const trHtml = bodyRows
+        .map((row) => {
+          const cells = headers
+            .map(
+              (_h, ci) =>
+                `<td class="px-2.5 py-1.5 border-t border-white/10 align-top">${renderInline(row[ci] ?? '')}</td>`,
+            )
+            .join('');
+          return `<tr class="hover:bg-white/[0.02]">${cells}</tr>`;
+        })
+        .join('');
+
+      out.push(
+        `<div class="my-2 overflow-x-auto rounded-xl border border-white/10"><table class="w-full text-[12px] border-collapse"><thead><tr>${thHtml}</tr></thead><tbody>${trHtml}</tbody></table></div>`,
+      );
+      continue;
+    }
+
+    if (line.startsWith('# ')) {
+      out.push(`<h1 class="text-xl font-semibold mb-2 mt-1">${renderInline(line.slice(2))}</h1>`);
+    } else if (line.startsWith('## ')) {
+      out.push(`<h2 class="text-base font-semibold mb-1.5 mt-1">${renderInline(line.slice(3))}</h2>`);
+    } else if (line.startsWith('### ')) {
+      out.push(`<h3 class="text-sm font-semibold mb-1 mt-1">${renderInline(line.slice(4))}</h3>`);
+    } else if (line.startsWith('> ')) {
+      out.push(
+        `<blockquote class="border-l-2 border-[var(--md-sys-color-primary)] pl-3 my-1.5 italic opacity-90 min-w-0 overflow-x-auto">${renderInline(line.slice(2))}</blockquote>`,
+      );
+    } else if (/^[-*]\s+/.test(line.trimStart())) {
+      const indent = line.length - line.trimStart().length;
+      const ml = indent >= 2 ? 'ml-4' : '';
+      out.push(
+        `<div class="flex items-start gap-2 my-0.5 ${ml}"><span class="mt-2 w-1.5 h-1.5 rounded-full bg-[var(--md-sys-color-primary)] shrink-0"></span><span class="flex-1 min-w-0 overflow-x-auto">${renderInline(line.trimStart().slice(2))}</span></div>`,
+      );
+    } else if (/^\d+\.\s+/.test(line.trimStart())) {
+      const m = line.trimStart().match(/^(\d+\.)\s+([\s\S]*)$/);
+      if (m) {
+        out.push(
+          `<div class="flex items-start gap-1.5 my-0.5"><span class="font-mono text-[11.5px] font-semibold text-[var(--md-sys-color-primary)] shrink-0 mt-[2px]">${m[1]}</span><span class="flex-1 min-w-0 overflow-x-auto">${renderInline(m[2])}</span></div>`,
+        );
+      } else {
+        out.push(`<p class="my-1 min-w-0 overflow-x-auto">${renderInline(line)}</p>`);
+      }
+    } else {
+      out.push(`<p class="my-1 min-w-0 overflow-x-auto">${renderInline(line)}</p>`);
+    }
+    i += 1;
+  }
+
+  return out
+    .join('')
+    .replace(/\uE000B(\d+)\uE001/g, (_m, idx) => blockTokens[Number(idx)] ?? '');
+}

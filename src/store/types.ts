@@ -1,0 +1,288 @@
+import type {
+  ApprovalDecision,
+  AskUserAnswer,
+  AskUserQuestionItem,
+  AskUserRequest,
+  AuthStatusView,
+  CanvasCard,
+  CanvasDocument,
+  ChatDrawerItem,
+  CommandApprovalRequest,
+  CompanionPose,
+  ComposerAttachment,
+  ConciergeSession,
+  CustomProviderConfig,
+  ModelDescriptor,
+  NotebookMeta,
+  NotebookSource,
+  PaperPattern,
+  PaperTheme,
+  PermissionPreset,
+  PinTag,
+  ReasoningEffort,
+  RuntimeConfig,
+  RuntimeEvent,
+  SessionMessage,
+  SessionStageData,
+  SkillMetadata,
+  SpeechCacheStats,
+  SpeechConfig,
+  StageKind,
+  StudySchedule,
+  StudySession,
+  SwarmUpdateEvent,
+  TeachingMode,
+  TelemetryStats,
+  TurnImageInput,
+  WorkspaceTab,
+} from '@/types/models';
+
+export interface AcademyStore {
+  // Navigation & Layout
+  viewMode: 'hub' | 'session' | 'new-notebook';
+  activeSessionId: string | null;
+  mobileSessionPane: 'chat' | 'stage';
+  sidebarOpen: boolean;
+  chatDrawerOpen: boolean; // DEFAULT FALSE per user design!
+  settingsOpen: boolean;
+  activeTab: WorkspaceTab;
+  stepMode: boolean;
+  marqueeMode: boolean;
+  editingCardId: string | null;
+  selectedCardId: string | null;
+  selectedMindmapNodeId: string | null;
+  selectedSlideBlockId: string | null;
+  zoomPct: number;
+
+  // Theme & Paper
+  uiMode: 'dark' | 'light';
+  seedColor: string;
+
+  // Vault & Documents
+  notebooks: NotebookMeta[];
+  doc: CanvasDocument;
+  vaultPath: string;
+  skills: SkillMetadata[];
+
+  // Auth, Model & Speech Config
+  auth: AuthStatusView | null;
+  customProviders: CustomProviderConfig[];
+  models: ModelDescriptor[];
+  modelsRefreshing: boolean;
+  config: RuntimeConfig;
+  speechConfig: SpeechConfig;
+  speechCacheStats: SpeechCacheStats;
+  telemetry: TelemetryStats;
+
+  // Step Engine & Companion Focus
+  isRunning: boolean;
+  runningSessionId: string | null;
+  runningTurns: Record<string, boolean>;
+  thinkingTurns: Record<string, boolean>;
+  streamingMsgByTurn: Record<string, string>;
+  focusBubbleByTurn: Record<string, string | null>;
+  isThinking: boolean;
+  prefetchReady: boolean;
+  activeStepIndex: number; // 0 = live canvas, 1..N = step snapshot index
+  activeBranchStep: number | null;
+  focusTargetCardId: string | null;
+  focusPose: CompanionPose;
+  focusBubble: string | null;
+  focusManualOffset: { dx: number; dy: number };
+  handoverActive: boolean;
+  handoverTitle: string | null;
+  handoverQuestions: AskUserQuestionItem[];
+  socraticModalOpen: boolean;
+  lessonCompleted: boolean;
+  lessonNextSuggestions: string[];
+  autoAdvanceStep: boolean;
+  autoAdvanceCountdownSec: number | null;
+  isTtsSpeaking: boolean;
+  pendingApproval: CommandApprovalRequest | null;
+  pendingQuestion: AskUserRequest | null;
+  activeSwarm: SwarmUpdateEvent | null;
+  conciergeRunning: boolean;
+  dueSchedule: StudySchedule | null;
+  viewingMaterialId: string | null;
+  createModalOpen: boolean;
+  createModalTab: 'menu' | 'canvas' | 'sketch' | 'import' | 'photo';
+  docUndoStack: CanvasDocument[];
+  docRedoStack: CanvasDocument[];
+
+  // Chat Drawer History
+  chatItems: ChatDrawerItem[];
+  toastMessage: string | null;
+  streamingAssistantId: string | null;
+  pendingTextAsk: {
+    screenX: number;
+    screenY: number;
+    selectedText: string;
+    stageKind: StageKind;
+    flowX?: number;
+    flowY?: number;
+  } | null;
+
+  // Actions
+  bootstrap: () => Promise<void>;
+  setSidebarOpen: (v: boolean) => void;
+  setChatDrawerOpen: (v: boolean) => void;
+  setSettingsOpen: (v: boolean) => void;
+  setActiveTab: (t: WorkspaceTab) => void;
+  setMarqueeMode: (v: boolean) => void;
+  setEditingCardId: (id: string | null) => void;
+  setSelectedCardId: (id: string | null) => void;
+  setSelectedMindmapNodeId: (id: string | null) => void;
+  setSelectedSlideBlockId: (id: string | null) => void;
+  setZoomPct: (z: number) => void;
+  setTheme: (seedHex: string, mode: 'dark' | 'light') => void;
+  setPaperBackground: (theme: PaperTheme, pattern: PaperPattern) => void;
+  showToast: (msg: string) => void;
+
+  openTextAsk: (payload: NonNullable<AcademyStore['pendingTextAsk']>) => void;
+  closeTextAsk: () => void;
+  deleteCanvasCard: (cardId: string) => void;
+  addMindmapChild: (parentId: string) => string;
+  deleteMindmapNode: (nodeId: string) => void;
+
+  // Notebook, Hub & Session actions
+  openNotebookHub: () => void;
+  openNewNotebookWizard: () => void;
+  createNotebookFromWizard: (args: {
+    title: string;
+    startMode: 'materials' | 'empty';
+    sources: {
+      title: string;
+      kind: NotebookSource['kind'];
+      content: string;
+      filePath?: string | null;
+      sizeBytes?: number | null;
+      mimeType?: string | null;
+    }[];
+    filePaths?: string[];
+    attachments?: ComposerAttachment[];
+    requirement: string;
+  }) => Promise<void>;
+  setMobileSessionPane: (p: 'chat' | 'stage') => void;
+  openSession: (sessionId: string) => Promise<void>;
+  startNewSession: (
+    initialPrompt?: string,
+    customTitle?: string,
+    opts?: {
+      targetStage?: StageKind;
+      teachingMode?: TeachingMode;
+      skills?: string[];
+      images?: TurnImageInput[];
+    },
+  ) => Promise<void>;
+  createBlankCanvasSession: (
+    customTitle?: string,
+    opts?: { sketchMode?: boolean; paperPattern?: PaperPattern; paperTheme?: PaperTheme },
+  ) => Promise<void>;
+  openCreateModal: (tab?: 'menu' | 'canvas' | 'sketch' | 'import' | 'photo') => void;
+  closeCreateModal: () => void;
+  createNotesFromPhotos: (args: {
+    title?: string;
+    photos: {
+      name: string;
+      dataUrl: string;
+      mediaType: string;
+      base64Data: string;
+      width: number;
+      height: number;
+    }[];
+    targetStage: 'canvas' | 'mindmap' | 'flashcard';
+    instruction?: string;
+  }) => Promise<void>;
+  renameSession: (sessionId: string, newTitle: string) => void;
+  deleteSession: (sessionId: string) => void;
+  openMaterialViewer: (sourceId: string) => void;
+  closeMaterialViewer: () => void;
+  addNotebookSource: (
+    title: string,
+    kind: NotebookSource['kind'],
+    content: string,
+    extra?: Partial<Pick<NotebookSource, 'filePath' | 'sizeBytes' | 'mimeType'>>,
+  ) => void;
+  importNativeStudyFiles: (notebookId?: string) => Promise<NotebookSource[]>;
+  uploadStudyFiles: (files: File[], notebookId?: string) => Promise<NotebookSource[]>;
+  deleteNotebookSource: (sourceId: string) => void;
+  launchStageForSession: (stage: StageKind, reason?: string) => void;
+  selectNotebook: (id: string) => Promise<void>;
+  createNewNotebook: (title: string) => Promise<void>;
+  deleteNotebook: (notebookId: string) => Promise<void>;
+  mutateDocument: (updater: (doc: CanvasDocument) => CanvasDocument) => void;
+  undoDocument: () => void;
+  redoDocument: () => void;
+  setFocusManualOffset: (offset: { dx: number; dy: number }) => void;
+  resetFocusManualOffset: () => void;
+  setPermissionPreset: (preset: PermissionPreset) => Promise<void>;
+  respondCommandApproval: (decision: ApprovalDecision) => Promise<void>;
+  respondAskUser: (answer: AskUserAnswer) => Promise<void>;
+  setSocraticModalOpen: (open: boolean) => void;
+  autoLayoutCanvas: (measuredHeights?: Record<string, number>, notify?: boolean) => void;
+  addQuickNoteCard: () => void;
+  toggleCardDigestion: (cardId: string) => void;
+  askRegionAndPin: (args: {
+    x: number;
+    y: number;
+    question: string;
+    askMode: 'text' | 'image';
+    selectedText?: string;
+    imageBase64?: string;
+  }) => Promise<PinTag | null>;
+  deletePinTag: (pinId: string) => void;
+  convertPinToNoteCard: (pinId: string) => void;
+
+  // Model, Speech & Auth actions
+  setModelAndEffort: (provider: string, model: string, effort: ReasoningEffort) => Promise<void>;
+  setTeachingMode: (mode: TeachingMode) => Promise<void>;
+  updateConfigPartial: (patch: Partial<RuntimeConfig>) => Promise<void>;
+  updateSpeechConfigPartial: (patch: Partial<SpeechConfig>) => Promise<void>;
+  clearSpeechCacheNow: () => Promise<void>;
+  speakText: (text: string) => Promise<boolean>;
+  stopSpeaking: () => void;
+  setAutoAdvanceStep: (enabled: boolean) => void;
+  setAutoAdvanceCountdownSec: (sec: number | null) => void;
+  transcribeWav: (wav: Uint8Array) => Promise<string | null>;
+  compactNow: () => Promise<void>;
+  refreshModels: (force?: boolean) => Promise<void>;
+  refreshAuth: () => Promise<void>;
+  saveCustomProvider: (cfg: CustomProviderConfig, apiKey?: string) => Promise<void>;
+  removeCustomProvider: (id: string) => Promise<void>;
+
+  // Step Engine & Agent Loop actions
+  enterStepMode: () => void;
+  exitStepMode: () => void;
+  jumpToStep: (stepIndex: number) => void;
+  sendPrompt: (
+    prompt: string,
+    isNextStep?: boolean,
+    branchStep?: number | null,
+    images?: TurnImageInput[],
+    attachments?: ComposerAttachment[],
+  ) => Promise<void>;
+  stopGeneration: (turnKey?: string) => Promise<void>;
+
+  // Study Concierge, Schedules & Swarm
+  sendConciergePrompt: (prompt: string, attachments?: ComposerAttachment[]) => Promise<void>;
+  startNewConciergeSession: () => void;
+  openConciergeSession: (id: string) => void;
+  deleteConciergeSession: (id: string) => void;
+  triggerSystemConciergeSync: (
+    summary: string,
+    opts?: {
+      openInHub?: boolean;
+      userDisplayText?: string;
+      toastOnDone?: string;
+      images?: TurnImageInput[];
+    },
+  ) => Promise<void>;
+  addStudySchedule: (sched: Omit<StudySchedule, 'id' | 'createdAt' | 'lastRunAt'>) => void;
+  toggleStudySchedule: (id: string) => void;
+  deleteStudySchedule: (id: string) => void;
+  triggerStudyScheduleNow: (id: string) => Promise<void>;
+  checkDueSchedules: () => void;
+  dismissDueSchedule: () => void;
+  dismissSwarm: () => void;
+}
+

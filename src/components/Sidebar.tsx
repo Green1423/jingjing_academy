@@ -1,0 +1,371 @@
+import React, { useState } from 'react';
+import {
+  BookOpen,
+  Check,
+  MessageSquare,
+  PanelLeftClose,
+  Pencil,
+  Plus,
+  Search,
+  Settings,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { useAcademyStore } from '@/store/useAcademyStore';
+
+/**
+ * Clean Gemini-style collapsible sidebar for 鲸鲸大学堂:
+ * - Desktop: persistent 260px left rail.
+ * - Mobile (< md): modal slide-over drawer with dimmed backdrop.
+ * - Notebooks list (+ nested sessions under the active notebook) + "+ 新建笔记本" opening NewNotebookView.
+ */
+export const Sidebar: React.FC = () => {
+  const {
+    sidebarOpen,
+    setSidebarOpen,
+    viewMode,
+    activeSessionId,
+    openNewNotebookWizard,
+    openSession,
+    renameSession,
+    openCreateModal,
+    notebooks,
+    doc,
+    runningTurns,
+    selectNotebook,
+    deleteNotebook,
+    setSettingsOpen,
+    auth,
+    customProviders,
+  } = useAcademyStore();
+
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [confirmDeleteNbId, setConfirmDeleteNbId] = useState<string | null>(null);
+  const [renamingSessId, setRenamingSessId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+
+  if (!sidebarOpen) return null;
+
+  const closeIfMobile = () => {
+    if (typeof window !== 'undefined' && window.innerWidth < 768) {
+      setSidebarOpen(false);
+    }
+  };
+
+  const filteredNotebooks = notebooks.filter((n) =>
+    n.title.toLowerCase().includes(searchQuery.trim().toLowerCase()),
+  );
+
+  const deepSeekConnected = Boolean(
+    auth?.deepseekAccountSignedIn ||
+      auth?.deepseekApiKeyConfigured ||
+      auth?.opencodeGoConfigured ||
+      customProviders.some((cp) => cp.models.length > 0),
+  );
+  const sessions = doc.sessions ?? [];
+
+  return (
+    <>
+      {/* Mobile dimmed scrim backdrop */}
+      <div
+        onClick={() => setSidebarOpen(false)}
+        className="no-print fixed inset-0 z-40 bg-black/55 backdrop-blur-[1px] md:hidden"
+        aria-hidden="true"
+      />
+      <aside className="no-print fixed inset-y-0 left-0 w-[min(82vw,300px)] md:static md:w-[260px] shrink-0 h-full flex flex-col bg-[var(--md-sys-color-surface-container-low)] border-r border-[var(--md-sys-color-outline-variant)] transition-all duration-200 z-50 md:z-30 shadow-2xl md:shadow-none">
+        {/* Top Header */}
+        <div className="h-14 px-4 flex items-center justify-between shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <img
+              src="/sprites/idle.png"
+              alt="鲸鲸大学堂"
+              className="w-7 h-7 rounded-full object-contain bg-[var(--md-sys-color-primary-container)] p-0.5 shrink-0"
+            />
+            <span className="font-semibold text-[15.5px] tracking-tight truncate">
+              鲸鲸大学堂
+            </span>
+          </div>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setSearchOpen((v) => !v)}
+              className="p-2 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)] transition-colors"
+              title="搜索笔记本"
+            >
+              <Search className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setSidebarOpen(false)}
+              className="p-2 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)] transition-colors"
+              title="收起侧边栏"
+            >
+              <PanelLeftClose className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {searchOpen && (
+          <div className="px-3 pb-2 shrink-0">
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="筛选笔记本..."
+              autoFocus
+              className="w-full px-3 py-1.5 rounded-full text-xs bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)] placeholder:text-[var(--md-sys-color-on-surface-variant)] outline-none border border-[var(--md-sys-color-outline-variant)] focus:border-[var(--md-sys-color-primary)]"
+            />
+          </div>
+        )}
+
+        {/* Notebooks + Nested Sessions List */}
+        <div className="mt-2 px-4 pb-1.5 text-[12px] font-medium text-[var(--md-sys-color-on-surface-variant)] shrink-0">
+          笔记本
+        </div>
+
+        <div className="flex-1 overflow-y-auto px-2.5 space-y-0.5">
+          <button
+            type="button"
+            onClick={() => {
+              openNewNotebookWizard();
+              closeIfMobile();
+            }}
+            className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-full text-[13.5px] transition-colors ${
+              viewMode === 'new-notebook'
+                ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] font-medium'
+                : 'text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)]'
+            }`}
+          >
+            <Plus className="w-4 h-4" />
+            <span>新建笔记本</span>
+          </button>
+
+          {filteredNotebooks.map((nb) => {
+            const active = nb.id === doc.id && viewMode !== 'new-notebook';
+            const confirmingDel = confirmDeleteNbId === nb.id;
+            const nbHasBgRunning = Object.keys(runningTurns).some(
+              (k) => runningTurns[k] && (k.startsWith(`session:${nb.id}:`) || k.startsWith(`concierge:${nb.id}:`)),
+            );
+            return (
+              <div key={nb.id} className="space-y-0.5">
+                <div
+                  data-ctx-notebook-id={nb.id}
+                  className={`group w-full flex items-center gap-1 pr-1.5 rounded-full transition-colors ${
+                    active && viewMode === 'hub'
+                      ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] font-medium'
+                      : active
+                        ? 'bg-[var(--md-sys-color-surface-container-high)]/70 text-[var(--md-sys-color-on-surface)] font-medium'
+                        : 'text-[var(--md-sys-color-on-surface)] hover:bg-[var(--md-sys-color-surface-container-high)]'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmDeleteNbId(null);
+                      void selectNotebook(nb.id);
+                      closeIfMobile();
+                    }}
+                    className="flex-1 min-w-0 flex items-center gap-3 pl-3.5 pr-1 py-2.5 text-[13.5px] text-left"
+                  >
+                    <BookOpen className="w-4 h-4 shrink-0 opacity-80" />
+                    <span className="truncate flex-1">{nb.title}</span>
+                    {nbHasBgRunning && !confirmingDel ? (
+                      <span
+                        className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0"
+                        title="此笔记本有会话正在后台运行"
+                      />
+                    ) : active && !confirmingDel ? (
+                      <span className="w-1.5 h-1.5 rounded-full bg-[var(--md-sys-color-primary)] shrink-0" />
+                    ) : null}
+                  </button>
+
+                  {confirmingDel ? (
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setConfirmDeleteNbId(null);
+                          void deleteNotebook(nb.id);
+                        }}
+                        className="p-1.5 rounded-full bg-red-500/20 text-red-300 hover:bg-red-500/35 transition-colors"
+                        title="确认删除此笔记本"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setConfirmDeleteNbId(null);
+                        }}
+                        className="p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-highest)] transition-colors"
+                        title="取消"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setConfirmDeleteNbId(nb.id);
+                      }}
+                      className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:text-red-300 hover:bg-red-500/15 transition-all shrink-0"
+                      title={`删除笔记本「${nb.title}」`}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                {/* Active Notebook Sessions Sub-list + Quick New Canvas */}
+                {active && (
+                  <div className="pl-5 pr-1 py-0.5 space-y-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        openCreateModal('menu');
+                        closeIfMobile();
+                      }}
+                      className="w-full flex items-center gap-2 px-3 py-1.5 rounded-full text-[11.5px] text-[var(--md-sys-color-primary)] hover:bg-[var(--md-sys-color-primary-container)]/40 transition-colors"
+                      title="新建空画布、空草图、导入学习资料或拍照转笔记"
+                    >
+                      <Plus className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">新建画布 / 草图 / 资料</span>
+                    </button>
+                    {sessions.slice(0, 8).map((sess) => {
+                      const sessActive = viewMode === 'session' && activeSessionId === sess.id;
+                      const sessBgRunning = Boolean(runningTurns[`session:${doc.id}:${sess.id}`]);
+                      const isRenaming = renamingSessId === sess.id;
+                      if (isRenaming) {
+                        return (
+                          <form
+                            key={sess.id}
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              if (renameDraft.trim()) renameSession(sess.id, renameDraft);
+                              setRenamingSessId(null);
+                            }}
+                            className="flex items-center gap-1 px-2 py-1 rounded-full bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-primary)]"
+                          >
+                            <input
+                              type="text"
+                              value={renameDraft}
+                              onChange={(e) => setRenameDraft(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Escape') setRenamingSessId(null);
+                              }}
+                              autoFocus
+                              className="flex-1 min-w-0 bg-transparent text-[12px] outline-none px-1"
+                            />
+                            <button
+                              type="submit"
+                              className="p-0.5 rounded-full text-emerald-400 hover:bg-emerald-500/15"
+                              title="保存"
+                            >
+                              <Check className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setRenamingSessId(null)}
+                              className="p-0.5 rounded-full text-[var(--md-sys-color-on-surface-variant)]"
+                              title="取消"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </form>
+                        );
+                      }
+                      return (
+                        <div
+                          key={sess.id}
+                          data-ctx-session-id={sess.id}
+                          className={`group/sess w-full flex items-center gap-1 pr-1 rounded-full transition-colors ${
+                            sessActive
+                              ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] font-medium'
+                              : 'text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)]'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void openSession(sess.id);
+                              closeIfMobile();
+                            }}
+                            className="flex-1 min-w-0 flex items-center gap-2 pl-3 pr-1 py-1.5 text-[12px] text-left"
+                          >
+                            <MessageSquare className="w-3 h-3 shrink-0 opacity-75" />
+                            <span className="truncate flex-1">{sess.title}</span>
+                            {sessBgRunning && (
+                              <span
+                                className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0"
+                                title="正在后台运行中"
+                              />
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setRenameDraft(sess.title);
+                              setRenamingSessId(sess.id);
+                            }}
+                            className={`p-1 rounded-full hover:bg-black/15 transition-opacity shrink-0 ${
+                              sessActive ? 'opacity-80' : 'opacity-0 group-hover/sess:opacity-80'
+                            }`}
+                            title="修改会话名称"
+                          >
+                            <Pencil className="w-3 h-3" />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Single Unified Settings & Model Connection Indicator Row */}
+        <div className="p-2.5 border-t border-[var(--md-sys-color-outline-variant)] shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              setSettingsOpen(true);
+              closeIfMobile();
+            }}
+            title={
+              deepSeekConnected
+                ? '模型服务已连接 · 点击打开设置'
+                : '尚未连接模型服务 · 点击前往登录或配置 API Key'
+            }
+            className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-full text-[13px] text-[var(--md-sys-color-on-surface)] hover:bg-[var(--md-sys-color-surface-container-high)] transition-colors"
+          >
+            <span className="flex items-center gap-2.5 min-w-0">
+              <Settings className="w-4 h-4 text-[var(--md-sys-color-on-surface-variant)] shrink-0" />
+              <span className="truncate">设置与模型服务</span>
+            </span>
+            <span
+              className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10.5px] font-medium shrink-0 ${
+                deepSeekConnected
+                  ? 'bg-emerald-500/15 text-emerald-400'
+                  : 'bg-amber-500/15 text-amber-300'
+              }`}
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  deepSeekConnected ? 'bg-emerald-400' : 'bg-amber-400'
+                }`}
+              />
+              <span>{deepSeekConnected ? '已连接' : '未连接'}</span>
+            </span>
+          </button>
+        </div>
+      </aside>
+    </>
+  );
+};

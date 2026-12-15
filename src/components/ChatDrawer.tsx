@@ -1,0 +1,354 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ArrowDown,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  GitBranch,
+  Minimize2,
+  Wrench,
+  X,
+} from 'lucide-react';
+import { useAcademyStore } from '@/store/useAcademyStore';
+import { MathMarkdown } from '@/components/MathMarkdown';
+import { UnifiedComposer } from '@/components/UnifiedComposer';
+import { SwarmPanel } from '@/components/SwarmPanel';
+import { MessageAttachmentsRow } from '@/components/MessageAttachmentsRow';
+import type { ComposerAttachment } from '@/types/models';
+
+/**
+ * Collapsible right-side traditional AI conversation drawer.
+ * Strictly CLOSED by default so the spatial canvas & Whale-chan companion own the stage;
+ * users can slide it open anytime to read full reasoning chains, tool logs, or branch Q&A.
+ */
+export const ChatDrawer: React.FC = () => {
+  const {
+    chatDrawerOpen,
+    setChatDrawerOpen,
+    chatItems,
+    isRunning,
+    isThinking,
+    streamingAssistantId,
+    sendPrompt,
+    stopGeneration,
+    compactNow,
+    activeBranchStep,
+    stepMode,
+    activeStepIndex,
+  } = useAcademyStore();
+
+  const [input, setInput] = useState('');
+  const [expandedReasoning, setExpandedReasoning] = useState<Record<string, boolean>>({});
+  const [showScrollDown, setShowScrollDown] = useState(false);
+
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const autoFollowRef = useRef(true);
+  const lastScrollTopRef = useRef(0);
+  const rafRef = useRef<number | null>(null);
+
+  const handleScroll = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const atBottom = dist <= 28;
+    const scrolledUp = el.scrollTop < lastScrollTopRef.current - 2;
+    lastScrollTopRef.current = el.scrollTop;
+    if (scrolledUp && !atBottom) {
+      autoFollowRef.current = false;
+    } else if (atBottom) {
+      autoFollowRef.current = true;
+    }
+    setShowScrollDown(!atBottom);
+  }, []);
+
+  const resumeAutoFollow = useCallback(() => {
+    autoFollowRef.current = true;
+    setShowScrollDown(false);
+    const el = scrollRef.current;
+    if (el) {
+      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+      lastScrollTopRef.current = el.scrollHeight;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!chatDrawerOpen) return;
+    if (!autoFollowRef.current) {
+      const el = scrollRef.current;
+      if (el) {
+        const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+        setShowScrollDown(dist > 28);
+      }
+      return;
+    }
+    if (rafRef.current !== null) {
+      window.cancelAnimationFrame(rafRef.current);
+    }
+    rafRef.current = window.requestAnimationFrame(() => {
+      rafRef.current = null;
+      const el = scrollRef.current;
+      if (!el || !autoFollowRef.current) return;
+      el.scrollTop = el.scrollHeight;
+      lastScrollTopRef.current = el.scrollTop;
+      setShowScrollDown(false);
+    });
+    return () => {
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+    };
+  }, [chatItems, chatDrawerOpen, isThinking]);
+
+  if (!chatDrawerOpen) {
+    // Sleek unobtrusive right-edge handle tab on desktop (mobile uses BottomNav 5th tab)
+    return (
+      <button
+        type="button"
+        onClick={() => setChatDrawerOpen(true)}
+        className="no-print hidden md:flex fixed right-0 top-1/2 -translate-y-1/2 z-30 py-3 px-1.5 rounded-l-2xl bg-[var(--md-sys-color-surface-container-low)]/95 hover:bg-[var(--md-sys-color-surface-container-high)] border border-r-0 border-[var(--md-sys-color-outline-variant)] shadow-lg text-[11px] text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)] flex-col items-center gap-1.5 transition-colors"
+        title="展开对话抽屉"
+      >
+        <span className="text-[10px]">◀</span>
+        <span className="[writing-mode:vertical-rl] tracking-widest">
+          {activeBranchStep ? `对话 · 分支 ${activeBranchStep}.1` : '对话抽屉'}
+        </span>
+      </button>
+    );
+  }
+
+  const handleSubmit = async (attachments: ComposerAttachment[] = []) => {
+    if ((!input.trim() && attachments.length === 0) || isRunning) return;
+    const text = input;
+    setInput('');
+    resumeAutoFollow();
+    await sendPrompt(
+      text,
+      false,
+      stepMode && activeStepIndex > 0 ? activeStepIndex : null,
+      undefined,
+      attachments,
+    );
+  };
+
+  return (
+    <aside className="no-print fixed inset-0 z-50 md:static md:w-[370px] md:z-30 shrink-0 h-full flex flex-col bg-[var(--md-sys-color-surface-container-low)] md:border-l border-[var(--md-sys-color-outline-variant)] shadow-2xl relative">
+      {/* Drawer Header */}
+      <div className="h-12 px-4 flex items-center justify-between border-b border-[var(--md-sys-color-outline-variant)]">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="text-[13.5px] font-medium truncate">
+            {activeBranchStep ? `分支追问 · Step ${activeBranchStep}.1` : '对话与思考抽屉'}
+          </span>
+          {activeBranchStep && (
+            <span className="px-2 py-0.5 rounded-full text-[10px] bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-tertiary)] flex items-center gap-1">
+              <GitBranch className="w-3 h-3" />
+              不污染主线
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => void compactNow()}
+            className="px-2.5 py-1 rounded-full text-[11px] text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)] flex items-center gap-1"
+            title="压缩上下文 (/compact)：裁剪历史工具输出并摘要旧对话"
+          >
+            <Minimize2 className="w-3 h-3" />
+            <span>Compact</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setChatDrawerOpen(false)}
+            className="p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]"
+            title="收起对话抽屉"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+
+      {/* Messages Stream */}
+      <div
+        ref={scrollRef}
+        onScroll={handleScroll}
+        className="flex-1 overflow-y-auto px-3.5 py-3 space-y-3"
+      >
+        {chatItems.map((item) => {
+          if (item.role === 'tool') {
+            return (
+              <div
+                key={item.id}
+                className={`px-3 py-1.5 rounded-xl text-[11.5px] flex items-center gap-2 border ${
+                  item.isError
+                    ? 'bg-red-500/10 border-red-500/30 text-red-300'
+                    : 'bg-[var(--md-sys-color-surface-container)] border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-on-surface-variant)]'
+                }`}
+              >
+                <Wrench className="w-3.5 h-3.5 shrink-0 text-[var(--md-sys-color-primary)]" />
+                <span className="font-mono text-[11px] text-[var(--md-sys-color-primary)]">
+                  {item.toolName}
+                </span>
+                <span className="truncate flex-1">{item.text}</span>
+              </div>
+            );
+          }
+
+          if (item.role === 'user') {
+            return (
+              <div
+                key={item.id}
+                data-ctx-msg-id={item.id}
+                data-ctx-msg-text={item.text}
+                className="flex flex-col items-end gap-1"
+              >
+                {item.branchLabel && (
+                  <span className="text-[10px] text-[var(--md-sys-color-tertiary)] px-2">
+                    {item.branchLabel}
+                  </span>
+                )}
+                <div className="max-w-[88%] px-3.5 py-2 rounded-2xl rounded-br-sm bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] text-[13px] leading-relaxed whitespace-pre-wrap">
+                  <MessageAttachmentsRow attachments={item.attachments} compact />
+                  {item.text}
+                </div>
+              </div>
+            );
+          }
+
+          const isItemThinking = isThinking && isRunning && item.id === streamingAssistantId;
+          const reasoningOpen = expandedReasoning[item.id] ?? false;
+          return (
+            <div
+              key={item.id}
+              data-ctx-msg-id={item.id}
+              data-ctx-msg-text={item.text}
+              className="space-y-1.5"
+            >
+              {item.reasoning && (
+                <div className="rounded-xl bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setExpandedReasoning((prev) => ({
+                        ...prev,
+                        [item.id]: !reasoningOpen,
+                      }))
+                    }
+                    className={`w-full px-3 py-1.5 flex items-center gap-1.5 text-[11.5px] ${
+                      isItemThinking
+                        ? 'text-[var(--md-sys-color-primary)] font-medium'
+                        : 'text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)]'
+                    }`}
+                  >
+                    {reasoningOpen ? (
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    ) : (
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    )}
+                    {isItemThinking ? (
+                      <>
+                        <span className="w-1.5 h-1.5 rounded-full bg-[var(--md-sys-color-primary)] animate-pulse" />
+                        <span>思考中... ({item.reasoning.length} 字)</span>
+                      </>
+                    ) : (
+                      <span>
+                        已完成思考 ({item.reasoning.length} 字
+                        {item.thinkingDurationSec ? ` · ${item.thinkingDurationSec}s` : ''})
+                      </span>
+                    )}
+                  </button>
+                  {reasoningOpen && (
+                    <div className="px-3 pb-2.5 text-[12px] leading-relaxed text-[var(--md-sys-color-on-surface-variant)] whitespace-pre-wrap border-t border-[var(--md-sys-color-outline-variant)] pt-2">
+                      {item.reasoning}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {item.text && (
+                <div className="px-1 text-[var(--md-sys-color-on-surface)]">
+                  <MathMarkdown content={item.text} />
+                </div>
+              )}
+
+              {item.launchedStage && item.launchedStage !== 'none' && (
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]">
+                  <span>
+                    ✨ AI 已拉起「
+                    {item.launchedStage === 'canvas'
+                      ? '自由画布'
+                      : item.launchedStage === 'mindmap'
+                        ? '思维导图'
+                        : item.launchedStage === 'slide'
+                          ? 'Slide 分镜'
+                          : item.launchedStage === 'exam'
+                            ? '互动试题'
+                            : '知识小卡'}
+                    」讲解板块
+                  </span>
+                </div>
+              )}
+
+              {item.isLessonCompleted && (
+                <div className="p-2.5 rounded-2xl bg-[var(--md-sys-color-mastery-container)]/70 border border-[var(--md-sys-color-mastery)]/35 space-y-1.5">
+                  <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-[var(--md-sys-color-mastery)]">
+                    <Check className="w-3.5 h-3.5" />
+                    <span>本节讲解已结束</span>
+                  </div>
+                  {item.nextSuggestions && item.nextSuggestions.length > 0 && (
+                    <div className="flex flex-wrap gap-1">
+                      {item.nextSuggestions.map((sug, idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          disabled={isRunning}
+                          onClick={() => void sendPrompt(sug, false, null)}
+                          className="px-2 py-0.5 rounded-full text-[10.5px] bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-highest)] text-[var(--md-sys-color-on-surface)] border border-[var(--md-sys-color-outline-variant)] transition-colors disabled:opacity-50"
+                        >
+                          {sug}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })}
+        <SwarmPanel compact />
+        <div className="h-2" />
+      </div>
+
+      {showScrollDown && (
+        <div className="pointer-events-none absolute bottom-28 left-0 right-0 flex justify-center z-30">
+          <button
+            type="button"
+            onClick={resumeAutoFollow}
+            className="pointer-events-auto inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[var(--md-sys-color-surface-container-high)]/95 hover:bg-[var(--md-sys-color-surface-container-highest)] border border-[var(--md-sys-color-outline-variant)] text-[11px] font-medium shadow-xl backdrop-blur-md animate-fade-in-up"
+            title="一键回到末尾并恢复自动跟随"
+          >
+            <ArrowDown className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)]" />
+            <span>{isRunning ? '继续跟随' : '回到底部'}</span>
+          </button>
+        </div>
+      )}
+
+      {/* Standard AI Composer inside Drawer */}
+      <div className="p-2.5 border-t border-[var(--md-sys-color-outline-variant)]">
+        <UnifiedComposer
+          value={input}
+          onChange={setInput}
+          onSubmit={handleSubmit}
+          isRunning={isRunning}
+          onStop={() => void stopGeneration()}
+          compact
+          showTelemetry={false}
+          placeholder={
+            stepMode
+              ? `在 Step ${Math.max(1, activeStepIndex)} 分支追问...`
+              : '发消息，/ 调用指令，@ 引用来源'
+          }
+        />
+      </div>
+    </aside>
+  );
+};

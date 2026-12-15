@@ -1,0 +1,353 @@
+import React, { useRef, useState } from 'react';
+import {
+  BookMarked,
+  Check,
+  FileText,
+  FileUp,
+  FolderOpen,
+  MessageSquarePlus,
+  Plus,
+  X,
+} from 'lucide-react';
+import { useAcademyStore } from '@/store/useAcademyStore';
+import { UnifiedComposer } from '@/components/UnifiedComposer';
+import type { ComposerAttachment } from '@/types/models';
+import { processFileToComposerAttachment } from '@/utils/attachments';
+
+interface DraftSource {
+  id: string;
+  title: string;
+  kind: 'note' | 'url' | 'pdf';
+  content: string;
+}
+
+/**
+ * Dedicated New Notebook Onboarding Page:
+ * 1. Asks user whether to start from existing materials ("从已有资料开始") or an empty conversation ("从空对话开始").
+ * 2. Provides a standard AI composer below for the user to state requirements/goals for this new notebook.
+ */
+export const NewNotebookView: React.FC = () => {
+  const { createNotebookFromWizard, openNotebookHub, notebooks } = useAcademyStore();
+
+  const [startMode, setStartMode] = useState<'materials' | 'empty'>('empty');
+  const [notebookName, setNotebookName] = useState('');
+  const [requirement, setRequirement] = useState('');
+  const [sources, setSources] = useState<DraftSource[]>([]);
+  const [pickedAttachments, setPickedAttachments] = useState<ComposerAttachment[]>([]);
+  const [showPasteBox, setShowPasteBox] = useState(false);
+
+  // Inline quick source inputs when "从已有资料开始" is chosen
+  const [srcTitle, setSrcTitle] = useState('');
+  const [srcContent, setSrcContent] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const handlePickNativeFiles = () => {
+    fileInputRef.current?.click();
+  };
+
+  const handleAddInlineSource = () => {
+    const cleanTitle = srcTitle.trim() || `参考资料 ${sources.length + 1}`;
+    const cleanContent = srcContent.trim();
+    if (!cleanContent) return;
+    setSources((prev) => [
+      ...prev,
+      {
+        id: `dsrc-${Date.now().toString(36)}`,
+        title: cleanTitle,
+        kind: /^https?:\/\//i.test(cleanContent) ? 'url' : 'note',
+        content: cleanContent,
+      },
+    ]);
+    setSrcTitle('');
+    setSrcContent('');
+  };
+
+  const handleFilePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    for (const file of Array.from(files)) {
+      try {
+        const att = await processFileToComposerAttachment(file, false);
+        setPickedAttachments((prev) => [...prev, att]);
+      } catch {
+        setSources((prev) => [
+          ...prev,
+          {
+            id: `fsrc-${Date.now().toString(36)}`,
+            title: file.name,
+            kind: 'pdf',
+            content: `已附加本地文件：${file.name}`,
+          },
+        ]);
+      }
+    }
+    e.target.value = '';
+  };
+
+  const handleSubmit = async (attachments: ComposerAttachment[] = []) => {
+    if (submitting) return;
+    const allAttachments =
+      startMode === 'materials' ? [...pickedAttachments, ...attachments] : attachments;
+    const finalSources = [...sources];
+    if (startMode === 'materials' && srcContent.trim()) {
+      finalSources.push({
+        id: `dsrc-${Date.now().toString(36)}`,
+        title: srcTitle.trim() || '学习资料',
+        kind: /^https?:\/\//i.test(srcContent.trim()) ? 'url' : 'note',
+        content: srcContent.trim(),
+      });
+    }
+
+    const reqText = requirement.trim();
+    const firstAttachmentName = allAttachments[0]?.name.replace(/\.[^.]+$/, '');
+    const inferredTitle =
+      notebookName.trim() ||
+      (reqText
+        ? reqText.slice(0, 16)
+        : finalSources[0]?.title.replace(/\.[^.]+$/, '') ||
+          firstAttachmentName ||
+          '新学习笔记本');
+
+    setSubmitting(true);
+    try {
+      await createNotebookFromWizard({
+        title: inferredTitle,
+        startMode,
+        sources: startMode === 'materials' ? finalSources : [],
+        filePaths: [],
+        attachments: allAttachments,
+        requirement: reqText,
+      });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="w-full h-full flex flex-col overflow-hidden bg-[var(--md-sys-color-surface)]">
+      <div className="flex-1 overflow-y-auto px-4 py-6 md:px-8 md:py-10">
+        <div className="max-w-2xl mx-auto space-y-6">
+          {/* Header */}
+          <div className="flex items-start justify-between gap-3">
+            <div className="space-y-2">
+              <div className="w-11 h-12 rounded-xl bg-gradient-to-br from-[#8b6fd9] to-[#4c3a7d] border border-white/15 shadow-md flex items-center justify-center relative overflow-hidden">
+                <div className="absolute left-0 inset-y-0 w-1.5 bg-black/25" />
+                <BookMarked className="w-5 h-5 text-white/95" />
+              </div>
+              <h1 className="text-2xl md:text-3xl font-semibold tracking-tight">新建笔记本</h1>
+              <p className="text-xs md:text-[13.5px] text-[var(--md-sys-color-on-surface-variant)]">
+                选择起点方式并输入目标，「系统学习管家」将立即为你初始化笔记本首页的学习进度与重点课程
+              </p>
+            </div>
+            {notebooks.length > 0 && (
+              <button
+                type="button"
+                onClick={openNotebookHub}
+                className="p-2 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]"
+                title="返回"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+
+          {/* Optional Notebook Title */}
+          <input
+            type="text"
+            value={notebookName}
+            onChange={(e) => setNotebookName(e.target.value)}
+            placeholder="笔记本名称（可选，留空将按你的要求自动命名）"
+            className="w-full px-4 py-2.5 rounded-2xl text-sm bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] focus:border-[var(--md-sys-color-primary)] outline-none transition-colors"
+          />
+
+          {/* Step 1: Choose starting mode */}
+          <div className="space-y-2.5">
+            <div className="text-xs font-medium text-[var(--md-sys-color-on-surface-variant)]">
+              你想如何开始这个新笔记本？
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => setStartMode('materials')}
+                className={`relative text-left p-4 rounded-2xl border transition-all space-y-2 ${
+                  startMode === 'materials'
+                    ? 'bg-[var(--md-sys-color-primary-container)]/35 border-[var(--md-sys-color-primary)] shadow-md'
+                    : 'bg-[var(--md-sys-color-surface-container-low)] border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container)]'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <div className="w-9 h-9 rounded-xl bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] flex items-center justify-center">
+                    <FileUp className="w-4 h-4" />
+                  </div>
+                  {startMode === 'materials' && (
+                    <span className="w-5 h-5 rounded-full bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] flex items-center justify-center">
+                      <Check className="w-3 h-3" />
+                    </span>
+                  )}
+                </div>
+                <div className="text-[14.5px] font-semibold">从已有资料开始</div>
+                <p className="text-xs text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">
+                  导入讲义、论文摘录、Markdown 笔记或链接，AI 将基于你的资料规划进度与分步讲解。
+                </p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setStartMode('empty')}
+                className={`relative text-left p-4 rounded-2xl border transition-all space-y-2 ${
+                  startMode === 'empty'
+                    ? 'bg-[var(--md-sys-color-primary-container)]/35 border-[var(--md-sys-color-primary)] shadow-md'
+                    : 'bg-[var(--md-sys-color-surface-container-low)] border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container)]'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <div className="w-9 h-9 rounded-xl bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-primary)] flex items-center justify-center">
+                    <MessageSquarePlus className="w-4 h-4" />
+                  </div>
+                  {startMode === 'empty' && (
+                    <span className="w-5 h-5 rounded-full bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] flex items-center justify-center">
+                      <Check className="w-3 h-3" />
+                    </span>
+                  )}
+                </div>
+                <div className="text-[14.5px] font-semibold">从空对话开始</div>
+                <p className="text-xs text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">
+                  无需准备资料，直接与学习管家沟通想学的方向与目标，管家会为你规划进度并按需开启讲解会话。
+                </p>
+              </button>
+            </div>
+          </div>
+
+          {/* Materials Picker Area (Native multi-file first + optional paste) */}
+          {startMode === 'materials' && (
+            <div className="p-4 rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium">添加本地学习资料文件</span>
+                <button
+                  type="button"
+                  onClick={() => setShowPasteBox((v) => !v)}
+                  className="text-[11px] text-[var(--md-sys-color-primary)] hover:underline"
+                >
+                  {showPasteBox ? '收起文本粘贴' : '或粘贴文本/网址'}
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => void handlePickNativeFiles()}
+                className="w-full py-6 px-4 rounded-2xl border-2 border-dashed border-[var(--md-sys-color-outline-variant)] hover:border-[var(--md-sys-color-primary)] bg-[var(--md-sys-color-surface-container)]/40 flex flex-col items-center gap-1.5 text-xs text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)] transition-colors"
+              >
+                <FolderOpen className="w-6 h-6 text-[var(--md-sys-color-primary)]" />
+                <span className="text-[13px] font-medium text-[var(--md-sys-color-on-surface)]">
+                  选择本地文件（PDF / Word / PPT / Markdown / 代码 / 图片）
+                </span>
+                <span>支持多选，自动复制到笔记本 Vault 并供 AI 读取分析</span>
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".pdf,.md,.txt,.markdown,.json,.csv,.docx,.pptx,.py,.ts,.js,.png,.jpg,.jpeg,.webp"
+                multiple
+                onChange={(e) => void handleFilePick(e)}
+                className="hidden"
+              />
+
+              {showPasteBox && (
+                <div className="space-y-2 pt-1">
+                  <input
+                    type="text"
+                    value={srcTitle}
+                    onChange={(e) => setSrcTitle(e.target.value)}
+                    placeholder="资料名称（如：概率论第一章讲义）"
+                    className="w-full px-3 py-2 rounded-xl text-xs bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] outline-none focus:border-[var(--md-sys-color-primary)]"
+                  />
+                  <textarea
+                    rows={3}
+                    value={srcContent}
+                    onChange={(e) => setSrcContent(e.target.value)}
+                    placeholder="粘贴教材摘录、论文段落或网页链接..."
+                    className="w-full px-3 py-2 rounded-xl text-xs bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] outline-none focus:border-[var(--md-sys-color-primary)] resize-none"
+                  />
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      disabled={!srcContent.trim()}
+                      onClick={handleAddInlineSource}
+                      className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-medium bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] disabled:opacity-40"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>加入资料列表</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {(pickedAttachments.length > 0 || sources.length > 0) && (
+                <div className="space-y-1.5 pt-2 border-t border-[var(--md-sys-color-outline-variant)]">
+                  {pickedAttachments.map((att) => (
+                    <div
+                      key={att.id}
+                      className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-[var(--md-sys-color-surface-container)] text-xs"
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <FileUp className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)] shrink-0" />
+                        <span className="truncate font-medium" title={att.name}>
+                          {att.name}
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPickedAttachments((prev) => prev.filter((x) => x.id !== att.id))
+                        }
+                        className="p-1 rounded-full hover:text-red-400"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  ))}
+                  {sources.map((s) => (
+                    <div
+                      key={s.id}
+                      className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-[var(--md-sys-color-surface-container)] text-xs"
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <FileText className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)] shrink-0" />
+                        <span className="truncate">{s.title}</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setSources((prev) => prev.filter((x) => x.id !== s.id))}
+                        className="p-1 rounded-full hover:text-red-400"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Bottom Standard AI Composer for New Notebook Requirements */}
+      <div className="px-4 md:px-8 pb-4 pt-2 border-t border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface)] shrink-0">
+        <div className="max-w-2xl mx-auto">
+          <UnifiedComposer
+            value={requirement}
+            onChange={setRequirement}
+            onSubmit={handleSubmit}
+            isRunning={submitting}
+            placeholder={
+              startMode === 'materials'
+                ? '告诉学习管家你希望基于这些资料怎么规划学习（例：先帮我梳理核心框架，安排进度和抽查计划）...'
+                : '告诉学习管家你对这个新笔记本的要求（例：从零学深度学习，希望规划路线并先开一节直觉入门）...'
+            }
+          />
+        </div>
+      </div>
+    </div>
+  );
+};

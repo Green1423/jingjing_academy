@@ -1,0 +1,766 @@
+use kernel_auth::{AuthStartInfo, AuthStatusView, CredentialManager, CustomProviderConfig};
+use kernel_export::{
+    export_canvas_excalidraw, export_canvas_mermaid, export_canvas_svg, export_mindmap_freemind,
+    export_mindmap_xmind, export_slide_deck_pptx,
+};
+use kernel_llm::types::ModelDescriptor;
+use kernel_llm::LlmRegistry;
+use kernel_runtime::{
+    AcademyRuntime, CompactionReport, PinAskResult, RuntimeConfig, RuntimeEvent, TelemetryStats,
+    TurnImageInput,
+};
+use kernel_skills::{SkillMetadata, SkillRegistry};
+use kernel_speech::{AsrResult, SpeechCacheStats, SpeechConfig, SpeechService, TtsResult};
+use kernel_tools::{ApprovalDecision, AskUserAnswer, PermissionPreset, VisualInspectResult};
+use kernel_vault::{
+    CanvasDocument, MaterialAnnotationFile, MaterialViewPayload, NotebookMeta, NotebookSource,
+    VaultStore,
+};
+use std::path::PathBuf;
+use std::sync::Arc;
+use tauri::ipc::Channel;
+use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_opener::OpenerExt;
+use tokio::sync::{mpsc, RwLock};
+
+pub struct AppState {
+    pub auth: Arc<CredentialManager>,
+    pub llm: Arc<LlmRegistry>,
+    pub speech: Arc<SpeechService>,
+    pub vault: Arc<VaultStore>,
+    pub skills: Arc<RwLock<SkillRegistry>>,
+    pub runtime: Arc<AcademyRuntime>,
+}
+
+#[tauri::command]
+async fn get_auth_status(state: State<'_, AppState>) -> Result<AuthStatusView, String> {
+    Ok(state.auth.status().await)
+}
+
+#[tauri::command]
+async fn set_api_key(
+    state: State<'_, AppState>,
+    ref_name: String,
+    api_key: String,
+) -> Result<AuthStatusView, String> {
+    if api_key.trim().is_empty() {
+        state.auth.clear_api_key(&ref_name).await;
+    } else {
+        state
+            .auth
+            .set_api_key(&ref_name, &api_key)
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+    state.llm.invalidate_models_cache().await;
+    Ok(state.auth.status().await)
+}
+
+#[tauri::command]
+async fn set_dsh_compat(
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<AuthStatusView, String> {
+    state.auth.set_read_dsh_compat(enabled).await;
+    state.llm.invalidate_models_cache().await;
+    Ok(state.auth.status().await)
+}
+
+#[tauri::command]
+async fn set_opencode_base_url(
+    state: State<'_, AppState>,
+    base_url: String,
+) -> Result<AuthStatusView, String> {
+    state.auth.set_opencode_base_url(base_url).await;
+    state.llm.invalidate_models_cache().await;
+    Ok(state.auth.status().await)
+}
+
+#[tauri::command]
+async fn start_deepseek_sign_in(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<AuthStartInfo, String> {
+    let (info, rx) = state
+        .auth
+        .start_deepseek_oauth()
+        .await
+        .map_err(|e| e.to_string())?;
+    let _ = app.opener().open_url(&info.authorize_url, None::<&str>);
+    let app_handle = app.clone();
+    let llm_for_oauth = Arc::clone(&state.llm);
+    tokio::spawn(async move {
+        match rx.await {
+            Ok(Ok(grant)) => {
+                llm_for_oauth.invalidate_models_cache().await;
+                let label = grant
+                    .email
+                    .or(grant.display_name)
+                    .unwrap_or_else(|| "DeepSeek 账号".into());
+                let _ = app_handle.emit(
+                    "auth-status-changed",
+                    serde_json::json!({
+                        "ok": true,
+                        "message": format!("DeepSeek 账号登录成功（{label}）")
+                    }),
+                );
+            }
+            Ok(Err(e)) => {
+                let _ = app_handle.emit(
+                    "auth-status-changed",
+                    serde_json::json!({
+                        "ok": false,
+                        "message": format!("DeepSeek 登录未完成：{e}")
+                    }),
+                );
+            }
+            Err(_) => {
+                let _ = app_handle.emit(
+                    "auth-status-changed",
+                    serde_json::json!({
+                        "ok": false,
+                        "message": "登录授权已中止"
+                    }),
+                );
+            }
+        }
+    });
+    Ok(info)
+}
+
+#[tauri::command]
+async fn cancel_deepseek_sign_in(state: State<'_, AppState>) -> Result<AuthStatusView, String> {
+    state.auth.cancel_active_oauth().await;
+    Ok(state.auth.status().await)
+}
+
+#[tauri::command]
+async fn sign_out_deepseek(state: State<'_, AppState>) -> Result<AuthStatusView, String> {
+    state.auth.sign_out_deepseek_account().await;
+    state.llm.invalidate_models_cache().await;
+    Ok(state.auth.status().await)
+}
+
+#[tauri::command]
+async fn test_provider_connection(
+    state: State<'_, AppState>,
+    provider: String,
+) -> Result<String, String> {
+    state
+        .llm
+        .test_connection(&provider)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn test_web_search(
+    state: State<'_, AppState>,
+    provider_mode: Option<String>,
+) -> Result<String, String> {
+    let mode = match provider_mode {
+        Some(m) if !m.trim().is_empty() => m,
+        _ => state.runtime.get_config().await.web_search_provider,
+    };
+    let http = kernel_auth::build_http_client(true, Some(std::time::Duration::from_secs(20)));
+    kernel_tools::web_search::test_web_search_provider(&http, &state.auth, &mode).await
+}
+
+#[tauri::command]
+async fn list_models(
+    state: State<'_, AppState>,
+    force_refresh: Option<bool>,
+) -> Result<Vec<ModelDescriptor>, String> {
+    Ok(state
+        .llm
+        .list_all_models(force_refresh.unwrap_or(false))
+        .await)
+}
+
+#[tauri::command]
+async fn probe_provider_models(
+    state: State<'_, AppState>,
+    protocol: String,
+    base_url: String,
+    api_key: Option<String>,
+    provider_id: Option<String>,
+) -> Result<Vec<ModelDescriptor>, String> {
+    state
+        .llm
+        .probe_provider_models(
+            &protocol,
+            &base_url,
+            api_key.as_deref(),
+            provider_id.as_deref(),
+        )
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn list_custom_providers(
+    state: State<'_, AppState>,
+) -> Result<Vec<CustomProviderConfig>, String> {
+    Ok(state.auth.list_custom_providers().await)
+}
+
+#[tauri::command]
+async fn upsert_custom_provider(
+    state: State<'_, AppState>,
+    config: CustomProviderConfig,
+    api_key: Option<String>,
+) -> Result<Vec<CustomProviderConfig>, String> {
+    let res = state
+        .auth
+        .upsert_custom_provider(config, api_key)
+        .await
+        .map_err(|e| e.to_string())?;
+    state.llm.invalidate_models_cache().await;
+    Ok(res)
+}
+
+#[tauri::command]
+async fn delete_custom_provider(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Vec<CustomProviderConfig>, String> {
+    let res = state
+        .auth
+        .delete_custom_provider(&id)
+        .await
+        .map_err(|e| e.to_string())?;
+    state.llm.invalidate_models_cache().await;
+    Ok(res)
+}
+
+#[tauri::command]
+async fn get_runtime_config(state: State<'_, AppState>) -> Result<RuntimeConfig, String> {
+    Ok(state.runtime.get_config().await)
+}
+
+#[tauri::command]
+async fn get_telemetry(state: State<'_, AppState>) -> Result<TelemetryStats, String> {
+    Ok(state.runtime.get_telemetry().await)
+}
+
+#[tauri::command]
+async fn update_runtime_config(
+    state: State<'_, AppState>,
+    config: RuntimeConfig,
+) -> Result<(), String> {
+    state.runtime.update_config(config).await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn list_notebooks(state: State<'_, AppState>) -> Result<Vec<NotebookMeta>, String> {
+    state.vault.list_notebooks().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn load_notebook(
+    state: State<'_, AppState>,
+    notebook_id: String,
+) -> Result<CanvasDocument, String> {
+    state
+        .runtime
+        .switch_notebook(&notebook_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DeleteNotebookResult {
+    notebooks: Vec<NotebookMeta>,
+    next_document: Option<CanvasDocument>,
+}
+
+#[tauri::command]
+async fn create_notebook(
+    state: State<'_, AppState>,
+    title: String,
+) -> Result<CanvasDocument, String> {
+    let doc = state
+        .vault
+        .create_notebook(&title)
+        .map_err(|e| e.to_string())?;
+    state.runtime.set_document(doc.clone()).await;
+    Ok(doc)
+}
+
+#[tauri::command]
+async fn delete_notebook(
+    state: State<'_, AppState>,
+    notebook_id: String,
+) -> Result<DeleteNotebookResult, String> {
+    let (notebooks, next_document) = state
+        .runtime
+        .delete_notebook(&notebook_id)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(DeleteNotebookResult {
+        notebooks,
+        next_document,
+    })
+}
+
+#[tauri::command]
+async fn save_document(
+    state: State<'_, AppState>,
+    document: CanvasDocument,
+) -> Result<(), String> {
+    state.runtime.set_document(document).await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn get_vault_path(state: State<'_, AppState>) -> Result<String, String> {
+    Ok(state.vault.root().to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+async fn list_skills(state: State<'_, AppState>) -> Result<Vec<SkillMetadata>, String> {
+    Ok(state.skills.read().await.list())
+}
+
+#[tauri::command]
+async fn run_agent_turn(
+    state: State<'_, AppState>,
+    prompt: String,
+    is_next_step: bool,
+    branch_parent_step: Option<u32>,
+    notebook_id: Option<String>,
+    session_id: Option<String>,
+    assistant_msg_id: Option<String>,
+    images: Option<Vec<TurnImageInput>>,
+    on_event: Channel<RuntimeEvent>,
+) -> Result<(), String> {
+    let (tx, mut rx) = mpsc::channel::<RuntimeEvent>(64);
+    let runtime = Arc::clone(&state.runtime);
+    tokio::spawn(async move {
+        runtime
+            .run_turn(
+                prompt,
+                is_next_step,
+                branch_parent_step,
+                notebook_id,
+                session_id,
+                assistant_msg_id,
+                images,
+                tx,
+            )
+            .await;
+    });
+    while let Some(ev) = rx.recv().await {
+        if on_event.send(ev).is_err() {
+            break;
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn run_concierge_turn(
+    state: State<'_, AppState>,
+    prompt: String,
+    notebook_id: Option<String>,
+    concierge_session_id: Option<String>,
+    is_system: Option<bool>,
+    assistant_msg_id: Option<String>,
+    images: Option<Vec<TurnImageInput>>,
+    on_event: Channel<RuntimeEvent>,
+) -> Result<(), String> {
+    let (tx, mut rx) = mpsc::channel::<RuntimeEvent>(64);
+    let runtime = Arc::clone(&state.runtime);
+    tokio::spawn(async move {
+        runtime
+            .run_concierge_turn(
+                prompt,
+                notebook_id,
+                concierge_session_id,
+                is_system.unwrap_or(false),
+                assistant_msg_id,
+                images,
+                tx,
+            )
+            .await;
+    });
+    while let Some(ev) = rx.recv().await {
+        if on_event.send(ev).is_err() {
+            break;
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn extract_uploaded_file(
+    state: State<'_, AppState>,
+    file_name: String,
+    bytes_base64: String,
+) -> Result<String, String> {
+    state
+        .vault
+        .extract_uploaded_base64(&file_name, &bytes_base64)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn cancel_agent_turn(
+    state: State<'_, AppState>,
+    turn_key: Option<String>,
+) -> Result<(), String> {
+    state.runtime.cancel_turn(turn_key.as_deref()).await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn reset_conversation(state: State<'_, AppState>) -> Result<(), String> {
+    state.runtime.reset_conversation().await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn compact_session(
+    state: State<'_, AppState>,
+    notebook_id: Option<String>,
+    session_id: Option<String>,
+) -> Result<CompactionReport, String> {
+    state
+        .runtime
+        .compact_session(notebook_id.as_deref(), session_id.as_deref())
+        .await
+}
+
+#[tauri::command]
+async fn clear_session_state(
+    state: State<'_, AppState>,
+    notebook_id: String,
+    session_id: String,
+) -> Result<(), String> {
+    state
+        .runtime
+        .clear_session_state(&notebook_id, &session_id)
+        .await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn ask_region_pin(
+    state: State<'_, AppState>,
+    x: f64,
+    y: f64,
+    question: String,
+    ask_mode: String,
+    selected_text: Option<String>,
+    image_base64: Option<String>,
+    notebook_id: Option<String>,
+    session_id: Option<String>,
+) -> Result<PinAskResult, String> {
+    state
+        .runtime
+        .ask_region_pin(
+            x,
+            y,
+            question,
+            ask_mode,
+            selected_text,
+            image_base64,
+            notebook_id,
+            session_id,
+        )
+        .await
+}
+
+#[tauri::command]
+async fn get_speech_config(state: State<'_, AppState>) -> Result<SpeechConfig, String> {
+    Ok(state.speech.get_config().await)
+}
+
+#[tauri::command]
+async fn update_speech_config(
+    state: State<'_, AppState>,
+    config: SpeechConfig,
+) -> Result<(), String> {
+    state.speech.update_config(config).await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn get_speech_cache_stats(state: State<'_, AppState>) -> Result<SpeechCacheStats, String> {
+    Ok(state.speech.cache_stats())
+}
+
+#[tauri::command]
+async fn clear_speech_cache(state: State<'_, AppState>) -> Result<SpeechCacheStats, String> {
+    state.speech.clear_cache().map_err(|e| e.to_string())?;
+    Ok(state.speech.cache_stats())
+}
+
+#[tauri::command]
+async fn transcribe_audio(
+    state: State<'_, AppState>,
+    wav_bytes: Vec<u8>,
+) -> Result<AsrResult, String> {
+    state
+        .speech
+        .transcribe_wav(&wav_bytes)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn synthesize_speech(
+    state: State<'_, AppState>,
+    text: String,
+    voice: Option<String>,
+) -> Result<TtsResult, String> {
+    state
+        .speech
+        .synthesize_speech(&text, voice.as_deref())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn set_permission_preset(
+    state: State<'_, AppState>,
+    preset: PermissionPreset,
+) -> Result<(), String> {
+    state.runtime.set_permission_preset(preset).await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn resolve_command_approval(
+    state: State<'_, AppState>,
+    request_id: String,
+    decision: ApprovalDecision,
+) -> Result<(), String> {
+    state
+        .runtime
+        .resolve_command_approval(&request_id, decision)
+        .await
+}
+
+#[tauri::command]
+async fn resolve_ask_user(
+    state: State<'_, AppState>,
+    request_id: String,
+    answer: AskUserAnswer,
+) -> Result<(), String> {
+    state.runtime.resolve_ask_user(&request_id, answer).await
+}
+
+#[tauri::command]
+async fn resolve_visual_inspect(
+    state: State<'_, AppState>,
+    request_id: String,
+    result: VisualInspectResult,
+) -> Result<(), String> {
+    state
+        .runtime
+        .resolve_visual_inspect(&request_id, result)
+        .await
+}
+
+#[tauri::command]
+async fn load_study_material_view(
+    state: State<'_, AppState>,
+    notebook_id: String,
+    source_id: String,
+) -> Result<MaterialViewPayload, String> {
+    state
+        .runtime
+        .load_study_material_view(&notebook_id, &source_id)
+        .await
+}
+
+#[tauri::command]
+async fn save_study_material_annotations(
+    state: State<'_, AppState>,
+    notebook_id: String,
+    source_id: String,
+    annotations: MaterialAnnotationFile,
+) -> Result<(), String> {
+    state
+        .runtime
+        .save_study_material_annotations(&notebook_id, &source_id, annotations)
+        .await
+}
+
+#[tauri::command]
+async fn import_study_files(
+    state: State<'_, AppState>,
+    notebook_id: String,
+    paths: Vec<String>,
+) -> Result<Vec<NotebookSource>, String> {
+    state
+        .runtime
+        .import_study_files(&notebook_id, paths)
+        .await
+}
+
+#[tauri::command]
+async fn save_uploaded_study_material(
+    state: State<'_, AppState>,
+    notebook_id: String,
+    file_name: String,
+    mime_type: Option<String>,
+    bytes_base64: String,
+) -> Result<NotebookSource, String> {
+    state
+        .runtime
+        .save_uploaded_study_material(&notebook_id, &file_name, mime_type, bytes_base64)
+        .await
+}
+
+#[tauri::command]
+async fn export_artifact(
+    state: State<'_, AppState>,
+    format: String,
+    output_path: String,
+) -> Result<String, String> {
+    let doc = state.runtime.get_document().await;
+    let path = PathBuf::from(&output_path);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+
+    match format.as_str() {
+        "pptx" => {
+            let bytes = export_slide_deck_pptx(&doc.slide_deck).map_err(|e| e.to_string())?;
+            std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+        }
+        "xmind" => {
+            let bytes = export_mindmap_xmind(&doc.mindmap).map_err(|e| e.to_string())?;
+            std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+        }
+        "mm" => {
+            let xml = export_mindmap_freemind(&doc.mindmap);
+            std::fs::write(&path, xml).map_err(|e| e.to_string())?;
+        }
+        "excalidraw" => {
+            let json_str = export_canvas_excalidraw(&doc).map_err(|e| e.to_string())?;
+            std::fs::write(&path, json_str).map_err(|e| e.to_string())?;
+        }
+        "svg" => {
+            let svg = export_canvas_svg(&doc);
+            std::fs::write(&path, svg).map_err(|e| e.to_string())?;
+        }
+        "mmd" | "mermaid" => {
+            let mmd = export_canvas_mermaid(&doc);
+            std::fs::write(&path, mmd).map_err(|e| e.to_string())?;
+        }
+        other => return Err(format!("Unsupported export format: {other}")),
+    }
+
+    Ok(output_path)
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    kernel_auth::ensure_loopback_no_proxy();
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            let app_data = app.path().app_data_dir().unwrap_or_else(|_| {
+                dirs::data_local_dir()
+                    .unwrap_or_else(|| PathBuf::from("."))
+                    .join("jingjing-academy")
+            });
+            let _ = std::fs::create_dir_all(&app_data);
+
+            let vault_root = app_data.join("vault");
+            let vault = Arc::new(
+                VaultStore::new(vault_root.clone()).expect("Failed to initialize local Vault"),
+            );
+            let bundled_skills_dir = vault.bundled_skills_dir();
+
+            let initial_doc = vault
+                .list_notebooks()
+                .ok()
+                .and_then(|list| list.first().and_then(|n| vault.load_notebook(&n.id).ok()))
+                .unwrap_or_else(VaultStore::empty_placeholder_document);
+
+            let auth = Arc::new(CredentialManager::new(app_data.clone()));
+            let llm = Arc::new(LlmRegistry::new(Arc::clone(&auth)));
+            let speech = Arc::new(SpeechService::new(Arc::clone(&auth), app_data.clone()));
+            let skills = Arc::new(RwLock::new(SkillRegistry::new(
+                Some(vault_root),
+                vec![],
+                Some(bundled_skills_dir),
+            )));
+            let runtime = Arc::new(AcademyRuntime::new(
+                app_data,
+                Arc::clone(&auth),
+                Arc::clone(&llm),
+                Arc::clone(&vault),
+                Arc::clone(&skills),
+                initial_doc,
+            ));
+
+            app.manage(AppState {
+                auth,
+                llm,
+                speech,
+                vault,
+                skills,
+                runtime,
+            });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_auth_status,
+            set_api_key,
+            set_dsh_compat,
+            set_opencode_base_url,
+            start_deepseek_sign_in,
+            cancel_deepseek_sign_in,
+            sign_out_deepseek,
+            test_provider_connection,
+            test_web_search,
+            list_models,
+            probe_provider_models,
+            list_custom_providers,
+            upsert_custom_provider,
+            delete_custom_provider,
+            get_runtime_config,
+            get_telemetry,
+            update_runtime_config,
+            list_notebooks,
+            load_notebook,
+            create_notebook,
+            delete_notebook,
+            save_document,
+            get_vault_path,
+            list_skills,
+            run_agent_turn,
+            run_concierge_turn,
+            cancel_agent_turn,
+            reset_conversation,
+            compact_session,
+            clear_session_state,
+            ask_region_pin,
+            get_speech_config,
+            update_speech_config,
+            get_speech_cache_stats,
+            clear_speech_cache,
+            transcribe_audio,
+            synthesize_speech,
+            set_permission_preset,
+            resolve_command_approval,
+            resolve_ask_user,
+            resolve_visual_inspect,
+            load_study_material_view,
+            save_study_material_annotations,
+            import_study_files,
+            save_uploaded_study_material,
+            extract_uploaded_file,
+            export_artifact,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running 鲸鲸大学堂");
+}

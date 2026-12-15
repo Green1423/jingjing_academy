@@ -1,0 +1,690 @@
+export type PaperTheme = 'dark' | 'light';
+export type PaperPattern = 'blank' | 'lined' | 'grid' | 'dot';
+export type DigestionState = 'ai-draft' | 'internalized';
+export type CardKind = 'note' | 'clip' | 'mindmap' | 'slide-stage' | 'live' | 'text' | 'image';
+
+export interface TurnImageInput {
+  mediaType: string;
+  base64Data: string;
+}
+
+export interface ComposerAttachment {
+  id: string;
+  kind: 'image' | 'file';
+  name: string;
+  sizeBytes?: number;
+  mediaType: string;
+  dataUrl?: string;
+  base64Data?: string;
+  textContent?: string;
+  /** Present when this attachment reuses an already-uploaded NotebookSource (prevents duplicate archiving). */
+  existingSourceId?: string;
+  sourceKind?: NotebookSource['kind'];
+}
+
+export interface MessageAttachmentPreview {
+  kind: 'image' | 'file';
+  name: string;
+  dataUrl?: string;
+}
+export type ReasoningEffort = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+export type WorkspaceTab = 'canvas' | 'mindmap' | 'slide' | 'exam' | 'flashcard' | 'outline';
+export type StageKind = 'none' | 'canvas' | 'mindmap' | 'slide' | 'exam' | 'flashcard';
+export type TeachingMode =
+  | 'general-chat'
+  | 'canvas-step'
+  | 'mindmap-step'
+  | 'slide-step'
+  | 'socratic-drill'
+  | 'paper-reading'
+  | 'exam-mode'
+  | 'flashcard-mode'
+  | 'concierge';
+export type PermissionPreset =
+  | 'read-only-safe'
+  | 'workspace-write'
+  | 'full-access'
+  | 'strict-silent';
+export type CommandRisk =
+  | 'safe-read-only'
+  | 'workspace-mutation'
+  | 'outside-or-network'
+  | 'destructive';
+export type SpeechProviderKind = 'deepseek-official' | 'local-api' | 'edge-tts';
+export type CompanionPose =
+  | 'explaining'
+  | 'thinking'
+  | 'caution'
+  | 'celebrating'
+  | 'idle'
+  | 'writing'
+  | 'handover'
+  | 'curious';
+
+export interface CanvasCard {
+  id: string;
+  kind: CardKind;
+  title: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  markdown: string;
+  digestion: DigestionState;
+  sourceAnchor?: string | null;
+  stepBadge?: number | null;
+  revealed: boolean;
+  lockedPreview: boolean;
+  refDocId?: string | null;
+}
+
+export interface CanvasEdge {
+  id: string;
+  source: string;
+  target: string;
+  label?: string | null;
+  highlighted: boolean;
+  animated: boolean;
+}
+
+export interface MindmapNode {
+  id: string;
+  text: string;
+  note?: string | null;
+  mastery?: DigestionState | null;
+  collapsed: boolean;
+  imageUrl?: string | null;
+  children: MindmapNode[];
+}
+
+export interface MindmapDoc {
+  id: string;
+  title: string;
+  root: MindmapNode;
+}
+
+export type SlideBlockContent =
+  | { kind: 'text'; markdown: string }
+  | { kind: 'image'; src: string; caption?: string | null }
+  | { kind: 'table'; headers: string[]; rows: string[][] }
+  | { kind: 'callout'; title: string; body: string; tone: string };
+
+export interface SlideBlock {
+  id: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  revealOrder: number;
+  fontScale?: number | null;
+  content: SlideBlockContent;
+}
+
+export interface SlideFrame {
+  id: string;
+  title: string;
+  blocks: SlideBlock[];
+  notes?: string | null;
+}
+
+export interface SlideDeck {
+  id: string;
+  title: string;
+  frames: SlideFrame[];
+}
+
+export interface FocusState {
+  targetCardId?: string | null;
+  pose: CompanionPose;
+  bubble?: string | null;
+  highlightedEdgeId?: string | null;
+  handover: boolean;
+}
+
+export interface StepSnapshot {
+  stepIndex: number;
+  summary: string;
+  canvasRev: number;
+  cards: CanvasCard[];
+  edges: CanvasEdge[];
+  focus: FocusState;
+  isFinal?: boolean;
+  nextSuggestions?: string[];
+  createdAt: string;
+}
+
+export interface StepBranchMessage {
+  role: 'user' | 'assistant';
+  text: string;
+  createdAt: string;
+}
+
+export interface StepBranch {
+  id: string;
+  parentStepIndex: number;
+  label: string;
+  messages: StepBranchMessage[];
+}
+
+export interface PinTag {
+  id: string;
+  x: number;
+  y: number;
+  title: string;
+  question: string;
+  answer: string;
+  askMode: 'text' | 'image';
+  thumbnailDataUrl?: string | null;
+  createdAt: string;
+}
+
+export interface TopicProgress {
+  id: string;
+  title: string;
+  completed: number;
+  total: number;
+  status: 'strong' | 'needs-work' | 'not-started';
+}
+
+export interface FocusLesson {
+  id: string;
+  category: string;
+  title: string;
+  prompt: string;
+}
+
+export interface NotebookSource {
+  id: string;
+  title: string;
+  kind: 'note' | 'url' | 'pdf' | 'image' | 'code' | 'doc';
+  content: string;
+  filePath?: string | null;
+  sizeBytes?: number | null;
+  mimeType?: string | null;
+  addedAt: string;
+}
+
+export interface SessionMessage {
+  id: string;
+  role: 'user' | 'assistant' | 'tool';
+  text: string;
+  reasoning?: string;
+  toolName?: string;
+  isError?: boolean;
+  branchLabel?: string;
+  launchedStage?: StageKind;
+  isLessonCompleted?: boolean;
+  nextSuggestions?: string[];
+  thinkingDurationSec?: number;
+  attachments?: MessageAttachmentPreview[];
+  createdAt: string;
+}
+
+export interface ExamQuestion {
+  id: string;
+  kind: 'single-choice' | 'multi-choice' | 'true-false' | 'fill-blank' | 'short-answer';
+  stem: string;
+  options: string[];
+  correctAnswers: string[];
+  points: number;
+  explanation: string;
+  tags: string[];
+  userAnswer?: string | null;
+  userSelections: string[];
+  earnedPoints?: number | null;
+  aiFeedback?: string | null;
+  flagged?: boolean;
+}
+
+export interface ExamPaper {
+  id: string;
+  title: string;
+  subtitle?: string | null;
+  durationMinutes: number;
+  questions: ExamQuestion[];
+  submitted: boolean;
+  submittedAt?: string | null;
+  totalScore?: number | null;
+  maxScore: number;
+  overallFeedback?: string | null;
+}
+
+export interface FlashcardItem {
+  id: string;
+  term: string;
+  phonetic?: string | null;
+  partOfSpeech?: string | null;
+  meaning: string;
+  explanation: string;
+  example?: string | null;
+  exampleTranslation?: string | null;
+  distractors: string[];
+  imageUrl?: string | null;
+  illustrationSvg?: string | null;
+  tags: string[];
+  intervalDays: number;
+  easeFactor: number;
+  repetitions: number;
+  nextReviewAt?: string | null;
+  mastery: 'new' | 'learning' | 'review' | 'mastered' | string;
+}
+
+export interface FlashcardReviewPlan {
+  dailyNewLimit: number;
+  dailyReviewLimit: number;
+  targetDate?: string | null;
+  reminderTime?: string | null;
+  streakDays: number;
+  strategyNote?: string | null;
+}
+
+export interface FlashcardDeck {
+  id: string;
+  title: string;
+  description?: string | null;
+  cards: FlashcardItem[];
+  reviewPlan: FlashcardReviewPlan;
+}
+
+export interface StudySchedule {
+  id: string;
+  title: string;
+  topic: string;
+  prompt: string;
+  kind: 'quiz' | 'flashcard-review' | 'socratic-check' | 'lesson-reminder' | string;
+  scheduleLabel: string;
+  intervalMinutes?: number | null;
+  nextRunAt: string;
+  lastRunAt?: string | null;
+  enabled: boolean;
+  createdAt: string;
+}
+
+export interface SwarmWorkerStatus {
+  id: string;
+  role: string;
+  task: string;
+  status: 'running' | 'done' | 'error';
+  preview: string;
+  output: string;
+  elapsedMs: number;
+}
+
+export interface SwarmUpdateEvent {
+  swarmId: string;
+  goal: string;
+  workers: SwarmWorkerStatus[];
+  finished: boolean;
+}
+
+export interface SessionStageData {
+  cards: CanvasCard[];
+  edges: CanvasEdge[];
+  mindmap: MindmapDoc;
+  slideDeck: SlideDeck;
+  examPaper?: ExamPaper | null;
+  flashcardDeck?: FlashcardDeck | null;
+  steps: StepSnapshot[];
+  branches: StepBranch[];
+  pinTags: PinTag[];
+  inkStrokes?: InkStroke[];
+}
+
+export interface ConciergeSession {
+  id: string;
+  title: string;
+  isSystem?: boolean;
+  messages: SessionMessage[];
+  updatedAt: string;
+}
+
+export interface StudySession {
+  id: string;
+  title: string;
+  teachingMode: TeachingMode;
+  activeStage: StageKind;
+  messages: SessionMessage[];
+  stageData?: SessionStageData | null;
+  updatedAt: string;
+}
+
+export interface InkStroke {
+  id: string;
+  tool: 'ballpoint' | 'highlighter' | 'shape' | string;
+  color: string;
+  widthMm: number;
+  opacity: number;
+  points: [number, number, number][];
+  shape?: string | null;
+  pageIndex?: number | null;
+}
+
+export interface MaterialStickyNote {
+  id: string;
+  pageIndex: number;
+  xPct: number;
+  yPct: number;
+  text: string;
+  color: string;
+  createdAt: string;
+}
+
+export interface MaterialAnnotationFile {
+  strokes: InkStroke[];
+  stickyNotes: MaterialStickyNote[];
+}
+
+export interface MaterialSection {
+  index: number;
+  title: string;
+  blocks: string[];
+  tables: string[][][];
+  notes?: string | null;
+}
+
+export interface MaterialViewPayload {
+  source: NotebookSource;
+  renderKind: 'pdf' | 'image' | 'docx' | 'pptx' | 'text';
+  binaryBase64?: string | null;
+  sections: MaterialSection[];
+  annotations: MaterialAnnotationFile;
+}
+
+export interface CanvasDocument {
+  id: string;
+  title: string;
+  revision: number;
+  paperTheme: PaperTheme;
+  paperPattern: PaperPattern;
+  cards: CanvasCard[];
+  edges: CanvasEdge[];
+  mindmap: MindmapDoc;
+  slideDeck: SlideDeck;
+  examPaper?: ExamPaper | null;
+  flashcardDeck?: FlashcardDeck | null;
+  steps: StepSnapshot[];
+  branches: StepBranch[];
+  pinTags: PinTag[];
+  inkStrokes: InkStroke[];
+  topics: TopicProgress[];
+  focusLessons: FocusLesson[];
+  sources: NotebookSource[];
+  sessions: StudySession[];
+  conciergeMessages?: SessionMessage[];
+  conciergeSessions?: ConciergeSession[];
+  activeConciergeSessionId?: string | null;
+  schedules?: StudySchedule[];
+  activeSessionId?: string | null;
+}
+
+export interface NotebookMeta {
+  id: string;
+  title: string;
+  icon: string;
+  updatedAt: string;
+}
+
+export interface AuthStatusView {
+  deepseekAccountSignedIn: boolean;
+  deepseekAccountEmail?: string | null;
+  deepseekAccountName?: string | null;
+  deepseekAccountSource?: string | null;
+  oauthInProgress?: boolean;
+  deepseekApiKeyConfigured: boolean;
+  deepseekApiKeySource?: string | null;
+  opencodeGoConfigured: boolean;
+  opencodeGoSource?: string | null;
+  opencodeGoBaseUrl: string;
+  readDshCompat: boolean;
+  storageBackend: string;
+}
+
+export interface CustomProviderConfig {
+  id: string;
+  name: string;
+  protocol: 'open-ai-completions' | 'anthropic-messages';
+  baseUrl: string;
+  models: string[];
+  apiKeyConfigured: boolean;
+}
+
+export interface ModelDescriptor {
+  provider: string;
+  id: string;
+  name: string;
+  contextWindow: number;
+  supportsReasoning: boolean;
+  supportedEfforts?: ReasoningEffort[];
+  defaultEffort?: ReasoningEffort | null;
+  maxOutputTokens?: number | null;
+  inputModalities?: string[];
+  supportsInHistorySystem: boolean;
+  protocol: 'anthropic-messages' | 'open-ai-completions';
+  fromApi?: boolean;
+}
+
+export type WebSearchProvider = 'auto' | 'anysearch' | 'deepseek-official';
+
+export interface RuntimeConfig {
+  provider: string;
+  model: string;
+  reasoningEffort: ReasoningEffort;
+  prefetchNextStep: boolean;
+  proactivity: 'silent' | 'gentle' | 'exam';
+  teachingMode: TeachingMode;
+  permissionPreset?: PermissionPreset;
+  selectiveSkills?: string[];
+  webSearchProvider?: WebSearchProvider;
+}
+
+export interface CommandApprovalRequest {
+  requestId: string;
+  command: string;
+  cwd: string;
+  risk: CommandRisk;
+  reason: string;
+  matchedRule: string;
+  prefixKey: string;
+  preset: PermissionPreset;
+}
+
+export type ApprovalDecision =
+  | { outcome: 'allowed-once' }
+  | { outcome: 'allowed-session' }
+  | { outcome: 'rejected'; reason?: string | null };
+
+export interface AskUserOption {
+  label: string;
+  description?: string | null;
+}
+
+export interface AskUserQuestionItem {
+  id: string;
+  question: string;
+  hint?: string | null;
+  options: AskUserOption[];
+  allowMultiple: boolean;
+  allowCustom: boolean;
+  placeholder?: string | null;
+}
+
+export interface AskUserRequest {
+  requestId: string;
+  title?: string | null;
+  mode?: 'socratic' | 'choice' | string | null;
+  question: string;
+  options: AskUserOption[];
+  allowMultiple: boolean;
+  allowCustom: boolean;
+  targetCardId?: string | null;
+  questions?: AskUserQuestionItem[];
+}
+
+export interface AskUserQuestionAnswer {
+  id: string;
+  question?: string;
+  selected: string[];
+  customText?: string | null;
+}
+
+export interface AskUserAnswer {
+  selected: string[];
+  customText?: string | null;
+  dismissed: boolean;
+  answers?: AskUserQuestionAnswer[];
+}
+
+export interface SpeechConfig {
+  asrProvider: SpeechProviderKind;
+  ttsProvider: SpeechProviderKind;
+  ttsVoice: string;
+  localAsrUrl: string;
+  localAsrModel: string;
+  localTtsUrl: string;
+  localTtsModel: string;
+  localApiKey: string;
+  autoReadStepBubble: boolean;
+  cacheEnabled: boolean;
+}
+
+export interface SpeechCacheStats {
+  asrEntries: number;
+  ttsEntries: number;
+  totalBytes: number;
+}
+
+export interface AsrResult {
+  text: string;
+  cached: boolean;
+  provider: string;
+}
+
+export interface TtsResult {
+  audioBase64: string;
+  mimeType: string;
+  cached: boolean;
+  provider: string;
+}
+
+export interface CompactionReport {
+  shadowedMessages: number;
+  remainingMessages: number;
+  summaryPreview: string;
+}
+
+export interface PinAskResult {
+  pin: PinTag;
+  document: CanvasDocument;
+}
+
+export interface TelemetryStats {
+  turnCount: number;
+  stepCount: number;
+  tokensPerSec: number;
+  totalTokens: number;
+  cacheHitPct: number;
+  contextUsagePct: number;
+  provider: string;
+  model: string;
+  reasoningEffort: ReasoningEffort;
+}
+
+export interface SkillMetadata {
+  name: string;
+  description: string;
+  source: string;
+  rank: number;
+  modelInvocable: boolean;
+  userInvocable: boolean;
+  baseDir: string;
+  filePath: string;
+}
+
+export interface ChatDrawerItem {
+  id: string;
+  role: 'user' | 'assistant' | 'tool';
+  text: string;
+  reasoning?: string;
+  toolName?: string;
+  isError?: boolean;
+  branchLabel?: string;
+  launchedStage?: StageKind;
+  isLessonCompleted?: boolean;
+  nextSuggestions?: string[];
+  thinkingDurationSec?: number;
+  attachments?: MessageAttachmentPreview[];
+  createdAt: string;
+}
+
+export type StudyUiEffect =
+  | { kind: 'canvas-mutated'; document: CanvasDocument; focusTargetId?: string | null }
+  | { kind: 'focus-camera'; targetCardId: string }
+  | { kind: 'point-and-say'; targetCardId?: string | null; pose: CompanionPose; bubble: string }
+  | { kind: 'trace-path'; edgeId: string }
+  | { kind: 'reveal-layer'; upToStep: number }
+  | { kind: 'step-committed'; snapshot: StepSnapshot }
+  | {
+      kind: 'handover-control';
+      targetCardId?: string | null;
+      prompt: string;
+      title?: string | null;
+      questions?: AskUserQuestionItem[];
+    }
+  | { kind: 'open-stage'; stage: StageKind; title: string; reason: string }
+  | {
+      kind: 'session-created';
+      sessionId: string;
+      title: string;
+      initialPrompt?: string | null;
+      targetStage?: StageKind;
+      teachingMode?: TeachingMode;
+      skills?: string[];
+      autoOpen: boolean;
+    }
+  | {
+      kind: 'session-resumed';
+      sessionId: string;
+      title: string;
+      followUpPrompt?: string | null;
+      targetStage?: StageKind | null;
+      skills?: string[];
+      autoOpen: boolean;
+    };
+
+export interface VisualInspectRequest {
+  requestId: string;
+  stage: 'slide' | 'mindmap' | 'pdf-page' | string;
+  frameIndex?: number | null;
+  frameId?: string | null;
+  frameTitle?: string | null;
+  slideFrame?: SlideFrame | null;
+  mindmap?: MindmapDoc | null;
+  notebookId?: string | null;
+  pdfBase64?: string | null;
+  pageNumber?: number | null;
+  sourceTitle?: string | null;
+}
+
+export interface VisualInspectResult {
+  mediaType: string;
+  imageBase64: string;
+  diagnostics: string;
+}
+
+export type RuntimeEvent =
+  | { type: 'turn-started'; turn: number }
+  | { type: 'thinking-started' }
+  | { type: 'reasoning-delta'; delta: string }
+  | { type: 'text-delta'; delta: string }
+  | { type: 'tool-started'; id: string; name: string }
+  | { type: 'tool-finished'; outcome: { toolCallId: string; toolName: string; content: string; isError: boolean; lessonCompleted?: boolean } }
+  | { type: 'ui-effect'; effect: StudyUiEffect }
+  | { type: 'telemetry'; stats: TelemetryStats }
+  | { type: 'prefetch-status'; ready: boolean }
+  | { type: 'compacted'; report: CompactionReport }
+  | { type: 'command-approval-required'; request: CommandApprovalRequest }
+  | { type: 'ask-user-required'; request: AskUserRequest }
+  | { type: 'visual-inspect-required'; request: VisualInspectRequest }
+  | { type: 'swarm-update'; update: SwarmUpdateEvent }
+  | { type: 'turn-finished'; stepCommitted: boolean; handover: boolean; lessonCompleted?: boolean }
+  | { type: 'error'; message: string };

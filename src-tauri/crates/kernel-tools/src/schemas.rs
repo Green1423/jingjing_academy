@@ -1,0 +1,704 @@
+use kernel_llm::types::ToolSchema;
+use serde_json::json;
+
+pub fn all_tool_schemas() -> Vec<ToolSchema> {
+        vec![
+            ToolSchema {
+                name: "notebook_update_overview".into(),
+                description: "编写或更新当前笔记本首页的「学习进度模块 (topics)」与「重点课程 (focusLessons)」。在新建笔记本的初始会话中，应根据用户学习目标与已附加资料调用此工具规划首页内容。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "title": { "type": "string", "description": "可选：更新笔记本标题" },
+                        "topics": {
+                            "type": "array",
+                            "description": "学习进度主题模块列表（建议 3~5 项）",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "id": { "type": "string" },
+                                    "title": { "type": "string" },
+                                    "completed": { "type": "integer" },
+                                    "total": { "type": "integer" },
+                                    "status": { "type": "string", "enum": ["strong", "needs-work", "not-started"] }
+                                },
+                                "required": ["title"]
+                            }
+                        },
+                        "focusLessons": {
+                            "type": "array",
+                            "description": "重点课程推荐列表（建议 3~6 项）",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "id": { "type": "string" },
+                                    "category": { "type": "string" },
+                                    "title": { "type": "string" },
+                                    "prompt": { "type": "string", "description": "用户点击该课程卡片时向你发送的开讲提示词" }
+                                },
+                                "required": ["category", "title", "prompt"]
+                            }
+                        }
+                    }
+                }),
+            },
+            ToolSchema {
+                name: "open_teaching_stage".into(),
+                description: "在对话中按需拉起单一讲解板块（canvas 自由画布 / mindmap 思维导图 / slide 分镜 / exam 互动试题 / flashcard 百词斩风格知识小卡）。切勿一次性同时生成多种讲解板块，仅拉起当前最适合用户学习需求的那一种。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "stage": { "type": "string", "enum": ["canvas", "mindmap", "slide", "exam", "flashcard"], "description": "要拉起的单一讲解板块类型" },
+                        "title": { "type": "string", "description": "讲解舞台简短标题（6-16字）" },
+                        "reason": { "type": "string", "description": "简短说明为什么选择这种讲解形态" }
+                    },
+                    "required": ["stage", "reason"]
+                }),
+            },
+            ToolSchema {
+                name: "canvas_upsert_card".into(),
+                description: "在自由画布上创建或更新一张卡片（note/clip/mindmap/slide-stage/live）。每步只做最小认知增量。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "id": { "type": "string", "description": "卡片唯一 ID（如 step-node-4）" },
+                        "kind": { "type": "string", "enum": ["note", "clip", "mindmap", "slide-stage", "live", "text", "image"] },
+                        "title": { "type": "string" },
+                        "markdown": { "type": "string", "description": "卡片正文，支持 Markdown 和 $LaTeX$ 公式" },
+                        "x": { "type": "number" },
+                        "y": { "type": "number" },
+                        "stepBadge": { "type": "integer" }
+                    },
+                    "required": ["id", "title", "markdown"]
+                }),
+            },
+            ToolSchema {
+                name: "canvas_connect".into(),
+                description: "在画布两张卡片之间绘制有向推演连线。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "id": { "type": "string" },
+                        "source": { "type": "string" },
+                        "target": { "type": "string" },
+                        "label": { "type": "string" },
+                        "highlighted": { "type": "boolean" }
+                    },
+                    "required": ["source", "target"]
+                }),
+            },
+            ToolSchema {
+                name: "mindmap_upsert_node".into(),
+                description: "向当前笔记本的思维导图新增或更新一个子节点。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "parentId": { "type": "string", "description": "父节点 ID（根节点通常为 n-root 或 mm-root）" },
+                        "id": { "type": "string" },
+                        "text": { "type": "string" },
+                        "note": { "type": "string" }
+                    },
+                    "required": ["parentId", "id", "text"]
+                }),
+            },
+            ToolSchema {
+                name: "slide_create_deck".into(),
+                description: "一次性设计并制作整套多页 PPT（Slide 舞台必须先调用此工具把完整 PPT 做好，再开始逐页分步讲解）。系统不会自动重排坐标，请亲自精确规划每页 1920x1080 逻辑画布内所有元素块的 x、y、width、height（严禁重叠，留足安全边距）。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "title": { "type": "string", "description": "整套 PPT 演示文稿标题" },
+                        "frames": {
+                            "type": "array",
+                            "description": "完整的幻灯片页面列表（建议 4~7 页：封面/目标、核心概念/公式、对比表格/直觉、例题演练、总结）",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "id": { "type": "string", "description": "页面唯一 ID（如 frame-1）" },
+                                    "title": { "type": "string", "description": "本页标题" },
+                                    "blocks": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "object",
+                                            "properties": {
+                                                "id": { "type": "string", "description": "元素块唯一 ID（讲解时用 stage_point_and_say.targetCardId 指向它）" },
+                                                "kind": { "type": "string", "enum": ["text", "table", "callout", "image"] },
+                                                "x": { "type": "number", "description": "1920x1080 左上角 X（建议 >= 72）" },
+                                                "y": { "type": "number", "description": "1920x1080 左上角 Y（建议 >= 48）" },
+                                                "width": { "type": "number", "description": "宽度（x + width <= 1848）" },
+                                                "height": { "type": "number", "description": "高度（y + height <= 1020）" },
+                                                "revealOrder": { "type": "integer", "description": "0=整页直接显示，1..N=演示模式分步揭晓序号" },
+                                                "markdown": { "type": "string", "description": "kind=text 时的 Markdown / LaTeX 正文" },
+                                                "headers": { "type": "array", "items": { "type": "string" }, "description": "kind=table 时的表头" },
+                                                "rows": { "type": "array", "items": { "type": "array", "items": { "type": "string" } }, "description": "kind=table 时的行数据" },
+                                                "title": { "type": "string", "description": "kind=callout 的标题或 kind=image 的图注" },
+                                                "body": { "type": "string", "description": "kind=callout 的 Markdown/LaTeX 正文" },
+                                                "tone": { "type": "string", "enum": ["amber", "cobalt", "emerald", "rose"] },
+                                                "src": { "type": "string", "description": "kind=image 的图片 URL" }
+                                            },
+                                            "required": ["id", "kind", "x", "y", "width", "height"]
+                                        }
+                                    }
+                                },
+                                "required": ["title", "blocks"]
+                            }
+                        }
+                    },
+                    "required": ["title", "frames"]
+                }),
+            },
+            ToolSchema {
+                name: "slide_upsert_block".into(),
+                description: "对已制作好的 PPT 某一页中的单个元素块进行局部新增或精修（仅支持 text/table/callout/image）。系统严格保留你传入的 x/y/width/height，不做自动排版。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "frameIndex": { "type": "integer", "description": "从 0 开始的幻灯片页索引" },
+                        "frameTitle": { "type": "string", "description": "可选：更新当前页标题" },
+                        "blockId": { "type": "string" },
+                        "kind": { "type": "string", "enum": ["text", "table", "callout", "image"] },
+                        "x": { "type": "number" },
+                        "y": { "type": "number" },
+                        "width": { "type": "number" },
+                        "height": { "type": "number" },
+                        "revealOrder": { "type": "integer", "description": "0=即时显示，1..N=演示揭晓顺序" },
+                        "markdown": { "type": "string" },
+                        "headers": { "type": "array", "items": { "type": "string" } },
+                        "rows": { "type": "array", "items": { "type": "array", "items": { "type": "string" } } },
+                        "title": { "type": "string" },
+                        "body": { "type": "string" },
+                        "tone": { "type": "string", "enum": ["amber", "cobalt", "emerald", "rose"] },
+                        "src": { "type": "string" }
+                    },
+                    "required": ["blockId", "kind"]
+                }),
+            },
+            ToolSchema {
+                name: "stage_point_and_say".into(),
+                description: "移动小鲸鱼焦点角色到指定卡片/节点/Slide块旁，并播报一段充实、生动、纯教学内容的名师口播讲解（约 120~260 字，3~5 句话，讲透直觉、因果与易错点；严禁出现“已创建卡片/Step完成/请点击下一步”等非讲解元话语）。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "targetCardId": { "type": "string", "description": "焦点锚定目标 ID：画布传卡片 id、导图传节点 id、Slide 传元素块 blockId（小鲸鱼会出现在该元素旁边）" },
+                        "pose": {
+                            "type": "string",
+                            "enum": ["explaining", "thinking", "caution", "celebrating", "idle", "writing", "handover", "curious"]
+                        },
+                        "bubble": { "type": "string", "description": "充实生动的纯教学口播讲稿（120~260 字，支持 $LaTeX$，严禁任何流程/工具元话语）" }
+                    },
+                    "required": ["pose", "bubble"]
+                }),
+            },
+            ToolSchema {
+                name: "stage_trace_path".into(),
+                description: "高亮并播放指定有向连线的动态流动路径。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "edgeId": { "type": "string" }
+                    },
+                    "required": ["edgeId"]
+                }),
+            },
+            ToolSchema {
+                name: "stage_focus_camera".into(),
+                description: "平滑推拉镜头聚焦到画布上的某张卡片。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "targetCardId": { "type": "string" }
+                    },
+                    "required": ["targetCardId"]
+                }),
+            },
+            ToolSchema {
+                name: "commit_step".into(),
+                description: "提交当前教学 Step 快照并结束本轮，将节奏控制权交还用户（用户点「下一步」时再继续生成下一轮）。每完成一个最小认知增量后必须调用此工具；当本节核心推导、例题与总结全部讲完时，务必传入 isFinal: true 给出结束标识。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "summary": { "type": "string", "description": "本步的简短标题（6~16字）" },
+                        "targetCardId": { "type": "string", "description": "焦点锚定目标 ID：画布卡片 id / 导图节点 id / Slide 元素块 blockId" },
+                        "bubble": { "type": "string", "description": "停驻时的简短口语总结" },
+                        "pose": {
+                            "type": "string",
+                            "enum": ["explaining", "caution", "celebrating", "writing", "curious"]
+                        },
+                        "isFinal": {
+                            "type": "boolean",
+                            "description": "本主题/本节讲解是否已全部结束。当本节核心推导、例题与总结全部讲完时必须设为 true（界面会展示「本节讲解已完成」结束标识并停止继续推进）；若后面还有步骤则设为 false（默认 false）。"
+                        },
+                        "nextSuggestions": {
+                            "type": "array",
+                            "items": { "type": "string" },
+                            "description": "当 isFinal 为 true 时可选填 1~3 个下一步延伸方向或练习建议（每条 <= 16字）。"
+                        }
+                    },
+                    "required": ["summary"]
+                }),
+            },
+            ToolSchema {
+                name: "handover_control".into(),
+                description: "在关键推导/苏格拉底反问演练节点停驻并交出控制权，暂停预取；可附带多道引导问题（questions）自动弹出多行作答模态框，等待学生提交思考后再追问点拨。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "summary": { "type": "string" },
+                        "title": { "type": "string", "description": "可选：苏格拉底作答模态框标题" },
+                        "targetCardId": { "type": "string" },
+                        "prompt": { "type": "string", "description": "给用户的总引导说明或单道核心反问" },
+                        "questions": {
+                            "type": "array",
+                            "description": "可选：1~5 道递进式苏格拉底思考题（将弹出多题多行作答模态框）",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "id": { "type": "string" },
+                                    "question": { "type": "string", "description": "题干（支持 $LaTeX$）" },
+                                    "hint": { "type": "string", "description": "可选：默认折叠的启发线索" },
+                                    "placeholder": { "type": "string", "description": "可选：多行输入框提示语" },
+                                    "options": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "object",
+                                            "properties": {
+                                                "label": { "type": "string" },
+                                                "description": { "type": "string" }
+                                            },
+                                            "required": ["label"]
+                                        }
+                                    },
+                                    "allowMultiple": { "type": "boolean" }
+                                },
+                                "required": ["question"]
+                            }
+                        }
+                    },
+                    "required": ["summary", "prompt"]
+                }),
+            },
+            ToolSchema {
+                name: "skill".into(),
+                description: "按需读取可用 Skill 技能的完整指令内容（渐进披露）。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "name": { "type": "string", "description": "kebab-case 技能名称" }
+                    },
+                    "required": ["name"]
+                }),
+            },
+            ToolSchema {
+                name: "web_search".into(),
+                description: "联网检索权威资料、论文、技术文档与最新知识（支持 DeepSeek Search 与 AnySearch 免 Key 匿名搜索，始终可用），返回标题、摘要与链接。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "query": { "type": "string", "description": "精准搜索关键词" },
+                        "maxResults": { "type": "integer", "description": "返回条数（1~10，默认 6）" },
+                        "tag": { "type": "string", "description": "可选：AnySearch 垂类标签（如 code.doc、academic、finance.quote）" }
+                    },
+                    "required": ["query"]
+                }),
+            },
+            ToolSchema {
+                name: "web_fetch".into(),
+                description: "抓取指定公开网页的 Markdown/纯文本正文内容用于核查与摘录。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "url": { "type": "string", "description": "要抓取的 HTTP(S) 完整 URL" }
+                    },
+                    "required": ["url"]
+                }),
+            },
+            ToolSchema {
+                name: "read_study_file".into(),
+                description: "读取当前笔记本已导入的学习资料文件（支持按 sourceId 或文件名读取完整文本或指定行范围；若目标为 PDF 且含公式、图表或扫描图片，请优先搭配 `read_pdf_pages` 截图视觉精读）。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "sourceId": { "type": "string", "description": "资料 ID 或文件名关键词" },
+                        "offsetLine": { "type": "integer", "description": "起始行号（从 1 开始，默认 1）" },
+                        "limitLines": { "type": "integer", "description": "最多读取行数（默认 200，最大 600）" }
+                    },
+                    "required": ["sourceId"]
+                }),
+            },
+            ToolSchema {
+                name: "read_pdf_pages".into(),
+                description: "将笔记本中已导入的 PDF 学习资料按指定页码渲染为高清截图并返回给模型直接识图阅读（完美解决扫描件、数学公式、图表、电路图、多栏论文排版无法纯文本提取的问题，每次最多读取 4 页）。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "sourceId": { "type": "string", "description": "PDF 资料的 sourceId 或文件名关键词" },
+                        "pages": {
+                            "type": "array",
+                            "items": { "type": "integer", "minimum": 1 },
+                            "description": "要截图读取的 1-based 页码列表（例如 [1, 2]，单次最多 4 页，默认 [1]）"
+                        }
+                    },
+                    "required": ["sourceId"]
+                }),
+            },
+            ToolSchema {
+                name: "run_python".into(),
+                description: "在应用内置的 Python 3 沙箱环境中执行 Python 代码（Android 手机端与桌面端均内置可用，包含 math/cmath/statistics/fractions/decimal/json/re/itertools/collections/random/datetime/os/pathlib 等标准库），适合数值验证、矩阵运算、概率模拟、数据分析与公式验算。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "code": { "type": "string", "description": "要执行的 Python 3 代码（使用 print() 输出结果）" },
+                        "timeoutSecs": { "type": "integer", "description": "超时秒数（2~60，默认 20）" }
+                    },
+                    "required": ["code"]
+                }),
+            },
+            ToolSchema {
+                name: "run_command".into(),
+                description: "在当前笔记本本地工作区内执行 shell 命令（如运行 Python/Node 数值验证、统计分析或检索本地学习文件）。命令会经过 DSH 权限拦截与用户审批网关检查；破坏性或越界命令将被拦截并等待用户确认。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "command": { "type": "string", "description": "要执行的 shell 命令（Windows 下由 PowerShell 执行，Unix 下由 sh 执行）" },
+                        "cwd": { "type": "string", "description": "可选：工作目录路径（留空默认在当前笔记本 Vault 工作区内执行）" },
+                        "timeoutSecs": { "type": "integer", "description": "超时秒数（5~60，默认 25）" }
+                    },
+                    "required": ["command"]
+                }),
+            },
+            ToolSchema {
+                name: "ask_user".into(),
+                description: "向学习者发起单题或多题互动提问（支持苏格拉底式多题模态框 + 多行推理输入，也支持轻量快捷选项），并暂停等待学习者提交。苏格拉底演练时优先传 `mode: \"socratic\"` 与 `questions: [...]`（2~4 道递进引导题），系统将自动弹出清晰的多题多行作答模态框。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "title": { "type": "string", "description": "可选：弹窗标题（如：特征值直觉三连问）" },
+                        "mode": { "type": "string", "enum": ["socratic", "choice"], "description": "socratic 强制弹出多行苏格拉底模态框；choice 为单题轻量选项" },
+                        "question": { "type": "string", "description": "单题提问文本（支持 $LaTeX$；若已传 questions 可省略）" },
+                        "options": {
+                            "type": "array",
+                            "description": "单题模式的 2~4 个可点击选项（苏格拉底开放题可留空）",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "label": { "type": "string", "description": "选项主标题（简短有力）" },
+                                    "description": { "type": "string", "description": "可选：补充说明" }
+                                },
+                                "required": ["label"]
+                            }
+                        },
+                        "questions": {
+                            "type": "array",
+                            "description": "多题列表（1~6 题），每题支持独立题干、可选启发提示 hint、可选选项 options 与多行推理输入框",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "id": { "type": "string" },
+                                    "question": { "type": "string", "description": "本题题干（支持 $LaTeX$）" },
+                                    "hint": { "type": "string", "description": "可选：默认折叠的启发式提示，学生卡壳时可点开" },
+                                    "placeholder": { "type": "string", "description": "可选：多行作答框占位提示" },
+                                    "options": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "object",
+                                            "properties": {
+                                                "label": { "type": "string" },
+                                                "description": { "type": "string" }
+                                            },
+                                            "required": ["label"]
+                                        }
+                                    },
+                                    "allowMultiple": { "type": "boolean" },
+                                    "allowCustom": { "type": "boolean" }
+                                },
+                                "required": ["question"]
+                            }
+                        },
+                        "allowMultiple": { "type": "boolean", "description": "单题模式是否允许多选（默认 false）" },
+                        "allowCustom": { "type": "boolean", "description": "是否允许用户输入自定义多行答案（默认 true）" },
+                        "targetCardId": { "type": "string", "description": "可选：讲解舞台中需要锚定的卡片/节点/Slide 块 ID" }
+                    }
+                }),
+            },
+            ToolSchema {
+                name: "exam_create_paper".into(),
+                description: "创建一套完整可互动的测验/考试试卷（支持 single-choice 单选、multi-choice 多选、true-false 判断、fill-blank 填空、short-answer 简答/证明，全部支持 Markdown 与 $LaTeX$）。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "title": { "type": "string", "description": "试卷标题" },
+                        "subtitle": { "type": "string", "description": "试卷副标题/考察范围说明" },
+                        "durationMinutes": { "type": "integer", "description": "建议作答时长（分钟，默认 30）" },
+                        "questions": {
+                            "type": "array",
+                            "description": "完整试题列表（建议 5~10 题）",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "id": { "type": "string" },
+                                    "kind": { "type": "string", "enum": ["single-choice", "multi-choice", "true-false", "fill-blank", "short-answer"] },
+                                    "stem": { "type": "string", "description": "题干（支持 Markdown / $LaTeX$）" },
+                                    "options": { "type": "array", "items": { "type": "string" }, "description": "选择/判断题选项列表（如 [\"A. ...\", \"B. ...\"]）" },
+                                    "correctAnswers": { "type": "array", "items": { "type": "string" }, "description": "标准答案（单选/多选填选项前缀如 \"A\" 或完整文本；判断填 \"正确\"/\"错误\"；填空/简答填参考答案要点）" },
+                                    "points": { "type": "integer", "description": "本题分值（如 10 或 20）" },
+                                    "explanation": { "type": "string", "description": "详尽的逐题解析与易错点提示" },
+                                    "tags": { "type": "array", "items": { "type": "string" } }
+                                },
+                                "required": ["kind", "stem", "correctAnswers", "points", "explanation"]
+                            }
+                        }
+                    },
+                    "required": ["title", "questions"]
+                }),
+            },
+            ToolSchema {
+                name: "exam_grade_submission".into(),
+                description: "对用户已提交的互动试卷主观题（填空/简答）逐题打分并写入评语与总评。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "overallFeedback": { "type": "string", "description": "整份试卷的综合诊断与薄弱点建议" },
+                        "grades": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "questionId": { "type": "string" },
+                                    "earnedPoints": { "type": "number" },
+                                    "feedback": { "type": "string" }
+                                },
+                                "required": ["questionId", "earnedPoints", "feedback"]
+                            }
+                        }
+                    },
+                    "required": ["overallFeedback", "grades"]
+                }),
+            },
+            ToolSchema {
+                name: "flashcard_create_deck".into(),
+                description: "创建百词斩风格的知识小卡/单词卡组（配音标、配图 SVG/URL、核心释义、深度记忆解析、例句、四选一干扰项与间隔重复复习计划）。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "title": { "type": "string", "description": "词卡组标题" },
+                        "description": { "type": "string", "description": "适用主题与学习目标" },
+                        "cards": {
+                            "type": "array",
+                            "description": "词卡列表（建议 6~12 张）",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "id": { "type": "string" },
+                                    "term": { "type": "string", "description": "单词/术语/概念词头" },
+                                    "phonetic": { "type": "string", "description": "国际音标或读音标注（如 /ˈeɪɡənˌvæljuː/）" },
+                                    "partOfSpeech": { "type": "string", "description": "词性或分类（如 n. / v. / 定理 / 概念）" },
+                                    "meaning": { "type": "string", "description": "简明核心释义（用于四选一考释义）" },
+                                    "explanation": { "type": "string", "description": "深度解释、词根词缀或形象记忆助记" },
+                                    "example": { "type": "string", "description": "典型例句或应用场景" },
+                                    "exampleTranslation": { "type": "string", "description": "例句中文翻译" },
+                                    "distractors": { "type": "array", "items": { "type": "string" }, "description": "3 个易混淆的错误释义（用于百词斩四选一）" },
+                                    "imageUrl": { "type": "string", "description": "可选：配图 URL" },
+                                    "illustrationSvg": { "type": "string", "description": "推荐：简洁美观的内联 <svg viewBox=\"0 0 240 150\" ...>...</svg> 记忆场景配图" },
+                                    "tags": { "type": "array", "items": { "type": "string" } }
+                                },
+                                "required": ["term", "meaning", "explanation"]
+                            }
+                        },
+                        "reviewPlan": {
+                            "type": "object",
+                            "properties": {
+                                "dailyNewLimit": { "type": "integer" },
+                                "dailyReviewLimit": { "type": "integer" },
+                                "targetDate": { "type": "string" },
+                                "reminderTime": { "type": "string" },
+                                "strategyNote": { "type": "string" }
+                            }
+                        }
+                    },
+                    "required": ["title", "cards"]
+                }),
+            },
+            ToolSchema {
+                name: "flashcard_upsert_card".into(),
+                description: "向当前知识小卡组新增或更新单张词卡。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "id": { "type": "string" },
+                        "term": { "type": "string" },
+                        "phonetic": { "type": "string" },
+                        "partOfSpeech": { "type": "string" },
+                        "meaning": { "type": "string" },
+                        "explanation": { "type": "string" },
+                        "example": { "type": "string" },
+                        "exampleTranslation": { "type": "string" },
+                        "distractors": { "type": "array", "items": { "type": "string" } },
+                        "imageUrl": { "type": "string" },
+                        "illustrationSvg": { "type": "string" },
+                        "tags": { "type": "array", "items": { "type": "string" } }
+                    },
+                    "required": ["term", "meaning"]
+                }),
+            },
+            ToolSchema {
+                name: "notebook_create_session".into(),
+                description: "由学习管家在当前笔记本内新建一个专题学习会话，并按需精准指定单一目标舞台（targetStage）与需注入的专属技能（skills），严禁一股脑注入无关工具与技能。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "title": { "type": "string", "description": "新学习会话的简短标题" },
+                        "initialPrompt": { "type": "string", "description": "进入该会话后自动发给 AI 讲师的开讲要求" },
+                        "targetStage": {
+                            "type": "string",
+                            "enum": ["none", "canvas", "mindmap", "slide", "exam", "flashcard", "socratic"],
+                            "description": "该会话定向激活的单一讲解形态（仅注入此形态所需的 Skill 和 Tool；默认为 none 通用对话）"
+                        },
+                        "skills": {
+                            "type": "array",
+                            "items": { "type": "string" },
+                            "description": "可选：按需额外注入的精准技能名（kebab-case），最多 2 个，切勿全量注入"
+                        },
+                        "autoOpen": { "type": "boolean", "description": "创建后是否立即跳转打开该会话（默认 true）" }
+                    },
+                    "required": ["title"]
+                }),
+            },
+            ToolSchema {
+                name: "notebook_resume_session".into(),
+                description: "由学习管家调取当前笔记本内已有的学习会话继续深入讲解、追问或巩固，可附带新的衔接指令（followUpPrompt）并按需切换或保持舞台。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "sessionId": { "type": "string", "description": "已有学习会话的 ID（或标题关键词）" },
+                        "followUpPrompt": { "type": "string", "description": "调取打开该会话后继续向 AI 讲师发出的衔接讲解指令" },
+                        "targetStage": {
+                            "type": "string",
+                            "enum": ["none", "canvas", "mindmap", "slide", "exam", "flashcard", "socratic"],
+                            "description": "可选：若需要定向切换舞台与对应工具则传入"
+                        },
+                        "skills": {
+                            "type": "array",
+                            "items": { "type": "string" },
+                            "description": "可选：按需定向注入的技能名（最多 2 个）"
+                        },
+                        "autoOpen": { "type": "boolean", "description": "是否立即跳转打开该会话（默认 true）" }
+                    },
+                    "required": ["sessionId"]
+                }),
+            },
+            ToolSchema {
+                name: "schedule_study_task".into(),
+                description: "安排或更新一条笔记本定时学习/抽查任务（支持周期性抽查、背词复习、随堂小测）。到点后应用会自动弹窗提醒并支持一键开考。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "title": { "type": "string", "description": "定时任务名称（如：特征值概念晚间抽查）" },
+                        "topic": { "type": "string", "description": "抽查知识点主题" },
+                        "prompt": { "type": "string", "description": "到点点击「立即抽查」时自动执行的提问/出题指令" },
+                        "kind": { "type": "string", "enum": ["quiz", "flashcard-review", "socratic-check", "lesson-reminder"] },
+                        "scheduleLabel": { "type": "string", "description": "可读周期说明（如：每 2 小时、每天 20:30、30 分钟后）" },
+                        "delayMinutes": { "type": "integer", "description": "距离下一次触发的分钟数（如 30 表示 30 分钟后，1440 表示明天此时）" },
+                        "intervalMinutes": { "type": "integer", "description": "可选：循环间隔分钟数（如 1440 表示每天循环）" }
+                    },
+                    "required": ["title", "topic", "prompt", "scheduleLabel"]
+                }),
+            },
+            ToolSchema {
+                name: "list_study_schedules".into(),
+                description: "列出当前笔记本已安排的全部定时抽查与复习任务。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {}
+                }),
+            },
+            ToolSchema {
+                name: "delete_study_schedule".into(),
+                description: "删除或取消指定 ID 的定时抽查任务。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "scheduleId": { "type": "string" }
+                    },
+                    "required": ["scheduleId"]
+                }),
+            },
+            ToolSchema {
+                name: "stage_read_canvas".into(),
+                description: "读取当前自由画布/草图上的全部内容（所有笔记卡/文本框/图片卡的完整 Markdown 与坐标、推演连线、框选批注标签、以及手写草图笔迹统计）。需要基于用户已有画布内容续写、批改、整理或回答问题时请主动调用。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "cardId": { "type": "string", "description": "可选：仅读取指定 ID 的单张卡片详情" }
+                    }
+                }),
+            },
+            ToolSchema {
+                name: "stage_read_mindmap".into(),
+                description: "读取当前会话的完整思维导图树结构（所有节点 ID、文本、备注、掌握度与层级关系），便于在此基础上增量扩展或优化。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {}
+                }),
+            },
+            ToolSchema {
+                name: "stage_read_slides".into(),
+                description: "读取当前会话的完整 PPT Slide 课件内容（每页标题、元素块 ID、坐标尺寸、文本/表格/要点块与讲稿备注）。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "frameIndex": { "type": "integer", "description": "可选：仅读取从 0 开始的指定页" }
+                    }
+                }),
+            },
+            ToolSchema {
+                name: "stage_read_exam".into(),
+                description: "读取当前互动试卷的全部题目、用户作答内容、客观题得分、标记与解析，用于批改主观题或针对错题精讲。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {}
+                }),
+            },
+            ToolSchema {
+                name: "stage_read_flashcards".into(),
+                description: "读取当前知识小卡/单词卡组的全部卡片、掌握状态、复习进度与复习计划。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {}
+                }),
+            },
+            ToolSchema {
+                name: "notebook_read_state".into(),
+                description: "读取当前笔记本全景信息（进度主题、重点课程、全部会话列表、已导入学习资料及用户批注数量）。传入 sessionId 还可跨会话读取该会话下的画布/导图/Slide 与近期对话内容。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "sessionId": { "type": "string", "description": "可选：指定要读取详细内容的会话 ID 或标题关键词" }
+                    }
+                }),
+            },
+            ToolSchema {
+                name: "swarm_dispatch".into(),
+                description: "启动 Swarm 并行子代理团队（最多 5 个子代理并发执行，如资料研究员、出题专家、几何直觉设计师、错题剖析师等），并行收集多视角专业成果后汇总回传给主代理。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "goal": { "type": "string", "description": "本次 Swarm 协作的总体目标" },
+                        "workers": {
+                            "type": "array",
+                            "description": "1~5 个并行子代理分工列表",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "role": { "type": "string", "description": "子代理角色名称（如：公式推导校验员、直觉类比设计师、真题命制专家）" },
+                                    "task": { "type": "string", "description": "分配给该子代理的具体独立任务" },
+                                    "focus": { "type": "string", "description": "可选：需特别强调的输出要求" }
+                                },
+                                "required": ["role", "task"]
+                            }
+                        }
+                    },
+                    "required": ["goal", "workers"]
+                }),
+            },
+        ]
+}

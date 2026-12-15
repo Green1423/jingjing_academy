@@ -1,0 +1,354 @@
+#[cfg(target_os = "android")]
+use std::path::Path;
+#[cfg(target_os = "android")]
+use std::sync::mpsc as std_mpsc;
+use std::time::Duration;
+
+#[derive(Debug, Clone)]
+pub struct EmbeddedPythonOutput {
+    pub exit_code: i32,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+/// Runs Python 3 code:
+/// - On Android: executes inside the embedded in-process RustPython 3.12 VM (pure Rust + frozen stdlib),
+///   100% compatible with Android SELinux `noexec` sandbox without needing any external binary!
+/// - On Desktop (Windows/macOS/Linux): invokes the system `python`/`python3` interpreter cleanly with `CREATE_NO_WINDOW`.
+#[cfg(target_os = "android")]
+pub async fn run_embedded_python(
+    code: String,
+    args: Vec<String>,
+    cwd: std::path::PathBuf,
+    timeout_secs: u64,
+) -> Result<EmbeddedPythonOutput, String> {
+    let (tx, rx) = std_mpsc::channel::<EmbeddedPythonOutput>();
+    let spawn_res = std::thread::Builder::new()
+        .name("jj-embedded-python".into())
+        .stack_size(8 * 1024 * 1024)
+        .spawn(move || {
+            let out = run_embedded_python_sync(&code, &args, &cwd);
+            let _ = tx.send(out);
+        });
+    if let Err(e) = spawn_res {
+        return Err(format!("无法启动内置 Python 线程：{e}"));
+    }
+
+    let deadline = Duration::from_secs(timeout_secs.clamp(2, 60));
+    tokio::task::spawn_blocking(move || rx.recv_timeout(deadline))
+        .await
+        .map_err(|e| format!("内置 Python 执行异常：{e}"))?
+        .map_err(|_| format!("内置 Python 执行超时（超过 {timeout_secs} 秒）"))
+}
+
+#[cfg(not(target_os = "android"))]
+pub async fn run_embedded_python(
+    code: String,
+    args: Vec<String>,
+    cwd: std::path::PathBuf,
+    timeout_secs: u64,
+) -> Result<EmbeddedPythonOutput, String> {
+    let candidates: &[&str] = if cfg!(target_os = "windows") {
+        &["python", "py", "python3"]
+    } else {
+        &["python3", "python"]
+    };
+
+    let mut last_err = String::from("未检测到系统 Python 解释器");
+    for bin in candidates {
+        let mut cmd = tokio::process::Command::new(bin);
+        cmd.arg("-c").arg(&code);
+        for a in args.iter().skip(1) {
+            cmd.arg(a);
+        }
+        if cwd.is_dir() {
+            cmd.current_dir(&cwd);
+        }
+        cmd.kill_on_drop(true);
+        #[cfg(target_os = "windows")]
+        {
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+
+        match tokio::time::timeout(Duration::from_secs(timeout_secs.clamp(2, 60)), cmd.output()).await {
+            Ok(Ok(output)) => {
+                return Ok(EmbeddedPythonOutput {
+                    exit_code: output.status.code().unwrap_or(-1),
+                    stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+                    stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+                });
+            }
+            Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+                last_err = format!("未找到 `{bin}`");
+                continue;
+            }
+            Ok(Err(e)) => return Err(format!("Python 启动失败：{e}")),
+            Err(_) => return Err(format!("Python 执行超时（超过 {timeout_secs} 秒）")),
+        }
+    }
+    Err(last_err)
+}
+
+#[cfg(target_os = "android")]
+fn run_embedded_python_sync(code: &str, args: &[String], cwd: &Path) -> EmbeddedPythonOutput {
+    use rustpython_vm as vm;
+
+    let mut settings = vm::Settings::default();
+    settings.argv = if args.is_empty() {
+        vec!["<embedded>".into()]
+    } else {
+        args.to_vec()
+    };
+
+    let builder = vm::Interpreter::builder(settings);
+    let defs = rustpython_stdlib::stdlib_module_defs(&builder.ctx);
+    let interp = builder
+        .add_native_modules(&defs)
+        .add_frozen_modules(rustpython_pylib::FROZEN_STDLIB)
+        .build();
+
+    let cwd_str = cwd.to_string_lossy().into_owned();
+    let code_owned = code.to_string();
+
+    interp.enter(|vm| {
+        let scope = vm.new_scope_with_builtins();
+        let _ = scope.globals.set_item("__jj_code__", vm.ctx.new_str(code_owned).into(), vm);
+        let _ = scope.globals.set_item("__jj_cwd__", vm.ctx.new_str(cwd_str).into(), vm);
+
+        let harness = r#"
+import io, os, sys, traceback
+
+__jj_out__ = io.StringIO()
+__jj_err__ = io.StringIO()
+__jj_exit__ = 0
+__jj_old_out__, __jj_old_err__ = sys.stdout, sys.stderr
+__jj_old_cwd__ = None
+try:
+    if __jj_cwd__ and os.path.isdir(__jj_cwd__):
+        try:
+            __jj_old_cwd__ = os.getcwd()
+            os.chdir(__jj_cwd__)
+        except Exception:
+            pass
+    sys.stdout = __jj_out__
+    sys.stderr = __jj_err__
+    __jj_ns__ = {"__name__": "__main__", "__file__": "<embedded>"}
+    exec(compile(__jj_code__, "<embedded>", "exec"), __jj_ns__, __jj_ns__)
+except SystemExit as _e:
+    if isinstance(_e.code, int):
+        __jj_exit__ = _e.code
+    elif _e.code is not None:
+        __jj_err__.write(str(_e.code) + "\n")
+        __jj_exit__ = 1
+except BaseException:
+    __jj_exit__ = 1
+    traceback.print_exc(file=__jj_err__)
+finally:
+    sys.stdout = __jj_old_out__
+    sys.stderr = __jj_old_err__
+    if __jj_old_cwd__:
+        try:
+            os.chdir(__jj_old_cwd__)
+        except Exception:
+            pass
+__jj_stdout_val__ = __jj_out__.getvalue()
+__jj_stderr_val__ = __jj_err__.getvalue()
+"#;
+
+        let compile_res = vm.compile(harness, vm::compiler::Mode::Exec, "<jj_harness>");
+        match compile_res {
+            Ok(code_obj) => {
+                if let Err(exc) = vm.run_code_obj(code_obj, scope.clone()) {
+                    let mut err_buf = String::new();
+                    let _ = vm.write_exception(&mut err_buf, &exc);
+                    return EmbeddedPythonOutput {
+                        exit_code: 1,
+                        stdout: String::new(),
+                        stderr: err_buf,
+                    };
+                }
+            }
+            Err(err) => {
+                return EmbeddedPythonOutput {
+                    exit_code: 1,
+                    stdout: String::new(),
+                    stderr: format!("Harness compile error: {err}"),
+                };
+            }
+        }
+
+        let get_str = |name: &str| -> String {
+            scope
+                .globals
+                .get_item(name, vm)
+                .ok()
+                .and_then(|o| o.str(vm).ok())
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        };
+        let exit_code = scope
+            .globals
+            .get_item("__jj_exit__", vm)
+            .ok()
+            .and_then(|o| o.try_into_value::<i32>(vm).ok())
+            .unwrap_or(0);
+
+        EmbeddedPythonOutput {
+            exit_code,
+            stdout: get_str("__jj_stdout_val__"),
+            stderr: get_str("__jj_stderr_val__"),
+        }
+    })
+}
+
+/// Parses common shell invocations like `python -c "..."`, `python3 -c '...'`,
+/// `python --version`, `python script.py [args...]`, or `python3 << 'EOF'\n...\nEOF`.
+pub enum ParsedPythonCommand {
+    Version,
+    InlineCode { code: String, args: Vec<String> },
+    ScriptFile { path: String, args: Vec<String> },
+}
+
+pub fn try_parse_python_shell_command(command: &str) -> Option<ParsedPythonCommand> {
+    let trimmed = command.trim();
+    if let Some((first_line, rest)) = trimmed.split_once('\n') {
+        let fl = first_line.trim();
+        let is_py = fl.starts_with("python3 ")
+            || fl.starts_with("python ")
+            || fl.starts_with("py ");
+        if is_py && fl.contains("<<") {
+            let marker = fl
+                .split("<<")
+                .nth(1)?
+                .trim()
+                .trim_matches('\'')
+                .trim_matches('"')
+                .trim();
+            if !marker.is_empty() {
+                let mut body_lines = Vec::new();
+                for line in rest.lines() {
+                    if line.trim() == marker {
+                        break;
+                    }
+                    body_lines.push(line);
+                }
+                return Some(ParsedPythonCommand::InlineCode {
+                    code: body_lines.join("\n"),
+                    args: vec!["<stdin>".into()],
+                });
+            }
+        }
+    }
+
+    let tokens = shell_split_basic(trimmed);
+    let head = tokens.first()?.as_str();
+    if !matches!(head, "python" | "python3" | "py" | "python.exe" | "python3.exe") {
+        return None;
+    }
+    if tokens.len() == 1 {
+        return Some(ParsedPythonCommand::Version);
+    }
+    let second = tokens[1].as_str();
+    if matches!(second, "--version" | "-V") {
+        return Some(ParsedPythonCommand::Version);
+    }
+    if second == "-c" && tokens.len() >= 3 {
+        let code = tokens[2].clone();
+        let mut args = vec!["-c".to_string()];
+        if tokens.len() > 3 {
+            args.extend(tokens[3..].iter().cloned());
+        }
+        return Some(ParsedPythonCommand::InlineCode { code, args });
+    }
+    if !second.starts_with('-') {
+        return Some(ParsedPythonCommand::ScriptFile {
+            path: second.to_string(),
+            args: tokens[1..].to_vec(),
+        });
+    }
+    None
+}
+
+fn shell_split_basic(input: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut quote: Option<char> = None;
+    let mut chars = input.chars().peekable();
+    while let Some(c) = chars.next() {
+        match quote {
+            Some(q) => {
+                if c == q {
+                    quote = None;
+                } else if c == '\\' && q == '"' {
+                    if let Some(next) = chars.next() {
+                        match next {
+                            'n' => cur.push('\n'),
+                            't' => cur.push('\t'),
+                            '"' => cur.push('"'),
+                            '\\' => cur.push('\\'),
+                            other => {
+                                cur.push('\\');
+                                cur.push(other);
+                            }
+                        }
+                    }
+                } else {
+                    cur.push(c);
+                }
+            }
+            None => {
+                if c == '\'' || c == '"' {
+                    quote = Some(c);
+                } else if c.is_whitespace() {
+                    if !cur.is_empty() {
+                        out.push(std::mem::take(&mut cur));
+                    }
+                } else {
+                    cur.push(c);
+                }
+            }
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn python_runner_executes_math_and_json_stdlib() {
+        let code = r#"
+import math, json, statistics
+vals = [1, 2, 3, 4, 5]
+print(json.dumps({"sqrt2": round(math.sqrt(2), 4), "mean": statistics.mean(vals)}))
+"#;
+        let out = run_embedded_python(
+            code.into(),
+            vec![],
+            std::env::temp_dir(),
+            15,
+        )
+        .await
+        .expect("python runner should succeed");
+        assert_eq!(out.exit_code, 0, "stderr: {}", out.stderr);
+        assert!(out.stdout.contains("1.4142"));
+        assert!(out.stdout.contains("\"mean\": 3"));
+    }
+
+    #[test]
+    fn parses_python_cli_variants() {
+        match try_parse_python_shell_command("python3 -c \"print(1+2)\"") {
+            Some(ParsedPythonCommand::InlineCode { code, .. }) => assert_eq!(code, "print(1+2)"),
+            _ => panic!("expected inline code"),
+        }
+        assert!(matches!(
+            try_parse_python_shell_command("python --version"),
+            Some(ParsedPythonCommand::Version)
+        ));
+    }
+}

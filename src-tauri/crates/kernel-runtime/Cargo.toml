@@ -1,0 +1,23 @@
+[package]
+name = "kernel-runtime"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+base64.workspace = true
+chrono.workspace = true
+futures-util.workspace = true
+kernel-auth.workspace = true
+kernel-llm.workspace = true
+kernel-prompt.workspace = true
+kernel-skills.workspace = true
+kernel-tools.workspace = true
+kernel-vault.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+uuid.workspace = true

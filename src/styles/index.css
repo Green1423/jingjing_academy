@@ -1,0 +1,223 @@
+@import "tailwindcss";
+@import "katex/dist/katex.min.css";
+@import "@xyflow/react/dist/style.css";
+
+:root {
+  --md-sys-color-background: #131314;
+  --md-sys-color-surface: #131314;
+  --md-sys-color-surface-container-lowest: #0e0e0f;
+  --md-sys-color-surface-container-low: #1e1f20;
+  --md-sys-color-surface-container: #222427;
+  --md-sys-color-surface-container-high: #282a2c;
+  --md-sys-color-surface-container-highest: #333537;
+  --md-sys-color-on-surface: #e7e5e7;
+  --md-sys-color-on-surface-variant: #9e9ea3;
+  --md-sys-color-outline-variant: rgba(255, 255, 255, 0.08);
+  --md-sys-color-primary: #8ab4f8;
+  --md-sys-color-on-primary: #062e6f;
+  --md-sys-color-primary-container: rgba(138, 180, 248, 0.16);
+  --md-sys-color-on-primary-container: #d3e3fd;
+  --md-sys-color-tertiary: #f2b84b;
+  --md-sys-color-tertiary-container: rgba(242, 184, 75, 0.16);
+  --md-sys-color-mastery: #6dd58c;
+  --md-sys-color-mastery-container: rgba(109, 213, 140, 0.14);
+}
+
+body {
+  background-color: var(--md-sys-color-surface);
+  color: var(--md-sys-color-on-surface);
+  font-family: "Google Sans", "Noto Sans SC", "Segoe UI", system-ui, -apple-system, sans-serif;
+  margin: 0;
+}
+
+/* Paper background patterns (blank / lined / grid / dot) for both Dark & Light canvas */
+.paper-dark {
+  background-color: #141517;
+  --paper-ink: rgba(255, 255, 255, 0.075);
+}
+
+.paper-light {
+  background-color: #faf9f6;
+  --paper-ink: rgba(48, 51, 48, 0.11);
+}
+
+.pattern-blank {
+  background-image: none;
+}
+
+.pattern-dot {
+  background-image: radial-gradient(var(--paper-ink) 1.25px, transparent 1.25px);
+  background-size: 22px 22px;
+}
+
+.pattern-grid {
+  background-image:
+    linear-gradient(to right, var(--paper-ink) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--paper-ink) 1px, transparent 1px);
+  background-size: 26px 26px;
+}
+
+.pattern-lined {
+  background-image: linear-gradient(to bottom, var(--paper-ink) 1px, transparent 1px);
+  background-size: 100% 30px;
+}
+
+/* Spotlight radial vignette for Step Explanation Mode */
+.spotlight-veil {
+  background: radial-gradient(
+    ellipse 60% 62% at 50% 48%,
+    rgba(0, 0, 0, 0) 0%,
+    rgba(0, 0, 0, 0.36) 72%,
+    rgba(0, 0, 0, 0.62) 100%
+  );
+}
+
+/* Gentle breathing shimmer for Thinking··· pill */
+@keyframes thinkingPulse {
+  0%, 100% {
+    opacity: 0.72;
+    transform: translateY(0px);
+  }
+  50% {
+    opacity: 1;
+    transform: translateY(-2px);
+  }
+}
+
+.animate-companion-float {
+  animation: thinkingPulse 2.8s ease-in-out infinite;
+}
+
+@keyframes fadeInUpSoft {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-fade-in-up {
+  animation: fadeInUpSoft 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes shimmerSlide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(250%);
+  }
+}
+
+.animate-shimmer-bar {
+  animation: shimmerSlide 1.25s ease-in-out infinite;
+}
+
+/* Subtle glassmorphic composer elevation */
+.composer-float-shadow {
+  box-shadow: 0 12px 36px -8px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+
+/* Clean scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.25);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.45);
+}
+
+/* React Flow Controls dark/light M3 contrast fix */
+.react-flow__controls-button {
+  background: var(--md-sys-color-surface-container-low) !important;
+  color: var(--md-sys-color-on-surface) !important;
+  border-bottom-color: var(--md-sys-color-outline-variant) !important;
+}
+.react-flow__controls-button:hover {
+  background: var(--md-sys-color-surface-container-high) !important;
+}
+.react-flow__controls-button svg {
+  fill: currentColor !important;
+}
+
+/* Light paper slide token scope so KaTeX blocks stay crisp light-toned */
+.slide-paper-scope {
+  --md-sys-color-surface-container-lowest: #f1f0ea;
+  --md-sys-color-primary-container: rgba(54, 88, 153, 0.12);
+  --md-sys-color-on-primary-container: #1f3b73;
+  --md-sys-color-primary: #365899;
+}
+
+.slide-dark-scope {
+  --md-sys-color-surface-container-lowest: rgba(255, 255, 255, 0.06);
+  --md-sys-color-primary-container: rgba(138, 180, 248, 0.18);
+  --md-sys-color-on-primary-container: #d3e3fd;
+  --md-sys-color-primary: #8ab4f8;
+}
+
+/* Print / PDF export rules */
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #ffffff !important;
+    color: #1c1b1f !important;
+    overflow: visible !important;
+  }
+}
+
+/* TipTap editor polish */
+.ProseMirror {
+  outline: none;
+  min-height: 180px;
+  line-height: 1.7;
+}
+.ProseMirror h1 { font-size: 1.45rem; font-weight: 600; margin: 0.6rem 0; }
+.ProseMirror h2 { font-size: 1.2rem; font-weight: 600; margin: 0.5rem 0; }
+.ProseMirror h3 { font-size: 1.05rem; font-weight: 600; margin: 0.4rem 0; }
+.ProseMirror ul { list-style-type: disc; padding-left: 1.35rem; margin: 0.4rem 0; }
+.ProseMirror blockquote {
+  border-left: 3px solid var(--md-sys-color-primary);
+  padding-left: 0.85rem;
+  opacity: 0.85;
+  margin: 0.5rem 0;
+}
+.ProseMirror code {
+  background: rgba(138, 180, 248, 0.14);
+  padding: 0.1rem 0.35rem;
+  border-radius: 6px;
+  font-size: 0.88em;
+}
+
+/* KaTeX math formula layout & overflow safeguards */
+.prose-math .katex {
+  font-size: 1.05em;
+  line-height: 1.35;
+}
+.prose-math .katex-display {
+  margin: 0.25rem 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.2rem 0.1rem;
+  max-width: 100%;
+}
+.prose-math .katex-display > .katex {
+  text-align: center;
+  white-space: nowrap;
+}
+.prose-math p,
+.prose-math td,
+.prose-math th {
+  overflow-wrap: anywhere;
+}

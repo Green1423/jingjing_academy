@@ -1,0 +1,518 @@
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ArrowDown,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  FileCheck2,
+  GitFork,
+  Layers,
+  LayoutGrid,
+  Presentation,
+  Sparkles,
+  Volume2,
+  Wrench,
+} from 'lucide-react';
+import { useAcademyStore } from '@/store/useAcademyStore';
+import { ChatDrawer } from '@/components/ChatDrawer';
+import { StepControlBar } from '@/components/StepControlBar';
+import { StepAutoController } from '@/components/StepAutoController';
+import { MathMarkdown } from '@/components/MathMarkdown';
+import { UnifiedComposer } from '@/components/UnifiedComposer';
+import { AskUserCard } from '@/components/AskUserCard';
+import { SwarmPanel } from '@/components/SwarmPanel';
+import { MessageAttachmentsRow } from '@/components/MessageAttachmentsRow';
+import type { ComposerAttachment, StageKind } from '@/types/models';
+
+const CanvasWorkspace = lazy(() =>
+  import('@/components/CanvasWorkspace').then((m) => ({ default: m.CanvasWorkspace })),
+);
+const MindmapView = lazy(() =>
+  import('@/components/MindmapView').then((m) => ({ default: m.MindmapView })),
+);
+const SlideEditorView = lazy(() =>
+  import('@/components/SlideEditorView').then((m) => ({ default: m.SlideEditorView })),
+);
+const ExamStageView = lazy(() =>
+  import('@/components/ExamStageView').then((m) => ({ default: m.ExamStageView })),
+);
+const FlashcardStageView = lazy(() =>
+  import('@/components/FlashcardStageView').then((m) => ({ default: m.FlashcardStageView })),
+);
+
+const StageLoadingFallback: React.FC = () => (
+  <div className="w-full h-full flex flex-col items-center justify-center gap-3 bg-[var(--md-sys-color-surface)] animate-fade-in-up">
+    <img
+      src="/sprites/thinking.png"
+      alt="加载舞台中"
+      className="w-14 h-14 object-contain animate-companion-float"
+      draggable={false}
+    />
+    <div className="w-44 h-1.5 rounded-full overflow-hidden bg-[var(--md-sys-color-surface-container-high)]">
+      <div className="h-full w-1/2 rounded-full bg-[var(--md-sys-color-primary)] animate-shimmer-bar" />
+    </div>
+    <span className="text-xs text-[var(--md-sys-color-on-surface-variant)]">
+      正在动态加载教学舞台...
+    </span>
+  </div>
+);
+
+const STAGE_META: Record<Exclude<StageKind, 'none'>, { label: string; icon: React.ReactNode }> = {
+  canvas: { label: '自由画布 · Step 推演', icon: <LayoutGrid className="w-4 h-4" /> },
+  mindmap: { label: '思维导图 · 逐层建构', icon: <GitFork className="w-4 h-4" /> },
+  slide: { label: 'Slide · 分镜讲解', icon: <Presentation className="w-4 h-4" /> },
+  exam: { label: '互动试题 · 测验评卷', icon: <FileCheck2 className="w-4 h-4" /> },
+  flashcard: { label: '知识小卡 · 百词斩背诵', icon: <Layers className="w-4 h-4" /> },
+};
+
+/**
+ * Standard AI Conversation Panel used when AI hasn't launched a teaching stage yet,
+ * OR on mobile when the user switches to the "对话" pane of an active session.
+ */
+const InlineSessionChat: React.FC<{ activeStage: StageKind }> = ({ activeStage }) => {
+  const {
+    chatItems,
+    isRunning,
+    isThinking,
+    streamingAssistantId,
+    focusPose,
+    sendPrompt,
+    stopGeneration,
+    speakText,
+    setMobileSessionPane,
+  } = useAcademyStore();
+
+  const [input, setInput] = useState('');
+  const [expandedReasoning, setExpandedReasoning] = useState<Record<string, boolean>>({});
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [showScrollDown, setShowScrollDown] = useState(false);
+
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const autoFollowRef = useRef(true);
+  const lastScrollTopRef = useRef(0);
+  const rafRef = useRef<number | null>(null);
+
+  const handleCopy = (id: string, text: string) => {
+    void navigator.clipboard?.writeText(text);
+    setCopiedId(id);
+    window.setTimeout(() => setCopiedId((cur) => (cur === id ? null : cur)), 1500);
+  };
+
+  const formatTime = (iso: string) => {
+    try {
+      const d = new Date(iso);
+      return `${d.getMonth() + 1}月${d.getDate()}日 ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    } catch {
+      return '';
+    }
+  };
+
+  const handleScroll = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const atBottom = dist <= 28;
+    const scrolledUp = el.scrollTop < lastScrollTopRef.current - 2;
+    lastScrollTopRef.current = el.scrollTop;
+
+    // Detach follow immediately on upward scroll; re-attach when reaching bottom;
+    // ALWAYS show the back-to-bottom button whenever NOT at the bottom!
+    if (scrolledUp && !atBottom) {
+      autoFollowRef.current = false;
+    } else if (atBottom) {
+      autoFollowRef.current = true;
+    }
+    setShowScrollDown(!atBottom);
+  }, []);
+
+  const resumeAutoFollow = useCallback(() => {
+    autoFollowRef.current = true;
+    setShowScrollDown(false);
+    const el = scrollRef.current;
+    if (el) {
+      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+      lastScrollTopRef.current = el.scrollHeight;
+    }
+  }, []);
+
+  // Optimized rAF instant follow when autoFollow is active, and keep back-to-bottom indicator synced when detached
+  useEffect(() => {
+    if (!autoFollowRef.current) {
+      const el = scrollRef.current;
+      if (el) {
+        const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+        setShowScrollDown(dist > 28);
+      }
+      return;
+    }
+    if (rafRef.current !== null) {
+      window.cancelAnimationFrame(rafRef.current);
+    }
+    rafRef.current = window.requestAnimationFrame(() => {
+      rafRef.current = null;
+      const el = scrollRef.current;
+      if (!el || !autoFollowRef.current) return;
+      el.scrollTop = el.scrollHeight;
+      lastScrollTopRef.current = el.scrollTop;
+      setShowScrollDown(false);
+    });
+    return () => {
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+    };
+  }, [chatItems, isThinking]);
+
+  const handleSubmit = async (attachments: ComposerAttachment[] = []) => {
+    if ((!input.trim() && attachments.length === 0) || isRunning) return;
+    const text = input;
+    setInput('');
+    resumeAutoFollow();
+    await sendPrompt(text, false, null, undefined, attachments);
+  };
+
+  return (
+    <div className="w-full h-full flex flex-col bg-[var(--md-sys-color-surface)] overflow-hidden relative">
+      {/* Centered Gemini-style Conversation Stream */}
+      <div
+        ref={scrollRef}
+        onScroll={handleScroll}
+        className="flex-1 overflow-y-auto px-3.5 md:px-6 py-5"
+      >
+        <div className="max-w-3xl mx-auto space-y-5">
+          {chatItems.map((item) => {
+            if (item.role === 'tool') {
+              return (
+                <div
+                  key={item.id}
+                  className={`px-3 py-1.5 rounded-xl text-[11.5px] flex items-center gap-2 border ${
+                    item.isError
+                      ? 'bg-red-500/10 border-red-500/30 text-red-300'
+                      : 'bg-[var(--md-sys-color-surface-container-low)] border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-on-surface-variant)]'
+                  }`}
+                >
+                  <Wrench className="w-3.5 h-3.5 shrink-0 text-[var(--md-sys-color-primary)]" />
+                  <span className="font-mono text-[11px] text-[var(--md-sys-color-primary)]">
+                    {item.toolName}
+                  </span>
+                  <span className="truncate flex-1">{item.text}</span>
+                </div>
+              );
+            }
+
+            if (item.role === 'user') {
+              return (
+                <div
+                  key={item.id}
+                  data-ctx-msg-id={item.id}
+                  data-ctx-msg-text={item.text}
+                  className="flex flex-col items-end gap-1.5"
+                >
+                  <div className="max-w-[88%] md:max-w-[78%] px-4 py-3 rounded-3xl rounded-br-md bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)]/60 text-[var(--md-sys-color-on-surface)] text-[14px] leading-relaxed whitespace-pre-wrap">
+                    <MessageAttachmentsRow attachments={item.attachments} />
+                    {item.text}
+                  </div>
+                  <div className="flex items-center gap-2 px-1 text-[11px] text-[var(--md-sys-color-on-surface-variant)]">
+                    <span>{formatTime(item.createdAt)}</span>
+                    <button
+                      type="button"
+                      onClick={() => handleCopy(item.id, item.text)}
+                      className="p-1 rounded hover:bg-[var(--md-sys-color-surface-container-high)]"
+                      title="复制"
+                    >
+                      {copiedId === item.id ? (
+                        <Check className="w-3.5 h-3.5 text-[var(--md-sys-color-mastery)]" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+              );
+            }
+
+            const isItemThinking = isThinking && isRunning && item.id === streamingAssistantId;
+            const reasoningOpen = expandedReasoning[item.id] ?? false;
+            const stageMeta =
+              item.launchedStage && item.launchedStage !== 'none'
+                ? STAGE_META[item.launchedStage]
+                : null;
+
+            return (
+              <div
+                key={item.id}
+                data-ctx-msg-id={item.id}
+                data-ctx-msg-text={item.text}
+                className="space-y-2.5"
+              >
+                {item.reasoning && (
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedReasoning((prev) => ({
+                          ...prev,
+                          [item.id]: !reasoningOpen,
+                        }))
+                      }
+                      className={`inline-flex items-center gap-1.5 text-xs transition-colors ${
+                        isItemThinking
+                          ? 'text-[var(--md-sys-color-primary)] font-medium'
+                          : 'text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)]'
+                      }`}
+                    >
+                      {isItemThinking ? (
+                        <>
+                          <span className="w-1.5 h-1.5 rounded-full bg-[var(--md-sys-color-primary)] animate-pulse" />
+                          <span>思考中...</span>
+                        </>
+                      ) : (
+                        <span>
+                          已完成思考
+                          {item.thinkingDurationSec ? `，用时 ${item.thinkingDurationSec} 秒` : ''}
+                        </span>
+                      )}
+                      {reasoningOpen ? (
+                        <ChevronDown className="w-3.5 h-3.5" />
+                      ) : (
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                    {reasoningOpen && (
+                      <div className="mt-2 pl-3 border-l-2 border-[var(--md-sys-color-outline-variant)] text-[12.5px] leading-relaxed text-[var(--md-sys-color-on-surface-variant)] whitespace-pre-wrap">
+                        {item.reasoning}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {item.text && (
+                  <div className="text-[14px] leading-relaxed text-[var(--md-sys-color-on-surface)]">
+                    <MathMarkdown content={item.text} />
+                  </div>
+                )}
+
+                {stageMeta && (
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => setMobileSessionPane('stage')}
+                      className="inline-flex items-center gap-2 px-3.5 py-2 rounded-2xl bg-[var(--md-sys-color-primary-container)]/80 hover:bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] border border-[var(--md-sys-color-primary)]/35 text-xs font-medium transition-colors"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      {stageMeta.icon}
+                      <span>AI 已拉起「{stageMeta.label}」· 点击查看</span>
+                    </button>
+                  </div>
+                )}
+
+                {item.isLessonCompleted && (
+                  <div className="p-3 rounded-2xl bg-[var(--md-sys-color-mastery-container)]/70 border border-[var(--md-sys-color-mastery)]/35 space-y-2">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--md-sys-color-mastery)]">
+                      <Check className="w-3.5 h-3.5" />
+                      <span>本节讲解已结束</span>
+                    </div>
+                    {item.nextSuggestions && item.nextSuggestions.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {item.nextSuggestions.map((sug, idx) => (
+                          <button
+                            key={idx}
+                            type="button"
+                            disabled={isRunning}
+                            onClick={() => void sendPrompt(sug, false, null)}
+                            className="px-2.5 py-1 rounded-full text-[11px] font-medium bg-[var(--md-sys-color-surface-container-low)] hover:bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)] border border-[var(--md-sys-color-outline-variant)] transition-colors disabled:opacity-50"
+                          >
+                            {sug}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {item.text && (
+                  <div className="flex items-center gap-2.5 pt-0.5 text-[11px] text-[var(--md-sys-color-on-surface-variant)]">
+                    <button
+                      type="button"
+                      onClick={() => handleCopy(item.id, item.text)}
+                      className="p-1 rounded hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)]"
+                      title="复制回复"
+                    >
+                      {copiedId === item.id ? (
+                        <Check className="w-3.5 h-3.5 text-[var(--md-sys-color-mastery)]" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void speakText(item.text)}
+                      className="p-1 rounded hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)]"
+                      title="语音朗读 (TTS)"
+                    >
+                      <Volume2 className="w-3.5 h-3.5" />
+                    </button>
+                    <span>{formatTime(item.createdAt)}</span>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+
+          {isThinking &&
+            !chatItems.some((it) => it.id === streamingAssistantId && Boolean(it.reasoning)) && (
+            <div className="flex items-center gap-2.5">
+              <img
+                src={`/sprites/${focusPose === 'thinking' ? 'thinking' : 'curious'}.png`}
+                alt="思考中"
+                className="w-7 h-7 object-contain shrink-0"
+                draggable={false}
+              />
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] text-xs text-[var(--md-sys-color-primary)]">
+                <span>Thinking</span>
+                <span className="inline-flex gap-0.5">
+                  <span className="w-1 h-1 rounded-full bg-current animate-bounce [animation-delay:-0.25s]" />
+                  <span className="w-1 h-1 rounded-full bg-current animate-bounce [animation-delay:-0.12s]" />
+                  <span className="w-1 h-1 rounded-full bg-current animate-bounce" />
+                </span>
+              </span>
+            </div>
+          )}
+
+          <SwarmPanel />
+
+          <div className="h-36" />
+        </div>
+      </div>
+
+      {/* Inline Interactive AskUser Options when NOT in a visual teaching stage */}
+      {activeStage === 'none' && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-32 px-3 md:px-6 z-20">
+          <div className="max-w-3xl mx-auto pointer-events-auto">
+            <AskUserCard variant="inline" />
+          </div>
+        </div>
+      )}
+
+      {/* Floating Back-to-Bottom Button — always visible whenever NOT at bottom! */}
+      {showScrollDown && (
+        <div className="pointer-events-none absolute bottom-36 left-0 right-0 flex justify-center z-30">
+          <button
+            type="button"
+            onClick={resumeAutoFollow}
+            className="pointer-events-auto inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--md-sys-color-surface-container-high)]/95 hover:bg-[var(--md-sys-color-surface-container-highest)] border border-[var(--md-sys-color-outline-variant)] text-xs font-medium text-[var(--md-sys-color-on-surface)] shadow-xl backdrop-blur-md transition-all animate-fade-in-up"
+            title="一键回到末尾并恢复自动跟随"
+          >
+            <ArrowDown className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)]" />
+            <span>{isRunning ? '回到底部继续跟随' : '回到底部'}</span>
+          </button>
+        </div>
+      )}
+
+      {/* Transparent Floating Bottom Composer (no opaque full-width occluding strip!) */}
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 px-3 md:px-6 pb-3.5 pt-1 z-20">
+        <div className="max-w-3xl mx-auto pointer-events-auto">
+          <UnifiedComposer
+            value={input}
+            onChange={setInput}
+            onSubmit={handleSubmit}
+            isRunning={isRunning}
+            onStop={() => void stopGeneration()}
+            placeholder={
+              activeStage === 'none'
+                ? '发消息或创建学习任务，/ 调用指令，@ 引用来源或卡片'
+                : '针对当前讲解内容继续追问，/ 调用指令，@ 引用来源'
+            }
+          />
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/**
+ * Active Study Session View:
+ * - Before AI calls `open_teaching_stage`: standard centered AI conversation.
+ * - After AI launches ONE teaching stage (`canvas` | `mindmap` | `slide`):
+ *   - Desktop: that single stage takes the workspace + collapsible right-side ChatDrawer.
+ *   - Mobile: clean 1-tap toggle between full-screen Conversation and full-screen Stage.
+ */
+export const SessionView: React.FC = () => {
+  const {
+    doc,
+    activeSessionId,
+    mobileSessionPane,
+    stepMode,
+    isRunning,
+    handoverActive,
+    pendingQuestion,
+    focusBubble,
+    chatDrawerOpen,
+    setChatDrawerOpen,
+  } = useAcademyStore();
+  const activeSession = (doc.sessions ?? []).find((s) => s.id === activeSessionId) ?? null;
+  const activeStage: StageKind = activeSession?.activeStage ?? 'none';
+  const isExplainingActive =
+    stepMode || isRunning || handoverActive || Boolean(pendingQuestion) || Boolean(focusBubble);
+
+  if (activeStage === 'none') {
+    return <InlineSessionChat activeStage="none" />;
+  }
+
+  return (
+    <div className="flex-1 flex min-h-0 h-full overflow-hidden relative">
+      {mobileSessionPane === 'chat' && (
+        <div className="md:hidden w-full h-full">
+          <InlineSessionChat activeStage={activeStage} />
+        </div>
+      )}
+
+      <main
+        className={`flex-1 min-w-0 h-full relative overflow-hidden ${
+          mobileSessionPane === 'chat' ? 'hidden md:block' : 'block'
+        }`}
+      >
+        <Suspense fallback={<StageLoadingFallback />}>
+          {activeStage === 'canvas' && <CanvasWorkspace key={activeSessionId ?? 'none'} />}
+          {activeStage === 'mindmap' && <MindmapView key={activeSessionId ?? 'none'} />}
+          {activeStage === 'slide' && <SlideEditorView key={activeSessionId ?? 'none'} />}
+          {activeStage === 'exam' && <ExamStageView key={activeSessionId ?? 'none'} />}
+          {activeStage === 'flashcard' && <FlashcardStageView key={activeSessionId ?? 'none'} />}
+        </Suspense>
+
+        {/* Idle Whale-chan Companion docked cleanly in bottom-right corner when NOT in explanation mode */}
+        {!isExplainingActive && (
+          <button
+            type="button"
+            onClick={() => setChatDrawerOpen(!chatDrawerOpen)}
+            title="小鲸鱼待命中 · 点击展开/收起对话抽屉"
+            className="no-print group fixed bottom-10 right-5 z-25 flex flex-col items-center gap-1 focus:outline-none transition-transform hover:scale-105 active:scale-95"
+          >
+            <span className="opacity-0 group-hover:opacity-100 transition-opacity px-2.5 py-0.5 rounded-full text-[10.5px] font-medium bg-[var(--md-sys-color-surface-container-high)]/95 border border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-on-surface)] shadow-md whitespace-nowrap">
+              点我对话 / 开始讲解
+            </span>
+            <img
+              src="/sprites/idle.png"
+              alt="小鲸鱼待命"
+              className="w-20 h-20 object-contain drop-shadow-[0_10px_20px_rgba(0,0,0,0.4)] animate-companion-float select-none"
+              draggable={false}
+            />
+          </button>
+        )}
+
+        {activeStage !== 'exam' && activeStage !== 'flashcard' && (
+          <>
+            <StepAutoController />
+            <StepControlBar />
+          </>
+        )}
+      </main>
+
+      <div className="hidden md:flex h-full">
+        <ChatDrawer />
+      </div>
+    </div>
+  );
+};

@@ -1,0 +1,139 @@
+import React, { Suspense, lazy, useEffect } from 'react';
+import { AlarmClock, Play, X } from 'lucide-react';
+import { useAcademyStore } from '@/store/useAcademyStore';
+import { Sidebar } from '@/components/Sidebar';
+import { TopBar } from '@/components/TopBar';
+import { TelemetryBar } from '@/components/TelemetryBar';
+import { NotebookHubView } from '@/components/NotebookHubView';
+import { NewNotebookView } from '@/components/NewNotebookView';
+import { SessionView } from '@/components/SessionView';
+import { NoteEditorModal } from '@/components/NoteEditorModal';
+import { CreateResourceModal } from '@/components/CreateResourceModal';
+import { SocraticQuestionModal } from '@/components/SocraticQuestionModal';
+import { AppContextMenu } from '@/components/AppContextMenu';
+
+const MaterialViewerModal = lazy(() =>
+  import('@/components/MaterialViewerModal').then((m) => ({ default: m.MaterialViewerModal })),
+);
+const SettingsView = lazy(() =>
+  import('@/components/SettingsView').then((m) => ({ default: m.SettingsView })),
+);
+
+export const App: React.FC = () => {
+  const {
+    bootstrap,
+    viewMode,
+    activeSessionId,
+    doc,
+    toastMessage,
+    dueSchedule,
+    checkDueSchedules,
+    triggerStudyScheduleNow,
+    dismissDueSchedule,
+  } = useAcademyStore();
+
+  useEffect(() => {
+    void bootstrap();
+  }, [bootstrap]);
+
+  // Poll scheduled check-ins every 30s so Study Concierge reminders fire on time
+  useEffect(() => {
+    checkDueSchedules();
+    const timer = window.setInterval(checkDueSchedules, 30_000);
+    return () => window.clearInterval(timer);
+  }, [checkDueSchedules]);
+
+  const activeSession =
+    viewMode === 'session'
+      ? (doc.sessions ?? []).find((s) => s.id === activeSessionId) ?? null
+      : null;
+  const stageActive = Boolean(activeSession && activeSession.activeStage !== 'none');
+
+  return (
+    <div className="w-full h-[100dvh] flex overflow-hidden bg-[var(--md-sys-color-surface)] text-[var(--md-sys-color-on-surface)]">
+      {/* Gemini-Style Collapsible Sidebar (Desktop persistent / Mobile modal drawer) */}
+      <Sidebar />
+
+      {/* Main Column */}
+      <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
+        <TopBar />
+
+        <div className="flex-1 flex min-h-0 overflow-hidden relative">
+          {viewMode === 'new-notebook' ? (
+            <NewNotebookView />
+          ) : viewMode === 'hub' ? (
+            <NotebookHubView />
+          ) : (
+            <SessionView />
+          )}
+        </div>
+
+        {/* Bottom TelemetryBar only when a full-screen teaching stage is active (otherwise UnifiedComposer renders it directly beneath the input!) */}
+        {stageActive && <TelemetryBar />}
+      </div>
+
+      {/* Focused Modals & Context Menu (Heavy modals dynamically loaded via Suspense) */}
+      <NoteEditorModal />
+      <CreateResourceModal />
+      <SocraticQuestionModal />
+      <Suspense fallback={null}>
+        <MaterialViewerModal />
+        <SettingsView />
+      </Suspense>
+      <AppContextMenu />
+
+      {/* Due Study Schedule Reminder Toast Card */}
+      {dueSchedule && (
+        <div className="no-print fixed top-16 right-4 z-[68] w-[min(340px,92vw)] p-4 rounded-2xl bg-[var(--md-sys-color-surface-container-high)]/95 backdrop-blur-md border border-[var(--md-sys-color-tertiary)]/55 shadow-2xl space-y-2.5 animate-fade-in-up">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="w-7 h-7 rounded-xl bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-tertiary)] flex items-center justify-center shrink-0">
+                <AlarmClock className="w-4 h-4" />
+              </span>
+              <div className="min-w-0">
+                <div className="text-xs font-semibold truncate">定时抽查到点啦！</div>
+                <div className="text-[11px] text-[var(--md-sys-color-on-surface-variant)] truncate">
+                  {dueSchedule.title}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={dismissDueSchedule}
+              className="p-1 rounded-full hover:bg-white/10"
+              title="15 分钟后再提醒"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={dismissDueSchedule}
+              className="px-3 py-1 rounded-full text-[11px] bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-highest)]"
+            >
+              稍后提醒
+            </button>
+            <button
+              type="button"
+              onClick={() => void triggerStudyScheduleNow(dueSchedule.id)}
+              className="inline-flex items-center gap-1 px-3.5 py-1 rounded-full text-[11px] font-semibold bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)]"
+            >
+              <Play className="w-3 h-3" />
+              <span>立即抽查</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Subtle M3 Snackbar Toast */}
+      {toastMessage && (
+        <div className="no-print fixed top-16 left-1/2 -translate-x-1/2 max-w-[90vw] z-[70] px-4 py-2 rounded-full bg-[var(--md-sys-color-surface-container-highest)]/95 backdrop-blur-md text-[var(--md-sys-color-on-surface)] text-xs shadow-2xl border border-[var(--md-sys-color-outline-variant)] text-center animate-fade-in-up">
+          {toastMessage}
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default App;

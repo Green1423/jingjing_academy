@@ -1,0 +1,428 @@
+use crate::AcademyRuntime;
+use chrono::Utc;
+use kernel_llm::types::Message;
+use kernel_prompt::CommittedSectionsState;
+use kernel_vault::{
+    CanvasDocument, ConciergeSession, SessionMessage, SessionStageData, StageKind, TeachingMode,
+};
+use std::sync::atomic::Ordering;
+use tokio_util::sync::CancellationToken;
+
+#[derive(Debug, Clone)]
+pub(crate) struct SessionConversationState {
+    pub history: Vec<Message>,
+    pub committed_prompt: CommittedSectionsState,
+    pub last_runtime_ctx: Option<String>,
+    pub last_skill_hash: Option<String>,
+    pub last_injected_mode_skill: Option<String>,
+    pub teaching_mode: TeachingMode,
+}
+
+impl Default for SessionConversationState {
+    fn default() -> Self {
+        Self {
+            history: Vec::new(),
+            committed_prompt: CommittedSectionsState::default(),
+            last_runtime_ctx: None,
+            last_skill_hash: None,
+            last_injected_mode_skill: None,
+            teaching_mode: TeachingMode::GeneralChat,
+        }
+    }
+}
+
+pub fn session_turn_key(notebook_id: &str, session_id: Option<&str>) -> String {
+    format!("session:{}:{}", notebook_id, session_id.unwrap_or("default"))
+}
+
+pub fn concierge_turn_key(notebook_id: &str, concierge_session_id: Option<&str>) -> String {
+    format!(
+        "concierge:{}:{}",
+        notebook_id,
+        concierge_session_id.unwrap_or("default")
+    )
+}
+
+fn extract_stage_data(doc: &CanvasDocument) -> SessionStageData {
+    SessionStageData {
+        cards: doc.cards.clone(),
+        edges: doc.edges.clone(),
+        mindmap: doc.mindmap.clone(),
+        slide_deck: doc.slide_deck.clone(),
+        exam_paper: doc.exam_paper.clone(),
+        flashcard_deck: doc.flashcard_deck.clone(),
+        steps: doc.steps.clone(),
+        branches: doc.branches.clone(),
+        pin_tags: doc.pin_tags.clone(),
+        ink_strokes: doc.ink_strokes.clone(),
+    }
+}
+
+fn apply_stage_data(doc: &mut CanvasDocument, stage: &SessionStageData) {
+    doc.cards = stage.cards.clone();
+    doc.edges = stage.edges.clone();
+    doc.mindmap = stage.mindmap.clone();
+    doc.slide_deck = stage.slide_deck.clone();
+    doc.exam_paper = stage.exam_paper.clone();
+    doc.flashcard_deck = stage.flashcard_deck.clone();
+    doc.steps = stage.steps.clone();
+    doc.branches = stage.branches.clone();
+    doc.pin_tags = stage.pin_tags.clone();
+    doc.ink_strokes = stage.ink_strokes.clone();
+}
+
+/// Upserts messages by `id` (updating existing assistant placeholder or appending new messages)
+/// so live UI saves and background Rust saves never duplicate entries.
+fn merge_session_messages(target: &mut Vec<SessionMessage>, incoming: &[SessionMessage]) {
+    for msg in incoming {
+        if let Some(existing) = target.iter_mut().find(|m| m.id == msg.id) {
+            *existing = msg.clone();
+        } else {
+            target.push(msg.clone());
+        }
+    }
+}
+
+impl AcademyRuntime {
+    /// Registers a cancellation token strictly scoped to `turn_key`.
+    /// Only cancels an older in-flight run with the EXACT same `turn_key` — never interrupts other sessions!
+    pub(crate) async fn register_turn_cancel(&self, turn_key: &str) -> (u64, CancellationToken) {
+        let run_id = self.turn_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let token = CancellationToken::new();
+        let mut map = self.turn_cancels.write().await;
+        if let Some((_, prev)) = map.insert(turn_key.to_string(), (run_id, token.clone())) {
+            prev.cancel();
+        }
+        (run_id, token)
+    }
+
+    pub(crate) async fn clear_turn_cancel(&self, turn_key: &str, run_id: u64) {
+        let mut map = self.turn_cancels.write().await;
+        if let Some((stored_id, _)) = map.get(turn_key) {
+            if *stored_id == run_id {
+                map.remove(turn_key);
+            }
+        }
+    }
+
+    /// Cancels either a specific `turn_key` (e.g. when user clicks Stop inside one session)
+    /// or all active turns when `turn_key` is `None`.
+    pub async fn cancel_turn(&self, turn_key: Option<&str>) {
+        let mut map = self.turn_cancels.write().await;
+        if let Some(key) = turn_key {
+            if let Some((_, tok)) = map.remove(key) {
+                tok.cancel();
+            }
+        } else {
+            for (_, (_, tok)) in map.drain() {
+                tok.cancel();
+            }
+        }
+    }
+
+    pub async fn list_active_turn_keys(&self) -> Vec<String> {
+        self.turn_cancels.read().await.keys().cloned().collect()
+    }
+
+    /// Cancels any running turn and frees in-memory conversation state for a deleted session.
+    pub async fn clear_session_state(&self, notebook_id: &str, session_id: &str) {
+        let key = session_turn_key(notebook_id, Some(session_id));
+        self.cancel_turn(Some(&key)).await;
+        self.session_states.write().await.remove(&key);
+    }
+
+    /// Snapshots an isolated working `CanvasDocument` for `(origin_notebook_id, origin_session_id)`
+    /// so concurrent sessions and notebook switches never corrupt each other's tool mutations.
+    pub(crate) async fn snapshot_turn_doc(
+        &self,
+        origin_notebook_id: &str,
+        origin_session_id: Option<&str>,
+    ) -> CanvasDocument {
+        let live = self.document.read().await.clone();
+        let mut doc = if live.id == origin_notebook_id {
+            live
+        } else {
+            self.vault
+                .load_notebook(origin_notebook_id)
+                .unwrap_or(live)
+        };
+        if let Some(sid) = origin_session_id {
+            if let Some(sess) = doc.sessions.iter().find(|s| s.id == sid).cloned() {
+                if let Some(stage) = &sess.stage_data {
+                    apply_stage_data(&mut doc, stage);
+                }
+            }
+            doc.active_session_id = Some(sid.to_string());
+        }
+        doc
+    }
+
+    /// Safely persists an isolated teaching turn's mutations back into the originating notebook
+    /// (both live `self.document` if still open AND vault disk storage even if user switched notebooks!).
+    pub(crate) async fn persist_turn_doc_update(
+        &self,
+        turn_doc: &CanvasDocument,
+        origin_notebook_id: &str,
+        origin_session_id: Option<&str>,
+        launched_stage: Option<StageKind>,
+        updated_mode: Option<TeachingMode>,
+        persisted_msgs: &[SessionMessage],
+    ) {
+        let stage_snap = extract_stage_data(turn_doc);
+        let apply_to = |doc: &mut CanvasDocument| {
+            doc.revision = doc.revision.max(turn_doc.revision);
+            if !turn_doc.topics.is_empty() {
+                doc.topics = turn_doc.topics.clone();
+            }
+            if !turn_doc.focus_lessons.is_empty() {
+                doc.focus_lessons = turn_doc.focus_lessons.clone();
+            }
+            if !turn_doc.schedules.is_empty() {
+                doc.schedules = turn_doc.schedules.clone();
+            }
+            if let Some(sid) = origin_session_id {
+                if let Some(sess) = doc.sessions.iter_mut().find(|s| s.id == sid) {
+                    sess.stage_data = Some(stage_snap.clone());
+                    if let Some(st) = launched_stage {
+                        if sess.active_stage == StageKind::None || st != StageKind::None {
+                            sess.active_stage = st;
+                        }
+                    }
+                    if let Some(m) = updated_mode {
+                        sess.teaching_mode = m;
+                    }
+                    if !persisted_msgs.is_empty() {
+                        merge_session_messages(&mut sess.messages, persisted_msgs);
+                    }
+                    sess.updated_at = Utc::now();
+                }
+                if doc.active_session_id.as_deref() == Some(sid) {
+                    apply_stage_data(doc, &stage_snap);
+                }
+            } else {
+                apply_stage_data(doc, &stage_snap);
+            }
+        };
+
+        let mut live_guard = self.document.write().await;
+        if live_guard.id == origin_notebook_id {
+            apply_to(&mut live_guard);
+            let snapshot = live_guard.clone();
+            drop(live_guard);
+            let _ = self.vault.save_notebook(&snapshot);
+        } else {
+            drop(live_guard);
+            if let Ok(mut disk_doc) = self.vault.load_notebook(origin_notebook_id) {
+                apply_to(&mut disk_doc);
+                let _ = self.vault.save_notebook(&disk_doc);
+            }
+        }
+    }
+
+    /// Safely persists an isolated Study Concierge (or System Concierge) turn's overview & chat updates
+    /// back into the originating notebook — even if the user switched to another notebook mid-turn!
+    pub(crate) async fn persist_concierge_doc_update(
+        &self,
+        turn_doc: &CanvasDocument,
+        origin_notebook_id: &str,
+        concierge_session_id: Option<&str>,
+        is_system: bool,
+        persisted_msgs: &[SessionMessage],
+    ) {
+        let apply_to = |doc: &mut CanvasDocument| {
+            doc.revision = doc.revision.max(turn_doc.revision);
+            if !turn_doc.title.trim().is_empty() {
+                doc.title = turn_doc.title.clone();
+            }
+            if !turn_doc.topics.is_empty() {
+                doc.topics = turn_doc.topics.clone();
+            }
+            if !turn_doc.focus_lessons.is_empty() {
+                doc.focus_lessons = turn_doc.focus_lessons.clone();
+            }
+            if !turn_doc.schedules.is_empty() {
+                doc.schedules = turn_doc.schedules.clone();
+            }
+            if let Some(cid) = concierge_session_id {
+                if !persisted_msgs.is_empty() {
+                    if let Some(cs) = doc.concierge_sessions.iter_mut().find(|c| c.id == cid) {
+                        merge_session_messages(&mut cs.messages, persisted_msgs);
+                        cs.updated_at = Utc::now();
+                    } else {
+                        doc.concierge_sessions.insert(
+                            0,
+                            ConciergeSession {
+                                id: cid.to_string(),
+                                title: if is_system {
+                                    "系统".into()
+                                } else {
+                                    "教务处".into()
+                                },
+                                is_system,
+                                messages: persisted_msgs.to_vec(),
+                                updated_at: Utc::now(),
+                            },
+                        );
+                    }
+                }
+            }
+        };
+
+        let mut live_guard = self.document.write().await;
+        if live_guard.id == origin_notebook_id {
+            apply_to(&mut live_guard);
+            let snapshot = live_guard.clone();
+            drop(live_guard);
+            let _ = self.vault.save_notebook(&snapshot);
+        } else {
+            drop(live_guard);
+            if let Ok(mut disk_doc) = self.vault.load_notebook(origin_notebook_id) {
+                apply_to(&mut disk_doc);
+                let _ = self.vault.save_notebook(&disk_doc);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kernel_auth::CredentialManager;
+    use kernel_llm::LlmRegistry;
+    use kernel_skills::SkillRegistry;
+    use kernel_vault::{CanvasCard, CardKind, DigestionState, StudySession, VaultStore};
+    use std::sync::Arc;
+    use tokio::sync::RwLock;
+    use uuid::Uuid;
+
+    fn make_test_runtime() -> (AcademyRuntime, std::path::PathBuf) {
+        let tmp = std::env::temp_dir().join(format!("jj_rt_keepalive_{}", Uuid::new_v4()));
+        let vault = Arc::new(VaultStore::new(tmp.join("vault")).unwrap());
+        let doc = vault.create_notebook("笔记本A").unwrap();
+        let auth = Arc::new(CredentialManager::new(tmp.clone()));
+        let llm = Arc::new(LlmRegistry::new(Arc::clone(&auth)));
+        let skills = Arc::new(RwLock::new(SkillRegistry::new(None, vec![], None)));
+        let rt = AcademyRuntime::new(tmp.clone(), auth, llm, vault, skills, doc);
+        (rt, tmp)
+    }
+
+    #[tokio::test]
+    async fn concurrent_sessions_do_not_cancel_each_other() {
+        let (rt, tmp) = make_test_runtime();
+        let k1 = session_turn_key("nb-1", Some("sess-a"));
+        let k2 = session_turn_key("nb-1", Some("sess-b"));
+        let kc = concierge_turn_key("nb-1", Some("csess-1"));
+
+        let (r1, t1) = rt.register_turn_cancel(&k1).await;
+        let (_r2, t2) = rt.register_turn_cancel(&k2).await;
+        let (_rc, tc) = rt.register_turn_cancel(&kc).await;
+
+        assert!(!t1.is_cancelled());
+        assert!(!t2.is_cancelled());
+        assert!(!tc.is_cancelled());
+
+        // Switching sessions / resetting conversation must NOT cancel any running turn!
+        rt.reset_conversation().await;
+        assert!(!t1.is_cancelled());
+        assert!(!t2.is_cancelled());
+        assert!(!tc.is_cancelled());
+
+        // Stopping ONLY sess-a leaves sess-b and concierge alive!
+        rt.cancel_turn(Some(&k1)).await;
+        assert!(t1.is_cancelled());
+        assert!(!t2.is_cancelled());
+        assert!(!tc.is_cancelled());
+
+        rt.clear_turn_cancel(&k1, r1).await;
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
+    async fn background_session_persists_to_origin_notebook_after_switch() {
+        let (rt, tmp) = make_test_runtime();
+        let mut doc_a = rt.get_document().await;
+        let sess_id = "sess-bg-1";
+        doc_a.sessions.push(StudySession {
+            id: sess_id.into(),
+            title: "后台推演会话".into(),
+            teaching_mode: TeachingMode::CanvasStep,
+            active_stage: StageKind::Canvas,
+            messages: vec![],
+            stage_data: None,
+            updated_at: Utc::now(),
+        });
+        doc_a.active_session_id = Some(sess_id.into());
+        rt.set_document(doc_a.clone()).await;
+
+        let mut turn_doc = rt.snapshot_turn_doc(&doc_a.id, Some(sess_id)).await;
+
+        // User creates and switches to Notebook B while Notebook A's session is still running!
+        let doc_b = rt.vault.create_notebook("笔记本B").unwrap();
+        rt.switch_notebook(&doc_b.id).await.unwrap();
+        assert_eq!(rt.get_document().await.id, doc_b.id);
+
+        // Background turn in Notebook A produces a new card and assistant message
+        turn_doc.cards.push(CanvasCard {
+            id: "bg-card-1".into(),
+            kind: CardKind::Note,
+            title: "后台生成的卡片".into(),
+            x: 120.0,
+            y: 120.0,
+            width: 380.0,
+            height: 200.0,
+            markdown: "后台保活测试成功".into(),
+            digestion: DigestionState::AiDraft,
+            source_anchor: None,
+            step_badge: Some(1),
+            revealed: true,
+            locked_preview: false,
+            ref_doc_id: None,
+        });
+        let bg_msg = SessionMessage {
+            id: "a-bg-1".into(),
+            role: "assistant".into(),
+            text: "这是后台完成的讲解回复".into(),
+            reasoning: None,
+            tool_name: None,
+            is_error: None,
+            branch_label: None,
+            launched_stage: Some(StageKind::Canvas),
+            is_lesson_completed: None,
+            next_suggestions: None,
+            thinking_duration_sec: None,
+            created_at: Utc::now(),
+        };
+
+        rt.persist_turn_doc_update(
+            &turn_doc,
+            &doc_a.id,
+            Some(sess_id),
+            Some(StageKind::Canvas),
+            Some(TeachingMode::CanvasStep),
+            &[bg_msg],
+        )
+        .await;
+
+        // Notebook B must remain untouched!
+        let live_b = rt.get_document().await;
+        assert_eq!(live_b.id, doc_b.id);
+        assert!(!live_b.cards.iter().any(|c| c.id == "bg-card-1"));
+
+        // Reloading Notebook A from disk must contain the background session's card & reply!
+        let reloaded_a = rt.vault.load_notebook(&doc_a.id).unwrap();
+        let sess = reloaded_a.sessions.iter().find(|s| s.id == sess_id).unwrap();
+        assert!(sess
+            .stage_data
+            .as_ref()
+            .unwrap()
+            .cards
+            .iter()
+            .any(|c| c.id == "bg-card-1"));
+        assert!(sess
+            .messages
+            .iter()
+            .any(|m| m.id == "a-bg-1" && m.text.contains("后台完成")));
+
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+}

@@ -1,0 +1,882 @@
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum VaultError {
+    #[error("IO error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("JSON error: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("Notebook not found: {0}")]
+    NotFound(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PaperTheme {
+    Dark,
+    Light,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PaperPattern {
+    Blank,
+    Lined,
+    Grid,
+    Dot,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DigestionState {
+    AiDraft,
+    Internalized,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CardKind {
+    Note,
+    Clip,
+    Mindmap,
+    SlideStage,
+    Live,
+    Text,
+    Image,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TeachingMode {
+    GeneralChat,
+    CanvasStep,
+    MindmapStep,
+    SlideStep,
+    SocraticDrill,
+    PaperReading,
+    ExamMode,
+    FlashcardMode,
+    Concierge,
+}
+
+impl Default for TeachingMode {
+    fn default() -> Self {
+        Self::GeneralChat
+    }
+}
+
+impl TeachingMode {
+    pub fn skill_name(&self) -> &'static str {
+        match self {
+            Self::GeneralChat => "teach-general-chat",
+            Self::CanvasStep => "teach-canvas-step",
+            Self::MindmapStep => "teach-mindmap-step",
+            Self::SlideStep => "teach-slide-step",
+            Self::SocraticDrill => "teach-socratic-drill",
+            Self::PaperReading => "teach-paper-reading",
+            Self::ExamMode => "teach-exam-mode",
+            Self::FlashcardMode => "teach-flashcard-mode",
+            Self::Concierge => "study-concierge",
+        }
+    }
+
+    pub fn allowed_tools(&self) -> &'static [&'static str] {
+        match self {
+            // Minimal starter toolset BEFORE any stage is opened — includes read tools so AI can inspect user content!
+            Self::GeneralChat => &[
+                "open_teaching_stage",
+                "notebook_read_state",
+                "stage_read_canvas",
+                "stage_read_mindmap",
+                "stage_read_slides",
+                "stage_read_exam",
+                "stage_read_flashcards",
+                "web_search",
+                "web_fetch",
+                "read_study_file",
+                "read_pdf_pages",
+                "run_python",
+                "ask_user",
+                "skill",
+            ],
+            Self::CanvasStep => &[
+                "canvas_upsert_card",
+                "canvas_connect",
+                "stage_read_canvas",
+                "notebook_read_state",
+                "stage_point_and_say",
+                "stage_trace_path",
+                "stage_focus_camera",
+                "commit_step",
+                "handover_control",
+                "web_search",
+                "web_fetch",
+                "read_study_file",
+                "read_pdf_pages",
+                "run_python",
+                "run_command",
+                "ask_user",
+                "swarm_dispatch",
+                "skill",
+            ],
+            Self::MindmapStep => &[
+                "mindmap_upsert_node",
+                "stage_read_mindmap",
+                "notebook_read_state",
+                "stage_point_and_say",
+                "commit_step",
+                "handover_control",
+                "web_search",
+                "web_fetch",
+                "read_study_file",
+                "read_pdf_pages",
+                "run_python",
+                "ask_user",
+                "swarm_dispatch",
+                "skill",
+            ],
+            Self::SlideStep => &[
+                "slide_create_deck",
+                "slide_upsert_block",
+                "stage_read_slides",
+                "notebook_read_state",
+                "stage_point_and_say",
+                "commit_step",
+                "handover_control",
+                "web_search",
+                "web_fetch",
+                "read_study_file",
+                "read_pdf_pages",
+                "run_python",
+                "ask_user",
+                "swarm_dispatch",
+                "skill",
+            ],
+            Self::SocraticDrill => &[
+                "canvas_upsert_card",
+                "stage_read_canvas",
+                "notebook_read_state",
+                "stage_point_and_say",
+                "handover_control",
+                "commit_step",
+                "web_search",
+                "read_study_file",
+                "read_pdf_pages",
+                "run_python",
+                "ask_user",
+                "skill",
+            ],
+            Self::PaperReading => &[
+                "canvas_upsert_card",
+                "canvas_connect",
+                "stage_read_canvas",
+                "notebook_read_state",
+                "web_search",
+                "web_fetch",
+                "read_study_file",
+                "read_pdf_pages",
+                "run_python",
+                "ask_user",
+                "swarm_dispatch",
+                "stage_point_and_say",
+                "stage_focus_camera",
+                "commit_step",
+                "skill",
+            ],
+            Self::ExamMode => &[
+                "exam_create_paper",
+                "exam_grade_submission",
+                "stage_read_exam",
+                "notebook_read_state",
+                "stage_point_and_say",
+                "web_search",
+                "read_study_file",
+                "read_pdf_pages",
+                "run_python",
+                "ask_user",
+                "skill",
+            ],
+            Self::FlashcardMode => &[
+                "flashcard_create_deck",
+                "flashcard_upsert_card",
+                "stage_read_flashcards",
+                "notebook_read_state",
+                "schedule_study_task",
+                "web_search",
+                "read_study_file",
+                "read_pdf_pages",
+                "ask_user",
+                "skill",
+            ],
+            Self::Concierge => &[
+                "notebook_update_overview",
+                "notebook_read_state",
+                "stage_read_canvas",
+                "stage_read_mindmap",
+                "stage_read_slides",
+                "stage_read_exam",
+                "stage_read_flashcards",
+                "notebook_create_session",
+                "notebook_resume_session",
+                "schedule_study_task",
+                "list_study_schedules",
+                "delete_study_schedule",
+                "read_study_file",
+                "read_pdf_pages",
+                "web_search",
+                "web_fetch",
+                "ask_user",
+                "skill",
+            ],
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum StageKind {
+    None,
+    Canvas,
+    Mindmap,
+    Slide,
+    Exam,
+    Flashcard,
+}
+
+impl Default for StageKind {
+    fn default() -> Self {
+        Self::None
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TopicProgress {
+    pub id: String,
+    pub title: String,
+    pub completed: u32,
+    pub total: u32,
+    /// "strong" | "needs-work" | "not-started"
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FocusLesson {
+    pub id: String,
+    pub category: String,
+    pub title: String,
+    pub prompt: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NotebookSource {
+    pub id: String,
+    pub title: String,
+    /// "note" | "url" | "pdf" | "image" | "code" | "doc"
+    pub kind: String,
+    pub content: String,
+    #[serde(default)]
+    pub file_path: Option<String>,
+    #[serde(default)]
+    pub size_bytes: Option<u64>,
+    #[serde(default)]
+    pub mime_type: Option<String>,
+    pub added_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionMessage {
+    pub id: String,
+    /// "user" | "assistant" | "tool"
+    pub role: String,
+    pub text: String,
+    #[serde(default)]
+    pub reasoning: Option<String>,
+    #[serde(default)]
+    pub tool_name: Option<String>,
+    #[serde(default)]
+    pub is_error: Option<bool>,
+    #[serde(default)]
+    pub branch_label: Option<String>,
+    #[serde(default)]
+    pub launched_stage: Option<StageKind>,
+    #[serde(default)]
+    pub is_lesson_completed: Option<bool>,
+    #[serde(default)]
+    pub next_suggestions: Option<Vec<String>>,
+    #[serde(default)]
+    pub thinking_duration_sec: Option<f64>,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExamQuestion {
+    pub id: String,
+    /// "single-choice" | "multi-choice" | "true-false" | "fill-blank" | "short-answer"
+    pub kind: String,
+    pub stem: String,
+    #[serde(default)]
+    pub options: Vec<String>,
+    /// Canonical answers: for choice/true-false use option keys ("A","B",...) or exact text; for fill-blank/short-answer use reference answers
+    #[serde(default)]
+    pub correct_answers: Vec<String>,
+    #[serde(default)]
+    pub points: u32,
+    #[serde(default)]
+    pub explanation: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub user_answer: Option<String>,
+    #[serde(default)]
+    pub user_selections: Vec<String>,
+    #[serde(default)]
+    pub earned_points: Option<f32>,
+    #[serde(default)]
+    pub ai_feedback: Option<String>,
+    #[serde(default)]
+    pub flagged: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExamPaper {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub subtitle: Option<String>,
+    #[serde(default = "default_exam_duration")]
+    pub duration_minutes: u32,
+    #[serde(default)]
+    pub questions: Vec<ExamQuestion>,
+    #[serde(default)]
+    pub submitted: bool,
+    #[serde(default)]
+    pub submitted_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub total_score: Option<f32>,
+    #[serde(default)]
+    pub max_score: u32,
+    #[serde(default)]
+    pub overall_feedback: Option<String>,
+}
+
+fn default_exam_duration() -> u32 {
+    30
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FlashcardItem {
+    pub id: String,
+    /// Headword / term / concept name
+    pub term: String,
+    /// Phonetic notation (e.g. "/ˈeɪɡənˌvæljuː/") or reading guide
+    #[serde(default)]
+    pub phonetic: Option<String>,
+    #[serde(default)]
+    pub part_of_speech: Option<String>,
+    /// Short core Chinese meaning (used in Baicizhan 4-choice quiz)
+    pub meaning: String,
+    /// Detailed explanation / mnemonic / root analysis
+    #[serde(default)]
+    pub explanation: String,
+    #[serde(default)]
+    pub example: Option<String>,
+    #[serde(default)]
+    pub example_translation: Option<String>,
+    /// Optional 3 distractor meanings for 4-choice quiz
+    #[serde(default)]
+    pub distractors: Vec<String>,
+    /// Optional external/data URL image
+    #[serde(default)]
+    pub image_url: Option<String>,
+    /// Optional clean SVG illustration scene rendered directly on the card
+    #[serde(default)]
+    pub illustration_svg: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// SM-2 spaced repetition state
+    #[serde(default)]
+    pub interval_days: f64,
+    #[serde(default = "default_ease")]
+    pub ease_factor: f64,
+    #[serde(default)]
+    pub repetitions: u32,
+    #[serde(default)]
+    pub next_review_at: Option<DateTime<Utc>>,
+    /// "new" | "learning" | "review" | "mastered"
+    #[serde(default = "default_card_mastery")]
+    pub mastery: String,
+}
+
+fn default_ease() -> f64 {
+    2.5
+}
+
+fn default_card_mastery() -> String {
+    "new".into()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FlashcardReviewPlan {
+    #[serde(default = "default_daily_new")]
+    pub daily_new_limit: u32,
+    #[serde(default = "default_daily_review")]
+    pub daily_review_limit: u32,
+    #[serde(default)]
+    pub target_date: Option<String>,
+    #[serde(default)]
+    pub reminder_time: Option<String>,
+    #[serde(default)]
+    pub streak_days: u32,
+    #[serde(default)]
+    pub strategy_note: Option<String>,
+}
+
+fn default_daily_new() -> u32 {
+    15
+}
+
+fn default_daily_review() -> u32 {
+    30
+}
+
+impl Default for FlashcardReviewPlan {
+    fn default() -> Self {
+        Self {
+            daily_new_limit: 15,
+            daily_review_limit: 30,
+            target_date: None,
+            reminder_time: Some("20:30".into()),
+            streak_days: 0,
+            strategy_note: Some("基于艾宾浩斯遗忘曲线与 SM-2 间隔重复算法自动安排每日复习".into()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FlashcardDeck {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub cards: Vec<FlashcardItem>,
+    #[serde(default)]
+    pub review_plan: FlashcardReviewPlan,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StudySchedule {
+    pub id: String,
+    pub title: String,
+    pub topic: String,
+    pub prompt: String,
+    /// "quiz" | "flashcard-review" | "socratic-check" | "lesson-reminder"
+    pub kind: String,
+    /// Human-readable cadence, e.g. "每天 20:30" or "每隔 2 小时"
+    pub schedule_label: String,
+    #[serde(default)]
+    pub interval_minutes: Option<u32>,
+    pub next_run_at: DateTime<Utc>,
+    #[serde(default)]
+    pub last_run_at: Option<DateTime<Utc>>,
+    #[serde(default = "default_schedule_enabled")]
+    pub enabled: bool,
+    pub created_at: DateTime<Utc>,
+}
+
+fn default_schedule_enabled() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionStageData {
+    #[serde(default)]
+    pub cards: Vec<CanvasCard>,
+    #[serde(default)]
+    pub edges: Vec<CanvasEdge>,
+    pub mindmap: MindmapDoc,
+    pub slide_deck: SlideDeck,
+    #[serde(default)]
+    pub exam_paper: Option<ExamPaper>,
+    #[serde(default)]
+    pub flashcard_deck: Option<FlashcardDeck>,
+    #[serde(default)]
+    pub steps: Vec<StepSnapshot>,
+    #[serde(default)]
+    pub branches: Vec<StepBranch>,
+    #[serde(default)]
+    pub pin_tags: Vec<PinTag>,
+    #[serde(default)]
+    pub ink_strokes: Vec<InkStroke>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConciergeSession {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub is_system: bool,
+    #[serde(default)]
+    pub messages: Vec<SessionMessage>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StudySession {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub teaching_mode: TeachingMode,
+    #[serde(default)]
+    pub active_stage: StageKind,
+    #[serde(default)]
+    pub messages: Vec<SessionMessage>,
+    #[serde(default)]
+    pub stage_data: Option<SessionStageData>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PinTag {
+    pub id: String,
+    pub x: f64,
+    pub y: f64,
+    pub title: String,
+    pub question: String,
+    pub answer: String,
+    /// "text" | "image"
+    pub ask_mode: String,
+    #[serde(default)]
+    pub thumbnail_data_url: Option<String>,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CompanionPose {
+    Explaining,
+    Thinking,
+    Caution,
+    Celebrating,
+    Idle,
+    Writing,
+    Handover,
+    Curious,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CanvasCard {
+    pub id: String,
+    pub kind: CardKind,
+    pub title: String,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub markdown: String,
+    pub digestion: DigestionState,
+    #[serde(default)]
+    pub source_anchor: Option<String>,
+    #[serde(default)]
+    pub step_badge: Option<u32>,
+    #[serde(default)]
+    pub revealed: bool,
+    #[serde(default)]
+    pub locked_preview: bool,
+    #[serde(default)]
+    pub ref_doc_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CanvasEdge {
+    pub id: String,
+    pub source: String,
+    pub target: String,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub highlighted: bool,
+    #[serde(default)]
+    pub animated: bool,
+}
+
+/// Unified Ink & Shape stroke schema matching reference toolbar (Ballpoint, Highlighter, 10 Shapes).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InkStroke {
+    pub id: String,
+    /// "ballpoint" | "highlighter" | "shape"
+    pub tool: String,
+    pub color: String,
+    pub width_mm: f32,
+    pub opacity: f32,
+    pub points: Vec<[f64; 3]>,
+    #[serde(default)]
+    pub shape: Option<String>,
+    #[serde(default)]
+    pub page_index: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MaterialStickyNote {
+    pub id: String,
+    pub page_index: u32,
+    pub x_pct: f64,
+    pub y_pct: f64,
+    pub text: String,
+    pub color: String,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MaterialAnnotationFile {
+    #[serde(default)]
+    pub strokes: Vec<InkStroke>,
+    #[serde(default)]
+    pub sticky_notes: Vec<MaterialStickyNote>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MaterialSection {
+    pub index: u32,
+    pub title: String,
+    pub blocks: Vec<String>,
+    #[serde(default)]
+    pub tables: Vec<Vec<Vec<String>>>,
+    #[serde(default)]
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MaterialViewPayload {
+    pub source: NotebookSource,
+    /// "pdf" | "image" | "docx" | "pptx" | "text"
+    pub render_kind: String,
+    #[serde(default)]
+    pub binary_base64: Option<String>,
+    #[serde(default)]
+    pub sections: Vec<MaterialSection>,
+    pub annotations: MaterialAnnotationFile,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MindmapNode {
+    pub id: String,
+    pub text: String,
+    #[serde(default)]
+    pub note: Option<String>,
+    #[serde(default)]
+    pub mastery: Option<DigestionState>,
+    #[serde(default)]
+    pub collapsed: bool,
+    #[serde(default)]
+    pub image_url: Option<String>,
+    #[serde(default)]
+    pub children: Vec<MindmapNode>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MindmapDoc {
+    pub id: String,
+    pub title: String,
+    pub root: MindmapNode,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum SlideBlockContent {
+    Text {
+        markdown: String,
+    },
+    Image {
+        src: String,
+        caption: Option<String>,
+    },
+    Table {
+        headers: Vec<String>,
+        rows: Vec<Vec<String>>,
+    },
+    Callout {
+        title: String,
+        body: String,
+        tone: String,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SlideBlock {
+    pub id: String,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    /// 0 = immediate, 1..N = revealed at Step k
+    #[serde(default)]
+    pub reveal_order: u32,
+    /// Optional font scale multiplier (e.g. 0.85, 1.0, 1.2)
+    #[serde(default)]
+    pub font_scale: Option<f32>,
+    pub content: SlideBlockContent,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SlideFrame {
+    pub id: String,
+    pub title: String,
+    pub blocks: Vec<SlideBlock>,
+    #[serde(default)]
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SlideDeck {
+    pub id: String,
+    pub title: String,
+    pub frames: Vec<SlideFrame>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FocusState {
+    pub target_card_id: Option<String>,
+    pub pose: CompanionPose,
+    pub bubble: Option<String>,
+    pub highlighted_edge_id: Option<String>,
+    pub handover: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StepSnapshot {
+    pub step_index: u32,
+    pub summary: String,
+    pub canvas_rev: u64,
+    pub cards: Vec<CanvasCard>,
+    pub edges: Vec<CanvasEdge>,
+    pub focus: FocusState,
+    #[serde(default)]
+    pub is_final: bool,
+    #[serde(default)]
+    pub next_suggestions: Vec<String>,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StepBranchMessage {
+    pub role: String,
+    pub text: String,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StepBranch {
+    pub id: String,
+    pub parent_step_index: u32,
+    pub label: String,
+    pub messages: Vec<StepBranchMessage>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CanvasDocument {
+    pub id: String,
+    pub title: String,
+    pub revision: u64,
+    pub paper_theme: PaperTheme,
+    pub paper_pattern: PaperPattern,
+    pub cards: Vec<CanvasCard>,
+    pub edges: Vec<CanvasEdge>,
+    pub mindmap: MindmapDoc,
+    pub slide_deck: SlideDeck,
+    #[serde(default)]
+    pub exam_paper: Option<ExamPaper>,
+    #[serde(default)]
+    pub flashcard_deck: Option<FlashcardDeck>,
+    pub steps: Vec<StepSnapshot>,
+    pub branches: Vec<StepBranch>,
+    #[serde(default)]
+    pub pin_tags: Vec<PinTag>,
+    #[serde(default)]
+    pub ink_strokes: Vec<InkStroke>,
+    #[serde(default)]
+    pub topics: Vec<TopicProgress>,
+    #[serde(default)]
+    pub focus_lessons: Vec<FocusLesson>,
+    #[serde(default)]
+    pub sources: Vec<NotebookSource>,
+    #[serde(default)]
+    pub sessions: Vec<StudySession>,
+    #[serde(default)]
+    pub concierge_messages: Vec<SessionMessage>,
+    #[serde(default)]
+    pub concierge_sessions: Vec<ConciergeSession>,
+    #[serde(default)]
+    pub active_concierge_session_id: Option<String>,
+    #[serde(default)]
+    pub schedules: Vec<StudySchedule>,
+    #[serde(default)]
+    pub active_session_id: Option<String>,
+}
+
+impl CanvasDocument {
+    /// Mirrors the working top-level stage fields into `sessions[active_session_id].stage_data`
+    /// so every session owns an isolated snapshot on disk and in memory.
+    pub fn sync_active_session_stage(&mut self) {
+        let Some(sid) = self.active_session_id.as_deref() else {
+            return;
+        };
+        if let Some(sess) = self.sessions.iter_mut().find(|s| s.id == sid) {
+            sess.stage_data = Some(SessionStageData {
+                cards: self.cards.clone(),
+                edges: self.edges.clone(),
+                mindmap: self.mindmap.clone(),
+                slide_deck: self.slide_deck.clone(),
+                exam_paper: self.exam_paper.clone(),
+                flashcard_deck: self.flashcard_deck.clone(),
+                steps: self.steps.clone(),
+                branches: self.branches.clone(),
+                pin_tags: self.pin_tags.clone(),
+                ink_strokes: self.ink_strokes.clone(),
+            });
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NotebookMeta {
+    pub id: String,
+    pub title: String,
+    pub icon: String,
+    pub updated_at: DateTime<Utc>,
+}
+

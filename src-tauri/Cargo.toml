@@ -1,0 +1,94 @@
+[workspace]
+members = [
+    ".",
+    "crates/kernel-auth",
+    "crates/kernel-llm",
+    "crates/kernel-prompt",
+    "crates/kernel-tools",
+    "crates/kernel-skills",
+    "crates/kernel-vault",
+    "crates/kernel-export",
+    "crates/kernel-speech",
+    "crates/kernel-runtime",
+]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.11"
+edition = "2021"
+license = "MIT"
+authors = ["JingJing Academy"]
+
+[workspace.dependencies]
+async-trait = "0.1"
+base64 = "0.22"
+bytes = "1"
+chrono = { version = "0.4", features = ["serde"] }
+dirs = "6"
+futures-util = "0.3"
+rand = "0.9"
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls", "http2", "charset", "socks"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+sha2 = "0.10"
+thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+tokio-tungstenite = { version = "0.26", features = ["rustls-tls-webpki-roots"] }
+tokio-util = "0.7"
+tracing = "0.1"
+url = "2"
+uuid = { version = "1", features = ["v4", "serde"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+rustpython-vm = { version = "0.6.0", default-features = false, features = ["compiler", "gc", "stdio", "importlib", "encodings", "freeze-stdlib"] }
+rustpython-stdlib = { version = "0.6.0", default-features = false, features = ["compiler"] }
+rustpython-pylib = { version = "0.6.0", features = ["freeze-stdlib"] }
+
+kernel-auth = { path = "crates/kernel-auth" }
+kernel-llm = { path = "crates/kernel-llm" }
+kernel-prompt = { path = "crates/kernel-prompt" }
+kernel-tools = { path = "crates/kernel-tools" }
+kernel-skills = { path = "crates/kernel-skills" }
+kernel-vault = { path = "crates/kernel-vault" }
+kernel-export = { path = "crates/kernel-export" }
+kernel-speech = { path = "crates/kernel-speech" }
+kernel-runtime = { path = "crates/kernel-runtime" }
+
+[package]
+name = "jingjing-academy"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "jingjing_academy_lib"
+# Desktop MinGW debug builds use `rlib` to stay within PE 65535 DLL export ordinal limit.
+# Restore `["staticlib", "cdylib", "rlib"]` when running `pnpm tauri android build`.
+crate-type = ["rlib"]
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-opener = "2"
+tauri-plugin-dialog = "2"
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+chrono.workspace = true
+uuid.workspace = true
+dirs.workspace = true
+tracing.workspace = true
+kernel-auth.workspace = true
+kernel-llm.workspace = true
+kernel-prompt.workspace = true
+kernel-tools.workspace = true
+kernel-skills.workspace = true
+kernel-vault.workspace = true
+kernel-export.workspace = true
+kernel-speech.workspace = true
+kernel-runtime.workspace = true

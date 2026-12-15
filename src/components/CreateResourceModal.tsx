@@ -1,0 +1,743 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  Camera,
+  FileUp,
+  FolderPlus,
+  GitFork,
+  Image as ImageIcon,
+  Layers,
+  LayoutGrid,
+  Loader2,
+  PenTool,
+  Sparkles,
+  Trash2,
+  Upload,
+  Video,
+  X,
+} from 'lucide-react';
+import { useAcademyStore } from '@/store/useAcademyStore';
+import type { NotebookSource, PaperPattern } from '@/types/models';
+import { compressImageFile, type CompressedImageResult } from '@/utils/imageCompress';
+import { isTauriRuntime } from '@/api/kernel';
+
+type ModalTab = 'menu' | 'canvas' | 'sketch' | 'import' | 'photo';
+
+const PAPER_OPTIONS: { id: PaperPattern; label: string }[] = [
+  { id: 'dot', label: '点阵' },
+  { id: 'grid', label: '网格' },
+  { id: 'lined', label: '横线' },
+  { id: 'blank', label: '空白' },
+];
+
+export const CreateResourceModal: React.FC = () => {
+  const {
+    createModalOpen,
+    createModalTab,
+    closeCreateModal,
+    doc,
+    createBlankCanvasSession,
+    importNativeStudyFiles,
+    addNotebookSource,
+    openMaterialViewer,
+    createNotesFromPhotos,
+    showToast,
+  } = useAcademyStore();
+
+  const [tab, setTab] = useState<ModalTab>('menu');
+  const [title, setTitle] = useState('');
+  const [paperPattern, setPaperPattern] = useState<PaperPattern>('dot');
+  const [busy, setBusy] = useState(false);
+
+  // Import text material state
+  const [pasteTitle, setPasteTitle] = useState('');
+  const [pasteKind, setPasteKind] = useState<NotebookSource['kind']>('note');
+  const [pasteContent, setPasteContent] = useState('');
+
+  // Photo-to-notes state
+  const [photos, setPhotos] = useState<CompressedImageResult[]>([]);
+  const [photoTitle, setPhotoTitle] = useState('');
+  const [photoStage, setPhotoStage] = useState<'canvas' | 'mindmap' | 'flashcard'>('canvas');
+  const [photoInstruction, setPhotoInstruction] = useState('');
+  const [cameraActive, setCameraActive] = useState(false);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+
+  const cameraInputRef = useRef<HTMLInputElement>(null);
+  const galleryInputRef = useRef<HTMLInputElement>(null);
+  const webFileInputRef = useRef<HTMLInputElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+
+  const stopCamera = () => {
+    if (streamRef.current) {
+      for (const track of streamRef.current.getTracks()) track.stop();
+      streamRef.current = null;
+    }
+    setCameraActive(false);
+    setCameraError(null);
+  };
+
+  useEffect(() => {
+    if (createModalOpen) {
+      setTab(createModalTab);
+      setTitle('');
+      setPaperPattern(createModalTab === 'sketch' ? 'grid' : doc.paperPattern);
+      setBusy(false);
+      setCameraError(null);
+    } else {
+      stopCamera();
+    }
+  }, [createModalOpen, createModalTab, doc.paperPattern]);
+
+  useEffect(() => {
+    return () => stopCamera();
+  }, []);
+
+  if (!createModalOpen) return null;
+
+  const handleClose = () => {
+    stopCamera();
+    closeCreateModal();
+  };
+
+  const handleCreateCanvasOrSketch = async (isSketch: boolean) => {
+    setBusy(true);
+    try {
+      await createBlankCanvasSession(title.trim() || undefined, {
+        sketchMode: isSketch,
+        paperPattern,
+      });
+      handleClose();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleNativeImport = async () => {
+    setBusy(true);
+    try {
+      if (isTauriRuntime()) {
+        const added = await importNativeStudyFiles(doc.id);
+        if (added.length > 0) {
+          handleClose();
+          openMaterialViewer(added[0].id);
+        }
+      } else {
+        webFileInputRef.current?.click();
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleWebImportFiles = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setBusy(true);
+    try {
+      let addedCount = 0;
+      for (const file of Array.from(files)) {
+        if (file.type.startsWith('image/')) {
+          const img = await compressImageFile(file, file.name, 1600, 0.86);
+          addNotebookSource(file.name, 'image', img.dataUrl, {
+            sizeBytes: file.size,
+            mimeType: img.mediaType,
+          });
+          addedCount += 1;
+        } else {
+          const text = await file.text();
+          const lower = file.name.toLowerCase();
+          const kind: NotebookSource['kind'] =
+            lower.endsWith('.py') || lower.endsWith('.ts') || lower.endsWith('.js') || lower.endsWith('.rs')
+              ? 'code'
+              : 'note';
+          addNotebookSource(file.name, kind, text, {
+            sizeBytes: file.size,
+            mimeType: file.type || 'text/plain',
+          });
+          addedCount += 1;
+        }
+      }
+      if (addedCount > 0) {
+        showToast(`已导入 ${addedCount} 份学习资料`);
+        handleClose();
+      }
+    } catch (e) {
+      showToast(`导入失败：${String(e)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePasteSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pasteTitle.trim() || !pasteContent.trim()) return;
+    addNotebookSource(pasteTitle.trim(), pasteKind, pasteContent.trim());
+    setPasteTitle('');
+    setPasteContent('');
+    handleClose();
+  };
+
+  const handlePickPhotos = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setBusy(true);
+    try {
+      const next: CompressedImageResult[] = [];
+      for (const f of Array.from(files).slice(0, 4)) {
+        // Android camera/gallery content:// URIs may provide empty or octet-stream MIME type
+        const looksLikeImage =
+          !f.type ||
+          f.type.startsWith('image/') ||
+          f.type === 'application/octet-stream' ||
+          /\.(jpe?g|png|webp|heic|heif|gif|bmp)$/i.test(f.name || '');
+        if (!looksLikeImage) continue;
+        next.push(await compressImageFile(f, f.name || `photo-${Date.now().toString(36)}.jpg`, 1440, 0.86));
+      }
+      if (next.length > 0) {
+        setPhotos((prev) => [...prev, ...next].slice(0, 4));
+      } else {
+        showToast('未识别到有效图片，请重试拍摄或选择照片');
+      }
+    } catch (e) {
+      showToast(`处理照片失败：${String(e)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const startLiveCamera = async () => {
+    setCameraError(null);
+    if (!navigator.mediaDevices?.getUserMedia) {
+      cameraInputRef.current?.click();
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1600 } },
+        audio: false,
+      });
+      streamRef.current = stream;
+      setCameraActive(true);
+      window.setTimeout(() => {
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          void videoRef.current.play();
+        }
+      }, 40);
+    } catch {
+      setCameraError('无法直接打开实时取景，已为你准备系统相机/相册选图。');
+      cameraInputRef.current?.click();
+    }
+  };
+
+  const captureLiveFrame = async () => {
+    const video = videoRef.current;
+    if (!video || !video.videoWidth || !video.videoHeight) return;
+    const canvas = document.createElement('canvas');
+    const scale = Math.min(1, 1440 / Math.max(video.videoWidth, video.videoHeight));
+    canvas.width = Math.round(video.videoWidth * scale);
+    canvas.height = Math.round(video.videoHeight * scale);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
+    const [, base64Data = ''] = dataUrl.split(';base64,');
+    setPhotos((prev) =>
+      [
+        ...prev,
+        {
+          dataUrl,
+          mediaType: 'image/jpeg',
+          base64Data,
+          width: canvas.width,
+          height: canvas.height,
+          name: `camera-${Date.now().toString(36)}.jpg`,
+        },
+      ].slice(0, 4),
+    );
+    stopCamera();
+    showToast('已拍摄 1 张照片');
+  };
+
+  const handleSubmitPhotos = async () => {
+    if (photos.length === 0) return;
+    setBusy(true);
+    try {
+      stopCamera();
+      await createNotesFromPhotos({
+        title: photoTitle.trim() || undefined,
+        photos,
+        targetStage: photoStage,
+        instruction: photoInstruction.trim() || undefined,
+      });
+      setPhotos([]);
+      setPhotoTitle('');
+      setPhotoInstruction('');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div
+      onClick={handleClose}
+      className="no-print fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
+    >
+      {/* Visually hidden inputs (sr-only instead of display:none for Android WebView compatibility) */}
+      <input
+        ref={cameraInputRef}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        className="sr-only"
+        onChange={(e) => {
+          void handlePickPhotos(e.target.files);
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={galleryInputRef}
+        type="file"
+        accept="image/*"
+        multiple
+        className="sr-only"
+        onChange={(e) => {
+          void handlePickPhotos(e.target.files);
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={webFileInputRef}
+        type="file"
+        accept=".md,.txt,.json,.py,.ts,.tsx,.js,.rs,.png,.jpg,.jpeg,.webp"
+        multiple
+        className="sr-only"
+        onChange={(e) => {
+          void handleWebImportFiles(e.target.files);
+          e.target.value = '';
+        }}
+      />
+
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-xl max-h-[88dvh] flex flex-col rounded-3xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] shadow-2xl overflow-hidden"
+      >
+        {/* Header */}
+        <div className="px-5 py-4 border-b border-[var(--md-sys-color-outline-variant)] flex items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            {tab !== 'menu' && (
+              <button
+                type="button"
+                onClick={() => {
+                  stopCamera();
+                  setTab('menu');
+                }}
+                className="p-1.5 rounded-full hover:bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)]"
+                title="返回选择"
+              >
+                <ArrowLeft className="w-4 h-4" />
+              </button>
+            )}
+            <FolderPlus className="w-4 h-4 text-[var(--md-sys-color-primary)] shrink-0" />
+            <h2 className="text-sm font-semibold truncate">
+              {tab === 'menu' && `新建内容 / 导入资料 · ${doc.title}`}
+              {tab === 'canvas' && '新建空画布'}
+              {tab === 'sketch' && '新建空草图'}
+              {tab === 'import' && '导入学习资料'}
+              {tab === 'photo' && '拍照转笔记'}
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={handleClose}
+            className="p-1.5 rounded-full hover:bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)]"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+          {tab === 'menu' && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setPaperPattern('dot');
+                  setTab('canvas');
+                }}
+                className="group text-left p-4 rounded-2xl bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] hover:border-[var(--md-sys-color-primary)]/60 transition-all space-y-2"
+              >
+                <div className="w-10 h-10 rounded-2xl bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] flex items-center justify-center">
+                  <LayoutGrid className="w-5 h-5" />
+                </div>
+                <div className="text-sm font-semibold">新建空画布</div>
+                <p className="text-xs text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">
+                  无限画布自由编排 Markdown 卡片、公式、文本、插图与推演连线，AI 可随时读取并续写。
+                </p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setPaperPattern('grid');
+                  setTab('sketch');
+                }}
+                className="group text-left p-4 rounded-2xl bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] hover:border-amber-400/60 transition-all space-y-2"
+              >
+                <div className="w-10 h-10 rounded-2xl bg-amber-500/15 text-amber-300 flex items-center justify-center">
+                  <PenTool className="w-5 h-5" />
+                </div>
+                <div className="text-sm font-semibold">新建空草图</div>
+                <p className="text-xs text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">
+                  纯净网格/空白手写草稿纸，打开即激活画笔、直尺、荧光笔与几何图形，专心演算推导。
+                </p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setTab('import')}
+                className="group text-left p-4 rounded-2xl bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] hover:border-emerald-400/60 transition-all space-y-2"
+              >
+                <div className="w-10 h-10 rounded-2xl bg-emerald-500/15 text-emerald-300 flex items-center justify-center">
+                  <FileUp className="w-5 h-5" />
+                </div>
+                <div className="text-sm font-semibold">导入学习资料</div>
+                <p className="text-xs text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">
+                  导入 PDF / Word / PPT / Markdown / 图片或粘贴讲义，支持应用内阅读批注与 AI 精读。
+                </p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setTab('photo')}
+                className="group text-left p-4 rounded-2xl bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] hover:border-[var(--md-sys-color-tertiary)]/60 transition-all space-y-2"
+              >
+                <div className="w-10 h-10 rounded-2xl bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-tertiary)] flex items-center justify-center">
+                  <Camera className="w-5 h-5" />
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-sm font-semibold">拍照转笔记</span>
+                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]">
+                    AI 识图
+                  </span>
+                </div>
+                <p className="text-xs text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">
+                  拍摄板书、书页、手写稿或错题，AI 自动识别文字与公式，一键转成结构化画布 / 导图 / 词卡。
+                </p>
+              </button>
+            </div>
+          )}
+
+          {(tab === 'canvas' || tab === 'sketch') && (
+            <div className="space-y-4">
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-[var(--md-sys-color-on-surface-variant)]">
+                  {tab === 'sketch' ? '草图名称（可选）' : '画布名称（可选）'}
+                </label>
+                <input
+                  type="text"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder={tab === 'sketch' ? '例如：矩阵分解演算草图' : '例如：量子力学自由推导画布'}
+                  autoFocus
+                  className="w-full px-3.5 py-2.5 rounded-2xl text-sm bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] focus:border-[var(--md-sys-color-primary)] outline-none"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-[var(--md-sys-color-on-surface-variant)]">
+                  纸张底纹
+                </label>
+                <div className="grid grid-cols-4 gap-2">
+                  {PAPER_OPTIONS.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => setPaperPattern(p.id)}
+                      className={`p-2.5 rounded-2xl border flex flex-col items-center gap-1.5 transition-all ${
+                        paperPattern === p.id
+                          ? 'border-[var(--md-sys-color-primary)] bg-[var(--md-sys-color-primary-container)]/30'
+                          : 'border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)]'
+                      }`}
+                    >
+                      <span
+                        className={`w-10 h-8 rounded-xl paper-${doc.paperTheme} pattern-${p.id} border border-[var(--md-sys-color-outline-variant)]`}
+                      />
+                      <span className="text-xs">{p.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setTab('menu')}
+                  className="px-4 py-2 rounded-full text-xs border border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]"
+                >
+                  返回
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleCreateCanvasOrSketch(tab === 'sketch')}
+                  className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full text-xs font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90 disabled:opacity-50"
+                >
+                  {busy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>{tab === 'sketch' ? '立即开始手写草图' : '创建并进入画布'}</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {tab === 'import' && (
+            <div className="space-y-4">
+              <div className="p-4 rounded-2xl bg-[var(--md-sys-color-surface-container)] border border-dashed border-[var(--md-sys-color-outline-variant)] flex flex-col items-center text-center gap-2.5">
+                <Upload className="w-6 h-6 text-[var(--md-sys-color-primary)]" />
+                <div className="text-xs font-medium">
+                  导入本地 PDF / Word (.docx) / PPT (.pptx) / Markdown / 代码 / 图片
+                </div>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleNativeImport()}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90"
+                  >
+                    {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileUp className="w-3.5 h-3.5" />}
+                    <span>选择本地文件导入</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => webFileInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs border border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]"
+                  >
+                    <span>通用文件 / 图片选择</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="relative flex items-center justify-center">
+                <span className="h-px flex-1 bg-[var(--md-sys-color-outline-variant)]" />
+                <span className="px-3 text-[11px] text-[var(--md-sys-color-on-surface-variant)]">
+                  或者直接粘贴文字讲义
+                </span>
+                <span className="h-px flex-1 bg-[var(--md-sys-color-outline-variant)]" />
+              </div>
+
+              <form onSubmit={handlePasteSubmit} className="space-y-3">
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={pasteTitle}
+                    onChange={(e) => setPasteTitle(e.target.value)}
+                    placeholder="资料标题（例如：第 3 章讲义摘录）"
+                    className="flex-1 px-3 py-2 rounded-xl text-xs bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] outline-none focus:border-[var(--md-sys-color-primary)]"
+                  />
+                  <select
+                    value={pasteKind}
+                    onChange={(e) => setPasteKind(e.target.value as NotebookSource['kind'])}
+                    className="px-3 py-2 rounded-xl text-xs bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] outline-none"
+                  >
+                    <option value="note">笔记/讲义</option>
+                    <option value="pdf">论文/教材</option>
+                    <option value="code">代码片段</option>
+                    <option value="url">网页摘录</option>
+                  </select>
+                </div>
+                <textarea
+                  rows={4}
+                  value={pasteContent}
+                  onChange={(e) => setPasteContent(e.target.value)}
+                  placeholder="粘贴文本、Markdown 或公式内容，保存后 AI 可随时通过 read_study_file 读取..."
+                  className="w-full px-3 py-2 rounded-xl text-xs bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] outline-none focus:border-[var(--md-sys-color-primary)] resize-y"
+                />
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={!pasteTitle.trim() || !pasteContent.trim()}
+                    className="px-4 py-2 rounded-full text-xs font-medium bg-[var(--md-sys-color-secondary-container)] text-[var(--md-sys-color-on-secondary-container)] disabled:opacity-40"
+                  >
+                    保存为学习资料
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+
+          {tab === 'photo' && (
+            <div className="space-y-4">
+              {/* Camera / Gallery action row */}
+              {cameraActive ? (
+                <div className="relative rounded-2xl overflow-hidden bg-black border border-[var(--md-sys-color-outline-variant)]">
+                  <video ref={videoRef} autoPlay playsInline muted className="w-full max-h-64 object-cover" />
+                  <div className="absolute bottom-3 inset-x-0 flex items-center justify-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => void captureLiveFrame()}
+                      className="px-5 py-2 rounded-full text-xs font-semibold bg-white text-black shadow-xl hover:opacity-90 inline-flex items-center gap-1.5"
+                    >
+                      <Camera className="w-4 h-4" />
+                      <span>快门拍照</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={stopCamera}
+                      className="px-3.5 py-2 rounded-full text-xs bg-black/65 text-white border border-white/25"
+                    >
+                      取消取景
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => cameraInputRef.current?.click()}
+                    className="flex items-center justify-center gap-1.5 px-3.5 py-3 rounded-2xl text-xs font-medium bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] hover:opacity-90"
+                  >
+                    <Camera className="w-4 h-4" />
+                    <span>系统相机拍照</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void startLiveCamera()}
+                    className="flex items-center justify-center gap-1.5 px-3.5 py-3 rounded-2xl text-xs font-medium bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]"
+                  >
+                    <Video className="w-4 h-4 text-[var(--md-sys-color-primary)]" />
+                    <span>实时摄像头取景</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => galleryInputRef.current?.click()}
+                    className="flex items-center justify-center gap-1.5 px-3.5 py-3 rounded-2xl text-xs font-medium bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]"
+                  >
+                    <ImageIcon className="w-4 h-4 text-[var(--md-sys-color-tertiary)]" />
+                    <span>从相册 / 本地选图</span>
+                  </button>
+                </div>
+              )}
+
+              {cameraError && (
+                <div className="text-[11.5px] text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-xl px-3 py-2">
+                  {cameraError}
+                </div>
+              )}
+
+              {/* Photo previews */}
+              {photos.length > 0 && (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {photos.map((p, idx) => (
+                    <div
+                      key={`${p.name}-${idx}`}
+                      className="relative group rounded-xl overflow-hidden border border-[var(--md-sys-color-outline-variant)] bg-black/25 aspect-[4/3]"
+                    >
+                      <img src={p.dataUrl} alt={p.name} className="w-full h-full object-cover" />
+                      <button
+                        type="button"
+                        onClick={() => setPhotos((prev) => prev.filter((_, i) => i !== idx))}
+                        className="absolute top-1.5 right-1.5 p-1 rounded-full bg-black/70 text-white hover:bg-red-500 transition-colors"
+                        title="移除此照片"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Output format */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-[var(--md-sys-color-on-surface-variant)]">
+                  转换目标形态
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      { id: 'canvas', label: '自由画布笔记', icon: LayoutGrid },
+                      { id: 'mindmap', label: '思维导图', icon: GitFork },
+                      { id: 'flashcard', label: '知识小卡', icon: Layers },
+                    ] as const
+                  ).map((opt) => {
+                    const Icon = opt.icon;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setPhotoStage(opt.id)}
+                        className={`flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-2xl text-xs font-medium border transition-colors ${
+                          photoStage === opt.id
+                            ? 'border-[var(--md-sys-color-primary)] bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]'
+                            : 'border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)]'
+                        }`}
+                      >
+                        <Icon className="w-3.5 h-3.5" />
+                        <span>{opt.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <input
+                  type="text"
+                  value={photoTitle}
+                  onChange={(e) => setPhotoTitle(e.target.value)}
+                  placeholder="笔记标题（可选，留空自动命名）"
+                  className="w-full px-3.5 py-2 rounded-xl text-xs bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] outline-none focus:border-[var(--md-sys-color-primary)]"
+                />
+                <textarea
+                  rows={2}
+                  value={photoInstruction}
+                  onChange={(e) => setPhotoInstruction(e.target.value)}
+                  placeholder="补充整理要求（可选）：如“提取板书公式并补全推导”“识别错题并逐步骤讲解”"
+                  className="w-full px-3.5 py-2 rounded-xl text-xs bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] outline-none focus:border-[var(--md-sys-color-primary)] resize-none"
+                />
+                <div className="flex flex-wrap gap-1.5">
+                  {['整理板书与公式推导', '拍题识别并逐步解析', '提炼重点考点与易错点'].map((chip) => (
+                    <button
+                      key={chip}
+                      type="button"
+                      onClick={() => setPhotoInstruction(chip)}
+                      className="px-2.5 py-1 rounded-full text-[11px] bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-on-surface-variant)]"
+                    >
+                      {chip}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    stopCamera();
+                    setTab('menu');
+                  }}
+                  className="px-4 py-2 rounded-full text-xs border border-[var(--md-sys-color-outline-variant)]"
+                >
+                  返回
+                </button>
+                <button
+                  type="button"
+                  disabled={busy || photos.length === 0}
+                  onClick={() => void handleSubmitPhotos()}
+                  className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full text-xs font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90 disabled:opacity-40"
+                >
+                  {busy ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="w-3.5 h-3.5" />
+                  )}
+                  <span>开始识图并生成笔记 ({photos.length})</span>
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

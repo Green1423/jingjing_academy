@@ -1,0 +1,403 @@
+use crate::types::*;
+use crate::ChunkStream;
+use futures_util::StreamExt;
+use kernel_auth::ResolvedHeaders;
+use serde_json::{json, Value};
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
+
+fn chat_completions_url(base_url: &str) -> String {
+    let trimmed = base_url.trim_end_matches('/');
+    if trimmed.ends_with("/chat/completions") {
+        trimmed.to_string()
+    } else {
+        format!("{trimmed}/chat/completions")
+    }
+}
+
+pub fn serialize_openai_request(req: &GenerateRequest) -> Value {
+    let mut wire_messages: Vec<Value> = Vec::new();
+    for msg in &req.messages {
+        match msg.role {
+            MessageRole::System => {
+                let text = msg.plain_text();
+                if !text.trim().is_empty() {
+                    wire_messages.push(json!({ "role": "system", "content": text }));
+                }
+            }
+            MessageRole::Developer => {
+                let text = msg.plain_text();
+                if !text.trim().is_empty() {
+                    wire_messages.push(json!({ "role": "system", "content": text }));
+                }
+            }
+            MessageRole::User => {
+                let has_image = msg
+                    .content
+                    .iter()
+                    .any(|b| matches!(b, ContentBlock::Image { .. }));
+                if has_image {
+                    let parts: Vec<Value> = msg
+                        .content
+                        .iter()
+                        .filter_map(|b| match b {
+                            ContentBlock::Text { text } => {
+                                Some(json!({ "type": "text", "text": text }))
+                            }
+                            ContentBlock::Image {
+                                media_type,
+                                base64_data,
+                            } => Some(json!({
+                                "type": "image_url",
+                                "image_url": {
+                                    "url": format!("data:{media_type};base64,{base64_data}")
+                                }
+                            })),
+                            _ => None,
+                        })
+                        .collect();
+                    wire_messages.push(json!({ "role": "user", "content": parts }));
+                } else {
+                    wire_messages.push(json!({ "role": "user", "content": msg.plain_text() }));
+                }
+            }
+            MessageRole::Assistant => {
+                let mut text_parts = Vec::new();
+                let mut reasoning_parts = Vec::new();
+                let mut tool_calls = Vec::new();
+                for block in &msg.content {
+                    match block {
+                        ContentBlock::Text { text } => text_parts.push(text.as_str()),
+                        ContentBlock::Reasoning { text, .. } => reasoning_parts.push(text.as_str()),
+                        ContentBlock::ToolCall {
+                            id,
+                            name,
+                            arguments,
+                        } => {
+                            tool_calls.push(json!({
+                                "id": id,
+                                "type": "function",
+                                "function": { "name": name, "arguments": arguments }
+                            }));
+                        }
+                        ContentBlock::Image { .. } => {}
+                    }
+                }
+                let mut obj = json!({
+                    "role": "assistant",
+                    "content": if text_parts.is_empty() { Value::Null } else { json!(text_parts.join("\n")) }
+                });
+                if !reasoning_parts.is_empty() {
+                    obj["reasoning_content"] = json!(reasoning_parts.join("\n"));
+                }
+                if !tool_calls.is_empty() {
+                    obj["tool_calls"] = Value::Array(tool_calls);
+                }
+                wire_messages.push(obj);
+            }
+            MessageRole::Tool => {
+                wire_messages.push(json!({
+                    "role": "tool",
+                    "tool_call_id": msg.tool_call_id.clone().unwrap_or_default(),
+                    "content": msg.plain_text()
+                }));
+            }
+        }
+    }
+
+    let mut body = json!({
+        "model": req.model,
+        "max_tokens": req.max_tokens,
+        "stream": true,
+        "stream_options": { "include_usage": true },
+        "messages": wire_messages
+    });
+
+    if !req.tools.is_empty() {
+        let tools: Vec<Value> = req
+            .tools
+            .iter()
+            .map(|t| {
+                json!({
+                    "type": "function",
+                    "function": {
+                        "name": t.name,
+                        "description": t.description,
+                        "parameters": t.parameters
+                    }
+                })
+            })
+            .collect();
+        body["tools"] = Value::Array(tools);
+    }
+
+    match req.reasoning_effort {
+        ReasoningEffort::Off => {}
+        ReasoningEffort::Minimal => {
+            body["reasoning_effort"] = json!("minimal");
+        }
+        ReasoningEffort::Low => {
+            body["reasoning_effort"] = json!("low");
+        }
+        ReasoningEffort::Medium => {
+            body["reasoning_effort"] = json!("medium");
+        }
+        ReasoningEffort::High => {
+            body["reasoning_effort"] = json!("high");
+        }
+        ReasoningEffort::Xhigh => {
+            body["reasoning_effort"] = json!("xhigh");
+        }
+        ReasoningEffort::Max => {
+            body["reasoning_effort"] = json!("max");
+        }
+    }
+
+    body
+}
+
+pub fn parse_openai_sse_data(data: &str) -> Result<Vec<StreamChunk>, LlmError> {
+    if data.trim() == "[DONE]" {
+        return Ok(vec![]);
+    }
+    let val: Value = serde_json::from_str(data)
+        .map_err(|e| LlmError::new(LlmFailureCode::InvalidRequest, format!("Bad OpenAI SSE: {e}")))?;
+
+    let mut out = Vec::new();
+    if let Some(u) = val.get("usage") {
+        let prompt_tokens = u.get("prompt_tokens").and_then(|v| v.as_u64()).unwrap_or(0);
+        let cache_read = u
+            .pointer("/prompt_tokens_details/cached_tokens")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        let completion_tokens = u
+            .get("completion_tokens")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        let reasoning_tokens = u
+            .pointer("/completion_tokens_details/reasoning_tokens")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        out.push(StreamChunk::Usage {
+            usage: TokenUsage {
+                input_tokens: prompt_tokens.saturating_sub(cache_read),
+                output_tokens: completion_tokens,
+                cache_read_tokens: cache_read,
+                cache_write_tokens: 0,
+                reasoning_tokens,
+            },
+        });
+    }
+
+    if let Some(choice) = val.pointer("/choices/0") {
+        if let Some(delta) = choice.get("delta") {
+            if let Some(r) = delta
+                .get("reasoning_content")
+                .or_else(|| delta.get("reasoning"))
+                .and_then(|v| v.as_str())
+            {
+                if !r.is_empty() {
+                    out.push(StreamChunk::ReasoningDelta {
+                        index: 0,
+                        delta: r.to_string(),
+                    });
+                }
+            }
+            if let Some(c) = delta.get("content").and_then(|v| v.as_str()) {
+                if !c.is_empty() {
+                    out.push(StreamChunk::TextDelta {
+                        index: 1,
+                        delta: c.to_string(),
+                    });
+                }
+            }
+            if let Some(tcs) = delta.get("tool_calls").and_then(|v| v.as_array()) {
+                for tc in tcs {
+                    let idx = 2 + tc.get("index").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                    if let (Some(id), Some(name)) = (
+                        tc.get("id").and_then(|v| v.as_str()),
+                        tc.pointer("/function/name").and_then(|v| v.as_str()),
+                    ) {
+                        if !id.is_empty() && !name.is_empty() {
+                            out.push(StreamChunk::ToolCallStart {
+                                index: idx,
+                                id: id.to_string(),
+                                name: name.to_string(),
+                            });
+                        }
+                    }
+                    if let Some(args) = tc.pointer("/function/arguments").and_then(|v| v.as_str()) {
+                        if !args.is_empty() {
+                            out.push(StreamChunk::ToolCallDelta {
+                                index: idx,
+                                arguments_delta: args.to_string(),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(fr) = choice.get("finish_reason").and_then(|v| v.as_str()) {
+            let reason = match fr {
+                "tool_calls" => FinishReason::ToolCalls,
+                "length" => FinishReason::MaxTokens,
+                _ => FinishReason::Stop,
+            };
+            out.push(StreamChunk::Finish { reason });
+        }
+    }
+
+    Ok(out)
+}
+
+pub async fn stream_openai_completions(
+    http: reqwest::Client,
+    base_url: String,
+    auth: ResolvedHeaders,
+    request: GenerateRequest,
+    cancel: CancellationToken,
+) -> Result<ChunkStream, LlmError> {
+    let url = chat_completions_url(&base_url);
+    let body = serialize_openai_request(&request);
+
+    let mut req = http
+        .post(&url)
+        .header("content-type", "application/json")
+        .header("user-agent", "JingJingAcademy/0.1.0");
+    for (k, v) in auth.headers {
+        req = req.header(k, v);
+    }
+
+    let resp = tokio::select! {
+        _ = cancel.cancelled() => return Err(LlmError::new(LlmFailureCode::Aborted, "Aborted")),
+        res = req.json(&body).send() => res.map_err(|e| LlmError::new(LlmFailureCode::Transport, e.to_string()))?,
+    };
+
+    let status = resp.status();
+    if !status.is_success() {
+        let err_text = resp.text().await.unwrap_or_default();
+        let code = match status.as_u16() {
+            401 | 403 => LlmFailureCode::Auth,
+            402 => LlmFailureCode::Quota,
+            429 => LlmFailureCode::RateLimit,
+            s if s >= 500 => LlmFailureCode::Server,
+            _ => LlmFailureCode::InvalidRequest,
+        };
+        return Err(LlmError::new(code, format!("HTTP {status}: {err_text}")));
+    }
+
+    let (tx, rx) = mpsc::channel::<Result<StreamChunk, LlmError>>(64);
+    let mut byte_stream = resp.bytes_stream();
+
+    tokio::spawn(async move {
+        let mut raw_buf: Vec<u8> = Vec::new();
+        let mut finished = false;
+        loop {
+            let next_item = tokio::select! {
+                _ = cancel.cancelled() => {
+                    let _ = tx.send(Err(LlmError::new(LlmFailureCode::Aborted, "Aborted"))).await;
+                    break;
+                }
+                item = byte_stream.next() => item,
+            };
+            match next_item {
+                Some(Ok(bytes)) => {
+                    raw_buf.extend_from_slice(&bytes);
+                    while let Some(pos) = raw_buf.iter().position(|&b| b == b'\n') {
+                        let mut line_bytes: Vec<u8> = raw_buf.drain(..=pos).collect();
+                        if line_bytes.ends_with(b"\n") {
+                            line_bytes.pop();
+                        }
+                        if line_bytes.ends_with(b"\r") {
+                            line_bytes.pop();
+                        }
+                        let line = String::from_utf8_lossy(&line_bytes).trim().to_string();
+                        if let Some(rest) = line.strip_prefix("data:") {
+                            let data = rest.trim();
+                            if data == "[DONE]" {
+                                if !finished {
+                                    let _ = tx
+                                        .send(Ok(StreamChunk::Finish {
+                                            reason: FinishReason::Stop,
+                                        }))
+                                        .await;
+                                    finished = true;
+                                }
+                                continue;
+                            }
+                            match parse_openai_sse_data(data) {
+                                Ok(chunks) => {
+                                    for c in chunks {
+                                        if matches!(c, StreamChunk::Finish { .. }) {
+                                            finished = true;
+                                        }
+                                        if tx.send(Ok(c)).await.is_err() {
+                                            return;
+                                        }
+                                    }
+                                }
+                                Err(e) => {
+                                    let _ = tx.send(Err(e)).await;
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                }
+                Some(Err(e)) => {
+                    let _ = tx
+                        .send(Err(LlmError::new(LlmFailureCode::Transport, e.to_string())))
+                        .await;
+                    break;
+                }
+                None => {
+                    if !raw_buf.is_empty() {
+                        let line = String::from_utf8_lossy(&raw_buf).trim().to_string();
+                        if let Some(rest) = line.strip_prefix("data:") {
+                            let data = rest.trim();
+                            if data != "[DONE]" {
+                                if let Ok(chunks) = parse_openai_sse_data(data) {
+                                    for c in chunks {
+                                        if matches!(c, StreamChunk::Finish { .. }) {
+                                            finished = true;
+                                        }
+                                        if tx.send(Ok(c)).await.is_err() {
+                                            return;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if !finished {
+                        let _ = tx
+                            .send(Ok(StreamChunk::Finish {
+                                reason: FinishReason::Stop,
+                            }))
+                            .await;
+                    }
+                    break;
+                }
+            }
+        }
+    });
+
+    let stream = futures_util::stream::unfold(rx, |mut rx| async move {
+        rx.recv().await.map(|item| (item, rx))
+    });
+    Ok(Box::pin(stream))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_openai_reasoning_and_tool_calls() {
+        let chunks = parse_openai_sse_data(
+            r#"{"choices":[{"delta":{"reasoning_content":"思考中","content":"你好","tool_calls":[{"index":0,"id":"tc_1","function":{"name":"commit_step","arguments":"{\"summary\":\"Step 1\"}"}}]}}]}"#,
+        )
+        .unwrap();
+        assert_eq!(chunks.len(), 4);
+    }
+}
