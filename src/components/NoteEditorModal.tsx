@@ -148,13 +148,13 @@ export const NoteEditorModal: React.FC = () => {
                 </button>
               </div>
               <div className="p-4 flex flex-col gap-2 overflow-y-auto">
-                <div className="text-[11px] font-medium text-[var(--md-sys-color-on-surface-variant)]">
+                <div className="text-jj-11 font-medium text-[var(--md-sys-color-on-surface-variant)]">
                   图片说明 / 笔记备注（支持 Markdown 与 $LaTeX$）
                 </div>
                 <textarea
                   value={imgCaption}
                   onChange={(e) => setImgCaption(e.target.value)}
-                  className="flex-1 w-full p-3 rounded-2xl bg-[var(--md-sys-color-surface-container)] text-[13.5px] leading-relaxed outline-none resize-none"
+                  className="flex-1 w-full p-3 rounded-2xl bg-[var(--md-sys-color-surface-container)] text-jj-13-5 leading-relaxed outline-none resize-none"
                   placeholder="为这张图片写下要点说明、公式推导或批注..."
                 />
               </div>
@@ -162,18 +162,18 @@ export const NoteEditorModal: React.FC = () => {
           ) : (
             <div className="flex-1 grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-[var(--md-sys-color-outline-variant)] overflow-hidden">
               <div className="p-4 flex flex-col overflow-y-auto">
-                <div className="text-[11px] font-medium text-[var(--md-sys-color-on-surface-variant)] mb-2">
+                <div className="text-jj-11 font-medium text-[var(--md-sys-color-on-surface-variant)] mb-2">
                   Markdown / LaTeX 源码编辑
                 </div>
                 <textarea
                   value={rawMd}
                   onChange={(e) => setRawMd(e.target.value)}
-                  className="flex-1 w-full bg-transparent text-[13.5px] font-mono leading-relaxed outline-none resize-none"
+                  className="flex-1 w-full bg-transparent text-jj-13-5 font-mono leading-relaxed outline-none resize-none"
                   placeholder="支持 Markdown、$行内公式$ 与 $$块级公式$$"
                 />
               </div>
               <div className="p-4 overflow-y-auto bg-[var(--md-sys-color-surface)]/55">
-                <div className="text-[11px] font-medium text-[var(--md-sys-color-on-surface-variant)] mb-2">
+                <div className="text-jj-11 font-medium text-[var(--md-sys-color-on-surface-variant)] mb-2">
                   实时 KaTeX 渲染预览
                 </div>
                 <MathMarkdown content={rawMd} />

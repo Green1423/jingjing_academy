@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { AlertTriangle, Check, ShieldAlert, ShieldCheck, Terminal, X } from 'lucide-react';
+import { AlertTriangle, Check, Info, ShieldAlert, Terminal, X } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import type { CommandRisk } from '@/types/models';
 
@@ -30,8 +30,8 @@ const RISK_META: Record<
 };
 
 /**
- * DSH-style interactive command approval banner (`dsh-user-approval` semantics).
- * Shown above the composer whenever the permission interceptor halts a local shell command.
+ * 自定义命令审批卡片：当命令审批网关的启发式判定要求确认时显示在输入框上方。
+ * 判定只基于命令字符串（不是 OS 沙箱）；一次批准只对当前请求生效。
  */
 export const CommandApprovalCard: React.FC = () => {
   const { pendingApproval, respondCommandApproval } = useAcademyStore();
@@ -40,7 +40,6 @@ export const CommandApprovalCard: React.FC = () => {
   if (!pendingApproval) return null;
 
   const meta = RISK_META[pendingApproval.risk] ?? RISK_META['workspace-mutation'];
-  const allowSessionAllowed = pendingApproval.risk !== 'destructive';
 
   return (
     <div
@@ -53,33 +52,40 @@ export const CommandApprovalCard: React.FC = () => {
           ) : (
             <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
           )}
-          <span className="font-semibold text-[13px] text-[var(--md-sys-color-on-surface)]">
+          <span className="font-semibold text-jj-13 text-[var(--md-sys-color-on-surface)]">
             命令执行权限审批
           </span>
-          <span className={`px-2 py-0.5 rounded-full text-[10.5px] border ${meta.badgeClass}`}>
+          <span className={`px-2 py-0.5 rounded-full text-jj-10-5 border ${meta.badgeClass}`}>
             {meta.label}
           </span>
         </div>
-        <span className="font-mono text-[10.5px] text-[var(--md-sys-color-on-surface-variant)]">
+        <span className="font-mono text-jj-10-5 text-[var(--md-sys-color-on-surface-variant)]">
           规则：{pendingApproval.matchedRule}
         </span>
       </div>
 
-      <p className="text-[11.5px] text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">
+      <p className="text-jj-11-5 text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">
         {pendingApproval.reason}
       </p>
 
       <div className="rounded-xl bg-black/35 border border-white/10 p-2.5 space-y-1">
-        <div className="flex items-center gap-1.5 text-[10.5px] text-[var(--md-sys-color-on-surface-variant)]">
+        <div className="flex items-center gap-1.5 text-jj-10-5 text-[var(--md-sys-color-on-surface-variant)]">
           <Terminal className="w-3 h-3 shrink-0" />
           <span className="truncate font-mono" title={pendingApproval.cwd}>
             {pendingApproval.cwd}
           </span>
         </div>
-        <pre className="font-mono text-[12px] text-[var(--md-sys-color-on-surface)] whitespace-pre-wrap break-all select-text">
+        <pre className="font-mono text-jj-12 text-[var(--md-sys-color-on-surface)] whitespace-pre-wrap break-all select-text">
           {pendingApproval.command}
         </pre>
       </div>
+
+      <p className="flex items-start gap-1.5 text-jj-10-5 text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">
+        <Info className="w-3.5 h-3.5 shrink-0 mt-px opacity-80" />
+        <span>
+          仅对本次请求生效。只读判定基于命令字符串，不代表安全隔离；批准后命令以当前用户权限执行。
+        </span>
+      </p>
 
       <div className="flex items-center gap-2 flex-wrap pt-0.5">
         <button
@@ -91,25 +97,13 @@ export const CommandApprovalCard: React.FC = () => {
           <span>允许本次执行</span>
         </button>
 
-        {allowSessionAllowed && pendingApproval.prefixKey && (
-          <button
-            type="button"
-            onClick={() => void respondCommandApproval({ outcome: 'allowed-session' })}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full font-medium bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] hover:opacity-90"
-            title={`本会话自动放行前缀为 ${pendingApproval.prefixKey} 的非破坏性命令`}
-          >
-            <ShieldCheck className="w-3.5 h-3.5" />
-            <span>本会话记住 `{pendingApproval.prefixKey}`</span>
-          </button>
-        )}
-
         <div className="flex items-center gap-1.5 ml-auto flex-1 sm:flex-initial justify-end min-w-[160px]">
           <input
             type="text"
             value={rejectReason}
             onChange={(e) => setRejectReason(e.target.value)}
             placeholder="拒绝原因（可选）"
-            className="w-28 sm:w-36 px-2.5 py-1.5 rounded-full text-[11px] bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] outline-none"
+            className="w-28 sm:w-36 px-2.5 py-1.5 rounded-full text-jj-11 bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] outline-none"
           />
           <button
             type="button"

@@ -13,6 +13,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { InlineMath, MathMarkdown } from '@/components/MathMarkdown';
+import { SHADOW_CLASSES } from '@/theme/palette';
 import { CanvasCardHandles } from './CanvasCardHandles';
 import type { StudyFlowNode } from './types';
 
@@ -32,8 +33,8 @@ export const StudyCardNode: React.FC<NodeProps<StudyFlowNode>> = ({ data }) => {
   const isLightPaper = paperTheme === 'light';
 
   const cardSurface = isLightPaper
-    ? 'bg-white text-[#1c1b1f] border-black/10 shadow-[0_6px_20px_rgba(0,0,0,0.06)]'
-    : 'bg-[#1f2124] text-[#e7e5e7] border-white/10 shadow-[0_10px_28px_rgba(0,0,0,0.42)]';
+    ? `bg-white text-jj-ink border-black/10 ${SHADOW_CLASSES.cardLight}`
+    : `bg-jj-slate text-jj-mist border-white/10 ${SHADOW_CLASSES.cardDark}`;
 
   const stripColor =
     card.digestion === 'internalized'
@@ -41,11 +42,11 @@ export const StudyCardNode: React.FC<NodeProps<StudyFlowNode>> = ({ data }) => {
       : 'bg-[var(--md-sys-color-tertiary)]';
 
   const focusRing = isSearchMatch
-    ? 'ring-2 ring-amber-400 shadow-[0_0_28px_rgba(245,158,11,0.35)]'
+    ? `ring-2 ring-amber-400 ${SHADOW_CLASSES.searchAmber}`
     : isSelected
-      ? 'ring-2 ring-[var(--md-sys-color-tertiary)] shadow-[0_0_26px_rgba(245,180,90,0.28)]'
+      ? `ring-2 ring-[var(--md-sys-color-tertiary)] ${SHADOW_CLASSES.selectedAmber}`
       : isFocused
-        ? 'ring-2 ring-[var(--md-sys-color-primary)] shadow-[0_0_32px_rgba(138,180,248,0.28)]'
+        ? `ring-2 ring-[var(--md-sys-color-primary)] ${SHADOW_CLASSES.focusBlue}`
         : '';
 
   const dimmed =
@@ -54,8 +55,8 @@ export const StudyCardNode: React.FC<NodeProps<StudyFlowNode>> = ({ data }) => {
   // Lightweight floating Text Box card
   if (card.kind === 'text') {
     const textBg = isLightPaper
-      ? 'bg-white/75 text-[#1c1b1f] border-black/10'
-      : 'bg-[#1f2124]/70 text-[#e7e5e7] border-white/10';
+      ? 'bg-white/75 text-jj-ink border-black/10'
+      : 'bg-jj-slate/70 text-jj-mist border-white/10';
     return (
       <div
         data-ctx-card-id={card.id}
@@ -80,11 +81,11 @@ export const StudyCardNode: React.FC<NodeProps<StudyFlowNode>> = ({ data }) => {
         </button>
 
         {card.title && card.title !== '文本' && (
-          <div className="text-[13px] font-semibold mb-1 pr-6 opacity-90">
+          <div className="text-jj-13 font-semibold mb-1 pr-6 opacity-90">
             <InlineMath text={card.title} />
           </div>
         )}
-        <MathMarkdown content={card.markdown} className="text-[13.5px] leading-relaxed" />
+        <MathMarkdown content={card.markdown} className="text-jj-13-5 leading-relaxed" />
       </div>
     );
   }
@@ -118,12 +119,12 @@ export const StudyCardNode: React.FC<NodeProps<StudyFlowNode>> = ({ data }) => {
         )}
         <div className="px-3.5 py-2.5 flex items-center justify-between gap-2 border-t border-white/10">
           <div className="min-w-0">
-            <div className="text-[12.5px] font-medium truncate flex items-center gap-1.5">
+            <div className="text-jj-12-5 font-medium truncate flex items-center gap-1.5">
               <ImageIcon className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)] shrink-0" />
               <span className="truncate">{card.title}</span>
             </div>
             {captionText && (
-              <div className="text-[11.5px] opacity-75 mt-0.5 line-clamp-2">{captionText}</div>
+              <div className="text-jj-11-5 opacity-75 mt-0.5 line-clamp-2">{captionText}</div>
             )}
           </div>
           <button
@@ -163,7 +164,7 @@ export const StudyCardNode: React.FC<NodeProps<StudyFlowNode>> = ({ data }) => {
 
       <div className="pl-4 pr-3.5 py-3 space-y-2">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 text-[11px] opacity-80">
+          <div className="flex items-center gap-1.5 text-jj-11 opacity-80">
             {card.kind === 'note' && <FileText className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)]" />}
             {card.kind === 'clip' && <Link2 className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)]" />}
             {card.kind === 'live' && <HelpCircle className="w-3.5 h-3.5 text-emerald-400" />}
@@ -175,7 +176,7 @@ export const StudyCardNode: React.FC<NodeProps<StudyFlowNode>> = ({ data }) => {
                 e.stopPropagation();
                 onToggleDigestion(card.id);
               }}
-              className={`px-2 py-0.5 rounded-full text-[10.5px] font-medium flex items-center gap-1 transition-colors ${
+              className={`px-2 py-0.5 rounded-full text-jj-10-5 font-medium flex items-center gap-1 transition-colors ${
                 card.digestion === 'internalized'
                   ? 'bg-[var(--md-sys-color-mastery-container)] text-[var(--md-sys-color-mastery)]'
                   : 'bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-tertiary)]'
@@ -190,7 +191,7 @@ export const StudyCardNode: React.FC<NodeProps<StudyFlowNode>> = ({ data }) => {
               <span>{card.digestion === 'internalized' ? '已内化' : 'AI 初稿'}</span>
             </button>
             {card.stepBadge ? (
-              <span className="px-1.5 py-0.2 rounded-full text-[10px] font-mono bg-white/8 text-[var(--md-sys-color-on-surface-variant)]">
+              <span className="px-1.5 py-0.2 rounded-full text-jj-10 font-mono bg-white/8 text-[var(--md-sys-color-on-surface-variant)]">
                 S{card.stepBadge}
               </span>
             ) : null}
@@ -198,7 +199,7 @@ export const StudyCardNode: React.FC<NodeProps<StudyFlowNode>> = ({ data }) => {
 
           <div className="flex items-center gap-1.5">
             {card.sourceAnchor && (
-              <span className="px-2 py-0.5 rounded-full text-[10.5px] bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]">
+              <span className="px-2 py-0.5 rounded-full text-jj-10-5 bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]">
                 {card.sourceAnchor}
               </span>
             )}
@@ -218,11 +219,11 @@ export const StudyCardNode: React.FC<NodeProps<StudyFlowNode>> = ({ data }) => {
           </div>
         </div>
 
-        <h3 className="text-[15px] font-semibold tracking-tight leading-snug">
+        <h3 className="text-jj-15 font-semibold tracking-tight leading-snug">
           <InlineMath text={card.title} />
         </h3>
 
-        <MathMarkdown content={card.markdown} className="text-[12.5px] opacity-90" />
+        <MathMarkdown content={card.markdown} className="text-jj-12-5 opacity-90" />
 
         {(card.kind === 'mindmap' || card.kind === 'slide-stage') && (
           <div className="pt-1 flex justify-end">
@@ -232,7 +233,7 @@ export const StudyCardNode: React.FC<NodeProps<StudyFlowNode>> = ({ data }) => {
                 e.stopPropagation();
                 onOpenSubView(card.kind);
               }}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] hover:opacity-90"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-jj-11 font-medium bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] hover:opacity-90"
             >
               <Play className="w-3 h-3 fill-current" />
               <span>{card.kind === 'mindmap' ? '打开导图视图' : '编辑 / 导出 Slide'}</span>

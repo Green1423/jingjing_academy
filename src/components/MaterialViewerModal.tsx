@@ -37,6 +37,7 @@ import {
   type RulerState,
 } from '@/components/CanvasRulerOverlay';
 import { MathMarkdown } from '@/components/MathMarkdown';
+import { FIXED_COLORS } from '@/theme/palette';
 
 /**
  * Full In-App Study Material Reader & Annotator:
@@ -156,7 +157,7 @@ export const MaterialViewerModal: React.FC = () => {
         if (!ctx) return;
         canvas.width = Math.max(1, Math.floor(viewport.width));
         canvas.height = Math.max(1, Math.floor(viewport.height));
-        ctx.fillStyle = '#FFFFFF';
+        ctx.fillStyle = FIXED_COLORS.white;
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         const renderTask = page.render({ canvasContext: ctx, viewport, canvas });
         pdfRenderTaskRef.current = renderTask;
@@ -213,7 +214,7 @@ export const MaterialViewerModal: React.FC = () => {
       xPct,
       yPct,
       text: '',
-      color: '#f2b84b',
+      color: FIXED_COLORS.amber,
       createdAt: new Date().toISOString(),
     };
     scheduleSave({
@@ -259,7 +260,7 @@ export const MaterialViewerModal: React.FC = () => {
       out.height = sh;
       const ctx = out.getContext('2d');
       if (!ctx) return null;
-      ctx.fillStyle = '#FFFFFF';
+      ctx.fillStyle = FIXED_COLORS.white;
       ctx.fillRect(0, 0, sw, sh);
       ctx.drawImage(srcCanvas, sx, sy, sw, sh, 0, 0, sw, sh);
       const dataUrl = out.toDataURL('image/jpeg', 0.9);
@@ -341,7 +342,7 @@ export const MaterialViewerModal: React.FC = () => {
                 {payload?.source.title ?? '打开学习资料...'}
               </Dialog.Title>
               {payload && (
-                <span className="px-2 py-0.5 rounded-full text-[10.5px] uppercase font-mono bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)]">
+                <span className="px-2 py-0.5 rounded-full text-jj-10-5 uppercase font-mono bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)]">
                   {payload.renderKind}
                 </span>
               )}
@@ -439,7 +440,7 @@ export const MaterialViewerModal: React.FC = () => {
                 >
                   <ZoomOut className="w-3.5 h-3.5" />
                 </button>
-                <span className="text-[11px] font-mono px-1.5">{Math.round(zoom * 100)}%</span>
+                <span className="text-jj-11 font-mono px-1.5">{Math.round(zoom * 100)}%</span>
                 <button
                   type="button"
                   onClick={() => setZoom((z) => Math.min(2.4, +(z + 0.15).toFixed(2)))}
@@ -482,7 +483,7 @@ export const MaterialViewerModal: React.FC = () => {
           {/* Document Viewport with Per-Page Ink + Sticky Note Layer */}
           <div
             ref={viewportScrollRef}
-            className="flex-1 overflow-auto p-4 md:p-8 flex justify-center items-start bg-[#0f1013]"
+            className="flex-1 overflow-auto p-4 md:p-8 flex justify-center items-start bg-jj-obsidian"
           >
             {loading ? (
               <div className="my-auto flex items-center gap-2 text-sm text-[var(--md-sys-color-on-surface-variant)]">
@@ -497,7 +498,7 @@ export const MaterialViewerModal: React.FC = () => {
               <div
                 ref={stageContainerRef}
                 onClick={handleStageClickForNote}
-                className={`relative shadow-2xl rounded-2xl overflow-hidden bg-[#FAF9F6] text-[#1C1B1F] ${
+                className={`relative shadow-2xl rounded-2xl overflow-hidden bg-jj-paper text-jj-ink ${
                   placingNote ? 'cursor-copy' : captureMode ? 'cursor-crosshair select-none' : ''
                 }`}
               >
@@ -521,25 +522,25 @@ export const MaterialViewerModal: React.FC = () => {
                       width: `${Math.round(860 * zoom)}px`,
                       minHeight: `${Math.round(484 * zoom)}px`,
                     }}
-                    className="p-10 md:p-14 flex flex-col justify-between bg-[#FAF9F6] text-[#1C1B1F]"
+                    className="p-10 md:p-14 flex flex-col justify-between bg-jj-paper text-jj-ink"
                   >
                     <div className="space-y-4">
-                      <div className="text-xs font-mono text-[#365899] uppercase tracking-wider">
+                      <div className="text-xs font-mono text-jj-cobalt uppercase tracking-wider">
                         Slide {currentSection.index} / {totalPages}
                       </div>
                       <h2 className="text-2xl md:text-3xl font-bold leading-snug">
                         {currentSection.title}
                       </h2>
-                      <div className="space-y-2.5 text-[15px] leading-relaxed">
+                      <div className="space-y-2.5 text-jj-15 leading-relaxed">
                         {currentSection.blocks.slice(1).map((b, bi) => (
-                          <p key={bi} className="pl-3 border-l-2 border-[#365899]/30">
+                          <p key={bi} className="pl-3 border-l-2 border-jj-cobalt/30">
                             {b}
                           </p>
                         ))}
                       </div>
                     </div>
                     {currentSection.notes && (
-                      <div className="mt-8 pt-4 border-t border-black/10 text-xs text-[#575F72]">
+                      <div className="mt-8 pt-4 border-t border-black/10 text-xs text-jj-slate-text">
                         <strong>演讲者备注：</strong>
                         {currentSection.notes}
                       </div>
@@ -549,14 +550,14 @@ export const MaterialViewerModal: React.FC = () => {
                   /* 4. Word Paginated Document Viewer */
                   <div
                     style={{ width: `${Math.round(760 * zoom)}px`, minHeight: '840px' }}
-                    className="p-10 md:p-14 space-y-4 bg-[#FAF9F6] text-[#1C1B1F]"
+                    className="p-10 md:p-14 space-y-4 bg-jj-paper text-jj-ink"
                   >
-                    <div className="text-xs text-[#575F72] border-b border-black/10 pb-2 flex justify-between">
+                    <div className="text-xs text-jj-slate-text border-b border-black/10 pb-2 flex justify-between">
                       <span>{payload.source.title}</span>
                       <span>第 {currentSection.index} / {totalPages} 页</span>
                     </div>
                     {currentSection.blocks.map((para, pi) => (
-                      <p key={pi} className="text-[15px] leading-[1.85] text-[#1C1B1F]">
+                      <p key={pi} className="text-jj-15 leading-[1.85] text-jj-ink">
                         {para}
                       </p>
                     ))}
@@ -565,11 +566,11 @@ export const MaterialViewerModal: React.FC = () => {
                   /* 5. Markdown / Text / Code Viewer */
                   <div
                     style={{ width: `${Math.round(780 * zoom)}px`, minHeight: '620px' }}
-                    className="p-8 md:p-12 bg-[#FAF9F6] text-[#1C1B1F] slide-paper-scope"
+                    className="p-8 md:p-12 bg-jj-paper text-jj-ink slide-paper-scope"
                   >
                     <MathMarkdown
                       content={currentSection?.blocks.join('\n\n') ?? payload.source.content}
-                      className="text-[#1C1B1F]"
+                      className="text-jj-ink"
                     />
                   </div>
                 )}
@@ -620,7 +621,7 @@ export const MaterialViewerModal: React.FC = () => {
                           width: Math.abs(captureDrag.curX - captureDrag.startX),
                           height: Math.abs(captureDrag.curY - captureDrag.startY),
                         }}
-                        className="absolute border-2 border-[#365899] bg-[#365899]/20 rounded-lg pointer-events-none"
+                        className="absolute border-2 border-jj-cobalt bg-jj-cobalt/20 rounded-lg pointer-events-none"
                       />
                     )}
                   </div>
@@ -658,9 +659,9 @@ export const MaterialViewerModal: React.FC = () => {
                       className="absolute z-30"
                     >
                       {isEditing ? (
-                        <div className="w-56 p-2.5 rounded-2xl bg-[#FFF8E1] text-[#3B2600] border border-[#D99B26]/60 shadow-xl space-y-2 text-xs">
+                        <div className="w-56 p-2.5 rounded-2xl bg-jj-cream text-jj-brown-ink border border-jj-gold/60 shadow-xl space-y-2 text-xs">
                           <div className="flex items-center justify-between">
-                            <span className="font-semibold flex items-center gap-1 text-[11px]">
+                            <span className="font-semibold flex items-center gap-1 text-jj-11">
                               <StickyNote className="w-3 h-3" />
                               <span>页内批注</span>
                             </span>
@@ -703,14 +704,14 @@ export const MaterialViewerModal: React.FC = () => {
                               });
                             }}
                             placeholder="写下你的批注与疑问..."
-                            className="w-full p-1.5 rounded-lg bg-white/80 border border-[#D99B26]/40 outline-none resize-none text-xs"
+                            className="w-full p-1.5 rounded-lg bg-white/80 border border-jj-gold/40 outline-none resize-none text-xs"
                           />
                         </div>
                       ) : (
                         <button
                           type="button"
                           onClick={() => setEditingNoteId(note.id)}
-                          className="max-w-[180px] px-2.5 py-1 rounded-full bg-[#F2B84B] text-[#2A1B00] text-[11px] font-medium shadow-lg flex items-center gap-1 hover:scale-105 transition-transform"
+                          className="max-w-[180px] px-2.5 py-1 rounded-full bg-jj-amber text-jj-amber-ink-deep text-jj-11 font-medium shadow-lg flex items-center gap-1 hover:scale-105 transition-transform"
                         >
                           <StickyNote className="w-3 h-3 shrink-0" />
                           <span className="truncate">{note.text || '点击填写批注'}</span>

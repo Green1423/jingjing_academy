@@ -4,7 +4,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use tokio::sync::{oneshot, RwLock};
 
-/// Mirrors `deepseek-harness` `dsh-sandbox-policy` SandboxMode.
+/// Internal classification knob for the heuristic command classifier. It is NOT an
+/// OS sandbox: no filesystem/network/process isolation is installed for any variant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum SandboxMode {
@@ -13,7 +14,8 @@ pub enum SandboxMode {
     DangerFullAccess,
 }
 
-/// Mirrors `deepseek-harness` `dsh-user-approval` ApprovalPolicy.
+/// Whether commands classified as needing approval are asked one at a time or denied
+/// deterministically. Approval is always one-shot; there is no remembered grant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ApprovalPolicy {
@@ -21,18 +23,19 @@ pub enum ApprovalPolicy {
     Never,
 }
 
-/// Mirrors `deepseek-harness` `dsh-permission-presets`: user-facing presets over
-/// the orthogonal `(SandboxMode, ApprovalPolicy)` knobs.
+/// 自定义命令审批预设（启发式，不是 OS 沙箱）。这不是 DSH 的默认预设表：四个
+/// 变体只是本项目内置的"风险档位 + 审批方式"组合，serde id 保持不变以兼容既有
+/// runtime_config.json。所有批准都只对当次工具调用生效。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum PermissionPreset {
-    /// 只读安全：只读命令放行，写入/网络/高危一律审批
+    /// 只读自动放行：命令字符串被判定为纯只读时放行，其余命令逐次确认（非只读沙箱）
     ReadOnlySafe,
-    /// 工作区内修改（默认，对齐 dsh）：只读放行，工作区内可经一次确认/记忆执行，高危强拦截
+    /// 工作区命令确认（默认）：只读快路放行，其余工作区命令逐次确认，高危强制确认
     WorkspaceWrite,
-    /// 完全访问：非破坏性命令放行，高危破坏性命令依然强制拦截确认
+    /// 宽松放行：常规/网络/工作区外命令自动放行，高危破坏性命令仍强制逐次确认
     FullAccess,
-    /// 静默拦截：严格只读 + never 策略，所有需审批命令直接确定性拒绝（不弹窗）
+    /// 静默拒绝：需审批的命令一律确定性拒绝（不弹窗）；只读快路仍放行，非只读沙箱
     StrictSilent,
 }
 
@@ -60,28 +63,29 @@ impl PermissionPreset {
 
     pub fn label_zh(self) -> &'static str {
         match self {
-            Self::ReadOnlySafe => "只读安全",
-            Self::WorkspaceWrite => "工作区内修改",
-            Self::FullAccess => "完全访问",
-            Self::StrictSilent => "静默拦截",
+            Self::ReadOnlySafe => "只读自动放行",
+            Self::WorkspaceWrite => "工作区命令确认",
+            Self::FullAccess => "宽松放行",
+            Self::StrictSilent => "静默拒绝",
         }
     }
 
-    /// Cache-safe policy narration injected into runtime context (per `dsh-sandbox-policy`).
+    /// 注入模型上下文的策略说明。描述的是本项目的启发式命令审批预设，
+    /// 不能宣称 OS 沙箱或会话级记忆授权。
     pub fn render_policy_context(self, workspace_root: &Path) -> String {
         let root = workspace_root.display();
         match self {
             Self::ReadOnlySafe => format!(
-                "当前本地命令权限策略：只读安全 (sandbox=read-only, approval=ask) | 工作区：{root}。纯只读查询命令直接放行；写入、脚本运行或网络操作会触发用户审批弹窗。"
+                "当前本地命令审批策略：只读自动放行（自定义启发式预设，非 OS 沙箱） | 工作区：{root}。命令字符串被判定为纯只读查询时自动放行，其余命令需用户逐次确认；不提供系统级隔离，命令以当前用户权限执行。"
             ),
             Self::WorkspaceWrite => format!(
-                "当前本地命令权限策略：工作区内修改 (sandbox=workspace-write, approval=ask) | 工作区：{root}。纯只读查询命令直接放行；在工作区内运行计算/脚本或写文件会由权限网关拦截并请求用户确认（用户可选择本会话记住同类命令）；高危破坏命令始终强拦截。"
+                "当前本地命令审批策略：工作区命令确认（自定义启发式预设，非 OS 沙箱） | 工作区：{root}。纯只读查询命令自动放行；在工作区目录内运行的其余命令逐次请求用户确认，高危破坏命令始终强制确认。每次批准只对当次工具调用有效，没有会话级记忆授权；不提供系统级隔离，命令以当前用户权限执行。"
             ),
             Self::FullAccess => format!(
-                "当前本地命令权限策略：完全访问 (sandbox=danger-full-access, approval=ask) | 工作区：{root}。常规命令自动放行；删除系统文件、格式化、关机等破坏性命令仍会强制拦截并请求确认。"
+                "当前本地命令审批策略：宽松放行（自定义启发式预设，非 OS 沙箱） | 工作区：{root}。大多数命令自动放行（含网络访问与工作区外执行）；删除系统文件、格式化、关机等破坏性命令仍强制逐次确认；不提供系统级隔离，命令以当前用户权限执行。"
             ),
             Self::StrictSilent => format!(
-                "当前本地命令权限策略：静默拦截 (sandbox=read-only, approval=never) | 工作区：{root}。仅允许只读命令；任何写入或高危命令都会被确定性自动拒绝，不会弹出审批。"
+                "当前本地命令审批策略：静默拒绝（自定义启发式预设，非 OS 沙箱） | 工作区：{root}。需要用户审批的命令一律确定性拒绝且不弹窗；仅命令字符串被启发式判定为纯只读的命令自动放行，这不等于只读沙箱；命令以当前用户权限执行。"
             ),
         }
     }
@@ -105,7 +109,6 @@ pub struct CommandApprovalRequest {
     pub risk: CommandRisk,
     pub reason: String,
     pub matched_rule: String,
-    pub prefix_key: String,
     pub preset: PermissionPreset,
 }
 
@@ -113,7 +116,6 @@ pub struct CommandApprovalRequest {
 #[serde(tag = "outcome", rename_all = "kebab-case")]
 pub enum ApprovalDecision {
     AllowedOnce,
-    AllowedSession,
     Rejected {
         #[serde(default)]
         reason: Option<String>,
@@ -127,29 +129,11 @@ pub enum CommandVerdict {
         risk: CommandRisk,
         reason: String,
         matched_rule: String,
-        prefix_key: String,
     },
     Deny {
         reason: String,
         matched_rule: String,
     },
-}
-
-/// Extract a stable command prefix key (e.g. `python`, `node`, `git status`) for session-level grants.
-pub fn command_prefix_key(command: &str) -> String {
-    let tokens: Vec<&str> = command.split_whitespace().collect();
-    if tokens.is_empty() {
-        return String::new();
-    }
-    let first = tokens[0].to_ascii_lowercase();
-    if matches!(first.as_str(), "git" | "cargo" | "pnpm" | "npm" | "pip" | "python" | "python3" | "uv")
-        && tokens.len() >= 2
-        && !tokens[1].starts_with('-')
-    {
-        format!("{} {}", first, tokens[1].to_ascii_lowercase())
-    } else {
-        first
-    }
 }
 
 fn contains_destructive_pattern(lower: &str) -> Option<&'static str> {
@@ -264,13 +248,14 @@ fn is_within_workspace(cwd: &Path, workspace_root: &Path) -> bool {
     c_cwd.starts_with(&c_root)
 }
 
-/// Deterministic command interceptor matching official `dsh` sandbox-policy + user-approval semantics.
+/// Heuristic command-string classifier for the custom approval gate. It is NOT an OS
+/// sandbox: allowed commands still run with the current user's privileges, and only the
+/// command text / initial cwd are inspected.
 pub fn evaluate_command(
     command: &str,
     cwd: &Path,
     workspace_root: &Path,
     preset: PermissionPreset,
-    session_allowed_prefixes: &[String],
 ) -> CommandVerdict {
     let trimmed = command.trim();
     if trimmed.is_empty() {
@@ -281,15 +266,14 @@ pub fn evaluate_command(
     }
 
     let lower = trimmed.to_ascii_lowercase();
-    let prefix = command_prefix_key(trimmed);
     let approval = preset.approval_policy();
     let sandbox = preset.sandbox_mode();
 
-    // 1. Destructive patterns: NEVER auto-allowed (even in FullAccess or session allowlist!)
+    // 1. Destructive patterns: NEVER auto-allowed (even in FullAccess)
     if let Some(rule) = contains_destructive_pattern(&lower) {
         if approval == ApprovalPolicy::Never {
             return CommandVerdict::Deny {
-                reason: format!("静默拦截模式拒绝高危破坏性命令（命中规则：{rule}）"),
+                reason: format!("静默拒绝模式拒绝高危破坏性命令（命中规则：{rule}）"),
                 matched_rule: rule.into(),
             };
         }
@@ -297,7 +281,6 @@ pub fn evaluate_command(
             risk: CommandRisk::Destructive,
             reason: format!("检测到高危/破坏性操作（规则：{rule}），必须经过你明确确认后才可执行"),
             matched_rule: rule.into(),
-            prefix_key: prefix,
         };
     }
 
@@ -319,7 +302,7 @@ pub fn evaluate_command(
         }
         if approval == ApprovalPolicy::Never {
             return CommandVerdict::Deny {
-                reason: format!("静默拦截模式拒绝越界或网络命令（命中规则：{rule}）"),
+                reason: format!("静默拒绝模式拒绝越界或网络命令（命中规则：{rule}）"),
                 matched_rule: rule.into(),
             };
         }
@@ -327,14 +310,13 @@ pub fn evaluate_command(
             risk: CommandRisk::OutsideOrNetwork,
             reason: format!("检测到网络访问或工作区外路径操作（规则：{rule}），需要你的确认"),
             matched_rule: rule.into(),
-            prefix_key: prefix,
         };
     }
 
     if !in_ws && sandbox != SandboxMode::DangerFullAccess {
         if approval == ApprovalPolicy::Never {
             return CommandVerdict::Deny {
-                reason: "静默拦截模式拒绝在工作区外部目录执行命令".into(),
+                reason: "静默拒绝模式拒绝在工作区外部目录执行命令".into(),
                 matched_rule: "cwd-outside-workspace".into(),
             };
         }
@@ -342,34 +324,25 @@ pub fn evaluate_command(
             risk: CommandRisk::OutsideOrNetwork,
             reason: format!("命令将在当前笔记本工作区之外执行（{}）", cwd.display()),
             matched_rule: "cwd-outside-workspace".into(),
-            prefix_key: prefix,
         };
     }
 
-    // 4. FullAccess allows non-destructive commands automatically
+    // 4. FullAccess (the custom preset) auto-allows non-destructive commands
     if sandbox == SandboxMode::DangerFullAccess {
         return CommandVerdict::Allow;
     }
 
-    // 5. Session allowlist (when user previously clicked "本会话允许此类命令" in WorkspaceWrite)
-    if sandbox == SandboxMode::WorkspaceWrite
-        && !prefix.is_empty()
-        && session_allowed_prefixes.iter().any(|p| p == &prefix)
-    {
-        return CommandVerdict::Allow;
-    }
-
-    // 6. StrictSilent (approval = never) deterministically fails closed
+    // 5. StrictSilent (approval = never) deterministically fails closed
     if approval == ApprovalPolicy::Never {
         return CommandVerdict::Deny {
-            reason: "当前处于「静默拦截」模式（approval=never），非只读命令已自动拒绝".into(),
+            reason: "当前处于「静默拒绝」模式（approval=never），需审批命令已自动拒绝".into(),
             matched_rule: "approval-never".into(),
         };
     }
 
-    // 7. Ask user for approval (ReadOnlySafe or first-time WorkspaceWrite execution)
+    // 6. Ask the user for one-shot approval (ReadOnlySafe or WorkspaceWrite)
     let reason = if sandbox == SandboxMode::ReadOnly {
-        "当前处于「只读安全」模式，该命令可能产生写入或副作用，请确认是否放行".into()
+        "当前处于「只读自动放行」模式，该命令可能产生写入或副作用，请确认是否放行".into()
     } else {
         "该命令将在当前笔记本工作区内执行（如运行脚本或读写文件），请确认是否放行".into()
     };
@@ -381,15 +354,14 @@ pub fn evaluate_command(
         } else {
             "workspace-exec-gate".into()
         },
-        prefix_key: prefix,
     }
 }
 
-/// Interactive fail-closed Approval Gate (mirrors `dsh-user-approval`).
+/// Interactive fail-closed approval gate for the custom heuristic policy. Every
+/// approval is one-shot: resolving a pending request never records a reusable grant.
 pub struct ApprovalGate {
     preset: RwLock<PermissionPreset>,
-    session_allowed: RwLock<Vec<String>>,
-    pending: RwLock<HashMap<String, (String, oneshot::Sender<ApprovalDecision>)>>,
+    pending: RwLock<HashMap<String, oneshot::Sender<ApprovalDecision>>>,
     audit_log_path: PathBuf,
 }
 
@@ -401,7 +373,6 @@ impl ApprovalGate {
     pub fn with_preset(audit_log_path: PathBuf, preset: PermissionPreset) -> Self {
         Self {
             preset: RwLock::new(preset),
-            session_allowed: RwLock::new(Vec::new()),
             pending: RwLock::new(HashMap::new()),
             audit_log_path,
         }
@@ -411,27 +382,23 @@ impl ApprovalGate {
         *self.preset.read().await
     }
 
+    /// Switch the preset for subsequent classifications. Approvals are one-shot, so
+    /// there is no remembered session state to clear here.
     pub async fn set_preset(&self, preset: PermissionPreset) {
         *self.preset.write().await = preset;
     }
 
-    pub async fn clear_session_grants(&self) {
-        self.session_allowed.write().await.clear();
-    }
-
     pub async fn evaluate(&self, command: &str, cwd: &Path, workspace_root: &Path) -> CommandVerdict {
         let preset = *self.preset.read().await;
-        let allowed = self.session_allowed.read().await.clone();
-        evaluate_command(command, cwd, workspace_root, preset, &allowed)
+        evaluate_command(command, cwd, workspace_root, preset)
     }
 
     pub async fn register_pending(
         &self,
         request_id: String,
-        prefix_key: String,
     ) -> oneshot::Receiver<ApprovalDecision> {
         let (tx, rx) = oneshot::channel();
-        self.pending.write().await.insert(request_id, (prefix_key, tx));
+        self.pending.write().await.insert(request_id, tx);
         rx
     }
 
@@ -440,16 +407,9 @@ impl ApprovalGate {
     }
 
     pub async fn resolve(&self, request_id: &str, decision: ApprovalDecision) -> Result<(), String> {
-        let entry = self.pending.write().await.remove(request_id);
-        let Some((prefix_key, tx)) = entry else {
+        let Some(tx) = self.pending.write().await.remove(request_id) else {
             return Err(format!("审批请求 `{request_id}` 不存在或已过期"));
         };
-        if matches!(decision, ApprovalDecision::AllowedSession) && !prefix_key.is_empty() {
-            let mut grants = self.session_allowed.write().await;
-            if !grants.contains(&prefix_key) {
-                grants.push(prefix_key);
-            }
-        }
         let _ = tx.send(decision);
         Ok(())
     }
@@ -481,45 +441,75 @@ mod tests {
     use super::*;
 
     #[test]
-    fn evaluates_dsh_permission_presets_and_intercepts_destructive() {
+    fn custom_permission_presets_always_intercept_destructive_commands() {
         let ws = std::env::temp_dir();
 
         // Safe read-only allowed even in ReadOnlySafe & StrictSilent
         assert_eq!(
-            evaluate_command("dir", &ws, &ws, PermissionPreset::ReadOnlySafe, &[]),
+            evaluate_command("dir", &ws, &ws, PermissionPreset::ReadOnlySafe),
             CommandVerdict::Allow
         );
         assert_eq!(
-            evaluate_command("git status", &ws, &ws, PermissionPreset::StrictSilent, &[]),
+            evaluate_command("git status", &ws, &ws, PermissionPreset::StrictSilent),
             CommandVerdict::Allow
         );
 
         // Destructive ALWAYS requires approval in Ask modes (even FullAccess!) and Deny in StrictSilent
-        match evaluate_command("rm -rf /tmp/foo", &ws, &ws, PermissionPreset::FullAccess, &["rm".into()]) {
+        match evaluate_command("rm -rf /tmp/foo", &ws, &ws, PermissionPreset::FullAccess) {
             CommandVerdict::RequireApproval { risk, .. } => assert_eq!(risk, CommandRisk::Destructive),
             other => panic!("expected Destructive RequireApproval, got {other:?}"),
         }
-        match evaluate_command("Remove-Item -Recurse C:\\test", &ws, &ws, PermissionPreset::StrictSilent, &[]) {
+        match evaluate_command("Remove-Item -Recurse C:\\test", &ws, &ws, PermissionPreset::StrictSilent) {
             CommandVerdict::Deny { .. } => {}
             other => panic!("expected Deny in StrictSilent, got {other:?}"),
         }
+    }
 
-        // Workspace python script asks first time, then allowed when session-granted
-        match evaluate_command("python calc.py", &ws, &ws, PermissionPreset::WorkspaceWrite, &[]) {
-            CommandVerdict::RequireApproval { risk, prefix_key, .. } => {
+    #[test]
+    fn preset_classification_stays_as_documented() {
+        let ws = std::env::temp_dir();
+
+        // WorkspaceWrite asks for an in-workspace script and never auto-allows it.
+        match evaluate_command("python calc.py", &ws, &ws, PermissionPreset::WorkspaceWrite) {
+            CommandVerdict::RequireApproval { risk, matched_rule, .. } => {
                 assert_eq!(risk, CommandRisk::WorkspaceMutation);
-                assert_eq!(prefix_key, "python calc.py");
+                assert_eq!(matched_rule, "workspace-exec-gate");
             }
             other => panic!("expected WorkspaceMutation approval, got {other:?}"),
         }
+
+        // ReadOnlySafe is still a command-approval preset: non-read-only commands ask.
+        match evaluate_command("python calc.py", &ws, &ws, PermissionPreset::ReadOnlySafe) {
+            CommandVerdict::RequireApproval { risk, matched_rule, .. } => {
+                assert_eq!(risk, CommandRisk::WorkspaceMutation);
+                assert_eq!(matched_rule, "read-only-gate");
+            }
+            other => panic!("expected ReadOnlySafe to ask, got {other:?}"),
+        }
+
+        // FullAccess auto-allows ordinary/network commands but still asks for destructive ones.
         assert_eq!(
-            evaluate_command(
-                "python calc.py",
-                &ws,
-                &ws,
-                PermissionPreset::WorkspaceWrite,
-                &["python calc.py".into()]
-            ),
+            evaluate_command("python calc.py", &ws, &ws, PermissionPreset::FullAccess),
+            CommandVerdict::Allow
+        );
+        assert_eq!(
+            evaluate_command("curl https://example.com", &ws, &ws, PermissionPreset::FullAccess),
+            CommandVerdict::Allow
+        );
+        match evaluate_command("curl https://example.com", &ws, &ws, PermissionPreset::WorkspaceWrite) {
+            CommandVerdict::RequireApproval { risk, .. } => {
+                assert_eq!(risk, CommandRisk::OutsideOrNetwork)
+            }
+            other => panic!("expected network command to require approval, got {other:?}"),
+        }
+
+        // StrictSilent deterministically denies commands needing approval; read-only fast path remains.
+        match evaluate_command("python calc.py", &ws, &ws, PermissionPreset::StrictSilent) {
+            CommandVerdict::Deny { matched_rule, .. } => assert_eq!(matched_rule, "approval-never"),
+            other => panic!("expected StrictSilent Deny, got {other:?}"),
+        }
+        assert_eq!(
+            evaluate_command("dir", &ws, &ws, PermissionPreset::StrictSilent),
             CommandVerdict::Allow
         );
     }
@@ -532,7 +522,6 @@ mod tests {
             &ws,
             &ws,
             PermissionPreset::WorkspaceWrite,
-            &[],
         ) {
             CommandVerdict::RequireApproval { risk, .. } => {
                 assert_eq!(risk, CommandRisk::OutsideOrNetwork)
@@ -544,7 +533,6 @@ mod tests {
             &ws,
             &ws,
             PermissionPreset::WorkspaceWrite,
-            &[],
         ) {
             CommandVerdict::RequireApproval { .. } => {}
             other => panic!("expected git branch mutation to require approval, got {other:?}"),
@@ -555,8 +543,94 @@ mod tests {
                 &ws,
                 &ws,
                 PermissionPreset::WorkspaceWrite,
-                &[]
             ),
+            CommandVerdict::RequireApproval { .. }
+        ));
+    }
+
+    #[test]
+    fn approval_decisions_only_accept_once_or_rejected() {
+        assert_eq!(
+            serde_json::to_value(ApprovalDecision::AllowedOnce).unwrap(),
+            serde_json::json!({ "outcome": "allowed-once" })
+        );
+        // The removed session-scoped grant outcome is not a valid wire decision anymore.
+        assert!(serde_json::from_value::<ApprovalDecision>(
+            serde_json::json!({ "outcome": "allowed-session" })
+        )
+        .is_err());
+        let rejected: ApprovalDecision = serde_json::from_value(
+            serde_json::json!({ "outcome": "rejected", "reason": "不要联网" }),
+        )
+        .unwrap();
+        match rejected {
+            ApprovalDecision::Rejected { reason } => assert_eq!(reason.as_deref(), Some("不要联网")),
+            other => panic!("expected rejected decision with reason, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn policy_context_describes_custom_heuristic_policy() {
+        let ws = std::path::Path::new("C:\\workspace");
+        for preset in [
+            PermissionPreset::ReadOnlySafe,
+            PermissionPreset::WorkspaceWrite,
+            PermissionPreset::FullAccess,
+            PermissionPreset::StrictSilent,
+        ] {
+            let text = preset.render_policy_context(ws);
+            assert!(text.contains("自定义启发式预设，非 OS 沙箱"), "{text}");
+            assert!(!text.contains("sandbox="), "{text}");
+            assert!(!text.contains("本会话记住"), "{text}");
+            assert!(!text.contains("对齐 dsh"), "{text}");
+        }
+        let workspace_write = PermissionPreset::WorkspaceWrite.render_policy_context(ws);
+        assert!(workspace_write.contains("逐次"));
+        assert!(workspace_write.contains("没有会话级记忆授权"));
+    }
+
+    #[tokio::test]
+    async fn once_approval_never_creates_a_prefix_or_session_grant() {
+        let ws = std::env::temp_dir();
+        let gate = ApprovalGate::with_preset(
+            ws.join("command_audit_test.jsonl"),
+            PermissionPreset::WorkspaceWrite,
+        );
+        let cmd = "python calc.py";
+
+        assert!(matches!(
+            gate.evaluate(cmd, &ws, &ws).await,
+            CommandVerdict::RequireApproval { .. }
+        ));
+        let rx = gate.register_pending("req-once".into()).await;
+        gate.resolve("req-once", ApprovalDecision::AllowedOnce)
+            .await
+            .unwrap();
+        assert!(matches!(rx.await.unwrap(), ApprovalDecision::AllowedOnce));
+
+        // The approval applied to that request only: the same command and commands sharing
+        // its old prefix still require a fresh one-shot approval on the next call.
+        assert!(matches!(
+            gate.evaluate(cmd, &ws, &ws).await,
+            CommandVerdict::RequireApproval { .. }
+        ));
+        assert!(matches!(
+            gate.evaluate("python calc.py --fast", &ws, &ws).await,
+            CommandVerdict::RequireApproval { .. }
+        ));
+        assert!(matches!(
+            gate.evaluate("python other.py", &ws, &ws).await,
+            CommandVerdict::RequireApproval { .. }
+        ));
+
+        // A resolved request cannot be answered twice, and switching presets doesn't
+        // resurrect any remembered authorization.
+        assert!(gate.resolve("req-once", ApprovalDecision::AllowedOnce).await.is_err());
+        gate.set_preset(PermissionPreset::FullAccess).await;
+        assert_eq!(gate.evaluate(cmd, &ws, &ws).await, CommandVerdict::Allow);
+        gate.set_preset(PermissionPreset::WorkspaceWrite).await;
+        assert!(matches!(
+            gate.evaluate(cmd, &ws, &ws).await,
             CommandVerdict::RequireApproval { .. }
         ));
     }

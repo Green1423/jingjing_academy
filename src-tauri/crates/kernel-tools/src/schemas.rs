@@ -355,7 +355,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "run_command".into(),
-                description: "在当前笔记本本地工作区内执行 shell 命令（如运行 Python/Node 数值验证、统计分析或检索本地学习文件）。命令会经过 DSH 权限拦截与用户审批网关检查；破坏性或越界命令将被拦截并等待用户确认。".into(),
+                description: "在当前笔记本本地工作区内执行 shell 命令（如运行 Python/Node 数值验证、统计分析或检索本地学习文件）。命令会经过基于命令字符串的启发式审批策略检查（不是 OS 沙箱）；破坏性、越界或策略要求确认的命令将被拦截并等待用户逐次确认。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {

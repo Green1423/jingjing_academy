@@ -1,5 +1,6 @@
 import React, { useRef } from 'react';
 import { RotateCw, X } from 'lucide-react';
+import { SHADOW_CLASSES } from '@/theme/palette';
 
 export interface RulerState {
   cx: number;
@@ -215,7 +216,7 @@ export const CanvasRulerOverlay: React.FC<CanvasRulerOverlayProps> = ({
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerUp}
-      className="no-print absolute z-25 select-none touch-none cursor-grab active:cursor-grabbing rounded-lg bg-[#e8eef8]/80 dark:bg-[#1e2636]/78 text-[var(--md-sys-color-on-surface)] backdrop-blur-md border-y-2 border-x border-[var(--md-sys-color-primary)]/75 shadow-[0_8px_28px_rgba(0,0,0,0.38)]"
+      className={`no-print absolute z-25 select-none touch-none cursor-grab active:cursor-grabbing rounded-lg bg-jj-blue-mist/80 dark:bg-jj-midnight/78 text-[var(--md-sys-color-on-surface)] backdrop-blur-md border-y-2 border-x border-[var(--md-sys-color-primary)]/75 ${SHADOW_CLASSES.ruler}`}
     >
       {/* Top & bottom ruler tick marks */}
       <svg
@@ -272,7 +273,7 @@ export const CanvasRulerOverlay: React.FC<CanvasRulerOverlayProps> = ({
           type="button"
           onPointerDown={(e) => e.stopPropagation()}
           onClick={cyclePresetAngle}
-          className="pointer-events-auto px-2.5 py-0.5 rounded-full text-[11px] font-mono font-semibold bg-[var(--md-sys-color-surface-container-high)]/95 text-[var(--md-sys-color-primary)] border border-[var(--md-sys-color-outline-variant)] shadow-sm hover:opacity-90"
+          className="pointer-events-auto px-2.5 py-0.5 rounded-full text-jj-11 font-mono font-semibold bg-[var(--md-sys-color-surface-container-high)]/95 text-[var(--md-sys-color-primary)] border border-[var(--md-sys-color-outline-variant)] shadow-sm hover:opacity-90"
           title="点击切换常用角度（0°/30°/45°/60°/90°），贴近尺边划线自动吸附直尺"
         >
           {ruler.angleDeg.toFixed(0)}°

@@ -90,7 +90,7 @@ export const SlidePresentOverlay: React.FC<SlidePresentOverlayProps> = ({
           setPresentRevealIdx(0);
         }
       }}
-      className={`fixed inset-0 z-40 bg-[#0d0f14]/98 flex flex-col items-center ${
+      className={`fixed inset-0 z-40 bg-jj-void/98 flex flex-col items-center ${
         stepMode ? 'justify-start pt-6' : 'justify-center'
       } select-none`}
     >
@@ -151,7 +151,7 @@ export const SlidePresentOverlay: React.FC<SlidePresentOverlayProps> = ({
                 key={blk.id}
                 style={slideBlockFrameStyle(blk, theme)}
                 className={`absolute rounded-3xl border transition-all duration-300 ${slideBlockPaddingClass(blk)} ${
-                  isFocused && isExplainingActive ? 'ring-4 ring-[#8ab4f8] shadow-2xl z-10' : ''
+                  isFocused && isExplainingActive ? 'ring-4 ring-jj-sky shadow-2xl z-10' : ''
                 }`}
               >
                 {renderSlideBlockBody(blk, theme)}
@@ -161,7 +161,7 @@ export const SlidePresentOverlay: React.FC<SlidePresentOverlayProps> = ({
 
           <div
             style={{ color: theme.muted }}
-            className="pointer-events-none absolute bottom-5 left-12 right-12 flex items-center justify-between text-[19px] opacity-75"
+            className="pointer-events-none absolute bottom-5 left-12 right-12 flex items-center justify-between text-jj-19 opacity-75"
           >
             <span>{deckTitle}</span>
             <span className="font-mono">
@@ -192,11 +192,11 @@ export const SlidePresentOverlay: React.FC<SlidePresentOverlayProps> = ({
           {hasPendingQuestion ? (
             <AskUserCard variant="inline" />
           ) : (
-            <div className="px-4 py-3 rounded-2xl bg-[#1C1E26]/95 backdrop-blur-md border border-white/15 shadow-2xl flex items-start gap-3 text-white">
-              <span className="px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-[#365899]/80 text-white shrink-0 mt-0.5">
+            <div className="px-4 py-3 rounded-2xl bg-jj-navy/95 backdrop-blur-md border border-white/15 shadow-2xl flex items-start gap-3 text-white">
+              <span className="px-2 py-0.5 rounded-full text-jj-10-5 font-medium bg-jj-cobalt/80 text-white shrink-0 mt-0.5">
                 {isThinking ? 'Thinking...' : '小鲸鱼讲解'}
               </span>
-              <div className="flex-1 min-w-0 max-h-24 overflow-y-auto text-[13px] leading-relaxed">
+              <div className="flex-1 min-w-0 max-h-24 overflow-y-auto text-jj-13 leading-relaxed">
                 {isThinking ? (
                   <span className="text-white/70">正在组织下一段 PPT 讲解...</span>
                 ) : (
@@ -222,9 +222,9 @@ export const SlidePresentOverlay: React.FC<SlidePresentOverlayProps> = ({
       {showPresentNotes && activeFrame.notes && (
         <div
           onClick={(e) => e.stopPropagation()}
-          className="fixed bottom-18 left-1/2 -translate-x-1/2 max-w-2xl w-[90vw] p-3.5 rounded-2xl bg-[#1C1E26]/95 border border-white/15 text-white/90 text-xs leading-relaxed shadow-2xl"
+          className="fixed bottom-18 left-1/2 -translate-x-1/2 max-w-2xl w-[90vw] p-3.5 rounded-2xl bg-jj-navy/95 border border-white/15 text-white/90 text-xs leading-relaxed shadow-2xl"
         >
-          <div className="text-[10.5px] text-white/60 mb-1">演讲者备注</div>
+          <div className="text-jj-10-5 text-white/60 mb-1">演讲者备注</div>
           <div className="whitespace-pre-wrap">{activeFrame.notes}</div>
         </div>
       )}
@@ -233,7 +233,7 @@ export const SlidePresentOverlay: React.FC<SlidePresentOverlayProps> = ({
       {!stepMode && (
         <div
           onClick={(e) => e.stopPropagation()}
-          className="fixed bottom-5 left-1/2 -translate-x-1/2 flex items-center gap-2 px-4 py-2 rounded-full bg-[#1C1E26]/90 border border-white/15 text-white text-xs shadow-2xl"
+          className="fixed bottom-5 left-1/2 -translate-x-1/2 flex items-center gap-2 px-4 py-2 rounded-full bg-jj-navy/90 border border-white/15 text-white text-xs shadow-2xl"
         >
           {activeFrame.notes && (
             <>

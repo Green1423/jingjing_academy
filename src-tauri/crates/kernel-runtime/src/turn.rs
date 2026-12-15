@@ -1,7 +1,7 @@
 //! The teaching turn loop (`run_turn`) and the shared LLM retry helper.
 
 use super::*;
-use crate::sessions::session_turn_key;
+use crate::sessions::{install_system_head, session_turn_key};
 use crate::turn_context::build_user_turn_message;
 use crate::turn_narration::sync_final_narration;
 use crate::visual_feedback::strip_visual_inspect_images;
@@ -155,7 +155,7 @@ impl AcademyRuntime {
             assembler.compute_system_update(&mut session_state.committed_prompt)
         {
             if is_head {
-                session_state.history.insert(0, sys_msg);
+                install_system_head(&mut session_state.history, sys_msg);
             } else {
                 new_msgs.push(sys_msg);
             }

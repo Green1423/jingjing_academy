@@ -27,7 +27,7 @@ export const SwarmPanel: React.FC<{ compact?: boolean }> = ({ compact = false })
   return (
     <div
       className={`rounded-2xl bg-[var(--md-sys-color-surface-container-low)]/95 backdrop-blur-md border border-[var(--md-sys-color-primary)]/40 shadow-xl overflow-hidden animate-fade-in-up ${
-        compact ? 'text-[11.5px]' : 'text-xs'
+        compact ? 'text-jj-11-5' : 'text-xs'
       }`}
     >
       <div className="px-3.5 py-2.5 bg-[var(--md-sys-color-primary-container)]/35 border-b border-[var(--md-sys-color-outline-variant)]/60 flex items-center justify-between gap-2">
@@ -36,12 +36,12 @@ export const SwarmPanel: React.FC<{ compact?: boolean }> = ({ compact = false })
           <div className="min-w-0">
             <div className="font-semibold text-[var(--md-sys-color-on-surface)] truncate flex items-center gap-1.5">
               <span>Swarm 并行子代理</span>
-              <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-primary)]">
+              <span className="px-1.5 py-0.5 rounded-full text-jj-10 font-mono bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-primary)]">
                 {doneCount}/{activeSwarm.workers.length}
                 {errCount > 0 ? ` · ${errCount} 失败` : ''}
               </span>
             </div>
-            <div className="text-[11px] text-[var(--md-sys-color-on-surface-variant)] truncate">
+            <div className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)] truncate">
               {activeSwarm.goal}
             </div>
           </div>
@@ -81,16 +81,16 @@ export const SwarmPanel: React.FC<{ compact?: boolean }> = ({ compact = false })
                   )}
                   <span className="font-semibold truncate">{w.role}</span>
                 </div>
-                <div className="flex items-center gap-1 text-[10px] text-[var(--md-sys-color-on-surface-variant)] shrink-0">
+                <div className="flex items-center gap-1 text-jj-10 text-[var(--md-sys-color-on-surface-variant)] shrink-0">
                   {w.elapsedMs > 0 && <span className="font-mono">{(w.elapsedMs / 1000).toFixed(1)}s</span>}
                   {w.output && (expanded ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />)}
                 </div>
               </button>
-              <div className="text-[11px] text-[var(--md-sys-color-on-surface-variant)] line-clamp-2">
+              <div className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)] line-clamp-2">
                 {w.status === 'running' ? w.task : w.preview || w.task}
               </div>
               {expanded && w.output && (
-                <div className="pt-1.5 border-t border-[var(--md-sys-color-outline-variant)]/50 max-h-40 overflow-y-auto text-[11.5px]">
+                <div className="pt-1.5 border-t border-[var(--md-sys-color-outline-variant)]/50 max-h-40 overflow-y-auto text-jj-11-5">
                   <MathMarkdown content={w.output} />
                 </div>
               )}

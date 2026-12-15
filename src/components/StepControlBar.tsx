@@ -114,7 +114,7 @@ export const StepControlBar: React.FC = () => {
           onSubmit={handleSocraticSubmit}
           className="w-[min(560px,92vw)] p-3 rounded-2xl bg-[var(--md-sys-color-surface-container-low)]/95 backdrop-blur-md border border-[var(--md-sys-color-tertiary)]/55 shadow-2xl space-y-2 animate-fade-in-up"
         >
-          <div className="flex items-center justify-between gap-2 text-[11px]">
+          <div className="flex items-center justify-between gap-2 text-jj-11">
             <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--md-sys-color-tertiary)] min-w-0">
               <Sparkles className="w-3.5 h-3.5 shrink-0" />
               <span className="truncate">
@@ -128,7 +128,7 @@ export const StepControlBar: React.FC = () => {
             <button
               type="button"
               onClick={() => setSocraticModalOpen(true)}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-tertiary)] hover:opacity-90 shrink-0"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-jj-11 font-semibold bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-tertiary)] hover:opacity-90 shrink-0"
             >
               <Maximize2 className="w-3 h-3" />
               <span>
@@ -139,7 +139,7 @@ export const StepControlBar: React.FC = () => {
             </button>
           </div>
           {focusBubble && handoverActive && (
-            <div className="text-[11px] text-[var(--md-sys-color-on-surface-variant)] line-clamp-2 leading-snug">
+            <div className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)] line-clamp-2 leading-snug">
               {focusBubble}
             </div>
           )}
@@ -147,7 +147,7 @@ export const StepControlBar: React.FC = () => {
             <button
               type="button"
               onClick={() => setSocraticModalOpen(true)}
-              className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-[var(--md-sys-color-tertiary)] text-[#1b1400] hover:opacity-90 transition-opacity"
+              className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-[var(--md-sys-color-tertiary)] text-jj-amber-ink hover:opacity-90 transition-opacity"
             >
               <Maximize2 className="w-3.5 h-3.5" />
               <span>继续在弹窗中作答（共 {socraticCount} 题 · 已保留草稿）</span>
@@ -170,7 +170,7 @@ export const StepControlBar: React.FC = () => {
               <button
                 type="submit"
                 disabled={!socraticAnswer.trim() || isRunning}
-                className="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl text-xs font-medium bg-[var(--md-sys-color-tertiary)] text-[#1b1400] hover:opacity-90 disabled:opacity-40 shrink-0"
+                className="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl text-xs font-medium bg-[var(--md-sys-color-tertiary)] text-jj-amber-ink hover:opacity-90 disabled:opacity-40 shrink-0"
               >
                 <Send className="w-3.5 h-3.5" />
                 <span>提交回答</span>
@@ -185,7 +185,7 @@ export const StepControlBar: React.FC = () => {
           onSubmit={handleBranchAsk}
           className="w-[min(460px,90vw)] p-2 pl-4 rounded-full bg-[var(--md-sys-color-surface-container-high)]/95 backdrop-blur-md border border-[var(--md-sys-color-primary)]/45 shadow-2xl flex items-center gap-2"
         >
-          <span className="text-[11px] font-medium text-[var(--md-sys-color-tertiary)] shrink-0">
+          <span className="text-jj-11 font-medium text-[var(--md-sys-color-tertiary)] shrink-0">
             Step {Math.max(1, activeStepIndex)}.1 分支
           </span>
           <input
@@ -212,7 +212,7 @@ export const StepControlBar: React.FC = () => {
               key={idx}
               type="button"
               onClick={() => void sendPrompt(sug, false, null)}
-              className="px-3 py-1 rounded-full text-[11.5px] font-medium bg-[var(--md-sys-color-surface-container-high)]/95 hover:bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-surface)] hover:text-[var(--md-sys-color-on-primary-container)] border border-[var(--md-sys-color-outline-variant)] shadow-lg backdrop-blur-md transition-colors"
+              className="px-3 py-1 rounded-full text-jj-11-5 font-medium bg-[var(--md-sys-color-surface-container-high)]/95 hover:bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-surface)] hover:text-[var(--md-sys-color-on-primary-container)] border border-[var(--md-sys-color-outline-variant)] shadow-lg backdrop-blur-md transition-colors"
             >
               继续延伸：{sug}
             </button>
@@ -223,7 +223,7 @@ export const StepControlBar: React.FC = () => {
       <div className="px-2.5 md:px-3.5 py-1.5 md:py-2 rounded-full bg-[var(--md-sys-color-surface-container-low)]/95 backdrop-blur-md border border-[var(--md-sys-color-outline-variant)] shadow-2xl flex items-center gap-1.5 md:gap-2.5 overflow-x-auto max-w-full">
         {/* Compact Step Counter on mobile */}
         <span
-          className={`sm:hidden px-2 py-0.5 rounded-full text-[11px] font-medium whitespace-nowrap ${
+          className={`sm:hidden px-2 py-0.5 rounded-full text-jj-11 font-medium whitespace-nowrap ${
             isCompletedNow
               ? 'bg-[var(--md-sys-color-mastery-container)] text-[var(--md-sys-color-mastery)]'
               : 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]'
@@ -252,10 +252,10 @@ export const StepControlBar: React.FC = () => {
                         : `回到 Step ${idx} 快照`
                       : `Step ${idx} 尚未生成`
                   }
-                  className={`relative w-6 h-6 rounded-full text-[11px] font-medium flex items-center justify-center transition-all ${
+                  className={`relative w-6 h-6 rounded-full text-jj-11 font-medium flex items-center justify-center transition-all ${
                     active
                       ? isFinalNode
-                        ? 'bg-[var(--md-sys-color-mastery)] text-[#072110] scale-105'
+                        ? 'bg-[var(--md-sys-color-mastery)] text-jj-green-ink scale-105'
                         : 'bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] scale-105'
                       : exists
                         ? isFinalNode

@@ -117,7 +117,7 @@ export const ReasoningEffortSlider: React.FC<ReasoningEffortSliderProps> = ({
             {EFFORT_FULL_LABELS[only]}
           </span>
         </div>
-        <div className="px-3 py-2 rounded-xl text-[11px] bg-[var(--md-sys-color-surface-container)] text-[var(--md-sys-color-on-surface-variant)] border border-[var(--md-sys-color-outline-variant)]/60">
+        <div className="px-3 py-2 rounded-xl text-jj-11 bg-[var(--md-sys-color-surface-container)] text-[var(--md-sys-color-on-surface-variant)] border border-[var(--md-sys-color-outline-variant)]/60">
           {only === 'off'
             ? '当前模型不支持调节深度思考强度'
             : `当前模型固定使用 ${EFFORT_FULL_LABELS[only]} 推理等级`}
@@ -139,7 +139,7 @@ export const ReasoningEffortSlider: React.FC<ReasoningEffortSliderProps> = ({
           </span>
           {fromApi && (
             <span
-              className="px-1.5 py-0.5 rounded-md text-[9.5px] font-mono bg-[var(--md-sys-color-primary-container)]/60 text-[var(--md-sys-color-on-primary-container)] shrink-0"
+              className="px-1.5 py-0.5 rounded-md text-jj-9-5 font-mono bg-[var(--md-sys-color-primary-container)]/60 text-[var(--md-sys-color-on-primary-container)] shrink-0"
               title="思考强度档位由 Provider API 动态获取"
             >
               API
@@ -198,7 +198,7 @@ export const ReasoningEffortSlider: React.FC<ReasoningEffortSliderProps> = ({
               type="button"
               title={EFFORT_FULL_LABELS[s]}
               onClick={() => onChange(s)}
-              className={`py-0.5 rounded-lg text-[10.5px] font-mono truncate transition-colors ${
+              className={`py-0.5 rounded-lg text-jj-10-5 font-mono truncate transition-colors ${
                 active
                   ? 'text-[var(--md-sys-color-primary)] font-semibold'
                   : 'text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)]'

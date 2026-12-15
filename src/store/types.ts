@@ -31,6 +31,12 @@ import type {
   WorkspaceTab,
 } from '@/types/models';
 
+export interface RetryPrompt {
+  id: number;
+  label: string;
+  run: () => Promise<void>;
+}
+
 export interface AcademyStore {
   // Navigation & Layout
   viewMode: 'hub' | 'session' | 'new-notebook';
@@ -106,6 +112,9 @@ export interface AcademyStore {
   // Chat Drawer History
   chatItems: ChatDrawerItem[];
   toastMessage: string | null;
+  /** 最近一次可重放的失败动作（全局唯一、跨视图保留，直到成功/关闭/被新失败替换）。 */
+  retryPrompt: RetryPrompt | null;
+  retryBusy: boolean;
   streamingAssistantId: string | null;
   pendingTextAsk: {
     screenX: number;
@@ -131,6 +140,9 @@ export interface AcademyStore {
   setTheme: (seedHex: string, mode: 'dark' | 'light') => void;
   setPaperBackground: (theme: PaperTheme, pattern: PaperPattern) => void;
   showToast: (msg: string) => void;
+  offerRetry: (label: string, action: () => Promise<void>) => RetryPrompt;
+  clearRetry: () => void;
+  retryLastAction: () => Promise<void>;
 
   openTextAsk: (payload: NonNullable<AcademyStore['pendingTextAsk']>) => void;
   closeTextAsk: () => void;

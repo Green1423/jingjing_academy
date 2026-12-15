@@ -1,9 +1,24 @@
 /** 教学回合 sendPrompt：附件持久化、RuntimeEvent 流处理与回合收尾。（自 useAcademyStore.ts 原样拆分，动作体保持原逻辑） */
-import type { ChatDrawerItem, NotebookSource, RuntimeEvent, StageKind } from '@/types/models';
+import type {
+  ChatDrawerItem,
+  ComposerAttachment,
+  NotebookSource,
+  RuntimeEvent,
+  StageKind,
+  TurnImageInput,
+} from '@/types/models';
 import { autoLayoutCards, hasCardOverlaps } from '@/utils/canvasLayout';
 import { fulfillVisualInspectRequest } from '@/utils/visualRender';
 import { shouldUseSocraticModal } from '@/utils/socratic';
-import { buildTurnPayloadFromAttachments } from '@/utils/attachments';
+import {
+  buildTurnPayloadFromAttachments,
+  type ResolvedTurnAttachments,
+} from '@/utils/attachments';
+import {
+  RETRY_LABEL_NEXT_STEP,
+  RETRY_LABEL_SEND_PROMPT,
+  withRetryHint,
+} from '@/utils/retry';
 import * as api from '@/api/kernel';
 import {
   inferStageFromTool,
@@ -15,22 +30,50 @@ import {
 import type { AcademyStore } from '../types';
 import type { StoreActionContext } from '../actionContext';
 
+/** Internal snapshot of an already-prepared failed turn; re-running it must not re-add bubbles. */
+interface SendPromptRetryState {
+  notebookId: string;
+  sessionId: string | null;
+  assistantId: string;
+  preparedPrompt: string;
+  isNextStep: boolean;
+  branchStep: number | null;
+  images: TurnImageInput[];
+}
+
 export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
   AcademyStore,
   | 'sendPrompt'
-> => ({
-  sendPrompt: async (prompt, isNextStep = false, branchStep = null, explicitImages, attachments) => {
-    const resolved = buildTurnPayloadFromAttachments(prompt, attachments ?? []);
-    const allImages = [...(explicitImages ?? []), ...resolved.images];
-    let trimmed = resolved.modelPrompt.trim();
-    if (!trimmed && allImages.length === 0) return;
+> => {
+  const sendPrompt = async (
+    prompt: string,
+    isNextStep = false,
+    branchStep: number | null = null,
+    explicitImages?: TurnImageInput[],
+    attachments?: ComposerAttachment[],
+    retryState?: SendPromptRetryState,
+  ): Promise<void> => {
+    const resolved: ResolvedTurnAttachments = retryState
+      ? {
+          displayText: '',
+          modelPrompt: retryState.preparedPrompt,
+          images: [],
+          previews: [],
+          fileAttachments: [],
+        }
+      : buildTurnPayloadFromAttachments(prompt, attachments ?? []);
+    const allImages: TurnImageInput[] = retryState
+      ? retryState.images
+      : [...(explicitImages ?? []), ...resolved.images];
+    let trimmed = retryState ? retryState.preparedPrompt : resolved.modelPrompt.trim();
+    if (!retryState && !trimmed && allImages.length === 0) return;
 
-    const originSessionId = get().activeSessionId;
-    const originNotebookId = get().doc.id;
+    const originSessionId = retryState ? retryState.sessionId : get().activeSessionId;
+    const originNotebookId = retryState ? retryState.notebookId : get().doc.id;
 
     // Persist newly uploaded attachments (photos, images, PDFs, Office docs, Markdown, code)
     // into Vault & `doc.sources`; skip re-uploading attachments reused from existing `doc.sources`!
-    if ((attachments ?? []).length > 0) {
+    if (!retryState && (attachments ?? []).length > 0) {
       const newlySaved: NotebookSource[] = [];
       const reusedSources: NotebookSource[] = [];
       for (const att of attachments ?? []) {
@@ -130,7 +173,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
       attachments: resolved.previews.length > 0 ? resolved.previews : undefined,
       createdAt: new Date().toISOString(),
     };
-    const assistantId = `a-${Date.now() + 1}`;
+    const assistantId = retryState ? retryState.assistantId : `a-${Date.now() + 1}`;
     const assistantPlaceholder: ChatDrawerItem = {
       id: assistantId,
       role: 'assistant',
@@ -140,28 +183,59 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
       createdAt: new Date().toISOString(),
     };
 
-    set((s) => ({
-      isRunning: true,
-      runningSessionId: originSessionId,
-      runningTurns: { ...s.runningTurns, [turnKey]: true },
-      thinkingTurns: { ...s.thinkingTurns, [turnKey]: true },
-      streamingMsgByTurn: { ...s.streamingMsgByTurn, [turnKey]: assistantId },
-      // Reset per-turn bubble tracker so the new step's narration is NEVER blocked by Step N-1's bubble!
-      focusBubbleByTurn: { ...s.focusBubbleByTurn, [turnKey]: null },
-      isThinking: true,
-      streamingAssistantId: assistantId,
-      focusPose: 'thinking',
-      // Keep previous narration smoothly until the new step's `stage_point_and_say` arrives so captions never flash/disappear!
-      focusBubble: s.stepMode ? s.focusBubble : null,
-      handoverActive: false,
-      handoverTitle: null,
-      handoverQuestions: [],
-      socraticModalOpen: false,
-      lessonCompleted: false,
-      lessonNextSuggestions: [],
-      activeBranchStep: branchStep,
-      ...patchOriginMessages(s, (msgs) => [...msgs, userItem, assistantPlaceholder]),
-    }));
+    // On a retry, keep the original user bubble and assistant message id; otherwise the
+    // failed placeholder would be duplicated. Only clear the failed reply for re-streaming.
+    const beginTurn = (isRetry: boolean) =>
+      set((s) => {
+        // A retry can be clicked from Hub / another session in the same notebook. Keep
+        // the turn flags scoped by turnKey and only touch global "currently viewing"
+        // fields when the origin session is actually on screen (always true on first send).
+        const viewing = isViewingOrigin(s);
+        return {
+          runningTurns: { ...s.runningTurns, [turnKey]: true },
+          thinkingTurns: { ...s.thinkingTurns, [turnKey]: true },
+          streamingMsgByTurn: { ...s.streamingMsgByTurn, [turnKey]: assistantId },
+          // Reset per-turn bubble tracker so the new step's narration is NEVER blocked by Step N-1's bubble!
+          focusBubbleByTurn: { ...s.focusBubbleByTurn, [turnKey]: null },
+          ...(viewing
+            ? {
+                isRunning: true,
+                runningSessionId: originSessionId,
+                isThinking: true,
+                streamingAssistantId: assistantId,
+                focusPose: 'thinking' as const,
+                // Keep previous narration smoothly until the new step's `stage_point_and_say` arrives so captions never flash/disappear!
+                focusBubble: s.stepMode ? s.focusBubble : null,
+                handoverActive: false,
+                handoverTitle: null,
+                handoverQuestions: [],
+                socraticModalOpen: false,
+                lessonCompleted: false,
+                lessonNextSuggestions: [],
+                activeBranchStep: branchStep,
+              }
+            : {}),
+          ...patchOriginMessages(s, (msgs) =>
+            isRetry
+              ? msgs.map((it) =>
+                  it.id === assistantId
+                    ? {
+                        ...it,
+                        text: '',
+                        reasoning: '',
+                        thinkingDurationSec: undefined,
+                        launchedStage: undefined,
+                        isLessonCompleted: undefined,
+                        nextSuggestions: undefined,
+                      }
+                    : it,
+                )
+              : [...msgs, userItem, assistantPlaceholder],
+          ),
+        };
+      });
+
+    beginTurn(Boolean(retryState));
 
     // Persist user message immediately so background persistence stays in sync if user navigates away
     void api.saveDocument(get().doc);
@@ -230,6 +304,44 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
           ),
         );
       }
+    };
+
+    let turnFailed = false;
+    let retryOffered = false;
+    const retryLabel = isNextStep ? RETRY_LABEL_NEXT_STEP : RETRY_LABEL_SEND_PROMPT;
+    const retryStateForNext: SendPromptRetryState = retryState ?? {
+      notebookId: originNotebookId,
+      sessionId: originSessionId,
+      assistantId,
+      preparedPrompt: trimmed,
+      isNextStep,
+      branchStep,
+      images: allImages,
+    };
+
+    const offerSendRetry = () => {
+      retryOffered = true;
+      get().offerRetry(retryLabel, async () => {
+        if (get().doc.id !== originNotebookId) {
+          offerSendRetry();
+          get().showToast('请先返回原笔记本，再重试这条消息');
+          return;
+        }
+        if (get().runningTurns[turnKey]) {
+          // Same session already has a turn in flight: never run concurrently; keep the
+          // retry available for a later click instead of silently dropping it.
+          offerSendRetry();
+          return;
+        }
+        await sendPrompt(
+          retryStateForNext.preparedPrompt,
+          retryStateForNext.isNextStep,
+          retryStateForNext.branchStep,
+          undefined,
+          undefined,
+          retryStateForNext,
+        );
+      });
     };
 
     try {
@@ -695,6 +807,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
               }));
               break;
             }
+            turnFailed = true;
             set((s) => {
               const patched = patchOriginMessages(s, (msgs) =>
                 msgs.map((it) =>
@@ -717,7 +830,8 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                   : {}),
               };
             });
-            get().showToast(ev.message);
+            get().showToast(withRetryHint(ev.message));
+            if (!retryOffered) offerSendRetry();
             break;
           }
         }
@@ -729,6 +843,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
           images: allImages.length > 0 ? allImages : null,
         },
       );
+      if (turnFailed && !retryOffered) offerSendRetry();
     } catch (err) {
       finalizeThinkingIfNeeded();
       const msg = String(err);
@@ -741,19 +856,27 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
         }));
         return;
       }
-      set((s) => ({
-        ...clearTurnFlags(s),
-        ...(isViewingOrigin(s)
-          ? {
-              isRunning: false,
-              isThinking: false,
-              streamingAssistantId: null,
-              focusPose: 'caution' as const,
-              focusBubble: msg,
-            }
-          : {}),
-      }));
-      get().showToast(msg);
+      set((s) => {
+        const patched = patchOriginMessages(s, (msgs) =>
+          msgs.map((it) => (it.id === assistantId ? { ...it, text: `⚠️ ${msg}` } : it)),
+        );
+        return {
+          ...patched,
+          ...clearTurnFlags(s),
+          ...(isViewingOrigin(s)
+            ? {
+                isRunning: false,
+                isThinking: false,
+                streamingAssistantId: null,
+                focusPose: 'caution' as const,
+                focusBubble: msg,
+              }
+            : {}),
+        };
+      });
+      get().showToast(withRetryHint(msg));
+      if (!retryOffered) offerSendRetry();
     }
-  },
-});
+  };
+  return { sendPrompt };
+};

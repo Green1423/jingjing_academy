@@ -1,0 +1,89 @@
+# 鲸鲸大学堂前端设计系统（2026-12-15）
+
+> 适用范围：`src/` 下的 React 19 + TypeScript + Tailwind CSS v4 前端。  
+> 这份文档是第二轮审计发现“只有代码约定、没有成文规范”后补写的可执行规范。  
+> 约束方式：`pnpm build` 会运行启用 `noUnusedLocals/noUnusedParameters` 的 `tsc` 与 Vite。
+
+## 1. Token 的唯一来源
+
+| 文件 | 放什么 | 不放什么 |
+|---|---|---|
+| `src/styles/index.css` | 全局 MD3 默认值（`:root` 的 `--md-sys-color-*`）、`@theme` 扩展 token（`--text-jj-*`、`--radius-jj-*`、`--color-jj-*`）、纸张/动效/滚动条等全局 CSS | 组件级样式 |
+| `src/theme/m3Theme.ts` | `M3_SEED_PRESETS` 与 `applyM3Theme()`：Material Color Utilities 动态生成的明/暗主题色；这是 M3 主题色的运行时来源 | 业务固定色、组件色板 |
+| `src/theme/palette.ts` | 不随主题变化的固定色：幻灯片主题/提示块、导出/截图渲染、闪卡/画布/墨迹色板、状态色、`SHADOW_CLASSES` | 可随 M3 主题变化的语义色 |
+
+**硬规则：组件、store、utils 里不得新增 `#hex`、`rgb()`、`rgba()`、`hsl()` 字面量。** 需要新颜色时先加 token（`--color-jj-*` 或 `palette.ts`），再在组件中使用。2026-12-15 审计后，`src/` 中 TS/TSX 原始颜色字面量只允许出现在 `theme/palette.ts`（151 处）与 `theme/m3Theme.ts`（37 处）；`index.css` 中的 68 处为 MD3 默认值与 `@theme` 定义。
+
+## 2. 颜色规则
+
+### 2.1 跟随主题 → MD3 变量（优先）
+
+- 表面/文字/主色/强调色使用既有 MD3 变量：
+  `--md-sys-color-surface*`、`--md-sys-color-on-surface`、`--md-sys-color-on-surface-variant`、`--md-sys-color-primary*`、`--md-sys-color-tertiary*`、`--md-sys-color-mastery*`、`--md-sys-color-outline-variant`。
+- Tailwind 写法：`bg-[var(--md-sys-color-surface-container)]`、`text-[var(--md-sys-color-on-surface-variant)]`、`border-[var(--md-sys-color-outline-variant)]`。
+- 主题由 `applyM3Theme(seedHex, mode)` 写入根元素 CSS 变量，并有 `dark` 类切换；亮/暗模式默认值也写在 `src/styles/index.css` 的 `:root` 中。
+- 不要在亮/暗主题组件里硬编码黑色/白色；透明遮罩、阴影等中性色放到 `palette.ts` 的命名 token 中。
+
+### 2.2 固定品牌/内容色 → `jj-*` token
+
+`@theme` 中的 `--color-jj-*` 会生成 Tailwind 工具类，支持 `/30` 等透明度后缀和 `hover:`/`dark:` 变体。示例：
+
+| 旧写法（已清除） | 新写法 |
+|---|---|
+| `bg-[#365899]`、`border-[#365899]`、`ring-[#365899]` | `bg-jj-cobalt`、`border-jj-cobalt`、`ring-jj-cobalt` |
+| `text-[#1C1B1F]` | `text-jj-ink` |
+| `bg-[#FAF9F6]` / `text-[#575F72]` | `bg-jj-paper` / `text-jj-slate-text` |
+| `bg-[#1C1E26]`、`bg-[#1f2124]`、`bg-[#242629]` | `bg-jj-navy`、`bg-jj-slate`、`bg-jj-graphite` |
+| `from-[#8b6fd9] to-[#4c3a7d]` | `from-jj-violet to-jj-plum-deep` |
+
+全部 token：`jj-cobalt`、`jj-cobalt-ink`、`jj-blue`、`jj-blue-mist`、`jj-sky`、`jj-ice`、`jj-navy`、`jj-midnight`、`jj-midnight-2`、`jj-graphite`、`jj-slate`、`jj-void`、`jj-obsidian`、`jj-ink`、`jj-paper`、`jj-paper-warm`、`jj-mist`、`jj-slate-text`、`jj-amber`、`jj-gold`、`jj-amber-ink`、`jj-amber-ink-deep`、`jj-brown-ink`、`jj-cream`、`jj-green-ink`、`jj-pink`、`jj-violet`、`jj-plum-deep`、`jj-abyss`。
+
+**TS/内联样式/SVG/Canvas 渲染** 使用 `src/theme/palette.ts` 导出的命名常量/对象（如 `SLIDE_THEME_COLORS`、`CALLOUT_TONE_COLORS`、`VISUAL_INSPECT_COLORS`、`STAGE_CAPTURE_COLORS`、`FIXED_COLORS`）。不要在 `className` 里使用 palette 拼接。`SHADOW_CLASSES` 是完整 Tailwind 候选类名字符串，必须保留为静态字符串以便扫描（不要在运行时拼接 class）。
+
+### 2.3 透明色/阴影
+
+阴影/中性遮罩集中在 `palette.ts`；CSS 全局阴影（composer 浮层、滚动条等）写在 `index.css`。组件里不要新增随意 `shadow-[...]`；优先复用 `SHADOW_CLASSES` 中的语义 shadow。
+
+## 3. 字体与字级
+
+- 全局字体栈在 `index.css` 的 `body`：`"Google Sans", "Noto Sans SC", "Segoe UI", system-ui, -apple-system, sans-serif`。
+- 紧凑 UI 的像素字级已有 token（**只设置 font-size，不改变行高**，因此替换后视觉与之前逐像素等价）：
+  `text-jj-7`、`text-jj-8`、`text-jj-9-5`、`text-jj-10`、`text-jj-10-5`、`text-jj-11`、`text-jj-11-5`、`text-jj-12`、`text-jj-12-5`、`text-jj-13`、`text-jj-13-5`、`text-jj-14`、`text-jj-14-5`、`text-jj-15`、`text-jj-15-5`、`text-jj-18`、`text-jj-19`、`text-jj-22`、`text-jj-24`。
+- 禁止再写 `text-[11px]` 这类任意像素字号；新增字级先加 `--text-jj-*` token。`text-xs`/`text-sm` 等 Tailwind 默认字级（自带行高）可继续用于常规正文。
+- 加粗用 `font-medium`/`font-semibold`；数字/代码用 `font-mono`；等宽与正文混排按现有示例。
+
+## 4. 圆角与间距
+
+- 扩展圆角 token：`rounded-jj-2`（2px）、`rounded-jj-26`（26px）；其余使用 Tailwind 默认层级（`rounded-full`、`rounded-lg`、`rounded-xl`、`rounded-2xl`、`rounded-3xl`）。禁止新增 `rounded-[Npx]` 任意值。
+- 间距/尺寸优先 Tailwind 尺度（`p-3`、`gap-2`、`w-4` 等）；仅组件特有的布局约束（如 `max-w-[260px]`、`w-[min(340px,92vw)]`、拖拽宽度）允许 arbitrary value。重复出现的布局尺寸再抽 token/class。
+- 视觉层级：卡片/浮层用 surface container 阶梯 + 细 `outline-variant` 边框；阴影仅用于浮层层级，不要到处堆叠。
+
+## 5. 组件与交互约定
+
+- 组件按领域放在 `src/components/` 子目录：`slide/`、`flashcard/`、`canvas/`、`mindmap/`、`ink/`、`contextmenu/`、`settings/`、`hub/`。入口组件保留在原路径转发，业务子组件放领域目录。
+- 可复用基础控件：`UnifiedComposer`、`CommandApprovalCard`、`AskUserCard`、`SocraticQuestionModal`、`RetryBanner` 等；不要复制一套平行实现。
+- 按钮必须有 `type="button"`（除非是表单 submit）；图标按钮保留 `title` 或 `aria-label`；交互元素必须可键盘聚焦；已有键盘快捷键（画布撤销/重做、导图、幻灯片等）不要破坏。
+- 错误/联网失败统一走 `RetryBanner`（全局，见 `src/components/RetryBanner.tsx`）或 chat 错误气泡的“重试这条消息”；不要静默吞掉网络失败，也不要自动重放已经产生部分输出的请求。
+- 文本必须考虑暗/亮主题的对比度；使用 `--md-sys-color-*` 语义色，而不是在组件里写死灰/黑/白。
+
+## 6. 动效与全局 CSS
+
+`src/styles/index.css` 还拥有：纸张图案（`.paper-dark/.paper-light/.pattern-*`）、聚光遮罩（`.spotlight-veil`）、`thinkingPulse`、`fadeInUpSoft`、`shimmerSlide`、`.composer-float-shadow`、滚动条、React Flow 控件主题覆盖、打印规则、KaTeX 排版。不要把同类规则散落到组件里。
+
+已移除：TipTap 的 `.ProseMirror` 遗留样式（TipTap 依赖与编辑器已删除）。
+
+## 7. 变更检查清单
+
+1. 新色值先进 token/palette（或证明只能放在 `m3Theme.ts`）；组件中出现 `#[0-9a-f]`/`rgb(`/`hsl(` 视为回归。
+2. 新字号先查 `text-jj-*` 表；不要新增任意 `text-[Npx]`。
+3. 新圆角先查 `rounded-jj-*` 或 Tailwind 默认层级。
+4. `pnpm exec tsc --noEmit` 与 `pnpm build` 通过；确认新工具类在 `dist/assets/*.css` 中存在（Tailwind 只生成源码静态出现过的类）。
+5. 修改颜色/主题后请在 `pnpm tauri dev` 中手动看暗色与亮色主题、主画布、设置、闪卡、幻灯片至少各一眼。
+6. 不提交 `dist/`、`.tmp/` 与开发数据。
+
+## 8. 已知缺口
+
+- 本规范是代码 token 化后的首版，没有视觉回归/Storybook/设计稿链接，也没有逐组件截图基线。
+- 没有独立的 spacing/typography 行高/阴影 elevation 全量表；仍存在一次性布局尺寸。
+- 组件级可访问性（focus trap、ARIA 全面审计）未系统验证；当前仅要求保留已存在的 title/aria 与键盘能力。
+- 主包约 2.77 MB（Vite 500 kB 体积提示仍在），属于打包拆包问题而非设计 token 问题。

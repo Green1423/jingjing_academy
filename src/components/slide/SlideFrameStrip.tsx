@@ -53,7 +53,7 @@ export const SlideFrameStrip: React.FC<SlideFrameStripProps> = ({
                 <div
                   key={b.id}
                   style={slideBlockPercentStyle(b)}
-                  className={`absolute rounded-[2px] ${
+                  className={`absolute rounded-jj-2 ${
                     b.content.kind === 'callout'
                       ? 'bg-amber-400/55'
                       : b.content.kind === 'table'
@@ -66,13 +66,13 @@ export const SlideFrameStrip: React.FC<SlideFrameStripProps> = ({
                   }`}
                 />
               ))}
-              <span className="absolute bottom-0.5 right-1 text-[8px] font-mono opacity-75">
+              <span className="absolute bottom-0.5 right-1 text-jj-8 font-mono opacity-75">
                 {String(idx + 1).padStart(2, '0')}
               </span>
             </div>
 
             <div className="flex items-center justify-between gap-1">
-              <div className="text-[11px] font-medium truncate flex-1">
+              <div className="text-jj-11 font-medium truncate flex-1">
                 {idx + 1}. {f.title}
               </div>
               <div

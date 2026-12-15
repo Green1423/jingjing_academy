@@ -32,14 +32,14 @@ export function SourcesCard({
             type="button"
             disabled={importing}
             onClick={onTriggerUpload}
-            className="text-[11px] text-[var(--md-sys-color-primary)] hover:underline disabled:opacity-50"
+            className="text-jj-11 text-[var(--md-sys-color-primary)] hover:underline disabled:opacity-50"
           >
             {importing ? '上传中...' : '+ 上传文件'}
           </button>
           <button
             type="button"
             onClick={onOpenPaste}
-            className="text-[11px] text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)]"
+            className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)]"
           >
             粘贴
           </button>
@@ -50,7 +50,7 @@ export function SourcesCard({
           type="button"
           disabled={importing}
           onClick={onTriggerUpload}
-          className="w-full py-4 px-3 rounded-2xl border border-dashed border-[var(--md-sys-color-outline-variant)] hover:border-[var(--md-sys-color-primary)]/60 text-[11.5px] text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)] flex flex-col items-center gap-1.5 transition-colors disabled:opacity-50"
+          className="w-full py-4 px-3 rounded-2xl border border-dashed border-[var(--md-sys-color-outline-variant)] hover:border-[var(--md-sys-color-primary)]/60 text-jj-11-5 text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)] flex flex-col items-center gap-1.5 transition-colors disabled:opacity-50"
         >
           <FileUp className="w-4 h-4 text-[var(--md-sys-color-primary)]" />
           <span>点击上传 PDF / Word / PPT / Markdown / 代码 / 图片</span>
@@ -69,7 +69,7 @@ export function SourcesCard({
                 {sourceIcon(src.kind)}
                 <div className="min-w-0 flex-1">
                   <div className="truncate font-medium">{src.title}</div>
-                  <div className="text-[10px] text-[var(--md-sys-color-on-surface-variant)] flex items-center gap-1.5">
+                  <div className="text-jj-10 text-[var(--md-sys-color-on-surface-variant)] flex items-center gap-1.5">
                     <span className="uppercase">{src.kind}</span>
                     {src.sizeBytes ? <span>· {formatFileSize(src.sizeBytes)}</span> : null}
                   </div>

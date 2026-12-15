@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { ArrowRight, Bot } from 'lucide-react';
 import type { TopicProgress } from '@/types/models';
+import { PROGRESS_COLORS } from '@/theme/palette';
 
 interface ProgressSectionProps {
   topics: TopicProgress[] | undefined;
@@ -94,7 +95,7 @@ export function ProgressSection({
                   cy={cy}
                   r={radius}
                   fill="none"
-                  stroke="rgba(255,255,255,0.12)"
+                  stroke={PROGRESS_COLORS.track}
                   strokeWidth={strokeWidth}
                 />
                 {/* Strong arc (Blue) */}
@@ -104,7 +105,7 @@ export function ProgressSection({
                     cy={cy}
                     r={radius}
                     fill="none"
-                    stroke="#3b82f6"
+                    stroke={PROGRESS_COLORS.strong}
                     strokeWidth={strokeWidth}
                     strokeDasharray={`${strongLen} ${circumference}`}
                     strokeLinecap="round"
@@ -118,7 +119,7 @@ export function ProgressSection({
                     cy={cy}
                     r={radius}
                     fill="none"
-                    stroke="#f48fb1"
+                    stroke={PROGRESS_COLORS.needsWork}
                     strokeWidth={strokeWidth}
                     strokeDasharray={`${needsLen} ${circumference}`}
                     strokeDashoffset={-strongLen}
@@ -130,7 +131,7 @@ export function ProgressSection({
 
               {/* Center percentage label */}
               <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-                <span className="text-[11.5px] text-[var(--md-sys-color-on-surface-variant)]">
+                <span className="text-jj-11-5 text-[var(--md-sys-color-on-surface-variant)]">
                   你擅长的主题
                 </span>
                 <span className="text-3xl font-semibold tracking-tight mt-0.5 tabular-nums">
@@ -142,7 +143,7 @@ export function ProgressSection({
               {progress.strong > 0 && (
                 <span
                   style={{ left: strongBadgeX, top: strongBadgeY }}
-                  className="absolute -translate-x-1/2 -translate-y-1/2 min-w-[26px] h-[22px] px-1.5 rounded-full bg-[#3b82f6] text-white text-[11px] font-semibold flex items-center justify-center shadow-md"
+                  className="absolute -translate-x-1/2 -translate-y-1/2 min-w-[26px] h-[22px] px-1.5 rounded-full bg-jj-blue text-white text-jj-11 font-semibold flex items-center justify-center shadow-md"
                 >
                   {progress.strong}
                 </span>
@@ -150,7 +151,7 @@ export function ProgressSection({
               {progress.notStarted > 0 && (
                 <span
                   style={{ left: remBadgeX, top: remBadgeY }}
-                  className="absolute -translate-x-1/2 -translate-y-1/2 min-w-[26px] h-[22px] px-1.5 rounded-full bg-[#242629] border border-white/15 text-[var(--md-sys-color-on-surface)] text-[11px] font-semibold flex items-center justify-center shadow-md"
+                  className="absolute -translate-x-1/2 -translate-y-1/2 min-w-[26px] h-[22px] px-1.5 rounded-full bg-jj-graphite border border-white/15 text-[var(--md-sys-color-on-surface)] text-jj-11 font-semibold flex items-center justify-center shadow-md"
                 >
                   {progress.notStarted}
                 </span>
@@ -163,9 +164,9 @@ export function ProgressSection({
                 const ratio = Math.min(100, Math.round((topic.completed / Math.max(topic.total, 1)) * 100));
                 const barColor =
                   topic.status === 'strong'
-                    ? 'bg-[#3b82f6]'
+                    ? 'bg-jj-blue'
                     : topic.status === 'needs-work'
-                      ? 'bg-[#f48fb1]'
+                      ? 'bg-jj-pink'
                       : 'bg-white/20';
                 return (
                   <button
@@ -175,7 +176,7 @@ export function ProgressSection({
                     className="w-full text-left group space-y-1.5 hover:opacity-95 transition-opacity"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[13.5px] font-medium truncate group-hover:text-[var(--md-sys-color-primary)] transition-colors">
+                      <span className="text-jj-13-5 font-medium truncate group-hover:text-[var(--md-sys-color-primary)] transition-colors">
                         {topic.title}
                       </span>
                       <ArrowRight className="w-4 h-4 text-[var(--md-sys-color-on-surface-variant)] group-hover:translate-x-0.5 transition-transform shrink-0" />
@@ -186,7 +187,7 @@ export function ProgressSection({
                         className={`h-full rounded-full transition-all ${barColor}`}
                       />
                     </div>
-                    <div className="text-[11px] text-[var(--md-sys-color-on-surface-variant)] tabular-nums">
+                    <div className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)] tabular-nums">
                       {topic.completed > 0 ? `${topic.completed} / ${topic.total}` : topic.total}
                     </div>
                   </button>
@@ -196,13 +197,13 @@ export function ProgressSection({
           </div>
 
           {/* Legend */}
-          <div className="flex items-center justify-center gap-5 pt-1 text-[11.5px] text-[var(--md-sys-color-on-surface-variant)]">
+          <div className="flex items-center justify-center gap-5 pt-1 text-jj-11-5 text-[var(--md-sys-color-on-surface-variant)]">
             <span className="inline-flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-full bg-[#3b82f6]" />
+              <span className="w-2.5 h-2.5 rounded-full bg-jj-blue" />
               <span>强项</span>
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-full bg-[#f48fb1]" />
+              <span className="w-2.5 h-2.5 rounded-full bg-jj-pink" />
               <span>待提升领域</span>
             </span>
             <span className="inline-flex items-center gap-1.5">

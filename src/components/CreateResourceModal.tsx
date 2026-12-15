@@ -417,7 +417,7 @@ export const CreateResourceModal: React.FC = () => {
                 </div>
                 <div className="flex items-center gap-1.5">
                   <span className="text-sm font-semibold">拍照转笔记</span>
-                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]">
+                  <span className="px-1.5 py-0.5 rounded-full text-jj-10 font-medium bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]">
                     AI 识图
                   </span>
                 </div>
@@ -520,7 +520,7 @@ export const CreateResourceModal: React.FC = () => {
 
               <div className="relative flex items-center justify-center">
                 <span className="h-px flex-1 bg-[var(--md-sys-color-outline-variant)]" />
-                <span className="px-3 text-[11px] text-[var(--md-sys-color-on-surface-variant)]">
+                <span className="px-3 text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">
                   或者直接粘贴文字讲义
                 </span>
                 <span className="h-px flex-1 bg-[var(--md-sys-color-outline-variant)]" />
@@ -620,7 +620,7 @@ export const CreateResourceModal: React.FC = () => {
               )}
 
               {cameraError && (
-                <div className="text-[11.5px] text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-xl px-3 py-2">
+                <div className="text-jj-11-5 text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-xl px-3 py-2">
                   {cameraError}
                 </div>
               )}
@@ -701,7 +701,7 @@ export const CreateResourceModal: React.FC = () => {
                       key={chip}
                       type="button"
                       onClick={() => setPhotoInstruction(chip)}
-                      className="px-2.5 py-1 rounded-full text-[11px] bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-on-surface-variant)]"
+                      className="px-2.5 py-1 rounded-full text-jj-11 bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-on-surface-variant)]"
                     >
                       {chip}
                     </button>

@@ -145,7 +145,7 @@ export const SlideEditorToolbar: React.FC<SlideEditorToolbarProps> = ({
               key={tid}
               type="button"
               onClick={() => onSelectTheme(tid)}
-              className={`px-2.5 py-1 rounded-full text-[11px] transition-colors ${
+              className={`px-2.5 py-1 rounded-full text-jj-11 transition-colors ${
                 slideTheme === tid
                   ? 'bg-[var(--md-sys-color-surface-container-highest)] text-[var(--md-sys-color-on-surface)] font-medium'
                   : 'text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)]'

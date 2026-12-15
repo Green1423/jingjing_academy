@@ -29,7 +29,7 @@ export const PinTagBadgeView: React.FC<{
         onToggleExpand(pin.id);
       }}
       data-testid={`pin-tag-${pin.id}`}
-      className={`group flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-full border text-[11.5px] font-medium shadow-lg transition-all cursor-pointer ${
+      className={`group flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-full border text-jj-11-5 font-medium shadow-lg transition-all cursor-pointer ${
         expanded
           ? 'bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] border-transparent scale-[1.03]'
           : 'bg-[var(--md-sys-color-surface-container-high)]/95 text-[var(--md-sys-color-on-surface)] border-[var(--md-sys-color-primary)]/45 hover:border-[var(--md-sys-color-primary)] hover:bg-[var(--md-sys-color-primary-container)]'
@@ -46,7 +46,7 @@ export const PinTagBadgeView: React.FC<{
         <InlineMath text={pin.title} />
       </span>
       <span
-        className={`px-1.5 py-0.5 rounded-full text-[9.5px] font-semibold shrink-0 ${
+        className={`px-1.5 py-0.5 rounded-full text-jj-9-5 font-semibold shrink-0 ${
           expanded
             ? 'bg-black/20 text-current'
             : 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]'
@@ -84,7 +84,7 @@ export const PinTagBadgeView: React.FC<{
         </div>
 
         <div className="p-3 space-y-2.5">
-          <div className="px-2.5 py-1.5 rounded-xl bg-[var(--md-sys-color-surface-container)] text-[11.5px] text-[var(--md-sys-color-on-surface-variant)]">
+          <div className="px-2.5 py-1.5 rounded-xl bg-[var(--md-sys-color-surface-container)] text-jj-11-5 text-[var(--md-sys-color-on-surface-variant)]">
             <span className="font-medium text-[var(--md-sys-color-primary)]">问：</span>
             <InlineMath text={pin.question} />
           </div>
@@ -97,15 +97,15 @@ export const PinTagBadgeView: React.FC<{
             />
           )}
 
-          <div className="max-h-[210px] overflow-y-auto pr-1 text-[12px] leading-relaxed">
-            <MathMarkdown content={pin.answer} className="text-[12px]" />
+          <div className="max-h-[210px] overflow-y-auto pr-1 text-jj-12 leading-relaxed">
+            <MathMarkdown content={pin.answer} className="text-jj-12" />
           </div>
 
           <div className="pt-2 border-t border-[var(--md-sys-color-outline-variant)] flex items-center justify-between gap-1.5">
             <button
               type="button"
               onClick={() => onSpeak(pin.answer)}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-primary)] transition-colors"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-jj-11 bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-primary)] transition-colors"
               title="语音朗读解答"
             >
               <Volume2 className="w-3 h-3" />
@@ -117,7 +117,7 @@ export const PinTagBadgeView: React.FC<{
                 <button
                   type="button"
                   onClick={() => onConvert(pin.id)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] hover:opacity-90"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-jj-11 font-medium bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] hover:opacity-90"
                   title="升级为正式画布笔记卡"
                 >
                   <ArrowUpRight className="w-3 h-3" />

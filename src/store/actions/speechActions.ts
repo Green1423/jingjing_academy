@@ -1,5 +1,6 @@
 /** 语音动作：朗读、停止、转写、语音配置与缓存。（自 useAcademyStore.ts 原样拆分，动作体保持原逻辑） */
 import { playBase64Audio, stopActiveAudio } from '@/utils/audio';
+import { withRetryHint } from '@/utils/retry';
 import * as api from '@/api/kernel';
 import type { AcademyStore } from '../types';
 import type { StoreActionContext } from '../actionContext';
@@ -55,6 +56,12 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
         window.speechSynthesis.speak(u);
       });
 
+    const offerTtsRetry = () => {
+      get().offerRetry('重试语音朗读（TTS）', async () => {
+        await get().speakText(text);
+      });
+    };
+
     set({ isTtsSpeaking: true });
     try {
       if (!api.isTauriRuntime()) {
@@ -70,12 +77,16 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
           .catch(() => undefined);
         const played = await playBase64Audio(res.audioBase64, res.mimeType);
         if (!played) {
-          get().showToast(`TTS 音频播放失败（${res.provider}），已回退为系统朗读`);
+          get().showToast(
+            withRetryHint(`TTS 音频播放失败（${res.provider}），已回退为系统朗读`),
+          );
+          offerTtsRetry();
           return await speakWebFallback();
         }
         return true;
       } catch (e) {
-        get().showToast(`TTS API 回退本地朗读：${String(e)}`);
+        get().showToast(withRetryHint(`TTS API 回退本地朗读：${String(e)}`));
+        offerTtsRetry();
         return await speakWebFallback();
       }
     } finally {
@@ -90,12 +101,19 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
     }
     try {
       const res = await api.transcribeAudio(wav);
-      const stats = await api.getSpeechCacheStats();
-      set({ speechCacheStats: stats });
+      // Cache statistics are informational only: a stats failure must not turn a
+      // successful (potentially billed) transcription into an ASR retry.
+      void api
+        .getSpeechCacheStats()
+        .then((stats) => set({ speechCacheStats: stats }))
+        .catch(() => undefined);
       get().showToast(res.cached ? 'ASR 命中本地缓存' : `ASR 转写完成（${res.provider}）`);
       return res.text;
     } catch (e) {
-      get().showToast(`语音识别失败：${String(e)}`);
+      get().showToast(withRetryHint(`语音识别失败：${String(e)}`));
+      get().offerRetry('重新转写语音', async () => {
+        await get().transcribeWav(wav);
+      });
       return null;
     }
   },
@@ -109,7 +127,10 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
           : report.summaryPreview,
       );
     } catch (e) {
-      get().showToast(`压缩失败：${String(e)}`);
+      get().showToast(withRetryHint(`压缩失败：${String(e)}`));
+      get().offerRetry('重新压缩上下文', async () => {
+        await get().compactNow();
+      });
     }
   },
 });

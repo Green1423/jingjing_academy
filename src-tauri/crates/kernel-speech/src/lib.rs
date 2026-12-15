@@ -1,8 +1,10 @@
 pub mod edge_tts;
 pub mod edge_tts_drm;
+mod http_retry;
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
+use http_retry::{is_retryable_status, send_idempotent_with_retry, Attempt};
 use kernel_auth::{CredentialManager, INFERENCE_ORIGIN_DEFAULT};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -113,6 +115,98 @@ pub fn wrap_pcm_s16le_to_wav(pcm: &[u8], sample_rate: u32, channels: u16) -> Vec
     wav.extend_from_slice(&data_len.to_le_bytes());
     wav.extend_from_slice(pcm);
     wav
+}
+
+fn classify_asr_http(
+    status: reqwest::StatusCode,
+    _content_type: Option<&str>,
+    body: &[u8],
+) -> Attempt<String> {
+    if !status.is_success() {
+        let error = SpeechError::Service(format!(
+            "ASR HTTP {status}: {}",
+            String::from_utf8_lossy(body)
+        ));
+        return if is_retryable_status(status) {
+            Attempt::Retry(error)
+        } else {
+            Attempt::Fatal(error)
+        };
+    }
+
+    let text_body = String::from_utf8_lossy(body);
+    let json: serde_json::Value = match serde_json::from_str(&text_body) {
+        Ok(value) => value,
+        Err(error) => {
+            return Attempt::Fatal(SpeechError::Service(format!(
+                "Invalid ASR JSON: {error}"
+            )))
+        }
+    };
+    let transcript = match json.get("text").and_then(|v| v.as_str()) {
+        Some(text) => text.trim().to_string(),
+        None => {
+            return Attempt::Fatal(SpeechError::Service(
+                "ASR response missing `text` field".into(),
+            ))
+        }
+    };
+    Attempt::Success(transcript)
+}
+
+fn classify_deepseek_tts_http(
+    status: reqwest::StatusCode,
+    content_type: Option<&str>,
+    body: &[u8],
+) -> Attempt<Vec<u8>> {
+    let content_type = content_type.unwrap_or("");
+    if !status.is_success() || content_type.starts_with("application/json") {
+        let error = SpeechError::Service(format!(
+            "DeepSeek TTS HTTP {status}: {}",
+            String::from_utf8_lossy(body)
+        ));
+        return if is_retryable_status(status) {
+            Attempt::Retry(error)
+        } else {
+            Attempt::Fatal(error)
+        };
+    }
+    if body.is_empty() {
+        return Attempt::Retry(SpeechError::Service(
+            "DeepSeek TTS returned empty audio".into(),
+        ));
+    }
+    Attempt::Success(wrap_pcm_s16le_to_wav(body, 24_000, 1))
+}
+
+fn classify_local_tts_http(
+    status: reqwest::StatusCode,
+    content_type: Option<&str>,
+    body: &[u8],
+) -> Attempt<(Vec<u8>, String)> {
+    if !status.is_success() {
+        let error = SpeechError::Service(format!(
+            "Local TTS HTTP {status}: {}",
+            String::from_utf8_lossy(body)
+        ));
+        return if is_retryable_status(status) {
+            Attempt::Retry(error)
+        } else {
+            Attempt::Fatal(error)
+        };
+    }
+    if body.is_empty() {
+        return Attempt::Retry(SpeechError::Service(
+            "Local TTS returned empty audio".into(),
+        ));
+    }
+    let mime_type = content_type
+        .unwrap_or("audio/wav")
+        .split(';')
+        .next()
+        .unwrap_or("audio/wav")
+        .to_string();
+    Attempt::Success((body.to_vec(), mime_type))
 }
 
 pub struct SpeechService {
@@ -259,58 +353,43 @@ impl SpeechService {
         }
         body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
 
-        let (endpoint, headers) = match cfg.asr_provider {
-            SpeechProviderKind::DeepseekOfficial | SpeechProviderKind::EdgeTts => {
-                let endpoint = format!("{INFERENCE_ORIGIN_DEFAULT}/v1/tools/asr");
-                let h = self
-                    .auth
-                    .authorize_deepseek_tools(&endpoint)
-                    .await
-                    .map_err(|e| SpeechError::Auth(e.to_string()))?;
-                (endpoint, h)
+        let is_local = cfg.asr_provider == SpeechProviderKind::LocalApi;
+        let mut local_headers: Vec<(String, String)> = Vec::new();
+        let endpoint = if is_local {
+            if !cfg.local_api_key.trim().is_empty() {
+                local_headers.push((
+                    "authorization".into(),
+                    format!("Bearer {}", cfg.local_api_key.trim()),
+                ));
             }
-            SpeechProviderKind::LocalApi => {
-                let mut h = Vec::new();
-                if !cfg.local_api_key.trim().is_empty() {
-                    h.push((
-                        "authorization".into(),
-                        format!("Bearer {}", cfg.local_api_key.trim()),
-                    ));
-                }
-                (cfg.local_asr_url.clone(), h)
-            }
+            cfg.local_asr_url.clone()
+        } else {
+            format!("{INFERENCE_ORIGIN_DEFAULT}/v1/tools/asr")
         };
 
-        let mut req = self
-            .http
-            .post(&endpoint)
-            .header("content-type", format!("multipart/form-data; boundary={boundary}"));
-        for (k, v) in headers {
-            req = req.header(k, v);
-        }
-
-        let resp = req
-            .body(body)
-            .send()
-            .await
-            .map_err(|e| SpeechError::Network(e.to_string()))?;
-        let status = resp.status();
-        let text_body = resp
-            .text()
-            .await
-            .map_err(|e| SpeechError::Network(e.to_string()))?;
-        if !status.is_success() {
-            return Err(SpeechError::Service(format!("ASR HTTP {status}: {text_body}")));
-        }
-
-        let json: serde_json::Value = serde_json::from_str(&text_body)
-            .map_err(|e| SpeechError::Service(format!("Invalid ASR JSON: {e}")))?;
-        let transcript = json
-            .get("text")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| SpeechError::Service("ASR response missing `text` field".into()))?
-            .trim()
-            .to_string();
+        let transcript = send_idempotent_with_retry(
+            || async {
+                let headers = if is_local {
+                    local_headers.clone()
+                } else {
+                    self.auth
+                        .authorize_deepseek_tools(&endpoint)
+                        .await
+                        .map_err(|e| SpeechError::Auth(e.to_string()))?
+                };
+                let req = self
+                    .http
+                    .post(&endpoint)
+                    .header("content-type", format!("multipart/form-data; boundary={boundary}"));
+                let mut req = req.body(body.clone());
+                for (k, v) in headers {
+                    req = req.header(k, v);
+                }
+                Ok(req)
+            },
+            classify_asr_http,
+        )
+        .await?;
 
         if cfg.cache_enabled {
             let _ = std::fs::write(
@@ -383,82 +462,50 @@ impl SpeechService {
         let (audio_bytes, mime_type) = match cfg.tts_provider {
             SpeechProviderKind::DeepseekOfficial => {
                 let endpoint = format!("{INFERENCE_ORIGIN_DEFAULT}/v1/tools/tts");
-                let headers = self
-                    .auth
-                    .authorize_deepseek_tools(&endpoint)
-                    .await
-                    .map_err(|e| SpeechError::Auth(e.to_string()))?;
-
                 let ds_voice = if voice == "tide" { "tide" } else { "stella" };
-                let mut req = self.http.post(&endpoint).json(&serde_json::json!({
+                let payload = serde_json::json!({
                     "text": clean,
                     "voice_id": ds_voice,
                     "format": "pcm",
                     "filter_markdown": false
-                }));
-                for (k, v) in headers {
-                    req = req.header(k, v);
-                }
-
-                let resp = req
-                    .send()
-                    .await
-                    .map_err(|e| SpeechError::Network(e.to_string()))?;
-                let status = resp.status();
-                let ct = resp
-                    .headers()
-                    .get("content-type")
-                    .and_then(|v| v.to_str().ok())
-                    .unwrap_or("")
-                    .to_string();
-                let bytes = resp
-                    .bytes()
-                    .await
-                    .map_err(|e| SpeechError::Network(e.to_string()))?;
-                if !status.is_success() || ct.starts_with("application/json") {
-                    return Err(SpeechError::Service(format!(
-                        "DeepSeek TTS HTTP {status}: {}",
-                        String::from_utf8_lossy(&bytes)
-                    )));
-                }
-                let wav = wrap_pcm_s16le_to_wav(&bytes, 24_000, 1);
+                });
+                let wav = send_idempotent_with_retry(
+                    || async {
+                        let headers = self
+                            .auth
+                            .authorize_deepseek_tools(&endpoint)
+                            .await
+                            .map_err(|e| SpeechError::Auth(e.to_string()))?;
+                        let mut req = self.http.post(&endpoint).json(&payload);
+                        for (k, v) in headers {
+                            req = req.header(k, v);
+                        }
+                        Ok(req)
+                    },
+                    classify_deepseek_tts_http,
+                )
+                .await?;
                 (wav, "audio/wav".to_string())
             }
             SpeechProviderKind::LocalApi => {
-                let mut req = self.http.post(&cfg.local_tts_url).json(&serde_json::json!({
+                let payload = serde_json::json!({
                     "model": cfg.local_tts_model,
                     "input": clean,
                     "voice": voice,
                     "response_format": "wav"
-                }));
-                if !cfg.local_api_key.trim().is_empty() {
-                    req = req.header("authorization", format!("Bearer {}", cfg.local_api_key.trim()));
-                }
-                let resp = req
-                    .send()
-                    .await
-                    .map_err(|e| SpeechError::Network(e.to_string()))?;
-                let status = resp.status();
-                let ct = resp
-                    .headers()
-                    .get("content-type")
-                    .and_then(|v| v.to_str().ok())
-                    .unwrap_or("audio/wav")
-                    .split(';')
-                    .next()
-                    .unwrap_or("audio/wav")
-                    .to_string();
-                let bytes = resp
-                    .bytes()
-                    .await
-                    .map_err(|e| SpeechError::Network(e.to_string()))?;
-                if !status.is_success() {
-                    return Err(SpeechError::Service(format!(
-                        "Local TTS HTTP {status}: {}",
-                        String::from_utf8_lossy(&bytes)
-                    )));
-                }
-                (bytes.to_vec(), ct)
+                });
+                let local_api_key = cfg.local_api_key.trim().to_string();
+                send_idempotent_with_retry(
+                    || async {
+                        let mut req = self.http.post(&cfg.local_tts_url).json(&payload);
+                        if !local_api_key.is_empty() {
+                            req = req.header("authorization", format!("Bearer {local_api_key}"));
+                        }
+                        Ok(req)
+                    },
+                    classify_local_tts_http,
+                )
+                .await?
             }
             SpeechProviderKind::EdgeTts => {
                 let mp3 = edge_tts::synthesize_edge_tts(clean, voice)
@@ -467,6 +514,10 @@ impl SpeechService {
                 (mp3, "audio/mpeg".to_string())
             }
         };
+
+        if audio_bytes.is_empty() {
+            return Err(SpeechError::Service("TTS returned empty audio".into()));
+        }
 
         if cfg.cache_enabled {
             let _ = std::fs::write(&cache_file, &audio_bytes);
@@ -494,6 +545,72 @@ mod tests {
         assert_eq!(&wav[8..12], b"WAVE");
         assert_eq!(&wav[36..40], b"data");
         assert_eq!(wav.len(), 44 + pcm.len());
+    }
+
+    #[test]
+    fn response_classifiers_retry_only_transient_failures() {
+        use reqwest::StatusCode;
+
+        let ok = StatusCode::OK;
+        let bad_request = StatusCode::BAD_REQUEST;
+        let unavailable = StatusCode::SERVICE_UNAVAILABLE;
+
+        assert!(matches!(
+            classify_asr_http(unavailable, None, b"busy"),
+            Attempt::Retry(_)
+        ));
+        assert!(matches!(
+            classify_asr_http(bad_request, None, b"bad"),
+            Attempt::Fatal(_)
+        ));
+        match classify_asr_http(ok, None, br#"{"text":"  hi  "}"#) {
+            Attempt::Success(text) => assert_eq!(text, "hi"),
+            _ => panic!("valid ASR response should succeed"),
+        }
+        assert!(matches!(
+            classify_asr_http(ok, None, b"not json"),
+            Attempt::Fatal(_)
+        ));
+
+        assert!(matches!(
+            classify_deepseek_tts_http(ok, Some("audio/wav"), b""),
+            Attempt::Retry(_)
+        ));
+        match classify_deepseek_tts_http(ok, Some("audio/wav"), &[0u8; 8]) {
+            Attempt::Success(wav) => {
+                assert_eq!(&wav[..4], b"RIFF");
+                assert_eq!(wav.len(), 44 + 8);
+            }
+            _ => panic!("non-empty PCM should be wrapped as WAV"),
+        }
+        assert!(matches!(
+            classify_deepseek_tts_http(ok, Some("application/json"), b"{}"),
+            Attempt::Fatal(_)
+        ));
+        assert!(matches!(
+            classify_deepseek_tts_http(unavailable, None, b"busy"),
+            Attempt::Retry(_)
+        ));
+
+        assert!(matches!(
+            classify_local_tts_http(ok, None, b""),
+            Attempt::Retry(_)
+        ));
+        match classify_local_tts_http(ok, Some("audio/mpeg; charset=binary"), b"mp3") {
+            Attempt::Success((bytes, mime)) => {
+                assert_eq!(bytes, b"mp3".to_vec());
+                assert_eq!(mime, "audio/mpeg");
+            }
+            _ => panic!("non-empty local audio should succeed"),
+        }
+        assert!(matches!(
+            classify_local_tts_http(bad_request, None, b"bad"),
+            Attempt::Fatal(_)
+        ));
+        assert!(matches!(
+            classify_local_tts_http(StatusCode::TOO_MANY_REQUESTS, None, b"slow down"),
+            Attempt::Retry(_)
+        ));
     }
 
     #[tokio::test]

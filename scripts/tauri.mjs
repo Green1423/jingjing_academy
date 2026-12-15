@@ -10,7 +10,7 @@
  * cargo-bin PATH fallback.
  */
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -38,7 +38,27 @@ if (!existsSync(cliPath)) {
   process.exit(1);
 }
 
-const child = spawn(process.execPath, [cliPath, ...process.argv.slice(2)], {
+const args = process.argv.slice(2);
+const isDev = args[0] === 'dev';
+const hasUserConfig = args.some(
+  (arg) => arg === '--config' || arg === '-c' || arg.startsWith('--config='),
+);
+
+// `tauri dev` uses a workspace-local data root. This keeps dev data independent
+// from the installed app (whose WebView2 profile can lock the default folder),
+// and makes dev work in sandboxed terminals that only allow writes in the repo.
+if (isDev && !hasUserConfig) {
+  const devData = path.join(root, '.tmp', 'dev-data');
+  const devConfig = path.join(root, '.tmp', 'tauri-dev-config.json');
+  mkdirSync(devData, { recursive: true });
+  writeFileSync(
+    devConfig,
+    JSON.stringify({ app: { appDirectoriesOverride: devData } }, null, 2),
+  );
+  args.push('--config', devConfig);
+}
+
+const child = spawn(process.execPath, [cliPath, ...args], {
   cwd: process.cwd(),
   env,
   stdio: 'inherit',

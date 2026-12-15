@@ -39,7 +39,7 @@ export function TextAskPopover({
         </button>
       </div>
       <div className="p-3 space-y-2.5">
-        <div className="px-2.5 py-1.5 rounded-xl bg-[var(--md-sys-color-surface-container)] text-[11.5px] text-[var(--md-sys-color-on-surface-variant)] max-h-[84px] overflow-y-auto">
+        <div className="px-2.5 py-1.5 rounded-xl bg-[var(--md-sys-color-surface-container)] text-jj-11-5 text-[var(--md-sys-color-on-surface-variant)] max-h-[84px] overflow-y-auto">
           “{pendingTextAsk.selectedText}”
         </div>
         <div className="flex items-center gap-1.5">

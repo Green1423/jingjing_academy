@@ -26,7 +26,7 @@ export const SlideBlockGeometryEditor: React.FC<SlideBlockGeometryEditorProps> =
     <div className="pt-2 border-t border-[var(--md-sys-color-outline-variant)]/60 space-y-2">
       {selectedBlock.content.kind === 'text' && (
         <div className="space-y-1">
-          <div className="text-[11px] text-[var(--md-sys-color-on-surface-variant)]">
+          <div className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">
             文字字号缩放
           </div>
           <div className="grid grid-cols-3 gap-1 p-1 rounded-full bg-[var(--md-sys-color-surface-container)]">
@@ -49,7 +49,7 @@ export const SlideBlockGeometryEditor: React.FC<SlideBlockGeometryEditorProps> =
                       ),
                     )
                   }
-                  className={`py-1 rounded-full text-[11px] font-medium ${
+                  className={`py-1 rounded-full text-jj-11 font-medium ${
                     active
                       ? 'bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)]'
                       : 'text-[var(--md-sys-color-on-surface-variant)]'
@@ -64,7 +64,7 @@ export const SlideBlockGeometryEditor: React.FC<SlideBlockGeometryEditorProps> =
       )}
 
       <div className="space-y-1">
-        <div className="text-[11px] text-[var(--md-sys-color-on-surface-variant)]">
+        <div className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">
           画布对齐辅助
         </div>
         <div className="grid grid-cols-5 gap-1">
@@ -143,10 +143,10 @@ export const SlideBlockGeometryEditor: React.FC<SlideBlockGeometryEditorProps> =
         </div>
       </div>
 
-      <div className="text-[11px] text-[var(--md-sys-color-on-surface-variant)]">
+      <div className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">
         精确位置与尺寸（1920 × 1080）
       </div>
-      <div className="grid grid-cols-2 gap-2 text-[11px]">
+      <div className="grid grid-cols-2 gap-2 text-jj-11">
         {(
           [
             { field: 'x', label: 'X' },

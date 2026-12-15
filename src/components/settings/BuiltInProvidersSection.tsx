@@ -45,11 +45,11 @@ export const BuiltInProvidersSection: FC<BuiltInProvidersSectionProps> = ({
       <div className="rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] overflow-hidden">
         <div className="px-5 py-4 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <span className="text-[14.5px] font-semibold text-[var(--md-sys-color-on-surface)]">
+            <span className="text-jj-14-5 font-semibold text-[var(--md-sys-color-on-surface)]">
               DeepSeek 账号
             </span>
             {auth?.deepseekAccountSignedIn ? (
-              <span className="inline-flex items-center gap-1.5 text-[13px] text-emerald-400">
+              <span className="inline-flex items-center gap-1.5 text-jj-13 text-emerald-400">
                 <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
                 <span>已登录</span>
                 {auth.deepseekAccountEmail && (
@@ -59,7 +59,7 @@ export const BuiltInProvidersSection: FC<BuiltInProvidersSectionProps> = ({
                 )}
               </span>
             ) : (
-              <span className="inline-flex items-center gap-1.5 text-[12.5px] text-[var(--md-sys-color-on-surface-variant)]">
+              <span className="inline-flex items-center gap-1.5 text-jj-12-5 text-[var(--md-sys-color-on-surface-variant)]">
                 <span className="w-2 h-2 rounded-full bg-white/20 shrink-0" />
                 <span>未登录</span>
               </span>
@@ -120,7 +120,7 @@ export const BuiltInProvidersSection: FC<BuiltInProvidersSectionProps> = ({
       <div className="rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] overflow-hidden">
         <div className="px-5 py-4 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <span className="text-[14.5px] font-semibold text-[var(--md-sys-color-on-surface)]">
+            <span className="text-jj-14-5 font-semibold text-[var(--md-sys-color-on-surface)]">
               DeepSeek API
             </span>
             {auth?.deepseekApiKeyConfigured && (
@@ -144,7 +144,7 @@ export const BuiltInProvidersSection: FC<BuiltInProvidersSectionProps> = ({
         </div>
         {editingProviderId === 'deepseek-api' && (
           <div className="px-5 pb-4 pt-3 border-t border-[var(--md-sys-color-outline-variant)]/60 space-y-2.5">
-            <div className="text-[11.5px] text-[var(--md-sys-color-on-surface-variant)]">
+            <div className="text-jj-11-5 text-[var(--md-sys-color-on-surface-variant)]">
               {auth?.deepseekApiKeyConfigured
                 ? `当前状态：已配置（来源：${auth.deepseekApiKeySource}），留空不会覆盖原密钥`
                 : 'Anthropic Messages 协议 · 与账号令牌互斥回退'}
@@ -195,7 +195,7 @@ export const BuiltInProvidersSection: FC<BuiltInProvidersSectionProps> = ({
       <div className="rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] overflow-hidden">
         <div className="px-5 py-4 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <span className="text-[14.5px] font-semibold text-[var(--md-sys-color-on-surface)]">
+            <span className="text-jj-14-5 font-semibold text-[var(--md-sys-color-on-surface)]">
               OpenCode Go
             </span>
             {auth?.opencodeGoConfigured && (
@@ -219,7 +219,7 @@ export const BuiltInProvidersSection: FC<BuiltInProvidersSectionProps> = ({
         </div>
         {editingProviderId === 'opencode-go' && (
           <div className="px-5 pb-4 pt-3 border-t border-[var(--md-sys-color-outline-variant)]/60 space-y-2.5">
-            <div className="text-[11.5px] text-[var(--md-sys-color-on-surface-variant)]">
+            <div className="text-jj-11-5 text-[var(--md-sys-color-on-surface-variant)]">
               按模型自动路由 Anthropic Messages / OpenAI Chat Completions 协议
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">

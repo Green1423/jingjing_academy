@@ -30,7 +30,7 @@ export const SettingsNav: FC<SettingsNavProps> = ({ tab, onSelectTab }) => (
           key={item.id}
           type="button"
           onClick={() => onSelectTab(item.id)}
-          className={`flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] whitespace-nowrap shrink-0 transition-colors ${
+          className={`flex items-center gap-2.5 px-3 py-2 rounded-xl text-jj-13 whitespace-nowrap shrink-0 transition-colors ${
             active
               ? 'bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)] font-medium'
               : 'text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container)] hover:text-[var(--md-sys-color-on-surface)]'

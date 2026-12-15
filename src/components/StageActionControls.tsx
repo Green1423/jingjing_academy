@@ -102,7 +102,7 @@ export const StageActionControls: React.FC<StageActionControlsProps> = ({
                   <BoxSelect className="w-3.5 h-3.5" />
                   <span>{marqueeMode ? '退出框选模式' : '框选问 AI'}</span>
                 </span>
-                {marqueeMode && <span className="text-[10px]">进行中</span>}
+                {marqueeMode && <span className="text-jj-10">进行中</span>}
               </button>
             )}
 
@@ -123,13 +123,13 @@ export const StageActionControls: React.FC<StageActionControlsProps> = ({
                 )}
                 <span>讲解默认语音</span>
               </span>
-              <span className="text-[10px] opacity-80">
+              <span className="text-jj-10 opacity-80">
                 {speechConfig.autoReadStepBubble ? '已开' : '已关'}
               </span>
             </button>
 
             <div className="my-1 h-px bg-[var(--md-sys-color-outline-variant)]" />
-            <div className="px-3 py-1 text-[10.5px] text-[var(--md-sys-color-on-surface-variant)] flex items-center gap-1.5">
+            <div className="px-3 py-1 text-jj-10-5 text-[var(--md-sys-color-on-surface-variant)] flex items-center gap-1.5">
               <Download className="w-3 h-3" />
               <span>导出</span>
             </div>

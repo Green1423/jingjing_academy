@@ -2,6 +2,7 @@
 import type { RuntimeConfig } from '@/types/models';
 import * as api from '@/api/kernel';
 import { resolveEffortForModel } from '@/components/ReasoningEffortSlider';
+import { withRetryHint } from '@/utils/retry';
 import type { AcademyStore } from '../types';
 import type { StoreActionContext } from '../actionContext';
 
@@ -82,7 +83,10 @@ export const createConfigActions = ({ set, get }: StoreActionContext): Pick<
           : `已刷新模型列表（共 ${models.length} 个；未连接的服务商暂用离线预设）`,
       );
     } catch (e) {
-      get().showToast(`刷新模型列表失败：${String(e)}`);
+      get().showToast(withRetryHint(`刷新模型列表失败：${String(e)}`));
+      get().offerRetry('刷新模型列表', async () => {
+        await get().refreshModels(force);
+      });
     } finally {
       set({ modelsRefreshing: false });
     }

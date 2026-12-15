@@ -39,7 +39,7 @@ export function SpellingQuizView({
           阶段 2/2 · 拼写默写（剩余 {spellingQueueLength} 词 · 答对即过，仅错词重练）
         </span>
         {missedIds.includes(activeCard.id) && (
-          <span className="px-2 py-0.5 rounded-full text-[10.5px] bg-amber-500/20 text-amber-300 font-medium">
+          <span className="px-2 py-0.5 rounded-full text-jj-10-5 bg-amber-500/20 text-amber-300 font-medium">
             强化重练
           </span>
         )}
@@ -54,7 +54,7 @@ export function SpellingQuizView({
             <InlineMath text={activeCard.meaning} />
           </div>
           {activeCard.partOfSpeech && (
-            <div className="text-[11px] font-mono text-[var(--md-sys-color-on-surface-variant)]">
+            <div className="text-jj-11 font-mono text-[var(--md-sys-color-on-surface-variant)]">
               {activeCard.partOfSpeech}
             </div>
           )}

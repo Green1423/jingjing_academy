@@ -83,7 +83,7 @@ export const MindmapInspector: React.FC<MindmapInspectorProps> = ({
                 },
               }))
             }
-            className={`py-1.5 rounded-xl border flex items-center justify-center gap-1 text-[11.5px] ${
+            className={`py-1.5 rounded-xl border flex items-center justify-center gap-1 text-jj-11-5 ${
               selectedNode.mastery === 'internalized'
                 ? 'border-[var(--md-sys-color-mastery)] bg-[var(--md-sys-color-mastery-container)] text-[var(--md-sys-color-mastery)] font-medium'
                 : 'border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)]'
@@ -106,7 +106,7 @@ export const MindmapInspector: React.FC<MindmapInspectorProps> = ({
                 },
               }))
             }
-            className={`py-1.5 rounded-xl border flex items-center justify-center gap-1 text-[11.5px] ${
+            className={`py-1.5 rounded-xl border flex items-center justify-center gap-1 text-jj-11-5 ${
               selectedNode.mastery !== 'internalized'
                 ? 'border-[var(--md-sys-color-tertiary)] bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-tertiary)] font-medium'
                 : 'border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)]'
@@ -162,7 +162,7 @@ export const MindmapInspector: React.FC<MindmapInspectorProps> = ({
       </button>
     </div>
 
-    <div className="mt-auto pt-2 border-t border-[var(--md-sys-color-outline-variant)]/60 text-[10.5px] text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">
+    <div className="mt-auto pt-2 border-t border-[var(--md-sys-color-outline-variant)]/60 text-jj-10-5 text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">
       快捷键：<code className="px-1 rounded bg-white/8">Tab</code> 添加子节点 ·{' '}
       <code className="px-1 rounded bg-white/8">Enter</code> 添加同级 ·{' '}
       <code className="px-1 rounded bg-white/8">Delete</code> 删除

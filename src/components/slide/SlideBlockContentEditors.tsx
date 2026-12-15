@@ -24,7 +24,7 @@ export const SlideBlockContentEditor: React.FC<SlideBlockContentEditorProps> = (
       {selectedBlock.content.kind === 'text' && (
         <div className="space-y-2">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] text-[var(--md-sys-color-on-surface-variant)]">
+            <span className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">
               Markdown / LaTeX
             </span>
             <div className="flex items-center gap-1">
@@ -46,7 +46,7 @@ export const SlideBlockContentEditor: React.FC<SlideBlockContentEditorProps> = (
                       ),
                     );
                   }}
-                  className="px-2 py-0.5 rounded-full text-[10.5px] bg-[var(--md-sys-color-surface-container-high)] hover:bg-[var(--md-sys-color-surface-container-highest)]"
+                  className="px-2 py-0.5 rounded-full text-jj-10-5 bg-[var(--md-sys-color-surface-container-high)] hover:bg-[var(--md-sys-color-surface-container-highest)]"
                 >
                   {chip.label}
                 </button>
@@ -75,7 +75,7 @@ export const SlideBlockContentEditor: React.FC<SlideBlockContentEditorProps> = (
       {selectedBlock.content.kind === 'callout' && (
         <div className="space-y-2.5 text-xs">
           <div className="space-y-1">
-            <span className="text-[11px] text-[var(--md-sys-color-on-surface-variant)]">
+            <span className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">
               标注主题色
             </span>
             <div className="grid grid-cols-2 gap-1.5">
@@ -92,7 +92,7 @@ export const SlideBlockContentEditor: React.FC<SlideBlockContentEditorProps> = (
                       ),
                     )
                   }
-                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] ${
+                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-jj-11 ${
                     selectedBlock.content.kind === 'callout' &&
                     selectedBlock.content.tone === toneKey
                       ? 'border-[var(--md-sys-color-primary)] bg-[var(--md-sys-color-primary-container)]/40 font-medium'
@@ -109,7 +109,7 @@ export const SlideBlockContentEditor: React.FC<SlideBlockContentEditorProps> = (
             </div>
           </div>
           <label className="block space-y-1">
-            <span className="text-[11px] text-[var(--md-sys-color-on-surface-variant)]">
+            <span className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">
               标注标题
             </span>
             <input
@@ -129,7 +129,7 @@ export const SlideBlockContentEditor: React.FC<SlideBlockContentEditorProps> = (
             />
           </label>
           <label className="block space-y-1">
-            <span className="text-[11px] text-[var(--md-sys-color-on-surface-variant)]">
+            <span className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">
               标注正文（支持 Markdown / LaTeX）
             </span>
             <textarea
@@ -155,7 +155,7 @@ export const SlideBlockContentEditor: React.FC<SlideBlockContentEditorProps> = (
       {selectedBlock.content.kind === 'table' && (
         <div className="space-y-2.5 text-xs">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] text-[var(--md-sys-color-on-surface-variant)]">
+            <span className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">
               表格数据（支持 $LaTeX$）
             </span>
             <div className="flex items-center gap-1">
@@ -176,7 +176,7 @@ export const SlideBlockContentEditor: React.FC<SlideBlockContentEditorProps> = (
                     }),
                   )
                 }
-                className="px-2 py-0.5 rounded-full text-[10.5px] bg-[var(--md-sys-color-surface-container-high)]"
+                className="px-2 py-0.5 rounded-full text-jj-10-5 bg-[var(--md-sys-color-surface-container-high)]"
               >
                 + 行
               </button>
@@ -200,7 +200,7 @@ export const SlideBlockContentEditor: React.FC<SlideBlockContentEditorProps> = (
                     }),
                   )
                 }
-                className="px-2 py-0.5 rounded-full text-[10.5px] bg-[var(--md-sys-color-surface-container-high)]"
+                className="px-2 py-0.5 rounded-full text-jj-10-5 bg-[var(--md-sys-color-surface-container-high)]"
               >
                 + 列
               </button>
@@ -209,7 +209,7 @@ export const SlideBlockContentEditor: React.FC<SlideBlockContentEditorProps> = (
 
           {/* Headers */}
           <div className="space-y-1">
-            <div className="text-[10.5px] text-[var(--md-sys-color-on-surface-variant)]">
+            <div className="text-jj-10-5 text-[var(--md-sys-color-on-surface-variant)]">
               表头
             </div>
             <div className="space-y-1">
@@ -267,7 +267,7 @@ export const SlideBlockContentEditor: React.FC<SlideBlockContentEditorProps> = (
 
           {/* Rows */}
           <div className="space-y-1.5">
-            <div className="text-[10.5px] text-[var(--md-sys-color-on-surface-variant)]">
+            <div className="text-jj-10-5 text-[var(--md-sys-color-on-surface-variant)]">
               数据行（{selectedBlock.content.rows.length} 行）
             </div>
             {selectedBlock.content.rows.map((row, ri) => (
@@ -275,7 +275,7 @@ export const SlideBlockContentEditor: React.FC<SlideBlockContentEditorProps> = (
                 key={ri}
                 className="p-2 rounded-xl bg-[var(--md-sys-color-surface-container)]/70 border border-[var(--md-sys-color-outline-variant)]/60 space-y-1"
               >
-                <div className="flex items-center justify-between text-[10px] text-[var(--md-sys-color-on-surface-variant)]">
+                <div className="flex items-center justify-between text-jj-10 text-[var(--md-sys-color-on-surface-variant)]">
                   <span>第 {ri + 1} 行</span>
                   <button
                     type="button"
@@ -337,7 +337,7 @@ export const SlideBlockContentEditor: React.FC<SlideBlockContentEditorProps> = (
       {selectedBlock.content.kind === 'image' && (
         <div className="space-y-2.5 text-xs">
           <label className="block space-y-1">
-            <span className="text-[11px] text-[var(--md-sys-color-on-surface-variant)]">
+            <span className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">
               图片 URL 或 Data URL
             </span>
             <input
@@ -373,7 +373,7 @@ export const SlideBlockContentEditor: React.FC<SlideBlockContentEditorProps> = (
             <span>上传本地图片</span>
           </button>
           <label className="block space-y-1">
-            <span className="text-[11px] text-[var(--md-sys-color-on-surface-variant)]">
+            <span className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">
               图注说明
             </span>
             <input

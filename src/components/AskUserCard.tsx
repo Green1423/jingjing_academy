@@ -64,14 +64,14 @@ export const AskUserCard: React.FC<AskUserCardProps> = ({ variant }) => {
           </button>
         </div>
 
-        <div className="text-[11.5px] text-[var(--md-sys-color-on-surface-variant)] line-clamp-2 leading-snug">
+        <div className="text-jj-11-5 text-[var(--md-sys-color-on-surface-variant)] line-clamp-2 leading-snug">
           <InlineMath text={normalizedQuestions[0]?.question ?? pendingQuestion.question} />
         </div>
 
         <button
           type="button"
           onClick={() => setSocraticModalOpen(true)}
-          className="w-full inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-[var(--md-sys-color-tertiary)] text-[#1b1400] hover:opacity-90 transition-opacity"
+          className="w-full inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-[var(--md-sys-color-tertiary)] text-jj-amber-ink hover:opacity-90 transition-opacity"
         >
           <Maximize2 className="w-3.5 h-3.5" />
           <span>
@@ -149,7 +149,7 @@ export const AskUserCard: React.FC<AskUserCardProps> = ({ variant }) => {
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-start gap-2 min-w-0">
           <HelpCircle className="w-4 h-4 text-[var(--md-sys-color-primary)] shrink-0 mt-0.5" />
-          <div className="font-medium text-[13px] leading-snug text-[var(--md-sys-color-on-surface)]">
+          <div className="font-medium text-jj-13 leading-snug text-[var(--md-sys-color-on-surface)]">
             <InlineMath text={pendingQuestion.question} />
           </div>
         </div>
@@ -190,7 +190,7 @@ export const AskUserCard: React.FC<AskUserCardProps> = ({ variant }) => {
                 }`}
               >
                 <span
-                  className={`mt-0.5 w-4 h-4 rounded-full border flex items-center justify-center shrink-0 text-[10px] font-mono ${
+                  className={`mt-0.5 w-4 h-4 rounded-full border flex items-center justify-center shrink-0 text-jj-10 font-mono ${
                     active
                       ? 'border-[var(--md-sys-color-primary)] bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)]'
                       : 'border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-on-surface-variant)]'
@@ -203,7 +203,7 @@ export const AskUserCard: React.FC<AskUserCardProps> = ({ variant }) => {
                     <InlineMath text={opt.label} />
                   </div>
                   {opt.description && (
-                    <div className="text-[11px] opacity-75 mt-0.5 leading-snug">
+                    <div className="text-jj-11 opacity-75 mt-0.5 leading-snug">
                       <InlineMath text={opt.description} />
                     </div>
                   )}
@@ -236,7 +236,7 @@ export const AskUserCard: React.FC<AskUserCardProps> = ({ variant }) => {
           className="w-full px-3 py-2 rounded-xl text-xs leading-relaxed bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] outline-none focus:border-[var(--md-sys-color-primary)] resize-y min-h-[56px]"
         />
         <div className="flex items-center justify-between gap-2">
-          <span className="text-[10.5px] text-[var(--md-sys-color-on-surface-variant)]">
+          <span className="text-jj-10-5 text-[var(--md-sys-color-on-surface-variant)]">
             Enter 换行 · Ctrl+Enter 提交
           </span>
           <button

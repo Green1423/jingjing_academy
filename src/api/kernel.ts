@@ -1,5 +1,6 @@
 import { invoke, Channel } from '@tauri-apps/api/core';
 import { open, save } from '@tauri-apps/plugin-dialog';
+import { retryWithBackoff } from '@/utils/retry';
 import type {
   ApprovalDecision,
   AskUserAnswer,
@@ -30,6 +31,15 @@ export function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }
 
+/**
+ * Automatic retry for small, idempotent, read-only invokes only (3 attempts total:
+ * immediate, +300ms, +800ms). Re-throws the original error when the budget is spent.
+ * NEVER use for turns, compaction, exports, saves, deletes, TTS/ASR or config writes.
+ */
+export function invokeWithRetry<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  return retryWithBackoff(() => invoke<T>(command, args));
+}
+
 export async function getAuthStatus(): Promise<AuthStatusView> {
   if (!isTauriRuntime()) {
     return {
@@ -41,7 +51,7 @@ export async function getAuthStatus(): Promise<AuthStatusView> {
       storageBackend: 'Web Preview',
     };
   }
-  return invoke<AuthStatusView>('get_auth_status');
+  return invokeWithRetry<AuthStatusView>('get_auth_status');
 }
 
 export async function setApiKey(refName: string, apiKey: string): Promise<AuthStatusView> {
@@ -73,17 +83,17 @@ export async function cancelDeepSeekSignIn(): Promise<AuthStatusView> {
 }
 
 export async function testProviderConnection(provider: string): Promise<string> {
-  return invoke<string>('test_provider_connection', { provider });
+  return invokeWithRetry<string>('test_provider_connection', { provider });
 }
 
 export async function testWebSearch(providerMode?: string): Promise<string> {
   if (!isTauriRuntime()) return 'Web 预览模式：AnySearch 匿名搜索将在客户端运行';
-  return invoke<string>('test_web_search', { providerMode: providerMode ?? null });
+  return invokeWithRetry<string>('test_web_search', { providerMode: providerMode ?? null });
 }
 
 export async function listCustomProviders(): Promise<CustomProviderConfig[]> {
   if (!isTauriRuntime()) return [];
-  return invoke<CustomProviderConfig[]>('list_custom_providers');
+  return invokeWithRetry<CustomProviderConfig[]>('list_custom_providers');
 }
 
 export async function upsertCustomProvider(
@@ -163,7 +173,7 @@ export async function listModels(forceRefresh = false): Promise<ModelDescriptor[
       },
     ];
   }
-  return invoke<ModelDescriptor[]>('list_models', { forceRefresh });
+  return invokeWithRetry<ModelDescriptor[]>('list_models', { forceRefresh });
 }
 
 export async function probeProviderModels(args: {
@@ -173,7 +183,7 @@ export async function probeProviderModels(args: {
   providerId?: string | null;
 }): Promise<ModelDescriptor[]> {
   if (!isTauriRuntime()) return [];
-  return invoke<ModelDescriptor[]>('probe_provider_models', {
+  return invokeWithRetry<ModelDescriptor[]>('probe_provider_models', {
     protocol: args.protocol,
     baseUrl: args.baseUrl,
     apiKey: args.apiKey && args.apiKey.trim().length > 0 ? args.apiKey.trim() : null,
@@ -193,7 +203,7 @@ export async function getRuntimeConfig(): Promise<RuntimeConfig> {
       permissionPreset: 'workspace-write',
     };
   }
-  return invoke<RuntimeConfig>('get_runtime_config');
+  return invokeWithRetry<RuntimeConfig>('get_runtime_config');
 }
 
 export async function getTelemetry(): Promise<TelemetryStats> {
@@ -210,7 +220,7 @@ export async function getTelemetry(): Promise<TelemetryStats> {
       reasoningEffort: 'max',
     };
   }
-  return invoke<TelemetryStats>('get_telemetry');
+  return invokeWithRetry<TelemetryStats>('get_telemetry');
 }
 
 export async function compactSession(
@@ -277,7 +287,7 @@ export async function getSpeechConfig(): Promise<SpeechConfig> {
       cacheEnabled: true,
     };
   }
-  return invoke<SpeechConfig>('get_speech_config');
+  return invokeWithRetry<SpeechConfig>('get_speech_config');
 }
 
 export async function updateSpeechConfig(config: SpeechConfig): Promise<void> {
@@ -289,7 +299,7 @@ export async function getSpeechCacheStats(): Promise<SpeechCacheStats> {
   if (!isTauriRuntime()) {
     return { asrEntries: 0, ttsEntries: 0, totalBytes: 0 };
   }
-  return invoke<SpeechCacheStats>('get_speech_cache_stats');
+  return invokeWithRetry<SpeechCacheStats>('get_speech_cache_stats');
 }
 
 export async function clearSpeechCache(): Promise<SpeechCacheStats> {
@@ -314,7 +324,7 @@ export async function updateRuntimeConfig(config: RuntimeConfig): Promise<void> 
 
 export async function listNotebooks(): Promise<NotebookMeta[]> {
   if (!isTauriRuntime()) return [];
-  return invoke<NotebookMeta[]>('list_notebooks');
+  return invokeWithRetry<NotebookMeta[]>('list_notebooks');
 }
 
 export async function loadNotebook(notebookId: string): Promise<CanvasDocument> {
@@ -359,12 +369,12 @@ export async function deleteNotebook(notebookId: string): Promise<{
 
 export async function getVaultPath(): Promise<string> {
   if (!isTauriRuntime()) return '本地预览模式（未连接 Tauri 宿主）';
-  return invoke<string>('get_vault_path');
+  return invokeWithRetry<string>('get_vault_path');
 }
 
 export async function listSkills(): Promise<SkillMetadata[]> {
   if (!isTauriRuntime()) return [];
-  return invoke<SkillMetadata[]>('list_skills');
+  return invokeWithRetry<SkillMetadata[]>('list_skills');
 }
 
 export async function runAgentTurn(

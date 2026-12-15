@@ -43,16 +43,16 @@ export const AccountTab: FC<AccountTabProps> = ({
             <div className="flex items-center gap-2">
               <h3 className="text-sm font-semibold">DeepSeek 账号</h3>
               {auth?.deepseekAccountSignedIn ? (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-jj-10-5 bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
                   已登录
                 </span>
               ) : oauthWaiting || auth?.oauthInProgress ? (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] bg-amber-500/15 text-amber-300 border border-amber-500/30 animate-pulse">
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-jj-10-5 bg-amber-500/15 text-amber-300 border border-amber-500/30 animate-pulse">
                   等待浏览器授权...
                 </span>
               ) : (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] bg-white/5 text-[var(--md-sys-color-on-surface-variant)]">
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-jj-10-5 bg-white/5 text-[var(--md-sys-color-on-surface-variant)]">
                   未登录
                 </span>
               )}
@@ -64,7 +64,7 @@ export const AccountTab: FC<AccountTabProps> = ({
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] bg-[var(--md-sys-color-mastery-container)] text-[var(--md-sys-color-mastery)]">
+            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-jj-11 bg-[var(--md-sys-color-mastery-container)] text-[var(--md-sys-color-mastery)]">
               <ShieldCheck className="w-3 h-3" />
               {auth?.storageBackend ?? 'OS Keychain'}
             </span>

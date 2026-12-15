@@ -41,7 +41,7 @@ export function ConciergeThread({
         >
           <div className="flex items-center gap-2 min-w-0">
             <Bot className="w-4 h-4 text-[var(--md-sys-color-primary)] shrink-0" />
-            <span className="text-xs md:text-[13px] font-semibold truncate">
+            <span className="text-xs md:text-jj-13 font-semibold truncate">
               {concierge.isSystem
                 ? '系统学习管家 · 初始化与进度同步'
                 : '教务处学习管家 · 规划课程与布置讲解任务'}
@@ -67,14 +67,14 @@ export function ConciergeThread({
             return (
               <div
                 key={m.id}
-                className={`px-3 py-1.5 rounded-xl text-[11.5px] flex items-center gap-2 border ${
+                className={`px-3 py-1.5 rounded-xl text-jj-11-5 flex items-center gap-2 border ${
                   m.isError
                     ? 'bg-red-500/10 border-red-500/30 text-red-300'
                     : 'bg-[var(--md-sys-color-surface-container-low)] border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-on-surface-variant)]'
                 }`}
               >
                 <Wrench className="w-3.5 h-3.5 shrink-0 text-[var(--md-sys-color-primary)]" />
-                <span className="font-mono text-[11px] text-[var(--md-sys-color-primary)] shrink-0">
+                <span className="font-mono text-jj-11 text-[var(--md-sys-color-primary)] shrink-0">
                   {m.toolName}
                 </span>
                 <span className="truncate flex-1">{m.text}</span>
@@ -84,7 +84,7 @@ export function ConciergeThread({
           if (m.role === 'user') {
             return (
               <div key={m.id} className="flex justify-end" data-ctx-msg-id={m.id} data-ctx-msg-text={m.text}>
-                <div className="max-w-[85%] px-4 py-2.5 rounded-3xl rounded-br-md bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)]/70 text-[14px] leading-relaxed whitespace-pre-wrap">
+                <div className="max-w-[85%] px-4 py-2.5 rounded-3xl rounded-br-md bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)]/70 text-jj-14 leading-relaxed whitespace-pre-wrap">
                   <MessageAttachmentsRow attachments={m.attachments} />
                   {m.text}
                 </div>
@@ -93,7 +93,7 @@ export function ConciergeThread({
           }
           return (
             <div key={m.id} className="space-y-1.5" data-ctx-msg-id={m.id} data-ctx-msg-text={m.text}>
-              <div className="text-[14px] leading-relaxed text-[var(--md-sys-color-on-surface)]">
+              <div className="text-jj-14 leading-relaxed text-[var(--md-sys-color-on-surface)]">
                 {m.text ? (
                   <MathMarkdown content={m.text} />
                 ) : conciergeRunning ? (
@@ -103,7 +103,7 @@ export function ConciergeThread({
                 ) : null}
               </div>
               {m.text && (
-                <div className="flex items-center gap-2 text-[11px] text-[var(--md-sys-color-on-surface-variant)]">
+                <div className="flex items-center gap-2 text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">
                   <button
                     type="button"
                     onClick={() => onCopy(m.id, m.text)}

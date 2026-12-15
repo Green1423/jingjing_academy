@@ -40,7 +40,7 @@ export const MathMarkdown: React.FC<MathMarkdownProps> = ({ content, className =
   const html = useMemo(() => renderMarkdownWithKatex(content ?? ''), [content]);
   return (
     <div
-      className={`prose-math text-[13.5px] leading-relaxed break-words ${className}`}
+      className={`prose-math text-jj-13-5 leading-relaxed break-words ${className}`}
       dangerouslySetInnerHTML={{ __html: html }}
     />
   );
@@ -224,7 +224,7 @@ function renderMarkdownWithKatex(md: string): string {
   // 1. Protect fenced code blocks first so `$` inside code blocks is never parsed as math
   let working = normalized.replace(/```[^\n]*\n([\s\S]*?)```/g, (_m, codeBody: string) =>
     pushBlock(
-      `<pre class="my-2 p-2.5 rounded-xl bg-[var(--md-sys-color-surface-container-lowest)]/80 border border-white/10 overflow-x-auto text-[12px] font-mono leading-relaxed"><code>${escapeHtml(codeBody.replace(/\n$/, ''))}</code></pre>`,
+      `<pre class="my-2 p-2.5 rounded-xl bg-[var(--md-sys-color-surface-container-lowest)]/80 border border-white/10 overflow-x-auto text-jj-12 font-mono leading-relaxed"><code>${escapeHtml(codeBody.replace(/\n$/, ''))}</code></pre>`,
     ),
   );
 
@@ -297,7 +297,7 @@ function renderMarkdownWithKatex(md: string): string {
         .join('');
 
       out.push(
-        `<div class="my-2 overflow-x-auto rounded-xl border border-white/10"><table class="w-full text-[12px] border-collapse"><thead><tr>${thHtml}</tr></thead><tbody>${trHtml}</tbody></table></div>`,
+        `<div class="my-2 overflow-x-auto rounded-xl border border-white/10"><table class="w-full text-jj-12 border-collapse"><thead><tr>${thHtml}</tr></thead><tbody>${trHtml}</tbody></table></div>`,
       );
       continue;
     }
@@ -322,7 +322,7 @@ function renderMarkdownWithKatex(md: string): string {
       const m = line.trimStart().match(/^(\d+\.)\s+([\s\S]*)$/);
       if (m) {
         out.push(
-          `<div class="flex items-start gap-1.5 my-0.5"><span class="font-mono text-[11.5px] font-semibold text-[var(--md-sys-color-primary)] shrink-0 mt-[2px]">${m[1]}</span><span class="flex-1 min-w-0 overflow-x-auto">${renderInline(m[2])}</span></div>`,
+          `<div class="flex items-start gap-1.5 my-0.5"><span class="font-mono text-jj-11-5 font-semibold text-[var(--md-sys-color-primary)] shrink-0 mt-[2px]">${m[1]}</span><span class="flex-1 min-w-0 overflow-x-auto">${renderInline(m[2])}</span></div>`,
         );
       } else {
         out.push(`<p class="my-1 min-w-0 overflow-x-auto">${renderInline(line)}</p>`);

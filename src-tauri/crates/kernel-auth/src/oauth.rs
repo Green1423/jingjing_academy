@@ -10,11 +10,11 @@ use tokio_util::sync::CancellationToken;
 use url::Url;
 use uuid::Uuid;
 
-use crate::http::client_platform_header;
+use crate::http::with_harness_headers;
 use crate::manager::CredentialManager;
+use crate::retry::send_with_retry;
 use crate::types::{
-    AuthError, AuthStartInfo, DeepSeekAccountGrant, ACCOUNT_TOKEN_HEADER, HARNESS_VERSION,
-    PLATFORM_ORIGIN_DEFAULT,
+    AuthError, AuthStartInfo, DeepSeekAccountGrant, ACCOUNT_TOKEN_HEADER, PLATFORM_ORIGIN_DEFAULT,
 };
 
 pub fn generate_pkce_pair() -> (String, String, String) {
@@ -91,23 +91,23 @@ impl CredentialManager {
         let (verifier, challenge, state) = generate_pkce_pair();
         let init_url = format!("{PLATFORM_ORIGIN_DEFAULT}/auth-api/v0/dsh/auth_init");
 
-        let resp = self
-            .http
-            .post(&init_url)
-            .header("x-client-platform", client_platform_header())
-            .header("x-client-version", HARNESS_VERSION)
-            .header("x-client-locale", "zh_CN")
-            .json(&serde_json::json!({
-                "code_challenge": challenge,
-                "code_challenge_method": "S256",
-                "state": state,
-                "redirect_uri": redirect_uri,
-                "locale": "zh_CN",
-                "login_source": "desktop"
-            }))
-            .send()
-            .await
-            .map_err(|e| AuthError::Network(e.to_string()))?;
+        let init_body = serde_json::json!({
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+            "state": state,
+            "redirect_uri": redirect_uri,
+            "locale": "zh_CN",
+            "login_source": "desktop"
+        });
+        let resp = send_with_retry(
+            || {
+                with_harness_headers(self.http.post(&init_url))
+                    .header("x-client-locale", "zh_CN")
+                    .json(&init_body)
+            },
+            Some(&cancel),
+        )
+        .await?;
 
         let body: serde_json::Value = resp
             .json()
@@ -240,22 +240,19 @@ impl CredentialManager {
         // Exchange code for token
         let device_id = self.get_or_create_device_id().await;
         let exchange_url = format!("{PLATFORM_ORIGIN_DEFAULT}/auth-api/v0/dsh/auth_exchange");
-        let resp = self
-            .http
-            .post(&exchange_url)
-            .header("x-client-platform", client_platform_header())
-            .header("x-client-version", HARNESS_VERSION)
-            .json(&serde_json::json!({
-                "code": code,
-                "code_verifier": verifier,
-                "redirect_uri": redirect_uri,
-                "device_id": device_id,
-                "device_model": format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH),
-                "os_version": std::env::consts::OS
-            }))
-            .send()
-            .await
-            .map_err(|e| AuthError::Network(e.to_string()))?;
+        let exchange_body = serde_json::json!({
+            "code": code,
+            "code_verifier": verifier,
+            "redirect_uri": redirect_uri,
+            "device_id": device_id,
+            "device_model": format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH),
+            "os_version": std::env::consts::OS
+        });
+        let resp = send_with_retry(
+            || with_harness_headers(self.http.post(&exchange_url)).json(&exchange_body),
+            Some(&cancel),
+        )
+        .await?;
 
         let body: serde_json::Value = resp
             .json()
@@ -328,15 +325,11 @@ impl CredentialManager {
             return;
         }
         let url = format!("{PLATFORM_ORIGIN_DEFAULT}/auth-api/v0/dsh/auth_cancel");
-        let _ = self
-            .http
-            .post(&url)
-            .json(&serde_json::json!({
-                "authorize_id": authorize_id,
-                "code_verifier": verifier
-            }))
-            .send()
-            .await;
+        let body = serde_json::json!({
+            "authorize_id": authorize_id,
+            "code_verifier": verifier
+        });
+        let _ = send_with_retry(|| self.http.post(&url).json(&body), None).await;
     }
 
     pub async fn cancel_active_oauth(&self) {
@@ -365,21 +358,11 @@ impl CredentialManager {
                 let http = self.http.clone();
                 tokio::spawn(async move {
                     let url = format!("{PLATFORM_ORIGIN_DEFAULT}/auth-api/v0/users/logout");
-                    let mut delay_ms = 1000u64;
-                    for _ in 0..3 {
-                        let res = http
-                            .post(&url)
-                            .header(ACCOUNT_TOKEN_HEADER, &grant.token)
-                            .send()
-                            .await;
-                        if let Ok(r) = res {
-                            if r.status().is_success() || r.status().as_u16() == 401 {
-                                break;
-                            }
-                        }
-                        tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
-                        delay_ms *= 2;
-                    }
+                    let _ = send_with_retry(
+                        || http.post(&url).header(ACCOUNT_TOKEN_HEADER, &grant.token),
+                        None,
+                    )
+                    .await;
                 });
             }
         }

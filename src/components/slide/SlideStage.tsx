@@ -126,15 +126,15 @@ export const SlideStage: React.FC<SlideStageProps> = ({
               <div className="no-print pointer-events-none absolute inset-0 z-0">
                 <div
                   style={{ left: 72, top: 48, right: 72, bottom: 60 }}
-                  className="absolute border-2 border-dashed border-[#365899]/35 rounded-xl"
+                  className="absolute border-2 border-dashed border-jj-cobalt/35 rounded-xl"
                 />
                 <div
                   style={{ left: 960, top: 48, bottom: 60 }}
-                  className="absolute w-px border-l-2 border-dashed border-[#365899]/30"
+                  className="absolute w-px border-l-2 border-dashed border-jj-cobalt/30"
                 />
                 <div
                   style={{ left: 72, right: 72, top: 540 }}
-                  className="absolute h-px border-t-2 border-dashed border-[#365899]/30"
+                  className="absolute h-px border-t-2 border-dashed border-jj-cobalt/30"
                 />
               </div>
             )}
@@ -158,7 +158,7 @@ export const SlideStage: React.FC<SlideStageProps> = ({
             {/* Clean Slide Footer */}
             <div
               style={{ color: theme.muted }}
-              className="pointer-events-none absolute bottom-5 left-12 right-12 flex items-center justify-between text-[19px] opacity-75"
+              className="pointer-events-none absolute bottom-5 left-12 right-12 flex items-center justify-between text-jj-19 opacity-75"
             >
               <span className="truncate max-w-[70%]">{deckTitle}</span>
               <span className="font-mono">
@@ -216,16 +216,16 @@ export const SlideStage: React.FC<SlideStageProps> = ({
           ) : (
             <div className="px-4 py-3 rounded-2xl bg-[var(--md-sys-color-surface-container-high)]/95 backdrop-blur-md border border-[var(--md-sys-color-outline-variant)] shadow-2xl flex items-start gap-3">
               <div className="flex flex-col items-center shrink-0 pt-0.5">
-                <span className="px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]">
+                <span className="px-2 py-0.5 rounded-full text-jj-10-5 font-medium bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]">
                   {isThinking ? 'Thinking...' : '小鲸鱼讲稿'}
                 </span>
                 {focusedBlock && (
-                  <span className="mt-1 text-[10px] font-mono text-[var(--md-sys-color-on-surface-variant)] max-w-[84px] truncate">
+                  <span className="mt-1 text-jj-10 font-mono text-[var(--md-sys-color-on-surface-variant)] max-w-[84px] truncate">
                     {focusedBlock.id}
                   </span>
                 )}
               </div>
-              <div className="flex-1 min-w-0 max-h-[116px] overflow-y-auto text-[13px] leading-relaxed text-[var(--md-sys-color-on-surface)]">
+              <div className="flex-1 min-w-0 max-h-[116px] overflow-y-auto text-jj-13 leading-relaxed text-[var(--md-sys-color-on-surface)]">
                 {focusBubble ? (
                   <InlineMath text={focusBubble} className="whitespace-pre-wrap" />
                 ) : (
@@ -263,7 +263,7 @@ export const SlideStage: React.FC<SlideStageProps> = ({
           >
             <ChevronLeft className="w-3.5 h-3.5" />
           </button>
-          <span className="font-mono px-1.5 text-[11.5px]">
+          <span className="font-mono px-1.5 text-jj-11-5">
             {safeFrameIdx + 1} / {frames.length}
           </span>
           <button

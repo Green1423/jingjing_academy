@@ -4,6 +4,7 @@ import * as pdfjsLib from 'pdfjs-dist';
 // an external `.mjs` URL (which Android WebView rejects due to octet-stream MIME!).
 import * as pdfjsWorker from 'pdfjs-dist/build/pdf.worker.min.mjs';
 import * as api from '@/api/kernel';
+import { FIXED_COLORS } from '@/theme/palette';
 
 const g = globalThis as unknown as { pdfjsWorker?: unknown };
 if (!g.pdfjsWorker) {
@@ -150,7 +151,7 @@ export async function renderPdfPageToJpeg(
   if (!ctx) {
     throw new Error('Canvas 2D 上下文不可用');
   }
-  ctx.fillStyle = '#FFFFFF';
+  ctx.fillStyle = FIXED_COLORS.white;
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   await page.render({ canvasContext: ctx, viewport, canvas }).promise;
 

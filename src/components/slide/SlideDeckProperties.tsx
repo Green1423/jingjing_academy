@@ -30,7 +30,7 @@ export const SlideDeckProperties: React.FC<SlideDeckPropertiesProps> = ({
       </div>
 
       <label className="block space-y-1">
-        <span className="text-[11px] text-[var(--md-sys-color-on-surface-variant)]">
+        <span className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">
           整套 PPT 标题
         </span>
         <input
@@ -50,7 +50,7 @@ export const SlideDeckProperties: React.FC<SlideDeckPropertiesProps> = ({
       {activeFrame && (
         <>
           <label className="block space-y-1">
-            <span className="text-[11px] text-[var(--md-sys-color-on-surface-variant)]">
+            <span className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">
               当前页标题（第 {safeFrameIdx + 1} / {framesCount} 页）
             </span>
             <input
@@ -73,7 +73,7 @@ export const SlideDeckProperties: React.FC<SlideDeckPropertiesProps> = ({
           </label>
 
           <label className="block space-y-1">
-            <span className="text-[11px] text-[var(--md-sys-color-on-surface-variant)] flex items-center gap-1">
+            <span className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)] flex items-center gap-1">
               <StickyNote className="w-3 h-3" />
               <span>演讲者备注 (Speaker Notes)</span>
             </span>
@@ -100,7 +100,7 @@ export const SlideDeckProperties: React.FC<SlideDeckPropertiesProps> = ({
       )}
 
       <div className="space-y-1.5">
-        <span className="text-[11px] text-[var(--md-sys-color-on-surface-variant)]">
+        <span className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">
           幻灯片视觉主题
         </span>
         <div className="grid grid-cols-3 gap-1.5">
@@ -109,7 +109,7 @@ export const SlideDeckProperties: React.FC<SlideDeckPropertiesProps> = ({
               key={tid}
               type="button"
               onClick={() => onSelectTheme(tid)}
-              className={`py-1.5 rounded-xl border text-[11px] transition-colors ${
+              className={`py-1.5 rounded-xl border text-jj-11 transition-colors ${
                 slideTheme === tid
                   ? 'border-[var(--md-sys-color-primary)] bg-[var(--md-sys-color-primary-container)]/40 font-medium'
                   : 'border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)]'
@@ -121,7 +121,7 @@ export const SlideDeckProperties: React.FC<SlideDeckPropertiesProps> = ({
         </div>
       </div>
 
-      <div className="p-3 rounded-xl bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)]/60 text-[11.5px] text-[var(--md-sys-color-on-surface-variant)] leading-relaxed space-y-1">
+      <div className="p-3 rounded-xl bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)]/60 text-jj-11-5 text-[var(--md-sys-color-on-surface-variant)] leading-relaxed space-y-1">
         <div>• 点击画布上的任意元素即可拖拽移动、边缘缩放与精细编辑。</div>
         <div>• 系统严格保留 AI 与你手动排布的精确坐标，不会自动重排。</div>
         <div>• 点顶栏「播放演示」可进入全屏放映，方向键/空格翻页揭晓。</div>

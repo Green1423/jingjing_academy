@@ -1,6 +1,7 @@
 import type { FC } from 'react';
 import * as Popover from '@radix-ui/react-popover';
 import { PenTool } from 'lucide-react';
+import { INK_PALETTES } from '@/theme/palette';
 import { BALLPOINT_WIDTHS, type InkToolConfig } from './inkTypes';
 import { InkSteppedSlider } from './InkSteppedSlider';
 
@@ -62,7 +63,7 @@ export const InkBallpointPopover: FC<InkBallpointPopoverProps> = ({ config, onCh
           }
         />
         <div className="space-y-1">
-          <div className="flex justify-between text-[11px]">
+          <div className="flex justify-between text-jj-11">
             <span className="text-[var(--md-sys-color-on-surface-variant)]">不透明度</span>
             <span className="font-mono">{Math.round(config.ballpoint.opacity * 100)}%</span>
           </div>
@@ -82,9 +83,9 @@ export const InkBallpointPopover: FC<InkBallpointPopoverProps> = ({ config, onCh
           />
         </div>
         <div className="space-y-1">
-          <div className="text-[11px] text-[var(--md-sys-color-on-surface-variant)]">颜色</div>
+          <div className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">颜色</div>
           <div className="flex items-center gap-2">
-            {['#1c1b1f', '#e7e5e7', '#ef4444', '#3b82f6', '#8ab4f8', '#22c55e'].map((hex) => (
+            {INK_PALETTES.ballpoint.map((hex) => (
               <button
                 key={hex}
                 type="button"

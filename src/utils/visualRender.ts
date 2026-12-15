@@ -7,13 +7,7 @@ import type {
   VisualInspectRequest,
   VisualInspectResult,
 } from '@/types/models';
-
-const CALLOUT_PALETTES: Record<string, { bg: string; border: string; title: string; body: string }> = {
-  amber: { bg: '#FDF5E6', border: '#D99B26', title: '#805700', body: '#3B2600' },
-  cobalt: { bg: '#EAF1FC', border: '#365899', title: '#1F3D7A', body: '#1A2942' },
-  emerald: { bg: '#E9F7EF', border: '#2E8B57', title: '#185A37', body: '#123925' },
-  rose: { bg: '#FDECEF', border: '#D6455D', title: '#8F1D32', body: '#47101B' },
-};
+import { VISUAL_EXPORT_CALLOUT_TONES, VISUAL_INSPECT_COLORS } from '@/theme/palette';
 
 /**
  * Character-aware line wrapper that handles mixed CJK & Latin words accurately via canvas measureText.
@@ -82,9 +76,9 @@ export function renderSlideFrameForInspect(
   }
 
   // Background (paper academic light surface for maximum vision model legibility)
-  ctx.fillStyle = '#FAF9F6';
+  ctx.fillStyle = VISUAL_INSPECT_COLORS.slideBackground;
   ctx.fillRect(0, 0, outW, outH);
-  ctx.fillStyle = '#365899';
+  ctx.fillStyle = VISUAL_INSPECT_COLORS.slideAccent;
   ctx.fillRect(0, 0, outW, 4);
 
   const issues: string[] = [];
@@ -134,17 +128,17 @@ export function renderSlideFrameForInspect(
 
     ctx.save();
     if (blk.content.kind === 'callout') {
-      const pal = CALLOUT_PALETTES[blk.content.tone] ?? CALLOUT_PALETTES.amber;
+      const pal = VISUAL_EXPORT_CALLOUT_TONES[blk.content.tone] ?? VISUAL_EXPORT_CALLOUT_TONES.amber;
       ctx.fillStyle = pal.bg;
       ctx.strokeStyle = pal.border;
       ctx.lineWidth = 1.5;
     } else if (blk.content.kind === 'image') {
-      ctx.fillStyle = '#EEF2F9';
-      ctx.strokeStyle = 'rgba(54,88,153,0.22)';
+      ctx.fillStyle = VISUAL_INSPECT_COLORS.imageBackground;
+      ctx.strokeStyle = VISUAL_INSPECT_COLORS.imageBorder;
       ctx.lineWidth = 1;
     } else {
-      ctx.fillStyle = '#FFFFFF';
-      ctx.strokeStyle = 'rgba(28,27,31,0.12)';
+      ctx.fillStyle = VISUAL_INSPECT_COLORS.blockBackground;
+      ctx.strokeStyle = VISUAL_INSPECT_COLORS.blockBorder;
       ctx.lineWidth = 1;
     }
     ctx.beginPath();
@@ -174,7 +168,7 @@ export function renderSlideFrameForInspect(
         let fontPx = basePx;
         let weight = '400';
         let text = trimmed;
-        let color = '#1C1B1F';
+        let color: string = VISUAL_INSPECT_COLORS.text;
         if (trimmed.startsWith('# ')) {
           fontPx = Math.round(basePx * 1.6);
           weight = '700';
@@ -189,7 +183,7 @@ export function renderSlideFrameForInspect(
           text = trimmed.slice(4);
         } else if (trimmed.startsWith('> ')) {
           text = `▎ ${trimmed.slice(2)}`;
-          color = '#4E5D78';
+          color = VISUAL_INSPECT_COLORS.mutedText;
         }
         ctx.font = `${weight} ${fontPx}px "Microsoft YaHei", "Segoe UI", system-ui, sans-serif`;
         ctx.fillStyle = color;
@@ -210,7 +204,7 @@ export function renderSlideFrameForInspect(
         );
       }
     } else if (blk.content.kind === 'callout') {
-      const pal = CALLOUT_PALETTES[blk.content.tone] ?? CALLOUT_PALETTES.amber;
+      const pal = VISUAL_EXPORT_CALLOUT_TONES[blk.content.tone] ?? VISUAL_EXPORT_CALLOUT_TONES.amber;
       const titlePx = Math.round(28 * scale);
       const bodyPx = Math.round(23 * scale);
       ctx.font = `600 ${titlePx}px "Microsoft YaHei", "Segoe UI", system-ui, sans-serif`;
@@ -248,13 +242,13 @@ export function renderSlideFrameForInspect(
       const rowH = cellPx * 1.4 + rowPadY * 2;
 
       // Header row
-      ctx.fillStyle = '#E8EEF9';
+      ctx.fillStyle = VISUAL_INSPECT_COLORS.tableHeaderBg;
       ctx.fillRect(bx + padX, cursorY, innerW, rowH);
-      ctx.strokeStyle = 'rgba(28,27,31,0.14)';
+      ctx.strokeStyle = VISUAL_INSPECT_COLORS.tableHeaderBorder;
       ctx.lineWidth = 0.75;
       ctx.strokeRect(bx + padX, cursorY, innerW, rowH);
       ctx.font = `600 ${cellPx}px "Microsoft YaHei", "Segoe UI", system-ui, sans-serif`;
-      ctx.fillStyle = '#162033';
+      ctx.fillStyle = VISUAL_INSPECT_COLORS.tableHeaderText;
       blk.content.headers.forEach((h, ci) => {
         ctx.fillText(
           cleanInlineMd(h).slice(0, 18),
@@ -268,11 +262,12 @@ export function renderSlideFrameForInspect(
       // Body rows
       ctx.font = `400 ${cellPx}px "Microsoft YaHei", "Segoe UI", system-ui, sans-serif`;
       rows.forEach((row, ri) => {
-        ctx.fillStyle = ri % 2 === 0 ? '#FFFFFF' : '#F6F8FC';
+        ctx.fillStyle =
+          ri % 2 === 0 ? VISUAL_INSPECT_COLORS.tableRowBg : VISUAL_INSPECT_COLORS.tableAltRowBg;
         ctx.fillRect(bx + padX, cursorY, innerW, rowH);
-        ctx.strokeStyle = 'rgba(28,27,31,0.1)';
+        ctx.strokeStyle = VISUAL_INSPECT_COLORS.tableCellBorder;
         ctx.strokeRect(bx + padX, cursorY, innerW, rowH);
-        ctx.fillStyle = '#1C1B1F';
+        ctx.fillStyle = VISUAL_INSPECT_COLORS.tableCellText;
         row.forEach((cell, ci) => {
           ctx.fillText(
             cleanInlineMd(cell).slice(0, 20),
@@ -293,7 +288,7 @@ export function renderSlideFrameForInspect(
       }
     } else if (blk.content.kind === 'image') {
       ctx.font = `500 12px "Microsoft YaHei", "Segoe UI", system-ui, sans-serif`;
-      ctx.fillStyle = '#4E5D78';
+      ctx.fillStyle = VISUAL_INSPECT_COLORS.mutedText;
       ctx.fillText(
         `[图片] ${blk.content.caption ?? blk.content.src ?? '示意图'}`,
         bx + padX,
@@ -308,7 +303,7 @@ export function renderSlideFrameForInspect(
     const ov = overflowByBlock.get(blk.id);
     if (ov !== undefined) {
       ctx.save();
-      ctx.strokeStyle = '#E53935';
+      ctx.strokeStyle = VISUAL_INSPECT_COLORS.overflowBorder;
       ctx.lineWidth = 2;
       ctx.setLineDash([5, 3]);
       ctx.strokeRect(bx, by, bw, bh);
@@ -316,14 +311,14 @@ export function renderSlideFrameForInspect(
       const tag = `${blk.id} 溢出+${ov}px`;
       ctx.font = '600 10px "Segoe UI", sans-serif';
       const tw = ctx.measureText(tag).width + 10;
-      ctx.fillStyle = '#E53935';
+      ctx.fillStyle = VISUAL_INSPECT_COLORS.overflowBadgeBg;
       ctx.fillRect(bx + bw - tw, by, tw, 16);
-      ctx.fillStyle = '#FFFFFF';
+      ctx.fillStyle = VISUAL_INSPECT_COLORS.overflowBadgeText;
       ctx.fillText(tag, bx + bw - tw + 5, by + 11.5);
       ctx.restore();
     } else if (overlapBlocks.has(blk.id)) {
       ctx.save();
-      ctx.strokeStyle = '#F59E0B';
+      ctx.strokeStyle = VISUAL_INSPECT_COLORS.overlapBorder;
       ctx.lineWidth = 2;
       ctx.setLineDash([4, 3]);
       ctx.strokeRect(bx, by, bw, bh);
@@ -332,7 +327,7 @@ export function renderSlideFrameForInspect(
   }
 
   // Footer page stamp
-  ctx.fillStyle = '#5D6475';
+  ctx.fillStyle = VISUAL_INSPECT_COLORS.pageStamp;
   ctx.font = '500 10px "Segoe UI", sans-serif';
   ctx.fillText(
     `P${(frameIndex ?? 0) + 1} · ${frame.title} (${frame.id}) · 1920x1080`,
@@ -482,7 +477,7 @@ export function renderMindmapForInspect(mindmap: MindmapDoc): VisualInspectResul
     layoutInspectSide(leftChildren, 'left');
   }
 
-  ctx.fillStyle = '#131314';
+  ctx.fillStyle = VISUAL_INSPECT_COLORS.mindmapBackground;
   ctx.fillRect(0, 0, outW, outH);
 
   const spanX = Math.max(400, maxX - minX + 80);
@@ -492,7 +487,7 @@ export function renderMindmapForInspect(mindmap: MindmapDoc): VisualInspectResul
   const offsetY = 20 - minY * scale + (outH - 40 - spanY * scale) / 2;
 
   // Edges (bilateral: left side connects parent's left edge -> child's right edge)
-  ctx.strokeStyle = 'rgba(138,180,248,0.6)';
+  ctx.strokeStyle = VISUAL_INSPECT_COLORS.mindmapEdge;
   ctx.lineWidth = Math.max(1.2, 2 * scale);
   for (const it of items) {
     if (it.px === undefined || it.py === undefined) continue;
@@ -516,8 +511,12 @@ export function renderMindmapForInspect(mindmap: MindmapDoc): VisualInspectResul
     const nh = it.h * scale;
 
     ctx.save();
-    ctx.fillStyle = it.isRoot ? '#A8C7FA' : '#1E1F20';
-    ctx.strokeStyle = it.isRoot ? '#A8C7FA' : 'rgba(255,255,255,0.16)';
+    ctx.fillStyle = it.isRoot
+      ? VISUAL_INSPECT_COLORS.mindmapRootBg
+      : VISUAL_INSPECT_COLORS.mindmapNodeBg;
+    ctx.strokeStyle = it.isRoot
+      ? VISUAL_INSPECT_COLORS.mindmapRootBg
+      : VISUAL_INSPECT_COLORS.mindmapNodeBorder;
     ctx.lineWidth = 1.2;
     ctx.beginPath();
     ctx.roundRect(nx, ny, nw, nh, Math.max(6, 12 * scale));
@@ -528,14 +527,18 @@ export function renderMindmapForInspect(mindmap: MindmapDoc): VisualInspectResul
     const notePx = Math.max(7, Math.round(11 * scale));
     let cy = ny + Math.max(6, 10 * scale);
     ctx.font = `600 ${titlePx}px "Microsoft YaHei", "Segoe UI", sans-serif`;
-    ctx.fillStyle = it.isRoot ? '#062E6F' : '#E3E3E3';
+    ctx.fillStyle = it.isRoot
+      ? VISUAL_INSPECT_COLORS.mindmapRootText
+      : VISUAL_INSPECT_COLORS.mindmapNodeText;
     for (const l of wrapTextLines(ctx, cleanInlineMd(it.node.text), nw - 14 * scale)) {
       ctx.fillText(l, nx + 7 * scale, cy + titlePx * 0.9);
       cy += titlePx * 1.3;
     }
     if (it.node.note) {
       ctx.font = `400 ${notePx}px "Microsoft YaHei", "Segoe UI", sans-serif`;
-      ctx.fillStyle = it.isRoot ? '#0D3B86' : '#C4C7C5';
+      ctx.fillStyle = it.isRoot
+        ? VISUAL_INSPECT_COLORS.mindmapRootNote
+        : VISUAL_INSPECT_COLORS.mindmapNodeNote;
       for (const l of wrapTextLines(ctx, cleanInlineMd(it.node.note), nw - 14 * scale)) {
         ctx.fillText(l, nx + 7 * scale, cy + notePx * 0.9);
         cy += notePx * 1.32;

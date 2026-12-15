@@ -1,4 +1,6 @@
 /** 主题设置的本地存储读写（自 useAcademyStore.ts 顶部原样移出）。 */
+import { M3_SEED_PRESETS } from '@/theme/m3Theme';
+
 export const THEME_MODE_KEY = 'jj_theme_mode';
 export const THEME_SEED_KEY = 'jj_theme_seed';
 
@@ -20,4 +22,4 @@ export function writeStoredSetting(key: string, value: string): void {
 
 export const initialUiMode: 'dark' | 'light' =
   readStoredSetting(THEME_MODE_KEY) === 'light' ? 'light' : 'dark';
-export const initialSeedColor = readStoredSetting(THEME_SEED_KEY) || '#365899';
+export const initialSeedColor = readStoredSetting(THEME_SEED_KEY) || M3_SEED_PRESETS[0].hex;

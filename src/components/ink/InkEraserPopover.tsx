@@ -49,7 +49,7 @@ export const InkEraserPopover: FC<InkEraserPopoverProps> = ({
                 eraser: { ...config.eraser, mode: 'stroke' },
               })
             }
-            className={`py-1.5 rounded-xl text-[11px] font-medium ${
+            className={`py-1.5 rounded-xl text-jj-11 font-medium ${
               config.eraser.mode === 'stroke'
                 ? 'bg-amber-400/25 text-amber-300 ring-1 ring-amber-400/60'
                 : 'bg-[var(--md-sys-color-surface-container)]'
@@ -66,7 +66,7 @@ export const InkEraserPopover: FC<InkEraserPopoverProps> = ({
                 eraser: { ...config.eraser, mode: 'precision' },
               })
             }
-            className={`py-1.5 rounded-xl text-[11px] font-medium ${
+            className={`py-1.5 rounded-xl text-jj-11 font-medium ${
               config.eraser.mode === 'precision'
                 ? 'bg-amber-400/25 text-amber-300 ring-1 ring-amber-400/60'
                 : 'bg-[var(--md-sys-color-surface-container)]'
@@ -78,7 +78,7 @@ export const InkEraserPopover: FC<InkEraserPopoverProps> = ({
             type="button"
             disabled={strokeCount === 0}
             onClick={onClearAll}
-            className="py-1.5 rounded-xl text-[11px] font-medium bg-red-500/15 text-red-300 hover:bg-red-500/25 disabled:opacity-35 inline-flex items-center justify-center gap-0.5"
+            className="py-1.5 rounded-xl text-jj-11 font-medium bg-red-500/15 text-red-300 hover:bg-red-500/25 disabled:opacity-35 inline-flex items-center justify-center gap-0.5"
           >
             <Trash2 className="w-3 h-3" />
             <span>全擦</span>

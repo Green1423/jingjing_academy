@@ -284,12 +284,12 @@ export const ExamStageView: React.FC = () => {
           <div className="flex items-center gap-2">
             <FileCheck2 className="w-4 h-4 text-[var(--md-sys-color-primary)] shrink-0" />
             <h2 className="text-sm font-semibold truncate">{paper.title}</h2>
-            <span className="px-2 py-0.5 rounded-full text-[10.5px] bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)] shrink-0">
+            <span className="px-2 py-0.5 rounded-full text-jj-10-5 bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)] shrink-0">
               {answeredCount} / {questions.length} 题已答 · 满分 {paper.maxScore}
             </span>
           </div>
           {paper.subtitle && (
-            <p className="text-[11px] text-[var(--md-sys-color-on-surface-variant)] truncate mt-0.5">
+            <p className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)] truncate mt-0.5">
               {paper.subtitle}
             </p>
           )}
@@ -356,7 +356,7 @@ export const ExamStageView: React.FC = () => {
           {paper.submitted && (
             <div className="p-3.5 rounded-2xl bg-[var(--md-sys-color-primary-container)]/40 border border-[var(--md-sys-color-primary)]/40 space-y-1.5">
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-medium text-[var(--md-sys-color-on-surface-variant)]">
+                <span className="text-jj-11 font-medium text-[var(--md-sys-color-on-surface-variant)]">
                   试卷得分
                 </span>
                 <Award className="w-4 h-4 text-[var(--md-sys-color-tertiary)]" />
@@ -370,12 +370,12 @@ export const ExamStageView: React.FC = () => {
                 </span>
               </div>
               {hasPendingSubjective && (
-                <div className="text-[10.5px] text-amber-300">
+                <div className="text-jj-10-5 text-amber-300">
                   含待批改主观题，点击右上角「AI 批改」完成终评
                 </div>
               )}
               {paper.overallFeedback && (
-                <p className="text-[11px] leading-relaxed text-[var(--md-sys-color-on-surface)] pt-1 border-t border-white/10">
+                <p className="text-jj-11 leading-relaxed text-[var(--md-sys-color-on-surface)] pt-1 border-t border-white/10">
                   {paper.overallFeedback}
                 </p>
               )}
@@ -396,7 +396,7 @@ export const ExamStageView: React.FC = () => {
                 key={f.id}
                 type="button"
                 onClick={() => setFilterMode(f.id)}
-                className={`px-2.5 py-1 rounded-full text-[11px] transition-colors ${
+                className={`px-2.5 py-1 rounded-full text-jj-11 transition-colors ${
                   filterMode === f.id
                     ? 'bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] font-medium'
                     : 'bg-[var(--md-sys-color-surface-container)] text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)]'
@@ -459,7 +459,7 @@ export const ExamStageView: React.FC = () => {
                   {currentQuestion.tags.map((t) => (
                     <span
                       key={t}
-                      className="px-2 py-0.5 rounded-full text-[10.5px] bg-[var(--md-sys-color-surface-container)] text-[var(--md-sys-color-on-surface-variant)]"
+                      className="px-2 py-0.5 rounded-full text-jj-10-5 bg-[var(--md-sys-color-surface-container)] text-[var(--md-sys-color-on-surface-variant)]"
                     >
                       #{t}
                     </span>
@@ -480,7 +480,7 @@ export const ExamStageView: React.FC = () => {
               </div>
 
               {/* Stem */}
-              <div className="p-5 rounded-3xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] text-[15px] leading-relaxed">
+              <div className="p-5 rounded-3xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] text-jj-15 leading-relaxed">
                 <MathMarkdown content={currentQuestion.stem} />
               </div>
 

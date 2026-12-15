@@ -1,8 +1,10 @@
 use crate::types::*;
 use crate::ChunkStream;
+use crate::retry;
 use futures_util::StreamExt;
 use kernel_auth::ResolvedHeaders;
 use serde_json::{json, Value};
+use std::sync::Arc;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
@@ -258,34 +260,70 @@ pub async fn stream_openai_completions(
     cancel: CancellationToken,
 ) -> Result<ChunkStream, LlmError> {
     let url = chat_completions_url(&base_url);
-    let body = serialize_openai_request(&request);
+    let body = Arc::new(serialize_openai_request(&request));
+    let auth_headers = Arc::new(auth.headers);
 
-    let mut req = http
-        .post(&url)
-        .header("content-type", "application/json")
-        .header("user-agent", "JingJingAcademy/0.1.0");
-    for (k, v) in auth.headers {
-        req = req.header(k, v);
-    }
+    // Rebuild the request for every attempt: a POST body cannot be replayed.
+    retry::retry_stream(&cancel, retry::MAX_STREAM_ATTEMPTS, {
+        let attempt_cancel = cancel.clone();
+        move || {
+            let http = http.clone();
+            let url = url.clone();
+            let body = Arc::clone(&body);
+            let auth_headers = Arc::clone(&auth_headers);
+            let cancel = attempt_cancel.clone();
+            async move {
+                let mut req = http
+                    .post(&url)
+                    .header("content-type", "application/json")
+                    .header("user-agent", "JingJingAcademy/0.1.0");
+                for (k, v) in auth_headers.iter() {
+                    req = req.header(k.as_str(), v.as_str());
+                }
 
-    let resp = tokio::select! {
-        _ = cancel.cancelled() => return Err(LlmError::new(LlmFailureCode::Aborted, "Aborted")),
-        res = req.json(&body).send() => res.map_err(|e| LlmError::new(LlmFailureCode::Transport, e.to_string()))?,
-    };
+                let resp = match tokio::select! {
+                    _ = cancel.cancelled() => {
+                        return Err(retry::AttemptFailure::fatal(LlmError::new(
+                            LlmFailureCode::Aborted,
+                            "Aborted",
+                        )));
+                    }
+                    res = req.json(&*body).send() => res,
+                } {
+                    Ok(resp) => resp,
+                    Err(e) => {
+                        return Err(retry::AttemptFailure::new(
+                            LlmError::new(LlmFailureCode::Transport, e.to_string()),
+                            retry::is_transient_reqwest_error(&e),
+                        ));
+                    }
+                };
 
-    let status = resp.status();
-    if !status.is_success() {
-        let err_text = resp.text().await.unwrap_or_default();
-        let code = match status.as_u16() {
-            401 | 403 => LlmFailureCode::Auth,
-            402 => LlmFailureCode::Quota,
-            429 => LlmFailureCode::RateLimit,
-            s if s >= 500 => LlmFailureCode::Server,
-            _ => LlmFailureCode::InvalidRequest,
-        };
-        return Err(LlmError::new(code, format!("HTTP {status}: {err_text}")));
-    }
+                let status = resp.status();
+                if !status.is_success() {
+                    let err_text = resp.text().await.unwrap_or_default();
+                    let code = match status.as_u16() {
+                        401 | 403 => LlmFailureCode::Auth,
+                        402 => LlmFailureCode::Quota,
+                        429 => LlmFailureCode::RateLimit,
+                        s if s >= 500 => LlmFailureCode::Server,
+                        _ => LlmFailureCode::InvalidRequest,
+                    };
+                    return Err(retry::AttemptFailure::new(
+                        LlmError::new(code, format!("HTTP {status}: {err_text}")),
+                        retry::is_retryable_status(status),
+                    ));
+                }
 
+                Ok(spawn_openai_stream(resp, cancel))
+            }
+        }
+    })
+    .await
+}
+
+/// Spawns the SSE reader for one successful response and returns its chunk stream.
+fn spawn_openai_stream(resp: reqwest::Response, cancel: CancellationToken) -> ChunkStream {
     let (tx, rx) = mpsc::channel::<Result<StreamChunk, LlmError>>(64);
     let mut byte_stream = resp.bytes_stream();
 
@@ -385,7 +423,7 @@ pub async fn stream_openai_completions(
     let stream = futures_util::stream::unfold(rx, |mut rx| async move {
         rx.recv().await.map(|item| (item, rx))
     });
-    Ok(Box::pin(stream))
+    Box::pin(stream)
 }
 
 #[cfg(test)]

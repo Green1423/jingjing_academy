@@ -9,11 +9,13 @@
 //! - `providers`: custom provider CRUD and per-provider authorization / origin binding.
 //! - `oauth`: DeepSeek OAuth PKCE loopback flow, device/user ids, sign-out.
 //! - `http`: HTTP client construction and loopback proxy isolation.
+//! - `retry`: Shared transient-failure retry helper for outbound requests.
 
 mod http;
 mod manager;
 mod oauth;
 mod providers;
+mod retry;
 mod secrets;
 mod types;
 

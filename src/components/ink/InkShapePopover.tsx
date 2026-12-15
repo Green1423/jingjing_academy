@@ -1,6 +1,7 @@
 import type { FC } from 'react';
 import * as Popover from '@radix-ui/react-popover';
 import { Shapes } from 'lucide-react';
+import { INK_PALETTES } from '@/theme/palette';
 import { SHAPE_LIST } from './inkShapeCatalog';
 import { SHAPE_WIDTHS, type InkToolConfig } from './inkTypes';
 import { InkSteppedSlider } from './InkSteppedSlider';
@@ -70,7 +71,7 @@ export const InkShapePopover: FC<InkShapePopoverProps> = ({ config, onChange }) 
           }
         />
         <div className="flex items-center gap-2">
-          {['#f2b84b', '#8ab4f8', '#6dd58c', '#f472b6', '#e7e5e7', '#1c1b1f'].map((hex) => (
+          {INK_PALETTES.shape.map((hex) => (
             <button
               key={hex}
               type="button"

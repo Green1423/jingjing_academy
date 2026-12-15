@@ -70,11 +70,11 @@ export function MeaningQuizView({
         <div className="space-y-2.5 min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
             {activeCard.partOfSpeech && (
-              <span className="px-2 py-0.5 rounded-md text-[11px] font-mono bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]">
+              <span className="px-2 py-0.5 rounded-md text-jj-11 font-mono bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]">
                 {activeCard.partOfSpeech}
               </span>
             )}
-            <span className="px-2 py-0.5 rounded-full text-[10.5px] bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)]">
+            <span className="px-2 py-0.5 rounded-full text-jj-10-5 bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)]">
               {activeCard.mastery === 'mastered'
                 ? '已掌握'
                 : activeCard.mastery === 'review'
@@ -82,7 +82,7 @@ export function MeaningQuizView({
                   : '新学'}
             </span>
             {missedIds.includes(activeCard.id) && (
-              <span className="px-2 py-0.5 rounded-full text-[10.5px] bg-amber-500/20 text-amber-300 font-medium">
+              <span className="px-2 py-0.5 rounded-full text-jj-10-5 bg-amber-500/20 text-amber-300 font-medium">
                 错词重练
               </span>
             )}

@@ -91,3 +91,32 @@
 3. 修压缩后的系统头替换与技能哈希复位；随后把压缩改成按真实模型窗口/token 预算、事务化，失败不替换历史。
 4. 让会话日志成为可恢复真源：每逻辑会话独立事件日志，至少记录 tool 调用/结果/压缩/提示来源。
 5. 明确工具兼容边界；若声称 DSH 兼容，需要逐项统一参数、超时、后台任务与审批语义。
+
+## 八、第三轮处置状态（2026-12-15，追加）
+
+> 以下状态晚于上文基线快照；上文表格保留作为审计记录。本轮具体实现与测试见 `HANDOVER.md` §13.4。
+
+### 已处理
+
+| 上文差异 | 处置 |
+|---|---|
+| 审批会话记忆（“本会话记住”= 进程级前缀授权） | **已移除整个会话授权语义**：删除 `AllowedSession`、`session_allowed`、前缀放行与 clear 接口；每次只消费一次 oneshot；前端去掉“本会话记住”按钮和 `allowed-session`，仅一次性允许/拒绝（可带原因）。Rust 权限测试更新并通过（kernel-tools 26 passed）。 |
+| 预设/审批 UI 的 “DSH 风格、对齐 DSH、dsh-user-approval semantics” 声称 | **已改**：`CommandApprovalCard` 与 `UnifiedComposer` 全部去掉 DSH 对齐措辞，明确是“自定义命令审批预设（非 DSH 默认表，不是 OS 沙箱）”，并在审批卡/下拉常驻说明“只读判定基于命令字符串，不代表安全隔离；批准后以当前用户权限执行，仅本次生效”。`run_command` schema 描述、store 的 preset toast 同步更新。 |
+| 压缩后 system head 旧、新并存 | **已修**：新增 `install_system_head`，`history[0]` 是 System 时原地替换；下一轮 `compute_system_update` 仍先更新 committed sections。runtime 新增系统头重建单测。 |
+| 压缩后 mode skill 重复/技能目录丢失（`last_skill_hash` 未清） | **已修**：成功提交时清 `SessionConversationState.last_skill_hash`、`last_injected_mode_skill`、`last_runtime_ctx`，下轮重建目录。 |
+| 压缩失败仍用占位摘要覆盖历史 | **已修**：`compact_session` 在请求/流失败、非 Stop、缺结束、空摘要时返回 Err 且不改历史、needs_rebuild、技能缓存、不写成功日志；成功路径先校验构造 next_hist 再一次性提交。 |
+| `x-client-version` 硬编码旧版本 | **已修**：`HARNESS_VERSION = env!("CARGO_PKG_VERSION")`（当前 0.1.11）。 |
+| DSH grant 未校验 version/issuer | **已修**：读取 DSH 兼容 grant 仅接受 `version == 1` 且 `issuer` 非空，否则忽略并回退正常认证状态；不写 DSH 文件。 |
+
+### 仍未对齐（本轮未解决，详见 `HANDOVER.md` §13.4）
+
+- **无 OS 沙箱**：只是字符串启发式命令审批，内建预设 id（`workspace-write`、`full-access` 等）仍是自定义表；没有 DSH 的 bwrap/Landlock/Seatbelt/Windows ACL 隔离，批准后直接以当前用户权限执行。无法在本地小改动内根治。
+- **压缩预算/保留/摘要模型**：仍固定 1,048,576 窗口、上次 telemetry≥75% 触发、保留 4 条、当前配置模型做摘要；无 DSH 的真实 contextWindow/输出预留/token 尾部/事务事件日志/overflow 恢复。
+- **系统提示词 sections 仅内存**：重启不恢复 committed sections；动态运行上下文仍是自拼字符串。
+- **工具集与 schema/管线**：36 个手写 JSON schema + match，教学编排字段 `ToolOutcome`；未对齐 DSH defineTool/guards/post-execute 或 `pwsh`/`write`/`apply_patch`。
+- **技能发现与注入**：vault 根 + 教学模式自动注入；不扫真实 `.git` 工作区、不读 `DSH_AGENTS_HOME`、无 watcher、无按需 `skill` 加载。
+- **会话日志/恢复**：仍每进程随机 JSONL、仅 3 类事件，重启只从 canvas.json 恢复 16 条 user/assistant 文本；未实现 DSH 的日志 replay/surface/工具结果恢复。
+- **凭据范围**：仍以自身 keyring + `.secrets.json` 明文回退为主，仅单向读 DSH grant 子集；无热重载、device 记录/profile 字段、严格全 schema。
+- **预取**：项目独有（DSH 未见对应机制），属于产品设计差异。
+
+另：本轮补了 `DESIGN_SYSTEM.md` 并完成前端颜色/字号/圆角 token 化；为所有外站 HTTP 调用加了瞬态自动重试与前端重试交互，详见 `HANDOVER.md` §13.2–§13.3。

@@ -12,6 +12,7 @@ import { createStepActions } from './actions/stepActions';
 import { createSendPromptAction } from './actions/sendPromptAction';
 import { createConciergeActions } from './actions/conciergeActions';
 import { createScheduleActions } from './actions/scheduleActions';
+import { createRetryActions } from './actions/retryActions';
 
 export type { AcademyStore };
 
@@ -34,5 +35,6 @@ export const useAcademyStore = create<AcademyStore>((set, get) => {
     ...createSendPromptAction(ctx),
     ...createConciergeActions(ctx),
     ...createScheduleActions(ctx),
+    ...createRetryActions(ctx),
   };
 });

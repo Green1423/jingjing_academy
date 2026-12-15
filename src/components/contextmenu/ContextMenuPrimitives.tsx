@@ -49,11 +49,11 @@ interface ContextMenuHeaderProps {
 export function ContextMenuHeader({ label, subtitle }: ContextMenuHeaderProps) {
   return (
     <div className="px-3 py-1.5 mb-1 border-b border-[var(--md-sys-color-outline-variant)]/70 flex items-center justify-between gap-2">
-      <span className="text-[10.5px] font-semibold text-[var(--md-sys-color-primary)] truncate">
+      <span className="text-jj-10-5 font-semibold text-[var(--md-sys-color-primary)] truncate">
         {label}
       </span>
       {subtitle && (
-        <span className="text-[10px] text-[var(--md-sys-color-on-surface-variant)] truncate max-w-[110px]">
+        <span className="text-jj-10 text-[var(--md-sys-color-on-surface-variant)] truncate max-w-[110px]">
           {subtitle}
         </span>
       )}

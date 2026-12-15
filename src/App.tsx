@@ -11,6 +11,7 @@ import { NoteEditorModal } from '@/components/NoteEditorModal';
 import { CreateResourceModal } from '@/components/CreateResourceModal';
 import { SocraticQuestionModal } from '@/components/SocraticQuestionModal';
 import { AppContextMenu } from '@/components/AppContextMenu';
+import { RetryBanner } from '@/components/RetryBanner';
 
 const MaterialViewerModal = lazy(() =>
   import('@/components/MaterialViewerModal').then((m) => ({ default: m.MaterialViewerModal })),
@@ -68,6 +69,9 @@ export const App: React.FC = () => {
           )}
         </div>
 
+        {/* Flow-layout retry bar (never overlaps the composer) */}
+        <RetryBanner />
+
         {/* Bottom TelemetryBar only when a full-screen teaching stage is active (otherwise UnifiedComposer renders it directly beneath the input!) */}
         {stageActive && <TelemetryBar />}
       </div>
@@ -92,7 +96,7 @@ export const App: React.FC = () => {
               </span>
               <div className="min-w-0">
                 <div className="text-xs font-semibold truncate">定时抽查到点啦！</div>
-                <div className="text-[11px] text-[var(--md-sys-color-on-surface-variant)] truncate">
+                <div className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)] truncate">
                   {dueSchedule.title}
                 </div>
               </div>
@@ -110,14 +114,14 @@ export const App: React.FC = () => {
             <button
               type="button"
               onClick={dismissDueSchedule}
-              className="px-3 py-1 rounded-full text-[11px] bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-highest)]"
+              className="px-3 py-1 rounded-full text-jj-11 bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-highest)]"
             >
               稍后提醒
             </button>
             <button
               type="button"
               onClick={() => void triggerStudyScheduleNow(dueSchedule.id)}
-              className="inline-flex items-center gap-1 px-3.5 py-1 rounded-full text-[11px] font-semibold bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)]"
+              className="inline-flex items-center gap-1 px-3.5 py-1 rounded-full text-jj-11 font-semibold bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)]"
             >
               <Play className="w-3 h-3" />
               <span>立即抽查</span>

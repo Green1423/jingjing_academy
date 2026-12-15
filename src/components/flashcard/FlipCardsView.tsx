@@ -41,7 +41,7 @@ export function FlipCardsView({
           onClick={onToggleFlip}
           className="cursor-pointer rounded-3xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] hover:border-[var(--md-sys-color-primary)]/50 p-6 min-h-[280px] flex flex-col justify-between transition-all shadow-xl"
         >
-          <div className="flex items-center justify-between text-[11px] text-[var(--md-sys-color-on-surface-variant)]">
+          <div className="flex items-center justify-between text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">
             <span>
               {flipped ? '背面 · 深度释义与助记' : '正面 · 点击卡片翻转查看解析'}
             </span>
@@ -82,7 +82,7 @@ export function FlipCardsView({
                     {activeCard.tags.map((t) => (
                       <span
                         key={t}
-                        className="px-2 py-0.5 rounded-full text-[10.5px] bg-[var(--md-sys-color-surface-container)]"
+                        className="px-2 py-0.5 rounded-full text-jj-10-5 bg-[var(--md-sys-color-surface-container)]"
                       >
                         #{t}
                       </span>
@@ -171,7 +171,7 @@ export function FlipCardsView({
                     <span className="font-mono font-normal opacity-70">{c.phonetic}</span>
                   )}
                 </div>
-                <div className="text-[11px] text-[var(--md-sys-color-on-surface-variant)] truncate">
+                <div className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)] truncate">
                   {c.meaning}
                 </div>
               </div>

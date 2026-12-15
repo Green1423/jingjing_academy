@@ -1,3 +1,5 @@
+import { FIXED_COLORS } from '@/theme/palette';
+
 export interface CompressedImageResult {
   dataUrl: string;
   mediaType: string;
@@ -68,7 +70,7 @@ export async function compressImageFile(
   // Keep transparent PNGs as PNG when small; otherwise encode as high-quality JPEG
   const keepPng = file.type === 'image/png' && targetW * targetH < 900_000;
   if (!keepPng) {
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = FIXED_COLORS.whiteLower;
     ctx.fillRect(0, 0, targetW, targetH);
   }
   ctx.drawImage(img, 0, 0, targetW, targetH);

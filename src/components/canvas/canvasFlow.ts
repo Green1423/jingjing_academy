@@ -7,6 +7,7 @@ import type {
   CanvasDocument,
   CompanionPose,
 } from '@/types/models';
+import { CANVAS_FLOW_COLORS } from '@/theme/palette';
 import type { CompanionFocusFlowNode, StudyFlowNode } from './types';
 
 export const COMPANION_FOCUS_NODE_ID = '__companion-focus__';
@@ -160,18 +161,26 @@ export function buildCanvasEdges(
       label: e.label ?? undefined,
       animated: e.animated || e.highlighted || isSel,
       style: {
-        stroke: isSel ? '#f2b84b' : e.highlighted ? '#8ab4f8' : 'rgba(138,180,248,0.48)',
+        stroke: isSel
+          ? CANVAS_FLOW_COLORS.edgeSelected
+          : e.highlighted
+            ? CANVAS_FLOW_COLORS.edgeHighlighted
+            : CANVAS_FLOW_COLORS.edgeDefault,
         strokeWidth: isSel ? 3 : e.highlighted ? 2.5 : 1.75,
       },
       labelStyle: {
-        fill: doc.paperTheme === 'light' ? '#365899' : '#d3e3fd',
+        fill:
+          doc.paperTheme === 'light' ? CANVAS_FLOW_COLORS.labelLight : CANVAS_FLOW_COLORS.labelDark,
         fontSize: 11,
         fontWeight: 500,
       },
       labelBgPadding: [8, 4] as [number, number],
       labelBgBorderRadius: 999,
       labelBgStyle: {
-        fill: doc.paperTheme === 'light' ? '#faf9f6' : '#1e1f20',
+        fill:
+          doc.paperTheme === 'light'
+            ? CANVAS_FLOW_COLORS.labelBgLight
+            : CANVAS_FLOW_COLORS.labelBgDark,
         fillOpacity: 0.92,
       },
     };

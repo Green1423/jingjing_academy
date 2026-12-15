@@ -2,12 +2,161 @@ use crate::{strip_html_tags, StudyToolContext, ToolError};
 use futures_util::StreamExt;
 use kernel_auth::{CredentialManager, INFERENCE_ORIGIN_DEFAULT};
 use serde_json::{json, Value};
+use std::future::Future;
 use std::net::IpAddr;
 use std::time::Duration;
 
 /// Hard cap for the direct-GET fallback body (2 MiB) so a hostile/huge page cannot
 /// exhaust memory before the text reaches the model.
 const MAX_DIRECT_FETCH_BYTES: usize = 2 * 1024 * 1024;
+
+/// Maximum number of attempts (initial request included) for transient failures.
+const MAX_HTTP_ATTEMPTS: usize = 3;
+/// Delay before attempt 2 and attempt 3 respectively (~400ms / ~900ms).
+const HTTP_RETRY_BACKOFF: [Duration; MAX_HTTP_ATTEMPTS - 1] = [
+    Duration::from_millis(400),
+    Duration::from_millis(900),
+];
+
+#[derive(Clone, Copy)]
+struct RetryPolicy {
+    max_attempts: usize,
+    backoff: &'static [Duration],
+}
+
+const HTTP_RETRY_POLICY: RetryPolicy = RetryPolicy {
+    max_attempts: MAX_HTTP_ATTEMPTS,
+    backoff: &HTTP_RETRY_BACKOFF,
+};
+
+impl RetryPolicy {
+    /// `attempts_made` is 1-based. `None` means "do not retry": the failure is
+    /// permanent or the attempt budget is spent.
+    fn delay_after(&self, attempts_made: usize, retryable: bool) -> Option<Duration> {
+        if !retryable || attempts_made == 0 || attempts_made >= self.max_attempts {
+            return None;
+        }
+        self.backoff.get(attempts_made - 1).copied()
+    }
+}
+
+/// Transient HTTP statuses for read-only search/fetch calls: 408 Request Timeout,
+/// 425 Too Early, 429 Too Many Requests and retryable gateway/server errors.
+/// Everything else — notably 400/401/403/404, other 4xx and all 3xx — is final.
+fn is_retryable_status(status: reqwest::StatusCode) -> bool {
+    matches!(status.as_u16(), 408 | 425 | 429 | 500 | 502 | 503 | 504)
+}
+
+/// Transport failures safe to retry on a fresh connection: timeouts, connect
+/// failures, request errors and mid-body failures. Deterministic builder/decode/
+/// redirect errors are not retried.
+fn is_transient_reqwest_error(err: &reqwest::Error) -> bool {
+    err.is_timeout() || err.is_connect() || err.is_request() || err.is_body()
+}
+
+/// Error of one HTTP attempt plus whether a fresh attempt could succeed.
+struct AttemptFailure<E> {
+    error: E,
+    retryable: bool,
+}
+
+impl<E> AttemptFailure<E> {
+    fn new(error: E, retryable: bool) -> Self {
+        Self { error, retryable }
+    }
+
+    fn transient(error: E) -> Self {
+        Self::new(error, true)
+    }
+
+    fn permanent(error: E) -> Self {
+        Self::new(error, false)
+    }
+}
+
+/// Runs `attempt` at most `policy.max_attempts` times, sleeping the policy backoff
+/// only after a transient failure. `total_timeout` is the hard wall-clock budget
+/// for all attempts plus their backoff sleeps; each attempt receives a share of
+/// the remaining budget (so a hung attempt cannot starve its retries, and fast
+/// 429/5xx failures leave most of the budget to later attempts). Dropping this
+/// future (caller cancellation) immediately cancels the in-flight attempt/sleep.
+async fn run_with_retry<T, E, F, Fut>(
+    policy: RetryPolicy,
+    total_timeout: Duration,
+    mut attempt: F,
+) -> Result<T, E>
+where
+    F: FnMut(Duration) -> Fut,
+    Fut: Future<Output = Result<T, AttemptFailure<E>>>,
+{
+    let deadline = tokio::time::Instant::now() + total_timeout;
+    let mut last_error: Option<E> = None;
+    let mut attempts_made = 0usize;
+    while attempts_made < policy.max_attempts {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        let attempts_left = (policy.max_attempts - attempts_made) as u32;
+        let attempt_timeout = remaining / attempts_left;
+        attempts_made += 1;
+        match attempt(attempt_timeout).await {
+            Ok(value) => return Ok(value),
+            Err(failure) => {
+                match policy.delay_after(attempts_made, failure.retryable) {
+                    // Never start a backoff sleep that would leave no time for
+                    // the next attempt inside the original timeout budget.
+                    Some(delay) if tokio::time::Instant::now() + delay < deadline => {
+                        last_error = Some(failure.error);
+                        tokio::time::sleep(delay).await;
+                    }
+                    _ => return Err(failure.error),
+                }
+            }
+        }
+    }
+    Err(last_error.expect("retry loop must make at least one attempt"))
+}
+
+/// Sends one prepared request and reads its body as text, tagging transport
+/// failures and transient HTTP statuses. Error wording keeps the endpoint's
+/// existing "<label> network error: …" / "<label> HTTP <status>: <body>" text.
+async fn send_and_read_text(
+    req: reqwest::RequestBuilder,
+    network_label: &str,
+    http_label: &str,
+) -> Result<String, AttemptFailure<String>> {
+    let resp = match req.send().await {
+        Ok(resp) => resp,
+        Err(e) => {
+            let retryable = is_transient_reqwest_error(&e);
+            return Err(AttemptFailure::new(
+                format!("{network_label} network error: {e}"),
+                retryable,
+            ));
+        }
+    };
+    let status = resp.status();
+    let body_text = match resp.text().await {
+        Ok(body_text) => body_text,
+        Err(e) => {
+            let retryable = is_retryable_status(status) || is_transient_reqwest_error(&e);
+            let message = if status.is_success() {
+                format!("{network_label} network error: {e}")
+            } else {
+                format!("{http_label} HTTP {status}: {e}")
+            };
+            return Err(AttemptFailure::new(message, retryable));
+        }
+    };
+    if !status.is_success() {
+        return Err(AttemptFailure::new(
+            format!("{http_label} HTTP {status}: {body_text}"),
+            is_retryable_status(status),
+        ));
+    }
+    Ok(body_text)
+}
 
 fn is_blocked_fetch_ip(ip: IpAddr) -> bool {
     match ip {
@@ -195,30 +344,38 @@ pub async fn call_anysearch_search(
     if let Some(t) = tag.map(str::trim).filter(|s| !s.is_empty()) {
         payload["tag"] = json!(t);
     }
-
-    let mut req = http
-        .post(ANYSEARCH_SEARCH_URL)
-        .header("content-type", "application/json")
-        .header("accept", "application/json")
-        .header("user-agent", "JingJingAcademy/0.1")
-        .json(&payload)
-        .timeout(Duration::from_secs(25));
-
     // Completely anonymous by default; optionally upgrades quota if user configured ANYSEARCH_API_KEY
-    if let Some((key, _)) = auth.resolve_api_key("ANYSEARCH_API_KEY").await {
-        req = req.header("authorization", format!("Bearer {key}"));
-    }
-
-    let resp = req
-        .send()
+    let api_key = auth
+        .resolve_api_key("ANYSEARCH_API_KEY")
         .await
-        .map_err(|e| format!("AnySearch network error: {e}"))?;
-    let status = resp.status();
-    let body_text = resp.text().await.unwrap_or_default();
-    if !status.is_success() {
-        return Err(format!("AnySearch HTTP {status}: {body_text}"));
-    }
-    format_anysearch_results(&body_text, count as usize)
+        .map(|(key, _)| key);
+    let http = http.clone();
+
+    run_with_retry(
+        HTTP_RETRY_POLICY,
+        Duration::from_secs(25),
+        |attempt_timeout| {
+            let http = http.clone();
+            let payload = payload.clone();
+            let api_key = api_key.clone();
+            async move {
+                let mut req = http
+                    .post(ANYSEARCH_SEARCH_URL)
+                    .header("content-type", "application/json")
+                    .header("accept", "application/json")
+                    .header("user-agent", "JingJingAcademy/0.1")
+                    .json(&payload)
+                    .timeout(attempt_timeout);
+                if let Some(key) = api_key {
+                    req = req.header("authorization", format!("Bearer {key}"));
+                }
+                let body_text = send_and_read_text(req, "AnySearch", "AnySearch").await?;
+                format_anysearch_results(&body_text, count as usize)
+                    .map_err(AttemptFailure::permanent)
+            }
+        },
+    )
+    .await
 }
 
 pub async fn call_anysearch_extract(
@@ -226,28 +383,38 @@ pub async fn call_anysearch_extract(
     auth: &CredentialManager,
     target_url: &str,
 ) -> Result<String, String> {
-    let mut req = http
-        .post(ANYSEARCH_EXTRACT_URL)
-        .header("content-type", "application/json")
-        .header("accept", "application/json")
-        .header("user-agent", "JingJingAcademy/0.1")
-        .json(&json!({ "url": target_url }))
-        .timeout(Duration::from_secs(25));
-
-    if let Some((key, _)) = auth.resolve_api_key("ANYSEARCH_API_KEY").await {
-        req = req.header("authorization", format!("Bearer {key}"));
-    }
-
-    let resp = req
-        .send()
+    let api_key = auth
+        .resolve_api_key("ANYSEARCH_API_KEY")
         .await
-        .map_err(|e| format!("AnySearch extract network error: {e}"))?;
-    let status = resp.status();
-    let body_text = resp.text().await.unwrap_or_default();
-    if !status.is_success() {
-        return Err(format!("AnySearch extract HTTP {status}: {body_text}"));
-    }
-    parse_anysearch_extract(&body_text)
+        .map(|(key, _)| key);
+    let http = http.clone();
+    let target_url = target_url.to_string();
+
+    run_with_retry(
+        HTTP_RETRY_POLICY,
+        Duration::from_secs(25),
+        |attempt_timeout| {
+            let http = http.clone();
+            let api_key = api_key.clone();
+            let target_url = target_url.clone();
+            async move {
+                let mut req = http
+                    .post(ANYSEARCH_EXTRACT_URL)
+                    .header("content-type", "application/json")
+                    .header("accept", "application/json")
+                    .header("user-agent", "JingJingAcademy/0.1")
+                    .json(&json!({ "url": target_url }))
+                    .timeout(attempt_timeout);
+                if let Some(key) = api_key {
+                    req = req.header("authorization", format!("Bearer {key}"));
+                }
+                let body_text =
+                    send_and_read_text(req, "AnySearch extract", "AnySearch extract").await?;
+                parse_anysearch_extract(&body_text).map_err(AttemptFailure::permanent)
+            }
+        },
+    )
+    .await
 }
 
 async fn call_deepseek_search(
@@ -261,60 +428,66 @@ async fn call_deepseek_search(
         .authorize_deepseek_tools(&endpoint)
         .await
         .map_err(|e| e.to_string())?;
-    let mut req = http
-        .post(&endpoint)
-        .json(&json!({
-            "query": query,
-            "count": count,
-            "need_content": false
-        }))
-        .timeout(Duration::from_secs(30));
-    for (k, v) in headers {
-        req = req.header(k, v);
-    }
-    let resp = req
-        .send()
-        .await
-        .map_err(|e| format!("Search network error: {e}"))?;
-    let status = resp.status();
-    let body_text = resp.text().await.unwrap_or_default();
-    if !status.is_success() {
-        return Err(format!("DeepSeek Search HTTP {status}: {body_text}"));
-    }
-    let val: Value =
-        serde_json::from_str(&body_text).map_err(|e| format!("Bad Search JSON: {e}"))?;
-    let results = val
-        .get("results")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    if results.is_empty() {
-        return Ok("未检索到相关网页结果。".into());
-    }
-    let mut lines = Vec::new();
-    for (i, item) in results.iter().enumerate() {
-        let title = item.get("title").and_then(Value::as_str).unwrap_or("无标题");
-        let url = item.get("url").and_then(Value::as_str).unwrap_or("");
-        let snippet = item
-            .get("summary")
-            .or_else(|| item.get("snippet"))
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        let date = item.get("date").and_then(Value::as_str).unwrap_or("");
-        lines.push(format!(
-            "{}. **{}** {}\n   URL: {}\n   {}",
-            i + 1,
-            title,
-            if date.is_empty() {
-                String::new()
-            } else {
-                format!("({date})")
-            },
-            url,
-            snippet
-        ));
-    }
-    Ok(lines.join("\n\n"))
+    let http = http.clone();
+
+    run_with_retry(
+        HTTP_RETRY_POLICY,
+        Duration::from_secs(30),
+        |attempt_timeout| {
+            let http = http.clone();
+            let endpoint = endpoint.clone();
+            let headers = headers.clone();
+            async move {
+                let mut req = http
+                    .post(&endpoint)
+                    .json(&json!({
+                        "query": query,
+                        "count": count,
+                        "need_content": false
+                    }))
+                    .timeout(attempt_timeout);
+                for (k, v) in headers {
+                    req = req.header(k, v);
+                }
+                let body_text = send_and_read_text(req, "Search", "DeepSeek Search").await?;
+                let val: Value = serde_json::from_str(&body_text)
+                    .map_err(|e| AttemptFailure::permanent(format!("Bad Search JSON: {e}")))?;
+                let results = val
+                    .get("results")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                if results.is_empty() {
+                    return Ok("未检索到相关网页结果。".into());
+                }
+                let mut lines = Vec::new();
+                for (i, item) in results.iter().enumerate() {
+                    let title = item.get("title").and_then(Value::as_str).unwrap_or("无标题");
+                    let url = item.get("url").and_then(Value::as_str).unwrap_or("");
+                    let snippet = item
+                        .get("summary")
+                        .or_else(|| item.get("snippet"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    let date = item.get("date").and_then(Value::as_str).unwrap_or("");
+                    lines.push(format!(
+                        "{}. **{}** {}\n   URL: {}\n   {}",
+                        i + 1,
+                        title,
+                        if date.is_empty() {
+                            String::new()
+                        } else {
+                            format!("({date})")
+                        },
+                        url,
+                        snippet
+                    ));
+                }
+                Ok(lines.join("\n\n"))
+            }
+        },
+    )
+    .await
 }
 
 pub async fn execute_web_search(
@@ -351,26 +524,49 @@ pub async fn execute_web_fetch(
     target_url: &str,
 ) -> Result<String, ToolError> {
     // Validate before handing the URL to any provider (DeepSeek / AnySearch / direct GET).
-    let validated = validate_fetch_url(target_url).await?;
+    // The direct-GET retry loop validates again from scratch before every attempt.
+    validate_fetch_url(target_url).await?;
     let mode = ctx.web_search_provider.trim().to_ascii_lowercase();
     let endpoint = format!("{INFERENCE_ORIGIN_DEFAULT}/v1/tools/fetch");
 
     if mode != "anysearch" && (mode == "deepseek-official" || ctx.active_provider.starts_with("deepseek")) {
         if let Ok(headers) = ctx.auth.authorize_deepseek_tools(&endpoint).await {
-            let mut req = ctx.http.post(&endpoint).json(&json!({ "url": target_url }));
-            for (k, v) in headers {
-                req = req.header(k, v);
-            }
-            if let Ok(resp) = req.timeout(Duration::from_secs(25)).send().await {
-                if resp.status().is_success() {
-                    if let Ok(val) = resp.json::<Value>().await {
-                        if let Some(content) = val.get("content").and_then(Value::as_str) {
-                            if !content.trim().is_empty() {
-                                return Ok(content.to_string());
-                            }
+            let http = ctx.http.clone();
+            let target_url_owned = target_url.to_string();
+            let fetched = run_with_retry(
+                HTTP_RETRY_POLICY,
+                Duration::from_secs(25),
+                |attempt_timeout| {
+                    let http = http.clone();
+                    let endpoint = endpoint.clone();
+                    let headers = headers.clone();
+                    let target_url = target_url_owned.clone();
+                    async move {
+                        let mut req = http
+                            .post(&endpoint)
+                            .json(&json!({ "url": target_url }))
+                            .timeout(attempt_timeout);
+                        for (k, v) in headers {
+                            req = req.header(k, v);
+                        }
+                        let body_text =
+                            send_and_read_text(req, "DeepSeek fetch", "DeepSeek fetch").await?;
+                        let val: Value = serde_json::from_str(&body_text)
+                            .map_err(|_| AttemptFailure::permanent(String::new()))?;
+                        match val
+                            .get("content")
+                            .and_then(Value::as_str)
+                            .filter(|content| !content.trim().is_empty())
+                        {
+                            Some(content) => Ok(content.to_string()),
+                            None => Err(AttemptFailure::permanent(String::new())),
                         }
                     }
-                }
+                },
+            )
+            .await;
+            if let Ok(content) = fetched {
+                return Ok(content);
             }
         }
     }
@@ -384,33 +580,76 @@ pub async fn execute_web_fetch(
     // Direct HTTP GET fallback. No redirects are followed (so a 3xx cannot bounce the
     // request to an internal address after validation), and the body is size-capped.
     let direct_http = kernel_auth::build_http_client(false, Some(Duration::from_secs(20)));
-    let resp = direct_http
-        .get(validated)
-        .header("user-agent", "JingJingAcademy/0.1.0")
-        .timeout(Duration::from_secs(20))
-        .send()
-        .await
-        .map_err(|e| ToolError::ExecutionFailed(format!("Fetch failed: {e}")))?;
-    if !resp.status().is_success() {
-        return Err(ToolError::ExecutionFailed(format!(
-            "Fetch failed: HTTP {}",
-            resp.status()
-        )));
-    }
-    let mut body: Vec<u8> = Vec::new();
-    let mut stream = resp.bytes_stream();
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|e| ToolError::ExecutionFailed(format!("Fetch failed: {e}")))?;
-        if body.len() + chunk.len() > MAX_DIRECT_FETCH_BYTES {
-            return Err(ToolError::ExecutionFailed(format!(
-                "抓取内容超过 {} MB 上限，已中止。",
-                MAX_DIRECT_FETCH_BYTES / (1024 * 1024)
-            )));
-        }
-        body.extend_from_slice(&chunk);
-    }
-    let raw = String::from_utf8_lossy(&body);
-    Ok(strip_html_tags(&raw))
+    let target_url_owned = target_url.to_string();
+    run_with_retry(
+        HTTP_RETRY_POLICY,
+        Duration::from_secs(20),
+        |attempt_timeout| {
+            let direct_http = direct_http.clone();
+            let target_url = target_url_owned.clone();
+            async move {
+                let attempt = async {
+                    // SSRF guard: re-run the complete URL + DNS check on *every* attempt;
+                    // never reuse an earlier attempt's or the pre-provider validation.
+                    let validated = match validate_fetch_url(&target_url).await {
+                        Ok(url) => url,
+                        Err(err) => return Err(AttemptFailure::permanent(err)),
+                    };
+                    let resp = direct_http
+                        .get(validated)
+                        .header("user-agent", "JingJingAcademy/0.1.0")
+                        .timeout(attempt_timeout)
+                        .send()
+                        .await
+                        .map_err(|e| {
+                            let retryable = is_transient_reqwest_error(&e);
+                            AttemptFailure::new(
+                                ToolError::ExecutionFailed(format!("Fetch failed: {e}")),
+                                retryable,
+                            )
+                        })?;
+                    let status = resp.status();
+                    if !status.is_success() {
+                        return Err(AttemptFailure::new(
+                            ToolError::ExecutionFailed(format!("Fetch failed: HTTP {status}")),
+                            is_retryable_status(status),
+                        ));
+                    }
+                    let mut body: Vec<u8> = Vec::new();
+                    let mut stream = resp.bytes_stream();
+                    while let Some(chunk) = stream.next().await {
+                        let chunk = chunk.map_err(|e| {
+                            let retryable = is_transient_reqwest_error(&e);
+                            AttemptFailure::new(
+                                ToolError::ExecutionFailed(format!("Fetch failed: {e}")),
+                                retryable,
+                            )
+                        })?;
+                        if body.len() + chunk.len() > MAX_DIRECT_FETCH_BYTES {
+                            return Err(AttemptFailure::permanent(ToolError::ExecutionFailed(
+                                format!(
+                                    "抓取内容超过 {} MB 上限，已中止。",
+                                    MAX_DIRECT_FETCH_BYTES / (1024 * 1024)
+                                ),
+                            )));
+                        }
+                        body.extend_from_slice(&chunk);
+                    }
+                    let raw = String::from_utf8_lossy(&body);
+                    Ok(strip_html_tags(&raw))
+                };
+                // Also bound DNS re-validation itself so a slow resolver cannot push
+                // wall time past the call's original 20s timeout budget.
+                match tokio::time::timeout(attempt_timeout, attempt).await {
+                    Ok(result) => result,
+                    Err(_) => Err(AttemptFailure::transient(ToolError::ExecutionFailed(
+                        "Fetch failed: 请求超时".into(),
+                    ))),
+                }
+            }
+        },
+    )
+    .await
 }
 
 pub async fn test_web_search_provider(
@@ -503,5 +742,132 @@ mod tests {
         assert!(validate_fetch_url("http://192.168.1.1/").await.is_err());
         assert!(validate_fetch_url("http://169.254.169.254/latest/meta-data/").await.is_err());
         assert!(validate_fetch_url("https://example.com/article").await.is_ok());
+    }
+
+    #[test]
+    fn retry_status_classification_only_accepts_transient_failures() {
+        for code in [408u16, 425, 429, 500, 502, 503, 504] {
+            let status = reqwest::StatusCode::from_u16(code).unwrap();
+            assert!(is_retryable_status(status), "{code} should be retryable");
+        }
+        for code in [
+            200u16, 201, 204, 301, 302, 303, 304, 307, 308, 400, 401, 402, 403, 404, 405, 409,
+            410, 413, 415, 418, 422, 426, 428, 431, 451, 501, 505, 507, 599,
+        ] {
+            let status = reqwest::StatusCode::from_u16(code).unwrap();
+            assert!(!is_retryable_status(status), "{code} must not be retried");
+        }
+    }
+
+    #[test]
+    fn retry_backoff_is_400ms_then_900ms_with_at_most_three_attempts() {
+        assert_eq!(HTTP_RETRY_POLICY.max_attempts, 3);
+        assert_eq!(
+            HTTP_RETRY_POLICY.delay_after(1, true),
+            Some(Duration::from_millis(400))
+        );
+        assert_eq!(
+            HTTP_RETRY_POLICY.delay_after(2, true),
+            Some(Duration::from_millis(900))
+        );
+        assert_eq!(HTTP_RETRY_POLICY.delay_after(3, true), None);
+        for attempts_made in 0..=4 {
+            assert_eq!(HTTP_RETRY_POLICY.delay_after(attempts_made, false), None);
+        }
+    }
+
+    const FAST_RETRY_POLICY: RetryPolicy = RetryPolicy {
+        max_attempts: 3,
+        backoff: &[Duration::ZERO, Duration::ZERO],
+    };
+
+    #[tokio::test]
+    async fn retry_loop_retries_transient_failures_and_caps_attempts_at_three() {
+        use std::cell::Cell;
+
+        let attempts = Cell::new(0usize);
+        let result: Result<&str, &str> = run_with_retry(
+            FAST_RETRY_POLICY,
+            Duration::from_secs(5),
+            |_| {
+                let attempt = attempts.get() + 1;
+                attempts.set(attempt);
+                async move {
+                    if attempt < 3 {
+                        Err(AttemptFailure::transient("503"))
+                    } else {
+                        Ok("ok")
+                    }
+                }
+            },
+        )
+        .await;
+        assert_eq!(result, Ok("ok"));
+        assert_eq!(attempts.get(), 3);
+
+        let attempts = Cell::new(0usize);
+        let result: Result<&str, &str> = run_with_retry(
+            FAST_RETRY_POLICY,
+            Duration::from_secs(5),
+            |_| {
+                attempts.set(attempts.get() + 1);
+                async { Err(AttemptFailure::transient("503")) }
+            },
+        )
+        .await;
+        assert_eq!(result, Err("503"));
+        assert_eq!(attempts.get(), 3);
+    }
+
+    #[tokio::test]
+    async fn retry_loop_never_retries_permanent_failures() {
+        use std::cell::Cell;
+
+        let attempts = Cell::new(0usize);
+        let result: Result<(), &str> = run_with_retry(
+            FAST_RETRY_POLICY,
+            Duration::from_secs(5),
+            |_| {
+                attempts.set(attempts.get() + 1);
+                async { Err(AttemptFailure::permanent("400")) }
+            },
+        )
+        .await;
+        assert_eq!(result, Err("400"));
+        assert_eq!(attempts.get(), 1);
+    }
+
+    #[tokio::test]
+    async fn retry_loop_does_not_sleep_past_the_total_timeout_budget() {
+        use std::cell::Cell;
+
+        const SLOW_BACKOFF: [Duration; 2] =
+            [Duration::from_secs(10), Duration::from_secs(10)];
+        let policy = RetryPolicy {
+            max_attempts: 3,
+            backoff: &SLOW_BACKOFF,
+        };
+        let attempts = Cell::new(0usize);
+        let result: Result<(), &str> = run_with_retry(
+            policy,
+            Duration::from_secs(2),
+            |_| {
+                attempts.set(attempts.get() + 1);
+                async { Err(AttemptFailure::transient("503")) }
+            },
+        )
+        .await;
+        assert_eq!(result, Err("503"));
+        assert_eq!(attempts.get(), 1);
+    }
+
+    #[tokio::test]
+    async fn send_helper_marks_builder_errors_as_non_retryable_transport_failures() {
+        let client = reqwest::Client::new();
+        let failure = send_and_read_text(client.get(":// not a url"), "Test", "Test")
+            .await
+            .expect_err("an invalid URL must fail before any I/O");
+        assert!(!failure.retryable);
+        assert!(failure.error.contains("Test network error:"));
     }
 }

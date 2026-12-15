@@ -18,7 +18,13 @@ pub struct VaultStore {
 
 impl VaultStore {
     pub fn new(root: PathBuf) -> Result<Self, VaultError> {
-        std::fs::create_dir_all(root.join("notebooks"))?;
+        let notebooks_dir = root.join("notebooks");
+        std::fs::create_dir_all(&notebooks_dir).map_err(|e| {
+            VaultError::Io(std::io::Error::new(
+                e.kind(),
+                format!("create vault notebooks dir {}: {e}", notebooks_dir.display()),
+            ))
+        })?;
         let store = Self { root };
         store.seed_bundled_teaching_skills()?;
         Ok(store)

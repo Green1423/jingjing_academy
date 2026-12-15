@@ -8,7 +8,7 @@ pub const KEYRING_SERVICE: &str = "com.jingjing.academy";
 pub const ACCOUNT_TOKEN_HEADER: &str = "x-dsh-auth-token";
 pub const PLATFORM_ORIGIN_DEFAULT: &str = "https://platform.deepseek.com";
 pub const INFERENCE_ORIGIN_DEFAULT: &str = "https://api.deepseek.com";
-pub const HARNESS_VERSION: &str = "0.1.0";
+pub const HARNESS_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Debug, Error)]
 pub enum AuthError {
@@ -38,6 +38,13 @@ pub struct DeepSeekAccountGrant {
     pub email: Option<String>,
     #[serde(default)]
     pub display_name: Option<String>,
+}
+
+impl DeepSeekAccountGrant {
+    /// DSH-compatible grants must be version 1 and carry a non-empty issuer.
+    pub(crate) fn is_supported_dsh_grant(&self) -> bool {
+        self.version == 1 && !self.issuer.trim().is_empty()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

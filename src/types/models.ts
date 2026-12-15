@@ -484,13 +484,11 @@ export interface CommandApprovalRequest {
   risk: CommandRisk;
   reason: string;
   matchedRule: string;
-  prefixKey: string;
   preset: PermissionPreset;
 }
 
 export type ApprovalDecision =
   | { outcome: 'allowed-once' }
-  | { outcome: 'allowed-session' }
   | { outcome: 'rejected'; reason?: string | null };
 
 export interface AskUserOption {

@@ -25,7 +25,9 @@ export default defineConfig({
         }
       : undefined,
     watch: {
-      ignored: ['**/src-tauri/**'],
+      // `.tmp` holds the isolated dev app data (WebView2 cache, vault) used by
+      // `pnpm tauri dev`; watching its locked Chromium cache files crashes Vite.
+      ignored: ['**/src-tauri/**', '**/.tmp/**', '**/dist/**', '**/release/**'],
     },
   },
 });

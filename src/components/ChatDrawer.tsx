@@ -6,6 +6,7 @@ import {
   ChevronRight,
   GitBranch,
   Minimize2,
+  RotateCw,
   Wrench,
   X,
 } from 'lucide-react';
@@ -14,6 +15,7 @@ import { MathMarkdown } from '@/components/MathMarkdown';
 import { UnifiedComposer } from '@/components/UnifiedComposer';
 import { SwarmPanel } from '@/components/SwarmPanel';
 import { MessageAttachmentsRow } from '@/components/MessageAttachmentsRow';
+import { isChatRetryLabel } from '@/utils/retry';
 import type { ComposerAttachment } from '@/types/models';
 
 /**
@@ -35,6 +37,9 @@ export const ChatDrawer: React.FC = () => {
     activeBranchStep,
     stepMode,
     activeStepIndex,
+    retryPrompt,
+    retryBusy,
+    retryLastAction,
   } = useAcademyStore();
 
   const [input, setInput] = useState('');
@@ -106,10 +111,10 @@ export const ChatDrawer: React.FC = () => {
       <button
         type="button"
         onClick={() => setChatDrawerOpen(true)}
-        className="no-print hidden md:flex fixed right-0 top-1/2 -translate-y-1/2 z-30 py-3 px-1.5 rounded-l-2xl bg-[var(--md-sys-color-surface-container-low)]/95 hover:bg-[var(--md-sys-color-surface-container-high)] border border-r-0 border-[var(--md-sys-color-outline-variant)] shadow-lg text-[11px] text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)] flex-col items-center gap-1.5 transition-colors"
+        className="no-print hidden md:flex fixed right-0 top-1/2 -translate-y-1/2 z-30 py-3 px-1.5 rounded-l-2xl bg-[var(--md-sys-color-surface-container-low)]/95 hover:bg-[var(--md-sys-color-surface-container-high)] border border-r-0 border-[var(--md-sys-color-outline-variant)] shadow-lg text-jj-11 text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)] flex-col items-center gap-1.5 transition-colors"
         title="展开对话抽屉"
       >
-        <span className="text-[10px]">◀</span>
+        <span className="text-jj-10">◀</span>
         <span className="[writing-mode:vertical-rl] tracking-widest">
           {activeBranchStep ? `对话 · 分支 ${activeBranchStep}.1` : '对话抽屉'}
         </span>
@@ -136,11 +141,11 @@ export const ChatDrawer: React.FC = () => {
       {/* Drawer Header */}
       <div className="h-12 px-4 flex items-center justify-between border-b border-[var(--md-sys-color-outline-variant)]">
         <div className="flex items-center gap-2 min-w-0">
-          <span className="text-[13.5px] font-medium truncate">
+          <span className="text-jj-13-5 font-medium truncate">
             {activeBranchStep ? `分支追问 · Step ${activeBranchStep}.1` : '对话与思考抽屉'}
           </span>
           {activeBranchStep && (
-            <span className="px-2 py-0.5 rounded-full text-[10px] bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-tertiary)] flex items-center gap-1">
+            <span className="px-2 py-0.5 rounded-full text-jj-10 bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-tertiary)] flex items-center gap-1">
               <GitBranch className="w-3 h-3" />
               不污染主线
             </span>
@@ -150,7 +155,7 @@ export const ChatDrawer: React.FC = () => {
           <button
             type="button"
             onClick={() => void compactNow()}
-            className="px-2.5 py-1 rounded-full text-[11px] text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)] flex items-center gap-1"
+            className="px-2.5 py-1 rounded-full text-jj-11 text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)] flex items-center gap-1"
             title="压缩上下文 (/compact)：裁剪历史工具输出并摘要旧对话"
           >
             <Minimize2 className="w-3 h-3" />
@@ -178,14 +183,14 @@ export const ChatDrawer: React.FC = () => {
             return (
               <div
                 key={item.id}
-                className={`px-3 py-1.5 rounded-xl text-[11.5px] flex items-center gap-2 border ${
+                className={`px-3 py-1.5 rounded-xl text-jj-11-5 flex items-center gap-2 border ${
                   item.isError
                     ? 'bg-red-500/10 border-red-500/30 text-red-300'
                     : 'bg-[var(--md-sys-color-surface-container)] border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-on-surface-variant)]'
                 }`}
               >
                 <Wrench className="w-3.5 h-3.5 shrink-0 text-[var(--md-sys-color-primary)]" />
-                <span className="font-mono text-[11px] text-[var(--md-sys-color-primary)]">
+                <span className="font-mono text-jj-11 text-[var(--md-sys-color-primary)]">
                   {item.toolName}
                 </span>
                 <span className="truncate flex-1">{item.text}</span>
@@ -202,11 +207,11 @@ export const ChatDrawer: React.FC = () => {
                 className="flex flex-col items-end gap-1"
               >
                 {item.branchLabel && (
-                  <span className="text-[10px] text-[var(--md-sys-color-tertiary)] px-2">
+                  <span className="text-jj-10 text-[var(--md-sys-color-tertiary)] px-2">
                     {item.branchLabel}
                   </span>
                 )}
-                <div className="max-w-[88%] px-3.5 py-2 rounded-2xl rounded-br-sm bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] text-[13px] leading-relaxed whitespace-pre-wrap">
+                <div className="max-w-[88%] px-3.5 py-2 rounded-2xl rounded-br-sm bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] text-jj-13 leading-relaxed whitespace-pre-wrap">
                   <MessageAttachmentsRow attachments={item.attachments} compact />
                   {item.text}
                 </div>
@@ -233,7 +238,7 @@ export const ChatDrawer: React.FC = () => {
                         [item.id]: !reasoningOpen,
                       }))
                     }
-                    className={`w-full px-3 py-1.5 flex items-center gap-1.5 text-[11.5px] ${
+                    className={`w-full px-3 py-1.5 flex items-center gap-1.5 text-jj-11-5 ${
                       isItemThinking
                         ? 'text-[var(--md-sys-color-primary)] font-medium'
                         : 'text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)]'
@@ -257,7 +262,7 @@ export const ChatDrawer: React.FC = () => {
                     )}
                   </button>
                   {reasoningOpen && (
-                    <div className="px-3 pb-2.5 text-[12px] leading-relaxed text-[var(--md-sys-color-on-surface-variant)] whitespace-pre-wrap border-t border-[var(--md-sys-color-outline-variant)] pt-2">
+                    <div className="px-3 pb-2.5 text-jj-12 leading-relaxed text-[var(--md-sys-color-on-surface-variant)] whitespace-pre-wrap border-t border-[var(--md-sys-color-outline-variant)] pt-2">
                       {item.reasoning}
                     </div>
                   )}
@@ -270,8 +275,22 @@ export const ChatDrawer: React.FC = () => {
                 </div>
               )}
 
+              {item.text.startsWith('⚠️') &&
+                retryPrompt &&
+                isChatRetryLabel(retryPrompt.label) && (
+                  <button
+                    type="button"
+                    disabled={isRunning || retryBusy}
+                    onClick={() => void retryLastAction()}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-jj-11 font-medium bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] hover:opacity-90 disabled:opacity-45 disabled:cursor-not-allowed"
+                  >
+                    <RotateCw className={`w-3 h-3 ${retryBusy ? 'animate-spin' : ''}`} />
+                    <span>{retryBusy ? '重试中…' : '重试这条消息'}</span>
+                  </button>
+                )}
+
               {item.launchedStage && item.launchedStage !== 'none' && (
-                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]">
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-jj-11 font-medium bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]">
                   <span>
                     ✨ AI 已拉起「
                     {item.launchedStage === 'canvas'
@@ -290,7 +309,7 @@ export const ChatDrawer: React.FC = () => {
 
               {item.isLessonCompleted && (
                 <div className="p-2.5 rounded-2xl bg-[var(--md-sys-color-mastery-container)]/70 border border-[var(--md-sys-color-mastery)]/35 space-y-1.5">
-                  <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-[var(--md-sys-color-mastery)]">
+                  <div className="flex items-center gap-1.5 text-jj-11-5 font-semibold text-[var(--md-sys-color-mastery)]">
                     <Check className="w-3.5 h-3.5" />
                     <span>本节讲解已结束</span>
                   </div>
@@ -302,7 +321,7 @@ export const ChatDrawer: React.FC = () => {
                           type="button"
                           disabled={isRunning}
                           onClick={() => void sendPrompt(sug, false, null)}
-                          className="px-2 py-0.5 rounded-full text-[10.5px] bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-highest)] text-[var(--md-sys-color-on-surface)] border border-[var(--md-sys-color-outline-variant)] transition-colors disabled:opacity-50"
+                          className="px-2 py-0.5 rounded-full text-jj-10-5 bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-highest)] text-[var(--md-sys-color-on-surface)] border border-[var(--md-sys-color-outline-variant)] transition-colors disabled:opacity-50"
                         >
                           {sug}
                         </button>
@@ -323,7 +342,7 @@ export const ChatDrawer: React.FC = () => {
           <button
             type="button"
             onClick={resumeAutoFollow}
-            className="pointer-events-auto inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[var(--md-sys-color-surface-container-high)]/95 hover:bg-[var(--md-sys-color-surface-container-highest)] border border-[var(--md-sys-color-outline-variant)] text-[11px] font-medium shadow-xl backdrop-blur-md animate-fade-in-up"
+            className="pointer-events-auto inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[var(--md-sys-color-surface-container-high)]/95 hover:bg-[var(--md-sys-color-surface-container-highest)] border border-[var(--md-sys-color-outline-variant)] text-jj-11 font-medium shadow-xl backdrop-blur-md animate-fade-in-up"
             title="一键回到末尾并恢复自动跟随"
           >
             <ArrowDown className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)]" />

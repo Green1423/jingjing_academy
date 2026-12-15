@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Loader2, Mic, Send, Square, X } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { startWavRecording } from '@/utils/audio';
+import { SHADOW_CLASSES } from '@/theme/palette';
 
 export interface MarqueeRect {
   x1: number;
@@ -180,7 +181,7 @@ export const StageMarqueeOverlay: React.FC<StageMarqueeOverlayProps> = ({
                 setMarqueeMode(false);
                 setPendingAsk(null);
               }}
-              className="px-2 py-0.5 rounded-full text-[11px] bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-primary-container)]"
+              className="px-2 py-0.5 rounded-full text-jj-11 bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-primary-container)]"
             >
               退出 (Esc)
             </button>
@@ -189,7 +190,7 @@ export const StageMarqueeOverlay: React.FC<StageMarqueeOverlayProps> = ({
           {rectStyle && (
             <div
               style={rectStyle}
-              className="pointer-events-none absolute rounded-xl border-2 border-dashed border-[var(--md-sys-color-primary)] bg-[var(--md-sys-color-primary)]/14 shadow-[0_0_0_1px_rgba(138,180,248,0.2)]"
+              className={`pointer-events-none absolute rounded-xl border-2 border-dashed border-[var(--md-sys-color-primary)] bg-[var(--md-sys-color-primary)]/14 ${SHADOW_CLASSES.marquee}`}
             />
           )}
         </div>

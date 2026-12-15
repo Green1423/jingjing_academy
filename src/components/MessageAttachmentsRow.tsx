@@ -33,7 +33,7 @@ export const MessageAttachmentsRow: React.FC<MessageAttachmentsRowProps> = ({
         ) : (
           <span
             key={`${att.name}-${idx}`}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-black/15 border border-white/10 text-[11.5px] max-w-[200px]"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-black/15 border border-white/10 text-jj-11-5 max-w-[200px]"
             title={att.name}
           >
             <FileText className="w-3.5 h-3.5 shrink-0 opacity-85" />

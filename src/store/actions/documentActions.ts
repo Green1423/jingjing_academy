@@ -70,10 +70,10 @@ export const createDocumentActions = ({ set, get }: StoreActionContext): Pick<
     set((s) => ({ config: { ...s.config, permissionPreset } }));
     await api.setPermissionPreset(permissionPreset);
     const labels: Record<PermissionPreset, string> = {
-      'read-only-safe': '只读安全',
-      'workspace-write': '工作区内修改',
-      'full-access': '完全访问',
-      'strict-silent': '静默拦截',
+      'read-only-safe': '只读自动放行',
+      'workspace-write': '工作区命令确认',
+      'full-access': '宽松放行',
+      'strict-silent': '静默拒绝',
     };
     get().showToast(`本地命令权限已切换为「${labels[permissionPreset]}」`);
   },

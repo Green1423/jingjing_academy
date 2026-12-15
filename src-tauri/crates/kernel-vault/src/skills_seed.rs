@@ -54,10 +54,20 @@ impl VaultStore {
 
         for (name, desc, body) in skills {
             let dir = base.join(name);
-            std::fs::create_dir_all(&dir)?;
+            std::fs::create_dir_all(&dir).map_err(|e| {
+                VaultError::Io(std::io::Error::new(
+                    e.kind(),
+                    format!("create bundled skill dir {}: {e}", dir.display()),
+                ))
+            })?;
             let path = dir.join("SKILL.md");
             let md = format!("---\nname: {name}\ndescription: {desc}\n---\n{body}\n");
-            std::fs::write(path, md)?;
+            std::fs::write(&path, md).map_err(|e| {
+                VaultError::Io(std::io::Error::new(
+                    e.kind(),
+                    format!("write bundled skill file {}: {e}", path.display()),
+                ))
+            })?;
         }
         Ok(())
     }

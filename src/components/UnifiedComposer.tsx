@@ -34,7 +34,9 @@ import {
   processFileToComposerAttachment,
 } from '@/utils/attachments';
 import { CommandApprovalCard } from '@/components/CommandApprovalCard';
+import { STATUS_COLORS } from '@/theme/palette';
 
+// 自定义命令审批预设（启发式，不是 OS 沙箱）。id 仅用于持久化兼容，不是 DSH 默认预设表。
 const PERMISSION_PRESETS: {
   id: PermissionPreset;
   label: string;
@@ -43,26 +45,26 @@ const PERMISSION_PRESETS: {
 }[] = [
   {
     id: 'workspace-write',
-    label: '工作区内修改',
-    desc: '只读放行；工作区内运行脚本或写文件需确认（可按会话记住）',
+    label: '工作区命令确认',
+    desc: '工作区内只读命令自动放行；其余命令逐次确认，高危命令强制确认',
     icon: <ShieldCheck className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)] shrink-0" />,
   },
   {
     id: 'read-only-safe',
-    label: '只读安全',
-    desc: '仅放行只读命令；任何写入、脚本或网络命令一律弹窗审批',
+    label: '只读自动放行',
+    desc: '工作区内被判定为只读的命令自动放行；其余命令逐次确认，高危命令强制确认',
     icon: <Shield className="w-3.5 h-3.5 text-emerald-400 shrink-0" />,
   },
   {
     id: 'full-access',
-    label: '完全访问',
-    desc: '常规命令自动放行；删除系统文件/格式化等高危命令依然拦截',
+    label: '宽松放行',
+    desc: '常规与网络命令自动放行；高危破坏性命令仍强制逐次确认',
     icon: <ShieldAlert className="w-3.5 h-3.5 text-amber-400 shrink-0" />,
   },
   {
     id: 'strict-silent',
-    label: '静默拦截',
-    desc: '无弹窗模式：除只读外全部自动拒绝（对齐 dsh never 策略）',
+    label: '静默拒绝',
+    desc: '需审批的命令一律自动拒绝且不弹窗；只读判定仍可能放行，并非只读沙箱',
     icon: <ShieldOff className="w-3.5 h-3.5 text-red-400 shrink-0" />,
   },
 ];
@@ -97,7 +99,7 @@ interface UnifiedComposerProps {
  * Harness-style AI Composer:
  * - Inline attachment strip at the TOP inside the composer box (square photo thumbnails & file chips with × remove).
  * - Persistent `<input>` refs directly on the composer (never inside transient modals/dropdowns) so Android camera/file pickers return cleanly without losing state.
- * - Left controls: (+) 拍照 / 添加图片 / 添加文件 / /compact | DSH Permission Preset selector
+ * - Left controls: (+) 拍照 / 添加图片 / 添加文件 / /compact | 自定义命令审批预设选择器
  * - Right controls: ASR mic + circular ↑ send / stop button (enabled whenever text OR attachments are present)
  */
 export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
@@ -334,7 +336,7 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
 
       <form
         onSubmit={handleFormSubmit}
-        className={`rounded-[26px] bg-[var(--md-sys-color-surface-container)]/92 backdrop-blur-xl border border-[var(--md-sys-color-outline-variant)] focus-within:border-[var(--md-sys-color-primary)]/50 transition-all composer-float-shadow ${
+        className={`rounded-jj-26 bg-[var(--md-sys-color-surface-container)]/92 backdrop-blur-xl border border-[var(--md-sys-color-outline-variant)] focus-within:border-[var(--md-sys-color-primary)]/50 transition-all composer-float-shadow ${
           compact ? 'px-3 pt-2.5 pb-2' : 'px-4 pt-3.5 pb-2.5'
         }`}
       >
@@ -374,8 +376,8 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
                     <FileText className="w-4 h-4" />
                   </span>
                   <div className="min-w-0">
-                    <div className="text-[12px] font-medium truncate">{att.name}</div>
-                    <div className="text-[10px] text-[var(--md-sys-color-on-surface-variant)] truncate">
+                    <div className="text-jj-12 font-medium truncate">{att.name}</div>
+                    <div className="text-jj-10 text-[var(--md-sys-color-on-surface-variant)] truncate">
                       {att.existingSourceId ? '资料库 · ' : ''}
                       {formatFileSize(att.sizeBytes) || '已解析'}
                     </div>
@@ -421,11 +423,11 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
                 : placeholder
           }
           className={`w-full bg-transparent text-[var(--md-sys-color-on-surface)] placeholder:text-[var(--md-sys-color-on-surface-variant)]/80 resize-none outline-none leading-relaxed ${
-            compact ? 'text-[13px]' : 'text-[14px]'
+            compact ? 'text-jj-13' : 'text-jj-14'
           }`}
         />
 
-        {/* Bottom Controls Row: Left (+ & DSH Permission Preset) | Right (Mic & ↑) */}
+        {/* Bottom Controls Row: Left (+ & 自定义审批预设) | Right (Mic & ↑) */}
         <div className="mt-1.5 flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0">
             {/* Circular + Menu */}
@@ -481,7 +483,7 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
                       <FolderOpen className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                       <span className="truncate">选择已上传资料</span>
                     </span>
-                    <span className="text-[10.5px] font-mono px-1.5 py-0.5 rounded-full bg-[var(--md-sys-color-surface-container)] text-[var(--md-sys-color-on-surface-variant)] shrink-0">
+                    <span className="text-jj-10-5 font-mono px-1.5 py-0.5 rounded-full bg-[var(--md-sys-color-surface-container)] text-[var(--md-sys-color-on-surface-variant)] shrink-0">
                       {sourceCount}
                     </span>
                   </DropdownMenu.Item>
@@ -497,13 +499,13 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
               </DropdownMenu.Portal>
             </DropdownMenu.Root>
 
-            {/* DSH Permission Preset Selector */}
+            {/* 自定义命令审批预设选择器（启发式，不是 OS 沙箱） */}
             <DropdownMenu.Root>
               <DropdownMenu.Trigger asChild>
                 <button
                   type="button"
                   className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)] transition-colors whitespace-nowrap min-w-0"
-                  title="本地命令执行权限策略（对齐 DSH Permission Presets）"
+                  title="自定义命令审批策略（启发式，不是 OS 沙箱）"
                 >
                   {currentPreset.icon}
                   <span className="truncate max-w-[100px] sm:max-w-none">{currentPreset.label}</span>
@@ -517,8 +519,11 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
                   sideOffset={8}
                   className="z-50 w-72 p-1.5 rounded-2xl bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] shadow-2xl space-y-0.5 text-xs"
                 >
-                  <div className="px-2.5 py-1 text-[10.5px] text-[var(--md-sys-color-on-surface-variant)]">
-                    本地命令权限与拦截策略 (DSH)
+                  <div className="px-2.5 py-1 text-jj-10-5 text-[var(--md-sys-color-on-surface-variant)]">
+                    自定义命令审批预设（非 DSH 默认表，不是 OS 沙箱）
+                  </div>
+                  <div className="mx-1.5 mb-1 rounded-xl bg-[var(--md-sys-color-surface-container)] px-2.5 py-1.5 text-jj-10-5 leading-relaxed text-[var(--md-sys-color-on-surface-variant)]">
+                    只读判定基于命令字符串，不代表安全隔离；批准后命令以当前用户权限执行，且仅对本次生效。
                   </div>
                   {PERMISSION_PRESETS.map((p) => (
                     <DropdownMenu.Item
@@ -534,7 +539,7 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
                         {p.icon}
                         <span>{p.label}</span>
                       </div>
-                      <div className="text-[11px] opacity-75 leading-snug pl-5">{p.desc}</div>
+                      <div className="text-jj-11 opacity-75 leading-snug pl-5">{p.desc}</div>
                     </DropdownMenu.Item>
                   ))}
                 </DropdownMenu.Content>
@@ -545,7 +550,7 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
               <button
                 type="button"
                 onClick={openExistingPicker}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] text-[var(--md-sys-color-on-surface-variant)] bg-[var(--md-sys-color-surface-container-high)]/80 hover:bg-[var(--md-sys-color-surface-container-highest)] hover:text-[var(--md-sys-color-on-surface)] transition-colors shrink-0"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-jj-11 text-[var(--md-sys-color-on-surface-variant)] bg-[var(--md-sys-color-surface-container-high)]/80 hover:bg-[var(--md-sys-color-surface-container-highest)] hover:text-[var(--md-sys-color-on-surface)] transition-colors shrink-0"
                 title="从本笔记本已上传的学习资料中选择作为附件"
               >
                 <Paperclip className="w-3 h-3" />
@@ -606,7 +611,7 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
                 <Dialog.Title className="text-sm font-semibold truncate">
                   选择已上传的学习资料
                 </Dialog.Title>
-                <p className="text-[11px] text-[var(--md-sys-color-on-surface-variant)] mt-0.5">
+                <p className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)] mt-0.5">
                   勾选本笔记本资料库中的文件直接附加到本次对话，无需重复上传
                 </p>
               </div>
@@ -658,8 +663,8 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
                           {renderSourceKindIcon(src.kind)}
                         </span>
                         <div className="min-w-0">
-                          <div className="text-[12.5px] font-medium truncate">{src.title}</div>
-                          <div className="text-[10.5px] text-[var(--md-sys-color-on-surface-variant)] flex items-center gap-1.5">
+                          <div className="text-jj-12-5 font-medium truncate">{src.title}</div>
+                          <div className="text-jj-10-5 text-[var(--md-sys-color-on-surface-variant)] flex items-center gap-1.5">
                             <span className="uppercase font-mono">{src.kind}</span>
                             {src.sizeBytes ? (
                               <>
@@ -686,7 +691,7 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
             </div>
 
             <div className="px-4 py-3 border-t border-[var(--md-sys-color-outline-variant)] flex items-center justify-between gap-2 shrink-0 bg-[var(--md-sys-color-surface-container-lowest)]">
-              <span className="text-[11px] text-[var(--md-sys-color-on-surface-variant)]">
+              <span className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">
                 已勾选 {pendingSourceIds.length} 份（单次最多附加 8 个）
               </span>
               <div className="flex items-center gap-2">
@@ -713,7 +718,7 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
       {/* Subtle frosted pill telemetry strip directly below the composer */}
       {showTelemetry && (
         <div className="flex justify-center px-2">
-          <div className="inline-flex items-center justify-center gap-x-4 gap-y-1 flex-wrap px-4 py-1 rounded-full bg-[var(--md-sys-color-surface)]/95 backdrop-blur-md border border-[var(--md-sys-color-outline-variant)]/75 shadow-sm text-[11px] font-mono text-[var(--md-sys-color-on-surface-variant)] select-none">
+          <div className="inline-flex items-center justify-center gap-x-4 gap-y-1 flex-wrap px-4 py-1 rounded-full bg-[var(--md-sys-color-surface)]/95 backdrop-blur-md border border-[var(--md-sys-color-outline-variant)]/75 shadow-sm text-jj-11 font-mono text-[var(--md-sys-color-on-surface-variant)] select-none">
             <span className="inline-flex items-center gap-1">
               <Gauge className="w-3 h-3 opacity-80" />
               <span>
@@ -744,7 +749,7 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
                   cy="7"
                   r={r}
                   fill="none"
-                  stroke={pct >= 75 ? '#f59e0b' : 'var(--md-sys-color-primary)'}
+                  stroke={pct >= 75 ? STATUS_COLORS.usageWarning : 'var(--md-sys-color-primary)'}
                   strokeWidth="1.6"
                   strokeDasharray={circ}
                   strokeDashoffset={dashOffset}

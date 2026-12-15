@@ -19,10 +19,10 @@ export function FocusLessonsSection({ lessons, onStartLesson }: FocusLessonsSect
             onClick={() => onStartLesson(lesson)}
             className="text-left p-4 rounded-2xl bg-[var(--md-sys-color-surface-container-low)] hover:bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] hover:border-[var(--md-sys-color-primary)]/45 transition-all space-y-1.5 group"
           >
-            <div className="text-[11.5px] italic text-[var(--md-sys-color-on-surface-variant)] truncate">
+            <div className="text-jj-11-5 italic text-[var(--md-sys-color-on-surface-variant)] truncate">
               {lesson.category}
             </div>
-            <div className="text-[15px] font-semibold group-hover:text-[var(--md-sys-color-primary)] transition-colors">
+            <div className="text-jj-15 font-semibold group-hover:text-[var(--md-sys-color-primary)] transition-colors">
               {lesson.title}
             </div>
           </button>

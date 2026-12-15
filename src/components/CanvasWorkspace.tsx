@@ -23,6 +23,7 @@ import { useCanvasFlowNodes } from '@/components/canvas/useCanvasFlowNodes';
 import { useCanvasHistoryShortcuts } from '@/components/canvas/useCanvasHistoryShortcuts';
 import { useCanvasInk } from '@/components/canvas/useCanvasInk';
 import { useCanvasSearch } from '@/components/canvas/useCanvasSearch';
+import { CANVAS_FLOW_COLORS } from '@/theme/palette';
 
 const CanvasInner: React.FC = () => {
   const {
@@ -281,8 +282,8 @@ const CanvasInner: React.FC = () => {
         {showMiniMap && (
           <MiniMap
             position="bottom-right"
-            nodeColor="#8ab4f8"
-            maskColor="rgba(0,0,0,0.45)"
+            nodeColor={CANVAS_FLOW_COLORS.minimapNode}
+            maskColor={CANVAS_FLOW_COLORS.minimapMask}
             className="no-print !bg-[var(--md-sys-color-surface-container-low)] !border !border-[var(--md-sys-color-outline-variant)] !rounded-2xl overflow-hidden !shadow-xl"
           />
         )}

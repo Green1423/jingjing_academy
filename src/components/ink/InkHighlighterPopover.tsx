@@ -1,6 +1,7 @@
 import type { FC } from 'react';
 import * as Popover from '@radix-ui/react-popover';
 import { Highlighter } from 'lucide-react';
+import { INK_PALETTES } from '@/theme/palette';
 import { HIGHLIGHT_WIDTHS, type InkToolConfig } from './inkTypes';
 import { InkSteppedSlider } from './InkSteppedSlider';
 
@@ -60,7 +61,7 @@ export const InkHighlighterPopover: FC<InkHighlighterPopoverProps> = ({ config, 
           }
         />
         <div className="space-y-1">
-          <div className="flex justify-between text-[11px]">
+          <div className="flex justify-between text-jj-11">
             <span className="text-[var(--md-sys-color-on-surface-variant)]">不透明度</span>
             <span className="font-mono">{Math.round(config.highlighter.opacity * 100)}%</span>
           </div>
@@ -80,7 +81,7 @@ export const InkHighlighterPopover: FC<InkHighlighterPopoverProps> = ({ config, 
           />
         </div>
         <div className="flex items-center gap-2">
-          {['#facc15', '#f9a8d4', '#86efac', '#7dd3fc', '#fb923c'].map((hex) => (
+          {INK_PALETTES.highlighter.map((hex) => (
             <button
               key={hex}
               type="button"

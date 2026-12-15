@@ -1,8 +1,10 @@
 use crate::types::*;
 use crate::ChunkStream;
+use crate::retry;
 use futures_util::StreamExt;
 use kernel_auth::ResolvedHeaders;
 use serde_json::{json, Value};
+use std::sync::Arc;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
@@ -479,52 +481,100 @@ pub async fn stream_anthropic_messages(
     cancel: CancellationToken,
 ) -> Result<ChunkStream, LlmError> {
     let url = messages_api_url(&base_url);
-    let body = serialize_anthropic_request(&request, is_deepseek);
+    let body = Arc::new(serialize_anthropic_request(&request, is_deepseek));
+    let session_id = request.session_id.clone();
+    let auth_headers = Arc::new(auth.headers);
+    let revoked = auth.revoked.clone();
 
-    let mut req = http
-        .post(&url)
-        .header("content-type", "application/json")
-        .header("anthropic-version", "2023-06-01")
-        .header("user-agent", "JingJingAcademy/0.1.0");
+    // Rebuild the request for every attempt: a POST body cannot be replayed.
+    retry::retry_stream(&cancel, retry::MAX_STREAM_ATTEMPTS, {
+        let attempt_cancel = cancel.clone();
+        move || {
+            let http = http.clone();
+            let url = url.clone();
+            let body = Arc::clone(&body);
+            let session_id = session_id.clone();
+            let auth_headers = Arc::clone(&auth_headers);
+            let revoked = revoked.clone();
+            let cancel = attempt_cancel.clone();
+            async move {
+                let mut req = http
+                    .post(&url)
+                    .header("content-type", "application/json")
+                    .header("anthropic-version", "2023-06-01")
+                    .header("user-agent", "JingJingAcademy/0.1.0");
 
-    if let Some(sid) = &request.session_id {
-        if is_deepseek {
-            req = req.header("x-deepseek-harness-session-id", sid);
-        }
-    }
-    for (k, v) in auth.headers {
-        req = req.header(k, v);
-    }
-
-    let resp = tokio::select! {
-        _ = cancel.cancelled() => return Err(LlmError::new(LlmFailureCode::Aborted, "Request cancelled")),
-        _ = auth.revoked.cancelled() => return Err(LlmError::new(LlmFailureCode::Auth, "Account signed out")),
-        res = req.json(&body).send() => res.map_err(|e| LlmError::new(LlmFailureCode::Transport, e.to_string()))?,
-    };
-
-    let status = resp.status();
-    if !status.is_success() {
-        let err_text = resp.text().await.unwrap_or_default();
-        let code = match status.as_u16() {
-            401 | 403 => LlmFailureCode::Auth,
-            402 => LlmFailureCode::Quota,
-            429 => LlmFailureCode::RateLimit,
-            400 | 413 => {
-                if err_text.to_lowercase().contains("context") {
-                    LlmFailureCode::ContextWindowExceeded
-                } else {
-                    LlmFailureCode::InvalidRequest
+                if let Some(sid) = &session_id {
+                    if is_deepseek {
+                        req = req.header("x-deepseek-harness-session-id", sid);
+                    }
                 }
-            }
-            s if s >= 500 => LlmFailureCode::Server,
-            _ => LlmFailureCode::Transport,
-        };
-        return Err(LlmError::new(code, format!("HTTP {status}: {err_text}")));
-    }
+                for (k, v) in auth_headers.iter() {
+                    req = req.header(k.as_str(), v.as_str());
+                }
 
+                let resp = match tokio::select! {
+                    _ = cancel.cancelled() => {
+                        return Err(retry::AttemptFailure::fatal(LlmError::new(
+                            LlmFailureCode::Aborted,
+                            "Request cancelled",
+                        )));
+                    }
+                    _ = revoked.cancelled() => {
+                        return Err(retry::AttemptFailure::fatal(LlmError::new(
+                            LlmFailureCode::Auth,
+                            "Account signed out",
+                        )));
+                    }
+                    res = req.json(&*body).send() => res,
+                } {
+                    Ok(resp) => resp,
+                    Err(e) => {
+                        return Err(retry::AttemptFailure::new(
+                            LlmError::new(LlmFailureCode::Transport, e.to_string()),
+                            retry::is_transient_reqwest_error(&e),
+                        ));
+                    }
+                };
+
+                let status = resp.status();
+                if !status.is_success() {
+                    let err_text = resp.text().await.unwrap_or_default();
+                    let code = match status.as_u16() {
+                        401 | 403 => LlmFailureCode::Auth,
+                        402 => LlmFailureCode::Quota,
+                        429 => LlmFailureCode::RateLimit,
+                        400 | 413 => {
+                            if err_text.to_lowercase().contains("context") {
+                                LlmFailureCode::ContextWindowExceeded
+                            } else {
+                                LlmFailureCode::InvalidRequest
+                            }
+                        }
+                        s if s >= 500 => LlmFailureCode::Server,
+                        _ => LlmFailureCode::Transport,
+                    };
+                    return Err(retry::AttemptFailure::new(
+                        LlmError::new(code, format!("HTTP {status}: {err_text}")),
+                        retry::is_retryable_status(status),
+                    ));
+                }
+
+                Ok(spawn_anthropic_stream(resp, cancel, revoked))
+            }
+        }
+    })
+    .await
+}
+
+/// Spawns the Anthropic SSE reader for one successful response.
+fn spawn_anthropic_stream(
+    resp: reqwest::Response,
+    cancel: CancellationToken,
+    revoked: CancellationToken,
+) -> ChunkStream {
     let (tx, rx) = mpsc::channel::<Result<StreamChunk, LlmError>>(64);
     let mut byte_stream = resp.bytes_stream();
-    let revoked = auth.revoked.clone();
 
     tokio::spawn(async move {
         let mut raw_buf: Vec<u8> = Vec::new();
@@ -650,7 +700,7 @@ pub async fn stream_anthropic_messages(
     let stream = futures_util::stream::unfold(rx, |mut rx| async move {
         rx.recv().await.map(|item| (item, rx))
     });
-    Ok(Box::pin(stream))
+    Box::pin(stream)
 }
 
 #[cfg(test)]

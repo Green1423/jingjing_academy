@@ -28,7 +28,7 @@ export const TelemetryBar: React.FC = () => {
   const dashOffset = circ * (1 - pct / 100);
 
   return (
-    <footer className="no-print hidden md:flex h-7 px-3.5 items-center justify-between text-[11px] tabular-nums bg-[var(--md-sys-color-surface-container-lowest)] text-[var(--md-sys-color-on-surface-variant)] border-t border-[var(--md-sys-color-outline-variant)] shrink-0 select-none">
+    <footer className="no-print hidden md:flex h-7 px-3.5 items-center justify-between text-jj-11 tabular-nums bg-[var(--md-sys-color-surface-container-lowest)] text-[var(--md-sys-color-on-surface-variant)] border-t border-[var(--md-sys-color-outline-variant)] shrink-0 select-none">
       <div className="flex items-center gap-4 overflow-x-auto no-scrollbar whitespace-nowrap">
         <span className="inline-flex items-center gap-1.5">
           <Gauge className="w-3.5 h-3.5 opacity-80" />

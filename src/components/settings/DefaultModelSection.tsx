@@ -118,7 +118,7 @@ export const DefaultModelSection: FC<DefaultModelSectionProps> = ({
       </div>
 
       {activeModel && (
-        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+        <div className="flex flex-wrap items-center gap-1.5 text-jj-11">
           <span
             className={`px-2 py-0.5 rounded-full font-medium ${
               activeModel.fromApi

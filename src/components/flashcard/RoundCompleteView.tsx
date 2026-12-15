@@ -44,19 +44,19 @@ export function RoundCompleteView({
 
       <div className="grid grid-cols-3 gap-3 text-left">
         <div className="p-3.5 rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)]">
-          <div className="text-[11px] text-[var(--md-sys-color-on-surface-variant)]">本轮完成</div>
+          <div className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">本轮完成</div>
           <div className="text-xl font-bold text-[var(--md-sys-color-primary)] mt-0.5 tabular-nums">
             {cardCount} 词
           </div>
         </div>
         <div className="p-3.5 rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)]">
-          <div className="text-[11px] text-[var(--md-sys-color-on-surface-variant)]">斩词秒过</div>
+          <div className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">斩词秒过</div>
           <div className="text-xl font-bold text-emerald-400 mt-0.5 tabular-nums">
             {slashedCount} 词
           </div>
         </div>
         <div className="p-3.5 rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)]">
-          <div className="text-[11px] text-[var(--md-sys-color-on-surface-variant)]">错词攻克</div>
+          <div className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">错词攻克</div>
           <div className="text-xl font-bold text-amber-400 mt-0.5 tabular-nums">
             {missedCount} 词
           </div>

@@ -165,7 +165,7 @@ export const StudyTab: FC<StudyTabProps> = ({
               {skills.map((s) => (
                 <span
                   key={s.name}
-                  className="px-2.5 py-0.5 rounded-full text-[11px] bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)]"
+                  className="px-2.5 py-0.5 rounded-full text-jj-11 bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)]"
                 >
                   {s.name}
                 </span>

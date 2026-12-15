@@ -82,7 +82,7 @@ export const Sidebar: React.FC = () => {
               alt="鲸鲸大学堂"
               className="w-7 h-7 rounded-full object-contain bg-[var(--md-sys-color-primary-container)] p-0.5 shrink-0"
             />
-            <span className="font-semibold text-[15.5px] tracking-tight truncate">
+            <span className="font-semibold text-jj-15-5 tracking-tight truncate">
               鲸鲸大学堂
             </span>
           </div>
@@ -120,7 +120,7 @@ export const Sidebar: React.FC = () => {
         )}
 
         {/* Notebooks + Nested Sessions List */}
-        <div className="mt-2 px-4 pb-1.5 text-[12px] font-medium text-[var(--md-sys-color-on-surface-variant)] shrink-0">
+        <div className="mt-2 px-4 pb-1.5 text-jj-12 font-medium text-[var(--md-sys-color-on-surface-variant)] shrink-0">
           笔记本
         </div>
 
@@ -131,7 +131,7 @@ export const Sidebar: React.FC = () => {
               openNewNotebookWizard();
               closeIfMobile();
             }}
-            className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-full text-[13.5px] transition-colors ${
+            className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-full text-jj-13-5 transition-colors ${
               viewMode === 'new-notebook'
                 ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] font-medium'
                 : 'text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)]'
@@ -166,7 +166,7 @@ export const Sidebar: React.FC = () => {
                       void selectNotebook(nb.id);
                       closeIfMobile();
                     }}
-                    className="flex-1 min-w-0 flex items-center gap-3 pl-3.5 pr-1 py-2.5 text-[13.5px] text-left"
+                    className="flex-1 min-w-0 flex items-center gap-3 pl-3.5 pr-1 py-2.5 text-jj-13-5 text-left"
                   >
                     <BookOpen className="w-4 h-4 shrink-0 opacity-80" />
                     <span className="truncate flex-1">{nb.title}</span>
@@ -230,7 +230,7 @@ export const Sidebar: React.FC = () => {
                         openCreateModal('menu');
                         closeIfMobile();
                       }}
-                      className="w-full flex items-center gap-2 px-3 py-1.5 rounded-full text-[11.5px] text-[var(--md-sys-color-primary)] hover:bg-[var(--md-sys-color-primary-container)]/40 transition-colors"
+                      className="w-full flex items-center gap-2 px-3 py-1.5 rounded-full text-jj-11-5 text-[var(--md-sys-color-primary)] hover:bg-[var(--md-sys-color-primary-container)]/40 transition-colors"
                       title="新建空画布、空草图、导入学习资料或拍照转笔记"
                     >
                       <Plus className="w-3.5 h-3.5 shrink-0" />
@@ -259,7 +259,7 @@ export const Sidebar: React.FC = () => {
                                 if (e.key === 'Escape') setRenamingSessId(null);
                               }}
                               autoFocus
-                              className="flex-1 min-w-0 bg-transparent text-[12px] outline-none px-1"
+                              className="flex-1 min-w-0 bg-transparent text-jj-12 outline-none px-1"
                             />
                             <button
                               type="submit"
@@ -295,7 +295,7 @@ export const Sidebar: React.FC = () => {
                               void openSession(sess.id);
                               closeIfMobile();
                             }}
-                            className="flex-1 min-w-0 flex items-center gap-2 pl-3 pr-1 py-1.5 text-[12px] text-left"
+                            className="flex-1 min-w-0 flex items-center gap-2 pl-3 pr-1 py-1.5 text-jj-12 text-left"
                           >
                             <MessageSquare className="w-3 h-3 shrink-0 opacity-75" />
                             <span className="truncate flex-1">{sess.title}</span>
@@ -343,14 +343,14 @@ export const Sidebar: React.FC = () => {
                 ? '模型服务已连接 · 点击打开设置'
                 : '尚未连接模型服务 · 点击前往登录或配置 API Key'
             }
-            className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-full text-[13px] text-[var(--md-sys-color-on-surface)] hover:bg-[var(--md-sys-color-surface-container-high)] transition-colors"
+            className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-full text-jj-13 text-[var(--md-sys-color-on-surface)] hover:bg-[var(--md-sys-color-surface-container-high)] transition-colors"
           >
             <span className="flex items-center gap-2.5 min-w-0">
               <Settings className="w-4 h-4 text-[var(--md-sys-color-on-surface-variant)] shrink-0" />
               <span className="truncate">设置与模型服务</span>
             </span>
             <span
-              className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10.5px] font-medium shrink-0 ${
+              className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-jj-10-5 font-medium shrink-0 ${
                 deepSeekConnected
                   ? 'bg-emerald-500/15 text-emerald-400'
                   : 'bg-amber-500/15 text-amber-300'

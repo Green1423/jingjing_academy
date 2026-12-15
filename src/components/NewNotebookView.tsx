@@ -131,12 +131,12 @@ export const NewNotebookView: React.FC = () => {
           {/* Header */}
           <div className="flex items-start justify-between gap-3">
             <div className="space-y-2">
-              <div className="w-11 h-12 rounded-xl bg-gradient-to-br from-[#8b6fd9] to-[#4c3a7d] border border-white/15 shadow-md flex items-center justify-center relative overflow-hidden">
+              <div className="w-11 h-12 rounded-xl bg-gradient-to-br from-jj-violet to-jj-plum-deep border border-white/15 shadow-md flex items-center justify-center relative overflow-hidden">
                 <div className="absolute left-0 inset-y-0 w-1.5 bg-black/25" />
                 <BookMarked className="w-5 h-5 text-white/95" />
               </div>
               <h1 className="text-2xl md:text-3xl font-semibold tracking-tight">新建笔记本</h1>
-              <p className="text-xs md:text-[13.5px] text-[var(--md-sys-color-on-surface-variant)]">
+              <p className="text-xs md:text-jj-13-5 text-[var(--md-sys-color-on-surface-variant)]">
                 选择起点方式并输入目标，「系统学习管家」将立即为你初始化笔记本首页的学习进度与重点课程
               </p>
             </div>
@@ -186,7 +186,7 @@ export const NewNotebookView: React.FC = () => {
                     </span>
                   )}
                 </div>
-                <div className="text-[14.5px] font-semibold">从已有资料开始</div>
+                <div className="text-jj-14-5 font-semibold">从已有资料开始</div>
                 <p className="text-xs text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">
                   导入讲义、论文摘录、Markdown 笔记或链接，AI 将基于你的资料规划进度与分步讲解。
                 </p>
@@ -211,7 +211,7 @@ export const NewNotebookView: React.FC = () => {
                     </span>
                   )}
                 </div>
-                <div className="text-[14.5px] font-semibold">从空对话开始</div>
+                <div className="text-jj-14-5 font-semibold">从空对话开始</div>
                 <p className="text-xs text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">
                   无需准备资料，直接与学习管家沟通想学的方向与目标，管家会为你规划进度并按需开启讲解会话。
                 </p>
@@ -227,7 +227,7 @@ export const NewNotebookView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setShowPasteBox((v) => !v)}
-                  className="text-[11px] text-[var(--md-sys-color-primary)] hover:underline"
+                  className="text-jj-11 text-[var(--md-sys-color-primary)] hover:underline"
                 >
                   {showPasteBox ? '收起文本粘贴' : '或粘贴文本/网址'}
                 </button>
@@ -239,7 +239,7 @@ export const NewNotebookView: React.FC = () => {
                 className="w-full py-6 px-4 rounded-2xl border-2 border-dashed border-[var(--md-sys-color-outline-variant)] hover:border-[var(--md-sys-color-primary)] bg-[var(--md-sys-color-surface-container)]/40 flex flex-col items-center gap-1.5 text-xs text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)] transition-colors"
               >
                 <FolderOpen className="w-6 h-6 text-[var(--md-sys-color-primary)]" />
-                <span className="text-[13px] font-medium text-[var(--md-sys-color-on-surface)]">
+                <span className="text-jj-13 font-medium text-[var(--md-sys-color-on-surface)]">
                   选择本地文件（PDF / Word / PPT / Markdown / 代码 / 图片）
                 </span>
                 <span>支持多选，自动复制到笔记本 Vault 并供 AI 读取分析</span>

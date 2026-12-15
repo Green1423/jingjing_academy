@@ -1,3 +1,5 @@
+use crate::types::HARNESS_VERSION;
+
 pub fn client_platform_header() -> &'static str {
     #[cfg(target_os = "macos")]
     {
@@ -15,6 +17,17 @@ pub fn client_platform_header() -> &'static str {
     {
         "web"
     }
+}
+
+/// Attach the client identity headers shared by DeepSeek platform OAuth calls. The header
+/// name `x-client-version` is part of the platform contract; its value follows the crate's
+/// real package version instead of a separately maintained literal.
+pub(crate) fn with_harness_headers(
+    builder: reqwest::RequestBuilder,
+) -> reqwest::RequestBuilder {
+    builder
+        .header("x-client-platform", client_platform_header())
+        .header("x-client-version", HARNESS_VERSION)
 }
 
 /// Isolate the app process from OS / shell system proxy interference (Windows Registry `ProxyEnable`,

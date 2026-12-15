@@ -2,6 +2,7 @@ import type { FC } from 'react';
 import * as Popover from '@radix-ui/react-popover';
 import { SlidersHorizontal } from 'lucide-react';
 import type { PaperPattern, PaperTheme } from '@/types/models';
+import { INK_PAPER_BG } from '@/theme/palette';
 
 interface InkPaperPopoverProps {
   paperTheme: PaperTheme;
@@ -36,8 +37,8 @@ export const InkPaperPopover: FC<InkPaperPopoverProps> = ({
           <div className="flex items-center gap-2 pr-3 border-r border-[var(--md-sys-color-outline-variant)]">
             {(
               [
-                { id: 'light', label: '浅色', bg: '#faf9f6' },
-                { id: 'dark', label: '深色', bg: '#1e1f22' },
+                { id: 'light', label: '浅色', bg: INK_PAPER_BG.light },
+                { id: 'dark', label: '深色', bg: INK_PAPER_BG.dark },
               ] as const
             ).map((t) => (
               <button
@@ -52,7 +53,7 @@ export const InkPaperPopover: FC<InkPaperPopoverProps> = ({
                     paperTheme === t.id ? 'ring-2 ring-amber-400 border-amber-400' : 'border-white/25'
                   }`}
                 />
-                <span className="text-[10.5px]">{t.label}</span>
+                <span className="text-jj-10-5">{t.label}</span>
               </button>
             ))}
           </div>
@@ -69,7 +70,7 @@ export const InkPaperPopover: FC<InkPaperPopoverProps> = ({
                 key={p.id}
                 type="button"
                 onClick={() => onPaperChange(paperTheme, p.id)}
-                className={`py-1.5 rounded-xl border text-[10.5px] ${
+                className={`py-1.5 rounded-xl border text-jj-10-5 ${
                   paperPattern === p.id
                     ? 'border-amber-400 bg-amber-400/20 text-amber-300 font-medium'
                     : 'border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)]'

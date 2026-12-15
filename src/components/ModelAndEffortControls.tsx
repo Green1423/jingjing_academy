@@ -62,10 +62,10 @@ export const ModelPickerPopover: React.FC<PickerProps> = ({
     const isLive = list.some((m) => m.fromApi);
     return (
       <div key={key} className="space-y-0.5">
-        <div className="px-2.5 pt-1.5 pb-1 flex items-center justify-between gap-2 text-[11px] font-medium text-[var(--md-sys-color-on-surface-variant)]">
+        <div className="px-2.5 pt-1.5 pb-1 flex items-center justify-between gap-2 text-jj-11 font-medium text-[var(--md-sys-color-on-surface-variant)]">
           <span className="truncate">{header}</span>
           {isLive && (
-            <span className="px-1.5 py-0.2 rounded text-[9.5px] font-mono bg-emerald-500/15 text-emerald-400 shrink-0">
+            <span className="px-1.5 py-0.2 rounded text-jj-9-5 font-mono bg-emerald-500/15 text-emerald-400 shrink-0">
               API
             </span>
           )}
@@ -81,7 +81,7 @@ export const ModelPickerPopover: React.FC<PickerProps> = ({
               type="button"
               onClick={() => void setModelAndEffort(m.provider, m.id, config.reasoningEffort)}
               title={`${m.id} · 上下文 ${ctxLabel || '默认'} · 思考强度: ${effortHint}`}
-              className={`w-full text-left px-3 py-2 rounded-xl text-[13px] flex items-center justify-between gap-2 transition-colors ${
+              className={`w-full text-left px-3 py-2 rounded-xl text-jj-13 flex items-center justify-between gap-2 transition-colors ${
                 active
                   ? 'bg-[var(--md-sys-color-surface-container-highest)] text-[var(--md-sys-color-on-surface)] font-medium'
                   : 'text-[var(--md-sys-color-on-surface)]/85 hover:bg-[var(--md-sys-color-surface-container)]'
@@ -90,7 +90,7 @@ export const ModelPickerPopover: React.FC<PickerProps> = ({
               <span className="truncate">{cleanModelDisplayName(m, m.id)}</span>
               <span className="inline-flex items-center gap-1.5 shrink-0">
                 {ctxLabel && (
-                  <span className="text-[10px] font-mono text-[var(--md-sys-color-on-surface-variant)]/80">
+                  <span className="text-jj-10 font-mono text-[var(--md-sys-color-on-surface-variant)]/80">
                     {ctxLabel}
                   </span>
                 )}
@@ -126,14 +126,14 @@ export const ModelPickerPopover: React.FC<PickerProps> = ({
           className="z-50 w-72 p-2 rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] shadow-2xl space-y-1 max-h-88 overflow-y-auto"
         >
           <div className="px-2 py-1 flex items-center justify-between border-b border-[var(--md-sys-color-outline-variant)]/50">
-            <span className="text-[11px] font-medium text-[var(--md-sys-color-on-surface-variant)]">
+            <span className="text-jj-11 font-medium text-[var(--md-sys-color-on-surface-variant)]">
               可用模型 ({models.length})
             </span>
             <button
               type="button"
               disabled={modelsRefreshing}
               onClick={() => void refreshModels(true)}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] text-[var(--md-sys-color-primary)] hover:bg-[var(--md-sys-color-surface-container-high)] disabled:opacity-50 transition-colors"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-jj-11 text-[var(--md-sys-color-primary)] hover:bg-[var(--md-sys-color-surface-container-high)] disabled:opacity-50 transition-colors"
               title="从各 Provider API 实时拉取最新模型与思考强度"
             >
               <RefreshCw className={`w-3 h-3 ${modelsRefreshing ? 'animate-spin' : ''}`} />

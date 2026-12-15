@@ -10,6 +10,7 @@ import {
   Layers,
   LayoutGrid,
   Presentation,
+  RotateCw,
   Sparkles,
   Volume2,
   Wrench,
@@ -23,7 +24,9 @@ import { UnifiedComposer } from '@/components/UnifiedComposer';
 import { AskUserCard } from '@/components/AskUserCard';
 import { SwarmPanel } from '@/components/SwarmPanel';
 import { MessageAttachmentsRow } from '@/components/MessageAttachmentsRow';
+import { isChatRetryLabel } from '@/utils/retry';
 import type { ComposerAttachment, StageKind } from '@/types/models';
+import { SHADOW_CLASSES } from '@/theme/palette';
 
 const CanvasWorkspace = lazy(() =>
   import('@/components/CanvasWorkspace').then((m) => ({ default: m.CanvasWorkspace })),
@@ -81,6 +84,9 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind }> = ({ activeStage }
     stopGeneration,
     speakText,
     setMobileSessionPane,
+    retryPrompt,
+    retryBusy,
+    retryLastAction,
   } = useAcademyStore();
 
   const [input, setInput] = useState('');
@@ -187,14 +193,14 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind }> = ({ activeStage }
               return (
                 <div
                   key={item.id}
-                  className={`px-3 py-1.5 rounded-xl text-[11.5px] flex items-center gap-2 border ${
+                  className={`px-3 py-1.5 rounded-xl text-jj-11-5 flex items-center gap-2 border ${
                     item.isError
                       ? 'bg-red-500/10 border-red-500/30 text-red-300'
                       : 'bg-[var(--md-sys-color-surface-container-low)] border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-on-surface-variant)]'
                   }`}
                 >
                   <Wrench className="w-3.5 h-3.5 shrink-0 text-[var(--md-sys-color-primary)]" />
-                  <span className="font-mono text-[11px] text-[var(--md-sys-color-primary)]">
+                  <span className="font-mono text-jj-11 text-[var(--md-sys-color-primary)]">
                     {item.toolName}
                   </span>
                   <span className="truncate flex-1">{item.text}</span>
@@ -210,11 +216,11 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind }> = ({ activeStage }
                   data-ctx-msg-text={item.text}
                   className="flex flex-col items-end gap-1.5"
                 >
-                  <div className="max-w-[88%] md:max-w-[78%] px-4 py-3 rounded-3xl rounded-br-md bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)]/60 text-[var(--md-sys-color-on-surface)] text-[14px] leading-relaxed whitespace-pre-wrap">
+                  <div className="max-w-[88%] md:max-w-[78%] px-4 py-3 rounded-3xl rounded-br-md bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)]/60 text-[var(--md-sys-color-on-surface)] text-jj-14 leading-relaxed whitespace-pre-wrap">
                     <MessageAttachmentsRow attachments={item.attachments} />
                     {item.text}
                   </div>
-                  <div className="flex items-center gap-2 px-1 text-[11px] text-[var(--md-sys-color-on-surface-variant)]">
+                  <div className="flex items-center gap-2 px-1 text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">
                     <span>{formatTime(item.createdAt)}</span>
                     <button
                       type="button"
@@ -281,7 +287,7 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind }> = ({ activeStage }
                       )}
                     </button>
                     {reasoningOpen && (
-                      <div className="mt-2 pl-3 border-l-2 border-[var(--md-sys-color-outline-variant)] text-[12.5px] leading-relaxed text-[var(--md-sys-color-on-surface-variant)] whitespace-pre-wrap">
+                      <div className="mt-2 pl-3 border-l-2 border-[var(--md-sys-color-outline-variant)] text-jj-12-5 leading-relaxed text-[var(--md-sys-color-on-surface-variant)] whitespace-pre-wrap">
                         {item.reasoning}
                       </div>
                     )}
@@ -289,10 +295,24 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind }> = ({ activeStage }
                 )}
 
                 {item.text && (
-                  <div className="text-[14px] leading-relaxed text-[var(--md-sys-color-on-surface)]">
+                  <div className="text-jj-14 leading-relaxed text-[var(--md-sys-color-on-surface)]">
                     <MathMarkdown content={item.text} />
                   </div>
                 )}
+
+                {item.text.startsWith('⚠️') &&
+                  retryPrompt &&
+                  isChatRetryLabel(retryPrompt.label) && (
+                    <button
+                      type="button"
+                      disabled={isRunning || retryBusy}
+                      onClick={() => void retryLastAction()}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-jj-11 font-medium bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] hover:opacity-90 disabled:opacity-45 disabled:cursor-not-allowed"
+                    >
+                      <RotateCw className={`w-3 h-3 ${retryBusy ? 'animate-spin' : ''}`} />
+                      <span>{retryBusy ? '重试中…' : '重试这条消息'}</span>
+                    </button>
+                  )}
 
                 {stageMeta && (
                   <div>
@@ -322,7 +342,7 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind }> = ({ activeStage }
                             type="button"
                             disabled={isRunning}
                             onClick={() => void sendPrompt(sug, false, null)}
-                            className="px-2.5 py-1 rounded-full text-[11px] font-medium bg-[var(--md-sys-color-surface-container-low)] hover:bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)] border border-[var(--md-sys-color-outline-variant)] transition-colors disabled:opacity-50"
+                            className="px-2.5 py-1 rounded-full text-jj-11 font-medium bg-[var(--md-sys-color-surface-container-low)] hover:bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)] border border-[var(--md-sys-color-outline-variant)] transition-colors disabled:opacity-50"
                           >
                             {sug}
                           </button>
@@ -333,7 +353,7 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind }> = ({ activeStage }
                 )}
 
                 {item.text && (
-                  <div className="flex items-center gap-2.5 pt-0.5 text-[11px] text-[var(--md-sys-color-on-surface-variant)]">
+                  <div className="flex items-center gap-2.5 pt-0.5 text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">
                     <button
                       type="button"
                       onClick={() => handleCopy(item.id, item.text)}
@@ -490,13 +510,13 @@ export const SessionView: React.FC = () => {
             title="小鲸鱼待命中 · 点击展开/收起对话抽屉"
             className="no-print group fixed bottom-10 right-5 z-25 flex flex-col items-center gap-1 focus:outline-none transition-transform hover:scale-105 active:scale-95"
           >
-            <span className="opacity-0 group-hover:opacity-100 transition-opacity px-2.5 py-0.5 rounded-full text-[10.5px] font-medium bg-[var(--md-sys-color-surface-container-high)]/95 border border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-on-surface)] shadow-md whitespace-nowrap">
+            <span className="opacity-0 group-hover:opacity-100 transition-opacity px-2.5 py-0.5 rounded-full text-jj-10-5 font-medium bg-[var(--md-sys-color-surface-container-high)]/95 border border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-on-surface)] shadow-md whitespace-nowrap">
               点我对话 / 开始讲解
             </span>
             <img
               src="/sprites/idle.png"
               alt="小鲸鱼待命"
-              className="w-20 h-20 object-contain drop-shadow-[0_10px_20px_rgba(0,0,0,0.4)] animate-companion-float select-none"
+              className={`w-20 h-20 object-contain ${SHADOW_CLASSES.idleCompanion} animate-companion-float select-none`}
               draggable={false}
             />
           </button>

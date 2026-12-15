@@ -30,7 +30,7 @@ export function ScheduleSection({
             学习任务与定时抽查
           </h2>
           {schedules.length > 0 && (
-            <span className="text-[11px] px-2 py-0.5 rounded-full bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)]">
+            <span className="text-jj-11 px-2 py-0.5 rounded-full bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)]">
               {schedules.length}
             </span>
           )}
@@ -135,12 +135,12 @@ export function ScheduleSection({
             >
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <div className="text-[13.5px] font-semibold truncate">{s.title}</div>
-                  <div className="text-[11px] text-[var(--md-sys-color-on-surface-variant)] truncate mt-0.5">
+                  <div className="text-jj-13-5 font-semibold truncate">{s.title}</div>
+                  <div className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)] truncate mt-0.5">
                     {s.topic} · {s.scheduleLabel}
                   </div>
                 </div>
-                <span className="px-2 py-0.5 rounded-full text-[10.5px] font-mono bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-tertiary)] shrink-0">
+                <span className="px-2 py-0.5 rounded-full text-jj-10-5 font-mono bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-tertiary)] shrink-0">
                   {s.enabled ? formatNextRun(s.nextRunAt) : '已暂停'}
                 </span>
               </div>
@@ -148,7 +148,7 @@ export function ScheduleSection({
                 <button
                   type="button"
                   onClick={() => onTriggerNow(s.id)}
-                  className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-[11px] font-medium bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] hover:opacity-90"
+                  className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-jj-11 font-medium bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] hover:opacity-90"
                 >
                   <Play className="w-3 h-3" />
                   <span>立即开始</span>
@@ -157,7 +157,7 @@ export function ScheduleSection({
                   <button
                     type="button"
                     onClick={() => onToggle(s.id)}
-                    className="px-2.5 py-1 rounded-full text-[11px] bg-[var(--md-sys-color-surface-container-high)] hover:bg-[var(--md-sys-color-surface-container-highest)]"
+                    className="px-2.5 py-1 rounded-full text-jj-11 bg-[var(--md-sys-color-surface-container-high)] hover:bg-[var(--md-sys-color-surface-container-highest)]"
                   >
                     {s.enabled ? '暂停' : '启用'}
                   </button>

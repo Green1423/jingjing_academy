@@ -9,7 +9,7 @@ interface InkSteppedSliderProps {
 
 export const InkSteppedSlider: FC<InkSteppedSliderProps> = ({ values, current, unit, onPick }) => (
   <div className="space-y-1.5">
-    <div className="flex items-center justify-between text-[11px]">
+    <div className="flex items-center justify-between text-jj-11">
       <span className="text-[var(--md-sys-color-on-surface-variant)]">粗细</span>
       <span className="font-mono font-medium">{current} {unit}</span>
     </div>

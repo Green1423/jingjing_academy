@@ -77,8 +77,8 @@ export const StudyConciergeCard: React.FC<StudyConciergeCardProps> = ({ onSelect
           <Bot className="w-4 h-4" />
         </span>
         <div className="min-w-0">
-          <h2 className="text-[13px] font-semibold leading-tight truncate">学习管家</h2>
-          <p className="text-[10.5px] text-[var(--md-sys-color-on-surface-variant)] truncate">
+          <h2 className="text-jj-13 font-semibold leading-tight truncate">学习管家</h2>
+          <p className="text-jj-10-5 text-[var(--md-sys-color-on-surface-variant)] truncate">
             教务处布置讲解任务 · 系统自动同步进度
           </p>
         </div>
@@ -100,7 +100,7 @@ export const StudyConciergeCard: React.FC<StudyConciergeCardProps> = ({ onSelect
               onSelectSession?.();
               void sendConciergePrompt(q.prompt);
             }}
-            className="px-2.5 py-1 rounded-full text-[10.5px] bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)]/70 text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)] transition-colors disabled:opacity-45"
+            className="px-2.5 py-1 rounded-full text-jj-10-5 bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)]/70 text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)] transition-colors disabled:opacity-45"
           >
             {q.label}
           </button>
@@ -146,7 +146,7 @@ export const StudyConciergeCard: React.FC<StudyConciergeCardProps> = ({ onSelect
                   )}
                 </div>
                 <span
-                  className={`px-1.5 py-0.2 rounded-full text-[9.5px] font-medium shrink-0 ${
+                  className={`px-1.5 py-0.2 rounded-full text-jj-9-5 font-medium shrink-0 ${
                     cs.isSystem
                       ? 'bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-tertiary)]'
                       : 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]'
@@ -155,10 +155,10 @@ export const StudyConciergeCard: React.FC<StudyConciergeCardProps> = ({ onSelect
                   {cs.badge}
                 </span>
               </div>
-              <p className="text-[11px] text-[var(--md-sys-color-on-surface-variant)] line-clamp-1">
+              <p className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)] line-clamp-1">
                 {lastText ? lastText.replace(/[$#*`]/g, '') : cs.subtitle}
               </p>
-              <div className="flex items-center justify-between text-[10px] text-[var(--md-sys-color-on-surface-variant)]/80">
+              <div className="flex items-center justify-between text-jj-10 text-[var(--md-sys-color-on-surface-variant)]/80">
                 <span>{visibleCount > 0 ? `${visibleCount} 条记录` : '待命中'}</span>
                 <span className="tabular-nums">{visibleCount > 0 ? formatShortTime(cs.updatedAt) : ''}</span>
               </div>

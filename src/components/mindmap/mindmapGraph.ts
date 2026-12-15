@@ -2,6 +2,7 @@ import type { Edge, Node } from '@xyflow/react';
 import type { AskUserRequest, CompanionPose, MindmapNode, PinTag } from '@/types/models';
 import type { PinTagNodeData } from '@/components/PinTagNode';
 import type { MindmapCaptureNode } from '@/utils/stageCapture';
+import { MINDMAP_EDGE_COLOR } from '@/theme/palette';
 import { layoutMindmap } from './mindmapLayout';
 import type {
   MindmapLayoutDir,
@@ -131,7 +132,7 @@ export function buildMindmapGraph({
         target: dataNode.id,
         targetHandle: 'in',
         type: 'default',
-        style: { stroke: 'rgba(138,180,248,0.55)', strokeWidth: 2 },
+        style: { stroke: MINDMAP_EDGE_COLOR, strokeWidth: 2 },
       });
     }
   }

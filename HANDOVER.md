@@ -6,7 +6,7 @@
 > 接手工作副本：`D:\Projects\jingjing_academy`
 > 依据：源码通读 + 本机实际构建/测试验证；未做真机 UI、Android 安装包和真实模型调用的端到端验证。
 >
-> 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11、§12 与附录 B 为准。
+> 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11、§12、§13 与附录 B 为准。
 
 ---
 
@@ -528,7 +528,7 @@ cargo +stable-x86_64-pc-windows-gnu test --workspace --locked
 - **凭据**：`.secrets.json` 回退仍是明文（仅桌面 keyring 可用时优先 keyring，并清理同名旧值）；DSH grant 的 issuer/version/过期仍未校验；`storageBackend` 字段未做到如实反映实际存储；`get_speech_config` 仍把 localApiKey 返回给 WebView；custom provider 删除仍不删密钥。
 - **DSH 兼容默认开启**（`read_dsh_compat=true`）未改变。
 - **Android 构建**：`crate-type=["rlib"]` 的 MinGW hack 未改；Android 包未实测。
-- **CSP 需桌面端实测**：若 `pnpm tauri dev` 出现 IPC/资源被拦，优先检查 `connect-src ipc: http://ipc.localhost` 与所需资源协议，再调整。
+- **CSP 已在第三轮实机验证**（见 §13.1）：Windows `pnpm tauri dev` 页面正常渲染、IPC 正常。以后改 CSP 必须重新 `pnpm tauri dev` 实机验证。
 - 其余：测试仍无前端自动化与集成测试；主包仍 3MB 级；Vault 并发写入仍是 last-write-wins（仅原子写与前端串行化）；`web_fetch` 的 DNS 解析与实际请求之间仍有 DNS rebinding 窗口；`run_command` 派生子进程清理、超时、资源上限等未重构。
 
 ---
@@ -543,7 +543,7 @@ cargo +stable-x86_64-pc-windows-gnu test --workspace --locked
 - **后端修复**（`crates/kernel-speech/src/edge_tts.rs`）：`synthesize_edge_tts` 最多尝试 3 次（每次新建连接/重算 GEC token，400ms、800ms 退避）；发送 config/SSML 加 10s 超时、读取加 45s 超时；必须读到 `Path:turn.end` 才接受音频，连接提前关闭/EOF 报错并重试；最终错误注明重试次数。
 - **MIME/缓存**（`crates/kernel-speech/src/lib.rs`）：缓存 `.mime` 缺失或为空时按 provider 回退（`edge-tts` → `audio/mpeg`，否则 `audio/wav`）；新增联网 ignored 回归 `live_edge_tts_through_speech_service_roundtrip`（合成 → 缓存命中 → MIME/内容一致）。
 - **前端播放**（`src/utils/audio.ts`、`src/store/actions/speechActions.ts` 的 `speakText`）：`new Audio(data:...)` 改为 Blob URL，并在 stop/finish 时 `revokeObjectURL`；解码/播放失败会 toast 并回退 Web Speech；缓存统计失败不再让成功合成回退系统朗读。
-- **验证**：`cargo test -p kernel-speech --lib -- --ignored` 两条联网用例均通过（多次运行）。仍不能保证第三方端点长期稳定；若重试后仍失败，现在 UI 会给出原因并回退。桌面 UI 仍未实测（本环境 WebView2 创建失败，见 §11.2）。
+- **验证**：`cargo test -p kernel-speech --lib -- --ignored` 两条联网用例均通过（多次运行）。仍不能保证第三方端点长期稳定；若重试后仍失败，现在 UI 会给出原因并回退。桌面 UI 实机验证见 §13.1（第三轮已可正常启动）。
 
 ### 12.2 超大文件拆分（子代理并行重构，共 174 个新模块文件）
 
@@ -588,11 +588,11 @@ cargo +stable-x86_64-pc-windows-gnu test --workspace --locked
 7. **凭据**：确实兼容读取 DSH 的 grant record key（`deepseek-account-platform/default`）与 `x-dsh-auth-token`/`x-client-platform` 头名；但只是单向、宽松读取子集，没有 version/issuer/过期校验与热重载；`x-client-version` 硬编码 `0.1.0`（既非项目也非 DSH 版本）。`storageBackend` 等 UI 文案可能夸大实际存储。
 8. **预取**：DSH 安装包源码/文档中未发现“提前跑下一步”机制；这是项目独有的推测执行，不能以 DSH 作为语义/安全依据。
 
-本轮只报告差异，**未修改上述行为**（除 Edge TTS 与测试修复外）。
+第二轮只报告差异；第三轮已修部分见 §13.4（权限记忆、压缩/系统头/技能哈希、凭据版本校验、UI 误导文案），剩余差异仍以本节为准。
 
 ### 12.5 源码中的前端设计规范
 
-**没有成文的前端设计规范文档**：原目录与当前仓库均没有 README、docs/、DESIGN.md，也没有 Storybook（`.stories.*`/`.mdx`）、Figma 链接或 stylelint/eslint/prettier 配置；`package.json` 只有 dev/build/preview/tauri 四个脚本。原项目连 README/docs/CI 都没有。
+第二轮时**没有成文的前端设计规范文档**：原目录与当前仓库均没有 README、docs/、DESIGN.md，也没有 Storybook（`.stories.*`/`.mdx`）、Figma 链接或 stylelint/eslint/prettier 配置；`package.json` 只有 dev/build/preview/tauri 四个脚本。原项目连 README/docs/CI 都没有。第三轮已补 [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md) 并完成 token 化（见 §13.2）。
 
 **存在“代码即规范”的事实设计系统**：
 
@@ -605,7 +605,89 @@ cargo +stable-x86_64-pc-windows-gnu test --workspace --locked
 - **原因**：本机 `%USERPROFILE%\.cargo\bin` 不在用户 PATH 中（rustup 的 PATH 项缺失），且 rustup 默认工具链是 MSVC（本机缺 `link.exe`）。Tauri CLI 启动子进程 `cargo metadata` 时因此失败。
 - **修复**：新增 `scripts/tauri.mjs`，并把 `package.json` 的 `tauri` 脚本改为 `node scripts/tauri.mjs`。包装器只对子进程生效：若 `~/.cargo/bin` 存在则补到 PATH 前面；Windows 上若调用方未设置 `RUSTUP_TOOLCHAIN` 则设为已安装的 `stable-x86_64-pc-windows-gnu`；随后以 `node_modules/@tauri-apps/cli/tauri.js` 启动 Tauri CLI，参数/退出码原样传递。
 - **系统环境**：已把 `C:\Users\wkr56\.cargo\bin` 追加进当前用户的持久 PATH（新开的终端可直接用 `cargo`；已打开的终端需重开）。没有修改全局默认 rustup 工具链；裸 `cargo` 仍建议加 `+stable-x86_64-pc-windows-gnu`。
-- **验证**：在本会话 PATH 里没有 cargo 的 shell 中运行 `pnpm tauri info` → exit 0，输出识别到 `cargo 1.100.1`、`rustc 1.100.1`、`Rust toolchain: stable-x86_64-pc-windows-gnu (overridden by environment variable RUSTUP_TOOLCHAIN)`；`pnpm tauri info` 仍会提示缺 Visual Studio MSVC 组件（这是本机既有情况，用 GNU 工具链即可）。桌面 WebView2 创建失败的问题见 §11.2，与本错误无关。
+- **验证**：在本会话 PATH 里没有 cargo 的 shell 中运行 `pnpm tauri info` → exit 0，输出识别到 `cargo 1.100.1`、`rustc 1.100.1`、`Rust toolchain: stable-x86_64-pc-windows-gnu (overridden by environment variable RUSTUP_TOOLCHAIN)`；`pnpm tauri info` 仍会提示缺 Visual Studio MSVC 组件（这是本机既有情况，用 GNU 工具链即可）。桌面 WebView2 启动问题的原因与最终修复见 §13.1。
+
+---
+
+## 13. 第三轮：WebView2 启动、设计 token、全链路重试与 DSH 修复（2026-12-15）
+
+> 接在第二轮提交 `014c7fa` 与 `1707896` 之后。最终验证：`pnpm build` 通过（只剩 Vite chunk 体积提示）；`cargo check --workspace --locked --tests` **0 warning**；`cargo test --workspace --locked` **75 passed / 0 failed / 2 ignored**（两个 ignored 仍是 Edge TTS 联网测试）。`pnpm tauri dev` 已实机启动成功并用 CUA 截图核对界面。
+
+### 13.1 WebView2 `0x800700AA`（请求的资源在使用中）的原因与修复
+
+- **错误含义**：`0x800700AA` 是 Windows `ERROR_SHARING_VIOLATION`。WebView2 为 `%LOCALAPPDATA%\com.jingjing.academy\EBWebView` 这个 User Data Folder（UDF）创建环境/浏览器进程时拿不到独占使用，常见于同一 UDF 被另一个应用实例、旧 dev 进程或遗留 `msedgewebview2.exe` 占用，或该 UDF 在当前进程权限下不可写。它不是 CSP/页面错误，此时页面还没开始加载。
+- **本机实测链路**：
+  1. 没有运行 `jingjing-academy.exe` 或指向该 UDF 的 `msedgewebview2.exe` 时仍能稳定复现；只读探针确认 `%LOCALAPPDATA%\com.jingjing.academy\EBWebView` 的 ACL 正常，但把默认 UDF 改名重建后得到 `E_UNEXPECTED`。
+  2. 用 `WEBVIEW2_USER_DATA_FOLDER` 指向工作区内全新目录后，**WebView 创建成功并出现窗口**，但随后 `VaultStore::new` 写 `%APPDATA%\com.jingjing.academy\vault\bundled-skills\teach-general-chat\SKILL.md` 报 `PermissionDenied`。
+  3. 用一个 `rustc` 编译的探针 exe 测试：它能写 `D:\Projects\jingjing_academy\.tmp`，但写 `%TEMP%`、`%LOCALAPPDATA%`、`%APPDATA%` 均 `Access Denied`；而 PowerShell/Node（由当前 DSH 会话调用的进程）能写。**这是当前会话对自编译未签名子进程的工作区外写入限制，不是 Vault 数据损坏、不是 ACL 配置错误**；普通本机终端下可能不复现，但 dev 隔离同时也能避免与已安装版抢 UDF。
+- **修复**：
+  - `scripts/tauri.mjs`：当执行 `dev` 且用户未自带 `--config` 时，自动生成 `.tmp/tauri-dev-config.json`，内容为 `{ "app": { "appDirectoriesOverride": "<repo>/.tmp/dev-data" } }`，并把 `--config` 追加给 Tauri CLI（Tauri 官方 dev 数据目录隔离）。这样 dev 的 Vault、runtime/speech 配置、keyring 回退、cache、WebView2 UDF 全部在 **`.tmp/dev-data`**（gitignored），不写 AppData、不与已安装版共用 EBWebView，也不影响生产数据。用户显式传 `--config` 时包装器不干预。
+  - `vite.config.ts`：`server.watch.ignored` 增加 `**/.tmp/**`、`**/dist/**`、`**/release/**`。否则 Vite 会监听 `.tmp/dev-data/EBWebView/GPUPersistentCache/.../cache.db` 并因 `EBUSY` 崩溃（表现为窗口 ERR_CONNECTION_REFUSED）。这一步是启动链路必须的配套修复。
+  - `kernel-vault` 的 Vault/技能写入错误现在带具体路径上下文，便于下次定位。
+- **验证**：`pnpm tauri dev` → Vite 监听 1420、窗口「鲸鲸大学堂」出现；CUA 截图确认主页新笔记本界面与设置→模型页正常渲染（模型列表/自定义提供商/默认模型控件都在，开发路径显示在隔离的 `.tmp\dev-data` 下），IPC 正常（左下角“已连接”），**CSP 实测不阻断 IPC/资源**。再次验证的窗口在最终 smoke 时由本会话隔离启动。
+- **注意**：
+  - 开发数据现在从空白开始，位于 `.tmp/dev-data`；原来的 AppData 数据未被修改（测试期间改名的 EBWebView 已还原）。想用旧数据可在 `pnpm tauri dev -- --config <自己的配置>` 自行设置目录；别同时在两个终端开同一个 dev 数据目录（同 UDF 仍会冲突）。
+  - **生产/直接双击 exe 不经过包装器，仍使用 AppData**；如果在正式版再遇 `0x800700AA`，先彻底关闭已安装版与旧 dev 进程/残留 `msedgewebview2.exe` 再启动。本轮没有加单实例插件。
+  - `pnpm tauri dev` 与 `pnpm tauri info` 已验证；`pnpm tauri build` 打包产物与 Android 仍未验证。
+
+### 13.2 前端设计系统：颜色/字号/圆角 token 化 + 首版成文规范
+
+- 新增 [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md)：记录 token 唯一来源、颜色/字号/圆角规则、组件约定、可访问性要求、检查清单与已知缺口。
+- `src/styles/index.css` 新增 Tailwind v4 `@theme` 扩展：**33 个 `--color-jj-*`**（钴蓝/纸色/墨色/天蓝/琥珀/紫等固定语义色）、**19 个 `--text-jj-*`** 紧凑字级（7–24px，只设置字号不改变行高）、2 个圆角（`rounded-jj-2`、`rounded-jj-26`）。`--md-sys-color-*` 仍由 MD3 主题动态写入。
+- 新增 `src/theme/palette.ts`：**固定色唯一来源**（幻灯片主题/提示块色板、视觉自检渲染色、画布截图色、闪卡/墨迹/进度状态色、阴影类名、动态闪卡渐变）。`m3Theme.ts` 继续作为 M3 主题色/种子来源，`index.css` 继续持有 CSS token 与全局样式。删除了无引用的 `.ProseMirror` 遗留样式。
+- 替换量：**319 处**任意字号（`text-[11px]` 等）→ `text-jj-*`，**2 处**任意圆角 → `rounded-jj-*`，**67 处**任意颜色 utility → `bg-/text-/border-/ring-/from-/to-jj-*`（保留透明度后缀与 dark/hover 变体），共触及 71 个 TS/TSX 文件（字号）与 34 个文件（颜色）。
+- 审计结果：全仓原始颜色字面量 **384 → 256**（TS/TSX **316 → 188**）；剩余仅限 `theme/palette.ts` 151 处与 `theme/m3Theme.ts` 37 处；`index.css` 68 处为 CSS/MD3 token 定义。**组件/store/utils 中原始颜色字面量 = 0；任意 text-[Npx] / rounded-[Npx] / 颜色 utility = 0。** 通过对照色值集合（140 个不同色值逐一相等）与 `dist/assets/*.css` 中生成 token utility 确认视觉映射完整。
+- 验证：`pnpm exec tsc --noEmit`、`pnpm build` 通过；CUA 实机截图确认更新后的界面正常。未做逐像素视觉回归。
+
+### 13.3 所有联网调用的重试（自动 + 手动）
+
+统一原则：只重试**瞬态**失败（连接/超时/请求错误、HTTP 408/425/429/500/502/503/504）；不重试 400/401/403/404 等永久错误；退避 300–900ms 且最多 3 次（模型发现每候选 URL 2 次）；取消令牌、超时预算和“未产生输出才可重放”的护栏优先。已覆盖的出站网络调用：
+
+| 模块 | 调用点 | 重试策略 |
+|---|---|---|
+| kernel-llm | OpenAI 流式、Anthropic 流式（`openai.rs` / `anthropic.rs`）；模型发现 `discovery/fetch.rs`（每个候选 URL） | 流式 3 次，但只允许在**首个流项交给调用方之前**重试；已产出文本/推理/工具增量后不重放。发现每候选 2 次并沿用原多 URL 回退。新增 `retry.rs` 与 5 个单测（kernel-llm 12 passed）。 |
+| kernel-auth | `auth_init`、`auth_exchange`、`auth_cancel`、`users/logout` 4 个 `.send()` | 3 次，300/800ms + ≤10% 抖动；OAuth 取消令牌在发送和退避期间生效。新增 `retry.rs`，15 passed。 |
+| kernel-tools | AnySearch search/extract、DeepSeek search/fetch、直连 web_fetch GET 共 5 个请求点（`test_web_search_provider` 复用） | 3 次，400/900ms；每次重试重新做完整 URL 校验+DNS 检查，禁重定向继续，直连 2MiB 上限；原 timeout 作为总 wall-clock 预算（`attempt_timeout = 剩余预算/剩余尝试数`）。26 passed。 |
+| kernel-speech | DeepSeek ASR/TTS、LocalApi ASR/TTS（Edge TTS 原已重试） | 3 次，400/900ms；每次重建请求并重新授权（DeepSeek）；空音频可重试、失败不写缓存。新增 `http_retry.rs`；6 passed / 2 ignored（Edge 联网）。 |
+| kernel-runtime | 教学/管家/压缩/预取等模型调用全部经 kernel-llm | 继承流式重试；压缩摘要失败则保留原历史（见 13.4）。 |
+
+前端重试交互（`src/utils/retry.ts`、`src/store/actions/retryActions.ts`、`src/components/RetryBanner.tsx`、`src/api/kernel.ts`）：
+
+- Store 新增 `retryPrompt` / `retryBusy`，`offerRetry(label, action)`、`clearRetry()`、`retryLastAction()`；`RetryBanner` 在 App 主列底部显示“重试：label + 重试/关闭”；忙碌或同一回合运行中不会并发重试；失败会重新注册 prompt，成功清空。
+- **核心人工重试点**：`sendPrompt`（error 事件/invoke 异常）、`sendConciergePrompt`（异常/error 事件）、`speakText`（合成异常或播放返回 false）、`transcribeWav`、`compactNow`、`refreshModels`；失败 toast 追加“（可点底部重试）”。聊天/管家重试复用原 user/assistant 消息 id 与已上传附件，**不会重复 push 用户消息或重复上传**；教学错误气泡增加“重试这条消息”按钮。
+- **前端自动重试（只读幂等查询，最多 3 次，300/800ms）**：`getAuthStatus`、`testProviderConnection`、`testWebSearch`、`listCustomProviders`、`listModels`、`probeProviderModels`、`getRuntimeConfig`、`getTelemetry`、`getSpeechConfig`、`getSpeechCacheStats`、`listNotebooks`、`getVaultPath`、`listSkills`。`runAgentTurn` / `runConciergeTurn` / 保存/删除/配置写入/上传等副作用调用**不自动重试**，由上面的显式按钮处理或用户手动再点。
+- **仍未覆盖为专门 retry prompt 的调用**（失败后 toast/按钮仍可手动重试）：资料上传/导入、创建/删除、配置保存、`askRegionAndPin`、`refreshAuth`、`loadNotebook`/`loadStudyMaterialView` 等；全局只保留最近一个 retryPrompt。这些属于下轮可补的 UX 细节，Rust 端的网络级重试已经覆盖对应 HTTP。
+- 风险：搜索/TTS 等业务上幂等的 POST 若服务端已处理但响应丢失，重试可能产生重复计费；流式生成仅在首个流项前重试，避免重复文本。
+
+### 13.4 DSH 显著差异的处置状态
+
+本轮已修（有测试）：
+
+- **审批会话记忆**：删除 `ApprovalDecision::AllowedSession`、`session_allowed` 前缀表、`clear_session_grants`、`prefix_key`/`command_prefix_key` 等；`ApprovalGate` 每次 pending 只消费一次 oneshot；前端移除“本会话记住 prefix”与 `allowed-session` outcome，只保留一次性允许/拒绝（可带原因）。`CommandApprovalCard`/`UnifiedComposer` 删除“DSH 风格/对齐 DSH”文案与对齐声明，改为“自定义命令审批预设（非 DSH 默认表，不是 OS 沙箱）”，并明确“只读判定基于命令字符串，不代表安全隔离；批准后以当前用户权限执行，仅本次生效”。kernel-tools 测试 26 passed。
+- **压缩确定性缺陷**：`sessions::install_system_head` 在 `history[0]` 已为 System 时**原地替换**，不再 `insert(0)` 留旧头（`turn.rs` 接入）；压缩成功后同时清 `last_skill_hash` 与 `last_injected_mode_skill`、`last_runtime_ctx`，下轮重建技能目录/模式技能；`compact_session` 改为事务式：摘要失败/流中错/非 Stop/缺结束/空摘要都返回 Err，不修改历史、needs_rebuild、技能缓存、不写成功日志；删除离线占位句回退。kernel-runtime 10 passed（新增 6 个测试）。
+- **DSH 凭据小修**：`HARNESS_VERSION` 改用 `env!("CARGO_PKG_VERSION")`（0.1.11）发 `x-client-version`；DSH grant 仅接受 `version==1` 且 `issuer` 非空的记录，否则忽略回退；Dsh 兼容读取路径/回环/origin 校验保持。kernel-auth 15 passed。
+- **过时文案**：`run_command` schema 描述、store 的 preset toast、CommandApprovalCard/UnifiedComposer 的 DSH 文案均更新；`src/store/actions/documentActions.ts` 的标签与新 preset 标签一致。
+
+**仍未对齐的 DSH 显著差异（不要误以为已全部解决）**：
+
+1. **无 OS 沙箱**：命令仍靠字符串启发式分类，批准后直接以当前用户权限起 PowerShell/sh；`workspace-write`/`full-access` 等内部 id 仍沿用，预设表是自定义的，仅修正了语义说明。彻底解决需 Windows Job/ACL/沙箱实现。
+2. **压缩预算**：仍固定 1,048,576 窗口、上次 telemetry≥75% 触发、按条数保留尾部 4 条、摘要用当前配置模型；未实现 DSH 的真实模型窗口/输出预留/token 尾部/事务日志。压缩摘要成功但等待期间同会话有并发写入仍可能被旧快照覆盖（既有并发语义）。
+3. **系统提示词 sections 仅内存**：重启后仍从空 committed sections 重发完整头；未做 DSH 的日志 projection 持久恢复。动态运行上下文仍是自拼 `canvas:state` 字符串。
+4. **工具集/schema/管线**：仍是 36 个手写 JSON schema + match、`ToolOutcome` 带教学编排字段（concludes_turn/UI 效果）；未实现 DSH defineTool/guards/post-execute 或 `pwsh`/`write`/`apply_patch` 等价工具。
+5. **技能发现/注入**：仍是 AppData vault 根 + 教学模式自动注入，不扫真实 `.git` 工作区、不读 `DSH_AGENTS_HOME`、无 watcher、无按需加载；DSH 的目录替换空集等语义未实现。
+6. **会话日志/恢复**：仍每进程随机 UUID JSONL、仅 3 类事件；重启只从 canvas.json 恢复最近 16 条 user/assistant 文本，工具调用/结果不恢复；未走日志回放。遥测仍本地 telemetry 而非 OTel/授权策略。
+7. **凭据范围**：仍以自身 keyring + 明文回退为主，仅单向读取 DSH grant；无热重载、无 DSH 的 device 记录/profile email、无严格完整 schema；`.secrets.json` 明文回退仍在。`get_speech_config` 返回 localApiKey、`.secrets.json` 明文等旧问题未改。
+8. **预取**：项目独有的推测执行，DSH 没有对应机制——这是产品差异而非 bug。
+
+更新的对照表与逐项状态见 [DSH_COMPARISON.md](DSH_COMPARISON.md) 第八节。
+
+### 13.5 本轮验证与未覆盖
+
+- `pnpm exec tsc --noEmit` 通过；`pnpm build` 通过（Vite chunk 体积提示保留）。
+- `cargo +stable-x86_64-pc-windows-gnu check --workspace --locked --tests` 0 warning；`cargo test --workspace --locked` **75 passed / 0 failed / 2 ignored**；分 crate：kernel-tools 26、kernel-runtime 10、kernel-auth 15、kernel-llm 12、kernel-speech 6/2 ignored 等。
+- `pnpm tauri dev` 实机成功加载 UI（CSP/IPC 已验）；`pnpm tauri build` 安装包与 Android 未验证。
+- 未做真实模型/联网端到端、未做点击流程的自动化；重试与压缩成功路径有纯函数/状态单测，但桌面交互仅截图核对。
+- GPU/DB 锁等系统环境问题（如正式版再次 0x800700AA）需按 13.1 的说明清理旧实例。
 
 ---
 

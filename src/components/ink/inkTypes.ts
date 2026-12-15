@@ -1,3 +1,5 @@
+import { INK_DEFAULTS } from '@/theme/palette';
+
 export type InkActiveTool = 'pointer' | 'ballpoint' | 'highlighter' | 'eraser' | 'shape';
 export type EraserMode = 'stroke' | 'precision';
 export type InkShapeKind =
@@ -24,9 +26,9 @@ export interface InkToolConfig {
 export const DEFAULT_INK_TOOL_CONFIG: InkToolConfig = {
   activeTool: 'pointer',
   rulerEnabled: false,
-  ballpoint: { widthMm: 0.6, opacity: 1.0, color: '#8ab4f8' },
-  highlighter: { widthMm: 6, opacity: 0.4, color: '#facc15', straightLine: false },
-  shape: { kind: 'arrow', widthMm: 0.8, opacity: 1.0, color: '#f2b84b' },
+  ballpoint: { widthMm: 0.6, opacity: 1.0, color: INK_DEFAULTS.ballpoint },
+  highlighter: { widthMm: 6, opacity: 0.4, color: INK_DEFAULTS.highlighter, straightLine: false },
+  shape: { kind: 'arrow', widthMm: 0.8, opacity: 1.0, color: INK_DEFAULTS.shape },
   eraser: { mode: 'stroke', radiusPx: 18 },
 };
 

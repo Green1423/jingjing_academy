@@ -132,7 +132,7 @@ export const TopBar: React.FC = () => {
                     if (e.key === 'Escape') setRenamingTitle(false);
                   }}
                   autoFocus
-                  className="px-2.5 py-1 rounded-full text-[13px] bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-primary)] outline-none w-36 sm:w-52"
+                  className="px-2.5 py-1 rounded-full text-jj-13 bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-primary)] outline-none w-36 sm:w-52"
                 />
               </form>
             ) : (
@@ -144,7 +144,7 @@ export const TopBar: React.FC = () => {
                     setTitleDraft(activeSession.title);
                     setRenamingTitle(true);
                   }}
-                  className={`text-[13.5px] font-medium truncate min-w-0 cursor-pointer hover:text-[var(--md-sys-color-primary)] transition-colors ${
+                  className={`text-jj-13-5 font-medium truncate min-w-0 cursor-pointer hover:text-[var(--md-sys-color-primary)] transition-colors ${
                     activeStage !== 'none'
                       ? 'hidden sm:block max-w-[180px] xl:max-w-[280px]'
                       : 'flex-1 md:max-w-[280px]'
@@ -169,7 +169,7 @@ export const TopBar: React.FC = () => {
             )}
 
             {activeStage !== 'none' && !stepMode && (
-              <span className="hidden md:inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] shrink-0">
+              <span className="hidden md:inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-jj-11 font-medium bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] shrink-0">
                 {activeStage === 'canvas' && <LayoutGrid className="w-3 h-3" />}
                 {activeStage === 'mindmap' && <GitFork className="w-3 h-3" />}
                 {activeStage === 'slide' && <Presentation className="w-3 h-3" />}
@@ -201,7 +201,7 @@ export const TopBar: React.FC = () => {
                 className="w-6 h-6 rounded-full object-contain bg-[var(--md-sys-color-primary-container)] p-0.5 shrink-0 md:hidden"
               />
             )}
-            <span className="text-[14px] font-semibold truncate">
+            <span className="text-jj-14 font-semibold truncate">
               {viewMode === 'new-notebook'
                 ? '新建笔记本'
                 : sidebarOpen
@@ -259,7 +259,7 @@ export const TopBar: React.FC = () => {
               sideOffset={8}
               className="z-50 w-[min(310px,92vw)] max-h-[75dvh] overflow-y-auto p-3.5 rounded-3xl bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] shadow-2xl space-y-3"
             >
-              <div className="px-3 py-1.5 rounded-xl bg-[var(--md-sys-color-surface-container)] text-[11px] text-[var(--md-sys-color-on-surface-variant)] flex items-center justify-between">
+              <div className="px-3 py-1.5 rounded-xl bg-[var(--md-sys-color-surface-container)] text-jj-11 text-[var(--md-sys-color-on-surface-variant)] flex items-center justify-between">
                 <span>
                   {telemetry.turnCount} 轮 {telemetry.stepCount} 步 · {Math.round(telemetry.tokensPerSec)} tok/s
                 </span>
@@ -267,7 +267,7 @@ export const TopBar: React.FC = () => {
               </div>
 
               <div className="space-y-3">
-                <div className="text-[11px] font-medium text-[var(--md-sys-color-on-surface-variant)] px-1">
+                <div className="text-jj-11 font-medium text-[var(--md-sys-color-on-surface-variant)] px-1">
                   模型选择
                 </div>
                 <div className="space-y-1 max-h-36 overflow-y-auto">
@@ -318,7 +318,7 @@ export const TopBar: React.FC = () => {
         </Popover.Root>
 
         {stepMode && prefetchReady && (
-          <span className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] bg-[var(--md-sys-color-mastery-container)] text-[var(--md-sys-color-mastery)] whitespace-nowrap">
+          <span className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-jj-11 bg-[var(--md-sys-color-mastery-container)] text-[var(--md-sys-color-mastery)] whitespace-nowrap">
             <span className="w-1.5 h-1.5 rounded-full bg-[var(--md-sys-color-mastery)]" />
             已预取下一步
           </span>

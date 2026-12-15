@@ -27,7 +27,7 @@ export function SourcePreviewDialog({ source, onClose }: SourcePreviewDialogProp
             </button>
           </div>
           {source?.filePath && (
-            <div className="text-[11px] font-mono text-[var(--md-sys-color-on-surface-variant)] truncate">
+            <div className="text-jj-11 font-mono text-[var(--md-sys-color-on-surface-variant)] truncate">
               Vault 路径：{source.filePath}
             </div>
           )}

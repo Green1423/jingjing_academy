@@ -1,4 +1,5 @@
 import type { CanvasCard, MindmapNode, PaperTheme, SlideBlock, SlideFrame } from '@/types/models';
+import { STAGE_CAPTURE_COLORS as C } from '@/theme/palette';
 
 export interface MindmapCaptureNode {
   node: MindmapNode;
@@ -25,10 +26,10 @@ function createOffscreenCanvas(
   if (!ctx) return null;
 
   const isLight = paperTheme === 'light';
-  ctx.fillStyle = isLight ? '#faf9f6' : '#131314';
+  ctx.fillStyle = isLight ? C.paperBackground : C.darkBackground;
   ctx.fillRect(0, 0, outW, outH);
 
-  ctx.fillStyle = isLight ? 'rgba(0,0,0,0.08)' : 'rgba(255,255,255,0.08)';
+  ctx.fillStyle = isLight ? C.paperDots : C.darkDots;
   for (let gx = 16; gx < outW; gx += 24) {
     for (let gy = 16; gy < outH; gy += 24) {
       ctx.beginPath();
@@ -42,7 +43,7 @@ function createOffscreenCanvas(
 }
 
 function finalizePng(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D, outW: number, outH: number): string {
-  ctx.strokeStyle = '#8ab4f8';
+  ctx.strokeStyle = C.frameBorder;
   ctx.lineWidth = 2;
   ctx.strokeRect(1, 1, outW - 2, outH - 2);
   try {
@@ -69,24 +70,24 @@ export function captureCanvasRegionPng(
     const ch = Math.max(card.height, 140) * scale;
 
     ctx.save();
-    ctx.fillStyle = isLight ? '#ffffff' : '#1f2124';
-    ctx.strokeStyle = isLight ? 'rgba(0,0,0,0.14)' : 'rgba(138,180,248,0.38)';
+    ctx.fillStyle = isLight ? C.cardBackgroundLight : C.cardBackgroundDark;
+    ctx.strokeStyle = isLight ? C.cardBorderLight : C.cardBorderDark;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.roundRect(cx, cy, cw, ch, 12 * scale);
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = card.digestion === 'internalized' ? '#81c995' : '#fdd663';
+    ctx.fillStyle = card.digestion === 'internalized' ? C.masteredAccent : C.draftAccent;
     ctx.fillRect(cx, cy + 10 * scale, Math.max(3, 3.5 * scale), Math.max(12, ch - 20 * scale));
 
     const titleSize = Math.max(11, Math.min(18, Math.round(14 * scale)));
-    ctx.fillStyle = isLight ? '#1c1b1f' : '#e7e5e7';
+    ctx.fillStyle = isLight ? C.cardTitleLight : C.cardTitleDark;
     ctx.font = `600 ${titleSize}px "Segoe UI", system-ui, sans-serif`;
     ctx.fillText(card.title.slice(0, 38), cx + 12 * scale, cy + (14 + titleSize) * scale);
 
     const bodySize = Math.max(9.5, Math.min(14, Math.round(11.5 * scale)));
-    ctx.fillStyle = isLight ? '#44474e' : '#c4c7c5';
+    ctx.fillStyle = isLight ? C.cardBodyLight : C.cardBodyDark;
     ctx.font = `400 ${bodySize}px "Segoe UI", system-ui, sans-serif`;
     const cleanBody = card.markdown
       .replace(/\$\$/g, '')
@@ -105,7 +106,7 @@ export function captureCanvasRegionPng(
   }
 
   if (cards.length === 0) {
-    ctx.fillStyle = isLight ? '#5f6368' : '#9aa0a6';
+    ctx.fillStyle = isLight ? C.emptyLight : C.emptyDark;
     ctx.font = '500 13px "Segoe UI", system-ui, sans-serif';
     ctx.fillText('空白画布框选区域', 18, outH / 2);
   }
@@ -127,7 +128,7 @@ export function captureMindmapRegionPng(
   const nodeH = 74;
 
   // Draw edges first
-  ctx.strokeStyle = 'rgba(138,180,248,0.6)';
+  ctx.strokeStyle = C.mindmapEdge;
   ctx.lineWidth = Math.max(1.5, 2 * scale);
   for (const item of nodes) {
     if (item.parentX === undefined || item.parentY === undefined) continue;
@@ -149,8 +150,8 @@ export function captureMindmapRegionPng(
     const nh = nodeH * scale;
 
     ctx.save();
-    ctx.fillStyle = isLight ? '#ffffff' : '#222427';
-    ctx.strokeStyle = isLight ? 'rgba(0,0,0,0.16)' : 'rgba(138,180,248,0.45)';
+    ctx.fillStyle = isLight ? C.mindmapNodeBgLight : C.mindmapNodeBgDark;
+    ctx.strokeStyle = isLight ? C.mindmapNodeBorderLight : C.mindmapNodeBorderDark;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.roundRect(nx, ny, nw, nh, 12 * scale);
@@ -158,13 +159,13 @@ export function captureMindmapRegionPng(
     ctx.stroke();
 
     const titleSize = Math.max(10.5, Math.min(16, Math.round(13 * scale)));
-    ctx.fillStyle = isLight ? '#1c1b1f' : '#e7e5e7';
+    ctx.fillStyle = isLight ? C.mindmapTitleLight : C.mindmapTitleDark;
     ctx.font = `600 ${titleSize}px "Segoe UI", system-ui, sans-serif`;
     ctx.fillText(item.node.text.slice(0, 26), nx + 12 * scale, ny + (14 + titleSize) * scale);
 
     if (item.node.note) {
       const noteSize = Math.max(9.5, Math.min(13, Math.round(11 * scale)));
-      ctx.fillStyle = isLight ? '#575f72' : '#9e9ea3';
+      ctx.fillStyle = isLight ? C.mindmapNoteLight : C.mindmapNoteDark;
       ctx.font = `400 ${noteSize}px "Segoe UI", system-ui, sans-serif`;
       ctx.fillText(item.node.note.slice(0, 32), nx + 12 * scale, ny + (26 + titleSize + noteSize) * scale);
     }
@@ -172,7 +173,7 @@ export function captureMindmapRegionPng(
   }
 
   if (nodes.length === 0) {
-    ctx.fillStyle = isLight ? '#5f6368' : '#9aa0a6';
+    ctx.fillStyle = isLight ? C.emptyLight : C.emptyDark;
     ctx.font = '500 13px "Segoe UI", system-ui, sans-serif';
     ctx.fillText('思维导图框选区域', 18, outH / 2);
   }
@@ -203,8 +204,8 @@ export function captureSlideRegionPng(
     const bh = blk.height * scale;
 
     ctx.save();
-    ctx.fillStyle = blk.content.kind === 'callout' ? '#FDF5E6' : '#FFFFFF';
-    ctx.strokeStyle = 'rgba(54, 88, 153, 0.35)';
+    ctx.fillStyle = blk.content.kind === 'callout' ? C.slideCalloutBg : C.slideBlockBg;
+    ctx.strokeStyle = C.slideBlockBorder;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.roundRect(bx, by, bw, bh, 18 * scale);
@@ -212,7 +213,7 @@ export function captureSlideRegionPng(
     ctx.stroke();
 
     const fontPx = Math.max(10, Math.min(20, Math.round(24 * scale)));
-    ctx.fillStyle = '#1C1B1F';
+    ctx.fillStyle = C.slideText;
     ctx.font = `500 ${fontPx}px "Segoe UI", system-ui, sans-serif`;
 
     if (blk.content.kind === 'text') {
@@ -228,10 +229,10 @@ export function captureSlideRegionPng(
         ly += fontPx * 1.45;
       }
     } else if (blk.content.kind === 'callout') {
-      ctx.fillStyle = '#805700';
+      ctx.fillStyle = C.slideCalloutTitle;
       ctx.font = `600 ${fontPx}px "Segoe UI", system-ui, sans-serif`;
       ctx.fillText(blk.content.title.slice(0, 42), bx + 20 * scale, by + 24 * scale + fontPx);
-      ctx.fillStyle = '#3B2600';
+      ctx.fillStyle = C.slideCalloutBody;
       ctx.font = `400 ${Math.max(9.5, fontPx - 2)}px "Segoe UI", system-ui, sans-serif`;
       ctx.fillText(blk.content.body.slice(0, 64), bx + 20 * scale, by + 38 * scale + fontPx * 2);
     } else if (blk.content.kind === 'table') {
@@ -242,14 +243,14 @@ export function captureSlideRegionPng(
         ly += fontPx * 1.5;
       }
     } else if (blk.content.kind === 'image') {
-      ctx.fillStyle = '#575F72';
+      ctx.fillStyle = C.slideMutedText;
       ctx.fillText(`[图片] ${blk.content.caption ?? '示意图'}`, bx + 20 * scale, by + bh / 2);
     }
     ctx.restore();
   }
 
   if (blocks.length === 0) {
-    ctx.fillStyle = '#575F72';
+    ctx.fillStyle = C.slideMutedText;
     ctx.font = '500 13px "Segoe UI", system-ui, sans-serif';
     ctx.fillText(`Slide 分镜：${frame?.title ?? '未选中元素'}`, 18, outH / 2);
   }

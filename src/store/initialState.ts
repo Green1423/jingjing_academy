@@ -111,6 +111,8 @@ export const createInitialState = (): AcademyStoreState => ({
     },
   ],
   toastMessage: null,
+  retryPrompt: null,
+  retryBusy: false,
   streamingAssistantId: null,
   pendingTextAsk: null,
 });

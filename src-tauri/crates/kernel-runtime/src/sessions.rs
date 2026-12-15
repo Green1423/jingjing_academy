@@ -1,6 +1,6 @@
 use crate::AcademyRuntime;
 use chrono::Utc;
-use kernel_llm::types::Message;
+use kernel_llm::types::{Message, MessageRole};
 use kernel_prompt::CommittedSectionsState;
 use kernel_vault::{
     CanvasDocument, ConciergeSession, SessionMessage, SessionStageData, StageKind, TeachingMode,
@@ -41,6 +41,20 @@ pub fn concierge_turn_key(notebook_id: &str, concierge_session_id: Option<&str>)
         notebook_id,
         concierge_session_id.unwrap_or("default")
     )
+}
+
+/// Installs a rebuilt full system prompt at the head of a session's history.
+/// Compaction keeps the previous system head until the next rebuild; replace it
+/// rather than prepending so history never carries two system heads.
+pub(crate) fn install_system_head(history: &mut Vec<Message>, sys_msg: Message) {
+    if history
+        .first()
+        .is_some_and(|m| m.role == MessageRole::System)
+    {
+        history[0] = sys_msg;
+    } else {
+        history.insert(0, sys_msg);
+    }
 }
 
 fn extract_stage_data(doc: &CanvasDocument) -> SessionStageData {
@@ -289,6 +303,7 @@ mod tests {
     use super::*;
     use kernel_auth::CredentialManager;
     use kernel_llm::LlmRegistry;
+    use kernel_llm::types::{Message, MessageRole};
     use kernel_skills::SkillRegistry;
     use kernel_vault::{CanvasCard, CardKind, DigestionState, StudySession, VaultStore};
     use std::sync::Arc;
@@ -304,6 +319,29 @@ mod tests {
         let skills = Arc::new(RwLock::new(SkillRegistry::new(None, vec![], None)));
         let rt = AcademyRuntime::new(tmp.clone(), auth, llm, vault, skills, doc);
         (rt, tmp)
+    }
+
+    #[test]
+    fn system_head_rebuild_replaces_old_head_instead_of_duplicating() {
+        let mut hist = vec![Message::system("旧头"), Message::user("u")];
+        install_system_head(&mut hist, Message::system("新头"));
+        assert_eq!(hist.len(), 2);
+        assert_eq!(hist[0].role, MessageRole::System);
+        assert_eq!(hist[0].plain_text(), "新头");
+        assert_eq!(hist[1].plain_text(), "u");
+        assert_eq!(
+            hist.iter()
+                .filter(|m| m.role == MessageRole::System)
+                .count(),
+            1
+        );
+
+        let mut without_head = vec![Message::user("u")];
+        install_system_head(&mut without_head, Message::system("新头"));
+        assert_eq!(without_head.len(), 2);
+        assert_eq!(without_head[0].role, MessageRole::System);
+        assert_eq!(without_head[0].plain_text(), "新头");
+        assert_eq!(without_head[1].plain_text(), "u");
     }
 
     #[tokio::test]

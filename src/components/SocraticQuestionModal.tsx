@@ -238,7 +238,7 @@ export const SocraticQuestionModal: React.FC = () => {
                     {modalTitle}
                   </Dialog.Title>
                   <span
-                    className={`px-2 py-0.5 rounded-full text-[11px] font-medium shrink-0 ${
+                    className={`px-2 py-0.5 rounded-full text-jj-11 font-medium shrink-0 ${
                       answeredCount === items.length
                         ? 'bg-[var(--md-sys-color-mastery-container)] text-[var(--md-sys-color-mastery)]'
                         : 'bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-tertiary)]'
@@ -247,7 +247,7 @@ export const SocraticQuestionModal: React.FC = () => {
                     已作答 {answeredCount} / {items.length} 题
                   </span>
                 </div>
-                <Dialog.Description className="text-[11.5px] text-[var(--md-sys-color-on-surface-variant)] mt-0.5">
+                <Dialog.Description className="text-jj-11-5 text-[var(--md-sys-color-on-surface-variant)] mt-0.5">
                   支持多行推理输入与公式书写；随时可点「暂收看画布」对照板书后再回来继续作答。
                 </Dialog.Description>
               </div>
@@ -255,7 +255,7 @@ export const SocraticQuestionModal: React.FC = () => {
 
             <div className="flex items-center gap-1.5 shrink-0">
               {items.length > 1 && (
-                <div className="hidden sm:flex items-center p-0.5 rounded-full bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] text-[11px]">
+                <div className="hidden sm:flex items-center p-0.5 rounded-full bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] text-jj-11">
                   <button
                     type="button"
                     onClick={() => setViewLayout('all')}
@@ -352,17 +352,17 @@ export const SocraticQuestionModal: React.FC = () => {
                   {/* Question Stem Header */}
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]">
+                      <span className="px-2.5 py-0.5 rounded-full text-jj-11 font-semibold bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]">
                         问题 {idx + 1}
                         {items.length > 1 ? ` / ${items.length}` : ''}
                       </span>
                       {q.options.length > 0 && (
-                        <span className="px-2 py-0.5 rounded-full text-[10.5px] bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)]">
+                        <span className="px-2 py-0.5 rounded-full text-jj-10-5 bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)]">
                           {q.allowMultiple ? '多选 + 推理' : '单选 / 自由作答'}
                         </span>
                       )}
                       {done && (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-[var(--md-sys-color-mastery-container)] text-[var(--md-sys-color-mastery)]">
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-jj-10-5 font-medium bg-[var(--md-sys-color-mastery-container)] text-[var(--md-sys-color-mastery)]">
                           <Check className="w-3 h-3" />
                           <span>已填写</span>
                         </span>
@@ -373,7 +373,7 @@ export const SocraticQuestionModal: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => toggleHint(q.id)}
-                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors shrink-0 ${
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-jj-11 font-medium transition-colors shrink-0 ${
                           hintVisible
                             ? 'bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-tertiary)]'
                             : 'bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-tertiary)]'
@@ -386,7 +386,7 @@ export const SocraticQuestionModal: React.FC = () => {
                   </div>
 
                   {/* Question Content (Markdown + LaTeX) */}
-                  <div className="text-[13.5px] leading-relaxed text-[var(--md-sys-color-on-surface)]">
+                  <div className="text-jj-13-5 leading-relaxed text-[var(--md-sys-color-on-surface)]">
                     <MathMarkdown content={q.question} />
                   </div>
 
@@ -418,7 +418,7 @@ export const SocraticQuestionModal: React.FC = () => {
                             }`}
                           >
                             <span
-                              className={`mt-0.5 w-4.5 h-4.5 rounded-full border flex items-center justify-center shrink-0 text-[10px] font-mono ${
+                              className={`mt-0.5 w-4.5 h-4.5 rounded-full border flex items-center justify-center shrink-0 text-jj-10 font-mono ${
                                 active
                                   ? 'border-[var(--md-sys-color-primary)] bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)]'
                                   : 'border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-on-surface-variant)]'
@@ -435,7 +435,7 @@ export const SocraticQuestionModal: React.FC = () => {
                                 <InlineMath text={opt.label} />
                               </div>
                               {opt.description && (
-                                <div className="text-[11px] opacity-75 mt-0.5 leading-snug">
+                                <div className="text-jj-11 opacity-75 mt-0.5 leading-snug">
                                   <InlineMath text={opt.description} />
                                 </div>
                               )}
@@ -461,9 +461,9 @@ export const SocraticQuestionModal: React.FC = () => {
                             ? '可在此补充你的推理过程、理由或反例（支持多行，Enter 换行，Ctrl+Enter 提交）...'
                             : '写下你的推理步骤、直觉猜想或完整解答（支持多行，Enter 换行，Ctrl+Enter 提交）...')
                         }
-                        className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] text-[13px] leading-relaxed text-[var(--md-sys-color-on-surface)] placeholder:text-[var(--md-sys-color-on-surface-variant)]/65 outline-none focus:border-[var(--md-sys-color-tertiary)] focus:ring-2 focus:ring-[var(--md-sys-color-tertiary)]/20 resize-y min-h-[84px]"
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] text-jj-13 leading-relaxed text-[var(--md-sys-color-on-surface)] placeholder:text-[var(--md-sys-color-on-surface-variant)]/65 outline-none focus:border-[var(--md-sys-color-tertiary)] focus:ring-2 focus:ring-[var(--md-sys-color-tertiary)]/20 resize-y min-h-[84px]"
                       />
-                      <div className="flex items-center justify-between text-[11px] text-[var(--md-sys-color-on-surface-variant)] px-0.5">
+                      <div className="flex items-center justify-between text-jj-11 text-[var(--md-sys-color-on-surface-variant)] px-0.5">
                         <span>
                           {draft.text.trim().length > 0
                             ? `已输入 ${draft.text.trim().length} 字 · ${draft.text.split('\n').length} 行`
@@ -488,7 +488,7 @@ export const SocraticQuestionModal: React.FC = () => {
 
           {/* Sticky Footer */}
           <div className="px-4 md:px-6 py-3 border-t border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)]/75 flex flex-wrap items-center justify-between gap-2 shrink-0">
-            <div className="flex items-center gap-3 text-[11px] text-[var(--md-sys-color-on-surface-variant)]">
+            <div className="flex items-center gap-3 text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">
               <span className="hidden sm:inline">Enter 换行 · Ctrl+Enter 全部提交</span>
               {isAskUser && (
                 <button
@@ -539,7 +539,7 @@ export const SocraticQuestionModal: React.FC = () => {
                 type="button"
                 disabled={!canSubmit}
                 onClick={() => void handleSubmit()}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold bg-[var(--md-sys-color-tertiary)] text-[#1b1400] hover:opacity-90 disabled:opacity-40 shadow-sm transition-opacity"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold bg-[var(--md-sys-color-tertiary)] text-jj-amber-ink hover:opacity-90 disabled:opacity-40 shadow-sm transition-opacity"
               >
                 <Send className="w-3.5 h-3.5" />
                 <span>

@@ -16,19 +16,19 @@ export function ReviewPlanView({ deck, stats, updateDeck, addStudySchedule }: Re
     <div className="max-w-2xl mx-auto space-y-5 pb-14">
       <div className="grid grid-cols-3 gap-3">
         <div className="p-4 rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)]">
-          <div className="text-[11px] text-[var(--md-sys-color-on-surface-variant)]">今日待复习</div>
+          <div className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">今日待复习</div>
           <div className="text-2xl font-bold text-[var(--md-sys-color-primary)] mt-1 tabular-nums">
             {stats.dueToday}
           </div>
         </div>
         <div className="p-4 rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)]">
-          <div className="text-[11px] text-[var(--md-sys-color-on-surface-variant)]">已彻底掌握</div>
+          <div className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">已彻底掌握</div>
           <div className="text-2xl font-bold text-emerald-400 mt-1 tabular-nums">
             {stats.mastered}
           </div>
         </div>
         <div className="p-4 rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)]">
-          <div className="text-[11px] text-[var(--md-sys-color-on-surface-variant)]">强化巩固中</div>
+          <div className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">强化巩固中</div>
           <div className="text-2xl font-bold text-amber-400 mt-1 tabular-nums">
             {stats.learning}
           </div>
@@ -44,7 +44,7 @@ export function ReviewPlanView({ deck, stats, updateDeck, addStudySchedule }: Re
             const hPct = Math.max(8, Math.round((f.count / maxVal) * 100));
             return (
               <div key={f.day} className="flex flex-col items-center gap-1 h-full justify-end">
-                <span className="text-[10px] font-mono text-[var(--md-sys-color-on-surface-variant)]">
+                <span className="text-jj-10 font-mono text-[var(--md-sys-color-on-surface-variant)]">
                   {f.count}
                 </span>
                 <div
@@ -55,7 +55,7 @@ export function ReviewPlanView({ deck, stats, updateDeck, addStudySchedule }: Re
                       : 'bg-[var(--md-sys-color-primary)]/45'
                   }`}
                 />
-                <span className="text-[10px] text-[var(--md-sys-color-on-surface-variant)]">
+                <span className="text-jj-10 text-[var(--md-sys-color-on-surface-variant)]">
                   {f.day === 0 ? '今天' : `+${f.day}天`}
                 </span>
               </div>
@@ -69,7 +69,7 @@ export function ReviewPlanView({ deck, stats, updateDeck, addStudySchedule }: Re
         <div className="font-semibold text-sm">每日复习目标配置</div>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <label className="space-y-1">
-            <span className="text-[11px] text-[var(--md-sys-color-on-surface-variant)]">
+            <span className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">
               每日新学卡片数
             </span>
             <input
@@ -90,7 +90,7 @@ export function ReviewPlanView({ deck, stats, updateDeck, addStudySchedule }: Re
             />
           </label>
           <label className="space-y-1">
-            <span className="text-[11px] text-[var(--md-sys-color-on-surface-variant)]">
+            <span className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">
               每日复习上限
             </span>
             <input
@@ -111,7 +111,7 @@ export function ReviewPlanView({ deck, stats, updateDeck, addStudySchedule }: Re
             />
           </label>
           <label className="space-y-1">
-            <span className="text-[11px] text-[var(--md-sys-color-on-surface-variant)]">
+            <span className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">
               每日提醒时间
             </span>
             <input
@@ -128,7 +128,7 @@ export function ReviewPlanView({ deck, stats, updateDeck, addStudySchedule }: Re
           </label>
         </div>
         {deck.reviewPlan.strategyNote && (
-          <p className="text-[11.5px] text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">
+          <p className="text-jj-11-5 text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">
             复习策略：{deck.reviewPlan.strategyNote}
           </p>
         )}

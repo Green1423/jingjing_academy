@@ -59,7 +59,7 @@ export const SpeechTab: FC<SpeechTabProps> = ({
                 key={opt.id}
                 type="button"
                 onClick={() => void updateSpeechConfigPartial({ asrProvider: opt.id })}
-                className={`py-1 rounded-full text-[11.5px] font-medium transition-colors ${
+                className={`py-1 rounded-full text-jj-11-5 font-medium transition-colors ${
                   speechConfig.asrProvider === opt.id
                     ? 'bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)]'
                     : 'text-[var(--md-sys-color-on-surface-variant)]'
@@ -97,7 +97,7 @@ export const SpeechTab: FC<SpeechTabProps> = ({
                         : {}),
                   })
                 }
-                className={`py-1 rounded-full text-[11px] font-medium transition-colors ${
+                className={`py-1 rounded-full text-jj-11 font-medium transition-colors ${
                   speechConfig.ttsProvider === opt.id
                     ? 'bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)]'
                     : 'text-[var(--md-sys-color-on-surface-variant)]'
@@ -156,7 +156,7 @@ export const SpeechTab: FC<SpeechTabProps> = ({
       {(speechConfig.asrProvider === 'local-api' ||
         speechConfig.ttsProvider === 'local-api') && (
         <div className="p-3.5 rounded-xl bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] space-y-2.5">
-          <div className="text-[11.5px] font-medium text-[var(--md-sys-color-primary)]">
+          <div className="text-jj-11-5 font-medium text-[var(--md-sys-color-primary)]">
             本地兼容语音端点配置（Whisper / Kokoro / ChatTTS / FishSpeech 等）
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -248,7 +248,7 @@ export const SpeechTab: FC<SpeechTabProps> = ({
           <button
             type="button"
             onClick={() => void clearSpeechCacheNow()}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] bg-[var(--md-sys-color-surface-container-high)] hover:bg-red-500/20 hover:text-red-300 transition-colors"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-jj-11 bg-[var(--md-sys-color-surface-container-high)] hover:bg-red-500/20 hover:text-red-300 transition-colors"
           >
             <Trash2 className="w-3 h-3" />
             <span>清空缓存</span>

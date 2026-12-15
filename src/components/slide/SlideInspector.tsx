@@ -102,7 +102,7 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
 
           {/* Reveal Order */}
           <div className="space-y-1.5">
-            <div className="text-[11px] text-[var(--md-sys-color-on-surface-variant)]">
+            <div className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">
               演示揭晓顺序 (Reveal Order)
             </div>
             <div className="grid grid-cols-5 gap-1 p-1 rounded-full bg-[var(--md-sys-color-surface-container)]">
@@ -117,7 +117,7 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                       ),
                     )
                   }
-                  className={`py-1 rounded-full text-[10.5px] font-medium ${
+                  className={`py-1 rounded-full text-jj-10-5 font-medium ${
                     selectedBlock.revealOrder === ord
                       ? 'bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)]'
                       : 'text-[var(--md-sys-color-on-surface-variant)]'

@@ -6,6 +6,24 @@ use crate::manager::CredentialManager;
 use crate::types::KEYRING_SERVICE;
 use crate::types::{AuthError, DeepSeekAccountGrant, DshCredentialsYaml};
 
+/// Parse the DSH-compatible account record. Invalid or unsupported records are ignored so
+/// they cannot masquerade as a signed-in account.
+pub(crate) fn parse_dsh_grant(
+    record: &crate::types::DshCredentialRecordYaml,
+) -> Option<DeepSeekAccountGrant> {
+    if record.kind != "grant" {
+        return None;
+    }
+    let grant = serde_json::from_value::<DeepSeekAccountGrant>(record.payload.clone()).ok()?;
+    grant.is_supported_dsh_grant().then_some(grant)
+}
+
+/// Look up the account grant in the DSH-compatible YAML and ignore unsupported records.
+pub(crate) fn dsh_compat_grant(yaml: &DshCredentialsYaml) -> Option<DeepSeekAccountGrant> {
+    let record = yaml.records.get("deepseek-account-platform/default")?;
+    parse_dsh_grant(record)
+}
+
 pub fn normalize_api_key(raw: &str) -> Result<String, AuthError> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -195,14 +213,8 @@ impl CredentialManager {
         //    Respect explicit sign-out so "退出登录" truly signs out!
         if *self.read_dsh_compat.read().await && !*self.deepseek_account_signed_out.read().await {
             if let Some(yaml) = self.read_dsh_yaml() {
-                if let Some(rec) = yaml.records.get("deepseek-account-platform/default") {
-                    if rec.kind == "grant" {
-                        if let Ok(grant) =
-                            serde_json::from_value::<DeepSeekAccountGrant>(rec.payload.clone())
-                        {
-                            return Some((grant, "dsh-compat".into()));
-                        }
-                    }
+                if let Some(grant) = dsh_compat_grant(&yaml) {
+                    return Some((grant, "dsh-compat".into()));
                 }
             }
         }

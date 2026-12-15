@@ -1,19 +1,31 @@
 /** 学习管家 Concierge 动作：会话管理、管家回合与系统触发同步、Swarm 关闭。（自 useAcademyStore.ts 原样拆分，动作体保持原逻辑） */
 import type {
+  ComposerAttachment,
   ConciergeSession,
   NotebookSource,
   RuntimeEvent,
   SessionMessage,
   StageKind,
   TeachingMode,
+  TurnImageInput,
 } from '@/types/models';
 import { fulfillVisualInspectRequest } from '@/utils/visualRender';
 import { shouldUseSocraticModal } from '@/utils/socratic';
 import { buildTurnPayloadFromAttachments } from '@/utils/attachments';
+import { withRetryHint } from '@/utils/retry';
 import * as api from '@/api/kernel';
 import { conciergeTurnKey, isAbortErrorMessage } from '../documentHelpers';
 import type { AcademyStore } from '../types';
 import type { StoreActionContext } from '../actionContext';
+
+/** Prepared concierge request kept for a no-duplicate-bubble retry of the same turn. */
+interface ConciergePromptRetryState {
+  notebookId: string;
+  assistantId: string;
+  preparedPrompt: string;
+  images: TurnImageInput[];
+  savedSourceRefs: string[];
+}
 
 export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
   AcademyStore,
@@ -61,17 +73,26 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
     }));
   },
 
-  sendConciergePrompt: async (prompt, attachments) => {
-    const resolved = buildTurnPayloadFromAttachments(prompt, attachments ?? []);
-    let trimmed = resolved.modelPrompt.trim();
-    if ((!trimmed && resolved.images.length === 0) || get().conciergeRunning) return;
+  sendConciergePrompt: async function sendConciergePromptImpl(
+    prompt: string,
+    attachments?: ComposerAttachment[],
+    retryState?: ConciergePromptRetryState,
+  ): Promise<void> {
+    const resolved = retryState
+      ? null
+      : buildTurnPayloadFromAttachments(prompt, attachments ?? []);
+    let trimmed = retryState ? retryState.preparedPrompt : resolved!.modelPrompt.trim();
+    const resolvedImages = retryState ? retryState.images : resolved!.images;
+    if (!retryState && ((!trimmed && resolvedImages.length === 0) || get().conciergeRunning)) {
+      return;
+    }
     const nowIso = new Date().toISOString();
 
-    const originNotebookId = get().doc.id;
+    const originNotebookId = retryState ? retryState.notebookId : get().doc.id;
     // Persist newly uploaded attachments into Vault & `doc.sources`;
     // reuse existing `doc.sources` directly without duplicating!
-    const savedSourceRefs: string[] = [];
-    if ((attachments ?? []).length > 0) {
+    let savedSourceRefs: string[] = retryState ? retryState.savedSourceRefs : [];
+    if (!retryState && (attachments ?? []).length > 0) {
       const newlySaved: NotebookSource[] = [];
       const reusedSources: NotebookSource[] = [];
       for (const att of attachments ?? []) {
@@ -120,38 +141,40 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
 
     // ALL Hub conversations strictly go to the fixed 「教务处」 Study Concierge (`concierge-academic`)!
     const targetCid = 'concierge-academic';
-    set((s) => {
-      if (s.doc.id !== originNotebookId) return {};
-      const exists = (s.doc.conciergeSessions ?? []).some((c) => c.id === targetCid);
-      const nextList: ConciergeSession[] = exists
-        ? s.doc.conciergeSessions ?? []
-        : [
-            ...(s.doc.conciergeSessions ?? []),
-            {
-              id: targetCid,
-              title: '教务处',
-              isSystem: false,
-              messages: [],
-              updatedAt: nowIso,
-            },
-          ];
-      return {
-        doc: {
-          ...s.doc,
-          activeConciergeSessionId: targetCid,
-          conciergeSessions: nextList,
-        },
-      };
-    });
+    if (!retryState) {
+      set((s) => {
+        if (s.doc.id !== originNotebookId) return {};
+        const exists = (s.doc.conciergeSessions ?? []).some((c) => c.id === targetCid);
+        const nextList: ConciergeSession[] = exists
+          ? s.doc.conciergeSessions ?? []
+          : [
+              ...(s.doc.conciergeSessions ?? []),
+              {
+                id: targetCid,
+                title: '教务处',
+                isSystem: false,
+                messages: [],
+                updatedAt: nowIso,
+              },
+            ];
+        return {
+          doc: {
+            ...s.doc,
+            activeConciergeSessionId: targetCid,
+            conciergeSessions: nextList,
+          },
+        };
+      });
+    }
 
     const userMsg: SessionMessage = {
       id: `cm-u-${Date.now()}`,
       role: 'user',
-      text: resolved.displayText,
-      attachments: resolved.previews.length > 0 ? resolved.previews : undefined,
+      text: resolved?.displayText ?? '',
+      attachments: resolved && resolved.previews.length > 0 ? resolved.previews : undefined,
       createdAt: nowIso,
     };
-    const assistantId = `cm-a-${Date.now() + 1}`;
+    const assistantId = retryState ? retryState.assistantId : `cm-a-${Date.now() + 1}`;
     const assistantMsg: SessionMessage = {
       id: assistantId,
       role: 'assistant',
@@ -165,7 +188,6 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
         return {
           doc: {
             ...s.doc,
-            activeConciergeSessionId: s.doc.activeConciergeSessionId ?? targetCid,
             conciergeSessions: (s.doc.conciergeSessions ?? []).map((c) =>
               c.id === targetCid
                 ? { ...c, messages: fn(c.messages), updatedAt: new Date().toISOString() }
@@ -176,11 +198,22 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
       });
     };
 
-    appendToTarget((msgs) => [...msgs, userMsg, assistantMsg]);
+    if (retryState) {
+      // Reuse the failed turn's message ids: never append another user bubble.
+      appendToTarget((msgs) =>
+        msgs.map((m) => (m.id === assistantId ? { ...m, text: '' } : m)),
+      );
+    } else {
+      appendToTarget((msgs) => [...msgs, userMsg, assistantMsg]);
+    }
     const cTurnKey = conciergeTurnKey(originNotebookId, targetCid);
     set((s) => ({
-      conciergeRunning: true,
       runningTurns: { ...s.runningTurns, [cTurnKey]: true },
+      // Only reflect the "running" UI spinner when the target concierge is the one on
+      // screen; a retry may be started from a session view or another hub thread.
+      ...(s.doc.id === originNotebookId && s.doc.activeConciergeSessionId === targetCid
+        ? { conciergeRunning: true }
+        : {}),
     }));
     void api.saveDocument(get().doc);
 
@@ -213,6 +246,36 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
       set({ conciergeRunning: false });
       return;
     }
+
+    let attemptFailed = false;
+    let retryOffered = false;
+    const retryStateForNext: ConciergePromptRetryState = retryState ?? {
+      notebookId: originNotebookId,
+      assistantId,
+      preparedPrompt: trimmed,
+      images: resolvedImages,
+      savedSourceRefs,
+    };
+    const offerConciergeRetry = () => {
+      retryOffered = true;
+      get().offerRetry('重新发送管家消息', async () => {
+        if (get().doc.id !== originNotebookId) {
+          offerConciergeRetry();
+          get().showToast('请先返回原笔记本，再重试这条管家消息');
+          return;
+        }
+        if (get().runningTurns[cTurnKey] || get().conciergeRunning) {
+          // Never overlap turns; keep the retry offered for a later click.
+          offerConciergeRetry();
+          return;
+        }
+        await sendConciergePromptImpl(
+          retryStateForNext.preparedPrompt,
+          undefined,
+          retryStateForNext,
+        );
+      });
+    };
 
     try {
       await api.runConciergeTurn(
@@ -295,9 +358,12 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
               );
           } else if (ev.type === 'error') {
             if (!isAbortErrorMessage(ev.message)) {
+              attemptFailed = true;
               appendToTarget((msgs) =>
                 msgs.map((m) => (m.id === assistantId ? { ...m, text: `⚠️ ${ev.message}` } : m)),
               );
+              get().showToast(withRetryHint(ev.message));
+              if (!retryOffered) offerConciergeRetry();
             }
           } else if (ev.type === 'turn-finished') {
             // Approval/ask cards belong to this concierge turn; clear any request
@@ -310,9 +376,19 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
           conciergeSessionId: targetCid,
           isSystem: false,
           assistantMsgId: assistantId,
-          images: resolved.images.length > 0 ? resolved.images : null,
+          images: resolvedImages.length > 0 ? resolvedImages : null,
         },
       );
+    } catch (err) {
+      const msg = String(err);
+      if (!isAbortErrorMessage(msg)) {
+        attemptFailed = true;
+        appendToTarget((msgs) =>
+          msgs.map((m) => (m.id === assistantId ? { ...m, text: `⚠️ ${msg}` } : m)),
+        );
+        get().showToast(withRetryHint(msg));
+        if (!retryOffered) offerConciergeRetry();
+      }
     } finally {
       set((s) => {
         const nextRunning = { ...s.runningTurns };
@@ -326,7 +402,7 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
       });
       if (get().doc.id === originNotebookId) {
         await api.saveDocument(get().doc);
-        if (pendingCreate) {
+        if (!attemptFailed && pendingCreate) {
           const target = pendingCreate as {
             title: string;
             initialPrompt?: string | null;
@@ -344,9 +420,9 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
             targetStage: target.targetStage,
             teachingMode: target.teachingMode,
             skills: target.skills,
-            images: resolved.images.length > 0 ? resolved.images : undefined,
+            images: resolvedImages.length > 0 ? resolvedImages : undefined,
           });
-        } else if (pendingResume) {
+        } else if (!attemptFailed && pendingResume) {
           const target = pendingResume as {
             sessionId: string;
             followUpPrompt?: string | null;
@@ -361,12 +437,12 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
           if (target.skills && target.skills.length > 0) {
             await get().updateConfigPartial({ selectiveSkills: target.skills });
           }
-          if (target.followUpPrompt || resolved.images.length > 0) {
+          if (target.followUpPrompt || resolvedImages.length > 0) {
             await get().sendPrompt(
               target.followUpPrompt ?? '请结合我新上传的资料继续讲解。',
               false,
               null,
-              resolved.images.length > 0 ? resolved.images : undefined,
+              resolvedImages.length > 0 ? resolvedImages : undefined,
             );
           }
         }

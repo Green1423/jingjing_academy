@@ -8,8 +8,8 @@ use uuid::Uuid;
 
 /// Shared fail-closed approval flow used by every side-effecting tool
 /// (`run_command`, `run_python`, `web_search`, `web_fetch`). Evaluates the label
-/// through the active permission preset, asks the learner when required, honors
-/// session-scoped grants, and records an audit line. Does not run anything.
+/// through the active custom heuristic preset, asks the learner for one-shot
+/// approval when required, and records an audit line. Does not run anything.
 pub(super) async fn require_tool_approval(
     ctx: &StudyToolContext,
     command_label: &str,
@@ -36,10 +36,10 @@ pub(super) async fn require_tool_approval(
             risk,
             reason,
             matched_rule,
-            prefix_key,
         } => {
             let Some(ref tx) = ctx.approval_tx else {
-                // Fail closed when no interactive answerer is mounted (per dsh-user-approval)
+                // Fail closed when no interactive answerer is mounted: a missing
+                // approval channel must never auto-allow.
                 ctx.approval_gate.record_audit(
                     command_label,
                     cwd,
@@ -53,7 +53,7 @@ pub(super) async fn require_tool_approval(
             let request_id = format!("apr-{}", &Uuid::new_v4().to_string()[..8]);
             let rx = ctx
                 .approval_gate
-                .register_pending(request_id.clone(), prefix_key.clone())
+                .register_pending(request_id.clone())
                 .await;
             let req = CommandApprovalRequest {
                 request_id: request_id.clone(),
@@ -62,7 +62,6 @@ pub(super) async fn require_tool_approval(
                 risk,
                 reason: reason.clone(),
                 matched_rule: matched_rule.clone(),
-                prefix_key,
                 preset: ctx.approval_gate.preset().await,
             };
             if tx.send(req).await.is_err() {
@@ -93,10 +92,6 @@ pub(super) async fn require_tool_approval(
                 ApprovalDecision::AllowedOnce => {
                     ctx.approval_gate
                         .record_audit(command_label, cwd, "approved-once", None);
-                }
-                ApprovalDecision::AllowedSession => {
-                    ctx.approval_gate
-                        .record_audit(command_label, cwd, "approved-session", None);
                 }
                 ApprovalDecision::Rejected { reason: note } => {
                     ctx.approval_gate

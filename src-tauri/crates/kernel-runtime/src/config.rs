@@ -78,6 +78,8 @@ impl AcademyRuntime {
         *self.config.write().await = next;
     }
 
+    /// Apply a custom heuristic approval preset. Approvals are always one-shot, so
+    /// there is no remembered session grant to clear when the preset changes.
     pub async fn set_permission_preset(&self, preset: PermissionPreset) {
         self.approval_gate.set_preset(preset).await;
         let cfg = {

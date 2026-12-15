@@ -1,6 +1,11 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import type { SlideBlock, SlideFrame } from '@/types/models';
 import { InlineMath, MathMarkdown } from '@/components/MathMarkdown';
+import {
+  CALLOUT_TONE_COLORS,
+  SLIDE_IMAGE_SURFACES,
+  SLIDE_THEME_COLORS,
+} from '@/theme/palette';
 
 export type SlideThemeId = 'paper' | 'dark' | 'academic';
 
@@ -20,47 +25,9 @@ export interface SlideThemeSpec {
 }
 
 export const SLIDE_THEMES: Record<SlideThemeId, SlideThemeSpec> = {
-  paper: {
-    id: 'paper',
-    label: '纸感浅色',
-    bg: '#FAF9F6',
-    text: '#1C1B1F',
-    muted: '#5D6475',
-    cardBg: 'rgba(255, 255, 255, 0.72)',
-    cardBorder: 'rgba(28, 27, 31, 0.08)',
-    tableHeadBg: '#E8EEF9',
-    tableRowBg: '#FFFFFF',
-    tableAltBg: '#F6F8FC',
-    tableBorder: 'rgba(28, 27, 31, 0.12)',
-  },
-  academic: {
-    id: 'academic',
-    label: '学术蓝白',
-    bg: '#F4F7FC',
-    text: '#162033',
-    muted: '#4E5D78',
-    cardBg: 'rgba(255, 255, 255, 0.88)',
-    cardBorder: 'rgba(54, 88, 153, 0.14)',
-    tableHeadBg: '#DCE6F7',
-    tableRowBg: '#FFFFFF',
-    tableAltBg: '#F1F5FB',
-    tableBorder: 'rgba(54, 88, 153, 0.16)',
-    accentBar: 'linear-gradient(90deg, #365899 0%, #5B8DEF 100%)',
-  },
-  dark: {
-    id: 'dark',
-    label: '深邃暗色',
-    bg: '#131722',
-    text: '#EEF2FA',
-    muted: '#9BA6BC',
-    cardBg: 'rgba(255, 255, 255, 0.04)',
-    cardBorder: 'rgba(255, 255, 255, 0.10)',
-    tableHeadBg: '#222A3D',
-    tableRowBg: '#192030',
-    tableAltBg: '#1E2638',
-    tableBorder: 'rgba(255, 255, 255, 0.12)',
-    accentBar: 'linear-gradient(90deg, #6EA8FE 0%, #A78BFA 100%)',
-  },
+  paper: { id: 'paper', label: '纸感浅色', ...SLIDE_THEME_COLORS.paper },
+  academic: { id: 'academic', label: '学术蓝白', ...SLIDE_THEME_COLORS.academic },
+  dark: { id: 'dark', label: '深邃暗色', ...SLIDE_THEME_COLORS.dark },
 };
 
 export const CALLOUT_TONES: Record<
@@ -74,27 +41,19 @@ export const CALLOUT_TONES: Record<
 > = {
   amber: {
     label: '琥珀要点',
-    swatch: '#D99B26',
-    light: { bg: '#FDF5E6', border: 'rgba(217,155,38,0.55)', title: '#805700', body: '#3B2600' },
-    dark: { bg: 'rgba(217,155,38,0.14)', border: 'rgba(245,188,78,0.45)', title: '#F6C76B', body: '#F3E8D2' },
+    ...CALLOUT_TONE_COLORS.amber,
   },
   cobalt: {
     label: '蓝调直觉',
-    swatch: '#365899',
-    light: { bg: '#EAF1FC', border: 'rgba(54,88,153,0.45)', title: '#1F3D7A', body: '#1A2942' },
-    dark: { bg: 'rgba(91,141,239,0.15)', border: 'rgba(128,173,255,0.45)', title: '#9BC0FF', body: '#DCE8FF' },
+    ...CALLOUT_TONE_COLORS.cobalt,
   },
   emerald: {
     label: '翠绿结论',
-    swatch: '#2E8B57',
-    light: { bg: '#E9F7EF', border: 'rgba(46,139,87,0.45)', title: '#185A37', body: '#123925' },
-    dark: { bg: 'rgba(52,211,153,0.14)', border: 'rgba(52,211,153,0.42)', title: '#6EE7B7', body: '#D9F7EA' },
+    ...CALLOUT_TONE_COLORS.emerald,
   },
   rose: {
     label: '警示易错',
-    swatch: '#D6455D',
-    light: { bg: '#FDECEF', border: 'rgba(214,69,93,0.45)', title: '#8F1D32', body: '#47101B' },
-    dark: { bg: 'rgba(244,114,132,0.15)', border: 'rgba(244,114,132,0.45)', title: '#FDA4AF', body: '#FFE4E8' },
+    ...CALLOUT_TONE_COLORS.rose,
   },
 };
 
@@ -279,7 +238,7 @@ export const SlideBlockBody: React.FC<{ blk: SlideBlock; theme: SlideThemeSpec }
   return (
     <div
       style={{
-        backgroundColor: isDark ? 'rgba(255,255,255,0.05)' : '#EEF2F9',
+        backgroundColor: isDark ? SLIDE_IMAGE_SURFACES.dark : SLIDE_IMAGE_SURFACES.light,
         borderColor: theme.cardBorder,
       }}
       className="h-full flex flex-col items-center justify-center rounded-3xl border p-5 overflow-hidden"
@@ -292,10 +251,10 @@ export const SlideBlockBody: React.FC<{ blk: SlideBlock; theme: SlideThemeSpec }
           draggable={false}
         />
       ) : (
-        <div className="text-[24px] opacity-60">在右侧属性栏填写图片链接或上传本地图片</div>
+        <div className="text-jj-24 opacity-60">在右侧属性栏填写图片链接或上传本地图片</div>
       )}
       {blk.content.caption && (
-        <span style={{ color: theme.muted }} className="mt-3 text-[22px] text-center">
+        <span style={{ color: theme.muted }} className="mt-3 text-jj-22 text-center">
           <InlineMath text={blk.content.caption} />
         </span>
       )}
@@ -309,4 +268,3 @@ export function renderSlideBlockBody(
 ): React.ReactNode {
   return <SlideBlockBody blk={blk} theme={theme} />;
 }
-

@@ -36,11 +36,11 @@ export function SessionsCard({
         <div className="flex items-center gap-2">
           <MessageSquare className="w-4 h-4 text-[var(--md-sys-color-primary)]" />
           <h2 className="text-sm font-semibold">学习会话</h2>
-          <span className="text-[11px] text-[var(--md-sys-color-on-surface-variant)]">
+          <span className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">
             {sessions.length}
           </span>
         </div>
-        <span className="text-[10.5px] text-[var(--md-sys-color-on-surface-variant)]">
+        <span className="text-jj-10-5 text-[var(--md-sys-color-on-surface-variant)]">
           由教务处派发
         </span>
       </div>
@@ -81,7 +81,7 @@ export function SessionsCard({
                           if (e.key === 'Escape') onCancelRename();
                         }}
                         autoFocus
-                        className="flex-1 min-w-0 px-2 py-0.5 rounded-lg text-[12.5px] bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-primary)] outline-none"
+                        className="flex-1 min-w-0 px-2 py-0.5 rounded-lg text-jj-12-5 bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-primary)] outline-none"
                       />
                       <button
                         type="submit"
@@ -108,7 +108,7 @@ export function SessionsCard({
                             title="正在后台运行中"
                           />
                         )}
-                        <span className="text-[13px] font-medium leading-snug line-clamp-1">
+                        <span className="text-jj-13 font-medium leading-snug line-clamp-1">
                           {sess.title}
                         </span>
                       </div>
@@ -141,12 +141,12 @@ export function SessionsCard({
                 </div>
 
                 {lastMsg && (
-                  <p className="text-[11.5px] text-[var(--md-sys-color-on-surface-variant)] line-clamp-2 leading-relaxed">
+                  <p className="text-jj-11-5 text-[var(--md-sys-color-on-surface-variant)] line-clamp-2 leading-relaxed">
                     {lastMsg.replace(/[$#*`]/g, '')}
                   </p>
                 )}
 
-                <div className="flex items-center justify-between gap-2 pt-0.5 text-[10.5px] text-[var(--md-sys-color-on-surface-variant)]">
+                <div className="flex items-center justify-between gap-2 pt-0.5 text-jj-10-5 text-[var(--md-sys-color-on-surface-variant)]">
                   <div className="flex items-center gap-1.5 flex-wrap">
                     {isBgRunning && (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 font-medium">

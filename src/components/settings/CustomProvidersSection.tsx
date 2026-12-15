@@ -68,7 +68,7 @@ export const CustomProvidersSection: FC<CustomProvidersSectionProps> = ({
           >
             <div className="px-5 py-4 flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 min-w-0">
-                <span className="text-[14.5px] font-semibold text-[var(--md-sys-color-on-surface)] truncate">
+                <span className="text-jj-14-5 font-semibold text-[var(--md-sys-color-on-surface)] truncate">
                   {cp.name}
                 </span>
                 {cp.apiKeyConfigured && (
@@ -77,7 +77,7 @@ export const CustomProvidersSection: FC<CustomProvidersSectionProps> = ({
                     title="已配置 API Key"
                   />
                 )}
-                <span className="text-[11px] px-2 py-0.5 rounded-full bg-[var(--md-sys-color-surface-container)] text-[var(--md-sys-color-on-surface-variant)] shrink-0">
+                <span className="text-jj-11 px-2 py-0.5 rounded-full bg-[var(--md-sys-color-surface-container)] text-[var(--md-sys-color-on-surface-variant)] shrink-0">
                   {cpModelCount > 0 ? `${cpModelCount} 个模型` : '自动从 API 获取'}
                   {cpHasApi ? ' · API' : ''}
                 </span>
@@ -190,7 +190,7 @@ export const CustomProvidersSection: FC<CustomProvidersSectionProps> = ({
         <button
           type="button"
           onClick={onOpenAddProvider}
-          className="w-full py-4 rounded-2xl border border-dashed border-[var(--md-sys-color-outline-variant)] hover:border-[var(--md-sys-color-primary)]/70 hover:bg-[var(--md-sys-color-surface-container-low)] text-[14px] font-medium text-[var(--md-sys-color-on-surface)] flex items-center justify-center gap-2 transition-colors"
+          className="w-full py-4 rounded-2xl border border-dashed border-[var(--md-sys-color-outline-variant)] hover:border-[var(--md-sys-color-primary)]/70 hover:bg-[var(--md-sys-color-surface-container-low)] text-jj-14 font-medium text-[var(--md-sys-color-on-surface)] flex items-center justify-center gap-2 transition-colors"
         >
           <Plus className="w-4 h-4" />
           <span>添加模型提供商</span>
@@ -208,7 +208,7 @@ export const CustomProvidersSection: FC<CustomProvidersSectionProps> = ({
             </button>
           </div>
           <div className="flex items-center gap-1.5 flex-wrap">
-            <span className="text-[11px] text-[var(--md-sys-color-on-surface-variant)]">
+            <span className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">
               快速模板：
             </span>
             {PROVIDER_PRESETS.map((p) => (
@@ -221,7 +221,7 @@ export const CustomProvidersSection: FC<CustomProvidersSectionProps> = ({
                   setCpBaseUrl(p.baseUrl);
                   setCpModelsText(p.models);
                 }}
-                className="px-2.5 py-1 rounded-full text-[11px] bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)]"
+                className="px-2.5 py-1 rounded-full text-jj-11 bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)]"
               >
                 {p.label}
               </button>

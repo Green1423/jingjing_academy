@@ -4,6 +4,7 @@ import type { CompanionPose } from '@/types/models';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { InlineMath } from '@/components/MathMarkdown';
 import { AskUserCard } from '@/components/AskUserCard';
+import { SHADOW_CLASSES } from '@/theme/palette';
 
 const POSE_LABELS: Record<CompanionPose, string> = {
   explaining: '指重点',
@@ -156,13 +157,13 @@ export const CompanionAvatar: React.FC<CompanionAvatarProps> = ({
           <img
             src={`/sprites/${effectivePose}.png`}
             alt={`小鲸鱼 · ${POSE_LABELS[effectivePose]}`}
-            className={`${imgSize} object-contain drop-shadow-[0_6px_14px_rgba(0,0,0,0.45)] transition-transform duration-300 group-hover:scale-105 ${
+            className={`${imgSize} object-contain ${SHADOW_CLASSES.avatar} transition-transform duration-300 group-hover:scale-105 ${
               dragging ? '' : 'animate-companion-float'
             }`}
             draggable={false}
           />
           <span
-            className={`mt-0.5 px-2 py-0.5 rounded-full text-[10px] font-medium border shadow-sm ${
+            className={`mt-0.5 px-2 py-0.5 rounded-full text-jj-10 font-medium border shadow-sm ${
               completedBadge
                 ? 'bg-[var(--md-sys-color-mastery-container)] text-[var(--md-sys-color-mastery)] border-[var(--md-sys-color-mastery)]/40'
                 : 'bg-[var(--md-sys-color-surface-container-high)]/95 text-[var(--md-sys-color-on-surface-variant)] border-[var(--md-sys-color-outline-variant)]'
@@ -179,7 +180,7 @@ export const CompanionAvatar: React.FC<CompanionAvatarProps> = ({
               e.stopPropagation();
               resetFocusManualOffset();
             }}
-            className="mt-1 inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-[9.5px] bg-[var(--md-sys-color-surface-container-high)]/95 hover:bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-primary-container)] border border-[var(--md-sys-color-outline-variant)] shadow transition-colors"
+            className="mt-1 inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-jj-9-5 bg-[var(--md-sys-color-surface-container-high)]/95 hover:bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-primary-container)] border border-[var(--md-sys-color-outline-variant)] shadow transition-colors"
             title="恢复小鲸鱼自动跟随讲解焦点位置"
           >
             <RotateCcw className="w-2.5 h-2.5" />
@@ -196,12 +197,12 @@ export const CompanionAvatar: React.FC<CompanionAvatarProps> = ({
         <div
           className={`mb-2 max-w-[min(360px,74vw)] md:max-w-[390px] max-h-[210px] overflow-y-auto px-3.5 md:px-4 py-2.5 md:py-3 rounded-2xl ${
             bubbleSide === 'right' ? 'rounded-bl-sm' : 'rounded-br-sm'
-          } bg-[var(--md-sys-color-surface-container-high)]/95 backdrop-blur-md border border-[var(--md-sys-color-outline-variant)] shadow-xl text-[12.5px] md:text-[13px] leading-relaxed text-[var(--md-sys-color-on-surface)] transition-all duration-300 ${
+          } bg-[var(--md-sys-color-surface-container-high)]/95 backdrop-blur-md border border-[var(--md-sys-color-outline-variant)] shadow-xl text-jj-12-5 md:text-jj-13 leading-relaxed text-[var(--md-sys-color-on-surface)] transition-all duration-300 ${
             isThinking ? 'opacity-85 border-[var(--md-sys-color-primary)]/40' : 'opacity-100'
           }`}
         >
           {isThinking && (
-            <div className="mb-1.5 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-[var(--md-sys-color-primary-container)]/70 text-[10.5px] font-medium text-[var(--md-sys-color-primary)]">
+            <div className="mb-1.5 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-[var(--md-sys-color-primary-container)]/70 text-jj-10-5 font-medium text-[var(--md-sys-color-primary)]">
               <span>Thinking</span>
               <span className="inline-flex gap-0.5">
                 <span className="w-1 h-1 rounded-full bg-current animate-bounce [animation-delay:-0.25s]" />

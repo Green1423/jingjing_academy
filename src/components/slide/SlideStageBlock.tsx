@@ -61,14 +61,14 @@ export const SlideStageBlock: React.FC<SlideStageBlockProps> = ({
       style={slideBlockFrameStyle(blk, theme)}
       className={`absolute rounded-3xl border transition-shadow ${slideBlockPaddingClass(blk)} ${dragging ? 'cursor-grabbing z-30' : 'cursor-grab'} ${
         selected
-          ? 'ring-4 ring-[#365899] shadow-xl z-20'
+          ? 'ring-4 ring-jj-cobalt shadow-xl z-20'
           : focused
-            ? 'ring-4 ring-[#8ab4f8]/90 z-10'
-            : 'hover:ring-2 hover:ring-[#365899]/40'
-      } ${masked ? 'opacity-20 border-4 border-dashed border-[#D99B26]' : ''}`}
+            ? 'ring-4 ring-jj-sky/90 z-10'
+            : 'hover:ring-2 hover:ring-jj-cobalt/40'
+      } ${masked ? 'opacity-20 border-4 border-dashed border-jj-gold' : ''}`}
     >
       {blk.revealOrder > 0 && (
-        <span className="no-print absolute -top-4 right-5 px-4 py-1 rounded-full text-[18px] font-semibold bg-[#365899] text-white shadow z-10">
+        <span className="no-print absolute -top-4 right-5 px-4 py-1 rounded-full text-jj-18 font-semibold bg-jj-cobalt text-white shadow z-10">
           Step {blk.revealOrder}
         </span>
       )}
@@ -93,7 +93,7 @@ export const SlideStageBlock: React.FC<SlideStageBlockProps> = ({
                 origH: blk.height,
               });
             }}
-            className="no-print absolute top-1/2 -right-3 -translate-y-1/2 w-5 h-16 rounded-full bg-[#365899] border-2 border-white shadow cursor-ew-resize z-30"
+            className="no-print absolute top-1/2 -right-3 -translate-y-1/2 w-5 h-16 rounded-full bg-jj-cobalt border-2 border-white shadow cursor-ew-resize z-30"
             title="拖拽调节宽度"
           />
           {/* Bottom Edge Resize */}
@@ -111,7 +111,7 @@ export const SlideStageBlock: React.FC<SlideStageBlockProps> = ({
                 origH: blk.height,
               });
             }}
-            className="no-print absolute left-1/2 -bottom-3 -translate-x-1/2 w-16 h-5 rounded-full bg-[#365899] border-2 border-white shadow cursor-ns-resize z-30"
+            className="no-print absolute left-1/2 -bottom-3 -translate-x-1/2 w-16 h-5 rounded-full bg-jj-cobalt border-2 border-white shadow cursor-ns-resize z-30"
             title="拖拽调节高度"
           />
           {/* Bottom-Right Corner Resize */}
@@ -129,7 +129,7 @@ export const SlideStageBlock: React.FC<SlideStageBlockProps> = ({
                 origH: blk.height,
               });
             }}
-            className="no-print absolute -right-3.5 -bottom-3.5 w-8 h-8 rounded-full bg-[#365899] border-[3px] border-white shadow-lg cursor-nwse-resize z-30"
+            className="no-print absolute -right-3.5 -bottom-3.5 w-8 h-8 rounded-full bg-jj-cobalt border-[3px] border-white shadow-lg cursor-nwse-resize z-30"
             title="拖拽自由缩放"
           />
         </>

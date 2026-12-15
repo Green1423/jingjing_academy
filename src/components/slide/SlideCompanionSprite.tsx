@@ -1,5 +1,6 @@
 import React from 'react';
 import type { CompanionPose, SlideBlock } from '@/types/models';
+import { SHADOW_CLASSES } from '@/theme/palette';
 import { clamp } from './slidePresets';
 
 interface SlideCompanionSpriteProps {
@@ -44,12 +45,12 @@ export const SlideCompanionSprite: React.FC<SlideCompanionSpriteProps> = ({
     >
       <div className="relative">
         {focusedBlock && (
-          <span className="absolute -left-5 top-8 w-5 h-5 rounded-full bg-[#365899] ring-4 ring-[#8ab4f8]/60 animate-ping opacity-60 pointer-events-none" />
+          <span className="absolute -left-5 top-8 w-5 h-5 rounded-full bg-jj-cobalt ring-4 ring-jj-sky/60 animate-ping opacity-60 pointer-events-none" />
         )}
         <img
           src={`/sprites/${poseName}.png`}
           alt={alt}
-          className="w-[175px] h-[175px] object-contain drop-shadow-[0_14px_24px_rgba(0,0,0,0.45)] animate-companion-float select-none"
+          className={`w-[175px] h-[175px] object-contain ${SHADOW_CLASSES.slideSprite} animate-companion-float select-none`}
           draggable={false}
         />
       </div>

@@ -61,7 +61,7 @@ export const SlideOverview: React.FC<SlideOverviewProps> = ({
                   <div
                     key={b.id}
                     style={slideBlockPercentStyle(b)}
-                    className={`absolute rounded px-1 py-0.5 text-[7px] overflow-hidden border ${
+                    className={`absolute rounded px-1 py-0.5 text-jj-7 overflow-hidden border ${
                       b.content.kind === 'callout'
                         ? 'bg-amber-400/35 border-amber-500/40'
                         : b.content.kind === 'table'
@@ -85,7 +85,7 @@ export const SlideOverview: React.FC<SlideOverviewProps> = ({
                 <span className="font-medium truncate">
                   {idx + 1}. {f.title}
                 </span>
-                <span className="text-[11px] text-[var(--md-sys-color-on-surface-variant)] shrink-0">
+                <span className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)] shrink-0">
                   {f.blocks.length} 块
                 </span>
               </div>
