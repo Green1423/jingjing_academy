@@ -1,5 +1,5 @@
 import type { FC } from 'react';
-import { Image as ImageIcon, MousePointer2, Ruler, Type } from 'lucide-react';
+import { ChartColumnBig, Image as ImageIcon, MousePointer2, Ruler, Type } from 'lucide-react';
 import type { PaperPattern, PaperTheme } from '@/types/models';
 import type { InkActiveTool, InkToolConfig } from './inkTypes';
 import { InkBallpointPopover } from './InkBallpointPopover';
@@ -8,9 +8,7 @@ import { InkShapePopover } from './InkShapePopover';
 import { InkEraserPopover } from './InkEraserPopover';
 import { InkPaperPopover } from './InkPaperPopover';
 import { FlowchartInsertPopover } from '@/components/diagram/FlowchartInsertPopover';
-import { ChartTemplatePopover } from '@/components/diagram/ChartTemplatePopover';
 import type { FlowchartNodeKind } from '@/utils/flowchartCatalog';
-import type { ChartTemplateId } from '@/utils/chartTemplates';
 
 interface InkToolbarProps {
   config: InkToolConfig;
@@ -23,7 +21,8 @@ interface InkToolbarProps {
   paperPattern?: PaperPattern;
   onPaperChange?: (theme: PaperTheme, pattern: PaperPattern) => void;
   onInsertFlowchart?: (kind: FlowchartNodeKind) => void;
-  onInsertChartTemplate?: (id: ChartTemplateId) => void;
+  chartToolActive?: boolean;
+  onActivateChartTool?: () => void;
 }
 
 /**
@@ -45,9 +44,11 @@ export const InkAnnotationToolbar: FC<InkToolbarProps> = ({
   paperPattern,
   onPaperChange,
   onInsertFlowchart,
-  onInsertChartTemplate,
+  chartToolActive = false,
+  onActivateChartTool,
 }) => {
   const setTool = (activeTool: InkActiveTool) => onChange({ ...config, activeTool });
+  const pointerActive = config.activeTool === 'pointer' && !chartToolActive;
 
   return (
     <div className="inline-flex items-center gap-1 p-1 rounded-full bg-[var(--md-sys-color-surface-container-low)]/95 backdrop-blur-md border border-[var(--md-sys-color-outline-variant)] shadow-lg text-xs">
@@ -56,11 +57,13 @@ export const InkAnnotationToolbar: FC<InkToolbarProps> = ({
         type="button"
         onClick={() => setTool('pointer')}
         className={`p-1.5 rounded-full transition-colors ${
-          config.activeTool === 'pointer'
+          pointerActive
             ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]'
             : 'text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]'
         }`}
         title="浏览 / 拖拽卡片模式"
+        aria-label="浏览 / 拖拽卡片模式"
+        aria-pressed={pointerActive}
       >
         <MousePointer2 className="w-3.5 h-3.5" />
       </button>
@@ -76,7 +79,22 @@ export const InkAnnotationToolbar: FC<InkToolbarProps> = ({
 
       {/* 3.5 Insert flowchart / chart diagram cards */}
       {onInsertFlowchart && <FlowchartInsertPopover onInsert={onInsertFlowchart} />}
-      {onInsertChartTemplate && <ChartTemplatePopover onInsert={onInsertChartTemplate} />}
+      {onActivateChartTool && (
+        <button
+          type="button"
+          onClick={onActivateChartTool}
+          title="图表工具（点击画布添加图表）"
+          aria-label="图表工具（点击画布添加图表）"
+          aria-pressed={chartToolActive}
+          className={`p-1.5 rounded-full transition-colors ${
+            chartToolActive
+              ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]'
+              : 'text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]'
+          }`}
+        >
+          <ChartColumnBig className="w-3.5 h-3.5" />
+        </button>
+      )}
 
       {/* 4. Eraser (笔画擦除 / 精细擦除 / 全部擦除) */}
       <InkEraserPopover

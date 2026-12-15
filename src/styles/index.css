@@ -470,3 +470,8 @@ body {
   max-height: 160px;
   overflow: auto;
 }
+
+/* Canvas chart tool armed: the empty pane shows a crosshair; clicking it opens the builder. */
+.chart-tool-armed .react-flow__pane {
+  cursor: crosshair !important;
+}

@@ -41,10 +41,19 @@ function parseRgb(color: string): [number, number, number] | null {
   return [Number(match[1]), Number(match[2]), Number(match[3])];
 }
 
-function isLightText(element: HTMLElement): boolean {
-  const rgb = parseRgb(getComputedStyle(element).color);
-  if (!rgb) return false;
-  return (rgb[0] * 299 + rgb[1] * 587 + rgb[2] * 114) / 1000 > 145;
+function isLightSurface(element: HTMLElement): boolean {
+  let current: HTMLElement | null = element;
+  for (let depth = 0; depth < 8 && current; depth += 1) {
+    const rgb = parseRgb(getComputedStyle(current).backgroundColor);
+    if (rgb) return (rgb[0] * 299 + rgb[1] * 587 + rgb[2] * 114) / 1000 > 160;
+    current = current.parentElement;
+  }
+  return false;
+}
+
+function cssColor(element: HTMLElement, variable: string, fallback: string): string {
+  const value = getComputedStyle(element).getPropertyValue(variable).trim();
+  return value || fallback;
 }
 
 let mermaidPromise: Promise<typeof import('mermaid').default> | null = null;
@@ -59,12 +68,39 @@ async function loadMermaid() {
 async function renderFlowchart(element: HTMLElement, source: string): Promise<void> {
   const job = mermaidQueue.then(async () => {
     const mermaid = await loadMermaid();
+    const lightSurface = isLightSurface(element);
+    const textColor = getComputedStyle(element).color;
+    const themeVariables = lightSurface
+      ? undefined
+      : {
+          primaryColor: cssColor(element, '--md-sys-color-surface-container-high', textColor),
+          primaryTextColor: cssColor(element, '--md-sys-color-on-surface', textColor),
+          primaryBorderColor: cssColor(element, '--md-sys-color-primary', textColor),
+          lineColor: cssColor(element, '--md-sys-color-primary', textColor),
+          secondaryColor: cssColor(element, '--md-sys-color-primary-container', textColor),
+          tertiaryColor: cssColor(element, '--md-sys-color-surface-container', textColor),
+          mainBkg: cssColor(element, '--md-sys-color-surface-container-high', textColor),
+          nodeBorder: cssColor(element, '--md-sys-color-primary', textColor),
+          clusterBkg: cssColor(element, '--md-sys-color-surface-container-low', textColor),
+          clusterBorder: cssColor(element, '--md-sys-color-outline-variant', textColor),
+          edgeLabelBackground: cssColor(element, '--md-sys-color-surface-container', textColor),
+          textColor: cssColor(element, '--md-sys-color-on-surface', textColor),
+          titleColor: cssColor(element, '--md-sys-color-on-surface', textColor),
+        };
     mermaid.initialize({
       startOnLoad: false,
       securityLevel: 'strict',
-      theme: isLightText(element) ? 'default' : 'dark',
+      theme: lightSurface ? 'default' : 'base',
+      themeVariables,
       fontFamily: '"Microsoft YaHei", "Segoe UI", system-ui, sans-serif',
-      flowchart: { htmlLabels: false, curve: 'basis', useMaxWidth: true },
+      flowchart: {
+        htmlLabels: false,
+        curve: 'basis',
+        useMaxWidth: true,
+        nodeSpacing: 34,
+        rankSpacing: 52,
+        padding: 15,
+      },
     } as any);
     const id = `jj-diagram-${Date.now().toString(36)}-${++mermaidCounter}`;
     const result = await mermaid.render(id, source);
@@ -217,54 +253,106 @@ async function renderChart(element: HTMLElement, source: string): Promise<() => 
   };
 }
 
+interface ActiveHydration {
+  cleanup: (() => void) | null;
+  disposed: boolean;
+}
+
+// Hydration is idempotent per placeholder. React StrictMode mounts effects
+// twice in dev (mount -> cleanup -> mount again); doing the work only once per
+// DOM element keeps the second mount attached to the same job instead of
+// losing a diagram whose placeholder was already marked "rendering".
+const activeHydrations = new WeakMap<HTMLElement, ActiveHydration>();
+
+function disposeActiveHydration(element: HTMLElement): void {
+  const active = activeHydrations.get(element);
+  if (!active) return;
+  activeHydrations.delete(element);
+  active.disposed = true;
+  try {
+    active.cleanup?.();
+  } catch {
+    // ignore chart disposal error
+  }
+}
+
+function startHydration(element: HTMLElement, kind: DiagramKind, source: string): void {
+  const active: ActiveHydration = { cleanup: null, disposed: false };
+  activeHydrations.set(element, active);
+  element.dataset.jjState = 'rendering';
+
+  void (async () => {
+    try {
+      if (kind === 'flowchart') {
+        await renderFlowchart(element, source);
+      } else {
+        const cleanup = await renderChart(element, source);
+        if (active.disposed || activeHydrations.get(element) !== active) {
+          cleanup();
+          return;
+        }
+        active.cleanup = cleanup;
+      }
+      if (active.disposed || activeHydrations.get(element) !== active) {
+        active.disposed = true;
+        active.cleanup?.();
+        return;
+      }
+      element.dataset.jjState = 'ready';
+    } catch (error) {
+      if (active.disposed || activeHydrations.get(element) !== active) return;
+      activeHydrations.delete(element);
+      active.disposed = true;
+      element.dataset.jjState = 'error';
+      element.innerHTML =
+        `<div class="jj-diagram-error-title">${
+          kind === 'flowchart' ? '流程图' : '图表'
+        }渲染失败</div><pre class="jj-diagram-error">${escapeHtml(String(error))}</pre>` +
+        `<pre class="jj-diagram-source">${escapeHtml(source)}</pre>`;
+    }
+  })();
+}
+
 /**
- * Hydrates pending diagram placeholders under `root`. Returns a cleanup that
- * cancels in-flight jobs and disposes ECharts instances + resize observers.
+ * Hydrates diagram placeholders under `root`. The job survives React
+ * StrictMode's immediate effect re-run; cleanup only disposes chart instances
+ * once their placeholder has actually been removed from the document (or its
+ * html has been replaced by a re-render).
  */
 export function hydrateDiagramBlocks(root: HTMLElement): () => void {
   const nodes = Array.from(
-    root.querySelectorAll<HTMLElement>('[data-jj-diagram][data-jj-state="pending"]'),
+    root.querySelectorAll<HTMLElement>(
+      '[data-jj-diagram][data-jj-state="pending"], [data-jj-diagram][data-jj-state="rendering"]',
+    ),
   );
-  if (nodes.length === 0) return () => undefined;
-  let cancelled = false;
-  const cleanups: Array<() => void> = [];
-
-  void (async () => {
-    for (const element of nodes) {
-      if (cancelled || !element.isConnected) continue;
-      const kind = element.dataset.jjDiagram as DiagramKind;
-      let source = '';
-      try {
-        source = decodeURIComponent(element.dataset.jjSource ?? '');
-        element.dataset.jjState = 'rendering';
-        if (kind === 'flowchart') {
-          await renderFlowchart(element, source);
-        } else {
-          const cleanup = await renderChart(element, source);
-          cleanups.push(cleanup);
-          if (cancelled) cleanup();
-        }
-        if (!cancelled) element.dataset.jjState = 'ready';
-      } catch (error) {
-        if (cancelled) continue;
-        element.dataset.jjState = 'error';
-        element.innerHTML =
-          `<div class="jj-diagram-error-title">${
-            kind === 'flowchart' ? '流程图' : '图表'
-          }渲染失败</div><pre class="jj-diagram-error">${escapeHtml(String(error))}</pre>` +
-          `<pre class="jj-diagram-source">${escapeHtml(source)}</pre>`;
-      }
+  const handled: HTMLElement[] = [];
+  for (const element of nodes) {
+    const existing = activeHydrations.get(element);
+    if (existing) {
+      // Another effect run already started this placeholder; just share it.
+      handled.push(element);
+      continue;
     }
-  })();
+    if (element.dataset.jjState !== 'pending') continue;
+    let source = '';
+    try {
+      source = decodeURIComponent(element.dataset.jjSource ?? '');
+    } catch {
+      source = element.dataset.jjSource ?? '';
+    }
+    startHydration(element, element.dataset.jjDiagram as DiagramKind, source);
+    handled.push(element);
+  }
 
   return () => {
-    cancelled = true;
-    for (const cleanup of cleanups) {
-      try {
-        cleanup();
-      } catch {
-        // ignore chart disposal error
+    if (handled.length === 0) return;
+    // Defer until after React has committed the DOM update. A dev StrictMode
+    // fake cleanup keeps the element connected and must not dispose the chart;
+    // a real unmount / html replacement disconnects it and should release it.
+    queueMicrotask(() => {
+      for (const element of handled) {
+        if (!element.isConnected) disposeActiveHydration(element);
       }
-    }
+    });
   };
 }

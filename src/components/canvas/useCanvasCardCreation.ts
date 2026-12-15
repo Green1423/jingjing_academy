@@ -6,8 +6,20 @@ import {
   buildFlowchartBlock,
   type FlowchartNodeKind,
 } from '@/utils/flowchartCatalog';
-import { CHART_TEMPLATES, buildChartBlock, type ChartTemplateId } from '@/utils/chartTemplates';
+import type { ChartSpec, ChartType } from '@/utils/chartTemplates';
 import type { TypedCardKind } from './types';
+
+const CHART_CARD_WIDTH = 520;
+const CHART_CARD_HEIGHT = 380;
+/** Keep click-placed cards away from the canvas origin so their title bar stays reachable. */
+const CHART_CARD_SAFE_MARGIN = 24;
+const CHART_TYPE_LABELS: Record<ChartType, string> = {
+  bar: '柱状图',
+  line: '折线图',
+  area: '面积图',
+  pie: '饼图',
+  scatter: '散点图',
+};
 
 interface UseCanvasCardCreationParams {
   cardCount: number;
@@ -170,12 +182,28 @@ export function useCanvasCardCreation({
     [mutateDocument, setEditingCardId, showToast],
   );
 
-  const addChartCard = useCallback(
-    (templateId: ChartTemplateId) => {
-      const template = CHART_TEMPLATES.find((item) => item.id === templateId) ?? CHART_TEMPLATES[0];
+  const addChartCardFromSpec = useCallback(
+    (spec: ChartSpec, position?: { x: number; y: number }) => {
       const id = `chart-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
+      const typeLabel = CHART_TYPE_LABELS[spec.type] || '图表';
+      const title = `图表 · ${spec.title?.trim() || typeLabel}`;
+      const markdown = '```chart\n' + JSON.stringify(spec, null, 2) + '\n```';
       mutateDocument((d) => {
         const n = d.cards.length;
+        // Center the card on the clicked canvas point; fall back to a stagger
+        // when the builder is opened without a wire position.
+        const x = position
+          ? Math.max(
+              CHART_CARD_SAFE_MARGIN,
+              Math.round(position.x - CHART_CARD_WIDTH / 2),
+            )
+          : 140 + (n % 2) * 580;
+        const y = position
+          ? Math.max(
+              CHART_CARD_SAFE_MARGIN,
+              Math.round(position.y - CHART_CARD_HEIGHT / 2),
+            )
+          : 120 + Math.floor(n / 2) * 420;
         return {
           ...d,
           cards: [
@@ -183,12 +211,12 @@ export function useCanvasCardCreation({
             {
               id,
               kind: 'note',
-              title: `图表 · ${template.label}`,
-              x: 140 + (n % 2) * 580,
-              y: 120 + Math.floor(n / 2) * 420,
-              width: 520,
-              height: 380,
-              markdown: buildChartBlock(templateId),
+              title,
+              x,
+              y,
+              width: CHART_CARD_WIDTH,
+              height: CHART_CARD_HEIGHT,
+              markdown,
               digestion: 'internalized',
               sourceAnchor: null,
               revealed: true,
@@ -197,10 +225,9 @@ export function useCanvasCardCreation({
           ],
         };
       });
-      setEditingCardId(id);
-      showToast(`已插入图表：${template.label}`);
+      showToast(`已插入图表：${spec.title?.trim() || typeLabel}`);
     },
-    [mutateDocument, setEditingCardId, showToast],
+    [mutateDocument, showToast],
   );
 
   // Support Ctrl+V pasting screenshots/images directly onto the canvas
@@ -228,5 +255,5 @@ export function useCanvasCardCreation({
     return () => window.removeEventListener('paste', onPaste);
   }, [addImageFilesToCanvas]);
 
-  return { addTypedCard, addImageFilesToCanvas, addFlowchartCard, addChartCard };
+  return { addTypedCard, addImageFilesToCanvas, addFlowchartCard, addChartCardFromSpec };
 }

@@ -6,7 +6,7 @@
 > 接手工作副本：`D:\Projects\jingjing_academy`
 > 依据：源码通读 + 本机实际构建/测试验证；未做真机 UI、Android 安装包和真实模型调用的端到端验证。
 >
-> 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11–§19 与附录 B 为准。
+> 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11–§20 与附录 B 为准。
 
 ---
 
@@ -924,6 +924,45 @@ cargo +stable-x86_64-pc-windows-gnu test --workspace --locked
 - Playwright headless Edge 验证：note 舞台 `笔记文件` 与 `+ 新建 .md` 不再出现；点流程图触发器显示六种节点（开始/结束、节点、判定、子流程、输入/输出、连接线），选择「判定」后源码插入完整 ```flowchart 块，`.md-note-preview` 渲染 `.jj-diagram-flowchart` 的 svg；选择「柱状图」模板后 ```chart 块插入、`.jj-diagram-chart` 出现 svg；canvas 普通笔记卡中添加 flowchart+chart markdown 后两者都渲染（MathMarkdown hydrate）；画布工具栏触发器实际点击「子流程」生成 `流程图 · 子流程` note 卡并自动打开 NoteEditorModal，随后插入「饼图」卡也成功；`updateSessionNote` 外部替换 note（模拟 AI）后 textarea 自动采用新内容（AI 生成同步 UI 验收）。控制台只有既有的 404 favicon 错误；Mermaid/ECharts 运行在 headless 均无 pageerror。
 - Tauri dev 实机（CSP）也验证：新建 Markdown 笔记后打开流程图菜单（六种标准符号 + 说明），插入「判定」后 Mermaid SVG 在预览中正常渲染；再打开图表菜单插入「柱状图」，ECharts SVG 在预览中正常渲染；左侧只剩大纲。smoke 后 kill dev watcher 并恢复 `.tmp/dev-vault-before-round10`（sessions=1 notes=0）。
 - 限制：Mermaid/ECharts 在 dev 中按需动态加载；首次加载可能较慢（测试显示 3–6 秒量级，状态会显示正在渲染）。流程图为 Mermaid 源码编辑+模板，不是自由拖拽画布；图表的自定义数据用 JSON 源码编辑（无独立数据表格 UI）；框选返图旧版仍不支持 KaTeX（§18 限制保留）。流程图为节点模板+源码编辑（不是点击后在画布任意位置连续拖画每个节点）；所有导出 ZIP 的 notes 仍包含这些 fence 源码。
+
+---
+
+## 20. 第十轮：Markdown 代码提示、图表构建器与 1.0.0-rc1 打包（2026-12-16）
+
+### 20.1 版本与产物
+- 版本升至 **1.0.0-rc1**：`package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` workspace、`src-tauri/Cargo.lock`；Android 生成配置版本名 `1.0.0-rc1` / versionCode **1000000**（Tauri CLI 构建时会把手改的 `src-tauri/gen/android/app/tauri.properties` 重新写成该值）。
+- `release/`（被 gitignore，构建产物不提交）：`鲸鲸大学堂_1.0.0-rc1_x64-setup.exe`（NSIS，14,351,858 B / 13.69 MiB）、`JingjingAcademy_1.0.0-rc1_arm64.deb`（16,956,632 B / 16.17 MiB，dpkg 元数据 Package=jingjing-academy, Version=1.0.0-rc1, Architecture=arm64，ELF aarch64）、`鲸鲸大学堂_1.0.0-rc1_arm64.apk`（74,259,102 B；package com.jingjing.academy, versionName 1.0.0-rc1, versionCode 1000000, native-code 仅 arm64-v8a）。Windows 只出 NSIS 安装包：MSI/WiX 明确拒绝非纯数字的预发布标识（`rc1`），`pnpm tauri build --bundles nsis` 是当前 rc 版本正确构建方式。
+- Android 构建命令（PowerShell）：设置 `ANDROID_HOME=%LOCALAPPDATA%\Android\Sdk`、`ANDROID_SDK_ROOT`、`NDK_HOME=%ANDROID_HOME%\ndk\28.2.13676358`、`JAVA_HOME=C:\Program Files\Java\jdk-27`，`pnpm tauri android build --target aarch64 --apk --ci`。**必须临时把 `src-tauri/Cargo.toml` 的 crate-type 改为 `["staticlib", "cdylib", "rlib"]`**，构建完立即还原 `["rlib"]`（MinGW 桌面 PE 导出序号限制）。APK 的 Gradle release 签名配置用的是 Android debug keystore（证书 CN=Android Debug）；这是可安装的 rc 预览包，正式分发前需换成自己的 release keystore。
+- Android 构建环境踩坑：Windows 下 cargo registry 里的插件 build script 需要把 `tauri-api` 复制到 `...\.cargo\registry\src\...\tauri-plugin-*\android\.tauri\tauri-api`，但该环境里的子进程（Rust/Java）对 `C:\Users\...\.cargo` 目录写入会 PermissionDenied。构建时把 `tauri-2.13.1\mobile\android`（223 files）用 PowerShell 复制到三个插件的上述目录，并在本机 registry 的 `tauri-plugin-2.8.1\src\build\mobile.rs` 给 `copy_folder()` 加 `if target.exists() { return Ok(()); }`，再 `cargo clean -p tauri-plugin --target aarch64-linux-android --release`；Gradle Kotlin daemon 仍会报 `Could not close incremental caches ...\.cargo\...` 警告，但 fallback 编译成功生成 APK。**这些是构建机本地 registry 的 workaround，未改仓库**；若下次 Android 构建重新生成/覆盖了插件副本，要重复。
+- 已用 `adb -s 407a2949 install -r release\鲸鲸大学堂_1.0.0-rc1_arm64.apk` → `Success`；`dumpsys package com.jingjing.academy` 确认 versionName=1.0.0-rc1 / versionCode=1000000 / lastUpdateTime 2026-12-16 00:55:14；OPD2404（arm64-v8a，Android 17）上进程 pid 存在且 `mFocusedApp=...com.jingjing.academy/.MainActivity`，但抓取时平板已锁屏/NotificationShade 在前，未用 PIN 解锁做视觉验收（安装本身成功）。
+- Linux ARM64 构建：导入 `.tmp/ubuntu-wsl-rootfs.tar.gz` 为 WSL2 发行版 `JingjingBuild`（Ubuntu 22.04 x86_64，位于 `.tmp/wsl-jingjing-build/disk`，未提交）；/root/jingjing-build-env.sh 设置 Rust aarch64 target、gcc-aarch64-linux-gnu 交叉链接、`PKG_CONFIG_ALLOW_CROSS=1`、arm64 `pkg-config` search path、Node 22 + pnpm 11.23.0。仓库复制到 WSL `/root/jingjing_academy`（排除 node_modules/.tmp/src-tauri/target/dist/.git），`pnpm install --frozen-lockfile` 后运行 `pnpm tauri build --target aarch64-unknown-linux-gnu --bundles deb --config tauri.linux-build.json`；`tauri.linux-build.json` 只把 productName override 为 `JingjingAcademy` 以避开中文 deb package 名的无效性问题（window title 仍由配置里的 `鲸鲸大学堂` 控制）。Deb 已用 `file`/`dpkg-deb -f` 检查，未在真实 ARM64 Linux 机器上运行。构建日志在 `.tmp/tauri-build-linux-tail.log`（最终成功）、WSL `/root/linux-build.log`。
+
+### 20.2 Markdown 编辑器代码提示
+- 新 `src/utils/markdownCompletions.ts`（纯函数，易测）：`detectFenceContext()` + `getMarkdownCompletions(markdown, caret, {manual})`，返回 `{context, scopeLabel, items, replaceStart, replaceEnd}`；每条有 label/detail/insertText 及可选 placeholder selection。新 `NoteEditorView` 状态/弹层：光标旁测量定位、翻转/限高、输入触发、`Ctrl+Space` 或状态栏「Ctrl+Space 代码提示」按钮手动打开；↑↓光条循环、Enter/Tab 接受、Esc 关闭、鼠标 mousedown preventDefault 不失焦、方向/Home/End/PageUp/PageDown 关闭、IME composing guard；接受编辑同样走 `setMarkdown` 保留 debounce/pending/外同步逻辑；toolbar action 与切换笔记 dismiss。
+- Markdown 提示：行首 `#`~`######`、`-` `*` `+` 列表、任务项、有序列表、`>` 引用、`**` `~~` 反引号、`$$`/`$`、单独 `|` 表格、```/~~~ 围栏（含 ts/flowchart/chart 等语言）、链接/图片语法；关闭标记参数校验；普通代码围栏内不弹 Markdown 语法提示。
+- 流程图块（flowchart/mermaid）：行首/箭头后输入节点 id 后提示六种形状 `S([开始])`、`[处理步骤]`、`{条件判断?}`、`[[子流程]]`、`[/输入输出/]`、`((连接点))`；`flowchart`/`graph` 提示方向 TD/LR/BT/RL，`subgraph` 片段，箭头 `-->`、`-->|是|`、`---`、`-.->`、`==>` 等，带 snippet 示例。
+- 图表块（chart/echarts）：在字符串中提示 JSON 键（顶层 type/title/labels/series，series item name/data；已存在键会过滤；自动判断末尾逗号）；`"type": ` 后提示 5 个类型值 bar/line/area/pie/scatter；title/name/labels/data/series 值模板提示；空 chart fence 可给骨架。代码围栏内不弹普通 Markdown 提示。修复了自己 autosave flush 把打开中的提示框 dismiss 的 bug：外同步 effect 在 `incoming === draft` 时只更新 lastSyncedMarkdownRef，不替换/不 dismiss；真正外部（AI）覆盖仍采用并以 dismiss。
+
+### 20.3 画布图表工具与 ChartBuilderModal
+- InkToolbar（笔/橡皮一栏）现在显示：FlowchartInsertPopover（Workflow 图标，title「插入流程图 / 流程图节点」；六种标准节点选择后生成 Mermaid note 卡并打开原 NoteEditorModal）+ 相邻 **图表工具按钮**（ChartColumnBig，title/aria-label「图表工具（点击画布添加图表）」，aria-pressed active 样式）。CanvasToolbar 新 props `chartToolActive` / `onActivateChartTool`；不再使用 ChartTemplatePopover（该组件仍供 NoteEditorView 插入图表模板）。
+- CanvasWorkspace 本地 `chartToolActive`/chartClickAnchor：激活工具时强制 inkConfig.activeTool='pointer'；任何 inkConfig 工具变化/新增文字卡/图片/流程图插入/Escape 都取消激活；ReactFlow `onPaneClick` 用 `useReactFlow().screenToFlowPosition({x:event.clientX,y:event.clientY})` 保存点击位置并打开 ChartBuilderModal；带底部提示条和 crosshair cursor class（`.chart-tool-armed .react-flow__pane{cursor:crosshair!important}`）。取消/X/Esc/插入都会关闭并 disarmed。
+- 新 `src/components/diagram/ChartBuilderModal.tsx`（Radix Dialog，约 min(980px,96vw)，max-h 90dvh）：5 种样式卡（柱状/折线/面积/饼/散点）、标题 input、加载模板 select（CHART_TEMPLATES 重填）、可编辑数据表：pie labels+第一 series 值；bar/line/area 类别行 + 多系列列（加/删行、加/删系列）；scatter X/Y 点（加/删点）；数字校验与无效单元格高亮；debounced 预览用 `MarkdownNotePreview` + chart fence（实时 ECharts）。数据有效才允许「插入图表」。
+- 新 `useCanvasCardCreation.addChartCardFromSpec(spec, position?)`：不再用模板 id 的 `addChartCard`；创建普通 note `CanvasCard`（520×380，markdown 为 chart fence，title `图表 · <spec.title || 类型名>`，x/y 以点击位置为中心并限制在安全范围；无位置时 staggered fallback），`setEditingCardId` **不调用**（不同于 flowchart），保留 canvas 卡片原功能。插入后 ChartBuilderModal 关闭且 tool disarm；卡片通过 MathMarkdown hydrate 出图。
+- 原生 flowchart 节点模板/源码编辑仍保留，未做拖拽画布节点；chart 数据不再只能编辑 JSON：画布图表工具走可视化数据表/模板/预览。Markdown 中直接插入的 chart fence 仍通过 JSON 源码编辑（有代码提示）。
+
+### 20.4 Mermaid 美化和 hydration 稳定性
+- `diagramRuntime.ts` Mermaid 配置改 `theme:'base'` + CSS token 的 themeVariables（fill 用 `--md-sys-color-surface-container-high`，边框/线用 `--md-sys-color-primary`，文字用 `--md-sys-color-on-surface`，edge label 用 surface-container 等；浅色 surface 背景时回落 `theme:'default'`），`flowchart` 参数 curve basis、nodeSpacing 34、rankSpacing 52、padding 15；节点实际渲染色为深灰填充 `rgb(40,42,44)` + 蓝紫边框，和 app 深色一致。
+- **重要修复**：开发模式 `<React.StrictMode>` 会 mount effect twice，旧 `hydrateDiagramBlocks` 在第一次 effect cleanup 时取消 in-flight job，placeholder 已设为 rendering 导致第二次 effect 只扫 pending 把它漏掉（页面首个图表空白）。现在用 WeakMap `activeHydrations` 按 element 去重：`hydrateDiagramBlocks` 扫 pending+rendering 并复用同 job；`startHydration` 只在真正完成/出错时置 ready/error；返回 cleanup 用 `queueMicrotask` 检查 `element.isConnected`，断开才 dispose chart（StrictMode fake cleanup 节点仍连接，保留）。修后 chart-only 的 canvas 卡、builder 预览、笔记预览都能 `chart:ready:true`。
+
+### 20.5 本轮验证
+- `pnpm exec tsc --noEmit` 通过；`pnpm build` 通过（Mermaid/ECharts 动态 chunk >500kB 警告为预期）；`cargo check --workspace --locked --tests` 0 warning；`cargo test --workspace --locked` **104 passed / 0 failed / 2 ignored**（本轮无新 Rust 单测；版本/bump后锁文件已更新）。
+- Playwright headless Edge：画布图表工具按钮 aria-pressed active；点击空白 pane 打开 dialog（含 5 样式/模板/表格/预览）；替换标题与行数据后 dialog 内 `.jj-diagram-chart svg` ready；点「插入图表」后 dialog 关闭、`doc.cards` 增加 `图表 · 自动测试柱状图` 且 markdown 含自定义标题；canvas 上 chart-only 卡 `chart:ready:true`；Mermaid 主题截图看到六种形状与带标签箭头；Markdown `#` 触发标题提示，flowchart 末尾 `Ctrl+Space` 提示六种节点并可 Enter 接受为 `S([开始])`（修复 autosave dismiss 后 900ms 仍存在），chart `"type": "` 后提示 bar/line/area/pie/scatter；外部 `updateSessionNote` 仍能覆盖编辑器内容。控制台无新错误（仅既有 404 favicon）。
+- 构建产物已产出并经 apk metadata/签名、deb metadata/`file`、NSIS 成功日志验证；平板安装 `Success` + dumpsys 版本确认（见 20.1）。
+
+### 20.6 已知限制 / 后续
+- 代码提示是静态 catalog，不是完整 parser/LSP；不校验整个 Mermaid/JSON 合法性，chart 不完整时预览会出现既有「渲染失败」红框（输入过程中可能短暂出现，补全后自恢复）。内嵌围栏语言的自动触发只覆盖已列举触发模式，其余可 Ctrl+Space/状态栏按钮手动打开。
+- ChartBuilderModal 插入的是普通 note 卡（非可拖拽专用图节点）；chart fence 没有 UI 反解析回 builder（JSON 为单一数据源）；散点支持多 series X/Y 点，其他类型多系列列。图表卡不自动打开 NoteEditorModal，双击/编辑仍可改原 markdown。
+- rc 版本：Windows 仅 NSIS（MSI/WiX 不支持非纯数字预发布）、Android APK 用 debug keystore 签名、Linux deb 的 productName 是 ASCII override 的 JingjingAcademy（应用标识/标题配置未变），且 Linux ARM64 未在硬件上运行。`release/` 产物未纳入 git。
 
 ---
 

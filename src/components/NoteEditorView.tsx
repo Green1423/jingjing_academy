@@ -11,6 +11,7 @@ import {
   Heading3,
   ImagePlus,
   Italic,
+  Lightbulb,
   Link2,
   List,
   ListChecks,
@@ -37,9 +38,135 @@ import { FlowchartInsertPopover } from '@/components/diagram/FlowchartInsertPopo
 import { ChartTemplatePopover } from '@/components/diagram/ChartTemplatePopover';
 import { buildFlowchartBlock } from '@/utils/flowchartCatalog';
 import { buildChartBlock } from '@/utils/chartTemplates';
+import {
+  getMarkdownCompletions,
+  type MarkdownCompletionItem,
+  type MarkdownCompletionResult,
+} from '@/utils/markdownCompletions';
 import type { MarkdownNote } from '@/types/models';
 
 type EditorMode = 'edit' | 'split' | 'preview';
+
+interface CompletionPlacement {
+  left: number;
+  top?: number;
+  bottom?: number;
+  maxHeight: number;
+}
+
+interface CompletionState extends MarkdownCompletionResult {
+  index: number;
+  caret: number;
+  placement: CompletionPlacement;
+}
+
+interface CaretPoint {
+  top: number;
+  bottom: number;
+  left: number;
+  height: number;
+}
+
+/**
+ * Measure the caret with a hidden mirror that copies the textarea's font,
+ * wrapping width and padding. Falls back to a monospace estimate if layout
+ * metrics are unavailable. Coordinates are relative to the textarea's box.
+ */
+function measureCaretPoint(textarea: HTMLTextAreaElement, value: string, caret: number): CaretPoint {
+  const style = window.getComputedStyle(textarea);
+  const lineHeight = Number.parseFloat(style.lineHeight) || 24.3;
+  const paddingTop = Number.parseFloat(style.paddingTop) || 0;
+  const paddingLeft = Number.parseFloat(style.paddingLeft) || 0;
+  const paddingRight = Number.parseFloat(style.paddingRight) || 0;
+  const pos = Math.max(0, Math.min(caret, value.length));
+  const before = value.slice(0, pos);
+  const newline = before.lastIndexOf('\n');
+  const lineIndex = (before.match(/\n/g) ?? []).length;
+  const column = before.length - newline - 1;
+  const charWidth = (Number.parseFloat(style.fontSize) || 13.5) * 0.58;
+  const fallback: CaretPoint = {
+    top: paddingTop + lineIndex * lineHeight - textarea.scrollTop,
+    bottom: paddingTop + (lineIndex + 1) * lineHeight - textarea.scrollTop,
+    left: paddingLeft + column * charWidth - textarea.scrollLeft,
+    height: lineHeight,
+  };
+  if (typeof document === 'undefined' || !textarea.isConnected) return fallback;
+  let mirror: HTMLDivElement | null = null;
+  try {
+    mirror = document.createElement('div');
+    const copy = [
+      'font-family',
+      'font-size',
+      'font-weight',
+      'font-style',
+      'font-variant',
+      'line-height',
+      'letter-spacing',
+      'word-spacing',
+      'text-transform',
+      'text-indent',
+      'word-break',
+      'overflow-wrap',
+      'tab-size',
+    ];
+    for (const property of copy) mirror.style.setProperty(property, style.getPropertyValue(property));
+    mirror.style.position = 'fixed';
+    mirror.style.top = '0';
+    mirror.style.left = '0';
+    mirror.style.visibility = 'hidden';
+    mirror.style.pointerEvents = 'none';
+    mirror.style.boxSizing = 'content-box';
+    mirror.style.padding = '0';
+    mirror.style.margin = '0';
+    mirror.style.border = '0';
+    mirror.style.width = `${Math.max(0, textarea.clientWidth - paddingLeft - paddingRight)}px`;
+    mirror.style.height = 'auto';
+    mirror.style.whiteSpace = 'pre-wrap';
+    mirror.style.overflowWrap = style.overflowWrap || 'break-word';
+    mirror.appendChild(document.createTextNode(value.slice(0, pos)));
+    const marker = document.createElement('span');
+    marker.textContent = value.slice(pos) || '\u200b';
+    mirror.appendChild(marker);
+    document.body.appendChild(mirror);
+    const top = paddingTop + marker.offsetTop - textarea.scrollTop;
+    const left = paddingLeft + marker.offsetLeft - textarea.scrollLeft;
+    const height = marker.offsetHeight || lineHeight;
+    return { top, bottom: top + height, left, height };
+  } catch {
+    return fallback;
+  } finally {
+    mirror?.remove();
+  }
+}
+
+function computeCompletionPlacement(
+  wrapper: HTMLElement,
+  textarea: HTMLTextAreaElement,
+  value: string,
+  caret: number,
+): CompletionPlacement {
+  const width = wrapper.clientWidth;
+  const height = wrapper.clientHeight;
+  const point = measureCaretPoint(textarea, value, caret);
+  const popupWidth = Math.min(320, Math.max(160, width - 16));
+  const left = Math.max(8, Math.min(point.left - 4, Math.max(8, width - popupWidth - 8)));
+  const gap = 4;
+  const spaceBelow = height - point.bottom - gap;
+  const spaceAbove = point.top - gap;
+  const preferredHeight = 288;
+  if (spaceBelow >= 160 || spaceBelow >= spaceAbove) {
+    return {
+      left,
+      top: Math.max(8, point.bottom + gap),
+      maxHeight: Math.max(96, Math.min(preferredHeight, spaceBelow)),
+    };
+  }
+  return {
+    left,
+    bottom: Math.max(8, height - point.top + gap),
+    maxHeight: Math.max(96, Math.min(preferredHeight, spaceAbove)),
+  };
+}
 
 function normalizeNoteFileName(raw: string, fallback: string): string {
   const base = (raw.trim() || fallback).replace(/[\\/:*?"<>|\r\n]+/g, '_').slice(0, 120);
@@ -99,12 +226,25 @@ export const NoteEditorView: React.FC = () => {
   const [showOutline, setShowOutline] = useState(true);
   const [zenMode, setZenMode] = useState(false);
   const [saved, setSaved] = useState(true);
+  const [completion, setCompletionState] = useState<CompletionState | null>(null);
+  const completionRef = useRef<CompletionState | null>(null);
+  const editorWrapRef = useRef<HTMLDivElement>(null);
+  const completionListRef = useRef<HTMLDivElement>(null);
+  const composingRef = useRef(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const previewRef = useRef<HTMLDivElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const timerRef = useRef<number | null>(null);
   const pendingRef = useRef<{ noteId: string; markdown: string } | null>(null);
   const lastSyncedMarkdownRef = useRef(activeNote?.markdown ?? '');
+
+  const updateCompletion = useCallback((next: CompletionState | null) => {
+    completionRef.current = next;
+    setCompletionState(next);
+  }, []);
+  const dismissCompletion = useCallback(() => {
+    updateCompletion(null);
+  }, [updateCompletion]);
 
   const flushPending = useCallback(() => {
     if (timerRef.current !== null) {
@@ -125,11 +265,12 @@ export const NoteEditorView: React.FC = () => {
 
   useEffect(() => {
     flushPending();
+    dismissCompletion();
     lastSyncedMarkdownRef.current = activeNote?.markdown ?? '';
     setDraft(activeNote?.markdown ?? '');
     setFileNameDraft(activeNote?.fileName ?? '');
     setSaved(true);
-  }, [activeNote?.id, flushPending]);
+  }, [activeNote?.id, flushPending, dismissCompletion]);
 
   // AI tools (markdown_note_upsert) / other windows can replace the active
   // note while it is still open; adopt that content unless local edits are
@@ -138,17 +279,38 @@ export const NoteEditorView: React.FC = () => {
     const incoming = activeNote?.markdown ?? '';
     if (incoming === lastSyncedMarkdownRef.current) return;
     lastSyncedMarkdownRef.current = incoming;
-    if (!pendingRef.current && saved) setDraft(incoming);
-  }, [activeNote?.markdown, saved]);
+    if (!pendingRef.current && saved) {
+      // Our own debounce flush just moved the local draft into the store.
+      // That is not an external edit: don't replace the draft or dismiss an
+      // open completion popup for it.
+      if (incoming === draft) return;
+      setDraft(incoming);
+      dismissCompletion();
+    }
+  }, [activeNote?.markdown, saved, draft, dismissCompletion]);
 
   useEffect(() => {
     if (!zenMode) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setZenMode(false);
+      if (e.key === 'Escape' && !completionRef.current) setZenMode(false);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [zenMode]);
+
+  const completionOpen = completion !== null;
+  useEffect(() => {
+    if (!completionOpen) return;
+    const closeOnResize = () => dismissCompletion();
+    window.addEventListener('resize', closeOnResize);
+    return () => window.removeEventListener('resize', closeOnResize);
+  }, [completionOpen, dismissCompletion]);
+
+  useEffect(() => {
+    if (!completion) return;
+    const active = completionListRef.current?.children.item(completion.index) as HTMLElement | undefined;
+    active?.scrollIntoView?.({ block: 'nearest' });
+  }, [completion]);
 
   const outline = useMemo(() => extractMarkdownOutline(draft), [draft]);
 
@@ -168,12 +330,65 @@ export const NoteEditorView: React.FC = () => {
     );
   }
 
+  const openCompletionAt = (
+    value: string,
+    caret: number,
+    manual: boolean,
+    el: HTMLTextAreaElement,
+  ) => {
+    const wrap = editorWrapRef.current;
+    const result = getMarkdownCompletions(value, caret, { manual });
+    if (!wrap || !result || result.items.length === 0) {
+      updateCompletion(null);
+      return;
+    }
+    const placement = computeCompletionPlacement(wrap, el, value, caret);
+    updateCompletion({ ...result, index: 0, caret, placement });
+  };
+
+  const repositionCompletion = (el: HTMLTextAreaElement) => {
+    const current = completionRef.current;
+    const wrap = editorWrapRef.current;
+    if (!current || !wrap) return;
+    const placement = computeCompletionPlacement(wrap, el, el.value, current.caret);
+    updateCompletion({ ...current, placement });
+  };
+
+  const openManualCompletion = () => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.focus();
+    const caret = el.selectionStart ?? draft.length;
+    openCompletionAt(el.value, caret, true, el);
+  };
+
   const setMarkdown = (next: string) => {
+    dismissCompletion();
     setDraft(next);
     setSaved(false);
     pendingRef.current = { noteId: activeNote.id, markdown: next };
     if (timerRef.current !== null) window.clearTimeout(timerRef.current);
     timerRef.current = window.setTimeout(flushPending, 450);
+  };
+
+  const acceptCompletion = (item: MarkdownCompletionItem) => {
+    const current = completionRef.current;
+    if (!current) return;
+    const start = Math.max(0, Math.min(current.replaceStart, draft.length));
+    const end = Math.max(start, Math.min(current.replaceEnd, draft.length));
+    const next = draft.slice(0, start) + item.insertText + draft.slice(end);
+    const fallback = item.insertText.length;
+    const selStart = start + (item.selectStart ?? fallback);
+    const selEnd = start + (item.selectEnd ?? item.selectStart ?? fallback);
+    dismissCompletion();
+    setMarkdown(next);
+    window.requestAnimationFrame(() => {
+      const area = textareaRef.current;
+      if (!area) return;
+      area.focus();
+      const max = next.length;
+      area.setSelectionRange(Math.min(selStart, max), Math.min(Math.max(selEnd, selStart), max));
+    });
   };
 
   const commitFileName = () => {
@@ -276,7 +491,49 @@ export const NoteEditorView: React.FC = () => {
     insertBlock('| 列 1 | 列 2 | 列 3 |\n| --- | --- | --- |\n| 内容 | 公式 $x^2$ | 内容 |\n');
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    const native = e.nativeEvent;
+    if (composingRef.current || native.isComposing || native.keyCode === 229) return;
     const mod = e.ctrlKey || e.metaKey;
+    if (mod && (e.code === 'Space' || e.key === ' ' || e.key === 'Spacebar')) {
+      e.preventDefault();
+      e.stopPropagation();
+      const el = e.currentTarget;
+      const caret = el.selectionStart ?? draft.length;
+      openCompletionAt(el.value, caret, true, el);
+      return;
+    }
+    const open = completionRef.current;
+    if (open) {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        e.stopPropagation();
+        const direction = e.key === 'ArrowDown' ? 1 : -1;
+        const index = (open.index + direction + open.items.length) % open.items.length;
+        updateCompletion({ ...open, index });
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        native.stopImmediatePropagation();
+        dismissCompletion();
+        return;
+      }
+      if (
+        (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) &&
+        !e.altKey &&
+        !e.ctrlKey &&
+        !e.metaKey
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        acceptCompletion(open.items[open.index]);
+        return;
+      }
+      if (['ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown'].includes(e.key)) {
+        dismissCompletion();
+      }
+    }
     if (mod && e.key.toLowerCase() === 's') {
       e.preventDefault();
       flushPending();
@@ -369,7 +626,10 @@ export const NoteEditorView: React.FC = () => {
         zenMode ? 'fixed inset-0 z-50' : 'w-full h-full min-h-0 min-w-0'
       } flex flex-col bg-[var(--md-sys-color-surface)] overflow-hidden`}
     >
-      <div className="shrink-0 flex flex-wrap items-center gap-2 px-3 md:px-4 py-2.5 border-b border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-lowest)]">
+      <div
+        onClickCapture={() => dismissCompletion()}
+        className="shrink-0 flex flex-wrap items-center gap-2 px-3 md:px-4 py-2.5 border-b border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-lowest)]"
+      >
         <div className="flex items-center gap-2 min-w-0 flex-1">
           <NotebookPen className="w-4 h-4 text-[var(--md-sys-color-primary)] shrink-0" />
           <input
@@ -427,7 +687,10 @@ export const NoteEditorView: React.FC = () => {
         </div>
       </div>
 
-      <div className="shrink-0 flex flex-wrap items-center gap-0.5 px-3 md:px-4 py-1.5 border-b border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)]">
+      <div
+        onClickCapture={() => dismissCompletion()}
+        className="shrink-0 flex flex-wrap items-center gap-0.5 px-3 md:px-4 py-1.5 border-b border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)]"
+      >
         <ToolButton title="一级标题" onClick={() => applyHeading(1)}>
           <Heading1 className="w-3.5 h-3.5" />
         </ToolButton>
@@ -542,30 +805,134 @@ export const NoteEditorView: React.FC = () => {
 
         <div className={`flex-1 min-w-0 min-h-0 grid ${mode === 'split' ? 'grid-cols-1 lg:grid-cols-2' : 'grid-cols-1'}`}>
           {mode !== 'preview' && (
-            <textarea
-              ref={textareaRef}
-              value={draft}
-              onChange={(e) => setMarkdown(e.target.value)}
-              onKeyDown={onKeyDown}
-              onPaste={(e) => {
-                for (const item of Array.from(e.clipboardData?.items ?? [])) {
-                  if (!item.type.startsWith('image/')) continue;
-                  const file = item.getAsFile();
-                  if (file) {
-                    e.preventDefault();
-                    insertImageFile(file);
-                    break;
+            <div ref={editorWrapRef} className="relative h-full min-h-[220px] min-w-0">
+              <textarea
+                ref={textareaRef}
+                value={draft}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  const caret = e.target.selectionStart ?? next.length;
+                  setMarkdown(next);
+                  if (composingRef.current) return;
+                  const nativeInput = e.nativeEvent as InputEvent & { isComposing?: boolean };
+                  if (nativeInput.isComposing) return;
+                  openCompletionAt(next, caret, false, e.currentTarget);
+                }}
+                onKeyDown={onKeyDown}
+                onMouseDown={() => {
+                  if (completionRef.current) dismissCompletion();
+                }}
+                onBlur={() => dismissCompletion()}
+                onScroll={(e) => repositionCompletion(e.currentTarget)}
+                onCompositionStart={() => {
+                  composingRef.current = true;
+                  dismissCompletion();
+                }}
+                onCompositionEnd={() => {
+                  composingRef.current = false;
+                }}
+                onPaste={(e) => {
+                  for (const item of Array.from(e.clipboardData?.items ?? [])) {
+                    if (!item.type.startsWith('image/')) continue;
+                    const file = item.getAsFile();
+                    if (file) {
+                      e.preventDefault();
+                      insertImageFile(file);
+                      break;
+                    }
                   }
+                }}
+                spellCheck={false}
+                wrap="soft"
+                aria-label="Markdown 源码编辑器"
+                aria-autocomplete="list"
+                aria-expanded={completion !== null}
+                aria-controls={completion ? 'note-completion-list' : undefined}
+                aria-activedescendant={
+                  completion ? `note-completion-option-${completion.index}` : undefined
                 }
-              }}
-              spellCheck={false}
-              wrap="soft"
-              aria-label="Markdown 源码编辑器"
-              className={`w-full h-full min-h-[220px] resize-none outline-none bg-transparent px-4 md:px-5 py-4 font-mono text-jj-13-5 leading-[1.8] text-[var(--md-sys-color-on-surface)] caret-[var(--md-sys-color-primary)] overflow-y-auto whitespace-pre-wrap ${
-                mode === 'split' ? 'border-b lg:border-b-0 lg:border-r border-[var(--md-sys-color-outline-variant)]' : ''
-              }`}
-              placeholder="在这里写 Markdown 与 LaTeX 公式……"
-            />
+                className={`w-full h-full min-h-[220px] resize-none outline-none bg-transparent px-4 md:px-5 py-4 font-mono text-jj-13-5 leading-[1.8] text-[var(--md-sys-color-on-surface)] caret-[var(--md-sys-color-primary)] overflow-y-auto whitespace-pre-wrap ${
+                  mode === 'split' ? 'border-b lg:border-b-0 lg:border-r border-[var(--md-sys-color-outline-variant)]' : ''
+                }`}
+                placeholder="在这里写 Markdown 与 LaTeX 公式……"
+              />
+              {completion && (
+                <div
+                  onMouseDown={(e) => e.preventDefault()}
+                  style={{
+                    left: completion.placement.left,
+                    top: completion.placement.top,
+                    bottom: completion.placement.bottom,
+                    maxHeight: completion.placement.maxHeight,
+                  }}
+                  className="absolute z-30 flex w-80 max-w-[calc(100%-1rem)] flex-col overflow-hidden rounded-xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)] shadow-2xl"
+                >
+                  <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--md-sys-color-outline-variant)] px-2.5 py-1.5">
+                    <span className="text-jj-10 font-semibold text-[var(--md-sys-color-primary)]">
+                      {completion.scopeLabel}
+                    </span>
+                    <span className="truncate text-jj-10 text-[var(--md-sys-color-on-surface-variant)]">
+                      ↑↓ 选择 · Enter/Tab 插入 · Esc 关闭
+                    </span>
+                  </div>
+                  <div
+                    ref={completionListRef}
+                    id="note-completion-list"
+                    role="listbox"
+                    aria-label="代码提示"
+                    className="min-h-0 flex-1 overflow-y-auto p-1"
+                  >
+                    {completion.items.map((item, idx) => {
+                      const active = idx === completion.index;
+                      return (
+                        <button
+                          key={item.id}
+                          id={`note-completion-option-${idx}`}
+                          type="button"
+                          role="option"
+                          aria-selected={active}
+                          tabIndex={-1}
+                          title={item.insertText}
+                          data-completion-index={idx}
+                          onMouseDown={(e) => e.preventDefault()}
+                          onMouseEnter={() => {
+                            if (!active) updateCompletion({ ...completion, index: idx });
+                          }}
+                          onClick={() => acceptCompletion(item)}
+                          className={`flex w-full flex-col items-start gap-0.5 rounded-lg px-2 py-1.5 text-left transition-colors ${
+                            active
+                              ? 'bg-[var(--md-sys-color-secondary-container)] text-[var(--md-sys-color-on-secondary-container)]'
+                              : 'text-[var(--md-sys-color-on-surface)] hover:bg-[var(--md-sys-color-surface-container-highest)]'
+                          }`}
+                        >
+                          <span className="flex w-full items-baseline justify-between gap-2">
+                            <span className="truncate text-jj-12 font-medium">{item.label}</span>
+                            <span
+                              className={`shrink-0 truncate text-jj-10 ${
+                                active
+                                  ? 'text-[var(--md-sys-color-on-secondary-container)]'
+                                  : 'text-[var(--md-sys-color-on-surface-variant)]'
+                              }`}
+                            >
+                              {item.detail}
+                            </span>
+                          </span>
+                          <span
+                            className={`block w-full truncate font-mono text-jj-10-5 ${
+                              active
+                                ? 'text-[var(--md-sys-color-on-secondary-container)]'
+                                : 'text-[var(--md-sys-color-on-surface-variant)]'
+                            }`}
+                          >
+                            {item.insertText.replace(/\n/g, ' ↵ ')}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
           )}
           {mode !== 'edit' && (
             <div
@@ -586,12 +953,26 @@ export const NoteEditorView: React.FC = () => {
         </div>
       </div>
 
-      <div className="shrink-0 h-7 px-3 md:px-4 border-t border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-lowest)] flex items-center justify-between text-jj-10 text-[var(--md-sys-color-on-surface-variant)] tabular-nums">
-        <span className="truncate">
+      <div className="shrink-0 h-7 px-3 md:px-4 border-t border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-lowest)] flex items-center justify-between gap-2 text-jj-10 text-[var(--md-sys-color-on-surface-variant)] tabular-nums">
+        <span className="min-w-0 truncate">
           {session ? <InlineMath text={session.title} /> : 'Markdown 笔记'} · GFM + KaTeX
         </span>
-        <span>
-          {charCount} 字符 · {lineCount} 行 · {notes.length} 个文件中
+        <span className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            title="打开代码提示（Ctrl+Space）"
+            aria-label="打开代码提示"
+            disabled={mode === 'preview'}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={openManualCompletion}
+            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-jj-10 text-[var(--md-sys-color-on-surface-variant)] transition-colors hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)] disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <Lightbulb className="h-3 w-3" />
+            Ctrl+Space 代码提示
+          </button>
+          <span className="shrink-0">
+            {charCount} 字符 · {lineCount} 行 · {notes.length} 个文件中
+          </span>
         </span>
       </div>
     </div>

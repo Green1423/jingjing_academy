@@ -1,4 +1,5 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ChartColumnBig } from 'lucide-react';
 import {
   ReactFlow,
   Controls,
@@ -24,6 +25,9 @@ import { useCanvasHistoryShortcuts } from '@/components/canvas/useCanvasHistoryS
 import { useCanvasInk } from '@/components/canvas/useCanvasInk';
 import { useCanvasSearch } from '@/components/canvas/useCanvasSearch';
 import { CANVAS_FLOW_COLORS } from '@/theme/palette';
+import { ChartBuilderModal } from '@/components/diagram/ChartBuilderModal';
+import type { InkToolConfig } from '@/components/InkAnnotationStudio';
+import type { ChartSpec } from '@/utils/chartTemplates';
 
 const CanvasInner: React.FC = () => {
   const {
@@ -44,6 +48,7 @@ const CanvasInner: React.FC = () => {
     redoDocument,
     autoLayoutCanvas,
     selectedCardId,
+    editingCardId,
     setSelectedCardId,
     setEditingCardId,
     toggleCardDigestion,
@@ -62,6 +67,8 @@ const CanvasInner: React.FC = () => {
 
   const [expandedPinId, setExpandedPinId] = useState<string | null>(null);
   const [showMiniMap, setShowMiniMap] = useState(false);
+  const [chartToolActive, setChartToolActive] = useState(false);
+  const [chartAnchor, setChartAnchor] = useState<{ x: number; y: number } | null>(null);
 
   const activeSession = (doc.sessions ?? []).find((s) => s.id === doc.activeSessionId) ?? null;
 
@@ -80,6 +87,45 @@ const CanvasInner: React.FC = () => {
     mutateDocument,
     showToast,
   });
+
+  // Ink toolbar changes (pen / highlighter / shape / eraser / pointer / ruler) leave chart mode.
+  const handleCanvasInkConfigChange = useCallback(
+    (next: InkToolConfig) => {
+      setChartToolActive(false);
+      handleInkConfigChange(next);
+    },
+    [handleInkConfigChange],
+  );
+
+  const handleActivateChartTool = useCallback(() => {
+    if (chartToolActive) {
+      setChartToolActive(false);
+      return;
+    }
+    // Pointer mode makes the ink overlay pointer-events-none so empty-canvas clicks
+    // reach React Flow's onPaneClick handler.
+    if (inkConfig.activeTool !== 'pointer') {
+      handleInkConfigChange({ ...inkConfig, activeTool: 'pointer' });
+    }
+    setChartToolActive(true);
+  }, [chartToolActive, handleInkConfigChange, inkConfig]);
+
+  useEffect(() => {
+    if (chartToolActive && inkConfig.activeTool !== 'pointer') setChartToolActive(false);
+  }, [chartToolActive, inkConfig.activeTool]);
+
+  useEffect(() => {
+    if (editingCardId) setChartToolActive(false);
+  }, [editingCardId]);
+
+  useEffect(() => {
+    if (!chartToolActive || chartAnchor) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setChartToolActive(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [chartToolActive, chartAnchor]);
 
   useCanvasHistoryShortcuts(undoDocument, redoDocument);
 
@@ -119,13 +165,26 @@ const CanvasInner: React.FC = () => {
     setExpandedPinId((cur) => (cur === pinId ? null : pinId));
   }, []);
 
-  const { addTypedCard, addImageFilesToCanvas, addFlowchartCard, addChartCard } =
+  const { addTypedCard, addImageFilesToCanvas, addFlowchartCard, addChartCardFromSpec } =
     useCanvasCardCreation({
       cardCount: doc.cards.length,
       mutateDocument,
       setEditingCardId,
       showToast,
     });
+
+  const closeChartBuilder = useCallback(() => {
+    setChartAnchor(null);
+    setChartToolActive(false);
+  }, []);
+
+  const handleInsertChartSpec = useCallback(
+    (spec: ChartSpec) => {
+      addChartCardFromSpec(spec, chartAnchor ?? undefined);
+      closeChartBuilder();
+    },
+    [addChartCardFromSpec, chartAnchor, closeChartBuilder],
+  );
 
   const { setSelectedEdgeId, selectedEdge, edges, handleConnect } = useCanvasConnections({
     doc,
@@ -202,7 +261,9 @@ const CanvasInner: React.FC = () => {
   return (
     <div
       ref={containerRef}
-      className={`relative w-full h-full paper-${doc.paperTheme} pattern-${doc.paperPattern} transition-colors duration-300`}
+      className={`relative w-full h-full paper-${doc.paperTheme} pattern-${doc.paperPattern} transition-colors duration-300${
+        chartToolActive ? ' chart-tool-armed' : ''
+      }`}
     >
       <input
         ref={imageInputRef}
@@ -226,12 +287,22 @@ const CanvasInner: React.FC = () => {
         onUndo={undoDocument}
         onRedo={redoDocument}
         inkConfig={inkConfig}
-        onInkConfigChange={handleInkConfigChange}
+        onInkConfigChange={handleCanvasInkConfigChange}
         inkStrokeCount={inkStrokes.length}
-        onAddTypedCard={addTypedCard}
-        onAddImage={() => imageInputRef.current?.click()}
-        onInsertFlowchart={addFlowchartCard}
-        onInsertChartTemplate={addChartCard}
+        onAddTypedCard={(kind) => {
+          setChartToolActive(false);
+          addTypedCard(kind);
+        }}
+        onAddImage={() => {
+          setChartToolActive(false);
+          imageInputRef.current?.click();
+        }}
+        onInsertFlowchart={(kind) => {
+          setChartToolActive(false);
+          addFlowchartCard(kind);
+        }}
+        chartToolActive={chartToolActive}
+        onActivateChartTool={handleActivateChartTool}
         onClearInk={handleClearInk}
         paperTheme={doc.paperTheme}
         paperPattern={doc.paperPattern}
@@ -266,7 +337,13 @@ const CanvasInner: React.FC = () => {
         }}
         onEdgeClick={(_e, edge) => setSelectedEdgeId(edge.id)}
         onEdgeContextMenu={(_e, edge) => setSelectedEdgeId(edge.id)}
-        onPaneClick={() => {
+        onPaneClick={(event) => {
+          if (chartToolActive) {
+            setChartAnchor(
+              screenToFlowPosition({ x: event.clientX, y: event.clientY }),
+            );
+            return;
+          }
           setExpandedPinId(null);
           setSelectedEdgeId(null);
           setSelectedCardId(null);
@@ -309,6 +386,27 @@ const CanvasInner: React.FC = () => {
         focusBubble={focusBubble}
         onOpenDrawer={() => setChatDrawerOpen(true)}
       />
+
+      {chartToolActive && chartAnchor === null && (
+        <div className="no-print pointer-events-none absolute bottom-5 left-1/2 z-30 flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-high)]/95 px-3 py-1.5 text-jj-11-5 text-[var(--md-sys-color-on-surface-variant)] shadow-lg backdrop-blur-md">
+          <ChartColumnBig className="h-3.5 w-3.5 text-[var(--md-sys-color-primary)]" />
+          <span>点击画布空白处添加图表</span>
+          <span aria-hidden="true" className="opacity-60">
+            ·
+          </span>
+          <span>Esc 取消</span>
+        </div>
+      )}
+
+      {chartAnchor !== null && (
+        <ChartBuilderModal
+          open
+          onOpenChange={(next) => {
+            if (!next) closeChartBuilder();
+          }}
+          onInsert={handleInsertChartSpec}
+        />
+      )}
     </div>
   );
 };
