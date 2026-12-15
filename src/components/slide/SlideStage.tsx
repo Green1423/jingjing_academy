@@ -160,7 +160,9 @@ export const SlideStage: React.FC<SlideStageProps> = ({
               style={{ color: theme.muted }}
               className="pointer-events-none absolute bottom-5 left-12 right-12 flex items-center justify-between text-jj-19 opacity-75"
             >
-              <span className="truncate max-w-[70%]">{deckTitle}</span>
+              <span className="truncate max-w-[70%]">
+                <InlineMath text={deckTitle} />
+              </span>
               <span className="font-mono">
                 {String(safeFrameIdx + 1).padStart(2, '0')} /{' '}
                 {String(frames.length).padStart(2, '0')}

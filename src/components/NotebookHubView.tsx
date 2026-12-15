@@ -49,9 +49,12 @@ export const NotebookHubView: React.FC = () => {
     deleteStudySchedule,
     triggerStudyScheduleNow,
     speakText,
+    composerDraft,
+    setComposerDraft,
+    exportNotebook,
   } = useAcademyStore();
 
-  const [promptInput, setPromptInput] = useState('');
+  const promptInput = composerDraft;
   const [renamingSessionId, setRenamingSessionId] = useState<string | null>(null);
   const [sessionTitleDraft, setSessionTitleDraft] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -99,7 +102,7 @@ export const NotebookHubView: React.FC = () => {
   const handleHubPromptSubmit = async (attachments: ComposerAttachment[] = []) => {
     if ((!promptInput.trim() && attachments.length === 0) || conciergeRunning) return;
     const text = promptInput.trim();
-    setPromptInput('');
+    setComposerDraft('');
     autoFollowRef.current = true;
     const p = sendConciergePrompt(text, attachments);
     scrollToDivider();
@@ -175,6 +178,7 @@ export const NotebookHubView: React.FC = () => {
             onCreateNew={() => openCreateModal('menu')}
             onTriggerUpload={hubImport.triggerHubFileUpload}
             onOpenPaste={hubImport.openPasteModal}
+            onExport={() => void exportNotebook(doc.id)}
             onRequestDelete={() => setConfirmDeleteCurrent(true)}
             onConfirmDelete={handleConfirmDelete}
             onCancelDelete={() => setConfirmDeleteCurrent(false)}
@@ -278,7 +282,7 @@ export const NotebookHubView: React.FC = () => {
         <div className="max-w-3xl mx-auto pointer-events-auto">
           <UnifiedComposer
             value={promptInput}
-            onChange={setPromptInput}
+            onChange={setComposerDraft}
             onSubmit={handleHubPromptSubmit}
             isRunning={conciergeRunning}
             onStop={() => void stopGeneration()}

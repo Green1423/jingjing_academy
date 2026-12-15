@@ -1,6 +1,7 @@
 import { Check, MessageSquare, Pencil, Trash2, X } from 'lucide-react';
 import type { StudySession } from '@/types/models';
 import { formatShortTime, stageBadge } from './helpers';
+import { InlineMath } from '@/components/MathMarkdown';
 
 interface SessionsCardProps {
   notebookId: string;
@@ -109,7 +110,7 @@ export function SessionsCard({
                           />
                         )}
                         <span className="text-jj-13 font-medium leading-snug line-clamp-1">
-                          {sess.title}
+                          <InlineMath text={sess.title} />
                         </span>
                       </div>
                       <div className="flex items-center gap-0.5 shrink-0">

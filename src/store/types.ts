@@ -42,6 +42,9 @@ export interface AcademyStore {
   viewMode: 'hub' | 'session' | 'new-notebook' | 'exam-bank' | 'wrong-book';
   activeSessionId: string | null;
   selectedExamPaperId: string | null;
+  /** Hub composer draft: shared so context-menu actions can insert prompts. */
+  composerDraft: string;
+  setComposerDraft: (value: string) => void;
   mobileSessionPane: 'chat' | 'stage';
   sidebarOpen: boolean;
   chatDrawerOpen: boolean; // DEFAULT FALSE per user design!
@@ -106,7 +109,7 @@ export interface AcademyStore {
   dueSchedule: StudySchedule | null;
   viewingMaterialId: string | null;
   createModalOpen: boolean;
-  createModalTab: 'menu' | 'canvas' | 'sketch' | 'import' | 'photo';
+  createModalTab: 'menu' | 'canvas' | 'mindmap' | 'import' | 'photo';
   docUndoStack: CanvasDocument[];
   docRedoStack: CanvasDocument[];
 
@@ -153,6 +156,8 @@ export interface AcademyStore {
 
   // Notebook, Hub & Session actions
   openNotebookHub: () => void;
+  exportNotebook: (notebookId?: string) => Promise<void>;
+  importNotebookFromFile: () => Promise<void>;
   openExamBank: (paperId?: string | null) => void;
   openWrongBook: () => void;
   sendExamFollowUp: (
@@ -179,6 +184,7 @@ export interface AcademyStore {
   }) => Promise<void>;
   setMobileSessionPane: (p: 'chat' | 'stage') => void;
   openSession: (sessionId: string) => Promise<void>;
+  switchSessionArtifact: (stage: 'canvas' | 'mindmap' | 'slide' | 'flashcard') => void;
   startNewSession: (
     initialPrompt?: string,
     customTitle?: string,
@@ -191,9 +197,9 @@ export interface AcademyStore {
   ) => Promise<void>;
   createBlankCanvasSession: (
     customTitle?: string,
-    opts?: { sketchMode?: boolean; paperPattern?: PaperPattern; paperTheme?: PaperTheme },
+    opts?: { stage?: 'canvas' | 'mindmap'; paperPattern?: PaperPattern; paperTheme?: PaperTheme },
   ) => Promise<void>;
-  openCreateModal: (tab?: 'menu' | 'canvas' | 'sketch' | 'import' | 'photo') => void;
+  openCreateModal: (tab?: 'menu' | 'canvas' | 'mindmap' | 'import' | 'photo') => void;
   closeCreateModal: () => void;
   createNotesFromPhotos: (args: {
     title?: string;

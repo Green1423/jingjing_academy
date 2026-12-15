@@ -36,7 +36,7 @@ import {
   DEFAULT_RULER_STATE,
   type RulerState,
 } from '@/components/CanvasRulerOverlay';
-import { MathMarkdown } from '@/components/MathMarkdown';
+import { InlineMath, MathMarkdown } from '@/components/MathMarkdown';
 import { FIXED_COLORS } from '@/theme/palette';
 
 /**
@@ -529,12 +529,12 @@ export const MaterialViewerModal: React.FC = () => {
                         Slide {currentSection.index} / {totalPages}
                       </div>
                       <h2 className="text-2xl md:text-3xl font-bold leading-snug">
-                        {currentSection.title}
+                        <InlineMath text={currentSection.title} />
                       </h2>
                       <div className="space-y-2.5 text-jj-15 leading-relaxed">
                         {currentSection.blocks.slice(1).map((b, bi) => (
                           <p key={bi} className="pl-3 border-l-2 border-jj-cobalt/30">
-                            {b}
+                            <InlineMath text={b} />
                           </p>
                         ))}
                       </div>
@@ -542,7 +542,7 @@ export const MaterialViewerModal: React.FC = () => {
                     {currentSection.notes && (
                       <div className="mt-8 pt-4 border-t border-black/10 text-xs text-jj-slate-text">
                         <strong>演讲者备注：</strong>
-                        {currentSection.notes}
+                        <InlineMath text={currentSection.notes} />
                       </div>
                     )}
                   </div>
@@ -553,12 +553,12 @@ export const MaterialViewerModal: React.FC = () => {
                     className="p-10 md:p-14 space-y-4 bg-jj-paper text-jj-ink"
                   >
                     <div className="text-xs text-jj-slate-text border-b border-black/10 pb-2 flex justify-between">
-                      <span>{payload.source.title}</span>
+                      <span><InlineMath text={payload.source.title} /></span>
                       <span>第 {currentSection.index} / {totalPages} 页</span>
                     </div>
                     {currentSection.blocks.map((para, pi) => (
                       <p key={pi} className="text-jj-15 leading-[1.85] text-jj-ink">
-                        {para}
+                        <InlineMath text={para} />
                       </p>
                     ))}
                   </div>

@@ -1,6 +1,7 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
 import type { NotebookSource } from '@/types/models';
+import { InlineMath } from '@/components/MathMarkdown';
 
 interface SourcePreviewDialogProps {
   source: NotebookSource | null;
@@ -16,7 +17,7 @@ export function SourcePreviewDialog({ source, onClose }: SourcePreviewDialogProp
         <Dialog.Content className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[min(600px,94vw)] max-h-[80vh] rounded-3xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] shadow-2xl p-5 flex flex-col gap-3">
           <div className="flex items-center justify-between gap-2">
             <Dialog.Title className="text-sm font-semibold truncate">
-              {source?.title}
+              <InlineMath text={source?.title ?? ''} />
             </Dialog.Title>
             <button
               type="button"
@@ -32,7 +33,7 @@ export function SourcePreviewDialog({ source, onClose }: SourcePreviewDialogProp
             </div>
           )}
           <pre className="flex-1 overflow-auto p-3.5 rounded-2xl bg-[var(--md-sys-color-surface-container)] text-xs leading-relaxed whitespace-pre-wrap break-words font-mono">
-            {source?.content || '（无预览正文）'}
+            <InlineMath text={source?.content || '（无预览正文）'} className="whitespace-pre-wrap" />
           </pre>
         </Dialog.Content>
       </Dialog.Portal>

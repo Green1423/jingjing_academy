@@ -88,12 +88,12 @@ export function MeaningQuizView({
             )}
           </div>
           <h1 className="text-2xl md:text-3xl font-bold tracking-tight break-words">
-            {activeCard.term}
+            <InlineMath text={activeCard.term} />
           </h1>
           <div className="flex items-center gap-2">
             {activeCard.phonetic && (
               <span className="text-sm font-mono text-[var(--md-sys-color-primary)]">
-                {activeCard.phonetic}
+                <InlineMath text={activeCard.phonetic} />
               </span>
             )}
             <button
@@ -108,7 +108,7 @@ export function MeaningQuizView({
           </div>
           {showQuizHint && activeCard.example && (
             <p className="text-xs italic text-[var(--md-sys-color-on-surface-variant)] pt-1 border-t border-[var(--md-sys-color-outline-variant)]/50">
-              例：{activeCard.example}
+              例：<InlineMath text={activeCard.example} />
             </p>
           )}
         </div>
@@ -162,7 +162,8 @@ export function MeaningQuizView({
                 <>
                   <XCircle className="w-4 h-4 text-red-400" />
                   <span className="text-red-300">
-                    已加入错词队尾重练 · 正确释义：{activeCard.meaning}
+                    已加入错词队尾重练 · 正确释义：
+                    <InlineMath text={activeCard.meaning} />
                   </span>
                 </>
               )}
@@ -184,8 +185,10 @@ export function MeaningQuizView({
           )}
           {activeCard.example && (
             <div className="text-xs text-[var(--md-sys-color-on-surface-variant)] pt-1 border-t border-[var(--md-sys-color-outline-variant)]/50">
-              <div>例句：{activeCard.example}</div>
-              {activeCard.exampleTranslation && <div>译文：{activeCard.exampleTranslation}</div>}
+              <div>例句：<InlineMath text={activeCard.example} /></div>
+              {activeCard.exampleTranslation && (
+                <div>译文：<InlineMath text={activeCard.exampleTranslation} /></div>
+              )}
             </div>
           )}
         </div>

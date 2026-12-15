@@ -1,5 +1,6 @@
 import { CalendarCheck2, PartyPopper, RotateCcw } from 'lucide-react';
 import type { FlashcardDeck } from '@/types/models';
+import { InlineMath } from '@/components/MathMarkdown';
 
 interface RoundCompleteViewProps {
   deck: FlashcardDeck;
@@ -37,8 +38,11 @@ export function RoundCompleteView({
       <div className="space-y-1.5">
         <h2 className="text-2xl font-bold tracking-tight">本轮释义 + 拼写全部通关！</h2>
         <p className="text-xs text-[var(--md-sys-color-on-surface-variant)] max-w-md mx-auto leading-relaxed">
-          {deck.reviewPlan.strategyNote ||
-            '系统已根据你的作答表现自动生成 SM-2 间隔复习计划并同步到学习管家定时抽查！'}
+          {deck.reviewPlan.strategyNote ? (
+            <InlineMath text={deck.reviewPlan.strategyNote} />
+          ) : (
+            '系统已根据你的作答表现自动生成 SM-2 间隔复习计划并同步到学习管家定时抽查！'
+          )}
         </p>
       </div>
 

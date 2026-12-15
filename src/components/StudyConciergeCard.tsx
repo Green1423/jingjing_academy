@@ -1,6 +1,7 @@
 import React from 'react';
 import { Bot, Cpu, FilePenLine, GraduationCap } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
+import { InlineMath } from '@/components/MathMarkdown';
 
 function formatShortTime(iso: string): string {
   try {
@@ -156,7 +157,9 @@ export const StudyConciergeCard: React.FC<StudyConciergeCardProps> = ({ onSelect
                   ) : (
                     <GraduationCap className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)] shrink-0" />
                   )}
-                  <span className="text-xs font-semibold truncate">{cs.title}</span>
+                  <span className="text-xs font-semibold truncate">
+                    <InlineMath text={cs.title} />
+                  </span>
                   {isCsRunning && (
                     <span
                       className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0"
@@ -175,7 +178,7 @@ export const StudyConciergeCard: React.FC<StudyConciergeCardProps> = ({ onSelect
                 </span>
               </div>
               <p className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)] line-clamp-1">
-                {lastText ? lastText.replace(/[$#*`]/g, '') : cs.subtitle}
+                {lastText ? <InlineMath text={lastText} /> : cs.subtitle}
               </p>
               <div className="flex items-center justify-between text-jj-10 text-[var(--md-sys-color-on-surface-variant)]/80">
                 <span>{visibleCount > 0 ? `${visibleCount} 条记录` : '待命中'}</span>

@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { ArrowLeft, BookX, CheckCircle2, FileCheck2, MessageSquare, Sparkles } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
-import { MathMarkdown } from '@/components/MathMarkdown';
+import { InlineMath, MathMarkdown } from '@/components/MathMarkdown';
 import {
   buildWrongQuestionPrompt,
   collectWrongQuestionGroups,
@@ -98,7 +98,9 @@ export const WrongBookView: React.FC = () => {
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <FileCheck2 className="w-4 h-4 text-[var(--md-sys-color-primary)] shrink-0" />
-                      <h2 className="text-sm font-semibold truncate">{group.paper.title}</h2>
+                      <h2 className="text-sm font-semibold truncate">
+                        <InlineMath text={group.paper.title} />
+                      </h2>
                     </div>
                     <p className="text-jj-10-5 text-[var(--md-sys-color-on-surface-variant)] mt-1">
                       {group.questionIndexes.length} 道错题 · 得分 {group.paper.totalScore ?? 0}/{group.paper.maxScore}
@@ -156,7 +158,7 @@ export const WrongBookView: React.FC = () => {
                               我的作答
                             </div>
                             <div className="text-jj-12-5 leading-relaxed whitespace-pre-wrap mt-1">
-                              {formatAnswer(question)}
+                              <InlineMath text={formatAnswer(question)} className="whitespace-pre-wrap" />
                             </div>
                           </div>
                           <div className="rounded-xl p-2.5 bg-[var(--md-sys-color-mastery-container)]/45 border border-[var(--md-sys-color-mastery)]/25">
@@ -164,7 +166,7 @@ export const WrongBookView: React.FC = () => {
                               参考答案
                             </div>
                             <div className="text-jj-12-5 leading-relaxed whitespace-pre-wrap mt-1">
-                              {question.correctAnswers.join(' / ') || '（详见解析）'}
+                              <InlineMath text={question.correctAnswers.join(' / ') || '（详见解析）'} className="whitespace-pre-wrap" />
                             </div>
                           </div>
                         </div>
@@ -178,7 +180,7 @@ export const WrongBookView: React.FC = () => {
                             </div>
                             {question.aiFeedback && (
                               <div className="mt-2 pt-2 border-t border-[var(--md-sys-color-outline-variant)] text-jj-12 leading-relaxed text-[var(--md-sys-color-on-surface-variant)] whitespace-pre-wrap">
-                                {question.aiFeedback}
+                                <InlineMath text={question.aiFeedback} className="whitespace-pre-wrap" />
                               </div>
                             )}
                           </details>

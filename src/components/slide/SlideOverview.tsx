@@ -3,6 +3,7 @@ import { Plus } from 'lucide-react';
 import type { SlideFrame } from '@/types/models';
 import type { SlideThemeId, SlideThemeSpec } from './slidePresets';
 import { slideBlockPercentStyle } from './slideBlockStyle';
+import { InlineMath } from '@/components/MathMarkdown';
 
 interface SlideOverviewProps {
   deckTitle: string;
@@ -31,7 +32,7 @@ export const SlideOverview: React.FC<SlideOverviewProps> = ({
       <div className="max-w-6xl mx-auto space-y-4">
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-semibold">
-            全部幻灯片总览（{deckTitle} · 共 {frames.length} 页）
+          全部幻灯片总览（<InlineMath text={deckTitle} /> · 共 {frames.length} 页）
           </h2>
           <button
             type="button"
@@ -83,7 +84,7 @@ export const SlideOverview: React.FC<SlideOverviewProps> = ({
               </div>
               <div className="flex items-center justify-between gap-2 text-xs">
                 <span className="font-medium truncate">
-                  {idx + 1}. {f.title}
+                  {idx + 1}. <InlineMath text={f.title} />
                 </span>
                 <span className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)] shrink-0">
                   {f.blocks.length} 块

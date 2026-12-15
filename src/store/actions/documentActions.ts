@@ -20,6 +20,7 @@ export const createDocumentActions = ({ set, get }: StoreActionContext): Pick<
   | 'closeMaterialViewer'
   | 'openCreateModal'
   | 'closeCreateModal'
+  | 'setComposerDraft'
   | 'setSocraticModalOpen'
   | 'respondCommandApproval'
   | 'respondAskUser'
@@ -86,6 +87,8 @@ export const createDocumentActions = ({ set, get }: StoreActionContext): Pick<
   openCreateModal: (tab = 'menu') => set({ createModalOpen: true, createModalTab: tab }),
 
   closeCreateModal: () => set({ createModalOpen: false }),
+
+  setComposerDraft: (composerDraft) => set({ composerDraft }),
 
   setSocraticModalOpen: (open) =>
     set((s) => ({

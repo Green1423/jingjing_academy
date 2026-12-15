@@ -34,6 +34,7 @@ import {
   processFileToComposerAttachment,
 } from '@/utils/attachments';
 import { CommandApprovalCard } from '@/components/CommandApprovalCard';
+import { InlineMath } from '@/components/MathMarkdown';
 import { STATUS_COLORS } from '@/theme/palette';
 
 // 自定义命令审批预设（启发式，不是 OS 沙箱）。id 仅用于持久化兼容，不是 DSH 默认预设表。
@@ -663,7 +664,9 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
                           {renderSourceKindIcon(src.kind)}
                         </span>
                         <div className="min-w-0">
-                          <div className="text-jj-12-5 font-medium truncate">{src.title}</div>
+                          <div className="text-jj-12-5 font-medium truncate">
+                            <InlineMath text={src.title} />
+                          </div>
                           <div className="text-jj-10-5 text-[var(--md-sys-color-on-surface-variant)] flex items-center gap-1.5">
                             <span className="uppercase font-mono">{src.kind}</span>
                             {src.sizeBytes ? (

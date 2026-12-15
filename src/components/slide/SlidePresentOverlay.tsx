@@ -3,7 +3,7 @@ import type { RefObject } from 'react';
 import { ChevronLeft, ChevronRight, StickyNote, Volume2, X } from 'lucide-react';
 import type { CompanionPose, SlideBlock, SlideFrame } from '@/types/models';
 import { AskUserCard } from '@/components/AskUserCard';
-import { MathMarkdown } from '@/components/MathMarkdown';
+import { InlineMath, MathMarkdown } from '@/components/MathMarkdown';
 import {
   getRevealSteps,
   renderSlideBlockBody,
@@ -163,7 +163,7 @@ export const SlidePresentOverlay: React.FC<SlidePresentOverlayProps> = ({
             style={{ color: theme.muted }}
             className="pointer-events-none absolute bottom-5 left-12 right-12 flex items-center justify-between text-jj-19 opacity-75"
           >
-            <span>{deckTitle}</span>
+              <span><InlineMath text={deckTitle} /></span>
             <span className="font-mono">
               {String(safeFrameIdx + 1).padStart(2, '0')} /{' '}
               {String(frames.length).padStart(2, '0')}
@@ -225,7 +225,9 @@ export const SlidePresentOverlay: React.FC<SlidePresentOverlayProps> = ({
           className="fixed bottom-18 left-1/2 -translate-x-1/2 max-w-2xl w-[90vw] p-3.5 rounded-2xl bg-jj-navy/95 border border-white/15 text-white/90 text-xs leading-relaxed shadow-2xl"
         >
           <div className="text-jj-10-5 text-white/60 mb-1">演讲者备注</div>
-          <div className="whitespace-pre-wrap">{activeFrame.notes}</div>
+                <div className="whitespace-pre-wrap">
+                  <InlineMath text={activeFrame.notes} />
+                </div>
         </div>
       )}
 

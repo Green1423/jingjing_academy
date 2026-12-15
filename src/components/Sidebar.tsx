@@ -11,10 +11,12 @@ import {
   Search,
   Settings,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { countWrongQuestions } from '@/utils/examCollection';
+import { InlineMath } from '@/components/MathMarkdown';
 
 /**
  * Clean Gemini-style collapsible sidebar for 鲸鲸大学堂:
@@ -39,6 +41,7 @@ export const Sidebar: React.FC = () => {
     runningTurns,
     selectNotebook,
     deleteNotebook,
+    importNotebookFromFile,
     setSettingsOpen,
     auth,
     customProviders,
@@ -147,6 +150,18 @@ export const Sidebar: React.FC = () => {
             <Plus className="w-4 h-4" />
             <span>新建笔记本</span>
           </button>
+          <button
+            type="button"
+            onClick={() => {
+              void importNotebookFromFile();
+              closeIfMobile();
+            }}
+            className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-full text-jj-13-5 text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)] transition-colors"
+            title="从 .jingjing-notebook.json 导入为一本新笔记本"
+          >
+            <Upload className="w-4 h-4" />
+            <span>导入笔记本</span>
+          </button>
 
           {filteredNotebooks.map((nb) => {
             const active = nb.id === doc.id && viewMode !== 'new-notebook';
@@ -176,7 +191,9 @@ export const Sidebar: React.FC = () => {
                     className="flex-1 min-w-0 flex items-center gap-3 pl-3.5 pr-1 py-2.5 text-jj-13-5 text-left"
                   >
                     <BookOpen className="w-4 h-4 shrink-0 opacity-80" />
-                    <span className="truncate flex-1">{nb.title}</span>
+                    <span className="truncate flex-1">
+                      <InlineMath text={nb.title} />
+                    </span>
                     {nbHasBgRunning && !confirmingDel ? (
                       <span
                         className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0"
@@ -238,10 +255,10 @@ export const Sidebar: React.FC = () => {
                         closeIfMobile();
                       }}
                       className="w-full flex items-center gap-2 px-3 py-1.5 rounded-full text-jj-11-5 text-[var(--md-sys-color-primary)] hover:bg-[var(--md-sys-color-primary-container)]/40 transition-colors"
-                      title="新建空画布、空草图、导入学习资料或拍照转笔记"
+                      title="新建空画布、思维导图、导入学习资料或拍照转笔记"
                     >
                       <Plus className="w-3.5 h-3.5 shrink-0" />
-                      <span className="truncate">新建画布 / 草图 / 资料</span>
+                      <span className="truncate">新建画布 / 导图 / 资料</span>
                     </button>
                     {examCount > 0 && (
                       <button
@@ -347,7 +364,9 @@ export const Sidebar: React.FC = () => {
                             className="flex-1 min-w-0 flex items-center gap-2 pl-3 pr-1 py-1.5 text-jj-12 text-left"
                           >
                             <MessageSquare className="w-3 h-3 shrink-0 opacity-75" />
-                            <span className="truncate flex-1">{sess.title}</span>
+                            <span className="truncate flex-1">
+                              <InlineMath text={sess.title} />
+                            </span>
                             {sessBgRunning && (
                               <span
                                 className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0"

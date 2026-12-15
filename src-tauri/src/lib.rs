@@ -712,6 +712,127 @@ async fn export_artifact(
     Ok(output_path)
 }
 
+fn notebook_export_bundle(document: &CanvasDocument) -> Result<String, String> {
+    validate_document_ids(document)?;
+    let mut doc = document.clone();
+    doc.migrate_legacy_exam_papers();
+    let payload = serde_json::json!({
+        "format": "jingjing-academy-notebook",
+        "version": 1,
+        "exportedAt": chrono::Utc::now().to_rfc3339(),
+        "document": doc,
+    });
+    serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())
+}
+
+fn notebook_document_from_bundle(raw: &str) -> Result<CanvasDocument, String> {
+    let parsed: serde_json::Value = serde_json::from_str(&raw)
+        .map_err(|e| format!("不是有效的笔记本导出文件：{e}"))?;
+    let doc_value = parsed.get("document").cloned().unwrap_or(parsed);
+    serde_json::from_value(doc_value).map_err(|e| format!("笔记本内容格式不匹配：{e}"))
+}
+
+fn store_imported_notebook(
+    vault: &VaultStore,
+    mut doc: CanvasDocument,
+) -> Result<CanvasDocument, String> {
+    let title: String = {
+        let trimmed = doc.title.trim();
+        if trimmed.is_empty() {
+            "导入的笔记本".to_string()
+        } else {
+            trimmed.chars().take(120).collect()
+        }
+    };
+    let created = vault
+        .create_notebook(&title)
+        .map_err(|e| e.to_string())?;
+    doc.id = created.id.clone();
+    doc.title = title;
+    doc.revision = doc.revision.saturating_add(1);
+    doc.migrate_legacy_exam_papers();
+    doc.active_session_id = None;
+    doc.active_concierge_session_id = None;
+    validate_document_ids(&doc)?;
+    vault
+        .save_notebook(&doc)
+        .map_err(|e| e.to_string())?;
+    Ok(doc)
+}
+
+/// Export the active notebook as a portable JSON bundle (all stages, sessions,
+/// schedules, papers and messages included). The frontend passes its live
+/// document so unsaved in-memory edits are included as well.
+#[tauri::command]
+async fn export_notebook_file(
+    document: CanvasDocument,
+    output_path: String,
+) -> Result<String, String> {
+    let json = notebook_export_bundle(&document)?;
+    let path = PathBuf::from(&output_path);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&path, json).map_err(|e| e.to_string())?;
+    Ok(output_path)
+}
+
+/// Import a notebook bundle (or a raw canvas.json) as a brand-new notebook so
+/// the current notebook/index is never overwritten. File-backed study sources
+/// keep their metadata; text/notes/mind maps/slides/cards/sessions are all
+/// restored from the bundle.
+#[tauri::command]
+async fn import_notebook_file(
+    state: State<'_, AppState>,
+    input_path: String,
+) -> Result<CanvasDocument, String> {
+    let raw = std::fs::read_to_string(&input_path)
+        .map_err(|e| format!("无法读取所选文件：{e}"))?;
+    let doc = notebook_document_from_bundle(&raw)?;
+    let doc = store_imported_notebook(&state.vault, doc)?;
+    state.runtime.set_document(doc.clone()).await;
+    Ok(doc)
+}
+
+#[cfg(test)]
+mod notebook_transfer_tests {
+    use super::*;
+
+    #[test]
+    fn notebook_bundle_roundtrips_into_new_notebook() {
+        let root = std::env::temp_dir().join(format!(
+            "jingjing-notebook-transfer-{}-{}",
+            std::process::id(),
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let vault = VaultStore::new(root.join("vault")).unwrap();
+        let original = vault.create_notebook("导出测试笔记本").unwrap();
+        let bundle = notebook_export_bundle(&original).unwrap();
+        assert!(bundle.contains("jingjing-academy-notebook"));
+        let parsed = notebook_document_from_bundle(&bundle).unwrap();
+        let imported = store_imported_notebook(&vault, parsed).unwrap();
+        assert_ne!(imported.id, original.id);
+        assert_eq!(imported.title, original.title);
+        assert!(imported.active_session_id.is_none());
+        let loaded = vault.load_notebook(&imported.id).unwrap();
+        assert_eq!(loaded.id, imported.id);
+        assert_eq!(loaded.title, original.title);
+        assert!(vault
+            .list_notebooks()
+            .unwrap()
+            .iter()
+            .any(|meta| meta.id == imported.id));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn notebook_import_rejects_invalid_bundle() {
+        assert!(notebook_document_from_bundle("{not-json").is_err());
+        assert!(notebook_document_from_bundle("{}").is_err());
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     kernel_auth::ensure_loopback_no_proxy();
@@ -817,6 +938,8 @@ pub fn run() {
             save_uploaded_study_material,
             extract_uploaded_file,
             export_artifact,
+            export_notebook_file,
+            import_notebook_file,
         ])
         .run(tauri::generate_context!())
         .expect("error while running 鲸鲸大学堂");

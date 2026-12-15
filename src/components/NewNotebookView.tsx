@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { UnifiedComposer } from '@/components/UnifiedComposer';
+import { InlineMath } from '@/components/MathMarkdown';
 import type { ComposerAttachment } from '@/types/models';
 import { processFileToComposerAttachment } from '@/utils/attachments';
 
@@ -314,7 +315,7 @@ export const NewNotebookView: React.FC = () => {
                     >
                       <span className="flex items-center gap-2 min-w-0">
                         <FileText className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)] shrink-0" />
-                        <span className="truncate">{s.title}</span>
+                        <span className="truncate"><InlineMath text={s.title} /></span>
                       </span>
                       <button
                         type="button"

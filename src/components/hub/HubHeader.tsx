@@ -1,4 +1,5 @@
-import { BookMarked, FolderOpen, LayoutGrid, Plus, Trash2 } from 'lucide-react';
+import { BookMarked, Download, FolderOpen, LayoutGrid, Plus, Trash2 } from 'lucide-react';
+import { InlineMath } from '@/components/MathMarkdown';
 
 interface HubHeaderProps {
   title: string;
@@ -8,6 +9,7 @@ interface HubHeaderProps {
   onCreateNew: () => void;
   onTriggerUpload: () => void;
   onOpenPaste: () => void;
+  onExport: () => void;
   onRequestDelete: () => void;
   onConfirmDelete: () => void;
   onCancelDelete: () => void;
@@ -22,6 +24,7 @@ export function HubHeader({
   onCreateNew,
   onTriggerUpload,
   onOpenPaste,
+  onExport,
   onRequestDelete,
   onConfirmDelete,
   onCancelDelete,
@@ -34,7 +37,7 @@ export function HubHeader({
           <BookMarked className="w-5 h-5 text-white/95" />
         </div>
         <h1 className="text-2xl md:text-3xl font-semibold tracking-tight truncate">
-          {title}
+          <InlineMath text={title} />
         </h1>
       </div>
 
@@ -43,10 +46,19 @@ export function HubHeader({
           type="button"
           onClick={onCreateNew}
           className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs md:text-jj-13 font-medium bg-[var(--md-sys-color-surface-container-high)] hover:bg-[var(--md-sys-color-surface-container-highest)] border border-[var(--md-sys-color-outline-variant)] transition-colors"
-          title="新建空画布、空草图或导入学习资料"
+          title="新建空画布、思维导图或导入学习资料"
         >
           <LayoutGrid className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)]" />
           <span>新建</span>
+        </button>
+        <button
+          type="button"
+          onClick={onExport}
+          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full text-xs md:text-jj-13 font-medium bg-[var(--md-sys-color-surface-container-high)] hover:bg-[var(--md-sys-color-surface-container-highest)] border border-[var(--md-sys-color-outline-variant)] transition-colors"
+          title="导出当前笔记本为 JSON 文件"
+        >
+          <Download className="w-3.5 h-3.5 text-[var(--md-sys-color-on-surface-variant)]" />
+          <span>导出</span>
         </button>
         <button
           type="button"

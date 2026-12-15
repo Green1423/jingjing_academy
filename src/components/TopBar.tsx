@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import * as Popover from '@radix-ui/react-popover';
 import { useAcademyStore } from '@/store/useAcademyStore';
+import { InlineMath } from '@/components/MathMarkdown';
 import type { StageKind } from '@/types/models';
 import {
   cleanModelDisplayName,
@@ -104,7 +105,9 @@ export const TopBar: React.FC = () => {
               title="返回笔记本入口"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline max-w-[130px] truncate">{doc.title}</span>
+              <span className="hidden sm:inline max-w-[130px] truncate">
+                <InlineMath text={doc.title} />
+              </span>
             </button>
 
             <span className="hidden sm:inline text-[var(--md-sys-color-outline-variant)]">/</span>
@@ -150,7 +153,7 @@ export const TopBar: React.FC = () => {
                       : 'flex-1 md:max-w-[280px]'
                   }`}
                 >
-                  {activeSession?.title ?? '新会话'}
+                  <InlineMath text={activeSession?.title ?? '新会话'} />
                 </h1>
                 {activeSession && (
                   <button
@@ -210,7 +213,9 @@ export const TopBar: React.FC = () => {
                   title="返回笔记本入口"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline max-w-[130px] truncate">{doc.title}</span>
+                  <span className="hidden sm:inline max-w-[130px] truncate">
+                    <InlineMath text={doc.title} />
+                  </span>
                 </button>
                 <span className="text-[var(--md-sys-color-outline-variant)]">/</span>
                 <span className="text-jj-14 font-semibold truncate">

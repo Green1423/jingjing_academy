@@ -121,10 +121,14 @@ export const StudyCardNode: React.FC<NodeProps<StudyFlowNode>> = ({ data }) => {
           <div className="min-w-0">
             <div className="text-jj-12-5 font-medium truncate flex items-center gap-1.5">
               <ImageIcon className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)] shrink-0" />
-              <span className="truncate">{card.title}</span>
+              <span className="truncate">
+                <InlineMath text={card.title} />
+              </span>
             </div>
             {captionText && (
-              <div className="text-jj-11-5 opacity-75 mt-0.5 line-clamp-2">{captionText}</div>
+              <div className="text-jj-11-5 opacity-75 mt-0.5 line-clamp-2">
+                <InlineMath text={captionText} />
+              </div>
             )}
           </div>
           <button

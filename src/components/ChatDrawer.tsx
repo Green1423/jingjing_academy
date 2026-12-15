@@ -11,10 +11,11 @@ import {
   X,
 } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
-import { MathMarkdown } from '@/components/MathMarkdown';
+import { InlineMath, MathMarkdown } from '@/components/MathMarkdown';
 import { UnifiedComposer } from '@/components/UnifiedComposer';
 import { SwarmPanel } from '@/components/SwarmPanel';
 import { MessageAttachmentsRow } from '@/components/MessageAttachmentsRow';
+import { SessionArtifactsBar } from '@/components/SessionArtifactsBar';
 import { isChatRetryLabel } from '@/utils/retry';
 import { timelineToolRowIds } from '@/utils/messageTimeline';
 import type { ComposerAttachment } from '@/types/models';
@@ -196,7 +197,9 @@ export const ChatDrawer: React.FC = () => {
                 <span className="font-mono text-jj-11 text-[var(--md-sys-color-primary)]">
                   {item.toolName}
                 </span>
-                <span className="truncate flex-1">{item.text}</span>
+                <span className="truncate flex-1">
+                  <InlineMath text={item.text} />
+                </span>
               </div>
             );
           }
@@ -211,12 +214,12 @@ export const ChatDrawer: React.FC = () => {
               >
                 {item.branchLabel && (
                   <span className="text-jj-10 text-[var(--md-sys-color-tertiary)] px-2">
-                    {item.branchLabel}
+                    <InlineMath text={item.branchLabel} />
                   </span>
                 )}
                 <div className="max-w-[88%] px-3.5 py-2 rounded-2xl rounded-br-sm bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] text-jj-13 leading-relaxed whitespace-pre-wrap">
                   <MessageAttachmentsRow attachments={item.attachments} compact />
-                  {item.text}
+                  <InlineMath text={item.text} />
                 </div>
               </div>
             );
@@ -315,7 +318,7 @@ export const ChatDrawer: React.FC = () => {
                       </button>
                       {open && (
                         <div className="px-3 pb-2.5 text-jj-12 leading-relaxed text-[var(--md-sys-color-on-surface-variant)] whitespace-pre-wrap border-t border-[var(--md-sys-color-outline-variant)] pt-2">
-                          {entry.text}
+                          <InlineMath text={entry.text} className="whitespace-pre-wrap" />
                         </div>
                       )}
                     </div>
@@ -346,7 +349,7 @@ export const ChatDrawer: React.FC = () => {
                       {entry.toolName}
                     </span>
                     <span className="truncate flex-1">
-                      {entry.pending && !entry.text ? '执行中…' : entry.text}
+                      <InlineMath text={entry.pending && !entry.text ? '执行中…' : entry.text} />
                     </span>
                   </div>
                 );
@@ -400,7 +403,7 @@ export const ChatDrawer: React.FC = () => {
                           onClick={() => void sendPrompt(sug, false, null)}
                           className="px-2 py-0.5 rounded-full text-jj-10-5 bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-highest)] text-[var(--md-sys-color-on-surface)] border border-[var(--md-sys-color-outline-variant)] transition-colors disabled:opacity-50"
                         >
-                          {sug}
+                          <InlineMath text={sug} />
                         </button>
                       ))}
                     </div>
@@ -415,7 +418,7 @@ export const ChatDrawer: React.FC = () => {
       </div>
 
       {showScrollDown && (
-        <div className="pointer-events-none absolute bottom-28 left-0 right-0 flex justify-center z-30">
+        <div className="pointer-events-none absolute bottom-40 left-0 right-0 flex justify-center z-30">
           <button
             type="button"
             onClick={resumeAutoFollow}
@@ -441,9 +444,10 @@ export const ChatDrawer: React.FC = () => {
           placeholder={
             stepMode
               ? `在 Step ${Math.max(1, activeStepIndex)} 分支追问...`
-              : '发消息，/ 调用指令，@ 引用来源'
+            : '发消息，/ 调用指令，@ 引用来源'
           }
         />
+        <SessionArtifactsBar compact />
       </div>
     </aside>
   );

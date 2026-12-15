@@ -8,6 +8,7 @@ import {
   RotateCw,
 } from 'lucide-react';
 import type { FlashcardDeck } from '@/types/models';
+import { InlineMath } from '@/components/MathMarkdown';
 import type { StudySubMode } from './flashcardLogic';
 
 interface FlashcardHeaderProps {
@@ -34,7 +35,9 @@ export function FlashcardHeader({
     <div className="px-4 py-2.5 border-b border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] flex items-center justify-between gap-2 flex-wrap shrink-0">
       <div className="flex items-center gap-2 min-w-0">
         <Layers className="w-4 h-4 text-[var(--md-sys-color-primary)] shrink-0" />
-        <h2 className="text-sm font-semibold truncate">{deck.title}</h2>
+          <h2 className="text-sm font-semibold truncate">
+            <InlineMath text={deck.title} />
+          </h2>
         <span className="px-2 py-0.5 rounded-full text-jj-10-5 bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)]">
           {masteredCount}/{cardCount} 已掌握
         </span>

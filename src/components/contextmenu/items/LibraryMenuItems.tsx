@@ -1,10 +1,76 @@
-import { BookOpen, Copy, FileText, MessageSquare, Pencil, Sparkles, Trash2 } from 'lucide-react';
+import {
+  BookOpen,
+  Copy,
+  Download,
+  FileText,
+  MessageSquare,
+  MessageSquarePlus,
+  Pencil,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
 import {
   ContextMenuHeader,
   ContextMenuItem,
   ContextMenuSeparator,
 } from '../ContextMenuPrimitives';
-import type { NotebookTarget, SessionTarget, SourceTarget } from '../types';
+import type {
+  FocusLessonTarget,
+  NotebookTarget,
+  SessionTarget,
+  SourceTarget,
+  TopicTarget,
+} from '../types';
+
+interface FocusLessonMenuItemsProps {
+  target: FocusLessonTarget;
+  onClose: () => void;
+  addPromptToComposer: (target: FocusLessonTarget) => void;
+}
+
+export function FocusLessonMenuItems({
+  target,
+  onClose,
+  addPromptToComposer,
+}: FocusLessonMenuItemsProps) {
+  return (
+    <>
+      <ContextMenuHeader label="重点课程" subtitle={target.title} />
+      <ContextMenuItem
+        icon={<MessageSquarePlus className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)] shrink-0" />}
+        onClick={() => {
+          addPromptToComposer(target);
+          onClose();
+        }}
+      >
+        添加进对话框
+      </ContextMenuItem>
+    </>
+  );
+}
+
+interface TopicMenuItemsProps {
+  target: TopicTarget;
+  onClose: () => void;
+  addPromptToComposer: (target: { title: string; prompt: string }) => void;
+}
+
+export function TopicMenuItems({ target, onClose, addPromptToComposer }: TopicMenuItemsProps) {
+  return (
+    <>
+      <ContextMenuHeader label="进度主题 →" subtitle={target.title} />
+      <ContextMenuItem
+        icon={<MessageSquarePlus className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)] shrink-0" />}
+        onClick={() => {
+          addPromptToComposer(target);
+          onClose();
+        }}
+      >
+        添加进对话框
+      </ContextMenuItem>
+    </>
+  );
+}
 
 interface SourceMenuItemsProps {
   target: SourceTarget;
@@ -129,6 +195,7 @@ interface NotebookMenuItemsProps {
   onClose: () => void;
   selectNotebook: (notebookId: string) => Promise<void>;
   deleteNotebook: (notebookId: string) => Promise<void>;
+  exportNotebook: (notebookId?: string) => Promise<void>;
   setConfirmDeleteId: (notebookId: string | null) => void;
 }
 
@@ -138,6 +205,7 @@ export function NotebookMenuItems({
   onClose,
   selectNotebook,
   deleteNotebook,
+  exportNotebook,
   setConfirmDeleteId,
 }: NotebookMenuItemsProps) {
   return (
@@ -151,6 +219,15 @@ export function NotebookMenuItems({
         }}
       >
         打开笔记本主页
+      </ContextMenuItem>
+      <ContextMenuItem
+        icon={<Download className="w-3.5 h-3.5 opacity-80 shrink-0" />}
+        onClick={() => {
+          void exportNotebook(target.notebookId);
+          onClose();
+        }}
+      >
+        导出笔记本
       </ContextMenuItem>
       <ContextMenuSeparator />
       {confirmDeleteId === target.notebookId ? (

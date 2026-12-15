@@ -9,7 +9,6 @@ import {
   Layers,
   LayoutGrid,
   Loader2,
-  PenTool,
   Sparkles,
   Trash2,
   Upload,
@@ -20,8 +19,9 @@ import { useAcademyStore } from '@/store/useAcademyStore';
 import type { NotebookSource, PaperPattern } from '@/types/models';
 import { compressImageFile, type CompressedImageResult } from '@/utils/imageCompress';
 import { isTauriRuntime } from '@/api/kernel';
+import { InlineMath } from '@/components/MathMarkdown';
 
-type ModalTab = 'menu' | 'canvas' | 'sketch' | 'import' | 'photo';
+type ModalTab = 'menu' | 'canvas' | 'mindmap' | 'import' | 'photo';
 
 const PAPER_OPTIONS: { id: PaperPattern; label: string }[] = [
   { id: 'dot', label: '点阵' },
@@ -81,7 +81,7 @@ export const CreateResourceModal: React.FC = () => {
     if (createModalOpen) {
       setTab(createModalTab);
       setTitle('');
-      setPaperPattern(createModalTab === 'sketch' ? 'grid' : doc.paperPattern);
+      setPaperPattern(doc.paperPattern);
       setBusy(false);
       setCameraError(null);
     } else {
@@ -100,11 +100,11 @@ export const CreateResourceModal: React.FC = () => {
     closeCreateModal();
   };
 
-  const handleCreateCanvasOrSketch = async (isSketch: boolean) => {
+  const handleCreateCanvasOrMindmap = async (stage: 'canvas' | 'mindmap') => {
     setBusy(true);
     try {
       await createBlankCanvasSession(title.trim() || undefined, {
-        sketchMode: isSketch,
+        stage,
         paperPattern,
       });
       handleClose();
@@ -339,9 +339,13 @@ export const CreateResourceModal: React.FC = () => {
             )}
             <FolderPlus className="w-4 h-4 text-[var(--md-sys-color-primary)] shrink-0" />
             <h2 className="text-sm font-semibold truncate">
-              {tab === 'menu' && `新建内容 / 导入资料 · ${doc.title}`}
+              {tab === 'menu' && (
+                <>
+                  新建内容 / 导入资料 · <InlineMath text={doc.title} />
+                </>
+              )}
               {tab === 'canvas' && '新建空画布'}
-              {tab === 'sketch' && '新建空草图'}
+              {tab === 'mindmap' && '新建思维导图'}
               {tab === 'import' && '导入学习资料'}
               {tab === 'photo' && '拍照转笔记'}
             </h2>
@@ -378,18 +382,15 @@ export const CreateResourceModal: React.FC = () => {
 
               <button
                 type="button"
-                onClick={() => {
-                  setPaperPattern('grid');
-                  setTab('sketch');
-                }}
-                className="group text-left p-4 rounded-2xl bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] hover:border-amber-400/60 transition-all space-y-2"
+                onClick={() => setTab('mindmap')}
+                className="group text-left p-4 rounded-2xl bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] hover:border-[var(--md-sys-color-primary)]/60 transition-all space-y-2"
               >
-                <div className="w-10 h-10 rounded-2xl bg-amber-500/15 text-amber-300 flex items-center justify-center">
-                  <PenTool className="w-5 h-5" />
+                <div className="w-10 h-10 rounded-2xl bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-tertiary)] flex items-center justify-center">
+                  <GitFork className="w-5 h-5" />
                 </div>
-                <div className="text-sm font-semibold">新建空草图</div>
+                <div className="text-sm font-semibold">新建思维导图</div>
                 <p className="text-xs text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">
-                  纯净网格/空白手写草稿纸，打开即激活画笔、直尺、荧光笔与几何图形，专心演算推导。
+                  用树状分支梳理知识结构与层级关系，可继续让 AI 扩展子节点并展开讲解。
                 </p>
               </button>
 
@@ -428,46 +429,48 @@ export const CreateResourceModal: React.FC = () => {
             </div>
           )}
 
-          {(tab === 'canvas' || tab === 'sketch') && (
+          {(tab === 'canvas' || tab === 'mindmap') && (
             <div className="space-y-4">
               <div className="space-y-1.5">
                 <label className="text-xs font-medium text-[var(--md-sys-color-on-surface-variant)]">
-                  {tab === 'sketch' ? '草图名称（可选）' : '画布名称（可选）'}
+                  {tab === 'mindmap' ? '导图名称（可选）' : '画布名称（可选）'}
                 </label>
                 <input
                   type="text"
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  placeholder={tab === 'sketch' ? '例如：矩阵分解演算草图' : '例如：量子力学自由推导画布'}
+                  placeholder={tab === 'mindmap' ? '例如：线性代数知识结构' : '例如：量子力学自由推导画布'}
                   autoFocus
                   className="w-full px-3.5 py-2.5 rounded-2xl text-sm bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] focus:border-[var(--md-sys-color-primary)] outline-none"
                 />
               </div>
 
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium text-[var(--md-sys-color-on-surface-variant)]">
-                  纸张底纹
-                </label>
-                <div className="grid grid-cols-4 gap-2">
-                  {PAPER_OPTIONS.map((p) => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => setPaperPattern(p.id)}
-                      className={`p-2.5 rounded-2xl border flex flex-col items-center gap-1.5 transition-all ${
-                        paperPattern === p.id
-                          ? 'border-[var(--md-sys-color-primary)] bg-[var(--md-sys-color-primary-container)]/30'
-                          : 'border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)]'
-                      }`}
-                    >
-                      <span
-                        className={`w-10 h-8 rounded-xl paper-${doc.paperTheme} pattern-${p.id} border border-[var(--md-sys-color-outline-variant)]`}
-                      />
-                      <span className="text-xs">{p.label}</span>
-                    </button>
-                  ))}
+              {tab === 'canvas' && (
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-[var(--md-sys-color-on-surface-variant)]">
+                    纸张底纹
+                  </label>
+                  <div className="grid grid-cols-4 gap-2">
+                    {PAPER_OPTIONS.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => setPaperPattern(p.id)}
+                        className={`p-2.5 rounded-2xl border flex flex-col items-center gap-1.5 transition-all ${
+                          paperPattern === p.id
+                            ? 'border-[var(--md-sys-color-primary)] bg-[var(--md-sys-color-primary-container)]/30'
+                            : 'border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)]'
+                        }`}
+                      >
+                        <span
+                          className={`w-10 h-8 rounded-xl paper-${doc.paperTheme} pattern-${p.id} border border-[var(--md-sys-color-outline-variant)]`}
+                        />
+                        <span className="text-xs">{p.label}</span>
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </div>
+              )}
 
               <div className="flex justify-end gap-2 pt-2">
                 <button
@@ -480,11 +483,11 @@ export const CreateResourceModal: React.FC = () => {
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => void handleCreateCanvasOrSketch(tab === 'sketch')}
+                  onClick={() => void handleCreateCanvasOrMindmap(tab === 'mindmap' ? 'mindmap' : 'canvas')}
                   className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full text-xs font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90 disabled:opacity-50"
                 >
                   {busy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                  <span>{tab === 'sketch' ? '立即开始手写草图' : '创建并进入画布'}</span>
+                  <span>{tab === 'mindmap' ? '创建并进入导图' : '创建并进入画布'}</span>
                 </button>
               </div>
             </div>

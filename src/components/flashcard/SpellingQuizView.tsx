@@ -1,6 +1,6 @@
 import type { FormEvent } from 'react';
 import { Volume2 } from 'lucide-react';
-import { InlineMath } from '@/components/MathMarkdown';
+import { InlineMath, MathMarkdown } from '@/components/MathMarkdown';
 import type { AcademyStore } from '@/store/types';
 import type { FlashcardItem } from '@/types/models';
 import type { SpellingCheckState } from './flashcardLogic';
@@ -138,7 +138,7 @@ export function SpellingQuizView({
             )}
             {activeCard.explanation && (
               <div className="text-[var(--md-sys-color-on-surface)] text-left pt-1">
-                {activeCard.explanation}
+                <MathMarkdown content={activeCard.explanation} />
               </div>
             )}
           </div>

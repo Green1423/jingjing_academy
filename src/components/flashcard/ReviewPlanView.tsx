@@ -1,6 +1,7 @@
 import { Check } from 'lucide-react';
 import type { AcademyStore } from '@/store/types';
 import type { FlashcardDeck } from '@/types/models';
+import { InlineMath } from '@/components/MathMarkdown';
 import type { FlashcardDeckUpdater, FlashcardReviewStats } from './flashcardLogic';
 
 interface ReviewPlanViewProps {
@@ -129,7 +130,7 @@ export function ReviewPlanView({ deck, stats, updateDeck, addStudySchedule }: Re
         </div>
         {deck.reviewPlan.strategyNote && (
           <p className="text-jj-11-5 text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">
-            复习策略：{deck.reviewPlan.strategyNote}
+            复习策略：<InlineMath text={deck.reviewPlan.strategyNote} />
           </p>
         )}
         <button

@@ -71,10 +71,12 @@ export function FlipCardsView({
           {!flipped ? (
             <div className="py-4 grid grid-cols-1 sm:grid-cols-[1fr_220px] gap-5 items-center">
               <div className="space-y-2">
-                <div className="text-3xl font-bold">{activeCard.term}</div>
+                <div className="text-3xl font-bold">
+                  <InlineMath text={activeCard.term} />
+                </div>
                 {activeCard.phonetic && (
                   <div className="text-sm font-mono text-[var(--md-sys-color-primary)]">
-                    {activeCard.phonetic}
+                    <InlineMath text={activeCard.phonetic} />
                   </div>
                 )}
                 {activeCard.tags.length > 0 && (
@@ -84,7 +86,7 @@ export function FlipCardsView({
                         key={t}
                         className="px-2 py-0.5 rounded-full text-jj-10-5 bg-[var(--md-sys-color-surface-container)]"
                       >
-                        #{t}
+                        #<InlineMath text={t} />
                       </span>
                     ))}
                   </div>
@@ -104,10 +106,10 @@ export function FlipCardsView({
               </div>
               {activeCard.example && (
                 <div className="p-3 rounded-2xl bg-[var(--md-sys-color-surface-container)] text-xs space-y-1">
-                  <div className="font-medium">{activeCard.example}</div>
+                  <div className="font-medium"><InlineMath text={activeCard.example} /></div>
                   {activeCard.exampleTranslation && (
                     <div className="text-[var(--md-sys-color-on-surface-variant)]">
-                      {activeCard.exampleTranslation}
+                      <InlineMath text={activeCard.exampleTranslation} />
                     </div>
                   )}
                 </div>
@@ -166,13 +168,15 @@ export function FlipCardsView({
             >
               <div className="min-w-0">
                 <div className="text-xs font-semibold truncate">
-                  {c.term}{' '}
+                  <InlineMath text={c.term} />{' '}
                   {c.phonetic && (
-                    <span className="font-mono font-normal opacity-70">{c.phonetic}</span>
+                    <span className="font-mono font-normal opacity-70">
+                      <InlineMath text={c.phonetic} />
+                    </span>
                   )}
                 </div>
                 <div className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)] truncate">
-                  {c.meaning}
+                  <InlineMath text={c.meaning} />
                 </div>
               </div>
               <button

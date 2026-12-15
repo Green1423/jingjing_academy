@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, Copy, Plus, Trash2 } from 'lucide-react';
 import type { SlideFrame } from '@/types/models';
 import type { SlideThemeId, SlideThemeSpec } from './slidePresets';
 import { slideBlockPercentStyle } from './slideBlockStyle';
+import { InlineMath } from '@/components/MathMarkdown';
 
 interface SlideFrameStripProps {
   frames: SlideFrame[];
@@ -73,7 +74,7 @@ export const SlideFrameStrip: React.FC<SlideFrameStripProps> = ({
 
             <div className="flex items-center justify-between gap-1">
               <div className="text-jj-11 font-medium truncate flex-1">
-                {idx + 1}. {f.title}
+                {idx + 1}. <InlineMath text={f.title} />
               </div>
               <div
                 onClick={(e) => e.stopPropagation()}

@@ -19,11 +19,12 @@ import { useAcademyStore } from '@/store/useAcademyStore';
 import { ChatDrawer } from '@/components/ChatDrawer';
 import { StepControlBar } from '@/components/StepControlBar';
 import { StepAutoController } from '@/components/StepAutoController';
-import { MathMarkdown } from '@/components/MathMarkdown';
+import { InlineMath, MathMarkdown } from '@/components/MathMarkdown';
 import { UnifiedComposer } from '@/components/UnifiedComposer';
 import { AskUserCard } from '@/components/AskUserCard';
 import { SwarmPanel } from '@/components/SwarmPanel';
 import { MessageAttachmentsRow } from '@/components/MessageAttachmentsRow';
+import { SessionArtifactsBar } from '@/components/SessionArtifactsBar';
 import { isChatRetryLabel } from '@/utils/retry';
 import { timelineToolRowIds } from '@/utils/messageTimeline';
 import type { ComposerAttachment, StageKind } from '@/types/models';
@@ -203,7 +204,9 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind }> = ({ activeStage }
                   <span className="font-mono text-jj-11 text-[var(--md-sys-color-primary)]">
                     {item.toolName}
                   </span>
-                  <span className="truncate flex-1">{item.text}</span>
+                  <span className="truncate flex-1">
+                    <InlineMath text={item.text} />
+                  </span>
                 </div>
               );
             }
@@ -218,7 +221,7 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind }> = ({ activeStage }
                 >
                   <div className="max-w-[88%] md:max-w-[78%] px-4 py-3 rounded-3xl rounded-br-md bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)]/60 text-[var(--md-sys-color-on-surface)] text-jj-14 leading-relaxed whitespace-pre-wrap">
                     <MessageAttachmentsRow attachments={item.attachments} />
-                    {item.text}
+                    <InlineMath text={item.text} />
                   </div>
                   <div className="flex items-center gap-2 px-1 text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">
                     <span>{formatTime(item.createdAt)}</span>
@@ -334,7 +337,7 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind }> = ({ activeStage }
                         </button>
                         {open && (
                           <div className="mt-2 pl-3 border-l-2 border-[var(--md-sys-color-outline-variant)] text-jj-12-5 leading-relaxed text-[var(--md-sys-color-on-surface-variant)] whitespace-pre-wrap">
-                            {entry.text}
+                            <InlineMath text={entry.text} className="whitespace-pre-wrap" />
                           </div>
                         )}
                       </div>
@@ -365,7 +368,7 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind }> = ({ activeStage }
                         {entry.toolName}
                       </span>
                       <span className="truncate flex-1">
-                        {entry.pending && !entry.text ? '执行中…' : entry.text}
+                          <InlineMath text={entry.pending && !entry.text ? '执行中…' : entry.text} />
                       </span>
                     </div>
                   );
@@ -415,7 +418,7 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind }> = ({ activeStage }
                             onClick={() => void sendPrompt(sug, false, null)}
                             className="px-2.5 py-1 rounded-full text-jj-11 font-medium bg-[var(--md-sys-color-surface-container-low)] hover:bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)] border border-[var(--md-sys-color-outline-variant)] transition-colors disabled:opacity-50"
                           >
-                            {sug}
+                            <InlineMath text={sug} />
                           </button>
                         ))}
                       </div>
@@ -474,7 +477,7 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind }> = ({ activeStage }
 
           <SwarmPanel />
 
-          <div className="h-36" />
+          <div className="h-52" />
         </div>
       </div>
 
@@ -517,6 +520,7 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind }> = ({ activeStage }
                 : '针对当前讲解内容继续追问，/ 调用指令，@ 引用来源'
             }
           />
+          <SessionArtifactsBar />
         </div>
       </div>
     </div>

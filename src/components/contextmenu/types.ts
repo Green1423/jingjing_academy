@@ -12,6 +12,8 @@ export type ContextTarget =
   | { kind: 'source'; sourceId: string; title: string; sourceKind: string }
   | { kind: 'session'; sessionId: string; title: string }
   | { kind: 'notebook'; notebookId: string; title: string }
+  | { kind: 'focus-lesson'; lessonId: string; title: string; category: string; prompt: string }
+  | { kind: 'topic'; title: string; prompt: string }
   | { kind: 'chat-message'; msgId: string; text: string }
   | { kind: 'stage-empty'; stage: Exclude<StageKind, 'none'> }
   | { kind: 'general' };
@@ -24,6 +26,8 @@ export type SlideFrameTarget = Extract<ContextTarget, { kind: 'slide-frame' }>;
 export type SourceTarget = Extract<ContextTarget, { kind: 'source' }>;
 export type SessionTarget = Extract<ContextTarget, { kind: 'session' }>;
 export type NotebookTarget = Extract<ContextTarget, { kind: 'notebook' }>;
+export type FocusLessonTarget = Extract<ContextTarget, { kind: 'focus-lesson' }>;
+export type TopicTarget = Extract<ContextTarget, { kind: 'topic' }>;
 export type ChatMessageTarget = Extract<ContextTarget, { kind: 'chat-message' }>;
 export type StageEmptyTarget = Extract<ContextTarget, { kind: 'stage-empty' }>;
 

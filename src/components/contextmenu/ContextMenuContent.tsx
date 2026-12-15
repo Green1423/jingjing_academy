@@ -5,9 +5,11 @@ import { CanvasCardMenuItems } from './items/CanvasCardMenuItems';
 import { MindmapNodeMenuItems } from './items/MindmapNodeMenuItems';
 import { SlideBlockMenuItems, SlideFrameMenuItems } from './items/SlideMenuItems';
 import {
+  FocusLessonMenuItems,
   NotebookMenuItems,
   SessionMenuItems,
   SourceMenuItems,
+  TopicMenuItems,
 } from './items/LibraryMenuItems';
 import { ChatMessageMenuItems } from './items/ChatMessageMenuItems';
 import { StageEmptyMenuItems } from './items/StageEmptyMenuItems';
@@ -122,7 +124,26 @@ export function ContextMenuContent({ target, controller }: ContextMenuContentPro
           onClose={closeMenu}
           selectNotebook={store.selectNotebook}
           deleteNotebook={store.deleteNotebook}
+          exportNotebook={store.exportNotebook}
           setConfirmDeleteId={controller.setConfirmDeleteId}
+        />
+      );
+
+    case 'focus-lesson':
+      return (
+        <FocusLessonMenuItems
+          target={target}
+          onClose={closeMenu}
+          addPromptToComposer={controller.addFocusLessonPromptToComposer}
+        />
+      );
+
+    case 'topic':
+      return (
+        <TopicMenuItems
+          target={target}
+          onClose={closeMenu}
+          addPromptToComposer={controller.addFocusLessonPromptToComposer}
         />
       );
 

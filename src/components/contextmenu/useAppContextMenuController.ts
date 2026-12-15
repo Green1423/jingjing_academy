@@ -4,7 +4,11 @@ import { useAcademyStore } from '@/store/useAcademyStore';
 import type { StageKind } from '@/types/models';
 import { clampMenuPosition } from './clampMenuPosition';
 import { readContextTargetData, resolveContextTarget } from './resolveContextTarget';
-import type { ContextMenuState, RenamingSessionState, SessionTarget } from './types';
+import type {
+  ContextMenuState,
+  RenamingSessionState,
+  SessionTarget,
+} from './types';
 
 /**
  * Owns the context-menu lifecycle, target resolution, text-ask form state, and
@@ -29,6 +33,8 @@ export function useAppContextMenuController() {
     sendPrompt,
     mutateDocument,
     showToast,
+    composerDraft,
+    setComposerDraft,
   } = store;
 
   const [menu, setMenu] = useState<ContextMenuState | null>(null);
@@ -123,6 +129,16 @@ export function useAppContextMenuController() {
     });
     setTextQuestion('');
     closeMenu();
+  };
+
+  const addFocusLessonPromptToComposer = (target: { title: string; prompt: string }) => {
+    if (!target.prompt.trim()) {
+      showToast('这门重点课程还没有提示词');
+      return;
+    }
+    const current = composerDraft.trim();
+    setComposerDraft(current ? `${current}\n\n${target.prompt}` : target.prompt);
+    showToast(`已将「${target.title}」的提示词添加进对话框，可继续修改后发送`);
   };
 
   const handleSubmitTextAsk = async (e: FormEvent) => {
@@ -274,6 +290,7 @@ export function useAppContextMenuController() {
     submitting,
     closeMenu,
     handleOpenTextAskFromMenu,
+    addFocusLessonPromptToComposer,
     handleSubmitTextAsk,
     askTutor,
     startRenamingSession,

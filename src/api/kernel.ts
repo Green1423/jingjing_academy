@@ -651,3 +651,87 @@ export async function exportArtifactWithDialog(
   if (!outputPath) return null;
   return invoke<string>('export_artifact', { format, outputPath });
 }
+
+/** Export the current notebook as a portable `.jingjing-notebook.json` file. */
+export async function exportNotebookToFile(
+  document: CanvasDocument,
+  defaultName: string,
+): Promise<string | null> {
+  const payload = {
+    format: 'jingjing-academy-notebook',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    document,
+  };
+  if (!isTauriRuntime()) {
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = window.document.createElement('a');
+    link.href = url;
+    link.download = `${defaultName}.jingjing-notebook.json`;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return 'download';
+  }
+  const outputPath = await save({
+    title: '导出笔记本',
+    defaultPath: `${defaultName}.jingjing-notebook.json`,
+    filters: [{ name: '鲸鲸大学堂笔记本', extensions: ['json'] }],
+  });
+  if (!outputPath) return null;
+  return invoke<string>('export_notebook_file', { document, outputPath });
+}
+
+function pickBrowserFile(accept: string): Promise<File | null> {
+  return new Promise((resolve) => {
+    const input = window.document.createElement('input');
+    input.type = 'file';
+    input.accept = accept;
+    input.style.display = 'none';
+    const finish = (file: File | null) => {
+      if (input.parentNode) input.parentNode.removeChild(input);
+      resolve(file);
+    };
+    input.addEventListener('change', () => finish(input.files?.[0] ?? null));
+    input.addEventListener('cancel', () => finish(null));
+    window.document.body.appendChild(input);
+    input.click();
+  });
+}
+
+/**
+ * Pick a notebook bundle with the native file dialog and import it as a new
+ * notebook. Returns null when the user cancels.
+ */
+export async function importNotebookFromFile(): Promise<CanvasDocument | null> {
+  if (!isTauriRuntime()) {
+    const file = await pickBrowserFile('.json,application/json');
+    if (!file) return null;
+    const parsed = JSON.parse(await file.text()) as {
+      document?: CanvasDocument;
+    } & Partial<CanvasDocument>;
+    const source = parsed.document ?? (parsed as CanvasDocument);
+    if (!source || !source.id || !source.title) {
+      throw new Error('不是有效的笔记本导出文件');
+    }
+    return {
+      ...source,
+      id: `nb-import-${Date.now().toString(36)}`,
+      activeSessionId: null,
+      activeConciergeSessionId: null,
+    };
+  }
+  const selected = await open({
+    multiple: false,
+    directory: false,
+    title: '导入笔记本',
+    filters: [
+      { name: '鲸鲸大学堂笔记本', extensions: ['json'] },
+      { name: '所有文件', extensions: ['*'] },
+    ],
+  });
+  if (!selected) return null;
+  const inputPath = Array.isArray(selected) ? selected[0] : selected;
+  if (!inputPath) return null;
+  return invoke<CanvasDocument>('import_notebook_file', { inputPath });
+}

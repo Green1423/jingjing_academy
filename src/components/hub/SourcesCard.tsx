@@ -1,6 +1,7 @@
 import { FileText, FileUp, X } from 'lucide-react';
 import type { NotebookSource } from '@/types/models';
 import { formatFileSize, sourceIcon } from './helpers';
+import { InlineMath } from '@/components/MathMarkdown';
 
 interface SourcesCardProps {
   sources: NotebookSource[];
@@ -68,7 +69,9 @@ export function SourcesCard({
               <div className="flex items-center gap-2 min-w-0 flex-1">
                 {sourceIcon(src.kind)}
                 <div className="min-w-0 flex-1">
-                  <div className="truncate font-medium">{src.title}</div>
+            <div className="truncate font-medium">
+              <InlineMath text={src.title} />
+            </div>
                   <div className="text-jj-10 text-[var(--md-sys-color-on-surface-variant)] flex items-center gap-1.5">
                     <span className="uppercase">{src.kind}</span>
                     {src.sizeBytes ? <span>· {formatFileSize(src.sizeBytes)}</span> : null}

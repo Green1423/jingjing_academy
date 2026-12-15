@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { ArrowRight, Bot } from 'lucide-react';
 import type { TopicProgress } from '@/types/models';
 import { PROGRESS_COLORS } from '@/theme/palette';
+import { InlineMath } from '@/components/MathMarkdown';
 
 interface ProgressSectionProps {
   topics: TopicProgress[] | undefined;
@@ -172,12 +173,13 @@ export function ProgressSection({
                   <button
                     key={topic.id}
                     type="button"
+                    data-ctx-topic-title={topic.title}
                     onClick={() => onStartTopic(topic.title)}
                     className="w-full text-left group space-y-1.5 hover:opacity-95 transition-opacity"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-jj-13-5 font-medium truncate group-hover:text-[var(--md-sys-color-primary)] transition-colors">
-                        {topic.title}
+                        <InlineMath text={topic.title} />
                       </span>
                       <ArrowRight className="w-4 h-4 text-[var(--md-sys-color-on-surface-variant)] group-hover:translate-x-0.5 transition-transform shrink-0" />
                     </div>

@@ -8,6 +8,7 @@ import {
   FileCheck2,
 } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
+import { InlineMath } from '@/components/MathMarkdown';
 import { sortExamPapers } from '@/utils/examCollection';
 import { ExamStageView } from './ExamStageView';
 
@@ -73,7 +74,7 @@ export const ExamBankView: React.FC = () => {
               </span>
             </div>
             <p className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)] truncate">
-              {doc.title} · 出卷统一收录在这里，不再占用笔记舞台
+              <InlineMath text={doc.title} /> · 出卷统一收录在这里，不再占用笔记舞台
             </p>
           </div>
         </div>
@@ -133,7 +134,9 @@ export const ExamBankView: React.FC = () => {
                         )}
                       </span>
                       <div className="min-w-0 flex-1">
-                        <div className="text-xs font-semibold truncate">{paper.title}</div>
+                        <div className="text-xs font-semibold truncate">
+                          <InlineMath text={paper.title} />
+                        </div>
                         <div className="mt-0.5 text-jj-10-5 text-[var(--md-sys-color-on-surface-variant)] truncate">
                           {paper.questions.length} 题 · {formatPaperTime(paper.createdAt)}
                         </div>

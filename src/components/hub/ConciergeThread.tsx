@@ -10,7 +10,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import type { ConciergeSession } from '@/types/models';
-import { MathMarkdown } from '@/components/MathMarkdown';
+import { InlineMath, MathMarkdown } from '@/components/MathMarkdown';
 import { SwarmPanel } from '@/components/SwarmPanel';
 import { AskUserCard } from '@/components/AskUserCard';
 import { MessageAttachmentsRow } from '@/components/MessageAttachmentsRow';
@@ -96,7 +96,9 @@ export function ConciergeThread({
                 <span className="font-mono text-jj-11 text-[var(--md-sys-color-primary)] shrink-0">
                   {m.toolName}
                 </span>
-                <span className="truncate flex-1">{m.text}</span>
+                <span className="truncate flex-1">
+                  <InlineMath text={m.text} />
+                </span>
               </div>
             );
           }
@@ -105,7 +107,7 @@ export function ConciergeThread({
               <div key={m.id} className="flex justify-end" data-ctx-msg-id={m.id} data-ctx-msg-text={m.text}>
                 <div className="max-w-[85%] px-4 py-2.5 rounded-3xl rounded-br-md bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)]/70 text-jj-14 leading-relaxed whitespace-pre-wrap">
                   <MessageAttachmentsRow attachments={m.attachments} />
-                  {m.text}
+                  <InlineMath text={m.text} />
                 </div>
               </div>
             );
@@ -199,7 +201,7 @@ export function ConciergeThread({
                         </button>
                         {open && (
                           <div className="px-3 pb-2.5 text-jj-12 leading-relaxed text-[var(--md-sys-color-on-surface-variant)] whitespace-pre-wrap border-t border-[var(--md-sys-color-outline-variant)] pt-2">
-                            {entry.text}
+                            <InlineMath text={entry.text} className="whitespace-pre-wrap" />
                           </div>
                         )}
                       </div>
@@ -227,7 +229,7 @@ export function ConciergeThread({
                         {entry.toolName}
                       </span>
                       <span className="truncate flex-1">
-                        {entry.pending && !entry.text ? '执行中…' : entry.text}
+                        <InlineMath text={entry.pending && !entry.text ? '执行中…' : entry.text} />
                       </span>
                     </div>
                   );

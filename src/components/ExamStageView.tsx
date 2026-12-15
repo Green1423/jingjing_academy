@@ -272,14 +272,16 @@ export const ExamStageView: React.FC<{ paperId: string }> = ({ paperId }) => {
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <FileCheck2 className="w-4 h-4 text-[var(--md-sys-color-primary)] shrink-0" />
-            <h2 className="text-sm font-semibold truncate">{paper.title}</h2>
+            <h2 className="text-sm font-semibold truncate">
+              <InlineMath text={paper.title} />
+            </h2>
             <span className="px-2 py-0.5 rounded-full text-jj-10-5 bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)] shrink-0">
               {answeredCount} / {questions.length} 题已答 · 满分 {paper.maxScore}
             </span>
           </div>
           {paper.subtitle && (
             <p className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)] truncate mt-0.5">
-              {paper.subtitle}
+              <InlineMath text={paper.subtitle} />
             </p>
           )}
         </div>
@@ -450,7 +452,7 @@ export const ExamStageView: React.FC<{ paperId: string }> = ({ paperId }) => {
                       key={t}
                       className="px-2 py-0.5 rounded-full text-jj-10-5 bg-[var(--md-sys-color-surface-container)] text-[var(--md-sys-color-on-surface-variant)]"
                     >
-                      #{t}
+                              #<InlineMath text={t} />
                     </span>
                   ))}
                 </div>

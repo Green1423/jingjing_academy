@@ -2,6 +2,7 @@ import { AlarmClock, CalendarClock, Play, Plus, Trash2 } from 'lucide-react';
 import type { StudySchedule } from '@/types/models';
 import type { ScheduleTaskKind, StudyScheduleForm } from './useStudyScheduleForm';
 import { formatNextRun } from './helpers';
+import { InlineMath } from '@/components/MathMarkdown';
 
 interface ScheduleSectionProps {
   notebookTitle: string;
@@ -135,9 +136,11 @@ export function ScheduleSection({
             >
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <div className="text-jj-13-5 font-semibold truncate">{s.title}</div>
+            <div className="text-jj-13-5 font-semibold truncate">
+              <InlineMath text={s.title} />
+            </div>
                   <div className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)] truncate mt-0.5">
-                    {s.topic} · {s.scheduleLabel}
+              <InlineMath text={s.topic} /> · <InlineMath text={s.scheduleLabel} />
                   </div>
                 </div>
                 <span className="px-2 py-0.5 rounded-full text-jj-10-5 font-mono bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-tertiary)] shrink-0">

@@ -10,6 +10,8 @@ export interface ContextTargetData {
   sourceId: string | null;
   sessionId: string | null;
   notebookId: string | null;
+  focusLessonId: string | null;
+  topicTitle: string | null;
   msgId: string | null;
   msgText: string;
 }
@@ -23,6 +25,8 @@ export function readContextTargetData(target: HTMLElement): ContextTargetData {
   const sourceEl = target.closest<HTMLElement>('[data-ctx-source-id]');
   const sessEl = target.closest<HTMLElement>('[data-ctx-session-id]');
   const nbEl = target.closest<HTMLElement>('[data-ctx-notebook-id]');
+  const focusLessonEl = target.closest<HTMLElement>('[data-ctx-focus-lesson-id]');
+  const topicEl = target.closest<HTMLElement>('[data-ctx-topic-title]');
   const msgEl = target.closest<HTMLElement>('[data-ctx-msg-id]');
 
   return {
@@ -34,6 +38,8 @@ export function readContextTargetData(target: HTMLElement): ContextTargetData {
     sourceId: sourceEl?.dataset.ctxSourceId ?? null,
     sessionId: sessEl?.dataset.ctxSessionId ?? null,
     notebookId: nbEl?.dataset.ctxNotebookId ?? null,
+    focusLessonId: focusLessonEl?.dataset.ctxFocusLessonId ?? null,
+    topicTitle: topicEl?.dataset.ctxTopicTitle ?? null,
     msgId: msgEl?.dataset.ctxMsgId ?? null,
     msgText: msgEl?.dataset.ctxMsgText ?? '',
   };
@@ -72,6 +78,8 @@ export function resolveContextTarget({
     sourceId,
     sessionId,
     notebookId,
+    focusLessonId,
+    topicTitle,
     msgId,
     msgText,
   } = data;
@@ -115,6 +123,21 @@ export function resolveContextTarget({
       sourceId,
       title: src?.title || '学习资料',
       sourceKind: src?.kind || 'note',
+    };
+  } else if (focusLessonId) {
+    const lesson = (doc.focusLessons ?? []).find((item) => item.id === focusLessonId);
+    resolved = {
+      kind: 'focus-lesson',
+      lessonId: focusLessonId,
+      title: lesson?.title || '重点课程',
+      category: lesson?.category || '',
+      prompt: lesson?.prompt || '',
+    };
+  } else if (topicTitle) {
+    resolved = {
+      kind: 'topic',
+      title: topicTitle,
+      prompt: `请带我学习「${topicTitle}」，先了解我的掌握情况，再按需拉起最合适的讲解板块一步步讲清楚。`,
     };
   } else if (sessionId) {
     const sess = (doc.sessions ?? []).find((s) => s.id === sessionId);

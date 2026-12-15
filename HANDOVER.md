@@ -6,7 +6,7 @@
 > 接手工作副本：`D:\Projects\jingjing_academy`
 > 依据：源码通读 + 本机实际构建/测试验证；未做真机 UI、Android 安装包和真实模型调用的端到端验证。
 >
-> 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11–§16 与附录 B 为准。
+> 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11–§17 与附录 B 为准。
 
 ---
 
@@ -810,6 +810,42 @@ cargo +stable-x86_64-pc-windows-gnu test --workspace --locked
 - 验证：`pnpm exec tsc --noEmit`、`pnpm build` 通过；`cargo check --workspace --locked --tests` 0 warning；`cargo test --workspace --locked` **101 passed / 0 failed / 2 ignored**（新增 4 个 Rust 单测：legacy 迁移、试题集创建/批改、任务更新与节流、exam 不持久化舞台/模式且合并 exam_papers）。Node 类型剥离纯测试：legacy 迁移（examPaper→examPapers、stageData 清理、exam teacher 保留）、错题分组、findSessionForPaper（sourceSessionId/标题匹配）、排序、提示构建。
 - 实机 smoke（`.tmp/dev-data` 里给测试笔记本写入一条 legacy `examPaper` 后启动 `pnpm tauri dev`）：Rust 迁移后 Hub 正常显示；左侧栏出现「试题集 1」「错题本 1」；打开试题集看到列表 + 已交卷试卷的作答/答案/解析，打开错题本看到失分题、我的作答/参考答案/折叠解析；命题老师卡片显示；测试后已恢复 dev canvas 备份并停掉 watcher。
 - 限制：错题本是从已批改试卷派生，不记录独立复习状态/手动移出做题；无源会话的讲评按钮会提示不会新建会话；`resume_session` 后端仍兼容 `targetStage: exam`，但前端 `launchStageForSession('exam')` 只提示不切舞台、prompt/schema 已禁止新流程使用；`generateExamForSchedule` 的临时 mode 恢复依赖回合回调与 80ms 保存窗口（极快强杀/连续输入可能竞争，真实模型端到端未跑）；非 quiz 定时抽查仍会创建学习会话。
+
+---
+
+## 17. 第七轮：重点课程入框、全 UI LaTeX、会话产物条、笔记本导入导出（2026-12-15）
+
+### 17.1 右键「添加进对话框」
+
+- `FocusLessonsSection` 的课程卡加 `data-ctx-focus-lesson-id`；`ProgressSection` 的每条进度主题（含 → 箭头按钮区域）加 `data-ctx-topic-title`。ContextTarget 增加 `focus-lesson` / `topic`（`types.ts`、`resolveContextTarget.ts`、`ContextMenuContent.tsx`、`LibraryMenuItems.tsx`），右键弹菜单「添加进对话框」（Topic 标题为「进度主题 →」）。
+- Hub 输入框草稿从 NotebookHubView 本地 state 提升到 store：`composerDraft` + `setComposerDraft`（`store/types.ts`、initialState、documentActions、NotebookHubView）。`useAppContextMenuController.addFocusLessonPromptToComposer` 把 `lesson.prompt` / 进度主题生成的同款学习提示词追加到草稿（若已有内容用 `\n\n` 分隔），toast 提示已填入、可修改后发送；不自动发送、不消耗模型。
+
+### 17.2 LaTeX 覆盖所有主要 UI 文本
+
+- 输入框/textarea 保持可编辑的 LaTeX 源码；其它用户/AI/资料文本显示统一使用 `InlineMath`（单行/标题/气泡/标签/选项/卡片）或 `MathMarkdown`（正文/换行的推理与消息）。
+- 补齐：SessionView / ChatDrawer / ConciergeThread 的用户气泡、思考折叠正文、工具日志、建议按钮；WrongBook 作答/参考答案/评语、ExamStage 标题/副标题/标签；Hub 重点课程、进度主题、学习任务标题/topic/label、学习会话标题、资料标题、学习管家预览、Hub 大标题；Sidebar 笔记本/会话标题；TopBar 标题；FlashCard 翻转/释义/拼写反馈/策略说明/标题/例句；Slide 缩略图、总览、舞台标题、放映备注、讲者备注；Canvas 图片卡标题/说明；MaterialViewer 标题/段落/备注；SourcePreviewDialog 标题/正文；NewNotebookView 资料标题；StudyConciergeCard 预览；UnifiedComposer 来源 chip；ContextMenuHeader 标题/副标题等。
+- 新增的 `InlineMath` 渲染沿用已有 `MathMarkdown.tsx` 的 KaTeX/macros（含 `\R` 等自定义宏）；旧有 Markdown 标题/正文渲染未迁移的静态标签无需数学。
+
+### 17.3 会话产物条 + 新建画布/导图（去草图重复）
+
+- 新组件 `SessionArtifactsBar` 渲染在 `SessionView` 的 InlineSessionChat composer 下与 `ChatDrawer` composer 下；显示「本会话」+ 属于当前会话的产物 chips：画布/思维导图/Slide/词卡（有该会话生成的试卷时另有「试卷 N」跳到试题集）。
+- `src/utils/sessionArtifacts.ts`：`collectSessionArtifacts(session)` 从 messages 的 `launchedStage`、`activeStage` 与 stageData 内容（cards/ink、mindmap children/note、slide 非占位块、flashcardDeck）派生；不新增重复的产物模型。`switchSessionArtifact(stage)` 在 `sessionActions.ts`：切 `activeStage`/`teachingMode`/`activeTab`/`mobileSessionPane`、stepMode=false，保持同一会话与 stageData。格式标签/顺序固定 canvas→mindmap→slide→flashcard。
+- 产物条下提供「+ 画布」「+ 导图」快捷入口，打开现有 CreateResourceModal 对应 tab。`createModalTab` 类型改 `menu|canvas|mindmap|import|photo`（移除 `sketch`）；CreateResourceModal 的重复「新建空草图」卡片删除，换成「新建思维导图」；ModalTab 表单、标题、placeholder、提交按钮都支持 canvas/mindmap；Sidebar/HubHeader 文案由「新建画布/草图/资料」改为「新建画布/导图/资料」。
+- `createBlankCanvasSession(title, {stage?: 'canvas'|'mindmap', paperPattern?, paperTheme?})`：stage=mindmap 生成 id `sess-mindmap-*`、activeStage=mindmap、teachingMode=mindmap-step、无初始卡片、welcome 带 launchedStage=mindmap；canvas 保持原初始卡；不再接受 sketchMode（仅 useCanvasInk 的旧标题判断保留以兼容旧会话）。
+
+### 17.4 导出 / 导入笔记本
+
+- 新格式 `.jingjing-notebook.json`：`{format:"jingjing-academy-notebook", version:1, exportedAt, document:CanvasDocument}`；包含全部 stages（含所有 session stageData/多个产物）、消息、会话、试题集、任务、资料元数据。文件路径型大资料原文件不会打包；隐藏的 session_states 模型状态缓存不包含（以文档消息/快照为准）。
+- Rust `src-tauri/src/lib.rs`：新增 helper `notebook_export_bundle`（验证 id、迁移 legacy exam、序列化 JSON）、`notebook_document_from_bundle`（接受 bundle 或 raw canvas.json，解析校验）、`store_imported_notebook`（新 title/id、revision+1、清 active session/concierge、迁移 legacy、`vault.save_notebook`）；Tauri 命令 `export_notebook_file(document, outputPath)` / `import_notebook_file(inputPath) -> CanvasDocument`，注册至 generate_handler。导入总是 `vault.create_notebook` 新 id，绝不覆盖现有 notebook；`import` 后 `runtime.set_document`。
+- 前端 api：`exportNotebookToFile`（Tauri `save` dialog + invoke；浏览器预览生成 Blob 下载）、`importNotebookFromFile`（Tauri `open` dialog + invoke；浏览器 input file fallback）。新 store action 文件 `notebookTransferActions.ts`：`exportNotebook(notebookId?)`（save active doc/flush，或 load 其它 notebook；toast 成功/失败）、`importNotebookFromFile()`（flush 当前 active session，import → normalizeDoc → saveDocument → 刷新 notebooks → selectNotebook → toast）。
+- UI：Sidebar 在「新建笔记本」下方加「导入笔记本」按钮；HubHeader 在新建旁加「导出」按钮（current notebook）；notebook 右键菜单加「导出笔记本」。Core 类型/状态/入口在 store types、useAcademyStore、HubHeader props、ContextMenu items。
+
+### 17.5 验证与限制
+
+- `pnpm exec tsc --noEmit`、`pnpm build` 通过；`cargo check --workspace --locked --tests` 0 warning；`cargo test --workspace --locked` **103 passed / 0 failed / 2 ignored**（新增 `notebook_bundle_roundtrips_into_new_notebook`、`notebook_import_rejects_invalid_bundle` 两个 Rust 测试；总单测 105）。
+- Node 类型剥离纯测试：`collectSessionArtifacts`（空/activeStage/消息/词卡）、`stageToTeachingMode`、`resolveContextTarget` 的 focus-lesson/topic 分支通过。
+- 实机 smoke（有真实 dev 会话数据）：右键重点课程卡出现「添加进对话框」，点击后 toast 且 Hub composer 自动填入含 `$a^2+b^2=c^2$` 的原提示词可修改；右键进度主题 → 也出现同名菜单项；打开已有 Slide 会话的对话抽屉，底部出现「本会话 画布 Slide + 画布 + 导图」产物条；点「画布」chip 成功切到画布舞台且 active chip 更新；侧栏/菜单打开新建 modal 可见「新建空画布 / 新建思维导图 / 导入学习资料 / 拍照转笔记」，无「新建空草图」重复；用弹窗创建了空白思维导图会话（id 含 mindmap、activeStage mindmap、产物条只显示「思维导图」）；Hub 点击导出→原生保存对话框→保存出 `round8-export.jingjing-notebook.json`（376,764 bytes，format/version/document.sessions=2 正常）且 toast 成功；原生导入选择器打开成功但本轮 UI smoke 没有完成键盘输入导入（由 Rust bundle roundtrip 单测覆盖核心 store/import 路径）。smoke 后已停止 dev watcher 并恢复 `.tmp/canvas-before-round8.json`（保留用户测试数据）。
+- 限制：产物条是 stageData/消息派生，同一会话同一 type 只有一个 live stageData（多张画布/导图并存不支持），没有产物删除/重命名；LaTeX 覆盖主要展示文本，可编辑输入框与极少数工具属性/静态小标签仍显示源码；导出不打包以 filePath 引用的大资料原文件；原生导入对话框的 UI 键盘选择未完成实机冒烟（命令/单测已通过）。
 
 ---
 

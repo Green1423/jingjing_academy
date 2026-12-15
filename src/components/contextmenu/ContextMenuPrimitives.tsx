@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { InlineMath } from '@/components/MathMarkdown';
 
 const MENU_BUTTON_CLASS =
   'w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs text-left text-[var(--md-sys-color-on-surface)] hover:bg-[var(--md-sys-color-surface-container-highest)] transition-colors disabled:opacity-40';
@@ -50,11 +51,11 @@ export function ContextMenuHeader({ label, subtitle }: ContextMenuHeaderProps) {
   return (
     <div className="px-3 py-1.5 mb-1 border-b border-[var(--md-sys-color-outline-variant)]/70 flex items-center justify-between gap-2">
       <span className="text-jj-10-5 font-semibold text-[var(--md-sys-color-primary)] truncate">
-        {label}
+        <InlineMath text={label} />
       </span>
       {subtitle && (
         <span className="text-jj-10 text-[var(--md-sys-color-on-surface-variant)] truncate max-w-[110px]">
-          {subtitle}
+          <InlineMath text={subtitle} />
         </span>
       )}
     </div>

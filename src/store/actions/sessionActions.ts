@@ -19,9 +19,11 @@ import {
 } from '../documentHelpers';
 import {
   captureSessionViewState,
+  patchSessionViewState,
   resolveSessionViewState,
   withSessionViewState,
 } from '../sessionViewState';
+import { stageToTeachingMode } from '@/utils/sessionArtifacts';
 import type { AcademyStore } from '../types';
 import type { StoreActionContext } from '../actionContext';
 
@@ -29,6 +31,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
   AcademyStore,
   | 'setMobileSessionPane'
   | 'openSession'
+  | 'switchSessionArtifact'
   | 'startNewSession'
   | 'deleteSession'
   | 'launchStageForSession'
@@ -129,6 +132,37 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       });
     }
     await api.saveDocument(finalDoc);
+  },
+
+  switchSessionArtifact: (stage) => {
+    const sid = get().activeSessionId;
+    if (!sid) return;
+    const session = (get().doc.sessions ?? []).find((s) => s.id === sid);
+    if (!session || session.activeStage === stage) return;
+    const nextMode = stageToTeachingMode(stage);
+    get().mutateDocument((d) => ({
+      ...d,
+      sessions: (d.sessions ?? []).map((s) =>
+        s.id === sid
+          ? {
+              ...s,
+              activeStage: stage,
+              teachingMode: nextMode,
+              updatedAt: new Date().toISOString(),
+            }
+          : s,
+      ),
+    }));
+    set((s) => ({
+      activeTab: stage,
+      mobileSessionPane: 'stage',
+      stepMode: false,
+      prefetchReady: false,
+      ...(s.activeSessionId
+        ? { doc: patchSessionViewState(s.doc, s.activeSessionId, { stepMode: false }) }
+        : {}),
+    }));
+    void get().updateConfigPartial({ teachingMode: nextMode });
   },
 
   startNewSession: async (initialPrompt, customTitle, opts) => {
@@ -326,13 +360,14 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
   },
 
   createBlankCanvasSession: async (customTitle, opts) => {
-    const isSketch = Boolean(opts?.sketchMode);
-    const id = `sess-${isSketch ? 'sketch' : 'canvas'}-${Date.now().toString(36)}`;
+    const targetStage = opts?.stage === 'mindmap' ? 'mindmap' : 'canvas';
+    const isMindmap = targetStage === 'mindmap';
+    const id = `sess-${isMindmap ? 'mindmap' : 'canvas'}-${Date.now().toString(36)}`;
     const now = new Date().toISOString();
     const count = (get().doc.sessions ?? []).length + 1;
-    const title = customTitle?.trim() || (isSketch ? `空白草图 ${count}` : `自由画布 ${count}`);
+    const title = customTitle?.trim() || (isMindmap ? `思维导图 ${count}` : `自由画布 ${count}`);
     const baseStage = createEmptySessionStageData(id, title);
-    const initialCards: CanvasCard[] = isSketch
+    const initialCards: CanvasCard[] = isMindmap
       ? []
       : [
           {
@@ -357,16 +392,16 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
     const newSession: StudySession = {
       id,
       title,
-      teachingMode: 'canvas-step',
-      activeStage: 'canvas',
+      teachingMode: isMindmap ? 'mindmap-step' : 'canvas-step',
+      activeStage: targetStage,
       messages: [
         {
           id: `m-${Date.now().toString(36)}`,
           role: 'assistant',
-          text: isSketch
-            ? `已为你新建空白草图「**${title}**」，画笔已就绪！你可以直接手写推导、用直尺画几何图形、插入图片或文本框，也可以随时在抽屉里让小鲸鱼读取并整理你的草图。`
+          text: isMindmap
+            ? `已为你新建空白思维导图「**${title}**」。你可以直接添加分支节点、编辑节点说明，也可以展开右侧抽屉让小鲸鱼读取导图并协助扩展。`
             : `已为你新建空白自由画布「**${title}**」。你可以直接添加笔记卡、自由文本、图片或手写推导，也可以展开右侧抽屉随时让小鲸鱼读取画布并协助讲解。`,
-          launchedStage: 'canvas',
+          launchedStage: targetStage,
           createdAt: now,
         },
       ],
@@ -380,7 +415,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       ...baseDoc,
       revision: baseDoc.revision + 1,
       paperTheme: opts?.paperTheme ?? baseDoc.paperTheme,
-      paperPattern: opts?.paperPattern ?? (isSketch ? 'grid' : baseDoc.paperPattern),
+      paperPattern: opts?.paperPattern ?? baseDoc.paperPattern,
       activeSessionId: id,
       cards: stageData.cards,
       edges: stageData.edges,
@@ -399,7 +434,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       doc: nextDoc,
       viewMode: 'session',
       activeSessionId: id,
-      activeTab: 'canvas',
+      activeTab: targetStage,
       mobileSessionPane: 'stage',
       stepMode: false,
       chatDrawerOpen: false,
@@ -436,7 +471,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       })),
     });
     await api.saveDocument(nextDoc);
-    get().showToast(isSketch ? `已新建空白草图「${title}」` : `已新建自由画布「${title}」`);
+    get().showToast(isMindmap ? `已新建思维导图「${title}」` : `已新建自由画布「${title}」`);
   },
 
   createNotesFromPhotos: async ({ title, photos, targetStage, instruction }) => {
