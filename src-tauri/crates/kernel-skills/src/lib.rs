@@ -1,4 +1,5 @@
-use serde::{Deserialize, Serialize};
+use serde::de::{self, Unexpected};
+use serde::{Deserialize, Deserializer, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -40,14 +41,85 @@ pub struct SkillLoaded {
 pub struct Frontmatter {
     name: String,
     description: String,
-    #[serde(rename = "disable-model-invocation", default)]
+    #[serde(
+        rename = "disable-model-invocation",
+        default,
+        deserialize_with = "deserialize_loose_bool"
+    )]
     disable_model_invocation: bool,
-    #[serde(rename = "user-invocable", default = "default_true")]
+    #[serde(
+        rename = "user-invocable",
+        default = "default_true",
+        deserialize_with = "deserialize_loose_bool"
+    )]
     user_invocable: bool,
 }
 
 fn default_true() -> bool {
     true
+}
+
+/// DSH accepts loose booleans in skill frontmatter: YAML booleans, the
+/// case-insensitive strings `true/false`, `yes/no`, `on/off`, `1/0`, and the
+/// integers `1`/`0`. Anything else is an error so the skill is skipped.
+fn deserialize_loose_bool<'de, D>(deserializer: D) -> Result<bool, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    struct LooseBoolVisitor;
+
+    impl<'de> de::Visitor<'de> for LooseBoolVisitor {
+        type Value = bool;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a boolean, yes/no, on/off, or 1/0")
+        }
+
+        fn visit_bool<E: de::Error>(self, value: bool) -> Result<bool, E> {
+            Ok(value)
+        }
+
+        fn visit_i64<E: de::Error>(self, value: i64) -> Result<bool, E> {
+            match value {
+                0 => Ok(false),
+                1 => Ok(true),
+                other => Err(E::invalid_value(Unexpected::Signed(other), &self)),
+            }
+        }
+
+        fn visit_u64<E: de::Error>(self, value: u64) -> Result<bool, E> {
+            match value {
+                0 => Ok(false),
+                1 => Ok(true),
+                other => Err(E::invalid_value(Unexpected::Unsigned(other), &self)),
+            }
+        }
+
+        fn visit_str<E: de::Error>(self, value: &str) -> Result<bool, E> {
+            match value.trim().to_ascii_lowercase().as_str() {
+                "true" | "yes" | "on" | "1" => Ok(true),
+                "false" | "no" | "off" | "0" => Ok(false),
+                _ => Err(E::invalid_value(Unexpected::Str(value), &self)),
+            }
+        }
+    }
+
+    deserializer.deserialize_any(LooseBoolVisitor)
+}
+
+fn env_path(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+}
+
+/// Nearest ancestor of `start` (including `start` itself) containing a `.git`
+/// directory or file, matching DSH's project-root discovery.
+pub fn find_git_project_root(start: &Path) -> Option<PathBuf> {
+    start
+        .ancestors()
+        .find(|dir| dir.join(".git").exists())
+        .map(Path::to_path_buf)
 }
 
 pub fn is_valid_skill_name(name: &str) -> bool {
@@ -119,9 +191,15 @@ impl SkillRegistry {
         for dir in &self.custom_dirs {
             roots.push((300, "custom".into(), dir.clone()));
         }
-        if let Some(home) = dirs::home_dir() {
-            roots.push((400, "user-dsh".into(), home.join(".dsh").join("skills")));
-            roots.push((500, "user-agents".into(), home.join(".agents").join("skills")));
+        let dsh_home = env_path("DSH_HOME")
+            .or_else(|| dirs::home_dir().map(|home| home.join(".dsh")));
+        if let Some(home) = dsh_home {
+            roots.push((400, "user-dsh".into(), home.join("skills")));
+        }
+        let agents_home = env_path("DSH_AGENTS_HOME")
+            .or_else(|| dirs::home_dir().map(|home| home.join(".agents")));
+        if let Some(home) = agents_home {
+            roots.push((500, "user-agents".into(), home.join("skills")));
         }
         if let Some(bundled) = &self.bundled_dir {
             roots.push((600, "bundled".into(), bundled.clone()));
@@ -204,6 +282,8 @@ impl SkillRegistry {
     }
 
     /// Progressive disclosure catalog message (SHA-256 deduplicated, injected as user `<system-reminder>`).
+    /// If a catalog was sent before and no model-invocable skills remain, emits a
+    /// one-time invalidation reminder and records the empty catalog's hash.
     pub fn render_catalog_delta(&self, last_hash: &mut Option<String>) -> Option<String> {
         let skills: Vec<SkillMetadata> = self
             .list()
@@ -211,7 +291,15 @@ impl SkillRegistry {
             .filter(|s| s.model_invocable)
             .collect();
         if skills.is_empty() {
-            return None;
+            let digest = format!("{:x}", Sha256::digest(b""));
+            if last_hash.is_none() || last_hash.as_deref() == Some(digest.as_str()) {
+                return None;
+            }
+            *last_hash = Some(digest);
+            return Some(
+                "<system-reminder>\n<available_skills></available_skills>\n当前已无可用技能，之前列出的技能目录已失效，不要再调用 `skill` 工具。\n</system-reminder>"
+                    .to_string(),
+            );
         }
         let mut lines = Vec::new();
         for s in &skills {
@@ -276,10 +364,92 @@ impl SkillRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::ffi::OsString;
+    use std::sync::{Mutex, MutexGuard, OnceLock};
+
+    fn env_lock() -> MutexGuard<'static, ()> {
+        static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+        LOCK.get_or_init(|| Mutex::new(()))
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn test_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("jj_skill_test_{}_{}", tag, std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// Serializes tests that read the process environment and points both DSH
+    /// homes at empty temp dirs so real `~/.dsh` / `~/.agents` skills are never read.
+    struct IsolatedEnv {
+        saved: Vec<(&'static str, Option<OsString>)>,
+        dir: PathBuf,
+        _lock: MutexGuard<'static, ()>,
+    }
+
+    impl IsolatedEnv {
+        fn new(tag: &str) -> Self {
+            let lock = env_lock();
+            let dir = test_dir(tag);
+            let mut saved = Vec::new();
+            for (key, value) in [
+                ("DSH_HOME", dir.join("dsh-home")),
+                ("DSH_AGENTS_HOME", dir.join("agents-home")),
+            ] {
+                saved.push((key, std::env::var_os(key)));
+                std::env::set_var(key, value);
+            }
+            Self {
+                saved,
+                dir,
+                _lock: lock,
+            }
+        }
+    }
+
+    impl Drop for IsolatedEnv {
+        fn drop(&mut self) {
+            for (key, value) in self.saved.drain(..) {
+                match value {
+                    Some(value) => std::env::set_var(key, value),
+                    None => std::env::remove_var(key),
+                }
+            }
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    fn write_skill(root: &Path, name: &str, frontmatter_extra: &str) -> PathBuf {
+        let dir = root.join(".dsh/skills").join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("SKILL.md"),
+            format!(
+                "---\nname: {name}\ndescription: {name} test skill\n{frontmatter_extra}---\nBody for {name}.\n"
+            ),
+        )
+        .unwrap();
+        dir
+    }
+
+    fn parse_frontmatter_field(field: &str, value: &str) -> Result<bool, SkillError> {
+        let raw = format!(
+            "---\nname: bool-probe\ndescription: Boolean probe\n{field}: {value}\n---\nbody\n"
+        );
+        let (fm, _) = parse_skill_markdown(&raw)?;
+        Ok(match field {
+            "disable-model-invocation" => fm.disable_model_invocation,
+            "user-invocable" => fm.user_invocable,
+            _ => unreachable!("unexpected field {field}"),
+        })
+    }
 
     #[test]
     fn parses_skill_frontmatter_and_dedups_catalog() {
-        let tmp = std::env::temp_dir().join(format!("jj_skill_test_{}", std::process::id()));
+        let isolated = IsolatedEnv::new("catalog_dedup");
+        let tmp = isolated.dir.clone();
         let sdir = tmp.join(".dsh/skills/math-proof");
         std::fs::create_dir_all(&sdir).unwrap();
         std::fs::write(
@@ -300,6 +470,197 @@ mod tests {
 
         let loaded = reg.load("math-proof", true).unwrap();
         assert!(loaded.content.contains("one step at a time"));
-        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[test]
+    fn candidate_roots_follow_dsh_home_and_agents_home() {
+        let isolated = IsolatedEnv::new("env_roots");
+        let project = isolated.dir.join("project");
+        let custom = isolated.dir.join("custom");
+        let bundled = isolated.dir.join("bundled");
+        let dsh_home = isolated.dir.join("custom-dsh");
+        let agents_home = isolated.dir.join("custom-agents");
+        std::fs::create_dir_all(dsh_home.join("skills/env-dsh")).unwrap();
+        std::fs::write(
+            dsh_home.join("skills/env-dsh/SKILL.md"),
+            "---\nname: env-dsh\ndescription: From DSH_HOME\n---\nbody",
+        )
+        .unwrap();
+        std::fs::create_dir_all(agents_home.join("skills/env-agents")).unwrap();
+        std::fs::write(
+            agents_home.join("skills/env-agents/SKILL.md"),
+            "---\nname: env-agents\ndescription: From DSH_AGENTS_HOME\n---\nbody",
+        )
+        .unwrap();
+        std::env::set_var("DSH_HOME", &dsh_home);
+        std::env::set_var("DSH_AGENTS_HOME", &agents_home);
+
+        let mut reg = SkillRegistry::new(Some(project.clone()), vec![], Some(bundled.clone()));
+        reg.add_custom_dir(custom.clone());
+        assert_eq!(
+            reg.candidate_roots(),
+            vec![
+                (100, "project-dsh".into(), project.join(".dsh/skills")),
+                (200, "project-agents".into(), project.join(".agents/skills")),
+                (300, "custom".into(), custom),
+                (400, "user-dsh".into(), dsh_home.join("skills")),
+                (500, "user-agents".into(), agents_home.join("skills")),
+                (600, "bundled".into(), bundled),
+            ]
+        );
+        let env_dsh = reg.list().into_iter().find(|s| s.name == "env-dsh").unwrap();
+        assert_eq!((env_dsh.rank, env_dsh.source.as_str()), (400, "user-dsh"));
+        let env_agents = reg.list().into_iter().find(|s| s.name == "env-agents").unwrap();
+        assert_eq!((env_agents.rank, env_agents.source.as_str()), (500, "user-agents"));
+
+        // Unset env vars fall back to the documented `~/.dsh` and `~/.agents` roots.
+        std::env::remove_var("DSH_HOME");
+        std::env::remove_var("DSH_AGENTS_HOME");
+        let home = dirs::home_dir().expect("home directory");
+        let roots = reg.candidate_roots();
+        assert!(roots.contains(&(400, "user-dsh".into(), home.join(".dsh/skills"))));
+        assert!(roots.contains(&(500, "user-agents".into(), home.join(".agents/skills"))));
+    }
+
+    #[test]
+    fn frontmatter_accepts_loose_booleans() {
+        let truthy = [
+            "true", "TRUE", "True", "\"true\"", "\"TrUe\"", "yes", "Yes", "YES", "\"yes\"",
+            "\"YES\"", "on", "On", "ON", "\"on\"", "\"On\"", "1", "\"1\"",
+        ];
+        let falsy = [
+            "false", "FALSE", "False", "\"false\"", "\"FaLsE\"", "no", "No", "NO", "\"no\"",
+            "\"NO\"", "off", "Off", "OFF", "\"off\"", "\"Off\"", "0", "\"0\"",
+        ];
+        for field in ["disable-model-invocation", "user-invocable"] {
+            for value in truthy {
+                assert!(
+                    parse_frontmatter_field(field, value).unwrap(),
+                    "{field}: {value} should be true"
+                );
+            }
+            for value in falsy {
+                assert!(
+                    !parse_frontmatter_field(field, value).unwrap(),
+                    "{field}: {value} should be false"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn frontmatter_bool_defaults_and_unknown_fields_are_unchanged() {
+        let raw = "---\nname: extra-fields-probe\ndescription: Probe with extra DSH fields\nwhenToUse: Use for testing\nmetadata:\n  owner: test\n  version: 1\nallowed-tools: Read, Grep\n---\nbody\n";
+        let (fm, body) = parse_skill_markdown(raw).unwrap();
+        assert!(!fm.disable_model_invocation);
+        assert!(fm.user_invocable);
+        assert_eq!(body, "body");
+    }
+
+    #[test]
+    fn frontmatter_rejects_invalid_booleans_and_registry_skips_them() {
+        for field in ["disable-model-invocation", "user-invocable"] {
+            for value in ["maybe", "\"maybe\"", "2", "\"2\"", "-1", "1.5", "\"\"", "null", "[]"] {
+                let raw = format!(
+                    "---\nname: bool-probe\ndescription: Boolean probe\n{field}: {value}\n---\nbody\n"
+                );
+                assert!(
+                    matches!(
+                        parse_skill_markdown(&raw),
+                        Err(SkillError::InvalidDefinition(_))
+                    ),
+                    "{field}: {value} should be rejected"
+                );
+            }
+        }
+
+        let isolated = IsolatedEnv::new("bad_bool");
+        let project = isolated.dir.join("project");
+        write_skill(&project, "good-skill", "");
+        write_skill(&project, "bad-skill", "user-invocable: maybe\n");
+        let reg = SkillRegistry::new(Some(project), vec![], None);
+        let names: Vec<String> = reg.list().into_iter().map(|s| s.name).collect();
+        assert_eq!(names, vec!["good-skill".to_string()]);
+    }
+
+    #[test]
+    fn find_git_project_root_walks_to_nearest_git_dir_or_file() {
+        let tmp = test_dir("git_root");
+        let repo = tmp.join("repo");
+        let deep = repo.join("crates").join("deep");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::create_dir_all(&deep).unwrap();
+        assert_eq!(find_git_project_root(&deep), Some(repo.clone()));
+        assert_eq!(find_git_project_root(&repo), Some(repo.clone()));
+
+        let inner = repo.join("nested");
+        let inner_deep = inner.join("src");
+        std::fs::create_dir_all(inner.join(".git")).unwrap();
+        std::fs::create_dir_all(&inner_deep).unwrap();
+        assert_eq!(find_git_project_root(&inner_deep), Some(inner));
+
+        let worktree = tmp.join("worktree");
+        let worktree_deep = worktree.join("sub");
+        std::fs::create_dir_all(&worktree_deep).unwrap();
+        std::fs::write(worktree.join(".git"), "gitdir: elsewhere\n").unwrap();
+        assert_eq!(find_git_project_root(&worktree_deep), Some(worktree));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn empty_catalog_invalidates_previously_sent_catalog() {
+        let isolated = IsolatedEnv::new("empty_catalog");
+        let bundled = isolated.dir.join("bundled-empty");
+        std::fs::create_dir_all(&bundled).unwrap();
+        let reg = SkillRegistry::new(None, vec![], Some(bundled));
+
+        let mut fresh_hash = None;
+        assert!(reg.render_catalog_delta(&mut fresh_hash).is_none());
+        assert!(
+            fresh_hash.is_none(),
+            "an empty catalog that was never sent must not set a hash"
+        );
+
+        let prior = "hash-of-previously-sent-catalog".to_string();
+        let mut hash = Some(prior.clone());
+        let reminder = reg
+            .render_catalog_delta(&mut hash)
+            .expect("invalidation reminder");
+        assert!(reminder.contains("<system-reminder>"));
+        assert!(reminder.contains("当前已无可用技能"));
+        assert!(reminder.contains("不要再调用 `skill` 工具"));
+        assert_ne!(hash.as_deref(), Some(prior.as_str()));
+        let empty_digest = format!("{:x}", Sha256::digest(b""));
+        assert_eq!(hash.as_deref(), Some(empty_digest.as_str()));
+
+        assert!(
+            reg.render_catalog_delta(&mut hash).is_none(),
+            "an empty catalog must be announced only once"
+        );
+        assert_eq!(hash.as_deref(), Some(empty_digest.as_str()));
+    }
+
+    #[test]
+    fn removing_last_skill_invalidates_and_reappearing_skill_is_relisted() {
+        let isolated = IsolatedEnv::new("catalog_lifecycle");
+        let project = isolated.dir.join("project");
+        let skill_dir = write_skill(&project, "temp-skill", "");
+        let reg = SkillRegistry::new(Some(project), vec![], None);
+        let mut hash = None;
+        assert!(reg
+            .render_catalog_delta(&mut hash)
+            .unwrap()
+            .contains("temp-skill"));
+
+        std::fs::remove_dir_all(&skill_dir).unwrap();
+        let empty = reg.render_catalog_delta(&mut hash).unwrap();
+        assert!(empty.contains("当前已无可用技能"));
+        assert!(reg.render_catalog_delta(&mut hash).is_none());
+
+        write_skill(&isolated.dir.join("project"), "temp-skill", "");
+        assert!(reg
+            .render_catalog_delta(&mut hash)
+            .unwrap()
+            .contains("temp-skill"));
     }
 }

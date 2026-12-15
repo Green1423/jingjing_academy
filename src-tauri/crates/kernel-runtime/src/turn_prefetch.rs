@@ -110,12 +110,14 @@ impl AcademyRuntime {
                     // Promote the speculative result into the live global state AND the
                     // per-session conversation state (previously the latter was skipped,
                     // so the next slow turn silently lost the prefetched step).
-                    {
+                    let state_snapshot = {
                         let mut states = self.session_states.write().await;
                         let st = states.entry(turn_key.clone()).or_default();
                         st.history = resulting_history.clone();
                         st.teaching_mode = resulting_mode;
-                    }
+                        st.clone()
+                    };
+                    self.store_session_state(&turn_key, &state_snapshot);
                     *self.history.write().await = resulting_history.clone();
                     *self.focus.write().await = resulting_focus.clone();
                     *self.telemetry.write().await = resulting_telemetry;

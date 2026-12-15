@@ -120,3 +120,29 @@
 - **预取**：项目独有（DSH 未见对应机制），属于产品设计差异。
 
 另：本轮补了 `DESIGN_SYSTEM.md` 并完成前端颜色/字号/圆角 token 化；为所有外站 HTTP 调用加了瞬态自动重试与前端重试交互，详见 `HANDOVER.md` §13.2–§13.3。
+
+## 九、第四轮追加（2026-12-15）：会话恢复、真实窗口压缩与技能发现
+
+> 本节覆盖第八节中已被后续改动关闭的条目；未在本节列出的第八节未对齐项仍然有效。实现与测试细节见 `HANDOVER.md` §14。
+
+### 已处理（功能层面对齐）
+
+| 第八节未对齐项 | 第四轮处理 |
+|---|---|
+| 系统提示词 sections 仅内存、重启不恢复 | `SessionConversationState`（含 `committed_prompt`/`history`/技能 hash/运行上下文）整份持久化到 `<app_data>/session_states/state-*.json`；冷启动先读该快照，再回退旧的 16 条文本 hydration。重启后 system sections/needs_rebuild、工具调用/结果、技能状态都恢复。**仍非事件溯源日志**（见下）。 |
+| 压缩固定 1,048,576 窗口、固定保留 4 条 | `RuntimeConfig.contextWindow/maxOutputTokens` 同步自 `ModelDescriptor`；预算采用 80% 可用窗口触发、16% 窗口 token 尾部保留（`context_budget.rs`），按工具配对边界回退；每次模型调用前自动检查；`ContextWindowExceeded` 时强制压缩并重试一次；telemetry 分母改为实际窗口。仍是启发式 token 估算而非 provider tokenizer，预取生成阶段不自动压缩。 |
+| 技能发现根不读 `DSH_AGENTS_HOME`、项目根不是 `.git` 祖先 | `candidate_roots()` 支持 `DSH_HOME`/`DSH_AGENTS_HOME`（回退 `~/.dsh`、`~/.agents`）；新增 `find_git_project_root`，启动时从 current_dir 找最近 `.git` 祖先，找不到才回退 vault。 |
+| 技能 frontmatter 布尔只接受 YAML bool | 接受 bool、true/false、yes/no、on/off、1/0 字符串及 1/0 整数；非法值跳过该技能。未知字段仍忽略。 |
+| 删除技能到空目录不发送替换 | `render_catalog_delta` 在曾发过目录且当前为空时发送一次“当前已无可用技能”的失效提醒并更新 hash；技能重新出现时再次发送目录。 |
+
+### 第四轮后仍未对齐（与 `HANDOVER.md` §14.4 一致）
+
+- **无 OS 沙箱**：仍是字符串启发式审批；`full-access`/`workspace-write` 等内部 id 仍是自定义策略；批准后直接以当前用户权限运行。未尝试表面上的 AppContainer/ACL 改造。
+- **工具协议/管线**：36 个手写 schema + match、教学编排型 ToolOutcome；未实现 DSH defineTool/guards/post-execute 或 `pwsh`/`write`/`apply_patch` 等价工具集（属于产品专属扩展）。
+- **技能自动注入**：运行时仍按教学模式主动注入当前模式 skill 与 selective skills，不是纯按需 `skill`；无 watcher（但每次 list 重扫磁盘，相当于每轮发现变更）；`whenToUse`/metadata 仍忽略。
+- **会话/审计日志**：重启恢复改用每会话**状态快照**，但全局 JSONL 仍只有 3 类事件，不是 DSH 的 append-only surface 日志/事件溯源，不能完整重放/恢复并发中途工具结果。
+- **凭据范围**：仍以自身 keyring/`.secrets.json` 为主，单向读 DSH grant 子集（每次调用读文件，无显式热重载 watcher）；无 DSH device 记录/profile email 回填；`.secrets.json` 明文回退、`get_speech_config` 返回 localApiKey 等既有问题未改。
+- **预取**：项目独有推测执行仍保留，与 DSH 没有对应项。
+- 其他：token 估算并非真实 tokenizer；显式 `/compact` 选模型等细节未逐项照搬。
+
+**第四轮验证**：`pnpm exec tsc --noEmit` / `pnpm build` 通过；`cargo check --workspace --locked --tests` 0 warning；`cargo test --workspace --locked` **97 passed / 0 failed / 2 ignored**；`pnpm tauri dev` 实机再次启动并截图确认。

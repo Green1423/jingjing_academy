@@ -1,10 +1,24 @@
 /** 模型、教学与供应商配置动作。（自 useAcademyStore.ts 原样拆分，动作体保持原逻辑） */
-import type { RuntimeConfig } from '@/types/models';
+import type { ModelDescriptor, RuntimeConfig } from '@/types/models';
 import * as api from '@/api/kernel';
 import { resolveEffortForModel } from '@/components/ReasoningEffortSlider';
 import { withRetryHint } from '@/utils/retry';
 import type { AcademyStore } from '../types';
 import type { StoreActionContext } from '../actionContext';
+
+/** Syncs the selected model's context budget into the runtime config used by Rust compaction. */
+export function withModelBudget(
+  cfg: RuntimeConfig,
+  matched: ModelDescriptor | undefined,
+): RuntimeConfig {
+  if (!matched) return cfg;
+  const contextWindow = matched.contextWindow;
+  const maxOutputTokens = matched.maxOutputTokens ?? null;
+  if (cfg.contextWindow === contextWindow && (cfg.maxOutputTokens ?? null) === maxOutputTokens) {
+    return cfg;
+  }
+  return { ...cfg, contextWindow, maxOutputTokens };
+}
 
 export const createConfigActions = ({ set, get }: StoreActionContext): Pick<
   AcademyStore,
@@ -21,12 +35,15 @@ export const createConfigActions = ({ set, get }: StoreActionContext): Pick<
     const clampedEffort = matched
       ? resolveEffortForModel(matched, reasoningEffort)
       : reasoningEffort;
-    const next: RuntimeConfig = {
-      ...get().config,
-      provider,
-      model,
-      reasoningEffort: clampedEffort,
-    };
+    const next: RuntimeConfig = withModelBudget(
+      {
+        ...get().config,
+        provider,
+        model,
+        reasoningEffort: clampedEffort,
+      },
+      matched,
+    );
     set({
       config: next,
       telemetry: { ...get().telemetry, provider, model, reasoningEffort: clampedEffort },
@@ -63,11 +80,14 @@ export const createConfigActions = ({ set, get }: StoreActionContext): Pick<
       const models = await api.listModels(force);
       const cfg = get().config;
       const matched = models.find((m) => m.provider === cfg.provider && m.id === cfg.model);
+      const budgetCfg = withModelBudget(cfg, matched);
       const clampedEffort = matched
-        ? resolveEffortForModel(matched, cfg.reasoningEffort)
-        : cfg.reasoningEffort;
+        ? resolveEffortForModel(matched, budgetCfg.reasoningEffort)
+        : budgetCfg.reasoningEffort;
       const nextCfg =
-        clampedEffort !== cfg.reasoningEffort ? { ...cfg, reasoningEffort: clampedEffort } : cfg;
+        clampedEffort !== budgetCfg.reasoningEffort
+          ? { ...budgetCfg, reasoningEffort: clampedEffort }
+          : budgetCfg;
       set({
         models,
         config: nextCfg,
@@ -100,11 +120,14 @@ export const createConfigActions = ({ set, get }: StoreActionContext): Pick<
     ]);
     const cfg = get().config;
     const matched = models.find((m) => m.provider === cfg.provider && m.id === cfg.model);
+    const budgetCfg = withModelBudget(cfg, matched);
     const clampedEffort = matched
-      ? resolveEffortForModel(matched, cfg.reasoningEffort)
-      : cfg.reasoningEffort;
+      ? resolveEffortForModel(matched, budgetCfg.reasoningEffort)
+      : budgetCfg.reasoningEffort;
     const nextCfg =
-      clampedEffort !== cfg.reasoningEffort ? { ...cfg, reasoningEffort: clampedEffort } : cfg;
+      clampedEffort !== budgetCfg.reasoningEffort
+        ? { ...budgetCfg, reasoningEffort: clampedEffort }
+        : budgetCfg;
     set({
       auth,
       customProviders,

@@ -6,7 +6,7 @@
 > 接手工作副本：`D:\Projects\jingjing_academy`
 > 依据：源码通读 + 本机实际构建/测试验证；未做真机 UI、Android 安装包和真实模型调用的端到端验证。
 >
-> 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11、§12、§13 与附录 B 为准。
+> 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11–§14 与附录 B 为准。
 
 ---
 
@@ -661,6 +661,8 @@ cargo +stable-x86_64-pc-windows-gnu test --workspace --locked
 
 ### 13.4 DSH 显著差异的处置状态
 
+> 第四轮又处理了会话/提示词持久化、压缩真实窗口、技能发现根与 frontmatter，见 §14。
+
 本轮已修（有测试）：
 
 - **审批会话记忆**：删除 `ApprovalDecision::AllowedSession`、`session_allowed` 前缀表、`clear_session_grants`、`prefix_key`/`command_prefix_key` 等；`ApprovalGate` 每次 pending 只消费一次 oneshot；前端移除“本会话记住 prefix”与 `allowed-session` outcome，只保留一次性允许/拒绝（可带原因）。`CommandApprovalCard`/`UnifiedComposer` 删除“DSH 风格/对齐 DSH”文案与对齐声明，改为“自定义命令审批预设（非 DSH 默认表，不是 OS 沙箱）”，并明确“只读判定基于命令字符串，不代表安全隔离；批准后以当前用户权限执行，仅本次生效”。kernel-tools 测试 26 passed。
@@ -688,6 +690,59 @@ cargo +stable-x86_64-pc-windows-gnu test --workspace --locked
 - `pnpm tauri dev` 实机成功加载 UI（CSP/IPC 已验）；`pnpm tauri build` 安装包与 Android 未验证。
 - 未做真实模型/联网端到端、未做点击流程的自动化；重试与压缩成功路径有纯函数/状态单测，但桌面交互仅截图核对。
 - GPU/DB 锁等系统环境问题（如正式版再次 0x800700AA）需按 13.1 的说明清理旧实例。
+
+---
+
+## 14. 第四轮：DSH 剩余工程差异（会话恢复/真实窗口压缩/技能发现）与顾虑（2026-12-15）
+
+> 接第三轮 `e03b320`。本轮验证：`pnpm exec tsc --noEmit`、`pnpm build` 通过；`cargo check --workspace --locked --tests` **0 warning**；`cargo test --workspace --locked` **97 passed / 0 failed / 2 ignored**；`pnpm tauri dev` 实机再次启动并截图核对（新预设标签/模型控件正常）。本轮未改版本号。
+
+### 14.1 会话状态持久化：重启可恢复完整历史 + 提示词分区状态
+
+- 新增 `kernel-runtime/src/session_state_store.rs`：每个 `turn_key` 一个 `<app_data>/session_states/state-<filename>.json`。短 key 全量 hex；超长 key 用前 48 hex + 128-bit FNV-1a 指纹避免文件名过长。文件内容 `{version:1, turnKey, state}`，状态 `camelCase`、带 serde default。用同目录临时文件 + sync_all + rename 原子写；写失败清临时文件，不 panic。
+- `SessionConversationState` 现在**整份**持久化：`history`（含 assistant tool_calls / Tool 结果 / system 头）、`committed_prompt`（`CommittedSectionsState`，含 sections 与 needs_rebuild）、`last_runtime_ctx`、`last_skill_hash`、`last_injected_mode_skill`、`teaching_mode` 都在内。冷启动顺序改为：内存 `session_states` → 持久化状态文件并回填内存 → 最后才回退旧 canvas.json 最近 16 条 user/assistant 文本恢复。
+- 写入点：`run_turn` 正常结束、请求错误早退、流错误早退（三处写回 session_states 后落盘）；预取快速路径命中；压缩成功提交；短历史仅裁剪分支。**先在锁内 clone、释放锁后再写盘**，避免持锁 IO/await。取消路径保持原语义，不写回被取消的轮次。
+- 清理点：`clear_session_state` 删对应文件；`delete_notebook` 按 `session:`/`concierge:` 前缀清理（包括未加载到内存的冷文件，读 envelope 的 turnKey 判定）；`reset_conversation` 清全部 `session_states` 与所有状态文件；`set_document` 视图切换不清会话状态（有测试断言）。
+- **关闭的差异**：重启仅恢复 16 条文本、丢工具结果/系统分区/技能状态、`committed_prompt` 只存在内存。**仍非 DSH 的事件溯源日志**：这是每会话状态快照恢复，全局 JSONL 审计仍是旧 3 类事件；状态包含工具消息与可能的图片 base64，文件可能较大；同步写盘与仓库现有 telemetry/JSONL 做法一致。`reset_conversation` 无目标参数，语义为重置全部会话（这是保守选择）。
+- 测试：新增 6 个（store 原子写/往返/清理；运行时冷启动读盘；`set_document` 不丢状态等），runtime 套件 25 passed。
+
+### 14.2 按模型真实上下文窗口与 token 预算触发压缩
+
+- `RuntimeConfig` 新增 `context_window: u64`（serde default 1_048_576，兼容旧 `runtime_config.json`）与 `max_output_tokens: Option<u64>`（camelCase：`contextWindow`、`maxOutputTokens`）。前端 `RuntimeConfig` 类型同步；`configActions` 新增 `withModelBudget`，`setModelAndEffort`、`refreshModels`、`refreshAuth` 把匹配 `ModelDescriptor.contextWindow/maxOutputTokens` 写入并持久化；`bootstrap` 在拿到 models 后补写已选模型的预算。
+- 新增 `kernel-runtime/src/context_budget.rs`：
+  - `window = context_window`（0 → 1_048_576 旧回退）；`outputReserve = max_output_tokens`（>0）否则 `min(65_536, window/4)`，clamp 到 window-1；`usable = window - reserve`；**触发阈值 = floor(usable × 0.80)**；**尾部保留预算 = min(floor(window × 0.16), usable)**（DSH 默认 80% / 16% 思路）。
+  - token 估算：CJK 字符≈1 token，其他 ≈4 chars/token（向上取整）；每条消息 +4；tool_calls 按 id/name/args 加约 8；reasoning 含 signature；图片固定 1_600；tools schema 也计入触发估算。是启发式而非 provider tokenizer。
+  - 尾部选择改为按 token 预算从最新向前累积（不再固定 4 条），最新一条必留；不含 system head；若边界落在 Tool 上回退到发起 tool_calls 的 assistant，连续 tool 结果整组保留；无法安全切分则返回 None 不破坏。
+- 触发路径：删除 `run_turn` 顶部基于固定 1 MiB 的 `telemetry>=75` 判断；在每次模型调用前（最多 24 子步）调用 `auto_compact_for_turn`，用临时发布 history → 现有 `compact_session` / `collect_compaction_summary` 事务 helper → 成功后 reload state/local_history，失败则历史不变。摘要 transcript 也会按 usable 预算收缩；摘要 max_tokens = min(1024, max(128, usable/4))。模型请求报 `ContextWindowExceeded` 时强制压缩一次并用新历史重试该 step 一次（仅覆盖请求前错误；当前只有 Anthropic 映射该 code；无可压缩/摘要失败则原错误照旧）。`telemetry.context_usage_pct` 的分母改为实际有效窗口。
+- 保留第三轮的事务式失败语义（摘要失败不写历史）；旧 `hist.len()<=6` 分支移除；旧 9 条测试的 no-op 语义由“摘要至少留 1 条非 system 消息在压缩侧”保持。
+- **仍非完全 DSH**：token 估算不是真正 tokenizer；阈值相对窗口略保守（200k/16k → usable 184k，trigger 147.2k≈73.6%）；预取生成阶段不自动压缩（超限预取失败后正常 turn 会压缩）；DSH 的压缩事务事件日志、显式 `/compact` 的模型选择与 `/compact` 全流程未逐项照搬。overflow 重试只覆盖请求前错误。
+- 测试：预算/尾部选择/legacy 反序列化/trigger/overflow 等新增 9 个 runtime 单测（总 25）。
+
+### 14.3 技能发现根、frontmatter 与空目录失效
+
+- `kernel-skills` 的 `candidate_roots`：user-dsh/user-agents 优先 `DSH_HOME`/`DSH_AGENTS_HOME`（+ `/skills`），未设置或空白时回退 `~/.dsh/skills`、`~/.agents/skills`；rank 100/200/300/400/500/600 顺序与来源标签不变。
+- 新增 `find_git_project_root(start)`：从 start 向上找最近含 `.git`（目录或文件均可）的祖先；`src-tauri/src/lib.rs` 构造 `SkillRegistry` 时先用 `current_dir()` 找 git 项目根，没有则回退 vault 根。这样从仓库 dev 运行时可发现项目 `.dsh/skills`、`.agents/skills`，打包后 CWD 无 `.git` 时仍回退原教学 vault 目录（bundled rank 600 不变）。
+- frontmatter 的 `disable-model-invocation` / `user-invocable` 改为宽松布尔：接受 YAML bool、大小写不敏感 true/false/yes/no/on/off/1/0 字符串与整数 1/0；非法值报错、该技能被跳过不 panic；默认值不变（disable=false、user=true）；未知字段（`whenToUse`/metadata 等）继续忽略。
+- 空技能目录：`render_catalog_delta` 在之前发过目录（`last_hash` 已存在）而当前 model-invocable 列表为空时，发送一次 `<system-reminder>当前已无可用技能…不要再调用 skill 工具</system-reminder>` 并把 hash 记为 SHA-256(空 body)；之后重复调用返回 None；技能重新出现会重新发送目录。从未发过目录且为空仍返回 None。
+- 测试：kernel-skills 8 passed（新增 7：env 根、git 根目录/嵌套/.git file、宽松布尔、空目录失效与重现等）；`cargo check -p kernel-skills -p jingjing-academy` 0 warning。
+- **仍非 DSH**：运行时仍会按教学模式自动注入当前模式 skill 全文/selective skills（项目有意设计，保证教学稳定性）；没有专门 watcher（但 `list()` 每次调用都重新扫描磁盘，改动下一轮可见）；`whenToUse`/metadata 仅忽略未使用；打包路径无 `.git` 时回退 vault。
+
+### 14.4 第四轮后仍未对齐的差异（必须保留的顾虑）
+
+1. **无 OS 级沙箱（不伪装已解决）**：仍未实现 DSH 的 bwrap/Landlock/Seatbelt/Windows ACL/AppContainer 隔离；`run_command`/`run_python` 获准后仍以当前用户权限执行，只读命令分类仍是字符串启发式。**顾虑**：在 Windows 上靠临时拼 AppContainer/受限 token + ACL 很容易把 PowerShell/Python/Node、工作区临时文件、字体/缓存路径搞坏，甚至造成“看起来隔离实际可逃逸”；本项目也没有 DSH 的沙箱 runner 与回归测试基础设施。盲改的风险高于收益，建议作为独立的安全专项：先定文件/网络边界、允许的运行时与 ACL 设计，再接真实命令回归与穿透测试。在此之前 UI 已如实写明“非 OS 沙箱”，不要对外宣称等价。
+2. **工具协议仍是教学工作流接口**：36 个手写 JSON schema + match，`ToolOutcome` 带 `concludes_turn`/`suppress_prefetch`/`lesson_completed`/`ui_effect` 等编排语义；没有 DSH `defineTool`、guards/post-execute、`pwsh`/`write`/`apply_patch` 等价接口。**顾虑**：照搬 DSH 工具集会破坏全部教学舞台/步骤收尾/视觉自检/思维导图等产品能力，且把“教学编排”从内核中抽离需要重写 AgentLoop 与前端事件流。建议把教学专属工具明确标注为“产品扩展”，只对齐通用能力（文件/命令/网络）的语义。
+3. **技能自动注入**：仍按教学模式主动注入，不是 DSH 的纯按需 `skill` 加载；`selective_skills` 同样主动注入。**顾虑**：改成纯按需会让模型依赖自身判断去加载教学策略，课堂节奏/流程遵守率可能下降；若产品要“教学稳定优先”，这是有意的差异，不是遗漏。
+4. **预取**：项目独有 1-step 推测执行仍保留。**顾虑**：它增加无用户点击时的模型调用成本/并发状态复杂度；删掉会改变用户体验与性能，DSH 没有可照搬的语义，不能把它称为 DSH 兼容。建议保留但做成显式开关/成本提示，且其生成阶段不自动压缩。
+5. **会话/审计日志仍非事件溯源**：重启恢复已通过状态快照解决，但全局 JSONL 仍只记录 `user/message`、`assistant/message`、`compaction/summary` 三类，不是 DSH append-only surface/日志 projection，不能从日志完整重放或恢复并发中途的工具结果；`committed_prompt` 恢复已包含。**顾虑**：改成事件溯源要重写状态写入点与恢复器，风险高；当前快照是务实折中，不要对外称“DSH 日志格式”。
+6. **凭据范围**：仍以本项目 keyring/`.secrets.json` 为主，仅单向读 DSH grant 子集；没有 DSH device 记录同步、profile email/displayName 回填、DSH 凭据文件完整 schema 校验/热重载（每次读文件已相当于热读但没有 watcher）；不写回 DSH 文件。`get_speech_config` 仍返回 localApiKey、`.secrets.json` 明文回退等既有安全问题未改。**顾虑**：跨两套凭据体系写入可能破坏 DSH 登录状态，不建议自动双写；更该先处理明文回退与 localApiKey 泄露。
+7. **DSH 真实 tokenizer/完整模型窗口**：本轮预算用字符启发式 + 前端同步模型字段；若用户从未刷新模型列表/切换模型，旧 `runtime_config.json` 窗口可能仍是 legacy 1,048,576（bootstrap 会在拿到 models 后同步）。**顾虑**：需要 provider 端 tokenizer 才能完全精确；启发式保守阈值可能更早触发压缩。
+
+### 14.5 本轮未覆盖/风险
+
+- 未跑真实模型/长上下文压缩的端到端；压缩成功路径单测通过但真实 provider 的 token 差异未证。
+- 状态快照含图片 base64 时可能很大；未做大小上限/压缩；同步 fs 写可能阻塞异步回合（仓库现有写法）。
+- `reset_conversation` 清全部 session 状态是命令无参数下的取值；若将来前端只期望当前会话，应改为带 session 参数。
+- `prefetch` 生成不自动压缩、技能自动注入、预取本身均未改；OS 沙箱/工具合同/凭据双写未做。
 
 ---
 

@@ -9,7 +9,7 @@ use kernel_runtime::{
     AcademyRuntime, CompactionReport, PinAskResult, RuntimeConfig, RuntimeEvent, TelemetryStats,
     TurnImageInput,
 };
-use kernel_skills::{SkillMetadata, SkillRegistry};
+use kernel_skills::{find_git_project_root, SkillMetadata, SkillRegistry};
 use kernel_speech::{AsrResult, SpeechCacheStats, SpeechConfig, SpeechService, TtsResult};
 use kernel_tools::{ApprovalDecision, AskUserAnswer, PermissionPreset, VisualInspectResult};
 use kernel_vault::{
@@ -741,8 +741,12 @@ pub fn run() {
             let auth = Arc::new(CredentialManager::new(app_data.clone()));
             let llm = Arc::new(LlmRegistry::new(Arc::clone(&auth)));
             let speech = Arc::new(SpeechService::new(Arc::clone(&auth), app_data.clone()));
+            let skill_project_root = std::env::current_dir()
+                .ok()
+                .and_then(|dir| find_git_project_root(&dir))
+                .or(Some(vault_root));
             let skills = Arc::new(RwLock::new(SkillRegistry::new(
-                Some(vault_root),
+                skill_project_root,
                 vec![],
                 Some(bundled_skills_dir),
             )));

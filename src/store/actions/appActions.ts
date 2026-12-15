@@ -3,6 +3,7 @@ import type { RuntimeConfig } from '@/types/models';
 import { applyM3Theme } from '@/theme/m3Theme';
 import * as api from '@/api/kernel';
 import { resolveEffortForModel } from '@/components/ReasoningEffortSlider';
+import { withModelBudget } from './configActions';
 import { normalizeDoc } from '../documentHelpers';
 import { THEME_MODE_KEY, THEME_SEED_KEY, writeStoredSetting } from '../storeSettings';
 import type { AcademyStore } from '../types';
@@ -57,13 +58,14 @@ export const createAppActions = ({ set, get }: StoreActionContext): Pick<
       const matchedModel = models.find(
         (m) => m.provider === config.provider && m.id === config.model,
       );
+      const budgetConfig = withModelBudget(config, matchedModel);
       const effectiveEffort = matchedModel
-        ? resolveEffortForModel(matchedModel, config.reasoningEffort)
-        : config.reasoningEffort;
+        ? resolveEffortForModel(matchedModel, budgetConfig.reasoningEffort)
+        : budgetConfig.reasoningEffort;
       const effectiveConfig: RuntimeConfig =
-        effectiveEffort !== config.reasoningEffort
-          ? { ...config, reasoningEffort: effectiveEffort }
-          : config;
+        effectiveEffort !== budgetConfig.reasoningEffort
+          ? { ...budgetConfig, reasoningEffort: effectiveEffort }
+          : budgetConfig;
       if (effectiveConfig !== config) {
         void api.updateRuntimeConfig(effectiveConfig);
       }

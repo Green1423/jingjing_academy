@@ -43,6 +43,11 @@ impl AcademyRuntime {
         *self.last_runtime_ctx.write().await = None;
         *self.last_skill_hash.write().await = None;
         *self.last_injected_mode_skill.write().await = None;
+        // A full conversation reset also drops the per-session model histories and
+        // their durable state files, otherwise a cold restart (or the next turn)
+        // would silently resume the conversation that was just reset.
+        self.session_states.write().await.clear();
+        self.remove_all_stored_session_states();
     }
 
     pub async fn switch_notebook(&self, id: &str) -> Result<CanvasDocument, VaultError> {
@@ -76,7 +81,13 @@ impl AcademyRuntime {
                 }
             }
         }
-        self.session_states.write().await.retain(|key, _| !belongs(key));
+        {
+            self.session_states
+                .write()
+                .await
+                .retain(|key, _| !belongs(key));
+        }
+        self.remove_stored_session_states_where(|key| belongs(key));
         self.vault.delete_notebook(id)?;
         let remaining = self.vault.list_notebooks()?;
         let is_current = self.document.read().await.id == id;

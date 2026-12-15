@@ -2,10 +2,12 @@ mod approvals;
 mod compaction;
 mod concierge;
 mod config;
+mod context_budget;
 mod documents;
 mod materials;
 mod pin;
 mod prefetch;
+mod session_state_store;
 pub mod sessions;
 mod turn;
 mod turn_context;
@@ -150,6 +152,18 @@ pub struct RuntimeConfig {
     /// "auto" (DeepSeek when configured, AnySearch anonymous fallback) | "anysearch" | "deepseek-official"
     #[serde(default = "default_web_search_provider")]
     pub web_search_provider: String,
+    /// Context window of the selected model in tokens. 0 (or a pre-upgrade config
+    /// file without this field) falls back to the legacy 1,048,576-token window.
+    #[serde(default = "default_context_window")]
+    pub context_window: u64,
+    /// Max output tokens advertised by the selected model; reserved from the prompt
+    /// budget. `None` derives `min(contextWindow / 4, 65_536)`.
+    #[serde(default)]
+    pub max_output_tokens: Option<u64>,
+}
+
+fn default_context_window() -> u64 {
+    context_budget::LEGACY_CONTEXT_WINDOW
 }
 
 impl Default for RuntimeConfig {
@@ -164,6 +178,8 @@ impl Default for RuntimeConfig {
             permission_preset: PermissionPreset::WorkspaceWrite,
             selective_skills: vec![],
             web_search_provider: default_web_search_provider(),
+            context_window: context_budget::LEGACY_CONTEXT_WINDOW,
+            max_output_tokens: None,
         }
     }
 }
@@ -200,6 +216,7 @@ struct PersistedTelemetryFile {
 pub struct AcademyRuntime {
     session_id: String,
     session_log_path: PathBuf,
+    session_state_dir: PathBuf,
     telemetry_path: PathBuf,
     telemetry_log_path: PathBuf,
     config_path: PathBuf,
@@ -242,6 +259,7 @@ impl AcademyRuntime {
         let sessions_dir = app_data_dir.join("sessions");
         let _ = std::fs::create_dir_all(&sessions_dir);
         let session_log_path = sessions_dir.join(format!("{session_id}.jsonl"));
+        let session_state_dir = app_data_dir.join(session_state_store::STATE_DIR_NAME);
         let telemetry_path = app_data_dir.join("telemetry.json");
         let telemetry_log_path = app_data_dir.join("telemetry_history.jsonl");
         let config_path = app_data_dir.join("runtime_config.json");
@@ -276,6 +294,7 @@ impl AcademyRuntime {
         Self {
             session_id,
             session_log_path,
+            session_state_dir,
             telemetry_path,
             telemetry_log_path,
             config_path,

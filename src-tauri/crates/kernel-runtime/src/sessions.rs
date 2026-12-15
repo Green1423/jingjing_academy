@@ -1,14 +1,16 @@
 use crate::AcademyRuntime;
 use chrono::Utc;
-use kernel_llm::types::{Message, MessageRole};
+use kernel_llm::types::{ContentBlock, Message, MessageRole};
 use kernel_prompt::CommittedSectionsState;
 use kernel_vault::{
     CanvasDocument, ConciergeSession, SessionMessage, SessionStageData, StageKind, TeachingMode,
 };
+use serde::{Deserialize, Serialize};
 use std::sync::atomic::Ordering;
 use tokio_util::sync::CancellationToken;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub(crate) struct SessionConversationState {
     pub history: Vec<Message>,
     pub committed_prompt: CommittedSectionsState,
@@ -142,7 +144,60 @@ impl AcademyRuntime {
     pub async fn clear_session_state(&self, notebook_id: &str, session_id: &str) {
         let key = session_turn_key(notebook_id, Some(session_id));
         self.cancel_turn(Some(&key)).await;
-        self.session_states.write().await.remove(&key);
+        {
+            self.session_states.write().await.remove(&key);
+        }
+        self.remove_stored_session_state(&key);
+    }
+
+    /// Resolves the model-facing conversation state for a turn: live memory first,
+    /// then the durable per-session state file, and only when neither exists the
+    /// legacy fallback that hydrates recent user/assistant text from `canvas.json`.
+    pub(crate) async fn load_or_hydrate_session_state(
+        &self,
+        turn_key: &str,
+        doc_snapshot: &CanvasDocument,
+        origin_session_id: Option<&str>,
+        fallback_teaching_mode: TeachingMode,
+    ) -> SessionConversationState {
+        if let Some(existing) = self.session_states.read().await.get(turn_key).cloned() {
+            return existing;
+        }
+        if let Some(restored) = self.load_stored_session_state(turn_key) {
+            self.session_states
+                .write()
+                .await
+                .insert(turn_key.to_string(), restored.clone());
+            return restored;
+        }
+        let mut st = SessionConversationState::default();
+        if let Some(sess) = doc_snapshot
+            .sessions
+            .iter()
+            .find(|s| Some(s.id.as_str()) == origin_session_id)
+        {
+            st.teaching_mode = sess.teaching_mode;
+            // Hydrate prior turns from persisted session messages on cold reopen (strictly isolated to this session)
+            let recent_start = sess.messages.len().saturating_sub(16);
+            for m in &sess.messages[recent_start..] {
+                if m.role == "user" && !m.text.trim().is_empty() {
+                    st.history.push(Message::user(&m.text));
+                } else if m.role == "assistant" && !m.text.trim().is_empty() {
+                    st.history.push(Message {
+                        role: MessageRole::Assistant,
+                        content: vec![ContentBlock::Text {
+                            text: m.text.clone(),
+                        }],
+                        tool_call_id: None,
+                        is_error: Some(false),
+                        source_kind: None,
+                    });
+                }
+            }
+        } else {
+            st.teaching_mode = fallback_teaching_mode;
+        }
+        st
     }
 
     /// Snapshots an isolated working `CanvasDocument` for `(origin_notebook_id, origin_session_id)`

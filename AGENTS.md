@@ -18,7 +18,7 @@ pnpm build                                                       # tsc + vite bu
 $env:Path = "$env:USERPROFILE\.cargo\bin;$env:Path"
 cd src-tauri
 cargo +stable-x86_64-pc-windows-gnu check --workspace --locked   # 当前通过
-cargo +stable-x86_64-pc-windows-gnu test --workspace --locked    # 75 passed, 2 ignored (Edge TTS 联网测试)
+cargo +stable-x86_64-pc-windows-gnu test --workspace --locked    # 97 passed, 2 ignored (Edge TTS 联网测试)
 ```
 
 - 必须用 GNU 工具链（默认 MSVC 缺 `link.exe`；原项目也使用 `x86_64-pc-windows-gnu`）。
@@ -30,6 +30,8 @@ cargo +stable-x86_64-pc-windows-gnu test --workspace --locked    # 75 passed, 2 
 - `pnpm tauri dev` 会自动生成 `.tmp/tauri-dev-config.json` 并通过 Tauri `appDirectoriesOverride` 把**开发数据**放到 `.tmp/dev-data`（Vault/runtime 配置/keyring 回退/WebView2 UDF）；不要和已安装版共用 UDF，也别同时开两个 dev 实例。Vite 的 `server.watch.ignored` 必须包含 `.tmp/`，否则会监听 WebView2 缓存 EBUSY 崩溃。生产版仍使用 AppData；用户自行传 `--config` 时包装器不会覆盖。
 - 前端设计规则见 `DESIGN_SYSTEM.md`：组件/store/utils 不得写 `#hex`/`rgb()`/`hsl()` 字面量——主题色用 `--md-sys-color-*`，固定色用 `@theme` 的 `jj-*` 工具类或 `src/theme/palette.ts`；字号用 `text-jj-*`，禁止新增 `text-[Npx]`/`rounded-[Npx]`/任意颜色 utility。token 唯一来源是 `index.css` 的 `@theme`/`:root`、`theme/m3Theme.ts`、`theme/palette.ts`。
 - 联网重试约定（HANDOVER §13.3）：只重试瞬态（连接/超时/reqwest 请求错误、HTTP 408/425/429/500/502/503/504），最多 3 次带退避；不重试 400/401/403/404；流式 LLM 只在**首个流项交给调用方前**重试（一旦产出增量不重放）；副作用 invoke 不自动重试，走 `RetryBanner` / `offerRetry` / chat 错误气泡的重试按钮。新增联网调用必须复用这些规则。
+- 会话状态（HANDOVER §14.1）：`SessionConversationState` 整份持久化在 `<app_data>/session_states/state-*.json`；run_turn 写回/预取命中/压缩成功后必须调用 `store_session_state` 一类的落盘 helper，清理会话/删除 notebook 时要删对应文件；不要把磁盘 IO 放在持有 `session_states` 锁或 await 中。新写回的 `RuntimeConfig.contextWindow/maxOutputTokens` 从 `ModelDescriptor` 同步（`withModelBudget`），压缩在每次模型调用前按 `context_budget.rs` 的 80%/16% 预算自动检查；改字段需保留 serde default 兼容旧配置。
+- 技能发现根已支持 `DSH_HOME`/`DSH_AGENTS_HOME` 与 `.git` 祖先项目根（找不到才回退 vault）；frontmatter 布尔支持 true/false/yes/no/on/off/1/0；空 catalog 会发失效提醒。运行时仍自动注入模式 skill（有意产品行为）。
 
 ## 改代码前必须知道的不变量
 
@@ -51,8 +53,8 @@ cargo +stable-x86_64-pc-windows-gnu test --workspace --locked    # 75 passed, 2 
 
 ## 文档与测试
 
-- 无前端自动化测试与 lint；Rust 现有 77 个单测（75 通过、2 个 Edge TTS 联网 ignored），但仍缺少 `run_turn`/预取/真实 LLM 的集成测试。改核心逻辑请先补测试。
+- 无前端自动化测试与 lint；Rust 现有 99 个单测（97 通过、2 个 Edge TTS 联网 ignored），但仍缺少 `run_turn`/预取/真实 LLM 的端到端测试。改核心逻辑请先补测试。
 - Edge TTS 对微软 WebSocket 偶发重置最多重试 3 次（每次新连接/新 token，必须收到 `Path:turn.end`）；前端用 Blob URL 播放（不再用 `data:` URL），失败会 toast 并回退 Web Speech。改语音链路不要退回单次尝试或静默失败。
-- 与 DSH 的差异：第三轮已修权限会话记忆、压缩系统头/技能哈希/失败事务化、凭据版本校验、误导文案（§13.4）。**仍显著未对齐**：无 OS 沙箱、压缩固定窗口/保留规则、system prompt sections 不持久、工具 schema/管线、技能自动注入/发现、会话日志非权威恢复、凭据仅单向读 DSH、预取为项目独有——见 `HANDOVER.md` §12.4/§13.4 与 `DSH_COMPARISON.md` 第八节，不要当作已对齐。
+- 与 DSH 的差异：第三轮修了权限会话记忆、压缩系统头/技能哈希/失败事务化、凭据版本校验、误导文案；第四轮修了会话状态/提示词 sections 持久恢复、按真实模型窗口+token 预算压缩、技能发现根/frontmatter/空目录失效（§14）。**仍显著未对齐**：无 OS 沙箱、非事件溯源日志（仅状态快照）、工具 schema/管线与教学编排、技能自动注入、凭据仅单向读 DSH/明文回退、预取为项目独有、token 估算非真实 tokenizer——见 `HANDOVER.md` §14.4 与 `DSH_COMPARISON.md` 第九节，不要当作已完全对齐。
 - `pnpm dev` 是浏览器预览（AI 回复与后端均为 mock）；验收必须在 Tauri 桌面/移动端进行。
 - `HANDOVER.md` 是接手文档（原始风险见 §8；第一轮修复 §11；第二轮拆分/审计 §12；第三轮启动修复、设计 token、重试与 DSH 修复 §13）；如架构或流程有变，请同步更新它。

@@ -475,6 +475,10 @@ export interface RuntimeConfig {
   permissionPreset?: PermissionPreset;
   selectiveSkills?: string[];
   webSearchProvider?: WebSearchProvider;
+  /** Selected model's context window in tokens (Rust falls back to 1,048,576 for legacy configs). */
+  contextWindow?: number;
+  /** Selected model's max output tokens; null lets the runtime derive the output reserve. */
+  maxOutputTokens?: number | null;
 }
 
 export interface CommandApprovalRequest {

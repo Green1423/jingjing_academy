@@ -1,6 +1,10 @@
 //! Session-scoped history compaction (`compact_session`).
 
 use super::*;
+use crate::context_budget::{
+    compaction_tail_budget_tokens, estimate_message_tokens, estimate_text_tokens,
+    usable_prompt_tokens,
+};
 use crate::sessions::session_turn_key;
 use futures_util::StreamExt;
 use kernel_llm::types::*;
@@ -86,6 +90,99 @@ fn commit_compaction(
     Ok(next_hist)
 }
 
+/// Number of leading messages that form the protected system head.
+fn system_head_len(history: &[Message]) -> usize {
+    usize::from(
+        history
+            .first()
+            .is_some_and(|m| m.role == MessageRole::System),
+    )
+}
+
+/// Chooses the first index of the trailing messages kept verbatim by compaction.
+///
+/// The tail is bounded by `tail_budget_tokens` (the newest message is always kept,
+/// even if it alone exceeds the budget), never includes the system head, never
+/// starts with an orphaned `Tool` result, and always leaves at least one
+/// non-system message on the summarized side so an explicit `compact_session`
+/// on a short history still produces a summary instead of silently doing nothing.
+/// `None` means there is no valid split to compact.
+pub(crate) fn select_compaction_tail(
+    history: &[Message],
+    tail_budget_tokens: u64,
+) -> Option<usize> {
+    let head = system_head_len(history);
+    if history.len() <= head + 1 {
+        return None;
+    }
+    let mut start = history.len() - 1;
+    let mut used = estimate_message_tokens(&history[start]);
+    while start > head {
+        let previous = estimate_message_tokens(&history[start - 1]);
+        if used.saturating_add(previous) > tail_budget_tokens {
+            break;
+        }
+        used = used.saturating_add(previous);
+        start -= 1;
+    }
+    if start <= head {
+        start = head + 1;
+    }
+    // Never start the kept tail at a tool_result: an orphaned tool result without
+    // its preceding assistant tool_use gets rejected by Anthropic/OpenAI. Walk the
+    // boundary back to the assistant message that issued those tool calls.
+    while start > head && history[start].role == MessageRole::Tool {
+        start -= 1;
+    }
+    if start <= head || start >= history.len() {
+        return None;
+    }
+    Some(start)
+}
+
+/// Tokens reserved for the structured summary response.
+fn summary_output_tokens(cfg: &RuntimeConfig) -> u32 {
+    const SUMMARY_MAX_TOKENS: u64 = 1024;
+    SUMMARY_MAX_TOKENS.min((usable_prompt_tokens(cfg) / 4).max(128)) as u32
+}
+
+fn render_transcript(messages: &[Message], per_message_chars: usize) -> String {
+    messages
+        .iter()
+        .map(|m| {
+            let role = format!("{:?}", m.role);
+            let txt: String = m.plain_text().chars().take(per_message_chars).collect();
+            format!("[{role}]: {txt}")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Renders the summarized slice into a transcript that fits the selected model's
+/// usable prompt budget (leaving room for the system instruction and the summary
+/// output). Long histories shrink their per-message excerpt cap; as a last resort
+/// the transcript is cut to the remaining budget (at most one token per char).
+fn build_compaction_transcript(to_summarize: &[Message], cfg: &RuntimeConfig) -> String {
+    const SYSTEM_INSTRUCTION_TOKENS: u64 = 192;
+    const MIN_EXCERPT_TOKENS: u64 = 24;
+    const MAX_EXCERPT_TOKENS: u64 = 1200;
+    let budget = usable_prompt_tokens(cfg)
+        .saturating_sub(SYSTEM_INSTRUCTION_TOKENS + summary_output_tokens(cfg) as u64)
+        .max(MIN_EXCERPT_TOKENS);
+    let count = to_summarize.len().max(1) as u64;
+    let mut per_message = (budget / count).clamp(MIN_EXCERPT_TOKENS, MAX_EXCERPT_TOKENS);
+    loop {
+        let transcript = render_transcript(to_summarize, per_message as usize);
+        if estimate_text_tokens(&transcript) <= budget {
+            return transcript;
+        }
+        if per_message <= MIN_EXCERPT_TOKENS {
+            return transcript.chars().take(budget as usize).collect();
+        }
+        per_message = (per_message * 3 / 4).max(MIN_EXCERPT_TOKENS);
+    }
+}
+
 impl AcademyRuntime {
     /// Compacts session history strictly scoped to `(notebook_id, session_id)` following `dsh-compaction-basic`:
     /// 1. Prunes oversized historical tool outputs (model-free pass)
@@ -137,53 +234,34 @@ impl AcademyRuntime {
             }
         }
 
-        if hist.len() <= 6 {
-            let mut states = self.session_states.write().await;
-            if let Some(st) = states.get_mut(&turn_key) {
-                st.history = hist.clone();
+        let cfg = self.config.read().await.clone();
+        // Tail selection is token-budget based (retain 16% of the real window),
+        // not a fixed message count, and respects the system head / tool pairing.
+        let Some(end_idx) = select_compaction_tail(&hist, compaction_tail_budget_tokens(&cfg))
+        else {
+            // Nothing to summarize (only system head + newest message, or an
+            // unbreakable tool sequence): still commit the pruned tool outputs.
+            let snapshot = {
+                let mut states = self.session_states.write().await;
+                states.get_mut(&turn_key).map(|st| {
+                    st.history = hist.clone();
+                    st.clone()
+                })
+            };
+            if let Some(st) = snapshot {
+                self.store_session_state(&turn_key, &st);
             }
             return Ok(CompactionReport {
                 shadowed_messages: 0,
                 remaining_messages: hist.len(),
-                summary_preview: "历史较短，仅完成工具输出裁剪，无需摘要压缩。".into(),
+                summary_preview: "当前无更多可压缩历史区间，仅完成工具输出裁剪。".into(),
             });
-        }
+        };
 
-        let has_sys_head = hist
-            .first()
-            .map(|m| m.role == MessageRole::System)
-            .unwrap_or(false);
-        let start_idx = if has_sys_head { 1 } else { 0 };
-        let keep_tail = 4usize.min(hist.len().saturating_sub(start_idx));
-        let mut end_idx = hist.len().saturating_sub(keep_tail);
-        // Never start the kept tail at a tool_result: an orphaned tool result without
-        // its preceding assistant tool_use gets rejected by Anthropic/OpenAI. Walk the
-        // boundary back to the assistant message that issued those tool calls.
-        while end_idx > start_idx && hist[end_idx].role == MessageRole::Tool {
-            end_idx -= 1;
-        }
-        if end_idx <= start_idx {
-            return Ok(CompactionReport {
-                shadowed_messages: 0,
-                remaining_messages: hist.len(),
-                summary_preview: "当前无更多可压缩历史区间。".into(),
-            });
-        }
-
+        let start_idx = system_head_len(&hist);
         let to_summarize = hist[start_idx..end_idx].to_vec();
         let shadowed_count = to_summarize.len();
-        let cfg = self.config.read().await.clone();
-
-        // Build summarization transcript preserving prefix where possible
-        let transcript: String = to_summarize
-            .iter()
-            .map(|m| {
-                let role = format!("{:?}", m.role);
-                let txt: String = m.plain_text().chars().take(1200).collect();
-                format!("[{role}]: {txt}")
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
+        let transcript = build_compaction_transcript(&to_summarize, &cfg);
 
         let sum_req = GenerateRequest {
             provider: cfg.provider.clone(),
@@ -193,7 +271,7 @@ impl AcademyRuntime {
                 Message::user(transcript),
             ],
             tools: vec![],
-            max_tokens: 1024,
+            max_tokens: summary_output_tokens(&cfg),
             reasoning_effort: ReasoningEffort::Off,
             session_id: Some(turn_key.clone()),
         };
@@ -208,13 +286,15 @@ impl AcademyRuntime {
         let summary_text = collect_compaction_summary(&mut stream).await?;
 
         // Validate and build next_hist first; commit to the session only after that succeeds.
-        let remaining = {
+        let (remaining, state_snapshot) = {
             let mut states = self.session_states.write().await;
             let st = states
                 .get_mut(&turn_key)
                 .ok_or_else(|| "会话状态已不存在，已放弃写回压缩结果。".to_string())?;
-            commit_compaction(st, &hist, end_idx, &summary_text)?.len()
+            let remaining = commit_compaction(st, &hist, end_idx, &summary_text)?.len();
+            (remaining, st.clone())
         };
+        self.store_session_state(&turn_key, &state_snapshot);
 
         self.append_session_jsonl(
             "compaction/summary",
@@ -491,6 +571,141 @@ mod tests {
 
         let log = std::fs::read_to_string(&rt.session_log_path).unwrap_or_default();
         assert!(!log.contains("compaction/summary"));
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[test]
+    fn tail_is_selected_by_token_budget_not_fixed_message_count() {
+        let mut cfg = RuntimeConfig::default();
+        cfg.context_window = 100_000;
+        // default reserve = 25_000, usable = 75_000, trigger = 60_000, tail budget = 16_000
+        assert_eq!(compaction_tail_budget_tokens(&cfg), 16_000);
+        assert_eq!(
+            crate::context_budget::compaction_trigger_tokens(&cfg),
+            60_000
+        );
+
+        let mut history = vec![Message::system("系统头")];
+        for _ in 0..40 {
+            // 1,996 CJK chars + 4 message-overhead tokens == 2,000 estimated tokens
+            history.push(Message::user("知".repeat(1_996)));
+        }
+        let tokens = crate::context_budget::estimate_history_tokens(&history);
+        assert!(tokens > crate::context_budget::compaction_trigger_tokens(&cfg));
+        assert!(crate::context_budget::should_auto_compact(tokens, &cfg));
+
+        let start =
+            select_compaction_tail(&history, compaction_tail_budget_tokens(&cfg)).unwrap();
+        // 16,000 / 2,000 == 8 retained messages, not the old fixed 4.
+        assert_eq!(history.len() - start, 8);
+        assert!(history[start..]
+            .iter()
+            .all(|m| m.role != MessageRole::System));
+
+        // A larger real window keeps a larger tail from the same history.
+        let mut big = cfg.clone();
+        big.context_window = 200_000; // tail budget 32_000 -> 16 messages
+        let big_start =
+            select_compaction_tail(&history, compaction_tail_budget_tokens(&big)).unwrap();
+        assert_eq!(history.len() - big_start, 16);
+    }
+
+    #[test]
+    fn newest_message_is_always_kept_even_when_it_exceeds_tail_budget() {
+        let mut history = vec![Message::system("sys"), Message::user("短")];
+        history.push(Message::user("长".repeat(10_000)));
+        let start = select_compaction_tail(&history, 16).unwrap();
+        assert_eq!(start, history.len() - 1);
+        assert_eq!(history[start].role, MessageRole::User);
+
+        assert!(select_compaction_tail(&[], 16).is_none());
+        assert!(select_compaction_tail(&history[..1], 16).is_none());
+        assert!(select_compaction_tail(&history[..2], 16).is_none());
+        assert!(select_compaction_tail(&[Message::user("a")], 16).is_none());
+    }
+
+    #[test]
+    fn tail_never_starts_with_an_orphaned_tool_result() {
+        let assistant = Message {
+            role: MessageRole::Assistant,
+            content: vec![
+                ContentBlock::ToolCall {
+                    id: "tc-1".into(),
+                    name: "a".into(),
+                    arguments: "{}".into(),
+                },
+                ContentBlock::ToolCall {
+                    id: "tc-2".into(),
+                    name: "b".into(),
+                    arguments: "{}".into(),
+                },
+            ],
+            tool_call_id: None,
+            is_error: None,
+            source_kind: Some("model".into()),
+        };
+        let history = vec![
+            Message::system("sys"),
+            Message::user("旧问题"),
+            assistant,
+            Message::tool_result("tc-1", "结果1", false),
+            Message::tool_result("tc-2", "结果2", false),
+        ];
+        // Budget 1 makes the raw walk land on the last tool result; the boundary walk
+        // must pull in the assistant that issued both tool calls.
+        let start = select_compaction_tail(&history, 1).unwrap();
+        assert_eq!(start, 2);
+        assert_eq!(history[start].role, MessageRole::Assistant);
+
+        // [system, assistant(tool_call), tool_result] cannot be split safely.
+        let no_split = vec![history[0].clone(), history[2].clone(), history[3].clone()];
+        assert!(select_compaction_tail(&no_split, 100_000).is_none());
+        // [assistant(tool_call), tool_result] without a system head likewise.
+        let no_head = vec![history[2].clone(), history[3].clone()];
+        assert!(select_compaction_tail(&no_head, 100_000).is_none());
+    }
+
+    #[test]
+    fn compaction_transcript_respects_small_window_budget() {
+        let mut cfg = RuntimeConfig::default();
+        cfg.context_window = 8_000;
+        let messages: Vec<Message> = (0..60)
+            .map(|i| Message::user(format!("第{i}条 {}", "长".repeat(500))))
+            .collect();
+        let transcript = build_compaction_transcript(&messages, &cfg);
+        let budget = usable_prompt_tokens(&cfg)
+            - 192
+            - summary_output_tokens(&cfg) as u64;
+        assert!(estimate_text_tokens(&transcript) <= budget);
+        assert!(!transcript.is_empty());
+    }
+
+    #[tokio::test]
+    async fn short_history_pruning_path_persists_state_file_too() {
+        let history = vec![
+            Message::system("旧系统头"),
+            Message::tool_result("tc-1", "长".repeat(5_000), false),
+        ];
+        let before_len = history[1].plain_text().chars().count();
+        let (rt, nb_id, key, tmp) = runtime_with_history(history).await;
+        let report = rt
+            .compact_session(Some(&nb_id), Some("sess-1"))
+            .await
+            .unwrap();
+        assert_eq!(report.shadowed_messages, 0);
+        assert_eq!(
+            report.summary_preview,
+            "当前无更多可压缩历史区间，仅完成工具输出裁剪。"
+        );
+        let live = rt.session_states.read().await.get(&key).unwrap().clone();
+        let pruned = live.history[1].plain_text();
+        assert!(pruned.chars().count() < before_len);
+        assert!(pruned.contains("compact 已裁剪过长工具输出"));
+        let loaded = rt
+            .load_stored_session_state(&key)
+            .expect("pruned state file must be persisted");
+        assert_eq!(snapshot(&loaded.history), snapshot(&live.history));
+        assert_eq!(loaded.last_skill_hash.as_deref(), Some("旧哈希"));
         let _ = std::fs::remove_dir_all(tmp);
     }
 }

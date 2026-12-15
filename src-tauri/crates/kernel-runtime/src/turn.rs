@@ -40,18 +40,6 @@ impl AcademyRuntime {
         // Only cancel a previous run of THIS EXACT session — NEVER interrupt other sessions or concierge!
         let (run_id, cancel) = self.register_turn_cancel(&turn_key).await;
 
-        // Automatic pressure compaction strictly scoped to THIS session if context >= 75%
-        if self.telemetry.read().await.context_usage_pct >= 75.0 {
-            if let Ok(report) = self
-                .compact_session(Some(&origin_doc_id), origin_session_id.as_deref())
-                .await
-            {
-                if report.shadowed_messages > 0 {
-                    let _ = tx.send(RuntimeEvent::Compacted { report }).await;
-                }
-            }
-        }
-
         let prefetched = self
             .try_apply_prefetched_turn(
                 is_next_step,
@@ -104,39 +92,14 @@ impl AcademyRuntime {
         initial_focus.bubble = None;
         let turn_focus = Arc::new(RwLock::new(initial_focus));
 
-        let mut session_state = {
-            let states = self.session_states.read().await;
-            states.get(&turn_key).cloned().unwrap_or_else(|| {
-                let mut st = SessionConversationState::default();
-                if let Some(sess) = doc_snapshot
-                    .sessions
-                    .iter()
-                    .find(|s| Some(s.id.as_str()) == origin_session_id.as_deref())
-                {
-                    st.teaching_mode = sess.teaching_mode;
-                    // Hydrate prior turns from persisted session messages on cold reopen (strictly isolated to this session)
-                    let recent_start = sess.messages.len().saturating_sub(16);
-                    for m in &sess.messages[recent_start..] {
-                        if m.role == "user" && !m.text.trim().is_empty() {
-                            st.history.push(Message::user(&m.text));
-                        } else if m.role == "assistant" && !m.text.trim().is_empty() {
-                            st.history.push(Message {
-                                role: MessageRole::Assistant,
-                                content: vec![ContentBlock::Text {
-                                    text: m.text.clone(),
-                                }],
-                                tool_call_id: None,
-                                is_error: Some(false),
-                                source_kind: None,
-                            });
-                        }
-                    }
-                } else {
-                    st.teaching_mode = cfg.teaching_mode;
-                }
-                st
-            })
-        };
+        let mut session_state = self
+            .load_or_hydrate_session_state(
+                &turn_key,
+                &doc_snapshot,
+                origin_session_id.as_deref(),
+                cfg.teaching_mode,
+            )
+            .await;
         // Always respect THIS session's own persisted teaching_mode so other sessions never bleed in!
         let active_teaching_mode = doc_snapshot
             .sessions
@@ -289,6 +252,25 @@ impl AcademyRuntime {
             if cancel.is_cancelled() {
                 break;
             }
+            // Automatic compaction is driven by the estimated prompt tokens against
+            // THIS model's real window (minus output reserve), never by the global
+            // telemetry percentage. Checked before every model call because tool
+            // results appended earlier in this loop also count toward the window.
+            if let Some(report) = self
+                .auto_compact_for_turn(
+                    &cfg,
+                    &origin_doc_id,
+                    origin_session_id.as_deref(),
+                    &turn_key,
+                    &mut session_state,
+                    &mut local_history,
+                    &mode_tools,
+                    false,
+                )
+                .await
+            {
+                let _ = tx.send(RuntimeEvent::Compacted { report }).await;
+            }
             let req = GenerateRequest {
                 provider: cfg.provider.clone(),
                 model: cfg.model.clone(),
@@ -301,6 +283,38 @@ impl AcademyRuntime {
 
             let started = Instant::now();
             let mut stream_res = self.run_with_retry(req, cancel.clone()).await;
+            // Provider rejected the prompt as too large: compact with the same
+            // transactional helper once and retry this step exactly once. If there is
+            // nothing to compact (or the summary fails) the original error surfaces.
+            if let Err(err) = &stream_res {
+                if err.code == LlmFailureCode::ContextWindowExceeded && !cancel.is_cancelled() {
+                    if let Some(report) = self
+                        .auto_compact_for_turn(
+                            &cfg,
+                            &origin_doc_id,
+                            origin_session_id.as_deref(),
+                            &turn_key,
+                            &mut session_state,
+                            &mut local_history,
+                            &mode_tools,
+                            true,
+                        )
+                        .await
+                    {
+                        let _ = tx.send(RuntimeEvent::Compacted { report }).await;
+                        let retry_req = GenerateRequest {
+                            provider: cfg.provider.clone(),
+                            model: cfg.model.clone(),
+                            messages: local_history.clone(),
+                            tools: mode_tools.clone(),
+                            max_tokens: max_tokens_for_effort(cfg.reasoning_effort),
+                            reasoning_effort: cfg.reasoning_effort,
+                            session_id: Some(turn_key.clone()),
+                        };
+                        stream_res = self.run_with_retry(retry_req, cancel.clone()).await;
+                    }
+                }
+            }
             // Graceful fallback for text-only models that reject visual-inspect image blocks:
             // strip images while keeping the programmatic overflow/overlap diagnostics text and retry once!
             if let Err(ref e) = stream_res {
@@ -343,7 +357,8 @@ impl AcademyRuntime {
                     self.session_states
                         .write()
                         .await
-                        .insert(turn_key.clone(), session_state);
+                        .insert(turn_key.clone(), session_state.clone());
+                    self.store_session_state(&turn_key, &session_state);
                     self.clear_turn_cancel(&turn_key, run_id).await;
                     let _ = tx
                         .send(RuntimeEvent::TurnFinished {
@@ -408,8 +423,11 @@ impl AcademyRuntime {
                                 tel.total_tokens = usage.total_tokens();
                                 tel.tokens_per_sec = usage.output_tokens as f64 / elapsed;
                                 tel.cache_hit_pct = usage.cache_hit_rate();
+                                let window =
+                                    crate::context_budget::effective_context_window(&cfg) as f64;
                                 tel.context_usage_pct =
-                                    ((usage.total_tokens() as f64 / 1_048_576.0) * 100.0).min(100.0);
+                                    ((usage.total_tokens() as f64 / window.max(1.0)) * 100.0)
+                                        .min(100.0);
                                 let _ = tx
                                     .send(RuntimeEvent::Telemetry { stats: tel.clone() })
                                     .await;
@@ -443,7 +461,8 @@ impl AcademyRuntime {
                 self.session_states
                     .write()
                     .await
-                    .insert(turn_key.clone(), session_state);
+                    .insert(turn_key.clone(), session_state.clone());
+                self.store_session_state(&turn_key, &session_state);
                 self.clear_turn_cancel(&turn_key, run_id).await;
                 let _ = tx
                     .send(RuntimeEvent::TurnFinished {
@@ -722,7 +741,8 @@ impl AcademyRuntime {
         self.session_states
             .write()
             .await
-            .insert(turn_key.clone(), session_state);
+            .insert(turn_key.clone(), session_state.clone());
+        self.store_session_state(&turn_key, &session_state);
         if self.history_epoch.load(Ordering::SeqCst) == my_epoch {
             *self.history.write().await = local_history.clone();
             *self.focus.write().await = turn_focus.read().await.clone();
@@ -753,6 +773,47 @@ impl AcademyRuntime {
             )
             .await;
         }
+    }
+
+    /// Token-budget driven auto compaction for the history a turn is about to send.
+    ///
+    /// `local_history` is published into `session_states` so the transactional
+    /// `compact_session` helper compacts exactly what would be sent; on success the
+    /// rewritten state and history are reloaded and a report is returned. A failed
+    /// summary leaves the live history untouched (fail-closed, as before).
+    #[allow(clippy::too_many_arguments)]
+    async fn auto_compact_for_turn(
+        &self,
+        cfg: &RuntimeConfig,
+        notebook_id: &str,
+        session_id: Option<&str>,
+        turn_key: &str,
+        session_state: &mut SessionConversationState,
+        local_history: &mut Vec<Message>,
+        tools: &[ToolSchema],
+        force: bool,
+    ) -> Option<CompactionReport> {
+        if !force {
+            let prompt_tokens = crate::context_budget::estimate_history_tokens(local_history)
+                .saturating_add(crate::context_budget::estimate_tools_tokens(tools));
+            if !crate::context_budget::should_auto_compact(prompt_tokens, cfg) {
+                return None;
+            }
+        }
+        session_state.history = local_history.clone();
+        {
+            let mut states = self.session_states.write().await;
+            states.insert(turn_key.to_string(), session_state.clone());
+        }
+        let report = match self.compact_session(Some(notebook_id), session_id).await {
+            Ok(report) => report,
+            Err(_) => return None, // fail-closed: live history is left unchanged
+        };
+        let reloaded = { self.session_states.read().await.get(turn_key).cloned() };
+        let reloaded = reloaded?;
+        *session_state = reloaded;
+        *local_history = session_state.history.clone();
+        (report.shadowed_messages > 0).then_some(report)
     }
 
     pub(crate) async fn run_with_retry(
