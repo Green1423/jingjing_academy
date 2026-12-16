@@ -19,10 +19,12 @@ import {
   ChartScatter,
   Funnel,
   Gauge,
+  Globe,
   Grid3X3,
   ListTree,
   Plus,
   Radar,
+  Route,
   Share2,
   SlidersHorizontal,
   Trash2,
@@ -141,13 +143,21 @@ const BOXPLOT_FIELDS: MatrixFieldDef[] = [
   { label: '最大值', hint: '最大值' },
 ];
 
+const LINES_FIELDS: MatrixFieldDef[] = [
+  { label: '起点X', hint: '路径起点 X 坐标' },
+  { label: '起点Y', hint: '路径起点 Y 坐标' },
+  { label: '终点X', hint: '路径终点 X 坐标' },
+  { label: '终点Y', hint: '路径终点 Y 坐标' },
+];
+
 function matrixFieldsForType(type: ChartType): MatrixFieldDef[] {
+  if (type === 'lines') return LINES_FIELDS;
   return type === 'candlestick' ? CANDLESTICK_FIELDS : BOXPLOT_FIELDS;
 }
 
 function shapeForType(type: ChartType): DraftShape {
   if (type === 'scatter') return 'scatter';
-  if (type === 'candlestick' || type === 'boxplot') return 'matrix';
+  if (type === 'candlestick' || type === 'boxplot' || type === 'lines') return 'matrix';
   if (type === 'graph' || type === 'sankey') return 'network';
   return 'category';
 }
@@ -173,6 +183,11 @@ function isNetworkDraft(draft: ChartDraft): draft is NetworkDraft {
 }
 
 function isFirstSeriesOnly(subtype: ChartSubtypeOption): boolean {
+  if (subtype.type === 'pie' && subtype.variant === 'nested') return false;
+  if (subtype.type === 'funnel' && subtype.variant === 'compare') return false;
+  if (subtype.type === 'line' && subtype.variant === 'confidenceBand') return true;
+  if (subtype.type === 'bar' && subtype.variant === 'staggerNegative') return true;
+  if (subtype.type === 'custom' && subtype.variant === 'histogram') return true;
   return (
     FIRST_SERIES_ONLY.has(subtype.type) ||
     (subtype.type === 'bar' && subtype.variant === 'waterfall')
@@ -197,6 +212,9 @@ const CATEGORY_ICONS: Record<string, typeof ChartColumn> = {
   parallel: SlidersHorizontal,
   calendar: CalendarDays,
   river: Waves,
+  lines: Route,
+  map: Globe,
+  custom: ChartColumnBig,
 };
 
 /** Types that read only the first series; the extra series are kept for switching back. */
@@ -208,6 +226,7 @@ const FIRST_SERIES_ONLY = new Set([
   'sunburst',
   'tree',
   'calendar',
+  'map',
 ]);
 const NON_NEGATIVE_TYPES = new Set([
   'pie',
@@ -547,6 +566,21 @@ function categoryToMatrix(
       if (raw === '') return fields.map(() => '');
       const numeric = Number(raw);
       if (!Number.isFinite(numeric)) return fields.map(() => '');
+      if (nextType === 'lines') {
+        // Chain the category values into a continuous route: the previous
+        // value becomes the next start Y, starting from the origin.
+        const previousRaw = rowIndex === 0 ? '' : (item.values[rowIndex - 1] ?? '').trim();
+        const previous =
+          rowIndex > 0 && previousRaw !== '' && Number.isFinite(Number(previousRaw))
+            ? Number(previousRaw)
+            : 0;
+        return [
+          String(rowIndex),
+          formatDerivedNumber(previous),
+          String(rowIndex + 1),
+          formatDerivedNumber(numeric),
+        ];
+      }
       return matrixVectorFromScalar(nextType, numeric).map((value) =>
         formatDerivedNumber(value),
       );
@@ -565,7 +599,7 @@ function categoryToMatrix(
 
 function matrixToCategory(draft: MatrixDraft, nextSubtypeId: string): CategoryDraft {
   const sourceType = findChartSubtype(draft.subtypeId).type;
-  const representativeIndex = sourceType === 'candlestick' ? 1 : 2;
+  const representativeIndex = sourceType === 'lines' ? 3 : sourceType === 'candlestick' ? 1 : 2;
   const labels = draft.labels.length > 0 ? [...draft.labels] : [''];
   return {
     subtypeId: nextSubtypeId,
@@ -606,6 +640,21 @@ function matrixToMatrix(
       } else if (sourceType === 'boxplot' && nextType === 'candlestick') {
         const [min, q1, , q3, max] = nums;
         vector = [q1, q3, min, max];
+      } else if (sourceType === 'lines' && nextType === 'candlestick') {
+        const [, startY, , endY] = nums;
+        vector = [startY, endY, Math.min(startY, endY), Math.max(startY, endY)];
+      } else if (sourceType === 'lines' && nextType === 'boxplot') {
+        const startY = nums[1];
+        const endY = nums[3];
+        const low = Math.min(startY, endY);
+        const high = Math.max(startY, endY);
+        vector = [
+          low,
+          low + (high - low) * 0.25,
+          (low + high) / 2,
+          low + (high - low) * 0.75,
+          high,
+        ];
       } else {
         vector = nums;
       }
@@ -685,11 +734,35 @@ function toCategoryDraft(draft: ChartDraft): CategoryDraft {
   return networkToCategory(draft, draft.subtypeId);
 }
 
+const DEFAULT_MAP_LABELS = [
+  'China',
+  'United States',
+  'India',
+  'Brazil',
+  'Russia',
+  'Japan',
+  'Germany',
+  'United Kingdom',
+  'France',
+  'Australia',
+];
+const DEFAULT_MAP_VALUES = ['88', '92', '76', '64', '58', '81', '70', '66', '68', '54'];
+
+function defaultMapDraft(nextSubtypeId: string, title: string): CategoryDraft {
+  return {
+    subtypeId: nextSubtypeId,
+    title,
+    labels: [...DEFAULT_MAP_LABELS],
+    series: [{ id: nextDraftId('series'), name: '数值', values: [...DEFAULT_MAP_VALUES] }],
+  };
+}
+
 function categoryToShapeDraft(
   categoryDraft: CategoryDraft,
   nextSubtypeId: string,
   nextType: ChartType,
 ): ChartDraft {
+  if (nextType === 'map') return defaultMapDraft(nextSubtypeId, categoryDraft.title);
   const shape = shapeForType(nextType);
   if (shape === 'scatter') return categoryToScatter(categoryDraft, nextSubtypeId);
   if (shape === 'matrix') return categoryToMatrix(categoryDraft, nextSubtypeId, nextType);
@@ -707,30 +780,59 @@ function categoryToShapeDraft(
   return { ...categoryDraft, subtypeId: nextSubtypeId };
 }
 
+const MULTI_SERIES_VARIANT_KEYS = new Set([
+  'line:dualAxis',
+  'line:bump',
+  'line:stack',
+  'bar:mixedLineBar',
+  'bar:multipleYAxes',
+  'bar:stackNormalization',
+  'bar:stackRounded',
+  'pie:nested',
+  'funnel:compare',
+  'radar:multiple',
+  'custom:gantt',
+]);
+
 /**
- * Dual-axis line charts need two series (left / right axis). Switching into
- * that style from a single-series draft adds a derived second sample so the
- * preview is immediately valid; later deleting it is still validated.
+ * Several styles compare at least two series (dual axis, bump ranks, nested
+ * pies, compared funnels, mixed bars ...). Switching into one from a
+ * single-series draft adds a derived second sample so the preview is
+ * immediately valid; later deleting it is still validated.
  */
-function ensureDualAxisSeries(
+function ensureMultiSeries(
   draft: ChartDraft,
   nextSubtype: ChartSubtypeOption,
 ): ChartDraft {
   if (
-    nextSubtype.type !== 'line' ||
-    nextSubtype.variant !== 'dualAxis' ||
     !isCategoryDraft(draft) ||
-    draft.series.length >= 2
+    draft.series.length >= 2 ||
+    !MULTI_SERIES_VARIANT_KEYS.has(`${nextSubtype.type}:${nextSubtype.variant ?? 'basic'}`)
   ) {
     return draft;
   }
   const first = draft.series[0];
-  const values = draft.labels.map((_, index) => {
+  const rawValues = draft.labels.map((_, index) => {
     const raw = (first?.values[index] ?? '').trim();
-    if (raw === '') return '';
+    if (raw === '') return null;
     const numeric = Number(raw);
-    return Number.isFinite(numeric) ? String(roundNumber(numeric * 0.8)) : '';
+    return Number.isFinite(numeric) ? numeric : null;
   });
+  let values: string[];
+  if (nextSubtype.type === 'line' && nextSubtype.variant === 'bump') {
+    // Mirror around min+max so the derived sample actually swaps ranks.
+    const finiteValues = rawValues.filter((value): value is number => value !== null);
+    const mirror = finiteValues.length > 0
+      ? Math.min(...finiteValues) + Math.max(...finiteValues)
+      : 0;
+    values = rawValues.map((value) =>
+      value === null ? '' : String(roundNumber(mirror - value)),
+    );
+  } else {
+    values = rawValues.map((value) =>
+      value === null ? '' : String(roundNumber(value * 0.8)),
+    );
+  }
   return {
     ...draft,
     series: [
@@ -749,16 +851,22 @@ function switchSubtype(draft: ChartDraft, nextSubtypeId: string): ChartDraft {
   if (currentShape === nextShape) {
     if (
       nextShape === 'matrix' &&
-      matrixFieldsForType(currentType).length !== matrixFieldsForType(nextSubtype.type).length
+      currentType !== nextSubtype.type &&
+      (matrixFieldsForType(currentType).length !== matrixFieldsForType(nextSubtype.type).length ||
+        currentType === 'lines' ||
+        nextSubtype.type === 'lines')
     ) {
-      return ensureDualAxisSeries(
+      return ensureMultiSeries(
         matrixToMatrix(draft as MatrixDraft, nextSubtypeId, nextSubtype.type),
         nextSubtype,
       );
     }
+    if (nextSubtype.type === 'map' && currentType !== 'map' && isCategoryDraft(draft)) {
+      return defaultMapDraft(nextSubtypeId, draft.title);
+    }
     if (nextSubtype.type === 'calendar' && isCategoryDraft(draft)) {
       if (!draft.labels.some((label) => parseChartCalendarDate(label))) {
-        return ensureDualAxisSeries(
+        return ensureMultiSeries(
           {
             ...draft,
             subtypeId: nextSubtypeId,
@@ -768,10 +876,10 @@ function switchSubtype(draft: ChartDraft, nextSubtypeId: string): ChartDraft {
         );
       }
     }
-    return ensureDualAxisSeries({ ...draft, subtypeId: nextSubtypeId }, nextSubtype);
+    return ensureMultiSeries({ ...draft, subtypeId: nextSubtypeId }, nextSubtype);
   }
   const categoryDraft = toCategoryDraft(draft);
-  return ensureDualAxisSeries(
+  return ensureMultiSeries(
     categoryToShapeDraft(categoryDraft, nextSubtypeId, nextSubtype.type),
     nextSubtype,
   );
@@ -801,6 +909,7 @@ function matrixRelationInvalid(type: ChartType, rawCells: string[]): boolean {
     const [open, close, low, high] = nums;
     return low > Math.min(open, close) || high < Math.max(open, close);
   }
+  if (type !== 'boxplot') return false;
   for (let index = 1; index < nums.length; index += 1) {
     if (nums[index] < nums[index - 1]) return true;
   }
@@ -885,13 +994,14 @@ function validateDraft(
   if (shapeForType(subtype.type) === 'matrix') {
     const matrixDraft = draft as MatrixDraft;
     const fields = matrixFieldsForType(subtype.type);
+    const isLines = subtype.type === 'lines';
     let invalidValueCount = 0;
     let incompleteCount = 0;
     let relationIssue = false;
     const labels: string[] = [];
     const rowsBySeries: number[][][] = matrixDraft.series.map(() => []);
     matrixDraft.labels.forEach((label, rowIndex) => {
-      if (label.trim() === '') {
+      if (!isLines && label.trim() === '') {
         incompleteCount += 1;
         return;
       }
@@ -1127,6 +1237,10 @@ function validateDraft(
     : categoryDraft.series;
   const requiresNonNegative = NON_NEGATIVE_TYPES.has(subtype.type);
   const isCalendar = subtype.type === 'calendar';
+  const isLogLine = subtype.type === 'line' && subtype.variant === 'log';
+  const isGantt = subtype.type === 'custom' && subtype.variant === 'gantt';
+  let hasNonPositiveLog = false;
+  let hasNegativeGantt = false;
   let invalidValueCount = 0;
   let incompleteCount = 0;
   let invalidDateCount = 0;
@@ -1142,16 +1256,23 @@ function validateDraft(
       return;
     }
     const values: number[] = [];
-    visibleSeries.forEach((item) => {
+    visibleSeries.forEach((item, seriesIndex) => {
       const raw = (item.values[rowIndex] ?? '').trim();
       if (raw === '') {
         hasMissing = true;
         return;
       }
       const numeric = Number(raw);
-      if (!Number.isFinite(numeric) || (requiresNonNegative && numeric < 0)) {
+      if (
+        !Number.isFinite(numeric) ||
+        (requiresNonNegative && numeric < 0) ||
+        (isLogLine && numeric <= 0) ||
+        (isGantt && seriesIndex === 1 && numeric < 0)
+      ) {
         hasInvalid = true;
         invalidValueCount += 1;
+        if (isLogLine && numeric <= 0) hasNonPositiveLog = true;
+        if (isGantt && seriesIndex === 1 && numeric < 0) hasNegativeGantt = true;
         return;
       }
       values.push(numeric);
@@ -1165,6 +1286,13 @@ function validateDraft(
     values.forEach((value, seriesIndex) => seriesData[seriesIndex].push(value));
   });
 
+  const logMessage = hasNonPositiveLog
+    ? '对数轴折线图的所有数值必须大于 0，不符合的行已被跳过。'
+    : undefined;
+  const ganttMessage = hasNegativeGantt
+    ? '甘特图的持续时长（第 2 个系列）不能为负数，不符合的行已被跳过。'
+    : undefined;
+  const valueMessage = ganttMessage ?? logMessage;
   if (labels.length === 0 || visibleSeries.length === 0) {
     return {
       spec: null,
@@ -1173,7 +1301,9 @@ function validateDraft(
       invalidDateCount,
       ...(isCalendar && invalidDateCount > 0
         ? { message: '日期需为 YYYY-MM-DD 格式的真实日期（例如 2026-03-15）。' }
-        : {}),
+        : valueMessage
+          ? { message: valueMessage }
+          : {}),
     };
   }
   if (subtype.type === 'radar' && labels.length < 3) {
@@ -1206,13 +1336,27 @@ function validateDraft(
       message: '平行坐标图至少需要 2 个维度（标签），请添加至少 2 行数据。',
     };
   }
-  if (subtype.type === 'line' && subtype.variant === 'dualAxis' && visibleSeries.length < 2) {
+  const multiSeriesMessages: Record<string, string> = {
+    'line:dualAxis': '双轴折线图至少需要 2 个系列（分别用于左、右纵轴），请点击「添加系列」。',
+    'line:bump': '凹凸排名图至少需要 2 个系列才能比较名次，请点击「添加系列」。',
+    'bar:mixedLineBar': '折柱混合图至少需要 2 个系列（第 1 个为柱状，其余为折线），请点击「添加系列」。',
+    'bar:multipleYAxes': '多纵轴柱状图至少需要 2 个系列（分别使用独立纵轴），请点击「添加系列」。',
+    'pie:nested': '嵌套环形图至少需要 2 个系列（内环与外环），请点击「添加系列」。',
+    'funnel:compare': '对比漏斗图至少需要 2 个系列（左右对比），请点击「添加系列」。',
+    'radar:multiple': '多雷达图至少需要 2 个系列（每个系列一个雷达），请点击「添加系列」。',
+    'custom:gantt': '甘特图至少需要 2 个系列（第 1 个为开始时间，第 2 个为持续时长），请点击「添加系列」。',
+  };
+  const multiSeriesMessage =
+    visibleSeries.length < 2
+      ? multiSeriesMessages[`${subtype.type}:${subtype.variant ?? ''}`]
+      : undefined;
+  if (multiSeriesMessage) {
     return {
       spec: null,
       invalidValueCount,
       incompleteCount,
       invalidDateCount,
-      message: '双轴折线图至少需要 2 个系列（分别用于左、右纵轴），请点击「添加系列」。',
+      message: multiSeriesMessage,
     };
   }
 
@@ -1226,7 +1370,13 @@ function validateDraft(
   };
   if (title) spec.title = title;
   if (subtype.variant) spec.variant = subtype.variant;
-  return { spec, invalidValueCount, incompleteCount, invalidDateCount };
+  return {
+    spec,
+    invalidValueCount,
+    incompleteCount,
+    invalidDateCount,
+    ...(valueMessage ? { message: valueMessage } : {}),
+  };
 }
 
 function useDebouncedValue<T>(value: T, delayMs: number): T {
@@ -1238,7 +1388,139 @@ function useDebouncedValue<T>(value: T, delayMs: number): T {
   return debounced;
 }
 
+const VARIANT_DESCRIPTIONS: Record<string, string> = {
+  'lines:basic':
+    '每一行是一条路径：填写起点 X、起点 Y、终点 X、终点 Y 四个实数坐标；标签仅作行名，可留空，不参与绘图。可添加多个系列绘制不同颜色的路径。',
+  'lines:effect':
+    '每一行是一条带流动箭头的路径：填写起点 X、起点 Y、终点 X、终点 Y 四个实数坐标；标签可留空。可添加多个系列绘制不同颜色的路径。',
+  'map:basic':
+    '每一行是一个区域：标签须为官方世界地图中的英文区域名（例如 China、United States、India、Brazil、Russia、Japan、Germany、France、United Kingdom、Australia），数值用于区域着色；只使用第一个系列，未知名称会被地图忽略。',
+  'map:labels':
+    '每一行是一个区域：标签须为官方世界地图中的英文区域名（例如 China、United States、India、Brazil、Russia、Japan、Germany、France、United Kingdom、Australia），数值决定颜色；只使用第一个系列，有数据的区域会直接显示英文名称，未知名称会被地图忽略。',
+  'custom:histogram':
+    '每一行是一个样本：标签为样本行名（可任意命名），数值为样本值；直方图只使用第一个系列，运行时按样本的最小值到最大值自动分箱并绘制频数矩形。',
+  'custom:gantt':
+    '至少需要 2 个系列：每一行是一个任务，标签为任务名称；第 1 个系列填开始时间，第 2 个系列填持续时长（不能为负数），横条从开始时间延伸到开始时间 + 持续时长。',
+  'bar:stackNormalization':
+    '每一行是一个类别，每一列是一个数据系列；按行把各系列数值换算为百分比堆叠，柱高合计 100%。',
+  'bar:stackRounded':
+    '每一行是一个类别，每一列是一个数据系列；各系列堆叠展示，每段柱体带圆角。',
+  'bar:gradient': '每一行是一个类别，每一列是一个数据系列；柱体从主题色渐变到透明。',
+  'bar:staggerNegative':
+    '只使用第一个系列：每一行是一个类别与一个可正可负的数值；正负柱体分列零线上下，标签标在柱端。',
+  'bar:richText':
+    '每一行是一个类别，每一列是一个数据系列；柱顶用富文本分行显示类别名与数值。',
+  'bar:mixedLineBar':
+    '至少需要 2 个系列：第 1 个系列画成柱状（左纵轴），其余系列画成右纵轴折线；每一行是一个类别。',
+  'bar:multipleYAxes':
+    '至少需要 2 个系列：每个系列使用自己的纵轴——前两个系列为柱状，第 3 个及之后的系列为右轴折线；每一行是一个类别。',
+  'bar:polarRounded':
+    '每一行是圆周上的一个类别，每一列是一个数据系列；柱体两端带圆角。',
+  'pictorialBar:dotted':
+    '每一行是一个类别，每一列是一个数据系列；用重复的短横线填充柱体，形成虚线柱。',
+  'pictorialBar:triangle':
+    '每一行是一个类别，每一列是一个数据系列；用重复的小三角形填充柱体。',
+  'pictorialBar:arrow':
+    '每一行是一个类别，每一列是一个数据系列；用重复的向上箭头填充柱体。',
+  'pictorialBar:pin':
+    '每一行是一个类别，每一列是一个数据系列；用重复的水滴形标记填充柱体。',
+  'line:stack':
+    '每一行是一个类别（如时间点），每一列是一个数据系列；各系列数值依次向上堆叠成折线（不填充面积）。',
+  'line:gradientLine':
+    '每一行是一个类别，每一列是一个数据系列；折线描边使用主题色线性渐变。',
+  'line:areaPieces':
+    '每一行是一个类别，每一列是一个数据系列；按数值落在低 / 中 / 高三段自动给折线与面积着色。',
+  'line:bump':
+    '至少需要 2 个系列：每一行是一个时间点，同一行内比较各系列数值大小并换算为第 1 名、第 2 名……，用倒置名次轴展示排名变化（原始数值不会被修改）。',
+  'line:log':
+    '每一行是一个类别，每一列是一个数据系列；纵轴为以 10 为底的对数刻度，所有数值必须大于 0。',
+  'line:markLine':
+    '每一行是一个类别，每一列是一个数据系列；第一个系列上会画出平均值、最大值、最小值三条参考线。',
+  'line:yCategory':
+    '每一行是一个类别（放在纵轴），每一列是一个数据系列；数值沿横轴展开并连接成折线。',
+  'line:polar':
+    '每一行是一个类别（角度），每一列是一个数据系列；数值作为半径在极坐标中连成折线。',
+  'line:confidenceBand':
+    '只使用第一个系列：每一行是一个类别与中心数值，系统按中心值 ±12% 生成半透明置信带。',
+  'pie:halfDonut':
+    '每一行是一个扇区：填写标签与数值；只画半圈环形，只使用第一个系列。',
+  'pie:nested':
+    '至少需要 2 个系列：第 1 个系列画成内环，第 2 个系列画成带外部标签的外环；每一行是一个扇区标签。',
+  'pie:richText':
+    '每一行是一个扇区：填写标签与数值；外侧用富文本分两行显示名称与占比，只使用第一个系列。',
+  'pie:labelAlign':
+    '每一行是一个扇区：填写标签与数值；外侧标签沿左右边缘对齐排列，只使用第一个系列。',
+  'pie:scrollLegend':
+    '每一行是一个扇区：填写标签与数值；饼图靠左、右侧为纵向滚动图例，只使用第一个系列。',
+  'scatter:polar':
+    '每一行是一组 X / Y 数值；在极坐标散点图中 X 作为角度、Y 作为半径；可添加多个系列。',
+  'scatter:regression':
+    '每一行是一组 X / Y 数值点；系统按最小二乘法为每个系列自动添加一条虚线回归直线。',
+  'scatter:large':
+    '每一行是一组 X / Y 数值点；使用更小的半透明点并开启大数据渲染，适合密集数据。',
+  'scatter:labelTop':
+    '每一行是一组 X / Y 数值点；每个点上方显示 "X, Y" 坐标标签。',
+  'scatter:bubbleGradient':
+    '每一行是一组 X / Y 数值点；气泡大小随 Y 值变化，并用主题色径向渐变填充。',
+  'radar:styled':
+    '每一行是一个评价指标（标签），每一列是一个数据系列；交替底色网格、菱形标记与加粗指标名，至少 3 个指标。',
+  'radar:multiple':
+    '至少需要 2 个系列：每一行是一个评价指标（标签），每个系列单独在一个并排的小雷达中绘制。',
+  'gauge:temperature':
+    '填写当前值、最小值与最大值；三段冷暖色带的温度表盘，读数带 °C 单位。',
+  'gauge:ring':
+    '填写当前值、最小值与最大值；整圈圆环进度，得分显示在中心，指标名称在下方。',
+  'gauge:barometer':
+    '填写当前值、最小值与最大值；半圆形表盘配细长指针，指标名称在下方。',
+  'gauge:car':
+    '填写当前值、最小值与最大值；三段色带的汽车速度表，带密集刻度与数字读数。',
+  'funnel:compare':
+    '至少需要 2 个系列：前两个系列各画一个左右并排的漏斗，每一行是一个层级名称，各系列分别提供数值。',
+  'funnel:gradient':
+    '每一行是一个层级：填写层级名称与数值；每层使用主题色渐变填充，只使用第一个系列。',
+  'funnel:right':
+    '每一行是一个层级：填写层级名称与数值；各层级右侧对齐，只使用第一个系列。',
+  'heatmap:rounded':
+    '每一行是一个横轴类别（标签），每一列是一个热力格子行（系列名称）；格子带圆角并显示数值。',
+  'heatmap:piecewise':
+    '每一行是一个横轴类别（标签），每一列是一个热力格子行（系列名称）；底部使用分段色阶图例。',
+  'heatmap:dense':
+    '每一行是一个横轴类别（标签），每一列是一个热力格子行（系列名称）；隐藏数值、缩小边框，适合大量数据。',
+  'treemap:parentLabels':
+    '每一行是一个分类：填写分类名称与大于 0 的数值；顶部显示系列名作为父级标题，只使用第一个系列。',
+  'treemap:mapped':
+    '每一行是一个分类：填写分类名称与大于 0 的数值；颜色按数值大小在主题色阶中映射，只使用第一个系列。',
+  'sunburst:rotateLabels':
+    '每一行是一个分类：填写分类名称与大于 0 的数值；外层标签沿半径方向旋转，只使用第一个系列。',
+  'sunburst:monochrome':
+    '每一行是一个分类：填写分类名称与大于 0 的数值；所有扇区使用同一主题色并按数值顺序改变透明度，只使用第一个系列。',
+  'candlestick:large':
+    '每一行是一个日期或时段：填写开盘、收盘、最低、最高；缩小蜡烛宽度与坐标字号，适合较长的时间序列。',
+  'candlestick:amplitude':
+    '每一行是一个日期或时段：填写开盘、收盘、最低、最高；上方为 K 线，下方副图柱为最高价 − 最低价的振幅（派生的振幅，不是真实成交量）。',
+  'graph:directed':
+    '填写节点名称与可选节点值，并在链接区配置起点、终点与可选权重；连线带箭头显示从起点到终点的方向。',
+  'sankey:leftAligned':
+    '填写节点名称并在链接区配置起点 → 终点与流量（需大于 0 且不能成环）；节点尽量靠左对齐。',
+  'sankey:levels':
+    '填写节点名称并在链接区配置起点 → 终点与流量（需大于 0 且不能成环）；节点按所在层级自动分配主题色。',
+  'sankey:flowLabels':
+    '填写节点名称并在链接区配置起点 → 终点与流量（需大于 0 且不能成环）；每条流带旁直接显示流量数值。',
+  'tree:rtl':
+    '每一行是一个子节点：填写名称与非负数值；系列名称作为根节点，树从右向左展开，只使用第一个系列。',
+  'tree:polyline':
+    '每一行是一个子节点：填写名称与非负数值；用折线连接层级节点，只使用第一个系列。',
+  'parallel:visualMap':
+    '每一行是一个维度（指标），每一列是一个样本；至少 2 个维度，并按第一个维度的数值用主题色渐变给折线着色。',
+  'calendar:vertical':
+    '每一行是一天：真实日期 YYYY-MM-DD 与当天数值；日历按列纵向排列并显示热力色块，只使用第一个系列。',
+  'calendar:simple':
+    '每一行是一天：真实日期 YYYY-MM-DD 与数值；只保留日历网格并用统一小圆点标出有数据的日期，只使用第一个系列。',
+};
+
 function dataDescriptionFor(subtype: ChartSubtypeOption): string {
+  const override = VARIANT_DESCRIPTIONS[`${subtype.type}:${subtype.variant ?? 'basic'}`];
+  if (override) return override;
   if (subtype.type === 'bar' && subtype.variant === 'waterfall') {
     return '每一行是一个阶段：填写标签与增减量（正数累计上升、负数累计下降）；只使用第一个系列，从 0 开始累计。';
   }
@@ -1381,6 +1663,7 @@ function dataDescriptionFor(subtype: ChartSubtypeOption): string {
 
 function categoryLabelTitle(subtype: ChartSubtypeOption): string {
   if (subtype.type === 'calendar') return '日期';
+  if (subtype.type === 'map') return '区域名称';
   if (subtype.type === 'tree') return '子节点';
   if (subtype.type === 'parallel') return '维度';
   return '标签';
@@ -1388,6 +1671,7 @@ function categoryLabelTitle(subtype: ChartSubtypeOption): string {
 
 function categoryLabelPlaceholder(subtype: ChartSubtypeOption, rowIndex: number): string {
   if (subtype.type === 'calendar') return 'YYYY-MM-DD';
+  if (subtype.type === 'map') return '例如 China';
   if (subtype.type === 'tree') return `子节点 ${rowIndex + 1}`;
   if (subtype.type === 'parallel') return `维度 ${rowIndex + 1}`;
   return `类别 ${rowIndex + 1}`;
@@ -2529,24 +2813,27 @@ const MatrixEditor: React.FC<MatrixEditorProps> = ({
   const fields = matrixFieldsForType(type);
   const fieldCount = fields.length;
   const isCandlestick = type === 'candlestick';
+  const isLines = type === 'lines';
   const numericColumnCount = draft.series.length * fieldCount;
   const deleteColumn = 2 + numericColumnCount;
   const gridTemplateColumns = `minmax(84px, 1.1fr) ${Array.from(
     { length: numericColumnCount },
     () => 'minmax(56px, 1fr)',
   ).join(' ')} 2rem`;
-  const labelTitle = isCandlestick ? '日期 / 时段' : '类别';
-  const labelPlaceholder = isCandlestick ? '日期或时段' : '类别名称';
+  const labelTitle = isCandlestick ? '日期 / 时段' : isLines ? '名称（可选）' : '类别';
+  const labelPlaceholder = isCandlestick ? '日期或时段' : isLines ? '路径名称' : '类别名称';
   const sampleValues = isCandlestick
     ? ['68', '70', '67', '71']
-    : ['60', '64', '70', '73', '80'];
+    : isLines
+      ? ['0', '0', '1', '1']
+      : ['60', '64', '70', '73', '80'];
 
   return (
     <div className="space-y-2">
       <div className="overflow-x-auto rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)]/60 p-2">
         <div
           role="group"
-          aria-label={isCandlestick ? 'K线数据表' : '箱线数据表'}
+          aria-label={isCandlestick ? 'K线数据表' : isLines ? '路径数据表' : '箱线数据表'}
           className="grid min-w-[500px] items-center gap-x-2 gap-y-1"
           style={{ gridTemplateColumns }}
         >

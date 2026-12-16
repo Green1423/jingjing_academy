@@ -1,12 +1,12 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：1.0.0-rc5（`package.json` / `tauri.conf.json` / Cargo workspace 三处一致；接手基线版本 0.1.11）
+> 当前版本：1.0.0 正式版（`package.json` / `tauri.conf.json` / Cargo workspace 三处一致；接手基线版本 0.1.11）
 > 生成日期：2026-12-15
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
 > 依据：源码通读 + 本机实际构建/测试验证；未做真机 UI、Android 安装包和真实模型调用的端到端验证。
 >
-> 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11–§24 与附录 B 为准。
+> 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11–§25 与附录 B 为准。
 
 ---
 
@@ -1159,6 +1159,43 @@ cargo +stable-x86_64-pc-windows-gnu test --workspace --locked
 - 真实模型端到端未回归：管家路由在浏览器 mock store 验证 + Rust 路由单测；后端系统/教务处提示词路径未用真实 LLM 跑。PDF 用 8 页样本与 mock `load_study_material_view` 验证，未在真实 Tauri/大体积真实 PDF 上跑（主要复用原 pdfjs 引擎；完整 PDF 二进制仍一次性经 IPC 读入后按页懒渲染，不是分片网络加载）。
 - PDF 批注像素坐标仍基于当前 zoom（缩放后既有 ink 不整体等比变换，沿用原行为）；ruler 视觉/拖拽未单独 Playwright 测（代码只在 active ready 页渲染）；错误重试按钮未单独测试；整页截图精讲的实际发起会话（会触发其它 Tauri 命令）未在浏览器点击。
 - Android 平板离线，rc5 APK 未安装复验；Linux 未真机；Word/PPTX/image 只做 text/image 回归，docx/pptx 仍按原分页逻辑。
+
+---
+
+## 25. 第十五轮：按 ECharts 官方示例补全图表目录 → 20 类 131 小类，1.0.0 正式版（2026-12-16）
+
+### 25.1 需求与差距来源
+- 用户给出官方示例页 `https://echarts.apache.ac.cn/examples/en/index.html`，指出还有不少 ECharts 支持的图表缺失，要求补全。
+- 我们从官网当前 bundle 解析出 **308 个官方 examples**（`echarts-official-examples.json`；分类计数：bar 43、line 36、pie 18、scatter 31、radar 5、gauge 12、funnel 4、heatmap 5、treemap 7、sunburst 7、themeRiver 2、candlestick 7、boxplot 4、graph 13、sankey 7、tree 7、parallel 4、calendar 9、pictorialBar 8、lines 2、map 17、custom 20，以及 dataset/transform/dataZoom/visualMap/animation/rich/graphic/globe/3D GL 等特性或扩展示例），逐一对比 1.0.0-rc5 的 **17 类 67 小类**。该列表在官方 ECharts **6.1.0** 环境下补齐：保留原有全部 67 个 id/type，不删不改；成长到 **20 类 131 小类（+64）**。
+
+### 25.2 本轮新增目录
+- 原有 17 类扩充 +58：柱状图 16→**28**（+12：`bar-stack-normalization`、`bar-stack-rounded`、`bar-gradient`、`bar-stagger-negative`、`bar-rich-text`、`bar-mixed-line`、`bar-multi-y-axis`、`bar-polar-rounded`、`bar-pictorial-dotted`、`bar-pictorial-triangle`、`bar-pictorial-arrow`、`bar-pictorial-pin`）；折线图 9→**18**（+9：`line-stack`、`line-gradient`、`line-area-pieces`、`line-bump`、`line-log`、`line-markline`、`line-y-category`、`line-polar`、`line-confidence`）；饼图 5→**10**（+5：`pie-half-donut`、`pie-nest`、`pie-rich-text`、`pie-label-align`、`pie-scroll-legend`）；散点 3→**8**（+5：`scatter-polar`、`scatter-regression`、`scatter-large`、`scatter-label-top`、`scatter-bubble-gradient`）；雷达 3→**5**（+2：`radar-styled`、`radar-multiple`）；仪表盘 4→**8**（+4：`gauge-temperature`、`gauge-ring`、`gauge-barometer`、`gauge-car`）；漏斗 3→**6**（+3：`funnel-compare`、`funnel-gradient`、`funnel-right`）；热力图 1→**4**（+3：`heatmap-rounded`、`heatmap-piecewise`、`heatmap-dense`）；层次图 4→**8**（+4：`hierarchy-treemap-parent`、`hierarchy-treemap-mapped`、`hierarchy-sunburst-rotate`、`hierarchy-sunburst-monochrome`）；K 线 3→**5**（+2：`candlestick-large`、`candlestick-amplitude` 振幅副图，明确是 high−low 派生振幅而非真实成交量）；关系图 2→**3**（+1：`graph-directed`）；桑基图 3→**6**（+3：`sankey-left`、`sankey-levels`、`sankey-flow-labels`）；树图 4→**6**（+2：`tree-rtl`、`tree-polyline`）；平行 2→**3**（+1：`parallel-visual`）；日历 2→**4**（+2：`calendar-vertical`、`calendar-simple`）；河流图 1、箱线图 2 未增减。
+- **新族 `lines` 路径图（+2）**：`lines-basic`、`lines-effect`（type=`lines`，variant=`basic`/`effect`）。数据用专用四列表格，每行 `[起点X,起点Y,终点X,终点Y]`，runtime 转成 `{coords:[[x1,y1],[x2,y2]]}` 的 `series.type:'lines', coordinateSystem:'cartesian2d'`，x/y 为数值轴。ECharts 6.1 不会从 lines 的 coords 推轴 domain，runtime 必须显式计算 nice min/max（否则线段飞出 0..1 网格）；effect 版用 `{show:true,symbol:'arrow',symbolSize:5,period:6,trailLength:0.7}`；从柱/折线切到 lines 时把连续值链成路径点，lines↔candlestick/boxplot 有矩阵 remap。已验证基础（坐标轴+直线）与动态箭头 SVG 都 ready。
+- **新族 `map` 世界地图（+2）**：`map-world-choropleth`、`map-world-labels`（type=`map`，variant 省略/`labels`）。labels = 官方 GeoJSON 的英文 `properties.name`（如 China / United States / Japan），`series[0].data` 为数值；option 为 `series.type:'map', map:'world'` + 主题色横向 visualMap（高/低），无数据区域用 `neutralColor`（`surface-container-high`）填色；labels 变体只显示有数据的区域名并隐藏 visualMap。`src/assets/geo/world.json` 为官网 `examples/data/asset/geo/world.json` 原样（1,010,242 B，217 features）；**必须懒加载**：`renderChart` 在 map 分支 `ensureWorldMap()` 动态 `new URL(...).fetch` 后 `echarts.registerMap('world', geoJson)`，缓存 promise；`buildChartOption` 保持同步纯函数、不导入地图数据。测试确认启动及首次打开 lines 前资源列表无 world，首次选择 map 后才出现 `world-*.json` 资源（Vite 产物单独 hash 资源，主 index 不含 FeatureCollection）。切换到 map 时自动给 10 个国家的默认示例；未知地区名会被 ECharts 忽略且不崩，但会留在数据中并可能影响 visualMap min/max；英国等用官方全名。
+- **新族 `custom` 自定义系列（+2）**：`custom-histogram`（type=`custom`, variant=`histogram`，第一系列每个数值是一个样本；runtime 收集有效样本按 `round(sqrt(n)*1.5)` 分 4–12 个箱绘制频数柱，renderItem 闭包只在 buildChartOption 的 option 对象里，不序列化）；`custom-gantt`（variant=`gantt`，labels=任务名，series[0]=开始值，series[1]=持续时长≥0；横向 category + 数值轴；切到 gantt 自动补 0.8×第一系列的时长系列，删掉第二系列会禁用插入并提示；负数时长被跳过并警告）。两种自定义系列都通过 ECharts custom renderItem 绘制且 SVG ready。
+- **Builder/数据校验**：每个新小类有 `dataDescriptionFor` 中文说明；`isFirstSeriesOnly` 特殊处理 `line:confidenceBand`、`bar:staggerNegative`；多系列规则覆盖 `line:dualAxis/bump/stack`、`bar:mixedLineBar/multipleYAxes/stackNormalization/stackRounded`、`pie:nested`、`funnel:compare`、`radar:multiple`（切样式可自动补一列样本；少于所需列时 preview null + hint + 禁止插入）；`line:log` 非正数/非法跳过且全非法时禁止插入；lines 四元组、map 数值、histogram 样本、gantt 时长都有校验与坏行跳过/hint；所有旧 id 转换不崩（11 条新路线回归）。图表 option **仍一律无 tooltip**；整体用 `paletteColors` 主题色，不新增任意色值/像素 utility。
+- 同步：`chartTemplates.ts`（23 个 CHART_TYPES 含 legacy area；92 个 variant）、`diagramRuntime.ts`、`ChartBuilderModal.tsx`、`markdownCompletions.ts`（所有新 variant/type 提示）、`useCanvasCardCreation.ts`（`lines/map/custom` 中文类型标签）、新 `src/assets/geo/world.json`；Rust `kernel-tools/src/schemas.rs` 与 `kernel-vault/src/skills_seed.rs` 的类型/variant/字段说明同步为 23 type / 92 variant + lines/map/custom 数据格式（AI 可生成）。
+
+### 25.3 验证
+- `pnpm exec tsc --noEmit` → 0；`pnpm build` → 成功（仅既有 chunk-size warning；`dist/assets/world-DXrcjxWg.json` 1,010.24 kB 单独资源，主 index 3,207.40 kB，无地图内容内联）。独立 Vite 1421 重跑 `.tmp/pw-chart-rc7.mjs`：**131/131 小类全部 `data-jj-state=ready` 且有 SVG；loop failed=0；新 6 小类从空白柱状图重新选择都 ready（6/6）；6/6 API probes + 9/9 error checks + 11/11 conversion routes 通过；插入 map 卡片后 canvas ready/SVG 222 paths；启动资源不含 world，首次选 map 后才加载**。日志 `.tmp/chart-rc7-test.log`，截图 `.tmp/chart-rc7-*.png`（6 新族）以及 `.tmp/chart-rc6-*.png`（58 新样式）。
+- `cargo check --workspace --locked --tests` → 0 warning；`cargo test --workspace --locked` → **109 passed / 0 failed / 2 ignored**（与 rc5 相同，变动仅提示词文本/版本号；`Cargo.lock` 已刷新到 1.0.0 workspace crates）。
+- Windows 1.0.0：`pnpm tauri build --no-bundle` 成功；`release/win-ready-1.0.0/鲸鲸大学堂.exe` 设 Medium integrity 后实测启动，标题「鲸鲸大学堂」、Responding=True，截图 `.tmp/desktop-1.0.0-running.png`；WebView2/ECharts 地图 chunk 在真实 Tauri 未点击验证（浏览器 Vite 已验）。
+- Linux 1.0.0：WSL JingjingBuild 交叉构建成功，`JingjingAcademy_1.0.0_arm64.deb`，dpkg Architecture=arm64 / Version=1.0.0；未在 ARM64 真机运行。
+- Android 1.0.0：`pnpm tauri android build --target aarch64 --apk --ci` 成功（crate-type 临时 staticlib/cdylib/rlib，构建后已还原 rlib）；aapt：versionName=1.0.0 / versionCode=1000000 / targetSdk=37 / minSdk=24；`adb devices` 无设备，平板未在线，**1.0.0 APK 未安装到设备**（rc3 真机导出验证仍有效；rc4/rc5 也未重装）。
+- 版本：用户要求「叫 1.0.0 正式版了」，放弃原拟 rc6 号；`package.json` / `tauri.conf.json` / `src-tauri/Cargo.toml` + `Cargo.lock` + Android `tauri.properties` 均为 `1.0.0`；产物文件名不带 rc 后缀。
+
+### 25.4 1.0.0 正式版产物（release/，gitignore）
+- `鲸鲸大学堂_1.0.0_x64_portable.zip` — **19,003,335 B**；SHA256 `EC3ECB5FA05281D51432CEFA0B64E3A3A9F27B8498514CEC2B5B1B9EC1A78379`；条目：`鲸鲸大学堂.exe`（49,284,723 B）、`WebView2Loader.dll`（160,880 B）、`使用说明.txt`（2,011 B，含 20 类 131 小类说明、地图/路径/custom 介绍、低完整性闪退提示）。解压到普通文件夹或使用下面的 ready 目录。
+- `release/win-ready-1.0.0/` — 已 `icacls /inheritance:r /grant:r WKRPC\wkr56:(OI)(CI)F` + `/setintegritylevel (OI)(CI)M`，实测启动正常；rc1–rc5 旧产物归档 `.tmp/release-rc*-archive/`，release 根不再保留旧 zip/exe。
+- `JingjingAcademy_1.0.0_arm64.deb` — **17,519,090 B**；SHA256 `484796A4BC66EE9CB2BA935441FBC4E3D715D65AAC81AE25F1A87A721B53F443`；Package=jingjing-academy / Version=1.0.0 / Architecture=arm64。
+- `鲸鲸大学堂_1.0.0_arm64.apk` — **75,643,462 B**；SHA256 `EC09160E6C161A2B53CFA942F606D5BBFC8DA3DAB60EB739424E529827B6C96D`；aapt versionName=1.0.0 / versionCode=1000000 / arm64-v8a；Debug 签名（正式分发前需自建 release keystore）；**未安装到设备**。
+- 构建日志：`.tmp/tauri-build-win-1.0.0.log`、WSL `/root/1.0.0-linux-build.log`、`.tmp/tauri-build-android-1.0.0.log`；版本变化前的 rc6 构建日志不再作为交付物。
+
+### 25.5 1.0.0 尚未纳入的官方示例 / 已知限制
+- 核心 ECharts 6.1.0 二维图表现已覆盖 20 类 131 小类，但官方 308 个 examples 包含大量交互/动画/大数据特性演示（dataset/dataTransform/sort、dataZoom、brush、timeline、animation delay、line race、drilldown、多个 x/y 轴以外的多 grid、动态数据、函数绘图、手绘点、水印、`line-tooltip-touch` 等）以及外部资源（气地图/百度地图、SVG 地图、图片象形符号、D3 circle packing、echarts-gl）。这些不是单个静态 subtype 能完整复现的，未逐个复刻；部分以相近样式近似覆盖（如 `line-area-pieces`、`heatmap-dense` 等），交互功能未新增。
+- `lines` 仅 `cartesian2d` 路径（非 geo 航线/polar/calendar/多段折线；不能加载真实航线数据）；`map` 仅内置世界地图（英文官方区域名、无省份/中国地图、无 geo 散点/roam/下钻）；`custom` 仅直方图与甘特图两个自定义系列演示（无 profile/wind barb/雷达小图/PIBL 等）；3D/GL（`bar3D`、`scatter3D`、`surface`、`globe`、`lines3D`、`flowGL` 等，需要 `echarts-gl`/WebGL 独立渲染器）未安装/未集成，需后续单独评估依赖、canvas 渲染器和移动端包体积。
+- 官方个别样式依赖外部数据/图片（pictorialBar 精灵/森林/圣诞树、地图 SVG 等）未做；`themeRiver` 未新增小类（仍 1 个主题河流图）；箱线图未新增（仍 2 个）；部分细节官方示例（gauge clock/multi-title、pie pattern/decal、radar AQI、treemap/sunburst drilldown）未新增。
+- 真实 Tauri 的 ECharts 地图懒加载/自定义系列未点击验证（Vite 浏览器 + Playwright 已验证）；PDF/管家上一轮已知限制不变；Android 设备仍离线、Linux 无真机；真实模型端到端未验证。
 
 ---
 

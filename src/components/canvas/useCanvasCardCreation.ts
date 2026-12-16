@@ -34,6 +34,9 @@ const CHART_TYPE_LABELS: Record<ChartType, string> = {
   parallel: '平行坐标图',
   calendar: '日历图',
   pictorialBar: '象形柱图',
+  lines: '路径图',
+  map: '世界地图',
+  custom: '自定义系列',
 };
 
 interface UseCanvasCardCreationParams {
