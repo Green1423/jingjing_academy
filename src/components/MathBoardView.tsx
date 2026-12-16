@@ -38,6 +38,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
+import { CompanionAvatar } from '@/components/CompanionAvatar';
 import type {
   MathBoardColor,
   MathBoardFunction,
@@ -1271,6 +1272,12 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
   const activeStepIndex = useAcademyStore((s) => s.activeStepIndex);
   const focusBubble = useAcademyStore((s) => s.focusBubble);
   const focusTargetCardId = useAcademyStore((s) => s.focusTargetCardId);
+  const focusPose = useAcademyStore((s) => s.focusPose);
+  const isThinking = useAcademyStore((s) => s.isThinking);
+  const isRunning = useAcademyStore((s) => s.isRunning);
+  const handoverActive = useAcademyStore((s) => s.handoverActive);
+  const pendingQuestion = useAcademyStore((s) => s.pendingQuestion);
+  const setChatDrawerOpen = useAcademyStore((s) => s.setChatDrawerOpen);
 
   const activeSession = useMemo(
     () => (doc.sessions ?? []).find((s) => s.id === activeSessionId) ?? null,
@@ -1327,6 +1334,10 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
   toolRef.current = tool;
   pendingRefsRef.current = pendingRefs;
   const is3D = dimension === '3d' && Boolean(threeDView);
+  // Mirror SessionView's explanation-mode rule: when Step/AI/handover is active
+  // the idle whale is hidden there, so the stage owns the companion overlay.
+  const showExplanationCompanion =
+    stepMode || isRunning || handoverActive || Boolean(pendingQuestion) || Boolean(focusBubble);
   const threeDObjectCount = spec.scene3d?.objects.length ?? 0;
 
   const commitSpec = useCallback((next: MathBoardSpec) => {
@@ -1975,7 +1986,7 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
 
   return (
     <div
-      className="no-print w-full h-full min-h-0 flex flex-col bg-[var(--md-sys-color-surface)] text-[var(--md-sys-color-on-surface)] overflow-hidden"
+      className="no-print relative w-full h-full min-h-0 flex flex-col bg-[var(--md-sys-color-surface)] text-[var(--md-sys-color-on-surface)] overflow-hidden"
       data-mathboard-view=""
       data-mb-tool-active={tool}
       data-mb-dimension={is3D ? '3d' : '2d'}
@@ -2485,6 +2496,22 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
           onLoadDemo={loadDemo}
           onClear={clearBoard}
         />
+      )}
+      {showExplanationCompanion && (
+        <div
+          className={`no-print pointer-events-none absolute z-30 transition-all duration-500 ${
+            stepMode ? 'bottom-24 right-3 md:right-10' : 'bottom-6 right-3 md:right-10'
+          }`}
+          data-testid="mb-companion"
+        >
+          <CompanionAvatar
+            pose={focusPose}
+            isThinking={isThinking}
+            bubble={focusBubble}
+            onOpenDrawer={() => setChatDrawerOpen(true)}
+            size={stepMode ? 'lg' : 'md'}
+          />
+        </div>
       )}
     </div>
   );

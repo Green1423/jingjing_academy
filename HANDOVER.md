@@ -1,12 +1,12 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：1.1.0-rc1（`package.json` / `tauri.conf.json` / Cargo workspace 三处一致；接手基线版本 0.1.11）
-> 生成日期：2026-12-15；最近更新：2026-12-16（§29 全面审计 / 多代理与 Android 平板实测）
+> 当前版本：1.1.0-rc2（`package.json` / `tauri.conf.json` / Cargo workspace 三处一致；接手基线版本 0.1.11）
+> 生成日期：2026-12-15；最近更新：2026-12-16（§30：1.1.0-rc2 修复 CSP 下函数不绘制与 Step 缺鲸鱼娘）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
 > 依据：源码通读 + 本机实际构建/测试验证；未做真机 UI、Android 安装包和真实模型调用的端到端验证。
 >
-> 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11–§29 与附录 B 为准。
+> 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11–§30 与附录 B 为准。
 
 ---
 
@@ -1445,6 +1445,47 @@ cargo +stable-x86_64-pc-windows-gnu test --workspace --locked
 - **Android 平台**：系统 Back 尚无逐层关闭弹窗/输入法/抽屉（会退出 Activity）；正式发布需 release keystore（当前 debug 签名）；`usesCleartextTraffic=true` 未按 release 收紧；平板竖屏下 MathBoard/3D 空间紧张（3D 情况未在此轮重测），StepControlBar 固定底部与数学画板完成浮条重叠未修；PDF 导出在 Android 侧无系统打印适配器，code 仅 window.print() 可能静默无效（本轮未真机验证/修复）。
 - **Web/依赖加固**：CSP `img-src https:` 允许外链图片、capabilities 仍授予未使用的 `opener:default`、katex 依赖 advisory（lockfile 仍可能有 <0.18.2 版本，尚未 pnpm override），`pnpm audit` 未复跑；`HANDOVER` 中旧命令清单保留历史，本轮已把附录 A 更新查证。详细 P2/P3 见 `.tmp/audit-data.md`、`.tmp/audit-android.md`、`.tmp/audit-ux.md`。
 - **验证边界**：1.1.0-rc1 未重跑真实 DeepSeek 长对话/真实模型端到端（真实模型创建笔记本只在 1.0.3 平板轮次实测过；本轮修改了流程/工具/提示相关状态，建议发布前再跑一次真模型）；Linux ARM64 为 WSL 交叉构建+dpkg/file 校验，未在 arm64 Linux 实机运行；Windows 仅启动 smoke，未重新逐项手测；Android 导入后新建副本与导出文件为测试数据，留在平板供复查。WSL 构建 wrapper 的 PowerShell 作业码为 1，但产物完整生成并经 dpkg-deb/file 验证，疑似 WSL/pipeline 退出码噪声。
+
+---
+
+## 30. 第二十轮：1.1.0-rc2 — 修复 CSP 下函数画不出来、Step 讲解缺鲸鱼娘（2026-12-16）
+
+### 30.1 用户反馈
+1. 平板（OPD2404，1.1.0-rc1）真实使用后反馈：“现在 pad 这种情况，函数画不出来”。截图显示代数区有 `y = x²`（点数 3、函数 1、共 4 个对象）、视图在 `[-4,4]×[-1.5,10]`，但画布只有 3 个点和坐标轴，没有抛物线（Step 完成后仍如此）。
+2. “鲸鱼娘形象没有出现在 Step 讲解中”。正常待命时右下角的小鲸鱼可见；进入 Step 讲解后待命鲸鱼被隐藏，但数学画板舞台没有接替的讲解态鲸鱼。
+
+### 30.2 定位过程与根因
+- 用平板导出当前笔记本 ZIP（`.tmp/now-export.zip`，`canvas.json`）取出原始数据：`f1` 为 `{kind:'function', label:'y = x²', expr:'x^2', xMin:-2.9, xMax:2.9, color:'tertiary', strokeWidth:3}`，viewport `[-4,4]×[-1.5,10]`，不是数据问题；在桌面 Chromium/Playwright 中同一 spec 正常显示完整抛物线，说明是运行环境差异。
+- 通过临时给 Tauri 开启 `tauri/devtools` 特征（仅诊断构建 `.tmp/diag-devtools.apk`，随后已还原 `src-tauri/Cargo.toml` 的 `features = []` 与 `crate-type=["rlib"]`，不随交付）连接 Android WebView 158 DevTools 检查真实 DOM：
+  - 函数对应的 SVG `<path>` 存在，但 `d="M 0 0"`、`display:none`、`style.visibility:hidden`；`el.numberPoints=0`，`el.X(1) === undefined` 而 `el.Y(1) === 1`。
+  - JSXGraph `functiongraph` 在内部以字符串 `"x"` 作为 x 项，经 `board.jc.snippet`（eval/new Function）生成 `X(t)`；Tauri 的 CSP 禁止 `unsafe-eval`，JessieCode 编译失败但不抛到外层，返回 undefined，导致 `Plot` 采不到任何点，函数图被隐藏。点/线/圆/网格不经过该字符串编译，所以照常显示。
+  - 桌面浏览器测试（Vite dev/preview）没有 Tauri CSP 的 `script-src`，所以虽然 1.0.3 的浏览器测试全部通过，真机仍暴露该问题。
+- 鲸鱼娘：`SessionView` 的待命鲸鱼在 `isExplainingActive`（stepMode/isRunning/handoverActive/pendingQuestion/focusBubble）为真时隐藏，由各舞台自己的 `CompanionAvatar` 接管；`CanvasOverlays`、`MindmapView`、`SlideStage` 都有，`MathBoardView` 缺失，导致数学 Step 讲解时全屏没有鲸鱼娘。
+
+### 30.3 修复
+- `src/utils/mathboard/engine.ts` 的 `buildFunction` 不再调用 `board.create('functiongraph', [graphFn, ...])`。改为 `board.create('curve', [x => x, graphFn, lo, hi], attrs)`：x/y 都是普通 JS 函数，不触发 eval/JessieCode；`graphFn` 每次求值仍读 `liveScope()`，滑动条拖动继续实时更新曲线。`xMin/xMax` 缺失时显式使用当前 viewport 的 x 范围，避免 JSXGraph 的默认 ±10% 采样越界。
+- 已在真实 Android WebView 上先通过 DevTools 运行时注入 `board.create('curve', [x=>x, el.yterm, -6, 6], {...})` 验证可生成 1048 个采样点、`d` 长 37,432、`display:inline/visibility:inherit`，随后才改源码并重建交付包。
+- `src/components/MathBoardView.tsx` 引入并渲染 `CompanionAvatar`（`data-testid="mb-companion"`）：订阅 `focusPose/isThinking/isRunning/handoverActive/pendingQuestion/setChatDrawerOpen`，与 `SessionView` 使用同一 `showExplanationCompanion` 条件；`stepMode` 时固定在右下 `bottom-24 right-3 md:right-10`、`size='lg'`（避开底部 Step 条），非 step 讲解态用 `bottom-6 right-3 md:right-10`、`size='md'`。根节点加 `relative`；非讲解时仍由 `SessionView` 待命鲸鱼显示，避免重复。
+
+### 30.4 验证
+- `.tmp/rc2-regression.mjs`：**7/7 pass**（在页面加载后把 `window.Function` 替换为抛 `EvalError` 模拟 Tauri CSP 缺失 unsafe-eval；`new Function` 被证实抛错）：
+  - CSP/无 eval 下函数曲线仍绘制（`y = x^2`，曲线 path `d` 长 53,920、stroke rgb(242,184,75)、可见）；
+  - 滑动条 `a` 从 1 改 2 后曲线 path `d` 从 53,920 变 48,352（实时更新）；
+  - Step 模式显示 `mb-companion`，`img src=/sprites/explaining.png`、alt `小鲸鱼 · 指重点`、气泡包含讲稿，区域在视口内；
+  - 讲解态 `SessionView` 待命按钮隐藏；退出 Step 后 `mb-companion` 消失、待命鲸鱼恢复；无页面错误。
+- 既有回归：`.tmp/math-fix-test.mjs` **20/20**；`.tmp/math-fix-browser.mjs` **11/11**；`.tmp/pw-103-equation.mjs` **10/10**；`.tmp/pw-mathboard-102-verify.mjs` **10/10**（均在本轮真实源码上重跑）。`pnpm exec tsc --noEmit` exit 0；`pnpm build` exit 0（`.tmp/build-1.1.0rc2.log`）。Rust 源码本轮未改，上一轮 136 passed / 2 ignored 与 0 warning 记录继续有效；Windows/Android release 构建通过且 0 Rust warning。
+- 真机（OPD2404，Android 17，WebView 158）：
+  - `adb -s 407a2949 install -r release/鲸鲸大学堂_1.1.0-rc2_arm64.apk` → Success（覆盖诊断构建与 rc1，同 versionCode 1001000，debug 签名）。`dumpsys package`/aapt2：versionName **1.1.0-rc2**、versionCode **1001000**、targetSdk 37、native-code arm64-v8a。
+  - 启动回到 Hub，右侧学习会话只剩原 `数学画板 1`；打开后截图 `.tmp/rc2-board.png`：代数区 4 个对象（3 点 + 原函数 `y = x²`），画布完整绘制橙色抛物线及 `y = x²` 标签；右下角显示鲸鱼娘与讲稿气泡。（调试期间加入的测试函数/数学画板2已从 UI 删除，板1恢复 4 对象；原用户笔记未动。）
+  - 点顶部「Step 讲解」进入 Step 模式，截图 `.tmp/rc2-step.png`：顶部“讲解已完成 · 共 1 步”、Step1 摘要、抛物线可见并带聚焦高亮、右下鲸鱼娘讲解态（本节完成 ✓）与讲稿气泡可见。气泡中保留了模型输出的 `<b>…</b>` 原始标签文本（旧行为，本轮未改）。
+
+### 30.5 1.1.0-rc2 产物（`release/`，gitignore；rc1 已归档 `.tmp/release-1.1.0-rc1-archive/`）
+- `鲸鲸大学堂_1.1.0-rc2_x64_portable.zip` — **19,563,815 B**；SHA256 `E3A63A068203643F609AB5CAA248CE6F9BDF1399A52E9C44EEEF827DED167EE6`；条目 `鲸鲸大学堂.exe` 50,028,408 B / `WebView2Loader.dll` 160,880 B / `使用说明.txt` 2,597 B。
+- `JingjingAcademy_1.1.0-rc2_arm64.deb` — **18,004,482 B**；SHA256 `26EBE8A3AD896EEA56424A216C4E71EA6540FAA84C04771FAD7E9C22AEB13A00`；`dpkg-deb -f`：Package=jingjing-academy, Version=1.1.0-rc2, Architecture=arm64；`file`：Debian binary package format 2.0。
+- `鲸鲸大学堂_1.1.0-rc2_arm64.apk` — **76,303,662 B**；SHA256 `848E205917AC994140AC4D7923DBB6CC542B6A88F4CB56501FE8BDF891378616`；versionName 1.1.0-rc2 / versionCode 1001000 / arm64-v8a / debug 签名 / targetSdk 37；已在平板覆盖安装并验证。
+- `release/win-ready-1.1.0-rc2/鲸鲸大学堂.exe` — **50,028,408 B**；SHA256 `19D716002195D526B524D2CDA80B66DAF87654508436B4F95CE5AAD6E7A03E6E`；Medium integrity 已设置，启动 smoke：标题「鲸鲸大学堂」、Responding=True、HasExited=False。
+- 归档：`.tmp/release-1.1.0-rc1-archive/`（zip/deb/apk/win-ready rc1）；`.tmp/release-1.0.3-alpha-archive/` 等更早归档保留。
+- 说明：旧版 1.1.0-rc1 关键修复/残余风险仍见 §29；本轮未改 Rust 功能代码与状态机，因此 §29.5 的并发保存、取消、Android Back、release keystore 等待处理项保持不变。
 
 ---
 

@@ -1026,16 +1026,24 @@ export class MathBoardEngine implements MathBoardHandle {
     if (fMin) { lo = fMin(scope); if (lo === null) lo = this.spec.viewport.xMin; }
     if (fMax) { hi = fMax(scope); if (hi === null) hi = this.spec.viewport.xMax; }
     let el: JxgElement;
+    // Do not use JSXGraph's string-based 'functiongraph' constructor here:
+    // JSXGraph compiles the x-term string "x" through eval/new Function, which
+    // the Tauri CSP blocks. The curve silently gets 0 sampled points and no
+    // line on Android (and any CSP-locked WebView). Passing plain functions for
+    // both the x/y terms through 'curve' avoids eval entirely; graphFn still
+    // reads the live slider scope on every evaluation.
+    const curveParents: Array<unknown> = [(t: number) => t, graphFn];
     if (lo !== null && hi !== null) {
       if (lo > hi) [lo, hi] = [hi, lo];
-      el = board.create('functiongraph', [graphFn, lo, hi], attrs);
+      curveParents.push(lo, hi);
     } else if (lo !== null) {
-      el = board.create('functiongraph', [graphFn, lo, this.spec.viewport.xMax], attrs);
+      curveParents.push(lo, this.spec.viewport.xMax);
     } else if (hi !== null) {
-      el = board.create('functiongraph', [graphFn, this.spec.viewport.xMin, hi], attrs);
+      curveParents.push(this.spec.viewport.xMin, hi);
     } else {
-      el = board.create('functiongraph', [graphFn], attrs);
+      curveParents.push(this.spec.viewport.xMin, this.spec.viewport.xMax);
     }
+    el = board.create('curve', curveParents, attrs);
     this.elements.set(obj.id, el);
     this.maybeOnSelect(el, obj.id);
   }
