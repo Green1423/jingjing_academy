@@ -41,6 +41,20 @@ impl AcademyRuntime {
                     && live_view.0 == origin_doc_id
                     && live_view.1 == origin_session_id
                 {
+                    self.emit_prefetch_update(crate::prefetch::PrefetchUpdate {
+                        job_id: buf.job_id,
+                        turn_key: buf.turn_key.clone(),
+                        notebook_id: buf.resulting_document.id.clone(),
+                        session_id: buf.resulting_document.active_session_id.clone(),
+                        base_canvas_rev: buf.base_canvas_rev,
+                        next_step_number: buf.next_step_number,
+                        state: "consumed".into(),
+                        prompt: buf.prompt.clone(),
+                        reasoning: String::new(),
+                        text: String::new(),
+                        tools: Vec::new(),
+                    })
+                    .await;
                     let resulting_document = buf.resulting_document;
                     let resulting_focus = buf.resulting_focus;
                     let resulting_history = buf.resulting_history;

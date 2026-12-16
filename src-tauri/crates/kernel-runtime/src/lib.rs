@@ -26,7 +26,8 @@ use kernel_tools::{
     VisualInspectRequest,
 };
 use kernel_vault::*;
-use prefetch::{PrefetchBuffer, PrefetchInflight};
+use prefetch::{PrefetchBuffer, PrefetchInflight, PrefetchUpdate};
+pub use prefetch::{PrefetchToolRecord, PrefetchUpdate as PrefetchRecordEvent};
 use serde::{Deserialize, Serialize};
 use sessions::SessionConversationState;
 use std::collections::HashMap;
@@ -244,6 +245,8 @@ pub struct AcademyRuntime {
     prefetch_cancel: Arc<RwLock<Option<CancellationToken>>>,
     prefetch_slot: Arc<RwLock<Option<PrefetchBuffer>>>,
     prefetch_inflight: Arc<RwLock<Option<Arc<PrefetchInflight>>>>,
+    prefetch_observer: Arc<RwLock<Option<tokio::sync::mpsc::UnboundedSender<PrefetchUpdate>>>>,
+    prefetch_job_seq: AtomicU64,
 }
 
 impl AcademyRuntime {
@@ -332,6 +335,8 @@ impl AcademyRuntime {
             prefetch_cancel: Arc::new(RwLock::new(None)),
             prefetch_slot: Arc::new(RwLock::new(None)),
             prefetch_inflight: Arc::new(RwLock::new(None)),
+            prefetch_observer: Arc::new(RwLock::new(None)),
+            prefetch_job_seq: AtomicU64::new(0),
         }
     }
 }

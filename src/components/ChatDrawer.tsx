@@ -44,12 +44,27 @@ export const ChatDrawer: React.FC = () => {
     retryLastAction,
     activeSessionId,
     lessonNarrationPending,
+    prefetchPreview,
+    doc,
   } = useAcademyStore();
 
   const [input, setInput] = useState('');
   const [expandedReasoning, setExpandedReasoning] = useState<Record<string, boolean>>({});
   const [showScrollDown, setShowScrollDown] = useState(false);
   const timelineRowIds = timelineToolRowIds(chatItems);
+  const activePrefetchPreview =
+    prefetchPreview &&
+    prefetchPreview.notebookId === doc.id &&
+    prefetchPreview.sessionId === activeSessionId &&
+    (prefetchPreview.state === 'running' || prefetchPreview.state === 'ready')
+      ? prefetchPreview
+      : null;
+  const prefetchReasoningKey = activePrefetchPreview
+    ? `prefetch:${activePrefetchPreview.jobId}`
+    : '';
+  const prefetchReasoningOpen = prefetchReasoningKey
+    ? (expandedReasoning[prefetchReasoningKey] ?? false)
+    : false;
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const autoFollowRef = useRef(true);
@@ -114,7 +129,7 @@ export const ChatDrawer: React.FC = () => {
         rafRef.current = null;
       }
     };
-  }, [chatItems, chatDrawerOpen, isThinking]);
+  }, [chatItems, chatDrawerOpen, isThinking, prefetchPreview?.receivedAt]);
 
   if (!chatDrawerOpen) {
     // Sleek unobtrusive right-edge handle tab on desktop (mobile uses BottomNav 5th tab)
@@ -430,6 +445,102 @@ export const ChatDrawer: React.FC = () => {
             </div>
           );
         })}
+        {activePrefetchPreview && (
+          <div
+            data-testid="prefetch-drawer-record"
+            className="rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] px-3 py-2.5 space-y-1.5"
+          >
+            <div className="flex items-center gap-2 text-jj-11-5">
+              <span className="px-1.5 py-0.5 rounded-full text-jj-10 font-medium bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-on-tertiary-container)]">
+                后台预取
+              </span>
+              <span className="font-medium text-[var(--md-sys-color-on-surface)]">
+                下一步 · Step {activePrefetchPreview.nextStepNumber}
+              </span>
+              <span
+                className={`ml-auto inline-flex items-center gap-1 text-jj-10 ${
+                  activePrefetchPreview.state === 'ready'
+                    ? 'text-[var(--md-sys-color-primary)]'
+                    : 'text-[var(--md-sys-color-on-surface-variant)]'
+                }`}
+              >
+                {activePrefetchPreview.state === 'running' && (
+                  <span className="w-1.5 h-1.5 rounded-full bg-[var(--md-sys-color-primary)] animate-pulse" />
+                )}
+                {activePrefetchPreview.state === 'ready' ? '已预生成' : '生成中…'}
+              </span>
+            </div>
+            {!activePrefetchPreview.reasoning &&
+              !activePrefetchPreview.text &&
+              activePrefetchPreview.tools.length === 0 && (
+                <div className="px-1 text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">
+                  后台预取下一步讲解中，思考、工具与回复会实时记录在这里…
+                </div>
+              )}
+            {activePrefetchPreview.reasoning && (
+              <div className="rounded-xl bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setExpandedReasoning((prev) => ({
+                      ...prev,
+                      [prefetchReasoningKey]: !prefetchReasoningOpen,
+                    }))
+                  }
+                  className="w-full px-3 py-1.5 flex items-center gap-1.5 text-jj-11-5 text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)]"
+                >
+                  {prefetchReasoningOpen ? (
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  ) : (
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {activePrefetchPreview.state === 'running'
+                      ? '预取思考中'
+                      : '预取已完成思考'}{' '}
+                    ({activePrefetchPreview.reasoning.length} 字)
+                  </span>
+                </button>
+                {prefetchReasoningOpen && (
+                  <div className="px-3 pb-2.5 pt-2 text-jj-12 leading-relaxed text-[var(--md-sys-color-on-surface-variant)] whitespace-pre-wrap border-t border-[var(--md-sys-color-outline-variant)]">
+                    <InlineMath
+                      text={activePrefetchPreview.reasoning}
+                      className="whitespace-pre-wrap"
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+            {activePrefetchPreview.tools.map((tool) => (
+              <div
+                key={`${activePrefetchPreview.jobId}:${tool.id}`}
+                className={`px-3 py-1.5 rounded-xl text-jj-11-5 flex items-center gap-2 border ${
+                  tool.isError
+                    ? 'bg-red-500/10 border-red-500/30 text-red-300'
+                    : 'bg-[var(--md-sys-color-surface-container)] border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-on-surface-variant)]'
+                }`}
+              >
+                <Wrench className="w-3.5 h-3.5 shrink-0 text-[var(--md-sys-color-primary)]" />
+                <span className="font-mono text-jj-11 text-[var(--md-sys-color-primary)]">
+                  {tool.name}
+                </span>
+                <span className="truncate flex-1">
+                  <InlineMath text={tool.content} />
+                </span>
+              </div>
+            ))}
+            {activePrefetchPreview.text && (
+              <div className="px-1 text-jj-12 text-[var(--md-sys-color-on-surface)]">
+                <MathMarkdown content={activePrefetchPreview.text} />
+              </div>
+            )}
+            <div className="px-1 text-jj-10-5 text-[var(--md-sys-color-on-surface-variant)]">
+              {activePrefetchPreview.state === 'ready'
+                ? '预取内容已记录；点击「下一步」将直接呈现并转入正式对话记录。'
+                : '预取仍在后台生成；点击「下一步」会合流等待这一份预取。'}
+            </div>
+          </div>
+        )}
         <SwarmPanel compact />
           <div className="h-2" />
         </div>

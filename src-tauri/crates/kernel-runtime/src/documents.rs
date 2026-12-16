@@ -139,7 +139,39 @@ impl AcademyRuntime {
         if let Some(c) = self.prefetch_cancel.write().await.take() {
             c.cancel();
         }
-        *self.prefetch_slot.write().await = None;
-        *self.prefetch_inflight.write().await = None;
+        let cleared_slot = self.prefetch_slot.write().await.take();
+        let cleared_inflight = self.prefetch_inflight.write().await.take();
+        if let Some(buf) = cleared_slot {
+            self.emit_prefetch_update(crate::prefetch::PrefetchUpdate {
+                job_id: buf.job_id,
+                turn_key: buf.turn_key,
+                notebook_id: buf.resulting_document.id.clone(),
+                session_id: buf.resulting_document.active_session_id.clone(),
+                base_canvas_rev: buf.base_canvas_rev,
+                next_step_number: buf.next_step_number,
+                state: "discarded".into(),
+                prompt: buf.prompt,
+                reasoning: String::new(),
+                text: String::new(),
+                tools: Vec::new(),
+            })
+            .await;
+        }
+        if let Some(active) = cleared_inflight {
+            self.emit_prefetch_update(crate::prefetch::PrefetchUpdate {
+                job_id: active.job_id,
+                turn_key: active.turn_key.clone(),
+                notebook_id: active.notebook_id.clone(),
+                session_id: active.session_id.clone(),
+                base_canvas_rev: active.base_canvas_rev,
+                next_step_number: active.next_step_number,
+                state: "discarded".into(),
+                prompt: active.prompt.clone(),
+                reasoning: String::new(),
+                text: String::new(),
+                tools: Vec::new(),
+            })
+            .await;
+        }
     }
 }

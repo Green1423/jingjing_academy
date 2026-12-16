@@ -3,6 +3,7 @@ import { useAcademyStore } from '@/store/useAcademyStore';
 import { estimateNarrationMs } from '@/utils/audio';
 import { slideReadiness } from '@/utils/slideReadiness';
 import { stripCompanionTags } from '@/utils/narration';
+import type { PrefetchUpdate } from '@/types/prefetch';
 import * as api from '@/api/kernel';
 import {
   buildMathNextStepPrompt,
@@ -57,6 +58,33 @@ export const StepAutoController: React.FC = () => {
     sessionId: string | null;
     stage: string | null;
   }>({ phase: 'idle', baselineSteps: 0, sessionId: null, stage: null });
+
+  // Backend speculative prefetch emits drawer-facing snapshots. Keep the
+  // listener mounted for the whole session so thinking/tool/text records are
+  // visible in the conversation drawer while the user is still reading Step N.
+  useEffect(() => {
+    if (!api.isTauriRuntime()) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void import('@tauri-apps/api/event')
+      .then(async ({ listen }) => {
+        if (disposed) return;
+        try {
+          const off = await listen<PrefetchUpdate>('prefetch-record', (event) => {
+            useAcademyStore.getState().applyPrefetchRecord(event.payload);
+          });
+          if (disposed) off();
+          else unlisten = off;
+        } catch (error) {
+          console.warn('[prefetch-record] listener unavailable', error);
+        }
+      })
+      .catch((error) => console.warn('[prefetch-record] event module unavailable', error));
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
 
   const activeSession =
     viewMode === 'session'

@@ -6,8 +6,8 @@ use kernel_export::{
 use kernel_llm::types::ModelDescriptor;
 use kernel_llm::LlmRegistry;
 use kernel_runtime::{
-    AcademyRuntime, CompactionReport, PinAskResult, RuntimeConfig, RuntimeEvent, TelemetryStats,
-    TurnImageInput,
+    AcademyRuntime, CompactionReport, PinAskResult, PrefetchRecordEvent, RuntimeConfig,
+    RuntimeEvent, TelemetryStats, TurnImageInput,
 };
 use kernel_skills::{find_git_project_root, SkillMetadata, SkillRegistry};
 use kernel_speech::{AsrResult, SpeechCacheStats, SpeechConfig, SpeechService, TtsResult};
@@ -400,19 +400,27 @@ async fn run_agent_turn(
 }
 
   #[tauri::command]
-  async fn prefetch_next_step(
-      state: State<'_, AppState>,
-      prompt: String,
-      notebook_id: Option<String>,
-      session_id: Option<String>,
-  ) -> Result<(), String> {
-      validate_optional_storage_id("笔记本", notebook_id.as_deref())?;
-      validate_optional_storage_id("会话", session_id.as_deref())?;
-      state
-          .runtime
-          .prefetch_next_step(prompt, notebook_id, session_id)
-          .await
-  }
+async fn prefetch_next_step(
+    state: State<'_, AppState>,
+    app: AppHandle,
+    prompt: String,
+    notebook_id: Option<String>,
+    session_id: Option<String>,
+) -> Result<(), String> {
+    validate_optional_storage_id("笔记本", notebook_id.as_deref())?;
+    validate_optional_storage_id("会话", session_id.as_deref())?;
+    let (record_tx, mut record_rx) = mpsc::unbounded_channel::<PrefetchRecordEvent>();
+    state.runtime.set_prefetch_observer(Some(record_tx)).await;
+    let event_app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        while let Some(update) = record_rx.recv().await {
+            let _ = event_app.emit("prefetch-record", update);
+        }
+    });
+    state.runtime
+        .prefetch_next_step(prompt, notebook_id, session_id)
+        .await
+}
 
   #[tauri::command]
   async fn run_concierge_turn(

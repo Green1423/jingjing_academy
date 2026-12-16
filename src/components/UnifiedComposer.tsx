@@ -16,7 +16,6 @@ import {
   Loader2,
   Mic,
   Minimize2,
-  Paperclip,
   Plus,
   Search,
   Shield,
@@ -589,17 +588,6 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
             </DropdownMenu.Root>
             )}
 
-            {sourceCount > 0 && (
-              <button
-                type="button"
-                onClick={openExistingPicker}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-jj-11 text-[var(--md-sys-color-on-surface-variant)] bg-[var(--md-sys-color-surface-container-high)]/80 hover:bg-[var(--md-sys-color-surface-container-highest)] hover:text-[var(--md-sys-color-on-surface)] transition-colors shrink-0"
-                title="从本笔记本已上传的学习资料中选择作为附件"
-              >
-                <Paperclip className="w-3 h-3" />
-                <span>{sourceCount} 份资料</span>
-              </button>
-            )}
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">

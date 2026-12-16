@@ -32,6 +32,7 @@ import type {
   WorkspaceTab,
 } from '@/types/models';
 import type { MathBoardSpec } from '@/types/mathboard';
+import type { PrefetchPreview, PrefetchUpdate } from '@/types/prefetch';
 
 export interface RetryPrompt {
   id: number;
@@ -91,6 +92,8 @@ export interface AcademyStore {
   prefetchReady: boolean;
   /** True while openSession is flushing config + save_document; prefetch waits for backend sync. */
   prefetchHold: boolean;
+  /** Live/completed speculative next-Step record shown inside the conversation drawer. */
+  prefetchPreview: PrefetchPreview | null;
   activeStepIndex: number; // 0 = live canvas, 1..N = step snapshot index
   activeBranchStep: number | null;
   focusTargetCardId: string | null;
@@ -297,6 +300,8 @@ export interface AcademyStore {
   speakText: (text: string) => Promise<boolean>;
   stopSpeaking: () => void;
   setAutoAdvanceStep: (enabled: boolean) => void;
+  applyPrefetchRecord: (update: PrefetchUpdate) => void;
+  clearPrefetchPreview: () => void;
   setAutoAdvanceCountdownSec: (sec: number | null) => void;
   setAutoCompleteSteps: (enabled: boolean, options?: { silent?: boolean }) => void;
   transcribeWav: (wav: Uint8Array) => Promise<string | null>;

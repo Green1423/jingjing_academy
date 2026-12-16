@@ -10,6 +10,8 @@ import type { StoreActionContext } from '../actionContext';
 export const createStepActions = ({ set, get }: StoreActionContext): Pick<
   AcademyStore,
   | 'setAutoAdvanceStep'
+  | 'applyPrefetchRecord'
+  | 'clearPrefetchPreview'
   | 'setAutoAdvanceCountdownSec'
   | 'setAutoCompleteSteps'
   | 'enterStepMode'
@@ -17,6 +19,52 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
   | 'jumpToStep'
   | 'stopGeneration'
 > => ({
+  applyPrefetchRecord: (update) => {
+    set((s) => {
+      const current = s.prefetchPreview;
+      if (
+        current &&
+        current.notebookId === update.notebookId &&
+        current.sessionId === update.sessionId &&
+        update.jobId < current.jobId
+      ) {
+        return {};
+      }
+      const isCurrentView =
+        update.notebookId === s.doc.id && update.sessionId === s.activeSessionId;
+      if (!isCurrentView) {
+        // Terminal events may still retire our own stale preview after switching
+        // away from the session that started it.
+        if (
+          (update.state === 'discarded' || update.state === 'consumed') &&
+          current &&
+          current.notebookId === update.notebookId &&
+          current.sessionId === update.sessionId &&
+          current.jobId === update.jobId
+        ) {
+          return { prefetchPreview: null };
+        }
+        return {};
+      }
+      if (update.state === 'discarded' || update.state === 'consumed') {
+        if (
+          current &&
+          current.notebookId === update.notebookId &&
+          current.sessionId === update.sessionId &&
+          current.jobId === update.jobId
+        ) {
+          return { prefetchPreview: null };
+        }
+        // Never let a late terminal event for an older job clear a newer preview.
+        if (!current || current.jobId <= update.jobId) {
+          return { prefetchPreview: null };
+        }
+        return {};
+      }
+      return { prefetchPreview: { ...update, receivedAt: Date.now() } };
+    });
+  },
+  clearPrefetchPreview: () => set({ prefetchPreview: null }),
   setAutoAdvanceStep: (enabled) => {
     try {
       window.localStorage.setItem('jj_auto_advance_step', enabled ? '1' : '0');
