@@ -21,12 +21,13 @@ import type {
 import { analyzeMathBoardDependencies, normalizeMathBoard } from './spec';
 import {
   compileNumericExpression,
+  expressionError,
   formatMathNumber,
   roundMathCoordinate,
   sanitizeFunctionInput,
 } from './expr';
 import { readMathBoardTheme, type MathBoardTheme } from './theme';
-import { mathBoardSnapStep, roundMathBoardSnapValue } from './snap';
+import { mathBoardSnapStep, roundMathBoardSnapValue, snapMathBoardToGrid } from './snap';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type JxgBoard = any;
@@ -45,6 +46,17 @@ export type MathBoardTool =
 export interface MathBoardWarning {
   objectId?: string;
   message: string;
+}
+
+export interface MathBoardSnapPreview {
+  /** Snapped world coordinates that a click would use. */
+  x: number;
+  y: number;
+  kind: 'point' | 'grid';
+  pointId: string | null;
+  /** Target position in browser client coordinates (for an overlay). */
+  clientX: number;
+  clientY: number;
 }
 
 export interface MathBoardMountOptions {
@@ -78,6 +90,14 @@ export interface MathBoardHandle {
   zoomFit: () => void;
   /** Nearest visible point id to user-space (x, y), within a normalized tolerance. */
   findNearestPointId: (x: number, y: number, threshold?: number) => string | null;
+  /** Object id under the browser viewport point (used by the 2D context menu). */
+  getObjectIdAtClientPoint: (clientX: number, clientY: number) => string | null;
+  /** Preview of where a click/drag would snap at the browser viewport point. */
+  getSnapPreviewAtClientPoint: (
+    clientX: number,
+    clientY: number,
+    options?: { ignoreNearPoint?: boolean },
+  ) => MathBoardSnapPreview | null;
   exportSvg: () => string;
   exportPng: (scale?: number) => Promise<string>;
   destroy: () => void;
@@ -301,6 +321,83 @@ export class MathBoardEngine implements MathBoardHandle {
   };
 
   zoomReset = (): void => this.applySpecViewport(true);
+
+  getObjectIdAtClientPoint = (clientX: number, clientY: number): string | null => {
+    if (!this.board || !Number.isFinite(clientX) || !Number.isFinite(clientY)) return null;
+    try {
+      // Points win over polygons/lines under the same pixel (they are the
+      // smallest target and dragging them is the common right-click intent).
+      const coords = this.board.getUsrCoordsOfMouse?.({ clientX, clientY }) as number[] | undefined;
+      if (Array.isArray(coords)) {
+        const px = Number(coords[0]);
+        const py = Number(coords[1]);
+        if (Number.isFinite(px) && Number.isFinite(py)) {
+          const nearestPoint = this.findNearestPointId(px, py, 0.025);
+          if (nearestPoint) return nearestPoint;
+        }
+      }
+      const hits = this.board.getAllObjectsUnderMouse?.({ clientX, clientY }) as JxgElement[] | undefined;
+      if (!Array.isArray(hits)) return null;
+      for (let i = hits.length - 1; i >= 0; i -= 1) {
+        const hit = hits[i];
+        for (const [id, el] of this.elements) {
+          if (!el) continue;
+          if (el === hit || el?.glider === hit || el?.rendNode === hit) return id;
+        }
+      }
+    } catch { /* hover hit-testing must never break right-click */ }
+    return null;
+  };
+
+  getSnapPreviewAtClientPoint = (
+    clientX: number,
+    clientY: number,
+    options?: { ignoreNearPoint?: boolean },
+  ): MathBoardSnapPreview | null => {
+    if (!this.board || !this.interactive || this.destroyed) return null;
+    if (!Number.isFinite(clientX) || !Number.isFinite(clientY)) return null;
+    try {
+      const coords = this.board.getUsrCoordsOfMouse?.({ clientX, clientY }) as number[] | undefined;
+      const x = Array.isArray(coords) ? Number(coords[0]) : NaN;
+      const y = Array.isArray(coords) ? Number(coords[1]) : NaN;
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+      const nearest = options?.ignoreNearPoint ? null : this.findNearestPointId(x, y);
+      let targetX = x;
+      let targetY = y;
+      let pointId: string | null = null;
+      if (nearest) {
+        const el = this.elements.get(nearest);
+        try {
+          const px = Number(el?.X?.());
+          const py = Number(el?.Y?.());
+          if (Number.isFinite(px) && Number.isFinite(py)) {
+            targetX = px;
+            targetY = py;
+            pointId = nearest;
+          }
+        } catch { /* fall through to grid */ }
+      }
+      if (!pointId) {
+        if (!this.snapEnabled) return null;
+        const grid = snapMathBoardToGrid(x, y, viewportFromBoard(this.board, this.spec.viewport));
+        targetX = grid.x;
+        targetY = grid.y;
+      }
+      const rect = this.boardEl.getBoundingClientRect();
+      const vp = viewportFromBoard(this.board, this.spec.viewport);
+      if (rect.width <= 0 || rect.height <= 0 || vp.xMax === vp.xMin || vp.yMax === vp.yMin) return null;
+      return {
+        x: targetX,
+        y: targetY,
+        kind: pointId ? 'point' : 'grid',
+        pointId,
+        clientX: rect.left + ((targetX - vp.xMin) / (vp.xMax - vp.xMin)) * rect.width,
+        clientY: rect.top + ((vp.yMax - targetY) / (vp.yMax - vp.yMin)) * rect.height,
+      };
+    } catch {
+      return null;
+    }
+  };
 
   zoomBy = (factor: number): void => {
     if (!this.board || !Number.isFinite(factor) || factor <= 0) return;
@@ -880,7 +977,8 @@ export class MathBoardEngine implements MathBoardHandle {
     const expr = sanitizeFunctionInput(obj.expr);
     const fn = compileNumericExpression(expr);
     if (!fn) {
-      this.pushWarning(obj.id, `函数 ${obj.label || obj.id} 的表达式无法解析，已跳过`);
+      const detail = expressionError(expr);
+      this.pushWarning(obj.id, `函数 ${obj.label || obj.id} 的表达式无法解析${detail ? `：${detail}` : ''}，已跳过`);
       return;
     }
     const attrs = {

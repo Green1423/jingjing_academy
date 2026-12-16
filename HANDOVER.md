@@ -1,12 +1,12 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：1.0.2-alpha（`package.json` / `tauri.conf.json` / Cargo workspace 三处一致；接手基线版本 0.1.11）
+> 当前版本：1.0.3-alpha（`package.json` / `tauri.conf.json` / Cargo workspace 三处一致；接手基线版本 0.1.11）
 > 生成日期：2026-12-15
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
 > 依据：源码通读 + 本机实际构建/测试验证；未做真机 UI、Android 安装包和真实模型调用的端到端验证。
 >
-> 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11–§27 与附录 B 为准。
+> 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11–§28 与附录 B 为准。
 
 ---
 
@@ -1302,6 +1302,79 @@ cargo +stable-x86_64-pc-windows-gnu test --workspace --locked
 - **UI/性能**：`MathBoardView.tsx` 约 2,158 行、`MathBoard3DView.tsx` 约 1,263 行（历史增长，未拆分），以后改动注意抽模块。3D 拖拽 draft 质量只在手势中，导出/静止仍全质量；低端机 60fps 未测。3D grid/axes/labels/reset 浮层是刻意保留的画布内控件，不再算第二条 app bar。
 - **JSXGraph 3D 问题（只回答，本轮未改实现）**：本机 JSXGraph 1.14.4 确实带 `src/3d`（`view3d.js`、`point3d`、`box3d`、`polygon3d`、`sphere3d`、`surface3d` 等），并非不能画 3D；首轮 3D 为独立纯 SVG 透视投影/深度排序 + 自己的 scene JSON 与导出链路，为保证 2D/3D 数据可序列化、SVG/PNG 导出与主题可控而选了自研渲染器（当时没有评估用 JSXGraph `view3d` 的迁移成本）。这是设计取舍，不是 JSXGraph 不支持；后续可单独评估把 3D 迁移到 `view3d` 以复用交互/构造，但本轮不做。先前文件中「JSXGraph 3D 需要 Three.js/WebGL」的说法不准确（1.14 的 view3d 支持 board 的 svg/canvas 渲染）。
 - **既有 1.0.1 限制仍在**：高级 2D 变换/轨迹/统计、3D 构造/度量、脚本/CAS、表格/数据等未实现；嵌入只读；Android 仅交叉构建未真机安装；Windows 仅在 win-ready 启动 smoke，未在真实 Tauri WebView2 中逐项点击（前端验收均为 Vite 浏览器 mock）。
+
+---
+
+## 28. 第十八轮：数学画板 1.0.3-alpha — 代数区方程输入、函数规范化、吸附高亮与 2D 右键菜单（2026-12-16）
+
+### 28.1 本轮用户反馈 / 需求
+用户反馈（结合 1.0.2-alpha 的使用）：
+1. 「函数并没有成功绘制」。
+2. 「自动吸附的位置要高亮」。
+3. 「右键菜单做一下」。
+4. 「可以在代数区直接书写/添加 equation」。
+5. 版本 **1.0.3-alpha**；继续使用子代理：`eq-input` 负责方程解析器与输入组件，主代理负责函数规范化、吸附高亮、右键菜单、集成、验证、文档与打包。
+
+### 28.2 本轮实现
+- **代数区方程输入（新文件）**：
+  - `src/utils/mathboard/equationInput.ts` — `parseMathBoardEquationInput(raw, spec) -> { ok:true, objects, primaryId, message } | { ok:false, error }`，同步、纯函数、不修改 spec、不抛异常。`objects` 只包含本轮新增或更新的对象，调用方按 `id` 合并。
+  - `src/components/mathboard/MathBoardEquationInput.tsx` — 自包含输入栏（form + input + 添加按钮 + 错误行）。`data-testid="mb-equation-input"`、`mb-equation-submit`、`mb-equation-error`；Enter/点击提交，成功清空并回焦，失败保留草稿并显示 `role=alert` 中文错误，Escape 清空。
+  - `MathBoardView.tsx` 的 `Inspector` 顶部新增 `mb-equation-composer`（桌面侧栏与移动 sheet 共用，同一组件）。`handleAddEquation` 调用解析器、按 id 合并返回的对象、清 pending、切回 `select` 工具、选中 `primaryId`、`showToast`。
+  - 支持：`y = x^2 + 1`、`y = sin(x)` → 新函数（自动 `f`/`g`/…，与旧 addFunction 规则一致）；`f(x) = x^3 - x` → 新函数或同名函数**原位更新**（同 id，保留样式/xMin/xMax/hidden 等）；裸 x 表达式（`x^3 - x`，可用滑动条）→ 新函数；一次方程 `x + y = 3`、`2x - 3y = 6`（数值拟合求解 y）→ 函数；圆的方程 `x^2 + y^2 = 9`、`(x-1)^2+(y+2)^2=9` → 创建/复用圆心点 + `circle`（半径由拟合得到，保留 6 位小数），圆心在已有自由点时复用。解析器内独立做全角字符、`− – —`、`× ·`、`÷`、`π`、`**`→`^`、Unicode 上标（`x²`→`x^(2)`）、`x^{2}`、`√(…)`→`sqrt(…)` 规范化；未知变量/函数、恒等式、无解、空输入、括号不匹配、多个等号等均返回中文错误，不会静默添加一个画不出的对象。
+  - 未支持（明确报错）：竖直线 `x = 3`（提示改用 y=… 或左侧工具）；椭圆/双曲线/抛物线等其他隐式曲线。原因：当前 `MathBoardObjectKind` 没有通用隐式曲线/竖直方程对象，本轮不扩 Rust kind。
+  - 子代理纯解析器单测 `.tmp/eqinput-test.mjs`：**32 passed / 0 failed**，日志 `.tmp/eqinput-test.log`（含所有一次方程/圆/Unicode 形式、同名函数更新保留样式、复用圆心、非法/不支持输入、spec 不变；组件 SSR 冒烟通过）。子代理真实浏览器 harness 未跑通（其 `.tmp` 静态 HTML 被 Vite dot-dir 404；非组件问题）；主代理真实浏览器整链路验证见 §28.3。
+- **函数绘制修复 / 表达式规范化**：
+  - `src/utils/mathboard/expr.ts` 新增 `normalizeMathNotation`：全角等号/括号/运算符、Unicode 负号、`π→pi`、上标数字与负号（`x²→x^2`、`x⁻¹→x^(-1)`）、`x^{2}→x^(2)`、`√(...)→sqrt(...)`/`√x→sqrt(x)`；`sanitizeFunctionInput` 先调用它再剥 `y=` / `f(x)=`。
+  - `validateFunctionExpression` 现在返回具体 `expressionError` 原因（而不是固定「请检查括号」）；`engine.buildFunction` 失败时 warning 也带具体原因。Inspector 已有 `fnError` 行内提示与 `mb-warnings` 顶部警告，二者都会展示。
+  - 新增方程输入后，`y = x^2`（以及 `f(x)=sin(x)` 原位更新、`y = x²`、`x + y = 3`）在真实 app 中都能令 SVG 中 functiongraph path 数量增加/重建并可见；此前 1.0.2 的 addFunction 默认 `x^2` 也能出图，但面对用户反馈排查到表达式规范化缺口（`y=x²` 等写法不能编译又只给笼统提示）与缺少代数区直接输入入口，本轮一并修正。若用户仍有特定输入未画出，应以其原始表达式为准继续排查。
+- **自动吸附位置高亮**：
+  - `engine.ts` 新增导出类型 `MathBoardSnapPreview` 与 `MathBoardHandle.getSnapPreviewAtClientPoint(clientX, clientY, { ignoreNearPoint? })`：从 board 坐标找最近可见点（`findNearestPointId`，默认阈值 0.035；或网格吸附），返回 `{ x, y, kind:'point'|'grid', pointId, clientX, clientY }`（client 坐标由 `boardEl.getBoundingClientRect` + 当前 viewport 计算）。`getSnapPreviewAtClientPoint` 与点击/拖动实际吸附共用同一规则：已有点优先，否则自适应网格（关闭吸附时网格预览为 null，但已有点仍按既有逻辑高亮）。
+  - `MathBoardView.tsx` 新增 `snapPreview` state 与 `mb-snap-indicator`（`pointer-events-none absolute z-20`，圆环 + 右侧 pill）。`data-mb-snap-kind` 区分 `point`/`grid`；文字：`吸附 · A`（已有点，带点 label）、`吸附到网格`、拖动时 `松手吸附到网格`。pointermove 期间仅在坐标/标签改变时 setState；pointerleave/up/cancel、关闭吸附、切换 select/3D 清空。
+  - 悬停放置：选择点/线/圆/多边形等非 select 工具时，鼠标附近网格/已有点实时显示高亮（此前只有点击后吸附结果改变坐标、没有预览）。
+  - 自由点拖动：`mb-canvas-shell` 使用 **capture 版** pointer 事件（`onPointerDownCapture` 等）避开 JSXGraph 对冒泡的停止；pointerdown 用 `getObjectIdAtClientPoint` 判断目标是否为可拖动自由点（kind=point、无 construct、fixed!=true、坐标是纯数字），置 `draggingFreePointRef`；拖动期间用 `ignoreNearPoint:true` 只显示网格目标（与 `flushDrags` 的网格吸附一致），松手后 engine `flushDrags` 写入吸附坐标。
+  - `getObjectIdAtClientPoint` 修复：右键/拖动前先以 0.025 阈值返回最近已有点（点优先于 polygon 等大对象），然后再用 `board.getAllObjectsUnderMouse` 命中 map（含 glider/rendNode）；这防止右键/拖动 demo 中的点 A 时先命中多边形 `g-ABC` 而无法进入对象/自由点逻辑。
+- **2D 右键菜单（新文件 `src/components/mathboard/MathBoardContextMenu.tsx`）**：
+  - `MathBoardView.tsx` 为 `mb-canvas-shell` 挂 `onContextMenu={handleCanvasContextMenu}`（仅 2D；3D `is3D` 直接 return 且打开时清空）；通过 `getObjectIdAtClientPoint` 找对象，空白用 `getSnapPreviewAtClientPoint` 或 `getUsrCoordsOfMouse` 算 worldX/worldY。contextMenu state 保存 client 坐标、objectId、世界坐标。
+  - 新组件使用 `createPortal(..., document.body)` + `fixed`，自动 `Math.max/ Math.min` 夹在视口内；`useLayoutEffect` 安装后测实际尺寸再夹边。捕获 `pointerdown` 外部点击、Escape、window blur/resize 关闭；打开后聚焦首项，ArrowUp/ArrowDown 循环焦点，Tab 正常，按钮 `role=menuitem`/`menuitemradio`。
+  - **对象菜单**（`data-testid="mb-context-menu"`、`data-mb-context-kind="object"`、`data-mb-context-id`）：头部显示 `mathBoardObjectEquation` 与 meta；「编辑属性（代数区）」（`mb-context-edit`，选对象 + 代数组 + 移动 sheet）；5 个颜色 swatch（`mb-context-color-primary/secondary/tertiary/error/muted`，`role=menuitemradio`，选中 Check，改色走 `replaceObject`）；「隐藏对象/显示对象」（`mb-context-hide`）；「删除此对象」（`mb-context-delete`，走 `deleteObject`）。
+  - **空白画布菜单**（`data-mb-context-kind="canvas"`）：「在此添加点 (x, y)」（`mb-context-add-point`，坐标用吸附预览后的点；`addPointAtWorld` 再按当前 viewport 的 snap step 吸附、自动 label、commit）；「添加函数 y = x²」（`mb-context-add-function`）；「添加滑动条」（`mb-context-add-slider`）；「自动吸附：开/关」（`mb-context-toggle-snap`，Check 状态）；「适配内容到视图」（`mb-context-fit`，`zoomFit`）；「重置视图」（`mb-context-reset-view`，`zoomReset`）；「载入示例画板」（`mb-context-load-demo`）；「清空画板对象」（`mb-context-clear`，无对象时 disabled）。3D 不显示该菜单（3D 的画布内控件仍保留）。
+  - 本轮没有新增 Rust 命令、kind 或 schema；右菜单/方程输入产生的都是既有 MathBoardObject。
+
+### 28.3 验证
+- **前端**：`pnpm exec tsc --noEmit` → 0；`pnpm build` → 成功（仅既有 chunk-size warning；`dist/assets/index-Cm6MK4wp.js` 3,241.97 kB / gzip 987.50 kB，主 bundle 仍无 JSXGraph/mathjs）。日志 `.tmp/build-1.0.3alpha.log`。
+- **Rust**：`cargo +stable-x86_64-pc-windows-gnu check --workspace --locked --tests` → exit 0、0 warning；`cargo test --workspace --locked` → **122 passed / 0 failed / 2 ignored**（124 个，与 1.0.2 同；本轮只有前端改动与版本号）。日志 `.tmp/cargo-test-1.0.3alpha.log`。
+- **方程输入（主代理真实 app Playwright，1440×900，Vite 1426）** `.tmp/pw-103-equation.mjs` **10/10 PASS**，`.tmp/mathboard-103-equation.log`：
+  - 代数区有输入框和添加按钮，placeholder 正确；输入 `y = x^2` 回车 → 对象 `{kind:'function', label:'f', expr:'x^2'}`，SVG `<path>` 数量 **8 → 9**，函数图像真实出现（截图 `.tmp/mathboard-103-equation-function.png`）；成功后输入栏清空。
+  - `f(x) = sin(x)` → 同一个 id 的 f 原位更新为 `sin(x)`，不重复添加。
+  - `y = x²` → 被解析为 `x^(2)` 并新增 g（真实绘制）；`x + y = 3` → 新增 h，expr `3 - x`；`x^2 + y^2 = 9` → 新增圆心 A(0,0) + 圆 radius=3；`(x - 1)^2 + (y + 2)^2 = 9` → 新增圆心 B(1,-2) + 第二个圆；截图 `.tmp/mathboard-103-equation-circle.png`。
+  - `x^2 + 4y^2 = 4` → 显示中文「目前只支持一次方程和圆的一般方程；暂不支持椭圆、双曲线、抛物线等其他隐式曲线」，对象数量不变，输入草稿保留且错误可见。
+  - 0 pageerror；10/10。
+- **吸附高亮 + 右键菜单（主代理真实 app Playwright）** `.tmp/pw-103-menu-snap.mjs` **9/9 PASS**，`.tmp/mathboard-103-menu-snap.log`：
+  - 选择点工具后 hover 空白网格 → `mb-snap-indicator` 存在、kind=grid、文本「吸附到网格」；hover 到示例点 A 附近 → kind=point，文本「吸附 · A」；移出画布后 indicator 消失。
+  - 右键点 A → `mb-context-menu` kind=object、id=p-A、标题 `A = (-3, 0)`；点 `mb-context-color-secondary` → A.color=`secondary`，菜单关闭；截图 `.tmp/mathboard-103-object-menu.png`。
+  - 右键空白 → kind=canvas，菜单项「在此添加点 (4, -3)」；菜单 bounding box 在 1440×900 内（x=1174,y=573,w=256,h=317）；点击添加后得到新点 E x=4,y=-3；截图 `.tmp/mathboard-103-canvas-menu.png`；0 pageerror。
+- **自由点拖动高亮（主代理真实 app Playwright）** `.tmp/pw-103-drag-snap.mjs` / `.tmp/pw-103-drag-snap.log`：示例点 A 拖到 (4.26,-2.72) 期间 `mb-snap-indicator` count=1、kind=grid、文本「松手吸附到网格」；松手后 A=(4,-3)，indicator 消失。截图 `.tmp/mathboard-103-drag-snap.png`。
+- **回归**：
+  - 1.0.2 的 `.tmp/pw-mathboard-102-verify.mjs`（吸附开/关点击、拖拽松手、2D AI 返图 PNG 190,720 chars、3D 返图 349,152 chars、fulfill 分支）**10/10 PASS**，日志 `.tmp/mathboard-103-regression-102.log`；0 pageerror。
+  - 3D unified 旧脚本改端口 1425→1426 的 `.tmp/pw-103-3d-regression.mjs` **11/11 PASS**（单一 header、orbit 逐帧几何/松手落库/draft 665→277→665、60fps、zoom/reset/undo-redo/导出/插入 fence、2D⇄3D）；日志 `.tmp/mathboard-103-3d-regression.log`。
+  - 子代理方程解析器 `.tmp/eqinput-test.mjs` **32/32 PASS** `.tmp/eqinput-test.log`。
+- **Windows**：`pnpm tauri build --no-bundle` exit 0，`.tmp/tauri-build-win-1.0.3alpha.log`；`release/win-ready-1.0.3-alpha/鲸鲸大学堂.exe` 启动 smoke：MainWindowTitle「鲸鲸大学堂」、Responding=True、HasExited=False（随后停止并清理）；exe 49,980,014 B。
+- **Linux**：WSL `JingjingBuild` 同步后 `source /root/jingjing-build-env.sh && pnpm install --frozen-lockfile && pnpm tauri build --target aarch64-unknown-linux-gnu --bundles deb --config tauri.linux-build.json` exit 0（日志 `/root/1.0.3alpha-linux-build.log`）；`dpkg-deb -f` Package=jingjing-academy / Version=1.0.3-alpha / Architecture=arm64。
+- **Android**：临时 crate-type `["staticlib","cdylib","rlib"]` → `pnpm tauri android build --target aarch64 --apk --ci` exit 0 → 已还原 `["rlib"]`（并确认 Cargo.toml 无 BOM）。aapt2：package com.jingjing.academy / versionCode **1000003** / versionName 1.0.3-alpha / targetSdk 37。日志 `.tmp/tauri-build-android-1.0.3alpha.log`。adb 无设备，未安装到平板。
+
+### 28.4 1.0.3-alpha 产物（release/，gitignore）
+- `鲸鲸大学堂_1.0.3-alpha_x64_portable.zip` — **19,548,533 B**；SHA256 `A8B43DAA52A46CE2C7A09A67355369229A9708D729BDD5C3A1CFDAC81DEA3094`；条目：`鲸鲸大学堂.exe` 49,980,014 B、`WebView2Loader.dll` 160,880 B、`使用说明.txt` 2,469 B。
+- `release/win-ready-1.0.3-alpha/` — exe+dll+说明，ACL `/inheritance:r /grant:r WKRPC\wkr56:(OI)(CI)F` + `/setintegritylevel (OI)(CI)M`；启动 smoke 通过（标题「鲸鲸大学堂」、Responding=True）。
+- `JingjingAcademy_1.0.3-alpha_arm64.deb` — **18,067,794 B**；SHA256 `F95E661008AC1D8D77D25785403EDE52A87434BBD464060BBB3B8F2F6876A8D6`；Package=jingjing-academy / Version=1.0.3-alpha / Architecture=arm64。
+- `鲸鲸大学堂_1.0.3-alpha_arm64.apk` — **76,285,702 B**；SHA256 `5F32E4F035DD11AB636FF2499336EEEA7255DC50CD2E78E70E22759AFB27E6D4`；versionName=1.0.3-alpha / versionCode=1000003 / package com.jingjing.academy / targetSdk 37；仍为 debug keystore 签名（正式分发前需自建 release keystore）。
+- 旧版本归档：`.tmp/release-1.0.2-alpha-archive/`（zip/deb/apk/win-ready-1.0.2-alpha）、`.tmp/release-1.0.1-alpha-archive/`、`.tmp/release-1.0.0-archive/`、`.tmp/release-rc*-archive/`。构建日志：`.tmp/tauri-build-win-1.0.3alpha.log`、WSL `/root/1.0.3alpha-linux-build.log`、`.tmp/tauri-build-android-1.0.3alpha.log`。
+
+### 28.5 1.0.3-alpha 已知限制 / 尚未实现
+- **方程输入**：只支持显式函数 `y=f(x)` / `f(x)=…` / 裸 x 表达式、x/y 一次方程、圆方程；**不支持**竖直线 `x = c`、椭圆/双曲线/抛物线等隐式曲线或不等式，这些会返回明确错误而不是添加对象。圆/一次方程的系数是数值拟合求解并保留至多 6 位小数，极少数病态数字可能舍入；`y=…` 总会新建自动 label 的函数（要更新已命名的 f 请写 `f(x)=…`）。代数区方程输入是 2D 专用，3D 模式隐藏。尚未支持移动端上的浏览器交互自动化专门测试（组件与桌面共用，移动 sheet 同一 Inspector）。
+- **函数绘制**：本轮补的是表达式规范化（Unicode 上标、全角符号、π、√、花括号指数等）、详细错误提示和代数区直接输入入口，并实测常见 x/x²/一次/圆都能画出；若用户遇到特定 mathjs 表达式仍不绘制，需要以其原始字符串继续排查（未做通用 LaTeX 解析或 CAS 符号化简）。`√` 的转换只覆盖 `√(…)`/`√identifier` 简单形式。
+- **吸附高亮**：仅 2D。悬停创建工具与自由点拖动有预览；select 工具仅悬停不拖动时不显示吸附预览（不会因 hover 闪烁），拖动派生点/滑动条不显示网格预览。吸附仍只到已有点或自适应网格，不吸附到线/圆/函数；3D 无吸附高亮。预览通过 React state，移动大屏/低端设备未做性能计时。
+- **右键菜单**：仅 2D；3D 无右键菜单（3D 的网格/轴/标签/重置仍在画布内浮层）。对象的右键命中优先已有点；右键对象标签 HTML overlay 可能按对象本体命中/不命中（未单独测标签边缘）；移动端依赖 contextmenu 事件（长按行为未单独真机验证）。没有子菜单/复制粘贴/固定点等高级动作；编辑属性只切到代数区，不自动滚动选中项。菜单打开后不阻止背景键盘快捷键（只处理 Escape/ArrowUp/ArrowDown）。
+- **工程**：`MathBoardView.tsx` 继续增长（约 2,500 行），`MathBoardContextMenu.tsx`/`MathBoardEquationInput.tsx`/`equationInput.ts` 为新增；没有前端自动化测试套件，验收为 `.tmp` 下独立 Playwright + 子代理纯函数测试。`equationInput.ts` 直接 import mathjs（与 MathBoardView 同懒加载 chunk，主 bundle 未静态引入）。Windows 仅 win-ready 启动 smoke，Linux/Android 仅交叉构建未真机运行；真实模型端到端未验证。
 
 ---
 

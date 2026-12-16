@@ -22,9 +22,43 @@ function toSource(source: string | number | undefined | null): string {
   return String(source).trim();
 }
 
+const SUPERSCRIPT_DIGITS: Record<string, string> = {
+  '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4',
+  '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9',
+};
+
+/**
+ * Normalize the ways students actually type math (copy/paste from textbooks,
+ * Chinese IME full-width punctuation, Unicode superscripts, π, √). Keeping this
+ * before validation also makes y = x² / y = x^{2} plot instead of silently
+ * failing with a generic parse error.
+ */
+export function normalizeMathNotation(raw: string): string {
+  let text = (raw ?? '').trim()
+    .replace(/[＝]/g, '=')
+    .replace(/[（]/g, '(').replace(/[）]/g, ')')
+    .replace(/[＋]/g, '+').replace(/[－−–—]/g, '-')
+    .replace(/[＊×·]/g, '*').replace(/[／÷]/g, '/')
+    .replace(/[，]/g, ',')
+    .replace(/π/g, 'pi');
+  // x² -> x^2, (x + 1)² -> (x + 1)^2, x⁻¹ -> x^(-1)
+  text = text.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺]+/g, (run) => {
+    const negative = run.startsWith('⁻');
+    const digits = Array.from(run)
+      .map((ch) => SUPERSCRIPT_DIGITS[ch] ?? '')
+      .join('');
+    if (!digits) return '';
+    return negative ? `^(-${digits})` : `^${digits}`;
+  });
+  text = text.replace(/\^\{([^{}]+)\}/g, '^($1)');
+  // √(x + 1) -> sqrt(x + 1); √x -> sqrt(x)
+  text = text.replace(/√\s*\(/g, 'sqrt(').replace(/√\s*([A-Za-z0-9_]+)/g, 'sqrt($1)');
+  return text;
+}
+
 /** Strip an optional `y =` / `f(x) =` prefix and normalise common unicode operators. */
 export function sanitizeFunctionInput(raw: string): string {
-  let text = (raw ?? '').trim().replace(/[＝]/g, '=').replace(/[×·]/g, '*').replace(/[÷]/g, '/').replace(/[−–]/g, '-').replace(/[，]/g, ',');
+  let text = normalizeMathNotation(raw);
   text = text.replace(/^[A-Za-z_][A-Za-z0-9_]*\s*\(\s*x\s*\)\s*=/, '').replace(/^y\s*=/, '');
   return text.trim();
 }
@@ -99,6 +133,6 @@ export function roundMathCoordinate(value: number, digits = 2): number {
 /** Read the text shown in the function editor and verify it compiles. */
 export function validateFunctionExpression(rawInput: string): { expr: string; error: string } {
   const expr = sanitizeFunctionInput(rawInput);
-  const error = expressionError(expr);
-  return { expr, error: error ? '函数表达式无法解析，请检查括号与运算符' : '' };
+  const detail = expressionError(expr);
+  return { expr, error: detail ? `函数表达式无法解析：${detail}（请检查括号与运算符）` : '' };
 }

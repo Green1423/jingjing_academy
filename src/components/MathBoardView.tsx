@@ -73,6 +73,12 @@ import { MathBoardModeSwitch, type MathBoardDimension } from '@/components/mathb
 import { MathBoard3DBridgeContext, type MathBoard3DController } from '@/components/mathboard3d/MathBoard3DBridge';
 import { createEmptyMathBoard3DScene } from '@/utils/mathboard3d/scene';
 import { snapMathBoardToGrid } from '@/utils/mathboard/snap';
+import { MathBoardEquationInput } from '@/components/mathboard/MathBoardEquationInput';
+import { parseMathBoardEquationInput } from '@/utils/mathboard/equationInput';
+import {
+  MathBoardContextMenu,
+  type MathBoardContextMenuData,
+} from '@/components/mathboard/MathBoardContextMenu';
 
 type IconComponent = React.ComponentType<{ className?: string }>;
 
@@ -94,6 +100,11 @@ const COLOR_DOT_CLASS: Record<MathBoardColor, string> = {
   error: 'bg-jj-pink',
   muted: 'bg-[var(--md-sys-color-on-surface-variant)]',
 };
+const MATHBOARD_COLOR_OPTIONS = MATHBOARD_COLORS.map((value) => ({
+  value,
+  label: MATHBOARD_COLOR_LABELS[value],
+  dotClass: COLOR_DOT_CLASS[value],
+}));
 
 /** GeoGebra-like grouped tool definitions (quick-open entries for the construct dialog). */
 const QUICK_CONSTRUCT_TOOLS: { id: string; label: string }[] = [
@@ -520,12 +531,13 @@ interface InspectorProps {
   onSelect: (id: string | null) => void;
   onReplace: (next: MathBoardObject) => void;
   onDelete: (id: string) => void;
+  onAddEquation: (raw: string) => { ok: true; message?: string } | { ok: false; error: string };
   onOpenConstruct: () => void;
   onClose?: () => void;
 }
 
 const Inspector: React.FC<InspectorProps> = ({
-  spec, selectedId, warnings, issues, onSelect, onReplace, onDelete, onOpenConstruct, onClose,
+  spec, selectedId, warnings, issues, onSelect, onReplace, onDelete, onAddEquation, onOpenConstruct, onClose,
 }) => {
   const obj = spec.objects.find((o) => o.id === selectedId) ?? null;
   const [fnError, setFnError] = useState<string | null>(null);
@@ -772,6 +784,10 @@ const Inspector: React.FC<InspectorProps> = ({
             <X className="w-3.5 h-3.5" />
           </button>
         )}
+      </div>
+
+      <div className="px-2.5 pt-2 shrink-0" data-testid="mb-equation-composer">
+        <MathBoardEquationInput onSubmit={onAddEquation} />
       </div>
 
       {(warnings.length > 0 || issues.length > 0) && (
@@ -1285,6 +1301,14 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
       return true;
     }
   });
+  const [snapPreview, setSnapPreview] = useState<{
+    left: number;
+    top: number;
+    kind: 'point' | 'grid';
+    label: string;
+  } | null>(null);
+  const [contextMenu, setContextMenu] = useState<MathBoardContextMenuData | null>(null);
+  const draggingFreePointRef = useRef(false);
 
   const canvasRef = useRef<MathBoardCanvasHandle>(null);
   const specRef = useRef(spec);
@@ -1505,6 +1529,29 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
     showToast(`已添加滑动条 ${name}（0–5，步长 0.1），可在左侧代数区修改范围与当前值`);
   }, [commitSpec, maybeOpenSheet, showToast]);
 
+  const handleAddEquation = useCallback((raw: string) => {
+    const current = specRef.current;
+    const result = parseMathBoardEquationInput(raw, current);
+    if (!result.ok) return result;
+    const merged = [...current.objects];
+    for (const nextObj of result.objects) {
+      const index = merged.findIndex((o) => o.id === nextObj.id);
+      if (index >= 0) merged[index] = nextObj;
+      else merged.push(nextObj);
+    }
+    const next: MathBoardSpec = { ...current, objects: merged };
+    specRef.current = next;
+    toolRef.current = 'select';
+    pendingRefsRef.current = [];
+    setTool('select');
+    setPendingRefs([]);
+    commitSpec(next);
+    setSelectedId(result.primaryId);
+    setSidebarTab('algebra');
+    showToast(result.message);
+    return { ok: true as const, message: result.message };
+  }, [commitSpec, showToast]);
+
   const deleteObject = useCallback((id: string) => {
     const current = specRef.current;
     const next = { ...current, objects: current.objects.filter((o) => o.id !== id) };
@@ -1691,6 +1738,150 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
         : '已关闭自动吸附：可自由放置点',
     );
   }, [showToast, snapEnabled]);
+
+  const closeContextMenu = useCallback(() => setContextMenu(null), []);
+
+  const addPointAtWorld = useCallback((worldX: number, worldY: number) => {
+    const current = specRef.current;
+    let px = worldX;
+    let py = worldY;
+    if (snapEnabled) {
+      const target = snapMathBoardToGrid(worldX, worldY, current.viewport);
+      px = target.x;
+      py = target.y;
+    }
+    const point: MathBoardPoint = {
+      id: makeMathBoardId('point', objectIdSet(current)),
+      kind: 'point',
+      label: nextPointLabel(current),
+      x: round2(px),
+      y: round2(py),
+    };
+    const next = { ...current, objects: [...current.objects, point] };
+    specRef.current = next;
+    pendingRefsRef.current = [];
+    setPendingRefs([]);
+    commitSpec(next);
+    setSelectedId(point.id);
+    showToast(`已添加点 ${point.label ?? ''}（${point.x}, ${point.y}）`);
+  }, [commitSpec, showToast, snapEnabled]);
+
+  const handleCanvasContextMenu = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
+    if (is3D) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const handle = canvasRef.current?.getHandle();
+    const objectId = handle?.getObjectIdAtClientPoint(event.clientX, event.clientY) ?? null;
+    let worldX: number | null = null;
+    let worldY: number | null = null;
+    const preview = handle?.getSnapPreviewAtClientPoint(event.clientX, event.clientY) ?? null;
+    if (preview) {
+      worldX = preview.x;
+      worldY = preview.y;
+    } else {
+      try {
+        const coords = handle?.getBoard()?.getUsrCoordsOfMouse?.({
+          clientX: event.clientX,
+          clientY: event.clientY,
+        }) as number[] | undefined;
+        if (Array.isArray(coords)) {
+          const x = Number(coords[0]);
+          const y = Number(coords[1]);
+          if (Number.isFinite(x) && Number.isFinite(y)) {
+            worldX = x;
+            worldY = y;
+          }
+        }
+      } catch { /* fall back to a menu without world coordinates */ }
+    }
+    if (objectId) setSelectedId(objectId);
+    setContextMenu({
+      clientX: event.clientX,
+      clientY: event.clientY,
+      objectId,
+      worldX,
+      worldY,
+    });
+  }, [is3D]);
+
+  useEffect(() => {
+    if (is3D) setContextMenu(null);
+  }, [is3D]);
+
+  const handleCanvasPointerDown = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    draggingFreePointRef.current = false;
+    if (is3D || event.button !== 0 || toolRef.current !== 'select') return;
+    const handle = canvasRef.current?.getHandle();
+    const hitId = handle?.getObjectIdAtClientPoint(event.clientX, event.clientY);
+    if (!hitId) return;
+    const hit = specRef.current.objects.find((o) => o.id === hitId);
+    // Grid snapping is applied when a free point is dragged and released.
+    // Show the preview only when this drag actually targets such a point.
+    if (
+      hit?.kind === 'point' &&
+      !hit.construct &&
+      hit.fixed !== true &&
+      !/[A-Za-z_]/.test(String(hit.x ?? '')) &&
+      !/[A-Za-z_]/.test(String(hit.y ?? ''))
+    ) {
+      draggingFreePointRef.current = true;
+    }
+  }, [is3D]);
+
+  const handleCanvasPointerMove = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    if (is3D) return;
+    const handle = canvasRef.current?.getHandle();
+    if (!handle) return;
+    const activeTool = toolRef.current;
+    // draggingFreePointRef is set on pointer-down capture and cleared on
+    // pointer-up/leave; React's synthetic pointermove `buttons` can be 0 in
+    // WebViews, so don't rely on it for this check.
+    const dragPreview = activeTool === 'select' && draggingFreePointRef.current;
+    if (activeTool === 'select' && !dragPreview) {
+      setSnapPreview((prev) => (prev ? null : prev));
+      return;
+    }
+    const preview = handle.getSnapPreviewAtClientPoint(event.clientX, event.clientY, {
+      ignoreNearPoint: dragPreview,
+    });
+    if (!preview) {
+      setSnapPreview((prev) => (prev ? null : prev));
+      return;
+    }
+    const shellRect = event.currentTarget.getBoundingClientRect();
+    const targetObject = preview.pointId
+      ? specRef.current.objects.find((o) => o.id === preview.pointId)
+      : undefined;
+    const label =
+      preview.kind === 'point'
+        ? `吸附 · ${targetObject?.label?.trim() || '已有点'}`
+        : dragPreview
+          ? '松手吸附到网格'
+          : '吸附到网格';
+    const next = {
+      left: preview.clientX - shellRect.left,
+      top: preview.clientY - shellRect.top,
+      kind: preview.kind,
+      label,
+    };
+    setSnapPreview((prev) =>
+      prev && prev.left === next.left && prev.top === next.top && prev.label === next.label
+        ? prev
+        : next,
+    );
+  }, [is3D]);
+
+  const clearSnapPreview = useCallback(() => {
+    draggingFreePointRef.current = false;
+    setSnapPreview((prev) => (prev ? null : prev));
+  }, []);
+
+  useEffect(() => {
+    if (!snapEnabled || is3D || tool === 'select') {
+      draggingFreePointRef.current = false;
+      setSnapPreview((prev) => (prev ? null : prev));
+    }
+  }, [snapEnabled, is3D, tool]);
 
   const handleDimensionChange = useCallback(
     (next: MathBoardDimension) => {
@@ -2008,6 +2199,7 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
                 onSelect={setSelectedId}
                 onReplace={replaceObject}
                 onDelete={deleteObject}
+                onAddEquation={handleAddEquation}
                 onOpenConstruct={() => openConstruct('midpoint')}
               />
             ) : (
@@ -2027,6 +2219,12 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
         <div
           className="relative flex-1 min-w-0 min-h-[260px] rounded-3xl border border-[var(--md-sys-color-outline-variant)] overflow-hidden bg-[var(--md-sys-color-surface-container-lowest)] shadow-sm"
           data-testid="mb-canvas-shell"
+          onPointerDownCapture={handleCanvasPointerDown}
+          onPointerMoveCapture={handleCanvasPointerMove}
+          onPointerLeave={clearSnapPreview}
+          onPointerUpCapture={clearSnapPreview}
+          onPointerCancelCapture={clearSnapPreview}
+          onContextMenu={handleCanvasContextMenu}
         >
           <MathBoardCanvas
             ref={canvasRef}
@@ -2040,6 +2238,21 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
             onSurfaceClick={handleSurfaceClick}
             onWarnings={setWarnings}
           />
+
+          {snapPreview && (
+            <div
+              data-testid="mb-snap-indicator"
+              data-mb-snap-kind={snapPreview.kind}
+              aria-hidden="true"
+              className="pointer-events-none absolute z-20"
+              style={{ left: snapPreview.left, top: snapPreview.top }}
+            >
+              <span className="absolute -left-2 -top-2 block h-4 w-4 rounded-full border-2 border-[var(--md-sys-color-primary)] bg-[var(--md-sys-color-primary)]/25" />
+              <span className="absolute left-3 top-[-9px] whitespace-nowrap rounded-full border border-[var(--md-sys-color-primary)]/40 bg-[var(--md-sys-color-surface-container-high)] px-2 py-0.5 text-jj-9-5 font-medium text-[var(--md-sys-color-on-surface)] shadow-sm">
+                {snapPreview.label}
+              </span>
+            </div>
+          )}
 
           {/* Tool hint overlay (never blocks the board) */}
           <div className="absolute top-2 left-2 right-2 z-10 flex items-start justify-between gap-2 pointer-events-none">
@@ -2164,6 +2377,7 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
                     onSelect={setSelectedId}
                     onReplace={replaceObject}
                     onDelete={deleteObject}
+                    onAddEquation={handleAddEquation}
                     onOpenConstruct={() => { setSheetOpen(false); openConstruct('midpoint'); }}
                     onClose={() => setSheetOpen(false)}
                   />
@@ -2192,6 +2406,38 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
           initialDefId={constructPreset}
           onClose={() => setConstructOpen(false)}
           onCreate={handleConstructCreate}
+        />
+      )}
+
+      {contextMenu && !is3D && (
+        <MathBoardContextMenu
+          menu={contextMenu}
+          spec={spec}
+          colorOptions={MATHBOARD_COLOR_OPTIONS}
+          snapEnabled={snapEnabled}
+          onClose={closeContextMenu}
+          onEditObject={(id) => {
+            setSelectedId(id);
+            setSidebarTab('algebra');
+            maybeOpenSheet();
+          }}
+          onSetObjectColor={(id, color) => {
+            const target = specRef.current.objects.find((o) => o.id === id);
+            if (target) replaceObject({ ...target, color });
+          }}
+          onToggleHidden={(id) => {
+            const target = specRef.current.objects.find((o) => o.id === id);
+            if (target) replaceObject({ ...target, hidden: !target.hidden });
+          }}
+          onDelete={deleteObject}
+          onAddPointAt={addPointAtWorld}
+          onAddFunction={addFunction}
+          onAddSlider={addSlider}
+          onToggleSnap={toggleSnap}
+          onResetView={() => canvasRef.current?.zoomReset()}
+          onFitView={() => canvasRef.current?.zoomFit()}
+          onLoadDemo={loadDemo}
+          onClear={clearBoard}
         />
       )}
     </div>
