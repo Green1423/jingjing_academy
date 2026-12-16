@@ -35,7 +35,21 @@ fn px_to_emu_y(y: f64) -> i64 {
 }
 
 /// Pure-Rust OOXML `.pptx` exporter supporting Text, Table, Callout, and Image caption blocks.
+/// Inline `data:image/...` payloads are embedded; local file paths are *not* read by this
+/// entry point because there is no notebook workspace to confine them to. Callers that
+/// want local slide images must use [`export_slide_deck_pptx_within`].
 pub fn export_slide_deck_pptx(deck: &SlideDeck) -> Result<Vec<u8>, ExportError> {
+    export_slide_deck_pptx_within(deck, None)
+}
+
+/// Same exporter, but local image paths are read only after canonicalization and only when
+/// they resolve to a regular file inside `workspace_root` (the notebook workspace).
+/// Absolute host paths, `..` traversal, and symlinks escaping the workspace are skipped
+/// (the slide falls back to its text placeholder, exactly like an unresolved image).
+pub fn export_slide_deck_pptx_within(
+    deck: &SlideDeck,
+    workspace_root: Option<&Path>,
+) -> Result<Vec<u8>, ExportError> {
     let mut buf = Cursor::new(Vec::new());
     let mut zip = ZipWriter::new(&mut buf);
     let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
@@ -295,7 +309,7 @@ pub fn export_slide_deck_pptx(deck: &SlideDeck) -> Result<Vec<u8>, ExportError> 
                     ));
                 }
                 SlideBlockContent::Image { src, caption } => {
-                    if let Some((ext, img_bytes)) = resolve_embeddable_image(src) {
+                    if let Some((ext, img_bytes)) = resolve_embeddable_image(src, workspace_root) {
                         media_counter += 1;
                         let media_name = format!("image{media_counter}.{ext}");
                         zip.start_file(format!("ppt/media/{media_name}"), opts)?;
@@ -427,7 +441,10 @@ pub fn export_slide_deck_pptx(deck: &SlideDeck) -> Result<Vec<u8>, ExportError> 
     Ok(buf.into_inner())
 }
 
-fn resolve_embeddable_image(src: &str) -> Option<(&'static str, Vec<u8>)> {
+fn resolve_embeddable_image(
+    src: &str,
+    workspace_root: Option<&Path>,
+) -> Option<(&'static str, Vec<u8>)> {
     let trimmed = src.trim();
     if let Some(rest) = trimmed.strip_prefix("data:image/") {
         let (mime_part, b64) = rest.split_once(";base64,")?;
@@ -439,24 +456,32 @@ fn resolve_embeddable_image(src: &str) -> Option<(&'static str, Vec<u8>)> {
         let bytes = base64::engine::general_purpose::STANDARD.decode(b64.trim()).ok()?;
         return Some((ext, bytes));
     }
-    let path = Path::new(trimmed);
-    if path.exists() && path.is_file() {
-        let ext = match path
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("")
-            .to_ascii_lowercase()
-            .as_str()
-        {
-            "jpg" | "jpeg" => "jpg",
-            "gif" => "gif",
-            "png" => "png",
-            _ => return None,
-        };
-        let bytes = std::fs::read(path).ok()?;
-        return Some((ext, bytes));
+    // No workspace root means no local filesystem access at all (only inline data URLs).
+    let root = workspace_root?.canonicalize().ok()?;
+    let raw = Path::new(trimmed);
+    let candidate = if raw.is_absolute() {
+        raw.to_path_buf()
+    } else {
+        root.join(raw)
+    };
+    let resolved = candidate.canonicalize().ok()?;
+    if !resolved.starts_with(&root) || !resolved.is_file() {
+        return None;
     }
-    None
+    let ext = match resolved
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "jpg" | "jpeg" => "jpg",
+        "gif" => "gif",
+        "png" => "png",
+        _ => return None,
+    };
+    let bytes = std::fs::read(&resolved).ok()?;
+    Some((ext, bytes))
 }
 
 fn render_pptx_paragraphs(md: &str, font_scale: f32) -> String {
@@ -767,5 +792,91 @@ mod tests {
         // SVG & Mermaid
         assert!(export_canvas_svg(&doc).contains("<svg"));
         assert!(export_canvas_mermaid(&doc).contains("flowchart LR"));
+    }
+
+    #[test]
+    fn pptx_only_embeds_images_confined_to_the_notebook_workspace() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "jj-export-confine-{}-{stamp}",
+            std::process::id()
+        ));
+        let workspace = root.join("vault").join("notebooks").join("nb-test");
+        std::fs::create_dir_all(workspace.join("pics")).unwrap();
+        let inside = workspace.join("inside.png");
+        std::fs::write(&inside, b"INSIDE-PNG").unwrap();
+        let relative = workspace.join("pics").join("rel.png");
+        std::fs::write(&relative, b"RELATIVE-PNG").unwrap();
+        let outside_abs = root.join("host-secret.png");
+        std::fs::write(&outside_abs, b"TOP-SECRET-ABS").unwrap();
+        let outside_parent = workspace.parent().unwrap().join("secret.png");
+        std::fs::write(&outside_parent, b"TOP-SECRET-REL").unwrap();
+
+        let block = |id: &str, src: String| SlideBlock {
+            id: id.into(),
+            x: 0.0,
+            y: 0.0,
+            width: 100.0,
+            height: 100.0,
+            reveal_order: 0,
+            font_scale: None,
+            content: SlideBlockContent::Image {
+                src,
+                caption: Some(id.into()),
+            },
+        };
+        let deck = SlideDeck {
+            id: "deck-confine".into(),
+            title: "confine".into(),
+            frames: vec![SlideFrame {
+                id: "frame-confine".into(),
+                title: "confine".into(),
+                blocks: vec![
+                    block("inside", inside.to_string_lossy().into_owned()),
+                    block("relative", "pics/rel.png".into()),
+                    block("outside-abs", outside_abs.to_string_lossy().into_owned()),
+                    block("outside-rel", "../secret.png".into()),
+                ],
+                notes: None,
+            }],
+        };
+
+        let bytes = export_slide_deck_pptx_within(&deck, Some(&workspace)).unwrap();
+        let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+        let media: Vec<String> = archive
+            .file_names()
+            .filter(|name| name.starts_with("ppt/media/"))
+            .map(String::from)
+            .collect();
+        assert_eq!(media.len(), 2, "only workspace images may be embedded: {media:?}");
+        let mut first = Vec::new();
+        archive
+            .by_name("ppt/media/image1.png")
+            .unwrap()
+            .read_to_end(&mut first)
+            .unwrap();
+        let mut second = Vec::new();
+        archive
+            .by_name("ppt/media/image2.png")
+            .unwrap()
+            .read_to_end(&mut second)
+            .unwrap();
+        assert_eq!(first, b"INSIDE-PNG");
+        assert_eq!(second, b"RELATIVE-PNG");
+
+        // Without a workspace root there is no local-file access at all.
+        let bytes = export_slide_deck_pptx(&deck).unwrap();
+        let archive = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+        assert_eq!(
+            archive
+                .file_names()
+                .filter(|name| name.starts_with("ppt/media/"))
+                .count(),
+            0
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -1,5 +1,12 @@
 import type { MathBoardViewport } from '@/types/mathboard';
 
+/** Normalized board-space radius (relative to viewport span) for visual point snapping. */
+export const MATHBOARD_POINT_SNAP_RADIUS = 0.035;
+/** Normalized board-space radius for object/point hit-testing (click, drag, right-click). */
+export const MATHBOARD_POINT_HIT_RADIUS = 0.025;
+/** Tolerance used to detect a grid target that lands exactly on an existing point. */
+export const MATHBOARD_POINT_EXACT_RADIUS = 1e-9;
+
 function niceFactor(raw: number): number {
   if (!Number.isFinite(raw) || raw <= 0) return 1;
   const pow = 10 ** Math.floor(Math.log10(raw));

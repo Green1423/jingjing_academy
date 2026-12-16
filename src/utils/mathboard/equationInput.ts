@@ -17,7 +17,7 @@
  * Unsupported implicit curves (ellipse / hyperbola / parabola / ...) and
  * vertical lines return a clear error instead of guessing.
  */
-import { compile, parse } from 'mathjs';
+import { parse } from 'mathjs';
 import type {
   FunctionNode,
   MathNode,
@@ -35,9 +35,18 @@ import type {
 import {
   compileNumericExpression,
   expressionError,
+  isMathjsBuiltinIdentifier,
+  isScalarMathConstant,
+  isScalarMathFunction,
   validateFunctionExpression,
 } from '@/utils/mathboard/expr';
-import { makeMathBoardId, nextPointLabel } from '@/utils/mathboard/spec';
+import {
+  MATHBOARD_RESERVED_IDS,
+  makeMathBoardId,
+  nextFunctionLabel,
+  nextPointLabel,
+  normalizeFunctionLabel,
+} from '@/utils/mathboard/spec';
 
 export type MathBoardEquationInputResult =
   | { ok: true; objects: MathBoardObject[]; primaryId: string; message: string }
@@ -160,28 +169,6 @@ function containsIdentifier(text: string, identifier: string): boolean {
 // Symbol inspection (mathjs AST)
 // ---------------------------------------------------------------------------
 
-const builtinNameCache = new Map<string, boolean>();
-
-/**
- * True when `name` is a value/function provided by mathjs itself (sin, pi, e,
- * LN2, ...). Unknown identifiers must not reach the engine: mathjs compiles
- * them happily but evaluation yields NaN, which makes the graph silently
- * disappear.
- */
-function isMathjsBuiltinName(name: string): boolean {
-  const cached = builtinNameCache.get(name);
-  if (cached !== undefined) return cached;
-  let builtin = false;
-  try {
-    const value: unknown = compile(name).evaluate({});
-    builtin = typeof value === 'function' || typeof value === 'number';
-  } catch {
-    builtin = false;
-  }
-  builtinNameCache.set(name, builtin);
-  return builtin;
-}
-
 function isMathNode(value: unknown): value is MathNode {
   return typeof value === 'object' && value !== null && (value as { isNode?: unknown }).isNode === true;
 }
@@ -200,13 +187,15 @@ function collectExpressionSymbols(expr: string, allowedVariables: Set<string>): 
       case 'FunctionNode': {
         const fn = node as FunctionNode;
         const fnName = fn.fn && fn.fn.type === 'SymbolNode' ? (fn.fn as SymbolNode).name : '';
-        if (!fnName || !isMathjsBuiltinName(fnName)) unknownFunctions.add(fnName || '未知函数');
+        if (!fnName || !isScalarMathFunction(fnName)) unknownFunctions.add(fnName || '未知函数');
         for (const arg of fn.args ?? []) walk(arg);
         return;
       }
       case 'SymbolNode': {
         const name = (node as SymbolNode).name;
-        if (!allowedVariables.has(name) && !isMathjsBuiltinName(name)) unknownVariables.add(name);
+        // Scalar mathjs constants (pi, e, ...) are known identifiers; anything
+        // else outside x/y/sliders is an unknown variable.
+        if (!allowedVariables.has(name) && !isScalarMathConstant(name)) unknownVariables.add(name);
         return;
       }
       case 'ParenthesisNode':
@@ -328,38 +317,17 @@ function checkFunctionExpression(
   return { expr };
 }
 
-function normalizeFunctionLabel(label: string | null | undefined): string {
-  const text = (label ?? '').trim();
-  const match = /^([A-Za-z_][A-Za-z0-9_]*)\s*\(\s*x\s*\)$/.exec(text);
-  return match ? match[1] : text;
-}
-
-/** Auto label convention of `addFunction`: f..z, then f2, f3, ... */
-function nextAutoFunctionLabel(objects: MathBoardObject[]): string {
-  const used = new Set<string>();
-  for (const obj of objects) {
-    if (!obj || obj.kind !== 'function') continue;
-    const raw = (obj.label ?? '').trim();
-    if (!raw) continue;
-    used.add(raw);
-    used.add(normalizeFunctionLabel(raw));
-  }
-  // f..z = 21 letters, then f2, f3, ...
-  for (let i = 0; i < 21; i += 1) {
-    const label = String.fromCharCode(102 + i);
-    if (!used.has(label)) return label;
-  }
-  let n = 2;
-  while (used.has(`f${n}`)) n += 1;
-  return `f${n}`;
-}
-
 function idsOf(objects: MathBoardObject[]): Set<string> {
   return new Set(objects.map((obj) => obj.id));
 }
 
-function createFunction(expr: string, objects: MathBoardObject[], messageKind: 'function' | 'linear'): MathBoardEquationInputResult {
-  const label = nextAutoFunctionLabel(objects);
+function createFunction(
+  expr: string,
+  objects: MathBoardObject[],
+  messageKind: 'function' | 'linear',
+  displayExpr: string = expr,
+): MathBoardEquationInputResult {
+  const label = nextFunctionLabel(objects);
   const fn: MathBoardFunction = {
     id: makeMathBoardId('function', idsOf(objects)),
     kind: 'function',
@@ -369,7 +337,7 @@ function createFunction(expr: string, objects: MathBoardObject[], messageKind: '
     strokeWidth: 2.5,
   };
   const prefix = messageKind === 'linear' ? '已添加一次函数' : '已添加函数';
-  return ok([fn], fn.id, `${prefix} ${label}(x) = ${expr}`);
+  return ok([fn], fn.id, `${prefix} ${label}(x) = ${displayExpr}`);
 }
 
 function upsertNamedFunction(name: string, expr: string, objects: MathBoardObject[]): MathBoardEquationInputResult {
@@ -424,16 +392,35 @@ function formatNumber(value: number, digits = NUMBER_DIGITS): string {
   return String(rounded);
 }
 
-/** Readable "y = ..." right-hand side from slope and intercept (clean decimals). */
-function formatLinearInX(rawSlope: number, rawIntercept: number): string | null {
-  const slope = roundClean(rawSlope, NUMBER_DIGITS);
-  const intercept = roundClean(rawIntercept, NUMBER_DIGITS);
+function formatExactNumber(value: number): string {
+  if (!Number.isFinite(value) || value === 0 || Object.is(value, -0)) return '0';
+  return String(value);
+}
+
+/**
+ * "y = ..." right-hand side from slope and intercept.
+ *
+ * Without `digits` the coefficients are serialized at full double precision so
+ * evaluation reproduces the equation exactly (`String(number)` round-trips);
+ * rounding to 6 decimals would turn valid tiny slopes/intercepts such as
+ * -1e-7 or 4e-7 into 0. `digits` is only for the human-readable toast text.
+ */
+function formatLinearInX(rawSlope: number, rawIntercept: number, digits?: number): string | null {
+  if (!Number.isFinite(rawSlope) || !Number.isFinite(rawIntercept)) return null;
+  const displayValue = (value: number): number => {
+    if (digits === undefined) return value;
+    const rounded = roundClean(value, digits);
+    // Readable toast text must never turn a nonzero tiny coefficient into 0.
+    return value !== 0 && rounded === 0 ? value : rounded;
+  };
+  const slope = displayValue(rawSlope);
+  const intercept = displayValue(rawIntercept);
   if (!Number.isFinite(slope) || !Number.isFinite(intercept)) return null;
-  if (slope === 0) return formatNumber(intercept);
+  if (slope === 0) return formatExactNumber(intercept);
   const absSlope = Math.abs(slope);
-  const slopeBody = absSlope === 1 ? 'x' : `${formatNumber(absSlope)}*x`;
+  const slopeBody = absSlope === 1 ? 'x' : `${formatExactNumber(absSlope)}*x`;
   if (intercept === 0) return slope < 0 ? `-${slopeBody}` : slopeBody;
-  const absIntercept = formatNumber(Math.abs(intercept));
+  const absIntercept = formatExactNumber(Math.abs(intercept));
   if (slope < 0 && intercept > 0) return `${absIntercept} - ${slopeBody}`;
   return `${slope < 0 ? '-' : ''}${slopeBody} ${intercept < 0 ? '-' : '+'} ${absIntercept}`;
 }
@@ -451,6 +438,12 @@ function solveImplicitEquation(
   sliderValues: Map<string, number>,
   spec: MathBoardSpec,
 ): MathBoardEquationInputResult {
+  // Slider-driven implicit curves would need dynamic coefficients/center/radius;
+  // the polynomial fitting below would bake the current slider value into
+  // constants and silently freeze the curve, so reject them explicitly.
+  if (sliderNames.some((name) => containsIdentifier(lhsText, name) || containsIdentifier(rhsText, name))) {
+    return fail('暂不支持含滑动条的隐式方程；请写成 y = … 或使用具体数值');
+  }
   const left = compileNumericExpression(lhsText);
   if (!left) return fail(`方程左侧无法解析：${describeExpressionError(lhsText)}`);
   const right = compileNumericExpression(rhsText);
@@ -567,9 +560,12 @@ function solveImplicitEquation(
   const quadMagnitude = Math.max(Math.abs(fit.a), Math.abs(fit.b), Math.abs(fit.c));
   // Floating-point cancellation on an exactly linear equation leaves only tiny
   // roundoff in the second differences; treat those as linear.
-  if (quadMagnitude <= QUADRATIC_NEGLIGIBLE_TOL * Math.max(linearScale, Number.MIN_VALUE)) {
-    if (!linearResidualOk(fit)) return fail(UNSUPPORTED_IMPLICIT_ERROR);
-
+  // The scale check alone must not decide linearity: for a circle far from the
+  // origin (e.g. center 30000) the constant/linear terms around (0,0) are
+  // huge, so its unit quadratic term can look "negligible" relative to them.
+  // Only take the linear path when off-grid samples also fit a line.
+  const quadNegligible = quadMagnitude <= QUADRATIC_NEGLIGIBLE_TOL * Math.max(linearScale, Number.MIN_VALUE);
+  if (quadNegligible && linearResidualOk(fit)) {
     // Exact zero equation (e.g. x = x) -> identity.
     const a = fit.dx;
     const b = fit.dy;
@@ -592,10 +588,11 @@ function solveImplicitEquation(
     const intercept = (a * fit.bx + b * fit.by - fit.g) / b;
     const expr = formatLinearInX(slope, intercept);
     if (!expr) return fail('方程无法求值，请检查系数是否为有限实数');
-    return createFunction(expr, objects, 'linear');
+    // Toast keeps readable 6-decimal coefficients; the stored expression above
+    // is serialized at full precision so tiny slopes/intercepts survive.
+    const readableExpr = formatLinearInX(slope, intercept, NUMBER_DIGITS) ?? expr;
+    return createFunction(expr, objects, 'linear', readableExpr);
   }
-
-  if (!quadraticResidualOk(fit)) return fail(UNSUPPORTED_IMPLICIT_ERROR);
 
   const isCircleShaped = (candidate: LocalQuadraticFit): boolean => {
     const aMag = Math.abs(candidate.a);
@@ -606,19 +603,30 @@ function solveImplicitEquation(
     if (Math.abs(candidate.b) > CIRCLE_SHAPE_TOL * quadScale) return false;
     return true;
   };
-  if (!isCircleShaped(fit)) return fail(UNSUPPORTED_IMPLICIT_ERROR);
 
-  // Second pass: refit around the estimated center so radius² is not obtained
-  // by cancelling two large coefficients. Falls back to the first fit.
-  let circleFit = fit;
-  const estimatedCx = fit.bx - fit.dx / (2 * fit.a);
-  const estimatedCy = fit.by - fit.dy / (2 * fit.a);
-  if (Number.isFinite(estimatedCx) && Number.isFinite(estimatedCy)) {
-    const refined = fitAt(estimatedCx, estimatedCy);
-    if (refined && isCircleShaped(refined) && quadraticResidualOk(refined)) {
-      circleFit = refined;
+  // Refit around the estimated center (iteratively) so both the residual check
+  // and radius² are computed at a well-conditioned base. For an offset circle
+  // like (x-10000)^2+(y-10000)^2=1 the Taylor fit around (0,0) suffers heavy
+  // cancellation; checking residuals there used to reject valid circles and
+  // compute radius² from an ill-conditioned expansion.
+  const refineCircleFit = (seed: LocalQuadraticFit): LocalQuadraticFit | null => {
+    let best: LocalQuadraticFit | null = null;
+    let current: LocalQuadraticFit | null = seed;
+    for (let iteration = 0; iteration < 4; iteration += 1) {
+      if (!current || !Number.isFinite(current.a) || current.a === 0) break;
+      const cx = current.bx - current.dx / (2 * current.a);
+      const cy = current.by - current.dy / (2 * current.a);
+      if (!Number.isFinite(cx) || !Number.isFinite(cy)) break;
+      const refined = fitAt(cx, cy);
+      if (!refined) break;
+      if (isCircleShaped(refined) && quadraticResidualOk(refined)) best = refined;
+      current = refined;
     }
-  }
+    return best;
+  };
+  let circleFit: LocalQuadraticFit | null = refineCircleFit(fit);
+  if (!circleFit && isCircleShaped(fit) && quadraticResidualOk(fit)) circleFit = fit;
+  if (!circleFit) return fail(UNSUPPORTED_IMPLICIT_ERROR);
 
   const centerX = circleFit.bx - circleFit.dx / (2 * circleFit.a);
   const centerY = circleFit.by - circleFit.dy / (2 * circleFit.a);
@@ -629,13 +637,15 @@ function solveImplicitEquation(
   if (!Number.isFinite(radiusSquared) || !Number.isFinite(centerX) || !Number.isFinite(centerY)) {
     return fail('方程无法求值，请检查系数是否为有限实数');
   }
-  const initialR2Terms = Math.max(
-    Math.abs(fit.g / fit.a),
-    Math.abs((fit.dx * fit.dx) / (4 * fit.a * fit.a)),
-    Math.abs((fit.dy * fit.dy) / (4 * fit.a * fit.a)),
-  );
-  const r2Scale = Math.max(Math.abs(r2Term1), Math.abs(r2Term2), Math.abs(r2Term3), initialR2Terms);
-  const r2Tol = CIRCLE_ZERO_TOL * Math.max(r2Scale, Number.MIN_VALUE);
+  // Scale-aware zero tolerance: relative to the (now well-conditioned) fit
+  // terms, plus double-precision noise from evaluating F at this coordinate
+  // magnitude (needed to classify r²≈0 at large offsets without mistaking a
+  // real unit circle for a point).
+  const r2Scale = Math.max(Math.abs(r2Term1), Math.abs(r2Term2), Math.abs(r2Term3));
+  const coordMag = Math.max(Math.abs(centerX), Math.abs(centerY), 1);
+  const numericNoise = (16 * Number.EPSILON * coordMag * coordMag) /
+    Math.max(Math.abs(circleFit.a), Number.MIN_VALUE);
+  const r2Tol = Math.max(CIRCLE_ZERO_TOL * r2Scale, numericNoise);
   if (radiusSquared <= r2Tol) {
     if (radiusSquared < -r2Tol) {
       return fail('这个方程没有实数解（半径的平方为负数），无法绘制圆');
@@ -768,6 +778,9 @@ export function parseMathBoardEquationInput(
       const name = namedMatch[1];
       if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
         return fail('函数名必须是简单的 ASCII 标识符（字母、数字或下划线，且不能以数字开头），例如 f(x) = x^2');
+      }
+      if (MATHBOARD_RESERVED_IDS.has(name) || isScalarMathFunction(name) || isScalarMathConstant(name) || isMathjsBuiltinIdentifier(name)) {
+        return fail(`函数名「${name}」是内置函数或保留名称，请换一个名称（例如 f、g、h）`);
       }
       const checked = checkFunctionExpression(rhs, sliderNames, sliderValues);
       if (!checked.expr) return fail(checked.error ?? BAD_FUNCTION_EXPRESSION_GENERIC);

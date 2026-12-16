@@ -56,6 +56,8 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
     }
     const sess = (flushed.sessions ?? []).find((s) => s.id === sessionId);
     if (!sess) return;
+    // Never let narration from the previous session keep playing in the background.
+    get().stopSpeaking();
     const targetStage = {
       ...(sess.stageData ?? createEmptySessionStageData(sess.id, sess.title)),
       mathBoard: normalizeMathBoard(sess.stageData?.mathBoard, sess.title),
@@ -152,6 +154,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
     if (!sid) return;
     const session = (get().doc.sessions ?? []).find((s) => s.id === sid);
     if (!session || session.activeStage === stage) return;
+    get().stopSpeaking();
     const nextMode = stageToTeachingMode(stage);
     get().mutateDocument((d) => ({
       ...d,
@@ -171,6 +174,8 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       mobileSessionPane: 'stage',
       stepMode: false,
       prefetchReady: false,
+      docUndoStack: [],
+      docRedoStack: [],
       ...(s.activeSessionId
         ? { doc: patchSessionViewState(s.doc, s.activeSessionId, { stepMode: false }) }
         : {}),
@@ -184,6 +189,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
     const cur = get().doc;
     const session = (cur.sessions ?? []).find((s) => s.id === sid);
     if (!session) return null;
+    get().stopSpeaking();
     const existing = cur.notes ?? [];
     const now = new Date().toISOString();
     const titleNumber = existing.length + 1;
@@ -225,8 +231,10 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       stepMode: false,
       chatDrawerOpen: false,
       prefetchReady: false,
+      docUndoStack: [],
+      docRedoStack: [],
     });
-    void get().updateConfigPartial({ teachingMode: 'general-chat' });
+    void get().updateConfigPartial({ teachingMode: 'general-chat', selectiveSkills: [] });
     get().showToast(`已新建 Markdown 笔记「${fileName}」`);
     return noteId;
   },
@@ -243,7 +251,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       ),
     };
     const synced = syncWorkingStageIntoSession(next, get().activeSessionId);
-    set({ doc: synced });
+    set({ doc: synced, docUndoStack: [], docRedoStack: [] });
     void api.saveDocument(synced);
   },
 
@@ -254,7 +262,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       { ...prev, activeNoteId: noteId },
       get().activeSessionId,
     );
-    set({ doc: next });
+    set({ doc: next, docUndoStack: [], docRedoStack: [] });
     void api.saveDocument(next);
   },
 
@@ -289,6 +297,8 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
     const synced = syncWorkingStageIntoSession(next, get().activeSessionId);
     set({
       doc: synced,
+      docUndoStack: [],
+      docRedoStack: [],
       ...(leavingNoteStage ? { activeTab: 'canvas' as WorkspaceTab, mobileSessionPane: 'chat' as const } : {}),
     });
     void api.saveDocument(synced);
@@ -296,6 +306,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
   },
 
   startNewSession: async (initialPrompt, customTitle, opts) => {
+    get().stopSpeaking();
     const flushed = syncWorkingStageIntoSession(get().doc, get().activeSessionId);
     const trimmed = initialPrompt?.trim() ?? '';
     const title =
@@ -415,6 +426,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
   deleteSession: (sessionId) => {
     const nbId = get().doc.id;
     const isCurrent = get().activeSessionId === sessionId;
+    if (isCurrent) get().stopSpeaking();
     void api.clearSessionState(nbId, sessionId);
     get().mutateDocument((d) => ({
       ...d,
@@ -476,6 +488,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
               ? 'math-step'
               : 'canvas-step';
 
+    get().stopSpeaking();
     if (sid) {
       get().mutateDocument((d) => ({
         ...d,
@@ -490,6 +503,8 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
     set({
       activeTab: nextTab,
       mobileSessionPane: stage === 'none' ? 'chat' : 'stage',
+      docUndoStack: [],
+      docRedoStack: [],
     });
     void get().updateConfigPartial({ teachingMode: nextMode });
     if (stage !== 'none') {
@@ -508,6 +523,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
   },
 
   createBlankCanvasSession: async (customTitle, opts) => {
+    get().stopSpeaking();
     const targetStage = opts?.stage === 'mindmap' ? 'mindmap' : opts?.stage === 'note' ? 'note' : 'canvas';
     const isMindmap = targetStage === 'mindmap';
     const isNote = targetStage === 'note';
@@ -639,6 +655,10 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       })),
     });
     await api.saveDocument(nextDoc);
+    void get().updateConfigPartial({
+      teachingMode: isNote ? 'general-chat' : isMindmap ? 'mindmap-step' : 'canvas-step',
+      selectiveSkills: [],
+    });
     get().showToast(
       isNote
         ? `已新建 Markdown 笔记「${title}」`
@@ -650,6 +670,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
 
   createNotesFromPhotos: async ({ title, photos, targetStage, instruction }) => {
     if (photos.length === 0) return;
+    get().stopSpeaking();
     // If user triggers Photo-to-Notes before creating any notebook (fresh install), auto-create one first!
     if (get().notebooks.length === 0 || get().doc.id === '__empty__') {
       await get().createNewNotebook(title?.trim() || '拍照学习笔记');

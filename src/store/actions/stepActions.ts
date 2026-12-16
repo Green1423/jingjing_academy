@@ -81,6 +81,7 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
 
   enterStepMode: () => {
     const { doc } = get();
+    get().stopSpeaking();
     const lastSnap = doc.steps.length > 0 ? doc.steps[doc.steps.length - 1] : null;
     const focusPose = lastSnap?.focus.pose ?? 'explaining';
     const focusTargetCardId = lastSnap?.focus.targetCardId ?? doc.cards[0]?.id ?? null;
@@ -101,6 +102,10 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
       lessonNextSuggestions,
       autoCompleteSteps: false,
       autoAdvanceCountdownSec: null,
+      // Step mode changes the meaning of canvas edits; stale pre-Step history cannot be
+      // replayed safely against the new step view.
+      docUndoStack: [],
+      docRedoStack: [],
       ...(s.activeSessionId
         ? {
             doc: patchSessionViewState(s.doc, s.activeSessionId, {
@@ -118,6 +123,7 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
   },
 
   exitStepMode: () => {
+    get().stopSpeaking();
     set((s) => ({
       stepMode: false,
       sidebarOpen: typeof window !== 'undefined' ? window.innerWidth >= 768 : true,
@@ -132,6 +138,8 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
       lessonNextSuggestions: [],
       autoCompleteSteps: false,
       autoAdvanceCountdownSec: null,
+      docUndoStack: [],
+      docRedoStack: [],
       ...(s.activeSessionId
         ? {
             doc: patchSessionViewState(s.doc, s.activeSessionId, {
@@ -153,8 +161,13 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
   jumpToStep: (stepIndex) => {
     const snap = get().doc.steps.find((s) => s.stepIndex === stepIndex);
     if (!snap) return;
+    // Time travel replaces the working stage with a snapshot; any prior undo entry
+    // belongs to another step and would silently desync activeStepIndex/view.
+    get().stopSpeaking();
     set((s) => ({
       activeStepIndex: stepIndex,
+      docUndoStack: [],
+      docRedoStack: [],
       focusTargetCardId: snap.focus.targetCardId ?? null,
       focusPose: snap.focus.pose,
       focusBubble: snap.focus.bubble ?? snap.summary,

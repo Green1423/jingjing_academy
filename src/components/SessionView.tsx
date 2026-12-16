@@ -521,8 +521,8 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind }> = ({ activeStage }
             onStop={() => void stopGeneration()}
             placeholder={
               activeStage === 'none'
-                ? '发消息或创建学习任务，/ 调用指令，@ 引用来源或卡片'
-                : '针对当前讲解内容继续追问，/ 调用指令，@ 引用来源'
+                ? '输入学习问题或指令，Enter 发送；用左侧 + 添加附件/资料'
+                : '针对当前讲解内容继续追问，Enter 发送；用左侧 + 添加附件/资料'
             }
           />
           <SessionArtifactsBar />
@@ -558,14 +558,15 @@ export const SessionView: React.FC = () => {
     stepMode || isRunning || handoverActive || Boolean(pendingQuestion) || Boolean(focusBubble);
 
   if (activeStage === 'none') {
-    return <InlineSessionChat activeStage="none" />;
+    // Keyed by session: an unsent draft typed in session A must never be sent to B.
+    return <InlineSessionChat key={activeSessionId ?? 'none'} activeStage="none" />;
   }
 
   return (
     <div className="flex-1 flex min-h-0 h-full overflow-hidden relative">
       {mobileSessionPane === 'chat' && (
         <div className="md:hidden w-full h-full">
-          <InlineSessionChat activeStage={activeStage} />
+          <InlineSessionChat key={activeSessionId ?? 'none'} activeStage={activeStage} />
         </div>
       )}
 
@@ -612,7 +613,7 @@ export const SessionView: React.FC = () => {
       </main>
 
       <div className="hidden md:flex h-full">
-        <ChatDrawer />
+        <ChatDrawer key={activeSessionId ?? 'none'} />
       </div>
     </div>
   );

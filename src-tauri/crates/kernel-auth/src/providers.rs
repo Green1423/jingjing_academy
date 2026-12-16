@@ -1,4 +1,4 @@
-use url::Url;
+use url::{Host, Url};
 use uuid::Uuid;
 
 use crate::http::client_platform_header;
@@ -14,6 +14,44 @@ pub fn custom_provider_key_ref(id: &str) -> String {
         .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() } else { '_' })
         .collect();
     format!("CUSTOM_PROVIDER_{clean}_API_KEY")
+}
+
+/// True when `endpoint` is plain HTTP served by an exact loopback host literal
+/// (`localhost`, a `127.0.0.0/8` IPv4 literal, or `::1`). This inspects the parsed
+/// host, never string prefixes, so `127.0.0.1.evil.example`,
+/// `127.0.0.1@evil.example` and `localhost.evil.example` do not qualify. Any port
+/// is allowed because local ASR/TTS servers and DeepSeek proxies commonly run on
+/// non-default loopback ports. URL userinfo is rejected outright.
+pub(crate) fn is_loopback_http_endpoint(endpoint: &Url) -> bool {
+    if endpoint.scheme() != "http" {
+        return false;
+    }
+    if !endpoint.username().is_empty() || endpoint.password().is_some() {
+        return false;
+    }
+    match endpoint.host() {
+        Some(Host::Domain(host)) => host.eq_ignore_ascii_case("localhost"),
+        Some(Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    }
+}
+
+/// Exact-origin binding for the built-in DeepSeek providers: accept either the
+/// trusted HTTPS origin exactly (same scheme, host and port; no suffix matches) or
+/// an explicit loopback plain-HTTP proxy endpoint.
+pub(crate) fn endpoint_matches_trusted_origin(endpoint: &Url, trusted_https_origin: &str) -> bool {
+    endpoint.origin().ascii_serialization() == trusted_https_origin
+        || is_loopback_http_endpoint(endpoint)
+}
+
+/// Exact scheme/host/port equality for two endpoint URLs. Used by model probing so
+/// stored credentials are only ever attached to the provider's configured origin.
+pub fn same_endpoint_origin(a: &str, b: &str) -> bool {
+    match (Url::parse(a), Url::parse(b)) {
+        (Ok(a), Ok(b)) => a.origin() == b.origin(),
+        _ => false,
+    }
 }
 
 impl CredentialManager {
@@ -132,8 +170,7 @@ impl CredentialManager {
         let endpoint_origin = parsed_endpoint.origin().ascii_serialization();
         let origin_allowed = match provider {
             "deepseek-account" => {
-                endpoint_origin == INFERENCE_ORIGIN_DEFAULT
-                    || endpoint_origin.starts_with("http://127.0.0.1")
+                endpoint_matches_trusted_origin(&parsed_endpoint, INFERENCE_ORIGIN_DEFAULT)
             }
             "deepseek-official" => {
                 let env_origin = std::env::var("DEEPSEEK_BASE_URL")
@@ -141,8 +178,7 @@ impl CredentialManager {
                     .filter(|s| !s.trim().is_empty())
                     .and_then(|base| Url::parse(base.trim()).ok())
                     .map(|u| u.origin().ascii_serialization());
-                endpoint_origin == INFERENCE_ORIGIN_DEFAULT
-                    || endpoint_origin.starts_with("http://127.0.0.1")
+                endpoint_matches_trusted_origin(&parsed_endpoint, INFERENCE_ORIGIN_DEFAULT)
                     || env_origin.as_deref() == Some(endpoint_origin.as_str())
             }
             "opencode-go" => {
@@ -263,21 +299,27 @@ impl CredentialManager {
         &self,
         endpoint_url: &str,
     ) -> Result<Vec<(String, String)>, AuthError> {
+        let parsed_endpoint = Url::parse(endpoint_url)
+            .map_err(|e| AuthError::OriginMismatch(e.to_string()))?;
+        let endpoint_origin = parsed_endpoint.origin().ascii_serialization();
+        // Applies to both the signed-in account grant and DEEPSEEK_API_KEY: a
+        // caller-supplied endpoint must never receive stored credentials just
+        // because the account branch declined to authorize its origin.
+        if !endpoint_matches_trusted_origin(&parsed_endpoint, INFERENCE_ORIGIN_DEFAULT) {
+            return Err(AuthError::OriginMismatch(format!(
+                "Refusing to send stored DeepSeek tool credentials to an untrusted origin: {endpoint_origin}"
+            )));
+        }
         if let Some(grant) = self.read_deepseek_account_grant().await {
-            let parsed = Url::parse(endpoint_url)
-                .map_err(|e| AuthError::OriginMismatch(e.to_string()))?;
-            let origin = parsed.origin().ascii_serialization();
-            if origin == INFERENCE_ORIGIN_DEFAULT || origin.starts_with("http://127.0.0.1") {
-                return Ok(vec![
-                    (ACCOUNT_TOKEN_HEADER.into(), grant.token),
-                    ("x-client-platform".into(), client_platform_header().into()),
-                    ("x-client-version".into(), HARNESS_VERSION.into()),
-                    (
-                        "x-deepseek-harness-user-id".into(),
-                        self.get_or_create_anonymous_user_id(),
-                    ),
-                ]);
-            }
+            return Ok(vec![
+                (ACCOUNT_TOKEN_HEADER.into(), grant.token),
+                ("x-client-platform".into(), client_platform_header().into()),
+                ("x-client-version".into(), HARNESS_VERSION.into()),
+                (
+                    "x-deepseek-harness-user-id".into(),
+                    self.get_or_create_anonymous_user_id(),
+                ),
+            ]);
         }
         if let Some((key, _)) = self.resolve_api_key("DEEPSEEK_API_KEY").await {
             return Ok(vec![

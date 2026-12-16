@@ -2,7 +2,7 @@
 import type { ExamPaper, TeachingMode } from '@/types/models';
 import * as api from '@/api/kernel';
 import { findSessionForPaper } from '@/utils/examCollection';
-import { sessionTurnKey } from '../documentHelpers';
+import { conciergeTurnKey, sessionTurnKey } from '../documentHelpers';
 import type { AcademyStore } from '../types';
 import type { StoreActionContext } from '../actionContext';
 
@@ -71,7 +71,35 @@ export const createExamCollectionActions = ({ set, get }: StoreActionContext): P
       }
       const target = findSessionForPaper(state.doc, paper);
       if (!target) {
-        state.showToast('未找到对应的学习会话，请先在原会话中继续学习');
+        // AGENTS invariant #9: when the owning learning session is gone, fall back to
+        // the fixed 「命题老师」 concierge thread — never create a new learning session.
+        // That thread runs in Concierge mode where `exam_grade_submission` is NOT in the
+        // allowed toolset, so grading there is chat-only feedback (never writes scores).
+        const ck = conciergeTurnKey(state.doc.id, 'concierge-exam');
+        if (get().runningTurns[ck]) {
+          state.showToast('命题老师正在回复，请稍候再试');
+          return;
+        }
+        const needsScoreWrite = opts?.mode === 'grade';
+        // ExamStageView's grading prompt asks to call exam_grade_submission; that tool
+        // is not in Concierge mode's allowlist. Drop that instruction for the fallback
+        // and keep only the submitted-answer summary (after the first blank line).
+        const gradeSep = prompt.indexOf('\n\n');
+        const gradeSummary = gradeSep >= 0 ? prompt.slice(gradeSep + 2) : '';
+        const fallbackPrompt = needsScoreWrite
+          ? [
+              `【试题讲评 · 对话批改】这份试卷《${paper.title}》暂无关联的学习会话，无法调用 exam_grade_submission 写入分数；不要新建学习会话，也不要拉起讲解舞台。请先用 stage_read_exam 读取 paperId: \`${paper.id}\` 与我的作答，在对话里逐题批改：给主观题/填空题建议得分、失分点与针对性评语，并给出总评，同时明确说明本次分数不会写回试题集。`,
+              gradeSummary,
+            ].join('\n\n')
+          : `【错题讲评 · 对话讲解】这份试卷《${paper.title}》暂无关联的学习会话，请直接在本对话里讲评这道错题，不要新建学习会话或拉起舞台：\n\n${prompt}`;
+        state.showToast(
+          needsScoreWrite
+            ? '未找到原学习会话，已转给「命题老师」在对话中批改讲评（分数不会写入试题集）'
+            : '未找到原学习会话，已转给「命题老师」讲评',
+        );
+        get().openNotebookHub();
+        get().openConciergeSession('concierge-exam');
+        await get().sendConciergePrompt(fallbackPrompt);
         return;
       }
       const runKey = sessionTurnKey(state.doc.id, target.id);

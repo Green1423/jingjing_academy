@@ -190,6 +190,7 @@ fn contains_outside_or_network_pattern(lower: &str) -> Option<&'static str> {
         ("/etc/", "system-path-access"),
         (".ssh", "sensitive-credential-path"),
         (".credentials", "sensitive-credential-path"),
+        (".secrets", "sensitive-credential-path"),
         ("..\\..\\", "parent-dir-escape"),
         ("../../", "parent-dir-escape"),
     ];
@@ -201,16 +202,34 @@ fn contains_outside_or_network_pattern(lower: &str) -> Option<&'static str> {
     None
 }
 
+/// Any character or token that a POSIX shell or PowerShell could interpret as
+/// statement/command separation, evaluation, or redirection. The auto-allow fast
+/// path must accept exactly one plain command; everything else goes through
+/// one-shot approval.
+fn contains_shell_control_syntax(command: &str) -> bool {
+    if command
+        .chars()
+        .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+    {
+        return true;
+    }
+    // `>`/`<` redirection, `;` statement separator, `|` pipe, `&` background /
+    // PowerShell call operator, backtick and `$` expansion, parentheses grouping,
+    // and `{}` script blocks. Deliberately conservative: anything needing these
+    // characters is still available through the normal one-shot approval path.
+    const FORBIDDEN: &[char] = &['>', '<', ';', '|', '&', '`', '$', '(', ')', '{', '}'];
+    command.contains(FORBIDDEN)
+}
+
 fn is_pure_read_only_command(command: &str) -> bool {
     let trimmed = command.trim();
     if trimmed.is_empty() {
         return false;
     }
-    // Reject output redirection, subshell injection, or chained commands in the auto-allow fast path
-    for forbidden in [">", ">>", ";", "&&", "||", "`", "$(", "|"] {
-        if trimmed.contains(forbidden) {
-            return false;
-        }
+    // Reject newlines / other control characters, redirection, subshell syntax, and
+    // chained commands in the auto-allow fast path.
+    if contains_shell_control_syntax(trimmed) {
+        return false;
     }
     let lower = trimmed.to_ascii_lowercase();
     let tokens: Vec<&str> = lower.split_whitespace().collect();
@@ -546,6 +565,105 @@ mod tests {
             ),
             CommandVerdict::RequireApproval { .. }
         ));
+    }
+
+    #[test]
+    fn read_only_fast_path_rejects_command_separators_and_shell_syntax() {
+        let ws = std::env::temp_dir();
+        let bypasses = [
+            "dir\nStart-Process calc.exe",
+            "dir\r\nStart-Process calc.exe",
+            "dir\rStart-Process calc.exe",
+            "dir\0Start-Process calc.exe",
+            "dir\tStart-Process calc.exe",
+            "pwd & id",
+            "dir & calc.exe",
+            "git status&&calc.exe",
+            "git status || calc.exe",
+            "dir; calc.exe",
+            "dir | Out-File owned.txt",
+            "dir > owned.txt",
+            "dir < input.txt",
+            "dir `n calc.exe",
+            "dir $(Start-Process calc.exe)",
+            "dir (Start-Process calc.exe)",
+            "dir { Start-Process calc.exe }",
+            "dir\u{2028}Start-Process calc.exe",
+        ];
+        for command in bypasses {
+            assert!(
+                !is_pure_read_only_command(command),
+                "fast path must reject: {command:?}"
+            );
+            assert!(
+                !matches!(
+                    evaluate_command(command, &ws, &ws, PermissionPreset::WorkspaceWrite),
+                    CommandVerdict::Allow
+                ),
+                "command must require approval: {command:?}"
+            );
+            assert!(
+                matches!(
+                    evaluate_command(command, &ws, &ws, PermissionPreset::StrictSilent),
+                    CommandVerdict::Deny { .. }
+                ),
+                "silent preset must deny: {command:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn read_only_fast_path_still_allows_plain_read_commands() {
+        let ws = std::env::temp_dir();
+        let allowed = [
+            "git status",
+            "git status --short",
+            "git log --oneline -5",
+            "git diff --stat",
+            "git show HEAD",
+            "dir",
+            "dir /s",
+            "Get-ChildItem -Force",
+            "Select-String -Path notes.md -Pattern chapter",
+            "cat path/to/file.txt",
+            "cat \"my notes.txt\"",
+            "ls -la",
+            "pwd",
+            "Get-Content .\\notes.md",
+            "python --version",
+        ];
+        for command in allowed {
+            assert!(
+                is_pure_read_only_command(command),
+                "plain read command should stay in the fast path: {command:?}"
+            );
+            assert_eq!(
+                evaluate_command(command, &ws, &ws, PermissionPreset::WorkspaceWrite),
+                CommandVerdict::Allow,
+                "plain read command should be auto-allowed: {command:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn read_only_fast_path_requires_approval_for_plaintext_secret_store() {
+        let ws = std::env::temp_dir();
+        let commands = [
+            "type C:\\Users\\someone\\AppData\\Roaming\\com.jingjing.academy\\.secrets.json",
+            "cat .secrets.json",
+            "Get-Content $env:APPDATA\\com.jingjing.academy\\.secrets.json",
+        ];
+        for command in commands {
+            match evaluate_command(command, &ws, &ws, PermissionPreset::WorkspaceWrite) {
+                CommandVerdict::RequireApproval {
+                    risk, matched_rule, ..
+                } => {
+                    assert_eq!(risk, CommandRisk::OutsideOrNetwork, "{command:?}");
+                    assert_eq!(matched_rule, "sensitive-credential-path", "{command:?}");
+                }
+                other => panic!("expected sensitive path approval for {command:?}, got {other:?}"),
+            }
+        }
     }
 
     #[test]

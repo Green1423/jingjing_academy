@@ -70,6 +70,8 @@ export const CreateResourceModal: React.FC = () => {
   const webFileInputRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const restoreFocusRef = useRef<HTMLElement | null>(null);
 
   const stopCamera = () => {
     if (streamRef.current) {
@@ -95,6 +97,99 @@ export const CreateResourceModal: React.FC = () => {
   useEffect(() => {
     return () => stopCamera();
   }, []);
+
+  // 打开期间：锁定背景滚动；初始焦点移入对话框；关闭时恢复滚动与原有焦点。
+  useEffect(() => {
+    if (!createModalOpen) return;
+    const active = document.activeElement;
+    restoreFocusRef.current = active instanceof HTMLElement ? active : null;
+    const prevBodyOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const frame = window.requestAnimationFrame(() => {
+      const panel = panelRef.current;
+      if (!panel || panel.contains(document.activeElement)) return;
+      const preferred = panel.querySelector<HTMLElement>(
+        'input:not([type="file"]):not([disabled]):not([readonly]), textarea:not([disabled]), select:not([disabled]), button:not([disabled])',
+      );
+      try {
+        (preferred ?? panel).focus({ preventScroll: true });
+      } catch {
+        // 忽略不可聚焦的瞬时节点
+      }
+    });
+    return () => {
+      window.cancelAnimationFrame(frame);
+      document.body.style.overflow = prevBodyOverflow;
+      const previous = restoreFocusRef.current;
+      restoreFocusRef.current = null;
+      if (previous && previous.isConnected) {
+        try {
+          previous.focus({ preventScroll: true });
+        } catch {
+          // 原触发器可能已不在当前视图
+        }
+      }
+    };
+  }, [createModalOpen]);
+
+  // 打开时 tab 会从上次停留的页签切回目标页签，或在对话内切页；被聚焦的旧按钮随之卸载会让焦点掉回 body。
+  // 此时把焦点重新放进对话框（已有 autoFocus 输入框接管焦点时不打扰）。
+  useEffect(() => {
+    if (!createModalOpen) return;
+    const panel = panelRef.current;
+    if (!panel || panel.contains(document.activeElement)) return;
+    if (document.activeElement && document.activeElement !== document.body) return;
+    const preferred = panel.querySelector<HTMLElement>(
+      'input:not([type="file"]):not([disabled]):not([readonly]), textarea:not([disabled]), select:not([disabled]), button:not([disabled])',
+    );
+    try {
+      (preferred ?? panel).focus({ preventScroll: true });
+    } catch {
+      // 忽略不可聚焦的瞬时节点
+    }
+  }, [createModalOpen, tab]);
+
+  // Escape 关闭 + 简易焦点陷阱（Tab 在对话框内循环）。
+  useEffect(() => {
+    if (!createModalOpen) return;
+    const FOCUSABLE_SELECTOR =
+      'button:not([disabled]), input:not([disabled]):not([type="file"]), textarea:not([disabled]), select:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (e.defaultPrevented) return;
+        e.preventDefault();
+        stopCamera();
+        closeCreateModal();
+        return;
+      }
+      if (e.key !== 'Tab') return;
+      const panel = panelRef.current;
+      if (!panel) return;
+      const focusables = Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+        (el) => el.getClientRects().length > 0 && el.getAttribute('aria-hidden') !== 'true',
+      );
+      if (focusables.length === 0) {
+        e.preventDefault();
+        panel.focus();
+        return;
+      }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      if (e.shiftKey) {
+        if (!active || active === first || !panel.contains(active)) {
+          e.preventDefault();
+          last.focus();
+        }
+      } else if (!active || active === last || !panel.contains(active)) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [createModalOpen, closeCreateModal]);
 
   if (!createModalOpen) return null;
 
@@ -291,10 +386,7 @@ export const CreateResourceModal: React.FC = () => {
   };
 
   return (
-    <div
-      onClick={handleClose}
-      className="no-print fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
-    >
+    <>
       {/* Visually hidden inputs (sr-only instead of display:none for Android WebView compatibility) */}
       <input
         ref={cameraInputRef}
@@ -331,8 +423,17 @@ export const CreateResourceModal: React.FC = () => {
       />
 
       <div
+        onClick={handleClose}
+        className="no-print fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
+      >
+      <div
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="create-resource-modal-title"
+        tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-xl max-h-[88dvh] flex flex-col rounded-3xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] shadow-2xl overflow-hidden"
+        className="w-full max-w-xl max-h-[88dvh] flex flex-col rounded-3xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] shadow-2xl overflow-hidden outline-none"
       >
         {/* Header */}
         <div className="px-5 py-4 border-b border-[var(--md-sys-color-outline-variant)] flex items-center justify-between gap-2 shrink-0">
@@ -346,12 +447,13 @@ export const CreateResourceModal: React.FC = () => {
                 }}
                 className="p-1.5 rounded-full hover:bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)]"
                 title="返回选择"
+                aria-label="返回选择"
               >
                 <ArrowLeft className="w-4 h-4" />
               </button>
             )}
             <FolderPlus className="w-4 h-4 text-[var(--md-sys-color-primary)] shrink-0" />
-            <h2 className="text-sm font-semibold truncate">
+            <h2 id="create-resource-modal-title" className="text-sm font-semibold truncate">
               {tab === 'menu' && (
                 <>
                   新建内容 / 导入资料 · <InlineMath text={doc.title} />
@@ -369,6 +471,8 @@ export const CreateResourceModal: React.FC = () => {
             type="button"
             onClick={handleClose}
             className="p-1.5 rounded-full hover:bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)]"
+            aria-label="关闭新建内容窗口"
+            title="关闭 (Esc)"
           >
             <X className="w-4 h-4" />
           </button>
@@ -838,6 +942,7 @@ export const CreateResourceModal: React.FC = () => {
           )}
         </div>
       </div>
-    </div>
+      </div>
+    </>
   );
 };

@@ -42,6 +42,7 @@ export const ChatDrawer: React.FC = () => {
     retryPrompt,
     retryBusy,
     retryLastAction,
+    activeSessionId,
   } = useAcademyStore();
 
   const [input, setInput] = useState('');
@@ -53,6 +54,12 @@ export const ChatDrawer: React.FC = () => {
   const autoFollowRef = useRef(true);
   const lastScrollTopRef = useRef(0);
   const rafRef = useRef<number | null>(null);
+
+  // Extra guard on top of the keyed remount in SessionView: an unsent draft must
+  // never follow the user into another session and be sent to the wrong context.
+  useEffect(() => {
+    setInput('');
+  }, [activeSessionId]);
 
   const handleScroll = useCallback(() => {
     const el = scrollRef.current;
@@ -454,7 +461,7 @@ export const ChatDrawer: React.FC = () => {
           placeholder={
             stepMode
               ? `在 Step ${Math.max(1, activeStepIndex)} 分支追问...`
-            : '发消息，/ 调用指令，@ 引用来源'
+            : '输入学习问题或指令，Enter 发送；用 + 添加附件/资料'
           }
         />
         <SessionArtifactsBar compact />

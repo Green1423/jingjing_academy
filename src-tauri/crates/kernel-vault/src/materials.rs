@@ -9,10 +9,45 @@ use crate::models::{
 use crate::VaultError;
 use base64::Engine;
 use chrono::Utc;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 impl VaultStore {
+    /// Canonical directory of an existing notebook workspace, or `None` when the
+    /// notebook id is malformed or the workspace has not been created yet.
+    pub fn confined_notebook_workspace(&self, notebook_id: &str) -> Option<PathBuf> {
+        if notebook_id.is_empty() || safe_file_stem(notebook_id) != notebook_id {
+            return None;
+        }
+        self.notebook_dir(notebook_id).canonicalize().ok()
+    }
+
+    /// Resolve a document-supplied path (absolute, or relative to the notebook
+    /// workspace) and return it only when it canonicalizes to an existing
+    /// regular file *inside* that workspace. `..`, absolute host paths and
+    /// symlinks that escape the workspace are rejected.
+    ///
+    /// `NotebookSource.file_path` in an imported notebook is attacker-controlled
+    /// metadata, so every consumer that opens it must go through this check.
+    pub fn confine_notebook_file(&self, notebook_id: &str, raw_path: &str) -> Option<PathBuf> {
+        if raw_path.trim().is_empty() {
+            return None;
+        }
+        let workspace = self.confined_notebook_workspace(notebook_id)?;
+        let raw = Path::new(raw_path);
+        let candidate = if raw.is_absolute() {
+            raw.to_path_buf()
+        } else {
+            workspace.join(raw)
+        };
+        let resolved = candidate.canonicalize().ok()?;
+        if resolved.starts_with(&workspace) && resolved.is_file() {
+            Some(resolved)
+        } else {
+            None
+        }
+    }
+
     /// Extracts readable text from an uploaded file's raw bytes (supports PDF, DOCX, PPTX, Markdown, TXT, Code)
     /// so composer attachments work identically on Android and Windows without requiring POSIX file paths.
     pub fn extract_uploaded_bytes(&self, file_name: &str, bytes: &[u8]) -> Result<String, VaultError> {
@@ -353,8 +388,14 @@ impl VaultStore {
             MaterialAnnotationFile::default()
         };
 
-        let fp_opt = source.file_path.as_deref().map(Path::new).filter(|p| p.exists());
+        // Never open a raw document-supplied path: it must canonicalize to a
+        // file within this notebook's workspace.
+        let fp_opt = source
+            .file_path
+            .as_deref()
+            .and_then(|fp| self.confine_notebook_file(notebook_id, fp));
         let ext = fp_opt
+            .as_deref()
             .and_then(|p| p.extension())
             .and_then(|e| e.to_str())
             .or_else(|| Path::new(&source.title).extension().and_then(|e| e.to_str()))
@@ -363,6 +404,7 @@ impl VaultStore {
 
         if ext == "pdf" {
             let b64 = fp_opt
+                .as_deref()
                 .and_then(|p| std::fs::read(p).ok())
                 .map(|bytes| base64::engine::general_purpose::STANDARD.encode(bytes));
             return Ok(MaterialViewPayload {
@@ -378,12 +420,15 @@ impl VaultStore {
             || source.kind == "image"
         {
             let mime = source.mime_type.as_deref().unwrap_or("image/png");
-            let b64 = fp_opt.and_then(|p| std::fs::read(p).ok()).map(|bytes| {
-                format!(
-                    "data:{mime};base64,{}",
-                    base64::engine::general_purpose::STANDARD.encode(bytes)
-                )
-            });
+            let b64 = fp_opt
+                .as_deref()
+                .and_then(|p| std::fs::read(p).ok())
+                .map(|bytes| {
+                    format!(
+                        "data:{mime};base64,{}",
+                        base64::engine::general_purpose::STANDARD.encode(bytes)
+                    )
+                });
             return Ok(MaterialViewPayload {
                 source: source.clone(),
                 render_kind: "image".into(),
@@ -395,6 +440,7 @@ impl VaultStore {
 
         if ext == "docx" {
             let sections = fp_opt
+                .as_deref()
                 .and_then(|p| extract_docx_sections(p).ok())
                 .filter(|v| !v.is_empty())
                 .unwrap_or_else(|| {
@@ -417,6 +463,7 @@ impl VaultStore {
 
         if ext == "pptx" {
             let sections = fp_opt
+                .as_deref()
                 .and_then(|p| extract_pptx_sections(p).ok())
                 .filter(|v| !v.is_empty())
                 .unwrap_or_else(|| {
@@ -438,6 +485,7 @@ impl VaultStore {
         }
 
         let full_text = fp_opt
+            .as_deref()
             .and_then(|p| std::fs::read_to_string(p).ok())
             .unwrap_or_else(|| source.content.clone());
         Ok(MaterialViewPayload {
@@ -466,5 +514,86 @@ impl VaultStore {
         let path = dir.join(format!("{}.json", safe_file_stem(source_id)));
         atomic_write(&path, serde_json::to_string_pretty(annotations)?.as_bytes())?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod confinement_tests {
+    use crate::{NotebookSource, VaultStore};
+    use chrono::Utc;
+    use uuid::Uuid;
+
+    fn source(path: Option<&str>, content: &str, kind: &str, title: &str) -> NotebookSource {
+        NotebookSource {
+            id: "src-test".into(),
+            title: title.into(),
+            kind: kind.into(),
+            content: content.into(),
+            file_path: path.map(String::from),
+            size_bytes: None,
+            mime_type: Some("text/plain".into()),
+            added_at: Utc::now(),
+        }
+    }
+
+    #[test]
+    fn material_view_only_reads_files_inside_the_notebook_workspace() {
+        let root = std::env::temp_dir().join(format!("jj_vault_confine_{}", Uuid::new_v4()));
+        let vault = VaultStore::new(root.join("vault")).unwrap();
+        let note = vault.create_notebook("路径约束").unwrap();
+        let workspace = vault.notebook_workspace_dir(&note.id);
+        std::fs::create_dir_all(workspace.join("sources")).unwrap();
+        let inside = workspace.join("sources").join("inside.txt");
+        std::fs::write(&inside, "workspace file").unwrap();
+        let outside = root.join("vault").join("outside.txt");
+        std::fs::write(&outside, "TOP SECRET").unwrap();
+        let outside_png = root.join("vault").join("outside.png");
+        std::fs::write(&outside_png, b"SECRETPNG").unwrap();
+
+        // Absolute paths and `..` traversal to host files must be rejected by the helper.
+        assert!(vault
+            .confine_notebook_file(&note.id, inside.to_string_lossy().as_ref())
+            .is_some());
+        assert!(vault
+            .confine_notebook_file(&note.id, outside.to_string_lossy().as_ref())
+            .is_none());
+        assert!(vault
+            .confine_notebook_file(&note.id, "../../outside.txt")
+            .is_none());
+        assert!(vault.confine_notebook_file("nb/../other", "x").is_none());
+        assert!(vault.confine_notebook_file(&note.id, "").is_none());
+
+        // The in-workspace file is still readable.
+        let ok = source(Some(inside.to_string_lossy().as_ref()), "embedded", "note", "inside.txt");
+        let view = vault.load_material_view(&note.id, &ok).unwrap();
+        assert_eq!(view.sections[0].blocks[0], "workspace file");
+
+        // An absolute path outside the workspace falls back to the embedded text, not the host file.
+        let hostile = source(
+            Some(outside.to_string_lossy().as_ref()),
+            "embedded safe copy",
+            "note",
+            "outside.txt",
+        );
+        let view = vault.load_material_view(&note.id, &hostile).unwrap();
+        assert_eq!(view.sections[0].blocks[0], "embedded safe copy");
+        assert!(!view.sections[0].blocks[0].contains("TOP SECRET"));
+
+        // An outside image is never base64-encoded into the viewer payload.
+        let hostile_img = source(
+            Some(outside_png.to_string_lossy().as_ref()),
+            "",
+            "image",
+            "outside.png",
+        );
+        let view = vault.load_material_view(&note.id, &hostile_img).unwrap();
+        assert!(view.binary_base64.is_none());
+
+        // Relative `../..` escape also falls back to embedded content.
+        let hostile_rel = source(Some("../../outside.txt"), "embedded relative", "note", "outside.txt");
+        let view = vault.load_material_view(&note.id, &hostile_rel).unwrap();
+        assert_eq!(view.sections[0].blocks[0], "embedded relative");
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -112,6 +112,7 @@ export const App: React.FC = () => {
               onClick={dismissDueSchedule}
               className="p-1 rounded-full hover:bg-white/10"
               title="15 分钟后再提醒"
+              aria-label="15 分钟后再提醒"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -136,12 +137,19 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      {/* Subtle M3 Snackbar Toast */}
-      {toastMessage && (
-        <div className="no-print fixed top-16 left-1/2 -translate-x-1/2 max-w-[90vw] z-[70] px-4 py-2 rounded-full bg-[var(--md-sys-color-surface-container-highest)]/95 backdrop-blur-md text-[var(--md-sys-color-on-surface)] text-xs shadow-2xl border border-[var(--md-sys-color-outline-variant)] text-center animate-fade-in-up">
-          {toastMessage}
-        </div>
-      )}
+      {/* Subtle M3 Snackbar Toast — 常驻的单一 live region，让读屏器能播报随后出现的 toast 文案 */}
+      <div
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        className="no-print pointer-events-none fixed top-16 left-1/2 -translate-x-1/2 max-w-[90vw] z-[70]"
+      >
+        {toastMessage && (
+          <div className="px-4 py-2 rounded-full bg-[var(--md-sys-color-surface-container-highest)]/95 backdrop-blur-md text-[var(--md-sys-color-on-surface)] text-xs shadow-2xl border border-[var(--md-sys-color-outline-variant)] text-center animate-fade-in-up">
+            {toastMessage}
+          </div>
+        )}
+      </div>
     </div>
   );
 };

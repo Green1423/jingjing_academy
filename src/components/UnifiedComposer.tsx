@@ -92,8 +92,23 @@ interface UnifiedComposerProps {
   onStop?: () => void;
   onAddSourceClick?: () => void;
   showTelemetry?: boolean;
+  /** 显示左侧的命令审批预设 selector；首次引导页面可关闭，默认保持显示。 */
+  showPermissionPreset?: boolean;
+  /** 允许在未输入文字、未附加文件时提交（由外层按自身业务条件判定是否满足）。 */
+  allowEmptySubmit?: boolean;
+  /** 在输入框下方渲染外层自定义操作（例如新建笔记本的「创建笔记本」主按钮）。 */
+  renderFooterAction?: (state: ComposerActionState) => React.ReactNode;
   compact?: boolean;
   rows?: number;
+}
+
+export interface ComposerActionState {
+  /** 走与发送箭头 / Enter 完全一致的提交流程（含 composer 内已附加的文件）。 */
+  submit: () => void;
+  canSubmit: boolean;
+  hasAttachments: boolean;
+  isRunning: boolean;
+  attaching: boolean;
 }
 
 /**
@@ -111,6 +126,9 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
   isRunning = false,
   onStop,
   showTelemetry = true,
+  showPermissionPreset = true,
+  allowEmptySubmit = false,
+  renderFooterAction,
   compact = false,
   rows = 2,
 }) => {
@@ -136,6 +154,7 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const composingRef = useRef(false);
 
   const activePresetId: PermissionPreset = config.permissionPreset ?? 'workspace-write';
   const currentPreset =
@@ -261,7 +280,10 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
     }
   };
 
-  const canSubmit = (value.trim().length > 0 || attachments.length > 0) && !isRunning && !attaching;
+  const canSubmit =
+    (value.trim().length > 0 || attachments.length > 0 || allowEmptySubmit) &&
+    !isRunning &&
+    !attaching;
 
   const triggerSubmit = () => {
     if (!canSubmit) return;
@@ -409,8 +431,17 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
           value={value}
           onChange={(e) => onChange(e.target.value)}
           onPaste={handleTextareaPaste}
+          onCompositionStart={() => {
+            composingRef.current = true;
+          }}
+          onCompositionEnd={() => {
+            composingRef.current = false;
+          }}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey) {
+              // 中文/日文 IME：回车用于确认候选词时不能提交；只拦截发送，不 preventDefault 以免打断输入法。
+              const native = e.nativeEvent;
+              if (composingRef.current || native.isComposing || native.keyCode === 229) return;
               e.preventDefault();
               triggerSubmit();
             }
@@ -501,6 +532,7 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
             </DropdownMenu.Root>
 
             {/* 自定义命令审批预设选择器（启发式，不是 OS 沙箱） */}
+            {showPermissionPreset && (
             <DropdownMenu.Root>
               <DropdownMenu.Trigger asChild>
                 <button
@@ -546,6 +578,7 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
                 </DropdownMenu.Content>
               </DropdownMenu.Portal>
             </DropdownMenu.Root>
+            )}
 
             {sourceCount > 0 && (
               <button
@@ -601,6 +634,14 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
           </div>
         </div>
       </form>
+
+      {renderFooterAction?.({
+        submit: triggerSubmit,
+        canSubmit,
+        hasAttachments: attachments.length > 0,
+        isRunning,
+        attaching,
+      })}
 
       {/* Picker dialog for selecting already-uploaded study materials as attachments */}
       <Dialog.Root open={existingPickerOpen} onOpenChange={setExistingPickerOpen}>

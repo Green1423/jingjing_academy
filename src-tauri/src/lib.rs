@@ -1,7 +1,7 @@
 use kernel_auth::{AuthStartInfo, AuthStatusView, CredentialManager, CustomProviderConfig};
 use kernel_export::{
     export_canvas_excalidraw, export_canvas_mermaid, export_canvas_svg, export_mindmap_freemind,
-    export_mindmap_xmind, export_slide_deck_pptx,
+    export_mindmap_xmind, export_slide_deck_pptx_within,
 };
 use kernel_llm::types::ModelDescriptor;
 use kernel_llm::LlmRegistry;
@@ -679,6 +679,80 @@ fn is_content_uri(output_path: &str) -> bool {
         .is_some_and(|scheme| scheme.eq_ignore_ascii_case("content://"))
 }
 
+/// Hard bounds for untrusted notebook bundles (ZIP v2 or legacy JSON). They are
+/// generous for real study notebooks while keeping one crafted file from
+/// exhausting memory on desktop or the Android tablet.
+const MAX_BUNDLE_BYTES: u64 = 128 * 1024 * 1024;
+const MAX_BUNDLE_UNCOMPRESSED_BYTES: u64 = 256 * 1024 * 1024;
+const MAX_BUNDLE_ENTRY_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_BUNDLE_ENTRIES: usize = 4096;
+const MAX_CANVAS_JSON_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Read at most `limit` bytes without trusting a size hint from the input. The
+/// buffer starts empty and grows incrementally; reading up to `limit + 1`
+/// bytes detects an oversized input without allocating more than that bound.
+fn read_bounded<R: std::io::Read>(reader: R, limit: u64, what: &str) -> Result<Vec<u8>, String> {
+    use std::io::Read as _;
+    let mut buffer = Vec::new();
+    reader
+        .take(limit.saturating_add(1))
+        .read_to_end(&mut buffer)
+        .map_err(|e| format!("读取{what}失败：{e}"))?;
+    if buffer.len() as u64 > limit {
+        return Err(format!(
+            "{what}超出大小限制（最大 {} MB），已拒绝导入",
+            limit / (1024 * 1024)
+        ));
+    }
+    Ok(buffer)
+}
+
+/// Read a user-picked notebook file from a regular filesystem path (desktop,
+/// and Android paths that are not document-provider URIs) with a hard size cap.
+fn read_bundle_file_bounded(input_path: &str) -> Result<Vec<u8>, String> {
+    let path = PathBuf::from(input_path);
+    let meta = std::fs::metadata(&path).map_err(|e| format!("无法读取所选文件：{e}"))?;
+    if !meta.is_file() {
+        return Err("所选笔记本文件不是普通文件".to_string());
+    }
+    if meta.len() > MAX_BUNDLE_BYTES {
+        return Err(format!(
+            "笔记本文件过大（最大 {} MB），已拒绝导入",
+            MAX_BUNDLE_BYTES / (1024 * 1024)
+        ));
+    }
+    let file = std::fs::File::open(&path).map_err(|e| format!("无法读取所选文件：{e}"))?;
+    read_bounded(file, MAX_BUNDLE_BYTES, "笔记本文件")
+}
+
+/// Android's open dialog returns a Storage Access Framework `content://` URI
+/// (not a filesystem path). Read it through the fs plugin so Android resolves
+/// it via `ContentResolver` and returns a read-only file descriptor. The fs
+/// plugin is compiled on every platform (on desktop it simply rejects
+/// non-`file://` URLs, which are never produced by the desktop open dialog),
+/// so the routing code is type-checked in host builds too.
+fn read_notebook_content_uri(app: &AppHandle, input_path: &str) -> Result<Vec<u8>, String> {
+    use tauri_plugin_fs::{FilePath, FsExt, OpenOptions};
+
+    let url =
+        tauri::Url::parse(input_path).map_err(|e| format!("导入地址不是有效的 URI：{e}"))?;
+    let mut options = OpenOptions::new();
+    options.read(true).write(false).create(false).truncate(false);
+    let file = app
+        .fs()
+        .open(FilePath::Url(url), options)
+        .map_err(|e| format!("无法打开所选文件（{input_path}）：{e}"))?;
+    read_bounded(file, MAX_BUNDLE_BYTES, "笔记本文件")
+}
+
+fn read_notebook_input_bytes(app: &AppHandle, input_path: &str) -> Result<Vec<u8>, String> {
+    if is_content_uri(input_path) {
+        read_notebook_content_uri(app, input_path)
+    } else {
+        read_bundle_file_bounded(input_path)
+    }
+}
+
 /// Write export bytes to a regular filesystem path (desktop, and Android paths
 /// that are not document-provider URIs).
 fn write_export_to_path(output_path: &str, bytes: &[u8]) -> Result<(), String> {
@@ -748,7 +822,12 @@ async fn export_artifact(
 
     match format.as_str() {
         "pptx" => {
-            let bytes = export_slide_deck_pptx(&doc.slide_deck).map_err(|e| e.to_string())?;
+            // Slide image `src` values may come from imported notebooks, so local
+            // files are embedded only when they canonicalize inside this
+            // notebook's workspace (inline data: URLs keep working).
+            let workspace = state.vault.confined_notebook_workspace(&doc.id);
+            let bytes = export_slide_deck_pptx_within(&doc.slide_deck, workspace.as_deref())
+                .map_err(|e| e.to_string())?;
             write_export_bytes(&app, &output_path, &bytes)?;
         }
         "xmind" => {
@@ -811,17 +890,27 @@ fn collect_workspace_files(
         let Ok(rel) = path.strip_prefix(root) else {
             continue;
         };
-        if path.is_dir() {
+        // Do not follow symlinks/junctions out of the workspace when collecting
+        // files for a portable export; only real files/directories are included.
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_symlink() {
+            continue;
+        }
+        if file_type.is_dir() {
             collect_workspace_files(root, &path, out)?;
-        } else if path.is_file() && rel != std::path::Path::new("canvas.json") {
+        } else if file_type.is_file() && rel != std::path::Path::new("canvas.json") {
             out.push((rel.to_path_buf(), path));
         }
     }
     Ok(())
 }
 
-/// Makes an export self-contained: workspace files stay relative under `files/`;
-/// sources that live outside the notebook workspace get an `external/` slot.
+/// Makes an export self-contained using only files inside the notebook
+/// workspace. Source paths are rewritten relative to the workspace (so the
+/// export never carries absolute host paths); paths that do not canonicalize
+/// inside the workspace are dropped (`file_path = None`).
 fn build_portable_export(
     document: &CanvasDocument,
     vault: &VaultStore,
@@ -830,37 +919,39 @@ fn build_portable_export(
     let mut doc = document.clone();
     doc.migrate_legacy_exam_papers();
     let notebook_dir = vault.notebook_workspace_dir(&doc.id);
+    let workspace = notebook_dir.canonicalize().ok();
     let mut files: Vec<(PathBuf, PathBuf)> = Vec::new();
-    collect_workspace_files(&notebook_dir, &notebook_dir, &mut files)?;
+    if let Some(workspace) = workspace.as_deref() {
+        collect_workspace_files(workspace, workspace, &mut files)?;
+    }
 
     for source in &mut doc.sources {
         let Some(raw_path) = source.file_path.clone() else {
             continue;
         };
-        let path = PathBuf::from(&raw_path);
-        let candidate = if path.is_absolute() {
-            path
-        } else {
-            notebook_dir.join(&path)
+        let Some(resolved) = vault.confine_notebook_file(&doc.id, &raw_path) else {
+            // Absolute host paths, traversal, symlink escapes and missing files
+            // must not be embedded or leaked into the portable JSON.
+            source.file_path = None;
+            continue;
         };
-        if !candidate.is_file() {
+        let Some(workspace) = workspace.as_deref() else {
+            source.file_path = None;
+            continue;
+        };
+        let Ok(relative) = resolved.strip_prefix(workspace) else {
+            source.file_path = None;
+            continue;
+        };
+        let Some(clean) = normalized_bundle_entry(&relative.to_string_lossy()) else {
+            source.file_path = None;
+            continue;
+        };
+        if clean == std::path::Path::new("canvas.json") {
+            source.file_path = None;
             continue;
         }
-        if let Ok(relative) = candidate.strip_prefix(&notebook_dir) {
-            if let Some(clean) = normalized_bundle_entry(&relative.to_string_lossy()) {
-                source.file_path = Some(clean.to_string_lossy().replace('\\', "/"));
-            }
-        } else {
-            let file_name = candidate
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or("attachment.bin");
-            let relative = PathBuf::from("external")
-                .join(&source.id)
-                .join(file_name);
-            files.push((relative.clone(), candidate));
-            source.file_path = Some(relative.to_string_lossy().replace('\\', "/"));
-        }
+        source.file_path = Some(clean.to_string_lossy().replace('\\', "/"));
     }
     Ok((doc, files))
 }
@@ -978,16 +1069,26 @@ fn notebook_document_from_bundle(raw: &str) -> Result<CanvasDocument, String> {
 }
 
 fn notebook_document_from_zip(bytes: &[u8]) -> Result<CanvasDocument, String> {
-    use std::io::Read;
     let cursor = std::io::Cursor::new(bytes);
     let mut archive =
         zip::ZipArchive::new(cursor).map_err(|e| format!("不是有效的笔记本 ZIP：{e}"))?;
-    let mut canvas = String::new();
-    archive
+    if archive.len() > MAX_BUNDLE_ENTRIES {
+        return Err(format!(
+            "笔记本 ZIP 条目过多（{} 个，最多 {MAX_BUNDLE_ENTRIES} 个），已拒绝导入",
+            archive.len()
+        ));
+    }
+    let canvas_bytes = {
+        let entry = archive
         .by_name("canvas.json")
-        .map_err(|_| "笔记本 ZIP 中缺少 canvas.json".to_string())?
-        .read_to_string(&mut canvas)
-        .map_err(|e| e.to_string())?;
+        .map_err(|_| "笔记本 ZIP 中缺少 canvas.json".to_string())?;
+        if entry.size() > MAX_CANVAS_JSON_BYTES {
+            return Err("canvas.json 超出大小限制，已拒绝导入".to_string());
+        }
+        read_bounded(entry, MAX_CANVAS_JSON_BYTES, "canvas.json")?
+    };
+    let canvas = String::from_utf8(canvas_bytes)
+        .map_err(|_| "canvas.json 不是有效的 UTF-8 文本".to_string())?;
     notebook_document_from_bundle(&canvas)
 }
 
@@ -996,6 +1097,13 @@ fn extract_bundle_files(bytes: &[u8], workspace: &std::path::Path) -> Result<(),
     let cursor = std::io::Cursor::new(bytes);
     let mut archive =
         zip::ZipArchive::new(cursor).map_err(|e| format!("笔记本 ZIP 无法打开：{e}"))?;
+    if archive.len() > MAX_BUNDLE_ENTRIES {
+        return Err(format!(
+            "笔记本 ZIP 条目过多（{} 个，最多 {MAX_BUNDLE_ENTRIES} 个），已拒绝导入",
+            archive.len()
+        ));
+    }
+    let mut total_written: u64 = 0;
     for index in 0..archive.len() {
         let mut entry = archive
             .by_index(index)
@@ -1010,12 +1118,33 @@ fn extract_bundle_files(bytes: &[u8], workspace: &std::path::Path) -> Result<(),
         let Some(relative) = normalized_bundle_entry(relative_raw) else {
             return Err(format!("笔记本 ZIP 含有不安全的文件路径：{entry_name}"));
         };
+        let remaining = MAX_BUNDLE_UNCOMPRESSED_BYTES.saturating_sub(total_written);
+        let limit = remaining.min(MAX_BUNDLE_ENTRY_BYTES);
+        let too_large = || {
+            format!(
+                "笔记本 ZIP 解压内容超出大小限制（单文件最多 {} MB、总计最多 {} MB）",
+                MAX_BUNDLE_ENTRY_BYTES / (1024 * 1024),
+                MAX_BUNDLE_UNCOMPRESSED_BYTES / (1024 * 1024)
+            )
+        };
+        // Never preallocate from the untrusted header size. Read at most
+        // `limit + 1` decompressed bytes so a lying header / zip bomb is caught.
+        if entry.size() > limit {
+            return Err(too_large());
+        }
+        let mut buffer = Vec::new();
+        (&mut entry)
+            .take(limit.saturating_add(1))
+            .read_to_end(&mut buffer)
+            .map_err(|e| format!("解压笔记本附件失败：{e}"))?;
+        if buffer.len() as u64 > limit {
+            return Err(too_large());
+        }
+        total_written += buffer.len() as u64;
         let destination = workspace.join(relative);
         if let Some(parent) = destination.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
-        let mut buffer = Vec::with_capacity(entry.size() as usize);
-        entry.read_to_end(&mut buffer).map_err(|e| e.to_string())?;
         std::fs::write(&destination, buffer).map_err(|e| e.to_string())?;
     }
     Ok(())
@@ -1034,38 +1163,45 @@ fn store_imported_notebook(
             trimmed.chars().take(120).collect()
         }
     };
-    let created = vault
-        .create_notebook(&title)
-        .map_err(|e| e.to_string())?;
-    doc.id = created.id.clone();
+    // Validate every attacker-supplied id before creating anything in the vault.
+    doc.id = "import-pending".to_string();
     doc.title = title;
     doc.revision = doc.revision.saturating_add(1);
     doc.migrate_legacy_exam_papers();
     doc.active_session_id = None;
     doc.active_concierge_session_id = None;
-    if let Some(zip_bytes) = bundle_zip {
-        let workspace = vault.notebook_workspace_dir(&doc.id);
-        extract_bundle_files(zip_bytes, &workspace)?;
-        for source in &mut doc.sources {
-            let Some(raw_path) = source.file_path.clone() else {
-                continue;
-            };
-            if PathBuf::from(&raw_path).is_absolute() {
-                continue;
-            }
-            let Some(relative) = normalized_bundle_entry(&raw_path) else {
-                continue;
-            };
-            let destination = workspace.join(relative);
-            if destination.is_file() {
-                source.file_path = Some(destination.to_string_lossy().into_owned());
-            }
-        }
-    }
     validate_document_ids(&doc)?;
-    vault
-        .save_notebook(&doc)
+
+    let created = vault
+        .create_notebook(&doc.title)
         .map_err(|e| e.to_string())?;
+    doc.id = created.id.clone();
+    let written: Result<(), String> = (|| {
+        if let Some(zip_bytes) = bundle_zip {
+            let workspace = vault.notebook_workspace_dir(&doc.id);
+            extract_bundle_files(zip_bytes, &workspace)?;
+        }
+        // Rewire only paths that canonicalize inside the freshly created
+        // workspace. External absolute paths, traversal and missing files are
+        // dropped so an imported notebook can never reference host files.
+        let canonical_workspace = vault.confined_notebook_workspace(&doc.id);
+        let display_workspace = vault.notebook_workspace_dir(&doc.id);
+        for source in &mut doc.sources {
+            source.file_path = source.file_path.as_deref().and_then(|raw| {
+                let resolved = vault.confine_notebook_file(&doc.id, raw)?;
+                let relative = resolved.strip_prefix(canonical_workspace.as_deref()?).ok()?;
+                // Store the ordinary (non-`\\?\`) absolute path so the UI does
+                // not show a Windows verbatim prefix; every read re-canonicalizes.
+                Some(display_workspace.join(relative).to_string_lossy().into_owned())
+            });
+        }
+        vault.save_notebook(&doc).map_err(|e| e.to_string())
+    })();
+    if let Err(err) = written {
+        // Do not leave an empty or partially extracted imported notebook behind.
+        let _ = vault.delete_notebook(&doc.id);
+        return Err(err);
+    }
     Ok(doc)
 }
 
@@ -1087,11 +1223,11 @@ async fn export_notebook_file(
 /// attachments under files/ and rewiring source paths to the new workspace.
 #[tauri::command]
 async fn import_notebook_file(
+    app: AppHandle,
     state: State<'_, AppState>,
     input_path: String,
 ) -> Result<CanvasDocument, String> {
-    let bytes = std::fs::read(&input_path)
-        .map_err(|e| format!("无法读取所选文件：{e}"))?;
+    let bytes = read_notebook_input_bytes(&app, &input_path)?;
     let is_zip = bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(b"PK\x05\x06");
     let doc = if is_zip {
         let doc = notebook_document_from_zip(&bytes)?;
@@ -1188,6 +1324,203 @@ mod notebook_transfer_tests {
         assert!(notebook_document_from_bundle("{not-json").is_err());
         assert!(notebook_document_from_bundle("{}").is_err());
         assert!(notebook_document_from_zip(b"not a zip").is_err());
+    }
+
+    fn transfer_root(label: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "jingjing-notebook-{label}-{}-{}",
+            std::process::id(),
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        root
+    }
+
+    fn source_with_path(id: &str, path: String) -> NotebookSource {
+        NotebookSource {
+            id: id.into(),
+            title: format!("{id}.txt"),
+            kind: "note".into(),
+            content: format!("embedded content for {id}"),
+            file_path: Some(path),
+            size_bytes: None,
+            mime_type: Some("text/plain".into()),
+            added_at: chrono::Utc::now(),
+        }
+    }
+
+    #[test]
+    fn portable_export_and_import_never_keep_host_file_paths() {
+        let root = transfer_root("confine");
+        let vault = VaultStore::new(root.join("vault")).unwrap();
+        let mut original = vault.create_notebook("路径约束导出").unwrap();
+        let workspace = vault.notebook_workspace_dir(&original.id);
+        std::fs::create_dir_all(workspace.join("sources")).unwrap();
+        let inside = workspace.join("sources").join("inside.txt");
+        std::fs::write(&inside, b"inside bytes").unwrap();
+        let host_secret = root.join("host-secret.txt");
+        std::fs::write(&host_secret, b"TOP SECRET HOST FILE").unwrap();
+        let sibling_secret = workspace.parent().unwrap().join("sibling-secret.txt");
+        std::fs::write(&sibling_secret, b"SIBLING SECRET").unwrap();
+        let missing_absolute = root.join("missing-host-file.txt");
+
+        original.sources.push(source_with_path(
+            "src-inside",
+            inside.to_string_lossy().into_owned(),
+        ));
+        original.sources.push(source_with_path(
+            "src-outside",
+            host_secret.to_string_lossy().into_owned(),
+        ));
+        original.sources.push(source_with_path(
+            "src-traversal",
+            "../sibling-secret.txt".into(),
+        ));
+        original.sources.push(source_with_path(
+            "src-missing",
+            missing_absolute.to_string_lossy().into_owned(),
+        ));
+        vault.save_notebook(&original).unwrap();
+
+        let bundle = notebook_export_bundle(&original, &vault).unwrap();
+        let exported = notebook_document_from_zip(&bundle).unwrap();
+        assert_eq!(
+            exported.sources[0].file_path.as_deref(),
+            Some("sources/inside.txt")
+        );
+        for source in &exported.sources[1..] {
+            assert!(
+                source.file_path.is_none(),
+                "host/traversal/missing path leaked into export: {:?}",
+                source.file_path
+            );
+        }
+        let canvas_json = serde_json::to_string(&exported).unwrap();
+        assert!(!canvas_json.contains("secret"));
+        assert!(!canvas_json.contains(&root.to_string_lossy().to_string()));
+        {
+            let mut archive =
+                zip::ZipArchive::new(std::io::Cursor::new(bundle.as_slice())).unwrap();
+            let names: Vec<String> = archive
+                .file_names()
+                .map(String::from)
+                .collect();
+            assert!(names.iter().any(|name| name == "files/sources/inside.txt"));
+            assert!(
+                !names.iter().any(|name| name.contains("external") || name.contains("secret")),
+                "unexpected archive entries: {names:?}"
+            );
+            let mut bundled = Vec::new();
+            use std::io::Read;
+            archive
+                .by_name("files/sources/inside.txt")
+                .unwrap()
+                .read_to_end(&mut bundled)
+                .unwrap();
+            assert_eq!(bundled, b"inside bytes");
+        }
+
+        // A legacy JSON import (no bundle files) must drop every absolute or
+        // escaping path, including paths that were valid in the original notebook.
+        let legacy = original.clone();
+        let imported = store_imported_notebook(&vault, legacy, None).unwrap();
+        assert_ne!(imported.id, original.id);
+        assert!(
+            imported.sources.iter().all(|source| source.file_path.is_none()),
+            "legacy import kept external paths: {:?}",
+            imported.sources.iter().map(|s| &s.file_path).collect::<Vec<_>>()
+        );
+        let loaded = vault.load_notebook(&imported.id).unwrap();
+        assert!(loaded.sources.iter().all(|source| source.file_path.is_none()));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn failed_import_rolls_back_the_created_notebook() {
+        let root = transfer_root("rollback");
+        let vault = VaultStore::new(root.join("vault")).unwrap();
+        let original = vault.create_notebook("原有笔记本").unwrap();
+        let before = vault.list_notebooks().unwrap().len();
+
+        // Invalid ids are rejected before anything is created in the vault.
+        let mut invalid = original.clone();
+        invalid.id = "ignored".into();
+        invalid.sessions.clear();
+        invalid.sessions.push(kernel_vault::StudySession {
+            id: "bad/session".into(),
+            ..invalid_session_placeholder(&invalid)
+        });
+        assert!(store_imported_notebook(&vault, invalid, None).is_err());
+        assert_eq!(vault.list_notebooks().unwrap().len(), before);
+
+        // A bundle that fails extraction after create_notebook must be rolled back.
+        let mut zip_doc = original.clone();
+        zip_doc.id = "whatever".into();
+        zip_doc.sessions.clear();
+        let canvas = serde_json::to_string(&zip_doc).unwrap();
+        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        writer.start_file("canvas.json", options).unwrap();
+        {
+            use std::io::Write;
+            writer.write_all(canvas.as_bytes()).unwrap();
+        }
+        writer.start_file("files/../../escape.txt", options).unwrap();
+        {
+            use std::io::Write;
+            writer.write_all(b"must not be written").unwrap();
+        }
+        let bytes = writer.finish().unwrap().into_inner();
+        let parsed = notebook_document_from_zip(&bytes).unwrap();
+        let err = store_imported_notebook(&vault, parsed, Some(&bytes)).unwrap_err();
+        assert!(err.contains("不安全的文件路径"), "unexpected error: {err}");
+        assert_eq!(
+            vault.list_notebooks().unwrap().len(),
+            before,
+            "failed import left an orphan index entry"
+        );
+        let notebooks_dir = root.join("vault").join("notebooks");
+        let dirs: Vec<_> = std::fs::read_dir(&notebooks_dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .collect();
+        assert_eq!(dirs.len(), 1, "failed import left an orphan workspace directory");
+        assert!(dirs[0].file_name().to_string_lossy().contains(original.id.as_str()));
+        assert!(!root.join("escape.txt").exists());
+        assert!(!root.join("vault").join("escape.txt").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn invalid_session_placeholder(doc: &CanvasDocument) -> kernel_vault::StudySession {
+        let _ = doc;
+        kernel_vault::StudySession {
+            id: "placeholder".into(),
+            title: "占位".into(),
+            teaching_mode: kernel_vault::TeachingMode::GeneralChat,
+            active_stage: kernel_vault::StageKind::Canvas,
+            messages: vec![],
+            stage_data: None,
+            view_state: None,
+            updated_at: chrono::Utc::now(),
+        }
+    }
+
+    #[test]
+    fn bounded_reader_and_zip_entry_count_are_enforced() {
+        let exact = read_bounded(std::io::Cursor::new(vec![7u8; 16]), 16, "测试").unwrap();
+        assert_eq!(exact.len(), 16);
+        let err = read_bounded(std::io::Cursor::new(vec![7u8; 17]), 16, "测试").unwrap_err();
+        assert!(err.contains("超出大小限制"), "unexpected error: {err}");
+
+        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        for index in 0..=MAX_BUNDLE_ENTRIES {
+            writer.start_file(format!("f{index}.txt"), options).unwrap();
+        }
+        let too_many = writer.finish().unwrap().into_inner();
+        let err = notebook_document_from_zip(&too_many).unwrap_err();
+        assert!(err.contains("条目过多"), "unexpected error: {err}");
     }
 }
 

@@ -27,7 +27,14 @@ import {
   sanitizeFunctionInput,
 } from './expr';
 import { readMathBoardTheme, type MathBoardTheme } from './theme';
-import { mathBoardSnapStep, roundMathBoardSnapValue, snapMathBoardToGrid } from './snap';
+import {
+  MATHBOARD_POINT_EXACT_RADIUS,
+  MATHBOARD_POINT_HIT_RADIUS,
+  MATHBOARD_POINT_SNAP_RADIUS,
+  mathBoardSnapStep,
+  roundMathBoardSnapValue,
+  snapMathBoardToGrid,
+} from './snap';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type JxgBoard = any;
@@ -332,7 +339,7 @@ export class MathBoardEngine implements MathBoardHandle {
         const px = Number(coords[0]);
         const py = Number(coords[1]);
         if (Number.isFinite(px) && Number.isFinite(py)) {
-          const nearestPoint = this.findNearestPointId(px, py, 0.025);
+          const nearestPoint = this.findNearestPointId(px, py, MATHBOARD_POINT_HIT_RADIUS);
           if (nearestPoint) return nearestPoint;
         }
       }
@@ -361,6 +368,9 @@ export class MathBoardEngine implements MathBoardHandle {
       const x = Array.isArray(coords) ? Number(coords[0]) : NaN;
       const y = Array.isArray(coords) ? Number(coords[1]) : NaN;
       if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+      // With snapping turned off the board must behave like free placement:
+      // no existing-point magnet and no grid snap (so no highlighted target).
+      if (!this.snapEnabled) return null;
       const nearest = options?.ignoreNearPoint ? null : this.findNearestPointId(x, y);
       let targetX = x;
       let targetY = y;
@@ -378,10 +388,27 @@ export class MathBoardEngine implements MathBoardHandle {
         } catch { /* fall through to grid */ }
       }
       if (!pointId) {
-        if (!this.snapEnabled) return null;
         const grid = snapMathBoardToGrid(x, y, viewportFromBoard(this.board, this.spec.viewport));
         targetX = grid.x;
         targetY = grid.y;
+        // A grid target can land exactly on an existing point (e.g. an existing
+        // point sitting on a grid intersection); report that point so the
+        // highlight, click, and right-click menu all target the same object.
+        if (!options?.ignoreNearPoint) {
+          const exactPoint = this.findNearestPointId(targetX, targetY, MATHBOARD_POINT_EXACT_RADIUS);
+          if (exactPoint) {
+            const el = this.elements.get(exactPoint);
+            try {
+              const px = Number(el?.X?.());
+              const py = Number(el?.Y?.());
+              if (Number.isFinite(px) && Number.isFinite(py)) {
+                targetX = px;
+                targetY = py;
+                pointId = exactPoint;
+              }
+            } catch { /* keep grid target */ }
+          }
+        }
       }
       const rect = this.boardEl.getBoundingClientRect();
       const vp = viewportFromBoard(this.board, this.spec.viewport);
@@ -439,7 +466,7 @@ export class MathBoardEngine implements MathBoardHandle {
     this.opts.onChange?.(this.spec);
   };
 
-  findNearestPointId = (x: number, y: number, threshold = 0.035): string | null => {
+  findNearestPointId = (x: number, y: number, threshold = MATHBOARD_POINT_SNAP_RADIUS): string | null => {
     if (!this.board) return null;
     const vp = viewportFromBoard(this.board, this.spec.viewport);
     const rx = Math.max(1e-6, vp.xMax - vp.xMin);

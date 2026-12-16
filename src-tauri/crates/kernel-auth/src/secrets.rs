@@ -1,10 +1,50 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use crate::manager::CredentialManager;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use crate::types::KEYRING_SERVICE;
 use crate::types::{AuthError, DeepSeekAccountGrant, DshCredentialsYaml};
+
+/// Serializes fallback secret read-modify-write cycles within the process so
+/// concurrent API-key updates cannot drop each other's entries.
+static FALLBACK_SECRETS_LOCK: Mutex<()> = Mutex::new(());
+
+fn fallback_secrets_guard() -> std::sync::MutexGuard<'static, ()> {
+    FALLBACK_SECRETS_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Replace `.secrets.json` atomically: write a fresh temp file in the same
+/// directory, fsync it, then rename over the destination. On Unix the temp file
+/// is created with mode 0600. Windows rename replaces the existing file.
+fn write_fallback_secrets_atomic(path: &Path, contents: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    std::fs::create_dir_all(parent)?;
+    let tmp_path = parent.join(format!(".secrets-{}.tmp", uuid::Uuid::new_v4()));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let result = (|| -> std::io::Result<()> {
+        let mut file = options.open(&tmp_path)?;
+        file.write_all(contents)?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&tmp_path, path)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp_path);
+    }
+    result
+}
 
 /// Parse the DSH-compatible account record. Invalid or unsupported records are ignored so
 /// they cannot masquerade as a signed-in account.
@@ -95,6 +135,35 @@ impl CredentialManager {
         None
     }
 
+    /// Locked read-modify-write of the plaintext fallback store. `None` removes the
+    /// key (and leaves the file untouched when it was not present).
+    pub(crate) fn update_fallback_secret(
+        &self,
+        key: &str,
+        value: Option<&str>,
+    ) -> Result<(), AuthError> {
+        let _guard = fallback_secrets_guard();
+        let path = self.fallback_secrets_path();
+        let mut map: HashMap<String, String> = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        match value {
+            Some(value) => {
+                map.insert(key.to_string(), value.to_string());
+            }
+            None => {
+                if map.remove(key).is_none() {
+                    return Ok(());
+                }
+            }
+        }
+        let serialized =
+            serde_json::to_vec_pretty(&map).map_err(|e| AuthError::Storage(e.to_string()))?;
+        write_fallback_secrets_atomic(&path, &serialized)
+            .map_err(|e| AuthError::Storage(e.to_string()))
+    }
+
     pub(crate) async fn write_secret(&self, key: &str, value: &str) -> Result<(), AuthError> {
         self.memory_cache
             .write()
@@ -114,34 +183,12 @@ impl CredentialManager {
             }
         }
 
-        let path = self.fallback_secrets_path();
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| AuthError::Storage(e.to_string()))?;
-        }
-        let mut map: HashMap<String, String> = std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
-        map.insert(key.to_string(), value.to_string());
-        let serialized =
-            serde_json::to_string_pretty(&map).map_err(|e| AuthError::Storage(e.to_string()))?;
-        std::fs::write(&path, serialized).map_err(|e| AuthError::Storage(e.to_string()))?;
-        Ok(())
+        self.update_fallback_secret(key, Some(value))
     }
 
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     fn prune_fallback_secret(&self, key: &str) {
-        let path = self.fallback_secrets_path();
-        let Ok(raw) = std::fs::read_to_string(&path) else {
-            return;
-        };
-        let Ok(mut map) = serde_json::from_str::<HashMap<String, String>>(&raw) else {
-            return;
-        };
-        if map.remove(key).is_some() {
-            if let Ok(serialized) = serde_json::to_string_pretty(&map) {
-                let _ = std::fs::write(&path, serialized);
-            }
-        }
+        let _ = self.update_fallback_secret(key, None);
     }
 
     pub(crate) async fn delete_secret(&self, key: &str) {
@@ -154,15 +201,7 @@ impl CredentialManager {
             }
         }
 
-        let path = self.fallback_secrets_path();
-        if let Ok(raw) = std::fs::read_to_string(&path) {
-            if let Ok(mut map) = serde_json::from_str::<HashMap<String, String>>(&raw) {
-                map.remove(key);
-                if let Ok(serialized) = serde_json::to_string_pretty(&map) {
-                    let _ = std::fs::write(&path, serialized);
-                }
-            }
-        }
+        let _ = self.update_fallback_secret(key, None);
     }
 
     pub async fn set_api_key(&self, ref_name: &str, raw_key: &str) -> Result<(), AuthError> {

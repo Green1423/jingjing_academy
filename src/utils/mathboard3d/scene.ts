@@ -251,6 +251,49 @@ export function normalizeMathBoard3DScene(input: unknown): MathBoard3DScene {
   };
 }
 
+function mathBoard3DObjectRefs(obj: MathBoard3DObject): string[] {
+  switch (obj.kind) {
+    case 'segment3d':
+      return [obj.from, obj.to].filter((ref): ref is string => typeof ref === 'string' && ref.length > 0);
+    case 'polygon3d':
+      return (obj.vertices ?? []).filter((ref): ref is string => typeof ref === 'string' && ref.length > 0);
+    case 'sphere3d':
+    case 'cylinder3d':
+    case 'cone3d':
+      return typeof obj.center === 'string' && obj.center.length > 0 ? [obj.center] : [];
+    default:
+      return [];
+  }
+}
+
+/**
+ * Ids that must be removed together when deleting `targetIds` in a 3D scene:
+ * the targets plus every segment/polygon/sphere/cylinder/cone that directly or
+ * transitively references a removed point.
+ */
+export function collectMathBoard3DDeleteIds(scene: MathBoard3DScene, targetIds: Iterable<string>): Set<string> {
+  const existing = new Set<string>();
+  for (const obj of scene?.objects ?? []) {
+    if (obj && typeof obj.id === 'string' && obj.id) existing.add(obj.id);
+  }
+  const removed = new Set<string>();
+  for (const id of targetIds) {
+    if (existing.has(id)) removed.add(id);
+  }
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const obj of scene?.objects ?? []) {
+      if (!obj || removed.has(obj.id)) continue;
+      if (mathBoard3DObjectRefs(obj).some((ref) => removed.has(ref))) {
+        removed.add(obj.id);
+        changed = true;
+      }
+    }
+  }
+  return removed;
+}
+
 export function objectDisplayName(obj: MathBoard3DObject): string {
   const label = obj.label?.trim();
   if (label) return label;

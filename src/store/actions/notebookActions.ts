@@ -7,6 +7,7 @@ import {
   normalizeDoc,
   syncWorkingStageIntoSession,
 } from '../documentHelpers';
+import { forgetLastNotebookId, rememberLastNotebookId } from '../storeSettings';
 import type { AcademyStore } from '../types';
 import type { StoreActionContext } from '../actionContext';
 
@@ -24,6 +25,7 @@ export const createNotebookActions = ({ set, get }: StoreActionContext): Pick<
   | 'deleteNotebook'
 > => ({
   openNotebookHub: () => {
+    get().stopSpeaking();
     const prevSid = get().activeSessionId;
     if (prevSid) {
       const flushed: CanvasDocument = {
@@ -178,6 +180,7 @@ export const createNotebookActions = ({ set, get }: StoreActionContext): Pick<
 
     const allSources = createdDoc.sources ?? [];
     const req = resolvedAtt.modelPrompt.trim();
+    rememberLastNotebookId(createdDoc.id);
 
     // Always land on the new notebook's Hub; its initialization session IS the System Study Concierge!
     set({
@@ -299,6 +302,7 @@ export const createNotebookActions = ({ set, get }: StoreActionContext): Pick<
 
   selectNotebook: async (id) => {
     try {
+      get().stopSpeaking();
       const prevSid = get().activeSessionId;
       if (prevSid) {
         const flushed = syncWorkingStageIntoSession(get().doc, prevSid);
@@ -306,6 +310,7 @@ export const createNotebookActions = ({ set, get }: StoreActionContext): Pick<
       }
       if (api.isTauriRuntime()) {
         const loaded = normalizeDoc(await api.loadNotebook(id));
+        rememberLastNotebookId(loaded.id);
         set({
           doc: { ...loaded, activeConciergeSessionId: null },
           viewMode: 'hub',
@@ -362,6 +367,7 @@ export const createNotebookActions = ({ set, get }: StoreActionContext): Pick<
     if (api.isTauriRuntime()) {
       const created = await api.createNotebook(clean);
       const list = await api.listNotebooks();
+      rememberLastNotebookId(created.id);
       set({ notebooks: list, doc: created, activeTab: 'canvas', stepMode: false });
       get().showToast(`已创建笔记本「${clean}」`);
     } else {
@@ -387,6 +393,7 @@ export const createNotebookActions = ({ set, get }: StoreActionContext): Pick<
         ],
         edges: [],
       };
+      rememberLastNotebookId(id);
       set((s) => ({
         notebooks: [
           { id, title: clean, icon: 'book', updatedAt: new Date().toISOString() },
@@ -408,6 +415,7 @@ export const createNotebookActions = ({ set, get }: StoreActionContext): Pick<
         if (isDeletingCurrent) {
           if (res.nextDocument) {
             const loaded = normalizeDoc(res.nextDocument);
+            rememberLastNotebookId(loaded.id);
             set({
               notebooks: res.notebooks,
               doc: loaded,
@@ -426,6 +434,7 @@ export const createNotebookActions = ({ set, get }: StoreActionContext): Pick<
               lessonNextSuggestions: [],
             });
           } else {
+            forgetLastNotebookId();
             set({
               notebooks: res.notebooks,
               viewMode: 'new-notebook',
@@ -442,6 +451,10 @@ export const createNotebookActions = ({ set, get }: StoreActionContext): Pick<
         }
       } else {
         const remaining = get().notebooks.filter((n) => n.id !== notebookId);
+        if (isDeletingCurrent) {
+          if (remaining.length > 0) rememberLastNotebookId(remaining[0].id);
+          else forgetLastNotebookId();
+        }
         set({
           notebooks: remaining,
           ...(isDeletingCurrent

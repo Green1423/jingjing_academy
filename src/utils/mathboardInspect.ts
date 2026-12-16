@@ -18,9 +18,10 @@ function describeIssues(spec: MathBoardSpec): string {
 
 /**
  * Render a MathBoardSpec into the actual PNG the model sees as visual feedback.
- * Mirrors the browser-rendered result (active 2D board, or the 3D scene when the
- * board has no editable 2D objects). Everything heavy is dynamically imported so
- * the main bundle never pulls JSXGraph/mathjs.
+ * Mirrors the browser-rendered result: `spec.mode === '3d'` shows the 3D
+ * workspace (even when 2D objects are retained underneath), otherwise the 2D
+ * board is the active view. Everything heavy is dynamically imported so the
+ * main bundle never pulls JSXGraph/mathjs.
  */
 export async function renderMathBoardForInspect(input: unknown): Promise<VisualInspectResult> {
   let spec: MathBoardSpec;
@@ -34,15 +35,29 @@ export async function renderMathBoardForInspect(input: unknown): Promise<VisualI
     };
   }
 
-  const scene3d = spec.scene3d;
-  const use3D = spec.objects.length === 0 && Boolean(scene3d && scene3d.objects.length > 0);
+  const active3D = spec.mode === '3d';
   try {
-    if (use3D && scene3d) {
+    if (active3D) {
+      const scene3d = spec.scene3d;
+      if (!scene3d) {
+        return {
+          mediaType: 'image/png',
+          imageBase64: '',
+          diagnostics: '【数学画板 · 3D 视图】当前活跃视图为 3D（mode=3d），但还没有 3D 场景数据，无法返图。请先在 3D 模式添加对象；不会改画 2D 视图。',
+        };
+      }
       const { normalizeMathBoard3DScene, describeMathBoard3DObject } = await import(
         '@/utils/mathboard3d/scene'
       );
-      const { renderMathBoard3DPng } = await import('@/utils/mathboard3d/export');
       const scene = normalizeMathBoard3DScene(scene3d);
+      if (scene.objects.length === 0) {
+        return {
+          mediaType: 'image/png',
+          imageBase64: '',
+          diagnostics: '【数学画板 · 3D 视图】当前活跃视图为 3D（mode=3d），但 3D 场景为空（没有可渲染的对象），无法返图；不会改画 2D 视图。请先在 3D 模式添加对象。',
+        };
+      }
+      const { renderMathBoard3DPng } = await import('@/utils/mathboard3d/export');
       const dataUrl = await renderMathBoard3DPng(scene, {
         width: 1000,
         height: 700,
@@ -119,10 +134,13 @@ export async function renderMathBoardForInspect(input: unknown): Promise<VisualI
         dataUrl = await renderer.exportPng(1.5);
       }
       const viewport = spec.viewport;
+      const inactive3DNote = spec.scene3d && Array.isArray(spec.scene3d.objects) && spec.scene3d.objects.length > 0
+        ? '\n说明：当前活跃视图为 2D（mode 不是 3d），3D 场景中的对象未显示在屏幕上。'
+        : '';
       return {
         mediaType: 'image/png',
         imageBase64: splitDataUrl(dataUrl),
-        diagnostics: `【数学画板 · 2D 实际渲染图】\n对象摘要：\n${summarizeMathBoard(spec)}\n视口：x∈[${viewport.xMin}, ${viewport.xMax}]，y∈[${viewport.yMin}, ${viewport.yMax}]；网格 ${viewport.showGrid ? '开' : '关'}。\n${describeIssues(spec)}`,
+        diagnostics: `【数学画板 · 2D 实际渲染图】\n对象摘要：\n${summarizeMathBoard(spec)}\n视口：x∈[${viewport.xMin}, ${viewport.xMax}]，y∈[${viewport.yMin}, ${viewport.yMax}]；网格 ${viewport.showGrid ? '开' : '关'}。\n${describeIssues(spec)}${inactive3DNote}`,
       };
     } finally {
       const cleanup = handle as ReturnType<typeof mountMathBoard> | null;

@@ -3,6 +3,7 @@ import { M3_SEED_PRESETS } from '@/theme/m3Theme';
 
 export const THEME_MODE_KEY = 'jj_theme_mode';
 export const THEME_SEED_KEY = 'jj_theme_seed';
+export const LAST_NOTEBOOK_KEY = 'jj_last_notebook_id';
 
 export function readStoredSetting(key: string): string | null {
   try {
@@ -15,6 +16,19 @@ export function readStoredSetting(key: string): string | null {
 export function writeStoredSetting(key: string, value: string): void {
   try {
     if (typeof window !== 'undefined') window.localStorage.setItem(key, value);
+  } catch {
+    // localStorage can be unavailable in hardened WebViews; ignore.
+  }
+}
+
+/** Remember the notebook the learner last selected/created so a cold relaunch reopens it. */
+export function rememberLastNotebookId(id: string | null | undefined): void {
+  if (id) writeStoredSetting(LAST_NOTEBOOK_KEY, id);
+}
+
+export function forgetLastNotebookId(): void {
+  try {
+    if (typeof window !== 'undefined') window.localStorage.removeItem(LAST_NOTEBOOK_KEY);
   } catch {
     // localStorage can be unavailable in hardened WebViews; ignore.
   }

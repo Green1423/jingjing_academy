@@ -96,7 +96,7 @@ export function ProgressSection({
                   cy={cy}
                   r={radius}
                   fill="none"
-                  stroke={PROGRESS_COLORS.track}
+                  stroke="var(--md-sys-color-outline-variant)"
                   strokeWidth={strokeWidth}
                 />
                 {/* Strong arc (Blue) */}
@@ -152,7 +152,7 @@ export function ProgressSection({
               {progress.notStarted > 0 && (
                 <span
                   style={{ left: remBadgeX, top: remBadgeY }}
-                  className="absolute -translate-x-1/2 -translate-y-1/2 min-w-[26px] h-[22px] px-1.5 rounded-full bg-jj-graphite border border-white/15 text-[var(--md-sys-color-on-surface)] text-jj-11 font-semibold flex items-center justify-center shadow-md"
+                  className="absolute -translate-x-1/2 -translate-y-1/2 min-w-[26px] h-[22px] px-1.5 rounded-full bg-jj-graphite border border-white/15 text-white text-jj-11 font-semibold flex items-center justify-center shadow-md"
                 >
                   {progress.notStarted}
                 </span>
@@ -168,7 +168,7 @@ export function ProgressSection({
                     ? 'bg-jj-blue'
                     : topic.status === 'needs-work'
                       ? 'bg-jj-pink'
-                      : 'bg-white/20';
+                      : 'bg-[var(--md-sys-color-outline-variant)]';
                 return (
                   <button
                     key={topic.id}
@@ -183,7 +183,7 @@ export function ProgressSection({
                       </span>
                       <ArrowRight className="w-4 h-4 text-[var(--md-sys-color-on-surface-variant)] group-hover:translate-x-0.5 transition-transform shrink-0" />
                     </div>
-                    <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
+                    <div className="w-full h-1.5 rounded-full bg-[var(--md-sys-color-surface-container-highest)] overflow-hidden">
                       <div
                         style={{ width: `${ratio}%` }}
                         className={`h-full rounded-full transition-all ${barColor}`}
@@ -209,7 +209,7 @@ export function ProgressSection({
               <span>待提升领域</span>
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-full bg-white/20" />
+              <span className="w-2.5 h-2.5 rounded-full bg-[var(--md-sys-color-outline-variant)]" />
               <span>尚未开始</span>
             </span>
           </div>

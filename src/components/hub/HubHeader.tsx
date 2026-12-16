@@ -30,18 +30,20 @@ export function HubHeader({
   onCancelDelete,
 }: HubHeaderProps) {
   return (
-    <div className="flex items-start justify-between gap-3">
+    // Hub 主列在 1440 宽桌面 + 侧栏 + 右栏布局下也只有约 680px，标题旁横排操作一定会挤压标题；
+    // 因此始终「标题独占一行、操作换到下一行」，让 10 字以上的标题完整显示，窄屏则自动换行。
+    <div className="space-y-3.5 min-w-0">
       <div className="space-y-2.5 min-w-0">
         <div className="w-10 h-11 rounded-xl bg-gradient-to-br from-jj-violet to-jj-plum-deep border border-white/15 shadow-md flex items-center justify-center relative overflow-hidden">
           <div className="absolute left-0 inset-y-0 w-1.5 bg-black/25" />
           <BookMarked className="w-5 h-5 text-white/95" />
         </div>
-        <h1 className="text-2xl md:text-3xl font-semibold tracking-tight truncate">
+        <h1 className="text-2xl md:text-3xl font-semibold tracking-tight leading-tight whitespace-normal break-words">
           <InlineMath text={title} />
         </h1>
       </div>
 
-      <div className="flex items-center gap-2 shrink-0 mt-1 flex-wrap justify-end">
+      <div className="flex items-center gap-2 flex-wrap justify-start" role="group" aria-label="笔记本操作">
         <button
           type="button"
           onClick={onCreateNew}
@@ -55,7 +57,7 @@ export function HubHeader({
           type="button"
           onClick={onExport}
           className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full text-xs md:text-jj-13 font-medium bg-[var(--md-sys-color-surface-container-high)] hover:bg-[var(--md-sys-color-surface-container-highest)] border border-[var(--md-sys-color-outline-variant)] transition-colors"
-          title="导出当前笔记本为 JSON 文件"
+          title="导出当前笔记本为 ZIP 归档（.zip）"
         >
           <Upload className="w-3.5 h-3.5 text-[var(--md-sys-color-on-surface-variant)]" />
           <span>导出</span>
@@ -79,6 +81,7 @@ export function HubHeader({
           onClick={onOpenPaste}
           className="p-2 rounded-full bg-[var(--md-sys-color-surface-container-high)] hover:bg-[var(--md-sys-color-surface-container-highest)] border border-[var(--md-sys-color-outline-variant)] transition-colors"
           title="粘贴链接或文本摘录"
+          aria-label="粘贴链接或文本摘录"
         >
           <Plus className="w-3.5 h-3.5" />
         </button>
@@ -106,6 +109,7 @@ export function HubHeader({
             onClick={onRequestDelete}
             className="p-2 rounded-full bg-[var(--md-sys-color-surface-container-high)] hover:bg-red-500/15 text-[var(--md-sys-color-on-surface-variant)] hover:text-red-300 border border-[var(--md-sys-color-outline-variant)] transition-colors"
             title="删除当前笔记本"
+            aria-label="删除当前笔记本"
           >
             <Trash2 className="w-3.5 h-3.5" />
           </button>

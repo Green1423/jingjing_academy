@@ -2,7 +2,11 @@
 import type { CanvasDocument, PermissionPreset } from '@/types/models';
 import * as api from '@/api/kernel';
 import { syncWorkingStageIntoSession } from '../documentHelpers';
-import { patchSessionViewState } from '../sessionViewState';
+import {
+  captureSessionViewState,
+  patchSessionViewState,
+  withSessionViewState,
+} from '../sessionViewState';
 import type { AcademyStore } from '../types';
 import type { StoreActionContext } from '../actionContext';
 
@@ -39,26 +43,41 @@ export const createDocumentActions = ({ set, get }: StoreActionContext): Pick<
   },
 
   undoDocument: () => {
-    const stack = get().docUndoStack;
+    const state = get();
+    const stack = state.docUndoStack;
     if (stack.length === 0) return;
     const prevDoc = stack[stack.length - 1];
-    const current = get().doc;
+    const current = state.doc;
+    // A history entry only holds user-editable content (AI/Step/stage boundaries clear
+    // the stacks). Re-sync it into the active session's stageData and preserve the
+    // live per-session view state so Undo can never leave the view/canvas out of sync.
+    const synced = syncWorkingStageIntoSession(prevDoc, state.activeSessionId);
+    const nextDoc =
+      state.activeSessionId && state.viewMode === 'session'
+        ? withSessionViewState(synced, state.activeSessionId, captureSessionViewState(state))
+        : synced;
     set({
-      doc: prevDoc,
+      doc: nextDoc,
       docUndoStack: stack.slice(0, -1),
-      docRedoStack: [...get().docRedoStack.slice(-29), current],
+      docRedoStack: [...state.docRedoStack.slice(-29), current],
     });
-    void api.saveDocument(prevDoc);
+    void api.saveDocument(nextDoc);
   },
 
   redoDocument: () => {
-    const stack = get().docRedoStack;
+    const state = get();
+    const stack = state.docRedoStack;
     if (stack.length === 0) return;
-    const nextDoc = stack[stack.length - 1];
-    const current = get().doc;
+    const prevDoc = stack[stack.length - 1];
+    const current = state.doc;
+    const synced = syncWorkingStageIntoSession(prevDoc, state.activeSessionId);
+    const nextDoc =
+      state.activeSessionId && state.viewMode === 'session'
+        ? withSessionViewState(synced, state.activeSessionId, captureSessionViewState(state))
+        : synced;
     set({
       doc: nextDoc,
-      docUndoStack: [...get().docUndoStack.slice(-29), current],
+      docUndoStack: [...state.docUndoStack.slice(-29), current],
       docRedoStack: stack.slice(0, -1),
     });
     void api.saveDocument(nextDoc);

@@ -67,6 +67,179 @@ async fn stored_credentials_are_bound_to_provider_origin() {
 }
 
 #[test]
+fn provider_origin_gate_parses_host_instead_of_prefix_matching() {
+    use url::Url;
+    let trusted = INFERENCE_ORIGIN_DEFAULT;
+
+    for bad in [
+        "http://127.0.0.1.evil.example/v1",
+        "http://127.0.0.1@evil.example/v1",
+        "http://localhost.evil.example/v1",
+        "http://localhost@evil.example/v1",
+        "https://api.deepseek.com.evil.example/v1",
+        "https://api.deepseek.com@evil.example/v1",
+        "http://api.deepseek.com/v1",
+        "https://api.deepseek.com:8443/v1",
+        "http://evil.example/?next=http://127.0.0.1/v1",
+        "ftp://127.0.0.1/v1",
+        "http://user:pass@127.0.0.1:8080/v1",
+    ] {
+        let parsed = Url::parse(bad).unwrap();
+        assert!(
+            !crate::providers::endpoint_matches_trusted_origin(&parsed, trusted),
+            "origin must be rejected: {bad}"
+        );
+    }
+
+    for good in [
+        "http://127.0.0.1/v1",
+        "http://127.0.0.1:8080/v1",
+        "http://127.0.0.2:11434/v1",
+        "http://localhost:8880/v1",
+        "http://LOCALHOST:8080/v1",
+        "http://[::1]:8080/v1",
+        "https://api.deepseek.com/anthropic",
+        "https://api.deepseek.com/models",
+    ] {
+        let parsed = Url::parse(good).unwrap();
+        assert!(
+            crate::providers::endpoint_matches_trusted_origin(&parsed, trusted),
+            "origin must be accepted: {good}"
+        );
+    }
+
+    assert!(same_endpoint_origin(
+        "https://api.deepseek.com/v1/models",
+        "https://api.deepseek.com/anthropic"
+    ));
+    assert!(same_endpoint_origin(
+        "http://127.0.0.1:8080/a",
+        "http://127.0.0.1:8080/b"
+    ));
+    assert!(!same_endpoint_origin(
+        "http://127.0.0.1:8080/a",
+        "http://127.0.0.1:8081/a"
+    ));
+    assert!(!same_endpoint_origin(
+        "https://api.deepseek.com/v1",
+        "http://api.deepseek.com/v1"
+    ));
+    assert!(!same_endpoint_origin(
+        "https://api.deepseek.com.evil.example/v1",
+        "https://api.deepseek.com/v1"
+    ));
+    assert!(!same_endpoint_origin("not a url", "https://api.deepseek.com/v1"));
+}
+
+#[tokio::test]
+async fn stored_credentials_never_go_to_loopback_prefix_lookalikes_or_untrusted_tool_urls() {
+    let tmp = std::env::temp_dir().join(format!("jj_auth_origin_bypass_{}", uuid::Uuid::new_v4()));
+    let manager = CredentialManager::new(tmp.clone());
+    let grant = DeepSeekAccountGrant {
+        version: 1,
+        token: "test-account-token".into(),
+        issuer: PLATFORM_ORIGIN_DEFAULT.into(),
+        email: None,
+        display_name: None,
+    };
+    {
+        let mut cache = manager.memory_cache.write().await;
+        cache.insert(
+            "deepseek_account_grant".into(),
+            serde_json::to_string(&grant).unwrap(),
+        );
+        cache.insert("DEEPSEEK_API_KEY".into(), "test-api-key".into());
+    }
+
+    for bad in [
+        "http://127.0.0.1.evil.example/v1",
+        "http://127.0.0.1@evil.example/v1",
+        "http://localhost.evil.example/v1",
+    ] {
+        let provider_err = manager
+            .authorize_provider("deepseek-account", bad)
+            .await
+            .expect_err("lookalike origin must be rejected for the account provider");
+        assert!(matches!(provider_err, AuthError::OriginMismatch(_)), "{bad}");
+
+        let official_err = manager
+            .authorize_provider("deepseek-official", bad)
+            .await
+            .expect_err("lookalike origin must be rejected for the official provider");
+        assert!(matches!(official_err, AuthError::OriginMismatch(_)), "{bad}");
+
+        let tools_err = manager
+            .authorize_deepseek_tools(bad)
+            .await
+            .expect_err("lookalike origin must be rejected for DeepSeek tools");
+        assert!(matches!(tools_err, AuthError::OriginMismatch(_)), "{bad}");
+    }
+
+    // Legitimate local proxy endpoints over plain loopback HTTP still work.
+    for good in [
+        "http://127.0.0.1:8080/v1",
+        "http://[::1]:8080/v1",
+        "http://localhost:11434/v1",
+    ] {
+        let resolved = manager
+            .authorize_provider("deepseek-account", good)
+            .await
+            .unwrap_or_else(|e| panic!("loopback endpoint {good} should be authorized: {e}"));
+        assert!(resolved
+            .headers
+            .iter()
+            .any(|(k, v)| k == ACCOUNT_TOKEN_HEADER && v == "test-account-token"));
+    }
+    let tools = manager
+        .authorize_deepseek_tools("http://127.0.0.1:8880/v1/tools/tts")
+        .await
+        .unwrap();
+    assert!(tools
+        .iter()
+        .any(|(k, v)| k == ACCOUNT_TOKEN_HEADER && v == "test-account-token"));
+
+    let _ = std::fs::remove_dir_all(tmp);
+}
+
+#[test]
+fn fallback_secret_store_updates_are_atomic_and_preserve_other_keys() {
+    let tmp = std::env::temp_dir().join(format!("jj_auth_fallback_{}", uuid::Uuid::new_v4()));
+    let manager = CredentialManager::new(tmp.clone());
+
+    // Exercise the fallback writer directly so the test is deterministic even when
+    // an OS keyring is available.
+    manager
+        .update_fallback_secret("KEY_ONE", Some("value-one"))
+        .unwrap();
+    manager
+        .update_fallback_secret("KEY_TWO", Some("value-two"))
+        .unwrap();
+    manager.update_fallback_secret("KEY_ONE", None).unwrap();
+    manager.update_fallback_secret("MISSING_KEY", None).unwrap();
+
+    let raw = std::fs::read_to_string(tmp.join(".secrets.json")).unwrap();
+    let map: std::collections::HashMap<String, String> = serde_json::from_str(&raw).unwrap();
+    assert!(!map.contains_key("KEY_ONE"));
+    assert_eq!(map.get("KEY_TWO").map(String::as_str), Some("value-two"));
+
+    let leftovers: Vec<_> = std::fs::read_dir(&tmp)
+        .unwrap()
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".secrets-")
+        })
+        .collect();
+    assert!(
+        leftovers.is_empty(),
+        "atomic writer must not leave temp files behind"
+    );
+    let _ = std::fs::remove_dir_all(tmp);
+}
+
+#[test]
 fn harness_version_uses_package_version_and_keeps_header_name() {
     assert_eq!(HARNESS_VERSION, env!("CARGO_PKG_VERSION"));
     let request = crate::http::with_harness_headers(

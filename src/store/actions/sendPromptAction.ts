@@ -1,10 +1,12 @@
 /** 教学回合 sendPrompt：附件持久化、RuntimeEvent 流处理与回合收尾。（自 useAcademyStore.ts 原样拆分，动作体保持原逻辑） */
 import type {
+  CanvasEdge,
   ChatDrawerItem,
   ComposerAttachment,
   NotebookSource,
   RuntimeEvent,
   StageKind,
+  TeachingMode,
   TurnImageInput,
 } from '@/types/models';
 import { autoLayoutCards, hasCardOverlaps } from '@/utils/canvasLayout';
@@ -33,9 +35,26 @@ import {
   sessionTurnKey,
   syncWorkingStageIntoSession,
 } from '../documentHelpers';
-import { deriveSessionViewState, patchSessionViewState } from '../sessionViewState';
+import {
+  captureSessionViewState,
+  deriveSessionViewState,
+  patchSessionViewState,
+} from '../sessionViewState';
+import { stageToTeachingMode } from '@/utils/sessionArtifacts';
 import type { AcademyStore } from '../types';
 import type { StoreActionContext } from '../actionContext';
+
+/** Stage → matching teaching mode, or null for stages that are not selectable teaching modes. */
+const teachingModeForStage = (stage: StageKind): TeachingMode | null =>
+  stage === 'none' || stage === 'exam' ? null : stageToTeachingMode(stage);
+
+/** `stage_trace_path` highlights exactly one edge (animated); every other edge is cleared. */
+const withHighlightedEdge = (edges: CanvasEdge[], edgeId: string): CanvasEdge[] =>
+  edges.map((edge) => {
+    const active = edge.id === edgeId;
+    if (edge.highlighted === active && edge.animated === active) return edge;
+    return { ...edge, highlighted: active, animated: active };
+  });
 
 /** Internal snapshot of an already-prepared failed turn; re-running it must not re-add bubbles. */
 interface SendPromptRetryState {
@@ -132,6 +151,13 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
     const isViewingOrigin = (s: AcademyStore) =>
       s.doc.id === originNotebookId && s.activeSessionId === originSessionId;
 
+    // Undo safety policy: any AI-origin document change is an undo boundary. History is
+    // cleared (both stacks) so Ctrl+Z can never replay a pre-AI whole-document snapshot
+    // and silently delete the teacher's cards / notes / math construction. Only stacks
+    // that belong to the same notebook are touched.
+    const clearUndoForOrigin = (s: AcademyStore) =>
+      s.doc.id === originNotebookId ? { docUndoStack: [], docRedoStack: [] } : {};
+
     const clearTurnFlags = (s: AcademyStore) => {
       const nextRunning = { ...s.runningTurns };
       delete nextRunning[turnKey];
@@ -205,6 +231,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
           streamingMsgByTurn: { ...s.streamingMsgByTurn, [turnKey]: assistantId },
           // Reset per-turn bubble tracker so the new step's narration is NEVER blocked by Step N-1's bubble!
           focusBubbleByTurn: { ...s.focusBubbleByTurn, [turnKey]: null },
+          ...clearUndoForOrigin(s),
           ...(viewing
             ? {
                 isRunning: true,
@@ -425,20 +452,38 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
             }
             const inferred = inferStageFromTool(ev.name);
             if (inferred) {
+              const inferredMode = teachingModeForStage(inferred);
               if (isViewingOrigin(get())) {
                 const sess = (get().doc.sessions ?? []).find((s) => s.id === originSessionId);
                 if (!sess || sess.activeStage === 'none') {
                   get().launchStageForSession(inferred);
                 }
               } else if (get().doc.id === originNotebookId && originSessionId) {
+                // Background turn: keep activeStage AND teachingMode in lockstep on the
+                // origin session so the later full-doc save cannot overwrite the backend's
+                // persisted launched mode and leave the session with the wrong tools/skill.
                 set((s) => ({
+                  ...clearUndoForOrigin(s),
                   doc: {
                     ...s.doc,
-                    sessions: (s.doc.sessions ?? []).map((sess) =>
-                      sess.id === originSessionId && sess.activeStage === 'none'
-                        ? { ...sess, activeStage: inferred }
-                        : sess,
-                    ),
+                    sessions: (s.doc.sessions ?? []).map((sess) => {
+                      if (sess.id !== originSessionId) return sess;
+                      if (sess.activeStage === 'none') {
+                        return {
+                          ...sess,
+                          activeStage: inferred,
+                          ...(inferredMode ? { teachingMode: inferredMode } : {}),
+                        };
+                      }
+                      if (
+                        sess.activeStage === inferred &&
+                        inferredMode &&
+                        sess.teachingMode !== inferredMode
+                      ) {
+                        return { ...sess, teachingMode: inferredMode };
+                      }
+                      return sess;
+                    }),
                   },
                 }));
               }
@@ -494,6 +539,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                 const updatedTitle = eff.document.title || s.doc.title;
                 if (s.activeSessionId === originSessionId) {
                   return {
+                    ...clearUndoForOrigin(s),
                     focusTargetCardId: eff.focusTargetId || s.focusTargetCardId,
                     notebooks: s.notebooks.map((n) =>
                       n.id === s.doc.id ? { ...n, title: updatedTitle } : n,
@@ -531,6 +577,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                 // User navigated to Hub or another session in the same notebook:
                 // persist the stage snapshot directly inside originSessionId without clobbering current view!
                 return {
+                  ...clearUndoForOrigin(s),
                   notebooks: s.notebooks.map((n) =>
                     n.id === s.doc.id ? { ...n, title: updatedTitle } : n,
                   ),
@@ -598,6 +645,52 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
               set((s) =>
                 isViewingOrigin(s) ? { focusTargetCardId: eff.targetCardId } : {},
               );
+            } else if (eff.kind === 'trace-path') {
+              // Backend `stage_trace_path` sets exactly one edge highlighted+animated and
+              // emits only this effect (no CanvasMutated), so mirror it into the store's
+              // working copy / origin session stageData or the next full-doc save wipes it.
+              set((s) => {
+                if (s.doc.id !== originNotebookId) return {};
+                if (isViewingOrigin(s)) {
+                  const nextDoc = syncWorkingStageIntoSession(
+                    {
+                      ...s.doc,
+                      revision: s.doc.revision + 1,
+                      edges: withHighlightedEdge(s.doc.edges, eff.edgeId),
+                    },
+                    originSessionId,
+                  );
+                  return {
+                    ...clearUndoForOrigin(s),
+                    doc:
+                      originSessionId && s.viewMode === 'session'
+                        ? patchSessionViewState(
+                            nextDoc,
+                            originSessionId,
+                            captureSessionViewState(s),
+                          )
+                        : nextDoc,
+                  };
+                }
+                if (!originSessionId) return {};
+                return {
+                  ...clearUndoForOrigin(s),
+                  doc: {
+                    ...s.doc,
+                    sessions: (s.doc.sessions ?? []).map((sess) =>
+                      sess.id === originSessionId && sess.stageData
+                        ? {
+                            ...sess,
+                            stageData: {
+                              ...sess.stageData,
+                              edges: withHighlightedEdge(sess.stageData.edges, eff.edgeId),
+                            },
+                          }
+                        : sess,
+                    ),
+                  },
+                };
+              });
             } else if (eff.kind === 'step-committed') {
               if (isViewingOrigin(get())) {
                 const sess = (get().doc.sessions ?? []).find((s) => s.id === originSessionId);
@@ -667,6 +760,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                   };
                   return {
                     ...patched,
+                    ...clearUndoForOrigin(s),
                     focusBubbleByTurn: { ...s.focusBubbleByTurn, [turnKey]: stableBubble },
                     isThinking: false,
                     ...viewPatch,
@@ -678,6 +772,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                 }
                 return {
                   ...patched,
+                  ...clearUndoForOrigin(s),
                   doc: {
                     ...patched.doc,
                     sessions: (patched.doc.sessions ?? []).map((sess) => {
@@ -721,12 +816,18 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
               if (isViewingOrigin(get())) {
                 get().launchStageForSession(eff.stage, eff.reason);
               } else if (!isExamStage && get().doc.id === originNotebookId && originSessionId) {
+                const nextMode = teachingModeForStage(eff.stage);
                 set((s) => ({
+                  ...clearUndoForOrigin(s),
                   doc: {
                     ...s.doc,
                     sessions: (s.doc.sessions ?? []).map((sess) =>
                       sess.id === originSessionId
-                        ? { ...sess, activeStage: eff.stage }
+                        ? {
+                            ...sess,
+                            activeStage: eff.stage,
+                            ...(nextMode ? { teachingMode: nextMode } : {}),
+                          }
                         : sess,
                     ),
                   },
@@ -864,6 +965,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
               return {
                 ...patched,
                 ...clearTurnFlags(s),
+                ...clearUndoForOrigin(s),
                 ...(syncedBubble
                   ? { focusBubbleByTurn: { ...s.focusBubbleByTurn, [turnKey]: syncedBubble } }
                   : {}),
@@ -915,6 +1017,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
             if (isAbortErrorMessage(ev.message)) {
               set((s) => ({
                 ...clearTurnFlags(s),
+                ...clearUndoForOrigin(s),
                 ...(isViewingOrigin(s)
                   ? { isRunning: false, isThinking: false, streamingAssistantId: null }
                   : {}),
@@ -940,6 +1043,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
               return {
                 ...patched,
                 ...clearTurnFlags(s),
+                ...clearUndoForOrigin(s),
                 ...(isViewingOrigin(s)
                   ? {
                       isRunning: false,
@@ -971,6 +1075,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
       if (isAbortErrorMessage(msg)) {
         set((s) => ({
           ...clearTurnFlags(s),
+          ...clearUndoForOrigin(s),
           ...(isViewingOrigin(s)
             ? { isRunning: false, isThinking: false, streamingAssistantId: null }
             : {}),
@@ -984,6 +1089,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
         return {
           ...patched,
           ...clearTurnFlags(s),
+          ...clearUndoForOrigin(s),
           ...(isViewingOrigin(s)
             ? {
                 isRunning: false,

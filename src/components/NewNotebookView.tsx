@@ -5,8 +5,10 @@ import {
   FileText,
   FileUp,
   FolderOpen,
+  Loader2,
   MessageSquarePlus,
   Plus,
+  Sparkles,
   X,
 } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
@@ -42,6 +44,14 @@ export const NewNotebookView: React.FC = () => {
   const [srcContent, setSrcContent] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // 用户已提供的有效输入：名称、资料（含尚未点「加入资料列表」的粘贴框内容）或学习要求。
+  // 只要其中任意一项存在，就允许空着要求框创建；全部为空时禁用主按钮并说明原因。
+  const hasWizardContent =
+    notebookName.trim().length > 0 ||
+    requirement.trim().length > 0 ||
+    (startMode === 'materials' &&
+      (pickedAttachments.length > 0 || sources.length > 0 || srcContent.trim().length > 0));
 
   const handlePickNativeFiles = () => {
     fileInputRef.current?.click();
@@ -90,6 +100,7 @@ export const NewNotebookView: React.FC = () => {
     if (submitting) return;
     const allAttachments =
       startMode === 'materials' ? [...pickedAttachments, ...attachments] : attachments;
+    if (!hasWizardContent && allAttachments.length === 0) return;
     const finalSources = [...sources];
     if (startMode === 'materials' && srcContent.trim()) {
       finalSources.push({
@@ -138,7 +149,7 @@ export const NewNotebookView: React.FC = () => {
               </div>
               <h1 className="text-2xl md:text-3xl font-semibold tracking-tight">新建笔记本</h1>
               <p className="text-xs md:text-jj-13-5 text-[var(--md-sys-color-on-surface-variant)]">
-                选择起点方式并输入目标，「系统学习管家」将立即为你初始化笔记本首页的学习进度与重点课程
+                选择起点方式并填写名称、资料或学习目标；也可以直接创建，稍后再告诉「系统学习管家」你的学习方向
               </p>
             </div>
             {notebooks.length > 0 && (
@@ -147,6 +158,7 @@ export const NewNotebookView: React.FC = () => {
                 onClick={openNotebookHub}
                 className="p-2 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]"
                 title="返回"
+                aria-label="返回"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -303,6 +315,7 @@ export const NewNotebookView: React.FC = () => {
                           setPickedAttachments((prev) => prev.filter((x) => x.id !== att.id))
                         }
                         className="p-1 rounded-full hover:text-red-400"
+                        aria-label={`移除 ${att.name}`}
                       >
                         <X className="w-3 h-3" />
                       </button>
@@ -321,6 +334,7 @@ export const NewNotebookView: React.FC = () => {
                         type="button"
                         onClick={() => setSources((prev) => prev.filter((x) => x.id !== s.id))}
                         className="p-1 rounded-full hover:text-red-400"
+                        aria-label={`移除 ${s.title}`}
                       >
                         <X className="w-3 h-3" />
                       </button>
@@ -341,11 +355,41 @@ export const NewNotebookView: React.FC = () => {
             onChange={setRequirement}
             onSubmit={handleSubmit}
             isRunning={submitting}
+            showTelemetry={false}
+            showPermissionPreset={false}
+            allowEmptySubmit={hasWizardContent}
             placeholder={
               startMode === 'materials'
                 ? '告诉学习管家你希望基于这些资料怎么规划学习（例：先帮我梳理核心框架，安排进度和抽查计划）...'
                 : '告诉学习管家你对这个新笔记本的要求（例：从零学深度学习，希望规划路线并先开一节直觉入门）...'
             }
+            renderFooterAction={({ submit, canSubmit, isRunning }) => (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                <p
+                  id="new-notebook-submit-hint"
+                  className="text-jj-11-5 leading-relaxed text-[var(--md-sys-color-on-surface-variant)]"
+                >
+                  {hasWizardContent
+                    ? '可直接创建笔记本；也可以先在上方补充学习要求。'
+                    : '填写笔记本名称、添加学习资料，或输入学习要求后即可创建。'}
+                </p>
+                <button
+                  type="button"
+                  data-testid="new-notebook-create"
+                  disabled={!canSubmit}
+                  aria-describedby="new-notebook-submit-hint"
+                  onClick={submit}
+                  className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full text-xs md:text-jj-13 font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed transition-opacity shadow-sm shrink-0"
+                >
+                  {isRunning ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Sparkles className="w-4 h-4" />
+                  )}
+                  <span>{isRunning ? '正在创建...' : '创建笔记本'}</span>
+                </button>
+              </div>
+            )}
           />
         </div>
       </div>

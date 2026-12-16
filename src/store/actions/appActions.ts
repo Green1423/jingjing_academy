@@ -5,7 +5,14 @@ import * as api from '@/api/kernel';
 import { resolveEffortForModel } from '@/components/ReasoningEffortSlider';
 import { withModelBudget } from './configActions';
 import { normalizeDoc } from '../documentHelpers';
-import { THEME_MODE_KEY, THEME_SEED_KEY, writeStoredSetting } from '../storeSettings';
+import {
+  LAST_NOTEBOOK_KEY,
+  THEME_MODE_KEY,
+  THEME_SEED_KEY,
+  forgetLastNotebookId,
+  readStoredSetting,
+  writeStoredSetting,
+} from '../storeSettings';
 import type { AcademyStore } from '../types';
 import type { StoreActionContext } from '../actionContext';
 
@@ -95,8 +102,12 @@ export const createAppActions = ({ set, get }: StoreActionContext): Pick<
       });
 
       if (nbs.length > 0) {
-        const first = nbs[0];
-        const loaded = normalizeDoc(await api.loadNotebook(first.id));
+        // Restore the notebook the learner last worked in (survives Android Back/relaunch);
+        // fall back to the first notebook when the remembered one was deleted or missing.
+        const rememberedId = readStoredSetting(LAST_NOTEBOOK_KEY);
+        const target = nbs.find((n) => n.id === rememberedId) ?? nbs[0];
+        const loaded = normalizeDoc(await api.loadNotebook(target.id));
+        writeStoredSetting(LAST_NOTEBOOK_KEY, target.id);
         set({
           notebooks: nbs,
           doc: { ...loaded, activeConciergeSessionId: null },
@@ -104,6 +115,7 @@ export const createAppActions = ({ set, get }: StoreActionContext): Pick<
           activeSessionId: null,
         });
       } else {
+        forgetLastNotebookId();
         set({
           notebooks: [],
           viewMode: 'new-notebook',

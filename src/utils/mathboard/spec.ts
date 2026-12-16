@@ -559,6 +559,37 @@ export function analyzeMathBoardDependencies(spec: MathBoardSpec): MathBoardDepe
   return { dependsOn, order, cycles, missingRefs };
 }
 
+/**
+ * Ids that must be removed together when deleting `targetIds`: the existing
+ * targets themselves plus every object that directly or transitively references
+ * a removed id (via from/to, center/through, vertices, construct refs or
+ * measure/angle refs). Mirrors the Rust `mathboard_remove` cascade so the UI
+ * never leaves broken references behind. Slider-expression references are not
+ * included (same as Rust: only object-id references cascade).
+ */
+export function collectMathBoardDeleteIds(spec: MathBoardSpec, targetIds: Iterable<string>): Set<string> {
+  const existing = new Set<string>();
+  for (const obj of spec?.objects ?? []) {
+    if (obj && typeof obj.id === 'string' && obj.id) existing.add(obj.id);
+  }
+  const removed = new Set<string>();
+  for (const id of targetIds) {
+    if (existing.has(id)) removed.add(id);
+  }
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const obj of spec?.objects ?? []) {
+      if (!obj || removed.has(obj.id)) continue;
+      if (objectRefs(obj).some((ref) => removed.has(ref))) {
+        removed.add(obj.id);
+        changed = true;
+      }
+    }
+  }
+  return removed;
+}
+
 /** Structural + reference validation (no expression compiler). */
 export interface MathBoardIssue {
   severity: 'error' | 'warning';
@@ -653,6 +684,41 @@ export function topologicalMathBoardObjects(spec: MathBoardSpec): { order: MathB
 // ---------------------------------------------------------------------------
 
 const POINT_LABEL_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+
+/**
+ * Canonical function name used for comparisons and uniqueness checks:
+ * `"f"`, `"f(x)"`, `"f ( x )"` all normalize to `"f"`. Non-matching labels are
+ * returned trimmed unchanged (display labels may still be `f(x)`).
+ */
+export function normalizeFunctionLabel(label: string | null | undefined): string {
+  const text = (label ?? '').trim();
+  const match = /^([A-Za-z_][A-Za-z0-9_]*)\s*\(\s*x\s*\)$/.exec(text);
+  return match ? match[1] : text;
+}
+
+/**
+ * Next free auto function label (f..z skipping reserved/builtin names such as
+ * `i`, `x`, `y`, then f2, f3, ...). Existing labels like `f(x)` reserve `f`.
+ */
+export function nextFunctionLabel(objects: ReadonlyArray<{ kind?: string; label?: string | null }>): string {
+  const used = new Set<string>();
+  for (const obj of objects ?? []) {
+    if (!obj || obj.kind !== 'function') continue;
+    const raw = (obj.label ?? '').trim();
+    if (!raw) continue;
+    used.add(raw);
+    used.add(normalizeFunctionLabel(raw));
+  }
+  // f..z = 21 letters, then f2, f3, ...
+  for (let i = 0; i < 21; i += 1) {
+    const label = String.fromCharCode(102 + i);
+    if (MATHBOARD_RESERVED_IDS.has(label)) continue;
+    if (!used.has(label)) return label;
+  }
+  let n = 2;
+  while (used.has(`f${n}`)) n += 1;
+  return `f${n}`;
+}
 
 export function nextPointLabel(spec: MathBoardSpec): string {
   const used = new Set(spec.objects.filter((o) => o.kind === 'point').map((o) => (o.label ?? '').trim()));

@@ -22,7 +22,7 @@ mod types;
 pub use http::{build_http_client, client_platform_header, ensure_loopback_no_proxy};
 pub use manager::CredentialManager;
 pub use oauth::{constant_time_eq, generate_pkce_pair};
-pub use providers::custom_provider_key_ref;
+pub use providers::{custom_provider_key_ref, same_endpoint_origin};
 pub use secrets::normalize_api_key;
 pub use types::{
     AuthError, AuthStartInfo, AuthStatusView, CustomProviderConfig, DeepSeekAccountGrant,

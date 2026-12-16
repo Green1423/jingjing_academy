@@ -54,16 +54,18 @@ import {
   MATHBOARD_COLOR_LABELS,
   MATHBOARD_KIND_LABELS,
   MATHBOARD_RESERVED_IDS,
+  collectMathBoardDeleteIds,
   createDemoMathBoard,
   createEmptyMathBoard,
   makeMathBoardId,
+  nextFunctionLabel,
   nextPointLabel,
   nextSliderName,
   serializeMathBoardFence,
   validateMathBoard,
   type MathBoardIssue,
 } from '@/utils/mathboard/spec';
-import { validateFunctionExpression } from '@/utils/mathboard/expr';
+import { compileNumericExpression, validateFunctionExpression } from '@/utils/mathboard/expr';
 import {
   groupMathBoardObjects,
   mathBoardObjectEquation,
@@ -72,7 +74,11 @@ import {
 import { MathBoardModeSwitch, type MathBoardDimension } from '@/components/mathboard/MathBoardModeSwitch';
 import { MathBoard3DBridgeContext, type MathBoard3DController } from '@/components/mathboard3d/MathBoard3DBridge';
 import { createEmptyMathBoard3DScene } from '@/utils/mathboard3d/scene';
-import { snapMathBoardToGrid } from '@/utils/mathboard/snap';
+import {
+  MATHBOARD_POINT_EXACT_RADIUS,
+  MATHBOARD_POINT_HIT_RADIUS,
+  snapMathBoardToGrid,
+} from '@/utils/mathboard/snap';
 import { MathBoardEquationInput } from '@/components/mathboard/MathBoardEquationInput';
 import { parseMathBoardEquationInput } from '@/utils/mathboard/equationInput';
 import {
@@ -810,7 +816,7 @@ const Inspector: React.FC<InspectorProps> = ({
       <div className="flex-1 min-h-[110px] overflow-y-auto py-1" data-testid="mb-object-list">
         {spec.objects.length === 0 ? (
           <div className="px-4 py-3 text-jj-11 text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">
-            代数区为空。使用上方「基本对象 / 构造 / 函数与曲线 / 度量」工具组开始作图；对象会按类别列出并显示坐标、方程或定义式。
+            代数区为空。在「工具」标签页选择「基本对象 / 构造 / 函数与曲线 / 度量」工具组开始作图（窄屏可点顶部的「工具 / 代数区」打开）；对象会按类别列出并显示坐标、方程或定义式。
           </div>
         ) : (
           groupMathBoardObjects(spec).map((group) => (
@@ -1309,6 +1315,9 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
   } | null>(null);
   const [contextMenu, setContextMenu] = useState<MathBoardContextMenuData | null>(null);
   const draggingFreePointRef = useRef(false);
+  // Button of the pointerdown that produced the current JSXGraph surface click.
+  // Right-click must only open the context menu; it must never create a point.
+  const surfacePointerButtonRef = useRef(0);
 
   const canvasRef = useRef<MathBoardCanvasHandle>(null);
   const specRef = useRef(spec);
@@ -1381,10 +1390,14 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
   }, [commitSpec]);
 
   const handleSurfaceClick = useCallback((x: number, y: number) => {
+    if (surfacePointerButtonRef.current !== 0) return;
     const activeTool = toolRef.current;
     if (activeTool === 'select') return;
     const canvasHandle = canvasRef.current?.getHandle();
-    const snapped = canvasHandle?.findNearestPointId(x, y) ?? null;
+    // With snapping on, clicking near an existing point targets it (same radius
+    // as the snap preview). With snapping off, only a direct hit on the point
+    // itself reuses it; the wider magnet radius is disabled.
+    let snapped = canvasHandle?.findNearestPointId(x, y, snapEnabled ? undefined : MATHBOARD_POINT_HIT_RADIUS) ?? null;
     const current = specRef.current;
     // Auto-snap (magnet) for click-placed points/vertices: existing points win
     // (handled by findNearestPointId), otherwise snap to the adaptive grid.
@@ -1394,6 +1407,9 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
       const target = snapMathBoardToGrid(x, y, current.viewport);
       clickX = target.x;
       clickY = target.y;
+      // Grid snap may land exactly on an existing point; reuse it instead of
+      // stacking a duplicate point on the same coordinates (matches preview).
+      snapped = canvasHandle?.findNearestPointId(clickX, clickY, MATHBOARD_POINT_EXACT_RADIUS) ?? null;
     }
 
     if (activeTool === 'point') {
@@ -1469,19 +1485,9 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
 
   const addFunction = useCallback(() => {
     const current = specRef.current;
-    const usedLabels = new Set(
-      current.objects.filter((o) => o.kind === 'function').map((o) => (o.label ?? '').trim()).filter(Boolean),
-    );
-    let label = '';
-    for (let i = 0; i < 26; i += 1) {
-      const ch = String.fromCharCode(102 + i);
-      if (!usedLabels.has(ch)) { label = ch; break; }
-    }
-    if (!label) {
-      let n = 2;
-      while (usedLabels.has(`f${n}`)) n += 1;
-      label = `f${n}`;
-    }
+    // Canonical labels: existing "f(x)" reserves "f" so we never create a
+    // duplicate displayed name; skips reserved/builtin letters like i/x/y.
+    const label = nextFunctionLabel(current.objects);
     const obj: MathBoardFunction = {
       id: makeMathBoardId('function', objectIdSet(current)),
       kind: 'function',
@@ -1500,7 +1506,7 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
     setSelectedId(obj.id);
     setSidebarTab('algebra');
     maybeOpenSheet();
-    showToast(`已添加函数 ${label}(x) = x^2，可在左侧代数区修改表达式`);
+    showToast(`已添加函数 ${label}(x) = x^2，可在代数区修改表达式`);
   }, [commitSpec, maybeOpenSheet, showToast]);
 
   const addSlider = useCallback(() => {
@@ -1526,7 +1532,7 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
     setSelectedId(obj.id);
     setSidebarTab('algebra');
     maybeOpenSheet();
-    showToast(`已添加滑动条 ${name}（0–5，步长 0.1），可在左侧代数区修改范围与当前值`);
+    showToast(`已添加滑动条 ${name}（0–5，步长 0.1），可在代数区修改范围与当前值`);
   }, [commitSpec, maybeOpenSheet, showToast]);
 
   const handleAddEquation = useCallback((raw: string) => {
@@ -1554,13 +1560,23 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
 
   const deleteObject = useCallback((id: string) => {
     const current = specRef.current;
-    const next = { ...current, objects: current.objects.filter((o) => o.id !== id) };
+    // Cascade delete transitive dependents in one undoable commit (mirrors the
+    // Rust mathboard_remove semantics) so no broken references remain.
+    const removed = collectMathBoardDeleteIds(current, [id]);
+    if (!removed.has(id)) return;
+    const next = { ...current, objects: current.objects.filter((o) => !removed.has(o.id)) };
     specRef.current = next;
-    pendingRefsRef.current = pendingRefsRef.current.filter((r) => r !== id);
+    pendingRefsRef.current = pendingRefsRef.current.filter((r) => !removed.has(r));
     setPendingRefs(pendingRefsRef.current);
     commitSpec(next);
-    setSelectedId((prev) => (prev === id ? null : prev));
-  }, [commitSpec]);
+    setSelectedId((prev) => (prev && removed.has(prev) ? null : prev));
+    const dependentCount = removed.size - 1;
+    showToast(
+      dependentCount > 0
+        ? `已删除该对象及 ${dependentCount} 个依赖对象（可撤销）`
+        : '已删除对象（可撤销）',
+    );
+  }, [commitSpec, showToast]);
 
   const replaceObject = useCallback((nextObj: MathBoardObject) => {
     const current = specRef.current;
@@ -1735,7 +1751,7 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
     showToast(
       next
         ? '已开启自动吸附：点/顶点会吸附到最近已有点或网格'
-        : '已关闭自动吸附：可自由放置点',
+        : '已关闭自动吸附：可自由放置点（不再吸附网格或已有点）',
     );
   }, [showToast, snapEnabled]);
 
@@ -1749,6 +1765,28 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
       const target = snapMathBoardToGrid(worldX, worldY, current.viewport);
       px = target.x;
       py = target.y;
+    }
+    // Guard against duplicates: a grid snap (or a direct call) may land exactly
+    // on an existing point. Select that point instead of stacking a twin on it.
+    const sliderScope: Record<string, number> = {};
+    for (const o of current.objects) {
+      if (o && o.kind === 'slider' && o.name) sliderScope[o.name] = Number.isFinite(o.value) ? o.value : 0;
+    }
+    for (const o of current.objects) {
+      if (!o || o.kind !== 'point' || o.construct) continue;
+      const fx = compileNumericExpression(o.x);
+      const fy = compileNumericExpression(o.y);
+      if (!fx || !fy) continue;
+      const ex = fx(sliderScope);
+      const ey = fy(sliderScope);
+      if (ex === null || ey === null || !Number.isFinite(ex) || !Number.isFinite(ey)) continue;
+      if (Math.abs(ex - px) <= 1e-6 && Math.abs(ey - py) <= 1e-6) {
+        pendingRefsRef.current = [];
+        setPendingRefs([]);
+        setSelectedId(o.id);
+        showToast(`此处已有点 ${o.label?.trim() || ''}，已选中该点（未重复添加）`);
+        return;
+      }
     }
     const point: MathBoardPoint = {
       id: makeMathBoardId('point', objectIdSet(current)),
@@ -1771,14 +1809,21 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
     event.preventDefault();
     event.stopPropagation();
     const handle = canvasRef.current?.getHandle();
-    const objectId = handle?.getObjectIdAtClientPoint(event.clientX, event.clientY) ?? null;
+    const preview = handle?.getSnapPreviewAtClientPoint(event.clientX, event.clientY) ?? null;
+    // A snap-preview point inside the magnet radius must open that point's
+    // object menu (clicking/pressing there also targets the existing point),
+    // never the canvas "add point here" menu that would duplicate it.
+    const snapPointId = preview?.kind === 'point' && preview.pointId &&
+      specRef.current.objects.some((o) => o.id === preview.pointId)
+      ? preview.pointId
+      : null;
+    const objectId = snapPointId ?? handle?.getObjectIdAtClientPoint(event.clientX, event.clientY) ?? null;
     let worldX: number | null = null;
     let worldY: number | null = null;
-    const preview = handle?.getSnapPreviewAtClientPoint(event.clientX, event.clientY) ?? null;
-    if (preview) {
+    if (!objectId && preview) {
       worldX = preview.x;
       worldY = preview.y;
-    } else {
+    } else if (!objectId) {
       try {
         const coords = handle?.getBoard()?.getUsrCoordsOfMouse?.({
           clientX: event.clientX,
@@ -1809,6 +1854,7 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
   }, [is3D]);
 
   const handleCanvasPointerDown = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    surfacePointerButtonRef.current = event.button;
     draggingFreePointRef.current = false;
     if (is3D || event.button !== 0 || toolRef.current !== 'select') return;
     const handle = canvasRef.current?.getHandle();
@@ -2286,7 +2332,7 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
                 <div className="space-y-1">
                   <h3 className="text-sm font-semibold">开始你的第一幅数学作图</h3>
                   <p className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">
-                    在左侧「工具」标签页选择「基本对象 / 构造 / 函数与曲线 / 度量」中的工具，然后点击画板作图；也可以先载入一块示例画板看看效果。「代数区」会同步列出每个对象的坐标、方程与定义式。
+                    在「工具」标签页选择「基本对象 / 构造 / 函数与曲线 / 度量」中的工具，然后点击画板作图；窄屏可点顶部的「工具 / 代数区」打开工具与代数区；也可以先载入一块示例画板看看效果。「代数区」会同步列出每个对象的坐标、方程与定义式。
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center justify-center gap-2">

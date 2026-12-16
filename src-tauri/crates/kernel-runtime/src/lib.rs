@@ -172,7 +172,7 @@ impl Default for RuntimeConfig {
             provider: "deepseek-official".into(),
             model: "deepseek-flash".into(),
             reasoning_effort: ReasoningEffort::Max,
-            prefetch_next_step: true,
+            prefetch_next_step: false,
             proactivity: "gentle".into(),
             teaching_mode: TeachingMode::GeneralChat,
             permission_preset: PermissionPreset::WorkspaceWrite,
@@ -402,6 +402,23 @@ mod tests {
             PermissionPreset::ReadOnlySafe
         );
         let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[test]
+    fn runtime_config_default_disables_prefetch_but_keeps_explicit_legacy_value() {
+        assert!(!RuntimeConfig::default().prefetch_next_step);
+
+        let missing: RuntimeConfig = serde_json::from_str(
+            r#"{"provider":"deepseek-official","model":"deepseek-flash","proactivity":"gentle"}"#,
+        )
+        .unwrap();
+        assert!(!missing.prefetch_next_step);
+
+        let legacy: RuntimeConfig = serde_json::from_str(
+            r#"{"provider":"deepseek-official","model":"deepseek-flash","prefetchNextStep":true,"proactivity":"gentle"}"#,
+        )
+        .unwrap();
+        assert!(legacy.prefetch_next_step);
     }
 
     #[tokio::test]

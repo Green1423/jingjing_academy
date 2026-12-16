@@ -5,6 +5,30 @@ use crate::args::req_str;
 use crate::read_tools;
 use kernel_skills::SkillRegistry;
 use serde_json::Value;
+use std::path::{Path, PathBuf};
+
+/// Imported notebook sources carry untrusted `file_path` values. Only open a
+/// path that canonicalizes to an existing regular file inside the active
+/// notebook workspace (`ctx.workspace_root`); otherwise callers fall back to the
+/// embedded text content / report that the file is unavailable.
+pub(super) fn confined_study_path(workspace_root: &Path, raw_path: &str) -> Option<PathBuf> {
+    if raw_path.trim().is_empty() {
+        return None;
+    }
+    let root = workspace_root.canonicalize().ok()?;
+    let raw = Path::new(raw_path);
+    let candidate = if raw.is_absolute() {
+        raw.to_path_buf()
+    } else {
+        root.join(raw)
+    };
+    let resolved = candidate.canonicalize().ok()?;
+    if resolved.starts_with(&root) && resolved.is_file() {
+        Some(resolved)
+    } else {
+        None
+    }
+}
 
 pub(super) async fn skill(
     args: &Value,
@@ -59,14 +83,15 @@ pub(super) async fn read_study_file(
         )));
     };
 
-    let full_text = if let Some(ref fp) = src.file_path {
-        if src.kind == "note" || src.kind == "code" {
-            std::fs::read_to_string(fp).unwrap_or_else(|_| src.content.clone())
-        } else {
-            src.content.clone()
+    let safe_path = src
+        .file_path
+        .as_deref()
+        .and_then(|fp| confined_study_path(&ctx.workspace_root, fp));
+    let full_text = match safe_path.as_deref() {
+        Some(path) if src.kind == "note" || src.kind == "code" => {
+            std::fs::read_to_string(path).unwrap_or_else(|_| src.content.clone())
         }
-    } else {
-        src.content.clone()
+        _ => src.content.clone(),
     };
 
     let lines: Vec<&str> = full_text.lines().collect();
@@ -124,9 +149,9 @@ pub(super) async fn read_study_file(
             total,
             start + 1,
             end,
-            src.file_path
+            safe_path
                 .as_deref()
-                .map(|p| format!("\n本地路径：{p}"))
+                .map(|p| format!("\n本地路径：{}", p.display()))
                 .unwrap_or_default(),
             slice,
             ann_section,
@@ -182,7 +207,7 @@ pub(super) async fn read_pdf_pages(
             src.title
         )));
     };
-    if !std::path::Path::new(fp).exists() {
+    if confined_study_path(&ctx.workspace_root, fp).is_none() {
         return Err(ToolError::ExecutionFailed(format!(
             "PDF 文件不存在于本地 Vault：`{fp}`"
         )));
@@ -265,4 +290,37 @@ pub(super) async fn notebook_read_state(
         read_tools::execute_notebook_read_state(&doc, &ctx.workspace_root, args),
         None,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::confined_study_path;
+
+    #[test]
+    fn confined_study_path_rejects_host_files_and_traversal() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "jj-tools-confine-{}-{stamp}",
+            std::process::id()
+        ));
+        let workspace = root.join("notebooks").join("nb-test");
+        std::fs::create_dir_all(workspace.join("sources")).unwrap();
+        let inside = workspace.join("sources").join("note.txt");
+        std::fs::write(&inside, "inside").unwrap();
+        let outside = root.join("secret.txt");
+        std::fs::write(&outside, "secret").unwrap();
+
+        assert!(confined_study_path(&workspace, inside.to_string_lossy().as_ref()).is_some());
+        assert!(confined_study_path(&workspace, "sources/note.txt").is_some());
+        assert!(confined_study_path(&workspace, outside.to_string_lossy().as_ref()).is_none());
+        assert!(confined_study_path(&workspace, "../../secret.txt").is_none());
+        assert!(confined_study_path(&workspace, "sources/../../../secret.txt").is_none());
+        assert!(confined_study_path(&workspace, "").is_none());
+        assert!(confined_study_path(&workspace, "sources/missing.txt").is_none());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

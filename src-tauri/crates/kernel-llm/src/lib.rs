@@ -329,11 +329,24 @@ impl LlmRegistry {
                 ("x-api-key".into(), k.to_string()),
             ]
         } else if let Some(existing_id) = provider_id {
+            // Stored credentials are only attached when the probe URL has the exact
+            // origin of the provider's configured/default endpoint. The general
+            // authorization gate also accepts loopback proxies; a renderer-supplied
+            // probe must not redirect stored secrets to another host or local port.
+            let configured = self.resolve_endpoint(existing_id).await;
+            if !kernel_auth::same_endpoint_origin(base_url, &configured) {
+                return Err(LlmError::new(
+                    LlmFailureCode::Auth,
+                    format!(
+                        "Refusing to use stored credentials for `{existing_id}`: probe URL origin does not match the provider's configured endpoint"
+                    ),
+                ));
+            }
             self.auth
                 .authorize_provider(existing_id, base_url)
                 .await
-                .map(|r| r.headers)
-                .unwrap_or_default()
+                .map_err(|e| LlmError::new(LlmFailureCode::Auth, e.to_string()))?
+                .headers
         } else {
             vec![]
         };
@@ -542,5 +555,52 @@ mod tests {
             &mut h3,
         );
         assert!(h3.is_empty());
+    }
+
+    #[tokio::test]
+    async fn probe_rejects_mismatched_origin_before_attaching_stored_credentials() {
+        let tmp = std::env::temp_dir().join(format!("jj_llm_probe_{}", uuid::Uuid::new_v4()));
+        let auth = Arc::new(CredentialManager::new(tmp.clone()));
+        auth.upsert_custom_provider(
+            kernel_auth::CustomProviderConfig {
+                id: "custom-probe-test".into(),
+                name: "Probe Test".into(),
+                protocol: "open-ai-completions".into(),
+                base_url: "https://trusted.example.test/v1".into(),
+                models: vec![],
+                api_key_configured: false,
+            },
+            None,
+        )
+        .await
+        .unwrap();
+        let registry = LlmRegistry::new(Arc::clone(&auth));
+
+        // The listener would observe a connection if the probe proceeded; the saved
+        // provider's configured origin is https://trusted.example.test, so a
+        // caller-supplied loopback URL must be rejected before any request/headers.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let probe_url = format!(
+            "http://127.0.0.1:{}/v1/models",
+            listener.local_addr().unwrap().port()
+        );
+        let err = registry
+            .probe_provider_models(
+                "open-ai-completions",
+                &probe_url,
+                None,
+                Some("custom-probe-test"),
+            )
+            .await
+            .expect_err("a probe URL with a mismatched origin must be rejected");
+        assert!(err.to_string().contains("configured endpoint"), "{err}");
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), listener.accept())
+                .await
+                .is_err(),
+            "rejected probe must not reach the caller-supplied endpoint"
+        );
+
+        let _ = std::fs::remove_dir_all(tmp);
     }
 }

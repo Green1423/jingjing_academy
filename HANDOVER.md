@@ -1,12 +1,12 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：1.0.3-alpha（`package.json` / `tauri.conf.json` / Cargo workspace 三处一致；接手基线版本 0.1.11）
-> 生成日期：2026-12-15
+> 当前版本：1.1.0-rc1（`package.json` / `tauri.conf.json` / Cargo workspace 三处一致；接手基线版本 0.1.11）
+> 生成日期：2026-12-15；最近更新：2026-12-16（§29 全面审计 / 多代理与 Android 平板实测）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
 > 依据：源码通读 + 本机实际构建/测试验证；未做真机 UI、Android 安装包和真实模型调用的端到端验证。
 >
-> 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11–§28 与附录 B 为准。
+> 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11–§29 与附录 B 为准。
 
 ---
 
@@ -1378,14 +1378,84 @@ cargo +stable-x86_64-pc-windows-gnu test --workspace --locked
 
 ---
 
-## 附录 A：Tauri 命令清单（47 个，`src-tauri/src/lib.rs`）
+## 29. 第十九轮：1.1.0-rc1 全面代码审计、多子代理修复与 Android 平板真实体验（2026-12-16）
+
+### 29.1 本轮用户需求与审计组织
+- 用户要求：全面代码审计并优化、定稿 **1.1.0-rc1**、多开子代理、利用已上线的 Android 平板假装真实用户使用后按反馈优化。
+- 六个只读审计子代理（并发）+ 主代理真机体验（报告在 `.tmp/audit-*.md`，`.tmp` 被 gitignore，不提交）：
+  - `audit-flow`：教学流程/状态机（store actions、SessionView/ChatDrawer、Step、事件 switch、会话隔离）。报告 `.tmp/audit-flow.md`。
+  - `audit-rust`：Rust runtime/tools/auth/vault/export、持久化、取消与安全边界。报告 `.tmp/audit-rust.md`。
+  - `audit-math`：数学画板 2D/3D、方程输入、吸附、右键、AI 返图、嵌入与撤销。报告 `.tmp/audit-math.md`。
+  - `audit-android`：Android/平板响应式、Tauri 移动、指针/输入法/返回键/SAF 文件与导出。报告 `.tmp/audit-android.md`。
+  - `audit-data`：vault 导入导出、CSP/capabilities、凭据、依赖、发布工程与版本一致性。报告 `.tmp/audit-data.md`。
+  - `audit-ux`：新手引导、可访问性、文案、空错加载态与对比度。报告 `.tmp/audit-ux.md`。
+- 确认的最高风险：① 命令只读快速判定可被换行/控制符/单 `&` 绕过（P0）；② 已存凭据的 loopback origin 用字符串前缀判断且 `probe_provider_models` 可被任意 `base_url` 带走密钥（P0）；③ 导入笔记本绝对路径可读取工作区外本机文件、ZIP 导入缺上限/回滚（P1）；④ 新手创建无显式提交按钮、IME 选字可能提前发送、平板 Hub 标题被挤成省略号；⑤ Android `content://` 笔记本导入用 `std::fs::read` 失败；⑥ 数学画板方程精度/矩阵构造 DoS/右键重合点/级联删除/3D 返图模式错配；⑦ Step/Undo/后台 teachingMode/草稿串会话/停 TTS；⑧ 平台剩余项：Android Back 层级、正式签名、并发保存与取消链路（未全部修，见 §29.5）。
+
+### 29.2 本轮修复实现（5 个并行实现子代理 + 主代理集成）
+- **安全与 Rust 数据层**（`fix-rust-sec` / `fix-rust-io`）：
+  - `kernel-tools/src/permissions.rs`：只读快速路径拒绝控制字符/换行（`\n`/`\r`/NUL/tab/U+2028 等）及 `; & | > < ` $ ( ) { }` 等 shell 元字符，并加入 `.secrets` 敏感文件名拒绝；正常只读命令保留；新增 3 组测试。
+  - `kernel-auth/src/providers.rs` + `kernel-auth/src/lib.rs`：loopback HTTP 与可信 origin 改为解析 URL 后精确 host/port/scheme 比较（`localhost`/`127.0.0.1`/`::1`，拒绝 userinfo 与 `127.0.0.1.*` 域名）；同时封堵 `authorize_deepseek_tools` 在 origin 失败后落到 `DEEPSEEK_API_KEY` 旁路。
+  - `kernel-llm/src/lib.rs`：`probe_provider_models` 在无草稿 key 且带 `provider_id` 时，只有 `base_url` 与该 provider 配置端点同源才附带已存凭据；否则返回认证错误，测试确认失配地址不会收到连接/密钥。
+  - `kernel-auth/src/secrets.rs`：回退 `.secrets.json` 改为临时文件 + fsync + rename 原子写、Unix 0600、进程内互斥；`prune_fallback_secret` 加 `cfg(not(android/ios))` 消除 Android dead_code warning（Windows 路径不变）。
+  - `kernel-runtime/src/lib.rs`：`RuntimeConfig::default().prefetch_next_step=false`（与 UI 约定一致，显式旧配置仍兼容）。
+  - `kernel-vault` / `kernel-tools/dispatch_read.rs` / `kernel-export` / `src-tauri/src/lib.rs`：材料预览、学习文件/PDF 读取、PPTX 嵌图、ZIP 导入和导出严格将路径 canonicalize 到 notebook workspace 内，拒绝 symlink/`..`/工作区外路径；导出不再嵌入 external 绝对文件；ZIP 输入 128 MB、总解压 256 MB、单文件 64 MB、4096 项、canvas.json 16 MB 上限，使用有界读取避免按 header 预分配；导入在创建 notebook 前校验 id，失败回滚创建的 notebook；Android `import_notebook_file` 改走 fs 插件 `content://` 有界读取（普通路径保持原逻辑）。新增 6 个 Rust 测试。
+- **数学画板**（`fix-math` + 主代理补洞）：
+  - `expr.ts`：AST 标量白名单（拒绝 `range/zeros/ones/matrix/random` 等构造，保留常用标量与单位符号），规范化全角 ASCII/`**`/Unicode 上标。
+  - `equationInput.ts`：线性/隐式方程完整精度序列化（`x+10000000y=0 → -1e-7*x`，不再 6 位舍入成 0）；显式/圆方程圆心迭代细化后再残差门限，大圆心偏移圆正确；拒绝内置名函数名；含滑动条的隐式方程明确拒绝，显式 `y=a*x^2` 保留。
+  - `spec.ts`/`snap.ts`/`engine.ts`/`MathBoardView.tsx`/`MathBoard3DView.tsx`：统一 hit/snap/exact 阈值与函数标签规范化（`f(x)`/`f` 不重复添加）；关闭吸附时同时关闭已有点磁铁与网格；右键/点击/预览统一目标，在已有点附近右键开对象菜单而非新建重合点；新增 2D/3D 传递依赖级联删除 helper（一次可撤销 commit）；窄屏布局文案不写死“左侧”。主代理集成时追加修复：Playwright 菜单回归暴露“点工具下右键空白会先被 JSXGraph down 事件落点再开对象菜单”，在 `MathBoardView` 用 `surfacePointerButtonRef` 记录 pointerdown button，非左键直接忽略 surface click；追加后旧菜单 9/9 回归通过。
+  - `mathboardInspect.ts`：按活跃 `spec.mode` 选择 2D/3D 视图（不再因存在 2D 残留对象误把 3D 当 2D）；空/缺场景给出明确诊断。
+- **教学流程与状态**（`fix-flow`）：
+  - 后台 `open-stage` / 推断 stage 同时更新 origin session 的 `teachingMode`；`trace-path` 事件真正高亮目标 edge；无 owning session 的试题讲评回退 `concierge-exam`（仅对话讲评，不伪造分数）。
+  - 撤销策略：AI 修改（`canvas-mutated`/`step-committed`/`trace-path`/后台 stage）、turn 开始/结束、Step 进入/退出/跳转、切换会话产物与 stage 都清空 undo/redo；`undoDocument/redoDocument` 同步 working stage 与 live viewState，避免 Undo 把 AI/Step 后文档恢复成旧快照。残余：MathBoard 的 pan/zoom 仍可能进入 undo 栈。
+  - 修复切换/创建/回 Hub 时 TTS 停止（`stopSpeaking` 覆盖 openSession/openNotebookHub/selectNotebook/switchStage/enter/exitStepMode/jumpToStep 等）；`SessionView`/`ChatDrawer` 按 `activeSessionId` 重新挂载并重置抽屉草稿；占位文案不再虚假宣称 `/ 调用指令`、`@ 引用`。
+  - 新增 `jj_last_notebook_id`（`storeSettings.ts` + `appActions`/`notebookActions`）：冷启动加载上次笔记本（不存在时回退首个）并仍落在 Hub；创建空白 canvas session 时同步运行时配置与清理 selectiveSkills 的轻量修补。
+- **新手引导 / 可访问性 / 平板布局**（`fix-ux`）：
+  - `UnifiedComposer`：IME 守卫（`compositionstart/end` + `nativeEvent.isComposing` + keyCode 229）阻止中文选字 Enter 提前发送；新增 `allowEmptySubmit`、`renderFooterAction`、`showPermissionPreset`、`showTelemetry` 等向后兼容 props。
+  - `NewNotebookView`：新增可见主按钮 `data-testid="new-notebook-create"`「创建笔记本」（名称/要求/资料任一即可，空表单禁用并说明原因），新建页隐藏高级权限预设与遥测条；文案说明真实流程。
+  - `App.tsx` Toast 改为持久单一 `role=status aria-live=polite aria-atomic=true` live region；`CreateResourceModal` 增加 `role=dialog`/`aria-modal`/标题关联/初始焦点/Tab 焦点循环/Esc 关闭/body 滚动锁/关闭后焦点恢复，并修复文件选择按钮冒泡关闭；`HubHeader` 标题独占整行（可换行）操作组换行到下方，平板/桌面完整显示标题；ProgressSection 浅色对比改用语义 token。
+
+### 29.3 本轮验证（最终集成后）
+- `pnpm exec tsc --noEmit` → exit 0；`pnpm build` → exit 0（构建日志 `.tmp/build-1.1.0rc1.log`）。
+- Rust：`cargo +stable-x86_64-pc-windows-gnu check --workspace --locked --tests` → exit 0、0 warning；`cargo test --workspace --locked` → **136 passed / 0 failed / 2 ignored**（总 138，比 1.0.3 增 12；日志 `.tmp/cargo-check-1.1.0rc1.log`、`.tmp/cargo-test-1.1.0rc1.log`）。最终 Android 目标另加一条 `cfg` 属性后，仅重跑 Android 构建确认 0 Rust warning（主机测试逻辑未变）。
+- 浏览器/纯函数回归（Vite + Playwright，端口均用后关闭）：
+  - `.tmp/math-fix-test.mjs` 20/20，`.tmp/math-fix-browser.mjs` 11/11（精度、白名单、大圆心圆、滑块隐式拒绝、标签、级联删除/undo、右键环/空白网格、AI 3D/2D 返图、窄屏文案）。
+  - `.tmp/ux-110-test.mjs` 21/21（新建 CTA/名或资料可建、IME、Onboarding 隐藏、toast live region、dialog 焦点/Esc/scroll lock、HubHeader 5 种宽度、ZIP tooltip）。
+  - `.tmp/fix-flow-probe.mjs` 24/24（undo/redo 与 stage/viewState 同步、跳转/切会话停 TTS、草稿清空、占位文案、stopSpeaking 调用）。
+  - `.tmp/pw-103-equation.mjs` 10/10；`.tmp/pw-103-menu-snap.mjs` 9/9（集成补洞后重跑）；`.tmp/pw-103-drag-snap.mjs` pass；`.tmp/pw-mathboard-102-verify.mjs` 10/10；`.tmp/pw-103-3d-regression.mjs` 11/11；`.tmp/pw-103-fn-edit.mjs` exit 0。旧 `eqinput-test.mjs` 中少量 1.0.3 行为预期已被 1.1.0 明确修正（见报告），新套件覆盖当前语义。
+- Windows 构建：`pnpm tauri build --no-bundle` exit 0（最终 exe 50,033,344 B；`.tmp/tauri-build-win-1.1.0rc1.log`）；`release/win-ready-1.1.0-rc1/` Medium integrity 下启动 smoke：标题「鲸鲸大学堂」、Responding=True、HasExited=False，随后停止，无残留进程。
+- Linux 构建：WSL `JingjingBuild` rsync + `source /root/jingjing-build-env.sh && pnpm install --frozen-lockfile && pnpm tauri build --target aarch64-unknown-linux-gnu --bundles deb --config tauri.linux-build.json` 生成 deb；`dpkg-deb -f` 验证 Package=jingjing-academy / Version=1.1.0-rc1 / Architecture=arm64，`file` 为 Debian binary package。新增并纳入 git 的 `tauri.linux-build.json` 使该命令在干净 checkout 可复现。
+- Android 构建：临时把 `src-tauri/Cargo.toml` crate-type 扩为 `["staticlib","cdylib","rlib"]` → `pnpm tauri android build --target aarch64 --apk --ci` exit 0，finally 还原 `["rlib"]`；aapt2：package `com.jingjing.academy` / versionName **1.1.0-rc1** / versionCode **1001000** / targetSdk 37 / native-code arm64-v8a；仍为 debug keystore 签名（正式分发前需自建 release keystore）。
+
+### 29.4 1.1.0-rc1 产物与 Android 平板真实体验
+- 产物（`release/` 被 gitignore；旧 1.0.3-alpha 归档到 `.tmp/release-1.0.3-alpha-archive/`）：
+  - `鲸鲸大学堂_1.1.0-rc1_x64_portable.zip` — **19,563,317 B**；SHA256 `BBACB7E015FB365DBF7C72F21D18728CE93D9C8F1EE7D2B17E2D7D73AD0B0A95`；条目 exe 50,033,344 B / WebView2Loader.dll 160,880 B / 使用说明.txt 3,143 B。`release/win-ready-1.1.0-rc1/鲸鲸大学堂.exe` 同样 50,033,344 B，SHA256 `2A825CFD2CD3320589EC620C289FC24B4BA8135F0BB5662B01A3D3BA1ADF9240`。
+  - `JingjingAcademy_1.1.0-rc1_arm64.deb` — **18,004,130 B**；SHA256 `B9F89FD67AB6E019B3A64C6A73821D0E836FDC1E3E7C1850B43E7DC880001A40`。
+  - `鲸鲸大学堂_1.1.0-rc1_arm64.apk` — **76,302,442 B**；SHA256 `ECAE02D4440397562AD0E6EDC6C91F97F7D65E58F817C9DE5315649AFA627660`；versionName 1.1.0-rc1 / versionCode 1001000 / arm64-v8a / debug 证书 / targetSdk 37。
+- 平板（serial 407a2949，OPD2404，Android 17，1600×2560@300dpi，arm64）：`adb -s 407a2949 install -r release/鲸鲸大学堂_1.1.0-rc1_arm64.apk` → Success；`dumpsys package` 复核 versionName=1.1.0-rc1/versionCode=1001000。**未卸载旧 1.0.0-rc3 数据**，旧笔记全部保留。
+- 以真实用户路径在平板操作并反馈/验证：
+  1. 先装 1.0.3-alpha 实测：新建笔记本页没有显式「创建」按钮，要在底部 composer 写目标点击发送；中文 IME 空格式输入曾出现 `Create` 截断/拼音 composition 导致 `Pad QAO如此1` 名称、`y=x^2` 被输入法转成「也许…2」并触发画板中文错误提示（后者是 Gboard 拼音状态而非 app bug）；真实 DeepSeek V4.1 Flash 初始化耗时约 2–3 分钟，界面从「已完成思考」→`notebook_update_overview` 执行中→生成首页进度/重点课程（5+5），但期间仅「正在规划与调度中…」较长时间；Hub 标题被挤成 `Pad QAO如…`；进入数学画板/代数区发现竖屏隐藏左侧栏时 empty-state 仍写「在左侧工具标签页选择」（本轮修复为布局无关文案）。Android Back 退出后重新打开是首个笔记本（本轮修 `jj_last_notebook_id`），而 Back 在弹窗内仍直接退出应用（未修，见 §29.5）。
+  2. 安装 1.1.0-rc1 后：冷启动 Hub 显示在首个笔记本（新 key 尚无）；点选「Pad QAO如此1」后 `am force-stop` 再启动 → 直接回到 Pad QAO 的 Hub（上次笔记本持久化生效）；Hub 标题 `Pad QAO如此1` 完整显示，操作按钮换行到标题下方。新建笔记本页新增可见「创建笔记本」按钮：未填时灰色禁用并显示提示；在名称栏只输入 `110` 后按钮变蓝可点、提示变为「可直接创建笔记本；也可以先在上方补充学习要求」，新手页不显示「工作区命令确认」与测速条（未真实提交该表单，避免再创建测试数据）。真实模型初始化/画板测试数据仍保留自 1.0.3 轮次：`Pad QAO如此1` 及一个导入副本在平板上。
+  3. Android SAF 导出/导入实测（1.1.0-rc1）：Hub 点「导出」→ 系统文件选择器默认文件名 `Pad QAO如此1.jingjing-notebook.zip` →「全部文件」保存 → toast「已导出笔记本「Pad QAO如此1」」；将导出 ZIP 拷入 `/sdcard/Download/JJTest110.zip`，侧栏「导入笔记本」→系统 DocumentsUI →选择 ZIP → toast「已导入笔记本「Pad QAO如此1」」，侧栏出现新建的导入副本且状态保留（证明 `content://` 读取修复在真机生效）。导出时系统文件名把标题中的字母 O 规范成 `QA0` 为 ColorOS 文件管理器行为；`.tmp/jj-110-export.zip` 为本次导出副本。
+  4. 真机截图留档（.tmp）：`jj-pad-now2.png`（1.0.3 初始化完成）、`jj-pad-math-new.png`/`jj-pad-math-algebra.png`/`jj-pad-math-portrait.png`（1.0.3 画板横/竖屏）、`jj-110-newnotebook.png`/`jj-110-newname.png`（1.1.0 新建页按钮与启用）、`jj-110-relaunch-pad.png`（重启回上次笔记本）、`jj-110-export-dialog.png`/`jj-110-import-result.png`（SAF 导出/导入结果）。
+
+### 29.5 本轮未修 / 残余风险（建议后续 rc2 / 1.1.x）
+- **并发保存与持久化错误**：`set_document`/后台 turn 的整份文档 last-write-wins、持久化失败吞掉（`let _ = save_notebook`、`save_document` 固定 Ok）、多文件保存无事务、压缩 stale snapshot、`reset_conversation` 全局清 session state 仍在；本轮未动（风险高，需专项设计与迁移测试）。建议 rc2 前优先处理。
+- **取消/等待链路**：approval/ask_user/命令等待不接 cancellation token，旧 turn 仍可写回；Android 嵌入式 Python 超时只弃接收者，线程可能常驻；SSE 无 finish 标记/末帧坏 JSON 仍可能当完成。审计报告 `.tmp/audit-rust.md`。
+- **Step/流程**：F1 Step 时间回溯后 reopen 的 canvas 恢复差异、F2 pending AskUser/approval/handover 跨 Hub/切换丢失或冷启动残留、F5 快照缺 mindmap/slide/notes、F9 retry 遗留工具行、F11 部分 switch/creation 未完整同步配置未修；undo 对 MathBoard pan/zoom 仍可能污染历史。详见 `.tmp/audit-flow.md`。
+- **Android 平台**：系统 Back 尚无逐层关闭弹窗/输入法/抽屉（会退出 Activity）；正式发布需 release keystore（当前 debug 签名）；`usesCleartextTraffic=true` 未按 release 收紧；平板竖屏下 MathBoard/3D 空间紧张（3D 情况未在此轮重测），StepControlBar 固定底部与数学画板完成浮条重叠未修；PDF 导出在 Android 侧无系统打印适配器，code 仅 window.print() 可能静默无效（本轮未真机验证/修复）。
+- **Web/依赖加固**：CSP `img-src https:` 允许外链图片、capabilities 仍授予未使用的 `opener:default`、katex 依赖 advisory（lockfile 仍可能有 <0.18.2 版本，尚未 pnpm override），`pnpm audit` 未复跑；`HANDOVER` 中旧命令清单保留历史，本轮已把附录 A 更新查证。详细 P2/P3 见 `.tmp/audit-data.md`、`.tmp/audit-android.md`、`.tmp/audit-ux.md`。
+- **验证边界**：1.1.0-rc1 未重跑真实 DeepSeek 长对话/真实模型端到端（真实模型创建笔记本只在 1.0.3 平板轮次实测过；本轮修改了流程/工具/提示相关状态，建议发布前再跑一次真模型）；Linux ARM64 为 WSL 交叉构建+dpkg/file 校验，未在 arm64 Linux 实机运行；Windows 仅启动 smoke，未重新逐项手测；Android 导入后新建副本与导出文件为测试数据，留在平板供复查。WSL 构建 wrapper 的 PowerShell 作业码为 1，但产物完整生成并经 dpkg-deb/file 验证，疑似 WSL/pipeline 退出码噪声。
+
+---
+
+## 附录 A：Tauri 命令清单（49 个，`src-tauri/src/lib.rs`）
 
 - 认证/Provider（14）：`get_auth_status`、`set_api_key`、`set_dsh_compat`、`set_opencode_base_url`、`start_deepseek_sign_in`、`cancel_deepseek_sign_in`、`sign_out_deepseek`、`test_provider_connection`、`test_web_search`、`list_models`、`probe_provider_models`、`list_custom_providers`、`upsert_custom_provider`、`delete_custom_provider`
 - 运行时配置/遥测（3）：`get_runtime_config`、`get_telemetry`、`update_runtime_config`
 - Vault/资料（12）：`list_notebooks`、`load_notebook`、`create_notebook`、`delete_notebook`、`save_document`、`get_vault_path`、`list_skills`、`extract_uploaded_file`、`load_study_material_view`、`save_study_material_annotations`、`import_study_files`、`save_uploaded_study_material`
 - Agent/会话（11）：`run_agent_turn`、`run_concierge_turn`、`cancel_agent_turn`、`reset_conversation`、`compact_session`、`clear_session_state`、`ask_region_pin`、`set_permission_preset`、`resolve_command_approval`、`resolve_ask_user`、`resolve_visual_inspect`
 - 语音（6）：`get_speech_config`、`update_speech_config`、`get_speech_cache_stats`、`clear_speech_cache`、`transcribe_audio`、`synthesize_speech`
-- 导出（1）：`export_artifact`
+- 导出/笔记本归档（3）：`export_artifact`、`export_notebook_file`、`import_notebook_file`
 
 ## 附录 B：关键文件速查
 

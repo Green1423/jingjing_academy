@@ -1,4 +1,4 @@
-﻿import {
+import {
   forwardRef,
   useCallback,
   useEffect,
@@ -56,6 +56,7 @@ import {
   MATHBOARD3D_MAX_ZOOM,
   MATHBOARD3D_MIN_ZOOM,
   appendDefaultMathBoard3DObject,
+  collectMathBoard3DDeleteIds,
   createDemoMathBoard3DScene,
   defaultMathBoard3DColor,
   describeMathBoard3DObject,
@@ -1011,8 +1012,12 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
 
     const deleteObject = useCallback((id: string) => {
       const current = sceneRef.current;
-      commitScene({ ...current, objects: current.objects.filter((o) => o.id !== id) });
-      setSelectedId((prev) => (prev === id ? null : prev));
+      // Cascade to dependent segments/polygons/spheres/cylinders/cones so no
+      // dangling point references remain.
+      const removed = collectMathBoard3DDeleteIds(current, [id]);
+      if (!removed.has(id)) return;
+      commitScene({ ...current, objects: current.objects.filter((o) => !removed.has(o.id)) });
+      setSelectedId((prev) => (prev && removed.has(prev) ? null : prev));
     }, [commitScene]);
 
     const cycleColor = useCallback((obj: MathBoard3DObject) => {
@@ -1227,7 +1232,7 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
                   <div className="space-y-1">
                     <h3 className="text-sm font-semibold">从三维图形开始</h3>
                     <p className="text-jj-11 leading-relaxed text-[var(--md-sys-color-on-surface-variant)]">
-                      在左侧「工具」标签里添加点、线段、多边形、长方体、球、圆柱、圆锥与 z = f(x, y) 曲面；拖动空白处旋转视图，滚轮缩放。也可以先载入示例场景看看效果。
+                      在「工具」标签里添加点、线段、多边形、长方体、球、圆柱、圆锥与 z = f(x, y) 曲面；拖动空白处旋转视图，滚轮缩放。也可以先载入示例场景看看效果。
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center justify-center gap-2">
