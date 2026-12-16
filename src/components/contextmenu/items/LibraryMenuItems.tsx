@@ -77,6 +77,7 @@ interface SourceMenuItemsProps {
   onClose: () => void;
   showToast: (message: string) => void;
   openMaterialViewer: (sourceId: string) => void;
+  openConciergeSession: (id: string) => void;
   sendConciergePrompt: (prompt: string) => Promise<void>;
   deleteNotebookSource: (sourceId: string) => void;
 }
@@ -86,6 +87,7 @@ export function SourceMenuItems({
   onClose,
   showToast,
   openMaterialViewer,
+  openConciergeSession,
   sendConciergePrompt,
   deleteNotebookSource,
 }: SourceMenuItemsProps) {
@@ -107,6 +109,9 @@ export function SourceMenuItems({
       <ContextMenuItem
         icon={<Sparkles className="w-3.5 h-3.5 text-[var(--md-sys-color-tertiary)] shrink-0" />}
         onClick={() => {
+          // This explicit command belongs to 教务处 even when the user is
+          // currently viewing another concierge thread (e.g. 系统).
+          openConciergeSession('concierge-academic');
           void sendConciergePrompt(
             `请基于学习资料《${target.title}》（sourceId: ${target.sourceId}），为我布置一个专门的学习会话进行精读与笔记整理。`,
           );

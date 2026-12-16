@@ -59,15 +59,22 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
     set((s) => {
       const ck = conciergeTurnKey(s.doc.id, id);
       const exists = (s.doc.conciergeSessions ?? []).some((c) => c.id === id);
+      const isFixedConcierge =
+        id === 'concierge-academic' || id === 'concierge-exam' || id === 'concierge-system';
       const nextList =
-        exists || (id !== 'concierge-academic' && id !== 'concierge-exam')
+        exists || !isFixedConcierge
           ? s.doc.conciergeSessions
           : [
               ...(s.doc.conciergeSessions ?? []),
               {
                 id,
-                title: id === 'concierge-exam' ? '命题老师' : '教务处',
-                isSystem: false,
+                title:
+                  id === 'concierge-exam'
+                    ? '命题老师'
+                    : id === 'concierge-system'
+                      ? '系统'
+                      : '教务处',
+                isSystem: id === 'concierge-system',
                 messages: [],
                 updatedAt: new Date().toISOString(),
               },
@@ -160,12 +167,14 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
       }
     }
 
-    // The exam-setter teacher has its own fixed thread. Everything else stays
-    // in the fixed 「教务处」 Study Concierge (`concierge-academic`).
+    // Each visible concierge thread keeps its own conversation. The Hub
+    // composer on the dashboard (no active concierge thread) is the only
+    // entry point that defaults to 「教务处」; an open 系统 / 命题老师 thread
+    // must send to that thread instead of being rerouted to 教务处.
     const activeCid = get().doc.activeConciergeSessionId;
     const targetCid =
-      retryState?.conciergeSessionId ??
-      (activeCid === 'concierge-exam' ? 'concierge-exam' : 'concierge-academic');
+      retryState?.conciergeSessionId ?? activeCid ?? 'concierge-academic';
+    const targetIsSystem = targetCid === 'concierge-system';
     if (!retryState) {
       set((s) => {
         if (s.doc.id !== originNotebookId) return {};
@@ -176,8 +185,13 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
               ...(s.doc.conciergeSessions ?? []),
               {
                 id: targetCid,
-                title: targetCid === 'concierge-exam' ? '命题老师' : '教务处',
-                isSystem: false,
+                title:
+                  targetCid === 'concierge-exam'
+                    ? '命题老师'
+                    : targetIsSystem
+                      ? '系统'
+                      : '教务处',
+                isSystem: targetIsSystem,
                 messages: [],
                 updatedAt: nowIso,
               },
@@ -447,7 +461,7 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
         {
           notebookId: originNotebookId,
           conciergeSessionId: targetCid,
-          isSystem: false,
+          isSystem: targetIsSystem,
           assistantMsgId: assistantId,
           images: resolvedImages.length > 0 ? resolvedImages : null,
         },

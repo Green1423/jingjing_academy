@@ -40,6 +40,11 @@ impl AcademyRuntime {
                     "concierge-academic".into()
                 }
             });
+        // The fixed 系统 thread is always a system-concierge turn, even when
+        // a user opens it manually and sends a message from the Hub composer.
+        // Keep the prompt, tool-approval policy and persistence semantics tied
+        // to the thread itself instead of trusting only the caller's flag.
+        let is_system = resolve_concierge_is_system(is_system, &effective_cid);
         let is_exam_teacher = effective_cid == "concierge-exam";
         let turn_key = concierge_turn_key(&origin_doc_id, Some(&effective_cid));
 
@@ -569,5 +574,24 @@ impl AcademyRuntime {
                 lesson_completed: false,
             })
             .await;
+    }
+}
+
+/// The fixed 系统 thread must always use system-concierge semantics, even when
+/// the user manually opens it instead of an automatic background sync.
+fn resolve_concierge_is_system(requested_system: bool, effective_cid: &str) -> bool {
+    requested_system || effective_cid == "concierge-system"
+}
+
+#[cfg(test)]
+mod concierge_routing_tests {
+    use super::resolve_concierge_is_system;
+
+    #[test]
+    fn system_thread_keeps_system_semantics_when_opened_manually() {
+        assert!(resolve_concierge_is_system(false, "concierge-system"));
+        assert!(!resolve_concierge_is_system(false, "concierge-academic"));
+        assert!(!resolve_concierge_is_system(false, "concierge-exam"));
+        assert!(resolve_concierge_is_system(true, "concierge-system"));
     }
 }

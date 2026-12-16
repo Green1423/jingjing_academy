@@ -100,6 +100,7 @@ export function ContextMenuContent({ target, controller }: ContextMenuContentPro
           onClose={closeMenu}
           showToast={store.showToast}
           openMaterialViewer={store.openMaterialViewer}
+          openConciergeSession={store.openConciergeSession}
           sendConciergePrompt={store.sendConciergePrompt}
           deleteNotebookSource={store.deleteNotebookSource}
         />

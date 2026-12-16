@@ -1,12 +1,12 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：1.0.0-rc4（`package.json` / `tauri.conf.json` / Cargo workspace 三处一致；接手基线版本 0.1.11）
+> 当前版本：1.0.0-rc5（`package.json` / `tauri.conf.json` / Cargo workspace 三处一致；接手基线版本 0.1.11）
 > 生成日期：2026-12-15
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
 > 依据：源码通读 + 本机实际构建/测试验证；未做真机 UI、Android 安装包和真实模型调用的端到端验证。
 >
-> 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11–§23 与附录 B 为准。
+> 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11–§24 与附录 B 为准。
 
 ---
 
@@ -1118,6 +1118,47 @@ cargo +stable-x86_64-pc-windows-gnu test --workspace --locked
 - 仍未集成地图/路径图（需 geo 数据）、custom、3D/GL、词云等；PPTX 仍 raw fence；Android `import_notebook_file` content URI 读取未修。
 - 低完整性启动问题根源是 DSH 工作区环境 ACL，不是可随代码修复的产品崩溃；交付的 ready 目录与解压到普通文件夹已规避。不要为了省事给整个工作区设置 Medium。
 - rc4 APK 未设备安装（平板断开）；Windows 只做了 ready 目录的真实窗口 smoke（未再测从普通用户桌面解压 zip 的完整流程，但 D:\Temp 早期复制样本 rc3 已成功且完整性级别相同）；Linux 未真机；真实模型/语音端到端未回归。
+
+---
+
+## 24. 第十四轮：学习管家会话路由、PDF 连续懒滚动与 1.0.0-rc5（2026-12-16）
+
+### 24.1 学习管家对话只落对应会话；仅主页对话框默认教务处
+- 旧路由 bug：`sendConciergePromptImpl` 使用 `targetCid = retryState?.conciergeSessionId ?? (activeCid === 'concierge-exam' ? 'concierge-exam' : 'concierge-academic')`，把所有非命题老师的管家线程（系统、系统手动打开、旧动态线程）都写进 `concierge-academic`；同时 `runConciergeTurn` 的 options 硬编码 `isSystem:false`，即使会话 id 是 `concierge-system` 也会以教务处角色回复并持久化。
+- 修复（`src/store/actions/conciergeActions.ts`）：
+  - `targetCid = retryState?.conciergeSessionId ?? doc.activeConciergeSessionId ?? 'concierge-academic'`。只有 Hub 仪表盘没有打开任何线程（`activeConciergeSessionId == null`）时底部对话框才发教务处；打开「系统」「教务处」「命题老师」时分别写入对应线程；重试仍沿用原线程 id。
+  - `api.runConciergeTurn` 的 `isSystem: targetCid === 'concierge-system'`。创建缺失线程时正确给 system 线程 `title:'系统', isSystem:true`（教务处/命题老师不变）；`openConciergeSession` 也允许创建缺失的固定 system 线程（三个固定 id：concierge-academic / concierge-exam / concierge-system）。
+  - 上下文菜单「让教务处布置精读会话」不依赖当前线程：SourceMenuItems 新增 `openConciergeSession` prop（由 ContextMenuContent 注入 `store.openConciergeSession`），点击先 `openConciergeSession('concierge-academic')` 再 `sendConciergePrompt`。StudyConciergeCard 的「布置测试卷」/ExamBank/ExamCollection 继续先开放 exam 线程再 send；首页其他快捷意图在主页（无 activeCid）下自然走 academic。
+- Rust 兜底（`kernel-runtime/src/concierge.rs`）：新增 `resolve_concierge_is_system(requested, effective_cid) = requested || effective_cid == 'concierge-system'`，在 `run_concierge_turn` 计算 effective_cid 后统一用于系统提示词/is_system 的业务和持久化语义；单测 `system_thread_keeps_system_semantics_when_opened_manually` 覆盖手动打开系统线程仍按系统管家处理，非系统（教务处/命题老师）不误判。
+- 浏览器预览 store 验证（`.tmp/pw-concierge-routing-rc5.mjs`）：`openConciergeSession('concierge-system')` 后发送「系统会话测试消息」→ 仅 `concierge-system` 多出该 user 消息，academic 没有；`startNewConciergeSession()`（无 activeCid=主页）发「主页对话框测试」→ 仅 `concierge-academic` 收到；`openConciergeSession('concierge-exam')` 发「命题老师测试」→ 仅 `concierge-exam` 收到；无 pageerror。Tauri 真实模型对话未端到端验证（浏览器预览无 Tauri）。
+
+### 24.2 PDF 阅读器：连续上下滚动、页间隙、动态渲染与加载圈
+- 改动 `src/components/MaterialViewerModal.tsx`，新增 `src/components/pdf/usePdfLazyPages.ts`（hook 管理懒加载/渲染任务）；未改 `pdfEngine.ts`/`InkSvgOverlay`。
+- **连续滚动/不成环**：PDF-only 在 `viewportScrollRef` 内按顺序渲染全部 `pdfDoc.numPages` 个 page wrapper，`flex-col items-center gap-6 md:gap-8`（8 页测试实测每一段间隙都是 32px），纸面圆角/阴影/页码角标；自然上下滚动，不做首尾循环。底部导航对 PDF 的「上一页/下一页」只把相邻页 `scrollIntoView`，在首/尾 disabled 且不会环绕（测试强点尾部 disabled 后 scrollTop 不变），并显示「第 x / N 页 · 上下滚动浏览」；docx/pptx 仍用原单 section 翻页逻辑，image/text 保持原样。
+- **动态加载**：单个 IntersectionObserver（root=`viewportScrollRef.current`，rootMargin `800px 0px`，threshold 0.01）跟踪 near 页面；只对 near 页面 + active 页调用 `pdfDoc.getPage(n)` 并 render 到该页独立 canvas。离屏页面用 `replaceChildren` 移除 canvas、取消 RenderTask、吞掉 `RenderingCancelledException`；每次渲染都新建 canvas（zoom 切换不会新旧 render 抢 canvas）。8 页测试初始只渲染第 1、2 页（2 个 canvas + 6 个 loading 占位/spinner），滚到第 5 页后 p5 ready 963×1364、p1 canvas 被移除，当前 canvas 页为 4/5/6；zoom 120→135% 时 p5 从 963×1364 重绘为 1084×1534 并经历 loading+spinner → ready。
+- **加载圈与错误**：未就绪/缩放重渲染页显示 `Loader2 animate-spin` +「正在加载第 n 页…」+ 页码占位（不再硬等/硬切）；错误页显示错误与「重新加载本页」重试。整体初始 `正在解析并加载资料...` 保留。占位用 A4 基准，会按实际 page viewport 更新尺寸。
+- **活跃页与批注/截图**：`pageIdx` 随 scroll rAF 更新为可见面积最大/最靠中心的页（程序化滚动有 lock，zoom 用 layout anchor 保持当前页）；驱动工具条笔画计数/清空、当前页讲稿便签摘要、整页截图精讲/Ask AI。每页独立 `InkSvgOverlay pageIndex={n}` 与按 `note.pageIndex` 过滤的便签；在非 active 可见页上放便签时用被点击页的 0-based index（测试 60% zoom 同屏 p4/p5，active=4 时点 p5 保存 pageIndex=4，编辑仍写回该页）。ruler 只在 active 且 ready 的页；capture overlay 只在 active 且 ready 的页；`cropVisualRegion`/`captureFullVisualPage` 改用 hook 的 `getPageCanvas(pageNumber)`，`capturedCrop` 记录捕获时页号，提交提示词不再随滚动漂移；active 页未 ready 时 toast 且不发起会话。
+- QA hooks：`data-pdf-page`（1-based）、`data-pdf-page-state="loading|ready|error"`、`data-pdf-page-active`、`data-pdf-page-near`、`data-pdf-capture-overlay`、canvas `data-pdf-page-canvas`。
+- Playwright（Vite 1423 + `__TAURI_INTERNALS__.invoke` stub；生成 8 页 Helvetica PDF `.tmp/pdf-scroll-test-8p.pdf`/`pdf-scroll-test-payload.json`；脚本 `.tmp/pw-pdf-scroll-test.mjs`）：**25 passed / 0 failed**。覆盖 8 个 wrapper 顺序、初始只 1/2 ready、32px 间隙、滚到 p5 懒加载并淘汰 p1、per-page 便签/ink 分离、zoom 重渲染 loading 过渡及 active 锚定、首尾 disabled 不环绕、跨页放便签、capture 裁剪 220×140 JPEG、非 PDF text/image 回归。日志 `.tmp/pdf-scroll-test-log.json`/`pdf-scroll-test-run.log`，截图 `.tmp/pdf-scroll-*.png`。本轮另外独立重跑该脚本同样 25/25。
+
+### 24.3 rc5 验证
+- `pnpm exec tsc --noEmit` → 0；`pnpm build` → 成功（仅既有 chunk-size 警告）。
+- `cargo check --workspace --locked --tests` → 0 warning；`cargo test --workspace --locked` → **109 passed / 0 failed / 2 ignored**（rc4 108 + rc5 新增 1 个 concierge_routing 单测）。
+- Windows rc5：`pnpm tauri build --no-bundle` 成功；`release/win-ready-rc5/鲸鲸大学堂.exe` 设为 Medium integrity 后实测启动，窗口标题「鲸鲸大学堂」、Responding=True、桌面截图 `.tmp/desktop-rc5-running.png` 显示完整已有笔记本 Hub 界面。低完整性 issue 见 §23.2，本轮未改工作区祖先 ACL。
+- Linux rc5：WSL JingjingBuild 交叉构建成功，deb 元数据 Version=1.0.0-rc5；未在 ARM64 硬件运行。
+- Android rc5：`pnpm tauri android build --target aarch64 --apk --ci` 成功（crate-type 临时 staticlib/cdylib/rlib，构建后还原 rlib）；aapt 确认 versionName 1.0.0-rc5 / versionCode 1000000。平板 `adb devices` 仍无设备（`-s 407a2949` 不在线），rc4/rc5 APK 均未在本轮安装；rc3 上轮真机导出验证仍有效。
+
+### 24.4 1.0.0-rc5 产物（release/，gitignore）
+- `鲸鲸大学堂_1.0.0-rc5_x64_portable.zip` — **18,743,697 B**；SHA256 `F968B8D8386E73909C61644174FCF3A0E3B471E53F893DC5567FA4C9DBEE5315`；条目 `鲸鲸大学堂.exe`（49,028,520 B）、`WebView2Loader.dll` 160,880 B、`使用说明.txt` 1,561 B（含 rc5 PDF/管家说明与闪退提示）。
+- `release/win-ready-rc5/` — 已解除继承并设 Medium integrity 的可直接运行目录（exe/dll/使用说明），实测启动；rc4 的 ready 目录/产物归档 `.tmp/release-rc4-archive/`。
+- `JingjingAcademy_1.0.0-rc5_arm64.deb` — **17,258,474 B**；SHA256 `8C8055CCE088C3E56B3B4CAD5EE72EF359D98D404EEAE39AFEF299129FBDDC1C`；Package=jingjing-academy / Version=1.0.0-rc5 / Architecture=arm64。
+- `鲸鲸大学堂_1.0.0-rc5_arm64.apk` — **75,381,630 B**；SHA256 `BAF1A88C14D2DDE5C9FE1ACF4A7715D1832B1B3AC0DCDE8183E880D11363870A`；aapt versionName=1.0.0-rc5 / versionCode=1000000 / arm64-v8a / Debug 证书；未安装到设备（离线）。
+- 构建日志：`.tmp/tauri-build-win-rc5.log`、WSL `/root/rc5-linux-build.log`、`.tmp/tauri-build-android-rc5.log`。
+
+### 24.5 rc5 已知限制
+- 真实模型端到端未回归：管家路由在浏览器 mock store 验证 + Rust 路由单测；后端系统/教务处提示词路径未用真实 LLM 跑。PDF 用 8 页样本与 mock `load_study_material_view` 验证，未在真实 Tauri/大体积真实 PDF 上跑（主要复用原 pdfjs 引擎；完整 PDF 二进制仍一次性经 IPC 读入后按页懒渲染，不是分片网络加载）。
+- PDF 批注像素坐标仍基于当前 zoom（缩放后既有 ink 不整体等比变换，沿用原行为）；ruler 视觉/拖拽未单独 Playwright 测（代码只在 active ready 页渲染）；错误重试按钮未单独测试；整页截图精讲的实际发起会话（会触发其它 Tauri 命令）未在浏览器点击。
+- Android 平板离线，rc5 APK 未安装复验；Linux 未真机；Word/PPTX/image 只做 text/image 回归，docx/pptx 仍按原分页逻辑。
 
 ---
 
