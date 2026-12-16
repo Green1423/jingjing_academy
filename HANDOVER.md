@@ -1,12 +1,12 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：1.0.0-rc3（`package.json` / `tauri.conf.json` / Cargo workspace 三处一致；接手基线版本 0.1.11）
+> 当前版本：1.0.0-rc4（`package.json` / `tauri.conf.json` / Cargo workspace 三处一致；接手基线版本 0.1.11）
 > 生成日期：2026-12-15
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
 > 依据：源码通读 + 本机实际构建/测试验证；未做真机 UI、Android 安装包和真实模型调用的端到端验证。
 >
-> 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11–§22 与附录 B 为准。
+> 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11–§23 与附录 B 为准。
 
 ---
 
@@ -1065,6 +1065,59 @@ cargo +stable-x86_64-pc-windows-gnu test --workspace --locked
 - 图表未集成地图/路径图（无 geo 数据）、custom renderItem（不安全/不可序列化）、3D/GL/词云等外部插件类型；graph/sankey 的节点值/链接数据编辑复杂，错误会在编辑器或运行时给出中文提示并阻止插入。图表仍以 chart JSON 为唯一数据源（不反解析 builder）；**PPTX 仍导出 raw fence**（§21.2 限制未变，PDF 打印/视觉返图含图）。
 - 一键完成全图依赖真实模型的每一步 commit_step；如果模型不调用 commit_step/无新 Step，会按一轮失败即停而不是绕过工具强行写图。预想下一步仍依赖既有后端预取与 `config.prefetchNextStep`。Slide 的 notes 是普通字符串，占位识别是启发式（空/常见占位词/短占位）；手动笔记可绕开 readiness UI 但按钮仍在 ready 前阻止发送 generic Next。
 - Android `import_notebook_file` 的 content URI 读取（对称问题）未修；Android 导出仅在 ColorOS 平板（OPD2404 Android 17）验证了 notebook ZIP，其余导出格式共用同一 helper 但未逐一在设备上点击。Windows rc3 窗口 smoke 被 SmartScreen 拦截，Linux ARM64 deb 未实机运行；真实模型/联网/语音端到端未回归。
+
+---
+
+## 23. 第十三轮：Windows 闪退定位、图表子样式补齐与 1.0.0-rc4（2026-12-16）
+
+### 23.1 图表构建器：39 → 67 小类（+28 种子样式）
+- 保持 17 个大类不变，小类新增 **28** 个（`CHART_CATEGORIES` 总计 67；`CHART_TYPES` 仍 20 个，无旧 id/type 删除或改名）：
+  - **柱状图 16**：新增 `bar-sorted` 排序柱状图、`bar-background` 带背景柱状图、`bar-positive-negative` 正负柱状图、`bar-label-rotate` 斜排标签柱状图（axisLabel rotate 40），以及 3 个象形柱风格：`bar-pictorial-diamond` 菱形、`bar-pictorial-circle` 圆点、`bar-pictorial-stacked` 堆叠象形柱图。
+  - **折线图 9**：`line-gradient-area` 渐变面积、`line-gradient-stacked` 渐变堆叠面积、`line-markpoint` 标注点折线（markPoint + 平均 markLine）、`line-dual-axis` 双轴折线（两个 yAxis、yAxisIndex 0/1；**至少 2 个系列**，删掉第二系列会取消预览并禁用插入，重新选该小类会补一个派生样例系列）。
+  - **饼图 5**：`pie-rounded` 圆角环形图（padAngle + borderRadius、避免标签裁切）、`pie-labeled` 标签饼图（外部 name/% 标签、无重复 legend）。
+  - **雷达图 3**：`radar-circle` 圆形雷达图（shape circle、5 环交替 splitArea）。
+  - **仪表盘 4**：原有 `gauge-basic` 进度仪表盘保留；新增 `gauge-dial` 经典指针仪表盘（刻度+指针+数值/名称）、`gauge-grade` 等级仪表盘（待提升/良好/优秀三段与三色）、`gauge-speedometer` 速度表（225° 起始、密集刻度、指针+进度）。
+  - **漏斗图 3**：`funnel-pyramid` 金字塔（升序、大底）、`funnel-left` 左对齐漏斗。
+  - **层次图 4**：`hierarchy-treemap-rounded` 圆角矩形树图、`hierarchy-sunburst-rounded` 圆角旭日图。
+  - **K线图 3**：`candlestick-ma` K线均线图（由 close 派生 MA5/MA10/MA20，前导 null）、`candlestick-hollow` 空心K线图（涨空心、跌实心，颜色取主题 palette）。
+  - **箱线图 2**：`boxplot-horizontal` 横向箱线图（类目在 y、数值在 x）。
+  - **桑基图 3**：`sankey-right` 右对齐桑基图（nodeAlign right）。
+  - **树图 4**：`tree-vertical` 纵向树图（TB）、`tree-bottom-up` 向上树图（BT，除径向外的两个方向）。
+  - **日历图 2**：`calendar-scatter` 日历散点图（calendar 坐标系上的 scatter，点大小随数值变化，不用 visualMap）。
+- `diagramRuntime.buildChartOption` 全部实现新 variants；新增可选第 5 参数 `paletteColors`（renderChart 从主题 primary/secondary/tertiary 取色，旧 4 参调用兼容）。渐变面积/正负柱/等级仪表/空心K线等使用主题 token，不写颜色字面量；**option 仍完全无 tooltip**。排序柱只影响渲染顺序、不改用户数据；K线 MA 是数据派生展示。
+- `ChartBuilderModal` 为 28 个新小类补 `dataDescriptionFor`；删掉双轴第二系列、选错 variant 等情况有中文提示并阻止插入；旧 gauge 专用编辑、graph/sankey 网络编辑、scatter/OHLC/boxplot 矩阵、校验均保留。`markdownCompletions.ts` 增补 21 个 variant 值提示（旧 `rounded/vertical/horizontal/stacked` 提示同步），Rust `schemas.rs` / `skills_seed.rs` 的 variant 列表与字段说明同步扩为完整列表。
+- 仍未集成的官方类型：geo/map、lines（需要注册 GeoJSON/地理坐标），custom（不可序列化的 renderItem），3D/GL、词云等外部插件/资产。它们不是本轮“子样式”范围。
+
+### 23.2 「Windows 版闪退」定位与修复（非业务代码回归）
+- 复现：从工作区 `release/` 或 `.tmp/win-portable-rc3/` 等启动 rc3（甚至 rc1/rc2 旧 exe）会立刻无窗口退出；重定向 stderr 抓到两种 panic：
+  - `Failed to setup app: ... failed to create webview: WebView2 error: WindowsError(HRESULT(0x800700AA), "请求的资源在使用中。")`；
+  - 把 `WEBVIEW2_USER_DATA_FOLDER` 指到别处后进一步报 `Failed to initialize local Vault: ... PermissionDenied ... write bundled skill file .../SKILL.md: 拒绝访问 (os error 5)`（或创建 vault\notebooks 被拒）。
+- 根因：DSH 工作区目录有 `Mandatory Label\Low Mandatory Level`；复制/构建到 `release` 下的 exe 及其子进程继承 Low integrity，Windows 不允许它写 Medium integrity 的 `%APPDATA%\com.jingjing.academy`（Vault）和 `%LOCALAPPDATA%\com.jingjing.academy\EBWebView`，于是 WebView2 初始化失败并 panic 退出。与 rc3 新增的 `tauri-plugin-fs`、chart/Step 代码无关（旧 rc1/rc2 exe 在该目录同样报错）。把同一 exe+dll 复制到 `D:\Temp`、`%TEMP%` 或 `D:\Projects\other`（普通 Medium 完整性）可正常启动。
+- 本地修复/交付：
+  - 新建 `release/win-ready-rc4/`，只对该目录 `/inheritance:r /grant:r "WKRPC\wkr56:(OI)(CI)F"` 并 `/setintegritylevel (OI)(CI)M`，放入 rc4 exe、`WebView2Loader.dll`、`使用说明.txt`。实测从该目录启动 rc4：窗口标题「鲸鲸大学堂」、Responding=True，截到完整 Hub UI（`.tmp/desktop-rc4-running.png`）。**不要对工作区祖先目录整体提权**。
+  - `使用说明.txt` 已加“闪退时先解压到桌面/普通文件夹，不要从压缩包或受限目录直接运行”的提醒。正常用户在桌面/下载目录解压 zip 也会得到 Medium 完整性。
+  - 工作区 `release/` 根目录**不要再留裸 exe** 诱导点击；请用 `release/win-ready-rc4` 或把 zip 解压到工作区外。rc3 的 7-Zip 窗口一直占用旧 `鲸鲸大学堂_1.0.0-rc3_x64_portable.zip`，因此该旧 zip 暂留 `release/`，rc3 其余文件与归档副本在 `.tmp/release-rc3-archive/`。
+- 排查中的辅助事实：`whoami /groups` 是 Medium，但文件继承 Low；`icacls release` 可见 `Mandatory Label\Low` 继承；`Get-MpComputerStatus` 显示 Defender 实时防护关闭，无第三方拦截；Restart Manager 查无占用（不是 UDF 文件锁）。
+
+### 23.3 rc4 验证
+- `pnpm exec tsc --noEmit` → 0；`pnpm build` → 成功（仅 chunk-size 警告）。
+- `cargo check --workspace --locked --tests` → 0 warning；`cargo test --workspace --locked` → **108 passed / 0 failed / 2 ignored**（本轮未加 Rust 测试，rc3 的 108 保留）。
+- Playwright 独立全量（Vite :1420，自有脚本 `.tmp/pw-chartbuilder-rc4-all.mjs`）：17 类**67/67** 小类逐一选择后预览均 `data-jj-state=ready` 且有 `<svg>`，0 失败；分类计数 `柱状图16 折线图9 饼图5 散点3 雷达3 仪表盘4 漏斗3 热力图1 层次4 河流1 K线3 箱线2 关系2 桑基3 树图4 平行2 日历2`。MD 工具栏打开同一 ChartBuilderModal 也显示 67 小类，插入后 textarea 得 ```chart（type=bar）且预览 ready。chart-expand 子代理还报告：67/67 循环、28/28 新子类从标准样例图独立 ready、28 个 direct buildChartOption 探针、5 个预期抛错、双轴删系列禁用/重选恢复、插入 `"variant":"dial"` 卡片后 canvas ready；日志/截图 `.tmp/chart-rc4-test.log`、`.tmp/chart-rc4-*.png`。
+- Windows rc4：`pnpm tauri build --no-bundle` 成功；`release/win-ready-rc4/鲸鲸大学堂.exe` 实测启动并显示真实已有数据的 Hub 页面（桌面截图 `.tmp/desktop-rc4-running.png`）；`release/鲸鲸大学堂_1.0.0-rc3_x64_portable.zip` 等旧 rc3 仍可归档。rc4 exe 与 zip 内 exe 大小同为 49,020,889 B。
+- Linux rc4：WSL JingjingBuild 交叉构建成功，deb 元数据 Version=1.0.0-rc4；未在真实 ARM64 硬件运行。
+- Android rc4：`pnpm tauri android build --target aarch64 --apk --ci` 成功（crate-type 临时扩为 staticlib/cdylib/rlib，构建后已还原 rlib）；aapt 确认 versionName 1.0.0-rc4 / versionCode 1000000。**平板在安装时未连接（`adb devices` 无设备，`adb -s 407a2949 install` 返回 device not found）**，所以 rc4 APK 未做实机安装/导出复验；此前的 rc3 真机导出成功记录见 §22.4，本轮未改导出路径/代码。后续设备连上后执行 `adb install -r release\鲸鲸大学堂_1.0.0-rc4_arm64.apk` 即可。
+
+### 23.4 1.0.0-rc4 产物（release/，gitignore）
+- `鲸鲸大学堂_1.0.0-rc4_x64_portable.zip` — **18,739,978 B**；SHA256 `B74293E80505C5F1DF426843E575F89C95194141468C17B1A4C81110315821EB`；条目 `鲸鲸大学堂.exe`（49,020,889 B）、`WebView2Loader.dll`（160,880 B）、`使用说明.txt`（1,533 B，含普通文件夹/闪退提示）。
+- `release/win-ready-rc4/` — 已解除继承并设 Medium integrity 的现成可运行目录（同上 exe/dll/使用说明），实测可启动；不要在低完整性 `release/` 根直接运行裸 exe。
+- `JingjingAcademy_1.0.0-rc4_arm64.deb` — **17,254,472 B**；SHA256 `43DFA20150710E64F761A76AB6D4634CFCBCF5066AC87FD5CC212F067CD6A679`；Package=jingjing-academy, Version=1.0.0-rc4, Architecture=arm64。
+- `鲸鲸大学堂_1.0.0-rc4_arm64.apk` — **75,378,150 B**；SHA256 `0362DC1D3038D1B8C69CD1E5D42868E250768E86D417956B8E191C003707F5F0`；aapt versionName=1.0.0-rc4 / versionCode=1000000 / arm64-v8a / Debug 证书。
+- 构建日志：`.tmp/tauri-build-win-rc4.log`、WSL `/root/rc4-linux-build.log`、`.tmp/tauri-build-android-rc4.log`。
+
+### 23.5 rc4 已知限制 / 后续
+- 仍未集成地图/路径图（需 geo 数据）、custom、3D/GL、词云等；PPTX 仍 raw fence；Android `import_notebook_file` content URI 读取未修。
+- 低完整性启动问题根源是 DSH 工作区环境 ACL，不是可随代码修复的产品崩溃；交付的 ready 目录与解压到普通文件夹已规避。不要为了省事给整个工作区设置 Medium。
+- rc4 APK 未设备安装（平板断开）；Windows 只做了 ready 目录的真实窗口 smoke（未再测从普通用户桌面解压 zip 的完整流程，但 D:\Temp 早期复制样本 rc3 已成功且完整性级别相同）；Linux 未真机；真实模型/语音端到端未回归。
 
 ---
 

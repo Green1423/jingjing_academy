@@ -264,11 +264,24 @@ function calendarMonthRange(firstIso: string, lastIso: string): [string, string]
   return [formatCalendarIso(start), formatCalendarIso(end)];
 }
 
+function movingAverage(values: number[], period: number): Array<number | null> {
+  const result: Array<number | null> = [];
+  let sum = 0;
+  for (let index = 0; index < values.length; index += 1) {
+    sum += values[index];
+    if (index >= period) sum -= values[index - period];
+    result.push(index >= period - 1 ? Number((sum / period).toFixed(4)) : null);
+  }
+  return result;
+}
+
 export function buildChartOption(
   spec: ChartSpec,
   textColor: string,
   borderColor: string,
   accentColor: string,
+  /** Theme palette [primary, secondary, tertiary] used by multi-color styles. */
+  paletteColors?: string[],
 ) {
   if (!spec || typeof spec !== 'object' || !(CHART_TYPES as readonly string[]).includes(spec.type)) {
     throw new Error(
@@ -280,6 +293,13 @@ export function buildChartOption(
   }
   const type = spec.type;
   const variant = spec.variant ?? (type === 'area' ? 'area' : 'basic');
+  const palette =
+    Array.isArray(paletteColors) && paletteColors.some((color) => typeof color === 'string' && color.trim())
+      ? paletteColors.filter((color) => typeof color === 'string' && color.trim())
+      : [accentColor, accentColor, borderColor];
+  const secondaryColor = palette[1] || accentColor;
+  const tertiaryColor = palette[2] || secondaryColor;
+  const colorAt = (index: number) => palette[index % palette.length] || accentColor;
   const labels = Array.isArray(spec.labels) ? spec.labels.map(String) : [];
   const series = spec.series.map((item, index) => ({
     name: String(item?.name ?? `系列 ${index + 1}`),
@@ -306,11 +326,14 @@ export function buildChartOption(
     'heatmap',
     'candlestick',
     'boxplot',
+    'pictorialBar',
   ];
   const showLegend =
     type === 'pie' ||
     type === 'themeRiver' ||
-    (legendTypes.includes(type) && variant !== 'waterfall' && shownSeries.length > 1);
+    (legendTypes.includes(type) &&
+      variant !== 'waterfall' &&
+      (shownSeries.length > 1 || (type === 'candlestick' && variant === 'ma')));
   const common: any = {
     backgroundColor: 'transparent',
     animation: false,
@@ -349,7 +372,7 @@ export function buildChartOption(
   };
 
   if (type === 'candlestick' || type === 'boxplot') {
-    assertVariant(['basic']);
+    assertVariant(type === 'candlestick' ? ['basic', 'ma', 'hollow'] : ['basic', 'horizontal']);
     const tupleLength = type === 'candlestick' ? 4 : 5;
     const tuplesBySeries = series.map((item) => chartTupleData(item.data, tupleLength));
     if (!tuplesBySeries.some((data) => data.length > 0)) {
@@ -359,19 +382,72 @@ export function buildChartOption(
           : '箱线图需要每组数据为 [最小值, Q1, 中位数, Q3, 最大值] 五元数值数组',
       );
     }
+    if (type === 'boxplot') {
+      const horizontal = variant === 'horizontal';
+      return {
+        ...common,
+        grid: horizontal
+          ? { ...grid, left: 56, right: 22, top: spec.title ? 46 : 18, bottom: showLegend ? 48 : 30 }
+          : { ...grid, bottom: showLegend ? 48 : 30 },
+        xAxis: horizontal
+          ? { type: 'value', scale: true, ...axis }
+          : { type: 'category', data: labels, boundaryGap: true, ...axis },
+        yAxis: horizontal
+          ? { type: 'category', data: labels, boundaryGap: true, ...axis }
+          : { type: 'value', scale: true, ...axis },
+        series: series.map((item, index) => ({
+          name: item.name,
+          type: 'boxplot',
+          data: tuplesBySeries[index],
+          boxWidth: [10, 30],
+          itemStyle: { borderColor: accentColor, borderWidth: 1.2 },
+        })),
+      };
+    }
+    const isMa = variant === 'ma';
+    const isHollow = variant === 'hollow';
+    const candleSeries: any[] = [];
+    series.forEach((item, index) => {
+      candleSeries.push({
+        name: item.name,
+        type: 'candlestick',
+        data: tuplesBySeries[index],
+        barMaxWidth: 22,
+        ...(isHollow
+          ? {
+              itemStyle: {
+                color: 'transparent',
+                color0: secondaryColor,
+                borderColor: accentColor,
+                borderColor0: secondaryColor,
+                borderWidth: 1.4,
+              },
+            }
+          : {}),
+      });
+      if (isMa) {
+        const closes = tuplesBySeries[index].map((tuple) => tuple[1]);
+        [5, 10, 20].forEach((period, maIndex) => {
+          candleSeries.push({
+            name: `MA${period}`,
+            type: 'line',
+            data: movingAverage(closes, period),
+            smooth: true,
+            showSymbol: false,
+            symbolSize: 4,
+            lineStyle: { width: 1.4, color: colorAt(maIndex) },
+            itemStyle: { color: colorAt(maIndex) },
+            z: 4,
+          });
+        });
+      }
+    });
     return {
       ...common,
       grid: { ...grid, bottom: showLegend ? 48 : 30 },
       xAxis: { type: 'category', data: labels, boundaryGap: true, ...axis },
       yAxis: { type: 'value', scale: true, ...axis },
-      series: series.map((item, index) => ({
-        name: item.name,
-        type,
-        data: tuplesBySeries[index],
-        ...(type === 'candlestick'
-          ? { barMaxWidth: 22 }
-          : { boxWidth: [10, 30], itemStyle: { borderColor: accentColor, borderWidth: 1.2 } }),
-      })),
+      series: candleSeries,
     };
   }
 
@@ -454,7 +530,7 @@ export function buildChartOption(
   }
 
   if (type === 'sankey') {
-    assertVariant(['basic', 'vertical']);
+    assertVariant(['basic', 'vertical', 'rightAligned']);
     const links = normalizeChartLinks(spec.links, '桑基图');
     if (links.length === 0) {
       throw new Error('桑基图需要至少一条 links（source → target → value）');
@@ -499,7 +575,7 @@ export function buildChartOption(
           })),
           nodeWidth: 12,
           nodeGap: 10,
-          nodeAlign: 'justify',
+          nodeAlign: variant === 'rightAligned' ? 'right' : 'justify',
           layoutIterations: 32,
           draggable: false,
           label: {
@@ -516,7 +592,7 @@ export function buildChartOption(
   }
 
   if (type === 'tree') {
-    assertVariant(['basic', 'radial']);
+    assertVariant(['basic', 'radial', 'vertical', 'bottomUp']);
     const first = shownSeries[0];
     const values = numericSeriesData(first.data);
     const children = labels
@@ -529,6 +605,9 @@ export function buildChartOption(
       throw new Error('树图需要至少一个非空 labels 条目作为子节点');
     }
     const isRadial = variant === 'radial';
+    const isVertical = variant === 'vertical';
+    const isBottomUp = variant === 'bottomUp';
+    const stackLayout = isVertical || isBottomUp;
     return {
       ...common,
       series: [
@@ -537,11 +616,21 @@ export function buildChartOption(
           name: first.name,
           data: [{ name: first.name || '根节点', children }],
           layout: isRadial ? 'radial' : 'orthogonal',
-          orient: 'LR',
-          top: spec.title ? 46 : 20,
-          bottom: 16,
-          left: isRadial ? 64 : 78,
-          right: isRadial ? 64 : 104,
+          orient: isVertical ? 'TB' : isBottomUp ? 'BT' : 'LR',
+          top: isVertical
+            ? spec.title
+              ? 58
+              : 34
+            : isBottomUp
+              ? spec.title
+                ? 66
+                : 46
+              : spec.title
+                ? 46
+                : 20,
+          bottom: isVertical ? 68 : isBottomUp ? 38 : 16,
+          left: stackLayout ? 22 : isRadial ? 64 : 78,
+          right: stackLayout ? 22 : isRadial ? 64 : 104,
           symbol: 'circle',
           symbolSize: 8,
           initialTreeDepth: -1,
@@ -549,23 +638,37 @@ export function buildChartOption(
           roam: false,
           lineStyle: { color: borderColor, width: 1.2, curveness: 0.5 },
           itemStyle: { color: accentColor, borderColor, borderWidth: 1 },
-          label: {
-            show: true,
-            position: 'left',
-            verticalAlign: 'middle',
-            align: 'right',
-            color: textColor,
-            fontSize: 11,
-          },
+          label: stackLayout
+            ? {
+                show: true,
+                position: isVertical ? 'top' : 'bottom',
+                color: textColor,
+                fontSize: 11,
+              }
+            : {
+                show: true,
+                position: 'left',
+                verticalAlign: 'middle',
+                align: 'right',
+                color: textColor,
+                fontSize: 11,
+              },
           leaves: {
-            label: {
-              show: true,
-              position: 'right',
-              verticalAlign: 'middle',
-              align: 'left',
-              color: textColor,
-              fontSize: 11,
-            },
+            label: stackLayout
+              ? {
+                  show: true,
+                  position: isVertical ? 'bottom' : 'top',
+                  color: textColor,
+                  fontSize: 11,
+                }
+              : {
+                  show: true,
+                  position: 'right',
+                  verticalAlign: 'middle',
+                  align: 'left',
+                  color: textColor,
+                  fontSize: 11,
+                },
           },
           emphasis: { focus: 'descendant' },
         },
@@ -610,7 +713,7 @@ export function buildChartOption(
   }
 
   if (type === 'calendar') {
-    assertVariant(['basic']);
+    assertVariant(['basic', 'scatter']);
     const first = shownSeries[0];
     const values = numericSeriesData(first.data);
     const points: Array<[string, number]> = [];
@@ -630,12 +733,14 @@ export function buildChartOption(
     const numericValues = points.map((point) => point[1]);
     const min = Math.min(...numericValues);
     const max = Math.max(...numericValues);
+    const isScatter = variant === 'scatter';
+    const maxAbsValue = Math.max(0, ...numericValues.map((value) => Math.abs(value)));
     return {
       ...common,
       calendar: {
         range,
         top: spec.title ? 52 : 24,
-        bottom: 46,
+        bottom: isScatter ? 16 : 46,
         left: 24,
         right: 14,
         cellSize: 'auto',
@@ -646,33 +751,57 @@ export function buildChartOption(
         monthLabel: { color: textColor, fontSize: 10, nameMap: 'ZH' },
         yearLabel: { color: textColor, fontSize: 11 },
       },
-      visualMap: {
-        min,
-        max: max === min ? min + 1 : max,
-        orient: 'horizontal',
-        left: 'center',
-        bottom: 2,
-        itemWidth: 10,
-        itemHeight: 120,
-        textStyle: { color: textColor, fontSize: 10 },
-        inRange: { color: [borderColor, accentColor] },
-      },
+      ...(isScatter
+        ? {}
+        : {
+            visualMap: {
+              min,
+              max: max === min ? min + 1 : max,
+              orient: 'horizontal',
+              left: 'center',
+              bottom: 2,
+              itemWidth: 10,
+              itemHeight: 120,
+              textStyle: { color: textColor, fontSize: 10 },
+              inRange: { color: [borderColor, accentColor] },
+            },
+          }),
       series: [
-        {
-          type: 'heatmap',
-          coordinateSystem: 'calendar',
-          name: first.name,
-          data: points,
-          label: { show: false },
-          itemStyle: { borderColor: borderColor, borderWidth: 0.5 },
-          emphasis: { itemStyle: { borderColor: textColor, borderWidth: 1 } },
-        },
+        isScatter
+          ? {
+              type: 'scatter',
+              coordinateSystem: 'calendar',
+              name: first.name,
+              data: points,
+              symbolSize: (value: unknown) => {
+                const raw = Array.isArray(value) ? Number(value[1]) : Number(value);
+                const ratio =
+                  maxAbsValue > 0 && Number.isFinite(raw)
+                    ? Math.min(1, Math.abs(raw) / maxAbsValue)
+                    : 0;
+                return 4 + 14 * Math.sqrt(ratio);
+              },
+              itemStyle: { color: accentColor, opacity: 0.85, borderColor: borderColor, borderWidth: 0.5 },
+              emphasis: { scale: 1.25 },
+            }
+          : {
+              type: 'heatmap',
+              coordinateSystem: 'calendar',
+              name: first.name,
+              data: points,
+              label: { show: false },
+              itemStyle: { borderColor: borderColor, borderWidth: 0.5 },
+              emphasis: { itemStyle: { borderColor: textColor, borderWidth: 1 } },
+            },
       ],
     };
   }
 
   if (type === 'pictorialBar') {
-    assertVariant(['basic']);
+    assertVariant(['basic', 'diamond', 'circle', 'stacked']);
+    const isDiamond = variant === 'diamond';
+    const isCircle = variant === 'circle';
+    const isStacked = variant === 'stacked';
     return {
       ...common,
       grid,
@@ -682,12 +811,13 @@ export function buildChartOption(
         name: item.name,
         type: 'pictorialBar',
         data: numericSeriesData(item.data),
-        symbol: 'roundRect',
+        symbol: isDiamond ? 'diamond' : isCircle ? 'circle' : 'roundRect',
         symbolRepeat: true,
-        symbolMargin: 1,
-        symbolSize: [14, 6],
+        symbolMargin: isCircle ? 3 : 1,
+        symbolSize: isDiamond ? [14, 10] : isCircle ? [10, 10] : [14, 6],
         symbolClip: true,
-        barMaxWidth: 26,
+        ...(isStacked ? { stack: 'total' } : {}),
+        barMaxWidth: isDiamond ? 28 : isCircle ? 24 : isStacked ? 30 : 26,
         z: 3,
       })),
     };
@@ -757,25 +887,162 @@ export function buildChartOption(
     };
   }
 
+  if (type === 'bar' && variant === 'sorted') {
+    const valuesBySeries = series.map((item) => numericSeriesData(item.data));
+    const order = labels
+      .map((_, index) => index)
+      .sort((left, right) => {
+        const totalLeft = valuesBySeries.reduce((sum, data) => sum + (data[left] ?? 0), 0);
+        const totalRight = valuesBySeries.reduce((sum, data) => sum + (data[right] ?? 0), 0);
+        return totalRight - totalLeft;
+      });
+    const sortedLabels = order.map((index) => labels[index] ?? '');
+    const singleSeries = series.length === 1;
+    return {
+      ...common,
+      grid,
+      xAxis: { type: 'category', data: sortedLabels, ...axis },
+      yAxis: { type: 'value', ...axis },
+      series: series.map((item, seriesIndex) => ({
+        name: item.name,
+        type: 'bar',
+        data: order.map((index) => valuesBySeries[seriesIndex][index] ?? 0),
+        barMaxWidth: 44,
+        itemStyle: { borderRadius: [4, 4, 0, 0] },
+        ...(singleSeries
+          ? { label: { show: true, position: 'top', color: textColor, fontSize: 10 } }
+          : {}),
+      })),
+    };
+  }
+
+  if (type === 'bar' && variant === 'background') {
+    return {
+      ...common,
+      grid,
+      xAxis: { type: 'category', data: labels, ...axis },
+      yAxis: { type: 'value', ...axis },
+      series: series.map((item) => ({
+        name: item.name,
+        type: 'bar',
+        data: numericSeriesData(item.data),
+        barMaxWidth: 44,
+        showBackground: true,
+        backgroundStyle: { color: accentColor, opacity: 0.12, borderRadius: [4, 4, 0, 0] },
+        itemStyle: { borderRadius: [4, 4, 0, 0] },
+      })),
+    };
+  }
+
+  if (type === 'bar' && variant === 'positiveNegative') {
+    return {
+      ...common,
+      grid,
+      xAxis: { type: 'category', data: labels, ...axis },
+      yAxis: { type: 'value', ...axis },
+      series: series.map((item, seriesIndex) => ({
+        name: item.name,
+        type: 'bar',
+        barMaxWidth: 36,
+        data: numericSeriesData(item.data).map((value) => ({
+          value,
+          itemStyle: {
+            color: value >= 0 ? accentColor : tertiaryColor,
+            borderRadius: value >= 0 ? [4, 4, 0, 0] : [0, 0, 4, 4],
+          },
+        })),
+        ...(seriesIndex === 0
+          ? {
+              markLine: {
+                silent: true,
+                symbol: 'none',
+                lineStyle: { color: textColor, opacity: 0.45, type: 'dashed' },
+                label: { show: false },
+                data: [{ yAxis: 0 }],
+              },
+            }
+          : {}),
+      })),
+    };
+  }
+
+  if (type === 'bar' && variant === 'rotateLabels') {
+    return {
+      ...common,
+      grid: { ...grid, bottom: showLegend ? 46 : 34 },
+      xAxis: {
+        type: 'category',
+        data: labels,
+        boundaryGap: true,
+        ...axis,
+        axisLabel: { color: textColor, fontSize: 10, rotate: 40, interval: 0 },
+      },
+      yAxis: { type: 'value', ...axis },
+      series: series.map((item) => ({
+        name: item.name,
+        type: 'bar',
+        data: numericSeriesData(item.data),
+        barMaxWidth: 40,
+        itemStyle: { borderRadius: [6, 6, 0, 0] },
+      })),
+    };
+  }
+
   if (type === 'pie') {
     const pieData = labels
       .map((name, index) => ({ name, value: numericSeriesData(series[0].data)[index] ?? 0 }))
       .filter((item) => Number.isFinite(item.value));
     const isDonut = variant === 'donut';
     const isRose = variant === 'rose';
+    const isRounded = variant === 'rounded';
+    const isLabeled = variant === 'labeled';
     return {
       ...common,
+      legend: isLabeled ? undefined : common.legend,
       series: [
         {
           type: 'pie',
           name: series[0].name,
-          radius: isDonut ? ['48%', '70%'] : isRose ? ['18%', '72%'] : ['0%', '62%'],
-          center: ['50%', '54%'],
+          radius: isDonut
+            ? ['48%', '70%']
+            : isRounded
+              ? ['44%', '72%']
+              : isRose
+                ? ['18%', '72%']
+                : isLabeled
+                  ? ['0%', '56%']
+                  : ['0%', '62%'],
+          center: isLabeled ? ['50%', '50%'] : ['50%', '54%'],
           roseType: isRose ? 'radius' : undefined,
+          ...(isRounded ? { padAngle: 2.5 } : {}),
+          avoidLabelOverlap: true,
           data: pieData,
-          label: { color: textColor, fontSize: 11, formatter: '{b} {d}%' },
-          labelLine: { lineStyle: { color: borderColor } },
-          itemStyle: { borderColor: borderColor, borderWidth: 1 },
+          label: isLabeled
+            ? {
+                show: true,
+                position: 'outside',
+                color: textColor,
+                fontSize: 11,
+                lineHeight: 14,
+                formatter: '{b}\n{d}%',
+              }
+            : isRounded
+              ? { show: false }
+              : { color: textColor, fontSize: 11, formatter: '{b} {d}%' },
+          labelLine: isLabeled
+            ? {
+                show: true,
+                length: 8,
+                length2: 10,
+                lineStyle: { color: borderColor },
+              }
+            : isRounded
+              ? { show: false }
+              : { lineStyle: { color: borderColor } },
+          labelLayout: isLabeled ? { hideOverlap: true } : undefined,
+          itemStyle: isRounded
+            ? { borderRadius: 8, borderWidth: 0 }
+            : { borderColor: borderColor, borderWidth: 1 },
         },
       ],
     };
@@ -785,6 +1052,175 @@ export function buildChartOption(
     const value = numericSeriesData(series[0].data)[0] ?? 0;
     const min = finiteNumber(spec.min, 0);
     const max = Math.max(min + 1, finiteNumber(spec.max, 100));
+    if (variant === 'dial') {
+      return {
+        ...common,
+        series: [
+          {
+            type: 'gauge',
+            min,
+            max,
+            startAngle: 210,
+            endAngle: -30,
+            center: ['50%', '55%'],
+            radius: '78%',
+            progress: { show: false },
+            axisLine: {
+              lineStyle: { width: 14, color: [[1, accentColor]] },
+            },
+            pointer: {
+              show: true,
+              length: '62%',
+              width: 5,
+              itemStyle: { color: textColor },
+            },
+            axisTick: {
+              show: true,
+              splitNumber: 5,
+              length: 6,
+              lineStyle: { color: borderColor, width: 1 },
+            },
+            splitLine: {
+              show: true,
+              length: 13,
+              lineStyle: { color: borderColor, width: 1.5 },
+            },
+            axisLabel: { color: textColor, fontSize: 10, distance: 20 },
+            anchor: { show: true, size: 8, itemStyle: { color: textColor } },
+            title: {
+              show: true,
+              offsetCenter: [0, '74%'],
+              color: textColor,
+              fontSize: 12,
+            },
+            detail: {
+              valueAnimation: false,
+              offsetCenter: [0, '42%'],
+              fontSize: 22,
+              fontWeight: 600,
+              color: textColor,
+              formatter: '{value}',
+            },
+            data: [{ value, name: series[0].name }],
+          },
+        ],
+      };
+    }
+    if (variant === 'grade') {
+      const ratio = Math.max(0, Math.min(1, (value - min) / (max - min)));
+      const grade = ratio >= 0.85 ? '优秀' : ratio >= 0.6 ? '良好' : '待提升';
+      const stages: Array<[number, string]> = [
+        [0.6, secondaryColor],
+        [0.85, accentColor],
+        [1, tertiaryColor],
+      ];
+      return {
+        ...common,
+        series: [
+          {
+            type: 'gauge',
+            min,
+            max,
+            startAngle: 210,
+            endAngle: -30,
+            center: ['50%', '54%'],
+            radius: '76%',
+            progress: { show: false },
+            axisLine: {
+              roundCap: true,
+              lineStyle: { width: 14, color: stages },
+            },
+            pointer: {
+              show: true,
+              length: '52%',
+              width: 4,
+              itemStyle: { color: textColor },
+            },
+            axisTick: { show: false },
+            splitLine: { show: false },
+            axisLabel: { color: textColor, fontSize: 10, distance: 16 },
+            anchor: { show: true, size: 7, itemStyle: { color: textColor } },
+            title: {
+              show: true,
+              offsetCenter: [0, '72%'],
+              color: textColor,
+              fontSize: 14,
+              fontWeight: 600,
+            },
+            detail: {
+              valueAnimation: false,
+              offsetCenter: [0, '38%'],
+              fontSize: 26,
+              fontWeight: 600,
+              color: textColor,
+              formatter: '{value}',
+            },
+            data: [{ value, name: grade }],
+          },
+        ],
+      };
+    }
+    if (variant === 'speedometer') {
+      return {
+        ...common,
+        series: [
+          {
+            type: 'gauge',
+            min,
+            max,
+            startAngle: 225,
+            endAngle: -45,
+            center: ['50%', '56%'],
+            radius: '77%',
+            splitNumber: 8,
+            progress: {
+              show: true,
+              width: 10,
+              roundCap: true,
+              itemStyle: { color: accentColor },
+            },
+            axisLine: {
+              roundCap: true,
+              lineStyle: { width: 10, color: [[1, borderColor]] },
+            },
+            pointer: {
+              show: true,
+              length: '66%',
+              width: 5,
+              itemStyle: { color: textColor },
+            },
+            axisTick: {
+              show: true,
+              splitNumber: 4,
+              length: 5,
+              lineStyle: { color: borderColor, width: 1 },
+            },
+            splitLine: {
+              show: true,
+              length: 10,
+              lineStyle: { color: borderColor, width: 1.2 },
+            },
+            axisLabel: { color: textColor, fontSize: 9, distance: 14 },
+            anchor: { show: true, size: 9, itemStyle: { color: textColor } },
+            title: {
+              show: true,
+              offsetCenter: [0, '70%'],
+              color: textColor,
+              fontSize: 11,
+            },
+            detail: {
+              valueAnimation: false,
+              offsetCenter: [0, '40%'],
+              fontSize: 22,
+              fontWeight: 600,
+              color: textColor,
+              formatter: '{value}',
+            },
+            data: [{ value, name: series[0].name }],
+          },
+        ],
+      };
+    }
     return {
       ...common,
       series: [
@@ -827,20 +1263,23 @@ export function buildChartOption(
   }
 
   if (type === 'funnel') {
+    const isPyramid = variant === 'pyramid';
+    const isLeft = variant === 'left';
     return {
       ...common,
       series: [
         {
           type: 'funnel',
           name: series[0].name,
-          left: '10%',
+          left: isLeft ? '18%' : '10%',
           right: '10%',
           top: spec.title ? 46 : 18,
           bottom: 18,
-          minSize: '18%',
+          minSize: isPyramid ? '14%' : '18%',
           maxSize: '96%',
-          sort: 'descending',
-          gap: 2,
+          sort: isPyramid ? 'ascending' : 'descending',
+          funnelAlign: isLeft ? 'left' : 'center',
+          gap: isPyramid ? 1 : 2,
           data: labels.map((name, index) => {
             const nums = numericSeriesData(series[0].data);
             return { name, value: nums[index] ?? 0 };
@@ -866,17 +1305,21 @@ export function buildChartOption(
     const maxValue = Math.max(1, ...allValues.map((value) => Math.abs(value)));
     const indicatorNames = labels.length > 0 ? labels : series[0].data.map((_, index) => `指标 ${index + 1}`);
     const isArea = variant === 'area';
+    const isCircle = variant === 'circle';
     return {
       ...common,
       radar: {
         indicator: indicatorNames.map((name) => ({ name, max: Math.ceil(maxValue * 1.15) })),
-        radius: '63%',
+        radius: isCircle ? '66%' : '63%',
         center: ['50%', '55%'],
-        splitNumber: 4,
+        shape: isCircle ? 'circle' : 'polygon',
+        splitNumber: isCircle ? 5 : 4,
         axisName: { color: textColor, fontSize: 11 },
         axisLine: { lineStyle: { color: borderColor } },
         splitLine: { lineStyle: { color: borderColor, opacity: 0.6 } },
-        splitArea: { areaStyle: { color: ['transparent'] } },
+        splitArea: {
+          areaStyle: { color: isCircle ? ['transparent', borderColor] : ['transparent'] },
+        },
       },
       series: [
         {
@@ -946,6 +1389,7 @@ export function buildChartOption(
     const children = labels
       .map((name, index) => ({ name, value: nums[index] ?? 0 }))
       .filter((item) => item.value > 0);
+    const isRounded = variant === 'rounded';
     if (type === 'treemap') {
       return {
         ...common,
@@ -961,7 +1405,12 @@ export function buildChartOption(
             nodeClick: false,
             breadcrumb: { show: false },
             label: { show: true, color: textColor, fontSize: 11, formatter: '{b}\n{c}' },
-            itemStyle: { borderColor: borderColor, borderWidth: 2, gapWidth: 2 },
+            itemStyle: {
+              borderColor: borderColor,
+              borderWidth: 2,
+              gapWidth: isRounded ? 4 : 2,
+              ...(isRounded ? { borderRadius: 8 } : {}),
+            },
             data: children,
           },
         ],
@@ -974,14 +1423,23 @@ export function buildChartOption(
           type: 'sunburst',
           name: first.name,
           data: [{ name: '', children }],
-          radius: ['16%', '82%'],
+          radius: isRounded ? ['14%', '84%'] : ['16%', '82%'],
           center: ['50%', '54%'],
           sort: undefined,
           label: { color: textColor, fontSize: 11 },
-          itemStyle: { borderColor: borderColor, borderWidth: 1 },
+          itemStyle: {
+            borderColor: borderColor,
+            borderWidth: isRounded ? 2 : 1,
+            ...(isRounded ? { borderRadius: 6 } : {}),
+          },
           levels: [
             { label: { show: false } },
-            { r0: '16%', r: '82%', label: { rotate: 0 } },
+            {
+              r0: isRounded ? '14%' : '16%',
+              r: isRounded ? '84%' : '82%',
+              label: { rotate: 0 },
+              ...(isRounded ? { itemStyle: { borderRadius: 5 } } : {}),
+            },
           ],
         },
       ],
@@ -1044,6 +1502,122 @@ export function buildChartOption(
                 Math.max(9, Math.min(34, Math.sqrt(Math.abs(value[1])) * 3.6))
             : 9,
           rippleEffect: isEffect ? { brushType: 'stroke', scale: 2.8 } : undefined,
+        };
+      }),
+    };
+  }
+
+  if (
+    type === 'line' &&
+    (variant === 'gradientArea' ||
+      variant === 'gradientStackedArea' ||
+      variant === 'markPoint' ||
+      variant === 'dualAxis')
+  ) {
+    if (variant === 'dualAxis') {
+      if (series.length < 2) {
+        throw new Error('双轴折线图需要至少 2 个系列（分别用于左、右纵轴）');
+      }
+      return {
+        ...common,
+        grid: { ...grid, top: spec.title ? 58 : 32, right: 26, bottom: showLegend ? 48 : 30 },
+        xAxis: { type: 'category', data: labels, boundaryGap: false, ...axis },
+        yAxis: [
+          {
+            type: 'value',
+            name: series[0].name,
+            nameTextStyle: { color: textColor, fontSize: 10 },
+            ...axis,
+          },
+          {
+            type: 'value',
+            name: series[1].name,
+            nameTextStyle: { color: textColor, fontSize: 10 },
+            ...axis,
+            splitLine: { show: false },
+          },
+        ],
+        series: series.map((item, index) => ({
+          name: item.name,
+          type: 'line',
+          yAxisIndex: index === 0 ? 0 : 1,
+          data: numericSeriesData(item.data),
+          smooth: false,
+          symbolSize: 6,
+          lineStyle: { width: 2, color: colorAt(index) },
+          itemStyle: { color: colorAt(index) },
+        })),
+      };
+    }
+    if (variant === 'markPoint') {
+      return {
+        ...common,
+        grid: { ...grid, bottom: showLegend ? 48 : 32 },
+        xAxis: { type: 'category', data: labels, boundaryGap: false, ...axis },
+        yAxis: { type: 'value', ...axis },
+        series: series.map((item, index) => ({
+          name: item.name,
+          type: 'line',
+          data: numericSeriesData(item.data),
+          smooth: false,
+          symbolSize: 6,
+          lineStyle: { width: 2, color: colorAt(index) },
+          itemStyle: { color: colorAt(index) },
+          markPoint: {
+            symbol: 'pin',
+            symbolSize: 40,
+            label: { fontSize: 10 },
+            data: [
+              { type: 'max', name: '最大值' },
+              { type: 'min', name: '最小值' },
+            ],
+          },
+          markLine: {
+            silent: true,
+            symbol: 'none',
+            lineStyle: { type: 'dashed', width: 1, color: colorAt(index), opacity: 0.8 },
+            label: {
+              position: 'insideEndTop',
+              color: textColor,
+              fontSize: 10,
+              formatter: '平均 {c}',
+            },
+            data: [{ type: 'average', name: '平均值' }],
+          },
+        })),
+      };
+    }
+    const isStackedVariant = variant === 'gradientStackedArea';
+    return {
+      ...common,
+      grid: { ...grid, bottom: showLegend ? 48 : 32 },
+      xAxis: { type: 'category', data: labels, boundaryGap: false, ...axis },
+      yAxis: { type: 'value', ...axis },
+      series: series.map((item, index) => {
+        const color = colorAt(index);
+        return {
+          name: item.name,
+          type: 'line',
+          data: numericSeriesData(item.data),
+          smooth: true,
+          symbolSize: 5,
+          ...(isStackedVariant ? { stack: 'total' } : {}),
+          lineStyle: { width: 2.4, color },
+          itemStyle: { color },
+          areaStyle: {
+            opacity: isStackedVariant ? 0.55 : 0.45,
+            color: {
+              type: 'linear',
+              x: 0,
+              y: 0,
+              x2: 0,
+              y2: 1,
+              colorStops: [
+                { offset: 0, color },
+                { offset: 1, color: 'transparent' },
+              ],
+            },
+          },
         };
       }),
     };
@@ -1120,7 +1694,15 @@ async function renderChart(element: HTMLElement, source: string): Promise<() => 
   const borderColor = style.borderColor;
   const accentColor =
     style.getPropertyValue('--md-sys-color-primary').trim() || borderColor || textColor;
-  const option = buildChartOption(spec, textColor, borderColor, accentColor);
+  const secondaryColor =
+    style.getPropertyValue('--md-sys-color-secondary').trim() || accentColor;
+  const tertiaryColor =
+    style.getPropertyValue('--md-sys-color-tertiary').trim() || secondaryColor;
+  const option = buildChartOption(spec, textColor, borderColor, accentColor, [
+    accentColor,
+    secondaryColor,
+    tertiaryColor,
+  ]);
   element.innerHTML = '';
   const chart = echarts.init(element, undefined, { renderer: 'svg' });
   chart.setOption(option);

@@ -707,6 +707,39 @@ function categoryToShapeDraft(
   return { ...categoryDraft, subtypeId: nextSubtypeId };
 }
 
+/**
+ * Dual-axis line charts need two series (left / right axis). Switching into
+ * that style from a single-series draft adds a derived second sample so the
+ * preview is immediately valid; later deleting it is still validated.
+ */
+function ensureDualAxisSeries(
+  draft: ChartDraft,
+  nextSubtype: ChartSubtypeOption,
+): ChartDraft {
+  if (
+    nextSubtype.type !== 'line' ||
+    nextSubtype.variant !== 'dualAxis' ||
+    !isCategoryDraft(draft) ||
+    draft.series.length >= 2
+  ) {
+    return draft;
+  }
+  const first = draft.series[0];
+  const values = draft.labels.map((_, index) => {
+    const raw = (first?.values[index] ?? '').trim();
+    if (raw === '') return '';
+    const numeric = Number(raw);
+    return Number.isFinite(numeric) ? String(roundNumber(numeric * 0.8)) : '';
+  });
+  return {
+    ...draft,
+    series: [
+      ...draft.series,
+      { id: nextDraftId('series'), name: '系列 2', values },
+    ],
+  };
+}
+
 function switchSubtype(draft: ChartDraft, nextSubtypeId: string): ChartDraft {
   if (draft.subtypeId === nextSubtypeId) return draft;
   const nextSubtype = findChartSubtype(nextSubtypeId);
@@ -718,21 +751,30 @@ function switchSubtype(draft: ChartDraft, nextSubtypeId: string): ChartDraft {
       nextShape === 'matrix' &&
       matrixFieldsForType(currentType).length !== matrixFieldsForType(nextSubtype.type).length
     ) {
-      return matrixToMatrix(draft as MatrixDraft, nextSubtypeId, nextSubtype.type);
+      return ensureDualAxisSeries(
+        matrixToMatrix(draft as MatrixDraft, nextSubtypeId, nextSubtype.type),
+        nextSubtype,
+      );
     }
     if (nextSubtype.type === 'calendar' && isCategoryDraft(draft)) {
       if (!draft.labels.some((label) => parseChartCalendarDate(label))) {
-        return {
-          ...draft,
-          subtypeId: nextSubtypeId,
-          labels: defaultCalendarDates(Math.max(1, draft.labels.length)),
-        };
+        return ensureDualAxisSeries(
+          {
+            ...draft,
+            subtypeId: nextSubtypeId,
+            labels: defaultCalendarDates(Math.max(1, draft.labels.length)),
+          },
+          nextSubtype,
+        );
       }
     }
-    return { ...draft, subtypeId: nextSubtypeId };
+    return ensureDualAxisSeries({ ...draft, subtypeId: nextSubtypeId }, nextSubtype);
   }
   const categoryDraft = toCategoryDraft(draft);
-  return categoryToShapeDraft(categoryDraft, nextSubtypeId, nextSubtype.type);
+  return ensureDualAxisSeries(
+    categoryToShapeDraft(categoryDraft, nextSubtypeId, nextSubtype.type),
+    nextSubtype,
+  );
 }
 
 interface DraftValidation {
@@ -1164,6 +1206,15 @@ function validateDraft(
       message: '平行坐标图至少需要 2 个维度（标签），请添加至少 2 行数据。',
     };
   }
+  if (subtype.type === 'line' && subtype.variant === 'dualAxis' && visibleSeries.length < 2) {
+    return {
+      spec: null,
+      invalidValueCount,
+      incompleteCount,
+      invalidDateCount,
+      message: '双轴折线图至少需要 2 个系列（分别用于左、右纵轴），请点击「添加系列」。',
+    };
+  }
 
   const spec: ChartSpec = {
     type: subtype.type,
@@ -1197,6 +1248,97 @@ function dataDescriptionFor(subtype: ChartSubtypeOption): string {
   if (subtype.type === 'bar' && subtype.variant === 'polar') {
     return '每一行是圆周上的一个类别，每一列是一个数据系列；数值决定柱体沿半径方向的长度。';
   }
+  if (subtype.type === 'bar' && subtype.variant === 'sorted') {
+    return '每一行是一个类别，每一列是一个数据系列；渲染时按各行数值总和从高到低自动排序，不会修改你填写的原始顺序。';
+  }
+  if (subtype.type === 'bar' && subtype.variant === 'background') {
+    return '每一行是一个类别，每一列是一个数据系列；每根柱子背后显示浅色轨道背景，便于对比数值大小。';
+  }
+  if (subtype.type === 'bar' && subtype.variant === 'positiveNegative') {
+    return '每一行是一个类别，每一列是一个数据系列；正数使用主题色、负数使用对比色，适合填写有正有负的增减数据。';
+  }
+  if (subtype.type === 'bar' && subtype.variant === 'rotateLabels') {
+    return '每一行是一个类别，每一列是一个数据系列；横轴类别标签会斜排显示，适合较长的类别名称。';
+  }
+  if (subtype.type === 'pictorialBar') {
+    if (subtype.variant === 'diamond') {
+      return '每一行是一个类别，每一列是一个数据系列；用重复的小菱形填充柱体，柱高仍由数值决定。';
+    }
+    if (subtype.variant === 'circle') {
+      return '每一行是一个类别，每一列是一个数据系列；用重复的圆点填充柱体，柱高仍由数值决定。';
+    }
+    if (subtype.variant === 'stacked') {
+      return '每一行是一个类别，每一列是一个数据系列；各系列沿柱体堆叠，用图形单元展示构成与总量。';
+    }
+    return '每一行是一个类别，每一列是一个数据系列；用重复的小方块填充柱体，柱高仍由数值决定。';
+  }
+  if (subtype.type === 'line') {
+    if (subtype.variant === 'gradientArea') {
+      return '每一行是一个类别（如时间点），每一列是一个数据系列；折线平滑并在下方填充渐变色，适合单系列或少量系列。';
+    }
+    if (subtype.variant === 'gradientStackedArea') {
+      return '每一行是一个类别（如时间点），每一列是一个数据系列；各系列堆叠并以渐变色填充，展示总量与构成变化。';
+    }
+    if (subtype.variant === 'markPoint') {
+      return '每一行是一个类别，每一列是一个数据系列；折线会自动标出最大值、最小值，并画出平均值参考线。';
+    }
+    if (subtype.variant === 'dualAxis') {
+      return '每一行是一个类别，每一列是一个数据系列；至少需要 2 个系列，第 1 个用左纵轴、第 2 个及之后的系列用右纵轴。';
+    }
+  }
+  if (subtype.type === 'pie' && subtype.variant === 'rounded') {
+    return '每一行是一个扇区：填写标签与数值；扇区带圆角与间隙，只使用第一个系列。';
+  }
+  if (subtype.type === 'pie' && subtype.variant === 'labeled') {
+    return '每一行是一个扇区：填写标签与数值；名称和占比标注在饼图外侧，只使用第一个系列。';
+  }
+  if (subtype.type === 'radar' && subtype.variant === 'circle') {
+    return '每一行是一个评价指标（标签），每一列是一个数据系列；使用同心圆网格，至少需要 3 个指标。';
+  }
+  if (subtype.type === 'gauge') {
+    if (subtype.variant === 'dial') {
+      return '填写当前值以及最小值、最大值；以经典厚色带、刻度和指针展示当前值，指标名称显示在下方。';
+    }
+    if (subtype.variant === 'grade') {
+      return '填写当前值以及最小值、最大值；三段色带按量程比例划分，并按当前值显示等级（待提升 / 良好 / 优秀）。';
+    }
+    if (subtype.variant === 'speedometer') {
+      return '填写当前值以及最小值、最大值；接近 270° 的速度表样式，带密集刻度、指针与进度环。';
+    }
+  }
+  if (subtype.type === 'funnel' && subtype.variant === 'pyramid') {
+    return '每一行是一个层级：填写层级名称与数值；数值最大的层级位于底部形成金字塔，只使用第一个系列。';
+  }
+  if (subtype.type === 'funnel' && subtype.variant === 'left') {
+    return '每一行是一个层级：填写层级名称与数值；各层级左侧对齐显示，便于对比转化落差，只使用第一个系列。';
+  }
+  if (subtype.type === 'treemap' && subtype.variant === 'rounded') {
+    return '每一行是一个分类：填写分类名称与大于 0 的数值；矩形块带圆角与更大的间隙，只使用第一个系列。';
+  }
+  if (subtype.type === 'sunburst' && subtype.variant === 'rounded') {
+    return '每一行是一个分类：填写分类名称与大于 0 的数值；环形扇区带圆角，只使用第一个系列。';
+  }
+  if (subtype.type === 'candlestick' && subtype.variant === 'ma') {
+    return '每一行是一个日期或时段：填写开盘、收盘、最低、最高；按收盘价叠加 MA5 / MA10 / MA20 均线，数据达到 5 / 10 / 20 行后对应均线才会出现。';
+  }
+  if (subtype.type === 'candlestick' && subtype.variant === 'hollow') {
+    return '每一行是一个日期或时段：填写开盘、收盘、最低、最高；阳线为空心描边、阴线为实心填充。';
+  }
+  if (subtype.type === 'boxplot' && subtype.variant === 'horizontal') {
+    return '每一行是一个类别：填写最小值、下四分位、中位数、上四分位、最大值；箱体与须横向展示，类别在纵轴上。';
+  }
+  if (subtype.type === 'sankey' && subtype.variant === 'rightAligned') {
+    return '填写节点名称；在链接区设置起点 → 终点与流量。节点尽量向右侧对齐，流量需大于 0 且链接不能形成循环。';
+  }
+  if (subtype.type === 'tree' && subtype.variant === 'vertical') {
+    return '每一行是一个子节点：填写名称与非负数值；系列名称作为根节点，树从上向下展开，只使用第一个系列。';
+  }
+  if (subtype.type === 'tree' && subtype.variant === 'bottomUp') {
+    return '每一行是一个子节点：填写名称与非负数值；系列名称作为根节点，分支从底部根节点向上展开，只使用第一个系列。';
+  }
+  if (subtype.type === 'calendar' && subtype.variant === 'scatter') {
+    return '每一行是一天：日期须为 YYYY-MM-DD 格式的真实日期，填写当天数值；日历上以圆点大小表示数值，只使用第一个系列。';
+  }
   switch (subtype.type) {
     case 'scatter':
       return '每一行是一组独立的 X / Y 数值点；X 与 Y 分两列填写，可添加多个系列。';
@@ -1214,8 +1356,6 @@ function dataDescriptionFor(subtype: ChartSubtypeOption): string {
       return '每一行是一个维度（指标），每一列是一个样本；同一列的各维度取值连成一条折线，至少需要 2 个维度。';
     case 'calendar':
       return '每一行是一天：日期须为 YYYY-MM-DD（例如 2026-03-15）格式的真实日期，填写当天数值；只使用第一个系列。';
-    case 'pictorialBar':
-      return '每一行是一个类别，每一列是一个数据系列；用重复的小方块填充柱体，柱高仍由数值决定。';
     case 'radar':
       return '每一行是一个评价指标（标签），每一列是一个数据系列；雷达图至少需要 3 个指标。';
     case 'gauge':
