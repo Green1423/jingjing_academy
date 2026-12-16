@@ -98,6 +98,14 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       isRunning: isRunningTarget,
       isThinking: isThinkingTarget,
     });
+    // Pending question/approval gates belong to a live turn. A persisted gate from a
+    // background turn that already ended (or from before a cold start) must never
+    // reappear as an unanswerable modal; an unanswered handover prompt intentionally
+    // survives until the learner submits it (beginTurn clears the persisted flag).
+    const restoredPendingQuestion = isRunningTarget ? restoredView.pendingQuestion ?? null : null;
+    const restoredPendingApproval = isRunningTarget ? restoredView.pendingApproval ?? null : null;
+    const restoredSocraticModalOpen =
+      isRunningTarget || Boolean(restoredView.handoverActive);
     const finalDoc = withSessionViewState(nextDoc, sess.id, restoredView);
     set({
       doc: finalDoc,
@@ -111,6 +119,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       chatDrawerOpen: false,
       stepMode: restoredView.stepMode,
       prefetchReady: false,
+      prefetchHold: true,
       marqueeMode: false,
       selectedCardId: null,
       selectedMindmapNodeId: null,
@@ -121,10 +130,10 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       handoverActive: restoredView.handoverActive,
       handoverTitle: restoredView.handoverTitle,
       handoverQuestions: restoredView.handoverQuestions,
-      socraticModalOpen: restoredView.socraticModalOpen,
+      socraticModalOpen: restoredSocraticModalOpen,
       activeBranchStep: null,
-      pendingQuestion: restoredView.pendingQuestion ?? null,
-      pendingApproval: restoredView.pendingApproval ?? null,
+      pendingQuestion: restoredPendingQuestion,
+      pendingApproval: restoredPendingApproval,
       activeSwarm: null,
       docUndoStack: [],
       docRedoStack: [],
@@ -137,16 +146,23 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       lessonNextSuggestions: restoredView.lessonNextSuggestions,
     });
 
-    if (!isRunningTarget) {
-      await get().updateConfigPartial({
-        teachingMode:
-          sess.activeStage === 'none'
-            ? 'general-chat'
-            : sess.teachingMode || 'canvas-step',
-        selectiveSkills: [],
-      });
+    try {
+      if (!isRunningTarget) {
+        await get().updateConfigPartial({
+          teachingMode:
+            sess.activeStage === 'none'
+              ? 'general-chat'
+              : sess.teachingMode || 'canvas-step',
+          selectiveSkills: [],
+        });
+      }
+      await api.saveDocument(finalDoc);
+    } finally {
+      // update_config + save_document both invalidate any prefetch started while
+      // they were in flight. Release the hold only after both reached the backend,
+      // then StepAutoController starts speculation against the synced revision.
+      set({ prefetchHold: false });
     }
-    await api.saveDocument(finalDoc);
   },
 
   switchSessionArtifact: (stage) => {
@@ -432,6 +448,29 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       ...d,
       activeSessionId: isCurrent ? null : d.activeSessionId,
       sessions: (d.sessions ?? []).filter((s) => s.id !== sessionId),
+      // Session-owned artifacts live in notebook-level collections too. Remove
+      // linked exam papers (试题集 / 错题 / 成绩) and scheduled tasks so deleting a
+      // learning session does not leave orphaned exams or reminders behind.
+      examPapers: (d.examPapers ?? []).filter((paper) => paper.sourceSessionId !== sessionId),
+      ...(d.examPaper?.sourceSessionId === sessionId ? { examPaper: null } : {}),
+      schedules: (d.schedules ?? []).filter((task) => task.sourceSessionId !== sessionId),
+      // If this was the active session, clear the working copy as well; otherwise
+      // the deleted session's cards/notes/board would linger at document top level.
+      ...(isCurrent
+        ? {
+            cards: [],
+            edges: [],
+            steps: [],
+            branches: [],
+            notes: [],
+            activeNoteId: null,
+            mathBoard: null,
+            flashcardDeck: null,
+            examPaper: null,
+            pinTags: [],
+            inkStrokes: [],
+          }
+        : {}),
     }));
     if (isCurrent) {
       set({

@@ -2,6 +2,8 @@ import React, { useEffect, useRef } from 'react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { estimateNarrationMs } from '@/utils/audio';
 import { slideReadiness } from '@/utils/slideReadiness';
+import { stripCompanionTags } from '@/utils/narration';
+import * as api from '@/api/kernel';
 import {
   buildMathNextStepPrompt,
   buildNextStepPrompt,
@@ -36,15 +38,19 @@ export const StepAutoController: React.FC = () => {
     lessonCompleted,
     pendingQuestion,
     pendingApproval,
+    prefetchHold,
     speechConfig,
     autoAdvanceStep,
     autoCompleteSteps,
+    lessonNarrationPending,
     doc,
     speakText,
     setAutoAdvanceCountdownSec,
   } = useAcademyStore();
 
   const lastHandledKeyRef = useRef<string>('');
+  const prevAutoAdvanceRef = useRef(false);
+  const prefetchKeyRef = useRef<string>('');
   const autoLoopRef = useRef<{
     phase: 'idle' | 'awaiting';
     baselineSteps: number;
@@ -70,13 +76,23 @@ export const StepAutoController: React.FC = () => {
     }
   }, [stepMode, viewMode, activeSessionId, setAutoAdvanceCountdownSec]);
 
+  // Enabling 「自动播放」 (re)starts the current step narration/countdown, while
+  // disabling it only stops advancement (an already-playing clip may finish).
+  useEffect(() => {
+    if (autoAdvanceStep && !prevAutoAdvanceRef.current) {
+      lastHandledKeyRef.current = '';
+    }
+    prevAutoAdvanceRef.current = autoAdvanceStep;
+  }, [autoAdvanceStep]);
+
   useEffect(() => {
     if (
       viewMode !== 'session' ||
       !stepMode ||
+      autoCompleteSteps ||
       isRunning ||
       isThinking ||
-      !focusBubble?.trim() ||
+      !stripCompanionTags(focusBubble) ||
       pendingQuestion ||
       pendingApproval
     ) {
@@ -84,9 +100,13 @@ export const StepAutoController: React.FC = () => {
       return;
     }
 
-    const narrationText = focusBubble.trim();
-    const stepKey = `${activeSessionId ?? 'none'}:${activeStepIndex}:${narrationText.slice(0, 64)}`;
-    const shouldSpeak = Boolean(speechConfig.autoReadStepBubble);
+    const narrationText = (focusBubble ?? '').trim();
+    const plainNarration = stripCompanionTags(narrationText);
+    const stepKey = `${activeSessionId ?? 'none'}:${activeStepIndex}:${plainNarration.slice(0, 64)}`;
+    // One-click full graph is generation-only. On a completed lesson, only read the
+    // final Step when it is awaiting completion (not after an auto-generated finale).
+    const shouldSpeak =
+      Boolean(speechConfig.autoReadStepBubble) && (!isCompletedNow || lessonNarrationPending);
     const shouldAutoAdvance = Boolean(
       autoAdvanceStep &&
         !autoCompleteSteps &&
@@ -158,7 +178,17 @@ export const StepAutoController: React.FC = () => {
     const run = async () => {
       if (shouldSpeak && lastHandledKeyRef.current !== stepKey) {
         lastHandledKeyRef.current = stepKey;
-        const playedNaturally = await speakText(narrationText);
+        const wasPendingFinal = Boolean(useAcademyStore.getState().lessonNarrationPending);
+        let playedNaturally = false;
+        try {
+          playedNaturally = await speakText(narrationText);
+        } finally {
+          const afterSpeech = useAcademyStore.getState();
+          if (wasPendingFinal && afterSpeech.lessonNarrationPending) {
+            useAcademyStore.setState({ lessonNarrationPending: false });
+            if (!cancelled) afterSpeech.showToast('本节讲解已完成 ✓');
+          }
+        }
         if (cancelled) return;
         if (shouldAutoAdvance) {
           if (playedNaturally) {
@@ -166,14 +196,14 @@ export const StepAutoController: React.FC = () => {
             startTextCountdown(1200);
           } else {
             // TTS failed/unavailable -> gracefully fall back to text-duration estimation
-            startTextCountdown(estimateNarrationMs(narrationText));
+            startTextCountdown(estimateNarrationMs(plainNarration));
           }
         }
         return;
       }
 
       if (shouldAutoAdvance) {
-        startTextCountdown(estimateNarrationMs(narrationText));
+        startTextCountdown(estimateNarrationMs(plainNarration));
       }
     };
 
@@ -198,6 +228,7 @@ export const StepAutoController: React.FC = () => {
     pendingQuestion,
     pendingApproval,
     speechConfig.autoReadStepBubble,
+    lessonNarrationPending,
     autoAdvanceStep,
     autoCompleteSteps,
     slideAutoAdvanceAllowed,
@@ -246,7 +277,7 @@ export const StepAutoController: React.FC = () => {
       return;
     }
     if (isCompletedNow) {
-      stopLoop('全图讲解已完成 ✓');
+      stopLoop('一键全图已生成 ✓');
       return;
     }
     // Handover / AskUser / approval pauses the loop (never auto-answers for the learner).
@@ -294,6 +325,83 @@ export const StepAutoController: React.FC = () => {
     isThinking,
     activeStepIndex,
     doc.steps.length,
+  ]);
+
+  // Speculative next-Step generation driven by what the learner is actually viewing:
+  // if Step 5 is on screen, its snapshot is committed/non-final, and no Step 6 exists
+  // yet, start generating Step 6 in the backend shadow buffer immediately. This also
+  // covers sessions restored from disk, stopping auto-complete, or edits that
+  // invalidated an earlier speculative buffer. The turn-finished path is intentionally
+  // NOT the trigger (it used to be the only trigger and missed every restored view).
+  useEffect(() => {
+    if (
+      viewMode !== 'session' ||
+      !stepMode ||
+      autoCompleteSteps ||
+      isRunning ||
+      isThinking ||
+      handoverActive ||
+      pendingQuestion ||
+      pendingApproval
+    ) {
+      return;
+    }
+    if (!activeSessionId || !isGraphStepStage(activeStage)) return;
+    const live = useAcademyStore.getState();
+    if (
+      live.doc.id !== doc.id ||
+      live.activeSessionId !== activeSessionId ||
+      live.isRunning ||
+      live.isThinking ||
+      live.autoCompleteSteps ||
+      live.prefetchHold ||
+      live.handoverActive ||
+      live.pendingQuestion ||
+      live.pendingApproval ||
+      !live.stepMode
+    ) {
+      return;
+    }
+    const steps = live.doc.steps ?? [];
+    const last = steps[steps.length - 1];
+    // Only when looking at the last committed Step and its next Step does not exist.
+    if (
+      !last ||
+      live.activeStepIndex !== steps.length ||
+      last.isFinal ||
+      live.lessonCompleted ||
+      isStepCompletedNow(live.doc, live.activeStepIndex, live.lessonCompleted)
+    ) {
+      return;
+    }
+    const prompt =
+      activeStage === 'math' ? buildMathNextStepPrompt(live.doc) : buildNextStepPrompt(live.doc);
+    // Revision participates in the key: learner edits invalidate the shadow buffer
+    // (and its base revision) in the backend, so a new revision asks for a fresh one.
+    const key = `${live.doc.id}:${activeSessionId}:${steps.length}:${live.doc.revision}:${activeStage}:${prompt.length}`;
+    if (prefetchKeyRef.current === key) return;
+    prefetchKeyRef.current = key;
+    void api.prefetchNextStep(prompt, live.doc.id, activeSessionId).catch((e) => {
+      prefetchKeyRef.current = '';
+      console.warn('[prefetch] next-step request failed', e);
+    });
+  }, [
+    viewMode,
+    stepMode,
+    autoCompleteSteps,
+    prefetchHold,
+    isRunning,
+    isThinking,
+    handoverActive,
+    pendingQuestion,
+    pendingApproval,
+    activeStage,
+    activeSessionId,
+    doc.id,
+    doc.revision,
+    doc.steps.length,
+    activeStepIndex,
+    lessonCompleted,
   ]);
 
   // If the controller unmounts (leaving the session, flashcard stage, …) never leave a stale flag.

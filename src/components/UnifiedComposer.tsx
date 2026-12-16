@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import {
@@ -149,6 +149,15 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
   const [existingPickerOpen, setExistingPickerOpen] = useState(false);
   const [existingQuery, setExistingQuery] = useState('');
   const [pendingSourceIds, setPendingSourceIds] = useState<string[]>([]);
+
+  // Attachments/references belong to one notebook. Switching notebooks must
+  // clear the composer so an old library reference cannot be carried over.
+  useEffect(() => {
+    setAttachments([]);
+    setExistingPickerOpen(false);
+    setExistingQuery('');
+    setPendingSourceIds([]);
+  }, [doc.id]);
 
   const recorderRef = useRef<WavRecorderHandle | null>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);

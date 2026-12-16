@@ -1489,6 +1489,86 @@ cargo +stable-x86_64-pc-windows-gnu test --workspace --locked
 
 ---
 
+## 31. 第二十一轮：1.1.0-rc2 → 1.1.0 正式版全量审计、预取合流与真机修复（2026-12-16）
+
+### 31.1 本轮要求与交付范围
+1. 全面审计、优化可维护性并拆分长文件，定稿 **1.1.0** 三平台产物。
+2. 讲解气泡只由工具（`stage_point_and_say` / `commit_step`）填写，模型正文的“我先查看资料/我已读完…”不能进入气泡。
+3. 预取语义：用户看到 Step N 且 N+1 尚未生成时就在后台预填充；恢复读取的 Step、停止一键全图/编辑后的 view 也要重新触发；点击「下一步」若 prompt / 会话 / 文档 revision 匹配则即时呈现。**若预取仍在生成，点击 Next 必须合流等待这一份预取，不得取消后重新跑一个真实 turn。**
+4. TTS：讲解展示页独立按阅读计时翻页；TTS 在后台自行分段生成/预取下一段并播放，不与页面切换同步；语音未播完不得显示“本节讲解已完成”；自动播放等语音实际播完再切下一步，语音关闭按估算时长；一键全图仅生成不朗读；TTS 能力也用于其他笔记/舞台。
+5. 修复并发吞卡（尤其先进入 Step 讲解再启动一键全图时手动新建卡被后续 Stage 快照覆盖）、Android `run_python` 闪退、删除不彻底（试题集/任务等）、附件跨笔记本访问、Mermaid 语法错误 SVG 泄漏到 `body`。
+6. 用户反馈的“引用资料和上传资料有两种不同表现形式”尚未做统一 UI（避免在歧义未确认时破坏既有选择路径）；见 31.9。
+
+### 31.2 讲解气泡工具权威
+- 删除后端 `kernel-runtime/src/turn_narration.rs` 与整轮正文回写；`AccumulatedText` 只进入对话，不再进入 `turn_focus.bubble` / Step 快照。
+- `dispatch_stage.rs` 校验 `stage_point_and_say`/`commit_step` 气泡：有效教学句子（长度、拒绝“我先查看/我已读完/调用工具…”等过程元话语）；所有 Step 必须有有效工具气泡，否则返回护栏提示。Schema 明示正文不进入气泡。
+- 前端新增 `src/utils/narration.ts`（工具气泡选择、元话语识别、有限富文本白名单 `<b>/<strong>/<i>/<em>/<code>/<br>` → Markdown，其他 HTML 剥离、不 `dangerouslySetInnerHTML`）；`sendPromptAction` 只消费工具事件，不再用 `asstText` 覆盖气泡；`CompanionAvatar` 使用 72 字/页的分页显示（无滚动条、上一页/下一页）。
+- 已有旧 Step 的气泡不重写，新 turn 起按新规则生成。
+
+### 31.3 预取：从“只生成了半轮/被保存取消”修到可命中、可合流
+- **触发位置**：预取入口已从 `turn-finished` 移到 `StepAutoController` 的独立视角 effect（基于 store 的 `viewMode/stepMode/autoCompleteSteps/isRunning/isThinking/handoverActive/pending*/activeStage/activeSessionId/doc.id/doc.revision/doc.steps.length/activeStepIndex/lessonCompleted/prefetchReadyRef/prefetchHold`）。因此恢复磁盘上的 Step、停止一键全图、用户编辑 bump revision 后，只要回到“正在看非最终 Step N / steps.length=N”条件就重新触发。`isGraphStepStage` 仅 Canvas/Mindmap/Math；最终步、结课、自动全图、交权、等待提问/审批不预取。配置默认 `prefetch_next_step=true`（前后端 default/initialState/appActions 开启，旧配置启动时规整为 true）。
+- **后端影子 turn**：`maybe_spawn_prefetch` 在影子 `CanvasDocument`/焦点/历史中运行，不落盘、不向 UI 推流、不执行真实副作用（`prefetch:true` 护栏保留）；它现在是一个最多 8 轮的**多轮工具循环**（流式响应 → 执行工具 → 回填 tool result → 下一轮，直到 `commit_step`/`handover_control` 收敛），不再只跑第一轮就存半成品。只有 `committed=true` 才入槽；校验取消、epoch、live notebook/session/revision 都匹配后才发布 `PrefetchBuffer`。
+- **冷启动恢复**：`prefetch_next_step` 不再只读全局 `self.history`（冷启动为空导致直接返回）。改用 `load_or_hydrate_session_state` 读该会话自身的持久化/恢复状态，再以相同 turn_key/prompt/mode 推演；`set_document` 的 view/revision 变化才会 `invalidate_prefetch`。
+- **三个真机暴露的竞态修复**：
+  1. `set_document` 原先无条件 `invalidate_prefetch`，而 turn-finished 后前端随即保存同 revision 文档，会瞬间取消刚启动的预取。现在只有 **view 改变或 revision 改变** 才 invalidate；相同 revision 的保存不清槽。
+  2. 前端 `beginTurn` 会乐观保存“带用户消息的旧 revision 文档”。预取结果（revision 更高）先应用后，这份迟到保存曾把 live doc 回滚并杀预取。`set_document` 增加单调保护：同一视图下 `incoming revision < live revision` 的整份保存直接忽略（日志实测 `ignored stale save incoming_rev=83 live_rev=85`）；预取完成的 turn-finished 保存仍带最终 revision 可正常合并。
+  3. **点击 Next 时预取还在生成**：新增 `PrefetchInflight`（turn_key、规范化 prompt、base_canvas_rev、notebook/session、watch 完成信号）。`try_apply_prefetched_turn` 先查已完成槽；无结果但 inflight 与本轮完全匹配时等待完成信号（期间检查取消；任务正常结束会清 inflight 再通知，waiter 重取槽）。绝不重复启动真实 turn；任务失败/不匹配才由 `run_turn` 取消并回退普通 turn。发布结果时持有 `prefetch_cancel` 读锁与 invalidate 串行，防止已取消任务复活旧槽。
+- **真机实测（Android 平板 `407a2949`，debug-signed 诊断包，pid 见日志）**：
+  - 已完成的预取：Step1 提交后后台多轮预取，点击 Next 后 **0.48s** 显示 Step 2/2（后续复测 1.52s / 1.65s 含 Playwright 100ms 轮询）；恢复后的 Step3→Step4 也命中（0.92s）。
+  - **合流实测（最终 `[pf-debug]` 标记的 diag17）**：新建 `合流预取测试2`，23:08:12 启动真实 Step1；Step1 提交后约 1.2s（后台预取仍在生成）即点 Next；日志依次为 `joining in-flight prefetch`（23:08:41.664）→ `prefetch stored buffer`（23:09:05.433）→ `applied prefetched buffer`（23:09:05.444），期间**没有** `real turn start after no prefetched result`；UI 在点击后 24.53s 呈现 Step2/2（剩余预取时间），而不是浪费已完成进度重新生成。之前的诊断日志（23:06:09/23:06:29）也显示预取槽被即时 apply。
+  - 结论：后台预取本身在点击前已运行并完成；若点击早于完成，现在会合流到同一份预取。诊断用的 `[pf-debug]` 标记与所有临时 `eprintln` 已验证后移除，最终源码无这些日志。
+- 测试证据文件：`.tmp/pad-join-inflight.log`、`.tmp/pad-join-setup.log`、`.tmp/pad-prefetch-latency2.log`、`.tmp/pad-prefetch-hit.png` 等（`.tmp/` 不纳入版本控制）。
+
+### 31.4 TTS 与讲解完成态
+- **展示与语音彻底解耦**：删除 `speechNarrationText/speechNarrationPage` 与 `audioSynced` 逻辑；`CompanionAvatar` 保持独立分页计时（`estimateNarrationMs` 按当前页估算自动翻页，不与音频同步）。`speakText` 自己用 `splitNarrationSegments(clean, 96)` 切成 TTS 段，顺序 `requestClip(i)` 播放并提前 `requestClip(i+1)` 预取下一段；每段缓存、Web Speech/系统 provider 回退、停止 token 立即中断旧队列；不与 72 字展示页绑定。
+- **完成态护栏**：store 新增 `lessonNarrationPending`。最终步提交时若语音开启且本会话正在 Step 模式（非 autoComplete），先标记 pending；`sendPromptAction` 不立即 toast；“语音讲解收尾中…”由 `StepControlBar` 显示，`TopBar` 的“讲解已完成”、`CompanionAvatar` 完成徽标、InlineChat/ChatDrawer 的“本节讲解已结束”/下一步建议都要求 `!lessonNarrationPending`。仅当 `StepAutoController` 的整段语音 `speakText` 真正完成后清除 pending 并 toast「本节讲解已完成 ✓」；`stopSpeaking`/退出/切 next/stopAll 清理 pending，不会把旧发音回调写入新状态。
+- **自动播放**：`StepAutoController` 的 `shouldSpeak = autoReadStepBubble && (!isCompletedNow || lessonNarrationPending)`；自动推进计时等待当前语音队列全部播完，再按 auto-advance 间隔进下一步；语音关闭时使用文本估算计时。`StepControlBar` 的自动播放按钮状态由 `autoAdvanceStep` 驱动（`data-testid=step-auto-play`）。
+- **一键全图纯生成**：`enterStepMode`/`setAutoCompleteSteps(true)` 先 `stopSpeaking()`；`StepAutoController` 的 TTS effect 在 `autoCompleteSteps` 时直接返回；`sendPromptAction` 的最终步 `willNarrateFinal` 明确排除 `autoCompleteSteps`，故自动全图期间/结束后不自动朗读；完成文案改为「一键全图已生成 ✓」（不是“讲解已完成”）。`exitStepMode/jumpToStep/stopGeneration` 清理 pending/autoComplete 标志。
+- **其他形式**：`NoteEditorView` 工具栏新增朗读/停止按钮（读当前 Markdown 笔记草稿，调用统一 `speakText` 后台分段队列）；Canvas/Mindmap/Math 的非 Step `CompanionAvatar` 整气泡朗读一次，不因翻页重启；Slide teleprompter 使用同一 `speakText`/`stopSpeaking`；Flashcard/General Chat 等不进入 Step 讲解自动播放逻辑。
+- **验证边界**：真实 Edge TTS 的旧音频同步版曾在平板实测自动播放跨步（`.tmp/pad-autoplay-sync.log`）；新解耦版已通过 `tsc`、`pnpm build` 并打入 diag8+ 真机包，最终步 pending 指示曾在 diag10 平板实测显示“语音讲解收尾中…”。但“独立页面计时 vs TTS 后台分段/自动播放在语音用完时切换”的完整听感回归、语音关闭估算自动播放、其他笔记朗读按钮尚未逐项在平板听测，属于需继续验收的边界，不宣称已全部实验通过。
+
+### 31.5 并发吞卡（保留用户新建/编辑的卡）
+- 新 `src/utils/turnCardMerge.ts`：每 turn 记录起始卡 ID；incoming 快照缺失的 live 卡（AI 无删卡工具）保留，用户新建/编辑过的卡不被后续 AI 旧快照覆盖，AI untouched 的更新仍生效；用户新建卡若 id 恰与 AI 同 id 也不覆盖。
+- `sendPromptAction` 在 turn 开始建立 merge state，`canvas-mutated`（含后台/非当前视图）和 `step-committed` 都用合并后的 cards 写 steps/session stage；Rust `sessions.rs::persist_turn_doc_update` 在持久化/应用 stage 前把 live document/session 中不在 turn 快照里的卡片补回快照（`stage_with_live_cards`）。AI 工具无删卡能力；真正删除走本地编辑动作。
+- 真机验证：普通 turn 中新建卡 B、autoComplete 一键全图 + Step 模式中 3.5s 手动新建卡 C，均出现在后续 Step 快照与最终磁盘文档中（`.tmp/pad-card-race.log`、`.tmp/pad-autocomplete-swallow-race.log`）；纯函数测试 `.tmp/final110-turn-merge-test.mjs` 5/5 通过。
+
+### 31.6 Android `run_python` 闪退（RustPython TLS 耗尽）
+- 根因：Android bionic pthread keys 上限 128；旧实现每次 `run_python` 新建线程并新建 RustPython `Interpreter`，RustPython 0.6 的 `static_cell!` 每类 builtin 占 TLS key，第 N 次调用 `fatal runtime error: out of TLS keys, aborting`；同时旧 harness 依赖 Android冻结 stdlib 中不存在的 `os`/`traceback`。
+- 修复：workspace `rustpython-vm` 启用 `threading` feature（其 `StaticCell` 从每类型线程局部改为全局 OnceCell，消除随调用次数增长的 TLS key；`Cargo.lock` 相关依赖已锁定，`cargo check --locked` 通过）；`kernel-tools/src/embedded_python.rs` 改为**单次创建、单线程常驻的 `jj-embedded-python-worker`**（8MB stack），每次 job 在同一 Interpreter 新建 fresh scope 执行，tokio oneshot 回包+超时，超时/通道断时重置 worker 重建；harness 只用 RFC 内建库 `io/json/sys`，通过 JSON 传 argv，异常用 `type(e).__name__ + str(e)`，不 import os/traceback；schema 文案诚实说明 Android 内嵌 RustPython 仅纯计算，无 os/pathlib/文件系统/traceback/第三方包；桌面系统 Python 路径仍完整。
+- 真机：Android 平板连续 30 个独立 `run_python` 审批调用全成功（exit_code=0，前 5/第30结果正确；logcat 仅一个 worker 线程启动、31 次 job、耗时约 1.7–6ms，pid 稳定不崩，`.tmp/pad-runpy-stress.log`）。限制：Android 上仍不支持 `os/pathlib` 等标准库，不是完整 Python 运行时；如未来要文件系统能力需额外 host_env/libffi 依赖与安全审计，本轮未做。
+
+### 31.7 删除彻底性与附件/资料隔离
+- **会话删除派生清理**：`sessionActions.deleteSession` 的 `mutateDocument` 在移除 session 的同时：从 `doc.examPapers` 过滤 `sourceSessionId===sessionId`（同时删匹配旧 `examPaper`），过滤 `schedules` 同来源任务；若删除当前活跃会话清空顶层 working copy 的 cards/edges/steps/branches/notes/activeNoteId/mathBoard/flashcardDeck/examPaper/pinTags/inkStrokes，并重置 activeSessionId/Step 状态返回 Hub。无 `sourceSessionId` 外键的 Hub 学习主题/重点课程/进度属于 notebook 级数据，无法可靠归因到某会话，刻意保留。浏览器回归 `final110-cleanup-attachment-test.mjs` 5/5 通过（关联试卷/任务/旧 examPaper/工作副本被清，其他来源保留）。
+- **资料物理删除**：新增 Tauri 命令 `delete_study_material` + `VaultStore::delete_study_material_files`：校验 active notebook 与 source 属于该 doc，仅删除 canonicalize 到该 notebook workspace 内的资料副本（外链/越界 filePath 不删外部文件）和 `annotations/<safe>.json`；前端 `deleteNotebookSource` 先 await 后端删除成功才从 `doc.sources` 移除，失败 toast 不清元数据，避免孤儿文件/假删除。该命令已通过 workspace 编译/测试，尚未做真机点击删除资料逐项验证。
+- **禁止跨笔记本资料访问**：Rust `materials.rs` 新增 `active_material_notebook`：`load_study_material_view` 只允许读取 runtime active document 的 `sources`，移除 `vault.load_notebook(notebookId)` 回退；`save_study_material_annotations`、`import_study_files`、`save_uploaded_study_material`、`delete_study_material` 都要求目标 notebook 等于当前活跃文档。前端 `attachments.ts::filterAttachmentsForNotebook` 在 `sendPrompt`/Concierge 提交前剔除 `existingSourceId` 不属于当前 doc.sources 的引用并 toast；`UnifiedComposer` 在 `doc.id` 切换时清空附件/已传资料选择/查询/待上传源。真机 Tauri invoke 实测：测试笔记本向线性代数 notebook 请求 source 均返回「学习资料访问被拒绝：该资料不属于当前笔记本」或「未找到学习资料」；浏览器筛选测试保留自有/新上传、丢弃外部引用。
+- **Mermaid 错误泄漏**：`src/utils/diagram/hydration.ts` 的 `renderFlowchart` 启用 `suppressErrorRendering: true`，`mermaid.render` 失败时 `remove()` 临时 `d<id>` 节点并 throw，由块内 placeholder 显示中文错误提示；不再把 150px `Syntax error in text` SVG 直接挂到 `body`。最终诊断包平板 DOM 检查 `body > svg = 0`、`error-text = 0`（`.tmp/pad-mermaid-leak-check.mjs`）。
+
+### 31.8 审计加固、可维护性与版本
+- 保留并延续前轮审计修复：git 只读自动放行移除、ZIP 路径段消毒/大小限额、auth 回退密钥事务化、provider 凭据同源绑定、context budget 溢出、Android backup/明文配置、CSP 清理、未使用权限移除等；`pnpm audit --prod` 无已知生产依赖漏洞（KaTeX 已升级）。
+- 可维护性拆分（保持原导出/契约）：`MathBoardView.tsx` 约 1.3k 行、`MathBoard3DView.tsx` 约 368 行、`ChartBuilderModal.tsx` 约 800 行、`mathboard/engine.ts` 约 1.3k 行、`diagramRuntime.ts` 拆为门面 + `diagram/*`（`chartOptions.ts` 约 3.2k 行仍为最大单文件，后续可继续按 type 拆）。`StepAutoController` 现聚合语音自动推进/一键全图/预取视角触发；所有预取状态放在 store（`prefetchReady` 保留兼容，新增 `prefetchHold` 在 `openSession` 完成 `update_config` + `save_document` 前暂停预取，避免对旧后端状态启动后被同步保存取消）。
+- 版本：`package.json`、`src-tauri/tauri.conf.json`、workspace Cargo = **1.1.0**；Android `versionCode=1001001`；新增 MIT `LICENSE`、README 与 Android release 签名材料；`AGENTS.md` 同步更新到 1.1.0（含预取开启/合流）。`src-tauri/Cargo.toml` 根 crate 平时为 `["rlib"]`，仅 Android 构建临时改 `["staticlib","cdylib","rlib"]` 并恢复；workspace 保持 `rustpython-vm` 的 `threading` feature。
+
+### 31.9 尚未完成/待用户确认
+- **引用资料 vs 上传资料的展示形式**：当前保留两种 UI 路径（composer `1 份资料` 常驻 pill + 资料库选择菜单 vs 本地/拍照上传后的附件 chip；`existingSourceId` 附件显示“资料库 · ”前缀/不同图标，新上传显示大小/已解析状态）。用户原话“会有两种不同的表现形式，如现在的屏幕所示”可能是在反馈不一致，也可能是在说明期望保留两种入口；未在歧义下擅自统一。安全隔离已独立完成。
+- 新解耦 TTS 的完整平板听感回归、关闭语音估算自动播放、NoteEditor 手动朗读按钮未逐项真机听测（见 31.4）。
+- Linux ARM64 deb 与 release-signed APK 无法在 Windows 本机/当前 debug 签名平板上完整运行验证；Windows portable zip、Linux deb、Android release APK 的动作/签名/哈希以最终 `release/` 产物与构建日志为准（首次正式 release 签名与平板旧 debug 签名不兼容，覆盖安装前需导出导入或卸载重装）。`release/win-ready-1.1.0/` 保留 Medium integrity 可运行目录；从 zip 解压到普通目录运行，勿直接从工作区低完整性目录启动。
+- Rust 单测当前 **147 passed / 2 ignored**（Edge TTS 联网测试忽略）通过；前端无官方单测框架，使用 `.tmp/final110-*` Playwright/store 回归与真机脚本；最终三平台产物与哈希在最终打包后更新到交付回复/本节末尾（以下数字以最终 release 文件实际字节为准）。
+
+### 31.10 最终验证快照
+- `pnpm exec tsc --noEmit` exit 0；`pnpm build` exit 0（Vite production build，非最终前一次日志见 `.tmp/build-1.1.0.log`）。
+- `cargo check --workspace --locked --tests` exit 0（0 warning）；`cargo test --workspace --locked` exit 0：多 crate 合计 **147 passed / 2 ignored**（`.tmp/cargo-check-110-final.log`、`.tmp/cargo-test-110-final.log`）。
+- 前端/真机回归：`final110-cleanup-attachment-test.mjs` 5/5；`final110-turn-merge-test.mjs` 5/5；最终三平台 release 重新打包后校验 APK v2 签名、证书 SHA-256 `09:60:97:20:BE:96:FF:6A:3A:99:4D:C6:A7:E5:C3:97:8D:32:2F:3D:D2:93:A6:35:FE:ED:DD:00:C1:82:8C:75`、versionName `1.1.0`/versionCode `1001001`；产物 SHA-256 见 release 文件旁的校验输出/最终回复。
+
+
+---
+
+
+#### 31.10.1 最终 1.1.0 产物（2026-12-16 重建）
+- Windows：`release/鲸鲸大学堂_1.1.0_x64_portable.zip`，**19,317,130 bytes**，SHA-256 `164e254d219b9e1048a3f7481042475f010958542b08b712e6995ef1d4578f9b`；`release/win-ready-1.1.0/鲸鲸大学堂.exe` 49,572,968 bytes（2026-12-16 23:15 构建），同目录 `WebView2Loader.dll` + 更新后的 `使用说明.txt`（已设 Medium integrity）。
+- Linux ARM64：`release/JingjingAcademy_1.1.0_arm64.deb`，**17,797,182 bytes**，SHA-256 `bfbde82c9c5d2c47a04d8080dd63b998c229b3fd85eec7ef465d658b7cd3a538`；WSL `dpkg-deb -I` 确认 Version 1.1.0 / Architecture arm64 / Depends `libwebkit2gtk-4.1-0, libgtk-3-0`（最终 WSL 构建日志 `.tmp/wsl-linux-build-1.1.0-final2.log`）。
+- Android：`release/鲸鲸大学堂_1.1.0_arm64.apk`，**76,858,862 bytes**，SHA-256 `dc1974af3bb6138d9fb1aa4f24607bed7ffd995861daa0076ade57a0c1f42b5c`；aapt2：package `com.jingjing.academy`，versionName **1.1.0**，versionCode **1001001**，`allowBackup=false`，`usesCleartextTraffic=false`；apksigner：APK Signature Scheme v2 验证通过（v1/v3 false），signer DN `CN=Jingjing Academy, OU=Release, O=Jingjing Academy, L=Hangzhou, ST=Zhejiang, C=CN`，证书 SHA-256 `09:60:97:20:BE:96:FF:6A:3A:99:4D:C6:A7:E5:C3:97:8D:32:2F:3D:D2:93:A6:35:FE:ED:DD:00:C1:82:8C:75`（与 `release/android-signing/keystore.properties` 备份一致）。日志 `.tmp/tauri-build-android-1.1.0-final.log`、`.tmp/win-build-1.1.0-final.log`。
+- 平板 `407a2949` 上保留 debug 签名的功能验证包（diag17；release 签名包不可覆盖 debug 安装，保用户数据不作卸载重装）。最终构建脚本已还原 `src-tauri/Cargo.toml` 根 `crate-type=["rlib"]` / tauri features=[]。
+
 ## 附录 A：Tauri 命令清单（49 个，`src-tauri/src/lib.rs`）
 
 - 认证/Provider（14）：`get_auth_status`、`set_api_key`、`set_dsh_compat`、`set_opencode_base_url`、`start_deepseek_sign_in`、`cancel_deepseek_sign_in`、`sign_out_deepseek`、`test_provider_connection`、`test_web_search`、`list_models`、`probe_provider_models`、`list_custom_providers`、`upsert_custom_provider`、`delete_custom_provider`

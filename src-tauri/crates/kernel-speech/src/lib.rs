@@ -32,6 +32,8 @@ pub enum SpeechProviderKind {
     DeepseekOfficial,
     LocalApi,
     EdgeTts,
+    /// OS/browser speech synthesis handled in the frontend; never sent to a backend TTS API.
+    System,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -308,6 +310,7 @@ impl SpeechService {
         let provider_tag = match cfg.asr_provider {
             SpeechProviderKind::DeepseekOfficial | SpeechProviderKind::EdgeTts => "deepseek-official",
             SpeechProviderKind::LocalApi => "local-api",
+            SpeechProviderKind::System => "system",
         };
 
         let mut hasher = Sha256::new();
@@ -425,6 +428,7 @@ impl SpeechService {
             SpeechProviderKind::DeepseekOfficial => "deepseek-official",
             SpeechProviderKind::LocalApi => "local-api",
             SpeechProviderKind::EdgeTts => "edge-tts",
+            SpeechProviderKind::System => "system",
         };
 
         let mut hasher = Sha256::new();
@@ -448,6 +452,7 @@ impl SpeechService {
                             SpeechProviderKind::DeepseekOfficial | SpeechProviderKind::LocalApi => {
                                 "audio/wav".to_string()
                             }
+                            SpeechProviderKind::System => "audio/wav".to_string(),
                         });
                     return Ok(TtsResult {
                         audio_base64: STANDARD.encode(bytes),
@@ -512,6 +517,11 @@ impl SpeechService {
                     .await
                     .map_err(SpeechError::Service)?;
                 (mp3, "audio/mpeg".to_string())
+            }
+            SpeechProviderKind::System => {
+                return Err(SpeechError::Service(
+                    "系统语音由前端 Web Speech 直接朗读，无需调用后端 TTS".into(),
+                ));
             }
         };
 

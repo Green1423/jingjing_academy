@@ -8,6 +8,7 @@ import {
   syncWorkingStageIntoSession,
 } from '../documentHelpers';
 import { forgetLastNotebookId, rememberLastNotebookId } from '../storeSettings';
+import { captureSessionViewState, withSessionViewState } from '../sessionViewState';
 import type { AcademyStore } from '../types';
 import type { StoreActionContext } from '../actionContext';
 
@@ -26,10 +27,16 @@ export const createNotebookActions = ({ set, get }: StoreActionContext): Pick<
 > => ({
   openNotebookHub: () => {
     get().stopSpeaking();
-    const prevSid = get().activeSessionId;
+    const before = get();
+    const prevSid = before.activeSessionId;
     if (prevSid) {
+      const synced = withSessionViewState(
+        syncWorkingStageIntoSession(before.doc, prevSid),
+        prevSid,
+        captureSessionViewState(before),
+      );
       const flushed: CanvasDocument = {
-        ...syncWorkingStageIntoSession(get().doc, prevSid),
+        ...synced,
         activeSessionId: null,
         activeConciergeSessionId: null,
       };
@@ -61,6 +68,12 @@ export const createNotebookActions = ({ set, get }: StoreActionContext): Pick<
       activeSwarm: null,
       docUndoStack: [],
       docRedoStack: [],
+      // View-scoped mirrors must not stay stuck on the Hub when a background turn
+      // later finishes (that handler only clears global flags while still viewing).
+      isRunning: false,
+      isThinking: false,
+      runningSessionId: null,
+      streamingAssistantId: null,
       lessonCompleted: false,
       lessonNextSuggestions: [],
     });
@@ -293,7 +306,17 @@ export const createNotebookActions = ({ set, get }: StoreActionContext): Pick<
     }
   },
 
-  deleteNotebookSource: (sourceId) => {
+  deleteNotebookSource: async (sourceId) => {
+    const notebookId = get().doc.id;
+    if (!(get().doc.sources ?? []).some((source) => source.id === sourceId)) return;
+    try {
+      // Remove the workspace file/annotations first; only drop the library entry
+      // after persistence succeeded so a failed delete cannot orphan data.
+      await api.deleteStudyMaterial(notebookId, sourceId);
+    } catch (error) {
+      get().showToast(`删除学习资料失败：${String(error)}`);
+      return;
+    }
     get().mutateDocument((d) => ({
       ...d,
       sources: (d.sources ?? []).filter((s) => s.id !== sourceId),
@@ -305,7 +328,11 @@ export const createNotebookActions = ({ set, get }: StoreActionContext): Pick<
       get().stopSpeaking();
       const prevSid = get().activeSessionId;
       if (prevSid) {
-        const flushed = syncWorkingStageIntoSession(get().doc, prevSid);
+        const flushed = withSessionViewState(
+          syncWorkingStageIntoSession(get().doc, prevSid),
+          prevSid,
+          captureSessionViewState(get()),
+        );
         void api.saveDocument(flushed);
       }
       if (api.isTauriRuntime()) {

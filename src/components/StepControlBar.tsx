@@ -55,12 +55,16 @@ export const StepControlBar: React.FC = () => {
     stopGeneration,
     setChatDrawerOpen,
     lessonCompleted,
+    lessonNarrationPending,
     lessonNextSuggestions,
     exitStepMode,
     speechConfig,
     updateSpeechConfigPartial,
     stopSpeaking,
     isTtsSpeaking,
+    autoAdvanceStep,
+    setAutoAdvanceStep,
+    autoAdvanceCountdownSec,
     autoCompleteSteps,
     setAutoCompleteSteps,
     pendingQuestion,
@@ -183,12 +187,12 @@ export const StepControlBar: React.FC = () => {
   const socraticCount = Math.max(1, handoverQuestions.length);
 
   return (
-    <div className="no-print fixed bottom-3 md:bottom-8 left-1/2 -translate-x-1/2 z-[60] flex flex-col items-center gap-2 max-w-[96vw]">
+    <div className="no-print absolute bottom-3 md:bottom-8 left-1/2 -translate-x-1/2 z-[60] flex flex-col items-center gap-2 w-max max-w-[calc(100%-1rem)]">
       {/* Dedicated Socratic Answer Box when AI hands over control or in Socratic Drill mode */}
       {showSocraticBox && !askingInterrupt && (
         <form
           onSubmit={handleSocraticSubmit}
-          className="w-[min(560px,92vw)] p-3 rounded-2xl bg-[var(--md-sys-color-surface-container-low)]/95 backdrop-blur-md border border-[var(--md-sys-color-tertiary)]/55 shadow-2xl space-y-2 animate-fade-in-up"
+          className="w-[min(560px,92vw)] max-w-full p-3 rounded-2xl bg-[var(--md-sys-color-surface-container-low)]/95 backdrop-blur-md border border-[var(--md-sys-color-tertiary)]/55 shadow-2xl space-y-2 animate-fade-in-up"
         >
           <div className="flex items-center justify-between gap-2 text-jj-11">
             <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--md-sys-color-tertiary)] min-w-0">
@@ -259,7 +263,7 @@ export const StepControlBar: React.FC = () => {
       {askingInterrupt && (
         <form
           onSubmit={handleBranchAsk}
-          className="w-[min(460px,90vw)] p-2 pl-4 rounded-full bg-[var(--md-sys-color-surface-container-high)]/95 backdrop-blur-md border border-[var(--md-sys-color-primary)]/45 shadow-2xl flex items-center gap-2"
+          className="w-[min(460px,90vw)] max-w-full p-2 pl-4 rounded-full bg-[var(--md-sys-color-surface-container-high)]/95 backdrop-blur-md border border-[var(--md-sys-color-primary)]/45 shadow-2xl flex items-center gap-2"
         >
           <span className="text-jj-11 font-medium text-[var(--md-sys-color-tertiary)] shrink-0">
             Step {Math.max(1, activeStepIndex)}.1 分支
@@ -282,7 +286,7 @@ export const StepControlBar: React.FC = () => {
       )}
 
       {!askingInterrupt && isCompletedNow && !isRunning && suggestions.length > 0 && (
-        <div className="flex flex-wrap items-center justify-center gap-1.5 max-w-[min(640px,92vw)]">
+        <div className="flex flex-wrap items-center justify-center gap-1.5 max-w-full md:max-w-[min(640px,92vw)]">
           {suggestions.map((sug, idx) => (
             <button
               key={idx}
@@ -420,10 +424,20 @@ export const StepControlBar: React.FC = () => {
           </button>
         ) : isCompletedNow && !isRunning ? (
           <>
-            <span className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[var(--md-sys-color-mastery-container)] text-[var(--md-sys-color-mastery)] border border-[var(--md-sys-color-mastery)]/40 whitespace-nowrap">
-              <Check className="w-3.5 h-3.5" />
-              <span>本节讲解已完成</span>
-            </span>
+            {lessonNarrationPending ? (
+              <span
+                data-testid="step-narration-pending"
+                className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] border border-[var(--md-sys-color-primary)]/40 whitespace-nowrap"
+              >
+                <Volume2 className="w-3.5 h-3.5 animate-pulse" />
+                <span>语音讲解收尾中…</span>
+              </span>
+            ) : (
+              <span className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[var(--md-sys-color-mastery-container)] text-[var(--md-sys-color-mastery)] border border-[var(--md-sys-color-mastery)]/40 whitespace-nowrap">
+                <Check className="w-3.5 h-3.5" />
+                <span>本节讲解已完成</span>
+              </span>
+            )}
             <button
               type="button"
               onClick={exitStepMode}
@@ -471,6 +485,39 @@ export const StepControlBar: React.FC = () => {
           )}
           <span className="hidden sm:inline">{speechConfig.autoReadStepBubble ? '语音开' : '语音关'}</span>
         </button>
+
+        {stepMode && !isCompletedNow && !autoCompleteSteps && (
+          <button
+            type="button"
+            data-testid="step-auto-play"
+            aria-pressed={autoAdvanceStep}
+            aria-label={autoAdvanceStep ? '关闭自动播放' : '开启自动播放'}
+            onClick={() => setAutoAdvanceStep(!autoAdvanceStep)}
+            title={
+              autoAdvanceStep
+                ? '自动播放已开启：当前讲解语音（关闭语音时按估算阅读时长）结束后自动进入下一步 · 点击关闭'
+                : '自动播放：按语音时长自动切换下一步；未开启语音时按文本估算时长切换'
+            }
+            className={`flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors ${
+              autoAdvanceStep
+                ? 'bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-on-tertiary-container)] border border-[var(--md-sys-color-tertiary)]/45'
+                : 'bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)] hover:bg-[var(--md-sys-color-surface-container-highest)]'
+            }`}
+          >
+            {autoAdvanceStep ? (
+              <Pause className="w-3.5 h-3.5 fill-current" />
+            ) : (
+              <Play className="w-3.5 h-3.5 fill-current" />
+            )}
+            <span className="hidden sm:inline">
+              {autoAdvanceStep
+                ? autoAdvanceCountdownSec !== null
+                  ? `自动播放 ${autoAdvanceCountdownSec}s`
+                  : '自动播放中'
+                : '自动播放'}
+            </span>
+          </button>
+        )}
 
         {stepMode && isGraphStage && (!isCompletedNow || autoCompleteSteps) && (
           <button

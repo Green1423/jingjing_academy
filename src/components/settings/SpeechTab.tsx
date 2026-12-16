@@ -16,6 +16,34 @@ export interface SpeechTabProps {
   speakText: (text: string) => Promise<boolean>;
 }
 
+/** Curated OpenAI-compatible `/v1/audio/speech` endpoints (all configurable below). */
+const TTS_PRESETS = [
+  {
+    id: 'kokoro-local',
+    label: '本地 Kokoro（无需密钥）',
+    note: '推荐；需本机运行 Kokoro-FastAPI（默认 8880）',
+    url: 'http://127.0.0.1:8880/v1/audio/speech',
+    model: 'kokoro',
+    voice: 'zf_xiaobei',
+  },
+  {
+    id: 'siliconflow-cosy',
+    label: '硅基流动 CosyVoice2（中文）',
+    note: '需要 SiliconFlow API Key；中文表现稳定',
+    url: 'https://api.siliconflow.cn/v1/audio/speech',
+    model: 'FunAudioLLM/CosyVoice2-0.5B',
+    voice: 'FunAudioLLM/CosyVoice2-0.5B:alex',
+  },
+  {
+    id: 'openai-tts',
+    label: 'OpenAI gpt-4o-mini-tts',
+    note: '需要 OpenAI API Key；模型可按账号可用性修改',
+    url: 'https://api.openai.com/v1/audio/speech',
+    model: 'gpt-4o-mini-tts',
+    voice: 'nova',
+  },
+] as const;
+
 export const SpeechTab: FC<SpeechTabProps> = ({
   speechConfig,
   speechCacheStats,
@@ -29,7 +57,7 @@ export const SpeechTab: FC<SpeechTabProps> = ({
         <div>
           <h3 className="text-sm font-semibold">语音识别 (ASR) / 语音合成 (TTS)</h3>
           <p className="text-xs text-[var(--md-sys-color-on-surface-variant)] mt-0.5">
-            支持 Edge TTS（免费微软神经语音）、DeepSeek 官方工具 API 与本地 OpenAI 兼容端点，按 SHA-256 哈希缓存
+            推荐 DeepSeek 官方、系统语音或 OpenAI 兼容端点（本地 Kokoro / 硅基流动 / OpenAI）；Edge TTS 免密钥但为微软非官方接口，可能限流或偶发中断。按 SHA-256 哈希缓存，长讲解会分段合成。
           </p>
         </div>
         <button
@@ -76,12 +104,13 @@ export const SpeechTab: FC<SpeechTabProps> = ({
             <Volume2 className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)]" />
             <span>语音合成 (TTS) 通道</span>
           </div>
-          <div className="grid grid-cols-3 gap-1 p-1 rounded-full bg-[var(--md-sys-color-surface-container-low)]">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 p-1 rounded-full bg-[var(--md-sys-color-surface-container-low)]">
             {(
               [
                 { id: 'edge-tts', label: 'Edge TTS' },
                 { id: 'deepseek-official', label: 'DeepSeek 官方' },
-                { id: 'local-api', label: '本地 API' },
+                { id: 'local-api', label: 'OpenAI 兼容' },
+                { id: 'system', label: '系统语音' },
               ] as { id: SpeechProviderKind; label: string }[]
             ).map((opt) => (
               <button
@@ -110,6 +139,11 @@ export const SpeechTab: FC<SpeechTabProps> = ({
         </div>
       </div>
 
+      {speechConfig.ttsProvider === 'system' ? (
+        <div className="px-3 py-2 rounded-xl bg-[var(--md-sys-color-surface-container)] text-xs text-[var(--md-sys-color-on-surface-variant)]">
+          使用设备系统语音（Windows WebView2 / 浏览器 Web Speech）离线朗读；不经过网络、不产生 TTS 费用。系统没有中文语音包时会自动回退为静默阅读计时。
+        </div>
+      ) : (
       <div className="flex items-center justify-between flex-wrap gap-2">
         <span className="text-xs font-medium">
           {speechConfig.ttsProvider === 'edge-tts'
@@ -152,12 +186,41 @@ export const SpeechTab: FC<SpeechTabProps> = ({
           />
         </div>
       </div>
+      )}
+
+      {speechConfig.ttsProvider === 'local-api' && (
+        <div className="p-3 rounded-xl bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] space-y-2">
+          <div className="text-jj-11-5 font-medium text-[var(--md-sys-color-primary)]">一键填入 OpenAI 兼容云/本地 TTS 预设</div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+            {TTS_PRESETS.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                data-testid={`speech-preset-${preset.id}`}
+                onClick={() =>
+                  void updateSpeechConfigPartial({
+                    ttsProvider: 'local-api',
+                    localTtsUrl: preset.url,
+                    localTtsModel: preset.model,
+                    ttsVoice: preset.voice,
+                  })
+                }
+                title={preset.note}
+                className="text-left px-3 py-2 rounded-xl border border-[var(--md-sys-color-outline-variant)] hover:border-[var(--md-sys-color-primary)] hover:bg-[var(--md-sys-color-surface-container-high)] transition-colors"
+              >
+                <span className="block text-xs font-medium text-[var(--md-sys-color-on-surface)]">{preset.label}</span>
+                <span className="block mt-0.5 text-jj-10 text-[var(--md-sys-color-on-surface-variant)]">{preset.note}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {(speechConfig.asrProvider === 'local-api' ||
         speechConfig.ttsProvider === 'local-api') && (
         <div className="p-3.5 rounded-xl bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] space-y-2.5">
           <div className="text-jj-11-5 font-medium text-[var(--md-sys-color-primary)]">
-            本地兼容语音端点配置（Whisper / Kokoro / ChatTTS / FishSpeech 等）
+            OpenAI 兼容语音端点配置（Kokoro / CosyVoice / ChatTTS / FishSpeech / OpenAI 等）
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <input

@@ -39,6 +39,11 @@ impl LlmRegistry {
 
     pub async fn invalidate_models_cache(&self) {
         *self.models_cache.write().await = None;
+        // Discovered wire protocols are keyed by (provider, model) and were
+        // learned from the previous `/models` discovery. They must be dropped
+        // together with the model list, otherwise a changed or deleted custom
+        // provider could keep using its stale protocol until the next refresh.
+        self.discovered_protocols.write().await.clear();
     }
 
     /// Minimal offline fallback catalog used ONLY for providers whose `/models` API
@@ -599,6 +604,67 @@ mod tests {
                 .await
                 .is_err(),
             "rejected probe must not reach the caller-supplied endpoint"
+        );
+
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
+    async fn invalidate_models_cache_clears_stale_discovered_protocols() {
+        let tmp =
+            std::env::temp_dir().join(format!("jj_llm_invalidate_{}", uuid::Uuid::new_v4()));
+        let auth = Arc::new(CredentialManager::new(tmp.clone()));
+        let provider_id = "custom-proto-test";
+        auth.upsert_custom_provider(
+            kernel_auth::CustomProviderConfig {
+                id: provider_id.into(),
+                name: "Proto Test".into(),
+                protocol: "anthropic-messages".into(),
+                base_url: "https://proto.example.test/v1".into(),
+                models: vec!["m1".into()],
+                api_key_configured: false,
+            },
+            None,
+        )
+        .await
+        .unwrap();
+        let registry = LlmRegistry::new(Arc::clone(&auth));
+
+        // Simulate a stale protocol learned before the provider was changed to
+        // Anthropic Messages. It would win over the current provider config
+        // until invalidation clears it.
+        registry.discovered_protocols.write().await.insert(
+            (provider_id.to_string(), "m1".to_string()),
+            WireProtocol::OpenAiCompletions,
+        );
+        *registry.models_cache.write().await = Some((Instant::now(), registry.builtin_models()));
+        assert_eq!(
+            registry.resolve_protocol_async(provider_id, "m1").await,
+            WireProtocol::OpenAiCompletions
+        );
+
+        registry.invalidate_models_cache().await;
+        assert!(registry.models_cache.read().await.is_none());
+        assert!(registry.discovered_protocols.read().await.is_empty());
+        assert_eq!(
+            registry.resolve_protocol_async(provider_id, "m1").await,
+            WireProtocol::AnthropicMessages,
+            "after invalidation the current provider config must win"
+        );
+
+        // A deleted provider must not keep resolving with a stale discovered
+        // protocol either: with the provider gone it falls back to the default.
+        registry.discovered_protocols.write().await.insert(
+            (provider_id.to_string(), "m1".to_string()),
+            WireProtocol::AnthropicMessages,
+        );
+        auth.delete_custom_provider(provider_id).await.unwrap();
+        registry.invalidate_models_cache().await;
+        assert!(registry.discovered_protocols.read().await.is_empty());
+        assert_eq!(
+            registry.resolve_protocol_async(provider_id, "m1").await,
+            WireProtocol::OpenAiCompletions,
+            "deleted provider must not keep a stale discovered protocol"
         );
 
         let _ = std::fs::remove_dir_all(tmp);

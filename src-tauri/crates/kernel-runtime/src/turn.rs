@@ -3,7 +3,6 @@
 use super::*;
 use crate::sessions::{install_system_head, session_turn_key};
 use crate::turn_context::build_user_turn_message;
-use crate::turn_narration::sync_final_narration;
 use crate::visual_feedback::strip_visual_inspect_images;
 use chrono::Utc;
 use futures_util::StreamExt;
@@ -44,6 +43,7 @@ impl AcademyRuntime {
             .try_apply_prefetched_turn(
                 is_next_step,
                 branch_parent_step,
+                &user_prompt,
                 turn_key.clone(),
                 origin_doc_id.clone(),
                 origin_session_id.clone(),
@@ -235,7 +235,6 @@ impl AcademyRuntime {
 
         let mut step_committed = false;
         let mut handover = false;
-        let mut suppress_prefetch = false;
         let mut lesson_completed = false;
         let mut launched_stage: Option<StageKind> = None;
         let mut current_mode = active_teaching_mode;
@@ -554,15 +553,11 @@ impl AcademyRuntime {
                     conclude_now = true;
                     step_committed = true;
                 }
-                if outcome.suppress_prefetch {
-                    suppress_prefetch = true;
-                }
                 if outcome.concludes_turn && outcome.suppress_prefetch && !outcome.lesson_completed {
                     handover = true;
                 }
                 if outcome.lesson_completed {
                     lesson_completed = true;
-                    suppress_prefetch = true;
                 }
                 if let Some(effect) = &outcome.ui_effect {
                     // When AI invokes `open_teaching_stage`, dynamically switch TeachingMode,
@@ -680,18 +675,7 @@ impl AcademyRuntime {
 
         // Persist final turn messages + stage snapshot durably (survives switching sessions OR notebooks!)
         let mut final_persisted_msgs = Vec::new();
-        let mut final_tdoc = turn_doc.read().await.clone();
-
-        sync_final_narration(
-            &accumulated_text,
-            lesson_completed,
-            step_committed,
-            &mut final_tdoc,
-            &turn_doc,
-            &turn_focus,
-            &tx,
-        )
-        .await;
+        let final_tdoc = turn_doc.read().await.clone();
 
         let fallback_bubble = final_tdoc
             .steps
@@ -762,22 +746,11 @@ impl AcademyRuntime {
             })
             .await;
 
-        if step_committed
-            && !suppress_prefetch
-            && cfg.prefetch_next_step
-            && !cancel.is_cancelled()
-            && self.history_epoch.load(Ordering::SeqCst) == my_epoch
-        {
-            self.maybe_spawn_prefetch(
-                turn_key.clone(),
-                current_mode,
-                final_tdoc.clone(),
-                turn_focus.read().await.clone(),
-                local_history.clone(),
-                tx,
-            )
-            .await;
-        }
+        // Next-step speculation is requested explicitly by the frontend AFTER the
+        // finalized step is committed and flushed (see `prefetch_next_step`). That
+        // request carries the exact prompt the Next button would send, so the buffer
+        // can only be consumed by that same prompt and never leaks into a branch,
+        // new session, or a stale snapshot.
     }
 
     /// Token-budget driven auto compaction for the history a turn is about to send.

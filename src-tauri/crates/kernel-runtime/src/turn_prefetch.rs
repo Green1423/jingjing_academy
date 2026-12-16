@@ -17,6 +17,7 @@ impl AcademyRuntime {
         self: &Arc<Self>,
         is_next_step: bool,
         branch_parent_step: Option<u32>,
+        user_prompt: &str,
         turn_key: String,
         origin_doc_id: String,
         origin_session_id: Option<String>,
@@ -25,13 +26,15 @@ impl AcademyRuntime {
         run_id: u64,
     ) -> bool {
         if is_next_step && branch_parent_step.is_none() {
-            let maybe_buf = self.prefetch_slot.write().await.take();
-            if let Some(buf) = maybe_buf {
+            loop {
+                let maybe_buf = self.prefetch_slot.write().await.take();
+                if let Some(buf) = maybe_buf {
                 let live_view = {
                     let live = self.document.read().await;
                     (live.id.clone(), live.active_session_id.clone(), live.revision)
                 };
                 if buf.turn_key == turn_key
+                    && buf.prompt == user_prompt.trim()
                     && buf.base_canvas_rev == live_view.2
                     && buf.resulting_document.id == origin_doc_id
                     && buf.resulting_document.active_session_id == origin_session_id
@@ -50,18 +53,13 @@ impl AcademyRuntime {
 
                     let asst_id = assistant_msg_id
                         .unwrap_or_else(|| format!("a-bg-{}", &Uuid::new_v4().to_string()[..8]));
-                    let mut should_prefetch_next = self.config.read().await.prefetch_next_step;
                     let mut lesson_completed = false;
                     for ev in &recorded_events {
                         if let RuntimeEvent::TurnFinished {
-                            handover,
                             lesson_completed: lc,
                             ..
                         } = ev
                         {
-                            if *handover || *lc {
-                                should_prefetch_next = false;
-                            }
                             if *lc {
                                 lesson_completed = true;
                             }
@@ -132,23 +130,54 @@ impl AcademyRuntime {
                     )
                     .await;
 
-                    let _ = tx.send(RuntimeEvent::PrefetchStatus { ready: false }).await;
                     for ev in recorded_events {
                         let _ = tx.send(ev).await;
                     }
                     self.clear_turn_cancel(&turn_key, run_id).await;
-                    if should_prefetch_next {
-                        self.maybe_spawn_prefetch(
-                            turn_key.clone(),
-                            resulting_mode,
-                            resulting_document,
-                            resulting_focus,
-                            resulting_history,
-                            tx.clone(),
-                        )
-                        .await;
-                    }
                     return true;
+                }
+                // Stale buffer was dropped; let the normal turn proceed unless a
+                // matching in-flight job exists (handled below).
+                continue;
+                }
+
+                // No finished buffer yet. If the learner pressed Next while the
+                // background prefetch for this exact prompt/view/revision is still
+                // running, join it instead of cancelling and redoing the whole turn.
+                let active = self.prefetch_inflight.read().await.clone();
+                let Some(active) = active else {
+                    // Re-check slot: the job may have stored its buffer right after
+                    // our take and before it cleared `prefetch_inflight`.
+                    if self.prefetch_slot.read().await.is_some() {
+                        continue;
+                    }
+                    break;
+                };
+                let (live_id, live_session, live_rev) = {
+                    let live = self.document.read().await;
+                    (
+                        live.id.clone(),
+                        live.active_session_id.clone(),
+                        live.revision,
+                    )
+                };
+                if live_id != origin_doc_id
+                    || live_session != origin_session_id
+                    || active.turn_key != turn_key
+                    || active.prompt != user_prompt.trim()
+                    || active.base_canvas_rev != live_rev
+                    || active.notebook_id != live_id
+                    || active.session_id != live_session
+                {
+                    break;
+                }
+                let mut done = active.done.clone();
+                if *done.borrow() {
+                    tokio::task::yield_now().await;
+                    continue;
+                }
+                if done.changed().await.is_err() {
+                    break;
                 }
             }
         }

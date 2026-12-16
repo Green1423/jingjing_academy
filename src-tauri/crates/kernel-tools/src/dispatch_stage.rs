@@ -50,6 +50,7 @@ pub(super) async fn stage_point_and_say(
 ) -> Result<DispatchOutput, ToolError> {
     let pose = parse_pose(args.get("pose").and_then(|v| v.as_str()).unwrap_or("explaining"));
     let bubble = req_str(args, "bubble")?;
+    let bubble = validate_narration_bubble(&bubble)?;
     let target_card_id = args
         .get("targetCardId")
         .and_then(|v| v.as_str())
@@ -134,45 +135,40 @@ pub(super) async fn commit_step(
         .map(str::trim)
         .filter(|s| !s.is_empty());
 
-    // Guardrail for final step: prevent `commit_step(isFinal: true)` from terminating
-    // the lesson BEFORE any spoken narration was given to the learner!
+    // Tool-authoritative narration: the companion bubble comes ONLY from
+    // `stage_point_and_say.bubble` or `commit_step.bubble` — never from the model's
+    // streamed prose (which contains lead-ins like "我先查看资料…"). Require a real
+    // teaching bubble before committing a step so a missing tool call cannot leave
+    // the learner with an empty or preamble-filled bubble.
     let has_existing_narration = focus
         .bubble
         .as_deref()
-        .map(|s| !s.trim().is_empty() && !is_meta_chatter(s))
+        .map(is_valid_narration_bubble)
         .unwrap_or(false);
     let has_incoming_narration = incoming_bubble
-        .map(|s| !is_meta_chatter(s) && s.chars().count() >= 10)
+        .map(is_valid_narration_bubble)
         .unwrap_or(false);
-    if is_final
-        && !has_existing_narration
-        && !has_incoming_narration
-        && summary.chars().count() < 28
-    {
+    if !has_existing_narration && !has_incoming_narration {
         drop(focus);
         return Ok(DispatchOutput::step(
-            "【最后一步讲解护栏】你尚未给出最后一步的口语化讲解，直接结课会导致小鲸鱼气泡空白！请先调用 `stage_point_and_say(bubble=...)` 写一段充实的收尾讲解与核心回顾（至少 2~3 句话），然后再调用 `commit_step(isFinal=true)` 正式结课。",
+            "【讲解气泡护栏】本步还没有可用的讲解气泡。请先调用 `stage_point_and_say(pose=\"explaining\", bubble=..., targetCardId=...)`，用 120~260 字纯教学口播填写本步讲解（不要写“我先查看资料/我已读完/已调用工具”等铺垫、过程汇报或元话语），然后再调用 `commit_step` 暂停把控制权交给学习者。",
             None,
         ));
     }
 
     if let Some(b) = incoming_bubble {
-        // Preserve rich teaching narration from `stage_point_and_say` in THIS turn —
-        // never let a short or meta-chatter `commit_step.bubble` overwrite a richer explanation!
-        let keep_existing = focus
-            .bubble
-            .as_deref()
-            .map(|existing| {
-                let existing_len = existing.chars().count();
-                let next_len = b.chars().count();
-                existing_len > next_len + 12 || is_meta_chatter(b)
-            })
-            .unwrap_or(false);
-        if !keep_existing {
-            focus.bubble = Some(b.to_string());
+        if has_incoming_narration {
+            // Preserve richer teaching narration from `stage_point_and_say` in THIS turn —
+            // never let a short or meta-chatter `commit_step.bubble` overwrite an explanation.
+            let keep_existing = focus
+                .bubble
+                .as_deref()
+                .map(|existing| existing.chars().count() > b.chars().count() + 12)
+                .unwrap_or(false);
+            if !keep_existing {
+                focus.bubble = Some(b.to_string());
+            }
         }
-    } else if !has_existing_narration && !summary.trim().is_empty() {
-        focus.bubble = Some(summary.clone());
     }
     if let Some(p) = args.get("pose").and_then(|v| v.as_str()) {
         focus.pose = parse_pose(p);
@@ -288,13 +284,136 @@ fn parse_pose(s: &str) -> CompanionPose {
     }
 }
 
+/// Minimum meaningful spoken bubble length (characters).
+const MIN_NARRATION_CHARS: usize = 12;
+/// Hard upper bound protects state/persistence/UI from runaway model output.
+const MAX_NARRATION_CHARS: usize = 1200;
+
+fn is_valid_narration_bubble(text: &str) -> bool {
+    let trimmed = text.trim();
+    let len = trimmed.chars().count();
+    (MIN_NARRATION_CHARS..=MAX_NARRATION_CHARS).contains(&len) && !is_meta_chatter(trimmed)
+}
+
+fn validate_narration_bubble(text: &str) -> Result<String, ToolError> {
+    let trimmed = text.trim();
+    let len = trimmed.chars().count();
+    if len < MIN_NARRATION_CHARS {
+        return Err(ToolError::InvalidArgs(
+            "讲解气泡太短。请填写 120~260 字纯教学口播（不是流程汇报或“已更新气泡”之类的元话语）。".into(),
+        ));
+    }
+    if len > MAX_NARRATION_CHARS {
+        return Err(ToolError::InvalidArgs(
+            "讲解气泡过长（上限 1200 字）。请只保留本步 120~260 字的纯教学口播，把铺垫、资料查看汇报和工具调用过程留在对话正文里。".into(),
+        ));
+    }
+    if is_meta_chatter(trimmed) {
+        return Err(ToolError::InvalidArgs(
+            "讲解气泡混入了过程铺垫/元话语（如“我先查看资料”“我已读完”“已调用工具”）。请只填写面向学生的纯教学口播：直接讲本步知识点、直觉或易错点。".into(),
+        ));
+    }
+    Ok(trimmed.to_string())
+}
+
+/// Heuristic guard against process/status narration and tool meta-chatter.
+/// It only classifies narration supplied to the bubble; ordinary assistant prose
+/// never enters the bubble pipeline.
 fn is_meta_chatter(text: &str) -> bool {
     let t = text.trim();
-    t.starts_with("Step ")
-        || t.contains("已提交")
-        || t.contains("等待用户点击")
-        || t.contains("请点击下一步")
-        || t.contains("已为你创建卡片")
-        || t.contains("已更新画布卡片")
-        || t.contains("已拉起")
+    if t.is_empty() {
+        return true;
+    }
+    const PREFIXES: &[&str] = &[
+        "Step ",
+        "已提交",
+        "落笔：",
+        "落笔:",
+        "等待用户",
+        "等待学习者",
+        "请点击下一步",
+        "本步已",
+        "继续下一步",
+        "我已调用",
+        "已调用",
+        "我将调用",
+        "现在调用",
+        "接下来调用",
+        "已更新画布",
+        "已高亮路径",
+        "已更新角色焦点",
+        "已为你创建卡片",
+        "已更新画布卡片",
+        "已拉起",
+        "已生成图片",
+        "请看渲染图",
+        "我先查看",
+        "我先确认",
+        "我先读取",
+        "我先阅读",
+        "我先检查",
+        "我先打开",
+        "我先梳理",
+        "我先看看",
+        "让我先",
+        "我已读完",
+        "我已查看",
+        "我已阅读",
+        "我已确认",
+        "我已检查",
+        "我已读取",
+        "已读完",
+        "已查看完",
+        "好的，我先",
+        "好的,我先",
+        "收到，我先",
+        "收到,我先",
+        "接下来我先",
+        "现在我先",
+    ];
+    if PREFIXES.iter().any(|prefix| t.starts_with(prefix)) {
+        return true;
+    }
+    const PHRASES: &[&str] = &[
+        "已调用工具",
+        "工具调用",
+        "工具返回",
+        "已生成图片",
+        "请看渲染图",
+        "当前笔记本的学习进度",
+        "完整目录与正文结构",
+    ];
+    PHRASES.iter().any(|phrase| t.contains(phrase))
+}
+
+#[cfg(test)]
+mod narration_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_preludes_tool_chatter_and_out_of_range_bubbles() {
+        assert!(is_meta_chatter(
+            "我先查看你这份资料中第1章的内容，并确认当前笔记本的学习进度。我已读完《线性代数与几何》第1章的完整目录与正文结构。"
+        ));
+        assert!(is_meta_chatter("我已读完资料，下面开始讲解。"));
+        assert!(is_meta_chatter("好的，我先检查一下。"));
+        assert!(is_meta_chatter("已调用 stage_point_and_say 更新了角色焦点。"));
+        assert!(is_meta_chatter("Step 2 已提交，等待用户点击下一步。"));
+        assert!(validate_narration_bubble("太短").is_err());
+        assert!(validate_narration_bubble(&"讲".repeat(MAX_NARRATION_CHARS + 1)).is_err());
+        assert!(validate_narration_bubble("我已读完资料，现在来看二阶行列式的几何意义。").is_err());
+    }
+
+    #[test]
+    fn accepts_real_teaching_narration() {
+        for text in [
+            "我们继续看二阶行列式的几何意义：它其实是两个向量张成的平行四边形面积。",
+            "先看第一条性质：交换两行，行列式只改变符号，这是因为交换两个向量的次序会翻转定向。",
+            "好的，我们来看这个极限为什么存在：分子分母同时除以最高次项，就能看出它趋向于零。",
+            "这里的关键是把 $x^2$ 的系数与图像开口方向对应起来：当 $a>0$ 时开口向上，最小值在顶点处取得。",
+        ] {
+            assert!(is_valid_narration_bubble(text), "should accept: {text}");
+            assert_eq!(validate_narration_bubble(text).unwrap(), text);
+        }
+    }
 }

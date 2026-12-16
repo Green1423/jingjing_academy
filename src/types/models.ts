@@ -53,7 +53,7 @@ export type CommandRisk =
   | 'workspace-mutation'
   | 'outside-or-network'
   | 'destructive';
-export type SpeechProviderKind = 'deepseek-official' | 'local-api' | 'edge-tts';
+export type SpeechProviderKind = 'deepseek-official' | 'local-api' | 'edge-tts' | 'system';
 export type CompanionPose =
   | 'explaining'
   | 'thinking'

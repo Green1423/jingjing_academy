@@ -515,6 +515,36 @@ impl VaultStore {
         atomic_write(&path, serde_json::to_string_pretty(annotations)?.as_bytes())?;
         Ok(())
     }
+
+    /// Removes a notebook-owned study material's workspace copy and its annotation
+    /// file. Only paths canonicalizing inside this notebook workspace are touched;
+    /// external/imported metadata paths are never deleted.
+    pub fn delete_study_material_files(
+        &self,
+        notebook_id: &str,
+        source_id: &str,
+        file_path: Option<&str>,
+    ) -> Result<(), VaultError> {
+        if let Some(raw_path) = file_path {
+            if let Some(confined) = self.confine_notebook_file(notebook_id, raw_path) {
+                match std::fs::remove_file(&confined) {
+                    Ok(()) => {}
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(err) => return Err(err.into()),
+                }
+            }
+        }
+        let annotations = self
+            .notebook_dir(notebook_id)
+            .join("annotations")
+            .join(format!("{}.json", safe_file_stem(source_id)));
+        match std::fs::remove_file(annotations) {
+            Ok(()) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err.into()),
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]

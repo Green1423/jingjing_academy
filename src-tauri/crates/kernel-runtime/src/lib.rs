@@ -11,7 +11,6 @@ mod session_state_store;
 pub mod sessions;
 mod turn;
 mod turn_context;
-mod turn_narration;
 mod turn_prefetch;
 mod visual_feedback;
 
@@ -27,7 +26,7 @@ use kernel_tools::{
     VisualInspectRequest,
 };
 use kernel_vault::*;
-use prefetch::PrefetchBuffer;
+use prefetch::{PrefetchBuffer, PrefetchInflight};
 use serde::{Deserialize, Serialize};
 use sessions::SessionConversationState;
 use std::collections::HashMap;
@@ -172,7 +171,7 @@ impl Default for RuntimeConfig {
             provider: "deepseek-official".into(),
             model: "deepseek-flash".into(),
             reasoning_effort: ReasoningEffort::Max,
-            prefetch_next_step: false,
+            prefetch_next_step: true,
             proactivity: "gentle".into(),
             teaching_mode: TeachingMode::GeneralChat,
             permission_preset: PermissionPreset::WorkspaceWrite,
@@ -244,6 +243,7 @@ pub struct AcademyRuntime {
     session_states: Arc<RwLock<HashMap<String, SessionConversationState>>>,
     prefetch_cancel: Arc<RwLock<Option<CancellationToken>>>,
     prefetch_slot: Arc<RwLock<Option<PrefetchBuffer>>>,
+    prefetch_inflight: Arc<RwLock<Option<Arc<PrefetchInflight>>>>,
 }
 
 impl AcademyRuntime {
@@ -331,6 +331,7 @@ impl AcademyRuntime {
             session_states: Arc::new(RwLock::new(HashMap::new())),
             prefetch_cancel: Arc::new(RwLock::new(None)),
             prefetch_slot: Arc::new(RwLock::new(None)),
+            prefetch_inflight: Arc::new(RwLock::new(None)),
         }
     }
 }
@@ -405,20 +406,20 @@ mod tests {
     }
 
     #[test]
-    fn runtime_config_default_disables_prefetch_but_keeps_explicit_legacy_value() {
-        assert!(!RuntimeConfig::default().prefetch_next_step);
+    fn runtime_config_default_enables_prefetch_and_respects_explicit_false() {
+        assert!(RuntimeConfig::default().prefetch_next_step);
 
         let missing: RuntimeConfig = serde_json::from_str(
             r#"{"provider":"deepseek-official","model":"deepseek-flash","proactivity":"gentle"}"#,
         )
         .unwrap();
-        assert!(!missing.prefetch_next_step);
+        assert!(missing.prefetch_next_step);
 
         let legacy: RuntimeConfig = serde_json::from_str(
-            r#"{"provider":"deepseek-official","model":"deepseek-flash","prefetchNextStep":true,"proactivity":"gentle"}"#,
+            r#"{"provider":"deepseek-official","model":"deepseek-flash","prefetchNextStep":false,"proactivity":"gentle"}"#,
         )
         .unwrap();
-        assert!(legacy.prefetch_next_step);
+        assert!(!legacy.prefetch_next_step);
     }
 
     #[tokio::test]

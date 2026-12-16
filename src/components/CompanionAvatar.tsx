@@ -1,10 +1,12 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { GripHorizontal, RotateCcw, Volume2 } from 'lucide-react';
 import type { CompanionPose } from '@/types/models';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { InlineMath } from '@/components/MathMarkdown';
 import { AskUserCard } from '@/components/AskUserCard';
 import { SHADOW_CLASSES } from '@/theme/palette';
+import { estimateNarrationMs } from '@/utils/audio';
+import { normalizeCompanionRichText, splitNarrationSegments, stripCompanionTags } from '@/utils/narration';
 
 const POSE_LABELS: Record<CompanionPose, string> = {
   explaining: '指重点',
@@ -42,11 +44,13 @@ export const CompanionAvatar: React.FC<CompanionAvatarProps> = ({
     speakText,
     speechConfig,
     lessonCompleted,
+    lessonNarrationPending,
     pendingQuestion,
     focusManualOffset,
     setFocusManualOffset,
     resetFocusManualOffset,
   } = useAcademyStore();
+  const stepMode = useAcademyStore((s) => s.stepMode);
 
   const [dragging, setDragging] = useState(false);
   const dragOriginRef = useRef<{
@@ -58,8 +62,42 @@ export const CompanionAvatar: React.FC<CompanionAvatarProps> = ({
   } | null>(null);
 
   const effectivePose: CompanionPose = isThinking ? 'thinking' : pose;
-  const completedBadge = lessonCompleted && !isThinking;
+  const completedBadge = lessonCompleted && !lessonNarrationPending && !isThinking;
   const isOffset = draggable && (focusManualOffset.dx !== 0 || focusManualOffset.dy !== 0);
+  const richBubble = bubble ? normalizeCompanionRichText(bubble) : '';
+  const speechBubble = bubble ? stripCompanionTags(bubble) : '';
+  const segments = useMemo(() => splitNarrationSegments(richBubble, 72), [richBubble]);
+  const [manualPageIndex, setManualPageIndex] = useState(0);
+  // Display paging is deliberately independent from TTS chunk generation/playback.
+  // Pages advance on their own reading timer (or manual next/prev); audio keeps
+  // generating sequentially in the background.
+  const safePageIndex = Math.min(manualPageIndex, Math.max(0, segments.length - 1));
+  const currentRich = segments[safePageIndex] ?? '';
+  const currentSpeech = stripCompanionTags(currentRich);
+
+  useEffect(() => {
+    setManualPageIndex(0);
+  }, [richBubble]);
+
+  // Long narration is paged for display; auto-read mode advances pages at a natural
+  // reading pace. In Step mode StepAutoController is the sole TTS owner and reads
+  // the complete text in per-page requests, so this component does not double-speak.
+  useEffect(() => {
+    if (
+      !speechConfig.autoReadStepBubble ||
+      isThinking ||
+      pendingQuestion ||
+      segments.length <= 1 ||
+      speechBubble.length === 0
+    ) {
+      return;
+    }
+    const ms = Math.max(2800, estimateNarrationMs(currentSpeech || stripCompanionTags(speechBubble)));
+    const timer = window.setTimeout(() => {
+      setManualPageIndex((value) => Math.min(segments.length - 1, value + 1));
+    }, ms);
+    return () => window.clearTimeout(timer);
+  }, [currentSpeech, isThinking, pendingQuestion, segments.length, speechBubble, speechConfig.autoReadStepBubble]);
 
   const imgSize =
     size === 'lg'
@@ -69,10 +107,12 @@ export const CompanionAvatar: React.FC<CompanionAvatarProps> = ({
         : 'w-12 h-12 md:w-16 md:h-16';
 
   useEffect(() => {
-    if (!isThinking && bubble && speechConfig.autoReadStepBubble) {
+    // Non-Step comment/lesson bubbles read the whole bubble once in the background;
+    // display pages keep flipping on their own reading timer and never restart TTS.
+    if (!isThinking && !stepMode && bubble && speechConfig.autoReadStepBubble) {
       void speakText(bubble);
     }
-  }, [bubble, isThinking, speechConfig.autoReadStepBubble, speakText]);
+  }, [bubble, isThinking, speechConfig.autoReadStepBubble, speakText, stepMode]);
 
   useEffect(() => {
     if (!dragging) return;
@@ -120,6 +160,11 @@ export const CompanionAvatar: React.FC<CompanionAvatarProps> = ({
       return;
     }
     onOpenDrawer?.();
+  };
+
+  const goToPage = (next: number) => {
+    const clamped = Math.max(0, Math.min(segments.length - 1, next));
+    setManualPageIndex(clamped);
   };
 
   return (
@@ -193,9 +238,9 @@ export const CompanionAvatar: React.FC<CompanionAvatarProps> = ({
         <div className="mb-1 animate-fade-in-up">
           <AskUserCard variant="floating" />
         </div>
-      ) : bubble ? (
+      ) : speechBubble ? (
         <div
-          className={`mb-2 max-w-[min(360px,74vw)] md:max-w-[390px] max-h-[210px] overflow-y-auto px-3.5 md:px-4 py-2.5 md:py-3 rounded-2xl ${
+          className={`mb-2 max-w-[min(360px,74vw)] md:max-w-[390px] px-3.5 md:px-4 py-2.5 md:py-3 rounded-2xl ${
             bubbleSide === 'right' ? 'rounded-bl-sm' : 'rounded-br-sm'
           } bg-[var(--md-sys-color-surface-container-high)]/95 backdrop-blur-md border border-[var(--md-sys-color-outline-variant)] shadow-xl text-jj-12-5 md:text-jj-13 leading-relaxed text-[var(--md-sys-color-on-surface)] transition-all duration-300 ${
             isThinking ? 'opacity-85 border-[var(--md-sys-color-primary)]/40' : 'opacity-100'
@@ -212,16 +257,44 @@ export const CompanionAvatar: React.FC<CompanionAvatarProps> = ({
             </div>
           )}
           <div className="flex items-start gap-2">
-            <InlineMath text={bubble} className="flex-1 min-w-0 whitespace-pre-wrap" />
+            <InlineMath text={currentRich} className="flex-1 min-w-0 whitespace-pre-wrap break-words" />
             <button
               type="button"
-              onClick={() => void speakText(bubble)}
+              onClick={() => void speakText(currentSpeech)}
               className="mt-0.5 p-1 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-primary)] hover:bg-[var(--md-sys-color-surface-container-highest)] shrink-0"
               title="朗读讲解（自动走本地语音缓存）"
             >
               <Volume2 className="w-3.5 h-3.5" />
             </button>
           </div>
+          {segments.length > 1 && (
+            <div className="mt-2 flex items-center justify-end gap-1.5 text-jj-10 text-[var(--md-sys-color-on-surface-variant)]">
+              <button
+                type="button"
+                data-testid="companion-page-prev"
+                aria-label="上一段讲解"
+                disabled={safePageIndex === 0}
+                onClick={() => goToPage(safePageIndex - 1)}
+                className="w-6 h-6 rounded-full border border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container-highest)] disabled:opacity-35 transition-colors"
+              >
+                ‹
+              </button>
+              <span data-testid="companion-page-indicator" className="tabular-nums">
+                {safePageIndex + 1} / {segments.length}
+              </span>
+              <button
+                type="button"
+                data-testid="companion-page-next"
+                aria-label="下一段讲解"
+                disabled={safePageIndex >= segments.length - 1}
+                onClick={() => goToPage(safePageIndex + 1)}
+                className="w-6 h-6 rounded-full border border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container-highest)] disabled:opacity-35 transition-colors"
+              >
+                ›
+              </button>
+              <span className="ml-0.5">分段</span>
+            </div>
+          )}
         </div>
       ) : isThinking ? (
         <button

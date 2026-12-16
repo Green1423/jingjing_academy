@@ -13,12 +13,35 @@ val tauriProperties = Properties().apply {
         propFile.inputStream().use { load(it) }
     }
 }
+// Release signing material is intentionally never committed: keep `keystore.properties`
+// (gitignored) and the referenced .jks outside version control, backed up by the owner.
+val releaseSigningFile = rootProject.file("keystore.properties")
+val releaseSigningProperties = Properties().apply {
+    if (releaseSigningFile.exists()) {
+        releaseSigningFile.inputStream().use { load(it) }
+    }
+}
+val hasReleaseSigning = releaseSigningFile.exists() &&
+    !releaseSigningProperties.getProperty("storeFile").isNullOrBlank() &&
+    !releaseSigningProperties.getProperty("storePassword").isNullOrBlank() &&
+    !releaseSigningProperties.getProperty("keyAlias").isNullOrBlank() &&
+    !releaseSigningProperties.getProperty("keyPassword").isNullOrBlank()
 
 android {
     compileSdk = 37
     namespace = "com.jingjing.academy"
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseSigningProperties.getProperty("storeFile"))
+                storePassword = releaseSigningProperties.getProperty("storePassword")
+                keyAlias = releaseSigningProperties.getProperty("keyAlias")
+                keyPassword = releaseSigningProperties.getProperty("keyPassword")
+            }
+        }
+    }
     defaultConfig {
-        manifestPlaceholders["usesCleartextTraffic"] = "true"
+        manifestPlaceholders["usesCleartextTraffic"] = "false"
         applicationId = "com.jingjing.academy"
         minSdk = 24
         targetSdk = 37
@@ -39,7 +62,15 @@ android {
             }
         }
         getByName("release") {
-            signingConfig = signingConfigs.getByName("debug")
+            manifestPlaceholders["usesCleartextTraffic"] = "false"
+            signingConfig = if (hasReleaseSigning) {
+                signingConfigs.getByName("release")
+            } else {
+                // Local/dev release builds without a key remain installable; the
+                // signed release pipeline must provide keystore.properties and verify
+                // the APK certificate (see HANDOVER release checklist).
+                signingConfigs.getByName("debug")
+            }
             optimization {
                enable = true
             }

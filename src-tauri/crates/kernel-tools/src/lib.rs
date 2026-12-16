@@ -590,6 +590,79 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn commit_step_requires_tool_authoritative_narration_bubble() {
+        let tmp = std::env::temp_dir().join(format!("jj_tool_narration_{}", uuid::Uuid::new_v4()));
+        let ctx = test_ctx(&tmp, false);
+        let engine = ToolEngine::default();
+
+        // No stage_point_and_say / commit_step.bubble => guardrail refuses to freeze the step.
+        let blocked = engine
+            .execute_one(
+                "tc-narr-1",
+                "commit_step",
+                r#"{"summary":"二阶行列式怎么来的"}"#,
+                &ctx,
+            )
+            .await;
+        assert!(!blocked.is_error);
+        assert!(blocked.ui_effect.is_none());
+        assert!(blocked.content.contains("讲解气泡护栏"), "unexpected: {}", blocked.content);
+        assert!(ctx.document.read().await.steps.is_empty());
+
+        // Process narration / lead-ins are rejected at the tool boundary.
+        for bad in [
+            "短句",
+            "我先查看你这份资料中第1章的内容，并确认当前笔记本的学习进度。我已读完目录与正文结构。",
+            "我已读完资料，下面开始讲解二阶行列式。",
+            "已调用 stage_point_and_say 更新了角色焦点。",
+        ] {
+            let rejected = engine
+                .execute_one(
+                    "tc-narr-bad",
+                    "stage_point_and_say",
+                    &serde_json::json!({"pose": "explaining", "bubble": bad}).to_string(),
+                    &ctx,
+                )
+                .await;
+            assert!(rejected.is_error, "should reject bubble: {bad}");
+            assert!(ctx.current_focus.read().await.bubble.is_none());
+        }
+
+        let lesson = "我们看二阶行列式：它来自消元法。把第一个方程乘以 $a_{22}$、第二个乘以 $a_{12}$ 后相减，$x_2$ 被消去，剩下的系数组合正好给出解的分子，这就是主对角线乘积减副对角线乘积的来历。";
+        let said = engine
+            .execute_one(
+                "tc-narr-2",
+                "stage_point_and_say",
+                &serde_json::json!({
+                    "pose": "explaining",
+                    "targetCardId": "card-1",
+                    "bubble": lesson
+                })
+                .to_string(),
+                &ctx,
+            )
+            .await;
+        assert!(!said.is_error, "unexpected: {}", said.content);
+        assert_eq!(ctx.current_focus.read().await.bubble.as_deref(), Some(lesson));
+
+        let committed = engine
+            .execute_one(
+                "tc-narr-3",
+                "commit_step",
+                r#"{"summary":"二阶行列式怎么来的"}"#,
+                &ctx,
+            )
+            .await;
+        assert!(!committed.is_error, "unexpected: {}", committed.content);
+        assert!(committed.concludes_turn);
+        let doc = ctx.document.read().await;
+        assert_eq!(doc.steps.len(), 1);
+        assert_eq!(doc.steps[0].focus.bubble.as_deref(), Some(lesson));
+        drop(doc);
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
     async fn notebook_update_overview_populates_hub_topics_and_lessons() {
         let tmp = std::env::temp_dir().join(format!("jj_overview_test_{}", uuid::Uuid::new_v4()));
         let vault = VaultStore::new(tmp.clone()).unwrap();

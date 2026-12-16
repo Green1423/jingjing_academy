@@ -96,6 +96,7 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind }> = ({ activeStage }
     retryPrompt,
     retryBusy,
     retryLastAction,
+    lessonNarrationPending,
   } = useAcademyStore();
 
   const [input, setInput] = useState('');
@@ -413,7 +414,7 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind }> = ({ activeStage }
                   </div>
                 )}
 
-                {item.isLessonCompleted && (
+            {item.isLessonCompleted && !lessonNarrationPending && (
                   <div className="p-3 rounded-2xl bg-[var(--md-sys-color-mastery-container)]/70 border border-[var(--md-sys-color-mastery)]/35 space-y-2">
                     <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--md-sys-color-mastery)]">
                       <Check className="w-3.5 h-3.5" />

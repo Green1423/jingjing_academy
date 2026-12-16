@@ -1,0 +1,42 @@
+# 鲸鲸大学堂（Jingjing Academy）1.1.0
+
+AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel + Material Design 3。支持笔记本/资料精读、自由画布、思维导图、数学画板（2D JSXGraph + 3D SVG）、Slide 分镜、闪卡、Step 单步讲解与小鲸鱼助教语音。
+
+## 1.1.0 稳定版重点
+
+- **讲解气泡只由工具填写**：`stage_point_and_say.bubble` / `commit_step.bubble` 是唯一讲解来源，模型正文里的“我先查看资料/我已读完…”等铺垫不再被误当作讲解；`commit_step` 内置讲解气泡护栏，前端也拒绝过程元话语。
+- **阅读当前 Step 时预推演下一步**：用户看到非最终 Step 时，前端就在后台用与「下一步」完全相同的 prompt 做多轮影子推演；只有 prompt、笔记本/会话、文档 revision 全部匹配才在点击「下一步」时重放，任何编辑/切会话/其他提问都会丢弃或取消。**若点击时预取仍在生成，会合流等待同一份预取，而不是取消重跑**；仅在 Canvas / 思维导图 / 数学画板启用，不用于 Slide/分支/结课。
+- **更长讲解不再出现滚动条**：小鲸鱼气泡按句子分页展示（约 72 字/页，保留公式与 Markdown 强调），翻页只按阅读计时；TTS 在后台按自己的 96 字分段顺序生成并预取下一段，不与页面切换同步。自动播放等语音实际播完再切下一步；语音未播完不显示“本节讲解已完成”；一键全图只生成不朗读。Markdown 笔记工具栏也提供朗读按钮。
+- **更多更稳的 TTS 通道**：系统语音（离线 Web Speech）、DeepSeek 官方、OpenAI 兼容端点（本地 Kokoro、硅基流动 CosyVoice2、OpenAI `gpt-4o-mini-tts` 预设），Edge TTS 仅保留为免密钥备选且会在失败时回退系统朗读。
+- **数学画板**：修复 CSP 下函数不绘制（不再经过 eval），函数与滑动条实时更新；2D 头部缩放持久化且不污染撤销栈；Step/讲解态小鲸鱼在数学舞台可见。
+- **审计加固**：去除 git 只读自动放行与只读命令绕过；笔记本导出路径段彻底消毒；只读凭据缓存随自定义提供商变更清理；回退密钥文件损坏/读取失败不再被空存储覆盖；API Key 写入/删除持久化成功后才进入缓存；默认关闭 Android 自动备份、收紧 release 明文流量、移除未使用的前端 opener 权限与死 CSP token；KaTeX 升级至无生产依赖告警版本。
+- **可维护性拆分**：`diagramRuntime.ts`、`ChartBuilderModal.tsx`、`MathBoardView.tsx`、`MathBoard3DView.tsx`、`mathboard/engine.ts` 已拆为职责清晰的模块并保留原导出；小鲸鱼气泡/消息时间线/步骤流程与存储动作的去重清理见 [HANDOVER.md](./HANDOVER.md)。
+- **稳定性和数据保护**：修复 Android 内嵌 RustPython 多次执行触发 TLS 耗尽闪退（单常驻 worker + threading feature；Android 仍只支持纯计算，无 os/pathlib/文件系统/第三方包）；一键全图/普通 turn 期间手动新建的卡片不再被 AI 后续快照吞掉；删除会话会同步清理关联试题集/任务与活跃工作副本；学习资料读写/批注/删除均限制在当前活跃笔记本，切换笔记本清空附件选择；Mermaid 语法错误不再向页面 `body` 泄漏巨型错误 SVG。
+
+## 构建与测试
+
+要求 Node.js >= 22.13（实测 v24.18）、pnpm（实测 11.23）、Rust GNU 工具链（Windows：`x86_64-pc-windows-gnu`）与 Tauri 2 CLI。
+
+```powershell
+pnpm install --frozen-lockfile
+pnpm exec tsc --noEmit
+pnpm build
+cd src-tauri
+cargo +stable-x86_64-pc-windows-gnu check --workspace --locked --tests
+cargo +stable-x86_64-pc-windows-gnu test --workspace --locked
+```
+
+- Windows：`pnpm tauri build --no-bundle`，把 `src-tauri/target/release/jingjing-academy.exe` 改名 `鲸鲸大学堂.exe`，连同 `WebView2Loader.dll` 与 `使用说明.txt` 打 zip。直接运行请用 `release/win-ready-1.1.0/`（已设 Medium integrity）。
+- Linux ARM64：WSL 中按 `.tmp/wsl-linux-build.sh`/`HANDOVER.md` 说明交叉构建 deb（使用 `tauri.linux-build.json` 覆盖 ASCII productName）。
+- Android：临时把 `src-tauri/Cargo.toml` 根包 `crate-type` 改为 `["staticlib","cdylib","rlib"]`，`pnpm tauri android build --target aarch64 --apk --ci`，构建后还原 `["rlib"]`。正式 release 签名需在 `src-tauri/gen/android/keystore.properties`（gitignored）提供 `storeFile/storePassword/keyAlias/keyPassword`；缺少时仅回退 debug 签名用于本地调试，**不可作为正式发布包**。release 签名材料备份在 `release/android-signing/`。
+
+## 发布与安全约定
+
+- Android 正式包 1.1.0 使用 release keystore 签名（证书 SHA-256 `09:60:97:20:BE:96:FF:6A:3A:99:4D:C6:A7:E5:C3:97:8D:32:2F:3D:D2:93:A6:35:FE:ED:DD:00:C1:82:8C:75`），versionCode **1001001**；与旧的 debug 签名 rc1/rc2 不能直接覆盖安装，升级前请用应用内「导出笔记本」备份，或保留测试机上的 debug 验证包。
+- 密钥库与凭据在 `release/android-signing/`（gitignored）；请把它备份到安全位置，丢失后无法为已装机版本发布升级签名。
+- `usesCleartextTraffic=false`（release），仅允许 `localhost` 域（含 `tauri.localhost`）走明文 WebView 资源；`allowBackup=false` 且禁用云备份/设备迁移；不授予前端 `fs` 或 `opener` 能力。
+- 已知残余：Android 系统 Back 逐层关闭弹窗、Rust 整份文档并发保存/取消链路与 release 之外的通用签名校验等仍按 [HANDOVER.md](./HANDOVER.md) 中遗留项跟踪；Linux ARM64 与 release 签名 APK 未在对应真机逐项点验（功能相同的 debug 验证包已在平板真机通过）。
+
+## 许可
+
+MIT，见 [LICENSE](./LICENSE)。

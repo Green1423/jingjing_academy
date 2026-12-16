@@ -198,7 +198,7 @@ export async function getRuntimeConfig(): Promise<RuntimeConfig> {
       provider: 'deepseek-official',
       model: 'deepseek-flash',
       reasoningEffort: 'max',
-      prefetchNextStep: false,
+      prefetchNextStep: true,
       proactivity: 'gentle',
       teachingMode: 'general-chat',
       permissionPreset: 'workspace-write',
@@ -404,6 +404,24 @@ export async function runAgentTurn(
   });
 }
 
+/**
+ * Start speculative next-Step roll-out while the learner reads the current Step.
+ * Side-effecting fire-and-forget hint: never retried automatically. The backend
+ * only consumes the shadow result when the Next button sends this exact prompt.
+ */
+export async function prefetchNextStep(
+  prompt: string,
+  notebookId?: string | null,
+  sessionId?: string | null,
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke('prefetch_next_step', {
+    prompt,
+    notebookId: notebookId ?? null,
+    sessionId: sessionId ?? null,
+  });
+}
+
 export async function runConciergeTurn(
   prompt: string,
   onEvent: (event: RuntimeEvent) => void,
@@ -490,6 +508,11 @@ export async function saveStudyMaterialAnnotations(
 ): Promise<void> {
   if (!isTauriRuntime()) return;
   await invoke('save_study_material_annotations', { notebookId, sourceId, annotations });
+}
+
+export async function deleteStudyMaterial(notebookId: string, sourceId: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke('delete_study_material', { notebookId, sourceId });
 }
 
 export async function importStudyFiles(

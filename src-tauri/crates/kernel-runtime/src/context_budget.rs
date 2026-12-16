@@ -52,15 +52,19 @@ pub(crate) fn usable_prompt_tokens(cfg: &RuntimeConfig) -> u64 {
         .max(1)
 }
 
+fn percent_of(value: u64, percent: u64) -> u64 {
+    ((value as u128 * percent as u128) / 100).min(u64::MAX as u128) as u64
+}
+
 /// Estimated prompt size at which automatic compaction fires (80% of the usable budget).
 pub(crate) fn compaction_trigger_tokens(cfg: &RuntimeConfig) -> u64 {
-    (usable_prompt_tokens(cfg) * AUTO_COMPACT_PERCENT / 100).max(1)
+    percent_of(usable_prompt_tokens(cfg), AUTO_COMPACT_PERCENT).max(1)
 }
 
 /// Token budget for the trailing messages kept verbatim (16% of the window,
 /// capped at the usable prompt budget for extreme `maxOutputTokens` configs).
 pub(crate) fn compaction_tail_budget_tokens(cfg: &RuntimeConfig) -> u64 {
-    let by_ratio = effective_context_window(cfg) * TAIL_RETAIN_PERCENT / 100;
+    let by_ratio = percent_of(effective_context_window(cfg), TAIL_RETAIN_PERCENT);
     by_ratio.min(usable_prompt_tokens(cfg)).max(1)
 }
 
@@ -207,6 +211,20 @@ mod tests {
         assert_eq!(output_token_reserve(&cfg_with(128_000, None)), 32_000);
         assert_eq!(output_token_reserve(&cfg_with(500_000, None)), 65_536);
         assert_eq!(compaction_tail_budget_tokens(&reserved), 20_480);
+    }
+
+    #[test]
+    fn extreme_context_window_config_never_overflows_budget_math() {
+        let huge = cfg_with(u64::MAX, None);
+        let usable = usable_prompt_tokens(&huge);
+        assert!(usable > 0);
+        assert!(compaction_trigger_tokens(&huge) > 0);
+        assert!(compaction_tail_budget_tokens(&huge) > 0);
+        assert_eq!(compaction_trigger_tokens(&huge), percent_of(usable, 80));
+        let huge_output = cfg_with(u64::MAX, Some(u64::MAX));
+        assert_eq!(usable_prompt_tokens(&huge_output), 1);
+        assert_eq!(compaction_trigger_tokens(&huge_output), 1);
+        assert_eq!(compaction_tail_budget_tokens(&huge_output), 1);
     }
 
     #[test]

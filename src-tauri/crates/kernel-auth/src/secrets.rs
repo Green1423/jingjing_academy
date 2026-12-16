@@ -137,71 +137,148 @@ impl CredentialManager {
 
     /// Locked read-modify-write of the plaintext fallback store. `None` removes the
     /// key (and leaves the file untouched when it was not present).
+    ///
+    /// Only a missing store (`NotFound`) is treated as empty. Any other read
+    /// error or JSON corruption is returned as `AuthError::Storage` and leaves
+    /// the existing file untouched, so writing one key can never replace a
+    /// damaged store containing other secrets.
     pub(crate) fn update_fallback_secret(
         &self,
         key: &str,
         value: Option<&str>,
     ) -> Result<(), AuthError> {
+        self.update_fallback_secret_inner(key, value).map(|_| ())
+    }
+
+    /// Returns whether the fallback map was actually changed. A missing key on
+    /// delete returns `false` without creating or rewriting the file.
+    fn update_fallback_secret_inner(
+        &self,
+        key: &str,
+        value: Option<&str>,
+    ) -> Result<bool, AuthError> {
         let _guard = fallback_secrets_guard();
         let path = self.fallback_secrets_path();
-        let mut map: HashMap<String, String> = std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
+        let mut map: HashMap<String, String> = match std::fs::read_to_string(&path) {
+            Ok(raw) => serde_json::from_str::<HashMap<String, String>>(&raw).map_err(|e| {
+                AuthError::Storage(format!("failed to parse fallback secret store: {e}"))
+            })?,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => HashMap::new(),
+            Err(err) => {
+                return Err(AuthError::Storage(format!(
+                    "failed to read fallback secret store: {err}"
+                )));
+            }
+        };
         match value {
             Some(value) => {
                 map.insert(key.to_string(), value.to_string());
             }
             None => {
                 if map.remove(key).is_none() {
-                    return Ok(());
+                    return Ok(false);
                 }
             }
         }
         let serialized =
             serde_json::to_vec_pretty(&map).map_err(|e| AuthError::Storage(e.to_string()))?;
         write_fallback_secrets_atomic(&path, &serialized)
-            .map_err(|e| AuthError::Storage(e.to_string()))
+            .map_err(|e| AuthError::Storage(e.to_string()))?;
+        Ok(true)
     }
 
     pub(crate) async fn write_secret(&self, key: &str, value: &str) -> Result<(), AuthError> {
-        self.memory_cache
-            .write()
-            .await
-            .insert(key.to_string(), value.to_string());
-
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         {
             if let Ok(entry) = keyring::Entry::new(KEYRING_SERVICE, key) {
                 if entry.set_password(value).is_ok() {
                     // Never leave an older plaintext copy behind after a successful
                     // keyring write: if the keyring later becomes unavailable, the
-                    // stale fallback file would otherwise silently win.
-                    self.prune_fallback_secret(key);
+                    // stale fallback file would otherwise silently win. Surface a
+                    // failed prune instead of silently keeping the old plaintext copy.
+                    self.prune_fallback_secret(key)?;
+                    self.memory_cache
+                        .write()
+                        .await
+                        .insert(key.to_string(), value.to_string());
                     return Ok(());
                 }
             }
         }
 
-        self.update_fallback_secret(key, Some(value))
+        self.update_fallback_secret(key, Some(value))?;
+        self.memory_cache
+            .write()
+            .await
+            .insert(key.to_string(), value.to_string());
+        Ok(())
     }
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    fn prune_fallback_secret(&self, key: &str) {
-        let _ = self.update_fallback_secret(key, None);
+    fn prune_fallback_secret(&self, key: &str) -> Result<(), AuthError> {
+        self.update_fallback_secret(key, None)
     }
 
-    pub(crate) async fn delete_secret(&self, key: &str) {
-        self.memory_cache.write().await.remove(key);
-
+    /// Remove a secret from persistent storage first, then evict it from the
+    /// in-memory cache. A persistence failure leaves the cache intact and is
+    /// returned to the caller so a failed delete cannot make the stale secret
+    /// silently reappear on the next read.
+    pub(crate) async fn try_delete_secret(&self, key: &str) -> Result<(), AuthError> {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let mut keyring_unavailable: Option<keyring::Error> = None;
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         {
-            if let Ok(entry) = keyring::Entry::new(KEYRING_SERVICE, key) {
-                let _ = entry.delete_credential();
+            let deletion = match keyring::Entry::new(KEYRING_SERVICE, key) {
+                Ok(entry) => entry.delete_credential(),
+                Err(err) => Err(err),
+            };
+            match deletion {
+                Ok(()) | Err(keyring::Error::NoEntry) => {}
+                Err(err @ keyring::Error::PlatformFailure(_))
+                | Err(err @ keyring::Error::NoStorageAccess(_)) => {
+                    keyring_unavailable = Some(err);
+                }
+                Err(err) => {
+                    return Err(AuthError::Storage(format!(
+                        "failed to delete keyring credential: {err}"
+                    )));
+                }
             }
         }
 
-        let _ = self.update_fallback_secret(key, None);
+        let removed_from_fallback = self.update_fallback_secret_inner(key, None)?;
+        // Mobile builds do not enter the desktop keyring-unavailable branch below.
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        let _ = removed_from_fallback;
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        if let Some(err) = keyring_unavailable {
+            if !removed_from_fallback {
+                // The secret may live only in the temporarily unavailable OS
+                // keyring. Report the failure and keep the cache rather than
+                // claiming it was cleared. The fallback store had no copy.
+                return Err(AuthError::Storage(format!(
+                    "failed to delete keyring credential: {err}"
+                )));
+            }
+            // Headless Unix can legitimately run on the fallback store with no
+            // usable keyring daemon. The fallback copy was removed above, so
+            // clearing can still succeed for that configuration.
+            tracing::warn!(
+                key = %key,
+                error = %err,
+                "OS keyring unavailable while deleting secret; removed fallback copy only"
+            );
+        }
+        self.memory_cache.write().await.remove(key);
+        Ok(())
+    }
+
+    /// Compatibility wrapper for infallible call sites; failures are logged and
+    /// the cache is left untouched by `try_delete_secret`.
+    pub(crate) async fn delete_secret(&self, key: &str) {
+        if let Err(err) = self.try_delete_secret(key).await {
+            tracing::warn!(key = %key, error = %err, "failed to delete stored secret");
+        }
     }
 
     pub async fn set_api_key(&self, ref_name: &str, raw_key: &str) -> Result<(), AuthError> {
@@ -209,8 +286,16 @@ impl CredentialManager {
         self.write_secret(ref_name, &normalized).await
     }
 
+    /// Fallible API-key removal. Returns a storage error and leaves the cached
+    /// secret in place when keyring/fallback deletion fails.
+    pub async fn try_clear_api_key(&self, ref_name: &str) -> Result<(), AuthError> {
+        self.try_delete_secret(ref_name).await
+    }
+
     pub async fn clear_api_key(&self, ref_name: &str) {
-        self.delete_secret(ref_name).await;
+        if let Err(err) = self.try_clear_api_key(ref_name).await {
+            tracing::warn!(key = %ref_name, error = %err, "failed to clear API key");
+        }
     }
 
     pub async fn resolve_api_key(&self, ref_name: &str) -> Option<(String, String)> {

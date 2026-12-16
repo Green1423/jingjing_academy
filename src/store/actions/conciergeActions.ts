@@ -12,7 +12,7 @@ import type {
 import { fulfillVisualInspectRequest } from '@/utils/visualRender';
 import { shouldUseSocraticModal } from '@/utils/socratic';
 import { normalizeMathBoard } from '@/utils/mathboard/spec';
-import { buildTurnPayloadFromAttachments } from '@/utils/attachments';
+import { buildTurnPayloadFromAttachments, filterAttachmentsForNotebook } from '@/utils/attachments';
 import { withRetryHint } from '@/utils/retry';
 import {
   appendTimelineDelta,
@@ -107,9 +107,15 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
     attachments?: ComposerAttachment[],
     retryState?: ConciergePromptRetryState,
   ): Promise<void> {
+    const safeAttachments = retryState
+      ? []
+      : filterAttachmentsForNotebook(attachments ?? [], get().doc.sources);
+    if (!retryState && safeAttachments.length !== (attachments ?? []).length) {
+      get().showToast('已忽略不属于当前笔记本的引用资料');
+    }
     const resolved = retryState
       ? null
-      : buildTurnPayloadFromAttachments(prompt, attachments ?? []);
+      : buildTurnPayloadFromAttachments(prompt, safeAttachments);
     let trimmed = retryState ? retryState.preparedPrompt : resolved!.modelPrompt.trim();
     const resolvedImages = retryState ? retryState.images : resolved!.images;
     if (!retryState && ((!trimmed && resolvedImages.length === 0) || get().conciergeRunning)) {
@@ -121,10 +127,10 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
     // Persist newly uploaded attachments into Vault & `doc.sources`;
     // reuse existing `doc.sources` directly without duplicating!
     let savedSourceRefs: string[] = retryState ? retryState.savedSourceRefs : [];
-    if (!retryState && (attachments ?? []).length > 0) {
+    if (!retryState && safeAttachments.length > 0) {
       const newlySaved: NotebookSource[] = [];
       const reusedSources: NotebookSource[] = [];
-      for (const att of attachments ?? []) {
+      for (const att of safeAttachments) {
         if (att.existingSourceId) {
           const existing = (get().doc.sources ?? []).find((s) => s.id === att.existingSourceId);
           if (existing) reusedSources.push(existing);

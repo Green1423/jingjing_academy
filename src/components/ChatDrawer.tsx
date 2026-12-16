@@ -43,6 +43,7 @@ export const ChatDrawer: React.FC = () => {
     retryBusy,
     retryLastAction,
     activeSessionId,
+    lessonNarrationPending,
   } = useAcademyStore();
 
   const [input, setInput] = useState('');
@@ -403,7 +404,7 @@ export const ChatDrawer: React.FC = () => {
                 </div>
               )}
 
-              {item.isLessonCompleted && (
+            {item.isLessonCompleted && !lessonNarrationPending && (
                 <div className="p-2.5 rounded-2xl bg-[var(--md-sys-color-mastery-container)]/70 border border-[var(--md-sys-color-mastery)]/35 space-y-1.5">
                   <div className="flex items-center gap-1.5 text-jj-11-5 font-semibold text-[var(--md-sys-color-mastery)]">
                     <Check className="w-3.5 h-3.5" />

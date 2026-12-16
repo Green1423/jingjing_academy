@@ -19,7 +19,10 @@ import type { StoreActionContext } from '../actionContext';
 
 export const createMathBoardActions = ({ set, get }: StoreActionContext): Pick<
   AcademyStore,
-  'createMathBoardSession' | 'updateMathBoard' | 'insertMathBoardIntoCurrentSession'
+  | 'createMathBoardSession'
+  | 'updateMathBoard'
+  | 'updateMathBoardViewport'
+  | 'insertMathBoardIntoCurrentSession'
 > => ({
   createMathBoardSession: async (customTitle) => {
     if (get().notebooks.length === 0 || get().doc.id === '__empty__') {
@@ -112,6 +115,19 @@ export const createMathBoardActions = ({ set, get }: StoreActionContext): Pick<
   updateMathBoard: (spec: MathBoardSpec) => {
     const normalized = normalizeMathBoard(spec, get().doc.title);
     get().mutateDocument((d) => ({ ...d, mathBoard: normalized }));
+  },
+
+  updateMathBoardViewport: (viewport) => {
+    const state = get();
+    const board = state.doc.mathBoard;
+    if (!board) return;
+    const normalized = normalizeMathBoard({ ...board, viewport }, state.doc.title);
+    const synced = syncWorkingStageIntoSession({ ...state.doc, mathBoard: normalized }, state.activeSessionId);
+    const bumped = { ...synced, revision: state.doc.revision + 1 };
+    // Camera movement is view state, not an editable document mutation: save it,
+    // but keep undo/redo stacks so One Undo still removes the last real edit.
+    set({ doc: bumped, prefetchReady: false });
+    void api.saveDocument(bumped);
   },
 
   insertMathBoardIntoCurrentSession: (target, spec) => {

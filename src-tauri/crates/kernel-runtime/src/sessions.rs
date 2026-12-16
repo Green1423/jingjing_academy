@@ -3,7 +3,8 @@ use chrono::Utc;
 use kernel_llm::types::{ContentBlock, Message, MessageRole};
 use kernel_prompt::CommittedSectionsState;
 use kernel_vault::{
-    CanvasDocument, ConciergeSession, SessionMessage, SessionStageData, StageKind, TeachingMode,
+    CanvasCard, CanvasDocument, ConciergeSession, SessionMessage, SessionStageData, StageKind,
+    TeachingMode,
 };
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::Ordering;
@@ -253,6 +254,28 @@ impl AcademyRuntime {
         let stage_snap = extract_stage_data(turn_doc);
         let launched_exam = launched_stage == Some(StageKind::Exam);
         let apply_to = |doc: &mut CanvasDocument| {
+            // The AI works on an isolated turn snapshot. Cards created/edited by the
+            // learner in the live canvas while the model (or a speculative prefetch)
+            // was running are absent from that snapshot; AI tools cannot delete cards,
+            // so merge missing live cards back before replacing stage data. This
+            // prevents a completed turn/prefetch from swallowing existing note cards.
+            let live_cards: Vec<CanvasCard> = match origin_session_id {
+                Some(sid) if doc.active_session_id.as_deref() == Some(sid) => doc.cards.clone(),
+                Some(sid) => doc
+                    .sessions
+                    .iter()
+                    .find(|s| s.id == sid)
+                    .and_then(|s| s.stage_data.as_ref())
+                    .map(|st| st.cards.clone())
+                    .unwrap_or_default(),
+                None => doc.cards.clone(),
+            };
+            let mut stage_with_live_cards = stage_snap.clone();
+            for card in live_cards {
+                if !stage_with_live_cards.cards.iter().any(|c| c.id == card.id) {
+                    stage_with_live_cards.cards.push(card);
+                }
+            }
             doc.revision = doc.revision.max(turn_doc.revision);
             doc.merge_exam_papers(&turn_doc.exam_papers);
             if !turn_doc.topics.is_empty() {
@@ -266,7 +289,7 @@ impl AcademyRuntime {
             }
             if let Some(sid) = origin_session_id {
                 if let Some(sess) = doc.sessions.iter_mut().find(|s| s.id == sid) {
-                    sess.stage_data = Some(stage_snap.clone());
+                    sess.stage_data = Some(stage_with_live_cards.clone());
                     if let Some(st) = launched_stage {
                         // `open_teaching_stage(stage=exam)` is only a transient mode switch for
                         // authoring/grading: the paper lives in the notebook exam bank, never on
@@ -290,10 +313,10 @@ impl AcademyRuntime {
                     sess.updated_at = Utc::now();
                 }
                 if doc.active_session_id.as_deref() == Some(sid) {
-                    apply_stage_data(doc, &stage_snap);
+                    apply_stage_data(doc, &stage_with_live_cards);
                 }
             } else {
-                apply_stage_data(doc, &stage_snap);
+                apply_stage_data(doc, &stage_with_live_cards);
             }
         };
 

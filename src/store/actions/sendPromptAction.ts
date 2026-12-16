@@ -1,5 +1,6 @@
 /** 教学回合 sendPrompt：附件持久化、RuntimeEvent 流处理与回合收尾。（自 useAcademyStore.ts 原样拆分，动作体保持原逻辑） */
 import type {
+  CanvasCard,
   CanvasEdge,
   ChatDrawerItem,
   ComposerAttachment,
@@ -15,6 +16,7 @@ import { shouldUseSocraticModal } from '@/utils/socratic';
 import { normalizeMathBoard } from '@/utils/mathboard/spec';
 import {
   buildTurnPayloadFromAttachments,
+  filterAttachmentsForNotebook,
   type ResolvedTurnAttachments,
 } from '@/utils/attachments';
 import {
@@ -24,6 +26,8 @@ import {
 } from '@/utils/retry';
 import {
   appendTimelineDelta,
+  finalizePendingTimelineTools,
+  timelineToolRowIds,
   upsertTimelineToolFinish,
   upsertTimelineToolStart,
 } from '@/utils/messageTimeline';
@@ -31,10 +35,11 @@ import * as api from '@/api/kernel';
 import {
   inferStageFromTool,
   isAbortErrorMessage,
-  pickStableNarration,
   sessionTurnKey,
   syncWorkingStageIntoSession,
 } from '../documentHelpers';
+import { pickToolNarration } from '@/utils/narration';
+import { createTurnCardMergeState, mergeTurnCards } from '@/utils/turnCardMerge';
 import {
   captureSessionViewState,
   deriveSessionViewState,
@@ -79,6 +84,12 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
     attachments?: ComposerAttachment[],
     retryState?: SendPromptRetryState,
   ): Promise<void> => {
+    const safeAttachments = retryState
+      ? []
+      : filterAttachmentsForNotebook(attachments ?? [], get().doc.sources);
+    if (!retryState && safeAttachments.length !== (attachments ?? []).length) {
+      get().showToast('已忽略不属于当前笔记本的引用资料');
+    }
     const resolved: ResolvedTurnAttachments = retryState
       ? {
           displayText: '',
@@ -87,7 +98,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
           previews: [],
           fileAttachments: [],
         }
-      : buildTurnPayloadFromAttachments(prompt, attachments ?? []);
+      : buildTurnPayloadFromAttachments(prompt, safeAttachments);
     const allImages: TurnImageInput[] = retryState
       ? retryState.images
       : [...(explicitImages ?? []), ...resolved.images];
@@ -96,13 +107,32 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
 
     const originSessionId = retryState ? retryState.sessionId : get().activeSessionId;
     const originNotebookId = retryState ? retryState.notebookId : get().doc.id;
+    const originCardsOf = (state: AcademyStore): CanvasCard[] => {
+      if (!originSessionId || state.doc.id !== originNotebookId) return [];
+      if (state.activeSessionId === originSessionId) return state.doc.cards ?? [];
+      return (
+        (state.doc.sessions ?? []).find((session) => session.id === originSessionId)?.stageData?.cards ??
+        []
+      );
+    };
+    // Snapshot live note cards before the turn starts. AI snapshots are merged
+    // against this baseline so cards the learner creates/edits meanwhile survive.
+    const turnCardMerge = createTurnCardMergeState(originCardsOf(get()));
+    const mergeOriginCards = (incoming: readonly CanvasCard[], state: AcademyStore): CanvasCard[] =>
+      mergeTurnCards(incoming, originCardsOf(state), turnCardMerge);
+    // Fast double-submit guard before any attachment upload/turn state mutation.
+    // A retry is only offered after its turn cleared; a speculative prefetch is not
+    // in `runningTurns` and therefore never blocks the real next turn.
+    if (!retryState && get().runningTurns[sessionTurnKey(originNotebookId, originSessionId)]) {
+      return;
+    }
 
     // Persist newly uploaded attachments (photos, images, PDFs, Office docs, Markdown, code)
     // into Vault & `doc.sources`; skip re-uploading attachments reused from existing `doc.sources`!
-    if (!retryState && (attachments ?? []).length > 0) {
+    if (!retryState && safeAttachments.length > 0) {
       const newlySaved: NotebookSource[] = [];
       const reusedSources: NotebookSource[] = [];
-      for (const att of attachments ?? []) {
+      for (const att of safeAttachments) {
         if (att.existingSourceId) {
           const existing = (get().doc.sources ?? []).find((s) => s.id === att.existingSourceId);
           if (existing) reusedSources.push(existing);
@@ -198,6 +228,34 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
       };
     };
 
+    /**
+     * Clear persisted pending-question/approval/handover gates that belong to the
+     * finishing or newly-started turn. Without this a background-ended request
+     * could reappear after returning from Hub or a cold restart. `keepHandover`
+     * retains an unanswered handover box produced by this turn (turn-finished with
+     * handover), while still clearing pending AskUser/approval gates.
+     */
+    const clearPersistedTurnGates = (keepHandover: boolean) => {
+      if (!originSessionId) return;
+      const st = get();
+      if (st.doc.id !== originNotebookId) return;
+      const patch = keepHandover
+        ? {
+            ...(st.activeSessionId === originSessionId ? captureSessionViewState(st) : {}),
+            pendingQuestion: null,
+            pendingApproval: null,
+          }
+        : {
+            pendingQuestion: null,
+            pendingApproval: null,
+            handoverActive: false,
+            handoverTitle: null,
+            handoverQuestions: [],
+            socraticModalOpen: false,
+          };
+      set({ doc: patchSessionViewState(st.doc, originSessionId, patch) });
+    };
+
     const userItem: ChatDrawerItem = {
       id: `u-${Date.now()}`,
       role: 'user',
@@ -246,31 +304,40 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                 handoverQuestions: [],
                 socraticModalOpen: false,
                 lessonCompleted: false,
+                lessonNarrationPending: false,
                 lessonNextSuggestions: [],
                 activeBranchStep: branchStep,
               }
             : {}),
           ...patchOriginMessages(s, (msgs) =>
             isRetry
-              ? msgs.map((it) =>
-                  it.id === assistantId
-                    ? {
-                        ...it,
-                        text: '',
-                        reasoning: '',
-                        timeline: [],
-                        thinkingDurationSec: undefined,
-                        launchedStage: undefined,
-                        isLessonCompleted: undefined,
-                        nextSuggestions: undefined,
-                      }
-                    : it,
-                )
+              ? (() => {
+                  const failed = msgs.find((it) => it.id === assistantId);
+                  const failedToolRowIds = failed ? timelineToolRowIds([failed]) : new Set<string>();
+                  return msgs
+                    .filter((it) => !(it.role === 'tool' && failedToolRowIds.has(it.id)))
+                    .map((it) =>
+                      it.id === assistantId
+                        ? {
+                            ...it,
+                            text: '',
+                            reasoning: '',
+                            timeline: [],
+                            thinkingDurationSec: undefined,
+                            launchedStage: undefined,
+                            isLessonCompleted: undefined,
+                            nextSuggestions: undefined,
+                          }
+                        : it,
+                    );
+                })()
               : [...msgs, userItem, assistantPlaceholder],
           ),
         };
       });
 
+    // A new turn answers/replaces any previous handover or pending gate on this session.
+    clearPersistedTurnGates(false);
     beginTurn(Boolean(retryState));
 
     // Persist user message immediately so background persistence stays in sync if user navigates away
@@ -511,21 +578,28 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
           }
           case 'tool-finished':
             set((s) =>
-              patchOriginMessages(s, (msgs) => [
-                ...msgs.map((it) =>
-                  it.id === assistantId
-                    ? { ...it, timeline: upsertTimelineToolFinish(it.timeline, ev.outcome) }
-                    : it,
-                ),
-                {
-                  id: `t-${ev.outcome.toolCallId}`,
+              patchOriginMessages(s, (msgs) => {
+                const toolRowId = `t-${ev.outcome.toolCallId}`;
+                const toolRow: ChatDrawerItem = {
+                  id: toolRowId,
                   role: 'tool',
                   toolName: ev.outcome.toolName,
                   text: ev.outcome.content,
                   isError: ev.outcome.isError,
                   createdAt: new Date().toISOString(),
-                },
-              ]),
+                };
+                const next = msgs.map((it) =>
+                  it.id === assistantId
+                    ? { ...it, timeline: upsertTimelineToolFinish(it.timeline, ev.outcome) }
+                    : it,
+                );
+                const rowIndex = next.findIndex((it) => it.id === toolRowId && it.role === 'tool');
+                if (rowIndex >= 0) {
+                  next[rowIndex] = toolRow;
+                  return next;
+                }
+                return [...next, toolRow];
+              }),
             );
             break;
           case 'ui-effect': {
@@ -537,6 +611,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
               set((s) => {
                 if (s.doc.id !== originNotebookId) return {};
                 const updatedTitle = eff.document.title || s.doc.title;
+                const mergedCards = mergeOriginCards(incomingCards, s);
                 if (s.activeSessionId === originSessionId) {
                   return {
                     ...clearUndoForOrigin(s),
@@ -549,7 +624,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                         ...s.doc,
                         title: updatedTitle,
                         revision: eff.document.revision,
-                        cards: incomingCards,
+                        cards: mergedCards,
                         edges: eff.document.edges,
                         mindmap: eff.document.mindmap,
                         slideDeck: eff.document.slideDeck,
@@ -595,7 +670,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                             ...sess,
                             updatedAt: new Date().toISOString(),
                             stageData: {
-                              cards: incomingCards,
+                              cards: mergedCards,
                               edges: eff.document.edges,
                               mindmap: eff.document.mindmap,
                               slideDeck: eff.document.slideDeck,
@@ -623,11 +698,11 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
               });
             } else if (eff.kind === 'point-and-say') {
               set((s) => {
-                // Compare ONLY against narrations from THIS turn (never stale Step N-1 bubble!)
-                const nextBubble = pickStableNarration(
+                // Bubble comes only from authoritative tool arguments (never assistant prose
+                // and never the previous Step's bubble unless this tool value is unusable).
+                const nextBubble = pickToolNarration(
                   s.focusBubbleByTurn[turnKey] ?? null,
                   eff.bubble,
-                  null,
                 );
                 return {
                   focusBubbleByTurn: { ...s.focusBubbleByTurn, [turnKey]: nextBubble },
@@ -713,14 +788,39 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
               }
               const isFinal = Boolean(eff.snapshot.isFinal);
               const nextSuggestions = eff.snapshot.nextSuggestions ?? [];
+              const finalBubble = pickToolNarration(
+                get().focusBubbleByTurn[turnKey] ?? null,
+                eff.snapshot.focus.bubble ?? null,
+              );
+              const preCommit = get();
+              // With auto-read on, a foreground final Step must not show "completed"
+              // or toast until its TTS playback actually finishes. Auto-complete
+              // (one-click full graph) is generation-only and never starts narration.
+              const willNarrateFinal =
+                isFinal &&
+                Boolean(finalBubble) &&
+                Boolean(preCommit.speechConfig.autoReadStepBubble) &&
+                !preCommit.autoCompleteSteps &&
+                preCommit.viewMode === 'session' &&
+                preCommit.stepMode &&
+                preCommit.doc.id === originNotebookId &&
+                preCommit.activeSessionId === originSessionId;
               set((s) => {
                 if (s.doc.id !== originNotebookId) return {};
                 const viewing = isViewingOrigin(s);
-                const stableBubble = pickStableNarration(
+                // `eff.snapshot.focus.bubble` was set by stage_point_and_say / commit_step
+                // tool arguments before commit_step froze this snapshot. Never fall back to
+                // the model's streamed prose or to the short step summary title.
+                const stableBubble = pickToolNarration(
                   s.focusBubbleByTurn[turnKey] ?? null,
                   eff.snapshot.focus.bubble,
-                  eff.snapshot.summary,
                 );
+                // Prefetched or concurrent AI snapshots may predate a note card the
+                // learner created/edited while reading; merge it before persisting.
+                const mergedSnapshot = {
+                  ...eff.snapshot,
+                  cards: mergeOriginCards(eff.snapshot.cards, s),
+                };
                 const patched = patchOriginMessages(s, (msgs) =>
                   msgs.map((it) => {
                     if (it.id !== assistantId) return it;
@@ -739,12 +839,12 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                   const syncedStage = syncWorkingStageIntoSession(
                     {
                       ...patched.doc,
-                      ...(eff.snapshot.mathBoard
-                        ? { mathBoard: normalizeMathBoard(eff.snapshot.mathBoard, patched.doc.title) }
+                      ...(mergedSnapshot.mathBoard
+                        ? { mathBoard: normalizeMathBoard(mergedSnapshot.mathBoard, patched.doc.title) }
                         : {}),
                       steps: [
                         ...patched.doc.steps.filter((x) => x.stepIndex !== eff.snapshot.stepIndex),
-                        eff.snapshot,
+                        mergedSnapshot,
                       ],
                     },
                     originSessionId,
@@ -763,6 +863,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                     ...clearUndoForOrigin(s),
                     focusBubbleByTurn: { ...s.focusBubbleByTurn, [turnKey]: stableBubble },
                     isThinking: false,
+                    lessonNarrationPending: isFinal ? willNarrateFinal : false,
                     ...viewPatch,
                     prefetchReady: isFinal ? false : s.prefetchReady,
                     doc: originSessionId
@@ -782,14 +883,14 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                         ...sess,
                         stageData: {
                           ...sess.stageData,
-                          ...(eff.snapshot.mathBoard
-                            ? { mathBoard: normalizeMathBoard(eff.snapshot.mathBoard, sess.title) }
+                          ...(mergedSnapshot.mathBoard
+                            ? { mathBoard: normalizeMathBoard(mergedSnapshot.mathBoard, sess.title) }
                             : {}),
                           steps: [
                             ...sess.stageData.steps.filter(
                               (x) => x.stepIndex !== eff.snapshot.stepIndex,
                             ),
-                            eff.snapshot,
+                            mergedSnapshot,
                           ],
                         },
                         viewState: {
@@ -808,7 +909,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                   },
                 };
               });
-              if (isFinal) {
+              if (isFinal && !willNarrateFinal) {
                 get().showToast('本节讲解已完成 ✓');
               }
             } else if (eff.kind === 'open-stage') {
@@ -942,16 +1043,10 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
             const completed = Boolean(ev.lessonCompleted) || (wasViewing && get().lessonCompleted);
             set((s) => {
               const viewing = isViewingOrigin(s);
-              const originSess = (s.doc.sessions ?? []).find((x) => x.id === originSessionId);
-              const asstText = (
-                originSess?.messages.find((m) => m.id === assistantId)?.text ??
-                s.chatItems.find((m) => m.id === assistantId)?.text ??
-                ''
-              ).trim();
-              const syncedBubble =
-                asstText && (s.stepMode || (originSess && originSess.activeStage !== 'none'))
-                  ? pickStableNarration(s.focusBubbleByTurn[turnKey] ?? null, asstText, null)
-                  : s.focusBubbleByTurn[turnKey] ?? null;
+              // Do NOT sync streamed assistant text into the narration bubble: model prose
+              // includes investigation lead-ins and final summaries. Only tool effects above
+              // may update narration.
+              const syncedBubble = s.focusBubbleByTurn[turnKey] ?? null;
 
               const patched = completed
                 ? patchOriginMessages(s, (msgs) =>
@@ -994,6 +1089,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
             if (!wasViewing) {
               get().showToast(`后台会话「${originSessionTitle}」已完成 ✓`);
             }
+            clearPersistedTurnGates(Boolean(ev.handover));
             if (originSessionId && get().doc.id === originNotebookId) {
               void api.saveDocument(get().doc);
               // Auto-activate System Concierge whenever a teaching session finishes a lesson!
@@ -1015,13 +1111,24 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
           case 'error': {
             finalizeThinkingIfNeeded();
             if (isAbortErrorMessage(ev.message)) {
-              set((s) => ({
-                ...clearTurnFlags(s),
-                ...clearUndoForOrigin(s),
-                ...(isViewingOrigin(s)
-                  ? { isRunning: false, isThinking: false, streamingAssistantId: null }
-                  : {}),
-              }));
+              set((s) => {
+                const patched = patchOriginMessages(s, (msgs) =>
+                  msgs.map((it) =>
+                    it.id === assistantId
+                      ? { ...it, timeline: finalizePendingTimelineTools(it.timeline, '工具调用已中止，未返回结果。') }
+                      : it,
+                  ),
+                );
+                return {
+                  ...patched,
+                  ...clearTurnFlags(s),
+                  ...clearUndoForOrigin(s),
+                  ...(isViewingOrigin(s)
+                    ? { isRunning: false, isThinking: false, streamingAssistantId: null }
+                    : {}),
+                };
+              });
+              clearPersistedTurnGates(false);
               break;
             }
             turnFailed = true;
@@ -1033,7 +1140,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                         ...it,
                         text: `⚠️ ${ev.message}`,
                         timeline: [
-                          ...(it.timeline ?? []),
+                          ...(finalizePendingTimelineTools(it.timeline, '工具调用因错误中断，未返回结果。') ?? []),
                           { kind: 'text' as const, text: `⚠️ ${ev.message}` },
                         ],
                       }
@@ -1056,6 +1163,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
               };
             });
             get().showToast(withRetryHint(ev.message));
+            clearPersistedTurnGates(false);
             if (!retryOffered) offerSendRetry();
             break;
           }
@@ -1073,18 +1181,40 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
       finalizeThinkingIfNeeded();
       const msg = String(err);
       if (isAbortErrorMessage(msg)) {
-        set((s) => ({
-          ...clearTurnFlags(s),
-          ...clearUndoForOrigin(s),
-          ...(isViewingOrigin(s)
-            ? { isRunning: false, isThinking: false, streamingAssistantId: null }
-            : {}),
-        }));
+        set((s) => {
+          const patched = patchOriginMessages(s, (msgs) =>
+            msgs.map((it) =>
+              it.id === assistantId
+                ? { ...it, timeline: finalizePendingTimelineTools(it.timeline, '工具调用已中止，未返回结果。') }
+                : it,
+            ),
+          );
+          return {
+            ...patched,
+            ...clearTurnFlags(s),
+            ...clearUndoForOrigin(s),
+            ...(isViewingOrigin(s)
+              ? { isRunning: false, isThinking: false, streamingAssistantId: null }
+              : {}),
+          };
+        });
+        clearPersistedTurnGates(false);
         return;
       }
       set((s) => {
         const patched = patchOriginMessages(s, (msgs) =>
-          msgs.map((it) => (it.id === assistantId ? { ...it, text: `⚠️ ${msg}` } : it)),
+          msgs.map((it) =>
+            it.id === assistantId
+              ? {
+                  ...it,
+                  text: `⚠️ ${msg}`,
+                  timeline: [
+                    ...(finalizePendingTimelineTools(it.timeline, '工具调用因错误中断，未返回结果。') ?? []),
+                    { kind: 'text' as const, text: `⚠️ ${msg}` },
+                  ],
+                }
+              : it,
+          ),
         );
         return {
           ...patched,
@@ -1102,6 +1232,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
         };
       });
       get().showToast(withRetryHint(msg));
+      clearPersistedTurnGates(false);
       if (!retryOffered) offerSendRetry();
     }
   };

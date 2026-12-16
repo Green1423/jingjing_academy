@@ -66,6 +66,10 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
         return;
       }
     }
+    if (enabled) {
+      // 「一键完成全图」只先产出逐 Step 的讲稿与图表，不在生成期间朗读。
+      get().stopSpeaking();
+    }
     set({
       autoCompleteSteps: enabled,
       ...(enabled ? { autoAdvanceCountdownSec: null } : {}),
@@ -101,7 +105,9 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
       lessonCompleted,
       lessonNextSuggestions,
       autoCompleteSteps: false,
+      autoAdvanceStep: false,
       autoAdvanceCountdownSec: null,
+      lessonNarrationPending: false,
       // Step mode changes the meaning of canvas edits; stale pre-Step history cannot be
       // replayed safely against the new step view.
       docUndoStack: [],
@@ -137,7 +143,9 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
       lessonCompleted: false,
       lessonNextSuggestions: [],
       autoCompleteSteps: false,
+      autoAdvanceStep: false,
       autoAdvanceCountdownSec: null,
+      lessonNarrationPending: false,
       docUndoStack: [],
       docRedoStack: [],
       ...(s.activeSessionId
@@ -166,6 +174,7 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
     get().stopSpeaking();
     set((s) => ({
       activeStepIndex: stepIndex,
+      lessonNarrationPending: false,
       docUndoStack: [],
       docRedoStack: [],
       focusTargetCardId: snap.focus.targetCardId ?? null,

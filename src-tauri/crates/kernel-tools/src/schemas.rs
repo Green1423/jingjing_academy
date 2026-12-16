@@ -264,7 +264,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "stage_point_and_say".into(),
-                description: "移动小鲸鱼焦点角色到指定卡片/节点/Slide块旁，并播报一段充实、生动、纯教学内容的名师口播讲解（约 120~260 字，3~5 句话，讲透直觉、因果与易错点；严禁出现“已创建卡片/Step完成/请点击下一步”等非讲解元话语）。".into(),
+                description: "设置小鲸鱼讲解气泡的唯一权威入口：移动角色到指定卡片/节点/数学对象/Slide块旁，并把本步纯教学口播写入 bubble。模型正文只显示在对话里，不会成为气泡；因此必须在本工具里填写 120~260 字（3~5 句）讲透直觉、因果与易错点的内容，严禁写“我先查看资料/我已读完/接下来开始/已创建卡片/已调用工具/Step完成/请点击下一步”等铺垫、过程汇报或元话语。每次 commit_step 之前必须先用本工具或 commit_step.bubble 提供有效讲解，否则提交会被护栏拒绝。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
@@ -273,7 +273,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
                             "type": "string",
                             "enum": ["explaining", "thinking", "caution", "celebrating", "idle", "writing", "handover", "curious"]
                         },
-                        "bubble": { "type": "string", "description": "充实生动的纯教学口播讲稿（120~260 字，支持 $LaTeX$，严禁任何流程/工具元话语）" }
+                        "bubble": { "type": "string", "description": "本步面向学生的纯教学口播讲稿（120~260 字，支持 $LaTeX$）；只讲知识本身，不写查看资料、阅读进度、工具调用等过程铺垫，也不要写 HTML 标签" }
                     },
                     "required": ["pose", "bubble"]
                 }),
@@ -302,13 +302,13 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "commit_step".into(),
-                description: "提交当前教学 Step 快照并结束本轮，将节奏控制权交还用户（用户点「下一步」时再继续生成下一轮）。每完成一个最小认知增量后必须调用此工具；当本节核心推导、例题与总结全部讲完时，务必传入 isFinal: true 给出结束标识。".into(),
+                description: "提交当前教学 Step 快照并结束本轮，将节奏控制权交还用户（用户点「下一步」时再继续生成下一轮）。提交前必须已有有效的讲解气泡：优先先调用 stage_point_and_say 填入纯教学 bubble（或在本工具的可选 bubble 中直接填写）；没有有效气泡时提交会被护栏拒绝。每完成一个最小认知增量后必须调用此工具；当本节核心推导、例题与总结全部讲完时，务必传入 isFinal: true 给出结束标识。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
                         "summary": { "type": "string", "description": "本步的简短标题（6~16字）" },
                         "targetCardId": { "type": "string", "description": "焦点锚定目标 ID：画布卡片 id / 导图节点 id / Slide 元素块 blockId" },
-                        "bubble": { "type": "string", "description": "停驻时的简短口语总结" },
+                        "bubble": { "type": "string", "description": "可选：直接提供本步纯教学口播（120~260 字，不含过程铺垫/工具汇报）；若本轮已调用 stage_point_and_say，则以其充实的 bubble 为准" },
                         "pose": {
                             "type": "string",
                             "enum": ["explaining", "caution", "celebrating", "writing", "curious"]
@@ -432,7 +432,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "run_python".into(),
-                description: "在应用内置的 Python 3 沙箱环境中执行 Python 代码（Android 手机端与桌面端均内置可用，包含 math/cmath/statistics/fractions/decimal/json/re/itertools/collections/random/datetime/os/pathlib 等标准库），适合数值验证、矩阵运算、概率模拟、数据分析与公式验算。".into(),
+        description: "执行 Python 3 数值代码：桌面端调用系统 Python（标准库完整）；Android 端使用应用内置 RustPython 3.12（纯计算，提供 math/cmath/statistics/json/re/itertools/collections/random/datetime 等；不提供 os/pathlib/文件系统、traceback 与第三方包），适合数值验证、矩阵运算、概率模拟与公式验算。请用 print() 输出结果；单次超时会重建解释器，Android 勿依赖文件 IO 或网络库。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {

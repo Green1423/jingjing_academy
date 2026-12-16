@@ -89,6 +89,8 @@ export interface AcademyStore {
   focusBubbleByTurn: Record<string, string | null>;
   isThinking: boolean;
   prefetchReady: boolean;
+  /** True while openSession is flushing config + save_document; prefetch waits for backend sync. */
+  prefetchHold: boolean;
   activeStepIndex: number; // 0 = live canvas, 1..N = step snapshot index
   activeBranchStep: number | null;
   focusTargetCardId: string | null;
@@ -106,6 +108,8 @@ export interface AcademyStore {
   /** 一键完成全图：临时开关，按现有单步循环自动推进直到本节结束（不持久化）。 */
   autoCompleteSteps: boolean;
   isTtsSpeaking: boolean;
+  /** Final Step was committed; its automatic TTS narration is still playing. */
+  lessonNarrationPending: boolean;
   pendingApproval: CommandApprovalRequest | null;
   pendingQuestion: AskUserRequest | null;
   activeSwarm: SwarmUpdateEvent | null;
@@ -211,6 +215,8 @@ export interface AcademyStore {
   createMathBoardSession: (customTitle?: string) => Promise<void>;
   /** Replace the working math board spec (undoable, syncs session stageData). */
   updateMathBoard: (spec: MathBoardSpec) => void;
+  /** Persist camera pan/zoom without pushing a whole-document undo entry. */
+  updateMathBoardViewport: (viewport: MathBoardSpec['viewport']) => void;
   /**
    * Insert a ```mathboard fence from the given (or current) spec into the
    * current session: a canvas note card, the active Markdown note, or a new

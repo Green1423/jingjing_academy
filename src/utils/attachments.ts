@@ -125,6 +125,20 @@ export async function convertNotebookSourceToComposerAttachment(
   };
 }
 
+/**
+ * A referenced library attachment is only valid in the notebook that owns the
+ * source id. Drop stale/foreign references before building a turn payload so
+ * switching notebooks with a composer selection can never send another
+ * notebook's file text or image to the model.
+ */
+export function filterAttachmentsForNotebook(
+  attachments: readonly ComposerAttachment[],
+  sources: readonly NotebookSource[] | undefined,
+): ComposerAttachment[] {
+  const ids = new Set((sources ?? []).map((source) => source.id));
+  return attachments.filter((att) => !att.existingSourceId || ids.has(att.existingSourceId));
+}
+
 export interface ResolvedTurnAttachments {
   displayText: string;
   modelPrompt: string;

@@ -399,8 +399,23 @@ async fn run_agent_turn(
     Ok(())
 }
 
-#[tauri::command]
-async fn run_concierge_turn(
+  #[tauri::command]
+  async fn prefetch_next_step(
+      state: State<'_, AppState>,
+      prompt: String,
+      notebook_id: Option<String>,
+      session_id: Option<String>,
+  ) -> Result<(), String> {
+      validate_optional_storage_id("笔记本", notebook_id.as_deref())?;
+      validate_optional_storage_id("会话", session_id.as_deref())?;
+      state
+          .runtime
+          .prefetch_next_step(prompt, notebook_id, session_id)
+          .await
+  }
+
+  #[tauri::command]
+  async fn run_concierge_turn(
     state: State<'_, AppState>,
     prompt: String,
     notebook_id: Option<String>,
@@ -642,6 +657,20 @@ async fn save_study_material_annotations(
 }
 
 #[tauri::command]
+async fn delete_study_material(
+    state: State<'_, AppState>,
+    notebook_id: String,
+    source_id: String,
+) -> Result<(), String> {
+    validate_storage_id("笔记本", &notebook_id)?;
+    validate_storage_id("资料", &source_id)?;
+    state
+        .runtime
+        .delete_study_material(&notebook_id, &source_id)
+        .await
+}
+
+#[tauri::command]
 async fn import_study_files(
     state: State<'_, AppState>,
     notebook_id: String,
@@ -859,6 +888,29 @@ async fn export_artifact(
 const NOTEBOOK_BUNDLE_FORMAT: &str = "jingjing-academy-notebook";
 const NOTEBOOK_BUNDLE_VERSION: u32 = 2;
 
+/// Sanitize a single archive path segment derived from user/AI-controlled ids.
+/// Never allows separators, control characters, or dot-only traversal segments.
+fn safe_archive_segment(raw: &str, fallback: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| {
+            if c.is_control()
+                || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\0')
+            {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim().trim_matches('.');
+    if trimmed.is_empty() {
+        fallback.to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
 fn normalized_bundle_entry(raw: &str) -> Option<PathBuf> {
     let cleaned = raw.replace('\\', "/");
     let mut out = PathBuf::new();
@@ -970,35 +1022,21 @@ fn notebook_export_bundle(
         if !seen_note_ids.insert(note.id.clone()) {
             return;
         }
-        let safe_name: String = note
-            .file_name
-            .chars()
-            .map(|c| {
-                if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\r' | '\n')
-                {
-                    '_'
-                } else {
-                    c
-                }
-            })
-            .collect();
-        let file_name = if safe_name.trim().is_empty() {
-            format!("{}.md", note.id)
-        } else if safe_name.to_lowercase().ends_with(".md") {
+        let safe_note_id = safe_archive_segment(&note.id, "note");
+        let safe_name = safe_archive_segment(&note.file_name, "note");
+        let file_name = if safe_name.to_lowercase().ends_with(".md") {
             safe_name
         } else {
             format!("{safe_name}.md")
         };
-        let safe_session: String = session_id
-            .chars()
-            .map(|c| if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') { '_' } else { c })
-            .collect();
+        let safe_session = safe_archive_segment(session_id, "session");
         let base = format!("markdown/{safe_session}/{file_name}");
-        let path = if seen_note_paths.insert(base.clone()) {
-            base
-        } else {
-            format!("markdown/{safe_session}/{}-{file_name}", note.id)
-        };
+        let mut path = base.clone();
+        let mut suffix = 0u32;
+        while !seen_note_paths.insert(path.clone()) {
+            suffix += 1;
+            path = format!("markdown/{safe_session}/{safe_note_id}-{suffix}-{file_name}");
+        }
         target.push((path, note.markdown.clone()));
     };
     for sess in &doc.sessions {
@@ -1552,6 +1590,32 @@ mod export_output_tests {
     }
 
     #[test]
+    fn archive_segments_reject_traversal_and_preserve_valid_relative_entries() {
+        let dot_segment = safe_archive_segment("../..", "note");
+        assert!(!dot_segment.contains('/') && dot_segment != "." && dot_segment != "..");
+        assert!(!dot_segment.is_empty());
+        assert_eq!(safe_archive_segment("..", "session"), "session");
+        assert_eq!(safe_archive_segment("  ", "note"), "note");
+        for raw in [
+            "../../escape",
+            "..\\..\\escape",
+            "C:\\Users\\me\\secret",
+            "markdown/note\nhidden",
+            "/absolute/path",
+        ] {
+            let segment = safe_archive_segment(raw, "note");
+            assert!(!segment.contains('/') && !segment.contains('\\'), "unsafe segment: {segment}");
+            assert!(!segment.contains('\n'), "control character survived: {segment:?}");
+            let full = format!("markdown/{segment}/note.md");
+            let normalized = normalized_bundle_entry(&full).expect("sanitized path must normalize");
+            assert!(normalized.starts_with("markdown"));
+            assert!(normalized.to_string_lossy().replace('\\', "/").starts_with("markdown/"));
+        }
+        assert_eq!(safe_archive_segment("note-1.md", "note"), "note-1.md");
+        assert_eq!(safe_archive_segment("数学笔记", "note"), "数学笔记");
+    }
+
+    #[test]
     fn plain_path_export_creates_parent_directories_and_truncates() {
         let root = unique_temp_root("plain");
         let target = root.join("nested").join("deck.pptx");
@@ -1662,6 +1726,7 @@ pub fn run() {
             get_vault_path,
             list_skills,
             run_agent_turn,
+            prefetch_next_step,
             run_concierge_turn,
             cancel_agent_turn,
             reset_conversation,
@@ -1679,7 +1744,8 @@ pub fn run() {
             resolve_ask_user,
             resolve_visual_inspect,
             load_study_material_view,
-            save_study_material_annotations,
+    save_study_material_annotations,
+    delete_study_material,
             import_study_files,
             save_uploaded_study_material,
             extract_uploaded_file,

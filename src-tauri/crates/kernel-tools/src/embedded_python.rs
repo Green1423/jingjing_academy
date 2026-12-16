@@ -2,6 +2,8 @@
 use std::path::Path;
 #[cfg(target_os = "android")]
 use std::sync::mpsc as std_mpsc;
+#[cfg(target_os = "android")]
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 #[derive(Debug, Clone)]
@@ -16,29 +18,108 @@ pub struct EmbeddedPythonOutput {
 ///   100% compatible with Android SELinux `noexec` sandbox without needing any external binary!
 /// - On Desktop (Windows/macOS/Linux): invokes the system `python`/`python3` interpreter cleanly with `CREATE_NO_WINDOW`.
 #[cfg(target_os = "android")]
+struct EmbeddedPythonJob {
+    code: String,
+    args: Vec<String>,
+    cwd: std::path::PathBuf,
+    reply: tokio::sync::oneshot::Sender<EmbeddedPythonOutput>,
+}
+
+#[cfg(target_os = "android")]
+struct EmbeddedPythonWorker {
+    tx: std_mpsc::Sender<EmbeddedPythonJob>,
+    // Kept only to keep ownership explicit; dropping it after a timeout detaches
+    // the old worker, which exits as soon as its current job returns.
+    _handle: std::thread::JoinHandle<()>,
+}
+
+#[cfg(target_os = "android")]
+static EMBEDDED_PYTHON_WORKER: OnceLock<Mutex<Option<EmbeddedPythonWorker>>> = OnceLock::new();
+
+#[cfg(target_os = "android")]
+fn python_worker_cell() -> &'static Mutex<Option<EmbeddedPythonWorker>> {
+    EMBEDDED_PYTHON_WORKER.get_or_init(|| Mutex::new(None))
+}
+
+#[cfg(target_os = "android")]
+fn reset_python_worker() {
+    if let Some(cell) = EMBEDDED_PYTHON_WORKER.get() {
+        let mut guard = cell.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        *guard = None;
+    }
+}
+
+#[cfg(target_os = "android")]
+fn spawn_python_worker() -> Result<EmbeddedPythonWorker, String> {
+    let (tx, rx) = std_mpsc::channel::<EmbeddedPythonJob>();
+    let handle = std::thread::Builder::new()
+        .name("jj-embedded-python-worker".into())
+        .stack_size(8 * 1024 * 1024)
+        .spawn(move || {
+            // Build the RustPython VM ONCE on this dedicated thread. Creating a
+            // fresh thread + interpreter per run_python call exhausted Android's
+            // process-wide bionic TLS keys ("out of TLS keys"), aborting the app
+            // after enough tool calls. A persistent worker keeps one VM/thread
+            // alive, reuses its frozen stdlib state, and releases it only when
+            // the worker is replaced after a timeout or thread failure.
+            let interpreter = build_embedded_interpreter();
+            while let Ok(job) = rx.recv() {
+                let out = run_embedded_python_on(&interpreter, &job.code, &job.args, &job.cwd);
+                let _ = job.reply.send(out);
+            }
+        })
+        .map_err(|e| format!("无法启动内置 Python 工作线程：{e}"))?;
+    Ok(EmbeddedPythonWorker { tx, _handle: handle })
+}
+
+/// Runs Python 3 code on Android in a single persistent embedded RustPython worker.
+/// Tool calls are serialized on that worker; the VM/heap/TLS state is never rebuilt
+/// per call. If a call exceeds its timeout the whole worker is discarded (the old
+/// thread exits after its current job returns) and the next call starts a fresh one.
+#[cfg(target_os = "android")]
 pub async fn run_embedded_python(
     code: String,
     args: Vec<String>,
     cwd: std::path::PathBuf,
     timeout_secs: u64,
 ) -> Result<EmbeddedPythonOutput, String> {
-    let (tx, rx) = std_mpsc::channel::<EmbeddedPythonOutput>();
-    let spawn_res = std::thread::Builder::new()
-        .name("jj-embedded-python".into())
-        .stack_size(8 * 1024 * 1024)
-        .spawn(move || {
-            let out = run_embedded_python_sync(&code, &args, &cwd);
-            let _ = tx.send(out);
-        });
-    if let Err(e) = spawn_res {
-        return Err(format!("无法启动内置 Python 线程：{e}"));
+    let (reply, reply_rx) = tokio::sync::oneshot::channel();
+    let mut pending = Some(EmbeddedPythonJob { code, args, cwd, reply });
+    let mut send_attempts = 0u8;
+    loop {
+        let tx = {
+            let cell = python_worker_cell();
+            let mut guard = cell.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            if guard.is_none() {
+                *guard = Some(spawn_python_worker()?);
+            }
+            guard.as_ref().expect("worker initialized above").tx.clone()
+        };
+        match tx.send(pending.take().expect("pending job")) {
+            Ok(()) => break,
+            Err(err) => {
+                pending = Some(err.0);
+                reset_python_worker();
+                send_attempts += 1;
+                if send_attempts >= 2 {
+                    return Err("内置 Python 工作线程已退出".into());
+                }
+            }
+        }
     }
-
     let deadline = Duration::from_secs(timeout_secs.clamp(2, 60));
-    tokio::task::spawn_blocking(move || rx.recv_timeout(deadline))
-        .await
-        .map_err(|e| format!("内置 Python 执行异常：{e}"))?
-        .map_err(|_| format!("内置 Python 执行超时（超过 {timeout_secs} 秒）"))
+    match tokio::time::timeout(deadline, reply_rx).await {
+        Ok(Ok(out)) => Ok(out),
+        Ok(Err(_)) => {
+            reset_python_worker();
+            Err("内置 Python 工作线程异常退出".into())
+        }
+        Err(_) => {
+            // Poison this worker: a wedged VM cannot be safely pre-empted in-process.
+            reset_python_worker();
+            Err(format!("内置 Python 执行超时（超过 {timeout_secs} 秒）"))
+        }
+    }
 }
 
 #[cfg(not(target_os = "android"))]
@@ -91,46 +172,48 @@ pub async fn run_embedded_python(
 }
 
 #[cfg(target_os = "android")]
-fn run_embedded_python_sync(code: &str, args: &[String], cwd: &Path) -> EmbeddedPythonOutput {
+fn build_embedded_interpreter() -> rustpython_vm::Interpreter {
     use rustpython_vm as vm;
 
-    let mut settings = vm::Settings::default();
-    settings.argv = if args.is_empty() {
+    let builder = vm::Interpreter::builder(vm::Settings::default());
+    let defs = rustpython_stdlib::stdlib_module_defs(&builder.ctx);
+    builder
+        .add_native_modules(&defs)
+        .add_frozen_modules(rustpython_pylib::FROZEN_STDLIB)
+        .build()
+}
+
+#[cfg(target_os = "android")]
+fn run_embedded_python_on(
+    interp: &rustpython_vm::Interpreter,
+    code: &str,
+    args: &[String],
+    _cwd: &Path,
+) -> EmbeddedPythonOutput {
+    use rustpython_vm as vm;
+
+    let args_list: Vec<String> = if args.is_empty() {
         vec!["<embedded>".into()]
     } else {
         args.to_vec()
     };
-
-    let builder = vm::Interpreter::builder(settings);
-    let defs = rustpython_stdlib::stdlib_module_defs(&builder.ctx);
-    let interp = builder
-        .add_native_modules(&defs)
-        .add_frozen_modules(rustpython_pylib::FROZEN_STDLIB)
-        .build();
-
-    let cwd_str = cwd.to_string_lossy().into_owned();
+    let args_json = serde_json::to_string(&args_list).unwrap_or_else(|_| "[\"<embedded>\"]".into());
     let code_owned = code.to_string();
 
     interp.enter(|vm| {
         let scope = vm.new_scope_with_builtins();
         let _ = scope.globals.set_item("__jj_code__", vm.ctx.new_str(code_owned).into(), vm);
-        let _ = scope.globals.set_item("__jj_cwd__", vm.ctx.new_str(cwd_str).into(), vm);
+        let _ = scope.globals.set_item("__jj_args_json__", vm.ctx.new_str(args_json).into(), vm);
 
         let harness = r#"
-import io, os, sys, traceback
+import io, json, sys
 
 __jj_out__ = io.StringIO()
 __jj_err__ = io.StringIO()
 __jj_exit__ = 0
 __jj_old_out__, __jj_old_err__ = sys.stdout, sys.stderr
-__jj_old_cwd__ = None
+sys.argv = json.loads(__jj_args_json__)
 try:
-    if __jj_cwd__ and os.path.isdir(__jj_cwd__):
-        try:
-            __jj_old_cwd__ = os.getcwd()
-            os.chdir(__jj_cwd__)
-        except Exception:
-            pass
     sys.stdout = __jj_out__
     sys.stderr = __jj_err__
     __jj_ns__ = {"__name__": "__main__", "__file__": "<embedded>"}
@@ -141,17 +224,12 @@ except SystemExit as _e:
     elif _e.code is not None:
         __jj_err__.write(str(_e.code) + "\n")
         __jj_exit__ = 1
-except BaseException:
+except BaseException as _e:
     __jj_exit__ = 1
-    traceback.print_exc(file=__jj_err__)
+    __jj_err__.write(type(_e).__name__ + ": " + str(_e) + "\n")
 finally:
     sys.stdout = __jj_old_out__
     sys.stderr = __jj_old_err__
-    if __jj_old_cwd__:
-        try:
-            os.chdir(__jj_old_cwd__)
-        except Exception:
-            pass
 __jj_stdout_val__ = __jj_out__.getvalue()
 __jj_stderr_val__ = __jj_err__.getvalue()
 "#;

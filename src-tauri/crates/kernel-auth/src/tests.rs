@@ -240,6 +240,125 @@ fn fallback_secret_store_updates_are_atomic_and_preserve_other_keys() {
 }
 
 #[test]
+fn fallback_secret_store_never_overwrites_a_corrupt_file() {
+    let tmp = std::env::temp_dir().join(format!("jj_auth_corrupt_{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&tmp).unwrap();
+    let path = tmp.join(".secrets.json");
+    for contents in ["{ not valid json", "[]", "{\"KEY\": 7}", ""] {
+        std::fs::write(&path, contents).unwrap();
+        let manager = CredentialManager::new(tmp.clone());
+
+        let write_err = manager
+            .update_fallback_secret("KEY_NEW", Some("value-new"))
+            .expect_err("corrupt fallback store must not be treated as empty");
+        assert!(
+            matches!(write_err, AuthError::Storage(_)),
+            "{contents:?} -> {write_err:?}"
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), contents);
+
+        let delete_err = manager
+            .update_fallback_secret("KEY_NEW", None)
+            .expect_err("corrupt fallback store must not be silently replaced on delete");
+        assert!(
+            matches!(delete_err, AuthError::Storage(_)),
+            "{contents:?} -> {delete_err:?}"
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), contents);
+    }
+    let _ = std::fs::remove_dir_all(tmp);
+}
+
+#[test]
+fn fallback_secret_store_treats_only_not_found_as_empty() {
+    let tmp = std::env::temp_dir().join(format!("jj_auth_read_err_{}", uuid::Uuid::new_v4()));
+    let path = tmp.join(".secrets.json");
+    // Missing store: deleting a missing key is a no-op and must not create a file.
+    let manager = CredentialManager::new(tmp.clone());
+    manager.update_fallback_secret("MISSING", None).unwrap();
+    assert!(!path.exists());
+    // A read error other than NotFound (a directory cannot be read as a text file)
+    // must be reported as Storage rather than treated as an empty store.
+    std::fs::create_dir_all(&path).unwrap();
+    let err = manager
+        .update_fallback_secret("KEY_NEW", Some("value-new"))
+        .expect_err("non-NotFound read errors must not be treated as empty");
+    assert!(matches!(err, AuthError::Storage(_)), "{err:?}");
+    assert!(path.is_dir());
+    let _ = std::fs::remove_dir_all(tmp);
+}
+
+#[tokio::test]
+async fn failed_secret_write_does_not_cache_new_secret() {
+    let tmp = std::env::temp_dir().join(format!("jj_auth_write_fail_{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&tmp).unwrap();
+    let path = tmp.join(".secrets.json");
+    let corrupt = "{ broken fallback store";
+    std::fs::write(&path, corrupt).unwrap();
+    let manager = CredentialManager::new(tmp.clone());
+    let key = format!("JJ_TEST_WRITE_FAIL_{}", uuid::Uuid::new_v4());
+
+    let err = manager
+        .write_secret(&key, "new-secret-value")
+        .await
+        .expect_err("persistence failure must be returned");
+    assert!(matches!(err, AuthError::Storage(_)), "{err:?}");
+    assert!(
+        !manager.memory_cache.read().await.contains_key(&key),
+        "unpersisted secret must not be inserted into memory_cache"
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), corrupt);
+
+    // If the OS keyring was available, write_secret may have stored the new
+    // value before failing to prune the corrupt fallback copy; clean it up.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        if let Ok(entry) = keyring::Entry::new(crate::types::KEYRING_SERVICE, &key) {
+            let _ = entry.delete_credential();
+        }
+    }
+    let _ = std::fs::remove_dir_all(tmp);
+}
+
+#[tokio::test]
+async fn failed_secret_delete_keeps_cache_and_reports_storage_error() {
+    let tmp = std::env::temp_dir().join(format!("jj_auth_delete_fail_{}", uuid::Uuid::new_v4()));
+    let manager = CredentialManager::new(tmp.clone());
+    let key = format!("JJ_TEST_DELETE_FAIL_{}", uuid::Uuid::new_v4());
+    manager
+        .update_fallback_secret(&key, Some("old-secret-value"))
+        .unwrap();
+    manager
+        .memory_cache
+        .write()
+        .await
+        .insert(key.clone(), "old-secret-value".into());
+    let corrupt = "{ broken fallback store";
+    std::fs::write(tmp.join(".secrets.json"), corrupt).unwrap();
+
+    let err = manager
+        .try_delete_secret(&key)
+        .await
+        .expect_err("delete failure must be returned");
+    assert!(matches!(err, AuthError::Storage(_)), "{err:?}");
+    assert_eq!(
+        manager
+            .memory_cache
+            .read()
+            .await
+            .get(&key)
+            .map(String::as_str),
+        Some("old-secret-value"),
+        "cache must only be evicted after persistent deletion succeeds"
+    );
+    assert_eq!(
+        std::fs::read_to_string(tmp.join(".secrets.json")).unwrap(),
+        corrupt
+    );
+    let _ = std::fs::remove_dir_all(tmp);
+}
+
+#[test]
 fn harness_version_uses_package_version_and_keeps_header_name() {
     assert_eq!(HARNESS_VERSION, env!("CARGO_PKG_VERSION"));
     let request = crate::http::with_harness_headers(

@@ -25,9 +25,11 @@ import {
   Quote,
   Save,
   Sigma,
+  Square,
   Strikethrough,
   Table2,
   Trash2,
+  Volume2,
 } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import {
@@ -220,6 +222,9 @@ export const NoteEditorView: React.FC = () => {
     createSessionNote,
     deleteSessionNote,
     showToast,
+    speakText,
+    stopSpeaking,
+    isTtsSpeaking,
   } = useAcademyStore();
   const session = (doc.sessions ?? []).find((s) => s.id === activeSessionId) ?? null;
   const notes = doc.notes ?? [];
@@ -244,6 +249,13 @@ export const NoteEditorView: React.FC = () => {
   const timerRef = useRef<number | null>(null);
   const pendingRef = useRef<{ noteId: string; markdown: string } | null>(null);
   const lastSyncedMarkdownRef = useRef(activeNote?.markdown ?? '');
+  // Live refs prevent async callbacks (e.g. image FileReader) from writing a stale
+  // draft through the current textarea or into a note the learner switched away from.
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const activeNoteIdRef = useRef(activeNote?.id ?? null);
+  activeNoteIdRef.current = activeNote?.id ?? null;
+  const setMarkdownRef = useRef<(next: string) => void>(() => {});
 
   const updateCompletion = useCallback((next: CompletionState | null) => {
     completionRef.current = next;
@@ -377,6 +389,7 @@ export const NoteEditorView: React.FC = () => {
     if (timerRef.current !== null) window.clearTimeout(timerRef.current);
     timerRef.current = window.setTimeout(flushPending, 450);
   };
+  setMarkdownRef.current = setMarkdown;
 
   const acceptCompletion = (item: MarkdownCompletionItem) => {
     const current = completionRef.current;
@@ -637,16 +650,31 @@ export const NoteEditorView: React.FC = () => {
 
   const insertImageFile = (file: File | undefined) => {
     if (!file) return;
+    const targetNoteId = activeNote?.id ?? null;
+    if (!targetNoteId) return;
     const reader = new FileReader();
     reader.onload = () => {
       const dataUrl = typeof reader.result === 'string' ? reader.result : '';
       if (!dataUrl) return;
+      if (activeNoteIdRef.current !== targetNoteId) {
+        showToast('已切换笔记，刚才选择的图片未插入');
+        return;
+      }
+      const el = textareaRef.current;
+      const live = draftRef.current;
+      const start = Math.max(0, Math.min(el?.selectionStart ?? live.length, live.length));
+      const end = Math.max(start, Math.min(el?.selectionEnd ?? start, live.length));
       const alt = file.name.replace(/\.[^.]+$/, '') || '图片';
-      replaceSelection(() => ({
-        text: `![${alt}](${dataUrl})`,
-        selectStart: 0,
-        selectEnd: 0,
-      }));
+      const inserted = `![${alt}](${dataUrl})`;
+      const next = live.slice(0, start) + inserted + live.slice(end);
+      setMarkdownRef.current(next);
+      window.requestAnimationFrame(() => {
+        const area = textareaRef.current;
+        if (!area) return;
+        area.focus();
+        const caret = start + inserted.length;
+        area.setSelectionRange(caret, caret);
+      });
     };
     reader.readAsDataURL(file);
   };
@@ -729,6 +757,29 @@ export const NoteEditorView: React.FC = () => {
             }}
           >
             <Save className="w-3.5 h-3.5" />
+          </ToolButton>
+          <ToolButton
+            title={isTtsSpeaking ? '停止朗读' : '朗读当前 Markdown 笔记'}
+            active={isTtsSpeaking}
+            onClick={() => {
+              if (isTtsSpeaking) {
+                stopSpeaking();
+                return;
+              }
+              flushPending();
+              const text = (draft || activeNote?.markdown || '').trim();
+              if (!text) {
+                showToast('当前笔记为空，无法朗读');
+                return;
+              }
+              void speakText(text);
+            }}
+          >
+            {isTtsSpeaking ? (
+              <Square className="w-3.5 h-3.5 fill-current" />
+            ) : (
+              <Volume2 className="w-3.5 h-3.5" />
+            )}
           </ToolButton>
           <ToolButton
             title={zenMode ? '退出专注模式' : '专注 / 全屏编辑'}

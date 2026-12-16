@@ -15,10 +15,22 @@ impl AcademyRuntime {
         // retire the global prompt/history state just like switch_notebook does, so an
         // in-flight background turn from the previous view can never write its history
         // or focus into the newly-opened session's global runtime state.
-        let view_changed = {
+        let (view_changed, revision_changed, live_rev) = {
             let live = self.document.read().await;
-            live.id != doc.id || live.active_session_id != doc.active_session_id
+            (
+                live.id != doc.id || live.active_session_id != doc.active_session_id,
+                live.revision != doc.revision,
+                live.revision,
+            )
         };
+        // A speculative prefetch can be consumed before the frontend's optimistic
+        // "user message" save of the pre-turn document reaches the backend. Such a
+        // late save carries an older revision; applying it would roll the live
+        // document (and committed Step) backward. Monotonic saves per view prevent
+        // stale whole-document writes from clobbering newer turn/prefetch state.
+        if !view_changed && doc.revision < live_rev {
+            return;
+        }
         if view_changed {
             self.history_epoch.fetch_add(1, Ordering::SeqCst);
             self.history.write().await.clear();
@@ -27,7 +39,14 @@ impl AcademyRuntime {
             *self.last_skill_hash.write().await = None;
             *self.last_injected_mode_skill.write().await = None;
         }
-        self.invalidate_prefetch().await;
+        // The post-turn save from the frontend often carries the exact document
+        // revision already persisted by the turn (or the shadow prefetch base).
+        // Invalidating on every no-op save cancelled each newly-started prefetch
+        // immediately. Only a real view change or document revision change should
+        // kill speculation; the prefetch consumer still re-checks base revision.
+        if view_changed || revision_changed {
+            self.invalidate_prefetch().await;
+        }
         // Frontend saves may still carry legacy examPaper fields from older builds;
         // normalize them into the notebook-wide exam collection on every save.
         doc.migrate_legacy_exam_papers();
@@ -121,5 +140,6 @@ impl AcademyRuntime {
             c.cancel();
         }
         *self.prefetch_slot.write().await = None;
+        *self.prefetch_inflight.write().await = None;
     }
 }

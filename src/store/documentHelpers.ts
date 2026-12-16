@@ -8,37 +8,9 @@ import type {
 } from '@/types/models';
 import { createEmptyMathBoard, normalizeMathBoard } from '@/utils/mathboard/spec';
 
-function isMetaChatterText(text: string): boolean {
-  const t = text.trim();
-  if (!t) return true;
-  if (t.length <= 24 && /^(Step\s*\d|已提交|落笔[:：]|等待用户|本步已|继续下一步|好的|收到)/i.test(t)) {
-    return true;
-  }
-  return /^(我已调用|我将调用|现在调用|接下来调用|已更新画布|已高亮路径|已更新角色焦点)/.test(t);
-}
-
-export function pickStableNarration(
-  existing: string | null,
-  incoming?: string | null,
-  fallback?: string | null,
-): string | null {
-  const cleanIn = (incoming ?? '').trim();
-  const cleanExisting = (existing ?? '').trim();
-  if (cleanIn && !isMetaChatterText(cleanIn)) {
-    if (cleanExisting && !isMetaChatterText(cleanExisting) && cleanExisting.length > cleanIn.length + 18) {
-      return cleanExisting;
-    }
-    return cleanIn;
-  }
-  if (cleanExisting && !isMetaChatterText(cleanExisting)) {
-    return cleanExisting;
-  }
-  const cleanFallback = (fallback ?? '').trim();
-  if (cleanFallback && !isMetaChatterText(cleanFallback)) {
-    return cleanFallback;
-  }
-  return existing;
-}
+// Kept as a stable import path for older callers; the implementation now lives
+// in utils/narration and only accepts tool-provided bubbles (never assistant prose).
+export { pickToolNarration as pickStableNarration } from '@/utils/narration';
 
 export function createEmptySessionStageData(sessionId: string, title: string): SessionStageData {
   const cleanTitle = title.trim() || '新主题';

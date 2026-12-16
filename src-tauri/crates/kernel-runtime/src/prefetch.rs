@@ -2,13 +2,13 @@ use crate::{max_tokens_for_effort, AcademyRuntime, RuntimeEvent, TelemetryStats}
 use chrono::Utc;
 use futures_util::StreamExt;
 use kernel_llm::types::*;
-use kernel_tools::{StudyToolContext, StudyUiEffect};
+use kernel_tools::StudyToolContext;
 use kernel_vault::{
-    CanvasDocument, CompanionPose, FocusState, SessionMessage, TeachingMode,
+    CanvasDocument, FocusState, SessionMessage, TeachingMode,
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
-use tokio::sync::{mpsc, RwLock};
+use tokio::sync::RwLock;
 use tokio_util::sync::CancellationToken;
 
 /// Speculative one-step look-ahead result. It is bound to one exact
@@ -17,6 +17,9 @@ use tokio_util::sync::CancellationToken;
 #[derive(Debug, Clone)]
 pub(crate) struct PrefetchBuffer {
     pub(crate) turn_key: String,
+    /// Exact next-step prompt this buffer was generated for. It is only consumed
+    /// when the learner's Next action sends the identical prompt.
+    pub(crate) prompt: String,
     pub(crate) base_canvas_rev: u64,
     pub(crate) resulting_document: CanvasDocument,
     pub(crate) resulting_focus: FocusState,
@@ -31,7 +34,96 @@ pub(crate) struct PrefetchBuffer {
     pub(crate) tool_session_msgs: Vec<SessionMessage>,
 }
 
+/// A currently-running speculative next-step job. `Next` arriving while the
+/// learner's next Step is still being generated joins this job (same turn key,
+/// prompt, view and base revision) instead of cancelling it and starting a
+/// duplicate real turn from scratch.
+pub(crate) struct PrefetchInflight {
+    pub(crate) turn_key: String,
+    pub(crate) prompt: String,
+    pub(crate) base_canvas_rev: u64,
+    pub(crate) notebook_id: String,
+    pub(crate) session_id: Option<String>,
+    /// Becomes `true` once the speculative job has stored or discarded its result.
+    pub(crate) done: tokio::sync::watch::Receiver<bool>,
+}
+
 impl AcademyRuntime {
+    /// Start (or restart) a speculative next-step roll-out while the learner is still
+    /// reading the just-committed Step. Called by the frontend after `TurnFinished`
+    /// with the exact prompt its Next button would send. The result stays in a shadow
+    /// document in memory; nothing is persisted or shown until the learner actually
+    /// presses Next and the prompt + document revision + session all still match.
+    pub async fn prefetch_next_step(
+        self: &Arc<Self>,
+        prompt: String,
+        notebook_id: Option<String>,
+        session_id: Option<String>,
+    ) -> Result<(), String> {
+        let prompt = prompt.trim().to_string();
+        if prompt.is_empty() {
+            return Err("预推演提示为空".into());
+        }
+        if prompt.chars().count() > 12_000 {
+            return Err("预推演提示过长".into());
+        }
+        if !self.config.read().await.prefetch_next_step {
+            return Ok(());
+        }
+        let (doc, focus) = {
+            let doc = self.document.read().await.clone();
+            let focus = self.focus.read().await.clone();
+            (doc, focus)
+        };
+        if let Some(nb) = notebook_id.as_deref() {
+            if nb != doc.id {
+                return Err("预推演请求与当前笔记本不一致".into());
+            }
+        }
+        if let Some(sid) = session_id.as_deref() {
+            if doc.active_session_id.as_deref() != Some(sid) {
+                return Err("预推演请求与当前会话不一致".into());
+            }
+        }
+        let Some(session) = doc
+            .sessions
+            .iter()
+            .find(|s| Some(s.id.as_str()) == doc.active_session_id.as_deref())
+        else {
+            return Ok(());
+        };
+        let session_id = session.id.clone();
+        let mode = session.teaching_mode;
+        if !matches!(
+            mode,
+            TeachingMode::CanvasStep | TeachingMode::MindmapStep | TeachingMode::MathStep
+        ) {
+            return Ok(());
+        }
+        let turn_key = crate::sessions::session_turn_key(&doc.id, doc.active_session_id.as_deref());
+        if self.turn_cancels.read().await.contains_key(&turn_key) {
+            // A real turn for this session is still active/streaming; never race it.
+            return Ok(());
+        }
+        // The global `history` slot is empty after a cold reopen (or after saving a
+        // different view). Resolve this session's own persisted/hydrated conversation
+        // state so restored Step N can still prefetch Step N+1, exactly like run_turn.
+        let loaded_state = self
+            .load_or_hydrate_session_state(&turn_key, &doc, Some(&session_id), mode)
+            .await;
+        let history = if loaded_state.history.is_empty() {
+            self.history.read().await.clone()
+        } else {
+            loaded_state.history
+        };
+        if history.is_empty() {
+            return Ok(());
+        }
+        self.maybe_spawn_prefetch(turn_key, mode, doc, focus, history, prompt)
+            .await;
+        Ok(())
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn maybe_spawn_prefetch(
         self: &Arc<Self>,
@@ -40,7 +132,7 @@ impl AcademyRuntime {
         base_doc: CanvasDocument,
         base_focus: FocusState,
         base_history: Vec<Message>,
-        notify_tx: mpsc::Sender<RuntimeEvent>,
+        next_prompt: String,
     ) {
         self.invalidate_prefetch().await;
         let cfg = self.config.read().await.clone();
@@ -51,11 +143,24 @@ impl AcademyRuntime {
         *self.prefetch_cancel.write().await = Some(cancel.clone());
 
         let base_rev = base_doc.revision;
+        let (done_tx, done_rx) = tokio::sync::watch::channel(false);
+        let inflight = Arc::new(PrefetchInflight {
+            turn_key: turn_key.clone(),
+            prompt: next_prompt.clone(),
+            base_canvas_rev: base_rev,
+            notebook_id: base_doc.id.clone(),
+            session_id: base_doc.active_session_id.clone(),
+            done: done_rx,
+        });
+        *self.prefetch_inflight.write().await = Some(Arc::clone(&inflight));
         let base_epoch = self.history_epoch.load(Ordering::SeqCst);
         let base_telemetry = self.telemetry.read().await.clone();
 
         let runtime = Arc::clone(self);
         tokio::spawn(async move {
+            let mut produced: Option<PrefetchBuffer> = None;
+            {
+                let work = async {
             let shadow_ws = runtime.vault.notebook_workspace_dir(&base_doc.id);
             let shadow_doc = Arc::new(RwLock::new(base_doc.clone()));
             let shadow_focus = Arc::new(RwLock::new(base_focus.clone()));
@@ -82,169 +187,153 @@ impl AcademyRuntime {
             };
 
             let mut shadow_history = base_history;
-            let next_prompt = Message::user(
-                "继续下一步（Step 推演），请只推进一个最小认知增量后调用 commit_step。",
-            );
-            shadow_history.push(next_prompt);
-
-            let req = GenerateRequest {
-                provider: cfg.provider.clone(),
-                model: cfg.model.clone(),
-                messages: shadow_history.clone(),
-                tools: runtime.tools.schemas_for_mode(mode),
-                max_tokens: max_tokens_for_effort(cfg.reasoning_effort),
-                reasoning_effort: cfg.reasoning_effort,
-                session_id: Some(turn_key.clone()),
-            };
-
-            let Ok(mut stream) = runtime.llm.stream(req, cancel.clone()).await else {
-                return;
-            };
+            shadow_history.push(Message::user(next_prompt.clone()));
 
             let mut recorded_events = Vec::new();
-            let mut blk = BlockAssembler::default();
             let mut assistant_text = String::new();
             let mut assistant_reasoning = String::new();
-            while let Some(item) = stream.next().await {
-                if cancel.is_cancelled() {
-                    return;
-                }
-                match item {
-                    Ok(chunk) => {
-                        blk.push(&chunk);
-                        match &chunk {
-                            StreamChunk::TextDelta { delta, .. } => {
-                                assistant_text.push_str(delta);
-                                recorded_events.push(RuntimeEvent::TextDelta {
-                                    delta: delta.clone(),
-                                });
-                            }
-                            StreamChunk::ReasoningDelta { delta, .. } => {
-                                assistant_reasoning.push_str(delta);
-                                recorded_events.push(RuntimeEvent::ReasoningDelta {
-                                    delta: delta.clone(),
-                                });
-                            }
-                            _ => {}
-                        }
-                    }
-                    // A mid-stream failure must discard the speculative buffer
-                    // instead of being treated as a complete assistant message.
-                    Err(_) => return,
-                }
-            }
-            if cancel.is_cancelled() {
-                return;
-            }
-
-            let assistant_msg = blk.into_message();
-            let mut tool_calls: Vec<(String, String, String)> = assistant_msg
-                .content
-                .iter()
-                .filter_map(|b| match b {
-                    ContentBlock::ToolCall {
-                        id,
-                        name,
-                        arguments,
-                    } => Some((id.clone(), name.clone(), arguments.clone())),
-                    _ => None,
-                })
-                .collect();
-            // Same ordering guarantee as a real turn: concluding tools run last so
-            // stage_point_and_say has already populated the bubble before the snapshot.
-            tool_calls.sort_by_key(|(_, name, _)| {
-                if name == "commit_step" || name == "handover_control" {
-                    1u8
-                } else {
-                    0u8
-                }
-            });
-            shadow_history.push(assistant_msg);
-
             let mut committed = false;
             let mut handover = false;
             let mut lesson_completed = false;
             let mut tool_session_msgs: Vec<SessionMessage> = Vec::new();
-            for (tc_id, tc_name, tc_args) in tool_calls {
+            // A real turn is an agent loop: round 1 may add cards/connect/say, round 2
+            // then calls commit_step (and a later round may finalize). Mirror that loop
+            // here so the shadow turn actually reaches a committed Step rather than
+            // storing a partial first assistant response with no StepSnapshot.
+            for _round in 0..8 {
                 if cancel.is_cancelled() {
                     return;
                 }
-                let outcome = runtime
-                    .tools
-                    .execute_one_allowed(&tc_id, &tc_name, &tc_args, &shadow_ctx, mode)
-                    .await;
-                if outcome.concludes_turn {
-                    committed = true;
-                }
-                if outcome.suppress_prefetch && !outcome.lesson_completed {
-                    handover = true;
-                }
-                if outcome.lesson_completed {
-                    lesson_completed = true;
-                }
-                if let Some(effect) = &outcome.ui_effect {
-                    recorded_events.push(RuntimeEvent::UiEffect {
-                        effect: effect.clone(),
-                    });
-                }
-                shadow_history.push(Message::tool_result(
-                    &outcome.tool_call_id,
-                    &outcome.content,
-                    outcome.is_error,
-                ));
-                tool_session_msgs.push(SessionMessage {
-                    id: format!("t-{}", outcome.tool_call_id),
-                    role: "tool".into(),
-                    text: outcome.content.clone(),
-                    reasoning: None,
-                    tool_name: Some(outcome.tool_name.clone()),
-                    is_error: Some(outcome.is_error),
-                    branch_label: None,
-                    launched_stage: None,
-                    is_lesson_completed: None,
-                    next_suggestions: None,
-                    thinking_duration_sec: None,
-                    timeline: Vec::new(),
-                    created_at: Utc::now(),
-                });
-                recorded_events.push(RuntimeEvent::ToolFinished { outcome });
-            }
-
-            // Mirror the real turn's final narration sync so replaying the prefetched
-            // step produces the same bubble/focus as a slow turn.
-            let mut final_doc = shadow_doc.read().await.clone();
-            let mut final_focus = shadow_focus.read().await.clone();
-            let streamed_clean = assistant_text.trim();
-            if !streamed_clean.is_empty() {
-                let current_len = final_focus
-                    .bubble
-                    .as_deref()
-                    .map(|b| b.trim().chars().count())
-                    .unwrap_or(0);
-                let streamed_len = streamed_clean.chars().count();
-                if current_len == 0 || streamed_len > current_len + 16 {
-                    let synced = streamed_clean.to_string();
-                    final_focus.bubble = Some(synced.clone());
-                    if lesson_completed {
-                        final_focus.pose = CompanionPose::Celebrating;
+                let req = GenerateRequest {
+                    provider: cfg.provider.clone(),
+                    model: cfg.model.clone(),
+                    messages: shadow_history.clone(),
+                    tools: runtime.tools.schemas_for_mode(mode),
+                    max_tokens: max_tokens_for_effort(cfg.reasoning_effort),
+                    reasoning_effort: cfg.reasoning_effort,
+                    session_id: Some(turn_key.clone()),
+                };
+                let mut stream = match runtime.llm.stream(req, cancel.clone()).await {
+                    Ok(s) => s,
+                    Err(_) => return,
+                };
+                let mut blk = BlockAssembler::default();
+                while let Some(item) = stream.next().await {
+                    if cancel.is_cancelled() {
+                        return;
                     }
-                    if committed {
-                        if let Some(last) = final_doc.steps.last_mut() {
-                            last.focus.bubble = Some(synced.clone());
-                            if lesson_completed {
-                                last.focus.pose = CompanionPose::Celebrating;
+                    match item {
+                        Ok(chunk) => {
+                            blk.push(&chunk);
+                            match &chunk {
+                                StreamChunk::TextDelta { delta, .. } => {
+                                    assistant_text.push_str(delta);
+                                    recorded_events.push(RuntimeEvent::TextDelta {
+                                        delta: delta.clone(),
+                                    });
+                                }
+                                StreamChunk::ReasoningDelta { delta, .. } => {
+                                    assistant_reasoning.push_str(delta);
+                                    recorded_events.push(RuntimeEvent::ReasoningDelta {
+                                        delta: delta.clone(),
+                                    });
+                                }
+                                _ => {}
                             }
                         }
+                        // A mid-stream failure must discard the speculative buffer
+                        // instead of being treated as a complete assistant message.
+                        Err(_) => return,
                     }
-                    recorded_events.push(RuntimeEvent::UiEffect {
-                        effect: StudyUiEffect::PointAndSay {
-                            target_card_id: final_focus.target_card_id.clone(),
-                            pose: final_focus.pose,
-                            bubble: synced,
-                        },
+                }
+                if cancel.is_cancelled() {
+                    return;
+                }
+                let assistant_msg = blk.into_message();
+                let mut tool_calls: Vec<(String, String, String)> = assistant_msg
+                    .content
+                    .iter()
+                    .filter_map(|b| match b {
+                        ContentBlock::ToolCall {
+                            id,
+                            name,
+                            arguments,
+                        } => Some((id.clone(), name.clone(), arguments.clone())),
+                        _ => None,
+                    })
+                    .collect();
+                // Same ordering guarantee as a real turn: concluding tools run last so
+                // stage_point_and_say has already populated the bubble before the snapshot.
+                tool_calls.sort_by_key(|(_, name, _)| {
+                    if name == "commit_step" || name == "handover_control" {
+                        1u8
+                    } else {
+                        0u8
+                    }
+                });
+                shadow_history.push(assistant_msg);
+                if tool_calls.is_empty() {
+                    break;
+                }
+                let mut conclude_now = false;
+                for (tc_id, tc_name, tc_args) in tool_calls {
+                    if cancel.is_cancelled() {
+                        return;
+                    }
+                    let outcome = runtime
+                        .tools
+                        .execute_one_allowed(&tc_id, &tc_name, &tc_args, &shadow_ctx, mode)
+                        .await;
+                    if outcome.concludes_turn {
+                        committed = true;
+                        conclude_now = true;
+                    }
+                    if outcome.concludes_turn && outcome.suppress_prefetch && !outcome.lesson_completed {
+                        handover = true;
+                    }
+                    if outcome.lesson_completed {
+                        lesson_completed = true;
+                    }
+                    if let Some(effect) = &outcome.ui_effect {
+                        recorded_events.push(RuntimeEvent::UiEffect {
+                            effect: effect.clone(),
+                        });
+                    }
+                    shadow_history.push(Message::tool_result(
+                        &outcome.tool_call_id,
+                        &outcome.content,
+                        outcome.is_error,
+                    ));
+                    tool_session_msgs.push(SessionMessage {
+                        id: format!("t-{}", outcome.tool_call_id),
+                        role: "tool".into(),
+                        text: outcome.content.clone(),
+                        reasoning: None,
+                        tool_name: Some(outcome.tool_name.clone()),
+                        is_error: Some(outcome.is_error),
+                        branch_label: None,
+                        launched_stage: None,
+                        is_lesson_completed: None,
+                        next_suggestions: None,
+                        thinking_duration_sec: None,
+                        timeline: Vec::new(),
+                        created_at: Utc::now(),
                     });
+                    recorded_events.push(RuntimeEvent::ToolFinished { outcome });
+                }
+                if conclude_now {
+                    break;
                 }
             }
+            if !committed {
+                return;
+            }
+
+            // The bubble/pose already come only from authoritative tool effects
+            // (`stage_point_and_say` / `commit_step`), mirrored in `recorded_events`;
+            // streamed assistant prose is never parsed into narration.
+            let final_doc = shadow_doc.read().await.clone();
+            let final_focus = shadow_focus.read().await.clone();
 
             let mut tel = base_telemetry;
             tel.turn_count += 1;
@@ -271,8 +360,9 @@ impl AcademyRuntime {
                     return;
                 }
             }
-            *runtime.prefetch_slot.write().await = Some(PrefetchBuffer {
+            produced = Some(PrefetchBuffer {
                 turn_key,
+                prompt: next_prompt,
                 base_canvas_rev: base_rev,
                 resulting_document: final_doc,
                 resulting_focus: final_focus,
@@ -284,7 +374,29 @@ impl AcademyRuntime {
                 assistant_reasoning,
                 tool_session_msgs,
             });
-            let _ = notify_tx.send(RuntimeEvent::PrefetchStatus { ready: true }).await;
+                };
+                work.await;
+            }
+            if let Some(buffer) = produced {
+                // Serialize with `invalidate_prefetch`: holding the cancel-state
+                // read guard while checking + publishing prevents a cancelled job
+                // from resurrecting a stale buffer after an invalidation.
+                let cancel_guard = runtime.prefetch_cancel.read().await;
+                if !cancel.is_cancelled() {
+                    *runtime.prefetch_slot.write().await = Some(buffer);
+                }
+                drop(cancel_guard);
+            }
+            {
+                let mut current = runtime.prefetch_inflight.write().await;
+                if current
+                    .as_ref()
+                    .is_some_and(|active| Arc::ptr_eq(active, &inflight))
+                {
+                    *current = None;
+                }
+            }
+            let _ = done_tx.send(true);
         });
     }
 }

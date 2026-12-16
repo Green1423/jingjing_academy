@@ -71,16 +71,18 @@ export const createAppActions = ({ set, get }: StoreActionContext): Pick<
         : budgetConfig.reasoningEffort;
       const configChanged = budgetConfig !== config;
       const effortChanged = effectiveEffort !== budgetConfig.reasoningEffort;
-      const prefetchWasEnabled = budgetConfig.prefetchNextStep !== false;
       const normalizedConfig: RuntimeConfig =
         effortChanged
           ? { ...budgetConfig, reasoningEffort: effectiveEffort }
           : budgetConfig;
+      // Always-on safe speculation: the result stays hidden until Next with the exact
+      // same prompt/doc revision; see sendPromptAction turn-finished and runtime prefetch.
+      const prefetchNeedsEnable = normalizedConfig.prefetchNextStep !== true;
       const effectiveConfig: RuntimeConfig =
-        prefetchWasEnabled
-          ? { ...normalizedConfig, prefetchNextStep: false }
+        prefetchNeedsEnable
+          ? { ...normalizedConfig, prefetchNextStep: true }
           : normalizedConfig;
-      if (configChanged || effortChanged || prefetchWasEnabled) {
+      if (configChanged || effortChanged || prefetchNeedsEnable) {
         void api.updateRuntimeConfig(effectiveConfig);
       }
 

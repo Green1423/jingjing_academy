@@ -70,6 +70,22 @@ export function upsertTimelineToolFinish(
 }
 
 /**
+ * Close tool entries that were still streaming/executing when a turn ended in an
+ * error or abort, so the UI never shows a permanently pulsing “执行中…” row.
+ */
+export function finalizePendingTimelineTools(
+  timeline: MessageTimelineEntry[] | undefined,
+  message = '工具调用已中断，未返回结果。',
+): MessageTimelineEntry[] | undefined {
+  if (!timeline?.some((entry) => entry.kind === 'tool' && entry.pending)) return timeline;
+  return timeline.map((entry) =>
+    entry.kind === 'tool' && entry.pending
+      ? { ...entry, pending: false, isError: true, text: entry.text || message }
+      : entry,
+  );
+}
+
+/**
  * Tool messages that are represented inside an assistant's timeline.  The
  * standalone `role: 'tool'` items must be hidden when rendering the timeline
  * to avoid showing each tool call twice.

@@ -70,6 +70,7 @@ export const TopBar: React.FC = () => {
     setModelAndEffort,
     activeStepIndex,
     lessonCompleted,
+    lessonNarrationPending,
     telemetry,
     renameSession,
   } = useAcademyStore();
@@ -188,7 +189,7 @@ export const TopBar: React.FC = () => {
             )}
 
             {stepMode &&
-              (lessonCompleted && activeStepIndex >= doc.steps.length ? (
+              (lessonCompleted && !lessonNarrationPending && activeStepIndex >= doc.steps.length ? (
                 <span className="hidden sm:inline-flex px-2.5 py-1 rounded-full text-xs font-medium bg-[var(--md-sys-color-mastery-container)] text-[var(--md-sys-color-mastery)] border border-[var(--md-sys-color-mastery)]/35 whitespace-nowrap items-center gap-1.5 shrink-0">
                   <Check className="w-3.5 h-3.5" />
                   <span>讲解已完成 · 共 {Math.max(1, doc.steps.length)} 步</span>

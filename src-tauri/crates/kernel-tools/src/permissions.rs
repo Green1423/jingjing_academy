@@ -245,13 +245,14 @@ fn is_pure_read_only_command(command: &str) -> bool {
         return false;
     }
     match cmd {
+        // `git` is deliberately absent from the auto-allow fast path: even
+        // read-looking subcommands (status/log/diff/show) can execute
+        // repository-controlled or configured programs via hooks,
+        // core.fsmonitor, diff.external, textconv, --ext-diff or
+        // --show-signature. Git commands go through one-shot approval.
         "ls" | "dir" | "pwd" | "get-location" | "get-childitem" | "cat" | "type"
         | "get-content" | "head" | "tail" | "wc" | "findstr" | "select-string"
         | "echo" | "write-output" | "whoami" | "date" | "get-date" => true,
-        "git" => matches!(
-            tokens.get(1).copied(),
-            Some("status" | "log" | "diff" | "show")
-        ),
         "python" | "python3" | "node" | "rustc" | "cargo" => {
             matches!(tokens.get(1).copied(), Some("--version" | "-v" | "-V"))
         }
@@ -469,7 +470,7 @@ mod tests {
             CommandVerdict::Allow
         );
         assert_eq!(
-            evaluate_command("git status", &ws, &ws, PermissionPreset::StrictSilent),
+            evaluate_command("type notes.md", &ws, &ws, PermissionPreset::StrictSilent),
             CommandVerdict::Allow
         );
 
@@ -616,11 +617,6 @@ mod tests {
     fn read_only_fast_path_still_allows_plain_read_commands() {
         let ws = std::env::temp_dir();
         let allowed = [
-            "git status",
-            "git status --short",
-            "git log --oneline -5",
-            "git diff --stat",
-            "git show HEAD",
             "dir",
             "dir /s",
             "Get-ChildItem -Force",
@@ -642,6 +638,57 @@ mod tests {
                 CommandVerdict::Allow,
                 "plain read command should be auto-allowed: {command:?}"
             );
+        }
+    }
+
+    #[test]
+    fn git_commands_are_never_auto_allowed_because_they_can_execute_code() {
+        let ws = std::env::temp_dir();
+        let commands = [
+            "git status",
+            "git status --short",
+            "git diff --ext-diff",
+            "git diff --textconv",
+            "git log --oneline -5",
+            "git show HEAD",
+            "git -c core.fsmonitor=calc.exe status",
+            "git diff --show-signature",
+        ];
+        for command in commands {
+            assert!(
+                !is_pure_read_only_command(command),
+                "git must stay out of the read-only fast path: {command:?}"
+            );
+            match evaluate_command(command, &ws, &ws, PermissionPreset::WorkspaceWrite) {
+                CommandVerdict::RequireApproval {
+                    risk, matched_rule, ..
+                } => {
+                    assert_eq!(risk, CommandRisk::WorkspaceMutation, "{command:?}");
+                    assert_eq!(matched_rule, "workspace-exec-gate", "{command:?}");
+                }
+                other => panic!(
+                    "expected git command to require approval for {command:?}, got {other:?}"
+                ),
+            }
+            match evaluate_command(command, &ws, &ws, PermissionPreset::ReadOnlySafe) {
+                CommandVerdict::RequireApproval {
+                    risk, matched_rule, ..
+                } => {
+                    assert_eq!(risk, CommandRisk::WorkspaceMutation, "{command:?}");
+                    assert_eq!(matched_rule, "read-only-gate", "{command:?}");
+                }
+                other => panic!(
+                    "expected git command to ask in ReadOnlySafe for {command:?}, got {other:?}"
+                ),
+            }
+            match evaluate_command(command, &ws, &ws, PermissionPreset::StrictSilent) {
+                CommandVerdict::Deny { matched_rule, .. } => {
+                    assert_eq!(matched_rule, "approval-never", "{command:?}");
+                }
+                other => panic!(
+                    "expected git command to be denied in StrictSilent for {command:?}, got {other:?}"
+                ),
+            }
         }
     }
 

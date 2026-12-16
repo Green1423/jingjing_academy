@@ -14,7 +14,7 @@ members = [
 resolver = "2"
 
 [workspace.package]
-version = "1.1.0-rc2"
+version = "1.1.0"
 edition = "2021"
 license = "MIT"
 authors = ["JingJing Academy"]
@@ -39,7 +39,12 @@ tracing = "0.1"
 url = "2"
 uuid = { version = "1", features = ["v4", "serde"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
-rustpython-vm = { version = "0.6.0", default-features = false, features = ["compiler", "gc", "stdio", "importlib", "encodings", "freeze-stdlib"] }
+# `threading` switches rustpython-common's builtin-type StaticCell from one
+# std::thread_local key per type to a global OnceCell. Android bionic only
+# allows ~128 pthread keys per process, so without it run_python aborted with
+# "out of TLS keys" during interpreter init (the VM has hundreds of builtin
+# types). Execution still stays serialized on our single embedded worker.
+rustpython-vm = { version = "0.6.0", default-features = false, features = ["compiler", "gc", "stdio", "importlib", "encodings", "freeze-stdlib", "threading"] }
 rustpython-stdlib = { version = "0.6.0", default-features = false, features = ["compiler"] }
 rustpython-pylib = { version = "0.6.0", features = ["freeze-stdlib"] }
 
