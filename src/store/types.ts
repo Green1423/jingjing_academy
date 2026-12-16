@@ -102,6 +102,8 @@ export interface AcademyStore {
   lessonNextSuggestions: string[];
   autoAdvanceStep: boolean;
   autoAdvanceCountdownSec: number | null;
+  /** 一键完成全图：临时开关，按现有单步循环自动推进直到本节结束（不持久化）。 */
+  autoCompleteSteps: boolean;
   isTtsSpeaking: boolean;
   pendingApproval: CommandApprovalRequest | null;
   pendingQuestion: AskUserRequest | null;
@@ -276,6 +278,7 @@ export interface AcademyStore {
   stopSpeaking: () => void;
   setAutoAdvanceStep: (enabled: boolean) => void;
   setAutoAdvanceCountdownSec: (sec: number | null) => void;
+  setAutoCompleteSteps: (enabled: boolean, options?: { silent?: boolean }) => void;
   transcribeWav: (wav: Uint8Array) => Promise<string | null>;
   compactNow: () => Promise<void>;
   refreshModels: (force?: boolean) => Promise<void>;

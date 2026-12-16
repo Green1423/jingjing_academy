@@ -27,7 +27,7 @@ pub(super) async fn open_teaching_stage(
         _ => StageKind::Canvas,
     };
     let next_hint = match stage {
-        StageKind::Slide => "请先调用 slide_create_deck 一次性完成整套多页高质感 PPT，再从第 1 页起逐块深度讲解并 commit_step。",
+        StageKind::Slide => "请进入备课阶段：先用 slide_create_deck 完成整套多页高质感 PPT，并为每一页写入 frames[].notes 完整口播讲稿（每页 120~260 字，缺失用 slide_set_frame_notes 补齐）；用户点击「开始讲解」前不要调用 stage_point_and_say / commit_step，收到开始指令后再从第 1 页起逐页讲解。",
         StageKind::Exam => "请调用 exam_create_paper 将试卷收入本笔记本「试题集」，然后回到对话或让学生到左侧「试题集」作答；试卷不占用讲解舞台。",
         StageKind::Flashcard => "请调用 flashcard_create_deck 一次性生成完整知识小卡组（含音标、SVG配图、干扰项与复习计划）。",
         _ => "现在请严格只新建 1 张核心卡片（或 1~2 个导图节点），调用 stage_point_and_say 输出 120~260 字充实纯讲解口播，最后调用 commit_step。",

@@ -5,9 +5,11 @@ import { FlowchartNodeIcon } from './FlowchartNodeIcon';
 
 interface FlowchartInsertPopoverProps {
   onInsert: (kind: FlowchartNodeKind) => void;
+  /** Optional context hint shown at the bottom of the node picker. */
+  hint?: string;
 }
 
-export function FlowchartInsertPopover({ onInsert }: FlowchartInsertPopoverProps) {
+export function FlowchartInsertPopover({ onInsert, hint }: FlowchartInsertPopoverProps) {
   return (
     <Popover.Root>
       <Popover.Trigger asChild>
@@ -60,7 +62,7 @@ export function FlowchartInsertPopover({ onInsert }: FlowchartInsertPopoverProps
             ))}
           </div>
           <div className="border-t border-[var(--md-sys-color-outline-variant)] px-1 pt-2 text-jj-10-5 leading-snug text-[var(--md-sys-color-on-surface-variant)]">
-            插入后在源码中编辑 Mermaid（节点文字可替换）
+            {hint ?? '插入后在源码中编辑 Mermaid（节点文字可替换）'}
           </div>
         </Popover.Content>
       </Popover.Portal>

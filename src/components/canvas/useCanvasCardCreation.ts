@@ -26,6 +26,14 @@ const CHART_TYPE_LABELS: Record<ChartType, string> = {
   treemap: '矩形树图',
   sunburst: '旭日图',
   themeRiver: '主题河流图',
+  candlestick: 'K线图',
+  boxplot: '箱线图',
+  graph: '关系图',
+  sankey: '桑基图',
+  tree: '树图',
+  parallel: '平行坐标图',
+  calendar: '日历图',
+  pictorialBar: '象形柱图',
 };
 
 interface UseCanvasCardCreationParams {

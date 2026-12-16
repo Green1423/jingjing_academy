@@ -319,6 +319,7 @@ impl ToolEngine {
             "mindmap_upsert_node" => dispatch_canvas::upsert_mindmap_node(args, ctx).await,
             "slide_create_deck" => dispatch_slide::create_deck(args, ctx).await,
             "slide_upsert_block" => dispatch_slide::upsert_block(args, ctx).await,
+            "slide_set_frame_notes" => dispatch_slide::set_frame_notes(args, ctx).await,
             "stage_point_and_say" => dispatch_stage::stage_point_and_say(args, ctx).await,
             "stage_trace_path" => dispatch_stage::stage_trace_path(args, ctx).await,
             "stage_focus_camera" => dispatch_stage::stage_focus_camera(args, ctx).await,
@@ -486,7 +487,28 @@ mod tests {
             .collect();
         assert!(slide.contains(&"slide_create_deck".to_string()));
         assert!(slide.contains(&"slide_upsert_block".to_string()));
+        assert!(slide.contains(&"slide_set_frame_notes".to_string()));
         assert!(!slide.contains(&"mindmap_upsert_node".to_string()));
+
+        let deck_schema = reg
+            .schemas_for_mode(TeachingMode::SlideStep)
+            .into_iter()
+            .find(|s| s.name == "slide_create_deck")
+            .expect("slide_create_deck schema");
+        let deck_schema_text = deck_schema.parameters.to_string();
+        assert!(deck_schema_text.contains("\"notes\""));
+        assert!(deck_schema_text.contains("120~260"));
+        let notes_schema = reg
+            .schemas_for_mode(TeachingMode::SlideStep)
+            .into_iter()
+            .find(|s| s.name == "slide_set_frame_notes")
+            .expect("slide_set_frame_notes schema");
+        let notes_schema_text = notes_schema.parameters.to_string();
+        assert!(notes_schema_text.contains("\"frameIndex\""));
+        assert!(notes_schema_text.contains("\"notes\""));
+        assert!(notes_schema.parameters["required"]
+            .as_array()
+            .is_some_and(|arr| arr.iter().any(|v| v.as_str() == Some("notes"))));
 
         let paper: Vec<String> = reg
             .schemas_for_mode(TeachingMode::PaperReading)
@@ -668,6 +690,7 @@ mod tests {
                         {
                             "id": "frame-1",
                             "title": "单层感知机",
+                            "notes": "单层感知机：先复习线性分类器，再引入权重与偏置的几何意义。",
                             "blocks": [
                                 {"id": "f1-title", "kind": "text", "x": 72, "y": 48, "width": 1776, "height": 110, "markdown": "# 单层感知机"},
                                 {"id": "f1-def", "kind": "text", "x": 72, "y": 200, "width": 860, "height": 740, "markdown": "$$z = w^T x + b$$"},
@@ -692,12 +715,130 @@ mod tests {
         assert_eq!(d.slide_deck.title, "感知机与神经网络入门");
         assert_eq!(d.slide_deck.frames.len(), 2);
         let f1 = &d.slide_deck.frames[0];
+        assert_eq!(
+            f1.notes.as_deref(),
+            Some("单层感知机：先复习线性分类器，再引入权重与偏置的几何意义。")
+        );
         assert_eq!(f1.blocks.len(), 3);
         // Strictly preserve AI's exact coordinates (no auto-layout mutation)
         assert_eq!(f1.blocks[1].x, 72.0);
         assert_eq!(f1.blocks[1].y, 200.0);
         assert_eq!(f1.blocks[2].x, 980.0);
         assert_eq!(f1.blocks[2].width, 868.0);
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
+    async fn slide_set_frame_notes_updates_notes_bumps_revision_and_reports_missing_pages() {
+        let tmp = std::env::temp_dir().join(format!("jj_slide_notes_{}", uuid::Uuid::new_v4()));
+        let ctx = test_ctx(&tmp, false);
+        let engine = ToolEngine::default();
+
+        let created = engine
+            .execute_one_allowed(
+                "notes-deck",
+                "slide_create_deck",
+                r##"{
+                    "title": "两页讲稿测试",
+                    "frames": [
+                        {"id":"n-frame-1","title":"第一页","blocks":[{"id":"nf-1","kind":"text","x":72,"y":100,"width":1200,"height":500,"markdown":"# 第一页"}]},
+                        {"id":"n-frame-2","title":"第二页","blocks":[{"id":"nf-2","kind":"text","x":72,"y":100,"width":1200,"height":500,"markdown":"# 第二页"}]}
+                    ]
+                }"##,
+                &ctx,
+                TeachingMode::SlideStep,
+            )
+            .await;
+        assert!(!created.is_error, "{}", created.content);
+        assert!(created.content.contains("slide_set_frame_notes"));
+        assert!(created.content.contains("第 1、2 页"));
+        assert!(!created.content.contains("若版式无重叠"));
+        let rev0 = ctx.document.read().await.revision;
+
+        // Only SlideStep exposes this tool; other modes are rejected before dispatch.
+        assert!(!TeachingMode::CanvasStep
+            .allowed_tools()
+            .contains(&"slide_set_frame_notes"));
+        let denied = engine
+            .execute_one_allowed(
+                "notes-denied",
+                "slide_set_frame_notes",
+                r#"{"frameIndex":0,"notes":"越权写入讲稿"}"#,
+                &ctx,
+                TeachingMode::CanvasStep,
+            )
+            .await;
+        assert!(denied.is_error);
+        assert!(denied.content.contains("TOOL_NOT_ALLOWED"));
+        assert_eq!(ctx.document.read().await.revision, rev0);
+
+        let long_notes = "这一页先把感知机的输入、权重与偏置串起来：每个特征先乘上对应权重，再求和并加上偏置，得到线性打分；当打分大于阈值时输出正类，否则输出负类。请大家注意，权重不是重要性标签，而是决定超平面倾斜方向的参数，偏置则负责平移决策边界。把这两者分开理解，后面推导学习规则时就不会把更新方向与阈值混在一起。";
+        let first = engine
+            .execute_one_allowed(
+                "notes-1",
+                "slide_set_frame_notes",
+                &serde_json::json!({"frameIndex": 0, "notes": long_notes}).to_string(),
+                &ctx,
+                TeachingMode::SlideStep,
+            )
+            .await;
+        assert!(!first.is_error, "{}", first.content);
+        assert!(first.content.contains("第 1 页"));
+        assert!(first.content.contains("仍有 1 页缺少讲稿"));
+        assert!(matches!(
+            first.ui_effect,
+            Some(StudyUiEffect::CanvasMutated { .. })
+        ));
+        {
+            let doc = ctx.document.read().await;
+            assert_eq!(doc.revision, rev0 + 1);
+            assert_eq!(doc.slide_deck.frames[0].notes.as_deref(), Some(long_notes));
+            assert_eq!(doc.slide_deck.frames[1].notes, None);
+        }
+        let rev1 = ctx.document.read().await.revision;
+
+        // Placeholder notes are rejected and must not bump the revision.
+        let placeholder = engine
+            .execute_one_allowed(
+                "notes-placeholder",
+                "slide_set_frame_notes",
+                r#"{"frameIndex":1,"notes":"待补充"}"#,
+                &ctx,
+                TeachingMode::SlideStep,
+            )
+            .await;
+        assert!(placeholder.is_error);
+        assert!(placeholder.content.contains("占位"));
+        assert_eq!(ctx.document.read().await.revision, rev1);
+
+        // Out-of-range frameIndex fails with a helpful error instead of a silent no-op.
+        let oob = engine
+            .execute_one_allowed(
+                "notes-oob",
+                "slide_set_frame_notes",
+                &serde_json::json!({"frameIndex": 9, "notes": long_notes}).to_string(),
+                &ctx,
+                TeachingMode::SlideStep,
+            )
+            .await;
+        assert!(oob.is_error);
+        assert!(oob.content.contains("越界"));
+
+        let second = engine
+            .execute_one_allowed(
+                "notes-2",
+                "slide_set_frame_notes",
+                &serde_json::json!({"frameIndex": 1, "notes": long_notes}).to_string(),
+                &ctx,
+                TeachingMode::SlideStep,
+            )
+            .await;
+        assert!(!second.is_error, "{}", second.content);
+        assert!(second.content.contains("全部补齐"));
+        let doc = ctx.document.read().await;
+        assert_eq!(doc.revision, rev1 + 1);
+        assert_eq!(doc.slide_deck.frames[1].notes.as_deref(), Some(long_notes));
+        assert!(doc.slide_deck.frames.iter().all(|f| f.notes.is_some()));
         let _ = std::fs::remove_dir_all(tmp);
     }
 

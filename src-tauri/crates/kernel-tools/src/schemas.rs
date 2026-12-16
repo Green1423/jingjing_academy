@@ -64,7 +64,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
                         "id": { "type": "string", "description": "卡片唯一 ID（如 step-node-4）" },
                         "kind": { "type": "string", "enum": ["note", "clip", "mindmap", "slide-stage", "live", "text", "image"] },
                         "title": { "type": "string" },
-                        "markdown": { "type": "string", "description": "卡片正文，支持 Markdown 和 $LaTeX$ 公式；还可内嵌两种围栏块渲染图形：```flowchart（Mermaid flowchart：首行 `flowchart TD`；节点 `A([开始])`、`B[处理]`、`C{判断?}`、`D[[子流程]]`、`E[/输入输出/]`、`F((连接点))`；箭头 `A --> B`、带标签 `C -->|是| B`）与 ```chart（严格 JSON：{\"type\":\"bar\"|\"line\"|\"area\"|\"pie\"|\"scatter\"|\"radar\"|\"gauge\"|\"funnel\"|\"heatmap\"|\"treemap\"|\"sunburst\"|\"themeRiver\"（可选 variant：horizontal/stacked/smooth/step/area/donut/rose/bubble/effect）,\"title\":\"标题\",\"labels\":[\"类别1\",\"类别2\"],\"series\":[{\"name\":\"系列名\",\"data\":[10,20]}]}；pie 用单系列数值，scatter 的 data 为 [x,y] 坐标对）。" },
+                        "markdown": { "type": "string", "description": "卡片正文，支持 Markdown 和 $LaTeX$ 公式；还可内嵌两种围栏块渲染图形：```flowchart（Mermaid flowchart：首行 `flowchart TD`；节点 `A([开始])`、`B[处理]`、`C{判断?}`、`D[[子流程]]`、`E[/输入输出/]`、`F((连接点))`；箭头 `A --> B`、带标签 `C -->|是| B`）与 ```chart（严格 JSON：{\"type\":\"bar\"|\"line\"|\"area\"|\"pie\"|\"scatter\"|\"radar\"|\"gauge\"|\"funnel\"|\"heatmap\"|\"treemap\"|\"sunburst\"|\"themeRiver\"|\"candlestick\"|\"boxplot\"|\"graph\"|\"sankey\"|\"tree\"|\"parallel\"|\"calendar\"|\"pictorialBar\"（可选 variant：horizontal/stacked/horizontalStacked/rounded/smooth/step/area/stackedArea/donut/rose/bubble/effect/polar/polarStacked/waterfall/circular/vertical/radial）；graph/sankey 需要 links:[{source,target,value}]；candlestick 的 data 每项 [开,收,低,高]；boxplot 为 [最小,Q1,中位,Q3,最大]；calendar labels 用 YYYY-MM-DD；tree 使用 series[0].name 为根、labels 为子节点,\"title\":\"标题\",\"labels\":[\"类别1\",\"类别2\"],\"series\":[{\"name\":\"系列名\",\"data\":[10,20]}]}；pie 用单系列数值，scatter 的 data 为 [x,y] 坐标对）。" },
                         "x": { "type": "number" },
                         "y": { "type": "number" },
                         "stepBadge": { "type": "integer" }
@@ -74,13 +74,13 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "markdown_note_upsert".into(),
-                description: "创建或更新当前学习会话的 Markdown 笔记文件（笔记舞台 / note 舞台中的 .md 笔记）。正文为完整 Markdown：支持 GFM（标题、列表、表格、任务清单、引用、代码块）与 `$行内$` / `$$块级$$` LaTeX 公式，还可内嵌两种特殊围栏代码块直接渲染图形：\n1. ```flowchart 围栏块（Mermaid flowchart 语法）：首行 `flowchart TD`；节点形状 `A([开始])` 圆角起止、`B[处理]` 矩形、`C{判断?}` 菱形、`D[[子流程]]`、`E[/输入输出/]` 平行四边形、`F((连接点))` 圆形；连线 `A --> B`，带标签 `C -->|是| B`。完整示例：\n```flowchart\nflowchart TD\n  A([开始]) --> B[处理]\n  B --> C{判断?}\n  C -->|是| D[[子流程]]\n  C -->|否| E[/输入输出/]\n  D --> F((连接点))\n```\n2. ```chart 围栏块（严格 JSON，不能写注释）：{\"type\":\"bar\"|\"line\"|\"area\"|\"pie\"|\"scatter\"|\"radar\"|\"gauge\"|\"funnel\"|\"heatmap\"|\"treemap\"|\"sunburst\"|\"themeRiver\"（可选 variant：horizontal/stacked/smooth/step/area/donut/rose/bubble/effect）,\"title\":\"标题\",\"labels\":[\"类别1\",\"类别2\"],\"series\":[{\"name\":\"系列名\",\"data\":[10,20]}]}；bar/line/area 的 data 为数值数组，pie 用单系列数值（与 labels 对应），scatter 的 data 用 [x,y] 坐标对。完整示例：\n```chart\n{\"type\":\"bar\",\"title\":\"两次成绩\",\"labels\":[\"第一次\",\"第二次\"],\"series\":[{\"name\":\"分数\",\"data\":[78,92]}]}\n```\n写入后笔记舞台会实时刷新；默认整体替换正文，可传 mode=\"append\" 在原文末尾另起一段追加。".into(),
+                description: "创建或更新当前学习会话的 Markdown 笔记文件（笔记舞台 / note 舞台中的 .md 笔记）。正文为完整 Markdown：支持 GFM（标题、列表、表格、任务清单、引用、代码块）与 `$行内$` / `$$块级$$` LaTeX 公式，还可内嵌两种特殊围栏代码块直接渲染图形：\n1. ```flowchart 围栏块（Mermaid flowchart 语法）：首行 `flowchart TD`；节点形状 `A([开始])` 圆角起止、`B[处理]` 矩形、`C{判断?}` 菱形、`D[[子流程]]`、`E[/输入输出/]` 平行四边形、`F((连接点))` 圆形；连线 `A --> B`，带标签 `C -->|是| B`。完整示例：\n```flowchart\nflowchart TD\n  A([开始]) --> B[处理]\n  B --> C{判断?}\n  C -->|是| D[[子流程]]\n  C -->|否| E[/输入输出/]\n  D --> F((连接点))\n```\n2. ```chart 围栏块（严格 JSON，不能写注释）：{\"type\":\"bar\"|\"line\"|\"area\"|\"pie\"|\"scatter\"|\"radar\"|\"gauge\"|\"funnel\"|\"heatmap\"|\"treemap\"|\"sunburst\"|\"themeRiver\"|\"candlestick\"|\"boxplot\"|\"graph\"|\"sankey\"|\"tree\"|\"parallel\"|\"calendar\"|\"pictorialBar\"（可选 variant：horizontal/stacked/horizontalStacked/rounded/smooth/step/area/stackedArea/donut/rose/bubble/effect/polar/polarStacked/waterfall/circular/vertical/radial）；graph/sankey 需要 links:[{source,target,value}]；candlestick 的 data 每项 [开,收,低,高]；boxplot 为 [最小,Q1,中位,Q3,最大]；calendar labels 用 YYYY-MM-DD；tree 使用 series[0].name 为根、labels 为子节点,\"title\":\"标题\",\"labels\":[\"类别1\",\"类别2\"],\"series\":[{\"name\":\"系列名\",\"data\":[10,20]}]}；bar/line/area 的 data 为数值数组，pie 用单系列数值（与 labels 对应），scatter 的 data 用 [x,y] 坐标对。完整示例：\n```chart\n{\"type\":\"bar\",\"title\":\"两次成绩\",\"labels\":[\"第一次\",\"第二次\"],\"series\":[{\"name\":\"分数\",\"data\":[78,92]}]}\n```\n写入后笔记舞台会实时刷新；默认整体替换正文，可传 mode=\"append\" 在原文末尾另起一段追加。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
                         "noteId": { "type": "string", "description": "可选：要更新的笔记 ID。省略时依次使用当前活跃笔记（activeNoteId）或当前会话的第一篇笔记；传入不存在的 ID 时不改动其他笔记。" },
                         "fileName": { "type": "string", "description": "可选：笔记文件名（自动补全 .md 后缀）。当前会话没有可更新的笔记时会用它在笔记舞台新建一篇；更新已有笔记时传入则重命名该笔记。" },
-                        "markdown": { "type": "string", "description": "要写入的完整 Markdown 正文。支持 GFM 与 $LaTeX$ / $$LaTeX$$，并可用 ```flowchart（Mermaid：`A([开始])`、`B[处理]`、`C{判断?}`、`D[[子流程]]`、`E[/输入输出/]`、`F((连接点))`、`A --> B`、`C -->|是| B`）与 ```chart（JSON：{\"type\":\"bar\"|\"line\"|\"area\"|\"pie\"|\"scatter\"|\"radar\"|\"gauge\"|\"funnel\"|\"heatmap\"|\"treemap\"|\"sunburst\"|\"themeRiver\"（可选 variant：horizontal/stacked/smooth/step/area/donut/rose/bubble/effect）,\"title\":\"...\",\"labels\":[...],\"series\":[{\"name\":\"...\",\"data\":[...]}]}）围栏块嵌入流程图/图表。" },
+                        "markdown": { "type": "string", "description": "要写入的完整 Markdown 正文。支持 GFM 与 $LaTeX$ / $$LaTeX$$，并可用 ```flowchart（Mermaid：`A([开始])`、`B[处理]`、`C{判断?}`、`D[[子流程]]`、`E[/输入输出/]`、`F((连接点))`、`A --> B`、`C -->|是| B`）与 ```chart（JSON：{\"type\":\"bar\"|\"line\"|\"area\"|\"pie\"|\"scatter\"|\"radar\"|\"gauge\"|\"funnel\"|\"heatmap\"|\"treemap\"|\"sunburst\"|\"themeRiver\"|\"candlestick\"|\"boxplot\"|\"graph\"|\"sankey\"|\"tree\"|\"parallel\"|\"calendar\"|\"pictorialBar\"（可选 variant：horizontal/stacked/horizontalStacked/rounded/smooth/step/area/stackedArea/donut/rose/bubble/effect/polar/polarStacked/waterfall/circular/vertical/radial）；graph/sankey 需要 links:[{source,target,value}]；candlestick 的 data 每项 [开,收,低,高]；boxplot 为 [最小,Q1,中位,Q3,最大]；calendar labels 用 YYYY-MM-DD；tree 使用 series[0].name 为根、labels 为子节点,\"title\":\"...\",\"labels\":[...],\"series\":[{\"name\":\"...\",\"data\":[...]}]}）围栏块嵌入流程图/图表。" },
                         "mode": { "type": "string", "enum": ["replace", "append"], "default": "replace", "description": "写入方式：replace（默认，用 markdown 整体替换原笔记正文）或 append（在原文末尾追加，使用空行分隔段落）。" }
                     },
                     "required": ["markdown"]
@@ -117,7 +117,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "slide_create_deck".into(),
-                description: "一次性设计并制作整套多页 PPT（Slide 舞台必须先调用此工具把完整 PPT 做好，再开始逐页分步讲解）。系统不会自动重排坐标，请亲自精确规划每页 1920x1080 逻辑画布内所有元素块的 x、y、width、height（严禁重叠，留足安全边距）。".into(),
+                description: "备课阶段一次性设计并保存整套多页 PPT，同时为每一页写好完整口播讲稿（frames[].notes，每页 120~260 字）。系统不会自动重排坐标，请亲自精确规划每页 1920x1080 逻辑画布内所有元素块的 x、y、width、height（严禁重叠，留足安全边距）。备课时只定稿 Slide 与讲稿，不要调用 stage_point_and_say / commit_step；等用户明确点击「开始讲解」后再按每页 notes 逐页分步讲解。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
@@ -130,6 +130,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
                                 "properties": {
                                     "id": { "type": "string", "description": "页面唯一 ID（如 frame-1）" },
                                     "title": { "type": "string", "description": "本页标题" },
+                                    "notes": { "type": "string", "description": "本页完整口播讲稿（Speaker Notes，每页必填 120~260 字；写清本页讲解逻辑、直觉与易错点，不要留空或写“待补充”等占位词。讲解时依据它逐页口播）" },
                                     "blocks": {
                                         "type": "array",
                                         "items": {
@@ -154,7 +155,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
                                         }
                                     }
                                 },
-                                "required": ["title", "blocks"]
+                                "required": ["title", "blocks", "notes"]
                             }
                         }
                     },
@@ -163,7 +164,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "slide_upsert_block".into(),
-                description: "对已制作好的 PPT 某一页中的单个元素块进行局部新增或精修（仅支持 text/table/callout/image）。系统严格保留你传入的 x/y/width/height，不做自动排版。text 类型的 markdown 支持 GFM 与 $LaTeX$，还可内嵌 ```flowchart（Mermaid）或 ```chart（ECharts JSON：type 支持 bar/line/area/pie/scatter/radar/gauge/funnel/heatmap/treemap/sunburst/themeRiver，可带 variant）围栏；图表块建议 width≥820、height≥420 并留出空间。".into(),
+                description: "对已制作好的 PPT 某一页中的单个元素块进行局部新增或精修（仅支持 text/table/callout/image）。系统严格保留你传入的 x/y/width/height，不做自动排版。text 类型的 markdown 支持 GFM 与 $LaTeX$，还可内嵌 ```flowchart（Mermaid）或 ```chart（ECharts JSON：type 支持 bar/line/area/pie/scatter/radar/gauge/funnel/heatmap/treemap/sunburst/themeRiver，可带 variant）围栏；图表块建议 width≥820、height≥420 并留出空间。备课时先完善幻灯片与每页讲稿（讲稿用 slide_set_frame_notes 写入），等用户点击「开始讲解」后再逐页 stage_point_and_say + commit_step。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
@@ -185,6 +186,18 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
                         "src": { "type": "string" }
                     },
                     "required": ["blockId", "kind"]
+                }),
+            },
+            ToolSchema {
+                name: "slide_set_frame_notes".into(),
+                description: "备课阶段为 Slide 的某一页写入或更新完整口播讲稿（Speaker Notes，120~260 字）。请为每一页补齐讲稿；在用户明确点击「开始讲解」之前，只做 Slide 与讲稿备课，绝不调用 stage_point_and_say / commit_step。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "frameIndex": { "type": "integer", "description": "从 0 开始的幻灯片页索引（0 = 第 1 页）" },
+                        "notes": { "type": "string", "description": "本页完整口播讲稿（120~260 字，3~5 句，写清本页讲解逻辑、直觉与易错点；不要留空或写“待补充”等占位词）" }
+                    },
+                    "required": ["frameIndex", "notes"]
                 }),
             },
             ToolSchema {

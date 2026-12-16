@@ -9,6 +9,9 @@ import React, {
 } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import {
+  Box,
+  CalendarDays,
+  CandlestickChart,
   ChartColumn,
   ChartColumnBig,
   ChartLine,
@@ -17,11 +20,15 @@ import {
   Funnel,
   Gauge,
   Grid3X3,
+  ListTree,
   Plus,
   Radar,
+  Share2,
+  SlidersHorizontal,
   Trash2,
   TreePine,
   Waves,
+  Workflow,
   X,
 } from 'lucide-react';
 import { MarkdownNotePreview } from '@/components/MarkdownNotePreview';
@@ -30,9 +37,12 @@ import {
   CHART_TEMPLATES,
   findChartCategoryForSubtype,
   findChartSubtype,
+  parseChartCalendarDate,
   type ChartCategoryOption,
+  type ChartDatum,
   type ChartSpec,
   type ChartSubtypeOption,
+  type ChartType,
 } from '@/utils/chartTemplates';
 
 export interface ChartBuilderModalProps {
@@ -72,24 +82,141 @@ interface ScatterDraft {
   series: ScatterDraftSeries[];
 }
 
-type ChartDraft = CategoryDraft | ScatterDraft;
+interface MatrixDraftSeries {
+  id: string;
+  name: string;
+  /** `cells[row][field]` as the user typed them. */
+  cells: string[][];
+}
+
+interface MatrixDraft {
+  subtypeId: string;
+  title: string;
+  labels: string[];
+  series: MatrixDraftSeries[];
+}
+
+interface NetworkNodeDraft {
+  id: string;
+  name: string;
+  /** Optional node weight (graph symbol size); kept while switching graph <-> sankey. */
+  value: string;
+}
+
+interface NetworkLinkDraft {
+  id: string;
+  /** Node ids (not names) so renaming a node never breaks its links. */
+  sourceId: string;
+  targetId: string;
+  value: string;
+}
+
+interface NetworkDraft {
+  subtypeId: string;
+  title: string;
+  nodes: NetworkNodeDraft[];
+  links: NetworkLinkDraft[];
+}
+
+type ChartDraft = CategoryDraft | ScatterDraft | MatrixDraft | NetworkDraft;
+type DraftShape = 'category' | 'scatter' | 'matrix' | 'network';
+
+interface MatrixFieldDef {
+  label: string;
+  hint: string;
+}
+
+const CANDLESTICK_FIELDS: MatrixFieldDef[] = [
+  { label: '开盘', hint: '开盘价' },
+  { label: '收盘', hint: '收盘价' },
+  { label: '最低', hint: '最低价' },
+  { label: '最高', hint: '最高价' },
+];
+
+const BOXPLOT_FIELDS: MatrixFieldDef[] = [
+  { label: '最小值', hint: '最小值' },
+  { label: '下四分位', hint: '下四分位数 Q1' },
+  { label: '中位数', hint: '中位数' },
+  { label: '上四分位', hint: '上四分位数 Q3' },
+  { label: '最大值', hint: '最大值' },
+];
+
+function matrixFieldsForType(type: ChartType): MatrixFieldDef[] {
+  return type === 'candlestick' ? CANDLESTICK_FIELDS : BOXPLOT_FIELDS;
+}
+
+function shapeForType(type: ChartType): DraftShape {
+  if (type === 'scatter') return 'scatter';
+  if (type === 'candlestick' || type === 'boxplot') return 'matrix';
+  if (type === 'graph' || type === 'sankey') return 'network';
+  return 'category';
+}
+
+function shapeForDraft(draft: ChartDraft): DraftShape {
+  return shapeForType(findChartSubtype(draft.subtypeId).type);
+}
+
+function isCategoryDraft(draft: ChartDraft): draft is CategoryDraft {
+  return shapeForDraft(draft) === 'category';
+}
+
+function isScatterDraft(draft: ChartDraft): draft is ScatterDraft {
+  return shapeForDraft(draft) === 'scatter';
+}
+
+function isMatrixDraft(draft: ChartDraft): draft is MatrixDraft {
+  return shapeForDraft(draft) === 'matrix';
+}
+
+function isNetworkDraft(draft: ChartDraft): draft is NetworkDraft {
+  return shapeForDraft(draft) === 'network';
+}
+
+function isFirstSeriesOnly(subtype: ChartSubtypeOption): boolean {
+  return (
+    FIRST_SERIES_ONLY.has(subtype.type) ||
+    (subtype.type === 'bar' && subtype.variant === 'waterfall')
+  );
+}
 
 const CATEGORY_ICONS: Record<string, typeof ChartColumn> = {
   bar: ChartColumn,
   line: ChartLine,
   pie: ChartPie,
   scatter: ChartScatter,
+  candlestick: CandlestickChart,
+  boxplot: Box,
   radar: Radar,
   gauge: Gauge,
   funnel: Funnel,
   heatmap: Grid3X3,
   hierarchy: TreePine,
+  graph: Share2,
+  sankey: Workflow,
+  tree: ListTree,
+  parallel: SlidersHorizontal,
+  calendar: CalendarDays,
   river: Waves,
 };
 
 /** Types that read only the first series; the extra series are kept for switching back. */
-const FIRST_SERIES_ONLY = new Set(['pie', 'gauge', 'funnel', 'treemap', 'sunburst']);
-const NON_NEGATIVE_TYPES = new Set(['pie', 'funnel', 'treemap', 'sunburst', 'themeRiver']);
+const FIRST_SERIES_ONLY = new Set([
+  'pie',
+  'gauge',
+  'funnel',
+  'treemap',
+  'sunburst',
+  'tree',
+  'calendar',
+]);
+const NON_NEGATIVE_TYPES = new Set([
+  'pie',
+  'funnel',
+  'treemap',
+  'sunburst',
+  'themeRiver',
+  'tree',
+]);
 
 const INPUT_CELL_CLASS =
   'w-full min-w-0 rounded-lg border bg-[var(--md-sys-color-surface-container)] px-2 py-1.5 text-jj-12 text-[var(--md-sys-color-on-surface)] outline-none transition-colors placeholder:text-[var(--md-sys-color-on-surface-variant)] focus:border-[var(--md-sys-color-primary)]';
@@ -132,15 +259,12 @@ function subtypeForSpec(spec: ChartSpec): string {
   return 'bar-basic';
 }
 
-function isScatterDraft(draft: ChartDraft): draft is ScatterDraft {
-  return findChartSubtype(draft.subtypeId).type === 'scatter';
-}
-
 function draftFromSpec(spec: ChartSpec): ChartDraft {
   const subtypeId = subtypeForSpec(spec);
   const subtype = findChartSubtype(subtypeId);
   const title = spec.title ?? '';
-  if (subtype.type === 'scatter') {
+  const shape = shapeForType(subtype.type);
+  if (shape === 'scatter') {
     const series: ScatterDraftSeries[] = spec.series.map((item) => {
       const points = (Array.isArray(item.data) ? item.data : []).map((value) => {
         if (Array.isArray(value)) {
@@ -170,6 +294,78 @@ function draftFromSpec(spec: ChartSpec): ChartDraft {
           ? series
           : [{ id: nextDraftId('series'), name: '系列 1', points: [emptyPoint()] }],
     };
+  }
+
+  if (shape === 'matrix') {
+    const fields = matrixFieldsForType(subtype.type);
+    const rawLabels = Array.isArray(spec.labels)
+      ? spec.labels.map((label) => String(label ?? ''))
+      : [];
+    const rawSeries = Array.isArray(spec.series) ? spec.series : [];
+    const rowCount = Math.max(
+      1,
+      rawLabels.length,
+      ...rawSeries.map((item) => (Array.isArray(item.data) ? item.data.length : 0)),
+    );
+    const labels = Array.from({ length: rowCount }, (_, index) => rawLabels[index] ?? '');
+    const series: MatrixDraftSeries[] = rawSeries.map((item) => ({
+      id: nextDraftId('series'),
+      name: item.name ?? '',
+      cells: Array.from({ length: rowCount }, (_, rowIndex) => {
+        const value = item.data[rowIndex];
+        return fields.map((_, fieldIndex) =>
+          Array.isArray(value) ? String(value[fieldIndex] ?? '') : '',
+        );
+      }),
+    }));
+    return {
+      subtypeId,
+      title,
+      labels,
+      series:
+        series.length > 0
+          ? series
+          : [emptyMatrixSeries(rowCount, fields.length, '系列 1')],
+    };
+  }
+
+  if (shape === 'network') {
+    const rawLabels = Array.isArray(spec.labels)
+      ? spec.labels.map((label) => String(label ?? ''))
+      : [];
+    const rawSeries = Array.isArray(spec.series) ? spec.series : [];
+    const nodes: NetworkNodeDraft[] = [];
+    const nodeByName = new Map<string, NetworkNodeDraft>();
+    const addNode = (rawName: string, value = ''): NetworkNodeDraft | null => {
+      const name = rawName.trim();
+      if (!name) return null;
+      const existing = nodeByName.get(name);
+      if (existing) return existing;
+      const node: NetworkNodeDraft = { id: nextDraftId('node'), name, value };
+      nodes.push(node);
+      nodeByName.set(name, node);
+      return node;
+    };
+    rawLabels.forEach((label, index) => {
+      const value = rawSeries[0]?.data?.[index];
+      addNode(label, typeof value === 'number' && Number.isFinite(value) ? String(value) : '');
+    });
+    const links: NetworkLinkDraft[] = [];
+    for (const link of Array.isArray(spec.links) ? spec.links : []) {
+      if (!link) continue;
+      const source = addNode(String(link.source ?? ''));
+      const target = addNode(String(link.target ?? ''));
+      if (!source || !target) continue;
+      links.push({
+        id: nextDraftId('link'),
+        sourceId: source.id,
+        targetId: target.id,
+        value:
+          typeof link.value === 'number' && Number.isFinite(link.value) ? String(link.value) : '',
+      });
+    }
+    if (nodes.length === 0) return defaultNetworkDraft(subtypeId, subtype.type, title);
+    return { subtypeId, title, nodes, links };
   }
 
   const rawLabels = Array.isArray(spec.labels) ? spec.labels.map((label) => String(label ?? '')) : [];
@@ -204,6 +400,100 @@ function draftFromSpec(spec: ChartSpec): ChartDraft {
             },
           ],
   };
+}
+
+function emptyMatrixSeries(rowCount: number, fieldCount: number, name: string): MatrixDraftSeries {
+  return {
+    id: nextDraftId('series'),
+    name,
+    cells: Array.from({ length: rowCount }, () =>
+      Array.from({ length: fieldCount }, () => ''),
+    ),
+  };
+}
+
+/** Fixed sample dates (a Monday in March 2026) so snapshots stay deterministic. */
+function defaultCalendarDates(count: number): string[] {
+  const start = Date.UTC(2026, 2, 2);
+  return Array.from({ length: count }, (_, index) =>
+    new Date(start + index * 86400000).toISOString().slice(0, 10),
+  );
+}
+
+function roundNumber(value: number, digits = 4): number {
+  return Number(value.toFixed(digits));
+}
+
+function formatDerivedNumber(value: number): string {
+  return String(roundNumber(value));
+}
+
+function matrixVectorFromScalar(type: ChartType, value: number): number[] {
+  if (type === 'candlestick') {
+    const step = Math.max(0.05, Math.abs(value) * 0.03);
+    return [value, value + step, value - step, value + step * 2].map((item) =>
+      roundNumber(item),
+    );
+  }
+  const step = Math.max(0.05, Math.abs(value) * 0.05);
+  return [value - step * 2, value - step, value, value + step, value + step * 2].map((item) =>
+    roundNumber(item),
+  );
+}
+
+function defaultNetworkDraft(
+  subtypeId: string,
+  networkType: ChartType,
+  title: string,
+): NetworkDraft {
+  const build = (
+    nodeSeeds: Array<{ name: string; value: string }>,
+    edgeSeeds: Array<{ source: number; target: number; value: string }>,
+  ): NetworkDraft => {
+    const nodes: NetworkNodeDraft[] = nodeSeeds.map((seed) => ({
+      id: nextDraftId('node'),
+      name: seed.name,
+      value: seed.value,
+    }));
+    const links: NetworkLinkDraft[] = edgeSeeds.map((edge) => ({
+      id: nextDraftId('link'),
+      sourceId: nodes[edge.source].id,
+      targetId: nodes[edge.target].id,
+      value: edge.value,
+    }));
+    return { subtypeId, title, nodes, links };
+  };
+  if (networkType === 'sankey') {
+    return build(
+      [
+        { name: '预习', value: '' },
+        { name: '课堂', value: '' },
+        { name: '复习', value: '' },
+        { name: '练习', value: '' },
+      ],
+      [
+        { source: 0, target: 1, value: '8' },
+        { source: 1, target: 2, value: '6' },
+        { source: 1, target: 3, value: '2' },
+        { source: 2, target: 3, value: '5' },
+      ],
+    );
+  }
+  return build(
+    [
+      { name: '函数', value: '6' },
+      { name: '方程', value: '4' },
+      { name: '不等式', value: '3' },
+      { name: '图像', value: '2' },
+    ],
+    [
+      { source: 0, target: 1, value: '5' },
+      { source: 0, target: 3, value: '4' },
+      { source: 1, target: 2, value: '3' },
+      { source: 3, target: 2, value: '2' },
+      { source: 1, target: 3, value: '1' },
+    ],
+  );
 }
 
 function categoryToScatter(draft: CategoryDraft, nextSubtypeId: string): ScatterDraft {
@@ -242,21 +532,264 @@ function scatterToCategory(draft: ScatterDraft, nextSubtypeId: string): Category
   };
 }
 
+function categoryToMatrix(
+  draft: CategoryDraft,
+  nextSubtypeId: string,
+  nextType: ChartType,
+): MatrixDraft {
+  const fields = matrixFieldsForType(nextType);
+  const labels = draft.labels.length > 0 ? [...draft.labels] : [''];
+  const series: MatrixDraftSeries[] = draft.series.map((item) => ({
+    id: nextDraftId('series'),
+    name: item.name,
+    cells: labels.map((_, rowIndex) => {
+      const raw = (item.values[rowIndex] ?? '').trim();
+      if (raw === '') return fields.map(() => '');
+      const numeric = Number(raw);
+      if (!Number.isFinite(numeric)) return fields.map(() => '');
+      return matrixVectorFromScalar(nextType, numeric).map((value) =>
+        formatDerivedNumber(value),
+      );
+    }),
+  }));
+  return {
+    subtypeId: nextSubtypeId,
+    title: draft.title,
+    labels,
+    series:
+      series.length > 0
+        ? series
+        : [emptyMatrixSeries(labels.length, fields.length, '系列 1')],
+  };
+}
+
+function matrixToCategory(draft: MatrixDraft, nextSubtypeId: string): CategoryDraft {
+  const sourceType = findChartSubtype(draft.subtypeId).type;
+  const representativeIndex = sourceType === 'candlestick' ? 1 : 2;
+  const labels = draft.labels.length > 0 ? [...draft.labels] : [''];
+  return {
+    subtypeId: nextSubtypeId,
+    title: draft.title,
+    labels,
+    series: draft.series.map((item) => ({
+      id: nextDraftId('series'),
+      name: item.name,
+      values: labels.map((_, rowIndex) => item.cells[rowIndex]?.[representativeIndex] ?? ''),
+    })),
+  };
+}
+
+function matrixToMatrix(
+  draft: MatrixDraft,
+  nextSubtypeId: string,
+  nextType: ChartType,
+): MatrixDraft {
+  const sourceType = findChartSubtype(draft.subtypeId).type;
+  const sourceFieldCount = matrixFieldsForType(sourceType).length;
+  const targetFieldCount = matrixFieldsForType(nextType).length;
+  const labels = draft.labels.length > 0 ? [...draft.labels] : [''];
+  const series: MatrixDraftSeries[] = draft.series.map((item) => ({
+    id: nextDraftId('series'),
+    name: item.name,
+    cells: labels.map((_, rowIndex) => {
+      const raw = Array.from({ length: sourceFieldCount }, (__, index) =>
+        String(item.cells[rowIndex]?.[index] ?? '').trim(),
+      );
+      if (raw.some((cell) => cell === '' || !Number.isFinite(Number(cell)))) {
+        return Array.from({ length: targetFieldCount }, () => '');
+      }
+      const nums = raw.map(Number);
+      let vector: number[];
+      if (sourceType === 'candlestick' && nextType === 'boxplot') {
+        const [open, close, low, high] = nums;
+        vector = [low, Math.min(open, close), (open + close) / 2, Math.max(open, close), high];
+      } else if (sourceType === 'boxplot' && nextType === 'candlestick') {
+        const [min, q1, , q3, max] = nums;
+        vector = [q1, q3, min, max];
+      } else {
+        vector = nums;
+      }
+      return vector.slice(0, targetFieldCount).map((value) => formatDerivedNumber(value));
+    }),
+  }));
+  return {
+    subtypeId: nextSubtypeId,
+    title: draft.title,
+    labels,
+    series:
+      series.length > 0
+        ? series
+        : [emptyMatrixSeries(labels.length, targetFieldCount, '系列 1')],
+  };
+}
+
+function categoryToNetwork(
+  draft: CategoryDraft,
+  nextSubtypeId: string,
+  nextType: ChartType,
+): NetworkDraft {
+  const nodes: NetworkNodeDraft[] = [];
+  const indexByName = new Map<string, number>();
+  const rowByName = new Map<string, number>();
+  draft.labels.forEach((label, rowIndex) => {
+    const name = label.trim();
+    if (!name || indexByName.has(name)) return;
+    indexByName.set(name, nodes.length);
+    rowByName.set(name, rowIndex);
+    const raw = (draft.series[0]?.values[rowIndex] ?? '').trim();
+    const numeric = Number(raw);
+    nodes.push({
+      id: nextDraftId('node'),
+      name,
+      value: raw !== '' && Number.isFinite(numeric) ? raw : '',
+    });
+  });
+  if (nodes.length < 2) return defaultNetworkDraft(nextSubtypeId, nextType, draft.title);
+  const links: NetworkLinkDraft[] = [];
+  for (let index = 0; index < nodes.length - 1; index += 1) {
+    const target = nodes[index + 1];
+    const sourceRow = rowByName.get(target.name) ?? index + 1;
+    const raw = (draft.series[0]?.values[sourceRow] ?? '').trim();
+    const numeric = Number(raw);
+    links.push({
+      id: nextDraftId('link'),
+      sourceId: nodes[index].id,
+      targetId: target.id,
+      value: raw !== '' && Number.isFinite(numeric) && numeric > 0 ? formatDerivedNumber(numeric) : '1',
+    });
+  }
+  return { subtypeId: nextSubtypeId, title: draft.title, nodes, links };
+}
+
+function networkToCategory(draft: NetworkDraft, nextSubtypeId: string): CategoryDraft {
+  const nodes =
+    draft.nodes.length > 0 ? draft.nodes : [{ id: 'empty', name: '', value: '' }];
+  return {
+    subtypeId: nextSubtypeId,
+    title: draft.title,
+    labels: nodes.map((node) => node.name),
+    series: [
+      {
+        id: nextDraftId('series'),
+        name: '数值',
+        values: nodes.map((node) => node.value),
+      },
+    ],
+  };
+}
+
+function toCategoryDraft(draft: ChartDraft): CategoryDraft {
+  if (isCategoryDraft(draft)) return draft;
+  if (isScatterDraft(draft)) return scatterToCategory(draft, draft.subtypeId);
+  if (isMatrixDraft(draft)) return matrixToCategory(draft, draft.subtypeId);
+  return networkToCategory(draft, draft.subtypeId);
+}
+
+function categoryToShapeDraft(
+  categoryDraft: CategoryDraft,
+  nextSubtypeId: string,
+  nextType: ChartType,
+): ChartDraft {
+  const shape = shapeForType(nextType);
+  if (shape === 'scatter') return categoryToScatter(categoryDraft, nextSubtypeId);
+  if (shape === 'matrix') return categoryToMatrix(categoryDraft, nextSubtypeId, nextType);
+  if (shape === 'network') return categoryToNetwork(categoryDraft, nextSubtypeId, nextType);
+  if (
+    nextType === 'calendar' &&
+    !categoryDraft.labels.some((label) => parseChartCalendarDate(label))
+  ) {
+    return {
+      ...categoryDraft,
+      subtypeId: nextSubtypeId,
+      labels: defaultCalendarDates(Math.max(1, categoryDraft.labels.length)),
+    };
+  }
+  return { ...categoryDraft, subtypeId: nextSubtypeId };
+}
+
 function switchSubtype(draft: ChartDraft, nextSubtypeId: string): ChartDraft {
   if (draft.subtypeId === nextSubtypeId) return draft;
   const nextSubtype = findChartSubtype(nextSubtypeId);
-  const nextIsScatter = nextSubtype.type === 'scatter';
-  const currentIsScatter = isScatterDraft(draft);
-  if (nextIsScatter && !currentIsScatter) return categoryToScatter(draft, nextSubtypeId);
-  if (!nextIsScatter && currentIsScatter) return scatterToCategory(draft, nextSubtypeId);
-  return { ...draft, subtypeId: nextSubtypeId };
+  const currentType = findChartSubtype(draft.subtypeId).type;
+  const currentShape = shapeForType(currentType);
+  const nextShape = shapeForType(nextSubtype.type);
+  if (currentShape === nextShape) {
+    if (
+      nextShape === 'matrix' &&
+      matrixFieldsForType(currentType).length !== matrixFieldsForType(nextSubtype.type).length
+    ) {
+      return matrixToMatrix(draft as MatrixDraft, nextSubtypeId, nextSubtype.type);
+    }
+    if (nextSubtype.type === 'calendar' && isCategoryDraft(draft)) {
+      if (!draft.labels.some((label) => parseChartCalendarDate(label))) {
+        return {
+          ...draft,
+          subtypeId: nextSubtypeId,
+          labels: defaultCalendarDates(Math.max(1, draft.labels.length)),
+        };
+      }
+    }
+    return { ...draft, subtypeId: nextSubtypeId };
+  }
+  const categoryDraft = toCategoryDraft(draft);
+  return categoryToShapeDraft(categoryDraft, nextSubtypeId, nextSubtype.type);
 }
 
 interface DraftValidation {
   spec: ChartSpec | null;
   invalidValueCount: number;
   incompleteCount: number;
+  invalidDateCount?: number;
   message?: string;
+}
+
+function matrixRelationRule(type: ChartType): string {
+  return type === 'candlestick'
+    ? 'K线图每行需满足：最低 ≤ 开盘、收盘 ≤ 最高。'
+    : '箱线图每行需满足：最小值 ≤ 下四分位 ≤ 中位数 ≤ 上四分位 ≤ 最大值。';
+}
+
+/** A complete numeric matrix row that breaks the tuple's ordering rules. */
+function matrixRelationInvalid(type: ChartType, rawCells: string[]): boolean {
+  if (rawCells.some((cell) => cell.trim() === '' || !Number.isFinite(Number(cell.trim())))) {
+    return false;
+  }
+  const nums = rawCells.map((cell) => Number(cell.trim()));
+  if (type === 'candlestick') {
+    const [open, close, low, high] = nums;
+    return low > Math.min(open, close) || high < Math.max(open, close);
+  }
+  for (let index = 1; index < nums.length; index += 1) {
+    if (nums[index] < nums[index - 1]) return true;
+  }
+  return false;
+}
+
+function networkLinksHaveCycle(
+  links: Array<{ source: string; target: string }>,
+): boolean {
+  const adjacency = new Map<string, string[]>();
+  for (const link of links) {
+    const next = adjacency.get(link.source);
+    if (next) next.push(link.target);
+    else adjacency.set(link.source, [link.target]);
+  }
+  const state = new Map<string, 1 | 2>();
+  const visit = (node: string): boolean => {
+    const current = state.get(node);
+    if (current === 1) return true;
+    if (current === 2) return false;
+    state.set(node, 1);
+    for (const next of adjacency.get(node) ?? []) {
+      if (visit(next)) return true;
+    }
+    state.set(node, 2);
+    return false;
+  };
+  for (const node of adjacency.keys()) {
+    if (visit(node)) return true;
+  }
+  return false;
 }
 
 function validateDraft(
@@ -304,6 +837,188 @@ function validateDraft(
       ...(subtype.variant ? { variant: subtype.variant } : {}),
     };
     if (title) spec.title = title;
+    return { spec, invalidValueCount, incompleteCount };
+  }
+
+  if (shapeForType(subtype.type) === 'matrix') {
+    const matrixDraft = draft as MatrixDraft;
+    const fields = matrixFieldsForType(subtype.type);
+    let invalidValueCount = 0;
+    let incompleteCount = 0;
+    let relationIssue = false;
+    const labels: string[] = [];
+    const rowsBySeries: number[][][] = matrixDraft.series.map(() => []);
+    matrixDraft.labels.forEach((label, rowIndex) => {
+      if (label.trim() === '') {
+        incompleteCount += 1;
+        return;
+      }
+      let hasInvalid = false;
+      let hasMissing = false;
+      const rowVectors: number[][] = [];
+      matrixDraft.series.forEach((item) => {
+        const rawCells = fields.map((_, fieldIndex) =>
+          String(item.cells[rowIndex]?.[fieldIndex] ?? '').trim(),
+        );
+        if (rawCells.some((cell) => cell !== '' && !Number.isFinite(Number(cell)))) {
+          hasInvalid = true;
+          invalidValueCount += 1;
+          return;
+        }
+        if (rawCells.some((cell) => cell === '')) {
+          hasMissing = true;
+          return;
+        }
+        if (matrixRelationInvalid(subtype.type, rawCells)) {
+          hasInvalid = true;
+          invalidValueCount += 1;
+          relationIssue = true;
+          return;
+        }
+        rowVectors.push(rawCells.map(Number));
+      });
+      if (hasInvalid) return;
+      if (hasMissing || rowVectors.length !== matrixDraft.series.length) {
+        incompleteCount += 1;
+        return;
+      }
+      labels.push(label.trim());
+      rowVectors.forEach((vector, seriesIndex) => rowsBySeries[seriesIndex].push(vector));
+    });
+    const relationMessage = relationIssue ? matrixRelationRule(subtype.type) : undefined;
+    if (labels.length === 0 || matrixDraft.series.length === 0) {
+      return {
+        spec: null,
+        invalidValueCount,
+        incompleteCount,
+        ...(relationMessage ? { message: relationMessage } : {}),
+      };
+    }
+    const spec: ChartSpec = {
+      type: subtype.type,
+      labels,
+      series: matrixDraft.series.map((item, seriesIndex) => ({
+        name: item.name.trim() || `系列 ${seriesIndex + 1}`,
+        data: rowsBySeries[seriesIndex].map((vector) => vector as unknown as ChartDatum),
+      })),
+    };
+    if (title) spec.title = title;
+    if (subtype.variant) spec.variant = subtype.variant;
+    return {
+      spec,
+      invalidValueCount,
+      incompleteCount,
+      ...(relationMessage ? { message: relationMessage } : {}),
+    };
+  }
+
+  if (shapeForType(subtype.type) === 'network') {
+    const networkDraft = draft as NetworkDraft;
+    const isSankey = subtype.type === 'sankey';
+    let invalidValueCount = 0;
+    let incompleteCount = 0;
+    const uniqueNodes: Array<{ id: string; name: string; value: string }> = [];
+    const nameById = new Map<string, string>();
+    const seenNames = new Map<string, number>();
+    networkDraft.nodes.forEach((node) => {
+      const name = node.name.trim();
+      if (!name) return;
+      const count = seenNames.get(name) ?? 0;
+      seenNames.set(name, count + 1);
+      if (count === 0) {
+        uniqueNodes.push({ id: node.id, name, value: node.value });
+        nameById.set(node.id, name);
+      }
+    });
+    const duplicateNames = [...seenNames.entries()]
+      .filter(([, count]) => count > 1)
+      .map(([name]) => name);
+    if (duplicateNames.length > 0) {
+      return {
+        spec: null,
+        invalidValueCount,
+        incompleteCount,
+        message: `节点名称不能重复：${duplicateNames.slice(0, 3).join('、')}`,
+      };
+    }
+    if (uniqueNodes.length === 0) {
+      return {
+        spec: null,
+        invalidValueCount,
+        incompleteCount,
+        message: '请至少填写一个节点名称。',
+      };
+    }
+    const nodeValueByName = new Map<string, number>();
+    if (!isSankey) {
+      uniqueNodes.forEach((node) => {
+        const raw = node.value.trim();
+        if (raw === '') return;
+        const numeric = Number(raw);
+        if (!Number.isFinite(numeric)) {
+          invalidValueCount += 1;
+          return;
+        }
+        nodeValueByName.set(node.name, numeric);
+      });
+    }
+    const validLinks: Array<{ source: string; target: string; value?: number }> = [];
+    networkDraft.links.forEach((link) => {
+      const source = nameById.get(link.sourceId) ?? '';
+      const target = nameById.get(link.targetId) ?? '';
+      if (!source || !target) {
+        incompleteCount += 1;
+        return;
+      }
+      const raw = link.value.trim();
+      if (raw === '') {
+        if (isSankey) {
+          incompleteCount += 1;
+          return;
+        }
+        validLinks.push({ source, target });
+        return;
+      }
+      const numeric = Number(raw);
+      if (!Number.isFinite(numeric) || (isSankey && numeric <= 0)) {
+        invalidValueCount += 1;
+        return;
+      }
+      validLinks.push({ source, target, value: numeric });
+    });
+    if (isSankey) {
+      if (validLinks.length === 0) {
+        return {
+          spec: null,
+          invalidValueCount,
+          incompleteCount,
+          message: '桑基图至少需要一条有效的链接（起点 → 终点，流量需大于 0）。',
+        };
+      }
+      if (networkLinksHaveCycle(validLinks)) {
+        return {
+          spec: null,
+          invalidValueCount,
+          incompleteCount,
+          message: '桑基图的链接不能形成循环（需为有向无环图）。',
+        };
+      }
+    }
+    const spec: ChartSpec = {
+      type: subtype.type,
+      labels: uniqueNodes.map((node) => node.name),
+      series: [
+        {
+          name: isSankey ? '流量' : '节点数值',
+          data: isSankey
+            ? uniqueNodes.map(() => 0)
+            : uniqueNodes.map((node) => nodeValueByName.get(node.name) ?? 0),
+        },
+      ],
+      links: validLinks,
+    };
+    if (title) spec.title = title;
+    if (subtype.variant) spec.variant = subtype.variant;
     return { spec, invalidValueCount, incompleteCount };
   }
 
@@ -365,18 +1080,25 @@ function validateDraft(
   }
 
   const categoryDraft = draft as CategoryDraft;
-  const visibleSeries = FIRST_SERIES_ONLY.has(subtype.type)
+  const visibleSeries = isFirstSeriesOnly(subtype)
     ? categoryDraft.series.slice(0, 1)
     : categoryDraft.series;
   const requiresNonNegative = NON_NEGATIVE_TYPES.has(subtype.type);
+  const isCalendar = subtype.type === 'calendar';
   let invalidValueCount = 0;
   let incompleteCount = 0;
+  let invalidDateCount = 0;
   const labels: string[] = [];
   const seriesData: number[][] = visibleSeries.map(() => []);
 
   categoryDraft.labels.forEach((label, rowIndex) => {
+    const trimmedLabel = label.trim();
     let hasInvalid = false;
-    let hasMissing = label.trim() === '';
+    let hasMissing = trimmedLabel === '';
+    if (isCalendar && !hasMissing && !parseChartCalendarDate(trimmedLabel)) {
+      invalidDateCount += 1;
+      return;
+    }
     const values: number[] = [];
     visibleSeries.forEach((item) => {
       const raw = (item.values[rowIndex] ?? '').trim();
@@ -397,18 +1119,27 @@ function validateDraft(
       incompleteCount += 1;
       return;
     }
-    labels.push(label.trim());
+    labels.push(trimmedLabel);
     values.forEach((value, seriesIndex) => seriesData[seriesIndex].push(value));
   });
 
   if (labels.length === 0 || visibleSeries.length === 0) {
-    return { spec: null, invalidValueCount, incompleteCount };
+    return {
+      spec: null,
+      invalidValueCount,
+      incompleteCount,
+      invalidDateCount,
+      ...(isCalendar && invalidDateCount > 0
+        ? { message: '日期需为 YYYY-MM-DD 格式的真实日期（例如 2026-03-15）。' }
+        : {}),
+    };
   }
   if (subtype.type === 'radar' && labels.length < 3) {
     return {
       spec: null,
       invalidValueCount,
       incompleteCount,
+      invalidDateCount,
       message: '雷达图至少需要 3 个指标（标签），请添加至少 3 行数据。',
     };
   }
@@ -420,7 +1151,17 @@ function validateDraft(
       spec: null,
       invalidValueCount,
       incompleteCount,
+      invalidDateCount,
       message: '矩形树图 / 旭日图至少需要一个大于 0 的数值。',
+    };
+  }
+  if (subtype.type === 'parallel' && labels.length < 2) {
+    return {
+      spec: null,
+      invalidValueCount,
+      incompleteCount,
+      invalidDateCount,
+      message: '平行坐标图至少需要 2 个维度（标签），请添加至少 2 行数据。',
     };
   }
 
@@ -434,7 +1175,7 @@ function validateDraft(
   };
   if (title) spec.title = title;
   if (subtype.variant) spec.variant = subtype.variant;
-  return { spec, invalidValueCount, incompleteCount };
+  return { spec, invalidValueCount, incompleteCount, invalidDateCount };
 }
 
 function useDebouncedValue<T>(value: T, delayMs: number): T {
@@ -447,9 +1188,34 @@ function useDebouncedValue<T>(value: T, delayMs: number): T {
 }
 
 function dataDescriptionFor(subtype: ChartSubtypeOption): string {
+  if (subtype.type === 'bar' && subtype.variant === 'waterfall') {
+    return '每一行是一个阶段：填写标签与增减量（正数累计上升、负数累计下降）；只使用第一个系列，从 0 开始累计。';
+  }
+  if (subtype.type === 'bar' && subtype.variant === 'polarStacked') {
+    return '每一行是圆周上的一个类别，每一列是一个数据系列；各系列沿半径方向堆叠，比较构成与总量。';
+  }
+  if (subtype.type === 'bar' && subtype.variant === 'polar') {
+    return '每一行是圆周上的一个类别，每一列是一个数据系列；数值决定柱体沿半径方向的长度。';
+  }
   switch (subtype.type) {
     case 'scatter':
       return '每一行是一组独立的 X / Y 数值点；X 与 Y 分两列填写，可添加多个系列。';
+    case 'candlestick':
+      return '每一行是一个日期或时段：填写标签与开盘、收盘、最低、最高四个价格（需满足 最低 ≤ 开盘、收盘 ≤ 最高）；每个系列是一组 K 线。';
+    case 'boxplot':
+      return '每一行是一个类别：填写标签与最小值、下四分位、中位数、上四分位、最大值（需从小到大排列）；每个系列是一组箱线。';
+    case 'graph':
+      return '填写节点名称与可选节点值（数值越大节点越大）；在链接区设置起点、终点与可选权重，可添加或删除多条连线。';
+    case 'sankey':
+      return '填写节点名称；在链接区设置起点 → 终点与流量。流量需大于 0，链接不能形成循环，也不能指向自身。';
+    case 'tree':
+      return '每一行是一个子节点：填写名称与非负数值；系列名称作为根节点，所有行都是根节点的子节点，只使用第一个系列。';
+    case 'parallel':
+      return '每一行是一个维度（指标），每一列是一个样本；同一列的各维度取值连成一条折线，至少需要 2 个维度。';
+    case 'calendar':
+      return '每一行是一天：日期须为 YYYY-MM-DD（例如 2026-03-15）格式的真实日期，填写当天数值；只使用第一个系列。';
+    case 'pictorialBar':
+      return '每一行是一个类别，每一列是一个数据系列；用重复的小方块填充柱体，柱高仍由数值决定。';
     case 'radar':
       return '每一行是一个评价指标（标签），每一列是一个数据系列；雷达图至少需要 3 个指标。';
     case 'gauge':
@@ -471,6 +1237,20 @@ function dataDescriptionFor(subtype: ChartSubtypeOption): string {
     default:
       return '每一行是一个类别（如阶段或时间点），每一列是一个数据系列。';
   }
+}
+
+function categoryLabelTitle(subtype: ChartSubtypeOption): string {
+  if (subtype.type === 'calendar') return '日期';
+  if (subtype.type === 'tree') return '子节点';
+  if (subtype.type === 'parallel') return '维度';
+  return '标签';
+}
+
+function categoryLabelPlaceholder(subtype: ChartSubtypeOption, rowIndex: number): string {
+  if (subtype.type === 'calendar') return 'YYYY-MM-DD';
+  if (subtype.type === 'tree') return `子节点 ${rowIndex + 1}`;
+  if (subtype.type === 'parallel') return `维度 ${rowIndex + 1}`;
+  return `类别 ${rowIndex + 1}`;
 }
 
 export function ChartBuilderModal({ open, onOpenChange, onInsert }: ChartBuilderModalProps) {
@@ -504,20 +1284,42 @@ export function ChartBuilderModal({ open, onOpenChange, onInsert }: ChartBuilder
     [previewSpec],
   );
   const previewUpdating = previewSpec !== validation.spec;
-  const firstSeriesOnly = FIRST_SERIES_ONLY.has(subtype.type);
-  const isScatter = subtype.type === 'scatter';
+  const firstSeriesOnly = isFirstSeriesOnly(subtype);
+  const shape = shapeForType(subtype.type);
+  const isScatter = shape === 'scatter';
   const isGauge = subtype.type === 'gauge';
+  const isMatrix = shape === 'matrix';
+  const isNetwork = shape === 'network';
 
   const hints: string[] = [];
   if (validation.invalidValueCount > 0) {
-    hints.push(
-      `有 ${validation.invalidValueCount} 个数值无法识别（已高亮标出），所在行会被跳过。${
-        NON_NEGATIVE_TYPES.has(subtype.type) ? '此类图表不接受负数。' : ''
-      }`,
-    );
+    if (isMatrix) {
+      hints.push(
+        `有 ${validation.invalidValueCount} 行数值无效或大小关系不符合要求（已高亮标出），所在行会被跳过。`,
+      );
+    } else if (isNetwork) {
+      hints.push(
+        `有 ${validation.invalidValueCount} 个节点值或链接数值无效（已高亮标出），对应项会被跳过。`,
+      );
+    } else {
+      hints.push(
+        `有 ${validation.invalidValueCount} 个数值无法识别（已高亮标出），所在行会被跳过。${
+          NON_NEGATIVE_TYPES.has(subtype.type) ? '此类图表不接受负数。' : ''
+        }`,
+      );
+    }
   }
   if (validation.incompleteCount > 0) {
-    hints.push(`有 ${validation.incompleteCount} 行尚未填写完整，暂不进入预览。`);
+    hints.push(
+      isNetwork
+        ? `有 ${validation.incompleteCount} 条链接尚未选择起点和终点，或缺少必填的数值，暂不进入预览。`
+        : `有 ${validation.incompleteCount} 行尚未填写完整，暂不进入预览。`,
+    );
+  }
+  if ((validation.invalidDateCount ?? 0) > 0) {
+    hints.push(
+      `有 ${validation.invalidDateCount} 行日期无效（需为 YYYY-MM-DD 格式的真实日期，例如 2026-03-15），所在行会被跳过。`,
+    );
   }
   if (validation.message) hints.push(validation.message);
 
@@ -535,7 +1337,7 @@ export function ChartBuilderModal({ open, onOpenChange, onInsert }: ChartBuilder
 
   const updateCategoryLabel = (rowIndex: number, value: string) => {
     setDraft((prev) => {
-      if (isScatterDraft(prev)) return prev;
+      if (!isCategoryDraft(prev)) return prev;
       return {
         ...prev,
         labels: prev.labels.map((label, index) => (index === rowIndex ? value : label)),
@@ -545,7 +1347,7 @@ export function ChartBuilderModal({ open, onOpenChange, onInsert }: ChartBuilder
 
   const updateCategoryValue = (seriesIndex: number, rowIndex: number, value: string) => {
     setDraft((prev) => {
-      if (isScatterDraft(prev)) return prev;
+      if (!isCategoryDraft(prev)) return prev;
       return {
         ...prev,
         series: prev.series.map((item, index) =>
@@ -572,6 +1374,15 @@ export function ChartBuilderModal({ open, onOpenChange, onInsert }: ChartBuilder
           ),
         };
       }
+      if (isMatrixDraft(prev)) {
+        return {
+          ...prev,
+          series: prev.series.map((item, index) =>
+            index === seriesIndex ? { ...item, name: value } : item,
+          ),
+        };
+      }
+      if (!isCategoryDraft(prev)) return prev;
       return {
         ...prev,
         series: prev.series.map((item, index) =>
@@ -596,6 +1407,20 @@ export function ChartBuilderModal({ open, onOpenChange, onInsert }: ChartBuilder
           ],
         };
       }
+      if (isMatrixDraft(prev)) {
+        return {
+          ...prev,
+          series: [
+            ...prev.series,
+            emptyMatrixSeries(
+              prev.labels.length,
+              matrixFieldsForType(findChartSubtype(prev.subtypeId).type).length,
+              `系列 ${prev.series.length + 1}`,
+            ),
+          ],
+        };
+      }
+      if (!isCategoryDraft(prev)) return prev;
       return {
         ...prev,
         series: [
@@ -612,17 +1437,35 @@ export function ChartBuilderModal({ open, onOpenChange, onInsert }: ChartBuilder
 
   const removeSeries = (seriesIndex: number) => {
     setDraft((prev) => {
-      if (prev.series.length <= 1) return prev;
       if (isScatterDraft(prev)) {
+        if (prev.series.length <= 1) return prev;
         return { ...prev, series: prev.series.filter((_, index) => index !== seriesIndex) };
       }
+      if (isMatrixDraft(prev)) {
+        if (prev.series.length <= 1) return prev;
+        return { ...prev, series: prev.series.filter((_, index) => index !== seriesIndex) };
+      }
+      if (!isCategoryDraft(prev) || prev.series.length <= 1) return prev;
       return { ...prev, series: prev.series.filter((_, index) => index !== seriesIndex) };
     });
   };
 
   const addCategoryRow = () => {
     setDraft((prev) => {
-      if (isScatterDraft(prev)) return prev;
+      if (isMatrixDraft(prev)) {
+        const fieldCount = matrixFieldsForType(
+          findChartSubtype(prev.subtypeId).type,
+        ).length;
+        return {
+          ...prev,
+          labels: [...prev.labels, ''],
+          series: prev.series.map((item) => ({
+            ...item,
+            cells: [...item.cells, Array.from({ length: fieldCount }, () => '')],
+          })),
+        };
+      }
+      if (!isCategoryDraft(prev)) return prev;
       return {
         ...prev,
         labels: [...prev.labels, ''],
@@ -633,7 +1476,18 @@ export function ChartBuilderModal({ open, onOpenChange, onInsert }: ChartBuilder
 
   const removeCategoryRow = (rowIndex: number) => {
     setDraft((prev) => {
-      if (isScatterDraft(prev) || prev.labels.length <= 1) return prev;
+      if (isMatrixDraft(prev)) {
+        if (prev.labels.length <= 1) return prev;
+        return {
+          ...prev,
+          labels: prev.labels.filter((_, index) => index !== rowIndex),
+          series: prev.series.map((item) => ({
+            ...item,
+            cells: item.cells.filter((_, index) => index !== rowIndex),
+          })),
+        };
+      }
+      if (!isCategoryDraft(prev) || prev.labels.length <= 1) return prev;
       return {
         ...prev,
         labels: prev.labels.filter((_, index) => index !== rowIndex),
@@ -701,12 +1555,146 @@ export function ChartBuilderModal({ open, onOpenChange, onInsert }: ChartBuilder
     });
   };
 
+  const updateMatrixLabel = (rowIndex: number, value: string) => {
+    setDraft((prev) => {
+      if (!isMatrixDraft(prev)) return prev;
+      return {
+        ...prev,
+        labels: prev.labels.map((label, index) => (index === rowIndex ? value : label)),
+      };
+    });
+  };
+
+  const updateMatrixCell = (
+    seriesIndex: number,
+    rowIndex: number,
+    fieldIndex: number,
+    value: string,
+  ) => {
+    setDraft((prev) => {
+      if (!isMatrixDraft(prev)) return prev;
+      return {
+        ...prev,
+        series: prev.series.map((item, sIndex) =>
+          sIndex === seriesIndex
+            ? {
+                ...item,
+                cells: item.cells.map((row, rIndex) =>
+                  rIndex === rowIndex
+                    ? row.map((cell, cIndex) => (cIndex === fieldIndex ? value : cell))
+                    : row,
+                ),
+              }
+            : item,
+        ),
+      };
+    });
+  };
+
+  const addNetworkNode = () => {
+    setDraft((prev) => {
+      if (!isNetworkDraft(prev)) return prev;
+      return {
+        ...prev,
+        nodes: [
+          ...prev.nodes,
+          { id: nextDraftId('node'), name: `节点 ${prev.nodes.length + 1}`, value: '' },
+        ],
+      };
+    });
+  };
+
+  const updateNetworkNodeName = (nodeId: string, value: string) => {
+    setDraft((prev) => {
+      if (!isNetworkDraft(prev)) return prev;
+      return {
+        ...prev,
+        nodes: prev.nodes.map((node) =>
+          node.id === nodeId ? { ...node, name: value } : node,
+        ),
+      };
+    });
+  };
+
+  const updateNetworkNodeValue = (nodeId: string, value: string) => {
+    setDraft((prev) => {
+      if (!isNetworkDraft(prev)) return prev;
+      return {
+        ...prev,
+        nodes: prev.nodes.map((node) =>
+          node.id === nodeId ? { ...node, value } : node,
+        ),
+      };
+    });
+  };
+
+  const removeNetworkNode = (nodeId: string) => {
+    setDraft((prev) => {
+      if (!isNetworkDraft(prev) || prev.nodes.length <= 1) return prev;
+      return {
+        ...prev,
+        nodes: prev.nodes.filter((node) => node.id !== nodeId),
+        links: prev.links.filter(
+          (link) => link.sourceId !== nodeId && link.targetId !== nodeId,
+        ),
+      };
+    });
+  };
+
+  const addNetworkLink = () => {
+    setDraft((prev) => {
+      if (!isNetworkDraft(prev)) return prev;
+      const isSankey = findChartSubtype(prev.subtypeId).type === 'sankey';
+      return {
+        ...prev,
+        links: [
+          ...prev.links,
+          {
+            id: nextDraftId('link'),
+            sourceId: prev.nodes[0]?.id ?? '',
+            targetId: prev.nodes[1]?.id ?? '',
+            value: isSankey ? '1' : '',
+          },
+        ],
+      };
+    });
+  };
+
+  const updateNetworkLink = (
+    linkId: string,
+    field: 'sourceId' | 'targetId' | 'value',
+    value: string,
+  ) => {
+    setDraft((prev) => {
+      if (!isNetworkDraft(prev)) return prev;
+      return {
+        ...prev,
+        links: prev.links.map((link) => {
+          if (link.id !== linkId) return link;
+          if (field === 'sourceId') return { ...link, sourceId: value };
+          if (field === 'targetId') return { ...link, targetId: value };
+          return { ...link, value };
+        }),
+      };
+    });
+  };
+
+  const removeNetworkLink = (linkId: string) => {
+    setDraft((prev) => {
+      if (!isNetworkDraft(prev)) return prev;
+      return { ...prev, links: prev.links.filter((link) => link.id !== linkId) };
+    });
+  };
+
   const handleInsert = () => {
     if (!validation.spec) return;
     onInsert(validation.spec);
   };
 
-  const hasSkipped = validation.invalidValueCount > 0 || validation.incompleteCount > 0;
+  const hasSkipped =
+    validation.invalidValueCount > 0 ||
+    validation.incompleteCount > 0 ||
+    (validation.invalidDateCount ?? 0) > 0;
   const statusText = validation.spec
     ? hasSkipped
       ? '有效数据仍可插入，有问题的行会被跳过。'
@@ -873,10 +1861,36 @@ export function ChartBuilderModal({ open, onOpenChange, onInsert }: ChartBuilder
                       onUpdateName={(value) => updateSeriesName(0, value)}
                       onUpdateValue={(value) => updateCategoryValue(0, 0, value)}
                     />
+                  ) : isMatrix ? (
+                    <MatrixEditor
+                      draft={draft as MatrixDraft}
+                      onLabelChange={updateMatrixLabel}
+                      onCellChange={updateMatrixCell}
+                      onSeriesNameChange={updateSeriesName}
+                      onAddRow={addCategoryRow}
+                      onRemoveRow={removeCategoryRow}
+                      onAddSeries={addSeries}
+                      onRemoveSeries={removeSeries}
+                    />
+                  ) : isNetwork ? (
+                    <NetworkEditor
+                      draft={draft as NetworkDraft}
+                      isSankey={subtype.type === 'sankey'}
+                      onNodeNameChange={updateNetworkNodeName}
+                      onNodeValueChange={updateNetworkNodeValue}
+                      onAddNode={addNetworkNode}
+                      onRemoveNode={removeNetworkNode}
+                      onLinkChange={updateNetworkLink}
+                      onAddLink={addNetworkLink}
+                      onRemoveLink={removeNetworkLink}
+                    />
                   ) : (
                     <CategoryEditor
                       draft={draft as CategoryDraft}
                       firstSeriesOnly={firstSeriesOnly}
+                      dateLabels={subtype.type === 'calendar'}
+                      labelTitle={categoryLabelTitle(subtype)}
+                      labelPlaceholder={(index) => categoryLabelPlaceholder(subtype, index)}
                       onLabelChange={updateCategoryLabel}
                       onValueChange={updateCategoryValue}
                       onSeriesNameChange={updateSeriesName}
@@ -1104,6 +2118,9 @@ const ScatterEditor: React.FC<ScatterEditorProps> = ({
 interface CategoryEditorProps {
   draft: CategoryDraft;
   firstSeriesOnly: boolean;
+  dateLabels: boolean;
+  labelTitle: string;
+  labelPlaceholder: (rowIndex: number) => string;
   onLabelChange: (rowIndex: number, value: string) => void;
   onValueChange: (seriesIndex: number, rowIndex: number, value: string) => void;
   onSeriesNameChange: (seriesIndex: number, value: string) => void;
@@ -1116,6 +2133,9 @@ interface CategoryEditorProps {
 const CategoryEditor: React.FC<CategoryEditorProps> = ({
   draft,
   firstSeriesOnly,
+  dateLabels,
+  labelTitle,
+  labelPlaceholder,
   onLabelChange,
   onValueChange,
   onSeriesNameChange,
@@ -1135,7 +2155,7 @@ const CategoryEditor: React.FC<CategoryEditorProps> = ({
                 scope="col"
                 className="w-[30%] px-1 pb-1 align-bottom text-jj-10-5 font-medium text-[var(--md-sys-color-on-surface-variant)]"
               >
-                标签
+                {labelTitle}
               </th>
               {visibleSeries.map((item, seriesIndex) => (
                 <th key={item.id} scope="col" className="px-0 pb-1 font-medium">
@@ -1175,10 +2195,23 @@ const CategoryEditor: React.FC<CategoryEditorProps> = ({
                   <input
                     type="text"
                     value={label}
-                    placeholder={`类别 ${rowIndex + 1}`}
+                    placeholder={labelPlaceholder(rowIndex)}
                     aria-label={`第 ${rowIndex + 1} 行标签`}
+                    aria-invalid={
+                      dateLabels &&
+                      label.trim() !== '' &&
+                      !parseChartCalendarDate(label.trim())
+                        ? true
+                        : undefined
+                    }
                     onChange={(event) => onLabelChange(rowIndex, event.target.value)}
-                    className={`${INPUT_CELL_CLASS} ${INPUT_VALID_BORDER}`}
+                    className={`${INPUT_CELL_CLASS} ${
+                      dateLabels &&
+                      label.trim() !== '' &&
+                      !parseChartCalendarDate(label.trim())
+                        ? INPUT_INVALID_BORDER
+                        : INPUT_VALID_BORDER
+                    }`}
                   />
                 </td>
                 {visibleSeries.map((item, seriesIndex) => {
@@ -1316,6 +2349,438 @@ const GaugeEditor: React.FC<GaugeEditorProps> = ({
           />
         </label>
       </div>
+    </div>
+  );
+};
+
+interface MatrixEditorProps {
+  draft: MatrixDraft;
+  onLabelChange: (rowIndex: number, value: string) => void;
+  onCellChange: (
+    seriesIndex: number,
+    rowIndex: number,
+    fieldIndex: number,
+    value: string,
+  ) => void;
+  onSeriesNameChange: (seriesIndex: number, value: string) => void;
+  onAddRow: () => void;
+  onRemoveRow: (rowIndex: number) => void;
+  onAddSeries: () => void;
+  onRemoveSeries: (seriesIndex: number) => void;
+}
+
+/**
+ * Candlestick / boxplot rows need several numeric columns per category. The
+ * header cells, label cells and inputs share one explicit CSS grid so every
+ * field (and the delete button) stays aligned, even when a series is added.
+ * The column captions are real rendered cells, not screen-reader-only text.
+ */
+const MatrixEditor: React.FC<MatrixEditorProps> = ({
+  draft,
+  onLabelChange,
+  onCellChange,
+  onSeriesNameChange,
+  onAddRow,
+  onRemoveRow,
+  onAddSeries,
+  onRemoveSeries,
+}) => {
+  const type = findChartSubtype(draft.subtypeId).type;
+  const fields = matrixFieldsForType(type);
+  const fieldCount = fields.length;
+  const isCandlestick = type === 'candlestick';
+  const numericColumnCount = draft.series.length * fieldCount;
+  const deleteColumn = 2 + numericColumnCount;
+  const gridTemplateColumns = `minmax(84px, 1.1fr) ${Array.from(
+    { length: numericColumnCount },
+    () => 'minmax(56px, 1fr)',
+  ).join(' ')} 2rem`;
+  const labelTitle = isCandlestick ? '日期 / 时段' : '类别';
+  const labelPlaceholder = isCandlestick ? '日期或时段' : '类别名称';
+  const sampleValues = isCandlestick
+    ? ['68', '70', '67', '71']
+    : ['60', '64', '70', '73', '80'];
+
+  return (
+    <div className="space-y-2">
+      <div className="overflow-x-auto rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)]/60 p-2">
+        <div
+          role="group"
+          aria-label={isCandlestick ? 'K线数据表' : '箱线数据表'}
+          className="grid min-w-[500px] items-center gap-x-2 gap-y-1"
+          style={{ gridTemplateColumns }}
+        >
+          <div
+            className="self-end px-1 pb-1 text-jj-10-5 font-medium text-[var(--md-sys-color-on-surface-variant)]"
+            style={{ gridColumn: 1, gridRow: '1 / span 2' }}
+          >
+            {labelTitle}
+          </div>
+          {draft.series.map((series, seriesIndex) => {
+            const startColumn = 2 + seriesIndex * fieldCount;
+            return (
+              <div
+                key={series.id}
+                className="flex min-w-0 items-center gap-1"
+                style={{ gridColumn: `${startColumn} / span ${fieldCount}`, gridRow: 1 }}
+              >
+                <input
+                  type="text"
+                  value={series.name}
+                  maxLength={30}
+                  placeholder={`系列 ${seriesIndex + 1}`}
+                  aria-label={`系列 ${seriesIndex + 1} 名称`}
+                  onChange={(event) => onSeriesNameChange(seriesIndex, event.target.value)}
+                  className={SERIES_NAME_CLASS}
+                />
+                {draft.series.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => onRemoveSeries(seriesIndex)}
+                    title={`删除系列 ${seriesIndex + 1}`}
+                    aria-label={`删除系列 ${seriesIndex + 1}`}
+                    className={DELETE_BUTTON_CLASS}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+          {draft.series.flatMap((series, seriesIndex) =>
+            fields.map((field, fieldIndex) => (
+              <div
+                key={`${series.id}-header-${fieldIndex}`}
+                title={field.hint}
+                className="px-1 pb-0.5 text-jj-10-5 font-medium text-[var(--md-sys-color-on-surface-variant)]"
+                style={{
+                  gridColumn: 2 + seriesIndex * fieldCount + fieldIndex,
+                  gridRow: 2,
+                }}
+              >
+                {field.label}
+              </div>
+            )),
+          )}
+          <div
+            aria-hidden="true"
+            style={{ gridColumn: deleteColumn, gridRow: '1 / span 2' }}
+          />
+          {draft.labels.map((label, rowIndex) => (
+            <Fragment key={`matrix-row-${rowIndex}`}>
+              <input
+                type="text"
+                value={label}
+                maxLength={24}
+                placeholder={labelPlaceholder}
+                aria-label={`第 ${rowIndex + 1} 行标签`}
+                onChange={(event) => onLabelChange(rowIndex, event.target.value)}
+                className={`${INPUT_CELL_CLASS} ${INPUT_VALID_BORDER}`}
+                style={{ gridColumn: 1, gridRow: rowIndex + 3 }}
+              />
+              {draft.series.flatMap((series, seriesIndex) => {
+                const rawCells = fields.map((_, fieldIndex) =>
+                  String(series.cells[rowIndex]?.[fieldIndex] ?? ''),
+                );
+                const relationInvalid = matrixRelationInvalid(type, rawCells);
+                return rawCells.map((raw, fieldIndex) => {
+                  const trimmed = raw.trim();
+                  const syntaxInvalid =
+                    trimmed !== '' && !Number.isFinite(Number(trimmed));
+                  const invalid = syntaxInvalid || relationInvalid;
+                  return (
+                    <input
+                      key={`${series.id}-${rowIndex}-${fieldIndex}`}
+                      type="text"
+                      inputMode="decimal"
+                      value={raw}
+                      placeholder={sampleValues[fieldIndex]}
+                      aria-label={`第 ${rowIndex + 1} 行 ${
+                        series.name.trim() || `系列 ${seriesIndex + 1}`
+                      } ${fields[fieldIndex].label}`}
+                      aria-invalid={invalid ? true : undefined}
+                      onChange={(event) =>
+                        onCellChange(
+                          seriesIndex,
+                          rowIndex,
+                          fieldIndex,
+                          event.target.value,
+                        )
+                      }
+                      className={`${INPUT_CELL_CLASS} ${
+                        invalid ? INPUT_INVALID_BORDER : INPUT_VALID_BORDER
+                      }`}
+                      style={{
+                        gridColumn: 2 + seriesIndex * fieldCount + fieldIndex,
+                        gridRow: rowIndex + 3,
+                      }}
+                    />
+                  );
+                });
+              })}
+              <button
+                type="button"
+                onClick={() => onRemoveRow(rowIndex)}
+                disabled={draft.labels.length <= 1}
+                title={
+                  draft.labels.length <= 1
+                    ? '至少保留一行数据'
+                    : `删除第 ${rowIndex + 1} 行`
+                }
+                aria-label={`删除第 ${rowIndex + 1} 行`}
+                className={DELETE_BUTTON_CLASS}
+                style={{ gridColumn: deleteColumn, gridRow: rowIndex + 3 }}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            </Fragment>
+          ))}
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" onClick={onAddRow} className={ADD_BUTTON_CLASS}>
+          <Plus className="h-3.5 w-3.5" />
+          添加一行
+        </button>
+        <button type="button" onClick={onAddSeries} className={ADD_BUTTON_CLASS}>
+          <Plus className="h-3.5 w-3.5" />
+          添加系列
+        </button>
+      </div>
+    </div>
+  );
+};
+
+interface NetworkEditorProps {
+  draft: NetworkDraft;
+  isSankey: boolean;
+  onNodeNameChange: (nodeId: string, value: string) => void;
+  onNodeValueChange: (nodeId: string, value: string) => void;
+  onAddNode: () => void;
+  onRemoveNode: (nodeId: string) => void;
+  onLinkChange: (linkId: string, field: 'sourceId' | 'targetId' | 'value', value: string) => void;
+  onAddLink: () => void;
+  onRemoveLink: (linkId: string) => void;
+}
+
+/**
+ * Structured node / link editor shared by graph and sankey charts. Links
+ * reference node ids (not names) so renaming a node keeps its edges, and the
+ * source/target selects only offer nodes that actually exist.
+ */
+const NetworkEditor: React.FC<NetworkEditorProps> = ({
+  draft,
+  isSankey,
+  onNodeNameChange,
+  onNodeValueChange,
+  onAddNode,
+  onRemoveNode,
+  onLinkChange,
+  onAddLink,
+  onRemoveLink,
+}) => {
+  const nameCounts = new Map<string, number>();
+  for (const node of draft.nodes) {
+    const name = node.name.trim();
+    if (name) nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
+  }
+  const nodeIds = new Set(draft.nodes.map((node) => node.id));
+  return (
+    <div className="space-y-3">
+      <section className="space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <div className="text-jj-10-5 font-medium text-[var(--md-sys-color-on-surface-variant)]">
+            节点
+          </div>
+          <span className="text-jj-10 text-[var(--md-sys-color-on-surface-variant)]">
+            共 {draft.nodes.length} 个
+          </span>
+        </div>
+        <div className="rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)]/60 p-2">
+          <div
+            role="group"
+            aria-label="节点列表"
+            className={`grid items-center gap-2 ${
+              isSankey
+                ? 'grid-cols-[minmax(0,1fr)_2rem]'
+                : 'grid-cols-[minmax(0,1fr)_minmax(72px,0.6fr)_2rem]'
+            }`}
+          >
+            <span className="px-1 pb-0.5 text-jj-10-5 text-[var(--md-sys-color-on-surface-variant)]">
+              节点名称
+            </span>
+            {!isSankey && (
+              <span className="px-1 pb-0.5 text-jj-10-5 text-[var(--md-sys-color-on-surface-variant)]">
+                节点值（可选）
+              </span>
+            )}
+            <span aria-hidden="true" className="h-4" />
+            {draft.nodes.map((node, nodeIndex) => {
+              const trimmedName = node.name.trim();
+              const duplicateName =
+                trimmedName !== '' && (nameCounts.get(trimmedName) ?? 0) > 1;
+              const rawValue = node.value.trim();
+              const valueInvalid =
+                !isSankey && rawValue !== '' && !Number.isFinite(Number(rawValue));
+              return (
+                <Fragment key={node.id}>
+                  <input
+                    type="text"
+                    value={node.name}
+                    maxLength={30}
+                    placeholder={`节点 ${nodeIndex + 1}`}
+                    aria-label={`节点 ${nodeIndex + 1} 名称`}
+                    aria-invalid={duplicateName ? true : undefined}
+                    onChange={(event) => onNodeNameChange(node.id, event.target.value)}
+                    className={`${INPUT_CELL_CLASS} ${
+                      duplicateName ? INPUT_INVALID_BORDER : INPUT_VALID_BORDER
+                    }`}
+                  />
+                  {!isSankey && (
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={node.value}
+                      placeholder="可选"
+                      aria-label={`节点 ${nodeIndex + 1} 数值（可选）`}
+                      aria-invalid={valueInvalid ? true : undefined}
+                      onChange={(event) => onNodeValueChange(node.id, event.target.value)}
+                      className={`${INPUT_CELL_CLASS} ${
+                        valueInvalid ? INPUT_INVALID_BORDER : INPUT_VALID_BORDER
+                      }`}
+                    />
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => onRemoveNode(node.id)}
+                    disabled={draft.nodes.length <= 1}
+                    title={
+                      draft.nodes.length <= 1
+                        ? '至少保留一个节点'
+                        : `删除节点 ${nodeIndex + 1}（同时删除它的链接）`
+                    }
+                    aria-label={`删除节点 ${nodeIndex + 1}`}
+                    className={DELETE_BUTTON_CLASS}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </Fragment>
+              );
+            })}
+          </div>
+          <button type="button" onClick={onAddNode} className={`${ADD_BUTTON_CLASS} mt-2`}>
+            <Plus className="h-3.5 w-3.5" />
+            添加节点
+          </button>
+        </div>
+      </section>
+
+      <section className="space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <div className="text-jj-10-5 font-medium text-[var(--md-sys-color-on-surface-variant)]">
+            链接（起点 → 终点 → 数值）
+          </div>
+          <span className="text-jj-10 text-[var(--md-sys-color-on-surface-variant)]">
+            共 {draft.links.length} 条
+          </span>
+        </div>
+        <div className="rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)]/60 p-2">
+          <div
+            role="group"
+            aria-label="链接列表"
+            className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(64px,0.6fr)_2rem] items-center gap-2"
+          >
+            <span className="px-1 pb-0.5 text-jj-10-5 text-[var(--md-sys-color-on-surface-variant)]">
+              起点
+            </span>
+            <span className="px-1 pb-0.5 text-jj-10-5 text-[var(--md-sys-color-on-surface-variant)]">
+              终点
+            </span>
+            <span className="px-1 pb-0.5 text-jj-10-5 text-[var(--md-sys-color-on-surface-variant)]">
+              {isSankey ? '流量（> 0）' : '权重（可选）'}
+            </span>
+            <span aria-hidden="true" className="h-4" />
+            {draft.links.length === 0 && (
+              <p className="col-span-4 px-1 py-1.5 text-jj-10-5 leading-snug text-[var(--md-sys-color-on-surface-variant)]">
+                还没有链接，点击「添加链接」连接两个节点。
+              </p>
+            )}
+            {draft.links.map((link, linkIndex) => {
+              const raw = link.value.trim();
+              const numeric = Number(raw);
+              const valueInvalid =
+                raw !== '' && (!Number.isFinite(numeric) || (isSankey && numeric <= 0));
+              const sourceMissing = !nodeIds.has(link.sourceId);
+              const targetMissing = !nodeIds.has(link.targetId);
+              return (
+                <Fragment key={link.id}>
+                  <select
+                    value={link.sourceId}
+                    aria-label={`第 ${linkIndex + 1} 条链接的起点`}
+                    aria-invalid={sourceMissing ? true : undefined}
+                    onChange={(event) =>
+                      onLinkChange(link.id, 'sourceId', event.target.value)
+                    }
+                    className={`${INPUT_CELL_CLASS} ${
+                      sourceMissing ? INPUT_INVALID_BORDER : INPUT_VALID_BORDER
+                    }`}
+                  >
+                    {sourceMissing && <option value={link.sourceId}>请选择节点</option>}
+                    {draft.nodes.map((node, nodeIndex) => (
+                      <option key={node.id} value={node.id}>
+                        {node.name.trim() || `未命名节点 ${nodeIndex + 1}`}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={link.targetId}
+                    aria-label={`第 ${linkIndex + 1} 条链接的终点`}
+                    aria-invalid={targetMissing ? true : undefined}
+                    onChange={(event) =>
+                      onLinkChange(link.id, 'targetId', event.target.value)
+                    }
+                    className={`${INPUT_CELL_CLASS} ${
+                      targetMissing ? INPUT_INVALID_BORDER : INPUT_VALID_BORDER
+                    }`}
+                  >
+                    {targetMissing && <option value={link.targetId}>请选择节点</option>}
+                    {draft.nodes.map((node, nodeIndex) => (
+                      <option key={node.id} value={node.id}>
+                        {node.name.trim() || `未命名节点 ${nodeIndex + 1}`}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={link.value}
+                    placeholder={isSankey ? '流量' : '可选'}
+                    aria-label={`第 ${linkIndex + 1} 条链接的${isSankey ? '流量' : '权重'}`}
+                    aria-invalid={valueInvalid ? true : undefined}
+                    onChange={(event) => onLinkChange(link.id, 'value', event.target.value)}
+                    className={`${INPUT_CELL_CLASS} ${
+                      valueInvalid ? INPUT_INVALID_BORDER : INPUT_VALID_BORDER
+                    }`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => onRemoveLink(link.id)}
+                    title={`删除第 ${linkIndex + 1} 条链接`}
+                    aria-label={`删除第 ${linkIndex + 1} 条链接`}
+                    className={DELETE_BUTTON_CLASS}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </Fragment>
+              );
+            })}
+          </div>
+          <button type="button" onClick={onAddLink} className={`${ADD_BUTTON_CLASS} mt-2`}>
+            <Plus className="h-3.5 w-3.5" />
+            添加链接
+          </button>
+        </div>
+      </section>
     </div>
   );
 };

@@ -1,4 +1,8 @@
-import { CHART_TYPES, type ChartSpec } from '@/utils/chartTemplates';
+import {
+  CHART_TYPES,
+  parseChartCalendarDate,
+  type ChartSpec,
+} from '@/utils/chartTemplates';
 
 export type DiagramKind = 'flowchart' | 'chart';
 
@@ -167,7 +171,100 @@ function numericSeriesData(data: unknown): number[] {
   return data.map((value) => (Array.isArray(value) ? finiteNumber(value[1]) : finiteNumber(value)));
 }
 
-function buildChartOption(
+/** Numeric tuple rows (candlestick OHLC / boxplot five-number summary). */
+function chartTupleData(data: unknown, tupleLength: number): number[][] {
+  if (!Array.isArray(data)) return [];
+  const rows: number[][] = [];
+  for (const value of data) {
+    if (!Array.isArray(value) || value.length < tupleLength) continue;
+    const tuple = value.slice(0, tupleLength).map((cell) => Number(cell));
+    if (tuple.every((cell) => Number.isFinite(cell))) rows.push(tuple);
+  }
+  return rows;
+}
+
+interface NormalizedChartLink {
+  source: string;
+  target: string;
+  value?: number;
+}
+
+function normalizeChartLinks(raw: unknown, chartName: string): NormalizedChartLink[] {
+  if (raw == null) return [];
+  if (!Array.isArray(raw)) {
+    throw new Error(`${chartName}的 links 必须是数组：[{ source, target, value? }]`);
+  }
+  return raw.map((item, index) => {
+    if (!item || typeof item !== 'object') {
+      throw new Error(`${chartName}的第 ${index + 1} 条链接格式无效，应为 { source, target, value? }`);
+    }
+    const row = item as { source?: unknown; target?: unknown; value?: unknown };
+    const source = String(row.source ?? '').trim();
+    const target = String(row.target ?? '').trim();
+    if (!source || !target) {
+      throw new Error(`${chartName}的第 ${index + 1} 条链接缺少 source 或 target`);
+    }
+    let value: number | undefined;
+    if (row.value !== undefined && row.value !== null && row.value !== '') {
+      value = Number(row.value);
+      if (!Number.isFinite(value)) {
+        throw new Error(`${chartName}的第 ${index + 1} 条链接 value 不是有效数字`);
+      }
+    }
+    return value === undefined ? { source, target } : { source, target, value };
+  });
+}
+
+function assertSankeyAcyclic(links: NormalizedChartLink[]): void {
+  const adjacency = new Map<string, string[]>();
+  for (const link of links) {
+    const next = adjacency.get(link.source);
+    if (next) next.push(link.target);
+    else adjacency.set(link.source, [link.target]);
+  }
+  const state = new Map<string, 1 | 2>();
+  const hasCycle = (node: string): boolean => {
+    const current = state.get(node);
+    if (current === 1) return true;
+    if (current === 2) return false;
+    state.set(node, 1);
+    for (const next of adjacency.get(node) ?? []) {
+      if (hasCycle(next)) return true;
+    }
+    state.set(node, 2);
+    return false;
+  };
+  for (const node of adjacency.keys()) {
+    if (hasCycle(node)) {
+      throw new Error('桑基图的 links 不能包含循环（需为有向无环图）');
+    }
+  }
+}
+
+function formatCalendarIso(date: Date): string {
+  const year = String(date.getFullYear()).padStart(4, '0');
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+/**
+ * Calendar heatmaps read best when the calendar covers whole months even if
+ * the data only fills a few days. Expand the min/max data dates to the first
+ * and last day of their months (multi-month and multi-year ranges work too).
+ */
+function calendarMonthRange(firstIso: string, lastIso: string): [string, string] {
+  const first = parseChartCalendarDate(firstIso);
+  const last = parseChartCalendarDate(lastIso);
+  if (!first || !last) return [firstIso, lastIso];
+  const start = new Date(first.year, first.month - 1, 1);
+  start.setFullYear(first.year, first.month - 1, 1);
+  const end = new Date(last.year, last.month, 0);
+  end.setFullYear(last.year, last.month, 0);
+  return [formatCalendarIso(start), formatCalendarIso(end)];
+}
+
+export function buildChartOption(
   spec: ChartSpec,
   textColor: string,
   borderColor: string,
@@ -188,12 +285,32 @@ function buildChartOption(
     name: String(item?.name ?? `系列 ${index + 1}`),
     data: Array.isArray(item?.data) ? item.data : [],
   }));
-  const firstSeriesOnly = ['pie', 'gauge', 'funnel', 'treemap', 'sunburst'].includes(type);
+  const firstSeriesOnly = [
+    'pie',
+    'gauge',
+    'funnel',
+    'treemap',
+    'sunburst',
+    'tree',
+    'calendar',
+    'graph',
+    'sankey',
+  ].includes(type);
   const shownSeries = firstSeriesOnly ? series.slice(0, 1) : series;
+  const legendTypes = [
+    'bar',
+    'line',
+    'area',
+    'scatter',
+    'radar',
+    'heatmap',
+    'candlestick',
+    'boxplot',
+  ];
   const showLegend =
     type === 'pie' ||
     type === 'themeRiver' ||
-    (!firstSeriesOnly && shownSeries.length > 1);
+    (legendTypes.includes(type) && variant !== 'waterfall' && shownSeries.length > 1);
   const common: any = {
     backgroundColor: 'transparent',
     animation: false,
@@ -215,6 +332,430 @@ function buildChartOption(
       ? { bottom: 0, textStyle: { color: textColor, fontSize: 11 }, icon: 'roundRect' }
       : undefined,
   };
+  const axis = chartAxisStyle(textColor, borderColor);
+  const grid = {
+    left: 44,
+    right: 18,
+    top: spec.title ? 42 : 18,
+    bottom: showLegend ? 44 : 30,
+    containLabel: true,
+  };
+  const assertVariant = (allowed: string[]) => {
+    if (!allowed.includes(variant)) {
+      throw new Error(
+        `不支持的 ${type} 图表变体：${variant}（可用变体：${allowed.join(' / ')}）`,
+      );
+    }
+  };
+
+  if (type === 'candlestick' || type === 'boxplot') {
+    assertVariant(['basic']);
+    const tupleLength = type === 'candlestick' ? 4 : 5;
+    const tuplesBySeries = series.map((item) => chartTupleData(item.data, tupleLength));
+    if (!tuplesBySeries.some((data) => data.length > 0)) {
+      throw new Error(
+        type === 'candlestick'
+          ? 'K 线图需要每组数据为 [开盘, 收盘, 最低, 最高] 四元数值数组'
+          : '箱线图需要每组数据为 [最小值, Q1, 中位数, Q3, 最大值] 五元数值数组',
+      );
+    }
+    return {
+      ...common,
+      grid: { ...grid, bottom: showLegend ? 48 : 30 },
+      xAxis: { type: 'category', data: labels, boundaryGap: true, ...axis },
+      yAxis: { type: 'value', scale: true, ...axis },
+      series: series.map((item, index) => ({
+        name: item.name,
+        type,
+        data: tuplesBySeries[index],
+        ...(type === 'candlestick'
+          ? { barMaxWidth: 22 }
+          : { boxWidth: [10, 30], itemStyle: { borderColor: accentColor, borderWidth: 1.2 } }),
+      })),
+    };
+  }
+
+  if (type === 'graph') {
+    assertVariant(['basic', 'circular']);
+    const links = normalizeChartLinks(spec.links, '关系图');
+    const nodeNames: string[] = [];
+    const seenNodes = new Set<string>();
+    const addNode = (raw: unknown) => {
+      const name = String(raw ?? '').trim();
+      if (name && !seenNodes.has(name)) {
+        seenNodes.add(name);
+        nodeNames.push(name);
+      }
+    };
+    labels.forEach(addNode);
+    for (const link of links) {
+      addNode(link.source);
+      addNode(link.target);
+    }
+    if (nodeNames.length === 0) {
+      throw new Error('关系图至少需要一个节点：请在 labels 中提供节点名称，或提供 links 端点');
+    }
+    const first = shownSeries[0];
+    const rawValues = numericSeriesData(first.data);
+    const nodeValue = new Map<string, number>();
+    labels.forEach((raw, index) => {
+      const name = raw.trim();
+      if (!name || nodeValue.has(name)) return;
+      const value = rawValues[index];
+      nodeValue.set(name, typeof value === 'number' && value > 0 ? value : 0);
+    });
+    const maxNodeValue = Math.max(0, ...nodeNames.map((name) => nodeValue.get(name) ?? 0));
+    const positiveLinkValues = links
+      .map((link) => link.value)
+      .filter((value): value is number => typeof value === 'number' && value > 0);
+    const maxLinkValue = Math.max(0, ...positiveLinkValues);
+    const isCircular = variant === 'circular';
+    return {
+      ...common,
+      series: [
+        {
+          type: 'graph',
+          name: first.name,
+          layout: isCircular ? 'circular' : 'force',
+          data: nodeNames.map((name) => {
+            const value = nodeValue.get(name) ?? 0;
+            return {
+              name,
+              value,
+              symbolSize:
+                value > 0 && maxNodeValue > 0
+                  ? 12 + 20 * Math.sqrt(value / maxNodeValue)
+                  : 14,
+            };
+          }),
+          links: links.map((link) => ({
+            source: link.source,
+            target: link.target,
+            ...(typeof link.value === 'number' ? { value: link.value } : {}),
+            ...(typeof link.value === 'number' && link.value > 0 && maxLinkValue > 0
+              ? { lineStyle: { width: 1 + 3 * Math.sqrt(link.value / maxLinkValue) } }
+              : {}),
+          })),
+          left: 16,
+          right: 16,
+          top: spec.title ? 46 : 16,
+          bottom: 16,
+          roam: false,
+          draggable: true,
+          label: { show: true, position: 'right', color: textColor, fontSize: 11 },
+          labelLayout: { hideOverlap: true },
+          lineStyle: { color: 'source', opacity: 0.55, curveness: 0.16 },
+          emphasis: { focus: 'adjacency', lineStyle: { opacity: 0.9 } },
+          force: { repulsion: 210, edgeLength: [46, 110], gravity: 0.08, layoutAnimation: false },
+          circular: { rotateLabel: false },
+        },
+      ],
+    };
+  }
+
+  if (type === 'sankey') {
+    assertVariant(['basic', 'vertical']);
+    const links = normalizeChartLinks(spec.links, '桑基图');
+    if (links.length === 0) {
+      throw new Error('桑基图需要至少一条 links（source → target → value）');
+    }
+    links.forEach((link, index) => {
+      if (typeof link.value !== 'number' || !Number.isFinite(link.value) || link.value <= 0) {
+        throw new Error(`桑基图第 ${index + 1} 条链接的 value 必须为大于 0 的数值`);
+      }
+    });
+    assertSankeyAcyclic(links);
+    const nodeNames: string[] = [];
+    const seenNodes = new Set<string>();
+    const addNode = (raw: unknown) => {
+      const name = String(raw ?? '').trim();
+      if (name && !seenNodes.has(name)) {
+        seenNodes.add(name);
+        nodeNames.push(name);
+      }
+    };
+    labels.forEach(addNode);
+    for (const link of links) {
+      addNode(link.source);
+      addNode(link.target);
+    }
+    const vertical = variant === 'vertical';
+    return {
+      ...common,
+      series: [
+        {
+          type: 'sankey',
+          name: shownSeries[0].name,
+          left: 12,
+          right: vertical ? 12 : 104,
+          top: vertical ? (spec.title ? 58 : 26) : spec.title ? 46 : 14,
+          bottom: vertical ? 16 : 14,
+          orient: vertical ? 'vertical' : 'horizontal',
+          data: nodeNames.map((name) => ({ name })),
+          links: links.map((link) => ({
+            source: link.source,
+            target: link.target,
+            value: link.value,
+          })),
+          nodeWidth: 12,
+          nodeGap: 10,
+          nodeAlign: 'justify',
+          layoutIterations: 32,
+          draggable: false,
+          label: {
+            color: textColor,
+            fontSize: 11,
+            position: vertical ? 'top' : 'right',
+          },
+          itemStyle: { borderWidth: 0 },
+          lineStyle: { color: 'gradient', curveness: 0.5, opacity: 0.42 },
+          emphasis: { focus: 'adjacency' },
+        },
+      ],
+    };
+  }
+
+  if (type === 'tree') {
+    assertVariant(['basic', 'radial']);
+    const first = shownSeries[0];
+    const values = numericSeriesData(first.data);
+    const children = labels
+      .map((label, index) => ({
+        name: label.trim(),
+        value: Math.max(0, values[index] ?? 0),
+      }))
+      .filter((child) => child.name !== '');
+    if (children.length === 0) {
+      throw new Error('树图需要至少一个非空 labels 条目作为子节点');
+    }
+    const isRadial = variant === 'radial';
+    return {
+      ...common,
+      series: [
+        {
+          type: 'tree',
+          name: first.name,
+          data: [{ name: first.name || '根节点', children }],
+          layout: isRadial ? 'radial' : 'orthogonal',
+          orient: 'LR',
+          top: spec.title ? 46 : 20,
+          bottom: 16,
+          left: isRadial ? 64 : 78,
+          right: isRadial ? 64 : 104,
+          symbol: 'circle',
+          symbolSize: 8,
+          initialTreeDepth: -1,
+          expandAndCollapse: false,
+          roam: false,
+          lineStyle: { color: borderColor, width: 1.2, curveness: 0.5 },
+          itemStyle: { color: accentColor, borderColor, borderWidth: 1 },
+          label: {
+            show: true,
+            position: 'left',
+            verticalAlign: 'middle',
+            align: 'right',
+            color: textColor,
+            fontSize: 11,
+          },
+          leaves: {
+            label: {
+              show: true,
+              position: 'right',
+              verticalAlign: 'middle',
+              align: 'left',
+              color: textColor,
+              fontSize: 11,
+            },
+          },
+          emphasis: { focus: 'descendant' },
+        },
+      ],
+    };
+  }
+
+  if (type === 'parallel') {
+    assertVariant(['basic', 'smooth']);
+    if (labels.length < 2) {
+      throw new Error('平行坐标图至少需要 2 个维度（labels）');
+    }
+    const samples = series.map((item) => numericSeriesData(item.data).slice(0, labels.length));
+    return {
+      ...common,
+      parallelAxisDefault: {
+        type: 'value',
+        nameTextStyle: { color: textColor, fontSize: 11 },
+        axisLine: { lineStyle: { color: borderColor } },
+        axisTick: { show: false },
+        axisLabel: { color: textColor, fontSize: 9 },
+        splitLine: { show: false },
+      },
+      parallelAxis: labels.map((name, dim) => ({ dim, name, nameLocation: 'end' })),
+      parallel: {
+        left: 62,
+        right: 34,
+        top: spec.title ? 76 : 54,
+        bottom: 22,
+      },
+      series: [
+        {
+          type: 'parallel',
+          name: '平行坐标',
+          smooth: variant === 'smooth',
+          lineStyle: { width: 2, opacity: 0.65 },
+          emphasis: { lineStyle: { width: 4, opacity: 1 } },
+          data: samples,
+        },
+      ],
+    };
+  }
+
+  if (type === 'calendar') {
+    assertVariant(['basic']);
+    const first = shownSeries[0];
+    const values = numericSeriesData(first.data);
+    const points: Array<[string, number]> = [];
+    labels.forEach((label, index) => {
+      const date = parseChartCalendarDate(label);
+      if (!date) return;
+      points.push([date.iso, finiteNumber(values[index])]);
+    });
+    if (points.length === 0) {
+      throw new Error('日历图需要至少一行有效日期（YYYY-MM-DD）的数据');
+    }
+    const sortedDates = points.map((point) => point[0]).sort();
+    const range = calendarMonthRange(
+      sortedDates[0],
+      sortedDates[sortedDates.length - 1],
+    );
+    const numericValues = points.map((point) => point[1]);
+    const min = Math.min(...numericValues);
+    const max = Math.max(...numericValues);
+    return {
+      ...common,
+      calendar: {
+        range,
+        top: spec.title ? 52 : 24,
+        bottom: 46,
+        left: 24,
+        right: 14,
+        cellSize: 'auto',
+        orient: 'horizontal',
+        splitLine: { show: true, lineStyle: { color: borderColor, width: 1, opacity: 0.8 } },
+        itemStyle: { color: 'transparent', borderColor: borderColor, borderWidth: 0.5 },
+        dayLabel: { color: textColor, fontSize: 9, firstDay: 1, nameMap: 'ZH' },
+        monthLabel: { color: textColor, fontSize: 10, nameMap: 'ZH' },
+        yearLabel: { color: textColor, fontSize: 11 },
+      },
+      visualMap: {
+        min,
+        max: max === min ? min + 1 : max,
+        orient: 'horizontal',
+        left: 'center',
+        bottom: 2,
+        itemWidth: 10,
+        itemHeight: 120,
+        textStyle: { color: textColor, fontSize: 10 },
+        inRange: { color: [borderColor, accentColor] },
+      },
+      series: [
+        {
+          type: 'heatmap',
+          coordinateSystem: 'calendar',
+          name: first.name,
+          data: points,
+          label: { show: false },
+          itemStyle: { borderColor: borderColor, borderWidth: 0.5 },
+          emphasis: { itemStyle: { borderColor: textColor, borderWidth: 1 } },
+        },
+      ],
+    };
+  }
+
+  if (type === 'pictorialBar') {
+    assertVariant(['basic']);
+    return {
+      ...common,
+      grid,
+      xAxis: { type: 'category', data: labels, ...axis },
+      yAxis: { type: 'value', ...axis },
+      series: series.map((item) => ({
+        name: item.name,
+        type: 'pictorialBar',
+        data: numericSeriesData(item.data),
+        symbol: 'roundRect',
+        symbolRepeat: true,
+        symbolMargin: 1,
+        symbolSize: [14, 6],
+        symbolClip: true,
+        barMaxWidth: 26,
+        z: 3,
+      })),
+    };
+  }
+
+  if (type === 'bar' && (variant === 'polar' || variant === 'polarStacked')) {
+    const polarStacked = variant === 'polarStacked';
+    return {
+      ...common,
+      polar: { radius: ['12%', '66%'], center: ['50%', spec.title ? '56%' : '50%'] },
+      angleAxis: { type: 'category', data: labels, ...axis },
+      radiusAxis: { type: 'value', ...axis },
+      series: series.map((item) => ({
+        name: item.name,
+        type: 'bar',
+        coordinateSystem: 'polar',
+        data: numericSeriesData(item.data),
+        ...(polarStacked ? { stack: 'total' } : {}),
+        barMaxWidth: 24,
+      })),
+    };
+  }
+
+  if (type === 'bar' && variant === 'waterfall') {
+    const first = shownSeries[0];
+    const nums = numericSeriesData(first.data).slice(0, labels.length || undefined);
+    const placeholder: number[] = [];
+    const increments: Array<{ value: number; itemStyle: { color: string; opacity?: number } }> =
+      [];
+    let running = 0;
+    for (const value of nums) {
+      if (value >= 0) {
+        placeholder.push(running);
+        increments.push({ value, itemStyle: { color: accentColor } });
+        running += value;
+      } else {
+        running += value;
+        placeholder.push(running);
+        increments.push({ value: Math.abs(value), itemStyle: { color: accentColor, opacity: 0.45 } });
+      }
+    }
+    return {
+      ...common,
+      legend: undefined,
+      grid,
+      xAxis: { type: 'category', data: labels, ...axis },
+      yAxis: { type: 'value', ...axis },
+      series: [
+        {
+          name: '__placeholder__',
+          type: 'bar',
+          stack: 'total',
+          data: placeholder,
+          silent: true,
+          barMaxWidth: 44,
+          itemStyle: { color: 'transparent' },
+          emphasis: { disabled: true },
+        },
+        {
+          name: first.name,
+          type: 'bar',
+          stack: 'total',
+          data: increments,
+          barMaxWidth: 44,
+        },
+      ],
+    };
+  }
 
   if (type === 'pie') {
     const pieData = labels
@@ -476,15 +1017,6 @@ function buildChartOption(
       ],
     };
   }
-
-  const axis = chartAxisStyle(textColor, borderColor);
-  const grid = {
-    left: 44,
-    right: 18,
-    top: spec.title ? 42 : 18,
-    bottom: showLegend ? 44 : 30,
-    containLabel: true,
-  };
 
   if (type === 'scatter') {
     const isBubble = variant === 'bubble';

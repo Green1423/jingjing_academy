@@ -11,15 +11,40 @@ export const CHART_TYPES = [
   'treemap',
   'sunburst',
   'themeRiver',
+  'candlestick',
+  'boxplot',
+  'graph',
+  'sankey',
+  'tree',
+  'parallel',
+  'calendar',
+  'pictorialBar',
 ] as const;
 
 export type ChartType = (typeof CHART_TYPES)[number];
 
-export type ChartDatum = number | [number, number] | [number, number, number];
+/**
+ * A single datum. Numbers are used by the ordinary value series, tuples by
+ * scatter points (X/Y), bubble sizes and the candlestick (open, close, low,
+ * high) / boxplot (min, Q1, median, Q3, max) row grids.
+ */
+export type ChartDatum =
+  | number
+  | [number, number]
+  | [number, number, number]
+  | [number, number, number, number]
+  | [number, number, number, number, number];
 
 export interface ChartSeries {
   name: string;
   data: ChartDatum[];
+}
+
+/** A directed edge used by the graph and sankey families. */
+export interface ChartLink {
+  source: string;
+  target: string;
+  value?: number;
 }
 
 /**
@@ -27,6 +52,17 @@ export interface ChartSeries {
  * optional `variant` selects a presentation inside that family (horizontal
  * bars, stacked area, donut, rose pie, bubble scatter, ...). Legacy blocks
  * without `variant` keep working: type `area` means a line area chart.
+ *
+ * Newer families reuse the same shape:
+ * - candlestick / boxplot: each series row is a 4- or 5-number tuple, `labels`
+ *   holds the date / category for that row.
+ * - graph / sankey: `labels` are node names, `links` are directed edges and the
+ *   first series' values are optional node weights (graph symbol sizes).
+ * - tree: first series' name is the root, `labels` are child names and the
+ *   first series' values are leaf values.
+ * - parallel: `labels` are the dimensions, each series is one sample vector.
+ * - calendar: `labels` are YYYY-MM-DD dates and the first series holds the
+ *   per-day values of a calendar heatmap.
  */
 export interface ChartSpec {
   type: ChartType;
@@ -34,9 +70,43 @@ export interface ChartSpec {
   title?: string;
   labels?: string[];
   series: ChartSeries[];
+  /** Edges of graph / sankey charts (source → target, optional numeric weight). */
+  links?: ChartLink[];
   /** Gauge range (only used by type gauge). */
   min?: number;
   max?: number;
+}
+
+export interface ChartCalendarDate {
+  year: number;
+  month: number;
+  day: number;
+  iso: string;
+}
+
+/**
+ * Strict YYYY-MM-DD calendar-date parser shared by the builder's validation
+ * and the runtime (which skips invalid dates instead of handing garbage to
+ * ECharts' calendar coordinate system).
+ */
+export function parseChartCalendarDate(value: unknown): ChartCalendarDate | null {
+  if (typeof value !== 'string') return null;
+  const match = value.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (year < 1000 || month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const date = new Date(year, month - 1, day);
+  date.setFullYear(year, month - 1, day);
+  if (
+    date.getFullYear() !== year ||
+    date.getMonth() !== month - 1 ||
+    date.getDate() !== day
+  ) {
+    return null;
+  }
+  return { year, month, day, iso: `${match[1]}-${match[2]}-${match[3]}` };
 }
 
 export type ChartTemplateId =
@@ -188,6 +258,33 @@ export const CHART_CATEGORIES: ChartCategoryOption[] = [
         hint: '圆角顶部的简洁柱状图',
         type: 'bar',
         variant: 'rounded',
+      },
+      {
+        id: 'bar-pictorial',
+        label: '象形柱图',
+        hint: '用重复的小图形填充柱子，突出数量感',
+        type: 'pictorialBar',
+      },
+      {
+        id: 'bar-polar',
+        label: '极坐标柱状图',
+        hint: '类别排在圆周上，用柱体半径比较数值',
+        type: 'bar',
+        variant: 'polar',
+      },
+      {
+        id: 'bar-polar-stacked',
+        label: '极坐标堆叠柱状图',
+        hint: '在极坐标中堆叠多个系列，比较构成与总量',
+        type: 'bar',
+        variant: 'polarStacked',
+      },
+      {
+        id: 'bar-waterfall',
+        label: '瀑布图',
+        hint: '用累计增减展示每个阶段对总量的贡献',
+        type: 'bar',
+        variant: 'waterfall',
       },
     ],
   },
@@ -369,6 +466,125 @@ export const CHART_CATEGORIES: ChartCategoryOption[] = [
         label: '主题河流图',
         hint: '用流带宽度展示各系列随类别的变化',
         type: 'themeRiver',
+      },
+    ],
+  },
+  {
+    id: 'candlestick',
+    label: 'K线图',
+    hint: '用开盘、收盘、最低、最高展示行情或区间数据',
+    subtypes: [
+      {
+        id: 'candlestick-basic',
+        label: 'K线图',
+        hint: '每个日期一行，填写开盘、收盘、最低、最高四个价格',
+        type: 'candlestick',
+      },
+    ],
+  },
+  {
+    id: 'boxplot',
+    label: '箱线图',
+    hint: '用最小值、四分位数、最大值概括数据分布',
+    subtypes: [
+      {
+        id: 'boxplot-basic',
+        label: '箱线图',
+        hint: '每个类别一行，填写最小、下四分位、中位、上四分位、最大五列',
+        type: 'boxplot',
+      },
+    ],
+  },
+  {
+    id: 'graph',
+    label: '关系图',
+    hint: '展示节点以及节点之间的连接和权重',
+    subtypes: [
+      {
+        id: 'graph-force',
+        label: '力导向关系图',
+        hint: '节点按连接关系自动排布，可拖拽节点调整位置',
+        type: 'graph',
+      },
+      {
+        id: 'graph-circular',
+        label: '环形关系图',
+        hint: '节点沿圆周排布，适合观察整体连接结构',
+        type: 'graph',
+        variant: 'circular',
+      },
+    ],
+  },
+  {
+    id: 'sankey',
+    label: '桑基图',
+    hint: '展示流量在节点之间如何分配与流转',
+    subtypes: [
+      {
+        id: 'sankey-basic',
+        label: '桑基图',
+        hint: '从左向右展示流向，每条链接的流量需大于 0',
+        type: 'sankey',
+      },
+      {
+        id: 'sankey-vertical',
+        label: '纵向桑基图',
+        hint: '从上向下展示流向',
+        type: 'sankey',
+        variant: 'vertical',
+      },
+    ],
+  },
+  {
+    id: 'tree',
+    label: '树图',
+    hint: '用分支展示从属与层级关系',
+    subtypes: [
+      {
+        id: 'tree-basic',
+        label: '树图',
+        hint: '从左向右展开；系列名称是根节点，标签是子节点',
+        type: 'tree',
+      },
+      {
+        id: 'tree-radial',
+        label: '径向树图',
+        hint: '从中心向外辐射的层级树',
+        type: 'tree',
+        variant: 'radial',
+      },
+    ],
+  },
+  {
+    id: 'parallel',
+    label: '平行坐标',
+    hint: '用多条平行轴比较样本的多个维度',
+    subtypes: [
+      {
+        id: 'parallel-basic',
+        label: '平行坐标图',
+        hint: '每一行是一个维度，每个系列是一个样本的各维度取值',
+        type: 'parallel',
+      },
+      {
+        id: 'parallel-smooth',
+        label: '平滑平行坐标图',
+        hint: '用平滑曲线连接各维度，缓解折线交叉',
+        type: 'parallel',
+        variant: 'smooth',
+      },
+    ],
+  },
+  {
+    id: 'calendar',
+    label: '日历图',
+    hint: '在日历上按天展示数值的分布',
+    subtypes: [
+      {
+        id: 'calendar-basic',
+        label: '日历热力图',
+        hint: '每一行是一天：日期为 YYYY-MM-DD，填写当天数值',
+        type: 'calendar',
       },
     ],
   },

@@ -142,6 +142,7 @@ impl TeachingMode {
             Self::SlideStep => &[
                 "slide_create_deck",
                 "slide_upsert_block",
+                "slide_set_frame_notes",
                 "stage_read_slides",
                 "notebook_read_state",
                 "stage_point_and_say",

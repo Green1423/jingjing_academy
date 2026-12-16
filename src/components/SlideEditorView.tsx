@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { StickyNote } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import type { SlideBlock, SlideBlockContent } from '@/types/models';
+import { slideReadiness } from '@/utils/slideReadiness';
 import { type MarqueeRect } from '@/components/StageMarqueeOverlay';
 import { captureSlideRegionPng } from '@/utils/stageCapture';
 import { exportArtifactWithDialog } from '@/api/kernel';
@@ -105,6 +107,7 @@ export const SlideEditorView: React.FC = () => {
   const activeFrame = frames[safeFrameIdx];
   const selectedBlock = activeFrame?.blocks.find((b) => b.id === selectedBlockId) ?? null;
   const theme = SLIDE_THEMES[slideTheme];
+  const readiness = useMemo(() => slideReadiness(doc), [doc]);
 
   // AI focus-following, auto presentation entry, reveal-step sync and frame-index clamping.
   useSlidePlaybackSync({
@@ -121,6 +124,7 @@ export const SlideEditorView: React.FC = () => {
     setPresenting,
     setPresentRevealIdx,
     manualExitPresentRef,
+    slideReady: readiness.ready,
   });
 
   // Proportional ResizeObservers for the editor canvas and the fullscreen presentation overlay.
@@ -361,6 +365,14 @@ export const SlideEditorView: React.FC = () => {
         }}
         onExport={handleExport}
       />
+
+      {/* Slide 备课提示：只有整套 Slide 与每页讲稿都就绪后，Step 模式才允许开讲 / 自动进入放映 */}
+      {stepMode && !readiness.ready && (
+        <div className="no-print flex items-center justify-center gap-1.5 px-3 py-1.5 text-jj-11-5 font-medium bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-tertiary)] border-b border-[var(--md-sys-color-outline-variant)] shrink-0">
+          <StickyNote className="w-3.5 h-3.5 shrink-0" />
+          <span className="text-center leading-snug">{readiness.hint}</span>
+        </div>
+      )}
 
       {/* 3-Pane Slide Studio or Slide Grid Overview */}
       {overviewMode ? (

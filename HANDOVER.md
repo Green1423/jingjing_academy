@@ -1,12 +1,12 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 版本：0.1.11（`package.json` / `tauri.conf.json` / Cargo workspace 三处一致）
+> 当前版本：1.0.0-rc3（`package.json` / `tauri.conf.json` / Cargo workspace 三处一致；接手基线版本 0.1.11）
 > 生成日期：2026-12-15
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
 > 依据：源码通读 + 本机实际构建/测试验证；未做真机 UI、Android 安装包和真实模型调用的端到端验证。
 >
-> 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11–§21 与附录 B 为准。
+> 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11–§22 与附录 B 为准。
 
 ---
 
@@ -1006,6 +1006,65 @@ cargo +stable-x86_64-pc-windows-gnu test --workspace --locked
 - ChartBuilderModal 的 24 小类构建器均为表单数值数据（不提供任意 ECharts option JSON 编辑器；高级自定义仍可直接编辑 chart JSON 源码）。未包含需要关系网络数据的 graph/sankey 等更深类型；之后可按同一 `CHART_CATEGORIES`/`buildChartOption` 扩展。
 - 图表自带数据没有反解析回 builder（markdown JSON 为单一数据源；canvas 图卡仍可双击打开 NoteEditorModal 改 JSON）；Slide 图表/流程图是 text block 内的 fence（可继续在右侧 Markdown/LaTeX 编辑）。PPTX 导出原始 fence 的已知限制见 §21.2。
 - Slide 新 diagram 块默认 820×320 占 2×2 槽；若页面已有其他内容块仍可能碰撞，需要拖动或用右侧精确 X/Y 调整（默认仅避开 frame 标题带/页脚）。Light slide theme 的 Mermaid 用 default 主题（不再深色节点）；性能/第一次动态 import 仍参见 §19/§20。
+
+---
+
+## 22. 第十二轮：更多图表、Markdown 上下文插入、Step 全图/Slide 备课与 1.0.0-rc3（2026-12-16）
+
+### 22.1 图表构建器从 10 类 24 小类扩展为 17 类 39 小类
+- `CHART_TYPES` 在原 12 个 type 后新增 `candlestick / boxplot / graph / sankey / tree / parallel / calendar / pictorialBar`；`CHART_CATEGORIES` 新增 7 个大类（K线图 1、箱线图 1、关系图 2、桑基图 2、树图 2、平行坐标 2、日历图 1），并在柱状图下加 象形柱图 / 极坐标柱状图 / 极坐标堆叠柱状图 / 瀑布图 4 个小类（柱状图现 9 小类）。现有 39 小类全部在 `ChartBuilderModal` 里选大类→小类→编辑数据→实时预览。
+- 数据类型：`ChartDatum` 增加 4/5 元组；`ChartSpec` 新增可选 `links?: {source,target,value?}[]`（关系图/桑基图）。K线每行 开盘/收盘/最低/最高；箱线图每行 最小值/下四分位/中位/上四分位/最大；树图 `series[0].name` 为根、`labels` 为子节点；平行坐标 `labels` 为维度、每 series 一个样本；日历图 `labels` 必须为 `YYYY-MM-DD`（`parseChartCalendarDate` 严格解析，运行时跳过非法日期并报清晰错误）；象形柱图复用柱状数据。
+- 关系图/桑基图有专门的结构化「节点列表 + 连接列表」编辑器（起点/终点下拉、权重输入、增删节点/连接，改名保留连接，删除节点清掉相关连接；桑基图校验正权重、自环/环并禁用插入）。K线/箱线图使用真实表头矩阵（禁止 `sr-only`）并逐行校验 OHLC 范围 / 分位递增，违规行高亮跳过。图数据切换会尽量在 category/scatter/K线/箱线、graph↔sankey 之间转换。
+- `diagramRuntime.buildChartOption` 导出以便直测；所有新类型仍**不带 tooltip**。省略的官方类型：geo/map 与 lines（需要注册 GeoJSON/地理坐标数据）、custom（需可执行 renderItem，不能安全序列化进 chart JSON）、3D/GL（需 echarts-gl 插件）、词云等外部插件。`useCanvasCardCreation.CHART_TYPE_LABELS`、`markdownCompletions.ts` 的 chart type/variant 提示及 Rust 提示词（schemas + skills_seed 的通用/画布/笔记/Slide 描述）已同步为 20 个 type 与新字段说明。
+
+### 22.2 Markdown：定义优先的 Mermaid、上下文节点插入与同一图表构建器
+- `flowchartCatalog.ts` 六种模板全部改成「先声明节点类型+id+名称，再单独声明连接关系」。例如 process：
+  ```mermaid
+  flowchart TD
+      S([开始])
+      P[处理步骤]
+      E([结束])
+      S --> P
+      P --> E
+  ```
+  旧的内联 `S([开始]) --> P[处理步骤] --> E` 链式语法已移除（`buildFlowchartBlock` 的新模板影响画布/导图/Slide/代码提示）。
+- 新 `buildFlowchartNodeStatement(kind, existingSource)`：扫描节点声明里已占用的 id，生成不冲突的 id（P→P2→…）与单条节点定义。`NoteEditorView.insertFlowchartNode` 用 `detectFenceContext(draft, selectionStart)` 判断光标是否在 flowchart/mermaid 围栏**内容区**：在则只在光标/当前空行插入节点语句并沿用缩进，不新增 fence、不改已有连接；不在（或选中的是关闭 fence 行等非内容位置）则插完整 ```flowchart 代码块。Popover 底部 hint 在 MD 中说明此行为；画布/Slide 的节点选择行为不变。
+- **`ChartTemplatePopover.tsx` 已删除**；MD 工具栏的图表按钮（`ChartColumnBig`，title「插入图表」）改为打开与画布同一个 `ChartBuilderModal`，`insertChartSpec` 把当前 spec JSON 包成 ```chart 围栏插到光标，关闭 modal。MD 因此同样拥有 17 类 39 小类、数据表/网络编辑器和实时预览；不再有旧的 5 模板菜单。Markdown 源码控件仍走原有 `insertBlock`/autosave 同步。
+- 代码提示的类型列表已含 `candlestick/boxplot/graph/sankey/tree/parallel/calendar/pictorialBar` 全部新 type，新增 variant 提示 `polar/polarStacked/waterfall/circular/vertical/radial`。
+
+### 22.3 Step 体验：预想下一步、一键完成全图；Slide 先定稿讲稿再开讲
+- Canvas/Mindmap Step 模式控制条上方新增：
+  - **「预想下一步」chip**：切换 `config.prefetchNextStep`（沿用已有后端 1 步静默预取），`prefetchReady` 时显示「已预想下一步」并带 tooltip，开启但未就绪显示「预想下一步」，关闭显示「预想下一步 · 关」；所有 stage 仍保留后台预取逻辑，该 chip 只在 graph stages 展示。
+  - **「一键完成全图」**：仅 `stepMode + canvas|mindmap + !isCompletedNow` 出现；点击开启根级临时 `autoCompleteSteps`（不持久化、不进 viewState）。`StepAutoController` 在空闲无交互时复用与手动 Next 完全相同的 `sendPrompt(buildNextStepPrompt(doc), true, null)`，不等 TTS/阅读倒计时地自动逐 Step 推进，直到最终 Step / `lessonCompleted`，然后 toast「全图讲解已完成 ✓」。运行中按钮变「停止完成」（点击会停止生成并清标志）；`stopGeneration`、`exitStepMode`、stage/会话切换、卸载、handover/pending 都会停止或暂停；某轮结束没有新增 Step（错误/取消）只允许一轮然后停止并 toast「本轮未产出新的 Step…」，不会无限重试。它**不绕过**单卡/1~2 节点节奏护栏（所以「全图」是一键连续走完所有 Step，而非同一轮批量破坏节奏）。
+  - 新增 `src/utils/stepFlow.ts`（`getActiveStage` / `isGraphStepStage` / `isStepCompletedNow` / `buildNextStepPrompt`）供手动按钮与控制器共用提示词；`buildNextStepPrompt` 保持 Canvas 原文案；`setAutoCompleteSteps`/`autoCompleteSteps` 已加入 store 类型和初始 state。
+- **Slide 两阶段 preflight**（`src/utils/slideReadiness.ts`）：只有所有 frame 都是真实内容（非默认占位文案）且每一页 `notes` 都是非空、非占位讲稿（如 待补充/TODO/暂无…）才 `ready=true`；`hasLectureSteps = doc.steps.length>0`。
+  - `StepControlBar`：Slide 未 ready 时主按钮为 **「备课：生成 Slide 与讲稿」**，发 `buildSlidePrepPrompt`（明确只补全整套 Slide + 每页 notes，**本轮不要 stage_point_and_say / commit_step**，完成后等用户点击开始）；deck+notes 已 ready 但没有 lecture Step 时按钮为 **「开始讲解」**，发 `buildSlideStartPrompt`（从第1页第1个 block 开始，依据 notes 讲稿，每页 `commit_step`；最后一页 `isFinal:true`；本轮不重新生成整套 Slide）；已有 Step 后用正常下一步。Slide 未就绪时 AutoAdvance 按钮禁用、`StepAutoController` 不推进（live store 二次校验）；`useSlidePlaybackSync` 也只在 `slideReady` 时自动进放映。`SlideEditorView` 顶部显示 readiness 提示条；`SlideDeckProperties` 的备注改名「讲稿 (Speaker Notes)」并显示本页待补充/已就绪。
+  - Rust：`slide_create_deck` schema 增加 `frames[].notes`（完整口播讲稿，每页 120~260 字）并改成备课阶段提示；新工具 **`slide_set_frame_notes`**（`frameIndex`, `notes`，仅 `TeachingMode::SlideStep.allowed_tools()`）由 `dispatch_slide::set_frame_notes` 更新 `SlideFrame.notes`、校验空/占位/越界、bump revision、返回 CanvasMutated 与缺稿页码；`create_deck` 返回的讲稿检查/等待开讲提示已替换旧的「建完即讲」文案。`teach-slide-step` 及 `open_teaching_stage` / kernel-prompt 教学节奏 / visual_feedback 自检提示同步为两阶段；slide 的图表/流程图（```chart / ```flowchart 围栏）说明保留并扩展到所有新 chart types。
+  - 真实模型端到端仍未在本轮跑：上述两步真实行为依赖 LLM 遵守工具提示与前端门控；mock/状态机验证通过。
+
+### 22.4 Android 导出 read-only filesystem 修复（真机验证通过）
+- 根因：`tauri-plugin-dialog` 的 Android `save()` 经 `ACTION_CREATE_DOCUMENT` 返回的是 `content://…` URI（DialogPlugin 把 intent.data.toString() 给前端），而 `export_artifact` / `export_notebook_file` 以前把它当 `PathBuf` 做 `create_dir_all` + `std::fs::write`，必然报只读文件系统。
+- `src-tauri/Cargo.toml` 增加 `tauri-plugin-fs = "2"`（锁文件复用已有 2.8.0），`src-tauri/src/lib.rs` 注册 `.plugin(tauri_plugin_fs::init())`；新辅助 `is_content_uri` / `write_export_to_path` / `write_export_to_content_uri` / `write_export_bytes(app, output_path, bytes)`。普通路径仍走 `std::fs::write`；Android `content://` 用 `tauri::Url` + `app.fs().open(FilePath::Url(url), OpenOptions{read:false,write:true,truncate:true,create:false})` 得到 FD 后 `write_all`+flush（Android API `wt` 模式）。`export_artifact` 的 pptx/xmind/mm/excalidraw/svg/mmd 与 `export_notebook_file` 的 ZIP 全部经此路由；两命令新增 Tauri 注入的 `app: AppHandle`，前端 invoke 参数不变。fs 插件未授予前端 ACL 权限，不影响安全范围；3 个 Rust 单测覆盖 URI scheme 判定/普通路径/错误上下文。
+- **真机 smoke（OPD2404 / com.jingjing.academy 1.0.0-rc3）**：在 Hub 点「导出」→ ColorOS 文件选择器 → 选择 Documents → 保存成功，`/sdcard/Documents/习近平新时代中国特色社会主义思想概论 · 教材精读（导论+17章）.jingjing-noteboo.zip`（42,072,066 B）出现；`adb pull` 到 `.tmp/android-export-rc3.zip` 后用 `ZipFile` 打开成功，包含 `manifest.json`、`canvas.json`、`notes` 及 PDF 附件等；logcat 的 MediaProvider 记录 `mode = wt` 打开 `content://media/external/file/624`。这说明真实 Android content URI 写入与 notebook ZIP 导出已不再报 read-only filesystem。
+- 仍存在的对称限制：`import_notebook_file`（以及其它走 std::fs 的 Android 文件导入）仍把 content URI 当路径，本轮未改；`import_study_files` 若由 dialog 返回 content URI 也有同类风险。另行发版时可用同一 fs 插件读取 `content://` 修复。平板导出的文件已保留在设备 Documents，不进入仓库。
+
+### 22.5 rc3 验证
+- `pnpm exec tsc --noEmit` → 0；`pnpm build` → 成功（仅既有 chunk-size 警告）。
+- `cargo check --workspace --locked --tests` → 0 warning；`cargo test --workspace --locked` → **108 passed / 0 failed / 2 ignored**（rc2 104 + Android 导出 3 + `slide_set_frame_notes` 1；两个 ignored 仍是 Edge TTS 联网测试）。
+- 独立 Playwright headless（Vite dev 1420，非 Tauri）：Canvas ChartBuilderModal **17 大类 39 小类逐一选择，预览全部 `data-jj-state=ready` 且 `<svg>` 存在（39/39）**；`ChartBuilderModal` 无「加载模板」；MD 工具栏「插入图表」打开同一 dialog（17 类，9 个柱状子类），选默认柱状插入后 textarea 得到 ```chart 且 JSON type=bar、预览 ready。流程图：空白处插入得到定义优先的 ```flowchart 块（无内联链式箭头）；光标在 fence 内容区时选「判定」只在块内插入 `D{条件判断?}`，fence 数量保持 1；再插一次得到 `D2{条件判断?}` 不冲突。Step：Canvas 显示「预想下一步」与「一键完成全图」；mock sendPrompt 追加 3 个 Step 后自动循环 3 次（首次「开始真实单步讲解 Step 1…」、随后「继续下一步…」）并自动停下、`autoCompleteSteps=false`、toast「全图讲解已完成 ✓」；mock 一轮无新增 Step 时只调用 1 次并停止。Slide：默认占位 deck 显示「备课：生成 Slide 与讲稿」且无一键完成；填入真实 frame+notes 后变「开始讲解」，开始讲解后再有 Step 恢复下一步。脚本在 `.tmp/pw-chartbuilder-rc3-all.mjs`、`.tmp/pw-md-flow-context.mjs`、`.tmp/pw-step-md-rc3.mjs` 等。
+- Android：`pnpm tauri android build --target aarch64 --apk --ci` 成功（crate-type 临时 `["staticlib","cdylib","rlib"]`，成功后已还原 `["rlib"]`）；`adb -s 407a2949 install -r release\鲸鲸大学堂_1.0.0-rc3_arm64.apk` → Success；aapt/dumpsys：package `com.jingjing.academy`、versionName **1.0.0-rc3**、versionCode **1000000**、minSdk 24、targetSdk 37、lastUpdateTime 2026-12-16 09:14:07；并完成上述真机导出。
+- Windows：`pnpm tauri build --no-bundle` 成功生成 `jingjing-academy.exe`；本机 rc3 便携 exe 启动再次被 Windows SmartScreen 弹层拦截（与 rc2 相同），已清掉 smartscreen/CHXSmartScreen，未完成 rc3 的窗口级视觉 smoke；zip 内 exe/loader/说明哈希正确。Linux：WSL `JingjingBuild` 交叉构建 deb 成功，dpkg 元数据校验；未在真实 ARM64 Linux 设备运行。真实 LLM/预取/语音 TTS 端到端未回归（已在前几轮说明）。
+
+### 22.6 1.0.0-rc3 产物（2026-12-16，release/ 被 gitignore）
+- `鲸鲸大学堂_1.0.0-rc3_x64_portable.zip` — **18,728,213 B**；SHA256 `76BC4965C288174DE73FF8769BA2B560E4E051AFFA07AD58992D9D36E700C527`；条目仅 `鲸鲸大学堂.exe`（49,012,913 B；SHA256 `6E1F303DA03343206AC3EBE8140965BF700962B6476A78FC1BAF06F838921703`）、`WebView2Loader.dll`（160,880 B）、`使用说明.txt`（1,148 B，版本文本 rc3）。release 同时保留解压态 rc3 exe/dll/说明（与 staging 相同哈希）。rc2 的 zip/deb/apk 及解压态文件已归档到 `.tmp/release-rc2-archive/`。
+- `JingjingAcademy_1.0.0-rc3_arm64.deb` — **17,255,158 B**；SHA256 `AE708B196A52B415CD6BBF9BC38F8A5B627D095771119A7536BD2AA0E8CA14D7`；dpkg `Package=jingjing-academy`, `Version=1.0.0-rc3`, `Architecture=arm64`；ELF aarch64（未实机运行）。
+- `鲸鲸大学堂_1.0.0-rc3_arm64.apk` — **75,374,286 B**；SHA256 `C1E589AEBCD2E099D425BB97F2D8DB8D737FEC4CCFEF20BA1A6FE53CB4621320`；arm64-v8a universal、versionName 1.0.0-rc3 / versionCode 1000000、Android Debug 证书（正式分发需换 release key）；已覆盖安装到平板 OPD2404 并通过真机导出验证。
+- 构建日志：`.tmp/tauri-build-win-rc3.log`、`.tmp/tauri-build-android-rc3.log`、WSL `/root/rc3-linux-build.log`；Android 构建仍出现既有 Kotlin daemon 写 `.cargo` 警告后 fallback 成功（plugin fs 的 Android `.tauri/tauri-api` 预拷贝 workaround 继续生效）。
+
+### 22.7 rc3 已知限制 / 后续
+- 图表未集成地图/路径图（无 geo 数据）、custom renderItem（不安全/不可序列化）、3D/GL/词云等外部插件类型；graph/sankey 的节点值/链接数据编辑复杂，错误会在编辑器或运行时给出中文提示并阻止插入。图表仍以 chart JSON 为唯一数据源（不反解析 builder）；**PPTX 仍导出 raw fence**（§21.2 限制未变，PDF 打印/视觉返图含图）。
+- 一键完成全图依赖真实模型的每一步 commit_step；如果模型不调用 commit_step/无新 Step，会按一轮失败即停而不是绕过工具强行写图。预想下一步仍依赖既有后端预取与 `config.prefetchNextStep`。Slide 的 notes 是普通字符串，占位识别是启发式（空/常见占位词/短占位）；手动笔记可绕开 readiness UI 但按钮仍在 ready 前阻止发送 generic Next。
+- Android `import_notebook_file` 的 content URI 读取（对称问题）未修；Android 导出仅在 ColorOS 平板（OPD2404 Android 17）验证了 notebook ZIP，其余导出格式共用同一 helper 但未逐一在设备上点击。Windows rc3 窗口 smoke 被 SmartScreen 拦截，Linux ARM64 deb 未实机运行；真实模型/联网/语音端到端未回归。
 
 ---
 

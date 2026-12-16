@@ -92,6 +92,7 @@ export const createInitialState = (): AcademyStoreState => ({
   autoAdvanceStep:
     typeof window !== 'undefined' && window.localStorage.getItem('jj_auto_advance_step') === '1',
   autoAdvanceCountdownSec: null,
+  autoCompleteSteps: false,
   isTtsSpeaking: false,
   pendingApproval: null,
   pendingQuestion: null,

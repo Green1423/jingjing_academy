@@ -1,6 +1,7 @@
 import React from 'react';
 import { StickyNote } from 'lucide-react';
 import type { CanvasDocument, SlideFrame } from '@/types/models';
+import { isPlaceholderSpeakerNotes } from '@/utils/slideReadiness';
 import { SLIDE_THEMES, type SlideThemeId } from './slidePresets';
 
 interface SlideDeckPropertiesProps {
@@ -23,6 +24,7 @@ export const SlideDeckProperties: React.FC<SlideDeckPropertiesProps> = ({
   onSelectTheme,
   mutateDocument,
 }) => {
+  const notesMissing = activeFrame ? isPlaceholderSpeakerNotes(activeFrame.notes) : false;
   return (
     <div className="space-y-4 text-xs">
       <div className="font-semibold text-[var(--md-sys-color-on-surface)]">
@@ -75,10 +77,19 @@ export const SlideDeckProperties: React.FC<SlideDeckPropertiesProps> = ({
           <label className="block space-y-1">
             <span className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)] flex items-center gap-1">
               <StickyNote className="w-3 h-3" />
-              <span>演讲者备注 (Speaker Notes)</span>
+              <span>讲稿 (Speaker Notes)</span>
+              <span
+                className={`ml-auto text-jj-10-5 font-medium ${
+                  notesMissing
+                    ? 'text-[var(--md-sys-color-tertiary)]'
+                    : 'text-[var(--md-sys-color-mastery)]'
+                }`}
+              >
+                {notesMissing ? '本页待补充' : '本页已就绪'}
+              </span>
             </span>
             <textarea
-              rows={4}
+              rows={5}
               value={activeFrame.notes ?? ''}
               onChange={(e) => {
                 const notes = e.target.value;
@@ -92,9 +103,12 @@ export const SlideDeckProperties: React.FC<SlideDeckPropertiesProps> = ({
                   },
                 }));
               }}
-              placeholder="记录本页讲解口播要点或板书提醒（放映模式可按需展开）..."
+              placeholder="写下本页完整口播讲稿（120~260 字）… 讲解前需为每一页补齐讲稿，放映时可按需展开提词。"
               className="w-full p-2.5 rounded-xl bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] text-xs outline-none focus:border-[var(--md-sys-color-primary)] resize-y"
             />
+            <span className="block text-jj-10-5 text-[var(--md-sys-color-on-surface-variant)]">
+              Slide 模式下需先定稿整套 Slide 并为每一页写好讲稿，再开始讲解。
+            </span>
           </label>
         </>
       )}

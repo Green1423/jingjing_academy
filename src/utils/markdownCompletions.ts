@@ -796,7 +796,7 @@ const CHART_TOP_LEVEL_KEYS: ChartKeyDef[] = [
   {
     key: 'type',
     label: '"type"',
-    detail: '图表类型 · bar / line / area / pie / scatter / radar / gauge / funnel / heatmap / treemap / sunburst / themeRiver',
+    detail: '图表类型 · bar / line / pie / scatter / radar / gauge / funnel / heatmap / treemap / sunburst / themeRiver / candlestick / boxplot / graph / sankey / tree / parallel / calendar / pictorialBar',
     valueText: '"bar"',
     placeholder: 'bar',
   },
@@ -857,6 +857,14 @@ const CHART_TYPE_VALUES: ChartValueDef[] = [
   { value: '"treemap"', label: 'treemap', detail: '矩形树图', match: 'treemap', placeholder: 'treemap' },
   { value: '"sunburst"', label: 'sunburst', detail: '旭日图', match: 'sunburst', placeholder: 'sunburst' },
   { value: '"themeRiver"', label: 'themeRiver', detail: '主题河流图', match: 'themeRiver', placeholder: 'themeRiver' },
+  { value: '"candlestick"', label: 'candlestick', detail: 'K线图（OHLC）', match: 'candlestick', placeholder: 'candlestick' },
+  { value: '"boxplot"', label: 'boxplot', detail: '箱线图', match: 'boxplot', placeholder: 'boxplot' },
+  { value: '"graph"', label: 'graph', detail: '关系图（节点与链接）', match: 'graph', placeholder: 'graph' },
+  { value: '"sankey"', label: 'sankey', detail: '桑基图（流向与权重）', match: 'sankey', placeholder: 'sankey' },
+  { value: '"tree"', label: 'tree', detail: '树图', match: 'tree', placeholder: 'tree' },
+  { value: '"parallel"', label: 'parallel', detail: '平行坐标图', match: 'parallel', placeholder: 'parallel' },
+  { value: '"calendar"', label: 'calendar', detail: '日历热力图', match: 'calendar', placeholder: 'calendar' },
+  { value: '"pictorialBar"', label: 'pictorialBar', detail: '象形柱图', match: 'pictorial', placeholder: 'pictorialBar' },
 ];
 
 const CHART_VARIANT_VALUES: ChartValueDef[] = [
@@ -873,6 +881,12 @@ const CHART_VARIANT_VALUES: ChartValueDef[] = [
   { value: '"rose"', label: 'rose', detail: '南丁格尔玫瑰图', match: 'rose', placeholder: 'rose' },
   { value: '"bubble"', label: 'bubble', detail: '气泡图', match: 'bubble', placeholder: 'bubble' },
   { value: '"effect"', label: 'effect', detail: '涟漪散点图', match: 'effect', placeholder: 'effect' },
+  { value: '"polar"', label: 'polar', detail: '极坐标柱状图', match: 'polar', placeholder: 'polar' },
+  { value: '"polarStacked"', label: 'polarStacked', detail: '极坐标堆叠柱状图', match: 'polar', placeholder: 'polarStacked' },
+  { value: '"waterfall"', label: 'waterfall', detail: '瀑布图', match: 'waterfall', placeholder: 'waterfall' },
+  { value: '"circular"', label: 'circular', detail: '环形关系图', match: 'circular', placeholder: 'circular' },
+  { value: '"vertical"', label: 'vertical', detail: '纵向桑基图', match: 'vertical', placeholder: 'vertical' },
+  { value: '"radial"', label: 'radial', detail: '径向树图', match: 'radial', placeholder: 'radial' },
 ];
 
 const CHART_VALUE_DEFS: Record<string, ChartValueDef[]> = {

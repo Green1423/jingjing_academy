@@ -2,6 +2,7 @@
 import * as api from '@/api/kernel';
 import { conciergeTurnKey, sessionTurnKey } from '../documentHelpers';
 import { patchSessionViewState } from '../sessionViewState';
+import { getActiveStage, isGraphStepStage, isStepCompletedNow } from '@/utils/stepFlow';
 import type { AcademyStore } from '../types';
 import type { StoreActionContext } from '../actionContext';
 
@@ -9,6 +10,7 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
   AcademyStore,
   | 'setAutoAdvanceStep'
   | 'setAutoAdvanceCountdownSec'
+  | 'setAutoCompleteSteps'
   | 'enterStepMode'
   | 'exitStepMode'
   | 'jumpToStep'
@@ -33,6 +35,49 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
 
   setAutoAdvanceCountdownSec: (autoAdvanceCountdownSec) => set({ autoAdvanceCountdownSec }),
 
+  /**
+   * 「一键完成全图」开关：仅画布 / 导图 Step 模式可用。
+   * 真正的推进由 StepAutoController 复用现有单步 sendPrompt 循环完成，
+   * 不绕过单卡 / 单节点节奏护栏，也不调用任何批量生成后端开关。
+   */
+  setAutoCompleteSteps: (enabled, options) => {
+    const state = get();
+    if (enabled) {
+      const stage = getActiveStage(state.doc, state.activeSessionId);
+      if (!state.stepMode) {
+        if (!options?.silent) state.showToast('请先进入 Step 讲解，再使用「一键完成全图」');
+        return;
+      }
+      if (!isGraphStepStage(stage)) {
+        if (!options?.silent) state.showToast('「一键完成全图」仅支持画布 / 思维导图');
+        return;
+      }
+      if (isStepCompletedNow(state.doc, state.activeStepIndex, state.lessonCompleted)) {
+        if (!options?.silent) state.showToast('本节讲解已完成 ✓');
+        return;
+      }
+      if (state.isRunning || state.isThinking) {
+        if (!options?.silent) state.showToast('当前正在生成，请稍候再开启「一键完成全图」');
+        return;
+      }
+      if (state.handoverActive || state.pendingQuestion || state.pendingApproval) {
+        if (!options?.silent) state.showToast('AI 正在等待你的作答或授权，请先完成交互');
+        return;
+      }
+    }
+    set({
+      autoCompleteSteps: enabled,
+      ...(enabled ? { autoAdvanceCountdownSec: null } : {}),
+    });
+    if (!options?.silent) {
+      get().showToast(
+        enabled
+          ? '已开启「一键完成全图」：仍按单卡 / 单节点节奏自动推进，可随时停止'
+          : '已停止「一键完成全图」',
+      );
+    }
+  },
+
   enterStepMode: () => {
     const { doc } = get();
     const lastSnap = doc.steps.length > 0 ? doc.steps[doc.steps.length - 1] : null;
@@ -53,6 +98,8 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
       activeStepIndex: doc.steps.length,
       lessonCompleted,
       lessonNextSuggestions,
+      autoCompleteSteps: false,
+      autoAdvanceCountdownSec: null,
       ...(s.activeSessionId
         ? {
             doc: patchSessionViewState(s.doc, s.activeSessionId, {
@@ -82,6 +129,8 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
       socraticModalOpen: false,
       lessonCompleted: false,
       lessonNextSuggestions: [],
+      autoCompleteSteps: false,
+      autoAdvanceCountdownSec: null,
       ...(s.activeSessionId
         ? {
             doc: patchSessionViewState(s.doc, s.activeSessionId, {
@@ -128,6 +177,11 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
 
   stopGeneration: async (explicitTurnKey) => {
     const state = get();
+    const wasAutoCompleting = state.autoCompleteSteps;
+    // 手动暂停必须立刻取消「一键完成全图」，避免回合结束后控制器再次自动触发下一步。
+    if (wasAutoCompleting) {
+      set({ autoCompleteSteps: false, autoAdvanceCountdownSec: null });
+    }
     const targetKey =
       explicitTurnKey ??
       (state.viewMode === 'session' && state.activeSessionId
@@ -167,5 +221,8 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
         ...(isStoppingConcierge ? { conciergeRunning: false } : {}),
       };
     });
+    if (wasAutoCompleting) {
+      get().showToast('已停止「一键完成全图」');
+    }
   },
 });

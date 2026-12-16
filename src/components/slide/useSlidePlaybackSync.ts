@@ -17,6 +17,8 @@ interface SlidePlaybackSyncOptions {
   setPresenting: StateSetter<boolean>;
   setPresentRevealIdx: StateSetter<number>;
   manualExitPresentRef: { current: boolean };
+  /** Slide 备课完成（整套 Slide 为真实页面 + 每页讲稿均已写好）后才自动进入放映模式。 */
+  slideReady: boolean;
 }
 
 /**
@@ -41,6 +43,7 @@ export function useSlidePlaybackSync({
   setPresenting,
   setPresentRevealIdx,
   manualExitPresentRef,
+  slideReady,
 }: SlidePlaybackSyncOptions): void {
   useEffect(() => {
     if (safeFrameIdx !== frameIdx) {
@@ -66,16 +69,17 @@ export function useSlidePlaybackSync({
     }
   }, [focusTargetCardId, frames, stepMode, isRunning]);
 
-  // Automatically enter Presentation Playback whenever Slide explanation mode is active!
+  // Automatically enter Presentation Playback only once the deck + every page's notes are ready.
+  // During the 备课 preflight (placeholder pages / missing notes) keep the editor usable for fixes.
   useEffect(() => {
     if (stepMode) {
-      if (!manualExitPresentRef.current) {
+      if (slideReady && !manualExitPresentRef.current) {
         setPresenting(true);
       }
     } else {
       manualExitPresentRef.current = false;
     }
-  }, [stepMode, focusTargetCardId, focusBubble]);
+  }, [stepMode, slideReady, focusTargetCardId, focusBubble]);
 
   // Keep revealed steps synced with the focused block during presentation explanation
   useEffect(() => {

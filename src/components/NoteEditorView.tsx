@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bold,
+  ChartColumnBig,
   Code2,
   Columns2,
   Copy,
@@ -35,10 +36,15 @@ import {
 } from '@/components/MarkdownNotePreview';
 import { InlineMath } from '@/components/MathMarkdown';
 import { FlowchartInsertPopover } from '@/components/diagram/FlowchartInsertPopover';
-import { ChartTemplatePopover } from '@/components/diagram/ChartTemplatePopover';
-import { buildFlowchartBlock } from '@/utils/flowchartCatalog';
-import { buildChartBlock } from '@/utils/chartTemplates';
+import { ChartBuilderModal } from '@/components/diagram/ChartBuilderModal';
 import {
+  buildFlowchartBlock,
+  buildFlowchartNodeStatement,
+  type FlowchartNodeKind,
+} from '@/utils/flowchartCatalog';
+import type { ChartSpec } from '@/utils/chartTemplates';
+import {
+  detectFenceContext,
   getMarkdownCompletions,
   type MarkdownCompletionItem,
   type MarkdownCompletionResult,
@@ -226,6 +232,7 @@ export const NoteEditorView: React.FC = () => {
   const [showOutline, setShowOutline] = useState(true);
   const [zenMode, setZenMode] = useState(false);
   const [saved, setSaved] = useState(true);
+  const [chartBuilderOpen, setChartBuilderOpen] = useState(false);
   const [completion, setCompletionState] = useState<CompletionState | null>(null);
   const completionRef = useRef<CompletionState | null>(null);
   const editorWrapRef = useRef<HTMLDivElement>(null);
@@ -470,6 +477,51 @@ export const NoteEditorView: React.FC = () => {
       el.focus();
       el.setSelectionRange(cursor, cursor);
     });
+  };
+
+  /**
+   * Flowchart insertion is context-aware: outside a flowchart fence we insert
+   * a complete, definitions-first starter block; inside one (caret after the
+   * opening fence and before the closing fence) we insert only one fresh
+   * node-definition statement, leaving the surrounding diagram intact.
+   */
+  const insertFlowchartNode = (kind: FlowchartNodeKind) => {
+    const el = textareaRef.current;
+    if (!el) {
+      insertBlock(buildFlowchartBlock(kind));
+      return;
+    }
+    const start = el.selectionStart ?? draft.length;
+    const end = el.selectionEnd ?? start;
+    const fence = detectFenceContext(draft, start);
+    if (!fence || fence.kind !== 'mermaid') {
+      insertBlock(buildFlowchartBlock(kind));
+      return;
+    }
+    const statement = buildFlowchartNodeStatement(
+      kind,
+      draft.slice(fence.contentStart, fence.contentEnd),
+    );
+    const lineStart = draft.lastIndexOf('\n', Math.max(0, start - 1)) + 1;
+    const beforeOnLine = draft.slice(lineStart, start);
+    const onBlankLine = beforeOnLine.trim() === '';
+    const indent = /^[ \t]*/.exec(beforeOnLine)?.[0] || '    ';
+    const prefix = onBlankLine ? '' : `\n${indent}`;
+    const afterSelection = draft.slice(end);
+    const suffix =
+      onBlankLine && (afterSelection.length === 0 || afterSelection.startsWith('\n')) ? '\n' : '';
+    const insertion = prefix + statement + suffix;
+    setMarkdown(draft.slice(0, start) + insertion + afterSelection);
+    const cursor = start + prefix.length + statement.length;
+    window.requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(cursor, cursor);
+    });
+  };
+
+  const insertChartSpec = (spec: ChartSpec) => {
+    insertBlock('```chart\n' + JSON.stringify(spec, null, 2) + '\n```');
+    setChartBuilderOpen(false);
   };
 
   const applyHeading = (level: number) =>
@@ -752,8 +804,13 @@ export const NoteEditorView: React.FC = () => {
           <span className="font-mono text-jj-11">{'</>'}</span>
         </ToolButton>
         <span className="w-px h-4 mx-1 bg-[var(--md-sys-color-outline-variant)]" />
-        <FlowchartInsertPopover onInsert={(kind) => insertBlock(buildFlowchartBlock(kind))} />
-        <ChartTemplatePopover onInsert={(id) => insertBlock(buildChartBlock(id))} />
+        <FlowchartInsertPopover
+          onInsert={insertFlowchartNode}
+          hint="光标在流程图代码块内时只插入节点定义（自动生成不重复的 id），否则插入完整代码块"
+        />
+        <ToolButton title="插入图表" onClick={() => setChartBuilderOpen(true)}>
+          <ChartColumnBig className="w-3.5 h-3.5" />
+        </ToolButton>
         <span className="w-px h-4 mx-1 bg-[var(--md-sys-color-outline-variant)]" />
         <ToolButton
           title="复制 Markdown 源码"
@@ -975,6 +1032,11 @@ export const NoteEditorView: React.FC = () => {
           </span>
         </span>
       </div>
+      <ChartBuilderModal
+        open={chartBuilderOpen}
+        onOpenChange={setChartBuilderOpen}
+        onInsert={insertChartSpec}
+      />
     </div>
   );
 };

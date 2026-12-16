@@ -95,13 +95,19 @@ pub(super) async fn create_deck(
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(String::from);
+        let notes_label = if speaker_notes_missing(notes.as_deref()) {
+            "缺失".to_string()
+        } else {
+            format!("{} 字", notes.as_deref().unwrap_or("").chars().count())
+        };
 
         summary_lines.push(format!(
-            "P{} `{}` ({}): blocks=[{}]",
+            "P{} `{}` ({}): blocks=[{}] notes={}",
             fi + 1,
             frame_id,
             frame_title,
-            block_ids.join(", ")
+            block_ids.join(", "),
+            notes_label
         ));
         frames.push(SlideFrame {
             id: frame_id,
@@ -110,6 +116,26 @@ pub(super) async fn create_deck(
             notes,
         });
     }
+
+    let missing_note_pages: Vec<usize> = frames
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| speaker_notes_missing(f.notes.as_deref()))
+        .map(|(i, _)| i + 1)
+        .collect();
+    let page_count = frames.len();
+    let notes_status = if missing_note_pages.is_empty() {
+        format!("✅ 全部 {page_count} 页讲稿已就绪（每页 notes 已写入）。")
+    } else {
+        let pages = missing_note_pages
+            .iter()
+            .map(|n| n.to_string())
+            .collect::<Vec<_>>()
+            .join("、");
+        format!(
+            "⚠ 第 {pages} 页的讲稿缺失或仍是占位内容：请立即调用 slide_set_frame_notes 逐页补全完整口播讲稿（每页 120~260 字）。"
+        )
+    };
 
     let wireframes: Vec<String> = frames
         .iter()
@@ -125,7 +151,6 @@ pub(super) async fn create_deck(
         })
         .collect();
 
-    let page_count = frames.len();
     let mut doc = ctx.document.write().await;
     doc.slide_deck.title = deck_title.clone();
     doc.slide_deck.frames = frames;
@@ -137,13 +162,151 @@ pub(super) async fn create_deck(
 
     Ok(DispatchOutput::step(
         format!(
-            "已制作完成整套 PPT「{deck_title}」（共 {page_count} 页，严格保留原始 1920x1080 坐标）：\n{}\n\n[版式线框检查（若发现 OVERLAP 请用 slide_upsert_block 微调坐标后再讲）]\n{}\n\n若版式无重叠，请从第 1 页开始用 stage_point_and_say 指向具体 blockId 进行逐页讲解，并调用 commit_step。",
+            "已保存整套 Slide「{deck_title}」（共 {page_count} 页，严格保留原始 1920x1080 坐标）：\n{}\n\n[版式线框检查（若发现 OVERLAP 请用 slide_upsert_block 微调坐标）]\n{}\n\n[讲稿检查] {notes_status}\n\n【备课阶段】请先确认整套 Slide 版式与每页 notes 讲稿全部定稿；备课时不要调用 stage_point_and_say 或 commit_step。若用户本轮已明确说出「开始讲解」且全部页面讲稿已补齐，才从第 1 页起用 stage_point_and_say 指向具体 blockId 逐页讲解并调用 commit_step；否则等待用户明确点击「开始讲解」。",
             summary_lines.join("\n"),
             wireframes.join("\n")
         ),
         Some(StudyUiEffect::CanvasMutated {
             document: snapshot_doc,
             focus_target_id: first_block_id,
+        }),
+    ))
+}
+
+/// Notes that are empty or obviously just a placeholder do not count as a finished 讲稿.
+fn speaker_notes_missing(notes: Option<&str>) -> bool {
+    let Some(raw) = notes else { return true };
+    let text = raw.trim();
+    if text.is_empty() {
+        return true;
+    }
+    let stripped = text
+        .trim_matches(|c: char| {
+            matches!(
+                c,
+                ' ' | '\t' | '\n' | '\r' | '\u{3000}' | '【' | '】' | '[' | ']' | '(' | ')' | '（'
+                    | '）' | '「' | '」' | '。' | '.' | '…' | '-' | '—' | '_'
+            )
+        })
+        .to_lowercase();
+    if stripped.is_empty() {
+        return true;
+    }
+    if matches!(
+        stripped.as_str(),
+        "待补充"
+            | "待填写"
+            | "待完善"
+            | "待写"
+            | "待定"
+            | "稍后补充"
+            | "后续补充"
+            | "尚未填写"
+            | "未填写"
+            | "暂无"
+            | "无讲稿"
+            | "本页讲稿"
+            | "讲稿"
+            | "口播稿"
+            | "本页口播稿"
+            | "备注"
+            | "本页备注"
+            | "无"
+            | "空"
+            | "todo"
+            | "tbd"
+            | "placeholder"
+            | "占位"
+            | "占位符"
+            | "n/a"
+            | "na"
+            | "none"
+            | "null"
+    ) {
+        return true;
+    }
+    stripped.chars().count() <= 24
+        && (stripped.starts_with("待补充")
+            || stripped.starts_with("待填写")
+            || stripped.starts_with("todo")
+            || stripped.starts_with("tbd")
+            || stripped.starts_with("占位"))
+}
+
+pub(super) async fn set_frame_notes(
+    args: &Value,
+    ctx: &StudyToolContext,
+) -> Result<DispatchOutput, ToolError> {
+    let frame_idx = args
+        .get("frameIndex")
+        .and_then(|v| v.as_u64())
+        .ok_or_else(|| {
+            ToolError::InvalidArgs(
+                "Missing integer argument `frameIndex` (从 0 开始的幻灯片页索引)".into(),
+            )
+        })? as usize;
+    let notes = req_str(args, "notes")?.trim().to_string();
+    if speaker_notes_missing(Some(&notes)) {
+        return Err(ToolError::InvalidArgs(
+            "`notes` 不能为空或占位文本；请写入本页完整口播讲稿（120~260 字）".into(),
+        ));
+    }
+
+    let mut doc = ctx.document.write().await;
+    let total = doc.slide_deck.frames.len();
+    if frame_idx >= total {
+        return Err(ToolError::InvalidArgs(format!(
+            "frameIndex {frame_idx} 越界：当前 Slide 共 {total} 页（索引从 0 开始）"
+        )));
+    }
+    let (frame_title, frame_id, focus_target) = {
+        let frame = &mut doc.slide_deck.frames[frame_idx];
+        frame.notes = Some(notes.clone());
+        (
+            frame.title.clone(),
+            frame.id.clone(),
+            frame.blocks.first().map(|b| b.id.clone()),
+        )
+    };
+    let remaining: Vec<usize> = doc
+        .slide_deck
+        .frames
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| speaker_notes_missing(f.notes.as_deref()))
+        .map(|(i, _)| i + 1)
+        .collect();
+    doc.revision += 1;
+    let snapshot_doc = doc.clone();
+    drop(doc);
+    if let Some(ref target) = focus_target {
+        ctx.current_focus.write().await.target_card_id = Some(target.clone());
+    }
+
+    let char_count = notes.chars().count();
+    let tail = if remaining.is_empty() {
+        format!(
+            "✅ 整套 Slide 共 {total} 页的讲稿已全部补齐。请完成最后的版式检查：若用户本轮已明确要求「开始讲解」，现在就从第 1 页起用 stage_point_and_say + commit_step 逐页开讲；否则等待用户明确点击「开始讲解」，在收到开始指令前不要调用 stage_point_and_say 或 commit_step。"
+        )
+    } else {
+        let pages = remaining
+            .iter()
+            .map(|n| n.to_string())
+            .collect::<Vec<_>>()
+            .join("、");
+        format!(
+            "仍有 {} 页缺少讲稿（第 {pages} 页），请继续用 slide_set_frame_notes 补齐；备课时不要调用 stage_point_and_say / commit_step。",
+            remaining.len()
+        )
+    };
+    Ok(DispatchOutput::step(
+        format!(
+            "已写入 Slide 第 {} 页「{frame_title}」(`{frame_id}`) 的讲稿（{char_count} 字）。{tail}",
+            frame_idx + 1
+        ),
+        Some(StudyUiEffect::CanvasMutated {
+            document: snapshot_doc,
+            focus_target_id: focus_target,
         }),
     ))
 }

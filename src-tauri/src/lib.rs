@@ -669,42 +669,107 @@ async fn save_uploaded_study_material(
         .await
 }
 
+/// Android's save dialog (`ACTION_CREATE_DOCUMENT`) returns a Storage Access
+/// Framework `content://` URI instead of a filesystem path. Those bytes cannot
+/// be written with `std::fs`; they must go through the fs plugin, which resolves
+/// the URI through Android's `ContentResolver` and returns a file descriptor.
+fn is_content_uri(output_path: &str) -> bool {
+    output_path
+        .get(..10)
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("content://"))
+}
+
+/// Write export bytes to a regular filesystem path (desktop, and Android paths
+/// that are not document-provider URIs).
+fn write_export_to_path(output_path: &str, bytes: &[u8]) -> Result<(), String> {
+    let path = PathBuf::from(output_path);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("无法创建导出目录 {}：{e}", parent.display()))?;
+    }
+    std::fs::write(&path, bytes)
+        .map_err(|e| format!("无法写入导出文件 {}：{e}", path.display()))?;
+    Ok(())
+}
+
+#[cfg(target_os = "android")]
+fn write_export_to_content_uri(
+    app: &AppHandle,
+    output_path: &str,
+    bytes: &[u8],
+) -> Result<(), String> {
+    use std::io::Write;
+    use tauri_plugin_fs::{FilePath, FsExt, OpenOptions};
+
+    let url = tauri::Url::parse(output_path)
+        .map_err(|e| format!("导出地址不是有效的 URI：{e}"))?;
+    // Android maps write + truncate + no read to ParcelFileDescriptor mode "wt".
+    let mut options = OpenOptions::new();
+    options.read(false).write(true).truncate(true).create(false);
+    let mut file = app
+        .fs()
+        .open(FilePath::Url(url), options)
+        .map_err(|e| format!("无法打开导出文件（{output_path}）：{e}"))?;
+    file.write_all(bytes)
+        .map_err(|e| format!("写入导出文件失败（{output_path}）：{e}"))?;
+    file.flush()
+        .map_err(|e| format!("写入导出文件失败（{output_path}）：{e}"))?;
+    Ok(())
+}
+
+#[cfg(not(target_os = "android"))]
+fn write_export_to_content_uri(
+    _app: &AppHandle,
+    output_path: &str,
+    _bytes: &[u8],
+) -> Result<(), String> {
+    Err(format!(
+        "当前平台不支持通过 content:// 地址导出：{output_path}"
+    ))
+}
+
+/// Persist export bytes to wherever the save dialog sent the user.
+fn write_export_bytes(app: &AppHandle, output_path: &str, bytes: &[u8]) -> Result<(), String> {
+    if is_content_uri(output_path) {
+        write_export_to_content_uri(app, output_path, bytes)
+    } else {
+        write_export_to_path(output_path, bytes)
+    }
+}
+
 #[tauri::command]
 async fn export_artifact(
+    app: AppHandle,
     state: State<'_, AppState>,
     format: String,
     output_path: String,
 ) -> Result<String, String> {
     let doc = state.runtime.get_document().await;
-    let path = PathBuf::from(&output_path);
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
 
     match format.as_str() {
         "pptx" => {
             let bytes = export_slide_deck_pptx(&doc.slide_deck).map_err(|e| e.to_string())?;
-            std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+            write_export_bytes(&app, &output_path, &bytes)?;
         }
         "xmind" => {
             let bytes = export_mindmap_xmind(&doc.mindmap).map_err(|e| e.to_string())?;
-            std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+            write_export_bytes(&app, &output_path, &bytes)?;
         }
         "mm" => {
             let xml = export_mindmap_freemind(&doc.mindmap);
-            std::fs::write(&path, xml).map_err(|e| e.to_string())?;
+            write_export_bytes(&app, &output_path, xml.as_bytes())?;
         }
         "excalidraw" => {
             let json_str = export_canvas_excalidraw(&doc).map_err(|e| e.to_string())?;
-            std::fs::write(&path, json_str).map_err(|e| e.to_string())?;
+            write_export_bytes(&app, &output_path, json_str.as_bytes())?;
         }
         "svg" => {
             let svg = export_canvas_svg(&doc);
-            std::fs::write(&path, svg).map_err(|e| e.to_string())?;
+            write_export_bytes(&app, &output_path, svg.as_bytes())?;
         }
         "mmd" | "mermaid" => {
             let mmd = export_canvas_mermaid(&doc);
-            std::fs::write(&path, mmd).map_err(|e| e.to_string())?;
+            write_export_bytes(&app, &output_path, mmd.as_bytes())?;
         }
         other => return Err(format!("Unsupported export format: {other}")),
     }
@@ -1008,16 +1073,13 @@ fn store_imported_notebook(
 /// manifest.json and every workspace / source attachment under files/.
 #[tauri::command]
 async fn export_notebook_file(
+    app: AppHandle,
     state: State<'_, AppState>,
     document: CanvasDocument,
     output_path: String,
 ) -> Result<String, String> {
     let bytes = notebook_export_bundle(&document, &state.vault)?;
-    let path = PathBuf::from(&output_path);
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+    write_export_bytes(&app, &output_path, &bytes)?;
     Ok(output_path)
 }
 
@@ -1129,12 +1191,67 @@ mod notebook_transfer_tests {
     }
 }
 
+#[cfg(test)]
+mod export_output_tests {
+    use super::*;
+
+    fn unique_temp_root(label: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "jingjing-export-{label}-{}-{}",
+            std::process::id(),
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
+        ))
+    }
+
+    #[test]
+    fn content_uris_are_routed_to_the_content_writer() {
+        assert!(is_content_uri(
+            "content://com.android.providers.downloads.documents/document/msf%3A1234"
+        ));
+        assert!(is_content_uri("CONTENT://com.example.provider/document/1"));
+        assert!(is_content_uri("content://"));
+        assert!(!is_content_uri("content:not-a-hierarchical-uri"));
+        assert!(!is_content_uri("C:\\Users\\me\\exports\\deck.pptx"));
+        assert!(!is_content_uri("/storage/emulated/0/Download/deck.pptx"));
+        assert!(!is_content_uri(""));
+        // Must not panic when the 10-byte prefix would split a UTF-8 character.
+        assert!(!is_content_uri("中文中文中文中文中文"));
+    }
+
+    #[test]
+    fn plain_path_export_creates_parent_directories_and_truncates() {
+        let root = unique_temp_root("plain");
+        let target = root.join("nested").join("deck.pptx");
+        let target_str = target.to_string_lossy().into_owned();
+
+        write_export_to_path(&target_str, b"first export").unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"first export");
+
+        write_export_to_path(&target_str, b"shorter").unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"shorter");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn plain_path_export_reports_write_errors_with_context() {
+        let root = unique_temp_root("error");
+        std::fs::create_dir_all(&root).unwrap();
+        let root_str = root.to_string_lossy().into_owned();
+        let err = write_export_to_path(&root_str, b"bytes").unwrap_err();
+        assert!(err.contains("无法写入导出文件"), "unexpected error: {err}");
+        assert!(err.contains(&root_str), "unexpected error: {err}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     kernel_auth::ensure_loopback_no_proxy();
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_fs::init())
         .setup(|app| {
             let app_data = app.path().app_data_dir().unwrap_or_else(|_| {
                 dirs::data_local_dir()
