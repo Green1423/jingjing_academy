@@ -12,18 +12,11 @@
 import { createElement } from 'react';
 import type { MathBoardSpec } from '@/types/mathboard';
 import { normalizeMathBoard } from '@/utils/mathboard/spec';
+import { escapeHtml } from '@/utils/html';
 
 export interface MathBoardFenceParseResult {
   spec?: MathBoardSpec;
   error?: string;
-}
-
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
 }
 
 /** `true` when a fence info string starts with `mathboard` (case-insensitive, extra tokens ignored). */
@@ -137,12 +130,12 @@ function mathboardErrorHtml(error: string, source: string): string {
   const raw = source.trim().slice(0, 4000);
   const rawBlock = raw
     ? `<details class="mt-2 opacity-80"><summary class="cursor-pointer select-none text-jj-11">查看源数据</summary>` +
-      `<pre class="mt-1.5 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-current/10 p-2 font-mono text-jj-11 leading-relaxed">${escapeHtml(raw)}</pre></details>`
+    `<pre class="mt-1.5 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-current/10 p-2 font-mono text-jj-11 leading-relaxed">${escapeHtml(raw, true)}</pre></details>`
     : '';
   return (
     `<div class="jj-mathboard-error flex w-full min-w-0 max-w-full flex-col overflow-hidden rounded-2xl border border-current/20 bg-[var(--md-sys-color-surface-container-low)] p-3 text-current [.slide-paper-scope_&]:bg-[var(--md-sys-color-surface-container-lowest)] [.slide-dark-scope_&]:bg-[var(--md-sys-color-surface-container-lowest)]">` +
     `<div class="text-jj-12-5 font-semibold text-[var(--md-sys-color-primary)]">数学画板数据无法解析</div>` +
-    `<div class="mt-1 break-words text-jj-11-5 leading-relaxed opacity-75">${escapeHtml(detail)}</div>` +
+    `<div class="mt-1 break-words text-jj-11-5 leading-relaxed opacity-75">${escapeHtml(detail, true)}</div>` +
     rawBlock +
     `</div>`
   );

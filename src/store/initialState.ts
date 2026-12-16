@@ -77,7 +77,6 @@ export const createInitialState = (): AcademyStoreState => ({
   streamingMsgByTurn: {},
   focusBubbleByTurn: {},
   isThinking: false,
-  prefetchReady: false,
   prefetchHold: false,
   prefetchPreview: null,
   activeStepIndex: 0,

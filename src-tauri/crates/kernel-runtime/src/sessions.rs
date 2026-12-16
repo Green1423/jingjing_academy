@@ -150,10 +150,6 @@ impl AcademyRuntime {
         }
     }
 
-    pub async fn list_active_turn_keys(&self) -> Vec<String> {
-        self.turn_cancels.read().await.keys().cloned().collect()
-    }
-
     /// Cancels any running turn and frees in-memory conversation state for a deleted session.
     pub async fn clear_session_state(&self, notebook_id: &str, session_id: &str) {
         let key = session_turn_key(notebook_id, Some(session_id));

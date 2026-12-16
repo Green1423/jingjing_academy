@@ -126,7 +126,7 @@ export const createMathBoardActions = ({ set, get }: StoreActionContext): Pick<
     const bumped = { ...synced, revision: state.doc.revision + 1 };
     // Camera movement is view state, not an editable document mutation: save it,
     // but keep undo/redo stacks so One Undo still removes the last real edit.
-    set({ doc: bumped, prefetchReady: false });
+    set({ doc: bumped });
     void api.saveDocument(bumped);
   },
 

@@ -16,7 +16,7 @@ import { shouldUseSocraticModal } from '@/utils/socratic';
 import { normalizeMathBoard } from '@/utils/mathboard/spec';
 import {
   buildTurnPayloadFromAttachments,
-  filterAttachmentsForNotebook,
+  prepareTurnAttachmentsForNotebook,
   type ResolvedTurnAttachments,
 } from '@/utils/attachments';
 import {
@@ -84,10 +84,11 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
     attachments?: ComposerAttachment[],
     retryState?: SendPromptRetryState,
   ): Promise<void> => {
-    const safeAttachments = retryState
-      ? []
-      : filterAttachmentsForNotebook(attachments ?? [], get().doc.sources);
-    if (!retryState && safeAttachments.length !== (attachments ?? []).length) {
+    const preparedAttachments = retryState
+      ? { attachments: [], droppedCount: 0 }
+      : prepareTurnAttachmentsForNotebook(attachments, get().doc.sources);
+    const safeAttachments = preparedAttachments.attachments;
+    if (!retryState && preparedAttachments.droppedCount > 0) {
       get().showToast('已忽略不属于当前笔记本的引用资料');
     }
     const resolved: ResolvedTurnAttachments = retryState
@@ -865,7 +866,6 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                     isThinking: false,
                     lessonNarrationPending: isFinal ? willNarrateFinal : false,
                     ...viewPatch,
-                    prefetchReady: isFinal ? false : s.prefetchReady,
                     doc: originSessionId
                       ? patchSessionViewState(syncedStage, originSessionId, viewPatch)
                       : syncedStage,
@@ -978,9 +978,6 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
             break;
           case 'telemetry':
             set({ telemetry: ev.stats });
-            break;
-          case 'prefetch-status':
-            set((s) => (isViewingOrigin(s) ? { prefetchReady: ev.ready } : {}));
             break;
           case 'compacted':
             get().showToast(`已自动压缩上下文（收拢 ${ev.report.shadowedMessages} 条历史）`);

@@ -758,7 +758,6 @@ export type RuntimeEvent =
   | { type: 'tool-finished'; outcome: { toolCallId: string; toolName: string; content: string; isError: boolean; lessonCompleted?: boolean } }
   | { type: 'ui-effect'; effect: StudyUiEffect }
   | { type: 'telemetry'; stats: TelemetryStats }
-  | { type: 'prefetch-status'; ready: boolean }
   | { type: 'compacted'; report: CompactionReport }
   | { type: 'command-approval-required'; request: CommandApprovalRequest }
   | { type: 'ask-user-required'; request: AskUserRequest }

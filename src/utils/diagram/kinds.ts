@@ -1,4 +1,5 @@
 export type DiagramKind = 'flowchart' | 'chart';
+export { escapeHtml } from '@/utils/html';
 
 const DIAGRAM_LANGUAGES: Record<string, DiagramKind> = {
   flowchart: 'flowchart',
@@ -10,13 +11,6 @@ const DIAGRAM_LANGUAGES: Record<string, DiagramKind> = {
 export function diagramKindForFence(info: string): DiagramKind | null {
   const language = (info ?? '').trim().split(/\s+/)[0]?.toLowerCase() ?? '';
   return DIAGRAM_LANGUAGES[language] ?? null;
-}
-
-export function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
 }
 
 /**

@@ -626,4 +626,50 @@ mod confinement_tests {
 
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    #[test]
+    fn delete_study_material_files_removes_only_confined_copy_and_annotations() {
+        let root = std::env::temp_dir().join(format!("jj_vault_delete_material_{}", Uuid::new_v4()));
+        let vault = VaultStore::new(root.join("vault")).unwrap();
+        let note = vault.create_notebook("资料删除").unwrap();
+        let workspace = vault.notebook_workspace_dir(&note.id);
+        let sources = workspace.join("sources");
+        let annotations = vault.notebook_dir(&note.id).join("annotations");
+        std::fs::create_dir_all(&sources).unwrap();
+        std::fs::create_dir_all(&annotations).unwrap();
+        let inside = sources.join("lesson.txt");
+        std::fs::write(&inside, "owned copy").unwrap();
+        let annotation = annotations.join("src-del.json");
+        std::fs::write(&annotation, "{}").unwrap();
+        let outside = root.join("outside.txt");
+        std::fs::write(&outside, "not owned").unwrap();
+
+        vault
+            .delete_study_material_files(&note.id, "src-del", Some(inside.to_string_lossy().as_ref()))
+            .unwrap();
+        assert!(!inside.exists());
+        assert!(!annotation.exists());
+        assert!(outside.exists());
+
+        // A foreign/relative escape path is never deleted; only the annotation
+        // file belonging to this notebook + source id is removed, and a missing
+        // workspace copy is treated as already deleted.
+        std::fs::write(&inside, "owned copy again").unwrap();
+        std::fs::write(&annotation, "{}").unwrap();
+        vault
+            .delete_study_material_files(&note.id, "src-del", Some(outside.to_string_lossy().as_ref()))
+            .unwrap();
+        assert!(outside.exists());
+        assert!(inside.exists());
+        assert!(!annotation.exists());
+        vault
+            .delete_study_material_files(&note.id, "src-del", Some(inside.to_string_lossy().as_ref()))
+            .unwrap();
+        vault
+            .delete_study_material_files(&note.id, "src-del", Some(inside.to_string_lossy().as_ref()))
+            .unwrap();
+        assert!(!inside.exists());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

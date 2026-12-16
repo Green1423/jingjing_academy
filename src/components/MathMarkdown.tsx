@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import katex from 'katex';
+import { escapeHtml } from '@/utils/html';
 import {
   diagramKindForFence,
   diagramPlaceholderHtml,
@@ -81,13 +82,6 @@ export const InlineMath: React.FC<InlineMathProps> = ({ text, className = '' }) 
     />
   );
 };
-
-function escapeHtml(s: string): string {
-  return s
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
-}
 
 function renderInline(line: string): string {
   const tokens: string[] = [];

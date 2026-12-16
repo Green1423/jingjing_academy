@@ -12,6 +12,7 @@ AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel
 - **数学画板**：修复 CSP 下函数不绘制（不再经过 eval），函数与滑动条实时更新；2D 头部缩放持久化且不污染撤销栈；Step/讲解态小鲸鱼在数学舞台可见。
 - **审计加固**：去除 git 只读自动放行与只读命令绕过；笔记本导出路径段彻底消毒；只读凭据缓存随自定义提供商变更清理；回退密钥文件损坏/读取失败不再被空存储覆盖；API Key 写入/删除持久化成功后才进入缓存；默认关闭 Android 自动备份、收紧 release 明文流量、移除未使用的前端 opener 权限与死 CSP token；KaTeX 升级至无生产依赖告警版本。
 - **可维护性拆分**：`diagramRuntime.ts`、`ChartBuilderModal.tsx`、`MathBoardView.tsx`、`MathBoard3DView.tsx`、`mathboard/engine.ts` 已拆为职责清晰的模块并保留原导出；小鲸鱼气泡/消息时间线/步骤流程与存储动作的去重清理见 [HANDOVER.md](./HANDOVER.md)。
+- **终审定稿优化**：3D 数学表达式与 2D 共用标量 AST 白名单/编译缓存，拒绝 `ones/zeros/range/matrix/random` 等矩阵与不确定构造；Android 内嵌 Python 工作线程设存活上限；Next 合流等待时点「停止」不再迟到应用；清理未引用 barrel/公开方法/旧 `prefetchReady` 协议状态，合并格式化、HTML 转义、透明色、附件过滤、预取事件构造与抽屉记录渲染等重复实现；新增资料删除边界单元测试与预取预览状态回归。
 - **稳定性和数据保护**：修复 Android 内嵌 RustPython 多次执行触发 TLS 耗尽闪退（单常驻 worker + threading feature；Android 仍只支持纯计算，无 os/pathlib/文件系统/第三方包）；一键全图/普通 turn 期间手动新建的卡片不再被 AI 后续快照吞掉；删除会话会同步清理关联试题集/任务与活跃工作副本；学习资料读写/批注/删除均限制在当前活跃笔记本，切换笔记本清空附件选择；Mermaid 语法错误不再向页面 `body` 泄漏巨型错误 SVG。
 
 ## 构建与测试

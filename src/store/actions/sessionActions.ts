@@ -118,7 +118,6 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       focusTargetCardId: restoredView.focusTargetCardId,
       chatDrawerOpen: false,
       stepMode: restoredView.stepMode,
-      prefetchReady: false,
       prefetchHold: true,
       marqueeMode: false,
       selectedCardId: null,
@@ -189,7 +188,6 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       activeTab: stage,
       mobileSessionPane: 'stage',
       stepMode: false,
-      prefetchReady: false,
       docUndoStack: [],
       docRedoStack: [],
       ...(s.activeSessionId
@@ -246,7 +244,6 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       mobileSessionPane: 'stage',
       stepMode: false,
       chatDrawerOpen: false,
-      prefetchReady: false,
       docUndoStack: [],
       docRedoStack: [],
     });
@@ -401,7 +398,6 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       focusTargetCardId: null,
       chatDrawerOpen: false,
       stepMode: false,
-      prefetchReady: false,
       marqueeMode: false,
       selectedCardId: null,
       selectedMindmapNodeId: null,

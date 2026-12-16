@@ -12,7 +12,7 @@ import type {
 import { fulfillVisualInspectRequest } from '@/utils/visualRender';
 import { shouldUseSocraticModal } from '@/utils/socratic';
 import { normalizeMathBoard } from '@/utils/mathboard/spec';
-import { buildTurnPayloadFromAttachments, filterAttachmentsForNotebook } from '@/utils/attachments';
+import { buildTurnPayloadFromAttachments, prepareTurnAttachmentsForNotebook } from '@/utils/attachments';
 import { withRetryHint } from '@/utils/retry';
 import {
   appendTimelineDelta,
@@ -107,10 +107,11 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
     attachments?: ComposerAttachment[],
     retryState?: ConciergePromptRetryState,
   ): Promise<void> {
-    const safeAttachments = retryState
-      ? []
-      : filterAttachmentsForNotebook(attachments ?? [], get().doc.sources);
-    if (!retryState && safeAttachments.length !== (attachments ?? []).length) {
+    const preparedAttachments = retryState
+      ? { attachments: [], droppedCount: 0 }
+      : prepareTurnAttachmentsForNotebook(attachments, get().doc.sources);
+    const safeAttachments = preparedAttachments.attachments;
+    if (!retryState && preparedAttachments.droppedCount > 0) {
       get().showToast('已忽略不属于当前笔记本的引用资料');
     }
     const resolved = retryState

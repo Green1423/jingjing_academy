@@ -38,7 +38,7 @@ export const createDocumentActions = ({ set, get }: StoreActionContext): Pick<
     const synced = syncWorkingStageIntoSession(updater(prev), get().activeSessionId);
     const bumped: CanvasDocument = { ...synced, revision: prev.revision + 1 };
     const nextUndo = [...get().docUndoStack.slice(-29), prev];
-    set({ doc: bumped, docUndoStack: nextUndo, docRedoStack: [], prefetchReady: false });
+    set({ doc: bumped, docUndoStack: nextUndo, docRedoStack: [] });
     void api.saveDocument(bumped);
   },
 

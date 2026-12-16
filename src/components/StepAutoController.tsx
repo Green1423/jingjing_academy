@@ -86,6 +86,16 @@ export const StepAutoController: React.FC = () => {
     };
   }, []);
 
+  // A speculative preview belongs to exactly one visible (notebook, session).
+  // Never let a stale ready record resurface if the user left the session while
+  // the listener was unmounted and missed the backend's discarded event.
+  useEffect(() => {
+    useAcademyStore.setState({ prefetchPreview: null });
+    return () => {
+      useAcademyStore.setState({ prefetchPreview: null });
+    };
+  }, [doc.id, activeSessionId, viewMode]);
+
   const activeSession =
     viewMode === 'session'
       ? (doc.sessions ?? []).find((session) => session.id === activeSessionId) ?? null

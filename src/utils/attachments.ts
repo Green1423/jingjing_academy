@@ -139,6 +139,16 @@ export function filterAttachmentsForNotebook(
   return attachments.filter((att) => !att.existingSourceId || ids.has(att.existingSourceId));
 }
 
+/** Filter before sending and report how many stale/cross-notebook references were dropped. */
+export function prepareTurnAttachmentsForNotebook(
+  attachments: readonly ComposerAttachment[] | undefined,
+  sources: readonly NotebookSource[] | undefined,
+): { attachments: ComposerAttachment[]; droppedCount: number } {
+  const input = attachments ?? [];
+  const filtered = filterAttachmentsForNotebook(input, sources);
+  return { attachments: filtered, droppedCount: input.length - filtered.length };
+}
+
 export interface ResolvedTurnAttachments {
   displayText: string;
   modelPrompt: string;

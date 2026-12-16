@@ -2,15 +2,7 @@ import React from 'react';
 import { Bot, Cpu, FilePenLine, GraduationCap } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { InlineMath } from '@/components/MathMarkdown';
-
-function formatShortTime(iso: string): string {
-  try {
-    const d = new Date(iso);
-    return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-  } catch {
-    return '';
-  }
-}
+import { formatShortTime } from '@/utils/format';
 
 interface StudyConciergeCardProps {
   onSelectSession?: () => void;

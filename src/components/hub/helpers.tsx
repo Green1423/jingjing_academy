@@ -14,13 +14,6 @@ import {
 } from 'lucide-react';
 import type { NotebookSource, StageKind } from '@/types/models';
 
-export function formatFileSize(bytes?: number | null): string {
-  if (!bytes || bytes <= 0) return '';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
 export function sourceIcon(kind: NotebookSource['kind']): React.ReactNode {
   if (kind === 'image') return <FileImage className="w-3.5 h-3.5 text-emerald-400 shrink-0" />;
   if (kind === 'code') return <FileCode2 className="w-3.5 h-3.5 text-sky-400 shrink-0" />;
@@ -63,17 +56,6 @@ export function formatNextRun(iso: string): string {
     const hrs = Math.round(mins / 60);
     if (hrs < 24) return `${hrs} 小时后`;
     return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-  } catch {
-    return '';
-  }
-}
-
-export function formatShortTime(iso: string): string {
-  try {
-    const d = new Date(iso);
-    const hh = String(d.getHours()).padStart(2, '0');
-    const mm = String(d.getMinutes()).padStart(2, '0');
-    return `${d.getMonth() + 1}/${d.getDate()} ${hh}:${mm}`;
   } catch {
     return '';
   }

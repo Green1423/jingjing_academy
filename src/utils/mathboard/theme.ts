@@ -5,6 +5,7 @@
  */
 import type { MathBoardColor } from '@/types/mathboard';
 import { FIXED_COLORS } from '@/theme/palette';
+import { isTransparentColor } from '@/utils/color';
 
 export interface MathBoardTheme {
   primary: string;
@@ -48,12 +49,6 @@ export function colorWithAlpha(color: string, alpha: number): string {
   return `rgba(${Math.round(channels[0])}, ${Math.round(channels[1])}, ${Math.round(channels[2])}, ${a})`;
 }
 
-function isTransparent(color: string): boolean {
-  if (!color) return true;
-  const lower = color.replace(/\s+/g, '').toLowerCase();
-  return lower === 'transparent' || /^rgba\([^)]*,0(\.0+)?\)$/.test(lower);
-}
-
 /**
  * Read the resolved theme from computed styles. `host` should be an element
  * inside the app root (so the M3 CSS variables are inherited); falls back to
@@ -82,7 +77,7 @@ export function readMathBoardTheme(host?: HTMLElement | null): MathBoardTheme {
   if (element && typeof getComputedStyle === 'function') {
     try {
       const own = getComputedStyle(element).backgroundColor;
-      if (!isTransparent(own)) background = own;
+      if (!isTransparentColor(own)) background = own;
     } catch {
       // ignore
     }

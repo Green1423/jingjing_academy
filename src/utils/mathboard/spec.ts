@@ -900,17 +900,6 @@ export function serializeMathBoardFence(spec: MathBoardSpec): string {
   return '```' + MATHBOARD_FENCE_LANG + '\n' + JSON.stringify(payload, null, 2) + '\n```';
 }
 
-/** Extract the first ```mathboard fence from Markdown and parse it (null when absent/invalid). */
-export function parseMathBoardFence(markdown: string): MathBoardSpec | null {
-  const match = /```mathboard\s*\n([\s\S]*?)\n```/i.exec(markdown ?? '');
-  if (!match) return null;
-  try {
-    return normalizeMathBoard(JSON.parse(match[1]));
-  } catch {
-    return null;
-  }
-}
-
 export function cloneMathBoardForStep(spec: MathBoardSpec | null | undefined): MathBoardSpec | undefined {
   if (!spec) return undefined;
   return normalizeMathBoard(JSON.parse(JSON.stringify(spec)));

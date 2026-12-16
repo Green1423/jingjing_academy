@@ -350,15 +350,6 @@ impl SkillRegistry {
         }
     }
 
-    pub fn scan_roots_info(&self) -> Vec<(u32, String, String, bool)> {
-        self.candidate_roots()
-            .into_iter()
-            .map(|(r, s, p)| {
-                let exists = Path::new(&p).is_dir();
-                (r, s, p.to_string_lossy().into_owned(), exists)
-            })
-            .collect()
-    }
 }
 
 #[cfg(test)]

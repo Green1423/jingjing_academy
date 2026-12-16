@@ -1564,9 +1564,9 @@ cargo +stable-x86_64-pc-windows-gnu test --workspace --locked
 
 
 #### 31.10.1 最终 1.1.0 产物（2026-12-16 重建）
-- Windows：`release/鲸鲸大学堂_1.1.0_x64_portable.zip`，**19,360,044 bytes**，SHA-256 `0774653971bbce1da943fc03836c2e2c81b1ca820f4862af9515dc97eb194dd9`；`release/win-ready-1.1.0/鲸鲸大学堂.exe` 49,772,138 bytes（2026-12-16 23:41 重建），同目录 `WebView2Loader.dll` + 更新后的 `使用说明.txt`（已设 Medium integrity）。
-- Linux ARM64：`release/JingjingAcademy_1.1.0_arm64.deb`，**17,832,552 bytes**，SHA-256 `ad9b4f794ee21200a319c41926fa141e366e62a59d67262c2071f402f7d2a55e`；WSL `dpkg-deb -I` 确认 Version 1.1.0 / Architecture arm64 / Depends `libwebkit2gtk-4.1-0, libgtk-3-0`（最终 WSL 构建日志 `.tmp/wsl-linux-build-1.1.0-final3.log`）。
-- Android：`release/鲸鲸大学堂_1.1.0_arm64.apk`，**76,945,734 bytes**，SHA-256 `2d0eb9dc217c1f6d9523d9eda0ed3664c1e2fd4db91d87333df5f25a582ee0e9`；aapt2：package `com.jingjing.academy`，versionName **1.1.0**，versionCode **1001001**，`allowBackup=false`，`usesCleartextTraffic=false`；apksigner：APK Signature Scheme v2 验证通过（v1/v3 false），signer DN `CN=Jingjing Academy, OU=Release, O=Jingjing Academy, L=Hangzhou, ST=Zhejiang, C=CN`，证书 SHA-256 `09:60:97:20:BE:96:FF:6A:3A:99:4D:C6:A7:E5:C3:97:8D:32:2F:3D:D2:93:A6:35:FE:ED:DD:00:C1:82:8C:75`（与 `release/android-signing/keystore.properties` 备份一致）。日志 `.tmp/tauri-build-android-1.1.0-final.log`、`.tmp/win-build-1.1.0-final.log`。
+- Windows：`release/鲸鲸大学堂_1.1.0_x64_portable.zip`，**19,353,999 bytes**，SHA-256 `baad6b27c18472a341c4b670e3dedbbfac61c8855b1aff8436cfb4832c446fa6`；`release/win-ready-1.1.0/鲸鲸大学堂.exe` 49,750,426 bytes（2026-12-17 00:18 重建），同目录 `WebView2Loader.dll` + 更新后的 `使用说明.txt`（已设 Medium integrity）。
+- Linux ARM64：`release/JingjingAcademy_1.1.0_arm64.deb`，**17,832,050 bytes**，SHA-256 `b707679096153b0b486bf7557c886f398790a21b83a8069f789531c79f3508e4`；WSL `dpkg-deb -I` 确认 Version 1.1.0 / Architecture arm64 / Depends `libwebkit2gtk-4.1-0, libgtk-3-0`（最终 WSL 构建日志 `.tmp/wsl-linux-build-1.1.0-final3.log`）。
+- Android：`release/鲸鲸大学堂_1.1.0_arm64.apk`，**76,895,878 bytes**，SHA-256 `0702b6b8410f1c2f0bb5abe69edec179f09f102d29640c08501cfca6009f5d6f`；aapt2：package `com.jingjing.academy`，versionName **1.1.0**，versionCode **1001001**，`allowBackup=false`，`usesCleartextTraffic=false`；apksigner：APK Signature Scheme v2 验证通过（v1/v3 false），signer DN `CN=Jingjing Academy, OU=Release, O=Jingjing Academy, L=Hangzhou, ST=Zhejiang, C=CN`，证书 SHA-256 `09:60:97:20:BE:96:FF:6A:3A:99:4D:C6:A7:E5:C3:97:8D:32:2F:3D:D2:93:A6:35:FE:ED:DD:00:C1:82:8C:75`（与 `release/android-signing/keystore.properties` 备份一致）。日志 `.tmp/tauri-build-android-1.1.0-final.log`、`.tmp/win-build-1.1.0-final.log`。
 - 平板 `407a2949` 上保留 debug 签名的功能验证包（diag17；release 签名包不可覆盖 debug 安装，保用户数据不作卸载重装）。最终构建脚本已还原 `src-tauri/Cargo.toml` 根 `crate-type=["rlib"]` / tauri features=[]。
 
 
@@ -1577,6 +1577,48 @@ cargo +stable-x86_64-pc-windows-gnu test --workspace --locked
 - **输入框入口去重**：`UnifiedComposer.tsx` 移除底部常驻的 `<Paperclip/> {sourceCount} 份资料` 按钮（及未使用 import），保留「+」菜单中唯一的「选择已上传资料 {sourceCount}」入口；拍照、相册、添加文件（PDF/Word/代码）、压缩上下文及已选附件 chip 不变。切换笔记本清空附件等隔离逻辑不受影响。
 - **平板实测（diag18，debug 签名覆盖安装；`抽屉预取测试`，23:35-23:37）**：打开已有 Step1/1 会话后，抽屉立即出现“后台预取 / 下一步 · Step 2 / 生成中…”；约 12s 后逐步出现“预取思考中 (2086 字)”、`canvas_upsert_card`、`canvas_connect`、`stage_point_and_say`；约 24s 后显示“已预生成”与 `commit_step`（完整记录见 `.tmp/pad-drawer-prefetch-verify.log`、`.tmp/pad-drawer-prefetch-ready.png`）。点击「下一步」后 Step2 到达，抽屉内出现正式用户消息“继续下一步（Step 推演）…”及助手正式记录（已完成思考 2086 字、工具、判定覆盖讲解正文），旧预取块被清除，同时开始显示“后台预取 · 下一步 · Step 3”的预取记录（`.tmp/pad-drawer-prefetch-consumed.log`、`.tmp/pad-drawer-prefetch-consumed.png`）。打开输入框「+」菜单实测 `menuitem` 为拍照/相册/添加文件/选择已上传资料/压缩上下文，页面可见 `份资料` pill 数为 0（`.tmp/pad-composer-verify.mjs`、`.tmp/pad-composer-single-entry.png`）。
 - **复验与重打包**：`pnpm exec tsc --noEmit`、`pnpm build`、`cargo check --workspace --locked --tests` 通过；`cargo test --workspace --locked` 147 passed / 2 ignored；Windows exe、Linux deb、Android release-signed APK 全部基于最新源码（含本节）重建，最终哈希/大小见 31.10.1；测试会话 `抽屉预取测试` 与之前创建的测试会话在结束后删除，平板恢复原线性代数笔记本。
+
+
+## 32. 终审：减少重复实现、清理无引用残留与安全/功能复验（2026-12-17，1.1.0 正式版定稿前）
+
+### 32.1 审计范围与方法
+- 前端：用 TypeScript AST + 导入图静态扫描 `src` 全部 `.ts/.tsx`，核对从 `main.tsx` 可达性、导出被其他模块引用情况、跨文件同名 helper 与调试残留；以 `noUnusedLocals/noUnusedParameters`、`tsc`、`pnpm build`、行为回归交叉验证，不靠删导出碰运气。
+- 后端：`cargo check --workspace --locked --tests`（0 warning）+ 全 workspace 测试；自定义引用扫描找出公开函数仅出现于定义处的 Rust 残留；复核心跳/保存/预取/文件/权限/命令执行边界并补测试。
+- 说明：当前 GNU 工具链未安装 `cargo-clippy` / `rustfmt` 组件，本轮没有 clippy/rustfmt 结果；以 `cargo check/test` 0 warning、人工结构/引用扫描与真机回归为准，属于明确残余验证项，不伪报已跑。
+
+### 32.2 安全与功能修复
+1. **3D 数学表达式绕过标量白名单**：2D `mathboard/expr.ts` 早先修过 mathjs `ones/zeros/range/matrix/random` 等内存/不确定性构造，但 3D `mathboard3d/expr.ts` 自包含实现只做字符白名单与长度限制，允许调用这批 mathjs builtin（可由坐标/曲面输入触发巨量矩阵分配）。现抽出 `src/utils/mathboard/scalarExpr.ts`：统一标量常量/函数/运算符白名单、AST 校验、`compile` 缓存、数值/`toNumber` 有限性检查、数字格式化；2D 与 3D 共用同一实现，3D 通过同样 AST 白名单拒绝 `ones/zeros/range/matrix/random/det/size/import` 等，合法 `sin/cos/sqrt/max/pi/变量`  сохраняются。浏览器回归：合法值正确、所有越权构造均返回带中文原因的 `null`（`.tmp/audit-frontend-regression.log` 10/10）。
+2. **Android 内嵌 Python 超时线程上限**：RustPython 无法安全从外部抢占线程；旧实现每次 timeout `reset_python_worker()` 丢弃句柄并再起新线程，反复超时可能积累失控线程耗尽资源。新增 `MAX_LIVE_EMBEDDED_PYTHON_WORKERS=2` 与原子 live 计数（spawn 前 reserve、线程退出 Drop guard 归还、spawn 失败归还）；一个正常 worker + 至多一个替换超时 worker，若仍占用则直接返回中文错误而不是无限起线程。Android 目标由最终 debug/release APK 的 Gradle/Rust 构建编过；普通 `run_python` 单 worker 路径不再重复建 VM，之前 30 连调用压力实测有效。残余：真正无限循环的 Python 工作线程无法强制终止，本上限只是防止线程无界增长，直到重启应用才彻底回收。
+3. **Next 合流等待期间用户点 Stop**：`try_apply_prefetched_turn` 增加 `&CancellationToken`（run_turn 注册的当前 turn token），等待 in-flight prefetch 用 `tokio::select!` 监听取消；取消时返回且 `run_turn` 看到 cancel 已触发只清 turn 登记、不再启动真实 turn 或迟到应用预取。避免“停止生成后预取恰巧完成仍写回 Step”。失败/不匹配仍按既有 invalidate 流程回退。
+4. **预取抽屉记录的陈旧会话残留**：`StepAutoController` 按 `(doc.id, activeSessionId, viewMode)` 清理 `prefetchPreview`，并在卸载/切换时清理，避免用户在 Hub（listener 已卸载）期间错过 `discarded` 后，回到旧会话看到过期“已预生成”块；新 job 的 `jobId` 单调过滤在 store action 继续生效，取消/消费/失败事件仅清对应 job。
+5. **资料删除的持久化安全**：补充 vault 单元测试（`delete_study_material_files_removes_only_confined_copy_and_annotations`）覆盖：仅删当前 notebook workspace 内的文件副本与 `annotations/<source>.json`；越界/外链路径不删除外部文件；工作区已缺失按幂等成功；再次删除幂等。Rust 测试因此从 147 增至 **148 passed / 2 ignored**。
+6. **其他确认有效边界**：`save_document`/`import_notebook_file` 等仍有 `validate_document_ids`/`validate_storage_id`；`execute_one_allowed` 是所有教学回合/预取工具入口；Mermaid `securityLevel:'strict'` + `htmlLabels:false` + `suppressErrorRendering`；Tauri CSP `script-src 'self'`、capability 仅 core+dialog open/save；`pnpm audit --prod` 生产依赖 0 漏洞（`.tmp/audit-frontend-regression.log` 与 `pnpm audit` 输出）。残余需知：本地命令超时只终止直接 PowerShell/sh 进程、不保证清理其整棵子进程树；上传 base64 仅解码后处理，未新增全局大小硬上限（既有 notebook bundle/ZIP 128MB/输入限制）；TTS 全听感回归未在本轮重新逐项播放。
+
+### 32.3 去重、拆分与无引用垃圾清理
+- 删除未引用 barrel：`src/components/mathboard3d/index.ts`、`src/utils/mathboard3d/index.ts`（静态导入图确认无引用；直接按子模块导入的调用不变）。`src/vite-env.d.ts` 为环境声明文件保留。
+- 删除仅定义、无调用/无引用的 Rust 公开方法：`kernel-prompt::PromptAssembler::remove_section`、`kernel-runtime::AcademyRuntime::{cancel_active,list_active_turn_keys}`、`kernel-skills::SkillRegistry::scan_roots_info`、`kernel-tools::PermissionPreset::label_zh`；删除无生产引用的 `mathboard/spec.ts::parseMathBoardFence` 与同名 `mathboardEmbed` 解析器造成的心智歧义（仅保留实际使用的 `mathboardEmbed` 版本）。
+- 删除已废弃的协议/状态：前端 store `prefetchReady`（12 处只写不读）与 `prefetch-status` RuntimeEvent 分支、Rust `RuntimeEvent::PrefetchStatus`（后端已无发射点）；删除新加的未调用 `clearPrefetchPreview` action（由 `StepAutoController` 生命周期 effect 在会话切换/卸载时直接清理状态）。
+- 共享实现：
+  - `src/utils/mathboard/scalarExpr.ts`：2D/3D 共用标量表达式白名单/编译/缓存/格式化（见 32.2）。
+  - `src/utils/format.ts`：`formatFileSize/formatShortTime/formatTokens`，消除 `hub/helpers.tsx`、`StudyConciergeCard.tsx`、`TelemetryBar.tsx`、`UnifiedComposer.tsx` 四处重复；Hub 文件大小沿用 1 位 KB 小数，composer 保留原 0 位 KB 小数（`formatFileSize(..., 0)`）。
+  - `src/utils/html.ts`：`escapeHtml(value, quote=false)`，替换 `MathMarkdown.tsx`、`diagram/kinds.ts`、`mathboardEmbed.ts` 三份实现，仅属性上下文转义 `"` 保持原行为。
+  - `src/utils/color.ts`：`isTransparentColor` 供 2D/3D mathboard theme 共用。
+  - `src/utils/attachments.ts::prepareTurnAttachmentsForNotebook`：`sendPromptAction`/`conciergeActions` 统一过滤跨 notebook 引用并返回被丢弃数量，再各自 toast。
+  - `ChatDrawer.tsx` 从约 550 行继续收敛：抽出 `ChatRecordParts.tsx`（`ChatReasoningBlock`/`ChatToolRow` 正式记录与预取共用）、`PrefetchDrawerRecord.tsx`（后台预取抽屉卡片独立组件）；正式历史与预取记录不再复制两套文案/工具样式，UI 行为由平板复测保持一致。
+  - Rust `prefetch.rs` 用 `PrefetchBuffer/PrefetchInflight::record_update(state)` 统一 discarded/consumed 的 `PrefetchUpdate` 构造，`invalidate_prefetch`、消费端点不再重复手写字段；整理预取任务缩进，移除调试日志；`PrefetchRecordEvent` 导出供 Tauri 命令事件转发。
+- 本轮 42 个修改文件共 `525 insertions / 863 deletions`（净减少 338 行，含文档/测试更新），同时新增真实安全校验与测试，不是仅做行数游戏。
+
+### 32.4 终审验证与真机复测
+- 前端：`pnpm exec tsc --noEmit` 0；`pnpm build` 0；审计回归 `.tmp/audit-frontend-regression.mjs` **10/10**（2D/3D 标量合法与拒绝、HTML 转义、格式化、附件过滤、prefetchPreview job 单调/终态清除）；`final110-regression.mjs` **13/13**、`final110-cleanup-attachment-test.mjs` **5/5**、`final110-turn-merge-test.mjs` **5/5**（`.tmp/*audit*.log`）。
+- 后端：`cargo check --workspace --locked --tests` exit 0（0 warning）；`cargo test --workspace --locked` **148 passed / 2 ignored**（`.tmp/cargo-test-110-audit.log`；含新增 vault 删除测试）。`pnpm audit --prod` 0 漏洞。
+- 平板 `407a2949`（最终审计 diag19 debug 验包，功能代码与最终 release 一致仅 debug 签名/调试工具差异）：创建临时 `终审抽屉预取测试` 进入 Step；Step1 约 36.2s 提交后抽屉立即显示“后台预取 · 下一步 Step 2 · 生成中…”；约 13s 内出现“预取思考中 (2721 字)”及 `canvas_upsert_card`/`canvas_connect`/`stage_point_and_say`，随后“已预生成”含 `commit_step` 与正文（`.tmp/pad-audit-prefetch-final.png`）；点击「下一步」后 **1.937s** 出现 Step 2/2，抽屉正式记录显示“继续下一步…”、已完成思考 2721 字、工具链和讲解正文，同时自动出现下一份 Step 3 预取块；页面无重复“份资料”pill。测试会话已删除、已恢复 `线性代数与几何（3b1b 式直觉 + 推导）` 笔记本；未清用户其他会话/笔记/附件。
+- 已知残余：Cargo clippy/rustfmt 组件未安装；Android 嵌入式 Python 的真实死循环超时只做上限设计/编译验证（未在平板故意跑死循环以免占住设备线程）；TTS 新解耦版完整听感与语音关闭自动推进仍未逐项真机听测；命令超时子进程树、上传体量硬上限与前述产品边界保留；Linux ARM64 与 Android release 签名包无法在当前 debug 签名平板/Windows 上运行点验，按构建产物、签名与结构校验为准。
+
+### 32.5 最终 1.1.0 产物（2026-12-17 终审重建，替代 31.10.1 的中间数字）
+- Windows portable：`release/鲸鲸大学堂_1.1.0_x64_portable.zip`，**19,353,999 bytes**，SHA-256 `baad6b27c18472a341c4b670e3dedbbfac61c8855b1aff8436cfb4832c446fa6`；`release/win-ready-1.1.0/鲸鲸大学堂.exe` **49,750,426 bytes**（2026-12-17 00:18 构建），同目录 `WebView2Loader.dll` + 更新后的 `使用说明.txt`，目录已设 Medium integrity。
+- Linux ARM64：`release/JingjingAcademy_1.1.0_arm64.deb`，**17,832,050 bytes**，SHA-256 `b707679096153b0b486bf7557c886f398790a21b83a8069f789531c79f3508e4`；WSL final-audit 构建 exit 0，Version 1.1.0 / arm64。
+- Android：`release/鲸鲸大学堂_1.1.0_arm64.apk`，**76,895,878 bytes**，SHA-256 `0702b6b8410f1c2f0bb5abe69edec179f09f102d29640c08501cfca6009f5d6f`；apksigner v2 通过，release 证书 DN/SHA-256 同 31.10.1，aapt2 versionName 1.1.0 / versionCode 1001001；debug 验包（diag19）仅用于平板真机回归，不覆盖安装 release 签名包。
+- 最终源码状态：`src-tauri/Cargo.toml` 根 `crate-type=["rlib"]`、`tauri features=[]`，workspace `rustpython-vm` 保留 `threading`；`src-tauri/gen/android/keystore.properties` 已恢复 gitignored 正式签名配置；所有 `.tmp`/`release` 不纳入提交。
 
 ## 附录 A：Tauri 命令清单（49 个，`src-tauri/src/lib.rs`）
 

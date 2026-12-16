@@ -50,9 +50,16 @@ impl AcademyRuntime {
                 assistant_msg_id.clone(),
                 &tx,
                 run_id,
+                &cancel,
             )
             .await;
         if prefetched {
+            return;
+        }
+        if cancel.is_cancelled() {
+            // User pressed Stop while Next was waiting for an in-flight prefetch;
+            // do not start a real turn or apply the speculative Step afterward.
+            self.clear_turn_cancel(&turn_key, run_id).await;
             return;
         }
 

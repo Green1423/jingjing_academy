@@ -5,6 +5,7 @@ use chrono::Utc;
 use kernel_vault::SessionMessage;
 use std::sync::Arc;
 use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 impl AcademyRuntime {
@@ -24,7 +25,11 @@ impl AcademyRuntime {
         assistant_msg_id: Option<String>,
         tx: &mpsc::Sender<RuntimeEvent>,
         run_id: u64,
+        cancel: &CancellationToken,
     ) -> bool {
+        if cancel.is_cancelled() {
+            return false;
+        }
         if is_next_step && branch_parent_step.is_none() {
             loop {
                 let maybe_buf = self.prefetch_slot.write().await.take();
@@ -41,20 +46,7 @@ impl AcademyRuntime {
                     && live_view.0 == origin_doc_id
                     && live_view.1 == origin_session_id
                 {
-                    self.emit_prefetch_update(crate::prefetch::PrefetchUpdate {
-                        job_id: buf.job_id,
-                        turn_key: buf.turn_key.clone(),
-                        notebook_id: buf.resulting_document.id.clone(),
-                        session_id: buf.resulting_document.active_session_id.clone(),
-                        base_canvas_rev: buf.base_canvas_rev,
-                        next_step_number: buf.next_step_number,
-                        state: "consumed".into(),
-                        prompt: buf.prompt.clone(),
-                        reasoning: String::new(),
-                        text: String::new(),
-                        tools: Vec::new(),
-                    })
-                    .await;
+                    self.emit_prefetch_update(buf.record_update("consumed")).await;
                     let resulting_document = buf.resulting_document;
                     let resulting_focus = buf.resulting_focus;
                     let resulting_history = buf.resulting_history;
@@ -190,8 +182,13 @@ impl AcademyRuntime {
                     tokio::task::yield_now().await;
                     continue;
                 }
-                if done.changed().await.is_err() {
-                    break;
+                tokio::select! {
+                    changed = done.changed() => {
+                        if changed.is_err() {
+                            break;
+                        }
+                    }
+                    _ = cancel.cancelled() => return false,
                 }
             }
         }

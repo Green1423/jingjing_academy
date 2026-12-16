@@ -1,6 +1,7 @@
 import { FileText, FileUp, X } from 'lucide-react';
 import type { NotebookSource } from '@/types/models';
-import { formatFileSize, sourceIcon } from './helpers';
+import { formatFileSize } from '@/utils/format';
+import { sourceIcon } from './helpers';
 import { InlineMath } from '@/components/MathMarkdown';
 
 interface SourcesCardProps {

@@ -89,7 +89,6 @@ export interface AcademyStore {
   streamingMsgByTurn: Record<string, string>;
   focusBubbleByTurn: Record<string, string | null>;
   isThinking: boolean;
-  prefetchReady: boolean;
   /** True while openSession is flushing config + save_document; prefetch waits for backend sync. */
   prefetchHold: boolean;
   /** Live/completed speculative next-Step record shown inside the conversation drawer. */
@@ -301,7 +300,6 @@ export interface AcademyStore {
   stopSpeaking: () => void;
   setAutoAdvanceStep: (enabled: boolean) => void;
   applyPrefetchRecord: (update: PrefetchUpdate) => void;
-  clearPrefetchPreview: () => void;
   setAutoAdvanceCountdownSec: (sec: number | null) => void;
   setAutoCompleteSteps: (enabled: boolean, options?: { silent?: boolean }) => void;
   transcribeWav: (wav: Uint8Array) => Promise<string | null>;

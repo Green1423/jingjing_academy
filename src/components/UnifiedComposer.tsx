@@ -32,6 +32,7 @@ import {
   convertNotebookSourceToComposerAttachment,
   processFileToComposerAttachment,
 } from '@/utils/attachments';
+import { formatFileSize, formatTokens } from '@/utils/format';
 import { CommandApprovalCard } from '@/components/CommandApprovalCard';
 import { InlineMath } from '@/components/MathMarkdown';
 import { STATUS_COLORS } from '@/theme/palette';
@@ -68,19 +69,6 @@ const PERMISSION_PRESETS: {
     icon: <ShieldOff className="w-3.5 h-3.5 text-red-400 shrink-0" />,
   },
 ];
-
-function formatTokens(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return String(n);
-}
-
-function formatFileSize(bytes?: number): string {
-  if (!bytes || bytes <= 0) return '';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
 
 interface UnifiedComposerProps {
   value: string;
@@ -410,7 +398,7 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
                     <div className="text-jj-12 font-medium truncate">{att.name}</div>
                     <div className="text-jj-10 text-[var(--md-sys-color-on-surface-variant)] truncate">
                       {att.existingSourceId ? '资料库 · ' : ''}
-                      {formatFileSize(att.sizeBytes) || '已解析'}
+                      {formatFileSize(att.sizeBytes, 0) || '已解析'}
                     </div>
                   </div>
                   <button
@@ -710,7 +698,7 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
                             {src.sizeBytes ? (
                               <>
                                 <span>·</span>
-                                <span>{formatFileSize(src.sizeBytes)}</span>
+                      <span>{formatFileSize(src.sizeBytes, 0)}</span>
                               </>
                             ) : null}
                           </div>

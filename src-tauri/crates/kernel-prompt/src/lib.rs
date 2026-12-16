@@ -132,10 +132,6 @@ impl PromptAssembler {
         self.sections.insert(section.name.clone(), section);
     }
 
-    pub fn remove_section(&mut self, name: &str) {
-        self.sections.remove(name);
-    }
-
     pub fn set_variable(&mut self, key: impl Into<String>, value: impl Into<String>) {
         self.variables.insert(key.into(), value.into());
     }

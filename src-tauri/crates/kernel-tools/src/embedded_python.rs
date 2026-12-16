@@ -3,6 +3,8 @@ use std::path::Path;
 #[cfg(target_os = "android")]
 use std::sync::mpsc as std_mpsc;
 #[cfg(target_os = "android")]
+use std::sync::atomic::{AtomicUsize, Ordering};
+#[cfg(target_os = "android")]
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
@@ -36,6 +38,39 @@ struct EmbeddedPythonWorker {
 #[cfg(target_os = "android")]
 static EMBEDDED_PYTHON_WORKER: OnceLock<Mutex<Option<EmbeddedPythonWorker>>> = OnceLock::new();
 
+/// RustPython cannot be safely pre-empted from another thread, so a timed-out
+/// job keeps its worker thread until the Python call returns. Cap live workers
+/// (one normal + one replacement after a timeout) so repeated infinite loops can
+/// never spawn an unbounded number of runaway threads.
+#[cfg(target_os = "android")]
+const MAX_LIVE_EMBEDDED_PYTHON_WORKERS: usize = 2;
+
+#[cfg(target_os = "android")]
+static EMBEDDED_PYTHON_LIVE_WORKERS: AtomicUsize = AtomicUsize::new(0);
+
+#[cfg(target_os = "android")]
+struct EmbeddedPythonLiveGuard;
+
+#[cfg(target_os = "android")]
+impl Drop for EmbeddedPythonLiveGuard {
+    fn drop(&mut self) {
+        EMBEDDED_PYTHON_LIVE_WORKERS.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+#[cfg(target_os = "android")]
+fn reserve_embedded_python_worker() -> Result<(), String> {
+    EMBEDDED_PYTHON_LIVE_WORKERS
+        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |live| {
+            (live < MAX_LIVE_EMBEDDED_PYTHON_WORKERS).then_some(live + 1)
+        })
+        .map(|_| ())
+        .map_err(|_| {
+            "内置 Python 之前超时的工作线程仍在运行，暂时无法执行新的计算；请稍后重试或重启应用"
+                .to_string()
+        })
+}
+
 #[cfg(target_os = "android")]
 fn python_worker_cell() -> &'static Mutex<Option<EmbeddedPythonWorker>> {
     EMBEDDED_PYTHON_WORKER.get_or_init(|| Mutex::new(None))
@@ -51,11 +86,13 @@ fn reset_python_worker() {
 
 #[cfg(target_os = "android")]
 fn spawn_python_worker() -> Result<EmbeddedPythonWorker, String> {
+    reserve_embedded_python_worker()?;
     let (tx, rx) = std_mpsc::channel::<EmbeddedPythonJob>();
-    let handle = std::thread::Builder::new()
+    let spawn_result = std::thread::Builder::new()
         .name("jj-embedded-python-worker".into())
         .stack_size(8 * 1024 * 1024)
         .spawn(move || {
+            let _live_guard = EmbeddedPythonLiveGuard;
             // Build the RustPython VM ONCE on this dedicated thread. Creating a
             // fresh thread + interpreter per run_python call exhausted Android's
             // process-wide bionic TLS keys ("out of TLS keys"), aborting the app
@@ -67,8 +104,14 @@ fn spawn_python_worker() -> Result<EmbeddedPythonWorker, String> {
                 let out = run_embedded_python_on(&interpreter, &job.code, &job.args, &job.cwd);
                 let _ = job.reply.send(out);
             }
-        })
-        .map_err(|e| format!("无法启动内置 Python 工作线程：{e}"))?;
+        });
+    let handle = match spawn_result {
+        Ok(handle) => handle,
+        Err(error) => {
+            EMBEDDED_PYTHON_LIVE_WORKERS.fetch_sub(1, Ordering::AcqRel);
+            return Err(format!("无法启动内置 Python 工作线程：{error}"));
+        }
+    };
     Ok(EmbeddedPythonWorker { tx, _handle: handle })
 }
 

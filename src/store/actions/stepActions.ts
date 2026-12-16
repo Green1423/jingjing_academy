@@ -11,7 +11,6 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
   AcademyStore,
   | 'setAutoAdvanceStep'
   | 'applyPrefetchRecord'
-  | 'clearPrefetchPreview'
   | 'setAutoAdvanceCountdownSec'
   | 'setAutoCompleteSteps'
   | 'enterStepMode'
@@ -64,7 +63,6 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
       return { prefetchPreview: { ...update, receivedAt: Date.now() } };
     });
   },
-  clearPrefetchPreview: () => set({ prefetchPreview: null }),
   setAutoAdvanceStep: (enabled) => {
     try {
       window.localStorage.setItem('jj_auto_advance_step', enabled ? '1' : '0');

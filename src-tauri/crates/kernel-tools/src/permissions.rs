@@ -61,15 +61,6 @@ impl PermissionPreset {
         }
     }
 
-    pub fn label_zh(self) -> &'static str {
-        match self {
-            Self::ReadOnlySafe => "只读自动放行",
-            Self::WorkspaceWrite => "工作区命令确认",
-            Self::FullAccess => "宽松放行",
-            Self::StrictSilent => "静默拒绝",
-        }
-    }
-
     /// 注入模型上下文的策略说明。描述的是本项目的启发式命令审批预设，
     /// 不能宣称 OS 沙箱或会话级记忆授权。
     pub fn render_policy_context(self, workspace_root: &Path) -> String {

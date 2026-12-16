@@ -1,6 +1,7 @@
 import { Check, MessageSquare, Pencil, Trash2, X } from 'lucide-react';
 import type { StudySession } from '@/types/models';
-import { formatShortTime, stageBadge } from './helpers';
+import { formatShortTime } from '@/utils/format';
+import { stageBadge } from './helpers';
 import { InlineMath } from '@/components/MathMarkdown';
 
 interface SessionsCardProps {

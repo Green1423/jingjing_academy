@@ -2,12 +2,7 @@ import React from 'react';
 import { Database, Gauge } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { EFFORT_FULL_LABELS } from '@/components/ReasoningEffortSlider';
-
-function formatTokens(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return String(n);
-}
+import { formatTokens } from '@/utils/format';
 
 /**
  * Slim bottom telemetry status strip faithfully reproducing `dsh` telemetry bar:

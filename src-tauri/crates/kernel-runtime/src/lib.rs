@@ -100,9 +100,6 @@ pub enum RuntimeEvent {
     Telemetry {
         stats: TelemetryStats,
     },
-    PrefetchStatus {
-        ready: bool,
-    },
     Compacted {
         report: CompactionReport,
     },
