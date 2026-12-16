@@ -1,5 +1,4 @@
 import type { Dispatch, FC, SetStateAction } from 'react';
-import * as Switch from '@radix-ui/react-switch';
 import { FolderOpen } from 'lucide-react';
 import type { RuntimeConfig, SkillMetadata } from '@/types/models';
 
@@ -30,25 +29,7 @@ export const StudyTab: FC<StudyTabProps> = ({
 }) => {
   return (
     <div className="p-4 md:p-5 rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] space-y-4">
-      <div className="flex items-center justify-between gap-3">
-        <div className="text-xs space-y-0.5">
-          <div className="font-semibold text-sm">Step 引擎 · 1 步静默预取</div>
-          <div className="text-[var(--md-sys-color-on-surface-variant)]">
-            阅读当前 Step 时后台准备下一步；若修改画布或分支追问自动作废重写
-          </div>
-        </div>
-        <Switch.Root
-          checked={config.prefetchNextStep}
-          onCheckedChange={(checked) =>
-            void updateConfigPartial({ prefetchNextStep: checked })
-          }
-          className="w-10 h-6 rounded-full bg-[var(--md-sys-color-surface-container-highest)] data-[state=checked]:bg-[var(--md-sys-color-primary)] transition-colors relative shrink-0"
-        >
-          <Switch.Thumb className="block w-4 h-4 rounded-full bg-white translate-x-1 data-[state=checked]:translate-x-5 transition-transform" />
-        </Switch.Root>
-      </div>
-
-      <div className="flex items-center justify-between flex-wrap gap-2 pt-3 border-t border-[var(--md-sys-color-outline-variant)]">
+      <div className="flex items-center justify-between flex-wrap gap-2">
         <span className="text-xs font-medium">AI 伴学主动度</span>
         <div className="flex items-center gap-1 p-1 rounded-full bg-[var(--md-sys-color-surface-container)]">
           {(

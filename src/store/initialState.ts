@@ -39,7 +39,8 @@ export const createInitialState = (): AcademyStoreState => ({
     provider: 'deepseek-official',
     model: 'deepseek-flash',
     reasoningEffort: 'max',
-    prefetchNextStep: true,
+    // 预取 UI 已移除：保留协议字段，但默认关闭预取。
+    prefetchNextStep: false,
     proactivity: 'gentle',
     teachingMode: 'general-chat',
     permissionPreset: 'workspace-write',
@@ -89,8 +90,10 @@ export const createInitialState = (): AcademyStoreState => ({
   socraticModalOpen: false,
   lessonCompleted: false,
   lessonNextSuggestions: [],
-  autoAdvanceStep:
-    typeof window !== 'undefined' && window.localStorage.getItem('jj_auto_advance_step') === '1',
+  // The auto-advance toggle is no longer shown; the FastForward slot now
+  // belongs to the explicit one-click-complete action. Do not restore a
+  // legacy localStorage true value without a visible way to stop it.
+  autoAdvanceStep: false,
   autoAdvanceCountdownSec: null,
   autoCompleteSteps: false,
   isTtsSpeaking: false,

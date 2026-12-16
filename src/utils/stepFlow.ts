@@ -10,7 +10,7 @@ export function getActiveStage(
   return (doc.sessions ?? []).find((session) => session.id === activeSessionId)?.activeStage ?? 'none';
 }
 
-/** Canvas / mindmap are the graph stages that follow the strict single-increment rhythm. */
+/** Canvas / mindmap / math are the graph stages that follow the strict single-increment rhythm. */
 export function isGraphStepStage(stage: StageKind): boolean {
   return stage === 'canvas' || stage === 'mindmap' || stage === 'math';
 }

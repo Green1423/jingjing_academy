@@ -1,12 +1,12 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：1.0.1-alpha（`package.json` / `tauri.conf.json` / Cargo workspace 三处一致；接手基线版本 0.1.11）
+> 当前版本：1.0.2-alpha（`package.json` / `tauri.conf.json` / Cargo workspace 三处一致；接手基线版本 0.1.11）
 > 生成日期：2026-12-15
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
 > 依据：源码通读 + 本机实际构建/测试验证；未做真机 UI、Android 安装包和真实模型调用的端到端验证。
 >
-> 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11–§26 与附录 B 为准。
+> 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11–§27 与附录 B 为准。
 
 ---
 
@@ -1254,6 +1254,54 @@ cargo +stable-x86_64-pc-windows-gnu test --workspace --locked
 - **UI**：桌面/移动端已支持两标签侧栏（左上 rail 或移动底部 sheet）；3D 模式下在 `MathBoardView` 顶条与 3D 自己的完整 header 之间存在双层上下文（顶条仅模式切换/插入，3D header 自带标题与控制）；小型贴近屏宽时需继续打磨。没有表格/数据/统计/脚本/CAS 面板；导出仅 PNG/SVG 没有 PDF/GIF/TikZ 等用户排除项。
 - **嵌入**：fence 只读（含 3D 只读）；Markdown 预览/画布卡/Slide 已做；未实现嵌入板直接内联编辑、复合多个画板 fence 的联动选择/跨 fence 共享对象；幻灯片 overview 小标签仍按旧 diagram kind 处理；3D fence 已在 note preview 验证，slide/canvas 的 3D fence 只通过统一 MathMarkdown 路径推断（未单独补测 3D slide/canvas 截图）。ChatDrawer markdown 未单独点击验证但同 MathMarkdown 组件。
 - **测试**：主代理集成 14/14 仅验证 2D→3D 创建/切换/拖拽/增隐/插入/嵌入基础；子代理 16/16 独立 3D harness 覆盖较多 UI 字段，但其 3D 测试 harness 使用 `.tmp` 文件挂载而非接入完整 app；未在真实 Tauri WebView2/Android/iOS 上点击验证数学画板（Windows 仅启动 smoke）；Linux/Android 仅为交叉构建产物。真实键盘快捷键、触摸手势和性能在小屏/低端设备上需继续验证。
+
+---
+
+## 27. 第十七轮：数学画板 1.0.2-alpha — 3D 界面统一、跟手旋转、自动吸附、AI 返图、Step 条清理（2026-12-16）
+
+### 27.1 本轮用户反馈 / 需求
+1. 3D 界面必须与 2D 统一，「尤其是头部那一条」。
+2. 3D 视角旋转更跟手。
+3. 数学画板支持自动吸附。
+4. AI 编辑数学画板后给模型返图（AI 视觉反馈），改善作图效果。
+5. 删除「预先想一步 / 预想下一步」功能。
+6. 「一键完成全图」做成右快进键坐进 Step 条里面。
+7. 只回答「JSXGraph 也可以画 3D，为什么没用这个？」，本轮不因此改实现。
+8. 版本号 1.0.2-alpha。子代理：`math-3d`（统一 3D UI + 拖拽）、`math-rust`（AI 返图 Rust 管线）、`step-bar`（Step 条与预取 UI）、主代理（2D 吸附、前端返图渲染、验证、文档与打包）。
+
+### 27.2 本轮实现
+- **2D / 3D 单一头部 + 统一侧栏**：`MathBoardView.tsx` 的 `mb-header` 现在 2D/3D 共用同一条（1440×900 实测均 58.9px；标题、模式切换、撤销/重做、缩放、SVG/PNG、插入、更多均同一批 button/testid），删除 3D early-return 顶条和 `MathBoard3DView` 自己的 header；`MathBoard3DView` 始终 headerless，3D 仅保留画布内浮层 `mb3d-view-controls`（重置、网格、轴、标签）；3D 侧栏改为与 2D 相同的 372px（xl）/356px（lg）卡片 + 58px 竖向 `mb3d-sidebar-rail`（仅 `mb3d-tab-algebra` / `mb3d-tab-tools`）。新增 `src/components/mathboard3d/MathBoard3DBridge.ts`（`MathBoard3DBridgeContext` / `MathBoard3DController` / `useMathBoard3DBridge`）让共享 header 调 3D handle 的导出/缩放/复位/undo-redo/示例/清空；旧 `mb3d-view-toolbar`、`mb3d-orbit-indicator`、旧 header 导出 testid 已移除；`mb3d-demo`/`mb3d-clear` 移到工具 tab。3D 插入 fence 仍带 `mode:'3d'` + `scene3d`。移动端 390×844 实测无横向溢出、画布可见。
+- **3D 旋转跟手**：根因是 `MathBoard3DCanvas` 的 `render` useMemo 用受控的旧 `scene` 且依赖未含 live override，拖拽中仅 data 属性变；现在 `renderScene = override ? {...scene, view: override} : scene`，拖动时投影几何实时重算。pointermove 用 rAF 合并（读取 `getCoalescedEvents()` 最后采样），拖拽期间 draft 质量（曲面 cap 12；球 10×7；柱/锥 18 段/5 条母线：示例全质量 665 polygon → 拖动中 277 → 松手恢复 665），`pointerup` 才 `onChange` 落库；保留 4px 阈值点击选中。`MathBoard3DCanvasHandle`/`ViewHandle` 新增 `zoomBy(factor)`。实测拖拽中 `polygon[data-mb3d-object="box-demo"].points` 连续变化、松手前 store yaw 未变，松手后才变；rAF 60fps（1050ms 64 帧，maxGap 17ms）。
+- **自动吸附（2D）**：新增 `src/utils/mathboard/snap.ts`（`mathBoardSnapStep` 自适应网格：默认整数，缩放后变细/变粗；`roundMathBoardSnapValue`；`snapMathBoardToGrid`）。`MathBoardView.tsx` 增加 `snapEnabled` state（默认 true，localStorage 键 `jj_mathboard_snap`，值 `'1'/'0'`）与「更多」菜单项 `mb-toggle-snap`（仅 2D 显示，文案「自动吸附：开/关」）；`handleSurfaceClick` 先由 `findNearestPointId` 找已有点（优先），未命中且吸附开启时用 `snapMathBoardToGrid` 把点击点/新顶点坐标四舍五入到网格；`MathBoardCanvas` 新增 `snapEnabled` prop，`MathBoardMountOptions.snapEnabled` / `MathBoardHandle.setSnapEnabled` 令引擎在 `flushDrags` 对自由点拖动松手坐标按同一自适应 step 吸附。关闭后自由放置（测试 (-4.26, 2.72) 原样保留）；已有点吸附与旧功能兼容。滑块原有 step 吸附不变。
+- **AI 返图（视觉自检）**：
+  - Rust：`kernel-tools/src/visual_inspect.rs` 的 `VisualInspectRequest` 新增 `#[serde(default)] pub math_board: Option<serde_json::Value>`（`rename_all=camelCase` → `mathBoard`），允许 `stage:"mathboard"`；三个既有构造器补 `math_board: None`。`kernel-runtime/src/visual_feedback.rs` 新增 `mathboard_edited(executed_calls)` 仅识别 `mathboard_upsert` / `mathboard_remove`（不是 read），每 turn 共享 `inspect_counts` 的 `"mathboard"` 上限 2 次，通过既有 `VisualInspectGate` 发 `RuntimeEvent::VisualInspectRequired { stage:"mathboard", frame_title, notebook_id, math_board: turn_doc.math_board.clone(), ... }`，await 8 秒；非空图用 `Message::user_with_image`，空图用 `Message::user_reminder("visual-inspect", ...)`，均 `source_kind = Some("visual-inspect")` 受 `strip_visual_inspect_images` 清理。中文提示要求模型对照渲染图检查对象齐全/数学关系/坐标与范围/标签遮挡/3D 场景，有偏差立即 `mathboard_read` + `mathboard_upsert`/`remove` 修正，不描述工具流程。新增 3 个单测。
+  - 前端：`src/types/models.ts` 的 `VisualInspectRequest` 增 `mathBoard?: MathBoardSpec | null`；`src/utils/visualRender.ts` 的 `fulfillVisualInspectRequest` 分支 `req.stage === 'mathboard'` → `renderMathBoardForInspect(req.mathBoard)`（缺数据返回空图和诊断）。新文件 `src/utils/mathboardInspect.ts`：`normalizeMathBoard` 后若没有 2D objects 且 scene3d 有对象用动态 import 的 `renderMathBoard3DPng`（1000×700、scale 1.25）渲染 3D 并附 `describeMathBoard3DObject` 摘要；否则把 spec 挂到离屏 1024×720 `div`（固定 left=-10000、opacity 不禁用、`background:var(...)`），动态 `mountMathBoard(interactive:false)`，等 onReady/两帧/60ms 后用 **`modern-screenshot` 的 `domToCanvas(host,{scale:1.5, timeout:20000})` 截图**，仅捕获失败时回退 `renderer.exportPng(1.5)`。**重要**：JSXGraph 的对象标签默认是 HTML overlay（`display:'html'`），`exportMathBoardSvg/Png` 只序列化 SVG 会漏掉 A/B/C/f(x)/度量等标签，AI 返图必须用整 DOM 截图；诊断包含 `summarizeMathBoard` 对象列表、视口、`validateMathBoard` 问题。返回 `{mediaType:'image/png', imageBase64, diagnostics}`。
+- **删除预想下一步 & Step 条**：`StepControlBar.tsx` 删除 prefetch chip、`handleTogglePrefetch`、Next 按钮上的预取 Sparkles 指示，以及旧的独立 helper 行（预想 chip + 一键完成全图 chip）；`StudyTab.tsx` 删除「Step 引擎 · 1 步静默预取」开关；`TopBar.tsx` 删除「已预取下一步」徽标；`src/api/kernel.ts` mock 默认 `prefetchNextStep:false`；`src/store/initialState.ts` 默认 false；`src/store/actions/appActions.ts` 启动时强制 `effectiveConfig.prefetchNextStep=false` 并在原值非 false 时 `api.updateRuntimeConfig` 回写（旧用户配置也关掉；Rust 字段和 `prefetchReady`/`prefetch-status` 仅保留协议兼容，无 UI 入口）。「一键完成全图」改为主 Step 条内、语音键与打断提问之间的纯图标按钮：`data-testid="step-auto-complete"`，idle `FastForward`，active `Square` 可停止，`aria-pressed`/`aria-label`/`title` 带状态与禁用原因；复用 `handleAutoCompleteToggle`/`autoCompleteSteps`/`StepAutoController` 的循环，仅 canvas/mindmap/math 显示，不再有文字 chip。原独立「自动推进」FastForward 按钮已移除；`autoAdvanceStep` 初始值改 false（不再读 localStorage 旧值），旧 state/controller 逻辑保留但无 UI 开关。
+- **版本**：`package.json` / `src-tauri/tauri.conf.json` / `src-tauri/Cargo.toml` / Cargo.lock workspace 包 = `1.0.2-alpha`；Android `tauri.properties` versionName=1.0.2-alpha；Tauri CLI 重写的 versionCode=**1000002**（aapt 实测）。
+
+### 27.3 验证
+- **前端**：`pnpm exec tsc --noEmit` → 0；`pnpm build` → 成功（仅既有 chunk-size warning；`index-*js` 3,241.87 kB / gzip 987.46 kB 等，主 bundle 仍未静态引入 JSXGraph/mathjs）。日志 `.tmp/build-1.0.2alpha.log`。
+- **Rust**：GNU 工具链 `cargo +stable-x86_64-pc-windows-gnu check --workspace --locked --tests` → exit 0、0 warning；`cargo test --workspace --locked` → **122 passed / 0 failed / 2 ignored**（124 个；从 1.0.1 的 119 passed 增加 3 个 visual-inspect 测试）。日志 `.tmp/cargo-test-1.0.2alpha.log`。
+- **3D 统一 + 跟手（math-3d 子代理）**：Vite 1425 + 真实 app，`.tmp/pw-mathboard-3d-unified.mjs` **11/11**（单一 header 同高同按钮、3D 竖向 rail 58 宽/侧栏 372 与 2D 一致、More 示例 7 对象、拖拽中几何变化+松手落库+draft 665→277→665、共享 header 缩放/重置/浮层开关、共享 undo/redo 7→8→7→8、SVG 175,565B/PNG 570,476B 有效、3D fence、2D⇄3D 保留 scene、0 pageerror）；旧 `.tmp/pw-mathboard-3d-integration-102.mjs` **14/14**（含 3D note fence 只读嵌入）；`.tmp/pw-mathboard-3d-mobile-102.mjs` 通过（390×844，无横向溢出）。记录 `.tmp/mathboard3d-102-test.log`、`-legacy-integration.log`、`-mobile.log`；截图 `.tmp/mathboard3d-102-2d.png` / `-3d.png` / `-mobile.png`。旧 `.tmp/mathboard3d-102-export.svg/.png`。
+- **Step 条（step-bar 子代理）**：`.tmp/pw-step-bar-102.mjs` + Vite 1428（真实 store 切 stage/enterStepMode，mock 挂起 sendPrompt）：`[data-testid="step-auto-complete"]` 在 canvas/mindmap/math 各 1 个、slide 0 个；idle aria-label=一键完成全图 / aria-pressed false / FastForward 图标 / 无文字；active aria-pressed true / 文案「停止一键完成全图…」/ Square 图标；disabled 带原因；点击进入 autoCompleteSteps=true/isRunning/isThinking=true 并发送下一步，第二次点击停止；body 无 预想/预取/自动推进/待开讲，仅 1 个 lucide-fast-forward 按钮。启动归一化：stub Tauri 加载旧 prefetch=true → store false 且恰好 1 次 `update_runtime_config` 传 false；加载 false → 0 次。日志 `.tmp/step-bar-test.log`；截图 `.tmp/step-bar-idle.png`、`-active.png`、`-math.png`、`-slide.png`、`-canvas-final.png`。0 pageerror。
+- **主代理吸附 + AI 返图**：`.tmp/pw-mathboard-102-verify.mjs`（Vite 1426，真实 app，1440×900）**10/10 pass**，`.tmp/mathboard-102-verify.log`：初始 prefetch false；载入示例 12 对象后点吸附 ON 的 (4.26,-2.72) → 点 D (4,-3)；更多菜单关闭吸附后点 (-4.26,2.72) → 点 E (-4.26,2.72) 保持小数；重新开启后拖到 (-2.42,-2.18) → 松手吸附 (-2,-2)；`renderMathBoardForInspect` 2D 返回 190,720 chars base64 PNG（1536×1080；诊断含「2D 实际渲染图」+12 对象摘要）；3D-only 场景返回 349,152 chars base64 PNG（1000×700×1.25 = 1250×875；诊断含 3D 实际渲染图、7 对象摘要、yaw/pitch/zoom）；`fulfillVisualInspectRequest({stage:'mathboard', mathBoard})` 同样返回 3D 图；0 pageerror。截图/返图文件 `.tmp/mathboard-102-inspect-2d.png`（**已确认含 A/B/C/M、f(x)、AB=6、S=9、a=1.0、中垂线等 HTML 标签**）与 `.tmp/mathboard-102-inspect-3d.png`（261,862B）、`.tmp/mathboard-102-snap.png`。
+- **Windows**：`pnpm tauri build --no-bundle`→ exit 0；`release/win-ready-1.0.2-alpha/鲸鲸大学堂.exe` 启动 smoke：标题「鲸鲸大学堂」、Responding=True、HasExited=False（进程已停止并清理）。exe 49,989,237 B。日志 `.tmp/tauri-build-win-1.0.2alpha.log`。
+- **Linux**：WSL `JingjingBuild` `/root/jingjing_academy`（用 GNU tar 从 `/mnt/d/...` 同步排除 node_modules/.tmp/target/dist/release/.git）→ `source /root/jingjing-build-env.sh && pnpm install --frozen-lockfile && pnpm tauri build --target aarch64-unknown-linux-gnu --bundles deb --config tauri.linux-build.json` → exit 0；`dpkg-deb -f` Package=jingjing-academy / Version=1.0.2-alpha / Architecture=arm64。WSL 日志 `/root/1.0.2alpha-linux-build.log`。
+- **Android**：临时 crate-type = `["staticlib","cdylib","rlib"]` → `pnpm tauri android build --target aarch64 --apk --ci` → exit 0；构建后**已还原 `crate-type = ["rlib"]`**。aapt：package `com.jingjing.academy`、versionCode `1000002`、versionName `1.0.2-alpha`、targetSdk 37。日志 `.tmp/tauri-build-android-1.0.2alpha.log`。`adb` 无设备，未安装到平板。
+
+### 27.4 1.0.2-alpha 产物（release/，gitignore）
+- `鲸鲸大学堂_1.0.2-alpha_x64_portable.zip` — **19,538,828 B**；SHA256 `73F08B248FFB4745FB42853C1920A798BAC8E1FE4F420DF008165000494DC1D3`；条目：`鲸鲸大学堂.exe` 49,989,237 B、`WebView2Loader.dll` 160,880 B、`使用说明.txt` 2,575 B（写明 1.0.2 更新：统一头部、跟手、吸附、AI 返图、Step 条、闪退提示）。
+- `release/win-ready-1.0.2-alpha/` — exe+dll+说明；ACL `/inheritance:r /grant:r WKRPC\wkr56:(OI)(CI)F` + `/setintegritylevel (OI)(CI)M`；启动 smoke 通过（标题「鲸鲸大学堂」、Responding=True；无截图）。1.0.1-alpha 旧产物归档 `.tmp/release-1.0.1-alpha-archive/`（zip/deb/apk/win-ready-1.0.1-alpha）。
+- `JingjingAcademy_1.0.2-alpha_arm64.deb` — **18,059,420 B**；SHA256 `7CA64CD6D36BDA9DDCE47B4193CD47B5733961BF4FA3BF4A7DCDBF6729B7CDBA`；Package=jingjing-academy / Version=1.0.2-alpha / Architecture=arm64；未在 ARM64 真机运行。
+- `鲸鲸大学堂_1.0.2-alpha_arm64.apk` — **76,271,090 B**；SHA256 `9276B039DC5873ADAF7519703953921E8DF49F7232F32A8216BE68EFB235E8C9`；versionName=1.0.2-alpha / versionCode=1000002 / package com.jingjing.academy / targetSdk 37；仍为 debug keystore 签名（正式分发前需自建 release keystore）。
+
+### 27.5 1.0.2-alpha 已知限制 / 尚未实现
+- **AI 返图范围**：仍只允许 AI 编辑 2D 对象（`mathboard_upsert` 仅 2D kinds；3D AI 编辑未做），3D-only 场景仅用于返图诊断；`renderMathBoardForInspect` 在 2D objects 非空时优先渲染 2D（AI 改的是 2D 对象），因此 3D 与 2D 同时存在时模型看到的是 2D 图；若只存在 3D scene 则 3D 图。与既有 Slide/导图相同，若模型把 `mathboard_upsert`/`remove` 与 `commit_step`/`handover_control` 放在同一工具批次（`conclude_now`），该批次不会触发新的视觉自检。真实 LLM `run_turn` 端到端未验证（仅 Rust 单测 + 前端返图/分支测试 + mock）。2D 返图是 1024×720、1.5× DOM 截图，标签密集时可能像真实画布一样重叠；不是专门排版后的教学图。返图超时 8 秒内前端未 resolve 则同既有 Slide 一样无该视觉反馈（空图仍退化为文本提醒）。
+- **吸附范围**：仅 2D；只吸附最近已有点（已有 `findNearestPointId` 阈值）或自适应网格交点，不吸附到线/圆/函数曲线，也不做 3D 吸附；拖动自由点的吸附在松手提交时生效（拖动过程仍连续平滑），不会在拖拽过程中每帧强制跳格；滑块仍按自身 step 吸附。菜单「自动吸附：开/关」只在「更多」中，3D 下不显示；默认开，localStorage 可关。
+- **预取 / Step**：Rust prefetch 实现、TS 字段、`prefetch-status` 事件和 `autoAdvanceStep`/`setAutoAdvanceStep` 旧 state 逻辑仍保留作兼容但没有 UI 入口；启动时强制 `prefetchNextStep=false` 回写。`StepAutoController` 的 AutoAdvance 在 Slide 的既有 ready guard 未改；完整自动完成循环/停止条件回归见子代理测试；真实后端自动完成多轮未测。
+- **UI/性能**：`MathBoardView.tsx` 约 2,158 行、`MathBoard3DView.tsx` 约 1,263 行（历史增长，未拆分），以后改动注意抽模块。3D 拖拽 draft 质量只在手势中，导出/静止仍全质量；低端机 60fps 未测。3D grid/axes/labels/reset 浮层是刻意保留的画布内控件，不再算第二条 app bar。
+- **JSXGraph 3D 问题（只回答，本轮未改实现）**：本机 JSXGraph 1.14.4 确实带 `src/3d`（`view3d.js`、`point3d`、`box3d`、`polygon3d`、`sphere3d`、`surface3d` 等），并非不能画 3D；首轮 3D 为独立纯 SVG 透视投影/深度排序 + 自己的 scene JSON 与导出链路，为保证 2D/3D 数据可序列化、SVG/PNG 导出与主题可控而选了自研渲染器（当时没有评估用 JSXGraph `view3d` 的迁移成本）。这是设计取舍，不是 JSXGraph 不支持；后续可单独评估把 3D 迁移到 `view3d` 以复用交互/构造，但本轮不做。先前文件中「JSXGraph 3D 需要 Three.js/WebGL」的说法不准确（1.14 的 view3d 支持 board 的 svg/canvas 渲染）。
+- **既有 1.0.1 限制仍在**：高级 2D 变换/轨迹/统计、3D 构造/度量、脚本/CAS、表格/数据等未实现；嵌入只读；Android 仅交叉构建未真机安装；Windows 仅在 win-ready 启动 smoke，未在真实 Tauri WebView2 中逐项点击（前端验收均为 Vite 浏览器 mock）。
 
 ---
 

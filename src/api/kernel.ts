@@ -198,7 +198,7 @@ export async function getRuntimeConfig(): Promise<RuntimeConfig> {
       provider: 'deepseek-official',
       model: 'deepseek-flash',
       reasoningEffort: 'max',
-      prefetchNextStep: true,
+      prefetchNextStep: false,
       proactivity: 'gentle',
       teachingMode: 'general-chat',
       permissionPreset: 'workspace-write',

@@ -8,9 +8,10 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 impl AcademyRuntime {
-    /// After Slide or Mindmap tool calls complete in a sub-step, requests a rendered PNG
-    /// + exact layout diagnostics from the frontend and constructs multimodal user messages
-    /// so the model can visually inspect its own output and immediately self-correct clipping/overlaps.
+    /// After Slide, Mindmap or MathBoard tool calls complete in a sub-step, requests a
+    /// rendered PNG + exact layout diagnostics from the frontend and constructs multimodal
+    /// user messages so the model can visually inspect its own output and immediately
+    /// self-correct clipping/overlaps or geometry mistakes.
     pub(crate) async fn collect_visual_feedback_messages(
         &self,
         executed_calls: &[(String, String)],
@@ -21,6 +22,7 @@ impl AcademyRuntime {
         let mut target_frame_indices: Vec<usize> = Vec::new();
         let mut seen_frames: HashSet<usize> = HashSet::new();
         let mut inspect_mindmap = false;
+        let inspect_mathboard = mathboard_edited(executed_calls);
         let mut pdf_requests: Vec<(String, Vec<usize>)> = Vec::new();
 
         for (tc_name, tc_args) in executed_calls {
@@ -112,6 +114,7 @@ impl AcademyRuntime {
                 pdf_base64: None,
                 page_number: None,
                 source_title: None,
+                math_board: None,
             };
             if tx
                 .send(RuntimeEvent::VisualInspectRequired { request: req })
@@ -163,6 +166,7 @@ impl AcademyRuntime {
                     pdf_base64: None,
                     page_number: None,
                     source_title: None,
+                    math_board: None,
                 };
                 if tx
                     .send(RuntimeEvent::VisualInspectRequired { request: req })
@@ -182,6 +186,57 @@ impl AcademyRuntime {
                             Message::user_reminder("visual-inspect", prompt)
                         } else {
                             Message::user_with_image(prompt, res.media_type, res.image_base64)
+                        };
+                        msg.source_kind = Some("visual-inspect".into());
+                        feedback_msgs.push(msg);
+                    }
+                }
+            }
+        }
+
+        // MathBoard AI rendering self-check: after a geometry/function edit, ask the
+        // frontend to rasterize the current board (2D JSXGraph or 3D SVG scene) and return
+        // the actual image plus diagnostics so the model can spot wrong positions, missing
+        // objects, unreadable labels or out-of-view ranges and self-correct. Max 2 per turn
+        // (shared per-turn counter map) to prevent endless inspect/edit loops.
+        if inspect_mathboard && turn_doc.math_board.is_some() {
+            let count = inspect_counts.entry("mathboard".into()).or_insert(0);
+            if *count < 2 {
+                *count += 1;
+                let req_id = format!("vis-{}", &Uuid::new_v4().to_string()[..8]);
+                let rx = self.visual_inspect_gate.register(&req_id).await;
+                let board_title = mathboard_title(turn_doc.math_board.as_ref());
+                let req = VisualInspectRequest {
+                    request_id: req_id.clone(),
+                    stage: "mathboard".into(),
+                    frame_index: None,
+                    frame_id: None,
+                    frame_title: Some(board_title.clone()),
+                    slide_frame: None,
+                    mindmap: None,
+                    notebook_id: Some(turn_doc.id.clone()),
+                    pdf_base64: None,
+                    page_number: None,
+                    source_title: None,
+                    math_board: turn_doc.math_board.clone(),
+                };
+                if tx
+                    .send(RuntimeEvent::VisualInspectRequired { request: req })
+                    .await
+                    .is_ok()
+                {
+                    if let Some(res) = self
+                        .visual_inspect_gate
+                        .await_result(&req_id, rx, Duration::from_secs(8))
+                        .await
+                    {
+                        let has_image = !res.image_base64.is_empty();
+                        let prompt =
+                            mathboard_feedback_prompt(&board_title, &res.diagnostics, has_image);
+                        let mut msg = if has_image {
+                            Message::user_with_image(prompt, res.media_type, res.image_base64)
+                        } else {
+                            Message::user_reminder("visual-inspect", prompt)
                         };
                         msg.source_kind = Some("visual-inspect".into());
                         feedback_msgs.push(msg);
@@ -227,6 +282,7 @@ impl AcademyRuntime {
                     pdf_base64: None,
                     page_number: Some(page_num),
                     source_title: Some(src.title.clone()),
+                    math_board: None,
                 };
                 if tx
                     .send(RuntimeEvent::VisualInspectRequired { request: req })
@@ -259,6 +315,43 @@ impl AcademyRuntime {
     }
 }
 
+/// True when a successful tool call in this sub-step mutated the math board. Read-only
+/// tools (`mathboard_read`) and other stages never trigger a MathBoard render.
+fn mathboard_edited(executed_calls: &[(String, String)]) -> bool {
+    executed_calls.iter().any(|(name, _)| {
+        matches!(name.as_str(), "mathboard_upsert" | "mathboard_remove")
+    })
+}
+
+/// Title used in the visual-inspect frame label / prompt; falls back to “数学画板”.
+fn mathboard_title(board: Option<&serde_json::Value>) -> String {
+    board
+        .and_then(|board| board.get("title"))
+        .and_then(|title| title.as_str())
+        .map(str::trim)
+        .filter(|title| !title.is_empty())
+        .unwrap_or("数学画板")
+        .to_string()
+}
+
+/// Builds the Chinese self-correction prompt sent back to the model after a MathBoard edit.
+fn mathboard_feedback_prompt(title: &str, diagnostics: &str, has_image: bool) -> String {
+    let image_note = if has_image {
+        "这是你刚刚编辑数学画板后，由前端实际渲染并导出的画板图像（不是凭文字推断的想象图）。请对照这张实际渲染图与上方诊断，逐项检查："
+    } else {
+        "本次前端未能导出渲染图，仅返回了布局诊断文字（未附带图像，请不要臆造自己看到了图片）。请依据上方诊断检查，必要时先调用 `mathboard_read` 核对画板数据："
+    };
+    format!(
+        "【系统视觉自检 · 数学画板「{title}」】\n{diagnostics}\n\n{image_note}\n\
+         1. 点、线（线段/直线/射线/向量）、圆、多边形、函数、滑动条、构造对象与度量是否正确、齐全，没有漏画、错画或多画；\n\
+         2. 形状、位置、交点、平行、垂直等几何关系是否符合数学关系，坐标、函数表达式与 xMin/xMax 等范围是否把对象画在了视口正确区域；\n\
+         3. 标签是否可读、不重叠、不被裁切，对象颜色/虚实是否可区分，缩放与视野是否合适；\n\
+         4. 若画板包含 3D 场景，还要检查坐标轴、标签、可见对象与遮挡关系是否正确；\n\
+         5. 一旦发现任何偏差，请立即调用 `mathboard_read` 查看当前对象与 id，并在需要时用 `mathboard_upsert` / `mathboard_remove` 修正，然后继续原定教学流程；如果图像与目标一致，不要重复乱改，也不要为了返图而重画。\n\
+         注意：`stage_point_and_say` 的 `bubble` 要像老师在讲解数学关系与直觉，不要描述工具调用或返图流程（如“我已调用工具/已生成/请看渲染图”）。"
+    )
+}
+
 /// Fallback sanitizer for text-only models that reject image content blocks:
 /// strips `ContentBlock::Image` from user messages while keeping diagnostics/text intact.
 pub(crate) fn strip_visual_inspect_images(messages: &mut [Message]) -> bool {
@@ -280,4 +373,99 @@ pub(crate) fn strip_visual_inspect_images(messages: &mut [Message]) -> bool {
         }
     }
     stripped
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mathboard_visual_inspect_triggers_only_for_edit_tools() {
+        let calls = |name: &str| vec![(name.to_string(), "{}".to_string())];
+        assert!(mathboard_edited(&calls("mathboard_upsert")));
+        assert!(mathboard_edited(&calls("mathboard_remove")));
+        // Mixed batches still trigger once; read-only and non-math tools never do.
+        assert!(mathboard_edited(&[
+            ("canvas_upsert_card".to_string(), "{}".to_string()),
+            ("mathboard_upsert".to_string(), "{}".to_string()),
+        ]));
+        for name in [
+            "mathboard_read",
+            "slide_upsert_block",
+            "mindmap_upsert_node",
+            "commit_step",
+            "stage_point_and_say",
+            "canvas_upsert_card",
+        ] {
+            assert!(
+                !mathboard_edited(&calls(name)),
+                "{name} must not trigger a MathBoard visual inspect"
+            );
+        }
+        assert!(!mathboard_edited(&[]));
+    }
+
+    #[test]
+    fn mathboard_title_and_feedback_prompt_cover_required_checks() {
+        let titled = serde_json::json!({"version": 1, "title": "  抛物线探究  ", "objects": []});
+        assert_eq!(mathboard_title(Some(&titled)), "抛物线探究");
+        assert_eq!(
+            mathboard_title(Some(&serde_json::json!({"version": 1, "title": "   "}))),
+            "数学画板"
+        );
+        assert_eq!(
+            mathboard_title(Some(&serde_json::json!({"version": 1}))),
+            "数学画板"
+        );
+        assert_eq!(mathboard_title(Some(&serde_json::json!(null))), "数学画板");
+        assert_eq!(mathboard_title(None), "数学画板");
+
+        let prompt = mathboard_feedback_prompt("抛物线探究", "布局诊断：无重叠", true);
+        for needle in [
+            "抛物线探究",
+            "布局诊断：无重叠",
+            "点",
+            "圆",
+            "多边形",
+            "函数",
+            "滑动条",
+            "构造",
+            "度量",
+            "标签",
+            "xMin/xMax",
+            "3D",
+            "mathboard_read",
+            "mathboard_upsert",
+            "mathboard_remove",
+            "不要重复乱改",
+            "bubble",
+            "老师",
+        ] {
+            assert!(prompt.contains(needle), "prompt missing `{needle}`");
+        }
+        assert!(prompt.contains("实际渲染"));
+
+        let text_only = mathboard_feedback_prompt("空白画板", "渲染失败：无 WebGL", false);
+        assert!(text_only.contains("未附带图像"));
+        assert!(text_only.contains("渲染失败：无 WebGL"));
+        assert!(text_only.contains("mathboard_read"));
+
+        // Image messages still get the standard visual-inspect cleanup (no stray image
+        // retention and no generic "unsupported image" fallback text for inspect messages).
+        let mut msg = Message::user_with_image(
+            "数学画板自检".to_string(),
+            "image/png".to_string(),
+            "iVBORw0KGgo=".to_string(),
+        );
+        msg.source_kind = Some("visual-inspect".into());
+        assert!(strip_visual_inspect_images(std::slice::from_mut(&mut msg)));
+        assert!(msg
+            .content
+            .iter()
+            .all(|block| !matches!(block, ContentBlock::Image { .. })));
+        assert!(msg
+            .content
+            .iter()
+            .any(|block| matches!(block, ContentBlock::Text { .. })));
+    }
 }

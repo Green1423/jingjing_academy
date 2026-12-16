@@ -18,7 +18,7 @@ import {
  *    - When TTS auto-read is OFF: estimates comfortable reading time from text length, ticks a live countdown, and advances automatically.
  *    - Pauses whenever Socratic handover, AskUser, Command Approval, or lesson completion occurs.
  *    - Slide mode only auto-advances after the deck + every page's speaker notes are ready AND a lecture Step exists.
- * 3. 「一键完成全图」: while `autoCompleteSteps` is on (Canvas / Mindmap only), keeps triggering the
+ * 3. 「一键完成全图」: while `autoCompleteSteps` is on (Canvas / Mindmap / Math only), keeps triggering the
  *    exact same single-step turn as the manual 「下一步」 button without waiting for TTS / reading time.
  *    It stops on completion, on stage/session change, on handover/pending interaction, or when a turn
  *    finishes without producing a new Step (so errors can never cause an infinite retry loop).

@@ -8,7 +8,7 @@ use tokio::sync::{oneshot, Mutex};
 #[serde(rename_all = "camelCase")]
 pub struct VisualInspectRequest {
     pub request_id: String,
-    /// "slide" | "mindmap" | "pdf-page"
+    /// "slide" | "mindmap" | "pdf-page" | "mathboard"
     pub stage: String,
     #[serde(default)]
     pub frame_index: Option<usize>,
@@ -28,6 +28,10 @@ pub struct VisualInspectRequest {
     pub page_number: Option<usize>,
     #[serde(default)]
     pub source_title: Option<String>,
+    /// Current MathBoardSpec JSON rendered by the frontend when `stage == "mathboard"`.
+    /// Kept untyped (like the document field) so unknown/3D scene fields round-trip as-is.
+    #[serde(default)]
+    pub math_board: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -40,7 +44,8 @@ pub struct VisualInspectResult {
 
 /// Async request/response gate allowing the Rust AgentLoop to request a live rendered
 /// visual snapshot (PNG + exact layout overflow diagnostics) from the WebView renderer
-/// right after a Slide page or Mindmap update, then return it to the model for self-correction.
+/// right after a Slide page, Mindmap or MathBoard edit, then return it to the model for
+/// self-correction.
 pub struct VisualInspectGate {
     pending: Mutex<HashMap<String, oneshot::Sender<VisualInspectResult>>>,
 }
@@ -128,5 +133,48 @@ mod tests {
             .await_result("vis-timeout", rx2, Duration::from_millis(30))
             .await;
         assert!(none.is_none());
+    }
+
+    #[test]
+    fn visual_inspect_request_math_board_roundtrips_as_camel_case() {
+        let req = VisualInspectRequest {
+            request_id: "vis-math-1".into(),
+            stage: "mathboard".into(),
+            frame_index: None,
+            frame_id: None,
+            frame_title: Some("抛物线探究".into()),
+            slide_frame: None,
+            mindmap: None,
+            notebook_id: Some("nb-1".into()),
+            pdf_base64: None,
+            page_number: None,
+            source_title: None,
+            math_board: Some(serde_json::json!({
+                "version": 1,
+                "title": "抛物线探究",
+                "mode": "3d",
+                "objects": [],
+                "scene3d": { "points": [{ "id": "a", "x": 1, "y": 2, "z": 3 }] },
+                "unknownField": { "keep": true }
+            })),
+        };
+        let value = serde_json::to_value(&req).unwrap();
+        assert_eq!(value["stage"], "mathboard");
+        assert_eq!(value["frameTitle"], "抛物线探究");
+        assert_eq!(value["mathBoard"]["mode"], "3d");
+        assert_eq!(value["mathBoard"]["scene3d"]["points"][0]["id"], "a");
+        assert_eq!(value["mathBoard"]["unknownField"]["keep"], true);
+        assert!(value.get("math_board").is_none());
+
+        let parsed: VisualInspectRequest = serde_json::from_value(value).unwrap();
+        assert_eq!(parsed.math_board, req.math_board);
+        assert_eq!(parsed.stage, "mathboard");
+
+        // Old visual-inspect payloads without `mathBoard` still deserialize (serde default).
+        let mut legacy = serde_json::to_value(&req).unwrap();
+        legacy.as_object_mut().unwrap().remove("mathBoard");
+        let legacy_parsed: VisualInspectRequest = serde_json::from_value(legacy).unwrap();
+        assert!(legacy_parsed.math_board.is_none());
+        assert_eq!(legacy_parsed.frame_title.as_deref(), Some("抛物线探究"));
     }
 }

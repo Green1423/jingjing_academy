@@ -29,6 +29,8 @@ export interface MathBoardCanvasProps {
   /** Step-highlighted object. */
   focusObjectId?: string | null;
   tool?: MathBoardTool;
+  /** Auto-snap newly placed points/vertices and dragged free points to the grid. */
+  snapEnabled?: boolean;
   onSurfaceClick?: (x: number, y: number) => void;
   onWarnings?: (warnings: MathBoardWarning[]) => void;
   onReady?: (handle: MathBoardHandle) => void;
@@ -44,14 +46,14 @@ export const MathBoardCanvas = forwardRef<MathBoardCanvasHandle, MathBoardCanvas
   function MathBoardCanvas(props, ref) {
     const {
       spec, onChange, readOnly = false, interactive = true,
-      selectedId = null, onSelect, focusObjectId = null, tool = 'select',
+      selectedId = null, onSelect, focusObjectId = null, tool = 'select', snapEnabled = true,
       onSurfaceClick, onWarnings, onReady, className = '',
     } = props;
     const hostRef = useRef<HTMLDivElement>(null);
     const engineRef = useRef<MathBoardHandle | null>(null);
     const cbRef = useRef({ onChange, onSelect, onSurfaceClick, onWarnings, onReady });
     cbRef.current = { onChange, onSelect, onSurfaceClick, onWarnings, onReady };
-    const initialRef = useRef({ spec, readOnly, interactive, selectedId, focusObjectId, tool });
+    const initialRef = useRef({ spec, readOnly, interactive, selectedId, focusObjectId, tool, snapEnabled });
     const effectiveInteractive = interactive !== false && !readOnly;
 
     useImperativeHandle(ref, () => ({
@@ -77,6 +79,7 @@ export const MathBoardCanvas = forwardRef<MathBoardCanvasHandle, MathBoardCanvas
         selectedId: init.selectedId,
         focusObjectId: init.focusObjectId,
         tool: init.tool,
+        snapEnabled: init.snapEnabled,
         onChange: (next) => cbRef.current.onChange?.(next),
         onSelect: (id) => cbRef.current.onSelect?.(id),
         onSurfaceClick: (x, y) => cbRef.current.onSurfaceClick?.(x, y),
@@ -111,6 +114,10 @@ export const MathBoardCanvas = forwardRef<MathBoardCanvasHandle, MathBoardCanvas
     useEffect(() => {
       engineRef.current?.setTool(tool);
     }, [tool]);
+
+    useEffect(() => {
+      engineRef.current?.setSnapEnabled(snapEnabled);
+    }, [snapEnabled]);
 
     useEffect(() => {
       const handle = engineRef.current as MathBoardHandle & { setSurfaceClick?: (fn: ((x: number, y: number) => void) | undefined) => void };

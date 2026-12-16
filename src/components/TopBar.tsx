@@ -68,7 +68,6 @@ export const TopBar: React.FC = () => {
     config,
     models,
     setModelAndEffort,
-    prefetchReady,
     activeStepIndex,
     lessonCompleted,
     telemetry,
@@ -345,13 +344,6 @@ export const TopBar: React.FC = () => {
             </Popover.Content>
           </Popover.Portal>
         </Popover.Root>
-
-        {stepMode && prefetchReady && (
-          <span className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-jj-11 bg-[var(--md-sys-color-mastery-container)] text-[var(--md-sys-color-mastery)] whitespace-nowrap">
-            <span className="w-1.5 h-1.5 rounded-full bg-[var(--md-sys-color-mastery)]" />
-            已预取下一步
-          </span>
-        )}
 
         {/* Desktop Separated Model & Effort Pickers */}
         <div className="hidden md:flex items-center gap-1.5">

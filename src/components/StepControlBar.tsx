@@ -15,7 +15,6 @@ import {
   StickyNote,
   Volume2,
   VolumeX,
-  WandSparkles,
   X,
 } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
@@ -24,7 +23,12 @@ import {
   buildSlideStartPrompt,
   slideReadiness,
 } from '@/utils/slideReadiness';
-import { buildMathNextStepPrompt, buildNextStepPrompt, isStepCompletedNow } from '@/utils/stepFlow';
+import {
+  buildMathNextStepPrompt,
+  buildNextStepPrompt,
+  isGraphStepStage,
+  isStepCompletedNow,
+} from '@/utils/stepFlow';
 
 /**
  * Floating M3 Step Control Pill in Step Explanation Mode.
@@ -41,7 +45,6 @@ export const StepControlBar: React.FC = () => {
     jumpToStep,
     isRunning,
     isThinking,
-    prefetchReady,
     handoverActive,
     handoverTitle,
     handoverQuestions,
@@ -56,13 +59,8 @@ export const StepControlBar: React.FC = () => {
     exitStepMode,
     speechConfig,
     updateSpeechConfigPartial,
-    updateConfigPartial,
-    showToast,
     stopSpeaking,
     isTtsSpeaking,
-    autoAdvanceStep,
-    setAutoAdvanceStep,
-    autoAdvanceCountdownSec,
     autoCompleteSteps,
     setAutoCompleteSteps,
     pendingQuestion,
@@ -78,13 +76,11 @@ export const StepControlBar: React.FC = () => {
       ? (doc.sessions ?? []).find((s) => s.id === activeSessionId) ?? null
       : null;
   const activeStage = activeSession?.activeStage ?? 'none';
-  const isGraphStage = activeStage === 'canvas' || activeStage === 'mindmap' || activeStage === 'math';
+  const isGraphStage = isGraphStepStage(activeStage);
   const slideInfo = slideReadiness(doc);
   const slideNeedsPrep = stepMode && activeStage === 'slide' && !slideInfo.ready;
   const slideNeedsStart =
     stepMode && activeStage === 'slide' && slideInfo.ready && doc.steps.length === 0;
-  const slideAutoAdvanceAllowed =
-    activeStage !== 'slide' || (slideInfo.ready && doc.steps.length > 0);
 
   const showSocraticBox =
     (handoverActive || config.teachingMode === 'socratic-drill') && !isRunning && !socraticModalOpen;
@@ -98,17 +94,30 @@ export const StepControlBar: React.FC = () => {
     currentSnap?.nextSuggestions && currentSnap.nextSuggestions.length > 0
       ? currentSnap.nextSuggestions
       : lessonNextSuggestions;
-  const canStartAutoComplete =
-    stepMode &&
-    isGraphStage &&
-    !isCompletedNow &&
-    !isRunning &&
-    !isThinking &&
-    !handoverActive &&
-    !pendingQuestion &&
-    !pendingApproval;
-  const autoAdvanceBlockedBySlide = activeStage === 'slide' && !slideAutoAdvanceAllowed;
-  const autoAdvanceVisualActive = autoAdvanceStep && !autoAdvanceBlockedBySlide;
+  // Mirrors setAutoCompleteSteps()'s gates so the fast-forward button is only enabled
+  // when the store action would actually start the one-click full-graph loop.
+  const autoCompleteBlockedReason = !stepMode
+    ? '请先进入 Step 讲解，再使用「一键完成全图」'
+    : !isGraphStage
+      ? '「一键完成全图」仅支持画布 / 思维导图 / 数学画板'
+      : isCompletedNow
+        ? '本节讲解已完成，无需再开启「一键完成全图」'
+        : isRunning || isThinking
+          ? '当前正在生成，请稍候再开启「一键完成全图」'
+          : handoverActive || pendingQuestion || pendingApproval
+            ? 'AI 正在等待你的作答或授权，请先完成交互'
+            : null;
+  const canStartAutoComplete = autoCompleteBlockedReason === null;
+  const autoCompleteLabel = autoCompleteSteps
+    ? '停止一键完成全图（正在自动逐 Step 完成全图）'
+    : canStartAutoComplete
+      ? '一键完成全图'
+      : `一键完成全图（不可用：${autoCompleteBlockedReason}）`;
+  const autoCompleteTitle = autoCompleteSteps
+    ? '正在自动逐 Step 完成全图 · 点击停止（同时停止当前生成）'
+    : canStartAutoComplete
+      ? '一键完成全图：自动按「下一步」逐 Step 推进直到本节结束（每步仍只生成 1 张卡 / 1~2 个节点）'
+      : `一键完成全图不可用：${autoCompleteBlockedReason}`;
 
   const handleNextStep = async () => {
     if (isRunning) return;
@@ -130,16 +139,6 @@ export const StepControlBar: React.FC = () => {
       activeStage === 'math' ? buildMathNextStepPrompt(doc) : buildNextStepPrompt(doc),
       true,
       null,
-    );
-  };
-
-  const handleTogglePrefetch = () => {
-    const next = !config.prefetchNextStep;
-    void updateConfigPartial({ prefetchNextStep: next });
-    showToast(
-      next
-        ? '已开启「预想下一步」：每步结束后后台会提前预想下一步（不改动当前画布）'
-        : '已关闭「预想下一步」：后续不再在后台提前预想下一步',
     );
   };
 
@@ -297,72 +296,6 @@ export const StepControlBar: React.FC = () => {
         </div>
       )}
 
-      {/* Step-flow helpers for Canvas / Mindmap: prefetch toggle + one-click completion */}
-      {stepMode && !askingInterrupt && isGraphStage && (
-        <div className="flex flex-wrap items-center justify-center gap-1.5 max-w-[min(720px,94vw)]">
-          <button
-            type="button"
-            onClick={handleTogglePrefetch}
-            aria-pressed={config.prefetchNextStep}
-            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-jj-11-5 font-medium whitespace-nowrap border shadow-lg backdrop-blur-md transition-colors ${
-              config.prefetchNextStep
-                ? prefetchReady
-                  ? 'bg-[var(--md-sys-color-mastery-container)] text-[var(--md-sys-color-mastery)] border-[var(--md-sys-color-mastery)]/40'
-                  : 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] border-[var(--md-sys-color-primary)]/35'
-                : 'bg-[var(--md-sys-color-surface-container-low)]/95 text-[var(--md-sys-color-on-surface-variant)] border-[var(--md-sys-color-outline-variant)] hover:text-[var(--md-sys-color-on-surface)]'
-            }`}
-            title={
-              config.prefetchNextStep
-                ? prefetchReady
-                  ? '下一步已提前预想好（后台预演，不修改当前画布）· 点击关闭「预想下一步」'
-                  : '已开启「预想下一步」：每步结束后后台会提前预想下一步（不修改当前画布）· 点击关闭'
-                : '「预想下一步」已关闭：点击开启后，AI 会在后台提前预想下一步，点「下一步」时几乎即时呈现'
-            }
-          >
-            <Sparkles
-              className={`w-3.5 h-3.5 ${
-                config.prefetchNextStep && !prefetchReady && isRunning ? 'animate-pulse' : ''
-              }`}
-            />
-            <span>
-              {config.prefetchNextStep
-                ? prefetchReady
-                  ? '已预想下一步'
-                  : '预想下一步'
-                : '预想下一步 · 关'}
-            </span>
-          </button>
-
-          {!isCompletedNow && (
-            <button
-              type="button"
-              onClick={() => void handleAutoCompleteToggle()}
-              disabled={!autoCompleteSteps && !canStartAutoComplete}
-              aria-pressed={autoCompleteSteps}
-              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-jj-11-5 font-medium whitespace-nowrap border shadow-lg backdrop-blur-md transition-colors disabled:opacity-45 disabled:cursor-not-allowed ${
-                autoCompleteSteps
-                  ? 'bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-tertiary)] border-[var(--md-sys-color-tertiary)]/50 hover:opacity-90'
-                  : 'bg-[var(--md-sys-color-surface-container-low)]/95 text-[var(--md-sys-color-on-surface)] border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-primary-container)] hover:text-[var(--md-sys-color-on-primary-container)]'
-              }`}
-              title={
-                autoCompleteSteps
-                  ? '正在自动逐 Step 完成全图 · 点击停止（同时停止当前生成）'
-                  : canStartAutoComplete
-                    ? '自动按「下一步」逐 Step 推进直到本节结束（每步仍只生成 1 张卡 / 1~2 个节点）'
-                    : '当前有生成或待处理交互，暂时无法开启「一键完成全图」'
-              }
-            >
-              {autoCompleteSteps ? (
-                <Square className={`w-3.5 h-3.5 fill-current ${isRunning ? 'animate-pulse' : ''}`} />
-              ) : (
-                <WandSparkles className="w-3.5 h-3.5" />
-              )}
-              <span>{autoCompleteSteps ? '停止完成' : '一键完成全图'}</span>
-            </button>
-          )}
-        </div>
-      )}
-
       <div className="px-2.5 md:px-3.5 py-1.5 md:py-2 rounded-full bg-[var(--md-sys-color-surface-container-low)]/95 backdrop-blur-md border border-[var(--md-sys-color-outline-variant)] shadow-2xl flex items-center gap-1.5 md:gap-2.5 overflow-x-auto max-w-full">
         {/* Compact Step Counter on mobile */}
         <span
@@ -508,7 +441,6 @@ export const StepControlBar: React.FC = () => {
             disabled={isRunning}
             className="flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90 disabled:opacity-50 whitespace-nowrap transition-opacity"
           >
-            {prefetchReady && isGraphStage && <Sparkles className="w-3.5 h-3.5" />}
             <span>{isRunning ? '推演中...' : '下一步'}</span>
             <ArrowRight className="w-3.5 h-3.5" />
           </button>
@@ -540,42 +472,28 @@ export const StepControlBar: React.FC = () => {
           <span className="hidden sm:inline">{speechConfig.autoReadStepBubble ? '语音开' : '语音关'}</span>
         </button>
 
-        <button
-          type="button"
-          onClick={() => setAutoAdvanceStep(!autoAdvanceStep)}
-          disabled={autoAdvanceBlockedBySlide}
-          className={`flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors disabled:opacity-45 disabled:cursor-not-allowed ${
-            autoAdvanceVisualActive
-              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40'
-              : 'bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)]'
-          }`}
-          title={
-            autoAdvanceBlockedBySlide
-              ? 'Slide 尚未就绪：先完成整套 Slide 与每页讲稿并开始讲解，之后才能自动推进'
-              : autoAdvanceStep
-              ? '已开启自动推进（按语音播完或文本阅读时长自动下一步）· 点击关闭'
-              : '开启所有 Step 自动推进'
-          }
-        >
-          <FastForward
-            className={`w-3.5 h-3.5 ${
-              autoAdvanceVisualActive && !isRunning && !autoCompleteSteps ? 'animate-pulse' : ''
+        {stepMode && isGraphStage && (!isCompletedNow || autoCompleteSteps) && (
+          <button
+            type="button"
+            data-testid="step-auto-complete"
+            onClick={() => void handleAutoCompleteToggle()}
+            disabled={!autoCompleteSteps && !canStartAutoComplete}
+            aria-pressed={autoCompleteSteps}
+            aria-label={autoCompleteLabel}
+            title={autoCompleteTitle}
+            className={`inline-flex items-center justify-center p-1.5 rounded-full transition-colors shrink-0 disabled:opacity-35 disabled:cursor-not-allowed ${
+              autoCompleteSteps
+                ? 'bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-tertiary)] hover:opacity-90'
+                : 'text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)]'
             }`}
-          />
-          <span>
-            {autoAdvanceBlockedBySlide
-              ? autoAdvanceStep
-                ? '待开讲'
-                : '自动'
-              : autoAdvanceStep
-              ? isTtsSpeaking && speechConfig.autoReadStepBubble
-                ? '播完推进'
-                : autoAdvanceCountdownSec !== null
-                  ? `${autoAdvanceCountdownSec}s`
-                  : '自动推进'
-              : '自动'}
-          </span>
-        </button>
+          >
+            {autoCompleteSteps ? (
+              <Square className={`w-4 h-4 fill-current ${isRunning ? 'animate-pulse' : ''}`} />
+            ) : (
+              <FastForward className="w-4 h-4" />
+            )}
+          </button>
+        )}
 
         <button
           type="button"

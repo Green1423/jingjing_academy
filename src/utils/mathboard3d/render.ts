@@ -106,6 +106,11 @@ export interface MathBoard3DRenderOptions {
   selectedId?: string | null;
   /** Render selection highlight; exports pass false. Defaults to true. */
   showSelection?: boolean;
+  /**
+   * Faster, lower-tessellation render used while orbiting/zooming so pointer
+   * gestures stay responsive on dense scenes. Exports never use draft mode.
+   */
+  draft?: boolean;
 }
 
 export interface MathBoard3DRenderResult {
@@ -192,7 +197,7 @@ function evalScalar(value: string | number | undefined | null): number | null {
   return evaluateMathBoard3DExpression(value, {});
 }
 
-function resolveScene(scene: MathBoard3DScene): ResolveResult {
+function resolveScene(scene: MathBoard3DScene, draft = false): ResolveResult {
   const issues: MathBoard3DIssue[] = [];
   const pointMap = new Map<string, Vec3>();
   const geos = new Map<string, Geo>();
@@ -274,7 +279,7 @@ function resolveScene(scene: MathBoard3DScene): ResolveResult {
         const rawExpr = sanitizeSurfaceExpression(obj.expr);
         const fn = compileMathBoard3DExpression(rawExpr);
         if (!fn) { issues.push({ objectId: obj.id, message: '曲面表达式无法解析，请检查括号与运算符' }); break; }
-        const resolution = clamp(Math.round(obj.resolution ?? 20), 6, 48);
+        const resolution = clamp(Math.round(obj.resolution ?? 20), 6, draft ? 12 : 48);
         const xs = Array.from({ length: resolution + 1 }, (_, i) => xMin + ((xMax - xMin) * i) / resolution);
         const ys = Array.from({ length: resolution + 1 }, (_, j) => yMin + ((yMax - yMin) * j) / resolution);
         const values: (number | null)[][] = [];
@@ -399,6 +404,7 @@ interface BuildCtx {
   projector: Projector;
   selectedId: string | null;
   primitives: MathBoard3DPrimitive[];
+  draft: boolean;
 }
 
 function pushPolyline(
@@ -657,8 +663,8 @@ function drawSphere(ctx: BuildCtx, obj: MathBoard3DObject, center: Vec3, radius:
     objectId: obj.id, color, baseOpacity: fillOpacityFor(obj, 'sphere3d', selected), selected,
     strokeWidth: DEFAULT_STROKE_WIDTH.sphere3d, strokeOpacity: 0.14, dash: undefined,
   };
-  const lonCount = 16;
-  const latCount = 10;
+  const lonCount = ctx.draft ? 10 : 16;
+  const latCount = ctx.draft ? 7 : 10;
   const unit = (phi: number, theta: number): Vec3 =>
     add3(center, scale3(v3(Math.cos(phi) * Math.cos(theta), Math.cos(phi) * Math.sin(theta), Math.sin(phi)), radius));
 
@@ -684,7 +690,7 @@ function drawSphere(ctx: BuildCtx, obj: MathBoard3DObject, center: Vec3, radius:
   // Great-circle style wireframe (meridians + selected parallels).
   const wireOpacity = (selected ? 0.55 : 0.32);
   const wireWidth = 0.85 + (selected ? 0.35 : 0);
-  const meridians = 8;
+  const meridians = ctx.draft ? 4 : 8;
   for (let m = 0; m < meridians; m += 1) {
     const theta = (Math.PI * m) / meridians;
     const pts: Vec3[] = [];
@@ -696,7 +702,7 @@ function drawSphere(ctx: BuildCtx, obj: MathBoard3DObject, center: Vec3, radius:
       stroke: color, strokeOpacity: wireOpacity, strokeWidth: wireWidth, layer: LAYER_OBJECT, objectId: obj.id,
     });
   }
-  for (const phiDeg of [-50, 0, 50]) {
+  for (const phiDeg of ctx.draft ? [-45, 45] : [-50, 0, 50]) {
     const phi = (phiDeg * Math.PI) / 180;
     const pts: Vec3[] = [];
     for (let k = 0; k <= 32; k += 1) pts.push(unit(phi, (Math.PI * 2 * k) / 32));
@@ -715,7 +721,7 @@ function drawCylinderOrCone(ctx: BuildCtx, obj: MathBoard3DObject, base: Vec3, r
     objectId: obj.id, color, baseOpacity: fillOpacityFor(obj, kind, selected), selected,
     strokeWidth: DEFAULT_STROKE_WIDTH[kind], strokeOpacity: 0.14, dash: undefined,
   };
-  const segments = 32;
+  const segments = ctx.draft ? 18 : 32;
   const topCenter = add3(base, v3(0, 0, height));
   const ring = (c: Vec3, i: number): Vec3 => {
     const t = (Math.PI * 2 * i) / segments;
@@ -750,7 +756,7 @@ function drawCylinderOrCone(ctx: BuildCtx, obj: MathBoard3DObject, base: Vec3, r
     seg(ring(base, i), ring(base, i + 1));
     if (!isCone) seg(ring(topCenter, i), ring(topCenter, i + 1));
   }
-  const generators = isCone ? 10 : 10;
+  const generators = ctx.draft ? 5 : 10;
   for (let g = 0; g < generators; g += 1) {
     const theta = (Math.PI * 2 * g) / generators + Math.PI / generators;
     const b = add3(base, v3(Math.cos(theta) * radius, Math.sin(theta) * radius, 0));
@@ -837,7 +843,8 @@ export function buildMathBoard3DRender(scene: MathBoard3DScene, options: MathBoa
   const height = Math.max(80, Math.round(Number.isFinite(options.height) ? options.height : 640));
   const theme = options.theme;
   const selectedId = options.showSelection === false ? null : options.selectedId ?? null;
-  const { items, issues } = resolveScene(scene);
+  const draft = options.draft === true;
+  const { items, issues } = resolveScene(scene, draft);
 
   const visible = items.filter((it) => !it.obj.hidden);
   const bounds = { m: 0 };
@@ -845,7 +852,7 @@ export function buildMathBoard3DRender(scene: MathBoard3DScene, options: MathBoa
   const extent = clamp(Math.ceil(Math.max(3, bounds.m)), 3, 60);
 
   const projector = createProjector(scene.view, width, height, extent);
-  const ctx: BuildCtx = { view: scene.view, theme, projector, selectedId, primitives: [] };
+  const ctx: BuildCtx = { view: scene.view, theme, projector, selectedId, primitives: [], draft };
 
   if (scene.view.showGrid) addGrid(ctx, extent);
   if (scene.view.showAxes) addAxes(ctx, extent);

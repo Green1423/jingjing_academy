@@ -62,11 +62,18 @@ export const createAppActions = ({ set, get }: StoreActionContext): Pick<
       const effectiveEffort = matchedModel
         ? resolveEffortForModel(matchedModel, budgetConfig.reasoningEffort)
         : budgetConfig.reasoningEffort;
-      const effectiveConfig: RuntimeConfig =
-        effectiveEffort !== budgetConfig.reasoningEffort
+      const configChanged = budgetConfig !== config;
+      const effortChanged = effectiveEffort !== budgetConfig.reasoningEffort;
+      const prefetchWasEnabled = budgetConfig.prefetchNextStep !== false;
+      const normalizedConfig: RuntimeConfig =
+        effortChanged
           ? { ...budgetConfig, reasoningEffort: effectiveEffort }
           : budgetConfig;
-      if (effectiveConfig !== config) {
+      const effectiveConfig: RuntimeConfig =
+        prefetchWasEnabled
+          ? { ...normalizedConfig, prefetchNextStep: false }
+          : normalizedConfig;
+      if (configChanged || effortChanged || prefetchWasEnabled) {
         void api.updateRuntimeConfig(effectiveConfig);
       }
 

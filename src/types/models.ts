@@ -739,6 +739,8 @@ export interface VisualInspectRequest {
   pdfBase64?: string | null;
   pageNumber?: number | null;
   sourceTitle?: string | null;
+  /** MathBoardSpec snapshot rendered to an image for AI self-correction. */
+  mathBoard?: MathBoardSpec | null;
 }
 
 export interface VisualInspectResult {

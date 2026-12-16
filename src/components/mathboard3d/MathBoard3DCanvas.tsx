@@ -28,6 +28,7 @@ export interface MathBoard3DCanvasHandle {
   exportSvg: () => string;
   exportPng: (scale?: number) => Promise<string>;
   resetView: () => void;
+  zoomBy: (factor: number) => void;
   getSvgElement: () => SVGSVGElement | null;
 }
 
@@ -185,6 +186,8 @@ export const MathBoard3DCanvas = forwardRef<MathBoard3DCanvasHandle, MathBoard3D
     const rafRef = useRef<number | null>(null);
     const wheelTimerRef = useRef<number | null>(null);
     const pendingZoomRef = useRef<number | null>(null);
+    const dragRafRef = useRef<number | null>(null);
+    const pendingDragViewRef = useRef<MathBoard3DView | null>(null);
     const sizeRef = useRef(size);
     sizeRef.current = size;
     const themeRef = useRef(theme);
@@ -298,7 +301,13 @@ export const MathBoard3DCanvas = forwardRef<MathBoard3DCanvasHandle, MathBoard3D
         // capture may already be released
       }
       setDragging(false);
-      const finalView = overrideRef.current;
+      if (dragRafRef.current !== null) {
+        cancelAnimationFrame(dragRafRef.current);
+        dragRafRef.current = null;
+      }
+      const pendingDrag = pendingDragViewRef.current;
+      pendingDragViewRef.current = null;
+      const finalView = pendingDrag ?? overrideRef.current;
       if (gesture.moved && !canceled && finalView) {
         commitScene({ ...sceneRef.current, view: finalView });
       }
@@ -334,8 +343,21 @@ export const MathBoard3DCanvas = forwardRef<MathBoard3DCanvasHandle, MathBoard3D
     const handlePointerMove = useCallback((event: ReactPointerEvent<SVGSVGElement>) => {
       const gesture = gestureRef.current;
       if (!gesture || gesture.pointerId !== event.pointerId) return;
-      const dx = event.clientX - gesture.x;
-      const dy = event.clientY - gesture.y;
+      // Use the newest coalesced pointer sample for the lowest-latency orbit position.
+      let clientX = event.clientX;
+      let clientY = event.clientY;
+      try {
+        const native = event.nativeEvent as PointerEvent;
+        const coalesced = typeof native.getCoalescedEvents === 'function' ? native.getCoalescedEvents() : [];
+        if (coalesced.length > 0) {
+          clientX = coalesced[coalesced.length - 1].clientX;
+          clientY = coalesced[coalesced.length - 1].clientY;
+        }
+      } catch {
+        // fall back to the dispatched event coordinates
+      }
+      const dx = clientX - gesture.x;
+      const dy = clientY - gesture.y;
       if (!gesture.moved && Math.hypot(dx, dy) < 4) return;
       gesture.moved = true;
       const next: MathBoard3DView = {
@@ -343,7 +365,16 @@ export const MathBoard3DCanvas = forwardRef<MathBoard3DCanvasHandle, MathBoard3D
         yaw: gesture.startView.yaw - dx * 0.0075,
         pitch: Math.max(-MATHBOARD3D_PITCH_LIMIT, Math.min(MATHBOARD3D_PITCH_LIMIT, gesture.startView.pitch + dy * 0.006)),
       };
-      applyOverride(next);
+      // Coalesce all pointer samples within one animation frame into a single
+      // state update so the SVG is rebuilt at most once per frame.
+      pendingDragViewRef.current = next;
+      if (dragRafRef.current === null) {
+        dragRafRef.current = requestAnimationFrame(() => {
+          dragRafRef.current = null;
+          const pending = pendingDragViewRef.current;
+          if (pending && gestureRef.current) applyOverride(pending);
+        });
+      }
     }, [applyOverride]);
 
     const handlePointerUp = useCallback((event: ReactPointerEvent<SVGSVGElement>) => {
@@ -376,19 +407,46 @@ export const MathBoard3DCanvas = forwardRef<MathBoard3DCanvasHandle, MathBoard3D
         applyOverride(null);
         commitScene({ ...current, view: nextView });
       },
+      zoomBy: (factor: number) => {
+        if (!Number.isFinite(factor) || factor <= 0) return;
+        const current = sceneRef.current;
+        const nextView: MathBoard3DView = {
+          ...current.view,
+          zoom: Math.max(MATHBOARD3D_MIN_ZOOM, Math.min(MATHBOARD3D_MAX_ZOOM, current.view.zoom * factor)),
+        };
+        applyOverride(null);
+        commitScene({ ...current, view: nextView });
+      },
       getSvgElement: () => svgRef.current,
     }), [applyOverride, commitScene]);
 
+    // Rebuild the projected SVG from the LIVE view (local gesture override
+    // included), so geometry moves on every animation frame during orbit/zoom.
+    const renderScene = useMemo(
+      () => (override ? { ...scene, view: override } : scene),
+      [scene, override],
+    );
+    const draft = override !== null;
     const render = useMemo(
-      () => buildMathBoard3DRender(scene, {
+      () => buildMathBoard3DRender(renderScene, {
         width: size.width,
         height: size.height,
         theme,
         selectedId,
         showSelection,
+        draft,
       }),
-      [scene, size.width, size.height, theme, selectedId, showSelection],
+      [renderScene, size.width, size.height, theme, selectedId, showSelection, draft],
     );
+
+    // Release any pending drag frame if the canvas unmounts mid-gesture.
+    useEffect(() => () => {
+      if (dragRafRef.current !== null) {
+        cancelAnimationFrame(dragRafRef.current);
+        dragRafRef.current = null;
+      }
+      pendingDragViewRef.current = null;
+    }, []);
 
     const interactiveClass = interactive ? 'cursor-grab touch-none' : '';
     const draggingClass = dragging ? 'cursor-grabbing' : '';

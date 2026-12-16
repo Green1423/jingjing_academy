@@ -26,6 +26,7 @@ import {
   sanitizeFunctionInput,
 } from './expr';
 import { readMathBoardTheme, type MathBoardTheme } from './theme';
+import { mathBoardSnapStep, roundMathBoardSnapValue } from './snap';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type JxgBoard = any;
@@ -57,6 +58,8 @@ export interface MathBoardMountOptions {
   focusObjectId?: string | null;
   tool?: MathBoardTool;
   onReady?: (handle: MathBoardHandle) => void;
+  /** Snap free-point drags to the adaptive math grid (default true). */
+  snapEnabled?: boolean;
 }
 
 export interface MathBoardHandle {
@@ -68,6 +71,7 @@ export interface MathBoardHandle {
   setSelected: (id: string | null) => void;
   setFocus: (id: string | null) => void;
   setInteractive: (interactive: boolean) => void;
+  setSnapEnabled: (enabled: boolean) => void;
   setTool: (tool: MathBoardTool) => void;
   zoomReset: () => void;
   zoomBy: (factor: number) => void;
@@ -171,6 +175,7 @@ export class MathBoardEngine implements MathBoardHandle {
   private tool: MathBoardTool;
   private selectedId: string | null;
   private focusId: string | null;
+  private snapEnabled: boolean;
   private structuralKey = '';
   private elements = new Map<string, JxgElement>();
   private sliderEls = new Map<string, JxgElement>();
@@ -208,6 +213,7 @@ export class MathBoardEngine implements MathBoardHandle {
     this.tool = opts.tool ?? 'select';
     this.selectedId = opts.selectedId ?? null;
     this.focusId = opts.focusObjectId ?? null;
+    this.snapEnabled = opts.snapEnabled !== false;
     this.theme = readMathBoardTheme(host);
     boardCounter += 1;
     this.boardEl = document.createElement('div');
@@ -276,6 +282,11 @@ export class MathBoardEngine implements MathBoardHandle {
     this.interactive = value;
     this.opts.interactive = value;
     this.rebuild();
+  };
+
+  setSnapEnabled = (enabled: boolean): void => {
+    this.snapEnabled = enabled !== false;
+    this.opts.snapEnabled = this.snapEnabled;
   };
 
   setTool = (tool: MathBoardTool): void => {
@@ -1076,8 +1087,11 @@ export class MathBoardEngine implements MathBoardHandle {
       }
       if (obj.kind === 'point' && !obj.construct) {
         try {
-          const x = roundMathCoordinate(el.X(), 2);
-          const y = roundMathCoordinate(el.Y(), 2);
+          const rawX = el.X();
+          const rawY = el.Y();
+          const snapStep = this.snapEnabled ? mathBoardSnapStep(this.spec.viewport) : 0;
+          const x = snapStep > 0 ? roundMathBoardSnapValue(Number(rawX), snapStep) : roundMathCoordinate(rawX, 2);
+          const y = snapStep > 0 ? roundMathBoardSnapValue(Number(rawY), snapStep) : roundMathCoordinate(rawY, 2);
           if (!Number.isFinite(x) || !Number.isFinite(y)) return obj;
           if (x === obj.x && y === obj.y) return obj;
           changed = true;

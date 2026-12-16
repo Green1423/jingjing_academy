@@ -7,6 +7,7 @@ import {
   waitForSlideInspectDiagrams,
 } from '@/components/slide/slideInspectDiagrams';
 import { slideMarkdownHasDiagram } from '@/components/slide/slideDiagramMarkdown';
+import { renderMathBoardForInspect } from '@/utils/mathboardInspect';
 import type {
   MindmapDoc,
   MindmapNode,
@@ -652,6 +653,16 @@ export async function fulfillVisualInspectRequest(
   }
   if (req.stage === 'mindmap' && req.mindmap) {
     return renderMindmapForInspect(req.mindmap);
+  }
+  if (req.stage === 'mathboard') {
+    if (!req.mathBoard) {
+      return {
+        mediaType: 'image/png',
+        imageBase64: '',
+        diagnostics: '数学画板返图请求缺少 mathBoard 数据，无法渲染。',
+      };
+    }
+    return renderMathBoardForInspect(req.mathBoard);
   }
   if (req.stage === 'pdf-page' && (req.pdfBase64 || (req.notebookId && req.frameId))) {
     return renderPdfPageForInspect({
