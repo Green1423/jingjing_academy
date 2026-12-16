@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  ChartColumnBig,
   Download,
   Eye,
   Grid3X3,
@@ -14,10 +15,14 @@ import {
 } from 'lucide-react';
 import type { SlideBlockContent } from '@/types/models';
 import { StageActionControls } from '@/components/StageActionControls';
+import { FlowchartInsertPopover } from '@/components/diagram/FlowchartInsertPopover';
+import type { FlowchartNodeKind } from '@/utils/flowchartCatalog';
 import { SLIDE_THEMES, type SlideThemeId } from './slidePresets';
 
 interface SlideEditorToolbarProps {
   onAddBlock: (kind: SlideBlockContent['kind']) => void;
+  onOpenChartBuilder: () => void;
+  onInsertFlowchart: (kind: FlowchartNodeKind) => void;
   canUndo: boolean;
   canRedo: boolean;
   onUndo: () => void;
@@ -38,6 +43,8 @@ interface SlideEditorToolbarProps {
 /** Top toolbar of the Slide Studio: block creation, history, view modes, theme, playback and export. */
 export const SlideEditorToolbar: React.FC<SlideEditorToolbarProps> = ({
   onAddBlock,
+  onOpenChartBuilder,
+  onInsertFlowchart,
   canUndo,
   canRedo,
   onUndo,
@@ -89,6 +96,19 @@ export const SlideEditorToolbar: React.FC<SlideEditorToolbarProps> = ({
           <MessageSquarePlus className="w-3.5 h-3.5" />
           <span>+ 标注块</span>
         </button>
+        <button
+          type="button"
+          onClick={onOpenChartBuilder}
+          title="插入图表"
+          aria-label="插入图表"
+          aria-haspopup="dialog"
+          className="inline-flex shrink-0 items-center justify-center p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)] hover:bg-[var(--md-sys-color-surface-container-high)] transition-colors"
+        >
+          <ChartColumnBig className="w-3.5 h-3.5" />
+        </button>
+        <span className="inline-flex shrink-0">
+          <FlowchartInsertPopover onInsert={onInsertFlowchart} />
+        </span>
 
         <div className="w-px h-4 bg-[var(--md-sys-color-outline-variant)] mx-0.5" />
 

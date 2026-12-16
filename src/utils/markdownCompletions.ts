@@ -796,9 +796,16 @@ const CHART_TOP_LEVEL_KEYS: ChartKeyDef[] = [
   {
     key: 'type',
     label: '"type"',
-    detail: '图表类型 · bar / line / area / pie / scatter',
+    detail: '图表类型 · bar / line / area / pie / scatter / radar / gauge / funnel / heatmap / treemap / sunburst / themeRiver',
     valueText: '"bar"',
     placeholder: 'bar',
+  },
+  {
+    key: 'variant',
+    label: '"variant"',
+    detail: '同一图表大类下的样式变体（可选）',
+    valueText: '"basic"',
+    placeholder: 'basic',
   },
   {
     key: 'title',
@@ -843,10 +850,34 @@ const CHART_TYPE_VALUES: ChartValueDef[] = [
   { value: '"area"', label: 'area', detail: '面积图', match: 'area', placeholder: 'area' },
   { value: '"pie"', label: 'pie', detail: '饼图', match: 'pie', placeholder: 'pie' },
   { value: '"scatter"', label: 'scatter', detail: '散点图', match: 'scatter', placeholder: 'scatter' },
+  { value: '"radar"', label: 'radar', detail: '雷达图', match: 'radar', placeholder: 'radar' },
+  { value: '"gauge"', label: 'gauge', detail: '仪表盘', match: 'gauge', placeholder: 'gauge' },
+  { value: '"funnel"', label: 'funnel', detail: '漏斗图', match: 'funnel', placeholder: 'funnel' },
+  { value: '"heatmap"', label: 'heatmap', detail: '热力图', match: 'heatmap', placeholder: 'heatmap' },
+  { value: '"treemap"', label: 'treemap', detail: '矩形树图', match: 'treemap', placeholder: 'treemap' },
+  { value: '"sunburst"', label: 'sunburst', detail: '旭日图', match: 'sunburst', placeholder: 'sunburst' },
+  { value: '"themeRiver"', label: 'themeRiver', detail: '主题河流图', match: 'themeRiver', placeholder: 'themeRiver' },
+];
+
+const CHART_VARIANT_VALUES: ChartValueDef[] = [
+  { value: '"basic"', label: 'basic', detail: '基础样式（可省略）', match: 'basic', placeholder: 'basic' },
+  { value: '"horizontal"', label: 'horizontal', detail: '横向条形 / 柱状图', match: 'horizontal', placeholder: 'horizontal' },
+  { value: '"stacked"', label: 'stacked', detail: '堆叠柱状图', match: 'stacked', placeholder: 'stacked' },
+  { value: '"horizontalStacked"', label: 'horizontalStacked', detail: '横向堆叠条形图', match: 'horizontal', placeholder: 'horizontal' },
+  { value: '"rounded"', label: 'rounded', detail: '圆角柱状图', match: 'rounded', placeholder: 'rounded' },
+  { value: '"smooth"', label: 'smooth', detail: '平滑折线', match: 'smooth', placeholder: 'smooth' },
+  { value: '"step"', label: 'step', detail: '阶梯折线', match: 'step', placeholder: 'step' },
+  { value: '"area"', label: 'area', detail: '面积图 / 面积雷达图', match: 'area', placeholder: 'area' },
+  { value: '"stackedArea"', label: 'stackedArea', detail: '堆叠面积图', match: 'stacked', placeholder: 'stacked' },
+  { value: '"donut"', label: 'donut', detail: '环形图', match: 'donut', placeholder: 'donut' },
+  { value: '"rose"', label: 'rose', detail: '南丁格尔玫瑰图', match: 'rose', placeholder: 'rose' },
+  { value: '"bubble"', label: 'bubble', detail: '气泡图', match: 'bubble', placeholder: 'bubble' },
+  { value: '"effect"', label: 'effect', detail: '涟漪散点图', match: 'effect', placeholder: 'effect' },
 ];
 
 const CHART_VALUE_DEFS: Record<string, ChartValueDef[]> = {
   type: CHART_TYPE_VALUES,
+  variant: CHART_VARIANT_VALUES,
   title: [
     { value: '"图表标题"', label: '标题示例', detail: '字符串 · "图表标题"', placeholder: '图表标题' },
   ],

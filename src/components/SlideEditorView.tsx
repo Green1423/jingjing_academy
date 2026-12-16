@@ -25,6 +25,13 @@ import { SlideFrameStrip } from '@/components/slide/SlideFrameStrip';
 import { SlideStage } from '@/components/slide/SlideStage';
 import { SlideInspector } from '@/components/slide/SlideInspector';
 import { SlidePresentOverlay } from '@/components/slide/SlidePresentOverlay';
+import {
+  createSlideChartBlock,
+  createSlideFlowchartBlock,
+} from '@/components/slide/slideDiagramBlocks';
+import { ChartBuilderModal } from '@/components/diagram/ChartBuilderModal';
+import type { ChartSpec } from '@/utils/chartTemplates';
+import type { FlowchartNodeKind } from '@/utils/flowchartCatalog';
 
 /**
  * Full-featured 16:9 (1920x1080 logical) Study Slide Studio — orchestration layer.
@@ -84,6 +91,7 @@ export const SlideEditorView: React.FC = () => {
   const [showPresentNotes, setShowPresentNotes] = useState(false);
   const [presenting, setPresenting] = useState(false);
   const [presentRevealIdx, setPresentRevealIdx] = useState(0);
+  const [chartBuilderOpen, setChartBuilderOpen] = useState(false);
   const manualExitPresentRef = useRef(false);
   const isExplainingActive =
     stepMode || isRunning || handoverActive || Boolean(pendingQuestion) || Boolean(focusBubble);
@@ -151,6 +159,7 @@ export const SlideEditorView: React.FC = () => {
     undoDocument,
     redoDocument,
     updateActiveFrameBlocks,
+    shortcutsSuspended: chartBuilderOpen,
   });
 
   // Pointer drag & resize handling for blocks on the active frame.
@@ -208,6 +217,19 @@ export const SlideEditorView: React.FC = () => {
     const newBlock = createSlideBlock(kind, activeFrame?.blocks.length ?? 0);
     updateActiveFrameBlocks((bs) => [...bs, newBlock]);
     setSelectedBlockId(newBlock.id);
+  };
+
+  const handleInsertFlowchart = (kind: FlowchartNodeKind) => {
+    const newBlock = createSlideFlowchartBlock(activeFrame?.blocks ?? [], kind);
+    updateActiveFrameBlocks((bs) => [...bs, newBlock]);
+    setSelectedBlockId(newBlock.id);
+  };
+
+  const handleInsertChart = (spec: ChartSpec) => {
+    const newBlock = createSlideChartBlock(activeFrame?.blocks ?? [], spec);
+    updateActiveFrameBlocks((bs) => [...bs, newBlock]);
+    setSelectedBlockId(newBlock.id);
+    setChartBuilderOpen(false);
   };
 
   const duplicateSelectedBlock = () => {
@@ -316,6 +338,8 @@ export const SlideEditorView: React.FC = () => {
     <div className="w-full h-full flex flex-col overflow-hidden bg-[var(--md-sys-color-surface)]">
       <SlideEditorToolbar
         onAddBlock={addBlock}
+        onOpenChartBuilder={() => setChartBuilderOpen(true)}
+        onInsertFlowchart={handleInsertFlowchart}
         canUndo={docUndoStack.length > 0}
         canRedo={docRedoStack.length > 0}
         onUndo={undoDocument}
@@ -464,6 +488,12 @@ export const SlideEditorView: React.FC = () => {
           onOpenChat={() => setChatDrawerOpen(true)}
         />
       )}
+
+      <ChartBuilderModal
+        open={chartBuilderOpen}
+        onOpenChange={setChartBuilderOpen}
+        onInsert={handleInsertChart}
+      />
     </div>
   );
 };

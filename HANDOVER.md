@@ -6,7 +6,7 @@
 > 接手工作副本：`D:\Projects\jingjing_academy`
 > 依据：源码通读 + 本机实际构建/测试验证；未做真机 UI、Android 安装包和真实模型调用的端到端验证。
 >
-> 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11–§20 与附录 B 为准。
+> 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11–§21 与附录 B 为准。
 
 ---
 
@@ -964,6 +964,48 @@ cargo +stable-x86_64-pc-windows-gnu test --workspace --locked
 - 代码提示是静态 catalog，不是完整 parser/LSP；不校验整个 Mermaid/JSON 合法性，chart 不完整时预览会出现既有「渲染失败」红框（输入过程中可能短暂出现，补全后自恢复）。内嵌围栏语言的自动触发只覆盖已列举触发模式，其余可 Ctrl+Space/状态栏按钮手动打开。
 - ChartBuilderModal 插入的是普通 note 卡（非可拖拽专用图节点）；chart fence 没有 UI 反解析回 builder（JSON 为单一数据源）；散点支持多 series X/Y 点，其他类型多系列列。图表卡不自动打开 NoteEditorModal，双击/编辑仍可改原 markdown。
 - rc 版本：Windows 仅 portable zip（按用户要求；不再交付 NSIS 安装包）、Android APK 用 debug keystore 签名、Linux deb 的 productName 是 ASCII override 的 JingjingAcademy（应用标识/标题配置未变），且 Linux ARM64 未在硬件上运行。Portable zip 依赖系统 WebView2 Runtime、数据在 AppData；`release/` 产物未纳入 git。
+
+---
+
+## 21. 第十一轮：图表构建器重做、Slide 图表/流程图与 1.0.0-rc2（2026-12-16）
+
+### 21.1 ChartBuilderModal 重做（rc2 重点）
+- **移除「加载模板」下拉**（用户要求）；`CHART_TEMPLATES` 仍保留供 NoteEditorView 的 `ChartTemplatePopover` 插入 5 种基础模板，builder 打开时只用 `CHART_TEMPLATES[0]` 作初始示例数据，不再显示/提供加载模板 UI。
+- 改为桌面三栏：**左「图表大类」→ 中「小类」→ 右数据编辑 + 实时预览**（Dialog 最大 `min(1240px,96vw)` / `min(780px,92dvh)`；移动/窄屏时三栏纵向堆叠并滚动）。`src/utils/chartTemplates.ts` 新增导出 `CHART_CATEGORIES`（含 `ChartSubtypeOption {id,label,hint,type,variant?}`）和 `findChartSubtype()` / `findChartCategoryForSubtype()`。当前 **10 个大类、24 个小类**：
+  - 柱状图（柱状图、条形图、堆叠柱状图、堆叠条形图、圆角柱状图）；折线图（折线、平滑曲线、阶梯折线、面积、堆叠面积）；饼图（饼图、环形图、南丁格尔玫瑰图）；散点图（散点、气泡、涟漪散点）；雷达图（雷达、面积雷达）；仪表盘（进度仪表盘）；漏斗图；热力图；层次图（矩形树图、旭日图）；河流图（主题河流图）。
+  - **`ChartType` 扩展**：`bar|line|area|pie|scatter|radar|gauge|funnel|heatmap|treemap|sunburst|themeRiver`（旧 `area` 仍兼容）；`ChartSpec.variant?: string` 选择大类内样式（horizontal/stacked/horizontalStacked/rounded/smooth/step/area/stackedArea/donut/rose/bubble/effect 等）；旧无 variant 的块照常渲染；gauge 可带 `min` / `max`。旧 `ChartSpec.series[].data` 仍数值数组/ `[x,y]`；builder 对 heatmap/themeRiver/treemap/sunburst 等由 labels/series 转成 ECharts 所需结构（triple/children）。
+  - `diagramRuntime.buildChartOption` 现按 type/variant 生成各图选项（柱/条/堆叠/圆角；折线/平滑/阶梯/面积；饼/环形/玫瑰；散点/气泡按 Y 值计算 symbolSize/effectScatter；radar indicator；gauge progress；funnel；heatmap + visualMap；treemap/sunburst；themeRiver），**完全移除 `tooltip` 选项**，避免鼠标 hover 的默认白框（用户反馈「不知名白色框」）。旧 `area` 双系列仍堆叠。
+  - 数据编辑：散点/气泡/涟漪使用固定三列 grid（X 值、Y 值、删除按钮），**修复对齐**：旧表头第三列是 `sr-only` 不占 grid 流，导致 X 输入被挤到窄列、Y 输入落到第一列；现在表头用 `aria-hidden` 的真实占位 span，每个点 `Fragment` 渲染 X/Y 按钮三件事，100% 同列对齐。校验含空值/非数字/非负限制（pie/funnel/treemap/sunburst/themeRiver）；雷达至少 3 指标；树图/旭日至少一个 >0 值；gauge 数值需在 min/max 内且 max>min；无效行有高亮与提示。仪表盘专用「指标名称/当前值/最小值/最大值」编辑。`dataDescriptionFor(subtype)` 按类型显示数据含义（热力图：labels=横轴、series=纵轴；雷达：labels=指标；themeRiver：series=主题等）。
+  - 预览继续复用 `MarkdownNotePreview` + chart fence；`ChartBuilderModal` props 不变（canvas 和 Slide 共用）。
+
+### 21.2 Slide 也能用图表和流程图
+- `SlideEditorToolbar` 在原「+ 文字/公式、+ 表格、+ 图片、+ 标注块」后新增紧凑图标：**图表**（`ChartColumnBig`，aria-label `插入图表`，打开同一个 ChartBuilderModal）和 **流程图**（现有 `FlowchartInsertPopover` 六种节点）。`SlideEditorView` 维护 chartBuilderOpen，新增 `handleInsertChart(spec)` / `handleInsertFlowchart(kind)`，调用 `createSlideChartBlock(activeFrame?.blocks ?? [], spec)` / `createSlideFlowchartBlock(activeFrame?.blocks ?? [], kind)` 追加 text 块并选中；modal 打开时 `useSlideKeyboardShortcuts` 的 `shortcutsSuspended` 防止 Delete/方向键误操作背后的 slide。
+- 新 `src/components/slide/slideDiagramBlocks.ts` + `slideDiagramMarkdown.ts`：把 ChartSpec/spec 转 chart fence 或复用 `buildFlowchartBlock(kind)`。**默认几何**：820×320，按已有 diagram 块数量占 2×2 槽位：x=100/980，y=368/700，位于默认标题带（y=120..360）下方、页脚上方，插入多个图不会堆叠在一起。解析 helper 还提供 `slideMarkdownDiagramKind()`。
+- `slidePresets.tsx` 的 text 块 MathMarkdown 对 diagram fence 加 `slide-diagram-content` 并 `key={theme.id}` 使主题切换时重 hydrate；CSS 新增 `.slide-diagram-*`（图表在 slide 里填满区块而不是固定 310px，flowchart SVG 适配容器；loading/error 可滚动），不引入颜色字面量。`SlideInspector` / `SlideOverview` 将含 fence 的块标成「图表/流程图」。
+- Slide 编辑器与 `SlidePresentOverlay` 都走 MathMarkdown hydrate，已实测编辑页与演示层都能 ready + svg。AI 驱动的 inspect/export：`visualRender.ts` 的 `captureSlideInspectDom` 现在调用 `hydrateSlideInspectDiagrams`，并通过 `waitForSlideInspectDiagrams` 等待 `.jj-diagram[data-jj-state]` 到 ready/error（最多 3500ms，受 Rust visual inspect 6s 总门限约束），再做 `domToCanvas` 截图；旧 canvas fallback 仅画「图表/流程图」文字标签。含 diagram 的块在文本溢出估算中跳过（避免 JSON 行误报 +174px 溢出）。
+- `diagramRuntime.isLightSurface` 修正 `color(srgb ... / alpha)` 与 `rgba(0,0,0,0)` alpha 解析：alpha≤0.35 的颜色跳过，继续找父级背景；透明 surface 终于正确判断 light/dark，白底 paper slide 的 Mermaid 用浅色主题、深色 slide 用深色主题。
+- Rust prompt：`canvas_upsert_card` / `markdown_note_upsert` 描述、general note skill、canvas skill、slide skill 与 `slide_upsert_block` 描述都加入新 chart type 列表、variant 及 text block 可嵌 diagram fence 的说明（slide 建议 width≥820,height≥420；builder 实际默认 820×320，为确保不重叠）。
+- **PPTX 限制**：纯 Rust `export_slide_deck_pptx` 仍只把 text block 的 markdown 输出为原始段落（包含 diagram fence 原文），尚未把 Mermaid/ECharts 栅格化进 pptx；PDF 走浏览器打印，DOM 中已 hydrate 的图可打印；前端 `renderSlideFrameForInspect`（AI 视觉返图/诊断）已包含图。
+
+### 21.3 验证
+- `pnpm exec tsc --noEmit` 通过，`pnpm build` 通过；`cargo check --workspace --locked --tests` 0 warning；`cargo test --workspace --locked` **104 passed / 0 failed / 2 ignored**。
+- Playwright headless Edge（round 14）：
+  - 图表 builder：新 dialog 出现，不含「加载模板」；大类 10 个（柱状图/折线图/饼图/散点图/雷达图/仪表盘/漏斗图/热力图/层次图/河流图）；逐一点击 **24 个小类**，每个预览 `.jj-diagram-chart` 都 `data-jj-state=ready` 且有 svg（24/24，无错误）。散点三列 bounding boxes：X input x=608 w=202、Y input x=818 w=202、删除按钮 x=1027 w=28，同一 y 行且列宽相等；初始 X=1/Y=68 等数值与列对应正确。截图 `.tmp/pw-chartbuilder-scatter.png`、`.tmp/pw-chartbuilder-radar.png`。选雷达+title 后插入生成 `图表 · 能力雷达图`，markdown type=radar，dialog 关闭，canvas 卡片 5s 内 svg ready。
+  - tooltip 回归：旧 `type:'area'` 双系列卡仍 `ready:true`+svg；把 mouse 移到 ECharts 区域前后 `.jj-diagram-chart` 的 textContent 长度相同（18→18），没有新增 hover 内容；渲染 option 不再含 tooltip。截图 `.tmp/pw-chart-no-tooltip.png`。
+  - Slide：`switchSessionArtifact('slide')` 后工具栏新增 图表按钮 + 流程图按钮各 1；打开 ChartBuilderModal 选雷达插入成功（文本块为 chart fence，type=radar），随后点流程图 popover 选「判定」插入成功；两块 MathMarkdown `.jj-diagram` 均 ready+svg；几何实测 X=980/Y=368（第二块），两块互不重叠且不盖住 120..360 的标题带。截图 `.tmp/pw-slide-diagrams.png`。Slide inspector 标题为「元素属性 · 流程图」，页内工具条显示「+文字/公式 +表格 +图片 +标注块」后两个小图标。
+  - slide agent 实测：编辑页、播放演示 overlay（3 blocks）都 ready；`renderSlideFrameForInspect` 用 550–690ms 含 chart+flow 的 PNG，诊断 ✅ 无越界/无重叠/无文本溢出；Light→dark 主题切换后 chart text 颜色变为 `rgb(238,242,250)`。
+
+### 21.4 1.0.0-rc2 产物（2026-12-16 08:13 左右）
+- 版本号 rc2 同步 `package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` workspace、`src-tauri/Cargo.lock`；Android generated versionName=1.0.0-rc2、**versionCode=1000000**（Tauri CLI 重新写出，rc1 也是 1000000；adb install -r 同 versionCode 成功覆盖）；Android APK 仍是仅 arm64-v8a、debug keystore 签名。
+- `release/` 当前交付（被 gitignore）：`鲸鲸大学堂_1.0.0-rc2_x64_portable.zip`（18,520,140 B / 17.66 MiB，解压 exe 与 release exe SHA256 一致；含 exe/WebView2Loader.dll/使用说明.txt；rc1 zip/deb/apk 已移到 `.tmp/release-rc1-archive/`）、`JingjingAcademy_1.0.0-rc2_arm64.deb`（16,963,994 B / 16.18 MiB；dpkg Package=jingjing-academy, Version=1.0.0-rc2, Architecture=arm64；ELF aarch64）、`鲸鲸大学堂_1.0.0-rc2_arm64.apk`（74,269,382 B；versionName=1.0.0-rc2 / versionCode=1000000 / arm64-v8a / Android Debug cert）。
+- Windows rc2 构建：`pnpm tauri build --no-bundle` 后用 UTF-8 zip 归档（与 rc1 同流程）。解压 exe hash 一致；本次 rc2 的窗口 smoke 启动被本机 SmartScreen（`smartscreen.exe` + `CHXSmartScreen` 提示）拦下，未完成 rc2 的窗口级视觉复核（rc1 portable 曾成功启动；本轮 UI 用 headless Edge 全量验证）。
+- Linux rc2 构建：同步 rc2 源码到 WSL `/root/jingjing_academy`（保留 node_modules/target cache），`pnpm install --frozen-lockfile` + `pnpm tauri build --target aarch64-unknown-linux-gnu --bundles deb --config tauri.linux-build.json`，成功；dpkg/`file` 校验通过，未在 ARM64 Linux 实机运行。
+- Android rc2 构建：另外需临时把 `src-tauri/Cargo.toml` crate-type 改回 `["staticlib","cdylib","rlib"]`（构建后已还原 `["rlib"]`）；`pnpm tauri android build --target aarch64 --apk --ci`（JAVA_HOME jdk-27、ANDROID_HOME/NDK_HOME 28.2.13676358）成功，日志 `.tmp/tauri-build-android-rc2.log`。`adb -s 407a2949 install -r release\鲸鲸大学堂_1.0.0-rc2_arm64.apk` → `Success`；`dumpsys` versionName=1.0.0-rc2 / versionCode=1000000 / lastUpdateTime 2026-12-16 08:13:37，已重新启动 com.jingjing.academy MainActivity（平板仍锁屏，未做解锁后的手势抽检）。
+
+### 21.5 已知限制 / 后续
+- ChartBuilderModal 的 24 小类构建器均为表单数值数据（不提供任意 ECharts option JSON 编辑器；高级自定义仍可直接编辑 chart JSON 源码）。未包含需要关系网络数据的 graph/sankey 等更深类型；之后可按同一 `CHART_CATEGORIES`/`buildChartOption` 扩展。
+- 图表自带数据没有反解析回 builder（markdown JSON 为单一数据源；canvas 图卡仍可双击打开 NoteEditorModal 改 JSON）；Slide 图表/流程图是 text block 内的 fence（可继续在右侧 Markdown/LaTeX 编辑）。PPTX 导出原始 fence 的已知限制见 §21.2。
+- Slide 新 diagram 块默认 820×320 占 2×2 槽；若页面已有其他内容块仍可能碰撞，需要拖动或用右侧精确 X/Y 调整（默认仅避开 frame 标题带/页脚）。Light slide theme 的 Mermaid 用 default 主题（不再深色节点）；性能/第一次动态 import 仍参见 §19/§20。
 
 ---
 

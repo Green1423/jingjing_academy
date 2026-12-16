@@ -1,9 +1,21 @@
 import React from 'react';
 import { Plus } from 'lucide-react';
-import type { SlideFrame } from '@/types/models';
+import type { SlideBlock, SlideFrame } from '@/types/models';
 import type { SlideThemeId, SlideThemeSpec } from './slidePresets';
 import { slideBlockPercentStyle } from './slideBlockStyle';
 import { InlineMath } from '@/components/MathMarkdown';
+import { slideMarkdownDiagramKind } from './slideDiagramMarkdown';
+
+function slideBlockOverviewLabel(block: SlideBlock): string {
+  if (block.content.kind === 'text') {
+    const diagramKind = slideMarkdownDiagramKind(block.content.markdown);
+    if (diagramKind === 'chart') return '图表';
+    if (diagramKind === 'flowchart') return '流程图';
+    return block.content.markdown.replace(/[#*$]/g, '').slice(0, 36);
+  }
+  if (block.content.kind === 'callout') return block.content.title;
+  return block.content.kind;
+}
 
 interface SlideOverviewProps {
   deckTitle: string;
@@ -74,11 +86,7 @@ export const SlideOverview: React.FC<SlideOverviewProps> = ({
                               : 'bg-black/5 border-black/10'
                     }`}
                   >
-                    {b.content.kind === 'text'
-                      ? b.content.markdown.replace(/[#*$]/g, '').slice(0, 36)
-                      : b.content.kind === 'callout'
-                        ? b.content.title
-                        : b.content.kind}
+                    {slideBlockOverviewLabel(b)}
                   </div>
                 ))}
               </div>

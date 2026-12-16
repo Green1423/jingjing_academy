@@ -19,6 +19,13 @@ const CHART_TYPE_LABELS: Record<ChartType, string> = {
   area: '面积图',
   pie: '饼图',
   scatter: '散点图',
+  radar: '雷达图',
+  gauge: '仪表盘',
+  funnel: '漏斗图',
+  heatmap: '热力图',
+  treemap: '矩形树图',
+  sunburst: '旭日图',
+  themeRiver: '主题河流图',
 };
 
 interface UseCanvasCardCreationParams {

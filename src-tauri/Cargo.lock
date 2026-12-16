@@ -2404,7 +2404,7 @@ dependencies = [
 
 [[package]]
 name = "jingjing-academy"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "chrono",
  "dirs 6.0.0",
@@ -2529,7 +2529,7 @@ dependencies = [
 
 [[package]]
 name = "kernel-auth"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "base64 0.22.1",
  "dirs 6.0.0",
@@ -2550,7 +2550,7 @@ dependencies = [
 
 [[package]]
 name = "kernel-export"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "base64 0.22.1",
  "kernel-vault",
@@ -2563,7 +2563,7 @@ dependencies = [
 
 [[package]]
 name = "kernel-llm"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "bytes",
  "futures-util",
@@ -2580,7 +2580,7 @@ dependencies = [
 
 [[package]]
 name = "kernel-prompt"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "kernel-llm",
  "serde",
@@ -2590,7 +2590,7 @@ dependencies = [
 
 [[package]]
 name = "kernel-runtime"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -2613,7 +2613,7 @@ dependencies = [
 
 [[package]]
 name = "kernel-skills"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "dirs 6.0.0",
  "serde",
@@ -2624,7 +2624,7 @@ dependencies = [
 
 [[package]]
 name = "kernel-speech"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -2643,7 +2643,7 @@ dependencies = [
 
 [[package]]
 name = "kernel-tools"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "chrono",
  "futures-util",
@@ -2665,7 +2665,7 @@ dependencies = [
 
 [[package]]
 name = "kernel-vault"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "base64 0.22.1",
  "chrono",

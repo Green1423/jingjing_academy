@@ -6,6 +6,7 @@ import type { UpdateActiveFrameBlocks } from './slideEditorTypes';
 import { SlideBlockContentEditor } from './SlideBlockContentEditors';
 import { SlideBlockGeometryEditor } from './SlideBlockGeometryEditor';
 import { SlideDeckProperties } from './SlideDeckProperties';
+import { slideMarkdownDiagramKind } from './slideDiagramMarkdown';
 
 interface SlideInspectorProps {
   selectedBlock: SlideBlock | null;
@@ -42,6 +43,11 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
   onImageUpload,
   mutateDocument,
 }) => {
+  const selectedDiagramKind =
+    selectedBlock?.content.kind === 'text'
+      ? slideMarkdownDiagramKind(selectedBlock.content.markdown)
+      : null;
+
   return (
     <div
       className={`no-print ${
@@ -53,13 +59,17 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
           <div className="flex items-center justify-between gap-1">
             <span className="text-xs font-semibold text-[var(--md-sys-color-on-surface)]">
               元素属性 ·{' '}
-              {selectedBlock.content.kind === 'text'
-                ? '文字/公式'
-                : selectedBlock.content.kind === 'table'
-                  ? '表格'
-                  : selectedBlock.content.kind === 'callout'
-                    ? '标注块'
-                    : '图片'}
+              {selectedDiagramKind === 'chart'
+                ? '图表'
+                : selectedDiagramKind === 'flowchart'
+                  ? '流程图'
+                  : selectedBlock.content.kind === 'text'
+                    ? '文字/公式'
+                    : selectedBlock.content.kind === 'table'
+                      ? '表格'
+                      : selectedBlock.content.kind === 'callout'
+                        ? '标注块'
+                        : '图片'}
             </span>
             <div className="flex items-center gap-1">
               <button

@@ -6,6 +6,7 @@ import {
   SLIDE_IMAGE_SURFACES,
   SLIDE_THEME_COLORS,
 } from '@/theme/palette';
+import { slideMarkdownHasDiagram } from './slideDiagramMarkdown';
 
 export type SlideThemeId = 'paper' | 'dark' | 'academic';
 
@@ -137,6 +138,7 @@ export const SlideBlockBody: React.FC<{ blk: SlideBlock; theme: SlideThemeSpec }
   if (blk.content.kind === 'text') {
     const fScale = (blk.fontScale ?? 1.0) * fitFactor;
     const isCompactBanner = blk.height <= 145;
+    const hasDiagram = slideMarkdownHasDiagram(blk.content.markdown);
     return (
       <div
         ref={containerRef}
@@ -145,9 +147,13 @@ export const SlideBlockBody: React.FC<{ blk: SlideBlock; theme: SlideThemeSpec }
           isCompactBanner ? 'flex flex-col justify-center' : ''
         }`}
       >
+        {/* Theme changes must re-hydrate diagrams so Mermaid/ECharts re-read the new colors. */}
         <MathMarkdown
+          key={hasDiagram ? theme.id : undefined}
           content={blk.content.markdown}
-          className="!text-[1em] !leading-[1.48] [&>*:first-child]:!mt-0 [&>*:last-child]:!mb-0 [&_h1]:!mt-0 [&_h1]:!text-[1.6em] [&_h1]:!leading-[1.18] [&_h1]:!font-bold [&_h1]:!mb-1.5 [&_h2]:!mt-0 [&_h2]:!text-[1.32em] [&_h2]:!leading-[1.25] [&_h2]:!font-semibold [&_h2]:!mb-1.5 [&_h3]:!mt-0 [&_h3]:!text-[1.12em] [&_h3]:!font-semibold [&_h3]:!mb-1 [&_p]:!my-1 [&_ul]:!space-y-1.5 [&_ol]:!space-y-1.5 [&_.katex-display]:!text-[0.86em] [&_.katex-display]:!my-2"
+          className={`!text-[1em] !leading-[1.48] [&>*:first-child]:!mt-0 [&>*:last-child]:!mb-0 [&_h1]:!mt-0 [&_h1]:!text-[1.6em] [&_h1]:!leading-[1.18] [&_h1]:!font-bold [&_h1]:!mb-1.5 [&_h2]:!mt-0 [&_h2]:!text-[1.32em] [&_h2]:!leading-[1.25] [&_h2]:!font-semibold [&_h2]:!mb-1.5 [&_h3]:!mt-0 [&_h3]:!text-[1.12em] [&_h3]:!font-semibold [&_h3]:!mb-1 [&_p]:!my-1 [&_ul]:!space-y-1.5 [&_ol]:!space-y-1.5 [&_.katex-display]:!text-[0.86em] [&_.katex-display]:!my-2 ${
+            hasDiagram ? 'slide-diagram-content' : ''
+          }`}
         />
       </div>
     );

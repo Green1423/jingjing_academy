@@ -2,6 +2,11 @@ import { hierarchy, tree } from 'd3-hierarchy';
 import { domToCanvas } from 'modern-screenshot';
 import { getOrLoadPdfDocument, renderPdfPageToJpeg } from '@/utils/pdfEngine';
 import { renderSlideInspectMarkup } from '@/utils/slideInspectDom';
+import {
+  hydrateSlideInspectDiagrams,
+  waitForSlideInspectDiagrams,
+} from '@/components/slide/slideInspectDiagrams';
+import { slideMarkdownHasDiagram } from '@/components/slide/slideDiagramMarkdown';
 import type {
   MindmapDoc,
   MindmapNode,
@@ -67,8 +72,10 @@ async function captureSlideInspectDom(
     'position:fixed;left:-12000px;top:0;width:1920px;height:1080px;pointer-events:none;z-index:-1;';
   host.innerHTML = renderSlideInspectMarkup(frame, frameIndex);
   document.body.appendChild(host);
+  const disposeDiagrams = hydrateSlideInspectDiagrams(host);
   try {
     if (document.fonts?.ready) await document.fonts.ready;
+    await waitForSlideInspectDiagrams(host);
     await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
     const canvas = await domToCanvas(host, {
       scale: 0.5,
@@ -82,6 +89,7 @@ async function captureSlideInspectDom(
     return '';
   } finally {
     host.remove();
+    disposeDiagrams();
   }
 }
 
@@ -185,7 +193,14 @@ export async function renderSlideFrameForInspect(
     const innerH = Math.max(12, bh - padY * 2);
     let cursorY = by + padY;
 
-    if (blk.content.kind === 'text') {
+    if (blk.content.kind === 'text' && slideMarkdownHasDiagram(blk.content.markdown)) {
+      // Rendered by MathMarkdown as Mermaid/ECharts, not as text. The canvas
+      // pass only backs up diagnostics/fallback; do not wrap the raw fence
+      // source as prose (it would falsely report a text overflow).
+      ctx.font = `500 ${Math.max(10, Math.round(22 * scale))}px "Microsoft YaHei", "Segoe UI", system-ui, sans-serif`;
+      ctx.fillStyle = VISUAL_INSPECT_COLORS.mutedText;
+      ctx.fillText('图表 / 流程图（DOM 渲染）', bx + padX, by + bh / 2, innerW);
+    } else if (blk.content.kind === 'text') {
       const fScale = blk.fontScale ?? 1.0;
       const basePx = Math.max(9, Math.round(25 * fScale * scale));
       const rawLines = blk.content.markdown.replace(/\r/g, '').split('\n');

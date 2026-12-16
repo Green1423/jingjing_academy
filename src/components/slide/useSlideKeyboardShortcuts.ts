@@ -17,6 +17,8 @@ interface SlideKeyboardShortcutOptions {
   undoDocument: () => void;
   redoDocument: () => void;
   updateActiveFrameBlocks: UpdateActiveFrameBlocks;
+  /** Pause editor shortcuts while a modal (e.g. the chart builder) owns the keyboard. */
+  shortcutsSuspended: boolean;
 }
 
 /**
@@ -39,9 +41,11 @@ export function useSlideKeyboardShortcuts({
   undoDocument,
   redoDocument,
   updateActiveFrameBlocks,
+  shortcutsSuspended,
 }: SlideKeyboardShortcutOptions): void {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (!presenting && shortcutsSuspended) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       const isTyping =
         tag === 'INPUT' ||
@@ -109,5 +113,13 @@ export function useSlideKeyboardShortcuts({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [presenting, presentRevealIdx, activeRevealSteps.length, safeFrameIdx, frames, selectedBlockId]);
+  }, [
+    presenting,
+    presentRevealIdx,
+    activeRevealSteps.length,
+    safeFrameIdx,
+    frames,
+    selectedBlockId,
+    shortcutsSuspended,
+  ]);
 }
