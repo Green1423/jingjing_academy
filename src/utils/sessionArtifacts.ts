@@ -6,7 +6,7 @@ import type {
   StudySession,
 } from '@/types/models';
 
-export type ArtifactStage = 'canvas' | 'mindmap' | 'slide' | 'flashcard' | 'note';
+export type ArtifactStage = 'canvas' | 'math' | 'mindmap' | 'slide' | 'flashcard' | 'note';
 export type SessionArtifactKind = ArtifactStage | 'exam';
 
 export interface SessionArtifactDescriptor {
@@ -21,9 +21,10 @@ export interface SessionArtifactDescriptor {
   label: string;
 }
 
-const ARTIFACT_ORDER: ArtifactStage[] = ['canvas', 'mindmap', 'slide', 'flashcard'];
+const ARTIFACT_ORDER: ArtifactStage[] = ['canvas', 'math', 'mindmap', 'slide', 'flashcard'];
 const ARTIFACT_LABELS: Record<SessionArtifactKind, string> = {
   canvas: '画布',
+  math: '数学画板',
   mindmap: '思维导图',
   slide: '幻灯片',
   flashcard: '知识小卡',
@@ -34,6 +35,7 @@ const ARTIFACT_LABELS: Record<SessionArtifactKind, string> = {
 export function isArtifactStage(stage: StageKind | null | undefined): stage is ArtifactStage {
   return (
     stage === 'canvas' ||
+    stage === 'math' ||
     stage === 'mindmap' ||
     stage === 'slide' ||
     stage === 'flashcard' ||
@@ -96,6 +98,7 @@ export function collectSessionArtifacts(
     if ((stageData.cards?.length ?? 0) > 0 || (stageData.inkStrokes?.length ?? 0) > 0) {
       seen.add('canvas');
     }
+    if ((stageData.mathBoard?.objects?.length ?? 0) > 0) seen.add('math');
     if (hasMindmapContent(stageData)) seen.add('mindmap');
     if (hasSlideContent(stageData)) seen.add('slide');
     if (stageData.flashcardDeck) seen.add('flashcard');
@@ -106,7 +109,10 @@ export function collectSessionArtifacts(
     if (!seen.has(stage)) continue;
     let base = session.title;
     let ext = '.canvas';
-    if (stage === 'mindmap') {
+    if (stage === 'math') {
+      base = stageData?.mathBoard?.title || session.title;
+      ext = '.mathboard';
+    } else if (stage === 'mindmap') {
       base = stageData?.mindmap?.title || session.title;
       ext = '.mindmap';
     } else if (stage === 'slide') {
@@ -152,10 +158,12 @@ export function collectSessionArtifacts(
 
 export function stageToTeachingMode(
   stage: ArtifactStage,
-): 'canvas-step' | 'mindmap-step' | 'slide-step' | 'flashcard-mode' | 'general-chat' {
+): 'canvas-step' | 'math-step' | 'mindmap-step' | 'slide-step' | 'flashcard-mode' | 'general-chat' {
   switch (stage) {
     case 'mindmap':
       return 'mindmap-step';
+    case 'math':
+      return 'math-step';
     case 'slide':
       return 'slide-step';
     case 'flashcard':

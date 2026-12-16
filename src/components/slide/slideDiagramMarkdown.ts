@@ -13,6 +13,7 @@ export function buildSlideFlowchartMarkdown(kind: FlowchartNodeKind): string {
 
 const CHART_LANGUAGES = new Set(['chart', 'echarts']);
 const FLOWCHART_LANGUAGES = new Set(['flowchart', 'mermaid']);
+const MATHBOARD_LANGUAGES = new Set(['mathboard']);
 
 export type SlideDiagramFenceKind = 'chart' | 'flowchart';
 
@@ -28,7 +29,19 @@ export function slideMarkdownDiagramKind(markdown: string): SlideDiagramFenceKin
   return null;
 }
 
-/** True when a text block embeds at least one chart/flowchart fence. */
+/**
+ * True when a text block embeds at least one chart / flowchart / mathboard
+ * fence. Mathboard fences count as rendered media too: Slide must not fall
+ * back to drawing the raw JSON fence as text, and slot heuristics should
+ * leave room for the hydrated board like they do for charts and flowcharts.
+ */
 export function slideMarkdownHasDiagram(markdown: string): boolean {
-  return slideMarkdownDiagramKind(markdown) !== null;
+  if (slideMarkdownDiagramKind(markdown) !== null) return true;
+  const fence = /```([^\n]*)\n/g;
+  let match: RegExpExecArray | null;
+  while ((match = fence.exec(markdown)) !== null) {
+    const language = match[1].trim().split(/\s+/)[0]?.toLowerCase() ?? '';
+    if (MATHBOARD_LANGUAGES.has(language)) return true;
+  }
+  return false;
 }

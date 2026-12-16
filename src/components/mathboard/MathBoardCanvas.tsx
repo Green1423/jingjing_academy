@@ -1,0 +1,131 @@
+import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
+import type { MathBoardSpec } from '@/types/mathboard';
+import {
+  mountMathBoard,
+  type MathBoardHandle,
+  type MathBoardTool,
+  type MathBoardWarning,
+} from '@/utils/mathboard/engine';
+
+export interface MathBoardCanvasHandle {
+  getHandle: () => MathBoardHandle | null;
+  exportSvg: () => string;
+  exportPng: (scale?: number) => Promise<string>;
+  zoomReset: () => void;
+  zoomFit: () => void;
+  zoomBy: (factor: number) => void;
+  setTool: (tool: MathBoardTool) => void;
+}
+
+export interface MathBoardCanvasProps {
+  spec: MathBoardSpec;
+  onChange?: (next: MathBoardSpec) => void;
+  /** Read-only mode (no dragging, no pan/zoom, no clicks). */
+  readOnly?: boolean;
+  /** Interaction switch; defaults to true. `readOnly` also disables interaction. */
+  interactive?: boolean;
+  selectedId?: string | null;
+  onSelect?: (objectId: string | null) => void;
+  /** Step-highlighted object. */
+  focusObjectId?: string | null;
+  tool?: MathBoardTool;
+  onSurfaceClick?: (x: number, y: number) => void;
+  onWarnings?: (warnings: MathBoardWarning[]) => void;
+  onReady?: (handle: MathBoardHandle) => void;
+  className?: string;
+}
+
+/**
+ * Reusable JSXGraph-backed React wrapper for a MathBoardSpec.
+ * Mounts once, then updates in place (rebuilds JSXGraph only when the
+ * structural key changes). All movement commits are reported through onChange.
+ */
+export const MathBoardCanvas = forwardRef<MathBoardCanvasHandle, MathBoardCanvasProps>(
+  function MathBoardCanvas(props, ref) {
+    const {
+      spec, onChange, readOnly = false, interactive = true,
+      selectedId = null, onSelect, focusObjectId = null, tool = 'select',
+      onSurfaceClick, onWarnings, onReady, className = '',
+    } = props;
+    const hostRef = useRef<HTMLDivElement>(null);
+    const engineRef = useRef<MathBoardHandle | null>(null);
+    const cbRef = useRef({ onChange, onSelect, onSurfaceClick, onWarnings, onReady });
+    cbRef.current = { onChange, onSelect, onSurfaceClick, onWarnings, onReady };
+    const initialRef = useRef({ spec, readOnly, interactive, selectedId, focusObjectId, tool });
+    const effectiveInteractive = interactive !== false && !readOnly;
+
+    useImperativeHandle(ref, () => ({
+      getHandle: () => engineRef.current,
+      exportSvg: () => engineRef.current?.exportSvg() ?? '',
+      exportPng: async (scale?: number) => {
+        if (!engineRef.current) throw new Error('画板尚未就绪');
+        return engineRef.current.exportPng(scale);
+      },
+      zoomReset: () => engineRef.current?.zoomReset(),
+      zoomFit: () => engineRef.current?.zoomFit(),
+      zoomBy: (factor: number) => engineRef.current?.zoomBy(factor),
+      setTool: (next: MathBoardTool) => engineRef.current?.setTool(next),
+    }), []);
+
+    useEffect(() => {
+      const host = hostRef.current;
+      if (!host) return undefined;
+      const init = initialRef.current;
+      const engine = mountMathBoard(host, {
+        spec: init.spec,
+        interactive: init.interactive !== false && !init.readOnly,
+        selectedId: init.selectedId,
+        focusObjectId: init.focusObjectId,
+        tool: init.tool,
+        onChange: (next) => cbRef.current.onChange?.(next),
+        onSelect: (id) => cbRef.current.onSelect?.(id),
+        onSurfaceClick: (x, y) => cbRef.current.onSurfaceClick?.(x, y),
+        onWarnings: (warnings) => cbRef.current.onWarnings?.(warnings),
+        onReady: (handle) => cbRef.current.onReady?.(handle),
+      });
+      engineRef.current = engine;
+      return () => {
+        engine.destroy();
+        if (engineRef.current === engine) engineRef.current = null;
+      };
+      // Mount once per component instance; prop changes are applied by the effects below.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
+    useEffect(() => {
+      engineRef.current?.setSpec(spec);
+    }, [spec]);
+
+    useEffect(() => {
+      engineRef.current?.setInteractive(effectiveInteractive);
+    }, [effectiveInteractive]);
+
+    useEffect(() => {
+      engineRef.current?.setSelected(selectedId ?? null);
+    }, [selectedId]);
+
+    useEffect(() => {
+      engineRef.current?.setFocus(focusObjectId ?? null);
+    }, [focusObjectId]);
+
+    useEffect(() => {
+      engineRef.current?.setTool(tool);
+    }, [tool]);
+
+    useEffect(() => {
+      const handle = engineRef.current as MathBoardHandle & { setSurfaceClick?: (fn: ((x: number, y: number) => void) | undefined) => void };
+      handle?.setSurfaceClick?.(onSurfaceClick);
+    }, [onSurfaceClick]);
+
+    return (
+      <div
+        ref={hostRef}
+        data-mathboard-root=""
+        className={`relative w-full h-full overflow-hidden bg-[var(--md-sys-color-surface-container-lowest)] select-none ${className}`}
+        onContextMenu={(e) => e.preventDefault()}
+      />
+    );
+  },
+);
+
+export default MathBoardCanvas;

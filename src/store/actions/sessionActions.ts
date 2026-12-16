@@ -24,6 +24,7 @@ import {
   withSessionViewState,
 } from '../sessionViewState';
 import { stageToTeachingMode } from '@/utils/sessionArtifacts';
+import { createEmptyMathBoard, normalizeMathBoard } from '@/utils/mathboard/spec';
 import type { AcademyStore } from '../types';
 import type { StoreActionContext } from '../actionContext';
 
@@ -55,12 +56,16 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
     }
     const sess = (flushed.sessions ?? []).find((s) => s.id === sessionId);
     if (!sess) return;
-    const targetStage = sess.stageData ?? createEmptySessionStageData(sess.id, sess.title);
+    const targetStage = {
+      ...(sess.stageData ?? createEmptySessionStageData(sess.id, sess.title)),
+      mathBoard: normalizeMathBoard(sess.stageData?.mathBoard, sess.title),
+    };
     const nextDoc: CanvasDocument = {
       ...flushed,
       revision: flushed.revision + 1,
       activeSessionId: sess.id,
       ...targetStage,
+      mathBoard: targetStage.mathBoard,
       inkStrokes: targetStage.inkStrokes ?? [],
       sessions: (flushed.sessions ?? []).map((s) =>
         s.id === sess.id ? { ...s, stageData: { ...targetStage, inkStrokes: targetStage.inkStrokes ?? [] } } : s,
@@ -78,7 +83,9 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
               ? 'flashcard'
               : sess.activeStage === 'note'
                 ? 'note'
-              : 'canvas';
+                : sess.activeStage === 'math'
+                  ? 'math'
+                  : 'canvas';
     const targetTurnKey = sessionTurnKey(nextDoc.id, sess.id);
     const isRunningTarget = Boolean(get().runningTurns[targetTurnKey]);
     const isThinkingTarget = Boolean(get().thinkingTurns[targetTurnKey]);
@@ -309,7 +316,9 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
               ? 'exam-mode'
               : targetStage === 'flashcard'
                 ? 'flashcard-mode'
-                : 'general-chat');
+                : targetStage === 'math'
+                  ? 'math-step'
+                  : 'general-chat');
     const stageTab: WorkspaceTab =
       targetStage === 'mindmap'
         ? 'mindmap'
@@ -321,7 +330,9 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
               ? 'flashcard'
               : targetStage === 'note'
                 ? 'note'
-              : 'canvas';
+                : targetStage === 'math'
+                  ? 'math'
+                  : 'canvas';
     const welcome: ChatDrawerItem[] = trimmed
       ? []
       : [
@@ -333,6 +344,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
           },
         ];
     const freshStage = createEmptySessionStageData(id, title);
+    if (targetStage === 'math') freshStage.mathBoard = createEmptyMathBoard(title);
     const newSession: StudySession = {
       id,
       title,
@@ -450,7 +462,9 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
           ? 'slide'
           : stage === 'flashcard'
             ? 'flashcard'
-            : 'canvas';
+            : stage === 'math'
+              ? 'math'
+              : 'canvas';
     const nextMode: TeachingMode =
       stage === 'mindmap'
         ? 'mindmap-step'
@@ -458,11 +472,14 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
           ? 'slide-step'
           : stage === 'flashcard'
             ? 'flashcard-mode'
-            : 'canvas-step';
+            : stage === 'math'
+              ? 'math-step'
+              : 'canvas-step';
 
     if (sid) {
       get().mutateDocument((d) => ({
         ...d,
+        ...(stage === 'math' ? { mathBoard: normalizeMathBoard(d.mathBoard ?? createEmptyMathBoard(d.title), d.title) } : {}),
         sessions: (d.sessions ?? []).map((s) =>
           s.id === sid
             ? { ...s, activeStage: stage, teachingMode: nextMode, updatedAt: new Date().toISOString() }
@@ -483,7 +500,9 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
             ? '思维导图'
             : stage === 'slide'
               ? 'Slide 演示'
-              : '知识小卡';
+              : stage === 'math'
+                ? '数学画板'
+                : '知识小卡';
       get().showToast(reason ? `AI 已拉起「${label}」：${reason}` : `AI 已拉起「${label}」讲解板块`);
     }
   },
@@ -571,6 +590,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       flashcardDeck: stageData.flashcardDeck,
       notes: stageData.notes,
       activeNoteId: stageData.activeNoteId,
+      mathBoard: stageData.mathBoard,
       steps: stageData.steps,
       branches: stageData.branches,
       pinTags: stageData.pinTags,
@@ -715,6 +735,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       flashcardDeck: stageData.flashcardDeck,
       notes: stageData.notes,
       activeNoteId: stageData.activeNoteId,
+      mathBoard: stageData.mathBoard,
       steps: stageData.steps,
       branches: stageData.branches,
       pinTags: stageData.pinTags,

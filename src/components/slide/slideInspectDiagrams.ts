@@ -1,4 +1,5 @@
 import { hydrateDiagramBlocks } from '@/utils/diagramRuntime';
+import { hydrateMathBoardBlocks } from '@/utils/mathboardEmbed';
 
 /**
  * Upper bound for static inspect snapshots. The Rust visual-inspect gate waits
@@ -6,20 +7,26 @@ import { hydrateDiagramBlocks } from '@/utils/diagramRuntime';
  */
 export const SLIDE_INSPECT_DIAGRAM_WAIT_MS = 3500;
 
-const DIAGRAM_SELECTOR = '[data-jj-diagram]';
+const DIAGRAM_SELECTOR = '[data-jj-diagram], [data-jj-mathboard]';
 const SETTLED_STATES = new Set(['ready', 'error']);
 
 /**
  * `renderSlideInspectMarkup` is static HTML, so MathMarkdown's mount effect
- * never runs there. Hydrate its diagram placeholders manually and return the
- * cleanup to dispose ECharts once the host has been removed.
+ * never runs there. Hydrate its diagram / mathboard placeholders manually and
+ * return the cleanup to dispose ECharts or unmount boards once the host has
+ * been removed.
  */
 export function hydrateSlideInspectDiagrams(root: HTMLElement): () => void {
   if (!root.querySelector(DIAGRAM_SELECTOR)) return () => {};
-  return hydrateDiagramBlocks(root);
+  const disposeDiagrams = hydrateDiagramBlocks(root);
+  const disposeMathBoards = hydrateMathBoardBlocks(root);
+  return () => {
+    disposeDiagrams();
+    disposeMathBoards();
+  };
 }
 
-/** Wait only while diagram placeholders still exist and are not ready/error. */
+/** Wait only while diagram / mathboard placeholders exist and are not ready/error. */
 export async function waitForSlideInspectDiagrams(
   root: HTMLElement,
   timeoutMs = SLIDE_INSPECT_DIAGRAM_WAIT_MS,

@@ -3,6 +3,7 @@ import { useAcademyStore } from '@/store/useAcademyStore';
 import { estimateNarrationMs } from '@/utils/audio';
 import { slideReadiness } from '@/utils/slideReadiness';
 import {
+  buildMathNextStepPrompt,
   buildNextStepPrompt,
   getActiveStage,
   isGraphStepStage,
@@ -128,7 +129,11 @@ export const StepAutoController: React.FC = () => {
       if (st.activeStepIndex < st.doc.steps.length) {
         st.jumpToStep(st.activeStepIndex + 1);
       } else {
-        void st.sendPrompt(buildNextStepPrompt(st.doc), true, null);
+        void st.sendPrompt(
+          liveStage === 'math' ? buildMathNextStepPrompt(st.doc) : buildNextStepPrompt(st.doc),
+          true,
+          null,
+        );
       }
     };
 
@@ -270,7 +275,11 @@ export const StepAutoController: React.FC = () => {
 
     loop.phase = 'awaiting';
     loop.baselineSteps = live.doc.steps.length;
-    void live.sendPrompt(buildNextStepPrompt(live.doc), true, null);
+    void live.sendPrompt(
+      activeStage === 'math' ? buildMathNextStepPrompt(live.doc) : buildNextStepPrompt(live.doc),
+      true,
+      null,
+    );
   }, [
     autoCompleteSteps,
     viewMode,

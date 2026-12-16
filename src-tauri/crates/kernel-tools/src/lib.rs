@@ -5,6 +5,7 @@ mod dispatch_canvas;
 mod dispatch_exam;
 mod dispatch_exec;
 mod dispatch_flashcard;
+mod dispatch_mathboard;
 mod dispatch_notebook;
 mod dispatch_read;
 mod dispatch_schedule;
@@ -315,6 +316,9 @@ impl ToolEngine {
             "open_teaching_stage" => dispatch_stage::open_teaching_stage(args, ctx).await,
             "canvas_upsert_card" => dispatch_canvas::upsert_card(args, ctx).await,
             "markdown_note_upsert" => dispatch_canvas::markdown_note_upsert(args, ctx).await,
+            "mathboard_read" => dispatch_mathboard::mathboard_read(args, ctx).await,
+            "mathboard_upsert" => dispatch_mathboard::mathboard_upsert(args, ctx).await,
+            "mathboard_remove" => dispatch_mathboard::mathboard_remove(args, ctx).await,
             "canvas_connect" => dispatch_canvas::connect(args, ctx).await,
             "mindmap_upsert_node" => dispatch_canvas::upsert_mindmap_node(args, ctx).await,
             "slide_create_deck" => dispatch_slide::create_deck(args, ctx).await,
@@ -1299,6 +1303,7 @@ mod tests {
             branches: vec![],
             pin_tags: vec![],
             ink_strokes: vec![],
+            math_board: doc.math_board.clone(),
         }
     }
 
@@ -1325,6 +1330,7 @@ mod tests {
             TeachingMode::CanvasStep,
             TeachingMode::MindmapStep,
             TeachingMode::SlideStep,
+            TeachingMode::MathStep,
             TeachingMode::SocraticDrill,
             TeachingMode::PaperReading,
             TeachingMode::ExamMode,

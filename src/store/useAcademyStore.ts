@@ -15,6 +15,7 @@ import { createScheduleActions } from './actions/scheduleActions';
 import { createExamCollectionActions } from './actions/examCollectionActions';
 import { createNotebookTransferActions } from './actions/notebookTransferActions';
 import { createRetryActions } from './actions/retryActions';
+import { createMathBoardActions } from './actions/mathboardActions';
 
 export type { AcademyStore };
 
@@ -40,5 +41,6 @@ export const useAcademyStore = create<AcademyStore>((set, get) => {
   ...createExamCollectionActions(ctx),
   ...createNotebookTransferActions(ctx),
     ...createRetryActions(ctx),
+    ...createMathBoardActions(ctx),
   };
 });

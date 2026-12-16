@@ -1,0 +1,497 @@
+/**
+ * Pure, serializable helpers for the 3D math-board scene: factories, tolerant
+ * normalization, labels, formula summaries, default objects for each tool and
+ * id/colour helpers. No DOM / mathjs imports (safe for the main bundle).
+ */
+import type { MathBoardColor } from '@/types/mathboard';
+import {
+  DEFAULT_MATHBOARD3D_VIEW,
+  type MathBoard3DBox,
+  type MathBoard3DCone,
+  type MathBoard3DCylinder,
+  type MathBoard3DObject,
+  type MathBoard3DPoint,
+  type MathBoard3DPolygon,
+  type MathBoard3DScene,
+  type MathBoard3DSegment,
+  type MathBoard3DSphere,
+  type MathBoard3DSurface,
+  type MathBoard3DView,
+} from '@/types/mathboard3d';
+import { displayMathBoard3DValue } from './expr';
+
+export type MathBoard3DObjectKind = MathBoard3DObject['kind'];
+
+export const MATHBOARD3D_COLORS: MathBoardColor[] = ['primary', 'secondary', 'tertiary', 'error', 'muted'];
+
+export const MATHBOARD3D_COLOR_LABELS: Record<MathBoardColor, string> = {
+  primary: '主色',
+  secondary: '辅色',
+  tertiary: '强调色',
+  error: '警示色',
+  muted: '柔和',
+};
+
+export const MATHBOARD3D_KIND_LABELS: Record<MathBoard3DObjectKind, string> = {
+  point3d: '点',
+  segment3d: '线段',
+  polygon3d: '多边形',
+  box3d: '长方体',
+  sphere3d: '球',
+  cylinder3d: '圆柱',
+  cone3d: '圆锥',
+  surface3d: '曲面',
+};
+
+export const MATHBOARD3D_KIND_ORDER: MathBoard3DObjectKind[] = [
+  'point3d', 'segment3d', 'polygon3d', 'box3d', 'sphere3d', 'cylinder3d', 'cone3d', 'surface3d',
+];
+
+/** Orbit limits shared by the canvas controller and scene normalization. */
+export const MATHBOARD3D_PITCH_LIMIT = 1.45;
+export const MATHBOARD3D_MIN_ZOOM = 0.4;
+export const MATHBOARD3D_MAX_ZOOM = 3.5;
+
+const KIND_PREFIX: Record<MathBoard3DObjectKind, string> = {
+  point3d: 'p', segment3d: 's', polygon3d: 'g', box3d: 'box', sphere3d: 'sph',
+  cylinder3d: 'cyl', cone3d: 'cone', surface3d: 'surf',
+};
+
+const DEFAULT_KIND_COLOR: Record<MathBoard3DObjectKind, MathBoardColor> = {
+  point3d: 'primary',
+  segment3d: 'primary',
+  polygon3d: 'secondary',
+  box3d: 'primary',
+  sphere3d: 'secondary',
+  cylinder3d: 'primary',
+  cone3d: 'error',
+  surface3d: 'tertiary',
+};
+
+export function isMathBoard3DObjectKind(value: unknown): value is MathBoard3DObjectKind {
+  return typeof value === 'string' && (MATHBOARD3D_KIND_ORDER as string[]).includes(value);
+}
+
+export function isMathBoard3DColor(value: unknown): value is MathBoardColor {
+  return typeof value === 'string' && (MATHBOARD3D_COLORS as string[]).includes(value);
+}
+
+export function defaultMathBoard3DColor(kind: MathBoard3DObjectKind): MathBoardColor {
+  return DEFAULT_KIND_COLOR[kind];
+}
+
+/** Next MathBoardColor in the palette cycle (used by the algebra-panel swatch). */
+export function nextMathBoard3DColor(kind: MathBoard3DObjectKind, current?: MathBoardColor): MathBoardColor {
+  const active = current ?? DEFAULT_KIND_COLOR[kind];
+  const idx = MATHBOARD3D_COLORS.indexOf(active);
+  return MATHBOARD3D_COLORS[(idx + 1) % MATHBOARD3D_COLORS.length];
+}
+
+function randomIdSuffix(): string {
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID().replace(/-/g, '').slice(0, 8);
+    }
+  } catch {
+    // fall through
+  }
+  return Math.random().toString(36).slice(2, 10).padEnd(8, '0');
+}
+
+export function makeMathBoard3DId(kind: MathBoard3DObjectKind, taken?: Set<string>): string {
+  for (let attempt = 0; attempt < 24; attempt += 1) {
+    const id = `${KIND_PREFIX[kind]}-${randomIdSuffix()}`;
+    if (!taken || !taken.has(id)) return id;
+  }
+  return `${KIND_PREFIX[kind]}-${Date.now().toString(36)}${Math.floor(Math.random() * 1000)}`;
+}
+
+export function cloneMathBoard3DView(view?: Partial<MathBoard3DView> | null): MathBoard3DView {
+  const raw = view ?? {};
+  const yaw = typeof raw.yaw === 'number' && Number.isFinite(raw.yaw) ? raw.yaw : DEFAULT_MATHBOARD3D_VIEW.yaw;
+  const pitchRaw = typeof raw.pitch === 'number' && Number.isFinite(raw.pitch) ? raw.pitch : DEFAULT_MATHBOARD3D_VIEW.pitch;
+  const zoomRaw = typeof raw.zoom === 'number' && Number.isFinite(raw.zoom) ? raw.zoom : DEFAULT_MATHBOARD3D_VIEW.zoom;
+  return {
+    yaw,
+    pitch: Math.max(-MATHBOARD3D_PITCH_LIMIT, Math.min(MATHBOARD3D_PITCH_LIMIT, pitchRaw)),
+    zoom: Math.max(MATHBOARD3D_MIN_ZOOM, Math.min(MATHBOARD3D_MAX_ZOOM, zoomRaw)),
+    showAxes: typeof raw.showAxes === 'boolean' ? raw.showAxes : DEFAULT_MATHBOARD3D_VIEW.showAxes,
+    showGrid: typeof raw.showGrid === 'boolean' ? raw.showGrid : DEFAULT_MATHBOARD3D_VIEW.showGrid,
+    showLabels: typeof raw.showLabels === 'boolean' ? raw.showLabels : DEFAULT_MATHBOARD3D_VIEW.showLabels,
+  };
+}
+
+export function createEmptyMathBoard3DScene(): MathBoard3DScene {
+  return {
+    version: 1,
+    objects: [],
+    view: cloneMathBoard3DView(DEFAULT_MATHBOARD3D_VIEW),
+  };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isScalar(value: unknown): value is string | number {
+  return (typeof value === 'string' && value.trim() !== '') || (typeof value === 'number' && Number.isFinite(value));
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.trim() !== '';
+}
+
+function toFiniteNumber(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value))) return Number(value);
+  return undefined;
+}
+
+function toInt(value: unknown): number | undefined {
+  const n = toFiniteNumber(value);
+  return n === undefined ? undefined : Math.round(n);
+}
+
+function normalizeBase(raw: Record<string, unknown>): Omit<MathBoard3DObject, 'kind'> | null {
+  if (!isNonEmptyString(raw.id) || !isMathBoard3DObjectKind(raw.kind)) return null;
+  const base: Record<string, unknown> = { id: raw.id.trim(), kind: raw.kind };
+  if (isNonEmptyString(raw.label)) base.label = raw.label.trim().slice(0, 80);
+  if (isMathBoard3DColor(raw.color)) base.color = raw.color;
+  if (typeof raw.hidden === 'boolean') base.hidden = raw.hidden;
+  const fillOpacity = toFiniteNumber(raw.fillOpacity);
+  if (fillOpacity !== undefined) base.fillOpacity = Math.max(0, Math.min(1, fillOpacity));
+  const strokeWidth = toFiniteNumber(raw.strokeWidth);
+  if (strokeWidth !== undefined) base.strokeWidth = Math.max(0.4, Math.min(10, strokeWidth));
+  if (typeof raw.dashed === 'boolean') base.dashed = raw.dashed;
+  return base as Omit<MathBoard3DObject, 'kind'>;
+}
+
+/** Tolerant scene normalization for persisted JSON / embed input. */
+export function normalizeMathBoard3DScene(input: unknown): MathBoard3DScene {
+  const raw = isRecord(input) ? input : {};
+  const rawView = isRecord(raw.view) ? (raw.view as Partial<MathBoard3DView>) : {};
+  const rawObjects = Array.isArray(raw.objects) ? raw.objects : [];
+  const taken = new Set<string>();
+  const objects: MathBoard3DObject[] = [];
+
+  for (const item of rawObjects) {
+    if (!isRecord(item)) continue;
+    const base = normalizeBase(item);
+    if (!base || taken.has(base.id)) continue;
+    let obj: MathBoard3DObject | null = null;
+    switch (item.kind) {
+      case 'point3d':
+        if (isScalar(item.x) && isScalar(item.y) && isScalar(item.z)) {
+          obj = { ...base, kind: 'point3d', x: item.x, y: item.y, z: item.z } as MathBoard3DPoint;
+        }
+        break;
+      case 'segment3d':
+        if (isNonEmptyString(item.from) && isNonEmptyString(item.to)) {
+          obj = { ...base, kind: 'segment3d', from: item.from, to: item.to } as MathBoard3DSegment;
+        }
+        break;
+      case 'polygon3d':
+        if (Array.isArray(item.vertices)) {
+          const vertices = item.vertices.filter((v): v is string => isNonEmptyString(v));
+          if (vertices.length >= 3) obj = { ...base, kind: 'polygon3d', vertices } as MathBoard3DPolygon;
+        }
+        break;
+      case 'box3d':
+        if (
+          isScalar(item.x) && isScalar(item.y) && isScalar(item.z) &&
+          isScalar(item.width) && isScalar(item.depth) && isScalar(item.height)
+        ) {
+          obj = {
+            ...base, kind: 'box3d', x: item.x, y: item.y, z: item.z,
+            width: item.width, depth: item.depth, height: item.height,
+          } as MathBoard3DBox;
+        }
+        break;
+      case 'sphere3d':
+        if (isNonEmptyString(item.center) && isScalar(item.radius)) {
+          obj = { ...base, kind: 'sphere3d', center: item.center, radius: item.radius } as MathBoard3DSphere;
+        }
+        break;
+      case 'cylinder3d':
+      case 'cone3d':
+        if (isNonEmptyString(item.center) && isScalar(item.radius) && isScalar(item.height)) {
+          obj = {
+            ...base, kind: item.kind, center: item.center, radius: item.radius, height: item.height,
+          } as MathBoard3DCylinder | MathBoard3DCone;
+        }
+        break;
+      case 'surface3d':
+        if (
+          isNonEmptyString(item.expr) &&
+          isScalar(item.xMin) && isScalar(item.xMax) && isScalar(item.yMin) && isScalar(item.yMax)
+        ) {
+          const surface: MathBoard3DSurface = {
+            ...base, kind: 'surface3d', expr: item.expr.trim(),
+            xMin: item.xMin, xMax: item.xMax, yMin: item.yMin, yMax: item.yMax,
+          };
+          const resolution = toInt(item.resolution);
+          if (resolution !== undefined) surface.resolution = Math.max(6, Math.min(48, resolution));
+          if (typeof item.wireframe === 'boolean') surface.wireframe = item.wireframe;
+          obj = surface;
+        }
+        break;
+      default:
+        break;
+    }
+    if (obj) {
+      taken.add(obj.id);
+      objects.push(obj);
+    }
+  }
+
+  return {
+    version: 1,
+    objects,
+    view: cloneMathBoard3DView(rawView),
+  };
+}
+
+export function objectDisplayName(obj: MathBoard3DObject): string {
+  const label = obj.label?.trim();
+  if (label) return label;
+  if (obj.kind === 'point3d') return '点';
+  return MATHBOARD3D_KIND_LABELS[obj.kind];
+}
+
+/** Next free point label: A…Z, then P1, P2, … */
+export function nextPointLabel(objects: MathBoard3DObject[]): string {
+  const used = new Set(
+    objects.filter((o): o is MathBoard3DPoint => o.kind === 'point3d').map((o) => (o.label ?? '').trim()).filter(Boolean),
+  );
+  for (let i = 0; i < 26; i += 1) {
+    const ch = String.fromCharCode(65 + i);
+    if (!used.has(ch)) return ch;
+  }
+  let n = 1;
+  while (used.has(`P${n}`)) n += 1;
+  return `P${n}`;
+}
+
+function pointRefName(scene: MathBoard3DScene | undefined, id: string): string {
+  const point = scene?.objects.find((o): o is MathBoard3DPoint => o.kind === 'point3d' && o.id === id);
+  const label = point?.label?.trim();
+  if (label) return label;
+  return scene ? `点 ${id}` : id;
+}
+
+/** Algebra-panel definition line for an object (numbers evaluated when possible). */
+export function describeMathBoard3DObject(obj: MathBoard3DObject, scene?: MathBoard3DScene): string {
+  const n = (v: string | number | undefined, digits = 2) => displayMathBoard3DValue(v, digits);
+  switch (obj.kind) {
+    case 'point3d': {
+      const coords = `(${n(obj.x)}, ${n(obj.y)}, ${n(obj.z)})`;
+      const label = obj.label?.trim();
+      return label ? `${label} = ${coords}` : coords;
+    }
+    case 'segment3d':
+      return `端点 ${pointRefName(scene, obj.from)} → ${pointRefName(scene, obj.to)}`;
+    case 'polygon3d':
+      return `顶点 ${obj.vertices.map((v) => pointRefName(scene, v)).join('、')}`;
+    case 'box3d':
+      return `中心 (${n(obj.x)}, ${n(obj.y)}, ${n(obj.z)}) · 长 ${n(obj.width)} × 宽 ${n(obj.depth)} × 高 ${n(obj.height)}`;
+    case 'sphere3d':
+      return `球心 ${pointRefName(scene, obj.center)} · 半径 ${n(obj.radius)}`;
+    case 'cylinder3d':
+      return `底面圆心 ${pointRefName(scene, obj.center)} · 半径 ${n(obj.radius)} · 高 ${n(obj.height)}`;
+    case 'cone3d':
+      return `底面圆心 ${pointRefName(scene, obj.center)} · 半径 ${n(obj.radius)} · 高 ${n(obj.height)}`;
+    case 'surface3d':
+      return `z = ${obj.expr} · 范围 [${n(obj.xMin)}, ${n(obj.xMax)}] × [${n(obj.yMin)}, ${n(obj.yMax)}]`;
+    default:
+      return '';
+  }
+}
+
+type Vec3Input = { x: number; y: number; z: number };
+
+function defaultPoint(scene: MathBoard3DScene, pos: Vec3Input, label?: string): MathBoard3DPoint {
+  const taken = new Set(scene.objects.map((o) => o.id));
+  return {
+    id: makeMathBoard3DId('point3d', taken),
+    kind: 'point3d',
+    label: label ?? nextPointLabel(scene.objects),
+    color: 'primary',
+    x: pos.x,
+    y: pos.y,
+    z: pos.z,
+  };
+}
+
+/** Build a demo scene: unit-ish cube, sphere, cone, a paraboloid and labelled points. */
+export function createDemoMathBoard3DScene(): MathBoard3DScene {
+  const objects: MathBoard3DObject[] = [
+    { id: 'p-demo-o', kind: 'point3d', label: 'O', color: 'primary', x: 0, y: 0, z: 0 },
+    { id: 'p-demo-s', kind: 'point3d', label: 'S', color: 'primary', x: 1.35, y: 0.75, z: 1.25 },
+    { id: 'p-demo-c', kind: 'point3d', label: 'C', color: 'primary', x: 1.15, y: -1.05, z: 0.15 },
+    {
+      id: 'box-demo', kind: 'box3d', label: '长方体', color: 'primary',
+      x: -1.25, y: 0.35, z: 1.0, width: 1.7, depth: 1.7, height: 1.7, fillOpacity: 0.2,
+    },
+    {
+      id: 'sphere-demo', kind: 'sphere3d', label: '球', color: 'secondary',
+      center: 'p-demo-s', radius: 0.9, fillOpacity: 0.24,
+    },
+    {
+      id: 'cone-demo', kind: 'cone3d', label: '圆锥', color: 'error',
+      center: 'p-demo-c', radius: 0.75, height: 1.55, fillOpacity: 0.24,
+    },
+    {
+      id: 'surface-demo', kind: 'surface3d', label: '抛物面', color: 'tertiary',
+      expr: '0.28*(x^2 + y^2) - 2.1',
+      xMin: -2.2, xMax: 2.2, yMin: -2.2, yMax: 2.2,
+      resolution: 20, wireframe: true, fillOpacity: 0.22,
+    },
+  ];
+  return {
+    version: 1,
+    objects,
+    view: cloneMathBoard3DView(DEFAULT_MATHBOARD3D_VIEW),
+  };
+}
+
+export interface MathBoard3DAppendResult {
+  next: MathBoard3DScene;
+  objectId: string;
+  object: MathBoard3DObject;
+}
+
+/**
+ * Create a default object for a toolbar button, adding helper point objects
+ * where the kind needs point references. Pure: returns the next scene.
+ */
+export function appendDefaultMathBoard3DObject(scene: MathBoard3DScene, kind: MathBoard3DObjectKind): MathBoard3DAppendResult {
+  const objects: MathBoard3DObject[] = [...scene.objects];
+  const taken = () => new Set(objects.map((o) => o.id));
+  const working: MathBoard3DScene = { ...scene, objects };
+  const pointIds = () => objects.filter((o): o is MathBoard3DPoint => o.kind === 'point3d').map((o) => o.id);
+  const pushPoint = (pos: Vec3Input): MathBoard3DPoint => {
+    const point = defaultPoint(working, pos);
+    objects.push(point);
+    return point;
+  };
+  let object: MathBoard3DObject;
+
+  switch (kind) {
+    case 'point3d': {
+      const count = pointIds().length;
+      const ring: Vec3Input[] = [
+        { x: 0, y: 0, z: 0 }, { x: 1, y: 0, z: 0 }, { x: 0, y: 1, z: 0 },
+        { x: 0, y: 0, z: 1 }, { x: -1, y: 0, z: 0 }, { x: 0, y: -1, z: 0 },
+      ];
+      object = defaultPoint(working, ring[count % ring.length]);
+      break;
+    }
+    case 'segment3d': {
+      while (pointIds().length < 2) {
+        const idx = pointIds().length;
+        pushPoint(idx === 0 ? { x: -1, y: 0, z: 0 } : { x: 1, y: 0, z: 0 });
+      }
+      const ids = pointIds();
+      object = {
+        id: makeMathBoard3DId('segment3d', taken()),
+        kind: 'segment3d',
+        color: 'primary',
+        from: ids[ids.length - 2],
+        to: ids[ids.length - 1],
+        strokeWidth: 2.6,
+      };
+      break;
+    }
+    case 'polygon3d': {
+      const defaults: Vec3Input[] = [
+        { x: -1.2, y: -1, z: 0 }, { x: 1.2, y: -1, z: 0 }, { x: 0, y: 1.2, z: 0 },
+      ];
+      while (pointIds().length < 3) pushPoint(defaults[pointIds().length]);
+      const ids = pointIds();
+      object = {
+        id: makeMathBoard3DId('polygon3d', taken()),
+        kind: 'polygon3d',
+        color: 'secondary',
+        vertices: ids.slice(-3),
+        fillOpacity: 0.2,
+      };
+      break;
+    }
+    case 'box3d':
+      object = {
+        id: makeMathBoard3DId('box3d', taken()),
+        kind: 'box3d',
+        color: 'primary',
+        x: 0, y: 0, z: 0, width: 2, depth: 2, height: 2,
+        fillOpacity: 0.2,
+      };
+      break;
+    case 'sphere3d': {
+      const center = pushPoint({ x: 0, y: 0, z: 0 });
+      object = {
+        id: makeMathBoard3DId('sphere3d', taken()),
+        kind: 'sphere3d',
+        color: 'secondary',
+        center: center.id,
+        radius: 1,
+        fillOpacity: 0.24,
+      };
+      break;
+    }
+    case 'cylinder3d': {
+      const center = pushPoint({ x: 0, y: 0, z: 0 });
+      object = {
+        id: makeMathBoard3DId('cylinder3d', taken()),
+        kind: 'cylinder3d',
+        color: 'primary',
+        center: center.id,
+        radius: 1,
+        height: 2,
+        fillOpacity: 0.22,
+      };
+      break;
+    }
+    case 'cone3d': {
+      const center = pushPoint({ x: 0, y: 0, z: 0 });
+      object = {
+        id: makeMathBoard3DId('cone3d', taken()),
+        kind: 'cone3d',
+        color: 'error',
+        center: center.id,
+        radius: 1,
+        height: 2,
+        fillOpacity: 0.24,
+      };
+      break;
+    }
+    case 'surface3d':
+      object = {
+        id: makeMathBoard3DId('surface3d', taken()),
+        kind: 'surface3d',
+        color: 'tertiary',
+        expr: 'x^2 - y^2',
+        xMin: -1.6, xMax: 1.6, yMin: -1.6, yMax: 1.6,
+        resolution: 20, wireframe: true, fillOpacity: 0.26,
+      };
+      break;
+    default:
+      throw new Error(`不支持的三维对象类型：${String(kind)}`);
+  }
+
+  objects.push(object);
+  return {
+    next: { ...scene, objects },
+    objectId: object.id,
+    object,
+  };
+}
+
+/** Unique, readable kind name with an optional numeric suffix for new objects. */
+export function nextObjectLabel(scene: MathBoard3DScene, kind: MathBoard3DObjectKind): string {
+  const base = MATHBOARD3D_KIND_LABELS[kind];
+  const used = new Set(scene.objects.map((o) => (o.label ?? '').trim()).filter(Boolean));
+  if (!used.has(base)) return base;
+  let n = 2;
+  while (used.has(`${base} ${n}`)) n += 1;
+  return `${base} ${n}`;
+}

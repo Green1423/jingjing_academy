@@ -1,6 +1,7 @@
 /** Step 模式与回合控制动作：进入/退出/跳转、自动推进与停止生成。（自 useAcademyStore.ts 原样拆分，动作体保持原逻辑） */
 import * as api from '@/api/kernel';
-import { conciergeTurnKey, sessionTurnKey } from '../documentHelpers';
+import { conciergeTurnKey, sessionTurnKey, syncWorkingStageIntoSession } from '../documentHelpers';
+import { normalizeMathBoard } from '@/utils/mathboard/spec';
 import { patchSessionViewState } from '../sessionViewState';
 import { getActiveStage, isGraphStepStage, isStepCompletedNow } from '@/utils/stepFlow';
 import type { AcademyStore } from '../types';
@@ -49,7 +50,7 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
         return;
       }
       if (!isGraphStepStage(stage)) {
-        if (!options?.silent) state.showToast('「一键完成全图」仅支持画布 / 思维导图');
+        if (!options?.silent) state.showToast('「一键完成全图」仅支持画布 / 思维导图 / 数学画板');
         return;
       }
       if (isStepCompletedNow(state.doc, state.activeStepIndex, state.lessonCompleted)) {
@@ -91,7 +92,7 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
     set((s) => ({
       stepMode: true,
       sidebarOpen: false, // 聚光灯入场自动折叠左侧栏
-      activeTab: 'canvas',
+      activeTab: getActiveStage(s.doc, s.activeSessionId) === 'math' ? 'math' : 'canvas',
       focusPose,
       focusTargetCardId,
       focusBubble,
@@ -160,9 +161,17 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
       lessonCompleted: Boolean(snap.isFinal),
       lessonNextSuggestions: snap.nextSuggestions ?? [],
       doc: (() => {
-        const next = { ...s.doc, cards: snap.cards, edges: snap.edges };
+        // Time travel: restore the math board stored in the snapshot (when present).
+        const restoredBoard = snap.mathBoard ? normalizeMathBoard(snap.mathBoard, s.doc.title) : undefined;
+        const base = {
+          ...s.doc,
+          cards: snap.cards,
+          edges: snap.edges,
+          ...(restoredBoard ? { mathBoard: restoredBoard } : {}),
+        };
+        const synced = s.activeSessionId ? syncWorkingStageIntoSession(base, s.activeSessionId) : base;
         return s.activeSessionId
-          ? patchSessionViewState(next, s.activeSessionId, {
+          ? patchSessionViewState(synced, s.activeSessionId, {
               activeStepIndex: stepIndex,
               focusTargetCardId: snap.focus.targetCardId ?? null,
               focusPose: snap.focus.pose,
@@ -170,7 +179,7 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
               lessonCompleted: Boolean(snap.isFinal),
               lessonNextSuggestions: snap.nextSuggestions ?? [],
             })
-          : next;
+          : synced;
       })(),
     }));
   },

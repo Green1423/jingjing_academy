@@ -386,7 +386,9 @@ export const ChatDrawer: React.FC = () => {
                               ? 'Slide 分镜'
                               : item.launchedStage === 'exam'
                                 ? '互动试题'
-                                : '知识小卡'}
+                                : item.launchedStage === 'math'
+                                  ? '数学画板'
+                                  : '知识小卡'}
                         」讲解板块
                       </>
                     )}

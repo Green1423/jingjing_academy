@@ -44,15 +44,77 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "open_teaching_stage".into(),
-                description: "在对话中按需拉起单一讲解板块（canvas 自由画布 / mindmap 思维导图 / slide 分镜 / exam 互动试题 / flashcard 百词斩风格知识小卡）。切勿一次性同时生成多种讲解板块，仅拉起当前最适合用户学习需求的那一种。".into(),
+                description: "在对话中按需拉起单一讲解板块（canvas 自由画布 / mindmap 思维导图 / slide 分镜 / math 数学画板 / exam 互动试题 / flashcard 百词斩风格知识小卡）。`math` 是仅 2D 的数学作图/函数图像舞台，拉起后用 mathboard_read / mathboard_upsert / mathboard_remove 逐对象增量作图。切勿一次性同时生成多种讲解板块，仅拉起当前最适合用户学习需求的那一种。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
-                        "stage": { "type": "string", "enum": ["canvas", "mindmap", "slide", "exam", "flashcard"], "description": "要拉起的单一讲解板块类型" },
+                        "stage": { "type": "string", "enum": ["canvas", "mindmap", "slide", "math", "exam", "flashcard"], "description": "要拉起的单一讲解板块类型；数学作图/函数图像讲解放选择 math" },
                         "title": { "type": "string", "description": "讲解舞台简短标题（6-16字）" },
                         "reason": { "type": "string", "description": "简短说明为什么选择这种讲解形态" }
                     },
                     "required": ["stage", "reason"]
+                }),
+            },
+            ToolSchema {
+                name: "mathboard_read".into(),
+                description: "读取当前数学画板（仅 2D 的数学作图板）的只读 JSON 摘要：mathBoard.version / title / viewport、objectCount 与 objects（每个对象的 id、kind、label 及全部几何参数）。尚未创建画板时返回 \"mathBoard\": null。任何写入前先用本工具确认已有对象 id 与参数；本工具不修改任何内容，所有新增/修改必须调用 mathboard_upsert、删除调用 mathboard_remove。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {}
+                }),
+            },
+            ToolSchema {
+                name: "mathboard_upsert".into(),
+                description: "在数学画板（仅 2D）新增或按 id 整对象替换几何/函数对象。必须传 objects 数组：每项含非空字符串 id 与 kind。已存在的 id 会被整对象替换（需给出该对象的完整字段），新 id 追加到末尾；replace:true 时用本次 objects 整体替换全部对象（可传空数组清空），其余画板字段保留。可选传 title 与 viewport（{xMin,xMax,yMin,yMax,showGrid,showAxes}，只更新传入的键）。每步只做 1~2 个对象的小增量，改完配合 stage_point_and_say 讲解再 commit_step。\n可用 kind 与示例（引用其他对象时写其 id）：\n- 自由点 {\"kind\":\"point\",\"id\":\"p1\",\"x\":1,\"y\":2}（x/y 可为数字或表达式字符串如 \"a+1\"，a 为 slider 的 name）；\n- 派生点 {\"kind\":\"point\",\"id\":\"m\",\"construct\":{\"type\":\"midpoint\",\"a\":\"p1\",\"b\":\"p2\"}}；construct.type 还可为 intersection{a,b,index?}、perpendicularFoot{point,line}、circumcenter{a,b,c}；\n- 线段/直线/射线/向量：{\"kind\":\"line\",\"id\":\"l1\",\"from\":\"p1\",\"to\":\"p2\"}，kind 也可为 segment / ray / vector；line 还可用 construct：parallel{through,line}、perpendicular{through,line}、perpendicularBisector{a,b}、angleBisector{from,vertex,to}；\n- 圆 {\"kind\":\"circle\",\"id\":\"c1\",\"center\":\"p1\",\"through\":\"p2\"} 或 radius:\"2\"（数字/表达式）；\n- 多边形 {\"kind\":\"polygon\",\"id\":\"poly1\",\"vertices\":[\"p1\",\"p2\",\"p3\"]}；\n- 函数 {\"kind\":\"function\",\"id\":\"f1\",\"expr\":\"x^2\",\"xMin\":-3,\"xMax\":3}（mathjs 语法：sin、cos、exp、sqrt、x^2 等）；\n- 滑动条 {\"kind\":\"slider\",\"id\":\"sl_a\",\"name\":\"a\",\"min\":0,\"max\":5,\"step\":0.1,\"value\":1}（用 name 在坐标/函数表达式中引用，如 x:\"a\"、expr:\"a*x^2\"）；\n- 角 {\"kind\":\"angle\",\"id\":\"ang1\",\"from\":\"p1\",\"vertex\":\"p2\",\"to\":\"p3\"}；\n- 度量 {\"kind\":\"measure\",\"id\":\"m1\",\"metric\":\"distance\"}：metric 可为 distance / slope / area / angle；distance 与 slope 传 a,b，area 传 polygon（多边形 id），angle 传 a,vertex,b。\n通用可选字段：label、color（primary|secondary|tertiary|error|muted）、hidden；线/圆/多边形/函数还支持 dashed、strokeWidth、showValue，polygon 支持 fillOpacity。单次最多 200 个对象；仅 2D，不做 3D、脚本、CAS 或数值求解。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "objects": {
+                            "type": "array",
+                            "maxItems": 200,
+                            "description": "要按 id upsert 的 MathBoard 对象数组；每项必须有非空字符串 id 与 kind，其余几何/样式字段见工具描述。",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "id": { "type": "string" },
+                                    "kind": { "type": "string", "enum": ["point", "segment", "line", "ray", "vector", "circle", "polygon", "function", "slider", "angle", "measure"] },
+                                    "label": { "type": "string" }
+                                },
+                                "required": ["id", "kind"]
+                            }
+                        },
+                        "replace": { "type": "boolean", "default": false, "description": "true 时用本次 objects 整体替换 objects 数组（可传空数组清空）；false/省略为按 id 增量 upsert。" },
+                        "title": { "type": "string", "description": "可选：设置数学画板标题（传 null 清除）" },
+                        "viewport": {
+                            "type": "object",
+                            "description": "可选：只更新传入的视口字段，未传字段保持不变",
+                            "properties": {
+                                "xMin": { "type": "number" },
+                                "xMax": { "type": "number" },
+                                "yMin": { "type": "number" },
+                                "yMax": { "type": "number" },
+                                "showGrid": { "type": "boolean" },
+                                "showAxes": { "type": "boolean" }
+                            }
+                        }
+                    },
+                    "required": ["objects"]
+                }),
+            },
+            ToolSchema {
+                name: "mathboard_remove".into(),
+                description: "从数学画板删除指定 id 的对象（ids 为非空字符串数组，单次最多 200 个）。删除会自动连带删除所有直接或间接引用被删对象的依赖对象（如引用了被删点的线、圆、多边形、角），避免悬空引用；返回内容会列明连带删除的 id 与剩余对象。找不到的 id 会被忽略并在结果中说明。删除后前端立即刷新；之后修改前请重新 mathboard_read，并按单步节奏讲解/commit_step。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "ids": {
+                            "type": "array",
+                            "items": { "type": "string" },
+                            "maxItems": 200,
+                            "description": "要删除的对象 id 列表"
+                        }
+                    },
+                    "required": ["ids"]
                 }),
             },
             ToolSchema {
@@ -579,7 +641,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
                         "initialPrompt": { "type": "string", "description": "进入该会话后自动发给 AI 讲师的开讲要求" },
                         "targetStage": {
                             "type": "string",
-                            "enum": ["none", "canvas", "mindmap", "slide", "flashcard", "socratic"],
+                            "enum": ["none", "canvas", "mindmap", "slide", "math", "flashcard", "socratic"],
                             "description": "该会话定向激活的单一讲解形态（仅注入此形态所需的 Skill 和 Tool；默认为 none 通用对话）"
                         },
                         "skills": {
@@ -602,7 +664,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
                         "followUpPrompt": { "type": "string", "description": "调取打开该会话后继续向 AI 讲师发出的衔接讲解指令" },
                         "targetStage": {
                             "type": "string",
-                            "enum": ["none", "canvas", "mindmap", "slide", "flashcard", "socratic"],
+                            "enum": ["none", "canvas", "mindmap", "slide", "math", "flashcard", "socratic"],
                             "description": "可选：若需要定向切换舞台与对应工具则传入"
                         },
                         "skills": {

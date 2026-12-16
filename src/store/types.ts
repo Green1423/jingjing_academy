@@ -31,6 +31,7 @@ import type {
   TurnImageInput,
   WorkspaceTab,
 } from '@/types/models';
+import type { MathBoardSpec } from '@/types/mathboard';
 
 export interface RetryPrompt {
   id: number;
@@ -112,7 +113,7 @@ export interface AcademyStore {
   dueSchedule: StudySchedule | null;
   viewingMaterialId: string | null;
   createModalOpen: boolean;
-  createModalTab: 'menu' | 'canvas' | 'mindmap' | 'note' | 'import' | 'photo';
+  createModalTab: 'menu' | 'canvas' | 'mindmap' | 'note' | 'math' | 'import' | 'photo';
   docUndoStack: CanvasDocument[];
   docRedoStack: CanvasDocument[];
 
@@ -187,7 +188,7 @@ export interface AcademyStore {
   }) => Promise<void>;
   setMobileSessionPane: (p: 'chat' | 'stage') => void;
   openSession: (sessionId: string) => Promise<void>;
-  switchSessionArtifact: (stage: 'canvas' | 'mindmap' | 'slide' | 'flashcard' | 'note') => void;
+  switchSessionArtifact: (stage: 'canvas' | 'mindmap' | 'slide' | 'flashcard' | 'note' | 'math') => void;
   startNewSession: (
     initialPrompt?: string,
     customTitle?: string,
@@ -206,6 +207,19 @@ export interface AcademyStore {
       paperTheme?: PaperTheme;
     },
   ) => Promise<void>;
+  /** Create a new session with an empty 2D math board and activate it. */
+  createMathBoardSession: (customTitle?: string) => Promise<void>;
+  /** Replace the working math board spec (undoable, syncs session stageData). */
+  updateMathBoard: (spec: MathBoardSpec) => void;
+  /**
+   * Insert a ```mathboard fence from the given (or current) spec into the
+   * current session: a canvas note card, the active Markdown note, or a new
+   * Slide frame.
+   */
+  insertMathBoardIntoCurrentSession: (
+    target: 'canvas' | 'note' | 'slide',
+    spec?: MathBoardSpec,
+  ) => void;
   createSessionNote: (fileName?: string) => Promise<string | null>;
   updateSessionNote: (
     noteId: string,
@@ -213,7 +227,7 @@ export interface AcademyStore {
   ) => void;
   selectSessionNote: (noteId: string) => void;
   deleteSessionNote: (noteId: string) => void;
-  openCreateModal: (tab?: 'menu' | 'canvas' | 'mindmap' | 'note' | 'import' | 'photo') => void;
+  openCreateModal: (tab?: 'menu' | 'canvas' | 'mindmap' | 'note' | 'math' | 'import' | 'photo') => void;
   closeCreateModal: () => void;
   createNotesFromPhotos: (args: {
     title?: string;

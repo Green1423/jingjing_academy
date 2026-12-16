@@ -73,6 +73,7 @@ fn extract_stage_data(doc: &CanvasDocument) -> SessionStageData {
         branches: doc.branches.clone(),
         pin_tags: doc.pin_tags.clone(),
         ink_strokes: doc.ink_strokes.clone(),
+        math_board: doc.math_board.clone(),
     }
 }
 
@@ -89,6 +90,7 @@ fn apply_stage_data(doc: &mut CanvasDocument, stage: &SessionStageData) {
     doc.branches = stage.branches.clone();
     doc.pin_tags = stage.pin_tags.clone();
     doc.ink_strokes = stage.ink_strokes.clone();
+    doc.math_board = stage.math_board.clone();
 }
 
 /// Upserts messages by `id` (updating existing assistant placeholder or appending new messages)
@@ -628,6 +630,109 @@ mod tests {
         assert_eq!(reloaded_sess.active_stage, StageKind::Canvas);
         assert_eq!(reloaded_sess.teaching_mode, TeachingMode::CanvasStep);
 
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
+    async fn math_board_survives_stage_extract_apply_and_background_persist() {
+        let (rt, tmp) = make_test_runtime();
+        let mut doc = rt.get_document().await;
+        let sess_id = "sess-math-bg";
+        doc.sessions.push(StudySession {
+            id: sess_id.into(),
+            title: "数学画板后台会话".into(),
+            teaching_mode: TeachingMode::GeneralChat,
+            active_stage: StageKind::None,
+            messages: vec![],
+            stage_data: None,
+            view_state: None,
+            updated_at: Utc::now(),
+        });
+        doc.active_session_id = Some(sess_id.into());
+        let board = serde_json::json!({
+            "version": 1,
+            "title": "抛物线",
+            "viewport": {"xMin": -6, "xMax": 6, "yMin": -4, "yMax": 4, "showGrid": true, "showAxes": true},
+            "objects": [{"id": "p1", "kind": "point", "x": "1", "y": "2", "unknownField": "keep"}],
+            "customTopField": {"nested": true}
+        });
+        doc.math_board = Some(board.clone());
+        rt.set_document(doc.clone()).await;
+
+        // set_document -> sync_active_session_stage persisted the board in the session
+        // snapshot and on disk.
+        let stored = rt.vault.load_notebook(&doc.id).unwrap();
+        let stored_sess = stored.sessions.iter().find(|s| s.id == sess_id).unwrap();
+        assert_eq!(
+            stored_sess
+                .stage_data
+                .as_ref()
+                .unwrap()
+                .math_board
+                .as_ref(),
+            Some(&board)
+        );
+
+        // extract_stage_data -> apply_stage_data (used when snapshotting a turn doc).
+        let stage = extract_stage_data(&doc);
+        assert_eq!(stage.math_board.as_ref(), Some(&board));
+        let mut cleared = doc.clone();
+        cleared.math_board = None;
+        apply_stage_data(&mut cleared, &stage);
+        assert_eq!(cleared.math_board, Some(board.clone()));
+        assert_eq!(cleared.steps.len(), doc.steps.len());
+        assert_eq!(cleared.cards.len(), doc.cards.len());
+
+        // A background turn switches the session to the math stage/mode and adds an
+        // object; the updated board must be written to the session snapshot, the live
+        // document and the on-disk notebook.
+        let mut turn_doc = rt.snapshot_turn_doc(&doc.id, Some(sess_id)).await;
+        assert_eq!(turn_doc.math_board, Some(board.clone()));
+        let mut updated_board = board.clone();
+        updated_board["objects"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({"id": "p2", "kind": "point", "x": "3", "y": "4"}));
+        updated_board["objects"][0]["x"] = serde_json::json!("5");
+        turn_doc.math_board = Some(updated_board.clone());
+        rt.persist_turn_doc_update(
+            &turn_doc,
+            &doc.id,
+            Some(sess_id),
+            Some(StageKind::Math),
+            Some(TeachingMode::MathStep),
+            &[],
+        )
+        .await;
+
+        let live = rt.get_document().await;
+        assert_eq!(live.math_board, Some(updated_board.clone()));
+        let live_sess = live.sessions.iter().find(|s| s.id == sess_id).unwrap();
+        assert_eq!(live_sess.active_stage, StageKind::Math);
+        assert_eq!(live_sess.teaching_mode, TeachingMode::MathStep);
+        assert_eq!(
+            live_sess.stage_data.as_ref().unwrap().math_board,
+            Some(updated_board.clone())
+        );
+
+        let reloaded = rt.vault.load_notebook(&doc.id).unwrap();
+        assert_eq!(reloaded.math_board, Some(updated_board.clone()));
+        let reloaded_sess = reloaded.sessions.iter().find(|s| s.id == sess_id).unwrap();
+        assert_eq!(reloaded_sess.active_stage, StageKind::Math);
+        assert_eq!(reloaded_sess.teaching_mode, TeachingMode::MathStep);
+        let reloaded_stage = reloaded_sess.stage_data.as_ref().unwrap();
+        assert_eq!(reloaded_stage.math_board, Some(updated_board.clone()));
+        assert_eq!(
+            reloaded_stage.math_board.as_ref().unwrap()["objects"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(
+            reloaded_stage.math_board.as_ref().unwrap()["customTopField"]["nested"],
+            true
+        );
         let _ = std::fs::remove_dir_all(tmp);
     }
 }

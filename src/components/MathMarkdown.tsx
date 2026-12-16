@@ -5,6 +5,11 @@ import {
   diagramPlaceholderHtml,
   hydrateDiagramBlocks,
 } from '@/utils/diagramRuntime';
+import {
+  hydrateMathBoardBlocks,
+  isMathBoardFence,
+  mathboardPlaceholderHtml,
+} from '@/utils/mathboardEmbed';
 
 interface MathMarkdownProps {
   content: string;
@@ -44,7 +49,16 @@ export function renderKatex(expr: string, displayMode: boolean, fallback: string
 export const MathMarkdown: React.FC<MathMarkdownProps> = ({ content, className = '' }) => {
   const html = useMemo(() => renderMarkdownWithKatex(content ?? ''), [content]);
   const containerRef = useRef<HTMLDivElement>(null);
-  useEffect(() => hydrateDiagramBlocks(containerRef.current as HTMLElement), [html]);
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return undefined;
+    const disposeDiagrams = hydrateDiagramBlocks(container);
+    const disposeMathBoards = hydrateMathBoardBlocks(container);
+    return () => {
+      disposeDiagrams();
+      disposeMathBoards();
+    };
+  }, [html]);
   return (
     <div
       ref={containerRef}
@@ -236,6 +250,9 @@ function renderMarkdownWithKatex(md: string): string {
       const diagramKind = diagramKindForFence(info);
       if (diagramKind) {
         return pushBlock(diagramPlaceholderHtml(diagramKind, codeBody.replace(/\n$/, '')));
+      }
+      if (isMathBoardFence(info)) {
+        return pushBlock(mathboardPlaceholderHtml(codeBody.replace(/\n$/, '')));
       }
       return pushBlock(
         `<pre class="my-2 p-2.5 rounded-xl bg-[var(--md-sys-color-surface-container-lowest)]/80 border border-white/10 overflow-x-auto text-jj-12 font-mono leading-relaxed"><code>${escapeHtml(codeBody.replace(/\n$/, ''))}</code></pre>`,

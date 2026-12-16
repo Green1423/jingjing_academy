@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   ArrowLeft,
   Check,
+  DraftingCompass,
   FileCheck2,
   GitFork,
   Layers,
@@ -38,6 +39,7 @@ function stageShortLabel(stage: StageKind): string {
   if (stage === 'exam') return '试卷';
   if (stage === 'flashcard') return '词卡';
   if (stage === 'note') return '笔记';
+  if (stage === 'math') return '画板';
   return '讲解';
 }
 
@@ -181,6 +183,7 @@ export const TopBar: React.FC = () => {
                 {activeStage === 'exam' && <FileCheck2 className="w-3 h-3" />}
                 {activeStage === 'flashcard' && <Layers className="w-3 h-3" />}
                 {activeStage === 'note' && <NotebookPen className="w-3 h-3" />}
+                {activeStage === 'math' && <DraftingCompass className="w-3 h-3" />}
                 <span>{stageShortLabel(activeStage)}舞台</span>
               </span>
             )}

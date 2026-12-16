@@ -10,6 +10,7 @@ import type {
 import { autoLayoutCards, hasCardOverlaps } from '@/utils/canvasLayout';
 import { fulfillVisualInspectRequest } from '@/utils/visualRender';
 import { shouldUseSocraticModal } from '@/utils/socratic';
+import { normalizeMathBoard } from '@/utils/mathboard/spec';
 import {
   buildTurnPayloadFromAttachments,
   type ResolvedTurnAttachments,
@@ -254,13 +255,14 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
       let simStage: StageKind | undefined;
       if (/导图|思维导图|mindmap|梳理/i.test(trimmed)) simStage = 'mindmap';
       else if (/slide|幻灯片|ppt|分镜/i.test(trimmed)) simStage = 'slide';
+      else if (/数学画板|mathboard|作图|几何画板/i.test(trimmed)) simStage = 'math';
       else if (/画布|推导|公式|一步步|canvas/i.test(trimmed)) simStage = 'canvas';
 
       const replyText = simStage
         ? `好的！针对你的问题，我按需为你拉起了**${
-            simStage === 'canvas' ? '自由画布' : simStage === 'mindmap' ? '思维导图' : 'Slide 分镜'
+            simStage === 'canvas' ? '自由画布' : simStage === 'mindmap' ? '思维导图' : simStage === 'math' ? '数学画板' : 'Slide 分镜'
           }**单一讲解板块（不会一次性堆叠其他未请求的板块）。在桌面端或 Android 端接入 DeepSeek / opencode-go 后，我会在此板块里逐步为你推演！`
-        : '收到！我们可以在当前对话里先梳理清楚思路；如果你希望我用**自由画布**、**思维导图**或 **Slide** 中的某一种方式带你一步步可视化讲解，随时告诉我，我会在对话中按需拉起对应的单一板块！';
+        : '收到！我们可以在当前对话里先梳理清楚思路；如果你希望我用**自由画布**、**思维导图**、**数学画板**或 **Slide** 中的某一种方式带你一步步可视化讲解，随时告诉我，我会在对话中按需拉起对应的单一板块！';
 
       if (simStage && isViewingOrigin(get())) {
         get().launchStageForSession(simStage, '根据当前对话需求按需拉起');
@@ -510,6 +512,10 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                         flashcardDeck: eff.document.flashcardDeck ?? s.doc.flashcardDeck,
                         notes: eff.document.notes ?? s.doc.notes ?? [],
                         activeNoteId: eff.document.activeNoteId ?? s.doc.activeNoteId ?? null,
+                        mathBoard: normalizeMathBoard(
+                          eff.document.mathBoard ?? s.doc.mathBoard,
+                          eff.document.title || s.doc.title,
+                        ),
                         steps: eff.document.steps,
                         branches: eff.document.branches,
                         pinTags: eff.document.pinTags ?? s.doc.pinTags,
@@ -552,6 +558,10 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                               notes: eff.document.notes ?? sess.stageData?.notes ?? [],
                               activeNoteId:
                                 eff.document.activeNoteId ?? sess.stageData?.activeNoteId ?? null,
+                              mathBoard: normalizeMathBoard(
+                                eff.document.mathBoard ?? sess.stageData?.mathBoard ?? s.doc.mathBoard,
+                                eff.document.title || s.doc.title,
+                              ),
                               steps: eff.document.steps,
                               branches: eff.document.branches,
                               pinTags: eff.document.pinTags ?? sess.stageData?.pinTags ?? [],
@@ -602,7 +612,9 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                           ? 'exam'
                           : mode === 'flashcard-mode'
                             ? 'flashcard'
-                            : 'canvas';
+                            : mode === 'math-step'
+                              ? 'math'
+                              : 'canvas';
                   get().launchStageForSession(inferred);
                 }
               }
@@ -634,6 +646,9 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                   const syncedStage = syncWorkingStageIntoSession(
                     {
                       ...patched.doc,
+                      ...(eff.snapshot.mathBoard
+                        ? { mathBoard: normalizeMathBoard(eff.snapshot.mathBoard, patched.doc.title) }
+                        : {}),
                       steps: [
                         ...patched.doc.steps.filter((x) => x.stepIndex !== eff.snapshot.stepIndex),
                         eff.snapshot,
@@ -672,6 +687,9 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                         ...sess,
                         stageData: {
                           ...sess.stageData,
+                          ...(eff.snapshot.mathBoard
+                            ? { mathBoard: normalizeMathBoard(eff.snapshot.mathBoard, sess.title) }
+                            : {}),
                           steps: [
                             ...sess.stageData.steps.filter(
                               (x) => x.stepIndex !== eff.snapshot.stepIndex,

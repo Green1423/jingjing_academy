@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Camera,
+  DraftingCompass,
   FileUp,
   FolderPlus,
   GitFork,
@@ -22,7 +23,7 @@ import { compressImageFile, type CompressedImageResult } from '@/utils/imageComp
 import { isTauriRuntime } from '@/api/kernel';
 import { InlineMath } from '@/components/MathMarkdown';
 
-type ModalTab = 'menu' | 'canvas' | 'mindmap' | 'note' | 'import' | 'photo';
+type ModalTab = 'menu' | 'canvas' | 'mindmap' | 'note' | 'math' | 'import' | 'photo';
 
 const PAPER_OPTIONS: { id: PaperPattern; label: string }[] = [
   { id: 'dot', label: '点阵' },
@@ -38,6 +39,7 @@ export const CreateResourceModal: React.FC = () => {
     closeCreateModal,
     doc,
     createBlankCanvasSession,
+    createMathBoardSession,
     importNativeStudyFiles,
     addNotebookSource,
     openMaterialViewer,
@@ -108,6 +110,16 @@ export const CreateResourceModal: React.FC = () => {
         stage,
         paperPattern,
       });
+      handleClose();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCreateMathBoard = async () => {
+    setBusy(true);
+    try {
+      await createMathBoardSession(title.trim() || undefined);
       handleClose();
     } finally {
       setBusy(false);
@@ -348,6 +360,7 @@ export const CreateResourceModal: React.FC = () => {
               {tab === 'canvas' && '新建空画布'}
               {tab === 'mindmap' && '新建思维导图'}
               {tab === 'note' && '新建 Markdown 笔记'}
+              {tab === 'math' && '新建数学画板'}
               {tab === 'import' && '导入学习资料'}
               {tab === 'photo' && '拍照转笔记'}
             </h2>
@@ -365,6 +378,27 @@ export const CreateResourceModal: React.FC = () => {
         <div className="flex-1 overflow-y-auto p-5 space-y-4">
           {tab === 'menu' && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <button
+                type="button"
+                data-testid="create-mathboard-tile"
+                onClick={() => setTab('math')}
+                className="sm:col-span-2 group text-left p-4 rounded-2xl bg-[var(--md-sys-color-primary-container)] hover:opacity-95 border border-[var(--md-sys-color-primary)]/45 transition-all flex items-start gap-3.5 shadow-sm"
+              >
+                <div className="w-11 h-11 rounded-2xl bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] flex items-center justify-center shrink-0 shadow-sm">
+                  <DraftingCompass className="w-5.5 h-5.5" />
+                </div>
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="text-sm font-semibold text-[var(--md-sys-color-on-primary-container)]">新建数学画板</span>
+                    <span className="px-1.5 py-0.5 rounded-full text-jj-10 font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)]">2D 作图</span>
+                    <span className="px-1.5 py-0.5 rounded-full text-jj-10 font-medium bg-[var(--md-sys-color-surface-container-lowest)]/70 text-[var(--md-sys-color-on-primary-container)]">NEW</span>
+                  </div>
+                  <p className="text-xs text-[var(--md-sys-color-on-primary-container)]/85 leading-relaxed">
+                    交互式几何画板：拖动自由点与滑动条，添加点、线段、直线、圆、多边形、函数图像、尺规构造与测量，支持导出 SVG / PNG、Step 分步讲解，并可插入画布、笔记与 Slide。
+                  </p>
+                </div>
+              </button>
+
               <button
                 type="button"
                 onClick={() => {
@@ -450,7 +484,7 @@ export const CreateResourceModal: React.FC = () => {
             </div>
           )}
 
-          {(tab === 'canvas' || tab === 'mindmap' || tab === 'note') && (
+          {(tab === 'canvas' || tab === 'mindmap' || tab === 'note' || tab === 'math') && (
             <div className="space-y-4">
               <div className="space-y-1.5">
                 <label className="text-xs font-medium text-[var(--md-sys-color-on-surface-variant)]">
@@ -458,7 +492,9 @@ export const CreateResourceModal: React.FC = () => {
                     ? '导图名称（可选）'
                     : tab === 'note'
                       ? '笔记文件名（可选）'
-                      : '画布名称（可选）'}
+                      : tab === 'math'
+                        ? '画板名称（可选）'
+                        : '画布名称（可选）'}
                 </label>
                 <input
                   type="text"
@@ -469,12 +505,28 @@ export const CreateResourceModal: React.FC = () => {
                       ? '例如：线性代数知识结构'
                       : tab === 'note'
                         ? '例如：线性代数复习笔记.md'
-                        : '例如：量子力学自由推导画布'
+                        : tab === 'math'
+                          ? '例如：二次函数图像与性质'
+                          : '例如：量子力学自由推导画布'
                   }
                   autoFocus
                   className="w-full px-3.5 py-2.5 rounded-2xl text-sm bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] focus:border-[var(--md-sys-color-primary)] outline-none"
                 />
               </div>
+
+              {tab === 'math' && (
+                <div className="p-4 rounded-2xl bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] space-y-2">
+                  <div className="flex items-center gap-2 text-xs font-medium text-[var(--md-sys-color-on-surface)]">
+                    <DraftingCompass className="w-4 h-4 text-[var(--md-sys-color-primary)]" />
+                    <span>进入后你将获得一块交互式数学画板</span>
+                  </div>
+                  <ul className="text-xs text-[var(--md-sys-color-on-surface-variant)] leading-relaxed space-y-1 list-disc pl-4">
+                    <li>拖动自由点与滑动条，函数、圆与派生对象实时联动</li>
+                    <li>点、线段、直线、射线、向量、圆、多边形、函数、滑动条，以及中点 / 交点 / 垂足 / 外心 / 平行线 / 垂线 / 中垂线 / 角平分线 / 度量构造</li>
+                    <li>支持撤销重做、SVG / PNG 导出、Step 分步讲解，并可把画板插入画布笔记卡、Markdown 笔记与 Slide</li>
+                  </ul>
+                </div>
+              )}
 
               {tab === 'canvas' && (
                 <div className="space-y-1.5">
@@ -515,9 +567,11 @@ export const CreateResourceModal: React.FC = () => {
                   type="button"
                   disabled={busy}
                   onClick={() =>
-                    void handleCreateCanvasOrMindmap(
-                      tab === 'mindmap' ? 'mindmap' : tab === 'note' ? 'note' : 'canvas',
-                    )
+                    void (tab === 'math'
+                      ? handleCreateMathBoard()
+                      : handleCreateCanvasOrMindmap(
+                          tab === 'mindmap' ? 'mindmap' : tab === 'note' ? 'note' : 'canvas',
+                        ))
                   }
                   className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full text-xs font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90 disabled:opacity-50"
                 >
@@ -527,7 +581,9 @@ export const CreateResourceModal: React.FC = () => {
                       ? '创建并进入导图'
                       : tab === 'note'
                         ? '创建并编辑笔记'
-                        : '创建并进入画布'}
+                        : tab === 'math'
+                          ? '创建并进入数学画板'
+                          : '创建并进入画布'}
                   </span>
                 </button>
               </div>

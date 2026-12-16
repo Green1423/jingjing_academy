@@ -24,7 +24,7 @@ import {
   buildSlideStartPrompt,
   slideReadiness,
 } from '@/utils/slideReadiness';
-import { buildNextStepPrompt, isStepCompletedNow } from '@/utils/stepFlow';
+import { buildMathNextStepPrompt, buildNextStepPrompt, isStepCompletedNow } from '@/utils/stepFlow';
 
 /**
  * Floating M3 Step Control Pill in Step Explanation Mode.
@@ -78,7 +78,7 @@ export const StepControlBar: React.FC = () => {
       ? (doc.sessions ?? []).find((s) => s.id === activeSessionId) ?? null
       : null;
   const activeStage = activeSession?.activeStage ?? 'none';
-  const isGraphStage = activeStage === 'canvas' || activeStage === 'mindmap';
+  const isGraphStage = activeStage === 'canvas' || activeStage === 'mindmap' || activeStage === 'math';
   const slideInfo = slideReadiness(doc);
   const slideNeedsPrep = stepMode && activeStage === 'slide' && !slideInfo.ready;
   const slideNeedsStart =
@@ -126,7 +126,11 @@ export const StepControlBar: React.FC = () => {
       jumpToStep(activeStepIndex + 1);
       return;
     }
-    await sendPrompt(buildNextStepPrompt(doc), true, null);
+    await sendPrompt(
+      activeStage === 'math' ? buildMathNextStepPrompt(doc) : buildNextStepPrompt(doc),
+      true,
+      null,
+    );
   };
 
   const handleTogglePrefetch = () => {

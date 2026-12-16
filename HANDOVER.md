@@ -1,12 +1,12 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：1.0.0 正式版（`package.json` / `tauri.conf.json` / Cargo workspace 三处一致；接手基线版本 0.1.11）
+> 当前版本：1.0.1-alpha（`package.json` / `tauri.conf.json` / Cargo workspace 三处一致；接手基线版本 0.1.11）
 > 生成日期：2026-12-15
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
 > 依据：源码通读 + 本机实际构建/测试验证；未做真机 UI、Android 安装包和真实模型调用的端到端验证。
 >
-> 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11–§25 与附录 B 为准。
+> 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11–§26 与附录 B 为准。
 
 ---
 
@@ -1196,6 +1196,64 @@ cargo +stable-x86_64-pc-windows-gnu test --workspace --locked
 - `lines` 仅 `cartesian2d` 路径（非 geo 航线/polar/calendar/多段折线；不能加载真实航线数据）；`map` 仅内置世界地图（英文官方区域名、无省份/中国地图、无 geo 散点/roam/下钻）；`custom` 仅直方图与甘特图两个自定义系列演示（无 profile/wind barb/雷达小图/PIBL 等）；3D/GL（`bar3D`、`scatter3D`、`surface`、`globe`、`lines3D`、`flowGL` 等，需要 `echarts-gl`/WebGL 独立渲染器）未安装/未集成，需后续单独评估依赖、canvas 渲染器和移动端包体积。
 - 官方个别样式依赖外部数据/图片（pictorialBar 精灵/森林/圣诞树、地图 SVG 等）未做；`themeRiver` 未新增小类（仍 1 个主题河流图）；箱线图未新增（仍 2 个）；部分细节官方示例（gauge clock/multi-title、pie pattern/decal、radar AQI、treemap/sunburst drilldown）未新增。
 - 真实 Tauri 的 ECharts 地图懒加载/自定义系列未点击验证（Vite 浏览器 + Playwright 已验证）；PDF/管家上一轮已知限制不变；Android 设备仍离线、Linux 无真机；真实模型端到端未验证。
+
+---
+
+## 26. 第十六轮：数学画板（1.0.1-alpha）— 2D GeoGebra 式作图 + 3D + Step / AI / 嵌入（2026-12-16）
+
+### 26.1 需求与第一轮范围
+- 用户给定《GeoGebra 作图功能统计表（2D / 3D）》（外部参考文件：`C:\Users\wkr56\Documents\xwechat_files\wxid_tkj7j02bfu5g32_7d67\msg\file\2026-12\GeoGebra作图功能统计表(2).md`），要求加入数学画板：只做绘图相关功能，**不做脚本、CAS 符号计算**；**只导出 PNG / SVG**；支持 Step、AI 编辑与讲解；支持插入 Slide、Markdown、画布；新建内容框可新建数学画板。用户明确「不要求一轮完全实现」。
+- 用户随后追加 UI 与范围反馈（带 GeoGebra Classic 截图）：界面参考 GeoGebra；左侧**代数区**展示所有公式/曲线/点；左侧可选择曲线颜色或隐藏本曲线；**工具不要全部堆在头部，做成侧边栏，有「代数区」和「工具」两项**；表格/数据两栏不做；**3D 绘图也需要支持**。本轮按此落地：左侧固定边栏 + 两标签，顶部只留标题、2D/3D 切换、撤销/重做、缩放、导出、插入/更多；3D 有独立透视画布与自己的两标签侧栏。
+- 用户提示核心/界面子代理在最后收尾时异常退出（INVALID_REQUEST）：已检查其磁盘成果（2D 引擎、MathBoardView、store、侧栏重排与 Playwright 脚本都在且通过），由主代理接手 3D 接入、最终验证与交付。
+
+### 26.2 本轮实现
+**数据与生命周期**
+- `StageKind` + `'math'`，`TeachingMode` + `'math-step'`（Rust 同步）；`CanvasDocument` / `SessionStageData` / `StepSnapshot` 新增可选 `mathBoard`（Rust `math_board: Option<serde_json::Value>`，serde default 兼容旧文档），`createEmptySessionStageData`、`normalizeDoc`、`syncWorkingStageIntoSession`、session create/launch、`sendPromptAction` 的 CanvasMutated / StepCommitted 合并、`stepActions.jumpToStep`、`conciergeActions` 全部保留/同步。`StepSnapshot.mathBoard` 由 Rust `commit_step`/`handover_control` 从当前 doc 克隆，前端跳 Step 时恢复整份画板（含 3D 场景）。
+- 入口：`CreateResourceModal` 新增「新建数学画板」卡片/标题输入；store `createMathBoardSession(title)` 建 `math` 会话（`teachingMode:'math-step'`、初始空画板）并进入；`SessionView` 懒加载 `MathBoardStage`；TopBar/SessionArtifactsBar/ChatDrawer 等补 math 标签；`src/utils/sessionArtifacts.ts` 同步。`MathBoardStage` 包装 2D MathBoardView 经 `threeDView` seam 传入 3D 视图；共用 `doc.mathBoard`，mode 持久化，2D/3D 切换不丢另一维内容。
+- 画板数据：TS 契约 `src/types/mathboard.ts`（2D objects/viewport，可选 `mode:'2d'|'3d'`、`scene3d`）与 `src/types/mathboard3d.ts`（3D objects/view）；`normalizeMathBoard` 保留 `mode`/`scene3d`，`serializeMathBoardFence` 输出含两者的 ```mathboard JSON（spec.ts 只 raw 保留 scene3d，避免主 bundle 引入 mathjs；3D 视图自己 normalize）。`createEmptyMathBoard`、`createDemoMathBoard` 在 `src/utils/mathboard/spec.ts`。
+
+**2D 画板（JSXGraph 1.14.4 + mathjs 15.3.0，均为新增依赖，懒加载）**
+- `src/utils/mathboard/engine.ts`（~53KB）基于 JSXGraph 渲染/交互；`expr.ts` mathjs 数值表达/导数等；`theme.ts` 取 M3 CSS token 颜色（不写 raw hex）；`spec.ts` 负责 normalize/validate/topo/describe/fence。
+- 对象：point（自由表达式点可拖动 + 派生点 midpoint/intersection/perpendicularFoot/circumcenter）、segment/line/ray/vector（line 可 construct parallel/perpendicular/perpendicularBisector/angleBisector）、circle（center+through 或半径表达式）、polygon、function（y=expr，可选 xMin/xMax）、slider（名称/范围/步长/值，驱动表达式）、angle、measure（distance/slope/area/angle）。无效表达式/缺失引用跳过并给警告，不崩。
+- 操作：拖动自由点与滑动条、平移/滚轮缩放；工具按类分组内收于侧栏「工具」：基本对象（选择/点/线段/直线/射线/向量/圆/多边形）、构造（中点/交点/垂足/外心/垂线/平行线/中垂线/角平分线/全部构造对话框）、函数与曲线（函数/滑动条）、度量（距离/斜率/面积/角度）、载入示例/清空；点选画板作图、快捷构造、选中编辑器（标签/表达式/颜色/线宽/虚线等）、删除、撤销/重做（Ctrl+Z/Y + 按钮）、缩放复位/Fit、导出 PNG/SVG（仅两种；无 PDF/剪贴板等）。
+- 左侧边栏严格 GeoGebra 式：窄 rail 仅两项「代数区」「工具」；代数区显示按类别分组的全部对象公式/坐标（如 `A=(-3,0)`、`M=中点(A,B)`、`圆 M: x²+y²=10`、`f(x)=a*x^2-1`、`a=1`、`AB=距离(A,B)`），行内色点循环改色、眼睛隐藏/显示、选择编辑；移动端同两标签底部 sheet。无表格/数据/统计标签。
+
+**3D 画板（纯 SVG 透视渲染，不依赖 WebGL / echarts-gl）**
+- `src/utils/mathboard3d/expr.ts`（mathjs 数值）、`theme.ts`、`scene.ts`（normalize、默认/示例场景、默认对象、公式摘要、id/颜色）、`render.ts`（透视投影 + 深度质心排序图元生成 876 行）、`export.ts`（独立 SVG、PNG、下载）；`src/components/mathboard3d/MathBoard3DCanvas.tsx`（受控 SVG 画布：拖拽 orbit yaw/pitch、滚轮 zoom clamp [0.4,3.5]、主题响应、选择/隐藏）、`MathBoard3DView.tsx`（完整工作区）。
+- 3D 对象：point3d、segment3d、polygon3d、box3d（中心 x,y,z + width/depth/height）、sphere3d（center+radius）、cylinder3d/cone3d（底面圆心 + radius + height）、surface3d z=f(x,y)（mathjs，x/y 范围、resolution、wireframe）。示例场景 7 对象（点 O/S/C + 长方体 + 球 + 圆锥 + 抛物面）用于演示。坐标轴 X/Y/Z、刻度、标签、xOy 网格、面半透明明暗/深度排序；视图可复位、网格/轴/标签开关。
+- 3D 左侧同样只有「代数区」「工具」两标签：代数区列出 3D 公式摘要（坐标/半径/尺寸/曲面表达式范围），行内色点、眼睛、删除；选中编辑标签/颜色/虚线/填充/线宽/各类坐标与表达式；工具内分组「基本立体」（点/线段/多边形/长方体/球/圆柱/圆锥）与「函数曲面」（表面 z=f(x,y)），点击创建并自动选中；顶部只有标题/旋转/重置/网格/轴/标签/示例/清空/SVG/PNG。`MathBoardView` 在 3D 模式通过早返回渲染 `MathBoardStage` 传入的 threeDView，并保留带 2D/3D 切换与插入按钮的紧凑顶条；3D 自己的 header 和侧栏保持原样。
+
+**嵌入（Slide / Markdown / 画布）**
+- `src/utils/mathboardEmbed.ts`：识别 `mathboard` fence（info first token 大小写不敏感）、容错解析 JSON、生成安全 placeholder（URI encoded source）、`hydrateMathBoardBlocks(root)` 动态 import `MathBoardFence` 并 mount React root，WeakMap 去重/cleanup 兼容 StrictMode；错误显示「数学画板数据无法解析」+ details，不崩。`MathMarkdown.tsx` 和 `MarkdownNotePreview.tsx` 的 fence 渲染与 useEffect 已接入并组合原有 diagram cleanup；`slide/slideDiagramMarkdown.ts` + `slide/slideInspectDiagrams.ts` 已识别 mathboard（slide inspect 可等就绪）。
+- `MathBoardFence.tsx`：只读卡片（数学画板 chip、标题、只读/3D 只读 badge、320px 主体、warnings details、错误边界）。2D 用 `MathBoardCanvas readOnly interactive=false`；若 `mode==='3d' && scene3d` 用 `MathBoard3DCanvas interactive=false showSelection=false`（单文件共用只读展示；3D 场景同样保留在 mathBoard JSON 中）。`insertMathBoardIntoCurrentSession(target, spec)`（store `mathboardActions.ts`）插入 fence：canvas 新增 note 卡、note 追加当前活跃笔记（无笔记则创建）、slide 追加新页；均写完整 mode/scene3d；并支持复制 fence。2D/3D 头部均有插入菜单（3D 模式下由 MathBoardView 紧凑顶条提供）。
+
+**AI 编辑、讲解、Step（Rust + 前端）**
+- Rust `dispatch_mathboard.rs`：`mathboard_read`（返回 mathBoard 全 JSON/objectCount/guidance）、`mathboard_upsert`（`objects[]` 按 id upsert 或 replace 整组对象，可 title/viewport；id/kind 白名单、重复 id、非空、≤200 原子校验；空 upsert 仅 replace 允许）、`mathboard_remove`（按 id 删除 + 传递依赖清理；结构引用含 from/to/center/through/a/b/vertex/polygon/vertices/construct 字符串引用）。修改后 bump revision，返回 `StudyUiEffect::CanvasMutated`（带完整 doc + focus id），前端即时合并。
+- 工具/模式注册：`kernel-tools/schemas.rs` + `lib.rs` + `dispatch_mathboard.rs`；`kernel-vault/models.rs` 新增 `StageKind::Math`、`TeachingMode::MathStep`、`teach-math-step` skill/allowlist（mathboard_read/upsert/remove + stage_point_and_say + stage_focus_camera + commit_step + handover_control + ask_user + skill；不开放 shell/python/web/swarm/canvas 工具）；`skills_seed.rs` 新 math skill 指令（只 2D、读后改、1~2 对象/Step、无脚本/CAS、导出是用户动作）；`kernel-prompt/lib.rs` 的通用模式列表加入 `math`；`dispatch_stage.rs` open_teaching_stage 接受 math 与 hint；`dispatch_notebook.rs` notebook_create_session/resume 接受 math；`kernel-runtime/turn.rs` OpenStage Math→MathStep；`kernel-runtime/sessions.rs` extract/apply stage_data 带 math_board；`commit_step`/`handover_control` 快照 math_board。
+- 前端 Step：`stepActions.jumpToStep` 恢复 snapshot.mathBoard；`sendPromptAction` StepCommitted 用 snapshot.mathBoard 更新当前工作副本/归档; `stepFlow.buildNextStepPrompt` 加 math 分支/参数，`StepControlBar` 传 activeStage；`isGraphStepStage` 只对 canvas/mindmap 的一键完成不变；Math 的 Step 由通用 bar 驱动「下一步」发 math-aware 提示词并 commit_step，快照有 mathBoard 可回退。
+- 内置提示与 schema 的字段说明也列出数学对象格式；`mathboard_read` 会读回 AI 写入的对象；实际真实模型端到端未验证（只有单元测试和 store 模拟）。
+
+### 26.3 验证
+- **独立验收**：`pnpm exec tsc --noEmit` → 0；`pnpm build` → 成功（仅既有 chunk-size warning；`MathBoardStage` 115.26kB、`MathBoard3DCanvas` 1.81MB、`MathBoardFence` 3.86kB 懒加载 chunk，主 `index-*js` 不含 JSXGraph/mathjs）。主代理独立跑集成 Playwright（Vite 1426，Edge headless，`.tmp/pw-mathboard-3d-integration.mjs`）：**14/14 pass** —— 创建 math 会话、2D 侧栏两项+3D 开关 enabled、3D 空态、载入 7 对象示例、665 polygon/28 text 渲染、orbit 拖动改 yaw/pitch 并持久化、3D 工具加 box 成 8 对象、3D 眼睛隐藏、3D 插入 note fence 含 mode 3d + scene3d、切回 2D 保留 scene3d、再切 3D 恢复、3D fence 在 Markdown 笔记预览 ready（665 polygon、无 raw pre）、0 pageerror。日志 `.tmp/mathboard-3d-integration.log`、截图 `.tmp/mathboard-int-2d.png`/`mathboard-int-3d-demo.png`/`mathboard-int-3d-after-insert.png`/`mathboard-int-3d-embed-note.png`。
+- **子代理测试**：核心/界面：初版 16/16 + 35/35 + 21/21 + 7/7；GeoGebra 重排 + 侧栏两标签后 37/37（`.tmp/mb-sidebar.mjs`）；数学画板嵌入：8 类 helper/15 parse + note 预览三画板 ready/error、canvas card、Slide block、slide inspect ready → ready、Light/Dark/cleanup/错误回退（`.tmp/pw-mathboard-embed.mjs`；截图 `.tmp/mathboard-embed-*.png`）；3D 独立 harness 16/16（`.tmp/mathboard3d-test.mjs`，截图 `.tmp/mathboard3d-*.png`，导出 `.tmp/mathboard3d-button-export.svg/.png`）。可见子代理最后以 INVALID_REQUEST 结束，但其文件与脚本均已留存并再次由主代理 tsc/build/集成验证。
+- **Rust**：`cargo +stable-x86_64-pc-windows-gnu check --workspace --locked --tests` → exit 0、0 warning；`cargo test --workspace --locked` → **119 passed / 0 failed / 2 ignored**（+10 新测试，含 mathboard tools/upsert/read/remove/依赖清理、StepSnapshot math_board serde、stage sync/persist/reload、open stage → math-step）。日志 `.tmp/cargo-test-1.0.1alpha.log`/`cargo-check-1.0.1alpha.log`。
+- 子代理报告的真实 bug 已修：3D 添加点重复 push 同对象、box width 字段键不一致；UI 侧栏重排修复（去掉 header 工具行、fixed left rail 两项）；3D 独立测试早前三项失败均为测试预期写错，后续修测试并通过（16/16）。
+- 版本：`package.json` / `tauri.conf.json` / Cargo workspace = `1.0.1-alpha`；Cargo.lock workspace 包版本全为 `1.0.1-alpha`（只版本号 refresh，无依赖变化）；`src-tauri/gen/android/app/tauri.properties` versionName=1.0.1-alpha。包尺寸约：Windows zip 19.53MB、Linux deb 18.05MB、Android APK 76.25MB（比 1.0.0 增大约 0.8~0.9MB，来自 JSXGraph/mathjs/3D 代码与地图等）。
+
+### 26.4 1.0.1-alpha 产物（release/，gitignore）
+- `鲸鲸大学堂_1.0.1-alpha_x64_portable.zip` — **19,530,470 B**；SHA256 `7E3CC6E624E4A5E1AF7673C3804634224FC956979B2964BD30A31996FFE602CB`；条目：`鲸鲸大学堂.exe` **49,957,704 B**、`WebView2Loader.dll` 160,880 B、`使用说明.txt` 2,608 B（含数学画板/3D/侧栏/限制说明与闪退提示）。
+- `release/win-ready-1.0.1-alpha/` — 已 `icacls /inheritance:r /grant:r WKRPC\wkr56:(OI)(CI)F` + `/setintegritylevel (OI)(CI)M`；实测启动：标题「鲸鲸大学堂」、Responding=True，截图 `.tmp/desktop-1.0.1alpha-running.png`。1.0.0 归档 `.tmp/release-1.0.0-archive/`，rc1–rc5 旧产物在 `.tmp/release-rc*-archive/`。
+- `JingjingAcademy_1.0.1-alpha_arm64.deb` — **18,046,640 B**；SHA256 `785C95CDDD88E8DA599C18C5B4AE946D19F8E0049770928C0E10D6D24C82E8D9`；dpkg Package=jingjing-academy / Version=1.0.1-alpha / Architecture=arm64；WSL 交叉构建成功；未在 ARM64 真机运行。
+- `鲸鲸大学堂_1.0.1-alpha_arm64.apk` — **76,245,070 B**；SHA256 `257D63D9795D7A47B93A81FC2F38A1EF95C28FB53127D33525951671F6ADEC21`；aapt versionName=1.0.1-alpha / versionCode=1000001 / package com.jingjing.academy / targetSdk 37；Debug 签名（正式分发前需自建 release keystore）。`adb devices` 仍无设备，未安装到平板。
+- 构建日志：`.tmp/tauri-build-win-1.0.1alpha.log`、WSL `/root/1.0.1alpha-linux-build.log`、`.tmp/tauri-build-android-1.0.1alpha.log`；Android 构建前已临时改 crate-type = staticlib/cdylib/rlib，构建后已还原 `["rlib"]`。
+
+### 26.5 1.0.1-alpha 已知限制 / 尚未实现
+- **2D**：第一轮实现基本对象、尺规构造（部分）、函数/滑动条、度量、样式与交互；**尚未**完整实现 GeoGebra 表中的变换（平移/旋转/反射/位似/反演/拉伸切变/仿射）、圆锥曲线专项（椭圆/双曲线/抛物线/焦点准线等）、隐式/参数/极坐标曲线（2D 有极坐标折线仅图表，不是画板）、不等式区域、等高线/密度图/斜率场/ODE、导数/积分/黎曼和、轨迹/动画/按钮/复选框/输入框/LaTeX/图片、程序化构造序列/迭代、统计图表（直方图/箱线/回归/分布等）、表格/数据/概率统计、脚本交互（脚本/CAS 明确排除）。部分构造/函数/对象已覆盖，详情以 `src/utils/mathboard/spec.ts` 和工具面板为准。
+- **3D**：仅首轮透视 SVG 渲染 + 基本立体/曲面 + 旋转缩放/显隐/颜色/编辑/导出。未实现 3D 尺规构造与交点/交线、截面/展开图、3D 轨迹动画、更多多面体/旋转体、参数曲面/隐式曲面、AR/STL/透视投影切换/平移；球/柱/锥为分段网格近似，透明面深度的质心排序在相交时可能有轻微遮挡顺序瑕疵（预期范围）。`surface3d`/mathjs 的数值曲面精度与性能未在大场景下验证。
+- **AI**：`mathboard_upsert/remove` 只接受 2D MathBoardObject kinds；3D 对象 AI 编辑尚未支持（mathboard_read 能读到 mathBoard JSON，但 upsert whitelist 不含 point3d 等）。真实 LLM `run_turn` 调用数学阶段/AI 工具未做端到端真实验证（Rust 单测与前端 store mock/Vite 集成已验）；`MathStep` skill prompt 不涉及 3D。
+- **UI**：桌面/移动端已支持两标签侧栏（左上 rail 或移动底部 sheet）；3D 模式下在 `MathBoardView` 顶条与 3D 自己的完整 header 之间存在双层上下文（顶条仅模式切换/插入，3D header 自带标题与控制）；小型贴近屏宽时需继续打磨。没有表格/数据/统计/脚本/CAS 面板；导出仅 PNG/SVG 没有 PDF/GIF/TikZ 等用户排除项。
+- **嵌入**：fence 只读（含 3D 只读）；Markdown 预览/画布卡/Slide 已做；未实现嵌入板直接内联编辑、复合多个画板 fence 的联动选择/跨 fence 共享对象；幻灯片 overview 小标签仍按旧 diagram kind 处理；3D fence 已在 note preview 验证，slide/canvas 的 3D fence 只通过统一 MathMarkdown 路径推断（未单独补测 3D slide/canvas 截图）。ChatDrawer markdown 未单独点击验证但同 MathMarkdown 组件。
+- **测试**：主代理集成 14/14 仅验证 2D→3D 创建/切换/拖拽/增隐/插入/嵌入基础；子代理 16/16 独立 3D harness 覆盖较多 UI 字段，但其 3D 测试 harness 使用 `.tmp` 文件挂载而非接入完整 app；未在真实 Tauri WebView2/Android/iOS 上点击验证数学画板（Windows 仅启动 smoke）；Linux/Android 仅为交叉构建产物。真实键盘快捷键、触摸手势和性能在小屏/低端设备上需继续验证。
 
 ---
 

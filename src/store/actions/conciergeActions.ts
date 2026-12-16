@@ -11,6 +11,7 @@ import type {
 } from '@/types/models';
 import { fulfillVisualInspectRequest } from '@/utils/visualRender';
 import { shouldUseSocraticModal } from '@/utils/socratic';
+import { normalizeMathBoard } from '@/utils/mathboard/spec';
 import { buildTurnPayloadFromAttachments } from '@/utils/attachments';
 import { withRetryHint } from '@/utils/retry';
 import {
@@ -385,6 +386,7 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
                     examPapers: incoming.examPapers ?? s.doc.examPapers ?? [],
                     notes: incoming.notes ?? s.doc.notes,
                     activeNoteId: incoming.activeNoteId ?? s.doc.activeNoteId,
+                    mathBoard: normalizeMathBoard(incoming.mathBoard ?? s.doc.mathBoard, incoming.title || s.doc.title),
                     revision: incoming.revision,
                   },
                 };
@@ -689,6 +691,7 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
                   examPapers: incoming.examPapers ?? s.doc.examPapers ?? [],
                   notes: incoming.notes ?? s.doc.notes,
                   activeNoteId: incoming.activeNoteId ?? s.doc.activeNoteId,
+                  mathBoard: normalizeMathBoard(incoming.mathBoard ?? s.doc.mathBoard, incoming.title || s.doc.title),
                   revision: incoming.revision,
                 },
               };

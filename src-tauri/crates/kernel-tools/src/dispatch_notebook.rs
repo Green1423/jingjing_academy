@@ -112,6 +112,7 @@ pub(super) async fn create_session(
         "canvas" => (StageKind::Canvas, TeachingMode::CanvasStep),
         "mindmap" => (StageKind::Mindmap, TeachingMode::MindmapStep),
         "slide" => (StageKind::Slide, TeachingMode::SlideStep),
+        "math" => (StageKind::Math, TeachingMode::MathStep),
         // Exam authoring no longer occupies the teaching stage: keep the exam tools
         // enabled through ExamMode while leaving active_stage at None.
         "exam" => (StageKind::None, TeachingMode::ExamMode),
@@ -181,6 +182,7 @@ pub(super) async fn create_session(
                     branches: vec![],
                     pin_tags: vec![],
                     ink_strokes: vec![],
+                    math_board: None,
                 }),
                 view_state: None,
                 updated_at: Utc::now(),
@@ -220,6 +222,7 @@ pub(super) async fn resume_session(
         "canvas" | "socratic" => StageKind::Canvas,
         "mindmap" => StageKind::Mindmap,
         "slide" => StageKind::Slide,
+        "math" => StageKind::Math,
         "exam" => StageKind::Exam,
         "flashcard" => StageKind::Flashcard,
         _ => StageKind::None,

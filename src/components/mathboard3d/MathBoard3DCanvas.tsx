@@ -1,0 +1,431 @@
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+  type ReactElement,
+} from 'react';
+import type { MathBoard3DScene, MathBoard3DView } from '@/types/mathboard3d';
+import { DEFAULT_MATHBOARD3D_VIEW } from '@/types/mathboard3d';
+import {
+  MATHBOARD3D_MAX_ZOOM,
+  MATHBOARD3D_MIN_ZOOM,
+  MATHBOARD3D_PITCH_LIMIT,
+} from '@/utils/mathboard3d/scene';
+import {
+  buildMathBoard3DRender,
+  type MathBoard3DPrimitive,
+} from '@/utils/mathboard3d/render';
+import { buildMathBoard3DSvgString, renderMathBoard3DPng } from '@/utils/mathboard3d/export';
+import { useMathBoard3DTheme } from './useMathBoard3DTheme';
+
+export interface MathBoard3DCanvasHandle {
+  exportSvg: () => string;
+  exportPng: (scale?: number) => Promise<string>;
+  resetView: () => void;
+  getSvgElement: () => SVGSVGElement | null;
+}
+
+export interface MathBoard3DCanvasProps {
+  scene: MathBoard3DScene;
+  /** Called with the next scene on orbit/zoom/reset view changes (controlled). */
+  onChange?: (next: MathBoard3DScene) => void;
+  selectedId?: string | null;
+  onSelect?: (objectId: string | null) => void;
+  /** Disable orbit/zoom/selection for read-only embeds. Defaults to true. */
+  interactive?: boolean;
+  /** Render selection highlights; default true. */
+  showSelection?: boolean;
+  className?: string;
+}
+
+const FONT_CLASS: Record<number, string> = {
+  10: 'text-jj-10',
+  11: 'text-jj-11',
+  12: 'text-jj-12',
+};
+
+function round2(value: number): string {
+  return String(Math.round(value * 100) / 100);
+}
+
+function pointsString(points: [number, number][]): string {
+  return points.map(([x, y]) => `${round2(x)},${round2(y)}`).join(' ');
+}
+
+function PrimitiveNode({ primitive }: { primitive: MathBoard3DPrimitive }): ReactElement {
+  const attrs = {
+    'data-mb3d-object': primitive.objectId,
+    'data-mb3d-type': primitive.type,
+    'data-mb3d-layer': primitive.layer,
+  };
+  switch (primitive.type) {
+    case 'polygon':
+      return (
+        <polygon
+          {...attrs}
+          points={pointsString(primitive.points)}
+          fill={primitive.fill ?? 'none'}
+          fillOpacity={primitive.fill && primitive.fill !== 'none' ? primitive.fillOpacity : undefined}
+          stroke={primitive.stroke ?? 'none'}
+          strokeOpacity={primitive.stroke ? primitive.strokeOpacity : undefined}
+          strokeWidth={primitive.stroke ? primitive.strokeWidth : undefined}
+          strokeDasharray={primitive.dash}
+          strokeLinejoin="round"
+        />
+      );
+    case 'polyline':
+      return (
+        <polyline
+          {...attrs}
+          points={pointsString(primitive.points)}
+          fill="none"
+          stroke={primitive.stroke}
+          strokeOpacity={primitive.strokeOpacity}
+          strokeWidth={primitive.strokeWidth}
+          strokeDasharray={primitive.dash}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      );
+    case 'circle':
+      return (
+        <circle
+          {...attrs}
+          cx={primitive.cx}
+          cy={primitive.cy}
+          r={primitive.r}
+          fill={primitive.fill ?? 'none'}
+          fillOpacity={primitive.fill && primitive.fill !== 'none' ? primitive.fillOpacity : undefined}
+          stroke={primitive.stroke ?? 'none'}
+          strokeOpacity={primitive.stroke ? primitive.strokeOpacity : undefined}
+          strokeWidth={primitive.stroke ? primitive.strokeWidth : undefined}
+        />
+      );
+    case 'text': {
+      const haloWidth = primitive.halo ? primitive.haloWidth ?? 3 : undefined;
+      return (
+        <text
+          {...attrs}
+          x={primitive.x}
+          y={primitive.y}
+          fill={primitive.fill}
+          fontSize={primitive.fontSize}
+          fontWeight={primitive.fontWeight}
+          fontStyle={primitive.italic ? 'italic' : undefined}
+          textAnchor={primitive.anchor ?? 'start'}
+          dominantBaseline="middle"
+          opacity={primitive.opacity}
+          paintOrder={primitive.halo ? 'stroke' : undefined}
+          stroke={primitive.halo}
+          strokeWidth={haloWidth}
+          strokeLinejoin="round"
+          strokeOpacity={primitive.halo ? 0.92 : undefined}
+          className={FONT_CLASS[primitive.fontSize] ?? 'text-jj-12'}
+        >
+          {primitive.text}
+        </text>
+      );
+    }
+    default:
+      return <g />;
+  }
+}
+
+function viewsEqual(a: MathBoard3DView, b: MathBoard3DView): boolean {
+  return a.yaw === b.yaw && a.pitch === b.pitch && a.zoom === b.zoom
+    && a.showAxes === b.showAxes && a.showGrid === b.showGrid && a.showLabels === b.showLabels;
+}
+
+interface GestureState {
+  pointerId: number;
+  x: number;
+  y: number;
+  startView: MathBoard3DView;
+  moved: boolean;
+  downTarget: EventTarget | null;
+}
+
+/**
+ * Reusable, controlled SVG 3D canvas. Pointer drag orbits (yaw/pitch), wheel
+ * zooms; both commit through onChange. Exposes SVG/PNG export and reset view.
+ */
+export const MathBoard3DCanvas = forwardRef<MathBoard3DCanvasHandle, MathBoard3DCanvasProps>(
+  function MathBoard3DCanvas(props, ref) {
+    const {
+      scene,
+      onChange,
+      selectedId = null,
+      onSelect,
+      interactive = true,
+      showSelection = true,
+      className = '',
+    } = props;
+
+    const wrapRef = useRef<HTMLDivElement>(null);
+    const svgRef = useRef<SVGSVGElement>(null);
+    const [size, setSize] = useState({ width: 960, height: 640 });
+    const [override, setOverrideState] = useState<MathBoard3DView | null>(null);
+    const [dragging, setDragging] = useState(false);
+
+    const theme = useMathBoard3DTheme(wrapRef);
+
+    const sceneRef = useRef(scene);
+    const onChangeRef = useRef(onChange);
+    onChangeRef.current = onChange;
+    const onSelectRef = useRef(onSelect);
+    onSelectRef.current = onSelect;
+    const overrideRef = useRef<MathBoard3DView | null>(null);
+    const gestureRef = useRef<GestureState | null>(null);
+    const rafRef = useRef<number | null>(null);
+    const wheelTimerRef = useRef<number | null>(null);
+    const pendingZoomRef = useRef<number | null>(null);
+    const sizeRef = useRef(size);
+    sizeRef.current = size;
+    const themeRef = useRef(theme);
+    themeRef.current = theme;
+    const view = override ?? scene.view;
+
+    // Adopt the controlled scene when the parent updates it.
+    useEffect(() => {
+      sceneRef.current = scene;
+    }, [scene]);
+
+    const applyOverride = useCallback((next: MathBoard3DView | null) => {
+      overrideRef.current = next;
+      setOverrideState(next);
+    }, []);
+
+    const commitScene = useCallback((next: MathBoard3DScene) => {
+      sceneRef.current = next;
+      onChangeRef.current?.(next);
+    }, []);
+
+    const currentView = useCallback((): MathBoard3DView => overrideRef.current ?? sceneRef.current.view, []);
+
+    // Measure the host so SVG coordinates match device pixels (crisp labels).
+    useLayoutEffect(() => {
+      const el = wrapRef.current;
+      if (!el) return undefined;
+      const update = () => {
+        const rect = el.getBoundingClientRect();
+        if (rect.width < 40 || rect.height < 40) return;
+        const width = Math.round(rect.width);
+        const height = Math.round(rect.height);
+        setSize((prev) => (prev.width === width && prev.height === height ? prev : { width, height }));
+      };
+      update();
+      if (typeof ResizeObserver !== 'undefined') {
+        const ro = new ResizeObserver(update);
+        ro.observe(el);
+        return () => ro.disconnect();
+      }
+      window.addEventListener('resize', update);
+      return () => window.removeEventListener('resize', update);
+    }, []);
+
+    // Non-passive wheel zoom on the SVG element (throttled commits per animation frame).
+    useEffect(() => {
+      const el = svgRef.current;
+      if (!el || !interactive) return undefined;
+      const onWheel = (event: WheelEvent) => {
+        if (gestureRef.current) return;
+        event.preventDefault();
+        const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1;
+        const delta = Math.max(-240, Math.min(240, (event.deltaY || 0) * unit));
+        if (!delta) return;
+        const base = overrideRef.current ?? sceneRef.current.view;
+        const factor = Math.exp(-delta * 0.0014);
+        const nextView: MathBoard3DView = {
+          ...base,
+          zoom: Math.max(MATHBOARD3D_MIN_ZOOM, Math.min(MATHBOARD3D_MAX_ZOOM, base.zoom * factor)),
+        };
+        applyOverride(nextView);
+        pendingZoomRef.current = nextView.zoom;
+        if (rafRef.current === null) {
+          rafRef.current = requestAnimationFrame(() => {
+            rafRef.current = null;
+            const zoom = pendingZoomRef.current;
+            pendingZoomRef.current = null;
+            if (zoom === null) return;
+            const current = overrideRef.current ?? sceneRef.current.view;
+            const committed: MathBoard3DView = { ...current, zoom };
+            applyOverride(committed);
+            commitScene({ ...sceneRef.current, view: committed });
+          });
+        }
+        if (wheelTimerRef.current !== null) window.clearTimeout(wheelTimerRef.current);
+        wheelTimerRef.current = window.setTimeout(() => {
+          wheelTimerRef.current = null;
+          if (!gestureRef.current) applyOverride(null);
+        }, 260);
+      };
+      el.addEventListener('wheel', onWheel, { passive: false });
+      return () => {
+        el.removeEventListener('wheel', onWheel);
+        if (rafRef.current !== null) {
+          cancelAnimationFrame(rafRef.current);
+          rafRef.current = null;
+        }
+        if (wheelTimerRef.current !== null) {
+          window.clearTimeout(wheelTimerRef.current);
+          wheelTimerRef.current = null;
+        }
+        pendingZoomRef.current = null;
+      };
+    }, [interactive, applyOverride, commitScene]);
+
+    // Adopt external view changes (e.g. the toolbar reset) when no gesture is active.
+    useEffect(() => {
+      const ov = overrideRef.current;
+      if (!ov) return;
+      if (gestureRef.current) return;
+      if (viewsEqual(ov, scene.view)) applyOverride(null);
+    }, [scene, applyOverride]);
+
+    const finishGesture = useCallback((event: ReactPointerEvent<SVGSVGElement>, canceled: boolean) => {
+      const gesture = gestureRef.current;
+      if (!gesture || gesture.pointerId !== event.pointerId) return;
+      gestureRef.current = null;
+      try {
+        event.currentTarget.releasePointerCapture?.(event.pointerId);
+      } catch {
+        // capture may already be released
+      }
+      setDragging(false);
+      const finalView = overrideRef.current;
+      if (gesture.moved && !canceled && finalView) {
+        commitScene({ ...sceneRef.current, view: finalView });
+      }
+      applyOverride(null);
+      if (!gesture.moved && !canceled) {
+        const target = gesture.downTarget;
+        const holder = target && typeof (target as Element).closest === 'function'
+          ? (target as Element).closest('[data-mb3d-object]')
+          : null;
+        const id = holder?.getAttribute('data-mb3d-object') ?? null;
+        onSelectRef.current?.(id);
+      }
+    }, [applyOverride, commitScene]);
+
+    const handlePointerDown = useCallback((event: ReactPointerEvent<SVGSVGElement>) => {
+      if (!interactive || event.button !== 0 || gestureRef.current) return;
+      try {
+        event.currentTarget.setPointerCapture?.(event.pointerId);
+      } catch {
+        // pointer capture is an enhancement; dragging still works inside the svg
+      }
+      gestureRef.current = {
+        pointerId: event.pointerId,
+        x: event.clientX,
+        y: event.clientY,
+        startView: currentView(),
+        moved: false,
+        downTarget: event.target,
+      };
+      setDragging(true);
+    }, [interactive, currentView]);
+
+    const handlePointerMove = useCallback((event: ReactPointerEvent<SVGSVGElement>) => {
+      const gesture = gestureRef.current;
+      if (!gesture || gesture.pointerId !== event.pointerId) return;
+      const dx = event.clientX - gesture.x;
+      const dy = event.clientY - gesture.y;
+      if (!gesture.moved && Math.hypot(dx, dy) < 4) return;
+      gesture.moved = true;
+      const next: MathBoard3DView = {
+        ...gesture.startView,
+        yaw: gesture.startView.yaw - dx * 0.0075,
+        pitch: Math.max(-MATHBOARD3D_PITCH_LIMIT, Math.min(MATHBOARD3D_PITCH_LIMIT, gesture.startView.pitch + dy * 0.006)),
+      };
+      applyOverride(next);
+    }, [applyOverride]);
+
+    const handlePointerUp = useCallback((event: ReactPointerEvent<SVGSVGElement>) => {
+      finishGesture(event, false);
+    }, [finishGesture]);
+    const handlePointerCancel = useCallback((event: ReactPointerEvent<SVGSVGElement>) => {
+      finishGesture(event, true);
+    }, [finishGesture]);
+
+    useImperativeHandle(ref, () => ({
+      exportSvg: () => buildMathBoard3DSvgString(sceneRef.current, {
+        width: sizeRef.current.width,
+        height: sizeRef.current.height,
+        theme: themeRef.current,
+      }),
+      exportPng: (scale = 2) => renderMathBoard3DPng(sceneRef.current, {
+        width: sizeRef.current.width,
+        height: sizeRef.current.height,
+        theme: themeRef.current,
+        scale,
+      }),
+      resetView: () => {
+        const current = sceneRef.current;
+        const nextView: MathBoard3DView = {
+          ...current.view,
+          yaw: DEFAULT_MATHBOARD3D_VIEW.yaw,
+          pitch: DEFAULT_MATHBOARD3D_VIEW.pitch,
+          zoom: DEFAULT_MATHBOARD3D_VIEW.zoom,
+        };
+        applyOverride(null);
+        commitScene({ ...current, view: nextView });
+      },
+      getSvgElement: () => svgRef.current,
+    }), [applyOverride, commitScene]);
+
+    const render = useMemo(
+      () => buildMathBoard3DRender(scene, {
+        width: size.width,
+        height: size.height,
+        theme,
+        selectedId,
+        showSelection,
+      }),
+      [scene, size.width, size.height, theme, selectedId, showSelection],
+    );
+
+    const interactiveClass = interactive ? 'cursor-grab touch-none' : '';
+    const draggingClass = dragging ? 'cursor-grabbing' : '';
+
+    return (
+      <div
+        ref={wrapRef}
+        className={`relative h-full w-full min-h-[160px] overflow-hidden select-none bg-[var(--md-sys-color-surface-container-lowest)] ${className}`}
+        data-testid="mb3d-canvas"
+        data-mathboard3d-canvas=""
+      >
+        <svg
+          ref={svgRef}
+          data-testid="mb3d-svg"
+          data-mb3d-svg="1"
+          data-mb3d-yaw={view.yaw.toFixed(4)}
+          data-mb3d-pitch={view.pitch.toFixed(4)}
+          data-mb3d-zoom={view.zoom.toFixed(3)}
+          data-mb3d-extent={render.extent}
+          viewBox={`0 0 ${size.width} ${size.height}`}
+          className={`block h-full w-full select-none ${interactiveClass} ${draggingClass}`}
+          role="img"
+          aria-label="3D 数学画板：拖动旋转视图，滚轮缩放"
+          onPointerDown={interactive ? handlePointerDown : undefined}
+          onPointerMove={interactive ? handlePointerMove : undefined}
+          onPointerUp={interactive ? handlePointerUp : undefined}
+          onPointerCancel={interactive ? handlePointerCancel : undefined}
+          onContextMenu={(e) => e.preventDefault()}
+        >
+          <rect x={0} y={0} width={size.width} height={size.height} fill={theme.background} data-mb3d-background="1" />
+          {render.primitives.map((primitive, index) => (
+            <PrimitiveNode key={index} primitive={primitive} />
+          ))}
+        </svg>
+      </div>
+    );
+  },
+);
+
+export default MathBoard3DCanvas;

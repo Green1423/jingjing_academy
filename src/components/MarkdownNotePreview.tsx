@@ -6,6 +6,11 @@ import {
   diagramPlaceholderHtml,
   hydrateDiagramBlocks,
 } from '@/utils/diagramRuntime';
+import {
+  hydrateMathBoardBlocks,
+  isMathBoardFence,
+  mathboardPlaceholderHtml,
+} from '@/utils/mathboardEmbed';
 
 export interface MarkdownOutlineItem {
   id: string;
@@ -150,6 +155,7 @@ function createMarkdownRenderer() {
     const token = tokens[idx];
     const kind = diagramKindForFence(token.info);
     if (kind) return diagramPlaceholderHtml(kind, token.content.replace(/\n$/, ''));
+    if (isMathBoardFence(token.info)) return mathboardPlaceholderHtml(token.content.replace(/\n$/, ''));
     if (defaultFence) return defaultFence(tokens, idx, options, env, self);
     return `<pre><code>${token.content.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</code></pre>\n`;
   };
@@ -198,7 +204,16 @@ export const MarkdownNotePreview: React.FC<{ content: string; className?: string
     return enhanceTaskLists(md.render(content ?? ''));
   }, [content]);
   const previewRef = useRef<HTMLDivElement>(null);
-  useEffect(() => hydrateDiagramBlocks(previewRef.current as HTMLElement), [html]);
+  useEffect(() => {
+    const container = previewRef.current;
+    if (!container) return undefined;
+    const disposeDiagrams = hydrateDiagramBlocks(container);
+    const disposeMathBoards = hydrateMathBoardBlocks(container);
+    return () => {
+      disposeDiagrams();
+      disposeMathBoards();
+    };
+  }, [html]);
   return (
     <div
       ref={previewRef}

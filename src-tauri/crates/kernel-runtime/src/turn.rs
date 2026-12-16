@@ -573,6 +573,7 @@ impl AcademyRuntime {
                         let new_mode = match stage {
                             StageKind::Mindmap => TeachingMode::MindmapStep,
                             StageKind::Slide => TeachingMode::SlideStep,
+                            StageKind::Math => TeachingMode::MathStep,
                             StageKind::Exam => TeachingMode::ExamMode,
                             StageKind::Flashcard => TeachingMode::FlashcardMode,
                             StageKind::Canvas | StageKind::None | StageKind::Note => {

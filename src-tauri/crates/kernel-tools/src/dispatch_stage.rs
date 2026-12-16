@@ -22,12 +22,14 @@ pub(super) async fn open_teaching_stage(
     let stage = match stage_str.as_str() {
         "mindmap" => StageKind::Mindmap,
         "slide" => StageKind::Slide,
+        "math" => StageKind::Math,
         "exam" => StageKind::Exam,
         "flashcard" => StageKind::Flashcard,
         _ => StageKind::Canvas,
     };
     let next_hint = match stage {
         StageKind::Slide => "请进入备课阶段：先用 slide_create_deck 完成整套多页高质感 PPT，并为每一页写入 frames[].notes 完整口播讲稿（每页 120~260 字，缺失用 slide_set_frame_notes 补齐）；用户点击「开始讲解」前不要调用 stage_point_and_say / commit_step，收到开始指令后再从第 1 页起逐页讲解。",
+        StageKind::Math => "请使用数学画板工具：先调用 mathboard_read 查看当前对象与 id，再用 mathboard_upsert 按 id 小步新增/更新对象（每步 1~2 个，整体重画才传 replace:true），需要时用 mathboard_remove 删除；然后调用 stage_point_and_say 讲清这一步的几何关系（targetCardId 可指向刚改动的对象 id），最后调用 commit_step 暂停。不要调用画布/脚本类工具。",
         StageKind::Exam => "请调用 exam_create_paper 将试卷收入本笔记本「试题集」，然后回到对话或让学生到左侧「试题集」作答；试卷不占用讲解舞台。",
         StageKind::Flashcard => "请调用 flashcard_create_deck 一次性生成完整知识小卡组（含音标、SVG配图、干扰项与复习计划）。",
         _ => "现在请严格只新建 1 张核心卡片（或 1~2 个导图节点），调用 stage_point_and_say 输出 120~260 字充实纯讲解口播，最后调用 commit_step。",
@@ -193,6 +195,7 @@ pub(super) async fn commit_step(
         is_final,
         next_suggestions,
         created_at: Utc::now(),
+        math_board: doc.math_board.clone(),
     };
     doc.steps.push(snapshot.clone());
     let content = if is_final {
@@ -251,6 +254,7 @@ pub(super) async fn handover_control(
         is_final: false,
         next_suggestions: vec![],
         created_at: Utc::now(),
+        math_board: doc.math_board.clone(),
     };
     doc.steps.push(snapshot);
     Ok(DispatchOutput {

@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  DraftingCompass,
   FileCheck2,
   FileText,
   FolderOpen,
@@ -19,6 +20,7 @@ import {
 
 const ARTIFACT_ICON: Record<SessionArtifactKind, React.ReactNode> = {
   canvas: <LayoutGrid className="w-3.5 h-3.5" />,
+  math: <DraftingCompass className="w-3.5 h-3.5" />,
   mindmap: <GitFork className="w-3.5 h-3.5" />,
   slide: <Presentation className="w-3.5 h-3.5" />,
   flashcard: <Layers className="w-3.5 h-3.5" />,
@@ -111,6 +113,16 @@ export const SessionArtifactsBar: React.FC<SessionArtifactsBarProps> = ({
             <Plus className="w-3 h-3" />
             <LayoutGrid className="w-3 h-3" />
             <span>画布</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => openCreateModal('math')}
+            className="inline-flex items-center gap-0.5 px-1.5 py-1 rounded-md text-jj-10 text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)] transition-colors"
+            title="新建数学画板会话"
+          >
+            <Plus className="w-3 h-3" />
+            <DraftingCompass className="w-3 h-3" />
+            <span>画板</span>
           </button>
           <button
             type="button"

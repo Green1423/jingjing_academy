@@ -54,6 +54,7 @@ pub enum TeachingMode {
     CanvasStep,
     MindmapStep,
     SlideStep,
+    MathStep,
     SocraticDrill,
     PaperReading,
     ExamMode,
@@ -74,6 +75,7 @@ impl TeachingMode {
             Self::CanvasStep => "teach-canvas-step",
             Self::MindmapStep => "teach-mindmap-step",
             Self::SlideStep => "teach-slide-step",
+            Self::MathStep => "teach-math-step",
             Self::SocraticDrill => "teach-socratic-drill",
             Self::PaperReading => "teach-paper-reading",
             Self::ExamMode => "teach-exam-mode",
@@ -155,6 +157,19 @@ impl TeachingMode {
                 "run_python",
                 "ask_user",
                 "swarm_dispatch",
+                "skill",
+            ],
+            // 2D math board stage: the AI constructs geometry/function objects one
+            // small increment at a time. No shell/Python/web/CAS tools are exposed.
+            Self::MathStep => &[
+                "mathboard_read",
+                "mathboard_upsert",
+                "mathboard_remove",
+                "stage_point_and_say",
+                "stage_focus_camera",
+                "commit_step",
+                "handover_control",
+                "ask_user",
                 "skill",
             ],
             Self::SocraticDrill => &[
@@ -245,6 +260,7 @@ pub enum StageKind {
     Canvas,
     Mindmap,
     Slide,
+    Math,
     Exam,
     Flashcard,
     Note,
@@ -569,6 +585,9 @@ pub struct SessionStageData {
     pub pin_tags: Vec<PinTag>,
     #[serde(default)]
     pub ink_strokes: Vec<InkStroke>,
+    /// Untyped MathBoardSpec JSON (2D math drawing board), preserved verbatim.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub math_board: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -836,6 +855,9 @@ pub struct StepSnapshot {
     #[serde(default)]
     pub next_suggestions: Vec<String>,
     pub created_at: DateTime<Utc>,
+    /// Working-copy snapshot of the 2D math board at this Step, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub math_board: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -902,6 +924,11 @@ pub struct CanvasDocument {
     pub schedules: Vec<StudySchedule>,
     #[serde(default)]
     pub active_session_id: Option<String>,
+    /// Untyped MathBoardSpec JSON (2D math drawing board) for the active session.
+    /// Stored as raw JSON so the backend never has to duplicate the board schema
+    /// and unknown frontend fields round-trip untouched.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub math_board: Option<serde_json::Value>,
 }
 
 impl CanvasDocument {
@@ -1018,6 +1045,7 @@ impl CanvasDocument {
                 branches: self.branches.clone(),
                 pin_tags: self.pin_tags.clone(),
                 ink_strokes: self.ink_strokes.clone(),
+                math_board: self.math_board.clone(),
             });
         }
     }
@@ -1030,4 +1058,175 @@ pub struct NotebookMeta {
     pub title: String,
     pub icon: String,
     pub updated_at: DateTime<Utc>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::VaultStore;
+    use chrono::Utc;
+    use serde_json::json;
+
+    fn sample_math_board() -> serde_json::Value {
+        json!({
+            "version": 1,
+            "title": "二次函数",
+            "viewport": {
+                "xMin": -6, "xMax": 6, "yMin": -4, "yMax": 4,
+                "showGrid": true, "showAxes": true
+            },
+            "objects": [{
+                "id": "p1", "kind": "point", "x": 1, "y": 2,
+                "label": "A", "futureField": {"a": [1, 2]}
+            }],
+            "unknownTopLevel": "keep"
+        })
+    }
+
+    fn sample_math_session() -> StudySession {
+        StudySession {
+            id: "sess-math".into(),
+            title: "数学画板会话".into(),
+            teaching_mode: TeachingMode::MathStep,
+            active_stage: StageKind::Math,
+            messages: vec![],
+            stage_data: None,
+            view_state: None,
+            updated_at: Utc::now(),
+        }
+    }
+
+    fn sample_math_step(board: serde_json::Value, revision: u64) -> StepSnapshot {
+        StepSnapshot {
+            step_index: 1,
+            summary: "作出自由点".into(),
+            canvas_rev: revision,
+            cards: vec![],
+            edges: vec![],
+            focus: FocusState {
+                target_card_id: Some("p1".into()),
+                pose: CompanionPose::Explaining,
+                bubble: Some("点 p1 位于 (1, 2)".into()),
+                highlighted_edge_id: None,
+                handover: false,
+            },
+            is_final: false,
+            next_suggestions: vec![],
+            created_at: Utc::now(),
+            math_board: Some(board),
+        }
+    }
+
+    #[test]
+    fn math_board_fields_roundtrip_as_camel_case_and_default_to_none() {
+        let board = sample_math_board();
+        let mut doc = VaultStore::empty_placeholder_document();
+        doc.math_board = Some(board.clone());
+        doc.active_session_id = Some("sess-math".into());
+        doc.sessions.push(sample_math_session());
+        doc.steps.push(sample_math_step(board.clone(), doc.revision));
+        doc.sync_active_session_stage();
+
+        // sync_active_session_stage mirrors the working math board into the session snapshot.
+        let stage = doc.sessions[0].stage_data.as_ref().unwrap();
+        assert_eq!(stage.math_board, Some(board.clone()));
+
+        // Serialized JSON uses the camelCase fields and preserves unknown fields verbatim.
+        let value = serde_json::to_value(&doc).unwrap();
+        assert_eq!(value["mathBoard"], board);
+        assert_eq!(value["sessions"][0]["stageData"]["mathBoard"], board);
+        assert_eq!(value["steps"][0]["mathBoard"], board);
+        assert!(value.get("math_board").is_none());
+        assert!(value["sessions"][0]["stageData"].get("math_board").is_none());
+        assert!(value["steps"][0].get("math_board").is_none());
+        assert_eq!(value["mathBoard"]["unknownTopLevel"], "keep");
+        assert_eq!(value["sessions"][0]["teachingMode"], "math-step");
+        assert_eq!(value["sessions"][0]["activeStage"], "math");
+        assert_eq!(value["mathBoard"]["objects"][0]["futureField"]["a"][1], 2);
+
+        let parsed: CanvasDocument = serde_json::from_value(value).unwrap();
+        assert_eq!(parsed.math_board, Some(board.clone()));
+        assert_eq!(
+            parsed.sessions[0].stage_data.as_ref().unwrap().math_board,
+            Some(board.clone())
+        );
+        assert_eq!(parsed.steps[0].math_board, Some(board.clone()));
+        assert_eq!(parsed.sessions[0].teaching_mode, TeachingMode::MathStep);
+        assert_eq!(parsed.sessions[0].active_stage, StageKind::Math);
+
+        // Old documents without the new fields still deserialize (serde default => None).
+        let mut legacy = serde_json::to_value(&doc).unwrap();
+        let root = legacy.as_object_mut().unwrap();
+        assert!(root.remove("mathBoard").is_some());
+        let sessions = root.get_mut("sessions").unwrap().as_array_mut().unwrap();
+        let session_obj = sessions[0].as_object_mut().unwrap();
+        let stage_obj = session_obj
+            .get_mut("stageData")
+            .unwrap()
+            .as_object_mut()
+            .unwrap();
+        assert!(stage_obj.remove("mathBoard").is_some());
+        let steps = root.get_mut("steps").unwrap().as_array_mut().unwrap();
+        assert!(steps[0].as_object_mut().unwrap().remove("mathBoard").is_some());
+        let old: CanvasDocument = serde_json::from_value(legacy).unwrap();
+        assert!(old.math_board.is_none());
+        assert!(old.sessions[0]
+            .stage_data
+            .as_ref()
+            .unwrap()
+            .math_board
+            .is_none());
+        assert!(old.steps[0].math_board.is_none());
+
+        // Fresh notebooks start without a math board.
+        assert!(VaultStore::empty_placeholder_document()
+            .math_board
+            .is_none());
+    }
+
+    #[test]
+    fn math_board_survives_vault_save_and_reload() {
+        let tmp = std::env::temp_dir().join(format!(
+            "jj_vault_mathboard_roundtrip_{}",
+            uuid::Uuid::new_v4()
+        ));
+        let store = VaultStore::new(tmp.clone()).unwrap();
+        let mut doc = store.create_notebook("数学画板持久化").unwrap();
+        let board = sample_math_board();
+        doc.math_board = Some(board.clone());
+        doc.active_session_id = Some("sess-math".into());
+        doc.sessions.push(sample_math_session());
+        doc.steps.push(sample_math_step(board.clone(), doc.revision));
+        doc.sync_active_session_stage();
+        store.save_notebook(&doc).unwrap();
+
+        let raw = std::fs::read_to_string(
+            tmp.join("notebooks")
+                .join(&doc.id)
+                .join("canvas.json"),
+        )
+        .unwrap();
+        assert!(raw.contains("\"mathBoard\""));
+        assert!(!raw.contains("\"math_board\""));
+
+        let loaded = store.load_notebook(&doc.id).unwrap();
+        assert_eq!(loaded.math_board, Some(board.clone()));
+        assert_eq!(loaded.steps[0].math_board, Some(board.clone()));
+        assert_eq!(
+            loaded.sessions[0].stage_data.as_ref().unwrap().math_board,
+            Some(board.clone())
+        );
+        assert_eq!(loaded.sessions[0].active_stage, StageKind::Math);
+        assert_eq!(loaded.sessions[0].teaching_mode, TeachingMode::MathStep);
+        // Unknown fields survive the full disk round-trip too.
+        assert_eq!(
+            loaded.math_board.as_ref().unwrap()["unknownTopLevel"],
+            "keep"
+        );
+        assert_eq!(
+            loaded.math_board.as_ref().unwrap()["objects"][0]["futureField"]["a"][0],
+            1
+        );
+        let _ = std::fs::remove_dir_all(tmp);
+    }
 }

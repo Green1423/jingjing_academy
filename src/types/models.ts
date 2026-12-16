@@ -1,3 +1,5 @@
+import type { MathBoardSpec } from '@/types/mathboard';
+
 export type PaperTheme = 'dark' | 'light';
 export type PaperPattern = 'blank' | 'lined' | 'grid' | 'dot';
 export type DigestionState = 'ai-draft' | 'internalized';
@@ -28,13 +30,14 @@ export interface MessageAttachmentPreview {
   dataUrl?: string;
 }
 export type ReasoningEffort = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
-export type WorkspaceTab = 'canvas' | 'mindmap' | 'slide' | 'exam' | 'flashcard' | 'note';
-export type StageKind = 'none' | 'canvas' | 'mindmap' | 'slide' | 'exam' | 'flashcard' | 'note';
+export type WorkspaceTab = 'canvas' | 'mindmap' | 'slide' | 'exam' | 'flashcard' | 'note' | 'math';
+export type StageKind = 'none' | 'canvas' | 'mindmap' | 'slide' | 'exam' | 'flashcard' | 'note' | 'math';
 export type TeachingMode =
   | 'general-chat'
   | 'canvas-step'
   | 'mindmap-step'
   | 'slide-step'
+  | 'math-step'
   | 'socratic-drill'
   | 'paper-reading'
   | 'exam-mode'
@@ -151,6 +154,8 @@ export interface StepSnapshot {
   isFinal?: boolean;
   nextSuggestions?: string[];
   createdAt: string;
+  /** Math-board state at this Step (added in 1.0.1-alpha); absent on older snapshots. */
+  mathBoard?: MathBoardSpec | null;
 }
 
 export interface StepBranchMessage {
@@ -361,6 +366,8 @@ export interface SessionStageData {
   /** Markdown note files belonging to this session (multiple files per session). */
   notes?: MarkdownNote[] | null;
   activeNoteId?: string | null;
+  /** Working copy of the session's math drawing board (math step stage). */
+  mathBoard?: MathBoardSpec | null;
   steps: StepSnapshot[];
   branches: StepBranch[];
   pinTags: PinTag[];
@@ -466,6 +473,8 @@ export interface CanvasDocument {
   /** Working copies of the active session's Markdown note files. */
   notes?: MarkdownNote[] | null;
   activeNoteId?: string | null;
+  /** Working copy of the active session's math drawing board. */
+  mathBoard?: MathBoardSpec | null;
   steps: StepSnapshot[];
   branches: StepBranch[];
   pinTags: PinTag[];

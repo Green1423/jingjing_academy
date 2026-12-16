@@ -262,6 +262,7 @@ pub fn build_sample_transformer_notebook() -> CanvasDocument {
         branches: vec![],
         pin_tags: demo_pins.clone(),
         ink_strokes: vec![],
+        math_board: None,
     };
 
     CanvasDocument {
@@ -283,6 +284,7 @@ pub fn build_sample_transformer_notebook() -> CanvasDocument {
         branches: vec![],
         pin_tags: demo_pins,
         ink_strokes: vec![],
+        math_board: None,
         topics: vec![
             TopicProgress {
                 id: "ai-t1".into(),

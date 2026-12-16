@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  DraftingCompass,
   FileCheck2,
   FileCode2,
   FileImage,
@@ -45,6 +46,9 @@ export function stageBadge(stage: StageKind): { label: string; icon: React.React
   }
   if (stage === 'note') {
     return { label: 'Markdown', icon: <NotebookPen className="w-3 h-3" /> };
+  }
+  if (stage === 'math') {
+    return { label: '画板', icon: <DraftingCompass className="w-3 h-3" /> };
   }
   return null;
 }

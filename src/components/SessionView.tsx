@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  DraftingCompass,
   FileCheck2,
   GitFork,
   Layers,
@@ -46,6 +47,9 @@ const FlashcardStageView = lazy(() =>
 const NoteEditorView = lazy(() =>
   import('@/components/NoteEditorView').then((m) => ({ default: m.NoteEditorView })),
 );
+const MathBoardView = lazy(() =>
+  import('@/components/mathboard/MathBoardStage').then((m) => ({ default: m.MathBoardStage })),
+);
 
 const StageLoadingFallback: React.FC = () => (
   <div className="w-full h-full flex flex-col items-center justify-center gap-3 bg-[var(--md-sys-color-surface)] animate-fade-in-up">
@@ -71,6 +75,7 @@ const STAGE_META: Record<Exclude<StageKind, 'none'>, { label: string; icon: Reac
   exam: { label: '互动试题 · 测验评卷', icon: <FileCheck2 className="w-4 h-4" /> },
   flashcard: { label: '知识小卡 · 百词斩背诵', icon: <Layers className="w-4 h-4" /> },
   note: { label: 'Markdown 笔记 · 编辑', icon: <NotebookPen className="w-4 h-4" /> },
+  math: { label: '数学画板 · 2D 作图', icon: <DraftingCompass className="w-4 h-4" /> },
 };
 
 /**
@@ -575,6 +580,7 @@ export const SessionView: React.FC = () => {
           {activeStage === 'slide' && <SlideEditorView key={activeSessionId ?? 'none'} />}
           {activeStage === 'flashcard' && <FlashcardStageView key={activeSessionId ?? 'none'} />}
           {activeStage === 'note' && <NoteEditorView key={activeSessionId ?? 'none'} />}
+          {activeStage === 'math' && <MathBoardView key={activeSessionId ?? 'none'} />}
         </Suspense>
 
         {/* Idle Whale-chan Companion docked cleanly in bottom-right corner when NOT in explanation mode */}

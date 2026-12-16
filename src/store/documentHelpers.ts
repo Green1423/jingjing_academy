@@ -6,6 +6,7 @@ import type {
   SessionStageData,
   StageKind,
 } from '@/types/models';
+import { createEmptyMathBoard, normalizeMathBoard } from '@/utils/mathboard/spec';
 
 function isMetaChatterText(text: string): boolean {
   const t = text.trim();
@@ -84,6 +85,7 @@ export function createEmptySessionStageData(sessionId: string, title: string): S
     flashcardDeck: null,
     notes: [],
     activeNoteId: null,
+    mathBoard: createEmptyMathBoard(cleanTitle),
     steps: [],
     branches: [],
     pinTags: [],
@@ -101,6 +103,7 @@ function extractStageData(doc: CanvasDocument): SessionStageData {
     flashcardDeck: doc.flashcardDeck ?? null,
     notes: doc.notes ?? [],
     activeNoteId: doc.activeNoteId ?? null,
+    mathBoard: normalizeMathBoard(doc.mathBoard, doc.title),
     steps: doc.steps ?? [],
     branches: doc.branches ?? [],
     pinTags: doc.pinTags ?? [],
@@ -525,7 +528,15 @@ export function normalizeDoc(doc: CanvasDocument): CanvasDocument {
       ...sess,
       activeStage: (sess.activeStage === 'exam' ? 'none' : sess.activeStage) as StageKind,
       ...(sess.stageData
-        ? { stageData: { ...sess.stageData, examPaper: null, notes, activeNoteId } }
+        ? {
+            stageData: {
+              ...sess.stageData,
+              examPaper: null,
+              notes,
+              activeNoteId,
+              mathBoard: normalizeMathBoard(sess.stageData.mathBoard, sess.title),
+            },
+          }
         : {}),
     };
   });
@@ -605,6 +616,7 @@ export function normalizeDoc(doc: CanvasDocument): CanvasDocument {
     examPapers,
     notes,
     activeNoteId,
+    mathBoard: normalizeMathBoard(doc.mathBoard, doc.title),
     sessions: normalizedSessions,
     conciergeMessages: [],
     conciergeSessions: fixedConcierges,
@@ -629,6 +641,9 @@ export function inferStageFromTool(toolName: string): StageKind | null {
     case 'flashcard_create_deck':
     case 'flashcard_upsert_card':
       return 'flashcard';
+    case 'mathboard_upsert':
+    case 'mathboard_remove':
+      return 'math';
     default:
       return null;
   }
