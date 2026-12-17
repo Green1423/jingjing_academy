@@ -14,9 +14,9 @@ interface NarrationDockProps {
 }
 
 /**
- * One fixed lecturer note area for every teaching stage. The speaking text no
- * longer travels with the whale: it always lives above the Step controls,
- * while CompanionPointer instances move next to the visually focused object.
+ * The lower narration half of the shared StageFooter. The speaking text no
+ * longer travels with the whale: it shares one rounded panel with the Step
+ * rail, while CompanionPointer instances move next to the visually focused object.
  */
 export const NarrationDock: React.FC<NarrationDockProps> = ({
   bubble,
@@ -74,11 +74,23 @@ export const NarrationDock: React.FC<NarrationDockProps> = ({
       className={`no-print ui-motion-pop w-full pointer-events-auto ${className}`}
     >
       {pending ? (
-        <div className="w-full">
+        <div
+          className={`w-full ${
+            stepMode
+              ? 'border-t border-[var(--md-sys-color-outline-variant)]/70'
+              : ''
+          }`}
+        >
           <AskUserCard variant="floating" />
         </div>
       ) : (
-        <div className="px-4 py-3 rounded-2xl bg-[var(--md-sys-color-surface-container-high)]/95 backdrop-blur-md border border-[var(--md-sys-color-outline-variant)] shadow-2xl flex items-start gap-3 text-[var(--md-sys-color-on-surface)]">
+        <div
+          className={`flex w-full items-start gap-3 px-4 py-3 text-[var(--md-sys-color-on-surface)] md:px-5 md:py-4 ${
+            stepMode
+              ? 'border-t border-[var(--md-sys-color-outline-variant)]/70'
+              : ''
+          }`}
+        >
           <span className="px-2 py-0.5 mt-0.5 rounded-full text-jj-10-5 font-medium bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] shrink-0">
             {isThinking ? 'Thinking...' : '小鲸鱼讲稿'}
           </span>

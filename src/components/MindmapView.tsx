@@ -141,8 +141,11 @@ const MindmapInner: React.FC = () => {
   );
 
   return (
-    <div className="w-full h-full flex flex-col md:flex-row overflow-hidden">
-      <div className="flex-1 min-w-0 min-h-0 flex flex-col">
+    <div className="w-full h-full flex flex-col md:flex-row overflow-hidden gap-3 p-3 md:p-4" data-testid="mm-workspace">
+      <div
+        className="flex-1 min-w-0 min-h-0 flex flex-col rounded-3xl border border-[var(--md-sys-color-outline-variant)] overflow-hidden bg-[var(--md-sys-color-surface-container-lowest)] shadow-sm"
+        data-testid="mm-canvas-shell"
+      >
         <div
           ref={stageRef}
           className={`relative flex-1 min-h-0 paper-${doc.paperTheme} pattern-${doc.paperPattern}`}

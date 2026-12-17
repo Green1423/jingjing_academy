@@ -125,20 +125,9 @@ export const ChatDrawer: React.FC = () => {
   }, [displayedItems, chatDrawerOpen, isThinking]);
 
   if (!chatDrawerOpen) {
-    // Sleek unobtrusive right-edge handle tab on desktop (mobile uses BottomNav 5th tab)
-    return (
-      <button
-        type="button"
-        onClick={() => setChatDrawerOpen(true)}
-        className="no-print hidden md:flex fixed right-0 top-1/2 -translate-y-1/2 z-30 py-3 px-1.5 rounded-l-2xl bg-[var(--md-sys-color-surface-container-low)]/95 hover:bg-[var(--md-sys-color-surface-container-high)] border border-r-0 border-[var(--md-sys-color-outline-variant)] shadow-lg text-jj-11 text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)] flex-col items-center gap-1.5 transition-colors"
-        title="展开对话抽屉"
-      >
-        <span className="text-jj-10">◀</span>
-        <span className="[writing-mode:vertical-rl] tracking-widest">
-          {isStepFollowupMode ? `Step ${Math.max(1, activeStepIndex)} · 追问` : '对话抽屉'}
-        </span>
-      </button>
-    );
+    // The top-bar drawer button is the only drawer toggle (desktop). Do not add
+    // a second vertical handle here: Step follow-up opening is merged there.
+    return null;
   }
 
   const handleSubmit = async (attachments: ComposerAttachment[] = []) => {

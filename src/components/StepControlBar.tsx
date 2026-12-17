@@ -231,7 +231,9 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({ embedded = false
       {showSocraticBox && (
         <form
           onSubmit={handleSocraticSubmit}
-          className="w-[min(560px,92vw)] max-w-full p-3 rounded-2xl bg-[var(--md-sys-color-surface-container-low)]/95 backdrop-blur-md border border-[var(--md-sys-color-tertiary)]/55 shadow-2xl space-y-2 animate-fade-in-up"
+          className={`w-[min(560px,92vw)] max-w-full p-3 rounded-2xl bg-[var(--md-sys-color-surface-container-low)]/95 backdrop-blur-md border border-[var(--md-sys-color-tertiary)]/55 shadow-2xl space-y-2 animate-fade-in-up ${
+            embedded ? 'mt-2' : ''
+          }`}
         >
           <div className="flex items-center justify-between gap-2 text-jj-11">
             <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--md-sys-color-tertiary)] min-w-0">
@@ -300,7 +302,11 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({ embedded = false
       )}
 
       {isCompletedNow && !isRunning && suggestions.length > 0 && (
-        <div className="flex flex-wrap items-center justify-center gap-1.5 max-w-full md:max-w-[min(640px,92vw)]">
+        <div
+          className={`flex flex-wrap items-center justify-center gap-1.5 max-w-full md:max-w-[min(640px,92vw)] ${
+            embedded ? 'px-3 pt-2' : ''
+          }`}
+        >
           {suggestions.map((sug, idx) => (
             <button
               key={idx}
@@ -319,251 +325,283 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({ embedded = false
       )}
 
       <div
-        className={`px-2.5 md:px-3.5 py-1.5 md:py-2 rounded-full bg-[var(--md-sys-color-surface-container-low)]/95 backdrop-blur-md border border-[var(--md-sys-color-outline-variant)] shadow-2xl flex items-center gap-1.5 md:gap-2.5 overflow-x-auto max-w-full ${
-          embedded ? 'w-full justify-center' : ''
-        }`}
+        className={
+          embedded
+            ? 'flex w-full max-w-full items-center gap-2 px-3 py-2 md:gap-3 md:px-5 md:py-3'
+            : 'flex max-w-full items-center gap-1.5 overflow-hidden rounded-full border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)]/95 px-2.5 py-1.5 shadow-2xl backdrop-blur-md md:gap-2.5 md:px-3.5 md:py-2'
+        }
       >
-        {/* Compact Step Counter on mobile */}
-        <span
-          className={`sm:hidden px-2 py-0.5 rounded-full text-jj-11 font-medium whitespace-nowrap ${
-            isCompletedNow
-              ? 'bg-[var(--md-sys-color-mastery-container)] text-[var(--md-sys-color-mastery)]'
-              : 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]'
-          }`}
+        {/* Only the earlier Step timeline scrolls. Its own box is the sole
+            horizontal scroll container; the action icons stay pinned right. */}
+        <div
+          data-testid="step-timeline-scroll"
+          className="no-scrollbar flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto overscroll-x-contain pr-1 md:gap-2"
         >
-          {isCompletedNow ? `✓ 已完成 · ${totalSteps} 步` : `Step ${Math.max(1, activeStepIndex)}/${totalSteps}`}
-        </span>
-
-        {activeStage === 'slide' && (slideNeedsPrep || slideNeedsStart) ? (
-          /* Slide：用备课 / 讲稿就绪状态替代 Step 时间轴，避免新增浮层遮挡讲稿提词条 */
+          {/* Compact Step Counter on mobile */}
           <span
-            className="hidden sm:inline-flex items-center gap-1.5 min-w-0 max-w-[min(320px,34vw)] text-jj-11-5 font-medium text-[var(--md-sys-color-on-surface-variant)]"
-            title={slideInfo.hint}
+            className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-jj-11 font-medium sm:hidden ${
+              isCompletedNow
+                ? 'bg-[var(--md-sys-color-mastery-container)] text-[var(--md-sys-color-mastery)]'
+                : 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]'
+            }`}
           >
-            <FileText
-              className={`w-3.5 h-3.5 shrink-0 ${
-                slideInfo.ready
-                  ? 'text-[var(--md-sys-color-mastery)]'
-                  : 'text-[var(--md-sys-color-tertiary)]'
-              }`}
-            />
-            <span className="truncate">{slideInfo.hint}</span>
+            {isCompletedNow ? `✓ 已完成 · ${totalSteps} 步` : `Step ${Math.max(1, activeStepIndex)}/${totalSteps}`}
           </span>
-        ) : (
-          /* Step Timeline Nodes (tablet & desktop) */
-          <div className="hidden sm:flex items-center gap-1.5 pr-1">
-            {Array.from({ length: Math.max(totalSteps, 3) }, (_, i) => i + 1).map((idx) => {
-              const snap = doc.steps.find((s) => s.stepIndex === idx);
-              const isCandidate =
-                stepCandidateVisible && idx === (stepCandidate?.nextStepNumber ?? doc.steps.length + 1);
-              const exists = Boolean(snap) || isCandidate;
-              const isFinalNode = Boolean(snap?.isFinal);
-              const active = activeStepIndex === idx;
-              return (
-                <React.Fragment key={idx}>
-                  <button
-                    type="button"
-                    data-ctx-step-index={snap ? idx : undefined}
-                    disabled={!exists}
-                    onClick={() =>
-                      isCandidate ? void handleCandidateStep() : void handleStepNode(idx)
-                    }
-                    title={
-                      exists
-                        ? isCandidate
-                          ? `Step ${idx} · 已预生成，点击进入`
-                          : isFinalNode
-                          ? `Step ${idx} · 本节结束快照`
-                          : `回到 Step ${idx} 快照`
-                        : `Step ${idx} 尚未生成`
-                    }
-                    className={`relative w-6 h-6 rounded-full text-jj-11 font-medium flex items-center justify-center transition-all ${
-                      active
-                        ? isFinalNode
-                          ? 'bg-[var(--md-sys-color-mastery)] text-jj-green-ink scale-105'
-                          : 'bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] scale-105'
-                        : isCandidate
-                          ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] border border-dashed border-[var(--md-sys-color-primary)]/70 hover:bg-[var(--md-sys-color-primary-container)]/75'
-                          : exists
-                          ? isFinalNode
-                            ? 'bg-[var(--md-sys-color-mastery-container)] text-[var(--md-sys-color-mastery)] ring-1 ring-[var(--md-sys-color-mastery)]/70'
-                            : 'bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)] hover:bg-[var(--md-sys-color-surface-container-highest)]'
-                          : 'bg-transparent text-[var(--md-sys-color-on-surface-variant)]/45 cursor-default'
-                    }`}
-                  >
-                    {isFinalNode ? <Check className="w-3.5 h-3.5" /> : idx}
-                  </button>
-                  {idx < Math.max(totalSteps, 3) && (
-                    <span className="w-3 h-px bg-[var(--md-sys-color-outline-variant)]" />
-                  )}
-                </React.Fragment>
-              );
-            })}
-          </div>
-        )}
 
-        <div className="w-px h-5 bg-[var(--md-sys-color-outline-variant)]" />
-
-        {isRunning && (
-          <button
-            type="button"
-            onClick={() => void stopGeneration()}
-            className="p-1.5 rounded-full text-[var(--md-sys-color-tertiary)] hover:bg-[var(--md-sys-color-surface-container-high)]"
-            title="暂停生成"
-          >
-            <Pause className="w-4 h-4" />
-          </button>
-        )}
-
-        {slideNeedsPrep || slideNeedsStart ? (
-          <button
-            type="button"
-            onClick={() => void handleNextStep()}
-            disabled={isRunning}
-            className="flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-semibold bg-[var(--md-sys-color-tertiary)] text-jj-amber-ink hover:opacity-90 disabled:opacity-50 whitespace-nowrap transition-opacity"
-            title={
-              slideNeedsPrep
-                ? '先让 AI 完成整套 Slide 与每页讲稿；备课时不会开始讲解，也不会提交 Step'
-                : '整套 Slide 与每页讲稿已就绪，从第 1 页开始正式讲解'
-            }
-          >
-            {slideNeedsPrep ? (
-              <StickyNote className="w-3.5 h-3.5" />
-            ) : (
-              <Play className="w-3.5 h-3.5 fill-current" />
-            )}
-            <span>
-              {isRunning
-                ? slideNeedsPrep
-                  ? '备课中...'
-                  : '准备开讲...'
-                : slideNeedsPrep
-                  ? '备课：生成 Slide 与讲稿'
-                  : '开始讲解'}
+          {activeStage === 'slide' && (slideNeedsPrep || slideNeedsStart) ? (
+            /* Slide：用备课 / 讲稿就绪状态替代 Step 时间轴，避免新增浮层遮挡讲稿提词条 */
+            <span
+              className="hidden min-w-0 items-center gap-1.5 text-jj-11-5 font-medium text-[var(--md-sys-color-on-surface-variant)] sm:inline-flex"
+              title={slideInfo.hint}
+            >
+              <FileText
+                className={`w-3.5 h-3.5 shrink-0 ${
+                  slideInfo.ready
+                    ? 'text-[var(--md-sys-color-mastery)]'
+                    : 'text-[var(--md-sys-color-tertiary)]'
+                }`}
+              />
+              <span className="truncate">{slideInfo.hint}</span>
             </span>
-            {!isRunning && <ArrowRight className="w-3.5 h-3.5" />}
-          </button>
-        ) : isCompletedNow && !isRunning ? (
-          <>
-            {lessonNarrationPending ? (
-              <span
-                data-testid="step-narration-pending"
-                className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] border border-[var(--md-sys-color-primary)]/40 whitespace-nowrap"
-              >
-                <Volume2 className="w-3.5 h-3.5 animate-pulse" />
-                <span>语音讲解收尾中…</span>
-              </span>
-            ) : (
-              <span className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[var(--md-sys-color-mastery-container)] text-[var(--md-sys-color-mastery)] border border-[var(--md-sys-color-mastery)]/40 whitespace-nowrap">
-                <Check className="w-3.5 h-3.5" />
-                <span>本节讲解已完成</span>
-              </span>
-            )}
+          ) : (
+            /* Step Timeline Nodes (tablet & desktop): intrinsic width, never clipped by centering */
+            <div className="flex shrink-0 items-center gap-1.5 pr-1 md:gap-2">
+              {Array.from({ length: Math.max(totalSteps, 3) }, (_, i) => i + 1).map((idx) => {
+                const snap = doc.steps.find((s) => s.stepIndex === idx);
+                const isCandidate =
+                  stepCandidateVisible && idx === (stepCandidate?.nextStepNumber ?? doc.steps.length + 1);
+                const exists = Boolean(snap) || isCandidate;
+                const isFinalNode = Boolean(snap?.isFinal);
+                const active = activeStepIndex === idx;
+                return (
+                  <React.Fragment key={idx}>
+                    <button
+                      type="button"
+                      data-ctx-step-index={snap ? idx : undefined}
+                      disabled={!exists}
+                      onClick={() =>
+                        isCandidate ? void handleCandidateStep() : void handleStepNode(idx)
+                      }
+                      title={
+                        exists
+                          ? isCandidate
+                            ? `Step ${idx} · 已预生成，点击进入`
+                            : isFinalNode
+                            ? `Step ${idx} · 本节结束快照`
+                            : `回到 Step ${idx} 快照`
+                          : `Step ${idx} 尚未生成`
+                      }
+                      className={`relative w-6 h-6 rounded-full text-jj-11 font-medium flex items-center justify-center transition-all ${
+                        active
+                          ? isFinalNode
+                            ? 'bg-[var(--md-sys-color-mastery)] text-jj-green-ink scale-105'
+                            : 'bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] scale-105'
+                          : isCandidate
+                            ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] border border-dashed border-[var(--md-sys-color-primary)]/70 hover:bg-[var(--md-sys-color-primary-container)]/75'
+                            : exists
+                            ? isFinalNode
+                              ? 'bg-[var(--md-sys-color-mastery-container)] text-[var(--md-sys-color-mastery)] ring-1 ring-[var(--md-sys-color-mastery)]/70'
+                              : 'bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)] hover:bg-[var(--md-sys-color-surface-container-highest)]'
+                            : 'bg-transparent text-[var(--md-sys-color-on-surface-variant)]/45 cursor-default'
+                      }`}
+                    >
+                      {isFinalNode ? <Check className="w-3.5 h-3.5" /> : idx}
+                    </button>
+                    {idx < Math.max(totalSteps, 3) && (
+                      <span className="w-3 h-px bg-[var(--md-sys-color-outline-variant)]" />
+                    )}
+                  </React.Fragment>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Pinned icon-only actions: never part of the Step scroll track. */}
+        <div
+          data-testid="step-action-group"
+          className="flex shrink-0 items-center gap-1 border-l border-[var(--md-sys-color-outline-variant)]/80 pl-1.5 md:gap-1.5 md:pl-2.5"
+        >
+          {isRunning && (
             <button
               type="button"
-              onClick={exitStepMode}
-              className="flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-medium bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)] hover:bg-[var(--md-sys-color-surface-container-highest)] whitespace-nowrap transition-colors"
-              title="退出 Step 讲解并恢复自由浏览"
+              onClick={() => void stopGeneration()}
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--md-sys-color-tertiary)] hover:bg-[var(--md-sys-color-surface-container-high)]"
+              title="暂停生成"
+              aria-label="暂停生成"
             >
-              <X className="w-3.5 h-3.5" />
-              <span>退出讲解</span>
+              <Pause className="w-4 h-4" />
             </button>
-          </>
-        ) : (
-          <button
-            type="button"
-            onClick={() => void handleNextStep()}
-            disabled={isRunning}
-            className="flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90 disabled:opacity-50 whitespace-nowrap transition-opacity"
-          >
-            <span>{isRunning ? '推演中...' : '下一步'}</span>
-            <ArrowRight className="w-3.5 h-3.5" />
-          </button>
-        )}
-
-        <button
-          type="button"
-          onClick={() => {
-            const next = !speechConfig.autoReadStepBubble;
-            if (!next) stopSpeaking();
-            void updateSpeechConfigPartial({ autoReadStepBubble: next });
-          }}
-          className={`flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors ${
-            speechConfig.autoReadStepBubble
-              ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] border border-[var(--md-sys-color-primary)]/40'
-              : 'bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)]'
-          }`}
-          title={
-            speechConfig.autoReadStepBubble
-              ? '已开启默认语音讲解 · 点击关闭'
-              : '开启后，每步讲解默认自动播放语音'
-          }
-        >
-          {speechConfig.autoReadStepBubble ? (
-            <Volume2 className={`w-3.5 h-3.5 ${isTtsSpeaking ? 'animate-pulse text-[var(--md-sys-color-primary)]' : ''}`} />
-          ) : (
-            <VolumeX className="w-3.5 h-3.5" />
           )}
-          <span className="hidden sm:inline">{speechConfig.autoReadStepBubble ? '语音开' : '语音关'}</span>
-        </button>
 
-        {stepMode && !isCompletedNow && !autoCompleteSteps && (
+          {slideNeedsPrep || slideNeedsStart ? (
+            <button
+              type="button"
+              onClick={() => void handleNextStep()}
+              disabled={isRunning}
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--md-sys-color-tertiary)] text-jj-amber-ink hover:opacity-90 disabled:opacity-50 transition-opacity"
+              title={
+                slideNeedsPrep
+                  ? '先让 AI 完成整套 Slide 与每页讲稿；备课时不会开始讲解，也不会提交 Step'
+                  : '整套 Slide 与每页讲稿已就绪，从第 1 页开始正式讲解'
+              }
+              aria-label={
+                isRunning
+                  ? slideNeedsPrep
+                    ? '备课中'
+                    : '准备开讲中'
+                  : slideNeedsPrep
+                    ? '备课：生成 Slide 与讲稿'
+                    : '开始讲解'
+              }
+            >
+              {slideNeedsPrep ? (
+                <StickyNote className="w-4 h-4" />
+              ) : (
+                <Play className="w-4 h-4 fill-current" />
+              )}
+              <span className="sr-only">
+                {isRunning
+                  ? slideNeedsPrep
+                    ? '备课中...'
+                    : '准备开讲...'
+                  : slideNeedsPrep
+                    ? '备课：生成 Slide 与讲稿'
+                    : '开始讲解'}
+              </span>
+            </button>
+          ) : isCompletedNow && !isRunning ? (
+            <>
+              {lessonNarrationPending ? (
+                <span
+                  data-testid="step-narration-pending"
+                  aria-label="语音讲解收尾中…"
+                  title="语音讲解收尾中…"
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--md-sys-color-primary)]/40 bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]"
+                >
+                  <Volume2 className="w-4 h-4 animate-pulse" />
+                  <span className="sr-only">语音讲解收尾中…</span>
+                </span>
+              ) : (
+                <span
+                  aria-label="本节讲解已完成"
+                  title="本节讲解已完成"
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--md-sys-color-mastery)]/40 bg-[var(--md-sys-color-mastery-container)] text-[var(--md-sys-color-mastery)]"
+                >
+                  <Check className="w-4 h-4" />
+                  <span className="sr-only">本节讲解已完成</span>
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={exitStepMode}
+                aria-label="退出讲解"
+                title="退出 Step 讲解并恢复自由浏览"
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)] transition-colors hover:bg-[var(--md-sys-color-surface-container-highest)]"
+              >
+                <X className="w-4 h-4" />
+                <span className="sr-only">退出讲解</span>
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void handleNextStep()}
+              disabled={isRunning}
+              aria-label={isRunning ? '推演中' : '下一步'}
+              title={isRunning ? '推演中...' : '下一步'}
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] transition-opacity hover:opacity-90 disabled:opacity-50"
+            >
+              <ArrowRight className="w-4 h-4" />
+              <span className="sr-only">{isRunning ? '推演中...' : '下一步'}</span>
+            </button>
+          )}
+
           <button
             type="button"
-            data-testid="step-auto-play"
-            aria-pressed={autoAdvanceStep}
-            aria-label={autoAdvanceStep ? '关闭自动播放' : '开启自动播放'}
-            onClick={() => setAutoAdvanceStep(!autoAdvanceStep)}
+            onClick={() => {
+              const next = !speechConfig.autoReadStepBubble;
+              if (!next) stopSpeaking();
+              void updateSpeechConfigPartial({ autoReadStepBubble: next });
+            }}
             title={
-              autoAdvanceStep
-                ? '自动播放已开启：当前讲解语音（关闭语音时按估算阅读时长）结束后自动进入下一步 · 点击关闭'
-                : '自动播放：按语音时长自动切换下一步；未开启语音时按文本估算时长切换'
+              speechConfig.autoReadStepBubble
+                ? '已开启默认语音讲解 · 点击关闭'
+                : '开启后，每步讲解默认自动播放语音'
             }
-            className={`flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors ${
-              autoAdvanceStep
-                ? 'bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-on-tertiary-container)] border border-[var(--md-sys-color-tertiary)]/45'
-                : 'bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)] hover:bg-[var(--md-sys-color-surface-container-highest)]'
+            aria-label={speechConfig.autoReadStepBubble ? '关闭语音讲解' : '开启语音讲解'}
+            className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors ${
+              speechConfig.autoReadStepBubble
+                ? 'border border-[var(--md-sys-color-primary)]/40 bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]'
+                : 'bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)]'
             }`}
           >
-            {autoAdvanceStep ? (
-              <Pause className="w-3.5 h-3.5 fill-current" />
+            {speechConfig.autoReadStepBubble ? (
+              <Volume2 className={`w-4 h-4 ${isTtsSpeaking ? 'animate-pulse text-[var(--md-sys-color-primary)]' : ''}`} />
             ) : (
-              <Play className="w-3.5 h-3.5 fill-current" />
+              <VolumeX className="w-4 h-4" />
             )}
-            <span className="hidden sm:inline">
-              {autoAdvanceStep
-                ? autoAdvanceCountdownSec !== null
-                  ? `自动播放 ${autoAdvanceCountdownSec}s`
-                  : '自动播放中'
-                : '自动播放'}
-            </span>
+            <span className="sr-only">{speechConfig.autoReadStepBubble ? '语音开' : '语音关'}</span>
           </button>
-        )}
 
-        {stepMode && isGraphStage && (!isCompletedNow || autoCompleteSteps) && (
-          <button
-            type="button"
-            data-testid="step-auto-complete"
-            onClick={() => void handleAutoCompleteToggle()}
-            disabled={!autoCompleteSteps && !canStartAutoComplete}
-            aria-pressed={autoCompleteSteps}
-            aria-label={autoCompleteLabel}
-            title={autoCompleteTitle}
-            className={`inline-flex items-center justify-center p-1.5 rounded-full transition-colors shrink-0 disabled:opacity-35 disabled:cursor-not-allowed ${
-              autoCompleteSteps
-                ? 'bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-tertiary)] hover:opacity-90'
-                : 'text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)]'
-            }`}
-          >
-            {autoCompleteSteps ? (
-              <Square className={`w-4 h-4 fill-current ${isRunning ? 'animate-pulse' : ''}`} />
-            ) : (
-              <FastForward className="w-4 h-4" />
-            )}
-          </button>
-        )}
+          {stepMode && !isCompletedNow && !autoCompleteSteps && (
+            <button
+              type="button"
+              data-testid="step-auto-play"
+              aria-pressed={autoAdvanceStep}
+              aria-label={autoAdvanceStep ? '关闭自动播放' : '开启自动播放'}
+              onClick={() => setAutoAdvanceStep(!autoAdvanceStep)}
+              title={
+                autoAdvanceStep
+                  ? '自动播放已开启：当前讲解语音（关闭语音时按估算阅读时长）结束后自动进入下一步 · 点击关闭'
+                  : '自动播放：按语音时长自动切换下一步；未开启语音时按文本估算时长切换'
+              }
+              className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors ${
+                autoAdvanceStep
+                  ? 'border border-[var(--md-sys-color-tertiary)]/45 bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-on-tertiary-container)]'
+                  : 'bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)] hover:bg-[var(--md-sys-color-surface-container-highest)]'
+              }`}
+            >
+              {autoAdvanceStep ? (
+                <Pause className="w-4 h-4 fill-current" />
+              ) : (
+                <Play className="w-4 h-4 fill-current" />
+              )}
+              <span className="sr-only">
+                {autoAdvanceStep
+                  ? autoAdvanceCountdownSec !== null
+                    ? `自动播放 ${autoAdvanceCountdownSec}s`
+                    : '自动播放中'
+                  : '自动播放'}
+              </span>
+            </button>
+          )}
 
+          {stepMode && isGraphStage && (!isCompletedNow || autoCompleteSteps) && (
+            <button
+              type="button"
+              data-testid="step-auto-complete"
+              onClick={() => void handleAutoCompleteToggle()}
+              disabled={!autoCompleteSteps && !canStartAutoComplete}
+              aria-pressed={autoCompleteSteps}
+              aria-label={autoCompleteLabel}
+              title={autoCompleteTitle}
+              className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-35 ${
+                autoCompleteSteps
+                  ? 'bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-tertiary)] hover:opacity-90'
+                  : 'text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)]'
+              }`}
+            >
+              {autoCompleteSteps ? (
+                <Square className={`w-4 h-4 fill-current ${isRunning ? 'animate-pulse' : ''}`} />
+              ) : (
+                <FastForward className="w-4 h-4" />
+              )}
+            </button>
+          )}
+        </div>
       </div>
+
     </div>
   );
 };

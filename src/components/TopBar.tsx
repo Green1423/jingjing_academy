@@ -83,6 +83,14 @@ export const TopBar: React.FC = () => {
       ? (doc.sessions ?? []).find((s) => s.id === activeSessionId) ?? null
       : null;
   const activeStage: StageKind = activeSession?.activeStage ?? 'none';
+  const isStepFollowupMode = stepMode && activeStepIndex > 0;
+  const drawerToggleLabel = chatDrawerOpen
+    ? isStepFollowupMode
+      ? `收起 Step ${Math.max(1, activeStepIndex)} · 追问`
+      : '收起对话'
+    : isStepFollowupMode
+      ? `Step ${Math.max(1, activeStepIndex)} · 追问`
+      : '对话抽屉';
 
   return (
     <header className="no-print h-13 md:h-14 px-2.5 md:px-3.5 flex items-center justify-between gap-2 bg-[var(--md-sys-color-surface)]/95 backdrop-blur-md border-b border-[var(--md-sys-color-outline-variant)] shrink-0 z-20">
@@ -388,16 +396,17 @@ export const TopBar: React.FC = () => {
         {viewMode === 'session' && activeStage !== 'none' && (
           <button
             type="button"
+            data-testid="drawer-toggle"
             onClick={() => setChatDrawerOpen(!chatDrawerOpen)}
             className={`hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border whitespace-nowrap transition-colors ${
               chatDrawerOpen
                 ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] border-[var(--md-sys-color-primary)]/40'
                 : 'bg-[var(--md-sys-color-surface-container-low)] text-[var(--md-sys-color-on-surface)] border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]'
             }`}
-            title="展开/收起对话抽屉"
+            title={`${chatDrawerOpen ? '收起' : '展开'}对话抽屉`}
           >
             <MessageSquare className="w-3.5 h-3.5" />
-            <span className="hidden lg:inline">{chatDrawerOpen ? '收起对话' : '对话抽屉'}</span>
+            <span className="hidden lg:inline">{drawerToggleLabel}</span>
           </button>
         )}
       </div>

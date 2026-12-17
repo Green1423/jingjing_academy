@@ -4,10 +4,9 @@ import { StepControlBar } from '@/components/StepControlBar';
 import { useAcademyStore } from '@/store/useAcademyStore';
 
 /**
- * The single bottom footer shared by every teaching stage.
- * Top row: Step controls. Bottom row: the lecturer's fixed narration text.
- * Because it is a real flex footer (not two unrelated overlays), the stage
- * gives up its height once and the two rows can never cover each other.
+ * The single bottom footer shared by every teaching stage, styled like one VN
+ * message panel: a top Step rail and the lecturer's narration box underneath
+ * live inside the same rounded surface, separated by a hairline divider.
  */
 export const StageFooter: React.FC = () => {
   const stepMode = useAcademyStore((s) => s.stepMode);
@@ -26,15 +25,17 @@ export const StageFooter: React.FC = () => {
   return (
     <footer
       data-testid="stage-footer"
-      className="no-print relative z-[60] w-full shrink-0 border-t border-[var(--md-sys-color-outline-variant)]/70 bg-[var(--md-sys-color-surface-container-lowest)]/95 px-2 md:px-4 py-2 md:py-3"
+      className="no-print relative z-[60] w-full shrink-0 px-2 md:px-4 py-2 md:py-3"
     >
-      <div className="mx-auto flex w-full max-w-[880px] flex-col items-center gap-2">
-        <StepControlBar embedded />
-        <NarrationDock
-          bubble={focusBubble}
-          isThinking={isThinking}
-          pending={Boolean(pendingQuestion)}
-        />
+      <div className="w-full">
+        <div className="flex w-full flex-col overflow-hidden rounded-3xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-high)]/95 shadow-2xl backdrop-blur-md">
+          <StepControlBar embedded />
+          <NarrationDock
+            bubble={focusBubble}
+            isThinking={isThinking}
+            pending={Boolean(pendingQuestion)}
+          />
+        </div>
       </div>
     </footer>
   );
