@@ -515,4 +515,37 @@ mod tests {
         assert!(read_session_state(&rt.session_state_dir, &other_key).is_none());
         let _ = std::fs::remove_dir_all(tmp);
     }
+
+    #[tokio::test]
+    async fn fork_session_state_snapshots_parent_context_and_isolates_child() {
+        let tmp = test_dir();
+        let (rt, doc) = make_runtime(&tmp);
+        let parent_key = session_turn_key(&doc.id, Some("main-session"));
+        let child_key = session_turn_key(&doc.id, Some("followup-branch"));
+        let original = rich_state(TeachingMode::CanvasStep);
+        rt.session_states
+            .write()
+            .await
+            .insert(parent_key.clone(), original.clone());
+
+        rt.fork_session_state(&doc.id, "main-session", "followup-branch")
+            .await
+            .expect("fork should clone the live parent state");
+        {
+            let mut states = rt.session_states.write().await;
+            let child = states.get_mut(&child_key).expect("child state exists");
+            assert_eq!(child.history.len(), original.history.len());
+            child.history.push(Message::user("只属于追问分支的新消息"));
+        }
+        let states = rt.session_states.read().await;
+        let parent = states.get(&parent_key).expect("parent remains present");
+        assert_eq!(parent.history.len(), original.history.len());
+        assert!(!parent
+            .history
+            .iter()
+            .any(|message| format!("{message:?}").contains("只属于追问分支的新消息")));
+        drop(states);
+        assert!(read_session_state(&rt.session_state_dir, &child_key).is_some());
+        let _ = std::fs::remove_dir_all(tmp);
+    }
 }

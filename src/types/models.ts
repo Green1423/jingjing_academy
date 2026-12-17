@@ -401,6 +401,9 @@ export interface SessionViewState {
   socraticModalOpen: boolean;
   pendingApproval?: CommandApprovalRequest | null;
   pendingQuestion?: AskUserRequest | null;
+  /** Set only on hidden follow-up fork sessions that belong to a Step mode mainline session. */
+  branchParentSessionId?: string | null;
+  branchParentStepIndex?: number | null;
 }
 
 export interface StudySession {

@@ -47,6 +47,9 @@ export const SocraticQuestionModal: React.FC = () => {
     setSocraticModalOpen,
     respondAskUser,
     sendPrompt,
+    sendStepFollowup,
+    stepMode,
+    activeStepIndex,
   } = useAcademyStore();
 
   const isAskUser = Boolean(pendingQuestion);
@@ -172,7 +175,11 @@ export const SocraticQuestionModal: React.FC = () => {
         const formatted = formatHandoverAnswersForPrompt(handoverTitle, items, drafts);
         setSocraticModalOpen(false);
         setDrafts({});
-        await sendPrompt(formatted, false, null);
+        if (stepMode && activeStepIndex > 0) {
+          await sendStepFollowup(formatted);
+        } else {
+          await sendPrompt(formatted, false, null);
+        }
       }
     } finally {
       setSubmitting(false);

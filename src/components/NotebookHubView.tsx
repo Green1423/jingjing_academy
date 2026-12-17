@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { ArrowDown } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import type { ComposerAttachment, StudySession } from '@/types/models';
+import { isStepBranchSession } from '@/utils/sessionBranches';
 import { UnifiedComposer } from '@/components/UnifiedComposer';
 import { StudyConciergeCard } from '@/components/StudyConciergeCard';
 import { HubHeader } from './hub/HubHeader';
@@ -64,7 +65,7 @@ export const NotebookHubView: React.FC = () => {
     const wanted = normalize(title);
     const existing =
       wanted.length >= 2
-        ? (doc.sessions ?? []).find((session) => {
+        ? (doc.sessions ?? []).filter((session) => !isStepBranchSession(session)).find((session) => {
             const current = normalize(session.title);
             return (
               current.length >= 2 &&
@@ -148,7 +149,8 @@ export const NotebookHubView: React.FC = () => {
     void deleteNotebook(doc.id);
   };
 
-  const sessions = doc.sessions ?? [];
+  // Step follow-up forks are private alternatives, not entries in the lesson list.
+  const sessions = (doc.sessions ?? []).filter((session) => !isStepBranchSession(session));
   const sources = doc.sources ?? [];
   const schedules = doc.schedules ?? [];
 

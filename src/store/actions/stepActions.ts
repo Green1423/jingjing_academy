@@ -4,13 +4,14 @@ import { conciergeTurnKey, sessionTurnKey, syncWorkingStageIntoSession } from '.
 import { normalizeMathBoard } from '@/utils/mathboard/spec';
 import { patchSessionViewState } from '../sessionViewState';
 import { getActiveStage, isGraphStepStage, isStepCompletedNow } from '@/utils/stepFlow';
+import { sessionBranchParentId } from '@/utils/sessionBranches';
 import type { AcademyStore } from '../types';
 import type { StoreActionContext } from '../actionContext';
 
 export const createStepActions = ({ set, get }: StoreActionContext): Pick<
   AcademyStore,
   | 'setAutoAdvanceStep'
-  | 'applyPrefetchRecord'
+  | 'applyStepCandidate'
   | 'setAutoAdvanceCountdownSec'
   | 'setAutoCompleteSteps'
   | 'enterStepMode'
@@ -18,9 +19,9 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
   | 'jumpToStep'
   | 'stopGeneration'
 > => ({
-  applyPrefetchRecord: (update) => {
+  applyStepCandidate: (update) => {
     set((s) => {
-      const current = s.prefetchPreview;
+      const current = s.stepCandidate;
       if (
         current &&
         current.notebookId === update.notebookId &&
@@ -32,7 +33,7 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
       const isCurrentView =
         update.notebookId === s.doc.id && update.sessionId === s.activeSessionId;
       if (!isCurrentView) {
-        // Terminal events may still retire our own stale preview after switching
+        // Terminal events may still retire our own stale candidate after switching
         // away from the session that started it.
         if (
           (update.state === 'discarded' || update.state === 'consumed') &&
@@ -41,7 +42,7 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
           current.sessionId === update.sessionId &&
           current.jobId === update.jobId
         ) {
-          return { prefetchPreview: null };
+          return { stepCandidate: null };
         }
         return {};
       }
@@ -52,15 +53,17 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
           current.sessionId === update.sessionId &&
           current.jobId === update.jobId
         ) {
-          return { prefetchPreview: null };
+          return { stepCandidate: null };
         }
         // Never let a late terminal event for an older job clear a newer preview.
         if (!current || current.jobId <= update.jobId) {
-          return { prefetchPreview: null };
+          return { stepCandidate: null };
         }
         return {};
       }
-      return { prefetchPreview: { ...update, receivedAt: Date.now() } };
+      // Only a fully committed next Step becomes visible, and only as metadata.
+      if (update.state !== 'ready') return {};
+      return { stepCandidate: { ...update, receivedAt: Date.now() } };
     });
   },
   setAutoAdvanceStep: (enabled) => {
@@ -174,7 +177,17 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
     }));
   },
 
-  exitStepMode: () => {
+  exitStepMode: async () => {
+    const before = get();
+    const activeSession = (before.doc.sessions ?? []).find(
+      (session) => session.id === before.activeSessionId,
+    );
+    const parentId = sessionBranchParentId(activeSession);
+    if (parentId) {
+      // Exiting Step mode always returns to the full mainline conversation,
+      // never to the hidden follow-up fork that happens to be active.
+      await before.openSession(parentId, { preserveChrome: true });
+    }
     get().stopSpeaking();
     set((s) => ({
       stepMode: false,

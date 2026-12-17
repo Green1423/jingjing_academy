@@ -1,7 +1,7 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：1.1.0-rc2（`package.json` / `tauri.conf.json` / Cargo workspace 三处一致；接手基线版本 0.1.11）
-> 生成日期：2026-12-15；最近更新：2026-12-16（§30：1.1.0-rc2 修复 CSP 下函数不绘制与 Step 缺鲸鱼娘）
+> 当前版本：1.1.1-alpha（`package.json` / `tauri.conf.json` / Cargo workspace / `Cargo.lock` 一致；接手基线版本 0.1.11）
+> 生成日期：2026-12-15；最近更新：2026-12-17（§34：1.1.1-alpha Step 静默预取候选、真正隔离的追问分支）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
 > 依据：源码通读 + 本机实际构建/测试验证；未做真机 UI、Android 安装包和真实模型调用的端到端验证。
@@ -1667,12 +1667,77 @@ cargo +stable-x86_64-pc-windows-gnu test --workspace --locked
 - Linux ARM64：`release/JingjingAcademy_1.1.0_arm64.deb`，**17,832,138 bytes**，SHA-256 `4a27ce8724a114938f000a1733e064cd35e95f67a87f6c8625fa704e544245cf`；WSL 构建 exit 0，Version 1.1.0 / arm64。
 - Android：`release/鲸鲸大学堂_1.1.0_arm64.apk`，**83,196,262 bytes**，SHA-256 `7253a33dd31bc81485b13545e133ac8aa44c04c035b8185c619914a320abbbf3`；release 签名与上述证书/版本校验通过。
 - 源码状态：`src-tauri/Cargo.toml` 根仍 `crate-type=["rlib"]`、`tauri features=[]`（Android 构建时临时 staticlib/cdylib/rlib，finally 还原）；`src-tauri/gen/android/keystore.properties` 保持 gitignored 正式签名配置；`src-tauri/vendor/android/libffi/` 是新纳入版本控制的 arm64 静态库+许可+来源说明；`.tmp/`、`release/` 不提交。构建 Android 必须保证 `ANDROID_HOME` 可定位 NDK（本机构建用 `C:\Users\wkr56\AppData\Local\Android\Sdk\ndk\28.2.13676358` 与 `NDK_HOME`）。
-## 附录 A：Tauri 命令清单（49 个，`src-tauri/src/lib.rs`）
+
+## 34. 1.1.1-alpha：Step 展示与追问分支重构（2026-12-17）
+
+### 34.1 用户要求与最终语义
+
+- **写完再展示**：预取 `running` 时的思考、工具调用、正文一律不给用户看；预取完成前 Step 栏不能出现下一 Step，抽屉里不能有「后台预取」半成品。
+- **完成候选进 Step 栏**：用户正在看 Step 5 时，后台若已完成 Step 6，Step 栏出现可点击的第 6 个圆点（`Step 6 · 已预生成，点击进入`），但**不自动切换、不展示 Step 6 内容**；用户点该圆点或「下一步」时才消费预取并进入 Step 6，随后才可继续预取 Step 7。
+- **Step 模式只看追问**：Step 模式打开时，对话抽屉（移动端为对话面板）不显示主线聊天记录，只显示当前 Step 的追问分支；用户在该 Step 从对话抽屉、对话面板、Step 条「打断提问」或苏格拉底/交接回答发出的消息，都进入当前 Step 的分支会话。
+- **多追问分支**：一个 Step 可有多条追问分支；用抽屉顶部分支标签切换；用户可在分支里继续追问、修改分支的画布/导图/数学画板/笔记并保留；**退出 Step 模式 → 回到主线并展示完整主线对话**。
+
+### 34.2 静默预取与 Step 候选
+
+- `kernel-runtime/src/prefetch.rs`：`PrefetchUpdate` 现在只含 `jobId/turnKey/notebookId/sessionId/baseCanvasRev/nextStepNumber/state/prompt`；删除 `PrefetchToolRecord` 以及 `reasoning/text/tools` 三个半成品字段。删除所有运行中快照（初始 `running`、每轮模型后、每个工具后），只在完整提交并存入 `prefetch_slot` 后发 `ready`，另外仅发 `discarded`/`consumed` 生命周期事件。思考/工具正文仍保留在 Rust 私有 `PrefetchBuffer` 中，等用户真正消费时再连同 `recorded_events` 完整重放。
+- 前端 `src/types/prefetch.ts` 的 `StepCandidate` 只是 `PrefetchUpdate + receivedAt`；store 字段由 `prefetchPreview` 改名 `stepCandidate`，action 改 `applyStepCandidate`。删除 `PrefetchDrawerRecord.tsx` 与其抽屉渲染；`ChatRecordParts` 仍供正式对话记录使用。
+- `StepAutoController` 监听 `prefetch-record` 只更新候选（当前 notebook/session 匹配、jobId 单调、终态清空）；组件卸载/切 notebook/session/view 清候选。预取、TTS 自动推进、一键全图在 `isStepBranchSession(activeSession)` 为真时直接跳过（分支自己不发起预取或自动推进）。
+- `StepControlBar` 新增候选可见判定：主线、当前正处 frontier Step、`doc.revision` 与候选 base revision 相同、turnKey/session 匹配、`nextStepNumber === doc.steps.length + 1` 才显示第 N+1 个节点。节点标题/样式与正式 Step 区分（虚线边，`Step N · 已预生成，点击进入`）；点击走 `sendPrompt(candidate.prompt, true, null)`，与按「下一步」相同，经 `try_apply_prefetched_turn` 消费并重放。生成中按「下一步」的合流等待、revision/session/prompt 不匹配失效等既有逻辑不变。
+- 编辑、切 Step 会话/舞台/分支后，旧候选由后端 discarded 或前端视图切换清理；切到追问分支会让主线预取因 view change 失效，返回主线后由 `StepAutoController` 重新预取（alpha 不跨分支保留候选）。
+
+### 34.3 追问分支：隐藏 fork 会话，而不是 prompt 标签
+
+- 废弃 1.1.0 的「同一 turn_key + prompt 提示 + `activeBranchStep` 标签」伪分支；新分支是真实独立的隐藏 `StudySession`，与主线会话并列保存在 `doc.sessions`，归属元数据放在 `StudySession.viewState` 的可选字段 `branchParentSessionId`/`branchParentStepIndex`（Rust 侧 `view_state: Option<serde_json::Value>` 原样持久化，无需改 Rust session 模型；`withSessionViewState` 捕获视图时保留这两个字段，`patchSessionViewState` 以原值为底）。辅助函数在 `src/utils/sessionBranches.ts`。
+- 新 `src/store/actions/branchActions.ts`：
+  - `createStepBranch()`：先 flush 当前工作副本，从**主线会话**（不是当前分支）的 `stageData` 深拷贝画布/导图/数学画板/笔记/Steps；过滤 `steps.stepIndex <= 当前 Step`，避免 `resolveSessionViewState` 把支线自动跳到主线未来 Step；`messages: []`（抽屉只显示分支自己的追问）；`viewState` 继承当前 Step/焦点并清除 handover/pending；`title: 追问 N`（按同一主线 Step 的分支数编号）；生成 `br-...` id 并调用新 Tauri 命令 `fork_session_state`。
+  - `switchStepBranch(branchId)`：只允许切到分支；`openSession(..., {preserveChrome:true})` 保留桌面抽屉开合/移动端当前 pane，不因切分支把用户刚打开的抽屉关掉。
+  - `sendStepFollowup(prompt, attachments)`：Step 模式统一入口；主线时先自动创建分支再发送，分支中直接追加当前分支；`sendPrompt` 始终显式传 `branchStep=当前 Step`（后端仍用 `branch_parent_step` 注入分支提示并标 `branchLabel`）。
+- 后端 `fork_session_state(notebook_id,parent_session_id,child_session_id)`（`src-tauri/src/lib.rs` + `kernel-runtime/src/sessions.rs`）：在分支创建时把主线 `SessionConversationState`（完整 history、committed prompt、技能/模式缓存等）克隆到子会话自己的 `session:<notebook>:<child>` turn_key 并落盘 `session_states`；按 memory → 已落盘 state → 用主线持久化消息 legacy hydrate 的次序取父状态。此后子会话的 `run_turn` 只读写自己的 state 与消息。分支 stage/session 的保存把助手与工具消息写入子会话，主线 `messages`/`stageData` 不动；刷新、切分支后仍独立存在。
+- `run_turn` 的分支护栏：`branch_parent_step.is_some()` 时，直接构造 `ToolOutcome` 拒绝 `commit_step` 与 `handover_control`（`Error: BRANCH_CANNOT_ADVANCE`，不结束 turn），其余画布/导图/数学/笔记修改工具照常执行（满足「允许更改」）；分支提示词改为「独立追问分支，可在本分支画布/笔记里修改，但不要 commit_step/推进主线或交接」。`try_apply_prefetched_turn` 原本就只对 `branch_parent_step.is_none()` 生效，分支不会消费主线预取。
+- UI：
+  - 新 `StepBranchSwitcher.tsx` 挂在桌面 `ChatDrawer` 与移动 `InlineSessionChat` 的 Step 模式顶部；显示 `Step N · 追问分支`、现有分支 chips、`＋ 新分支`、以及「画布与对话互相隔离」说明。`isRunning/isThinking` 时禁止新建/切换（当前 chip 可点但 no-op）。
+  - Step 模式且当前在主线时，抽屉/移动对话面板隐藏 `chatItems`，只显示空状态「当前只看追问分支，发送问题自动新建」；在分支时 `chatItems` 已由 `openSession` 换为该分支的 `messages`，只显示该分支追问（包括其正式/已定稿的工具/思考记录）。普通退出 Step 模式后 `chatItems` 恢复当前 active mainline 的全量记录。
+  - 输入路由覆盖：`ChatDrawer` 提交与建议按钮、`InlineSessionChat` 提交与建议按钮、`StepControlBar` 打断提问/苏格拉底回答/结课建议、`SocraticQuestionModal` 的 handover 回答（Step 模式且有 Step 时）统一走 `sendStepFollowup`。`activeBranchStep` 旧 store 字段仍保留给旧持久化消息标签做兼容但不再决定抽屉标题/可见性。
+  - Step 导航（`StepControlBar`）：分支中按下一步/上一步/Step 节点/一键全图会先 `ensureMainline()` 经 `openSession(parent,{preserveChrome:true})` 回主线再执行；分支内没有自动推进/TTS 自动读/自动完成。`exitStepMode` 改为 async：若当前是分支先 `openSession(parent,{preserveChrome:true})`，再清 `stepMode` 与视图并 patch 主线 `viewState`，所以抽屉保持打开显示完整主线。
+  - `NotebookHubView` 的会话列表/`startOrOpenSession` 与 `Sidebar` 嵌套会话列表过滤隐藏分支；`deleteSession` 删除主线时级联删除其分支会话并逐个 `api.clearSessionState`，关联 exam/schedule 用 doomed 集合过滤；分支不出现在会话列表，也无独立删除/重命名 UI（alpha 边界）。
+
+### 34.4 测试与构建（本轮）
+
+- Rust：`cargo check --workspace --locked --tests` 0 warning；`cargo test --workspace --locked` **150 passed / 2 ignored**（比 1.1.0 的 148 passed 增加 2 个：`prefetch::tests::prefetch_lifecycle_event_is_metadata_only` 与 `session_state_store::tests::fork_session_state_snapshots_parent_context_and_isolates_child`）；本轮 Windows 测试需把 `TEMP`/`TMP` 指到可写 `.tmp`（见 AGENTS）。
+- 前端：`pnpm exec tsc --noEmit`、`pnpm build` exit 0；Vite 的 jsxgraph eval/CSP 与 chunk size warning 是既有非阻塞项。
+- 浏览器 store/UI 回归（`.tmp/step-branch-regression.mjs`、`.tmp/step-followup-routing.mjs`、`.tmp/step-ui-regression.mjs`，Playwright + Vite dev）：分支创建只复制到当前 Step 的 steps、branch messages 从 0 开始、主线 messages/stage 不被改、退出回主线 chatItems 为 2 条主线消息且 `stepMode=false`；同一 Step 第二条分支为「追问 2」，切回分支 1 仍见其改写步骤和 1 条分支消息；`sendStepFollowup` 第一次自动新建、第二次复用同一分支并都传 `branchStep=2`；候选 store 只接受 ready 元数据、旧 job 终态不误清/清空正确；真实 React 渲染中主干时 `step-branch-switcher` 出现且主线消息不在抽屉、点「新分支」出现 chip、候选 Step 节点标题为 `Step 3 · 已预生成，点击进入` 且点击传 `(prompt,true,null)`。这些脚本在 `.tmp`（不提交）。
+- 真机与最终产物：见 §34.5（构建/安装后回填）。
+
+### 34.5 1.1.1-alpha 最终构建、平板实测与产物（2026-12-17）
+
+- 版本：`package.json` / `src-tauri/tauri.conf.json` / `src-tauri/Cargo.toml` workspace / `Cargo.lock` 全部 **1.1.1-alpha**；Android `versionCode=1001002`（高于 1.1.0 的 1001001）。
+- Windows：`pnpm tauri build --no-bundle` exit 0（`.tmp/win-build-111alpha.log`），exe 原样 49,796,640 B；`release/win-ready-1.1.1-alpha/`（exe + WebView2Loader.dll + 使用说明.txt，使用说明已改 1.1.1-alpha 内容，目录/文件显式 ACL + **Medium integrity**）；启动 smoke：`MainWindowTitle=鲸鲸大学堂`、`Responding=True`，随后已停止测试进程。没有在工作区 release 根直接运行 exe（沿用 §21 低完整性约束）。
+  - `release/鲸鲸大学堂_1.1.1-alpha_x64_portable.zip` — **19,363,802 bytes**，SHA-256 `105906c2f3b631103b9d7a9393a7be830e672d2f4681b3cf08a0b0bc4d6f5f43`。
+  - `release/win-ready-1.1.1-alpha/鲸鲸大学堂.exe` — **49,796,640 bytes**，SHA-256 `04fc7f632e2611f4d40853933efd556c7cd72edb14e6b76f1cc32e17a8dcca0c`；同目录 WebView2Loader.dll 160,880 B（SHA-256 `86545b66cdb0603bc26b626fb9ad610cb6e71f28d468f5ea66df23b03dda96d5`），使用说明.txt 2,811 B。
+- Linux ARM64：WSL `JingjingBuild` 的 `.tmp/wsl-linux-build.sh`（rsync + `pnpm install --frozen-lockfile` + `pnpm tauri build --target aarch64-unknown-linux-gnu --bundles deb --config tauri.linux-build.json`）exit 0（`.tmp/wsl-linux-build-111alpha.log`）；`dpkg-deb -I` 确认 `Package: jingjing-academy` / `Version: 1.1.1-alpha` / `Architecture: arm64`。
+  - `release/JingjingAcademy_1.1.1-alpha_arm64.deb` — **17,871,504 bytes**，SHA-256 `b798ad5327ec95f7a6ff8a9c7cd606587f2e81d5ea423d9768f0c1c8d9dff666`。仅做 WSL 交叉构建与包元数据校验，未在 Linux 实机运行。
+- Android：临时把根包 crate-type 扩为 staticlib/cdylib/rlib 并给 tauri 临时加 devtools（仅 release-signed 诊断包，供平板 CDP）→ 真机测完后还原 `crate-type=["rlib"]`、`tauri features=[]` 并 **`cargo clean --release --target aarch64-linux-android`** 全量重编最终包（`.tmp/android-build-111alpha-final3.log`；cargo tree 已确认无 devtools 特征）；`src-tauri/gen/android/app/tauri.properties` 留在 1.1.1-alpha / 1001002。
+  - `release/鲸鲸大学堂_1.1.1-alpha_arm64.apk` — **83,276,694 bytes**，SHA-256 `11d25610a2774278a4ea07190edaec917f6668ccae75571717dab255ba539cd3`；aapt2 `package name=com.jingjing.academy versionName=1.1.1-alpha versionCode=1001002 / native-code=arm64-v8a`；apksigner v2 verified，DN `CN=Jingjing Academy, OU=Release, O=Jingjing Academy, L=Hangzhou, ST=Zhejiang, C=CN`，证书 SHA-256 `09:60:97:20:BE:96:FF:6A:3A:99:4D:C6:A7:E5:C3:97:8D:32:2F:3D:D2:93:A6:35:FE:ED:DD:00:C1:82:8C:75`。
+- **真机实测（平板 407a2949，Android 17，1365×799 WebView；DeepSeek V4.1 Flash 1214/Max；release-signed 诊断包临时 devtools，用户数据保留）**：
+  1. 在新的临时笔记本「111alpha-Step验证」新建空白画布并进入 Step 讲解；主对话发送「请用简单例子一步步讲『极限的直观定义』，先只讲第一小步…commit_step 暂停」。约 20 s 生成 Step 1；约 32.5 s 后轮询出现 `Step 2 · 已预生成，点击进入` 圆点（`Step 1` 仍为当前步）。全程轮询 `document.body.innerText.includes('后台预取') === false`；Step 2 生成中/候选出现前抽屉无半成品，当前 step 仍 `Step 1 / 1`。
+  2. 候选 ready 时打开抽屉：只有 `Step 1 · 追问`、`Step 1 · 追问分支` 和空状态「当前只看追问分支…」，不包含主线 prompt 文本。点击候选圆点后 **681 ms** 内节点变为「回到 Step 2 快照」、TopBar 变 `Step 2 / 2`，抽屉自动变 `Step 2 · 追问分支`（全程`step-branch-switcher` 存在、主线聊天不显示）。
+  3. 在 Step 2 抽屉输入并发送第一条追问 → 自动出现「追问 1」chip（未出现「创建追问分支失败」），约 10.5 s 后该分支收到上下文相关的完整回答（种子主线 history 生效）；抽屉只显示这 1 问 1 答。再点「新分支」出现 `追问 2`（活跃、0 消息），发送第二问约 3 s 得到回答；点 `追问 1` chip 切回，消息恢复为第一条分支的 1 问 1 答（分支消息/内容隔离）。
+  4. 点「退出讲解」→ 回到主线 `111alpha Step 验证` 画布舞台，`step-branch-switcher` 消失，抽屉恢复显示 5 条主线消息（原 prompt + Step1/2 生成过程），不包含分支追问。Hub 学习会话显示 `1`（仅主线；两个隐藏分支未列出）。
+  5. 测试结束后用 UI 删除临时笔记本「111alpha-Step验证」并确认删除按钮/刷新 DOM 无残留，回到「线性代数」Hub；未动用户线性代数笔记/会话。最终 clean rebuild APK 已重新安装成功（同签名/1001002），启动进程正常。
+  - 备注：本轮真机验证了候选出现/点击、分支自动创建/读取主线上下文/回答/切换/退出回主线；画布修改隔离和分支上下文 fork 隔离另有 §34.4 的浏览器 store 测试与 Rust `fork_session_state` 单测覆盖。
+
+### 34.6 已知边界（alpha）
+
+- 分支隔离仅覆盖 `StudySession.stageData`（画布/导图/数学画板/Step/笔记等）与 `messages`/模型 `SessionConversationState`；笔记本级 `sources/topics/focusLessons/schedules/examPapers` 等集合仍与主线共享。若后续要求这些也按分支隔离，需要单独的 notebook-collection fork。
+- 切到追问分支会改变 activeSession/view，后端按既有 epoch 规则丢弃主线预取候选；返回主线后重新预取，候选不会跨分支保留。分支内不发起预取、也不自动推进。
+- 暂无分支重命名/删除 UI；分支数量/标题号按同一主线 Step 依次递增；删除主线会级联清理隐藏分支和状态文件。`activeBranchStep` 旧字段仍仅为旧消息标签兼容存在，不应作为新分支依据。
+
+## 附录 A：Tauri 命令清单（52 个，`src-tauri/src/lib.rs`）
 
 - 认证/Provider（14）：`get_auth_status`、`set_api_key`、`set_dsh_compat`、`set_opencode_base_url`、`start_deepseek_sign_in`、`cancel_deepseek_sign_in`、`sign_out_deepseek`、`test_provider_connection`、`test_web_search`、`list_models`、`probe_provider_models`、`list_custom_providers`、`upsert_custom_provider`、`delete_custom_provider`
 - 运行时配置/遥测（3）：`get_runtime_config`、`get_telemetry`、`update_runtime_config`
-- Vault/资料（12）：`list_notebooks`、`load_notebook`、`create_notebook`、`delete_notebook`、`save_document`、`get_vault_path`、`list_skills`、`extract_uploaded_file`、`load_study_material_view`、`save_study_material_annotations`、`import_study_files`、`save_uploaded_study_material`
-- Agent/会话（11）：`run_agent_turn`、`run_concierge_turn`、`cancel_agent_turn`、`reset_conversation`、`compact_session`、`clear_session_state`、`ask_region_pin`、`set_permission_preset`、`resolve_command_approval`、`resolve_ask_user`、`resolve_visual_inspect`
+- Vault/资料（13）：`list_notebooks`、`load_notebook`、`create_notebook`、`delete_notebook`、`save_document`、`get_vault_path`、`list_skills`、`extract_uploaded_file`、`load_study_material_view`、`save_study_material_annotations`、`delete_study_material`、`import_study_files`、`save_uploaded_study_material`
+- Agent/会话（13）：`run_agent_turn`、`prefetch_next_step`、`run_concierge_turn`、`cancel_agent_turn`、`reset_conversation`、`compact_session`、`clear_session_state`、`fork_session_state`、`ask_region_pin`、`set_permission_preset`、`resolve_command_approval`、`resolve_ask_user`、`resolve_visual_inspect`
 - 语音（6）：`get_speech_config`、`update_speech_config`、`get_speech_cache_stats`、`clear_speech_cache`、`transcribe_audio`、`synthesize_speech`
 - 导出/笔记本归档（3）：`export_artifact`、`export_notebook_file`、`import_notebook_file`
 

@@ -12,6 +12,7 @@ import {
   isGraphStepStage,
   isStepCompletedNow,
 } from '@/utils/stepFlow';
+import { isStepBranchSession } from '@/utils/sessionBranches';
 
 /**
  * Headless controller that powers:
@@ -48,6 +49,9 @@ export const StepAutoController: React.FC = () => {
     speakText,
     setAutoAdvanceCountdownSec,
   } = useAcademyStore();
+  const activeSessionIsBranch = isStepBranchSession(
+    (doc.sessions ?? []).find((session) => session.id === activeSessionId),
+  );
 
   const lastHandledKeyRef = useRef<string>('');
   const prevAutoAdvanceRef = useRef(false);
@@ -59,9 +63,9 @@ export const StepAutoController: React.FC = () => {
     stage: string | null;
   }>({ phase: 'idle', baselineSteps: 0, sessionId: null, stage: null });
 
-  // Backend speculative prefetch emits drawer-facing snapshots. Keep the
-  // listener mounted for the whole session so thinking/tool/text records are
-  // visible in the conversation drawer while the user is still reading Step N.
+  // The prefetch job is a silent writer. It only tells the UI that a complete
+  // next Step is ready (metadata, never reasoning/tools/prose) so the Step bar
+  // can show the candidate node.
   useEffect(() => {
     if (!api.isTauriRuntime()) return;
     let disposed = false;
@@ -71,7 +75,7 @@ export const StepAutoController: React.FC = () => {
         if (disposed) return;
         try {
           const off = await listen<PrefetchUpdate>('prefetch-record', (event) => {
-            useAcademyStore.getState().applyPrefetchRecord(event.payload);
+            useAcademyStore.getState().applyStepCandidate(event.payload);
           });
           if (disposed) off();
           else unlisten = off;
@@ -90,9 +94,9 @@ export const StepAutoController: React.FC = () => {
   // Never let a stale ready record resurface if the user left the session while
   // the listener was unmounted and missed the backend's discarded event.
   useEffect(() => {
-    useAcademyStore.setState({ prefetchPreview: null });
+    useAcademyStore.setState({ stepCandidate: null });
     return () => {
-      useAcademyStore.setState({ prefetchPreview: null });
+      useAcademyStore.setState({ stepCandidate: null });
     };
   }, [doc.id, activeSessionId, viewMode]);
 
@@ -132,7 +136,8 @@ export const StepAutoController: React.FC = () => {
       isThinking ||
       !stripCompanionTags(focusBubble) ||
       pendingQuestion ||
-      pendingApproval
+      pendingApproval ||
+      activeSessionIsBranch
     ) {
       setAutoAdvanceCountdownSec(null);
       return;
@@ -173,7 +178,8 @@ export const StepAutoController: React.FC = () => {
         st.handoverActive ||
         st.pendingQuestion ||
         st.pendingApproval ||
-        st.viewMode !== 'session'
+        st.viewMode !== 'session' ||
+        isStepBranchSession(st.doc.sessions?.find((session) => session.id === st.activeSessionId))
       ) {
         return;
       }
@@ -270,6 +276,7 @@ export const StepAutoController: React.FC = () => {
     autoAdvanceStep,
     autoCompleteSteps,
     slideAutoAdvanceAllowed,
+    activeSessionIsBranch,
     speakText,
     setAutoAdvanceCountdownSec,
   ]);
@@ -308,6 +315,10 @@ export const StepAutoController: React.FC = () => {
     }
     if (activeSessionId !== loop.sessionId || activeStage !== loop.stage) {
       stopLoop('舞台或会话已切换，已停止「一键完成全图」');
+      return;
+    }
+    if (activeSessionIsBranch) {
+      stopLoop('已进入追问分支，已停止「一键完成全图」');
       return;
     }
     if (!isGraphStepStage(activeStage)) {
@@ -363,6 +374,7 @@ export const StepAutoController: React.FC = () => {
     isThinking,
     activeStepIndex,
     doc.steps.length,
+    activeSessionIsBranch,
   ]);
 
   // Speculative next-Step generation driven by what the learner is actually viewing:
@@ -380,7 +392,8 @@ export const StepAutoController: React.FC = () => {
       isThinking ||
       handoverActive ||
       pendingQuestion ||
-      pendingApproval
+      pendingApproval ||
+      activeSessionIsBranch
     ) {
       return;
     }
@@ -396,6 +409,7 @@ export const StepAutoController: React.FC = () => {
       live.handoverActive ||
       live.pendingQuestion ||
       live.pendingApproval ||
+      isStepBranchSession(live.doc.sessions?.find((s) => s.id === live.activeSessionId)) ||
       !live.stepMode
     ) {
       return;
@@ -428,6 +442,7 @@ export const StepAutoController: React.FC = () => {
     stepMode,
     autoCompleteSteps,
     prefetchHold,
+    activeSessionIsBranch,
     isRunning,
     isThinking,
     handoverActive,

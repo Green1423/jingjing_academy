@@ -9,7 +9,10 @@ use futures_util::StreamExt;
 use kernel_llm::types::*;
 use kernel_prompt::PromptAssembler;
 use kernel_skills::SkillRegistry;
-use kernel_tools::{AskUserRequest, CommandApprovalRequest, StudyToolContext, StudyUiEffect, SwarmUpdateEvent};
+use kernel_tools::{
+    AskUserRequest, CommandApprovalRequest, StudyToolContext, StudyUiEffect, SwarmUpdateEvent,
+    ToolOutcome,
+};
 use kernel_vault::{SessionMessage, StageKind, TeachingMode};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -80,7 +83,7 @@ impl AcademyRuntime {
                 name: "mode:branch".into(),
                 order: 500,
                 text: format!(
-                    "当前处于 Step {parent_step} 的非线性分支追问（Step {parent_step}.1）。请直接精炼回答用户卡点（附公式推导），不要推进主线 Step。"
+                    "当前处于 Step {parent_step} 的独立追问分支。请直接精炼回答用户卡点（附公式推导），可在本分支的画布或笔记里修改；不要 commit_step、推进主线 Step 或交接主线。"
                 ),
                 interpolate: false,
                 complete: false,
@@ -549,10 +552,27 @@ impl AcademyRuntime {
                     }
                     continue;
                 }
-                let outcome = self
-                    .tools
-                    .execute_one_allowed(&tc_id, &tc_name, &tc_args, &tool_ctx, current_mode)
-                    .await;
+                let branch_blocks_step =
+                    branch_parent_step.is_some() && matches!(tc_name.as_str(), "commit_step" | "handover_control");
+                let outcome = if branch_blocks_step {
+                    ToolOutcome {
+                        tool_call_id: tc_id.clone(),
+                        tool_name: tc_name.clone(),
+                        content: format!(
+                            "Error: BRANCH_CANNOT_ADVANCE — Step {} 的追问分支允许修改画布/笔记，但不能提交新 Step 或交接主线。请直接完成本次追问回答。",
+                            branch_parent_step.unwrap_or(0)
+                        ),
+                        is_error: true,
+                        concludes_turn: false,
+                        suppress_prefetch: false,
+                        lesson_completed: false,
+                        ui_effect: None,
+                    }
+                } else {
+                    self.tools
+                        .execute_one_allowed(&tc_id, &tc_name, &tc_args, &tool_ctx, current_mode)
+                        .await
+                };
                 if !outcome.is_error {
                     executed_for_visual.push((tc_name.clone(), tc_args.clone()));
                 }

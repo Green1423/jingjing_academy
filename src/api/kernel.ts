@@ -246,6 +246,20 @@ export async function clearSessionState(notebookId: string, sessionId: string): 
   await invoke('clear_session_state', { notebookId, sessionId });
 }
 
+/** Fork the internal model context for a Step follow-up branch (snapshot at fork time). */
+export async function forkSessionState(
+  notebookId: string,
+  parentSessionId: string,
+  childSessionId: string,
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke('fork_session_state', {
+    notebookId,
+    parentSessionId,
+    childSessionId,
+  });
+}
+
 export async function resetConversation(): Promise<void> {
   if (!isTauriRuntime()) return;
   await invoke('reset_conversation');

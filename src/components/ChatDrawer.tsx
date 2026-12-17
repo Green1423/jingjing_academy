@@ -16,8 +16,11 @@ import { SessionArtifactsBar } from '@/components/SessionArtifactsBar';
 import { isChatRetryLabel } from '@/utils/retry';
 import { timelineToolRowIds } from '@/utils/messageTimeline';
 import { ChatReasoningBlock, ChatToolRow } from '@/components/ChatRecordParts';
-import { PrefetchDrawerRecord } from '@/components/PrefetchDrawerRecord';
-import type { ComposerAttachment } from '@/types/models';
+import { StepBranchSwitcher } from '@/components/StepBranchSwitcher';
+import { sessionBranchParentId } from '@/utils/sessionBranches';
+import type { ChatDrawerItem, ComposerAttachment } from '@/types/models';
+
+const EMPTY_CHAT_ITEMS: ChatDrawerItem[] = [];
 
 /**
  * Collapsible right-side traditional AI conversation drawer.
@@ -35,7 +38,6 @@ export const ChatDrawer: React.FC = () => {
     sendPrompt,
     stopGeneration,
     compactNow,
-    activeBranchStep,
     stepMode,
     activeStepIndex,
     retryPrompt,
@@ -43,21 +45,19 @@ export const ChatDrawer: React.FC = () => {
     retryLastAction,
     activeSessionId,
     lessonNarrationPending,
-    prefetchPreview,
+    sendStepFollowup,
     doc,
   } = useAcademyStore();
 
   const [input, setInput] = useState('');
   const [expandedReasoning, setExpandedReasoning] = useState<Record<string, boolean>>({});
   const [showScrollDown, setShowScrollDown] = useState(false);
-  const timelineRowIds = timelineToolRowIds(chatItems);
-  const activePrefetchPreview =
-    prefetchPreview &&
-    prefetchPreview.notebookId === doc.id &&
-    prefetchPreview.sessionId === activeSessionId &&
-    (prefetchPreview.state === 'running' || prefetchPreview.state === 'ready')
-      ? prefetchPreview
-      : null;
+  const activeSession = (doc.sessions ?? []).find((session) => session.id === activeSessionId);
+  const activeBranchParent = sessionBranchParentId(activeSession);
+  const isStepFollowupMode = stepMode && activeStepIndex > 0;
+  const branchPickerEmpty = isStepFollowupMode && activeBranchParent === null;
+  const displayedItems = branchPickerEmpty ? EMPTY_CHAT_ITEMS : chatItems;
+  const timelineRowIds = timelineToolRowIds(displayedItems);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const autoFollowRef = useRef(true);
@@ -122,7 +122,7 @@ export const ChatDrawer: React.FC = () => {
         rafRef.current = null;
       }
     };
-  }, [chatItems, chatDrawerOpen, isThinking, prefetchPreview?.receivedAt]);
+  }, [displayedItems, chatDrawerOpen, isThinking]);
 
   if (!chatDrawerOpen) {
     // Sleek unobtrusive right-edge handle tab on desktop (mobile uses BottomNav 5th tab)
@@ -135,7 +135,7 @@ export const ChatDrawer: React.FC = () => {
       >
         <span className="text-jj-10">◀</span>
         <span className="[writing-mode:vertical-rl] tracking-widest">
-          {activeBranchStep ? `对话 · 分支 ${activeBranchStep}.1` : '对话抽屉'}
+          {isStepFollowupMode ? `Step ${Math.max(1, activeStepIndex)} · 追问` : '对话抽屉'}
         </span>
       </button>
     );
@@ -146,13 +146,11 @@ export const ChatDrawer: React.FC = () => {
     const text = input;
     setInput('');
     resumeAutoFollow();
-    await sendPrompt(
-      text,
-      false,
-      stepMode && activeStepIndex > 0 ? activeStepIndex : null,
-      undefined,
-      attachments,
-    );
+    if (isStepFollowupMode) {
+      await sendStepFollowup(text, attachments);
+    } else {
+      await sendPrompt(text, false, null, undefined, attachments);
+    }
   };
 
   return (
@@ -161,12 +159,14 @@ export const ChatDrawer: React.FC = () => {
       <div className="h-12 px-4 flex items-center justify-between border-b border-[var(--md-sys-color-outline-variant)]">
         <div className="flex items-center gap-2 min-w-0">
           <span className="text-jj-13-5 font-medium truncate">
-            {activeBranchStep ? `分支追问 · Step ${activeBranchStep}.1` : '对话与思考抽屉'}
+            {isStepFollowupMode
+              ? `Step ${Math.max(1, activeStepIndex)} · 追问`
+              : '对话与思考抽屉'}
           </span>
-          {activeBranchStep && (
+          {isStepFollowupMode && activeBranchParent && (
             <span className="px-2 py-0.5 rounded-full text-jj-10 bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-tertiary)] flex items-center gap-1">
               <GitBranch className="w-3 h-3" />
-              不污染主线
+              隔离分支
             </span>
           )}
         </div>
@@ -191,6 +191,8 @@ export const ChatDrawer: React.FC = () => {
         </div>
       </div>
 
+      {isStepFollowupMode && <StepBranchSwitcher />}
+
       {/* Messages Stream */}
       <div className="relative flex-1 min-h-0">
         <div
@@ -198,7 +200,21 @@ export const ChatDrawer: React.FC = () => {
           onScroll={handleScroll}
           className="h-full overflow-y-auto px-3.5 py-3 space-y-3"
         >
-        {chatItems.map((item) => {
+        {branchPickerEmpty && (
+          <div className="px-3 py-8 text-center text-jj-11-5 text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">
+            当前只看追问分支。
+            <br />
+            在下方输入问题会自动新建并进入一条 Step {Math.max(1, activeStepIndex)} 追问分支；退出 Step 后可看完整主线。
+          </div>
+        )}
+        {!branchPickerEmpty && displayedItems.length === 0 && (
+          <div className="px-3 py-8 text-center text-jj-11-5 text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">
+            这是 Step {Math.max(1, activeStepIndex)} 的一条追问分支。
+            <br />
+            可在这里继续追问或改动画布；主线与其它分支不会被修改。
+          </div>
+        )}
+        {displayedItems.map((item) => {
           if (item.role === 'tool') {
             if (timelineRowIds.has(item.id)) return null;
             return (
@@ -219,7 +235,7 @@ export const ChatDrawer: React.FC = () => {
                 data-ctx-msg-text={item.text}
                 className="flex flex-col items-end gap-1"
               >
-                {item.branchLabel && (
+                {item.branchLabel && !isStepFollowupMode && (
                   <span className="text-jj-10 text-[var(--md-sys-color-tertiary)] px-2">
                     <InlineMath text={item.branchLabel} />
                   </span>
@@ -378,7 +394,11 @@ export const ChatDrawer: React.FC = () => {
                           key={idx}
                           type="button"
                           disabled={isRunning}
-                          onClick={() => void sendPrompt(sug, false, null)}
+                          onClick={() =>
+                            void (isStepFollowupMode
+                              ? sendStepFollowup(sug)
+                              : sendPrompt(sug, false, null))
+                          }
                           className="px-2 py-0.5 rounded-full text-jj-10-5 bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-highest)] text-[var(--md-sys-color-on-surface)] border border-[var(--md-sys-color-outline-variant)] transition-colors disabled:opacity-50"
                         >
                           <InlineMath text={sug} />
@@ -391,9 +411,6 @@ export const ChatDrawer: React.FC = () => {
             </div>
           );
         })}
-        {activePrefetchPreview && (
-          <PrefetchDrawerRecord key={activePrefetchPreview.jobId} preview={activePrefetchPreview} />
-        )}
         <SwarmPanel compact />
           <div className="h-2" />
         </div>
@@ -424,8 +441,10 @@ export const ChatDrawer: React.FC = () => {
           compact
           showTelemetry={false}
           placeholder={
-            stepMode
-              ? `在 Step ${Math.max(1, activeStepIndex)} 分支追问...`
+            isStepFollowupMode
+              ? activeBranchParent
+                ? `继续追问 Step ${Math.max(1, activeStepIndex)}...`
+                : `输入问题，创建 Step ${Math.max(1, activeStepIndex)} 追问分支...`
             : '输入学习问题或指令，Enter 发送；用 + 添加附件/资料'
           }
         />

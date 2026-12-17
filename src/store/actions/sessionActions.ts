@@ -24,6 +24,7 @@ import {
   withSessionViewState,
 } from '../sessionViewState';
 import { stageToTeachingMode } from '@/utils/sessionArtifacts';
+import { sessionBranchParentId } from '@/utils/sessionBranches';
 import { createEmptyMathBoard, normalizeMathBoard } from '@/utils/mathboard/spec';
 import type { AcademyStore } from '../types';
 import type { StoreActionContext } from '../actionContext';
@@ -46,7 +47,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
 > => ({
   setMobileSessionPane: (mobileSessionPane) => set({ mobileSessionPane }),
 
-  openSession: async (sessionId) => {
+  openSession: async (sessionId, options) => {
     const before = get();
     const previousSessionId = before.activeSessionId;
     const previousViewState = previousSessionId ? captureSessionViewState(before) : null;
@@ -113,10 +114,14 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       activeSessionId: sess.id,
       activeTab: stageTab,
       chatItems: sess.messages.length > 0 ? sess.messages : [],
-      mobileSessionPane: sess.activeStage === 'none' ? 'chat' : 'stage',
+      mobileSessionPane: options?.preserveChrome
+        ? before.mobileSessionPane
+        : sess.activeStage === 'none'
+          ? 'chat'
+          : 'stage',
       activeStepIndex: restoredView.activeStepIndex,
       focusTargetCardId: restoredView.focusTargetCardId,
-      chatDrawerOpen: false,
+      chatDrawerOpen: options?.preserveChrome ? before.chatDrawerOpen : false,
       stepMode: restoredView.stepMode,
       prefetchHold: true,
       marqueeMode: false,
@@ -437,19 +442,32 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
 
   deleteSession: (sessionId) => {
     const nbId = get().doc.id;
-    const isCurrent = get().activeSessionId === sessionId;
+    const allSessions = get().doc.sessions ?? [];
+    const doomed = new Set([
+      sessionId,
+      ...allSessions
+        .filter((session) => sessionBranchParentId(session) === sessionId)
+        .map((session) => session.id),
+    ]);
+    const isCurrent = Boolean(get().activeSessionId && doomed.has(get().activeSessionId!));
     if (isCurrent) get().stopSpeaking();
-    void api.clearSessionState(nbId, sessionId);
+    for (const id of doomed) void api.clearSessionState(nbId, id);
     get().mutateDocument((d) => ({
       ...d,
       activeSessionId: isCurrent ? null : d.activeSessionId,
-      sessions: (d.sessions ?? []).filter((s) => s.id !== sessionId),
+      sessions: (d.sessions ?? []).filter((s) => !doomed.has(s.id)),
       // Session-owned artifacts live in notebook-level collections too. Remove
       // linked exam papers (试题集 / 错题 / 成绩) and scheduled tasks so deleting a
       // learning session does not leave orphaned exams or reminders behind.
-      examPapers: (d.examPapers ?? []).filter((paper) => paper.sourceSessionId !== sessionId),
-      ...(d.examPaper?.sourceSessionId === sessionId ? { examPaper: null } : {}),
-      schedules: (d.schedules ?? []).filter((task) => task.sourceSessionId !== sessionId),
+      examPapers: (d.examPapers ?? []).filter(
+        (paper) => !paper.sourceSessionId || !doomed.has(paper.sourceSessionId),
+      ),
+      ...(d.examPaper?.sourceSessionId && doomed.has(d.examPaper.sourceSessionId)
+        ? { examPaper: null }
+        : {}),
+      schedules: (d.schedules ?? []).filter(
+        (task) => !task.sourceSessionId || !doomed.has(task.sourceSessionId),
+      ),
       // If this was the active session, clear the working copy as well; otherwise
       // the deleted session's cards/notes/board would linger at document top level.
       ...(isCurrent

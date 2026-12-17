@@ -1,13 +1,11 @@
-export type PrefetchRecordState = 'running' | 'ready' | 'discarded' | 'consumed';
+export type PrefetchRecordState = 'ready' | 'discarded' | 'consumed';
 
-export interface PrefetchToolRecord {
-  id: string;
-  name: string;
-  content: string;
-  isError: boolean;
-}
-
-/** Drawer-visible snapshot emitted by the Rust speculative prefetch job. */
+/**
+ * Minimal lifecycle signal for a completed speculative next Step. Findings,
+ * reasoning, tool transcripts and half-generated prose never cross this boundary:
+ * the frontend only learns which Step is ready (and, after Next, that it was
+ * consumed). The full turn is replayed only when the user chooses to enter it.
+ */
 export interface PrefetchUpdate {
   jobId: number;
   turnKey: string;
@@ -17,11 +15,8 @@ export interface PrefetchUpdate {
   nextStepNumber: number;
   state: PrefetchRecordState;
   prompt: string;
-  reasoning: string;
-  text: string;
-  tools: PrefetchToolRecord[];
 }
 
-export interface PrefetchPreview extends PrefetchUpdate {
+export interface StepCandidate extends PrefetchUpdate {
   receivedAt: number;
 }

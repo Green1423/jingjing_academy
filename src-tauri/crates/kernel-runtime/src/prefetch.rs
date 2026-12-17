@@ -52,19 +52,36 @@ pub(crate) struct PrefetchInflight {
     pub(crate) done: tokio::sync::watch::Receiver<bool>,
 }
 
-/// Drawer-facing snapshot of a speculative next-Step conversation. The frontend
-/// renders this as a background-prefetch record so thinking, tool calls and text
-/// are visible in the conversation drawer while the learner is still reading the
-/// previous Step; consuming the buffer promotes the real turn records.
-#[derive(Debug, Clone, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PrefetchToolRecord {
-    pub id: String,
-    pub name: String,
-    pub content: String,
-    pub is_error: bool,
+#[cfg(test)]
+mod tests {
+    use super::PrefetchUpdate;
+
+    #[test]
+    fn prefetch_lifecycle_event_is_metadata_only() {
+        let update = PrefetchUpdate {
+            job_id: 7,
+            turn_key: "session:nb:main".into(),
+            notebook_id: "nb".into(),
+            session_id: Some("main".into()),
+            base_canvas_rev: 12,
+            next_step_number: 6,
+            state: "ready".into(),
+            prompt: "继续下一步".into(),
+        };
+        let json = serde_json::to_value(&update).unwrap();
+        let object = json.as_object().unwrap();
+        assert_eq!(object.get("nextStepNumber").and_then(|v| v.as_u64()), Some(6));
+        assert_eq!(object.get("state").and_then(|v| v.as_str()), Some("ready"));
+        for hidden in ["reasoning", "text", "tools"] {
+            assert!(!object.contains_key(hidden), "draft field leaked: {hidden}");
+        }
+    }
 }
 
+/// Minimal lifecycle signal for a finished speculation. Draft reasoning, tool
+/// transcripts and prose never cross this boundary; only metadata is exposed so
+/// the Step bar can show a ready candidate. The full turn is replayed when the
+/// learner chooses the candidate and the buffer is consumed.
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PrefetchUpdate {
@@ -74,12 +91,9 @@ pub struct PrefetchUpdate {
     pub session_id: Option<String>,
     pub base_canvas_rev: u64,
     pub next_step_number: u32,
-    /// running | ready | discarded | consumed
+    /// ready | discarded | consumed
     pub state: String,
     pub prompt: String,
-    pub reasoning: String,
-    pub text: String,
-    pub tools: Vec<PrefetchToolRecord>,
 }
 
 #[derive(Debug, Clone)]
@@ -94,13 +108,7 @@ struct PrefetchMeta {
 }
 
 impl PrefetchMeta {
-    fn update(
-        &self,
-        state: &str,
-        reasoning: &str,
-        text: &str,
-        tools: &[PrefetchToolRecord],
-    ) -> PrefetchUpdate {
+    fn update(&self, state: &str) -> PrefetchUpdate {
         PrefetchUpdate {
             job_id: self.job_id,
             turn_key: self.turn_key.clone(),
@@ -110,9 +118,6 @@ impl PrefetchMeta {
             next_step_number: self.next_step_number,
             state: state.to_string(),
             prompt: self.prompt.clone(),
-            reasoning: reasoning.to_string(),
-            text: text.to_string(),
-            tools: tools.to_vec(),
         }
     }
 }
@@ -128,9 +133,6 @@ impl PrefetchBuffer {
             next_step_number: self.next_step_number,
             state: state.to_string(),
             prompt: self.prompt.clone(),
-            reasoning: String::new(),
-            text: String::new(),
-            tools: Vec::new(),
         }
     }
 }
@@ -146,9 +148,6 @@ impl PrefetchInflight {
             next_step_number: self.next_step_number,
             state: state.to_string(),
             prompt: self.prompt.clone(),
-            reasoning: String::new(),
-            text: String::new(),
-            tools: Vec::new(),
         }
     }
 }
@@ -285,15 +284,12 @@ impl AcademyRuntime {
             done: done_rx,
         });
         *self.prefetch_inflight.write().await = Some(Arc::clone(&inflight));
-        self.emit_prefetch_update(meta.update("running", "", "", &[]))
-            .await;
         let base_epoch = self.history_epoch.load(Ordering::SeqCst);
         let base_telemetry = self.telemetry.read().await.clone();
 
         let runtime = Arc::clone(self);
         tokio::spawn(async move {
             let mut produced: Option<PrefetchBuffer> = None;
-            let mut tool_records: Vec<PrefetchToolRecord> = Vec::new();
             let task_meta = meta.clone();
             {
                 let work = async {
@@ -385,14 +381,6 @@ impl AcademyRuntime {
                     if cancel.is_cancelled() {
                         return;
                     }
-                    runtime
-                        .emit_prefetch_update(task_meta.update(
-                            "running",
-                            &assistant_reasoning,
-                            &assistant_text,
-                            &tool_records,
-                        ))
-                        .await;
                     let assistant_msg = blk.into_message();
                     let mut tool_calls: Vec<(String, String, String)> = assistant_msg
                         .content
@@ -463,20 +451,6 @@ impl AcademyRuntime {
                             timeline: Vec::new(),
                             created_at: Utc::now(),
                         });
-                        tool_records.push(PrefetchToolRecord {
-                            id: outcome.tool_call_id.clone(),
-                            name: outcome.tool_name.clone(),
-                            content: outcome.content.clone(),
-                            is_error: outcome.is_error,
-                        });
-                        runtime
-                            .emit_prefetch_update(task_meta.update(
-                                "running",
-                                &assistant_reasoning,
-                                &assistant_text,
-                                &tool_records,
-                            ))
-                            .await;
                         recorded_events.push(RuntimeEvent::ToolFinished { outcome });
                     }
                     if conclude_now {
@@ -540,22 +514,7 @@ impl AcademyRuntime {
             if let Some(buffer) = produced {
                 // Match the promoted assistant record: when the model emitted no
                 // prose, the committed Step's tool-authored bubble is its text.
-                let ready_text = if buffer.assistant_text.trim().is_empty() {
-                    buffer
-                        .resulting_document
-                        .steps
-                        .last()
-                        .and_then(|step| step.focus.bubble.clone())
-                        .unwrap_or_default()
-                } else {
-                    buffer.assistant_text.clone()
-                };
-                let ready_update = task_meta.update(
-                    "ready",
-                    &buffer.assistant_reasoning,
-                    &ready_text,
-                    &tool_records,
-                );
+                let ready_update = task_meta.update("ready");
                 // Serialize with `invalidate_prefetch`: holding the cancel-state
                 // read guard while checking + publishing prevents a cancelled job
                 // from resurrecting a stale buffer after an invalidation.
@@ -570,12 +529,12 @@ impl AcademyRuntime {
                     runtime.emit_prefetch_update(ready_update).await;
                 } else {
                     runtime
-                        .emit_prefetch_update(task_meta.update("discarded", "", "", &[]))
+                        .emit_prefetch_update(task_meta.update("discarded"))
                         .await;
                 }
             } else {
                 runtime
-                    .emit_prefetch_update(task_meta.update("discarded", "", "", &[]))
+                .emit_prefetch_update(task_meta.update("discarded"))
                     .await;
             }
             {

@@ -29,6 +29,8 @@ import {
   isGraphStepStage,
   isStepCompletedNow,
 } from '@/utils/stepFlow';
+import { sessionBranchParentId, isStepBranchSession } from '@/utils/sessionBranches';
+import { sessionTurnKey } from '@/store/documentHelpers';
 
 /**
  * Floating M3 Step Control Pill in Step Explanation Mode.
@@ -42,7 +44,6 @@ export const StepControlBar: React.FC = () => {
     doc,
     config,
     activeStepIndex,
-    jumpToStep,
     isRunning,
     isThinking,
     handoverActive,
@@ -58,6 +59,8 @@ export const StepControlBar: React.FC = () => {
     lessonNarrationPending,
     lessonNextSuggestions,
     exitStepMode,
+    stepCandidate,
+    sendStepFollowup,
     speechConfig,
     updateSpeechConfigPartial,
     stopSpeaking,
@@ -80,6 +83,20 @@ export const StepControlBar: React.FC = () => {
       ? (doc.sessions ?? []).find((s) => s.id === activeSessionId) ?? null
       : null;
   const activeStage = activeSession?.activeStage ?? 'none';
+  const branchParentId = sessionBranchParentId(activeSession);
+  const isBranchActive = isStepBranchSession(activeSession);
+  const mainlineSessionId = branchParentId ?? activeSessionId;
+  const stepCandidateVisible = Boolean(
+    stepMode &&
+      !isBranchActive &&
+      stepCandidate &&
+      stepCandidate.notebookId === doc.id &&
+      stepCandidate.sessionId === mainlineSessionId &&
+      stepCandidate.turnKey === sessionTurnKey(doc.id, mainlineSessionId) &&
+      stepCandidate.baseCanvasRev === doc.revision &&
+      stepCandidate.nextStepNumber === doc.steps.length + 1 &&
+      activeStepIndex === doc.steps.length,
+  );
   const isGraphStage = isGraphStepStage(activeStage);
   const slideInfo = slideReadiness(doc);
   const slideNeedsPrep = stepMode && activeStage === 'slide' && !slideInfo.ready;
@@ -91,7 +108,7 @@ export const StepControlBar: React.FC = () => {
 
   if (!stepMode && !showSocraticBox) return null;
 
-  const totalSteps = Math.max(doc.steps.length, 1);
+  const totalSteps = Math.max(doc.steps.length + (stepCandidateVisible ? 1 : 0), 1);
   const currentSnap = doc.steps.find((s) => s.stepIndex === activeStepIndex);
   const isCompletedNow = isStepCompletedNow(doc, activeStepIndex, lessonCompleted);
   const suggestions =
@@ -123,30 +140,50 @@ export const StepControlBar: React.FC = () => {
       ? '一键完成全图：自动按「下一步」逐 Step 推进直到本节结束（每步仍只生成 1 张卡 / 1~2 个节点）'
       : `一键完成全图不可用：${autoCompleteBlockedReason}`;
 
+  const ensureMainline = async () => {
+    const store = useAcademyStore.getState();
+    const current = (store.doc.sessions ?? []).find(
+      (session) => session.id === store.activeSessionId,
+    );
+    const parent = sessionBranchParentId(current);
+    if (parent) await store.openSession(parent, { preserveChrome: true });
+    return useAcademyStore.getState();
+  };
+
   const handleNextStep = async () => {
-    if (isRunning) return;
-    if (slideNeedsPrep) {
+    const store = await ensureMainline();
+    if (store.isRunning) return;
+    const session = (store.doc.sessions ?? []).find((s) => s.id === store.activeSessionId);
+    const stage = session?.activeStage ?? 'none';
+    const readiness = slideReadiness(store.doc);
+    if (store.stepMode && stage === 'slide' && !readiness.ready) {
       // Slide 备课：先定稿整套 Slide 与每页讲稿，绝不开始讲解 / commit_step。
-      await sendPrompt(buildSlidePrepPrompt(doc, slideInfo), true, null);
+      await store.sendPrompt(buildSlidePrepPrompt(store.doc, readiness), true, null);
       return;
     }
-    if (slideNeedsStart) {
+    if (store.stepMode && stage === 'slide' && readiness.ready && store.doc.steps.length === 0) {
       // Slide 讲稿已就绪：明确从第 1 页开始逐页讲解。
-      await sendPrompt(buildSlideStartPrompt(doc), true, null);
+      await store.sendPrompt(buildSlideStartPrompt(store.doc), true, null);
       return;
     }
-    if (activeStepIndex < doc.steps.length) {
-      jumpToStep(activeStepIndex + 1);
+    if (store.activeStepIndex < store.doc.steps.length) {
+      store.jumpToStep(store.activeStepIndex + 1);
       return;
     }
-    await sendPrompt(
-      activeStage === 'math' ? buildMathNextStepPrompt(doc) : buildNextStepPrompt(doc),
+    await store.sendPrompt(
+      stage === 'math' ? buildMathNextStepPrompt(store.doc) : buildNextStepPrompt(store.doc),
       true,
       null,
     );
   };
 
   const handleAutoCompleteToggle = async () => {
+    if (isBranchActive) {
+      const store = await ensureMainline();
+      if (store.autoCompleteSteps) store.setAutoCompleteSteps(false);
+      else store.setAutoCompleteSteps(true);
+      return;
+    }
     if (autoCompleteSteps) {
       if (isRunning) {
         // stopGeneration 会同时取消 autoCompleteSteps，避免暂停后循环又被重新拉起。
@@ -160,10 +197,20 @@ export const StepControlBar: React.FC = () => {
     setAutoCompleteSteps(true);
   };
 
-  const handlePrevStep = () => {
-    if (activeStepIndex > 1) {
-      jumpToStep(activeStepIndex - 1);
-    }
+  const handlePrevStep = async () => {
+    const store = await ensureMainline();
+    if (store.activeStepIndex > 1) store.jumpToStep(store.activeStepIndex - 1);
+  };
+
+  const handleStepNode = async (idx: number) => {
+    const store = await ensureMainline();
+    if (store.doc.steps.some((step) => step.stepIndex === idx)) store.jumpToStep(idx);
+  };
+
+  const handleCandidateStep = async () => {
+    const store = useAcademyStore.getState();
+    if (store.isRunning || !store.stepCandidate) return;
+    await store.sendPrompt(store.stepCandidate.prompt, true, null);
   };
 
   const handleBranchAsk = async (e: React.FormEvent) => {
@@ -173,7 +220,7 @@ export const StepControlBar: React.FC = () => {
     setBranchQuestion('');
     setAskingInterrupt(false);
     setChatDrawerOpen(true);
-    await sendPrompt(q, false, Math.max(1, activeStepIndex));
+    await sendStepFollowup(q);
   };
 
   const handleSocraticSubmit = async (e?: React.FormEvent) => {
@@ -181,7 +228,11 @@ export const StepControlBar: React.FC = () => {
     const ans = socraticAnswer.trim();
     if (!ans || isRunning) return;
     setSocraticAnswer('');
-    await sendPrompt(`【我的思考与回答】\n${ans}`, false, null);
+    if (stepMode && activeStepIndex > 0) {
+      await sendStepFollowup(`【我的思考与回答】\n${ans}`);
+    } else {
+      await sendPrompt(`【我的思考与回答】\n${ans}`, false, null);
+    }
   };
 
   const socraticCount = Math.max(1, handoverQuestions.length);
@@ -291,7 +342,11 @@ export const StepControlBar: React.FC = () => {
             <button
               key={idx}
               type="button"
-              onClick={() => void sendPrompt(sug, false, null)}
+              onClick={() =>
+                void (stepMode && activeStepIndex > 0
+                  ? sendStepFollowup(sug)
+                  : sendPrompt(sug, false, null))
+              }
               className="px-3 py-1 rounded-full text-jj-11-5 font-medium bg-[var(--md-sys-color-surface-container-high)]/95 hover:bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-surface)] hover:text-[var(--md-sys-color-on-primary-container)] border border-[var(--md-sys-color-outline-variant)] shadow-lg backdrop-blur-md transition-colors"
             >
               继续延伸：{sug}
@@ -332,7 +387,9 @@ export const StepControlBar: React.FC = () => {
           <div className="hidden sm:flex items-center gap-1.5 pr-1">
             {Array.from({ length: Math.max(totalSteps, 3) }, (_, i) => i + 1).map((idx) => {
               const snap = doc.steps.find((s) => s.stepIndex === idx);
-              const exists = Boolean(snap);
+              const isCandidate =
+                stepCandidateVisible && idx === (stepCandidate?.nextStepNumber ?? doc.steps.length + 1);
+              const exists = Boolean(snap) || isCandidate;
               const isFinalNode = Boolean(snap?.isFinal);
               const active = activeStepIndex === idx;
               return (
@@ -340,10 +397,14 @@ export const StepControlBar: React.FC = () => {
                   <button
                     type="button"
                     disabled={!exists}
-                    onClick={() => jumpToStep(idx)}
+                    onClick={() =>
+                      isCandidate ? void handleCandidateStep() : void handleStepNode(idx)
+                    }
                     title={
                       exists
-                        ? isFinalNode
+                        ? isCandidate
+                          ? `Step ${idx} · 已预生成，点击进入`
+                          : isFinalNode
                           ? `Step ${idx} · 本节结束快照`
                           : `回到 Step ${idx} 快照`
                         : `Step ${idx} 尚未生成`
@@ -353,7 +414,9 @@ export const StepControlBar: React.FC = () => {
                         ? isFinalNode
                           ? 'bg-[var(--md-sys-color-mastery)] text-jj-green-ink scale-105'
                           : 'bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] scale-105'
-                        : exists
+                        : isCandidate
+                          ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] border border-dashed border-[var(--md-sys-color-primary)]/70 hover:bg-[var(--md-sys-color-primary-container)]/75'
+                          : exists
                           ? isFinalNode
                             ? 'bg-[var(--md-sys-color-mastery-container)] text-[var(--md-sys-color-mastery)] ring-1 ring-[var(--md-sys-color-mastery)]/70'
                             : 'bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)] hover:bg-[var(--md-sys-color-surface-container-highest)]'

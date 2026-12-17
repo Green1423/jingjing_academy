@@ -78,7 +78,7 @@ export const createInitialState = (): AcademyStoreState => ({
   focusBubbleByTurn: {},
   isThinking: false,
   prefetchHold: false,
-  prefetchPreview: null,
+  stepCandidate: null,
   activeStepIndex: 0,
   activeBranchStep: null,
   focusTargetCardId: 'card-note-attn',

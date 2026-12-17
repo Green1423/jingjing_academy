@@ -110,9 +110,19 @@ export function withSessionViewState(
 ): CanvasDocument {
   return {
     ...doc,
-    sessions: (doc.sessions ?? []).map((sess) =>
-      sess.id === sessionId ? { ...sess, viewState } : sess,
-    ),
+    sessions: (doc.sessions ?? []).map((sess) => {
+      if (sess.id !== sessionId) return sess;
+      // Branch forks store their ownership in the opaque viewState. Capturing a
+      // new view snapshot must never erase that ownership marker.
+      const branchMeta =
+        sess.viewState?.branchParentSessionId || sess.viewState?.branchParentStepIndex != null
+          ? {
+              branchParentSessionId: sess.viewState?.branchParentSessionId,
+              branchParentStepIndex: sess.viewState?.branchParentStepIndex,
+            }
+          : {};
+      return { ...sess, viewState: { ...viewState, ...branchMeta } };
+    }),
   };
 }
 

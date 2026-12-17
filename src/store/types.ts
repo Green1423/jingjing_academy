@@ -32,7 +32,7 @@ import type {
   WorkspaceTab,
 } from '@/types/models';
 import type { MathBoardSpec } from '@/types/mathboard';
-import type { PrefetchPreview, PrefetchUpdate } from '@/types/prefetch';
+import type { StepCandidate, PrefetchUpdate } from '@/types/prefetch';
 
 export interface RetryPrompt {
   id: number;
@@ -91,8 +91,8 @@ export interface AcademyStore {
   isThinking: boolean;
   /** True while openSession is flushing config + save_document; prefetch waits for backend sync. */
   prefetchHold: boolean;
-  /** Live/completed speculative next-Step record shown inside the conversation drawer. */
-  prefetchPreview: PrefetchPreview | null;
+  /** Minimal "next Step is ready" signal; never carries prefetch reasoning/tools/prose. */
+  stepCandidate: StepCandidate | null;
   activeStepIndex: number; // 0 = live canvas, 1..N = step snapshot index
   activeBranchStep: number | null;
   focusTargetCardId: string | null;
@@ -193,7 +193,7 @@ export interface AcademyStore {
     requirement: string;
   }) => Promise<void>;
   setMobileSessionPane: (p: 'chat' | 'stage') => void;
-  openSession: (sessionId: string) => Promise<void>;
+  openSession: (sessionId: string, options?: { preserveChrome?: boolean }) => Promise<void>;
   switchSessionArtifact: (stage: 'canvas' | 'mindmap' | 'slide' | 'flashcard' | 'note' | 'math') => void;
   startNewSession: (
     initialPrompt?: string,
@@ -299,7 +299,7 @@ export interface AcademyStore {
   speakText: (text: string) => Promise<boolean>;
   stopSpeaking: () => void;
   setAutoAdvanceStep: (enabled: boolean) => void;
-  applyPrefetchRecord: (update: PrefetchUpdate) => void;
+  applyStepCandidate: (update: PrefetchUpdate) => void;
   setAutoAdvanceCountdownSec: (sec: number | null) => void;
   setAutoCompleteSteps: (enabled: boolean, options?: { silent?: boolean }) => void;
   transcribeWav: (wav: Uint8Array) => Promise<string | null>;
@@ -311,8 +311,11 @@ export interface AcademyStore {
 
   // Step Engine & Agent Loop actions
   enterStepMode: () => void;
-  exitStepMode: () => void;
+  exitStepMode: () => Promise<void>;
   jumpToStep: (stepIndex: number) => void;
+  createStepBranch: () => Promise<string | null>;
+  switchStepBranch: (branchId: string) => Promise<void>;
+  sendStepFollowup: (prompt: string, attachments?: ComposerAttachment[]) => Promise<void>;
   sendPrompt: (
     prompt: string,
     isNextStep?: boolean,

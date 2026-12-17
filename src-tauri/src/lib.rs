@@ -515,6 +515,22 @@ async fn clear_session_state(
 }
 
 #[tauri::command]
+async fn fork_session_state(
+    state: State<'_, AppState>,
+    notebook_id: String,
+    parent_session_id: String,
+    child_session_id: String,
+) -> Result<(), String> {
+    validate_storage_id("笔记本", &notebook_id)?;
+    validate_storage_id("会话", &parent_session_id)?;
+    validate_storage_id("会话", &child_session_id)?;
+    state
+        .runtime
+        .fork_session_state(&notebook_id, &parent_session_id, &child_session_id)
+        .await
+}
+
+#[tauri::command]
 async fn ask_region_pin(
     state: State<'_, AppState>,
     x: f64,
@@ -1740,6 +1756,7 @@ pub fn run() {
             reset_conversation,
             compact_session,
             clear_session_state,
+            fork_session_state,
             ask_region_pin,
             get_speech_config,
             update_speech_config,

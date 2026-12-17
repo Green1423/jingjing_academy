@@ -160,6 +160,52 @@ impl AcademyRuntime {
         self.remove_stored_session_state(&key);
     }
 
+    /// Snapshot a mainline session's model context for a hidden Step follow-up fork.
+    /// The child's visible `StudySession.messages` stay empty so its drawer shows
+    /// only follow-up turns; the cloned history is the private model context.
+    pub async fn fork_session_state(
+        &self,
+        notebook_id: &str,
+        parent_session_id: &str,
+        child_session_id: &str,
+    ) -> Result<(), String> {
+        let parent_key = session_turn_key(notebook_id, Some(parent_session_id));
+        let child_key = session_turn_key(notebook_id, Some(child_session_id));
+        let parent_state = {
+            let live = self.session_states.read().await.get(&parent_key).cloned();
+            match live {
+                Some(state) => state,
+                None => match self.load_stored_session_state(&parent_key) {
+                    Some(state) => state,
+                    None => {
+                        // Legacy/restored sessions may have no state file yet. Hydrate
+                        // from the mainline session's recent persisted messages.
+                        let doc_snapshot = self.document.read().await.clone();
+                        let fallback_mode = doc_snapshot
+                            .sessions
+                            .iter()
+                            .find(|session| session.id == parent_session_id)
+                            .map(|session| session.teaching_mode)
+                            .unwrap_or_default();
+                        self.load_or_hydrate_session_state(
+                            &parent_key,
+                            &doc_snapshot,
+                            Some(parent_session_id),
+                            fallback_mode,
+                        )
+                        .await
+                    }
+                },
+            }
+        };
+        self.session_states
+            .write()
+            .await
+            .insert(child_key.clone(), parent_state.clone());
+        self.store_session_state(&child_key, &parent_state);
+        Ok(())
+    }
+
     /// Resolves the model-facing conversation state for a turn: live memory first,
     /// then the durable per-session state file, and only when neither exists the
     /// legacy fallback that hydrates recent user/assistant text from `canvas.json`.

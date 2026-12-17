@@ -27,7 +27,7 @@ use kernel_tools::{
 };
 use kernel_vault::*;
 use prefetch::{PrefetchBuffer, PrefetchInflight, PrefetchUpdate};
-pub use prefetch::{PrefetchToolRecord, PrefetchUpdate as PrefetchRecordEvent};
+pub use prefetch::PrefetchUpdate as PrefetchRecordEvent;
 use serde::{Deserialize, Serialize};
 use sessions::SessionConversationState;
 use std::collections::HashMap;

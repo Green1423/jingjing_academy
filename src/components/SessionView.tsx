@@ -21,6 +21,7 @@ import { useAcademyStore } from '@/store/useAcademyStore';
 import { ChatDrawer } from '@/components/ChatDrawer';
 import { StepControlBar } from '@/components/StepControlBar';
 import { StepAutoController } from '@/components/StepAutoController';
+import { StepBranchSwitcher } from '@/components/StepBranchSwitcher';
 import { InlineMath, MathMarkdown } from '@/components/MathMarkdown';
 import { UnifiedComposer } from '@/components/UnifiedComposer';
 import { AskUserCard } from '@/components/AskUserCard';
@@ -29,7 +30,8 @@ import { MessageAttachmentsRow } from '@/components/MessageAttachmentsRow';
 import { SessionArtifactsBar } from '@/components/SessionArtifactsBar';
 import { isChatRetryLabel } from '@/utils/retry';
 import { timelineToolRowIds } from '@/utils/messageTimeline';
-import type { ComposerAttachment, StageKind } from '@/types/models';
+import type { ChatDrawerItem, ComposerAttachment, StageKind } from '@/types/models';
+import { sessionBranchParentId } from '@/utils/sessionBranches';
 import { SHADOW_CLASSES } from '@/theme/palette';
 
 const CanvasWorkspace = lazy(() =>
@@ -78,6 +80,8 @@ const STAGE_META: Record<Exclude<StageKind, 'none'>, { label: string; icon: Reac
   math: { label: '数学画板 · 2D 作图', icon: <DraftingCompass className="w-4 h-4" /> },
 };
 
+const EMPTY_CHAT_ITEMS: ChatDrawerItem[] = [];
+
 /**
  * Standard AI Conversation Panel used when AI hasn't launched a teaching stage yet,
  * OR on mobile when the user switches to the "对话" pane of an active session.
@@ -97,13 +101,23 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind }> = ({ activeStage }
     retryBusy,
     retryLastAction,
     lessonNarrationPending,
+    doc,
+    activeSessionId,
+    stepMode,
+    activeStepIndex,
+    sendStepFollowup,
   } = useAcademyStore();
 
   const [input, setInput] = useState('');
   const [expandedReasoning, setExpandedReasoning] = useState<Record<string, boolean>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [showScrollDown, setShowScrollDown] = useState(false);
-  const timelineRowIds = timelineToolRowIds(chatItems);
+  const activeSession = (doc.sessions ?? []).find((session) => session.id === activeSessionId);
+  const activeBranchParent = sessionBranchParentId(activeSession);
+  const isStepFollowupMode = stepMode && activeStepIndex > 0;
+  const branchPickerEmpty = isStepFollowupMode && activeBranchParent === null;
+  const displayedItems = branchPickerEmpty ? EMPTY_CHAT_ITEMS : chatItems;
+  const timelineRowIds = timelineToolRowIds(displayedItems);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const autoFollowRef = useRef(true);
@@ -180,18 +194,23 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind }> = ({ activeStage }
         rafRef.current = null;
       }
     };
-  }, [chatItems, isThinking]);
+  }, [displayedItems, isThinking]);
 
   const handleSubmit = async (attachments: ComposerAttachment[] = []) => {
     if ((!input.trim() && attachments.length === 0) || isRunning) return;
     const text = input;
     setInput('');
     resumeAutoFollow();
-    await sendPrompt(text, false, null, undefined, attachments);
+    if (isStepFollowupMode) {
+      await sendStepFollowup(text, attachments);
+    } else {
+      await sendPrompt(text, false, null, undefined, attachments);
+    }
   };
 
   return (
     <div className="w-full h-full flex flex-col bg-[var(--md-sys-color-surface)] overflow-hidden relative">
+      {isStepFollowupMode && <StepBranchSwitcher />}
       {/* Centered Gemini-style Conversation Stream */}
       <div className="relative flex-1 min-h-0">
         <div
@@ -200,7 +219,21 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind }> = ({ activeStage }
           className="h-full overflow-y-auto px-3.5 md:px-6 py-5"
         >
         <div className="max-w-3xl mx-auto space-y-5">
-          {chatItems.map((item) => {
+          {branchPickerEmpty && (
+            <div className="px-3 py-10 text-center text-jj-11-5 text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">
+              当前只看追问分支。
+              <br />
+              在下方输入问题会自动新建并进入一条 Step {Math.max(1, activeStepIndex)} 追问分支；退出 Step 后可看完整主线。
+            </div>
+          )}
+          {!branchPickerEmpty && displayedItems.length === 0 && (
+            <div className="px-3 py-10 text-center text-jj-11-5 text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">
+              这是 Step {Math.max(1, activeStepIndex)} 的一条追问分支。
+              <br />
+              可在这里继续追问或改动画布；主线与其它分支不会被修改。
+            </div>
+          )}
+          {displayedItems.map((item) => {
             if (item.role === 'tool') {
               if (timelineRowIds.has(item.id)) return null;
               return (
@@ -427,7 +460,11 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind }> = ({ activeStage }
                             key={idx}
                             type="button"
                             disabled={isRunning}
-                            onClick={() => void sendPrompt(sug, false, null)}
+                            onClick={() =>
+                              void (isStepFollowupMode
+                                ? sendStepFollowup(sug)
+                                : sendPrompt(sug, false, null))
+                            }
                             className="px-2.5 py-1 rounded-full text-jj-11 font-medium bg-[var(--md-sys-color-surface-container-low)] hover:bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)] border border-[var(--md-sys-color-outline-variant)] transition-colors disabled:opacity-50"
                           >
                             <InlineMath text={sug} />
@@ -468,7 +505,7 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind }> = ({ activeStage }
           })}
 
           {isThinking &&
-            !chatItems.some((it) => it.id === streamingAssistantId && Boolean(it.reasoning)) && (
+            !displayedItems.some((it) => it.id === streamingAssistantId && Boolean(it.reasoning)) && (
             <div className="flex items-center gap-2.5">
               <img
                 src={`/sprites/${focusPose === 'thinking' ? 'thinking' : 'curious'}.png`}
@@ -521,7 +558,11 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind }> = ({ activeStage }
             isRunning={isRunning}
             onStop={() => void stopGeneration()}
             placeholder={
-              activeStage === 'none'
+              isStepFollowupMode
+                ? activeBranchParent
+                  ? `继续追问 Step ${Math.max(1, activeStepIndex)}...`
+                  : `输入问题，创建 Step ${Math.max(1, activeStepIndex)} 追问分支...`
+                : activeStage === 'none'
                 ? '输入学习问题或指令，Enter 发送；用左侧 + 添加附件/资料'
                 : '针对当前讲解内容继续追问，Enter 发送；用左侧 + 添加附件/资料'
             }
