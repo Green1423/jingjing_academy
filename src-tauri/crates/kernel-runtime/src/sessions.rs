@@ -60,6 +60,46 @@ pub(crate) fn install_system_head(history: &mut Vec<Message>, sys_msg: Message) 
     }
 }
 
+/// Builds a conversation state from the visible user/assistant text of a
+/// session (no transient runtime reminders, mode skills, or tool chatter).
+/// Used both for cold hydration and after switching the active stage/file:
+/// a mode switch must not leave the new stage's turn with the previous
+/// stage's tool list and skill instructions as live context.
+pub(crate) fn hydrated_conversation_state(
+    doc_snapshot: &CanvasDocument,
+    origin_session_id: Option<&str>,
+    fallback_teaching_mode: TeachingMode,
+) -> SessionConversationState {
+    let mut st = SessionConversationState::default();
+    if let Some(sess) = doc_snapshot
+        .sessions
+        .iter()
+        .find(|s| Some(s.id.as_str()) == origin_session_id)
+    {
+        st.teaching_mode = sess.teaching_mode;
+        // Hydrate prior turns from persisted session messages on cold reopen (strictly isolated to this session)
+        let recent_start = sess.messages.len().saturating_sub(16);
+        for m in &sess.messages[recent_start..] {
+            if m.role == "user" && !m.text.trim().is_empty() {
+                st.history.push(Message::user(&m.text));
+            } else if m.role == "assistant" && !m.text.trim().is_empty() {
+                st.history.push(Message {
+                    role: MessageRole::Assistant,
+                    content: vec![ContentBlock::Text {
+                        text: m.text.clone(),
+                    }],
+                    tool_call_id: None,
+                    is_error: Some(false),
+                    source_kind: None,
+                });
+            }
+        }
+    } else {
+        st.teaching_mode = fallback_teaching_mode;
+    }
+    st
+}
+
 fn extract_stage_data(doc: &CanvasDocument) -> SessionStageData {
     SessionStageData {
         cards: doc.cards.clone(),
@@ -226,34 +266,7 @@ impl AcademyRuntime {
                 .insert(turn_key.to_string(), restored.clone());
             return restored;
         }
-        let mut st = SessionConversationState::default();
-        if let Some(sess) = doc_snapshot
-            .sessions
-            .iter()
-            .find(|s| Some(s.id.as_str()) == origin_session_id)
-        {
-            st.teaching_mode = sess.teaching_mode;
-            // Hydrate prior turns from persisted session messages on cold reopen (strictly isolated to this session)
-            let recent_start = sess.messages.len().saturating_sub(16);
-            for m in &sess.messages[recent_start..] {
-                if m.role == "user" && !m.text.trim().is_empty() {
-                    st.history.push(Message::user(&m.text));
-                } else if m.role == "assistant" && !m.text.trim().is_empty() {
-                    st.history.push(Message {
-                        role: MessageRole::Assistant,
-                        content: vec![ContentBlock::Text {
-                            text: m.text.clone(),
-                        }],
-                        tool_call_id: None,
-                        is_error: Some(false),
-                        source_kind: None,
-                    });
-                }
-            }
-        } else {
-            st.teaching_mode = fallback_teaching_mode;
-        }
-        st
+        hydrated_conversation_state(doc_snapshot, origin_session_id, fallback_teaching_mode)
     }
 
     /// Snapshots an isolated working `CanvasDocument` for `(origin_notebook_id, origin_session_id)`
@@ -798,6 +811,56 @@ mod tests {
             reloaded_stage.math_board.as_ref().unwrap()["customTopField"]["nested"],
             true
         );
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[test]
+    fn hydration_keeps_visible_text_and_uses_the_current_stage_mode() {
+        let tmp = std::env::temp_dir().join(format!("jj_rt_hydrate_{}", Uuid::new_v4()));
+        let vault = VaultStore::new(tmp.clone()).unwrap();
+        let mut doc = vault.create_notebook("切换上下文测试").unwrap();
+        let msg = |id: &str, role: &str, text: &str| SessionMessage {
+            id: id.into(),
+            role: role.into(),
+            text: text.into(),
+            reasoning: None,
+            tool_name: None,
+            is_error: None,
+            branch_label: None,
+            launched_stage: None,
+            is_lesson_completed: None,
+            next_suggestions: None,
+            thinking_duration_sec: None,
+            timeline: Vec::new(),
+            created_at: Utc::now(),
+        };
+        doc.sessions.push(StudySession {
+            id: "sess-hydrate".into(),
+            title: "切到导图".into(),
+            teaching_mode: TeachingMode::MindmapStep,
+            active_stage: StageKind::Mindmap,
+            messages: vec![
+                msg("u-1", "user", "先讲极限"),
+                msg("a-1", "assistant", "好的，这是极限的讲解。"),
+                msg("t-1", "tool", "已更新导图节点 mm-1"),
+                msg("u-2", "user", "请切换到画布"),
+            ],
+            stage_data: None,
+            view_state: None,
+            updated_at: Utc::now(),
+        });
+        let hydrated = hydrated_conversation_state(
+            &doc,
+            Some("sess-hydrate"),
+            TeachingMode::GeneralChat,
+        );
+        assert_eq!(hydrated.teaching_mode, TeachingMode::MindmapStep);
+        assert_eq!(hydrated.history.len(), 3);
+        assert_eq!(hydrated.history[0].plain_text(), "先讲极限");
+        assert_eq!(hydrated.history[1].role, MessageRole::Assistant);
+        assert_eq!(hydrated.history[2].plain_text(), "请切换到画布");
+        assert!(hydrated.last_injected_mode_skill.is_none());
+        assert!(hydrated.last_runtime_ctx.is_none());
         let _ = std::fs::remove_dir_all(tmp);
     }
 }

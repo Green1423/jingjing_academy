@@ -10,8 +10,13 @@ use std::sync::atomic::Ordering;
 
 pub(super) async fn open_teaching_stage(
     args: &Value,
-    _ctx: &StudyToolContext,
+    ctx: &StudyToolContext,
 ) -> Result<DispatchOutput, ToolError> {
+    if ctx.prefetch {
+        return Err(ToolError::ExecutionFailed(
+            "PREFETCH_BLOCKED: 预取回合不切换教学舞台/文件，请在正式回合调用。".into(),
+        ));
+    }
     let stage_str = req_str(args, "stage")?;
     let reason = req_str(args, "reason")?;
     let title = args

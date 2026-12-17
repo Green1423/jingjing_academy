@@ -44,7 +44,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "open_teaching_stage".into(),
-                description: "在对话中按需拉起单一讲解板块（canvas 自由画布 / mindmap 思维导图 / slide 分镜 / math 数学画板 / exam 互动试题 / flashcard 百词斩风格知识小卡）。`math` 是仅 2D 的数学作图/函数图像舞台，拉起后用 mathboard_read / mathboard_upsert / mathboard_remove 逐对象增量作图。切勿一次性同时生成多种讲解板块，仅拉起当前最适合用户学习需求的那一种。".into(),
+                description: "在对话中按需拉起或切换当前会话的活动讲解板块/文件（canvas 自由画布 / mindmap 思维导图 / slide 分镜 / math 数学画板 / exam 互动试题 / flashcard 百词斩风格知识小卡）。同一会话已有多份文件时，用户要求“回到/切换到某个舞台或文件”就调用它切换活动文件；切换不会删除原文件，原文件仍保留在会话文件中。`math` 是仅 2D 的数学作图/函数图像舞台，拉起后用 mathboard_read / mathboard_upsert / mathboard_remove 逐对象增量作图。切勿在一次新内容里同时生成多种讲解板块；只切换或拉起当前最适合用户学习需求的那一种，之后仅使用该文件的工具。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {

@@ -469,6 +469,17 @@ mod tests {
             .await;
         assert!(out.is_error);
         assert!(out.content.contains("PREFETCH_BLOCKED"));
+        let out = engine
+            .execute_one_allowed(
+                "tc-prefetch-switch",
+                "open_teaching_stage",
+                r#"{"stage":"mindmap","reason":"预取不应切换文件"}"#,
+                &ctx,
+                TeachingMode::CanvasStep,
+            )
+            .await;
+        assert!(out.is_error);
+        assert!(out.content.contains("PREFETCH_BLOCKED"));
         let _ = std::fs::remove_dir_all(tmp);
     }
 
@@ -521,6 +532,35 @@ mod tests {
             .collect();
         assert!(paper.contains(&"web_search".to_string()));
         assert!(paper.contains(&"web_fetch".to_string()));
+    }
+
+    #[test]
+    fn open_teaching_stage_is_available_in_all_learning_modes() {
+        let reg = ToolEngine::default();
+        for mode in [
+            TeachingMode::CanvasStep,
+            TeachingMode::MindmapStep,
+            TeachingMode::SlideStep,
+            TeachingMode::MathStep,
+            TeachingMode::SocraticDrill,
+            TeachingMode::PaperReading,
+            TeachingMode::ExamMode,
+            TeachingMode::FlashcardMode,
+        ] {
+            assert!(
+                mode.allowed_tools().contains(&"open_teaching_stage"),
+                "{mode:?} must allow switching files/stages"
+            );
+            assert!(
+                reg.schemas_for_mode(mode)
+                    .iter()
+                    .any(|schema| schema.name == "open_teaching_stage"),
+                "{mode:?} must expose the switch-stage schema"
+            );
+        }
+        assert!(!TeachingMode::Concierge
+            .allowed_tools()
+            .contains(&"open_teaching_stage"));
     }
 
     #[tokio::test]

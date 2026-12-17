@@ -518,51 +518,6 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
             if (isViewingOrigin(get())) {
               set({ isThinking: false, focusPose: 'writing' });
             }
-            const inferred = inferStageFromTool(ev.name);
-            if (inferred) {
-              const inferredMode = teachingModeForStage(inferred);
-              if (isViewingOrigin(get())) {
-                const sess = (get().doc.sessions ?? []).find((s) => s.id === originSessionId);
-                if (!sess || sess.activeStage === 'none') {
-                  get().launchStageForSession(inferred);
-                }
-              } else if (get().doc.id === originNotebookId && originSessionId) {
-                // Background turn: keep activeStage AND teachingMode in lockstep on the
-                // origin session so the later full-doc save cannot overwrite the backend's
-                // persisted launched mode and leave the session with the wrong tools/skill.
-                set((s) => ({
-                  ...clearUndoForOrigin(s),
-                  doc: {
-                    ...s.doc,
-                    sessions: (s.doc.sessions ?? []).map((sess) => {
-                      if (sess.id !== originSessionId) return sess;
-                      if (sess.activeStage === 'none') {
-                        return {
-                          ...sess,
-                          activeStage: inferred,
-                          ...(inferredMode ? { teachingMode: inferredMode } : {}),
-                        };
-                      }
-                      if (
-                        sess.activeStage === inferred &&
-                        inferredMode &&
-                        sess.teachingMode !== inferredMode
-                      ) {
-                        return { ...sess, teachingMode: inferredMode };
-                      }
-                      return sess;
-                    }),
-                  },
-                }));
-              }
-              set((s) =>
-                patchOriginMessages(s, (msgs) =>
-                  msgs.map((it) =>
-                    it.id === assistantId ? { ...it, launchedStage: inferred } : it,
-                  ),
-                ),
-              );
-            }
             set((s) =>
               patchOriginMessages(s, (msgs) =>
                 msgs.map((it) =>
@@ -602,6 +557,57 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                 return [...next, toolRow];
               }),
             );
+            // Only a successfully executed stage tool may infer or open an
+            // artifact. Failed calls (for example mindmap_upsert_node while
+            // still in CanvasStep) must not fabricate a file entry or switch
+            // the active file. Failed writes are retried through open_teaching_stage.
+            if (!ev.outcome.isError) {
+              const inferred = inferStageFromTool(ev.outcome.toolName);
+              if (inferred) {
+                const inferredMode = teachingModeForStage(inferred);
+                if (isViewingOrigin(get())) {
+                  const sess = (get().doc.sessions ?? []).find((s) => s.id === originSessionId);
+                  if (!sess || sess.activeStage === 'none') {
+                    get().launchStageForSession(inferred);
+                  }
+                } else if (get().doc.id === originNotebookId && originSessionId) {
+                  // Background turn: keep activeStage AND teachingMode in lockstep on the
+                  // origin session so the later full-doc save cannot overwrite the backend's
+                  // persisted launched mode and leave the session with the wrong tools/skill.
+                  set((s) => ({
+                    ...clearUndoForOrigin(s),
+                    doc: {
+                      ...s.doc,
+                      sessions: (s.doc.sessions ?? []).map((sess) => {
+                        if (sess.id !== originSessionId) return sess;
+                        if (sess.activeStage === 'none') {
+                          return {
+                            ...sess,
+                            activeStage: inferred,
+                            ...(inferredMode ? { teachingMode: inferredMode } : {}),
+                          };
+                        }
+                        if (
+                          sess.activeStage === inferred &&
+                          inferredMode &&
+                          sess.teachingMode !== inferredMode
+                        ) {
+                          return { ...sess, teachingMode: inferredMode };
+                        }
+                        return sess;
+                      }),
+                    },
+                  }));
+                }
+                set((s) =>
+                  patchOriginMessages(s, (msgs) =>
+                    msgs.map((it) =>
+                      it.id === assistantId ? { ...it, launchedStage: inferred } : it,
+                    ),
+                  ),
+                );
+              }
+            }
             break;
           case 'ui-effect': {
             const eff = ev.effect;

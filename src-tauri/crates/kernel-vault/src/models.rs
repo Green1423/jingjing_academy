@@ -106,6 +106,7 @@ impl TeachingMode {
                 "skill",
             ],
             Self::CanvasStep => &[
+                "open_teaching_stage",
                 "canvas_upsert_card",
                 "canvas_connect",
                 "stage_read_canvas",
@@ -126,6 +127,7 @@ impl TeachingMode {
                 "skill",
             ],
             Self::MindmapStep => &[
+                "open_teaching_stage",
                 "mindmap_upsert_node",
                 "stage_read_mindmap",
                 "notebook_read_state",
@@ -142,6 +144,7 @@ impl TeachingMode {
                 "skill",
             ],
             Self::SlideStep => &[
+                "open_teaching_stage",
                 "slide_create_deck",
                 "slide_upsert_block",
                 "slide_set_frame_notes",
@@ -162,6 +165,7 @@ impl TeachingMode {
             // 2D math board stage: the AI constructs geometry/function objects one
             // small increment at a time. No shell/Python/web/CAS tools are exposed.
             Self::MathStep => &[
+                "open_teaching_stage",
                 "mathboard_read",
                 "mathboard_upsert",
                 "mathboard_remove",
@@ -173,6 +177,7 @@ impl TeachingMode {
                 "skill",
             ],
             Self::SocraticDrill => &[
+                "open_teaching_stage",
                 "canvas_upsert_card",
                 "stage_read_canvas",
                 "notebook_read_state",
@@ -187,6 +192,7 @@ impl TeachingMode {
                 "skill",
             ],
             Self::PaperReading => &[
+                "open_teaching_stage",
                 "canvas_upsert_card",
                 "canvas_connect",
                 "stage_read_canvas",
@@ -204,6 +210,7 @@ impl TeachingMode {
                 "skill",
             ],
             Self::ExamMode => &[
+                "open_teaching_stage",
                 "exam_create_paper",
                 "exam_grade_submission",
                 "stage_read_exam",
@@ -217,6 +224,7 @@ impl TeachingMode {
                 "skill",
             ],
             Self::FlashcardMode => &[
+                "open_teaching_stage",
                 "flashcard_create_deck",
                 "flashcard_upsert_card",
                 "stage_read_flashcards",

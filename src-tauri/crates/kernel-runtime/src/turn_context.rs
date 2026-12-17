@@ -6,6 +6,10 @@ use kernel_prompt::{PromptAssembler, RuntimeContextSection};
 use kernel_vault::{CanvasDocument, TeachingMode};
 use std::path::PathBuf;
 
+fn count_mindmap_nodes(node: &kernel_vault::MindmapNode) -> usize {
+    1 + node.children.iter().map(count_mindmap_nodes).sum::<usize>()
+}
+
 impl AcademyRuntime {
     /// Builds the `canvas:state` runtime context prompt for a turn and returns the
     /// notebook workspace root used by the tool context.
@@ -63,15 +67,38 @@ impl AcademyRuntime {
                 .join(", ");
             format!("\n已附加学习资料（可用 read_study_file 读取全文）：{list}")
         };
+        let mindmap_nodes = count_mindmap_nodes(&doc_snapshot.mindmap.root);
+        let math_objects = doc_snapshot
+            .math_board
+            .as_ref()
+            .and_then(|board| board.get("objects"))
+            .and_then(|objects| objects.as_array())
+            .map(|objects| objects.len())
+            .unwrap_or(0);
+        let flashcards = doc_snapshot
+            .flashcard_deck
+            .as_ref()
+            .map(|deck| deck.cards.len())
+            .unwrap_or(0);
+        let session_files = format!(
+            "当前会话文件：画布（{} 张卡片）、思维导图（{} 个节点）、数学画板（{} 个对象）、Slide（{} 页）、知识小卡（{} 张）、Markdown 笔记（{} 个）。这些文件共享本会话对话；要用另一份已有文件工作，先调用 open_teaching_stage 切换活动文件（不会删除原文件），切换后只用新文件的读写工具，不要混用旧文件的 Step/卡片状态。",
+            doc_snapshot.cards.len(),
+            mindmap_nodes,
+            math_objects,
+            doc_snapshot.slide_deck.frames.len(),
+            flashcards,
+            doc_snapshot.notes.len(),
+        );
         assembler.set_context(RuntimeContextSection {
             name: "canvas:state".into(),
             order: 100,
             text: format!(
-                "当前笔记本：《{}》 (rev={}) | 当前舞台模式：{:?}\n{}\n首页进度模块数：{} | 重点课程数：{} | 画布卡片数：{} | 已提交 Step 数：{} | 框选标签数：{}\n卡片目录：{}{}{}{}",
+                "当前笔记本：《{}》 (rev={}) | 当前舞台模式：{:?}\n{}\n{}\n首页进度模块数：{} | 重点课程数：{} | 画布卡片数：{} | 已提交 Step 数：{} | 框选标签数：{}\n卡片目录：{}{}{}{}",
                 doc_snapshot.title,
                 doc_snapshot.revision,
                 active_teaching_mode,
                 policy_ctx,
+                session_files,
                 doc_snapshot.topics.len(),
                 doc_snapshot.focus_lessons.len(),
                 doc_snapshot.cards.len(),

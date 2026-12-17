@@ -1,7 +1,7 @@
 //! The teaching turn loop (`run_turn`) and the shared LLM retry helper.
 
 use super::*;
-use crate::sessions::{install_system_head, session_turn_key};
+use crate::sessions::{hydrated_conversation_state, install_system_head, session_turn_key};
 use crate::turn_context::build_user_turn_message;
 use crate::visual_feedback::strip_visual_inspect_images;
 use chrono::Utc;
@@ -171,6 +171,7 @@ impl AcademyRuntime {
         }
 
         let user_msg = build_user_turn_message(&user_prompt, images);
+        let user_turn_message = user_msg.clone();
         self.append_session_jsonl("user/message", &serde_json::json!({ "text": user_prompt }));
         new_msgs.push(user_msg);
         let my_epoch = self.history_epoch.load(Ordering::SeqCst);
@@ -248,6 +249,7 @@ impl AcademyRuntime {
         let mut lesson_completed = false;
         let mut launched_stage: Option<StageKind> = None;
         let mut current_mode = active_teaching_mode;
+        let mut reset_context_after_stage_switch = false;
         let mut accumulated_text = String::new();
         let mut accumulated_reasoning = String::new();
         let mut tool_session_msgs: Vec<SessionMessage> = Vec::new();
@@ -602,7 +604,44 @@ impl AcademyRuntime {
                                 TeachingMode::CanvasStep
                             }
                         };
+                        let previous_mode = current_mode;
                         current_mode = new_mode;
+                        // A stage-specific teaching skill and its tool list must not
+                        // leak into the newly activated file. ExamMode is a temporary
+                        // authoring mode (no file switch), so leave its flow unchanged.
+                        if previous_mode != new_mode && new_mode != TeachingMode::ExamMode {
+                            reset_context_after_stage_switch = true;
+                        }
+                        // Switching to another file in the same session must update
+                        // this turn's working snapshot immediately: later tool calls
+                        // and notebook_read_state must see the new active file/mode,
+                        // not the old one until persist_turn_doc_update runs at the end.
+                        if *stage != StageKind::Exam && *stage != StageKind::None && *stage != StageKind::Note
+                        {
+                            if let Some(session_id) = origin_session_id.as_deref() {
+                                let mut doc_w = turn_doc.write().await;
+                                if let Some(sess) =
+                                    doc_w.sessions.iter_mut().find(|s| s.id == session_id)
+                                {
+                                    sess.active_stage = *stage;
+                                    sess.teaching_mode = new_mode;
+                                    sess.updated_at = Utc::now();
+                                }
+                            }
+                        }
+                        // Counters are per-stage teaching rhythm guards; a freshly
+                        // activated file starts with a clean step budget.
+                        tool_ctx.cards_inserted_this_step.store(0, Ordering::SeqCst);
+                        tool_ctx.nodes_inserted_this_step.store(0, Ordering::SeqCst);
+                        {
+                            let ctx_doc = turn_doc.read().await.clone();
+                            self.apply_canvas_context(&mut assembler, &ctx_doc, current_mode).await;
+                            if let Some(context_message) = assembler
+                                .compute_runtime_context_delta(&mut session_state.last_runtime_ctx)
+                            {
+                                deferred_reminders.push(context_message);
+                            }
+                        }
                         if self.history_epoch.load(Ordering::SeqCst) == my_epoch {
                             let mut cfg_w = self.config.write().await;
                             cfg_w.teaching_mode = new_mode;
@@ -668,6 +707,66 @@ impl AcademyRuntime {
                 &[],
             )
             .await;
+
+            if reset_context_after_stage_switch {
+                reset_context_after_stage_switch = false;
+                // The Chat Completions tool list is refreshed above, but the old
+                // mode's skill reminder + file context are still in this session's
+                // history and make the model keep using the previous file's tools
+                // (e.g. CanvasStep) after switching to MindmapStep. Rebuild a
+                // clean stage-switch context from visible conversation text only,
+                // keeping the current user request, the new stage context and the
+                // new mode skill. Old tool chatter is intentionally dropped.
+                let rehydrate_doc = turn_doc.read().await.clone();
+                let mut fresh = hydrated_conversation_state(
+                    &rehydrate_doc,
+                    origin_session_id.as_deref(),
+                    current_mode,
+                );
+                fresh.history.push(user_turn_message.clone());
+                fresh.history.push(Message::user_reminder(
+                    "stage-switch",
+                    format!(
+                        "系统已切换到新的活动文件（教学模式 {:?}）。旧模式的技能说明、工具清单和旧文件上下文全部失效；请严格以最新系统提示、最新技能说明和当前 tools 定义为准，继续完成用户刚才的请求。",
+                        current_mode
+                    ),
+                ));
+                let mut fresh_msgs: Vec<Message> = Vec::new();
+                if let Ok((is_head, Some(sys_msg))) =
+                    assembler.compute_system_update(&mut fresh.committed_prompt)
+                {
+                    if is_head {
+                        install_system_head(&mut fresh.history, sys_msg);
+                    } else {
+                        fresh_msgs.push(sys_msg);
+                    }
+                }
+                if let Some(ctx_msg) =
+                    assembler.compute_runtime_context_delta(&mut fresh.last_runtime_ctx)
+                {
+                    fresh_msgs.push(ctx_msg);
+                }
+                {
+                    let reg = self.skills.read().await;
+                    if let Some(cat) = reg.render_catalog_delta(&mut fresh.last_skill_hash) {
+                        fresh_msgs.push(Message::user_reminder("skill-catalog", cat));
+                    }
+                    if let Ok(loaded) = reg.load(current_mode.skill_name(), true) {
+                        fresh_msgs.push(Message::user_reminder(
+                            "teaching-mode-skill",
+                            SkillRegistry::render_skill_content(&loaded),
+                        ));
+                        fresh.last_injected_mode_skill =
+                            Some(current_mode.skill_name().to_string());
+                    }
+                }
+                fresh.history.extend(fresh_msgs);
+                session_state = fresh;
+                local_history = session_state.history.clone();
+                if self.history_epoch.load(Ordering::SeqCst) == my_epoch {
+                    *self.history.write().await = local_history.clone();
+                }
+            }
 
             // Visual self-correction feedback loop: right after building/editing a Slide page or Mindmap,
             // request a live rendered PNG + overflow diagnostics from the frontend and inject it for the model!

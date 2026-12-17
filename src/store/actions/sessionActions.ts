@@ -193,10 +193,30 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       activeTab: stage,
       mobileSessionPane: 'stage',
       stepMode: false,
+      activeStepIndex: 0,
+      focusTargetCardId: null,
+      focusPose: 'idle',
+      focusBubble: null,
+      lessonCompleted: false,
+      lessonNextSuggestions: [],
+      activeBranchStep: null,
+      stepCandidate: null,
       docUndoStack: [],
       docRedoStack: [],
       ...(s.activeSessionId
-        ? { doc: patchSessionViewState(s.doc, s.activeSessionId, { stepMode: false }) }
+        ? {
+            doc: patchSessionViewState(s.doc, s.activeSessionId, {
+              // Each file has its own visual state. Never carry the previous
+              // file's Step/focus/completion state into the newly opened one.
+              stepMode: false,
+              activeStepIndex: 0,
+              focusTargetCardId: null,
+              focusPose: 'idle',
+              focusBubble: null,
+              lessonCompleted: false,
+              lessonNextSuggestions: [],
+            }),
+          }
         : {}),
     }));
     void get().updateConfigPartial({ teachingMode: nextMode });
@@ -542,6 +562,17 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
               : 'canvas-step';
 
     get().stopSpeaking();
+    const previousSession = (get().doc.sessions ?? []).find((s) => s.id === sid);
+    if (
+      previousSession &&
+      previousSession.activeStage !== stage &&
+      previousSession.activeStage !== 'none' &&
+      stage !== 'none'
+    ) {
+      // Route AI-driven file switches through the same view-state reset as
+      // the manual session-file picker (clear the old file's Step/focus).
+      get().switchSessionArtifact(stage);
+    }
     if (sid) {
       get().mutateDocument((d) => ({
         ...d,

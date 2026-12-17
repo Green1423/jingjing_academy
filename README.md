@@ -1,15 +1,16 @@
-# 鲸鲸大学堂（Jingjing Academy）1.1.1-alpha
+# 鲸鲸大学堂（Jingjing Academy）1.1.2-alpha
 
 AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel + Material Design 3。支持笔记本/资料精读、自由画布、思维导图、数学画板（2D JSXGraph + 3D SVG）、Slide 分镜、闪卡、Step 单步讲解与小鲸鱼助教语音。
 
-## 1.1.1-alpha 重点（Step 模式重构）
+## 1.1.2-alpha 重点（同一会话多文件 / 舞台切换）
 
-- **先写完，再展示**：异步预取只在影子缓冲里完成整套思考、工具调用和 Step 提交；运行中这些半成品不发送给前端，也不在抽屉/Step 栏露出下一 Step。失败或已失效的预取只静默清空。
-- **完成候选进入 Step 栏**：预取完成只发一份最小就绪信号（job/turn/notebook/session、base revision、`nextStepNumber`、prompt），前端显示「Step N+1 · 已预生成」圆点。用户点候选或「下一步」时才把完整回合事件重放为正式对话并进入该 Step；当前 revision/session 不匹配、编辑、切会话或消费后候选立即消失。生成中点击下一步仍合流等待同一任务。
-- **真正隔离的多追问分支**：Step 模式下对话抽屉（含移动端对话面板与 Step 条「打断提问」）只显示当前 Step 的追问分支，主线历史不再混入；在该 Step 发消息会自动新建并进入一条追问分支，也可先「新分支」再输入。每条分支是独立隐藏会话，独立保存自己的消息、模型上下文以及可修改的画布/导图/数学画板/笔记副本；可用分支标签切换多个追问，允许在分支里改画布，但不能 `commit_step` 或 `handover_control`，也不触发主线预取/自动推进。**退出 Step 模式会先切回主线并恢复完整主线对话**；分支不出现在 Hub/Sidebar 会话列表，删除主线会级联清理分支。
-- **旧能力保留**：Canvas / 思维导图 / 数学画板继续自动预取；Next 合流、TTS 自动推进、一键全图、自动播放及 Slide 先备课再开讲均在主线行为不变（分支中禁用自动推进）。本轮后端新增 `fork_session_state`，Rust 全量单测 150 passed / 2 ignored（另新增候选事件元数据与分支上下文隔离单测）。
+- **AI 可以在任意学习模式切换同一会话的文件**：`open_teaching_stage` 不再只在通用对话模式可用。CanvasStep、MindmapStep、SlideStep、MathStep、SocraticDrill、PaperReading、ExamMode、FlashcardMode 都能主动切换到同一会话已有的画布 / 思维导图 / 数学画板 / Slide / 知识小卡，切换不会删除原文件；Concierge 仍不可切换，预取回合调用会被 `PREFETCH_BLOCKED` 拦下。
+- **切换后彻底换掉旧文件上下文**：修复了 `open_teaching_stage` 成功后模型仍拿着 CanvasStep 的 skill 提醒、工具清单与旧文件上下文，反复声称没有 `mindmap_upsert_node`、只肯调用 `canvas_upsert_card` 的问题。现在切换后会立即更新当前模式 / 工具 schema / 活动文件快照，并用可见对话文本重建干净的模型上下文，重新注入新 stage 的 skill 与文件清单；可见历史与文件内容保留。
+- **正确清理文件间视图状态**：AI 或手动切换文件时，`stepMode`、`activeStepIndex`、焦点气泡/姿态、`lessonCompleted`、下一步建议、预取候选一并清理并写回 `viewState`，不把旧文件的 Step / 焦点带进新文件；重复切到同一 stage 则保留当前状态。文件上下文现在逐项列出当前会话的卡片 / 导图节点 / 画板对象 / Slide / 词卡 / 笔记数量。
+- **失败的工具不再伪造文件**：只有成功执行的阶段工具才会推断并记录 `launchedStage` / 切换文件；失败的 `mindmap_upsert_node` 不再造出假 `.mindmap` 条目。`notebook_read_state` 与同回合后续工具也会立刻看到切换后的 activeStage / teachingMode。
+- **验证**：Rust `152 passed / 0 failed / 2 ignored`，`pnpm build` 通过；真实平板（Android 17 / arm64，release 签名）已验证 CanvasStep→MindmapStep 与 MindmapStep→CanvasStep 双向切换，均成功调用目标文件工具并保留两份文件内容（详见 [HANDOVER.md](./HANDOVER.md) §35）。1.1.1-alpha 的静默预取 / 追问分支、Step 节奏、TTS 自动推进、Slide 先备课再开讲等既有能力保留。
 
-## 1.1.0 稳定版基线（1.1.1-alpha 仍保留）
+## 1.1.0 稳定版基线（1.1.2-alpha 仍保留）
 
 - **讲解气泡只由工具填写**：`stage_point_and_say.bubble` / `commit_step.bubble` 是唯一讲解来源，模型正文里的“我先查看资料/我已读完…”等铺垫不再被误当作讲解；`commit_step` 内置讲解气泡护栏，前端也拒绝过程元话语。
 - **预取改为静默生成（1.1.1-alpha 重构，取代此前的抽屉预览）**：1.1.0 曾把运行中的思考/工具/正文实时显示在对话抽屉；1.1.1-alpha 起预取运行中对用户完全不可见，只在完整提交后把下一步候选放进 Step 栏，详见上节与 [HANDOVER.md](./HANDOVER.md) §34。
@@ -35,19 +36,19 @@ cargo +stable-x86_64-pc-windows-gnu check --workspace --locked --tests
 cargo +stable-x86_64-pc-windows-gnu test --workspace --locked
 ```
 
-- Windows：`pnpm tauri build --no-bundle`，把 `src-tauri/target/release/jingjing-academy.exe` 改名 `鲸鲸大学堂.exe`，连同 `WebView2Loader.dll` 与 `使用说明.txt` 打 zip。直接运行请用 `release/win-ready-1.1.1-alpha/`（已设 Medium integrity）。
+- Windows：`pnpm tauri build --no-bundle`，把 `src-tauri/target/release/jingjing-academy.exe` 改名 `鲸鲸大学堂.exe`，连同 `WebView2Loader.dll` 与 `使用说明.txt` 打 zip。直接运行请用 `release/win-ready-1.1.2-alpha/`（已设 Medium integrity）。
 - Linux ARM64：WSL 中按 `.tmp/wsl-linux-build.sh`/`HANDOVER.md` 说明交叉构建 deb（使用 `tauri.linux-build.json` 覆盖 ASCII productName）。
 - Android：临时把 `src-tauri/Cargo.toml` 根包 `crate-type` 改为 `["staticlib","cdylib","rlib"]`，`pnpm tauri android build --target aarch64 --apk --ci`，构建后还原 `["rlib"]`。正式 release 签名需在 `src-tauri/gen/android/keystore.properties`（gitignored）提供 `storeFile/storePassword/keyAlias/keyPassword`；缺少时仅回退 debug 签名用于本地调试，**不可作为正式发布包**。release 签名材料备份在 `release/android-signing/`。
 
-## 1.1.1-alpha 交付产物（`release/`，gitignore）
+## 1.1.2-alpha 交付产物（`release/`，gitignore）
 
-- Windows x64 portable：`鲸鲸大学堂_1.1.1-alpha_x64_portable.zip`（19,363,802 B，SHA-256 `105906c2f3b631103b9d7a9393a7be830e672d2f4681b3cf08a0b0bc4d6f5f43`）；可运行目录 `release/win-ready-1.1.1-alpha/`（exe + WebView2Loader.dll + 使用说明.txt，已设 Medium integrity）。
-- Linux ARM64：`JingjingAcademy_1.1.1-alpha_arm64.deb`（17,871,504 B，SHA-256 `b798ad5327ec95f7a6ff8a9c7cd606587f2e81d5ea423d9768f0c1c8d9dff666`）。
-- Android arm64：`鲸鲸大学堂_1.1.1-alpha_arm64.apk`（83,276,694 B，SHA-256 `11d25610a2774278a4ea07190edaec917f6668ccae75571717dab255ba539cd3`；versionName 1.1.1-alpha / versionCode 1001002，release keystore 签名）。真机验证、日志与边界见 [HANDOVER.md](./HANDOVER.md) §34。
+- Windows x64 portable：`鲸鲸大学堂_1.1.2-alpha_x64_portable.zip`（19,518,479 B，SHA-256 `03d15a55451585e68c67880305a5d1f59305c6b6919cbd941577f51e71dfe695`）；可运行目录 `release/win-ready-1.1.2-alpha/`（exe + WebView2Loader.dll + 使用说明.txt，已设 Medium integrity；exe SHA-256 `4f1ce54c593ca5a7426ed3a796a4775ce67251adcbbe081009113c855886cac7`）。
+- Linux ARM64：`JingjingAcademy_1.1.2-alpha_arm64.deb`（18,053,112 B，SHA-256 `19789321a67e5695e1c6a40c2869c4619af66da057f7e8ef245caf6067aceb72`）。
+- Android arm64：`鲸鲸大学堂_1.1.2-alpha_arm64.apk`（83,633,258 B，SHA-256 `097a43e446b1a8b19b6801a5ecd81335bb30df0293add0a1649e25a685192a46`；versionName 1.1.2-alpha / versionCode 1001003，release keystore 签名）。真机验证、日志与边界见 [HANDOVER.md](./HANDOVER.md) §35。
 
 ## 发布与安全约定
 
-- Android 1.1.1-alpha 沿用 release keystore 签名（证书 SHA-256 `09:60:97:20:BE:96:FF:6A:3A:99:4D:C6:A7:E5:C3:97:8D:32:2F:3D:D2:93:A6:35:FE:ED:DD:00:C1:82:8C:75`），versionName **1.1.1-alpha** / versionCode **1001002**（高于 1.1.0 的 1001001，可由同签名 1.1.0 直接覆盖升级）；与更早的 debug 签名 rc1/rc2 不能直接覆盖安装，升级前请用应用内「导出笔记本」备份，或保留测试机上的 debug 验证包。
+- Android 1.1.2-alpha 沿用 release keystore 签名（证书 SHA-256 `09:60:97:20:BE:96:FF:6A:3A:99:4D:C6:A7:E5:C3:97:8D:32:2F:3D:D2:93:A6:35:FE:ED:DD:00:C1:82:8C:75`），versionName **1.1.2-alpha** / versionCode **1001003**（高于 1.1.1-alpha 的 1001002，可由同签名 1.1.1-alpha 直接覆盖升级）；与更早的 debug 签名 rc1/rc2 不能直接覆盖安装，升级前请用应用内「导出笔记本」备份，或保留测试机上的 debug 验证包。
 - 密钥库与凭据在 `release/android-signing/`（gitignored）；请把它备份到安全位置，丢失后无法为已装机版本发布升级签名。
 - `usesCleartextTraffic=false`（release），仅允许 `localhost` 域（含 `tauri.localhost`）走明文 WebView 资源；`allowBackup=false` 且禁用云备份/设备迁移；不授予前端 `fs` 或 `opener` 能力。
 - 已知残余：Android 系统 Back 逐层关闭弹窗、Rust 整份文档并发保存/取消链路与 release 之外的通用签名校验等仍按 [HANDOVER.md](./HANDOVER.md) 中遗留项跟踪；Linux ARM64 与 release 签名 APK 未在对应真机逐项点验（功能相同的 debug 验证包已在平板真机通过）。

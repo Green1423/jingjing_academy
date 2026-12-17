@@ -1,7 +1,7 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：1.1.1-alpha（`package.json` / `tauri.conf.json` / Cargo workspace / `Cargo.lock` 一致；接手基线版本 0.1.11）
-> 生成日期：2026-12-15；最近更新：2026-12-17（§34：1.1.1-alpha Step 静默预取候选、真正隔离的追问分支）
+> 当前版本：1.1.2-alpha（`package.json` / `tauri.conf.json` / Cargo workspace / `Cargo.lock` 一致；接手基线版本 0.1.11）
+> 生成日期：2026-12-15；最近更新：2026-12-17（§35：1.1.2-alpha 同一会话多文件 / 舞台切换修复；§34：1.1.1-alpha Step 静默预取候选、真正隔离的追问分支）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
 > 依据：源码通读 + 本机实际构建/测试验证；未做真机 UI、Android 安装包和真实模型调用的端到端验证。
@@ -1731,6 +1731,52 @@ cargo +stable-x86_64-pc-windows-gnu test --workspace --locked
 - 分支隔离仅覆盖 `StudySession.stageData`（画布/导图/数学画板/Step/笔记等）与 `messages`/模型 `SessionConversationState`；笔记本级 `sources/topics/focusLessons/schedules/examPapers` 等集合仍与主线共享。若后续要求这些也按分支隔离，需要单独的 notebook-collection fork。
 - 切到追问分支会改变 activeSession/view，后端按既有 epoch 规则丢弃主线预取候选；返回主线后重新预取，候选不会跨分支保留。分支内不发起预取、也不自动推进。
 - 暂无分支重命名/删除 UI；分支数量/标题号按同一主线 Step 依次递增；删除主线会级联清理隐藏分支和状态文件。`activeBranchStep` 旧字段仍仅为旧消息标签兼容存在，不应作为新分支依据。
+
+## 35. 1.1.2-alpha：同一会话多文件 / 舞台切换修复（2026-12-17）
+
+### 35.1 用户问题与复现
+
+- 平板 1.1.1-alpha 上，一个线性代数会话同时有 12 张卡片的 `.canvas` 和空的 `.mindmap` 文件；用户要求「请切换并回到思维导图舞台」后，`open_teaching_stage` 与 `mindmap_upsert_node` 都返回 `TOOL_NOT_ALLOWED`，模型只能让用户手动点舞台。
+- 根因有两层：
+  1. `TeachingMode::allowed_tools` 只把 `open_teaching_stage` 放在 `GeneralChat`，所有 Step / 学习模式都没有它；因此处于 `CanvasStep` 的活跃会话无法由 AI 切到同一会话的另一份文件。
+  2. 仅把工具加入白名单还不够：切到 `MindmapStep` 后 `run_turn` 会更新当前模式、工具 schema、配置和注入新 skill，但 `SessionConversationState.history` 里仍留着 CanvasStep 的 skill 提醒、运行时文件上下文、旧工具调用/结果。实测模型会反复列举「可用工具里没有 mindmap_upsert_node，只有 canvas_upsert_card」并循环调用 `open_teaching_stage`/`stage_read_mindmap`（24 次后结束），始终不调用 `mindmap_upsert_node`；下一轮仍受这段历史污染而失败。临时 `clear_session_state`（只从 `canvas.json` 中最近 16 条可见 user/assistant 文本重新水合）后，同一回合即可正常 `mindmap_upsert_node`——确认是模式上下文残留，不是工具 schema 或 Android 构建问题。
+- 另外三个让「文件关系」显示失真的点：`sendPromptAction` 在 `tool-started` 就按工具名推断并写入 `launchedStage`，失败的工具调用也会伪造文件；`launchStageForSession` 切舞台时不清理旧文件的 Step/焦点/完成状态；`switchSessionArtifact` 只清 `stepMode`，旧气泡/StepIndex/候选会留到新文件。
+
+### 35.2 修复
+
+- **白名单与执行层一致**：`kernel-vault/src/models.rs` 除 `Concierge` 外所有学习模式（CanvasStep / MindmapStep / SlideStep / MathStep / SocraticDrill / PaperReading / ExamMode / FlashcardMode）都加入 `open_teaching_stage`；`dispatch_stage.rs` 对 `prefetch=true` 返回 `PREFETCH_BLOCKED`，避免影子预取切舞台。`schemas.rs` 的 `open_teaching_stage` 描述改成「拉起或切换同一会话已有文件，切换不删除原文件，之后只用新文件工具」。
+- **同回合切换立即更新工作快照**：`turn.rs` 处理 `StudyUiEffect::OpenStage` 时，非 Exam 的切换立即把 `turn_doc` 中该 session 的 `active_stage/teaching_mode` 更新为 new stage/new mode，并清零 `cards_inserted_this_step`/`nodes_inserted_this_step`；随后调用 `apply_canvas_context` + `compute_runtime_context_delta`，再更新 `mode_tools`、skill 和全局 config。因此同一回合后续工具、`notebook_read_state` 和 TOOL_NOT_ALLOWED 二次校验都看到新文件。
+- **切换后重建干净的模型上下文（本版核心）**：`sessions.rs` 抽出 `hydrated_conversation_state`（只保留最近 16 条可见 user/assistant 文本，不包含临时 skill/上下文提醒与工具细节；冷启动水合也复用它）。`run_turn` 在发生非 Exam 的模式变更后，用该函数重建 `SessionConversationState`，补回本轮用户消息、新的 `stage-switch` 提醒，重置 `committed_prompt/last_runtime_ctx/last_skill_hash/last_injected_mode_skill` 并重新注入新 stage 的系统头、文件上下文、技能目录和单一模式 skill；`local_history` 与全局 `history` 同步替换。旧模式工具清单/技能/旧文件上下文不再影响新文件，同时保留会话可见文字历史。ExamMode 是不改变活动文件的临时出卷/评分模式，不触发重置。
+- **文件感知提示**：`apply_canvas_context` 现在列出当前会话文件清单（画布卡片数、导图节点数、数学画板对象数、Slide 页数、知识小卡张数、笔记个数）并提示未激活文件只读/切换方式，减少模型把不同文件混成一份。
+- **前端切换语义统一**：`launchStageForSession` 在目标 stage 与当前 stage 不同且不是 none/exam/note 时，先走 `switchSessionArtifact`；`switchSessionArtifact` 除 activeStage/teachingMode/activeTab/updateConfig 外，同时清 `stepMode=false`、`activeStepIndex=0`、`focusTargetCardId=null`、`focusPose='idle'`、`focusBubble=null`、`lessonCompleted=false`、`lessonNextSuggestions=[]`、`activeBranchStep=null`、`stepCandidate=null`，并把对应字段写入该 session 的 `viewState`。同 stage 的重复 `open_teaching_stage` 不重置，保留当前 Step 与焦点。工作副本 stageData/steps 不删除，旧文件内容保留。
+- **成功才归属**：`sendPromptAction` 的 `inferStageFromTool` 从 `tool-started` 移到 `tool-finished` 且仅 `!ev.outcome.isError` 时执行；失败的 `mindmap_upsert_node` 不会伪造 `.mindmap` 文件或切阶段。成功 `open-stage` UI effect 仍只在真正成功后写 `launchedStage`。
+
+### 35.3 测试
+
+- Rust：`cargo check --workspace --locked --tests` 0 warning；`cargo test --workspace --locked` **152 passed / 0 failed / 2 ignored**。新增 `open_teaching_stage_is_available_in_all_learning_modes`（八种学习模式的 allowed_tools + schema 都有它，Concierge 没有）、扩充 `prefetch_cannot_run_real_side_effects`（prefetch 切舞台被拦）、新增 `hydration_keeps_visible_text_and_uses_the_current_stage_mode`（旧工具提醒被过滤、保留可见文本与当前模式）。此前 1.1.1 的 150 passed + 本版 2 个新增 = 152。
+- 前端：`pnpm exec tsc --noEmit`、`pnpm build` exit 0；`pnpm build` 仍有既有 chunk size >500k 提示但构建成功。
+- 浏览器 store 回归（`.tmp/stage-switch-regression.mjs` + `.tmp/stage-switch-regression.log`，Playwright + Vite dev）：从 `canvas-step` + `stepMode=true` + activeStepIndex=2 + 旧 focusBubble/lessonCompleted/stepCandidate 调用 `launchStageForSession('mindmap')` → activeStage mindmap、teachingMode mindmap-step、stepMode=false、activeStepIndex=0、focusBubble=null、focusPose=idle、lessonCompleted=false、suggestions=[]、stepCandidate=null、viewState 同步清空、canvas steps=2 保留且 mindmap 内容保留；同 stage 重复调用保留 Step 2 和 focusBubble；手动 `switchSessionArtifact` 同款清空。输出 `STAGE_SWITCH_REGRESSION PASS`、pageerrors=0。
+
+### 35.4 平板真机与最终产物（2026-12-17）
+
+- 设备：平板 407a2949（Android 17 / arm64，DeepSeek V4.1 Flash 1214 / Max，opencode-go）；在同一用户数据上覆盖安装，最终回到「线性代数」Hub，用户原会话未改；临时验证笔记本已通过 UI 删除，只剩线性代数。
+- 真机测的是 release 签名 + 临时 `tauri/devtools` 的诊断包（为了接 CDP）；测完已还原 `tauri features=[]` 并重编最终包。最终包 `cargo tree -e features` 确认 0 个 devtools 特征，`Cargo.toml` 为 `tauri features=[]` + `crate-type=["rlib"]`。
+  1. **修复前复现**（1.1.2 仅白名单、未修上下文时）：在临时笔记本「112alpha-文件切换验证」新建空白画布「112alpha 跨文件验证」（CanvasStep）。用户要求「切到思维导图舞台并建 3 个节点」→ `open_teaching_stage` 成功切到 `导图舞台`/`mindmap-step`，UI 出现过 `stage_read_mindmap`，但模型反复声称「工具列表没有 mindmap_upsert_node，只有 canvas_upsert_card」并 24 次调用 open_teaching_stage/stage_read_mindmap，最终 0 个子节点；随后新开一轮也复现。对该测试会话调用 `clear_session_state` 后再发同一请求 → 成功写入 2 个节点（单步护栏挡第 3 个），证明残留旧模式上下文是第二层根因。
+  2. **修复后正向（CanvasStep→MindmapStep）**：重新建同一临时笔记本的新空白画布，发送「请切换到思维导图舞台，并为根节点新建 1 个子节点『极限的直观定义』，附简短 note，不讲解不 commit_step」；UI/文档依次出现 `open_teaching_stage` 成功、`stage_read_mindmap`、`mindmap_upsert_node` 成功 `已更新导图节点 mm-n1`；最终 activeStage=mindmap、teachingMode=mindmap-step、viewState.stepMode=false、根下 1 个子节点「极限的直观定义」；无 TOOL_NOT_ALLOWED、无重复切舞台循环，回合 12 s 结束。
+  3. **修复后反向（MindmapStep→CanvasStep）**：退出讲解→手动点思维导图→发送「请切换到画布舞台，并在画布上新增 1 张卡片『极限定义回顾』…」；`open_teaching_stage`、`stage_read_canvas`、`canvas_upsert_card` 成功 `card-limit-def`；最终 activeStage=canvas、teachingMode=canvas-step，stageData 保留导图子节点且画布有 2 张卡片（原 welcome + 新卡），stepMode=false、focusBubble=null；无 TOOL_NOT_ALLOWED。两个方向都验证到跨文件内容保留、活动文件/工具均正确。
+  4. 另由 store 回归验证 stepMode=true 的 `launchStageForSession` 会清 Step/focus 与候选（见 §35.3）；本轮真机没有在 Step 模式里走抽屉提交（1.1.1 语义下那会进入隐藏追问分支），避免混淆主线切换验收。
+- 最终产物（`release/` gitignored）：
+  - Windows：`release/鲸鲸大学堂_1.1.2-alpha_x64_portable.zip` — **19,518,479 bytes**，SHA-256 `03d15a55451585e68c67880305a5d1f59305c6b6919cbd941577f51e71dfe695`；内含 `鲸鲸大学堂.exe`（**50,019,530 B**，SHA-256 `4f1ce54c593ca5a7426ed3a796a4775ce67251adcbbe081009113c855886cac7`）、WebView2Loader.dll（160,880 B，SHA-256 `86545b66cdb0603bc26b626fb9ad610cb6e71f28d468f5ea66df23b03dda96d5`）、使用说明.txt（2,922 B）；可运行目录 `release/win-ready-1.1.2-alpha/`（目录/文件显式 ACL + Medium integrity）。
+  - Linux ARM64：`release/JingjingAcademy_1.1.2-alpha_arm64.deb` — **18,053,112 bytes**，SHA-256 `19789321a67e5695e1c6a40c2869c4619af66da057f7e8ef245caf6067aceb72`；WSL `JingjingBuild` 用 `.tmp/wsl-linux-build.sh` 交叉构建成功（`Finished 1 bundle ... 17.22 MiB`）；仅做包构建校验，未在 Linux 真机运行。
+  - Android：`release/鲸鲸大学堂_1.1.2-alpha_arm64.apk` — **83,633,258 bytes**，SHA-256 `097a43e446b1a8b19b6801a5ecd81335bb30df0293add0a1649e25a685192a46`；aapt2 `versionName=1.1.2-alpha / versionCode=1001003 / native-code=arm64-v8a`；apksigner v2 同 release 证书 `09:60:97:20:BE:96:FF:6A:3A:99:4D:C6:A7:E5:C3:97:8D:32:2F:3D:D2:93:A6:35:FE:ED:DD:00:C1:82:8C:75`。
+  - 版本：`package.json` / `src-tauri/tauri.conf.json` / `src-tauri/Cargo.toml` / `Cargo.lock` 为 **1.1.2-alpha**；`src-tauri/gen/android/app/tauri.properties` 为 1.1.2-alpha / 1001003。最终非 devtools APK 已覆盖安装到平板，进程正常，截图显示回到线性代数 Hub。
+
+### 35.5 已知边界
+
+- 同一会话的 stageData/steps 仍是单一 live 副本（每种 stage 一个，不支持同类型多文件并存）；`steps` 仍跨文件共享，切换只重置显示状态与模型上下文，不提供逐文件独立 Step 历史。这是下一版若要「完全文件级 Step」需要单独迁移的数据模型。
+- 重建上下文后旧文件的详细工具调用/思考不会进入下一轮模型历史，只保留最近 16 条可见 user/assistant 文本 + 当前用户消息 + 新 stage 技能/上下文；所属文件内容本身不丢，可用 stage_read_* 重新读取。
+- 切换只发生当前 active session；隐藏追问分支若自身调用 open_teaching_stage 会切换该分支的 activeStage，不自动改主线；Step 模式的追问分支规则仍按 §34 不变。
+- ExamMode 临时出卷/评分仍按既有的不改变 activeStage 语义，不触发上下文重建；`open_teaching_stage('exam')` 虽在更多模式可选，仍只收试卷到笔记本试题集，不切换活动文件。
 
 ## 附录 A：Tauri 命令清单（52 个，`src-tauri/src/lib.rs`）
 
