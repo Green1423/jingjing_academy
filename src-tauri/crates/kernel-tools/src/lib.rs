@@ -319,6 +319,7 @@ impl ToolEngine {
         match name {
             "notebook_update_overview" => dispatch_notebook::update_overview(args, ctx).await,
             "open_teaching_stage" => dispatch_stage::open_teaching_stage(args, ctx).await,
+            "study_file_select" => dispatch_stage::study_file_select(args, ctx).await,
             "canvas_upsert_card" => dispatch_canvas::upsert_card(args, ctx).await,
             "markdown_note_upsert" => dispatch_canvas::markdown_note_upsert(args, ctx).await,
             "mathboard_read" => dispatch_mathboard::mathboard_read(args, ctx).await,
@@ -1428,6 +1429,9 @@ mod tests {
             active_note_id: doc.active_note_id.clone(),
             steps: vec![],
             step_histories: Some(Default::default()),
+            stage_files: None,
+            stage_file_active_ids: None,
+            stage_file_active_names: None,
             branches: vec![],
             pin_tags: vec![],
             ink_strokes: vec![],
@@ -2283,6 +2287,121 @@ mod tests {
         assert!(TeachingMode::MindmapStep.allowed_tools().contains(&"mindmap_delete_node"));
         assert!(!TeachingMode::GeneralChat.allowed_tools().contains(&"move_step"));
         assert_eq!(ctx.nodes_inserted_this_step.load(Ordering::SeqCst), 0);
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
+    async fn study_file_select_switches_same_type_siblings_and_keeps_archived_content() {
+        let tmp = std::env::temp_dir().join(format!("jj_file_select_{}", uuid::Uuid::new_v4()));
+        let ctx = test_ctx(&tmp, false);
+        {
+            let mut doc = ctx.document.write().await;
+            let mut sess = lightweight_session("sess-study-files");
+            sess.active_stage = StageKind::Canvas;
+            sess.teaching_mode = TeachingMode::CanvasStep;
+            doc.sessions = vec![sess];
+            doc.active_session_id = Some("sess-study-files".into());
+            let card = |id: &str, title: &str| CanvasCard {
+                id: id.into(),
+                kind: CardKind::Note,
+                title: title.into(),
+                x: 10.0,
+                y: 20.0,
+                width: 390.0,
+                height: 220.0,
+                markdown: title.into(),
+                digestion: DigestionState::AiDraft,
+                source_anchor: None,
+                step_badge: None,
+                revealed: true,
+                locked_preview: false,
+                ref_doc_id: None,
+            };
+            doc.cards = vec![card("card-a", "文件 A 的画布")];
+            doc.edges = vec![];
+            doc.stage_file_active_ids = Some(std::collections::BTreeMap::from([(
+                "canvas".to_string(),
+                "file-a".to_string(),
+            )]));
+            doc.stage_file_active_names = Some(std::collections::BTreeMap::from([(
+                "canvas".to_string(),
+                "文件 A.canvas".to_string(),
+            )]));
+            doc.stage_files = Some(vec![StageFileSnapshot {
+                id: "file-b".into(),
+                kind: StageKind::Canvas,
+                file_name: "文件 B.canvas".into(),
+                updated_at: "2026-12-17T00:00:00Z".into(),
+                cards: Some(vec![card("card-b", "文件 B 的画布")]),
+                edges: Some(vec![]),
+                pin_tags: Some(vec![]),
+                ink_strokes: Some(vec![]),
+                mindmap: None,
+                math_board: None,
+                slide_deck: None,
+                flashcard_deck: None,
+                steps: vec![],
+            }]);
+            doc.sync_active_session_stage();
+        }
+        let engine = ToolEngine::default();
+        assert!(engine
+            .schemas_for_mode(TeachingMode::CanvasStep)
+            .iter()
+            .any(|s| s.name == "study_file_select"));
+        let before_rev = ctx.document.read().await.revision;
+        let out = engine
+            .execute_one_allowed(
+                "tc-file-select",
+                "study_file_select",
+                r#"{"fileId":"file-b"}"#,
+                &ctx,
+                TeachingMode::CanvasStep,
+            )
+            .await;
+        assert!(!out.is_error, "{}", out.content);
+        assert!(out.content.contains("已切换"));
+        assert!(matches!(
+            out.ui_effect,
+            Some(StudyUiEffect::CanvasMutated { .. })
+        ));
+        let doc = ctx.document.read().await;
+        assert_eq!(doc.cards.len(), 1);
+        assert_eq!(doc.cards[0].title, "文件 B 的画布");
+        assert!(doc.revision > before_rev);
+        assert_eq!(
+            doc.stage_file_active_ids
+                .as_ref()
+                .and_then(|ids| ids.get("canvas"))
+                .map(String::as_str),
+            Some("file-b")
+        );
+        assert!(doc.stage_files.as_ref().unwrap().iter().any(|file| {
+            file.id == "file-a"
+                && file.cards.as_ref().is_some_and(|cards| {
+                    cards.len() == 1 && cards[0].title == "文件 A 的画布"
+                })
+        }));
+        assert!(doc
+            .sessions
+            .first()
+            .and_then(|s| s.stage_data.as_ref())
+            .and_then(|stage| stage.stage_file_active_ids.as_ref())
+            .and_then(|ids| ids.get("canvas"))
+            .is_some_and(|id| id == "file-b"));
+        // Same-type file selection must be rejected in prefetch mode.
+        let prefetch_ctx = test_ctx(&tmp.join("prefetch"), true);
+        let blocked = engine
+            .execute_one_allowed(
+                "tc-file-select-prefetch",
+                "study_file_select",
+                r#"{"fileId":"file-a"}"#,
+                &prefetch_ctx,
+                TeachingMode::CanvasStep,
+            )
+            .await;
+        assert!(blocked.is_error);
+        assert!(blocked.content.contains("PREFETCH_BLOCKED"));
         let _ = std::fs::remove_dir_all(tmp);
     }
 }

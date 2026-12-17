@@ -17,6 +17,7 @@ import {
   type SessionArtifactDescriptor,
   type SessionArtifactKind,
 } from '@/utils/sessionArtifacts';
+import { isStageFileKind } from '@/utils/stageFiles';
 
 const ARTIFACT_ICON: Record<SessionArtifactKind, React.ReactNode> = {
   canvas: <LayoutGrid className="w-3.5 h-3.5" />,
@@ -47,9 +48,10 @@ export const SessionArtifactsBar: React.FC<SessionArtifactsBarProps> = ({
     doc,
     activeSessionId,
     switchSessionArtifact,
+    switchSessionFile,
     selectSessionNote,
     createSessionNote,
-    openCreateModal,
+    createSessionFile,
     openExamBank,
   } = useAcademyStore();
 
@@ -67,7 +69,8 @@ export const SessionArtifactsBar: React.FC<SessionArtifactsBarProps> = ({
       switchSessionArtifact('note');
       return;
     }
-    if (file.stage) switchSessionArtifact(file.stage);
+    if (file.stage && file.fileId) switchSessionFile(file.fileId);
+    else if (file.stage) switchSessionArtifact(file.stage);
   };
 
   const isActive = (file: SessionArtifactDescriptor) => {
@@ -75,7 +78,11 @@ export const SessionArtifactsBar: React.FC<SessionArtifactsBarProps> = ({
     if (file.kind === 'note') {
       return session.activeStage === 'note' && doc.activeNoteId === file.noteId;
     }
-    return session.activeStage === file.stage;
+    if (session.activeStage !== file.stage) return false;
+    if (!isStageFileKind(file.stage)) return false;
+    const activeFileId =
+      doc.stageFileActiveIds?.[file.stage] ?? session.stageData?.stageFileActiveIds?.[file.stage];
+    return file.fileId && activeFileId ? file.fileId === activeFileId : true;
   };
 
   return (
@@ -106,9 +113,9 @@ export const SessionArtifactsBar: React.FC<SessionArtifactsBarProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => openCreateModal('canvas')}
+            onClick={() => void createSessionFile('canvas')}
             className="inline-flex items-center gap-0.5 px-1.5 py-1 rounded-md text-jj-10 text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)] transition-colors"
-            title="新建画布会话"
+            title="在本会话新建画布文件"
           >
             <Plus className="w-3 h-3" />
             <LayoutGrid className="w-3 h-3" />
@@ -116,9 +123,9 @@ export const SessionArtifactsBar: React.FC<SessionArtifactsBarProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => openCreateModal('math')}
+            onClick={() => void createSessionFile('math')}
             className="inline-flex items-center gap-0.5 px-1.5 py-1 rounded-md text-jj-10 text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)] transition-colors"
-            title="新建数学画板会话"
+            title="在本会话新建数学画板文件"
           >
             <Plus className="w-3 h-3" />
             <DraftingCompass className="w-3 h-3" />
@@ -126,9 +133,9 @@ export const SessionArtifactsBar: React.FC<SessionArtifactsBarProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => openCreateModal('mindmap')}
+            onClick={() => void createSessionFile('mindmap')}
             className="inline-flex items-center gap-0.5 px-1.5 py-1 rounded-md text-jj-10 text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)] transition-colors"
-            title="新建思维导图会话"
+            title="在本会话新建思维导图文件"
           >
             <Plus className="w-3 h-3" />
             <GitFork className="w-3 h-3" />
@@ -154,6 +161,7 @@ export const SessionArtifactsBar: React.FC<SessionArtifactsBarProps> = ({
                 data-ctx-session-file-label={file.label}
                 data-ctx-session-file-name={file.fileName}
                 data-ctx-session-file-stage={file.stage ?? ''}
+                data-ctx-session-file-id={file.fileId ?? ''}
                 data-ctx-session-file-note-id={file.noteId ?? ''}
                 data-ctx-session-file-paper-id={file.paperId ?? ''}
                 onClick={() => openFile(file)}

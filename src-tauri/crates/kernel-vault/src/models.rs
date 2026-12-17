@@ -90,6 +90,7 @@ impl TeachingMode {
             // Minimal starter toolset BEFORE any stage is opened — includes read tools so AI can inspect user content!
             Self::GeneralChat => &[
                 "open_teaching_stage",
+                "study_file_select",
                 "notebook_update_overview",
                 "markdown_note_upsert",
                 "notebook_read_state",
@@ -108,6 +109,7 @@ impl TeachingMode {
             ],
             Self::CanvasStep => &[
                 "open_teaching_stage",
+                "study_file_select",
                 "canvas_upsert_card",
                 "canvas_connect",
                 "stage_read_canvas",
@@ -132,6 +134,7 @@ impl TeachingMode {
             ],
             Self::MindmapStep => &[
                 "open_teaching_stage",
+                "study_file_select",
                 "mindmap_upsert_node",
                 "mindmap_move_node",
                 "mindmap_delete_node",
@@ -154,6 +157,7 @@ impl TeachingMode {
             ],
             Self::SlideStep => &[
                 "open_teaching_stage",
+                "study_file_select",
                 "slide_create_deck",
                 "slide_upsert_block",
                 "slide_set_frame_notes",
@@ -178,6 +182,7 @@ impl TeachingMode {
             // small increment at a time. No shell/Python/web/CAS tools are exposed.
             Self::MathStep => &[
                 "open_teaching_stage",
+                "study_file_select",
                 "mathboard_read",
                 "mathboard_upsert",
                 "mathboard_remove",
@@ -193,6 +198,7 @@ impl TeachingMode {
             ],
             Self::SocraticDrill => &[
                 "open_teaching_stage",
+                "study_file_select",
                 "canvas_upsert_card",
                 "stage_read_canvas",
                 "notebook_read_state",
@@ -211,6 +217,7 @@ impl TeachingMode {
             ],
             Self::PaperReading => &[
                 "open_teaching_stage",
+                "study_file_select",
                 "canvas_upsert_card",
                 "canvas_connect",
                 "stage_read_canvas",
@@ -232,6 +239,7 @@ impl TeachingMode {
             ],
             Self::ExamMode => &[
                 "open_teaching_stage",
+                "study_file_select",
                 "exam_create_paper",
                 "exam_grade_submission",
                 "stage_read_exam",
@@ -246,6 +254,7 @@ impl TeachingMode {
             ],
             Self::FlashcardMode => &[
                 "open_teaching_stage",
+                "study_file_select",
                 "flashcard_create_deck",
                 "flashcard_upsert_card",
                 "stage_read_flashcards",
@@ -628,6 +637,16 @@ pub struct SessionStageData {
     /// file's history is `steps`; they swap when the active file changes.
     #[serde(default)]
     pub step_histories: Option<BTreeMap<String, Vec<StepSnapshot>>>,
+    /// Additional inactive same-type stage files (canvas/mindmap/math/slide/flashcard).
+    /// The per-kind active file uses the legacy fields above; its id lives in
+    /// `stage_file_active_ids`. Archived files carry their own content and Steps so
+    /// multiple same-type files never share or overwrite each other.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage_files: Option<Vec<StageFileSnapshot>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage_file_active_ids: Option<BTreeMap<String, String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage_file_active_names: Option<BTreeMap<String, String>>,
     #[serde(default)]
     pub branches: Vec<StepBranch>,
     #[serde(default)]
@@ -637,6 +656,35 @@ pub struct SessionStageData {
     /// Untyped MathBoardSpec JSON (2D math drawing board), preserved verbatim.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub math_board: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StageFileSnapshot {
+    pub id: String,
+    pub kind: StageKind,
+    #[serde(default)]
+    pub file_name: String,
+    #[serde(default)]
+    pub updated_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cards: Option<Vec<CanvasCard>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edges: Option<Vec<CanvasEdge>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pin_tags: Option<Vec<PinTag>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ink_strokes: Option<Vec<InkStroke>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mindmap: Option<MindmapDoc>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub math_board: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slide_deck: Option<SlideDeck>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flashcard_deck: Option<FlashcardDeck>,
+    #[serde(default)]
+    pub steps: Vec<StepSnapshot>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1007,6 +1055,13 @@ pub struct CanvasDocument {
     /// documents created before 1.1.3-alpha; normalized on load).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub step_histories: Option<BTreeMap<String, Vec<StepSnapshot>>>,
+    /// Additional inactive same-type stage files for the active session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage_files: Option<Vec<StageFileSnapshot>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage_file_active_ids: Option<BTreeMap<String, String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage_file_active_names: Option<BTreeMap<String, String>>,
     pub branches: Vec<StepBranch>,
     #[serde(default)]
     pub pin_tags: Vec<PinTag>,
@@ -1149,6 +1204,9 @@ impl CanvasDocument {
                 active_note_id: self.active_note_id.clone(),
                 steps: self.steps.clone(),
                 step_histories: self.step_histories.clone(),
+                stage_files: self.stage_files.clone(),
+                stage_file_active_ids: self.stage_file_active_ids.clone(),
+                stage_file_active_names: self.stage_file_active_names.clone(),
                 branches: self.branches.clone(),
                 pin_tags: self.pin_tags.clone(),
                 ink_strokes: self.ink_strokes.clone(),

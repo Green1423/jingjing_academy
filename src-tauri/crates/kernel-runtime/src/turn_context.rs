@@ -113,7 +113,7 @@ impl AcademyRuntime {
             .map(|deck| deck.cards.len())
             .unwrap_or(0);
         let mut session_files = format!(
-            "当前会话文件：画布（{} 张卡片）、思维导图（{} 个节点）、数学画板（{} 个对象）、Slide（{} 页）、知识小卡（{} 张）、Markdown 笔记（{} 个）。这些文件共享本会话对话；要用另一份已有文件工作，先调用 open_teaching_stage 切换活动文件（不会删除原文件），切换后只用新文件的读写工具，不要混用旧文件的 Step/卡片状态。",
+            "当前会话文件：画布（{} 张卡片）、思维导图（{} 个节点）、数学画板（{} 个对象）、Slide（{} 页）、知识小卡（{} 张）、Markdown 笔记（{} 个）。这些文件共享本会话对话，且同类型可有多份文件；具体文件 id 见下方目录，切换后只用新文件的读写工具，不要混用旧文件的 Step/卡片状态。",
             doc_snapshot.cards.len(),
             mindmap_nodes,
             math_objects,
@@ -121,6 +121,67 @@ impl AcademyRuntime {
             flashcards,
             doc_snapshot.notes.len(),
         );
+        if let Some(active_session) = doc_snapshot
+            .sessions
+            .iter()
+            .find(|s| Some(s.id.as_str()) == doc_snapshot.active_session_id.as_deref())
+        {
+            let active_key = active_session.active_stage.step_history_key().unwrap_or("none");
+            let mut file_lines: Vec<String> = Vec::new();
+            for kind in [
+                kernel_vault::StageKind::Canvas,
+                kernel_vault::StageKind::Mindmap,
+                kernel_vault::StageKind::Math,
+                kernel_vault::StageKind::Slide,
+                kernel_vault::StageKind::Flashcard,
+            ] {
+                let key = kind.step_history_key().unwrap_or("none");
+                if let Some(id) = doc_snapshot
+                    .stage_file_active_ids
+                    .as_ref()
+                    .and_then(|ids| ids.get(key))
+                {
+                    let name = doc_snapshot
+                        .stage_file_active_names
+                        .as_ref()
+                        .and_then(|names| names.get(key))
+                        .cloned()
+                        .unwrap_or_else(|| format!("{key} 文件"));
+                    file_lines.push(format!(
+                        "- fileId=`{id}` | {key} | {name} | {}",
+                        if key == active_key { "当前活动文件" } else { "未打开的同类当前文件" }
+                    ));
+                }
+            }
+            for file in doc_snapshot.stage_files.iter().flatten() {
+                let key = file.kind.step_history_key().unwrap_or("none");
+                if key == "none" || key == "exam" || key == "note" {
+                    continue;
+                }
+                file_lines.push(format!(
+                    "- fileId=`{}` | {key} | {} | 同会话归档文件（可切换编辑，内容与 Step 独立保存）",
+                    file.id, file.file_name
+                ));
+            }
+            if !file_lines.is_empty() {
+                session_files.push_str(
+                    "\n当前会话文件目录（同类型可有多份文件；下列 id 是选择文件的唯一依据）：\n",
+                );
+                session_files.push_str(&file_lines.join("\n"));
+                session_files.push_str(&format!(
+                    "\n当前活动舞台是 `{active_key}`。若用户要求编辑同类型的另一份文件：先调用 study_file_select(fileId=\"目录里的 id\")，成功后后续该类读写工具自动作用于新文件，不要混用旧文件的卡片/节点/对象 id。若要编辑其他类型文件：先 open_teaching_stage(stage=\"canvas|mindmap|math|slide|flashcard\") 进入该舞台的当前文件，再用 study_file_select 选目录中的具体 id。Markdown 笔记已有多个文件时，在 markdown_note_upsert 里用 noteId 指定。切换只归档当前文件，不会删除或合并任何文件。"
+                ));
+            }
+            if !doc_snapshot.notes.is_empty() {
+                let notes = doc_snapshot
+                    .notes
+                    .iter()
+                    .map(|note| format!("`{}` → {}", note.id, note.file_name))
+                    .collect::<Vec<_>>()
+                    .join("；");
+                session_files.push_str(&format!("\nMarkdown 笔记文件（编辑用 noteId）：{notes}"));
+            }
+        }
         if active_teaching_mode == TeachingMode::MindmapStep {
             let missing = uncovered_mindmap_leaves(doc_snapshot);
             if !missing.is_empty() {

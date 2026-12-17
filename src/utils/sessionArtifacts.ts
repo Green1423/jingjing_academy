@@ -1,10 +1,10 @@
 import type {
   ExamPaper,
   MarkdownNote,
-  SessionStageData,
   StageKind,
   StudySession,
 } from '@/types/models';
+import { isStageFileKind, stageKindPresent } from '@/utils/stageFiles';
 
 export type ArtifactStage = 'canvas' | 'math' | 'mindmap' | 'slide' | 'flashcard' | 'note';
 export type SessionArtifactKind = ArtifactStage | 'exam';
@@ -17,6 +17,8 @@ export interface SessionArtifactDescriptor {
   stage?: ArtifactStage;
   noteId?: string | null;
   paperId?: string | null;
+  /** Stable id of a stage-backed file (active or archived sibling). */
+  fileId?: string | null;
   fileName: string;
   label: string;
 }
@@ -40,26 +42,6 @@ export function isArtifactStage(stage: StageKind | null | undefined): stage is A
     stage === 'slide' ||
     stage === 'flashcard' ||
     stage === 'note'
-  );
-}
-
-function hasSlideContent(stageData: SessionStageData): boolean {
-  return stageData.slideDeck.frames.some(
-    (frame) =>
-      frame.blocks.some((block) => {
-        if (block.content.kind !== 'text') return true;
-        return !block.content.markdown.includes('等待 AI 分步生成本页内容');
-      }),
-  );
-}
-
-function hasMindmapContent(stageData: SessionStageData): boolean {
-  const root = stageData.mindmap?.root;
-  if (!root) return false;
-  return (
-    root.children.length > 0 ||
-    Boolean(root.note && root.note !== '核心主题根节点') ||
-    Boolean(root.imageUrl)
   );
 }
 
@@ -95,13 +77,9 @@ export function collectSessionArtifacts(
 
   const stageData = session.stageData;
   if (stageData) {
-    if ((stageData.cards?.length ?? 0) > 0 || (stageData.inkStrokes?.length ?? 0) > 0) {
-      seen.add('canvas');
+    for (const kind of ['canvas', 'math', 'mindmap', 'slide', 'flashcard'] as const) {
+      if (stageKindPresent(session, kind)) seen.add(kind);
     }
-    if ((stageData.mathBoard?.objects?.length ?? 0) > 0) seen.add('math');
-    if (hasMindmapContent(stageData)) seen.add('mindmap');
-    if (hasSlideContent(stageData)) seen.add('slide');
-    if (stageData.flashcardDeck) seen.add('flashcard');
   }
 
   const files: SessionArtifactDescriptor[] = [];
@@ -122,13 +100,32 @@ export function collectSessionArtifacts(
       base = stageData?.flashcardDeck?.title || session.title;
       ext = '.flashcards';
     }
+    const stageFileField = isStageFileKind(stage) ? stage : null;
+    const activeFileId = stageFileField ? stageData?.stageFileActiveIds?.[stageFileField] ?? null : null;
+    const activeFileName = stageFileField
+      ? stageData?.stageFileActiveNames?.[stageFileField] ?? null
+      : null;
     files.push({
       key: `stage:${stage}`,
       kind: stage,
       stage,
-      fileName: `${cleanBase(base.replace(/\.(canvas|mindmap|slides|flashcards)$/i, ''), ARTIFACT_LABELS[stage])}${ext}`,
+      fileId: activeFileId,
+      fileName:
+        activeFileName ??
+        `${cleanBase(base.replace(/\.(canvas|mindmap|slides|flashcards)$/i, ''), ARTIFACT_LABELS[stage])}${ext}`,
       label: ARTIFACT_LABELS[stage],
     });
+    for (const archived of stageData?.stageFiles ?? []) {
+      if (archived.kind !== stage) continue;
+      files.push({
+        key: `stage-file:${archived.id}`,
+        kind: archived.kind,
+        stage: archived.kind,
+        fileId: archived.id,
+        fileName: archived.fileName || `${ARTIFACT_LABELS[stage]}${ext}`,
+        label: ARTIFACT_LABELS[stage],
+      });
+    }
   }
 
   const notes = (stageData?.notes ?? []).filter(Boolean);

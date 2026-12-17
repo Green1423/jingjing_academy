@@ -359,6 +359,9 @@ fn extract_stage_data(doc: &CanvasDocument) -> SessionStageData {
         active_note_id: doc.active_note_id.clone(),
         steps: doc.steps.clone(),
         step_histories: doc.step_histories.clone(),
+        stage_files: doc.stage_files.clone(),
+        stage_file_active_ids: doc.stage_file_active_ids.clone(),
+        stage_file_active_names: doc.stage_file_active_names.clone(),
         branches: doc.branches.clone(),
         pin_tags: doc.pin_tags.clone(),
         ink_strokes: doc.ink_strokes.clone(),
@@ -377,6 +380,9 @@ fn apply_stage_data(doc: &mut CanvasDocument, stage: &SessionStageData) {
     doc.active_note_id = stage.active_note_id.clone();
     doc.steps = stage.steps.clone();
     doc.step_histories = stage.step_histories.clone();
+    doc.stage_files = stage.stage_files.clone();
+    doc.stage_file_active_ids = stage.stage_file_active_ids.clone();
+    doc.stage_file_active_names = stage.stage_file_active_names.clone();
     doc.branches = stage.branches.clone();
     doc.pin_tags = stage.pin_tags.clone();
     doc.ink_strokes = stage.ink_strokes.clone();

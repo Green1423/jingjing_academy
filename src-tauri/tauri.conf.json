@@ -19,6 +19,7 @@
         "minHeight": 640,
         "resizable": true,
         "fullscreen": false,
+        "dragDropEnabled": false,
         "additionalBrowserArgs": "--no-proxy-server --proxy-bypass-list=<-loopback>;localhost;127.0.0.1;[::1];tauri.localhost;*.tauri.localhost;*.localhost;<local>"
       }
     ],

@@ -5,6 +5,7 @@ import type {
   ChatDrawerItem,
   NotebookSource,
   RuntimeConfig,
+  SessionMessage,
   SessionStageData,
   StageKind,
   StudySession,
@@ -24,8 +25,18 @@ import {
   withSessionViewState,
 } from '../sessionViewState';
 import { collectSessionArtifacts, stageToTeachingMode } from '@/utils/sessionArtifacts';
-import type { ArtifactStage } from '@/utils/sessionArtifacts';
 import { rotateStepHistories } from '@/utils/stepHistories';
+import {
+  STAGE_FILE_META,
+  buildBlankStageFileSnapshot,
+  buildStageFileSnapshot,
+  ensureStageFileRegistry,
+  isStageFileKind,
+  loadStageFileIntoDoc,
+  stageFileDefaultName,
+  uniqueStageFileName,
+  withoutStageSteps,
+} from '@/utils/stageFiles';
 import { sessionBranchParentId } from '@/utils/sessionBranches';
 import { createEmptyMathBoard, normalizeMathBoard } from '@/utils/mathboard/spec';
 import type { AcademyStore } from '../types';
@@ -37,6 +48,8 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
   | 'openSession'
   | 'switchSessionArtifact'
   | 'createSessionNote'
+  | 'createSessionFile'
+  | 'switchSessionFile'
   | 'updateSessionNote'
   | 'selectSessionNote'
   | 'deleteSessionNote'
@@ -301,6 +314,204 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
     void api.saveDocument(synced);
   },
 
+  switchSessionFile: (fileId, options) => {
+    const before = get();
+    const sid = before.activeSessionId;
+    if (!sid) return;
+    const synced = syncWorkingStageIntoSession(before.doc, sid);
+    const rawSession = (synced.sessions ?? []).find((s) => s.id === sid);
+    if (!rawSession) return;
+    const ensured = ensureStageFileRegistry(rawSession);
+    const knownIds = ensured.stageData?.stageFileActiveIds ?? {};
+    const activeMatch = Object.entries(knownIds).find(([, id]) => id === fileId);
+    let baseDoc: CanvasDocument = {
+      ...synced,
+      stageFiles: ensured.stageData?.stageFiles ?? [],
+      stageFileActiveIds: knownIds,
+      stageFileActiveNames: ensured.stageData?.stageFileActiveNames ?? {},
+      sessions: (synced.sessions ?? []).map((s) => (s.id === sid ? ensured : s)),
+    };
+    let archive = [...(baseDoc.stageFiles ?? [])];
+    const targetIndex = archive.findIndex((file) => file.id === fileId);
+    if (targetIndex < 0) {
+      if (activeMatch) {
+        const activeKind = activeMatch[0];
+        if (!isStageFileKind(activeKind)) return;
+        if (activeKind === rawSession.activeStage) return;
+        get().switchSessionArtifact(activeKind);
+      }
+      return;
+    }
+    const target = archive[targetIndex];
+    const targetKind = target.kind;
+    const currentKind = isStageFileKind(rawSession.activeStage) ? rawSession.activeStage : null;
+    let histories = { ...(baseDoc.stepHistories ?? {}) };
+    let nextDoc: CanvasDocument = baseDoc;
+    let nextStage = rawSession.activeStage;
+    let nextMode = rawSession.teachingMode;
+    const now = new Date().toISOString();
+    if (currentKind === targetKind) {
+      const activeId = knownIds[targetKind];
+      if (activeId) {
+        archive.push(
+          buildStageFileSnapshot(baseDoc, rawSession.title, targetKind, activeId, baseDoc.steps ?? []),
+        );
+      }
+      archive = archive.filter((file) => file.id !== target.id);
+      nextDoc = loadStageFileIntoDoc(baseDoc, target);
+      histories = withoutStageSteps(histories, targetKind);
+    } else {
+      // Archive the outgoing active file's Steps by the existing stage key,
+      // while grabbing the target kind's current active Steps for its snapshot.
+      const rotated = rotateStepHistories(
+        baseDoc.steps ?? [],
+        histories,
+        rawSession.activeStage,
+        targetKind,
+      );
+      histories = rotated.stepHistories;
+      const oldTargetId = knownIds[targetKind];
+      if (oldTargetId) {
+        archive.push(
+          buildStageFileSnapshot(baseDoc, rawSession.title, targetKind, oldTargetId, rotated.steps),
+        );
+      }
+      archive = archive.filter((file) => file.id !== target.id);
+      nextDoc = loadStageFileIntoDoc(baseDoc, target);
+      nextStage = targetKind;
+      nextMode = stageToTeachingMode(targetKind);
+    }
+    const ids = { ...knownIds, [targetKind]: target.id };
+    const names = {
+      ...(baseDoc.stageFileActiveNames ?? {}),
+      [targetKind]: target.fileName || stageFileDefaultName(rawSession.title, baseDoc, targetKind),
+    };
+    let updatedDoc: CanvasDocument = {
+      ...nextDoc,
+      revision: baseDoc.revision + 1,
+      stageFiles: archive,
+      stageFileActiveIds: ids,
+      stageFileActiveNames: names,
+      stepHistories: histories,
+      sessions: (nextDoc.sessions ?? []).map((s) =>
+        s.id === sid
+          ? { ...s, activeStage: nextStage, teachingMode: nextMode, updatedAt: now }
+          : s,
+      ),
+    };
+    updatedDoc = syncWorkingStageIntoSession(updatedDoc, sid);
+    updatedDoc = patchSessionViewState(updatedDoc, sid, {
+      stepMode: false,
+      activeStepIndex: 0,
+      focusTargetCardId: null,
+      focusPose: 'idle',
+      focusBubble: null,
+      lessonCompleted: false,
+      lessonNextSuggestions: [],
+    });
+    set({
+      doc: updatedDoc,
+      activeTab: targetKind,
+      mobileSessionPane: 'stage',
+      stepMode: false,
+      activeStepIndex: 0,
+      focusTargetCardId: null,
+      focusPose: 'idle',
+      focusBubble: null,
+      lessonCompleted: false,
+      lessonNextSuggestions: [],
+      activeBranchStep: null,
+      stepCandidate: null,
+      docUndoStack: [],
+      docRedoStack: [],
+    });
+    void api.saveDocument(updatedDoc);
+    void get().updateConfigPartial({ teachingMode: nextMode });
+    if (!options?.silent) get().showToast(`已切换到文件「${target.fileName}」`);
+  },
+
+  createSessionFile: async (stage) => {
+    const sid = get().activeSessionId;
+    if (!sid) return;
+    const before = get();
+    const baseDoc = syncWorkingStageIntoSession(before.doc, sid);
+    const rawSession = (baseDoc.sessions ?? []).find((s) => s.id === sid);
+    if (!rawSession) return;
+    get().stopSpeaking();
+    const ensured = ensureStageFileRegistry(rawSession);
+    const registryDoc: CanvasDocument = {
+      ...baseDoc,
+      stageFiles: ensured.stageData?.stageFiles ?? [],
+      stageFileActiveIds: ensured.stageData?.stageFileActiveIds ?? {},
+      stageFileActiveNames: ensured.stageData?.stageFileActiveNames ?? {},
+      sessions: (baseDoc.sessions ?? []).map((s) => (s.id === sid ? ensured : s)),
+    };
+    const now = new Date().toISOString();
+    const meta = STAGE_FILE_META[stage];
+    const title = ensured.title.trim() || meta.label;
+    const usedNames = [
+      ...Object.values(registryDoc.stageFileActiveNames ?? {}).filter(Boolean),
+      ...(registryDoc.stageFiles ?? []).map((file) => file.fileName),
+    ] as string[];
+    const fileName = uniqueStageFileName(
+      stageFileDefaultName(title, registryDoc, stage),
+      usedNames,
+    );
+    const displayTitle = fileName.replace(/\.[^.]+$/, '');
+    const stamp = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const fileId = `sf-${stamp}`;
+    const snapshot = buildBlankStageFileSnapshot(sid, displayTitle, stage, fileId, fileName);
+    if (!snapshot) return;
+    const welcomeMessage: SessionMessage = {
+      id: `m-${stamp}`,
+      role: 'assistant',
+      text:
+        stage === 'canvas'
+          ? `已在当前会话中新建空白自由画布「**${fileName}**」。可以直接添加笔记卡、文字、图片或手写推导。`
+          : stage === 'mindmap'
+            ? `已在当前会话中新建空白思维导图「**${fileName}**」。可以直接添加分支节点或编辑节点说明。`
+            : `已在当前会话中新建数学画板「**${fileName}**」。可以拖动自由点、滑动条，或从工具区添加几何对象。`,
+      launchedStage: stage,
+      createdAt: now,
+    };
+    const nextDoc: CanvasDocument = {
+      ...registryDoc,
+      stageFiles: [...(registryDoc.stageFiles ?? []), snapshot],
+    };
+    // The new blank file is inserted into the archive, then the shared file
+    // switcher archives the previously active same-kind file and loads this one.
+    // This keeps names/ids/Steps and all other files completely isolated.
+    set({ doc: nextDoc });
+    get().switchSessionFile(fileId, { silent: true });
+    const afterSwitch = get();
+    const withWelcome = syncWorkingStageIntoSession(
+      {
+        ...afterSwitch.doc,
+        sessions: (afterSwitch.doc.sessions ?? []).map((s) =>
+          s.id === sid
+            ? { ...s, messages: [...s.messages, welcomeMessage], updatedAt: now }
+            : s,
+        ),
+      },
+      sid,
+    );
+    set({ doc: withWelcome });
+    void api.saveDocument(withWelcome);
+    set((s) => ({
+      chatItems: [
+        ...s.chatItems,
+        {
+          id: welcomeMessage.id,
+          role: welcomeMessage.role,
+          text: welcomeMessage.text,
+          launchedStage: stage,
+          createdAt: now,
+        },
+      ],
+    }));
+    get().showToast(`已在本会话新建${meta.label}「${fileName}」`);
+  },
+
   selectSessionNote: (noteId) => {
     const prev = get().doc;
     if (!(prev.notes ?? []).some((note) => note.id === noteId)) return;
@@ -384,10 +595,43 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       get().showToast(`已删除试卷文件「${file.fileName ?? '试卷'}」`);
       return true;
     }
-    const stageKind = file.kind as ArtifactStage;
+    if (!isStageFileKind(file.kind)) return false;
+    const stageKind = file.kind;
     const session = (state.doc.sessions ?? []).find((item) => item.id === sid);
     if (!session) return false;
-    const isActive = session.activeStage === stageKind;
+    const workingDoc = syncWorkingStageIntoSession(state.doc, sid);
+    const stageFiles = workingDoc.stageFiles ?? [];
+    const activeIds = workingDoc.stageFileActiveIds ?? session.stageData?.stageFileActiveIds ?? {};
+    const isActive = file.fileId
+      ? activeIds[stageKind] === file.fileId
+      : session.activeStage === stageKind;
+    const archivedTarget = file.fileId
+      ? stageFiles.find((item) => item.id === file.fileId)
+      : undefined;
+    if (archivedTarget && !isActive) {
+      get().stopSpeaking();
+      get().mutateDocument((doc) => ({
+        ...doc,
+        stageFiles: (doc.stageFiles ?? []).filter((item) => item.id !== archivedTarget.id),
+      }));
+      get().showToast(`已删除文件「${file.fileName ?? archivedTarget.fileName ?? stageKind}」`);
+      return true;
+    }
+    const sameKindSibling = isActive
+      ? stageFiles.find((item) => item.kind === stageKind)
+      : undefined;
+    if (sameKindSibling) {
+      const oldActiveId = activeIds[stageKind];
+      get().switchSessionFile(sameKindSibling.id);
+      if (oldActiveId) {
+        get().mutateDocument((doc) => ({
+          ...doc,
+          stageFiles: (doc.stageFiles ?? []).filter((item) => item.id !== oldActiveId),
+        }));
+      }
+      get().showToast(`已删除文件「${file.fileName ?? stageKind}」`);
+      return true;
+    }
     const nextFile = collectSessionArtifacts(session, state.doc.examPapers).find(
       (item) => item.kind !== stageKind && item.kind !== 'exam' && item.stage,
     );
@@ -397,6 +641,10 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
     get().mutateDocument((doc) => {
       const stepHistories = { ...(doc.stepHistories ?? {}) };
       delete stepHistories[stageKind];
+      const nextActiveIds = { ...(doc.stageFileActiveIds ?? {}) };
+      delete nextActiveIds[stageKind];
+      const nextActiveNames = { ...(doc.stageFileActiveNames ?? {}) };
+      delete nextActiveNames[stageKind];
       const cleared =
         stageKind === 'canvas'
           ? { cards: [] as CanvasDocument['cards'], edges: [] as CanvasDocument['edges'], pinTags: [], inkStrokes: [] }
@@ -412,6 +660,8 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
         ...cleared,
         steps: isActive ? [] : doc.steps,
         stepHistories,
+        stageFileActiveIds: nextActiveIds,
+        stageFileActiveNames: nextActiveNames,
         sessions: (doc.sessions ?? []).map((item) =>
           item.id === sid
             ? {

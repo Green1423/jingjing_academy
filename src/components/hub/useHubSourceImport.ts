@@ -24,7 +24,7 @@ export function useHubSourceImport(
     fileInputRef.current?.click();
   };
 
-  const handleHubFilesSelected = async (files: FileList | null) => {
+  const handleHubFilesSelected = async (files: FileList | File[] | null) => {
     if (!files || files.length === 0) return;
     setImporting(true);
     try {

@@ -197,7 +197,8 @@ export function useAppContextMenuController() {
       current.switchSessionArtifact('note');
       return;
     }
-    current.switchSessionArtifact(target.fileKind);
+    if (target.fileId) current.switchSessionFile(target.fileId);
+    else current.switchSessionArtifact(target.fileKind);
   };
 
   const deleteSessionFileFromMenu = (target: SessionFileTarget) => {
@@ -213,6 +214,7 @@ export function useAppContextMenuController() {
       kind: target.fileKind,
       noteId: target.noteId,
       paperId: target.paperId,
+      fileId: target.fileId,
       fileName: target.fileName,
     });
   };

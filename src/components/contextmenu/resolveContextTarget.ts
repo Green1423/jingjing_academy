@@ -31,6 +31,7 @@ export interface ContextTargetData {
   sessionFileStage: string | null;
   sessionFileNoteId: string | null;
   sessionFilePaperId: string | null;
+  sessionFileId: string | null;
 }
 
 export function readContextTargetData(target: HTMLElement): ContextTargetData {
@@ -84,6 +85,7 @@ export function readContextTargetData(target: HTMLElement): ContextTargetData {
     sessionFileStage: sessionFileEl?.dataset.ctxSessionFileStage ?? null,
     sessionFileNoteId: sessionFileEl?.dataset.ctxSessionFileNoteId ?? null,
     sessionFilePaperId: sessionFileEl?.dataset.ctxSessionFilePaperId ?? null,
+    sessionFileId: sessionFileEl?.dataset.ctxSessionFileId || null,
   };
 }
 
@@ -291,6 +293,7 @@ export function resolveContextTarget({
       stage: fileKind === 'exam' ? null : fileKind,
       noteId: data.sessionFileNoteId || null,
       paperId: data.sessionFilePaperId || null,
+      fileId: data.sessionFileId || null,
     };
   } else if (viewMode === 'session' && activeStage !== 'none') {
     resolved = { kind: 'stage-empty', stage: activeStage };

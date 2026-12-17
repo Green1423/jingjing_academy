@@ -664,6 +664,11 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                       ),
                       steps: eff.document.steps,
                       stepHistories: eff.document.stepHistories ?? s.doc.stepHistories ?? {},
+                      stageFiles: eff.document.stageFiles ?? s.doc.stageFiles ?? [],
+                      stageFileActiveIds:
+                        eff.document.stageFileActiveIds ?? s.doc.stageFileActiveIds ?? {},
+                      stageFileActiveNames:
+                        eff.document.stageFileActiveNames ?? s.doc.stageFileActiveNames ?? {},
                       branches: eff.document.branches,
                       pinTags: eff.document.pinTags ?? s.doc.pinTags,
                       inkStrokes: eff.document.inkStrokes ?? s.doc.inkStrokes ?? [],
@@ -726,6 +731,15 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                               stepHistories:
                                 eff.document.stepHistories ??
                                 sess.stageData?.stepHistories ??
+                                {},
+                              stageFiles: eff.document.stageFiles ?? sess.stageData?.stageFiles ?? [],
+                              stageFileActiveIds:
+                                eff.document.stageFileActiveIds ??
+                                sess.stageData?.stageFileActiveIds ??
+                                {},
+                              stageFileActiveNames:
+                                eff.document.stageFileActiveNames ??
+                                sess.stageData?.stageFileActiveNames ??
                                 {},
                               branches: eff.document.branches,
                               pinTags: eff.document.pinTags ?? sess.stageData?.pinTags ?? [],

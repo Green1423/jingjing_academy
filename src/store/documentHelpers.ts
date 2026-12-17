@@ -9,6 +9,7 @@ import type {
 import { createEmptyMathBoard, normalizeMathBoard } from '@/utils/mathboard/spec';
 import { repairDuplicateMindmapIds } from '@/utils/mindmapIds';
 import { migrateLegacyStepHistories } from '@/utils/stepHistories';
+import { ensureStageFileRegistry } from '@/utils/stageFiles';
 
 // Kept as a stable import path for older callers; the implementation now lives
 // in utils/narration and only accepts tool-provided bubbles (never assistant prose).
@@ -62,6 +63,9 @@ export function createEmptySessionStageData(sessionId: string, title: string): S
     mathBoard: createEmptyMathBoard(cleanTitle),
     steps: [],
     stepHistories: {},
+    stageFiles: [],
+    stageFileActiveIds: {},
+    stageFileActiveNames: {},
     branches: [],
     pinTags: [],
     inkStrokes: [],
@@ -81,6 +85,9 @@ function extractStageData(doc: CanvasDocument): SessionStageData {
     mathBoard: normalizeMathBoard(doc.mathBoard, doc.title),
     steps: doc.steps ?? [],
     stepHistories: doc.stepHistories ?? {},
+    stageFiles: doc.stageFiles ?? [],
+    stageFileActiveIds: doc.stageFileActiveIds ?? {},
+    stageFileActiveNames: doc.stageFileActiveNames ?? {},
     branches: doc.branches ?? [],
     pinTags: doc.pinTags ?? [],
     inkStrokes: doc.inkStrokes ?? [],
@@ -555,7 +562,7 @@ export function normalizeDoc(doc: CanvasDocument): CanvasDocument {
           }
         : {}),
     };
-  });
+  }).map((sess) => ensureStageFileRegistry(sess));
   const notes = normalizeNotes(doc.notes);
   const activeNoteId =
     doc.activeNoteId && notes.some((n) => n.id === doc.activeNoteId)
@@ -646,6 +653,9 @@ export function normalizeDoc(doc: CanvasDocument): CanvasDocument {
     activeConciergeSessionId: validActiveCid,
     schedules: doc.schedules ?? [],
     activeSessionId: doc.activeSessionId ?? null,
+    stageFiles: activeSessionForSteps?.stageData?.stageFiles ?? doc.stageFiles ?? [],
+    stageFileActiveIds: activeSessionForSteps?.stageData?.stageFileActiveIds ?? doc.stageFileActiveIds ?? {},
+    stageFileActiveNames: activeSessionForSteps?.stageData?.stageFileActiveNames ?? doc.stageFileActiveNames ?? {},
   };
 }
 

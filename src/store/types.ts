@@ -217,6 +217,13 @@ moveMindmapNode: (nodeId: string, newParentId: string) => boolean;
   ) => Promise<void>;
   /** Create a new session with an empty 2D math board and activate it. */
   createMathBoardSession: (customTitle?: string) => Promise<void>;
+  /**
+   * Create a blank canvas / mindmap / math file in the CURRENT session.
+   * Existing stage files of that kind are opened instead of overwritten.
+   */
+  createSessionFile: (stage: 'canvas' | 'mindmap' | 'math') => Promise<void>;
+  /** Switch to any stage-backed file by id, including archived same-type siblings. */
+  switchSessionFile: (fileId: string, options?: { silent?: boolean }) => void;
   /** Replace the working math board spec (undoable, syncs session stageData). */
   updateMathBoard: (spec: MathBoardSpec) => void;
   /** Persist camera pan/zoom without pushing a whole-document undo entry. */
@@ -240,9 +247,10 @@ moveMindmapNode: (nodeId: string, newParentId: string) => boolean;
   /** Delete a session file (stage, note or exam). Returns false when missing or busy. */
   deleteSessionFile: (file: {
     kind: 'canvas' | 'math' | 'mindmap' | 'slide' | 'flashcard' | 'note' | 'exam';
-    noteId?: string | null;
-    paperId?: string | null;
-    fileName?: string;
+  noteId?: string | null;
+  paperId?: string | null;
+  fileId?: string | null;
+  fileName?: string;
   }) => boolean;
   openCreateModal: (tab?: 'menu' | 'canvas' | 'mindmap' | 'note' | 'math' | 'import' | 'photo') => void;
   closeCreateModal: () => void;

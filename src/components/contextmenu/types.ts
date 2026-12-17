@@ -35,6 +35,7 @@ export type ContextTarget =
       stage: SessionFileStage | null;
       noteId: string | null;
       paperId: string | null;
+      fileId: string | null;
     }
   | { kind: 'step'; stepIndex: number; summary: string; bubble: string; isFinal: boolean }
   | {

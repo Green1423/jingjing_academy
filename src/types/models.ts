@@ -165,6 +165,30 @@ export type StepHistoryStage = Exclude<StageKind, 'none' | 'exam'>;
 /** Archived Step histories of the session's inactive files. The active file's
  * history stays in `steps`; the two are swapped when `switchSessionArtifact` runs. */
 export type StepHistories = Partial<Record<StepHistoryStage, StepSnapshot[]>>;
+/** Stage-backed files that can have several siblings inside one study session. */
+export type StageFileKind = 'canvas' | 'mindmap' | 'math' | 'slide' | 'flashcard';
+/**
+ * An inactive stage file archived beside the current per-kind active file. The
+ * active file's content stays in the legacy top-level stage fields (and in the
+ * matching SessionStageData fields) so existing stage editors and AI tools keep
+ * working; this snapshot holds the rest of the same-type files + their Steps.
+ */
+export interface StageFileSnapshot {
+  id: string;
+  kind: StageFileKind;
+  fileName: string;
+  updatedAt: string;
+  cards?: CanvasCard[] | null;
+  edges?: CanvasEdge[] | null;
+  pinTags?: PinTag[] | null;
+  inkStrokes?: InkStroke[] | null;
+  mindmap?: MindmapDoc | null;
+  mathBoard?: MathBoardSpec | null;
+  slideDeck?: SlideDeck | null;
+  flashcardDeck?: FlashcardDeck | null;
+  steps: StepSnapshot[];
+}
+export type StageFileActiveIds = Partial<Record<StageFileKind, string>>;
 
 export interface StepBranchMessage {
   role: 'user' | 'assistant';
@@ -379,6 +403,12 @@ export interface SessionStageData {
   steps: StepSnapshot[];
   /** Other file histories; `steps` above always belongs to the active file. */
   stepHistories?: StepHistories | null;
+  /** Additional inactive same-type stage files (in MRU archive order). */
+  stageFiles?: StageFileSnapshot[] | null;
+  /** Current per-kind active file id; one top-level stage field is its content. */
+  stageFileActiveIds?: StageFileActiveIds | null;
+  /** Stable display filenames for the per-kind active files. */
+  stageFileActiveNames?: Partial<Record<StageFileKind, string>> | null;
   branches: StepBranch[];
   pinTags: PinTag[];
   inkStrokes?: InkStroke[];
@@ -491,6 +521,12 @@ export interface CanvasDocument {
   steps: StepSnapshot[];
   /** Other file histories; `steps` above always belongs to the active file. */
   stepHistories?: StepHistories | null;
+  /** Additional inactive same-type stage files (in MRU archive order). */
+  stageFiles?: StageFileSnapshot[] | null;
+  /** Current per-kind active file id; one top-level stage field is its content. */
+  stageFileActiveIds?: StageFileActiveIds | null;
+  /** Stable display filenames for the per-kind active files. */
+  stageFileActiveNames?: Partial<Record<StageFileKind, string>> | null;
   branches: StepBranch[];
   pinTags: PinTag[];
   inkStrokes: InkStroke[];

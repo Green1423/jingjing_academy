@@ -379,6 +379,18 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
                 parameters: json!({ "type": "object", "properties": {}, "additionalProperties": false }),
             },
             ToolSchema {
+                name: "study_file_select".into(),
+                description: "切换当前活跃舞台中的活动文件到同一会话的另一份同类型文件（同类型可有多份画布/导图/画板/幻灯片/知识小卡，均不删除）。必须先阅读上下文“当前会话文件目录”的 fileId：当前舞台是 canvas 时只能选 canvas 文件；要编辑另一类型的文件，先调用 open_teaching_stage 切到该类型，再调用本工具选具体文件。Markdown 笔记不用本工具，改用 markdown_note_upsert 的 noteId。切换不会改变当前舞台类型，后续该类文件工具只作用于新文件；不要混用旧文件 id。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "fileId": { "type": "string", "description": "要从“当前会话文件目录”选择的同类型文件 id（例如 sf-...）" }
+                    },
+                    "required": ["fileId"],
+                    "additionalProperties": false
+                }),
+            },
+            ToolSchema {
                 name: "handover_control".into(),
                 description: "在关键推导/苏格拉底反问演练节点停驻并交出控制权，暂停预取；可附带多道引导问题（questions）自动弹出多行作答模态框，等待学生提交思考后再追问点拨。".into(),
                 parameters: json!({

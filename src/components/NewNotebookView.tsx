@@ -16,6 +16,7 @@ import { UnifiedComposer } from '@/components/UnifiedComposer';
 import { InlineMath } from '@/components/MathMarkdown';
 import type { ComposerAttachment } from '@/types/models';
 import { processFileToComposerAttachment } from '@/utils/attachments';
+import { FileDropOverlay } from '@/components/FileDropOverlay';
 
 interface DraftSource {
   id: string;
@@ -44,6 +45,8 @@ export const NewNotebookView: React.FC = () => {
   const [srcContent, setSrcContent] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [dragActive, setDragActive] = useState(false);
+  const dragDepthRef = useRef(0);
 
   // 用户已提供的有效输入：名称、资料（含尚未点「加入资料列表」的粘贴框内容）或学习要求。
   // 只要其中任意一项存在，就允许空着要求框创建；全部为空时禁用主按钮并说明原因。
@@ -74,10 +77,10 @@ export const NewNotebookView: React.FC = () => {
     setSrcContent('');
   };
 
-  const handleFilePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
-    for (const file of Array.from(files)) {
+  const addNativeFiles = async (files: File[]) => {
+    if (files.length === 0) return;
+    setStartMode('materials');
+    for (const file of files) {
       try {
         const att = await processFileToComposerAttachment(file, false);
         setPickedAttachments((prev) => [...prev, att]);
@@ -93,7 +96,39 @@ export const NewNotebookView: React.FC = () => {
         ]);
       }
     }
+  };
+
+  const handleFilePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (files && files.length > 0) await addNativeFiles(Array.from(files));
     e.target.value = '';
+  };
+
+  const isFileDrag = (event: React.DragEvent) =>
+    Array.from(event.dataTransfer.types ?? []).includes('Files');
+  const handleDragEnter = (event: React.DragEvent) => {
+    if (!isFileDrag(event) || submitting) return;
+    event.preventDefault();
+    dragDepthRef.current += 1;
+    setDragActive(true);
+  };
+  const handleDragOver = (event: React.DragEvent) => {
+    if (!isFileDrag(event) || submitting) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+  };
+  const handleDragLeave = (event: React.DragEvent) => {
+    if (!isFileDrag(event) || submitting) return;
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) setDragActive(false);
+  };
+  const handleFileDrop = (event: React.DragEvent) => {
+    if (!isFileDrag(event) || submitting) return;
+    event.preventDefault();
+    dragDepthRef.current = 0;
+    setDragActive(false);
+    const files = Array.from(event.dataTransfer.files ?? []);
+    if (files.length > 0) void addNativeFiles(files);
   };
 
   const handleSubmit = async (attachments: ComposerAttachment[] = []) => {
@@ -137,7 +172,14 @@ export const NewNotebookView: React.FC = () => {
   };
 
   return (
-    <div className="w-full h-full flex flex-col overflow-hidden bg-[var(--md-sys-color-surface)]">
+    <div
+      className="w-full h-full flex flex-col overflow-hidden bg-[var(--md-sys-color-surface)] relative"
+      data-testid="new-notebook-view"
+      onDragEnter={handleDragEnter}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleFileDrop}
+    >
       <div className="flex-1 overflow-y-auto px-4 py-6 md:px-8 md:py-10">
         <div className="max-w-2xl mx-auto space-y-6">
           {/* Header */}
@@ -393,6 +435,12 @@ export const NewNotebookView: React.FC = () => {
           />
         </div>
       </div>
+      {dragActive && (
+        <FileDropOverlay
+          title="松手导入新笔记本资料"
+          hint="松开鼠标即可把文件加入附件与资料列表，创建后自动保存到新笔记本"
+        />
+      )}
     </div>
   );
 };

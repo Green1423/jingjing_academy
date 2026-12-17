@@ -371,6 +371,270 @@ pub(super) async fn stage_read_steps(
     ))
 }
 
+fn stage_file_key(kind: StageKind) -> &'static str {
+    kind.step_history_key().unwrap_or("none")
+}
+
+fn clean_stage_file_base(raw: &str, fallback: &str) -> String {
+    let mut out = String::new();
+    for ch in (if raw.trim().is_empty() { fallback } else { raw.trim() }).chars() {
+        if matches!(ch, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\r' | '\n') {
+            out.push('_');
+        } else {
+            out.push(ch);
+        }
+        if out.chars().count() >= 120 {
+            break;
+        }
+    }
+    if out.is_empty() {
+        fallback.to_string()
+    } else {
+        out
+    }
+}
+
+fn default_stage_file_name(doc: &CanvasDocument, session_title: &str, kind: StageKind) -> String {
+    let (fallback, ext) = match kind {
+        StageKind::Canvas => ("画布", ".canvas"),
+        StageKind::Mindmap => ("思维导图", ".mindmap"),
+        StageKind::Math => ("数学画板", ".mathboard"),
+        StageKind::Slide => ("幻灯片", ".slides"),
+        StageKind::Flashcard => ("知识小卡", ".flashcards"),
+        _ => ("文件", ".txt"),
+    };
+    let base = match kind {
+        StageKind::Canvas => session_title.to_string(),
+        StageKind::Mindmap => doc.mindmap.title.clone(),
+        StageKind::Math => doc
+            .math_board
+            .as_ref()
+            .and_then(|board| board.get("title"))
+            .and_then(|v| v.as_str())
+            .unwrap_or(session_title)
+            .to_string(),
+        StageKind::Slide => doc.slide_deck.title.clone(),
+        StageKind::Flashcard => doc
+            .flashcard_deck
+            .as_ref()
+            .map(|deck| deck.title.clone())
+            .unwrap_or_else(|| session_title.to_string()),
+        _ => session_title.to_string(),
+    };
+    let stripped = base
+        .strip_suffix(".canvas")
+        .or_else(|| base.strip_suffix(".mindmap"))
+        .or_else(|| base.strip_suffix(".slides"))
+        .or_else(|| base.strip_suffix(".flashcards"))
+        .or_else(|| base.strip_suffix(".mathboard"))
+        .unwrap_or(&base);
+    format!("{}{}", clean_stage_file_base(stripped, fallback), ext)
+}
+
+fn active_file_name(doc: &CanvasDocument, session_title: &str, kind: StageKind) -> String {
+    doc.stage_file_active_names
+        .as_ref()
+        .and_then(|names| names.get(stage_file_key(kind)))
+        .cloned()
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| default_stage_file_name(doc, session_title, kind))
+}
+
+fn snapshot_active_stage_file(
+    doc: &CanvasDocument,
+    session_title: &str,
+    kind: StageKind,
+    id: String,
+    steps: Vec<StepSnapshot>,
+) -> StageFileSnapshot {
+    let mut snapshot = StageFileSnapshot {
+        id,
+        kind,
+        file_name: active_file_name(doc, session_title, kind),
+        updated_at: Utc::now().to_rfc3339(),
+        cards: None,
+        edges: None,
+        pin_tags: None,
+        ink_strokes: None,
+        mindmap: None,
+        math_board: None,
+        slide_deck: None,
+        flashcard_deck: None,
+        steps,
+    };
+    match kind {
+        StageKind::Canvas => {
+            snapshot.cards = Some(doc.cards.clone());
+            snapshot.edges = Some(doc.edges.clone());
+            snapshot.pin_tags = Some(doc.pin_tags.clone());
+            snapshot.ink_strokes = Some(doc.ink_strokes.clone());
+        }
+        StageKind::Mindmap => snapshot.mindmap = Some(doc.mindmap.clone()),
+        StageKind::Math => snapshot.math_board = doc.math_board.clone(),
+        StageKind::Slide => snapshot.slide_deck = Some(doc.slide_deck.clone()),
+        StageKind::Flashcard => snapshot.flashcard_deck = doc.flashcard_deck.clone(),
+        _ => {}
+    }
+    snapshot
+}
+
+/// Let the model pick a same-type sibling file of the active stage by its id
+/// (the full catalog is injected in `canvas:state`). Mirrors the frontend
+/// `switchSessionFile` same-kind branch: archive the current file with its
+/// own Steps, load the chosen snapshot, never delete or merge any file.
+pub(super) async fn study_file_select(
+    args: &Value,
+    ctx: &StudyToolContext,
+) -> Result<DispatchOutput, ToolError> {
+    if ctx.prefetch {
+        return Err(ToolError::ExecutionFailed(
+            "PREFETCH_BLOCKED: 预取回合不切换当前文件，请在正式回合调用。".into(),
+        ));
+    }
+    let file_id = req_str(args, "fileId")?;
+    let mut doc = ctx.document.write().await;
+    let sid = match doc.active_session_id.clone() {
+        Some(id) => id,
+        None => {
+            return Ok(DispatchOutput::step(
+                "当前没有活跃学习会话，无法选择文件。",
+                None,
+            ))
+        }
+    };
+    let sess = match doc.sessions.iter().find(|s| s.id == sid).cloned() {
+        Some(sess) => sess,
+        None => {
+            return Ok(DispatchOutput::step(
+                "当前会话不存在，无法选择文件。",
+                None,
+            ))
+        }
+    };
+    let current_kind = sess.active_stage;
+    let key = stage_file_key(current_kind);
+    if key == "none" || key == "exam" {
+        return Ok(DispatchOutput::step(
+            "当前不在可编辑的画布/导图/画板/幻灯片/知识小卡文件舞台；若要编辑某类文件，请先调用 open_teaching_stage(stage=\"canvas|mindmap|math|slide|flashcard\") 切到该舞台，再用 study_file_select 选择具体 fileId。Markdown 笔记请使用 markdown_note_upsert 的 noteId 参数。",
+            None,
+        ));
+    }
+    let active_id = doc
+        .stage_file_active_ids
+        .as_ref()
+        .and_then(|ids| ids.get(key))
+        .cloned()
+        .or_else(|| {
+            sess.stage_data
+                .as_ref()
+                .and_then(|stage| stage.stage_file_active_ids.as_ref())
+                .and_then(|ids| ids.get(key))
+                .cloned()
+        });
+    let Some(current_id) = active_id else {
+        return Ok(DispatchOutput::step(
+            "当前活动文件缺少 id 注册，无法按 fileId 选择。请先让用户重新打开会话以完成迁移。",
+            None,
+        ));
+    };
+    if current_id == file_id {
+        return Ok(DispatchOutput::step(
+            format!("当前已经打开目标文件 `{file_id}`，无需再次切换。"),
+            None,
+        ));
+    }
+    let mut archive = doc.stage_files.take().unwrap_or_default();
+    let Some(target_pos) = archive.iter().position(|f| f.id == file_id) else {
+        let ids = archive
+            .iter()
+            .filter(|f| f.kind == current_kind)
+            .map(|f| format!("{}({})", f.id, f.file_name))
+            .collect::<Vec<_>>()
+            .join("、");
+        return Ok(DispatchOutput::step(
+            format!(
+                "找不到 fileId `{file_id}`。当前舞台 `{}` 的可选文件：当前文件 `{}`{}。请从上下文“当前会话文件目录”复制有效 id。",
+                key,
+                current_id,
+                if ids.is_empty() { String::new() } else { format!("；其它文件：{ids}") }
+            ),
+            None,
+        ));
+    };
+    let target = archive.remove(target_pos);
+    if target.kind != current_kind {
+        // Put the archive back untouched and guide the model to switch stage first.
+        let target_key = stage_file_key(target.kind);
+        let target_name = target.file_name.clone();
+        archive.insert(target_pos, target);
+        doc.stage_files = Some(archive);
+        return Ok(DispatchOutput::step(
+            format!(
+                "文件 `{}` 属于 `{target_key}` 舞台，当前是 `{key}` 舞台，不能直接切换。请先调用 open_teaching_stage(stage=\"{target_key}\", reason=\"选择要编辑的文件\", title=\"{}\")，进入该舞台后再调用 study_file_select(fileId=\"{file_id}\")。",
+                target_name, target_name
+            ),
+            None,
+        ));
+    }
+    let archived_steps = doc.steps.clone();
+    let snapshot = snapshot_active_stage_file(&doc, &sess.title, current_kind, current_id, archived_steps);
+    archive.push(snapshot);
+    doc.stage_files = Some(archive);
+    doc.steps = target.steps.clone();
+    match target.kind {
+        StageKind::Canvas => {
+            doc.cards = target.cards.clone().unwrap_or_default();
+            doc.edges = target.edges.clone().unwrap_or_default();
+            doc.pin_tags = target.pin_tags.clone().unwrap_or_default();
+            doc.ink_strokes = target.ink_strokes.clone().unwrap_or_default();
+        }
+        StageKind::Mindmap => {
+            if let Some(mindmap) = target.mindmap.clone() {
+                doc.mindmap = mindmap;
+            }
+        }
+        StageKind::Math => {
+            if let Some(board) = target.math_board.clone() {
+                doc.math_board = Some(board);
+            }
+        }
+        StageKind::Slide => {
+            if let Some(deck) = target.slide_deck.clone() {
+                doc.slide_deck = deck;
+            }
+        }
+        StageKind::Flashcard => doc.flashcard_deck = target.flashcard_deck.clone(),
+        _ => {}
+    }
+    if let Some(ids) = doc.stage_file_active_ids.as_mut() {
+        ids.insert(key.to_string(), target.id.clone());
+    }
+    if let Some(names) = doc.stage_file_active_names.as_mut() {
+        names.insert(key.to_string(), target.file_name.clone());
+    }
+    if let Some(histories) = doc.step_histories.as_mut() {
+        histories.remove(key);
+    }
+    doc.revision += 1;
+    doc.sync_active_session_stage();
+    let snapshot_doc = doc.clone();
+    drop(doc);
+    {
+        let mut focus = ctx.current_focus.write().await;
+        focus.target_card_id = None;
+    }
+    Ok(DispatchOutput::step(
+        format!(
+            "已切换到当前会话的 `{}` 文件 `{}`（fileId `{}`）。原活动文件已带各自的 Step 安全归档，未被删除或合并。之后请只编辑/引用这个新文件（继续用同一类文件的读写工具）；不要混用旧文件的卡片/节点/对象 id。",
+            key, target.file_name, target.id
+        ),
+        Some(StudyUiEffect::CanvasMutated {
+            document: snapshot_doc,
+            focus_target_id: None,
+        }),
+    ))
+}
+
 pub(super) async fn handover_control(
     args: &Value,
     ctx: &StudyToolContext,
