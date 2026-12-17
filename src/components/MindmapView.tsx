@@ -93,13 +93,13 @@ const MindmapInner: React.FC = () => {
 
   useEffect(() => {
     if (!focusTargetCardId || !focusNodePos) return;
-    if (focusNodePos.id === focusTargetCardId && (stepMode || isRunning)) {
+    if (focusNodePos.id === focusTargetCardId && stepMode) {
       void setCenter(focusNodePos.x + 200, focusNodePos.y + 30, {
         zoom: 0.95,
         duration: 500,
       });
     }
-  }, [focusTargetCardId, focusNodePos, stepMode, isRunning, setCenter]);
+  }, [focusTargetCardId, focusNodePos, stepMode, setCenter]);
 
   const resolveMindmapCapture = useCallback(
     (rect: MarqueeRect, bounds: DOMRect) => {
@@ -212,6 +212,7 @@ const MindmapInner: React.FC = () => {
         data-testid="mm-inspector-dock"
         data-open={showInspector ? 'true' : 'false'}
         aria-hidden={!showInspector}
+        inert={!showInspector}
         className={`shrink-0 overflow-hidden transition-[width,max-height,opacity,transform] duration-300 ease-out md:max-h-none ${
           showInspector
             ? 'w-full translate-x-0 opacity-100 md:w-[288px] lg:w-[356px] xl:w-[372px]'
@@ -219,6 +220,7 @@ const MindmapInner: React.FC = () => {
         }`}
       >
         <MindmapInspector
+          key={selectedNode?.id ?? 'empty'}
           rootId={doc.mindmap.root.id}
           selectedNode={selectedNode}
           onSelectNode={setSelectedId}

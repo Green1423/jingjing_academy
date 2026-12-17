@@ -161,6 +161,7 @@ function faceShade(normal: Vec3): number {
 type Geo =
   | { kind: 'point'; pos: Vec3 }
   | { kind: 'segment'; a: Vec3; b: Vec3 }
+  | { kind: 'vector'; to: Vec3 }
   | { kind: 'polygon'; vertices: Vec3[] }
   | { kind: 'box'; center: Vec3; width: number; depth: number; height: number; corners: Vec3[] }
   | { kind: 'sphere'; center: Vec3; radius: number }
@@ -193,19 +194,26 @@ const BOX_FACES: number[][] = [
   [0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [2, 3, 7, 6], [3, 0, 4, 7], [1, 2, 6, 5],
 ];
 
-function evalScalar(value: string | number | undefined | null): number | null {
-  return evaluateMathBoard3DExpression(value, {});
+function evalScalar(
+  value: string | number | undefined | null,
+  scope: Record<string, number> = {},
+): number | null {
+  return evaluateMathBoard3DExpression(value, scope);
 }
 
 function resolveScene(scene: MathBoard3DScene, draft = false): ResolveResult {
   const issues: MathBoard3DIssue[] = [];
   const pointMap = new Map<string, Vec3>();
   const geos = new Map<string, Geo>();
+  const sliderScope: Record<string, number> = {};
+  for (const obj of scene.objects) {
+    if (obj.kind === 'slider3d') sliderScope[obj.name] = Number.isFinite(obj.value) ? obj.value : 0;
+  }
 
   // Pass 1: all point objects (references may appear before their point).
   for (const obj of scene.objects) {
     if (obj.kind !== 'point3d') continue;
-    const x = evalScalar(obj.x); const y = evalScalar(obj.y); const z = evalScalar(obj.z);
+    const x = evalScalar(obj.x, sliderScope); const y = evalScalar(obj.y, sliderScope); const z = evalScalar(obj.z, sliderScope);
     if (x === null || y === null || z === null) {
       issues.push({ objectId: obj.id, message: '坐标表达式无效，无法确定点的位置' });
       continue;
@@ -225,6 +233,17 @@ function resolveScene(scene: MathBoard3DScene, draft = false): ResolveResult {
         geos.set(obj.id, { kind: 'segment', a, b });
         break;
       }
+      case 'vector3d': {
+        const x = evalScalar(obj.x, sliderScope); const y = evalScalar(obj.y, sliderScope); const z = evalScalar(obj.z, sliderScope);
+        if (x === null || y === null || z === null) {
+          issues.push({ objectId: obj.id, message: '向量分量表达式无效' });
+          break;
+        }
+        geos.set(obj.id, { kind: 'vector', to: v3(x, y, z) });
+        break;
+      }
+      case 'slider3d':
+        break;
       case 'polygon3d': {
         const missing = obj.vertices.find((id) => !pointMap.has(id));
         if (missing !== undefined || obj.vertices.length < 3) {
@@ -235,8 +254,8 @@ function resolveScene(scene: MathBoard3DScene, draft = false): ResolveResult {
         break;
       }
       case 'box3d': {
-        const x = evalScalar(obj.x); const y = evalScalar(obj.y); const z = evalScalar(obj.z);
-        const w = evalScalar(obj.width); const d = evalScalar(obj.depth); const h = evalScalar(obj.height);
+        const x = evalScalar(obj.x, sliderScope); const y = evalScalar(obj.y, sliderScope); const z = evalScalar(obj.z, sliderScope);
+        const w = evalScalar(obj.width, sliderScope); const d = evalScalar(obj.depth, sliderScope); const h = evalScalar(obj.height, sliderScope);
         if (x === null || y === null || z === null) { issues.push({ objectId: obj.id, message: '中心坐标表达式无效' }); break; }
         if (w === null || d === null || h === null || w <= 0 || d <= 0 || h <= 0) {
           issues.push({ objectId: obj.id, message: '长、宽、高必须是大于 0 的数值' });
@@ -248,7 +267,7 @@ function resolveScene(scene: MathBoard3DScene, draft = false): ResolveResult {
       }
       case 'sphere3d': {
         const center = pointMap.get(obj.center);
-        const r = evalScalar(obj.radius);
+        const r = evalScalar(obj.radius, sliderScope);
         if (!center) { issues.push({ objectId: obj.id, message: '球心引用的点不存在或无效' }); break; }
         if (r === null || r <= 0) { issues.push({ objectId: obj.id, message: '半径必须是大于 0 的数值' }); break; }
         geos.set(obj.id, { kind: 'sphere', center, radius: r });
@@ -257,7 +276,7 @@ function resolveScene(scene: MathBoard3DScene, draft = false): ResolveResult {
       case 'cylinder3d':
       case 'cone3d': {
         const base = pointMap.get(obj.center);
-        const r = evalScalar(obj.radius); const h = evalScalar(obj.height);
+        const r = evalScalar(obj.radius, sliderScope); const h = evalScalar(obj.height, sliderScope);
         if (!base) { issues.push({ objectId: obj.id, message: '底面圆心引用的点不存在或无效' }); break; }
         if (r === null || h === null || r <= 0 || h <= 0) { issues.push({ objectId: obj.id, message: '半径和高必须是大于 0 的数值' }); break; }
         geos.set(obj.id, obj.kind === 'cylinder3d'
@@ -266,8 +285,8 @@ function resolveScene(scene: MathBoard3DScene, draft = false): ResolveResult {
         break;
       }
       case 'surface3d': {
-        const xMin = evalScalar(obj.xMin); const xMax = evalScalar(obj.xMax);
-        const yMin = evalScalar(obj.yMin); const yMax = evalScalar(obj.yMax);
+        const xMin = evalScalar(obj.xMin, sliderScope); const xMax = evalScalar(obj.xMax, sliderScope);
+        const yMin = evalScalar(obj.yMin, sliderScope); const yMax = evalScalar(obj.yMax, sliderScope);
         if (xMin === null || xMax === null || yMin === null || yMax === null) {
           issues.push({ objectId: obj.id, message: 'x / y 范围表达式无效' });
           break;
@@ -287,7 +306,7 @@ function resolveScene(scene: MathBoard3DScene, draft = false): ResolveResult {
         for (let j = 0; j <= resolution; j += 1) {
           const row: (number | null)[] = [];
           for (let i = 0; i <= resolution; i += 1) {
-            const z = fn({ x: xs[i], y: ys[j] });
+            const z = fn({ ...sliderScope, x: xs[i], y: ys[j] });
             const ok = z !== null && Number.isFinite(z) && Math.abs(z) <= 500;
             if (ok) validCount += 1;
             row.push(ok ? z : null);
@@ -324,6 +343,9 @@ function geoMaxAbs(geo: Geo, acc: { m: number }): void {
       break;
     case 'segment':
       geoMaxAbs({ kind: 'point', pos: geo.a }, acc); geoMaxAbs({ kind: 'point', pos: geo.b }, acc);
+      break;
+    case 'vector':
+      take(geo.to.x); take(geo.to.y); take(geo.to.z);
       break;
     case 'polygon':
       for (const p of geo.vertices) { take(p.x); take(p.y); take(p.z); }
@@ -484,11 +506,11 @@ function addShadedFace(ctx: BuildCtx, points: Vec3[], normal: Vec3, style: FaceS
 }
 
 const DEFAULT_FILL: Record<MathBoard3DObjectKind, number> = {
-  point3d: 1, segment3d: 0, polygon3d: 0.18, box3d: 0.2, sphere3d: 0.26,
+  point3d: 1, segment3d: 0, vector3d: 0, slider3d: 0, polygon3d: 0.18, box3d: 0.2, sphere3d: 0.26,
   cylinder3d: 0.2, cone3d: 0.22, surface3d: 0.28,
 };
 const DEFAULT_STROKE_WIDTH: Record<MathBoard3DObjectKind, number> = {
-  point3d: 1.5, segment3d: 2.6, polygon3d: 1.6, box3d: 1.15, sphere3d: 0.42,
+  point3d: 1.5, segment3d: 2.6, vector3d: 2.8, slider3d: 1, polygon3d: 1.6, box3d: 1.15, sphere3d: 0.42,
   cylinder3d: 0.42, cone3d: 0.42, surface3d: 0.55,
 };
 
@@ -625,6 +647,54 @@ function drawSegment(ctx: BuildCtx, obj: MathBoard3DObject, a: Vec3, b: Vec3): v
     dash: obj.dashed ? '7 5' : undefined, depth, layer: LAYER_OBJECT, objectId: obj.id,
   });
   addObjectLabel(ctx, obj, scale3(add3(a, b), 0.5), 0, -10);
+}
+
+/** Free vector from origin to (x, y, z): shaft plus a screen-space arrowhead. */
+function drawVector(ctx: BuildCtx, obj: MathBoard3DObject, to: Vec3): void {
+  const selected = ctx.selectedId === obj.id;
+  const color = colorFor(obj, ctx.theme);
+  const start = v3(0, 0, 0);
+  const p0 = ctx.projector.project(start);
+  const p1 = ctx.projector.project(to);
+  const dx = p1.x - p0.x;
+  const dy = p1.y - p0.y;
+  const screenLength = Math.hypot(dx, dy);
+  const width = strokeWidthFor(obj, 'vector3d', selected);
+  ctx.primitives.push({
+    type: 'polyline',
+    points: [[p0.x, p0.y], [p1.x, p1.y]],
+    stroke: color,
+    strokeOpacity: 0.96,
+    strokeWidth: width,
+    dash: dashFor(obj),
+    depth: (p0.depth + p1.depth) / 2,
+    layer: LAYER_OBJECT,
+    objectId: obj.id,
+  });
+  if (screenLength > 0.5) {
+    const ux = dx / screenLength;
+    const uy = dy / screenLength;
+    const head = Math.min(20, Math.max(9, screenLength * 0.2));
+    const wing = head * 0.46;
+    const baseX = p1.x - ux * head;
+    const baseY = p1.y - uy * head;
+    addPolygon(ctx, {
+      layer: LAYER_OBJECT + 1,
+      depth: p1.depth - 0.01,
+      objectId: obj.id,
+      points: [
+        [p1.x, p1.y],
+        [baseX - uy * wing, baseY + ux * wing],
+        [baseX + uy * wing, baseY - ux * wing],
+      ],
+      fill: color,
+      fillOpacity: 0.96,
+      stroke: color,
+      strokeOpacity: 0.96,
+      strokeWidth: Math.max(1, width * 0.65),
+    });
+  }
+  addObjectLabel(ctx, obj, scale3(to, 0.55), 0, -10);
 }
 
 function drawPolygon(ctx: BuildCtx, obj: MathBoard3DObject, vertices: Vec3[]): void {
@@ -772,7 +842,6 @@ function drawCylinderOrCone(ctx: BuildCtx, obj: MathBoard3DObject, base: Vec3, r
 function drawSurface(ctx: BuildCtx, obj: MathBoard3DSurface, geo: Extract<Geo, { kind: 'surface' }>): void {
   const selected = ctx.selectedId === obj.id;
   const color = colorFor(obj, ctx.theme);
-  const fn = compileMathBoard3DExpression(sanitizeSurfaceExpression(obj.expr));
   const wire = obj.wireframe !== false;
   const style: FaceStyle = {
     objectId: obj.id, color, baseOpacity: fillOpacityFor(obj, 'surface3d', selected), selected,
@@ -799,11 +868,8 @@ function drawSurface(ctx: BuildCtx, obj: MathBoard3DSurface, geo: Extract<Geo, {
   for (const row of values) for (const z of row) if (z !== null) { sum += z; count += 1; }
   const cx = (xs[0] + xs[xs.length - 1]) / 2;
   const cy = (ys[0] + ys[ys.length - 1]) / 2;
-  if (fn) {
-    const centerZ = fn({ x: cx, y: cy });
-    const anchor = v3(cx, cy, centerZ !== null ? centerZ : count > 0 ? sum / count : 0);
-    addObjectLabel(ctx, obj, anchor, 0, -16);
-  }
+  const anchor = v3(cx, cy, count > 0 ? sum / count : 0);
+  addObjectLabel(ctx, obj, anchor, 0, -16);
 }
 
 function drawPoint(ctx: BuildCtx, obj: MathBoard3DObject, pos: Vec3): void {
@@ -862,6 +928,7 @@ export function buildMathBoard3DRender(scene: MathBoard3DScene, options: MathBoa
     switch (geo.kind) {
       case 'point': pointsToDraw.push({ obj, pos: geo.pos }); break;
       case 'segment': drawSegment(ctx, obj, geo.a, geo.b); break;
+      case 'vector': drawVector(ctx, obj, geo.to); break;
       case 'polygon': drawPolygon(ctx, obj, geo.vertices); break;
       case 'box': drawBox(ctx, obj, geo.center, geo.corners); break;
       case 'sphere': drawSphere(ctx, obj, geo.center, geo.radius); break;

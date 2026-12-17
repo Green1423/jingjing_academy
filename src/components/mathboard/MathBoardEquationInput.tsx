@@ -11,7 +11,7 @@ export interface MathBoardEquationInputProps {
   className?: string;
 }
 
-const EMPTY_SUBMIT_FALLBACK = '无法添加，请检查输入的方程或函数表达式';
+const EMPTY_SUBMIT_FALLBACK = '无法添加，请检查输入的方程、函数、点或向量表达式';
 
 /**
  * Compact equation composer for the math-board algebra panel.
@@ -72,8 +72,8 @@ export function MathBoardEquationInput({
               setError('');
             }
           }}
-          placeholder="输入方程，如 y = x^2 或 x^2 + y^2 = 9"
-          aria-label="在代数区输入方程"
+          placeholder="输入函数/方程/向量/点，如 y=a*x^2+b、v=(a,b)、P=(1,2)"
+          aria-label="在代数区输入函数、方程、点或向量表达式"
           aria-invalid={error ? true : undefined}
           aria-describedby={error ? errorId : undefined}
           data-testid="mb-equation-input"
@@ -87,7 +87,7 @@ export function MathBoardEquationInput({
         <button
           type="submit"
           data-testid="mb-equation-submit"
-          title="添加方程或函数（Enter）"
+          title="添加函数/方程/点/向量（Enter）；缺少的参数滑动条自动创建"
           className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-jj-11 font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90 transition-opacity"
         >
           <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />

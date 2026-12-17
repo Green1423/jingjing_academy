@@ -149,7 +149,6 @@ const CanvasInner: React.FC = () => {
     searchMatches,
     focusTargetCardId,
     stepMode,
-    isRunning,
     setCenter,
   });
 

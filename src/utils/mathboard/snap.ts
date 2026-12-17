@@ -10,7 +10,12 @@ export const MATHBOARD_POINT_EXACT_RADIUS = 1e-9;
 function niceFactor(raw: number): number {
   if (!Number.isFinite(raw) || raw <= 0) return 1;
   const pow = 10 ** Math.floor(Math.log10(raw));
-  const f = raw / pow;
+  // viewportFromBoard derives ranges from screen coordinates and can return
+  // values like 11.999999999999998 for a 12-unit span. Sweeping raw/pow across
+  // a nice-number boundary (7.5 here) flipped the adaptive step between 0.5
+  // and 1 at random, so released points sometimes landed off the visible grid.
+  // Normalize the mantissa before selecting the nice factor.
+  const f = Math.round((raw / pow) * 1e9) / 1e9;
   const nice = f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10;
   return nice * pow;
 }

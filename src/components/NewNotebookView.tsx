@@ -17,6 +17,7 @@ import { InlineMath } from '@/components/MathMarkdown';
 import type { ComposerAttachment } from '@/types/models';
 import { processFileToComposerAttachment } from '@/utils/attachments';
 import { FileDropOverlay } from '@/components/FileDropOverlay';
+import { useFileDropTarget } from '@/components/useFileDropTarget';
 
 interface DraftSource {
   id: string;
@@ -44,9 +45,8 @@ export const NewNotebookView: React.FC = () => {
   const [srcTitle, setSrcTitle] = useState('');
   const [srcContent, setSrcContent] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [processingFiles, setProcessingFiles] = useState(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [dragActive, setDragActive] = useState(false);
-  const dragDepthRef = useRef(0);
 
   // 用户已提供的有效输入：名称、资料（含尚未点「加入资料列表」的粘贴框内容）或学习要求。
   // 只要其中任意一项存在，就允许空着要求框创建；全部为空时禁用主按钮并说明原因。
@@ -80,21 +80,32 @@ export const NewNotebookView: React.FC = () => {
   const addNativeFiles = async (files: File[]) => {
     if (files.length === 0) return;
     setStartMode('materials');
-    for (const file of files) {
-      try {
-        const att = await processFileToComposerAttachment(file, false);
-        setPickedAttachments((prev) => [...prev, att]);
-      } catch {
-        setSources((prev) => [
-          ...prev,
-          {
+    setProcessingFiles((count) => count + files.length);
+    const addedAttachments: ComposerAttachment[] = [];
+    const failedSources: DraftSource[] = [];
+    try {
+      for (const file of files) {
+        try {
+          const att = await processFileToComposerAttachment(file, false);
+          addedAttachments.push(att);
+        } catch {
+          failedSources.push({
             id: `fsrc-${Date.now().toString(36)}`,
             title: file.name,
             kind: 'pdf',
             content: `已附加本地文件：${file.name}`,
-          },
-        ]);
+          });
+        }
       }
+      // Batch per-drop state updates instead of re-rendering once per file.
+      if (addedAttachments.length > 0) {
+        setPickedAttachments((prev) => [...prev, ...addedAttachments]);
+      }
+      if (failedSources.length > 0) {
+        setSources((prev) => [...prev, ...failedSources]);
+      }
+    } finally {
+      setProcessingFiles((count) => Math.max(0, count - files.length));
     }
   };
 
@@ -104,35 +115,13 @@ export const NewNotebookView: React.FC = () => {
     e.target.value = '';
   };
 
-  const isFileDrag = (event: React.DragEvent) =>
-    Array.from(event.dataTransfer.types ?? []).includes('Files');
-  const handleDragEnter = (event: React.DragEvent) => {
-    if (!isFileDrag(event) || submitting) return;
-    event.preventDefault();
-    dragDepthRef.current += 1;
-    setDragActive(true);
-  };
-  const handleDragOver = (event: React.DragEvent) => {
-    if (!isFileDrag(event) || submitting) return;
-    event.preventDefault();
-    event.dataTransfer.dropEffect = 'copy';
-  };
-  const handleDragLeave = (event: React.DragEvent) => {
-    if (!isFileDrag(event) || submitting) return;
-    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
-    if (dragDepthRef.current === 0) setDragActive(false);
-  };
-  const handleFileDrop = (event: React.DragEvent) => {
-    if (!isFileDrag(event) || submitting) return;
-    event.preventDefault();
-    dragDepthRef.current = 0;
-    setDragActive(false);
-    const files = Array.from(event.dataTransfer.files ?? []);
-    if (files.length > 0) void addNativeFiles(files);
-  };
+  const { dragActive, dropProps } = useFileDropTarget({
+    disabled: submitting || processingFiles > 0,
+    onFiles: addNativeFiles,
+  });
 
   const handleSubmit = async (attachments: ComposerAttachment[] = []) => {
-    if (submitting) return;
+    if (submitting || processingFiles > 0) return;
     const allAttachments =
       startMode === 'materials' ? [...pickedAttachments, ...attachments] : attachments;
     if (!hasWizardContent && allAttachments.length === 0) return;
@@ -175,10 +164,7 @@ export const NewNotebookView: React.FC = () => {
     <div
       className="w-full h-full flex flex-col overflow-hidden bg-[var(--md-sys-color-surface)] relative"
       data-testid="new-notebook-view"
-      onDragEnter={handleDragEnter}
-      onDragOver={handleDragOver}
-      onDragLeave={handleDragLeave}
-      onDrop={handleFileDrop}
+      {...dropProps}
     >
       <div className="flex-1 overflow-y-auto px-4 py-6 md:px-8 md:py-10">
         <div className="max-w-2xl mx-auto space-y-6">
@@ -396,7 +382,7 @@ export const NewNotebookView: React.FC = () => {
             value={requirement}
             onChange={setRequirement}
             onSubmit={handleSubmit}
-            isRunning={submitting}
+            isRunning={submitting || processingFiles > 0}
             showTelemetry={false}
             showPermissionPreset={false}
             allowEmptySubmit={hasWizardContent}
@@ -418,7 +404,7 @@ export const NewNotebookView: React.FC = () => {
                 <button
                   type="button"
                   data-testid="new-notebook-create"
-                  disabled={!canSubmit}
+                  disabled={!canSubmit || submitting || processingFiles > 0}
                   aria-describedby="new-notebook-submit-hint"
                   onClick={submit}
                   className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full text-xs md:text-jj-13 font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed transition-opacity shadow-sm shrink-0"
@@ -428,7 +414,13 @@ export const NewNotebookView: React.FC = () => {
                   ) : (
                     <Sparkles className="w-4 h-4" />
                   )}
-                  <span>{isRunning ? '正在创建...' : '创建笔记本'}</span>
+                  <span>
+                    {processingFiles > 0
+                      ? '正在处理资料...'
+                      : isRunning
+                        ? '正在创建...'
+                        : '创建笔记本'}
+                  </span>
                 </button>
               </div>
             )}

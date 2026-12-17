@@ -268,6 +268,7 @@ export function normalizeMathBoard(input: unknown, fallbackTitle?: string | null
         } else if (x !== undefined && y !== undefined) {
           obj = { ...(base as { id: string; kind: 'point' }), x, y };
           if (o.fixed === true) obj.fixed = true;
+          if (o.helper === true) obj.helper = true;
         }
         break;
       }
@@ -444,10 +445,6 @@ function applyStrokeStyle(target: { dashed?: boolean; strokeWidth?: number; show
 
 function applyLinearStyle(obj: MathBoardLinearObject, o: Record<string, unknown>) {
   applyStrokeStyle(obj, o);
-}
-
-export function isMathBoardEmpty(spec: MathBoardSpec | null | undefined): boolean {
-  return !spec || !Array.isArray(spec.objects) || spec.objects.length === 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -673,12 +670,6 @@ export function validateMathBoard(spec: MathBoardSpec): MathBoardIssue[] {
   return issues;
 }
 
-/** Topologically sorted objects plus the problematic leftovers (exported for convenience). */
-export function topologicalMathBoardObjects(spec: MathBoardSpec): { order: MathBoardObject[]; cycles: string[][] } {
-  const info = analyzeMathBoardDependencies(spec);
-  return { order: info.order, cycles: info.cycles };
-}
-
 // ---------------------------------------------------------------------------
 // Labels & AI-readable description
 // ---------------------------------------------------------------------------
@@ -845,25 +836,6 @@ export function describeMathBoardObject(obj: MathBoardObject): Record<string, un
   return out;
 }
 
-/**
- * AI-readable description: compact JSON with one projected entry per object and
- * a dependency list, so a model can decide what to add/modify without parsing
- * the full document.
- */
-export function describeMathBoard(spec: MathBoardSpec): string {
-  const deps = analyzeMathBoardDependencies(spec);
-  const payload = {
-    version: 1,
-    title: spec.title ?? null,
-    viewport: spec.viewport,
-    objects: spec.objects.map((obj) => ({
-      ...describeMathBoardObject(obj),
-      ...(deps.dependsOn[obj.id]?.length ? { dependsOn: deps.dependsOn[obj.id] } : {}),
-    })),
-  };
-  return JSON.stringify(payload);
-}
-
 /** Multi-line markdown-ish text summary for prompts / UI previews. */
 export function summarizeMathBoard(spec: MathBoardSpec): string {
   const lines = [`数学画板《${spec.title?.trim() || '未命名'}》：${spec.objects.length} 个对象`];
@@ -898,9 +870,4 @@ export function serializeMathBoardFence(spec: MathBoardSpec): string {
     ...(normalized.scene3d ? { scene3d: normalized.scene3d } : {}),
   };
   return '```' + MATHBOARD_FENCE_LANG + '\n' + JSON.stringify(payload, null, 2) + '\n```';
-}
-
-export function cloneMathBoardForStep(spec: MathBoardSpec | null | undefined): MathBoardSpec | undefined {
-  if (!spec) return undefined;
-  return normalizeMathBoard(JSON.parse(JSON.stringify(spec)));
 }

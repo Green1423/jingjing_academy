@@ -1,6 +1,6 @@
 /**
- * Pure parser for equations / function expressions typed directly in the
- * algebra panel ("在代数区输入方程").
+ * Pure parser for equations / functions / point & vector expressions typed
+ * directly in the algebra panel ("在代数区输入表达式").
  *
  * Loaded only through the lazy math-board chunk (this module imports mathjs).
  * It never mutates the incoming spec and never throws: every failure is
@@ -10,6 +10,13 @@
  *   y = x^2 + 1        -> new function (auto label f, g, ..., f2, ...)
  *   f(x) = x^3 - x     -> new function named f, or in-place update of existing f
  *   x^2 - 2x + 1       -> function of x (sliders in the spec are allowed)
+ *   y = a*x^2 + b      -> missing parameter sliders a,b are added automatically
+ *   v = (a, b)         -> free vector from origin (a,b auto-added as sliders)
+ *   w = 2v - u         -> vector linear combination of existing labelled vectors
+ *   k = 2i + 3j        -> implicit scalar multiplication (mathjs AST)
+ *   P = (a, b)         -> free point at (a,b)
+ *   a*x + b*y = c      -> parameterized linear equation -> y=(c-a*x)/b
+ *   (x-a)^2+(y-b)^2=r^2 -> parameterized circle with dynamic centre/radius
  *   x + y = 3          -> linear equation, turned into y = 3 - x
  *   x^2 + y^2 = 9      -> circle (adds its center point + circle)
  *   (x - 1)^2 + (y + 2)^2 = 9, x² + y² = 9 (unicode is normalised first)
@@ -17,7 +24,7 @@
  * Unsupported implicit curves (ellipse / hyperbola / parabola / ...) and
  * vertical lines return a clear error instead of guessing.
  */
-import { parse } from 'mathjs';
+import { derivative, parse, simplify } from 'mathjs';
 import type {
   FunctionNode,
   MathNode,
@@ -30,6 +37,7 @@ import type {
   MathBoardFunction,
   MathBoardObject,
   MathBoardPoint,
+  MathBoardSlider,
   MathBoardSpec,
 } from '@/types/mathboard';
 import {
@@ -277,6 +285,365 @@ function canEvaluateFunctionExpression(
   return false;
 }
 
+/**
+ * Add a slider for every free identifier used as a parameter. x/y remain the
+ * dependent/axis variables; math constants and functions are never sliders.
+ */
+function addAutoParameterSliders(
+  expressions: string[],
+  baseAllowed: Set<string>,
+  objects: MathBoardObject[],
+  sliderNames: string[],
+  sliderValues: Map<string, number>,
+  autoSliders: MathBoardSlider[],
+): void {
+  for (const expression of expressions) {
+    let symbols: ExpressionSymbols;
+    try {
+      symbols = collectExpressionSymbols(
+        expression,
+        new Set([...baseAllowed, ...sliderNames]),
+      );
+    } catch {
+      continue;
+    }
+    for (const name of symbols.unknownVariables) {
+      if (
+        baseAllowed.has(name) ||
+        sliderNames.includes(name) ||
+        name === 'x' ||
+        name === 'y' ||
+        isScalarMathConstant(name) ||
+        isScalarMathFunction(name) ||
+        isMathjsBuiltinIdentifier(name) ||
+        MATHBOARD_RESERVED_IDS.has(name)
+      ) {
+        continue;
+      }
+      const taken = new Set([
+        ...objects.map((item) => item.id),
+        ...autoSliders.map((item) => item.id),
+      ]);
+      const slider: MathBoardSlider = {
+        id: makeMathBoardId('slider', taken),
+        kind: 'slider',
+        name,
+        min: -5,
+        max: 5,
+        step: 0.1,
+        value: 1,
+        color: 'secondary',
+      };
+      autoSliders.push(slider);
+      sliderNames.push(name);
+      sliderValues.set(name, slider.value);
+    }
+  }
+}
+
+/** Validate a scalar component used by a vector/point expression. */
+function checkParameterOnlyExpression(
+  rhsRaw: string,
+  sliderNames: string[],
+  sliderValues: Map<string, number>,
+): FunctionExpressionCheck {
+  const rhs = rhsRaw.trim();
+  if (!rhs) return { error: '分量不能为空' };
+  if (!parenthesesBalanced(rhs)) return { error: UNBALANCED_PAREN_ERROR };
+  const checked = validateFunctionExpression(rhs);
+  if (checked.error) return { error: checked.error };
+  const expr = checked.expr;
+  if (!expr) return { error: '分量表达式为空' };
+  let symbols: ExpressionSymbols;
+  try {
+    symbols = collectExpressionSymbols(expr, new Set(sliderNames));
+  } catch {
+    return { error: '分量表达式无法解析，请检查括号与运算符' };
+  }
+  if (symbols.unknownFunctions.length > 0) {
+    return { error: `分量包含无法识别的函数：${symbols.unknownFunctions.join('、')}` };
+  }
+  if (symbols.unknownVariables.length > 0) {
+    return {
+      error: `分量包含不可用变量：${symbols.unknownVariables.join('、')}；分量只能使用已有滑动条或新参数（如 a、t），x/y 留给函数与方程`,
+    };
+  }
+  if (!canEvaluateFunctionExpression(expr, sliderNames, sliderValues)) {
+    return { error: '分量表达式无法求值，请检查函数参数与运算' };
+  }
+  return { expr };
+}
+
+/** Split "expr1, expr2" at top-level commas only (function arguments may contain commas). */
+function splitTopLevelPair(inner: string): [string, string] | null {
+  let depth = 0;
+  let comma = -1;
+  for (let index = 0; index < inner.length; index += 1) {
+    const ch = inner[index];
+    if (ch === '(' || ch === '[' || ch === '{') depth += 1;
+    else if (ch === ')' || ch === ']' || ch === '}') depth -= 1;
+    else if (ch === ',' && depth === 0) {
+      if (comma >= 0) return null;
+      comma = index;
+    }
+    if (depth < 0) return null;
+  }
+  if (depth !== 0 || comma < 0) return null;
+  return [inner.slice(0, comma).trim(), inner.slice(comma + 1).trim()];
+}
+
+function vectorRhsInner(rhs: string): string | null {
+  const text = rhs.trim();
+  const wrapped = /^vector\s*\(([\s\S]*)\)$/.exec(text);
+  if (wrapped) return wrapped[1];
+  if (!text.startsWith('(') || !text.endsWith(')')) return null;
+  let depth = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    if (text[i] === '(') depth += 1;
+    else if (text[i] === ')') {
+      depth -= 1;
+      if (depth === 0 && i < text.length - 1) return null;
+    }
+  }
+  return depth === 0 ? text.slice(1, -1) : null;
+}
+
+interface VectorComponentPair {
+  x: string;
+  y: string;
+}
+
+type VectorExpressionValue =
+  | { kind: 'scalar'; expr: string }
+  | ({ kind: 'vector' } & VectorComponentPair);
+
+class VectorExpressionError extends Error {}
+
+/** Component expressions for every labelled vector in the current spec. */
+function collectVectorComponents(objects: MathBoardObject[]): Map<string, VectorComponentPair> {
+  const pairs = new Map<string, VectorComponentPair>();
+  const coordinate = (value: string | number | undefined): string => {
+    if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+    const text = typeof value === 'string' ? value.trim() : '';
+    return text || '0';
+  };
+  for (const obj of objects) {
+    if (obj.kind !== 'vector') continue;
+    const label = (obj.label ?? '').trim();
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(label)) continue;
+    const from = objects.find((item) => item.id === obj.from);
+    const to = objects.find((item) => item.id === obj.to);
+    if (from?.kind !== 'point' || to?.kind !== 'point') continue;
+    pairs.set(label, {
+      x: `(${coordinate(to.x)}) - (${coordinate(from.x)})`,
+      y: `(${coordinate(to.y)}) - (${coordinate(from.y)})`,
+    });
+  }
+  return pairs;
+}
+
+/**
+ * Resolve a mathjs AST as a 2D vector/scalar expression. mathjs does the
+ * parsing and later the symbolic simplification; this walker only dispatches
+ * vector +, -, scalar multiples and divisions to component expressions.
+ */
+function evaluateVectorNode(
+  node: MathNode,
+  vectors: Map<string, VectorComponentPair>,
+): VectorExpressionValue {
+  if (node.type === 'ConstantNode') return { kind: 'scalar', expr: node.toString() };
+  if (node.type === 'SymbolNode') {
+    const name = (node as SymbolNode).name;
+    const pair = vectors.get(name);
+    return pair
+      ? { kind: 'vector', x: pair.x, y: pair.y }
+      : { kind: 'scalar', expr: name };
+  }
+  if (node.type === 'ParenthesisNode') {
+    return evaluateVectorNode((node as ParenthesisNode).content, vectors);
+  }
+  if (node.type === 'FunctionNode') {
+    for (const arg of (node as FunctionNode).args ?? []) {
+      if (evaluateVectorNode(arg, vectors).kind === 'vector') {
+        throw new VectorExpressionError('暂不支持把向量作为函数参数；请分别对两个分量使用函数');
+      }
+    }
+    return { kind: 'scalar', expr: node.toString() };
+  }
+  if (node.type === 'OperatorNode') {
+    const operator = node as OperatorNode;
+    const op = operator.op;
+    const args = operator.args ?? [];
+    const a = args.length > 0 ? evaluateVectorNode(args[0], vectors) : null;
+    const b = args.length > 1 ? evaluateVectorNode(args[1], vectors) : null;
+    const scalarNode = (): VectorExpressionValue => ({ kind: 'scalar', expr: operator.toString() });
+
+    if (args.length === 1 && a) {
+      if (op === '-' && a.kind === 'vector') {
+        return { kind: 'vector', x: `-(${a.x})`, y: `-(${a.y})` };
+      }
+      if (a.kind === 'vector' && op !== '+') {
+        throw new VectorExpressionError(`暂不支持对向量使用运算符「${op}」`);
+      }
+      return a.kind === 'vector' ? a : scalarNode();
+    }
+    if ((op === '+' || op === '-') && a && b) {
+      if (a.kind === 'vector' && b.kind === 'vector') {
+        return {
+          kind: 'vector',
+          x: `(${a.x}) ${op} (${b.x})`,
+          y: `(${a.y}) ${op} (${b.y})`,
+        };
+      }
+      if (a.kind === 'scalar' && b.kind === 'scalar') return scalarNode();
+      throw new VectorExpressionError(
+        `向量与标量不能直接相${op === '+' ? '加' : '减'}；请使用向量线性组合（如 2i + 3j）`,
+      );
+    }
+    if (op === '*' && a && b) {
+      if (a.kind === 'scalar' && b.kind === 'scalar') return scalarNode();
+      if (a.kind === 'vector' && b.kind === 'vector') {
+        throw new VectorExpressionError('暂不支持向量与向量直接相乘；请使用标量倍（如 2i）或分量表达式');
+      }
+      const scalar = a.kind === 'scalar' ? a.expr : b.kind === 'scalar' ? b.expr : '';
+      const vector = a.kind === 'vector' ? a : b.kind === 'vector' ? b : null;
+      if (!vector) return scalarNode();
+      return {
+        kind: 'vector',
+        x: `(${scalar}) * (${vector.x})`,
+        y: `(${scalar}) * (${vector.y})`,
+      };
+    }
+    if (op === '/' && a && b) {
+      if (a.kind === 'scalar' && b.kind === 'scalar') return scalarNode();
+      if (a.kind === 'vector' && b.kind === 'scalar') {
+        return {
+          kind: 'vector',
+          x: `(${a.x}) / (${b.expr})`,
+          y: `(${a.y}) / (${b.expr})`,
+        };
+      }
+      throw new VectorExpressionError('向量只能除以标量，不能把标量除以向量或把两个向量相除');
+    }
+    if (a?.kind === 'vector' || b?.kind === 'vector' || args.some((arg) => evaluateVectorNode(arg, vectors).kind === 'vector')) {
+      throw new VectorExpressionError(`暂不支持对向量使用运算符「${op}」`);
+    }
+    return scalarNode();
+  }
+  throw new VectorExpressionError('暂不支持这种向量表达式，请使用向量符号、+、-、标量乘除与括号');
+}
+
+function evaluateVectorExpression(
+  rhs: string,
+  vectors: Map<string, VectorComponentPair>,
+): { ok: true; x: string; y: string } | { ok: false; error: string } {
+  try {
+    const value = evaluateVectorNode(parse(rhs), vectors);
+    if (value.kind !== 'vector') {
+      return { ok: false, error: '右侧是标量表达式，不是向量；与已有向量组合请写成 2i + 3j 的形式' };
+    }
+    return {
+      ok: true,
+      x: simplify(value.x).toString(),
+      y: simplify(value.y).toString(),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof VectorExpressionError
+        ? err.message
+        : '向量表达式无法解析，请检查括号、运算符与向量名',
+    };
+  }
+}
+
+/** Create (or update) a named point / vector from two validated scalar expressions. */
+function upsertTupleExpression(
+  name: string,
+  exprX: string,
+  exprY: string,
+  isPoint: boolean,
+  objects: MathBoardObject[],
+): MathBoardEquationInputResult {
+  if (isPoint) {
+    const existing = objects.find(
+      (obj): obj is MathBoardPoint =>
+        obj.kind === 'point' &&
+        !obj.construct &&
+        !obj.helper &&
+        (obj.label ?? '').trim() === name,
+    );
+    if (existing) {
+      const updated: MathBoardPoint = { ...existing, x: exprX, y: exprY };
+      return ok([updated], existing.id, `已更新点 ${name} = (${exprX}, ${exprY})`);
+    }
+    const ids = idsOf(objects);
+    const point: MathBoardPoint = {
+      id: makeMathBoardId('point', ids),
+      kind: 'point',
+      label: name,
+      x: exprX,
+      y: exprY,
+      color: 'primary',
+    };
+    return ok([point], point.id, `已添加点 ${name} = (${exprX}, ${exprY})`);
+  }
+
+  const existing = objects.find(
+    (obj) => obj.kind === 'vector' && (obj.label ?? '').trim() === name,
+  );
+  if (existing && existing.kind === 'vector') {
+    const from = objects.find((obj) => obj.id === existing.from);
+    const to = objects.find((obj) => obj.id === existing.to);
+    if (
+      from?.kind === 'point' &&
+      from.helper === true &&
+      to?.kind === 'point' &&
+      to.helper === true
+    ) {
+      const updatedTip: MathBoardPoint = { ...to, x: exprX, y: exprY };
+      return ok([updatedTip], existing.id, `已更新向量 ${name} = (${exprX}, ${exprY})`);
+    }
+    if (!(from?.kind === 'point' && from.helper === true && to?.kind === 'point' && to.helper === true)) {
+      return fail(`已存在同名手动画向量「${name}」，请换一个名称或删除后重建`);
+    }
+  }
+
+  const taken = idsOf(objects);
+  const originId = makeMathBoardId('point', taken);
+  taken.add(originId);
+  const tipId = makeMathBoardId('point', taken);
+  taken.add(tipId);
+  const origin: MathBoardPoint = {
+    id: originId,
+    kind: 'point',
+    x: '0',
+    y: '0',
+    fixed: true,
+    hidden: true,
+    helper: true,
+  };
+  const tip: MathBoardPoint = {
+    id: tipId,
+    kind: 'point',
+    x: exprX,
+    y: exprY,
+    fixed: true,
+    hidden: true,
+    helper: true,
+  };
+  const vector: MathBoardObject = {
+    id: makeMathBoardId('vector', taken),
+    kind: 'vector',
+    label: name,
+    from: originId,
+    to: tipId,
+    color: 'primary',
+    strokeWidth: 2.5,
+  };
+  return ok([origin, tip, vector], vector.id, `已添加向量 ${name} = (${exprX}, ${exprY})`);
+}
+
 function checkFunctionExpression(
   rhsRaw: string,
   sliderNames: string[],
@@ -430,6 +797,106 @@ function formatLinearInX(rawSlope: number, rawIntercept: number, digits?: number
  * coefficients around a few candidate base points. Returns null when the
  * equation cannot be evaluated on any base.
  */
+/**
+ * Parameterised implicit equations must stay dynamic when a slider moves.
+ * Differentiate symbolically: equations linear in y become y = f(x, params);
+ * equations with equal constant second derivatives and no xy term become a
+ * circle whose centre/radius are slider expressions. Returns null when the
+ * equation is not one of these shapes (caller reports a clear limitation).
+ */
+function trySolveParameterizedImplicit(
+  lhsText: string,
+  rhsText: string,
+  objects: MathBoardObject[],
+  sliderNames: string[],
+  sliderValues: Map<string, number>,
+  spec: MathBoardSpec,
+): MathBoardEquationInputResult | null {
+  try {
+    const compact = (text: string): string => text.replace(/\s+/g, '');
+    const usesAxis = (text: string): boolean => containsIdentifier(text, 'x') || containsIdentifier(text, 'y');
+    const F = `(${lhsText}) - (${rhsText})`;
+    const firstY = simplify(derivative(F, 'y')).toString();
+    if (!usesAxis(firstY)) {
+      if (compact(firstY) === '0') return null;
+      const rest = simplify(F, { y: 0 }).toString();
+      const rawExpr = simplify(`(-(${rest})) / (${firstY})`).toString();
+      const checked = checkFunctionExpression(rawExpr, sliderNames, sliderValues);
+      if (!checked.expr) return fail(`含参数方程无法化为 y = f(x)：${checked.error}`);
+      return createFunction(checked.expr, objects, 'function');
+    }
+
+    const firstX = simplify(derivative(F, 'x')).toString();
+    const secondY = simplify(derivative(firstY, 'y')).toString();
+    const secondX = simplify(derivative(firstX, 'x')).toString();
+    const mixed = simplify(derivative(firstX, 'y')).toString();
+    if (usesAxis(secondY) || usesAxis(secondX)) return null;
+    if (compact(mixed) !== '0') return null;
+    if (compact(simplify(`(${secondY}) - (${secondX})`).toString()) !== '0') return null;
+
+    const quad = simplify(`(${secondY}) / 2`).toString();
+    const linearX = simplify(firstX, { x: 0, y: 0 }).toString();
+    const linearY = simplify(firstY, { x: 0, y: 0 }).toString();
+    const constant = simplify(F, { x: 0, y: 0 }).toString();
+    const centerX = simplify(`-(${linearX}) / (2 * (${quad}))`).toString();
+    const centerY = simplify(`-(${linearY}) / (2 * (${quad}))`).toString();
+    const radiusSquared = simplify(
+      `(${centerX}) ^ 2 + (${centerY}) ^ 2 - (${constant}) / (${quad})`,
+    ).toString();
+    const radiusExpr = simplify(`sqrt(${radiusSquared})`).toString();
+
+    const scope: Record<string, number> = {};
+    for (const name of sliderNames) scope[name] = sliderValues.get(name) ?? 0;
+    const numeric = (expr: string): number | null => {
+      const fn = compileNumericExpression(expr);
+      const value = fn ? fn(scope) : null;
+      return value !== null && Number.isFinite(value) ? value : null;
+    };
+    const cx = numeric(centerX);
+    const cy = numeric(centerY);
+    const radiusNow = numeric(radiusExpr);
+    if (cx === null || cy === null || radiusNow === null || radiusNow <= 1e-9) return null;
+    const left = compileNumericExpression(lhsText);
+    const right = compileNumericExpression(rhsText);
+    if (!left || !right) return null;
+    for (let i = 0; i < 8; i += 1) {
+      const angle = (Math.PI * 2 * i) / 8;
+      const x = cx + radiusNow * Math.cos(angle);
+      const y = cy + radiusNow * Math.sin(angle);
+      const l = left({ ...scope, x, y });
+      const r = right({ ...scope, x, y });
+      if (l === null || r === null || !Number.isFinite(l) || !Number.isFinite(r)) return null;
+      if (Math.abs(l - r) > 1e-5 * Math.max(1, Math.abs(l), Math.abs(r))) return null;
+    }
+
+    const taken = idsOf(objects);
+    const center: MathBoardPoint = {
+      id: makeMathBoardId('point', taken),
+      kind: 'point',
+      label: nextPointLabel(spec),
+      x: centerX,
+      y: centerY,
+      color: 'primary',
+    };
+    taken.add(center.id);
+    const circle: MathBoardCircle = {
+      id: makeMathBoardId('circle', taken),
+      kind: 'circle',
+      center: center.id,
+      radius: radiusExpr,
+      color: 'primary',
+      strokeWidth: 2.5,
+    };
+    return ok(
+      [center, circle],
+      circle.id,
+      `已添加参数圆：圆心 (${centerX}, ${centerY})，半径 ${radiusExpr}`,
+    );
+  } catch {
+    return null;
+  }
+}
+
 function solveImplicitEquation(
   lhsText: string,
   rhsText: string,
@@ -438,11 +905,12 @@ function solveImplicitEquation(
   sliderValues: Map<string, number>,
   spec: MathBoardSpec,
 ): MathBoardEquationInputResult {
-  // Slider-driven implicit curves would need dynamic coefficients/center/radius;
-  // the polynomial fitting below would bake the current slider value into
-  // constants and silently freeze the curve, so reject them explicitly.
   if (sliderNames.some((name) => containsIdentifier(lhsText, name) || containsIdentifier(rhsText, name))) {
-    return fail('暂不支持含滑动条的隐式方程；请写成 y = … 或使用具体数值');
+    const solved = trySolveParameterizedImplicit(
+      lhsText, rhsText, objects, sliderNames, sliderValues, spec,
+    );
+    if (solved) return solved;
+    return fail('含参数的隐式方程目前只支持可化为 y = f(x) 的一次方程或圆；其他参数曲线请改用显式函数 y = …');
   }
   const left = compileNumericExpression(lhsText);
   if (!left) return fail(`方程左侧无法解析：${describeExpressionError(lhsText)}`);
@@ -718,9 +1186,10 @@ function findExistingCenterPoint(
 // Public entry point
 // ---------------------------------------------------------------------------
 
-export function parseMathBoardEquationInput(
+function parseMathBoardEquationInputCore(
   raw: string,
   spec: MathBoardSpec,
+  autoSliders: MathBoardSlider[],
 ): MathBoardEquationInputResult {
   try {
     const source = typeof raw === 'string' ? raw : raw === null || raw === undefined ? '' : String(raw);
@@ -740,6 +1209,16 @@ export function parseMathBoardEquationInput(
       sliderNames.push(name);
       sliderValues.set(name, Number.isFinite(obj.value) ? obj.value : 0);
     }
+    const addAutoParameters = (expressions: string[], baseAllowed: Set<string>): void => {
+      addAutoParameterSliders(
+        expressions,
+        baseAllowed,
+        objects,
+        sliderNames,
+        sliderValues,
+        autoSliders,
+      );
+    };
 
     const equalsCount = (normalized.match(/=/g) ?? []).length;
     if (equalsCount > 1) {
@@ -750,8 +1229,10 @@ export function parseMathBoardEquationInput(
       // A bare expression that mentions y is an implicit equation "expr = 0":
       // let the implicit solver accept linear/circle cases or explain why not.
       if (containsIdentifier(normalized, 'y')) {
+        addAutoParameters([normalized], new Set(['x', 'y']));
         return solveImplicitEquation(normalized, '0', objects, sliderNames, sliderValues, spec);
       }
+      addAutoParameters([normalized], new Set(['x']));
       const checked = checkFunctionExpression(normalized, sliderNames, sliderValues);
       if (!checked.expr) return fail(checked.error ?? BAD_FUNCTION_EXPRESSION_GENERIC);
       return createFunction(checked.expr, objects, 'function');
@@ -767,6 +1248,7 @@ export function parseMathBoardEquationInput(
 
     // Explicit function y = ...
     if (lhs === 'y' || lhs === 'Y') {
+      addAutoParameters([rhs], new Set(['x']));
       const checked = checkFunctionExpression(rhs, sliderNames, sliderValues);
       if (!checked.expr) return fail(checked.error ?? BAD_FUNCTION_EXPRESSION_GENERIC);
       return createFunction(checked.expr, objects, 'function');
@@ -782,6 +1264,7 @@ export function parseMathBoardEquationInput(
       if (MATHBOARD_RESERVED_IDS.has(name) || isScalarMathFunction(name) || isScalarMathConstant(name) || isMathjsBuiltinIdentifier(name)) {
         return fail(`函数名「${name}」是内置函数或保留名称，请换一个名称（例如 f、g、h）`);
       }
+      addAutoParameters([rhs], new Set(['x']));
       const checked = checkFunctionExpression(rhs, sliderNames, sliderValues);
       if (!checked.expr) return fail(checked.error ?? BAD_FUNCTION_EXPRESSION_GENERIC);
       return upsertNamedFunction(name, checked.expr, objects);
@@ -790,9 +1273,103 @@ export function parseMathBoardEquationInput(
       return fail('函数名必须是简单的 ASCII 标识符（字母、数字或下划线，且不能以数字开头），例如 f(x) = x^2');
     }
 
+    // Vector literal v = (a, b) / vector(a, b); uppercase names define a free point P = (a, b).
+    const tupleName = /^([A-Za-z_][A-Za-z0-9_]*)$/.exec(lhs);
+    const tupleInner = tupleName ? vectorRhsInner(rhs) : null;
+    if (tupleName && tupleInner !== null) {
+      const parts = splitTopLevelPair(tupleInner);
+      if (!parts) return fail('二维向量/点需要两个分量，例如 v = (a, b)');
+      addAutoParameters(parts, new Set());
+      const xPart = checkParameterOnlyExpression(parts[0], sliderNames, sliderValues);
+      if (!xPart.expr) return fail(`x 分量：${xPart.error ?? '无法解析'}`);
+      const yPart = checkParameterOnlyExpression(parts[1], sliderNames, sliderValues);
+      if (!yPart.expr) return fail(`y 分量：${yPart.error ?? '无法解析'}`);
+      return upsertTupleExpression(tupleName[1], xPart.expr, yPart.expr, /^[A-Z]/.test(tupleName[1]), objects);
+    }
+
+    // Labelled vector linear combination: l = 2i + 3j, w = 2(l - i), etc.
+    const labelledVectors = collectVectorComponents(objects);
+    const referencesVector = Boolean(
+      tupleName && [...labelledVectors.keys()].some((label) => containsIdentifier(rhs, label)),
+    );
+    if (tupleName && referencesVector) {
+      addAutoParameters([rhs], new Set(labelledVectors.keys()));
+      const evaluated = evaluateVectorExpression(rhs, labelledVectors);
+      if (!evaluated.ok) return fail(evaluated.error);
+      const xPart = checkParameterOnlyExpression(evaluated.x, sliderNames, sliderValues);
+      if (!xPart.expr) return fail(`x 分量：${xPart.error ?? '无法解析'}`);
+      const yPart = checkParameterOnlyExpression(evaluated.y, sliderNames, sliderValues);
+      if (!yPart.expr) return fail(`y 分量：${yPart.error ?? '无法解析'}`);
+      return upsertTupleExpression(tupleName[1], xPart.expr, yPart.expr, false, objects);
+    }
+
+    // Scalar parameter definition: a = 2 / k = b + 1 -> create or update slider.
+    if (
+      tupleName &&
+      !['x', 'y'].includes(tupleName[1]) &&
+      !containsIdentifier(rhs, 'x') &&
+      !containsIdentifier(rhs, 'y') &&
+      !containsIdentifier(rhs, tupleName[1]) &&
+      !isScalarMathFunction(tupleName[1]) &&
+      !isScalarMathConstant(tupleName[1]) &&
+      !isMathjsBuiltinIdentifier(tupleName[1])
+    ) {
+      addAutoParameters([rhs], new Set());
+      const checked = checkParameterOnlyExpression(rhs, sliderNames, sliderValues);
+      if (!checked.expr) return fail(`参数 ${tupleName[1]}：${checked.error ?? '表达式无法解析'}`);
+      const fn = compileNumericExpression(checked.expr);
+      const scope: Record<string, number> = {};
+      for (const name of sliderNames) scope[name] = sliderValues.get(name) ?? 0;
+      const value = fn ? fn(scope) : null;
+      if (value === null || !Number.isFinite(value)) return fail('参数表达式的结果不是有限的数值');
+      const existing = objects.find(
+        (item): item is MathBoardSlider => item.kind === 'slider' && item.name === tupleName[1],
+      );
+      const slider: MathBoardSlider = existing
+        ? { ...existing, value }
+        : {
+            id: makeMathBoardId('slider', idsOf(objects)),
+            kind: 'slider',
+            name: tupleName[1],
+            min: Math.min(-5, Math.floor(value)),
+            max: Math.max(5, Math.ceil(value)),
+            step: 0.1,
+            value,
+            color: 'secondary',
+          };
+      if (!existing) {
+        slider.min = Math.min(slider.min, value);
+        slider.max = Math.max(slider.max, value);
+      }
+      return ok(
+        [slider],
+        slider.id,
+        existing
+          ? `已更新参数滑动条 ${slider.name} = ${Number(value.toFixed(6))}`
+          : `已添加参数滑动条 ${slider.name} = ${Number(value.toFixed(6))}`,
+      );
+    }
+
     // General equation in x and y: linear equations and circles.
+    addAutoParameters([lhs, rhs], new Set(['x', 'y']));
     return solveImplicitEquation(lhs, rhs, objects, sliderNames, sliderValues, spec);
   } catch {
     return fail('无法解析这个方程，请检查括号、运算符和变量名（例如 y = x^2 或 x^2 + y^2 = 9）');
   }
+}
+
+/** Algebra-area expression entry; free parameters are materialised as sliders in the same undo step. */
+export function parseMathBoardEquationInput(
+  raw: string,
+  spec: MathBoardSpec,
+): MathBoardEquationInputResult {
+  const autoSliders: MathBoardSlider[] = [];
+  const result = parseMathBoardEquationInputCore(raw, spec, autoSliders);
+  if (!result.ok || autoSliders.length === 0) return result;
+  const names = autoSliders.map((slider) => slider.name).join('、');
+  return {
+    ...result,
+    objects: [...autoSliders, ...result.objects],
+    message: `${result.message} · 已自动添加参数滑动条：${names}`,
+  };
 }

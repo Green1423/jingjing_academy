@@ -52,12 +52,10 @@ export const SlideEditorView: React.FC = () => {
     doc,
     stepMode,
     isRunning,
-    handoverActive,
     focusTargetCardId,
     focusPose,
     focusBubble,
     isThinking,
-    pendingQuestion,
     docUndoStack,
     docRedoStack,
     mutateDocument,
@@ -95,8 +93,7 @@ export const SlideEditorView: React.FC = () => {
   const [presentRevealIdx, setPresentRevealIdx] = useState(0);
   const [chartBuilderOpen, setChartBuilderOpen] = useState(false);
   const manualExitPresentRef = useRef(false);
-  const isExplainingActive =
-    stepMode || isRunning || handoverActive || Boolean(pendingQuestion) || Boolean(focusBubble);
+  const isExplainingActive = stepMode;
 
   const stageHostRef = useRef<HTMLDivElement>(null);
   const stageBoxRef = useRef<HTMLDivElement>(null);

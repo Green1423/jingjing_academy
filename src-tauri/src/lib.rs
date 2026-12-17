@@ -1208,6 +1208,15 @@ fn collect_narration_tts_texts(document: &CanvasDocument) -> Vec<String> {
                     }
                 }
             }
+            if let Some(files) = &stage.stage_files {
+                for file in files {
+                    for step in &file.steps {
+                        if let Some(bubble) = &step.focus.bubble {
+                            push_bubble(bubble, out);
+                        }
+                    }
+                }
+            }
         }
         if let Some(view) = &session.view_state {
             if let Some(bubble) = view.get("focusBubble").and_then(|v| v.as_str()) {
@@ -1309,6 +1318,9 @@ fn notebook_export_bundle_with_voice(
         "pinTags": doc.pin_tags,
         "inkStrokes": doc.ink_strokes,
         "mathBoard": doc.math_board,
+        "stageFiles": doc.stage_files,
+        "stageFileActiveIds": doc.stage_file_active_ids,
+        "stageFileActiveNames": doc.stage_file_active_names,
     });
     entries.push(("working.json".into(), bundle_json(&working)?));
 
@@ -1366,6 +1378,9 @@ fn notebook_export_bundle_with_voice(
                 "steps": stage.steps,
                 "histories": stage.step_histories,
                 "branches": stage.branches,
+                "stageFiles": stage.stage_files,
+                "stageFileActiveIds": stage.stage_file_active_ids,
+                "stageFileActiveNames": stage.stage_file_active_names,
             });
             entries.push((
                 format!("{dir}/steps.json"),
@@ -1377,7 +1392,12 @@ fn notebook_export_bundle_with_voice(
                     histories_steps += list.len();
                 }
             }
-            step_count += stage.steps.len() + histories_steps;
+            let archived_steps = stage
+                .stage_files
+                .as_ref()
+                .map(|files| files.iter().map(|file| file.steps.len()).sum::<usize>())
+                .unwrap_or(0);
+            step_count += stage.steps.len() + histories_steps + archived_steps;
 
             let mut used_note_paths = std::collections::HashSet::new();
             for (index, note) in stage.notes.iter().enumerate() {
@@ -1599,6 +1619,9 @@ fn build_bundle_stage_data<R: std::io::Read + std::io::Seek>(
         "branches": stable_json_slot(&steps_value, "branches").clone(),
         "pinTags": canvas.get("pinTags").cloned().unwrap_or_else(|| serde_json::json!([])),
         "inkStrokes": canvas.get("inkStrokes").cloned().unwrap_or_else(|| serde_json::json!([])),
+        "stageFiles": stable_json_slot(&steps_value, "stageFiles").clone(),
+        "stageFileActiveIds": stable_json_slot(&steps_value, "stageFileActiveIds").clone(),
+        "stageFileActiveNames": stable_json_slot(&steps_value, "stageFileActiveNames").clone(),
     });
     if let Some(legacy) = meta.get("legacyExamPaper") {
         if !legacy.is_null() {
@@ -1912,7 +1935,7 @@ mod notebook_transfer_tests {
             updated_at: chrono::Utc::now(),
         });
         original.active_note_id = Some("note-roundtrip".into());
-        let stage = kernel_vault::SessionStageData {
+        let mut stage = kernel_vault::SessionStageData {
             cards: original.cards.clone(),
             edges: original.edges.clone(),
             mindmap: original.mindmap.clone(),
@@ -1931,6 +1954,39 @@ mod notebook_transfer_tests {
             ink_strokes: vec![],
             math_board: None,
         };
+        // Same-type sibling files live inside the stage registry, not in the
+        // public file index. They must still survive a ZIP v3 round-trip.
+        let archived_sibling: kernel_vault::StageFileSnapshot =
+            serde_json::from_value(serde_json::json!({
+                "id": "sf-export-archived-canvas",
+                "kind": "canvas",
+                "fileName": "归档画布.canvas",
+                "updatedAt": "2026-12-17T00:00:00Z",
+                "cards": [],
+                "edges": [],
+                "pinTags": [],
+                "inkStrokes": [],
+                "steps": []
+            }))
+            .unwrap();
+        stage.stage_files = Some(vec![archived_sibling.clone()]);
+        stage.stage_file_active_ids = Some(std::collections::BTreeMap::from([(
+            "canvas".to_string(),
+            "sf-export-active-canvas".to_string(),
+        )]));
+        stage.stage_file_active_names = Some(std::collections::BTreeMap::from([(
+            "canvas".to_string(),
+            "导出画布.canvas".to_string(),
+        )]));
+        original.stage_files = Some(vec![archived_sibling]);
+        original.stage_file_active_ids = Some(std::collections::BTreeMap::from([(
+            "canvas".to_string(),
+            "sf-export-active-canvas".to_string(),
+        )]));
+        original.stage_file_active_names = Some(std::collections::BTreeMap::from([(
+            "canvas".to_string(),
+            "导出画布.canvas".to_string(),
+        )]));
         original.sessions.push(kernel_vault::StudySession {
             id: "sess-export".into(),
             title: "导出会话".into(),
@@ -2033,6 +2089,23 @@ mod notebook_transfer_tests {
         assert_eq!(parsed.sessions.len(), 1);
         assert_eq!(parsed.sessions[0].messages.len(), 2);
         assert_eq!(parsed.sessions[0].stage_data.as_ref().unwrap().notes[0].markdown, original.notes[0].markdown);
+        let parsed_stage = parsed.sessions[0].stage_data.as_ref().unwrap();
+        assert_eq!(
+            parsed_stage.stage_files.as_ref().unwrap()[0].file_name,
+            "归档画布.canvas"
+        );
+        assert_eq!(
+            parsed_stage.stage_file_active_ids.as_ref().unwrap()["canvas"],
+            "sf-export-active-canvas"
+        );
+        assert_eq!(
+            parsed.stage_files.as_ref().unwrap()[0].id,
+            "sf-export-archived-canvas"
+        );
+        assert_eq!(
+            parsed.stage_file_active_names.as_ref().unwrap()["canvas"],
+            "导出画布.canvas"
+        );
         assert_eq!(parsed.concierge_sessions.len(), 1);
         assert_eq!(parsed.concierge_sessions[0].messages.len(), 1);
 
@@ -2043,6 +2116,15 @@ mod notebook_transfer_tests {
         assert_eq!(imported.notes[0].markdown, original.notes[0].markdown);
         assert_eq!(imported.sessions[0].title, "导出会话");
         assert_eq!(imported.sessions[0].messages.len(), 2);
+        let imported_stage = imported.sessions[0].stage_data.as_ref().unwrap();
+        assert_eq!(
+            imported_stage.stage_files.as_ref().unwrap()[0].file_name,
+            "归档画布.canvas"
+        );
+        assert_eq!(
+            imported_stage.stage_file_active_ids.as_ref().unwrap()["canvas"],
+            "sf-export-active-canvas"
+        );
         let imported_source = imported.sources[0].file_path.as_deref().unwrap();
         assert!(imported_source.contains(&imported.id));
         assert_eq!(

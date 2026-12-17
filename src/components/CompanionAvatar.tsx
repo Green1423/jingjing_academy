@@ -50,8 +50,6 @@ export const CompanionAvatar: React.FC<CompanionAvatarProps> = ({
     setFocusManualOffset,
     resetFocusManualOffset,
   } = useAcademyStore();
-  const stepMode = useAcademyStore((s) => s.stepMode);
-
   const [dragging, setDragging] = useState(false);
   const dragOriginRef = useRef<{
     clientX: number;
@@ -105,14 +103,6 @@ export const CompanionAvatar: React.FC<CompanionAvatarProps> = ({
       : size === 'sm'
         ? 'w-11 h-11 md:w-12 md:h-12'
         : 'w-12 h-12 md:w-16 md:h-16';
-
-  useEffect(() => {
-    // Non-Step comment/lesson bubbles read the whole bubble once in the background;
-    // display pages keep flipping on their own reading timer and never restart TTS.
-    if (!isThinking && !stepMode && bubble && speechConfig.autoReadStepBubble) {
-      void speakText(bubble);
-    }
-  }, [bubble, isThinking, speechConfig.autoReadStepBubble, speakText, stepMode]);
 
   useEffect(() => {
     if (!dragging) return;

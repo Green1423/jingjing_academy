@@ -1,0 +1,81 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { DragEvent as ReactDragEvent } from 'react';
+
+interface FileDropTargetOptions {
+  /** Ignore drags while a submit/upload is in flight. */
+  disabled?: boolean;
+  onFiles: (files: File[]) => void | Promise<void>;
+}
+
+function hasFileDrag(event: ReactDragEvent<HTMLElement>): boolean {
+  return Array.from(event.dataTransfer?.types ?? []).includes('Files');
+}
+
+/**
+ * Shared HTML5 file drop surface for the new-notebook page and notebook Hub.
+ * The depth counter prevents child drag-leave events from flickering the
+ * release-to-import dialog; the callback is kept in a ref so parents don't
+ * need to memoize inline handlers just to keep the drop props stable.
+ */
+export function useFileDropTarget({ disabled = false, onFiles }: FileDropTargetOptions) {
+  const [dragActive, setDragActive] = useState(false);
+  const dragDepthRef = useRef(0);
+  const onFilesRef = useRef(onFiles);
+  onFilesRef.current = onFiles;
+  useEffect(() => {
+    if (!disabled) return;
+    dragDepthRef.current = 0;
+    setDragActive(false);
+  }, [disabled]);
+
+  const handleDragEnter = useCallback(
+    (event: ReactDragEvent<HTMLElement>) => {
+      if (!hasFileDrag(event)) return;
+      event.preventDefault();
+      if (disabled) return;
+      dragDepthRef.current += 1;
+      setDragActive(true);
+    },
+    [disabled],
+  );
+  const handleDragOver = useCallback(
+    (event: ReactDragEvent<HTMLElement>) => {
+      if (!hasFileDrag(event)) return;
+      event.preventDefault();
+      if (disabled) return;
+      event.dataTransfer.dropEffect = 'copy';
+    },
+    [disabled],
+  );
+  const handleDragLeave = useCallback(
+    (event: ReactDragEvent<HTMLElement>) => {
+      if (!hasFileDrag(event)) return;
+      if (disabled) return;
+      dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+      if (dragDepthRef.current === 0) setDragActive(false);
+    },
+    [disabled],
+  );
+  const handleDrop = useCallback(
+    (event: ReactDragEvent<HTMLElement>) => {
+      if (!hasFileDrag(event)) return;
+      event.preventDefault();
+      if (disabled) return;
+      dragDepthRef.current = 0;
+      setDragActive(false);
+      const files = Array.from(event.dataTransfer.files ?? []);
+      if (files.length > 0) void onFilesRef.current(files);
+    },
+    [disabled],
+  );
+  const dropProps = useMemo(
+    () => ({
+      onDragEnter: handleDragEnter,
+      onDragOver: handleDragOver,
+      onDragLeave: handleDragLeave,
+      onDrop: handleDrop,
+    }),
+    [handleDragEnter, handleDragOver, handleDragLeave, handleDrop],
+  );
+  return { dragActive, dropProps };
+}

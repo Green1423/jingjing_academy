@@ -9,7 +9,6 @@ interface UseCanvasCameraParams {
   searchMatches: Set<string>;
   focusTargetCardId: string | null;
   stepMode: boolean;
-  isRunning: boolean;
   setCenter: SetCenter;
 }
 
@@ -19,7 +18,6 @@ export function useCanvasCamera({
   searchMatches,
   focusTargetCardId,
   stepMode,
-  isRunning,
   setCenter,
 }: UseCanvasCameraParams): void {
   // Jump camera to first search match
@@ -38,11 +36,11 @@ export function useCanvasCamera({
   useEffect(() => {
     if (!focusTargetCardId) return;
     const target = cards.find((c) => c.id === focusTargetCardId);
-    if (target && (stepMode || isRunning)) {
+    if (target && stepMode) {
       void setCenter(target.x + target.width / 2 + 120, target.y + target.height / 2, {
         zoom: 1.0,
         duration: 500,
       });
     }
-  }, [focusTargetCardId, stepMode, isRunning, cards, setCenter]);
+  }, [focusTargetCardId, stepMode, cards, setCenter]);
 }

@@ -2299,6 +2299,11 @@ mod tests {
             let mut sess = lightweight_session("sess-study-files");
             sess.active_stage = StageKind::Canvas;
             sess.teaching_mode = TeachingMode::CanvasStep;
+            sess.view_state = Some(serde_json::json!({
+                "stepMode": true,
+                "activeStepIndex": 1,
+                "focusBubble": "旧文件的讲稿"
+            }));
             doc.sessions = vec![sess];
             doc.active_session_id = Some("sess-study-files".into());
             let card = |id: &str, title: &str| CanvasCard {
@@ -2389,6 +2394,50 @@ mod tests {
             .and_then(|stage| stage.stage_file_active_ids.as_ref())
             .and_then(|ids| ids.get("canvas"))
             .is_some_and(|id| id == "file-b"));
+        assert_eq!(
+            doc.sessions[0]
+                .view_state
+                .as_ref()
+                .and_then(|view| view.get("stepMode"))
+                .and_then(|value| value.as_bool()),
+            Some(false)
+        );
+        assert_eq!(
+            doc.sessions[0]
+                .view_state
+                .as_ref()
+                .and_then(|view| view.get("activeStepIndex"))
+                .and_then(|value| value.as_u64()),
+            Some(0)
+        );
+        let archive_count = doc.stage_files.as_ref().map(Vec::len).unwrap_or(0);
+        let revision_before_bad_id = doc.revision;
+        drop(doc);
+        // A mistyped/unknown id must not leave the archive taken out of doc.
+        let bad_id = engine
+            .execute_one_allowed(
+                "tc-file-select-missing",
+                "study_file_select",
+                r#"{"fileId":"file-does-not-exist"}"#,
+                &ctx,
+                TeachingMode::CanvasStep,
+            )
+            .await;
+        assert!(!bad_id.is_error);
+        assert!(bad_id.content.contains("找不到"));
+        let doc = ctx.document.read().await;
+        assert_eq!(doc.revision, revision_before_bad_id);
+        assert_eq!(doc.stage_files.as_ref().map(Vec::len), Some(archive_count));
+        assert!(doc.stage_files.as_ref().unwrap().iter().any(|file| file.id == "file-a"));
+        assert_eq!(doc.cards[0].title, "文件 B 的画布");
+        assert_eq!(
+            doc.stage_file_active_ids
+                .as_ref()
+                .and_then(|ids| ids.get("canvas"))
+                .map(String::as_str),
+            Some("file-b")
+        );
+        drop(doc);
         // Same-type file selection must be rejected in prefetch mode.
         let prefetch_ctx = test_ctx(&tmp.join("prefetch"), true);
         let blocked = engine

@@ -7,7 +7,6 @@
 import {
   compileScalarExpression,
   formatScalarNumber,
-  scalarExpressionError,
   type CompiledScalarExpression,
   type ScalarExpressionScope,
 } from '../mathboard/scalarExpr';
@@ -37,11 +36,6 @@ export function compileMathBoard3DExpression(source: string | number | undefined
   return compileScalarExpression(toSource(source));
 }
 
-/** Human-readable reason the expression cannot compile ('' when valid). */
-export function mathBoard3DExpressionError(source: string | number | undefined | null): string {
-  return scalarExpressionError(toSource(source));
-}
-
 export function evaluateMathBoard3DExpression(source: string | number | undefined | null, scope: MathBoard3DScope = {}): number | null {
   const fn = compileMathBoard3DExpression(source);
   if (!fn) return null;
@@ -49,20 +43,26 @@ export function evaluateMathBoard3DExpression(source: string | number | undefine
 }
 
 /** Validate a coordinate / size field: compiles and evaluates to a finite number. */
-export function validateMathBoard3DValue(source: string | number | undefined | null): string {
+export function validateMathBoard3DValue(
+  source: string | number | undefined | null,
+  scope: MathBoard3DScope = {},
+): string {
   const text = toSource(source);
   if (!text) return '不能为空';
   if (!compileMathBoard3DExpression(text)) return '表达式无法解析，请检查括号与运算符';
-  if (evaluateMathBoard3DExpression(text, {}) === null) return '表达式的结果不是有限的数值';
+  if (evaluateMathBoard3DExpression(text, scope) === null) return '表达式的结果不是有限的数值';
   return '';
 }
 
 /** Validate a surface expression z = f(x, y); it must compile and be finite at a probe point. */
-export function validateSurfaceExpression(source: string | number | undefined | null): { expr: string; error: string } {
+export function validateSurfaceExpression(
+  source: string | number | undefined | null,
+  scope: MathBoard3DScope = {},
+): { expr: string; error: string } {
   const expr = sanitizeSurfaceExpression(source);
   if (!expr) return { expr, error: '曲面表达式为空' };
   if (!compileMathBoard3DExpression(expr)) return { expr, error: '曲面表达式无法解析，请检查括号与运算符' };
-  if (evaluateMathBoard3DExpression(expr, { x: 1.13, y: 0.71 }) === null) {
+  if (evaluateMathBoard3DExpression(expr, { ...scope, x: 1.13, y: 0.71 }) === null) {
     return { expr, error: '曲面表达式在 (1.13, 0.71) 处没有有效数值，请换一个表达式' };
   }
   return { expr, error: '' };

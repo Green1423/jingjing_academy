@@ -480,6 +480,9 @@ export function normalizeDoc(doc: CanvasDocument): CanvasDocument {
   if (doc.mindmap) repairDuplicateMindmapIds(doc.mindmap);
   for (const sess of sessions) {
     if (sess.stageData?.mindmap) repairDuplicateMindmapIds(sess.stageData.mindmap);
+    for (const file of sess.stageData?.stageFiles ?? []) {
+      if (file.kind === 'mindmap' && file.mindmap) repairDuplicateMindmapIds(file.mindmap);
+    }
   }
 
   // Migrate the old single exam paper (top-level working copy + session stage

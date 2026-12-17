@@ -27,7 +27,7 @@ export const MindmapInspector: React.FC<MindmapInspectorProps> = ({
     /* Right Node Inspector */
     <div
       data-testid="mm-inspector"
-      className="no-print flex w-full md:w-[288px] lg:w-[356px] xl:w-[372px] shrink-0 flex-col gap-3 rounded-3xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] p-3.5 md:p-4 shadow-sm max-h-[40%] md:max-h-none min-h-0 overflow-y-auto"
+      className="ui-motion-pop no-print flex w-full md:w-[288px] lg:w-[356px] xl:w-[372px] shrink-0 flex-col gap-3 rounded-3xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] p-3.5 md:p-4 shadow-sm max-h-[40%] md:max-h-none min-h-0 overflow-y-auto"
     >
     <div className="flex items-center justify-between">
       <span className="text-xs font-semibold text-[var(--md-sys-color-on-surface)]">

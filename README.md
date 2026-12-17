@@ -1,6 +1,18 @@
-# 鲸鲸大学堂（Jingjing Academy）1.1.5-alpha
+# 鲸鲸大学堂（Jingjing Academy）1.2.0
 
 AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel + Material Design 3。支持笔记本/资料精读、自由画布、思维导图、数学画板（2D JSXGraph + 3D SVG）、Slide 分镜、闪卡、Step 单步讲解与小鲸鱼助教语音。
+
+## 1.2.0 正式版重点（全面审计 / 多文件数据安全 / 性能与动效收口）
+
+- **前后端全量只读审计后的数据安全修复**：同类型文件切换不再把旧画布实时卡片回填进新文件（Rust 回合持久化与前端 `mergeTurnCards` 双侧按 fileId 守卫，旧文件并发编辑保留到原归档）；修复新会话继承上一会话 `stageFiles`、导图/Slide 的 `pinTags` 不随文件归档、退出 Step 后最新快照未落盘、删除文件后仍可被撤销恢复、拖放禁用态退化到浏览器默认打开等数据与交互问题。AI `study_file_select` 现在先定位再取归档，未知 fileId 不会清空归档；校验目标快照 payload、补齐缺失的活动 id/name map，切换成功后清 session `viewState`、完整焦点/Step 护栏计数，并在同一工具循环内刷新模型上下文。
+- **ZIP v3 标题/计数/配音覆盖多文件**：`working.json` / `steps.json` 同步导出 `stageFiles/stageFileActiveIds/stageFileActiveNames`，导入重建；`manifest.counts.steps` 与 TTS 配音收集也遍历归档文件自己的 Steps。新增同类型多文件 round-trip 断言与「AI 切档后实时卡片归旧归档」Rust 回归。
+- **去重、死代码与性能**：新建页/Hub 的拖拽逻辑合并为 `useFileDropTarget`（depth 计数、Files 守卫、禁用态 `preventDefault`）；产物名统一用 `stageFileDefaultName`，`SessionArtifactsBar` 改为窄 selector + `useShallow` + `useMemo`，新建页解析一批文件批量提交状态并在解析中阻止创建；导图 d3 布局按 `[root,layoutDir]` 单独缓存，选择/搜索/口播不再重排整张图；Step 圆点用 `Map` 查询避免 O(n²)；新增文件只最终保存一次，移除 13 个无引用导出/内部 wrapper，内部 helper 取消不必要导出，保留懒加载舞台组件。
+- **动效与可访问性**：`SessionView` 舞台按 session + stage + active fileId 键控重挂载（同时隔离搜索/选择等暂态 UI），用共享 `.ui-view-enter` 动效；活动文件行加 `aria-current` + primary 边条 + 图标 pop；导图属性面板随节点切换 pop，折叠 dock 加 `inert` 离开 Tab 无障碍树；候选 Step 圆点、资料解析状态与文件删除反馈统一在既有 reduced-motion 体系下。
+- **讲解态与普通对话严格分离**：鲸鱼娘移动、焦点跟随、镜头跟随与讲稿（`NarrationDock` / 气泡 / 自动朗读）只在 `stepMode === true` 时生效；普通对话即使 `isRunning`、`focusBubble` 或 handover/pending 有值，也只显示右下角待命鲸鱼，不自动朗读。AI 的待作答卡片仍作为交互卡独立显示，不属于鲸鱼讲稿。
+- **数学画板表达式升级（mathjs 符号运算）**：代数区除方程/函数外，支持 `v = (a, b)` / `vector(a, b)` 向量、`P = (a, b)` 点及 `a = 2` 标量参数；已有向量可组成线性组合：`i=(a,b)`、`j=(c,d)` 后输入 `l = 2i + 3j` → 自动展开为 `l=(2a+3c, 2b+3d)`，也支持 `w = 2(l - i)`、`w = k*i`（缺的 k 自动成滑条）；**mathjs AST + simplify** 负责解析展开，向量与向量直接相乘等未支持形状给中文说明。自由变量自动生成 `-5..5`、步长 0.1、初值 1 的滑动条，并随同一次撤销保存。参数化函数（`y = a*x^2+b`、`f(x)=k*sin(w*x)`）动态联动；参数化一次方程与圆使用 **mathjs `derivative` / `simplify`** 推导，分别化为动态 `y=f(x)` 与带表达式圆心/半径的圆，不自建符号运算器。向量/点分量复用 mathjs 标量白名单校验，向量通过隐藏 helper 端点绘制并在代数区隐藏内部点。
+- **画板几何与快捷操作**：2D 画板强制 x/y 单位长度 1:1（自动按画布宽高比扩展较短轴、resize/zoom 保持），修复 JSXGraph 浮点误差使自适应吸附步长在 0.5/1 之间跳变的“概率性吸附”；松手时用浏览器真实 release 指针 + 抓取偏移落点并参与网格吸附，不再受 JSXGraph 拖动节流影响。选中对象可按 `Delete` / `Backspace` 删除（2D 级联依赖、3D 自动级联依赖均可撤销）；2D 当前非选择工具时右上角显示一键「选择工具」按钮，切换后自动隐藏。
+- **3D 画板补齐向量与参数滑动条**：3D 工具面板新增「向量」（`vector3d`，从原点出发、x/y/z 分量支持 mathjs 表达式）与「滑动条」（`slider3d`，可命名、编辑范围/步长/当前值，画布左下角有常驻浮动滑条）。点坐标、向量分量、几何尺寸与 `z=f(x,y)` 曲面都共享参数 scope，拖动滑动条实时重算投影/渲染；3D 代数列表与对象编辑器均支持新对象，`validateMathBoard3DScene` 无错误。
+- **版本定稿**：统一 `1.2.0`，Android versionCode `1002000`（高于 1.1.5-alpha 的 1001006，可与同签名旧 release 覆盖升级）；交付 Windows x64 portable zip、Android arm64 APK、Linux arm64 deb。已知边界、完整审计发现与逐项测试见 [HANDOVER.md](./HANDOVER.md) §39。
 
 ## 1.1.5-alpha 重点（VN 式底部 footer / 鲸鱼指示焦点 / 编辑同步 Step / 删除文件 / 结构化笔记本导出 v3）
 
@@ -9,7 +21,7 @@ AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel
 - **编辑节点同步 Step，点 Step 不再覆盖修改**：`mutateDocument` 的导图变更会调用 `syncMindmapEditToSteps`：修改标题/备注/掌握状态的已有节点、移动父节点、删除子树的改动同步到所有含该节点的 `StepSnapshot.mindmap`；删除节点时还清理失效的 Step focus。新增节点只进入当前 Step 快照，不会追溯污染旧 Step。Rust 的 `mindmap_upsert_node`（更新已有节点文本/备注）、`mindmap_move_node`、`mindmap_delete_node` 同步执行相同规则。`jumpToStep` 回放旧快照不再把刚编辑的导图恢复成旧数据。
 - **所有会话文件都能删除**：新增 `deleteSessionFile({kind,noteId?,paperId?,fileName?})`，文件条右键统一有“删除这个文件…”。可删 canvas / mindmap / slide / flashcard / math / note / exam；运行中禁止删。删活动舞台会清空该舞台内容、其 Step 与归档、移除对应消息 `launchedStage`（避免幽灵文件），自动切到下一个文件或返回对话；删非活动文件不影响当前文件。删笔记复用 `deleteSessionNote`，删试卷移出 `examPapers`。
 - **全 UI 动效层**：`src/styles/index.css` 新增 `uiViewIn` / `uiPopIn` / `uiRiseIn`；视图切换、弹层/右键菜单、文件列表 stagger、所有启用按钮与链接的悬浮/按压、输入框聚焦环统一使用同一套 160–280ms 动效；`prefers-reduced-motion: reduce` 下全部禁用。各原有 `animate-fade-in-up`、Slide、素材查看器等保留自己的动效。
-- **点击空白即取消选择**：导图 `onPaneClick` 现在会清空节点选择并收起右侧属性（显示“未选择节点”提示），不再永远回退到根节点；数学画板 2D 的 select 工具点击空白也会清空对象选择（3D 与 Slide/Slide block、Canvas 卡/连线原本就会清空）。快捷键在无选择时不会误删根或新增节点。
+- **点击空白即取消选择**：导图 `onPaneClick` 现在会清空节点选择并收起/隐藏右侧属性（无占位提示），不再永远回退到根节点；数学画板 2D 的 select 工具点击空白也会清空对象选择（3D 与 Slide/Slide block、Canvas 卡/连线原本就会清空）。快捷键在无选择时不会误删根或新增节点。
 - **Step 控制栏精简**：去掉“上一步快照”（SkipBack）和“打断提问”两个按钮及其内联分支输入框；仍可点击 Step 时间轴圆点/右键菜单跳回任意已存在 Step，也可从“对话抽屉”继续追问。无其他步骤生成逻辑改动。
 - **滚动条缩进容器内**：全局 8px 透明轨（4px margin）+ 带 2px 透明边的 4px 胶囊滑块，`background-clip: padding-box`、圆角 `999px`，悬停/按下提亮，去箭头、透明 corner；补上原本引用的 `.no-scrollbar`；对不支持 WebKit 伪元素的浏览器用 `scrollbar-width: thin` 回退。滚动条始终在所属滚动框的 padding box 内，不压住圆角边框。
 - **本会话同类型多文件（不新建会话）+ AI 可选文件编辑**：`SessionArtifactsBar` 的 `+ 画布/+ 画板/+ 导图` 走 `createSessionFile(stage)`，永远在当前 `activeSessionId` 里新增**一份独立空白文件**，不再开启新会话也不再因为同类型已有文件而只切回旧文件。数据模型新增 `StageFileSnapshot` / `stageFiles`（同类型非当前文件归档，含各自 cards/edges/pinTags/inkStrokes 或 mindmap/mathBoard/slideDeck/flashcardDeck **以及自己的 Step 列表**）、`stageFileActiveIds`、`stageFileActiveNames`，同时存在于 `CanvasDocument`、`SessionStageData`（TS 与 Rust 镜像 + extract/apply + CanvasMutated 传播）。每种 stage 仍有一份“当前”文件留在旧 top-level 字段里兼容现有编辑器/AI 工具，其余同类型兄弟在归档中；中途切走当前文件时它带自己的 Steps 进归档。`switchSessionFile(fileId)` 负责同类型切档（归档当前 + 载入目标 + 各自 Steps 隔离，activeId/name 更新，不丢其它笔记/文件）；跨类型仍用 `switchSessionArtifact`，只动当前 stage 的 Steps 历史指针与顶部字段，不会损失同类型归档。产物条 `collectSessionArtifacts` 现在列出全部 active+归档文件并带稳定 `fileId`，行点击/右键打开走 `switchSessionFile(fileId)`，活动高亮按 id 而非只按类型；删除归档文件只删该快照，删当前文件会优先载入同类型兄弟并丢弃被删文件，不再误清其它文件。新文件自动生成不重名（如 `名称 (2).canvas`）并追加带 `launchedStage` 的欢迎消息。**AI 可选文件编辑**：Rust 同步模型字段，`turn_context` 注入“当前会话文件目录”（每条 `fileId | kind | 文件名 | 当前/归档` + 当前舞台 + 笔记 noteIds）；新增工具 `study_file_select {fileId}`（9 个 Study 模式可用，prefetch 禁止）在 Rust 中按 fileId 归档当前同类型文件并载入目标及步骤后返回 `CanvasMutated`；目标为其它类型时提示先 `open_teaching_stage` 切到该舞台再选；笔记用 `markdown_note_upsert.noteId`。文件 bar 点击也改为 id 切换；单文件旧行为测试更新为 `.tmp/multi-file-session-115.mjs`（当前会话内连建两个 canvas，id/名称/card 内容各自独立，A 的高 Step 只回 A，B 为空；点归档文件 UI 能切到 B 并保留 A 的 Step；legacy switch 回 canvas 仍保持活动 B）。Rust 新单测 `study_file_select_switches_same_type_siblings_and_keeps_archived_content` 验证 AI 选档与归档内容保留。
@@ -66,9 +78,15 @@ cargo +stable-x86_64-pc-windows-gnu check --workspace --locked --tests
 cargo +stable-x86_64-pc-windows-gnu test --workspace --locked
 ```
 
-- Windows：`pnpm tauri build --no-bundle`，把 `src-tauri/target/release/jingjing-academy.exe` 改名 `鲸鲸大学堂.exe`，连同 `WebView2Loader.dll` 与 `使用说明.txt` 打 zip。直接运行请用 `release/win-ready-1.1.4-alpha/`（已设 Medium integrity）。
+- Windows：`pnpm tauri build --no-bundle`，把 `src-tauri/target/release/jingjing-academy.exe` 改名 `鲸鲸大学堂.exe`，连同 `WebView2Loader.dll` 与 `使用说明.txt` 打 zip。直接运行请用 `release/win-ready-1.2.0/`（已设 Medium integrity）。
 - Linux ARM64：WSL 中按 `.tmp/wsl-linux-build.sh`/`HANDOVER.md` 说明交叉构建 deb（使用 `tauri.linux-build.json` 覆盖 ASCII productName）。
 - Android：临时把 `src-tauri/Cargo.toml` 根包 `crate-type` 改为 `["staticlib","cdylib","rlib"]`，`pnpm tauri android build --target aarch64 --apk --ci`，构建后还原 `["rlib"]`。正式 release 签名需在 `src-tauri/gen/android/keystore.properties`（gitignored）提供 `storeFile/storePassword/keyAlias/keyPassword`；缺少时仅回退 debug 签名用于本地调试，**不可作为正式发布包**。release 签名材料备份在 `release/android-signing/`。
+
+## 1.2.0 交付产物（`release/`，gitignore）
+
+- Windows x64 portable：`鲸鲸大学堂_1.2.0_x64_portable.zip`（19,706,534 B，SHA-256 `D3D89997BFBC8C7C2AEABB9BD95C029179FEA8A784085A8D7B95AB019E5D2561`）；可运行目录 `release/win-ready-1.2.0/`（exe 50,690,264 B，SHA-256 `FF665FC6D260488A08928242B123F48DD9A07343E7B11C3660027593310938AD`；WebView2Loader.dll + 使用说明.txt，目录与三个文件均设 Medium integrity）。
+- Android arm64：`鲸鲸大学堂_1.2.0_arm64.apk`（84,141,162 B，SHA-256 `C829985A0FE7ADF95A45DFDE60A439F680009153A2D64E621DC84E7D3B8CC006`；versionName 1.2.0 / versionCode 1002000，release keystore 签名，SHA-256 `09:60:97:20:BE:96:FF:6A:3A:99:4D:C6:A7:E5:C3:97:8D:32:2F:3D:D2:93:A6:35:FE:ED:DD:00:C1:82:8C:75`）。已用 `adb install -r` 覆盖安装到真实平板 **OPD2404（407a2949）** 并启动成功（topResumedActivity 正常、无 FATAL）；升级保留原有 Hub 5 个学习会话/进度/模型配置。详见 [HANDOVER.md](./HANDOVER.md) §39.6。
+- Linux arm64：`JingjingAcademy_1.2.0_arm64.deb`（18,307,572 B，SHA-256 `C0ABEE1770B72146A035F1EAC7C9E2DCAEC23AA8134EC912790BC0467E31E447`；Package jingjing-academy / Version 1.2.0 / arm64）。
 
 ## 1.1.4-alpha 交付产物（`release/`，gitignore）
 

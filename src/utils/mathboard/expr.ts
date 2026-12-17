@@ -83,10 +83,6 @@ export function expressionError(source: string | number | undefined | null): str
   return scalarExpressionError(toSource(source));
 }
 
-export function isValidExpression(source: string | number | undefined | null): boolean {
-  return compileNumericExpression(source) !== null;
-}
-
 /** Number formatting for labels/measures: up to `digits` decimals, trailing zeros trimmed. */
 export function formatMathNumber(value: number | null | undefined, digits = 2): string {
   return formatScalarNumber(value, digits);

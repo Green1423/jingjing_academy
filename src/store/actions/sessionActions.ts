@@ -343,6 +343,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       return;
     }
     const target = archive[targetIndex];
+    get().stopSpeaking();
     const targetKind = target.kind;
     const currentKind = isStageFileKind(rawSession.activeStage) ? rawSession.activeStage : null;
     let histories = { ...(baseDoc.stepHistories ?? {}) };
@@ -425,7 +426,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       docUndoStack: [],
       docRedoStack: [],
     });
-    void api.saveDocument(updatedDoc);
+    if (options?.persist !== false) void api.saveDocument(updatedDoc);
     void get().updateConfigPartial({ teachingMode: nextMode });
     if (!options?.silent) get().showToast(`已切换到文件「${target.fileName}」`);
   },
@@ -482,7 +483,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
     // switcher archives the previously active same-kind file and loads this one.
     // This keeps names/ids/Steps and all other files completely isolated.
     set({ doc: nextDoc });
-    get().switchSessionFile(fileId, { silent: true });
+    get().switchSessionFile(fileId, { silent: true, persist: false });
     const afterSwitch = get();
     const withWelcome = syncWorkingStageIntoSession(
       {
@@ -591,6 +592,8 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       }));
       set((s) => ({
         ...(s.selectedExamPaperId === file.paperId ? { selectedExamPaperId: null } : {}),
+        docUndoStack: [],
+        docRedoStack: [],
       }));
       get().showToast(`已删除试卷文件「${file.fileName ?? '试卷'}」`);
       return true;
@@ -614,6 +617,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
         ...doc,
         stageFiles: (doc.stageFiles ?? []).filter((item) => item.id !== archivedTarget.id),
       }));
+      set({ docUndoStack: [], docRedoStack: [] });
       get().showToast(`已删除文件「${file.fileName ?? archivedTarget.fileName ?? stageKind}」`);
       return true;
     }
@@ -629,6 +633,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
           stageFiles: (doc.stageFiles ?? []).filter((item) => item.id !== oldActiveId),
         }));
       }
+      set({ docUndoStack: [], docRedoStack: [] });
       get().showToast(`已删除文件「${file.fileName ?? stageKind}」`);
       return true;
     }
@@ -680,6 +685,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
         ),
       };
     });
+    set({ docUndoStack: [], docRedoStack: [] });
     if (isActive) {
       set({
         stepMode: false,
@@ -1029,7 +1035,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       notes: initialNote ? [initialNote] : [],
       activeNoteId: initialNote?.id ?? null,
     };
-    const newSession: StudySession = {
+    const newSession: StudySession = ensureStageFileRegistry({
       id,
       title,
       teachingMode: isNote ? 'general-chat' : isMindmap ? 'mindmap-step' : 'canvas-step',
@@ -1049,7 +1055,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       ],
       stageData,
       updatedAt: now,
-    };
+    });
 
     const prevSid = get().activeSessionId;
     const baseDoc = prevSid ? syncWorkingStageIntoSession(get().doc, prevSid) : get().doc;
@@ -1070,6 +1076,9 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       mathBoard: stageData.mathBoard,
       steps: stageData.steps,
       stepHistories: stageData.stepHistories ?? {},
+      stageFiles: newSession.stageData?.stageFiles ?? [],
+      stageFileActiveIds: newSession.stageData?.stageFileActiveIds ?? {},
+      stageFileActiveNames: newSession.stageData?.stageFileActiveNames ?? {},
       branches: stageData.branches,
       pinTags: stageData.pinTags,
       inkStrokes: [],
@@ -1175,7 +1184,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       cards: photoCards,
     };
 
-    const newSession: StudySession = {
+    const newSession: StudySession = ensureStageFileRegistry({
       id,
       title: sessionTitle,
       teachingMode,
@@ -1183,7 +1192,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       messages: [],
       stageData,
       updatedAt: now,
-    };
+    });
 
     // Persist uploaded photos into `doc.sources` so they can also be opened & annotated in MaterialViewerModal
     const nbIdForPhotos = get().doc.id;
@@ -1221,6 +1230,9 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       mathBoard: stageData.mathBoard,
       steps: stageData.steps,
       stepHistories: stageData.stepHistories ?? {},
+      stageFiles: newSession.stageData?.stageFiles ?? [],
+      stageFileActiveIds: newSession.stageData?.stageFileActiveIds ?? {},
+      stageFileActiveNames: newSession.stageData?.stageFileActiveNames ?? {},
       branches: stageData.branches,
       pinTags: stageData.pinTags,
       inkStrokes: [],

@@ -223,7 +223,7 @@ moveMindmapNode: (nodeId: string, newParentId: string) => boolean;
    */
   createSessionFile: (stage: 'canvas' | 'mindmap' | 'math') => Promise<void>;
   /** Switch to any stage-backed file by id, including archived same-type siblings. */
-  switchSessionFile: (fileId: string, options?: { silent?: boolean }) => void;
+  switchSessionFile: (fileId: string, options?: { silent?: boolean; persist?: boolean }) => void;
   /** Replace the working math board spec (undoable, syncs session stageData). */
   updateMathBoard: (spec: MathBoardSpec) => void;
   /** Persist camera pan/zoom without pushing a whole-document undo entry. */

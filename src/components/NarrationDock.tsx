@@ -56,14 +56,6 @@ export const NarrationDock: React.FC<NarrationDockProps> = ({
     return () => window.clearTimeout(timer);
   }, [currentSpeech, isThinking, pending, segments.length, speechBubble, speechConfig.autoReadStepBubble]);
 
-  useEffect(() => {
-    // StepAutoController owns TTS during Step mode. Outside Step mode the old
-    // CompanionAvatar used to trigger this read; now the text lives here.
-    if (!isThinking && !stepMode && bubble && speechConfig.autoReadStepBubble) {
-      void speakText(bubble);
-    }
-  }, [bubble, isThinking, speechConfig.autoReadStepBubble, speakText, stepMode]);
-
   if (!pending && !isThinking && !bubble) return null;
 
   return (

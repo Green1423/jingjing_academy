@@ -163,18 +163,3 @@ export function triggerMathBoard3DDownload(href: string, filename: string): void
   a.click();
   a.remove();
 }
-
-/** Standard browser download of the standalone SVG (Blob URL). */
-export function downloadMathBoard3DSvg(scene: MathBoard3DScene, options: MathBoard3DExportOptions = {}, filename = 'mathboard-3d.svg'): void {
-  const svg = buildMathBoard3DSvgString(scene, options);
-  const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  triggerMathBoard3DDownload(url, filename);
-  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
-}
-
-/** Standard browser download of the PNG (data URL from an anchor). */
-export async function downloadMathBoard3DPng(scene: MathBoard3DScene, options: MathBoard3DExportOptions = {}, filename = 'mathboard-3d.png'): Promise<void> {
-  const dataUrl = await renderMathBoard3DPng(scene, options);
-  triggerMathBoard3DDownload(dataUrl, filename);
-}

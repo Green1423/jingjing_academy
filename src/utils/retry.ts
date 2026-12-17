@@ -1,7 +1,7 @@
 /** Shared retry helpers: automatic backoff for idempotent queries, plus UI retry labels. */
 
 /** Delays before the 1st and 2nd automatic retry (3 attempts total, ~1.1s added worst case). */
-export const AUTO_RETRY_DELAYS_MS = [300, 800] as const;
+const AUTO_RETRY_DELAYS_MS = [300, 800] as const;
 
 export const RETRY_LABEL_SEND_PROMPT = '重新发送这条消息';
 export const RETRY_LABEL_NEXT_STEP = '继续下一步讲解';
@@ -15,7 +15,7 @@ export function withRetryHint(message: string): string {
   return `${message}（可点底部重试）`;
 }
 
-export function sleep(ms: number): Promise<void> {
+function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 

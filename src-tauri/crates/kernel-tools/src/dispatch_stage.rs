@@ -469,9 +469,15 @@ fn snapshot_active_stage_file(
             snapshot.pin_tags = Some(doc.pin_tags.clone());
             snapshot.ink_strokes = Some(doc.ink_strokes.clone());
         }
-        StageKind::Mindmap => snapshot.mindmap = Some(doc.mindmap.clone()),
+        StageKind::Mindmap => {
+            snapshot.mindmap = Some(doc.mindmap.clone());
+            snapshot.pin_tags = Some(doc.pin_tags.clone());
+        }
         StageKind::Math => snapshot.math_board = doc.math_board.clone(),
-        StageKind::Slide => snapshot.slide_deck = Some(doc.slide_deck.clone()),
+        StageKind::Slide => {
+            snapshot.slide_deck = Some(doc.slide_deck.clone());
+            snapshot.pin_tags = Some(doc.pin_tags.clone());
+        }
         StageKind::Flashcard => snapshot.flashcard_deck = doc.flashcard_deck.clone(),
         _ => {}
     }
@@ -502,35 +508,53 @@ pub(super) async fn study_file_select(
             ))
         }
     };
-    let sess = match doc.sessions.iter().find(|s| s.id == sid).cloned() {
-        Some(sess) => sess,
-        None => {
+    let (session_stage, session_title, session_stage_files, session_active_ids, session_active_names) =
+        match doc.sessions.iter().find(|s| s.id == sid) {
+            Some(sess) => (
+                sess.active_stage,
+                sess.title.clone(),
+                sess.stage_data.as_ref().and_then(|s| s.stage_files.clone()),
+                sess.stage_data.as_ref().and_then(|s| s.stage_file_active_ids.clone()),
+                sess.stage_data.as_ref().and_then(|s| s.stage_file_active_names.clone()),
+            ),
+            None => {
+                return Ok(DispatchOutput::step(
+                    "当前会话不存在，无法选择文件。",
+                    None,
+                ))
+            }
+        };
+    // The registry is normally mirrored in both the top-level working copy and
+    // session.stageData. Backfill from the latter when an older/partial turn
+    // snapshot omitted it so a successful switch cannot wipe the registry.
+    if doc.stage_files.is_none() {
+        doc.stage_files = session_stage_files;
+    }
+    if doc.stage_file_active_ids.is_none() {
+        doc.stage_file_active_ids = session_active_ids;
+    }
+    if doc.stage_file_active_names.is_none() {
+        doc.stage_file_active_names = session_active_names;
+    }
+    let current_kind = match session_stage {
+        StageKind::Canvas
+        | StageKind::Mindmap
+        | StageKind::Math
+        | StageKind::Slide
+        | StageKind::Flashcard => session_stage,
+        _ => {
             return Ok(DispatchOutput::step(
-                "当前会话不存在，无法选择文件。",
+                "当前不在可编辑的画布/导图/画板/幻灯片/知识小卡文件舞台；若要编辑某类文件，请先调用 open_teaching_stage(stage=\"canvas|mindmap|math|slide|flashcard\") 切到该舞台，再用 study_file_select 选择具体 fileId。Markdown 笔记请使用 markdown_note_upsert 的 noteId 参数。",
                 None,
             ))
         }
     };
-    let current_kind = sess.active_stage;
     let key = stage_file_key(current_kind);
-    if key == "none" || key == "exam" {
-        return Ok(DispatchOutput::step(
-            "当前不在可编辑的画布/导图/画板/幻灯片/知识小卡文件舞台；若要编辑某类文件，请先调用 open_teaching_stage(stage=\"canvas|mindmap|math|slide|flashcard\") 切到该舞台，再用 study_file_select 选择具体 fileId。Markdown 笔记请使用 markdown_note_upsert 的 noteId 参数。",
-            None,
-        ));
-    }
     let active_id = doc
         .stage_file_active_ids
         .as_ref()
         .and_then(|ids| ids.get(key))
-        .cloned()
-        .or_else(|| {
-            sess.stage_data
-                .as_ref()
-                .and_then(|stage| stage.stage_file_active_ids.as_ref())
-                .and_then(|ids| ids.get(key))
-                .cloned()
-        });
+        .cloned();
     let Some(current_id) = active_id else {
         return Ok(DispatchOutput::step(
             "当前活动文件缺少 id 注册，无法按 fileId 选择。请先让用户重新打开会话以完成迁移。",
@@ -543,14 +567,23 @@ pub(super) async fn study_file_select(
             None,
         ));
     }
-    let mut archive = doc.stage_files.take().unwrap_or_default();
-    let Some(target_pos) = archive.iter().position(|f| f.id == file_id) else {
-        let ids = archive
-            .iter()
-            .filter(|f| f.kind == current_kind)
-            .map(|f| format!("{}({})", f.id, f.file_name))
-            .collect::<Vec<_>>()
-            .join("、");
+    let target_pos = doc
+        .stage_files
+        .as_ref()
+        .and_then(|archive| archive.iter().position(|file| file.id == file_id));
+    let Some(target_pos) = target_pos else {
+        let ids = doc
+            .stage_files
+            .as_ref()
+            .map(|archive| {
+                archive
+                    .iter()
+                    .filter(|file| file.kind == current_kind)
+                    .map(|file| format!("{}({})", file.id, file.file_name))
+                    .collect::<Vec<_>>()
+                    .join("、")
+            })
+            .unwrap_or_default();
         return Ok(DispatchOutput::step(
             format!(
                 "找不到 fileId `{file_id}`。当前舞台 `{}` 的可选文件：当前文件 `{}`{}。请从上下文“当前会话文件目录”复制有效 id。",
@@ -561,13 +594,23 @@ pub(super) async fn study_file_select(
             None,
         ));
     };
-    let target = archive.remove(target_pos);
-    if target.kind != current_kind {
-        // Put the archive back untouched and guide the model to switch stage first.
-        let target_key = stage_file_key(target.kind);
-        let target_name = target.file_name.clone();
-        archive.insert(target_pos, target);
+    // Locate before taking: a mistyped id above must leave the archive intact.
+    let target = {
+        let mut archive = doc.stage_files.take().unwrap_or_default();
+        let target = archive.remove(target_pos);
         doc.stage_files = Some(archive);
+        target
+    };
+    if target.kind != current_kind {
+        if let Some(archive) = doc.stage_files.as_mut() {
+            archive.insert(target_pos, target);
+        }
+        let target = doc
+            .stage_files
+            .as_ref()
+            .and_then(|archive| archive.iter().find(|file| file.id == file_id));
+        let target_name = target.map(|file| file.file_name.clone()).unwrap_or_default();
+        let target_key = target.map(|file| stage_file_key(file.kind)).unwrap_or("none");
         return Ok(DispatchOutput::step(
             format!(
                 "文件 `{}` 属于 `{target_key}` 舞台，当前是 `{key}` 舞台，不能直接切换。请先调用 open_teaching_stage(stage=\"{target_key}\", reason=\"选择要编辑的文件\", title=\"{}\")，进入该舞台后再调用 study_file_select(fileId=\"{file_id}\")。",
@@ -576,10 +619,30 @@ pub(super) async fn study_file_select(
             None,
         ));
     }
+    let payload_complete = match target.kind {
+        StageKind::Canvas => target.cards.is_some() && target.edges.is_some(),
+        StageKind::Mindmap => target.mindmap.is_some(),
+        StageKind::Math => target.math_board.is_some(),
+        StageKind::Slide => target.slide_deck.is_some(),
+        StageKind::Flashcard => true,
+        _ => false,
+    };
+    if !payload_complete {
+        if let Some(archive) = doc.stage_files.as_mut() {
+            archive.insert(target_pos, target);
+        }
+        return Ok(DispatchOutput::step(
+            format!(
+                "文件快照 `{file_id}` 缺少完整内容（可能来自旧版或损坏数据），已取消切换且未改动任何文件。请选择其它 fileId 或让用户重新打开该归档文件。"
+            ),
+            None,
+        ));
+    }
     let archived_steps = doc.steps.clone();
-    let snapshot = snapshot_active_stage_file(&doc, &sess.title, current_kind, current_id, archived_steps);
-    archive.push(snapshot);
-    doc.stage_files = Some(archive);
+    let snapshot = snapshot_active_stage_file(&doc, &session_title, current_kind, current_id, archived_steps);
+    if let Some(archive) = doc.stage_files.as_mut() {
+        archive.push(snapshot);
+    }
     doc.steps = target.steps.clone();
     match target.kind {
         StageKind::Canvas => {
@@ -592,6 +655,7 @@ pub(super) async fn study_file_select(
             if let Some(mindmap) = target.mindmap.clone() {
                 doc.mindmap = mindmap;
             }
+            doc.pin_tags = target.pin_tags.clone().unwrap_or_default();
         }
         StageKind::Math => {
             if let Some(board) = target.math_board.clone() {
@@ -602,18 +666,32 @@ pub(super) async fn study_file_select(
             if let Some(deck) = target.slide_deck.clone() {
                 doc.slide_deck = deck;
             }
+            doc.pin_tags = target.pin_tags.clone().unwrap_or_default();
         }
         StageKind::Flashcard => doc.flashcard_deck = target.flashcard_deck.clone(),
         _ => {}
     }
-    if let Some(ids) = doc.stage_file_active_ids.as_mut() {
-        ids.insert(key.to_string(), target.id.clone());
-    }
-    if let Some(names) = doc.stage_file_active_names.as_mut() {
-        names.insert(key.to_string(), target.file_name.clone());
-    }
+    doc.stage_file_active_ids
+        .get_or_insert_with(Default::default)
+        .insert(key.to_string(), target.id.clone());
+    doc.stage_file_active_names
+        .get_or_insert_with(Default::default)
+        .insert(key.to_string(), target.file_name.clone());
     if let Some(histories) = doc.step_histories.as_mut() {
         histories.remove(key);
+    }
+    // Clear the persisted Step/focus view for the selected file so a later
+    // reopen cannot show the previous sibling's activeStep/focus on this file.
+    if let Some(sess) = doc.sessions.iter_mut().find(|s| s.id == sid) {
+        if let Some(Value::Object(view)) = sess.view_state.as_mut() {
+            view.insert("stepMode".into(), Value::Bool(false));
+            view.insert("activeStepIndex".into(), Value::from(0));
+            view.insert("focusTargetCardId".into(), Value::Null);
+            view.insert("focusPose".into(), Value::String("idle".into()));
+            view.insert("focusBubble".into(), Value::Null);
+            view.insert("lessonCompleted".into(), Value::Bool(false));
+            view.insert("lessonNextSuggestions".into(), Value::Array(vec![]));
+        }
     }
     doc.revision += 1;
     doc.sync_active_session_stage();
@@ -621,8 +699,19 @@ pub(super) async fn study_file_select(
     drop(doc);
     {
         let mut focus = ctx.current_focus.write().await;
-        focus.target_card_id = None;
+        *focus = FocusState {
+            target_card_id: None,
+            pose: CompanionPose::Idle,
+            bubble: None,
+            highlighted_edge_id: None,
+            handover: false,
+        };
     }
+    ctx.cards_inserted_this_step.store(0, Ordering::SeqCst);
+    ctx.nodes_inserted_this_step.store(0, Ordering::SeqCst);
+    *ctx.new_mindmap_node_this_step
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = None;
     Ok(DispatchOutput::step(
         format!(
             "已切换到当前会话的 `{}` 文件 `{}`（fileId `{}`）。原活动文件已带各自的 Step 安全归档，未被删除或合并。之后请只编辑/引用这个新文件（继续用同一类文件的读写工具）；不要混用旧文件的卡片/节点/对象 id。",

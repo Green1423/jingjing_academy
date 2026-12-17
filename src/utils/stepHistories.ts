@@ -14,7 +14,7 @@ const HISTORY_KEYS: Record<StepHistoryStage, true> = {
   note: true,
 };
 
-export function stepHistoryKey(stage: StageKind | null | undefined): StepHistoryStage | null {
+function stepHistoryKey(stage: StageKind | null | undefined): StepHistoryStage | null {
   if (!stage || !(stage in HISTORY_KEYS)) return null;
   return stage as StepHistoryStage;
 }

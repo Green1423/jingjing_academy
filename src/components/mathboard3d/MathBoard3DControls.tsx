@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ComponentType, type FC, type ReactNode } from 'react';
-import { Box, Circle, CircleDot, Cone, Cylinder, Minus, Sigma, Triangle } from 'lucide-react';
+import { Box, Circle, CircleDot, Cone, Cylinder, Minus, Move3d, Sigma, SlidersHorizontal, Triangle } from 'lucide-react';
 import type { MathBoardColor } from '@/types/mathboard';
 import type { MathBoard3DPoint } from '@/types/mathboard3d';
 import { displayMathBoard3DValue } from '@/utils/mathboard3d/expr';
@@ -19,6 +19,8 @@ export function colorVar(key: MathBoardColor): string {
 export const KIND_ICONS: Record<MathBoard3DObjectKind, IconComponent> = {
   point3d: CircleDot,
   segment3d: Minus,
+  vector3d: Move3d,
+  slider3d: SlidersHorizontal,
   polygon3d: Triangle,
   box3d: Box,
   sphere3d: Circle,
@@ -30,6 +32,8 @@ export const KIND_ICONS: Record<MathBoard3DObjectKind, IconComponent> = {
 export const SOLID_TOOLS: { kind: MathBoard3DObjectKind; label: string; icon: IconComponent; hint: string }[] = [
   { kind: 'point3d', label: '点', icon: CircleDot, hint: '添加一个自由点（默认在坐标轴上，可编辑 x / y / z）' },
   { kind: 'segment3d', label: '线段', icon: Minus, hint: '连接两个点的线段' },
+  { kind: 'vector3d', label: '向量', icon: Move3d, hint: '从原点出发的三维向量（x/y/z 分量支持数学表达式与参数）' },
+  { kind: 'slider3d', label: '滑动条', icon: SlidersHorizontal, hint: '添加可在 3D 表达式里引用的数值参数滑动条' },
   { kind: 'polygon3d', label: '多边形', icon: Triangle, hint: '由至少 3 个顶点围成的空间多边形' },
   { kind: 'box3d', label: '长方体', icon: Box, hint: '默认中心在原点、长宽高均为 2 的长方体' },
   { kind: 'sphere3d', label: '球', icon: Circle, hint: '以一个新点（默认原点）为球心、半径 1 的球' },

@@ -109,7 +109,8 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({ embedded = false
   if (!stepMode && !showSocraticBox) return null;
 
   const totalSteps = Math.max(doc.steps.length + (stepCandidateVisible ? 1 : 0), 1);
-  const currentSnap = doc.steps.find((s) => s.stepIndex === activeStepIndex);
+  const stepsByIndex = new Map(doc.steps.map((step) => [step.stepIndex, step]));
+  const currentSnap = stepsByIndex.get(activeStepIndex);
   const isCompletedNow = isStepCompletedNow(doc, activeStepIndex, lessonCompleted);
   const suggestions =
     currentSnap?.nextSuggestions && currentSnap.nextSuggestions.length > 0
@@ -367,7 +368,7 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({ embedded = false
             /* Step Timeline Nodes (tablet & desktop): intrinsic width, never clipped by centering */
             <div className="flex shrink-0 items-center gap-1.5 pr-1 md:gap-2">
               {Array.from({ length: Math.max(totalSteps, 3) }, (_, i) => i + 1).map((idx) => {
-                const snap = doc.steps.find((s) => s.stepIndex === idx);
+                const snap = stepsByIndex.get(idx);
                 const isCandidate =
                   stepCandidateVisible && idx === (stepCandidate?.nextStepNumber ?? doc.steps.length + 1);
                 const exists = Boolean(snap) || isCandidate;
@@ -392,6 +393,8 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({ embedded = false
                           : `Step ${idx} 尚未生成`
                       }
                       className={`relative w-6 h-6 rounded-full text-jj-11 font-medium flex items-center justify-center transition-all ${
+                        isCandidate ? 'ui-motion-pop ' : ''
+                      }${
                         active
                           ? isFinalNode
                             ? 'bg-[var(--md-sys-color-mastery)] text-jj-green-ink scale-105'

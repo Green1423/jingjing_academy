@@ -684,6 +684,18 @@ impl AcademyRuntime {
                             session_state.last_injected_mode_skill = Some(skill_name.to_string());
                         }
                     }
+                    if !outcome.is_error && outcome.tool_name == "study_file_select" {
+                        // Same-stage file selection changed the active file catalog
+                        // and card/node directory. Rebuild the curated context now
+                        // so the next model round cannot keep editing the old file.
+                        let ctx_doc = turn_doc.read().await.clone();
+                        self.apply_canvas_context(&mut assembler, &ctx_doc, current_mode).await;
+                        if let Some(context_message) = assembler
+                            .compute_runtime_context_delta(&mut session_state.last_runtime_ctx)
+                        {
+                            deferred_reminders.push(context_message);
+                        }
+                    }
                     let _ = tx
                         .send(RuntimeEvent::UiEffect {
                             effect: effect.clone(),

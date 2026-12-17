@@ -1,6 +1,7 @@
 /** 教学回合 sendPrompt：附件持久化、RuntimeEvent 流处理与回合收尾。（自 useAcademyStore.ts 原样拆分，动作体保持原逻辑） */
 import type {
   CanvasCard,
+  CanvasDocument,
   CanvasEdge,
   ChatDrawerItem,
   ComposerAttachment,
@@ -16,6 +17,7 @@ import { shouldUseSocraticModal } from '@/utils/socratic';
 import { normalizeMathBoard } from '@/utils/mathboard/spec';
 import { rotateStepHistories } from '@/utils/stepHistories';
 import { reconcileStepEditView } from '@/utils/stepEdit';
+import { isStageFileKind } from '@/utils/stageFiles';
 import {
   buildTurnPayloadFromAttachments,
   prepareTurnAttachmentsForNotebook,
@@ -121,8 +123,37 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
     // Snapshot live note cards before the turn starts. AI snapshots are merged
     // against this baseline so cards the learner creates/edits meanwhile survive.
     const turnCardMerge = createTurnCardMergeState(originCardsOf(get()));
-    const mergeOriginCards = (incoming: readonly CanvasCard[], state: AcademyStore): CanvasCard[] =>
-      mergeTurnCards(incoming, originCardsOf(state), turnCardMerge);
+    const clearedStepView = {
+      stepMode: false,
+      activeStepIndex: 0,
+      focusTargetCardId: null,
+      focusPose: 'idle' as const,
+      focusBubble: null,
+      lessonCompleted: false,
+      lessonNextSuggestions: [] as string[],
+    };
+    const mergeOriginCards = (
+      incoming: readonly CanvasCard[],
+      state: AcademyStore,
+      incomingActiveIds: Record<string, string | undefined> | null | undefined,
+    ): CanvasCard[] => {
+      // A same-type file switch loads a different cards/edges payload. Never
+      // backfill the old active file's cards into that target; the Rust
+      // persist path applies the same file-id guard.
+      const originSession = originSessionId
+        ? (state.doc.sessions ?? []).find((session) => session.id === originSessionId)
+        : null;
+      const stage = originSession?.activeStage;
+      if (stage && isStageFileKind(stage)) {
+        const currentFileId =
+          state.activeSessionId === originSessionId
+            ? state.doc.stageFileActiveIds?.[stage]
+            : originSession?.stageData?.stageFileActiveIds?.[stage];
+        const incomingFileId = incomingActiveIds?.[stage];
+        if (currentFileId && incomingFileId && currentFileId !== incomingFileId) return [...incoming];
+      }
+      return mergeTurnCards(incoming, originCardsOf(state), turnCardMerge);
+    };
     // Fast double-submit guard before any attachment upload/turn state mutation.
     // A retry is only offered after its turn cleared; a speculative prefetch is not
     // in `runningTurns` and therefore never blocks the real next turn.
@@ -620,9 +651,29 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
               set((s) => {
                 if (s.doc.id !== originNotebookId) return {};
                 const updatedTitle = eff.document.title || s.doc.title;
-                const mergedCards = mergeOriginCards(incomingCards, s);
+                const originSessionNow = (s.doc.sessions ?? []).find(
+                  (session) => session.id === originSessionId,
+                );
+                const originStageNow = originSessionNow?.activeStage;
+                const currentFileId =
+                  originStageNow && isStageFileKind(originStageNow)
+                    ? s.activeSessionId === originSessionId
+                      ? s.doc.stageFileActiveIds?.[originStageNow]
+                      : originSessionNow?.stageData?.stageFileActiveIds?.[originStageNow]
+                    : undefined;
+                const incomingFileId =
+                  originStageNow && isStageFileKind(originStageNow)
+                    ? eff.document.stageFileActiveIds?.[originStageNow]
+                    : undefined;
+                const fileSwitched = Boolean(
+                  currentFileId && incomingFileId && currentFileId !== incomingFileId,
+                );
+                const mergedCards = fileSwitched
+                  ? incomingCards
+                  : mergeOriginCards(incomingCards, s, eff.document.stageFileActiveIds);
                 if (s.activeSessionId === originSessionId) {
                   const stepsChanged =
+                    fileSwitched ||
                     s.doc.steps.length !== eff.document.steps.length ||
                     s.doc.steps.some((step, index) => {
                       const next = eff.document.steps[index];
@@ -634,15 +685,17 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                       );
                     });
                   const stepPatch = stepsChanged
-                    ? reconcileStepEditView(s.doc.steps, eff.document.steps, {
-                        stepMode: s.stepMode,
-                        activeStepIndex: s.activeStepIndex,
-                        focusTargetCardId: s.focusTargetCardId,
-                        focusPose: s.focusPose,
-                        focusBubble: s.focusBubble,
-                        lessonCompleted: s.lessonCompleted,
-                        lessonNextSuggestions: s.lessonNextSuggestions,
-                      })
+                    ? fileSwitched
+                      ? clearedStepView
+                      : reconcileStepEditView(s.doc.steps, eff.document.steps, {
+                          stepMode: s.stepMode,
+                          activeStepIndex: s.activeStepIndex,
+                          focusTargetCardId: s.focusTargetCardId,
+                          focusPose: s.focusPose,
+                          focusBubble: s.focusBubble,
+                          lessonCompleted: s.lessonCompleted,
+                          lessonNextSuggestions: s.lessonNextSuggestions,
+                        })
                     : null;
                   const syncedDoc = syncWorkingStageIntoSession(
                     {
@@ -694,12 +747,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                 }
                 // User navigated to Hub or another session in the same notebook:
                 // persist the stage snapshot directly inside originSessionId without clobbering current view!
-                return {
-                  ...clearUndoForOrigin(s),
-                  notebooks: s.notebooks.map((n) =>
-                    n.id === s.doc.id ? { ...n, title: updatedTitle } : n,
-                  ),
-                  doc: {
+                let backgroundDoc: CanvasDocument = {
                     ...s.doc,
                     title: updatedTitle,
                     revision: eff.document.revision,
@@ -749,7 +797,20 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                           }
                         : sess,
                     ),
-                  },
+                };
+                if (fileSwitched && originSessionId) {
+                  backgroundDoc = patchSessionViewState(
+                    backgroundDoc,
+                    originSessionId,
+                    clearedStepView,
+                  );
+                }
+                return {
+                  ...clearUndoForOrigin(s),
+                  notebooks: s.notebooks.map((n) =>
+                    n.id === s.doc.id ? { ...n, title: updatedTitle } : n,
+                  ),
+                  doc: backgroundDoc,
                 };
               });
             } else if (eff.kind === 'point-and-say') {
@@ -875,7 +936,14 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                 // learner created/edited while reading; merge it before persisting.
                 const mergedSnapshot = {
                   ...eff.snapshot,
-                  cards: mergeOriginCards(eff.snapshot.cards, s),
+                  cards: mergeOriginCards(
+                    eff.snapshot.cards,
+                    s,
+                    s.activeSessionId === originSessionId
+                      ? s.doc.stageFileActiveIds
+                      : (s.doc.sessions ?? []).find((session) => session.id === originSessionId)
+                          ?.stageData?.stageFileActiveIds,
+                  ),
                 };
                 const patched = patchOriginMessages(s, (msgs) =>
                   msgs.map((it) => {

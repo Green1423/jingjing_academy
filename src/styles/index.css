@@ -614,6 +614,12 @@ body {
 .ui-stagger > *:nth-child(8) { animation-delay: 210ms; }
 .ui-stagger > *:nth-child(n + 9) { animation-delay: 240ms; }
 
+/* Active session-file marker: the inset bar slides/fades via the shared
+   button transition instead of remounting (or shifting) the whole file row. */
+.ui-file-row[aria-current='true'] {
+  box-shadow: inset 3px 0 0 var(--md-sys-color-primary);
+}
+
 @media (prefers-reduced-motion: no-preference) {
   button:not(:disabled),
   a[href],

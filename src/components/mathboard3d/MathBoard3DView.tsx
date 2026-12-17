@@ -20,6 +20,7 @@ import {
 import type {
   MathBoard3DObject,
   MathBoard3DScene,
+  MathBoard3DSlider,
   MathBoard3DView as MathBoard3DViewState,
 } from '@/types/mathboard3d';
 import { DEFAULT_MATHBOARD3D_VIEW } from '@/types/mathboard3d';
@@ -95,6 +96,13 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
 
     const view = scene.view;
     const issues = useMemo(() => validateMathBoard3DScene(scene), [scene]);
+    const sliders3d = useMemo(
+      () =>
+        scene.objects.filter(
+          (obj): obj is MathBoard3DSlider => obj.kind === 'slider3d' && obj.hidden !== true,
+        ),
+      [scene.objects],
+    );
 
     useEffect(() => {
       if (selectedId && !scene.objects.some((o) => o.id === selectedId)) setSelectedId(null);
@@ -119,6 +127,27 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
       commitScene({ ...current, objects: current.objects.filter((o) => !removed.has(o.id)) });
       setSelectedId((prev) => (prev && removed.has(prev) ? null : prev));
     }, [commitScene]);
+
+    useEffect(() => {
+      const onKeyDown = (e: KeyboardEvent) => {
+        if (e.key !== 'Delete' && e.key !== 'Backspace') return;
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        const target = e.target as HTMLElement | null;
+        const editable = Boolean(
+          target &&
+            (target.tagName === 'INPUT' ||
+              target.tagName === 'TEXTAREA' ||
+              target.tagName === 'SELECT' ||
+              target.isContentEditable ||
+              target.closest?.('[role="menu"],[role="dialog"],[role="menuitem"]')),
+        );
+        if (editable || !selectedId) return;
+        e.preventDefault();
+        deleteObject(selectedId);
+      };
+      window.addEventListener('keydown', onKeyDown);
+      return () => window.removeEventListener('keydown', onKeyDown);
+    }, [selectedId, deleteObject]);
 
     const cycleColor = useCallback((obj: MathBoard3DObject) => {
       replaceObject({ ...obj, color: nextMathBoard3DColor(obj.kind, obj.color) });
@@ -272,6 +301,39 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
               onSelect={handleSelect}
               className="absolute inset-0"
             />
+
+            {/* Always-available parameter sliders; they update all 3D expressions immediately. */}
+            {sliders3d.length > 0 && (
+              <div
+                className="absolute bottom-2 left-2 z-20 flex max-h-[46%] max-w-[calc(100%-1rem)] flex-col gap-1 overflow-y-auto"
+                data-testid="mb3d-slider-strip"
+                aria-label="3D 参数滑动条"
+              >
+                {sliders3d.map((slider) => (
+                  <label
+                    key={slider.id}
+                    className="pointer-events-auto inline-flex w-fit max-w-full items-center gap-1.5 rounded-full border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)]/94 px-2.5 py-1 text-jj-11 shadow-sm backdrop-blur-md"
+                    title={`${slider.name} ∈ [${slider.min}, ${slider.max}]，步长 ${slider.step}`}
+                  >
+                    <span className="min-w-5 font-mono font-semibold text-[var(--md-sys-color-primary)]">{slider.name}</span>
+                    <input
+                      type="range"
+                      aria-label={`调整参数 ${slider.name}`}
+                      data-testid={`mb3d-floating-slider-${slider.name}`}
+                      min={slider.min}
+                      max={slider.max}
+                      step={slider.step}
+                      value={Math.max(slider.min, Math.min(slider.max, slider.value))}
+                      onChange={(e) => replaceObject({ ...slider, value: Number(e.target.value) })}
+                      className="h-1.5 w-24 accent-[var(--md-sys-color-primary)] sm:w-32"
+                    />
+                    <span className="w-10 text-right font-mono text-jj-10-5 tabular-nums text-[var(--md-sys-color-on-surface-variant)]">
+                      {String(Number(slider.value.toFixed(3)))}
+                    </span>
+                  </label>
+                ))}
+              </div>
+            )}
 
             {/* Compact orbit hint + zoom readout (bottom-left on narrow screens). */}
             <div className="pointer-events-none absolute left-2 top-2 z-10 flex max-w-[calc(100%-1rem)] flex-wrap items-center gap-1.5">

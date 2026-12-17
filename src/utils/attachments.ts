@@ -10,7 +10,7 @@ import * as api from '@/api/kernel';
 const IMAGE_EXT_RE = /\.(jpe?g|png|webp|heic|heif|gif|bmp)$/i;
 const BINARY_DOC_EXT_RE = /\.(pdf|docx|pptx|xlsx|odt|ods|odp)$/i;
 
-export function looksLikeImageFile(file: File): boolean {
+function looksLikeImageFile(file: File): boolean {
   if (file.type && file.type.startsWith('image/')) return true;
   if (IMAGE_EXT_RE.test(file.name || '')) return true;
   return false;

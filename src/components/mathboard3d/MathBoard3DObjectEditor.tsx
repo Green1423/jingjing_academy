@@ -28,6 +28,13 @@ export const ObjectEditor: FC<ObjectEditorProps> = ({ obj, scene, onReplace, onD
     () => scene.objects.filter((o): o is MathBoard3DPoint => o.kind === 'point3d'),
     [scene.objects],
   );
+  const sliderScope = useMemo(() => {
+    const scope: Record<string, number> = {};
+    for (const obj of scene.objects) {
+      if (obj.kind === 'slider3d') scope[obj.name] = obj.value;
+    }
+    return scope;
+  }, [scene.objects]);
   const replace = (next: MathBoard3DObject) => onReplace(next);
   const selected = obj;
 
@@ -42,10 +49,10 @@ export const ObjectEditor: FC<ObjectEditorProps> = ({ obj, scene, onReplace, onD
   const setColor = (color: MathBoardColor) => replace({ ...selected, color });
 
   const commitNumeric = (key: string, raw: string, positive = false): string | null => {
-    const error = validateMathBoard3DValue(raw);
+    const error = validateMathBoard3DValue(raw, sliderScope);
     if (error) return error;
     if (positive) {
-      const n = evaluateMathBoard3DExpression(raw, {});
+      const n = evaluateMathBoard3DExpression(raw, sliderScope);
       if (n === null || n <= 0) return '需要大于 0 的数值';
     }
     replace({ ...selected, [key]: raw } as MathBoard3DObject);
@@ -110,6 +117,93 @@ export const ObjectEditor: FC<ObjectEditorProps> = ({ obj, scene, onReplace, onD
               onChange={(id) => replace({ ...selected, to: id })} />
           </div>
         );
+      case 'vector3d':
+        return (
+          <div className="space-y-1.5">
+            <p className="text-jj-10 leading-relaxed text-[var(--md-sys-color-on-surface-variant)]">
+              从原点出发的空间向量。分量可填数字、mathjs 表达式及滑动条参数，例如 (a, b, 1)。
+            </p>
+            <div className="grid grid-cols-3 gap-1.5">
+              {numericInput('x 分量', 'x', selected.x)}
+              {numericInput('y 分量', 'y', selected.y)}
+              {numericInput('z 分量', 'z', selected.z)}
+            </div>
+          </div>
+        );
+      case 'slider3d': {
+        const commitName = (raw: string): string | null => {
+          const name = raw.trim();
+          if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
+            return '参数名必须是字母、数字或下划线，且不能以数字开头';
+          }
+          if (['x', 'y', 'z', 'pi', 'e', 'i'].includes(name)) return '该名称是内置变量或常量，请换一个参数名';
+          if (
+            scene.objects.some(
+              (obj) => obj.kind === 'slider3d' && obj.id !== selected.id && obj.name === name,
+            )
+          ) {
+            return `已存在同名滑动条「${name}」`;
+          }
+          replace({ ...selected, name });
+          return null;
+        };
+        const commitNumber = (key: 'min' | 'max' | 'step' | 'value', raw: string): string | null => {
+          const n = Number(raw.trim());
+          if (raw.trim() === '' || !Number.isFinite(n)) return '请输入有效的数值';
+          if (key === 'min' && !(n < selected.max)) return '最小值必须小于最大值';
+          if (key === 'max' && !(selected.min < n)) return '最大值必须大于最小值';
+          if (key === 'step' && !(n > 0)) return '步长必须大于 0';
+          const next = { ...selected, [key]: n };
+          next.value = Math.max(next.min, Math.min(next.max, next.value));
+          replace(next);
+          return null;
+        };
+        const rangeValue = Math.max(selected.min, Math.min(selected.max, selected.value));
+        return (
+          <div className="space-y-2">
+            <label className="block">
+              <FieldLabel>参数名（在表达式中引用）</FieldLabel>
+              <DraftField
+                value={selected.name}
+                mono
+                testId="mb3d-field-slider-name"
+                ariaLabel="3D 滑动条参数名"
+                onCommit={commitName}
+              />
+            </label>
+            <div className="grid grid-cols-4 gap-1.5">
+              {(['min', 'max', 'step', 'value'] as const).map((key) => (
+                <label key={key} className="block min-w-0">
+                  <FieldLabel>{key === 'value' ? '当前值' : key === 'min' ? '最小值' : key === 'max' ? '最大值' : '步长'}</FieldLabel>
+                  <DraftField
+                    value={String(selected[key])}
+                    mono
+                    testId={`mb3d-field-slider-${key}`}
+                    onCommit={(raw) => commitNumber(key, raw)}
+                  />
+                </label>
+              ))}
+            </div>
+            <label className="block">
+              <FieldLabel>拖动调整参数值</FieldLabel>
+              <input
+                type="range"
+                data-testid="mb3d-slider-range"
+                aria-label={`滑动条 ${selected.name}`}
+                min={selected.min}
+                max={selected.max}
+                step={selected.step}
+                value={rangeValue}
+                onChange={(e) => replace({ ...selected, value: Number(e.target.value) })}
+                className="h-2 w-full accent-[var(--md-sys-color-primary)]"
+              />
+            </label>
+            <p className="text-jj-10 leading-relaxed text-[var(--md-sys-color-on-surface-variant)]">
+              在点坐标、向量分量、曲面、半径等表达式中引用 {selected.name}；例如 x = {selected.name} * 2。改变数值后所有引用会实时更新。
+            </p>
+          </div>
+        );
+      }
       case 'polygon3d': {
         const vertices = selected.vertices;
         return (
@@ -187,13 +281,13 @@ export const ObjectEditor: FC<ObjectEditorProps> = ({ obj, scene, onReplace, onD
         );
       case 'surface3d': {
         const commitExpr = (raw: string): string | null => {
-          const checked = validateSurfaceExpression(raw);
+          const checked = validateSurfaceExpression(raw, sliderScope);
           if (checked.error) return checked.error;
           replace({ ...selected, expr: checked.expr });
           return null;
         };
         const commitRange = (key: 'xMin' | 'xMax' | 'yMin' | 'yMax', raw: string): string | null => {
-          const error = validateMathBoard3DValue(raw);
+          const error = validateMathBoard3DValue(raw, sliderScope);
           if (error) return error;
           replace({ ...selected, [key]: raw });
           return null;
@@ -262,7 +356,7 @@ export const ObjectEditor: FC<ObjectEditorProps> = ({ obj, scene, onReplace, onD
     }
   };
 
-  const supportsDashed = selected.kind !== 'point3d' && selected.kind !== 'sphere3d';
+  const supportsDashed = selected.kind !== 'point3d' && selected.kind !== 'sphere3d' && selected.kind !== 'slider3d';
 
   return (
     <div className="space-y-2.5" data-testid="mb3d-editor-body">
@@ -318,7 +412,7 @@ export const ObjectEditor: FC<ObjectEditorProps> = ({ obj, scene, onReplace, onD
 
       {renderSpecific()}
 
-      {selected.kind !== 'point3d' && (
+      {selected.kind !== 'point3d' && selected.kind !== 'slider3d' && (
         <div className="grid grid-cols-2 gap-2">
           <label className="block min-w-0">
             <FieldLabel>填充不透明度 (0–1)</FieldLabel>

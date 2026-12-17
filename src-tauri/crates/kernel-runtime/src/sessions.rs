@@ -259,6 +259,15 @@ pub(crate) fn repair_duplicate_mindmap_ids(doc: &mut CanvasDocument) -> bool {
             if stage.mindmap.repair_duplicate_ids() > 0 {
                 changed = true;
             }
+            if let Some(files) = stage.stage_files.as_mut() {
+                for file in files {
+                    if let Some(mindmap) = file.mindmap.as_mut() {
+                        if mindmap.repair_duplicate_ids() > 0 {
+                            changed = true;
+                        }
+                    }
+                }
+            }
         }
     }
     changed
@@ -569,6 +578,31 @@ impl AcademyRuntime {
             // was running are absent from that snapshot; AI tools cannot delete cards,
             // so merge missing live cards back before replacing stage data. This
             // prevents a completed turn/prefetch from swallowing existing note cards.
+            let live_origin_canvas_id: Option<String> = match origin_session_id {
+                Some(sid) if doc.active_session_id.as_deref() == Some(sid) => doc
+                    .stage_file_active_ids
+                    .as_ref()
+                    .and_then(|ids| ids.get("canvas"))
+                    .cloned(),
+                Some(sid) => doc
+                    .sessions
+                    .iter()
+                    .find(|s| s.id == sid)
+                    .and_then(|s| s.stage_data.as_ref())
+                    .and_then(|stage| stage.stage_file_active_ids.as_ref())
+                    .and_then(|ids| ids.get("canvas"))
+                    .cloned(),
+                None => doc
+                    .stage_file_active_ids
+                    .as_ref()
+                    .and_then(|ids| ids.get("canvas"))
+                    .cloned(),
+            };
+            let turn_canvas_id = turn_doc
+                .stage_file_active_ids
+                .as_ref()
+                .and_then(|ids| ids.get("canvas"))
+                .cloned();
             let live_cards: Vec<CanvasCard> = match origin_session_id {
                 Some(sid) if doc.active_session_id.as_deref() == Some(sid) => doc.cards.clone(),
                 Some(sid) => doc
@@ -581,9 +615,30 @@ impl AcademyRuntime {
                 None => doc.cards.clone(),
             };
             let mut stage_with_live_cards = stage_snap.clone();
-            for card in live_cards {
-                if !stage_with_live_cards.cards.iter().any(|c| c.id == card.id) {
-                    stage_with_live_cards.cards.push(card);
+            // Same-type `study_file_select` changes the active canvas file id.
+            // In that case the live cards belong to the outgoing file's archive,
+            // not to the newly selected target's working cards.
+            let same_live_file = live_origin_canvas_id.is_none()
+                || turn_canvas_id.is_none()
+                || live_origin_canvas_id == turn_canvas_id;
+            if same_live_file {
+                for card in live_cards {
+                    if !stage_with_live_cards.cards.iter().any(|c| c.id == card.id) {
+                        stage_with_live_cards.cards.push(card);
+                    }
+                }
+            } else if let Some(live_id) = live_origin_canvas_id.as_deref() {
+                if let Some(file) = stage_with_live_cards
+                    .stage_files
+                    .as_mut()
+                    .and_then(|files| files.iter_mut().find(|file| file.id == live_id))
+                {
+                    let archived_cards = file.cards.get_or_insert_with(Vec::new);
+                    for card in live_cards {
+                        if !archived_cards.iter().any(|c| c.id == card.id) {
+                            archived_cards.push(card);
+                        }
+                    }
                 }
             }
             doc.revision = doc.revision.max(turn_doc.revision);
@@ -881,6 +936,121 @@ mod tests {
             .iter()
             .any(|m| m.id == "a-bg-1" && m.text.contains("后台完成")));
 
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
+    async fn persist_keeps_live_cards_in_outgoing_file_after_ai_file_switch() {
+        let (rt, tmp) = make_test_runtime();
+        let mut doc = rt.get_document().await;
+        let sess_id = "sess-file-switch-merge";
+        let card = |id: &str, title: &str| CanvasCard {
+            id: id.into(),
+            kind: CardKind::Note,
+            title: title.into(),
+            x: 20.0,
+            y: 30.0,
+            width: 380.0,
+            height: 200.0,
+            markdown: title.into(),
+            digestion: DigestionState::AiDraft,
+            source_anchor: None,
+            step_badge: None,
+            revealed: true,
+            locked_preview: false,
+            ref_doc_id: None,
+        };
+        let mut stage = extract_stage_data(&doc);
+        stage.cards = vec![card("card-a", "旧文件 A")];
+        stage.edges = vec![];
+        stage.stage_file_active_ids = Some(std::collections::BTreeMap::from([(
+            "canvas".to_string(),
+            "file-a".to_string(),
+        )]));
+        stage.stage_file_active_names = Some(std::collections::BTreeMap::from([(
+            "canvas".to_string(),
+            "文件 A.canvas".to_string(),
+        )]));
+        doc.sessions.push(StudySession {
+            id: sess_id.into(),
+            title: "文件切换测试".into(),
+            teaching_mode: TeachingMode::CanvasStep,
+            active_stage: StageKind::Canvas,
+            messages: vec![],
+            stage_data: Some(stage),
+            view_state: None,
+            updated_at: Utc::now(),
+        });
+        doc.active_session_id = Some(sess_id.into());
+        doc.cards = vec![card("card-a", "旧文件 A")];
+        doc.edges = vec![];
+        doc.stage_file_active_ids = Some(std::collections::BTreeMap::from([(
+            "canvas".to_string(),
+            "file-a".to_string(),
+        )]));
+        doc.stage_file_active_names = Some(std::collections::BTreeMap::from([(
+            "canvas".to_string(),
+            "文件 A.canvas".to_string(),
+        )]));
+        doc.stage_files = Some(vec![]);
+        rt.set_document(doc.clone()).await;
+
+        let mut turn_doc = rt.snapshot_turn_doc(&doc.id, Some(sess_id)).await;
+        let old_snapshot = kernel_vault::StageFileSnapshot {
+            id: "file-a".into(),
+            kind: StageKind::Canvas,
+            file_name: "文件 A.canvas".into(),
+            updated_at: "2026-12-17T00:00:00Z".into(),
+            cards: Some(vec![card("card-a", "旧文件 A")]),
+            edges: Some(vec![]),
+            pin_tags: Some(vec![]),
+            ink_strokes: Some(vec![]),
+            mindmap: None,
+            math_board: None,
+            slide_deck: None,
+            flashcard_deck: None,
+            steps: vec![],
+        };
+        turn_doc.stage_files = Some(vec![old_snapshot]);
+        turn_doc.stage_file_active_ids = Some(std::collections::BTreeMap::from([(
+            "canvas".to_string(),
+            "file-b".to_string(),
+        )]));
+        turn_doc.stage_file_active_names = Some(std::collections::BTreeMap::from([(
+            "canvas".to_string(),
+            "文件 B.canvas".to_string(),
+        )]));
+        turn_doc.cards = vec![card("card-b", "新文件 B")];
+        turn_doc.sync_active_session_stage();
+
+        // Learner adds a note card to live file A while the model is switching.
+        let mut live = rt.get_document().await;
+        live.cards.push(card("card-live-a", "用户刚写的 A 卡"));
+        rt.set_document(live).await;
+
+        rt.persist_turn_doc_update(
+            &turn_doc,
+            &doc.id,
+            Some(sess_id),
+            None,
+            None,
+            &[],
+        )
+        .await;
+
+        let live = rt.get_document().await;
+        assert_eq!(live.cards.len(), 1, "live cards from A must not be merged into B");
+        assert_eq!(live.cards[0].id, "card-b");
+        let archived = live
+            .stage_files
+            .as_ref()
+            .unwrap()
+            .iter()
+            .find(|file| file.id == "file-a")
+            .unwrap();
+        let archived_cards = archived.cards.as_ref().unwrap();
+        assert!(archived_cards.iter().any(|card| card.id == "card-a"));
+        assert!(archived_cards.iter().any(|card| card.id == "card-live-a"));
         let _ = std::fs::remove_dir_all(tmp);
     }
 

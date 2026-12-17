@@ -49,9 +49,6 @@ export function buildCanvasNodes(params: BuildCanvasNodesParams): Node[] {
     activeFocusCard,
     searchMatches,
     stepMode,
-    isRunning,
-    handoverActive,
-    pendingQuestion,
     focusPose,
     isThinking,
     focusBubble,
@@ -105,8 +102,7 @@ export function buildCanvasNodes(params: BuildCanvasNodesParams): Node[] {
     },
   }));
 
-  const isExplainingActive =
-    stepMode || isRunning || handoverActive || Boolean(pendingQuestion) || Boolean(focusBubble);
+  const isExplainingActive = stepMode;
 
   const companionNodes: CompanionFocusFlowNode[] =
     isExplainingActive && activeFocusCard

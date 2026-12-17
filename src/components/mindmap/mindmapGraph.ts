@@ -34,6 +34,8 @@ export interface MindmapGraphInput {
   onSpeak: (text: string) => void;
   onDeletePin: (pinId: string) => void;
   onOpenDrawer: (open: boolean) => void;
+  /** Optional precomputed d3 layout; lets interactivity-only updates skip re-layout. */
+  precomputedLayout?: ReturnType<typeof layoutMindmap>;
 }
 
 export interface MindmapGraph {
@@ -57,12 +59,8 @@ export function buildMindmapGraph({
   searchLower,
   focusTargetCardId,
   stepMode,
-  isRunning,
-  handoverActive,
-  pendingQuestion,
   focusPose,
   isThinking,
-  focusBubble,
   expandedPinId,
   onSelect,
   onAddChild,
@@ -72,6 +70,7 @@ export function buildMindmapGraph({
   onSpeak,
   onDeletePin,
   onOpenDrawer,
+  precomputedLayout,
 }: MindmapGraphInput): MindmapGraph {
   const rfNodes: Node[] = [];
   const rfEdges: Edge[] = [];
@@ -89,7 +88,7 @@ export function buildMindmapGraph({
     parentPos,
     parentId,
     sourceHandle,
-  } of layoutMindmap(root, layoutDir)) {
+  } of precomputedLayout ?? layoutMindmap(root, layoutDir)) {
     const isFocused = focusTargetCardId === dataNode.id;
     const isSearchMatch =
       Boolean(searchLower) &&
@@ -137,8 +136,7 @@ export function buildMindmapGraph({
     }
   }
 
-  const isExplainingActive =
-    stepMode || isRunning || handoverActive || Boolean(pendingQuestion) || Boolean(focusBubble);
+  const isExplainingActive = stepMode;
   const chosenFocus: MindmapNodePosition | null = targetPos ?? lastNodePos;
   if (isExplainingActive && chosenFocus) {
     const isLeftBranch = chosenFocus.side === 'left';

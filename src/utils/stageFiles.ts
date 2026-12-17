@@ -72,7 +72,7 @@ export function stageKindPresent(
   }
 }
 
-export function cleanStageFileName(raw: string, fallback: string): string {
+function cleanStageFileName(raw: string, fallback: string): string {
   const trimmed = (raw ?? '').trim() || fallback;
   return trimmed.replace(/[\\/:*?"<>|\r\n]+/g, '_').slice(0, 120);
 }
@@ -185,10 +185,12 @@ export function buildStageFileSnapshot(
     snapshot.inkStrokes = [...(doc.inkStrokes ?? [])];
   } else if (kind === 'mindmap') {
     snapshot.mindmap = doc.mindmap;
+    snapshot.pinTags = [...(doc.pinTags ?? [])];
   } else if (kind === 'math') {
     snapshot.mathBoard = doc.mathBoard ?? null;
   } else if (kind === 'slide') {
     snapshot.slideDeck = doc.slideDeck;
+    snapshot.pinTags = [...(doc.pinTags ?? [])];
   } else {
     snapshot.flashcardDeck = doc.flashcardDeck ?? null;
   }
@@ -208,10 +210,12 @@ export function loadStageFileIntoDoc(
     next.inkStrokes = [...(snapshot.inkStrokes ?? [])];
   } else if (snapshot.kind === 'mindmap') {
     if (snapshot.mindmap) next.mindmap = snapshot.mindmap;
+    next.pinTags = [...(snapshot.pinTags ?? [])];
   } else if (snapshot.kind === 'math') {
     if (snapshot.mathBoard) next.mathBoard = snapshot.mathBoard;
   } else if (snapshot.kind === 'slide') {
     if (snapshot.slideDeck) next.slideDeck = snapshot.slideDeck;
+    next.pinTags = [...(snapshot.pinTags ?? [])];
   } else if (snapshot.flashcardDeck !== undefined) {
     next.flashcardDeck = snapshot.flashcardDeck;
   }
@@ -254,6 +258,7 @@ export function buildBlankStageFileSnapshot(
     snapshot.pinTags = [];
     snapshot.inkStrokes = [];
   } else if (kind === 'mindmap') {
+    snapshot.pinTags = [];
     snapshot.mindmap = {
       id: `mm-${sessionId}-${id}`,
       title,

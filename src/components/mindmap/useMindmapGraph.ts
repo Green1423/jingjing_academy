@@ -2,6 +2,7 @@ import { useCallback, useMemo } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 import type { AskUserRequest, CompanionPose, MindmapNode, PinTag } from '@/types/models';
 import { buildMindmapGraph, type MindmapGraph } from './mindmapGraph';
+import { layoutMindmap } from './mindmapLayout';
 import type { MindmapLayoutDir } from './types';
 
 export interface UseMindmapGraphOptions {
@@ -60,6 +61,12 @@ export function useMindmapGraph({
   }, []);
 
   const searchLower = searchQuery.trim().toLowerCase();
+  // D3 layout only depends on the tree and direction, not selection/search/
+  // narration state. Keep it stable so typing or focusing a node is cheap.
+  const precomputedLayout = useMemo(
+    () => layoutMindmap(root, layoutDir),
+    [root, layoutDir],
+  );
 
   return useMemo(
     () =>
@@ -67,6 +74,7 @@ export function useMindmapGraph({
         root,
         pinTags,
         layoutDir,
+        precomputedLayout,
         selectedId,
         searchLower,
         focusTargetCardId,
@@ -101,6 +109,7 @@ export function useMindmapGraph({
       pendingQuestion,
       expandedPinId,
       layoutDir,
+      precomputedLayout,
       searchLower,
       onAddChild,
       onToggleCollapse,

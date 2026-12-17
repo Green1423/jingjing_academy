@@ -40,7 +40,9 @@ const GROUP_DEFS: Omit<MathBoardAlgebraGroup, 'objects'>[] = [
 export function groupMathBoardObjects(spec: MathBoardSpec): MathBoardAlgebraGroup[] {
   const out: MathBoardAlgebraGroup[] = [];
   for (const def of GROUP_DEFS) {
-    const objects = spec.objects.filter((o) => def.kinds.includes(o.kind));
+      const objects = spec.objects.filter(
+        (o) => !(o.kind === 'point' && o.helper === true) && def.kinds.includes(o.kind),
+      );
     if (objects.length > 0) out.push({ ...def, objects });
   }
   return out;
@@ -181,6 +183,22 @@ function linearEquation(obj: Extract<MathBoardObject, { kind: 'segment' | 'line'
     return { eq: `${name ? `${name} = ` : ''}射线(${aName} → ${bName})`, meta: '' };
   }
   if (obj.kind === 'vector') {
+    const fromObj = spec.objects.find((o) => o.id === from);
+    const toObj = spec.objects.find((o) => o.id === to);
+    if (
+      fromObj?.kind === 'point' &&
+      fromObj.helper === true &&
+      toObj?.kind === 'point' &&
+      toObj.helper === true
+    ) {
+      const meta = a && b
+        ? `当前分量 (${fmt(b.x - a.x, 3)}, ${fmt(b.y - a.y, 3)}) · 长度 = ${fmt(Math.hypot(b.x - a.x, b.y - a.y), 3)}`
+        : '';
+      return {
+        eq: `${name || 'v'} = (${String(toObj.x ?? '?')}, ${String(toObj.y ?? '?')})`,
+        meta,
+      };
+    }
     const meta = a && b ? `(${fmt(b.x - a.x, 3)}, ${fmt(b.y - a.y, 3)})` : '';
     return { eq: `${name ? `${name} = ` : ''}向量(${aName} → ${bName})`, meta };
   }
@@ -282,13 +300,4 @@ export function mathBoardObjectMeta(obj: MathBoardObject, spec: MathBoardSpec): 
     default:
       return '';
   }
-}
-
-/** Compact pure-text summary for tests / AI prompt previews. */
-export function summarizeMathBoardAlgebra(spec: MathBoardSpec): string[] {
-  return spec.objects.map((o) => {
-    const eq = mathBoardObjectEquation(o, spec);
-    const meta = mathBoardObjectMeta(o, spec);
-    return meta ? `${eq}  ·  ${meta}` : eq;
-  });
 }

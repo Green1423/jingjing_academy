@@ -14,8 +14,10 @@ import {
   type MathBoard3DPolygon,
   type MathBoard3DScene,
   type MathBoard3DSegment,
+  type MathBoard3DSlider,
   type MathBoard3DSphere,
   type MathBoard3DSurface,
+  type MathBoard3DVector,
   type MathBoard3DView,
 } from '@/types/mathboard3d';
 import { displayMathBoard3DValue } from './expr';
@@ -35,6 +37,8 @@ export const MATHBOARD3D_COLOR_LABELS: Record<MathBoardColor, string> = {
 export const MATHBOARD3D_KIND_LABELS: Record<MathBoard3DObjectKind, string> = {
   point3d: '点',
   segment3d: '线段',
+  vector3d: '向量',
+  slider3d: '滑动条',
   polygon3d: '多边形',
   box3d: '长方体',
   sphere3d: '球',
@@ -44,7 +48,7 @@ export const MATHBOARD3D_KIND_LABELS: Record<MathBoard3DObjectKind, string> = {
 };
 
 export const MATHBOARD3D_KIND_ORDER: MathBoard3DObjectKind[] = [
-  'point3d', 'segment3d', 'polygon3d', 'box3d', 'sphere3d', 'cylinder3d', 'cone3d', 'surface3d',
+  'point3d', 'segment3d', 'vector3d', 'slider3d', 'polygon3d', 'box3d', 'sphere3d', 'cylinder3d', 'cone3d', 'surface3d',
 ];
 
 /** Orbit limits shared by the canvas controller and scene normalization. */
@@ -53,13 +57,15 @@ export const MATHBOARD3D_MIN_ZOOM = 0.4;
 export const MATHBOARD3D_MAX_ZOOM = 3.5;
 
 const KIND_PREFIX: Record<MathBoard3DObjectKind, string> = {
-  point3d: 'p', segment3d: 's', polygon3d: 'g', box3d: 'box', sphere3d: 'sph',
+  point3d: 'p', segment3d: 's', vector3d: 'vec', slider3d: 'sl', polygon3d: 'g', box3d: 'box', sphere3d: 'sph',
   cylinder3d: 'cyl', cone3d: 'cone', surface3d: 'surf',
 };
 
 const DEFAULT_KIND_COLOR: Record<MathBoard3DObjectKind, MathBoardColor> = {
   point3d: 'primary',
   segment3d: 'primary',
+  vector3d: 'primary',
+  slider3d: 'tertiary',
   polygon3d: 'secondary',
   box3d: 'primary',
   sphere3d: 'secondary',
@@ -190,6 +196,40 @@ export function normalizeMathBoard3DScene(input: unknown): MathBoard3DScene {
           obj = { ...base, kind: 'segment3d', from: item.from, to: item.to } as MathBoard3DSegment;
         }
         break;
+      case 'vector3d':
+        if (isScalar(item.x) && isScalar(item.y) && isScalar(item.z)) {
+          obj = {
+            ...base, kind: 'vector3d', x: item.x, y: item.y, z: item.z,
+          } as MathBoard3DVector;
+        }
+        break;
+      case 'slider3d': {
+        const name = isNonEmptyString(item.name) ? item.name.trim() : '';
+        const min = toFiniteNumber(item.min);
+        const max = toFiniteNumber(item.max);
+        const step = toFiniteNumber(item.step);
+        const value = toFiniteNumber(item.value);
+        if (
+          /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) &&
+          min !== undefined &&
+          max !== undefined &&
+          step !== undefined &&
+          value !== undefined &&
+          min < max &&
+          step > 0
+        ) {
+          obj = {
+            ...base,
+            kind: 'slider3d',
+            name,
+            min,
+            max,
+            step,
+            value: Math.max(min, Math.min(max, value)),
+          } as MathBoard3DSlider;
+        }
+        break;
+      }
       case 'polygon3d':
         if (Array.isArray(item.vertices)) {
           const vertices = item.vertices.filter((v): v is string => isNonEmptyString(v));
@@ -298,6 +338,7 @@ export function objectDisplayName(obj: MathBoard3DObject): string {
   const label = obj.label?.trim();
   if (label) return label;
   if (obj.kind === 'point3d') return '点';
+  if (obj.kind === 'slider3d') return obj.name;
   return MATHBOARD3D_KIND_LABELS[obj.kind];
 }
 
@@ -333,6 +374,12 @@ export function describeMathBoard3DObject(obj: MathBoard3DObject, scene?: MathBo
     }
     case 'segment3d':
       return `端点 ${pointRefName(scene, obj.from)} → ${pointRefName(scene, obj.to)}`;
+    case 'vector3d': {
+      const name = obj.label?.trim() || 'v';
+      return `${name} = (${n(obj.x)}, ${n(obj.y)}, ${n(obj.z)})`;
+    }
+    case 'slider3d':
+      return `${obj.name} = ${n(obj.value, 3)} · 范围 [${n(obj.min)}, ${n(obj.max)}] · 步长 ${n(obj.step, 3)}`;
     case 'polygon3d':
       return `顶点 ${obj.vertices.map((v) => pointRefName(scene, v)).join('、')}`;
     case 'box3d':
@@ -445,6 +492,65 @@ export function appendDefaultMathBoard3DObject(scene: MathBoard3DScene, kind: Ma
       };
       break;
     }
+    case 'vector3d': {
+      const usedLabels = new Set(
+        objects
+          .filter((o): o is MathBoard3DVector => o.kind === 'vector3d')
+          .map((o) => (o.label ?? '').trim())
+          .filter(Boolean),
+      );
+      let label = 'v';
+      let suffix = 1;
+      while (usedLabels.has(label)) {
+        suffix += 1;
+        label = `v${suffix}`;
+      }
+      object = {
+        id: makeMathBoard3DId('vector3d', taken()),
+        kind: 'vector3d',
+        label,
+        color: 'primary',
+        x: 2,
+        y: 1,
+        z: 1,
+        strokeWidth: 2.8,
+      };
+      break;
+    }
+    case 'slider3d': {
+      const usedNames = new Set(
+        objects
+          .filter((o): o is MathBoard3DSlider => o.kind === 'slider3d')
+          .map((o) => o.name),
+      );
+      let name = '';
+      for (let i = 0; i < 26; i += 1) {
+        const candidate = String.fromCharCode(97 + i);
+        if (!usedNames.has(candidate)) {
+          name = candidate;
+          break;
+        }
+      }
+      if (!name) {
+        name = 'a1';
+        let suffix = 2;
+        while (usedNames.has(name)) {
+          name = `a${suffix}`;
+          suffix += 1;
+        }
+      }
+      object = {
+        id: makeMathBoard3DId('slider3d', taken()),
+        kind: 'slider3d',
+        name,
+        min: -5,
+        max: 5,
+        step: 0.1,
+        value: 1,
+        color: 'tertiary',
+      };
+      break;
+    }
     case 'polygon3d': {
       const defaults: Vec3Input[] = [
         { x: -1.2, y: -1, z: 0 }, { x: 1.2, y: -1, z: 0 }, { x: 0, y: 1.2, z: 0 },
@@ -527,14 +633,4 @@ export function appendDefaultMathBoard3DObject(scene: MathBoard3DScene, kind: Ma
     objectId: object.id,
     object,
   };
-}
-
-/** Unique, readable kind name with an optional numeric suffix for new objects. */
-export function nextObjectLabel(scene: MathBoard3DScene, kind: MathBoard3DObjectKind): string {
-  const base = MATHBOARD3D_KIND_LABELS[kind];
-  const used = new Set(scene.objects.map((o) => (o.label ?? '').trim()).filter(Boolean));
-  if (!used.has(base)) return base;
-  let n = 2;
-  while (used.has(`${base} ${n}`)) n += 1;
-  return `${base} ${n}`;
 }

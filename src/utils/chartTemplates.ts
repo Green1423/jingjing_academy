@@ -1268,7 +1268,3 @@ export function findChartSubtype(subtypeId: string): ChartSubtypeOption {
 export function findChartCategoryForSubtype(subtypeId: string): ChartCategoryOption {
   return CHART_SUBTYPE_LOOKUP.get(subtypeId)?.category ?? CHART_CATEGORIES[0];
 }
-
-export function chartSubtypeLabel(subtype: ChartSubtypeOption): string {
-  return subtype.label;
-}

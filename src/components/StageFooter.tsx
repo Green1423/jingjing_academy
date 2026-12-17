@@ -19,8 +19,7 @@ export const StageFooter: React.FC = () => {
   const focusBubble = useAcademyStore((s) => s.focusBubble);
   const hasSocratic = (handoverActive || config.teachingMode === 'socratic-drill') &&
     !isRunning && !socraticModalOpen;
-  const hasNarration = Boolean(pendingQuestion || focusBubble || isThinking);
-  if (!stepMode && !hasSocratic && !hasNarration) return null;
+  if (!stepMode && !hasSocratic && !pendingQuestion) return null;
 
   return (
     <footer
@@ -30,11 +29,13 @@ export const StageFooter: React.FC = () => {
       <div className="w-full">
         <div className="flex w-full flex-col overflow-hidden rounded-3xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-high)]/95 shadow-2xl backdrop-blur-md">
           <StepControlBar embedded />
-          <NarrationDock
-            bubble={focusBubble}
-            isThinking={isThinking}
-            pending={Boolean(pendingQuestion)}
-          />
+          {(stepMode || pendingQuestion) && (
+            <NarrationDock
+              bubble={stepMode ? focusBubble : null}
+              isThinking={stepMode && isThinking}
+              pending={Boolean(pendingQuestion)}
+            />
+          )}
         </div>
       </div>
     </footer>

@@ -12,6 +12,7 @@ import {
   LayoutGrid,
   Loader2,
   Maximize,
+  MousePointer2,
   NotebookPen,
   PanelLeftOpen,
   Presentation,
@@ -109,9 +110,6 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
   const focusTargetCardId = useAcademyStore((s) => s.focusTargetCardId);
   const focusPose = useAcademyStore((s) => s.focusPose);
   const isThinking = useAcademyStore((s) => s.isThinking);
-  const isRunning = useAcademyStore((s) => s.isRunning);
-  const handoverActive = useAcademyStore((s) => s.handoverActive);
-  const pendingQuestion = useAcademyStore((s) => s.pendingQuestion);
   const setChatDrawerOpen = useAcademyStore((s) => s.setChatDrawerOpen);
 
   const activeSession = useMemo(
@@ -180,10 +178,9 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
   toolRef.current = tool;
   pendingRefsRef.current = pendingRefs;
   const is3D = dimension === '3d' && Boolean(threeDView);
-  // Mirror SessionView's explanation-mode rule: when Step/AI/handover is active
-  // the idle whale is hidden there, so the stage owns the companion overlay.
-  const showExplanationCompanion =
-    stepMode || isRunning || handoverActive || Boolean(pendingQuestion) || Boolean(focusBubble);
+  // Mirror SessionView's rule: only Step explanation owns the moving companion;
+  // outside Step mode the idle whale stays docked at bottom-right.
+  const showExplanationCompanion = stepMode;
   const companionTargetId = showExplanationCompanion
     ? focusId ??
       (is3D
@@ -614,6 +611,11 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
         if ((key === 'z' && e.shiftKey) || key === 'y') { e.preventDefault(); redoDocument(); return; }
       }
       if (editable) return;
+      if ((e.key === 'Delete' || e.key === 'Backspace') && !is3D && selectedId) {
+        e.preventDefault();
+        deleteObject(selectedId);
+        return;
+      }
       if (target && (target.tagName === 'BUTTON' || target.tagName === 'A')) return;
       if (e.key === 'Escape') {
         if (toolRef.current !== 'select' || pendingRefsRef.current.length > 0) {
@@ -631,7 +633,7 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [undoDocument, redoDocument]);
+  }, [undoDocument, redoDocument, is3D, selectedId, deleteObject]);
 
   const copyFence = useCallback(async () => {
     try {
@@ -1254,19 +1256,35 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
               <DraftingCompass className="w-3 h-3 shrink-0 text-[var(--md-sys-color-primary)]" />
               <span className="truncate" data-testid="mb-tool-hint">{toolHint}</span>
             </div>
-            {warnings.length > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  if (typeof window !== 'undefined' && window.innerWidth < 1024) setSheetOpen(true);
-                  else setSidebarTab('algebra');
-                }}
-                title={warnings.map((w) => w.message).join('\n')}
-                className="pointer-events-auto inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-jj-11 bg-jj-pink/10 text-[var(--md-sys-color-on-surface)] border border-jj-pink/40 shadow-sm shrink-0"
-              >
-                <AlertTriangle className="w-3 h-3 text-jj-pink" />
-                <span>{warnings.length} 个对象无法绘制</span>
-              </button>
+            {(warnings.length > 0 || tool !== 'select') && (
+              <div className="flex items-center justify-end gap-1.5 shrink-0">
+                {warnings.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (typeof window !== 'undefined' && window.innerWidth < 1024) setSheetOpen(true);
+                      else setSidebarTab('algebra');
+                    }}
+                    title={warnings.map((w) => w.message).join('\n')}
+                    className="pointer-events-auto inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-jj-11 bg-jj-pink/10 text-[var(--md-sys-color-on-surface)] border border-jj-pink/40 shadow-sm shrink-0"
+                  >
+                    <AlertTriangle className="w-3 h-3 text-jj-pink" />
+                    <span>{warnings.length} 个对象无法绘制</span>
+                  </button>
+                )}
+                {tool !== 'select' && (
+                  <button
+                    type="button"
+                    data-testid="mb-quick-select"
+                    onClick={() => switchTool('select')}
+                    title="切换到选择工具（Esc）"
+                    className="pointer-events-auto inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-jj-11 font-medium bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] border border-[var(--md-sys-color-primary)]/40 shadow-sm shrink-0 hover:opacity-90"
+                  >
+                    <MousePointer2 className="w-3 h-3" />
+                    <span>选择工具</span>
+                  </button>
+                )}
+              </div>
             )}
           </div>
 

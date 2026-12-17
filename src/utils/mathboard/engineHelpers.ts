@@ -64,6 +64,40 @@ export function viewportFromBoard(board: JxgBoard, base: MathBoardViewport): Mat
   };
 }
 
+/**
+ * Enforce the same physical length for one x unit and one y unit. JSXGraph's
+ * viewport stores independent ranges, so changing the board aspect ratio (or
+ * loading an old 3:2 viewport into a narrower/sidebar-open board) otherwise
+ * stretches one axis. Expand the shorter visible range around its centre:
+ * nothing visible is cut off and both axes get width / xRange == height / yRange.
+ */
+export function fitViewportToAspect(
+  viewport: MathBoardViewport,
+  width: number,
+  height: number,
+): MathBoardViewport {
+  if (!(width > 0) || !(height > 0)) return { ...viewport };
+  const xRange = viewport.xMax - viewport.xMin;
+  const yRange = viewport.yMax - viewport.yMin;
+  if (!(xRange > 0) || !(yRange > 0) || !Number.isFinite(xRange) || !Number.isFinite(yRange)) {
+    return { ...viewport };
+  }
+  const aspect = width / height;
+  const cx = (viewport.xMin + viewport.xMax) / 2;
+  const cy = (viewport.yMin + viewport.yMax) / 2;
+  let fittedX = xRange;
+  let fittedY = yRange;
+  if (xRange / yRange < aspect) fittedX = yRange * aspect;
+  else fittedY = xRange / aspect;
+  return {
+    ...viewport,
+    xMin: cx - fittedX / 2,
+    xMax: cx + fittedX / 2,
+    yMin: cy - fittedY / 2,
+    yMax: cy + fittedY / 2,
+  };
+}
+
 export function sameRanges(a: MathBoardViewport, b: MathBoardViewport): boolean {
   const eps = 1e-7 * Math.max(1, Math.abs(a.xMax - a.xMin), Math.abs(a.yMax - a.yMin));
   return (

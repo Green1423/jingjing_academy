@@ -38,6 +38,7 @@ import {
 } from './snap';
 import {
   MIN_ZOOM_SPAN,
+  fitViewportToAspect,
   isFreeDraggablePoint,
   readSlidersScope,
   sameRanges,
@@ -154,6 +155,10 @@ export class MathBoardEngine implements MathBoardHandle {
   private applyingValue = false;
   private destroyed = false;
   private dragDirty = new Set<string>();
+  private dragStarts = new Map<string, { x: number; y: number }>();
+  private dragOffsets = new Map<string, { x: number; y: number }>();
+  private lastPointerClient: { x: number; y: number } | null = null;
+  private releasePointerClient: { x: number; y: number } | null = null;
   private viewportTimer: number | null = null;
   private resizeObserver: ResizeObserver | null = null;
   private resizeTimer: number | null = null;
@@ -164,12 +169,33 @@ export class MathBoardEngine implements MathBoardHandle {
    * the capture phase used to leave a stale dirty flag that later re-wrote the
    * old slider value and swallowed the next undo.
    */
-  private handlePointerUp = () => {
+  private pointerClientFromEvent(evt?: Event | null): { x: number; y: number } | null {
+    if (!evt) return null;
+    const mouse = evt as MouseEvent;
+    if (typeof mouse.clientX === 'number' && typeof mouse.clientY === 'number') {
+      return { x: mouse.clientX, y: mouse.clientY };
+    }
+    const touch = evt as TouchEvent;
+    const point = touch.changedTouches?.[0] ?? touch.touches?.[0];
+    return point ? { x: point.clientX, y: point.clientY } : null;
+  }
+
+  /** Capture the true browser pointer position, independent of JSXGraph's drag throttle. */
+  private handlePointerCoordinate = (evt: Event) => {
+    const point = this.pointerClientFromEvent(evt);
+    if (point) this.lastPointerClient = point;
+  };
+
+  private handlePointerUp = (evt?: Event) => {
+    const point = this.pointerClientFromEvent(evt);
+    if (point) this.releasePointerClient = point;
+    else if (this.lastPointerClient) this.releasePointerClient = this.lastPointerClient;
     if (this.pointerUpTimer !== null) window.clearTimeout(this.pointerUpTimer);
     this.pointerUpTimer = window.setTimeout(() => {
       this.pointerUpTimer = null;
-      this.flushDrags();
-    }, 0);
+      this.flushDrags(this.releasePointerClient);
+      this.releasePointerClient = null;
+    }, 24);
   };
   private handleBoundingBox = () => this.onBoardBoundingBox();
   private themeObserver: MutationObserver | null = null;
@@ -224,12 +250,22 @@ export class MathBoardEngine implements MathBoardHandle {
     if (nextKey !== this.structuralKey) {
       this.spec = spec;
       this.rebuild();
+      if (!sameRanges(spec.viewport, this.spec.viewport)) this.opts.onChange?.(this.spec);
       return;
     }
     const prevViewport = this.spec.viewport;
-    this.spec = spec;
+    const fittedViewport = fitViewportToAspect(
+      spec.viewport,
+      this.boardEl.clientWidth,
+      this.boardEl.clientHeight,
+    );
+    const fittedSpec = sameRanges(spec.viewport, fittedViewport)
+      ? spec
+      : { ...spec, viewport: fittedViewport };
+    this.spec = fittedSpec;
     this.syncLiveValues();
-    if (spec.viewport && (!prevViewport || !sameRanges(spec.viewport, prevViewport) || spec.viewport.showGrid !== prevViewport.showGrid || spec.viewport.showAxes !== prevViewport.showAxes)) {
+    if (!sameRanges(spec.viewport, fittedViewport)) this.opts.onChange?.(fittedSpec);
+    if (fittedSpec.viewport && (!prevViewport || !sameRanges(fittedSpec.viewport, prevViewport) || fittedSpec.viewport.showGrid !== prevViewport.showGrid || fittedSpec.viewport.showAxes !== prevViewport.showAxes)) {
       this.applySpecViewport();
     }
   };
@@ -496,6 +532,8 @@ export class MathBoardEngine implements MathBoardHandle {
     this.elements.clear();
     this.sliderEls.clear();
     this.dragDirty.clear();
+    this.dragStarts.clear();
+    this.dragOffsets.clear();
   };
 
   // ---------------------------------------------------------------------
@@ -519,6 +557,10 @@ export class MathBoardEngine implements MathBoardHandle {
 
   private attachPointerListener(): void {
     try {
+      window.addEventListener('pointerdown', this.handlePointerCoordinate, true);
+      window.addEventListener('pointermove', this.handlePointerCoordinate, true);
+      window.addEventListener('touchstart', this.handlePointerCoordinate, true);
+      window.addEventListener('touchmove', this.handlePointerCoordinate, true);
       window.addEventListener('pointerup', this.handlePointerUp);
       window.addEventListener('mouseup', this.handlePointerUp);
       window.addEventListener('touchend', this.handlePointerUp);
@@ -528,6 +570,10 @@ export class MathBoardEngine implements MathBoardHandle {
 
   private detachPointerListener(): void {
     try {
+      window.removeEventListener('pointerdown', this.handlePointerCoordinate, true);
+      window.removeEventListener('pointermove', this.handlePointerCoordinate, true);
+      window.removeEventListener('touchstart', this.handlePointerCoordinate, true);
+      window.removeEventListener('touchmove', this.handlePointerCoordinate, true);
       window.removeEventListener('pointerup', this.handlePointerUp);
       window.removeEventListener('mouseup', this.handlePointerUp);
       window.removeEventListener('touchend', this.handlePointerUp);
@@ -547,10 +593,20 @@ export class MathBoardEngine implements MathBoardHandle {
           const w = this.boardEl.clientWidth;
           const h = this.boardEl.clientHeight;
           if (w > 0 && h > 0) {
+            const beforeResize = this.spec.viewport;
             try {
               this.board.resizeContainer(w, h, true, true);
-              this.board.update?.();
             } catch { /* ignore */ }
+            // A container resize changes pixels-per-unit differently on each
+            // axis. Refit the viewport around its centre so x/y keep identical
+            // unit lengths (circles stay circles) and persist the actual range.
+            const current = viewportFromBoard(this.board, beforeResize);
+            const fitted = fitViewportToAspect(current, w, h);
+            const viewportChanged = !sameRanges(fitted, beforeResize);
+            this.spec = { ...this.spec, viewport: fitted };
+            this.setBoardBoundingBox(fitted);
+            try { this.board.update?.(); } catch { /* ignore */ }
+            if (viewportChanged) this.opts.onChange?.(this.spec);
           }
         }, 80);
       });
@@ -592,8 +648,15 @@ export class MathBoardEngine implements MathBoardHandle {
     this.sliderEls.clear();
     this.warnings = [];
     this.dragDirty.clear();
+    this.dragStarts.clear();
+    this.dragOffsets.clear();
     this.detachPointerListener();
-    const vp = preserved ?? this.spec.viewport;
+    const vp = fitViewportToAspect(
+      preserved ?? this.spec.viewport,
+      this.boardEl.clientWidth,
+      this.boardEl.clientHeight,
+    );
+    this.spec = { ...this.spec, viewport: vp };
     this.lastAppliedViewport = { ...vp };
     const { showGrid, showAxes } = this.spec.viewport;
     const theme = this.theme;
@@ -607,7 +670,10 @@ export class MathBoardEngine implements MathBoardHandle {
     try {
       const boardOptions: Record<string, unknown> = {
         boundingbox: [vp.xMin, vp.yMax, vp.xMax, vp.yMin],
-        keepAspectRatio: false,
+        // JSXGraph initBoard/setAttribute reads lowercase `keepaspectratio`.
+        // The camelCase name is only an attribute default and does not enable
+        // the square-unit constraint for wheel zoom / pinch / setBoundingBox.
+        keepaspectratio: true,
         showCopyright: false,
         showNavigation: false,
         showInfobox: false,
@@ -846,9 +912,53 @@ export class MathBoardEngine implements MathBoardHandle {
       const el = board.create('point', [xVal, yVal], this.pointAttrs(obj, color, true));
       this.elements.set(obj.id, el);
       this.maybeOnSelect(el, obj.id);
+      // JSXGraph can finalize a drag in its own pointer-up handler after the
+      // window pointerup listener has already flushed. Remember the down
+      // position and also flush from the element's `up` event; this makes
+      // release snapping deterministic without snapping a plain click/select.
+      el.on('down', () => {
+        try {
+          const sx = Number(el.X());
+          const sy = Number(el.Y());
+          if (Number.isFinite(sx) && Number.isFinite(sy)) {
+            this.dragStarts.set(obj.id, { x: sx, y: sy });
+            const pointer = this.lastPointerClient;
+            if (pointer && this.board) {
+              const world = this.board.getUsrCoordsOfMouse?.({
+                clientX: pointer.x,
+                clientY: pointer.y,
+              });
+              const wx = Number(world?.[0]);
+              const wy = Number(world?.[1]);
+              if (Number.isFinite(wx) && Number.isFinite(wy)) {
+                // Preserve the grab offset so releasing snaps the point under
+                // the pointer, not a point shifted if the user grabbed an edge.
+                this.dragOffsets.set(obj.id, { x: sx - wx, y: sy - wy });
+              }
+            }
+          }
+        } catch { /* ignore */ }
+      });
       el.on('drag', () => {
         if (!this.interactive) return;
         this.dragDirty.add(obj.id);
+      });
+      el.on('up', () => {
+        const start = this.dragStarts.get(obj.id);
+        this.dragStarts.delete(obj.id);
+        if (!this.interactive || !start) return;
+        try {
+          const ux = Number(el.X());
+          const uy = Number(el.Y());
+          if (
+            Number.isFinite(ux) &&
+            Number.isFinite(uy) &&
+            (Math.abs(ux - start.x) > 1e-9 || Math.abs(uy - start.y) > 1e-9)
+          ) {
+            this.dragDirty.add(obj.id);
+            this.handlePointerUp();
+          }
+        } catch { /* ignore */ }
       });
       return;
     }
@@ -1185,10 +1295,22 @@ export class MathBoardEngine implements MathBoardHandle {
     }
   }
 
-  private flushDrags(): void {
+  private flushDrags(releasePointer?: { x: number; y: number } | null): void {
     if (this.destroyed || !this.interactive || this.dragDirty.size === 0) return;
     const dirty = new Set(this.dragDirty);
     this.dragDirty.clear();
+    let releaseWorld: { x: number; y: number } | null = null;
+    if (releasePointer && this.board) {
+      try {
+        const coords = this.board.getUsrCoordsOfMouse({
+          clientX: releasePointer.x,
+          clientY: releasePointer.y,
+        });
+        const wx = Number(coords?.[0]);
+        const wy = Number(coords?.[1]);
+        if (Number.isFinite(wx) && Number.isFinite(wy)) releaseWorld = { x: wx, y: wy };
+      } catch { /* fall back to JSXGraph's element position */ }
+    }
     let changed = false;
     const nextObjects = this.spec.objects.map((obj) => {
       if (!dirty.has(obj.id)) return obj;
@@ -1206,9 +1328,20 @@ export class MathBoardEngine implements MathBoardHandle {
       }
       if (obj.kind === 'point' && !obj.construct) {
         try {
-          const rawX = el.X();
-          const rawY = el.Y();
-          const snapStep = this.snapEnabled ? mathBoardSnapStep(this.spec.viewport) : 0;
+          let rawX = el.X();
+          let rawY = el.Y();
+          const offset = this.dragOffsets.get(obj.id);
+          if (releaseWorld && offset) {
+            // JSXGraph throttles its drag updates, so a quick move-release can
+            // flush its last-but-one position. Use the actual browser release
+            // point (+ grab offset) so snapping is deterministic on every release.
+            rawX = releaseWorld.x + offset.x;
+            rawY = releaseWorld.y + offset.y;
+          }
+          const snapViewport = this.board
+            ? viewportFromBoard(this.board, this.spec.viewport)
+            : this.spec.viewport;
+          const snapStep = this.snapEnabled ? mathBoardSnapStep(snapViewport) : 0;
           const x = snapStep > 0 ? roundMathBoardSnapValue(Number(rawX), snapStep) : roundMathCoordinate(rawX, 2);
           const y = snapStep > 0 ? roundMathBoardSnapValue(Number(rawY), snapStep) : roundMathCoordinate(rawY, 2);
           if (!Number.isFinite(x) || !Number.isFinite(y)) return obj;
@@ -1219,6 +1352,7 @@ export class MathBoardEngine implements MathBoardHandle {
       }
       return obj;
     });
+    for (const id of dirty) this.dragOffsets.delete(id);
     if (!changed) return;
     this.spec = { ...this.spec, objects: nextObjects };
     this.opts.onChange?.(this.spec);
@@ -1261,12 +1395,14 @@ export class MathBoardEngine implements MathBoardHandle {
     if (!this.board) return;
     this.applyingBounds = true;
     try {
-      this.board.setBoundingBox([vp.xMin, vp.yMax, vp.xMax, vp.yMin], false);
+    // keepaspectratio=true keeps unitX == unitY after zoom bounds or a
+      // sidebar/aspect change instead of letting JSXGraph stretch one axis.
+      this.board.setBoundingBox([vp.xMin, vp.yMax, vp.xMax, vp.yMin], true);
       this.board.update?.();
     } catch { /* ignore */ } finally {
       this.applyingBounds = false;
     }
-    this.lastAppliedViewport = { ...vp };
+    this.lastAppliedViewport = viewportFromBoard(this.board, vp);
   }
 
   private applySpecViewport(force = false): void {
@@ -1286,7 +1422,13 @@ export class MathBoardEngine implements MathBoardHandle {
     this.viewportTimer = window.setTimeout(() => {
       this.viewportTimer = null;
       if (this.destroyed || !this.board) return;
-      const vp = viewportFromBoard(this.board, this.spec.viewport);
+      const rawViewport = viewportFromBoard(this.board, this.spec.viewport);
+      const vp = fitViewportToAspect(
+        rawViewport,
+        this.boardEl.clientWidth,
+        this.boardEl.clientHeight,
+      );
+      if (!sameRanges(rawViewport, vp)) this.setBoardBoundingBox(vp);
       if (this.lastAppliedViewport && sameRanges(vp, this.lastAppliedViewport)) return;
       this.lastAppliedViewport = vp;
       this.spec = { ...this.spec, viewport: vp };

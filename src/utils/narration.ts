@@ -68,7 +68,7 @@ const MIN_NARRATION_CHARS = 12;
 const MAX_NARRATION_CHARS = 1200;
 
 /** True for process/status narration or tool meta-chatter, not real teaching content. */
-export function isMetaNarrationText(text: string | null | undefined): boolean {
+function isMetaNarrationText(text: string | null | undefined): boolean {
   const trimmed = (text ?? '').trim();
   if (!trimmed) return true;
   const lower = trimmed.toLowerCase();
@@ -79,7 +79,7 @@ export function isMetaNarrationText(text: string | null | undefined): boolean {
 }
 
 /** A usable tool-provided bubble: meaningful length and not a preface/status report. */
-export function isValidToolNarration(text: string | null | undefined): text is string {
+function isValidToolNarration(text: string | null | undefined): text is string {
   const trimmed = (text ?? '').trim();
   const length = Array.from(trimmed).length;
   return (

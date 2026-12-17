@@ -1,4 +1,5 @@
 import React from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import {
   DraftingCompass,
   FileCheck2,
@@ -53,11 +54,25 @@ export const SessionArtifactsBar: React.FC<SessionArtifactsBarProps> = ({
     createSessionNote,
     createSessionFile,
     openExamBank,
-  } = useAcademyStore();
+  } = useAcademyStore(
+    useShallow((state) => ({
+      doc: state.doc,
+      activeSessionId: state.activeSessionId,
+      switchSessionArtifact: state.switchSessionArtifact,
+      switchSessionFile: state.switchSessionFile,
+      selectSessionNote: state.selectSessionNote,
+      createSessionNote: state.createSessionNote,
+      createSessionFile: state.createSessionFile,
+      openExamBank: state.openExamBank,
+    })),
+  );
 
   const session = (doc.sessions ?? []).find((item) => item.id === activeSessionId) ?? null;
+  const files = React.useMemo(
+    () => collectSessionArtifacts(session, doc.examPapers),
+    [session, doc.examPapers],
+  );
   if (!session) return null;
-  const files = collectSessionArtifacts(session, doc.examPapers);
 
   const openFile = (file: SessionArtifactDescriptor) => {
     if (file.kind === 'exam') {
@@ -166,7 +181,8 @@ export const SessionArtifactsBar: React.FC<SessionArtifactsBarProps> = ({
                 data-ctx-session-file-paper-id={file.paperId ?? ''}
                 onClick={() => openFile(file)}
                 title={`打开 ${file.fileName}`}
-                className={`w-full flex items-center gap-2 px-2 py-1.5 text-left transition-colors ${
+                aria-current={active ? 'true' : undefined}
+                className={`ui-file-row w-full flex items-center gap-2 px-2 py-1.5 text-left ${
                   active
                     ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]'
                     : 'text-[var(--md-sys-color-on-surface)] hover:bg-[var(--md-sys-color-surface-container-high)]'
@@ -174,6 +190,8 @@ export const SessionArtifactsBar: React.FC<SessionArtifactsBarProps> = ({
               >
                 <span
                   className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 ${
+                    active ? 'ui-motion-pop ' : ''
+                  }${
                     active
                       ? 'bg-[var(--md-sys-color-primary)]/20 text-[var(--md-sys-color-primary)]'
                       : 'bg-[var(--md-sys-color-surface-container)] text-[var(--md-sys-color-on-surface-variant)]'

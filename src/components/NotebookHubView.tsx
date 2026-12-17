@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { ArrowDown } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import type { ComposerAttachment, StudySession } from '@/types/models';
@@ -19,6 +19,7 @@ import { useHubScroll } from './hub/useHubScroll';
 import { useHubSourceImport } from './hub/useHubSourceImport';
 import { useStudyScheduleForm } from './hub/useStudyScheduleForm';
 import { FileDropOverlay } from '@/components/FileDropOverlay';
+import { useFileDropTarget } from '@/components/useFileDropTarget';
 
 /**
  * Gemini-inspired Notebook Entry Hub:
@@ -61,8 +62,6 @@ export const NotebookHubView: React.FC = () => {
   const [sessionTitleDraft, setSessionTitleDraft] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [confirmDeleteCurrent, setConfirmDeleteCurrent] = useState(false);
-  const [dragActive, setDragActive] = useState(false);
-  const dragDepthRef = useRef(0);
   const startOrOpenSession = async (title: string, prompt: string) => {
     const normalize = (value: string) => value.toLowerCase().replace(/\s+/g, '');
     const wanted = normalize(title);
@@ -156,42 +155,16 @@ export const NotebookHubView: React.FC = () => {
   const sessions = (doc.sessions ?? []).filter((session) => !isStepBranchSession(session));
   const sources = doc.sources ?? [];
   const schedules = doc.schedules ?? [];
-  const isFileDrag = (event: React.DragEvent) =>
-    Array.from(event.dataTransfer.types ?? []).includes('Files');
-  const handleDragEnter = (event: React.DragEvent) => {
-    if (!isFileDrag(event) || hubImport.importing) return;
-    event.preventDefault();
-    dragDepthRef.current += 1;
-    setDragActive(true);
-  };
-  const handleDragOver = (event: React.DragEvent) => {
-    if (!isFileDrag(event) || hubImport.importing) return;
-    event.preventDefault();
-    event.dataTransfer.dropEffect = 'copy';
-  };
-  const handleDragLeave = (event: React.DragEvent) => {
-    if (!isFileDrag(event) || hubImport.importing) return;
-    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
-    if (dragDepthRef.current === 0) setDragActive(false);
-  };
-  const handleFileDrop = (event: React.DragEvent) => {
-    if (!isFileDrag(event)) return;
-    event.preventDefault();
-    dragDepthRef.current = 0;
-    setDragActive(false);
-    if (hubImport.importing) return;
-    const files = Array.from(event.dataTransfer.files ?? []);
-    if (files.length > 0) void hubImport.handleHubFilesSelected(files);
-  };
+  const { dragActive, dropProps } = useFileDropTarget({
+    disabled: hubImport.importing,
+    onFiles: hubImport.handleHubFilesSelected,
+  });
 
   return (
     <div
       className="w-full h-full flex flex-col overflow-hidden bg-[var(--md-sys-color-surface)] relative"
       data-testid="notebook-hub-view"
-      onDragEnter={handleDragEnter}
-      onDragOver={handleDragOver}
-      onDragLeave={handleDragLeave}
-      onDrop={handleFileDrop}
+      {...dropProps}
     >
       {/* Persistent native/WebView file uploader mounted directly on Hub (100% reliable on Windows & Android) */}
       <HubFileInput

@@ -39,6 +39,24 @@ export interface MathBoard3DSegment extends MathBoard3DBase {
   to: string;
 }
 
+/** Free vector anchored at the origin; components are scalar expressions with slider parameters. */
+export interface MathBoard3DVector extends MathBoard3DBase {
+  kind: 'vector3d';
+  x: string | number;
+  y: string | number;
+  z: string | number;
+}
+
+/** Named numeric parameter used by 3D coordinate / vector / surface expressions. */
+export interface MathBoard3DSlider extends MathBoard3DBase {
+  kind: 'slider3d';
+  name: string;
+  min: number;
+  max: number;
+  step: number;
+  value: number;
+}
+
 export interface MathBoard3DPolygon extends MathBoard3DBase {
   kind: 'polygon3d';
   vertices: string[];
@@ -91,6 +109,8 @@ export interface MathBoard3DSurface extends MathBoard3DBase {
 export type MathBoard3DObject =
   | MathBoard3DPoint
   | MathBoard3DSegment
+  | MathBoard3DVector
+  | MathBoard3DSlider
   | MathBoard3DPolygon
   | MathBoard3DBox
   | MathBoard3DSphere

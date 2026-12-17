@@ -32,6 +32,7 @@ import { isChatRetryLabel } from '@/utils/retry';
 import { timelineToolRowIds } from '@/utils/messageTimeline';
 import type { ChatDrawerItem, ComposerAttachment, StageKind } from '@/types/models';
 import { sessionBranchParentId } from '@/utils/sessionBranches';
+import { isStageFileKind } from '@/utils/stageFiles';
 import { SHADOW_CLASSES } from '@/theme/palette';
 
 const CanvasWorkspace = lazy(() =>
@@ -587,17 +588,27 @@ export const SessionView: React.FC = () => {
     activeSessionId,
     mobileSessionPane,
     stepMode,
-    isRunning,
-    handoverActive,
-    pendingQuestion,
-    focusBubble,
     chatDrawerOpen,
     setChatDrawerOpen,
   } = useAcademyStore();
   const activeSession = (doc.sessions ?? []).find((s) => s.id === activeSessionId) ?? null;
   const activeStage: StageKind = activeSession?.activeStage ?? 'none';
-  const isExplainingActive =
-    stepMode || isRunning || handoverActive || Boolean(pendingQuestion) || Boolean(focusBubble);
+  const activeStageFileId =
+    activeSession && isStageFileKind(activeStage)
+      ? doc.stageFileActiveIds?.[activeStage] ??
+        activeSession.stageData?.stageFileActiveIds?.[activeStage] ??
+        null
+      : null;
+  // Switching a same-stage sibling file must remount the stage workspace so
+  // transient local UI state (selection/search/camera drafts) cannot leak from
+  // the previous file; the keyed pane also gets the shared fade/rise motion.
+  const stageRenderKey =
+    activeStage === 'note'
+      ? `${activeSessionId ?? 'none'}:note`
+      : `${activeSessionId ?? 'none'}:${activeStage}:${activeStageFileId ?? 'primary'}`;
+  // Only an active Step lesson moves the whale to its focus target and shows
+  // narration. Ordinary chatting/AI runs keep the idle whale at bottom-right.
+  const isExplainingActive = stepMode;
 
   if (activeStage === 'none') {
     // Keyed by session: an unsent draft typed in session A must never be sent to B.
@@ -618,14 +629,21 @@ export const SessionView: React.FC = () => {
         }`}
       >
         <div className="relative flex-1 min-h-0 min-w-0 overflow-hidden">
-        <Suspense fallback={<StageLoadingFallback />}>
-          {activeStage === 'canvas' && <CanvasWorkspace key={activeSessionId ?? 'none'} />}
-          {activeStage === 'mindmap' && <MindmapView key={activeSessionId ?? 'none'} />}
-          {activeStage === 'slide' && <SlideEditorView key={activeSessionId ?? 'none'} />}
-          {activeStage === 'flashcard' && <FlashcardStageView key={activeSessionId ?? 'none'} />}
-          {activeStage === 'note' && <NoteEditorView key={activeSessionId ?? 'none'} />}
-          {activeStage === 'math' && <MathBoardView key={activeSessionId ?? 'none'} />}
-        </Suspense>
+        <div
+          key={stageRenderKey}
+          data-testid="session-stage-pane"
+          data-stage-file-id={activeStageFileId ?? ''}
+          className="absolute inset-0 ui-view-enter"
+        >
+          <Suspense fallback={<StageLoadingFallback />}>
+            {activeStage === 'canvas' && <CanvasWorkspace />}
+            {activeStage === 'mindmap' && <MindmapView />}
+            {activeStage === 'slide' && <SlideEditorView />}
+            {activeStage === 'flashcard' && <FlashcardStageView />}
+            {activeStage === 'note' && <NoteEditorView />}
+            {activeStage === 'math' && <MathBoardView />}
+          </Suspense>
+        </div>
 
         {/* Idle Whale-chan Companion docked cleanly in bottom-right corner when NOT in explanation mode */}
         {!isExplainingActive && (

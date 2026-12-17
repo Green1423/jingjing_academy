@@ -49,6 +49,9 @@ export const Inspector: React.FC<InspectorProps> = ({
   spec, selectedId, warnings, issues, onSelect, onReplace, onDelete, onAddEquation, onOpenConstruct, onClose,
 }) => {
   const obj = spec.objects.find((o) => o.id === selectedId) ?? null;
+  const visibleObjectCount = spec.objects.filter(
+    (o) => !(o.kind === 'point' && o.helper === true),
+  ).length;
   const [fnError, setFnError] = useState<string | null>(null);
   useEffect(() => { setFnError(null); }, [selectedId]);
 
@@ -275,7 +278,7 @@ export const Inspector: React.FC<InspectorProps> = ({
           <span>代数区</span>
         </span>
         <span className="px-1.5 py-0.5 rounded-full text-jj-10 tabular-nums bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)]">
-          {spec.objects.length}
+          {visibleObjectCount}
         </span>
         <span className="flex-1" />
         <button
@@ -317,7 +320,7 @@ export const Inspector: React.FC<InspectorProps> = ({
       )}
 
       <div className="flex-1 min-h-[110px] overflow-y-auto py-1" data-testid="mb-object-list">
-        {spec.objects.length === 0 ? (
+        {visibleObjectCount === 0 ? (
           <div className="px-4 py-3 text-jj-11 text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">
             代数区为空。在「工具」标签页选择「基本对象 / 构造 / 函数与曲线 / 度量」工具组开始作图（窄屏可点顶部的「工具 / 代数区」打开）；对象会按类别列出并显示坐标、方程或定义式。
           </div>

@@ -259,11 +259,6 @@ export async function forkSessionState(
   });
 }
 
-export async function resetConversation(): Promise<void> {
-  if (!isTauriRuntime()) return;
-  await invoke('reset_conversation');
-}
-
 export async function askRegionPin(args: {
   x: number;
   y: number;
@@ -615,49 +610,6 @@ export function pickStudyFilesViaWebView(): Promise<File[]> {
     window.addEventListener('focus', onWindowFocus);
     input.click();
   });
-}
-
-export async function pickStudyFilePaths(): Promise<string[]> {
-  if (!isTauriRuntime()) return [];
-  const selected = await open({
-    multiple: true,
-    directory: false,
-    title: '选择学习资料文件',
-    filters: [
-      {
-        name: '学习资料（PDF / 文档 / 笔记 / 代码 / 图片）',
-        extensions: [
-          'pdf',
-          'md',
-          'markdown',
-          'txt',
-          'docx',
-          'pptx',
-          'xlsx',
-          'csv',
-          'json',
-          'yaml',
-          'yml',
-          'py',
-          'ts',
-          'tsx',
-          'js',
-          'rs',
-          'c',
-          'cpp',
-          'java',
-          'html',
-          'png',
-          'jpg',
-          'jpeg',
-          'webp',
-        ],
-      },
-      { name: '所有文件', extensions: ['*'] },
-    ],
-  });
-  if (!selected) return [];
-  return Array.isArray(selected) ? selected : [selected];
 }
 
 const EXPORT_FILTERS: Record<string, { name: string; extensions: string[] }> = {

@@ -46,6 +46,8 @@ export interface MathBoardPoint extends MathBoardBase {
   y?: string | number;
   fixed?: boolean;
   construct?: MathBoardPointConstruction;
+  /** Internal endpoint for an algebra vector expression; hidden from the algebra list. */
+  helper?: boolean;
 }
 
 export interface MathBoardLinearObject extends MathBoardBase {

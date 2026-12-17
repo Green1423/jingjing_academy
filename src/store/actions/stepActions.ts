@@ -258,6 +258,9 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
         doc,
       };
     });
+    // Restoring the latest snapshot above is a document mutation too: keep it
+    // durable in case the user closes the app before making another edit.
+    void api.saveDocument(get().doc);
   },
 
   jumpToStep: (stepIndex) => {

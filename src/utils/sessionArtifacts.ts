@@ -1,10 +1,15 @@
 import type {
   ExamPaper,
   MarkdownNote,
-  StageKind,
+  StageFileKind,
   StudySession,
 } from '@/types/models';
-import { isStageFileKind, stageKindPresent } from '@/utils/stageFiles';
+import {
+  STAGE_FILE_KINDS,
+  STAGE_FILE_META,
+  stageFileDefaultName,
+  stageKindPresent,
+} from '@/utils/stageFiles';
 
 export type ArtifactStage = 'canvas' | 'math' | 'mindmap' | 'slide' | 'flashcard' | 'note';
 export type SessionArtifactKind = ArtifactStage | 'exam';
@@ -23,7 +28,7 @@ export interface SessionArtifactDescriptor {
   label: string;
 }
 
-const ARTIFACT_ORDER: ArtifactStage[] = ['canvas', 'math', 'mindmap', 'slide', 'flashcard'];
+const ARTIFACT_ORDER: StageFileKind[] = ['canvas', 'math', 'mindmap', 'slide', 'flashcard'];
 const ARTIFACT_LABELS: Record<SessionArtifactKind, string> = {
   canvas: '画布',
   math: '数学画板',
@@ -33,17 +38,6 @@ const ARTIFACT_LABELS: Record<SessionArtifactKind, string> = {
   note: 'Markdown 笔记',
   exam: '试卷',
 };
-
-export function isArtifactStage(stage: StageKind | null | undefined): stage is ArtifactStage {
-  return (
-    stage === 'canvas' ||
-    stage === 'math' ||
-    stage === 'mindmap' ||
-    stage === 'slide' ||
-    stage === 'flashcard' ||
-    stage === 'note'
-  );
-}
 
 function cleanBase(raw: string, fallback: string): string {
   const trimmed = (raw ?? '').trim() || fallback;
@@ -65,19 +59,10 @@ export function collectSessionArtifacts(
   examPapers?: ExamPaper[] | null,
 ): SessionArtifactDescriptor[] {
   if (!session) return [];
-  const seen = new Set<ArtifactStage>();
-  for (const message of session.messages ?? []) {
-    if (isArtifactStage(message.launchedStage) && message.launchedStage !== 'note') {
-      seen.add(message.launchedStage);
-    }
-  }
-  if (isArtifactStage(session.activeStage) && session.activeStage !== 'note') {
-    seen.add(session.activeStage);
-  }
-
+  const seen = new Set<StageFileKind>();
   const stageData = session.stageData;
   if (stageData) {
-    for (const kind of ['canvas', 'math', 'mindmap', 'slide', 'flashcard'] as const) {
+    for (const kind of STAGE_FILE_KINDS) {
       if (stageKindPresent(session, kind)) seen.add(kind);
     }
   }
@@ -85,34 +70,16 @@ export function collectSessionArtifacts(
   const files: SessionArtifactDescriptor[] = [];
   for (const stage of ARTIFACT_ORDER) {
     if (!seen.has(stage)) continue;
-    let base = session.title;
-    let ext = '.canvas';
-    if (stage === 'math') {
-      base = stageData?.mathBoard?.title || session.title;
-      ext = '.mathboard';
-    } else if (stage === 'mindmap') {
-      base = stageData?.mindmap?.title || session.title;
-      ext = '.mindmap';
-    } else if (stage === 'slide') {
-      base = stageData?.slideDeck?.title || session.title;
-      ext = '.slides';
-    } else if (stage === 'flashcard') {
-      base = stageData?.flashcardDeck?.title || session.title;
-      ext = '.flashcards';
-    }
-    const stageFileField = isStageFileKind(stage) ? stage : null;
-    const activeFileId = stageFileField ? stageData?.stageFileActiveIds?.[stageFileField] ?? null : null;
-    const activeFileName = stageFileField
-      ? stageData?.stageFileActiveNames?.[stageFileField] ?? null
-      : null;
+    const activeFileId = stageData?.stageFileActiveIds?.[stage] ?? null;
+    const defaultName = stageData
+      ? stageFileDefaultName(session.title, stageData, stage)
+      : `${ARTIFACT_LABELS[stage]}${STAGE_FILE_META[stage].ext}`;
     files.push({
       key: `stage:${stage}`,
       kind: stage,
       stage,
       fileId: activeFileId,
-      fileName:
-        activeFileName ??
-        `${cleanBase(base.replace(/\.(canvas|mindmap|slides|flashcards)$/i, ''), ARTIFACT_LABELS[stage])}${ext}`,
+      fileName: stageData?.stageFileActiveNames?.[stage] ?? defaultName,
       label: ARTIFACT_LABELS[stage],
     });
     for (const archived of stageData?.stageFiles ?? []) {
@@ -122,7 +89,7 @@ export function collectSessionArtifacts(
         kind: archived.kind,
         stage: archived.kind,
         fileId: archived.id,
-        fileName: archived.fileName || `${ARTIFACT_LABELS[stage]}${ext}`,
+        fileName: archived.fileName || `${ARTIFACT_LABELS[stage]}${STAGE_FILE_META[stage].ext}`,
         label: ARTIFACT_LABELS[stage],
       });
     }
