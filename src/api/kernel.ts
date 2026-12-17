@@ -1,6 +1,5 @@
 import { invoke, Channel } from '@tauri-apps/api/core';
 import { open, save } from '@tauri-apps/plugin-dialog';
-import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { retryWithBackoff } from '@/utils/retry';
 import type {
   ApprovalDecision,
@@ -690,33 +689,17 @@ export async function exportArtifactWithDialog(
   return invoke<string>('export_artifact', { format, outputPath });
 }
 
-/** Export the current notebook as a portable `.jingjing-notebook.json` file. */
+/**
+ * Export the current notebook as a portable v3 `.jingjing-notebook.zip`.
+ * The native Rust side builds the structured archive (home, sessions, messages,
+ * Steps, real .canvas/.slides/.mindmap files, notes, attachments and voice).
+ */
 export async function exportNotebookToFile(
   document: CanvasDocument,
   defaultName: string,
 ): Promise<string | null> {
-  const manifest = {
-    format: 'jingjing-academy-notebook',
-    version: 2,
-    exportedAt: new Date().toISOString(),
-    document: 'canvas.json',
-  };
   if (!isTauriRuntime()) {
-    const zipped = zipSync(
-      {
-        'manifest.json': strToU8(JSON.stringify(manifest, null, 2)),
-        'canvas.json': strToU8(JSON.stringify(document, null, 2)),
-      },
-      { level: 6 },
-    );
-    const blob = new Blob([zipped], { type: 'application/zip' });
-    const url = URL.createObjectURL(blob);
-    const link = window.document.createElement('a');
-    link.href = url;
-    link.download = `${defaultName}.jingjing-notebook.zip`;
-    link.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    return 'download';
+    throw new Error('浏览器预览无法读取附件、笔记与配音文件，请在桌面或平板应用内导出笔记本 ZIP');
   }
   const outputPath = await save({
     title: '导出笔记本',
@@ -727,51 +710,13 @@ export async function exportNotebookToFile(
   return invoke<string>('export_notebook_file', { document, outputPath });
 }
 
-function pickBrowserFile(accept: string): Promise<File | null> {
-  return new Promise((resolve) => {
-    const input = window.document.createElement('input');
-    input.type = 'file';
-    input.accept = accept;
-    input.style.display = 'none';
-    const finish = (file: File | null) => {
-      if (input.parentNode) input.parentNode.removeChild(input);
-      resolve(file);
-    };
-    input.addEventListener('change', () => finish(input.files?.[0] ?? null));
-    input.addEventListener('cancel', () => finish(null));
-    window.document.body.appendChild(input);
-    input.click();
-  });
-}
-
 /**
- * Pick a notebook bundle with the native file dialog and import it as a new
- * notebook. Returns null when the user cancels.
+ * Pick a v3 notebook ZIP with the native file dialog and import it as a new
+ * notebook. No legacy JSON/ZIP compatibility is provided; cancel returns null.
  */
 export async function importNotebookFromFile(): Promise<CanvasDocument | null> {
   if (!isTauriRuntime()) {
-    const file = await pickBrowserFile('.zip,.json,application/zip,application/json');
-    if (!file) return null;
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    let parsed: ({ document?: CanvasDocument } & Partial<CanvasDocument>) | null = null;
-    if (bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b) {
-      const entries = unzipSync(bytes);
-      const canvas = entries['canvas.json'];
-      if (!canvas) throw new Error('笔记本 ZIP 中缺少 canvas.json');
-      parsed = JSON.parse(strFromU8(canvas)) as { document?: CanvasDocument } & Partial<CanvasDocument>;
-    } else {
-      parsed = JSON.parse(strFromU8(bytes)) as { document?: CanvasDocument } & Partial<CanvasDocument>;
-    }
-    const source = parsed.document ?? (parsed as CanvasDocument);
-    if (!source || !source.id || !source.title) {
-      throw new Error('不是有效的笔记本导出文件');
-    }
-    return {
-      ...source,
-      id: `nb-import-${Date.now().toString(36)}`,
-      activeSessionId: null,
-      activeConciergeSessionId: null,
-    };
+    throw new Error('浏览器预览无法导入新版笔记本，请在桌面或平板应用内导入');
   }
   const selected = await open({
     multiple: false,
@@ -779,7 +724,6 @@ export async function importNotebookFromFile(): Promise<CanvasDocument | null> {
     title: '导入笔记本',
     filters: [
       { name: '鲸鲸大学堂笔记本 ZIP', extensions: ['zip'] },
-      { name: '旧版 JSON 笔记本', extensions: ['json'] },
       { name: '所有文件', extensions: ['*'] },
     ],
   });

@@ -5,11 +5,9 @@ import {
   FastForward,
   FileText,
   Maximize2,
-  MessageCircleQuestion,
   Pause,
   Play,
   Send,
-  SkipBack,
   Sparkles,
   Square,
   StickyNote,
@@ -36,7 +34,12 @@ import { sessionTurnKey } from '@/store/documentHelpers';
  * Floating M3 Step Control Pill in Step Explanation Mode.
  * Drives genuine Turn-by-Turn stepping + Snapshot Time Travel + Non-linear Branch Fork.
  */
-export const StepControlBar: React.FC = () => {
+interface StepControlBarProps {
+  /** Render inside the shared bottom footer instead of floating absolutely. */
+  embedded?: boolean;
+}
+
+export const StepControlBar: React.FC<StepControlBarProps> = ({ embedded = false }) => {
   const {
     viewMode,
     activeSessionId,
@@ -54,7 +57,6 @@ export const StepControlBar: React.FC = () => {
     focusBubble,
     sendPrompt,
     stopGeneration,
-    setChatDrawerOpen,
     lessonCompleted,
     lessonNarrationPending,
     lessonNextSuggestions,
@@ -74,8 +76,6 @@ export const StepControlBar: React.FC = () => {
     pendingApproval,
   } = useAcademyStore();
 
-  const [askingInterrupt, setAskingInterrupt] = useState(false);
-  const [branchQuestion, setBranchQuestion] = useState('');
   const [socraticAnswer, setSocraticAnswer] = useState('');
 
   const activeSession =
@@ -197,11 +197,6 @@ export const StepControlBar: React.FC = () => {
     setAutoCompleteSteps(true);
   };
 
-  const handlePrevStep = async () => {
-    const store = await ensureMainline();
-    if (store.activeStepIndex > 1) store.jumpToStep(store.activeStepIndex - 1);
-  };
-
   const handleStepNode = async (idx: number) => {
     const store = await ensureMainline();
     if (store.doc.steps.some((step) => step.stepIndex === idx)) store.jumpToStep(idx);
@@ -211,16 +206,6 @@ export const StepControlBar: React.FC = () => {
     const store = useAcademyStore.getState();
     if (store.isRunning || !store.stepCandidate) return;
     await store.sendPrompt(store.stepCandidate.prompt, true, null);
-  };
-
-  const handleBranchAsk = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!branchQuestion.trim()) return;
-    const q = branchQuestion;
-    setBranchQuestion('');
-    setAskingInterrupt(false);
-    setChatDrawerOpen(true);
-    await sendStepFollowup(q);
   };
 
   const handleSocraticSubmit = async (e?: React.FormEvent) => {
@@ -236,11 +221,14 @@ export const StepControlBar: React.FC = () => {
   };
 
   const socraticCount = Math.max(1, handoverQuestions.length);
+  const rootClassName = embedded
+    ? 'relative flex w-full flex-col items-center gap-2 pointer-events-auto'
+    : 'no-print absolute bottom-3 md:bottom-8 left-1/2 -translate-x-1/2 z-[60] flex flex-col items-center gap-2 w-max max-w-[calc(100%-1rem)]';
 
   return (
-    <div className="no-print absolute bottom-3 md:bottom-8 left-1/2 -translate-x-1/2 z-[60] flex flex-col items-center gap-2 w-max max-w-[calc(100%-1rem)]">
+    <div data-testid="step-control-bar" className={rootClassName}>
       {/* Dedicated Socratic Answer Box when AI hands over control or in Socratic Drill mode */}
-      {showSocraticBox && !askingInterrupt && (
+      {showSocraticBox && (
         <form
           onSubmit={handleSocraticSubmit}
           className="w-[min(560px,92vw)] max-w-full p-3 rounded-2xl bg-[var(--md-sys-color-surface-container-low)]/95 backdrop-blur-md border border-[var(--md-sys-color-tertiary)]/55 shadow-2xl space-y-2 animate-fade-in-up"
@@ -311,32 +299,7 @@ export const StepControlBar: React.FC = () => {
         </form>
       )}
 
-      {askingInterrupt && (
-        <form
-          onSubmit={handleBranchAsk}
-          className="w-[min(460px,90vw)] max-w-full p-2 pl-4 rounded-full bg-[var(--md-sys-color-surface-container-high)]/95 backdrop-blur-md border border-[var(--md-sys-color-primary)]/45 shadow-2xl flex items-center gap-2"
-        >
-          <span className="text-jj-11 font-medium text-[var(--md-sys-color-tertiary)] shrink-0">
-            Step {Math.max(1, activeStepIndex)}.1 分支
-          </span>
-          <input
-            type="text"
-            value={branchQuestion}
-            onChange={(e) => setBranchQuestion(e.target.value)}
-            placeholder="随时打断追问（不影响主线上下文）..."
-            autoFocus
-            className="flex-1 bg-transparent text-xs text-[var(--md-sys-color-on-surface)] outline-none"
-          />
-          <button
-            type="submit"
-            className="px-3 py-1.5 rounded-full text-xs font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)]"
-          >
-            提问
-          </button>
-        </form>
-      )}
-
-      {!askingInterrupt && isCompletedNow && !isRunning && suggestions.length > 0 && (
+      {isCompletedNow && !isRunning && suggestions.length > 0 && (
         <div className="flex flex-wrap items-center justify-center gap-1.5 max-w-full md:max-w-[min(640px,92vw)]">
           {suggestions.map((sug, idx) => (
             <button
@@ -355,7 +318,11 @@ export const StepControlBar: React.FC = () => {
         </div>
       )}
 
-      <div className="px-2.5 md:px-3.5 py-1.5 md:py-2 rounded-full bg-[var(--md-sys-color-surface-container-low)]/95 backdrop-blur-md border border-[var(--md-sys-color-outline-variant)] shadow-2xl flex items-center gap-1.5 md:gap-2.5 overflow-x-auto max-w-full">
+      <div
+        className={`px-2.5 md:px-3.5 py-1.5 md:py-2 rounded-full bg-[var(--md-sys-color-surface-container-low)]/95 backdrop-blur-md border border-[var(--md-sys-color-outline-variant)] shadow-2xl flex items-center gap-1.5 md:gap-2.5 overflow-x-auto max-w-full ${
+          embedded ? 'w-full justify-center' : ''
+        }`}
+      >
         {/* Compact Step Counter on mobile */}
         <span
           className={`sm:hidden px-2 py-0.5 rounded-full text-jj-11 font-medium whitespace-nowrap ${
@@ -436,16 +403,6 @@ export const StepControlBar: React.FC = () => {
         )}
 
         <div className="w-px h-5 bg-[var(--md-sys-color-outline-variant)]" />
-
-        <button
-          type="button"
-          onClick={handlePrevStep}
-          disabled={activeStepIndex <= 1}
-          className="p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] disabled:opacity-35"
-          title="上一步快照"
-        >
-          <SkipBack className="w-4 h-4" />
-        </button>
 
         {isRunning && (
           <button
@@ -606,14 +563,6 @@ export const StepControlBar: React.FC = () => {
           </button>
         )}
 
-        <button
-          type="button"
-          onClick={() => setAskingInterrupt((v) => !v)}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)] hover:bg-[var(--md-sys-color-surface-container-highest)] whitespace-nowrap transition-colors"
-        >
-          <MessageCircleQuestion className="w-3.5 h-3.5 text-[var(--md-sys-color-tertiary)]" />
-          <span>打断提问</span>
-        </button>
       </div>
     </div>
   );

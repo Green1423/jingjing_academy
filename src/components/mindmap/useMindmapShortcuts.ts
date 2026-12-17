@@ -4,7 +4,7 @@ import { findParentId } from './treeOperations';
 
 export interface MindmapShortcutOptions {
   root: MindmapNode;
-  selectedNodeId: string;
+  selectedNodeId: string | null;
   onAddChild: (parentId: string) => void;
   onAddSibling: (nodeId: string) => void;
   onSelectNode: (id: string) => void;
@@ -47,6 +47,7 @@ export function useMindmapShortcuts({
         redoDocument();
         return;
       }
+      if (!selectedNodeId) return;
       if (e.key === 'Tab') {
         e.preventDefault();
         onAddChild(selectedNodeId);

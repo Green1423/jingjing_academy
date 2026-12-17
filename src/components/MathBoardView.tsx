@@ -156,12 +156,23 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
     label: string;
   } | null>(null);
   const [contextMenu, setContextMenu] = useState<MathBoardContextMenuData | null>(null);
+  const [companionAnchor, setCompanionAnchor] = useState<{
+    left: number;
+    top: number;
+    side: 'left' | 'right';
+  } | null>(null);
   const draggingFreePointRef = useRef(false);
   // Button of the pointerdown that produced the current JSXGraph surface click.
   // Right-click must only open the context menu; it must never create a point.
   const surfacePointerButtonRef = useRef(0);
 
   const canvasRef = useRef<MathBoardCanvasHandle>(null);
+  const boardShellRef = useRef<HTMLDivElement>(null);
+  const lastCompanionAnchorRef = useRef<{
+    left: number;
+    top: number;
+    side: 'left' | 'right';
+  } | null>(null);
   const specRef = useRef(spec);
   const toolRef = useRef(tool);
   const pendingRefsRef = useRef(pendingRefs);
@@ -173,7 +184,79 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
   // the idle whale is hidden there, so the stage owns the companion overlay.
   const showExplanationCompanion =
     stepMode || isRunning || handoverActive || Boolean(pendingQuestion) || Boolean(focusBubble);
+  const companionTargetId = showExplanationCompanion
+    ? focusId ??
+      (is3D
+        ? spec.scene3d?.objects[spec.scene3d.objects.length - 1]?.id ?? null
+        : spec.objects[spec.objects.length - 1]?.id ?? null)
+    : null;
   const threeDObjectCount = spec.scene3d?.objects.length ?? 0;
+
+  // Unlike a fixed corner whale, this anchor follows the focused math object
+  // in viewport space. Polling also catches pan/zoom/orbit and construction
+  // drags without wiring a new observer into every math-board interaction.
+  useEffect(() => {
+    if (!showExplanationCompanion || !companionTargetId) {
+      lastCompanionAnchorRef.current = null;
+      setCompanionAnchor(null);
+      return;
+    }
+    let raf = 0;
+    const update = () => {
+      const shell = boardShellRef.current;
+      if (shell) {
+        let center: { x: number; y: number } | null = null;
+        if (is3D) {
+          try {
+            const selector = `[data-mb3d-object="${CSS.escape(companionTargetId)}"]`;
+            let left = Infinity;
+            let top = Infinity;
+            let right = -Infinity;
+            let bottom = -Infinity;
+            shell.querySelectorAll(selector).forEach((node) => {
+              const rect = node.getBoundingClientRect();
+              if (rect.width <= 0 && rect.height <= 0) return;
+              left = Math.min(left, rect.left);
+              top = Math.min(top, rect.top);
+              right = Math.max(right, rect.right);
+              bottom = Math.max(bottom, rect.bottom);
+            });
+            if (Number.isFinite(left)) {
+              center = { x: (left + right) / 2, y: (top + bottom) / 2 };
+            }
+          } catch {
+            center = null;
+          }
+        } else {
+          center = canvasRef.current?.getHandle()?.getObjectClientCenter(companionTargetId) ?? null;
+        }
+        if (center) {
+          const rect = shell.getBoundingClientRect();
+          const cx = center.x - rect.left;
+          const cy = center.y - rect.top;
+          const side: 'left' | 'right' = cx > rect.width - 170 ? 'left' : 'right';
+          const left = Math.max(
+            8,
+            Math.min(rect.width - 112, side === 'left' ? cx - 112 : cx + 28),
+          );
+          const top = Math.max(8, Math.min(rect.height - 132, cy - 68));
+          const previous = lastCompanionAnchorRef.current;
+          if (
+            !previous ||
+            Math.abs(left - previous.left) > 0.5 ||
+            Math.abs(top - previous.top) > 0.5
+          ) {
+            const next = { left: Math.round(left), top: Math.round(top), side };
+            lastCompanionAnchorRef.current = next;
+            setCompanionAnchor(next);
+          }
+        }
+      }
+      raf = window.requestAnimationFrame(update);
+    };
+    raf = window.requestAnimationFrame(update);
+    return () => window.cancelAnimationFrame(raf);
+  }, [showExplanationCompanion, companionTargetId, is3D, spec]);
 
   const commitSpec = useCallback((next: MathBoardSpec) => {
     specRef.current = next;
@@ -717,7 +800,13 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
     if (is3D || event.button !== 0 || toolRef.current !== 'select') return;
     const handle = canvasRef.current?.getHandle();
     const hitId = handle?.getObjectIdAtClientPoint(event.clientX, event.clientY);
-    if (!hitId) return;
+    if (!hitId) {
+      // JSXGraph only dispatches onSelect for foreground constructions; a
+      // pane click therefore needs an explicit clear so a selected point /
+      // line / circle can be dismissed before editing another object.
+      setSelectedId(null);
+      return;
+    }
     const hit = specRef.current.objects.find((o) => o.id === hitId);
     // Grid snapping is applied when a free point is dragged and released.
     // Show the preview only when this drag actually targets such a point.
@@ -1121,6 +1210,7 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
           </div>
         </aside>
         <div
+          ref={boardShellRef}
           className="relative flex-1 min-w-0 min-h-[260px] rounded-3xl border border-[var(--md-sys-color-outline-variant)] overflow-hidden bg-[var(--md-sys-color-surface-container-lowest)] shadow-sm"
           data-testid="mb-canvas-shell"
           onPointerDownCapture={handleCanvasPointerDown}
@@ -1238,6 +1328,25 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
               </button>
             </div>
           )}
+          {showExplanationCompanion && companionTargetId && companionAnchor && (
+            <div
+              className="no-print pointer-events-none absolute z-30 transition-[left,top] duration-300 ease-out"
+              data-testid="mb-companion"
+              data-companion-target={companionTargetId}
+              style={{ left: companionAnchor.left, top: companionAnchor.top }}
+            >
+              <CompanionAvatar
+                pose={focusPose}
+                isThinking={isThinking}
+                bubble={null}
+                hideBubble
+                draggable={false}
+                onOpenDrawer={() => setChatDrawerOpen(true)}
+                size="md"
+                bubbleSide={companionAnchor.side}
+              />
+            </div>
+          )}
         </div>
 
       </div>
@@ -1343,22 +1452,6 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
           onLoadDemo={loadDemo}
           onClear={clearBoard}
         />
-      )}
-      {showExplanationCompanion && (
-        <div
-          className={`no-print pointer-events-none absolute z-30 transition-all duration-500 ${
-            stepMode ? 'bottom-24 right-3 md:right-10' : 'bottom-6 right-3 md:right-10'
-          }`}
-          data-testid="mb-companion"
-        >
-          <CompanionAvatar
-            pose={focusPose}
-            isThinking={isThinking}
-            bubble={focusBubble}
-            onOpenDrawer={() => setChatDrawerOpen(true)}
-            size={stepMode ? 'lg' : 'md'}
-          />
-        </div>
       )}
     </div>
   );

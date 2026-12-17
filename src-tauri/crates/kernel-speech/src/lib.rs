@@ -243,6 +243,60 @@ impl SpeechService {
         self.config.read().await.clone()
     }
 
+    /// Cached voice clips for exact TTS request texts (no network / no synthesis).
+    /// Used by notebook export so generated narration audio can travel with the
+    /// notebook without pulling in unrelated cache entries from other notebooks.
+    pub async fn cached_tts_for_texts(
+        &self,
+        texts: &[String],
+    ) -> Vec<(String, String, Vec<u8>)> {
+        let cfg = self.config.read().await.clone();
+        let voice = cfg.tts_voice.as_str();
+        let provider_tag = match cfg.tts_provider {
+            SpeechProviderKind::DeepseekOfficial => "deepseek-official",
+            SpeechProviderKind::LocalApi => "local-api",
+            SpeechProviderKind::EdgeTts => "edge-tts",
+            SpeechProviderKind::System => "system",
+        };
+        let default_mime = match cfg.tts_provider {
+            SpeechProviderKind::EdgeTts => "audio/mpeg",
+            _ => "audio/wav",
+        };
+        let mut seen = std::collections::HashSet::new();
+        let mut out = Vec::new();
+        for text in texts {
+            let clean = text.trim();
+            if clean.is_empty() {
+                continue;
+            }
+            let mut hasher = Sha256::new();
+            hasher.update(provider_tag.as_bytes());
+            hasher.update(voice.as_bytes());
+            hasher.update(cfg.local_tts_model.as_bytes());
+            hasher.update(clean.as_bytes());
+            let key = format!("{:x}", hasher.finalize());
+            if !seen.insert(key.clone()) {
+                continue;
+            }
+            let Ok(bytes) = std::fs::read(self.cache_root.join("tts").join(format!("{key}.bin")))
+            else {
+                continue;
+            };
+            if bytes.is_empty() {
+                continue;
+            }
+            let mime = std::fs::read_to_string(
+                self.cache_root.join("tts").join(format!("{key}.mime")),
+            )
+            .ok()
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| default_mime.to_string());
+            out.push((key, mime, bytes));
+        }
+        out
+    }
+
     pub async fn update_config(&self, cfg: SpeechConfig) {
         if let Some(parent) = self.config_path.parent() {
             let _ = std::fs::create_dir_all(parent);

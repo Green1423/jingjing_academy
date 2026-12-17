@@ -4,9 +4,9 @@ import type { MindmapNode } from '@/types/models';
 import { findNode, findParentId, updateNodeInTree } from './treeOperations';
 
 export interface MindmapEditing {
-  selectedId: string;
-  setSelectedId: (id: string) => void;
-  selectedNode: MindmapNode;
+  selectedId: string | null;
+  setSelectedId: (id: string | null) => void;
+  selectedNode: MindmapNode | null;
   handleAddChild: (parentId: string) => void;
   handleAddSibling: (nodeId: string) => void;
   handleToggleCollapse: (nodeId: string) => void;
@@ -24,9 +24,9 @@ export function useMindmapEditing(root: MindmapNode): MindmapEditing {
     setSelectedMindmapNodeId,
   } = useAcademyStore();
 
-  const [selectedId, setSelectedIdState] = useState<string>(root.id);
+  const [selectedId, setSelectedIdState] = useState<string | null>(root.id);
   const setSelectedId = useCallback(
-    (id: string) => {
+    (id: string | null) => {
       setSelectedIdState(id);
       setSelectedMindmapNodeId(id);
     },
@@ -41,7 +41,7 @@ export function useMindmapEditing(root: MindmapNode): MindmapEditing {
   }, [selectedMindmapNodeId, selectedId, root]);
 
   const selectedNode = useMemo(
-    () => findNode(root, selectedId) ?? root,
+    () => (selectedId ? findNode(root, selectedId) ?? root : null),
     [root, selectedId],
   );
 

@@ -158,7 +158,7 @@ export const Sidebar: React.FC = () => {
               closeIfMobile();
             }}
             className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-full text-jj-13-5 text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)] transition-colors"
-            title="从 .jingjing-notebook.json 导入为一本新笔记本"
+      title="从新版 .jingjing-notebook.zip（v3）导入为一本新笔记本"
           >
             <Download className="w-4 h-4" />
             <span>导入笔记本</span>

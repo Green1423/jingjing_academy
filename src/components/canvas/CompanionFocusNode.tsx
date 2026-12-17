@@ -8,7 +8,8 @@ export const CompanionFocusNode: React.FC<NodeProps<CompanionFocusFlowNode>> = (
     <CompanionAvatar
       pose={data.pose}
       isThinking={data.isThinking}
-      bubble={data.bubble}
+      bubble={null}
+      hideBubble
       onOpenDrawer={data.onOpenDrawer}
       size={data.stepMode ? 'lg' : 'md'}
       bubbleSide="right"

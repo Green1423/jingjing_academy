@@ -43,7 +43,7 @@ export function ContextMenuContent({ target, controller }: ContextMenuContentPro
     duplicateSlideAt,
     deleteSlideAt,
     openSessionFile,
-    deleteNote,
+    deleteSessionFileFromMenu,
     jumpToStepFromMenu,
     toggleCanvasEdgeHighlight,
     deleteCanvasEdge,
@@ -193,7 +193,7 @@ export function ContextMenuContent({ target, controller }: ContextMenuContentPro
           onClose={closeMenu}
           showToast={store.showToast}
           openFile={openSessionFile}
-          deleteNote={deleteNote}
+          deleteFile={deleteSessionFileFromMenu}
         />
       );
 

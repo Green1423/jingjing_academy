@@ -35,7 +35,7 @@ interface MenuProps {
 interface SessionFileMenuProps extends MenuProps {
   target: SessionFileTarget;
   openFile: (target: SessionFileTarget) => void;
-  deleteNote: (noteId: string) => void;
+  deleteFile: (target: SessionFileTarget) => void;
 }
 
 export function SessionFileMenuItems({
@@ -43,7 +43,7 @@ export function SessionFileMenuItems({
   onClose,
   showToast,
   openFile,
-  deleteNote,
+  deleteFile,
 }: SessionFileMenuProps) {
   return (
     <>
@@ -67,21 +67,17 @@ export function SessionFileMenuItems({
       >
         复制文件名
       </ContextMenuItem>
-      {target.noteId && (
-        <>
-          <ContextMenuSeparator />
-          <ContextMenuItem
-            icon={<Trash2 className="w-3.5 h-3.5 shrink-0" />}
-            tone="danger"
-            onClick={() => {
-              if (target.noteId) deleteNote(target.noteId);
-              onClose();
-            }}
-          >
-            删除这篇笔记…
-          </ContextMenuItem>
-        </>
-      )}
+      <ContextMenuSeparator />
+      <ContextMenuItem
+        icon={<Trash2 className="w-3.5 h-3.5 shrink-0" />}
+        tone="danger"
+        onClick={() => {
+          deleteFile(target);
+          onClose();
+        }}
+      >
+        删除这个文件…
+      </ContextMenuItem>
     </>
   );
 }

@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { ChatDrawer } from '@/components/ChatDrawer';
-import { StepControlBar } from '@/components/StepControlBar';
+import { StageFooter } from '@/components/StageFooter';
 import { StepAutoController } from '@/components/StepAutoController';
 import { StepBranchSwitcher } from '@/components/StepBranchSwitcher';
 import { InlineMath, MathMarkdown } from '@/components/MathMarkdown';
@@ -613,10 +613,11 @@ export const SessionView: React.FC = () => {
       )}
 
       <main
-        className={`flex-1 min-w-0 h-full relative overflow-hidden ${
-          mobileSessionPane === 'chat' ? 'hidden md:block' : 'block'
+        className={`flex-1 min-w-0 h-full relative overflow-hidden flex flex-col ${
+          mobileSessionPane === 'chat' ? 'hidden md:flex' : 'flex'
         }`}
       >
+        <div className="relative flex-1 min-h-0 min-w-0 overflow-hidden">
         <Suspense fallback={<StageLoadingFallback />}>
           {activeStage === 'canvas' && <CanvasWorkspace key={activeSessionId ?? 'none'} />}
           {activeStage === 'mindmap' && <MindmapView key={activeSessionId ?? 'none'} />}
@@ -645,11 +646,12 @@ export const SessionView: React.FC = () => {
             />
           </button>
         )}
+        </div>
 
         {activeStage !== 'flashcard' && (
           <>
             <StepAutoController />
-            <StepControlBar />
+            <StageFooter />
           </>
         )}
       </main>

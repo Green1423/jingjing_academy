@@ -5,7 +5,7 @@ import { updateNodeInTree } from './treeOperations';
 
 export interface MindmapInspectorProps {
   rootId: string;
-  selectedNode: MindmapNode;
+  selectedNode: MindmapNode | null;
   onSelectNode: (id: string) => void;
   onDeleteNode: (nodeId: string) => void;
   onAddChild: (parentId: string) => void;
@@ -21,9 +21,20 @@ export const MindmapInspector: React.FC<MindmapInspectorProps> = ({
   onAddChild,
   onAddSibling,
   mutateDocument,
-}) => (
-  /* Right Node Inspector */
-  <div className="no-print flex w-full md:w-76 shrink-0 flex-col p-3 md:p-4 gap-3 bg-[var(--md-sys-color-surface-container-low)] border-t md:border-t-0 md:border-l border-[var(--md-sys-color-outline-variant)] max-h-[40%] md:max-h-none overflow-y-auto">
+}) => {
+  if (!selectedNode) {
+    return (
+      <div className="no-print flex w-full md:w-76 shrink-0 flex-col p-4 bg-[var(--md-sys-color-surface-container-low)] border-t md:border-t-0 md:border-l border-[var(--md-sys-color-outline-variant)]">
+        <div className="rounded-2xl border border-dashed border-[var(--md-sys-color-outline-variant)] p-4 text-xs leading-relaxed text-[var(--md-sys-color-on-surface-variant)]">
+          <div className="font-semibold text-[var(--md-sys-color-on-surface)]">未选择节点</div>
+          <p className="mt-1">点击任意节点查看和编辑属性；点击画布空白处取消选择。</p>
+        </div>
+      </div>
+    );
+  }
+  return (
+    /* Right Node Inspector */
+    <div className="no-print flex w-full md:w-76 shrink-0 flex-col p-3 md:p-4 gap-3 bg-[var(--md-sys-color-surface-container-low)] border-t md:border-t-0 md:border-l border-[var(--md-sys-color-outline-variant)] max-h-[40%] md:max-h-none overflow-y-auto">
     <div className="flex items-center justify-between">
       <span className="text-xs font-semibold text-[var(--md-sys-color-on-surface)]">
         节点属性
@@ -167,5 +178,6 @@ export const MindmapInspector: React.FC<MindmapInspectorProps> = ({
       <code className="px-1 rounded bg-white/8">Enter</code> 添加同级 ·{' '}
       <code className="px-1 rounded bg-white/8">Delete</code> 删除
     </div>
-  </div>
-);
+    </div>
+  );
+};

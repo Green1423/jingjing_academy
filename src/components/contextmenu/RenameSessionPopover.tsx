@@ -23,7 +23,7 @@ export function RenameSessionPopover({
         setSession(null);
       }}
       style={{ left: session.x, top: session.y }}
-      className="no-print fixed z-[95] w-[280px] p-3 rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-primary)]/45 shadow-2xl space-y-2.5"
+      className="no-print ui-motion-pop fixed z-[95] w-[280px] p-3 rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-primary)]/45 shadow-2xl space-y-2.5"
     >
       <div className="flex items-center justify-between text-xs font-semibold">
         <span>重命名学习会话</span>

@@ -10,7 +10,8 @@ export const MindmapCompanionFocusNode: React.FC<NodeProps<Node<CompanionFocusNo
     <CompanionAvatar
       pose={data.pose}
       isThinking={data.isThinking}
-      bubble={data.bubble}
+      bubble={null}
+      hideBubble
       onOpenDrawer={data.onOpenDrawer}
       size={data.stepMode ? 'lg' : 'md'}
       bubbleSide={data.bubbleSide ?? 'right'}

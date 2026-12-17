@@ -2033,6 +2033,25 @@ mod tests {
             let mut a = leaf("mm-a", "节点 A");
             a.children = vec![leaf("mm-a1", "节点 A1")];
             doc.mindmap.root.children = vec![a, leaf("mm-b", "节点 B")];
+            doc.steps = vec![StepSnapshot {
+                step_index: 1,
+                summary: "移动前快照".into(),
+                canvas_rev: 1,
+                cards: vec![],
+                edges: vec![],
+                focus: FocusState {
+                    target_card_id: Some("mm-a".into()),
+                    pose: CompanionPose::Explaining,
+                    bubble: Some("移动前快照".into()),
+                    highlighted_edge_id: None,
+                    handover: false,
+                },
+                is_final: false,
+                next_suggestions: vec![],
+                created_at: chrono::Utc::now(),
+                math_board: None,
+                mindmap: Some(doc.mindmap.clone()),
+            }];
         }
         let engine = ToolEngine::default();
         let moved = engine
@@ -2052,6 +2071,36 @@ mod tests {
             assert_eq!(b.children.len(), 1);
             assert_eq!(b.children[0].id, "mm-a");
             assert_eq!(b.children[0].children[0].id, "mm-a1");
+            assert_eq!(
+                doc.steps[0]
+                    .mindmap
+                    .as_ref()
+                    .unwrap()
+                    .root
+                    .children[0]
+                    .children[0]
+                    .id,
+                "mm-a"
+            );
+        }
+
+        // Editing an existing node's text is also mirrored into its Step
+        // snapshots, otherwise a later jumpToStep would restore the old text.
+        let renamed = engine
+            .execute_one(
+                "tc-mm-rename-sync",
+                "mindmap_upsert_node",
+                r#"{"parentId":"mm-root","id":"mm-b","text":"节点 B（改）","note":"新备注"}"#,
+                &ctx,
+            )
+            .await;
+        assert!(!renamed.is_error, "{}", renamed.content);
+        {
+            let doc = ctx.document.read().await;
+            let snap_b = &doc.steps[0].mindmap.as_ref().unwrap().root.children[0];
+            assert_eq!(snap_b.text, "节点 B（改）");
+            assert_eq!(snap_b.note.as_deref(), Some("新备注"));
+            assert_eq!(snap_b.children[0].id, "mm-a");
         }
 
         let cycle = engine
@@ -2101,6 +2150,10 @@ mod tests {
             let b = &doc.mindmap.root.children[0];
             assert_eq!(b.id, "mm-b");
             assert!(b.children.is_empty());
+            let snap = doc.steps[0].mindmap.as_ref().unwrap();
+            assert_eq!(snap.root.children.len(), 1);
+            assert!(snap.root.children[0].children.is_empty());
+            assert!(doc.steps[0].focus.target_card_id.is_none());
             assert!(doc.revision > 0);
         }
         assert!(ctx.current_focus.read().await.target_card_id.is_none());

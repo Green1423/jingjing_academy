@@ -237,6 +237,13 @@ moveMindmapNode: (nodeId: string, newParentId: string) => boolean;
   ) => void;
   selectSessionNote: (noteId: string) => void;
   deleteSessionNote: (noteId: string) => void;
+  /** Delete a session file (stage, note or exam). Returns false when missing or busy. */
+  deleteSessionFile: (file: {
+    kind: 'canvas' | 'math' | 'mindmap' | 'slide' | 'flashcard' | 'note' | 'exam';
+    noteId?: string | null;
+    paperId?: string | null;
+    fileName?: string;
+  }) => boolean;
   openCreateModal: (tab?: 'menu' | 'canvas' | 'mindmap' | 'note' | 'math' | 'import' | 'photo') => void;
   closeCreateModal: () => void;
   createNotesFromPhotos: (args: {

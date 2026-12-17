@@ -200,13 +200,21 @@ export function useAppContextMenuController() {
     current.switchSessionArtifact(target.fileKind);
   };
 
-  const deleteNote = (noteId: string) => {
+  const deleteSessionFileFromMenu = (target: SessionFileTarget) => {
     const current = useAcademyStore.getState();
-    const note = (current.doc.notes ?? []).find((item) => item.id === noteId);
-    if (!note) return;
-    if (!window.confirm(`删除笔记「${note.fileName}」？此操作不可撤销。`)) return;
-    current.deleteSessionNote(noteId);
-    current.showToast(`已删除笔记「${note.fileName}」`);
+    if (
+      !window.confirm(
+        `删除${target.label || '文件'}「${target.fileName}」？\n只清除这个文件的内容，其他文件与聊天记录保留；此操作不可撤销。`,
+      )
+    ) {
+      return;
+    }
+    current.deleteSessionFile({
+      kind: target.fileKind,
+      noteId: target.noteId,
+      paperId: target.paperId,
+      fileName: target.fileName,
+    });
   };
 
   const jumpToStepFromMenu = async (stepIndex: number) => {
@@ -376,7 +384,7 @@ export function useAppContextMenuController() {
     duplicateSlideAt,
     deleteSlideAt,
     openSessionFile,
-    deleteNote,
+    deleteSessionFileFromMenu,
     jumpToStepFromMenu,
     toggleCanvasEdgeHighlight,
     deleteCanvasEdge,

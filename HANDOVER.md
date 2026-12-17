@@ -1,7 +1,7 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：1.1.4-alpha（`package.json` / `tauri.conf.json` / Cargo workspace / `Cargo.lock` 一致；接手基线版本 0.1.11）
-> 生成日期：2026-12-15；最近更新：2026-12-17（§37：1.1.4-alpha Step 单节点护栏、移动/删除编辑工具、右键补充；§36：1.1.3-alpha 逐文件 Step 与导图 ID）
+> 当前版本：1.1.5-alpha（`package.json` / `tauri.conf.json` / Cargo workspace / `Cargo.lock` 一致；接手基线版本 0.1.11）
+> 生成日期：2026-12-15；最近更新：2026-12-17（§38：1.1.5-alpha 导图讲解坞、编辑同步 Step、文件删除与全局动效；§37：1.1.4-alpha Step 单节点护栏、移动/删除编辑工具、右键补充；§36：1.1.3-alpha 逐文件 Step 与导图 ID）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
 > 依据：源码通读 + 本机实际构建/测试验证；未做真机 UI、Android 安装包和真实模型调用的端到端验证。
@@ -1904,6 +1904,109 @@ cargo +stable-x86_64-pc-windows-gnu test --workspace --locked
 - 重排/删除后不自动清理旧 Step 的 `mindmap` 快照中的已删除节点：旧快照是历史证据，可能仍含被删节点；当前导图 view 以当前树为准。`mindmap_delete_node` 不删除 canvas 卡片或 pin 标签。节点移动工具仅支持父节点改变（index 可选同父排序），不支持把节点提升为另一个图的根。
 - Right click 矩阵只覆盖应用的主对象，不覆盖 e.g. 任意设置项、统计柱、字体选择菜单；3D数学画板对象专属菜单仍缺；移动节点选择器为上下文内弹窗（Esc/外点/取消关闭），但真机触屏长按未重新验证。
 - 默认 `cargo fmt` 组件未安装未运行 formatter；沿用 1.1.3 的字体/颜色 tokens。最终器件哈希与平板安装证据见 §37.4 回填 / README。
+## 38. 1.1.5-alpha：导图讲解坞 / 编辑同步 Step / 文件删除 / 全 UI 动效（2026-12-17）
+
+### 38.1 用户复现的三组问题与根因
+
+- **鲸鱼娘/泡泡压节点**：1.1.4 的 `buildMindmapGraph` 把 `__mm-companion-focus__` 作为 ReactFlow 节点，位置固定在 `chosenFocus.x + 355`（左支 `-135`）`y - 14`，气泡 390px 宽。导图是双向树，焦点节点旁边必然有兄弟/子节点；固定偏移的 ReactFlow 节点（`zIndex:90`）会盖住它们。画布可以拖拽缩放，但鲸鱼是图内容的一部分，无法用普通 fitView padding 避免。截图 19:11 那一屏就是气泡覆盖子节点/兄弟节点。
+- **改节点后点 Step 被覆盖**：1.1.4 新加的 `StepSnapshot.mindmap` 在 `jumpToStep` 会用旧的整树快照替换 `doc.mindmap`。但只有 commit/handover 会更新快照；用户改标题/备注/掌握状态、`moveMindmapNode`、`deleteMindmapNode` 只改当前 `doc.mindmap`，模型侧 `mindmap_upsert_node` 更新已有节点、`mindmap_move_node`、`mindmap_delete_node` 也一样。于是 Step 旧快照仍保存旧树/旧文字——这就是“修改节点工具没有同步 Step，且用一次 Step 就覆盖刚刚的修改”。它不是 JS 快照深拷贝或 race，是缺了编辑传播。
+- **文件不能删**：`SessionArtifactsBar` 右键只有笔记有“删除这篇笔记…”，canvas/mindmap/slide/flashcard/math/exam 均不能删；`SessionArtifactDescriptor` 是从 `launchedStage`、`activeStage` 与 stageData 内容派生的，单纯清空内容还会被消息标记重新显示成空文件（幽灵条目）。
+
+### 38.2 最终方案：统一底部 StageFooter（Step 在上、讲稿在下）+ 跟随焦点的鲸鱼指示
+
+- 用户最终要求是：**① 讲稿文字固定在下方同一位置，鲸鱼去焦点对象旁指指点点（不能固定一处）；② 讲稿栏与 Step 栏融合成底部 footer，顶部一行是 Step 栏，下面一行是讲稿**。1.1.5 中途的顶部 `mindmap-narration-dock` 和后续独立的底部绝对定位 dock 均已删除；代码/产物以本节为准。
+- **`SessionView` 底部 footer**：main 改为 `flex flex-col`，内层 stage wrapper `relative flex-1 min-h-0 min-w-0 overflow-hidden` 装各舞台/idle whale，之后（`activeStage !== 'flashcard'`）渲染 `StepAutoController` + 新 `src/components/StageFooter.tsx`。`StageFooter` 是 normal-flow `<footer data-testid="stage-footer">`（`w-full shrink-0 flex flex-col items-center gap-2 border-t px-2 md:px-4 py-2 md:py-3 z-[60]`，根背景 `surface-container-lowest/95`），`flex:1` 舞台让出高度，footer 下方不留空白。关键：main 的显示类必须保持 md:flex/flex（不能保留旧的 md:block/block 覆盖 flex）。fullscreen SlidePresentOverlay 是 fixed inset-0 z-40，footer z60 在其上方，仍显示同一 footer。
+- **`StageFooter` 内顺序**：`<StepControlBar embedded />` 在上（`data-testid="step-control-bar"`，根为 `relative flex w-full flex-col items-center gap-2 pointer-events-auto`），`<NarrationDock bubble={focusBubble} isThinking={isThinking} pending={Boolean(pendingQuestion)} />` 在下。`StepControlBar` 仍保留 `embedded=false` 的旧 absolute 模式（未在 SessionView 用），无按钮/行为变更。`NarrationDock` 不再自己 absolute/带 bottom：根 `no-print ui-motion-pop w-[min(780px,100%)] pointer-events-auto`，自身内容与旧 CompanionAvatar 的 72 字分页、朗读、自动跟读、Thinking、AskUser 卡片、non-Step 自动朗读一致；`StageFooter` 读 store 决定显示（!stepMode && !hasSocratic && no narration -> null）。Canvas/Mindmap/Math/Slide 各自不再渲染 NarrationDock（imports 移除），因此全 UI 只有一份讲稿；SlideStage/SlidePresentOverlay 不再需要 focusBubble/hasPendingQuestion props（已从 interface 和 SlideEditorView 调用移除）。
+- **鲸鱼只做焦点 pointer**：`CompanionAvatar` 的 hideBubble 分支有一个 primary 小三角，`bubbleSide=left` 时在右侧、right 时在左侧；三个 stage 调用 `bubble={null}` + `hideBubble`（无文字）。`CanvasOverlays` 不再有 `!activeFocusCard` 的右下角 CompanionAvatar fallback；Canvas 的 `companionFocus` ReactFlow node 仍在 activeFocusCard 右侧 ~12px，随 focus/pan/zoom。Mindmap 恢复 `__mm-companion-focus__` whale-only node：左支 x-94/side left，右支 x+340/side right，y-10；jumpToStep 改 focus 后节点重建位置。MathBoardView：`boardShellRef` 包 mb-canvas-shell；2D engine 新 handle `getObjectClientCenter(id)`（rendNode/glider DOM bounds 中心）；3D 用 shell 内 `[data-mb3d-object="<id>"]` bounds；rAF 循环用 `lastCompanionAnchorRef`（位移>0.5px 才 setState，依赖 show/target/is3D/spec）把 `data-testid="mb-companion"` whale 放对象右 28px 或放不下时左 112px并夹在 shell 内，`data-companion-target` 可测；无 target 时不显示 whale（只保底部讲稿）。Slide 的 SlideCompanionSprite 仍随 focusedBlock 在 1920×1080 内，自带 ping 指示点。
+- **验证**：`.tmp/edit-sync-115-regression.mjs` 14/14——StageFooter（含 step-control-bar）在 flow 下方；`footer.contains(stepBar)`、`footer.contains(dock)`；`stepBottom <= dockTop+2`（Step 在上，讲稿在下）；`dockBottom <= footerBottom+2`；flow 高度仍 >200；dock 文案正确，companionFocus 恰 1 个且无 bubble 文案，whale 中心在 mm-b 旁(dx -87,dy 4)，jumpToStep(1) 后到 mm-a 旁；其余 Step 菜单/同步/删除/选择/动效断言全 pass，pageErrors=[]。`.tmp/math-narration-115.mjs` pass：StageFooter 含 step/dock、stepBottom 508 < dockTop 516；math 2D 底部讲稿，pointer p-A→p-B 位移 575×102px，dockBottom 570<footerBottom 582，pageErrors=[]。截图 `.tmp/mindmap-dock-115.png`、`.tmp/math-narration-115.png`。
+- 宽度/移动端：footer full width，inner NarrationDock max 780/100%，px 2→4；窄屏 3D 小块此前已知边界保持。StepControlBar 原有 overflow-x-auto 还在；`overflow-x-auto` 的滚动条按新缩进样式显示。
+### 38.3 修复：编辑既有节点同步所有相关 Step 快照
+
+- **前端**：`src/utils/mindmapStepSync.ts::syncMindmapEditToSteps(before, after, steps, activeStepIndex)`。`documentActions.mutateDocument` 仅在 `updated.mindmap !== prev.mindmap` 时调用它：先把所有 Step 的旧快照深拷贝，按 before/after 节点映射：
+  1. before 有、after 没有的节点 id → 从每个含它的快照 `detachNode`（整棵快照当时的子树）；若快照 focus.targetCardId 属于被删节点或已不在树中，则清空 targetCardId。
+  2. 两边都有的节点且 `text/note/mastery/collapsed/imageUrl` 发生变化的字段 → 更新每个含该 id 的快照节点（保留该 Step 时点自己的 children）。
+  3. 两边都有但父 id 改变的节点 → 在含该节点且含新父的快照里先 detach 再按 after 的 index（夹到末尾）插入；若新父在快照里是它的后代则跳过防环。
+  4. after 新增节点（before 不存在）不写进旧 Step；当前 `activeStepIndex` 的 Step 最后整树重置为 after（含新增节点），所以当前 Step 的修改始终有最新视图。
+  5. 旧快照 `mindmap` 为 null（1.1.3 及以前）时除 active 快照（置为当前树）外不碰，不凭空污染/重建旧数据。
+- **Rust**（模型工具路径）：`dispatch_canvas.rs` 的 `sync_step_node_text`（仅 `mindmap_upsert_node` 更新已存在节点时，写等值 text/note）、`sync_step_node_move`（整树快照中同名节点的移父）、`sync_step_node_delete`（删同名子树并清失效 focus）。调用点：upsert 成功 existing 分支、move 成功 `doc.revision+=1` 前、delete 成功清焦点后。新增节点仍只由后续 `commit_step` 保存新快照，不写旧 Step。
+- 结果：手动标题/备注/掌握状态、Inspector 直接 `mutateDocument`、右键移动/删除、二次确认删除、AI 的 `mindmap_upsert_node`/`mindmap_move_node`/`mindmap_delete_node` 路径均同步；`jumpToStep` 回放不再恢复旧文字/旧父/已删节点。工具仍不占新增配额；undo/redo 整份文档包含同步后的 steps，撤销会回到编辑前（含旧快照）；`activeStepIndex` 不存在时不额外写 active 快照。
+- 边界：跨 Step 删除是“内容删除”，会从所有历史快照删掉该节点；新增节点只进当前 Step，不会被追溯写进已存在的旧 Step。模型直接手改 `steps` 或导入旧文档不走该 diff，需 `normalizeDoc` 或后续编辑触发。
+
+### 38.4 修复：所有会话文件可删
+
+- 新 store action `deleteSessionFile({kind:'canvas'|'mindmap'|'slide'|'flashcard'|'math'|'note'|'exam', noteId?, paperId?, fileName?})`（`src/store/actions/sessionActions.ts`，调用 `deleteSessionNote` 处理 note）。`isRunning`/`isThinking` 时拒绝并 toast，避免改文件与生成/预取竞态。
+- 文件条右键 `SessionFileMenuItems` 对所有 kind 渲染同一个 `删除这个文件…`（danger，确认）；`useAppContextMenuController.deleteSessionFileFromMenu` 只在 confirm 后调用 store。原“删除这篇笔记…”路径删除，旧 ci 脚本的文案假设已更新。
+- stage 类型（canvas/mindmap/slide/flashcard/math）：
+  - 清当前顶层对应字段（canvas: cards/edges/pinTags/inkStrokes；mindmap: 空导图；slide: 空 deck；flashcard: null；math: 空 mathBoard），`stepHistories[stage]` 删除。
+  - 若它是 **activeStage**：`doc.steps=[]`，更新 session 的 `activeStage='none'`、`teachingMode='general-chat'`，清 `stepMode/activeStepIndex/focus*/lesson*/stepCandidate/auto*`，之后 `selectSessionNote` + `switchSessionArtifact` 到下一个仍存在的非 exam 文件（实际 seed 默认有 slide，所以测试里删导图自动开 slide）；没有下一个则 `activeTab='canvas'`、`mobileSessionPane='chat'`，写回 viewState 并保存。
+  - 所有同 session 消息中的 `launchedStage===stage` 改为 `undefined`，防止 `collectSessionArtifacts` 把已删文件重新派生成幽灵；聊天正文保留。
+  - 非 active stage：只清该 stage 数据与 `stepHistories[stage]`，activeStage/doc.steps 保持不动；不会影响其他文件或当前 Step/焦点。
+- note：沿用 `deleteSessionNote`（最后一条且 active 返回对话，已有行为），不再有自己的文件菜单专属分支。exam：从 `doc.examPapers` 过滤，迁移旧 `doc.examPaper` id 同时置 null，若 `selectedExamPaperId` 是该试卷则置 null。两这均保留聊天与其它文件。
+- 没有新增 tombstone 字段；删 stage 通过清数据+清消息 launchedStage 达成“无幽灵”，再次通过 AI open_stage 重新打开会正常创建新文件。
+
+### 38.5 全 UI 动效层（共享、低侵入）
+
+- `src/styles/index.css` 追加 `uiViewIn`（view enter，6px+scale）、`uiPopIn`（弹层/菜单，6px+scale）、`uiRiseIn`（stagger）。`.ui-view-enter` 加在 `App` 按 `viewMode` 键控的主内容容器；`.ui-motion-pop` 加在 `AppContextMenu`、移动节点选择器、文本提问 popover、重命名 popover；`SessionArtifactsBar` 文件列表加 `.ui-stagger`（30ms 递增，前 8 个）。
+- 全局 @media `prefers-reduced-motion: no-preference`：所有 `button:not(:disabled)`、`a[href]`、`summary`、role=button 用 160ms 的 color/bg/border/box-shadow/opacity/transform 过渡，按下 scale .97（60ms）；input/textarea/select 过渡 + focus-visible 2px primary-container 环；`[role=dialog]/[aria-modal]/[role=menu]/[role=listbox]` 用 uiPopIn；ReactFlow node filter 180ms。
+- `prefers-reduced-motion: reduce` 下全局把 animation/transition 压为 0.001ms 且 iteration-count 1，也关闭 scroll-behavior。旧 `animate-fade-in-up`、`animate-shimmer-bar` 与 Slide/Math/Flashcard 自有动画不变。
+- 边界：不是给每个控件各写一套动画，而是统一 shared motion tokens；动效不改变布局、不参与导出/打印/截图；未为 ReactFlow 边/节点做逐节点入场。
+
+### 38.6 测试、验证与产物
+
+- **代码/单测**：`pnpm build` 通过（仅既有 chunk size 警告）；`cargo check --workspace --locked --tests` **0 warning**；`cargo test --workspace --locked` **160 passed / 0 failed / 2 ignored**。其中重写的 `notebook_transfer_tests` **5 passed**：v3 结构/真实 `.canvas/.mindmap/.slides`/messages/`files/notes`/附件/audio 的 roundtrip、旧 v2/损坏包拒绝、host 路径不外泄、失败导入回滚、ZIP 条目/大小边界。
+- `.tmp/edit-sync-115-regression.mjs`：**14/14**，`pageErrors=[]`：最终 `SessionView` main 为 flex-col，`StageFooter` 在 flow 下方，`footer.contains(stepBar)`、`footer.contains(dock)`、`stepBottom<=dockTop+2`（Step 行在上）、`dockBottom<=footerBottom+2`（讲稿在下）、flow 仍 >200 高；`companionFocus` 恰 1 个、whale 无 bubble 文字、whale 中心在焦点 mm-b 旁（dx −87,dy 4），jumpToStep(1) 后到 mm-a 旁；Step 控制栏已无“上一步快照/打断提问”且“下一步”仍在；点击导图空白清空节点选择并显示“未选择节点”；共享动效与缩进滚动条样式（含 reduced-motion 压到 ~0.001ms）；Step 菜单编辑、移动选择器/subtree、拒环、Step 上移/删除、标题编辑同步 all Step 后 jumpToStep 仍保留、删除节点从快照删除且 jump 不恢复、删 active mindmap 清数据/steps/launchedStage 并自动切下一个文件、删 inactive note 保留 active slide。截图 `.tmp/mindmap-dock-115.png`。
+- `.tmp/math-narration-115.mjs`：通过。math 2D 两焦点 p-A/p-B、StageFooter 含 Step/dock、共享底部讲稿、`mb-companion` 位置随 focus 从 (686,447) 移到 (1196,345)、`data-companion-target` 同步且不含 bubble 文字；截图 `.tmp/math-narration-115.png`。最终框高：main 816、stage 683、footer 133，无 footer 后空白；DOM 量测见 `.tmp/math-narration-115.out.txt` 的 `LAYOUT_DEBUG`。
+- `.tmp/ctx-menu-114-regression.mjs`：8/8 通过（更新“删除这个文件…”文案）；`.tmp/ctx-menu-114-edge.mjs`：通过（脚本为先前同一源码基线轮次；本轮末段仅再改 export/kernel 与 footer 后未重跑右键脚本，核心 UI 回归 14/14 与 math test 已重跑）。
+- **Windows x64**：`pnpm tauri build --no-bundle` exit 0（最终含 `files/notes` 分组）；`release/win-ready-1.1.5-alpha/鲸鲸大学堂.exe` **50,620,531 bytes**, SHA-256 `76128C78E87809BBD71D5BF2F93A8CE6E654EB342E264E25727EF33502C0F5B5`，目录再次设 Medium integrity；`release/鲸鲸大学堂_1.1.5-alpha_x64_portable.zip` **19,642,728 bytes**, SHA-256 `2F3DF5DAE1904B959D1477146C33C7DF623BBF899C709DF98E15B58ECBDE85B5`（exe + WebView2Loader.dll + 使用说明.txt）。使用说明已写 VN 式 StageFooter、v3 导出和 `.md` 归入 `files/notes`。
+- **Android arm64**：`.tmp/build-android-115.ps1` 临时 crate-type 后 `pnpm tauri android build --target aarch64 --apk --ci` exit 0，最终已还原 `crate-type = ["rlib"]`；`release/鲸鲸大学堂_1.1.5-alpha_arm64.apk` **83,862,862 bytes**, SHA-256 `C3B68DB81FE8D8E76CC756107AF9EE555178AED447C6BC48B76A06BAFEC1767E`；`aapt dump badging` versionName **1.1.5-alpha** / versionCode **1001006**；apksigner 证书 SHA-256 `09:60:97:20:BE:96:FF:6A:3A:99:4D:C6:A7:E5:C3:97:8D:32:2F:3D:D2:93:A6:35:FE:ED:DD:00:C1:82:8C:75`（与 1.1.4-alpha 同签名 release keystore）。`adb devices` 本轮无连接设备，故未做 install -r/真机点击冒烟。
+- **Linux arm64**：WSL `JingjingBuild` 的 `.tmp/wsl-linux-build.sh`（rsync → pnpm install/build → `pnpm tauri build --target aarch64-unknown-linux-gnu --bundles deb --config tauri.linux-build.json`）exit 0，日志 `/root/jingjing-linux-115-v3final.log`；`release/JingjingAcademy_1.1.5-alpha_arm64.deb` **18,180,716 bytes**, SHA-256 `8832D6176C75D98E21C101A852F400D016E190D488E1AC88E089801E47FDB843`；`dpkg-deb -f` → Package jingjing-academy / Version 1.1.5-alpha / Architecture arm64。仅包构建校验，未 Linux 真机运行。
+- **真机增量**：本轮未连接 Android 设备、未启动 Windows GUI/真机 TTS/导入导出点击冒烟；导出导入以 Rust roundtrip 与结构测试为准。注意 `release/win-ready-1.1.5-alpha` 文件已设 Medium，但不要直接从 `release` 根低完整性地点运行 exe；按使用说明解压到普通目录或从该 ready 目录启动。
+
+### 38.7 追加的交互细节（同批完成）
+
+- **点击空白取消选择**：`MindmapView` 的 `onPaneClick` 同时 `setExpandedPinId(null)` 与 `setSelectedId(null)`；`useMindmapEditing` 的 selectedId/selectedNode 改为 nullable（store 原本就允许 `selectedMindmapNodeId: string | null`），显示真正“未选择节点”空态而不是回落根节点。`useMindmapShortcuts` 在无选择时只允许 undo/redo，不把 Tab/Enter/Delete 误作用到根。Canvas `onPaneClick` 本来清 `selectedCardId/selectedEdgeId`，Slide `SlideStage.onBackgroundClick` 本来清 `selectedBlockId`，3D mathboard `finishGesture` 点击空白本来 `onSelect(null)`；本轮补上 2D `MathBoardView.handleCanvasPointerDown` 在 select 工具且 `getObjectIdAtClientPoint` 返回 null 时 `setSelectedId(null)`。非 select 工具（点/线/多边形等）的空白点击仍按工具语义落点，不误清或取消。
+- **Step 控制栏去掉两按钮**：`StepControlBar.tsx` 删除“上一步快照”（`SkipBack` / `handlePrevStep`）和“打断提问”（`MessageCircleQuestion`、`askingInterrupt`、`branchQuestion`、`handleBranchAsk`、内联 `Step N.1 分支` form）。`sendStepFollowup` 仍用于苏格拉底式作答框和 completed 的延伸建议；时间轴圆点（含 context menu 跳快照）和对话抽屉仍在，未影响 `sendStepFollowup`/分支隔离/store API。去掉按钮后的多余 JSX 条件也一并清理（不再有 `askingInterrupt` 守卫）。
+- **滚动条视觉**：`index.css` 的 `::-webkit-scrollbar` 8px、track transparent + margin 4px、thumb 透明 border 2px + padding-box background + 999px 圆角（min 28px），hover 用 on-surface-variant、active 用 primary；`::-webkit-scrollbar-corner` transparent，`::-webkit-scrollbar-button` display:none。`@supports not selector(::-webkit-scrollbar)` 提供 Firefox `scrollbar-width: thin`；补齐 `.no-scrollbar`（原 TSX 引用了它但没有 CSS 定义：scrollbar-width none/-ms-overflow-style none/::-webkit-scrollbar display none）。只改视觉/命中，不改滚动容器高度或内容。
+- 回归方式：`.tmp/edit-sync-115-regression.mjs` 的新断言检查三个按钮计数、点击真实 ReactFlow 节点再点 pane 的 store `selectedMindmapNodeId` 从 `mm-b` → `null` + “未选择节点”可见、`getComputedStyle(.ui-view-enter).animationName` 为 uiViewIn、button transition 含 transform、thumb 规则 border/background-clip/radius、`emulateMedia({reducedMotion:'reduce'})` 后 duration ≈ 0.001ms。2D mathboard 的空白清除由源码/编译覆盖，未单独跑故意点空白的 Playwright 场景（已有 MathBoard 回归未重跑）。
+### 38.8 笔记本导出重设计：结构化 ZIP v3（无兼容层，取代 §18.6 的 v2）
+
+用户指出旧导出把整份 document 放进根部 `canvas.json`，看不到真正的 `.canvas` / `.slides`。现导出仍是 `.jingjing-notebook.zip`，但 `NOTEBOOK_BUNDLE_VERSION = 3`，内容按用途拆开（`notebook_export_bundle_with_voice`）：
+
+```
+manifest.json                         format/version=3/exportedAt + 会话索引 + counts
+home.json                            “首页”内容：id/title/revision/paperTheme/paperPattern、
+                                      topics/focusLessons/schedules/examPapers、sources（相对路径）、
+                                      active ids、conciergeMessages
+working.json                         活跃工作副本：cards/edges/mindmap/slideDeck/flashcardDeck、
+                                      notes/activeNoteId、steps/stepHistories/branches、pinTags/inkStrokes、mathBoard
+sessions/study/<sessionId>/
+  session.json                        id/title/teachingMode/activeStage/updatedAt/viewState、files/notes 索引、activeNoteId
+  messages.json                       笔记会话的全部 SessionMessage（含 timeline/launchedStage 等原字段）
+  steps.json                          activeStep 的完整 StepSnapshot[] + 每个非活动文件的 histories + branches
+  files/canvas/<name>.canvas          kind/cards/edges/pinTags/inkStrokes
+  files/mindmap/<name>.mindmap       MindmapDoc 原结构
+  files/slides/<name>.slides         SlideDeck 原结构
+  files/flashcards/<name>.flashcards 有闪卡时写 FlashcardDeck 原结构
+  files/math/<name>.mathboard        有数学板时写 MathBoardSpec 原结构
+  files/notes/<原文件名>.md                每个 MarkdownNote 的正文，与 .canvas 等一起归在 files/ 下（保留 id/fileName/updatedAt 到 session.json 的 notes 索引）
+sessions/concierge/<id>/
+  session.json                        id/title/isSystem/updatedAt
+  messages.json                       学习管家会话的全部消息
+attachments/
+  index.json                          file/originalPath/name/sizeBytes
+  files/<workspace-relative>          来源附件原文件（含 sources/…；只收 notebook workspace 内真实存在的文件）
+audio/
+  index.json                          file/key/mimeType/sizeBytes
+  files/<sha256>.mp3|wav|…             讲稿对应的本机已缓存 TTS 配音文件
+```
+
+- **首页/工作副本与会话分开**：home 是 Hub 首页层面的内容（主题、学习计划、重点课程、进度主题、试卷、资料索引），working 是 CanvasDocument 顶层活跃副本；每个学习会话有独立完整 `stageData`，因此消息、多文件、每文件 Step 与每个笔记文件都可分别读取。`study sessions` 的 `viewState`（Step 模式/焦点等）原样保存在 `session.json`；`conciergeSessions` 是学习管家历史，旧 flat `conciergeMessages` 保留在 home。
+- **真实舞台文件**：逐一写 `.canvas`、`.mindmap`、`.slides`，可选 `.flashcards` / `.mathboard`；不再只有内存里 stageData 或根目录 canvas.json。`files/notes/` 下是真 `.md`（不再把笔记目录单独隔离在 session 根下），`steps.json` 独立保存所有 Step 的完整快照（包括导图/数学/闪卡快照）及逐文件历史。`working.json` 为了无损失恢复顶层工作副本仍与活跃会话 stageData 有对应的冗余，但它是独立“当前工作区”文件，不是旧格式。
+- **附件 & 配音**：附件先走现有 `build_portable_export`（只留下 workspace 内存在的文件，剔除 host 绝对路径/越界/缺失路径），在新包内以 `attachments/files/<relative>` 写入，source.filePath 在导入后重定位到新 workspace。配音候选由 `collect_narration_tts_texts` 从每个 Step.focus.bubble、stepHistories 与 viewState.focusBubble 收集，按前端 `speakText` 同规则清洗并 96 字分片；新增 `SpeechService::cached_tts_for_texts` 仅命中 SHA-256 缓存的当前 provider/voice/model 与精确文本，**导出不发起任何 TTS 网络请求，也不打包不属于本笔记本的其他缓存**。命中则写 `audio/files/<hash>.<mp3/wav>` 并列出 index。导入将配音解到新 workspace 的 `voice/` 供留存；不注入全局语音缓存，也不在导出时伪造未生成的配音。
+- **导入严格 v3，没有兼容层**：`notebook_document_from_zip` 只读 v3 manifest/home/working/sessions 结构，要求 `.mindmap`、`.slides` 等文件存在；版本不是 3 时返回“不支持的笔记本导出版本 … 不提供旧版兼容导入”。旧 `notebook_document_from_bundle` 与 v2 的 `canvas.json-only` ZIP 代码已删除；`import_notebook_file` 遇到非 ZIP 直接报“旧版 JSON / 旧 canvas.json 包不再兼容”。前端 `api/kernel.ts` 的浏览器预览 fflate v2 导出/JSON 导入也删除（预览无附件/配音，明确提示需在桌面/平板应用导出或导入），文件选择器也不再显示旧版 JSON。保留 `store_imported_notebook` 的新建 id/不覆盖、source 重定位、失败回滚与安全边界。
+- **验证**：新增 `.tmp` 之外的 Rust `notebook_transfer_tests` 5 项全通过——v3 结构/索引/真实扩展名/消息/真实笔记/附件/配音 roundtrip、旧 v2 和损坏包拒绝、host 路径不外泄、失败导入回滚、ZIP 条目/大小边界。执行 `cargo test -p jingjing-academy notebook_transfer_tests --locked` → 5 passed；全量随后重跑记录见 §38.6（最终产物）。前端 `pnpm build` 通过。
+- 相关代码入口：`src-tauri/src/lib.rs` 的 `notebook_export_bundle_with_voice`、`notebook_document_from_zip`、`extract_bundle_files`；`src-tauri/crates/kernel-speech/src/lib.rs` 的 `cached_tts_for_texts`；`src/api/kernel.ts` 的 `exportNotebookToFile` / `importNotebookFromFile`。§18.6 的 v2 仅为历史记录，已被本节取代。
+
 ## 附录 A：Tauri 命令清单（52 个，`src-tauri/src/lib.rs`）
 
 - 认证/Provider（14）：`get_auth_status`、`set_api_key`、`set_dsh_compat`、`set_opencode_base_url`、`start_deepseek_sign_in`、`cancel_deepseek_sign_in`、`sign_out_deepseek`、`test_provider_connection`、`test_web_search`、`list_models`、`probe_provider_models`、`list_custom_providers`、`upsert_custom_provider`、`delete_custom_provider`

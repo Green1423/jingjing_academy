@@ -174,12 +174,20 @@ export const CompanionAvatar: React.FC<CompanionAvatarProps> = ({
           ? `translate3d(${focusManualOffset.dx}px, ${focusManualOffset.dy}px, 0)`
           : undefined,
       }}
-      className={`flex ${
+      className={`relative flex ${
         bubbleSide === 'right' ? 'flex-row' : 'flex-row-reverse'
       } items-end gap-2 md:gap-2.5 pointer-events-auto select-none max-w-[calc(100vw-24px)] ${
         dragging ? 'z-50' : ''
       }`}
     >
+      {hideBubble && (
+        <span
+          aria-hidden="true"
+          className={`pointer-events-none absolute bottom-10 h-3 w-3 rotate-45 rounded-sm bg-[var(--md-sys-color-primary)] shadow-sm animate-pulse ${
+            bubbleSide === 'left' ? 'right-0 translate-x-1/2' : 'left-0 -translate-x-1/2'
+          }`}
+        />
+      )}
       <div className="group relative flex flex-col items-center">
         <button
           type="button"

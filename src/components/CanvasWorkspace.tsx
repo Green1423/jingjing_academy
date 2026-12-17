@@ -385,13 +385,7 @@ const CanvasInner: React.FC = () => {
         resolveCanvasCapture={resolveCapture}
         onPinCreated={setExpandedPinId}
         stepMode={stepMode}
-        activeFocusCard={activeFocusCard}
-        focusPose={focusPose}
-        isThinking={isThinking}
-        focusBubble={focusBubble}
-        onOpenDrawer={() => setChatDrawerOpen(true)}
       />
-
       {chartToolActive && chartAnchor === null && (
         <div className="no-print pointer-events-none absolute bottom-5 left-1/2 z-30 flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-high)]/95 px-3 py-1.5 text-jj-11-5 text-[var(--md-sys-color-on-surface-variant)] shadow-lg backdrop-blur-md">
           <ChartColumnBig className="h-3.5 w-3.5 text-[var(--md-sys-color-primary)]" />

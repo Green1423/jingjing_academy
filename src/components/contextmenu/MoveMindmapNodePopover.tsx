@@ -67,7 +67,7 @@ export function MoveMindmapNodePopover({ node, onClose }: MoveMindmapNodePopover
       role="dialog"
       aria-label="移动导图节点"
       style={{ left: node.x, top: node.y }}
-      className="no-print fixed z-[95] w-[320px] max-w-[calc(100vw-1rem)] p-3 rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-primary)]/45 shadow-2xl space-y-2.5"
+      className="no-print ui-motion-pop fixed z-[95] w-[320px] max-w-[calc(100vw-1rem)] p-3 rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-primary)]/45 shadow-2xl space-y-2.5"
     >
       <div className="flex items-start justify-between gap-2 text-xs font-semibold">
         <div className="min-w-0">

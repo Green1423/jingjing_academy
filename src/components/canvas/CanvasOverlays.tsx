@@ -1,5 +1,4 @@
 import React, { type RefObject } from 'react';
-import { CompanionAvatar } from '@/components/CompanionAvatar';
 import { CanvasRulerOverlay, type RulerState } from '@/components/CanvasRulerOverlay';
 import { InkSvgOverlay, type InkToolConfig } from '@/components/InkAnnotationStudio';
 import {
@@ -7,7 +6,7 @@ import {
   type MarqueeRect,
   type ResolvedScreenshotAsk,
 } from '@/components/StageMarqueeOverlay';
-import type { CanvasCard, CompanionPose, InkStroke } from '@/types/models';
+import type { InkStroke } from '@/types/models';
 
 interface CanvasOverlaysProps {
   containerRef: RefObject<HTMLDivElement | null>;
@@ -20,17 +19,13 @@ interface CanvasOverlaysProps {
   resolveCanvasCapture: (rect: MarqueeRect, bounds: DOMRect) => ResolvedScreenshotAsk | null;
   onPinCreated: (pinId: string) => void;
   stepMode: boolean;
-  activeFocusCard: CanvasCard | null;
-  focusPose: CompanionPose;
-  isThinking: boolean;
-  focusBubble: string | null;
-  onOpenDrawer: () => void;
 }
 
 /**
  * Layers stacked above the React Flow viewport: handwriting ink, the movable
- * ruler, the screenshot marquee, the step spotlight veil and the floating
- * companion avatar used when no card is focused yet.
+ * ruler, the screenshot marquee and the Step spotlight veil. The narration
+ * text lives in the shared bottom NarrationDock; the whale pointer is a flow
+ * node positioned next to the focused card.
  */
 export const CanvasOverlays: React.FC<CanvasOverlaysProps> = ({
   containerRef,
@@ -43,11 +38,6 @@ export const CanvasOverlays: React.FC<CanvasOverlaysProps> = ({
   resolveCanvasCapture,
   onPinCreated,
   stepMode,
-  activeFocusCard,
-  focusPose,
-  isThinking,
-  focusBubble,
-  onOpenDrawer,
 }) => (
   <>
     {/* Reference-matched Handwriting / Highlighter / 10-Shapes / Ruler / 3-Mode Eraser Layer */}
@@ -82,22 +72,5 @@ export const CanvasOverlays: React.FC<CanvasOverlaysProps> = ({
       <div className="pointer-events-none absolute inset-0 spotlight-veil transition-opacity duration-500 z-10" />
     )}
 
-    {!activeFocusCard && (
-      <div
-        className={`no-print absolute z-20 transition-all duration-500 ${
-          stepMode
-            ? 'bottom-16 right-3 md:bottom-24 md:right-10'
-            : 'bottom-3 right-3 md:bottom-6 md:right-10'
-        }`}
-      >
-        <CompanionAvatar
-          pose={focusPose}
-          isThinking={isThinking}
-          bubble={focusBubble}
-          onOpenDrawer={onOpenDrawer}
-          size={stepMode ? 'lg' : 'md'}
-        />
-      </div>
-    )}
   </>
 );

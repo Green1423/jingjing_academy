@@ -23,7 +23,7 @@ export function TextAskPopover({
     <form
       onSubmit={(e) => void onSubmit(e)}
       style={{ left: pendingTextAsk.screenX, top: pendingTextAsk.screenY }}
-      className="no-print fixed z-[95] w-[min(350px,calc(100vw-24px))] rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-primary)]/45 shadow-2xl overflow-hidden"
+      className="no-print ui-motion-pop fixed z-[95] w-[min(350px,calc(100vw-24px))] rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-primary)]/45 shadow-2xl overflow-hidden"
     >
       <div className="px-3.5 py-2.5 border-b border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5">

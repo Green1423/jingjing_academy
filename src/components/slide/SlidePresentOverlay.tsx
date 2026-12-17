@@ -1,9 +1,8 @@
 import React from 'react';
 import type { RefObject } from 'react';
-import { ChevronLeft, ChevronRight, StickyNote, Volume2, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, StickyNote, X } from 'lucide-react';
 import type { CompanionPose, SlideBlock, SlideFrame } from '@/types/models';
-import { AskUserCard } from '@/components/AskUserCard';
-import { InlineMath, MathMarkdown } from '@/components/MathMarkdown';
+import { InlineMath } from '@/components/MathMarkdown';
 import {
   getRevealSteps,
   renderSlideBlockBody,
@@ -34,12 +33,9 @@ interface SlidePresentOverlayProps {
   isExplainingActive: boolean;
   isThinking: boolean;
   focusPose: CompanionPose;
-  focusBubble: string | null;
-  hasPendingQuestion: boolean;
   stepMode: boolean;
   showPresentNotes: boolean;
   onTogglePresentNotes: () => void;
-  onSpeak: (text: string) => void;
   onOpenChat: () => void;
 }
 
@@ -67,12 +63,9 @@ export const SlidePresentOverlay: React.FC<SlidePresentOverlayProps> = ({
   isExplainingActive,
   isThinking,
   focusPose,
-  focusBubble,
-  hasPendingQuestion,
   stepMode,
   showPresentNotes,
   onTogglePresentNotes,
-  onSpeak,
   onOpenChat,
 }) => {
   const currentPresentCutoff =
@@ -182,41 +175,6 @@ export const SlidePresentOverlay: React.FC<SlidePresentOverlayProps> = ({
           )}
         </div>
       </div>
-
-      {/* Fixed Lecturer Narration Teleprompter Bar in Presentation Mode (above StepControlBar) */}
-      {stepMode && (hasPendingQuestion || focusBubble || isThinking) && (
-        <div
-          onClick={(e) => e.stopPropagation()}
-          className="no-print fixed bottom-24 left-1/2 -translate-x-1/2 z-50 w-[min(780px,92vw)]"
-        >
-          {hasPendingQuestion ? (
-            <AskUserCard variant="inline" />
-          ) : (
-            <div className="px-4 py-3 rounded-2xl bg-jj-navy/95 backdrop-blur-md border border-white/15 shadow-2xl flex items-start gap-3 text-white">
-              <span className="px-2 py-0.5 rounded-full text-jj-10-5 font-medium bg-jj-cobalt/80 text-white shrink-0 mt-0.5">
-                {isThinking ? 'Thinking...' : '小鲸鱼讲解'}
-              </span>
-              <div className="flex-1 min-w-0 max-h-24 overflow-y-auto text-jj-13 leading-relaxed">
-                {isThinking ? (
-                  <span className="text-white/70">正在组织下一段 PPT 讲解...</span>
-                ) : (
-                  <MathMarkdown content={focusBubble ?? ''} />
-                )}
-              </div>
-              {focusBubble && !isThinking && (
-                <button
-                  type="button"
-                  onClick={() => onSpeak(focusBubble)}
-                  className="p-1.5 rounded-full hover:bg-white/15 text-white/80 hover:text-white shrink-0"
-                  title="语音朗读当前讲稿"
-                >
-                  <Volume2 className="w-4 h-4" />
-                </button>
-              )}
-            </div>
-          )}
-        </div>
-      )}
 
       {/* Optional Speaker Notes Overlay in Presentation Mode */}
       {showPresentNotes && activeFrame.notes && (

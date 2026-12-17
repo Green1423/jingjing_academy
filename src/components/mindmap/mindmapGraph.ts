@@ -15,7 +15,7 @@ export interface MindmapGraphInput {
   root: MindmapNode;
   pinTags: PinTag[] | undefined;
   layoutDir: MindmapLayoutDir;
-  selectedId: string;
+  selectedId: string | null;
   searchLower: string;
   focusTargetCardId: string | null;
   stepMode: boolean;
@@ -145,9 +145,11 @@ export function buildMindmapGraph({
     rfNodes.push({
       id: '__mm-companion-focus__',
       type: 'companionFocus',
+      // Whale only (no bubble): sit just outside the focused card. The shared
+      // bottom NarrationDock owns the speaking text.
       position: {
-        x: isLeftBranch ? chosenFocus.x - 135 : chosenFocus.x + 355,
-        y: chosenFocus.y - 14,
+        x: isLeftBranch ? chosenFocus.x - 94 : chosenFocus.x + 340,
+        y: chosenFocus.y - 10,
       },
       draggable: false,
       selectable: false,
@@ -155,7 +157,7 @@ export function buildMindmapGraph({
       data: {
         pose: focusPose,
         isThinking,
-        bubble: focusBubble,
+        bubble: null,
         stepMode,
         bubbleSide: isLeftBranch ? 'left' : 'right',
         onOpenDrawer: () => onOpenDrawer(true),

@@ -1,8 +1,7 @@
 import React from 'react';
 import type { RefObject } from 'react';
-import { ChevronLeft, ChevronRight, Volume2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import type { CompanionPose, PinTag, SlideBlock, SlideFrame } from '@/types/models';
-import { AskUserCard } from '@/components/AskUserCard';
 import { InlineMath } from '@/components/MathMarkdown';
 import { PinTagBadgeView } from '@/components/PinTagNode';
 import {
@@ -29,8 +28,6 @@ interface SlideStageProps {
   isExplainingActive: boolean;
   isThinking: boolean;
   focusPose: CompanionPose;
-  focusBubble: string | null;
-  hasPendingQuestion: boolean;
   focusedBlock: SlideBlock | null;
   selectedBlockId: string | null;
   previewStep: number | null;
@@ -69,8 +66,6 @@ export const SlideStage: React.FC<SlideStageProps> = ({
   isExplainingActive,
   isThinking,
   focusPose,
-  focusBubble,
-  hasPendingQuestion,
   focusedBlock,
   selectedBlockId,
   previewStep,
@@ -202,52 +197,6 @@ export const SlideStage: React.FC<SlideStageProps> = ({
               />
             </div>
           ))}
-        </div>
-      )}
-
-      {/* Fixed Lecturer Narration Bar anchored cleanly at one dedicated spot below the PPT (never jumps or covers slides!) */}
-      {!presenting && (hasPendingQuestion || focusBubble || isThinking) && (
-        <div
-          onClick={(e) => e.stopPropagation()}
-          className={`no-print absolute ${
-            frames.length > 1 ? 'bottom-14' : 'bottom-4'
-          } left-1/2 -translate-x-1/2 z-30 w-[min(740px,92%)] transition-all duration-300`}
-        >
-          {hasPendingQuestion ? (
-            <AskUserCard variant="inline" />
-          ) : (
-            <div className="px-4 py-3 rounded-2xl bg-[var(--md-sys-color-surface-container-high)]/95 backdrop-blur-md border border-[var(--md-sys-color-outline-variant)] shadow-2xl flex items-start gap-3">
-              <div className="flex flex-col items-center shrink-0 pt-0.5">
-                <span className="px-2 py-0.5 rounded-full text-jj-10-5 font-medium bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]">
-                  {isThinking ? 'Thinking...' : '小鲸鱼讲稿'}
-                </span>
-                {focusedBlock && (
-                  <span className="mt-1 text-jj-10 font-mono text-[var(--md-sys-color-on-surface-variant)] max-w-[84px] truncate">
-                    {focusedBlock.id}
-                  </span>
-                )}
-              </div>
-              <div className="flex-1 min-w-0 max-h-[116px] overflow-y-auto text-jj-13 leading-relaxed text-[var(--md-sys-color-on-surface)]">
-                {focusBubble ? (
-                  <InlineMath text={focusBubble} className="whitespace-pre-wrap" />
-                ) : (
-                  <span className="text-[var(--md-sys-color-primary)]">
-                    正在组织本页 PPT 的深度讲解...
-                  </span>
-                )}
-              </div>
-              {focusBubble && (
-                <button
-                  type="button"
-                  onClick={() => onSpeak(focusBubble)}
-                  className="p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-primary)] hover:bg-[var(--md-sys-color-surface-container-highest)] shrink-0"
-                  title="朗读讲稿"
-                >
-                  <Volume2 className="w-4 h-4" />
-                </button>
-              )}
-            </div>
-          )}
         </div>
       )}
 

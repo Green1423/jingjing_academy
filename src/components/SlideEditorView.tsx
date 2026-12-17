@@ -423,8 +423,6 @@ export const SlideEditorView: React.FC = () => {
             isExplainingActive={isExplainingActive}
             isThinking={isThinking}
             focusPose={focusPose}
-            focusBubble={focusBubble}
-            hasPendingQuestion={Boolean(pendingQuestion)}
             focusedBlock={focusedBlock}
             selectedBlockId={selectedBlockId}
             previewStep={previewStep}
@@ -491,12 +489,9 @@ export const SlideEditorView: React.FC = () => {
           isExplainingActive={isExplainingActive}
           isThinking={isThinking}
           focusPose={focusPose}
-          focusBubble={focusBubble}
-          hasPendingQuestion={Boolean(pendingQuestion)}
           stepMode={stepMode}
           showPresentNotes={showPresentNotes}
           onTogglePresentNotes={() => setShowPresentNotes((v) => !v)}
-          onSpeak={(text) => void speakText(text)}
           onOpenChat={() => setChatDrawerOpen(true)}
         />
       )}

@@ -8,7 +8,7 @@ export interface UseMindmapGraphOptions {
   root: MindmapNode;
   pinTags: PinTag[] | undefined;
   layoutDir: MindmapLayoutDir;
-  selectedId: string;
+  selectedId: string | null;
   searchQuery: string;
   focusTargetCardId: string | null;
   stepMode: boolean;

@@ -2,6 +2,7 @@
 import type { CanvasDocument, PermissionPreset } from '@/types/models';
 import * as api from '@/api/kernel';
 import { syncWorkingStageIntoSession } from '../documentHelpers';
+import { syncMindmapEditToSteps } from '@/utils/mindmapStepSync';
 import {
   captureSessionViewState,
   patchSessionViewState,
@@ -35,7 +36,20 @@ export const createDocumentActions = ({ set, get }: StoreActionContext): Pick<
 
   mutateDocument: (updater) => {
     const prev = get().doc;
-    const synced = syncWorkingStageIntoSession(updater(prev), get().activeSessionId);
+    const updated = updater(prev);
+    const withSyncedSteps =
+      updated.mindmap !== prev.mindmap
+        ? {
+            ...updated,
+            steps: syncMindmapEditToSteps(
+              prev.mindmap,
+              updated.mindmap,
+              updated.steps,
+              get().activeStepIndex,
+            ),
+          }
+        : updated;
+    const synced = syncWorkingStageIntoSession(withSyncedSteps, get().activeSessionId);
     const bumped: CanvasDocument = { ...synced, revision: prev.revision + 1 };
     const nextUndo = [...get().docUndoStack.slice(-29), prev];
     set({ doc: bumped, docUndoStack: nextUndo, docRedoStack: [] });

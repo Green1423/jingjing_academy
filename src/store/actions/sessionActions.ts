@@ -23,7 +23,8 @@ import {
   resolveSessionViewState,
   withSessionViewState,
 } from '../sessionViewState';
-import { stageToTeachingMode } from '@/utils/sessionArtifacts';
+import { collectSessionArtifacts, stageToTeachingMode } from '@/utils/sessionArtifacts';
+import type { ArtifactStage } from '@/utils/sessionArtifacts';
 import { rotateStepHistories } from '@/utils/stepHistories';
 import { sessionBranchParentId } from '@/utils/sessionBranches';
 import { createEmptyMathBoard, normalizeMathBoard } from '@/utils/mathboard/spec';
@@ -39,6 +40,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
   | 'updateSessionNote'
   | 'selectSessionNote'
   | 'deleteSessionNote'
+  | 'deleteSessionFile'
   | 'startNewSession'
   | 'deleteSession'
   | 'launchStageForSession'
@@ -347,6 +349,125 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
     });
     void api.saveDocument(synced);
     get().showToast(leavingNoteStage ? '已删除最后一个 Markdown 笔记，返回会话对话' : '已删除 Markdown 笔记');
+  },
+
+  deleteSessionFile: (file) => {
+    const state = get();
+    const sid = state.activeSessionId;
+    if (!sid) return false;
+    if (state.isRunning || state.isThinking) {
+      state.showToast('正在生成回复，请稍候再删除文件');
+      return false;
+    }
+    if (file.kind === 'note') {
+      if (!file.noteId || !(state.doc.notes ?? []).some((note) => note.id === file.noteId)) {
+        state.showToast('没有找到这篇笔记');
+        return false;
+      }
+      state.deleteSessionNote(file.noteId);
+      return true;
+    }
+    if (file.kind === 'exam') {
+      if (!file.paperId || !(state.doc.examPapers ?? []).some((paper) => paper.id === file.paperId)) {
+        state.showToast('没有找到这份试卷文件');
+        return false;
+      }
+      get().stopSpeaking();
+      get().mutateDocument((doc) => ({
+        ...doc,
+        examPapers: (doc.examPapers ?? []).filter((paper) => paper.id !== file.paperId),
+        ...(doc.examPaper?.id === file.paperId ? { examPaper: null } : {}),
+      }));
+      set((s) => ({
+        ...(s.selectedExamPaperId === file.paperId ? { selectedExamPaperId: null } : {}),
+      }));
+      get().showToast(`已删除试卷文件「${file.fileName ?? '试卷'}」`);
+      return true;
+    }
+    const stageKind = file.kind as ArtifactStage;
+    const session = (state.doc.sessions ?? []).find((item) => item.id === sid);
+    if (!session) return false;
+    const isActive = session.activeStage === stageKind;
+    const nextFile = collectSessionArtifacts(session, state.doc.examPapers).find(
+      (item) => item.kind !== stageKind && item.kind !== 'exam' && item.stage,
+    );
+    get().stopSpeaking();
+    const fresh = createEmptySessionStageData(sid, session.title);
+    const now = new Date().toISOString();
+    get().mutateDocument((doc) => {
+      const stepHistories = { ...(doc.stepHistories ?? {}) };
+      delete stepHistories[stageKind];
+      const cleared =
+        stageKind === 'canvas'
+          ? { cards: [] as CanvasDocument['cards'], edges: [] as CanvasDocument['edges'], pinTags: [], inkStrokes: [] }
+          : stageKind === 'mindmap'
+            ? { mindmap: fresh.mindmap }
+            : stageKind === 'slide'
+              ? { slideDeck: fresh.slideDeck }
+              : stageKind === 'flashcard'
+                ? { flashcardDeck: null }
+                : { mathBoard: fresh.mathBoard ?? null };
+      return {
+        ...doc,
+        ...cleared,
+        steps: isActive ? [] : doc.steps,
+        stepHistories,
+        sessions: (doc.sessions ?? []).map((item) =>
+          item.id === sid
+            ? {
+                ...item,
+                updatedAt: now,
+                ...(isActive
+                  ? { activeStage: 'none' as StageKind, teachingMode: 'general-chat' as TeachingMode }
+                  : {}),
+                messages: (item.messages ?? []).map((message) =>
+                  message.launchedStage === stageKind
+                    ? { ...message, launchedStage: undefined }
+                    : message,
+                ),
+              }
+            : item,
+        ),
+      };
+    });
+    if (isActive) {
+      set({
+        stepMode: false,
+        activeStepIndex: 0,
+        focusTargetCardId: null,
+        focusPose: 'idle',
+        focusBubble: null,
+        lessonCompleted: false,
+        lessonNextSuggestions: [],
+        stepCandidate: null,
+        lessonNarrationPending: false,
+        autoCompleteSteps: false,
+        autoAdvanceCountdownSec: null,
+      });
+      if (nextFile?.stage) {
+        if (nextFile.kind === 'note' && nextFile.noteId) get().selectSessionNote(nextFile.noteId);
+        get().switchSessionArtifact(nextFile.stage);
+      } else {
+        set({ activeTab: 'canvas', mobileSessionPane: 'chat' });
+        const activeId = get().activeSessionId;
+        if (activeId) {
+          set((s) => ({
+            doc: patchSessionViewState(s.doc, activeId, {
+              stepMode: false,
+              activeStepIndex: 0,
+              focusTargetCardId: null,
+              focusPose: 'idle',
+              focusBubble: null,
+              lessonCompleted: false,
+              lessonNextSuggestions: [],
+            }),
+          }));
+          void api.saveDocument(get().doc);
+        }
+      }
+    }
+    get().showToast(`已删除文件「${file.fileName ?? stageKind}」`);
+    return true;
   },
 
   startNewSession: async (initialPrompt, customTitle, opts) => {

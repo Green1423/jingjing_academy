@@ -139,7 +139,7 @@ export const SessionArtifactsBar: React.FC<SessionArtifactsBarProps> = ({
 
       {files.length > 0 ? (
         <div
-          className={`overflow-y-auto divide-y divide-[var(--md-sys-color-outline-variant)]/70 ${
+          className={`ui-stagger overflow-y-auto divide-y divide-[var(--md-sys-color-outline-variant)]/70 ${
             compact ? 'max-h-28' : 'max-h-44'
           }`}
         >

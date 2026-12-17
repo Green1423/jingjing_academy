@@ -115,6 +115,8 @@ export interface MathBoardHandle {
   findNearestPointId: (x: number, y: number, threshold?: number) => string | null;
   /** Object id under the browser viewport point (used by the 2D context menu). */
   getObjectIdAtClientPoint: (clientX: number, clientY: number) => string | null;
+  /** Viewport-space visual centre of an object (used to place the pointing whale). */
+  getObjectClientCenter: (id: string) => { x: number; y: number } | null;
   /** Preview of where a click/drag would snap at the browser viewport point. */
   getSnapPreviewAtClientPoint: (
     clientX: number,
@@ -294,6 +296,37 @@ export class MathBoardEngine implements MathBoardHandle {
       }
     } catch { /* hover hit-testing must never break right-click */ }
     return null;
+  };
+
+  getObjectClientCenter = (id: string): { x: number; y: number } | null => {
+    if (!this.board || this.destroyed) return null;
+    const el = this.elements.get(id);
+    if (!el) return null;
+    try {
+      let left = Infinity;
+      let top = Infinity;
+      let right = -Infinity;
+      let bottom = -Infinity;
+      const add = (value: unknown) => {
+        if (Array.isArray(value)) {
+          value.forEach(add);
+          return;
+        }
+        if (!(value instanceof Element)) return;
+        const rect = value.getBoundingClientRect();
+        if (rect.width <= 0 && rect.height <= 0) return;
+        left = Math.min(left, rect.left);
+        top = Math.min(top, rect.top);
+        right = Math.max(right, rect.right);
+        bottom = Math.max(bottom, rect.bottom);
+      };
+      add(el.rendNode);
+      add(el.glider?.rendNode);
+      if (!Number.isFinite(left)) return null;
+      return { x: (left + right) / 2, y: (top + bottom) / 2 };
+    } catch {
+      return null;
+    }
   };
 
   getSnapPreviewAtClientPoint = (

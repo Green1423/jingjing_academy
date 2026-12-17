@@ -1,6 +1,18 @@
-# 鲸鲸大学堂（Jingjing Academy）1.1.4-alpha
+# 鲸鲸大学堂（Jingjing Academy）1.1.5-alpha
 
 AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel + Material Design 3。支持笔记本/资料精读、自由画布、思维导图、数学画板（2D JSXGraph + 3D SVG）、Slide 分镜、闪卡、Step 单步讲解与小鲸鱼助教语音。
+
+## 1.1.5-alpha 重点（VN 式底部 footer / 鲸鱼指示焦点 / 编辑同步 Step / 删除文件 / 结构化笔记本导出 v3）
+
+- **所有讲解统一为底部 footer：上 Step、下讲稿；鲸鱼去指焦点**：`SessionView` 主区改为 `flex-col`，在舞台与 ChatDrawer 下方放共享 `StageFooter`（`data-testid="stage-footer"`，normal-flow 底栏；整块在画布下方，不再留下 footer 后的空白）。`StageFooter` 里 `StepControlBar embedded` 在上、共享 `NarrationDock`（`data-testid="narration-dock"`）在下，两者都是 normal flow 且互不覆盖；所有讲解舞台（Canvas/Mindmap/MathBoard/Slide 编辑与全屏演示）都只通过这一个 footer 显示，不再在 stage 内各自放 dock。讲稿保留 72 字分页、朗读、自动跟读、Thinking 与 AskUser 交互，文字彻底离开鲸鱼。Canvas/Mindmap 的 `companionFocus` 只渲染鲸鱼（`hideBubble`、`bubble=null`，带指向箭头）；Math 2D 用新增引擎 `getObjectClientCenter`、3D 用 `[data-mb3d-object]` DOM 包围框逐帧定位焦点对象（不固定角落，切 focus 会移动）；Slide 的 `SlideCompanionSprite` 跟着 `focusedBlock` 在 PPT 坐标内指点。焦点步切换时鲸鱼重新锚定；没有焦点对象的空舞台只显示讲稿。此前 1.1.5 开发中途的顶部 dock（`mindmap-narration-dock`）已删除。
+- **笔记本导出重设计为 v3（无兼容层）**：出口仍是 `.jingjing-notebook.zip`，但不再把整份 document 塞进根目录 `canvas.json`，而是按内容拆成 `home.json`（首页/Hub 的标题、主题、进度主题、重点课程、计划、试卷、来源）、`working.json`（活跃工作副本）、`sessions/study/<sessionId>/`（每个笔记会话的 `session.json`/`messages.json`/`steps.json` 及真实 `files/.../*.canvas`、`*.mindmap`、`*.slides`、`*.flashcards`、`*.mathboard` 文件，`files/notes/*.md`）、`sessions/concierge/<id>/`（学习管家的会话与消息）、`attachments/index.json + attachments/files/...`（来源附件原文件）、`audio/index.json + audio/files/...`（按讲稿文本匹配出的本机已缓存 TTS 配音；不另发网络请求）、以及 `manifest.json`（version=3 和索引/计数）。导入只接受 version=3 ZIP 并完整重建；旧 JSON / 旧 ZIP v2 / 浏览器预览的最小 v2 导出代码已删除，旧文件会明确报“不支持旧版本”，不会静默降级。
+- **编辑节点同步 Step，点 Step 不再覆盖修改**：`mutateDocument` 的导图变更会调用 `syncMindmapEditToSteps`：修改标题/备注/掌握状态的已有节点、移动父节点、删除子树的改动同步到所有含该节点的 `StepSnapshot.mindmap`；删除节点时还清理失效的 Step focus。新增节点只进入当前 Step 快照，不会追溯污染旧 Step。Rust 的 `mindmap_upsert_node`（更新已有节点文本/备注）、`mindmap_move_node`、`mindmap_delete_node` 同步执行相同规则。`jumpToStep` 回放旧快照不再把刚编辑的导图恢复成旧数据。
+- **所有会话文件都能删除**：新增 `deleteSessionFile({kind,noteId?,paperId?,fileName?})`，文件条右键统一有“删除这个文件…”。可删 canvas / mindmap / slide / flashcard / math / note / exam；运行中禁止删。删活动舞台会清空该舞台内容、其 Step 与归档、移除对应消息 `launchedStage`（避免幽灵文件），自动切到下一个文件或返回对话；删非活动文件不影响当前文件。删笔记复用 `deleteSessionNote`，删试卷移出 `examPapers`。
+- **全 UI 动效层**：`src/styles/index.css` 新增 `uiViewIn` / `uiPopIn` / `uiRiseIn`；视图切换、弹层/右键菜单、文件列表 stagger、所有启用按钮与链接的悬浮/按压、输入框聚焦环统一使用同一套 160–280ms 动效；`prefers-reduced-motion: reduce` 下全部禁用。各原有 `animate-fade-in-up`、Slide、素材查看器等保留自己的动效。
+- **点击空白即取消选择**：导图 `onPaneClick` 现在会清空节点选择并收起右侧属性（显示“未选择节点”提示），不再永远回退到根节点；数学画板 2D 的 select 工具点击空白也会清空对象选择（3D 与 Slide/Slide block、Canvas 卡/连线原本就会清空）。快捷键在无选择时不会误删根或新增节点。
+- **Step 控制栏精简**：去掉“上一步快照”（SkipBack）和“打断提问”两个按钮及其内联分支输入框；仍可点击 Step 时间轴圆点/右键菜单跳回任意已存在 Step，也可从“对话抽屉”继续追问。无其他步骤生成逻辑改动。
+- **滚动条缩进容器内**：全局 8px 透明轨（4px margin）+ 带 2px 透明边的 4px 胶囊滑块，`background-clip: padding-box`、圆角 `999px`，悬停/按下提亮，去箭头、透明 corner；补上原本引用的 `.no-scrollbar`；对不支持 WebKit 伪元素的浏览器用 `scrollbar-width: thin` 回退。滚动条始终在所属滚动框的 padding box 内，不压住圆角边框。
+- **验证**：Rust `160 passed / 0 failed / 2 ignored`，`cargo check --workspace --locked --tests` 0 warning；`pnpm build` 通过；`.tmp/edit-sync-115-regression.mjs` **14/14** 通过（StageFooter 在画布下方、Step 条在讲稿上方、鲸鱼在焦点节点旁且随 jumpToStep 从 B 移到 A、鲸鱼无气泡、Step 按钮已移除、点空白取消节点选择、动效/滚动条样式、节点编辑/移动/删除同步 Step、活动/非活动文件删除）；`.tmp/math-narration-115.mjs` 通过（math 2D 底部讲稿 + 从 p-A 到 p-B 的鲸鱼锚点位移 575,102px）；重写后的 Rust `notebook_transfer_tests` **5/5** 通过（v3 结构 roundtrip、消息/Step/附件/配音、旧版拒绝、路径安全与失败回滚）；旧右键 8/8 与画布连线回归重跑通过；详见 [HANDOVER.md](./HANDOVER.md) §38。
 
 ## 1.1.4-alpha 重点（Step 单节点护栏 / 编辑已有材料 / 右键菜单补齐）
 

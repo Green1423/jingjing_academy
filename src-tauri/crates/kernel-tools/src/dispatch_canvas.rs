@@ -187,7 +187,7 @@ pub(super) async fn upsert_mindmap_node(
         MindmapNode {
             id: id.clone(),
             text: text.clone(),
-            note,
+            note: note.clone(),
             mastery: Some(DigestionState::AiDraft),
             collapsed: false,
             image_url: None,
@@ -204,6 +204,11 @@ pub(super) async fn upsert_mindmap_node(
         *ctx.new_mindmap_node_this_step
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = Some(id.clone());
+    } else {
+        // Editing an existing node is a content edit, so every Step snapshot
+        // that contains this node reflects the new text/note too. Without
+        // this, jumpToStep re-applies an old snapshot and overwrites the edit.
+        sync_step_node_text(&mut doc, &id, &text, note.as_deref());
     }
     doc.revision += 1;
     let snapshot_doc = doc.clone();
@@ -279,6 +284,7 @@ pub(super) async fn move_mindmap_node(
     new_parent.collapsed = false;
     new_parent.children.insert(insert_at, moved.clone());
     let descendants = mindmap_descendant_count(&moved);
+    sync_step_node_move(&mut doc, &node_id, &new_parent_id, index);
     doc.revision += 1;
     let snapshot_doc = doc.clone();
     Ok(DispatchOutput::step(
@@ -344,6 +350,7 @@ pub(super) async fn delete_mindmap_node(
             focus.target_card_id = None;
         }
     }
+    sync_step_node_delete(&mut doc, &node_id);
     doc.revision += 1;
     let snapshot_doc = doc.clone();
     Ok(DispatchOutput::step(
@@ -571,6 +578,81 @@ fn mindmap_descendant_count(node: &MindmapNode) -> usize {
         .iter()
         .map(|child| 1 + mindmap_descendant_count(child))
         .sum()
+}
+
+fn sync_step_node_text(
+    doc: &mut CanvasDocument,
+    node_id: &str,
+    text: &str,
+    note: Option<&str>,
+) {
+    for step in &mut doc.steps {
+        if let Some(snapshot) = step.mindmap.as_mut() {
+            if let Some(node) = mindmap_find_node_mut(&mut snapshot.root, node_id) {
+                node.text = text.to_string();
+                node.note = note.map(str::to_string);
+            }
+        }
+    }
+}
+
+fn sync_step_node_delete(doc: &mut CanvasDocument, node_id: &str) {
+    for step in &mut doc.steps {
+        let mut removed = false;
+        if let Some(snapshot) = step.mindmap.as_mut() {
+            if snapshot.root.id != node_id {
+                removed = detach_mindmap_subtree(&mut snapshot.root, node_id).is_some();
+            }
+        }
+        if removed {
+            if let Some(target) = step.focus.target_card_id.as_deref() {
+                let target_gone = step
+                    .mindmap
+                    .as_ref()
+                    .is_some_and(|snapshot| !mindmap_contains_id(&snapshot.root, target));
+                if target_gone {
+                    step.focus.target_card_id = None;
+                }
+            }
+        }
+    }
+}
+
+fn sync_step_node_move(
+    doc: &mut CanvasDocument,
+    node_id: &str,
+    new_parent_id: &str,
+    index: Option<usize>,
+) {
+    for step in &mut doc.steps {
+        let Some(snapshot) = step.mindmap.as_mut() else {
+            continue;
+        };
+        if snapshot.root.id == node_id {
+            continue;
+        }
+        let valid = {
+            let Some(node) = mindmap_find_node(&snapshot.root, node_id) else {
+                continue;
+            };
+            new_parent_id != node_id
+                && !mindmap_contains_id(node, new_parent_id)
+                && mindmap_contains_id(&snapshot.root, new_parent_id)
+        };
+        if !valid {
+            continue;
+        }
+        let Some(moved) = detach_mindmap_subtree(&mut snapshot.root, node_id) else {
+            continue;
+        };
+        if let Some(parent) = mindmap_find_node_mut(&mut snapshot.root, new_parent_id) {
+            let insert_at = index
+                .unwrap_or(parent.children.len())
+                .min(parent.children.len());
+            parent.collapsed = false;
+            parent.children.insert(insert_at, moved);
+        }
+    }
 }
 
 fn mindmap_parent_has_child(node: &MindmapNode, parent_id: &str, child_id: &str) -> bool {

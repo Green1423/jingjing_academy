@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Controls, ReactFlow, ReactFlowProvider, useReactFlow } from '@xyflow/react';
 import { useAcademyStore } from '@/store/useAcademyStore';
-import { CompanionAvatar } from '@/components/CompanionAvatar';
 import { StageMarqueeOverlay, type MarqueeRect } from '@/components/StageMarqueeOverlay';
 import { captureMindmapRegionPng } from '@/utils/stageCapture';
 import { mmNodeTypes } from './mindmap/mindmapNodeTypes';
@@ -52,7 +51,7 @@ const MindmapInner: React.FC = () => {
 
   useMindmapShortcuts({
     root: doc.mindmap.root,
-    selectedNodeId: selectedNode.id,
+    selectedNodeId: selectedNode?.id ?? null,
     onAddChild: handleAddChild,
     onAddSibling: handleAddSibling,
     onSelectNode: setSelectedId,
@@ -143,10 +142,11 @@ const MindmapInner: React.FC = () => {
 
   return (
     <div className="w-full h-full flex flex-col md:flex-row overflow-hidden">
-      <div
-        ref={stageRef}
-        className={`relative flex-1 min-h-0 paper-${doc.paperTheme} pattern-${doc.paperPattern}`}
-      >
+      <div className="flex-1 min-w-0 min-h-0 flex flex-col">
+        <div
+          ref={stageRef}
+          className={`relative flex-1 min-h-0 paper-${doc.paperTheme} pattern-${doc.paperPattern}`}
+        >
         <MindmapToolbar
           layoutDir={layoutDir}
           onSelectLayout={(dir) => {
@@ -172,7 +172,10 @@ const MindmapInner: React.FC = () => {
               setSelectedId(node.id);
             }
           }}
-          onPaneClick={() => setExpandedPinId(null)}
+          onPaneClick={() => {
+            setExpandedPinId(null);
+            setSelectedId(null);
+          }}
           fitView
           fitViewOptions={{ padding: 0.28 }}
           proOptions={{ hideAttribution: true }}
@@ -194,17 +197,7 @@ const MindmapInner: React.FC = () => {
           <div className="pointer-events-none absolute inset-0 spotlight-veil transition-opacity duration-500 z-10" />
         )}
 
-        {!focusNodePos && (
-          <div className="no-print absolute bottom-3 right-3 z-20">
-            <CompanionAvatar
-              pose={focusPose}
-              isThinking={isThinking}
-              bubble={focusBubble}
-              onOpenDrawer={() => setChatDrawerOpen(true)}
-              size={stepMode ? 'lg' : 'md'}
-            />
-          </div>
-        )}
+        </div>
       </div>
 
       <MindmapInspector
