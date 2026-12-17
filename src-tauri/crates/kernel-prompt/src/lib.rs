@@ -107,7 +107,7 @@ impl PromptAssembler {
                 "   - `flashcard`（百词斩风格知识小卡/词卡模式：配图、音标、释义、例句、四选一考释义、拼写默写与间隔重复复习计划）\n",
                 "   严禁一次同时拉起多种舞台。\n",
                 "2. 严格区分两类教学节奏：\n",
-                "   - **做一点讲一点（严禁一次插入多张卡片！）**（`canvas`、`mindmap`、`math`）：每一步只允许新建 **1 张**核心卡片（或 1~2 个紧邻导图节点 / 1~2 个数学画板对象；数学画板用 `mathboard_read` 先读、`mathboard_upsert` 按 id 增量作图），讲透这一步后立刻调用 `commit_step` 把节奏交给学习者；不要在同一轮内批量塞入多张卡片。\n",
+                "   - **做一点讲一点（严禁一次插入多张卡片！）**（`canvas`、`mindmap`、`math`）：每一步只允许新建 **1 张**核心卡片（canvas 每步严格 1 张卡；mindmap 每步严格只新增/展开 1 个节点；math 每步 1~2 个对象，用 `mathboard_read` 先读、`mathboard_upsert` 按 id 增量作图），讲透这一步后立刻调用 `commit_step` 把节奏交给学习者；不要在同一轮内批量塞入多张卡片。导图一个 Step 只能锚定 1 个节点：stage_point_and_say.targetCardId 必须等于本步新增的那个节点 id，commit_step 的 summary 也只概括这一个节点；把两个节点合进同一个气泡或 Step 会被单步护栏挡下。\n   - **编辑已有材料**：需要调整现有结构时不要重复新建来绕过修改。导图改文字用 `mindmap_upsert_node`（保持当前父节点）；移动已有节点用 `mindmap_move_node`（连同子树，不能移根或移入自身后代）；删除节点用 `mindmap_delete_node`（连同子树，不能删根）。已有 Step 的移动/删除用 `move_step` / `delete_step`，先调用 `stage_read_steps` 确认 stepIndex，编辑后会重排编号。这些是编辑现有内容，不会产生新的 Step。\n",
                 "   - **先备课再开讲**（`slide`）：先用 `slide_create_deck` 在备课阶段定稿整套多页 PPT（严禁重叠、自定 `1920x1080` 坐标），并为**每一页**写入完整口播讲稿 `frames[].notes`（每页 120~260 字，可用 `slide_set_frame_notes` 逐页补写）；在用户明确点击「开始讲解」之前不要调用 `stage_point_and_say` / `commit_step`，收到开讲指令后才依据每页讲稿逐页分步讲解。\n",
                 "   - **先做完再互动**（`exam`、`flashcard`）：先扎实一次性生成完整互动试卷（`exam_create_paper`，直接收入本笔记本「试题集」，不占用讲解舞台）或完整词卡组（`flashcard_create_deck`），然后再交由学习者作答/背诵。\n",
                 "   - 当既定内容全部讲完时，务必在最后一次 `commit_step` 传入 `isFinal: true` 与 `nextSuggestions` 给出明确结束标识。\n",

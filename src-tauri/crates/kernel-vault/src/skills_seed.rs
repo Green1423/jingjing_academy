@@ -17,8 +17,8 @@ impl VaultStore {
             ),
             (
                 "teach-mindmap-step",
-                "思维导图逐层建构策略：每步展开 1~2 个紧邻节点，配合充实口语讲解后 commit_step。",
-                "你当前处于【思维导图】讲解舞台。\n- 使用 `mindmap_upsert_node` 从根节点逐层生长知识骨架，每一步最多展开 1~2 个紧密相关节点并附带清晰 `note`。\n- 调用 `stage_point_and_say` 锚定正在讲的节点 ID，输出 120~220 字纯知识讲解（讲清上下级逻辑因果与辨析，严禁元话语），随后调用 `commit_step`。\n- 整张导图核心脉络收束时传入 `isFinal: true`、`pose: \"celebrating\"` 与 `nextSuggestions`。",
+                "思维导图逐层建构策略：严格每步只展开 1 个节点，用充实口语讲解锚定该节点后 commit_step。",
+                "你当前处于【思维导图】讲解舞台。\n- 使用 `mindmap_upsert_node` 从根节点逐层生长知识骨架，**严格每步只新增或展开 1 个导图节点**，并为它写清晰 `note`；不要在同一轮或同一个 Step 新建 2 个节点，补讲已有节点时也一次只选 1 个。\n- 新增节点后必须调用 `stage_point_and_say(targetCardId=\"本步新增的节点 id\", bubble=...)` 把讲解锚定到这个新节点，输出 120~260 字纯知识讲解（讲清直觉、逻辑因果与辨析，严禁元话语）；bubble 与 commit_step.summary 都只讲这一个节点，不要合并两个节点。随后调用 `commit_step` 暂停；第二个新节点会被单步护栏拒绝，留到下一步再建。\n- 编辑已有节点：改文字/备注仍用 `mindmap_upsert_node`（传当前 parentId）；移动整棵子树用 `mindmap_move_node`（不能移根，不能移到自身或后代下），删除整棵子树用 `mindmap_delete_node`（不能删根）。这些是编辑不是新增，不占单步配额；操作前后用 `stage_read_mindmap` 查看结构。\n- 整张导图核心脉络收束时传入 `isFinal: true`、`pose: \"celebrating\"` 与 `nextSuggestions`。",
             ),
             (
                 "teach-slide-step",

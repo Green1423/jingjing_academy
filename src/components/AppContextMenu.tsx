@@ -1,6 +1,7 @@
 import type { FC } from 'react';
 import { ContextMenuContent } from './contextmenu/ContextMenuContent';
 import { RenameSessionPopover } from './contextmenu/RenameSessionPopover';
+import { MoveMindmapNodePopover } from './contextmenu/MoveMindmapNodePopover';
 import { TextAskPopover } from './contextmenu/TextAskPopover';
 import { useAppContextMenuController } from './contextmenu/useAppContextMenuController';
 
@@ -17,6 +18,8 @@ export const AppContextMenu: FC = () => {
     menuRef,
     renamingSession,
     setRenamingSession,
+    movingMindmapNode,
+    setMovingMindmapNode,
     textQuestion,
     setTextQuestion,
     submitting,
@@ -42,6 +45,13 @@ export const AppContextMenu: FC = () => {
           session={renamingSession}
           setSession={setRenamingSession}
           onRename={renameSession}
+        />
+      )}
+
+      {movingMindmapNode && (
+        <MoveMindmapNodePopover
+          node={movingMindmapNode}
+          onClose={() => setMovingMindmapNode(null)}
         />
       )}
 

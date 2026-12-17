@@ -149,6 +149,13 @@ export const SessionArtifactsBar: React.FC<SessionArtifactsBarProps> = ({
               <button
                 key={file.key}
                 type="button"
+                data-ctx-session-file-key={file.key}
+                data-ctx-session-file-kind={file.kind}
+                data-ctx-session-file-label={file.label}
+                data-ctx-session-file-name={file.fileName}
+                data-ctx-session-file-stage={file.stage ?? ''}
+                data-ctx-session-file-note-id={file.noteId ?? ''}
+                data-ctx-session-file-paper-id={file.paperId ?? ''}
                 onClick={() => openFile(file)}
                 title={`打开 ${file.fileName}`}
                 className={`w-full flex items-center gap-2 px-2 py-1.5 text-left transition-colors ${

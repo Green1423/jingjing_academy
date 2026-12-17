@@ -1,7 +1,15 @@
-# 鲸鲸大学堂（Jingjing Academy）1.1.3-alpha
+# 鲸鲸大学堂（Jingjing Academy）1.1.4-alpha
 
 AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel + Material Design 3。支持笔记本/资料精读、自由画布、思维导图、数学画板（2D JSXGraph + 3D SVG）、Slide 分镜、闪卡、Step 单步讲解与小鲸鱼助教语音。
 
+## 1.1.4-alpha 重点（Step 单节点护栏 / 编辑已有材料 / 右键菜单补齐）
+
+- **确实漏了导图节点的 Step 讲解，根因是 Step 机制与提示词矛盾**：真实平板导出显示 `sess-mxquqmr2` 的 7 个 Step 只把 `ch1-1、ch1-3、ch1-5、ch1-7、ch2-1、ch2-3、ch2-5` 当作焦点，`ch1-2、ch1-4、ch1-6、ch2-2、ch2-4` 五个叶节点从未成为焦点。Step 6 的 summary 写“② 矩阵乘法与 ③ 转置、对称”，`focus.targetCardId` 却只有 `ch2-3`；消息时间线显示模型一次 upsert `ch2-2` 与 `ch2-3` 后只调用一次 `stage_point_and_say`。旧提示词允许导图每步“1~2 个紧邻节点”，而 `StageSnapshot.focus` 只有一个 target，`commit_step` 也不验证新增节点是否被锚定；这就是系统性的漏讲，不是单个模型偶然。
+- **修复为每步严格 1 个导图节点**：mindmap skill / 系统提示 / 工具 schema 全部改为每步只新增或展开 1 个节点，`stage_point_and_say.targetCardId` 必须是它，summary/bubble 只讲它。`mindmap_upsert_node` 在同一回合新增第二个节点时返回“单步节奏护栏”且不写入；`commit_step` 在 MindmapStep 若焦点不等于本步新增节点则返回“Step 焦点护栏”，不提交也不清计数，修正后重试才通过。`StepSnapshot` 新增可选 `mindmap` 快照，新 Step 回放/跳转时恢复当时的导图树；旧快照没有该字段时保留当前导图。MindmapStep 上下文会列出未被任何 Step 选为焦点的叶节点（有“导读”的除外）提醒补讲，不伪造旧口播。
+- **现在可以编辑已有节点和 Step（界面 + AI 工具）**：导图节点右键新增“移动节点到…”父节点选择器（可搜索、排除自身子树；整棵子树移父、id/内容不变，不能移根或形成环）；`mindmap_move_node {nodeId,newParentId,index?}`、`mindmap_delete_node {nodeId}`（删除整棵子树，根不可删），按下标/顺序移动的 `move_step {stepIndex,newIndex}`、`delete_step {stepIndex}`，以及 `stage_read_steps` 只读查看当前文件 Step 摘要。Step 右键新增上移、下移、删除（有确认）并自动将 `stepIndex` 重排为连续 1..n、保持当前活动快照对齐（`reconcileStepEditView`）；所有工具只暴露在对应 Step 教学模式的工具名单内。
+- **右键菜单补齐到剩余主要对象**：会话文件条（打开/复制文件名/删笔记）、Step 节点（回快照/复制/上移下移/删除）、知识小卡（朗读/复制/让 AI 讲解）、笔记大纲标题（跳转/复制/让 AI）、试题集试卷（打开/复制标题）、试卷题目与错题本题目（复制题干/答案与解析/让 AI 讲解）、学习任务（复制提示词/暂停或启用/删除）、画布连线（复制关系/高亮/删除）均按对象类型注册到统一菜单。原有卡片、导图节点、Slide 帧/块、资料来源、会话、笔记本、重点课程/进度主题、对话消息、选择文本、空白舞台与数学画板 2D 菜单保留；文本框/textarea 保留原生复制粘贴。
+- **修复右键 AI 在 Step 模式绕过追问分支**：`askTutor` 在 `stepMode` 且 activeStep > 0 时改用 `sendStepFollowup`，不再直接 `sendPrompt` 污染主线。
+- **验证**：Rust `cargo test --workspace --locked` **160 passed / 0 failed / 2 ignored**，`cargo check --workspace --locked --tests` 0 warning；`pnpm build` 通过；Playwright 回归覆盖 8 个新增右键目标 + 画布连线、Step 快照跳转/焦点护栏、Step AI 路由、节点移动/环拒绝、Step 上移/删除重排与旧 store 回归（详见 [HANDOVER.md](./HANDOVER.md) §37）。
 ## 1.1.3-alpha 重点（导图 ID 安全 / 逐文件 Step 历史）
 
 - **`mindmap_upsert_node` 不再允许重复 ID**：新增节点必须使用全树唯一 ID（不能复用根节点 `mm-root`）；已有 ID 只有在是 `parentId` 的直接子节点时才可更新，换父节点复用会返回可操作的 `MINDMAP_ID_CONFLICT`，父节点不存在返回 `MINDMAP_PARENT_NOT_FOUND`，失败不修改导图也不消耗新增配额。旧版没有“把新节点静默挂到根”的回退分支。
@@ -44,10 +52,15 @@ cargo +stable-x86_64-pc-windows-gnu check --workspace --locked --tests
 cargo +stable-x86_64-pc-windows-gnu test --workspace --locked
 ```
 
-- Windows：`pnpm tauri build --no-bundle`，把 `src-tauri/target/release/jingjing-academy.exe` 改名 `鲸鲸大学堂.exe`，连同 `WebView2Loader.dll` 与 `使用说明.txt` 打 zip。直接运行请用 `release/win-ready-1.1.2-alpha/`（已设 Medium integrity）。
+- Windows：`pnpm tauri build --no-bundle`，把 `src-tauri/target/release/jingjing-academy.exe` 改名 `鲸鲸大学堂.exe`，连同 `WebView2Loader.dll` 与 `使用说明.txt` 打 zip。直接运行请用 `release/win-ready-1.1.4-alpha/`（已设 Medium integrity）。
 - Linux ARM64：WSL 中按 `.tmp/wsl-linux-build.sh`/`HANDOVER.md` 说明交叉构建 deb（使用 `tauri.linux-build.json` 覆盖 ASCII productName）。
 - Android：临时把 `src-tauri/Cargo.toml` 根包 `crate-type` 改为 `["staticlib","cdylib","rlib"]`，`pnpm tauri android build --target aarch64 --apk --ci`，构建后还原 `["rlib"]`。正式 release 签名需在 `src-tauri/gen/android/keystore.properties`（gitignored）提供 `storeFile/storePassword/keyAlias/keyPassword`；缺少时仅回退 debug 签名用于本地调试，**不可作为正式发布包**。release 签名材料备份在 `release/android-signing/`。
 
+## 1.1.4-alpha 交付产物（`release/`，gitignore）
+
+- Windows x64 portable：`鲸鲸大学堂_1.1.4-alpha_x64_portable.zip`（19,550,225 B，SHA-256 `978848FA24CD0905863F36C55EB4FE939E56374DE0ACDE6E74819701AC7D7CBE`）；可运行目录 `release/win-ready-1.1.4-alpha/`（exe 50,362,282 B，SHA-256 `B1915E775072A14F9B6A368870394B7127D5118BFE72FD9E6194453069CCC7C3`；WebView2Loader.dll + 使用说明.txt，Medium integrity）。
+- Linux ARM64：`JingjingAcademy_1.1.4-alpha_arm64.deb`（18,129,378 B，SHA-256 `EFB613F488563E2BCC0817FB1510D8F63FE27217EBEAE45C1B345DC0351D6564`）。
+- Android arm64：`鲸鲸大学堂_1.1.4-alpha_arm64.apk`（83,813,730 B，SHA-256 `D00311A8015944FCBE3CF47702888C28A2DB3B0DEEE9FCCD46730D37F8E66CBF`；versionName 1.1.4-alpha / versionCode 1001005，release keystore 签名，SHA-256 `09:60:97:20:BE:96:FF:6A:3A:99:4D:C6:A7:E5:C3:97:8D:32:2F:3D:D2:93:A6:35:FE:ED:DD:00:C1:82:8C:75`）。已覆盖安装到真实平板 407a2949，未卸载/未清数据；安装后 Hub 的 5 个学习会话与原进度仍在（详见 [HANDOVER.md](./HANDOVER.md) §37.4）。
 ## 1.1.2-alpha 交付产物（`release/`，gitignore）
 
 - Windows x64 portable：`鲸鲸大学堂_1.1.2-alpha_x64_portable.zip`（19,518,479 B，SHA-256 `03d15a55451585e68c67880305a5d1f59305c6b6919cbd941577f51e71dfe695`）；可运行目录 `release/win-ready-1.1.2-alpha/`（exe + WebView2Loader.dll + 使用说明.txt，已设 Medium integrity；exe SHA-256 `4f1ce54c593ca5a7426ed3a796a4775ce67251adcbbe081009113c855886cac7`）。

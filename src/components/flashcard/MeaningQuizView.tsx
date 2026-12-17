@@ -66,7 +66,10 @@ export function MeaningQuizView({
       </div>
 
       {/* Hero Term + Illustration Card */}
-      <div className="rounded-3xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] p-5 md:p-6 grid grid-cols-1 sm:grid-cols-[1fr_210px] gap-5 items-center shadow-lg">
+      <div
+        data-ctx-flashcard-id={activeCard.id}
+        className="rounded-3xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] p-5 md:p-6 grid grid-cols-1 sm:grid-cols-[1fr_210px] gap-5 items-center shadow-lg"
+      >
         <div className="space-y-2.5 min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
             {activeCard.partOfSpeech && (

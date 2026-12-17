@@ -160,9 +160,11 @@ export interface AcademyStore {
 
   openTextAsk: (payload: NonNullable<AcademyStore['pendingTextAsk']>) => void;
   closeTextAsk: () => void;
-  deleteCanvasCard: (cardId: string) => void;
-  addMindmapChild: (parentId: string) => string;
-  deleteMindmapNode: (nodeId: string) => void;
+deleteCanvasCard: (cardId: string) => void;
+addMindmapChild: (parentId: string) => string;
+deleteMindmapNode: (nodeId: string) => void;
+/** Move an existing node (with its subtree) under another parent; false + toast on invalid/no-op. */
+moveMindmapNode: (nodeId: string, newParentId: string) => boolean;
 
   // Notebook, Hub & Session actions
   openNotebookHub: () => void;
@@ -312,7 +314,11 @@ export interface AcademyStore {
   // Step Engine & Agent Loop actions
   enterStepMode: () => void;
   exitStepMode: () => Promise<void>;
-  jumpToStep: (stepIndex: number) => void;
+jumpToStep: (stepIndex: number) => void;
+/** Move an existing Step snapshot and renumber densely; false + toast on invalid/no-op. */
+moveStep: (stepIndex: number, newIndex: number) => boolean;
+/** Delete an existing Step snapshot and renumber densely; false + toast on invalid. */
+deleteStep: (stepIndex: number) => boolean;
   createStepBranch: () => Promise<string | null>;
   switchStepBranch: (branchId: string) => Promise<void>;
   sendStepFollowup: (prompt: string, attachments?: ComposerAttachment[]) => Promise<void>;

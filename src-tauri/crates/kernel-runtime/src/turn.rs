@@ -240,6 +240,7 @@ impl AcademyRuntime {
             swarm_tx: Some(swarm_tx),
             cards_inserted_this_step: Arc::new(AtomicUsize::new(0)),
             nodes_inserted_this_step: Arc::new(AtomicUsize::new(0)),
+            new_mindmap_node_this_step: Arc::new(std::sync::Mutex::new(None)),
             prefetch: false,
         };
 
@@ -655,6 +656,10 @@ impl AcademyRuntime {
                         // activated file starts with a clean step budget.
                         tool_ctx.cards_inserted_this_step.store(0, Ordering::SeqCst);
                         tool_ctx.nodes_inserted_this_step.store(0, Ordering::SeqCst);
+                        *tool_ctx
+                            .new_mindmap_node_this_step
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner()) = None;
                         {
                             let ctx_doc = turn_doc.read().await.clone();
                             self.apply_canvas_context(&mut assembler, &ctx_doc, current_mode).await;

@@ -411,6 +411,8 @@ export const ExamStageView: React.FC<{ paperId: string }> = ({ paperId }) => {
                 <button
                   key={q.id}
                   type="button"
+                  data-ctx-exam-question-id={q.id}
+                  data-ctx-exam-question-paper-id={paper.id}
                   onClick={() => setActiveIdx(idx)}
                   className={`relative h-9 rounded-xl text-xs font-mono font-medium border transition-all ${
                     isCurrent
@@ -437,7 +439,11 @@ export const ExamStageView: React.FC<{ paperId: string }> = ({ paperId }) => {
         {/* Right Active Question Workspace */}
         <div className="flex-1 overflow-y-auto p-5 md:p-8">
           {currentQuestion && (
-            <div className="max-w-3xl mx-auto space-y-6 pb-16">
+            <div
+              data-ctx-exam-question-id={currentQuestion.id}
+              data-ctx-exam-question-paper-id={paper.id}
+              className="max-w-3xl mx-auto space-y-6 pb-16"
+            >
               {/* Question Header */}
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 flex-wrap">

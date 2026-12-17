@@ -163,9 +163,20 @@ pub(super) async fn upsert_mindmap_node(
     }
     if !exists {
         let inserted_so_far = ctx.nodes_inserted_this_step.load(Ordering::SeqCst);
-        if inserted_so_far >= 2 {
+        if inserted_so_far >= 1 {
+            let pending = ctx
+                .new_mindmap_node_this_step
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+            let hint = match pending.as_deref() {
+                Some(node_id) => format!(
+                    "本步已新增导图节点 `{node_id}`；一个 Step 只讲一个节点。请先调用 `stage_point_and_say(targetCardId=\"{node_id}\", bubble=...)` 讲透它，再调用 `commit_step`；第二个节点未写入，其余节点留到下一步再建。"
+                ),
+                None => "本步已新增 1 个导图节点；一个 Step 只讲一个节点。请先调用 `stage_point_and_say` 锚定它并讲透，再调用 `commit_step`；第二个节点未写入，其余节点留到下一步再建。".to_string(),
+            };
             return Ok(DispatchOutput::step(
-                "【单步节奏护栏】本步已新增 2 个思维导图节点。请先调用 `stage_point_and_say` 对刚展开的节点进行充实讲解，再调用 `commit_step` 暂停，剩余节点留到下一步展开。",
+                format!("【单步节奏护栏】{hint}"),
                 None,
             ));
         }
@@ -190,6 +201,9 @@ pub(super) async fn upsert_mindmap_node(
     }
     if !exists {
         ctx.nodes_inserted_this_step.fetch_add(1, Ordering::SeqCst);
+        *ctx.new_mindmap_node_this_step
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(id.clone());
     }
     doc.revision += 1;
     let snapshot_doc = doc.clone();
@@ -199,6 +213,146 @@ pub(super) async fn upsert_mindmap_node(
         Some(StudyUiEffect::CanvasMutated {
             document: snapshot_doc,
             focus_target_id: Some(id),
+        }),
+    ))
+}
+
+/// Moves an existing mindmap node (with its whole subtree) under another
+/// parent. The id remains the same and the move never creates a duplicate.
+pub(super) async fn move_mindmap_node(
+    args: &Value,
+    ctx: &StudyToolContext,
+) -> Result<DispatchOutput, ToolError> {
+    let node_id = req_str(args, "nodeId")?;
+    let new_parent_id = req_str(args, "newParentId")?;
+    let index = args
+        .get("index")
+        .and_then(|value| value.as_u64())
+        .map(|value| value as usize);
+
+    let mut doc = ctx.document.write().await;
+    if node_id == doc.mindmap.root.id {
+        return Err(ToolError::ExecutionFailed(
+            "MINDMAP_ROOT_IMMUTABLE: 根节点不能移动。若要调整结构，请移动它的子节点。".into(),
+        ));
+    }
+    let (would_cycle, old_parent_id) = {
+        let Some(node) = mindmap_find_node(&doc.mindmap.root, &node_id) else {
+            return Err(ToolError::ExecutionFailed(format!(
+                "MINDMAP_NODE_NOT_FOUND: 节点 `{node_id}` 不存在；本次未修改导图。请先调用 stage_read_mindmap 查看现有节点 id。"
+            )));
+        };
+        (
+            new_parent_id == node_id || mindmap_contains_id(node, &new_parent_id),
+            mindmap_parent_id_of(&doc.mindmap.root, &node_id),
+        )
+    };
+    if would_cycle {
+        return Err(ToolError::ExecutionFailed(
+            "MINDMAP_MOVE_CYCLE: 不能把节点移动到它自身或它的后代下面（会形成环）。本次未修改导图；请选择另一个父节点。".into(),
+        ));
+    }
+    if !mindmap_contains_id(&doc.mindmap.root, &new_parent_id) {
+        return Err(ToolError::ExecutionFailed(format!(
+            "MINDMAP_PARENT_NOT_FOUND: 新父节点 `{new_parent_id}` 不存在；本次未修改导图。请先调用 stage_read_mindmap 确认目标父节点的 id。"
+        )));
+    }
+    if old_parent_id.as_deref() == Some(new_parent_id.as_str()) && index.is_none() {
+        return Err(ToolError::ExecutionFailed(
+            "MINDMAP_MOVE_NOOP: 节点已经在目标父节点下。若要调整同级顺序，请在同一调用里传 index（0 起的同级位置）；本次未修改导图。".into(),
+        ));
+    }
+
+    let Some(moved) = detach_mindmap_subtree(&mut doc.mindmap.root, &node_id) else {
+        return Err(ToolError::ExecutionFailed(format!(
+            "MINDMAP_NODE_NOT_FOUND: 节点 `{node_id}` 在写入时不存在；本次未修改导图。"
+        )));
+    };
+    let Some(new_parent) = mindmap_find_node_mut(&mut doc.mindmap.root, &new_parent_id) else {
+        return Err(ToolError::ExecutionFailed(format!(
+            "MINDMAP_PARENT_NOT_FOUND: 新父节点 `{new_parent_id}` 在写入时不存在；本次未修改导图。"
+        )));
+    };
+    let insert_at = index
+        .unwrap_or(new_parent.children.len())
+        .min(new_parent.children.len());
+    new_parent.collapsed = false;
+    new_parent.children.insert(insert_at, moved.clone());
+    let descendants = mindmap_descendant_count(&moved);
+    doc.revision += 1;
+    let snapshot_doc = doc.clone();
+    Ok(DispatchOutput::step(
+        format!(
+            "已将导图节点 `{node_id}` 连同 {} 个后代移动到 `{new_parent_id}` 的第 {} 个子节点位置；同级顺序已更新。",
+            descendants,
+            insert_at + 1
+        ),
+        Some(StudyUiEffect::CanvasMutated {
+            document: snapshot_doc,
+            focus_target_id: None,
+        }),
+    ))
+}
+
+/// Deletes one existing mindmap node and its subtree. Unlike upsert, this is
+/// an explicit destructive edit tool and never copies outgoing children up.
+pub(super) async fn delete_mindmap_node(
+    args: &Value,
+    ctx: &StudyToolContext,
+) -> Result<DispatchOutput, ToolError> {
+    let node_id = req_str(args, "nodeId")?;
+    let mut doc = ctx.document.write().await;
+    if node_id == doc.mindmap.root.id {
+        return Err(ToolError::ExecutionFailed(
+            "MINDMAP_ROOT_IMMUTABLE: 根节点不能删除；如要清空内容请逐个子树编辑。".into(),
+        ));
+    }
+    let Some(removed) = mindmap_find_node(&doc.mindmap.root, &node_id) else {
+        return Err(ToolError::ExecutionFailed(format!(
+            "MINDMAP_NODE_NOT_FOUND: 节点 `{node_id}` 不存在；本次未修改导图。请先调用 stage_read_mindmap 查看现有节点 id。"
+        )));
+    };
+    let mut removed_ids = Vec::new();
+    mindmap_collect_ids(removed, &mut removed_ids);
+    if detach_mindmap_subtree(&mut doc.mindmap.root, &node_id).is_none() {
+        return Err(ToolError::ExecutionFailed(format!(
+            "MINDMAP_NODE_NOT_FOUND: 节点 `{node_id}` 在写入时不存在；本次未修改导图。"
+        )));
+    }
+    let removed_count = removed_ids.len();
+    let pending = ctx
+        .new_mindmap_node_this_step
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    if pending
+        .as_deref()
+        .is_some_and(|pending_id| removed_ids.iter().any(|id| id == pending_id))
+    {
+        *ctx.new_mindmap_node_this_step
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = None;
+        ctx.nodes_inserted_this_step.store(0, Ordering::SeqCst);
+    }
+    {
+        let mut focus = ctx.current_focus.write().await;
+        if focus
+            .target_card_id
+            .as_deref()
+            .is_some_and(|target| removed_ids.iter().any(|id| id == target))
+        {
+            focus.target_card_id = None;
+        }
+    }
+    doc.revision += 1;
+    let snapshot_doc = doc.clone();
+    Ok(DispatchOutput::step(
+        format!(
+            "已删除导图节点 `{node_id}` 及其 {removed_count} 个节点（含自身）的子树。剩余节点已保留原 id；历史 Step 快照不会自动删除。"
+        ),
+        Some(StudyUiEffect::CanvasMutated {
+            document: snapshot_doc,
+            focus_target_id: None,
         }),
     ))
 }
@@ -358,6 +512,65 @@ fn mindmap_contains_id(node: &MindmapNode, target: &str) -> bool {
         return true;
     }
     node.children.iter().any(|c| mindmap_contains_id(c, target))
+}
+
+fn mindmap_find_node<'a>(node: &'a MindmapNode, target: &str) -> Option<&'a MindmapNode> {
+    if node.id == target {
+        return Some(node);
+    }
+    node.children
+        .iter()
+        .find_map(|child| mindmap_find_node(child, target))
+}
+
+fn mindmap_find_node_mut<'a>(
+    node: &'a mut MindmapNode,
+    target: &str,
+) -> Option<&'a mut MindmapNode> {
+    if node.id == target {
+        return Some(node);
+    }
+    for child in &mut node.children {
+        if let Some(found) = mindmap_find_node_mut(child, target) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn mindmap_parent_id_of(node: &MindmapNode, target: &str) -> Option<String> {
+    if node.children.iter().any(|child| child.id == target) {
+        return Some(node.id.clone());
+    }
+    node.children
+        .iter()
+        .find_map(|child| mindmap_parent_id_of(child, target))
+}
+
+fn detach_mindmap_subtree(node: &mut MindmapNode, target: &str) -> Option<MindmapNode> {
+    if let Some(index) = node.children.iter().position(|child| child.id == target) {
+        return Some(node.children.remove(index));
+    }
+    for child in &mut node.children {
+        if let Some(removed) = detach_mindmap_subtree(child, target) {
+            return Some(removed);
+        }
+    }
+    None
+}
+
+fn mindmap_collect_ids(node: &MindmapNode, out: &mut Vec<String>) {
+    out.push(node.id.clone());
+    for child in &node.children {
+        mindmap_collect_ids(child, out);
+    }
+}
+
+fn mindmap_descendant_count(node: &MindmapNode) -> usize {
+    node.children
+        .iter()
+        .map(|child| 1 + mindmap_descendant_count(child))
+        .sum()
 }
 
 fn mindmap_parent_has_child(node: &MindmapNode, parent_id: &str, child_id: &str) -> bool {

@@ -45,7 +45,10 @@ export function SpellingQuizView({
         )}
       </div>
 
-      <div className="rounded-3xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] p-6 space-y-4 text-center shadow-lg">
+      <div
+        data-ctx-flashcard-id={activeCard.id}
+        className="rounded-3xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] p-6 space-y-4 text-center shadow-lg"
+      >
         <div className="h-[150px] max-w-[260px] mx-auto rounded-2xl overflow-hidden border border-[var(--md-sys-color-outline-variant)]/60">
           <FlashcardVisual card={activeCard} />
         </div>

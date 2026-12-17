@@ -178,6 +178,30 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
                 }),
             },
             ToolSchema {
+                name: "mindmap_move_node".into(),
+                description: "移动思维导图里已有的节点及其整个子树到另一个父节点下面（不复制节点、id 不变、原有内容与子节点全保留）。不能移动根节点，也不能移到自身或自身后代下面形成环。可选 index 指定插入到新父节点的第几个子节点（0 起，省略=末尾；越界会夹到末尾）。这是编辑不是新增，不占本步“只新增 1 个节点”的配额，也不允许用来绕过已有节点更新限制。移动后请用 stage_read_mindmap 查看新结构再继续讲解。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "nodeId": { "type": "string", "description": "要移动的已有节点 id（不能是根节点）" },
+                        "newParentId": { "type": "string", "description": "新父节点 id，必须存在且不能是 nodeId 自身或它的后代" },
+                        "index": { "type": "integer", "minimum": 0, "description": "可选：移动到新父节点的 children 的 0 起位置；省略则追加到末尾" }
+                    },
+                    "required": ["nodeId", "newParentId"]
+                }),
+            },
+            ToolSchema {
+                name: "mindmap_delete_node".into(),
+                description: "删除思维导图里已有的一个节点及其整个子树（不会把子节点上提）。不能删除根节点；只影响当前导图的节点树，不会删除聊天消息、笔记或历史 Step。删除后会重新读取导图，不要重复删除同一个 id。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "nodeId": { "type": "string", "description": "要删除的已有节点 id（不能是根节点）；其后代一起删除" }
+                    },
+                    "required": ["nodeId"]
+                }),
+            },
+            ToolSchema {
                 name: "slide_create_deck".into(),
                 description: "备课阶段一次性设计并保存整套多页 PPT，同时为每一页写好完整口播讲稿（frames[].notes，每页 120~260 字）。系统不会自动重排坐标，请亲自精确规划每页 1920x1080 逻辑画布内所有元素块的 x、y、width、height（严禁重叠，留足安全边距）。备课时只定稿 Slide 与讲稿，不要调用 stage_point_and_say / commit_step；等用户明确点击「开始讲解」后再按每页 notes 逐页分步讲解。".into(),
                 parameters: json!({
@@ -264,11 +288,11 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "stage_point_and_say".into(),
-                description: "设置小鲸鱼讲解气泡的唯一权威入口：移动角色到指定卡片/节点/数学对象/Slide块旁，并把本步纯教学口播写入 bubble。模型正文只显示在对话里，不会成为气泡；因此必须在本工具里填写 120~260 字（3~5 句）讲透直觉、因果与易错点的内容，严禁写“我先查看资料/我已读完/接下来开始/已创建卡片/已调用工具/Step完成/请点击下一步”等铺垫、过程汇报或元话语。每次 commit_step 之前必须先用本工具或 commit_step.bubble 提供有效讲解，否则提交会被护栏拒绝。".into(),
+                description: "设置小鲸鱼讲解气泡的唯一权威入口：移动角色到指定卡片/节点/数学对象/Slide块旁，并把本步纯教学口播写入 bubble。模型正文只显示在对话里，不会成为气泡；因此必须在本工具里填写 120~260 字（3~5 句）讲透直觉、因果与易错点的内容，严禁写“我先查看资料/我已读完/接下来开始/已创建卡片/已调用工具/Step完成/请点击下一步”等铺垫、过程汇报或元话语。每次 commit_step 之前必须先用本工具或 commit_step.bubble 提供有效讲解，否则提交会被护栏拒绝。导图 Step 的 targetCardId 必须指向本步新增（或本步唯一要补讲）的那个节点 id；一个 Step 只讲一个节点，不能把两个节点合并到一个气泡。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
-                        "targetCardId": { "type": "string", "description": "焦点锚定目标 ID：画布传卡片 id、导图传节点 id、Slide 传元素块 blockId（小鲸鱼会出现在该元素旁边）" },
+                        "targetCardId": { "type": "string", "description": "焦点锚定目标 ID：画布传卡片 id、导图传本步新增或本步唯一要讲的那个节点 id、Slide 传元素块 blockId（小鲸鱼会出现在该元素旁边）；不要用后一个节点代表两个节点" },
                         "pose": {
                             "type": "string",
                             "enum": ["explaining", "thinking", "caution", "celebrating", "idle", "writing", "handover", "curious"]
@@ -302,11 +326,11 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "commit_step".into(),
-                description: "提交当前教学 Step 快照并结束本轮，将节奏控制权交还用户（用户点「下一步」时再继续生成下一轮）。提交前必须已有有效的讲解气泡：优先先调用 stage_point_and_say 填入纯教学 bubble（或在本工具的可选 bubble 中直接填写）；没有有效气泡时提交会被护栏拒绝。每完成一个最小认知增量后必须调用此工具；当本节核心推导、例题与总结全部讲完时，务必传入 isFinal: true 给出结束标识。".into(),
+                description: "提交当前教学 Step 快照并结束本轮，将节奏控制权交还用户（用户点「下一步」时再继续生成下一轮）。提交前必须已有有效的讲解气泡：优先先调用 stage_point_and_say 填入纯教学 bubble（或在本工具的可选 bubble 中直接填写）；没有有效气泡时提交会被护栏拒绝。导图一个 Step 只提交一个节点：若本步新增了导图节点，targetCardId 必须等于本步新增节点 id（stage_point_and_say 的焦点也必须是它），summary/bubble 只概括这一个节点；把两个节点合并在同一个 summary/bubble 会被单步护栏拒绝。每完成一个最小认知增量后必须调用此工具；当本节核心推导、例题与总结全部讲完时，务必传入 isFinal: true 给出结束标识。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
-                        "summary": { "type": "string", "description": "本步的简短标题（6~16字）" },
+                        "summary": { "type": "string", "description": "本步的简短标题（6~16字）；导图只概括本步唯一节点，不要写「A与B」式合并标题" },
                         "targetCardId": { "type": "string", "description": "焦点锚定目标 ID：画布卡片 id / 导图节点 id / Slide 元素块 blockId" },
                         "bubble": { "type": "string", "description": "可选：直接提供本步纯教学口播（120~260 字，不含过程铺垫/工具汇报）；若本轮已调用 stage_point_and_say，则以其充实的 bubble 为准" },
                         "pose": {
@@ -325,6 +349,34 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
                     },
                     "required": ["summary"]
                 }),
+            },
+            ToolSchema {
+                name: "move_step".into(),
+                description: "移动当前文件（active file）中已有的一个 Step 快照到新位置，并把所有 stepIndex 重排为连续的 1..n。原 Step 的 summary、focus/口播、mindmap 快照与 isFinal 随快照一起移动；不产生新 Step，也不改聊天消息。用于重排教学顺序。要移动时用现有 stepIndex（1 起）和 newIndex（1 起，当前文件范围内）；不存在的 Step 会报错且不修改。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "stepIndex": { "type": "integer", "minimum": 1, "description": "要移动的已有 Step 的 stepIndex（1 起）" },
+                        "newIndex": { "type": "integer", "minimum": 1, "description": "目标位置（1 起，必须在当前文件现有 Step 范围内）；移动后其余 Step 自动重排" }
+                    },
+                    "required": ["stepIndex", "newIndex"]
+                }),
+            },
+            ToolSchema {
+                name: "delete_step".into(),
+                description: "删除当前文件（active file）中已有的一个 Step 快照，并把剩余 stepIndex 重排为连续的 1..n。不会删除聊天消息、画布卡片、导图节点或笔记；如果需要保留内容，请先确认删的是正确的 stepIndex。不存在或 index 非法会报错且不修改。此操作会留下其他步骤与当前活动 Step 的编号变化，可能影响当前显示的 Step，操作后请重新读取状态。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "stepIndex": { "type": "integer", "minimum": 1, "description": "要删除的已有 Step 的 stepIndex（1 起）" }
+                    },
+                    "required": ["stepIndex"]
+                }),
+            },
+            ToolSchema {
+                name: "stage_read_steps".into(),
+                description: "只读：列出当前 active file 的全部已提交 Step（stepIndex、summary、targetCardId、isFinal、nextSuggestions、createdAt）。在调用 move_step / delete_step 前先用本工具确认要编辑的 stepIndex；编辑后也用它复核重排结果。不要用它修改内容。".into(),
+                parameters: json!({ "type": "object", "properties": {}, "additionalProperties": false }),
             },
             ToolSchema {
                 name: "handover_control".into(),

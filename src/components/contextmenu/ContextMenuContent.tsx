@@ -14,6 +14,16 @@ import {
 import { ChatMessageMenuItems } from './items/ChatMessageMenuItems';
 import { StageEmptyMenuItems } from './items/StageEmptyMenuItems';
 import { GeneralMenuItems } from './items/GeneralMenuItems';
+import {
+  CanvasEdgeMenuItems,
+  ExamPaperMenuItems,
+  ExamQuestionMenuItems,
+  FlashcardMenuItems,
+  NoteHeadingMenuItems,
+  ScheduleMenuItems,
+  SessionFileMenuItems,
+  StepMenuItems,
+} from './items/AdditionalMenuItems';
 
 interface ContextMenuContentProps {
   target: ContextTarget;
@@ -32,6 +42,12 @@ export function ContextMenuContent({ target, controller }: ContextMenuContentPro
     addBlankSlideAfter,
     duplicateSlideAt,
     deleteSlideAt,
+    openSessionFile,
+    deleteNote,
+    jumpToStepFromMenu,
+    toggleCanvasEdgeHighlight,
+    deleteCanvasEdge,
+    startMovingMindmapNode,
   } = controller;
 
   switch (target.kind) {
@@ -59,6 +75,17 @@ export function ContextMenuContent({ target, controller }: ContextMenuContentPro
         />
       );
 
+    case 'canvas-edge':
+      return (
+        <CanvasEdgeMenuItems
+          target={target}
+          onClose={closeMenu}
+          showToast={store.showToast}
+          toggleHighlight={toggleCanvasEdgeHighlight}
+          deleteEdge={deleteCanvasEdge}
+        />
+      );
+
     case 'mindmap-node':
       return (
         <MindmapNodeMenuItems
@@ -68,6 +95,7 @@ export function ContextMenuContent({ target, controller }: ContextMenuContentPro
           addMindmapChild={store.addMindmapChild}
           askTutor={askTutor}
           deleteMindmapNode={store.deleteMindmapNode}
+          onMove={startMovingMindmapNode}
         />
       );
 
@@ -155,6 +183,82 @@ export function ContextMenuContent({ target, controller }: ContextMenuContentPro
           onClose={closeMenu}
           showToast={store.showToast}
           speakText={store.speakText}
+        />
+      );
+
+    case 'session-file':
+      return (
+        <SessionFileMenuItems
+          target={target}
+          onClose={closeMenu}
+          showToast={store.showToast}
+          openFile={openSessionFile}
+          deleteNote={deleteNote}
+        />
+      );
+
+    case 'step':
+      return (
+        <StepMenuItems
+          target={target}
+          onClose={closeMenu}
+          showToast={store.showToast}
+          jumpToStep={(stepIndex) => void jumpToStepFromMenu(stepIndex)}
+          totalSteps={store.doc.steps.length}
+          moveStep={store.moveStep}
+          deleteStep={store.deleteStep}
+        />
+      );
+
+    case 'flashcard':
+      return (
+        <FlashcardMenuItems
+          target={target}
+          onClose={closeMenu}
+          showToast={store.showToast}
+          speakText={store.speakText}
+          askTutor={askTutor}
+        />
+      );
+
+    case 'note-heading':
+      return (
+        <NoteHeadingMenuItems
+          target={target}
+          onClose={closeMenu}
+          showToast={store.showToast}
+          askTutor={askTutor}
+        />
+      );
+
+    case 'exam-paper':
+      return (
+        <ExamPaperMenuItems
+          target={target}
+          onClose={closeMenu}
+          showToast={store.showToast}
+          openPaper={(paperId) => store.openExamBank(paperId)}
+        />
+      );
+
+    case 'exam-question':
+      return (
+        <ExamQuestionMenuItems
+          target={target}
+          onClose={closeMenu}
+          showToast={store.showToast}
+          sendExamFollowUp={store.sendExamFollowUp}
+        />
+      );
+
+    case 'schedule':
+      return (
+        <ScheduleMenuItems
+          target={target}
+          onClose={closeMenu}
+          showToast={store.showToast}
+          toggleSchedule={store.toggleStudySchedule}
+          deleteSchedule={store.deleteStudySchedule}
         />
       );
 

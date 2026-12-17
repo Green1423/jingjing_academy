@@ -5,6 +5,11 @@ import { normalizeMathBoard } from '@/utils/mathboard/spec';
 import { patchSessionViewState } from '../sessionViewState';
 import { getActiveStage, isGraphStepStage, isStepCompletedNow } from '@/utils/stepFlow';
 import { sessionBranchParentId } from '@/utils/sessionBranches';
+import {
+  deleteStepSnapshot,
+  moveStepSnapshot,
+  reconcileStepEditView,
+} from '@/utils/stepEdit';
 import type { AcademyStore } from '../types';
 import type { StoreActionContext } from '../actionContext';
 
@@ -17,6 +22,8 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
   | 'enterStepMode'
   | 'exitStepMode'
   | 'jumpToStep'
+  | 'moveStep'
+  | 'deleteStep'
   | 'stopGeneration'
 > => ({
   applyStepCandidate: (update) => {
@@ -248,6 +255,7 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
           ...s.doc,
           cards: snap.cards,
           edges: snap.edges,
+          ...(snap.mindmap ? { mindmap: snap.mindmap } : {}),
           ...(restoredBoard ? { mathBoard: restoredBoard } : {}),
         };
         const synced = s.activeSessionId ? syncWorkingStageIntoSession(base, s.activeSessionId) : base;
@@ -263,6 +271,85 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
           : synced;
       })(),
     }));
+  },
+
+  moveStep: (stepIndex, newIndex) => {
+    const state = get();
+    if (state.isRunning || state.isThinking) {
+      state.showToast('正在生成讲解，请稍候再移动 Step');
+      return false;
+    }
+    if (stepIndex === newIndex || newIndex < 1 || newIndex > state.doc.steps.length) {
+      return false;
+    }
+    const before = state.doc.steps;
+    if (!before.some((step) => step.stepIndex === stepIndex)) {
+      state.showToast('没有找到要移动的 Step');
+      return false;
+    }
+    const after = moveStepSnapshot(before, stepIndex, newIndex);
+    const patch = reconcileStepEditView(before, after, {
+      stepMode: state.stepMode,
+      activeStepIndex: state.activeStepIndex,
+      focusTargetCardId: state.focusTargetCardId,
+      focusPose: state.focusPose,
+      focusBubble: state.focusBubble,
+      lessonCompleted: state.lessonCompleted,
+      lessonNextSuggestions: state.lessonNextSuggestions,
+    });
+    get().mutateDocument((doc) => {
+      const next = { ...doc, steps: after };
+      return state.activeSessionId
+        ? patchSessionViewState(next, state.activeSessionId, patch)
+        : next;
+    });
+    set({
+      ...patch,
+      stepCandidate: null,
+      autoCompleteSteps: false,
+      autoAdvanceCountdownSec: null,
+      lessonNarrationPending: false,
+    });
+    get().showToast(`已把 Step ${stepIndex} 移到第 ${newIndex} 位，并重排 Step 编号`);
+    return true;
+  },
+
+  deleteStep: (stepIndex) => {
+    const state = get();
+    if (state.isRunning || state.isThinking) {
+      state.showToast('正在生成讲解，请稍候再删除 Step');
+      return false;
+    }
+    const before = state.doc.steps;
+    if (!before.some((step) => step.stepIndex === stepIndex)) {
+      state.showToast('没有找到要删除的 Step');
+      return false;
+    }
+    const after = deleteStepSnapshot(before, stepIndex);
+    const patch = reconcileStepEditView(before, after, {
+      stepMode: state.stepMode,
+      activeStepIndex: state.activeStepIndex,
+      focusTargetCardId: state.focusTargetCardId,
+      focusPose: state.focusPose,
+      focusBubble: state.focusBubble,
+      lessonCompleted: state.lessonCompleted,
+      lessonNextSuggestions: state.lessonNextSuggestions,
+    });
+    get().mutateDocument((doc) => {
+      const next = { ...doc, steps: after };
+      return state.activeSessionId
+        ? patchSessionViewState(next, state.activeSessionId, patch)
+        : next;
+    });
+    set({
+      ...patch,
+      stepCandidate: null,
+      autoCompleteSteps: false,
+      autoAdvanceCountdownSec: null,
+      lessonNarrationPending: false,
+    });
+    get().showToast(`已删除 Step ${stepIndex}，并重排剩余 Step 编号`);
+    return true;
   },
 
   stopGeneration: async (explicitTurnKey) => {

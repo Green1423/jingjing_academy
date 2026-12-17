@@ -2,11 +2,15 @@ import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import type { StageKind } from '@/types/models';
+import { sessionBranchParentId } from '@/utils/sessionBranches';
 import { clampMenuPosition } from './clampMenuPosition';
 import { readContextTargetData, resolveContextTarget } from './resolveContextTarget';
 import type {
   ContextMenuState,
+  MindmapNodeTarget,
+  MovingMindmapNodeState,
   RenamingSessionState,
+  SessionFileTarget,
   SessionTarget,
 } from './types';
 
@@ -40,6 +44,7 @@ export function useAppContextMenuController() {
   const [menu, setMenu] = useState<ContextMenuState | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [renamingSession, setRenamingSession] = useState<RenamingSessionState | null>(null);
+  const [movingMindmapNode, setMovingMindmapNode] = useState<MovingMindmapNodeState | null>(null);
   const [textQuestion, setTextQuestion] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -170,7 +175,65 @@ export function useAppContextMenuController() {
 
   const askTutor = (prompt: string) => {
     setChatDrawerOpen(true);
-    void sendPrompt(prompt, false, null);
+    const current = useAcademyStore.getState();
+    // AGENTS invariant #28: every input in Step mode must create/open a hidden
+    // Step follow-up branch. Right-click «ask AI» is such an input; calling
+    // sendPrompt directly would overwrite the mainline turn.
+    if (current.stepMode && current.activeStepIndex > 0) {
+      void current.sendStepFollowup(prompt);
+    } else {
+      void sendPrompt(prompt, false, null);
+    }
+  };
+
+  const openSessionFile = (target: SessionFileTarget) => {
+    const current = useAcademyStore.getState();
+    if (target.fileKind === 'exam') {
+      if (target.paperId) current.openExamBank(target.paperId);
+      return;
+    }
+    if (target.fileKind === 'note') {
+      if (target.noteId) current.selectSessionNote(target.noteId);
+      current.switchSessionArtifact('note');
+      return;
+    }
+    current.switchSessionArtifact(target.fileKind);
+  };
+
+  const deleteNote = (noteId: string) => {
+    const current = useAcademyStore.getState();
+    const note = (current.doc.notes ?? []).find((item) => item.id === noteId);
+    if (!note) return;
+    if (!window.confirm(`删除笔记「${note.fileName}」？此操作不可撤销。`)) return;
+    current.deleteSessionNote(noteId);
+    current.showToast(`已删除笔记「${note.fileName}」`);
+  };
+
+  const jumpToStepFromMenu = async (stepIndex: number) => {
+    const current = useAcademyStore.getState();
+    const active = (current.doc.sessions ?? []).find(
+      (session) => session.id === current.activeSessionId,
+    );
+    const parentId = sessionBranchParentId(active);
+    if (parentId) await current.openSession(parentId, { preserveChrome: true });
+    useAcademyStore.getState().jumpToStep(stepIndex);
+  };
+
+  const toggleCanvasEdgeHighlight = (edgeId: string) => {
+    mutateDocument((doc) => ({
+      ...doc,
+      edges: doc.edges.map((edge) =>
+        edge.id === edgeId ? { ...edge, highlighted: !edge.highlighted } : edge,
+      ),
+    }));
+  };
+
+  const deleteCanvasEdge = (edgeId: string) => {
+    mutateDocument((doc) => ({
+      ...doc,
+      edges: doc.edges.filter((edge) => edge.id !== edgeId),
+    }));
+    showToast('已删除画布连线');
   };
 
   const startRenamingSession = (target: SessionTarget) => {
@@ -179,6 +242,17 @@ export function useAppContextMenuController() {
       draft: target.title,
       x: Math.max(12, Math.min(menu?.x ?? 100, window.innerWidth - 300)),
       y: Math.max(56, Math.min(menu?.y ?? 100, window.innerHeight - 160)),
+    });
+    closeMenu();
+  };
+
+  const startMovingMindmapNode = (target: MindmapNodeTarget) => {
+    if (target.isRoot) return;
+    setMovingMindmapNode({
+      nodeId: target.nodeId,
+      text: target.text,
+      x: Math.max(8, Math.min(menu?.x ?? 100, window.innerWidth - 340)),
+      y: Math.max(8, Math.min(menu?.y ?? 100, window.innerHeight - 380)),
     });
     closeMenu();
   };
@@ -285,6 +359,8 @@ export function useAppContextMenuController() {
     setConfirmDeleteId,
     renamingSession,
     setRenamingSession,
+    movingMindmapNode,
+    setMovingMindmapNode,
     textQuestion,
     setTextQuestion,
     submitting,
@@ -299,6 +375,12 @@ export function useAppContextMenuController() {
     addBlankSlideAfter,
     duplicateSlideAt,
     deleteSlideAt,
+    openSessionFile,
+    deleteNote,
+    jumpToStepFromMenu,
+    toggleCanvasEdgeHighlight,
+    deleteCanvasEdge,
+    startMovingMindmapNode,
   };
 }
 

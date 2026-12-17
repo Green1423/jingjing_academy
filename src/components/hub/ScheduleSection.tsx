@@ -128,6 +128,7 @@ export function ScheduleSection({
           {schedules.map((s) => (
             <div
               key={s.id}
+              data-ctx-schedule-id={s.id}
               className={`p-3.5 rounded-2xl border transition-all flex flex-col justify-between gap-2.5 ${
                 s.enabled
                   ? 'bg-[var(--md-sys-color-surface-container-low)] border-[var(--md-sys-color-outline-variant)] hover:border-[var(--md-sys-color-primary)]/40'

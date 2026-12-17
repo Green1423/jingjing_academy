@@ -899,6 +899,9 @@ export const NoteEditorView: React.FC = () => {
                 <button
                   key={item.id}
                   type="button"
+                  data-ctx-note-heading-id={item.id}
+                  data-ctx-note-heading-text={item.text}
+                  data-ctx-note-heading-note-id={activeNote.id}
                   onClick={() => scrollToHeading(item.id)}
                   style={{ paddingLeft: `${Math.max(0, item.level - 1) * 8 + 6}px` }}
                   className="w-full text-left py-1 pr-1 rounded-md text-jj-10-5 text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)] truncate"

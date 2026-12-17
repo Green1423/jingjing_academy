@@ -116,6 +116,9 @@ impl TeachingMode {
                 "stage_trace_path",
                 "stage_focus_camera",
                 "commit_step",
+                "move_step",
+                "delete_step",
+                "stage_read_steps",
                 "handover_control",
                 "web_search",
                 "web_fetch",
@@ -130,10 +133,15 @@ impl TeachingMode {
             Self::MindmapStep => &[
                 "open_teaching_stage",
                 "mindmap_upsert_node",
+                "mindmap_move_node",
+                "mindmap_delete_node",
                 "stage_read_mindmap",
                 "notebook_read_state",
                 "stage_point_and_say",
                 "commit_step",
+                "move_step",
+                "delete_step",
+                "stage_read_steps",
                 "handover_control",
                 "web_search",
                 "web_fetch",
@@ -153,6 +161,9 @@ impl TeachingMode {
                 "notebook_read_state",
                 "stage_point_and_say",
                 "commit_step",
+                "move_step",
+                "delete_step",
+                "stage_read_steps",
                 "handover_control",
                 "web_search",
                 "web_fetch",
@@ -173,6 +184,9 @@ impl TeachingMode {
                 "stage_point_and_say",
                 "stage_focus_camera",
                 "commit_step",
+                "move_step",
+                "delete_step",
+                "stage_read_steps",
                 "handover_control",
                 "ask_user",
                 "skill",
@@ -185,6 +199,9 @@ impl TeachingMode {
                 "stage_point_and_say",
                 "handover_control",
                 "commit_step",
+                "move_step",
+                "delete_step",
+                "stage_read_steps",
                 "web_search",
                 "read_study_file",
                 "read_pdf_pages",
@@ -208,6 +225,9 @@ impl TeachingMode {
                 "stage_point_and_say",
                 "stage_focus_camera",
                 "commit_step",
+                "move_step",
+                "delete_step",
+                "stage_read_steps",
                 "skill",
             ],
             Self::ExamMode => &[
@@ -935,6 +955,11 @@ pub struct StepSnapshot {
     /// Working-copy snapshot of the 2D math board at this Step, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub math_board: Option<serde_json::Value>,
+    /// Snapshot of the mindmap tree at this Step. Absent on pre-1.1.4
+    /// snapshots (which only recorded focus + narration); new mindmap Steps
+    /// include it so earlier Steps do not show nodes introduced by later Steps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mindmap: Option<MindmapDoc>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1196,6 +1221,7 @@ mod tests {
             next_suggestions: vec![],
             created_at: Utc::now(),
             math_board: Some(board),
+            mindmap: None,
         }
     }
 

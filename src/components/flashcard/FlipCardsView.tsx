@@ -38,6 +38,7 @@ export function FlipCardsView({
     <div className="max-w-3xl mx-auto space-y-5 pb-14">
       {activeCard && (
         <div
+          data-ctx-flashcard-id={activeCard.id}
           onClick={onToggleFlip}
           className="cursor-pointer rounded-3xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] hover:border-[var(--md-sys-color-primary)]/50 p-6 min-h-[280px] flex flex-col justify-between transition-all shadow-xl"
         >
@@ -159,6 +160,7 @@ export function FlipCardsView({
           {cards.map((c, idx) => (
             <div
               key={c.id}
+              data-ctx-flashcard-id={c.id}
               onClick={() => onSelectCard(idx)}
               className={`p-3 rounded-2xl border cursor-pointer flex items-center justify-between gap-2 transition-all ${
                 idx === flipIdx

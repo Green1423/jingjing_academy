@@ -156,6 +156,8 @@ export interface StepSnapshot {
   createdAt: string;
   /** Math-board state at this Step (added in 1.0.1-alpha); absent on older snapshots. */
   mathBoard?: MathBoardSpec | null;
+  /** Mindmap tree at this Step (1.1.4-alpha); absent on older snapshots. */
+  mindmap?: MindmapDoc | null;
 }
 
 /** Stage-backed files that can own an independent Step history. */

@@ -10,6 +10,38 @@ fn count_mindmap_nodes(node: &kernel_vault::MindmapNode) -> usize {
     1 + node.children.iter().map(count_mindmap_nodes).sum::<usize>()
 }
 
+fn uncovered_mindmap_leaves(doc: &CanvasDocument) -> Vec<String> {
+    if doc.steps.is_empty() {
+        return Vec::new();
+    }
+    let targets: std::collections::HashSet<&str> = doc
+        .steps
+        .iter()
+        .filter_map(|step| step.focus.target_card_id.as_deref())
+        .collect();
+    fn walk(
+        node: &kernel_vault::MindmapNode,
+        is_root: bool,
+        targets: &std::collections::HashSet<&str>,
+        out: &mut Vec<String>,
+    ) {
+        let is_overview_hint = node.text.contains("导读");
+        if !is_root
+            && !is_overview_hint
+            && node.children.is_empty()
+            && !targets.contains(node.id.as_str())
+        {
+            out.push(format!("`{}`（{}）", node.id, node.text));
+        }
+        for child in &node.children {
+            walk(child, false, targets, out);
+        }
+    }
+    let mut out = Vec::new();
+    walk(&doc.mindmap.root, true, &targets, &mut out);
+    out
+}
+
 impl AcademyRuntime {
     /// Builds the `canvas:state` runtime context prompt for a turn and returns the
     /// notebook workspace root used by the tool context.
@@ -80,7 +112,7 @@ impl AcademyRuntime {
             .as_ref()
             .map(|deck| deck.cards.len())
             .unwrap_or(0);
-        let session_files = format!(
+        let mut session_files = format!(
             "当前会话文件：画布（{} 张卡片）、思维导图（{} 个节点）、数学画板（{} 个对象）、Slide（{} 页）、知识小卡（{} 张）、Markdown 笔记（{} 个）。这些文件共享本会话对话；要用另一份已有文件工作，先调用 open_teaching_stage 切换活动文件（不会删除原文件），切换后只用新文件的读写工具，不要混用旧文件的 Step/卡片状态。",
             doc_snapshot.cards.len(),
             mindmap_nodes,
@@ -89,6 +121,16 @@ impl AcademyRuntime {
             flashcards,
             doc_snapshot.notes.len(),
         );
+        if active_teaching_mode == TeachingMode::MindmapStep {
+            let missing = uncovered_mindmap_leaves(doc_snapshot);
+            if !missing.is_empty() {
+                session_files.push_str(&format!(
+                    "\n思维导图 Step 覆盖率提醒：以下叶节点（{} 个）尚未被任何已提交 Step 选为焦点，可能漏讲：{}。若要补讲，选其中一个调用 stage_point_and_say(targetCardId=\"该节点 id\", bubble=...) 再 commit_step；不要为补讲重复新增节点，也不要把它们当成已经正式讲过。新节点每个 Step 只能新增并讲 1 个。",
+                    missing.len(),
+                    missing.join("、"),
+                ));
+            }
+        }
         assembler.set_context(RuntimeContextSection {
             name: "canvas:state".into(),
             order: 100,

@@ -137,7 +137,7 @@ export const StepControlBar: React.FC = () => {
   const autoCompleteTitle = autoCompleteSteps
     ? '正在自动逐 Step 完成全图 · 点击停止（同时停止当前生成）'
     : canStartAutoComplete
-      ? '一键完成全图：自动按「下一步」逐 Step 推进直到本节结束（每步仍只生成 1 张卡 / 1~2 个节点）'
+      ? '一键完成全图：自动按「下一步」逐 Step 推进直到本节结束（每步仍只生成 1 张卡 / 1 个导图节点 / 1~2 个数学对象）'
       : `一键完成全图不可用：${autoCompleteBlockedReason}`;
 
   const ensureMainline = async () => {
@@ -396,6 +396,7 @@ export const StepControlBar: React.FC = () => {
                 <React.Fragment key={idx}>
                   <button
                     type="button"
+                    data-ctx-step-index={snap ? idx : undefined}
                     disabled={!exists}
                     onClick={() =>
                       isCandidate ? void handleCandidateStep() : void handleStepNode(idx)

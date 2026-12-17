@@ -336,7 +336,12 @@ const CanvasInner: React.FC = () => {
           }
         }}
         onEdgeClick={(_e, edge) => setSelectedEdgeId(edge.id)}
-        onEdgeContextMenu={(_e, edge) => setSelectedEdgeId(edge.id)}
+        onEdgeContextMenu={(event, edge) => {
+          setSelectedEdgeId(edge.id);
+          if (event.target instanceof Element) {
+            event.target.setAttribute('data-ctx-edge-id', edge.id);
+          }
+        }}
         onPaneClick={(event) => {
           if (chartToolActive) {
             setChartAnchor(

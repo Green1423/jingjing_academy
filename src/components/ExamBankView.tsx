@@ -118,6 +118,7 @@ export const ExamBankView: React.FC = () => {
                   <button
                     key={paper.id}
                     type="button"
+                    data-ctx-exam-paper-id={paper.id}
                     onClick={() => openExamBank(paper.id)}
                     className={`w-full text-left p-3 rounded-2xl border transition-colors ${
                       active

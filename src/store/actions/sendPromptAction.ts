@@ -15,6 +15,7 @@ import { fulfillVisualInspectRequest } from '@/utils/visualRender';
 import { shouldUseSocraticModal } from '@/utils/socratic';
 import { normalizeMathBoard } from '@/utils/mathboard/spec';
 import { rotateStepHistories } from '@/utils/stepHistories';
+import { reconcileStepEditView } from '@/utils/stepEdit';
 import {
   buildTurnPayloadFromAttachments,
   prepareTurnAttachmentsForNotebook,
@@ -621,41 +622,69 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                 const updatedTitle = eff.document.title || s.doc.title;
                 const mergedCards = mergeOriginCards(incomingCards, s);
                 if (s.activeSessionId === originSessionId) {
+                  const stepsChanged =
+                    s.doc.steps.length !== eff.document.steps.length ||
+                    s.doc.steps.some((step, index) => {
+                      const next = eff.document.steps[index];
+                      return (
+                        !next ||
+                        next.createdAt !== step.createdAt ||
+                        next.summary !== step.summary ||
+                        next.stepIndex !== step.stepIndex
+                      );
+                    });
+                  const stepPatch = stepsChanged
+                    ? reconcileStepEditView(s.doc.steps, eff.document.steps, {
+                        stepMode: s.stepMode,
+                        activeStepIndex: s.activeStepIndex,
+                        focusTargetCardId: s.focusTargetCardId,
+                        focusPose: s.focusPose,
+                        focusBubble: s.focusBubble,
+                        lessonCompleted: s.lessonCompleted,
+                        lessonNextSuggestions: s.lessonNextSuggestions,
+                      })
+                    : null;
+                  const syncedDoc = syncWorkingStageIntoSession(
+                    {
+                      ...s.doc,
+                      title: updatedTitle,
+                      revision: eff.document.revision,
+                      cards: mergedCards,
+                      edges: eff.document.edges,
+                      mindmap: eff.document.mindmap,
+                      slideDeck: eff.document.slideDeck,
+                      examPaper: null,
+                      examPapers: eff.document.examPapers ?? s.doc.examPapers ?? [],
+                      flashcardDeck: eff.document.flashcardDeck ?? s.doc.flashcardDeck,
+                      notes: eff.document.notes ?? s.doc.notes ?? [],
+                      activeNoteId: eff.document.activeNoteId ?? s.doc.activeNoteId ?? null,
+                      mathBoard: normalizeMathBoard(
+                        eff.document.mathBoard ?? s.doc.mathBoard,
+                        eff.document.title || s.doc.title,
+                      ),
+                      steps: eff.document.steps,
+                      stepHistories: eff.document.stepHistories ?? s.doc.stepHistories ?? {},
+                      branches: eff.document.branches,
+                      pinTags: eff.document.pinTags ?? s.doc.pinTags,
+                      inkStrokes: eff.document.inkStrokes ?? s.doc.inkStrokes ?? [],
+                      topics: eff.document.topics ?? s.doc.topics,
+                      focusLessons: eff.document.focusLessons ?? s.doc.focusLessons,
+                      schedules: eff.document.schedules ?? s.doc.schedules,
+                    },
+                    originSessionId,
+                  );
                   return {
                     ...clearUndoForOrigin(s),
-                    focusTargetCardId: eff.focusTargetId || s.focusTargetCardId,
+                    ...(stepPatch ?? {}),
+                    focusTargetCardId: stepPatch
+                      ? stepPatch.focusTargetCardId
+                      : eff.focusTargetId || s.focusTargetCardId,
                     notebooks: s.notebooks.map((n) =>
                       n.id === s.doc.id ? { ...n, title: updatedTitle } : n,
                     ),
-                    doc: syncWorkingStageIntoSession(
-                      {
-                        ...s.doc,
-                        title: updatedTitle,
-                        revision: eff.document.revision,
-                        cards: mergedCards,
-                        edges: eff.document.edges,
-                        mindmap: eff.document.mindmap,
-                        slideDeck: eff.document.slideDeck,
-                        examPaper: null,
-                        examPapers: eff.document.examPapers ?? s.doc.examPapers ?? [],
-                        flashcardDeck: eff.document.flashcardDeck ?? s.doc.flashcardDeck,
-                        notes: eff.document.notes ?? s.doc.notes ?? [],
-                        activeNoteId: eff.document.activeNoteId ?? s.doc.activeNoteId ?? null,
-                        mathBoard: normalizeMathBoard(
-                          eff.document.mathBoard ?? s.doc.mathBoard,
-                          eff.document.title || s.doc.title,
-                        ),
-                        steps: eff.document.steps,
-                        stepHistories: eff.document.stepHistories ?? s.doc.stepHistories ?? {},
-                        branches: eff.document.branches,
-                        pinTags: eff.document.pinTags ?? s.doc.pinTags,
-                        inkStrokes: eff.document.inkStrokes ?? s.doc.inkStrokes ?? [],
-                        topics: eff.document.topics ?? s.doc.topics,
-                        focusLessons: eff.document.focusLessons ?? s.doc.focusLessons,
-                        schedules: eff.document.schedules ?? s.doc.schedules,
-                      },
-                      originSessionId,
-                    ),
+                    doc: stepPatch && originSessionId
+                      ? patchSessionViewState(syncedDoc, originSessionId, stepPatch)
+                      : syncedDoc,
                   };
                 }
                 // User navigated to Hub or another session in the same notebook:

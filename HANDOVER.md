@@ -1,7 +1,7 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：1.1.2-alpha（`package.json` / `tauri.conf.json` / Cargo workspace / `Cargo.lock` 一致；接手基线版本 0.1.11）
-> 生成日期：2026-12-15；最近更新：2026-12-17（§35：1.1.2-alpha 同一会话多文件 / 舞台切换修复；§34：1.1.1-alpha Step 静默预取候选、真正隔离的追问分支）
+> 当前版本：1.1.4-alpha（`package.json` / `tauri.conf.json` / Cargo workspace / `Cargo.lock` 一致；接手基线版本 0.1.11）
+> 生成日期：2026-12-15；最近更新：2026-12-17（§37：1.1.4-alpha Step 单节点护栏、移动/删除编辑工具、右键补充；§36：1.1.3-alpha 逐文件 Step 与导图 ID）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
 > 依据：源码通读 + 本机实际构建/测试验证；未做真机 UI、Android 安装包和真实模型调用的端到端验证。
@@ -1834,6 +1834,76 @@ cargo +stable-x86_64-pc-windows-gnu test --workspace --locked
 - 修复重复 ID 时会重命名重复子节点（`mm-root`→`mm-root-2`），旧模型上下文/旧 Step 里若还引用被重命名的 id，需要重新 `stage_read_mindmap` 才知道新 id（这是原重复 id 无法继续唯一引用的必然结果）。
 - 模型仍可能提出低效思考；本轮工具层只保证冲突时明确拒绝、数据不被破坏，不约束模型的 reasoning 长度。
 
+## 37. 1.1.4-alpha：导图 Step 漏讲根因 / 单节点护栏 / 编辑工具 / 右键补齐（2026-12-17）
+
+### 37.1 真实平板复现与根因（不是凭猜测）
+
+- 现场：用户截图 `Step 6 / 7`，底部 `1 2 3 ✓ 5 ⑥ 7`，中间可见导图 ②③④ 与气泡。先回到 Hub → 导出 → Android SAF 保存；导出文件 `/sdcard/Download/线性代数.jingjing-notebook.zip` 为 57,275,170 B，再 `adb pull` 到 `.tmp/linear-algebra-114alpha-issue.zip`（原 1.1.3 验收快照另存，不覆盖）。
+- 导出快照：notebook「线性代数」activeSessionId 此时为 null（导出在 Hub），目标会话 `sess-mxquqmr2` activeStage=mindmap、mode=mindmap-step、`steps.length=7`、`stepHistories.canvas.length=12`，其他四会话 steps=8/14/10/10。7 个 Step 的 `focus.targetCardId` 依次是 **ch1-1、ch1-3、ch1-5、ch1-7、ch2-1、ch2-3、ch2-5**；当前导图的 12 个内容叶节点是 `ch1-1..7` 与 `ch2-1..5`，所以 **ch1-2、ch1-4、ch1-6、ch2-2、ch2-4 五个节点从未被任何 Step 选为焦点**。其中用户正好看到的第 6 步：summary=`② 矩阵乘法与 ③ 转置、对称`，bubble 同时讲了两部分，但 `focus.targetCardId=ch2-3`，故 **ch2-2 在 5→6 之间没有任何 Step/焦点**。
+- 不是导出丢数据：`mindmap.root` 保留全部节点、文字、备注与 children；这 5 个节点均存在且 note 完整。是 Step 的覆盖记录漏了它们。
+- 原因链：
+  1. 旧 mindmap skill、系统教学规则（`kernel-prompt`）、`open_teaching_stage` next_hint 均写“每一步最多展开 1~2 个导图节点”；`mindmap_upsert_node` 的旧计数护栏阈值是 `>=2`，允许一轮插入两个。
+  2. 但 `FocusState`/`StepSnapshot.focus` 只有一个 `targetCardId`；`commit_step` 不检查新插入节点的覆盖，只有一个 bubble。模型按“两节点”思考：导出中 Step 6 的 assistant message timeline 是 upsert ch2-2 → upsert ch2-3 → 仅一次 `stage_point_and_say` → commit；其 reasoning 明写 “add ch2-2 and ch2-3. Two nodes → then point_and_say, commit.”、“Bubble covering both... Then commit target ch2-3, summary '② 乘法与非交换 · ③ 转置与对称'”。`mindmap_upsert_node` 每插一个就把 `current_focus.target_card_id` 换成该 id，最后焦点落在后一个节点；前面的节点永久失去自己的 Step 焦点。
+  3. 同一个 2→1 不匹配也在 Step 2/3/4/7 重现（各合并两节，只命中后一个）。因此不能只补 ch2-2 一个洞。
+  4. 另发现 `StepSnapshot` 之前没有 mindmap 快照（只有 cards/edges/focus/mathBoard），`jumpToStep` 只恢复 cards/edges/mathBoard；导图 Step 跳回旧步时仍是当前全部节点。这会让“这一步到底给哪个节点”更不清楚；本次一并补上。
+- 主流程之外的现象：Step 4 是 `isFinal:true`（第1章到此结束）；用户随后说继续新增第二章，Step 5–7 追加到同一列表且各自 `isFinal:false`。这是 `isFinal` 作为历史里程碑保留，不是 stepIndex 丢失；底部 Step4 的 check 标记正是该旧 isFinal，而动画/下一步逻辑用当前 snapshot.isFinal，因此仍可继续。旧 Step 的 summary/bubble 与聊天消息原样保留。
+
+### 37.2 修复（生成护栏 + 数据模型 + 编辑向能力）
+
+- **提示词统一单节点**：`kernel-vault/src/skills_seed.rs` 的 teach-mindmap-step description + body、`kernel-prompt/src/lib.rs` 教学规则、`kernel-tools/src/dispatch_stage.rs` 的 open_teaching_stage 提示、`schemas.rs` 的 mindmap_upsert_node/stage_point_and_say/commit_step 描述、`StepControlBar` 的一键全图提示全部改成 mindmap “每步严格 1 个新节点”；stage_point_and_say target 必须等于本步新增节点；summary/bubble 只讲它。通用 prompt 另加“编辑已有材料用对应工具，不要重复新建绕过”。
+- **新增工具字段/状态**：`StudyToolContext.new_mindmap_node_this_step: Arc<Mutex<Option<String>>>`（所有 8 处构造点初始化；预取/普通/concierge 各自有独立 context）。`mindmap_upsert_node` 成功新增时记录 id；`nodes_inserted_this_step>=1` 时第二次新增返回 `【单步节奏护栏】…未写入`，不修改树、不消耗 Step。`commit_step` 在 activeStage=Mindmap 且本步有新增节点时核对 `focus.target_card_id == 新增 id`；不匹配返回 `【Step 焦点护栏】` 且不写 steps/不重置计数；成功后才清 counters + new id；`open_teaching_stage` 切 stage 重置此检查器。handover 仍直接提交（其焦点由参数明确给出）。
+- **mindmap Step 快照**：`StepSnapshot.mindmap: Option<MindmapDoc>`（serde default + skip_serializing_if None；TS `mindmap?: MindmapDoc | null`）。`commit_step`/`handover_control` 写入 `doc.mindmap.clone()`；`stepActions.jumpToStep` 仅当快照含 mindmap 时替换当前导图；旧数据缺省时保留当前导图，绝不 wipe。预取/即时 Step 快照原样带该字段。
+- **旧漏讲提醒**：`kernel-runtime/src/turn_context.rs::uncovered_mindmap_leaves` 在 MindmapStep 计算 current `doc.steps` 焦点目标未命中的叶节点（排除文字含“导读”的章节提要），以 `canvas:state` 的“思维导图 Step 覆盖率提醒”列 id/文字，提醒下一步可 `stage_point_and_say(target=该已有节点)` 补讲并 commit（不需也不可重复新增）。真实快照上该算法命中 **ch1-2、ch1-4、ch1-6、ch2-2、ch2-4** 五个。**旧快照/旧 bubble 不自动伪造或重写**；旧节点焦点并未被非法改指。下一步模型会先看到提醒；新生成 Step 被新护栏阻止再漏。
+- **新增编辑工具（写工具 + 只读）**：
+  - `mindmap_move_node {nodeId,newParentId,index?}`：整棵子树移父（不复制、id 不变）；根拒绝 `MINDMAP_ROOT_IMMUTABLE`；父不存在 `MINDMAP_PARENT_NOT_FOUND`；移到自身/后代 `MINDMAP_MOVE_CYCLE`；同父且无 index 是 no-op 错误并说明可用 index；index 0 起并夹到末尾。成功 `revision+1`、`CanvasMutated`、不改 focus。
+  - `mindmap_delete_node {nodeId}`：删除该节点及整棵子树；不能删根；返回删除节点数（含自身）。若 pending 新节点/其子树被删则清 tracker 并归零计数；若 current_focus 在删除子树内则置 None。history Step 原快照不自动改。
+  - `move_step {stepIndex,newIndex}` 与 `delete_step {stepIndex}`：只编辑当前 active file 的 `doc.steps`；按 `step_index` 找到，非法/越界返回 STEP_NOT_FOUND/INVALID_ARGS 不修改；移动/删除后对所有 snapshot 写连续 `1..n`；summary/focus/bubble/mindmap/isFinal/createdAt 随快照保留；CanvasMutated 通知前端。
+  - `stage_read_steps {}`：只读返回当前 activeSessionId/stepCount + 每步 stepIndex、summary、targetCardId、isFinal、nextSuggestions、createdAt；让模型在 move/delete 前拿到合法 index，也供编辑后复核。四个写工具与 read 只在六种有 commit_step 的模式白名单（CanvasStep/MindmapStep/SlideStep/MathStep/SocraticDrill/PaperReading）；GeneralChat/Concierge 不暴露。不改 tool 审批/副作用规则（只操作本机文档，无网络/进程）。
+- **前端编辑与状态一致性**：新增 `src/utils/stepEdit.ts`（renumberStepSnapshots / moveStepSnapshot / deleteStepSnapshot / reconcileStepEditView）。`AcademyStore` 增 `moveStep/deleteStep/moveMindmapNode`。手动 Step 编辑：检查 isRunning/isThinking；mutateDocument + patch 当前 session viewState；按 createdAt+summary 跟随活动快照的新 index；active 被删取同位置后继（末尾则末尾前一个）；编号空则退出 stepMode 清 focus/bubble；清 stepCandidate/autoCompleteSteps。`sendPromptAction` 的 CanvasMutated 在 steps 数组确有变化时同样调用 reconcile，保证模型调用 move_step/delete_step 后前端 activeStepIndex、bubble、completion 与重排后的 snapshot 对齐；其他 CanvasMutated（如节点移动）不触碰 Step 视图。`mindmap_move_node` 前端 `moveMindmapNode` 用不可变树 detach+insert；选择器 `MoveMindmapNodePopover` 遍历父节点候选，排除 nodeId 子树并搜索；store 再校验同一防环/根规则并 toast 失败原因。
+
+### 37.3 右键菜单覆盖（本轮前已有 + 新增）
+
+- 原已覆盖：画布卡片（编辑/消化度/精讲/复制/删除）、思维导图节点（子节点/精讲/复制/删除）、Slide 块与帧、资料来源、会话、笔记本、重点课程、进度主题、对话消息（复制/TTS）、文本选择、空白舞台/数学画板 2D 专属菜单。
+- 本轮 ContextTarget 与 `data-ctx-*` 新增（`types.ts` / `resolveContextTarget.ts` / `ContextMenuContent.tsx` / `items/AdditionalMenuItems.tsx`）：
+
+| 新目标 | 可右键位置（data/target） | 菜单操作 |
+|---|---|---|
+| `canvas-edge` | React Flow 边路径；`CanvasWorkspace.onEdgeContextMenu` 给 event.target 设 `data-ctx-edge-id` | 复制「起点→终点：标签」、切换高亮（mutateDocument）、删除连线 |
+| `session-file` | `SessionArtifactsBar` 每行（`data-ctx-session-file-kind/key/name/label/stage/note-id/paper-id`） | 打开此文件（按 kind 走 switchSessionArtifact / selectSessionNote / openExamBank）、复制文件名；note 还显示“删除这篇笔记…”（window.confirm 后 deleteSessionNote） |
+| `step` | `StepControlBar` 的实际 snapshot 圆点 `data-ctx-step-index` | 回到此 Step（分支内先回主线）、复制摘要、复制口播、上移 Step、下移 Step（首尾 disabled）、删除 Step…（confirm；store 重排/对齐） |
+| `flashcard` | Flip 正面卡/全部词卡列表行、MeaningQuiz 题卡、SpellingQuiz 题卡 `data-ctx-flashcard-id` | 朗读词条、朗读释义与助记、复制词条/释义/助记/例句、让 AI 讲解这张词卡（Step 模式走 sendStepFollowup） |
+| `note-heading` | NoteEditorView 左侧大纲按钮 `data-ctx-note-heading-id/text/note-id` | 跳到这一节（scrollIntoView）、复制标题文本、让 AI 讲解这一节 |
+| `exam-paper` | ExamBankView 试卷列表按钮 `data-ctx-exam-paper-id` | 打开这份试卷、复制试卷标题 |
+| `exam-question` | ExamStageView 题号网/当前题主体、WrongBookView 每题 article `data-ctx-exam-question-id` + `...paper-id` | 复制题干、复制答案与解析、让 AI 讲解这道题（`sendExamFollowUp(paperId,prompt,{mode:'explain'})`，沿用源会话/命题老师路由） |
+| `schedule` | Hub ScheduleSection 任务卡 `data-ctx-schedule-id` | 复制任务提示词、暂停/启用任务（toggleStudySchedule）、删除任务（deleteSchedule） |
+
+- 菜单矩阵保持对象专属，不把动作堆到所有地方；点击菜单项后统一走 controller；新增的删除笔记/Step 用 confirm；所有新 data marker 不改原有 click/keyboard。`askTutor` 在 Step 模式改走 `sendStepFollowup`（此前右键“让 AI 讲解”会直接 `sendPrompt` 污染主线；本修复覆盖 canvas-card/mindmap-node/slide/source 等所有复用 askTutor 的入口）。
+- 未新增的边界：数学画板 3D 仍是通用舞台菜单（没有对象级 hit/菜单）；画布空白、Slide/数学的原有菜单不变；没有通用文件重命名/flashcard 删除菜单（删除词卡仍从翻转列表的垃圾桶按钮进入）；右键事件沿用现有 `window.contextmenu`（桌面），没有独立的长按计时器；文本框/textarea/contenteditable 继续让系统原生菜单处理。
+
+### 37.4 测试与验证
+
+- `cargo test --workspace --locked`：**160 passed / 0 failed / 2 ignored**（1.1.3 的 157 通过 + 新增 3 个：`mindmap_step_guard_requires_single_new_node_focus_and_snapshots_the_tree`、`mindmap_move_and_delete_tools_keep_subtrees_and_reject_cycles`、`move_step_and_delete_step_renumber_densely_and_reject_invalid_positions`）；`cargo check --workspace --locked --tests` 0 warning（最新 `.tmp/cargo-check-114-final.log`、`.tmp/cargo-test-114-final.log`）。
+- `pnpm build` exit 0（仅既有 chunk-size 警告；`.tmp/tsc` 通过）。Store/UI 回归（Vite dev + Playwright，headless Edge，pageerrors=0）：
+  - `.tmp/ctx-menu-114-regression.mjs` 8/8 PASS：Step 节点菜单+快照跳回（仅回滚 mindmap 快照）、重新回 Step2、Mindmap 节点 AI 提问在 Step 模式命中 stub sendStepFollowup 而不走 sendPrompt、会话文件条打开 note、Note 大纲菜单、词卡菜单、Exam 试卷/题目菜单、Schedule 暂停切换。
+  - `.tmp/ctx-menu-114-edge.mjs` PASS：真实 React Flow `.react-flow__edge-path` contextmenu 得到 `data-ctx-edge-id` 并显示画布连线菜单。
+  - `.tmp/edit-tools-114-regression.mjs` 5/5 PASS：Step 菜单出现上移/删除；移动节点选择器（排除自身后代）将 mm-a + 子节点 mm-a1 全树移到 mm-b 下；store 拒环；Step 上移后摘要顺序/stepIndex/activeStepIndex=1；删除后仅余正确 Step且 active 仍跟同一 snapshot；pageerrors=0。
+  - `.tmp/step-history-regression.mjs` PASS（PAGE_ERRORS []）；`.tmp/stage-switch-regression.mjs` PASS。
+  - 已修改但本轮未再用真机验证清单：见 §36.4 的 1.1.3 Step 迁移记录（本轮无 schema 变更的旧数据仍可加载；StepSnapshot.mindmap 为可选 serde 字段，旧快照不写不读）。真机增量：release-signed 1.1.4-alpha APK 已通过 `adb -s 407a2949 install -r` 覆盖安装成功（未卸载、未清数据）；启动后 Hub 仍显示「线性代数」的 5 个会话、进度与既有数据（截图 `.tmp/pad-114alpha-after-install.png`；用户期间继续使用到 77 轮 / 320 步，比调查导出的 73 轮 / 302 步更多，安装前数据仍在）。安装核对 versionName=1.1.4-alpha / versionCode=1001005；`apksigner` 的 release cert SHA-256 仍为 09609720be96ff6a3a994dc6a7e5c3978d322f3dd293a635feeddd00c1828c75。因用户正在使用且避免再消耗模型额度，本轮未在真机再向真实模型发送新回合或重演编辑；新工具/菜单由 Rust 单测与 headless Edge 的 store/UI 回归覆盖。
+- 版本/元数据：`package.json` / `src-tauri/tauri.conf.json` / `src-tauri/Cargo.toml` workspace / `Cargo.lock` = 1.1.4-alpha；`bundle.android.versionCode` 与 `src-tauri/gen/android/app/tauri.properties` = 1001005。构建前曾已有一轮 1.1.4 候选（无新编辑工具/新右键），用户补充“添加移动、删除节点/step等编辑现有材料的功能和tool”后重新生成并统一使用此最终源码；`.tmp` 中旧 1.1.4 候选日志不代表最终产物。
+
+- **最终三平台产物（2026-12-17 17:33–17:36，`release/` gitignored）**：
+  - Android：`release/鲸鲸大学堂_1.1.4-alpha_arm64.apk` — **83,813,730 B**，SHA-256 `D00311A8015944FCBE3CF47702888C28A2DB3B0DEEE9FCCD46730D37F8E66CBF`；`aapt2 dump badging`：versionName=1.1.4-alpha / versionCode=1001005 / native-code=arm64-v8a；apksigner cert SHA-256 同上（同 1.1.3 release keystore，可覆盖升级）。
+  - Windows：`release/鲸鲸大学堂_1.1.4-alpha_x64_portable.zip` — **19,550,225 B**，SHA-256 `978848FA24CD0905863F36C55EB4FE939E56374DE0ACDE6E74819701AC7D7CBE`；entries 仅 `鲸鲸大学堂.exe`（50,362,282 B，SHA-256 `B1915E775072A14F9B6A368870394B7127D5118BFE72FD9E6194453069CCC7C3`）、`WebView2Loader.dll`（160,880 B，SHA-256 `86545B66CDB0603BC26B626FB9AD610CB6E71F28D468F5EA66DF23B03DDA96D5`）、`使用说明.txt`（4,498 B，SHA-256 `87CA660C95677B09999D528DD05A2A8C121770A82FDD90DAC81045C35D2D806C`）。可运行目录 `release/win-ready-1.1.4-alpha/` 已 explicit `wkrpc\wkr56:(OI)(CI)F` + `(OI)(CI)M` Medium；已从其 exe 启动 5 秒，进程存活，窗口标题`鲸鲸大学堂`。
+  - Linux ARM64：`release/JingjingAcademy_1.1.4-alpha_arm64.deb` — **18,129,378 B**，SHA-256 `EFB613F488563E2BCC0817FB1510D8F63FE27217EBEAE45C1B345DC0351D6564`；WSL `JingjingBuild` 的 `.tmp/wsl-linux-build.sh` 构建，产物在 `/root/jingjing_academy/src-tauri/target/aarch64-unknown-linux-gnu/release/bundle/deb/JingjingAcademy_1.1.4-alpha_arm64.deb`，仅做包构建校验，未在 Linux 真机逐项点验。
+  - 版本/元数据：`package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` workspace、`src-tauri/Cargo.lock` = 1.1.4-alpha；`bundle.android.versionCode` 与 `src-tauri/gen/android/app/tauri.properties` = 1001005；最终 `Cargo.toml` 已还原 `crate-type=["rlib"]`、tauri features=[]。
+### 37.5 已知边界
+
+- 旧数据 5 个未覆盖节点（ch1-2/ch1-4/ch1-6/ch2-2/ch2-4）仍保持原 Step 列表+原 merged bubble；本轮不会自动生成缺失口播/拆分旧 Step。修复是面向后续生成的强制约束 + 运行时提醒下一步补讲；用户在平板可退出 Step 后在文件条/导图右键编辑，或用下一步让模型看到覆盖率提醒。升级后打开旧快照时 Step 6 的 ch2-2 仍无自己焦点，直到补讲/手动重排产生新 Step。
+- 旧 Step（无 mindmap 快照）回放仍用当前导图树；只对新生成 Step 有逐 Step 导图。`StepSnapshot.mindmap` 不含视图折叠/相机等临时 UI state；它使 step 数据变大（每步树 clone），对 12 节点/7 步可忽略；长导图+很多步的存储增长后续可优化为增量/去重。
+- 编辑工具允许模型在 Step 分支中编辑内容（分支本来允许画布/导图/数学修改；分支不能 commit_step，但可调用 move/delete 工具）。删除/移动 Step 会重排 stepIndex，按旧编号存储的 `branches[].parent_step_index` / 历史消息中“Step N”文本不自动重写；新兄弟分支/当前 view 用 createdAt 对齐，已存在且指向旧数字的隐藏分支需要人工验证。不会删除聊天消息、卡片或笔记。
+- 重排/删除后不自动清理旧 Step 的 `mindmap` 快照中的已删除节点：旧快照是历史证据，可能仍含被删节点；当前导图 view 以当前树为准。`mindmap_delete_node` 不删除 canvas 卡片或 pin 标签。节点移动工具仅支持父节点改变（index 可选同父排序），不支持把节点提升为另一个图的根。
+- Right click 矩阵只覆盖应用的主对象，不覆盖 e.g. 任意设置项、统计柱、字体选择菜单；3D数学画板对象专属菜单仍缺；移动节点选择器为上下文内弹窗（Esc/外点/取消关闭），但真机触屏长按未重新验证。
+- 默认 `cargo fmt` 组件未安装未运行 formatter；沿用 1.1.3 的字体/颜色 tokens。最终器件哈希与平板安装证据见 §37.4 回填 / README。
 ## 附录 A：Tauri 命令清单（52 个，`src-tauri/src/lib.rs`）
 
 - 认证/Provider（14）：`get_auth_status`、`set_api_key`、`set_dsh_compat`、`set_opencode_base_url`、`start_deepseek_sign_in`、`cancel_deepseek_sign_in`、`sign_out_deepseek`、`test_provider_connection`、`test_web_search`、`list_models`、`probe_provider_models`、`list_custom_providers`、`upsert_custom_provider`、`delete_custom_provider`

@@ -33,11 +33,13 @@ pub(super) async fn open_teaching_stage(
         _ => StageKind::Canvas,
     };
     let next_hint = match stage {
+        StageKind::Canvas => "现在请严格只新建 1 张核心卡片，调用 stage_point_and_say 输出 120~260 字充实纯讲解口播，最后调用 commit_step。",
+        StageKind::Mindmap => "现在请严格只新增或展开 1 个导图节点；调用 stage_point_and_say 并使用 targetCardId=\"刚新增或正在讲的那个节点 id\"，输出 120~260 字充实纯讲解口播，然后调用 commit_step。一个 Step 只讲一个节点，commit_step.summary 也只能概括这个节点；第二个新节点会被护栏拒绝，留到下一步再讲。",
         StageKind::Slide => "请进入备课阶段：先用 slide_create_deck 完成整套多页高质感 PPT，并为每一页写入 frames[].notes 完整口播讲稿（每页 120~260 字，缺失用 slide_set_frame_notes 补齐）；用户点击「开始讲解」前不要调用 stage_point_and_say / commit_step，收到开始指令后再从第 1 页起逐页讲解。",
         StageKind::Math => "请使用数学画板工具：先调用 mathboard_read 查看当前对象与 id，再用 mathboard_upsert 按 id 小步新增/更新对象（每步 1~2 个，整体重画才传 replace:true），需要时用 mathboard_remove 删除；然后调用 stage_point_and_say 讲清这一步的几何关系（targetCardId 可指向刚改动的对象 id），最后调用 commit_step 暂停。不要调用画布/脚本类工具。",
         StageKind::Exam => "请调用 exam_create_paper 将试卷收入本笔记本「试题集」，然后回到对话或让学生到左侧「试题集」作答；试卷不占用讲解舞台。",
         StageKind::Flashcard => "请调用 flashcard_create_deck 一次性生成完整知识小卡组（含音标、SVG配图、干扰项与复习计划）。",
-        _ => "现在请严格只新建 1 张核心卡片（或 1~2 个导图节点），调用 stage_point_and_say 输出 120~260 字充实纯讲解口播，最后调用 commit_step。",
+        _ => "现在请严格只新建 1 张核心卡片，调用 stage_point_and_say 输出 120~260 字充实纯讲解口播，最后调用 commit_step。",
     };
     Ok(DispatchOutput::step(
         format!("已为用户拉起单一讲解板块：{stage_str}（{title}）。{next_hint}"),
@@ -161,6 +163,39 @@ pub(super) async fn commit_step(
         ));
     }
 
+    if ctx.nodes_inserted_this_step.load(Ordering::SeqCst) > 0 {
+        let active_stage = {
+            let doc = ctx.document.read().await;
+            doc.active_session_id
+                .as_deref()
+                .and_then(|sid| doc.sessions.iter().find(|s| s.id == sid))
+                .map(|s| s.active_stage)
+                .unwrap_or(StageKind::None)
+        };
+        if active_stage == StageKind::Mindmap {
+            let pending_id = ctx
+                .new_mindmap_node_this_step
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+            if let Some(node_id) = pending_id {
+                if focus.target_card_id.as_deref() != Some(node_id.as_str()) {
+                    let current = focus
+                        .target_card_id
+                        .clone()
+                        .unwrap_or_else(|| "（未设置）".to_string());
+                    drop(focus);
+                    return Ok(DispatchOutput::step(
+                        format!(
+                            "【Step 焦点护栏】本步新增了导图节点 `{node_id}`，但当前讲解焦点是 `{current}`。一个 Step 只能讲一个导图节点：请调用 `stage_point_and_say(targetCardId=\"{node_id}\", bubble=...)` 把讲解锚定到刚新增的 `{node_id}`，再调用 `commit_step`；不要在一个 Step 里合并两个节点。"
+                        ),
+                        None,
+                    ));
+                }
+            }
+        }
+    }
+
     if let Some(b) = incoming_bubble {
         if has_incoming_narration {
             // Preserve richer teaching narration from `stage_point_and_say` in THIS turn —
@@ -183,6 +218,9 @@ pub(super) async fn commit_step(
     focus.handover = false;
     ctx.cards_inserted_this_step.store(0, Ordering::SeqCst);
     ctx.nodes_inserted_this_step.store(0, Ordering::SeqCst);
+    *ctx.new_mindmap_node_this_step
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = None;
 
     let mut doc = ctx.document.write().await;
     let step_index = (doc.steps.len() as u32) + 1;
@@ -197,6 +235,7 @@ pub(super) async fn commit_step(
         next_suggestions,
         created_at: Utc::now(),
         math_board: doc.math_board.clone(),
+        mindmap: Some(doc.mindmap.clone()),
     };
     doc.steps.push(snapshot.clone());
     let content = if is_final {
@@ -211,6 +250,125 @@ pub(super) async fn commit_step(
         lesson_completed: is_final,
         ui_effect: Some(StudyUiEffect::StepCommitted { snapshot }),
     })
+}
+
+fn step_position_arg(args: &Value, key: &str) -> Result<u32, ToolError> {
+    args.get(key)
+        .and_then(|value| value.as_u64())
+        .filter(|value| *value >= 1)
+        .map(|value| value as u32)
+        .ok_or_else(|| {
+            ToolError::InvalidArgs(format!(
+                "`{key}` 必须是大于等于 1 的整数 Step 位置（1 起；先查看当前 steps）. "
+            ))
+        })
+}
+
+/// Reorders an existing Step snapshot in the active file. All indexes are
+/// renumbered densely afterwards so Step N always means the Nth snapshot.
+pub(super) async fn move_step(
+    args: &Value,
+    ctx: &StudyToolContext,
+) -> Result<DispatchOutput, ToolError> {
+    let step_index = step_position_arg(args, "stepIndex")?;
+    let new_index = step_position_arg(args, "newIndex")?;
+    let mut doc = ctx.document.write().await;
+    let Some(position) = doc.steps.iter().position(|step| step.step_index == step_index) else {
+        return Err(ToolError::ExecutionFailed(format!(
+            "STEP_NOT_FOUND: 当前文件没有 stepIndex={step_index} 的 Step；本次未修改。请先读取当前 steps，按 1 起的 stepIndex 调用 move_step。"
+        )));
+    };
+    let last_index = doc.steps.len() as u32;
+    if new_index > last_index {
+        return Err(ToolError::InvalidArgs(format!(
+            "newIndex={new_index} 超出范围；当前文件共有 {last_index} 个 Step，newIndex 必须在 1..={last_index}。"
+        )));
+    }
+    if step_index == new_index {
+        return Ok(DispatchOutput::step("该 Step 已在这个位置，无需移动。", None));
+    }
+    let snapshot = doc.steps.remove(position);
+    doc.steps.insert((new_index - 1) as usize, snapshot);
+    for (index, step) in doc.steps.iter_mut().enumerate() {
+        step.step_index = (index + 1) as u32;
+    }
+    doc.revision += 1;
+    let snapshot_doc = doc.clone();
+    let total = snapshot_doc.steps.len();
+    Ok(DispatchOutput::step(
+        format!(
+            "已将 Step {step_index} 移到第 {new_index} 位；当前文件 {total} 个 Step 已重排为连续的 stepIndex 1..{total}（口播、焦点、Step 快照随原 Step 一起移动）。"
+        ),
+        Some(StudyUiEffect::CanvasMutated {
+            document: snapshot_doc,
+            focus_target_id: None,
+        }),
+    ))
+}
+
+/// Deletes one existing Step snapshot and renumbers the remaining snapshots
+/// densely. Conversation messages and teaching content are not touched.
+pub(super) async fn delete_step(
+    args: &Value,
+    ctx: &StudyToolContext,
+) -> Result<DispatchOutput, ToolError> {
+    let step_index = step_position_arg(args, "stepIndex")?;
+    let mut doc = ctx.document.write().await;
+    let Some(position) = doc.steps.iter().position(|step| step.step_index == step_index) else {
+        return Err(ToolError::ExecutionFailed(format!(
+            "STEP_NOT_FOUND: 当前文件没有 stepIndex={step_index} 的 Step；本次未修改。请先读取当前 steps 后重试 delete_step。"
+        )));
+    };
+    let removed = doc.steps.remove(position);
+    for (index, step) in doc.steps.iter_mut().enumerate() {
+        step.step_index = (index + 1) as u32;
+    }
+    doc.revision += 1;
+    let snapshot_doc = doc.clone();
+    let remaining = snapshot_doc.steps.len();
+    Ok(DispatchOutput::step(
+        format!(
+            "已删除 Step {step_index}（{}）；剩余 {remaining} 个 Step 已重排为连续的 stepIndex 1..{remaining}。聊天消息、笔记和其他节点不受影响。",
+            removed.summary
+        ),
+        Some(StudyUiEffect::CanvasMutated {
+            document: snapshot_doc,
+            focus_target_id: None,
+        }),
+    ))
+}
+
+/// Returns the active file's Step list so the model can choose valid
+/// stepIndex values for move_step/delete_step (notebook_read_state only has a
+/// count). Read-only and safe during prefetch.
+pub(super) async fn stage_read_steps(
+    _args: &Value,
+    ctx: &StudyToolContext,
+) -> Result<DispatchOutput, ToolError> {
+    let doc = ctx.document.read().await;
+    let steps: Vec<Value> = doc
+        .steps
+        .iter()
+        .map(|step| {
+            serde_json::json!({
+                "stepIndex": step.step_index,
+                "summary": step.summary,
+                "targetCardId": step.focus.target_card_id,
+                "isFinal": step.is_final,
+                "nextSuggestions": step.next_suggestions,
+                "createdAt": step.created_at,
+            })
+        })
+        .collect();
+    let payload = serde_json::json!({
+        "activeSessionId": doc.active_session_id,
+        "stepCount": steps.len(),
+        "steps": steps,
+    });
+    Ok(DispatchOutput::step(
+        serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".into()),
+        None,
+    ))
 }
 
 pub(super) async fn handover_control(
@@ -256,6 +414,7 @@ pub(super) async fn handover_control(
         next_suggestions: vec![],
         created_at: Utc::now(),
         math_board: doc.math_board.clone(),
+        mindmap: Some(doc.mindmap.clone()),
     };
     doc.steps.push(snapshot);
     Ok(DispatchOutput {

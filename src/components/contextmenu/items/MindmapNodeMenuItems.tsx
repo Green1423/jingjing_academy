@@ -1,4 +1,4 @@
-import { Copy, GitFork, Sparkles, Trash2 } from 'lucide-react';
+import { ArrowRight, Copy, GitFork, Sparkles, Trash2 } from 'lucide-react';
 import {
   ContextMenuHeader,
   ContextMenuItem,
@@ -13,6 +13,7 @@ interface MindmapNodeMenuItemsProps {
   addMindmapChild: (parentId: string) => string;
   askTutor: (prompt: string) => void;
   deleteMindmapNode: (nodeId: string) => void;
+  onMove: (target: MindmapNodeTarget) => void;
 }
 
 export function MindmapNodeMenuItems({
@@ -22,6 +23,7 @@ export function MindmapNodeMenuItems({
   addMindmapChild,
   askTutor,
   deleteMindmapNode,
+  onMove,
 }: MindmapNodeMenuItemsProps) {
   return (
     <>
@@ -35,6 +37,17 @@ export function MindmapNodeMenuItems({
       >
         添加子节点
       </ContextMenuItem>
+      {!target.isRoot && (
+        <ContextMenuItem
+          icon={<ArrowRight className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)] shrink-0" />}
+          onClick={() => {
+            onMove(target);
+            onClose();
+          }}
+        >
+          移动节点到…
+        </ContextMenuItem>
+      )}
       <ContextMenuItem
         icon={<Sparkles className="w-3.5 h-3.5 text-[var(--md-sys-color-tertiary)] shrink-0" />}
         onClick={() => {

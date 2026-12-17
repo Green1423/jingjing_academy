@@ -1132,6 +1132,7 @@ mod tests {
             next_suggestions: vec![],
             created_at: Utc::now(),
             math_board: None,
+            mindmap: None,
         }
     }
 

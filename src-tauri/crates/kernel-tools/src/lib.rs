@@ -44,7 +44,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicUsize;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use thiserror::Error;
 use tokio::sync::{mpsc, RwLock};
 
@@ -181,6 +181,11 @@ pub struct StudyToolContext {
     pub swarm_tx: Option<mpsc::Sender<SwarmUpdateEvent>>,
     pub cards_inserted_this_step: Arc<AtomicUsize>,
     pub nodes_inserted_this_step: Arc<AtomicUsize>,
+    /// The id of the single mindmap node inserted during this turn. A
+    /// mindmap commit_step is accepted only when stage_point_and_say anchored
+    /// this exact id, so a Step cannot silently bundle several nodes and only
+    /// remember the last focus target.
+    pub new_mindmap_node_this_step: Arc<Mutex<Option<String>>>,
     /// True for speculative 1-step prefetch runs: side-effecting tools (shell,
     /// Python, network, swarm) must never execute for real in a shadow run.
     pub prefetch: bool,
@@ -320,14 +325,19 @@ impl ToolEngine {
             "mathboard_upsert" => dispatch_mathboard::mathboard_upsert(args, ctx).await,
             "mathboard_remove" => dispatch_mathboard::mathboard_remove(args, ctx).await,
             "canvas_connect" => dispatch_canvas::connect(args, ctx).await,
-            "mindmap_upsert_node" => dispatch_canvas::upsert_mindmap_node(args, ctx).await,
+    "mindmap_upsert_node" => dispatch_canvas::upsert_mindmap_node(args, ctx).await,
+    "mindmap_move_node" => dispatch_canvas::move_mindmap_node(args, ctx).await,
+    "mindmap_delete_node" => dispatch_canvas::delete_mindmap_node(args, ctx).await,
             "slide_create_deck" => dispatch_slide::create_deck(args, ctx).await,
             "slide_upsert_block" => dispatch_slide::upsert_block(args, ctx).await,
             "slide_set_frame_notes" => dispatch_slide::set_frame_notes(args, ctx).await,
             "stage_point_and_say" => dispatch_stage::stage_point_and_say(args, ctx).await,
             "stage_trace_path" => dispatch_stage::stage_trace_path(args, ctx).await,
             "stage_focus_camera" => dispatch_stage::stage_focus_camera(args, ctx).await,
-            "commit_step" => dispatch_stage::commit_step(args, ctx).await,
+    "commit_step" => dispatch_stage::commit_step(args, ctx).await,
+    "move_step" => dispatch_stage::move_step(args, ctx).await,
+    "delete_step" => dispatch_stage::delete_step(args, ctx).await,
+    "stage_read_steps" => dispatch_stage::stage_read_steps(args, ctx).await,
             "handover_control" => dispatch_stage::handover_control(args, ctx).await,
             "skill" => dispatch_read::skill(args, ctx).await,
             "web_search" => dispatch_web::search(args, ctx).await,
@@ -389,6 +399,7 @@ mod tests {
             swarm_tx: None,
             cards_inserted_this_step: Arc::new(AtomicUsize::new(0)),
             nodes_inserted_this_step: Arc::new(AtomicUsize::new(0)),
+            new_mindmap_node_this_step: Arc::new(std::sync::Mutex::new(None)),
             prefetch,
         }
     }
@@ -596,6 +607,7 @@ mod tests {
             swarm_tx: None,
             cards_inserted_this_step: Arc::new(AtomicUsize::new(0)),
             nodes_inserted_this_step: Arc::new(AtomicUsize::new(0)),
+            new_mindmap_node_this_step: Arc::new(std::sync::Mutex::new(None)),
             prefetch: false,
         };
 
@@ -738,6 +750,7 @@ mod tests {
             swarm_tx: None,
             cards_inserted_this_step: Arc::new(AtomicUsize::new(0)),
             nodes_inserted_this_step: Arc::new(AtomicUsize::new(0)),
+            new_mindmap_node_this_step: Arc::new(std::sync::Mutex::new(None)),
             prefetch: false,
         };
 
@@ -793,6 +806,7 @@ mod tests {
             swarm_tx: None,
             cards_inserted_this_step: Arc::new(AtomicUsize::new(0)),
             nodes_inserted_this_step: Arc::new(AtomicUsize::new(0)),
+            new_mindmap_node_this_step: Arc::new(std::sync::Mutex::new(None)),
             prefetch: false,
         };
 
@@ -1754,6 +1768,25 @@ mod tests {
             serde_json::json!({"parentId": "mm-root", "id": "mm-ch2", "text": "第2章 矩阵"}),
         )
         .await;
+        assert!(!created2.is_error);
+        assert!(created2.ui_effect.is_none());
+        assert!(
+            created2.content.contains("单步节奏护栏"),
+            "{}",
+            created2.content
+        );
+        assert_eq!(ctx.document.read().await.mindmap.root.children.len(), 1);
+        // A new user turn resets the per-step rhythm budget without adding a Step.
+        ctx.nodes_inserted_this_step
+            .store(0, std::sync::atomic::Ordering::SeqCst);
+        *ctx.new_mindmap_node_this_step
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = None;
+        let created2 = call(
+            "tc-mm-ch2-new-next-turn",
+            serde_json::json!({"parentId": "mm-root", "id": "mm-ch2", "text": "第2章 矩阵"}),
+        )
+        .await;
         assert!(!created2.is_error, "{}", created2.content);
 
         // Updating a direct child is still an upsert, not an insert.
@@ -1817,6 +1850,386 @@ mod tests {
             assert_eq!(doc.mindmap.root.children.len(), 2);
             assert!(doc.mindmap.root.children.iter().all(|c| c.id != "mm-new"));
         }
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
+    async fn mindmap_step_guard_requires_single_new_node_focus_and_snapshots_the_tree() {
+        let tmp = std::env::temp_dir().join(format!("jj_mm_step_guard_{}", uuid::Uuid::new_v4()));
+        let ctx = test_ctx(&tmp, false);
+        {
+            let mut doc = ctx.document.write().await;
+            let mut session = lightweight_session("sess-mm-step-guard");
+            session.active_stage = StageKind::Mindmap;
+            session.teaching_mode = TeachingMode::MindmapStep;
+            doc.sessions = vec![session];
+            doc.active_session_id = Some("sess-mm-step-guard".into());
+        }
+        let engine = ToolEngine::default();
+        let say = |target: &str, bubble: &str| serde_json::json!({
+            "pose": "explaining",
+            "targetCardId": target,
+            "bubble": bubble,
+        });
+        let bubble_a = "先看节点 A：这一处直觉说明每个新节点都要有自己的一步，先读定义再做例子，才能把为什么与怎么做分开看清。";
+        let bubble_b = "再看节点 B：它只能留在下一步展开，本步的气泡、焦点和摘要都只对应唯一的新节点，这样回顾时不会漏掉任何一个节点。";
+
+        let a = engine
+            .execute_one(
+                "tc-mm-step-a",
+                "mindmap_upsert_node",
+                r#"{"parentId":"mm-root","id":"mm-a","text":"节点 A","note":"A 的备注"}"#,
+                &ctx,
+            )
+            .await;
+        assert!(!a.is_error, "{}", a.content);
+        assert_eq!(
+            ctx.new_mindmap_node_this_step
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_deref(),
+            Some("mm-a")
+        );
+
+        // The old 1–2 node prompt let the model add both nodes and only anchor
+        // the latter. The second insert is now rejected before it mutates the tree.
+        let blocked_b = engine
+            .execute_one(
+                "tc-mm-step-b-blocked",
+                "mindmap_upsert_node",
+                r#"{"parentId":"mm-root","id":"mm-b","text":"节点 B","note":"B 的备注"}"#,
+                &ctx,
+            )
+            .await;
+        assert!(!blocked_b.is_error);
+        assert!(blocked_b.ui_effect.is_none());
+        assert!(
+            blocked_b.content.contains("单步节奏护栏") && blocked_b.content.contains("mm-a"),
+            "{}",
+            blocked_b.content
+        );
+        assert_eq!(ctx.document.read().await.mindmap.root.children.len(), 1);
+
+        // Pointing at another node loses the new node from the final focus.
+        // commit_step must refuse to freeze that incomplete Step.
+        let wrong_target = engine
+            .execute_one(
+                "tc-mm-step-wrong-target",
+                "stage_point_and_say",
+                &say("mm-b", bubble_b).to_string(),
+                &ctx,
+            )
+            .await;
+        assert!(!wrong_target.is_error, "{}", wrong_target.content);
+        let blocked_commit = engine
+            .execute_one(
+                "tc-mm-step-commit-wrong-focus",
+                "commit_step",
+                r#"{"summary":"节点 A 和节点 B"}"#,
+                &ctx,
+            )
+            .await;
+        assert!(!blocked_commit.is_error);
+        assert!(blocked_commit.ui_effect.is_none());
+        assert!(
+            blocked_commit.content.contains("Step 焦点护栏"),
+            "{}",
+            blocked_commit.content
+        );
+        assert!(ctx.document.read().await.steps.is_empty());
+
+        let right_target = engine
+            .execute_one(
+                "tc-mm-step-right-target",
+                "stage_point_and_say",
+                &say("mm-a", bubble_a).to_string(),
+                &ctx,
+            )
+            .await;
+        assert!(!right_target.is_error, "{}", right_target.content);
+        let committed_a = engine
+            .execute_one(
+                "tc-mm-step-commit-a",
+                "commit_step",
+                r#"{"summary":"节点 A"}"#,
+                &ctx,
+            )
+            .await;
+        assert!(!committed_a.is_error, "{}", committed_a.content);
+        assert!(committed_a.concludes_turn);
+        {
+            let doc = ctx.document.read().await;
+            assert_eq!(doc.steps.len(), 1);
+            assert_eq!(doc.steps[0].focus.target_card_id.as_deref(), Some("mm-a"));
+            let snap_mm = doc.steps[0].mindmap.as_ref().expect("mindmap snapshot");
+            assert_eq!(snap_mm.root.children.len(), 1);
+            assert_eq!(snap_mm.root.children[0].id, "mm-a");
+        }
+        assert_eq!(
+            ctx.nodes_inserted_this_step
+                .load(std::sync::atomic::Ordering::SeqCst),
+            0
+        );
+        assert!(
+            ctx.new_mindmap_node_this_step
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_none()
+        );
+
+        // Next step: one more node may be added, and its snapshot includes both
+        // nodes while Step 1 keeps its own earlier tree.
+        let b = engine
+            .execute_one(
+                "tc-mm-step-b",
+                "mindmap_upsert_node",
+                r#"{"parentId":"mm-root","id":"mm-b","text":"节点 B","note":"B 的备注"}"#,
+                &ctx,
+            )
+            .await;
+        assert!(!b.is_error, "{}", b.content);
+        let said_b = engine
+            .execute_one(
+                "tc-mm-step-say-b",
+                "stage_point_and_say",
+                &say("mm-b", bubble_b).to_string(),
+                &ctx,
+            )
+            .await;
+        assert!(!said_b.is_error, "{}", said_b.content);
+        let committed_b = engine
+            .execute_one(
+                "tc-mm-step-commit-b",
+                "commit_step",
+                r#"{"summary":"节点 B"}"#,
+                &ctx,
+            )
+            .await;
+        assert!(!committed_b.is_error, "{}", committed_b.content);
+        {
+            let doc = ctx.document.read().await;
+            assert_eq!(doc.steps.len(), 2);
+            assert_eq!(doc.steps[0].mindmap.as_ref().unwrap().root.children.len(), 1);
+            assert_eq!(doc.steps[1].mindmap.as_ref().unwrap().root.children.len(), 2);
+        }
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
+    async fn mindmap_move_and_delete_tools_keep_subtrees_and_reject_cycles() {
+        let tmp = std::env::temp_dir().join(format!("jj_mm_edit_{}", uuid::Uuid::new_v4()));
+        let ctx = test_ctx(&tmp, false);
+        let leaf = |id: &str, text: &str| kernel_vault::MindmapNode {
+            id: id.into(),
+            text: text.into(),
+            note: None,
+            mastery: Some(kernel_vault::DigestionState::AiDraft),
+            collapsed: false,
+            image_url: None,
+            children: vec![],
+        };
+        {
+            let mut doc = ctx.document.write().await;
+            let mut a = leaf("mm-a", "节点 A");
+            a.children = vec![leaf("mm-a1", "节点 A1")];
+            doc.mindmap.root.children = vec![a, leaf("mm-b", "节点 B")];
+        }
+        let engine = ToolEngine::default();
+        let moved = engine
+            .execute_one(
+                "tc-mm-move",
+                "mindmap_move_node",
+                r#"{"nodeId":"mm-a","newParentId":"mm-b","index":0}"#,
+                &ctx,
+            )
+            .await;
+        assert!(!moved.is_error, "{}", moved.content);
+        {
+            let doc = ctx.document.read().await;
+            assert_eq!(doc.mindmap.root.children.len(), 1);
+            let b = &doc.mindmap.root.children[0];
+            assert_eq!(b.id, "mm-b");
+            assert_eq!(b.children.len(), 1);
+            assert_eq!(b.children[0].id, "mm-a");
+            assert_eq!(b.children[0].children[0].id, "mm-a1");
+        }
+
+        let cycle = engine
+            .execute_one(
+                "tc-mm-cycle",
+                "mindmap_move_node",
+                r#"{"nodeId":"mm-a","newParentId":"mm-a1"}"#,
+                &ctx,
+            )
+            .await;
+        assert!(cycle.is_error);
+        assert!(cycle.content.contains("MINDMAP_MOVE_CYCLE"), "{}", cycle.content);
+        let root_move = engine
+            .execute_one(
+                "tc-mm-root-move",
+                "mindmap_move_node",
+                r#"{"nodeId":"mm-root","newParentId":"mm-b"}"#,
+                &ctx,
+            )
+            .await;
+        assert!(root_move.is_error);
+        assert!(root_move.content.contains("MINDMAP_ROOT_IMMUTABLE"));
+        assert_eq!(
+            ctx.document.read().await.mindmap.root.children[0].children.len(),
+            1
+        );
+
+        // Deleting an in-progress new node releases the single-node guard budget.
+        ctx.nodes_inserted_this_step
+            .store(1, std::sync::atomic::Ordering::SeqCst);
+        *ctx.new_mindmap_node_this_step
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some("mm-a1".into());
+        ctx.current_focus.write().await.target_card_id = Some("mm-a1".into());
+        let deleted = engine
+            .execute_one(
+                "tc-mm-delete",
+                "mindmap_delete_node",
+                r#"{"nodeId":"mm-a"}"#,
+                &ctx,
+            )
+            .await;
+        assert!(!deleted.is_error, "{}", deleted.content);
+        assert!(deleted.content.contains("2 个节点"), "{}", deleted.content);
+        {
+            let doc = ctx.document.read().await;
+            let b = &doc.mindmap.root.children[0];
+            assert_eq!(b.id, "mm-b");
+            assert!(b.children.is_empty());
+            assert!(doc.revision > 0);
+        }
+        assert!(ctx.current_focus.read().await.target_card_id.is_none());
+        assert_eq!(
+            ctx.nodes_inserted_this_step
+                .load(std::sync::atomic::Ordering::SeqCst),
+            0
+        );
+        assert!(
+            ctx.new_mindmap_node_this_step
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_none()
+        );
+        let root_delete = engine
+            .execute_one(
+                "tc-mm-root-delete",
+                "mindmap_delete_node",
+                r#"{"nodeId":"mm-root"}"#,
+                &ctx,
+            )
+            .await;
+        assert!(root_delete.is_error);
+        assert!(root_delete.content.contains("MINDMAP_ROOT_IMMUTABLE"));
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
+    async fn move_step_and_delete_step_renumber_densely_and_reject_invalid_positions() {
+        use std::sync::atomic::Ordering;
+        let tmp = std::env::temp_dir().join(format!("jj_step_edit_{}", uuid::Uuid::new_v4()));
+        let ctx = test_ctx(&tmp, false);
+        let make_step = |index: u32, summary: &str| StepSnapshot {
+            step_index: index,
+            summary: summary.into(),
+            canvas_rev: u64::from(index),
+            cards: vec![],
+            edges: vec![],
+            focus: FocusState {
+                target_card_id: Some(format!("target-{index}")),
+                pose: CompanionPose::Explaining,
+                bubble: Some(format!("讲解 {summary}")),
+                highlighted_edge_id: None,
+                handover: false,
+            },
+            is_final: false,
+            next_suggestions: vec![],
+            created_at: chrono::Utc::now(),
+            math_board: None,
+            mindmap: None,
+        };
+        {
+            let mut doc = ctx.document.write().await;
+            doc.steps = vec![
+                make_step(1, "A"),
+                make_step(2, "B"),
+                make_step(3, "C"),
+            ];
+        }
+        let engine = ToolEngine::default();
+        let moved = engine
+            .execute_one(
+                "tc-step-move",
+                "move_step",
+                r#"{"stepIndex":1,"newIndex":3}"#,
+                &ctx,
+            )
+            .await;
+        assert!(!moved.is_error, "{}", moved.content);
+        {
+            let doc = ctx.document.read().await;
+            assert_eq!(
+                doc.steps.iter().map(|s| s.summary.as_str()).collect::<Vec<_>>(),
+                vec!["B", "C", "A"]
+            );
+            assert_eq!(
+                doc.steps.iter().map(|s| s.step_index).collect::<Vec<_>>(),
+                vec![1, 2, 3]
+            );
+            assert_eq!(doc.steps[2].focus.bubble.as_deref(), Some("讲解 A"));
+        }
+        let before_invalid = ctx.document.read().await.clone();
+        let invalid = engine
+            .execute_one(
+                "tc-step-move-invalid",
+                "move_step",
+                r#"{"stepIndex":1,"newIndex":9}"#,
+                &ctx,
+            )
+            .await;
+        assert!(invalid.is_error);
+        assert_eq!(ctx.document.read().await.steps.len(), before_invalid.steps.len());
+        let missing = engine
+            .execute_one(
+                "tc-step-delete-missing",
+                "delete_step",
+                r#"{"stepIndex":9}"#,
+                &ctx,
+            )
+            .await;
+        assert!(missing.is_error);
+        assert!(missing.content.contains("STEP_NOT_FOUND"));
+
+        let deleted = engine
+            .execute_one(
+                "tc-step-delete",
+                "delete_step",
+                r#"{"stepIndex":2}"#,
+                &ctx,
+            )
+            .await;
+        assert!(!deleted.is_error, "{}", deleted.content);
+        {
+            let doc = ctx.document.read().await;
+            assert_eq!(
+                doc.steps.iter().map(|s| s.summary.as_str()).collect::<Vec<_>>(),
+                vec!["B", "A"]
+            );
+            assert_eq!(
+                doc.steps.iter().map(|s| s.step_index).collect::<Vec<_>>(),
+                vec![1, 2]
+            );
+        }
+        // The tools are exposed only where Step teaching is available.
+        assert!(TeachingMode::CanvasStep.allowed_tools().contains(&"move_step"));
+        assert!(TeachingMode::MindmapStep.allowed_tools().contains(&"mindmap_move_node"));
+        assert!(TeachingMode::MindmapStep.allowed_tools().contains(&"mindmap_delete_node"));
+        assert!(!TeachingMode::GeneralChat.allowed_tools().contains(&"move_step"));
+        assert_eq!(ctx.nodes_inserted_this_step.load(Ordering::SeqCst), 0);
         let _ = std::fs::remove_dir_all(tmp);
     }
 }

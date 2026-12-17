@@ -1,5 +1,5 @@
 /** 画布内容动作：卡片/导图节点/快捷笔记、自动布局、卡片消化与图钉。（自 useAcademyStore.ts 原样拆分，动作体保持原逻辑） */
-import type { CanvasDocument, PinTag } from '@/types/models';
+import type { CanvasDocument, MindmapNode, PinTag } from '@/types/models';
 import { autoLayoutCards } from '@/utils/canvasLayout';
 import * as api from '@/api/kernel';
 import { syncWorkingStageIntoSession } from '../documentHelpers';
@@ -11,6 +11,7 @@ export const createCanvasActions = ({ set, get }: StoreActionContext): Pick<
   | 'deleteCanvasCard'
   | 'addMindmapChild'
   | 'deleteMindmapNode'
+  | 'moveMindmapNode'
   | 'autoLayoutCanvas'
   | 'addQuickNoteCard'
   | 'toggleCardDigestion'
@@ -67,6 +68,70 @@ export const createCanvasActions = ({ set, get }: StoreActionContext): Pick<
       mindmap: { ...d.mindmap, root: removeNode(d.mindmap.root) },
     }));
     get().showToast('已删除导图节点');
+  },
+
+  moveMindmapNode: (nodeId, newParentId) => {
+    const root = get().doc.mindmap.root;
+    if (nodeId === root.id) {
+      get().showToast('根节点不能移动');
+      return false;
+    }
+    const findNode = (node: MindmapNode, targetId: string): MindmapNode | null => {
+      if (node.id === targetId) return node;
+      for (const child of node.children) {
+        const found = findNode(child, targetId);
+        if (found) return found;
+      }
+      return null;
+    };
+    const findParentId = (node: MindmapNode): string | null => {
+      if (node.children.some((child) => child.id === nodeId)) return node.id;
+      for (const child of node.children) {
+        const found = findParentId(child);
+        if (found) return found;
+      }
+      return null;
+    };
+    const node = findNode(root, nodeId);
+    if (!node) {
+      get().showToast('没有找到要移动的节点');
+      return false;
+    }
+    if (!findNode(root, newParentId) || newParentId === nodeId || findNode(node, newParentId)) {
+      get().showToast('不能把节点移到自身或它的后代下面');
+      return false;
+    }
+    if (findParentId(root) === newParentId) {
+      get().showToast('节点已经在这个父节点下');
+      return false;
+    }
+    let moved: MindmapNode | null = null;
+    const detach = (current: MindmapNode): MindmapNode => {
+      const index = current.children.findIndex((child) => child.id === nodeId);
+      if (index >= 0) {
+        const children = [...current.children];
+        const [removed] = children.splice(index, 1);
+        moved = removed;
+        return { ...current, children };
+      }
+      return { ...current, children: current.children.map(detach) };
+    };
+    const stripped = detach(root);
+    const movedNode = moved;
+    if (!movedNode) {
+      get().showToast('没有找到要移动的节点');
+      return false;
+    }
+    const insert = (current: MindmapNode): MindmapNode =>
+      current.id === newParentId
+        ? { ...current, collapsed: false, children: [...current.children, movedNode] }
+        : { ...current, children: current.children.map(insert) };
+    get().mutateDocument((d) => ({
+      ...d,
+      mindmap: { ...d.mindmap, root: insert(stripped) },
+    }));
+    get().showToast(`已把「${node.text}」移到新的父节点下`);
+    return true;
   },
 
   autoLayoutCanvas: (measuredHeights, notify = false) => {
