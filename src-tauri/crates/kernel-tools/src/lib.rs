@@ -1413,6 +1413,7 @@ mod tests {
             notes: doc.notes.clone(),
             active_note_id: doc.active_note_id.clone(),
             steps: vec![],
+            step_histories: Some(Default::default()),
             branches: vec![],
             pin_tags: vec![],
             ink_strokes: vec![],
@@ -1686,6 +1687,136 @@ mod tests {
             "原有内容\n\n补充内容"
         );
 
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
+    async fn mindmap_upsert_rejects_duplicate_ids_and_invalid_parents_without_mutating_tree() {
+        let tmp = std::env::temp_dir().join(format!("jj_mm_ids_{}", uuid::Uuid::new_v4()));
+        let ctx = test_ctx(&tmp, false);
+        let engine = ToolEngine::default();
+        let before = ctx.document.read().await.clone();
+        let call = |id: &'static str, args: serde_json::Value| {
+            let engine = &engine;
+            let ctx = &ctx;
+            async move {
+                engine
+                    .execute_one_allowed(
+                        id,
+                        "mindmap_upsert_node",
+                        &args.to_string(),
+                        ctx,
+                        TeachingMode::MindmapStep,
+                    )
+                    .await
+            }
+        };
+
+        // The exact 1.1.2 failure: reusing the root id for a new child must
+        // fail loudly and leave both the tree and the rhythm guard untouched.
+        let duplicate = call(
+            "tc-mm-root-conflict",
+            serde_json::json!({
+                "parentId": "mm-root",
+                "id": "mm-root",
+                "text": "第1章 n阶行列式",
+                "note": "章节导读"
+            }),
+        )
+        .await;
+        assert!(duplicate.is_error);
+        assert!(duplicate.content.contains("MINDMAP_ID_CONFLICT"), "{}", duplicate.content);
+        assert!(duplicate.content.contains("mm-root"), "{}", duplicate.content);
+        {
+            let doc = ctx.document.read().await;
+            assert_eq!(doc.revision, before.revision);
+            assert!(doc.mindmap.root.children.is_empty());
+        }
+        assert_eq!(
+            ctx.nodes_inserted_this_step
+                .load(std::sync::atomic::Ordering::SeqCst),
+            0
+        );
+
+        let created = call(
+            "tc-mm-ch1-new",
+            serde_json::json!({
+                "parentId": "mm-root",
+                "id": "mm-ch1",
+                "text": "第1章 n阶行列式",
+                "note": "原备注"
+            }),
+        )
+        .await;
+        assert!(!created.is_error, "{}", created.content);
+        let created2 = call(
+            "tc-mm-ch2-new",
+            serde_json::json!({"parentId": "mm-root", "id": "mm-ch2", "text": "第2章 矩阵"}),
+        )
+        .await;
+        assert!(!created2.is_error, "{}", created2.content);
+
+        // Updating a direct child is still an upsert, not an insert.
+        let updated = call(
+            "tc-mm-ch1-update",
+            serde_json::json!({
+                "parentId": "mm-root",
+                "id": "mm-ch1",
+                "text": "第1章 n阶行列式（修订）",
+                "note": "新备注"
+            }),
+        )
+        .await;
+        assert!(!updated.is_error, "{}", updated.content);
+        {
+            let doc = ctx.document.read().await;
+            let children = &doc.mindmap.root.children;
+            assert_eq!(children.len(), 2);
+            let ch1 = children.iter().find(|c| c.id == "mm-ch1").unwrap();
+            assert_eq!(ch1.text, "第1章 n阶行列式（修订）");
+            assert_eq!(ch1.note.as_deref(), Some("新备注"));
+        }
+
+        // An existing id may not be moved/recreated under another parent.
+        let moved = call(
+            "tc-mm-wrong-parent",
+            serde_json::json!({
+                "parentId": "mm-ch2",
+                "id": "mm-ch1",
+                "text": "重复的 mm-ch1"
+            }),
+        )
+        .await;
+        assert!(moved.is_error);
+        assert!(moved.content.contains("MINDMAP_ID_CONFLICT"), "{}", moved.content);
+        {
+            let doc = ctx.document.read().await;
+            assert_eq!(doc.mindmap.root.children.len(), 2);
+            assert!(doc.mindmap.root.children.iter().all(|c| c.children.is_empty()));
+            assert_eq!(
+                doc.mindmap.root.children.iter().find(|c| c.id == "mm-ch1").unwrap().text,
+                "第1章 n阶行列式（修订）"
+            );
+        }
+
+        // A truly new id still needs an existing parent; the old silent
+        // root fallback would hide the mistake and put the node in the wrong place.
+        let missing_parent = call(
+            "tc-mm-missing-parent",
+            serde_json::json!({"parentId": "ghost-parent", "id": "mm-new", "text": "孤儿节点"}),
+        )
+        .await;
+        assert!(missing_parent.is_error);
+        assert!(
+            missing_parent.content.contains("MINDMAP_PARENT_NOT_FOUND"),
+            "{}",
+            missing_parent.content
+        );
+        {
+            let doc = ctx.document.read().await;
+            assert_eq!(doc.mindmap.root.children.len(), 2);
+            assert!(doc.mindmap.root.children.iter().all(|c| c.id != "mm-new"));
+        }
         let _ = std::fs::remove_dir_all(tmp);
     }
 }

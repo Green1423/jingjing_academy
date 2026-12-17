@@ -1,7 +1,9 @@
 //! The teaching turn loop (`run_turn`) and the shared LLM retry helper.
 
 use super::*;
-use crate::sessions::{hydrated_conversation_state, install_system_head, session_turn_key};
+use crate::sessions::{
+    hydrated_conversation_state, install_system_head, rotate_step_history, session_turn_key,
+};
 use crate::turn_context::build_user_turn_message;
 use crate::visual_feedback::strip_visual_inspect_images;
 use chrono::Utc;
@@ -619,6 +621,14 @@ impl AcademyRuntime {
                         if *stage != StageKind::Exam && *stage != StageKind::None && *stage != StageKind::Note
                         {
                             if let Some(session_id) = origin_session_id.as_deref() {
+                                let previous_stage = turn_doc
+                                    .read()
+                                    .await
+                                    .sessions
+                                    .iter()
+                                    .find(|s| s.id == session_id)
+                                    .map(|s| s.active_stage)
+                                    .unwrap_or(StageKind::None);
                                 let mut doc_w = turn_doc.write().await;
                                 if let Some(sess) =
                                     doc_w.sessions.iter_mut().find(|s| s.id == session_id)
@@ -626,6 +636,18 @@ impl AcademyRuntime {
                                     sess.active_stage = *stage;
                                     sess.teaching_mode = new_mode;
                                     sess.updated_at = Utc::now();
+                                }
+                                rotate_step_history(&mut doc_w, previous_stage, *stage);
+                                let rotated_steps = doc_w.steps.clone();
+                                let rotated_histories = doc_w.step_histories.clone();
+                                if let Some(stage_data) = doc_w
+                                    .sessions
+                                    .iter_mut()
+                                    .find(|s| s.id == session_id)
+                                    .and_then(|s| s.stage_data.as_mut())
+                                {
+                                    stage_data.steps = rotated_steps;
+                                    stage_data.step_histories = rotated_histories;
                                 }
                             }
                         }

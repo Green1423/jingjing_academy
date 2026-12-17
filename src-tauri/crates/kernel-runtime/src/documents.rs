@@ -1,6 +1,7 @@
 //! Document and notebook view lifecycle (`set_document`, switching, deletion, cancellation).
 
 use super::*;
+use crate::sessions::{migrate_legacy_step_histories, repair_duplicate_mindmap_ids};
 use kernel_prompt::CommittedSectionsState;
 use kernel_vault::{CanvasDocument, NotebookMeta, VaultError};
 use std::sync::atomic::Ordering;
@@ -50,6 +51,8 @@ impl AcademyRuntime {
         // Frontend saves may still carry legacy examPaper fields from older builds;
         // normalize them into the notebook-wide exam collection on every save.
         doc.migrate_legacy_exam_papers();
+        migrate_legacy_step_histories(&mut doc);
+        repair_duplicate_mindmap_ids(&mut doc);
         doc.sync_active_session_stage();
         let _ = self.vault.save_notebook(&doc);
         *self.document.write().await = doc;
@@ -76,7 +79,12 @@ impl AcademyRuntime {
         // Switching notebooks must NOT abort an in-flight LLM turn either.
         self.history_epoch.fetch_add(1, Ordering::SeqCst);
         self.invalidate_prefetch().await;
-        let doc = self.vault.load_notebook(id)?;
+        let mut doc = self.vault.load_notebook(id)?;
+        let migrated = migrate_legacy_step_histories(&mut doc);
+        let repaired = repair_duplicate_mindmap_ids(&mut doc);
+        if migrated || repaired {
+            let _ = self.vault.save_notebook(&doc);
+        }
         *self.document.write().await = doc.clone();
         self.history.write().await.clear();
         *self.committed_prompt.write().await = CommittedSectionsState::default();

@@ -24,6 +24,7 @@ import {
   withSessionViewState,
 } from '../sessionViewState';
 import { stageToTeachingMode } from '@/utils/sessionArtifacts';
+import { rotateStepHistories } from '@/utils/stepHistories';
 import { sessionBranchParentId } from '@/utils/sessionBranches';
 import { createEmptyMathBoard, normalizeMathBoard } from '@/utils/mathboard/spec';
 import type { AcademyStore } from '../types';
@@ -176,19 +177,24 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
     if (!session || session.activeStage === stage) return;
     get().stopSpeaking();
     const nextMode = stageToTeachingMode(stage);
-    get().mutateDocument((d) => ({
-      ...d,
-      sessions: (d.sessions ?? []).map((s) =>
-        s.id === sid
-          ? {
-              ...s,
-              activeStage: stage,
-              teachingMode: nextMode,
-              updatedAt: new Date().toISOString(),
-            }
-          : s,
-      ),
-    }));
+    get().mutateDocument((d) => {
+      const steps = rotateStepHistories(d.steps ?? [], d.stepHistories, session.activeStage, stage);
+      return {
+        ...d,
+        steps: steps.steps,
+        stepHistories: steps.stepHistories,
+        sessions: (d.sessions ?? []).map((s) =>
+          s.id === sid
+            ? {
+                ...s,
+                activeStage: stage,
+                teachingMode: nextMode,
+                updatedAt: new Date().toISOString(),
+              }
+            : s,
+        ),
+      };
+    });
     set((s) => ({
       activeTab: stage,
       mobileSessionPane: 'stage',
@@ -692,6 +698,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       activeNoteId: stageData.activeNoteId,
       mathBoard: stageData.mathBoard,
       steps: stageData.steps,
+      stepHistories: stageData.stepHistories ?? {},
       branches: stageData.branches,
       pinTags: stageData.pinTags,
       inkStrokes: [],
@@ -842,6 +849,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       activeNoteId: stageData.activeNoteId,
       mathBoard: stageData.mathBoard,
       steps: stageData.steps,
+      stepHistories: stageData.stepHistories ?? {},
       branches: stageData.branches,
       pinTags: stageData.pinTags,
       inkStrokes: [],

@@ -4,7 +4,7 @@ use kernel_llm::types::{ContentBlock, Message, MessageRole};
 use kernel_prompt::CommittedSectionsState;
 use kernel_vault::{
     CanvasCard, CanvasDocument, ConciergeSession, SessionMessage, SessionStageData, StageKind,
-    TeachingMode,
+    MindmapNode, StudySession, TeachingMode,
 };
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::Ordering;
@@ -100,6 +100,253 @@ pub(crate) fn hydrated_conversation_state(
     st
 }
 
+/// Rotates the active file's Step list into the inactive-file archive and
+/// restores the target file's own history. Called whenever the active file
+/// changes (manual picker, AI `open_teaching_stage`, or background turn).
+pub(crate) fn rotate_step_history(doc: &mut CanvasDocument, from: StageKind, to: StageKind) {
+    if from == to {
+        return;
+    }
+    let mut histories = doc.step_histories.take().unwrap_or_default();
+    if let Some(from_key) = from.step_history_key() {
+        if doc.steps.is_empty() {
+            histories.remove(from_key);
+        } else {
+            histories.insert(from_key.to_string(), std::mem::take(&mut doc.steps));
+        }
+    }
+    doc.steps = to
+        .step_history_key()
+        .and_then(|key| histories.remove(key))
+        .unwrap_or_default();
+    doc.step_histories = Some(histories);
+}
+
+/// Clears the persisted Step/focus view fields of one session. Returns true
+/// only when there was something Step-related to clear.
+fn clear_step_view_state(sess: &mut StudySession) -> bool {
+    let Some(serde_json::Value::Object(view)) = sess.view_state.as_mut() else {
+        return false;
+    };
+    let had_step_view = view.get("stepMode").and_then(|v| v.as_bool()).unwrap_or(false)
+        || view
+            .get("activeStepIndex")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0)
+            > 0;
+    view.insert("stepMode".into(), serde_json::Value::Bool(false));
+    view.insert("activeStepIndex".into(), serde_json::Value::from(0));
+    view.insert("focusTargetCardId".into(), serde_json::Value::Null);
+    view.insert("focusPose".into(), serde_json::Value::String("idle".into()));
+    view.insert("focusBubble".into(), serde_json::Value::Null);
+    view.insert("lessonCompleted".into(), serde_json::Value::Bool(false));
+    view.insert("lessonNextSuggestions".into(), serde_json::Value::Array(vec![]));
+    had_step_view
+}
+
+fn clear_stale_step_views(doc: &mut CanvasDocument) -> bool {
+    let mut changed = false;
+    for sess in &mut doc.sessions {
+        let stale = {
+            let Some(stage) = sess.stage_data.as_ref() else {
+                continue;
+            };
+            let Some(view) = sess.view_state.as_ref() else {
+                continue;
+            };
+            let step_mode = view.get("stepMode").and_then(|v| v.as_bool()).unwrap_or(false);
+            let index = view.get("activeStepIndex").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+            step_mode && index > 0 && !stage.steps.iter().any(|s| s.step_index == index)
+        };
+        if stale && clear_step_view_state(sess) {
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// One-time migration for pre-1.1.3 documents, which stored one shared Step
+/// list for every file in a session. Those untagged steps were historically
+/// canvas lessons, so a non-canvas active file is treated as contaminated and
+/// the legacy snapshots are archived under `canvas`. The option itself gives
+/// us the "already migrated" signal even when the archive is empty.
+pub(crate) fn migrate_legacy_step_histories(doc: &mut CanvasDocument) -> bool {
+    let mut changed = false;
+    for sess in &mut doc.sessions {
+        let moved_to_canvas;
+        {
+            let Some(stage) = sess.stage_data.as_mut() else {
+                continue;
+            };
+            if stage.step_histories.is_some() {
+                continue;
+            }
+            let mut histories = std::collections::BTreeMap::new();
+            moved_to_canvas =
+                sess.active_stage.step_history_key() != Some("canvas") && !stage.steps.is_empty();
+            if moved_to_canvas {
+                histories.insert("canvas".to_string(), std::mem::take(&mut stage.steps));
+            }
+            stage.step_histories = Some(histories);
+        }
+        // The shared list used to be this file's list. Moving it to the canvas
+        // archive leaves the current file with no Step, so any persisted
+        // "Step 12 / focus bubble" now points at snapshots that no longer exist.
+        // Clear those stale visual fields together with the data migration.
+        if moved_to_canvas {
+            clear_step_view_state(sess);
+        }
+        changed = true;
+    }
+    // Defensive for documents already migrated by an earlier 1.1.3-alpha build:
+    // if the persisted Step mode points at a snapshot index the current file no
+    // longer has, drop the stale Step/focus view instead of showing "Step 13"
+    // with zero steps. activeStepIndex == 0 is a legitimate "start a lesson" state.
+    if clear_stale_step_views(doc) {
+        changed = true;
+    }
+    if doc.step_histories.is_none() {
+        let active_stage = doc
+            .active_session_id
+            .as_deref()
+            .and_then(|sid| doc.sessions.iter().find(|s| s.id == sid))
+            .map(|s| s.active_stage)
+            .unwrap_or(StageKind::None);
+        let mut histories = std::collections::BTreeMap::new();
+        if active_stage.step_history_key() != Some("canvas") && !doc.steps.is_empty() {
+            histories.insert("canvas".to_string(), std::mem::take(&mut doc.steps));
+        }
+        doc.step_histories = Some(histories);
+        changed = true;
+    }
+    let mut reclassified = false;
+    for sess in &mut doc.sessions {
+        if let Some(stage) = sess.stage_data.as_mut() {
+            if reclassify_legacy_canvas_steps(stage, sess.active_stage) {
+                reclassified = true;
+            }
+        }
+    }
+    if reclassified {
+        let synced = doc.active_session_id.as_deref().and_then(|sid| {
+            doc.sessions
+                .iter()
+                .find(|sess| sess.id == sid)
+                .and_then(|sess| sess.stage_data.as_ref())
+                .map(|stage| (stage.steps.clone(), stage.step_histories.clone()))
+        });
+        if let Some((steps, histories)) = synced {
+            doc.steps = steps;
+            doc.step_histories = histories;
+        }
+        changed = true;
+    }
+    // Reclassification can shrink the active file (e.g. canvas 13 → 12 after
+    // recovering its mindmap Step); re-check the view against the final lists.
+    if clear_stale_step_views(doc) {
+        changed = true;
+    }
+    changed
+}
+
+/// Repairs mindmap duplicate ids produced by the pre-1.1.3 upsert bug.
+/// Both the active working copy and every session snapshot are scanned; the
+/// deterministic rename is identical, so copies that were in sync stay in sync.
+pub(crate) fn repair_duplicate_mindmap_ids(doc: &mut CanvasDocument) -> bool {
+    let mut changed = doc.mindmap.repair_duplicate_ids() > 0;
+    for sess in &mut doc.sessions {
+        if let Some(stage) = sess.stage_data.as_mut() {
+            if stage.mindmap.repair_duplicate_ids() > 0 {
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
+fn collect_mindmap_node_ids(node: &MindmapNode, ids: &mut std::collections::BTreeSet<String>) {
+    ids.insert(node.id.clone());
+    for child in &node.children {
+        collect_mindmap_node_ids(child, ids);
+    }
+}
+
+fn renumber_step_snapshots(steps: &mut Vec<kernel_vault::StepSnapshot>) {
+    steps.sort_by_key(|step| step.step_index);
+    for (i, step) in steps.iter_mut().enumerate() {
+        step.step_index = i as u32 + 1;
+    }
+}
+
+/// The legacy shared Step list was not all canvas: a canvas list could also
+/// contain the mindmap Step created after manually switching files (observed
+/// on the 1.1.2-alpha pad: Step 13's focus target was the existing mindmap node
+/// `ch1-1`). After the conservative "legacy list → canvas archive" migration,
+/// recover snapshots whose focus target uniquely points at a mindmap node (and
+/// not any canvas card), put them back on the mindmap timeline, and renumber
+/// each file from Step 1 again. No target / ambiguous targets stay on canvas.
+fn reclassify_legacy_canvas_steps(
+    stage: &mut SessionStageData,
+    active_stage: StageKind,
+) -> bool {
+    let card_ids: std::collections::BTreeSet<String> =
+        stage.cards.iter().map(|card| card.id.clone()).collect();
+    let mut mindmap_ids = std::collections::BTreeSet::new();
+    collect_mindmap_node_ids(&stage.mindmap.root, &mut mindmap_ids);
+    let is_mindmap_target = |step: &kernel_vault::StepSnapshot| {
+        step.focus.target_card_id.as_ref().is_some_and(|id| {
+            mindmap_ids.contains(id) && !card_ids.contains(id)
+        })
+    };
+    let mut moved: Vec<kernel_vault::StepSnapshot> = Vec::new();
+
+    // Active canvas working list (before any field-level rotation).
+    if active_stage == StageKind::Canvas {
+        let mut keep = Vec::with_capacity(stage.steps.len());
+        for step in stage.steps.drain(..) {
+            if is_mindmap_target(&step) {
+                moved.push(step);
+            } else {
+                keep.push(step);
+            }
+        }
+        stage.steps = keep;
+    }
+    // Or the archive created by this migration, or by the intermediate
+    // 1.1.3-alpha build that already ran without target-aware classification.
+    if let Some(histories) = stage.step_histories.as_mut() {
+        if let Some(canvas_steps) = histories.get_mut("canvas") {
+            let mut keep = Vec::with_capacity(canvas_steps.len());
+            for step in canvas_steps.drain(..) {
+                if is_mindmap_target(&step) {
+                    moved.push(step);
+                } else {
+                    keep.push(step);
+                }
+            }
+            *canvas_steps = keep;
+        }
+    }
+    if moved.is_empty() {
+        return false;
+    }
+    if active_stage == StageKind::Mindmap {
+        stage.steps.extend(moved);
+    } else if let Some(histories) = stage.step_histories.as_mut() {
+        histories.entry("mindmap".to_string()).or_default().extend(moved);
+    } else {
+        // Cannot happen after migrate_legacy_step_histories made the archive Some.
+        return false;
+    }
+    renumber_step_snapshots(&mut stage.steps);
+    if let Some(histories) = stage.step_histories.as_mut() {
+        for steps in histories.values_mut() {
+            renumber_step_snapshots(steps);
+        }
+    }
+    true
+}
+
 fn extract_stage_data(doc: &CanvasDocument) -> SessionStageData {
     SessionStageData {
         cards: doc.cards.clone(),
@@ -111,6 +358,7 @@ fn extract_stage_data(doc: &CanvasDocument) -> SessionStageData {
         notes: doc.notes.clone(),
         active_note_id: doc.active_note_id.clone(),
         steps: doc.steps.clone(),
+        step_histories: doc.step_histories.clone(),
         branches: doc.branches.clone(),
         pin_tags: doc.pin_tags.clone(),
         ink_strokes: doc.ink_strokes.clone(),
@@ -128,6 +376,7 @@ fn apply_stage_data(doc: &mut CanvasDocument, stage: &SessionStageData) {
     doc.notes = stage.notes.clone();
     doc.active_note_id = stage.active_note_id.clone();
     doc.steps = stage.steps.clone();
+    doc.step_histories = stage.step_histories.clone();
     doc.branches = stage.branches.clone();
     doc.pin_tags = stage.pin_tags.clone();
     doc.ink_strokes = stage.ink_strokes.clone();
@@ -466,7 +715,8 @@ mod tests {
     use kernel_llm::types::{Message, MessageRole};
     use kernel_skills::SkillRegistry;
     use kernel_vault::{
-        CanvasCard, CardKind, DigestionState, ExamPaper, ExamQuestion, StudySession, VaultStore,
+        CanvasCard, CardKind, CompanionPose, DigestionState, ExamPaper, ExamQuestion, FocusState,
+        MindmapNode, StepSnapshot, StudySession, VaultStore,
     };
     use std::sync::Arc;
     use tokio::sync::RwLock;
@@ -862,5 +1112,243 @@ mod tests {
         assert!(hydrated.last_injected_mode_skill.is_none());
         assert!(hydrated.last_runtime_ctx.is_none());
         let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    fn make_step(index: u32, summary: &str) -> StepSnapshot {
+        StepSnapshot {
+            step_index: index,
+            summary: summary.into(),
+            canvas_rev: index as u64,
+            cards: vec![],
+            edges: vec![],
+            focus: FocusState {
+                target_card_id: None,
+                pose: CompanionPose::Explaining,
+                bubble: Some(summary.into()),
+                highlighted_edge_id: None,
+                handover: false,
+            },
+            is_final: false,
+            next_suggestions: vec![],
+            created_at: Utc::now(),
+            math_board: None,
+        }
+    }
+
+    fn doc_with_one_session(active_stage: StageKind) -> CanvasDocument {
+        let tmp = std::env::temp_dir().join(format!("jj_step_history_{}", Uuid::new_v4()));
+        let vault = VaultStore::new(tmp.join("vault")).unwrap();
+        let mut doc = vault.create_notebook("Step 历史隔离测试").unwrap();
+        doc.sessions.push(StudySession {
+            id: "sess-history".into(),
+            title: "多文件".into(),
+            teaching_mode: TeachingMode::CanvasStep,
+            active_stage,
+            messages: vec![],
+            stage_data: None,
+            view_state: None,
+            updated_at: Utc::now(),
+        });
+        doc.active_session_id = Some("sess-history".into());
+        doc
+    }
+
+    #[test]
+    fn step_history_rotates_between_files_and_restores_each_files_own_steps() {
+        let mut doc = doc_with_one_session(StageKind::Canvas);
+        doc.steps = vec![make_step(1, "画布第1步"), make_step(2, "画布第2步")];
+        doc.sync_active_session_stage();
+        // Simulate a pre-1.1.3 document: the field is absent, not an empty map.
+        doc.step_histories = None;
+        doc.sessions[0].stage_data.as_mut().unwrap().step_histories = None;
+        assert!(doc.step_histories.is_none());
+
+        // Legacy docs with a canvas active file keep their steps as canvas's own.
+        assert!(migrate_legacy_step_histories(&mut doc));
+        assert_eq!(doc.steps.len(), 2);
+        assert_eq!(doc.step_histories.as_ref().unwrap().len(), 0);
+
+        rotate_step_history(&mut doc, StageKind::Canvas, StageKind::Mindmap);
+        assert!(doc.steps.is_empty());
+        assert_eq!(doc.step_histories.as_ref().unwrap()["canvas"].len(), 2);
+        // Mindmap starts its own numbering at Step 1, not Step 3.
+        doc.steps.push(make_step(1, "导图第1步"));
+
+        rotate_step_history(&mut doc, StageKind::Mindmap, StageKind::Canvas);
+        assert_eq!(doc.steps.len(), 2);
+        assert_eq!(doc.steps[0].summary, "画布第1步");
+        assert_eq!(
+            doc.step_histories.as_ref().unwrap()["mindmap"][0].summary,
+            "导图第1步"
+        );
+
+        rotate_step_history(&mut doc, StageKind::Canvas, StageKind::Mindmap);
+        assert_eq!(doc.steps.len(), 1);
+        assert_eq!(doc.steps[0].summary, "导图第1步");
+        assert_eq!(doc.step_histories.as_ref().unwrap()["canvas"].len(), 2);
+    }
+
+    #[test]
+    fn legacy_shared_steps_on_a_mindmap_are_archived_as_canvas_steps() {
+        let mut doc = doc_with_one_session(StageKind::Canvas);
+        doc.steps = vec![make_step(1, "旧画布第1步"), make_step(2, "旧画布第2步")];
+        doc.sync_active_session_stage();
+        doc.step_histories = None;
+        doc.sessions[0].stage_data.as_mut().unwrap().step_histories = None;
+        // Simulates the real 1.1.2-alpha pad document: active file is mindmap
+        // while the shared Step list still contains old canvas steps.
+        doc.sessions[0].active_stage = StageKind::Mindmap;
+        doc.sessions[0].teaching_mode = TeachingMode::MindmapStep;
+        doc.sessions[0].view_state = Some(serde_json::json!({
+            "stepMode": true,
+            "activeStepIndex": 2,
+            "focusTargetCardId": "old-card",
+            "focusPose": "explaining",
+            "focusBubble": "旧画布气泡",
+            "lessonCompleted": true,
+            "lessonNextSuggestions": ["旧画布下一步"]
+        }));
+
+        assert!(migrate_legacy_step_histories(&mut doc));
+        assert!(doc.steps.is_empty());
+        assert_eq!(doc.step_histories.as_ref().unwrap()["canvas"].len(), 2);
+        let session_stage = doc.sessions[0].stage_data.as_ref().unwrap();
+        assert!(session_stage.steps.is_empty());
+        assert_eq!(session_stage.step_histories.as_ref().unwrap()["canvas"].len(), 2);
+        let view = doc.sessions[0].view_state.as_ref().unwrap();
+        assert_eq!(view["stepMode"], false);
+        assert_eq!(view["activeStepIndex"], 0);
+        assert!(view["focusTargetCardId"].is_null());
+        assert_eq!(view["focusPose"], "idle");
+        assert!(view["focusBubble"].is_null());
+        assert_eq!(view["lessonCompleted"], false);
+        assert_eq!(view["lessonNextSuggestions"], serde_json::json!([]));
+        // Subsequent migrations must not keep moving a mindmap's new own Step.
+        doc.steps.push(make_step(1, "导图新第1步"));
+        assert!(!migrate_legacy_step_histories(&mut doc));
+        assert_eq!(doc.steps[0].summary, "导图新第1步");
+        // An intermediate 1.1.3-alpha build may have migrated the steps but
+        // left the old viewState behind ("Step 13" with zero actual steps).
+        doc.sessions[0].view_state = Some(serde_json::json!({
+            "stepMode": true,
+            "activeStepIndex": 13,
+            "focusPose": "explaining",
+            "focusBubble": "旧画布气泡"
+        }));
+        assert!(migrate_legacy_step_histories(&mut doc));
+        let view = doc.sessions[0].view_state.as_ref().unwrap();
+        assert_eq!(view["stepMode"], false);
+        assert_eq!(view["activeStepIndex"], 0);
+        assert!(view["focusBubble"].is_null());
+        assert!(!migrate_legacy_step_histories(&mut doc));
+    }
+
+    #[test]
+    fn duplicate_mindmap_ids_are_repaired_deterministically() {
+        let mut doc = doc_with_one_session(StageKind::Mindmap);
+        let legacy_child = MindmapNode {
+            id: "mm-root".into(),
+            text: "第1章 n阶行列式".into(),
+            note: Some("章节导读".into()),
+            mastery: None,
+            collapsed: false,
+            image_url: None,
+            children: vec![],
+        };
+        doc.mindmap.root.children.push(legacy_child);
+        doc.mindmap.root.children.push(MindmapNode {
+            id: "mm-root-2".into(),
+            text: "正常节点".into(),
+            note: None,
+            mastery: None,
+            collapsed: false,
+            image_url: None,
+            children: vec![],
+        });
+        doc.mindmap.root.children.push(MindmapNode {
+            id: "mm-root".into(),
+            text: "第二个重复节点".into(),
+            note: None,
+            mastery: None,
+            collapsed: false,
+            image_url: None,
+            children: vec![],
+        });
+        doc.sync_active_session_stage();
+
+        assert!(repair_duplicate_mindmap_ids(&mut doc));
+        let children = &doc.mindmap.root.children;
+        assert_eq!(doc.mindmap.root.id, "mm-root");
+        // Pre-order keeps the root, and skips an already occupied suffix.
+        assert_eq!(children[0].id, "mm-root-3");
+        assert_eq!(children[1].id, "mm-root-2");
+        assert_eq!(children[2].id, "mm-root-4");
+        assert_eq!(children[0].text, "第1章 n阶行列式");
+        let active = doc.sessions[0].stage_data.as_ref().unwrap();
+        assert_eq!(active.mindmap.root.children[0].id, "mm-root-3");
+        let mut ids = std::collections::BTreeSet::new();
+        fn collect(node: &MindmapNode, ids: &mut std::collections::BTreeSet<String>) {
+            ids.insert(node.id.clone());
+            for child in &node.children {
+                collect(child, ids);
+            }
+        }
+        collect(&doc.mindmap.root, &mut ids);
+        assert_eq!(ids.len(), 4);
+        assert!(!repair_duplicate_mindmap_ids(&mut doc));
+    }
+
+    #[test]
+    fn legacy_mindmap_step_is_recovered_from_canvas_archive_by_focus_target() {
+        let mut doc = doc_with_one_session(StageKind::Canvas);
+        doc.mindmap.root.children.push(MindmapNode {
+            id: "ch1-1".into(),
+            text: "§1.1 二阶与三阶行列式".into(),
+            note: None,
+            mastery: None,
+            collapsed: false,
+            image_url: None,
+            children: vec![],
+        });
+        let canvas_step = make_step(1, "画布 Step");
+        let mut mindmap_step = make_step(2, "导图旧 Step");
+        mindmap_step.focus.target_card_id = Some("ch1-1".into());
+        doc.steps = vec![canvas_step, mindmap_step];
+        doc.sync_active_session_stage();
+        doc.step_histories = None;
+        doc.sessions[0].stage_data.as_mut().unwrap().step_histories = None;
+        doc.sessions[0].active_stage = StageKind::Mindmap;
+        doc.sessions[0].teaching_mode = TeachingMode::MindmapStep;
+        doc.sessions[0].view_state = Some(serde_json::json!({
+            "stepMode": true,
+            "activeStepIndex": 2,
+            "focusBubble": "旧画布气泡"
+        }));
+
+        assert!(migrate_legacy_step_histories(&mut doc));
+        assert_eq!(doc.steps.len(), 1);
+        assert_eq!(doc.steps[0].summary, "导图旧 Step");
+        assert_eq!(doc.steps[0].step_index, 1);
+        assert_eq!(doc.steps[0].focus.target_card_id.as_deref(), Some("ch1-1"));
+        let stage = doc.sessions[0].stage_data.as_ref().unwrap();
+        assert_eq!(stage.steps.len(), 1);
+        assert_eq!(stage.steps[0].summary, "导图旧 Step");
+        let archived = stage.step_histories.as_ref().unwrap();
+        assert_eq!(archived["canvas"].len(), 1);
+        assert_eq!(archived["canvas"][0].summary, "画布 Step");
+        assert_eq!(archived["canvas"][0].step_index, 1);
+        assert!(archived.get("mindmap").is_none());
+        let top = doc.step_histories.as_ref().unwrap();
+        assert_eq!(top["canvas"].len(), 1);
+        assert!(top.get("mindmap").is_none());
+        // The stale Step 2 view referred to the mixed legacy list; after the
+        // split the mindmap's own Step is Step 1, so the view must not jump there.
+        let view = doc.sessions[0].view_state.as_ref().unwrap();
+        assert_eq!(view["stepMode"], false);
+        assert_eq!(view["activeStepIndex"], 0);
+        assert!(view["focusBubble"].is_null());
+        // Idempotent: a second load must not move the recovered mindmap Step again.
+        assert!(!migrate_legacy_step_histories(&mut doc));
+        assert_eq!(doc.steps[0].summary, "导图旧 Step");
     }
 }

@@ -165,12 +165,12 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "mindmap_upsert_node".into(),
-                description: "向当前笔记本的思维导图新增或更新一个子节点。".into(),
+                description: "向当前思维导图新增或更新一个子节点。新增时 id 必须是全树唯一的新 id（绝不能复用根节点 id 如 mm-root）；已有 id 只有在它是 parentId 的直接子节点时才可更新。id 冲突或父节点不存在会报错且不修改导图。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
-                        "parentId": { "type": "string", "description": "父节点 ID（根节点通常为 n-root 或 mm-root）" },
-                        "id": { "type": "string" },
+                        "parentId": { "type": "string", "description": "已存在的父节点 ID（根节点通常为 mm-root；不确定时先 stage_read_mindmap）" },
+                        "id": { "type": "string", "description": "节点 ID。新增时必须与根和所有已有节点都不同（如 mm-ch1）；仅当是本父节点的直接子节点时用于更新，不能把已有 id 挪到另一个父节点下" },
                         "text": { "type": "string" },
                         "note": { "type": "string" }
                     },

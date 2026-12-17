@@ -7,6 +7,8 @@ import type {
   StageKind,
 } from '@/types/models';
 import { createEmptyMathBoard, normalizeMathBoard } from '@/utils/mathboard/spec';
+import { repairDuplicateMindmapIds } from '@/utils/mindmapIds';
+import { migrateLegacyStepHistories } from '@/utils/stepHistories';
 
 // Kept as a stable import path for older callers; the implementation now lives
 // in utils/narration and only accepts tool-provided bubbles (never assistant prose).
@@ -59,6 +61,7 @@ export function createEmptySessionStageData(sessionId: string, title: string): S
     activeNoteId: null,
     mathBoard: createEmptyMathBoard(cleanTitle),
     steps: [],
+    stepHistories: {},
     branches: [],
     pinTags: [],
     inkStrokes: [],
@@ -77,6 +80,7 @@ function extractStageData(doc: CanvasDocument): SessionStageData {
     activeNoteId: doc.activeNoteId ?? null,
     mathBoard: normalizeMathBoard(doc.mathBoard, doc.title),
     steps: doc.steps ?? [],
+    stepHistories: doc.stepHistories ?? {},
     branches: doc.branches ?? [],
     pinTags: doc.pinTags ?? [],
     inkStrokes: doc.inkStrokes ?? [],
@@ -464,6 +468,12 @@ export function normalizeDoc(doc: CanvasDocument): CanvasDocument {
     }
     return { ...s, stageData: createEmptySessionStageData(s.id, s.title) };
   });
+  // 1.1.2-alpha could persist a child with the root's `mm-root` id. Repair the
+  // active working copy and every snapshot before the next tool/model reads it.
+  if (doc.mindmap) repairDuplicateMindmapIds(doc.mindmap);
+  for (const sess of sessions) {
+    if (sess.stageData?.mindmap) repairDuplicateMindmapIds(sess.stageData.mindmap);
+  }
 
   // Migrate the old single exam paper (top-level working copy + session stage
   // snapshots) into the per-notebook exam collection. The collection is the
@@ -496,17 +506,51 @@ export function normalizeDoc(doc: CanvasDocument): CanvasDocument {
       sess.stageData?.activeNoteId && notes.some((n) => n.id === sess.stageData?.activeNoteId)
         ? sess.stageData.activeNoteId
         : notes[0]?.id ?? null;
+    const normalizedActiveStage = (sess.activeStage === 'exam' ? 'none' : sess.activeStage) as StageKind;
+    const legacySteps = sess.stageData
+      ? migrateLegacyStepHistories(
+          sess.stageData.steps ?? [],
+          sess.stageData.stepHistories,
+          normalizedActiveStage,
+        )
+      : null;
+    const movedLegacySteps =
+      Boolean(sess.stageData) &&
+      sess.stageData?.stepHistories == null &&
+      normalizedActiveStage !== 'canvas' &&
+      (sess.stageData?.steps?.length ?? 0) > 0;
+    const stepsAfterMigration = legacySteps?.steps ?? sess.stageData?.steps ?? [];
+    const staleStepView =
+      Boolean(sess.viewState?.stepMode) &&
+      (sess.viewState?.activeStepIndex ?? 0) > 0 &&
+      !stepsAfterMigration.some((step) => step.stepIndex === sess.viewState?.activeStepIndex);
+    const clearStepView = movedLegacySteps || staleStepView;
     return {
       ...sess,
-      activeStage: (sess.activeStage === 'exam' ? 'none' : sess.activeStage) as StageKind,
+      activeStage: normalizedActiveStage,
       ...(sess.stageData
         ? {
             stageData: {
               ...sess.stageData,
+              ...legacySteps,
               examPaper: null,
               notes,
               activeNoteId,
               mathBoard: normalizeMathBoard(sess.stageData.mathBoard, sess.title),
+            },
+          }
+        : {}),
+      ...(clearStepView && sess.viewState
+        ? {
+            viewState: {
+              ...sess.viewState,
+              stepMode: false,
+              activeStepIndex: 0,
+              focusTargetCardId: null,
+              focusPose: 'idle' as const,
+              focusBubble: null,
+              lessonCompleted: false,
+              lessonNextSuggestions: [],
             },
           }
         : {}),
@@ -517,6 +561,12 @@ export function normalizeDoc(doc: CanvasDocument): CanvasDocument {
     doc.activeNoteId && notes.some((n) => n.id === doc.activeNoteId)
       ? doc.activeNoteId
       : notes[0]?.id ?? null;
+  const activeSessionForSteps = normalizedSessions.find((sess) => sess.id === doc.activeSessionId);
+  const topLevelStepHistory = migrateLegacyStepHistories(
+    doc.steps ?? [],
+    doc.stepHistories,
+    activeSessionForSteps?.activeStage ?? 'none',
+  );
 
   const nowIso = new Date().toISOString();
   const existingConcierge = doc.conciergeSessions ?? [];
@@ -588,6 +638,7 @@ export function normalizeDoc(doc: CanvasDocument): CanvasDocument {
     examPapers,
     notes,
     activeNoteId,
+    ...topLevelStepHistory,
     mathBoard: normalizeMathBoard(doc.mathBoard, doc.title),
     sessions: normalizedSessions,
     conciergeMessages: [],

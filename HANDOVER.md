@@ -1771,12 +1771,68 @@ cargo +stable-x86_64-pc-windows-gnu test --workspace --locked
   - Android：`release/鲸鲸大学堂_1.1.2-alpha_arm64.apk` — **83,633,258 bytes**，SHA-256 `097a43e446b1a8b19b6801a5ecd81335bb30df0293add0a1649e25a685192a46`；aapt2 `versionName=1.1.2-alpha / versionCode=1001003 / native-code=arm64-v8a`；apksigner v2 同 release 证书 `09:60:97:20:BE:96:FF:6A:3A:99:4D:C6:A7:E5:C3:97:8D:32:2F:3D:D2:93:A6:35:FE:ED:DD:00:C1:82:8C:75`。
   - 版本：`package.json` / `src-tauri/tauri.conf.json` / `src-tauri/Cargo.toml` / `Cargo.lock` 为 **1.1.2-alpha**；`src-tauri/gen/android/app/tauri.properties` 为 1.1.2-alpha / 1001003。最终非 devtools APK 已覆盖安装到平板，进程正常，截图显示回到线性代数 Hub。
 
-### 35.5 已知边界
+### 35.5 已知边界（1.1.2-alpha 时；Step 共享已在 1.1.3-alpha 修复，见 §36）
 
 - 同一会话的 stageData/steps 仍是单一 live 副本（每种 stage 一个，不支持同类型多文件并存）；`steps` 仍跨文件共享，切换只重置显示状态与模型上下文，不提供逐文件独立 Step 历史。这是下一版若要「完全文件级 Step」需要单独迁移的数据模型。
 - 重建上下文后旧文件的详细工具调用/思考不会进入下一轮模型历史，只保留最近 16 条可见 user/assistant 文本 + 当前用户消息 + 新 stage 技能/上下文；所属文件内容本身不丢，可用 stage_read_* 重新读取。
 - 切换只发生当前 active session；隐藏追问分支若自身调用 open_teaching_stage 会切换该分支的 activeStage，不自动改主线；Step 模式的追问分支规则仍按 §34 不变。
 - ExamMode 临时出卷/评分仍按既有的不改变 activeStage 语义，不触发上下文重建；`open_teaching_stage('exam')` 虽在更多模式可选，仍只收试卷到笔记本试题集，不切换活动文件。
+
+## 36. 1.1.3-alpha：导图 ID 唯一性 / 逐文件 Step 历史（2026-12-17）
+
+### 36.1 1.1.2-alpha 在平板上的后续观察与根因
+
+- 覆盖安装 1.1.2-alpha 后，用户在平板上继续原有「线性代数」会话并发送「重试呢」。原 `TOOL_NOT_ALLOWED` 已消失：模型读取导图后成功调用了 `mindmap_upsert_node`。但新回合把新子节点（后来显示为「第1章 n阶行列式 · 章节导读」）的 `id` 写成了已经存在的根节点 `mm-root`。随后 `stage_read_mindmap` 回读 root 和 child 都是 `mm-root`，模型在 reasoning 里自己也发现「Both root and child have id "mm-root" — duplicate!」，开始反复猜测删除/重命名/改父节点，思考出现 8256 字、8136 字、3302 字、1168 字（一次显示耗时 337 秒）等超长段落；最终导图只有两个子节点，没有完成七节结构，累计 token 从约 11.3K 增至 109.6K。**这是工具语义漏洞，不应把压力留给模型反复推理**：原 `upsert_mindmap_node` 只用 `mindmap_contains_id` 判断“已存在”，随后只在 `parentId` 的直接子节点中找同 id；根节点的 `mm-root` 不可能是其子节点，于是递归 upsert 将新子节点 push 进去。缺失 parent 时甚至还有静默挂到 root 的 fallback，且会在成功前就消耗新增节点计数。工具层没有删除/修复能力。
+- 同一轮后进入导图的 Step 讲解，页面显示 **Step 12 / 13**、画布旧最终步口播（「把整条线穿起来看：行列式量的是『体积被缩放多少』…」）和旧下一步建议（3 阶逆矩阵 / 4×5 矩阵的秩 / 第1-2章综合卷），抽屉标题为「Step 12 · 追问」。根因是 `SessionStageData.steps` 仍为整个会话共享一份；1.1.2 只重置了显示的 `stepMode/activeStepIndex/focus`，没有把文件间的 Step 数据隔离。1.1.2 文档的已知边界在真机上直接表现为功能错误。
+- 1.1.3 首次在平板上迁移后用应用导出 `canvas.json` 核对（临时导出到 Download，随后已删除设备文件；本地副本见 `.tmp/linear-algebra-113alpha-inspect.zip`，gitignored）：原数据 steps 1–12 的 `focus.targetCardId` 分别是画布卡片 `d1-area`…`d12-summary`，第 13 步的目标是导图节点 `ch1-1`、口播为「整章从最小的二阶行列式开始…」。这证明旧共享列表不是纯 canvas；**仅把旧列表全部归 canvas 仍会把旧导图 Step 13 留在画布**，所以又补了下面第 4 点的 target-aware 归属。
+
+### 36.2 修复
+
+1. **导图 upsert 的硬校验**（`kernel-tools/src/dispatch_canvas.rs`、`schemas.rs`）：
+   - 新增节点时 `id` 必须全树唯一；若 `id` 已是 `parentId` 的直接子节点，保留原「更新 text/note」语义；若 `id` 已存在于根/其他子树，返回 `ExecutionFailed("MINDMAP_ID_CONFLICT: ...")`，提示换一个全树唯一的新 id（例 `mm-ch1`），不修改导图；根 ID 冲突明确说明不能复用 `mm-root`。
+   - 新增时 parent 必须存在，否则返回 `MINDMAP_PARENT_NOT_FOUND: ...`；删掉找不到 parent 时静默挂 root 并丢 note 的 fallback。只有递归写入成功后才 `nodes_inserted_this_step.fetch_add(1)`，失败不消耗新增配额。schema 描述同步强调 id 唯一 / parent 已存在 / 读导图后再操作。
+2. **旧的重复 ID 自动修复**：`MindmapDoc::repair_duplicate_ids`（`kernel-vault/src/models.rs`）与 TS 镜像 `repairDuplicateMindmapIds`（`utils/mindmapIds.ts`）按先序扫描，第一项（根）保留 id，后续重复改成确定性唯一后缀（`mm-root-2`、`mm-root-3`…，跳过已占用的候选），保留文字/备注/children；Rust 在 `switch_notebook`（首次加载）与 `set_document`（保存）调用，TS 在 `normalizeDoc` 兜底。pad 实际数据由 `root=mm-root`、子节点 `mm-root (第1章章节导读)` + `ch1-1 (§1.1…)` 修复为 `root=mm-root`、子节点 `mm-root-2` + `ch1-1`。
+3. **逐文件 Step 历史**：
+   - 类型：TS `StepHistories = Partial<Record<'canvas'|'mindmap'|'slide'|'math'|'flashcard'|'note', StepSnapshot[]>>`，给 `CanvasDocument` 与 `SessionStageData` 加可选 `stepHistories?`；Rust 对应 `step_histories: Option<BTreeMap<String, Vec<StepSnapshot>>>`（serde default）。**不变量：`steps` 永远只存当前 active file 的历史；`stepHistories` 只存其他文件归档，不存 active file**。
+   - 切换：前端 `utils/stepHistories.ts::rotateStepHistories` 与 Rust `sessions::rotate_step_history` 先把当前文件 steps 存入归档，再把目标文件归档取出为 `steps`（没有则空，新文件 Step 从 1 开始）。三处调用：`switchSessionArtifact`（手动/AI 前台统一入口）、`sendPromptAction` 的 `open-stage` 后台分支、`run_turn` 处理 open-stage 的同一回合（更新 session active_stage/teaching_mode 时同步 `turn_doc.steps/step_histories` 与 session stage_data）。`extract_stage_data/apply_stage_data`、`sync_active_session_stage`、所有 `CanvasDocument`/`SessionStageData` 构造器、`openSession`/blank/source session 构造、`canvas-mutated` 合并、`normalizeDoc` 的 `extractStageData` 都带该字段。
+   - 视图：切换仍按 1.1.2 清 `stepMode/activeStepIndex/focus/lessonCompleted/lessonNextSuggestions/stepCandidate`，历史保留；切回文件进入 Step 时用该文件自己的最后一步。
+4. **旧数据迁移（pre-1.1.3）**：
+   - 旧文档没有 `stepHistories`（`None`）表示待迁移。先保守：activeStage 为 canvas 则旧 `steps` 归 canvas 自己；非 canvas active 则把旧 `steps` 整体归档 `canvas`、当前文件 steps 置空并立即清掉引用了旧快照的 viewState。`clear_stale_step_views` 另外作为常态防御：`stepMode===true && activeStepIndex>0` 但当前文件没有任何该 stepIndex 的 snapshot 就清 stale 字段（中间版曾出现「0 Step 仍显示 Step 13」）。
+   - Target-aware 修正：`reclassify_legacy_canvas_steps` 在迁移后扫描 canvas 工作 steps / canvas archive，若某 step 的 `focus.targetCardId` 是当前会话导图节点 id 且不是任何 canvas card id，则移回 mindmap（activeStage 为 mindmap 时直接进 stage.steps；否则进 `step_histories["mindmap"]`），并把该文件 steps 与归档按原 stepIndex 排序后**逐文件重新编号 1..n**。移回后再清一次 stale viewState。
+   - 实际结果：原 canvas 12 步 + 导图旧 Step 13 → 导图 `steps=[stepIndex 1, summary §1.1 二阶与三阶行列式, target ch1-1]`，`stepHistories.canvas=12`（steps 1..12 原样），顶栏进入导图 Step1/1 显示导图自己的口播；画布进入显示「讲解已完成 · 共 12 步」。其他 4 个会话（原本 activeStage canvas，steps 8/14/10/10）未被改动。
+   - 边界：无 target、target 不属于任何已知导图节点/画布卡、或指向未知 id 的旧 step 继续留在 canvas archive；不强猜。旧 `branches` 等旧结构不重排。
+5. **文档同步**：README 顶部与 AGENTS 版本/测试数/不变量 29→30 更新。`AGENTS.md` 第 30 条记录导图校验、StepHistories 与三条 rotate 路径的强制不变量。
+
+### 36.3 测试
+
+- `cargo +stable-x86_64-pc-windows-gnu check --workspace --locked --tests`：exit 0 / **0 warning**。
+- `cargo +stable-x86_64-pc-windows-gnu test --workspace --locked`：**157 passed / 0 failed / 2 ignored**（原 152 + 5 个新增）。
+  - `kernel-tools`: `mindmap_upsert_rejects_duplicate_ids_and_invalid_parents_without_mutating_tree`（root/异父重复、正常新增/直接子更新、异父冲突、missing parent，全程检查 tree、revision、quota 未变）。
+  - `kernel-runtime`: `step_history_rotates_between_files_and_restores_each_files_own_steps`、`legacy_shared_steps_on_a_mindmap_are_archived_as_canvas_steps`（含 stale viewState 清空与已迁移中间版 `Step 13 + zero steps` 防御）、`duplicate_mindmap_ids_are_repaired_deterministically`、`legacy_mindmap_step_is_recovered_from_canvas_archive_by_focus_target`。
+- `pnpm build` exit 0（既有 chunk size 警告不变）；`cargo fmt` 组件未安装故未运行 formatter。
+- 浏览器 store 回归（Vite dev + Playwright）：`.tmp/step-history-regression.mjs` 覆盖纯 rotate、canvas↔mindmap 往返、stageData/top-level 同步、v191 legacy 迁移与 viewState clear、已迁移 stale view、duplicate id repair → `STEP_HISTORY_REGRESSION PASS` / pageerrors=0；原 `.tmp/stage-switch-regression.mjs` 把过时的 `stepsKept===2` 改为 0（现在隔离后切换不再保留前一个文件的 steps，符合新语义）后 `STAGE_SWITCH_REGRESSION PASS`。
+
+### 36.4 平板真机与最终产物（2026-12-17）
+
+- 设备仍为 `407a2949`（Android 17 / arm64，DeepSeek V4.1 Flash 1214 / Max），**覆盖安装 release-signed 1.1.3-alpha**（同 1.1.1/1.1.2 release 证书；未卸载、未清数据）。已在真实「线性代数」notebook 上跑迁移，未新建/删除用户 notebook，也未发送新的模型回合。中间版安装后先发现 Step 历史虽然拆开但 viewState 仍为 `stepMode=true, activeStepIndex=13`（屏幕 Step 13 / 无步骤数据），当场补 `clear_stale_step_views` 并重编；随后用导出快照确证旧 Step 13 的 target 是 `ch1-1`，又补 target-aware `reclassify_legacy_canvas_steps` 并重编最终包。**最终覆盖安装（16:20 左右）后的实测**：
+  - 旧重复导图 id 已被修复；导出验证 `mindmap.root.id=mm-root`，children 为 `mm-root-2`（第1章章节导读）与 `ch1-1`（§1.1）。
+  - 导图舞台打开（Step 讲解已恢复到该文件自己的 Step）：顶部 `Step 1 / 1`，底部节点 1 激活，显示口播「整章从最小的二阶行列式开始…」；没有旧画布的 Step 12 气泡或旧建议。截图 `.tmp/pad-113alpha-final2-session.png`。
+  - 通过会话文件条切到「画布」后进入 Step：「讲解已完成 · 共 12 步」、`Step 12 / 12`（`.tmp/pad-113alpha-final2-canvas-step12.png`）；再切回导图，顶栏恢复 `Step 讲解` 按钮，不残留 Step 模式（`.tmp/pad-113alpha-final2-back-mindmap.png`）。
+  - 最终导出（`canvas.json`，本地 `.tmp/linear-algebra-113alpha-inspect.zip`）：目标会话 `sess-mxquqmr2` activeStage=mindmap、teachingMode=mindmap-step、`steps.length=1`（stepIndex1、summary `§1.1 二阶与三阶行列式`、focus.targetCardId=`ch1-1`）、`stepHistories.canvas.length=12`、viewState `stepMode=false/activeStepIndex=0/focusBubble=null/lessonCompleted=false`；顶层 `steps.length=1, stepHistories.canvas.length=12`；其他会话 steps 8/14/10/10 与原来一致。设备上的临时导出已在核对后删除；最终 UI 停在「线性代数」Hub，目标会话保存为导图舞台、Step 模式关闭（导出前曾在导图/画布间切换并进出 Step 验证）。
+- 最终产物（`release/` gitignored）：
+  - Windows：`release/鲸鲸大学堂_1.1.3-alpha_x64_portable.zip` — **19,510,139 B**，SHA-256 `6BCEB875ADE30B60CFF522EC3504CB4E7BDE559D4793D395811A82745CDD8E4D`；zip entries 仅 `鲸鲸大学堂.exe`（**50,321,736 B**，SHA-256 `9DBEE59D178CABC80BA6269E9AB2DC7C8529565C4581E5BBAC0C6847B4919CEB`）、`WebView2Loader.dll`（160,880 B，SHA-256 `86545b66cdb0603bc26b626fb9ad610cb6e71f28d468f5ea66df23b03dda96d5`）、`使用说明.txt`（3,061 B，SHA-256 `EBC73B2B1180EA968D7EEE07901DA20AE1AE608E6318D178B9C4D26E7DB2E456`）。可运行目录 `release/win-ready-1.1.3-alpha/` 保持 explicit `WKRPC\wkr56:(OI)(CI)F` + Medium integrity；已从该目录启动 exe 5 秒检查进程存活（窗口标题「鲸鲸大学堂」），随后关闭。
+  - Linux ARM64：`release/JingjingAcademy_1.1.3-alpha_arm64.deb` — **18,109,944 B**，SHA-256 `FEBEDAD4A6EDA327A1B1FD59D4A60D3D4EDA412853E0B07F439F34EFD0078BFD`；WSL `JingjingBuild` 上 `wsl-linux-build.sh` 构建（产物 `/root/jingjing_academy/src-tauri/target/aarch64-unknown-linux-gnu/release/bundle/deb/JingjingAcademy_1.1.3-alpha_arm64.deb`，18,109,944 B），仅做包构建校验，未在 Linux 真机运行。
+  - Android：`release/鲸鲸大学堂_1.1.3-alpha_arm64.apk` — **83,682,114 B**，SHA-256 `B6176DFE4D95787D2B3CCAE8885C20449C4D494F3AB1402D37CD58598C2E3334`；aapt2 `versionName=1.1.3-alpha / versionCode=1001004 / native-code=arm64-v8a`；apksigner v2 cert SHA-256 `09609720be96ff6a3a994dc6a7e5c3978d322f3dd293a635feeddd00c1828c75`（同 release 签名）。最终 APK 已覆盖安装到平板并在真机完成上述 Step 隔离/迁移验证。
+  - 版本/配置：`package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` 的 workspace package、`src-tauri/Cargo.lock` = **1.1.3-alpha**；`src-tauri/gen/android/app/tauri.properties` = 1.1.3-alpha / 1001004。最终 `src-tauri/Cargo.toml` 已还原 `crate-type=["rlib"]`、`tauri features=[]`（无 devtools）。
+- 未做：未再向真实模型发新回合验证 MINDMAP_ID_CONFLICT 的自我修正（避免在用户数据上再消耗 100K+ tokens/分钟级思考）；重复 ID 拒绝链路由上面的内核单测覆盖，真机覆盖的是旧坏数据修复、迁移以及逐文件 Step 隔离。真实模型后续是否稳定使用唯一 id 仍值得用户下一次自然提问时观察。
+
+### 36.5 已知边界
+
+- `stepHistories` 只隔离「Step 历史」；同一会话的 `stageData` 仍每会话每种 stage 一份 live 副本（不支持同类型多文件并存）。切换时仍重置显示层 `viewState`（stepMode/focus/lessonCompleted/建议），不恢复逐文件 viewState；分支会话深拷贝所有历史（Step 和 archive）并沿用既有分支规则。
+- 旧共享 steps 的归属是 best-effort：仅把 `focus.targetCardId` 明确匹配导图节点且非 canvas card 的旧 step 归导图；无 focus、目标含糊、属于 Slide/Math/Flashcard 等未专门识别的旧 step 都可能留在 canvas archive（没有足够证据）。老旧未被文件切换污染的数据不受影响（activeStage canvas 且 target 都是 card id）。
+- 迁移后对每个文件按旧 stepIndex 重新编号（解决导图旧 Step 13 → 导图 Step1）；若旧文档还残留过旧的 `branches[].parentStepIndex` 或依赖旧编号的消息文本，那些旧数据不跟随重编号。当前真实 pad 会话没有受影响的旧分支使用记录。
+- 修复重复 ID 时会重命名重复子节点（`mm-root`→`mm-root-2`），旧模型上下文/旧 Step 里若还引用被重命名的 id，需要重新 `stage_read_mindmap` 才知道新 id（这是原重复 id 无法继续唯一引用的必然结果）。
+- 模型仍可能提出低效思考；本轮工具层只保证冲突时明确拒绝、数据不被破坏，不约束模型的 reasoning 长度。
 
 ## 附录 A：Tauri 命令清单（52 个，`src-tauri/src/lib.rs`）
 

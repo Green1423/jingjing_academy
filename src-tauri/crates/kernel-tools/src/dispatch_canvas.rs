@@ -140,6 +140,27 @@ pub(super) async fn upsert_mindmap_node(
 
     let mut doc = ctx.document.write().await;
     let exists = mindmap_contains_id(&doc.mindmap.root, &id);
+    if exists && !mindmap_parent_has_child(&doc.mindmap.root, &parent_id, &id) {
+        // `exists` used to mean "update" even when the id belonged to the root
+        // or another subtree. The recursive upsert then pushed a second node
+        // with the same id under the requested parent. Reject this mutation
+        // with an actionable error instead of corrupting the tree.
+        let message = if id == doc.mindmap.root.id {
+            format!(
+                "MINDMAP_ID_CONFLICT: id `{id}` 已被思维导图根节点占用，不能作为 `{parent_id}` 的新子节点（全树 id 必须唯一）。本次未修改导图。请为这个新节点换一个全树唯一的新 id（例如 `mm-ch1` 或 `mm-ch1-s1`），保留 parentId=`{parent_id}`，再重新调用 mindmap_upsert_node；不要复用 mm-root。"
+            )
+        } else {
+            format!(
+                "MINDMAP_ID_CONFLICT: id `{id}` 已存在于导图的其他位置，不能作为 `{parent_id}` 的新子节点（全树 id 必须唯一）。本次未修改导图。若要更新已有节点，请传它当前的 parentId；若要新建节点，请换一个全树唯一的新 id；可先调用 stage_read_mindmap 查看现有 id。"
+            )
+        };
+        return Err(ToolError::ExecutionFailed(message));
+    }
+    if !exists && !mindmap_contains_id(&doc.mindmap.root, &parent_id) {
+        return Err(ToolError::ExecutionFailed(format!(
+            "MINDMAP_PARENT_NOT_FOUND: 父节点 `{parent_id}` 不存在；本次未修改导图。请先调用 stage_read_mindmap 确认根节点 id（通常为 mm-root）和父节点 id 后重试。"
+        )));
+    }
     if !exists {
         let inserted_so_far = ctx.nodes_inserted_this_step.load(Ordering::SeqCst);
         if inserted_so_far >= 2 {
@@ -148,7 +169,6 @@ pub(super) async fn upsert_mindmap_node(
                 None,
             ));
         }
-        ctx.nodes_inserted_this_step.fetch_add(1, Ordering::SeqCst);
     }
     let inserted = upsert_mindmap_recursive(
         &mut doc.mindmap.root,
@@ -164,16 +184,12 @@ pub(super) async fn upsert_mindmap_node(
         },
     );
     if !inserted {
-        // Fallback attach to root
-        doc.mindmap.root.children.push(MindmapNode {
-            id: id.clone(),
-            text: text.clone(),
-            note: None,
-            mastery: Some(DigestionState::AiDraft),
-            collapsed: false,
-            image_url: None,
-            children: vec![],
-        });
+        return Err(ToolError::ExecutionFailed(format!(
+            "MINDMAP_PARENT_NOT_FOUND: 父节点 `{parent_id}` 在写入时不存在；本次未修改导图。请先读取导图确认 id 后重试。"
+        )));
+    }
+    if !exists {
+        ctx.nodes_inserted_this_step.fetch_add(1, Ordering::SeqCst);
     }
     doc.revision += 1;
     let snapshot_doc = doc.clone();
@@ -342,6 +358,15 @@ fn mindmap_contains_id(node: &MindmapNode, target: &str) -> bool {
         return true;
     }
     node.children.iter().any(|c| mindmap_contains_id(c, target))
+}
+
+fn mindmap_parent_has_child(node: &MindmapNode, parent_id: &str, child_id: &str) -> bool {
+    if node.id == parent_id {
+        return node.children.iter().any(|c| c.id == child_id);
+    }
+    node.children
+        .iter()
+        .any(|c| mindmap_parent_has_child(c, parent_id, child_id))
 }
 
 fn upsert_mindmap_recursive(node: &mut MindmapNode, parent_id: &str, new_child: MindmapNode) -> bool {

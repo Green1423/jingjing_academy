@@ -179,6 +179,7 @@ pub(super) async fn create_session(
                     notes: vec![],
                     active_note_id: None,
                     steps: vec![],
+                    step_histories: Some(Default::default()),
                     branches: vec![],
                     pin_tags: vec![],
                     ink_strokes: vec![],

@@ -1,5 +1,6 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -277,6 +278,22 @@ pub enum StageKind {
 impl Default for StageKind {
     fn default() -> Self {
         Self::None
+    }
+}
+
+impl StageKind {
+    /// Key used by the per-file Step history archive. `exam` is the notebook
+    /// exam bank (not a stage file) and `none` never owns a Step history.
+    pub fn step_history_key(self) -> Option<&'static str> {
+        match self {
+            Self::Canvas => Some("canvas"),
+            Self::Mindmap => Some("mindmap"),
+            Self::Slide => Some("slide"),
+            Self::Math => Some("math"),
+            Self::Flashcard => Some("flashcard"),
+            Self::Note => Some("note"),
+            Self::None | Self::Exam => None,
+        }
     }
 }
 
@@ -587,6 +604,10 @@ pub struct SessionStageData {
     pub active_note_id: Option<String>,
     #[serde(default)]
     pub steps: Vec<StepSnapshot>,
+    /// Archived Step histories of this session's inactive files. The active
+    /// file's history is `steps`; they swap when the active file changes.
+    #[serde(default)]
+    pub step_histories: Option<BTreeMap<String, Vec<StepSnapshot>>>,
     #[serde(default)]
     pub branches: Vec<StepBranch>,
     #[serde(default)]
@@ -783,6 +804,54 @@ pub struct MindmapDoc {
     pub root: MindmapNode,
 }
 
+impl MindmapDoc {
+    /// Repairs duplicate node ids written by older upsert tools (1.1.2-alpha
+    /// allowed a child to reuse `mm-root`). Pre-order keeps the first occurrence
+    /// — always the real root — and gives later duplicates a deterministic,
+    /// tree-wide-unique suffix. Returns the number of renamed nodes.
+    pub fn repair_duplicate_ids(&mut self) -> usize {
+        fn collect_used(node: &MindmapNode, used: &mut BTreeSet<String>) {
+            used.insert(node.id.clone());
+            for child in &node.children {
+                collect_used(child, used);
+            }
+        }
+        fn repair(
+            node: &mut MindmapNode,
+            seen: &mut BTreeSet<String>,
+            used: &mut BTreeSet<String>,
+        ) -> usize {
+            let mut changed = 0;
+            if !seen.insert(node.id.clone()) {
+                let base = if node.id.trim().is_empty() {
+                    "mm-node".to_string()
+                } else {
+                    node.id.clone()
+                };
+                let mut suffix = 2u32;
+                loop {
+                    let candidate = format!("{base}-{suffix}");
+                    if used.insert(candidate.clone()) {
+                        node.id = candidate.clone();
+                        seen.insert(candidate);
+                        changed += 1;
+                        break;
+                    }
+                    suffix += 1;
+                }
+            }
+            for child in &mut node.children {
+                changed += repair(child, seen, used);
+            }
+            changed
+        }
+        let mut used = BTreeSet::new();
+        collect_used(&self.root, &mut used);
+        let mut seen = BTreeSet::new();
+        repair(&mut self.root, &mut seen, &mut used)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum SlideBlockContent {
@@ -909,6 +978,10 @@ pub struct CanvasDocument {
     #[serde(default)]
     pub active_note_id: Option<String>,
     pub steps: Vec<StepSnapshot>,
+    /// Archived Step histories of the session's inactive files (absent on
+    /// documents created before 1.1.3-alpha; normalized on load).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step_histories: Option<BTreeMap<String, Vec<StepSnapshot>>>,
     pub branches: Vec<StepBranch>,
     #[serde(default)]
     pub pin_tags: Vec<PinTag>,
@@ -1050,6 +1123,7 @@ impl CanvasDocument {
                 notes: self.notes.clone(),
                 active_note_id: self.active_note_id.clone(),
                 steps: self.steps.clone(),
+                step_histories: self.step_histories.clone(),
                 branches: self.branches.clone(),
                 pin_tags: self.pin_tags.clone(),
                 ink_strokes: self.ink_strokes.clone(),

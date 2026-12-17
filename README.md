@@ -1,8 +1,16 @@
-# 鲸鲸大学堂（Jingjing Academy）1.1.2-alpha
+# 鲸鲸大学堂（Jingjing Academy）1.1.3-alpha
 
 AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel + Material Design 3。支持笔记本/资料精读、自由画布、思维导图、数学画板（2D JSXGraph + 3D SVG）、Slide 分镜、闪卡、Step 单步讲解与小鲸鱼助教语音。
 
-## 1.1.2-alpha 重点（同一会话多文件 / 舞台切换）
+## 1.1.3-alpha 重点（导图 ID 安全 / 逐文件 Step 历史）
+
+- **`mindmap_upsert_node` 不再允许重复 ID**：新增节点必须使用全树唯一 ID（不能复用根节点 `mm-root`）；已有 ID 只有在是 `parentId` 的直接子节点时才可更新，换父节点复用会返回可操作的 `MINDMAP_ID_CONFLICT`，父节点不存在返回 `MINDMAP_PARENT_NOT_FOUND`，失败不修改导图也不消耗新增配额。旧版没有“把新节点静默挂到根”的回退分支。
+- **旧的重复 ID 自动修复**：加载/保存文档时递归检查导图根和每个会话快照；重复出现时保留第一次（根），后续改为确定性唯一后缀（如 `mm-root-2`、`mm-root-3`，不覆盖已有 ID）。1.1.2-alpha 在 pad 上写坏的 `mm-root` 子节点会被修复，文字、备注、children 全保留。
+- **每个文件有自己的 Step 历史**：`CanvasDocument` / `SessionStageData` 新增 `stepHistories`（Rust `step_histories`），`steps` 始终属于当前 active file，其他文件归档待切换；手动文件切换、`open_teaching_stage` 的 AI 切换、后台回合 open-stage 都会先归档当前文件再恢复目标文件历史。切换后导图不再显示旧画布的 `Step 12 / 13` 气泡和建议；切回画布会恢复它自己的 Step 列表；每个文件的 Step 从 1 重新编号。
+- **旧数据迁移与防残留**：pre-1.1.3 只有一个共享 `steps` 列表且没有 per-Step 文件标记；加载时先保守地把旧列表视为 canvas 历史，再按 `focus.targetCardId` 做目标归属：明确指向导图节点、且不是任何 canvas 卡片 ID 的旧 Step 会归还导图（pad 上旧 Step 13 → 导图 Step 1，画布恢复自己的 12 步），并按文件重排 `stepIndex`；无目标/歧义的旧 Step 保留在 canvas 归档。若 active file 是导图/数学/Slide 等，则先把旧列表归档到 canvas 并清空当前文件 Step，同时清掉引用了不存在快照的旧 `viewState`（Step 模式、index、气泡、完成态、下一步建议）。即便文档已被中间版迁移过，失效的 “Step 13 with zero steps” 视图也会被修复。
+- **验证**：Rust `cargo test --workspace --locked` **157 passed / 0 failed / 2 ignored**，`cargo check --workspace --locked --tests` 0 warning；`pnpm build` 通过；Playwright store 回归覆盖跨文件往返、旧数据迁移、失效 viewState 清理与重复 ID 修复（详见 [HANDOVER.md](./HANDOVER.md) §36）。
+
+## 1.1.2-alpha 上版重点（同一会话多文件 / 舞台切换）
 
 - **AI 可以在任意学习模式切换同一会话的文件**：`open_teaching_stage` 不再只在通用对话模式可用。CanvasStep、MindmapStep、SlideStep、MathStep、SocraticDrill、PaperReading、ExamMode、FlashcardMode 都能主动切换到同一会话已有的画布 / 思维导图 / 数学画板 / Slide / 知识小卡，切换不会删除原文件；Concierge 仍不可切换，预取回合调用会被 `PREFETCH_BLOCKED` 拦下。
 - **切换后彻底换掉旧文件上下文**：修复了 `open_teaching_stage` 成功后模型仍拿着 CanvasStep 的 skill 提醒、工具清单与旧文件上下文，反复声称没有 `mindmap_upsert_node`、只肯调用 `canvas_upsert_card` 的问题。现在切换后会立即更新当前模式 / 工具 schema / 活动文件快照，并用可见对话文本重建干净的模型上下文，重新注入新 stage 的 skill 与文件清单；可见历史与文件内容保留。

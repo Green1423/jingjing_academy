@@ -14,6 +14,7 @@ import { autoLayoutCards, hasCardOverlaps } from '@/utils/canvasLayout';
 import { fulfillVisualInspectRequest } from '@/utils/visualRender';
 import { shouldUseSocraticModal } from '@/utils/socratic';
 import { normalizeMathBoard } from '@/utils/mathboard/spec';
+import { rotateStepHistories } from '@/utils/stepHistories';
 import {
   buildTurnPayloadFromAttachments,
   prepareTurnAttachmentsForNotebook,
@@ -645,6 +646,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                           eff.document.title || s.doc.title,
                         ),
                         steps: eff.document.steps,
+                        stepHistories: eff.document.stepHistories ?? s.doc.stepHistories ?? {},
                         branches: eff.document.branches,
                         pinTags: eff.document.pinTags ?? s.doc.pinTags,
                         inkStrokes: eff.document.inkStrokes ?? s.doc.inkStrokes ?? [],
@@ -692,6 +694,10 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                                 eff.document.title || s.doc.title,
                               ),
                               steps: eff.document.steps,
+                              stepHistories:
+                                eff.document.stepHistories ??
+                                sess.stageData?.stepHistories ??
+                                {},
                               branches: eff.document.branches,
                               pinTags: eff.document.pinTags ?? sess.stageData?.pinTags ?? [],
                               inkStrokes:
@@ -928,15 +934,28 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                   ...clearUndoForOrigin(s),
                   doc: {
                     ...s.doc,
-                    sessions: (s.doc.sessions ?? []).map((sess) =>
-                      sess.id === originSessionId
-                        ? {
-                            ...sess,
-                            activeStage: eff.stage,
-                            ...(nextMode ? { teachingMode: nextMode } : {}),
-                          }
-                        : sess,
-                    ),
+                    sessions: (s.doc.sessions ?? []).map((sess) => {
+                      if (sess.id !== originSessionId) return sess;
+                      if (!sess.stageData || sess.activeStage === eff.stage) {
+                        return {
+                          ...sess,
+                          activeStage: eff.stage,
+                          ...(nextMode ? { teachingMode: nextMode } : {}),
+                        };
+                      }
+                      const rotated = rotateStepHistories(
+                        sess.stageData.steps ?? [],
+                        sess.stageData.stepHistories,
+                        sess.activeStage,
+                        eff.stage,
+                      );
+                      return {
+                        ...sess,
+                        activeStage: eff.stage,
+                        ...(nextMode ? { teachingMode: nextMode } : {}),
+                        stageData: { ...sess.stageData, ...rotated },
+                      };
+                    }),
                   },
                 }));
               }

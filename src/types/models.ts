@@ -158,6 +158,12 @@ export interface StepSnapshot {
   mathBoard?: MathBoardSpec | null;
 }
 
+/** Stage-backed files that can own an independent Step history. */
+export type StepHistoryStage = Exclude<StageKind, 'none' | 'exam'>;
+/** Archived Step histories of the session's inactive files. The active file's
+ * history stays in `steps`; the two are swapped when `switchSessionArtifact` runs. */
+export type StepHistories = Partial<Record<StepHistoryStage, StepSnapshot[]>>;
+
 export interface StepBranchMessage {
   role: 'user' | 'assistant';
   text: string;
@@ -369,6 +375,8 @@ export interface SessionStageData {
   /** Working copy of the session's math drawing board (math step stage). */
   mathBoard?: MathBoardSpec | null;
   steps: StepSnapshot[];
+  /** Other file histories; `steps` above always belongs to the active file. */
+  stepHistories?: StepHistories | null;
   branches: StepBranch[];
   pinTags: PinTag[];
   inkStrokes?: InkStroke[];
@@ -479,6 +487,8 @@ export interface CanvasDocument {
   /** Working copy of the active session's math drawing board. */
   mathBoard?: MathBoardSpec | null;
   steps: StepSnapshot[];
+  /** Other file histories; `steps` above always belongs to the active file. */
+  stepHistories?: StepHistories | null;
   branches: StepBranch[];
   pinTags: PinTag[];
   inkStrokes: InkStroke[];
