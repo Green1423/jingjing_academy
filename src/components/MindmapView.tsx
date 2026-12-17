@@ -46,6 +46,8 @@ const MindmapInner: React.FC = () => {
   // Default to bilateral ('both') layout so branches extend left & right around the central core node
   const [layoutDir, setLayoutDir] = useState<MindmapLayoutDir>('both');
   const [searchQuery, setSearchQuery] = useState('');
+  const [inspectorOpen, setInspectorOpen] = useState(true);
+  const showInspector = selectedNode !== null && inspectorOpen;
   const { setCenter, fitView, screenToFlowPosition } = useReactFlow();
   const stageRef = useRef<HTMLDivElement>(null);
 
@@ -164,6 +166,9 @@ const MindmapInner: React.FC = () => {
           mutateDocument={mutateDocument}
           searchQuery={searchQuery}
           onSearchQueryChange={setSearchQuery}
+          showInspectorToggle={selectedNode !== null}
+          inspectorOpen={inspectorOpen}
+          onToggleInspector={() => setInspectorOpen((open) => !open)}
         />
 
         <ReactFlow
@@ -203,15 +208,26 @@ const MindmapInner: React.FC = () => {
         </div>
       </div>
 
-      <MindmapInspector
-        rootId={doc.mindmap.root.id}
-        selectedNode={selectedNode}
-        onSelectNode={setSelectedId}
-        onDeleteNode={deleteMindmapNode}
-        onAddChild={handleAddChild}
-        onAddSibling={handleAddSibling}
-        mutateDocument={mutateDocument}
-      />
+      <div
+        data-testid="mm-inspector-dock"
+        data-open={showInspector ? 'true' : 'false'}
+        aria-hidden={!showInspector}
+        className={`shrink-0 overflow-hidden transition-[width,max-height,opacity,transform] duration-300 ease-out md:max-h-none ${
+          showInspector
+            ? 'w-full translate-x-0 opacity-100 md:w-[288px] lg:w-[356px] xl:w-[372px]'
+            : 'pointer-events-none w-0 max-h-0 translate-x-3 opacity-0 md:w-0'
+        }`}
+      >
+        <MindmapInspector
+          rootId={doc.mindmap.root.id}
+          selectedNode={selectedNode}
+          onSelectNode={setSelectedId}
+          onDeleteNode={deleteMindmapNode}
+          onAddChild={handleAddChild}
+          onAddSibling={handleAddSibling}
+          mutateDocument={mutateDocument}
+        />
+      </div>
     </div>
   );
 };

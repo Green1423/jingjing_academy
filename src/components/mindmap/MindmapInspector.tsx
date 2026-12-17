@@ -22,19 +22,7 @@ export const MindmapInspector: React.FC<MindmapInspectorProps> = ({
   onAddSibling,
   mutateDocument,
 }) => {
-  if (!selectedNode) {
-    return (
-      <div
-        data-testid="mm-inspector"
-        className="no-print flex w-full md:w-[288px] lg:w-[356px] xl:w-[372px] shrink-0 flex-col gap-3 rounded-3xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] p-3.5 md:p-4 shadow-sm max-h-[40%] md:max-h-none min-h-0 overflow-y-auto"
-      >
-        <div className="rounded-2xl border border-dashed border-[var(--md-sys-color-outline-variant)] p-4 text-xs leading-relaxed text-[var(--md-sys-color-on-surface-variant)]">
-          <div className="font-semibold text-[var(--md-sys-color-on-surface)]">未选择节点</div>
-          <p className="mt-1">点击任意节点查看和编辑属性；点击画布空白处取消选择。</p>
-        </div>
-      </div>
-    );
-  }
+  if (!selectedNode) return null;
   return (
     /* Right Node Inspector */
     <div

@@ -3,6 +3,8 @@ import {
   ChevronsDownUp,
   ChevronsUpDown,
   Maximize2,
+  PanelRightClose,
+  PanelRightOpen,
   Redo2,
   Search,
   Undo2,
@@ -24,6 +26,9 @@ export interface MindmapToolbarProps {
   mutateDocument: (updater: (doc: CanvasDocument) => CanvasDocument) => void;
   searchQuery: string;
   onSearchQueryChange: (query: string) => void;
+  showInspectorToggle: boolean;
+  inspectorOpen: boolean;
+  onToggleInspector: () => void;
 }
 
 export const MindmapToolbar: React.FC<MindmapToolbarProps> = ({
@@ -37,6 +42,9 @@ export const MindmapToolbar: React.FC<MindmapToolbarProps> = ({
   mutateDocument,
   searchQuery,
   onSearchQueryChange,
+  showInspectorToggle,
+  inspectorOpen,
+  onToggleInspector,
 }) => (
   /* Top Studio Controls Bar */
   <div className="no-print absolute top-2.5 left-2.5 right-2.5 z-20 flex items-center justify-between gap-2 pointer-events-none">
@@ -140,6 +148,23 @@ export const MindmapToolbar: React.FC<MindmapToolbarProps> = ({
         )}
       </div>
       <StageActionControls stage="mindmap" collapsed />
+      {showInspectorToggle && (
+        <button
+          type="button"
+          data-testid="mm-inspector-toggle"
+          aria-label={inspectorOpen ? '收起节点属性' : '展开节点属性'}
+          aria-pressed={inspectorOpen}
+          title={inspectorOpen ? '收起节点属性' : '展开节点属性'}
+          onClick={onToggleInspector}
+          className="p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)] transition-colors"
+        >
+          {inspectorOpen ? (
+            <PanelRightClose className="w-3.5 h-3.5" />
+          ) : (
+            <PanelRightOpen className="w-3.5 h-3.5" />
+          )}
+        </button>
+      )}
     </div>
   </div>
 );
