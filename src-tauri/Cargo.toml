@@ -44,9 +44,11 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 # allows ~128 pthread keys per process, so without it run_python aborted with
 # "out of TLS keys" during interpreter init (the VM has hundreds of builtin
 # types). Execution still stays serialized on our single embedded worker.
-rustpython-vm = { version = "0.6.0", default-features = false, features = ["compiler", "gc", "stdio", "importlib", "encodings", "freeze-stdlib", "threading"] }
-rustpython-stdlib = { version = "0.6.0", default-features = false, features = ["compiler"] }
+rustpython-vm = { version = "0.6.0", default-features = false, features = ["compiler", "gc", "stdio", "importlib", "encodings", "freeze-stdlib", "threading", "host_env"] }
+rustpython-stdlib = { version = "0.6.0", default-features = false, features = ["compiler", "host_env", "ssl-rustls"] }
 rustpython-pylib = { version = "0.6.0", features = ["freeze-stdlib"] }
+rustpython-host_env = { version = "0.6.0", default-features = false, features = ["ssl", "rustls"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 
 kernel-auth = { path = "crates/kernel-auth" }
 kernel-llm = { path = "crates/kernel-llm" }

@@ -75,7 +75,7 @@ export const CommandApprovalCard: React.FC = () => {
             {pendingApproval.cwd}
           </span>
         </div>
-        <pre className="font-mono text-jj-12 text-[var(--md-sys-color-on-surface)] whitespace-pre-wrap break-all select-text">
+        <pre className="font-mono text-jj-12 text-[var(--md-sys-color-on-surface)] whitespace-pre-wrap break-all select-text max-h-72 overflow-auto">
           {pendingApproval.command}
         </pre>
       </div>

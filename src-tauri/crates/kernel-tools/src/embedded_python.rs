@@ -16,7 +16,8 @@ pub struct EmbeddedPythonOutput {
 }
 
 /// Runs Python 3 code:
-/// - On Android: executes inside the embedded in-process RustPython 3.12 VM (pure Rust + frozen stdlib),
+/// - On Android: executes inside the embedded in-process RustPython 0.6 VM (Python 3.14 alpha) with
+///   host_env stdlib (os/pathlib/filesystem/traceback/ssl), frozen pure-Python stdlib and ctypes,
 ///   100% compatible with Android SELinux `noexec` sandbox without needing any external binary!
 /// - On Desktop (Windows/macOS/Linux): invokes the system `python`/`python3` interpreter cleanly with `CREATE_NO_WINDOW`.
 #[cfg(target_os = "android")]
@@ -61,7 +62,7 @@ impl Drop for EmbeddedPythonLiveGuard {
 #[cfg(target_os = "android")]
 fn reserve_embedded_python_worker() -> Result<(), String> {
     EMBEDDED_PYTHON_LIVE_WORKERS
-        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |live| {
+        .try_update(Ordering::AcqRel, Ordering::Acquire, |live| {
             (live < MAX_LIVE_EMBEDDED_PYTHON_WORKERS).then_some(live + 1)
         })
         .map(|_| ())
@@ -218,6 +219,7 @@ pub async fn run_embedded_python(
 fn build_embedded_interpreter() -> rustpython_vm::Interpreter {
     use rustpython_vm as vm;
 
+    install_rustpython_ssl_provider();
     let builder = vm::Interpreter::builder(vm::Settings::default());
     let defs = rustpython_stdlib::stdlib_module_defs(&builder.ctx);
     builder
@@ -226,12 +228,34 @@ fn build_embedded_interpreter() -> rustpython_vm::Interpreter {
         .build()
 }
 
+/// RustPython's `ssl-rustls` feature deliberately leaves the crypto provider
+/// to its embedder (`rustls/custom-provider`). The rest of the app already
+/// links rustls' ring backend, so install it once before the VM can import ssl.
+#[cfg(target_os = "android")]
+fn install_rustpython_ssl_provider() {
+    use std::sync::Once;
+
+    static PROVIDER: Once = Once::new();
+    PROVIDER.call_once(|| {
+        use rustls::crypto::ring;
+
+        let ext = rustpython_host_env::ssl::CryptoExt {
+            all_cipher_suites: Some(ring::ALL_CIPHER_SUITES),
+            default_cipher_suites: Some(ring::DEFAULT_CIPHER_SUITES),
+            all_kx_groups: Some(ring::ALL_KX_GROUPS),
+            any_supported_key: Some(ring::sign::any_supported_type),
+            ticketer: ring::Ticketer::new,
+        };
+        let _ = rustpython_host_env::ssl::CryptoExt::set_provider(ring::default_provider(), ext);
+    });
+}
+
 #[cfg(target_os = "android")]
 fn run_embedded_python_on(
     interp: &rustpython_vm::Interpreter,
     code: &str,
     args: &[String],
-    _cwd: &Path,
+    cwd: &Path,
 ) -> EmbeddedPythonOutput {
     use rustpython_vm as vm;
 
@@ -242,39 +266,119 @@ fn run_embedded_python_on(
     };
     let args_json = serde_json::to_string(&args_list).unwrap_or_else(|_| "[\"<embedded>\"]".into());
     let code_owned = code.to_string();
+    let cwd_string = cwd.to_string_lossy().into_owned();
 
     interp.enter(|vm| {
         let scope = vm.new_scope_with_builtins();
         let _ = scope.globals.set_item("__jj_code__", vm.ctx.new_str(code_owned).into(), vm);
         let _ = scope.globals.set_item("__jj_args_json__", vm.ctx.new_str(args_json).into(), vm);
+        let _ = scope.globals.set_item("__jj_cwd__", vm.ctx.new_str(cwd_string).into(), vm);
 
         let harness = r#"
-import io, json, sys
+import io, json, os, sys, traceback
 
-__jj_out__ = io.StringIO()
-__jj_err__ = io.StringIO()
 __jj_exit__ = 0
-__jj_old_out__, __jj_old_err__ = sys.stdout, sys.stderr
-sys.argv = json.loads(__jj_args_json__)
+__jj_out_raw__ = io.BytesIO()
+__jj_err_raw__ = io.BytesIO()
+__jj_out__ = io.TextIOWrapper(
+    __jj_out_raw__, encoding="utf-8", errors="replace", newline="\n", write_through=True
+)
+__jj_err__ = io.TextIOWrapper(
+    __jj_err_raw__, encoding="utf-8", errors="replace", newline="\n", write_through=True
+)
+__jj_old_out__, __jj_old_err__, __jj_old_in__ = sys.stdout, sys.stderr, sys.stdin
+__jj_old_argv__ = list(sys.argv)
+__jj_old_path__ = list(sys.path)
+try:
+    __jj_old_cwd__ = os.getcwd()
+except OSError:
+    __jj_old_cwd__ = None
+# The interpreter is a long-lived worker inside the app process. Refuse the few
+# os calls that could terminate the whole app by accident; ordinary file and
+# process-inspection APIs remain available.
+def __jj_forbidden_process_action__(*_args, **_kwargs):
+    raise PermissionError("Android 内置 Python 不允许终止或向进程发送信号")
+for __jj_name__ in ("_exit", "abort", "kill", "killpg"):
+    try:
+        if hasattr(os, __jj_name__):
+            setattr(os, __jj_name__, __jj_forbidden_process_action__)
+    except Exception:
+        pass
+
+__jj_ready__ = True
+if __jj_cwd__:
+    try:
+        os.chdir(__jj_cwd__)
+        # Canonicalize Android's /data/user/0 -> /data/data alias so cwd,
+        # sys.path[0] and HOME compare equal for pathlib users.
+        __jj_cwd__ = os.getcwd()
+        os.environ["HOME"] = __jj_cwd__
+    except OSError as _cwd_error:
+        __jj_ready__ = False
+        __jj_exit__ = 2
+        __jj_err__.write("无法进入工作目录 " + repr(__jj_cwd__) + ": " + str(_cwd_error) + "\n")
+
 try:
     sys.stdout = __jj_out__
     sys.stderr = __jj_err__
-    __jj_ns__ = {"__name__": "__main__", "__file__": "<embedded>"}
-    exec(compile(__jj_code__, "<embedded>", "exec"), __jj_ns__, __jj_ns__)
-except SystemExit as _e:
-    if isinstance(_e.code, int):
-        __jj_exit__ = _e.code
-    elif _e.code is not None:
-        __jj_err__.write(str(_e.code) + "\n")
-        __jj_exit__ = 1
+    sys.stdin = io.StringIO("")
+    sys.argv = json.loads(__jj_args_json__)
+    if not getattr(sys, "executable", ""):
+        sys.executable = "<embedded-rustpython>"
+    if __jj_cwd__:
+        sys.path.insert(0, __jj_cwd__)
+    if __jj_ready__:
+        __jj_argv0__ = sys.argv[0] if sys.argv else "<run_python>"
+        __jj_file__ = (
+            os.path.abspath(__jj_argv0__)
+            if __jj_argv0__ and not __jj_argv0__.startswith("<")
+            else "<run_python>"
+        )
+        __jj_ns__ = {
+            "__name__": "__main__",
+            "__file__": __jj_file__,
+            "__package__": None,
+            "__spec__": None,
+        }
+        try:
+            exec(compile(__jj_code__, "<run_python>", "exec"), __jj_ns__, __jj_ns__)
+        except SystemExit as _e:
+            if isinstance(_e.code, int):
+                __jj_exit__ = _e.code
+            elif _e.code is not None:
+                __jj_err__.write(str(_e.code) + "\n")
+                __jj_exit__ = 1
+        except BaseException as _e:
+            __jj_exit__ = 1
+            try:
+                traceback.print_exc(file=__jj_err__)
+            except BaseException:
+                __jj_err__.write(type(_e).__name__ + ": " + str(_e) + "\n")
 except BaseException as _e:
     __jj_exit__ = 1
-    __jj_err__.write(type(_e).__name__ + ": " + str(_e) + "\n")
+    try:
+        __jj_err__.write(type(_e).__name__ + ": " + str(_e) + "\n")
+    except BaseException:
+        pass
 finally:
-    sys.stdout = __jj_old_out__
-    sys.stderr = __jj_old_err__
-__jj_stdout_val__ = __jj_out__.getvalue()
-__jj_stderr_val__ = __jj_err__.getvalue()
+    try:
+        __jj_out__.flush()
+        __jj_err__.flush()
+    except BaseException:
+        pass
+    sys.stdout, sys.stderr, sys.stdin = __jj_old_out__, __jj_old_err__, __jj_old_in__
+    sys.argv = __jj_old_argv__
+    try:
+        sys.path[:] = __jj_old_path__
+    except BaseException:
+        pass
+    if __jj_old_cwd__:
+        try:
+            os.chdir(__jj_old_cwd__)
+        except OSError:
+            pass
+__jj_stdout_val__ = __jj_out_raw__.getvalue().decode("utf-8", "replace")
+__jj_stderr_val__ = __jj_err_raw__.getvalue().decode("utf-8", "replace")
 "#;
 
         let compile_res = vm.compile(harness, vm::compiler::Mode::Exec, "<jj_harness>");

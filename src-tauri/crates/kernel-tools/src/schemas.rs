@@ -432,7 +432,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "run_python".into(),
-        description: "执行 Python 3 数值代码：桌面端调用系统 Python（标准库完整）；Android 端使用应用内置 RustPython 3.12（纯计算，提供 math/cmath/statistics/json/re/itertools/collections/random/datetime 等；不提供 os/pathlib/文件系统、traceback 与第三方包），适合数值验证、矩阵运算、概率模拟与公式验算。请用 print() 输出结果；单次超时会重建解释器，Android 勿依赖文件 IO 或网络库。".into(),
+        description: "执行 Python 3 代码：桌面端调用系统 Python（标准库完整）；Android 端使用应用内置 RustPython 0.6（Python 3.14 alpha，提供 math/statistics/json/re/itertools/collections/datetime、os/pathlib/文件读写、traceback、ssl 等大部分标准库）。Android 当前工作目录是当前笔记本工作区，可用相对路径读写文件；sqlite3、numpy 及其他第三方/C 扩展包仍不支持。请用 print() 输出结果；单次超时会丢弃并重建解释器；内置运行不是沙箱，文件与网络访问仍受 App 权限限制。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {

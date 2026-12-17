@@ -20,5 +20,7 @@ uuid.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
 rustpython-pylib.workspace = true
+rustpython-host_env.workspace = true
+rustls.workspace = true
 rustpython-stdlib.workspace = true
 rustpython-vm.workspace = true

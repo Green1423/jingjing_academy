@@ -22,10 +22,12 @@ pub(super) async fn run_python(
         .and_then(|v| v.as_u64())
         .unwrap_or(20)
         .clamp(2, 60);
-    let snippet: String = code.chars().take(500).collect();
+    // host_env gives the embedded interpreter filesystem, network and
+    // subprocess capabilities. The approver must see the complete script, not
+    // just a prefix that a prompt-injected model could make look harmless.
     require_tool_approval(
         ctx,
-        &format!("python -c {}", snippet.replace('\n', " ")),
+        &format!("python -c {code}"),
         &ctx.workspace_root,
     )
     .await?;
@@ -39,7 +41,7 @@ pub(super) async fn run_python(
     .await
     .map_err(ToolError::ExecutionFailed)?;
     let mut rendered = format!(
-        "exit_code: {}\nruntime: embedded-python-3.12 (RustPython)\ncwd: {}\n",
+        "exit_code: {}\nruntime: embedded-python-3.14 (RustPython 0.6.0)\ncwd: {}\n",
         out.exit_code,
         ctx.workspace_root.display()
     );
@@ -93,7 +95,7 @@ pub(super) async fn run_command(
                 embedded_python::ParsedPythonCommand::Version => Ok(
                     embedded_python::EmbeddedPythonOutput {
                         exit_code: 0,
-                        stdout: "Python 3.12.0 (JingJing Embedded RustPython)\n".into(),
+                        stdout: "Python 3.14.0 (JingJing Embedded RustPython 0.6.0)\n".into(),
                         stderr: String::new(),
                     },
                 ),
@@ -119,7 +121,7 @@ pub(super) async fn run_command(
                     ctx.approval_gate
                         .record_audit(&command, &cwd, "executed-embedded-python", Some(output.exit_code));
                     let mut rendered = format!(
-                        "exit_code: {}\nruntime: embedded-python-3.12\ncwd: {}\n",
+                        "exit_code: {}\nruntime: embedded-python-3.14 (RustPython 0.6.0)\ncwd: {}\n",
                         output.exit_code,
                         cwd.display()
                     );

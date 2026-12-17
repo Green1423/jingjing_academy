@@ -1535,7 +1535,7 @@ cargo +stable-x86_64-pc-windows-gnu test --workspace --locked
 ### 31.6 Android `run_python` 闪退（RustPython TLS 耗尽）
 - 根因：Android bionic pthread keys 上限 128；旧实现每次 `run_python` 新建线程并新建 RustPython `Interpreter`，RustPython 0.6 的 `static_cell!` 每类 builtin 占 TLS key，第 N 次调用 `fatal runtime error: out of TLS keys, aborting`；同时旧 harness 依赖 Android冻结 stdlib 中不存在的 `os`/`traceback`。
 - 修复：workspace `rustpython-vm` 启用 `threading` feature（其 `StaticCell` 从每类型线程局部改为全局 OnceCell，消除随调用次数增长的 TLS key；`Cargo.lock` 相关依赖已锁定，`cargo check --locked` 通过）；`kernel-tools/src/embedded_python.rs` 改为**单次创建、单线程常驻的 `jj-embedded-python-worker`**（8MB stack），每次 job 在同一 Interpreter 新建 fresh scope 执行，tokio oneshot 回包+超时，超时/通道断时重置 worker 重建；harness 只用 RFC 内建库 `io/json/sys`，通过 JSON 传 argv，异常用 `type(e).__name__ + str(e)`，不 import os/traceback；schema 文案诚实说明 Android 内嵌 RustPython 仅纯计算，无 os/pathlib/文件系统/traceback/第三方包；桌面系统 Python 路径仍完整。
-- 真机：Android 平板连续 30 个独立 `run_python` 审批调用全成功（exit_code=0，前 5/第30结果正确；logcat 仅一个 worker 线程启动、31 次 job、耗时约 1.7–6ms，pid 稳定不崩，`.tmp/pad-runpy-stress.log`）。限制：Android 上仍不支持 `os/pathlib` 等标准库，不是完整 Python 运行时；如未来要文件系统能力需额外 host_env/libffi 依赖与安全审计，本轮未做。
+- 真机：Android 平板连续 30 个独立 `run_python` 审批调用全成功（exit_code=0，前 5/第30结果正确；logcat 仅一个 worker 线程启动、31 次 job、耗时约 1.7–6ms，pid 稳定不崩，`.tmp/pad-runpy-stress.log`）。当时的限制：Android 上尚不支持 `os/pathlib` 等标准库，也不是完整 Python 运行时。该限制已在 2026-12-17 的 §33 通过 host_env / libffi / ssl-rustls 解除（历史记录保留）。
 
 ### 31.7 删除彻底性与附件/资料隔离
 - **会话删除派生清理**：`sessionActions.deleteSession` 的 `mutateDocument` 在移除 session 的同时：从 `doc.examPapers` 过滤 `sourceSessionId===sessionId`（同时删匹配旧 `examPaper`），过滤 `schedules` 同来源任务；若删除当前活跃会话清空顶层 working copy 的 cards/edges/steps/branches/notes/activeNoteId/mathBoard/flashcardDeck/examPaper/pinTags/inkStrokes，并重置 activeSessionId/Step 状态返回 Hub。无 `sourceSessionId` 外键的 Hub 学习主题/重点课程/进度属于 notebook 级数据，无法可靠归因到某会话，刻意保留。浏览器回归 `final110-cleanup-attachment-test.mjs` 5/5 通过（关联试卷/任务/旧 examPaper/工作副本被清，其他来源保留）。
@@ -1614,12 +1614,59 @@ cargo +stable-x86_64-pc-windows-gnu test --workspace --locked
 - 平板 `407a2949`（最终审计 diag19 debug 验包，功能代码与最终 release 一致仅 debug 签名/调试工具差异）：创建临时 `终审抽屉预取测试` 进入 Step；Step1 约 36.2s 提交后抽屉立即显示“后台预取 · 下一步 Step 2 · 生成中…”；约 13s 内出现“预取思考中 (2721 字)”及 `canvas_upsert_card`/`canvas_connect`/`stage_point_and_say`，随后“已预生成”含 `commit_step` 与正文（`.tmp/pad-audit-prefetch-final.png`）；点击「下一步」后 **1.937s** 出现 Step 2/2，抽屉正式记录显示“继续下一步…”、已完成思考 2721 字、工具链和讲解正文，同时自动出现下一份 Step 3 预取块；页面无重复“份资料”pill。测试会话已删除、已恢复 `线性代数与几何（3b1b 式直觉 + 推导）` 笔记本；未清用户其他会话/笔记/附件。
 - 已知残余：Cargo clippy/rustfmt 组件未安装；Android 嵌入式 Python 的真实死循环超时只做上限设计/编译验证（未在平板故意跑死循环以免占住设备线程）；TTS 新解耦版完整听感与语音关闭自动推进仍未逐项真机听测；命令超时子进程树、上传体量硬上限与前述产品边界保留；Linux ARM64 与 Android release 签名包无法在当前 debug 签名平板/Windows 上运行点验，按构建产物、签名与结构校验为准。
 
-### 32.5 最终 1.1.0 产物（2026-12-17 终审重建，替代 31.10.1 的中间数字）
+### 32.5 当轮 1.1.0 产物（2026-12-17 终审构建；哈希已被 §33 的 RustPython 兼容性升级构建取代，仅保留当轮记录）
 - Windows portable：`release/鲸鲸大学堂_1.1.0_x64_portable.zip`，**19,353,999 bytes**，SHA-256 `baad6b27c18472a341c4b670e3dedbbfac61c8855b1aff8436cfb4832c446fa6`；`release/win-ready-1.1.0/鲸鲸大学堂.exe` **49,750,426 bytes**（2026-12-17 00:18 构建），同目录 `WebView2Loader.dll` + 更新后的 `使用说明.txt`，目录已设 Medium integrity。
 - Linux ARM64：`release/JingjingAcademy_1.1.0_arm64.deb`，**17,832,050 bytes**，SHA-256 `b707679096153b0b486bf7557c886f398790a21b83a8069f789531c79f3508e4`；WSL final-audit 构建 exit 0，Version 1.1.0 / arm64。
 - Android：`release/鲸鲸大学堂_1.1.0_arm64.apk`，**76,895,878 bytes**，SHA-256 `0702b6b8410f1c2f0bb5abe69edec179f09f102d29640c08501cfca6009f5d6f`；apksigner v2 通过，release 证书 DN/SHA-256 同 31.10.1，aapt2 versionName 1.1.0 / versionCode 1001001；debug 验包（diag19）仅用于平板真机回归，不覆盖安装 release 签名包。
 - 最终源码状态：`src-tauri/Cargo.toml` 根 `crate-type=["rlib"]`、`tauri features=[]`，workspace `rustpython-vm` 保留 `threading`；`src-tauri/gen/android/keystore.properties` 已恢复 gitignored 正式签名配置；所有 `.tmp`/`release` 不纳入提交。
 
+
+## 33. Android RustPython 兼容性升级（2026-12-17，保留 RustPython、不切 Chaquopy）
+
+### 33.1 决策与最终能力
+- 用户决定继续使用 **RustPython 0.6.0**，不引入 Chaquopy。根因修复不是换运行时，而是打开 RustPython 自身的 `host_env` 原生宿主环境能力，并补齐 Android 缺失的链接依赖与嵌入式 harness。
+- 现在 Android 内置解释器是 **RustPython 0.6.0 / sys.version=`3.14.0.alpha`**（此前工具文案误写 3.12，本轮一并校正 `runtime: embedded-python-3.14 (RustPython 0.6.0)`、`python --version` 占位输出与 schema 描述）。
+- 已真机实测可用：`os`/`pathlib`（当前工作区写读）、`io.BytesIO/TextIOWrapper`（`sys.stdout.buffer` 二进制写）、`traceback` 完整栈、`ctypes`（libffi 成功链接）、`ssl` + `urllib.request` HTTPS（example.com HTTP 200 / 400 bytes）、本地纯 Python 模块从 cwd `import`、`subprocess` 调 `/system/bin/echo hi`、`HOME`/`tempfile.gettempdir()`、`sys.argv`/`__file__`/`sys.path`。
+- 仍明确不支持：`sqlite3`（RustPython 0.6.0 在 `target_os=android` 上不编译 `_sqlite3`，报 `No module named '_sqlite3'`）、`numpy` 及第三方/C 扩展包、未适配的 C 扩展、`multiprocessing` 等完整 CPython 平台能力。纯 Python 模块放进当前笔记本工作区即可被 import（`sys.path[0]` 为规范化后的 cwd）。
+- **安全语义变化**：`host_env` 让 run_python 从“纯计算”升级为拥有 App 权限内的真实文件、网络、子进程能力，不是沙箱。`run_command` 那套启发式权限档不覆盖 Python 内部行为；用户必须在审批卡看到完整代码后决定。为此 `dispatch_exec.rs` 不再把 run_python 的审批文案截断为前 500 字，改为传完整 `python -c {code}`；`CommandApprovalCard` 的 `<pre>` 增加 `max-h-72 overflow-auto` 可滚动显示。审批卡仍写“不代表安全隔离”。内嵌 harness 仅额外拦截 `os._exit/abort/kill/killpg`，防止脚本误杀宿主 App；其他 `os`/`subprocess` 能力保留。**这项完整审批 UI 改动发生在平板被用户拿走之后，已通过 tsc、Tauri 构建，未再做平板点验**；兼容性内核的 diag25 已点验。
+
+### 33.2 构建与链接改动
+- `src-tauri/Cargo.toml` workspace：`rustpython-vm` features 增加 `host_env`；`rustpython-stdlib` features 增加 `host_env` 与 `ssl-rustls`；新增 workspace `rustpython-host_env = { version = "0.6.0", default-features=false, features=["ssl","rustls"] }`、`rustls = { version="0.23", default-features=false, features=["ring","std","tls12"] }`。`Cargo.lock` 新增 rustls/rustpython-host_env 相关依赖锁（约 360 行新增，无移除业务依赖）。
+- `kernel-tools/Cargo.toml` 的 Android 目标依赖引入 `rustpython-host_env`、`rustls`，用于在构建解释器前注册 rustls CryptoProvider。
+- **libffi**：RustPython 0.6.0 的 `host_env` 同时启用 native `_ctypes`，`libffi` crate 要求系统 `libffi`，而 Android NDK 不自带可链接 libffi（首次 diag20 构建后启动崩溃：`cannot locate symbol "__clear_cache"`；该符号来自后续静态库链接问题，libffi 本身通过 Termux 预编译件解决）。解决方法：
+  - 将 Termux `libffi-static_3.8.3_aarch64.deb` 中 aarch64 的静态 `libffi.a` 放入仓库 `src-tauri/vendor/android/libffi/libffi.a`（SHA-256 `0edd46b1511b3b64e289ee6537892cb9e881e3db816ff939597b6f7843dfb88a`；deb SHA-256 `d36479c72934c158777f0ea3a2e2ed3d3b1d24eb2e71104343db89eb249308992` 记录在 README；MIT-style libffi LICENSE 随附）。该归档在 WSL/binutils 核验为 AArch64 ELF relocatable 且含 `ffi_prep_cif/ffi_call/ffi_closure_alloc` 等符号；只用 arm64（当前 APK 也只发 arm64）。
+  - `src-tauri/build.rs` 在 `TARGET == aarch64-linux-android` 时把该目录加入 native link search（通过依赖 libffi-sys 的 `-lffi` 使 linker 使用本地归档）。termux libffi.a 依赖 `__clear_cache`，因此同 build.rs 查找并静态链接 NDK 的 `libclang_rt.builtins-aarch64-android.a`：优先从 `NDK_HOME/ANDROID_NDK_HOME/ANDROID_NDK_ROOT`，否则 `ANDROID_HOME/ndk/*`，或从 cc 环境推导。找不到会明确 panic 报错（不静默跳过）。最终 `libjingjing_academy_lib.so` 只依赖 libandroid/libm/libc/libdl/liblog，没有额外 libffi.so；`libffi.a` 直接静态并入。
+- **rustls provider**：`ssl-rustls` 开启后首次 TLS 会 panic `A CryptoProvider must be set before TLS`（见 `.tmp/logcat-ssl-probe-crash.txt` 历史记录）。`embedded_python.rs` 新增 `install_rustpython_ssl_provider()`，在 `build_embedded_interpreter()` 前用 `Once` 调 `rustpython_host_env::ssl::CryptoExt::set_provider(rustls::crypto::ring::default_provider(), ext)`，填 ALL_CIPHER_SUITES/DEFAULT_SUITES/ALL_KX_GROUPS/any_supported_type/Ticketer；此后 `ssl.create_default_context()` + HTTPS 200。`ssl.OPENSSL_VERSION` 是 RustPython 的兼容串 `3.3.0-compatible (AWS-LC/rustls 0.23)`，实际后端是 rustls ring，不是 OpenSSL。
+
+### 33.3 嵌入式 harness 改进（`kernel-tools/src/embedded_python.rs`）
+- **工作目录**：不再忽略 `_cwd`；在 harness 内 `os.chdir(__jj_cwd__)` 并用 `os.getcwd()` 规范化（修复 Android `/data/user/0` 与 `/data/data` 别名导致 `sys.path[0] == os.getcwd()` / `Path.home()==cwd` 为 False），退出 finally 恢复旧 cwd。run_python 入口把当前笔记本工作区 cwd 传下来；`HOME` 设为规范化 cwd（原来不存在），tempfile 使用 App cache 的 TMPDIR。
+- **imports**：执行前 `sys.path.insert(0, cwd)`，执行后恢复 `sys.path[:]` 原列表；本地 `jj_local_helper.py` 从工作区 import 实测 `ANSWER=42` 成功；退出后删除测试文件。
+- **argv / file / executable**：`sys.argv` 用 JSON 传参；`__file__` 对 `<run_python>` 保留占位，脚本文件模式下为绝对路径；`sys.executable` 为空时设 `<embedded-rustpython>`；`__package__/__spec__` 显式 None；执行完恢复旧 stdout/stderr/stdin/argv/path。
+- **stdout/stderr**：用 `io.BytesIO` + UTF-8 `TextIOWrapper(write_through=True, errors="replace")` 捕获（不是纯字符串 StringIO），`print`、`sys.stdout.buffer.write` 二进制输出均可，finally flush 后按 UTF-8 解码；`sys.stdin` 给空 StringIO，避免无界面 stdin 异常。
+- **异常/退出**：系统退出 SystemExit 保留 exit code 语义；其他 BaseException 用 `traceback.print_exc(file=err)` 输出完整栈（若 traceback 自身失败则退回 type+message）；harness 自身异常 catch 输出首行。用户脚本抛 `ValueError` 时工具输出完整 traceback，worker 仍存活可继续下一次执行。
+- **拒绝误杀**：禁用 `os._exit`、`os.abort`、`os.kill`、`os.killpg`（设置属性为抛 PermissionError 的函数；执行前重复确保）；防范脚本意外结束宿主进程，保留普通文件/import/网络与 subprocess 能力。
+- **版本/描述**：`embedded_python.rs` 注释、`dispatch_exec.rs` runtime 文案、`schemas.rs` run_python description 同步新能力与限制；描述明确 cwd=当前笔记本工作区、sqlite3/numpy 不支持、超时会丢弃重建解释器、不是沙箱。
+- 此前 2026-12-17 终审的 worker 持久化、`MAX_LIVE_EMBEDDED_PYTHON_WORKERS=2` 线程上限保留；把 `.fetch_update` 按 rustc 建议改为 `.try_update`，消除 Android 构建 warning。
+
+### 33.4 真机验证证据（平板 407a2949，用户取走平板前完成）
+- 迭代诊断包均 debug-signed 且不含正式 keystore；最后真机验包 **diag25**（83,211,446 bytes，SHA-256 `326669dcc78037a99737b2d4a2bfe0a099f9f647d212b7ee0089b5679457e506`）与最终 release 的业务代码等价（除 devtools feature 与随后 UI 审批滚动/完整代码文案之外）。最终 release APK 由同一源码、release keystore 重新编译并验签。
+- 基础探针（`.tmp/pad-rustpython-hostenv-result.log`，对应 diag21/24 host_env 结果；实际屏幕输出见 `.tmp/pad-rustpython-hostenv-probe.png`）：`PYVER 3.14.0.alpha ... [RustPython 0.6.0] PLATFORM android`；`EXE '<embedded-rustpython>' ARGV ['<run_python>'] FILE <run_python>`；cwd `/data/data/com.jingjing.academy/vault/notebooks/nb-e7d0c41c`；`LIST ['canvas.json','cards','sessions','sources']`；`FS 你好-rustpython 17` 写读并 unlink；`CTYPES 4`；`BUF True` / `BINARY_WRITE_OK`；`BLOCKED PermissionError`；stderr 完整 `Traceback ... ValueError: traceback-probe`；`SUBPROCESS hi`；`SSL` 初轮失败后修复由最终 SSL probe 成功。
+- SSL 探针（`.tmp/pad-rustpython-ssl-probe.log`，diag24）：`HOME_INFO /data/user/0/.../nb-e7d0c41c /data/user/0/.../nb-e7d0c41c /data/user/0/com.jingjing.academy/cache`（当时 cwd 尚未规范化，值为不同别名）；`SSL OpenSSL 3.3.0-compatible (AWS-LC/rustls 0.23)`；`HTTPS 200 400 b'<!doctype html>'`；`FINAL_SSL_DONE`。之后 diag25 把 cwd/HOME/sys.path 统一为 `/data/data/...`，路径探针 `LOCAL_IMPORT 42 True HOME_IS_CWD True ... TMPDIR .../cache FINAL_PATH_DONE`（`.tmp/pad-rustpython-paths-probe.log`），证明 import、pathlib 与 HOME 路径一致。
+- 调试过程与修复链：diag20（启用 host_env 但不配置 libffi 搜索/compiler-rt）被 Termux libffi 的 `__clear_cache` 卡在启动 `UnsatisfiedLinkError`；加入 NDK compiler-rt builtins 静态链接后 diag21 可启动；diag22 初建 ssl 遇到 crypto provider panic；同时发现不小心缩进的 harness 引发 RustPython “illegal target for annotation” 编译失败（CPython py_compile 本来能发现），均逐项修复后复测成功。这些是已解决中间态，不是当前残余。
+- 历史负向证据：`.tmp/logcat-hostenv-crash.txt`（diag20 启动缺 `__clear_cache`）、`.tmp/logcat-ssl-probe-crash.txt`（未装 rustls provider 的 panic）；最终 debug 验包已正常进入应用与对话。
+- 平板状态提示：用户在此轮最后取走平板，**未能够在设备上删除本轮创建的 `测试 / RustPython兼容性探针` 测试会话**（会话仅在测试笔记本内新增，未修改线性代数笔记本或原用户笔记；测试过程中创建的临时 `.py`/probe 文件由脚本 unlink 清理）。下次接回 ADB 或由用户在 UI 删除该测试会话即可；`adb forward tcp:9230` 在本机设备断开后 `adb forward --remove` 返回 no devices，仅本地转发表残留，不影响设备。未卸载 debug 验包以保留用户数据（release-signed 包不能覆盖 debug 验包）。
+
+### 33.5 最终构建与测试
+- `pnpm exec tsc --noEmit` exit 0；`pnpm tauri build --no-bundle`、WSL Linux deb 构建、`pnpm tauri android build --target aarch64 --apk --ci` 均 exit 0；Windows/Linux 构建日志：`.tmp/win-build-rustpython-hostenv-final.log`、`.tmp/wsl-linux-build-rustpython-hostenv-final.log`、`.tmp/tauri-build-android-rustpython-hostenv-final.log`。
+- `cargo check --workspace --locked --tests` exit 0（0 warning）；`cargo test --workspace --locked` **148 passed / 2 ignored**（`.tmp/rustpython-hostenv-final-test.log`；本轮未新增 Rust 单测，设备实测为本轮主要证据；既有 148 计数不变，新增 Android 专属 harness 在 Windows 不编译）。
+- 最终 Android release APK 验签：apksigner `Verifies`，v2 true，证书 DN `CN=Jingjing Academy, OU=Release, O=Jingjing Academy, L=Hangzhou, ST=Zhejiang, C=CN`，证书 SHA-256 `09:60:97:20:BE:96:FF:6A:3A:99:4D:C6:A7:E5:C3:97:8D:32:2F:3D:D2:93:A6:35:FE:ED:DD:00:C1:82:8C:75`；aapt2 `versionCode=1001001 versionName=1.1.0`。APK 相对 §32 的 76,895,878 bytes 增至 83,196,262 bytes（+6,300,384，约 +6.0 MiB），来自 host_env/ctypes/rustls 代码与数据；无额外运行时 so。
+- 未在最终 release 签名包上重新做设备测试（平板已被取走，且 debug 验包数据不能直接升级到 release 签名）；最终包由同一源码/构建链生成，签名和版本结构已核验。
+
+### 33.6 最终 1.1.0 产物（2026-12-17 RustPython 兼容性升级构建，替代 §32.5 哈希）
+- Windows portable：`release/鲸鲸大学堂_1.1.0_x64_portable.zip`，**19,355,779 bytes**，SHA-256 `bde2bc82cfc35d65ea9b88a009f6bc105009ecb3f44bd954292fbb5e244b1d1c`；`release/win-ready-1.1.0/鲸鲸大学堂.exe` **49,747,080 bytes**，SHA-256 `a4ed32ba0ce89c700bed60688a344c2358aeac290df23931f3d0debb43ab5875`；同目录 `WebView2Loader.dll` + 使用说明，目录已设 Medium integrity。
+- Linux ARM64：`release/JingjingAcademy_1.1.0_arm64.deb`，**17,832,138 bytes**，SHA-256 `4a27ce8724a114938f000a1733e064cd35e95f67a87f6c8625fa704e544245cf`；WSL 构建 exit 0，Version 1.1.0 / arm64。
+- Android：`release/鲸鲸大学堂_1.1.0_arm64.apk`，**83,196,262 bytes**，SHA-256 `7253a33dd31bc81485b13545e133ac8aa44c04c035b8185c619914a320abbbf3`；release 签名与上述证书/版本校验通过。
+- 源码状态：`src-tauri/Cargo.toml` 根仍 `crate-type=["rlib"]`、`tauri features=[]`（Android 构建时临时 staticlib/cdylib/rlib，finally 还原）；`src-tauri/gen/android/keystore.properties` 保持 gitignored 正式签名配置；`src-tauri/vendor/android/libffi/` 是新纳入版本控制的 arm64 静态库+许可+来源说明；`.tmp/`、`release/` 不提交。构建 Android 必须保证 `ANDROID_HOME` 可定位 NDK（本机构建用 `C:\Users\wkr56\AppData\Local\Android\Sdk\ndk\28.2.13676358` 与 `NDK_HOME`）。
 ## 附录 A：Tauri 命令清单（49 个，`src-tauri/src/lib.rs`）
 
 - 认证/Provider（14）：`get_auth_status`、`set_api_key`、`set_dsh_compat`、`set_opencode_base_url`、`start_deepseek_sign_in`、`cancel_deepseek_sign_in`、`sign_out_deepseek`、`test_provider_connection`、`test_web_search`、`list_models`、`probe_provider_models`、`list_custom_providers`、`upsert_custom_provider`、`delete_custom_provider`
