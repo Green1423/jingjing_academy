@@ -1,6 +1,4 @@
 import type { CanvasDocument, StageKind } from '@/types/models';
-import { summarizeMathBoard } from '@/utils/mathboard/spec';
-
 /** Shared helpers for the step flow (manual Next button + headless auto controllers). */
 
 export function getActiveStage(
@@ -16,30 +14,34 @@ export function isGraphStepStage(stage: StageKind): boolean {
 }
 
 /**
- * Math-board aware next-step prompt: each Step only adds ONE small
- * construction / annotation to the board, explains it, then commits.
+ * Short just-in-time instruction for the next math-board Step.
+ *
+ * The live board is deliberately NOT serialized here: `mathboard_read` is the
+ * single authoritative snapshot, and the runtime already injects current mode
+ * and file context. Putting a full object directory into this user message
+ * duplicated both, became hundreds of lines on a 15-object board, and went
+ * stale as soon as a slider moved.
  */
 export function buildMathNextStepPrompt(
   doc: Pick<CanvasDocument, 'title' | 'steps' | 'mathBoard'>,
 ): string {
   const board = doc.mathBoard;
   const boardTitle = board?.title?.trim() || doc.title;
-  const objectCount = board?.objects?.length ?? 0;
-  const brief = board ? summarizeMathBoard(board).slice(0, 1200) : '（画板为空）';
-  const phase = doc.steps.length === 0 ? '开始 Step 1' : '继续下一步（Step 推演）';
+  const stepNo = doc.steps.length + 1;
+  const phase = stepNo === 1 ? '开始 Step 1' : `继续 Step ${stepNo}`;
   return [
     `请围绕数学画板《${boardTitle}》${phase}。`,
-    '先用 mathboard_read 读取当前画板（对象、引用、滑动条取值与视口），确认已有构造与依赖，避免重复或引用不存在的对象。',
-    '本轮只推进一个最小认知增量：用 mathboard_upsert 在画板上只做一处小构造或标注（例如加一个点/线段/圆/函数/滑动条/度量，或调整一个已有对象），不要一次重画整块画板。',
-    `随后调用 stage_point_and_say 指向这处变化并用一两句话讲解，然后立刻调用 commit_step 提交本步快照并暂停，把控制权交给学习者。当前位置：画板共 ${objectCount} 个对象，当前摘要：${brief}`,
+    '先调用 `mathboard_read` 获取当前对象、引用、滑动条与视口；以返回结果为准，不要凭记忆引用 id。',
+    '本步只做一个小增量：用 `mathboard_upsert` 新增或调整 1~2 个对象/标注，不整板重画；需要时可用 `mathboard_remove` 收尾。',
+    '再用 `stage_point_and_say` 指向这处变化，以 120~260 字纯教学口播讲清直觉或因果，最后调用一次 `commit_step` 暂停并把控制权交给学习者。',
   ].join('\n');
 }
 
 /** Single-step prompt shared by the manual 「下一步」 button and auto-advance / auto-complete. */
 export function buildNextStepPrompt(doc: Pick<CanvasDocument, 'title' | 'steps'>): string {
   return doc.steps.length === 0
-    ? `请围绕当前笔记本《${doc.title}》开始真实单步讲解 Step 1：只推进一个最小认知增量（调用画布/导图工具并调用 stage_point_and_say），然后立刻调用 commit_step 结束本轮把控制权交给我。`
-    : '继续下一步（Step 推演）：只推进一个最小认知增量并调用 commit_step 暂停。';
+    ? `请围绕《${doc.title}》开始 Step 1：按当前模式一次只推进一个最小认知增量，用 stage_point_and_say 讲解后 commit_step 一次。`
+    : '继续下一步：仍按当前模式的一次最小增量推进，讲解后 commit_step 一次并暂停。';
 }
 
 /** Mirrors the existing UI completion check (final snapshot or completed lesson at the tail). */

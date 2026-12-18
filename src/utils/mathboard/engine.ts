@@ -157,6 +157,17 @@ export class MathBoardEngine implements MathBoardHandle {
   private dragDirty = new Set<string>();
   private dragStarts = new Map<string, { x: number; y: number }>();
   private dragOffsets = new Map<string, { x: number; y: number }>();
+  /** Moving a whole slider by dragging its rail/label (distinct from glider value drag). */
+  private sliderPositionDrag: {
+    id: string;
+    startWorld: { x: number; y: number };
+    startX: number;
+    startY: number;
+    width: number;
+    currentX: number;
+    currentY: number;
+    moved: boolean;
+  } | null = null;
   private lastPointerClient: { x: number; y: number } | null = null;
   private releasePointerClient: { x: number; y: number } | null = null;
   private viewportTimer: number | null = null;
@@ -184,10 +195,147 @@ export class MathBoardEngine implements MathBoardHandle {
   private handlePointerCoordinate = (evt: Event) => {
     const point = this.pointerClientFromEvent(evt);
     if (point) this.lastPointerClient = point;
+    if (point && this.sliderPositionDrag) {
+      this.updateSliderPositionDrag(point);
+      if (evt.cancelable) evt.preventDefault();
+      evt.stopPropagation();
+    }
   };
+
+  private boardWorldAtClient(point: { x: number; y: number }): { x: number; y: number } | null {
+    if (!this.board) return null;
+    try {
+      const coords = this.board.getUsrCoordsOfMouse?.({ clientX: point.x, clientY: point.y });
+      const x = Number(coords?.[0]);
+      const y = Number(coords?.[1]);
+      return Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * The slider rail (baseline), its label or an endpoint moves the whole control;
+   * the glider knob keeps JSXGraph's normal drag-to-change-value behavior.
+   */
+  private sliderRailIdAtTarget(target: EventTarget | null): string | null {
+    if (!(target instanceof Element) || !this.boardEl.contains(target)) return null;
+    for (const [id, maybeEl] of this.elements) {
+      const el = maybeEl as any;
+      const glider = el?.subs?.glider ?? el?.glider ?? el?.subs?.point3 ?? el?.slides?.[0]?.subs?.glider;
+      const knobNode = glider?.rendNode as Node | undefined;
+      if (knobNode && (knobNode === target || knobNode.contains?.(target))) return null;
+      const baseLine = el?.subs?.baseLine ?? el?.baseline;
+      if (!baseLine) continue; // not a slider composite
+      const railNodes = [
+        baseLine?.rendNode,
+        el?.subs?.highLine?.rendNode,
+        el?.highline?.rendNode,
+        el?.point1?.rendNode,
+        el?.point2?.rendNode,
+        el?.subs?.point1?.rendNode,
+        el?.subs?.point2?.rendNode,
+        el?.label?.rendNode,
+      ];
+      if (
+        railNodes.some((node) => {
+          const n = node as Node | undefined;
+          return Boolean(n && (n === target || n.contains?.(target)));
+        })
+      ) {
+        return id;
+      }
+    }
+    return null;
+  }
+
+  private handlePointerDown = (evt: Event) => {
+    this.handlePointerCoordinate(evt);
+    if (!this.interactive || this.tool !== 'select' || this.destroyed) return;
+    const mouse = evt as MouseEvent;
+    if (evt.type === 'pointerdown' && typeof mouse.button === 'number' && mouse.button !== 0) return;
+    const id = this.sliderRailIdAtTarget(evt.target);
+    if (!id) return;
+    const point = this.pointerClientFromEvent(evt);
+    const startWorld = point ? this.boardWorldAtClient(point) : null;
+    if (!startWorld) return;
+    const obj = this.spec.objects.find((o): o is MathBoardSlider => o.id === id && o.kind === 'slider');
+    const el = this.elements.get(id) as any;
+    if (!obj || !el) return;
+    try {
+      const p1 = el.point1 ?? el.subs?.point1;
+      const p2 = el.point2 ?? el.subs?.point2;
+      const startX = Number(p1?.X?.());
+      const startY = Number(p1?.Y?.());
+      const width = Number(p2?.X?.()) - startX;
+      if (![startX, startY, width].every(Number.isFinite)) return;
+      this.sliderPositionDrag = {
+        id,
+        startWorld,
+        startX,
+        startY,
+        width,
+        currentX: startX,
+        currentY: startY,
+        moved: false,
+      };
+      this.opts.onSelect?.(id);
+      if (evt.cancelable) evt.preventDefault();
+      evt.stopPropagation();
+    } catch {
+      this.sliderPositionDrag = null;
+    }
+  };
+
+  private updateSliderPositionDrag(point: { x: number; y: number }): void {
+    const drag = this.sliderPositionDrag;
+    if (!drag || !this.board) return;
+    const world = this.boardWorldAtClient(point);
+    if (!world) return;
+    const x = roundMathCoordinate(drag.startX + world.x - drag.startWorld.x, 2);
+    const y = roundMathCoordinate(drag.startY + world.y - drag.startWorld.y, 2);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    drag.currentX = x;
+    drag.currentY = y;
+    drag.moved = drag.moved || Math.abs(x - drag.startX) > 1e-9 || Math.abs(y - drag.startY) > 1e-9;
+    try {
+      const el = this.elements.get(drag.id) as any;
+      const p1 = el?.point1 ?? el?.subs?.point1;
+      const p2 = el?.point2 ?? el?.subs?.point2;
+      if (!p1 || !p2) return;
+      p1.moveTo?.([x, y]);
+      p2.moveTo?.([x + drag.width, y]);
+      this.board.update?.();
+    } catch {
+      // Keep the pointer gesture alive; the final onChange below carries the position.
+    }
+  }
+
+  private finishSliderPositionDrag(): boolean {
+    const drag = this.sliderPositionDrag;
+    if (!drag) return false;
+    this.sliderPositionDrag = null;
+    if (!drag.moved) return true;
+    const x = roundMathCoordinate(drag.currentX, 2);
+    const y = roundMathCoordinate(drag.currentY, 2);
+    const obj = this.spec.objects.find((o): o is MathBoardSlider => o.id === drag.id && o.kind === 'slider');
+    if (!obj || (Math.abs((obj.x ?? NaN) - x) < 1e-9 && Math.abs((obj.y ?? NaN) - y) < 1e-9)) return true;
+    this.spec = {
+      ...this.spec,
+      objects: this.spec.objects.map((o) => (o.id === drag.id && o.kind === 'slider' ? { ...o, x, y } : o)),
+    };
+    this.opts.onChange?.(this.spec);
+    return true;
+  }
 
   private handlePointerUp = (evt?: Event) => {
     const point = this.pointerClientFromEvent(evt);
+    if (this.sliderPositionDrag) {
+      if (point) this.updateSliderPositionDrag(point);
+      this.finishSliderPositionDrag();
+      this.releasePointerClient = null;
+      return;
+    }
     if (point) this.releasePointerClient = point;
     else if (this.lastPointerClient) this.releasePointerClient = this.lastPointerClient;
     if (this.pointerUpTimer !== null) window.clearTimeout(this.pointerUpTimer);
@@ -534,6 +682,7 @@ export class MathBoardEngine implements MathBoardHandle {
     this.dragDirty.clear();
     this.dragStarts.clear();
     this.dragOffsets.clear();
+    this.sliderPositionDrag = null;
   };
 
   // ---------------------------------------------------------------------
@@ -557,7 +706,7 @@ export class MathBoardEngine implements MathBoardHandle {
 
   private attachPointerListener(): void {
     try {
-      window.addEventListener('pointerdown', this.handlePointerCoordinate, true);
+      window.addEventListener('pointerdown', this.handlePointerDown, true);
       window.addEventListener('pointermove', this.handlePointerCoordinate, true);
       window.addEventListener('touchstart', this.handlePointerCoordinate, true);
       window.addEventListener('touchmove', this.handlePointerCoordinate, true);
@@ -570,7 +719,7 @@ export class MathBoardEngine implements MathBoardHandle {
 
   private detachPointerListener(): void {
     try {
-      window.removeEventListener('pointerdown', this.handlePointerCoordinate, true);
+      window.removeEventListener('pointerdown', this.handlePointerDown, true);
       window.removeEventListener('pointermove', this.handlePointerCoordinate, true);
       window.removeEventListener('touchstart', this.handlePointerCoordinate, true);
       window.removeEventListener('touchmove', this.handlePointerCoordinate, true);
@@ -650,6 +799,7 @@ export class MathBoardEngine implements MathBoardHandle {
     this.dragDirty.clear();
     this.dragStarts.clear();
     this.dragOffsets.clear();
+    this.sliderPositionDrag = null;
     this.detachPointerListener();
     const vp = fitViewportToAspect(
       preserved ?? this.spec.viewport,
@@ -837,13 +987,28 @@ export class MathBoardEngine implements MathBoardHandle {
       showInfobox: false,
       highlight: this.interactive && this.tool === 'select',
       label: { fontSize: 13, strokeColor: this.theme.text, highlightStrokeColor: this.theme.text },
+      // JSXGraph defaults the rail/highline to opaque black even in dark
+      // themes, making sliders look like floating knobs. Draw a visible colored
+      // rail so it can also serve as the drag target for moving the whole slider.
+      baseline: {
+        strokeColor: color,
+        highlightStrokeColor: color,
+        strokeWidth: 6,
+        fixed: true,
+      },
+      highline: {
+        strokeColor: color,
+        highlightStrokeColor: color,
+        strokeWidth: 6,
+        fixed: true,
+      },
     };
     const el = board.create('slider', [[x, y], [x + width, y], [obj.min, obj.value, obj.max]], attrs);
     this.elements.set(obj.id, el);
     this.sliderEls.set(obj.name, el);
     if (typeof el.on === 'function') {
       el.on('drag', () => {
-        if (this.applyingValue || !this.interactive || this.tool !== 'select') return;
+        if (this.applyingValue || this.sliderPositionDrag || !this.interactive || this.tool !== 'select') return;
         this.dragDirty.add(obj.id);
       });
       el.on('down', () => {
@@ -853,7 +1018,7 @@ export class MathBoardEngine implements MathBoardHandle {
       const glider = el?.subs?.glider ?? el?.subs?.point3 ?? el?.slides?.[0]?.subs?.glider;
       if (glider && glider !== el && typeof glider.on === 'function') {
         glider.on('drag', () => {
-          if (this.applyingValue || !this.interactive || this.tool !== 'select') return;
+          if (this.applyingValue || this.sliderPositionDrag || !this.interactive || this.tool !== 'select') return;
           this.dragDirty.add(obj.id);
         });
         glider.on('down', () => {

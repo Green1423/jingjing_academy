@@ -238,8 +238,44 @@ export const Inspector: React.FC<InspectorProps> = ({
               <label><FieldLabel>步长</FieldLabel><DraftField value={String(o.step)} onCommit={(v) => numberCommit(v, (n) => { if (n > 0) onReplace({ ...o, step: n }); })} /></label>
               <label><FieldLabel>当前值</FieldLabel><DraftField value={String(o.value)} onCommit={(v) => numberCommit(v, (n) => onReplace({ ...o, value: n }))} /></label>
             </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              <label>
+                <FieldLabel>位置 X（留空自动）</FieldLabel>
+                <DraftField
+                  value={o.x === undefined ? '' : String(o.x)}
+                  placeholder="自动"
+                  testId="mb-field-slider-x"
+                  onCommit={(v) => {
+                    if (v.trim() === '') {
+                      const next = { ...o };
+                      delete next.x;
+                      onReplace(next);
+                      return;
+                    }
+                    numberCommit(v, (n) => onReplace({ ...o, x: n }));
+                  }}
+                />
+              </label>
+              <label>
+                <FieldLabel>位置 Y（留空自动）</FieldLabel>
+                <DraftField
+                  value={o.y === undefined ? '' : String(o.y)}
+                  placeholder="自动"
+                  testId="mb-field-slider-y"
+                  onCommit={(v) => {
+                    if (v.trim() === '') {
+                      const next = { ...o };
+                      delete next.y;
+                      onReplace(next);
+                      return;
+                    }
+                    numberCommit(v, (n) => onReplace({ ...o, y: n }));
+                  }}
+                />
+              </label>
+            </div>
             <p className="text-jj-10 text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">
-              拖动滑动条或修改当前值，所有引用「{o.name}」的坐标表达式与函数会实时更新。
+              拖滑块改变当前值；拖轨道或名称标签移动整体位置，也可编辑位置 X/Y。引用「{o.name}」的坐标与函数会实时更新。
             </p>
           </div>
         );

@@ -4,7 +4,7 @@
 
 ## 工作区
 
-- 本目录是源自 v0.1.11 的鲸鲸大学堂工作副本（当前 **1.2.2-alpha**，见 HANDOVER §43；1.2.1 构建与已取消的 HarmonyOS 调研留档见 §42；1.2.0 历史见 §39；更早审计见 §38–§30）；原项目位于 `C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`，**不要修改原目录**。
+- 本目录是源自 v0.1.11 的鲸鲸大学堂工作副本（当前 **1.2.3-alpha**，提示词分层与可移动滑动条见 HANDOVER §44；1.2.2-alpha 见 §43，1.2.1 构建与已取消的 HarmonyOS 调研留档见 §42；1.2.0 历史见 §39；更早审计见 §38–§30）；原项目位于 `C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`，**不要修改原目录**。
 - `node_modules/`、`dist/`、`release/`、`src-tauri/target/`、Android/Gradle 产物不纳入版本控制；详见 `.gitignore`。
 - 每次改动前先 `git status`；完成后跑验证并提交。版本号需同步三处：`package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` workspace。
 - 2026-12-15 第二轮拆分后，前端 store 入口为 `src/store/useAcademyStore.ts`（38 行）+ `src/store/actions/*`；各舞台组件在 `src/components/{slide,flashcard,canvas,mindmap,ink,contextmenu,settings,hub}/`；Rust 大文件拆为 `kernel-tools/src/dispatch_*.rs`、`kernel-runtime/src/turn*.rs` 等同级模块。部分组件已超过 1000 行（如 MathBoardView.tsx），请用 grep/模块地图定位，不要按旧文档行号跳转。
@@ -18,7 +18,7 @@ pnpm build                                                       # tsc + vite bu
 $env:Path = "$env:USERPROFILE\.cargo\bin;$env:Path"
 cd src-tauri
 cargo +stable-x86_64-pc-windows-gnu check --workspace --locked   # 当前通过
-cargo +stable-x86_64-pc-windows-gnu test --workspace --locked    # 165 passed, 2 ignored (Edge TTS 联网测试；1.2.2-alpha)
+cargo +stable-x86_64-pc-windows-gnu test --workspace --locked    # 167 passed, 2 ignored (Edge TTS 联网测试；1.2.3-alpha)
 ```
 
 - 必须用 GNU 工具链（默认 MSVC 缺 `link.exe`；原项目也使用 `x86_64-pc-windows-gnu`）。
@@ -94,6 +94,8 @@ cargo +stable-x86_64-pc-windows-gnu test --workspace --locked    # 165 passed, 2
 - 不要在没有备份/测试的情况下改 `kernel-runtime` 的取消、持久化、预取逻辑。
 
 36. **1.2.2-alpha（详见 HANDOVER §43）**：Windows 生产入口 `guard_low_integrity_launch` 在 WebView2 前探测 `%LOCALAPPDATA%`；Low 工作区 exe 只弹原生说明，不要把 release/target 里的 exe 当可运行交付，需解压到普通 Medium 目录。Canvas 每 Step 新卡上限 6（`MAX_NEW_CANVAS_CARDS_PER_STEP`），导图1节点、数学1~2不变；多卡只 commit 一次成单个 Step，`stage_point_and_say` 同一步可重复给不同 `targetCardId`（前端逐事件移动鲸鱼）。`CanvasCard.manualHeight` 保护手调高度；缩放松手一次落库，根 overflow-visible + 内层裁剪，不能在根加回 overflow-hidden。`useCanvasAutoLayout` settle tick 必须留且用户拖动/缩放取消；`autoLayoutCanvas` 非手动先查实时重叠；无连线三列均衡瀑布流、DAG rank 分列、DOM实测优先。笔记卡只有工具栏1入口，摘录/自测是 `noteCardKinds.ts` 的兼容 kind 子项。Mermaid 用 `flowchartSource.sanitizeMermaidFlowchart` 在解析前 quote 标签，别撤。可选文本/原生输入与 chrome 策略见 DESIGN_SYSTEM §9；选区提问只走 `routeQuestionToCurrentConversation`（Hub默认教务处/普通主对话/Step只 sendStepFollowup），区域便签才 askRegionAndPin。所有交互模式含 `exam_create_paper`：临时检查 `ask_user` 模态不入库，明确出题/小测/总结进共享试题集，分支同样可用；不要只改提示不改 allowed_tools。用户已明确取消 HAP。
+
+37. **1.2.3-alpha 提示词分层 / 滑动条位置（详见 HANDOVER §44，仅源码与测试，未重打发布包）**：`kernel-prompt` 只留跨模式通用原则；`skills_seed.rs` 每模式只写差异与禁止项，不再复制图表/流程图的枚举或示例；格式手册只在 `kernel-tools/src/schemas.rs` 的 `DIAGRAM_GUIDE` 维护一次，工具描述引用它。`stepFlow.ts` 的 `buildMathNextStepPrompt` 只给当前步骤的短指令，绝不拼接 `summarizeMathBoard`/对象目录，实时画板只以本轮 `mathboard_read` 为准。2D 滑动条：拖滑块/glider 改 `value`；拖可见彩色轨道、highline 或名称标签整体移动，松手持久化 `slider.x/y` 且不改值；检查器可编辑位置 X/Y（留空恢复自动）。`engine.ts` 的 `sliderPositionDrag` 与 `dragDirty` 必须分离，轨道/标签自定义拖动阻止 JSXGraph 同时拖动；不要把 `MathBoardSlider.x/y` 退回仅由模型提示指定而 UI 不可移动。
 
 ## 文档与测试
 

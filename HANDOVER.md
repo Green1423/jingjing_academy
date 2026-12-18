@@ -1,7 +1,7 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：1.2.2-alpha（`package.json` / `tauri.conf.json` / Cargo workspace / `Cargo.lock` / Android versionName 1.2.2-alpha / versionCode 1002002 一致；接手基线版本 0.1.11）
-> 生成日期：2026-12-15；最近更新：2026-12-18（§43：**1.2.2-alpha** 多卡单 Step/缩放/自动排版/Mermaid/命题分流/选区提问与 Windows 低完整性防护；§42：1.2.1 多平台构建与已取消的 HarmonyOS 调研留档；§41/§40 重构见内）
+> 当前版本：1.2.3-alpha（`package.json` / `tauri.conf.json` / Cargo workspace / `Cargo.lock` / Android versionName 1.2.3-alpha / versionCode 1002003 一致；**仅源码、测试与文档，尚未重打发布包**，`release/` 中仍是上一版 1.2.2-alpha；接手基线版本 0.1.11）
+> 生成日期：2026-12-15；最近更新：2026-12-18（§44：1.2.3-alpha 分层提示词与可移动 2D 滑动条；§43：1.2.2-alpha 多卡单 Step/缩放/自动排版/Mermaid/命题分流/选区提问与 Windows 低完整性防护；§42：1.2.1 多平台构建与已取消的 HarmonyOS 调研留档）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
 > 依据：源码通读 + 本机实际构建/测试验证；未做真机 UI、Android 安装包和真实模型调用的端到端验证。
@@ -2225,6 +2225,34 @@ audio/
 | Android arm64 APK | `鲸鲸大学堂_1.2.2-alpha_arm64.apk` | 84,159,242 | `DF32F910E7120DBBBF49B0C2DF5114309BFC0C5BDE59B716D62B1FCA97D2EC08` | `pnpm tauri android build --target aarch64 --apk --ci` exit0，release keystore；aapt2：com.jingjing.academy / versionName **1.2.2-alpha** / versionCode **1002002**（>1002001）/ targetSdk37 / native-code 仅 arm64-v8a；apksigner v2 通过、签名 SHA-256 `09:60:97:20:BE:96:FF:6A:3A:99:4D:C6:A7:E5:C3:97:8D:32:2F:3D:D2:93:A6:35:FE:ED:DD:00:C1:82:8C:75`（同 release 证书可覆盖升级）；zip testzip None（691 entries）。唯一 native 库 `lib/arm64-v8a/libjingjing_academy_lib.so` 82,449,816B，ELF machine183=AArch64，保留 `rustpython_vm`/`rustpython` 编译负载与既有 Android RustPython 静态链接架构；构建后 Cargo crate-type 已还原 `["rlib"]`。未安装到平板，亦未用真实模型调用新命题分支。 |
 
 - **证据/限制**：生产构建日志 `.tmp/windows-build-122a-x64.log`、`.tmp/windows-build-122a-arm64.log`、`.tmp/wsl-122a-linux-x64.log`、`.tmp/wsl-122a-linux-arm64.log`、`.tmp/android-build-122a.log`；测试汇总 `.tmp/test-122a-final.log`、`.tmp/build-122a-web.log`、`.tmp/feature-122a-ui.out.txt`、`.tmp/wsl-122a-verify-*.log`。未做真实联网模型回归、各平台实机交互点验，也没有把浏览器模拟 spy 当作真实模型路由实测；本次没有生成或交付任何 HAP，符合用户取消决定。
+
+## 44. 1.2.3-alpha：分层提示词与可移动滑动条（2026-12-18，仅源码，未重打包）
+
+### 44.1 问题与设计原则
+
+- 用户截图中的蓝色长消息不是 Harness 提示词，而是 `buildMathNextStepPrompt` 发出的下一步用户消息：旧版把 `summarizeMathBoard(board).slice(0, 1200)` 拼到固定指令后面，列出全部 15 个对象的长摘要。它既与第一步 `mathboard_read` 要求重复，又会在滑块移动后立刻过时，并浪费大量上下文。
+- 应用提示词按职责分为四层，**不重复**：① `kernel-prompt` 只写跨模式不变的身份、节奏、口播、临时问答/正式命题、工具纪律；② `kernel-vault::skills_seed` 每个模式只写该模式差异、禁止项和特有例外；③ `kernel-tools::schemas` 是参数、字段与格式的唯一手册（`DIAGRAM_GUIDE` 只维护一份 flowchart/chart 围栏规范，由三个 Markdown 写入 schema 共用）；④ 当轮上下文只给短状态/文件目录，操作前用 `mathboard_read` / `stage_read_*` / `read_*` 取权威数据，不把大对象目录塞进用户指令。DeepSeek Harness 自身系统提示词未改。
+- 模式技能仍由 vault 自动注入且 10 个齐全；跨模式行为契约保留在通用核心，所以短模式技能不会丢测试/命题分流等规则。`kernel-prompt` 单元测试锁定通用正文 < 3200 UTF-8 bytes、只出现一次助手身份、保留 1~6 张 / 一次 commit / 120~260 字 / ask_user / exam_create_paper / 分支出题；`kernel-vault::skills_seed::prompt_tests` 锁定每个 SKILL.md < 1500 bytes、总正文紧凑且不再复制图表类型目录。
+
+### 44.2 精简结果与关键落点
+
+- `src/utils/stepFlow.ts`：数学下一步提示压缩为 270 字符（JS `.length`），不再导入 `summarizeMathBoard`，不含对象 id、点/滑动条/多边形列表或“15 个对象”摘要；只含当前题板名、第几步、`mathboard_read` → 1~2 对象小增量 → `stage_point_and_say` → `commit_step`。通用下一步/首步为 79 字符。步骤号由已有 `steps.length + 1` 计算，手动下一步、自动推进、预取共用同一函数。
+- 种子文件 `src-tauri/crates/kernel-vault/src/skills_seed.rs`：旧 22262 bytes（正文中有大段 flowchart/chart/ECharts 枚举和重复工具说明）→ 新 11715 bytes（含新增回归测试），源码缩小 **47.4%**；10 段正文合计 6398 UTF-8 bytes。`teach-general-chat` 只讲回答/单舞台/笔记工具；`teach-canvas-step` 只讲 1~6 卡、逐卡讲解和鲸鱼移动；`teach-math-step` 只讲先读后改、1~2 对象、位置拖动与禁止 CAS；标注/幻灯片/苏格拉底/精读/命题/词卡/管家同样各留差异规则。
+- 工具 schema `src-tauri/crates/kernel-tools/src/schemas.rs`：源码 74648 → 67393 bytes（**−9.7%**）。新增私有 `DIAGRAM_GUIDE`（612 字符）作为唯一图表格式参考，`canvas_upsert_card.markdown`、`markdown_note_upsert`、`markdown_note_upsert.markdown`、`slide_upsert_block` 原先各复制数千字节的节点/类型/数据说明；前三处引用共用指南。`mathboard_upsert` 描述 1790 → 957 字符，保留所有 kind、construct、measure、通用字段、1~2 对象限制，并新增 slider 可选 `x,y`。不删除参数 enum/required，不改变实际图表校验/渲染类型目录（`chartTemplates.ts`、`CHART_CATEGORIES` 原样保留）。
+- `src-tauri/crates/kernel-prompt/src/lib.rs`：删掉长 concat 中重复的逐舞台详细教学脚本和图表目录，只留 6 条通用原则（当前约 2.3 KB）；模式细节由当前唯一 skill + 当前模式工具 schema 提供。源码 16894 → 13399 bytes（−20.7%，含新增长度测试）。身份句保留模型变量 `{{model}}` 插值。
+- 没有改 Harness 本身、没有抓取任何外部提示词；真实模型效果未端到端联网测量，已用静态契约、编译和浏览器行为回归验证。测试证据：`.tmp/check-122b-prompt.log`、`.tmp/test-122b-prompt.log`、`.tmp/prompt-slider-122b.out.txt`、`.tmp/prompt-slider-122b-final.png`。
+
+### 44.3 2D 滑动条移动位置
+
+- `MathBoardSlider` 已有可选 `x/y`（滑轨左端的世界坐标），旧数据缺省由引擎自动排布。`src/utils/mathboard/engine.ts`：`buildSlider` 明确用 `color` 画 6px 的 `baseline`/`highline`；此前 JSXGraph 默认黑色轨道在深色背景几乎不可见，只看到浮动滑块。现在轨道/进度线清晰；函数/坐标引用在移动后按现有 scope 正常重绘。
+- 交互分流：拖圆形滑块/glider → 原有 JSXGraph 拖动，实时改 `value`（引用它的坐标、函数、度量重算）；拖**轨道线、进度线或滑动条名称/数值标签** → 新增 `sliderPositionDrag` 按真实世界坐标位移，整体移动滑轨与滑块，保持宽长和 `value`。整个手势只在松手触发一次 `onChange` 写入 `spec.objects[].{x,y}`（2 位小数），不写值、不进入 `dragDirty`，由现有 undo/持久化/快照机制保存。原先自动定位的滑块首次拖动后变为显式 `x/y`；禁止把轨道拖动混进 glider 的 value 拖动。`handlePointerDown`/`updateSliderPositionDrag`/`finishSliderPositionDrag`、结构键含 slider 的 x/y，所以重建时保持位置；destroy/rebuild 清空手势状态。
+- `src/components/mathboard/MathBoardInspector.tsx`：滑块属性中新增可编辑「位置 X / 位置 Y（留空自动）」字段（`mb-field-slider-x/y`），占位符“自动”，清空删掉可选字段回到默认，输入数值写入同一 `onReplace` 路径；提示同时说明拖滑块改值、拖轨道/标签移动。AI `teach-math-step`/`mathboard_upsert` schema 同步说明滑块可移动，模型仍只需用可选 `x,y` 指定世界坐标。
+- 浏览器真实 Edge+Playwright 回归 `.tmp/prompt-slider-122b.mjs`：15 对象、题板名含公式的提示仅 270 字符且无对象清单；4 条彩色轨道存在；鼠标从主滑轨非滑块位置拖动使显式滑块 (x1,y2) → (x2,y2.6)、value 保持 2；检查器 X 字段显示并改为 -2.5 后落库、value 仍 2；鼠标拖同一滑块使 value 2 → 3.7、x/y 不动；自动定位滑块拖轨道后 x/y = (-5.4,-2.91) 落库且 value 仍 1，依赖函数 `a*x^2` 保留；全程无 pageerror。
+
+### 44.4 本轮验证与边界
+
+- `pnpm exec tsc --noEmit`、`pnpm build` 通过；`cargo check --workspace --locked --tests` 0 warning；`cargo test --workspace --locked` **167 passed / 0 failed / 2 ignored**（原 165 + 核心提示词契约 + 技能紧凑性两测）。三处版本清单与 Cargo.lock 统一 **1.2.3-alpha**，Android versionCode **1002003**；`crate-type` 仍 `["rlib"]`。
+- **未重新打包任何平台**：现有 `release/` 六个可执行包及 `SHA256SUMS-1.2.2-alpha.txt` 是上一版，不含本轮修改；不把 1.2.3-alpha 源码/浏览器验证声称为已发布原生二进制或真实模型实测。保留 §43 的 1.2.2-alpha 构建与 Windows 低完整性说明作为上一版记录。
 
 ## 附录 A：Tauri 命令清单（52 个，`src-tauri/src/lib.rs`）
 
