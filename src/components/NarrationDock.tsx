@@ -34,6 +34,8 @@ export const NarrationDock: React.FC<NarrationDockProps> = ({
   const setNarrationPageAnchor = useAcademyStore((s) => s.setNarrationPageAnchor);
   const stopSpeaking = useAcademyStore((s) => s.stopSpeaking);
   const isTtsSpeaking = useAcademyStore((s) => s.isTtsSpeaking);
+  const autoAdvanceStep = useAcademyStore((s) => s.autoAdvanceStep);
+  const autoAdvanceNarrationPage = useAcademyStore((s) => s.autoAdvanceNarrationPage);
   const narrationRead = useAcademyStore((s) => s.narrationRead);
   const ttsPlayback = useAcademyStore((s) => s.ttsPlayback);
   const focusBeats = useAcademyStore((s) => s.focusBeats);
@@ -112,6 +114,15 @@ export const NarrationDock: React.FC<NarrationDockProps> = ({
       return Math.min(Math.max(0, ttsPlayback.segmentIndex), max);
     });
   }, [playbackMatches, ttsPlayback?.segmentIndex, pages.length]);
+
+  // Timed "自动播放" without synthesized voice (or after TTS falls back to
+  // reading-time mode): follow the controller's page timeline over the exact
+  // same original display pages. Never compete with real audio progress.
+  useEffect(() => {
+    if (!autoAdvanceStep || autoAdvanceNarrationPage === null || playingThisNarration) return;
+    const max = Math.max(0, pages.length - 1);
+    setPageIndex(Math.min(Math.max(0, autoAdvanceNarrationPage), max));
+  }, [autoAdvanceStep, autoAdvanceNarrationPage, playingThisNarration, pages.length]);
 
   const jumpToPage = (next: number) => {
     const max = Math.max(0, pages.length - 1);

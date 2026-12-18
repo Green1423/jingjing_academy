@@ -137,6 +137,8 @@ export interface AcademyStore {
   lessonNextSuggestions: string[];
   autoAdvanceStep: boolean;
   autoAdvanceCountdownSec: number | null;
+  /** Timed auto-play (voice off/fallback) current visible narration page. */
+  autoAdvanceNarrationPage: number | null;
   /** 一键完成全图：临时开关，按现有单步循环自动推进直到本节结束（不持久化）。 */
   autoCompleteSteps: boolean;
   isTtsSpeaking: boolean;
@@ -357,6 +359,7 @@ moveMindmapNode: (nodeId: string, newParentId: string) => boolean;
   setAutoAdvanceStep: (enabled: boolean) => void;
   applyStepCandidate: (update: PrefetchUpdate) => void;
   setAutoAdvanceCountdownSec: (sec: number | null) => void;
+  setAutoAdvanceNarrationPage: (pageIndex: number | null) => void;
   setAutoCompleteSteps: (enabled: boolean, options?: { silent?: boolean }) => void;
   transcribeWav: (wav: Uint8Array) => Promise<string | null>;
   compactNow: () => Promise<void>;

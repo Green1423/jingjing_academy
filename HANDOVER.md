@@ -2410,4 +2410,31 @@ audio/
 
 ---
 
+## 50. 1.2.7-alpha：自动播放翻页、一键全图容错、标签排版稳定（2026-12-18）
+
+### 50.1 自动播放翻页：两条驱动严格分工
+
+- 复现/缺失：底部三角「自动播放」(`autoAdvanceStep`) 在语音开关关闭（默认）或 TTS 不可用回退时只按 `estimateNarrationMs` 倒计时并在总时长后换 Step，讲稿栏 `NarrationDock` 的 `pageIndex` 只由 `ttsPlayback.segmentIndex` 驱动，所以定时自动播放期间停在第一页直到下一 Step。真实 TTS 成功路径原本能翻页，单独音频测试 `.tmp/feedback-127-autoplay-pages.mjs` 仍通过。
+- 新增 store `autoAdvanceNarrationPage: number|null` + `setAutoAdvanceNarrationPage`（`types.ts`/`initialState.ts`/`stepActions.ts`）。`StepAutoController.startTextCountdown(totalMs, syncVisiblePages=true)` 在语音关闭/回退的计时分支使用与 `NarrationDock` 相同的原始 show pages（优先匹配 source 的 ready 原文页，否则 beats→normalize→96 字分页）；按每页 `estimateNarrationMs(page)` 的成本归一化到总 `totalMs`，生成页码边界，每 400ms tick 和结束点更新当前页。1200ms 的「TTS 自然播完后的呼吸间隔」传 `false`，不重复驱动/回退。清理、条件不满足、关闭自动推进/换 Step 时清空页码。`NarrationDock` 在 `autoAdvanceStep && autoAdvanceNarrationPage!==null && !playingThisNarration` 时同步页码，实际 TTS 仍由 `ttsPlayback.segmentIndex` 权威。
+- 回归 `.tmp/feedback-127-autoplay-timer.mjs`：三页原讲稿、语音关闭、估算总时长3500ms；实测 0→1→2，DOM `1 / 3 → 2 / 3 → 3 / 3` 与原文一/二/三同步、`synth=[]`、倒计时运行、到点自动调用下一步且 `requireStepCommit=true`、计时页码清空。`.tmp/feedback-127-autoplay-pages.mjs` 继续证明 TTS 真音频三段结束时界面1/3→2/3→3/3且仅合成口语页。
+
+### 50.2 一键完成全图：瞬时失败自动续跑、有界停止
+
+- 复现：`StepAutoController` 的 autoLoop phase=`awaiting`，若一轮在 isRunning/isThinking 都清除后 `doc.steps.length <= baselineSteps`（模型只输出文字/未 commit_step被事务护栏回滚、流中断或错误），以前立即 `stopLoop('本轮未产出新的 Step…')`。真实模型有概率漏提交，表现就是一键全图偶发中断。`.tmp/feedback-127-autocomplete.mjs` 用异步 Channel mock 注入第一轮失败（无 step-committed、TurnFinished完成），旧代码 calls=1/auto 停止；修复后 calls=3 自动经 Step2 到 Final Step3。
+- `autoLoopRef` 增加 `consecutiveMisses`/`retrying`；有界常量 `MAX_AUTO_COMPLETE_MISSES=3`（初试 + 最多3次重试）。缺新 Step 时累计 miss，`600*miss`ms 定时递增 `autoRetryNonce` 重跑同一真实单步 `sendPrompt(requireStepCommit=true)`，期间保持 `autoCompleteSteps` 开关与用户 Stop 权限；任一 Step 成功将 misses 清零，耗尽4次尝试才 `stopLoop` 并中文提示。手动停止/完成/切换会话或舞台/交互 pending/组件卸载均清定时器与计数；不自动回答交互、不绕过单卡/单节点护栏。
+- 回归：正常路径 813ms 自动完成 `[1,2,3]`，final=true、completed=true、auto=false；`AUTO_FAIL=1` 路径 calls=4、steps停留1、auto=false、toast「连续 4 次未产出新的 Step，已停止…」，总耗时约3.9s符合600+1200+1800退避。
+
+### 50.3 数学标签：原生基线 + 像素位移；自动滑块锚点固化
+
+- 探针 `.tmp/feedback-127-label-probe.mjs` 实测缺陷：JSXGraph 原生标签排版偏移 point=[8,8]、segment/circle/slider text=[10,10]。旧 `registerLabel` 仅给 point 基[8,8]，其余按[0,0]；首拖覆盖原生布局，造成线段鼠标(+24,+14)实际(+14,+24)、圆(-18,+12)实际(-28,+22)。滑块文字是 standalone Text，其 `offset` 属性不参与绘制，旧保存 [20,16] 但 DOM 不动；清空/属性编辑非结构更改也不会即时重绘。
+- `engine.ts`：`registerLabel` 在应用存储偏移前读取 `labelEl.evalVisProp('offset')` 原生基线，记录 `{base,appliedOffset}`。几何标签按 `base+[dx,-dy]` 写 native offset并 `fullUpdate`；standalone Text(滑块名) 用 `rendNode.style.translate = "${dx}px ${dy}px"`（清零时 `''`）。`setSpec` 同结构键时 `syncLabelOffsets` 立即按持久化值重绘或还原，不再只改 JSON 不重排；inspector恢复时原生 offset回到[8/10]。`computeStructuralKey` 排除纯展示 `labelOffset`，拖动/编辑标签不再触发整板重建。
+- 自动滑块位置：`buildSlider` 对缺失 x/y 的滑块用当时 fit 后 viewport 计算 x/y 后立即写回 `this.spec.objects` 并标记 materialized；首次 constructor/重建通过 onChange 把坐标固化进工作稿，之后主题/工具等重建沿用，不再把锚点随当前视口改放。滑块 label 平移是固定屏幕像素，随轨道/相机锚点移动但保持相对排版。
+- 回归 `.tmp/feedback-127-label-layout.mjs`：2D 点/线段/圆/滑块依次拖动均实际位移==指针位移（误差≤1.5px），存 `[40,22]/[24,14]/[-18,12]/[20,16]`；点坐标变化时标签 DOM 位移==原生锚点 scr 位移；viewport 缩放、容器 1440→1660 响应式重拟合、主题 CSS 变量触发真实重建后仍一致且滑块 `translate` 不变；自动滑块 x/y 已写入工作稿。选中滑块，属性面板 X `20→88` 立即移动+68px，Y不变；还原立即回 native `translate=''`、offset[10,10]、存储 labelOffset 移除。旧 `.tmp/feedback-126-label-regression-127.mjs` 2D点/3D点拖(55,-32)及持久化/滑块属性编辑/还原也全通过；3D render仍为投影锚点+像素偏移，未改变相机/坐标。
+
+### 50.4 版本与最终产物
+
+- 版本统一 **1.2.7-alpha / Android versionCode 1002007**。本版只改前端组件/store/engine与文档；Rust 逻辑沿用1.2.6事务护栏，`cargo +stable-x86_64-pc-windows-gnu test --workspace --locked` 重新验证 **174 passed / 0 failed / 2 ignored**；`pnpm build`/`tsc --noEmit` exit0。最终六平台严格顺序重新构建（避免并行Vite清dist互踩）：x64 zip 19,903,669B、ARM64 zip 15,653,245B、APK 85,232,330B、amd64 DEB 18,610,236B、x86_64 RPM 18,614,604B、arm64 DEB 18,830,918B。解包核对 Windows x64/ARM64 PE ProductVersion=FileVersion=1.2.7-alpha（exe分别51,144,920/34,161,664B，透明新icon提取成功）；DEB amd64/arm64 包名jingjing-academy Version1.2.7-alpha 架构正确，RPM元数据jingjing-academy 1.2.7~alpha-1.x86_64；aapt `com.jingjing.academy versionCode1002007 versionName1.2.7-alpha`，apksigner exit0且证书SHA-256 `09609720be96ff6a3a994dc6a7e5c3978d322f3dd293a635feeddd00c1828c75`同旧版可覆盖。`src-tauri/Cargo.toml crate-type=["rlib"]`已还原。最终清单 `release/SHA256SUMS-1.2.7-alpha.txt`、证据 `.tmp/final-validation-127.txt`，确认测试/构建日志 `.tmp/test-127.log`、`.tmp/build-final-127.log`、`.tmp/feedback-127-*.out.txt`。授权 Pad 在本轮开始时已离线(adb devices空)，未冒称本版实机测试；自动化使用真实生产 store/React/JSXGraph/Edge 渲染+确定性 mock媒体与事件。
+
+---
+
 *本文档由接手时的代码阅读与构建验证整理；环境相关（沙箱、工具链）说明只针对本次会话机器。*

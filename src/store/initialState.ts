@@ -102,6 +102,7 @@ export const createInitialState = (): AcademyStoreState => ({
   // legacy localStorage true value without a visible way to stop it.
   autoAdvanceStep: false,
   autoAdvanceCountdownSec: null,
+  autoAdvanceNarrationPage: null,
   autoCompleteSteps: false,
   isTtsSpeaking: false,
   lessonNarrationPending: false,

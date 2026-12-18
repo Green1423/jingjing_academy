@@ -147,9 +147,15 @@ export class MathBoardEngine implements MathBoardHandle {
   private focusId: string | null;
   private snapEnabled: boolean;
   private structuralKey = '';
+  private sliderDefaultsMaterialized = false;
   private elements = new Map<string, JxgElement>();
   private sliderEls = new Map<string, JxgElement>();
-  private labelEls = new Map<string, { el: any; node: Element; base: [number, number] }>();
+  private labelEls = new Map<string, {
+    el: any;
+    node: Element;
+    base: [number, number];
+    appliedOffset: [number, number];
+  }>();
   private labelDrag: {
     id: string;
     startClient: { x: number; y: number };
@@ -371,12 +377,44 @@ export class MathBoardEngine implements MathBoardHandle {
     const label = this.labelEls.get(id);
     if (!label || !this.board) return;
     try {
+      if (label.el.elType === 'text') {
+        // JSXGraph slider names are standalone Text objects, not anchor-bound
+        // Labels. Their `offset` attribute is ignored by the renderer (and
+        // forcing updates does not move them). A pixel translation on the text
+        // node keeps the manual layout stable while the rail/value moves or
+        // the viewport scales; clearing it restores native placement.
+        const node = label.el.rendNode as HTMLElement | undefined;
+        if (node?.style) {
+          node.style.translate = offset[0] === 0 && offset[1] === 0
+            ? ''
+            : `${offset[0]}px ${offset[1]}px`;
+          label.appliedOffset = [offset[0], offset[1]];
+          this.board.update?.();
+        }
+        return;
+      }
       // JSXGraph's label offset uses screen X right but Y upward. Stored and
       // inspector labelOffset values are ordinary screen pixels (Y down), so
       // invert only the engine's native Y coordinate when painting.
       label.el.setAttribute({ offset: [label.base[0] + offset[0], label.base[1] - offset[1]] });
+      label.appliedOffset = [offset[0], offset[1]];
+      // Force the anchor-bound label's own full update so its painted
+      // transform matches the persisted manual offset immediately.
+      label.el.fullUpdate?.();
       this.board.update?.();
     } catch { /* label keeps last painted position */ }
+  }
+
+  /** Reapply persisted manual offsets without rebuilding the geometry. */
+  private syncLabelOffsets(): void {
+    if (!this.board) return;
+    for (const [id, label] of this.labelEls) {
+      const stored = this.spec.objects.find((o) => o.id === id)?.labelOffset;
+      const dx = stored?.[0] ?? 0;
+      const dy = stored?.[1] ?? 0;
+      if (dx === label.appliedOffset[0] && dy === label.appliedOffset[1]) continue;
+      this.applyLabelDragOffset(id, [dx, dy]);
+    }
   }
 
   private updateLabelDrag(point: { x: number; y: number }): void {
@@ -454,6 +492,14 @@ export class MathBoardEngine implements MathBoardHandle {
     this.boardEl.style.cssText = 'position:relative;width:100%;height:100%;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;';
     host.appendChild(this.boardEl);
     this.buildBoard(true);
+    if (this.sliderDefaultsMaterialized) {
+      this.sliderDefaultsMaterialized = false;
+      // Persist the auto-placed slider coordinates once. Otherwise every later
+      // rebuild (theme/tool change, label edit, resize) re-derives placement
+      // from the then-current viewport and shifts the picture/labels.
+      const notify = this.opts.onChange;
+      queueMicrotask(() => { if (!this.destroyed) notify?.(this.spec); });
+    }
     this.observeSize();
     try {
       this.themeObserver = new MutationObserver(() => {
@@ -485,8 +531,10 @@ export class MathBoardEngine implements MathBoardHandle {
     const nextKey = this.computeStructuralKey(spec);
     if (nextKey !== this.structuralKey) {
       this.spec = spec;
-      this.rebuild();
-      if (!sameRanges(spec.viewport, this.spec.viewport)) this.opts.onChange?.(this.spec);
+      const materializedSliderDefaults = this.rebuild();
+      if (materializedSliderDefaults || !sameRanges(spec.viewport, this.spec.viewport)) {
+        this.opts.onChange?.(this.spec);
+      }
       return;
     }
     const prevViewport = this.spec.viewport;
@@ -499,6 +547,11 @@ export class MathBoardEngine implements MathBoardHandle {
       ? spec
       : { ...spec, viewport: fittedViewport };
     this.spec = fittedSpec;
+    // Inspector/undo/reset changes can remove or edit `labelOffset` without
+    // changing the geometry's structural key. Re-paint every existing label from
+    // its native anchor offset so a cleared offset truly returns to native
+    // placement, and edited values take effect immediately.
+    this.syncLabelOffsets();
     this.syncLiveValues();
     if (!sameRanges(spec.viewport, fittedViewport)) this.opts.onChange?.(fittedSpec);
     if (fittedSpec.viewport && (!prevViewport || !sameRanges(fittedSpec.viewport, prevViewport) || fittedSpec.viewport.showGrid !== prevViewport.showGrid || fittedSpec.viewport.showAxes !== prevViewport.showAxes)) {
@@ -858,9 +911,12 @@ export class MathBoardEngine implements MathBoardHandle {
   private computeStructuralKey(spec: MathBoardSpec): string {
     const sliderNames = new Set(spec.objects.filter((o): o is MathBoardSlider => o.kind === 'slider').map((o) => o.name));
     const objects = spec.objects.map((o) => {
-      if (o.kind === 'slider') return { ...o, value: 0 };
-      if (isFreeDraggablePoint(o, sliderNames)) return { ...o, x: '#', y: '#' };
-      return o;
+      // labelOffset is presentational only. Changing/resetting a label must not
+      // rebuild geometry or re-derive any auto-placed anchors.
+      const { labelOffset: _labelOffset, ...geometry } = o;
+      if (geometry.kind === 'slider') return { ...geometry, value: 0 };
+      if (isFreeDraggablePoint(geometry, sliderNames)) return { ...geometry, x: '#', y: '#' };
+      return geometry;
     });
     return JSON.stringify({
       objects,
@@ -872,14 +928,16 @@ export class MathBoardEngine implements MathBoardHandle {
     });
   }
 
-  private rebuild(): void {
-    if (this.destroyed) return;
+  private rebuild(): boolean {
+    if (this.destroyed) return false;
     let preserved: MathBoardViewport | null = null;
     if (this.board) preserved = viewportFromBoard(this.board, this.spec.viewport);
     this.boardEl.querySelectorAll('svg').forEach((n) => n.remove());
     this.freeBoard();
     this.structuralKey = this.computeStructuralKey(this.spec);
+    this.sliderDefaultsMaterialized = false;
     this.buildBoard(false, preserved);
+    return this.sliderDefaultsMaterialized;
   }
 
   private buildBoard(initial: boolean, preserved?: MathBoardViewport | null): void {
@@ -1066,11 +1124,19 @@ export class MathBoardEngine implements MathBoardHandle {
     const node = labelEl?.rendNode;
     if (!el || !(node instanceof Element)) return;
     const obj = this.spec.objects.find((o) => o.id === id);
-    const base: [number, number] = obj?.kind === 'point' ? [8, 8] : [0, 0];
-    this.labelEls.set(id, { el: labelEl, node, base });
+    // Capture the native anchor offset BEFORE applying a persisted drag. It
+    // differs by geometry kind (point [8,8], line/circle/slider [10,10]).
+    // Stored labelOffset is only the user's screen-pixel displacement from
+    // this native layout, never an absolute replacement for it.
+    const native = labelEl.evalVisProp?.('offset') ?? labelEl.visProp?.offset;
+    const base: [number, number] = [
+      Number.isFinite(Number(native?.[0])) ? Number(native[0]) : 0,
+      Number.isFinite(Number(native?.[1])) ? Number(native[1]) : 0,
+    ];
+    this.labelEls.set(id, { el: labelEl, node, base, appliedOffset: [0, 0] });
     const stored = obj?.labelOffset;
-    if (stored && (stored[0] !== 0 || stored[1] !== 0)) {
-      this.applyLabelDragOffset(id, stored);
+    if (stored) {
+      this.applyLabelDragOffset(id, [stored[0] ?? 0, stored[1] ?? 0]);
     }
   }
 
@@ -1078,8 +1144,19 @@ export class MathBoardEngine implements MathBoardHandle {
     const board = this.board;
     const vp = this.spec.viewport;
     const index = Math.max(0, this.spec.objects.filter((o) => o.kind === 'slider').findIndex((o) => o.id === obj.id));
-    const x = Number.isFinite(obj.x) ? Number(obj.x) : vp.xMin + Math.min(1, (vp.xMax - vp.xMin) * 0.08) + 0.6;
-    const y = Number.isFinite(obj.y) ? Number(obj.y) : vp.yMin + 0.9 + index * 0.85;
+    const hasX = Number.isFinite(obj.x);
+    const hasY = Number.isFinite(obj.y);
+    const x = hasX ? Number(obj.x) : vp.xMin + Math.min(1, (vp.xMax - vp.xMin) * 0.08) + 0.6;
+    const y = hasY ? Number(obj.y) : vp.yMin + 0.9 + index * 0.85;
+    if (!hasX || !hasY) {
+      // Auto-placement is chosen once on first paint and becomes part of the
+      // working spec. It must never be recomputed from a zoomed/fitted viewport.
+      this.spec = {
+        ...this.spec,
+        objects: this.spec.objects.map((o) => (o.id === obj.id ? { ...o, x, y } : o)),
+      };
+      this.sliderDefaultsMaterialized = true;
+    }
     const width = Math.min(2.4, Math.max(0.8, (vp.xMax - vp.xMin) * 0.22));
     const attrs = {
       name: obj.label?.trim() || obj.name,

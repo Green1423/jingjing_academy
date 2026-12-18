@@ -1,8 +1,14 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { estimateNarrationMs } from '@/utils/audio';
 import { slideReadiness } from '@/utils/slideReadiness';
-import { narrationBeatsFromFocus, narrationBeatsSource } from '@/utils/narration';
+import {
+  narrationBeatsFromFocus,
+  narrationBeatsSource,
+  normalizeCompanionRichText,
+  splitNarrationSegments,
+} from '@/utils/narration';
+import { NARRATION_TTS_SEGMENT_MAX_CHARS } from '@/utils/ttsReadScript';
 import type { PrefetchUpdate } from '@/types/prefetch';
 import * as api from '@/api/kernel';
 import {
@@ -58,11 +64,19 @@ export const StepAutoController: React.FC = () => {
   const prevAutoAdvanceRef = useRef(false);
   const prefetchKeyRef = useRef<string>('');
   const autoLoopRef = useRef<{
-    phase: 'idle' | 'awaiting';
+    phase: 'idle' | 'awaiting' | 'retrying';
     baselineSteps: number;
     sessionId: string | null;
     stage: string | null;
-  }>({ phase: 'idle', baselineSteps: 0, sessionId: null, stage: null });
+    consecutiveMisses: number;
+  }>({ phase: 'idle', baselineSteps: 0, sessionId: null, stage: null, consecutiveMisses: 0 });
+  // A one-click turn can occasionally finish without a committed snapshot
+  // (prose-only reply, transient error, or an interrupted stream). The backend
+  // transaction safely discarded that attempt. Treat it as transient and retry
+  // with bounded exponential backoff instead of aborting the whole graph run.
+  const MAX_AUTO_COMPLETE_MISSES = 3;
+  const [autoRetryNonce, setAutoRetryNonce] = useState(0);
+  const autoRetryTimerRef = useRef<number | null>(null);
 
   // The prefetch job is a silent writer. It only tells the UI that a complete
   // next Step is ready (metadata, never reasoning/tools/prose) so the Step bar
@@ -150,6 +164,7 @@ export const StepAutoController: React.FC = () => {
       activeSessionIsBranch
     ) {
       setAutoAdvanceCountdownSec(null);
+      useAcademyStore.getState().setAutoAdvanceNarrationPage(null);
       return;
     }
 
@@ -177,12 +192,14 @@ export const StepAutoController: React.FC = () => {
 
     if (!shouldSpeak && !shouldAutoAdvance) {
       setAutoAdvanceCountdownSec(null);
+      useAcademyStore.getState().setAutoAdvanceNarrationPage(null);
       return;
     }
 
     let cancelled = false;
     let countdownTimer: number | null = null;
     let advanceTimer: number | null = null;
+    useAcademyStore.getState().setAutoAdvanceNarrationPage(null);
 
     const triggerNextStep = () => {
       if (cancelled) return;
@@ -221,16 +238,52 @@ export const StepAutoController: React.FC = () => {
       }
     };
 
-    const startTextCountdown = (totalMs: number) => {
+    const startTextCountdown = (totalMs: number, syncVisiblePages = true) => {
       if (cancelled || !shouldAutoAdvance) return;
+      if (!syncVisiblePages) {
+        useAcademyStore.getState().setAutoAdvanceNarrationPage(null);
+      }
+      // Voice-off auto-play (and TTS-unavailable fallback) advances by the same
+      // reading-time estimate as the Step countdown. Turn the displayed script
+      // pages along that timeline using identical raw pages/segmentation;
+      // actual TTS playback, when available, remains authoritative instead.
+      const read = useAcademyStore.getState().narrationRead;
+      const pageTexts =
+        read?.ready && read.source === narrationSource
+          ? read.pages.map((page) => page.text)
+          : narrationBeats.flatMap((beat) =>
+              splitNarrationSegments(
+                normalizeCompanionRichText(beat.bubble),
+                NARRATION_TTS_SEGMENT_MAX_CHARS,
+              ),
+            );
+      const pageCosts = pageTexts.map((text) => Math.max(1, estimateNarrationMs(text)));
+      const totalPageCost = pageCosts.reduce((sum, cost) => sum + cost, 0) || 1;
+      const pageBoundaries: number[] = [];
+      let cumulativeCost = 0;
+      for (const cost of pageCosts) {
+        cumulativeCost += cost;
+        pageBoundaries.push((totalMs * cumulativeCost) / totalPageCost);
+      }
+      const startedAt = Date.now();
+      const paintTimedPage = () => {
+        if (cancelled || !syncVisiblePages || pageBoundaries.length === 0) return;
+        const elapsed = Date.now() - startedAt;
+        let page = 0;
+        while (page < pageBoundaries.length - 1 && elapsed >= pageBoundaries[page]) page += 1;
+        useAcademyStore.getState().setAutoAdvanceNarrationPage(page);
+      };
+      if (syncVisiblePages) paintTimedPage();
       const targetAt = Date.now() + totalMs;
       setAutoAdvanceCountdownSec(Math.max(1, Math.ceil(totalMs / 1000)));
       countdownTimer = window.setInterval(() => {
         if (cancelled) return;
+        paintTimedPage();
         const left = Math.max(0, Math.ceil((targetAt - Date.now()) / 1000));
         setAutoAdvanceCountdownSec(left > 0 ? left : null);
       }, 400);
       advanceTimer = window.setTimeout(() => {
+        paintTimedPage();
         if (countdownTimer !== null) {
           window.clearInterval(countdownTimer);
           countdownTimer = null;
@@ -257,7 +310,7 @@ export const StepAutoController: React.FC = () => {
         if (shouldAutoAdvance) {
           if (playedNaturally) {
             // Brief natural breathing pause after TTS finishes, then advance
-            startTextCountdown(1200);
+            startTextCountdown(1200, false);
           } else {
             // TTS failed/unavailable -> gracefully fall back to text-duration estimation
             startTextCountdown(estimateNarrationMs(plainNarration));
@@ -278,6 +331,7 @@ export const StepAutoController: React.FC = () => {
       if (countdownTimer !== null) window.clearInterval(countdownTimer);
       if (advanceTimer !== null) window.clearTimeout(advanceTimer);
       setAutoAdvanceCountdownSec(null);
+      useAcademyStore.getState().setAutoAdvanceNarrationPage(null);
     };
   }, [
     viewMode,
@@ -314,6 +368,11 @@ export const StepAutoController: React.FC = () => {
       loop.baselineSteps = 0;
       loop.sessionId = null;
       loop.stage = null;
+      loop.consecutiveMisses = 0;
+      if (autoRetryTimerRef.current !== null) {
+        window.clearTimeout(autoRetryTimerRef.current);
+        autoRetryTimerRef.current = null;
+      }
       return;
     }
 
@@ -323,6 +382,11 @@ export const StepAutoController: React.FC = () => {
       loop.baselineSteps = 0;
       loop.sessionId = null;
       loop.stage = null;
+      loop.consecutiveMisses = 0;
+      if (autoRetryTimerRef.current !== null) {
+        window.clearTimeout(autoRetryTimerRef.current);
+        autoRetryTimerRef.current = null;
+      }
       st.setAutoCompleteSteps(false, { silent: true });
       if (message) st.showToast(message);
     };
@@ -362,9 +426,21 @@ export const StepAutoController: React.FC = () => {
     if (loop.phase === 'awaiting') {
       if (live.doc.steps.length > loop.baselineSteps) {
         loop.phase = 'idle';
+        loop.consecutiveMisses = 0;
       } else {
-        // The turn finished (success/error/abort) without a new Step: never retry blindly.
-        stopLoop('本轮未产出新的 Step，已停止「一键完成全图」');
+        loop.consecutiveMisses += 1;
+        if (loop.consecutiveMisses > MAX_AUTO_COMPLETE_MISSES) {
+          stopLoop(`连续 ${MAX_AUTO_COMPLETE_MISSES + 1} 次未产出新的 Step，已停止「一键完成全图」`);
+          return;
+        }
+        loop.phase = 'retrying';
+        const delayMs = 600 * loop.consecutiveMisses;
+        if (autoRetryTimerRef.current === null) {
+          autoRetryTimerRef.current = window.setTimeout(() => {
+            autoRetryTimerRef.current = null;
+            setAutoRetryNonce((value) => value + 1);
+          }, delayMs);
+        }
         return;
       }
     }
@@ -387,6 +463,7 @@ export const StepAutoController: React.FC = () => {
     );
   }, [
     autoCompleteSteps,
+    autoRetryNonce,
     viewMode,
     stepMode,
     activeSessionId,
@@ -485,6 +562,10 @@ export const StepAutoController: React.FC = () => {
   // If the controller unmounts (leaving the session, flashcard stage, …) never leave a stale flag.
   useEffect(
     () => () => {
+      if (autoRetryTimerRef.current !== null) {
+        window.clearTimeout(autoRetryTimerRef.current);
+        autoRetryTimerRef.current = null;
+      }
       const live = useAcademyStore.getState();
       if (live.autoCompleteSteps) live.setAutoCompleteSteps(false, { silent: true });
     },

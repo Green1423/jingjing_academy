@@ -19,6 +19,7 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
   | 'setAutoAdvanceStep'
   | 'applyStepCandidate'
   | 'setAutoAdvanceCountdownSec'
+  | 'setAutoAdvanceNarrationPage'
   | 'setAutoCompleteSteps'
   | 'enterStepMode'
   | 'exitStepMode'
@@ -82,7 +83,7 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
     }
     set({
       autoAdvanceStep: enabled,
-      ...(enabled ? {} : { autoAdvanceCountdownSec: null }),
+      ...(enabled ? {} : { autoAdvanceCountdownSec: null, autoAdvanceNarrationPage: null }),
     });
     get().showToast(
       enabled
@@ -92,6 +93,7 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
   },
 
   setAutoAdvanceCountdownSec: (autoAdvanceCountdownSec) => set({ autoAdvanceCountdownSec }),
+  setAutoAdvanceNarrationPage: (autoAdvanceNarrationPage) => set({ autoAdvanceNarrationPage }),
 
   /**
    * 「一键完成全图」开关：仅画布 / 导图 Step 模式可用。
