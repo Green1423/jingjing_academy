@@ -1,6 +1,12 @@
-# 鲸鲸大学堂（Jingjing Academy）1.2.0
+# 鲸鲸大学堂（Jingjing Academy）1.2.1
 
 AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel + Material Design 3。支持笔记本/资料精读、自由画布、思维导图、数学画板（2D JSXGraph + 3D SVG）、Slide 分镜、闪卡、Step 单步讲解与小鲸鱼助教语音。
+
+## 1.2.1 维护版（2026-12-18，多平台打包）
+
+- 功能基线：§40 数学画板 2D/3D 去重与 **3D 代数区输入**；§41 全仓库前后端共享抽象（图表 fence、文件名、试题显示、导图遍历、HTTP 重试分类、工作区路径围栏等）。
+- 已产出：Windows x64/arm64 portable zip、Linux x64 DEB+RPM、Linux arm64 DEB、Android arm64 APK（versionName 1.2.1/versionCode 1002001，仍捆绑 RustPython）。哈希、校验与构建方法见 [HANDOVER.md](./HANDOVER.md) §42；产物校验清单 `release/SHA256SUMS-1.2.1.txt`。
+- **HarmonyOS/OpenHarmony arm64 HAP 未交付**：官方 Tauri 无 OHOS 目标，社区 fork 尚需移植插件；尤其用户要求与 Android 一样捆绑 Python，而当前 RustPython 嵌入实现与桥接是 Android-only。没有用不含 Python 的网页壳冒充，详见 HANDOVER §42.3。
 
 ## 1.2.0 正式版重点（全面审计 / 多文件数据安全 / 性能与动效收口）
 
@@ -14,14 +20,14 @@ AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel
 - **3D 画板补齐向量与参数滑动条**：3D 工具面板新增「向量」（`vector3d`，从原点出发、x/y/z 分量支持 mathjs 表达式）与「滑动条」（`slider3d`，可命名、编辑范围/步长/当前值，画布左下角有常驻浮动滑条）。点坐标、向量分量、几何尺寸与 `z=f(x,y)` 曲面都共享参数 scope，拖动滑动条实时重算投影/渲染；3D 代数列表与对象编辑器均支持新对象，`validateMathBoard3DScene` 无错误。
 - **版本定稿**：统一 `1.2.0`，Android versionCode `1002000`（高于 1.1.5-alpha 的 1001006，可与同签名旧 release 覆盖升级）；交付 Windows x64 portable zip、Android arm64 APK、Linux arm64 deb。已知边界、完整审计发现与逐项测试见 [HANDOVER.md](./HANDOVER.md) §39。
 
-## 1.2.0 后主线重构（2026-12-18，源码已提交；未重新打三平台发布包）
+## 1.2.0 后主线重构（已纳入 1.2.1）
 
 - **2D/3D 共享层抽离（避免重复造轮子）**：`utils/mathboard/scalarExpr.ts` 统一表达式规范化、mathjs AST 符号收集、标量校验/求值；新增 `expressionSyntax.ts`（括号/顶层逗号/标识符）与 `vectorExpressions.ts`（**任意维**向量线性组合 AST：2D 2 分量、3D 3 分量共用，不再各写一套）。`themeTokens.ts` 统一 M3 颜色读取/alpha 计算；`objectId.ts` 统一随机唯一 ID。组件层 `MathBoardFieldControls`（DraftField/ToggleChip/FieldLabel）由 2D/3D 共用；`MathBoardAlgebraInput` 是两板共用的代数输入组件；`AlgebraObjectRow` 共用行骨架/颜色/可见性/删除按钮，2D/3D 只传公式文本、图标/徽标和 test/data hooks。
 - **3D 代数区现在有输入框**：`utils/mathboard3d/algebraInput.ts` 支持 `P=(a,b,2)` / `point(...)` 点、`v=(a,b,1)` / `vector(...)` 向量、`w=2u-3v` 三维向量线性组合、`a=2*b+1` 参数滑动条（更新已有滑条或新建）、`z=a*x^2+b*y` / `f(x,y)=...` 曲面。缺失标量参数自动生成 slider3d 并与主对象一起一次提交、一次撤销；点/向量同名更新，错误保留草稿并显示原因。`MathBoard3DView` 走同一 `CommitScene`，共享 `MathBoardAlgebraInput`（testids `mb3d-equation-*`），`MathBoard3DPanels` 用分组不限的 3D 代数列表并展示自动滑条。
 - **审计中顺带修复**：mathjs 会把未加 scope 的 `b/m/t` 解析成 Unit，`Unit.toNumber()` 返回 0；共享 `compileScalarExpression` 现在拒绝 Unit 结果，3D 代数列表不再把参数 `b` 显示成 `0`，验证也会正确报告缺失变量。2D `normalizeMathBoardEquationInput` 与 `normalizeMathNotation` 合并，3D 编辑器表达式也获得 Unicode 上标/根号/× 规范化。
-- **保留独立的部分**：2D JSXGraph 交互引擎、3D 投影/SVG 渲染器和各自的几何对象/依赖/schema 归一化仍按维度分开（数据形状、交互/依赖语义不同，强行合类型反而增加条件分支）；未改 Rust 后端、未改版本号，上一节 1.2.0 发布产物仍对应提交 `36b59ca`。
+- **保留独立的部分**：2D JSXGraph 交互引擎、3D 投影/SVG 渲染器和各自的几何对象/依赖/schema 归一化仍按维度分开（数据形状、交互/依赖语义不同，强行合类型反而增加条件分支）；该轮重构未改 Rust 后端与版本号，后续统一升为 1.2.1 并重打发布包；1.2.0 历史构建见 HANDOVER §39.6，本轮 release/ 只保留 1.2.1 新产物。
 
-## 全仓库总体抽象审计（2026-12-18，源码主线；未重新打发布包）
+## 全仓库总体抽象审计（已纳入 1.2.1）
 
 - **图表 Markdown fence 唯一序列化**：新增 `utils/chartMarkdown.ts` 的 `serializeChartFence(spec)`，模板、图表构造器预览、Canvas 图表卡、笔记插入、Slide 图表统一走它；字节格式仍是两空格 JSON、末尾无换行。
 - **文件名清理统一但有策略**：新增 `utils/fileName.ts`（`sanitizeFileBaseName` / `ensureMarkdownExtension`），收口 stage/笔记/数学画板插入/下载/笔记本导出等 7 处分散正则；各入口原有长度、fallback、替换字符、空白处理保留。试题类型标签/作答显示抽到 `examCollection.ts`；导图纯遍历抽到 `utils/mindmapTree.ts`；`socratic.ts` 两个入口共用单题归一化。

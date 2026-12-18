@@ -1,7 +1,7 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：1.2.0（`package.json` / `tauri.conf.json` / Cargo workspace / `Cargo.lock` / Android versionName 1.2.0 / versionCode 1002000 一致；接手基线版本 0.1.11）
-> 生成日期：2026-12-15；最近更新：2026-12-17（§39：1.2.0 正式版全面审计、多文件数据安全、讲解态边界、mathjs 代数表达式与 3D 向量/滑动条；§38：1.1.5-alpha 导图讲解坞、编辑同步 Step、文件删除与全局动效）
+> 当前版本：1.2.1（`package.json` / `tauri.conf.json` / Cargo workspace / `Cargo.lock` / Android versionName 1.2.1 / versionCode 1002001 一致；接手基线版本 0.1.11）
+> 生成日期：2026-12-15；最近更新：2026-12-18（§42：1.2.1 多平台构建与 HarmonyOS 可行性结论；§41：全仓库抽象审计；§40：数学画板 2D/3D 去重与 3D 代数输入；§39：1.2.0 正式版）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
 > 依据：源码通读 + 本机实际构建/测试验证；未做真机 UI、Android 安装包和真实模型调用的端到端验证。
@@ -2143,6 +2143,37 @@ audio/
 - 新 `.tmp/overall-refactor-check.mjs`：**69 个纯函数断言全过**。包括 chart fence 字节精确、模板/Slide delegate、文件名 helper 对 11 组输入与原表达式逐项等价（含空白、控制符、超长、fallback、扩展名大小写）、试题标签/作答（逗号分隔与空答）、导图查找/父 id/包含关系、Socratic 两入口默认值一致且无题 fallback 保留。
 - fresh Vite 回归沿用 18 个脚本（`refactor-3d-algebra-120` 至 `drawer-merge-115` 全套）**18/18 exit 0**；grep 确认 chart fence 字面量只剩 `chartMarkdown.ts`、四个 crate 不再有重复的 retry 状态 match、三个 Rust id 收集器与三个路径围栏副本已删除（仅保留包装 API）。
 - Rust `cargo +stable-x86_64-pc-windows-gnu check --workspace --locked --tests`：**0 warnings**；`cargo test --workspace --locked`：**163 passed / 2 ignored**（原 162 + 新 `kernel-net` 1；按 AGENTS 将 TEMP/TMP 指向 `.tmp`）。为腾出测试链接空间清理了 gitignored `src-tauri/target/debug/incremental` 缓存，不影响源码/release；本轮未重新构建三平台发布包，二进制仍为 1.2.0 上一版。
+
+## 42. 1.2.1 多平台构建（2026-12-18）
+
+> 版本基线：`919ed10`（package/tauri.conf/Cargo workspace/Cargo.lock → 1.2.1）+ `bf59d42`（Android versionCode → 1002001）；功能源码包含 §40/§41 全部重构。未改功能逻辑。产物均在 gitignored `release/`，校验清单 `release/SHA256SUMS-1.2.1.txt`；本轮交付目录仅含下列 1.2.1 新产物（1.2.0 历史构建记录仍见 §39.6，旧二进制不再保留在 release/）。
+
+### 42.1 已构建并交付的 6 个包
+
+| 平台/格式 | 产物（`release/`） | 字节 | SHA-256 | 验证 |
+|---|---|---:|---|---|
+| Windows x64 portable zip | `鲸鲸大学堂_1.2.1_x64_portable.zip` | 19,704,394 | `F67FF299A6D53C17582A27320BE48450A439CB63C5A175DE721A509EB31E8E26` | `pnpm tauri build --no-bundle` exit 0；zip `testzip()` None，含 `鲸鲸大学堂.exe`(50,686,274 B，PE x86-64/FileVersion 1.2.1，SHA-256 `68D8CCCAD91130E6FD2072437AE0B513241BF9554C88261F431B2CA0F27B5268`)、`WebView2Loader.dll`(160,880 B)、`使用说明.txt`；`release/win-ready-1.2.1/` 为可运行目录（本轮未实机启动；遵循旧说明：建议解压到普通文件夹运行）。 |
+| Windows arm64 portable zip | `鲸鲸大学堂_1.2.1_arm64_portable.zip` | 15,472,998 | `658A673D4FE716ED2811115973C2981B567E865700D5A832F2099CEC3436A5A9` | Rust `aarch64-pc-windows-gnullvm` + LLVM-MinGW 20261215 (msvcrt x86_64 主机工具链) release 构建；zip `testzip()` None，`鲸鲸大学堂.exe` 33,844,736 B PE **COFF-ARM64/0xAA64**、FileVersion/ProductVersion 1.2.1，SHA-256 `8374DFE4DA3AC671A9C6613F1DC7FE6A4574B89E5E3695F241F3DE0D9C978785`；`WebView2Loader.dll` 146,536 B 同 PE ARM64，SHA-256 `A0DE1844933A10C898F833771A85F0AB9A0E3C745D4715F63D2D9730F9416025`；未在 ARM64 Windows 实机启动验证。 |
+| Linux x64 DEB | `JingjingAcademy_1.2.1_amd64.deb` | 18,080,840 | `06BF85A31E4ED205DCF59D6C2A7CDD4E5071CDEA2E7239336CDF0B04AE4BAD5` | WSL `JingjingBuild` 原生 x86_64 构建（`pnpm tauri build --target x86_64-unknown-linux-gnu --bundles deb,rpm --config tauri.linux-build.json`）。`dpkg-deb -f`：Package jingjing-academy / Version 1.2.1 / Architecture amd64 / Installed-Size 42350 KiB / Depends `libwebkit2gtk-4.1-0, libgtk-3-0`；解包 `/usr/bin/jingjing-academy` ELF 64-bit x86-64，内嵌 gstreamer 插件 x86-64。 |
+| Linux x64 RPM | `JingjingAcademy-1.2.1-1.x86_64.rpm` | 18,085,834 | `8BA78CEC36E0DC80C263EC9CC527A8AC381A7E00DBE6EEFD1C49125306546CAA` | 同次 bundler 生成（rpmbuild 4.17.0）。`rpm -qip`/`--qf`：jingjing-academy / 1.2.1 / Release 1 / x86_64 / MIT；rpm2cpio 解包 ELF64 x86-64 可执行及插件，desktop-file-validate 通过。 |
+| Linux arm64 DEB | `JingjingAcademy_1.2.1_arm64.deb` | 18,305,912 | `F578183D926F6A8346FB1813C09203F65DA3B9620F7FA5933EDCE2EE2240A414` | WSL `source /root/jingjing-build-env.sh` + `pnpm tauri build --target aarch64-unknown-linux-gnu --bundles deb --config tauri.linux-build.json` 增量成功。`dpkg-deb -f`：Version 1.2.1 / Architecture arm64 / Installed-Size 40234 KiB / 同 Depends；解包 ELF64 ARM aarch64，可执行和插件架构一致，desktop-file-validate 通过；未在 ARM64 Linux 实机运行。 |
+| Android arm64 APK | `鲸鲸大学堂_1.2.1_arm64.apk` | 84,157,978 | `491A65EA6AB25B3E30C3A2900AFEA63BA8131690D538E879F9F98C1996F18B73` | `pnpm tauri android build --target aarch64 --apk --ci`（bundled RustPython 同现有 Android 架构）；aapt2：package `com.jingjing.academy` / versionName **1.2.1** / versionCode **1002001**（高于 1002000）/ native-code `arm64-v8a`；签名证书仍 release keystore SHA-256 `09:60:97:20:BE:96:FF:6A:3A:99:4D:C6:A7:E5:C3:97:8D:32:2F:3D:D2:93:A6:35:FE:ED:DD:00:C1:82:8C:75`，apksigner v2 通过；Cargo.toml crate-type 构建后恢复 `["rlib"]`。未在本轮安装到平板。 |
+
+> 注：Android 证书指纹取 `aapt2` 重打包后 `apksigner verify --print-certs` 输出（小写十六进制 SHA-256 同签名证书）。RPM/DEB 校验原始日志在 `.tmp/wsl-121-verify-x64b.log`、`.tmp/wsl-121-verify-armdeb.log`；Windows 构建日志 `.tmp/windows-build-121-x64.log`、`.tmp/windows-build-121-arm64c.log`；Android `.tmp/android-build-121b.log`；Linux `.tmp/wsl-121-linux-x64.log`、`.tmp/wsl-121-linux-arm64b.log`。
+
+### 42.2 Windows arm64 构建说明（可复现）
+
+- 主机保持 CLion MinGW x64 作为宿主 build-script 链接器；Rust target `aarch64-pc-windows-gnullvm` 与 `rustup target add --toolchain stable-x86_64-pc-windows-gnu aarch64-pc-windows-gnullvm`。由于 GNU 工具链未带 ARM64 Windows import libs/headers，使用 `llvm-mingw-20261215-msvcrt-x86_64`（解压到 `C:\jj-build-tools\...`，通过本地 HTTP 代理下载）；`CARGO_TARGET_DIR=C:\jj-build-target` 避免占满 D 盘。
+- `windres` 选择：CLion GNU windres 不支持 `pe-aarch64-little`，而 embed-resource 在 GNU 宿主会优先检测它；用 `C:\jj-build-tools\arm-bin-shim`（仅放 LLVM-MinGW 的 `windres.exe`/`llvm-rc.exe`/`llvm-windres.exe`）放在 PATH 最前，随后 CLion mingw、LLVM-MinGW 完整 bin、cargo bin。这样宿主 `x86_64-w64-mingw32-gcc` 仍来自 CLion，目标资源编译走 `llvm-rc`，最终链接 `aarch64-w64-mingw32-clang`。产物 PE 只导入系统 DLL 与同目录 ARM64 `WebView2Loader.dll`，无额外 libgcc/winpthread DLL 依赖。
+- 说明：这是 **gnullvm 原生 ARM64** 构建，不是把 x64 exe 改标；同样未在 ARM64 设备实机运行。`release/win-ready-1.2.1-arm64/使用说明.txt` 已注明需 Windows 11 ARM64 + ARM64 WebView2 Runtime。
+
+### 42.3 HarmonyOS / OpenHarmony arm64 HAP：未交付（硬性阻塞）
+
+- **用户要求**：与 Android 一样是完整应用并**捆绑 Python**（嵌入式 RustPython），不是纯网页 HAP 壳。本轮未生成 HAP，也没有用空壳/非功能包冒充交付。
+- **官方 Tauri 现状**：项目使用 tauri/tao/wry 2.13.1/0.38.0/0.58.2（`src-tauri/Cargo.lock`），本地 registry 源码、CLI 2.13.1 与 `pnpm tauri build --help` 的目标/environment 只覆盖桌面与 Android/iOS，无 `ohos`/HarmonyOS 目标。仓库无 HarmonyOS 工程、module.json5 或 `gen/ohos`；DevEco Studio 26.0 / API 26 SDK / hvigor 6.26.9 / ohpm 26.0.0.630 虽已安装，只能打原生 ArkTS/HAP，不能自动把 Tauri 应用变成可运行 HAP。
+- **社区实验 fork 不足以直接打包**：查到 `richerfu/tauri` `feat/open-harmony`（只读浅克隆在 `C:\jj-build-tools\tauri-ohos`，固定 tauri 2.8.5 并使用 fork tao/wry、`openharmony-ability` git 依赖、napi-build-ohos，CLI 提供 `tauri ohos` 模板）。它是早期实验分支；本应用直接使用的 `tauri-plugin-dialog`、`tauri-plugin-fs`、`tauri-plugin-opener` 均无 OHOS target 实现（API 中 desktop/rfd 与 android/ios cfg 分支不覆盖 OHOS），需要改依赖/改写插件桥接、ArkWeb 生命周期、权限/存储/文件对话框等，属于新平台移植，不是一次构建配置。
+- **Python 捆绑差距更根本**：Android 使用 RustPython 0.6 的 JNI/NDK 静态库链（`rustpython-host-env` 的 Android workaround），`src-tauri/crates/kernel-tools/src/embedded_python.rs` 的实现（worker、interpreter、run/解释器入口等 52 处 cfg）全部 `#[cfg(target_os = "android")]`；非 Android 走系统 `python` 子进程。HarmonyOS 无内置 Python，也无现成 JNI→NAPI/OHOS RustPython 适配层；即使社区 Tauri fork 编过 ArkWeb，也必须新增 RustPython 的 OHOS 交叉编译验证（`aarch64-unknown-linux-ohos` std 目标存在不等于 VM 的 libc/host_env/thread/SSL 行为已验证）、native NAPI 导出、应用沙箱路径/线程模型与真机测试。
+- **结论/下一步**：本环境能证明的是“不能诚实地交付满足捆绑 Python 的 HarmonyOS arm64 HAP”，不是构建命令参数问题。需要单独立项移植（建议基于社区 fork 固定 commit 在独立分支试验，先证明 Tauri+plugins 最小 ArkWeb HAP 可启动，再交叉编译 RustPython 并替换 Android-only cfg 为 Android+OHOS 双桥接，最后 NAPI/HAP 签名与真机验证）。在此之前 HarmonyOS 目标保持未交付，不应给用户一个无法运行/不含 Python 的 HAP。
 
 ## 附录 A：Tauri 命令清单（52 个，`src-tauri/src/lib.rs`）
 
