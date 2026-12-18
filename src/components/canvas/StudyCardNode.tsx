@@ -1,5 +1,5 @@
 import React from 'react';
-import { type NodeProps } from '@xyflow/react';
+import { NodeResizer, type NodeProps } from '@xyflow/react';
 import {
   CheckCircle2,
   Edit3,
@@ -29,8 +29,19 @@ export const StudyCardNode: React.FC<NodeProps<StudyFlowNode>> = ({ data }) => {
     onEdit,
     onToggleDigestion,
     onOpenSubView,
+    onResizeCard,
   } = data;
   const isLightPaper = paperTheme === 'light';
+  const [draftSize, setDraftSize] = React.useState<{ width: number; height: number } | null>(null);
+  React.useEffect(() => {
+    setDraftSize(null);
+  }, [card.id, card.width, card.height, card.manualHeight]);
+  const displayWidth = draftSize?.width ?? card.width;
+  const displayHeight = draftSize?.height ?? (card.manualHeight ? card.height : undefined);
+  const sizeStyle: React.CSSProperties = {
+    width: displayWidth,
+    ...(displayHeight ? { height: displayHeight } : {}),
+  };
 
   const cardSurface = isLightPaper
     ? `bg-white text-jj-ink border-black/10 ${SHADOW_CLASSES.cardLight}`
@@ -52,6 +63,29 @@ export const StudyCardNode: React.FC<NodeProps<StudyFlowNode>> = ({ data }) => {
   const dimmed =
     stepMode && !isFocused && !isSearchMatch ? 'opacity-60 hover:opacity-95 transition-opacity' : '';
 
+  const resizeControls = (
+    <NodeResizer
+      nodeId={card.id}
+      isVisible={isSelected}
+      minWidth={260}
+      minHeight={140}
+      maxWidth={1400}
+      maxHeight={1400}
+      color="var(--md-sys-color-primary)"
+      lineClassName="!border-[var(--md-sys-color-primary)]"
+      handleClassName="!h-2.5 !w-2.5 !rounded-full !border-2 !border-[var(--md-sys-color-surface)] !bg-[var(--md-sys-color-primary)]"
+      onResize={(_event, params) =>
+        setDraftSize({ width: Math.round(params.width), height: Math.round(params.height) })
+      }
+      onResizeEnd={(_event, params) => {
+        const width = Math.round(params.width);
+        const height = Math.round(params.height);
+        setDraftSize({ width, height });
+        onResizeCard(card.id, width, height);
+      }}
+    />
+  );
+
   // Lightweight floating Text Box card
   if (card.kind === 'text') {
     const textBg = isLightPaper
@@ -63,9 +97,11 @@ export const StudyCardNode: React.FC<NodeProps<StudyFlowNode>> = ({ data }) => {
         onClick={() => onSelect(card.id)}
         onContextMenu={() => onSelect(card.id)}
         onDoubleClick={() => onEdit(card.id)}
-        style={{ width: card.width }}
-        className={`group relative rounded-2xl border backdrop-blur-sm px-4 py-3 touch-none select-none transition-shadow duration-150 ${textBg} ${focusRing} ${dimmed}`}
+        style={sizeStyle}
+        className={`group relative rounded-2xl border overflow-visible backdrop-blur-sm px-4 py-3 touch-none select-none transition-shadow duration-150 ${textBg} ${focusRing} ${dimmed}`}
       >
+        {resizeControls}
+        <div className="relative h-full overflow-hidden rounded-2xl">
         <CanvasCardHandles hoverReveal />
 
         <button
@@ -80,12 +116,15 @@ export const StudyCardNode: React.FC<NodeProps<StudyFlowNode>> = ({ data }) => {
           <Edit3 className="w-3 h-3" />
         </button>
 
+        <div className="nodrag cursor-text">
         {card.title && card.title !== '文本' && (
           <div className="text-jj-13 font-semibold mb-1 pr-6 opacity-90">
             <InlineMath text={card.title} />
           </div>
         )}
         <MathMarkdown content={card.markdown} className="text-jj-13-5 leading-relaxed" />
+        </div>
+        </div>
       </div>
     );
   }
@@ -101,9 +140,11 @@ export const StudyCardNode: React.FC<NodeProps<StudyFlowNode>> = ({ data }) => {
         onClick={() => onSelect(card.id)}
         onContextMenu={() => onSelect(card.id)}
         onDoubleClick={() => onEdit(card.id)}
-        style={{ width: card.width }}
-        className={`group relative rounded-2xl border overflow-hidden touch-none select-none transition-shadow duration-150 ${cardSurface} ${focusRing} ${dimmed}`}
+        style={sizeStyle}
+        className={`group relative rounded-2xl border overflow-visible touch-none select-none transition-shadow duration-150 ${cardSurface} ${focusRing} ${dimmed}`}
       >
+        {resizeControls}
+        <div className="relative h-full overflow-hidden rounded-2xl">
         <CanvasCardHandles />
 
         {imgSrc ? (
@@ -143,6 +184,7 @@ export const StudyCardNode: React.FC<NodeProps<StudyFlowNode>> = ({ data }) => {
             <Edit3 className="w-3.5 h-3.5" />
           </button>
         </div>
+        </div>
       </div>
     );
   }
@@ -159,9 +201,11 @@ export const StudyCardNode: React.FC<NodeProps<StudyFlowNode>> = ({ data }) => {
           onEdit(card.id);
         }
       }}
-      style={{ width: card.width }}
-      className={`relative rounded-2xl border overflow-hidden touch-none select-none transition-shadow duration-150 ${cardSurface} ${focusRing} ${dimmed}`}
+      style={sizeStyle}
+      className={`relative rounded-2xl border overflow-visible touch-none select-none transition-shadow duration-150 ${cardSurface} ${focusRing} ${dimmed}`}
     >
+      {resizeControls}
+      <div className="relative h-full overflow-hidden rounded-2xl">
       <div className={`absolute left-0 top-3 bottom-3 w-[3.5px] rounded-r-full ${stripColor}`} />
 
       <CanvasCardHandles />
@@ -223,11 +267,13 @@ export const StudyCardNode: React.FC<NodeProps<StudyFlowNode>> = ({ data }) => {
           </div>
         </div>
 
-        <h3 className="text-jj-15 font-semibold tracking-tight leading-snug">
+        <h3 className="nodrag cursor-text text-jj-15 font-semibold tracking-tight leading-snug">
           <InlineMath text={card.title} />
         </h3>
 
-        <MathMarkdown content={card.markdown} className="text-jj-12-5 opacity-90" />
+        <div className="nodrag cursor-text">
+          <MathMarkdown content={card.markdown} className="text-jj-12-5 opacity-90" />
+        </div>
 
         {(card.kind === 'mindmap' || card.kind === 'slide-stage') && (
           <div className="pt-1 flex justify-end">
@@ -244,6 +290,7 @@ export const StudyCardNode: React.FC<NodeProps<StudyFlowNode>> = ({ data }) => {
             </button>
           </div>
         )}
+      </div>
       </div>
     </div>
   );

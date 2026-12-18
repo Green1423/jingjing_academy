@@ -72,6 +72,8 @@ export interface CanvasCard {
   y: number;
   width: number;
   height: number;
+  /** True when the learner explicitly resized the card's height; auto-layout preserves it. */
+  manualHeight?: boolean;
   markdown: string;
   digestion: DigestionState;
   sourceAnchor?: string | null;

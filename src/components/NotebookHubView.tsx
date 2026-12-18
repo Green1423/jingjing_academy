@@ -20,6 +20,7 @@ import { useHubSourceImport } from './hub/useHubSourceImport';
 import { useStudyScheduleForm } from './hub/useStudyScheduleForm';
 import { FileDropOverlay } from '@/components/FileDropOverlay';
 import { useFileDropTarget } from '@/components/useFileDropTarget';
+import { copyTextToClipboard } from '@/utils/clipboard';
 
 /**
  * Gemini-inspired Notebook Entry Hub:
@@ -131,9 +132,11 @@ export const NotebookHubView: React.FC = () => {
   };
 
   const handleCopyConciergeMessage = (messageId: string, text: string) => {
-    void navigator.clipboard?.writeText(text);
-    setCopiedId(messageId);
-    window.setTimeout(() => setCopiedId((c) => (c === messageId ? null : c)), 1500);
+    void copyTextToClipboard(text).then((ok) => {
+      if (!ok) return;
+      setCopiedId(messageId);
+      window.setTimeout(() => setCopiedId((c) => (c === messageId ? null : c)), 1500);
+    });
   };
 
   const handleStartRename = (session: StudySession) => {

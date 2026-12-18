@@ -882,6 +882,7 @@ mod tests {
             source_anchor: None,
             step_badge: Some(1),
             revealed: true,
+            manual_height: false,
             locked_preview: false,
             ref_doc_id: None,
         });
@@ -952,6 +953,7 @@ mod tests {
             source_anchor: None,
             step_badge: None,
             revealed: true,
+            manual_height: false,
             locked_preview: false,
             ref_doc_id: None,
         };

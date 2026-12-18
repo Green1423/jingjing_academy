@@ -2422,9 +2422,59 @@ mod export_output_tests {
     }
 }
 
+/// A Low-integrity process cannot write its Medium-integrity AppData and
+/// WebView2 then fails before the frontend can show any error. The workspace's
+/// inherited integrity label is outside the app's control, so production
+/// Windows builds verify the real user-data location first and explain the
+/// actionable fix (extract/run outside the Low workspace) instead of flashing.
+#[cfg(all(target_os = "windows", not(debug_assertions)))]
+fn guard_low_integrity_launch() {
+    use std::io::ErrorKind;
+
+    let Ok(local) = std::env::var("LOCALAPPDATA") else {
+        return;
+    };
+    let app_dir = PathBuf::from(local).join("com.jingjing.academy");
+    let probe = app_dir.join(format!(".launch-probe-{}", std::process::id()));
+    let writable = std::fs::create_dir_all(&app_dir)
+        .and_then(|_| std::fs::write(&probe, b"ok"))
+        .map(|_| {
+            let _ = std::fs::remove_file(&probe);
+        });
+    let blocked = matches!(
+        &writable,
+        Err(err) if err.kind() == ErrorKind::PermissionDenied
+    );
+    if !blocked {
+        return;
+    }
+
+    use std::ffi::c_void;
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn MessageBoxW(hwnd: *mut c_void, text: *const u16, caption: *const u16, utype: u32) -> i32;
+    }
+    let text = "鲸鲸大学堂检测到当前程序正从低完整性目录直接运行（例如在工作区的 release 或 target 文件夹中双击 exe）。\n\nWindows 不允许它写入用户数据，WebView2 将闪退。\n\n请把便携 ZIP 完整解压到桌面或普通文件夹，再从解压后的文件夹启动 鲸鲸大学堂.exe；不要从工作区目录直接启动。\n\n错误代码：LOW_INTEGRITY_LAUNCH";
+    let caption = "鲸鲸大学堂 · 请解压到普通文件夹后运行";
+    let wide_text: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+    let wide_caption: Vec<u16> = caption.encode_utf16().chain(std::iter::once(0)).collect();
+    // MB_OK | MB_ICONERROR | MB_TOPMOST | MB_SETFOREGROUND
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            wide_text.as_ptr(),
+            wide_caption.as_ptr(),
+            0x10 | 0x40000 | 0x10000,
+        );
+    }
+    std::process::exit(1);
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     kernel_auth::ensure_loopback_no_proxy();
+    #[cfg(all(target_os = "windows", not(debug_assertions)))]
+    guard_low_integrity_launch();
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())

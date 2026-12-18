@@ -90,6 +90,7 @@ impl TeachingMode {
             // Minimal starter toolset BEFORE any stage is opened — includes read tools so AI can inspect user content!
             Self::GeneralChat => &[
                 "open_teaching_stage",
+                "exam_create_paper",
                 "study_file_select",
                 "notebook_update_overview",
                 "markdown_note_upsert",
@@ -109,6 +110,7 @@ impl TeachingMode {
             ],
             Self::CanvasStep => &[
                 "open_teaching_stage",
+                "exam_create_paper",
                 "study_file_select",
                 "canvas_upsert_card",
                 "canvas_connect",
@@ -134,6 +136,7 @@ impl TeachingMode {
             ],
             Self::MindmapStep => &[
                 "open_teaching_stage",
+                "exam_create_paper",
                 "study_file_select",
                 "mindmap_upsert_node",
                 "mindmap_move_node",
@@ -157,6 +160,7 @@ impl TeachingMode {
             ],
             Self::SlideStep => &[
                 "open_teaching_stage",
+                "exam_create_paper",
                 "study_file_select",
                 "slide_create_deck",
                 "slide_upsert_block",
@@ -182,6 +186,7 @@ impl TeachingMode {
             // small increment at a time. No shell/Python/web/CAS tools are exposed.
             Self::MathStep => &[
                 "open_teaching_stage",
+                "exam_create_paper",
                 "study_file_select",
                 "mathboard_read",
                 "mathboard_upsert",
@@ -198,6 +203,7 @@ impl TeachingMode {
             ],
             Self::SocraticDrill => &[
                 "open_teaching_stage",
+                "exam_create_paper",
                 "study_file_select",
                 "canvas_upsert_card",
                 "stage_read_canvas",
@@ -217,6 +223,7 @@ impl TeachingMode {
             ],
             Self::PaperReading => &[
                 "open_teaching_stage",
+                "exam_create_paper",
                 "study_file_select",
                 "canvas_upsert_card",
                 "canvas_connect",
@@ -254,6 +261,7 @@ impl TeachingMode {
             ],
             Self::FlashcardMode => &[
                 "open_teaching_stage",
+                "exam_create_paper",
                 "study_file_select",
                 "flashcard_create_deck",
                 "flashcard_upsert_card",
@@ -756,6 +764,9 @@ pub struct CanvasCard {
     pub y: f64,
     pub width: f64,
     pub height: f64,
+    /// Explicit learner resize: automatic layout must preserve this height.
+    #[serde(default)]
+    pub manual_height: bool,
     pub markdown: String,
     pub digestion: DigestionState,
     #[serde(default)]

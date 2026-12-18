@@ -1,8 +1,6 @@
 import React from 'react';
 import {
-  HelpCircle,
   LayoutGrid,
-  Link2,
   Map as MapIcon,
   Maximize2,
   Plus,
@@ -73,28 +71,10 @@ export const CanvasToolbar: React.FC<CanvasToolbarProps> = ({
         type="button"
         onClick={() => onAddTypedCard('note')}
         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] hover:opacity-90 whitespace-nowrap"
-        title="新增笔记/推导卡"
+        title="新增笔记卡（摘录、自测为笔记卡子项，可在卡片编辑器切换）"
       >
         <Plus className="w-3.5 h-3.5" />
         <span>笔记卡</span>
-      </button>
-      <button
-        type="button"
-        onClick={() => onAddTypedCard('clip')}
-        className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs hover:bg-[var(--md-sys-color-surface-container-high)] whitespace-nowrap"
-        title="新增文献摘录卡"
-      >
-        <Link2 className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)]" />
-        <span className="hidden xl:inline">摘录</span>
-      </button>
-      <button
-        type="button"
-        onClick={() => onAddTypedCard('live')}
-        className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs hover:bg-[var(--md-sys-color-surface-container-high)] whitespace-nowrap"
-        title="新增自测练习题卡"
-      >
-        <HelpCircle className="w-3.5 h-3.5 text-emerald-400" />
-        <span className="hidden xl:inline">自测题</span>
       </button>
 
       <div className="w-px h-4 bg-[var(--md-sys-color-outline-variant)] mx-0.5" />

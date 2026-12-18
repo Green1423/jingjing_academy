@@ -10,34 +10,60 @@ interface UseCanvasAutoLayoutParams {
   cards: CanvasCard[];
   autoLayoutCanvas: AcademyStore['autoLayoutCanvas'];
   fitView: FitView;
+  measureHeights?: () => Record<string, number>;
 }
 
 /** Overlap-triggered auto tidy-up plus the toolbar's fit / tidy actions. */
-export function useCanvasAutoLayout({ cards, autoLayoutCanvas, fitView }: UseCanvasAutoLayoutParams) {
+export function useCanvasAutoLayout({
+  cards,
+  autoLayoutCanvas,
+  fitView,
+  measureHeights,
+}: UseCanvasAutoLayoutParams) {
   const lastOverlapCardCountRef = useRef<number>(cards.length);
+  const settleTimersRef = useRef<number[]>([]);
+  const cancelPendingTidy = useCallback(() => {
+    for (const timer of settleTimersRef.current) window.clearTimeout(timer);
+    settleTimersRef.current = [];
+  }, []);
 
-  // Only auto-tidy overlapping cards when card count increases (e.g. AI inserted a new card),
-  // NEVER yank a card back after the user manually drags it on touch/mouse!
+  useEffect(() => cancelPendingTidy, [cancelPendingTidy]);
+
+  // Only auto-tidy overlapping cards when card count increases (e.g. AI inserted
+  // a canvas multi-card Step). React Flow commits its local node list one
+  // render after this document update, and Mermaid/KaTeX height settles after
+  // layout. Re-measure on a few short settle ticks; canvasActions skips any
+  // tick whose current geometry no longer overlaps. A user drag/resize cancels
+  // all pending ticks so it can NEVER yank a card back after manual input.
   useEffect(() => {
     const prevCount = lastOverlapCardCountRef.current;
     lastOverlapCardCountRef.current = cards.length;
     if (cards.length <= prevCount) return;
-    if (hasCardOverlaps(cards)) {
-      autoLayoutCanvas(undefined, false);
-      window.setTimeout(() => {
-        void fitView({ padding: 0.18, duration: 350 });
-      }, 60);
+    cancelPendingTidy();
+    let fitted = false;
+    for (const delay of [80, 420, 900, 1800, 3000]) {
+      const timer = window.setTimeout(() => {
+        const measured = measureHeights?.();
+        if (hasCardOverlaps(cards, measured)) {
+          autoLayoutCanvas(measured, false);
+          if (!fitted) {
+            fitted = true;
+            void fitView({ padding: 0.18, duration: 350 });
+          }
+        }
+      }, delay);
+      settleTimersRef.current.push(timer);
     }
-  }, [cards, autoLayoutCanvas, fitView]);
+  }, [cards.length, autoLayoutCanvas, fitView, measureHeights, cancelPendingTidy]);
 
   const fitAllCards = useCallback(() => {
     void fitView({ padding: 0.18, duration: 350 });
   }, [fitView]);
 
   const tidyCanvas = useCallback(() => {
-    autoLayoutCanvas(undefined, true);
+    autoLayoutCanvas(measureHeights?.(), true);
     window.setTimeout(() => void fitView({ padding: 0.18, duration: 350 }), 60);
-  }, [autoLayoutCanvas, fitView]);
+  }, [autoLayoutCanvas, fitView, measureHeights]);
 
-  return { fitAllCards, tidyCanvas };
+  return { fitAllCards, tidyCanvas, cancelPendingTidy };
 }

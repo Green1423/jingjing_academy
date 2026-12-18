@@ -4,6 +4,7 @@ import {
   ContextMenuItem,
 } from '../ContextMenuPrimitives';
 import type { ChatMessageTarget } from '../types';
+import { copyTextToClipboard } from '@/utils/clipboard';
 
 interface ChatMessageMenuItemsProps {
   target: ChatMessageTarget;
@@ -25,8 +26,9 @@ export function ChatMessageMenuItems({
         icon={<Copy className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)] shrink-0" />}
         disabled={!target.text}
         onClick={() => {
-          void navigator.clipboard?.writeText(target.text);
-          showToast('已复制消息文本');
+          void copyTextToClipboard(target.text).then((ok) =>
+            showToast(ok ? '已复制消息文本' : '复制失败，请重试'),
+          );
           onClose();
         }}
       >

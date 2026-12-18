@@ -34,6 +34,7 @@ import type { ChatDrawerItem, ComposerAttachment, StageKind } from '@/types/mode
 import { sessionBranchParentId } from '@/utils/sessionBranches';
 import { isStageFileKind } from '@/utils/stageFiles';
 import { SHADOW_CLASSES } from '@/theme/palette';
+import { copyTextToClipboard } from '@/utils/clipboard';
 
 const CanvasWorkspace = lazy(() =>
   import('@/components/CanvasWorkspace').then((m) => ({ default: m.CanvasWorkspace })),
@@ -126,9 +127,11 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind }> = ({ activeStage }
   const rafRef = useRef<number | null>(null);
 
   const handleCopy = (id: string, text: string) => {
-    void navigator.clipboard?.writeText(text);
-    setCopiedId(id);
-    window.setTimeout(() => setCopiedId((cur) => (cur === id ? null : cur)), 1500);
+    void copyTextToClipboard(text).then((ok) => {
+      if (!ok) return;
+      setCopiedId(id);
+      window.setTimeout(() => setCopiedId((cur) => (cur === id ? null : cur)), 1500);
+    });
   };
 
   const formatTime = (iso: string) => {

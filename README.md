@@ -1,6 +1,16 @@
-# 鲸鲸大学堂（Jingjing Academy）1.2.1
+# 鲸鲸大学堂（Jingjing Academy）1.2.2-alpha
 
 AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel + Material Design 3。支持笔记本/资料精读、自由画布、思维导图、数学画板（2D JSXGraph + 3D SVG）、Slide 分镜、闪卡、Step 单步讲解与小鲸鱼助教语音。
+
+## 1.2.2-alpha 功能与修复（2026-12-18）
+
+- **Windows 闪退说明与防护**：1.2.1 的 x64/arm64 产物仍被工作区继承的 Low integrity 标签污染；直接从 `release/win-ready-1.2.1*/` 双击会因无法写入 AppData/初始化 WebView2 而闪退。1.2.2-alpha 的生产 Windows 启动会在创建 WebView2 之前探测真实用户数据目录，若被低完整性阻止就弹出明确的中文原生对话框并退出，不再静默闪退；可运行产物另行解压到普通文件夹（Medium integrity）后验证。
+- **画布排版与多卡讲解**：自动整理改为按推导拓扑分层（无连线用三列高度均衡瀑布流）；读取 DOM 实际高度，等待 Mermaid/KaTeX 完成渲染后重新收敛，旧草稿高度不再留下永久空洞，手调高度保留。模型每个画布 Step 可生成 **1~6 张短卡**，所有卡只 `commit_step` 一次合并为一个 Step；逐卡多次调用 `stage_point_and_say(targetCardId=…)`，鲸鱼娘随讲解焦点在卡间移动。选中卡片后可拖拽八向缩放柄更改宽高（260×140 至 1400×1400，持久化 `manualHeight`）。
+- **笔记卡子项**：工具栏只保留「笔记卡」一个创建入口；摘录卡与自测题卡作为「笔记卡子项」在卡片编辑模态框中切换（`笔记卡 / 摘录子卡 / 自测子卡`），旧 `clip`/`live` 字段仅作存档兼容，不再有独立入口。
+- **Mermaid 稳定性**：流程图节点标签在 Mermaid 解析前自动加引号， LaTeX 花括号、嵌套方括号、圆括号与标点在标签中按字面显示，修复常见 `got DIAMOND_START` 解析失败；模型提示词也要求用双引号标签。
+- **临时提问与正式命题分流**：随堂检查/苏格拉底追问用 `ask_user` 模态框，仅当前会话互动、不写入试题集；用户明确要求出题、小测、总结测验时，所有讲解模式及其 Step 追问分支均可调用 `exam_create_paper`，试卷进入笔记本共享的「试题集」，不再由模型在正文列出几个裸题应付。
+- **文本选择/复制与选区提问**：正文、公式、卡片、讲稿、题目与 Mermaid 标签可选可复制；按钮/拖动柄/装饰/Toast 等界面 chrome 不参与选择；输入框保持原生可选与原生命令。完整清单见 [DESIGN_SYSTEM.md](./DESIGN_SYSTEM.md) §9。选区右键「问小鲸鱼」将带引文的问题发送到当前上下文：主页默认教务处、普通会话主对话、Step 讲解当前追问分支（主线自动先建分支），不再误插画布便签。
+- **版本**：`1.2.2-alpha`，Android `versionCode 1002002`（高于 1.2.1 的 1002001）。按用户明确要求**不再制作 HarmonyOS HAP**；1.2.1 关于其未交付的历史调研仅留档于 HANDOVER §42.3。
 
 ## 1.2.1 维护版（2026-12-18，多平台打包）
 
@@ -98,7 +108,7 @@ cargo +stable-x86_64-pc-windows-gnu check --workspace --locked --tests
 cargo +stable-x86_64-pc-windows-gnu test --workspace --locked
 ```
 
-- Windows：`pnpm tauri build --no-bundle`，把 `src-tauri/target/release/jingjing-academy.exe` 改名 `鲸鲸大学堂.exe`，连同 `WebView2Loader.dll` 与 `使用说明.txt` 打 zip。直接运行请用 `release/win-ready-1.2.0/`（已设 Medium integrity）。
+- Windows：`pnpm tauri build --no-bundle`，把 `src-tauri/target/release/jingjing-academy.exe` 改名 `鲸鲸大学堂.exe`，连同 `WebView2Loader.dll` 与 `使用说明.txt` 打 zip。工作区的 `release/`、`target/` 继承 Low integrity，构建源目录仅用于打包；必须先解压到普通 Medium 目录（本次已验证 `D:\JingjingAcademy-1.2.2-alpha-win-x64\鲸鲸大学堂.exe`）再运行。1.2.2-alpha 已带启动保护，直接点工作区 exe 会弹中文说明而不再静默闪退；仍不要把源目录 exe 当可运行交付。
 - Linux ARM64：WSL 中按 `.tmp/wsl-linux-build.sh`/`HANDOVER.md` 说明交叉构建 deb（使用 `tauri.linux-build.json` 覆盖 ASCII productName）。
 - Android：临时把 `src-tauri/Cargo.toml` 根包 `crate-type` 改为 `["staticlib","cdylib","rlib"]`，`pnpm tauri android build --target aarch64 --apk --ci`，构建后还原 `["rlib"]`。正式 release 签名需在 `src-tauri/gen/android/keystore.properties`（gitignored）提供 `storeFile/storePassword/keyAlias/keyPassword`；缺少时仅回退 debug 签名用于本地调试，**不可作为正式发布包**。release 签名材料备份在 `release/android-signing/`。
 

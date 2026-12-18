@@ -2319,6 +2319,7 @@ mod tests {
                 source_anchor: None,
                 step_badge: None,
                 revealed: true,
+                manual_height: false,
                 locked_preview: false,
                 ref_doc_id: None,
             };
@@ -2452,5 +2453,148 @@ mod tests {
         assert!(blocked.is_error);
         assert!(blocked.content.contains("PREFETCH_BLOCKED"));
         let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
+    async fn canvas_step_merges_up_to_six_short_cards_and_moves_focus_before_one_commit() {
+        let tmp = std::env::temp_dir().join(format!("jj_multi_card_{}", uuid::Uuid::new_v4()));
+        let ctx = test_ctx(&tmp, false);
+        let engine = ToolEngine::default();
+        let initial_cards = ctx.document.read().await.cards.len();
+
+        for i in 1..=6 {
+            let args = serde_json::json!({
+                "id": format!("short-{i}"),
+                "kind": "note",
+                "title": format!("短卡 {i}"),
+                "markdown": format!("极限拆解要点 {i}")
+            })
+            .to_string();
+            let out = engine
+                .execute_one_allowed(
+                    &format!("tc-short-{i}"),
+                    "canvas_upsert_card",
+                    &args,
+                    &ctx,
+                    TeachingMode::CanvasStep,
+                )
+                .await;
+            assert!(!out.is_error, "{}", out.content);
+            assert!(!out.concludes_turn);
+            let snapshot_len = match &out.ui_effect {
+                Some(StudyUiEffect::CanvasMutated { document, .. }) => document.cards.len(),
+                _ => usize::MAX,
+            };
+            assert_eq!(snapshot_len, initial_cards + i, "{}", out.content);
+            assert_eq!(ctx.document.read().await.steps.len(), 0);
+        }
+        assert_eq!(ctx.cards_inserted_this_step.load(std::sync::atomic::Ordering::SeqCst), 6);
+
+        // The guard is bounded (six fresh cards), but counting continues only within this Step.
+        let extra = engine
+            .execute_one_allowed(
+                "tc-short-extra",
+                "canvas_upsert_card",
+                r#"{"id":"short-extra","kind":"note","title":"不应写入","markdown":"超出单步上限"}"#,
+                &ctx,
+                TeachingMode::CanvasStep,
+            )
+            .await;
+        assert!(!extra.is_error);
+        assert!(extra.content.contains("单步卡片上限"), "{}", extra.content);
+        assert!(extra.ui_effect.is_none());
+        assert_eq!(ctx.document.read().await.cards.len(), initial_cards + 6);
+
+        // Several point-and-say calls are allowed in one Step and each emits its own
+        // movement event; the final focus is the last narrated card.
+        let first_bubble = "斜率描述的是瞬时变化率，切线越陡，函数在这一点的增长就越快。";
+        let last_bubble = "先拆成两个因式，再分别判断符号，就能避免直接代入造成的误判。";
+        for (tc, target, bubble) in [
+            ("tc-say-1", "short-1", first_bubble),
+            ("tc-say-3", "short-3", last_bubble),
+        ] {
+            let args = serde_json::json!({"targetCardId": target, "pose": "explaining", "bubble": bubble})
+                .to_string();
+            let out = engine
+                .execute_one_allowed(tc, "stage_point_and_say", &args, &ctx, TeachingMode::CanvasStep)
+                .await;
+            assert!(!out.is_error, "{}", out.content);
+            assert!(matches!(
+                &out.ui_effect,
+                Some(StudyUiEffect::PointAndSay { target_card_id: Some(id), .. }) if id == target
+            ));
+        }
+        assert_eq!(ctx.document.read().await.steps.len(), 0);
+        assert_eq!(
+            ctx.current_focus.read().await.target_card_id.as_deref(),
+            Some("short-3")
+        );
+
+        let committed = engine
+            .execute_one_allowed(
+                "tc-commit-multi",
+                "commit_step",
+                r#"{"summary":"极限拆解：六个要点属于同一知识组"}"#,
+                &ctx,
+                TeachingMode::CanvasStep,
+            )
+            .await;
+        assert!(!committed.is_error, "{}", committed.content);
+        assert!(committed.concludes_turn);
+        assert!(matches!(
+            &committed.ui_effect,
+            Some(StudyUiEffect::StepCommitted { snapshot })
+                if snapshot.step_index == 1
+                    && snapshot.cards.len() == initial_cards + 6
+                    && snapshot.focus.target_card_id.as_deref() == Some("short-3")
+                    && snapshot.focus.bubble.as_deref() == Some(last_bubble)
+        ));
+        assert_eq!(ctx.document.read().await.steps.len(), 1);
+        assert_eq!(ctx.cards_inserted_this_step.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+        let next = engine
+            .execute_one_allowed(
+                "tc-next-step",
+                "canvas_upsert_card",
+                r#"{"id":"short-next","kind":"note","title":"下一组","markdown":"新的一组短卡"}"#,
+                &ctx,
+                TeachingMode::CanvasStep,
+            )
+            .await;
+        assert!(!next.is_error, "{}", next.content);
+        assert_eq!(ctx.document.read().await.steps.len(), 1);
+        assert_eq!(ctx.document.read().await.cards.len(), initial_cards + 7);
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[test]
+    fn every_teaching_mode_can_author_requested_exams_and_use_modal_questions() {
+        for mode in [
+            TeachingMode::GeneralChat,
+            TeachingMode::CanvasStep,
+            TeachingMode::MindmapStep,
+            TeachingMode::SlideStep,
+            TeachingMode::MathStep,
+            TeachingMode::SocraticDrill,
+            TeachingMode::PaperReading,
+            TeachingMode::ExamMode,
+            TeachingMode::FlashcardMode,
+            TeachingMode::Concierge,
+        ] {
+            assert!(
+                mode.allowed_tools().contains(&"exam_create_paper"),
+                "{mode:?} must be able to create user-requested exams"
+            );
+            assert!(
+                mode.allowed_tools().contains(&"ask_user"),
+                "{mode:?} must keep temporary modal questions separate"
+            );
+        }
+        let schemas = ToolEngine::default().schemas();
+        let ask = schemas.iter().find(|s| s.name == "ask_user").unwrap();
+        let exam = schemas.iter().find(|s| s.name == "exam_create_paper").unwrap();
+        assert!(ask.description.contains("不计入"));
+        assert!(exam.description.contains("ask_user"));
+        assert!(exam.description.contains("学习小测"));
     }
 }

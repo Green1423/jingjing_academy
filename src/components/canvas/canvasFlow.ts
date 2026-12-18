@@ -35,6 +35,7 @@ export interface BuildCanvasNodesParams {
   deletePinTag: (pinId: string) => void;
   setExpandedPinId: (id: string | null) => void;
   setChatDrawerOpen: (open: boolean) => void;
+  onResizeCard: (id: string, width: number, height: number) => void;
 }
 
 /**
@@ -63,6 +64,7 @@ export function buildCanvasNodes(params: BuildCanvasNodesParams): Node[] {
     deletePinTag,
     setExpandedPinId,
     setChatDrawerOpen,
+    onResizeCard,
   } = params;
 
   const cardNodes: StudyFlowNode[] = doc.cards.map((card) => ({
@@ -81,6 +83,7 @@ export function buildCanvasNodes(params: BuildCanvasNodesParams): Node[] {
       onEdit: setEditingCardId,
       onToggleDigestion: toggleCardDigestion,
       onOpenSubView: handleOpenSubView,
+      onResizeCard,
     },
   }));
 

@@ -129,11 +129,40 @@ const CanvasInner: React.FC = () => {
 
   useCanvasHistoryShortcuts(undoDocument, redoDocument);
 
-  const { fitAllCards, tidyCanvas } = useCanvasAutoLayout({
+  const measureHeights = useCallback((): Record<string, number> => {
+    const heights: Record<string, number> = {};
+    containerRef.current
+      ?.querySelectorAll<HTMLElement>('.react-flow__node[data-id]')
+      .forEach((element) => {
+        const id = element.dataset.id;
+        if (id && element.offsetHeight > 0) heights[id] = element.offsetHeight;
+      });
+    return heights;
+  }, []);
+
+  const { fitAllCards, tidyCanvas, cancelPendingTidy } = useCanvasAutoLayout({
     cards: doc.cards,
     autoLayoutCanvas,
     fitView,
+    measureHeights,
   });
+
+  const handleResizeCard = useCallback(
+    (cardId: string, width: number, height: number) => {
+      cancelPendingTidy();
+      const nextWidth = Math.round(Math.max(260, Math.min(1400, width)));
+      const nextHeight = Math.round(Math.max(140, Math.min(1400, height)));
+      mutateDocument((d) => ({
+        ...d,
+        cards: d.cards.map((c) =>
+          c.id === cardId
+            ? { ...c, width: nextWidth, height: nextHeight, manualHeight: true }
+            : c,
+        ),
+      }));
+    },
+    [mutateDocument, cancelPendingTidy],
+  );
 
   const activeFocusCard = useMemo(
     () =>
@@ -216,6 +245,7 @@ const CanvasInner: React.FC = () => {
         deletePinTag,
         setExpandedPinId,
         setChatDrawerOpen,
+        onResizeCard: handleResizeCard,
       }),
     [
       doc.cards,
@@ -241,12 +271,14 @@ const CanvasInner: React.FC = () => {
       convertPinToNoteCard,
       deletePinTag,
       setChatDrawerOpen,
+      handleResizeCard,
     ],
   );
 
   const { rfNodes, onNodesChange, onNodeDragStart, onNodeDragStop } = useCanvasFlowNodes(
     derivedNodes,
     mutateDocument,
+    cancelPendingTidy,
   );
 
   const resolveCapture = useCallback(

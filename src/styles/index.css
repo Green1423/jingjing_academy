@@ -299,10 +299,25 @@ body {
   overflow-wrap: anywhere;
 }
 
-/* Rendered messages/notes/questions/cards must stay selectable, even inside
-   draggable stages that use select-none on their outer shell. */
+/* Text-selection contract: every rendered knowledge surface (messages and
+   reasoning, notes/excerpts, card titles/bodies, questions/options/explanations,
+   narration, Slide text and SVG flowchart labels) is selectable/copyable, even
+   inside draggable stages whose controls/chrome use select-none. Editable
+   inputs/textarea/contenteditable keep native selection and context menu.
+   Decorative sprites, resize/drag handles, buttons, badges and canvas-rendered
+   ECharts pixels are chrome, not text. */
 .prose-math,
-.prose-math * {
+.prose-math *,
+.jj-diagram text,
+.jj-diagram .nodeLabel,
+.jj-diagram-error,
+.jj-diagram-source {
+  -webkit-user-select: text;
+  user-select: text;
+}
+input,
+textarea,
+[contenteditable="true"] {
   -webkit-user-select: text;
   user-select: text;
 }

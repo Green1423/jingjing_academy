@@ -87,3 +87,11 @@
 - 没有独立的 spacing/typography 行高/阴影 elevation 全量表；仍存在一次性布局尺寸。
 - 组件级可访问性（focus trap、ARIA 全面审计）未系统验证；当前仅要求保留已存在的 title/aria 与键盘能力。
 - 主包约 2.77 MB（Vite 500 kB 体积提示仍在），属于打包拆包问题而非设计 token 问题。
+
+## 9. 文本选择、复制与选区提问（1.2.2-alpha）
+
+- **可选、可复制的知识文本**：会话消息正文、思考/工具结果中面向用户的文字、讲稿气泡、卡片标题与正文（笔记/摘录/自测子卡）、数学公式与文字、导图节点/备注、Slide 文字、试题题干/选项/答案/解析/评语、闪卡释义与例句、Markdown 笔记预览、资料摘录及渲染后的 Mermaid 流程图节点/边标签。浏览器标准拖选、双击选词、`Ctrl+C`、右键「复制选中文字」/消息复制按钮/卡片「复制 Markdown」均可用。`.prose-math`、其子元素及 `.jj-diagram text/.nodeLabel` 强制 `user-select:text`；画布卡片正文包在 `nodrag cursor-text` 区域内，拖选不会拖动卡片。
+- **原生可编辑文本**：`input`、`textarea`、`contenteditable` 始终 `user-select:text`，保留系统原生右键菜单（剪切/复制/粘贴/全选）；应用的自定义右键菜单不接管这些元素。
+- **不进入文本选择的部分**：按钮/标签页/菜单项与快捷键提示、徽标、拖拽柄与缩放控制点、装饰性鲸鱼精灵、状态栏数字、Toast、滚动条、遮罩及控件文字属于界面 chrome（外层可 `select-none`）；ECharts 是 Canvas 位图，图内文字不是 DOM 文本，不能拖选（可复制其原始 chart JSON/代码围栏，Mermaid 已渲染标签则可选）。编辑态输入控件仍遵循上一条。
+- **选区右键「问小鲸鱼」**：不创建画布便签/不调用 `askRegionAndPin`，而是把「引用选中文字 + 问题」发往当前所在会话：① 主页/管家视图走当前管家线程，默认即「教务处」；② 普通教学会话（未进入 Step 讲解）发到该会话主对话；③ Step 模式发到当前隐藏追问分支；若仍站在主线 Step 上则由 `sendStepFollowup` 先创建分支，绝不覆盖主线回合。区域框选 OCR/画板便签仍保留独立 `askRegionAndPin`，不要与选区提问混用。
+- **实现归属**：`src/utils/clipboard.ts` 统一异步 Clipboard + `execCommand('copy')` 降级（失败返回 false 由菜单提示，不静默假报成功）；`src/components/contextmenu/useAppContextMenuController.ts` 的 `routeQuestionToCurrentConversation` 是选区提问唯一路由入口。新增可选正文时复用 `.prose-math` 或列入 `index.css` 的选择契约并在本表说明。

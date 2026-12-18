@@ -4,6 +4,7 @@ import {
   ContextMenuItem,
 } from '../ContextMenuPrimitives';
 import type { SelectionTarget } from '../types';
+import { copyTextToClipboard } from '@/utils/clipboard';
 
 interface SelectionMenuItemsProps {
   target: SelectionTarget;
@@ -35,8 +36,9 @@ export function SelectionMenuItems({
       <ContextMenuItem
         icon={<Copy className="w-3.5 h-3.5 opacity-80 shrink-0" />}
         onClick={() => {
-          void navigator.clipboard?.writeText(target.text);
-          showToast('已复制选中内容');
+          void copyTextToClipboard(target.text).then((ok) =>
+            showToast(ok ? '已复制选中内容' : '复制失败，请按 Ctrl+C 重试'),
+          );
           onClose();
         }}
       >

@@ -85,7 +85,7 @@ impl AcademyRuntime {
                 name: "mode:branch".into(),
                 order: 500,
                 text: format!(
-                    "当前处于 Step {parent_step} 的独立追问分支。请直接精炼回答用户卡点（附公式推导），可在本分支的画布或笔记里修改；不要 commit_step、推进主线 Step 或交接主线。"
+                    "当前处于 Step {parent_step} 的独立追问分支。请直接精炼回答用户卡点（附公式推导），可在本分支的画布或笔记里修改；不要 commit_step、推进主线 Step 或交接主线。你仍可使用当前讲解模式的全部工具：仅为临时随堂检查出的题用 `ask_user` 模态框作答，不计入试题集；若用户明确要求出一套题/小测/总结测验（例如“给我出几个题判断失效情况”），即使正在追问分支也必须调用 `exam_create_paper` 命制并收入本笔记本共享的「试题集」（不建新 Step、不拉起 exam 舞台），不要只在正文里罗列裸题，也不要用临时提问代替正式命题。"
                 ),
                 interpolate: false,
                 complete: false,
@@ -564,7 +564,7 @@ impl AcademyRuntime {
                         tool_call_id: tc_id.clone(),
                         tool_name: tc_name.clone(),
                         content: format!(
-                            "Error: BRANCH_CANNOT_ADVANCE — Step {} 的追问分支允许修改画布/笔记，但不能提交新 Step 或交接主线。请直接完成本次追问回答。",
+                            "Error: BRANCH_CANNOT_ADVANCE — Step {} 的追问分支允许修改本分支画布/笔记、使用 ask_user 模态框及把明确要求的试卷写入共享试题集，但不能提交新 Step 或交接主线。请直接完成本次追问回答。",
                             branch_parent_step.unwrap_or(0)
                         ),
                         is_error: true,

@@ -4,6 +4,11 @@ import { CheckCircle2, Image as ImageIcon, Sparkles, Trash2, X } from 'lucide-re
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { MathMarkdown } from '@/components/MathMarkdown';
 import { compressImageFile } from '@/utils/imageCompress';
+import {
+  NOTE_CARD_SUBTYPES,
+  isNoteCardKind,
+  type NoteCardSubtypeKind,
+} from '@/utils/noteCardKinds';
 
 /**
  * Dual-pane TipTap + KaTeX Note Card Editor Modal.
@@ -18,11 +23,13 @@ export const NoteEditorModal: React.FC = () => {
   const [rawMd, setRawMd] = useState('');
   const [imgSrc, setImgSrc] = useState('');
   const [imgCaption, setImgCaption] = useState('');
+  const [subtypeKind, setSubtypeKind] = useState<NoteCardSubtypeKind>('note');
   const replaceImgRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (card) {
       setTitle(card.title);
+      setSubtypeKind(isNoteCardKind(card.kind) ? card.kind : 'note');
       if (card.kind === 'image') {
         const m = card.markdown.match(/!\[([^\]]*)\]\(([^)]+)\)/);
         setImgSrc(m?.[2] ?? '');
@@ -49,7 +56,14 @@ export const NoteEditorModal: React.FC = () => {
     mutateDocument((d) => ({
       ...d,
       cards: d.cards.map((c) =>
-        c.id === card.id ? { ...c, title: finalTitle, markdown: finalMd } : c,
+        c.id === card.id
+          ? {
+              ...c,
+              kind: isNoteCardKind(card.kind) ? subtypeKind : c.kind,
+              title: finalTitle,
+              markdown: finalMd,
+            }
+          : c,
       ),
     }));
     setEditingCardId(null);
@@ -108,6 +122,41 @@ export const NoteEditorModal: React.FC = () => {
               <X className="w-4 h-4" />
             </button>
           </div>
+
+          {isNoteCardKind(card.kind) && (
+            <div
+              role="group"
+              aria-label="笔记卡子项"
+              className="px-4 md:px-5 py-2 border-b border-[var(--md-sys-color-outline-variant)] flex flex-wrap items-center gap-1.5"
+            >
+              <span className="text-jj-11 font-medium text-[var(--md-sys-color-on-surface-variant)] mr-1">
+                笔记卡子项
+              </span>
+              {NOTE_CARD_SUBTYPES.map((item) => {
+                const active = subtypeKind === item.kind;
+                return (
+                  <button
+                    key={item.kind}
+                    type="button"
+                    aria-pressed={active}
+                    data-testid={`note-subtype-${item.kind}`}
+                    title={item.hint}
+                    onClick={() => setSubtypeKind(item.kind)}
+                    className={`px-3 py-1 rounded-full text-jj-11-5 font-medium transition-colors ${
+                      active
+                        ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]'
+                        : 'hover:bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)]'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+              <span className="ml-auto text-jj-11 text-[var(--md-sys-color-on-surface-variant)] hidden sm:inline">
+                {NOTE_CARD_SUBTYPES.find((item) => item.kind === subtypeKind)?.hint}
+              </span>
+            </div>
+          )}
 
           {card.kind === 'image' ? (
             <div className="flex-1 grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-[var(--md-sys-color-outline-variant)] overflow-hidden">
@@ -169,7 +218,9 @@ export const NoteEditorModal: React.FC = () => {
                   value={rawMd}
                   onChange={(e) => setRawMd(e.target.value)}
                   className="flex-1 w-full bg-transparent text-jj-13-5 font-mono leading-relaxed outline-none resize-none"
-                  placeholder="支持 Markdown、$行内公式$ 与 $$块级公式$$"
+                  placeholder={
+                    NOTE_CARD_SUBTYPES.find((item) => item.kind === subtypeKind)?.placeholder
+                  }
                 />
               </div>
               <div className="p-4 overflow-y-auto bg-[var(--md-sys-color-surface)]/55">

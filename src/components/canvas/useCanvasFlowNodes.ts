@@ -15,6 +15,7 @@ import type { AcademyStore } from '@/store/types';
 export function useCanvasFlowNodes(
   derivedNodes: Node[],
   mutateDocument: AcademyStore['mutateDocument'],
+  onUserMove?: () => void,
 ) {
   const draggingNodeIdRef = useRef<string | null>(null);
 
@@ -37,11 +38,13 @@ export function useCanvasFlowNodes(
   }, []);
 
   const onNodeDragStart: OnNodeDrag = useCallback((_evt, node) => {
+    onUserMove?.();
     draggingNodeIdRef.current = node.id;
-  }, []);
+  }, [onUserMove]);
 
   const onNodeDragStop: OnNodeDrag = useCallback(
     (_evt, node) => {
+      onUserMove?.();
       draggingNodeIdRef.current = null;
       if (node.type === 'pinTag') {
         const pinId = node.id.replace(/^pin-node-/, '');
@@ -65,7 +68,7 @@ export function useCanvasFlowNodes(
         ),
       }));
     },
-    [mutateDocument],
+    [mutateDocument, onUserMove],
   );
 
   return { rfNodes, onNodesChange, onNodeDragStart, onNodeDragStop };

@@ -33,13 +33,13 @@ pub(super) async fn open_teaching_stage(
         _ => StageKind::Canvas,
     };
     let next_hint = match stage {
-        StageKind::Canvas => "现在请严格只新建 1 张核心卡片，调用 stage_point_and_say 输出 120~260 字充实纯讲解口播，最后调用 commit_step。",
+        StageKind::Canvas => "现在请围绕一个知识组新建 1~6 张短而清晰的核心卡片（内容长就拆成多卡；可在本步依次多次调用 canvas_upsert_card / canvas_connect）；对正在讲的卡逐个调用 stage_point_and_say(targetCardId=该卡 id, bubble=该卡 120~260 字纯教学口播)，让鲸鱼娘随焦点在卡间移动；全部讲完后本步只调用一次 commit_step，把多卡合并为同一个 Step。",
         StageKind::Mindmap => "现在请严格只新增或展开 1 个导图节点；调用 stage_point_and_say 并使用 targetCardId=\"刚新增或正在讲的那个节点 id\"，输出 120~260 字充实纯讲解口播，然后调用 commit_step。一个 Step 只讲一个节点，commit_step.summary 也只能概括这个节点；第二个新节点会被护栏拒绝，留到下一步再讲。",
         StageKind::Slide => "请进入备课阶段：先用 slide_create_deck 完成整套多页高质感 PPT，并为每一页写入 frames[].notes 完整口播讲稿（每页 120~260 字，缺失用 slide_set_frame_notes 补齐）；用户点击「开始讲解」前不要调用 stage_point_and_say / commit_step，收到开始指令后再从第 1 页起逐页讲解。",
         StageKind::Math => "请使用数学画板工具：先调用 mathboard_read 查看当前对象与 id，再用 mathboard_upsert 按 id 小步新增/更新对象（每步 1~2 个，整体重画才传 replace:true），需要时用 mathboard_remove 删除；然后调用 stage_point_and_say 讲清这一步的几何关系（targetCardId 可指向刚改动的对象 id），最后调用 commit_step 暂停。不要调用画布/脚本类工具。",
         StageKind::Exam => "请调用 exam_create_paper 将试卷收入本笔记本「试题集」，然后回到对话或让学生到左侧「试题集」作答；试卷不占用讲解舞台。",
         StageKind::Flashcard => "请调用 flashcard_create_deck 一次性生成完整知识小卡组（含音标、SVG配图、干扰项与复习计划）。",
-        _ => "现在请严格只新建 1 张核心卡片，调用 stage_point_and_say 输出 120~260 字充实纯讲解口播，最后调用 commit_step。",
+        _ => "现在请围绕一个知识组新建 1~6 张短卡，对正在讲的卡逐次调用 stage_point_and_say(targetCardId=该卡 id, bubble=纯教学口播)，最后只调用一次 commit_step。",
     };
     Ok(DispatchOutput::step(
         format!("已为用户拉起单一讲解板块：{stage_str}（{title}）。{next_hint}"),

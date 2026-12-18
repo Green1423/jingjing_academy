@@ -1,7 +1,7 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：1.2.1（`package.json` / `tauri.conf.json` / Cargo workspace / `Cargo.lock` / Android versionName 1.2.1 / versionCode 1002001 一致；接手基线版本 0.1.11）
-> 生成日期：2026-12-15；最近更新：2026-12-18（§42：1.2.1 多平台构建与 HarmonyOS 可行性结论；§41：全仓库抽象审计；§40：数学画板 2D/3D 去重与 3D 代数输入；§39：1.2.0 正式版）
+> 当前版本：1.2.2-alpha（`package.json` / `tauri.conf.json` / Cargo workspace / `Cargo.lock` / Android versionName 1.2.2-alpha / versionCode 1002002 一致；接手基线版本 0.1.11）
+> 生成日期：2026-12-15；最近更新：2026-12-18（§43：**1.2.2-alpha** 多卡单 Step/缩放/自动排版/Mermaid/命题分流/选区提问与 Windows 低完整性防护；§42：1.2.1 多平台构建与已取消的 HarmonyOS 调研留档；§41/§40 重构见内）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
 > 依据：源码通读 + 本机实际构建/测试验证；未做真机 UI、Android 安装包和真实模型调用的端到端验证。
@@ -2174,6 +2174,57 @@ audio/
 - **社区实验 fork 不足以直接打包**：查到 `richerfu/tauri` `feat/open-harmony`（只读浅克隆在 `C:\jj-build-tools\tauri-ohos`，固定 tauri 2.8.5 并使用 fork tao/wry、`openharmony-ability` git 依赖、napi-build-ohos，CLI 提供 `tauri ohos` 模板）。它是早期实验分支；本应用直接使用的 `tauri-plugin-dialog`、`tauri-plugin-fs`、`tauri-plugin-opener` 均无 OHOS target 实现（API 中 desktop/rfd 与 android/ios cfg 分支不覆盖 OHOS），需要改依赖/改写插件桥接、ArkWeb 生命周期、权限/存储/文件对话框等，属于新平台移植，不是一次构建配置。
 - **Python 捆绑差距更根本**：Android 使用 RustPython 0.6 的 JNI/NDK 静态库链（`rustpython-host-env` 的 Android workaround），`src-tauri/crates/kernel-tools/src/embedded_python.rs` 的实现（worker、interpreter、run/解释器入口等 52 处 cfg）全部 `#[cfg(target_os = "android")]`；非 Android 走系统 `python` 子进程。HarmonyOS 无内置 Python，也无现成 JNI→NAPI/OHOS RustPython 适配层；即使社区 Tauri fork 编过 ArkWeb，也必须新增 RustPython 的 OHOS 交叉编译验证（`aarch64-unknown-linux-ohos` std 目标存在不等于 VM 的 libc/host_env/thread/SSL 行为已验证）、native NAPI 导出、应用沙箱路径/线程模型与真机测试。
 - **结论/下一步**：本环境能证明的是“不能诚实地交付满足捆绑 Python 的 HarmonyOS arm64 HAP”，不是构建命令参数问题。需要单独立项移植（建议基于社区 fork 固定 commit 在独立分支试验，先证明 Tauri+plugins 最小 ArkWeb HAP 可启动，再交叉编译 RustPython 并替换 Android-only cfg 为 Android+OHOS 双桥接，最后 NAPI/HAP 签名与真机验证）。在此之前 HarmonyOS 目标保持未交付，不应给用户一个无法运行/不含 Python 的 HAP。
+
+## 43. 1.2.2-alpha：Canvas 多卡单 Step / 自动排版与缩放 / Mermaid 修复 / 选区提问与命题分流（2026-12-18）
+
+> 用户明确取消 HarmonyOS：**不做 HAP**，不再以 §42.3 的未交付项为当前发布阻塞。版本三处清单/锁文件统一 `1.2.2-alpha`，Android versionCode `1002002`。
+
+### 43.1 Windows 又闪退：证据、根因与产品级修复
+
+- 复核 `icacls.exe`：工作区目录及其下新建文件继承 `Mandatory Label\Low Mandatory Level:(NW)`；`release/win-ready-1.2.1/鲸鲸大学堂.exe`、`src-tauri/target/release/jingjing-academy.exe` 都是 Low，且 Low 进程无法用 `icacls /setintegritylevel Medium` 给自己升完整性（Access denied）。这解释为什么 1.2.1 的产物仍会闪退；1.2.0 时 Medium 的 `release/win-ready-1.2.0` 已被本轮构建清理不在仓库目录。`%LOCALAPPDATA%/com.jingjing.academy/EBWebView` 在用户启动时（本地时间 9:27 左右）有写入，支持 WebView2 初始化失败的判断。
+- 代码修复：`src-tauri/src/lib.rs` 生产 Windows 启动在 `tauri::Builder` 之前执行 `guard_low_integrity_launch()`（仅 `target_os="windows" && !debug_assertions`）。它尝试在真实 `%LOCALAPPDATA%/com.jingjing.academy` 建探针文件；若 `PermissionDenied`，用原生 `MessageBoxW` 明确告知“从 Low 工作区直接运行会导致闪退，请解压到普通文件夹”，然后退出。`tauri dev` 的 debug 构建不受影响。
+- 交付修复：不能把 Low 目录原地提权；最终可运行 Windows 产物必须从工作区外 Medium 目录交付/解压。ZIP 从工作区 `release/` 复制到普通文件夹后由资源管理器解压，新文件继承目标目录 Medium；**不要直接双击 release 或 target 内的 exe**。实际构建、哈希与 Low 对话/Medium 启动验证见 §43.6。
+
+### 43.2 Canvas：多卡只算一个 Step、逐卡移动鲸鱼、缩放与真实自动排版
+
+- Rust `dispatch_canvas.rs` 新增 `MAX_NEW_CANVAS_CARDS_PER_STEP = 6`：同一 Step 内新建第 2~6 张短卡不再被拒，第 7 张返回「单步卡片上限」；更新已有 id 不占额度。前端仍只在 `commit_step` 收到一个 `StepCommitted` 快照，所以多卡自动归并为一个 Step、一次暂停。每个 Step 的 focus 仍是最后一张被讲的卡；`stage_point_and_say` 在同一步可多次调用，每次独立发出 `PointAndSay{targetCardId,...}`，现有 `sendPromptAction` 逐事件更新 `focusTargetCardId/focusBubble/focusPose`，鲸鱼娘按每次 target 在卡片间位移（不在提交时重算位置）。Skill/核心提示/分支提示/工具 schema 同步取消“画布每步严格1张”的旧约束；导图仍严格1节点，数学仍1~2对象。
+- `CanvasCard` 新增可选 `manualHeight`（Rust `manual_height` `#[serde(default)]`；旧存档默认 false）。`StudyCardNode` 选中后渲染 React Flow `NodeResizer` 八个控制点，拖动仅本地 draft 跟随，松手调用 `onResizeCard` 一次落库 width/height/manualHeight（clamp 260×140..1400×1400）。根节点必须保持 `overflow-visible` 让缩放手柄可命中，内容另包 `overflow-hidden rounded-2xl h-full`，不要改回根 overflow-hidden。
+- `canvasLayout.ts` 重写：`estimateCardHeight` 对非 manual 卡片永远给新估算（旧 `height` 仅缓存，不再 Math.max 导致长草稿留下大洞）；图表/流程图围栏给有界高度；`resolvedCardHeight` 优先 DOM 实测，其次 manual height，最后估算。无连线=三列高度均衡瀑布流；有向无环图=按最长路径 rank 分列、同列纵向不重叠；重复边去重，环中残余节点进额外列。`pickBestEdgeHandles` 与 `hasCardOverlaps` 同源。
+- `useCanvasAutoLayout` 在卡数增加后按 80/420/900/1800/3000ms 多个 settle tick 重新实测 DOM（新节点先由 `useCanvasFlowNodes` 本地提交、Mermaid/KaTeX 稍后才撑开高度）；`canvasActions.autoLayoutCanvas` 非手动调用先检查当前实时文档是否仍重叠，稳定后不再写。用户拖卡开始/结束或缩放卡片调用 `cancelPendingTidy` 取消全部定时器，绝不把人工摆位拽回。手动「整理排版」始终按最新 DOM 实测执行并保留手调高度。
+
+### 43.3 笔记卡子项、文本选择/复制与选区提问
+
+- `NOTE_CARD_SUBTYPES`（`src/utils/noteCardKinds.ts`）定义 `note=笔记卡 / clip=摘录子卡 / live=自测子卡`。`CanvasToolbar` 删除独立摘录/自测题按钮，只留「笔记卡」；`NoteEditorModal` 对三类笔记卡显示 `role=group aria-label=笔记卡子项` 的三个 `note-subtype-*` 切换按钮，保存时写回兼容 kind。旧文档不需迁移。
+- 选择/复制策略已写入 `DESIGN_SYSTEM.md §9`：知识文本、公式、题目、解释、讲稿、Mermaid 渲染标签可选可复制；按钮/徽标/拖拽与缩放柄/装饰精灵/Toast 等 chrome `select-none`；input/textarea/contenteditable 原生 selectable 与原生右键。`StudyCardNode` 正文和标题包 `nodrag cursor-text`，拖动卡片仍从非文字区域开始；`.jj-diagram text/.nodeLabel` 也显式 text。`utils/clipboard.ts` 统一 Clipboard API 与 execCommand 降级，并在消息/管家/选区/卡片复制给出失败反馈。
+- 选区右键提交不再调用 `askRegionAndPin`。`useAppContextMenuController.routeQuestionToCurrentConversation`：非 session 视图调用当前 Hub 的 `sendConciergePrompt`（`activeConciergeSessionId=null` 默认教务处）；普通 session 调 `sendPrompt` 到主对话；`stepMode && activeStepIndex>0` 只调 `sendStepFollowup`（主线自动创建隐藏分支，已在分支直接写入当前分支）。`askTutor` 与选区表单共用该函数；区域 OCR 便签不在此路径。
+
+### 43.4 Mermaid 流程图高概率解析失败
+
+- 根因：模型把 LaTeX/括号直接写进未加引号的节点标签（截图 `D[原式 = e^{ lim α·β , β 为原指数]` 的 `{` 被 Mermaid 词法器当作 DIAMOND_START），与渲染/主题无关。
+- 修复：`src/utils/diagram/flowchartSource.ts` 的 `sanitizeMermaidFlowchart` 在 `hydration.renderFlowchart` 调 Mermaid 前逐行扫描节点形状（rect/round/stadium/subroutine/cylinder/circle/double-circle/rhombus/hexagon/parallelogram/trapezoid），把未加引号的标签按 Mermaid 字符串语法加双引号（内部双引号转 `#quot;`），已有引号、空标签、边标签、方向/classDef 等指令不动。纯函数浏览器回归用真实 Mermaid 12.4.1 `parse` 验证截图原文、判别式花括号、圆括号/嵌套方括号/已引用标签全部通过；DOM 回归截图原文渲染 `data-jj-state=ready`、无错误块、五个节点全文存在。提示词要求标签含特殊符号/公式时用 `A["..."]`。
+
+### 43.5 临时模态提问 vs 进试题集的正式命题
+
+- 根因不是模型不听话：`TeachingMode::allowed_tools` 仅 `ExamMode/Concierge` 暴露 `exam_create_paper`，画布 Step（以及大多数其他讲解模式）模型看不到、也不能执行该工具，所以截图里只能输出聊天正文题目。修复：`kernel-vault/src/models.rs` 给 GeneralChat/CanvasStep/MindmapStep/SlideStep/MathStep/SocraticDrill/PaperReading/FlashcardMode 全部加入 `exam_create_paper`（ExamMode/Concierge 原有），都保留 `ask_user`；`execute_one_allowed` 白名单随之为真。
+- 语义分流写入通用系统提示、`teach-exam-mode` schema 描述和 `turn.rs` 隐藏追问分支专用 `mode:branch` 提示：临时随堂检查/选择下一步/苏格拉底提问 → `ask_user` 模态框，只属于当前会话互动，不写试卷、不计入试题集；用户明确“出几道题/小测/总结测验/学习小测/考考我” → 任何模式及 Step 追问分支都调用 `exam_create_paper` 收入笔记本共享试题集（不占讲解舞台、不求 commit），禁止在正文手列裸题或拿 `ask_user` 冒充正式命题。分支仍禁止 commit_step/handover，但 exam_create_paper 是共享集合写入，不是推进 Step。
+
+### 43.6 回归验证与交付
+
+- 前端：`pnpm exec tsc --noEmit` exit0；`pnpm build` exit0（Vite 生产构建约 30s，只有已有的 500kB chunk 提示）。Rust `cargo test --workspace --locked`：**165 passed / 0 failed / 2 ignored**（原 163 + 新2），`cargo check --workspace --locked --tests` 0 warning。新增 `canvas_step_merges_up_to_six_short_cards_and_moves_focus_before_one_commit` 验证 6 张卡合并/第7张上限/两次 PointAndSay 不同 target/仅一个 snapshot/下步释放，`every_teaching_mode_can_author_requested_exams_and_use_modal_questions` 验证所有十种模式均有 exam_create_paper 与 ask_user 且描述明确分流。
+- 浏览器回归脚本（ignored `.tmp/feature-122a-pure.mjs`、`.tmp/feature-122a-ui.mjs`，真实 Edge+Playwright+Vite）：Mermaid 3 组真实 parse 通过；无连线与菱形 DAG 布局、手调高度/实测优先、旧高度释放通过；真实 UI 验证工具栏只1笔记卡入口、模态切换摘录/自测保存、实际鼠标拖缩放柄宽高写入并设置 manualHeight、6 卡（含坏流程图长文）自动排版稳定后无重叠且手调180高保留、重排按钮有效、知识文本/输入 computed userSelect=text 而 chrome none、普通主对话/Step 追问分支/Hub 默认三种选区提问路由均只命中对应 spy 且不调 askRegionAndPin，运行时无 pageerror。截图证据 `.tmp/feature-122a-flow-rendered.png` 显示坏样例五个节点与中文/符号正常。
+- **Windows x64 实际启动验证（修复闭环）**：先把 release zip 用资源管理器等价 `Expand-Archive` 解压到工作区外普通目录 `D:\JingjingAcademy-1.2.2-alpha-win-x64`（ACL SDDL 无 Low mandatory label，即 Medium）；再由该目录启动 `鲸鲸大学堂.exe`。8 秒后进程 PID 96908 `Responding=True`、MainWindowTitle=`鲸鲸大学堂`、WorkingSet 约38MB，`%LOCALAPPDATA%\com.jingjing.academy\EBWebView\Local State` 在 10:52:14 被正常写入，证明不再初始化闪退。只关闭该测试实例（PID path校验+CloseMainWindow），无残留。另直接从 Low 的 `src-tauri\target\release\jingjing-academy.exe` 启动，进程 PID 89828 仍在、窗口标题=`鲸鲸大学堂 · 请解压到普通文件夹后运行`，证明原生启动守卫生效（随后清理测试进程）。本次未做真实模型对话/全 UI 手点；1.2.2-alpha 的交互回归为下方 headless 浏览器测试，Windows 原生窗口只验证启动与存活。
+- **交付产物**（`release/` 实际构建完成；哈希同时见 `release/SHA256SUMS-1.2.2-alpha.txt`，该清单不含旧版）：
+
+| 目标 | 文件（`release/`） | 字节 | SHA-256 | 验证 |
+|---|---|---:|---|---|
+| Windows x64 portable | `鲸鲸大学堂_1.2.2-alpha_x64_portable.zip` | 19,710,239 | `A6049D2027BBC524AE1B1593A059AA5940C351CAA61321DA428C70BD1FA60068` | `pnpm tauri build --no-bundle` exit0；zip `testzip()` None，含改名 exe 50,645,774B FileVersion/ProductVersion 1.2.2-alpha（SHA-256 `CEC7A397B23BF704479D0DC65AE7E9DC3C52EB8A129C3F69C2788505FFC3033E`）、WebView2Loader.dll160,880B、新版中文使用说明。工作区外解压启动实测见上；工作区 `release/win-ready-1.2.2-alpha` 仅作打包源，继承 Low，不要直接运行。 |
+| Windows arm64 portable | `鲸鲸大学堂_1.2.2-alpha_arm64_portable.zip` | 15,474,119 | `490206C4FE89020911BBB471A41A834670EE67FD3023CDCEEA78F590B02E7BD2` | 原生 Rust gnullvm + LLVM-MinGW 交叉 release 成功；zip testzip None，含 `鲸鲸大学堂.exe` 33,875,456B COFF-ARM64/FileVersion1.2.2-alpha（SHA-256 `DE87F2DC17BE58DB3316B7306914744BDB41D9C7A7529C8B6DFCBAFD6E7EBC3B`）、ARM64 `WebView2Loader.dll`146,536B、新版说明。PE导入仅系统 DLL 与 WebView2Loader.dll；未在 ARM64 Windows 实机运行。 |
+| Linux x64 DEB | `JingjingAcademy_1.2.2-alpha_amd64.deb` | 18,085,166 | `3BE955C63C1C8765A33C9E59855556F77131BEF6FDE716E8980CDFB76BB30B180` | WSL `JingjingBuild` 原生 amd64（切换 amd64 gtk/webkit 开发库后）构建。`dpkg-deb -f`：jingjing-academy / 1.2.2-alpha / amd64 / Installed-Size42362KiB / Depends libwebkit2gtk-4.1-0, libgtk-3-0；解包 ELF64 x86-64 主程序与 gstreamer 插件、desktop-file-validate 通过；未在 Linux GUI 实机点验。 |
+| Linux x64 RPM | `JingjingAcademy-1.2.2-alpha-1.x86_64.rpm` | 18,090,567 | `E650019AE951520F9833832C566D71EFBC7D71F6E64A23C5E6952C92DD21B772` | 同次 bundler rpmbuild；`rpm -qp` Name jingjing-academy / Version `1.2.2~alpha`（RPM 对预发布连字符的规范编码）/ Release1 / x86_64 / MIT / Size43,305,299；rpm2cpio 解包主程序及插件 ELF64 x86-64，desktop文件通过校验。 |
+| Linux arm64 DEB | `JingjingAcademy_1.2.2-alpha_arm64.deb` | 18,314,890 | `9FB9527C0D05E1F85882C005C94E26769EB9B348CB45885351763FDC4EA062F7` | 在 arm64 GTK/WebKit 开发库环境 WSL 交叉构建成功；`dpkg-deb -f` Version1.2.2-alpha / arm64 / Installed-Size40257KiB；解包 ELF64 ARM aarch64 主程序；未在 ARM64 Linux 实机运行。 |
+| Android arm64 APK | `鲸鲸大学堂_1.2.2-alpha_arm64.apk` | 84,159,242 | `DF32F910E7120DBBBF49B0C2DF5114309BFC0C5BDE59B716D62B1FCA97D2EC08` | `pnpm tauri android build --target aarch64 --apk --ci` exit0，release keystore；aapt2：com.jingjing.academy / versionName **1.2.2-alpha** / versionCode **1002002**（>1002001）/ targetSdk37 / native-code 仅 arm64-v8a；apksigner v2 通过、签名 SHA-256 `09:60:97:20:BE:96:FF:6A:3A:99:4D:C6:A7:E5:C3:97:8D:32:2F:3D:D2:93:A6:35:FE:ED:DD:00:C1:82:8C:75`（同 release 证书可覆盖升级）；zip testzip None（691 entries）。唯一 native 库 `lib/arm64-v8a/libjingjing_academy_lib.so` 82,449,816B，ELF machine183=AArch64，保留 `rustpython_vm`/`rustpython` 编译负载与既有 Android RustPython 静态链接架构；构建后 Cargo crate-type 已还原 `["rlib"]`。未安装到平板，亦未用真实模型调用新命题分支。 |
+
+- **证据/限制**：生产构建日志 `.tmp/windows-build-122a-x64.log`、`.tmp/windows-build-122a-arm64.log`、`.tmp/wsl-122a-linux-x64.log`、`.tmp/wsl-122a-linux-arm64.log`、`.tmp/android-build-122a.log`；测试汇总 `.tmp/test-122a-final.log`、`.tmp/build-122a-web.log`、`.tmp/feature-122a-ui.out.txt`、`.tmp/wsl-122a-verify-*.log`。未做真实联网模型回归、各平台实机交互点验，也没有把浏览器模拟 spy 当作真实模型路由实测；本次没有生成或交付任何 HAP，符合用户取消决定。
 
 ## 附录 A：Tauri 命令清单（52 个，`src-tauri/src/lib.rs`）
 

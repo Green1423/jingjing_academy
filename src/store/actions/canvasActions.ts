@@ -1,6 +1,6 @@
 /** 画布内容动作：卡片/导图节点/快捷笔记、自动布局、卡片消化与图钉。（自 useAcademyStore.ts 原样拆分，动作体保持原逻辑） */
 import type { CanvasDocument, MindmapNode, PinTag } from '@/types/models';
-import { autoLayoutCards } from '@/utils/canvasLayout';
+import { autoLayoutCards, hasCardOverlaps } from '@/utils/canvasLayout';
 import { findMindmapNode as findNode, findMindmapParentId as findParentId } from '@/utils/mindmapTree';
 import * as api from '@/api/kernel';
 import { syncWorkingStageIntoSession } from '../documentHelpers';
@@ -120,6 +120,7 @@ export const createCanvasActions = ({ set, get }: StoreActionContext): Pick<
   },
 
   autoLayoutCanvas: (measuredHeights, notify = false) => {
+    if (!notify && !hasCardOverlaps(get().doc.cards, measuredHeights)) return;
     get().mutateDocument((d) => ({
       ...d,
       cards: autoLayoutCards(d.cards, d.edges, measuredHeights),

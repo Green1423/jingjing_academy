@@ -27,14 +27,11 @@ export function useAppContextMenuController() {
     doc,
     notebooks,
     pendingTextAsk,
-    setChatDrawerOpen,
     setSelectedCardId,
     setSelectedMindmapNodeId,
     setSelectedSlideBlockId,
     openTextAsk,
     closeTextAsk,
-    askRegionAndPin,
-    sendPrompt,
     mutateDocument,
     showToast,
     composerDraft,
@@ -146,6 +143,28 @@ export function useAppContextMenuController() {
     showToast(`已将「${target.title}」的提示词添加进对话框，可继续修改后发送`);
   };
 
+  /**
+   * Route a question about selected text to the conversation the learner is
+   * currently looking at (never to a newly invented thread or canvas pin):
+   * Hub dashboard -> its default Academic Affairs Office thread; a normal
+   * session -> its mainline chat; Step mode -> the current Step follow-up
+   * branch (creating one when still on the mainline).
+   */
+  const routeQuestionToCurrentConversation = async (prompt: string) => {
+    const current = useAcademyStore.getState();
+    if (current.viewMode !== 'session') {
+      await current.sendConciergePrompt(prompt);
+      return;
+    }
+    if (current.stepMode && current.activeStepIndex > 0) {
+      current.setChatDrawerOpen(true);
+      await current.sendStepFollowup(prompt);
+      return;
+    }
+    current.setChatDrawerOpen(true);
+    await current.sendPrompt(prompt, false, null);
+  };
+
   const handleSubmitTextAsk = async (e: FormEvent) => {
     e.preventDefault();
     if (!pendingTextAsk || !textQuestion.trim() || submitting) return;
@@ -153,19 +172,7 @@ export function useAppContextMenuController() {
     try {
       const q = textQuestion.trim();
       const sel = pendingTextAsk.selectedText;
-      if (pendingTextAsk.stageKind !== 'none' && activeStage !== 'none') {
-        const pinX = pendingTextAsk.flowX ?? 260;
-        const pinY = pendingTextAsk.flowY ?? 120;
-        await askRegionAndPin({
-          x: pinX,
-          y: pinY,
-          question: q,
-          askMode: 'text',
-          selectedText: sel,
-        });
-      } else {
-        await sendPrompt(`针对以下选中内容：\n> ${sel}\n\n${q}`, false, null);
-      }
+      await routeQuestionToCurrentConversation(`针对以下选中内容：\n> ${sel}\n\n${q}`);
       closeTextAsk();
       setTextQuestion('');
     } finally {
@@ -174,16 +181,10 @@ export function useAppContextMenuController() {
   };
 
   const askTutor = (prompt: string) => {
-    setChatDrawerOpen(true);
-    const current = useAcademyStore.getState();
-    // AGENTS invariant #28: every input in Step mode must create/open a hidden
-    // Step follow-up branch. Right-click «ask AI» is such an input; calling
-    // sendPrompt directly would overwrite the mainline turn.
-    if (current.stepMode && current.activeStepIndex > 0) {
-      void current.sendStepFollowup(prompt);
-    } else {
-      void sendPrompt(prompt, false, null);
-    }
+    // Every right-click question is an input in the current conversation. In
+    // Step mode sendStepFollowup creates/uses the hidden follow-up branch; it
+    // must never call sendPrompt directly and overwrite the mainline turn.
+    void routeQuestionToCurrentConversation(prompt);
   };
 
   const openSessionFile = (target: SessionFileTarget) => {

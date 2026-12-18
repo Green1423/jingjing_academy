@@ -119,7 +119,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "canvas_upsert_card".into(),
-                description: "在自由画布上创建或更新一张卡片（note/clip/mindmap/slide-stage/live）。每步只做最小认知增量。`markdown` 支持完整 Markdown 与 `$LaTeX$` 公式，并可内嵌 ```flowchart（Mermaid 流程图）或 ```chart（JSON 图表）围栏块直接渲染图形。".into(),
+                description: "在自由画布上创建或更新一张笔记卡（note 普通笔记；clip 摘录与 live 自测都是笔记卡的子卡类型，仍沿用兼容 kind，不另设独立创建入口）/mindmap/slide-stage。每个 Step 围绕一个知识组可新建 1~6 张短而聚焦的卡片，内容长就拆成多张（每次用不同 id）；全部写完并逐张用 stage_point_and_say 讲完，最后只调用一次 commit_step，合并为同一个 Step。传已有 id 是更新，不占新增名额。`markdown` 支持完整 Markdown 与 `$LaTeX$` 公式，并可内嵌 ```flowchart（Mermaid 流程图）或 ```chart（JSON 图表）围栏块直接渲染图形。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
@@ -288,7 +288,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "stage_point_and_say".into(),
-                description: "设置小鲸鱼讲解气泡的唯一权威入口：移动角色到指定卡片/节点/数学对象/Slide块旁，并把本步纯教学口播写入 bubble。模型正文只显示在对话里，不会成为气泡；因此必须在本工具里填写 120~260 字（3~5 句）讲透直觉、因果与易错点的内容，严禁写“我先查看资料/我已读完/接下来开始/已创建卡片/已调用工具/Step完成/请点击下一步”等铺垫、过程汇报或元话语。每次 commit_step 之前必须先用本工具或 commit_step.bubble 提供有效讲解，否则提交会被护栏拒绝。导图 Step 的 targetCardId 必须指向本步新增（或本步唯一要补讲）的那个节点 id；一个 Step 只讲一个节点，不能把两个节点合并到一个气泡。".into(),
+                description: "设置小鲸鱼讲解气泡的唯一权威入口：移动角色到指定卡片/节点/数学对象/Slide块旁，并把本步纯教学口播写入 bubble。模型正文只显示在对话里，不会成为气泡；因此必须在本工具里填写 120~260 字（3~5 句）讲透直觉、因果与易错点的内容，严禁写“我先查看资料/我已读完/接下来开始/已创建卡片/已调用工具/Step完成/请点击下一步”等铺垫、过程汇报或元话语。每次 commit_step 之前必须先用本工具或 commit_step.bubble 提供有效讲解，否则提交会被护栏拒绝。画布的一个 Step 可包含本步新建的多张短卡：按讲解顺序对正在讲的卡多次调用本工具，每次传该卡的 targetCardId 与对应口播，鲸鱼娘会随焦点移动；最后只 commit_step 一次。导图 Step 仍只能讲一个节点：".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
@@ -521,7 +521,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "ask_user".into(),
-                description: "向学习者发起单题或多题互动提问（支持苏格拉底式多题模态框 + 多行推理输入，也支持轻量快捷选项），并暂停等待学习者提交。苏格拉底演练时优先传 `mode: \"socratic\"` 与 `questions: [...]`（2~4 道递进引导题），系统将自动弹出清晰的多题多行作答模态框。".into(),
+                description: "向学习者发起临时随堂提问/检查理解（单题或多题模态框，支持多行推理输入），并暂停等待学习者当场作答；这类临时提问只用于当前会话互动，不写入也不计入「试题集」。苏格拉底演练、选择下一步、临时诊断优先传 `mode: \"socratic\"` 与 `questions: [...]`。如果用户明确要求正式出题/出卷/学习小测/总结测验，绝不能拿本工具代替，应改调 `exam_create_paper` 收入「试题集」。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
@@ -575,7 +575,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "exam_create_paper".into(),
-                description: "命制一套完整可互动的测验/考试试卷并收入本笔记本「试题集」（不占用讲解舞台；支持 single-choice 单选、multi-choice 多选、true-false 判断、fill-blank 填空、short-answer 简答/证明，全部支持 Markdown 与 $LaTeX$）。".into(),
+                description: "命制一套完整可互动的测验/考试试卷并收入本笔记本共享的「试题集」（不占用讲解舞台；支持 single-choice 单选、multi-choice 多选、true-false 判断、fill-blank 填空、short-answer 简答/证明，全部支持 Markdown 与 $LaTeX$）。只要用户明确要求出题/小测/考考我，或要求总结题、章节/知识点学习小测、巩固测验，就调用本工具生成完整试卷并进「试题集」；任何讲解模式及 Step 追问分支都可用。临时随堂检查才用 ask_user 模态框，不计入试题集；不要在正文里用 Markdown 列表代替本工具正式命题。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {

@@ -28,7 +28,7 @@ export function TextAskPopover({
       <div className="px-3.5 py-2.5 border-b border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5">
           <img src="/sprites/curious.png" alt="whale" className="w-5 h-5 object-contain" />
-          <span className="text-xs font-semibold">针对选中文字提问</span>
+          <span className="text-xs font-semibold">针对选中文字提问 · 发送到当前会话</span>
         </div>
         <button
           type="button"
@@ -64,6 +64,9 @@ export function TextAskPopover({
             )}
           </button>
         </div>
+        <p className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">
+          主讲台当前 Step 会进入追问分支；普通会话发到主对话；主页默认发到教务处。
+        </p>
       </div>
     </form>
   );

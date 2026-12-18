@@ -5,6 +5,7 @@ import {
   ContextMenuSeparator,
 } from '../ContextMenuPrimitives';
 import type { CanvasCardTarget } from '../types';
+import { copyTextToClipboard } from '@/utils/clipboard';
 
 interface CanvasCardMenuItemsProps {
   target: CanvasCardTarget;
@@ -67,8 +68,9 @@ export function CanvasCardMenuItems({
       <ContextMenuItem
         icon={<Copy className="w-3.5 h-3.5 opacity-80 shrink-0" />}
         onClick={() => {
-          void navigator.clipboard?.writeText(`# ${target.title}\n\n${target.markdown}`);
-          showToast('已复制卡片 Markdown');
+          void copyTextToClipboard(`# ${target.title}\n\n${target.markdown}`).then((ok) =>
+            showToast(ok ? '已复制卡片 Markdown' : '复制失败，请重试'),
+          );
           onClose();
         }}
       >

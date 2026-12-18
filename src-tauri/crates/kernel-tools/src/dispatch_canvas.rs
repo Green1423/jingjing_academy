@@ -8,6 +8,11 @@ use serde_json::Value;
 use std::sync::atomic::Ordering;
 use uuid::Uuid;
 
+/// Canvas steps may split one teaching idea across several short cards. They
+/// are all narrated before a single `commit_step`, so they still produce only
+/// one Step snapshot and one learner pause.
+const MAX_NEW_CANVAS_CARDS_PER_STEP: usize = 6;
+
 pub(super) async fn upsert_card(
     args: &Value,
     ctx: &StudyToolContext,
@@ -33,9 +38,11 @@ pub(super) async fn upsert_card(
     let is_brand_new = !doc.cards.iter().any(|c| c.id == id);
     if is_brand_new {
         let inserted_so_far = ctx.cards_inserted_this_step.load(Ordering::SeqCst);
-        if inserted_so_far >= 1 {
+        if inserted_so_far >= MAX_NEW_CANVAS_CARDS_PER_STEP {
             return Ok(DispatchOutput::step(
-                "【单步节奏护栏】本步已经新建过 1 张画布卡片，严禁在同一 Step 内一次插入多张卡片！请立即调用 `stage_point_and_say` 对刚才这张卡片做 120~260 字的深度纯教学讲解（不要写元话语），然后调用 `commit_step` 把控制权交给用户；下一张卡片留到下一个 Step 再画。",
+                format!(
+                    "【单步卡片上限】本 Step 已新建 {MAX_NEW_CANVAS_CARDS_PER_STEP} 张画布卡片；请先依次用 `stage_point_and_say` 讲完已新建的卡片，再只调用一次 `commit_step` 合并为一个 Step。剩余内容留到下一个 Step 再建，不要在本 Step 继续插入。"
+                ),
                 None,
             ));
         }
@@ -70,6 +77,7 @@ pub(super) async fn upsert_card(
             source_anchor: None,
             step_badge,
             revealed: true,
+            manual_height: false,
             locked_preview: false,
             ref_doc_id: None,
         });

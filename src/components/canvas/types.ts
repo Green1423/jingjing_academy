@@ -12,6 +12,7 @@ export interface StudyNodeData extends Record<string, unknown> {
   onEdit: (id: string) => void;
   onToggleDigestion: (id: string) => void;
   onOpenSubView: (kind: CanvasCard['kind']) => void;
+  onResizeCard: (id: string, width: number, height: number) => void;
 }
 
 export interface CompanionFocusNodeData extends Record<string, unknown> {

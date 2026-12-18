@@ -1,6 +1,7 @@
 import type { ChartSpec } from '@/utils/chartTemplates';
 import { buildChartOption } from './chartOptions';
 import { escapeHtml, type DiagramKind } from './kinds';
+import { sanitizeMermaidFlowchart } from './flowchartSource';
 
 function parseAlpha(value: string | undefined): number {
   if (!value) return 1;
@@ -104,8 +105,12 @@ async function renderFlowchart(element: HTMLElement, source: string): Promise<vo
       },
     } as any);
     const id = `jj-diagram-${Date.now().toString(36)}-${++mermaidCounter}`;
+    const safeSource = sanitizeMermaidFlowchart(source);
     try {
-      const result = await mermaid.render(id, source);
+      // Models often emit raw LaTeX braces / brackets / parentheses inside
+      // labels. Quote those labels before lexing instead of letting Mermaid
+      // interpret them as shape tokens (DIAMOND_START etc.).
+      const result = await mermaid.render(id, safeSource);
       element.innerHTML = result.svg;
       result.bindFunctions?.(element);
     } catch (error) {
