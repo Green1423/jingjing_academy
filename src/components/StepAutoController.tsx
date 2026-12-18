@@ -146,6 +146,14 @@ export const StepAutoController: React.FC = () => {
     const narrationText = (focusBubble ?? '').trim();
     const plainNarration = stripCompanionTags(narrationText);
     const stepKey = `${activeSessionId ?? 'none'}:${activeStepIndex}:${plainNarration.slice(0, 64)}`;
+    // Auto-read is an eligibility setting for NEW narration only. A narration
+    // that arrived while auto-read was off is marked as handled here, so merely
+    // flipping the switch on later never doubles as "start playing voice" for
+    // the script already on screen. Manual playback and the auto toggle therefore
+    // stay independent; the next newly displayed Step still auto-plays when on.
+    if (!speechConfig.autoReadStepBubble) {
+      lastHandledKeyRef.current = stepKey;
+    }
     // One-click full graph is generation-only. On a completed lesson, only read the
     // final Step when it is awaiting completion (not after an auto-generated finale).
     const shouldSpeak =

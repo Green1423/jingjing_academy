@@ -12,7 +12,9 @@ pub mod sessions;
 mod turn;
 mod turn_context;
 mod turn_prefetch;
+mod tts_script;
 mod visual_feedback;
+pub use tts_script::TtsReadScript;
 
 use chrono::Utc;
 use kernel_auth::CredentialManager;
@@ -157,10 +159,30 @@ pub struct RuntimeConfig {
     /// budget. `None` derives `min(contextWindow / 4, 65_536)`.
     #[serde(default)]
     pub max_output_tokens: Option<u64>,
+    /// One-shot model used only to turn a displayed script into a TTS read-script.
+    /// Independent from the teaching model; requests carry no session history.
+    #[serde(default = "default_tts_script_provider")]
+    pub tts_script_provider: String,
+    #[serde(default = "default_tts_script_model")]
+    pub tts_script_model: String,
+    #[serde(default = "default_tts_script_effort")]
+    pub tts_script_reasoning_effort: ReasoningEffort,
 }
 
 fn default_context_window() -> u64 {
     context_budget::LEGACY_CONTEXT_WINDOW
+}
+
+fn default_tts_script_provider() -> String {
+    "deepseek-official".into()
+}
+
+fn default_tts_script_model() -> String {
+    "deepseek-flash".into()
+}
+
+fn default_tts_script_effort() -> ReasoningEffort {
+    ReasoningEffort::Low
 }
 
 impl Default for RuntimeConfig {
@@ -177,6 +199,9 @@ impl Default for RuntimeConfig {
             web_search_provider: default_web_search_provider(),
             context_window: context_budget::LEGACY_CONTEXT_WINDOW,
             max_output_tokens: None,
+            tts_script_provider: default_tts_script_provider(),
+            tts_script_model: default_tts_script_model(),
+            tts_script_reasoning_effort: default_tts_script_effort(),
         }
     }
 }
@@ -390,6 +415,9 @@ mod tests {
         cfg.teaching_mode = TeachingMode::CanvasStep;
         cfg.reasoning_effort = ReasoningEffort::High;
         cfg.permission_preset = PermissionPreset::ReadOnlySafe;
+        cfg.tts_script_provider = "opencode-go".into();
+        cfg.tts_script_model = "glm-5-air".into();
+        cfg.tts_script_reasoning_effort = ReasoningEffort::Xhigh;
         rt.update_config(cfg).await;
         assert!(tmp.join("runtime_config.json").is_file());
         drop(rt);
@@ -399,6 +427,12 @@ mod tests {
         assert_eq!(loaded.model, "deepseek-v4-pro");
         assert_eq!(loaded.teaching_mode, TeachingMode::CanvasStep);
         assert_eq!(loaded.reasoning_effort, ReasoningEffort::High);
+        // Auxiliary read-script selection is independent from the teaching model.
+        assert_eq!(loaded.provider, "deepseek-official");
+        assert_eq!(loaded.model, "deepseek-v4-pro");
+        assert_eq!(loaded.tts_script_provider, "opencode-go");
+        assert_eq!(loaded.tts_script_model, "glm-5-air");
+        assert_eq!(loaded.tts_script_reasoning_effort, ReasoningEffort::Xhigh);
         assert_eq!(loaded.permission_preset, PermissionPreset::ReadOnlySafe);
         assert_eq!(
             reloaded.approval_gate.preset().await,
@@ -416,6 +450,9 @@ mod tests {
         )
         .unwrap();
         assert!(missing.prefetch_next_step);
+        assert_eq!(missing.tts_script_provider, "deepseek-official");
+        assert_eq!(missing.tts_script_model, "deepseek-flash");
+        assert_eq!(missing.tts_script_reasoning_effort, ReasoningEffort::Low);
 
         let legacy: RuntimeConfig = serde_json::from_str(
             r#"{"provider":"deepseek-official","model":"deepseek-flash","prefetchNextStep":false,"proactivity":"gentle"}"#,

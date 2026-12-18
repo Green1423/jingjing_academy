@@ -605,6 +605,10 @@ export interface RuntimeConfig {
   contextWindow?: number;
   /** Selected model's max output tokens; null lets the runtime derive the output reserve. */
   maxOutputTokens?: number | null;
+  /** Ephemeral read-script converter model, independent from the teaching model. */
+  ttsScriptProvider: string;
+  ttsScriptModel: string;
+  ttsScriptReasoningEffort: ReasoningEffort;
 }
 
 export interface CommandApprovalRequest {
@@ -692,6 +696,13 @@ export interface TtsResult {
   mimeType: string;
   cached: boolean;
   provider: string;
+}
+
+/** One-shot result from the isolated background read-script converter. */
+export interface TtsReadScript {
+  spokenText: string;
+  provider: string;
+  model: string;
 }
 
 export interface CompactionReport {

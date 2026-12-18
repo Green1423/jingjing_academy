@@ -2,11 +2,15 @@ import type { FC } from 'react';
 import * as Switch from '@radix-ui/react-switch';
 import { Database, Mic, Trash2, Volume2 } from 'lucide-react';
 import type {
+  CustomProviderConfig,
+  ModelDescriptor,
+  RuntimeConfig,
   SpeechCacheStats,
   SpeechConfig,
   SpeechProviderKind,
 } from '@/types/models';
 import { formatBytes } from './helpers';
+import { TtsScriptModelSection } from './TtsScriptModelSection';
 
 export interface SpeechTabProps {
   speechConfig: SpeechConfig;
@@ -14,6 +18,12 @@ export interface SpeechTabProps {
   updateSpeechConfigPartial: (patch: Partial<SpeechConfig>) => Promise<void>;
   clearSpeechCacheNow: () => Promise<void>;
   speakText: (text: string) => Promise<boolean>;
+  config: RuntimeConfig;
+  models: ModelDescriptor[];
+  customProviders: CustomProviderConfig[];
+  modelsRefreshing: boolean;
+  refreshModels: (force?: boolean) => Promise<void>;
+  updateConfigPartial: (patch: Partial<RuntimeConfig>) => Promise<void>;
 }
 
 /** Curated OpenAI-compatible `/v1/audio/speech` endpoints (all configurable below). */
@@ -50,6 +60,12 @@ export const SpeechTab: FC<SpeechTabProps> = ({
   updateSpeechConfigPartial,
   clearSpeechCacheNow,
   speakText,
+  config,
+  models,
+  customProviders,
+  modelsRefreshing,
+  refreshModels,
+  updateConfigPartial,
 }) => {
   return (
     <div className="p-4 md:p-5 rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] space-y-4">
@@ -69,6 +85,15 @@ export const SpeechTab: FC<SpeechTabProps> = ({
           <span>试听朗读</span>
         </button>
       </div>
+
+      <TtsScriptModelSection
+        config={config}
+        models={models}
+        customProviders={customProviders}
+        modelsRefreshing={modelsRefreshing}
+        refreshModels={refreshModels}
+        updateConfigPartial={updateConfigPartial}
+      />
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div className="p-3 rounded-xl bg-[var(--md-sys-color-surface-container)] space-y-2">
@@ -274,7 +299,7 @@ export const SpeechTab: FC<SpeechTabProps> = ({
 
       <div className="space-y-2.5 pt-2 border-t border-[var(--md-sys-color-outline-variant)]">
         <div className="flex items-center justify-between">
-          <span className="text-xs">Step 讲解气泡出现时自动朗读</span>
+          <span className="text-xs">自动播放新讲稿语音（仅开关：不停止当前播报，也不阻止手动开始）</span>
           <Switch.Root
             checked={speechConfig.autoReadStepBubble}
             onCheckedChange={(checked) =>

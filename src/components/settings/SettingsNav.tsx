@@ -3,6 +3,7 @@ import {
   AudioLines,
   Cpu,
   GraduationCap,
+  Info,
   Palette,
   UserCircle2,
 } from 'lucide-react';
@@ -14,6 +15,7 @@ const NAV_ITEMS: { id: SettingsTab; label: string; icon: ReactNode }[] = [
   { id: 'speech', label: '语音与缓存', icon: <AudioLines className="w-4 h-4" /> },
   { id: 'appearance', label: '通用与外观', icon: <Palette className="w-4 h-4" /> },
   { id: 'study', label: '伴学与技能', icon: <GraduationCap className="w-4 h-4" /> },
+  { id: 'about', label: '关于', icon: <Info className="w-4 h-4" /> },
 ];
 
 export interface SettingsNavProps {

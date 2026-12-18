@@ -5,6 +5,7 @@ import { useAcademyStore } from '@/store/useAcademyStore';
 import * as api from '@/api/kernel';
 import type { CustomProviderConfig } from '@/types/models';
 import { AccountTab } from './settings/AccountTab';
+import { AboutTab } from './settings/AboutTab';
 import { AppearanceTab } from './settings/AppearanceTab';
 import { ModelTab } from './settings/ModelTab';
 import { SettingsHeader } from './settings/SettingsHeader';
@@ -387,6 +388,12 @@ export const SettingsView: React.FC = () => {
                   updateSpeechConfigPartial={updateSpeechConfigPartial}
                   clearSpeechCacheNow={clearSpeechCacheNow}
                   speakText={speakText}
+                  config={config}
+                  models={models}
+                  customProviders={customProviders}
+                  modelsRefreshing={modelsRefreshing}
+                  refreshModels={refreshModels}
+                  updateConfigPartial={updateConfigPartial}
                 />
               )}
 
@@ -414,6 +421,7 @@ export const SettingsView: React.FC = () => {
                   skills={skills}
                 />
               )}
+              {tab === 'about' && <AboutTab vaultPath={vaultPath} />}
             </div>
           </div>
         </Dialog.Content>

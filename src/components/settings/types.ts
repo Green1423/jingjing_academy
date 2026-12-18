@@ -1,1 +1,1 @@
-export type SettingsTab = 'account' | 'model' | 'speech' | 'appearance' | 'study';
+export type SettingsTab = 'account' | 'model' | 'speech' | 'appearance' | 'study' | 'about';

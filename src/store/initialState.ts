@@ -44,6 +44,9 @@ export const createInitialState = (): AcademyStoreState => ({
     proactivity: 'gentle',
     teachingMode: 'general-chat',
     permissionPreset: 'workspace-write',
+    ttsScriptProvider: 'deepseek-official',
+    ttsScriptModel: 'deepseek-flash',
+    ttsScriptReasoningEffort: 'low',
   },
   speechConfig: {
     asrProvider: 'deepseek-official',

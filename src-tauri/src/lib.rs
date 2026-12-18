@@ -7,7 +7,7 @@ use kernel_llm::types::ModelDescriptor;
 use kernel_llm::LlmRegistry;
 use kernel_runtime::{
     AcademyRuntime, CompactionReport, PinAskResult, PrefetchRecordEvent, RuntimeConfig,
-    RuntimeEvent, TelemetryStats, TurnImageInput,
+    RuntimeEvent, TelemetryStats, TtsReadScript, TurnImageInput,
 };
 use kernel_skills::{find_git_project_root, SkillMetadata, SkillRegistry};
 use kernel_speech::{AsrResult, SpeechCacheStats, SpeechConfig, SpeechService, TtsResult};
@@ -607,6 +607,19 @@ async fn synthesize_speech(
         .synthesize_speech(&text, voice.as_deref())
         .await
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn convert_tts_read_script(
+    state: State<'_, AppState>,
+    text: String,
+) -> Result<TtsReadScript, String> {
+    state.runtime.convert_narration_for_tts(&text).await
+}
+
+#[tauri::command]
+fn get_app_version(app: AppHandle) -> String {
+    app.package_info().version.to_string()
 }
 
 #[tauri::command]
@@ -2570,6 +2583,8 @@ pub fn run() {
             clear_speech_cache,
             transcribe_audio,
             synthesize_speech,
+            convert_tts_read_script,
+            get_app_version,
             set_permission_preset,
             resolve_command_approval,
             resolve_ask_user,

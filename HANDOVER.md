@@ -1,7 +1,7 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：1.2.3-alpha（`package.json` / `tauri.conf.json` / Cargo workspace / `Cargo.lock` / Android versionName 1.2.3-alpha / versionCode 1002003 一致；**仅源码、测试与文档，尚未重打发布包**，`release/` 中仍是上一版 1.2.2-alpha；接手基线版本 0.1.11）
-> 生成日期：2026-12-15；最近更新：2026-12-18（§44：1.2.3-alpha 分层提示词与可移动 2D 滑动条；§43：1.2.2-alpha 多卡单 Step/缩放/自动排版/Mermaid/命题分流/选区提问与 Windows 低完整性防护；§42：1.2.1 多平台构建与已取消的 HarmonyOS 调研留档）
+> 当前版本：1.2.3-alpha（`package.json` / `tauri.conf.json` / Cargo workspace / `Cargo.lock` / Android versionName 1.2.3-alpha / versionCode 1002003 一致；§44 分层提示词与可移动滑动条 + §45 一次性 TTS 读稿转换/自动语音解耦/关于页；接手基线版本 0.1.11）
+> 生成日期：2026-12-15；最近更新：2026-12-18（§45：1.2.3-alpha TTS 读稿与发布；§44：同版分层提示词与可移动 2D 滑动条；§43：1.2.2-alpha 多卡单 Step/缩放/自动排版/Mermaid/命题分流/选区提问与 Windows 低完整性防护；§42：1.2.1 多平台构建与已取消的 HarmonyOS 调研留档）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
 > 依据：源码通读 + 本机实际构建/测试验证；未做真机 UI、Android 安装包和真实模型调用的端到端验证。
@@ -2252,9 +2252,47 @@ audio/
 ### 44.4 本轮验证与边界
 
 - `pnpm exec tsc --noEmit`、`pnpm build` 通过；`cargo check --workspace --locked --tests` 0 warning；`cargo test --workspace --locked` **167 passed / 0 failed / 2 ignored**（原 165 + 核心提示词契约 + 技能紧凑性两测）。三处版本清单与 Cargo.lock 统一 **1.2.3-alpha**，Android versionCode **1002003**；`crate-type` 仍 `["rlib"]`。
-- **未重新打包任何平台**：现有 `release/` 六个可执行包及 `SHA256SUMS-1.2.2-alpha.txt` 是上一版，不含本轮修改；不把 1.2.3-alpha 源码/浏览器验证声称为已发布原生二进制或真实模型实测。保留 §43 的 1.2.2-alpha 构建与 Windows 低完整性说明作为上一版记录。
+- **同版交付说明**：§44 最初完成时仅源码；随后 §45 的 TTS 读稿/解耦/关于页与六平台重打都在同一个 `1.2.3-alpha` 中完成，最终产物、哈希与实测边界以 §45 为准。旧 `1.2.2-alpha` 包/§43 记录仅留历史。
 
-## 附录 A：Tauri 命令清单（52 个，`src-tauri/src/lib.rs`）
+## 45. 1.2.3-alpha：一次性 TTS 读稿、自动语音解耦与关于页（2026-12-18）
+
+### 45.1 读稿转换边界与数据流
+
+- 展示讲稿原文不改、不落新字段。仅在播放语音时把**展示讲稿**（保留 `$...$`、上下标、Markdown，不做旧版“公式”替换）交给新增 Tauri 命令 `convert_tts_read_script(text)`；后端 `kernel-runtime/src/tts_script.rs` 的 `AcademyRuntime::convert_narration_for_tts` 用独立的一次性单轮 `GenerateRequest` 调 `llm.stream`。无工具、不读写 `history/session_states/committed_prompt/last_runtime_ctx`，不写聊天记录或导出文件；`session_id` 每次是新 UUID `tts-read-script-*`，Provider 的会话路由/缓存不复用，应用端也不保存该会话。请求仅两条消息：固定改写指令 `TTS_SCRIPT_SYSTEM_PROMPT` + 当前讲稿，正文最长 12000 字符。用完即丢；关于模型通过 API 服务端的日志/缓存行为本应用无法控制，已明确不附带任何教学上下文。
+- 指令要求保留原意/顺序，把数学符号改成中文口语（`2^3`→`2的3次方`、`x^2`→`x的平方`、根号/分式/下标/向量/矩阵等，不留 `$ ^ _ \ { }`），不扩写、不回答、不加开场白；只输出纯读稿。输出清洗去掉外层代码围栏、可选“读稿：”前缀、成对外层引号；必须正常 `Stop` 结束、非空且不超过输入长度×5+500（≤24000）否则失败回退。流式仅累计 `TextDelta`，推理增量不读。
+- 模型/强度配置在 `RuntimeConfig`（旧 JSON 自动默认）：`ttsScriptProvider`、`ttsScriptModel`、`ttsScriptReasoningEffort`，默认 `deepseek-official / deepseek-flash / low`。与主教学 `provider/model/reasoningEffort` 完全分离；`get_runtime_config/update_runtime_config` 持久化并支持旧配置缺省。设置新组件 `settings/TtsScriptModelSection.tsx` 融合在「设置 → 语音与缓存」：动态模型分组来自已配置 Provider/API 列表、刷新按钮、独立思考强度滑块；只更新三个 `ttsScript*` 字段。没有配置/鉴权/网络/格式失败时 `speakText` 捕获错误并退回旧 `prepareFallbackSpeechText`（把公式围栏保守读成“公式”）；按配置组合仅提示一次降级，不阻塞本地/系统 TTS。转换最多花掉一次辅助模型调用，不进入主教学上下文预算或压缩。
+- 前端 `speechActions.ts` 的 `speakText` 在合成前异步转换；`utils/ttsReadScript.ts` 提供 `BoundedReadScriptCache`（最多 64 条、LRU、仅内存，不持久化）、同 key 并发 in-flight 去重、key 包含 provider/model/effort+原文，所以同一展示讲稿及同配置重复播放只转换一次，切配置或原文变化才重新请求；转换失败可重试。成功结果只供 TTS 分段（96 字），不覆盖展示文本。`speakText` 在转换阶段已将 `isTtsSpeaking=true`，停止动作递增 run generation，过期的转换/合成结果不会播放。
+
+### 45.2 自动语音开关 vs 手动开始/停止
+
+- `autoReadStepBubble` 只表示「之后新展示的讲稿是否自动播放」。`StageActionControls`、`StepControlBar` 的开关不再调用 `stopSpeaking`；`NarrationDock` 新增独立 `narration-play`（始终调用 `speakText(整段展示讲稿)`，不看也不改自动开关）与 `narration-stop`（正在转换/播放时显示，只停当前语音，不改自动开关）。`CompanionAvatar` 手动播报同样独立。手势不影响 `autoAdvanceStep`（按播放/阅读完成自动下一步仍是单独开关）。
+- `StepAutoController` 在当前自动开关关闭时，把已经在屏的讲稿标记为已处理（`lastHandledKeyRef=stepKey`）：之后仅把开关打开不会追着播放当前讲稿，只影响下一条**新**展示的讲稿；关闭开关只改变未来自动行为，不打断正在进行的语音。下一段新讲稿在自动开时仍按原逻辑转换→合成→播放；自动关时静默，等待手动开始。显示分页仍按原设计使用自身计时，不耦合 TTS 分片合成。
+
+### 45.3 关于页与界面
+
+- `settings/types.ts` `SettingsTab` 新增 `about`，`SettingsNav` 增加「关于」入口；`AboutTab.tsx` 显示本地鲸鱼图标、应用名、运行时版本（`get_app_version` 从 Tauri `package_info` 读，浏览器预览用 `constants/version.ts` 的 `1.2.3-alpha`）、产品说明、本地 Vault 路径、AI/TTS 读稿隐私边界、开源技术致谢，纯本地展示无外部跳转。截图 `.tmp/tts-settings-about-123-final.png`。
+
+### 45.4 回归与构建证据
+
+- Rust `cargo test --workspace --locked` **171 passed / 0 failed / 2 ignored**（新增4个 `tts_script` 测试：单轮无历史请求/规则、输出清洗、异常流/截断/空/过长拒绝、未知 Provider 失败前后教学会话与提示缓存不变；原 runtime config 持久化测试增加辅助模型/强度独立往返与旧配置默认断言）。`cargo check --workspace --locked --tests` 0 warning；`pnpm exec tsc --noEmit` 与 `pnpm build` exit0。证据 `.tmp/test-123alpha-final.log`、`.tmp/check-123-tts.log`、`.tmp/build-123-tts.log`。
+- 真实 Edge+Playwright `.tmp/tts-read-autoplay-123.mjs`（mock Tauri IPC/音频边界，无真实外网模型/声卡）通过：展示 `$2^3$`/`$x^2$` 原样交转换，TTS 只收到“2的3次方…x的平方…”；同稿重播转换调用不增加；切辅助模型/强度后转换重跑且主模型仍 `deepseek-flash/max`；转换失败原文降级仍合成；同稿并发只发一次转换；设置语音页选模型/High 只改辅助字段；关于版本 `v1.2.3-alpha`；自动关时在屏讲稿不自动播、打开不追溯播放、手动可播且不切自动开关、关自动不打断正在播放、手动停止不改自动开关、下一步新稿自动播且使用转换读稿；无未处理页面错误。报告 `.tmp/tts-read-autoplay-123.out.txt`。
+- **未做真实模型/真实 TTS 设备的端到端听感验收**；数学读法正确性由提示词+输出示例/清洗/流测试保障，实际口语多样性由用户选定的辅助模型决定。下方为 1.2.3-alpha 原生发布包构建与校验结果。
+
+### 45.5 1.2.3-alpha 发布产物（实际构建完成；SHA256 清单 `release/SHA256SUMS-1.2.3-alpha.txt`）
+
+| 目标 | 文件（`release/`） | 字节 | SHA-256 | 构建/校验 |
+|---|---|---:|---|---|
+| Windows x64 | `鲸鲸大学堂_1.2.3-alpha_x64_portable.zip` | 19,725,387 | `e315aa4845b950b9750eb8cb22e700c7d0f2cce3767307d08056882553b5a62d` | `pnpm tauri build --no-bundle` exit0（release 1m09s），zip `testzip()=None`；含改名 `鲸鲸大学堂.exe` 50,671,495B FileVersion/ProductVersion **1.2.3-alpha** PE machine `0x8664` SHA256 `e489bdf573350bab82078cb8bfcb4d1b81c665cce627e45cb660186a7250b6da`、`WebView2Loader.dll`160,880B、新版使用说明2,850B。 |
+| Windows arm64 | `鲸鲸大学堂_1.2.3-alpha_arm64_portable.zip` | 15,503,071 | `2f2b665b36bcbb9619215d46a219eda49e0994e4eb7bd0cb465a51dd176ff81f` | LLVM-MinGW aarch64 + `--target aarch64-pc-windows-gnullvm --no-bundle` exit0（2m55s）；zip testzip None；`鲸鲸大学堂.exe`33,927,680B FileVersion1.2.3-alpha PE machine `0xAA64` SHA256 `7809097472331c781898a903700ba79dfcc0f82c0ac1d27006c765534d11b305`、ARM64 `WebView2Loader.dll`146,536B、说明2,882B。未在 ARM64 实机运行。 |
+| Linux x64 DEB | `JingjingAcademy_1.2.3-alpha_amd64.deb` | 18,112,482 | `59700fa3ab78366ae91d2e7b3ea6147a8e54994f034f34a978027b96aa76a5fd` | WSL `JingjingBuild` 原生 amd64 Wry/GTK 构建 exit0；`dpkg-deb -f`: Package jingjing-academy / Version1.2.3-alpha / amd64 / Installed-Size42437KiB / Depends libwebkit2gtk-4.1-0,libgtk-3-0；解包主程序 ELF64 x86-64，desktop validate 通过。 |
+| Linux x64 RPM | `JingjingAcademy-1.2.3-alpha-1.x86_64.rpm` | 18,119,706 | `f44d948e4da12fa2daf2867fa1d67b7fd3e706eb7f1d6773dbe85564e6ee7ff9` | 同次 bundler；`rpm -qp`: jingjing-academy / Version `1.2.3~alpha` / Release1 / x86_64 / MIT / SIZE43,382,187；rpm2cpio 解包主程序 ELF64 x86-64 SHA256 同 DEB。未在 Linux GUI 实机点验。 |
+| Linux arm64 DEB | `JingjingAcademy_1.2.3-alpha_arm64.deb` | 18,349,464 | `c0971cb0602f1cfcc86692cd6c5c0dc25772de53a790c1129167ffbdcf2786ac` | 重装 WSL 多架构 arm64 GTK/WebKit/soup 开发库后 `--target aarch64-unknown-linux-gnu` 构建 exit0（removing amd64 dev packages 会切断 arm64 头文件/链接，需要切回）；dpkg-deb metadata Version1.2.3-alpha arm64 Installed-Size40351KiB；解包主程序 ELF64 ARM aarch64。未在 ARM64 Linux 实机运行。 |
+| Android arm64 | `鲸鲸大学堂_1.2.3-alpha_arm64.apk` | 84,233,142 | `fa0dd273690a8c0d06bf3ded0457dee5fa7a1c5ae4f09c347b90ecc64fcd87dd` | `pnpm tauri android build --target aarch64 --apk --ci`（PowerShell wrapper 临时扩 crate-type、finally 已还原 `["rlib"]`）exit0；aapt2 package `com.jingjing.academy` versionName **1.2.3-alpha** versionCode **1002003** targetSdk37 native-code 仅 `arm64-v8a`；apksigner v2 Verified，证书 SHA-256 `09:60:97:20:BE:96:FF:6A:3A:99:4D:C6:A7:E5:C3:97:8D:32:2F:3D:D2:93:A6:35:FE:ED:DD:00:C1:82:8C:75`（与 1.2.2-alpha 同 release 证书可覆盖升级）；zip testzip None 共691项，唯一 native `lib/arm64-v8a/libjingjing_academy_lib.so`82,523,712B ELF machine183 AArch64，保留 `rustpython_vm`/`rustpython` 标记，使用随仓库 Android RustPython 静态链接架构。未在平板安装/实机听感测试。 |
+
+- **Windows x64 实际运行**：新 zip 解压到工作区外普通目录 `D:\JingjingAcademy-1.2.3-alpha-win-x64`（ACL Medium，无 Low 标签），启动 `鲸鲸大学堂.exe` PID110104；8秒后 `HasExited=False / Responding=True / MainWindowTitle=鲸鲸大学堂 / WorkingSet≈43.8MB`，`%LOCALAPPDATA%\com.jingjing.academy\EBWebView\Local State` 于本次启动的 12:10:43 刷新（15,976B），随后只关闭该 PID，确认已退出。用户此前自行运行的桌面旧版进程（不同路径/PID）未触碰。实际原生窗口仅验证启动与响应；未在原生 WebView2 中手点设置页或调用真实模型/语音，视图与交互回归为真实 Edge+Vite mock IPC/音频边界；模型生成的自然度/时延与真实 TTS 听感仍需真机在线验收。
+- 构建证据：`.tmp/windows-build-123-alpha-x64.log`、`.tmp/windows-build-123-alpha-arm64.log`、`.tmp/wsl-123-sync.log`、`.tmp/wsl-123-linux-x64.log`、`.tmp/wsl-123-linux-arm64b.log`、`.tmp/wsl-123-apt-arm.log`、`.tmp/android-build-123alpha.log`、`.tmp/android-wrapper-123.out.txt`；清单 `.tmp/manifest-123.py` 生成 `release/SHA256SUMS-1.2.3-alpha.txt`。同目录 1.2.2-alpha 旧产物不是本次交付包；六个 1.2.3-alpha 文件均经实际字节 SHA256 对照。
+
+## 附录 A：Tauri 命令清单（54 个，`src-tauri/src/lib.rs`）
 
 - 认证/Provider（14）：`get_auth_status`、`set_api_key`、`set_dsh_compat`、`set_opencode_base_url`、`start_deepseek_sign_in`、`cancel_deepseek_sign_in`、`sign_out_deepseek`、`test_provider_connection`、`test_web_search`、`list_models`、`probe_provider_models`、`list_custom_providers`、`upsert_custom_provider`、`delete_custom_provider`
 - 运行时配置/遥测（3）：`get_runtime_config`、`get_telemetry`、`update_runtime_config`

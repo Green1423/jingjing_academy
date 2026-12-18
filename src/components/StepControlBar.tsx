@@ -65,7 +65,6 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({ embedded = false
     sendStepFollowup,
     speechConfig,
     updateSpeechConfigPartial,
-    stopSpeaking,
     isTtsSpeaking,
     autoAdvanceStep,
     setAutoAdvanceStep,
@@ -523,16 +522,17 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({ embedded = false
           <button
             type="button"
             onClick={() => {
-              const next = !speechConfig.autoReadStepBubble;
-              if (!next) stopSpeaking();
-              void updateSpeechConfigPartial({ autoReadStepBubble: next });
+              // Auto-read is an eligibility switch for future narration, never a
+              // play/stop command for audio that is already speaking.
+              void updateSpeechConfigPartial({ autoReadStepBubble: !speechConfig.autoReadStepBubble });
             }}
             title={
               speechConfig.autoReadStepBubble
-                ? '已开启默认语音讲解 · 点击关闭'
-                : '开启后，每步讲解默认自动播放语音'
+                ? '自动播放新讲稿：已开启 · 点击关闭（不会停止当前播放）'
+                : '自动播放新讲稿：已关闭 · 仍可在讲稿栏手动开始播放语音'
             }
-            aria-label={speechConfig.autoReadStepBubble ? '关闭语音讲解' : '开启语音讲解'}
+            aria-pressed={speechConfig.autoReadStepBubble}
+            aria-label={speechConfig.autoReadStepBubble ? '关闭自动播放语音' : '开启自动播放语音'}
             className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors ${
               speechConfig.autoReadStepBubble
                 ? 'border border-[var(--md-sys-color-primary)]/40 bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]'

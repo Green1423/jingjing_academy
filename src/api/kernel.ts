@@ -1,6 +1,7 @@
 import { invoke, Channel } from '@tauri-apps/api/core';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { retryWithBackoff } from '@/utils/retry';
+import { APP_VERSION } from '@/constants/version';
 import type {
   ApprovalDecision,
   AskUserAnswer,
@@ -23,6 +24,7 @@ import type {
   SpeechConfig,
   TelemetryStats,
   TtsResult,
+  TtsReadScript,
   TurnImageInput,
   VisualInspectResult,
 } from '@/types/models';
@@ -201,6 +203,9 @@ export async function getRuntimeConfig(): Promise<RuntimeConfig> {
       proactivity: 'gentle',
       teachingMode: 'general-chat',
       permissionPreset: 'workspace-write',
+      ttsScriptProvider: 'deepseek-official',
+      ttsScriptModel: 'deepseek-flash',
+      ttsScriptReasoningEffort: 'low',
     };
   }
   return invokeWithRetry<RuntimeConfig>('get_runtime_config');
@@ -324,6 +329,23 @@ export async function transcribeAudio(wavBytes: Uint8Array): Promise<AsrResult> 
 
 export async function synthesizeSpeech(text: string, voice?: string): Promise<TtsResult> {
   return invoke<TtsResult>('synthesize_speech', { text, voice: voice ?? null });
+}
+
+/**
+ * Convert a displayed script once in a fresh, stateless background model call.
+ * No teaching history or model output is persisted; callers keep only bounded
+ * in-memory derived text for repeated playback.
+ */
+export async function convertTtsReadScript(text: string): Promise<TtsReadScript> {
+  if (!isTauriRuntime()) {
+    return { spokenText: text, provider: 'browser-preview', model: '' };
+  }
+  return invoke<TtsReadScript>('convert_tts_read_script', { text });
+}
+
+export async function getAppVersion(): Promise<string> {
+  if (!isTauriRuntime()) return APP_VERSION;
+  return invokeWithRetry<string>('get_app_version');
 }
 
 export async function updateRuntimeConfig(config: RuntimeConfig): Promise<void> {

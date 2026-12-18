@@ -259,8 +259,9 @@ export const CompanionAvatar: React.FC<CompanionAvatarProps> = ({
             <button
               type="button"
               onClick={() => void speakText(currentSpeech)}
+              aria-label="开始播放讲解语音"
               className="mt-0.5 p-1 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-primary)] hover:bg-[var(--md-sys-color-surface-container-highest)] shrink-0"
-              title="朗读讲解（自动走本地语音缓存）"
+              title="开始播放讲解语音（独立于自动播放开关）"
             >
               <Volume2 className="w-3.5 h-3.5" />
             </button>

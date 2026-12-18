@@ -35,7 +35,6 @@ export const StageActionControls: React.FC<StageActionControlsProps> = ({
     setMobileSessionPane,
     speechConfig,
     updateSpeechConfigPartial,
-    stopSpeaking,
     showToast,
   } = useAcademyStore();
 
@@ -52,9 +51,9 @@ export const StageActionControls: React.FC<StageActionControlsProps> = ({
   };
 
   const toggleVoice = () => {
-    const next = !speechConfig.autoReadStepBubble;
-    if (!next) stopSpeaking();
-    void updateSpeechConfigPartial({ autoReadStepBubble: next });
+    // This is an eligibility switch for FUTURE automatic narration only.
+    // Starting/stopping the current readout is a separate manual action.
+    void updateSpeechConfigPartial({ autoReadStepBubble: !speechConfig.autoReadStepBubble });
   };
 
   const toggleMarquee = () => {
@@ -121,7 +120,7 @@ export const StageActionControls: React.FC<StageActionControlsProps> = ({
                 ) : (
                   <VolumeX className="w-3.5 h-3.5" />
                 )}
-                <span>讲解默认语音</span>
+                <span>自动播放新讲稿</span>
               </span>
               <span className="text-jj-10 opacity-80">
                 {speechConfig.autoReadStepBubble ? '已开' : '已关'}
@@ -227,8 +226,8 @@ export const StageActionControls: React.FC<StageActionControlsProps> = ({
         }`}
         title={
           speechConfig.autoReadStepBubble
-            ? '讲解默认播放语音：已开启 · 点击关闭'
-            : '讲解默认播放语音：已关闭 · 点击开启'
+            ? '自动播放新讲稿：已开启（不影响手动开始/停止当前语音）'
+            : '自动播放新讲稿：已关闭（仍可手动开始播放语音）'
         }
       >
         {speechConfig.autoReadStepBubble ? (
@@ -237,7 +236,7 @@ export const StageActionControls: React.FC<StageActionControlsProps> = ({
           <VolumeX className="w-3.5 h-3.5" />
         )}
         <span className="hidden lg:inline">
-          {speechConfig.autoReadStepBubble ? '语音开' : '讲解语音'}
+          {speechConfig.autoReadStepBubble ? '自动语音开' : '自动语音'}
         </span>
       </button>
 

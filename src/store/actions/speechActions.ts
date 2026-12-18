@@ -1,6 +1,12 @@
 /** 语音动作：朗读、停止、转写、语音配置与缓存。（自 useAcademyStore.ts 原样拆分，动作体保持原逻辑） */
 import { playBase64Audio, stopActiveAudio } from '@/utils/audio';
 import { splitNarrationSegments, stripCompanionTags } from '@/utils/narration';
+import {
+  BoundedReadScriptCache,
+  normalizeConvertedReadScript,
+  prepareFallbackSpeechText,
+  ttsScriptCacheKey,
+} from '@/utils/ttsReadScript';
 import { withRetryHint } from '@/utils/retry';
 import * as api from '@/api/kernel';
 import type { AcademyStore } from '../types';
@@ -8,6 +14,29 @@ import type { StoreActionContext } from '../actionContext';
 
 /** Incremented on every new utterance/stop so stale chunk loops end silently. */
 let speechRunGeneration = 0;
+/** Disposable derived read scripts only; never parts of model context or the vault. */
+const readScriptCache = new BoundedReadScriptCache();
+const readScriptInflight = new Map<string, Promise<string>>();
+let warnedReadScriptSignature = '';
+
+/** Deduplicate requests for the same displayed script; failed conversions are retryable. */
+function convertReadScriptOnce(key: string, rawNarration: string): Promise<string> {
+  const cached = readScriptCache.get(key);
+  if (cached) return Promise.resolve(cached);
+  const existing = readScriptInflight.get(key);
+  if (existing) return existing;
+  const request = api.convertTtsReadScript(rawNarration).then((result) => {
+    const normalized = normalizeConvertedReadScript(result?.spokenText ?? '');
+    if (!normalized) throw new Error('empty read script');
+    readScriptCache.set(key, normalized);
+    return normalized;
+  });
+  readScriptInflight.set(key, request);
+  void request.finally(() => {
+    if (readScriptInflight.get(key) === request) readScriptInflight.delete(key);
+  }).catch(() => undefined);
+  return request;
+}
 
 export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
   AcademyStore,
@@ -40,18 +69,45 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
   },
 
   speakText: async (text) => {
-    // TTS has its own speech-sized chunking (independent of the bubble's display
-    // pages). Audio is synthesized/played sequentially in the background; turning
-    // display pages never waits for or drives TTS generation.
-    const clean = stripCompanionTags(text)
-      .replace(/\$\$[\s\S]*?\$\$/g, ' 公式 ')
-      .replace(/\$[^$\n]+\$/g, ' 公式 ')
-      .replace(/[$#*`>]/g, '')
-      .replace(/\s+/g, ' ')
-      .trim();
-    if (!clean) return false;
+    // TTS owns speech-sized chunking, independent from the displayed bubble's
+    // pages. First turn the DISPLAYED narration (including math notation) into
+    // an oral read-script using a fresh background model call. That call carries
+    // no teaching history; its derived text lives only in this bounded in-memory
+    // cache. On failure the old raw-text cleanup keeps playback available.
+    const rawNarration = stripCompanionTags(text).trim();
+    if (!rawNarration) return false;
+    const runId = ++speechRunGeneration;
+    const isCurrent = () => runId === speechRunGeneration;
+    set({ isTtsSpeaking: true });
+
+    let spoken = rawNarration;
+    let converted = false;
+    if (api.isTauriRuntime()) {
+      const cfg = get().config;
+      const key = ttsScriptCacheKey(rawNarration, cfg);
+      try {
+        spoken = await convertReadScriptOnce(key, rawNarration);
+        if (!isCurrent()) return false;
+        converted = true;
+        warnedReadScriptSignature = '';
+      } catch {
+        if (!isCurrent()) return false;
+        const signature = `${cfg.ttsScriptProvider}/${cfg.ttsScriptModel}/${cfg.ttsScriptReasoningEffort}`;
+        if (warnedReadScriptSignature !== signature) {
+          warnedReadScriptSignature = signature;
+          get().showToast('读稿转换模型暂不可用，本次按原文降级朗读');
+        }
+      }
+    }
+    if (!isCurrent()) return false;
+    const clean = converted
+      ? normalizeConvertedReadScript(spoken)
+      : prepareFallbackSpeechText(rawNarration);
     const segments = splitNarrationSegments(clean, 96);
-    if (segments.length === 0) return false;
+    if (segments.length === 0) {
+      if (isCurrent()) set({ isTtsSpeaking: false });
+      return false;
+    }
 
     const speakWebSegment = (segment: string): Promise<boolean> =>
       new Promise<boolean>((resolve) => {
@@ -73,9 +129,6 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
       });
     };
 
-    const runId = ++speechRunGeneration;
-    const isCurrent = () => runId === speechRunGeneration;
-    set({ isTtsSpeaking: true });
     const clipRequests: Array<Promise<Awaited<ReturnType<typeof api.synthesizeSpeech>>> | undefined> = [];
     const requestClip = (index: number) => {
       if (!clipRequests[index]) {

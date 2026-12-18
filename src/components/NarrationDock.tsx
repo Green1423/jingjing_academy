@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Volume2 } from 'lucide-react';
+import { Square, Volume2 } from 'lucide-react';
 import { AskUserCard } from '@/components/AskUserCard';
 import { InlineMath } from '@/components/MathMarkdown';
 import { useAcademyStore } from '@/store/useAcademyStore';
@@ -25,6 +25,8 @@ export const NarrationDock: React.FC<NarrationDockProps> = ({
   className = '',
 }) => {
   const speakText = useAcademyStore((s) => s.speakText);
+  const stopSpeaking = useAcademyStore((s) => s.stopSpeaking);
+  const isTtsSpeaking = useAcademyStore((s) => s.isTtsSpeaking);
   const speechConfig = useAcademyStore((s) => s.speechConfig);
   const stepMode = useAcademyStore((s) => s.stepMode);
   const richBubble = bubble ? normalizeCompanionRichText(bubble) : '';
@@ -124,14 +126,32 @@ export const NarrationDock: React.FC<NarrationDockProps> = ({
             )}
           </div>
           {bubble && (
-            <button
-              type="button"
-              onClick={() => void speakText(currentSpeech)}
-              className="p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-primary)] hover:bg-[var(--md-sys-color-surface-container-highest)] shrink-0"
-              title="朗读讲解（自动走本地语音缓存）"
-            >
-              <Volume2 className="w-4 h-4" />
-            </button>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                data-testid="narration-play"
+                aria-label="开始播放语音"
+                onClick={() => void speakText(speechBubble || currentSpeech)}
+                className="p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-primary)] hover:bg-[var(--md-sys-color-surface-container-highest)] transition-colors"
+                title="开始播放语音（独立于自动播放开关，不改变该设置）"
+              >
+                <Volume2 className={`w-4 h-4 ${isTtsSpeaking ? 'animate-pulse text-[var(--md-sys-color-primary)]' : ''}`} />
+                <span className="sr-only">开始播放语音</span>
+              </button>
+              {isTtsSpeaking && (
+                <button
+                  type="button"
+                  data-testid="narration-stop"
+                  aria-label="停止播放语音"
+                  onClick={() => stopSpeaking()}
+                  className="p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-error)] hover:bg-[var(--md-sys-color-surface-container-highest)] transition-colors"
+                  title="停止当前语音（不会修改自动播放开关）"
+                >
+                  <Square className="w-3.5 h-3.5 fill-current" />
+                  <span className="sr-only">停止播放语音</span>
+                </button>
+              )}
+            </div>
           )}
         </div>
       )}
