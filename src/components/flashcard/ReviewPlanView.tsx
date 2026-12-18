@@ -38,7 +38,7 @@ export function ReviewPlanView({ deck, stats, updateDeck, addStudySchedule }: Re
 
       {/* 7-Day Forecast Bar Chart */}
       <div className="p-5 rounded-3xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] space-y-3">
-        <div className="text-xs font-semibold">未来 7 天艾宾浩斯 / SM-2 复习负荷预测</div>
+          <div className="text-xs font-semibold">未来 7 天复习安排</div>
         <div className="grid grid-cols-7 gap-2 items-end h-28 pt-2">
           {stats.forecast.map((f) => {
             const maxVal = Math.max(...stats.forecast.map((x) => x.count), 1);

@@ -8,7 +8,6 @@ import {
   Magnet,
   Maximize2,
   Palette,
-  Plus,
   RotateCcw,
   Sigma,
   SlidersHorizontal,
@@ -48,7 +47,6 @@ export interface MathBoardContextMenuProps {
   onToggleSnap: () => void;
   onResetView: () => void;
   onFitView: () => void;
-  onLoadDemo: () => void;
   onClear: () => void;
 }
 
@@ -82,7 +80,6 @@ export const MathBoardContextMenu: React.FC<MathBoardContextMenuProps> = ({
   onToggleSnap,
   onResetView,
   onFitView,
-  onLoadDemo,
   onClear,
 }) => {
   const menuRef = useRef<HTMLDivElement>(null);
@@ -336,16 +333,6 @@ export const MathBoardContextMenu: React.FC<MathBoardContextMenuProps> = ({
         <span>重置视图</span>
       </button>
       <div className="my-1 h-px bg-[var(--md-sys-color-outline-variant)]" />
-      <button
-        type="button"
-        role="menuitem"
-        data-testid="mb-context-load-demo"
-        onClick={run(onLoadDemo)}
-        className={MENU_ITEM_CLASS}
-      >
-        <Plus className="w-3.5 h-3.5 shrink-0 text-[var(--md-sys-color-on-surface-variant)]" />
-        <span>载入示例画板</span>
-      </button>
       <button
         type="button"
         role="menuitem"

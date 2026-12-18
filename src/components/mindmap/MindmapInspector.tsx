@@ -1,7 +1,8 @@
-import React from 'react';
-import { CheckCircle2, GitBranch, Plus, Sparkles, Trash2 } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import { CheckCircle2, GitBranch, ImagePlus, Plus, Sparkles, Trash2, X } from 'lucide-react';
 import type { CanvasDocument, MindmapNode } from '@/types/models';
 import { updateNodeInTree } from './treeOperations';
+import { compressImageFile } from '@/utils/imageCompress';
 
 export interface MindmapInspectorProps {
   rootId: string;
@@ -22,7 +23,32 @@ export const MindmapInspector: React.FC<MindmapInspectorProps> = ({
   onAddSibling,
   mutateDocument,
 }) => {
+  const imageInputRef = useRef<HTMLInputElement>(null);
+  const [imageError, setImageError] = useState<string | null>(null);
+  const [imageBusy, setImageBusy] = useState(false);
   if (!selectedNode) return null;
+  const setNodeImage = (imageUrl: string | null) => {
+    mutateDocument((d) => ({
+      ...d,
+      mindmap: {
+        ...d.mindmap,
+        root: updateNodeInTree(d.mindmap.root, selectedNode.id, (n) => ({ ...n, imageUrl })),
+      },
+    }));
+  };
+  const handleImageFile = async (file: File | undefined) => {
+    if (!file) return;
+    setImageBusy(true);
+    setImageError(null);
+    try {
+      const compressed = await compressImageFile(file, file.name, 1200, 0.85);
+      setNodeImage(compressed.dataUrl);
+    } catch (error) {
+      setImageError(error instanceof Error ? error.message : '图片无法读取');
+    } finally {
+      setImageBusy(false);
+    }
+  };
   return (
     /* Right Node Inspector */
     <div
@@ -165,6 +191,50 @@ export const MindmapInspector: React.FC<MindmapInspectorProps> = ({
         <GitBranch className="w-3.5 h-3.5" />
         <span>同级节点</span>
       </button>
+    </div>
+
+    <div className="space-y-1.5 text-xs">
+      <span className="text-[var(--md-sys-color-on-surface-variant)]">配图</span>
+      <input
+        ref={imageInputRef}
+        type="file"
+        accept="image/*"
+        className="sr-only"
+        data-testid="mm-node-image-input"
+        onChange={(e) => {
+          void handleImageFile(e.target.files?.[0]);
+          e.target.value = '';
+        }}
+      />
+      <div className="flex flex-wrap gap-1.5">
+        <button
+          type="button"
+          data-testid="mm-node-image-upload"
+          disabled={imageBusy}
+          onClick={() => imageInputRef.current?.click()}
+          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-full border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] px-3 py-2 text-jj-11-5 font-medium transition-colors hover:bg-[var(--md-sys-color-surface-container-high)] disabled:opacity-50"
+        >
+          <ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>{imageBusy ? '正在处理…' : selectedNode.imageUrl ? '更换图片' : '插入图片'}</span>
+        </button>
+        {selectedNode.imageUrl && (
+          <button
+            type="button"
+            data-testid="mm-node-image-remove"
+            disabled={imageBusy}
+            onClick={() => setNodeImage(null)}
+            className="inline-flex items-center justify-center gap-1 rounded-full border border-[var(--md-sys-color-outline-variant)] px-3 py-2 text-jj-11-5 text-[var(--md-sys-color-on-surface-variant)] transition-colors hover:bg-[var(--md-sys-color-surface-container-high)] disabled:opacity-50"
+          >
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>移除</span>
+          </button>
+        )}
+      </div>
+      {imageError && (
+        <p role="alert" data-testid="mm-node-image-error" className="text-jj-10-5 text-jj-pink">
+          {imageError}
+        </p>
+      )}
     </div>
 
     <div className="mt-auto pt-2 border-t border-[var(--md-sys-color-outline-variant)]/60 text-jj-10-5 text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">

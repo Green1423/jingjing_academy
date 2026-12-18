@@ -113,3 +113,11 @@
 - **延伸主题选择**：进入后三枚主题按钮在 `NarrationDock` 的讲稿内容区显示，沿用主色容器 chip 与轻量图标；同时 `StepControlBar` 左侧 Step 编号/连接线全部隐藏，只保留带左箭头的「返回」（`step-extension-back`）。返回/再次点击继续延伸收起并恢复原 Step 进度；选择主题发送后收起。该状态是 `StageFooter` 局部瞬态，不写回 Step、viewState、localStorage；Step/会话/完成态变化自动清理。
 - **代数区原始表达式**：双击代数区对象或右键画布对象选择「编辑原始表达式」，焦点进入顶部编辑器（`mb-expression-input`），带入未经四舍五入的定义式。保存原位更新目标 id、颜色/标签/样式尽量保留，新增依赖参数与圆心点与目标同一撤销批次；非法输入 `role=alert` 中文错误并保留草稿。Esc/取消不改数据；派生点/线/多边形等只有引用/构造关系，不提供假输入。
 - **侧栏与坐标网格**：2D/3D 代数区/工具标签用 `aria-expanded` 表达内容栏状态，二次点击已选标签收起为 58px 轨道，再点展开；宽度过渡继承全局动效与 reduced 归零。数学坐标始终等比例单位（x/y 轴各自刻度间隔可不同但像素/单位一致），不把 `keepaspectratio` 暴露给 AI 工具覆盖。
+
+## 12. 画布数学图像、舞台语义动作与收敛菜单（2.0.0-alpha.4）
+
+- **画笔排插入入口**：`InkToolbar` 的 `onInsertMathImage` 使用 Sigma 图标，与文本、图片同排；激活时仍切回指针工具避免插卡后误画。`InsertMathImageModal` 是原生 dialog 语义的居中模态框（`canvas-insert-math-modal`，遮罩、圆角 surface-container-low、可 Esc 或点遮罩关闭，打开聚焦）。列表项 `canvas-insert-math-option` 仅展示本会话非空数学文件的标题、文件名、对象数、当前标记；主按钮 `canvas-insert-math-new` 沿用 M3 primary 胶囊，取消为文本按钮。卡片预览复用已发布的只读 MathBoardFence，不在弹窗内复制绘图引擎或复制画板数据。
+- **AI 语义动作层**：视图状态（相机/viewport、选中对象、侧栏开合、焦点气泡、Step 进度）只由交互层改变；AI 工具只能提交白名单语义内容。数学内容动作 `mathboard_upsert` 拒绝 `viewport` 与未知动作字段；原始 Markdown 围栏不能作为绕过入口。跨舞台插图是显式 `canvas_insert_math_image(fileId?)`，先唤起画布 Step 再读取当前会话可信数学快照，只追加一张只读卡。导图配图是校验过的单个 `imageUrl` 字段：省略保留，`null` 清除，失败原子拒绝。
+- **菜单组织与无示例**：数学画板右侧齿轮是插入/导出的唯一入口；`DropdownMenu.Label` 用小号 on-surface-variant 文本仅分组，不再出现主色 CTA 插页提示、顶部并列导出按钮或任何「载入示例」。画布内编辑依靠撤销/重做与代数区，不提供演示数据作为产品内容。
+- **导图节点配图**：Inspector「配图」区提供 `mm-node-image-upload` 上传/更换与有图时的 `mm-node-image-remove`，压缩后封装成 data URL 存在节点，不新增独立附件系统。节点卡 `mm-node-image` 使用令牌边框、圆角、object-contain 与限高，不覆盖文字/备注/折叠把手，不替换节点文字。上传失败保留原图并用 role=alert 在局部说明。
+- **文案风格**：功能通过控件本身与操作提示被理解；标题区不做技术栈/卖点长副标题，不列举不存在或实现方式细节的功能。关于页允许保留产品说明、隐私和开源致谢，工具提示/错误/快捷键允许保留必要操作说明。

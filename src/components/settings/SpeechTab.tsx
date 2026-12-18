@@ -72,9 +72,6 @@ export const SpeechTab: FC<SpeechTabProps> = ({
       <div className="flex items-center justify-between flex-wrap gap-2">
         <div>
           <h3 className="text-sm font-semibold">语音识别 (ASR) / 语音合成 (TTS)</h3>
-          <p className="text-xs text-[var(--md-sys-color-on-surface-variant)] mt-0.5">
-            推荐 DeepSeek 官方、系统语音或 OpenAI 兼容端点（本地 Kokoro / 硅基流动 / OpenAI）；Edge TTS 免密钥但为微软非官方接口，可能限流或偶发中断。按 SHA-256 哈希缓存，长讲解会分段合成。
-          </p>
         </div>
         <button
           type="button"
@@ -166,7 +163,7 @@ export const SpeechTab: FC<SpeechTabProps> = ({
 
       {speechConfig.ttsProvider === 'system' ? (
         <div className="px-3 py-2 rounded-xl bg-[var(--md-sys-color-surface-container)] text-xs text-[var(--md-sys-color-on-surface-variant)]">
-          使用设备系统语音（Windows WebView2 / 浏览器 Web Speech）离线朗读；不经过网络、不产生 TTS 费用。系统没有中文语音包时会自动回退为静默阅读计时。
+          系统语音离线朗读。没有可用中文语音包时按静默阅读计时。
         </div>
       ) : (
       <div className="flex items-center justify-between flex-wrap gap-2">

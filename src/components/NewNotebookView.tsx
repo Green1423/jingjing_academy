@@ -229,7 +229,7 @@ export const NewNotebookView: React.FC = () => {
                 </div>
                 <div className="text-jj-14-5 font-semibold">从已有资料开始</div>
                 <p className="text-xs text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">
-                  导入讲义、论文摘录、Markdown 笔记或链接，AI 将基于你的资料规划进度与分步讲解。
+          添加学习资料
                 </p>
               </button>
 

@@ -93,6 +93,15 @@ export const MindmapNodeCard: React.FC<NodeProps<Node<MmNodeData>>> = ({ data })
           <InlineMath text={node.note} />
         </p>
       )}
+      {node.imageUrl && (
+        <img
+          src={node.imageUrl}
+          alt={node.note || node.text || '导图节点配图'}
+          data-testid="mm-node-image"
+          draggable={false}
+          className="mt-2 block max-h-[180px] w-full max-w-[280px] rounded-xl border border-[var(--md-sys-color-outline-variant)]/70 bg-[var(--md-sys-color-surface-container-lowest)] object-contain"
+        />
+      )}
 
       {/* Collapse / Expand branch badge */}
       {node.children.length > 0 && (

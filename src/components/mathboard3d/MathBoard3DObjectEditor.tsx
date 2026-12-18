@@ -116,7 +116,7 @@ export const ObjectEditor: FC<ObjectEditorProps> = ({ obj, scene, onReplace, onD
         return (
           <div className="space-y-1.5">
             <p className="text-jj-10 leading-relaxed text-[var(--md-sys-color-on-surface-variant)]">
-              从原点出发的空间向量。分量可填数字、mathjs 表达式及滑动条参数，例如 (a, b, 1)。
+              从原点出发的空间向量，如 (a, b, 1)。
             </p>
             <div className="grid grid-cols-3 gap-1.5">
               {numericInput('x 分量', 'x', selected.x)}
@@ -296,7 +296,7 @@ export const ObjectEditor: FC<ObjectEditorProps> = ({ obj, scene, onReplace, onD
         return (
           <div className="space-y-2">
             <label className="block">
-              <FieldLabel>函数表达式 z = f(x, y)（mathjs 语法）</FieldLabel>
+              <FieldLabel>函数表达式 z = f(x, y)</FieldLabel>
               <DraftField
                 value={selected.expr}
                 mono

@@ -140,8 +140,8 @@ export function useFlashcardStudy({
     const nextReviewHours = finalMissedCount > 0 ? 12 : 24;
     const strategy =
       finalMissedCount > 0
-        ? `本轮共攻克 ${total} 词（其中 ${finalMissedCount} 个错词已标记强化）。建议 ${nextReviewHours} 小时后优先复测错词，按艾宾浩斯 1/2/6/14 天节奏巩固。`
-        : `太棒了！本轮 ${total} 词全对通关（含斩词 ${finalSlashedCount} 个）。系统已按 SM-2 曲线将下次复习安排在 24 小时后。`;
+        ? `本轮完成 ${total} 词（含错词 ${finalMissedCount} 个）。建议 ${nextReviewHours} 小时后优先复测错词。`
+        : `本轮 ${total} 词全对通关（含斩词 ${finalSlashedCount} 个）。下次复习安排在 24 小时后。`;
 
     updateDeck((d) => ({
       ...d,

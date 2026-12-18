@@ -72,12 +72,8 @@ export const TtsScriptModelSection: FC<TtsScriptModelSectionProps> = ({
         <div className="min-w-0">
           <div className="flex items-center gap-1.5 text-xs font-medium">
             <Sparkles className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)]" />
-            <h4>读稿转换模型（讲稿 → TTS 朗读脚本）</h4>
+            <h4>读稿转换模型</h4>
           </div>
-          <p className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)] mt-1 leading-relaxed">
-            不同步教学模型。播放语音前用一次性后台请求把展示讲稿改写成自然口语，如 <code>2^3</code> →「2的3次方」、<code>x^2</code> →「x的平方」。
-            每次仅发送当前讲稿和固定改写规则，不带教学历史、不写入任何会话或持久化上下文；派生读稿只做有限的内存复用，用完即丢。转换失败时自动降级按原文朗读。
-          </p>
         </div>
         <div className="flex items-center gap-1.5">
           <button

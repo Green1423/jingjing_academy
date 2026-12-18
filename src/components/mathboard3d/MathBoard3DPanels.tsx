@@ -173,12 +173,11 @@ const AlgebraPanel: FC<AlgebraPanelProps> = ({
 
 interface ToolsPanelProps {
   onAdd: (kind: MathBoard3DObjectKind) => void;
-  onLoadDemo: () => void;
   onClear: () => void;
   canClear: boolean;
 }
 
-const ToolsPanel: FC<ToolsPanelProps> = ({ onAdd, onLoadDemo, onClear, canClear }) => (
+const ToolsPanel: FC<ToolsPanelProps> = ({ onAdd, onClear, canClear }) => (
   <div className="flex min-h-0 flex-1 flex-col" data-testid="mb3d-tools-panel">
     <div className="flex shrink-0 items-center gap-2 border-b border-[var(--md-sys-color-outline-variant)]/70 px-3 py-2.5">
       <span className="inline-flex min-w-0 items-center gap-1.5 text-jj-12 font-semibold">
@@ -253,19 +252,9 @@ const ToolsPanel: FC<ToolsPanelProps> = ({ onAdd, onLoadDemo, onClear, canClear 
         <div className="mb-1.5 flex items-center gap-1.5">
           <Sparkles className="h-3.5 w-3.5 text-[var(--md-sys-color-tertiary)]" />
           <h3 className="text-jj-11-5 font-semibold">场景</h3>
-          <span className="text-jj-10 text-[var(--md-sys-color-on-surface-variant)]">示例 / 清空</span>
+          <span className="text-jj-10 text-[var(--md-sys-color-on-surface-variant)]">清空</span>
         </div>
-        <div className="grid grid-cols-2 gap-1.5">
-          <button
-            type="button"
-            data-testid="mb3d-demo"
-            title="载入示例场景（长方体、球、圆锥、抛物面与坐标轴）"
-            onClick={onLoadDemo}
-            className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] px-2.5 text-jj-11-5 font-medium transition-colors hover:bg-[var(--md-sys-color-surface-container-high)]"
-          >
-            <Sparkles className="h-3.5 w-3.5 shrink-0" />
-            载入示例
-          </button>
+        <div className="grid grid-cols-1 gap-1.5">
           <button
             type="button"
             data-testid="mb3d-clear"

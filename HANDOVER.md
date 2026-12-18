@@ -1,10 +1,10 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：1.2.3-alpha（`package.json` / `tauri.conf.json` / Cargo workspace / `Cargo.lock` / Android versionName 1.2.3-alpha / versionCode 1002003 一致；§44 分层提示词与可移动滑动条 + §45 一次性 TTS 读稿转换/自动语音解耦/关于页；接手基线版本 0.1.11）
-> 生成日期：2026-12-15；最近更新：2026-12-18（§47：1.2.4-alpha 真实模型实测修复数学画板视口保存取消预取、非 Step 视图指重点不可见；§46：1.2.3-alpha 展示/读稿同步；§45：TTS 读稿/解耦/关于页；§44：分层提示词与滑动条）
+> 当前版本：2.0.0-alpha.4（package.json / src/constants/version.ts / tauri.conf.json / Cargo workspace / Cargo.lock / Android versionName 2.0.0-alpha.4 / versionCode 2000004 一致；最新 §53：画布插入本会话数学图像、AI 语义动作与只读 viewport、数学菜单整合去示例、导图节点配图、文案清理）
+> 生成日期：2026-12-15；最近更新：2026-12-18（§53 alpha.4；§52 alpha.3 完成态继续延伸与编辑修复；§51 alpha.1 动效与多文件；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
-> 依据：源码通读 + 本机实际构建/测试验证；未做真机 UI、Android 安装包和真实模型调用的端到端验证。
+> 依据：源码通读 + 实际构建/自动化 + 本机 Pad 安装调试；旧版本限制为历史记录，当前端到端范围以各版本最新节为准。
 >
 > 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11–§30 与附录 B 为准。
 
@@ -68,7 +68,44 @@
 - 六平台严格串行重打，`release/SHA256SUMS-2.0.0-alpha.3.txt` 与 `.tmp/final-validation-200a3.txt`：Windows x64 zip **19,907,677B** `4f5bdaee…`；ARM64 zip **15,662,504B** `9ff5d98b…`；amd64 DEB **18,636,730B** `3ec30a0e…`；x86_64 RPM **18,643,634B** `4f442ccf…`；arm64 DEB **18,863,426B** `98e9af40…`；arm64 APK **85,299,718B** `33973be2…`。日志 `.tmp/build-win200a3-x64.log`、`.tmp/build-win200a3-arm64.log`、`.tmp/android-build-200a3.log`、`.tmp/wsl-200a3-linux-x64.log`、`.tmp/wsl-200a3-linux-arm64.log`。
 - 解包工作区外核对 PE ProductVersion=FileVersion=2.0.0-alpha.3，x64 exe 51,165,097B / ARM64 exe 34,171,904B，连同 WebView2Loader.dll 与新说明（2413B）；dpkg-deb 核对包名 jingjing-academy Version2.0.0-alpha.3 架构 amd64/arm64；rpm 查询 `jingjing-academy 2.0.0~alpha.3-1 x86_64`；aapt versionCode=2000003 versionName=2.0.0-alpha.3；apksigner exit0，签名证书 SHA-256 仍 `09609720be96ff6a3a994dc6a7e5c3978d322f3dd293a635feeddd00c1828c75`；`src-tauri/Cargo.toml crate-type=["rlib"]` 已还原。浏览器矩阵使用生产 Vite/JS/React/JSXGraph + 确定性 mock；Pad 为本轮实际连接 OPD2404 调试（ad hoc 操作，未运行全量 monkey 压力测试）。
 
----
+## 53. 2.0.0-alpha.4：画布数学图像、舞台语义动作、菜单整合、导图配图与文案清理（2026-12-18）
+
+### 53.1 AI 与学习舞台：只提交语义动作，视图状态不再可写
+
+- **原因与边界**：alpha.3 的 `fitViewportToAspect` 解决了引擎重建时丢新范围的问题，但只要 AI 工具仍能直接传 `viewport` 去改工作副本，模型一次过宽/过窄的相机选择仍会改变用户正在看的画板。alpha.4 把边界提升到工具层：AI **先唤起对应 Step 教学模式再编辑**；运行中每个回合只发该模式的允许工具和模式技能；内容编辑工具只能提交白名单语义内容，不能直接拼文档、viewport、相机或界面状态。前端 store/engine 仍是文档与视图状态唯一所有者。
+- **数学画板**：Rust `dispatch_mathboard::mathboard_upsert` 最前检查参数对象：含 `viewport`（无论 xMin/xMax 是否有效、是否尝试 keepaspectratio）即 `VIEWPORT_READ_ONLY`；含 `objects/replace/title` 以外任意字段即 `UNSUPPORTED_MATHBOARD_ACTION_FIELD`；均 `InvalidArgs`，在写锁/申请对象额度/复制工作稿之前返回，不改文档/计数。移除 viewport 合并代码和 `validate_viewport_fields`；schema 不再发布 viewport 属性。`mathboard_read` 仍只读返回当前 viewport 供模型理解画面；`mathboard_remove` 同样只按对象 ids 做语义删除，引擎在交互层继续恒等比例 fit。alpha.3 的 `engine.setSpec`/JSXGraph 等比例实现保持。
+- **画布防绕过**：`canvas_upsert_card` 在读取对象/写文档前检测 `markdown`（大小写不敏感）包含 ```` ```mathboard ````，返回 `MATHBOARD_FENCE_WRITE_BLOCKED` 并引导调用语义工具，避免模型绕过对象校验/视图层边界手写原始 JSON 快照。已有正常 Markdown、公式、flowchart/chart 功能不变。
+- **AI 新增语义工具 `canvas_insert_math_image`**：schema `{fileId?: string}`，白名单开放给 CanvasStep、SocraticDrill、PaperReading 及 GeneralChat（必须先经 `open_teaching_stage(stage:"canvas", reason:"插入数学图像")` 唤起画布 Step，否则 `STAGE_REQUIRES_STEP` 且不写）。后端 `dispatch_canvas::insert_math_image` 不接收任何坐标/围栏内容；只在当前活跃会话 `active_stage == Canvas` 时读取同会话可信源：省略 fileId 用该会话的 active math 文件，指定则必须是归档 `stageFiles` 中同会话 math 文件或该会话 active math。不存在/空对象返回明确说明不写卡；校验通过后仅由动作层生成标准 `mathboard` 围栏和一张 `kind: note` 只读快照卡（`card-math-<uuid>`，放在现有卡片下方，520×420，保留 title/objects/viewport/mode/scene3d，源对象不变），递增 revision 并返回 `CanvasMutated`。不是任意文件读取接口，也不改源画板。
+- **导图配图原子校验**：`mindmap_upsert_node` 的 `imageUrl` 是可选结构化字段。只接受 `data:image/{png,jpeg,webp,gif};base64,` 且总长 ≤1,800,000，或 http/https 且 ≤2048；其他类型/值在写锁前拒绝，绝不写 `javascript:` 等。更新省略保留旧图；`null` 清除；显式新值替换。`sync_step_node_text` 同步已提交 Step 快照，递归 upsert 不再无条件清空图片。
+- **回归**：`dispatch_mathboard::tests::*` 7/7（读、增量保留、原子校验改为 viewport 普通写入也拒绝）。新 `tests::canvas_math_image_action_and_mindmap_node_image_are_structured_safe_actions` 验证：真实内嵌旧版本号/自定义 viewport 的数学快照被只读复制成 1 张卡且源数据/视口不变；不存在 fileId 不写；AI 写原始围栏被拒不加卡；导图图片可加、更新省略保留、非法 `javascript:` 拒绝不改节点、null 清除。全 workspace **176 passed / 0 failed / 2 ignored**，0 warning，日志 `.tmp/test-200a4-full.log`。
+
+### 53.2 画布插入本会话数学图像与数学菜单整合
+
+- **数据投影**：`src/utils/sessionMathImages.ts::collectSessionMathImages(doc, activeSessionId)` 纯函数只读当前会话；优先活跃数学文件的 `SessionStageData.mathBoard`/工作副本与文件名，其余来自 `doc.stageFiles`/stageData 归档的同会话 `kind:'math'` 快照，按 id 去重、过滤无绘制对象的模板（点构造的隐藏 helper 不计）；标题为空回退文件名，返回 fileId/fileName/title/normalized spec/objectCount/active，活跃优先排序。它不复制会话、不跨 notebook 扫描。
+- **工具栏入口**：`InkToolbar` 新 `onInsertMathImage` 在文本/图片旁渲染 Sigma 按钮 `ink-insert-math-image`（aria-label/title「插入数学图像」）；点击先切回 pointer 避免把后续点击画成点。`CanvasToolbar` 透传，`CanvasWorkspace` 打开 `InsertMathImageModal`。选择条目调用既有 `insertMathBoardIntoCurrentSession('canvas', spec)`，保持 undo/AI 变更边界并新增一张只读 `MathBoardFence` 笔记卡，不改源文件；「新建数学画板」调用同会话 `createSessionFile('math')`，进入全新空白数学文件，不新建会话、不污染旧数学数据。
+- **模态框**：`src/components/canvas/InsertMathImageModal.tsx`，`role=dialog aria-modal=true` 受控焦点，Esc/遮罩关闭；`canvas-insert-math-modal` 内列出标题/文件名/对象数/当前状态，`canvas-insert-math-option` 点击选择，`canvas-insert-math-new` 新建，无内容时保留动作入口。
+- **数学菜单**：删除 MathBoardView 顶部独立插入触发器和 SVG/PNG 按钮，全部并入最右 `mb-more-trigger` 齿轮菜单：`mb-insert-canvas/note/slide`、`mb-copy-fence`，分隔后 `mb-export-svg`、`mb-export-png`（导出中 disabled + Loader2），并保留原有清空/吸附/重置/主题等菜单项。删除 2D 菜单和工具栏「载入示例」、移除 3D bridge/空态/面板 demo 按钮与 `createDemoMathBoard*` 调用点（生成函数作为旧工具模块保留兼容，不再有 UI 入口）。旧顶部 `mb-insert-trigger`、`mb-tools-load-demo`、`mb-context-load-demo`、`mb3d-demo`、`mb3d-empty-demo`、`mb-load-demo` 不再存在。
+
+### 53.3 思维导图节点配图
+
+- `MindmapInspector` 在选中节点时渲染「配图」：隐藏 file input `mm-node-image-input` accept=image/*，按钮 `mm-node-image-upload` 插入/更换，`mm-node-image-remove` 仅已有图显示。浏览器端 `compressImageFile(file, name, 1200, .85)` 沿用画布压缩到 data URL；成功只经 `mutateDocument` 更新所选节点 `imageUrl`，失败/处理中局部提示/禁用，不改原数据，所有更新可撤销。现有 `mindmapStepSync` 已把 imageUrl 作为同步字段，Step 快照一致。
+- `MindmapNodeCard` 新增 `mm-node-image`：有 `node.imageUrl` 才渲染，圆角/有界最大高度/object-contain/令牌边框，位于文字和备注之后、折叠按钮之前，不替换文本或登录头像。节点拖动/折叠/布局/侧栏选择不丢图。数据模型与 Rust `MindmapNode.image_url` 原本已有字段，无需迁移。
+
+### 53.4 全局功能宣传式文案审计（关于页除外）
+
+- 删除数学画板 `mb-header` 中 JSXGraph/mathjs/无脚本无 CAS/可编辑撤销导出整句副标题（2D/3D 共用），删除 3D 空态「从三维图形开始」整段功能清单/示例说明；数学函数编辑器去掉 `（mathjs 语法）`，向量说明只留简洁示例 `(a,b,1)`。
+- **Pad 实机二次审核发现的清理**：`CreateResourceModal` 六个入口卡片下整段功能推销说明（交互式几何画板全功能清单、无限画布、树状分支、PDF/AI精读、GFM/KaTeX、拍照自动识别）全部删除，同时删除「进入后你将获得一块交互式数学画板」整块新手指南及 NEW/AI识图营销徽标；保留各入口标题、格式徽标、必要输入框/底纹选择和按钮。`StudyConciergeCard` 移除「教务处规划·命题老师出卷·系统同步进度」卖点行；设置中默认模型动态获取、AnySearch 无需Key免费搜索、Material You/MDC、TTS 端点推荐与缓存、系统语音不联网不收费、读稿模型隐私/降级等说明段落同步删除，只留配置名称、状态和必要操作提示（关于页仍完整保留技术/隐私介绍）。
+- 精简 `NewNotebookView` 资料提示为「添加学习资料」；`FlashcardEmptyState` 为「还没有词卡」；`ReviewPlanView` 标题「未来 7 天复习安排」；`RoundCompleteView` 和 `useFlashcardStudy` 不再讲 SM-2/艾宾浩斯曲线，只告知保存/下次安排；`ProgressSection` 空态「还没有课程与进度」/「初始化首页」且删自动生成卖点段；`StudyConciergeCard` 副标题「首页与进度同步」且不再显示卖点行；`AppearanceTab` 只留「配色与外观」/种子色与深浅选择；`InkToolbar` 图片提示仅「添加图片到画布」。保留 AboutTab 全文、功能操作提示、错误/空态必要说明、快捷键、隐私/审批确认、作者给学生讲解文字中的教学内容。
+- 初始 grep 命中的 `JSXGraph`/`mathjs` 现在仅存引擎工具文件、函数注释、数学表达式内容与 About 页。旧文档历史段不改写；README 新增 alpha.4 段保留发布记录。
+
+### 53.5 验证、版本与产物
+
+- 版本 `2.0.0-alpha.4` 同步 package.json、src/constants/version.ts、src-tauri/Cargo.toml、Cargo.lock（11 个 workspace 包）、tauri.conf.json；Android versionCode `2000004`。`pnpm exec tsc --noEmit` 最终 exit0（.tmp/tsc-200a4-final.txt）；`pnpm build` exit0，最终主包 `dist/assets/index-DyA-rXUC.js` 3,316.54 kB / gzip1,007.24 kB、入口 `index-Dj4_U7vv.js` 163.02 kB（仅既有大 chunk 提示），日志 `.tmp/build-final2-200a4.log`。
+- 浏览器确定性验收 `.tmp/feedback-200a4-ui.mjs` **PASS**（`.tmp/feedback-200a4-ui.out.txt`）：真实 store/生产组件在 Vite1470；在画笔行找到 Sigma，模态框列出当前会话唯一已绘制数学板（正弦函数图，2 对象），选择后作为只读 mathboard fence 卡渲染且源仍保留；点新建后切到独立空白数学文件（新 fileId，0对象，标题自动加 (2)）；2D header 不含宣传词、无旧插入/PNG/SVG/载入示例入口，最右齿轮菜单含全部新插入/复制/导出项；新建导图选中节点上传真实 PNG → `mm-node-image` src data:image、store 工作节点与 session stageData 均有图 → 移除后节点/存储去除。截图 `.tmp/feedback-200a4-modal.png`。
+- Windows x64/ARM64 各自 `tauri build --no-bundle` 在本轮追加清理后最终重建 exit0（release 缓存各自约 62/70s）；ARM64 需把 `C:\jj-build-tools\arm-bin-shim` 与 llvm-mingw bin 置于 PATH 以避开 CLion 的 x86 windres（首次误用该 windres 的失败日志不用于交付）。最终产物解包到工作区外核对 PE ProductVersion/FileVersion=2.0.0-alpha.4、x64 exe 51,134,370B / ARM64 exe 34,137,088B、WebView2Loader 160,880/146,536B、说明2,532B。最终 x64 zip **19,921,733B** sha256 `06d7fe0252cd603b3174b3593b51658932b6df2ee0c410a0fa519d15c2358861`；ARM64 zip **15,659,586B** sha256 `e3530c23156218bd4cfe0ced899fafaea6da8d588c165c3be2e8ff8741473dca`。日志 `.tmp/build-win200a4-final-x64.log`、`.tmp/build-win200a4-final-arm64.log`。
+- Linux x64/arm64 WSL `JingjingBuild` 最终重建 exit0。构建环境陷阱：同一 shell 同时 source ARM cross env 会把 aarch64 `-L` 带入 x64 链接；x64 改用干净 native PATH/PKG_CONFIG 并安装 native `libwebkit2gtk-4.1-dev:amd64 libsoup-3.0-dev:amd64` 后完成；apt 多架构 dev 包互斥，构建 x64 后重装 `libwebkit2gtk-4.1-dev:arm64 libsoup-3.0-dev:arm64` 恢复再构建 arm64（仅构建环境，无版本控制修改）。最终 amd64 DEB **18,659,594B** sha `35dd48f1c3cd3626fea99ddebe9e74bae6e6cb508106bdac1ba0207cb9c8e575`；x86_64 RPM **18,664,882B** sha `f7c48a8c9ea7502b9ce024ccef68e5f88b2442c94c28d274a53e1342751cc889`；arm64 DEB **18,884,496B** sha `2f5bab4dd9901e93a8b1ef2312868c01f06d20b777ccfc5dc8afb6e7360dc45e`。最终 `.tmp/validation-linux-200a4.txt`/包元数据：dpkg-deb Package=jingjing-academy Version=2.0.0-alpha.4 Architecture amd64/arm64；rpm -qpi Name=jingjing-academy Version=2.0.0~alpha.4 Release=1 Architecture=x86_64。日志 `.tmp/wsl-200a4-final-x64.log`、`.tmp/wsl-200a4-final-arm64.log`。
+- Android 最终重建：`pwsh` 不在子 shell PATH，改用 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File` 执行发布脚本；脚本 finally 还原 Cargo.toml `crate-type = ["rlib"]`，Gradle 守护句柄仍留后台所以收集到 APK/证据后终止包装 job（非构建失败）。最终 APK **85,386,062B** sha256 `1923c9a7a2c8dd2e660b61b85df3454daa7fef7bd91a457e08ab4b9198a9c35f`；zip testzip=None/697 entries，`lib/arm64-v8a/libjingjing_academy_lib.so` 82,751,304B ELF machine183 arm64，含 rustpython_vm/rustpython；aapt package `com.jingjing.academy` versionCode `2000004` versionName `2.0.0-alpha.4` sdk24；apksigner verify exit0，证书 SHA-256 仍 `09609720be96ff6a3a994dc6a7e5c3978d322f3dd293a635feeddd00c1828c75`。日志 `.tmp/android-build-200a4.log`、`.tmp/validation-apk-200a4-final.txt`、`.tmp/apk-sign-200a4-final.txt`，六平台最终清单 `release/SHA256SUMS-2.0.0-alpha.4.txt` 与 `.tmp/manifest-200a4-final.out.txt`。
+- **Pad 实机（OPD2404 / serial 407a2949）**：`adb install -r` 同签名覆盖成功，最终 APK 安装 lastUpdateTime=`2026-12-19 00:16:39`，`dumpsys` versionCode=2000004/versionName=2.0.0-alpha.4。实际打开已有数学会话，看到标题副标题已消失、右上仅保留紧凑模式/撤销/缩放/齿轮；点最右齿轮实际展开分组菜单含插入到画布/笔记/Slide、复制 Markdown、导出 SVG/PNG、清空对象、自动吸附（`.tmp/pad-a4-mathmenu.png`），2D 坐标系 O/P 与 alpha.3 一致。退出 Step 未改公式/内容；首次实机点 Hub「新建」发现资源选择卡片仍是整段能力宣传，因此追加 53.4 清理并重打所有平台、最终 APK 再 `install -r`。最终实机截图 `.tmp/pad-a4-final-hub.png`（学习管家无卖点副标题）、`.tmp/pad-a4-final-create.png`（六入口只留图标/标题/格式标签及必要表单，未创建任何资源）；Pad 留在 Hub 无未保存编辑。Pad 实机未声称测试 AI 生成/插入选择/导图上传；这些由 Rust 语义动作测试、浏览器真实 store/组件/PNG 上传回归证明。最终汇总 `.tmp/final-validation-200a4.txt`。
 
 ## 0. 先看这里：接手要点
 

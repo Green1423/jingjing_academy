@@ -70,12 +70,7 @@ export function ProgressSection({
 
       {(topics ?? []).length === 0 ? (
         <div className="rounded-3xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] p-6 text-center space-y-3">
-          <p className="text-sm font-medium text-[var(--md-sys-color-on-surface)]">
-            首页课程与进度由「系统学习管家」初始化并自动同步
-          </p>
-          <p className="text-xs text-[var(--md-sys-color-on-surface-variant)] max-w-md mx-auto leading-relaxed">
-            新建笔记本后，系统学习管家会根据你的目标与资料自动生成学习进度模块与重点课程；也可随时点击下方按钮立即初始化。
-          </p>
+          <p className="text-sm font-medium text-[var(--md-sys-color-on-surface)]">还没有课程与进度</p>
           <div className="pt-1">
             <button
               type="button"
@@ -84,7 +79,7 @@ export function ProgressSection({
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-medium bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] hover:opacity-90 disabled:opacity-50"
             >
               <Bot className="w-3.5 h-3.5" />
-              <span>{conciergeRunning ? '系统管家正在初始化...' : '由系统学习管家初始化首页'}</span>
+              <span>{conciergeRunning ? '正在初始化...' : '初始化首页'}</span>
             </button>
           </div>
         </div>

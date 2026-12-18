@@ -9,7 +9,6 @@ import {
   MoveRight,
   MoveUpRight,
   Pentagon,
-  RotateCcw,
   Sigma,
   Slash,
   SlidersHorizontal,
@@ -135,10 +134,9 @@ export const ToolsPanel: React.FC<{
   onOpenConstruct: (defId?: string) => void;
   onAddFunction: () => void;
   onAddSlider: () => void;
-  onLoadDemo: () => void;
   onClear: () => void;
   onClose?: () => void;
-}> = ({ tool, canClear, onPickTool, onOpenConstruct, onAddFunction, onAddSlider, onLoadDemo, onClear, onClose }) => {
+}> = ({ tool, canClear, onPickTool, onOpenConstruct, onAddFunction, onAddSlider, onClear, onClose }) => {
   const btnClass = (active: boolean) =>
     `inline-flex items-center gap-1.5 w-full min-w-0 h-9 px-2.5 rounded-xl text-jj-11-5 font-medium text-left whitespace-nowrap transition-colors border ${
       active
@@ -276,16 +274,7 @@ export const ToolsPanel: React.FC<{
 
         <section className="rounded-2xl bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)]/70 p-2.5 space-y-1.5">
           <div className="text-jj-10 font-semibold text-[var(--md-sys-color-on-surface-variant)]">画板</div>
-          <div className="grid grid-cols-2 gap-1.5">
-            <button
-              type="button"
-              data-testid="mb-tools-load-demo"
-              onClick={onLoadDemo}
-              className={btnClass(false)}
-            >
-              <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-              <span>载入示例</span>
-            </button>
+          <div className="grid grid-cols-1 gap-1.5">
             <button
               type="button"
               data-testid="mb-tools-clear"

@@ -65,7 +65,7 @@ export function RoundCompleteView({
           {deck.reviewPlan.strategyNote ? (
             <InlineMath text={deck.reviewPlan.strategyNote} />
           ) : (
-            '系统已根据你的作答表现自动生成 SM-2 间隔复习计划并同步到学习管家定时抽查！'
+            '复习计划已保存到学习管家。'
           )}
         </p>
       </div>

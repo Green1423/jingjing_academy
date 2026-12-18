@@ -24,6 +24,8 @@ import { useCanvasFlowNodes } from '@/components/canvas/useCanvasFlowNodes';
 import { useCanvasHistoryShortcuts } from '@/components/canvas/useCanvasHistoryShortcuts';
 import { useCanvasInk } from '@/components/canvas/useCanvasInk';
 import { useFreshIds } from '@/utils/motion';
+import { InsertMathImageModal } from '@/components/canvas/InsertMathImageModal';
+import { collectSessionMathImages } from '@/utils/sessionMathImages';
 import { useCanvasSearch } from '@/components/canvas/useCanvasSearch';
 import { CANVAS_FLOW_COLORS } from '@/theme/palette';
 import { ChartBuilderModal } from '@/components/diagram/ChartBuilderModal';
@@ -60,6 +62,8 @@ const CanvasInner: React.FC = () => {
     convertPinToNoteCard,
     speakText,
     showToast,
+    createSessionFile,
+    insertMathBoardIntoCurrentSession,
   } = useAcademyStore();
   const freshCardIds = useFreshIds(doc.cards.map((card) => card.id));
 
@@ -71,6 +75,7 @@ const CanvasInner: React.FC = () => {
   const [showMiniMap, setShowMiniMap] = useState(false);
   const [chartToolActive, setChartToolActive] = useState(false);
   const [chartAnchor, setChartAnchor] = useState<{ x: number; y: number } | null>(null);
+  const [mathImageModalOpen, setMathImageModalOpen] = useState(false);
 
   const activeSession = (doc.sessions ?? []).find((s) => s.id === doc.activeSessionId) ?? null;
 
@@ -332,6 +337,10 @@ const CanvasInner: React.FC = () => {
           setChartToolActive(false);
           imageInputRef.current?.click();
         }}
+        onInsertMathImage={() => {
+          setChartToolActive(false);
+          setMathImageModalOpen(true);
+        }}
         onInsertFlowchart={(kind) => {
           setChartToolActive(false);
           addFlowchartCard(kind);
@@ -441,6 +450,19 @@ const CanvasInner: React.FC = () => {
           onInsert={handleInsertChartSpec}
         />
       )}
+      <InsertMathImageModal
+        open={mathImageModalOpen}
+        images={collectSessionMathImages(doc, doc.activeSessionId)}
+        onClose={() => setMathImageModalOpen(false)}
+        onSelect={(image) => {
+          setMathImageModalOpen(false);
+          insertMathBoardIntoCurrentSession('canvas', image.spec);
+        }}
+        onCreateNew={() => {
+          setMathImageModalOpen(false);
+          void createSessionFile('math');
+        }}
+      />
     </div>
   );
 };

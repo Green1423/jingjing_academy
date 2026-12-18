@@ -3,7 +3,7 @@ import { createContext, useContext } from 'react';
 /**
  * Imperative 3D operations the shared MathBoardView header needs while the
  * 3D workspace is rendered through its `threeDView` slot (export, zoom, reset,
- * demo/clear). MathBoardView provides a registrar through this context;
+ * clear). MathBoardView provides a registrar through this context;
  * MathBoard3DView registers its stable controller on mount and unregisters on
  * unmount. Standalone MathBoard3DView usage without the provider still works.
  */
@@ -12,7 +12,6 @@ export interface MathBoard3DController {
   exportPng: (scale?: number) => Promise<string>;
   zoomBy: (factor: number) => void;
   resetView: () => void;
-  loadDemo: () => void;
   clearObjects: () => void;
   getObjectCount: () => number;
 }

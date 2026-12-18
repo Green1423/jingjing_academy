@@ -58,9 +58,6 @@ export const DefaultModelSection: FC<DefaultModelSectionProps> = ({
       <div className="flex items-center justify-between flex-wrap gap-2">
         <div>
           <h3 className="text-sm font-semibold">当前默认模型</h3>
-          <p className="text-xs text-[var(--md-sys-color-on-surface-variant)] mt-0.5">
-            模型列表与各模型思考强度均通过各 Provider API 动态获取
-          </p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
           <button

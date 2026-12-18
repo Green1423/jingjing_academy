@@ -325,6 +325,7 @@ impl ToolEngine {
             "study_file_select" => dispatch_stage::study_file_select(args, ctx).await,
             "study_file_create" => dispatch_stage::study_file_create(args, ctx).await,
             "canvas_upsert_card" => dispatch_canvas::upsert_card(args, ctx).await,
+            "canvas_insert_math_image" => dispatch_canvas::insert_math_image(args, ctx).await,
             "markdown_note_upsert" => dispatch_canvas::markdown_note_upsert(args, ctx).await,
             "mathboard_read" => dispatch_mathboard::mathboard_read(args, ctx).await,
             "mathboard_upsert" => dispatch_mathboard::mathboard_upsert(args, ctx).await,
@@ -2742,5 +2743,101 @@ mod tests {
         assert!(ask.description.contains("不计入"));
         assert!(exam.description.contains("ask_user"));
         assert!(exam.description.contains("学习小测"));
+    }
+
+    #[tokio::test]
+    async fn canvas_math_image_action_and_mindmap_node_image_are_structured_safe_actions() {
+        let tmp = std::env::temp_dir().join(format!("jj_stage_actions_{}", uuid::Uuid::new_v4()));
+        let ctx = test_ctx(&tmp, false);
+        let engine = ToolEngine::default();
+        {
+            let mut doc = ctx.document.write().await;
+            let sid = "sess-stage-action";
+            let mut sess = lightweight_session(sid);
+            sess.active_stage = StageKind::Canvas;
+            sess.stage_data = Some(serde_json::from_value(serde_json::json!({
+                "cards": [], "edges": [],
+                "mindmap": {"id":"mm-action","title":"动作测试","root":{"id":"mm-root","text":"根节点","children":[]}},
+                "slideDeck": {"id":"sl-action","title":"动作测试","frames":[]}
+            })).expect("minimal stage data"));
+            let stage = sess.stage_data.as_mut().expect("minimal stage data");
+            stage.math_board = Some(serde_json::json!({
+                "version": 3,
+                "title": "正弦函数图",
+                "objects": [{"id":"p-action","kind":"point","label":"A","x":"1","y":"2"}],
+                "viewport": {"xMin":-9,"xMax":9,"yMin":-5,"yMax":5,"showGrid":true,"showAxes":true}
+            }));
+            doc.sessions = vec![sess];
+            doc.active_session_id = Some(sid.into());
+            doc.cards.clear();
+            doc.stage_file_active_ids = Some(std::collections::BTreeMap::from([("math".into(), "math-action-file".into())]));
+            doc.stage_file_active_names = Some(std::collections::BTreeMap::from([("math".into(), "正弦函数图.mathboard".into())]));
+        }
+        let inserted = engine.execute_one_allowed(
+            "tc-insert-math", "canvas_insert_math_image", "{}", &ctx, TeachingMode::CanvasStep,
+        ).await;
+        assert!(!inserted.is_error, "{}", inserted.content);
+        assert!(inserted.content.contains("已通过舞台动作"));
+        assert!(matches!(inserted.ui_effect, Some(StudyUiEffect::CanvasMutated { .. })));
+        {
+            let doc = ctx.document.read().await;
+            assert_eq!(doc.cards.len(), 1);
+            assert_eq!(doc.cards[0].kind, CardKind::Note);
+            assert!(doc.cards[0].markdown.contains("```mathboard"));
+            assert!(doc.cards[0].markdown.contains("p-action"));
+            assert!(doc.cards[0].markdown.contains("正弦函数图"));
+            // The source board remains untouched; insertion made only a card snapshot.
+            assert_eq!(doc.sessions[0].stage_data.as_ref().unwrap().math_board.as_ref().unwrap()["objects"].as_array().unwrap().len(), 1);
+            assert_eq!(doc.sessions[0].stage_data.as_ref().unwrap().math_board.as_ref().unwrap()["viewport"]["xMin"], -9);
+        }
+        let missing = engine.execute_one_allowed(
+            "tc-insert-math-missing", "canvas_insert_math_image", r#"{"fileId":"not-this-session"}"#, &ctx, TeachingMode::CanvasStep,
+        ).await;
+        assert!(!missing.is_error);
+        assert!(missing.content.contains("找不到"), "{}", missing.content);
+        let raw_fence = engine.execute_one_allowed(
+            "tc-raw-math-fence", "canvas_upsert_card",
+            r#"{"id":"raw-fence","title":"篡改","markdown":"```mathboard\n{\"objects\":[]}\n```"}"#,
+            &ctx, TeachingMode::CanvasStep,
+        ).await;
+        assert!(raw_fence.is_error);
+        assert!(raw_fence.content.contains("FENCE_WRITE_BLOCKED") || raw_fence.content.contains("MATHBOARD_FENCE_WRITE_BLOCKED"));
+        assert_eq!(ctx.document.read().await.cards.len(), 1, "blocked raw fence adds no card");
+
+        // The same semantic layer accepts only a validated node decoration.
+        ctx.document.write().await.sessions[0].active_stage = StageKind::Mindmap;
+        let added = engine.execute_one_allowed(
+            "tc-mm-image-add", "mindmap_upsert_node",
+            r#"{"parentId":"mm-root","id":"mm-pic","text":"图形","imageUrl":"data:image/png;base64,AAAA"}"#,
+            &ctx, TeachingMode::MindmapStep,
+        ).await;
+        assert!(!added.is_error, "{}", added.content);
+        {
+            let doc = ctx.document.read().await;
+            let node = &doc.mindmap.root.children[0];
+            assert_eq!(node.image_url.as_deref(), Some("data:image/png;base64,AAAA"));
+        }
+        let kept = engine.execute_one_allowed(
+            "tc-mm-image-keep", "mindmap_upsert_node",
+            r#"{"parentId":"mm-root","id":"mm-pic","text":"图形（更新）","note":"补充"}"#,
+            &ctx, TeachingMode::MindmapStep,
+        ).await;
+        assert!(!kept.is_error, "{}", kept.content);
+        assert_eq!(ctx.document.read().await.mindmap.root.children[0].image_url.as_deref(), Some("data:image/png;base64,AAAA"), "omitted imageUrl preserves existing picture");
+        let bad = engine.execute_one_allowed(
+            "tc-mm-image-bad", "mindmap_upsert_node",
+            r#"{"parentId":"mm-root","id":"mm-pic","text":"x","imageUrl":"javascript:alert(1)"}"#,
+            &ctx, TeachingMode::MindmapStep,
+        ).await;
+        assert!(bad.is_error);
+        assert_eq!(ctx.document.read().await.mindmap.root.children[0].text, "图形（更新）");
+        let cleared = engine.execute_one_allowed(
+            "tc-mm-image-clear", "mindmap_upsert_node",
+            r#"{"parentId":"mm-root","id":"mm-pic","text":"图形（更新）","imageUrl":null}"#,
+            &ctx, TeachingMode::MindmapStep,
+        ).await;
+        assert!(!cleared.is_error, "{}", cleared.content);
+        assert_eq!(ctx.document.read().await.mindmap.root.children[0].image_url, None);
+        let _ = std::fs::remove_dir_all(tmp);
     }
 }

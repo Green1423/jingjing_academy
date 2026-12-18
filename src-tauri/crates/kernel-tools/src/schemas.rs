@@ -68,7 +68,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "mathboard_upsert".into(),
-                description: "在数学画板（仅 2D）新增或按 id 整对象替换对象；传 objects（最多200项），已有 id 必须给完整字段，replace:true 才整体替换。每步只改1~2个对象：改完先 stage_point_and_say 再 commit_step，写入前先 mathboard_read。各 kind 字段（引用其他对象写 id）：point 用 x,y 自由坐标（数字/表达式，如 \"a+1\"），或用 construct：midpoint{a,b}、intersection{a,b,index?}、perpendicularFoot{point,line}、circumcenter{a,b,c}；segment/line/ray/vector 用 from,to，line 还可用 construct：parallel{through,line}、perpendicular{through,line}、perpendicularBisector{a,b}、angleBisector{from,vertex,to}；circle 用 center 与 through（点id）或 radius（数字/表达式）；polygon 用 vertices[]；function 用 expr（mathjs 语法，如 x^2、sin(x)、a*x^2）与可选 xMin,xMax；slider 用 name（表达式用该变量名引用）、min,max,step,value，可选 x,y 指定滑轨左上角世界坐标（数字，界面可拖轨道/标签移动位置）；angle 用 from,vertex,to；measure 用 metric（distance|slope|area|angle），distance/slope 传 a,b，area 传 polygon，angle 传 a,vertex,b。通用可选：id,kind(必填)、label、labelOffset([dx,dy] 屏幕像素，已有对象漏传时保留原值)、color（primary|secondary|tertiary|error|muted）、hidden；线/圆/多边形/函数还支持 dashed、strokeWidth、showValue，polygon 支持 fillOpacity。仅2D，不支持脚本/CAS/数值求解。".into(),
+                description: "仅编辑当前 2D 数学画板的语义内容：新增或按 id 整对象替换 objects（最多200项），已有 id 必须给完整字段，replace:true 才整体替换。必须先处于当前 MathStep 讲解舞台；尚未进入时先 open_teaching_stage(stage=\"math\") 唤起讲解再编辑。每步只改1~2个对象：改完先 stage_point_and_say 再 commit_step，写入前先 mathboard_read。各 kind 字段（引用其他对象写 id）：point 用 x,y 自由坐标（数字/表达式，如 \"a+1\"），或 construct：midpoint{a,b}、intersection{a,b,index?}、perpendicularFoot{point,line}、circumcenter{a,b,c}；segment/line/ray/vector 用 from,to，line 还用 construct：parallel{through,line}、perpendicular{through,line}、perpendicularBisector{a,b}、angleBisector{from,vertex,to}；circle 用 center 与 through 或 radius；polygon 用 vertices[]；function 用 expr 与可选 xMin,xMax；slider 用 name、min,max,step,value 与可选 x,y；angle 用 from,vertex,to；measure 用 metric（distance|slope|area|angle）。通用可选 id,kind(必填)、label,labelOffset,color,hidden、dashed,strokeWidth,showValue,fillOpacity。viewport、相机、选区与主题不属于 AI 写入字段，传 viewport 会被拒绝。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
@@ -87,19 +87,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
                             }
                         },
                         "replace": { "type": "boolean", "default": false, "description": "true 时用本次 objects 整体替换 objects 数组（可传空数组清空）；false/省略为按 id 增量 upsert。" },
-                        "title": { "type": "string", "description": "可选：设置数学画板标题（传 null 清除）" },
-                        "viewport": {
-                            "type": "object",
-                            "description": "可选：只更新传入的视口字段，未传字段保持不变",
-                            "properties": {
-                                "xMin": { "type": "number" },
-                                "xMax": { "type": "number" },
-                                "yMin": { "type": "number" },
-                                "yMax": { "type": "number" },
-                                "showGrid": { "type": "boolean" },
-                                "showAxes": { "type": "boolean" }
-                            }
-                        }
+                        "title": { "type": "string", "description": "可选：设置数学画板标题（传 null 清除）" }
                     },
                     "required": ["objects"]
                 }),
@@ -152,6 +140,17 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
                 }),
             },
             ToolSchema {
+                name: "canvas_insert_math_image".into(),
+                description: "把当前学习会话中已经绘制好的某个数学画板作为只读图像插入当前画布。必须先唤起画布 Step 讲解（open_teaching_stage(stage=\"canvas\", reason=\"插入数学图像\")）。可选 fileId 必须是同一会话的数学画板文件；省略则使用当前数学文件。由舞台动作层读取可信快照并生成卡片，不要手写 ```mathboard、viewport 或坐标 JSON。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "fileId": { "type": "string", "description": "可选：同一会话的数学画板文件 id；省略使用当前数学画板" }
+                    },
+                    "additionalProperties": false
+                }),
+            },
+            ToolSchema {
                 name: "canvas_connect".into(),
                 description: "在画布两张卡片之间绘制有向推演连线。".into(),
                 parameters: json!({
@@ -175,7 +174,8 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
                         "parentId": { "type": "string", "description": "已存在的父节点 ID（根节点通常为 mm-root；不确定时先 stage_read_mindmap）" },
                         "id": { "type": "string", "description": "节点 ID。新增时必须与根和所有已有节点都不同（如 mm-ch1）；仅当是本父节点的直接子节点时用于更新，不能把已有 id 挪到另一个父节点下" },
                         "text": { "type": "string" },
-                        "note": { "type": "string" }
+                        "note": { "type": "string" },
+                        "imageUrl": { "type": ["string", "null"], "description": "可选配图：http(s) 图片地址或 png/jpeg/webp/gif data URL；省略保留原图，传 null 移除" }
                     },
                     "required": ["parentId", "id", "text"]
                 }),

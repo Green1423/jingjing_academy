@@ -58,10 +58,7 @@ export const StudyTab: FC<StudyTabProps> = ({
       <div className="pt-3 border-t border-[var(--md-sys-color-outline-variant)] space-y-3">
         <div className="flex items-center justify-between flex-wrap gap-2">
           <div className="text-xs space-y-0.5">
-            <div className="font-semibold text-sm">联网搜索与网页抓取 (AnySearch / DeepSeek)</div>
-            <div className="text-[var(--md-sys-color-on-surface-variant)]">
-              支持 AnySearch 免费匿名搜索（无需 API Key），即使使用 OpenCode Go 或自定义模型也可随时联网检索
-            </div>
+            <div className="font-semibold text-sm">联网搜索与网页抓取</div>
           </div>
           <button
             type="button"

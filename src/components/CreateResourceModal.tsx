@@ -495,11 +495,7 @@ export const CreateResourceModal: React.FC = () => {
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <span className="text-sm font-semibold text-[var(--md-sys-color-on-primary-container)]">新建数学画板</span>
                     <span className="px-1.5 py-0.5 rounded-full text-jj-10 font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)]">2D 作图</span>
-                    <span className="px-1.5 py-0.5 rounded-full text-jj-10 font-medium bg-[var(--md-sys-color-surface-container-lowest)]/70 text-[var(--md-sys-color-on-primary-container)]">NEW</span>
                   </div>
-                  <p className="text-xs text-[var(--md-sys-color-on-primary-container)]/85 leading-relaxed">
-                    交互式几何画板：拖动自由点与滑动条，添加点、线段、直线、圆、多边形、函数图像、尺规构造与测量，支持导出 SVG / PNG、Step 分步讲解，并可插入画布、笔记与 Slide。
-                  </p>
                 </div>
               </button>
 
@@ -515,9 +511,6 @@ export const CreateResourceModal: React.FC = () => {
                   <LayoutGrid className="w-5 h-5" />
                 </div>
                 <div className="text-sm font-semibold">新建空画布</div>
-                <p className="text-xs text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">
-                  无限画布自由编排 Markdown 卡片、公式、文本、插图与推演连线，AI 可随时读取并续写。
-                </p>
               </button>
 
               <button
@@ -529,9 +522,6 @@ export const CreateResourceModal: React.FC = () => {
                   <GitFork className="w-5 h-5" />
                 </div>
                 <div className="text-sm font-semibold">新建思维导图</div>
-                <p className="text-xs text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">
-                  用树状分支梳理知识结构与层级关系，可继续让 AI 扩展子节点并展开讲解。
-                </p>
               </button>
 
               <button
@@ -543,9 +533,6 @@ export const CreateResourceModal: React.FC = () => {
                   <FileUp className="w-5 h-5" />
                 </div>
                 <div className="text-sm font-semibold">导入学习资料</div>
-                <p className="text-xs text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">
-                  导入 PDF / Word / PPT / Markdown / 图片或粘贴讲义，支持应用内阅读批注与 AI 精读。
-                </p>
               </button>
 
               <button
@@ -562,9 +549,6 @@ export const CreateResourceModal: React.FC = () => {
                     .md
                   </span>
                 </div>
-                <p className="text-xs text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">
-                  完整 Markdown 编辑器与分屏预览，支持 GFM 表格、代码、任务列表、图片和 KaTeX 数学公式。
-                </p>
               </button>
 
               <button
@@ -577,13 +561,7 @@ export const CreateResourceModal: React.FC = () => {
                 </div>
                 <div className="flex items-center gap-1.5">
                   <span className="text-sm font-semibold">拍照转笔记</span>
-                  <span className="px-1.5 py-0.5 rounded-full text-jj-10 font-medium bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]">
-                    AI 识图
-                  </span>
                 </div>
-                <p className="text-xs text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">
-                  拍摄板书、书页、手写稿或错题，AI 自动识别文字与公式，一键转成结构化画布 / 导图 / 词卡。
-                </p>
               </button>
             </div>
           )}
@@ -618,19 +596,6 @@ export const CreateResourceModal: React.FC = () => {
                 />
               </div>
 
-              {tab === 'math' && (
-                <div className="p-4 rounded-2xl bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] space-y-2">
-                  <div className="flex items-center gap-2 text-xs font-medium text-[var(--md-sys-color-on-surface)]">
-                    <DraftingCompass className="w-4 h-4 text-[var(--md-sys-color-primary)]" />
-                    <span>进入后你将获得一块交互式数学画板</span>
-                  </div>
-                  <ul className="text-xs text-[var(--md-sys-color-on-surface-variant)] leading-relaxed space-y-1 list-disc pl-4">
-                    <li>拖动自由点与滑动条，函数、圆与派生对象实时联动</li>
-                    <li>点、线段、直线、射线、向量、圆、多边形、函数、滑动条，以及中点 / 交点 / 垂足 / 外心 / 平行线 / 垂线 / 中垂线 / 角平分线 / 度量构造</li>
-                    <li>支持撤销重做、SVG / PNG 导出、Step 分步讲解，并可把画板插入画布笔记卡、Markdown 笔记与 Slide</li>
-                  </ul>
-                </div>
-              )}
 
               {tab === 'canvas' && (
                 <div className="space-y-1.5">
@@ -754,7 +719,7 @@ export const CreateResourceModal: React.FC = () => {
                   rows={4}
                   value={pasteContent}
                   onChange={(e) => setPasteContent(e.target.value)}
-                  placeholder="粘贴文本、Markdown 或公式内容，保存后 AI 可随时通过 read_study_file 读取..."
+            placeholder="粘贴文本、Markdown 或公式内容..."
                   className="w-full px-3 py-2 rounded-xl text-xs bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] outline-none focus:border-[var(--md-sys-color-primary)] resize-y"
                 />
                 <div className="flex justify-end">

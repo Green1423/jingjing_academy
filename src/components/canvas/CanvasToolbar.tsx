@@ -27,6 +27,7 @@ interface CanvasToolbarProps {
   inkStrokeCount: number;
   onAddTypedCard: (kind: TypedCardKind) => void;
   onAddImage: () => void;
+  onInsertMathImage?: () => void;
   onClearInk: () => void;
   paperTheme: PaperTheme;
   paperPattern: PaperPattern;
@@ -53,6 +54,7 @@ export const CanvasToolbar: React.FC<CanvasToolbarProps> = ({
   inkStrokeCount,
   onAddTypedCard,
   onAddImage,
+  onInsertMathImage,
   onClearInk,
   paperTheme,
   paperPattern,
@@ -106,6 +108,7 @@ export const CanvasToolbar: React.FC<CanvasToolbarProps> = ({
         strokeCount={inkStrokeCount}
         onAddText={() => onAddTypedCard('text')}
         onAddImage={onAddImage}
+        onInsertMathImage={onInsertMathImage}
         onClearAll={onClearInk}
         paperTheme={paperTheme}
         paperPattern={paperPattern}

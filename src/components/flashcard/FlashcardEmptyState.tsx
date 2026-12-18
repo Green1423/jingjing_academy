@@ -24,7 +24,7 @@ export function FlashcardEmptyState({
       <div className="space-y-1 max-w-md">
         <h2 className="text-lg font-semibold">百词斩风格 · 知识小卡 / 词卡模式</h2>
         <p className="text-xs text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">
-          支持只添加单个单词或批量生成配图词卡；先考释义（只重练错项）→ 自动进拼写默写 → 通关后自动制定 SM-2 复习计划。
+          还没有词卡
         </p>
       </div>
 

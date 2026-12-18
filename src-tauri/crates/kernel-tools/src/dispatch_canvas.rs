@@ -20,6 +20,11 @@ pub(super) async fn upsert_card(
     let id = req_str(args, "id")?;
     let title = req_str(args, "title")?;
     let markdown = req_str(args, "markdown")?;
+    if markdown.to_ascii_lowercase().contains("```mathboard") {
+        return Err(ToolError::InvalidArgs(
+            "MATHBOARD_FENCE_WRITE_BLOCKED: AI 不能手写 mathboard 底层片段；请调用 canvas_insert_math_image(fileId=...) 插入本会话已有的数学画板，由舞台动作层生成只读快照。".into(),
+        ));
+    }
     let kind = match args.get("kind").and_then(|v| v.as_str()).unwrap_or("note") {
         "clip" => CardKind::Clip,
         "mindmap" => CardKind::Mindmap,
@@ -137,6 +142,105 @@ pub(super) async fn connect(
     ))
 }
 
+/// Semantic AI action: snapshot an existing math file from THIS session into
+/// a read-only canvas card. The model never supplies raw fence JSON or a
+/// viewport; the stage action layer reads the source snapshot and renders it.
+pub(super) async fn insert_math_image(
+    args: &Value,
+    ctx: &StudyToolContext,
+) -> Result<DispatchOutput, ToolError> {
+    if ctx.prefetch {
+        return Err(ToolError::ExecutionFailed(
+            "PREFETCH_BLOCKED: 预取回合不插入卡片。".into(),
+        ));
+    }
+    let requested_id = match args.get("fileId") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(value)) if !value.trim().is_empty() => Some(value.trim().to_string()),
+        Some(_) => return Err(ToolError::InvalidArgs("fileId 必须是非空字符串或省略".into())),
+    };
+    let mut doc = ctx.document.write().await;
+    let Some(session_id) = doc.active_session_id.clone() else {
+        return Err(ToolError::ExecutionFailed("STAGE_REQUIRES_STEP: 当前没有活跃学习会话，先唤起画布 Step 讲解。".into()));
+    };
+    let Some(session) = doc.sessions.iter().find(|s| s.id == session_id) else {
+        return Err(ToolError::ExecutionFailed("当前学习会话不存在。".into()));
+    };
+    if session.active_stage != StageKind::Canvas {
+        return Err(ToolError::ExecutionFailed(
+            "STAGE_REQUIRES_STEP: 插入数学图像是画布动作。请先调用 open_teaching_stage(stage=\"canvas\", reason=\"插入数学图像\") 唤起画布 Step 讲解再调用 canvas_insert_math_image；不要直接写文档字段。".into(),
+        ));
+    }
+    let active_math_id = doc.stage_file_active_ids.as_ref().and_then(|ids| ids.get("math")).cloned()
+        .or_else(|| session.stage_data.as_ref().and_then(|d| d.stage_file_active_ids.as_ref()).and_then(|ids| ids.get("math")).cloned());
+    let selected_id = requested_id.or(active_math_id);
+    let mut chosen: Option<(String, String, Value)> = None;
+    if let Some(ref file_id) = selected_id {
+        let active = doc.stage_file_active_ids.as_ref().and_then(|ids| ids.get("math")) == Some(file_id);
+        let archived = doc.stage_files.as_ref().and_then(|files| files.iter().find(|f| f.id == *file_id && f.kind == StageKind::Math));
+        if let Some(file) = archived {
+            if let Some(snapshot) = file.math_board.clone() {
+                chosen = Some((file.id.clone(), file.file_name.clone(), snapshot));
+            }
+        } else if active {
+            let snapshot = session.stage_data.as_ref().and_then(|d| d.math_board.clone())
+                .or_else(|| doc.math_board.clone());
+            let file_name = doc.stage_file_active_names.as_ref().and_then(|n| n.get("math")).cloned()
+                .or_else(|| session.stage_data.as_ref().and_then(|d| d.stage_file_active_names.as_ref()).and_then(|n| n.get("math")).cloned())
+                .unwrap_or_else(|| "数学画板.mathboard".into());
+            if let Some(snapshot) = snapshot {
+                chosen = Some((file_id.clone(), file_name, snapshot));
+            }
+        }
+    }
+    let Some((_math_file_id, file_name, source)) = chosen else {
+        return Ok(DispatchOutput::step(
+            if selected_id.is_some() {
+                "找不到属于当前会话的该数学画板文件；请先从会话文件目录选择有效的 math fileId，或让用户新建数学画板并画好内容后再插入。"
+            } else {
+                "当前会话还没有数学画板文件；请先为同一会话创建并绘制数学画板后再插入。"
+            },
+            None,
+        ));
+    };
+    let Some(source_map) = source.as_object() else {
+        return Err(ToolError::ExecutionFailed("数学画板快照格式无效，无法插入。".into()));
+    };
+    let objects = source_map.get("objects").and_then(Value::as_array).cloned().unwrap_or_default();
+    if objects.is_empty() {
+        return Ok(DispatchOutput::step("该数学画板还没有绘制对象，没有可插入的图像。请先在数学画板中完成作图。", None));
+    }
+    let board_title = source_map.get("title").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())
+        .map(str::to_string).unwrap_or_else(|| file_name.trim_end_matches(".mathboard").to_string());
+    let mut payload = serde_json::Map::new();
+    payload.insert("version".into(), Value::from(1));
+    payload.insert("title".into(), Value::String(board_title.clone()));
+    payload.insert("objects".into(), Value::Array(objects.clone()));
+    payload.insert("viewport".into(), source_map.get("viewport").cloned().unwrap_or_else(default_viewport_value));
+    if let Some(mode) = source_map.get("mode") { payload.insert("mode".into(), mode.clone()); }
+    if let Some(scene) = source_map.get("scene3d") { payload.insert("scene3d".into(), scene.clone()); }
+    let fence = format!("```mathboard\n{}\n```", serde_json::to_string_pretty(&Value::Object(payload)).unwrap_or_default());
+    let card_id = format!("card-math-{}", Uuid::new_v4().simple());
+    let y = doc.cards.iter().map(|c| c.y + c.height).fold(0.0_f64, f64::max);
+    let y = if doc.cards.is_empty() { 80.0 } else { y + 40.0 };
+    doc.cards.push(CanvasCard {
+        id: card_id.clone(), kind: CardKind::Note, title: format!("数学画板 · {board_title}"),
+        x: 80.0, y, width: 520.0, height: 420.0,
+        markdown: format!("## {board_title}\n\n{fence}"), digestion: DigestionState::Internalized,
+        source_anchor: None, step_badge: None, revealed: true, manual_height: false, locked_preview: false, ref_doc_id: None,
+    });
+    doc.revision += 1;
+    let snapshot_doc = doc.clone();
+    Ok(DispatchOutput::step(
+        format!("已通过舞台动作将数学画板《{board_title}》作为只读图像插入画布卡片 `{card_id}`（原对象文件保持不变）。"),
+        Some(StudyUiEffect::CanvasMutated { document: snapshot_doc, focus_target_id: Some(card_id) }),
+    ))
+}
+
+fn default_viewport_value() -> Value {
+    serde_json::json!({"xMin":-6.0,"xMax":6.0,"yMin":-4.0,"yMax":4.0,"showGrid":true,"showAxes":true})
+}
+
 pub(super) async fn upsert_mindmap_node(
     args: &Value,
     ctx: &StudyToolContext,
@@ -145,6 +249,30 @@ pub(super) async fn upsert_mindmap_node(
     let id = req_str(args, "id")?;
     let text = req_str(args, "text")?;
     let note = args.get("note").and_then(|v| v.as_str()).map(String::from);
+    // Structured, validated node decoration only. `None` (argument omitted)
+    // preserves an existing image on updates; `Some(None)` clears it.
+    let incoming_image: Option<Option<String>> = match args.get("imageUrl") {
+        None => None,
+        Some(Value::Null) => Some(None),
+        Some(Value::String(raw)) => {
+            let value = raw.trim();
+            let valid = (value.starts_with("data:image/png;base64,")
+                || value.starts_with("data:image/jpeg;base64,")
+                || value.starts_with("data:image/webp;base64,")
+                || value.starts_with("data:image/gif;base64,"))
+                && value.len() <= 1_800_000
+                || ((value.starts_with("https://") || value.starts_with("http://")) && value.len() <= 2048);
+            if !valid {
+                return Err(ToolError::InvalidArgs(
+                    "`imageUrl` 必须是受支持的图片 data URL（png/jpeg/webp/gif，≤1.8MB 字符串）或 http(s) 图片链接；留空可传 null 移除。".into(),
+                ));
+            }
+            Some(Some(value.to_string()))
+        }
+        Some(_) => {
+            return Err(ToolError::InvalidArgs("`imageUrl` 必须是图片地址字符串或 null".into()))
+        }
+    };
 
     let mut doc = ctx.document.write().await;
     let exists = mindmap_contains_id(&doc.mindmap.root, &id);
@@ -198,9 +326,10 @@ pub(super) async fn upsert_mindmap_node(
             note: note.clone(),
             mastery: Some(DigestionState::AiDraft),
             collapsed: false,
-            image_url: None,
+            image_url: incoming_image.clone().flatten(),
             children: vec![],
         },
+        incoming_image.as_ref(),
     );
     if !inserted {
         return Err(ToolError::ExecutionFailed(format!(
@@ -216,7 +345,7 @@ pub(super) async fn upsert_mindmap_node(
         // Editing an existing node is a content edit, so every Step snapshot
         // that contains this node reflects the new text/note too. Without
         // this, jumpToStep re-applies an old snapshot and overwrites the edit.
-        sync_step_node_text(&mut doc, &id, &text, note.as_deref());
+        sync_step_node_text(&mut doc, &id, &text, note.as_deref(), incoming_image.as_ref());
     }
     doc.revision += 1;
     let snapshot_doc = doc.clone();
@@ -586,12 +715,16 @@ fn sync_step_node_text(
     node_id: &str,
     text: &str,
     note: Option<&str>,
+    image_url: Option<&Option<String>>,
 ) {
     for step in &mut doc.steps {
         if let Some(snapshot) = step.mindmap.as_mut() {
             if let Some(node) = mindmap_find_node_mut(&mut snapshot.root, node_id) {
                 node.text = text.to_string();
                 node.note = note.map(str::to_string);
+                if let Some(image) = image_url {
+                    node.image_url = image.clone();
+                }
             }
         }
     }
@@ -665,18 +798,26 @@ fn mindmap_parent_has_child(node: &MindmapNode, parent_id: &str, child_id: &str)
         .any(|c| mindmap_parent_has_child(c, parent_id, child_id))
 }
 
-fn upsert_mindmap_recursive(node: &mut MindmapNode, parent_id: &str, new_child: MindmapNode) -> bool {
+fn upsert_mindmap_recursive(
+    node: &mut MindmapNode,
+    parent_id: &str,
+    new_child: MindmapNode,
+    incoming_image: Option<&Option<String>>,
+) -> bool {
     if node.id == parent_id {
         if let Some(existing) = node.children.iter_mut().find(|c| c.id == new_child.id) {
             existing.text = new_child.text;
             existing.note = new_child.note;
+            if let Some(image) = incoming_image {
+                existing.image_url = image.clone();
+            }
         } else {
             node.children.push(new_child);
         }
         return true;
     }
     for child in &mut node.children {
-        if upsert_mindmap_recursive(child, parent_id, new_child.clone()) {
+        if upsert_mindmap_recursive(child, parent_id, new_child.clone(), incoming_image) {
             return true;
         }
     }

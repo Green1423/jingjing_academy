@@ -1,5 +1,5 @@
 import type { FC } from 'react';
-import { ChartColumnBig, Image as ImageIcon, MousePointer2, Ruler, Type } from 'lucide-react';
+import { ChartColumnBig, Image as ImageIcon, MousePointer2, Ruler, Sigma, Type } from 'lucide-react';
 import type { PaperPattern, PaperTheme } from '@/types/models';
 import type { InkActiveTool, InkToolConfig } from './inkTypes';
 import { InkBallpointPopover } from './InkBallpointPopover';
@@ -17,6 +17,7 @@ interface InkToolbarProps {
   strokeCount: number;
   onAddText?: () => void;
   onAddImage?: () => void;
+  onInsertMathImage?: () => void;
   paperTheme?: PaperTheme;
   paperPattern?: PaperPattern;
   onPaperChange?: (theme: PaperTheme, pattern: PaperPattern) => void;
@@ -40,6 +41,7 @@ export const InkAnnotationToolbar: FC<InkToolbarProps> = ({
   strokeCount,
   onAddText,
   onAddImage,
+  onInsertMathImage,
   paperTheme,
   paperPattern,
   onPaperChange,
@@ -151,9 +153,24 @@ export const InkAnnotationToolbar: FC<InkToolbarProps> = ({
             onAddImage();
           }}
           className="p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-tertiary)] hover:bg-[var(--md-sys-color-surface-container-high)] transition-colors"
-          title="添加图片到画布（支持本地/相册或 Ctrl+V 粘贴）"
+          title="添加图片到画布"
         >
           <ImageIcon className="w-3.5 h-3.5" />
+        </button>
+      )}
+      {onInsertMathImage && (
+        <button
+          type="button"
+          data-testid="ink-insert-math-image"
+          onClick={() => {
+            if (config.activeTool !== 'pointer') onChange({ ...config, activeTool: 'pointer' });
+            onInsertMathImage();
+          }}
+          className="p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-primary)] transition-colors"
+          title="插入数学图像"
+          aria-label="插入数学图像"
+        >
+          <Sigma className="w-3.5 h-3.5" />
         </button>
       )}
 

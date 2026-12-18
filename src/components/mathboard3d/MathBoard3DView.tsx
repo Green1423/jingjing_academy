@@ -14,7 +14,6 @@ import {
   Grid3x3,
   Move3d,
   RotateCcw,
-  Sparkles,
   Tag,
 } from 'lucide-react';
 import type {
@@ -35,7 +34,6 @@ import {
   MATHBOARD3D_MIN_ZOOM,
   appendDefaultMathBoard3DObject,
   collectMathBoard3DDeleteIds,
-  createDemoMathBoard3DScene,
   nextMathBoard3DColor,
   type MathBoard3DObjectKind,
 } from '@/utils/mathboard3d/scene';
@@ -194,12 +192,6 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
       return { ok: true as const, message: result.message };
     }, [commitScene]);
 
-    const loadDemo = useCallback(() => {
-      commitScene(createDemoMathBoard3DScene());
-      setSelectedId(null);
-      setTab('algebra');
-    }, [commitScene]);
-
     const clearObjects = useCallback(() => {
       const current = sceneRef.current;
       commitScene({ ...current, objects: [] });
@@ -252,10 +244,9 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
         : Promise.reject(new Error('3D 画布尚未就绪'))),
       zoomBy: (factor) => zoomBy(factor),
       resetView: () => resetView(),
-      loadDemo: () => loadDemo(),
       clearObjects: () => clearObjects(),
       getObjectCount: () => sceneRef.current.objects.length,
-    }), [exportSvgString, zoomBy, resetView, loadDemo, clearObjects]);
+    }), [exportSvgString, zoomBy, resetView, clearObjects]);
 
     useEffect(() => {
       if (!bridge) return undefined;
@@ -312,7 +303,6 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
               ) : (
                 <ToolsPanel
                   onAdd={handleAdd}
-                  onLoadDemo={loadDemo}
                   onClear={clearObjects}
                   canClear={!isEmpty}
                 />
@@ -425,20 +415,8 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
                   </div>
                   <div className="space-y-1">
                     <h3 className="text-sm font-semibold">从三维图形开始</h3>
-                    <p className="text-jj-11 leading-relaxed text-[var(--md-sys-color-on-surface-variant)]">
-                      在「工具」标签里添加点、线段、多边形、长方体、球、圆柱、圆锥与 z = f(x, y) 曲面；拖动空白处旋转视图，滚轮缩放。也可以先载入示例场景看看效果。
-                    </p>
                   </div>
                   <div className="flex flex-wrap items-center justify-center gap-2">
-                    <button
-                      type="button"
-                      data-testid="mb3d-empty-demo"
-                      onClick={loadDemo}
-                      className="inline-flex items-center gap-1.5 rounded-full bg-[var(--md-sys-color-primary)] px-4 py-2 text-xs font-medium text-[var(--md-sys-color-on-primary)] hover:opacity-90"
-                    >
-                      <Sparkles className="h-3.5 w-3.5" />
-                      载入示例
-                    </button>
                     <button
                       type="button"
                       data-testid="mb3d-empty-tools"

@@ -87,45 +87,6 @@ fn ensure_math_board(doc: &mut CanvasDocument) -> &mut Map<String, Value> {
     board
 }
 
-fn validate_viewport_fields(viewport: &Map<String, Value>) -> Result<(), ToolError> {
-    if viewport.contains_key("keepaspectratio") || viewport.contains_key("keepAspectRatio") {
-        return Err(ToolError::InvalidArgs(
-            "`viewport.keepaspectratio` 不能由工具修改：等比例坐标轴由画板引擎始终开启。请只传 xMin/xMax/yMin/yMax/showGrid/showAxes；引擎会自动把范围扩展为等比例单位长度。".into(),
-        ));
-    }
-    for key in ["xMin", "xMax", "yMin", "yMax"] {
-        if let Some(value) = viewport.get(key) {
-            if !value.as_f64().is_some_and(f64::is_finite) {
-                return Err(ToolError::InvalidArgs(format!(
-                    "`viewport.{key}` 必须是有限数字"
-                )));
-            }
-        }
-    }
-    for key in ["showGrid", "showAxes"] {
-        if let Some(value) = viewport.get(key) {
-            if !value.is_boolean() {
-                return Err(ToolError::InvalidArgs(format!(
-                    "`viewport.{key}` 必须是布尔值 true/false"
-                )));
-            }
-        }
-    }
-    for (min_key, max_key) in [("xMin", "xMax"), ("yMin", "yMax")] {
-        if let (Some(min), Some(max)) = (
-            viewport.get(min_key).and_then(Value::as_f64),
-            viewport.get(max_key).and_then(Value::as_f64),
-        ) {
-            if !(min.is_finite() && max.is_finite()) || max - min <= 1e-6 || max.abs() >= 1e7 || min.abs() >= 1e7 {
-                return Err(ToolError::InvalidArgs(format!(
-                    "`viewport.{min_key}` 必须小于 `{max_key}`，且两端在 ±1e7 内（跨度至少 1e-6）"
-                )));
-            }
-        }
-    }
-    Ok(())
-}
-
 fn describe_objects(objects: &[Value], max_items: usize) -> String {
     let mut parts: Vec<String> = Vec::new();
     for object in objects.iter().take(max_items) {
@@ -260,6 +221,22 @@ pub(super) async fn mathboard_upsert(
     args: &Value,
     ctx: &StudyToolContext,
 ) -> Result<DispatchOutput, ToolError> {
+    // AI writes semantic board content only. Camera/viewport and presentation
+    // state belong to the interactive view layer; reject instead of silently
+    // accepting a tool argument that cannot be applied safely.
+    let Some(action) = args.as_object() else {
+        return Err(ToolError::InvalidArgs("mathboard_upsert 参数必须是对象".into()));
+    };
+    if action.contains_key("viewport") {
+        return Err(ToolError::InvalidArgs(
+            "VIEWPORT_READ_ONLY: viewport 属于数学画板的视图层，AI 只能通过 mathboard_upsert 编辑 objects/title，不能写入或覆盖视口。".into(),
+        ));
+    }
+    if let Some(unknown) = action.keys().find(|key| !matches!(key.as_str(), "objects" | "replace" | "title")) {
+        return Err(ToolError::InvalidArgs(format!(
+            "UNSUPPORTED_MATHBOARD_ACTION_FIELD: `{unknown}` 不是可写入的画板动作字段；仅接受 objects、replace、title，其余状态由舞台交互层维护。"
+        )));
+    }
     let Some(objects_raw) = args.get("objects") else {
         return Err(ToolError::InvalidArgs(
             "缺少 `objects` 数组；用法：mathboard_upsert({\"objects\":[{\"id\":\"p1\",\"kind\":\"point\",\"x\":1,\"y\":2}]})"
@@ -348,16 +325,6 @@ pub(super) async fn mathboard_upsert(
             ));
         }
     }
-    if let Some(viewport_raw) = args.get("viewport") {
-        let Some(viewport) = viewport_raw.as_object() else {
-            return Err(ToolError::InvalidArgs(
-                "`viewport` 必须是对象，如 {\"xMin\":-6,\"xMax\":6,\"yMin\":-4,\"yMax\":4,\"showGrid\":true,\"showAxes\":true}"
-                    .into(),
-            ));
-        };
-        validate_viewport_fields(viewport)?;
-    }
-
     let mut doc = ctx.document.write().await;
     let (content, focus_target_id) = {
         let board = ensure_math_board(&mut doc);
@@ -374,15 +341,6 @@ pub(super) async fn mathboard_upsert(
                 board.remove("title");
             }
             _ => {}
-        }
-        if let Some(Value::Object(provided)) = args.get("viewport") {
-            if let Some(Value::Object(viewport)) = board.get_mut("viewport") {
-                // Shallow merge: only the provided keys are changed, other viewport
-                // fields (and unknown viewport fields) stay untouched.
-                for (key, value) in provided {
-                    viewport.insert(key.clone(), value.clone());
-                }
-            }
         }
         let objects = board
             .get_mut("objects")
@@ -919,8 +877,7 @@ mod tests {
                         {"id":"p1","kind":"point","x":1,"y":2,"label":"A","customFlag":"keep-me"},
                         {"id":"f1","kind":"function","expr":"x^2","xMin":-3,"xMax":3},
                         {"id":"sl","kind":"slider","name":"a","min":0,"max":5,"step":0.1,"value":1}
-                    ],
-                    "viewport": {"xMin": -10, "xMax": 10}
+                    ]
                 })
                 .to_string(),
                 &ctx,
@@ -939,9 +896,10 @@ mod tests {
         let board = &payload["mathBoard"];
         assert_eq!(board["version"], 1);
         assert_eq!(board["title"], "二次函数");
-        assert_eq!(board["viewport"]["xMin"], -10.0);
-        assert_eq!(board["viewport"]["xMax"], 10.0);
-        assert_eq!(board["viewport"]["yMin"], -4.0); // merged default
+        // Viewport is owned by the interactive stage layer, never by the AI tool.
+        assert_eq!(board["viewport"]["xMin"], -6.0);
+        assert_eq!(board["viewport"]["xMax"], 6.0);
+        assert_eq!(board["viewport"]["yMin"], -4.0);
         let objects = board["objects"].as_array().unwrap();
         assert_eq!(objects[0]["id"], "p1");
         assert_eq!(objects[0]["kind"], "point");
@@ -1014,13 +972,13 @@ mod tests {
             }
         }
 
-        // replace:true swaps the whole objects array, keeping viewport/title/unknown
-        // board fields and merging only the provided viewport keys.
+        // replace:true swaps the whole objects array while keeping camera/viewport,
+        // title and unknown storage fields untouched.
         let replaced = engine
             .execute_one_allowed(
                 "tc-math-replace",
                 "mathboard_upsert",
-                r#"{"objects":[{"id":"p3","kind":"point","x":0,"y":0}],"replace":true,"viewport":{"xMin":-20,"showGrid":true}}"#,
+                r#"{"objects":[{"id":"p3","kind":"point","x":0,"y":0}],"replace":true}"#,
                 &ctx,
                 TeachingMode::MathStep,
             )
@@ -1033,9 +991,9 @@ mod tests {
             assert_eq!(object_ids(&doc), vec!["p3"]);
             assert_eq!(board["version"], 1);
             assert_eq!(board["title"], "新标题");
-            assert_eq!(board["viewport"]["xMin"], -20);
+            assert_eq!(board["viewport"]["xMin"], -8);
             assert_eq!(board["viewport"]["xMax"], 8);
-            assert_eq!(board["viewport"]["showGrid"], true);
+            assert_eq!(board["viewport"]["showGrid"], false);
             assert_eq!(board["viewport"]["customViewportField"], "keep");
             assert_eq!(board["customTopField"]["nested"], true);
             match replaced.ui_effect.clone().unwrap() {
@@ -1064,7 +1022,7 @@ mod tests {
             assert!(board["objects"].as_array().unwrap().is_empty());
             assert!(board.get("title").is_none());
             assert_eq!(board["version"], 1);
-            assert_eq!(board["viewport"]["xMin"], -20);
+            assert_eq!(board["viewport"]["xMin"], -8);
             assert_eq!(board["customTopField"]["nested"], true);
             match cleared.ui_effect.unwrap() {
                 StudyUiEffect::CanvasMutated { document, focus_target_id } => {
@@ -1099,19 +1057,19 @@ mod tests {
             (r#"{"objects":[{"id":"p1","kind":"point"}],"title":123}"#, "title"),
             (
                 r#"{"objects":[{"id":"p1","kind":"point"}],"viewport":{"xMin":"zero"}}"#,
-                "viewport.xMin",
+                "VIEWPORT_READ_ONLY",
             ),
             (
                 r#"{"objects":[{"id":"p1","kind":"point"}],"viewport":{"keepaspectratio":false}}"#,
-                "keepaspectratio",
+                "VIEWPORT_READ_ONLY",
             ),
             (
                 r#"{"objects":[{"id":"p1","kind":"point"}],"viewport":{"xMin":10,"xMax":10}}"#,
-                "xMin",
+                "VIEWPORT_READ_ONLY",
             ),
             (
                 r#"{"objects":[{"id":"p1","kind":"point"}],"viewport":{"yMin":9,"yMax":-2}}"#,
-                "yMin",
+                "VIEWPORT_READ_ONLY",
             ),
         ];
         for (idx, (args, needle)) in cases.iter().enumerate() {

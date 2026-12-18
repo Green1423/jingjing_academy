@@ -192,7 +192,7 @@ export const Inspector: React.FC<InspectorProps> = ({
         return (
           <div className="space-y-2">
             <label className="block">
-              <FieldLabel>函数表达式 y = f(x)（mathjs 语法）</FieldLabel>
+              <FieldLabel>函数表达式 y = f(x)</FieldLabel>
               <DraftField value={o.expr} mono testId="mb-field-expr" placeholder="例如 a*x^2 + sin(x)" onCommit={(raw) => {
                 if (!raw) return;
                 const checked = validateFunctionExpression(raw);

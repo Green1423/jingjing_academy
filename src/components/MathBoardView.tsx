@@ -3,11 +3,9 @@ import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import {
   AlertTriangle,
   Check,
-  ChevronDown,
   Copy,
   Download,
   DraftingCompass,
-  FolderInput,
   LayoutGrid,
   Loader2,
   Maximize,
@@ -38,7 +36,6 @@ import { MathBoardCanvas, type MathBoardCanvasHandle } from '@/components/mathbo
 import type { MathBoardTool, MathBoardWarning } from '@/utils/mathboard/engine';
 import {
   collectMathBoardDeleteIds,
-  createDemoMathBoard,
   createEmptyMathBoard,
   makeMathBoardId,
   nextFunctionLabel,
@@ -593,20 +590,6 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
     maybeOpenSheet();
   }, [commitSpec, maybeOpenSheet]);
 
-  const loadDemo = useCallback(() => {
-    const current = specRef.current;
-    const next = createDemoMathBoard(current.title || activeSession?.title || doc.title);
-    specRef.current = next;
-    toolRef.current = 'select';
-    pendingRefsRef.current = [];
-    setTool('select');
-    setPendingRefs([]);
-    commitSpec(next);
-    setSelectedId(null);
-    showSidebarTab('algebra');
-    showToast('已载入示例数学画板（可撤销/重做）');
-  }, [activeSession?.title, commitSpec, doc.title, showToast]);
-
   const clearBoard = useCallback(() => {
     const current = specRef.current;
     if (current.objects.length === 0) return;
@@ -629,11 +612,6 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
     if (typeof window !== 'undefined' && window.innerWidth < 1024) setSheetOpen(false);
     openConstruct(defId ?? 'midpoint');
   }, [openConstruct]);
-
-  const onLoadDemoFromSidebar = useCallback(() => {
-    loadDemo();
-    if (typeof window !== 'undefined' && window.innerWidth < 1024) setSheetOpen(false);
-  }, [loadDemo]);
 
   const cancelPending = useCallback(() => {
     pendingRefsRef.current = [];
@@ -1000,11 +978,6 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
                 数学画板 · {is3D ? '3D' : '2D'}
               </span>
             </div>
-            <p className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)] truncate">
-              {is3D
-                ? 'SVG 透视投影 + mathjs 数值曲面 · 无脚本 / 无 CAS · 每个对象都可编辑、撤销与导出'
-                : 'JSXGraph 交互几何 + mathjs 数值函数 · 无脚本 / 无 CAS · 每个对象都可编辑、撤销与导出'}
-            </p>
           </div>
 
           <div className="flex items-center gap-1 flex-wrap justify-end ml-auto">
@@ -1074,94 +1047,13 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
             >
               <RotateCcw className="w-4 h-4" />
             </button>
-            <div className="w-px h-5 bg-[var(--md-sys-color-outline-variant)] mx-0.5" />
-            <button
-              type="button"
-              data-testid="mb-export-svg"
-              onClick={handleExportSvg}
-              title={is3D ? '导出当前 3D 视图为独立 SVG（含背景、坐标轴、标签与对象）' : '导出当前画板为独立 SVG（保留背景）'}
-              className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-jj-11-5 font-medium border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] hover:bg-[var(--md-sys-color-surface-container-high)] transition-colors"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>SVG</span>
-            </button>
-            <button
-              type="button"
-              data-testid="mb-export-png"
-              onClick={() => void handleExportPng()}
-              disabled={exportingPng}
-              title={is3D ? '导出当前 3D 视图为 PNG（2× 清晰度）' : '导出当前画板为 PNG（2× 清晰度）'}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-jj-11-5 font-medium border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] hover:bg-[var(--md-sys-color-surface-container-high)] transition-colors disabled:opacity-50"
-            >
-              {exportingPng ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
-              <span>PNG</span>
-            </button>
-
-            <DropdownMenu.Root>
-              <DropdownMenu.Trigger asChild>
-                <button
-                  type="button"
-                  data-testid="mb-insert-trigger"
-                  title="把当前画板以 ```mathboard 片段插入画布 / 笔记 / Slide"
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-jj-11-5 font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90 transition-opacity"
-                >
-                  <FolderInput className="w-3.5 h-3.5" />
-                  <span>插入</span>
-                  <ChevronDown className="w-3 h-3" />
-                </button>
-              </DropdownMenu.Trigger>
-              <DropdownMenu.Portal>
-                <DropdownMenu.Content
-                  align="end"
-                  sideOffset={8}
-                  className="z-[60] w-64 p-1.5 rounded-2xl bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] shadow-2xl text-xs"
-                >
-                  <DropdownMenu.Label className="px-3 py-1.5 text-jj-10 text-[var(--md-sys-color-on-surface-variant)]">
-                    将{is3D ? ' 3D ' : ' '}画板快照插入当前会话
-                  </DropdownMenu.Label>
-                  <DropdownMenu.Item
-                    data-testid="mb-insert-canvas"
-                    onSelect={() => handleInsert('canvas')}
-                    className="px-3 py-2 rounded-xl outline-none cursor-pointer hover:bg-[var(--md-sys-color-surface-container-highest)] focus:bg-[var(--md-sys-color-surface-container-highest)] flex items-center gap-2"
-                  >
-                    <LayoutGrid className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)]" />
-                    <span>画布 · 新增笔记卡</span>
-                  </DropdownMenu.Item>
-                  <DropdownMenu.Item
-                    data-testid="mb-insert-note"
-                    onSelect={() => handleInsert('note')}
-                    className="px-3 py-2 rounded-xl outline-none cursor-pointer hover:bg-[var(--md-sys-color-surface-container-highest)] focus:bg-[var(--md-sys-color-surface-container-highest)] flex items-center gap-2"
-                  >
-                    <NotebookPen className="w-3.5 h-3.5 text-[var(--md-sys-color-tertiary)]" />
-                    <span>Markdown 笔记 · 追加片段</span>
-                  </DropdownMenu.Item>
-                  <DropdownMenu.Item
-                    data-testid="mb-insert-slide"
-                    onSelect={() => handleInsert('slide')}
-                    className="px-3 py-2 rounded-xl outline-none cursor-pointer hover:bg-[var(--md-sys-color-surface-container-highest)] focus:bg-[var(--md-sys-color-surface-container-highest)] flex items-center gap-2"
-                  >
-                    <Presentation className="w-3.5 h-3.5 text-jj-amber" />
-                    <span>Slide · 新增一页</span>
-                  </DropdownMenu.Item>
-                  <DropdownMenu.Separator className="my-1 h-px bg-[var(--md-sys-color-outline-variant)]" />
-                  <DropdownMenu.Item
-                    data-testid="mb-copy-fence"
-                    onSelect={() => void copyFence()}
-                    className="px-3 py-2 rounded-xl outline-none cursor-pointer hover:bg-[var(--md-sys-color-surface-container-highest)] focus:bg-[var(--md-sys-color-surface-container-highest)] flex items-center gap-2"
-                  >
-                    {copied ? <Check className="w-3.5 h-3.5 text-[var(--md-sys-color-mastery)]" /> : <Copy className="w-3.5 h-3.5" />}
-                    <span>{copied ? '已复制 Markdown 片段' : '复制 Markdown 片段'}</span>
-                  </DropdownMenu.Item>
-                </DropdownMenu.Content>
-              </DropdownMenu.Portal>
-            </DropdownMenu.Root>
-
             <DropdownMenu.Root>
               <DropdownMenu.Trigger asChild>
                 <button
                   type="button"
                   data-testid="mb-more-trigger"
-                  title="更多画板操作"
+                  title="画板菜单：插入与导出"
+                  aria-label="画板菜单：插入与导出"
                   className="p-2 rounded-full border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] hover:bg-[var(--md-sys-color-surface-container-high)] transition-colors text-[var(--md-sys-color-on-surface-variant)]"
                 >
                   <Settings2 className="w-3.5 h-3.5" />
@@ -1171,16 +1063,45 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
                 <DropdownMenu.Content
                   align="end"
                   sideOffset={8}
-                  className="z-[60] w-52 p-1.5 rounded-2xl bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] shadow-2xl text-xs"
+                  className="z-[60] w-64 p-1.5 rounded-2xl bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] shadow-2xl text-xs"
                 >
+                  <DropdownMenu.Label className="px-3 py-1.5 text-jj-10 text-[var(--md-sys-color-on-surface-variant)]">插入</DropdownMenu.Label>
+                  <DropdownMenu.Item data-testid="mb-insert-canvas" onSelect={() => handleInsert('canvas')} className="px-3 py-2 rounded-xl outline-none cursor-pointer hover:bg-[var(--md-sys-color-surface-container-highest)] focus:bg-[var(--md-sys-color-surface-container-highest)] flex items-center gap-2">
+                    <LayoutGrid className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)]" />
+                    <span>插入到画布</span>
+                  </DropdownMenu.Item>
+                  <DropdownMenu.Item data-testid="mb-insert-note" onSelect={() => handleInsert('note')} className="px-3 py-2 rounded-xl outline-none cursor-pointer hover:bg-[var(--md-sys-color-surface-container-highest)] focus:bg-[var(--md-sys-color-surface-container-highest)] flex items-center gap-2">
+                    <NotebookPen className="w-3.5 h-3.5 text-[var(--md-sys-color-tertiary)]" />
+                    <span>插入到笔记</span>
+                  </DropdownMenu.Item>
+                  <DropdownMenu.Item data-testid="mb-insert-slide" onSelect={() => handleInsert('slide')} className="px-3 py-2 rounded-xl outline-none cursor-pointer hover:bg-[var(--md-sys-color-surface-container-highest)] focus:bg-[var(--md-sys-color-surface-container-highest)] flex items-center gap-2">
+                    <Presentation className="w-3.5 h-3.5 text-jj-amber" />
+                    <span>插入到 Slide</span>
+                  </DropdownMenu.Item>
+                  <DropdownMenu.Item data-testid="mb-copy-fence" onSelect={() => void copyFence()} className="px-3 py-2 rounded-xl outline-none cursor-pointer hover:bg-[var(--md-sys-color-surface-container-highest)] focus:bg-[var(--md-sys-color-surface-container-highest)] flex items-center gap-2">
+                    {copied ? <Check className="w-3.5 h-3.5 text-[var(--md-sys-color-mastery)]" /> : <Copy className="w-3.5 h-3.5" />}
+                    <span>{copied ? '已复制' : '复制为 Markdown'}</span>
+                  </DropdownMenu.Item>
+                  <DropdownMenu.Separator className="my-1 h-px bg-[var(--md-sys-color-outline-variant)]" />
+                  <DropdownMenu.Label className="px-3 py-1.5 text-jj-10 text-[var(--md-sys-color-on-surface-variant)]">导出</DropdownMenu.Label>
                   <DropdownMenu.Item
-                    data-testid="mb-load-demo"
-                    onSelect={() => (is3D ? threeDController?.loadDemo() : loadDemo())}
+                    data-testid="mb-export-svg"
+                    onSelect={handleExportSvg}
                     className="px-3 py-2 rounded-xl outline-none cursor-pointer hover:bg-[var(--md-sys-color-surface-container-highest)] focus:bg-[var(--md-sys-color-surface-container-highest)] flex items-center gap-2"
                   >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    <span>{is3D ? '载入示例 3D 场景' : '载入示例画板'}</span>
+                    <Download className="w-3.5 h-3.5" />
+                    <span>导出 SVG</span>
                   </DropdownMenu.Item>
+                  <DropdownMenu.Item
+                    data-testid="mb-export-png"
+                    disabled={exportingPng}
+                    onSelect={() => void handleExportPng()}
+                    className="px-3 py-2 rounded-xl outline-none cursor-pointer hover:bg-[var(--md-sys-color-surface-container-highest)] focus:bg-[var(--md-sys-color-surface-container-highest)] flex items-center gap-2 disabled:opacity-45"
+                  >
+                    {exportingPng ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+                    <span>{exportingPng ? '正在导出 PNG…' : '导出 PNG'}</span>
+                  </DropdownMenu.Item>
+                  <DropdownMenu.Separator className="my-1 h-px bg-[var(--md-sys-color-outline-variant)]" />
                   <DropdownMenu.Item
                     data-testid="mb-clear"
                     disabled={is3D ? threeDObjectCount === 0 : isEmpty}
@@ -1200,14 +1121,6 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
                       <span>自动吸附：{snapEnabled ? '开' : '关'}</span>
                     </DropdownMenu.Item>
                   )}
-                  <DropdownMenu.Separator className="my-1 h-px bg-[var(--md-sys-color-outline-variant)]" />
-                  <DropdownMenu.Item
-                    onSelect={handleExportSvg}
-                    className="sm:hidden px-3 py-2 rounded-xl outline-none cursor-pointer hover:bg-[var(--md-sys-color-surface-container-highest)] focus:bg-[var(--md-sys-color-surface-container-highest)] flex items-center gap-2"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>导出 SVG</span>
-                  </DropdownMenu.Item>
                 </DropdownMenu.Content>
               </DropdownMenu.Portal>
             </DropdownMenu.Root>
@@ -1265,7 +1178,6 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
                 onOpenConstruct={onOpenConstructFromSidebar}
                 onAddFunction={addFunction}
                 onAddSlider={addSlider}
-                onLoadDemo={onLoadDemoFromSidebar}
                 onClear={clearBoard}
               />
             )}
@@ -1448,7 +1360,6 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
                     onOpenConstruct={onOpenConstructFromSidebar}
                     onAddFunction={addFunction}
                     onAddSlider={addSlider}
-                    onLoadDemo={onLoadDemoFromSidebar}
                     onClear={clearBoard}
                     onClose={() => setSheetOpen(false)}
                   />
@@ -1496,7 +1407,6 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
           onToggleSnap={toggleSnap}
           onResetView={() => canvasRef.current?.zoomReset()}
           onFitView={() => canvasRef.current?.zoomFit()}
-          onLoadDemo={loadDemo}
           onClear={clearBoard}
         />
       )}

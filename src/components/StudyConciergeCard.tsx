@@ -73,7 +73,7 @@ export const StudyConciergeCard: React.FC<StudyConciergeCardProps> = ({ onSelect
       id: 'concierge-system',
       title: '系统',
       isSystem: true,
-      subtitle: '首页初始化 · 课后自动同步掌握进度',
+    subtitle: '首页与进度同步',
       badge: '系统',
     },
   ];
@@ -87,9 +87,6 @@ export const StudyConciergeCard: React.FC<StudyConciergeCardProps> = ({ onSelect
         </span>
         <div className="min-w-0">
           <h2 className="text-jj-13 font-semibold leading-tight truncate">学习管家</h2>
-          <p className="text-jj-10-5 text-[var(--md-sys-color-on-surface-variant)] truncate">
-            教务处规划 · 命题老师出卷 · 系统同步进度
-          </p>
         </div>
       </div>
 

@@ -25,10 +25,7 @@ export const AppearanceTab: FC<AppearanceTabProps> = ({
   return (
     <div className="p-4 md:p-5 rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] space-y-5">
       <div>
-        <h3 className="text-sm font-semibold">Material You 配色与界面外壳</h3>
-        <p className="text-xs text-[var(--md-sys-color-on-surface-variant)] mt-0.5">
-          基于系统种子色自动生成深/浅色 Material Design 3 色阶
-        </p>
+        <h3 className="text-sm font-semibold">配色与外观</h3>
       </div>
 
       <div className="flex items-center justify-between flex-wrap gap-3">
