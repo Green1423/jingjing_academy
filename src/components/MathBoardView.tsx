@@ -58,6 +58,7 @@ import {
   snapMathBoardToGrid,
 } from '@/utils/mathboard/snap';
 import { parseMathBoardEquationInput } from '@/utils/mathboard/equationInput';
+import { sanitizeFileBaseName } from '@/utils/fileName';
 import {
   MathBoardContextMenu,
   type MathBoardContextMenuData,
@@ -647,8 +648,9 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
   }, [showToast]);
 
   const fileBase = useMemo(() => {
-    const raw = (spec.title || activeSession?.title || '数学画板').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 60);
-    return raw || 'mathboard';
+    return sanitizeFileBaseName(spec.title || activeSession?.title || '数学画板', {
+      fallback: 'mathboard', maxLength: 60, replaceWhitespace: true, trimBefore: false,
+    });
   }, [spec.title, activeSession?.title]);
 
   const handleExportSvg = useCallback(() => {

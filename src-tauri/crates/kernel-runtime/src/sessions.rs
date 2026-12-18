@@ -4,7 +4,7 @@ use kernel_llm::types::{ContentBlock, Message, MessageRole};
 use kernel_prompt::CommittedSectionsState;
 use kernel_vault::{
     CanvasCard, CanvasDocument, ConciergeSession, SessionMessage, SessionStageData, StageKind,
-    MindmapNode, StudySession, TeachingMode,
+    StudySession, TeachingMode,
 };
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::Ordering;
@@ -273,13 +273,6 @@ pub(crate) fn repair_duplicate_mindmap_ids(doc: &mut CanvasDocument) -> bool {
     changed
 }
 
-fn collect_mindmap_node_ids(node: &MindmapNode, ids: &mut std::collections::BTreeSet<String>) {
-    ids.insert(node.id.clone());
-    for child in &node.children {
-        collect_mindmap_node_ids(child, ids);
-    }
-}
-
 fn renumber_step_snapshots(steps: &mut Vec<kernel_vault::StepSnapshot>) {
     steps.sort_by_key(|step| step.step_index);
     for (i, step) in steps.iter_mut().enumerate() {
@@ -301,7 +294,9 @@ fn reclassify_legacy_canvas_steps(
     let card_ids: std::collections::BTreeSet<String> =
         stage.cards.iter().map(|card| card.id.clone()).collect();
     let mut mindmap_ids = std::collections::BTreeSet::new();
-    collect_mindmap_node_ids(&stage.mindmap.root, &mut mindmap_ids);
+    stage.mindmap.root.visit_ids(&mut |id| {
+        mindmap_ids.insert(id.to_string());
+    });
     let is_mindmap_target = |step: &kernel_vault::StepSnapshot| {
         step.focus.target_card_id.as_ref().is_some_and(|id| {
             mindmap_ids.contains(id) && !card_ids.contains(id)

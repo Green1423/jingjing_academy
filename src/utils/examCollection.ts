@@ -1,5 +1,19 @@
 import type { CanvasDocument, ExamPaper, ExamQuestion, StudySession } from '@/types/models';
 
+export const EXAM_KIND_LABELS: Record<ExamQuestion['kind'], string> = {
+  'single-choice': '单选题',
+  'multi-choice': '多选题',
+  'true-false': '判断题',
+  'fill-blank': '填空题',
+  'short-answer': '简答 / 证明题',
+};
+
+/** Shared wrong-book / grade-prompt display of a learner's answer. */
+export function formatExamAnswer(question: ExamQuestion, separator = '、'): string {
+  if (question.userSelections.length > 0) return question.userSelections.join(separator);
+  return question.userAnswer?.trim() || '（未作答）';
+}
+
 export interface WrongQuestionGroup {
   paper: ExamPaper;
   /** Indexes inside `paper.questions`, in original order. */
@@ -105,31 +119,19 @@ export function findSessionForPaper(
   return null;
 }
 
-function formatAnswer(question: ExamQuestion): string {
-  if (question.userSelections.length > 0) return question.userSelections.join('、');
-  return question.userAnswer?.trim() || '（未作答）';
-}
-
 /** Prompt for a same-section follow-up inside the paper's original session. */
 export function buildWrongQuestionPrompt(
   paper: ExamPaper,
   question: ExamQuestion,
 ): string {
   const index = paper.questions.findIndex((item) => item.id === question.id);
-  const typeLabels: Record<ExamQuestion['kind'], string> = {
-    'single-choice': '单选题',
-    'multi-choice': '多选题',
-    'true-false': '判断题',
-    'fill-blank': '填空题',
-    'short-answer': '简答 / 证明题',
-  };
   return [
     '【同节知识补充 · 请就在本会话继续讲解，不要另开新会话】',
-    `来自《${paper.title}》的第 ${index >= 0 ? index + 1 : '?'} 题（${typeLabels[question.kind] ?? question.kind}，${question.points} 分）：`,
+    `来自《${paper.title}》的第 ${index >= 0 ? index + 1 : '?'} 题（${EXAM_KIND_LABELS[question.kind] ?? question.kind}，${question.points} 分）：`,
     '',
     `题目：${question.stem}`,
     ...(question.options.length > 0 ? [`选项：${question.options.join('  |  ')}`] : []),
-    `我的作答：${formatAnswer(question)}`,
+    `我的作答：${formatExamAnswer(question)}`,
     `得分：${question.earnedPoints ?? '待批改'} / ${question.points}`,
     `正确答案：${question.correctAnswers.join(' / ') || '（详见解析）'}`,
     `原解析：${question.explanation || '（无）'}`,

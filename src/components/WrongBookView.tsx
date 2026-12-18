@@ -6,22 +6,11 @@ import {
   buildWrongQuestionPrompt,
   collectWrongQuestionGroups,
   findSessionForPaper,
+  EXAM_KIND_LABELS as KIND_LABELS,
+  formatExamAnswer,
   type WrongQuestionGroup,
 } from '@/utils/examCollection';
 import type { ExamQuestion } from '@/types/models';
-
-const KIND_LABELS: Record<ExamQuestion['kind'], string> = {
-  'single-choice': '单选题',
-  'multi-choice': '多选题',
-  'true-false': '判断题',
-  'fill-blank': '填空题',
-  'short-answer': '简答 / 证明题',
-};
-
-function formatAnswer(question: ExamQuestion): string {
-  if (question.userSelections.length > 0) return question.userSelections.join('、');
-  return question.userAnswer?.trim() || '（未作答）';
-}
 
 /**
  * Per-notebook wrong-question book, derived from all graded exam papers.
@@ -160,7 +149,7 @@ export const WrongBookView: React.FC = () => {
                               我的作答
                             </div>
                             <div className="text-jj-12-5 leading-relaxed whitespace-pre-wrap mt-1">
-                              <InlineMath text={formatAnswer(question)} className="whitespace-pre-wrap" />
+                              <InlineMath text={formatExamAnswer(question)} className="whitespace-pre-wrap" />
                             </div>
                           </div>
                           <div className="rounded-xl p-2.5 bg-[var(--md-sys-color-mastery-container)]/45 border border-[var(--md-sys-color-mastery)]/25">

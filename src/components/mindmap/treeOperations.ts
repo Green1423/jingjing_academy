@@ -1,4 +1,5 @@
 import type { MindmapNode } from '@/types/models';
+export { findMindmapNode as findNode, findMindmapParentId as findParentId } from '@/utils/mindmapTree';
 
 export function updateNodeInTree(
   root: MindmapNode,
@@ -18,22 +19,4 @@ export function setCollapseAll(root: MindmapNode, collapsed: boolean, isRoot = t
     collapsed: isRoot ? false : collapsed,
     children: root.children.map((c) => setCollapseAll(c, collapsed, false)),
   };
-}
-
-export function findNode(root: MindmapNode, id: string): MindmapNode | null {
-  if (root.id === id) return root;
-  for (const c of root.children) {
-    const found = findNode(c, id);
-    if (found) return found;
-  }
-  return null;
-}
-
-export function findParentId(root: MindmapNode, targetId: string): string | null {
-  for (const c of root.children) {
-    if (c.id === targetId) return root.id;
-    const nested = findParentId(c, targetId);
-    if (nested) return nested;
-  }
-  return null;
 }

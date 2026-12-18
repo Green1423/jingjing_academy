@@ -10,6 +10,19 @@ export interface SocraticQuestionDraft {
   text: string;
 }
 
+/** Normalize one question item (shared by the ask-user and handover inputs). */
+function normalizeQuestionItem(q: AskUserQuestionItem, idx: number): AskUserQuestionItem {
+  return {
+    id: q.id?.trim() || `q${idx + 1}`,
+    question: q.question,
+    hint: q.hint ?? null,
+    options: q.options ?? [],
+    allowMultiple: Boolean(q.allowMultiple),
+    allowCustom: q.allowCustom !== false,
+    placeholder: q.placeholder ?? null,
+  };
+}
+
 /**
  * Determines whether an `ask_user` request should open in the dedicated
  * multi-question / multiline Socratic modal instead of a small inline bubble.
@@ -32,15 +45,7 @@ export function shouldUseSocraticModal(
  */
 export function normalizeAskUserQuestions(req: AskUserRequest): AskUserQuestionItem[] {
   if (req.questions && req.questions.length > 0) {
-    return req.questions.map((q, idx) => ({
-      id: q.id?.trim() || `q${idx + 1}`,
-      question: q.question,
-      hint: q.hint ?? null,
-      options: q.options ?? [],
-      allowMultiple: Boolean(q.allowMultiple),
-      allowCustom: q.allowCustom !== false,
-      placeholder: q.placeholder ?? null,
-    }));
+    return req.questions.map(normalizeQuestionItem);
   }
   return [
     {
@@ -64,15 +69,7 @@ export function normalizeHandoverQuestions(
   questions: AskUserQuestionItem[] | null | undefined,
 ): AskUserQuestionItem[] {
   if (questions && questions.length > 0) {
-    return questions.map((q, idx) => ({
-      id: q.id?.trim() || `q${idx + 1}`,
-      question: q.question,
-      hint: q.hint ?? null,
-      options: q.options ?? [],
-      allowMultiple: Boolean(q.allowMultiple),
-      allowCustom: q.allowCustom !== false,
-      placeholder: q.placeholder ?? null,
-    }));
+    return questions.map(normalizeQuestionItem);
   }
   return [
     {

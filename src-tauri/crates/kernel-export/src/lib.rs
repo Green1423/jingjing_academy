@@ -458,16 +458,7 @@ fn resolve_embeddable_image(
     }
     // No workspace root means no local filesystem access at all (only inline data URLs).
     let root = workspace_root?.canonicalize().ok()?;
-    let raw = Path::new(trimmed);
-    let candidate = if raw.is_absolute() {
-        raw.to_path_buf()
-    } else {
-        root.join(raw)
-    };
-    let resolved = candidate.canonicalize().ok()?;
-    if !resolved.starts_with(&root) || !resolved.is_file() {
-        return None;
-    }
+    let resolved = kernel_vault::paths::confine_existing_file(&root, trimmed)?;
     let ext = match resolved
         .extension()
         .and_then(|e| e.to_str())

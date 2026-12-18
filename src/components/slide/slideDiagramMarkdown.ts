@@ -1,9 +1,10 @@
 import type { ChartSpec } from '@/utils/chartTemplates';
 import { buildFlowchartBlock, type FlowchartNodeKind } from '@/utils/flowchartCatalog';
+import { serializeChartFence } from '@/utils/chartMarkdown';
 
 /** Serializes a chart spec as the Markdown fence consumed by MathMarkdown / ECharts. */
 export function buildSlideChartMarkdown(spec: ChartSpec): string {
-  return '```chart\n' + JSON.stringify(spec, null, 2) + '\n```';
+  return serializeChartFence(spec);
 }
 
 /** Flowcharts reuse the shared catalog snippets for the six standard node kinds. */

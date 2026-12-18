@@ -15,15 +15,8 @@ import {
 } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { MathMarkdown, InlineMath } from '@/components/MathMarkdown';
+import { EXAM_KIND_LABELS, formatExamAnswer } from '@/utils/examCollection';
 import type { ExamPaper, ExamQuestion } from '@/types/models';
-
-const KIND_LABELS: Record<ExamQuestion['kind'], string> = {
-  'single-choice': '单选题',
-  'multi-choice': '多选题',
-  'true-false': '判断题',
-  'fill-blank': '填空题',
-  'short-answer': '简答 / 证明题',
-};
 
 function optionKey(opt: string, idx: number): string {
   const m = opt.trim().match(/^([A-H])[.、:：\s]/i);
@@ -208,11 +201,7 @@ export const ExamStageView: React.FC<{ paperId: string }> = ({ paperId }) => {
   const handleAskAiGrade = async () => {
     if (!paper || isRunning) return;
     const summaryLines = paper.questions.map((q, i) => {
-      const ans =
-        q.userSelections.length > 0
-          ? q.userSelections.join(', ')
-          : q.userAnswer?.trim() || '（未作答）';
-      return `${i + 1}. [${q.id} / ${KIND_LABELS[q.kind]} / ${q.points}分] 题干：${q.stem}\n   用户作答：${ans}\n   参考答案：${q.correctAnswers.join(' / ')}\n   当前客观分：${q.earnedPoints ?? '待批改'}`;
+      return `${i + 1}. [${q.id} / ${EXAM_KIND_LABELS[q.kind]} / ${q.points}分] 题干：${q.stem}\n   用户作答：${formatExamAnswer(q, ', ')}\n   参考答案：${q.correctAnswers.join(' / ')}\n   当前客观分：${q.earnedPoints ?? '待批改'}`;
     });
     await sendExamFollowUp(
       paper.id,
@@ -448,7 +437,7 @@ export const ExamStageView: React.FC<{ paperId: string }> = ({ paperId }) => {
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]">
-                    第 {activeIdx + 1} 题 · {KIND_LABELS[currentQuestion.kind]}
+                    第 {activeIdx + 1} 题 · {EXAM_KIND_LABELS[currentQuestion.kind]}
                   </span>
                   <span className="text-xs font-mono text-[var(--md-sys-color-on-surface-variant)]">
                     {currentQuestion.points} 分

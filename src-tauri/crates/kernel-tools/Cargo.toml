@@ -8,6 +8,7 @@ chrono.workspace = true
 futures-util.workspace = true
 kernel-auth.workspace = true
 kernel-llm.workspace = true
+kernel-net.workspace = true
 kernel-skills.workspace = true
 kernel-vault.workspace = true
 reqwest.workspace = true

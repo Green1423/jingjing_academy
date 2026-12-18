@@ -8,6 +8,7 @@ import {
 } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { ChartColumn, ChartColumnBig, X } from 'lucide-react';
+import { serializeChartFence } from '@/utils/chartMarkdown';
 import { MarkdownNotePreview } from '@/components/MarkdownNotePreview';
 import {
   CHART_CATEGORIES,
@@ -94,7 +95,7 @@ export function ChartBuilderModal({ open, onOpenChange, onInsert }: ChartBuilder
   const deferredSpec = useDeferredValue(validation.spec);
   const previewSpec = useDebouncedValue(deferredSpec, 180);
   const previewMarkdown = useMemo(
-    () => (previewSpec ? '```chart\n' + JSON.stringify(previewSpec, null, 2) + '\n```' : ''),
+    () => (previewSpec ? serializeChartFence(previewSpec) : ''),
     [previewSpec],
   );
   const previewUpdating = previewSpec !== validation.spec;

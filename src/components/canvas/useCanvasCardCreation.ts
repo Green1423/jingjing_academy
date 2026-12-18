@@ -7,6 +7,7 @@ import {
   type FlowchartNodeKind,
 } from '@/utils/flowchartCatalog';
 import type { ChartSpec, ChartType } from '@/utils/chartTemplates';
+import { serializeChartFence } from '@/utils/chartMarkdown';
 import type { TypedCardKind } from './types';
 
 const CHART_CARD_WIDTH = 520;
@@ -205,7 +206,7 @@ export function useCanvasCardCreation({
       const id = `chart-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
       const typeLabel = CHART_TYPE_LABELS[spec.type] || '图表';
       const title = `图表 · ${spec.title?.trim() || typeLabel}`;
-      const markdown = '```chart\n' + JSON.stringify(spec, null, 2) + '\n```';
+      const markdown = serializeChartFence(spec);
       mutateDocument((d) => {
         const n = d.cards.length;
         // Center the card on the clicked canvas point; fall back to a stagger

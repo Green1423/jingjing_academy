@@ -6,6 +6,9 @@
 use std::future::Future;
 use std::time::Duration;
 
+use kernel_net::is_transient_reqwest_error;
+pub(crate) use kernel_net::is_retryable_status;
+
 use crate::SpeechError;
 
 pub(crate) const MAX_HTTP_ATTEMPTS: usize = 3;
@@ -18,18 +21,13 @@ pub(crate) enum Attempt<T> {
     Fatal(SpeechError),
 }
 
-/// Transient HTTP statuses for idempotent speech requests.
-pub(crate) fn is_retryable_status(status: reqwest::StatusCode) -> bool {
-    matches!(status.as_u16(), 408 | 425 | 429 | 500 | 502 | 503 | 504)
-}
-
 /// Backoff after failed attempt `attempt` (zero-based); `None` after the last attempt.
 pub(crate) fn retry_backoff_ms(attempt: usize) -> Option<u64> {
     HTTP_RETRY_BACKOFF_MS.get(attempt).copied()
 }
 
 fn is_retryable_send_error(error: &reqwest::Error) -> bool {
-    error.is_timeout() || error.is_connect() || error.is_request() || error.is_body()
+    is_transient_reqwest_error(error, true)
 }
 
 /// Sends an idempotent request with at most three attempts.

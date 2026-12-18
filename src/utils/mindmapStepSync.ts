@@ -1,4 +1,5 @@
 import type { MindmapDoc, MindmapNode, StepSnapshot } from '@/types/models';
+import { containsMindmapNode as containsNode, findMindmapNode as findNode } from '@/utils/mindmapTree';
 
 interface NodeInfo {
   node: MindmapNode;
@@ -14,20 +15,6 @@ function collectNodes(root: MindmapNode): Map<string, NodeInfo> {
   };
   walk(root, null, 0);
   return out;
-}
-
-function findNode(root: MindmapNode, id: string): MindmapNode | null {
-  if (root.id === id) return root;
-  for (const child of root.children) {
-    const found = findNode(child, id);
-    if (found) return found;
-  }
-  return null;
-}
-
-function containsNode(node: MindmapNode, id: string): boolean {
-  if (node.id === id) return true;
-  return node.children.some((child) => containsNode(child, id));
 }
 
 function detachNode(root: MindmapNode, id: string): MindmapNode | null {

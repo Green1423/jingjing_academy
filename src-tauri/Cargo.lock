@@ -2682,6 +2682,7 @@ version = "1.2.0"
 dependencies = [
  "base64 0.22.1",
  "dirs 6.0.0",
+ "kernel-net",
  "keyring",
  "rand 0.9.5",
  "reqwest 0.12.28",
@@ -2717,6 +2718,7 @@ dependencies = [
  "bytes",
  "futures-util",
  "kernel-auth",
+ "kernel-net",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
@@ -2725,6 +2727,13 @@ dependencies = [
  "tokio-util",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "kernel-net"
+version = "1.2.0"
+dependencies = [
+ "reqwest 0.12.28",
 ]
 
 [[package]]
@@ -2779,6 +2788,7 @@ dependencies = [
  "chrono",
  "futures-util",
  "kernel-auth",
+ "kernel-net",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
@@ -2798,6 +2808,7 @@ dependencies = [
  "futures-util",
  "kernel-auth",
  "kernel-llm",
+ "kernel-net",
  "kernel-skills",
  "kernel-vault",
  "reqwest 0.12.28",

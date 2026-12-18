@@ -8,6 +8,8 @@
 use crate::types::{LlmError, LlmFailureCode, StreamChunk};
 use crate::ChunkStream;
 use futures_util::StreamExt;
+use kernel_net::is_transient_reqwest_error as shared_transient_reqwest_error;
+pub(crate) use kernel_net::is_retryable_status;
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
@@ -37,15 +39,10 @@ pub(crate) fn attempts_remain(attempt: usize, max_attempts: usize) -> bool {
     attempt + 1 < max_attempts
 }
 
-/// HTTP statuses that a transient gateway/provider failure can produce.
-pub(crate) fn is_retryable_status(status: reqwest::StatusCode) -> bool {
-    matches!(status.as_u16(), 408 | 425 | 429 | 500 | 502 | 503 | 504)
-}
-
 /// Network-level reqwest failures: connect/timeout/request errors. HTTP status
 /// errors and builder/redirect errors are not retried here.
 pub(crate) fn is_transient_reqwest_error(err: &reqwest::Error) -> bool {
-    err.is_timeout() || err.is_connect() || err.is_request()
+    shared_transient_reqwest_error(err, false)
 }
 
 /// Body-read failures on an otherwise successful response (connection reset

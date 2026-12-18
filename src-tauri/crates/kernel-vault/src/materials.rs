@@ -6,6 +6,7 @@ use crate::extractors::{
 use crate::models::{
     MaterialAnnotationFile, MaterialSection, MaterialViewPayload, NotebookSource,
 };
+use crate::paths::confine_existing_file;
 use crate::VaultError;
 use base64::Engine;
 use chrono::Utc;
@@ -30,22 +31,8 @@ impl VaultStore {
     /// `NotebookSource.file_path` in an imported notebook is attacker-controlled
     /// metadata, so every consumer that opens it must go through this check.
     pub fn confine_notebook_file(&self, notebook_id: &str, raw_path: &str) -> Option<PathBuf> {
-        if raw_path.trim().is_empty() {
-            return None;
-        }
         let workspace = self.confined_notebook_workspace(notebook_id)?;
-        let raw = Path::new(raw_path);
-        let candidate = if raw.is_absolute() {
-            raw.to_path_buf()
-        } else {
-            workspace.join(raw)
-        };
-        let resolved = candidate.canonicalize().ok()?;
-        if resolved.starts_with(&workspace) && resolved.is_file() {
-            Some(resolved)
-        } else {
-            None
-        }
+        confine_existing_file(&workspace, raw_path)
     }
 
     /// Extracts readable text from an uploaded file's raw bytes (supports PDF, DOCX, PPTX, Markdown, TXT, Code)

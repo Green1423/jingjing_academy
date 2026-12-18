@@ -1,7 +1,9 @@
 use std::time::Duration;
 
+use kernel_net::is_transient_reqwest_error as shared_transient_reqwest_error;
+pub(crate) use kernel_net::is_retryable_status;
 use rand::Rng;
-use reqwest::{Response, StatusCode};
+use reqwest::Response;
 use tokio_util::sync::CancellationToken;
 
 use crate::types::AuthError;
@@ -12,15 +14,10 @@ pub(crate) const MAX_ATTEMPTS: u32 = 3;
 /// Backoff before retry 1 and retry 2, before jitter is added.
 const BASE_BACKOFF_MS: [u64; 2] = [300, 800];
 
-/// HTTP statuses that are safe to retry for the idempotent calls in this crate.
-pub(crate) fn is_retryable_status(status: StatusCode) -> bool {
-    matches!(status.as_u16(), 408 | 425 | 429 | 500 | 502 | 503 | 504)
-}
-
 /// Transport failures worth another attempt: connection, timeout, and other send failures.
 /// Request-construction errors (bad URL / serialization) are deliberately excluded.
 pub(crate) fn is_retryable_transport_error(error: &reqwest::Error) -> bool {
-    error.is_timeout() || error.is_connect() || error.is_request()
+    shared_transient_reqwest_error(error, false)
 }
 
 /// Delay before retry `retry_number` (1-based), with up to 10% positive jitter.

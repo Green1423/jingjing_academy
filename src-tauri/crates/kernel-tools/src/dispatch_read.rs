@@ -4,6 +4,7 @@ use super::{DispatchOutput, StudyToolContext, ToolError};
 use crate::args::req_str;
 use crate::read_tools;
 use kernel_skills::SkillRegistry;
+use kernel_vault::paths::confine_existing_file;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -12,22 +13,8 @@ use std::path::{Path, PathBuf};
 /// notebook workspace (`ctx.workspace_root`); otherwise callers fall back to the
 /// embedded text content / report that the file is unavailable.
 pub(super) fn confined_study_path(workspace_root: &Path, raw_path: &str) -> Option<PathBuf> {
-    if raw_path.trim().is_empty() {
-        return None;
-    }
     let root = workspace_root.canonicalize().ok()?;
-    let raw = Path::new(raw_path);
-    let candidate = if raw.is_absolute() {
-        raw.to_path_buf()
-    } else {
-        root.join(raw)
-    };
-    let resolved = candidate.canonicalize().ok()?;
-    if resolved.starts_with(&root) && resolved.is_file() {
-        Some(resolved)
-    } else {
-        None
-    }
+    confine_existing_file(&root, raw_path)
 }
 
 pub(super) async fn skill(

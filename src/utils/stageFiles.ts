@@ -9,6 +9,7 @@ import type {
   StudySession,
 } from '@/types/models';
 import { createEmptyMathBoard } from '@/utils/mathboard/spec';
+import { sanitizeFileBaseName } from '@/utils/fileName';
 
 export const STAGE_FILE_KINDS: readonly StageFileKind[] = [
   'canvas',
@@ -73,8 +74,7 @@ export function stageKindPresent(
 }
 
 function cleanStageFileName(raw: string, fallback: string): string {
-  const trimmed = (raw ?? '').trim() || fallback;
-  return trimmed.replace(/[\\/:*?"<>|\r\n]+/g, '_').slice(0, 120);
+  return sanitizeFileBaseName(raw, { fallback, maxLength: 120 });
 }
 
 export function stageFileDefaultName(

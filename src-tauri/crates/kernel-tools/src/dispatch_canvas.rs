@@ -319,7 +319,7 @@ pub(super) async fn delete_mindmap_node(
         )));
     };
     let mut removed_ids = Vec::new();
-    mindmap_collect_ids(removed, &mut removed_ids);
+    removed.visit_ids(&mut |id| removed_ids.push(id.to_string()));
     if detach_mindmap_subtree(&mut doc.mindmap.root, &node_id).is_none() {
         return Err(ToolError::ExecutionFailed(format!(
             "MINDMAP_NODE_NOT_FOUND: 节点 `{node_id}` 在写入时不存在；本次未修改导图。"
@@ -564,13 +564,6 @@ fn detach_mindmap_subtree(node: &mut MindmapNode, target: &str) -> Option<Mindma
         }
     }
     None
-}
-
-fn mindmap_collect_ids(node: &MindmapNode, out: &mut Vec<String>) {
-    out.push(node.id.clone());
-    for child in &node.children {
-        mindmap_collect_ids(child, out);
-    }
 }
 
 fn mindmap_descendant_count(node: &MindmapNode) -> usize {

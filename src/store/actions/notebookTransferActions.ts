@@ -1,16 +1,14 @@
 /** 笔记本导出 / 导入动作（便携 ZIP，包含全部附件与文件，不覆盖现有笔记本）。 */
 import * as api from '@/api/kernel';
 import { normalizeDoc, syncWorkingStageIntoSession } from '../documentHelpers';
+import { sanitizeFileBaseName } from '@/utils/fileName';
 import type { AcademyStore } from '../types';
 import type { StoreActionContext } from '../actionContext';
 
 function safeFileName(title: string): string {
-  return (
-    title
-      .replace(/[\\/:*?"<>|\r\n]+/g, ' ')
-      .trim()
-      .slice(0, 60) || '笔记本'
-  );
+  return sanitizeFileBaseName(title, {
+    fallback: '笔记本', maxLength: 60, replacement: ' ', trimAfterReplacement: true,
+  });
 }
 
 export const createNotebookTransferActions = ({ set, get }: StoreActionContext): Pick<

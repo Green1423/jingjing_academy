@@ -10,6 +10,7 @@ import {
   stageFileDefaultName,
   stageKindPresent,
 } from '@/utils/stageFiles';
+import { ensureMarkdownExtension, sanitizeFileBaseName } from '@/utils/fileName';
 
 export type ArtifactStage = 'canvas' | 'math' | 'mindmap' | 'slide' | 'flashcard' | 'note';
 export type SessionArtifactKind = ArtifactStage | 'exam';
@@ -30,23 +31,22 @@ export interface SessionArtifactDescriptor {
 
 const ARTIFACT_ORDER: StageFileKind[] = ['canvas', 'math', 'mindmap', 'slide', 'flashcard'];
 const ARTIFACT_LABELS: Record<SessionArtifactKind, string> = {
-  canvas: '画布',
-  math: '数学画板',
-  mindmap: '思维导图',
-  slide: '幻灯片',
-  flashcard: '知识小卡',
+  canvas: STAGE_FILE_META.canvas.label,
+  math: STAGE_FILE_META.math.label,
+  mindmap: STAGE_FILE_META.mindmap.label,
+  slide: STAGE_FILE_META.slide.label,
+  flashcard: STAGE_FILE_META.flashcard.label,
   note: 'Markdown 笔记',
   exam: '试卷',
 };
 
 function cleanBase(raw: string, fallback: string): string {
-  const trimmed = (raw ?? '').trim() || fallback;
-  return trimmed.replace(/[\\/:*?"<>|\r\n]+/g, '_').slice(0, 120);
+  return sanitizeFileBaseName(raw, { fallback, maxLength: 120 });
 }
 
 function ensureMdName(note: MarkdownNote, index: number): string {
   const raw = cleanBase(note.fileName, `笔记 ${index + 1}.md`);
-  return /\.md$/i.test(raw) ? raw : `${raw}.md`;
+  return ensureMarkdownExtension(raw);
 }
 
 /**

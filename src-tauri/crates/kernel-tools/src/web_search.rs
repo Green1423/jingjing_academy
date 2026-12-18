@@ -1,6 +1,7 @@
 use crate::{strip_html_tags, StudyToolContext, ToolError};
 use futures_util::StreamExt;
 use kernel_auth::{CredentialManager, INFERENCE_ORIGIN_DEFAULT};
+use kernel_net::is_retryable_status;
 use serde_json::{json, Value};
 use std::future::Future;
 use std::net::IpAddr;
@@ -40,18 +41,11 @@ impl RetryPolicy {
     }
 }
 
-/// Transient HTTP statuses for read-only search/fetch calls: 408 Request Timeout,
-/// 425 Too Early, 429 Too Many Requests and retryable gateway/server errors.
-/// Everything else — notably 400/401/403/404, other 4xx and all 3xx — is final.
-fn is_retryable_status(status: reqwest::StatusCode) -> bool {
-    matches!(status.as_u16(), 408 | 425 | 429 | 500 | 502 | 503 | 504)
-}
-
 /// Transport failures safe to retry on a fresh connection: timeouts, connect
 /// failures, request errors and mid-body failures. Deterministic builder/decode/
 /// redirect errors are not retried.
 fn is_transient_reqwest_error(err: &reqwest::Error) -> bool {
-    err.is_timeout() || err.is_connect() || err.is_request() || err.is_body()
+    kernel_net::is_transient_reqwest_error(err, true)
 }
 
 /// Error of one HTTP attempt plus whether a fresh attempt could succeed.

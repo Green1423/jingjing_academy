@@ -39,6 +39,7 @@ import {
 } from '@/utils/stageFiles';
 import { sessionBranchParentId } from '@/utils/sessionBranches';
 import { createEmptyMathBoard, normalizeMathBoard } from '@/utils/mathboard/spec';
+import { sanitizeFileBaseName } from '@/utils/fileName';
 import type { AcademyStore } from '../types';
 import type { StoreActionContext } from '../actionContext';
 
@@ -1002,7 +1003,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       (isNote ? `Markdown 笔记 ${count}` : isMindmap ? `思维导图 ${count}` : `自由画布 ${count}`);
     const baseStage = createEmptySessionStageData(id, title);
     const noteId = `note-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-    const noteFileName = `${title.replace(/[\\/:*?"<>|\r\n]+/g, '_').slice(0, 100) || '未命名笔记'}.md`;
+    const noteFileName = `${sanitizeFileBaseName(title, { fallback: '未命名笔记', maxLength: 100 })}.md`;
     const initialNote = isNote
       ? {
           id: noteId,

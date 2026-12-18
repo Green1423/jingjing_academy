@@ -1,3 +1,5 @@
+import { serializeChartFence } from './chartMarkdown';
+
 export const CHART_TYPES = [
   'bar',
   'line',
@@ -200,7 +202,7 @@ export const CHART_TEMPLATES: ChartTemplate[] = [
 
 export function buildChartBlock(templateId: ChartTemplateId): string {
   const template = CHART_TEMPLATES.find((item) => item.id === templateId) ?? CHART_TEMPLATES[0];
-  return '```chart\n' + JSON.stringify(template.spec, null, 2) + '\n```';
+  return serializeChartFence(template.spec);
 }
 
 /* -------------------------------------------------------------------------- */

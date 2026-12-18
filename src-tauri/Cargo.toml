@@ -9,6 +9,7 @@ members = [
     "crates/kernel-vault",
     "crates/kernel-export",
     "crates/kernel-speech",
+    "crates/kernel-net",
     "crates/kernel-runtime",
 ]
 resolver = "2"
@@ -58,6 +59,7 @@ kernel-skills = { path = "crates/kernel-skills" }
 kernel-vault = { path = "crates/kernel-vault" }
 kernel-export = { path = "crates/kernel-export" }
 kernel-speech = { path = "crates/kernel-speech" }
+kernel-net = { path = "crates/kernel-net" }
 kernel-runtime = { path = "crates/kernel-runtime" }
 
 [package]

@@ -2109,6 +2109,41 @@ audio/
 - 全套回归 fresh Vite:1452：`refactor-3d-algebra-120`, `algebra-120-parser`, `algebra-120-ui`, `vector-chain-120`, `vector-chain-ui-120`, `math3d-120`, `grid-120-square`, `snap-probe-120`, `user-req-120`, `audit-120-regressions`, `multi-file-session-115`, `dragdrop-upload-115`, `edit-sync-115-regression`, `mindmap-inspector-dock-115`, `math-narration-115`, `exit-step-restore-115`, `step-rail-115`, `drawer-merge-115` = **18/18 exit 0**。旧 `.tmp/mb-geogebra.mjs` 针对 1422 端口与旧版 12/12 结构，不适配当前 refactor 后 UI（其在共享行之前即已过期），故不纳入本次验收；本盘点验由 `user-req-120` / `refactor-row-check` 覆盖。
 - Rust 未改，沿用 1.2.0 的 **162 passed / 2 ignored** 与 release 构建；本轮不重打 Windows/Android/Linux 发布产物，版本仍 1.2.0。
 
+## 41. 全仓库总体抽象审计（2026-12-18，1.2.0 源码主线；基线 `a2cf7c5`）
+
+> 本轮从“数学画板内部去重”扩展到前端工具/组件/store、Rust 跨 crate。只抽**语义完全一致且可机械验证**的实现；重试循环、backoff、协议合并和有状态交互的差异保留。版本号不动，不重新打发布包。
+
+### 41.1 已落地的前端共享抽象
+
+| 共享模块/API | 替代的重复实现 | 说明 |
+|---|---|---|
+| `src/utils/chartMarkdown.ts` → `serializeChartFence(spec)` | 5 处图表 fence 拼接：`chartTemplates.buildChartBlock`、`slide/slideDiagramMarkdown.buildSlideChartMarkdown`、`useCanvasCardCreation.addChartCardFromSpec`、`ChartBuilderModal` 预览、`NoteEditorView.insertChartSpec` | 唯一 chart 序列化入口：输出以 `chart` 为语言标记的 fenced block，2 空格缩进 JSON，末尾无额外换行。模板、预览、Slide、Canvas 卡、笔记插入字节一致；`mathboard` fence 的独立格式不强行合并。 |
+| `src/utils/fileName.ts` → `sanitizeFileBaseName` / `ensureMarkdownExtension` | `stageFiles.cleanStageFileName`、`sessionArtifacts.cleanBase/ensureMdName`、`NoteEditorView.normalizeNoteFileName`、`mathboardActions` 插入标题、`MathBoardView.fileBase`、`notebookTransferActions.safeFileName`、`sessionActions` 新笔记文件名 | 保留各调用点原有策略：非法字符默认替换 `_`、长 80/100/120、MathBoard 下载把空白也变 `_` 且截前不 trim、笔记本导出用空格替换并在替换后 trim、笔记只补缺失 `.md`（不改大小写）。`sessionArtifacts.ARTIFACT_LABELS` 的五个 stage 标签改为直接取 `STAGE_FILE_META[kind].label`。 |
+| `src/utils/examCollection.ts` 新导出 `EXAM_KIND_LABELS` / `formatExamAnswer(question, separator='、')` | `examCollection` 提示词里的局部 `typeLabels`、`WrongBookView.KIND_LABELS/formatAnswer`、`ExamStageView.KIND_LABELS` 和手写作答拼接 | 五类试题中文标签与作答显示唯一来源。扣分/错题本书写仍用 `、`，交卷后请 AI 批改的摘要传 `', '` 保持原格式；无选择时 trim 文本或“（未作答）”。 |
+| `src/utils/mindmapTree.ts` → `findMindmapNode` / `findMindmapParentId` / `containsMindmapNode` | `mindmapStepSync` 的 `collectNodes` 旁自写 `findNode/containsNode`、`mindmap/treeOperations` 的查找、`canvasActions.moveMindmapNode` 里的两个嵌套函数 | 纯只读树遍历，统一根节点、缺失节点、重复 id 和后代判断语义；`treeOperations` re-export `findNode/findParentId` 保旧调用，`canvasActions` 的“已经在该父节点下”用 `findParentId(root,nodeId)`，行为不变。 |
+| `src/utils/socratic.ts` 内部 `normalizeQuestionItem` | `normalizeAskUserQuestions` 与 `normalizeHandoverQuestions` 各复制一份的字段映射 | 只统一多题数组映射（trim id / 回退 `qN` / hint/options/allowMultiple/allowCustom/placeholder 默认值）；两条入口无题时的默认问题文案、placeholder 不同，继续分开。 |
+
+### 41.2 已落地的 Rust 跨 crate 共享抽象
+
+| 共享 API/模块 | 被谁使用 | 说明 |
+|---|---|---|
+| 新叶子 crate `src-tauri/crates/kernel-net`：`is_retryable_status(StatusCode)`、`is_transient_reqwest_error(&reqwest::Error, include_body)` | `kernel-auth::retry`、`kernel-llm::retry`、`kernel-speech::http_retry`、`kernel-tools::web_search` | 原四处逐字相同的 `matches!(status.as_u16(), 408|425|429|500|502|503|504)` 收敛到一处，并加共享单测（`kernel-net` 只依赖 reqwest）。基础 transport 分类（timeout/connect/request，可选 body）共用；`include_body=false` 用于 auth/LLM（保持原语义），true 用于 speech/tools（保持原语义）。各服务 MAX_ATTEMPTS、退避/抖动、stream/decode/取消逻辑**刻意不合并**；crate 内保留同签名的薄 wrapper/re-export，既有测试与调用方不需要改。workspace member / workspace.dependencies / Cargo.lock 已同步。 |
+| `kernel-vault::paths::confine_existing_file(canonical_root, raw_path)`（新 `paths.rs`） | `VaultStore::confine_notebook_file`、`kernel-tools::dispatch_read::confined_study_path`、`kernel-export::resolve_embeddable_image` 的文件系统分支 | 唯一工作区文件围栏：空/空白路径拒绝；相对路径 join 到 canonical root；相对/绝对/含 `..`/符号链接候选都先 canonicalize，必须仍 `starts_with(root)` 且是现有 regular file，返回 canonical 文件路径。Vault 的 notebook-id 校验、export 的 data URL 分支、tools 的 fallback 保持原位。安全边界测试沿用 tools/export/vault 既有用例。 |
+| `MindmapNode::visit_ids(&mut dyn FnMut(&str))`（`kernel-vault::models`） | `MindmapDoc::repair_duplicate_ids` 的 BTreeSet 收集、`kernel-tools::dispatch_canvas::delete_mindmap_node` 的已删子树 id 列表、`kernel-runtime::sessions::reclassify_legacy_canvas_steps` 的导图 id 集合 | 统一先序（节点先于子节点）访问、保留畸形树重复 id，调用方只做容器收集。`mindmap_collect_ids` / `collect_mindmap_node_ids` / `collect_used` 三个生产副本删除；工具与运行时对 id 的后续权限/分类逻辑未改。 |
+
+### 41.3 审计发现但本轮有意不合并的项（避免“为抽象而抽象”）
+
+- **已确认但风险/收益不适合机械抽取**：`SessionView` / `ChatDrawer` / `useHubScroll` 的 sticky auto-follow 三段相似但依赖、rAF、回滚阈值与 Hub 顶栏高度联动不同；主菜单/MathBoard 菜单/导出门 popover 的 outside click、capture 阶段、首项焦点与关闭语义不同；clipboard 15 处是真正重复且存在“未 await 就提示已复制”的不一致，后续应做 `copyText` + `useCopyFeedback` 统一并补失败提示；`CreateResourceModal` 自写焦点陷阱而其他弹窗用 Radix Dialog，需统一到 Radix/共享 `AppDialog` 并回归嵌套焦点/Escape；`configActions`/`appActions` 三处模型选择与预算 reconcile、Hub/会话约 30 个 UI 状态 reset 清单虽重复，但持久化/清空边界不同且已有漂移，需单独梳理状态契约。
+- **Rust 不盲目合并**：三处 atomic save 的 `create_new`、Unix 0600、fsync、错误类型/返回路径不同，盲合成会弱化 secret 写入保证；各 HTTP 服务的 retry loop/backoff 与流式回放安全边界不同；`merge_exam_papers` 与 `merge_session_messages` 的合并顺序/协议字段语义不同；command wrapper 参数/权限校验不同。
+- **仍值得下一轮优先处理的重复**：Rust chart/flowchart capability 说明在 `kernel-tools/schemas.rs`（3 处）和 `kernel-vault/skills_seed.rs`（2 处）大段重复（每组 1500+ 字符），应抽成可按工具/技能组合的 canonical 说明常量，但属于 prompt 行为敏感文本，需要逐字节对比后才能动；`kernel-tools` 内约 26 处 `.and_then(|v| v.as_str()).map(str::trim).filter(...)` 等 JSON 字符串 coercion 可收进 `args.rs`。XML escape（speech/export）与 `default_true` 很小，留待有更多同域用途时再做。
+
+### 41.4 本轮验证
+
+- `pnpm exec tsc --noEmit` exit 0；`pnpm build` exit 0（仅既有 chunk 大小提示）。
+- 新 `.tmp/overall-refactor-check.mjs`：**69 个纯函数断言全过**。包括 chart fence 字节精确、模板/Slide delegate、文件名 helper 对 11 组输入与原表达式逐项等价（含空白、控制符、超长、fallback、扩展名大小写）、试题标签/作答（逗号分隔与空答）、导图查找/父 id/包含关系、Socratic 两入口默认值一致且无题 fallback 保留。
+- fresh Vite 回归沿用 18 个脚本（`refactor-3d-algebra-120` 至 `drawer-merge-115` 全套）**18/18 exit 0**；grep 确认 chart fence 字面量只剩 `chartMarkdown.ts`、四个 crate 不再有重复的 retry 状态 match、三个 Rust id 收集器与三个路径围栏副本已删除（仅保留包装 API）。
+- Rust `cargo +stable-x86_64-pc-windows-gnu check --workspace --locked --tests`：**0 warnings**；`cargo test --workspace --locked`：**163 passed / 2 ignored**（原 162 + 新 `kernel-net` 1；按 AGENTS 将 TEMP/TMP 指向 `.tmp`）。为腾出测试链接空间清理了 gitignored `src-tauri/target/debug/incremental` 缓存，不影响源码/release；本轮未重新构建三平台发布包，二进制仍为 1.2.0 上一版。
+
 ## 附录 A：Tauri 命令清单（52 个，`src-tauri/src/lib.rs`）
 
 - 认证/Provider（14）：`get_auth_status`、`set_api_key`、`set_dsh_compat`、`set_opencode_base_url`、`start_deepseek_sign_in`、`cancel_deepseek_sign_in`、`sign_out_deepseek`、`test_provider_connection`、`test_web_search`、`list_models`、`probe_provider_models`、`list_custom_providers`、`upsert_custom_provider`、`delete_custom_provider`

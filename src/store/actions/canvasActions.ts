@@ -1,6 +1,7 @@
 /** 画布内容动作：卡片/导图节点/快捷笔记、自动布局、卡片消化与图钉。（自 useAcademyStore.ts 原样拆分，动作体保持原逻辑） */
 import type { CanvasDocument, MindmapNode, PinTag } from '@/types/models';
 import { autoLayoutCards } from '@/utils/canvasLayout';
+import { findMindmapNode as findNode, findMindmapParentId as findParentId } from '@/utils/mindmapTree';
 import * as api from '@/api/kernel';
 import { syncWorkingStageIntoSession } from '../documentHelpers';
 import type { AcademyStore } from '../types';
@@ -76,22 +77,6 @@ export const createCanvasActions = ({ set, get }: StoreActionContext): Pick<
       get().showToast('根节点不能移动');
       return false;
     }
-    const findNode = (node: MindmapNode, targetId: string): MindmapNode | null => {
-      if (node.id === targetId) return node;
-      for (const child of node.children) {
-        const found = findNode(child, targetId);
-        if (found) return found;
-      }
-      return null;
-    };
-    const findParentId = (node: MindmapNode): string | null => {
-      if (node.children.some((child) => child.id === nodeId)) return node.id;
-      for (const child of node.children) {
-        const found = findParentId(child);
-        if (found) return found;
-      }
-      return null;
-    };
     const node = findNode(root, nodeId);
     if (!node) {
       get().showToast('没有找到要移动的节点');
@@ -101,7 +86,7 @@ export const createCanvasActions = ({ set, get }: StoreActionContext): Pick<
       get().showToast('不能把节点移到自身或它的后代下面');
       return false;
     }
-    if (findParentId(root) === newParentId) {
+    if (findParentId(root, nodeId) === newParentId) {
       get().showToast('节点已经在这个父节点下');
       return false;
     }

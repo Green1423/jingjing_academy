@@ -2,6 +2,7 @@ mod extractors;
 mod ids;
 mod materials;
 pub mod models;
+pub mod paths;
 mod persistence;
 pub mod samples;
 mod skills_seed;

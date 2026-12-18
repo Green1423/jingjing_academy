@@ -45,6 +45,8 @@ import {
   type FlowchartNodeKind,
 } from '@/utils/flowchartCatalog';
 import type { ChartSpec } from '@/utils/chartTemplates';
+import { serializeChartFence } from '@/utils/chartMarkdown';
+import { ensureMarkdownExtension, sanitizeFileBaseName } from '@/utils/fileName';
 import {
   detectFenceContext,
   getMarkdownCompletions,
@@ -177,8 +179,7 @@ function computeCompletionPlacement(
 }
 
 function normalizeNoteFileName(raw: string, fallback: string): string {
-  const base = (raw.trim() || fallback).replace(/[\\/:*?"<>|\r\n]+/g, '_').slice(0, 120);
-  return /\.md$/i.test(base) ? base : `${base}.md`;
+  return ensureMarkdownExtension(sanitizeFileBaseName(raw, { fallback, maxLength: 120 }));
 }
 
 function ToolButton({
@@ -533,7 +534,7 @@ export const NoteEditorView: React.FC = () => {
   };
 
   const insertChartSpec = (spec: ChartSpec) => {
-    insertBlock('```chart\n' + JSON.stringify(spec, null, 2) + '\n```');
+    insertBlock(serializeChartFence(spec));
     setChartBuilderOpen(false);
   };
 

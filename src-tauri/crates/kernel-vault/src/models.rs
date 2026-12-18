@@ -864,6 +864,16 @@ pub struct MindmapNode {
     pub children: Vec<MindmapNode>,
 }
 
+impl MindmapNode {
+    /// Pre-order traversal of this subtree; duplicates are visited as present.
+    pub fn visit_ids(&self, visitor: &mut dyn FnMut(&str)) {
+        visitor(&self.id);
+        for child in &self.children {
+            child.visit_ids(visitor);
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MindmapDoc {
@@ -878,12 +888,6 @@ impl MindmapDoc {
     /// — always the real root — and gives later duplicates a deterministic,
     /// tree-wide-unique suffix. Returns the number of renamed nodes.
     pub fn repair_duplicate_ids(&mut self) -> usize {
-        fn collect_used(node: &MindmapNode, used: &mut BTreeSet<String>) {
-            used.insert(node.id.clone());
-            for child in &node.children {
-                collect_used(child, used);
-            }
-        }
         fn repair(
             node: &mut MindmapNode,
             seen: &mut BTreeSet<String>,
@@ -914,7 +918,9 @@ impl MindmapDoc {
             changed
         }
         let mut used = BTreeSet::new();
-        collect_used(&self.root, &mut used);
+        self.root.visit_ids(&mut |id| {
+            used.insert(id.to_string());
+        });
         let mut seen = BTreeSet::new();
         repair(&mut self.root, &mut seen, &mut used)
     }

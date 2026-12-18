@@ -13,6 +13,7 @@ import {
   normalizeMathBoard,
   serializeMathBoardFence,
 } from '@/utils/mathboard/spec';
+import { sanitizeFileBaseName } from '@/utils/fileName';
 import { createEmptySessionStageData, syncWorkingStageIntoSession } from '../documentHelpers';
 import type { AcademyStore } from '../types';
 import type { StoreActionContext } from '../actionContext';
@@ -134,7 +135,7 @@ export const createMathBoardActions = ({ set, get }: StoreActionContext): Pick<
     const board = normalizeMathBoard(spec ?? get().doc.mathBoard ?? createEmptyMathBoard(get().doc.title), get().doc.title);
     const fence = serializeMathBoardFence(board);
     const boardTitle = board.title?.trim() || '数学画板';
-    const safeTitle = boardTitle.replace(/[\\/:*?"<>|\r\n]+/g, '_').slice(0, 80) || '数学画板';
+    const safeTitle = sanitizeFileBaseName(boardTitle, { fallback: '数学画板', maxLength: 80 });
     const now = new Date().toISOString();
     const stamp = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     let message = '';
