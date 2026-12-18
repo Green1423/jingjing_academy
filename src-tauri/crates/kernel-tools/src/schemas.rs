@@ -382,6 +382,18 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
                 parameters: json!({ "type": "object", "properties": {}, "additionalProperties": false }),
             },
             ToolSchema {
+                name: "study_file_create".into(),
+                description: "为不同主题在当前学习会话中新建并切换到一份同类型独立空白文件（画布/导图/数学画板/幻灯片/知识小卡；沿用当前活动舞台类型）。同一主题补充/修改才复用原文件；若用户要求的是不同主题、并且现有文件的主题不同，绝不复用旧文件，调用本工具并传入清晰 title。原文件含其 Step 会完整归档，绝不会删除、覆盖或合并；新文件有全新 fileId，后续写工具只作用于它。要新建其它类型，先用 open_teaching_stage 进入对应类型。Markdown 笔记用 markdown_note_upsert(noteId=...) 并按主题新建 noteId。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "title": { "type": "string", "description": "新文件的独立主题名（1~80字），用于文件名和初始导图根/幻灯片标题；不要写成“继续下一步”" }
+                    },
+                    "required": ["title"],
+                    "additionalProperties": false
+                }),
+            },
+            ToolSchema {
                 name: "study_file_select".into(),
                 description: "切换当前活跃舞台中的活动文件到同一会话的另一份同类型文件（同类型可有多份画布/导图/画板/幻灯片/知识小卡，均不删除）。必须先阅读上下文“当前会话文件目录”的 fileId：当前舞台是 canvas 时只能选 canvas 文件；要编辑另一类型的文件，先调用 open_teaching_stage 切到该类型，再调用本工具选具体文件。Markdown 笔记不用本工具，改用 markdown_note_upsert 的 noteId。切换不会改变当前舞台类型，后续该类文件工具只作用于新文件；不要混用旧文件 id。".into(),
                 parameters: json!({

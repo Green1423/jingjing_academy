@@ -1,6 +1,6 @@
 import type { AcademyStoreState } from './actionContext';
 import { buildFallbackSampleDoc, normalizeDoc } from './documentHelpers';
-import { initialSeedColor, initialUiMode } from './storeSettings';
+import { initialMotionPreference, initialSeedColor, initialUiMode } from './storeSettings';
 
 const initialDoc = normalizeDoc(buildFallbackSampleDoc());
 
@@ -25,6 +25,7 @@ export const createInitialState = (): AcademyStoreState => ({
 
   uiMode: initialUiMode,
   seedColor: initialSeedColor,
+  motionPreference: initialMotionPreference,
 
   notebooks: [],
   doc: initialDoc,

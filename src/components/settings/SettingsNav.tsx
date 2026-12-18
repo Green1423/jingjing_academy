@@ -1,4 +1,4 @@
-import type { FC, ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type FC, type ReactNode } from 'react';
 import {
   AudioLines,
   Cpu,
@@ -23,25 +23,69 @@ export interface SettingsNavProps {
   onSelectTab: (tab: SettingsTab) => void;
 }
 
-export const SettingsNav: FC<SettingsNavProps> = ({ tab, onSelectTab }) => (
-  <nav className="no-print flex md:flex-col w-full md:w-48 shrink-0 p-2 md:p-3 gap-1 overflow-x-auto md:overflow-x-hidden md:overflow-y-auto border-b md:border-b-0 md:border-r border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)]/40">
-    {NAV_ITEMS.map((item) => {
-      const active = tab === item.id;
-      return (
-        <button
-          key={item.id}
-          type="button"
-          onClick={() => onSelectTab(item.id)}
-          className={`flex items-center gap-2.5 px-3 py-2 rounded-xl text-jj-13 whitespace-nowrap shrink-0 transition-colors ${
-            active
-              ? 'bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)] font-medium'
-              : 'text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container)] hover:text-[var(--md-sys-color-on-surface)]'
-          }`}
-        >
-          {item.icon}
-          <span>{item.label}</span>
-        </button>
-      );
-    })}
-  </nav>
-);
+export const SettingsNav: FC<SettingsNavProps> = ({ tab, onSelectTab }) => {
+  const navRef = useRef<HTMLElement>(null);
+  const itemRefs = useRef<Partial<Record<SettingsTab, HTMLButtonElement | null>>>({});
+  const [indicator, setIndicator] = useState({ x: 0, y: 0, width: 0, height: 0, ready: false });
+
+  useLayoutEffect(() => {
+    const measure = () => {
+      const nav = navRef.current;
+      const active = itemRefs.current[tab];
+      if (!nav || !active) return;
+      setIndicator({
+        x: active.offsetLeft,
+        y: active.offsetTop,
+        width: active.offsetWidth,
+        height: active.offsetHeight,
+        ready: true,
+      });
+    };
+    measure();
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
+    if (navRef.current) observer?.observe(navRef.current);
+    window.addEventListener('resize', measure);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [tab]);
+
+  return (
+    <nav
+      ref={navRef}
+      className="jj-settings-nav no-print relative flex md:flex-col w-full md:w-48 shrink-0 p-2 md:p-3 gap-1 overflow-x-auto md:overflow-x-hidden md:overflow-y-auto border-b md:border-b-0 md:border-r border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)]/40"
+    >
+      <span
+        aria-hidden="true"
+        data-testid="settings-nav-indicator"
+        className="pointer-events-none absolute left-0 top-0 rounded-xl bg-[var(--md-sys-color-surface-container-high)]"
+        style={{
+          width: indicator.width,
+          height: indicator.height,
+          translate: `${indicator.x}px ${indicator.y}px`,
+          opacity: indicator.ready ? 1 : 0,
+        }}
+      />
+      {NAV_ITEMS.map((item) => {
+        const active = tab === item.id;
+        return (
+          <button
+            key={item.id}
+            ref={(node) => { itemRefs.current[item.id] = node; }}
+            type="button"
+            onClick={() => onSelectTab(item.id)}
+            className={`relative z-10 flex items-center gap-2.5 px-3 py-2 rounded-xl text-jj-13 whitespace-nowrap shrink-0 transition-colors ${
+              active
+                ? 'text-[var(--md-sys-color-on-surface)] font-medium'
+                : 'text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)]'
+            }`}
+          >
+            {item.icon}
+            <span>{item.label}</span>
+          </button>
+        );
+      })}
+    </nav>
+  );
+};

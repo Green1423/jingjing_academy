@@ -413,7 +413,13 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({ embedded = false
                       {isFinalNode ? <Check className="w-3.5 h-3.5" /> : idx}
                     </button>
                     {idx < Math.max(totalSteps, 3) && (
-                      <span className="w-3 h-px bg-[var(--md-sys-color-outline-variant)]" />
+                      <span
+                        className={`jj-timeline-link w-3 h-0.5 rounded-full ${
+                          idx < activeStepIndex
+                            ? 'bg-[var(--md-sys-color-primary)]'
+                            : 'bg-[var(--md-sys-color-outline-variant)]'
+                        }`}
+                      />
                     )}
                   </React.Fragment>
                 );

@@ -84,7 +84,7 @@ impl AcademyRuntime {
                 state.push_str("
 会话文件："); state.push_str(&files.join("；")); state.push('.');
                 state.push_str("
-同类型切换用 study_file_select(fileId=...)，跨类型先 open_teaching_stage；当前内容用对应 stage_read_* 读取。");
+同一主题继续用原文件；同类型切换用 study_file_select(fileId=...)，跨类型先 open_teaching_stage；若是不同主题/新任务，必须用 study_file_create(title=\"新主题\") 创建独立新文件，不要复用、覆盖或把不同主题混进旧文件。当前内容用对应 stage_read_* 读取。");
             }
             if !doc_snapshot.notes.is_empty() {
                 let notes = doc_snapshot.notes.iter().map(|n| format!("`{}`→{}", n.id, n.file_name)).collect::<Vec<_>>().join("；");

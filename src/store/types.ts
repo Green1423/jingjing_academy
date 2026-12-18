@@ -90,6 +90,7 @@ export interface AcademyStore {
   // Theme & Paper
   uiMode: 'dark' | 'light';
   seedColor: string;
+  motionPreference: 'system' | 'full' | 'reduced' | 'off';
 
   // Vault & Documents
   notebooks: NotebookMeta[];
@@ -183,7 +184,8 @@ export interface AcademyStore {
   setSelectedMindmapNodeId: (id: string | null) => void;
   setSelectedSlideBlockId: (id: string | null) => void;
   setZoomPct: (z: number) => void;
-  setTheme: (seedHex: string, mode: 'dark' | 'light') => void;
+  setTheme: (seedHex: string, mode: 'dark' | 'light', origin?: { x: number; y: number }) => void;
+  setMotionPreference: (preference: 'system' | 'full' | 'reduced' | 'off') => void;
   setPaperBackground: (theme: PaperTheme, pattern: PaperPattern) => void;
   showToast: (msg: string) => void;
   offerRetry: (label: string, action: () => Promise<void>) => RetryPrompt;

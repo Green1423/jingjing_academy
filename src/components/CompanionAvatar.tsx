@@ -7,6 +7,7 @@ import { AskUserCard } from '@/components/AskUserCard';
 import { SHADOW_CLASSES } from '@/theme/palette';
 import { normalizeCompanionRichText, splitNarrationSegments, stripCompanionTags } from '@/utils/narration';
 import { NARRATION_TTS_SEGMENT_MAX_CHARS } from '@/utils/ttsReadScript';
+import { ThinkingDots } from '@/components/ui/ThinkingDots';
 
 const POSE_LABELS: Record<CompanionPose, string> = {
   explaining: '指重点',
@@ -192,21 +193,23 @@ export const CompanionAvatar: React.FC<CompanionAvatarProps> = ({
           }
           className={`relative flex flex-col items-center focus:outline-none ${
             !draggable ? 'cursor-pointer' : dragging ? 'cursor-grabbing scale-105' : 'cursor-grab'
-          } transition-transform`}
+          } ${effectivePose === 'celebrating' ? 'animate-jj-hop' : effectivePose === 'caution' ? 'animate-jj-wobble' : ''} transition-transform`}
         >
           {draggable && (
             <span className="opacity-0 group-hover:opacity-100 transition-opacity absolute -top-2.5 px-1.5 py-0.5 rounded-full bg-[var(--md-sys-color-surface-container-highest)]/90 border border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-on-surface-variant)] shadow-xs">
               <GripHorizontal className="w-3 h-3" />
             </span>
           )}
-          <img
-            src={`/sprites/${effectivePose}.png`}
-            alt={`小鲸鱼 · ${POSE_LABELS[effectivePose]}`}
-            className={`${imgSize} object-contain ${SHADOW_CLASSES.avatar} transition-transform duration-300 group-hover:scale-105 ${
-              dragging ? '' : 'animate-companion-float'
-            }`}
-            draggable={false}
-          />
+          <span key={effectivePose} className="animate-jj-pose inline-flex">
+            <img
+              src={`/sprites/${effectivePose}.png`}
+              alt={`小鲸鱼 · ${POSE_LABELS[effectivePose]}`}
+              className={`${imgSize} object-contain ${SHADOW_CLASSES.avatar} transition-transform duration-300 group-hover:scale-105 ${
+                dragging ? '' : 'animate-companion-float'
+              }`}
+              draggable={false}
+            />
+          </span>
           <span
             className={`mt-0.5 px-2 py-0.5 rounded-full text-jj-10 font-medium border shadow-sm ${
               completedBadge
@@ -249,11 +252,7 @@ export const CompanionAvatar: React.FC<CompanionAvatarProps> = ({
           {isThinking && (
             <div className="mb-1.5 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-[var(--md-sys-color-primary-container)]/70 text-jj-10-5 font-medium text-[var(--md-sys-color-primary)]">
               <span>Thinking</span>
-              <span className="inline-flex gap-0.5">
-                <span className="w-1 h-1 rounded-full bg-current animate-bounce [animation-delay:-0.25s]" />
-                <span className="w-1 h-1 rounded-full bg-current animate-bounce [animation-delay:-0.12s]" />
-                <span className="w-1 h-1 rounded-full bg-current animate-bounce" />
-              </span>
+              <ThinkingDots />
             </div>
           )}
           <div className="flex items-start gap-2">
@@ -304,11 +303,7 @@ export const CompanionAvatar: React.FC<CompanionAvatarProps> = ({
           className="mb-3 px-3.5 py-2 rounded-full bg-[var(--md-sys-color-surface-container-high)]/95 backdrop-blur-md border border-[var(--md-sys-color-primary)]/35 shadow-lg flex items-center gap-2 text-xs font-medium text-[var(--md-sys-color-primary)] hover:bg-[var(--md-sys-color-surface-container-highest)] transition-colors"
         >
           <span className="tracking-wide">Thinking</span>
-          <span className="inline-flex gap-1">
-            <span className="w-1.5 h-1.5 rounded-full bg-[var(--md-sys-color-primary)] animate-bounce [animation-delay:-0.25s]" />
-            <span className="w-1.5 h-1.5 rounded-full bg-[var(--md-sys-color-primary)] animate-bounce [animation-delay:-0.12s]" />
-            <span className="w-1.5 h-1.5 rounded-full bg-[var(--md-sys-color-primary)] animate-bounce" />
-          </span>
+          <ThinkingDots className="scale-125" />
         </button>
       ) : null)}
     </div>

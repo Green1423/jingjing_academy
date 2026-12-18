@@ -4,7 +4,8 @@
 
 ## 工作区
 
-- 本目录是源自 v0.1.11 的鲸鲸大学堂工作副本（当前 **1.2.7-alpha**，自动播放定时翻页、一键全图有界重试、数学标签原生基线/滑块位置固化见 HANDOVER §50；标签纵轴方向、移除空板引导、展示原文与语音读稿分离及“人类语言、少堆符号”提示词见 §49；真实运行中的视口保存误杀预取/`stage_point_and_say` 可见性修复见 §47；新透明图标、分段讲稿/鲸鱼锚点、可拖 2D/3D 标签与提示词固定方向/精简见 §48；1.2.3-alpha 提示词/滑动条/TTS/同步见 §44–§46；1.2.2-alpha 见 §43）；原项目位于 `C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`，**不要修改原目录**。
+- 本目录是源自 v0.1.11 的鲸鲸大学堂工作副本（当前 **2.0.0-alpha.1**，统一动效系统/减弱偏好/主题揭示与 AI 不同主题独立新文件见 HANDOVER §51；1.2.7-alpha 自动播放定时翻页、一键全图有界重试、数学标签原生基线/滑块位置固化见 §50；标签纵轴方向、移除空板引导、展示原文与语音读稿分离见 §49；真实运行中的视口保存误杀预取/`stage_point_and_say` 可见性修复见 §47；分段讲稿/鲸鱼锚点/可拖 2D/3D 标签见 §48）；原项目位于 `C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`，**不要修改原目录**。
+- **2.0.0-alpha.1 动效/多文件不变量**：动效时长与 easing 统一走 `src/utils/motion.ts` + `index.css` tokens；`motionPreference` 持久化 `jj_motion_preference`，off/reduced 同时冻结 CSS（时长≈0）及 JS 相机，full 明确覆盖系统 reduce；AI 相机 duration 用 `useReducedMotion` 归零，截图/诊断走 `withMotionFrozen`（`data-jj-capturing`）。新增入场用按实际 id diff 的 `useFreshIds`（返回值/依赖必须稳定，不得返回每次新 Set 导致 ReactFlow 无限更新），历史消息/旧卡不得重播。AI 新建不同主题文件必须调用 `study_file_create(title=...)`（所有可编辑学习模式白名单 + schema），旧文件含 Steps 完整归档、新文件空白独立 fileId；只有同主题续写才复用/切换原文件；`SlideBlock.revealEffect` 是可选的 fade/rise/wipe/zoom，Rust serde 缺省保留兼容。
 - `node_modules/`、`dist/`、`release/`、`src-tauri/target/`、Android/Gradle 产物不纳入版本控制；详见 `.gitignore`。
 - 每次改动前先 `git status`；完成后跑验证并提交。版本号需同步三处：`package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` workspace。
 - 2026-12-15 第二轮拆分后，前端 store 入口为 `src/store/useAcademyStore.ts`（38 行）+ `src/store/actions/*`；各舞台组件在 `src/components/{slide,flashcard,canvas,mindmap,ink,contextmenu,settings,hub}/`；Rust 大文件拆为 `kernel-tools/src/dispatch_*.rs`、`kernel-runtime/src/turn*.rs` 等同级模块。部分组件已超过 1000 行（如 MathBoardView.tsx），请用 grep/模块地图定位，不要按旧文档行号跳转。

@@ -1,6 +1,15 @@
-# 鲸鲸大学堂（Jingjing Academy）1.2.7-alpha
+# 鲸鲸大学堂（Jingjing Academy）2.0.0-alpha.1
 
 AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel + Material Design 3。支持笔记本/资料精读、自由画布、思维导图、数学画板（2D JSXGraph + 3D SVG）、Slide 分镜、闪卡、Step 单步讲解与小鲸鱼助教语音。
+
+## 2.0.0-alpha.1 统一动效与不同主题独立文件（2026-12-18）
+
+- **统一动效语言**：源自 `UI_MOTION_SUGGESTIONS.md` 的令牌（instant/fast/base/medium/slow、四条 easing）已并入设计系统 §10。按钮/输入过渡拆为独立 `scale` 属性，支持按压缩放且不被 Tailwind 分层覆盖；**外观设置新增「界面动效：跟随系统 / 完整 / 减弱 / 关闭」**并持久化，切换主题以点击原点执行 View Transition 圆形揭示（能力不可用自动回退）。
+- **真实可感知的动效**：轻提示/底部重试条/侧栏、对话抽屉/设置弹窗有 presence 进出场并保留 DOM 离场；新对话消息与新卡片只入场一次，流式回答带光标，思考三点统一为无弹跳节奏点；首页进度环描边绘制、进度条依次填充、数字滚动，设置导航使用滑动指示器。
+- **教学舞台**：小鲸鱼姿态切换有短促弹性、庆祝/警示有克制反馈，2D/3D/画布/导图/Slide 焦点跟随改使用独立 translate 过渡；放映层交叉翻页并按揭晓顺序以淡入/上浮/擦除/缩放入场（可在 Slide 属性面板选）；要点时间轴连线有方向高亮；闪卡真实 3D 翻转、前后主题方向滑动，答题正确弹起/错误抖动，通关显示数字滚动与克制彩纸。
+- **动效可访问与导出**：系统 `prefers-reduced-motion` 或应用内减弱/关闭将 CSS 时长压到近零并让 JS 相机与数字滚动立即到终值；完整模式可显式覆盖系统减弱。DOM 截图/导图/画板检查统一进入 `withMotionFrozen`，不让截图与相机过渡竞态。
+- **AI 可访问多文件且不同主题不复用**：新增 `study_file_create(title)` 工具（全部可编辑教学模式开放，预取禁止）。同一主题续写才可继续原文件或 `study_file_select` 切回；不同主题/新任务必须创建独立空白文件，当前旧文件（内容与 Steps）安全归档，新文件获全新 `fileId` 并自动成为活动文件，绝不覆盖或混入旧主题。运行时文件目录提示、schema 与模式白名单同步，前端事件自然同步归档/活动文件。
+- **验证与交付**：`tsc --noEmit`、`pnpm build`、Rust workspace 测试与六平台包（Windows x64/ARM64 portable zip、Linux x64/ARM64 deb+rpm、Android arm64 APK）见 [HANDOVER §51](./HANDOVER.md)。
 
 ## 1.2.7-alpha 自动播放翻页、一键全图容错与标签排版稳定（2026-12-18）
 

@@ -720,7 +720,7 @@ impl AcademyRuntime {
                             session_state.last_injected_mode_skill = Some(skill_name.to_string());
                         }
                     }
-                    if !outcome.is_error && outcome.tool_name == "study_file_select" {
+                    if !outcome.is_error && (outcome.tool_name == "study_file_select" || outcome.tool_name == "study_file_create") {
                         // Same-stage file selection changed the active file catalog
                         // and card/node directory. Rebuild the curated context now
                         // so the next model round cannot keep editing the old file.

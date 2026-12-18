@@ -25,6 +25,7 @@ export const StudyCardNode: React.FC<NodeProps<StudyFlowNode>> = ({ data }) => {
     isSearchMatch,
     stepMode,
     paperTheme,
+    isFresh,
     onSelect,
     onEdit,
     onToggleDigestion,
@@ -98,7 +99,7 @@ export const StudyCardNode: React.FC<NodeProps<StudyFlowNode>> = ({ data }) => {
         onContextMenu={() => onSelect(card.id)}
         onDoubleClick={() => onEdit(card.id)}
         style={sizeStyle}
-        className={`group relative rounded-2xl border overflow-visible backdrop-blur-sm px-4 py-3 touch-none select-none transition-shadow duration-150 ${textBg} ${focusRing} ${dimmed}`}
+        className={`group relative rounded-2xl border overflow-visible backdrop-blur-sm px-4 py-3 touch-none select-none transition-shadow duration-150 ${isFresh ? 'jj-new-card' : ''} ${textBg} ${focusRing} ${dimmed}`}
       >
         {resizeControls}
         <div className="relative h-full overflow-hidden rounded-2xl">
@@ -141,7 +142,7 @@ export const StudyCardNode: React.FC<NodeProps<StudyFlowNode>> = ({ data }) => {
         onContextMenu={() => onSelect(card.id)}
         onDoubleClick={() => onEdit(card.id)}
         style={sizeStyle}
-        className={`group relative rounded-2xl border overflow-visible touch-none select-none transition-shadow duration-150 ${cardSurface} ${focusRing} ${dimmed}`}
+        className={`group relative rounded-2xl border overflow-visible touch-none select-none transition-shadow duration-150 ${isFresh ? 'jj-new-card' : ''} ${cardSurface} ${focusRing} ${dimmed}`}
       >
         {resizeControls}
         <div className="relative h-full overflow-hidden rounded-2xl">
@@ -202,7 +203,7 @@ export const StudyCardNode: React.FC<NodeProps<StudyFlowNode>> = ({ data }) => {
         }
       }}
       style={sizeStyle}
-      className={`relative rounded-2xl border overflow-visible touch-none select-none transition-shadow duration-150 ${cardSurface} ${focusRing} ${dimmed}`}
+      className={`relative rounded-2xl border overflow-visible touch-none select-none transition-shadow duration-150 ${isFresh ? 'jj-new-card' : ''} ${cardSurface} ${focusRing} ${dimmed}`}
     >
       {resizeControls}
       <div className="relative h-full overflow-hidden rounded-2xl">

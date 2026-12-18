@@ -84,6 +84,7 @@ pub(super) async fn create_deck(
                 width,
                 height,
                 reveal_order,
+                reveal_effect: None,
                 font_scale,
                 content,
             });
@@ -378,6 +379,7 @@ pub(super) async fn upsert_block(
         width,
         height,
         reveal_order,
+        reveal_effect: None,
         font_scale,
         content,
     };

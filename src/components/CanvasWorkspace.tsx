@@ -23,6 +23,7 @@ import { useCanvasConnections } from '@/components/canvas/useCanvasConnections';
 import { useCanvasFlowNodes } from '@/components/canvas/useCanvasFlowNodes';
 import { useCanvasHistoryShortcuts } from '@/components/canvas/useCanvasHistoryShortcuts';
 import { useCanvasInk } from '@/components/canvas/useCanvasInk';
+import { useFreshIds } from '@/utils/motion';
 import { useCanvasSearch } from '@/components/canvas/useCanvasSearch';
 import { CANVAS_FLOW_COLORS } from '@/theme/palette';
 import { ChartBuilderModal } from '@/components/diagram/ChartBuilderModal';
@@ -60,6 +61,7 @@ const CanvasInner: React.FC = () => {
     speakText,
     showToast,
   } = useAcademyStore();
+  const freshCardIds = useFreshIds(doc.cards.map((card) => card.id));
 
   const { setCenter, fitView, screenToFlowPosition } = useReactFlow();
   const containerRef = useRef<HTMLDivElement>(null);
@@ -246,6 +248,7 @@ const CanvasInner: React.FC = () => {
         setExpandedPinId,
         setChatDrawerOpen,
         onResizeCard: handleResizeCard,
+        freshCardIds,
       }),
     [
       doc.cards,
@@ -272,6 +275,7 @@ const CanvasInner: React.FC = () => {
       deletePinTag,
       setChatDrawerOpen,
       handleResizeCard,
+      freshCardIds,
     ],
   );
 

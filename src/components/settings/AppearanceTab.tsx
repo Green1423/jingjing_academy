@@ -6,7 +6,9 @@ import type { CanvasDocument, PaperPattern, PaperTheme } from '@/types/models';
 export interface AppearanceTabProps {
   uiMode: 'dark' | 'light';
   seedColor: string;
-  setTheme: (seedColor: string, uiMode: 'dark' | 'light') => void;
+  setTheme: (seedColor: string, uiMode: 'dark' | 'light', origin?: { x: number; y: number }) => void;
+  motionPreference: 'system' | 'full' | 'reduced' | 'off';
+  setMotionPreference: (preference: 'system' | 'full' | 'reduced' | 'off') => void;
   doc: CanvasDocument;
   setPaperBackground: (theme: PaperTheme, pattern: PaperPattern) => void;
 }
@@ -15,6 +17,8 @@ export const AppearanceTab: FC<AppearanceTabProps> = ({
   uiMode,
   seedColor,
   setTheme,
+  motionPreference,
+  setMotionPreference,
   doc,
   setPaperBackground,
 }) => {
@@ -33,7 +37,7 @@ export const AppearanceTab: FC<AppearanceTabProps> = ({
             <button
               key={preset.id}
               type="button"
-              onClick={() => setTheme(preset.hex, uiMode)}
+              onClick={(event) => setTheme(preset.hex, uiMode, { x: event.clientX, y: event.clientY })}
               title={preset.label}
               style={{ backgroundColor: preset.hex }}
               className={`w-7 h-7 rounded-full flex items-center justify-center transition-transform ${
@@ -50,7 +54,7 @@ export const AppearanceTab: FC<AppearanceTabProps> = ({
             <button
               key={mode}
               type="button"
-              onClick={() => setTheme(seedColor, mode)}
+              onClick={(event) => setTheme(seedColor, mode, { x: event.clientX, y: event.clientY })}
               className={`px-3 py-1 rounded-full text-xs font-medium ${
                 uiMode === mode
                   ? 'bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)]'
@@ -61,6 +65,36 @@ export const AppearanceTab: FC<AppearanceTabProps> = ({
             </button>
           ))}
         </div>
+      </div>
+
+      <div className="pt-4 border-t border-[var(--md-sys-color-outline-variant)] space-y-3">
+        <div className="text-xs font-medium">界面动效</div>
+        <div className="flex items-center gap-2 flex-wrap" data-testid="motion-preference-options">
+          {([
+            { id: 'system', label: '跟随系统' },
+            { id: 'full', label: '标准' },
+            { id: 'reduced', label: '减弱' },
+            { id: 'off', label: '关闭' },
+          ] as const).map((option) => (
+            <button
+              key={option.id}
+              type="button"
+              aria-pressed={motionPreference === option.id}
+              data-testid={`motion-preference-${option.id}`}
+              onClick={() => setMotionPreference(option.id)}
+              className={`px-3 py-1 rounded-full text-xs border transition-colors ${
+                motionPreference === option.id
+                  ? 'border-[var(--md-sys-color-primary)] bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]'
+                  : 'border-[var(--md-sys-color-outline-variant)]'
+              }`}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+        <p className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">
+          减弱模式保留颜色反馈并去掉位移；关闭模式停止全部界面动画。导出与截图始终自动冻结动效。
+        </p>
       </div>
 
       <div className="pt-4 border-t border-[var(--md-sys-color-outline-variant)] space-y-3">

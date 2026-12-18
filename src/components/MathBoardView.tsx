@@ -1313,10 +1313,10 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
           )}
           {showExplanationCompanion && companionTargetId && companionAnchor && (
             <div
-              className="no-print pointer-events-none absolute z-30 transition-[left,top] duration-300 ease-out"
+              className="jj-math-companion no-print pointer-events-none absolute left-0 top-0 z-30"
               data-testid="mb-companion"
               data-companion-target={companionTargetId}
-              style={{ left: companionAnchor.left, top: companionAnchor.top }}
+              style={{ translate: `${companionAnchor.left}px ${companionAnchor.top}px` }}
             >
               <CompanionAvatar
                 pose={focusPose}

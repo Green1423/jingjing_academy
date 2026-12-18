@@ -3,6 +3,7 @@ import type { Connection, Edge } from '@xyflow/react';
 import type { AcademyStore } from '@/store/types';
 import type { CanvasDocument } from '@/types/models';
 import { buildCanvasEdges } from './canvasFlow';
+import { useFreshIds } from '@/utils/motion';
 
 interface UseCanvasConnectionsParams {
   doc: CanvasDocument;
@@ -20,6 +21,7 @@ export function useCanvasConnections({
   showToast,
 }: UseCanvasConnectionsParams) {
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
+  const freshEdgeIds = useFreshIds(doc.edges.map((edge) => edge.id));
 
   const handleConnect = useCallback(
     (conn: Connection) => {
@@ -48,8 +50,8 @@ export function useCanvasConnections({
   const selectedEdge = doc.edges.find((e) => e.id === selectedEdgeId) ?? null;
 
   const edges: Edge[] = useMemo(
-    () => buildCanvasEdges(doc, selectedEdgeId),
-    [doc.edges, doc.cards, doc.paperTheme, selectedEdgeId],
+    () => buildCanvasEdges(doc, selectedEdgeId, freshEdgeIds),
+    [doc.edges, doc.cards, doc.paperTheme, selectedEdgeId, freshEdgeIds],
   );
 
   return { selectedEdgeId, setSelectedEdgeId, selectedEdge, edges, handleConnect };

@@ -1,8 +1,9 @@
-import { useMemo } from 'react';
+import { useMemo, type CSSProperties } from 'react';
 import { ArrowRight, Bot } from 'lucide-react';
 import type { TopicProgress } from '@/types/models';
 import { PROGRESS_COLORS } from '@/theme/palette';
 import { InlineMath } from '@/components/MathMarkdown';
+import { useCountUp } from '@/utils/motion';
 
 interface ProgressSectionProps {
   topics: TopicProgress[] | undefined;
@@ -36,6 +37,9 @@ export function ProgressSection({
     const pct = Math.round((strong / safeTotal) * 100);
     return { total: safeTotal, strong, needsWork, notStarted, pct };
   }, [topics]);
+  const shownPct = Math.round(useCountUp(progress.pct, 700));
+  const shownStrong = Math.round(useCountUp(progress.strong, 700));
+  const shownRemaining = Math.round(useCountUp(progress.notStarted, 700));
 
   // Donut SVG geometry (matching reference screenshot)
   const size = 210;
@@ -102,6 +106,9 @@ export function ProgressSection({
                 {/* Strong arc (Blue) */}
                 {strongLen > 0 && (
                   <circle
+                    key={`strong-${progress.pct}`}
+                    className="jj-arc-draw"
+                    style={{ '--c': `${circumference}px` } as CSSProperties}
                     cx={cx}
                     cy={cy}
                     r={radius}
@@ -116,6 +123,9 @@ export function ProgressSection({
                 {/* Needs-work arc (Pink) */}
                 {needsLen > 0 && (
                   <circle
+                    key={`needs-${progress.pct}-${progress.needsWork}`}
+                    className="jj-arc-draw jj-arc-draw-pink"
+                    style={{ '--c': `${circumference}px` } as CSSProperties}
                     cx={cx}
                     cy={cy}
                     r={radius}
@@ -136,7 +146,7 @@ export function ProgressSection({
                   你擅长的主题
                 </span>
                 <span className="text-3xl font-semibold tracking-tight mt-0.5 tabular-nums">
-                  {progress.pct}%
+                  {shownPct}%
                 </span>
               </div>
 
@@ -146,7 +156,7 @@ export function ProgressSection({
                   style={{ left: strongBadgeX, top: strongBadgeY }}
                   className="absolute -translate-x-1/2 -translate-y-1/2 min-w-[26px] h-[22px] px-1.5 rounded-full bg-jj-blue text-white text-jj-11 font-semibold flex items-center justify-center shadow-md"
                 >
-                  {progress.strong}
+                  {shownStrong}
                 </span>
               )}
               {progress.notStarted > 0 && (
@@ -154,14 +164,14 @@ export function ProgressSection({
                   style={{ left: remBadgeX, top: remBadgeY }}
                   className="absolute -translate-x-1/2 -translate-y-1/2 min-w-[26px] h-[22px] px-1.5 rounded-full bg-jj-graphite border border-white/15 text-white text-jj-11 font-semibold flex items-center justify-center shadow-md"
                 >
-                  {progress.notStarted}
+                  {shownRemaining}
                 </span>
               )}
             </div>
 
             {/* Right Topic Progress Bars */}
             <div className="space-y-4 min-w-0">
-              {(topics ?? []).map((topic) => {
+              {(topics ?? []).map((topic, topicIndex) => {
                 const ratio = Math.min(100, Math.round((topic.completed / Math.max(topic.total, 1)) * 100));
                 const barColor =
                   topic.status === 'strong'
@@ -185,8 +195,11 @@ export function ProgressSection({
                     </div>
                     <div className="w-full h-1.5 rounded-full bg-[var(--md-sys-color-surface-container-highest)] overflow-hidden">
                       <div
-                        style={{ width: `${ratio}%` }}
-                        className={`h-full rounded-full transition-all ${barColor}`}
+                        style={{
+                          width: `${ratio}%`,
+                          animationDelay: `${Math.min(topicIndex, 8) * 40}ms`,
+                        }}
+                        className={`jj-progress-fill h-full rounded-full transition-[width] ${barColor}`}
                       />
                     </div>
                     <div className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)] tabular-nums">

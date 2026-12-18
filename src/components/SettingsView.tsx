@@ -7,6 +7,7 @@ import type { CustomProviderConfig } from '@/types/models';
 import { AccountTab } from './settings/AccountTab';
 import { AboutTab } from './settings/AboutTab';
 import { AppearanceTab } from './settings/AppearanceTab';
+import { usePresence } from '@/utils/motion';
 import { ModelTab } from './settings/ModelTab';
 import { SettingsHeader } from './settings/SettingsHeader';
 import { SettingsNav } from './settings/SettingsNav';
@@ -32,6 +33,8 @@ export const SettingsView: React.FC = () => {
     uiMode,
     seedColor,
     setTheme,
+    motionPreference,
+    setMotionPreference,
     doc,
     setPaperBackground,
     vaultPath,
@@ -43,6 +46,7 @@ export const SettingsView: React.FC = () => {
     speakText,
     showToast,
   } = useAcademyStore();
+  const settingsPresence = usePresence(settingsOpen, 140);
 
   const [tab, setTab] = useState<SettingsTab>('model');
   const [editingProviderId, setEditingProviderId] = useState<string | null>(null);
@@ -92,7 +96,7 @@ export const SettingsView: React.FC = () => {
     };
   }, [settingsOpen, refreshAuth, showToast]);
 
-  if (!settingsOpen) return null;
+  if (!settingsPresence.mounted) return null;
 
   const openCustomEditor = (cp: CustomProviderConfig) => {
     setAddingProvider(false);
@@ -310,9 +314,9 @@ export const SettingsView: React.FC = () => {
 
   return (
     <Dialog.Root open={settingsOpen} onOpenChange={setSettingsOpen}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[min(860px,96vw)] h-[min(640px,90dvh)] rounded-3xl bg-[var(--md-sys-color-surface)] border border-[var(--md-sys-color-outline-variant)] shadow-2xl flex flex-col overflow-hidden">
+        <Dialog.Portal forceMount>
+          <Dialog.Overlay className="jj-overlay fixed inset-0 bg-black/60 backdrop-blur-xs z-50" />
+          <Dialog.Content forceMount className="jj-dialog-content fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[min(860px,96vw)] h-[min(640px,90dvh)] rounded-3xl bg-[var(--md-sys-color-surface)] border border-[var(--md-sys-color-outline-variant)] shadow-2xl flex flex-col overflow-hidden">
           <SettingsHeader vaultPath={vaultPath} onClose={() => setSettingsOpen(false)} />
 
           {/* Body: Left Category Nav + Right Content Pane */}
@@ -402,6 +406,8 @@ export const SettingsView: React.FC = () => {
                   uiMode={uiMode}
                   seedColor={seedColor}
                   setTheme={setTheme}
+                  motionPreference={motionPreference}
+                  setMotionPreference={setMotionPreference}
                   doc={doc}
                   setPaperBackground={setPaperBackground}
                 />

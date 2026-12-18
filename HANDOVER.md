@@ -8,6 +8,33 @@
 >
 > 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11–§30 与附录 B 为准。
 
+## 51. 2.0.0-alpha.1：统一 UI 动效、减弱偏好与 AI 不同主题独立新文件（2026-12-18）
+
+### 51.1 动效基础设施与可访问性
+
+- `src/utils/motion.ts` 定义 `MotionPreference = system|full|reduced|off`、`motionMs`、`prefersReducedMotion/useReducedMotion`、`usePresence`、`useCountUp`、`withMotionFrozen`、`switchThemeWithReveal`、`useFreshIds`。偏好保存 localStorage `jj_motion_preference`，启动在 `appActions.bootstrap` 应用 `html[data-motion]`。`reduced/off` 使 CSS animation/transition 时长≈0、JS 相机 duration=0、计数直接到终值；`system` 跟随媒体查询；`full` 明确覆盖系统 reduce。设置 → 外观「界面动效」四态按钮真实可操作。
+- `src/styles/index.css` 将建议稿的时长/easing 接入 `:root`/`@theme`，全局按钮/input 过渡放回 `@layer base` 并使用独立 `scale`/`translate`/`rotate`，避免 Tailwind utilities 覆盖；`--ease-jj-out/standard/decel/accel` 与关键帧覆盖浮层弹出/退场、消息与讲稿文字入场、方向翻页、姿态/庆祝/警示、正确弹起/错误抖动、彩纸单轮、进度环描边/进度条填充、新卡高亮/连线描绘、流式光标和思考三点。DOM 截图/导图/画板检查在 `withMotionFrozen`（`data-jj-capturing`）内执行，finally 恢复。
+
+### 51.2 落地组件与真实边界
+
+- **外壳/反馈**：`Sidebar` / `ChatDrawer` 用反编译安全的 presence 包装保留约 160ms 离场 DOM（侧栏宽度过渡桌面不挤压、移动 translate；关闭 aria-hidden/inert），`SettingsView` 的 Radix Dialog forceMount 由 `data-state` 驱动进/出场；`RetryBanner` 展开/退场；`App` toast 退场保留文字；`ThinkingDots` 统一三点；`SessionView`/`ChatDrawer` 用 `useFreshIds` 只让新到达消息入场一次，流式尾部光标，思考详情 grid 行过渡；`SessionsCard` 使用 `ui-stagger`；`SettingsNav` 绝对定位滑块实测参与 transition。
+- **教学舞台**：`CompanionAvatar` 预加载/换姿态短弹、庆祝 hop、警示 wobble，不使用循环 bounce；`NarrationDock` 当前页文字方向入场，不改 TTS 真实 segmentIndex/自动估算翻页状态机；`StepControlBar` 已走时间轴连线按进度高亮；`SlidePresentOverlay` 由父级 presence 驱动保留退场，`animate-jj-page-next/prev` 按帧索引方向交叉淡/滑动，`SlideBlock` 按 revealOrder 揭晓并支持 `revealEffect: rise|fade|wipe|zoom`（Slide Inspector 可选，Rust `SlideBlock.reveal_effect` 可选 serde 兼容旧稿）；`SlideCompanionSprite` 与 `MathBoardView` 用 left/top=0 + translate 过渡，ReactFlow `companionFocus` 节点用 transform transition；`useCanvasCamera`/`MindmapView` 搜索和焦点相机在 reduced/off 下 duration=0；`useCanvasAutoLayout` fitView 同理。
+- **闪卡/首页**：`FlipCardsView` 同时挂载正反面，`perspective` + `transform-3d` + `backface-hidden` + `rotate-y-180`，索引方向滑动；meaning/spelling 正确反馈弹起、错误抖动/逐字错位显示；`RoundCompleteView` 数字 `useCountUp` 与不拦截输入的 24 片主题色单轮彩纸；`ProgressSection` 环形描边、进度条从左填充、关键数字计数，`SessionsCard` 增量入场；新 AI 画布卡 `StudyCardNode` `jj-new-card`、新连线 `jj-edge-draw` 均由稳定 id diff 驱动，不重播旧卡。
+- **范围说明**：动效不引入动画库也不改业务状态机。`CreateResourceModal`/资料查看器的大内容区与完整列表 FLIP 重排未做统一 presence（其原有交互保留），现有 `UI_MOTION_SUGGESTIONS.md` 作为参考稿保留在根目录；可访问降级以直接到达终态为准，未另做慢速淡化。团队后续新增动画继续遵守 `DESIGN_SYSTEM.md` §10，不散落临时 duration/硬编码颜色。
+
+### 51.3 AI 多文件：不同主题独立创建，绝不复用旧主题文件
+
+- Rust 新工具 `study_file_create(title)`：`kernel-tools/src/dispatch_stage.rs`（在 `study_file_select` 后）校验 title 1~80 字、`PREFETCH_BLOCKED` 禁止预取/影子回合，只能用于 Canvas/Mindmap/Math/Slide/Flashcard 当前活动文件；旧活动文件以 `snapshot_active_stage_file` 完整归档（含其内容与 Steps），新文件用 `sf-ai-<uuid>`、按主题生成唯一扩展名（撞名追加 `(2)`），新快照为独立空白 payload：空 cards/edges/pins/ink、新导图根、二维数学空白 viewport、一页空 Slide（title=主题）、新 Flashcard deck 默认计划。旧文件永不覆盖合并；更新 IDs/names、histories、session stageData（`sync_active_session_stage`）、清焦点/步计数并与旧 `viewState` 一致，emit `CanvasMutated` 让前端以既有 fileSwitched 分支切入新 active id（不 merge 旧 cards）。
+- 工具在 `kernel-tools/src/lib.rs` dispatch、`schemas.rs` 注册清晰指引；`kernel-vault/src/models.rs` 所有 9 个可编辑/GeneralChat 模式 `allowed_tools` 加 `study_file_create`，Concierge/只读不开放；`kernel-runtime/src/turn_context.rs` 文件目录说明明确：同主题续写复用/`study_file_select`；不同主题/新任务必须 `study_file_create`，跨类型先 `open_teaching_stage`，禁止混用旧 id。`turn.rs` 在工具成功后同时为 create/select 刷新模型会话目录。模型兜底靠 schema/运行时上下文明确规则；不自动替模型判断自然语言主题或覆盖用户显式同主题续写。
+- 回归 Rust `study_file_create_isolates_different_topics_and_archives_every_old_file`：同一 canvas 会话连续为概率论/三角函数创建产生不同 `sf-ai` id、每次新活动文件空白、旧主题卡及上一新主题都归档未覆盖、session stageData/viewState 同步，schema/白名单存在、prefetch 拒绝。浏览器 `.tmp/feedback-200-motion.mjs`：mock `run_agent_turn` 发 `CanvasMutated`，store 中活动文件/名称/归档在 session 与 doc 双侧一致，只有新增卡带 `.jj-new-card`；同脚本验证 off/full/system 偏好持久化、JS duration、冻结捕获恢复、真实 computed 按钮过渡含 translate/scale/rotate、3D matrix/backface、进度动画时长、Sidebar/Toast 离场 DOM state。
+
+### 51.4 验证、版本与最终产物
+
+- 定稿版本 **2.0.0-alpha.1**（`package.json`、`src/constants/version.ts`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` workspace、`Cargo.lock` 同步），Android `versionCode=2000001`。最终 `pnpm exec tsc --noEmit` exit0、`pnpm build` exit0；`cargo +stable-x86_64-pc-windows-gnu test --workspace --locked` **175 passed / 0 failed / 2 ignored**（新增多文件回归；Edge TTS 两条联网测试仍 ignored）；`cargo check --workspace --locked --tests` exit0。
+- 回归证据：`.tmp/feedback-200-motion.mjs` PASS；既有 `.tmp/feedback-127-autocomplete.mjs`、`.tmp/feedback-127-autoplay-timer.mjs` 通过（稳定 `useFreshIds` 缓存修复期间发现的 ReactFlow 依赖每次新 Set 的更新循环）。`.tmp/feedback-127-label-layout.mjs` 曾在热更新后遇引擎模块未就绪，重启干净 Vite 后重跑 **PASS**（`.tmp/label-final200.out.txt`：点/线段/圆/滑块拖移、几何/缩放/容器调整/主题重建/属性复位均通过），最终源码未触及标签引擎。
+- 最终六平台严格串行重打（避免并行 Vite 清 dist 互踩），SHA256 清单 `release/SHA256SUMS-2.0.0-alpha.1.txt`：x64 zip **19,905,630B** `dc617907…`；ARM64 zip **15,658,052B** `5a17a011…`；amd64 DEB **18,629,726B** `3f6b68c0…`；x86_64 RPM **18,635,300B** `1ac1c950…`；arm64 DEB **18,856,438B** `8eaecbe2…`；arm64 APK **85,302,682B** `1af2db34…`。完整哈希与验证输出 `.tmp/final-validation-200.txt`；构建日志 `.tmp/build-final-200.log`、`.tmp/test-200.log`、`.tmp/build-win200-x64.log`、`.tmp/build-win200-arm64.log`、`.tmp/android-build-200alpha.log`、`.tmp/wsl-200-linux-x64.log`、`.tmp/wsl-200-linux-arm64.log`。
+- 解包到工作区外验证 Windows x64/ARM64 `鲸鲸大学堂.exe` PE ProductVersion=FileVersion=2.0.0-alpha.1，分别 51,161,969/34,171,392B，均带 WebView2Loader.dll 与新使用说明；dpkg-deb 验证 deb 包名 jingjing-academy Version 2.0.0-alpha.1 架构 amd64/arm64；rpm 查询 `jingjing-academy 2.0.0~alpha.1-1 x86_64`；aapt 实测 `com.jingjing.academy versionCode=2000001 versionName=2.0.0-alpha.1`；apksigner exit0 证书 SHA-256 仍 `09609720be96ff6a3a994dc6a7e5c3978d322f3dd293a635feeddd00c1828c75` 可覆盖旧版；`src-tauri/Cargo.toml crate-type=["rlib"]` 已还原。未连接实机，未宣称实机动画/语音验收；自动化基于生产代码/Edge 无头+确定性 mock。
+
 ---
 
 ## 0. 先看这里：接手要点

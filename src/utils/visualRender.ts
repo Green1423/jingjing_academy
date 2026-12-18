@@ -8,6 +8,7 @@ import {
 } from '@/components/slide/slideInspectDiagrams';
 import { slideMarkdownHasDiagram } from '@/components/slide/slideDiagramMarkdown';
 import { renderMathBoardForInspect } from '@/utils/mathboardInspect';
+import { withMotionFrozen } from '@/utils/motion';
 import type {
   MindmapDoc,
   MindmapNode,
@@ -78,11 +79,11 @@ async function captureSlideInspectDom(
     if (document.fonts?.ready) await document.fonts.ready;
     await waitForSlideInspectDiagrams(host);
     await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
-    const canvas = await domToCanvas(host, {
+    const canvas = await withMotionFrozen(() => domToCanvas(host, {
       scale: 0.5,
       backgroundColor: VISUAL_INSPECT_COLORS.slideBackground,
       timeout: 20000,
-    });
+    }));
     return canvas
       .toDataURL('image/png')
       .replace(/^data:image\/\w+;base64,/, '');

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Controls, ReactFlow, ReactFlowProvider, useReactFlow } from '@xyflow/react';
 import { useAcademyStore } from '@/store/useAcademyStore';
+import { usePresence, useReducedMotion } from '@/utils/motion';
 import { StageMarqueeOverlay, type MarqueeRect } from '@/components/StageMarqueeOverlay';
 import { captureMindmapRegionPng } from '@/utils/stageCapture';
 import { mmNodeTypes } from './mindmap/mindmapNodeTypes';
@@ -50,6 +51,10 @@ const MindmapInner: React.FC = () => {
   const showInspector = selectedNode !== null && inspectorOpen;
   const { setCenter, fitView, screenToFlowPosition } = useReactFlow();
   const stageRef = useRef<HTMLDivElement>(null);
+  const spotlight = usePresence(stepMode, 200);
+  const reducedMotion = useReducedMotion();
+  const cameraDuration = reducedMotion ? 0 : 500;
+  const fitDuration = reducedMotion ? 0 : 350;
 
   useMindmapShortcuts({
     root: doc.mindmap.root,
@@ -88,18 +93,18 @@ const MindmapInner: React.FC = () => {
 
   useEffect(() => {
     if (!firstSearchPos) return;
-    void setCenter(firstSearchPos.x + 120, firstSearchPos.y + 30, { zoom: 1.0, duration: 380 });
-  }, [firstSearchPos, setCenter]);
+    void setCenter(firstSearchPos.x + 120, firstSearchPos.y + 30, { zoom: 1.0, duration: reducedMotion ? 0 : 380 });
+  }, [firstSearchPos, setCenter, reducedMotion]);
 
   useEffect(() => {
     if (!focusTargetCardId || !focusNodePos) return;
     if (focusNodePos.id === focusTargetCardId && stepMode) {
       void setCenter(focusNodePos.x + 200, focusNodePos.y + 30, {
         zoom: 0.95,
-        duration: 500,
+        duration: cameraDuration,
       });
     }
-  }, [focusTargetCardId, focusNodePos, stepMode, setCenter]);
+  }, [focusTargetCardId, focusNodePos, stepMode, setCenter, cameraDuration]);
 
   const resolveMindmapCapture = useCallback(
     (rect: MarqueeRect, bounds: DOMRect) => {
@@ -156,9 +161,9 @@ const MindmapInner: React.FC = () => {
           layoutDir={layoutDir}
           onSelectLayout={(dir) => {
             setLayoutDir(dir);
-            window.setTimeout(() => void fitView({ padding: 0.24, duration: 350 }), 60);
+            window.setTimeout(() => void fitView({ padding: 0.24, duration: fitDuration }), 60);
           }}
-          onFitView={() => void fitView({ padding: 0.24, duration: 350 })}
+          onFitView={() => void fitView({ padding: 0.24, duration: fitDuration })}
           canUndo={docUndoStack.length > 0}
           canRedo={docRedoStack.length > 0}
           onUndo={undoDocument}
@@ -201,8 +206,8 @@ const MindmapInner: React.FC = () => {
           onPinCreated={(id) => setExpandedPinId(id)}
         />
 
-        {stepMode && (
-          <div className="pointer-events-none absolute inset-0 spotlight-veil transition-opacity duration-500 z-10" />
+        {spotlight.mounted && (
+          <div data-state={spotlight.state} className="jj-spotlight pointer-events-none absolute inset-0 spotlight-veil z-10" />
         )}
 
         </div>

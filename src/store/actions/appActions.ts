@@ -1,6 +1,7 @@
 /** 应用外壳动作：bootstrap、布局/弹层开关、主题与 Toast。（自 useAcademyStore.ts 原样拆分，动作体保持原逻辑） */
 import type { RuntimeConfig } from '@/types/models';
 import { applyM3Theme } from '@/theme/m3Theme';
+import { applyMotionPreference, switchThemeWithReveal } from '@/utils/motion';
 import * as api from '@/api/kernel';
 import { resolveEffortForModel } from '@/components/ReasoningEffortSlider';
 import { withModelBudget } from './configActions';
@@ -9,6 +10,7 @@ import {
   LAST_NOTEBOOK_KEY,
   THEME_MODE_KEY,
   THEME_SEED_KEY,
+  MOTION_PREF_KEY,
   forgetLastNotebookId,
   readStoredSetting,
   writeStoredSetting,
@@ -30,12 +32,14 @@ export const createAppActions = ({ set, get }: StoreActionContext): Pick<
   | 'setSelectedSlideBlockId'
   | 'setZoomPct'
   | 'setTheme'
+  | 'setMotionPreference'
   | 'setPaperBackground'
   | 'showToast'
 > => ({
   bootstrap: async () => {
     const { seedColor, uiMode } = get();
     applyM3Theme(seedColor, uiMode);
+    applyMotionPreference(get().motionPreference);
 
     try {
       const [
@@ -149,11 +153,19 @@ export const createAppActions = ({ set, get }: StoreActionContext): Pick<
 
   setZoomPct: (zoomPct) => set({ zoomPct }),
 
-  setTheme: (seedColor, uiMode) => {
-    applyM3Theme(seedColor, uiMode);
-    writeStoredSetting(THEME_MODE_KEY, uiMode);
-    writeStoredSetting(THEME_SEED_KEY, seedColor);
-    set({ seedColor, uiMode });
+  setTheme: (seedColor, uiMode, origin) => {
+    switchThemeWithReveal(() => {
+      applyM3Theme(seedColor, uiMode);
+      writeStoredSetting(THEME_MODE_KEY, uiMode);
+      writeStoredSetting(THEME_SEED_KEY, seedColor);
+      set({ seedColor, uiMode });
+    }, origin);
+  },
+
+  setMotionPreference: (preference) => {
+    applyMotionPreference(preference);
+    writeStoredSetting(MOTION_PREF_KEY, preference);
+    set({ motionPreference: preference });
   },
 
   setPaperBackground: (paperTheme, paperPattern) => {

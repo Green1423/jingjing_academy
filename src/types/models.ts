@@ -121,6 +121,8 @@ export interface SlideBlock {
   width: number;
   height: number;
   revealOrder: number;
+  /** Optional presentation reveal style; defaults to a gentle rise. */
+  revealEffect?: 'fade' | 'rise' | 'wipe' | 'zoom';
   fontScale?: number | null;
   content: SlideBlockContent;
 }

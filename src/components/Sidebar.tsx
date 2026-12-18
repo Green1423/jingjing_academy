@@ -18,6 +18,7 @@ import { useAcademyStore } from '@/store/useAcademyStore';
 import { countWrongQuestions } from '@/utils/examCollection';
 import { isStepBranchSession } from '@/utils/sessionBranches';
 import { InlineMath } from '@/components/MathMarkdown';
+import { usePresence } from '@/utils/motion';
 
 /**
  * Clean Gemini-style collapsible sidebar for 鲸鲸大学堂:
@@ -53,8 +54,9 @@ export const Sidebar: React.FC = () => {
   const [confirmDeleteNbId, setConfirmDeleteNbId] = useState<string | null>(null);
   const [renamingSessId, setRenamingSessId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
+  const sidebarPresence = usePresence(sidebarOpen, 160);
 
-  if (!sidebarOpen) return null;
+  if (!sidebarPresence.mounted) return null;
 
   const closeIfMobile = () => {
     if (typeof window !== 'undefined' && window.innerWidth < 768) {
@@ -81,10 +83,16 @@ export const Sidebar: React.FC = () => {
       {/* Mobile dimmed scrim backdrop */}
       <div
         onClick={() => setSidebarOpen(false)}
-        className="no-print fixed inset-0 z-40 bg-black/55 backdrop-blur-[1px] md:hidden"
+        data-state={sidebarPresence.state}
+        className="jj-scrim no-print fixed inset-0 z-40 bg-black/55 backdrop-blur-[1px] md:hidden"
         aria-hidden="true"
       />
-      <aside className="no-print fixed inset-y-0 left-0 w-[min(82vw,300px)] md:static md:w-[260px] shrink-0 h-full flex flex-col bg-[var(--md-sys-color-surface-container-low)] border-r border-[var(--md-sys-color-outline-variant)] transition-all duration-200 z-50 md:z-30 shadow-2xl md:shadow-none">
+      <aside
+        data-state={sidebarPresence.state}
+        aria-hidden={sidebarPresence.state === 'closed' ? true : undefined}
+        inert={sidebarPresence.state === 'closed' ? true : undefined}
+        className="jj-sidebar no-print fixed inset-y-0 left-0 md:static shrink-0 h-full flex flex-col bg-[var(--md-sys-color-surface-container-low)] border-r border-[var(--md-sys-color-outline-variant)] z-50 md:z-30 shadow-2xl md:shadow-none"
+      >
         {/* Top Header */}
         <div className="h-14 px-4 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">

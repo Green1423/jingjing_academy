@@ -813,6 +813,7 @@ mod tests {
             width: 100.0,
             height: 100.0,
             reveal_order: 0,
+            reveal_effect: None,
             font_scale: None,
             content: SlideBlockContent::Image {
                 src,

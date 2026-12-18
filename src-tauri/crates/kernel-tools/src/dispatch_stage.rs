@@ -766,6 +766,213 @@ pub(super) async fn study_file_select(
     ))
 }
 
+/// Create a fresh, isolated same-type working file for a NEW topic and switch
+/// the current session to it. Existing files (including their Steps/content)
+/// are archived untouched; callers must never reuse an unrelated topic's file.
+pub(super) async fn study_file_create(
+    args: &Value,
+    ctx: &StudyToolContext,
+) -> Result<DispatchOutput, ToolError> {
+    if ctx.prefetch {
+        return Err(ToolError::ExecutionFailed(
+            "PREFETCH_BLOCKED: 预取回合不创建或切换文件，请在正式回合调用。".into(),
+        ));
+    }
+    let title = req_str(args, "title")?.trim().to_string();
+    if title.is_empty() || title.chars().count() > 80 {
+        return Err(ToolError::InvalidArgs(
+            "title 必须是 1~80 字的清晰主题名（用作新文件名，不沿用旧主题）。".into(),
+        ));
+    }
+    let mut doc = ctx.document.write().await;
+    let sid = match doc.active_session_id.clone() {
+        Some(id) => id,
+        None => return Ok(DispatchOutput::step("当前没有活跃学习会话，无法创建文件。", None)),
+    };
+    let (session_stage, session_title, session_stage_files, session_active_ids, session_active_names) =
+        match doc.sessions.iter().find(|s| s.id == sid) {
+            Some(sess) => (
+                sess.active_stage,
+                sess.title.clone(),
+                sess.stage_data.as_ref().and_then(|s| s.stage_files.clone()),
+                sess.stage_data.as_ref().and_then(|s| s.stage_file_active_ids.clone()),
+                sess.stage_data.as_ref().and_then(|s| s.stage_file_active_names.clone()),
+            ),
+            None => return Ok(DispatchOutput::step("当前会话不存在，无法创建文件。", None)),
+        };
+    if doc.stage_files.is_none() { doc.stage_files = session_stage_files; }
+    if doc.stage_file_active_ids.is_none() { doc.stage_file_active_ids = session_active_ids; }
+    if doc.stage_file_active_names.is_none() { doc.stage_file_active_names = session_active_names; }
+    let kind = match session_stage {
+        StageKind::Canvas | StageKind::Mindmap | StageKind::Math | StageKind::Slide | StageKind::Flashcard => session_stage,
+        _ => {
+            return Ok(DispatchOutput::step(
+                "当前不在可创建文件的画布/导图/数学画板/幻灯片/知识小卡舞台。请先 open_teaching_stage 到目标类型，再用 study_file_create(title=\"新主题\") 创建独立新文件。",
+                None,
+            ))
+        }
+    };
+    let key = stage_file_key(kind);
+    let Some(current_id) = doc.stage_file_active_ids.as_ref().and_then(|ids| ids.get(key)).cloned() else {
+        return Ok(DispatchOutput::step(
+            "当前活动文件缺少 id 注册，无法安全归档并创建新文件。请重新打开会话完成迁移。",
+            None,
+        ));
+    };
+    let ext = match kind {
+        StageKind::Canvas => ".canvas",
+        StageKind::Mindmap => ".mindmap",
+        StageKind::Math => ".mathboard",
+        StageKind::Slide => ".slides",
+        StageKind::Flashcard => ".flashcards",
+        _ => ".txt",
+    };
+    let base = clean_stage_file_base(&title, "新主题");
+    let mut used: Vec<String> = doc.stage_file_active_names.as_ref().map(|n| n.values().cloned().collect()).unwrap_or_default();
+    if let Some(archive) = doc.stage_files.as_ref() {
+        used.extend(archive.iter().map(|f| f.file_name.clone()));
+    }
+    let mut file_name = format!("{base}{ext}");
+    let mut suffix = 2u32;
+    while used.iter().any(|name| name == &file_name) {
+        file_name = format!("{base} ({suffix}){ext}");
+        suffix += 1;
+    }
+    let file_id = format!("sf-ai-{}", uuid::Uuid::new_v4().simple());
+    let now = Utc::now().to_rfc3339();
+    let current_steps = doc.steps.clone();
+    let archived = snapshot_active_stage_file(&doc, &session_title, kind, current_id.clone(), current_steps);
+    let mut fresh = StageFileSnapshot {
+        id: file_id.clone(),
+        kind,
+        file_name: file_name.clone(),
+        updated_at: now.clone(),
+        cards: None,
+        edges: None,
+        pin_tags: None,
+        ink_strokes: None,
+        mindmap: None,
+        math_board: None,
+        slide_deck: None,
+        flashcard_deck: None,
+        steps: Vec::new(),
+    };
+    match kind {
+        StageKind::Canvas => {
+            fresh.cards = Some(Vec::new());
+            fresh.edges = Some(Vec::new());
+            fresh.pin_tags = Some(Vec::new());
+            fresh.ink_strokes = Some(Vec::new());
+        }
+        StageKind::Mindmap => {
+            fresh.mindmap = Some(MindmapDoc {
+                id: format!("mm-{file_id}"),
+                title: title.clone(),
+                root: MindmapNode {
+                    id: "mm-root".into(),
+                    text: title.clone(),
+                    note: Some("核心主题根节点".into()),
+                    mastery: None,
+                    collapsed: false,
+                    image_url: None,
+                    children: Vec::new(),
+                },
+            });
+            fresh.pin_tags = Some(Vec::new());
+        }
+        StageKind::Math => {
+            fresh.math_board = Some(serde_json::json!({
+                "version": 1,
+                "title": title,
+                "objects": [],
+                "viewport": {
+                    "xMin": -6.0, "xMax": 6.0, "yMin": -4.0, "yMax": 4.0,
+                    "showGrid": true, "showAxes": true
+                }
+            }));
+        }
+        StageKind::Slide => {
+            fresh.slide_deck = Some(SlideDeck {
+                id: format!("sl-{file_id}"),
+                title: title.clone(),
+                frames: vec![SlideFrame {
+                    id: "frame-1".into(),
+                    title: title.clone(),
+                    blocks: Vec::new(),
+                    notes: None,
+                }],
+            });
+            fresh.pin_tags = Some(Vec::new());
+        }
+        StageKind::Flashcard => {
+            fresh.flashcard_deck = Some(FlashcardDeck {
+                id: format!("fc-{file_id}"),
+                title: title.clone(),
+                description: None,
+                cards: Vec::new(),
+                review_plan: Default::default(),
+            });
+        }
+        _ => {}
+    }
+    doc.stage_files.get_or_insert_with(Vec::new).push(archived);
+    // Switch the live working copy to the new blank payload atomically.
+    doc.steps.clear();
+    match kind {
+        StageKind::Canvas => {
+            doc.cards.clear();
+            doc.edges.clear();
+            doc.pin_tags.clear();
+            doc.ink_strokes.clear();
+        }
+        StageKind::Mindmap => {
+            if let Some(mm) = fresh.mindmap.clone() { doc.mindmap = mm; }
+            doc.pin_tags.clear();
+        }
+        StageKind::Math => doc.math_board = fresh.math_board.clone(),
+        StageKind::Slide => {
+            if let Some(deck) = fresh.slide_deck.clone() { doc.slide_deck = deck; }
+            doc.pin_tags.clear();
+        }
+        StageKind::Flashcard => doc.flashcard_deck = fresh.flashcard_deck.clone(),
+        _ => {}
+    }
+    doc.stage_file_active_ids.get_or_insert_with(Default::default).insert(key.to_string(), file_id.clone());
+    doc.stage_file_active_names.get_or_insert_with(Default::default).insert(key.to_string(), file_name.clone());
+    if let Some(histories) = doc.step_histories.as_mut() { histories.remove(key); }
+    if let Some(sess) = doc.sessions.iter_mut().find(|s| s.id == sid) {
+        if let Some(Value::Object(view)) = sess.view_state.as_mut() {
+            view.insert("stepMode".into(), Value::Bool(false));
+            view.insert("activeStepIndex".into(), Value::from(0));
+            view.insert("focusTargetCardId".into(), Value::Null);
+            view.insert("focusPose".into(), Value::String("idle".into()));
+            view.insert("focusBubble".into(), Value::Null);
+            view.insert("lessonCompleted".into(), Value::Bool(false));
+            view.insert("lessonNextSuggestions".into(), Value::Array(vec![]));
+        }
+    }
+    doc.revision += 1;
+    doc.sync_active_session_stage();
+    let snapshot_doc = doc.clone();
+    drop(doc);
+    {
+        let mut focus = ctx.current_focus.write().await;
+        *focus = FocusState {
+            narration_beats: Vec::new(), target_card_id: None, pose: CompanionPose::Idle,
+            bubble: None, highlighted_edge_id: None, handover: false,
+        };
+    }
+    ctx.cards_inserted_this_step.store(0, Ordering::SeqCst);
+    ctx.nodes_inserted_this_step.store(0, Ordering::SeqCst);
+    *ctx.new_mindmap_node_this_step.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    Ok(DispatchOutput::step(
+        format!(
+            "已为不同主题创建并切换到独立空白 `{key}` 文件《{file_name}》（fileId `{file_id}`）。旧文件及其内容/Step 已完整归档，未复用也未覆盖；后续所有写操作只作用于这个新文件。只需继续同一主题时才可 study_file_select 回旧文件；另一个新主题请再次 study_file_create。"
+        ),
+        Some(StudyUiEffect::CanvasMutated { document: snapshot_doc, focus_target_id: None }),
+    ))
+}
+
 pub(super) async fn handover_control(
     args: &Value,
     ctx: &StudyToolContext,

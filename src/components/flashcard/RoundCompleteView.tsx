@@ -1,6 +1,7 @@
 import { CalendarCheck2, PartyPopper, RotateCcw } from 'lucide-react';
 import type { FlashcardDeck } from '@/types/models';
 import { InlineMath } from '@/components/MathMarkdown';
+import { useCountUp } from '@/utils/motion';
 
 interface RoundCompleteViewProps {
   deck: FlashcardDeck;
@@ -20,8 +21,31 @@ export function RoundCompleteView({
   onOpenPlan,
   onRestart,
 }: RoundCompleteViewProps) {
+  const shownCardCount = Math.round(useCountUp(cardCount, 600));
+  const shownSlashed = Math.round(useCountUp(slashedCount, 600));
+  const shownMissed = Math.round(useCountUp(missedCount, 600));
+  const confettiColors = [
+    'var(--md-sys-color-primary)',
+    'var(--md-sys-color-tertiary)',
+    'var(--md-sys-color-mastery)',
+    'var(--md-sys-color-on-primary-container)',
+  ];
   return (
-    <div className="max-w-xl mx-auto py-8 text-center space-y-5 animate-fade-in-up">
+    <div className="max-w-xl mx-auto py-8 text-center space-y-5 animate-jj-text-in relative">
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+        {Array.from({ length: 24 }, (_, index) => (
+          <span
+            key={index}
+            className="jj-confetti-piece"
+            style={{
+              left: `${(index * 37) % 100}%`,
+              animationDelay: `${(index % 8) * 55}ms`,
+              backgroundColor: confettiColors[index % confettiColors.length],
+              rotate: `${index * 23}deg`,
+            }}
+          />
+        ))}
+      </div>
       <div className="relative inline-flex flex-col items-center">
         <img
           src="/sprites/celebrating.png"
@@ -50,19 +74,19 @@ export function RoundCompleteView({
         <div className="p-3.5 rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)]">
           <div className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">本轮完成</div>
           <div className="text-xl font-bold text-[var(--md-sys-color-primary)] mt-0.5 tabular-nums">
-            {cardCount} 词
+            {shownCardCount} 词
           </div>
         </div>
         <div className="p-3.5 rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)]">
           <div className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">斩词秒过</div>
           <div className="text-xl font-bold text-emerald-400 mt-0.5 tabular-nums">
-            {slashedCount} 词
+            {shownSlashed} 词
           </div>
         </div>
         <div className="p-3.5 rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)]">
           <div className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">错词攻克</div>
           <div className="text-xl font-bold text-amber-400 mt-0.5 tabular-nums">
-            {missedCount} 词
+            {shownMissed} 词
           </div>
         </div>
       </div>

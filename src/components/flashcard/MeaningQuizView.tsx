@@ -132,11 +132,11 @@ export function MeaningQuizView({
               type="button"
               disabled={pickedOption !== null}
               onClick={() => onPickMeaning(choice)}
-              className={`text-left p-4 rounded-2xl border transition-all flex items-start gap-3 ${
+              className={`text-left p-4 rounded-2xl border transition-[border-color,background-color,box-shadow] flex items-start gap-3 ${
                 pickedOption !== null && isAnswer
-                  ? 'border-emerald-500 bg-emerald-500/15 shadow-md'
+                  ? 'border-emerald-500 bg-emerald-500/15 shadow-md animate-jj-correct-pop'
                   : pickedOption !== null && isPicked && !isAnswer
-                    ? 'border-red-500 bg-red-500/15'
+                    ? 'border-red-500 bg-red-500/15 animate-jj-shake'
                     : 'border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] hover:bg-[var(--md-sys-color-surface-container)] hover:border-[var(--md-sys-color-primary)]/60'
               }`}
             >
@@ -153,7 +153,7 @@ export function MeaningQuizView({
 
       {/* Feedback & Next Button */}
       {pickedOption !== null && (
-        <div className="p-4 rounded-2xl bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] space-y-2.5 animate-fade-in-up">
+        <div className="p-4 rounded-2xl bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] space-y-2.5 animate-jj-text-in">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-sm font-semibold">
               {pickedOption.trim() === activeCard.meaning.trim() ? (

@@ -35,24 +35,26 @@ export const SlideCompanionSprite: React.FC<SlideCompanionSpriteProps> = ({
 
   return (
     <div
-      style={{ left: bx, top: by }}
+      style={{ left: 0, top: 0, translate: `${bx}px ${by}px` }}
       onClick={(e) => {
         e.stopPropagation();
         onClick();
       }}
       title={title}
-      className="no-print absolute z-40 pointer-events-auto cursor-pointer transition-all duration-500 ease-out flex flex-col items-center"
+      className="jj-slide-companion no-print absolute z-40 pointer-events-auto cursor-pointer flex flex-col items-center"
     >
       <div className="relative">
         {focusedBlock && (
           <span className="absolute -left-5 top-8 w-5 h-5 rounded-full bg-jj-cobalt ring-4 ring-jj-sky/60 animate-ping opacity-60 pointer-events-none" />
         )}
-        <img
-          src={`/sprites/${poseName}.png`}
-          alt={alt}
-          className={`w-[175px] h-[175px] object-contain ${SHADOW_CLASSES.slideSprite} animate-companion-float select-none`}
-          draggable={false}
-        />
+        <span key={poseName} className="animate-jj-pose inline-flex">
+          <img
+            src={`/sprites/${poseName}.png`}
+            alt={alt}
+            className={`w-[175px] h-[175px] object-contain ${SHADOW_CLASSES.slideSprite} animate-companion-float select-none`}
+            draggable={false}
+          />
+        </span>
       </div>
     </div>
   );

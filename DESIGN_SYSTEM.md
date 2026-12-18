@@ -95,3 +95,14 @@
 - **不进入文本选择的部分**：按钮/标签页/菜单项与快捷键提示、徽标、拖拽柄与缩放控制点、装饰性鲸鱼精灵、状态栏数字、Toast、滚动条、遮罩及控件文字属于界面 chrome（外层可 `select-none`）；ECharts 是 Canvas 位图，图内文字不是 DOM 文本，不能拖选（可复制其原始 chart JSON/代码围栏，Mermaid 已渲染标签则可选）。编辑态输入控件仍遵循上一条。
 - **选区右键「问小鲸鱼」**：不创建画布便签/不调用 `askRegionAndPin`，而是把「引用选中文字 + 问题」发往当前所在会话：① 主页/管家视图走当前管家线程，默认即「教务处」；② 普通教学会话（未进入 Step 讲解）发到该会话主对话；③ Step 模式发到当前隐藏追问分支；若仍站在主线 Step 上则由 `sendStepFollowup` 先创建分支，绝不覆盖主线回合。区域框选 OCR/画板便签仍保留独立 `askRegionAndPin`，不要与选区提问混用。
 - **实现归属**：`src/utils/clipboard.ts` 统一异步 Clipboard + `execCommand('copy')` 降级（失败返回 false 由菜单提示，不静默假报成功）；`src/components/contextmenu/useAppContextMenuController.ts` 的 `routeQuestionToCurrentConversation` 是选区提问唯一路由入口。新增可选正文时复用 `.prose-math` 或列入 `index.css` 的选择契约并在本表说明。
+
+## 10. 动效系统（2.0.0-alpha.1，源自 UI_MOTION_SUGGESTIONS）
+
+- **时长令牌**：`:root` 的 `--motion-jj-instant/fast/base/medium/slow/camera` 分别覆盖按压、小反馈、常规进场、抽屉/翻转、焦点跟随与相机节奏；组件不再散落临时 duration。缓动为 `--ease-jj-out/standard/decel/accel`：进场用 out/decel，退场用 accel，连续布局用 standard。默认状态动效模块 `src/utils/motion.ts` 中的 `usePresence(open, exitMs)` 保留离场 DOM，`data-state=open|closed` 驱动进出场；`useCountUp` 以 rAF 到终值。
+- **属性与分层**：全局 button/input 过渡放在 `@layer base`，覆盖 `scale/translate/rotate` 独立属性，不覆盖组件 `transition-colors`/`transition-shadow`；按压用 `scale` 而非 `transform: scale`，入场动画目标也优先 `translate/scale`，不和 React Flow 的 transform 定位冲突。状态揭示 `.ui-collapse-grid[data-open]` 以 grid 行高过渡；纯装饰动画 `aria-hidden`。
+- **核心关键帧**：`uiPopIn/uiPopOut`（浮层/弹窗/Toast）、`jjTextIn`（新消息/讲稿页只进场一次，按消息 id diff，不重播历史）、`jjPageNext/Prev`（方向翻页）、`jjRevealRise/Zoom/Wipe/Fade`（Slide 按 `revealOrder` + 可选 `revealEffect`）、`jjPoseSwap/JHop/JWobble`（鲸鱼换装/庆祝/提醒）、`jjCorrectPop/JShake`（答对弹起/答错抖动）、`jjArcDraw/jjBarFill`（进度环/条）、`jjNewCardIn/jjEdgeDraw`（AI 新卡高亮与连线描绘）。彩纸/庆祝最多一轮、不循环，不遮输入；闪卡正反面同时保留 DOM 以支持 `backface-hidden` 的真实 `rotate-y-180` 3D 翻转。
+- **焦点与舞台**：Sidebar/ChatDrawer 用 `jj-sidebar`/`jj-chat-drawer` 的 width/translate 过渡，桌面不挤压主区重排；MathBoard/Slide 鲸鱼用绝对定位 `left:0;top:0` + `translate` 过渡，画布/导图 ReactFlow 节点由 `.react-flow__node-companionFocus` 的 transform 过渡跟随。被折叠内容 `inert`/`aria-hidden`，遮罩不拦截离场输入。
+- **主题揭示**：`setTheme(..., origin)` 通过 `switchThemeWithReveal` 在支持 View Transition 且未减弱时从点击原点圆形 `clip-path` 揭示；不支持或减弱时同步应用主题，绝不依赖动画回调才能完成切换。主题 token 唯一来源仍为 `theme/m3Theme.ts` / `index.css` / `palette.ts`，动效不新增硬编码色，彩纸只用主题 CSS 变量。
+- **可访问性降级**：应用偏好 `jj_motion_preference` = `system|full|reduced|off`。`system` 跟随 `prefers-reduced-motion`，`full` 明确覆盖系统 reduce，`reduced/off` 设 `data-motion` 并使 CSS animation/transition 降到约 0ms、禁用 View Transition、`motionMs` 返回 0；JS 相机 duration 归零、数字直接终值。减弱模式不隐藏关键信息/完成态。
+- **截图/导出冻结**：`withMotionFrozen(async task)` 给 html 挂 `data-jj-capturing`，CSS 全局停止 animation/transition，并在 finally 移除；`domToCanvas` / `mathboardInspect` 等 DOM 捕获路径使用它，避免相机、彩纸、翻页和字体/KaTeX 入场和截图竞态。只读导出不触发新卡入场或存档写回。
+- **治理边界**：动效不引入动画库/外部字体，不替代真实 TTS/Timer 状态机；主交互必须仍可通过 DOM 与键盘完成。动效建议原稿保留在仓库根 `UI_MOTION_SUGGESTIONS.md` 供追溯；AI 多文件规则（同主题复用、不同主题新 `study_file_create`）属于教学数据不变量，详见 HANDOVER §51。

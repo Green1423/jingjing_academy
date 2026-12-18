@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { RotateCw, X } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
+import { usePresence } from '@/utils/motion';
 
 /**
  * Global retry bar: rendered in normal layout flow at the bottom of the main column,
@@ -16,21 +17,26 @@ export const RetryBanner: React.FC = () => {
     retryLastAction,
     clearRetry,
   } = useAcademyStore();
+  const bannerPresence = usePresence(Boolean(retryPrompt), 160);
+  const lastPromptRef = useRef(retryPrompt);
+  if (retryPrompt) lastPromptRef.current = retryPrompt;
+  const prompt = retryPrompt ?? lastPromptRef.current;
 
-  if (!retryPrompt) return null;
+  if (!bannerPresence.mounted || !prompt) return null;
   const disabled = retryBusy || isRunning || conciergeRunning || isTtsSpeaking;
 
   return (
+    <div data-state={bannerPresence.state} className="jj-collapse-banner no-print shrink-0 border-t border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)]">
     <div
       role="status"
       aria-live="polite"
-      className="no-print shrink-0 flex items-center gap-2.5 px-3 md:px-5 py-2 border-t border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)]"
+      className="flex items-center gap-2.5 px-3 md:px-5 py-2"
     >
       <span
         className="min-w-0 flex-1 truncate text-xs font-medium"
-        title={disabled ? '当前有任务进行中，完成后再试' : retryPrompt.label}
+        title={disabled ? '当前有任务进行中，完成后再试' : prompt.label}
       >
-        重试：{retryPrompt.label}
+        重试：{prompt.label}
       </span>
       <button
         type="button"
@@ -51,6 +57,7 @@ export const RetryBanner: React.FC = () => {
       >
         <X className="w-3.5 h-3.5" />
       </button>
+    </div>
     </div>
   );
 };

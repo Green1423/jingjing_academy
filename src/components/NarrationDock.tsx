@@ -169,7 +169,9 @@ export const NarrationDock: React.FC<NarrationDockProps> = ({
           </span>
           <div className="flex-1 min-w-0 text-jj-13 leading-relaxed">
             {hasNarration ? (
-              <InlineMath text={currentRich} className="whitespace-pre-wrap break-words" />
+              <span key={safePageIndex} className="inline animate-jj-text-in">
+                <InlineMath text={currentRich} className="whitespace-pre-wrap break-words" />
+              </span>
             ) : (
               <span className="text-[var(--md-sys-color-primary)]">
                 正在组织这段讲解...

@@ -2,6 +2,7 @@ import type { VisualInspectResult } from '@/types/models';
 import type { MathBoardSpec } from '@/types/mathboard';
 import { normalizeMathBoard, summarizeMathBoard, validateMathBoard } from '@/utils/mathboard/spec';
 import { domToCanvas } from 'modern-screenshot';
+import { withMotionFrozen } from '@/utils/motion';
 
 function splitDataUrl(dataUrl: string): string {
   return dataUrl.replace(/^data:image\/[a-z0-9.+-]+;base64,/i, '');
@@ -124,11 +125,11 @@ export async function renderMathBoardForInspect(input: unknown): Promise<VisualI
         const background = getComputedStyle(document.documentElement)
           .getPropertyValue('--md-sys-color-surface-container-lowest')
           .trim();
-        const canvas = await domToCanvas(host, {
+        const canvas = await withMotionFrozen(() => domToCanvas(host, {
           scale: 1.5,
           ...(background ? { backgroundColor: background } : {}),
           timeout: 20000,
-        });
+        }));
         dataUrl = canvas.toDataURL('image/png');
       } catch {
         dataUrl = await renderer.exportPng(1.5);

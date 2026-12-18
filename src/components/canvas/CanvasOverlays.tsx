@@ -7,6 +7,7 @@ import {
   type ResolvedScreenshotAsk,
 } from '@/components/StageMarqueeOverlay';
 import type { InkStroke } from '@/types/models';
+import { usePresence } from '@/utils/motion';
 
 interface CanvasOverlaysProps {
   containerRef: RefObject<HTMLDivElement | null>;
@@ -38,7 +39,9 @@ export const CanvasOverlays: React.FC<CanvasOverlaysProps> = ({
   resolveCanvasCapture,
   onPinCreated,
   stepMode,
-}) => (
+}) => {
+  const spotlight = usePresence(stepMode, 200);
+  return (
   <>
     {/* Reference-matched Handwriting / Highlighter / 10-Shapes / Ruler / 3-Mode Eraser Layer */}
     {(inkStrokes.length > 0 || inkConfig.activeTool !== 'pointer' || inkConfig.rulerEnabled) && (
@@ -68,9 +71,10 @@ export const CanvasOverlays: React.FC<CanvasOverlaysProps> = ({
       onPinCreated={onPinCreated}
     />
 
-    {stepMode && (
-      <div className="pointer-events-none absolute inset-0 spotlight-veil transition-opacity duration-500 z-10" />
+    {spotlight.mounted && (
+      <div data-state={spotlight.state} className="jj-spotlight pointer-events-none absolute inset-0 spotlight-veil z-10" />
     )}
 
   </>
-);
+  );
+};

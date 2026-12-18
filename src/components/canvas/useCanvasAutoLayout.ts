@@ -3,6 +3,7 @@ import type { useReactFlow } from '@xyflow/react';
 import type { AcademyStore } from '@/store/types';
 import type { CanvasCard } from '@/types/models';
 import { hasCardOverlaps } from '@/utils/canvasLayout';
+import { useReducedMotion } from '@/utils/motion';
 
 type FitView = ReturnType<typeof useReactFlow>['fitView'];
 
@@ -20,6 +21,8 @@ export function useCanvasAutoLayout({
   fitView,
   measureHeights,
 }: UseCanvasAutoLayoutParams) {
+  const reducedMotion = useReducedMotion();
+  const cameraDuration = reducedMotion ? 0 : 350;
   const lastOverlapCardCountRef = useRef<number>(cards.length);
   const settleTimersRef = useRef<number[]>([]);
   const cancelPendingTidy = useCallback(() => {
@@ -48,22 +51,22 @@ export function useCanvasAutoLayout({
           autoLayoutCanvas(measured, false);
           if (!fitted) {
             fitted = true;
-            void fitView({ padding: 0.18, duration: 350 });
+            void fitView({ padding: 0.18, duration: cameraDuration });
           }
         }
       }, delay);
       settleTimersRef.current.push(timer);
     }
-  }, [cards.length, autoLayoutCanvas, fitView, measureHeights, cancelPendingTidy]);
+  }, [cards.length, autoLayoutCanvas, fitView, measureHeights, cancelPendingTidy, cameraDuration]);
 
   const fitAllCards = useCallback(() => {
     void fitView({ padding: 0.18, duration: 350 });
-  }, [fitView]);
+  }, [fitView, cameraDuration]);
 
   const tidyCanvas = useCallback(() => {
     autoLayoutCanvas(measureHeights?.(), true);
-    window.setTimeout(() => void fitView({ padding: 0.18, duration: 350 }), 60);
-  }, [autoLayoutCanvas, fitView, measureHeights]);
+    window.setTimeout(() => void fitView({ padding: 0.18, duration: cameraDuration }), 60);
+  }, [autoLayoutCanvas, fitView, measureHeights, cameraDuration]);
 
   return { fitAllCards, tidyCanvas, cancelPendingTidy };
 }

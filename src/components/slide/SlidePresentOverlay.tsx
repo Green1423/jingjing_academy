@@ -1,5 +1,5 @@
 import React from 'react';
-import type { RefObject } from 'react';
+import { useEffect, useRef, type RefObject } from 'react';
 import { ChevronLeft, ChevronRight, StickyNote, X } from 'lucide-react';
 import type { CompanionPose, SlideBlock, SlideFrame } from '@/types/models';
 import { InlineMath } from '@/components/MathMarkdown';
@@ -37,6 +37,7 @@ interface SlidePresentOverlayProps {
   showPresentNotes: boolean;
   onTogglePresentNotes: () => void;
   onOpenChat: () => void;
+  presenceState?: 'open' | 'closed';
 }
 
 /**
@@ -67,9 +68,15 @@ export const SlidePresentOverlay: React.FC<SlidePresentOverlayProps> = ({
   showPresentNotes,
   onTogglePresentNotes,
   onOpenChat,
+  presenceState = 'open',
 }) => {
   const currentPresentCutoff =
     presentRevealIdx === 0 ? 0 : activeRevealSteps[presentRevealIdx - 1] ?? 999;
+  const previousFrameRef = useRef(safeFrameIdx);
+  const pageDirection = safeFrameIdx >= previousFrameRef.current ? 'next' : 'prev';
+  useEffect(() => {
+    previousFrameRef.current = safeFrameIdx;
+  }, [safeFrameIdx]);
 
   return (
     <div
@@ -83,7 +90,8 @@ export const SlidePresentOverlay: React.FC<SlidePresentOverlayProps> = ({
           setPresentRevealIdx(0);
         }
       }}
-      className={`fixed inset-0 z-40 bg-jj-void/98 flex flex-col items-center ${
+      data-state={presenceState}
+      className={`jj-present-overlay fixed inset-0 z-40 bg-jj-void/98 flex flex-col items-center ${
         stepMode ? 'justify-start pt-6' : 'justify-center'
       } select-none`}
     >
@@ -116,6 +124,7 @@ export const SlidePresentOverlay: React.FC<SlidePresentOverlayProps> = ({
         className="relative rounded-2xl shadow-2xl overflow-hidden border border-white/10"
       >
         <div
+          key={`${activeFrame.id}:${safeFrameIdx}`}
           style={{
             width: 1920,
             height: 1080,
@@ -124,7 +133,7 @@ export const SlidePresentOverlay: React.FC<SlidePresentOverlayProps> = ({
             backgroundColor: theme.bg,
             color: theme.text,
           }}
-          className={`${slideTheme === 'dark' ? 'slide-dark-scope' : 'slide-paper-scope'} relative`}
+          className={`${slideTheme === 'dark' ? 'slide-dark-scope' : 'slide-paper-scope'} relative ${pageDirection === 'next' ? 'animate-jj-page-next' : 'animate-jj-page-prev'}`}
         >
           {theme.accentBar && (
             <div
@@ -139,11 +148,21 @@ export const SlidePresentOverlay: React.FC<SlidePresentOverlayProps> = ({
               blk.revealOrder > currentPresentCutoff;
             if (hidden) return null;
             const isFocused = focusedBlock?.id === blk.id;
+            const revealEffect = blk.revealEffect ?? 'rise';
+            const revealClass = activeRevealSteps.length > 0 && blk.revealOrder > 0
+              ? revealEffect === 'fade'
+                ? 'animate-jj-reveal-fade'
+                : revealEffect === 'wipe'
+                  ? 'animate-jj-reveal-wipe'
+                  : revealEffect === 'zoom'
+                    ? 'animate-jj-reveal-zoom'
+                    : 'animate-jj-reveal-rise'
+              : '';
             return (
               <div
-                key={blk.id}
+                key={`${safeFrameIdx}:${blk.id}`}
                 style={slideBlockFrameStyle(blk, theme)}
-                className={`absolute rounded-3xl border transition-all duration-300 ${slideBlockPaddingClass(blk)} ${
+                className={`absolute rounded-3xl border ${revealClass} ${slideBlockPaddingClass(blk)} ${
                   isFocused && isExplainingActive ? 'ring-4 ring-jj-sky shadow-2xl z-10' : ''
                 }`}
               >

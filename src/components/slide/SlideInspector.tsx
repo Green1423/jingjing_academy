@@ -138,6 +138,40 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
               ))}
             </div>
           </div>
+          <div className="space-y-1.5">
+            <div className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">
+              揭晓动效
+            </div>
+            <div className="grid grid-cols-4 gap-1 p-1 rounded-2xl bg-[var(--md-sys-color-surface-container)]">
+              {([
+                ['rise', '上浮'],
+                ['fade', '淡入'],
+                ['wipe', '擦除'],
+                ['zoom', '缩放'],
+              ] as const).map(([effect, label]) => (
+                <button
+                  key={effect}
+                  type="button"
+                  data-testid={`slide-reveal-effect-${effect}`}
+                  aria-pressed={(selectedBlock.revealEffect ?? 'rise') === effect}
+                  onClick={() =>
+                    updateActiveFrameBlocks((bs) =>
+                      bs.map((b) =>
+                        b.id === selectedBlock.id ? { ...b, revealEffect: effect } : b,
+                      ),
+                    )
+                  }
+                  className={`py-1 rounded-xl text-jj-10-5 font-medium ${
+                    (selectedBlock.revealEffect ?? 'rise') === effect
+                      ? 'bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)]'
+                      : 'text-[var(--md-sys-color-on-surface-variant)]'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
 
           <SlideBlockContentEditor
             selectedBlock={selectedBlock}

@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect } from 'react';
+import React, { Suspense, lazy, useEffect, useRef } from 'react';
 import { AlarmClock, Play, X } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { Sidebar } from '@/components/Sidebar';
@@ -14,6 +14,7 @@ import { CreateResourceModal } from '@/components/CreateResourceModal';
 import { SocraticQuestionModal } from '@/components/SocraticQuestionModal';
 import { AppContextMenu } from '@/components/AppContextMenu';
 import { RetryBanner } from '@/components/RetryBanner';
+import { usePresence } from '@/utils/motion';
 
 const MaterialViewerModal = lazy(() =>
   import('@/components/MaterialViewerModal').then((m) => ({ default: m.MaterialViewerModal })),
@@ -34,10 +35,21 @@ export const App: React.FC = () => {
     triggerStudyScheduleNow,
     dismissDueSchedule,
   } = useAcademyStore();
+  const toastPresence = usePresence(Boolean(toastMessage), 140);
+  const lastToastRef = useRef<string | null>(null);
+  if (toastMessage) lastToastRef.current = toastMessage;
+  const visibleToast = toastMessage ?? lastToastRef.current;
 
   useEffect(() => {
     void bootstrap();
   }, [bootstrap]);
+  useEffect(() => {
+    // Warm the eight poses once so narration pose swaps never flash a blank frame.
+    for (const pose of ['explaining', 'thinking', 'caution', 'celebrating', 'idle', 'writing', 'handover', 'curious']) {
+      const image = new Image();
+      image.src = `/sprites/${pose}.png`;
+    }
+  }, []);
 
   // Poll scheduled check-ins every 30s so Study Concierge reminders fire on time
   useEffect(() => {
@@ -144,9 +156,9 @@ export const App: React.FC = () => {
         aria-atomic="true"
         className="no-print pointer-events-none fixed top-16 left-1/2 -translate-x-1/2 max-w-[90vw] z-[70]"
       >
-        {toastMessage && (
-          <div className="px-4 py-2 rounded-full bg-[var(--md-sys-color-surface-container-highest)]/95 backdrop-blur-md text-[var(--md-sys-color-on-surface)] text-xs shadow-2xl border border-[var(--md-sys-color-outline-variant)] text-center animate-fade-in-up">
-            {toastMessage}
+        {toastPresence.mounted && visibleToast && (
+          <div data-state={toastPresence.state} className="jj-toast px-4 py-2 rounded-full bg-[var(--md-sys-color-surface-container-highest)]/95 backdrop-blur-md text-[var(--md-sys-color-on-surface)] text-xs shadow-2xl border border-[var(--md-sys-color-outline-variant)] text-center">
+            {visibleToast}
           </div>
         )}
       </div>

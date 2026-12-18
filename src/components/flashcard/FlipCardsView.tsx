@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { Image as ImageIcon, RotateCcw, Trash2, Volume2 } from 'lucide-react';
 import { InlineMath, MathMarkdown } from '@/components/MathMarkdown';
 import type { AcademyStore } from '@/store/types';
@@ -34,13 +35,19 @@ export function FlipCardsView({
   onRequestImageUpload,
   onRestartRound,
 }: FlipCardsViewProps) {
+  const previousIdxRef = useRef(flipIdx);
+  const direction = flipIdx >= previousIdxRef.current ? 'next' : 'prev';
+  useEffect(() => {
+    previousIdxRef.current = flipIdx;
+  }, [flipIdx]);
   return (
     <div className="max-w-3xl mx-auto space-y-5 pb-14">
       {activeCard && (
         <div
+          key={activeCard.id}
           data-ctx-flashcard-id={activeCard.id}
           onClick={onToggleFlip}
-          className="cursor-pointer rounded-3xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] hover:border-[var(--md-sys-color-primary)]/50 p-6 min-h-[280px] flex flex-col justify-between transition-all shadow-xl"
+          className={`cursor-pointer rounded-3xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] hover:border-[var(--md-sys-color-primary)]/50 p-6 min-h-[280px] flex flex-col justify-between transition-[border-color,box-shadow] shadow-xl ${direction === 'next' ? 'animate-jj-page-next' : 'animate-jj-page-prev'}`}
         >
           <div className="flex items-center justify-between text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">
             <span>
@@ -69,54 +76,64 @@ export function FlipCardsView({
             </div>
           </div>
 
-          {!flipped ? (
-            <div className="py-4 grid grid-cols-1 sm:grid-cols-[1fr_220px] gap-5 items-center">
-              <div className="space-y-2">
-                <div className="text-3xl font-bold">
-                  <InlineMath text={activeCard.term} />
-                </div>
-                {activeCard.phonetic && (
-                  <div className="text-sm font-mono text-[var(--md-sys-color-primary)]">
-                    <InlineMath text={activeCard.phonetic} />
+          <div className="perspective-[1200px] py-4">
+            <div
+              data-flipped={flipped ? 'true' : 'false'}
+              className={`grid transform-3d transition-transform duration-[480ms] ease-jj-decel ${flipped ? 'rotate-y-180' : ''}`}
+            >
+              <div
+                aria-hidden={flipped}
+                className="[grid-area:1/1] backface-hidden grid grid-cols-1 sm:grid-cols-[1fr_220px] gap-5 items-center"
+              >
+                <div className="space-y-2">
+                  <div className="text-3xl font-bold">
+                    <InlineMath text={activeCard.term} />
                   </div>
-                )}
-                {activeCard.tags.length > 0 && (
-                  <div className="flex flex-wrap gap-1 pt-1">
-                    {activeCard.tags.map((t) => (
-                      <span
-                        key={t}
-                        className="px-2 py-0.5 rounded-full text-jj-10-5 bg-[var(--md-sys-color-surface-container)]"
-                      >
-                        #<InlineMath text={t} />
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-              <div className="h-[148px] rounded-2xl overflow-hidden border border-[var(--md-sys-color-outline-variant)]/60">
-                <FlashcardVisual card={activeCard} />
-              </div>
-            </div>
-          ) : (
-            <div className="py-3 space-y-3 text-sm">
-              <div className="text-lg font-semibold text-[var(--md-sys-color-primary)]">
-                <InlineMath text={activeCard.meaning} />
-              </div>
-              <div className="text-xs leading-relaxed">
-                <MathMarkdown content={activeCard.explanation} />
-              </div>
-              {activeCard.example && (
-                <div className="p-3 rounded-2xl bg-[var(--md-sys-color-surface-container)] text-xs space-y-1">
-                  <div className="font-medium"><InlineMath text={activeCard.example} /></div>
-                  {activeCard.exampleTranslation && (
-                    <div className="text-[var(--md-sys-color-on-surface-variant)]">
-                      <InlineMath text={activeCard.exampleTranslation} />
+                  {activeCard.phonetic && (
+                    <div className="text-sm font-mono text-[var(--md-sys-color-primary)]">
+                      <InlineMath text={activeCard.phonetic} />
+                    </div>
+                  )}
+                  {activeCard.tags.length > 0 && (
+                    <div className="flex flex-wrap gap-1 pt-1">
+                      {activeCard.tags.map((t) => (
+                        <span
+                          key={t}
+                          className="px-2 py-0.5 rounded-full text-jj-10-5 bg-[var(--md-sys-color-surface-container)]"
+                        >
+                          #<InlineMath text={t} />
+                        </span>
+                      ))}
                     </div>
                   )}
                 </div>
-              )}
+                <div className="h-[148px] rounded-2xl overflow-hidden border border-[var(--md-sys-color-outline-variant)]/60">
+                  <FlashcardVisual card={activeCard} />
+                </div>
+              </div>
+              <div
+                aria-hidden={!flipped}
+                className="[grid-area:1/1] backface-hidden rotate-y-180 space-y-3 text-sm py-2"
+              >
+                <div className="text-lg font-semibold text-[var(--md-sys-color-primary)]">
+                  <InlineMath text={activeCard.meaning} />
+                </div>
+                <div className="text-xs leading-relaxed">
+                  <MathMarkdown content={activeCard.explanation} />
+                </div>
+                {activeCard.example && (
+                  <div className="p-3 rounded-2xl bg-[var(--md-sys-color-surface-container)] text-xs space-y-1">
+                    <div className="font-medium"><InlineMath text={activeCard.example} /></div>
+                    {activeCard.exampleTranslation && (
+                      <div className="text-[var(--md-sys-color-on-surface-variant)]">
+                        <InlineMath text={activeCard.exampleTranslation} />
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
-          )}
+          </div>
 
           <div
             onClick={(e) => e.stopPropagation()}

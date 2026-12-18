@@ -36,6 +36,7 @@ export interface BuildCanvasNodesParams {
   setExpandedPinId: (id: string | null) => void;
   setChatDrawerOpen: (open: boolean) => void;
   onResizeCard: (id: string, width: number, height: number) => void;
+  freshCardIds: ReadonlySet<string>;
 }
 
 /**
@@ -65,6 +66,7 @@ export function buildCanvasNodes(params: BuildCanvasNodesParams): Node[] {
     setExpandedPinId,
     setChatDrawerOpen,
     onResizeCard,
+    freshCardIds,
   } = params;
 
   const cardNodes: StudyFlowNode[] = doc.cards.map((card) => ({
@@ -79,6 +81,7 @@ export function buildCanvasNodes(params: BuildCanvasNodesParams): Node[] {
       isSearchMatch: searchMatches.has(card.id),
       stepMode,
       paperTheme: doc.paperTheme,
+      isFresh: freshCardIds.has(card.id),
       onSelect: setSelectedCardId,
       onEdit: setEditingCardId,
       onToggleDigestion: toggleCardDigestion,
@@ -142,6 +145,7 @@ export function buildCanvasNodes(params: BuildCanvasNodesParams): Node[] {
 export function buildCanvasEdges(
   doc: Pick<CanvasDocument, 'cards' | 'edges' | 'paperTheme'>,
   selectedEdgeId: string | null,
+  freshEdgeIds: ReadonlySet<string> = new Set(),
 ): Edge[] {
   const byId = new Map(doc.cards.map((c) => [c.id, c]));
   return doc.edges.map((e) => {
@@ -156,6 +160,7 @@ export function buildCanvasEdges(
       sourceHandle: handles?.sourceHandle,
       targetHandle: handles?.targetHandle,
       type: 'smoothstep',
+      className: freshEdgeIds.has(e.id) ? 'jj-new-edge' : undefined,
       pathOptions: { borderRadius: 20 },
       label: e.label ?? undefined,
       animated: e.animated || e.highlighted || isSel,

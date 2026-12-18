@@ -92,6 +92,7 @@ impl TeachingMode {
                 "open_teaching_stage",
                 "exam_create_paper",
                 "study_file_select",
+                "study_file_create",
                 "notebook_update_overview",
                 "markdown_note_upsert",
                 "notebook_read_state",
@@ -112,6 +113,7 @@ impl TeachingMode {
                 "open_teaching_stage",
                 "exam_create_paper",
                 "study_file_select",
+                "study_file_create",
                 "canvas_upsert_card",
                 "canvas_connect",
                 "stage_read_canvas",
@@ -138,6 +140,7 @@ impl TeachingMode {
                 "open_teaching_stage",
                 "exam_create_paper",
                 "study_file_select",
+                "study_file_create",
                 "mindmap_upsert_node",
                 "mindmap_move_node",
                 "mindmap_delete_node",
@@ -162,6 +165,7 @@ impl TeachingMode {
                 "open_teaching_stage",
                 "exam_create_paper",
                 "study_file_select",
+                "study_file_create",
                 "slide_create_deck",
                 "slide_upsert_block",
                 "slide_set_frame_notes",
@@ -188,6 +192,7 @@ impl TeachingMode {
                 "open_teaching_stage",
                 "exam_create_paper",
                 "study_file_select",
+                "study_file_create",
                 "mathboard_read",
                 "mathboard_upsert",
                 "mathboard_remove",
@@ -205,6 +210,7 @@ impl TeachingMode {
                 "open_teaching_stage",
                 "exam_create_paper",
                 "study_file_select",
+                "study_file_create",
                 "canvas_upsert_card",
                 "stage_read_canvas",
                 "notebook_read_state",
@@ -225,6 +231,7 @@ impl TeachingMode {
                 "open_teaching_stage",
                 "exam_create_paper",
                 "study_file_select",
+                "study_file_create",
                 "canvas_upsert_card",
                 "canvas_connect",
                 "stage_read_canvas",
@@ -247,6 +254,7 @@ impl TeachingMode {
             Self::ExamMode => &[
                 "open_teaching_stage",
                 "study_file_select",
+                "study_file_create",
                 "exam_create_paper",
                 "exam_grade_submission",
                 "stage_read_exam",
@@ -263,6 +271,7 @@ impl TeachingMode {
                 "open_teaching_stage",
                 "exam_create_paper",
                 "study_file_select",
+                "study_file_create",
                 "flashcard_create_deck",
                 "flashcard_upsert_card",
                 "stage_read_flashcards",
@@ -969,6 +978,9 @@ pub struct SlideBlock {
     /// 0 = immediate, 1..N = revealed at Step k
     #[serde(default)]
     pub reveal_order: u32,
+    /// Optional presentation reveal choreography: fade | rise | wipe | zoom.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reveal_effect: Option<String>,
     /// Optional font scale multiplier (e.g. 0.85, 1.0, 1.2)
     #[serde(default)]
     pub font_scale: Option<f32>,

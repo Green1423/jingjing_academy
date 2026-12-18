@@ -114,8 +114,8 @@ export function SpellingQuizView({
           <div
             className={`p-3.5 rounded-2xl text-xs space-y-1.5 ${
               spellChecked === 'correct'
-                ? 'bg-emerald-500/15 border border-emerald-500/40 text-emerald-300'
-                : 'bg-red-500/15 border border-red-500/40 text-red-300'
+                ? 'bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 animate-jj-correct-pop'
+                : 'bg-red-500/15 border border-red-500/40 text-red-300 animate-jj-shake'
             }`}
           >
             <div className="font-semibold">
@@ -131,7 +131,8 @@ export function SpellingQuizView({
                   return (
                     <span
                       key={idx}
-                      className={match ? 'text-emerald-300' : 'text-red-300 underline'}
+                      style={{ animationDelay: `${idx * 20}ms` }}
+                      className={`inline-block animate-jj-text-in ${match ? 'text-emerald-300' : 'text-red-300 underline'}`}
                     >
                       {ch}
                     </span>

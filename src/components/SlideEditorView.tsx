@@ -27,6 +27,7 @@ import { SlideFrameStrip } from '@/components/slide/SlideFrameStrip';
 import { SlideStage } from '@/components/slide/SlideStage';
 import { SlideInspector } from '@/components/slide/SlideInspector';
 import { SlidePresentOverlay } from '@/components/slide/SlidePresentOverlay';
+import { usePresence } from '@/utils/motion';
 import {
   createSlideChartBlock,
   createSlideFlowchartBlock,
@@ -94,6 +95,7 @@ export const SlideEditorView: React.FC = () => {
   const [chartBuilderOpen, setChartBuilderOpen] = useState(false);
   const manualExitPresentRef = useRef(false);
   const isExplainingActive = stepMode;
+  const presentPresence = usePresence(presenting, 140);
 
   const stageHostRef = useRef<HTMLDivElement>(null);
   const stageBoxRef = useRef<HTMLDivElement>(null);
@@ -466,8 +468,9 @@ export const SlideEditorView: React.FC = () => {
       )}
 
       {/* Fullscreen Presentation Playback Overlay (auto-launched during Slide explanation!) */}
-      {presenting && activeFrame && (
+      {presentPresence.mounted && activeFrame && (
         <SlidePresentOverlay
+          presenceState={presentPresence.state}
           presentHostRef={presentHostRef}
           frames={frames}
           activeFrame={activeFrame}

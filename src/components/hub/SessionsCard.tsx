@@ -53,7 +53,7 @@ export function SessionsCard({
           <p className="opacity-75">在下方「教务处」输入框布置讲解/转化任务，或点击左侧重点课程开启</p>
         </div>
       ) : (
-        <div className="space-y-2 max-h-[420px] overflow-y-auto pr-0.5">
+        <div className="ui-stagger space-y-2 max-h-[420px] overflow-y-auto pr-0.5">
           {sessions.map((sess) => {
             const badge = stageBadge(sess.activeStage);
             const lastMsg = sess.messages[sess.messages.length - 1]?.text ?? '';

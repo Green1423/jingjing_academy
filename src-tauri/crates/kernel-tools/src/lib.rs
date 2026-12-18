@@ -320,6 +320,7 @@ impl ToolEngine {
             "notebook_update_overview" => dispatch_notebook::update_overview(args, ctx).await,
             "open_teaching_stage" => dispatch_stage::open_teaching_stage(args, ctx).await,
             "study_file_select" => dispatch_stage::study_file_select(args, ctx).await,
+            "study_file_create" => dispatch_stage::study_file_create(args, ctx).await,
             "canvas_upsert_card" => dispatch_canvas::upsert_card(args, ctx).await,
             "markdown_note_upsert" => dispatch_canvas::markdown_note_upsert(args, ctx).await,
             "mathboard_read" => dispatch_mathboard::mathboard_read(args, ctx).await,
@@ -2487,6 +2488,81 @@ mod tests {
             .await;
         assert!(blocked.is_error);
         assert!(blocked.content.contains("PREFETCH_BLOCKED"));
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
+    async fn study_file_create_isolates_different_topics_and_archives_every_old_file() {
+        let tmp = std::env::temp_dir().join(format!("jj_file_create_{}", uuid::Uuid::new_v4()));
+        let ctx = test_ctx(&tmp, false);
+        {
+            let mut doc = ctx.document.write().await;
+            let mut sess = lightweight_session("sess-new-topic");
+            sess.active_stage = StageKind::Canvas;
+            sess.teaching_mode = TeachingMode::CanvasStep;
+            sess.view_state = Some(serde_json::json!({ "stepMode": true, "activeStepIndex": 3 }));
+            doc.sessions = vec![sess];
+            doc.active_session_id = Some("sess-new-topic".into());
+            doc.cards = vec![CanvasCard {
+                id: "old-card".into(), kind: CardKind::Note, title: "线性代数旧主题".into(),
+                x: 0.0, y: 0.0, width: 320.0, height: 180.0, markdown: "旧内容".into(),
+                digestion: DigestionState::Internalized, source_anchor: None, step_badge: None,
+                revealed: true, manual_height: false, locked_preview: false, ref_doc_id: None,
+            }];
+            doc.edges = vec![];
+            doc.pin_tags = vec![];
+            doc.ink_strokes = vec![];
+            doc.steps = vec![];
+            doc.stage_file_active_ids = Some(std::collections::BTreeMap::from([("canvas".into(), "old-topic".into())]));
+            doc.stage_file_active_names = Some(std::collections::BTreeMap::from([("canvas".into(), "线性代数.canvas".into())]));
+            doc.stage_files = Some(vec![]);
+            doc.sync_active_session_stage();
+        }
+        let engine = ToolEngine::default();
+        for mode in [TeachingMode::CanvasStep, TeachingMode::MindmapStep, TeachingMode::SlideStep, TeachingMode::MathStep, TeachingMode::FlashcardMode] {
+            assert!(mode.allowed_tools().contains(&"study_file_create"));
+            assert!(engine.schemas_for_mode(mode).iter().any(|s| s.name == "study_file_create"));
+        }
+        let out = engine.execute_one_allowed(
+            "tc-create-prob", "study_file_create", r#"{"title":"概率论入门"}"#, &ctx, TeachingMode::CanvasStep,
+        ).await;
+        assert!(!out.is_error, "{}", out.content);
+        assert!(out.content.contains("未复用") && out.content.contains("概率论入门.canvas"));
+        assert!(matches!(out.ui_effect, Some(StudyUiEffect::CanvasMutated { .. })));
+        let first_id;
+        {
+            let doc = ctx.document.read().await;
+            assert!(doc.cards.is_empty(), "new independent file starts blank, not cloned from unrelated topic");
+            first_id = doc.stage_file_active_ids.as_ref().unwrap().get("canvas").cloned().unwrap();
+            assert!(first_id.starts_with("sf-ai-"));
+            assert_ne!(first_id, "old-topic");
+            assert_eq!(doc.stage_file_active_names.as_ref().unwrap().get("canvas").map(String::as_str), Some("概率论入门.canvas"));
+            let archive = doc.stage_files.as_ref().unwrap();
+            assert_eq!(archive.len(), 1);
+            assert_eq!(archive[0].id, "old-topic");
+            assert_eq!(archive[0].file_name, "线性代数.canvas");
+            assert_eq!(archive[0].cards.as_ref().unwrap()[0].title, "线性代数旧主题");
+            let stage = doc.sessions[0].stage_data.as_ref().unwrap();
+            assert_eq!(stage.stage_file_active_ids.as_ref().unwrap().get("canvas"), Some(&first_id));
+            assert_eq!(doc.sessions[0].view_state.as_ref().and_then(|v| v.get("stepMode")).and_then(Value::as_bool), Some(false));
+        }
+        let out2 = engine.execute_one_allowed(
+            "tc-create-trig", "study_file_create", r#"{"title":"三角函数"}"#, &ctx, TeachingMode::CanvasStep,
+        ).await;
+        assert!(!out2.is_error, "{}", out2.content);
+        let doc = ctx.document.read().await;
+        let second_id = doc.stage_file_active_ids.as_ref().unwrap().get("canvas").cloned().unwrap();
+        assert_ne!(second_id, first_id);
+        assert!(doc.cards.is_empty());
+        let archive = doc.stage_files.as_ref().unwrap();
+        assert_eq!(archive.len(), 2, "each new topic archives prior file, never overwrites it");
+        assert!(archive.iter().any(|f| f.id == first_id && f.file_name == "概率论入门.canvas"));
+        assert!(archive.iter().any(|f| f.id == "old-topic" && f.cards.as_ref().is_some_and(|c| c.len() == 1)));
+        let prefetch_ctx = test_ctx(&tmp.join("prefetch-create"), true);
+        let prefetch = engine.execute_one_allowed(
+            "tc-create-prefetch", "study_file_create", r#"{"title":"预取中禁止"}"#, &prefetch_ctx, TeachingMode::CanvasStep,
+        ).await;
+        assert!(prefetch.is_error && prefetch.content.contains("PREFETCH_BLOCKED"));
         let _ = std::fs::remove_dir_all(tmp);
     }
 

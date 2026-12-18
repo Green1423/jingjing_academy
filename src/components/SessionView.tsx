@@ -18,6 +18,8 @@ import {
   Wrench,
 } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
+import { ThinkingDots } from '@/components/ui/ThinkingDots';
+import { useFreshIds } from '@/utils/motion';
 import { ChatDrawer } from '@/components/ChatDrawer';
 import { StageFooter } from '@/components/StageFooter';
 import { StepAutoController } from '@/components/StepAutoController';
@@ -120,6 +122,7 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind }> = ({ activeStage }
   const branchPickerEmpty = isStepFollowupMode && activeBranchParent === null;
   const displayedItems = branchPickerEmpty ? EMPTY_CHAT_ITEMS : chatItems;
   const timelineRowIds = timelineToolRowIds(displayedItems);
+  const freshMessageIds = useFreshIds(displayedItems.map((item) => item.id));
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const autoFollowRef = useRef(true);
@@ -343,7 +346,7 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind }> = ({ activeStage }
                 key={item.id}
                 data-ctx-msg-id={item.id}
                 data-ctx-msg-text={item.text}
-                className="space-y-2.5"
+                className={`space-y-2.5 ${freshMessageIds.has(item.id) ? 'animate-jj-text-in' : ''}`}
               >
                 {displayEntries.map((entry, entryIdx) => {
                   if (entry.kind === 'reasoning') {
@@ -384,11 +387,14 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind }> = ({ activeStage }
                             <ChevronRight className="w-3.5 h-3.5" />
                           )}
                         </button>
-                        {open && (
-                          <div className="mt-2 pl-3 border-l-2 border-[var(--md-sys-color-outline-variant)] text-jj-12-5 leading-relaxed text-[var(--md-sys-color-on-surface-variant)] whitespace-pre-wrap">
+                        <div
+                          data-open={open}
+                          className={`ui-collapse-grid mt-2 text-jj-12-5 leading-relaxed text-[var(--md-sys-color-on-surface-variant)] whitespace-pre-wrap ${open ? '' : 'pointer-events-none'}`}
+                        >
+                          <div className="pl-3 border-l-2 border-[var(--md-sys-color-outline-variant)]">
                             <InlineMath text={entry.text} className="whitespace-pre-wrap" />
                           </div>
-                        )}
+                        </div>
                       </div>
                     );
                   }
@@ -400,6 +406,7 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind }> = ({ activeStage }
                         className="text-jj-14 leading-relaxed text-[var(--md-sys-color-on-surface)]"
                       >
                         <MathMarkdown content={entry.text} />
+                        {isRunning && item.id === streamingAssistantId && <span className="jj-stream-cursor" aria-hidden="true">▍</span>}
                       </div>
                     );
                   }
@@ -519,11 +526,7 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind }> = ({ activeStage }
               />
               <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] text-xs text-[var(--md-sys-color-primary)]">
                 <span>Thinking</span>
-                <span className="inline-flex gap-0.5">
-                  <span className="w-1 h-1 rounded-full bg-current animate-bounce [animation-delay:-0.25s]" />
-                  <span className="w-1 h-1 rounded-full bg-current animate-bounce [animation-delay:-0.12s]" />
-                  <span className="w-1 h-1 rounded-full bg-current animate-bounce" />
-                </span>
+                <ThinkingDots />
               </span>
             </div>
           )}

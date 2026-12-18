@@ -168,6 +168,7 @@ pub fn build_sample_transformer_notebook() -> CanvasDocument {
                         width: 1760.0,
                         height: 110.0,
                         reveal_order: 0,
+                        reveal_effect: None,
                         font_scale: None,
                         content: SlideBlockContent::Text {
                             markdown: "# 多头注意力：并行捕获不同子空间特征".into(),
@@ -180,6 +181,7 @@ pub fn build_sample_transformer_notebook() -> CanvasDocument {
                         width: 840.0,
                         height: 760.0,
                         reveal_order: 1,
+                        reveal_effect: None,
                         font_scale: None,
                         content: SlideBlockContent::Text {
                             markdown: "### 核心数学表达\n\n$$\\text{MultiHead}(Q,K,V) = \\text{Concat}(\\text{head}_1, \\dots, \\text{head}_h)W^O$$\n\n- 每个头独立投影到低维空间 $d_k = d_{\\text{model}} / h$\n- 并行计算 Scaled Dot-Product Attention\n- 保留局部句法与全局语义的互补表征".into(),
@@ -192,6 +194,7 @@ pub fn build_sample_transformer_notebook() -> CanvasDocument {
                         width: 860.0,
                         height: 360.0,
                         reveal_order: 2,
+                        reveal_effect: None,
                         font_scale: None,
                         content: SlideBlockContent::Table {
                             headers: vec!["维度".into(), "单头注意力".into(), "多头注意力 (h=8)".into()],
@@ -209,6 +212,7 @@ pub fn build_sample_transformer_notebook() -> CanvasDocument {
                         width: 860.0,
                         height: 360.0,
                         reveal_order: 3,
+                        reveal_effect: None,
                         font_scale: None,
                         content: SlideBlockContent::Callout {
                             title: "为什么需要最后的 W^O 矩阵？".into(),
@@ -230,6 +234,7 @@ pub fn build_sample_transformer_notebook() -> CanvasDocument {
                         width: 1760.0,
                         height: 400.0,
                         reveal_order: 1,
+                        reveal_effect: None,
                         font_scale: None,
                         content: SlideBlockContent::Text {
                             markdown: "# 为什么是 $\\sqrt{d_k}$ 而不是 $d_k$？\n\n假设 $q_i, k_i$ 独立且均值 0、方差 1，则点积方差为：\n\n$$\\text{Var}(q \\cdot k) = \\sum_{i=1}^{d_k} \\text{Var}(q_i k_i) = d_k$$\n\n因为 $\\text{Var}(X/c) = \\text{Var}(X)/c^2$，令 $c = \\sqrt{d_k}$ 恰好把方差拉回 $1$！".into(),

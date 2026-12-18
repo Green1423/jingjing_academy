@@ -8,6 +8,7 @@ export interface StudyNodeData extends Record<string, unknown> {
   isSearchMatch: boolean;
   stepMode: boolean;
   paperTheme: PaperTheme;
+  isFresh: boolean;
   onSelect: (id: string) => void;
   onEdit: (id: string) => void;
   onToggleDigestion: (id: string) => void;

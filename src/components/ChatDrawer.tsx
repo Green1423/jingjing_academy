@@ -8,6 +8,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
+import { useFreshIds, usePresence } from '@/utils/motion';
 import { InlineMath, MathMarkdown } from '@/components/MathMarkdown';
 import { UnifiedComposer } from '@/components/UnifiedComposer';
 import { SwarmPanel } from '@/components/SwarmPanel';
@@ -48,6 +49,7 @@ export const ChatDrawer: React.FC = () => {
     sendStepFollowup,
     doc,
   } = useAcademyStore();
+  const drawerPresence = usePresence(chatDrawerOpen, 160);
 
   const [input, setInput] = useState('');
   const [expandedReasoning, setExpandedReasoning] = useState<Record<string, boolean>>({});
@@ -58,6 +60,7 @@ export const ChatDrawer: React.FC = () => {
   const branchPickerEmpty = isStepFollowupMode && activeBranchParent === null;
   const displayedItems = branchPickerEmpty ? EMPTY_CHAT_ITEMS : chatItems;
   const timelineRowIds = timelineToolRowIds(displayedItems);
+  const freshMessageIds = useFreshIds(displayedItems.map((item) => item.id));
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const autoFollowRef = useRef(true);
@@ -124,7 +127,7 @@ export const ChatDrawer: React.FC = () => {
     };
   }, [displayedItems, chatDrawerOpen, isThinking]);
 
-  if (!chatDrawerOpen) {
+  if (!drawerPresence.mounted) {
     // The top-bar drawer button is the only drawer toggle (desktop). Do not add
     // a second vertical handle here: Step follow-up opening is merged there.
     return null;
@@ -143,7 +146,12 @@ export const ChatDrawer: React.FC = () => {
   };
 
   return (
-    <aside className="no-print fixed inset-0 z-50 md:static md:w-[370px] md:z-30 shrink-0 h-full flex flex-col bg-[var(--md-sys-color-surface-container-low)] md:border-l border-[var(--md-sys-color-outline-variant)] shadow-2xl relative">
+    <aside
+      data-state={drawerPresence.state}
+      aria-hidden={drawerPresence.state === 'closed' ? true : undefined}
+      inert={drawerPresence.state === 'closed' ? true : undefined}
+      className="jj-chat-drawer no-print fixed inset-0 z-50 md:static md:z-30 shrink-0 h-full flex flex-col bg-[var(--md-sys-color-surface-container-low)] md:border-l border-[var(--md-sys-color-outline-variant)] shadow-2xl relative"
+    >
       {/* Drawer Header */}
       <div className="h-12 px-4 flex items-center justify-between border-b border-[var(--md-sys-color-outline-variant)]">
         <div className="flex items-center gap-2 min-w-0">
@@ -284,7 +292,7 @@ export const ChatDrawer: React.FC = () => {
               key={item.id}
               data-ctx-msg-id={item.id}
               data-ctx-msg-text={item.text}
-              className="space-y-1.5"
+              className={`space-y-1.5 ${freshMessageIds.has(item.id) ? 'animate-jj-text-in' : ''}`}
             >
               {displayEntries.map((entry, entryIdx) => {
                 if (entry.kind === 'reasoning') {
@@ -316,6 +324,7 @@ export const ChatDrawer: React.FC = () => {
                       className="px-1 text-[var(--md-sys-color-on-surface)]"
                     >
                       <MathMarkdown content={entry.text} />
+                      {isRunning && item.id === streamingAssistantId && <span className="jj-stream-cursor" aria-hidden="true">▍</span>}
                     </div>
                   );
                 }

@@ -155,6 +155,7 @@ impl VaultStore {
                         width: 1728.0,
                         height: 240.0,
                         reveal_order: 0,
+                        reveal_effect: None,
                         font_scale: None,
                         content: SlideBlockContent::Text {
                             markdown: format!("# {}\n\n在左侧或画布中向 AI 提问，分步生成本页内容。", title.trim()),
