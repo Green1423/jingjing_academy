@@ -189,8 +189,19 @@ export const StepAutoController: React.FC = () => {
         !handoverActive &&
         !isCompletedNow,
     );
+    // At the final committed Step there is no next turn to trigger, but the
+    // learner still expects Auto-play to walk through the whole last script.
+    // Keep the same timed page progression (or real TTS pages) and stop after
+    // the final page instead of clearing the countdown immediately.
+    const shouldPlayFinalNarration = Boolean(
+      autoAdvanceStep &&
+        !autoCompleteSteps &&
+        slideAutoAdvanceAllowed &&
+        !handoverActive &&
+        isCompletedNow,
+    );
 
-    if (!shouldSpeak && !shouldAutoAdvance) {
+    if (!shouldSpeak && !shouldAutoAdvance && !shouldPlayFinalNarration) {
       setAutoAdvanceCountdownSec(null);
       useAcademyStore.getState().setAutoAdvanceNarrationPage(null);
       return;
@@ -239,7 +250,7 @@ export const StepAutoController: React.FC = () => {
     };
 
     const startTextCountdown = (totalMs: number, syncVisiblePages = true) => {
-      if (cancelled || !shouldAutoAdvance) return;
+      if (cancelled || (!shouldAutoAdvance && !shouldPlayFinalNarration)) return;
       if (!syncVisiblePages) {
         useAcademyStore.getState().setAutoAdvanceNarrationPage(null);
       }
@@ -288,7 +299,8 @@ export const StepAutoController: React.FC = () => {
           window.clearInterval(countdownTimer);
           countdownTimer = null;
         }
-        triggerNextStep();
+        setAutoAdvanceCountdownSec(null);
+        if (shouldAutoAdvance) triggerNextStep();
       }, totalMs);
     };
 
@@ -307,19 +319,21 @@ export const StepAutoController: React.FC = () => {
           }
         }
         if (cancelled) return;
-        if (shouldAutoAdvance) {
+        if (shouldAutoAdvance || shouldPlayFinalNarration) {
           if (playedNaturally) {
-            // Brief natural breathing pause after TTS finishes, then advance
-            startTextCountdown(1200, false);
+            // Real TTS walked the real pages. At a non-final Step take a brief
+            // breathing pause then advance; at the final Step simply finish.
+            if (shouldAutoAdvance) startTextCountdown(1200, false);
           } else {
-            // TTS failed/unavailable -> gracefully fall back to text-duration estimation
+            // TTS failed/unavailable -> gracefully fall back to timed visible
+            // page turns; final Step completes pages without triggering a turn.
             startTextCountdown(estimateNarrationMs(plainNarration));
           }
         }
         return;
       }
 
-      if (shouldAutoAdvance) {
+      if (shouldAutoAdvance || shouldPlayFinalNarration) {
         startTextCountdown(estimateNarrationMs(plainNarration));
       }
     };

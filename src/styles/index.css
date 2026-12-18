@@ -800,6 +800,7 @@ textarea,
 .jj-thinking-dot:nth-child(3) { animation-delay: 240ms; }
 .jj-slide-companion { transition: translate var(--motion-jj-slow) var(--ease-jj-decel); }
 .jj-math-companion { transition: translate var(--motion-jj-slow) var(--ease-jj-decel); }
+.jj-math-sidebar { transition: width var(--motion-jj-base) var(--ease-jj-decel); }
 .jj-present-overlay[data-state='open'] { animation: jjFadeIn 200ms var(--ease-jj-out) both; }
 .jj-present-overlay[data-state='closed'] { animation: jjFadeOut 140ms var(--ease-jj-accel) both; pointer-events: none; }
 .jj-present-overlay[data-state='open'] > div:nth-of-type(2) { animation: jjZoomIn 200ms var(--ease-jj-out) both; }

@@ -302,7 +302,8 @@ export const SidebarRail3D: FC<{
   tab: SidebarTab;
   onTab: (tab: SidebarTab) => void;
   objectCount: number;
-}> = ({ tab, onTab, objectCount }) => {
+  collapsed?: boolean;
+}> = ({ tab, onTab, objectCount, collapsed = false }) => {
   const tabClass = (active: boolean) =>
     `w-full flex flex-col items-center justify-center gap-1 py-2.5 rounded-2xl text-jj-10 font-medium leading-none transition-colors ${
       active
@@ -323,6 +324,7 @@ export const SidebarRail3D: FC<{
         data-testid="mb3d-tab-algebra"
         data-mb-side-tab="algebra"
         aria-selected={tab === 'algebra'}
+        aria-expanded={!collapsed}
         title="代数区：查看全部 3D 对象的公式与点"
         onClick={() => onTab('algebra')}
         className={tabClass(tab === 'algebra')}
@@ -345,6 +347,7 @@ export const SidebarRail3D: FC<{
         data-testid="mb3d-tab-tools"
         data-mb-side-tab="tools"
         aria-selected={tab === 'tools'}
+        aria-expanded={!collapsed}
         title="工具：基本立体、函数曲面、场景"
         onClick={() => onTab('tools')}
         className={tabClass(tab === 'tools')}

@@ -1,5 +1,5 @@
 import React, { useId, useRef, useState } from 'react';
-import { Plus } from 'lucide-react';
+import { Plus, X } from 'lucide-react';
 
 export type MathBoardAlgebraSubmitResult =
   | { ok: true; message?: string }
@@ -20,6 +20,12 @@ export interface MathBoardAlgebraInputProps {
   ariaLabel?: string;
   submitTitle?: string;
   emptyError?: string;
+  /** Initial draft for edit mode. Remount (key) when editing another object. */
+  initialValue?: string;
+  submitLabel?: string;
+  autoFocus?: boolean;
+  /** Present in edit mode: Esc or the cancel button leaves without saving. */
+  onCancel?: () => void;
 }
 
 const DEFAULT_PLACEHOLDER = '输入函数/方程/向量/点，如 y=a*x^2+b、v=(a,b)、P=(1,2)';
@@ -40,8 +46,12 @@ export function MathBoardAlgebraInput({
   ariaLabel = DEFAULT_ARIA_LABEL,
   submitTitle = DEFAULT_SUBMIT_TITLE,
   emptyError = DEFAULT_EMPTY_ERROR,
+  initialValue = '',
+  submitLabel = '添加',
+  autoFocus = false,
+  onCancel,
 }: MathBoardAlgebraInputProps): React.JSX.Element {
-  const [draft, setDraft] = useState('');
+  const [draft, setDraft] = useState(initialValue);
   const [error, setError] = useState('');
   const inputRef = useRef<HTMLInputElement | null>(null);
   const errorId = useId();
@@ -88,11 +98,16 @@ export function MathBoardAlgebraInput({
           onKeyDown={(event) => {
             if (event.key === 'Escape') {
               event.stopPropagation();
+              if (onCancel) {
+                onCancel();
+                return;
+              }
               setDraft('');
               setError('');
             }
           }}
           placeholder={placeholder}
+          autoFocus={autoFocus}
           aria-label={ariaLabel}
           aria-invalid={error ? true : undefined}
           aria-describedby={error ? errorId : undefined}
@@ -111,8 +126,20 @@ export function MathBoardAlgebraInput({
           className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-jj-11 font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90 transition-opacity"
         >
           <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-          <span>添加</span>
+          <span>{submitLabel}</span>
         </button>
+        {onCancel && (
+          <button
+            type="button"
+            data-testid={`${testIdPrefix}-cancel`}
+            onClick={onCancel}
+            title="取消编辑（Esc）"
+            aria-label="取消编辑原始表达式"
+            className="shrink-0 inline-flex items-center justify-center p-1.5 rounded-xl text-[var(--md-sys-color-on-surface-variant)] bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] transition-colors"
+          >
+            <X className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+        )}
       </div>
       {error && (
         <p

@@ -15,7 +15,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { MathBoardColor, MathBoardSpec } from '@/types/mathboard';
-import { mathBoardObjectEquation, mathBoardObjectMeta } from '@/utils/mathboard/algebra';
+import { mathBoardObjectEquation, mathBoardObjectMeta, mathBoardObjectOriginalExpression } from '@/utils/mathboard/algebra';
 
 export interface MathBoardContextMenuData {
   clientX: number;
@@ -38,6 +38,7 @@ export interface MathBoardContextMenuProps {
   snapEnabled: boolean;
   onClose: () => void;
   onEditObject: (id: string) => void;
+  onEditExpression: (id: string) => void;
   onSetObjectColor: (id: string, color: MathBoardColor) => void;
   onToggleHidden: (id: string) => void;
   onDelete: (id: string) => void;
@@ -71,6 +72,7 @@ export const MathBoardContextMenu: React.FC<MathBoardContextMenuProps> = ({
   snapEnabled,
   onClose,
   onEditObject,
+  onEditExpression,
   onSetObjectColor,
   onToggleHidden,
   onDelete,
@@ -89,6 +91,7 @@ export const MathBoardContextMenu: React.FC<MathBoardContextMenuProps> = ({
     ? spec.objects.find((item) => item.id === menu.objectId) ?? null
     : null;
   const isObjectMenu = Boolean(object);
+  const canEditExpression = Boolean(object && mathBoardObjectOriginalExpression(object, spec));
 
   useLayoutEffect(() => {
     const el = menuRef.current;
@@ -176,6 +179,18 @@ export const MathBoardContextMenu: React.FC<MathBoardContextMenuProps> = ({
         )}
       </div>
       <div className="my-1 h-px bg-[var(--md-sys-color-outline-variant)]" />
+      <button
+        type="button"
+        role="menuitem"
+        data-testid="mb-context-edit-expression"
+        disabled={!canEditExpression}
+        title={canEditExpression ? '修改此对象在代数区中的原始表达式' : '派生几何对象没有独立的代数原始表达式，请编辑它引用的对象'}
+        onClick={run(() => onEditExpression(object.id))}
+        className={MENU_ITEM_CLASS}
+      >
+        <Sigma className="w-3.5 h-3.5 shrink-0 text-[var(--md-sys-color-primary)]" />
+        <span>编辑原始表达式</span>
+      </button>
       <button
         type="button"
         role="menuitem"

@@ -530,8 +530,18 @@ export class MathBoardEngine implements MathBoardHandle {
     if (this.destroyed) return;
     const nextKey = this.computeStructuralKey(spec);
     if (nextKey !== this.structuralKey) {
+      // AI tools often replace objects AND the requested viewport in one call.
+      // That is a structural rebuild; keep the incoming viewport instead of
+      // silently preserving the previous board camera (which discarded AI
+      // ranges and could feed a stale non-square range back to the store).
+      const requestedViewport =
+        !sameRanges(spec.viewport, this.spec.viewport) ||
+        spec.viewport.showGrid !== this.spec.viewport.showGrid ||
+        spec.viewport.showAxes !== this.spec.viewport.showAxes
+          ? spec.viewport
+          : null;
       this.spec = spec;
-      const materializedSliderDefaults = this.rebuild();
+      const materializedSliderDefaults = this.rebuild(requestedViewport);
       if (materializedSliderDefaults || !sameRanges(spec.viewport, this.spec.viewport)) {
         this.opts.onChange?.(this.spec);
       }
@@ -928,10 +938,11 @@ export class MathBoardEngine implements MathBoardHandle {
     });
   }
 
-  private rebuild(): boolean {
+  private rebuild(preferredViewport: MathBoardViewport | null = null): boolean {
     if (this.destroyed) return false;
     let preserved: MathBoardViewport | null = null;
-    if (this.board) preserved = viewportFromBoard(this.board, this.spec.viewport);
+    if (this.board) preserved = preferredViewport ?? viewportFromBoard(this.board, this.spec.viewport);
+    else if (preferredViewport) preserved = preferredViewport;
     this.boardEl.querySelectorAll('svg').forEach((n) => n.remove());
     this.freeBoard();
     this.structuralKey = this.computeStructuralKey(this.spec);

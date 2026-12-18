@@ -83,7 +83,20 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
     const onChangeRef = useRef(onChange);
     onChangeRef.current = onChange;
     const [selectedId, setSelectedId] = useState<string | null>(null);
-    const [tab, setTab] = useState<SidebarTab>('algebra');
+  const [tab, setTab] = useState<SidebarTab>('algebra');
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const showSidebarTab = useCallback((next: SidebarTab) => {
+    setTab(next);
+    setSidebarCollapsed(false);
+  }, []);
+  const handleRailTab = useCallback((next: SidebarTab) => {
+    if (next === tab) {
+      setSidebarCollapsed((collapsed) => !collapsed);
+      return;
+    }
+    setTab(next);
+    setSidebarCollapsed(false);
+  }, [tab]);
 
     // Adopt controlled scenes coming from the parent.
     useEffect(() => {
@@ -259,7 +272,7 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
       resetView,
       zoomBy,
       selectObject: (objectId: string | null) => setSelectedId(objectId),
-      setTab: (next: SidebarTab) => setTab(next),
+      setTab: (next: SidebarTab) => showSidebarTab(next),
       getCanvasHandle: () => canvasRef.current,
     }), [exportSvgString, resetView, zoomBy]);
 
@@ -277,12 +290,13 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
       >
         <div className="flex min-h-0 flex-1 flex-col gap-3 p-3 md:p-4 lg:flex-row">
           <aside
-            className="flex h-[340px] shrink-0 overflow-hidden rounded-3xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] shadow-sm lg:h-auto lg:w-[356px] xl:w-[372px]"
+            className={`jj-math-sidebar flex shrink-0 overflow-hidden rounded-3xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] shadow-sm ${sidebarCollapsed ? 'h-auto w-[58px] lg:h-auto lg:w-[58px]' : 'h-[340px] w-full lg:h-auto lg:w-[356px] xl:w-[372px]'}`}
             data-testid="mb3d-sidebar"
+            data-collapsed={sidebarCollapsed ? 'true' : 'false'}
             aria-label="3D 工作区侧边栏"
           >
-            <SidebarRail3D tab={tab} onTab={setTab} objectCount={scene.objects.length} />
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="mb3d-sidebar-content">
+            <SidebarRail3D tab={tab} onTab={handleRailTab} collapsed={sidebarCollapsed} objectCount={scene.objects.length} />
+            {!sidebarCollapsed && <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="mb3d-sidebar-content">
               {tab === 'algebra' ? (
                 <AlgebraPanel
                   scene={scene}
@@ -303,7 +317,7 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
                   canClear={!isEmpty}
                 />
               )}
-            </div>
+            </div>}
           </aside>
 
           <section

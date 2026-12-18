@@ -181,6 +181,9 @@ pub struct StudyToolContext {
     pub swarm_tx: Option<mpsc::Sender<SwarmUpdateEvent>>,
     pub cards_inserted_this_step: Arc<AtomicUsize>,
     pub nodes_inserted_this_step: Arc<AtomicUsize>,
+    /// Successful `commit_step` calls in THIS model turn. A batch/model that
+    /// repeats `commit_step` must never append the same Step twice.
+    pub step_commits_this_turn: Arc<AtomicUsize>,
     /// The id of the single mindmap node inserted during this turn. A
     /// mindmap commit_step is accepted only when stage_point_and_say anchored
     /// this exact id, so a Step cannot silently bundle several nodes and only
@@ -402,6 +405,7 @@ mod tests {
             swarm_tx: None,
             cards_inserted_this_step: Arc::new(AtomicUsize::new(0)),
             nodes_inserted_this_step: Arc::new(AtomicUsize::new(0)),
+            step_commits_this_turn: Arc::new(AtomicUsize::new(0)),
             new_mindmap_node_this_step: Arc::new(std::sync::Mutex::new(None)),
             prefetch,
         }
@@ -611,6 +615,7 @@ mod tests {
             swarm_tx: None,
             cards_inserted_this_step: Arc::new(AtomicUsize::new(0)),
             nodes_inserted_this_step: Arc::new(AtomicUsize::new(0)),
+            step_commits_this_turn: Arc::new(AtomicUsize::new(0)),
             new_mindmap_node_this_step: Arc::new(std::sync::Mutex::new(None)),
             prefetch: false,
         };
@@ -633,6 +638,7 @@ mod tests {
 
         let focus = ctx.current_focus.read().await;
         assert_eq!(focus.pose, CompanionPose::Celebrating);
+        drop(focus);
 
         match outcome.ui_effect {
             Some(StudyUiEffect::StepCommitted { snapshot }) => {
@@ -641,6 +647,30 @@ mod tests {
             }
             other => panic!("expected StepCommitted effect, got {other:?}"),
         }
+
+        // Same model turn repeating commit_step (same or different summary)
+        // must be a no-op: no second Step, no second UI effect, focus intact.
+        let duplicate = engine
+            .execute_one(
+                "tc-final-duplicate",
+                "commit_step",
+                r#"{"summary":"重复提交不得追加","bubble":"重复讲稿不得覆盖原讲稿。","isFinal":false}"#,
+                &ctx,
+            )
+            .await;
+        assert!(!duplicate.is_error);
+        assert!(duplicate.concludes_turn);
+        assert!(duplicate.ui_effect.is_none());
+        assert!(duplicate.content.contains("重复提交已拦截"));
+        assert_eq!(ctx.document.read().await.steps.len(), 1);
+        assert_eq!(ctx.document.read().await.steps[0].summary, "一节收束总结");
+        let focus_after_duplicate = ctx.current_focus.read().await;
+        assert_eq!(focus_after_duplicate.pose, CompanionPose::Celebrating);
+        assert!(focus_after_duplicate
+            .bubble
+            .as_deref()
+            .is_some_and(|bubble| bubble.contains("本节核心公式")));
+        drop(focus_after_duplicate);
 
         let _ = std::fs::remove_dir_all(tmp);
     }
@@ -784,6 +814,7 @@ mod tests {
             swarm_tx: None,
             cards_inserted_this_step: Arc::new(AtomicUsize::new(0)),
             nodes_inserted_this_step: Arc::new(AtomicUsize::new(0)),
+            step_commits_this_turn: Arc::new(AtomicUsize::new(0)),
             new_mindmap_node_this_step: Arc::new(std::sync::Mutex::new(None)),
             prefetch: false,
         };
@@ -841,6 +872,7 @@ mod tests {
             swarm_tx: None,
             cards_inserted_this_step: Arc::new(AtomicUsize::new(0)),
             nodes_inserted_this_step: Arc::new(AtomicUsize::new(0)),
+            step_commits_this_turn: Arc::new(AtomicUsize::new(0)),
             new_mindmap_node_this_step: Arc::new(std::sync::Mutex::new(None)),
             prefetch: false,
         };
@@ -2017,6 +2049,9 @@ mod tests {
 
         // Next step: one more node may be added, and its snapshot includes both
         // nodes while Step 1 keeps its own earlier tree.
+        // This fixture reuses one StudyToolContext to stand in for a new model
+        // turn; production constructs a fresh context with a zeroed sentinel.
+        ctx.step_commits_this_turn.store(0, std::sync::atomic::Ordering::SeqCst);
         let b = engine
             .execute_one(
                 "tc-mm-step-b",

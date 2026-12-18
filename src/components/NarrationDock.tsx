@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Square, Volume2 } from 'lucide-react';
+import { Sparkles, Square, Volume2 } from 'lucide-react';
 import { AskUserCard } from '@/components/AskUserCard';
 import { InlineMath } from '@/components/MathMarkdown';
 import { useAcademyStore } from '@/store/useAcademyStore';
@@ -16,6 +16,10 @@ interface NarrationDockProps {
   isThinking: boolean;
   pending?: boolean;
   className?: string;
+  /** Completed Step opened the continuation-topic chooser in this dock. */
+  extensionOpen?: boolean;
+  extensionSuggestions?: string[];
+  onSelectExtension?: (suggestion: string) => void;
 }
 
 /**
@@ -28,6 +32,9 @@ export const NarrationDock: React.FC<NarrationDockProps> = ({
   isThinking,
   pending = false,
   className = '',
+  extensionOpen = false,
+  extensionSuggestions = [],
+  onSelectExtension,
 }) => {
   const speakNarration = useAcademyStore((s) => s.speakNarration);
   const prepareNarrationBeats = useAcademyStore((s) => s.prepareNarrationBeats);
@@ -136,7 +143,8 @@ export const NarrationDock: React.FC<NarrationDockProps> = ({
     }
   };
 
-  if (!pending && !isThinking && !hasNarration) return null;
+  const showExtensionTopics = extensionOpen && extensionSuggestions.length > 0 && Boolean(onSelectExtension);
+  if (!pending && !isThinking && !hasNarration && !showExtensionTopics) return null;
 
   return (
     <div
@@ -176,6 +184,25 @@ export const NarrationDock: React.FC<NarrationDockProps> = ({
               <span className="text-[var(--md-sys-color-primary)]">
                 正在组织这段讲解...
               </span>
+            )}
+            {showExtensionTopics && (
+              <div
+                data-testid="narration-extension-suggestions"
+                className="mt-2.5 flex flex-wrap items-center gap-1.5"
+              >
+                {extensionSuggestions.map((suggestion, index) => (
+                  <button
+                    key={`${index}:${suggestion}`}
+                    type="button"
+                    data-testid="narration-extension-suggestion"
+                    onClick={() => onSelectExtension?.(suggestion)}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[var(--md-sys-color-primary)]/35 bg-[var(--md-sys-color-primary-container)] px-3 py-1.5 text-jj-11-5 font-medium text-[var(--md-sys-color-on-primary-container)] shadow-sm transition-colors hover:bg-[var(--md-sys-color-primary)] hover:text-[var(--md-sys-color-on-primary)]"
+                  >
+                    <Sparkles className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    <span>继续延伸：{suggestion}</span>
+                  </button>
+                ))}
+              </div>
             )}
             {pages.length > 1 && (
               <div className="mt-1.5 flex items-center justify-end gap-1.5 text-jj-10 text-[var(--md-sys-color-on-surface-variant)]">

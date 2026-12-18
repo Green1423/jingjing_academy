@@ -88,6 +88,11 @@ fn ensure_math_board(doc: &mut CanvasDocument) -> &mut Map<String, Value> {
 }
 
 fn validate_viewport_fields(viewport: &Map<String, Value>) -> Result<(), ToolError> {
+    if viewport.contains_key("keepaspectratio") || viewport.contains_key("keepAspectRatio") {
+        return Err(ToolError::InvalidArgs(
+            "`viewport.keepaspectratio` 不能由工具修改：等比例坐标轴由画板引擎始终开启。请只传 xMin/xMax/yMin/yMax/showGrid/showAxes；引擎会自动把范围扩展为等比例单位长度。".into(),
+        ));
+    }
     for key in ["xMin", "xMax", "yMin", "yMax"] {
         if let Some(value) = viewport.get(key) {
             if !value.as_f64().is_some_and(f64::is_finite) {
@@ -102,6 +107,18 @@ fn validate_viewport_fields(viewport: &Map<String, Value>) -> Result<(), ToolErr
             if !value.is_boolean() {
                 return Err(ToolError::InvalidArgs(format!(
                     "`viewport.{key}` 必须是布尔值 true/false"
+                )));
+            }
+        }
+    }
+    for (min_key, max_key) in [("xMin", "xMax"), ("yMin", "yMax")] {
+        if let (Some(min), Some(max)) = (
+            viewport.get(min_key).and_then(Value::as_f64),
+            viewport.get(max_key).and_then(Value::as_f64),
+        ) {
+            if !(min.is_finite() && max.is_finite()) || max - min <= 1e-6 || max.abs() >= 1e7 || min.abs() >= 1e7 {
+                return Err(ToolError::InvalidArgs(format!(
+                    "`viewport.{min_key}` 必须小于 `{max_key}`，且两端在 ±1e7 内（跨度至少 1e-6）"
                 )));
             }
         }
@@ -649,6 +666,7 @@ mod tests {
             swarm_tx: None,
             cards_inserted_this_step: Arc::new(AtomicUsize::new(0)),
             nodes_inserted_this_step: Arc::new(AtomicUsize::new(0)),
+            step_commits_this_turn: Arc::new(AtomicUsize::new(0)),
             new_mindmap_node_this_step: Arc::new(std::sync::Mutex::new(None)),
             prefetch: false,
         }
@@ -1065,7 +1083,7 @@ mod tests {
         let ctx = test_ctx(&tmp);
         let engine = ToolEngine::default();
         let rev0 = ctx.document.read().await.revision;
-        let cases: [(&str, &str); 11] = [
+        let cases: [(&str, &str); 14] = [
             ("{}", "objects"),
             (r#"{"objects":"nope"}"#, "数组"),
             (r#"{"objects":[]}"#, "replace: true"),
@@ -1082,6 +1100,18 @@ mod tests {
             (
                 r#"{"objects":[{"id":"p1","kind":"point"}],"viewport":{"xMin":"zero"}}"#,
                 "viewport.xMin",
+            ),
+            (
+                r#"{"objects":[{"id":"p1","kind":"point"}],"viewport":{"keepaspectratio":false}}"#,
+                "keepaspectratio",
+            ),
+            (
+                r#"{"objects":[{"id":"p1","kind":"point"}],"viewport":{"xMin":10,"xMax":10}}"#,
+                "xMin",
+            ),
+            (
+                r#"{"objects":[{"id":"p1","kind":"point"}],"viewport":{"yMin":9,"yMax":-2}}"#,
+                "yMin",
             ),
         ];
         for (idx, (args, needle)) in cases.iter().enumerate() {

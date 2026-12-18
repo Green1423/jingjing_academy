@@ -264,6 +264,39 @@ export function mathBoardObjectEquation(obj: MathBoardObject, spec: MathBoardSpe
   }
 }
 
+/**
+ * Defining expression shown when the learner edits an object's original
+ * formula from the algebra list. It deliberately keeps the stored defining
+ * expressions (point x/y, function rhs, slider value / circle equation)
+ * instead of rounded display coordinates. Derived constructions have no
+ * independent defining expression and return null.
+ */
+export function mathBoardObjectOriginalExpression(
+  obj: MathBoardObject,
+  spec: MathBoardSpec,
+): string | null {
+  switch (obj.kind) {
+    case 'point': {
+      if (obj.construct || obj.helper) return null;
+      const name = obj.label?.trim() || 'P';
+      return `${name} = (${String(obj.x ?? '0')}, ${String(obj.y ?? '0')})`;
+    }
+    case 'function': {
+      const raw = obj.label?.trim() || 'f';
+      const name = raw.replace(/\(x\)\s*$/i, '');
+      return `${name}(x) = ${obj.expr}`;
+    }
+    case 'slider':
+      return `${obj.name} = ${obj.value}`;
+    case 'circle': {
+      const equation = circleEquation(obj, spec, scopeOf(spec));
+      return equation?.eq ?? null;
+    }
+    default:
+      return null;
+  }
+}
+
 /** Secondary definition / range line shown under the equation. */
 export function mathBoardObjectMeta(obj: MathBoardObject, spec: MathBoardSpec): string {
   const scope = scopeOf(spec);

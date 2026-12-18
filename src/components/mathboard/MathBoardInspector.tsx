@@ -22,6 +22,7 @@ import {
   groupMathBoardObjects,
   mathBoardObjectEquation,
   mathBoardObjectMeta,
+  mathBoardObjectOriginalExpression,
 } from '@/utils/mathboard/algebra';
 import { MathBoardAlgebraInput } from './MathBoardAlgebraInput';
 import { AlgebraObjectRow } from './AlgebraObjectRow';
@@ -42,12 +43,19 @@ export interface InspectorProps {
   onReplace: (next: MathBoardObject) => void;
   onDelete: (id: string) => void;
   onAddEquation: (raw: string) => { ok: true; message?: string } | { ok: false; error: string };
+  /** Edit an existing object's original expression in place. */
+  onEditExpression?: (id: string, raw: string) => { ok: true; message?: string } | { ok: false; error: string };
+  /** Request from a row double-click or the context menu to open edit mode. */
+  expressionEditRequest?: { id: string; nonce: number } | null;
+  onEditExpressionDone?: () => void;
+  onBeginEditExpression?: (id: string) => void;
   onOpenConstruct: () => void;
   onClose?: () => void;
 }
 
 export const Inspector: React.FC<InspectorProps> = ({
-  spec, selectedId, warnings, issues, onSelect, onReplace, onDelete, onAddEquation, onOpenConstruct, onClose,
+  spec, selectedId, warnings, issues, onSelect, onReplace, onDelete, onAddEquation, onEditExpression,
+  expressionEditRequest, onEditExpressionDone, onBeginEditExpression, onOpenConstruct, onClose,
 }) => {
   const obj = spec.objects.find((o) => o.id === selectedId) ?? null;
   const visibleObjectCount = spec.objects.filter(
@@ -55,6 +63,11 @@ export const Inspector: React.FC<InspectorProps> = ({
   ).length;
   const [fnError, setFnError] = useState<string | null>(null);
   useEffect(() => { setFnError(null); }, [selectedId]);
+  const editTarget = expressionEditRequest
+    ? spec.objects.find((o) => o.id === expressionEditRequest.id) ?? null
+    : null;
+  const editOriginal = editTarget ? mathBoardObjectOriginalExpression(editTarget, spec) : null;
+  const expressionEditing = Boolean(editTarget && editOriginal && onEditExpression);
 
   const numberCommit = (raw: string, apply: (n: number) => void) => {
     if (raw.trim() === '') return;
@@ -336,7 +349,38 @@ export const Inspector: React.FC<InspectorProps> = ({
       </div>
 
       <div className="px-2.5 pt-2 shrink-0" data-testid="mb-equation-composer">
-        <MathBoardAlgebraInput onSubmit={onAddEquation} />
+        {expressionEditing && editTarget && editOriginal && onEditExpression ? (
+          <div data-testid="mb-expression-editor" data-edit-object-id={editTarget.id} className="space-y-1 pb-2">
+            <div className="flex items-center justify-between gap-2 px-0.5">
+              <span className="text-jj-10-5 font-semibold text-[var(--md-sys-color-primary)]">
+                编辑原始表达式 · {MATHBOARD_KIND_LABELS[editTarget.kind]}
+              </span>
+              <span className="text-jj-9-5 text-[var(--md-sys-color-on-surface-variant)] truncate max-w-[120px]" title={editTarget.id}>
+                {editTarget.label?.trim() || editTarget.id}
+              </span>
+            </div>
+            <MathBoardAlgebraInput
+              key={`${editTarget.id}:${expressionEditRequest?.nonce ?? 0}`}
+              testIdPrefix="mb-expression"
+              inputName="mathboard-expression-edit"
+              initialValue={editOriginal}
+              autoFocus
+              submitLabel="保存"
+              submitTitle="保存修改后的原始表达式（Enter）"
+              placeholder="输入完整原始表达式"
+              ariaLabel={`编辑 ${editTarget.label?.trim() || editTarget.id} 的原始表达式`}
+              emptyError="保存失败，请检查输入的原始表达式"
+              onCancel={onEditExpressionDone}
+              onSubmit={(raw) => {
+                const result = onEditExpression(editTarget.id, raw);
+                if (result.ok) onEditExpressionDone?.();
+                return result;
+              }}
+            />
+          </div>
+        ) : (
+          <MathBoardAlgebraInput onSubmit={onAddEquation} />
+        )}
       </div>
 
       {(warnings.length > 0 || issues.length > 0) && (
@@ -385,6 +429,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                     eyePressedWhenHidden={false}
                     onCycleColor={() => onReplace({ ...o, color: nextColor })}
                     onSelect={() => onSelect(o.id)}
+                    onDoubleClick={onBeginEditExpression ? () => onBeginEditExpression(o.id) : undefined}
                     onToggleHidden={() => onReplace({ ...o, hidden: !o.hidden })}
                     swatch={<span className={`w-3 h-3 rounded-full ${COLOR_DOT_CLASS[currentColor]}`} />}
                     title={(

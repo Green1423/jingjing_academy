@@ -106,3 +106,10 @@
 - **可访问性降级**：应用偏好 `jj_motion_preference` = `system|full|reduced|off`。`system` 跟随 `prefers-reduced-motion`，`full` 明确覆盖系统 reduce，`reduced/off` 设 `data-motion` 并使 CSS animation/transition 降到约 0ms、禁用 View Transition、`motionMs` 返回 0；JS 相机 duration 归零、数字直接终值。减弱模式不隐藏关键信息/完成态。
 - **截图/导出冻结**：`withMotionFrozen(async task)` 给 html 挂 `data-jj-capturing`，CSS 全局停止 animation/transition，并在 finally 移除；`domToCanvas` / `mathboardInspect` 等 DOM 捕获路径使用它，避免相机、彩纸、翻页和字体/KaTeX 入场和截图竞态。只读导出不触发新卡入场或存档写回。
 - **治理边界**：动效不引入动画库/外部字体，不替代真实 TTS/Timer 状态机；主交互必须仍可通过 DOM 与键盘完成。动效建议原稿保留在仓库根 `UI_MOTION_SUGGESTIONS.md` 供追溯；AI 多文件规则（同主题复用、不同主题新 `study_file_create`）属于教学数据不变量，详见 HANDOVER §51。
+
+## 11. 完成态继续延伸与数学画板编辑交互（2.0.0-alpha.3）
+
+- **完成态默认**：`StepControlBar` 不再在顶栏外堆叠三枚建议 chip，也不显示不可交互的绿色完成对勾。已完成时右侧使用带文字与图标的「继续延伸」按钮（`data-testid=step-continue-extension`，`aria-expanded` 表示展开），退出 X、自动朗读开关保持原位；点击后底栏仍为同一张圆角 M3 面板，不新增浮层遮挡输入或讲稿。
+- **延伸主题选择**：进入后三枚主题按钮在 `NarrationDock` 的讲稿内容区显示，沿用主色容器 chip 与轻量图标；同时 `StepControlBar` 左侧 Step 编号/连接线全部隐藏，只保留带左箭头的「返回」（`step-extension-back`）。返回/再次点击继续延伸收起并恢复原 Step 进度；选择主题发送后收起。该状态是 `StageFooter` 局部瞬态，不写回 Step、viewState、localStorage；Step/会话/完成态变化自动清理。
+- **代数区原始表达式**：双击代数区对象或右键画布对象选择「编辑原始表达式」，焦点进入顶部编辑器（`mb-expression-input`），带入未经四舍五入的定义式。保存原位更新目标 id、颜色/标签/样式尽量保留，新增依赖参数与圆心点与目标同一撤销批次；非法输入 `role=alert` 中文错误并保留草稿。Esc/取消不改数据；派生点/线/多边形等只有引用/构造关系，不提供假输入。
+- **侧栏与坐标网格**：2D/3D 代数区/工具标签用 `aria-expanded` 表达内容栏状态，二次点击已选标签收起为 58px 轨道，再点展开；宽度过渡继承全局动效与 reduced 归零。数学坐标始终等比例单位（x/y 轴各自刻度间隔可不同但像素/单位一致），不把 `keepaspectratio` 暴露给 AI 工具覆盖。

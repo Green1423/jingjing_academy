@@ -34,6 +34,8 @@ export interface AlgebraObjectRowProps {
   badges?: React.ReactNode;
   onCycleColor: () => void;
   onSelect: () => void;
+  /** Double-click the equation/name to edit its defining expression. */
+  onDoubleClick?: () => void;
   onToggleHidden: () => void;
   /** 2D has no per-row delete; 3D exposes it here. */
   onDelete?: () => void;
@@ -51,7 +53,7 @@ export interface AlgebraObjectRowProps {
  */
 export const AlgebraObjectRow: React.FC<AlgebraObjectRowProps> = ({
   active, hidden = false, name, colorLabel, colorTitle, swatch, icon, title, subtitle, badges,
-  onCycleColor, onSelect, onToggleHidden, onDelete, eyePressedWhenHidden = true,
+  onCycleColor, onSelect, onDoubleClick, onToggleHidden, onDelete, eyePressedWhenHidden = true,
   testIds, dataAttributes, compact = false,
 }) => (
   <div
@@ -83,6 +85,7 @@ export const AlgebraObjectRow: React.FC<AlgebraObjectRowProps> = ({
       title="选中并在画板上高亮此对象"
       aria-label={`选中 ${name}`}
       onClick={onSelect}
+      onDoubleClick={onDoubleClick}
       className="min-w-0 flex-1 py-0.5 text-left"
     >
       <span className="flex min-w-0 items-start gap-1.5">

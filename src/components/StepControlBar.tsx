@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  ArrowLeft,
   ArrowRight,
   Check,
   FastForward,
@@ -37,9 +38,18 @@ import { sessionTurnKey } from '@/store/documentHelpers';
 interface StepControlBarProps {
   /** Render inside the shared bottom footer instead of floating absolutely. */
   embedded?: boolean;
+  /** Completed Step: the learner opened the continuation-topic chooser. */
+  extensionOpen?: boolean;
+  onOpenExtension?: () => void;
+  onCloseExtension?: () => void;
 }
 
-export const StepControlBar: React.FC<StepControlBarProps> = ({ embedded = false }) => {
+export const StepControlBar: React.FC<StepControlBarProps> = ({
+  embedded = false,
+  extensionOpen = false,
+  onOpenExtension,
+  onCloseExtension,
+}) => {
   const {
     viewMode,
     activeSessionId,
@@ -304,29 +314,6 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({ embedded = false
         </form>
       )}
 
-      {isCompletedNow && !isRunning && suggestions.length > 0 && (
-        <div
-          className={`flex flex-wrap items-center justify-center gap-1.5 max-w-full md:max-w-[min(640px,92vw)] ${
-            embedded ? 'px-3 pt-2' : ''
-          }`}
-        >
-          {suggestions.map((sug, idx) => (
-            <button
-              key={idx}
-              type="button"
-              onClick={() =>
-                void (stepMode && activeStepIndex > 0
-                  ? sendStepFollowup(sug)
-                  : sendPrompt(sug, false, null))
-              }
-              className="px-3 py-1 rounded-full text-jj-11-5 font-medium bg-[var(--md-sys-color-surface-container-high)]/95 hover:bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-surface)] hover:text-[var(--md-sys-color-on-primary-container)] border border-[var(--md-sys-color-outline-variant)] shadow-lg backdrop-blur-md transition-colors"
-            >
-              继续延伸：{sug}
-            </button>
-          ))}
-        </div>
-      )}
-
       <div
         className={
           embedded
@@ -340,6 +327,19 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({ embedded = false
           data-testid="step-timeline-scroll"
           className="no-scrollbar flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto overscroll-x-contain pr-1 md:gap-2"
         >
+          {isCompletedNow && extensionOpen && onCloseExtension ? (
+            <button
+              type="button"
+              data-testid="step-extension-back"
+              onClick={onCloseExtension}
+              title="返回本节完成状态"
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-[var(--md-sys-color-surface-container-high)] px-3 text-jj-11-5 font-semibold text-[var(--md-sys-color-on-surface)] transition-colors hover:bg-[var(--md-sys-color-surface-container-highest)]"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>返回</span>
+            </button>
+          ) : (
+            <>
           {/* Compact Step Counter on mobile */}
           <span
             className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-jj-11 font-medium sm:hidden ${
@@ -426,6 +426,8 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({ embedded = false
               })}
             </div>
           )}
+            </>
+          )}
         </div>
 
         {/* Pinned icon-only actions: never part of the Step scroll track. */}
@@ -494,14 +496,32 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({ embedded = false
                   <span className="sr-only">语音讲解收尾中…</span>
                 </span>
               ) : (
-                <span
-                  aria-label="本节讲解已完成"
-                  title="本节讲解已完成"
-                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--md-sys-color-mastery)]/40 bg-[var(--md-sys-color-mastery-container)] text-[var(--md-sys-color-mastery)]"
+                <button
+                  type="button"
+                  data-testid="step-continue-extension"
+                  onClick={() => {
+                    if (extensionOpen) onCloseExtension?.();
+                    else onOpenExtension?.();
+                  }}
+                  disabled={suggestions.length === 0 || !onOpenExtension}
+                  aria-expanded={extensionOpen && suggestions.length > 0}
+                  aria-label={extensionOpen ? '收起继续延伸主题' : '继续延伸'}
+                  title={
+                    suggestions.length === 0
+                      ? '本节已完成（暂无延伸主题）'
+                      : extensionOpen
+                        ? '收起继续延伸主题'
+                        : '继续延伸：在鲸鱼讲稿栏选择下一步探究主题'
+                  }
+                  className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-jj-11-5 font-semibold transition-colors disabled:cursor-default disabled:opacity-65 ${
+                    extensionOpen
+                      ? 'bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)]'
+                      : 'border border-[var(--md-sys-color-primary)]/35 bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] hover:bg-[var(--md-sys-color-primary)] hover:text-[var(--md-sys-color-on-primary)]'
+                  }`}
                 >
-                  <Check className="w-4 h-4" />
-                  <span className="sr-only">本节讲解已完成</span>
-                </span>
+                  <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>继续延伸</span>
+                </button>
               )}
               <button
                 type="button"

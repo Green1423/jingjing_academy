@@ -214,6 +214,26 @@ pub(super) async fn commit_step(
         }
     }
 
+    // One successful commit per model turn. Models occasionally emit several
+    // commit_step calls back-to-back (same summary, or a near-duplicate after
+    // the first one already sealed the Step). Treat all later calls as a
+    // no-op guard: do not mutate focus, counters, steps or emit StepCommitted.
+    if ctx
+        .step_commits_this_turn
+        .compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        drop(focus);
+        return Ok(DispatchOutput {
+            content: "【重复提交已拦截】同一回合只能调用一次 `commit_step`。本回合已有成功提交的 Step，重复调用不会再次追加 Step，也不会覆盖原快照；请等待学习者查看讲稿并点击下一步。"
+                .into(),
+            concludes_turn: true,
+            suppress_prefetch: false,
+            lesson_completed: false,
+            ui_effect: None,
+        });
+    }
+
     if let Some(b) = incoming_bubble {
         if has_incoming_narration {
             // Preserve richer teaching narration from `stage_point_and_say` in THIS turn —

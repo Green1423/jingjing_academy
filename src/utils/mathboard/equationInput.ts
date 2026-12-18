@@ -1112,3 +1112,135 @@ export function parseMathBoardEquationInput(
     message: `${result.message} · 已自动添加参数滑动条：${names}`,
   };
 }
+
+/**
+ * Edit an existing algebra object's defining expression in place.
+ *
+ * Unlike the "add expression" composer this never creates a second object for
+ * the edited target: the returned partial `objects` contain the SAME target id
+ * (plus any automatically introduced parameter sliders / a newly required
+ * circle-center point). Callers merge by id in a single undoable commit.
+ */
+export function replaceMathBoardObjectExpression(
+  raw: string,
+  spec: MathBoardSpec,
+  targetId: string,
+): MathBoardEquationInputResult {
+  try {
+    const source = typeof raw === 'string' ? raw.trim() : '';
+    const target = spec.objects.find((o) => o.id === targetId);
+    if (!target) return fail('找不到要编辑的对象，可能已被删除或切换了文件');
+    if (!source) return fail('原始表达式不能为空');
+    if (source.length > MAX_INPUT_LENGTH) return fail('输入过长，请精简方程或函数表达式');
+    const normalized = normalizeMathBoardEquationInput(source);
+    if (!normalized) return fail('原始表达式不能为空');
+    const eq = normalized.indexOf('=');
+    const lhs = eq >= 0 ? normalized.slice(0, eq).trim() : '';
+    const rhs = eq >= 0 ? normalized.slice(eq + 1).trim() : normalized;
+    if (normalized.split('=').length > 2) return fail('一次只能编辑一个等式（只支持一个等号 "="）');
+    if (!rhs) return fail('等号右边不能为空，请填写完整的原始表达式');
+
+    if (target.kind === 'point') {
+      if (target.construct || target.helper) {
+        return fail('派生点没有独立的坐标原始表达式；请编辑它所引用的自由点，或删除构造后重新添加');
+      }
+      const name = lhs || target.label?.trim() || 'P';
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || MATHBOARD_RESERVED_IDS.has(name)) {
+        return fail('点的名称必须是字母开头的字母/数字/下划线标识符（例如 P）');
+      }
+      if (spec.objects.some((o) => o.id !== target.id && o.label?.trim() === name)) {
+        return fail(`已存在名为「${name}」的对象，请换一个名称`);
+      }
+      // Always parse through a fresh free point, then adopt only its defining
+      // x/y expressions onto the original target id.
+      const parsed = parseMathBoardEquationInput(`PointExpressionEdit = ${rhs}`, spec);
+      if (!parsed.ok) return parsed;
+      const edited = parsed.objects.find(
+        (o): o is MathBoardPoint => o.kind === 'point' && !o.helper && !o.construct,
+      );
+      if (!edited) return fail('点需要写成两个坐标分量，例如 P = (a + 1, 2*sin(a))');
+      const { construct: _c, helper: _h, ...base } = target;
+      const updated: MathBoardPoint = { ...base, label: name, x: edited.x ?? '0', y: edited.y ?? '0' };
+      const extras = parsed.objects.filter((o) => o !== edited && o.id !== target.id);
+      return {
+        ok: true,
+        objects: [updated, ...extras],
+        primaryId: target.id,
+        message: `已更新点 ${name} = (${String(updated.x)}, ${String(updated.y)})`,
+      };
+    }
+
+    if (target.kind === 'function') {
+      let name = normalizeFunctionLabel(target.label);
+      if (!name) name = 'f';
+      if (lhs && !/^y$/i.test(lhs)) {
+        const named = /^([A-Za-z_][A-Za-z0-9_]*)\s*\(\s*x\s*\)$/.exec(lhs);
+        if (!named) return fail('函数原始表达式应写成 f(x) = ...（或只填写等号右侧的表达式）');
+        name = named[1];
+      }
+      if (spec.objects.some((o) => o.id !== target.id && o.kind === 'function' && normalizeFunctionLabel(o.label) === name)) {
+        return fail(`已存在同名函数「${name}(x)」，请换一个函数名或直接修改原函数右侧表达式`);
+      }
+      const parsed = parseMathBoardEquationInput(`${name}(x) = ${rhs}`, spec);
+      if (!parsed.ok) return parsed;
+      const edited = parsed.objects.find((o): o is MathBoardFunction => o.kind === 'function');
+      if (!edited) return fail('无法解析函数原始表达式，例如 f(x) = a*x^2 + sin(x)');
+      const updated: MathBoardFunction = { ...target, label: name, expr: edited.expr };
+      const extras = parsed.objects.filter((o) => o !== edited && o.id !== target.id);
+      return {
+        ok: true,
+        objects: [updated, ...extras],
+        primaryId: target.id,
+        message: `已更新函数 ${name}(x) = ${edited.expr}`,
+      };
+    }
+
+    if (target.kind === 'slider') {
+      if (lhs && lhs !== target.name) {
+        return fail(`滑动条的原始表达式必须以当前变量名 ${target.name} 开头；如需改名请使用下方属性里的变量名`);
+      }
+      if (!lhs) {
+        // Bare right-hand side is allowed: it updates this slider's value.
+      }
+      const parsed = parseMathBoardEquationInput(`${target.name} = ${rhs}`, spec);
+      if (!parsed.ok) return parsed;
+      const edited = parsed.objects.find((o) => o.id === parsed.primaryId);
+      if (!edited || edited.kind !== 'slider') {
+        return fail(`滑动条的原始表达式应计算为一个有限数值，例如 ${target.name} = 2.5`);
+      }
+      const updated: MathBoardSlider = { ...target, value: edited.value };
+      const extras = parsed.objects.filter((o) => o.id !== edited.id && o.id !== target.id);
+      return {
+        ok: true,
+        objects: [updated, ...extras],
+        primaryId: target.id,
+        message: `已更新参数 ${target.name} = ${edited.value}`,
+      };
+    }
+
+    if (target.kind === 'circle') {
+      if (eq < 0) return fail('圆需要完整的原始方程，例如 (x - a)^2 + (y - b)^2 = r^2');
+      const parsed = parseMathBoardEquationInput(normalized, spec);
+      if (!parsed.ok) return parsed;
+      const edited = parsed.objects.find((o): o is MathBoardCircle => o.kind === 'circle');
+      if (!edited) return fail('圆的原始表达式需是圆方程，例如 (x - 1)^2 + (y + 2)^2 = 9；一次方程请改用函数');
+      const { through: _through, ...base } = target;
+      const updated: MathBoardCircle = {
+        ...base,
+        center: edited.center,
+        ...(edited.radius !== undefined ? { radius: edited.radius } : { radius: '1' }),
+      };
+      const extras = parsed.objects.filter((o) => o.id !== edited.id && o.id !== target.id);
+      return {
+        ok: true,
+        objects: [updated, ...extras],
+        primaryId: target.id,
+        message: `已更新圆 ${target.label?.trim() || target.id} 的原始方程`,
+      };
+    }
+
+    return fail('这种几何对象由所引用的点、线或构造派生，没有独立的代数原始表达式；请编辑它引用的对象或使用属性面板');
+  } catch {
+    return fail('无法解析这个原始表达式，请检查括号、运算符和变量名');
+  }
+}

@@ -56,7 +56,8 @@ import {
   MATHBOARD_POINT_HIT_RADIUS,
   snapMathBoardToGrid,
 } from '@/utils/mathboard/snap';
-import { parseMathBoardEquationInput } from '@/utils/mathboard/equationInput';
+import { parseMathBoardEquationInput, replaceMathBoardObjectExpression } from '@/utils/mathboard/equationInput';
+import { mathBoardObjectOriginalExpression } from '@/utils/mathboard/algebra';
 import { sanitizeFileBaseName } from '@/utils/fileName';
 import {
   MathBoardContextMenu,
@@ -134,6 +135,8 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
   const [constructPreset, setConstructPreset] = useState<string>('midpoint');
   const [sheetOpen, setSheetOpen] = useState(false);
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>(() => (spec.objects.length === 0 ? 'tools' : 'algebra'));
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [expressionEditRequest, setExpressionEditRequest] = useState<{ id: string; nonce: number } | null>(null);
   const [dimension, setDimension] = useState<MathBoardDimension>(() =>
     threeDView && spec.mode === '3d' ? '3d' : '2d',
   );
@@ -147,6 +150,22 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
       return true;
     }
   });
+  const showSidebarTab = useCallback((next: SidebarTab) => {
+    setSidebarTab(next);
+    setSidebarCollapsed(false);
+  }, []);
+  // A selected rail tab clicked again collapses the content column on desktop;
+  // on narrow screens the same gesture closes the bottom sheet. The rail stays
+  // visible so either tab can reopen it immediately.
+  const handleSidebarRailTab = useCallback((next: SidebarTab) => {
+    if (next === sidebarTab) {
+      if (typeof window !== 'undefined' && window.innerWidth < 1024) setSheetOpen(false);
+      else setSidebarCollapsed((collapsed) => !collapsed);
+      return;
+    }
+    setSidebarTab(next);
+    setSidebarCollapsed(false);
+  }, [sidebarTab]);
   const [snapPreview, setSnapPreview] = useState<{
     left: number;
     top: number;
@@ -442,7 +461,7 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
     setPendingRefs([]);
     commitSpec(next);
     setSelectedId(obj.id);
-    setSidebarTab('algebra');
+    showSidebarTab('algebra');
     maybeOpenSheet();
     showToast(`已添加函数 ${label}(x) = x^2，可在代数区修改表达式`);
   }, [commitSpec, maybeOpenSheet, showToast]);
@@ -468,7 +487,7 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
     setPendingRefs([]);
     commitSpec(next);
     setSelectedId(obj.id);
-    setSidebarTab('algebra');
+    showSidebarTab('algebra');
     maybeOpenSheet();
     showToast(`已添加滑动条 ${name}（0–5，步长 0.1），可在代数区修改范围与当前值`);
   }, [commitSpec, maybeOpenSheet, showToast]);
@@ -491,7 +510,42 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
     setPendingRefs([]);
     commitSpec(next);
     setSelectedId(result.primaryId);
-    setSidebarTab('algebra');
+    showSidebarTab('algebra');
+    showToast(result.message);
+    return { ok: true as const, message: result.message };
+  }, [commitSpec, showToast]);
+
+  const beginEditExpression = useCallback((id: string) => {
+    const current = specRef.current;
+    const target = current.objects.find((o) => o.id === id);
+    if (!target || !mathBoardObjectOriginalExpression(target, current)) {
+      showToast('这种派生几何对象没有独立的代数原始表达式；请编辑它引用的点、线或使用属性面板');
+      return;
+    }
+    setSelectedId(id);
+    showSidebarTab('algebra');
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) setSheetOpen(true);
+    setExpressionEditRequest((prev) => ({ id, nonce: (prev?.nonce ?? 0) + 1 }));
+  }, [showToast, showSidebarTab]);
+
+  const handleEditExpression = useCallback((id: string, raw: string) => {
+    const current = specRef.current;
+    const result = replaceMathBoardObjectExpression(raw, current, id);
+    if (!result.ok) return result;
+    const merged = [...current.objects];
+    for (const nextObj of result.objects) {
+      const index = merged.findIndex((o) => o.id === nextObj.id);
+      if (index >= 0) merged[index] = nextObj;
+      else merged.push(nextObj);
+    }
+    const next: MathBoardSpec = { ...current, objects: merged };
+    specRef.current = next;
+    toolRef.current = 'select';
+    pendingRefsRef.current = [];
+    setTool('select');
+    setPendingRefs([]);
+    commitSpec(next);
+    setSelectedId(id);
     showToast(result.message);
     return { ok: true as const, message: result.message };
   }, [commitSpec, showToast]);
@@ -535,7 +589,7 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
     commitSpec(next);
     setSelectedId(obj.id);
     setConstructOpen(false);
-    setSidebarTab('algebra');
+    showSidebarTab('algebra');
     maybeOpenSheet();
   }, [commitSpec, maybeOpenSheet]);
 
@@ -549,7 +603,7 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
     setPendingRefs([]);
     commitSpec(next);
     setSelectedId(null);
-    setSidebarTab('algebra');
+    showSidebarTab('algebra');
     showToast('已载入示例数学画板（可撤销/重做）');
   }, [activeSession?.title, commitSpec, doc.title, showToast]);
 
@@ -562,7 +616,7 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
     setPendingRefs([]);
     commitSpec(next);
     setSelectedId(null);
-    setSidebarTab('tools');
+    showSidebarTab('tools');
     showToast('已清空画板对象（可撤销）');
   }, [commitSpec, showToast]);
 
@@ -1181,11 +1235,12 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
         data-testid="mb-workspace"
       >
         <aside
-          className="hidden lg:flex relative z-30 w-[356px] xl:w-[372px] shrink-0 rounded-3xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] overflow-hidden min-h-0 shadow-sm"
+          className={`jj-math-sidebar hidden lg:flex relative z-30 shrink-0 rounded-3xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] overflow-hidden min-h-0 shadow-sm ${sidebarCollapsed ? 'w-[58px]' : 'w-[356px] xl:w-[372px]'}`}
           data-testid="mb-sidebar"
+          data-collapsed={sidebarCollapsed ? 'true' : 'false'}
         >
-          <SidebarRail tab={sidebarTab} onTab={setSidebarTab} objectCount={spec.objects.length} />
-          <div className="flex-1 min-w-0 flex flex-col min-h-0" data-testid="mb-sidebar-content">
+          <SidebarRail tab={sidebarTab} onTab={handleSidebarRailTab} collapsed={sidebarCollapsed} objectCount={spec.objects.length} />
+          {!sidebarCollapsed && <div className="flex-1 min-w-0 flex flex-col min-h-0" data-testid="mb-sidebar-content">
             {sidebarTab === 'algebra' ? (
               <Inspector
                 spec={spec}
@@ -1196,6 +1251,10 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
                 onReplace={replaceObject}
                 onDelete={deleteObject}
                 onAddEquation={handleAddEquation}
+                onEditExpression={handleEditExpression}
+                expressionEditRequest={expressionEditRequest}
+                onEditExpressionDone={() => setExpressionEditRequest(null)}
+                onBeginEditExpression={beginEditExpression}
                 onOpenConstruct={() => openConstruct('midpoint')}
               />
             ) : (
@@ -1210,7 +1269,7 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
                 onClear={clearBoard}
               />
             )}
-          </div>
+          </div>}
         </aside>
         <div
           ref={boardShellRef}
@@ -1264,7 +1323,7 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
                     type="button"
                     onClick={() => {
                       if (typeof window !== 'undefined' && window.innerWidth < 1024) setSheetOpen(true);
-                      else setSidebarTab('algebra');
+                      else showSidebarTab('algebra');
                     }}
                     title={warnings.map((w) => w.message).join('\n')}
                     className="pointer-events-auto inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-jj-11 bg-jj-pink/10 text-[var(--md-sys-color-on-surface)] border border-jj-pink/40 shadow-sm shrink-0"
@@ -1362,7 +1421,7 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
               <span className="w-10 h-1 rounded-full bg-[var(--md-sys-color-outline-variant)]" />
             </div>
             <div className="flex flex-1 min-h-0">
-              <SidebarRail tab={sidebarTab} onTab={setSidebarTab} objectCount={spec.objects.length} />
+              <SidebarRail tab={sidebarTab} onTab={handleSidebarRailTab} objectCount={spec.objects.length} />
               <div className="flex-1 min-w-0 flex flex-col min-h-0">
                 {sidebarTab === 'algebra' ? (
                   <Inspector
@@ -1374,6 +1433,10 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
                     onReplace={replaceObject}
                     onDelete={deleteObject}
                     onAddEquation={handleAddEquation}
+                    onEditExpression={handleEditExpression}
+                    expressionEditRequest={expressionEditRequest}
+                    onEditExpressionDone={() => setExpressionEditRequest(null)}
+                    onBeginEditExpression={beginEditExpression}
                     onOpenConstruct={() => { setSheetOpen(false); openConstruct('midpoint'); }}
                     onClose={() => setSheetOpen(false)}
                   />
@@ -1414,9 +1477,10 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
           onClose={closeContextMenu}
           onEditObject={(id) => {
             setSelectedId(id);
-            setSidebarTab('algebra');
+            showSidebarTab('algebra');
             maybeOpenSheet();
           }}
+          onEditExpression={beginEditExpression}
           onSetObjectColor={(id, color) => {
             const target = specRef.current.objects.find((o) => o.id === id);
             if (target) replaceObject({ ...target, color });

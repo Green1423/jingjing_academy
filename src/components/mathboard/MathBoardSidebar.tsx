@@ -72,7 +72,8 @@ export const SidebarRail: React.FC<{
   tab: SidebarTab;
   onTab: (tab: SidebarTab) => void;
   objectCount: number;
-}> = ({ tab, onTab, objectCount }) => {
+  collapsed?: boolean;
+}> = ({ tab, onTab, objectCount, collapsed = false }) => {
   const tabClass = (active: boolean) =>
     `w-full flex flex-col items-center justify-center gap-1 py-2.5 rounded-2xl text-jj-10 font-medium leading-none transition-colors ${
       active
@@ -92,6 +93,7 @@ export const SidebarRail: React.FC<{
         role="tab"
         data-testid="mb-side-tab-algebra"
         aria-selected={tab === 'algebra'}
+        aria-expanded={!collapsed}
         title="代数区：按类别查看对象、坐标 / 方程与属性"
         onClick={() => onTab('algebra')}
         className={tabClass(tab === 'algebra')}
@@ -113,6 +115,7 @@ export const SidebarRail: React.FC<{
         role="tab"
         data-testid="mb-side-tab-tools"
         aria-selected={tab === 'tools'}
+        aria-expanded={!collapsed}
         title="工具：基本对象、构造、函数与曲线、度量"
         onClick={() => onTab('tools')}
         className={tabClass(tab === 'tools')}

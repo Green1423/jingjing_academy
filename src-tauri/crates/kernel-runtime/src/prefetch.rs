@@ -318,6 +318,7 @@ impl AcademyRuntime {
                     swarm_tx: None,
                     cards_inserted_this_step: Arc::new(AtomicUsize::new(0)),
                     nodes_inserted_this_step: Arc::new(AtomicUsize::new(0)),
+            step_commits_this_turn: Arc::new(AtomicUsize::new(0)),
                     new_mindmap_node_this_step: Arc::new(std::sync::Mutex::new(None)),
                     prefetch: true,
                 };
