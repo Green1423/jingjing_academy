@@ -7,6 +7,7 @@ import {
   MATHBOARD3D_COLOR_LABELS,
   MATHBOARD3D_KIND_LABELS,
   defaultMathBoard3DColor,
+  mathBoard3DSliderScope,
   objectDisplayName,
 } from '@/utils/mathboard3d/scene';
 import {
@@ -28,13 +29,7 @@ export const ObjectEditor: FC<ObjectEditorProps> = ({ obj, scene, onReplace, onD
     () => scene.objects.filter((o): o is MathBoard3DPoint => o.kind === 'point3d'),
     [scene.objects],
   );
-  const sliderScope = useMemo(() => {
-    const scope: Record<string, number> = {};
-    for (const obj of scene.objects) {
-      if (obj.kind === 'slider3d') scope[obj.name] = obj.value;
-    }
-    return scope;
-  }, [scene.objects]);
+  const sliderScope = useMemo(() => mathBoard3DSliderScope(scene.objects), [scene.objects]);
   const replace = (next: MathBoard3DObject) => onReplace(next);
   const selected = obj;
 

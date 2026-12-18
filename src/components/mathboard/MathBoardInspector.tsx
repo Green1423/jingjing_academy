@@ -23,7 +23,8 @@ import {
   mathBoardObjectEquation,
   mathBoardObjectMeta,
 } from '@/utils/mathboard/algebra';
-import { MathBoardEquationInput } from './MathBoardEquationInput';
+import { MathBoardAlgebraInput } from './MathBoardAlgebraInput';
+import { AlgebraObjectRow } from './AlgebraObjectRow';
 import { COLOR_DOT_CLASS } from './MathBoardSidebar';
 import { DraftField, FieldLabel, MiniToggle } from './MathBoardFieldControls';
 import { describePointConstruct } from './MathBoardViewHelpers';
@@ -299,7 +300,7 @@ export const Inspector: React.FC<InspectorProps> = ({
       </div>
 
       <div className="px-2.5 pt-2 shrink-0" data-testid="mb-equation-composer">
-        <MathBoardEquationInput onSubmit={onAddEquation} />
+        <MathBoardAlgebraInput onSubmit={onAddEquation} />
       </div>
 
       {(warnings.length > 0 || issues.length > 0) && (
@@ -338,62 +339,32 @@ export const Inspector: React.FC<InspectorProps> = ({
                 const equation = mathBoardObjectEquation(o, spec);
                 const meta = mathBoardObjectMeta(o, spec);
                 return (
-                  <div
+                  <AlgebraObjectRow
                     key={o.id}
-                    data-mb-list-id={o.id}
-                    className={`group flex items-start gap-1.5 mx-1.5 px-2 py-1.5 rounded-xl transition-colors ${
-                      active
-                        ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]'
-                        : 'hover:bg-[var(--md-sys-color-surface-container-high)]'
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      data-mb-color-cycle={o.id}
-                      aria-label={`切换颜色：当前${MATHBOARD_COLOR_LABELS[currentColor]}，点击变为${MATHBOARD_COLOR_LABELS[nextColor]}`}
-                      title={`颜色：${MATHBOARD_COLOR_LABELS[currentColor]}（点击切换为${MATHBOARD_COLOR_LABELS[nextColor]}）`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onReplace({ ...o, color: nextColor });
-                      }}
-                      className="mt-0.5 w-5 h-5 rounded-full shrink-0 flex items-center justify-center border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] hover:scale-110 transition-transform"
-                    >
-                      <span className={`w-3 h-3 rounded-full ${COLOR_DOT_CLASS[currentColor]}`} />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onSelect(o.id)}
-                      title="选中并在画板上高亮此对象"
-                      className="flex-1 min-w-0 text-left py-0.5"
-                    >
-                      <div className={`text-jj-11-5 leading-snug break-words ${active ? 'font-semibold' : 'font-medium'} ${o.hidden ? 'opacity-45 line-through' : ''}`}>
+                    active={active}
+                    hidden={o.hidden === true}
+                    name={equation}
+                    colorLabel={MATHBOARD_COLOR_LABELS[currentColor]}
+                    colorTitle={`颜色：${MATHBOARD_COLOR_LABELS[currentColor]}（点击切换为${MATHBOARD_COLOR_LABELS[nextColor]}）`}
+                    eyePressedWhenHidden={false}
+                    onCycleColor={() => onReplace({ ...o, color: nextColor })}
+                    onSelect={() => onSelect(o.id)}
+                    onToggleHidden={() => onReplace({ ...o, hidden: !o.hidden })}
+                    swatch={<span className={`w-3 h-3 rounded-full ${COLOR_DOT_CLASS[currentColor]}`} />}
+                    title={(
+                      <span className={`text-jj-11-5 leading-snug break-words ${active ? 'font-semibold' : 'font-medium'} ${o.hidden ? 'opacity-45 line-through' : ''}`}>
                         {equation}
-                      </div>
-                      {meta && (
-                        <div className={`text-jj-10 mt-0.5 break-words leading-snug ${active ? 'opacity-75' : 'text-[var(--md-sys-color-on-surface-variant)]'}`}>
-                          {meta}
-                        </div>
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      data-mb-eye={o.id}
-                      aria-pressed={!o.hidden}
-                      aria-label={o.hidden ? '显示此对象' : '隐藏此对象'}
-                      title={o.hidden ? '显示此对象' : '隐藏此对象（保留在代数区中）'}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onReplace({ ...o, hidden: !o.hidden });
-                      }}
-                      className={`p-1 rounded-full shrink-0 transition-colors ${
-                        active
-                          ? 'hover:bg-[var(--md-sys-color-primary)]/20'
-                          : 'text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)] hover:bg-[var(--md-sys-color-surface-container-high)]'
-                      }`}
-                    >
-                      {o.hidden ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                    </button>
-                  </div>
+                      </span>
+                    )}
+                    subtitle={meta ? (
+                      <span className="text-jj-10 leading-snug">{meta}</span>
+                    ) : undefined}
+                    dataAttributes={{
+                      row: { 'data-mb-list-id': o.id },
+                      color: { 'data-mb-color-cycle': o.id },
+                      eye: { 'data-mb-eye': o.id },
+                    }}
+                  />
                 );
               })}
             </div>

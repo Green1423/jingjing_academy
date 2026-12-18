@@ -40,6 +40,7 @@ import {
   type MathBoard3DObjectKind,
 } from '@/utils/mathboard3d/scene';
 import { validateMathBoard3DScene } from '@/utils/mathboard3d/render';
+import { parseMathBoard3DAlgebraInput } from '@/utils/mathboard3d/algebraInput';
 import { ToggleChip } from './MathBoard3DControls';
 import { AlgebraPanel, SidebarRail3D, ToolsPanel, type SidebarTab } from './MathBoard3DPanels';
 
@@ -164,6 +165,22 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
       setTab('algebra');
     }, [commitScene]);
 
+    const handleAddAlgebraInput = useCallback((raw: string) => {
+      const current = sceneRef.current;
+      const result = parseMathBoard3DAlgebraInput(raw, current);
+      if (!result.ok) return result;
+      const merged = [...current.objects];
+      for (const nextObj of result.objects) {
+        const index = merged.findIndex((obj) => obj.id === nextObj.id);
+        if (index >= 0) merged[index] = nextObj;
+        else merged.push(nextObj);
+      }
+      commitScene({ ...current, objects: merged });
+      setSelectedId(result.primaryId);
+      setTab('algebra');
+      return { ok: true as const, message: result.message };
+    }, [commitScene]);
+
     const loadDemo = useCallback(() => {
       commitScene(createDemoMathBoard3DScene());
       setSelectedId(null);
@@ -276,6 +293,7 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
                   onToggleHidden={toggleHidden}
                   onDelete={deleteObject}
                   onReplace={replaceObject}
+                  onAddExpression={handleAddAlgebraInput}
                 />
               ) : (
                 <ToolsPanel

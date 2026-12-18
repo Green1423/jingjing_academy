@@ -4,6 +4,7 @@
  * id/colour helpers. No DOM / mathjs imports (safe for the main bundle).
  */
 import type { MathBoardColor } from '@/types/mathboard';
+import { makeUniqueMathBoardId } from '@/utils/mathboard/objectId';
 import {
   DEFAULT_MATHBOARD3D_VIEW,
   type MathBoard3DBox,
@@ -93,23 +94,8 @@ export function nextMathBoard3DColor(kind: MathBoard3DObjectKind, current?: Math
   return MATHBOARD3D_COLORS[(idx + 1) % MATHBOARD3D_COLORS.length];
 }
 
-function randomIdSuffix(): string {
-  try {
-    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-      return crypto.randomUUID().replace(/-/g, '').slice(0, 8);
-    }
-  } catch {
-    // fall through
-  }
-  return Math.random().toString(36).slice(2, 10).padEnd(8, '0');
-}
-
 export function makeMathBoard3DId(kind: MathBoard3DObjectKind, taken?: Set<string>): string {
-  for (let attempt = 0; attempt < 24; attempt += 1) {
-    const id = `${KIND_PREFIX[kind]}-${randomIdSuffix()}`;
-    if (!taken || !taken.has(id)) return id;
-  }
-  return `${KIND_PREFIX[kind]}-${Date.now().toString(36)}${Math.floor(Math.random() * 1000)}`;
+  return makeUniqueMathBoardId(KIND_PREFIX[kind], taken, 24);
 }
 
 export function cloneMathBoard3DView(view?: Partial<MathBoard3DView> | null): MathBoard3DView {
@@ -340,6 +326,17 @@ export function objectDisplayName(obj: MathBoard3DObject): string {
   if (obj.kind === 'point3d') return '点';
   if (obj.kind === 'slider3d') return obj.name;
   return MATHBOARD3D_KIND_LABELS[obj.kind];
+}
+
+/** Numeric parameter scope shared by the renderer, editor validation and algebra input. */
+export function mathBoard3DSliderScope(objects: readonly MathBoard3DObject[]): Record<string, number> {
+  const scope: Record<string, number> = {};
+  for (const obj of objects) {
+    if (obj.kind === 'slider3d') {
+      scope[obj.name] = Number.isFinite(obj.value) ? obj.value : 0;
+    }
+  }
+  return scope;
 }
 
 /** Next free point label: A…Z, then P1, P2, … */

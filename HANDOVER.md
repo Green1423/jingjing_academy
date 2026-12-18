@@ -2063,6 +2063,52 @@ audio/
 - **Android arm64**：`release/鲸鲸大学堂_1.2.0_arm64.apk`（84,141,162 B，SHA-256 `C829985A0FE7ADF95A45DFDE60A439F680009153A2D64E621DC84E7D3B8CC006`；aapt2 badging versionName **1.2.0** / versionCode **1002000** / native-code arm64-v8a；release keystore 签名，证书 SHA-256 `09:60:97:20:BE:96:FF:6A:3A:99:4D:C6:A7:E5:C3:97:8D:32:2F:3D:D2:93:A6:35:FE:ED:DD:00:C1:82:8C:75`）。**平板真机**：`407a2949` OPD2404（1600×2560，Android 17/API 37）用 `adb install -r` 从 1.1.5-alpha 覆盖升级，随后最终向量链式包再次覆盖安装成功（lastUpdateTime 2026-12-18 00:20:33）；启动后 `topResumedActivity=com.jingjing.academy/.MainActivity`、logcat 无 FATAL EXCEPTION，截图为 `.tmp/pad-120-final2-home.png`；Hub 原 5 个学习会话、进度与模型配置均保留（未卸载/未清数据）。`src-tauri/Cargo.toml` crate-type 构建后已恢复 `["rlib"]`。
 - **Linux arm64**：`release/JingjingAcademy_1.2.0_arm64.deb`（18,307,572 B，SHA-256 `C0ABEE1770B72146A035F1EAC7C9E2DCAEC23AA8134EC912790BC0467E31E447`；`dpkg-deb -f`：Package jingjing-academy，Version 1.2.0，Architecture arm64，Installed-Size 40271 KiB）。WSL `JingjingBuild` 的 `wsl-linux-build.sh` 以最终 vector-chain 源码构建，exit 0。
 
+## 40. 2D/3D 数学画板抽象收口与 3D 代数区输入（2026-12-18，1.2.0 源码主线后续）
+
+> 说明：本节是 `36b59ca`（1.2.0 发布）之后的主线重构，未改 package/Cargo/Android 版本号，未重新生成 §39.6 的发布包；§39.6 的三个产物仍对应提交 `36b59ca`。
+
+### 40.1 审计结论：哪些重复应当消除，哪些差异应保留
+
+- **确实存在的“重复造轮子”**：2D/3D 各自维护了一套 `DraftField / FieldLabel / MiniToggle` 与主题 CSS 颜色解析；各自实现 `randomIdSuffix`、表达式符号 AST 收集、标点/上标归一化、标量校验/显示包装、3D 内三处各自重建 slider scope；代数行骨架（色点、标题、眼睛）双份；2D `equationInput` 的向量 AST walker 只写死两分量，若照搬到 3D 会复制一份三轴版本；3D 代数区此前只有只读列表与工具按钮，没有代数输入框。
+- **应保留独立、不强行统一的部分**：2D 是 JSXGraph 交互引擎（拖动/构造/对象依赖/视图），3D 是纯 SVG 透视投影 + 深度排序，渲染与交互实现完全不同；2D/3D 的对象 schema、字段、归一化、依赖级联和编辑器表单也因维度/几何语义不同而分开。共享边界放在“表达式/词法/符号/颜色/ID 等纯工具”和“无业务假设的展示组件”，而不是把所有对象塞进一个巨型 union 或套一层万能组件。
+
+### 40.2 抽出的共享模块（文件即接口）
+
+| 共享模块 | 被谁消费 | 抽象内容 |
+|---|---|---|
+| `src/utils/mathboard/scalarExpr.ts`（扩展） | 2D `expr.ts`、3D `mathboard3d/expr.ts`、2D `equationInput.ts`、3D `algebraInput.ts` | `normalizeScalarNotation` 唯一规范化；`collectScalarSymbols` 统一 mathjs AST 变量/未知函数扫描；`scalarSourceText`、`evaluateScalarExpression`、`validateScalarExpressionValue` 统一求值/校验；`compileScalarExpression` 修复 Unit.toNumber→0。 |
+| `src/utils/mathboard/expressionSyntax.ts`（新） | 2D `equationInput.ts`、3D `algebraInput.ts` | `parenthesesBalanced`、`containsIdentifier`、`splitTopLevelList`（函数内嵌逗号安全）、`outerParenthesesInner`（只去完整包裹括号）。 |
+| `src/utils/mathboard/vectorExpressions.ts`（新） | 2D `equationInput.ts`、3D `algebraInput.ts` | 任意维向量线性组合：mathjs `parse` AST 分派 ±、标量×/÷、括号、一元负号，末步 `simplify` 每个分量；2D 映射为 2 分量、3D 为 3 分量。不支持向量×向量/向量加标量并返回同一套中文错误。 |
+| `src/utils/mathboard/themeTokens.ts`（新） | `mathboard/theme.ts`、`mathboard3d/theme.ts` | 统一 M3 CSS 变量读取、宿主背景、hex/rgb(a) 色值解析、`withColorAlpha` / `withMultipliedColorAlpha`；保留 2D/3D 各自 alpha 常量与公开主题接口。 |
+| `src/utils/mathboard/objectId.ts`（新） | `spec.ts`、`mathboard3d/scene.ts` | `makeUniqueMathBoardId(prefix,taken,attempts)` + UUID/随机回退；领域模块只保留 kind→前缀映射。 |
+| `src/utils/mathboard3d/scene.ts`（扩展） | `render.ts`、`MathBoard3DObjectEditor.tsx`、`algebraInput.ts` | `mathBoard3DSliderScope(objects)` 唯一 scope 构造（render 前、编辑器实时校验、代数输入共用）。 |
+| `src/components/mathboard/MathBoardFieldControls.tsx`（统一） | 2D Inspector/Dialog、3D Controls→ObjectEditor/Views（经 3D re-export） | 一套 `DraftField`（Enter/blur 提交、Escape 回滚、onCommit 返回错误字符串就地显示）、`ToggleChip`（`MiniToggle` 为兼容别名）、`FieldLabel`；原 3D 三份局部定义删除。 |
+| `src/components/mathboard/MathBoardAlgebraInput.tsx`（由 `MathBoardEquationInput` 泛化并迁移） | 2D Inspector、3D AlgebraPanel | 共用提交/错误/清空/焦点/Escape 行为；`testIdPrefix` 默认 `mb-equation` 保 2D 兼容，3D 传 `mb3d-equation`；自定义 placeholder/aria/title/emptyError。 |
+| `src/components/mathboard/AlgebraObjectRow.tsx`（新） | 2D Inspector、3D AlgebraPanel | 行骨架：颜色循环按钮、可选图标/标题/副标题/徽标、可见性眼睛、可选删除；保留双方 test/data 属性，`eyePressedWhenHidden` 兼容 2D 历史语义（2D 可见=true，3D 隐藏=true）。 |
+
+### 40.3 3D 代数输入语法与行为（`mathBoard3d/algebraInput.ts`）
+
+- **点**：`P = (1, 2, a)` 或 `P = point(1, 2, a)`；大写开头的无前缀 tuple 默认点（`point(...)` 显式覆写）；同名 label 原位更新 x/y/z。
+- **向量**：`v = (a, b, 1)` 或 `v = vector(a, b, 1)`；小写开头的无前缀 tuple 默认向量；同名 label 原位更新。**向量线性组合**：既有 `u=(2,1,0)`、`v=(a,b,1)` 后可 `w = 2u - v`（三维 AST 由共享 `vectorExpressions` 展开，如 `w=(4-a,2-b,-1)`）、`t=k*u`（缺的 k 自动 slider3d），也支持链式更新 `v = v + u`（组件就地更新且不新增重复 vector）。
+- **数值参数滑动条**：`a = 2*b + 1` 更新已有 slider3d（超范围扩 min/max）；`a=2` 不存在则新建。禁止右侧自引用。
+- **曲面**：`z = a*x^2 + b*y` 新建 surface3d（默认 x/y∈[-1.6,1.6]、resolution 20、wireframe）；`f(x,y) = k*x + y` 用 label `f(x,y)`；z 读取现有 slider；缺的参数自动补 slider3d。3D 表达式接受共享 normalize（全角、²、√、×、**），例如 `z=√(a×x²)+2y → sqrt(a*x^(2)) + 2y`。
+- **自动参数**：point/vector/surface/scalar 右侧的自由变量由 `addAutoSliders` 生成 `slider3d`（name=标识符，min -5/max 5/step .1/value 1/color tertiary）；`x/y/z` 作为轴变量不被误加，point/vector/标量里出现时给出说明；mathjs 内置函数/常量/Unit 名不生成滑条。auto sliders 与主对象合并为一次 `commitScene`（一次撤销），消息追加 `已自动添加参数滑动条：…`。返回 `objects/primaryId/message/{ok:false,error}`；DOM 失败保留草稿、成功清空。
+- **接线**：`MathBoard3DView.handleAddAlgebraInput` 调 parser、按 id merge（更新/追加）、commitScene、选中 primaryId、留在 algebra tab；`AlgebraPanel` 顶部 `mb3d-algebra-composer` 用共享 `MathBoardAlgebraInput` testids `mb3d-equation-form/input/submit/error`；输入框 placeholder 明确列出 P/v/w/z/a 示例，空列表文案更新。未改变 3D 工具按钮/示例场景/AI 边界。
+
+### 40.4 顺带修复的真实 bug（由抽离共享标量层暴露）
+
+- mathjs 在未绑定 scope 时把裸 `b`、`m`、`t` 等解析为 **Unit 对象**；旧 `compileScalarExpression` 见 `toNumber` 就调用，得到 0。结果 3D 代数列表的 `displayMathBoard3DValue`（空 scope）把 `b` 显示成 `0`（“P=(a,0,2)”），且可能把缺失单位变量当合法 0。现在 `compileScalarExpression` 遇到 `isUnit` 或 `units+dimensions` 的 Unit 对象直接 `return null`；带 slider scope 时 scope 正常遮蔽为数值。验证器也统一走 collect → unknown variable → null，不再放过。`handleAddAlgebraInput` 的 P=(a,b,2) 现在列表显示 `(a,b,2)`。
+- 2D `normalizeMathBoardEquationInput` 与 `normalizeMathNotation` 两份规则合并到 `normalizeScalarNotation`；3D 编辑器里的 `×`、`√`、`²` 等写法此前只部分支持，现在共享。
+- `DraftField` 的 error state 统一：3D 保留原有错误提示，2D 也获得 `aria-invalid/aria-describedby` 与错误文本（不影响既有提交语义）。
+
+### 40.5 验证
+
+- `pnpm exec tsc --noEmit` exit 0；`pnpm build` exit 0（仅既有 chunk size 警告）。
+- 新 playwright `.tmp/refactor-3d-algebra-120.mjs` 通过：直接 parser 测试 9 条成功赋值（P/v/u/w/t/a/两个 z/f）+ 共享 normalize 曲面 + 同名更新 v=v+u + 8 条非法输入（少分量、x 轴变量、vector+scalar、vector×vector、自引用、无等号、random() 禁用、空 RHS），scene 14 对象（5 slider/1 point/4 vector/4 surface）零 issue；UI 创建新笔记本→3D→输入 P=(a,b,2)、v=(a,b,1)、w=2v、z=a*x+b*y，状态自动生成 a/b + point + 2 vectors + surface，列表显示 `(a,b,2)`（Unit bug已修），输入清空；随后 `w=v+2` 显示中文错误且保留草稿，pageErrors=[]。
+- `.tmp/refactor-row-check.mjs` 通过：2D 新行仍 `[data-mb-list-id]`、`[data-mb-eye]`、`[data-mb-color-cycle]`；初始 eyePressed=true，隐藏后对象 hidden=true 且 aria-pressed=false；颜色由 primary→secondary。2D/3D 共享组件不丢原 testid/data 属性。
+- 全套回归 fresh Vite:1452：`refactor-3d-algebra-120`, `algebra-120-parser`, `algebra-120-ui`, `vector-chain-120`, `vector-chain-ui-120`, `math3d-120`, `grid-120-square`, `snap-probe-120`, `user-req-120`, `audit-120-regressions`, `multi-file-session-115`, `dragdrop-upload-115`, `edit-sync-115-regression`, `mindmap-inspector-dock-115`, `math-narration-115`, `exit-step-restore-115`, `step-rail-115`, `drawer-merge-115` = **18/18 exit 0**。旧 `.tmp/mb-geogebra.mjs` 针对 1422 端口与旧版 12/12 结构，不适配当前 refactor 后 UI（其在共享行之前即已过期），故不纳入本次验收；本盘点验由 `user-req-120` / `refactor-row-check` 覆盖。
+- Rust 未改，沿用 1.2.0 的 **162 passed / 2 ignored** 与 release 构建；本轮不重打 Windows/Android/Linux 发布产物，版本仍 1.2.0。
+
 ## 附录 A：Tauri 命令清单（52 个，`src-tauri/src/lib.rs`）
 
 - 认证/Provider（14）：`get_auth_status`、`set_api_key`、`set_dsh_compat`、`set_opencode_base_url`、`start_deepseek_sign_in`、`cancel_deepseek_sign_in`、`sign_out_deepseek`、`test_provider_connection`、`test_web_search`、`list_models`、`probe_provider_models`、`list_custom_providers`、`upsert_custom_provider`、`delete_custom_provider`

@@ -18,6 +18,7 @@ import {
   MATHBOARD3D_MIN_ZOOM,
   MATHBOARD3D_PITCH_LIMIT,
   defaultMathBoard3DColor,
+  mathBoard3DSliderScope,
   type MathBoard3DObjectKind,
 } from './scene';
 import type { MathBoard3DTheme } from './theme';
@@ -205,10 +206,7 @@ function resolveScene(scene: MathBoard3DScene, draft = false): ResolveResult {
   const issues: MathBoard3DIssue[] = [];
   const pointMap = new Map<string, Vec3>();
   const geos = new Map<string, Geo>();
-  const sliderScope: Record<string, number> = {};
-  for (const obj of scene.objects) {
-    if (obj.kind === 'slider3d') sliderScope[obj.name] = Number.isFinite(obj.value) ? obj.value : 0;
-  }
+  const sliderScope = mathBoard3DSliderScope(scene.objects);
 
   // Pass 1: all point objects (references may appear before their point).
   for (const obj of scene.objects) {

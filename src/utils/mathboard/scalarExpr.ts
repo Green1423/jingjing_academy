@@ -15,6 +15,99 @@ export type CompiledScalarExpression = (scope: ScalarExpressionScope) => number 
 
 const MAX_EXPRESSION_LENGTH = 300;
 const MAX_CACHE_ENTRIES = 512;
+const SUPERSCRIPT_CHARS: Record<string, string> = {
+  '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4', '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9',
+  '⁻': '-', '⁺': '+', '⁼': '=', '⁽': '(', '⁾': ')', 'ⁿ': 'n', 'ˣ': 'x', 'ʸ': 'y',
+};
+
+/**
+ * The one notation normalizer for both boards and the equation/expression
+ * parser. Students type full-width punctuation, Unicode superscripts, π, √,
+ * `×`, `**`; stored/compiled expressions stay plain mathjs syntax.
+ */
+export function normalizeScalarNotation(raw: string): string {
+  let text = typeof raw === 'string' ? raw : raw === null || raw === undefined ? '' : String(raw);
+  // Full-width ASCII (＝ ＋ － （ ） etc) -> half-width.
+  text = text.replace(/[\uFF01-\uFF5E]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
+  text = text.replace(/[\u00A0\u2007\u202F\u3000]/g, ' ');
+  text = text.replace(/[−–—‒﹣]/g, '-');
+  text = text.replace(/[×·∙⋅✕✖＊]/g, '*');
+  text = text.replace(/[÷∕／]/g, '/');
+  text = text.replace(/[，]/g, ',');
+  text = text.replace(/π/g, 'pi');
+  // Common "coding" exponent: x**2 -> x^2 (no pointers in math expressions).
+  text = text.replace(/\*\*/g, '^');
+  // LaTeX-style exponent: x^{2} -> x^(2).
+  text = text.replace(/\^\{([^{}]+)\}/g, '^($1)');
+  // Superscript runs: x² -> x^(2), x⁻¹ -> x^(-1), xⁿ -> x^(n).
+  text = text.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺⁼⁽⁾ⁿˣʸ]+/g, (run) => {
+    const converted = Array.from(run, (ch) => SUPERSCRIPT_CHARS[ch] ?? '').join('');
+    return converted ? `^(${converted})` : run;
+  });
+  // Square-root sign: √(x + 1) -> sqrt(x + 1), √x -> sqrt(x).
+  text = text.replace(/√\s*\(/g, 'sqrt(').replace(/√\s*([A-Za-z0-9_]+)/g, 'sqrt($1)');
+  return text.trim();
+}
+
+export interface ScalarExpressionSymbols {
+  unknownVariables: string[];
+  unknownFunctions: string[];
+}
+
+/**
+ * Inspect a normalized scalar mathjs AST for free variables / unknown
+ * functions. `allowedVariables` contains caller-provided symbols such as x/y,
+ * slider names, or vector labels that are resolved before scalar validation.
+ */
+export function collectScalarSymbols(expr: string, allowedVariables: Set<string>): ScalarExpressionSymbols {
+  const unknownVariables = new Set<string>();
+  const unknownFunctions = new Set<string>();
+  const walk = (node: MathNode): void => {
+    switch (node.type) {
+      case 'FunctionNode': {
+        const fn = node as FunctionNode;
+        const fnName = fn.fn && fn.fn.type === 'SymbolNode' ? (fn.fn as SymbolNode).name : '';
+        if (!fnName || !isScalarMathFunction(fnName)) unknownFunctions.add(fnName || '未知函数');
+        for (const arg of fn.args ?? []) walk(arg);
+        return;
+      }
+      case 'SymbolNode': {
+        const name = (node as SymbolNode).name;
+        if (!allowedVariables.has(name) && !isScalarMathConstant(name)) unknownVariables.add(name);
+        return;
+      }
+      case 'ParenthesisNode':
+        walk((node as ParenthesisNode).content);
+        return;
+      case 'OperatorNode': {
+        for (const arg of (node as OperatorNode).args ?? []) walk(arg);
+        return;
+      }
+      case 'ConstantNode':
+        return;
+      default: {
+        const record = node as unknown as Record<string, unknown>;
+        for (const [key, value] of Object.entries(record)) {
+          if (key === 'comment' || key === 'type' || key === 'fn') continue;
+          if (typeof value === 'object' && value !== null && (value as { isNode?: unknown }).isNode === true) {
+            walk(value as MathNode);
+          } else if (Array.isArray(value)) {
+            for (const item of value) {
+              if (typeof item === 'object' && item !== null && (item as { isNode?: unknown }).isNode === true) {
+                walk(item as MathNode);
+              }
+            }
+          }
+        }
+      }
+    }
+  };
+  walk(parse(expr));
+  return {
+    unknownVariables: Array.from(unknownVariables),
+    unknownFunctions: Array.from(unknownFunctions),
+  };
+}
 
 export const SCALAR_MATH_CONSTANTS: ReadonlySet<string> = new Set([
   'pi', 'e', 'tau', 'phi', 'LN2', 'LN10', 'LOG2E', 'LOG10E', 'SQRT1_2', 'SQRT2',
@@ -182,7 +275,12 @@ export function compileScalarExpression(source: string): CompiledScalarExpressio
         const result: unknown = fn.evaluate(scope);
         if (typeof result === 'number') return Number.isFinite(result) ? result : null;
         if (result && typeof result === 'object' && typeof (result as { toNumber?: unknown }).toNumber === 'function') {
-          const n = (result as { toNumber: () => number }).toNumber();
+          const record = result as { toNumber: () => number; isUnit?: unknown; units?: unknown; dimensions?: unknown };
+          // mathjs resolves bare unit symbols (b, m, s, t, ...) to Unit
+          // objects when no slider shadows them; Unit.toNumber() would turn a
+          // missing variable into a bogus 0. Treat units as non-finite values.
+          if (record.isUnit === true || (record.units !== undefined && record.dimensions !== undefined)) return null;
+          const n = record.toNumber();
           return Number.isFinite(n) ? n : null;
         }
         return null;
@@ -210,4 +308,34 @@ export function formatScalarNumber(value: number | null | undefined, digits = 2)
   if (value === null || value === undefined || !Number.isFinite(value)) return '—';
   const rounded = Number(value.toFixed(digits));
   return String(Object.is(rounded, -0) ? 0 : rounded);
+}
+
+/** Coerce an expression source (string/number/absent) to trimmed text. */
+export function scalarSourceText(source: string | number | undefined | null): string {
+  if (source === undefined || source === null) return '';
+  return String(source).trim();
+}
+
+/** Normalize + compile + evaluate with a parameter scope in one shared step. */
+export function evaluateScalarExpression(
+  source: string | number | undefined | null,
+  scope: ScalarExpressionScope = {},
+): number | null {
+  const fn = compileScalarExpression(normalizeScalarNotation(scalarSourceText(source)));
+  return fn ? fn(scope) : null;
+}
+
+/**
+ * Shared coordinate/field validation (3D uses the message text directly).
+ * Empty text gets `不能为空`; a valid expression must evaluate finite in scope.
+ */
+export function validateScalarExpressionValue(
+  source: string | number | undefined | null,
+  scope: ScalarExpressionScope = {},
+): string {
+  const text = scalarSourceText(source);
+  if (!text) return '不能为空';
+  const fn = compileScalarExpression(normalizeScalarNotation(text));
+  if (!fn) return '表达式无法解析，请检查括号与运算符';
+  return fn(scope) === null ? '表达式的结果不是有限的数值' : '';
 }

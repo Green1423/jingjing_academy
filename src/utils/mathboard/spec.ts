@@ -23,6 +23,7 @@ import type {
 } from '@/types/mathboard';
 import { DEFAULT_MATHBOARD_VIEWPORT } from '@/types/mathboard';
 import type { MathBoard3DScene } from '@/types/mathboard3d';
+import { makeUniqueMathBoardId } from './objectId';
 
 export const MATHBOARD_COLORS: MathBoardColor[] = [
   'primary',
@@ -88,27 +89,12 @@ export function mathBoardIdentifiers(source: string): string[] {
   return Array.from(new Set(found));
 }
 
-function randomIdSuffix(): string {
-  try {
-    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-      return crypto.randomUUID().replace(/-/g, '').slice(0, 8);
-    }
-  } catch {
-    // fall through
-  }
-  return Math.random().toString(36).slice(2, 10).padEnd(8, '0');
-}
-
 export function makeMathBoardId(kind: MathBoardObjectKind, taken?: Set<string>): string {
   const prefix: Record<MathBoardObjectKind, string> = {
     point: 'p', segment: 's', line: 'l', ray: 'r', vector: 'v', circle: 'c', polygon: 'g',
     function: 'f', slider: 'sl', angle: 'a', measure: 'm',
   };
-  for (let attempt = 0; attempt < 20; attempt += 1) {
-    const id = `${prefix[kind]}-${randomIdSuffix()}`;
-    if (!taken || !taken.has(id)) return id;
-  }
-  return `${prefix[kind]}-${Date.now().toString(36)}${Math.floor(Math.random() * 1000)}`;
+  return makeUniqueMathBoardId(prefix[kind], taken);
 }
 
 export function createMathBoardViewport(): MathBoardViewport {

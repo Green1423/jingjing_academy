@@ -24,14 +24,7 @@
  * Unsupported implicit curves (ellipse / hyperbola / parabola / ...) and
  * vertical lines return a clear error instead of guessing.
  */
-import { derivative, parse, simplify } from 'mathjs';
-import type {
-  FunctionNode,
-  MathNode,
-  OperatorNode,
-  ParenthesisNode,
-  SymbolNode,
-} from 'mathjs';
+import { derivative, simplify } from 'mathjs';
 import type {
   MathBoardCircle,
   MathBoardFunction,
@@ -41,13 +34,25 @@ import type {
   MathBoardSpec,
 } from '@/types/mathboard';
 import {
+  collectScalarSymbols,
   compileNumericExpression,
   expressionError,
   isMathjsBuiltinIdentifier,
   isScalarMathConstant,
   isScalarMathFunction,
+  normalizeScalarNotation,
   validateFunctionExpression,
 } from '@/utils/mathboard/expr';
+import {
+  containsIdentifier,
+  outerParenthesesInner,
+  parenthesesBalanced,
+  splitTopLevelList,
+} from '@/utils/mathboard/expressionSyntax';
+import {
+  evaluateVectorExpression,
+  type VectorComponentExpressions,
+} from '@/utils/mathboard/vectorExpressions';
 import {
   MATHBOARD_RESERVED_IDS,
   makeMathBoardId,
@@ -111,11 +116,6 @@ const BASE_CANDIDATES: readonly (readonly [number, number])[] = [
   [-2, 1.5],
 ];
 
-const SUPERSCRIPT_CHARS: Record<string, string> = {
-  '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4', '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9',
-  '⁻': '-', '⁺': '+', '⁼': '=', '⁽': '(', '⁾': ')', 'ⁿ': 'n', 'ˣ': 'x', 'ʸ': 'y',
-};
-
 function fail(error: string): MathBoardEquationInputResult {
   return { ok: false, error };
 }
@@ -124,118 +124,10 @@ function ok(objects: MathBoardObject[], primaryId: string, message: string): Mat
   return { ok: true, objects, primaryId, message };
 }
 
-// ---------------------------------------------------------------------------
-// Text normalisation
-// ---------------------------------------------------------------------------
-
-/**
- * Normalise full-width characters, unicode operators and superscripts into the
- * ASCII mathjs syntax accepted by `expr.ts` (independent of expr's own
- * normalisation so the parser works on its own).
- */
-export function normalizeMathBoardEquationInput(raw: string): string {
-  let text = typeof raw === 'string' ? raw : raw === null || raw === undefined ? '' : String(raw);
-  // Full-width ASCII (＝ ＋ － （ ） etc.) -> half-width.
-  text = text.replace(/[\uFF01-\uFF5E]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
-  text = text.replace(/[\u00A0\u2007\u202F\u3000]/g, ' ');
-  text = text.replace(/[−–—‒﹣]/g, '-');
-  text = text.replace(/[×·∙⋅✕✖]/g, '*');
-  text = text.replace(/[÷∕]/g, '/');
-  text = text.replace(/π/g, 'pi');
-  // Common "coding" exponent: x**2 -> x^2 (no pointers in math expressions).
-  text = text.replace(/\*\*/g, '^');
-  // LaTeX-style exponent: x^{2} -> x^(2).
-  text = text.replace(/\^\{([^{}]+)\}/g, '^($1)');
-  // Superscript runs: x² -> x^(2), (x+1)² -> (x+1)^(2), x⁻¹ -> x^(-1).
-  text = text.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺⁼⁽⁾ⁿˣʸ]+/g, (run) => {
-    const converted = Array.from(run, (ch) => SUPERSCRIPT_CHARS[ch] ?? '').join('');
-    return converted ? `^(${converted})` : run;
-  });
-  // Square-root sign: √(x + 1) -> sqrt(x + 1), √x -> sqrt(x).
-  text = text.replace(/√\s*\(/g, 'sqrt(').replace(/√\s*([A-Za-z0-9_]+)/g, 'sqrt($1)');
-  return text.trim();
-}
-
-function parenthesesBalanced(text: string): boolean {
-  let depth = 0;
-  for (const ch of text) {
-    if (ch === '(') depth += 1;
-    else if (ch === ')') {
-      depth -= 1;
-      if (depth < 0) return false;
-    }
-  }
-  return depth === 0;
-}
-
-function containsIdentifier(text: string, identifier: string): boolean {
-  const tokens: string[] = text.match(/[A-Za-z_][A-Za-z0-9_]*/g) ?? [];
-  return tokens.includes(identifier);
-}
-
-// ---------------------------------------------------------------------------
-// Symbol inspection (mathjs AST)
-// ---------------------------------------------------------------------------
-
-function isMathNode(value: unknown): value is MathNode {
-  return typeof value === 'object' && value !== null && (value as { isNode?: unknown }).isNode === true;
-}
-
-interface ExpressionSymbols {
-  unknownVariables: string[];
-  unknownFunctions: string[];
-}
-
-function collectExpressionSymbols(expr: string, allowedVariables: Set<string>): ExpressionSymbols {
-  const unknownVariables = new Set<string>();
-  const unknownFunctions = new Set<string>();
-
-  const walk = (node: MathNode): void => {
-    switch (node.type) {
-      case 'FunctionNode': {
-        const fn = node as FunctionNode;
-        const fnName = fn.fn && fn.fn.type === 'SymbolNode' ? (fn.fn as SymbolNode).name : '';
-        if (!fnName || !isScalarMathFunction(fnName)) unknownFunctions.add(fnName || '未知函数');
-        for (const arg of fn.args ?? []) walk(arg);
-        return;
-      }
-      case 'SymbolNode': {
-        const name = (node as SymbolNode).name;
-        // Scalar mathjs constants (pi, e, ...) are known identifiers; anything
-        // else outside x/y/sliders is an unknown variable.
-        if (!allowedVariables.has(name) && !isScalarMathConstant(name)) unknownVariables.add(name);
-        return;
-      }
-      case 'ParenthesisNode':
-        walk((node as ParenthesisNode).content);
-        return;
-      case 'OperatorNode': {
-        for (const arg of (node as OperatorNode).args ?? []) walk(arg);
-        return;
-      }
-      case 'ConstantNode':
-        return;
-      default: {
-        // Any other numeric node shape (kept generic for forward compatibility).
-        const record = node as unknown as Record<string, unknown>;
-        for (const [key, value] of Object.entries(record)) {
-          if (key === 'comment' || key === 'type' || key === 'fn') continue;
-          if (isMathNode(value)) walk(value);
-          else if (Array.isArray(value)) {
-            for (const item of value) if (isMathNode(item)) walk(item);
-          }
-        }
-      }
-    }
-  };
-
-  const root = parse(expr);
-  walk(root);
-  return {
-    unknownVariables: Array.from(unknownVariables),
-    unknownFunctions: Array.from(unknownFunctions),
-  };
-}
+// Text normalization and mathjs AST symbol inspection live in `scalarExpr.ts`
+// (shared with the 3D input and both expression editors).
+export const normalizeMathBoardEquationInput = normalizeScalarNotation;
+type ExpressionSymbols = ReturnType<typeof collectScalarSymbols>;
 
 // ---------------------------------------------------------------------------
 // Function expressions (y = ..., f(x) = ..., bare expression)
@@ -300,7 +192,7 @@ function addAutoParameterSliders(
   for (const expression of expressions) {
     let symbols: ExpressionSymbols;
     try {
-      symbols = collectExpressionSymbols(
+      symbols = collectScalarSymbols(
         expression,
         new Set([...baseAllowed, ...sliderNames]),
       );
@@ -356,7 +248,7 @@ function checkParameterOnlyExpression(
   if (!expr) return { error: '分量表达式为空' };
   let symbols: ExpressionSymbols;
   try {
-    symbols = collectExpressionSymbols(expr, new Set(sliderNames));
+    symbols = collectScalarSymbols(expr, new Set(sliderNames));
   } catch {
     return { error: '分量表达式无法解析，请检查括号与运算符' };
   }
@@ -375,53 +267,16 @@ function checkParameterOnlyExpression(
 }
 
 /** Split "expr1, expr2" at top-level commas only (function arguments may contain commas). */
-function splitTopLevelPair(inner: string): [string, string] | null {
-  let depth = 0;
-  let comma = -1;
-  for (let index = 0; index < inner.length; index += 1) {
-    const ch = inner[index];
-    if (ch === '(' || ch === '[' || ch === '{') depth += 1;
-    else if (ch === ')' || ch === ']' || ch === '}') depth -= 1;
-    else if (ch === ',' && depth === 0) {
-      if (comma >= 0) return null;
-      comma = index;
-    }
-    if (depth < 0) return null;
-  }
-  if (depth !== 0 || comma < 0) return null;
-  return [inner.slice(0, comma).trim(), inner.slice(comma + 1).trim()];
-}
-
 function vectorRhsInner(rhs: string): string | null {
   const text = rhs.trim();
   const wrapped = /^vector\s*\(([\s\S]*)\)$/.exec(text);
   if (wrapped) return wrapped[1];
-  if (!text.startsWith('(') || !text.endsWith(')')) return null;
-  let depth = 0;
-  for (let i = 0; i < text.length; i += 1) {
-    if (text[i] === '(') depth += 1;
-    else if (text[i] === ')') {
-      depth -= 1;
-      if (depth === 0 && i < text.length - 1) return null;
-    }
-  }
-  return depth === 0 ? text.slice(1, -1) : null;
+  return outerParenthesesInner(text);
 }
 
-interface VectorComponentPair {
-  x: string;
-  y: string;
-}
-
-type VectorExpressionValue =
-  | { kind: 'scalar'; expr: string }
-  | ({ kind: 'vector' } & VectorComponentPair);
-
-class VectorExpressionError extends Error {}
-
-/** Component expressions for every labelled vector in the current spec. */
-function collectVectorComponents(objects: MathBoardObject[]): Map<string, VectorComponentPair> {
-  const pairs = new Map<string, VectorComponentPair>();
+/** Component expressions for every labelled vector in the 2D algebra list. */
+function collectVectorComponents(objects: MathBoardObject[]): Map<string, VectorComponentExpressions> {
+  const pairs = new Map<string, VectorComponentExpressions>();
   const coordinate = (value: string | number | undefined): string => {
     if (typeof value === 'number' && Number.isFinite(value)) return String(value);
     const text = typeof value === 'string' ? value.trim() : '';
@@ -434,129 +289,13 @@ function collectVectorComponents(objects: MathBoardObject[]): Map<string, Vector
     const from = objects.find((item) => item.id === obj.from);
     const to = objects.find((item) => item.id === obj.to);
     if (from?.kind !== 'point' || to?.kind !== 'point') continue;
-    pairs.set(label, {
-      x: `(${coordinate(to.x)}) - (${coordinate(from.x)})`,
-      y: `(${coordinate(to.y)}) - (${coordinate(from.y)})`,
-    });
+    pairs.set(label, [
+      `(${coordinate(to.x)}) - (${coordinate(from.x)})`,
+      `(${coordinate(to.y)}) - (${coordinate(from.y)})`,
+    ]);
   }
   return pairs;
 }
-
-/**
- * Resolve a mathjs AST as a 2D vector/scalar expression. mathjs does the
- * parsing and later the symbolic simplification; this walker only dispatches
- * vector +, -, scalar multiples and divisions to component expressions.
- */
-function evaluateVectorNode(
-  node: MathNode,
-  vectors: Map<string, VectorComponentPair>,
-): VectorExpressionValue {
-  if (node.type === 'ConstantNode') return { kind: 'scalar', expr: node.toString() };
-  if (node.type === 'SymbolNode') {
-    const name = (node as SymbolNode).name;
-    const pair = vectors.get(name);
-    return pair
-      ? { kind: 'vector', x: pair.x, y: pair.y }
-      : { kind: 'scalar', expr: name };
-  }
-  if (node.type === 'ParenthesisNode') {
-    return evaluateVectorNode((node as ParenthesisNode).content, vectors);
-  }
-  if (node.type === 'FunctionNode') {
-    for (const arg of (node as FunctionNode).args ?? []) {
-      if (evaluateVectorNode(arg, vectors).kind === 'vector') {
-        throw new VectorExpressionError('暂不支持把向量作为函数参数；请分别对两个分量使用函数');
-      }
-    }
-    return { kind: 'scalar', expr: node.toString() };
-  }
-  if (node.type === 'OperatorNode') {
-    const operator = node as OperatorNode;
-    const op = operator.op;
-    const args = operator.args ?? [];
-    const a = args.length > 0 ? evaluateVectorNode(args[0], vectors) : null;
-    const b = args.length > 1 ? evaluateVectorNode(args[1], vectors) : null;
-    const scalarNode = (): VectorExpressionValue => ({ kind: 'scalar', expr: operator.toString() });
-
-    if (args.length === 1 && a) {
-      if (op === '-' && a.kind === 'vector') {
-        return { kind: 'vector', x: `-(${a.x})`, y: `-(${a.y})` };
-      }
-      if (a.kind === 'vector' && op !== '+') {
-        throw new VectorExpressionError(`暂不支持对向量使用运算符「${op}」`);
-      }
-      return a.kind === 'vector' ? a : scalarNode();
-    }
-    if ((op === '+' || op === '-') && a && b) {
-      if (a.kind === 'vector' && b.kind === 'vector') {
-        return {
-          kind: 'vector',
-          x: `(${a.x}) ${op} (${b.x})`,
-          y: `(${a.y}) ${op} (${b.y})`,
-        };
-      }
-      if (a.kind === 'scalar' && b.kind === 'scalar') return scalarNode();
-      throw new VectorExpressionError(
-        `向量与标量不能直接相${op === '+' ? '加' : '减'}；请使用向量线性组合（如 2i + 3j）`,
-      );
-    }
-    if (op === '*' && a && b) {
-      if (a.kind === 'scalar' && b.kind === 'scalar') return scalarNode();
-      if (a.kind === 'vector' && b.kind === 'vector') {
-        throw new VectorExpressionError('暂不支持向量与向量直接相乘；请使用标量倍（如 2i）或分量表达式');
-      }
-      const scalar = a.kind === 'scalar' ? a.expr : b.kind === 'scalar' ? b.expr : '';
-      const vector = a.kind === 'vector' ? a : b.kind === 'vector' ? b : null;
-      if (!vector) return scalarNode();
-      return {
-        kind: 'vector',
-        x: `(${scalar}) * (${vector.x})`,
-        y: `(${scalar}) * (${vector.y})`,
-      };
-    }
-    if (op === '/' && a && b) {
-      if (a.kind === 'scalar' && b.kind === 'scalar') return scalarNode();
-      if (a.kind === 'vector' && b.kind === 'scalar') {
-        return {
-          kind: 'vector',
-          x: `(${a.x}) / (${b.expr})`,
-          y: `(${a.y}) / (${b.expr})`,
-        };
-      }
-      throw new VectorExpressionError('向量只能除以标量，不能把标量除以向量或把两个向量相除');
-    }
-    if (a?.kind === 'vector' || b?.kind === 'vector' || args.some((arg) => evaluateVectorNode(arg, vectors).kind === 'vector')) {
-      throw new VectorExpressionError(`暂不支持对向量使用运算符「${op}」`);
-    }
-    return scalarNode();
-  }
-  throw new VectorExpressionError('暂不支持这种向量表达式，请使用向量符号、+、-、标量乘除与括号');
-}
-
-function evaluateVectorExpression(
-  rhs: string,
-  vectors: Map<string, VectorComponentPair>,
-): { ok: true; x: string; y: string } | { ok: false; error: string } {
-  try {
-    const value = evaluateVectorNode(parse(rhs), vectors);
-    if (value.kind !== 'vector') {
-      return { ok: false, error: '右侧是标量表达式，不是向量；与已有向量组合请写成 2i + 3j 的形式' };
-    }
-    return {
-      ok: true,
-      x: simplify(value.x).toString(),
-      y: simplify(value.y).toString(),
-    };
-  } catch (err) {
-    return {
-      ok: false,
-      error: err instanceof VectorExpressionError
-        ? err.message
-        : '向量表达式无法解析，请检查括号、运算符与向量名',
-    };
-  }
-}
-
 /** Create (or update) a named point / vector from two validated scalar expressions. */
 function upsertTupleExpression(
   name: string,
@@ -664,7 +403,7 @@ function checkFunctionExpression(
 
   let symbols: ExpressionSymbols;
   try {
-    symbols = collectExpressionSymbols(expr, new Set(['x', ...sliderNames]));
+    symbols = collectScalarSymbols(expr, new Set(['x', ...sliderNames]));
   } catch {
     return { error: BAD_FUNCTION_EXPRESSION_GENERIC };
   }
@@ -922,7 +661,7 @@ function solveImplicitEquation(
   const unknownFunctions = new Set<string>();
   for (const side of [lhsText, rhsText]) {
     try {
-      const symbols = collectExpressionSymbols(side, allowed);
+      const symbols = collectScalarSymbols(side, allowed);
       symbols.unknownVariables.forEach((name) => unknownVariables.add(name));
       symbols.unknownFunctions.forEach((name) => unknownFunctions.add(name));
     } catch {
@@ -1277,8 +1016,8 @@ function parseMathBoardEquationInputCore(
     const tupleName = /^([A-Za-z_][A-Za-z0-9_]*)$/.exec(lhs);
     const tupleInner = tupleName ? vectorRhsInner(rhs) : null;
     if (tupleName && tupleInner !== null) {
-      const parts = splitTopLevelPair(tupleInner);
-      if (!parts) return fail('二维向量/点需要两个分量，例如 v = (a, b)');
+      const parts = splitTopLevelList(tupleInner);
+      if (!parts || parts.length !== 2) return fail('二维向量/点需要两个分量，例如 v = (a, b)');
       addAutoParameters(parts, new Set());
       const xPart = checkParameterOnlyExpression(parts[0], sliderNames, sliderValues);
       if (!xPart.expr) return fail(`x 分量：${xPart.error ?? '无法解析'}`);
@@ -1296,9 +1035,9 @@ function parseMathBoardEquationInputCore(
       addAutoParameters([rhs], new Set(labelledVectors.keys()));
       const evaluated = evaluateVectorExpression(rhs, labelledVectors);
       if (!evaluated.ok) return fail(evaluated.error);
-      const xPart = checkParameterOnlyExpression(evaluated.x, sliderNames, sliderValues);
+      const xPart = checkParameterOnlyExpression(evaluated.components[0], sliderNames, sliderValues);
       if (!xPart.expr) return fail(`x 分量：${xPart.error ?? '无法解析'}`);
-      const yPart = checkParameterOnlyExpression(evaluated.y, sliderNames, sliderValues);
+      const yPart = checkParameterOnlyExpression(evaluated.components[1], sliderNames, sliderValues);
       if (!yPart.expr) return fail(`y 分量：${yPart.error ?? '无法解析'}`);
       return upsertTupleExpression(tupleName[1], xPart.expr, yPart.expr, false, objects);
     }

@@ -1,26 +1,46 @@
 import React, { useId, useRef, useState } from 'react';
 import { Plus } from 'lucide-react';
 
-export interface MathBoardEquationInputProps {
+export type MathBoardAlgebraSubmitResult =
+  | { ok: true; message?: string }
+  | { ok: false; error: string };
+
+export interface MathBoardAlgebraInputProps {
   /**
-   * Called with the trimmed draft when the user submits a non-empty equation.
+   * Called with the trimmed draft when the user submits a non-empty expression.
    * Return `{ ok: false, error }` to keep the draft and show the reason; on
-   * success the component clears itself so the next equation can be typed.
+   * success the input clears itself for the next expression.
    */
-  onSubmit: (raw: string) => { ok: true; message?: string } | { ok: false; error: string };
+  onSubmit: (raw: string) => MathBoardAlgebraSubmitResult;
   className?: string;
+  /** Test id prefix; defaults to the established 2D `mb-equation` ids. */
+  testIdPrefix?: string;
+  inputName?: string;
+  placeholder?: string;
+  ariaLabel?: string;
+  submitTitle?: string;
+  emptyError?: string;
 }
 
-const EMPTY_SUBMIT_FALLBACK = '无法添加，请检查输入的方程、函数、点或向量表达式';
+const DEFAULT_PLACEHOLDER = '输入函数/方程/向量/点，如 y=a*x^2+b、v=(a,b)、P=(1,2)';
+const DEFAULT_ARIA_LABEL = '在代数区输入函数、方程、点或向量表达式';
+const DEFAULT_SUBMIT_TITLE = '添加函数/方程/点/向量（Enter）；缺少的参数滑动条自动创建';
+const DEFAULT_EMPTY_ERROR = '无法添加，请检查输入的方程、函数、点或向量表达式';
 
 /**
- * Compact equation composer for the math-board algebra panel.
- * Self-contained: parent owns parsing/merging and reports failures back.
+ * Shared algebra-area expression composer for 2D and 3D. Self-contained:
+ * parent owns parsing/merging and reports failures back through onSubmit().
  */
-export function MathBoardEquationInput({
+export function MathBoardAlgebraInput({
   onSubmit,
   className = '',
-}: MathBoardEquationInputProps): React.JSX.Element {
+  testIdPrefix = 'mb-equation',
+  inputName = 'mathboard-equation',
+  placeholder = DEFAULT_PLACEHOLDER,
+  ariaLabel = DEFAULT_ARIA_LABEL,
+  submitTitle = DEFAULT_SUBMIT_TITLE,
+  emptyError = DEFAULT_EMPTY_ERROR,
+}: MathBoardAlgebraInputProps): React.JSX.Element {
   const [draft, setDraft] = useState('');
   const [error, setError] = useState('');
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -30,7 +50,7 @@ export function MathBoardEquationInput({
     event.preventDefault();
     const raw = draft.trim();
     if (!raw) return;
-    let result: { ok: true; message?: string } | { ok: false; error: string };
+    let result: MathBoardAlgebraSubmitResult;
     try {
       result = onSubmit(raw);
     } catch (err) {
@@ -44,7 +64,7 @@ export function MathBoardEquationInput({
       setError('');
       inputRef.current?.focus();
     } else {
-      setError(result.error || EMPTY_SUBMIT_FALLBACK);
+      setError(result.error || emptyError);
     }
   };
 
@@ -52,14 +72,14 @@ export function MathBoardEquationInput({
     <form
       noValidate
       onSubmit={handleSubmit}
-      data-testid="mb-equation-form"
+      data-testid={`${testIdPrefix}-form`}
       className={`flex flex-col gap-1 min-w-0 ${className}`.trim()}
     >
       <div className="flex items-center gap-1.5 min-w-0">
         <input
           ref={inputRef}
           type="text"
-          name="mathboard-equation"
+          name={inputName}
           value={draft}
           onChange={(event) => {
             setDraft(event.target.value);
@@ -72,11 +92,11 @@ export function MathBoardEquationInput({
               setError('');
             }
           }}
-          placeholder="输入函数/方程/向量/点，如 y=a*x^2+b、v=(a,b)、P=(1,2)"
-          aria-label="在代数区输入函数、方程、点或向量表达式"
+          placeholder={placeholder}
+          aria-label={ariaLabel}
           aria-invalid={error ? true : undefined}
           aria-describedby={error ? errorId : undefined}
-          data-testid="mb-equation-input"
+          data-testid={`${testIdPrefix}-input`}
           autoComplete="off"
           autoCorrect="off"
           autoCapitalize="off"
@@ -86,8 +106,8 @@ export function MathBoardEquationInput({
         />
         <button
           type="submit"
-          data-testid="mb-equation-submit"
-          title="添加函数/方程/点/向量（Enter）；缺少的参数滑动条自动创建"
+          data-testid={`${testIdPrefix}-submit`}
+          title={submitTitle}
           className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-jj-11 font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90 transition-opacity"
         >
           <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -98,7 +118,7 @@ export function MathBoardEquationInput({
         <p
           id={errorId}
           role="alert"
-          data-testid="mb-equation-error"
+          data-testid={`${testIdPrefix}-error`}
           className="px-1 text-jj-10 text-jj-pink leading-snug break-words"
         >
           {error}

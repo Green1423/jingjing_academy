@@ -3,14 +3,12 @@ import {
   AlertTriangle,
   Boxes,
   Eraser,
-  Eye,
   EyeOff,
   Info,
   ListTree,
   Plus,
   Sigma,
   Sparkles,
-  Trash2,
 } from 'lucide-react';
 import type { MathBoard3DObject, MathBoard3DScene } from '@/types/mathboard3d';
 import type { MathBoard3DIssue } from '@/utils/mathboard3d/render';
@@ -23,6 +21,8 @@ import {
   type MathBoard3DObjectKind,
 } from '@/utils/mathboard3d/scene';
 import { KIND_ICONS, SOLID_TOOLS, SURFACE_TOOL, colorVar } from './MathBoard3DControls';
+import { AlgebraObjectRow } from '@/components/mathboard/AlgebraObjectRow';
+import { MathBoardAlgebraInput, type MathBoardAlgebraSubmitResult } from '@/components/mathboard/MathBoardAlgebraInput';
 import { ObjectEditor } from './MathBoard3DObjectEditor';
 
 export type SidebarTab = 'algebra' | 'tools';
@@ -40,10 +40,11 @@ interface AlgebraPanelProps {
   onToggleHidden: (obj: MathBoard3DObject) => void;
   onDelete: (id: string) => void;
   onReplace: (next: MathBoard3DObject) => void;
+  onAddExpression: (raw: string) => MathBoardAlgebraSubmitResult;
 }
 
 const AlgebraPanel: FC<AlgebraPanelProps> = ({
-  scene, issues, selectedId, onSelect, onCycleColor, onToggleHidden, onDelete, onReplace,
+  scene, issues, selectedId, onSelect, onCycleColor, onToggleHidden, onDelete, onReplace, onAddExpression,
 }) => {
   const selected = scene.objects.find((o) => o.id === selectedId) ?? null;
   const issueLabel = (issue: MathBoard3DIssue): string => {
@@ -65,6 +66,18 @@ const AlgebraPanel: FC<AlgebraPanelProps> = ({
         <span className="ml-auto shrink-0 rounded-full bg-[var(--md-sys-color-tertiary-container)] px-1.5 py-0.5 text-jj-9-5 font-medium text-[var(--md-sys-color-tertiary)]">公式与点</span>
       </div>
 
+      <div className="shrink-0 px-2.5 pt-2" data-testid="mb3d-algebra-composer">
+        <MathBoardAlgebraInput
+          onSubmit={onAddExpression}
+          testIdPrefix="mb3d-equation"
+          inputName="mathboard3d-algebra"
+          placeholder="输入 P=(a,b,2)、v=(1,2,3)、w=2u-v、z=x^2+y^2、a=2"
+          ariaLabel="在 3D 代数区输入点、向量、滑动条或曲面表达式"
+          submitTitle="添加 3D 对象（Enter）；缺少的参数滑动条自动创建"
+          emptyError="无法添加，请检查 3D 表达式"
+        />
+      </div>
+
       {issues.length > 0 && (
         <div
           className="mx-2.5 mb-1 max-h-24 shrink-0 space-y-0.5 overflow-y-auto rounded-xl border border-[var(--mb3d-color-error)]/40 bg-[var(--mb3d-color-error)]/10 px-2.5 py-2 text-jj-10-5 text-[var(--md-sys-color-on-surface)]"
@@ -82,7 +95,7 @@ const AlgebraPanel: FC<AlgebraPanelProps> = ({
       <div className="min-h-[96px] flex-1 overflow-y-auto py-1" data-testid="mb3d-object-list">
         {scene.objects.length === 0 ? (
           <div className="px-4 py-4 text-jj-11 leading-relaxed text-[var(--md-sys-color-on-surface-variant)]">
-            还没有 3D 对象。切换到「工具」标签，添加点、线段、多边形、长方体、球、圆柱、圆锥或函数曲面；也可以载入示例场景。
+            还没有 3D 对象。可以直接在上方输入 P=(a,b,2)、v=(1,2,3)、w=2u-v、z=x^2+y^2 或 a=2，也可以切换到「工具」标签添加点、线段、多边形、长方体、球、圆柱、圆锥或函数曲面。
           </div>
         ) : (
           scene.objects.map((obj) => {
@@ -91,42 +104,25 @@ const AlgebraPanel: FC<AlgebraPanelProps> = ({
             const kindLabel = MATHBOARD3D_KIND_LABELS[obj.kind];
             const Icon = KIND_ICONS[obj.kind];
             const colorKey = obj.color ?? defaultMathBoard3DColor(obj.kind);
-            const summary = describeMathBoard3DObject(obj, scene);
             return (
-              <div
+              <AlgebraObjectRow
                 key={obj.id}
-                data-mb3d-row={obj.id}
-                data-testid={`mb3d-row-${obj.id}`}
-                data-mb3d-selected={active ? 'true' : 'false'}
-                className={`group mx-1.5 flex items-start gap-1 rounded-xl px-1.5 py-1.5 transition-colors ${
-                  active
-                    ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]'
-                    : 'hover:bg-[var(--md-sys-color-surface-container-high)]'
-                }`}
-              >
-                <button
-                  type="button"
-                  data-testid={`mb3d-color-${obj.id}`}
-                  data-mb3d-action="color"
-                  title={`颜色：${MATHBOARD3D_COLOR_LABELS[colorKey]}（点击切换）`}
-                  aria-label={`切换 ${name} 的颜色，当前${MATHBOARD3D_COLOR_LABELS[colorKey]}`}
-                  onClick={() => onCycleColor(obj)}
-                  className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-lowest)] transition-transform hover:scale-110"
-                >
+                active={active}
+                hidden={obj.hidden === true}
+                name={name}
+                colorLabel={MATHBOARD3D_COLOR_LABELS[colorKey]}
+                onCycleColor={() => onCycleColor(obj)}
+                onSelect={() => onSelect(obj.id)}
+                onToggleHidden={() => onToggleHidden(obj)}
+                onDelete={() => onDelete(obj.id)}
+                swatch={(
                   <span
                     className="h-3 w-3 rounded-full"
                     style={{ backgroundColor: colorVar(colorKey), opacity: obj.hidden ? 0.4 : 1 }}
                     data-mb3d-swatch-color={colorKey}
                   />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => onSelect(obj.id)}
-                  data-testid={`mb3d-select-${obj.id}`}
-                  aria-label={`选中 ${name}`}
-                  className="min-w-0 flex-1 py-0.5 text-left"
-                >
+                )}
+                title={(
                   <span className="flex min-w-0 items-center gap-1.5">
                     <Icon className="h-3.5 w-3.5 shrink-0 opacity-75" />
                     <span className={`truncate text-jj-11-5 font-medium ${obj.hidden ? 'line-through opacity-60' : ''}`}>{name}</span>
@@ -134,41 +130,29 @@ const AlgebraPanel: FC<AlgebraPanelProps> = ({
                       active
                         ? 'bg-[var(--md-sys-color-primary)]/20'
                         : 'bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)]'
-                    }`}
-                    >
+                    }`}>
                       {kindLabel}
                     </span>
                     {obj.hidden && <EyeOff className="h-3 w-3 shrink-0 opacity-60" />}
                   </span>
-                  <span className={`mt-0.5 block break-words font-mono text-jj-10 leading-snug ${active ? 'opacity-85' : 'text-[var(--md-sys-color-on-surface-variant)]'}`}>
-                    {summary}
+                )}
+                subtitle={(
+                  <span className="block break-words font-mono text-jj-10 leading-snug">
+                    {describeMathBoard3DObject(obj, scene)}
                   </span>
-                </button>
-
-                <button
-                  type="button"
-                  data-testid={`mb3d-eye-${obj.id}`}
-                  data-mb3d-action="visibility"
-                  aria-label={obj.hidden ? `显示 ${name}` : `隐藏 ${name}`}
-                  aria-pressed={obj.hidden === true}
-                  title={obj.hidden ? '显示对象' : '隐藏对象'}
-                  onClick={() => onToggleHidden(obj)}
-                  className="shrink-0 rounded-full p-1 text-[var(--md-sys-color-on-surface-variant)] transition-colors hover:bg-[var(--md-sys-color-surface-container-highest)] hover:text-[var(--md-sys-color-on-surface)]"
-                >
-                  {obj.hidden ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                </button>
-                <button
-                  type="button"
-                  data-testid={`mb3d-delete-${obj.id}`}
-                  data-mb3d-action="delete"
-                  aria-label={`删除 ${name}`}
-                  title={`删除 ${name}`}
-                  onClick={() => onDelete(obj.id)}
-                  className="shrink-0 rounded-full p-1 text-[var(--md-sys-color-on-surface-variant)] transition-colors hover:bg-[var(--mb3d-color-error)]/10 hover:text-[var(--mb3d-color-error)]"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
-              </div>
+                )}
+                testIds={{
+                  row: `mb3d-row-${obj.id}`, color: `mb3d-color-${obj.id}`, select: `mb3d-select-${obj.id}`,
+                  eye: `mb3d-eye-${obj.id}`, delete: `mb3d-delete-${obj.id}`,
+                }}
+                dataAttributes={{
+                  row: { 'data-mb3d-row': obj.id, 'data-mb3d-selected': active ? 'true' : 'false' },
+                  color: { 'data-mb3d-action': 'color' },
+                  eye: { 'data-mb3d-action': 'visibility' },
+                  delete: { 'data-mb3d-action': 'delete' },
+                }}
+                compact
+              />
             );
           })
         )}
