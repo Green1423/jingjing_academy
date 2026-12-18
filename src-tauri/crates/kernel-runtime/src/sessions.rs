@@ -19,6 +19,9 @@ pub(crate) struct SessionConversationState {
     pub last_skill_hash: Option<String>,
     pub last_injected_mode_skill: Option<String>,
     pub teaching_mode: TeachingMode,
+    /// Short, durable goal pinned directly after the system head. It is inferred
+    /// once from the session's title/first learner request and never summarized.
+    pub core_direction: Option<String>,
 }
 
 impl Default for SessionConversationState {
@@ -30,8 +33,51 @@ impl Default for SessionConversationState {
             last_skill_hash: None,
             last_injected_mode_skill: None,
             teaching_mode: TeachingMode::GeneralChat,
+            core_direction: None,
         }
     }
+}
+
+fn compact_prompt_text(raw: &str, max_chars: usize) -> String {
+    let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.chars().count() <= max_chars {
+        collapsed
+    } else {
+        let mut short: String = collapsed.chars().take(max_chars).collect();
+        short.push('…');
+        short
+    }
+}
+
+/// Infer one concise direction for a session: its visible subject plus the first
+/// real learner request (when that adds information beyond the title or an
+/// automatic Step nudge). Capping keeps the pinned system tail tiny.
+pub(crate) fn derive_core_direction(
+    doc: &CanvasDocument,
+    session_id: Option<&str>,
+    fallback_prompt: &str,
+) -> Option<String> {
+    let session = session_id.and_then(|sid| doc.sessions.iter().find(|s| s.id == sid));
+    let title = compact_prompt_text(session.map(|s| s.title.as_str()).unwrap_or(""), 64);
+    let stored_user = session.and_then(|s| {
+        s.messages
+            .iter()
+            .find(|m| m.role == "user" && !m.text.trim().is_empty())
+            .map(|m| m.text.as_str())
+    });
+    let intent = compact_prompt_text(stored_user.unwrap_or(fallback_prompt), 320);
+    let generic = ["开始讲解。", "继续下一步。", "开始数学画板讲解。"]
+        .iter()
+        .any(|prefix| intent == *prefix || intent.starts_with("请围绕《") || intent.starts_with("请围绕数学画板《"));
+    let direction = match (title.is_empty(), intent.is_empty(), generic) {
+        (true, true, _) => return None,
+        (true, false, _) => intent,
+        (false, _, true) => title,
+        (false, true, false) => title,
+        (false, false, false) if intent.contains(&title) => intent,
+        (false, false, false) => format!("{title}：{intent}"),
+    };
+    Some(compact_prompt_text(&direction, 420))
 }
 
 pub fn session_turn_key(notebook_id: &str, session_id: Option<&str>) -> String {
@@ -1295,6 +1341,7 @@ mod tests {
             cards: vec![],
             edges: vec![],
             focus: FocusState {
+                narration_beats: Vec::new(),
                 target_card_id: None,
                 pose: CompanionPose::Explaining,
                 bubble: Some(summary.into()),

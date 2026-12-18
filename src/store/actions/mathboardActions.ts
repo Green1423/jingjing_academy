@@ -124,11 +124,13 @@ export const createMathBoardActions = ({ set, get }: StoreActionContext): Pick<
     if (!board) return;
     const normalized = normalizeMathBoard({ ...board, viewport }, state.doc.title);
     const synced = syncWorkingStageIntoSession({ ...state.doc, mathBoard: normalized }, state.activeSessionId);
-    const bumped = { ...synced, revision: state.doc.revision + 1 };
-    // Camera movement is view state, not an editable document mutation: save it,
-    // but keep undo/redo stacks so One Undo still removes the last real edit.
-    set({ doc: bumped });
-    void api.saveDocument(bumped);
+    // Camera movement is view state, not an editable document mutation: persist
+    // it without advancing the learning-document revision. A synthetic revision
+    // bump used to arrive late from JSXGraph's initial auto-fit, cancel the fresh
+    // next-Step prefetch and make the preview disappear (or never start). Keeping
+    // the content revision also keeps undo/redo stacks anchored to real edits.
+    set({ doc: synced });
+    void api.saveDocument(synced);
   },
 
   insertMathBoardIntoCurrentSession: (target, spec) => {

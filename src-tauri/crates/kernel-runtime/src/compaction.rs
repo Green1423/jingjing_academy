@@ -493,13 +493,18 @@ mod tests {
     #[test]
     fn successful_compaction_resets_skill_caches_and_allows_single_head_rebuild() {
         let mut st = state_with_cached_prompt();
+        st.core_direction = Some("理解线性变换的几何意义".into());
+        st.history[0] = Message::system(
+            "旧系统头\n本会话核心方向（长期保持）：理解线性变换的几何意义",
+        );
         let hist = st.history.clone();
         let old_sections = st.committed_prompt.sections.clone();
 
         let next = commit_compaction(&mut st, &hist, 3, "新的结构化摘要").unwrap();
         assert_eq!(next.len(), 4);
         assert_eq!(next[0].role, MessageRole::System);
-        assert_eq!(next[0].plain_text(), "旧系统头");
+        assert!(next[0].plain_text().contains("本会话核心方向（长期保持）：理解线性变换的几何意义"));
+        assert_eq!(st.core_direction.as_deref(), Some("理解线性变换的几何意义"));
         assert_eq!(next[1].source_kind.as_deref(), Some("compaction-summary"));
         assert!(next[1].plain_text().contains("新的结构化摘要"));
         assert_eq!(next[2].plain_text(), "保留的近期消息1");
@@ -514,6 +519,13 @@ mod tests {
         // head, and the rebuilt head replaces (not duplicates) the retained old head.
         let mut assembler = PromptAssembler::new();
         assembler.set_variable("model", "test-model");
+        assembler.register_section(kernel_prompt::PromptSection {
+            name: "session:core-direction".into(),
+            order: 100,
+            text: "本会话核心方向（长期保持）：理解线性变换的几何意义".into(),
+            interpolate: false,
+            complete: false,
+        });
         let (is_head, sys_msg) = assembler
             .compute_system_update(&mut st.committed_prompt)
             .unwrap();
@@ -529,6 +541,8 @@ mod tests {
         );
         assert_eq!(st.history[0].role, MessageRole::System);
         assert!(st.history[0].plain_text().contains("test-model"));
+        assert!(st.history[0].plain_text().contains("本会话核心方向（长期保持）：理解线性变换的几何意义"));
+        assert!(!st.history[0].plain_text().contains("新的结构化摘要"));
         assert_eq!(
             st.history[1].source_kind.as_deref(),
             Some("compaction-summary")

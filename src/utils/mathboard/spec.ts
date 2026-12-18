@@ -229,6 +229,14 @@ export function normalizeMathBoard(input: unknown, fallbackTitle?: string | null
     const base: Record<string, unknown> = { id, kind };
     const label = cleanText(o.label, 120);
     if (label) base.label = label;
+    const rawOffset = Array.isArray(o.labelOffset) ? o.labelOffset : null;
+    const offsetX = rawOffset ? finiteNumber(rawOffset[0]) : undefined;
+    const offsetY = rawOffset ? finiteNumber(rawOffset[1]) : undefined;
+    if (offsetX !== undefined && offsetY !== undefined) {
+      const dx = Math.round(clamp(offsetX, -400, 400) * 10) / 10;
+      const dy = Math.round(clamp(offsetY, -400, 400) * 10) / 10;
+      if (dx !== 0 || dy !== 0) base.labelOffset = [dx, dy];
+    }
     const color = cleanColor(o.color);
     if (color) base.color = color;
     if (o.hidden === true) base.hidden = true;
@@ -772,6 +780,9 @@ export function summarizeMathBoardObject(obj: MathBoardObject): string {
 export function describeMathBoardObject(obj: MathBoardObject): Record<string, unknown> {
   const out: Record<string, unknown> = { id: obj.id, kind: obj.kind };
   if (obj.label) out.label = obj.label;
+  if (obj.labelOffset && (obj.labelOffset[0] !== 0 || obj.labelOffset[1] !== 0)) {
+    out.labelOffset = obj.labelOffset;
+  }
   if (obj.color) out.color = obj.color;
   if (obj.hidden) out.hidden = true;
   switch (obj.kind) {

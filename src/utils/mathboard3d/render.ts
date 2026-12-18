@@ -87,6 +87,8 @@ export interface MathBoard3DTextPrimitive {
   depth: number;
   layer: number;
   objectId?: string;
+  /** Present only on draggable object-name labels. */
+  labelObjectId?: string;
 }
 
 export type MathBoard3DPrimitive =
@@ -626,10 +628,12 @@ function addObjectLabel(ctx: BuildCtx, obj: MathBoard3DObject, anchor: Vec3, off
   if (!label) return;
   const selected = ctx.selectedId === obj.id;
   const p = ctx.projector.project(anchor);
+  const [labelDx, labelDy] = obj.labelOffset ?? [0, 0];
   addText(ctx, {
-    x: p.x + offsetX, y: p.y + offsetY, text: label, fill: ctx.theme.text,
+    x: p.x + offsetX + labelDx, y: p.y + offsetY + labelDy, text: label, fill: ctx.theme.text,
     fontSize: 12, fontWeight: selected ? 700 : 600, anchor: 'middle',
     halo: ctx.theme.background, haloWidth: 3, depth: p.depth, layer: LAYER_LABEL, objectId: obj.id,
+    labelObjectId: obj.id,
   });
 }
 
@@ -888,11 +892,13 @@ function drawPoint(ctx: BuildCtx, obj: MathBoard3DObject, pos: Vec3): void {
   }
   if (ctx.view.showLabels) {
     const label = obj.label?.trim();
-    if (label) {
-      addText(ctx, {
-        x: p.x + 8, y: p.y - 8, text: label, fill: ctx.theme.text, fontSize: 12,
-        fontWeight: selected ? 700 : 600, anchor: 'start',
-        halo: ctx.theme.background, haloWidth: 3, depth: p.depth, layer: LAYER_LABEL, objectId: obj.id,
+  if (label) {
+    const [labelDx, labelDy] = obj.labelOffset ?? [0, 0];
+    addText(ctx, {
+      x: p.x + 8 + labelDx, y: p.y - 8 + labelDy, text: label, fill: ctx.theme.text, fontSize: 12,
+      fontWeight: selected ? 700 : 600, anchor: 'start',
+      halo: ctx.theme.background, haloWidth: 3, depth: p.depth, layer: LAYER_LABEL, objectId: obj.id,
+      labelObjectId: obj.id,
       });
     }
   }

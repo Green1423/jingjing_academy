@@ -208,22 +208,12 @@ export function buildSlidePrepPrompt(
       facts.push(`共 ${readiness.frameCount} 页，请核对整套 Slide 版式与每页讲稿是否最终定稿`);
     }
   }
-  return [
-    `【Slide 备课】请先定稿《${doc.title}》的整套 Slide 与每页讲稿（Speaker Notes），现在不要开始讲解：`,
-    '1. 用 slide_create_deck 或 slide_upsert_block 补全整套多页 Slide（保留 1920×1080 精确坐标且不重叠；图表/流程图可写在 text 块的 ```chart / ```flowchart 围栏中）。',
-    '2. 为每一页补全完整口播讲稿：创建时写入 frames[].notes，已有页面用 slide_set_frame_notes(frameIndex, notes) 逐页写入；每页 120~260 字，不能留空或写“待补充”。',
-    '3. 本轮只备课：不要调用 stage_point_and_say，不要调用 commit_step，不要开始逐页讲解；补齐全部讲稿后列出各页标题，并等待我点击「开始讲解」。',
-    `当前状态：${facts.join('；')}（共 ${readiness.frameCount} 页）。`,
-  ].join('\n');
+  return `先备课《${doc.title}》：补齐整套 Slide 和每页 notes（120~260 字），不要开始讲解，也不要调用 stage_point_and_say / commit_step。当前：${facts.join('；')}。`;
 }
 
 /**
  * Explicit start prompt: teaches from page 1 only after the deck and notes are finalized.
  */
 export function buildSlideStartPrompt(doc: Pick<CanvasDocument, 'title'>): string {
-  return [
-    `【开始讲解】现在开始正式讲解《${doc.title}》已经定稿的 Slide。`,
-    '请严格依据已写好的每页 notes 讲稿，从第 1 页第 1 个元素块开始：调用 stage_point_and_say（targetCardId 指向对应 blockId，bubble 为该页讲稿的 120~260 字纯教学口播）并调用 commit_step 暂停。',
-    '之后按「下一步」逐页推进，每一页的讲解都沿用该页 notes；最后一页讲完在 commit_step 传 isFinal: true。本轮不要重新生成整套 Slide。',
-  ].join('\n');
+  return `开始讲解《${doc.title}》：按已写好的每页 notes 从第 1 页开始，不重新生成。`;
 }

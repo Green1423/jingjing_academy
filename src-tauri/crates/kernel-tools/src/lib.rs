@@ -380,6 +380,7 @@ mod tests {
             document: Arc::new(RwLock::new(doc)),
             skills: Arc::new(RwLock::new(SkillRegistry::new(None, vec![], None))),
             current_focus: Arc::new(RwLock::new(FocusState {
+                narration_beats: Vec::new(),
                 target_card_id: None,
                 pose: CompanionPose::Idle,
                 bubble: None,
@@ -588,6 +589,7 @@ mod tests {
                 Some(vault.bundled_skills_dir()),
             ))),
             current_focus: Arc::new(RwLock::new(FocusState {
+                narration_beats: Vec::new(),
                 target_card_id: None,
                 pose: CompanionPose::Idle,
                 bubble: None,
@@ -697,6 +699,29 @@ mod tests {
             .await;
         assert!(!said.is_error, "unexpected: {}", said.content);
         assert_eq!(ctx.current_focus.read().await.bubble.as_deref(), Some(lesson));
+        let lesson_second = "再看第二个对象：沿第二列读取纵坐标，把上方的值记作 b、下方的值记作 d。拖动这两个滑动条时，列向量会从原来的方向偏移，平行四边形的底和高也随之改变；面积的有向倍率来自这两个分量的配合，并不是单个数字能决定的。";
+        let said_second = engine
+            .execute_one(
+                "tc-narr-2b",
+                "stage_point_and_say",
+                &serde_json::json!({
+                    "pose": "explaining",
+                    "targetCardId": "card-2",
+                    "bubble": lesson_second
+                })
+                .to_string(),
+                &ctx,
+            )
+            .await;
+        assert!(!said_second.is_error, "unexpected: {}", said_second.content);
+        {
+            let focus = ctx.current_focus.read().await;
+            assert_eq!(focus.narration_beats.len(), 2);
+            assert_eq!(focus.narration_beats[0].target_card_id.as_deref(), Some("card-1"));
+            assert_eq!(focus.narration_beats[0].bubble, lesson);
+            assert_eq!(focus.narration_beats[1].target_card_id.as_deref(), Some("card-2"));
+            assert_eq!(focus.narration_beats[1].bubble, lesson_second);
+        }
 
         let committed = engine
             .execute_one(
@@ -710,7 +735,13 @@ mod tests {
         assert!(committed.concludes_turn);
         let doc = ctx.document.read().await;
         assert_eq!(doc.steps.len(), 1);
-        assert_eq!(doc.steps[0].focus.bubble.as_deref(), Some(lesson));
+        assert_eq!(doc.steps[0].focus.bubble.as_deref(), Some(lesson_second));
+        let beats = &doc.steps[0].focus.narration_beats;
+        assert_eq!(beats.len(), 2);
+        assert_eq!(beats[0].target_card_id.as_deref(), Some("card-1"));
+        assert_eq!(beats[0].bubble, lesson);
+        assert_eq!(beats[1].target_card_id.as_deref(), Some("card-2"));
+        assert_eq!(beats[1].bubble, lesson_second);
         drop(doc);
         let _ = std::fs::remove_dir_all(tmp);
     }
@@ -731,6 +762,7 @@ mod tests {
                 Some(vault.bundled_skills_dir()),
             ))),
             current_focus: Arc::new(RwLock::new(FocusState {
+                narration_beats: Vec::new(),
                 target_card_id: None,
                 pose: CompanionPose::Idle,
                 bubble: None,
@@ -787,6 +819,7 @@ mod tests {
                 Some(vault.bundled_skills_dir()),
             ))),
             current_focus: Arc::new(RwLock::new(FocusState {
+                narration_beats: Vec::new(),
                 target_card_id: None,
                 pose: CompanionPose::Idle,
                 bubble: None,
@@ -2044,6 +2077,7 @@ mod tests {
                 cards: vec![],
                 edges: vec![],
                 focus: FocusState {
+                    narration_beats: Vec::new(),
                     target_card_id: Some("mm-a".into()),
                     pose: CompanionPose::Explaining,
                     bubble: Some("移动前快照".into()),
@@ -2197,6 +2231,7 @@ mod tests {
             cards: vec![],
             edges: vec![],
             focus: FocusState {
+                narration_beats: Vec::new(),
                 target_card_id: Some(format!("target-{index}")),
                 pose: CompanionPose::Explaining,
                 bubble: Some(format!("讲解 {summary}")),

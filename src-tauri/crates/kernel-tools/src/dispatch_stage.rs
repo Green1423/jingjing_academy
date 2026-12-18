@@ -67,6 +67,24 @@ pub(super) async fn stage_point_and_say(
         focus.target_card_id = target_card_id.clone();
         focus.pose = pose;
         focus.bubble = Some(bubble.clone());
+        let is_duplicate = focus
+            .narration_beats
+            .last()
+            .is_some_and(|beat| {
+                beat.target_card_id == target_card_id
+                    && beat.pose == pose
+                    && beat.bubble == bubble
+            });
+        // A Canvas Step may introduce several cards. The schema tells the model
+        // to point-and-say each one in narration order before one commit_step;
+        // keep every authoritative beat instead of only the final overwrite.
+        if !is_duplicate {
+            focus.narration_beats.push(kernel_vault::NarrationBeat {
+                target_card_id: target_card_id.clone(),
+                pose,
+                bubble: bubble.clone(),
+            });
+        }
     }
     Ok(DispatchOutput::step(
         "已更新角色焦点与气泡",
@@ -216,6 +234,29 @@ pub(super) async fn commit_step(
         focus.pose = CompanionPose::Celebrating;
     }
     focus.handover = false;
+    if focus.narration_beats.is_empty() {
+        let target_card_id = focus.target_card_id.clone();
+        let pose = focus.pose;
+        if let Some(bubble) = focus
+            .bubble
+            .clone()
+            .filter(|value| is_valid_narration_bubble(value))
+        {
+            focus.narration_beats.push(kernel_vault::NarrationBeat {
+                target_card_id,
+                pose,
+                bubble,
+            });
+        }
+    } else if let Some(bubble) = focus.bubble.clone() {
+        // commit_step.bubble may refine the most recent beat; earlier beats
+        // remain intact and keep their own targets.
+        if let Some(last) = focus.narration_beats.last_mut() {
+            if last.bubble != bubble {
+                last.bubble = bubble;
+            }
+        }
+    }
     ctx.cards_inserted_this_step.store(0, Ordering::SeqCst);
     ctx.nodes_inserted_this_step.store(0, Ordering::SeqCst);
     *ctx.new_mindmap_node_this_step
@@ -700,6 +741,7 @@ pub(super) async fn study_file_select(
     {
         let mut focus = ctx.current_focus.write().await;
         *focus = FocusState {
+            narration_beats: Vec::new(),
             target_card_id: None,
             pose: CompanionPose::Idle,
             bubble: None,

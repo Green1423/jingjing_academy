@@ -149,6 +149,14 @@ export class MathBoardEngine implements MathBoardHandle {
   private structuralKey = '';
   private elements = new Map<string, JxgElement>();
   private sliderEls = new Map<string, JxgElement>();
+  private labelEls = new Map<string, { el: any; node: Element; base: [number, number] }>();
+  private labelDrag: {
+    id: string;
+    startClient: { x: number; y: number };
+    startOffset: [number, number];
+    current: [number, number];
+    moved: boolean;
+  } | null = null;
   private warnings: MathBoardWarning[] = [];
   private lastAppliedViewport: MathBoardViewport | null = null;
   private applyingBounds = false;
@@ -197,6 +205,10 @@ export class MathBoardEngine implements MathBoardHandle {
     if (point) this.lastPointerClient = point;
     if (point && this.sliderPositionDrag) {
       this.updateSliderPositionDrag(point);
+      if (evt.cancelable) evt.preventDefault();
+      evt.stopPropagation();
+    } else if (point && this.labelDrag) {
+      this.updateLabelDrag(point);
       if (evt.cancelable) evt.preventDefault();
       evt.stopPropagation();
     }
@@ -254,6 +266,25 @@ export class MathBoardEngine implements MathBoardHandle {
     if (!this.interactive || this.tool !== 'select' || this.destroyed) return;
     const mouse = evt as MouseEvent;
     if (evt.type === 'pointerdown' && typeof mouse.button === 'number' && mouse.button !== 0) return;
+    const labelId = this.labelIdAtTarget(evt.target);
+    if (labelId) {
+      const point = this.pointerClientFromEvent(evt);
+      const obj = this.spec.objects.find((o) => o.id === labelId);
+      if (point && obj) {
+        const startOffset = obj.labelOffset ? ([...obj.labelOffset] as [number, number]) : ([0, 0] as [number, number]);
+        this.labelDrag = {
+          id: labelId,
+          startClient: point,
+          startOffset,
+          current: startOffset,
+          moved: false,
+        };
+        this.opts.onSelect?.(labelId);
+        if (evt.cancelable) evt.preventDefault();
+        evt.stopPropagation();
+        return;
+      }
+    }
     const id = this.sliderRailIdAtTarget(evt.target);
     if (!id) return;
     const point = this.pointerClientFromEvent(evt);
@@ -328,8 +359,62 @@ export class MathBoardEngine implements MathBoardHandle {
     return true;
   }
 
+  private labelIdAtTarget(target: EventTarget | null): string | null {
+    if (!(target instanceof Element) || !this.boardEl.contains(target)) return null;
+    for (const [id, label] of this.labelEls) {
+      if (label.node === target || label.node.contains(target)) return id;
+    }
+    return null;
+  }
+
+  private applyLabelDragOffset(id: string, offset: [number, number]): void {
+    const label = this.labelEls.get(id);
+    if (!label || !this.board) return;
+    try {
+      label.el.setAttribute({ offset: [label.base[0] + offset[0], label.base[1] + offset[1]] });
+      this.board.update?.();
+    } catch { /* label keeps last painted position */ }
+  }
+
+  private updateLabelDrag(point: { x: number; y: number }): void {
+    const drag = this.labelDrag;
+    if (!drag) return;
+    const x = Math.round(Math.max(-400, Math.min(400, drag.startOffset[0] + point.x - drag.startClient.x)) * 10) / 10;
+    const y = Math.round(Math.max(-400, Math.min(400, drag.startOffset[1] + point.y - drag.startClient.y)) * 10) / 10;
+    drag.current = [x, y];
+    drag.moved = drag.moved || x !== drag.startOffset[0] || y !== drag.startOffset[1];
+    this.applyLabelDragOffset(drag.id, drag.current);
+  }
+
+  private finishLabelDrag(commit: boolean): boolean {
+    const drag = this.labelDrag;
+    if (!drag) return false;
+    this.labelDrag = null;
+    if (!drag.moved || !commit) {
+      this.applyLabelDragOffset(drag.id, drag.startOffset);
+      return true;
+    }
+    const [dx, dy] = drag.current;
+    this.spec = {
+      ...this.spec,
+      objects: this.spec.objects.map((o) => {
+        if (o.id !== drag.id) return o;
+        const { labelOffset: _, ...rest } = o;
+        return dx === 0 && dy === 0 ? rest : { ...rest, labelOffset: [dx, dy] };
+      }),
+    };
+    this.opts.onChange?.(this.spec);
+    return true;
+  }
+
   private handlePointerUp = (evt?: Event) => {
     const point = this.pointerClientFromEvent(evt);
+    if (this.labelDrag) {
+      if (point && evt?.type !== 'pointercancel') this.updateLabelDrag(point);
+      this.finishLabelDrag(evt?.type !== 'pointercancel');
+      this.releasePointerClient = null;
+      return;
+    }
     if (this.sliderPositionDrag) {
       if (point) this.updateSliderPositionDrag(point);
       this.finishSliderPositionDrag();
@@ -679,6 +764,8 @@ export class MathBoardEngine implements MathBoardHandle {
     try { this.boardEl.remove(); } catch { /* ignore */ }
     this.elements.clear();
     this.sliderEls.clear();
+    this.labelEls.clear();
+    this.labelDrag = null;
     this.dragDirty.clear();
     this.dragStarts.clear();
     this.dragOffsets.clear();
@@ -795,11 +882,13 @@ export class MathBoardEngine implements MathBoardHandle {
   private buildBoard(initial: boolean, preserved?: MathBoardViewport | null): void {
     this.elements.clear();
     this.sliderEls.clear();
+    this.labelEls.clear();
     this.warnings = [];
     this.dragDirty.clear();
     this.dragStarts.clear();
     this.dragOffsets.clear();
     this.sliderPositionDrag = null;
+    this.labelDrag = null;
     this.detachPointerListener();
     const vp = fitViewportToAspect(
       preserved ?? this.spec.viewport,
@@ -963,6 +1052,22 @@ export class MathBoardEngine implements MathBoardHandle {
       case 'angle': { this.buildAngle(obj, color); break; }
       case 'measure': { this.buildMeasure(obj, color); break; }
       default: break;
+    }
+    this.registerLabel(obj.id);
+  }
+
+  /** Native JSXGraph label nodes can be dragged independently of geometry. */
+  private registerLabel(id: string): void {
+    const el = this.elements.get(id) as any;
+    const labelEl = el?.label ?? el?.subs?.label;
+    const node = labelEl?.rendNode;
+    if (!el || !(node instanceof Element)) return;
+    const obj = this.spec.objects.find((o) => o.id === id);
+    const base: [number, number] = obj?.kind === 'point' ? [8, 8] : [0, 0];
+    this.labelEls.set(id, { el: labelEl, node, base });
+    const stored = obj?.labelOffset;
+    if (stored && (stored[0] !== 0 || stored[1] !== 0)) {
+      this.applyLabelDragOffset(id, stored);
     }
   }
 

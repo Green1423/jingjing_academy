@@ -995,12 +995,25 @@ pub struct SlideDeck {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct NarrationBeat {
+    pub target_card_id: Option<String>,
+    pub pose: CompanionPose,
+    pub bubble: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct FocusState {
     pub target_card_id: Option<String>,
     pub pose: CompanionPose,
     pub bubble: Option<String>,
     pub highlighted_edge_id: Option<String>,
     pub handover: bool,
+    /// Ordered `stage_point_and_say` beats in the current Step. Each beat owns
+    /// the whale anchor for its part of the visible/spoken read-script. Older
+    /// snapshots omit it and fall back to the single final bubble/target.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub narration_beats: Vec<NarrationBeat>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1291,6 +1304,7 @@ mod tests {
                 bubble: Some("点 p1 位于 (1, 2)".into()),
                 highlighted_edge_id: None,
                 handover: false,
+                narration_beats: Vec::new(),
             },
             is_final: false,
             next_suggestions: vec![],

@@ -1,7 +1,7 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
 > 当前版本：1.2.3-alpha（`package.json` / `tauri.conf.json` / Cargo workspace / `Cargo.lock` / Android versionName 1.2.3-alpha / versionCode 1002003 一致；§44 分层提示词与可移动滑动条 + §45 一次性 TTS 读稿转换/自动语音解耦/关于页；接手基线版本 0.1.11）
-> 生成日期：2026-12-15；最近更新：2026-12-18（§46：1.2.3-alpha 修复展示与读稿分段同步、恢复预填充；§45：同版一次性 TTS 读稿/自动语音解耦/关于页；§44：分层提示词与可移动 2D 滑动条；§43：1.2.2-alpha）
+> 生成日期：2026-12-15；最近更新：2026-12-18（§47：1.2.4-alpha 真实模型实测修复数学画板视口保存取消预取、非 Step 视图指重点不可见；§46：1.2.3-alpha 展示/读稿同步；§45：TTS 读稿/解耦/关于页；§44：分层提示词与滑动条）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
 > 依据：源码通读 + 本机实际构建/测试验证；未做真机 UI、Android 安装包和真实模型调用的端到端验证。
@@ -2299,6 +2299,48 @@ audio/
 - **同一边界分段、逐段同步**：`NARRATION_TTS_SEGMENT_MAX_CHARS=96`，展示与 `speakText` 都调用 `splitNarrationSegments(readText, 96)` 得到完全相同的 `segments`。开始播放可从 `ttsPlayback` 当前展示页（`speakText(raw,startSegment)`）起读；每个音频段在请求/播放前先更新 `ttsPlayback.segmentIndex`，`NarrationDock` 页面跟随真实索引（不再按毫秒估算自动翻页），音频结束停在该段。播放中点上/下一页会用同一边界重播目标段；停止保留当前页且 `active=false`。音频下一段预载继续保留：进入第 i 段时先请求 i 与 i+1，第一段尚未返回就已发出下一段，标记索引只跟真正开始播放的段。
 - **预填充失效根因**：`kernel-runtime/src/config.rs::update_config` 以前对任何 RuntimeConfig 更新都 `invalidate_prefetch()`；在设置页修改仅辅助 TTS 的读稿模型/强度后，正在生成或已就绪的下一 Step 影子预取被清掉，而前端 `prefetchKeyRef` 仍认为 key 已请求，不会重发。新增 `runtime_affects_prefetch(prev,next)`：序列化时忽略 `ttsScriptProvider/ttsScriptModel/ttsScriptReasoningEffort`，只改这三个字段绝不失效主教学预取；主模型/推理强度/上下文预算/预取开关等变化仍按旧策略失效。前端预取 key 由 `prompt.length` 改为完整 prompt，避免同长不同指令碰撞；触发/消费/版本校验链路不变。
 - **验证**：`cargo test --workspace --locked` **172 passed / 0 failed / 2 ignored**（新增 `config::tests::auxiliary_tts_model_changes_do_not_invalidate_teaching_prefetch`）；`tsc --noEmit`、`pnpm build` 通过。真实 Edge+Playwright `.tmp/narration-sync-prefetch-123b.mjs`（mock Tauri IPC/音频边界）三页读稿：自动关仍即时转换，DOM 展示读稿第1页52字、保留 `focusBubble` 原文，未开始发声；点播放后首段未返回时已发出第1/2段合成；结束第1段后页面才切到第2页（`2 / 3`）并预取第3段；结束第2段切第3页 `3 / 3`；全部结束 isTtsSpeaking=false 保留末页；进入已提交非最终 Step frontier 后前端发出 `prefetch_next_step`（本会话/笔记本、260字符含数学盘指令）。报告 `.tmp/narration-sync-prefetch-123b.out.txt`。仍为 mock 边界测试，无真实 TTS 听感或真实模型预取完成端到端取证；原生发布二进制已用本修复重打并由实际 Medium x64 启动校验，见更新后的 §45.5/清单。
+
+## 47. 1.2.4-alpha 真实运行修复：恢复视口保存误杀预取，指重点自动显示讲稿（2026-12-18）
+
+- **为什么 §46 的预填充修复仍不够**：§46 只保护了“仅改辅助读稿模型/强度”的配置失效路径。用真实 provider 的 dev 实例打开恢复的 `det(A) 的几何意义` Step 4 数学画板，实测 `prefetch_next_step` 反复启动却在 10~20ms 内以 `LlmError::code=Aborted` 丢弃：`MathBoardView`/JSXGraph 初次自动适配会多次回调 `updateMathBoardViewport`，旧 action 每次把 `doc.revision` +1 并保存；`AcademyRuntime::set_document` 看到 revision 改变便 `invalidate_prefetch()`，取消刚启动的真实影子模型请求。前端又只在停止编辑后的下一轮才再发，用户看到的就是“预填充仍无效”。
+- **修复**：`src/store/actions/mathboardActions.ts::updateMathBoardViewport` 把相机/视口保存为纯视图状态，仍更新 `mathBoard.viewport` 与当前会话镜像并保存，但**不再递增 `doc.revision`**，也不触碰 undo/redo（保持原来“非可撤销编辑”的语义）。这样后台 `set_document` 不把 JSXGraph 初始适配误判为教学文档变更，真正修改对象仍走 `updateMathBoard`/`mutateDocument` 正常递增 revision、正常使不安全预取失效。
+- **真实 dev 复现与验证**：复制真实 AppData 到隔离的 `.tmp/dev-real-data`，`pnpm tauri dev --config .tmp/tauri-dev-real-config.json`，未修改用户原始数据源。修复前 trace：`set_document … live_rev=547 incoming_rev=548`、`incoming_rev=549` 等紧接 `llm_open_error Aborted`；修复后同一恢复 Step 4 启动 job 6 `base_rev=550`，真实模型依次 `mathboard_read → mathboard_upsert(sb,sd) → stage_point_and_say → commit_step`，完成 `ready base_rev=550`，UI 出现蓝色可点 Step 5。点击“下一步”后立即进入 Step 5/5、代数区对象 7→9、画板出现 b/d 两个滑动条、鲸鱼焦点与讲稿更新（状态栏 122 轮 400 步），确认预取完成、UI 就绪、消费重放全链路正常。真实调用由用户明确授权，用于修复验证。
+- **`stage_point_and_say` 看似无效的根因**：该 effect 之前只在 `isViewingOrigin` 时改 `focusBubble/focusTarget/pose`，却没有恢复可见的 `stepMode`；`StageFooter`/鲸鱼焦点只在 stepMode 展示。用户退出讲解后（顶部重新显示“▶ Step 讲解”、右下待命鲸鱼），会话的 `teachingMode` 仍是专门 Step 模式，普通输入继续让模型调用 `stage_point_and_say`，工具结果虽写“已更新角色焦点与气泡”，界面完全看不见，直到 commit（甚至无 commit 时永远看不见）。**修复**：`sendPromptAction.ts` 的 `point-and-say` 在当前查看 origin 会话时同时 `stepMode: true`，让工具的权威焦点/姿态/讲稿立即进入可见 Step 视图；不存在的 origin 后台会话仍只记 `focusBubbleByTurn`，不抢前台视图；后续 `commit_step` 的持久化视图逻辑不变。
+- **真实点讲验证**：在上述 dev 会话退出讲解到“Step 讲解”状态，发送“只调用一次 stage_point_and_say(targetCardId=sb, bubble=现在重点看第二个滑动条 b。)，不要 commit_step”的真实模型请求；修复后无需 commit，界面立即显示 Step 5/5、“退出讲解”、鲸鱼移到对应滑动条并显示该气泡。回归脚本 `.tmp/prefetch-pointsay-124-regression.mjs` 通过：纯视口更新 revision 保持、viewport 更新、undo/redo 保留；模拟 runtime `point-and-say` 即使初始 `stepMode=false`/非 commit 回合也立即设置 `stepMode=true`、目标/姿态/气泡与 origin 会话正确。`tsc --noEmit` 通过。
+- **新应用图标**：用户提供的蓝发鲸鱼娘读书 + 宫门 + 鲸鱼插画保存为 `src-tauri/icons/app-icon-source.jpg`，由官方 `tauri icon` 从 1280×1280 原图生成 Windows 多尺寸 PNG/ICO、Linux 图标集与 Android 各密度 `ic_launcher(_foreground/_round).png`；新增 Android adaptive-icon XML（foreground 用生成图、背景白色）。实际 Windows 可执行文件资源/窗口图标与 Android APK 资源需以本次 1.2.4-alpha 构建验证。
+
+## 48. 1.2.5-alpha：分段讲稿驱动鲸鱼、透明毕业帽图标、可拖标签与提示词审计（2026-12-18）
+
+### 48.1 同一 Step 的多段讲稿与鲸鱼位移
+
+- 新增持久化可选 `FocusState.narrationBeats: [{targetCardId?,pose,bubble}]`（Rust `kernel-vault/src/models.rs::NarrationBeat`，旧数据 `serde(default)`；TS `src/types/models.ts`）。`stage_point_and_say` 每次合法调用在写当前焦点后追加有序 beat，完全相同连续 beat 去重；`commit_step` 保留整组并按最终 focus 文案更新/补全末段，`handover_control`/新回合/影子预取不会把上一 Step 的讲稿带入下一步。模型因此可在一次 commit 前分别指向不同对象讲几段，而不是只保留最后一次气泡。
+- 前端 root 保留只读展示状态 `focusBeats`，不写回旧 `StudySession.viewState`；`narrationBeatsFromFocus` 兼容旧单气泡（产生一个 beat），`StepCommitted`、恢复 Step、切 Step/会话、enter/exit/jump 同步重建。`NarrationDock`、`StepAutoController` 使用同一有序 beats；`prepareNarrationBeats` 对每段独立应用一次性 TTS 读稿转换/缓存，再按现有 96 字边界生成 `narrationRead.pages: [{text,targetCardId}]`。整份源 key 仍是各 beat 去标签用 `\n\n` 拼接，原文持久化不变。
+- `speakNarration(beats,startPage?)` 每段进入播放前同步 `ttsPlayback.source/index` 与 `focusTargetCardId=pages[i].targetCardId`，音频结束/缓存命中/手动翻页/失败重试都遵守页锚点；手动上一页/下一页也设置对应 target，自动语音从未读稿时页面/鲸鱼仍随目标变化。这样鲸鱼的位移与朗读页/讲稿分段一一对应，而非只跟整步最后焦点或独立计时。
+- 证据：Rust 既有 `commit_step_requires_tool_authoritative_narration_bubble` 实测两次不同 target 的 stage → 一个 `StepSnapshot.focus.narrationBeats` 顺序、目标、两段文案与最终 focus=末段全部保留。Edge+Playwright `.tmp/beats-whale-anchor-124.mjs` 用真实 store/NarrationDock/TTS 状态机和 mock Tauri 转换/音频：2 个 beat 经真实96字分页为4页 `A,A,B,B`，转换调用每 beat 一次（非整稿合并一次）；播放0/1页及手动锚点鲸鱼在 A，播放2/3页切到 B，全程无 React 死循环或 pageerror，最终 `4 / 4`、TTS 非活动并停在末锚点 B。报告 `.tmp/beats-whale-anchor-124.out.txt`。
+
+### 48.2 新图标去掉白角
+
+- 用户随后提供的毕业帽蓝发鲸鱼娘 + 宫门/鲸鱼新图（1280×1280 JPEG）已保存为 `src-tauri/icons/app-icon-source.png`：由原图 RGB + 抗锯齿圆角 alpha（半径272px、四倍超采样）生成透明 RGBA，四角 alpha=0，不再是带白角的方块。`pnpm exec tauri icon` 从该 RGBA 重新生成 Windows ICO/多尺寸 PNG、Linux 图标与 Android 所有密度（含 adaptive icon 前景与背景）。上一张 §47 图标属未交付的 1.2.4 中间产物，最终以本节 1.2.5 资源为准。
+
+### 48.3 数学作图标签可拖动
+
+- 2D/3D 对象基础模型新增可选 `labelOffset:[dx,dy]`（屏幕 CSS 像素，默认 `[0,0]`、有限值限幅 ±400、0.1px 精度；缺省/零值不写入、旧文件兼容）。`normalizeMathBoard`/`normalizeMathBoard3DScene`/`describeMathBoardObject` 与导出链路原样保留；Rust `mathboard_upsert` 增量按已有 id 更新且漏传 `labelOffset` 时继承旧偏移，显式零/空或 `replace:true` 可重置。模式技能与 schema 同步说明。
+- 2D `MathBoardEngine`：选择/交互模式下拖动原生 JSXGraph 点的字母、线段/函数名、滑块名称标签，鼠标/触摸捕获独立 `labelDrag`，用 `setAttribute({offset:[默认偏移+delta]})` 实时移动；松手一次 `onChange` → 正常 `updateMathBoard`/undo/持久化，不改点坐标、滑块值、轨道或视口；只改标签不会触发滑块整体拖动。轨道仍移动整个滑块，圆形滑块仍改值。
+- 3D `MathBoard3DCanvas`/`render.ts`：对象名 `text` primitive 带 `labelObjectId`，点标签与 `addObjectLabel` 加 `obj.labelOffset`。命中标签优先于 orbit 手势，实时本地 preview、松手一次提交 scene 对象偏移，不改变 yaw/pitch/zoom；导出与重排随共享 renderer 自动继承。
+- 用户反馈“标签拖动不可用”后的加固：拖动目标仍是原生小标签，已补明显工具提示；同时在 2D `MathBoardInspector` 与 3D `ObjectEditor` 增加「标签 X / 标签 Y（像素）」数值输入与「还原标签位置」按钮（`mb-field-label-x/y`、`mb3d-field-label-x/y`、对应 reset testid），选中对象后不依赖精确拖中文字也能移动标签，且不会改变对象几何或滑块值。浏览器复测 `.tmp/label-drag-125-fix.out.txt`：拖点/滑块标签后检查器 X 从20改为88 落库、Y保持16、滑块值仍1，点击还原后 `labelOffset` 删除；随后3D拖动仍通过。
+- Edge+Playwright `.tmp/label-drag-125.mjs`：真实界面拖点 A `(64,37)` 落库且 x/y 不变，完整 normalize/describe 往返一致；拖滑块标签 `(20,16)` 仅改标签，value/x/y 不变；3D 点标签拖 `(55,-32)` 落库且 view 不变、规范化往返一致，全程无 pageerror。截图 `.tmp/labels-drag-125.png`，报告 `.tmp/label-drag-125.out.txt`。这些是浏览器行为证据；原生发布包另按 §48.5 启动校验，未以浏览器 mock 冒充实机触摸测试。
+
+### 48.4 提示词全链路审计与结果
+
+- 通用核心 `kernel-prompt/src/lib.rs` 从约2.3KB缩到 **1070 UTF-8 bytes**：只留真正理解目标、一次最小增量、权威讲解/多段同步/一 commit、临时 `ask_user` vs 正式 `exam_create_paper` 分流、工具 schema/读取与多角度研究。模式细节不再重复。10 个内置模式技能用同一节奏重写，正文内容合计 **2200 字符**（仓库契约每技能<900B、总<5000B）；下一步/首步提示缩到 `继续下一步。` / `开始讲解。`，Slide 备课/开讲仅保留当前状态与一句边界，不再重贴整套教学流程。
+- **会话核心方向固定**：`SessionConversationState.core_direction` 由会话标题/首个真实用户目标推断、压缩空白并限长420字符；`PromptAssembler` 注册 `session:core-direction`（order 100）成为 `history[0]` 系统消息紧跟通用提示后的长期段落。新会话首轮重建，旧持久化会话首次补方向时重建一次；阶段切换 rehydrate 复制同一字段，整段压缩 `commit_compaction` 只保留 head（含方向）并清状态缓存待重建，方向永不送入摘要或裁剪。Rust 压缩测试改为断言摘要在 head 之外、压缩前后方向相同且重建后只有一条系统头；新增提示词测试 `runtime_context_resends_only_the_section_that_changed`。
+- **动态上下文不再整块反复发送**：`compute_runtime_context_delta` 将 `last_runtime_ctx` 存为按 section 名映射的 JSON，仅发相对上次变化的 section；稳定权限/工作区策略、文件路由目录、导图覆盖提醒拆分独立。`apply_canvas_context` 不再每步重发 revision、总 Step/卡片计数、每卡标题目录、每块 PPT 目录、整份资料来源；对象内容/ID 以本轮工具结果或 `stage_read_*` / `mathboard_read` 为准，只留紧凑多文件路由（`stage_files`/noteId）和可能漏讲叶节点。减少每步重复 token 与 KV 前缀抖动。
+- **工具 schema 审计**：`markdown_note_upsert` 删除描述和 `markdown` 参数中重复两遍的图表指南（只在参数保留一次）；`slide_upsert_block`、`stage_point_and_say`、`commit_step`、`mathboard_upsert` 等超高描述压缩，统一引用唯一指南；修复原 `stage_point_and_say` 描述尾部截断，修正 `slide_upsert_block` 仍列旧图表子集的矛盾，标注/offset 新字段。保留工具名、enum、required 与参数验证契约。
+- 验证与边界：本节修改后 `cargo test --workspace --locked` **173 passed /0 failed /2 ignored**（新增一个 runtime delta 测试，扩展压缩与多 beat 提交测试），`tsc --noEmit` 与 `pnpm build` 退出0。没有改 Harness 自身提示词；未用外部 tokenizer 对真实模型做 A/B 分数，也没有宣称其他未改工具的参数描述都已最短。真实模型行为回归仍以 §47 的预取/点讲证据为基线；最终新二进制的原生启动/交互 **未重新实测**（桌面 CUA 对新 EXE 的访问审批超时，未重试或绕过），本版行为证据为 Edge 真实渲染+真实 store/TTS 边界与 Rust 单测。
+
+### 48.5 版本与最终交付
+
+- package.json、tauri.conf.json（`versionCode 1002005`）、Cargo workspace/lock、`src/constants/version.ts` 统一 **1.2.5-alpha**；`tauri.conf.json` 图标清单仍指向重新生成的 ICO/PNG。该版本汇总 §47 真实验证的两项修复、§48 新功能以及此前 §44~§46 已提交能力。最终发布的六平台文件由本次最终源码重新构建（含标签属性面板的显式数值入口），生成 `release/SHA256SUMS-1.2.5-alpha.txt`；解压后的 x64 EXE PE 版本=1.2.5-alpha、提取的 32px 图标为毕业帽新图透明四角，DEB/Android metadata 与 apksigner v2 release 证书均核对通过，证据 `.tmp/final-validation-125.txt`。这证明最终包元数据与资源，不冒充原生窗口交互验证；同目录旧版本产物及旧时间戳文件不作为交付。Android 构建后已确认 Cargo `crate-type=["rlib"]` 恢复。
 
 ## 附录 A：Tauri 命令清单（54 个，`src-tauri/src/lib.rs`）
 

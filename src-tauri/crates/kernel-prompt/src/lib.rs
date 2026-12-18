@@ -96,7 +96,7 @@ impl PromptAssembler {
         assembler.register_section(PromptSection {
             name: "academy:pedagogy".into(),
             order: 0,
-            text: "目标是让学生真正理解，而不是一次灌输全部内容。\n\n1. 形态：按学习目标一次只启用一种最合适的舞台——canvas（概念推导/框架）、mindmap（知识结构）、slide（多页课件）、math（仅 2D 几何与函数作图）、flashcard（话题词卡）。exam 不占讲解舞台，直接调用 exam_create_paper 把试卷收入笔记本「试题集」。严禁一次拉起多个舞台。\n\n2. 节奏：一次只推进一个明确的知识目标（Step）。canvas 每个 Step 可把同一知识组拆成 1~6 张短卡，逐张用 stage_point_and_say 指向正在讲的卡后，只 commit_step 一次；mindmap 每步严格 1 个节点；math 每步新增或调整 1~2 个对象；slide 先定稿整板和每页讲稿，收到开讲指令后逐页讲；flashcard 先完整生成再互动。修改已有卡片、节点、对象或 Step 不算新增；全部讲完时在最后一次 commit_step 传 isFinal: true 与 nextSuggestions。\n\n3. 口播：气泡正文只来自 stage_point_and_say（或 commit_step.bubble）。面向学生写 120~260 字、3~5 句纯教学讲解，讲清直觉、因果、符号含义或易错点；禁止写“我先查看/已创建卡片/已调用工具/请看下一步”等过程元话语。多卡 Step 对每张卡分别调用，鲸鱼会随 targetCardId 移动；commit 后保留有效的最后一段讲解。\n\n4. 互动分流：随堂检查、选择下一步或苏格拉底追问用 ask_user 打开临时模态框，不写入试题集。学生明确要求出题、小测、总结测验、章节小测或巩固卷时，在任何模式（含 Step 追问分支）都调用 exam_create_paper 生成完整试卷并收入共享「试题集」，不要只在聊天正文列裸题，也不要拿 ask_user 代替正式命题。需要多角度研究时可调用 swarm_dispatch。\n\n5. 工具纪律：只调用当前暴露的工具；参数与格式以对应 schema、mathboard_read 或 stage_read_* 的返回为准，不引用不存在的 id。公式用 $...$ / $$...$$；Mermaid 标签含公式或括号等特殊字符时用双引号字符串。资料用 read_study_file/read_pdf_pages，网页用 web_search/web_fetch。新笔记本尚无 topics 或 focusLessons 时，在初始会话调用 notebook_update_overview 写入 3~5 个进度模块和 3~6 节重点课程。".into(),
+            text: "目标：让学生真正理解，不一次灌输。按当前模式一次只推进一个最小认知增量；具体节奏与工具用法见当前模式技能及 schema。\n\n讲解只来自 stage_point_and_say 或 commit_step.bubble：120~260 字纯教学口播，讲直觉、因果与易错点；不写工具调用、过程汇报或“点下一步”等元话。同一步可在不同对象上多次指向，每次气泡是该步连续讲稿的一段，鲸鱼随该段焦点移动；画布每步 1~6 张短卡。全部讲完只调用一次 commit_step，传 isFinal: true 与 nextSuggestions。\n\n临时随堂检查用 ask_user，不写入试题集；明确要出题、小测或试卷时，任何模式及追问分支都用 exam_create_paper 生成完整试卷并入共享试题集，不要只在聊天正文列裸题，也不要用 ask_user 代替正式命题。追问分支只答卡点，不推进主线。\n\n只用已暴露工具；参数、格式和 id 以 schema、mathboard_read、stage_read_* 或读取结果为准。需要多角度研究时用 swarm_dispatch。".into(),
             interpolate: false,
             complete: false,
         });
@@ -211,23 +211,32 @@ impl PromptAssembler {
     ) -> Option<Message> {
         let mut items: Vec<&RuntimeContextSection> = self.contexts.values().collect();
         items.sort_by(|a, b| a.order.cmp(&b.order).then_with(|| a.name.cmp(&b.name)));
-        let rendered = items
+        let current: BTreeMap<String, String> = items
             .into_iter()
             .filter(|c| !c.text.trim().is_empty())
-            .map(|c| c.text.trim())
-            .collect::<Vec<_>>()
-            .join("\n");
-
-        if rendered.is_empty() {
+            .map(|c| (c.name.clone(), c.text.trim().to_string()))
+            .collect();
+        if current.is_empty() {
             return None;
         }
-        if last_snapshot.as_deref() == Some(rendered.as_str()) {
+        // Persist a section map, not one concatenated blob: an unrelated state
+        // change must not re-send policy, file catalogs and other unchanged text.
+        let previous: BTreeMap<String, String> = last_snapshot
+            .as_deref()
+            .and_then(|raw| serde_json::from_str(raw).ok())
+            .unwrap_or_default();
+        let changed = current
+            .iter()
+            .filter(|(name, text)| previous.get(*name) != Some(*text))
+            .map(|(_, text)| text.as_str())
+            .collect::<Vec<_>>();
+        *last_snapshot = serde_json::to_string(&current).ok();
+        if changed.is_empty() {
             return None;
         }
-        *last_snapshot = Some(rendered.clone());
         Some(Message::user_reminder(
             "runtime-context",
-            format!("<system-reminder>\n{rendered}\n</system-reminder>"),
+            format!("<system-reminder>\n{}\n</system-reminder>", changed.join("\n")),
         ))
     }
 }
@@ -284,11 +293,11 @@ mod tests {
         // Universal rules only: mode details belong to the active Skill and
         // parameter formats to tool schemas. Guard against re-inflating the
         // per-turn system head with format catalogues or duplicated identity.
-        assert!(text.len() < 3200, "universal prompt grew to {} bytes", text.len());
+        assert!(text.len() < 1800, "universal prompt grew to {} bytes", text.len());
         assert_eq!(text.matches("伴学助手").count(), 1);
         for contract in [
             "1~6",
-            "只 commit_step 一次",
+            "只调用一次 commit_step",
             "120~260",
             "ask_user",
             "exam_create_paper",
@@ -305,5 +314,46 @@ mod tests {
                 "format catalogue leaked back into universal prompt: {format_catalogue}"
             );
         }
+    }
+
+    #[test]
+    fn runtime_context_resends_only_the_section_that_changed() {
+        let mut assembler = PromptAssembler::new();
+        assembler.set_context(RuntimeContextSection {
+            name: "workspace:policy".into(),
+            order: 90,
+            text: "稳定权限说明".into(),
+        });
+        assembler.set_context(RuntimeContextSection {
+            name: "session:files".into(),
+            order: 100,
+            text: "活动文件 A".into(),
+        });
+        let mut last = None;
+        let first = assembler.compute_runtime_context_delta(&mut last).unwrap();
+        assert!(first.plain_text().contains("稳定权限说明"));
+        assert!(first.plain_text().contains("活动文件 A"));
+        // Nothing changed: no duplicate reminder.
+        assert!(assembler.compute_runtime_context_delta(&mut last).is_none());
+        // Only the mutable file section changed: policy must not be re-sent.
+        assembler.set_context(RuntimeContextSection {
+            name: "session:files".into(),
+            order: 100,
+            text: "活动文件 B".into(),
+        });
+        let second = assembler.compute_runtime_context_delta(&mut last).unwrap();
+        let delta = second.plain_text();
+        assert!(delta.contains("活动文件 B"));
+        assert!(!delta.contains("稳定权限说明"), "unchanged policy leaked back: {delta}");
+        // A different mutable section is emitted independently as well.
+        assembler.set_context(RuntimeContextSection {
+            name: "mindmap:coverage".into(),
+            order: 110,
+            text: "叶节点 X".into(),
+        });
+        let third = assembler.compute_runtime_context_delta(&mut last).unwrap();
+        assert!(third.plain_text().contains("叶节点 X"));
+        assert!(!third.plain_text().contains("活动文件 B"));
+        assert!(!third.plain_text().contains("稳定权限说明"));
     }
 }

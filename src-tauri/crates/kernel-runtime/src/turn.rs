@@ -102,6 +102,8 @@ impl AcademyRuntime {
         // narration (especially the final step!) is never blocked or shadowed by Step N-1.
         let mut initial_focus = self.focus.read().await.clone();
         initial_focus.bubble = None;
+        // Beats belong to one Step; a new real turn starts with a clean trail.
+        initial_focus.narration_beats.clear();
         let turn_focus = Arc::new(RwLock::new(initial_focus));
 
         let mut session_state = self
@@ -120,10 +122,33 @@ impl AcademyRuntime {
             .map(|s| s.teaching_mode)
             .unwrap_or(session_state.teaching_mode);
         session_state.teaching_mode = active_teaching_mode;
+        if session_state.core_direction.is_none() {
+            if let Some(direction) = crate::sessions::derive_core_direction(
+                &doc_snapshot,
+                origin_session_id.as_deref(),
+                &user_prompt,
+            ) {
+                session_state.core_direction = Some(direction);
+                // Existing persisted sessions gain the pinned tail by rebuilding
+                // their head once; new sessions already rebuild on first turn.
+                session_state.committed_prompt.needs_rebuild = true;
+            }
+        }
 
         let workspace_root = self
             .apply_canvas_context(&mut assembler, &doc_snapshot, active_teaching_mode)
             .await;
+        if let Some(direction) = session_state.core_direction.as_deref() {
+            assembler.register_section(kernel_prompt::PromptSection {
+                name: "session:core-direction".into(),
+                // Immediately after the universal system prompt, before dynamic
+                // branch/mode reminders; part of history[0], never compacted.
+                order: 100,
+                text: format!("本会话核心方向（长期保持）：{direction}"),
+                interpolate: false,
+                complete: false,
+            });
+        }
 
         let mut new_msgs: Vec<Message> = Vec::new();
         if let Ok((is_head, Some(sys_msg))) =
@@ -762,6 +787,9 @@ impl AcademyRuntime {
                     origin_session_id.as_deref(),
                     current_mode,
                 );
+                // The durable direction is session-scoped, not tied to the old
+                // stage's skill. Rebuild its pinned system tail in the fresh head.
+                fresh.core_direction = session_state.core_direction.clone();
                 fresh.history.push(user_turn_message.clone());
                 fresh.history.push(Message::user_reminder(
                     "stage-switch",

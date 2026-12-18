@@ -41,12 +41,19 @@ export interface RetryPrompt {
 }
 
 /** Ephemeral converted narration shared by the on-screen script and TTS. */
+export interface NarrationReadPage {
+  text: string;
+  targetCardId: string | null;
+}
+
 export interface NarrationReadState {
   source: string;
   signature: string;
   text: string;
   converted: boolean;
   ready: boolean;
+  /** Canonical displayed/spoken segments, each carrying its whale anchor. */
+  pages: NarrationReadPage[];
 }
 
 /** One audio queue entry per displayed read-script segment. */
@@ -106,6 +113,8 @@ export interface AcademyStore {
   thinkingTurns: Record<string, boolean>;
   streamingMsgByTurn: Record<string, string>;
   focusBubbleByTurn: Record<string, string | null>;
+  /** Authoritative ordered point-and-say beats for the visible Step. */
+  focusBeats: import('@/types/models').NarrationBeat[];
   isThinking: boolean;
   /** True while openSession is flushing config + save_document; prefetch waits for backend sync. */
   prefetchHold: boolean;
@@ -332,7 +341,15 @@ moveMindmapNode: (nodeId: string, newParentId: string) => boolean;
   updateSpeechConfigPartial: (patch: Partial<SpeechConfig>) => Promise<void>;
   clearSpeechCacheNow: () => Promise<void>;
   prepareNarrationRead: (text: string) => Promise<string>;
+  prepareNarrationBeats: (
+    beats: import('@/types/models').NarrationBeat[],
+  ) => Promise<NarrationReadState | null>;
+  speakNarration: (
+    beats: import('@/types/models').NarrationBeat[],
+    startSegment?: number,
+  ) => Promise<boolean>;
   speakText: (text: string, startSegment?: number) => Promise<boolean>;
+  setNarrationPageAnchor: (targetCardId: string | null) => void;
   stopSpeaking: () => void;
   setAutoAdvanceStep: (enabled: boolean) => void;
   applyStepCandidate: (update: PrefetchUpdate) => void;

@@ -1,6 +1,10 @@
 /** 语音动作：朗读、停止、转写、语音配置与缓存。（自 useAcademyStore.ts 原样拆分，动作体保持原逻辑） */
 import { playBase64Audio, stopActiveAudio } from '@/utils/audio';
-import { splitNarrationSegments, stripCompanionTags } from '@/utils/narration';
+import {
+  narrationBeatsSource,
+  splitNarrationSegments,
+  stripCompanionTags,
+} from '@/utils/narration';
 import {
   BoundedReadScriptCache,
   NARRATION_TTS_SEGMENT_MAX_CHARS,
@@ -11,7 +15,8 @@ import {
 } from '@/utils/ttsReadScript';
 import { withRetryHint } from '@/utils/retry';
 import * as api from '@/api/kernel';
-import type { AcademyStore } from '../types';
+import type { AcademyStore, NarrationReadPage, NarrationReadState } from '../types';
+import type { NarrationBeat } from '@/types/models';
 import type { StoreActionContext } from '../actionContext';
 
 /** Incremented on every new utterance/stop so stale chunk loops end silently. */
@@ -51,7 +56,10 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
   | 'clearSpeechCacheNow'
   | 'stopSpeaking'
   | 'prepareNarrationRead'
+  | 'prepareNarrationBeats'
+  | 'speakNarration'
   | 'speakText'
+  | 'setNarrationPageAnchor'
   | 'transcribeWav'
   | 'compactNow'
 > => ({
@@ -82,86 +90,146 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
   },
 
   /**
-   * Resolve one displayed narration to the read-script shared by the screen and
-   * TTS. Runs eagerly for a visible bubble (even when auto-read is off), with a
-   * stateless converter call and bounded in-memory reuse. The original bubble
-   * in step/message data is never overwritten.
+   * Resolve the ordered authoritative narration beats into one shared script.
+   * Every beat is converted once in its own isolated call, then split at the
+   * single TTS boundary. A page keeps the target of the beat it came from, so
+   * page/audio progress and the whale's visible anchor use the same index.
    */
-  prepareNarrationRead: async (text) => {
-    const rawNarration = stripCompanionTags(text).trim();
-    if (!rawNarration) return '';
+  prepareNarrationBeats: async (beats) => {
+    const normalized: NarrationBeat[] = beats
+      .map((beat) => ({
+        targetCardId: beat.targetCardId ?? null,
+        pose: beat.pose ?? 'explaining',
+        bubble: stripCompanionTags(beat.bubble).trim(),
+      }))
+      .filter((beat) => beat.bubble.length > 0);
+    if (normalized.length === 0) return null;
+    const source = narrationBeatsSource(normalized);
     const cfg = get().config;
     const signature = scriptConfigSignature(cfg);
     const existing = get().narrationRead;
     if (
       existing?.ready &&
-      existing.source === rawNarration &&
-      existing.signature === signature
+      existing.source === source &&
+      existing.signature === signature &&
+      existing.pages.length > 0
     ) {
-      return existing.text;
+      return existing;
     }
     const seq = ++narrationPrepareSeq;
-    const setReadState = (text: string, converted: boolean, ready: boolean) => {
-      if (seq !== narrationPrepareSeq) return;
-      set({
-        narrationRead: { source: rawNarration, signature, text, converted, ready },
-      });
+    const commit = (
+      pages: NarrationReadPage[],
+      converted: boolean,
+      ready: boolean,
+    ): NarrationReadState => {
+      const state: NarrationReadState = {
+        source,
+        signature,
+        text: pages.map((page) => page.text).join(' '),
+        converted,
+        ready,
+        pages,
+      };
+      if (seq === narrationPrepareSeq) set({ narrationRead: state });
+      return state;
     };
-    const key = ttsScriptCacheKey(rawNarration, cfg);
-    const cached = readScriptCache.get(key);
-    if (cached) {
-      setReadState(cached, true, true);
-      return cached;
-    }
-    setReadState(rawNarration, false, false);
+    commit([], false, false);
+
+    const pagesFrom = (
+      results: Array<{ text: string; targetCardId: string | null }>,
+    ): NarrationReadPage[] =>
+      results.flatMap((result) =>
+        splitNarrationSegments(result.text, NARRATION_TTS_SEGMENT_MAX_CHARS).map((text) => ({
+          text,
+          targetCardId: result.targetCardId,
+        })),
+      );
+
     if (!api.isTauriRuntime()) {
-      // Browser preview has no background model; both screen and browser TTS
-      // use the same deterministic plain-text fallback.
-      const fallback = prepareFallbackSpeechText(rawNarration);
-      setReadState(fallback, false, true);
-      return fallback;
+      // Browser preview has no background model; screen and browser TTS share
+      // the deterministic cleaned text and the exact same page/target table.
+      const pages = pagesFrom(
+        normalized.map((beat) => ({
+          text: prepareFallbackSpeechText(beat.bubble),
+          targetCardId: beat.targetCardId ?? null,
+        })),
+      );
+      return commit(pages, false, true);
     }
-    try {
-      const converted = await convertReadScriptOnce(key, rawNarration);
-      setReadState(converted, true, true);
-      return converted;
-    } catch {
-      const fallback = prepareFallbackSpeechText(rawNarration);
-      setReadState(fallback, false, true);
-      return fallback;
-    }
+
+    const results = await Promise.all(
+      normalized.map(async (beat) => {
+        const key = ttsScriptCacheKey(beat.bubble, cfg);
+        try {
+          return {
+            text: await convertReadScriptOnce(key, beat.bubble),
+            targetCardId: beat.targetCardId ?? null,
+            converted: true,
+          };
+        } catch {
+          return {
+            text: prepareFallbackSpeechText(beat.bubble),
+            targetCardId: beat.targetCardId ?? null,
+            converted: false,
+          };
+        }
+      }),
+    );
+    return commit(
+      pagesFrom(results),
+      results.every((result) => result.converted),
+      true,
+    );
   },
 
-  speakText: async (text, startSegment = 0) => {
-    // One read-script is shared by display and speech. It is converted once in
-    // an isolated background call, split on ONE boundary table, then every
-    // spoken segment updates ttsPlayback.segmentIndex so the visible page is
-    // exactly the audio segment being read. No independent display timer.
-    const rawNarration = stripCompanionTags(text).trim();
-    if (!rawNarration) return false;
+  /** Compatibility wrapper for callers that only have one plain narration bubble. */
+  prepareNarrationRead: async (text) => {
+    const state = await get().prepareNarrationBeats([
+      { bubble: text, pose: 'explaining', targetCardId: null },
+    ]);
+    return state?.text ?? '';
+  },
+
+  setNarrationPageAnchor: (targetCardId) => {
+    // Only the anchor moves with the current page; the persisted snapshot,
+    // focus bubble and pose remain authoritative/untouched.
+    if (targetCardId) set({ focusTargetCardId: targetCardId });
+  },
+
+  speakNarration: async (beats, startSegment = 0) => {
+    // One read-script/page table is shared by display, audio and whale anchor.
+    // Conversion is isolated, bounded in memory, and never writes back to Step.
+    const normalized = beats
+      .map((beat) => ({ ...beat, bubble: stripCompanionTags(beat.bubble).trim() }))
+      .filter((beat) => beat.bubble.length > 0);
+    const source = narrationBeatsSource(normalized);
+    if (!source) return false;
     const runId = ++speechRunGeneration;
     const isCurrent = () => runId === speechRunGeneration;
     set({ isTtsSpeaking: true });
-    const clean = await get().prepareNarrationRead(rawNarration);
-    if (!isCurrent()) return false;
-    const segments = splitNarrationSegments(clean, NARRATION_TTS_SEGMENT_MAX_CHARS);
-    if (segments.length === 0) {
+    const prepared = await get().prepareNarrationBeats(normalized);
+    if (!isCurrent() || !prepared) return false;
+    const pages = prepared.pages;
+    if (pages.length === 0) {
       if (isCurrent()) set({ isTtsSpeaking: false, ttsPlayback: null });
       return false;
     }
-    const firstSegment = Math.min(Math.max(0, Math.trunc(startSegment)), segments.length - 1);
-    const currentRead = get().narrationRead;
-    const signature = scriptConfigSignature(get().config);
-    const converted = Boolean(currentRead?.converted && currentRead.signature === signature);
-    if (api.isTauriRuntime() && !converted) {
-      const warned = signature;
-      if (warnedReadScriptSignature !== warned) {
-        warnedReadScriptSignature = warned;
+    const segments = pages.map((page) => page.text);
+    const firstSegment = Math.min(Math.max(0, Math.trunc(startSegment)), pages.length - 1);
+    if (api.isTauriRuntime() && !prepared.converted) {
+      const signature = scriptConfigSignature(get().config);
+      if (warnedReadScriptSignature !== signature) {
+        warnedReadScriptSignature = signature;
         get().showToast('读稿转换模型暂不可用，已按降级读稿同步展示和朗读');
       }
     }
     const markSegment = (index: number, active = true) => {
-      if (isCurrent()) set({ ttsPlayback: { source: rawNarration, segmentIndex: index, active } });
+      if (!isCurrent()) return;
+      const anchor = pages[index]?.targetCardId;
+      set({
+        ttsPlayback: { source: prepared.source, segmentIndex: index, active },
+        ...(anchor ? { focusTargetCardId: anchor } : {}),
+      });
     };
     markSegment(firstSegment);
 
@@ -181,7 +249,7 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
 
     const offerTtsRetry = () => {
       get().offerRetry('重试语音朗读（TTS）', async () => {
-        await get().speakText(text);
+        await get().speakNarration(normalized);
       });
     };
 
@@ -190,7 +258,6 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
       if (!clipRequests[index]) {
         const request = api.synthesizeSpeech(segments[index], get().speechConfig.ttsVoice);
         // If playback falls back to system voice, queued requests may be unused.
-        // Attach a no-op rejection handler so they can never become unhandled.
         void request.catch(() => undefined);
         clipRequests[index] = request;
       }
@@ -213,9 +280,9 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
       for (let index = firstSegment; index < segments.length; index += 1) {
         if (!isCurrent()) return false;
         try {
-          // Each speech segment is an independent request/cache entry. Start the
-          // current segment and generate just the next one ahead in the background
-          // while the current clip is downloading/playing.
+          // Start the current clip and generate just the next one ahead in the
+          // background while the current clip downloads/plays. The anchor and
+          // visible page advance only when the previous audio segment finishes.
           markSegment(index);
           const clipPromise = requestClip(index);
           if (index + 1 < segments.length) requestClip(index + 1);
@@ -236,8 +303,8 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
           if (!isCurrent()) return false;
           get().showToast(withRetryHint(`TTS API 回退本地朗读：${String(e)}`));
           offerTtsRetry();
-          // Try the system voice for the remaining segments (and let the user retry
-          // once the provider is reachable again; cached segments will not be re-billed).
+          // Try the system voice for the remaining segments (and let the user
+          // retry once the provider is reachable again; cached segments will not be re-billed).
           return await speakSystemPages(index);
         }
       }
@@ -252,6 +319,12 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
       }
     }
   },
+
+  speakText: async (text, startSegment = 0) =>
+    get().speakNarration(
+      [{ bubble: text, pose: 'explaining', targetCardId: null }],
+      startSegment,
+    ),
 
   transcribeWav: async (wav) => {
     if (!api.isTauriRuntime()) {

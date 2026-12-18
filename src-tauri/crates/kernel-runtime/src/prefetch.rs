@@ -295,7 +295,10 @@ impl AcademyRuntime {
                 let work = async {
                 let shadow_ws = runtime.vault.notebook_workspace_dir(&base_doc.id);
                 let shadow_doc = Arc::new(RwLock::new(base_doc.clone()));
-                let shadow_focus = Arc::new(RwLock::new(base_focus.clone()));
+                let mut initial_shadow_focus = base_focus.clone();
+                initial_shadow_focus.bubble = None;
+                initial_shadow_focus.narration_beats.clear();
+                let shadow_focus = Arc::new(RwLock::new(initial_shadow_focus));
                 let shadow_ctx = StudyToolContext {
                     document: Arc::clone(&shadow_doc),
                     skills: Arc::clone(&runtime.skills),

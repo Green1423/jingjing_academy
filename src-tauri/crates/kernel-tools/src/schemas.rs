@@ -68,7 +68,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "mathboard_upsert".into(),
-                description: "在数学画板（仅 2D）新增或按 id 整对象替换对象；传 objects（最多200项），已有 id 必须给完整字段，replace:true 才整体替换。每步只改1~2个对象：改完先 stage_point_and_say 再 commit_step，写入前先 mathboard_read。各 kind 字段（引用其他对象写 id）：point 用 x,y 自由坐标（数字/表达式，如 \"a+1\"），或用 construct：midpoint{a,b}、intersection{a,b,index?}、perpendicularFoot{point,line}、circumcenter{a,b,c}；segment/line/ray/vector 用 from,to，line 还可用 construct：parallel{through,line}、perpendicular{through,line}、perpendicularBisector{a,b}、angleBisector{from,vertex,to}；circle 用 center 与 through（点id）或 radius（数字/表达式）；polygon 用 vertices[]；function 用 expr（mathjs 语法，如 x^2、sin(x)、a*x^2）与可选 xMin,xMax；slider 用 name（表达式用该变量名引用）、min,max,step,value，可选 x,y 指定滑轨左上角世界坐标（数字，界面可拖轨道/标签移动位置）；angle 用 from,vertex,to；measure 用 metric（distance|slope|area|angle），distance/slope 传 a,b，area 传 polygon，angle 传 a,vertex,b。通用可选：id,kind(必填)、label、color（primary|secondary|tertiary|error|muted）、hidden；线/圆/多边形/函数还支持 dashed、strokeWidth、showValue，polygon 支持 fillOpacity。仅2D，不支持脚本/CAS/数值求解。".into(),
+                description: "在数学画板（仅 2D）新增或按 id 整对象替换对象；传 objects（最多200项），已有 id 必须给完整字段，replace:true 才整体替换。每步只改1~2个对象：改完先 stage_point_and_say 再 commit_step，写入前先 mathboard_read。各 kind 字段（引用其他对象写 id）：point 用 x,y 自由坐标（数字/表达式，如 \"a+1\"），或用 construct：midpoint{a,b}、intersection{a,b,index?}、perpendicularFoot{point,line}、circumcenter{a,b,c}；segment/line/ray/vector 用 from,to，line 还可用 construct：parallel{through,line}、perpendicular{through,line}、perpendicularBisector{a,b}、angleBisector{from,vertex,to}；circle 用 center 与 through（点id）或 radius（数字/表达式）；polygon 用 vertices[]；function 用 expr（mathjs 语法，如 x^2、sin(x)、a*x^2）与可选 xMin,xMax；slider 用 name（表达式用该变量名引用）、min,max,step,value，可选 x,y 指定滑轨左上角世界坐标（数字，界面可拖轨道/标签移动位置）；angle 用 from,vertex,to；measure 用 metric（distance|slope|area|angle），distance/slope 传 a,b，area 传 polygon，angle 传 a,vertex,b。通用可选：id,kind(必填)、label、labelOffset([dx,dy] 屏幕像素，已有对象漏传时保留原值)、color（primary|secondary|tertiary|error|muted）、hidden；线/圆/多边形/函数还支持 dashed、strokeWidth、showValue，polygon 支持 fillOpacity。仅2D，不支持脚本/CAS/数值求解。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
@@ -139,7 +139,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "markdown_note_upsert".into(),
-                description: format!("创建或更新当前会话的 Markdown 笔记。正文支持 GFM 与 $...$ / $$...$$，写入后笔记舞台实时刷新；默认整体替换，mode=\"append\" 在末尾追加。{DIAGRAM_GUIDE}"),
+                description: "创建或更新当前会话的 Markdown 笔记（GFM、$...$、$$...$$），默认整体替换或 mode=\"append\" 追加；写入后即时刷新。图表围栏格式见 markdown 参数说明。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
@@ -253,7 +253,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "slide_upsert_block".into(),
-                description: "对已制作好的 PPT 某一页中的单个元素块进行局部新增或精修（仅支持 text/table/callout/image）。系统严格保留你传入的 x/y/width/height，不做自动排版。text 类型的 markdown 支持 GFM 与 $LaTeX$，还可内嵌 ```flowchart（Mermaid）或 ```chart（ECharts JSON：type 支持 bar/line/area/pie/scatter/radar/gauge/funnel/heatmap/treemap/sunburst/themeRiver，可带 variant）围栏；图表块建议 width≥820、height≥420 并留出空间。备课时先完善幻灯片与每页讲稿（讲稿用 slide_set_frame_notes 写入），等用户点击「开始讲解」后再逐页 stage_point_and_say + commit_step。".into(),
+                description: format!("对已定稿 Slide 的单个块新增或精修（text/table/callout/image），严格执行传入的 x/y/width/height，新增须给完整字段并避免重叠。text.markdown 支持 GFM、$LaTeX$；图表块建议至少 820×420。{DIAGRAM_GUIDE}"),
                 parameters: json!({
                     "type": "object",
                     "properties": {
@@ -291,16 +291,16 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "stage_point_and_say".into(),
-                description: "设置小鲸鱼讲解气泡的唯一权威入口：移动角色到指定卡片/节点/数学对象/Slide块旁，并把本步纯教学口播写入 bubble。模型正文只显示在对话里，不会成为气泡；因此必须在本工具里填写 120~260 字（3~5 句）讲透直觉、因果与易错点的内容，严禁写“我先查看资料/我已读完/接下来开始/已创建卡片/已调用工具/Step完成/请点击下一步”等铺垫、过程汇报或元话语。每次 commit_step 之前必须先用本工具或 commit_step.bubble 提供有效讲解，否则提交会被护栏拒绝。画布的一个 Step 可包含本步新建的多张短卡：按讲解顺序对正在讲的卡多次调用本工具，每次传该卡的 targetCardId 与对应口播，鲸鱼娘会随焦点移动；最后只 commit_step 一次。导图 Step 仍只能讲一个节点：".into(),
+                description: "设置鲸鱼焦点与讲解气泡的唯一入口：targetCardId 指当前对象，bubble 写 120~260 字纯教学口播，只讲直觉、因果与易错点，不写工具调用、备课过程或“点下一步”等元话。同一步可按讲稿分段多次调用，每次指向对应对象；最后只提交一次 commit_step，提交前必须有有效 bubble。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
-                        "targetCardId": { "type": "string", "description": "焦点锚定目标 ID：画布传卡片 id、导图传本步新增或本步唯一要讲的那个节点 id、Slide 传元素块 blockId（小鲸鱼会出现在该元素旁边）；不要用后一个节点代表两个节点" },
+                        "targetCardId": { "type": "string", "description": "焦点对象 id：卡/导图节点/数学对象/Slide blockId" },
                         "pose": {
                             "type": "string",
                             "enum": ["explaining", "thinking", "caution", "celebrating", "idle", "writing", "handover", "curious"]
                         },
-                        "bubble": { "type": "string", "description": "本步面向学生的纯教学口播讲稿（120~260 字，支持 $LaTeX$）；只讲知识本身，不写查看资料、阅读进度、工具调用等过程铺垫，也不要写 HTML 标签" }
+                        "bubble": { "type": "string", "description": "该段 120~260 字纯教学口播（支持 $LaTeX$），不含过程铺垫/HTML" }
                     },
                     "required": ["pose", "bubble"]
                 }),
@@ -329,7 +329,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "commit_step".into(),
-                description: "提交当前教学 Step 快照并结束本轮，将节奏控制权交还用户（用户点「下一步」时再继续生成下一轮）。提交前必须已有有效的讲解气泡：优先先调用 stage_point_and_say 填入纯教学 bubble（或在本工具的可选 bubble 中直接填写）；没有有效气泡时提交会被护栏拒绝。导图一个 Step 只提交一个节点：若本步新增了导图节点，targetCardId 必须等于本步新增节点 id（stage_point_and_say 的焦点也必须是它），summary/bubble 只概括这一个节点；把两个节点合并在同一个 summary/bubble 会被单步护栏拒绝。每完成一个最小认知增量后必须调用此工具；当本节核心推导、例题与总结全部讲完时，务必传入 isFinal: true 给出结束标识。".into(),
+                description: "提交当前 Step 快照并暂停；提交前须经 stage_point_and_say 或可选 bubble 提供有效讲解。导图新增节点时焦点与 summary/bubble 只能对应那一个节点。本节全部讲完传 isFinal: true 并给 nextSuggestions；每步只提交一次，由本工具还回控制权。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
@@ -342,12 +342,12 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
                         },
                         "isFinal": {
                             "type": "boolean",
-                            "description": "本主题/本节讲解是否已全部结束。当本节核心推导、例题与总结全部讲完时必须设为 true（界面会展示「本节讲解已完成」结束标识并停止继续推进）；若后面还有步骤则设为 false（默认 false）。"
+                            "description": "本节是否已全部讲完并结束；还有后续则 false（默认 false）。"
                         },
                         "nextSuggestions": {
                             "type": "array",
                             "items": { "type": "string" },
-                            "description": "当 isFinal 为 true 时可选填 1~3 个下一步延伸方向或练习建议（每条 <= 16字）。"
+                            "description": "isFinal 时可选建议 1~3 条（每条 ≤16 字）。"
                         }
                     },
                     "required": ["summary"]

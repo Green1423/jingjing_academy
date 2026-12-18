@@ -148,6 +148,15 @@ function normalizeBase(raw: Record<string, unknown>): Omit<MathBoard3DObject, 'k
   if (!isNonEmptyString(raw.id) || !isMathBoard3DObjectKind(raw.kind)) return null;
   const base: Record<string, unknown> = { id: raw.id.trim(), kind: raw.kind };
   if (isNonEmptyString(raw.label)) base.label = raw.label.trim().slice(0, 80);
+  if (Array.isArray(raw.labelOffset) && raw.labelOffset.length === 2) {
+    const dx = toFiniteNumber(raw.labelOffset[0]);
+    const dy = toFiniteNumber(raw.labelOffset[1]);
+    if (dx !== undefined && dy !== undefined) {
+      const rx = Math.round(Math.max(-400, Math.min(400, dx)) * 10) / 10;
+      const ry = Math.round(Math.max(-400, Math.min(400, dy)) * 10) / 10;
+      if (rx !== 0 || ry !== 0) base.labelOffset = [rx, ry];
+    }
+  }
   if (isMathBoard3DColor(raw.color)) base.color = raw.color;
   if (typeof raw.hidden === 'boolean') base.hidden = raw.hidden;
   const fillOpacity = toFiniteNumber(raw.fillOpacity);

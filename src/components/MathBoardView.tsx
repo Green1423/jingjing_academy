@@ -905,7 +905,7 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
 
   let toolHint = '';
   if (tool === 'select') {
-    toolHint = '拖动自由点或滑动条 · 拖动空白平移 · 滚轮缩放 · 点击对象选中';
+    toolHint = '拖自由点/滑块改值 · 拖对象标签调整位置 · 拖空白平移 · 滚轮缩放';
   } else if (tool === 'point') {
     toolHint = '点击画板放置自由点（点击已有点可选中它）';
   } else if (tool === 'polygon') {

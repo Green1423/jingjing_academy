@@ -2,7 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { estimateNarrationMs } from '@/utils/audio';
 import { slideReadiness } from '@/utils/slideReadiness';
-import { stripCompanionTags } from '@/utils/narration';
+import { narrationBeatsFromFocus, narrationBeatsSource } from '@/utils/narration';
 import type { PrefetchUpdate } from '@/types/prefetch';
 import * as api from '@/api/kernel';
 import {
@@ -41,12 +41,13 @@ export const StepAutoController: React.FC = () => {
     pendingQuestion,
     pendingApproval,
     prefetchHold,
+    focusBeats,
     speechConfig,
     autoAdvanceStep,
     autoCompleteSteps,
     lessonNarrationPending,
     doc,
-    speakText,
+    speakNarration,
     setAutoAdvanceCountdownSec,
   } = useAcademyStore();
   const activeSessionIsBranch = isStepBranchSession(
@@ -109,6 +110,15 @@ export const StepAutoController: React.FC = () => {
   const slideInfo = slideReadiness(doc);
   const slideAutoAdvanceAllowed =
     activeStage !== 'slide' || (slideInfo.ready && doc.steps.length > 0);
+  const narrationBeats =
+    focusBeats.length > 0
+      ? focusBeats
+      : narrationBeatsFromFocus(null, {
+          bubble: focusBubble ?? '',
+          pose: 'explaining',
+          targetCardId: null,
+        });
+  const narrationSource = narrationBeatsSource(narrationBeats);
 
   // Stop speech cleanly when exiting step mode or switching away from session
   useEffect(() => {
@@ -134,7 +144,7 @@ export const StepAutoController: React.FC = () => {
       autoCompleteSteps ||
       isRunning ||
       isThinking ||
-      !stripCompanionTags(focusBubble) ||
+      !narrationSource ||
       pendingQuestion ||
       pendingApproval ||
       activeSessionIsBranch
@@ -143,9 +153,8 @@ export const StepAutoController: React.FC = () => {
       return;
     }
 
-    const narrationText = (focusBubble ?? '').trim();
-    const plainNarration = stripCompanionTags(narrationText);
-    const stepKey = `${activeSessionId ?? 'none'}:${activeStepIndex}:${plainNarration.slice(0, 64)}`;
+    const plainNarration = narrationSource;
+    const stepKey = `${activeSessionId ?? 'none'}:${activeStepIndex}:${plainNarration.slice(0, 128)}`;
     // Auto-read is an eligibility setting for NEW narration only. A narration
     // that arrived while auto-read was off is marked as handled here, so merely
     // flipping the switch on later never doubles as "start playing voice" for
@@ -233,7 +242,7 @@ export const StepAutoController: React.FC = () => {
         const wasPendingFinal = Boolean(useAcademyStore.getState().lessonNarrationPending);
         let playedNaturally = false;
         try {
-          playedNaturally = await speakText(narrationText);
+          playedNaturally = await speakNarration(narrationBeats);
         } finally {
           const afterSpeech = useAcademyStore.getState();
           if (wasPendingFinal && afterSpeech.lessonNarrationPending) {
@@ -275,6 +284,8 @@ export const StepAutoController: React.FC = () => {
     isThinking,
     activeStepIndex,
     focusBubble,
+    focusBeats,
+    narrationSource,
     handoverActive,
     isCompletedNow,
     pendingQuestion,
@@ -285,7 +296,7 @@ export const StepAutoController: React.FC = () => {
     autoCompleteSteps,
     slideAutoAdvanceAllowed,
     activeSessionIsBranch,
-    speakText,
+    speakNarration,
     setAutoAdvanceCountdownSec,
   ]);
 

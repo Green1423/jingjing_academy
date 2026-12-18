@@ -6,6 +6,40 @@
  * parsed into narration, so lead-ins such as "我先查看资料…" cannot overwrite it.
  */
 
+import type { CompanionPose, FocusState, NarrationBeat } from '@/types/models';
+
+/** Normalize persisted/live focus into ordered authoritative narration beats. */
+export function narrationBeatsFromFocus(
+  focus?: Pick<FocusState, 'targetCardId' | 'pose' | 'bubble' | 'narrationBeats'> | null,
+  fallback?: NarrationBeat | null,
+): NarrationBeat[] {
+  const saved = (focus?.narrationBeats ?? [])
+    .map((beat) => ({
+      targetCardId: beat.targetCardId ?? null,
+      pose: beat.pose ?? 'explaining',
+      bubble: stripCompanionTags(beat.bubble).trim(),
+    }))
+    .filter((beat) => beat.bubble.length > 0);
+  if (saved.length > 0) return saved;
+  const bubble = stripCompanionTags(focus?.bubble ?? fallback?.bubble ?? '').trim();
+  if (!bubble) return [];
+  return [
+    {
+      targetCardId: focus?.targetCardId ?? fallback?.targetCardId ?? null,
+      pose: (focus?.pose ?? fallback?.pose ?? 'explaining') as CompanionPose,
+      bubble,
+    },
+  ];
+}
+
+/** Stable source key for the complete visible read-script across its beats. */
+export function narrationBeatsSource(beats: readonly NarrationBeat[]): string {
+  return beats
+    .map((beat) => stripCompanionTags(beat.bubble).trim())
+    .filter(Boolean)
+    .join('\n\n');
+}
+
 const NARRATION_META_PREFIXES = [
   'step ',
   '已提交',

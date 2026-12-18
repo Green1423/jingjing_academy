@@ -406,6 +406,45 @@ export const ObjectEditor: FC<ObjectEditorProps> = ({ obj, scene, onReplace, onD
       <div className="h-px bg-[var(--md-sys-color-outline-variant)]/50" />
 
       {renderSpecific()}
+      {selected.label?.trim() && (() => {
+        const [dx, dy] = selected.labelOffset ?? [0, 0];
+        const setOffset = (axis: 0 | 1, raw: string): null => {
+          const value = raw.trim() === '' ? 0 : Number(raw);
+          if (!Number.isFinite(value)) return null;
+          const next: [number, number] = [
+            Math.round(Math.max(-400, Math.min(400, axis === 0 ? value : dx)) * 10) / 10,
+            Math.round(Math.max(-400, Math.min(400, axis === 1 ? value : dy)) * 10) / 10,
+          ];
+          const updated = { ...selected } as MathBoard3DObject;
+          if (next[0] === 0 && next[1] === 0) delete updated.labelOffset;
+          else updated.labelOffset = next;
+          replace(updated);
+          return null;
+        };
+        return (
+          <div className="space-y-1.5 pt-1" data-testid="mb3d-label-offset">
+            <FieldLabel>标签位置偏移（像素，可直接拖动标签）</FieldLabel>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="block min-w-0">
+                <FieldLabel>标签 X</FieldLabel>
+                <DraftField value={String(dx)} mono testId="mb3d-field-label-x" onCommit={(v) => setOffset(0, v)} />
+              </label>
+              <label className="block min-w-0">
+                <FieldLabel>标签 Y</FieldLabel>
+                <DraftField value={String(dy)} mono testId="mb3d-field-label-y" onCommit={(v) => setOffset(1, v)} />
+              </label>
+            </div>
+            <button
+              type="button"
+              data-testid="mb3d-reset-label-offset"
+              onClick={() => { const updated = { ...selected } as MathBoard3DObject; delete updated.labelOffset; replace(updated); }}
+              className="text-jj-11 rounded-full px-2 py-0.5 text-[var(--mb3d-color-primary)] hover:bg-[var(--md-sys-color-surface-container-high)]"
+            >
+              还原标签位置
+            </button>
+          </div>
+        );
+      })()}
 
       {selected.kind !== 'point3d' && selected.kind !== 'slider3d' && (
         <div className="grid grid-cols-2 gap-2">

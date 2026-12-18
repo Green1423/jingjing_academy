@@ -21,6 +21,8 @@ export interface MathBoardBase {
   id: string;
   /** Optional display label (LaTeX-free plain text, shown next to the object). */
   label?: string | null;
+  /** User-dragged displacement from the normal label anchor, in screen pixels. */
+  labelOffset?: [number, number];
   color?: MathBoardColor;
   hidden?: boolean;
 }

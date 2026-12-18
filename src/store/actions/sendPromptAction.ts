@@ -15,6 +15,7 @@ import { autoLayoutCards, hasCardOverlaps } from '@/utils/canvasLayout';
 import { fulfillVisualInspectRequest } from '@/utils/visualRender';
 import { shouldUseSocraticModal } from '@/utils/socratic';
 import { normalizeMathBoard } from '@/utils/mathboard/spec';
+import { narrationBeatsFromFocus, stripCompanionTags } from '@/utils/narration';
 import { rotateStepHistories } from '@/utils/stepHistories';
 import { reconcileStepEditView } from '@/utils/stepEdit';
 import { isStageFileKind } from '@/utils/stageFiles';
@@ -331,6 +332,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                 isThinking: true,
                 streamingAssistantId: assistantId,
                 focusPose: 'thinking' as const,
+                focusBeats: [],
                 // Keep previous narration smoothly until the new step's `stage_point_and_say` arrives so captions never flash/disappear!
                 focusBubble: s.stepMode ? s.focusBubble : null,
                 handoverActive: false,
@@ -821,11 +823,31 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                   s.focusBubbleByTurn[turnKey] ?? null,
                   eff.bubble,
                 );
+                const bubbleText = stripCompanionTags(nextBubble ?? '').trim();
+                const targetCardId = eff.targetCardId ?? null;
+                const previousBeat = s.focusBeats[s.focusBeats.length - 1];
+                const isSameBeat =
+                  Boolean(bubbleText) &&
+                  previousBeat?.bubble === bubbleText &&
+                  (previousBeat?.targetCardId ?? null) === targetCardId &&
+                  previousBeat?.pose === eff.pose;
+                const nextBeats =
+                  bubbleText && !isSameBeat
+                    ? [...s.focusBeats, { targetCardId, pose: eff.pose, bubble: bubbleText }]
+                    : s.focusBeats;
                 return {
                   focusBubbleByTurn: { ...s.focusBubbleByTurn, [turnKey]: nextBubble },
                   ...(isViewingOrigin(s)
                     ? {
                         isThinking: false,
+                        focusBeats: nextBeats,
+                        // `stage_point_and_say` is an authoritative request to show
+                        // narration at a focused object. The runtime may still be in
+                        // a step teaching mode after the learner exited the visual Step
+                        // mode, so do not accept the tool update into hidden state:
+                        // reveal Step narration immediately instead of waiting for a
+                        // later commit (or making the tool look like a no-op).
+                        stepMode: true,
                         focusTargetCardId: eff.targetCardId ?? s.focusTargetCardId,
                         focusPose: eff.pose,
                         focusBubble: nextBubble,
@@ -932,6 +954,14 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                   s.focusBubbleByTurn[turnKey] ?? null,
                   eff.snapshot.focus.bubble,
                 );
+                const committedBeats = narrationBeatsFromFocus(
+                  { ...eff.snapshot.focus, bubble: stableBubble },
+                  {
+                    targetCardId: eff.snapshot.focus.targetCardId ?? null,
+                    pose: eff.snapshot.focus.pose,
+                    bubble: stableBubble ?? '',
+                  },
+                );
                 // Prefetched or concurrent AI snapshots may predate a note card the
                 // learner created/edited while reading; merge it before persisting.
                 const mergedSnapshot = {
@@ -986,6 +1016,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                     ...patched,
                     ...clearUndoForOrigin(s),
                     focusBubbleByTurn: { ...s.focusBubbleByTurn, [turnKey]: stableBubble },
+                    focusBeats: committedBeats,
                     isThinking: false,
                     lessonNarrationPending: isFinal ? willNarrateFinal : false,
                     ...viewPatch,

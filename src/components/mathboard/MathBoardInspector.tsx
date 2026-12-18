@@ -460,6 +460,44 @@ export const Inspector: React.FC<InspectorProps> = ({
 
             <div className="h-px bg-[var(--md-sys-color-outline-variant)]/50" />
             {renderEditor(obj)}
+            {Boolean(obj.label?.trim()) && (() => {
+              const [dx, dy] = obj.labelOffset ?? [0, 0];
+              const setOffset = (axis: 0 | 1, raw: string) => {
+                const value = raw.trim() === '' ? 0 : Number(raw);
+                if (!Number.isFinite(value)) return;
+                const next: [number, number] = [
+                  Math.round(Math.max(-400, Math.min(400, axis === 0 ? value : dx)) * 10) / 10,
+                  Math.round(Math.max(-400, Math.min(400, axis === 1 ? value : dy)) * 10) / 10,
+                ];
+                const updated = { ...obj };
+                if (next[0] === 0 && next[1] === 0) delete updated.labelOffset;
+                else updated.labelOffset = next;
+                onReplace(updated);
+              };
+              return (
+                <div className="pt-2 space-y-1.5 border-t border-[var(--md-sys-color-outline-variant)]/50" data-testid="mb-label-offset">
+                  <FieldLabel>标签位置偏移（像素，可直接拖动标签）</FieldLabel>
+                  <div className="grid grid-cols-2 gap-2">
+                    <label>
+                      <FieldLabel>标签 X</FieldLabel>
+                      <DraftField value={String(dx)} mono testId="mb-field-label-x" onCommit={(v) => setOffset(0, v)} />
+                    </label>
+                    <label>
+                      <FieldLabel>标签 Y</FieldLabel>
+                      <DraftField value={String(dy)} mono testId="mb-field-label-y" onCommit={(v) => setOffset(1, v)} />
+                    </label>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="mb-reset-label-offset"
+                    onClick={() => { const updated = { ...obj }; delete updated.labelOffset; onReplace(updated); }}
+                    className="text-jj-11 rounded-full px-2 py-0.5 text-[var(--md-sys-color-primary)] hover:bg-[var(--md-sys-color-surface-container-high)]"
+                  >
+                    还原标签位置
+                  </button>
+                </div>
+              );
+            })()}
 
             <div className="flex justify-end pt-0.5">
               <button

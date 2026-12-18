@@ -39,6 +39,7 @@ import {
 } from '@/utils/stageFiles';
 import { sessionBranchParentId } from '@/utils/sessionBranches';
 import { createEmptyMathBoard, normalizeMathBoard } from '@/utils/mathboard/spec';
+import { narrationBeatsFromFocus } from '@/utils/narration';
 import { sanitizeFileBaseName } from '@/utils/fileName';
 import type { AcademyStore } from '../types';
 import type { StoreActionContext } from '../actionContext';
@@ -125,6 +126,18 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
     const restoredSocraticModalOpen =
       isRunningTarget || Boolean(restoredView.handoverActive);
     const finalDoc = withSessionViewState(nextDoc, sess.id, restoredView);
+    const restoredStepIndex = restoredView.activeStepIndex;
+    const restoredSnapshot = (targetStage.steps ?? []).find(
+      (step) => step.stepIndex === restoredStepIndex,
+    );
+    const restoredBeats =
+      restoredView.stepMode && restoredStepIndex > 0
+        ? narrationBeatsFromFocus(restoredSnapshot?.focus, {
+            targetCardId: restoredView.focusTargetCardId,
+            pose: restoredView.focusPose,
+            bubble: restoredView.focusBubble ?? '',
+          })
+        : [];
     set({
       doc: finalDoc,
       viewMode: 'session',
@@ -163,6 +176,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       streamingAssistantId: isRunningTarget ? targetStreamMsgId : null,
       focusPose: restoredView.focusPose,
       focusBubble: restoredView.focusBubble,
+      focusBeats: restoredBeats,
       lessonCompleted: restoredView.lessonCompleted,
       lessonNextSuggestions: restoredView.lessonNextSuggestions,
     });
@@ -219,6 +233,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       focusTargetCardId: null,
       focusPose: 'idle',
       focusBubble: null,
+      focusBeats: [],
       lessonCompleted: false,
       lessonNextSuggestions: [],
       activeBranchStep: null,
@@ -420,6 +435,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       focusTargetCardId: null,
       focusPose: 'idle',
       focusBubble: null,
+      focusBeats: [],
       lessonCompleted: false,
       lessonNextSuggestions: [],
       activeBranchStep: null,
@@ -694,6 +710,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
         focusTargetCardId: null,
         focusPose: 'idle',
         focusBubble: null,
+        focusBeats: [],
         lessonCompleted: false,
         lessonNextSuggestions: [],
         stepCandidate: null,
@@ -829,6 +846,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       streamingAssistantId: null,
       focusPose: 'idle',
       focusBubble: null,
+      focusBeats: [],
       lessonCompleted: false,
       lessonNextSuggestions: [],
     });
@@ -1116,6 +1134,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       focusTargetCardId: initialCards[0]?.id ?? null,
       focusPose: 'idle',
       focusBubble: null,
+      focusBeats: [],
       lessonCompleted: false,
       lessonNextSuggestions: [],
       chatItems: newSession.messages.map((m) => ({
@@ -1260,6 +1279,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       focusTargetCardId: photoCards[0]?.id ?? null,
       focusPose: 'thinking',
       focusBubble: null,
+      focusBeats: [],
       lessonCompleted: false,
       lessonNextSuggestions: [],
       chatItems: [],

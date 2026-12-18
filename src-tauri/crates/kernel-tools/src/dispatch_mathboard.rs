@@ -382,7 +382,18 @@ pub(super) async fn mathboard_upsert(
                     .iter_mut()
                     .find(|existing| existing.get("id").and_then(Value::as_str) == Some(id))
                 {
-                    *existing = object.clone();
+                    let mut replacement = object.clone();
+                    // Label placement is a user drag preference, not geometry.
+                    // Preserve it when an incremental AI edit omits the field;
+                    // explicit null/[0,0] and replace:true still reset it.
+                    if replacement.get("labelOffset").is_none() {
+                        if let Some(previous) = existing.get("labelOffset") {
+                            if let Some(map) = replacement.as_object_mut() {
+                                map.insert("labelOffset".into(), previous.clone());
+                            }
+                        }
+                    }
+                    *existing = replacement;
                     updated += 1;
                 } else {
                     objects.push(object.clone());
@@ -617,6 +628,7 @@ mod tests {
             document: Arc::new(RwLock::new(doc)),
             skills: Arc::new(RwLock::new(SkillRegistry::new(None, vec![], None))),
             current_focus: Arc::new(RwLock::new(FocusState {
+                narration_beats: Vec::new(),
                 target_card_id: None,
                 pose: CompanionPose::Idle,
                 bubble: None,

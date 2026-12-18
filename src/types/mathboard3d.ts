@@ -19,6 +19,8 @@ export interface MathBoard3DView {
 export interface MathBoard3DBase {
   id: string;
   label?: string | null;
+  /** User-dragged displacement from the normal label anchor, in screen pixels. */
+  labelOffset?: [number, number];
   color?: MathBoardColor;
   hidden?: boolean;
   fillOpacity?: number;

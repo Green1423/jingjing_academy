@@ -2,6 +2,7 @@
 import * as api from '@/api/kernel';
 import { conciergeTurnKey, sessionTurnKey, syncWorkingStageIntoSession } from '../documentHelpers';
 import { normalizeMathBoard } from '@/utils/mathboard/spec';
+import { narrationBeatsFromFocus } from '@/utils/narration';
 import { patchSessionViewState } from '../sessionViewState';
 import { getActiveStage, isGraphStepStage, isStepCompletedNow } from '@/utils/stepFlow';
 import { sessionBranchParentId } from '@/utils/sessionBranches';
@@ -150,6 +151,13 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
       : '准备好了！点「下一步」我会一步步在画布上带你推导，不会一次性刷屏。';
     const lessonCompleted = Boolean(lastSnap?.isFinal);
     const lessonNextSuggestions = lastSnap?.nextSuggestions ?? [];
+    const focusBeats = lastSnap
+      ? narrationBeatsFromFocus(lastSnap.focus, {
+          targetCardId: focusTargetCardId,
+          pose: focusPose,
+          bubble: focusBubble,
+        })
+      : [{ targetCardId: focusTargetCardId, pose: 'explaining' as const, bubble: focusBubble }];
     set((s) => ({
       stepMode: true,
       sidebarOpen: false, // 聚光灯入场自动折叠左侧栏
@@ -157,6 +165,7 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
       focusPose,
       focusTargetCardId,
       focusBubble,
+      focusBeats,
       activeStepIndex: doc.steps.length,
       lessonCompleted,
       lessonNextSuggestions,
@@ -242,6 +251,7 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
         activeBranchStep: null,
         focusPose: 'idle',
         focusBubble: null,
+        focusBeats: [],
         handoverActive: false,
         handoverTitle: null,
         handoverQuestions: [],
@@ -266,6 +276,11 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
   jumpToStep: (stepIndex) => {
     const snap = get().doc.steps.find((s) => s.stepIndex === stepIndex);
     if (!snap) return;
+    const focusBeats = narrationBeatsFromFocus(snap.focus, {
+      targetCardId: snap.focus.targetCardId ?? null,
+      pose: snap.focus.pose,
+      bubble: snap.focus.bubble ?? snap.summary,
+    });
     // Time travel replaces the working stage with a snapshot; any prior undo entry
     // belongs to another step and would silently desync activeStepIndex/view.
     get().stopSpeaking();
@@ -277,6 +292,7 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
       focusTargetCardId: snap.focus.targetCardId ?? null,
       focusPose: snap.focus.pose,
       focusBubble: snap.focus.bubble ?? snap.summary,
+      focusBeats,
       lessonCompleted: Boolean(snap.isFinal),
       lessonNextSuggestions: snap.nextSuggestions ?? [],
       doc: (() => {

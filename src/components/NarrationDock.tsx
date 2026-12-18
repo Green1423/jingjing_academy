@@ -3,7 +3,12 @@ import { Square, Volume2 } from 'lucide-react';
 import { AskUserCard } from '@/components/AskUserCard';
 import { InlineMath } from '@/components/MathMarkdown';
 import { useAcademyStore } from '@/store/useAcademyStore';
-import { normalizeCompanionRichText, splitNarrationSegments, stripCompanionTags } from '@/utils/narration';
+import {
+  narrationBeatsFromFocus,
+  narrationBeatsSource,
+  normalizeCompanionRichText,
+  splitNarrationSegments,
+} from '@/utils/narration';
 import { NARRATION_TTS_SEGMENT_MAX_CHARS } from '@/utils/ttsReadScript';
 
 interface NarrationDockProps {
@@ -24,68 +29,103 @@ export const NarrationDock: React.FC<NarrationDockProps> = ({
   pending = false,
   className = '',
 }) => {
-  const speakText = useAcademyStore((s) => s.speakText);
-  const prepareNarrationRead = useAcademyStore((s) => s.prepareNarrationRead);
+  const speakNarration = useAcademyStore((s) => s.speakNarration);
+  const prepareNarrationBeats = useAcademyStore((s) => s.prepareNarrationBeats);
+  const setNarrationPageAnchor = useAcademyStore((s) => s.setNarrationPageAnchor);
   const stopSpeaking = useAcademyStore((s) => s.stopSpeaking);
   const isTtsSpeaking = useAcademyStore((s) => s.isTtsSpeaking);
   const narrationRead = useAcademyStore((s) => s.narrationRead);
   const ttsPlayback = useAcademyStore((s) => s.ttsPlayback);
+  const focusBeats = useAcademyStore((s) => s.focusBeats);
+  const focusTargetCardId = useAcademyStore((s) => s.focusTargetCardId);
+  const focusPose = useAcademyStore((s) => s.focusPose);
   const readConfigKey = useAcademyStore(
     (s) =>
       `${s.config.ttsScriptProvider}/${s.config.ttsScriptModel}/${s.config.ttsScriptReasoningEffort}`,
   );
   const stepMode = useAcademyStore((s) => s.stepMode);
-  const originalRich = bubble ? normalizeCompanionRichText(bubble) : '';
-  const speechBubble = bubble ? stripCompanionTags(bubble).trim() : '';
+  const fallbackBeat = useMemo(
+    () =>
+      bubble
+        ? { bubble, pose: focusPose, targetCardId: focusTargetCardId }
+        : null,
+    [bubble, focusPose, focusTargetCardId],
+  );
+  // Multiple stage_point_and_say calls in ONE Step are ordered beats. The
+  // fallback keeps restored/legacy single-bubble Steps working unchanged.
+  const beats = useMemo(
+    () =>
+      focusBeats.length > 0
+        ? focusBeats
+        : narrationBeatsFromFocus(null, fallbackBeat),
+    [focusBeats, fallbackBeat],
+  );
+  const expectedSource = useMemo(() => narrationBeatsSource(beats), [beats]);
+  const hasNarration = Boolean(bubble) || beats.length > 0;
   const readState =
-    narrationRead?.source === speechBubble &&
+    narrationRead?.source === expectedSource &&
     narrationRead.signature === readConfigKey
       ? narrationRead
       : null;
-  const displayText = readState?.ready ? readState.text : originalRich;
-  // The on-screen pages and the TTS queue use the SAME read-script and limit.
-  const segments = useMemo(
-    () => splitNarrationSegments(displayText, NARRATION_TTS_SEGMENT_MAX_CHARS),
-    [displayText],
+  const readyPages = readState?.ready ? readState.pages : null;
+  // Before conversion settles, render the original Markdown in the same page
+  // table. Once ready, display/TTS/whale all consume readState.pages verbatim.
+  const pages = useMemo(
+    () =>
+      readyPages ??
+      beats.flatMap((beat) =>
+        splitNarrationSegments(
+          normalizeCompanionRichText(beat.bubble),
+          NARRATION_TTS_SEGMENT_MAX_CHARS,
+        ).map((text) => ({ text, targetCardId: beat.targetCardId ?? null })),
+      ),
+    [readyPages, expectedSource, beats],
   );
   const [pageIndex, setPageIndex] = useState(0);
-  const safePageIndex = Math.min(pageIndex, Math.max(0, segments.length - 1));
-  const currentRich = segments[safePageIndex] ?? '';
-  const playbackMatches = ttsPlayback?.source === speechBubble;
+  const safePageIndex = Math.min(pageIndex, Math.max(0, pages.length - 1));
+  const currentRich = pages[safePageIndex]?.text ?? '';
+  const playbackMatches = ttsPlayback?.source === expectedSource;
   const playingThisNarration = isTtsSpeaking && playbackMatches && ttsPlayback?.active;
 
   useEffect(() => {
     setPageIndex(0);
-  }, [speechBubble]);
+  }, [expectedSource]);
 
-  // Eagerly turn every visible narration into the same read-script used by TTS,
-  // even when auto-read is off. The store is in memory only; source stays original.
+  // Eagerly convert every authoritative beat into the same read-script/pages
+  // used by display and TTS, even when auto-read is off.
   useEffect(() => {
-    if (!speechBubble) return;
-    void prepareNarrationRead(speechBubble);
-  }, [speechBubble, readConfigKey, prepareNarrationRead]);
+    if (!expectedSource || beats.length === 0) return;
+    void prepareNarrationBeats(beats);
+  }, [expectedSource, readConfigKey, prepareNarrationBeats]);
+
+  useEffect(() => {
+    if (!expectedSource || pages.length === 0) return;
+    setNarrationPageAnchor(pages[safePageIndex]?.targetCardId ?? null);
+  }, [safePageIndex, pages, expectedSource, setNarrationPageAnchor]);
 
   // During audio playback the visible page follows the actual segment being
   // spoken. No estimated display timer can run ahead of or lag behind the voice.
   useEffect(() => {
     if (!playbackMatches || !ttsPlayback) return;
     setPageIndex(() => {
-      const max = Math.max(0, segments.length - 1);
+      const max = Math.max(0, pages.length - 1);
       return Math.min(Math.max(0, ttsPlayback.segmentIndex), max);
     });
-  }, [playbackMatches, ttsPlayback?.segmentIndex, segments.length]);
+  }, [playbackMatches, ttsPlayback?.segmentIndex, pages.length]);
 
   const jumpToPage = (next: number) => {
-    const max = Math.max(0, segments.length - 1);
+    const max = Math.max(0, pages.length - 1);
     const target = Math.min(max, Math.max(0, next));
     setPageIndex(target);
+    setNarrationPageAnchor(pages[target]?.targetCardId ?? null);
     if (playbackMatches && ttsPlayback?.active) {
-      // Seeking while playing restarts the same audio queue at the visible segment.
-      void speakText(speechBubble, target);
+      // Seeking while playing restarts the same audio queue at the visible
+      // segment, whose anchor is defined by the identical page table.
+      void speakNarration(beats, target);
     }
   };
 
-  if (!pending && !isThinking && !bubble) return null;
+  if (!pending && !isThinking && !hasNarration) return null;
 
   return (
     <div
@@ -117,14 +157,14 @@ export const NarrationDock: React.FC<NarrationDockProps> = ({
             {isThinking ? 'Thinking...' : readState && !readState.ready ? '正在准备读稿…' : '小鲸鱼讲稿'}
           </span>
           <div className="flex-1 min-w-0 text-jj-13 leading-relaxed">
-            {bubble ? (
+            {hasNarration ? (
               <InlineMath text={currentRich} className="whitespace-pre-wrap break-words" />
             ) : (
               <span className="text-[var(--md-sys-color-primary)]">
                 正在组织这段讲解...
               </span>
             )}
-            {segments.length > 1 && (
+            {pages.length > 1 && (
               <div className="mt-1.5 flex items-center justify-end gap-1.5 text-jj-10 text-[var(--md-sys-color-on-surface-variant)]">
                 <button
                   type="button"
@@ -137,13 +177,13 @@ export const NarrationDock: React.FC<NarrationDockProps> = ({
                   ‹
                 </button>
                 <span data-testid="companion-page-indicator" className="tabular-nums">
-                  {safePageIndex + 1} / {segments.length}
+                  {safePageIndex + 1} / {pages.length}
                 </span>
                 <button
                   type="button"
                   data-testid="companion-page-next"
                   aria-label="下一段讲解"
-                  disabled={safePageIndex >= segments.length - 1}
+                  disabled={safePageIndex >= pages.length - 1}
                   onClick={() => jumpToPage(safePageIndex + 1)}
                   className="w-6 h-6 rounded-full border border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container-highest)] disabled:opacity-35 transition-colors"
                 >
@@ -153,13 +193,13 @@ export const NarrationDock: React.FC<NarrationDockProps> = ({
               </div>
             )}
           </div>
-          {bubble && (
+          {hasNarration && (
             <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
                 data-testid="narration-play"
                 aria-label="开始播放语音"
-                onClick={() => void speakText(speechBubble, safePageIndex)}
+                onClick={() => void speakNarration(beats, safePageIndex)}
                 className="p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-primary)] hover:bg-[var(--md-sys-color-surface-container-highest)] transition-colors"
                 title="开始播放语音（独立于自动播放开关，不改变该设置）"
               >

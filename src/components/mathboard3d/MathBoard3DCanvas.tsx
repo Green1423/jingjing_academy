@@ -64,6 +64,7 @@ function PrimitiveNode({ primitive }: { primitive: MathBoard3DPrimitive }): Reac
     'data-mb3d-object': primitive.objectId,
     'data-mb3d-type': primitive.type,
     'data-mb3d-layer': primitive.layer,
+    'data-mb3d-label': primitive.type === 'text' ? primitive.labelObjectId : undefined,
   };
   switch (primitive.type) {
     case 'polygon':
@@ -152,6 +153,16 @@ interface GestureState {
   downTarget: EventTarget | null;
 }
 
+interface LabelGestureState {
+  pointerId: number;
+  id: string;
+  x: number;
+  y: number;
+  startOffset: [number, number];
+  current: [number, number];
+  moved: boolean;
+}
+
 /**
  * Reusable, controlled SVG 3D canvas. Pointer drag orbits (yaw/pitch), wheel
  * zooms; both commit through onChange. Exposes SVG/PNG export and reset view.
@@ -173,6 +184,7 @@ export const MathBoard3DCanvas = forwardRef<MathBoard3DCanvasHandle, MathBoard3D
     const [size, setSize] = useState({ width: 960, height: 640 });
     const [override, setOverrideState] = useState<MathBoard3DView | null>(null);
     const [dragging, setDragging] = useState(false);
+    const [labelPreview, setLabelPreview] = useState<{ id: string; offset: [number, number] } | null>(null);
 
     const theme = useMathBoard3DTheme(wrapRef);
 
@@ -183,6 +195,7 @@ export const MathBoard3DCanvas = forwardRef<MathBoard3DCanvasHandle, MathBoard3D
     onSelectRef.current = onSelect;
     const overrideRef = useRef<MathBoard3DView | null>(null);
     const gestureRef = useRef<GestureState | null>(null);
+    const labelGestureRef = useRef<LabelGestureState | null>(null);
     const rafRef = useRef<number | null>(null);
     const wheelTimerRef = useRef<number | null>(null);
     const pendingZoomRef = useRef<number | null>(null);
@@ -323,7 +336,25 @@ export const MathBoard3DCanvas = forwardRef<MathBoard3DCanvasHandle, MathBoard3D
     }, [applyOverride, commitScene]);
 
     const handlePointerDown = useCallback((event: ReactPointerEvent<SVGSVGElement>) => {
-      if (!interactive || event.button !== 0 || gestureRef.current) return;
+      if (!interactive || event.button !== 0 || gestureRef.current || labelGestureRef.current) return;
+      const labelHolder = typeof (event.target as Element).closest === 'function'
+        ? (event.target as Element).closest('[data-mb3d-label]')
+        : null;
+      const labelId = labelHolder?.getAttribute('data-mb3d-label');
+      const labelObject = labelId ? sceneRef.current.objects.find((o) => o.id === labelId) : null;
+      if (labelObject) {
+        try { event.currentTarget.setPointerCapture?.(event.pointerId); } catch { /* enhancement */ }
+        const startOffset: [number, number] = labelObject.labelOffset
+          ? [labelObject.labelOffset[0], labelObject.labelOffset[1]]
+          : [0, 0];
+        labelGestureRef.current = {
+          pointerId: event.pointerId, id: labelObject.id, x: event.clientX, y: event.clientY,
+          startOffset, current: startOffset, moved: false,
+        };
+        onSelectRef.current?.(labelObject.id);
+        event.preventDefault();
+        return;
+      }
       try {
         event.currentTarget.setPointerCapture?.(event.pointerId);
       } catch {
@@ -341,6 +372,17 @@ export const MathBoard3DCanvas = forwardRef<MathBoard3DCanvasHandle, MathBoard3D
     }, [interactive, currentView]);
 
     const handlePointerMove = useCallback((event: ReactPointerEvent<SVGSVGElement>) => {
+      const labelGesture = labelGestureRef.current;
+      if (labelGesture) {
+        if (labelGesture.pointerId !== event.pointerId) return;
+        const x = Math.round(Math.max(-400, Math.min(400, labelGesture.startOffset[0] + event.clientX - labelGesture.x)) * 10) / 10;
+        const y = Math.round(Math.max(-400, Math.min(400, labelGesture.startOffset[1] + event.clientY - labelGesture.y)) * 10) / 10;
+        labelGesture.current = [x, y];
+        labelGesture.moved = labelGesture.moved || x !== labelGesture.startOffset[0] || y !== labelGesture.startOffset[1];
+        setLabelPreview({ id: labelGesture.id, offset: [x, y] });
+        event.preventDefault();
+        return;
+      }
       const gesture = gestureRef.current;
       if (!gesture || gesture.pointerId !== event.pointerId) return;
       // Use the newest coalesced pointer sample for the lowest-latency orbit position.
@@ -377,12 +419,33 @@ export const MathBoard3DCanvas = forwardRef<MathBoard3DCanvasHandle, MathBoard3D
       }
     }, [applyOverride]);
 
+    const finishLabelGesture = useCallback((event: ReactPointerEvent<SVGSVGElement>, canceled: boolean) => {
+      const gesture = labelGestureRef.current;
+      if (!gesture || gesture.pointerId !== event.pointerId) return;
+      labelGestureRef.current = null;
+      try { event.currentTarget.releasePointerCapture?.(event.pointerId); } catch { /* already released */ }
+      setLabelPreview(null);
+      if (gesture.moved && !canceled) {
+        const [dx, dy] = gesture.current;
+        commitScene({
+          ...sceneRef.current,
+          objects: sceneRef.current.objects.map((o) => {
+            if (o.id !== gesture.id) return o;
+            const { labelOffset: _, ...rest } = o;
+            return dx === 0 && dy === 0 ? rest : { ...rest, labelOffset: [dx, dy] };
+          }),
+        });
+      }
+    }, [commitScene]);
+
     const handlePointerUp = useCallback((event: ReactPointerEvent<SVGSVGElement>) => {
-      finishGesture(event, false);
-    }, [finishGesture]);
+      if (labelGestureRef.current) finishLabelGesture(event, false);
+      else finishGesture(event, false);
+    }, [finishGesture, finishLabelGesture]);
     const handlePointerCancel = useCallback((event: ReactPointerEvent<SVGSVGElement>) => {
-      finishGesture(event, true);
-    }, [finishGesture]);
+      if (labelGestureRef.current) finishLabelGesture(event, true);
+      else finishGesture(event, true);
+    }, [finishGesture, finishLabelGesture]);
 
     useImperativeHandle(ref, () => ({
       exportSvg: () => buildMathBoard3DSvgString(sceneRef.current, {
@@ -422,10 +485,16 @@ export const MathBoard3DCanvas = forwardRef<MathBoard3DCanvasHandle, MathBoard3D
 
     // Rebuild the projected SVG from the LIVE view (local gesture override
     // included), so geometry moves on every animation frame during orbit/zoom.
-    const renderScene = useMemo(
-      () => (override ? { ...scene, view: override } : scene),
-      [scene, override],
-    );
+    const renderScene = useMemo(() => {
+      const base = override ? { ...scene, view: override } : scene;
+      if (!labelPreview) return base;
+      return {
+        ...base,
+        objects: base.objects.map((o) => (
+          o.id === labelPreview.id ? { ...o, labelOffset: labelPreview.offset } : o
+        )),
+      };
+    }, [scene, override, labelPreview]);
     const draft = override !== null;
     const render = useMemo(
       () => buildMathBoard3DRender(renderScene, {

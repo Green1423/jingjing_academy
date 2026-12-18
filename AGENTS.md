@@ -4,10 +4,17 @@
 
 ## 工作区
 
-- 本目录是源自 v0.1.11 的鲸鲸大学堂工作副本（当前 **1.2.3-alpha**，提示词分层与可移动滑动条见 HANDOVER §44，一次性 TTS 读稿/自动语音解耦/关于页及发布见 §45；1.2.2-alpha 见 §43，1.2.1 构建与已取消的 HarmonyOS 调研留档见 §42；1.2.0 历史见 §39；更早审计见 §38–§30）；原项目位于 `C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`，**不要修改原目录**。
+- 本目录是源自 v0.1.11 的鲸鲸大学堂工作副本（当前 **1.2.5-alpha**，真实运行中的视口保存误杀预取/`stage_point_and_say` 可见性修复见 HANDOVER §47；新透明图标、分段讲稿/鲸鱼锚点、可拖 2D/3D 标签与提示词固定方向/精简见 §48；1.2.3-alpha 提示词/滑动条/TTS/同步见 §44–§46；1.2.2-alpha 见 §43，1.2.1 构建与已取消的 HarmonyOS 调研留档见 §42；1.2.0 历史见 §39；更早审计见 §38–§30）；原项目位于 `C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`，**不要修改原目录**。
 - `node_modules/`、`dist/`、`release/`、`src-tauri/target/`、Android/Gradle 产物不纳入版本控制；详见 `.gitignore`。
 - 每次改动前先 `git status`；完成后跑验证并提交。版本号需同步三处：`package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` workspace。
 - 2026-12-15 第二轮拆分后，前端 store 入口为 `src/store/useAcademyStore.ts`（38 行）+ `src/store/actions/*`；各舞台组件在 `src/components/{slide,flashcard,canvas,mindmap,ink,contextmenu,settings,hub}/`；Rust 大文件拆为 `kernel-tools/src/dispatch_*.rs`、`kernel-runtime/src/turn*.rs` 等同级模块。部分组件已超过 1000 行（如 MathBoardView.tsx），请用 grep/模块地图定位，不要按旧文档行号跳转。
+
+## 1.2.5-alpha 新增不变量
+
+- `FocusState.narrationBeats` 有序保存同一步每次 `stage_point_and_say`；`commit_step` 保留整组，新回合/影子预取清空。前端 `narrationRead.pages[{text,targetCardId}]` 每段独立读稿、96 字分页；当前页/TTS/手动翻页同步 `focusTargetCardId`，旧单气泡 fallback 不丢。
+- 2D/3D 可拖对象标签持久化 `labelOffset:[dx,dy]`（像素，缺省/零值不写）；只走对象更新/undo，绝不改坐标、滑块值或相机。Rust 增量 `mathboard_upsert` 漏传该字段时保留旧值。
+- `SessionConversationState.core_direction` 固定为 `history[0]` 的系统段落，不参与压缩；阶段切换 rehydrate 必须复制。`compute_runtime_context_delta` 存按 section 名 JSON 映射、只发变更段；`apply_canvas_context` 不再重发每步变化的对象目录/计数。通用核心、10 技能和工具 schema 不重复堆叠工作流或图表指南。
+- 发布图标源 `src-tauri/icons/app-icon-source.png` 必须是新毕业帽插画的透明 RGBA 圆角版本（无白角）；由 `tauri icon` 生成所有平台尺寸。
 
 ## 构建与验证
 
@@ -18,7 +25,7 @@ pnpm build                                                       # tsc + vite bu
 $env:Path = "$env:USERPROFILE\.cargo\bin;$env:Path"
 cd src-tauri
 cargo +stable-x86_64-pc-windows-gnu check --workspace --locked   # 当前通过
-cargo +stable-x86_64-pc-windows-gnu test --workspace --locked    # 172 passed, 2 ignored (Edge TTS 联网测试；1.2.3-alpha)
+cargo +stable-x86_64-pc-windows-gnu test --workspace --locked    # 173 passed, 2 ignored (Edge TTS 联网测试；1.2.5-alpha)
 ```
 
 - 必须用 GNU 工具链（默认 MSVC 缺 `link.exe`；原项目也使用 `x86_64-pc-windows-gnu`）。
@@ -100,6 +107,7 @@ cargo +stable-x86_64-pc-windows-gnu test --workspace --locked    # 172 passed, 2
 38. **1.2.3-alpha TTS 读稿 / 自动语音解耦 / 关于页（详见 HANDOVER §45）**：仅在语音播放前把展示讲稿原文（保留 `$...$`/Markdown）交 `convert_tts_read_script`；Rust `kernel-runtime/src/tts_script.rs` 的 `convert_narration_for_tts` 必须是一次性单轮（system+当前稿、无 tools、唯一 ephemeral session id、不读写 history/session_states/prompt caches），不得改成主会话续聊、落库聊天或把转换结果写回展示原文。失败/空/截断/异常长必须回退 `prepareFallbackSpeechText` 原文朗读，不阻塞 TTS。配置是 `RuntimeConfig.ttsScriptProvider/ttsScriptModel/ttsScriptReasoningEffort`（默认 deepseek-official/deepseek-flash/low），设置「语音与缓存」的 `TtsScriptModelSection` 只改辅助字段，绝不改主教学 provider/model/reasoningEffort。前端 `speechActions` 的 `BoundedReadScriptCache`（64 条内存 LRU，非持久、非模型上下文）key 含辅助模型+强度+原文，同稿并发 in-flight 去重，失败可重试；模型回复的口语读稿不再经过会抹成“公式”的旧清洗。`autoReadStepBubble` 只管未来新讲稿自动播报：关闭/开启都不能调用 `stopSpeaking` 或追溯播放已在屏讲稿（`StepAutoController` 自动关时标 `lastHandledKeyRef=stepKey`）；`NarrationDock` 的 `narration-play`/`narration-stop` 是独立手动操作且不改开关。设置 `about` 页版本由 `get_app_version` 读取；Tauri 命令共54个。测试基线171 passed/2 ignored。
 
 39. **1.2.3-alpha 展示/读稿同步与预填充修复（详见 HANDOVER §46）**：`narrationRead`/`ttsPlayback` 是内存态展示队列，不写回 Step 原文。展示与 TTS 必须都用 `NARRATION_TTS_SEGMENT_MAX_CHARS=96` 的同一 `segments`；`NarrationTick` 不再按估算时长翻页，`ttsPlayback.segmentIndex` 仅在真正进入某段时更新，页面跟随它；手动播放从可见段开始，播放中翻页重播目标段。`prepareNarrationRead` 对可见讲稿（即使自动语音关）先转换/降级，`speakText` 不得另清洗另一份朗读；UI 的 config signature 与 store 一样用 `/` 分隔。音频仍进入第 i 段即请求 i 与 i+1。`RuntimeConfig::update_config` 只在 `runtime_affects_prefetch`（排除 ttsScript* 三字段后的投影变化）时 `invalidate_prefetch`，改辅助读稿模型/强度不能清空主教学预取；前端 prefetch key 含完整 prompt，不要退回只取 length。
+40. **1.2.4-alpha 真实运行修复（详见 HANDOVER §47）**：`updateMathBoardViewport` 只更新/保存 viewport 和会话镜像，**不得递增 doc.revision 或清 undo/redo**；JSXGraph 初次自动适配会多次回调，递增 revision 会让后端 `set_document` 的 revision guard 误判为教学编辑并取消刚启动的真实预取。只有对象/内容修改才走 `updateMathBoard`/`mutateDocument` 递增 revision。前端 `point-and-say` UI effect 在当前查看 origin 会话时必须同时置 `stepMode:true`：退出 Step 视图后运行时 teachingMode 仍可能调用 `stage_point_and_say`，不能只写隐藏的 focus/bubble；后台非 origin 会话仍仅存 `focusBubbleByTurn`、不得抢前台。真实 dev 复现/验证需复制身份数据到隔离目录，用 `--config` 指过去，勿污染用户原始 AppData。
 
 ## 文档与测试
 

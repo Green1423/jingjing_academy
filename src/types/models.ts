@@ -138,10 +138,19 @@ export interface SlideDeck {
   frames: SlideFrame[];
 }
 
+/** One authoritative `stage_point_and_say` beat inside a Step. */
+export interface NarrationBeat {
+  targetCardId?: string | null;
+  pose: CompanionPose;
+  bubble: string;
+}
+
 export interface FocusState {
   targetCardId?: string | null;
   pose: CompanionPose;
   bubble?: string | null;
+  /** Ordered narration beats; each page/anchor comes from the same beat. */
+  narrationBeats?: NarrationBeat[];
   highlightedEdgeId?: string | null;
   handover: boolean;
 }
