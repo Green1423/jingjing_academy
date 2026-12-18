@@ -5,8 +5,8 @@ import { useAcademyStore } from '@/store/useAcademyStore';
 import { InlineMath } from '@/components/MathMarkdown';
 import { AskUserCard } from '@/components/AskUserCard';
 import { SHADOW_CLASSES } from '@/theme/palette';
-import { estimateNarrationMs } from '@/utils/audio';
 import { normalizeCompanionRichText, splitNarrationSegments, stripCompanionTags } from '@/utils/narration';
+import { NARRATION_TTS_SEGMENT_MAX_CHARS } from '@/utils/ttsReadScript';
 
 const POSE_LABELS: Record<CompanionPose, string> = {
   explaining: '指重点',
@@ -42,7 +42,10 @@ export const CompanionAvatar: React.FC<CompanionAvatarProps> = ({
 }) => {
   const {
     speakText,
-    speechConfig,
+    prepareNarrationRead,
+    narrationRead,
+    ttsPlayback,
+    config: runtimeConfig,
     lessonCompleted,
     lessonNarrationPending,
     pendingQuestion,
@@ -63,39 +66,40 @@ export const CompanionAvatar: React.FC<CompanionAvatarProps> = ({
   const completedBadge = lessonCompleted && !lessonNarrationPending && !isThinking;
   const isOffset = draggable && (focusManualOffset.dx !== 0 || focusManualOffset.dy !== 0);
   const richBubble = bubble ? normalizeCompanionRichText(bubble) : '';
-  const speechBubble = bubble ? stripCompanionTags(bubble) : '';
-  const segments = useMemo(() => splitNarrationSegments(richBubble, 72), [richBubble]);
+  const speechBubble = bubble ? stripCompanionTags(bubble).trim() : '';
+  const readConfigKey = `${runtimeConfig.ttsScriptProvider}/${runtimeConfig.ttsScriptModel}/${runtimeConfig.ttsScriptReasoningEffort}`;
+  const readState =
+    narrationRead?.source === speechBubble && narrationRead.signature === readConfigKey
+      ? narrationRead
+      : null;
+  const displayText = readState?.ready ? readState.text : richBubble;
+  const segments = useMemo(
+    () => splitNarrationSegments(displayText, NARRATION_TTS_SEGMENT_MAX_CHARS),
+    [displayText],
+  );
   const [manualPageIndex, setManualPageIndex] = useState(0);
   // Display paging is deliberately independent from TTS chunk generation/playback.
   // Pages advance on their own reading timer (or manual next/prev); audio keeps
   // generating sequentially in the background.
   const safePageIndex = Math.min(manualPageIndex, Math.max(0, segments.length - 1));
   const currentRich = segments[safePageIndex] ?? '';
-  const currentSpeech = stripCompanionTags(currentRich);
 
   useEffect(() => {
     setManualPageIndex(0);
   }, [richBubble]);
 
-  // Long narration is paged for display; auto-read mode advances pages at a natural
-  // reading pace. In Step mode StepAutoController is the sole TTS owner and reads
-  // the complete text in per-page requests, so this component does not double-speak.
+  // Visible narration uses the same converted read-script/pages as TTS. In Step
+  // mode NarrationDock is the visible surface; this shared state keeps even the
+  // standalone avatar bubble consistent if rendered directly.
   useEffect(() => {
-    if (
-      !speechConfig.autoReadStepBubble ||
-      isThinking ||
-      pendingQuestion ||
-      segments.length <= 1 ||
-      speechBubble.length === 0
-    ) {
-      return;
-    }
-    const ms = Math.max(2800, estimateNarrationMs(currentSpeech || stripCompanionTags(speechBubble)));
-    const timer = window.setTimeout(() => {
-      setManualPageIndex((value) => Math.min(segments.length - 1, value + 1));
-    }, ms);
-    return () => window.clearTimeout(timer);
-  }, [currentSpeech, isThinking, pendingQuestion, segments.length, speechBubble, speechConfig.autoReadStepBubble]);
+    if (!speechBubble || hideBubble) return;
+    void prepareNarrationRead(speechBubble);
+  }, [speechBubble, hideBubble, readConfigKey, prepareNarrationRead]);
+
+  useEffect(() => {
+    if (hideBubble || ttsPlayback?.source !== speechBubble) return;
+    setManualPageIndex(Math.min(Math.max(0, ttsPlayback.segmentIndex), Math.max(0, segments.length - 1)));
+  }, [hideBubble, speechBubble, ttsPlayback?.source, ttsPlayback?.segmentIndex, segments.length]);
 
   const imgSize =
     size === 'lg'
@@ -258,7 +262,7 @@ export const CompanionAvatar: React.FC<CompanionAvatarProps> = ({
             <InlineMath text={currentRich} className="flex-1 min-w-0 whitespace-pre-wrap break-words" />
             <button
               type="button"
-              onClick={() => void speakText(currentSpeech)}
+              onClick={() => void speakText(speechBubble, safePageIndex)}
               aria-label="开始播放讲解语音"
               className="mt-0.5 p-1 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-primary)] hover:bg-[var(--md-sys-color-surface-container-highest)] shrink-0"
               title="开始播放讲解语音（独立于自动播放开关）"

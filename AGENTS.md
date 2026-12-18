@@ -18,7 +18,7 @@ pnpm build                                                       # tsc + vite bu
 $env:Path = "$env:USERPROFILE\.cargo\bin;$env:Path"
 cd src-tauri
 cargo +stable-x86_64-pc-windows-gnu check --workspace --locked   # 当前通过
-cargo +stable-x86_64-pc-windows-gnu test --workspace --locked    # 171 passed, 2 ignored (Edge TTS 联网测试；1.2.3-alpha)
+cargo +stable-x86_64-pc-windows-gnu test --workspace --locked    # 172 passed, 2 ignored (Edge TTS 联网测试；1.2.3-alpha)
 ```
 
 - 必须用 GNU 工具链（默认 MSVC 缺 `link.exe`；原项目也使用 `x86_64-pc-windows-gnu`）。
@@ -98,6 +98,8 @@ cargo +stable-x86_64-pc-windows-gnu test --workspace --locked    # 171 passed, 2
 37. **1.2.3-alpha 提示词分层 / 滑动条位置（详见 HANDOVER §44；最终已随 §45 一起重打发布包）**：`kernel-prompt` 只留跨模式通用原则；`skills_seed.rs` 每模式只写差异与禁止项，不再复制图表/流程图的枚举或示例；格式手册只在 `kernel-tools/src/schemas.rs` 的 `DIAGRAM_GUIDE` 维护一次，工具描述引用它。`stepFlow.ts` 的 `buildMathNextStepPrompt` 只给当前步骤的短指令，绝不拼接 `summarizeMathBoard`/对象目录，实时画板只以本轮 `mathboard_read` 为准。2D 滑动条：拖滑块/glider 改 `value`；拖可见彩色轨道、highline 或名称标签整体移动，松手持久化 `slider.x/y` 且不改值；检查器可编辑位置 X/Y（留空恢复自动）。`engine.ts` 的 `sliderPositionDrag` 与 `dragDirty` 必须分离，轨道/标签自定义拖动阻止 JSXGraph 同时拖动；不要把 `MathBoardSlider.x/y` 退回仅由模型提示指定而 UI 不可移动。
 
 38. **1.2.3-alpha TTS 读稿 / 自动语音解耦 / 关于页（详见 HANDOVER §45）**：仅在语音播放前把展示讲稿原文（保留 `$...$`/Markdown）交 `convert_tts_read_script`；Rust `kernel-runtime/src/tts_script.rs` 的 `convert_narration_for_tts` 必须是一次性单轮（system+当前稿、无 tools、唯一 ephemeral session id、不读写 history/session_states/prompt caches），不得改成主会话续聊、落库聊天或把转换结果写回展示原文。失败/空/截断/异常长必须回退 `prepareFallbackSpeechText` 原文朗读，不阻塞 TTS。配置是 `RuntimeConfig.ttsScriptProvider/ttsScriptModel/ttsScriptReasoningEffort`（默认 deepseek-official/deepseek-flash/low），设置「语音与缓存」的 `TtsScriptModelSection` 只改辅助字段，绝不改主教学 provider/model/reasoningEffort。前端 `speechActions` 的 `BoundedReadScriptCache`（64 条内存 LRU，非持久、非模型上下文）key 含辅助模型+强度+原文，同稿并发 in-flight 去重，失败可重试；模型回复的口语读稿不再经过会抹成“公式”的旧清洗。`autoReadStepBubble` 只管未来新讲稿自动播报：关闭/开启都不能调用 `stopSpeaking` 或追溯播放已在屏讲稿（`StepAutoController` 自动关时标 `lastHandledKeyRef=stepKey`）；`NarrationDock` 的 `narration-play`/`narration-stop` 是独立手动操作且不改开关。设置 `about` 页版本由 `get_app_version` 读取；Tauri 命令共54个。测试基线171 passed/2 ignored。
+
+39. **1.2.3-alpha 展示/读稿同步与预填充修复（详见 HANDOVER §46）**：`narrationRead`/`ttsPlayback` 是内存态展示队列，不写回 Step 原文。展示与 TTS 必须都用 `NARRATION_TTS_SEGMENT_MAX_CHARS=96` 的同一 `segments`；`NarrationTick` 不再按估算时长翻页，`ttsPlayback.segmentIndex` 仅在真正进入某段时更新，页面跟随它；手动播放从可见段开始，播放中翻页重播目标段。`prepareNarrationRead` 对可见讲稿（即使自动语音关）先转换/降级，`speakText` 不得另清洗另一份朗读；UI 的 config signature 与 store 一样用 `/` 分隔。音频仍进入第 i 段即请求 i 与 i+1。`RuntimeConfig::update_config` 只在 `runtime_affects_prefetch`（排除 ttsScript* 三字段后的投影变化）时 `invalidate_prefetch`，改辅助读稿模型/强度不能清空主教学预取；前端 prefetch key 含完整 prompt，不要退回只取 length。
 
 ## 文档与测试
 

@@ -3,8 +3,10 @@ import { playBase64Audio, stopActiveAudio } from '@/utils/audio';
 import { splitNarrationSegments, stripCompanionTags } from '@/utils/narration';
 import {
   BoundedReadScriptCache,
+  NARRATION_TTS_SEGMENT_MAX_CHARS,
   normalizeConvertedReadScript,
   prepareFallbackSpeechText,
+  type TtsScriptModelConfig,
   ttsScriptCacheKey,
 } from '@/utils/ttsReadScript';
 import { withRetryHint } from '@/utils/retry';
@@ -18,6 +20,7 @@ let speechRunGeneration = 0;
 const readScriptCache = new BoundedReadScriptCache();
 const readScriptInflight = new Map<string, Promise<string>>();
 let warnedReadScriptSignature = '';
+let narrationPrepareSeq = 0;
 
 /** Deduplicate requests for the same displayed script; failed conversions are retryable. */
 function convertReadScriptOnce(key: string, rawNarration: string): Promise<string> {
@@ -38,11 +41,16 @@ function convertReadScriptOnce(key: string, rawNarration: string): Promise<strin
   return request;
 }
 
+function scriptConfigSignature(cfg: TtsScriptModelConfig): string {
+  return `${cfg.ttsScriptProvider}/${cfg.ttsScriptModel}/${cfg.ttsScriptReasoningEffort}`;
+}
+
 export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
   AcademyStore,
   | 'updateSpeechConfigPartial'
   | 'clearSpeechCacheNow'
   | 'stopSpeaking'
+  | 'prepareNarrationRead'
   | 'speakText'
   | 'transcribeWav'
   | 'compactNow'
@@ -65,49 +73,97 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
-    set({ isTtsSpeaking: false, lessonNarrationPending: false });
+    const playback = get().ttsPlayback;
+    set({
+      isTtsSpeaking: false,
+      lessonNarrationPending: false,
+      ttsPlayback: playback ? { ...playback, active: false } : null,
+    });
   },
 
-  speakText: async (text) => {
-    // TTS owns speech-sized chunking, independent from the displayed bubble's
-    // pages. First turn the DISPLAYED narration (including math notation) into
-    // an oral read-script using a fresh background model call. That call carries
-    // no teaching history; its derived text lives only in this bounded in-memory
-    // cache. On failure the old raw-text cleanup keeps playback available.
+  /**
+   * Resolve one displayed narration to the read-script shared by the screen and
+   * TTS. Runs eagerly for a visible bubble (even when auto-read is off), with a
+   * stateless converter call and bounded in-memory reuse. The original bubble
+   * in step/message data is never overwritten.
+   */
+  prepareNarrationRead: async (text) => {
+    const rawNarration = stripCompanionTags(text).trim();
+    if (!rawNarration) return '';
+    const cfg = get().config;
+    const signature = scriptConfigSignature(cfg);
+    const existing = get().narrationRead;
+    if (
+      existing?.ready &&
+      existing.source === rawNarration &&
+      existing.signature === signature
+    ) {
+      return existing.text;
+    }
+    const seq = ++narrationPrepareSeq;
+    const setReadState = (text: string, converted: boolean, ready: boolean) => {
+      if (seq !== narrationPrepareSeq) return;
+      set({
+        narrationRead: { source: rawNarration, signature, text, converted, ready },
+      });
+    };
+    const key = ttsScriptCacheKey(rawNarration, cfg);
+    const cached = readScriptCache.get(key);
+    if (cached) {
+      setReadState(cached, true, true);
+      return cached;
+    }
+    setReadState(rawNarration, false, false);
+    if (!api.isTauriRuntime()) {
+      // Browser preview has no background model; both screen and browser TTS
+      // use the same deterministic plain-text fallback.
+      const fallback = prepareFallbackSpeechText(rawNarration);
+      setReadState(fallback, false, true);
+      return fallback;
+    }
+    try {
+      const converted = await convertReadScriptOnce(key, rawNarration);
+      setReadState(converted, true, true);
+      return converted;
+    } catch {
+      const fallback = prepareFallbackSpeechText(rawNarration);
+      setReadState(fallback, false, true);
+      return fallback;
+    }
+  },
+
+  speakText: async (text, startSegment = 0) => {
+    // One read-script is shared by display and speech. It is converted once in
+    // an isolated background call, split on ONE boundary table, then every
+    // spoken segment updates ttsPlayback.segmentIndex so the visible page is
+    // exactly the audio segment being read. No independent display timer.
     const rawNarration = stripCompanionTags(text).trim();
     if (!rawNarration) return false;
     const runId = ++speechRunGeneration;
     const isCurrent = () => runId === speechRunGeneration;
     set({ isTtsSpeaking: true });
-
-    let spoken = rawNarration;
-    let converted = false;
-    if (api.isTauriRuntime()) {
-      const cfg = get().config;
-      const key = ttsScriptCacheKey(rawNarration, cfg);
-      try {
-        spoken = await convertReadScriptOnce(key, rawNarration);
-        if (!isCurrent()) return false;
-        converted = true;
-        warnedReadScriptSignature = '';
-      } catch {
-        if (!isCurrent()) return false;
-        const signature = `${cfg.ttsScriptProvider}/${cfg.ttsScriptModel}/${cfg.ttsScriptReasoningEffort}`;
-        if (warnedReadScriptSignature !== signature) {
-          warnedReadScriptSignature = signature;
-          get().showToast('读稿转换模型暂不可用，本次按原文降级朗读');
-        }
-      }
-    }
+    const clean = await get().prepareNarrationRead(rawNarration);
     if (!isCurrent()) return false;
-    const clean = converted
-      ? normalizeConvertedReadScript(spoken)
-      : prepareFallbackSpeechText(rawNarration);
-    const segments = splitNarrationSegments(clean, 96);
+    const segments = splitNarrationSegments(clean, NARRATION_TTS_SEGMENT_MAX_CHARS);
     if (segments.length === 0) {
-      if (isCurrent()) set({ isTtsSpeaking: false });
+      if (isCurrent()) set({ isTtsSpeaking: false, ttsPlayback: null });
       return false;
     }
+    const firstSegment = Math.min(Math.max(0, Math.trunc(startSegment)), segments.length - 1);
+    const currentRead = get().narrationRead;
+    const signature = scriptConfigSignature(get().config);
+    const converted = Boolean(currentRead?.converted && currentRead.signature === signature);
+    if (api.isTauriRuntime() && !converted) {
+      const warned = signature;
+      if (warnedReadScriptSignature !== warned) {
+        warnedReadScriptSignature = warned;
+        get().showToast('读稿转换模型暂不可用，已按降级读稿同步展示和朗读');
+      }
+    }
+    const markSegment = (index: number, active = true) => {
+      if (isCurrent()) set({ ttsPlayback: { source: rawNarration, segmentIndex: index, active } });
+    };
+    markSegment(firstSegment);
 
     const speakWebSegment = (segment: string): Promise<boolean> =>
       new Promise<boolean>((resolve) => {
@@ -143,6 +199,7 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
     const speakSystemPages = async (fromIndex: number): Promise<boolean> => {
       for (let index = fromIndex; index < segments.length; index += 1) {
         if (!isCurrent()) return false;
+        markSegment(index);
         const ok = await speakWebSegment(segments[index]);
         if (!isCurrent()) return false;
         if (!ok) return false;
@@ -152,13 +209,14 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
     try {
       const useSystemVoice =
         !api.isTauriRuntime() || get().speechConfig.ttsProvider === 'system';
-      if (useSystemVoice) return await speakSystemPages(0);
-      for (let index = 0; index < segments.length; index += 1) {
+      if (useSystemVoice) return await speakSystemPages(firstSegment);
+      for (let index = firstSegment; index < segments.length; index += 1) {
         if (!isCurrent()) return false;
         try {
           // Each speech segment is an independent request/cache entry. Start the
           // current segment and generate just the next one ahead in the background
           // while the current clip is downloading/playing.
+          markSegment(index);
           const clipPromise = requestClip(index);
           if (index + 1 < segments.length) requestClip(index + 1);
           const res = await clipPromise;
@@ -186,7 +244,11 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
       return isCurrent();
     } finally {
       if (isCurrent()) {
-        set({ isTtsSpeaking: false });
+        const playback = get().ttsPlayback;
+        set({
+          isTtsSpeaking: false,
+          ttsPlayback: playback ? { ...playback, active: false } : null,
+        });
       }
     }
   },

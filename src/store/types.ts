@@ -40,6 +40,22 @@ export interface RetryPrompt {
   run: () => Promise<void>;
 }
 
+/** Ephemeral converted narration shared by the on-screen script and TTS. */
+export interface NarrationReadState {
+  source: string;
+  signature: string;
+  text: string;
+  converted: boolean;
+  ready: boolean;
+}
+
+/** One audio queue entry per displayed read-script segment. */
+export interface TtsPlaybackState {
+  source: string;
+  segmentIndex: number;
+  active: boolean;
+}
+
 export interface AcademyStore {
   // Navigation & Layout
   viewMode: 'hub' | 'session' | 'new-notebook' | 'exam-bank' | 'wrong-book';
@@ -79,6 +95,8 @@ export interface AcademyStore {
   config: RuntimeConfig;
   speechConfig: SpeechConfig;
   speechCacheStats: SpeechCacheStats;
+  narrationRead: NarrationReadState | null;
+  ttsPlayback: TtsPlaybackState | null;
   telemetry: TelemetryStats;
 
   // Step Engine & Companion Focus
@@ -313,7 +331,8 @@ moveMindmapNode: (nodeId: string, newParentId: string) => boolean;
   updateConfigPartial: (patch: Partial<RuntimeConfig>) => Promise<void>;
   updateSpeechConfigPartial: (patch: Partial<SpeechConfig>) => Promise<void>;
   clearSpeechCacheNow: () => Promise<void>;
-  speakText: (text: string) => Promise<boolean>;
+  prepareNarrationRead: (text: string) => Promise<string>;
+  speakText: (text: string, startSegment?: number) => Promise<boolean>;
   stopSpeaking: () => void;
   setAutoAdvanceStep: (enabled: boolean) => void;
   applyStepCandidate: (update: PrefetchUpdate) => void;

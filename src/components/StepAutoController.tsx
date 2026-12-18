@@ -438,7 +438,7 @@ export const StepAutoController: React.FC = () => {
       activeStage === 'math' ? buildMathNextStepPrompt(live.doc) : buildNextStepPrompt(live.doc);
     // Revision participates in the key: learner edits invalidate the shadow buffer
     // (and its base revision) in the backend, so a new revision asks for a fresh one.
-    const key = `${live.doc.id}:${activeSessionId}:${steps.length}:${live.doc.revision}:${activeStage}:${prompt.length}`;
+    const key = `${live.doc.id}:${activeSessionId}:${steps.length}:${live.doc.revision}:${activeStage}:${prompt}`;
     if (prefetchKeyRef.current === key) return;
     prefetchKeyRef.current = key;
     void api.prefetchNextStep(prompt, live.doc.id, activeSessionId).catch((e) => {

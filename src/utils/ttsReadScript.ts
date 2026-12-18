@@ -2,6 +2,8 @@ import type { RuntimeConfig } from '@/types/models';
 
 /** Maximum derived read scripts kept in memory. They are disposable, never persisted. */
 export const TTS_READ_SCRIPT_CACHE_LIMIT = 64;
+/** The same page boundary is used for the visible read-script and its audio. */
+export const NARRATION_TTS_SEGMENT_MAX_CHARS = 96;
 
 /**
  * Small in-memory LRU for successful read-script rewrites. Replaying the same

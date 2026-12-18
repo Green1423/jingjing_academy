@@ -66,7 +66,14 @@ impl AcademyRuntime {
     }
 
     pub async fn update_config(&self, next: RuntimeConfig) {
-        self.invalidate_prefetch().await;
+        // Read-script model/effort are auxiliary TTS settings. They do not alter
+        // the shadow teaching request, so changing only them must not kill an
+        // in-flight/completed next-Step prefetch. Every teaching/runtime field
+        // retains the previous invalidate-on-change behaviour.
+        let previous = self.config.read().await.clone();
+        if runtime_affects_prefetch(&previous, &next) {
+            self.invalidate_prefetch().await;
+        }
         self.approval_gate.set_preset(next.permission_preset).await;
         {
             let mut tel = self.telemetry.write().await;
@@ -97,5 +104,49 @@ impl AcademyRuntime {
         if let Ok(text) = serde_json::to_string_pretty(cfg) {
             let _ = std::fs::write(&self.config_path, text);
         }
+    }
+}
+
+/// Compare serialized runtime settings with the three auxiliary read-script
+/// fields removed. Keeping this allow-list explicit prevents a future TTS knob
+/// from accidentally invalidating mainline prefetch again.
+fn runtime_affects_prefetch(previous: &RuntimeConfig, next: &RuntimeConfig) -> bool {
+    fn teaching_projection(cfg: &RuntimeConfig) -> serde_json::Value {
+        let mut value = serde_json::to_value(cfg).unwrap_or(serde_json::Value::Null);
+        if let Some(map) = value.as_object_mut() {
+            map.remove("ttsScriptProvider");
+            map.remove("ttsScriptModel");
+            map.remove("ttsScriptReasoningEffort");
+        }
+        value
+    }
+    teaching_projection(previous) != teaching_projection(next)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn auxiliary_tts_model_changes_do_not_invalidate_teaching_prefetch() {
+        let base = RuntimeConfig::default();
+        let mut tts_only = base.clone();
+        tts_only.tts_script_provider = "opencode-go".into();
+        tts_only.tts_script_model = "deepseek-v4.1-flash".into();
+        tts_only.tts_script_reasoning_effort = ReasoningEffort::High;
+        assert!(!runtime_affects_prefetch(&base, &tts_only));
+
+        let mut main_model = base.clone();
+        main_model.model = "deepseek-v4-pro".into();
+        assert!(runtime_affects_prefetch(&base, &main_model));
+        let mut main_effort = base.clone();
+        main_effort.reasoning_effort = ReasoningEffort::Low;
+        assert!(runtime_affects_prefetch(&base, &main_effort));
+        let mut prefetch_switch = base.clone();
+        prefetch_switch.prefetch_next_step = false;
+        assert!(runtime_affects_prefetch(&base, &prefetch_switch));
+        let mut budget = base.clone();
+        budget.context_window += 1;
+        assert!(runtime_affects_prefetch(&base, &budget));
     }
 }
