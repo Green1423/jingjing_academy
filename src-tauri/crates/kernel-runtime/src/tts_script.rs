@@ -25,7 +25,7 @@ pub struct TtsReadScript {
 
 /// Instruction for the isolated read-script converter. It intentionally contains
 /// no app persona, tool definitions, teaching history, or learner data.
-pub(crate) const TTS_SCRIPT_SYSTEM_PROMPT: &str = r#"你是中文 TTS 读稿改写器。把输入讲稿改写成自然、准确、可直接朗读的纯文本。
+pub(crate) const TTS_SCRIPT_SYSTEM_PROMPT: &str = r#"你是中文 TTS 读稿改写器。把输入讲稿改写成自然、准确、可直接朗读的纯文本。始终用人类能听懂的口语转写讲解，减少符号堆砌：先说清符号代表什么、关系是什么，不把一连串公式或字母记号直接当讲稿；输入若符号密集，也必须转成连贯的中文口语，而不是机械罗列符号。
 - 数学与符号改成中文口语：`2^3`→`2的3次方`，`x^2`→`x的平方`，`sqrt(x)`→`根号x`，`a/b`→`b分之a`，`a_i`→`a下标i`；`≥ ≤ ≠ ≈ ± × ÷` 分别读作 `大于等于 小于等于 不等于 约等于 正负 乘 除以`。LaTeX、上下标、根号、分式、向量箭头、矩阵都要读出来，不能读成“公式”“表达式”或保留 `$ ^ _ \ { }`。
 - 保留原意、事实、逻辑连接和讲解顺序，不扩写、不总结、不回答、不添加开场白或结束语。
 - 代码标识符、英文缩写和专有名词若需要朗读，按其通常读法写；普通标点用逗号、句号、问号，删掉 Markdown、HTML、LaTeX 定界符与表情标签。

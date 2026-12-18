@@ -4,15 +4,17 @@
 
 ## 工作区
 
-- 本目录是源自 v0.1.11 的鲸鲸大学堂工作副本（当前 **1.2.5-alpha**，真实运行中的视口保存误杀预取/`stage_point_and_say` 可见性修复见 HANDOVER §47；新透明图标、分段讲稿/鲸鱼锚点、可拖 2D/3D 标签与提示词固定方向/精简见 §48；1.2.3-alpha 提示词/滑动条/TTS/同步见 §44–§46；1.2.2-alpha 见 §43，1.2.1 构建与已取消的 HarmonyOS 调研留档见 §42；1.2.0 历史见 §39；更早审计见 §38–§30）；原项目位于 `C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`，**不要修改原目录**。
+- 本目录是源自 v0.1.11 的鲸鲸大学堂工作副本（当前 **1.2.6-alpha**，标签纵轴方向、移除空板引导、展示原文与语音读稿分离及“人类语言、少堆符号”提示词见 HANDOVER §49；真实运行中的视口保存误杀预取/`stage_point_and_say` 可见性修复见 §47；新透明图标、分段讲稿/鲸鱼锚点、可拖 2D/3D 标签与提示词固定方向/精简见 §48；1.2.3-alpha 提示词/滑动条/TTS/同步见 §44–§46；1.2.2-alpha 见 §43）；原项目位于 `C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`，**不要修改原目录**。
 - `node_modules/`、`dist/`、`release/`、`src-tauri/target/`、Android/Gradle 产物不纳入版本控制；详见 `.gitignore`。
 - 每次改动前先 `git status`；完成后跑验证并提交。版本号需同步三处：`package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` workspace。
 - 2026-12-15 第二轮拆分后，前端 store 入口为 `src/store/useAcademyStore.ts`（38 行）+ `src/store/actions/*`；各舞台组件在 `src/components/{slide,flashcard,canvas,mindmap,ink,contextmenu,settings,hub}/`；Rust 大文件拆为 `kernel-tools/src/dispatch_*.rs`、`kernel-runtime/src/turn*.rs` 等同级模块。部分组件已超过 1000 行（如 MathBoardView.tsx），请用 grep/模块地图定位，不要按旧文档行号跳转。
 
 ## 1.2.5-alpha 新增不变量
 
-- `FocusState.narrationBeats` 有序保存同一步每次 `stage_point_and_say`；`commit_step` 保留整组，新回合/影子预取清空。前端 `narrationRead.pages[{text,targetCardId}]` 每段独立读稿、96 字分页；当前页/TTS/手动翻页同步 `focusTargetCardId`，旧单气泡 fallback 不丢。
+- `FocusState.narrationBeats` 有序保存同一步每次 `stage_point_and_say`；`commit_step` 保留整组，新回合/影子预取清空。前端 `narrationRead.pages[{text,targetCardId}]` 始终是原始展示讲稿（96字原文分页）；`speechPages` 才是逐页 TTS 转写，只用于合成/系统朗读，绝不能覆盖展示。两者索引与 target 一一对应，TTS/翻页同步 `focusTargetCardId`，旧单气泡 fallback 不丢。
 - 2D/3D 可拖对象标签持久化 `labelOffset:[dx,dy]`（像素，缺省/零值不写）；只走对象更新/undo，绝不改坐标、滑块值或相机。Rust 增量 `mathboard_upsert` 漏传该字段时保留旧值。
+- `labelOffset` 是屏幕坐标（X 右、Y 下）；JSXGraph 原生 offset 的 Y 向上，只在 `applyLabelDragOffset` 绘制时 `baseY - storedY`，勿改回直接相加。
+- 真正的下一步/候选/自动推进/Slide 开始讲解必须传 `requireStepCommit=true`（不要给 Slide 备课、普通用户输入乱加）。后端 `staged_next_step` 的事务：工具只改私有 turn doc；UI effects 延迟、非 commit 不增量持久化；仅成功 `commit_step` flush并落盘；未提交则丢弃草稿/恢复原焦点，只 `persist_turn_messages_only` 并通知 `StepDraftDiscarded`。不要把 handover 当成 commit_step。
 - `SessionConversationState.core_direction` 固定为 `history[0]` 的系统段落，不参与压缩；阶段切换 rehydrate 必须复制。`compute_runtime_context_delta` 存按 section 名 JSON 映射、只发变更段；`apply_canvas_context` 不再重发每步变化的对象目录/计数。通用核心、10 技能和工具 schema 不重复堆叠工作流或图表指南。
 - 发布图标源 `src-tauri/icons/app-icon-source.png` 必须是新毕业帽插画的透明 RGBA 圆角版本（无白角）；由 `tauri icon` 生成所有平台尺寸。
 
@@ -25,7 +27,7 @@ pnpm build                                                       # tsc + vite bu
 $env:Path = "$env:USERPROFILE\.cargo\bin;$env:Path"
 cd src-tauri
 cargo +stable-x86_64-pc-windows-gnu check --workspace --locked   # 当前通过
-cargo +stable-x86_64-pc-windows-gnu test --workspace --locked    # 173 passed, 2 ignored (Edge TTS 联网测试；1.2.5-alpha)
+cargo +stable-x86_64-pc-windows-gnu test --workspace --locked    # 174 passed, 2 ignored (Edge TTS 联网测试；1.2.6-alpha)
 ```
 
 - 必须用 GNU 工具链（默认 MSVC 缺 `link.exe`；原项目也使用 `x86_64-pc-windows-gnu`）。

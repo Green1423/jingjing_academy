@@ -214,6 +214,9 @@ export const StepAutoController: React.FC = () => {
           liveStage === 'math' ? buildMathNextStepPrompt(st.doc) : buildNextStepPrompt(st.doc),
           true,
           null,
+          undefined,
+          undefined,
+          true,
         );
       }
     };
@@ -378,6 +381,9 @@ export const StepAutoController: React.FC = () => {
       activeStage === 'math' ? buildMathNextStepPrompt(live.doc) : buildNextStepPrompt(live.doc),
       true,
       null,
+      undefined,
+      undefined,
+      true,
     );
   }, [
     autoCompleteSteps,

@@ -602,6 +602,41 @@ impl AcademyRuntime {
 
     /// Safely persists an isolated teaching turn's mutations back into the originating notebook
     /// (both live `self.document` if still open AND vault disk storage even if user switched notebooks!).
+    /// Persists chat/tool records only, without applying any staged document edits.
+    /// Used when a commit-required advancement turn ends without commit_step.
+    pub(crate) async fn persist_turn_messages_only(
+        &self,
+        origin_notebook_id: &str,
+        origin_session_id: Option<&str>,
+        persisted_msgs: &[SessionMessage],
+    ) {
+        let Some(session_id) = origin_session_id else { return };
+        if persisted_msgs.is_empty() {
+            return;
+        }
+        let apply_to = |doc: &mut CanvasDocument| {
+            if let Some(sess) = doc.sessions.iter_mut().find(|s| s.id == session_id) {
+                merge_session_messages(&mut sess.messages, persisted_msgs);
+                sess.updated_at = Utc::now();
+            }
+        };
+        let mut live = self.document.write().await;
+        if live.id == origin_notebook_id {
+            apply_to(&mut live);
+            let snapshot = live.clone();
+            drop(live);
+            let _ = self.vault.save_notebook(&snapshot);
+        } else {
+            drop(live);
+            if let Ok(mut disk_doc) = self.vault.load_notebook(origin_notebook_id) {
+                apply_to(&mut disk_doc);
+                let _ = self.vault.save_notebook(&disk_doc);
+            }
+        }
+    }
+
+    /// Safely persists an isolated teaching turn's mutations back into the originating notebook
+    /// (both live `self.document` if still open AND vault disk storage even if user switched notebooks!).
     pub(crate) async fn persist_turn_doc_update(
         &self,
         turn_doc: &CanvasDocument,
@@ -1177,6 +1212,68 @@ mod tests {
         assert_eq!(reloaded_sess.active_stage, StageKind::Canvas);
         assert_eq!(reloaded_sess.teaching_mode, TeachingMode::CanvasStep);
 
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
+    async fn rolled_back_next_step_persists_chat_but_never_document_mutations() {
+        let (rt, tmp) = make_test_runtime();
+        let mut doc = rt.get_document().await;
+        let sid = "sess-rollback";
+        doc.sessions.push(StudySession {
+            id: sid.into(),
+            title: "保持当前 Step".into(),
+            teaching_mode: TeachingMode::CanvasStep,
+            active_stage: StageKind::Canvas,
+            messages: vec![],
+            stage_data: None,
+            view_state: None,
+            updated_at: Utc::now(),
+        });
+        doc.active_session_id = Some(sid.into());
+        rt.set_document(doc.clone()).await;
+        let original_revision = doc.revision;
+        let original_title = doc.title.clone();
+        // A failed next-step draft may have changed its private turn_doc freely;
+        // the rollback path must never apply that copy to live or disk storage.
+        let mut staged = doc.clone();
+        staged.revision += 9;
+        staged.title = "绝不能写回的暂存标题".into();
+        staged.active_note_id = Some("绝不能写回的暂存笔记".into());
+        assert_ne!(staged.title, original_title);
+        let record = SessionMessage {
+            id: "rollback-assistant".into(),
+            role: "assistant".into(),
+            text: "本轮没有成功提交，暂存改动已丢弃。".into(),
+            reasoning: None,
+            tool_name: None,
+            is_error: None,
+            branch_label: None,
+            launched_stage: None,
+            is_lesson_completed: None,
+            next_suggestions: None,
+            thinking_duration_sec: None,
+            timeline: Vec::new(),
+            created_at: Utc::now(),
+        };
+        rt.persist_turn_messages_only(&doc.id, Some(sid), &[record.clone()])
+            .await;
+        let live = rt.get_document().await;
+        assert_eq!(live.title, original_title);
+        assert_eq!(live.revision, original_revision);
+        assert!(live.active_note_id.is_none());
+        assert_eq!(
+            live.sessions.iter().find(|s| s.id == sid).unwrap().messages[0].text,
+            record.text
+        );
+        let disk = rt.vault.load_notebook(&doc.id).unwrap();
+        assert_eq!(disk.title, original_title);
+        assert_eq!(disk.revision, original_revision);
+        assert!(disk.active_note_id.is_none());
+        assert_eq!(
+            disk.sessions.iter().find(|s| s.id == sid).unwrap().messages[0].id,
+            "rollback-assistant"
+        );
         let _ = std::fs::remove_dir_all(tmp);
     }
 

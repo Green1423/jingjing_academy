@@ -29,6 +29,7 @@ impl AcademyRuntime {
         self: &Arc<Self>,
         user_prompt: String,
         is_next_step: bool,
+        require_step_commit: bool,
         branch_parent_step: Option<u32>,
         notebook_id: Option<String>,
         session_id: Option<String>,
@@ -97,10 +98,18 @@ impl AcademyRuntime {
         let doc_snapshot = self
             .snapshot_turn_doc(&origin_doc_id, origin_session_id.as_deref())
             .await;
+        // Advancement turns are transactional: tools may draft the next Step on
+        // this private copy, but neither UI nor persistence may publish those
+        // edits unless commit_step succeeds. A failed/partial draft must never
+        // mutate the Step the learner is currently reading.
+        let origin_turn_doc = doc_snapshot.clone();
+        let staged_next_step = require_step_commit && branch_parent_step.is_none();
+        let mut staged_ui_effects: Vec<StudyUiEffect> = Vec::new();
         let turn_doc = Arc::new(RwLock::new(doc_snapshot.clone()));
         // Clear previous step's stale bubble at the start of every new turn so Step N's
         // narration (especially the final step!) is never blocked or shadowed by Step N-1.
         let mut initial_focus = self.focus.read().await.clone();
+        let pre_turn_focus = initial_focus.clone();
         initial_focus.bubble = None;
         // Beats belong to one Step; a new real turn starts with a clean trail.
         initial_focus.narration_beats.clear();
@@ -608,7 +617,9 @@ impl AcademyRuntime {
                 }
                 if outcome.concludes_turn {
                     conclude_now = true;
-                    step_committed = true;
+                    if outcome.tool_name == "commit_step" && !outcome.is_error {
+                        step_committed = true;
+                    }
                 }
                 if outcome.concludes_turn && outcome.suppress_prefetch && !outcome.lesson_completed {
                     handover = true;
@@ -721,11 +732,30 @@ impl AcademyRuntime {
                             deferred_reminders.push(context_message);
                         }
                     }
-                    let _ = tx
-                        .send(RuntimeEvent::UiEffect {
-                            effect: effect.clone(),
-                        })
-                        .await;
+                    if staged_next_step {
+                        // The outcome is already authoritative here; the UI is only
+                        // updated when commit_step seals the complete next Step.
+                        if step_committed && outcome.tool_name == "commit_step" {
+                            for staged in staged_ui_effects.drain(..) {
+                                let _ = tx
+                                    .send(RuntimeEvent::UiEffect { effect: staged })
+                                    .await;
+                            }
+                            let _ = tx
+                                .send(RuntimeEvent::UiEffect {
+                                    effect: effect.clone(),
+                                })
+                                .await;
+                        } else if !outcome.concludes_turn {
+                            staged_ui_effects.push(effect.clone());
+                        }
+                    } else {
+                        let _ = tx
+                            .send(RuntimeEvent::UiEffect {
+                                effect: effect.clone(),
+                            })
+                            .await;
+                    }
                 }
                 tool_session_msgs.push(SessionMessage {
                     id: format!("t-{}", outcome.tool_call_id),
@@ -760,17 +790,20 @@ impl AcademyRuntime {
                 }
             }
 
-            // Persist incremental stage progress back to originating notebook & session
+            // Persist incremental stage progress back to originating notebook & session.
+            // A commit-required turn stays private until successful commit_step.
             let tdoc_snap = turn_doc.read().await.clone();
-            self.persist_turn_doc_update(
-                &tdoc_snap,
-                &origin_doc_id,
-                origin_session_id.as_deref(),
-                launched_stage,
-                Some(current_mode),
-                &[],
-            )
-            .await;
+            if !staged_next_step || step_committed {
+                self.persist_turn_doc_update(
+                    &tdoc_snap,
+                    &origin_doc_id,
+                    origin_session_id.as_deref(),
+                    launched_stage,
+                    Some(current_mode),
+                    &[],
+                )
+                .await;
+            }
 
             if reset_context_after_stage_switch {
                 reset_context_after_stage_switch = false;
@@ -837,7 +870,9 @@ impl AcademyRuntime {
 
             // Visual self-correction feedback loop: right after building/editing a Slide page or Mindmap,
             // request a live rendered PNG + overflow diagnostics from the frontend and inject it for the model!
-            if !conclude_now && !cancel.is_cancelled() && !executed_for_visual.is_empty() {
+            if !conclude_now && !cancel.is_cancelled() && !executed_for_visual.is_empty()
+                && (!staged_next_step || step_committed)
+            {
                 let visual_msgs = self
                     .collect_visual_feedback_messages(
                         &executed_for_visual,
@@ -857,6 +892,16 @@ impl AcademyRuntime {
             if conclude_now {
                 break;
             }
+            if staged_next_step {
+                let reminder = Message::user_reminder(
+                    "step-commit-required",
+                    "【下一步提交护栏】本轮只负责把下一 Step 作为独立新快照推进。刚才的工具改动仍暂存在私有草稿中，尚未修改学习者正在看的当前 Step。请在同一轮内完成本步并成功调用 commit_step；若本轮未成功提交，所有暂存改动与焦点更新都会被丢弃，不能把操作留在当前 Step。",
+                );
+                local_history.push(reminder.clone());
+                if self.history_epoch.load(Ordering::SeqCst) == my_epoch {
+                    self.history.write().await.push(reminder);
+                }
+            }
         }
 
         // A replaced/stopped run must not persist stale stage/messages or emit a late
@@ -865,16 +910,45 @@ impl AcademyRuntime {
             self.clear_turn_cancel(&turn_key, run_id).await;
             return;
         }
+        let rolled_back = staged_next_step && !step_committed;
+        if rolled_back {
+            // No successful commit_step: discard every staged edit/focus change.
+            // The persisted live document and all already-sent UI remain untouched.
+            staged_ui_effects.clear();
+            *turn_focus.write().await = pre_turn_focus.clone();
+            current_mode = active_teaching_mode;
+            launched_stage = None;
+            handover = false;
+            lesson_completed = false;
+            let reminder = Message::user_reminder(
+                "step-commit-rollback",
+                "上一轮未成功调用 commit_step，所有暂存工具改动均已丢弃，没有修改当前 Step。不要假设那些改动已经生效；以后收到下一步指令时，请在一个回合内生成并 commit_step 收尾。",
+            );
+            local_history.push(reminder);
+            let _ = tx
+                .send(RuntimeEvent::StepDraftDiscarded {
+                    message: "未提交下一 Step：本轮暂存改动与焦点已丢弃，当前 Step 保持不变。".into(),
+                })
+                .await;
+        }
 
         // Persist final turn messages + stage snapshot durably (survives switching sessions OR notebooks!)
         let mut final_persisted_msgs = Vec::new();
-        let final_tdoc = turn_doc.read().await.clone();
+        let final_tdoc = if rolled_back {
+            origin_turn_doc.clone()
+        } else {
+            turn_doc.read().await.clone()
+        };
 
-        let fallback_bubble = final_tdoc
-            .steps
-            .last()
-            .and_then(|s| s.focus.bubble.clone())
-            .unwrap_or_default();
+        let fallback_bubble = if rolled_back {
+            String::new()
+        } else {
+            final_tdoc
+                .steps
+                .last()
+                .and_then(|s| s.focus.bubble.clone())
+                .unwrap_or_default()
+        };
         let final_text = if accumulated_text.trim().is_empty() && !fallback_bubble.trim().is_empty() {
             fallback_bubble
         } else {
@@ -895,11 +969,15 @@ impl AcademyRuntime {
                 branch_label: branch_parent_step.map(|s| format!("Step {s}.1")),
                 launched_stage,
                 is_lesson_completed: if lesson_completed { Some(true) } else { None },
-                next_suggestions: final_tdoc
-                    .steps
-                    .last()
-                    .map(|s| s.next_suggestions.clone())
-                    .filter(|v| !v.is_empty()),
+                next_suggestions: if rolled_back {
+                    None
+                } else {
+                    final_tdoc
+                        .steps
+                        .last()
+                        .map(|s| s.next_suggestions.clone())
+                        .filter(|v| !v.is_empty())
+                },
                 thinking_duration_sec,
                 timeline: Vec::new(),
                 created_at: Utc::now(),
@@ -907,15 +985,24 @@ impl AcademyRuntime {
             final_persisted_msgs.extend(tool_session_msgs);
         }
 
-        self.persist_turn_doc_update(
-            &final_tdoc,
-            &origin_doc_id,
-            origin_session_id.as_deref(),
-            launched_stage,
-            Some(current_mode),
-            &final_persisted_msgs,
-        )
-        .await;
+        if rolled_back {
+            self.persist_turn_messages_only(
+                &origin_doc_id,
+                origin_session_id.as_deref(),
+                &final_persisted_msgs,
+            )
+            .await;
+        } else {
+            self.persist_turn_doc_update(
+                &final_tdoc,
+                &origin_doc_id,
+                origin_session_id.as_deref(),
+                launched_stage,
+                Some(current_mode),
+                &final_persisted_msgs,
+            )
+            .await;
+        }
 
         // Save per-session LLM conversation state for future turns on this session
         session_state.history = local_history.clone();

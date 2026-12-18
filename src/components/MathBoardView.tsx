@@ -4,7 +4,6 @@ import {
   AlertTriangle,
   Check,
   ChevronDown,
-  CircleDot,
   Copy,
   Download,
   DraftingCompass,
@@ -1289,42 +1288,6 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
               </div>
             )}
           </div>
-
-          {/* Empty-state quick actions */}
-          {isEmpty && (
-            <div className="absolute inset-0 z-10 pointer-events-none flex items-center justify-center p-4" data-testid="mb-empty">
-              <div className="pointer-events-auto max-w-sm w-full rounded-3xl bg-[var(--md-sys-color-surface-container-low)]/95 backdrop-blur-md border border-[var(--md-sys-color-outline-variant)] shadow-xl p-5 text-center space-y-3">
-                <div className="mx-auto w-12 h-12 rounded-2xl bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] flex items-center justify-center">
-                  <DraftingCompass className="w-6 h-6" />
-                </div>
-                <div className="space-y-1">
-                  <h3 className="text-sm font-semibold">开始你的第一幅数学作图</h3>
-                  <p className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">
-                    在「工具」标签页选择「基本对象 / 构造 / 函数与曲线 / 度量」中的工具，然后点击画板作图；窄屏可点顶部的「工具 / 代数区」打开工具与代数区；也可以先载入一块示例画板看看效果。「代数区」会同步列出每个对象的坐标、方程与定义式。
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center justify-center gap-2">
-                  <button
-                    type="button"
-                    data-testid="mb-empty-demo"
-                    onClick={loadDemo}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    载入示例画板
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => switchTool('point')}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-medium border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)]"
-                  >
-                    <CircleDot className="w-3.5 h-3.5" />
-                    放置一个点
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
 
           {/* Polygon / pending completion chip */}
           {tool === 'polygon' && pendingRefs.length >= 3 && (

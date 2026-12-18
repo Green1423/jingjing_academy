@@ -163,7 +163,7 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({ embedded = false
     }
     if (store.stepMode && stage === 'slide' && readiness.ready && store.doc.steps.length === 0) {
       // Slide 讲稿已就绪：明确从第 1 页开始逐页讲解。
-      await store.sendPrompt(buildSlideStartPrompt(store.doc), true, null);
+      await store.sendPrompt(buildSlideStartPrompt(store.doc), true, null, undefined, undefined, true);
       return;
     }
     if (store.activeStepIndex < store.doc.steps.length) {
@@ -174,6 +174,9 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({ embedded = false
       stage === 'math' ? buildMathNextStepPrompt(store.doc) : buildNextStepPrompt(store.doc),
       true,
       null,
+      undefined,
+      undefined,
+      true,
     );
   };
 
@@ -205,7 +208,7 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({ embedded = false
   const handleCandidateStep = async () => {
     const store = useAcademyStore.getState();
     if (store.isRunning || !store.stepCandidate) return;
-    await store.sendPrompt(store.stepCandidate.prompt, true, null);
+    await store.sendPrompt(store.stepCandidate.prompt, true, null, undefined, undefined, true);
   };
 
   const handleSocraticSubmit = async (e?: React.FormEvent) => {

@@ -837,4 +837,5 @@ export type RuntimeEvent =
   | { type: 'visual-inspect-required'; request: VisualInspectRequest }
   | { type: 'swarm-update'; update: SwarmUpdateEvent }
   | { type: 'turn-finished'; stepCommitted: boolean; handover: boolean; lessonCompleted?: boolean }
+  | { type: 'step-draft-discarded'; message: string }
   | { type: 'error'; message: string };

@@ -2342,6 +2342,37 @@ audio/
 
 - package.json、tauri.conf.json（`versionCode 1002005`）、Cargo workspace/lock、`src/constants/version.ts` 统一 **1.2.5-alpha**；`tauri.conf.json` 图标清单仍指向重新生成的 ICO/PNG。该版本汇总 §47 真实验证的两项修复、§48 新功能以及此前 §44~§46 已提交能力。最终发布的六平台文件由本次最终源码重新构建（含标签属性面板的显式数值入口），生成 `release/SHA256SUMS-1.2.5-alpha.txt`；解压后的 x64 EXE PE 版本=1.2.5-alpha、提取的 32px 图标为毕业帽新图透明四角，DEB/Android metadata 与 apksigner v2 release 证书均核对通过，证据 `.tmp/final-validation-125.txt`。这证明最终包元数据与资源，不冒充原生窗口交互验证；同目录旧版本产物及旧时间戳文件不作为交付。Android 构建后已确认 Cargo `crate-type=["rlib"]` 恢复。
 
+## 49. 1.2.6-alpha：标签纵轴纠正、移除空板引导、读稿不再覆盖展示（2026-12-18）
+
+### 49.1 标签方向与数学画板空态
+
+- 用户实测反馈 2D 标签拖动 Y 反向。浏览器实测确认根因：拖动 `(64,37)` 后存储/界面 Y 增加正确，但屏幕包围盒从 `y=411.92` 到 `y=374.92`（向上），因为 JSXGraph `label.setAttribute({offset:[x,y]})` 的 Y 正方向是向上。`MathBoardEngine.applyLabelDragOffset` 现在仅绘制时用 `[baseX + storedX, baseY - storedY]`；持久化/检查器 `labelOffset` 统一为屏幕像素（X 向右、Y 向下），3D SVG renderer 本身 Y 向下保持不变。
+- `.tmp/feedback-126-label-regression.mjs` 真实 Edge 鼠标拖动复核：2D 点 A `(64,37)` 屏幕位移恰为 `(64,37)`；滑块名称 `(20,16)` 同向且值不变；属性面板把 X 改为88后，还原仍有效；3D 标签屏幕位移 `(55,-32)` 与手势一致，场景值/规范化往返不变，全程无 pageerror。报告 `.tmp/feedback-126-label-regression.out.txt`。
+- 删除 `MathBoardView` 的空板引导遮罩（旧 `mb-empty` 整张卡片，包括“开始你的第一幅数学作图”、快速载入示例/放点按钮及未使用图标 import）；空板只显示原本网格与侧栏工具，不改变任何对象或工具行为。浏览器验证新空数学画板 `mb-empty=0`、画布存在、正文不含该引导语。
+
+### 49.2 展示讲稿与 TTS 读稿彻底分离
+
+- 旧 §45/§46/§48 让展示与朗读共用转换读稿，导致一次 TTS 改写把屏幕上的教学原文替换成转写腔。现在 `NarrationReadState.pages` 永远来自原始 `focusBeats`/原文，经 `normalizeCompanionRichText` 保留 Markdown/LaTeX 并按96字边界分段；新增必填 `speechPages` 与 `pages` 等长、逐页目标相同但文案只供语音合成。`text` 为展示原文页拼接，`converted` 只表示语音转换成功与否。
+- `speechActions.prepareNarrationBeats` 先产原文页，再**逐原文页**调用隔离 TTS 改写器（浏览器/失败为确定性降级读稿）；每页一个对应语音片段，`speakNarration` 仅从 `speechPages` 取合成/system voice 文本，但页码和 `ttsPlayback.segmentIndex` 仍索引同一有序页表，所以鲸鱼锚点、翻页、缓存/重试跟随播放；`NarrationDock` 只渲染 `pages`，准备中徽标改“正在准备语音…”。`CompanionAvatar` 兼容路径同样显示原文，旧 `prepareNarrationRead` 返回原文。相同原文/配置缓存整组表，转换成功清除降级警告；切换到其它源、停止/失败不会写回气泡或 Step。
+- 浏览器边界回归 `.tmp/feedback-126-narration.mjs`：含 `$y=x^2$` / `$f'(x)=2x$` 的两段讲稿切成5页，mock 转换延迟挂起时加载中 `pages` 已是原文且讲稿栏显示原文；转换返回带“口语转写：”标记后，ready 展示仍保留原公式和中文原文，DOM 无转写标记；`speechPages` 5页全部是转写文本且目标序列一致；点击/调用朗读后实际 `synthesize_speech` 收到的是 `speechPages`，停止后 inactive。原多页播放回归更新为每原文页一次转换后仍通过：4页播放逐段切鲸鱼 A→A→B→B、末页4/4、TTS inactive。证据 `.tmp/feedback-126-narration.out.txt`、`.tmp/beats-whale-anchor-126.out.txt`。
+
+### 49.3 讲稿提示词：人类语言、少堆符号
+
+- `kernel-prompt` 通用核心 narration 段明确：“用自然、可直接朗读的人类语言转写讲稿，把符号、公式的含义和关系用口语讲清（如 x 的平方、斜率表示…），只保留少量真正必要的公式，禁止堆砌符号、LaTeX 记号或公式串”。10 技能中的画布/数学/苏格拉底及 Slide 讲稿一并要求口语解释；`kernel-tools::schemas` 的 `stage_point_and_say.bubble`、`commit_step.bubble`、Slide notes 描述同步；`kernel-runtime::tts_script::TTS_SCRIPT_SYSTEM_PROMPT` 明确始终用人类口语转写、先说明符号代表与关系，输入符号密集时转成连贯中文而非机械罗列。通用核心测试新增 `人类语言`、`禁止堆砌符号` 契约，仍满足 `<1800 bytes`。
+- `cargo test --workspace --locked` **173 passed /0 failed /2 ignored**；`tsc --noEmit` 与 `pnpm build` 通过。磁盘全量测试时 `target/debug` 曾报空间不足，清理该可再生调试缓存后完整通过；源码/锁文件与此前最终包不受影响。最终版本与交付见 §49.4。
+
+### 49.4 1.2.6-alpha 最终产物
+
+- **用户 Pad 实测线索**：ADB 连接的授权设备 `407a2949` 上已安装的是 1.2.3-alpha（1002003）；将其拉起到前台并读取截图，真实运行停在“继续下一步”旧提示的回合：显示“已完成思考(6266字·5s)”，随后只出现 `canvas_upsert_card 已更新画布卡片` 等工具，长时间未出现 `commit_step`，画布已显示模型改动的卡片。没有读取私钥/凭据或绕过 release 包的 run-as 限制；日志无业务跟踪（release），未修改用户会话数据。该证据确认问题发生在旧包的真实回合，不能冒充新包实机验证。
+- **根因与事务边界**：`run_turn` 以前每个工具批次后立即 `persist_turn_doc_update`，并把 `CanvasMutated`/`PointAndSay` 发给前端；普通下一步只靠提示词要求 commit。模型若耗尽子步、只回复文字或只做半截操作，已改的 working doc/focus 就落入当前 Step，且旧 `step_committed` 还把 handover 计作 committed。现在 `sendPrompt(..., requireStepCommit:true)` → `api.runAgentTurn(...,{requireStepCommit:true})` → Tauri `run_agent_turn.requireStepCommit` → `run_turn(require_step_commit)`；仅真正的下一步/候选/自动推进/Slide 开始讲解传 true，Slide 备课和用户自由输入仍为 false（人有编辑要求不阻断）。Tauri 字段为可选兼容 bool，旧调用方缺省 false。
+- **私有草稿 + 延迟 UI**：要求提交的轮次保存 `origin_turn_doc/pre_turn_focus`，所有工具照常对私有 `turn_doc/turn_focus` 执行以便模型得到准确结果；`StudyUiEffect`（CanvasMutated、PointAndSay等）先进入 `staged_ui_effects`，不发送前端；每批工具之后不再增量持久化，也不触发基于暂存的视觉自检。模型未提交前，前端当前 Step 不变。只有成功 `commit_step` 才按原顺序一次性 flush 暂存 UI effects 与最后 `StepCommitted`，然后正常持久化最终快照。handover 不再被当成 commit；影子预取也只在真正成功 `commit_step` 时变 ready。
+- **未提交回滚**：工具循环结束仍无成功 commit 时，丢弃全部暂存 effects，恢复 `pre_turn_focus`/原模式/无 stage 切换；不调用会写草稿的 `persist_turn_doc_update`，新增 `persist_turn_messages_only` 只追加本轮聊天/工具记录。前端没收到任何暂存效果，故画布/焦点/Step 保持原样，`TurnFinished` 前发 `StepDraftDiscarded` toast；失败轮不伪造当前气泡为 assistant 文本或沿用旧 nextSuggestions。内部历史追加 `step-commit-rollback` 提醒模型这些操作已丢弃。工具循环中若模型仍在继续，则追加 `step-commit-required` 提醒：草稿未改变当前 Step，必须本轮 commit 否则丢弃。
+- **测试与边界**：新增 `rolled_back_next_step_persists_chat_but_never_document_mutations` 验证只持久化聊天记录时内存与磁盘的 title/revision/activeNoteId 均不被暂存变更污染；全套 `cargo test` **174 passed /0 failed /2 ignored**，`tsc --noEmit` 通过。自动测试未控制真实模型必然“只调工具不 commit”，回滚分支由源码边界/单测验证；不过最终 APK 已实机安装并验证正常推进路径：ADB `install -r` exit0（versionCode1002006），从 Hub 打开同一会话进入 Step 2/2，真实点击下一步触发真实模型，界面立即/随后重放为 **Step 3/3**、状态栏 **137轮511步**，新矩阵 Step 卡片与原文讲稿正确出现（截图 `.tmp/pad-126-nextnow.png`，启动与 Step2 基线 `.tmp/pad-126-session.png`、`.tmp/pad-126-step.png`）。这证明新事务边界没有阻断真实成功提交，但不把它冒称“真实模型未提交时自动回滚”的端到端复现。
+
+### 49.5 1.2.6-alpha 最终产物
+
+- 包版本/常量/Cargo workspace 与 lock/Android `versionCode` 统一 **1.2.6-alpha / 1002006**；六平台从最终源码重打包，最终哈希、winsize 与包元数据记录在 `.tmp/final-validation-126.txt` 和 `release/SHA256SUMS-1.2.6-alpha.txt`。并行构建曾因多个 Vite 同时清理同一 `dist` 导致 Android 报 `ENOTEMPTY`，之后改为严格顺序重建全部六平台，最终 zip/exe 大小恢复完整；APK release 证书 SHA-256 `09609720be96ff6a3a994dc6a7e5c3978d322f3dd293a635feeddd00c1828c75` 与旧版一致可覆盖升级。原生触屏/启动证据来自实际安装到授权 Pad 的最终 APK（Hub/Step 截图及上述真实 Next）；Windows exe 校验 PE 版本/图标与 zip 哈希，Linux 校验 DEB 元数据，不宣称在对应原生桌面手工拖动过。
+
 ## 附录 A：Tauri 命令清单（54 个，`src-tauri/src/lib.rs`）
 
 - 认证/Provider（14）：`get_auth_status`、`set_api_key`、`set_dsh_compat`、`set_opencode_base_url`、`start_deepseek_sign_in`、`cancel_deepseek_sign_in`、`sign_out_deepseek`、`test_provider_connection`、`test_web_search`、`list_models`、`probe_provider_models`、`list_custom_providers`、`upsert_custom_provider`、`delete_custom_provider`

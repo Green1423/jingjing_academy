@@ -421,7 +421,9 @@ impl AcademyRuntime {
                             .execute_one_allowed(&tc_id, &tc_name, &tc_args, &shadow_ctx, mode)
                             .await;
                         if outcome.concludes_turn {
-                            committed = true;
+                            if outcome.tool_name == "commit_step" && !outcome.is_error {
+                                committed = true;
+                            }
                             conclude_now = true;
                         }
                         if outcome.concludes_turn && outcome.suppress_prefetch && !outcome.lesson_completed {

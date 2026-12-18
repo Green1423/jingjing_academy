@@ -123,6 +123,12 @@ pub enum RuntimeEvent {
         handover: bool,
         lesson_completed: bool,
     },
+    /// A commit-required advancement turn ended without commit_step.
+    /// All staged document/focus edits were discarded; UI should restore trust
+    /// in the unchanged current Step and explain the rollback.
+    StepDraftDiscarded {
+        message: String,
+    },
     Error {
         message: String,
     },

@@ -371,7 +371,10 @@ export class MathBoardEngine implements MathBoardHandle {
     const label = this.labelEls.get(id);
     if (!label || !this.board) return;
     try {
-      label.el.setAttribute({ offset: [label.base[0] + offset[0], label.base[1] + offset[1]] });
+      // JSXGraph's label offset uses screen X right but Y upward. Stored and
+      // inspector labelOffset values are ordinary screen pixels (Y down), so
+      // invert only the engine's native Y coordinate when painting.
+      label.el.setAttribute({ offset: [label.base[0] + offset[0], label.base[1] - offset[1]] });
       this.board.update?.();
     } catch { /* label keeps last painted position */ }
   }

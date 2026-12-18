@@ -219,7 +219,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
                                 "properties": {
                                     "id": { "type": "string", "description": "页面唯一 ID（如 frame-1）" },
                                     "title": { "type": "string", "description": "本页标题" },
-                                    "notes": { "type": "string", "description": "本页完整口播讲稿（Speaker Notes，每页必填 120~260 字；写清本页讲解逻辑、直觉与易错点，不要留空或写“待补充”等占位词。讲解时依据它逐页口播）" },
+                                    "notes": { "type": "string", "description": "本页完整口播讲稿（每页 120~260 字；用自然口语解释含义和关系，少堆符号/公式，写清逻辑、直觉与易错点，勿留空或“待补充”）" },
                                     "blocks": {
                                         "type": "array",
                                         "items": {
@@ -284,14 +284,14 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
                     "type": "object",
                     "properties": {
                         "frameIndex": { "type": "integer", "description": "从 0 开始的幻灯片页索引（0 = 第 1 页）" },
-                        "notes": { "type": "string", "description": "本页完整口播讲稿（120~260 字，3~5 句，写清本页讲解逻辑、直觉与易错点；不要留空或写“待补充”等占位词）" }
+                        "notes": { "type": "string", "description": "本页 120~260 字完整口语讲稿：用人类语言解释符号与关系、少堆公式，写清逻辑/直觉/易错点，勿留空或占位" }
                     },
                     "required": ["frameIndex", "notes"]
                 }),
             },
             ToolSchema {
                 name: "stage_point_and_say".into(),
-                description: "设置鲸鱼焦点与讲解气泡的唯一入口：targetCardId 指当前对象，bubble 写 120~260 字纯教学口播，只讲直觉、因果与易错点，不写工具调用、备课过程或“点下一步”等元话。同一步可按讲稿分段多次调用，每次指向对应对象；最后只提交一次 commit_step，提交前必须有有效 bubble。".into(),
+                description: "设置鲸鱼焦点与讲解气泡的唯一入口：targetCardId 指当前对象，bubble 写 120~260 字纯教学口播：用自然、可直接朗读的人类语言转写，把符号/公式含义用口语讲清，只留少量必要公式，禁止堆砌符号、LaTeX或公式串；讲直觉、因果与易错点，不写工具调用、备课过程或“点下一步”等元话。同一步可按讲稿分段多次调用，每次指向对应对象；最后只提交一次 commit_step，提交前必须有有效 bubble。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
@@ -300,7 +300,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
                             "type": "string",
                             "enum": ["explaining", "thinking", "caution", "celebrating", "idle", "writing", "handover", "curious"]
                         },
-                        "bubble": { "type": "string", "description": "该段 120~260 字纯教学口播（支持 $LaTeX$），不含过程铺垫/HTML" }
+                        "bubble": { "type": "string", "description": "该段 120~260 字自然口语讲稿，少用符号/公式，必要公式可 $LaTeX$，不含过程铺垫/HTML" }
                     },
                     "required": ["pose", "bubble"]
                 }),
@@ -335,7 +335,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
                     "properties": {
                         "summary": { "type": "string", "description": "本步的简短标题（6~16字）；导图只概括本步唯一节点，不要写「A与B」式合并标题" },
                         "targetCardId": { "type": "string", "description": "焦点锚定目标 ID：画布卡片 id / 导图节点 id / Slide 元素块 blockId" },
-                        "bubble": { "type": "string", "description": "可选：直接提供本步纯教学口播（120~260 字，不含过程铺垫/工具汇报）；若本轮已调用 stage_point_and_say，则以其充实的 bubble 为准" },
+                        "bubble": { "type": "string", "description": "可选：本步 120~260 字纯教学口播；用自然口语转写、少堆符号公式，不含过程铺垫/工具汇报；若本轮已调用 stage_point_and_say，则以其充实的 bubble 为准" },
                         "pose": {
                             "type": "string",
                             "enum": ["explaining", "caution", "celebrating", "writing", "curious"]

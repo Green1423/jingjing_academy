@@ -2,6 +2,7 @@
 import { playBase64Audio, stopActiveAudio } from '@/utils/audio';
 import {
   narrationBeatsSource,
+  normalizeCompanionRichText,
   splitNarrationSegments,
   stripCompanionTags,
 } from '@/utils/narration';
@@ -90,10 +91,10 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
   },
 
   /**
-   * Resolve the ordered authoritative narration beats into one shared script.
-   * Every beat is converted once in its own isolated call, then split at the
-   * single TTS boundary. A page keeps the target of the beat it came from, so
-   * page/audio progress and the whale's visible anchor use the same index.
+   * Build human-facing pages from the ORIGINAL narration and a separate,
+   * index-aligned speech-only conversion. The TTS rewrite may never replace
+   * the teacher's displayed script. Each original page gets one speech clip so
+   * the visible page, playing clip and whale anchor always share an index.
    */
   prepareNarrationBeats: async (beats) => {
     const normalized: NarrationBeat[] = beats
@@ -105,6 +106,19 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
       .filter((beat) => beat.bubble.length > 0);
     if (normalized.length === 0) return null;
     const source = narrationBeatsSource(normalized);
+    const visiblePages: NarrationReadPage[] = beats
+      .map((beat) => ({
+        targetCardId: beat.targetCardId ?? null,
+        bubble: normalizeCompanionRichText(beat.bubble).trim(),
+      }))
+      .filter((beat) => stripCompanionTags(beat.bubble).length > 0)
+      .flatMap((beat) =>
+        splitNarrationSegments(beat.bubble, NARRATION_TTS_SEGMENT_MAX_CHARS).map((text) => ({
+          text,
+          targetCardId: beat.targetCardId,
+        })),
+      );
+    if (visiblePages.length === 0) return null;
     const cfg = get().config;
     const signature = scriptConfigSignature(cfg);
     const existing = get().narrationRead;
@@ -112,72 +126,70 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
       existing?.ready &&
       existing.source === source &&
       existing.signature === signature &&
-      existing.pages.length > 0
+      existing.pages.length === visiblePages.length &&
+      existing.speechPages?.length === visiblePages.length
     ) {
       return existing;
     }
     const seq = ++narrationPrepareSeq;
     const commit = (
       pages: NarrationReadPage[],
+      speechPages: NarrationReadPage[],
       converted: boolean,
       ready: boolean,
     ): NarrationReadState => {
       const state: NarrationReadState = {
         source,
         signature,
+        // Display is the original teaching script, never the TTS rewrite.
         text: pages.map((page) => page.text).join(' '),
         converted,
         ready,
         pages,
+        speechPages,
       };
       if (seq === narrationPrepareSeq) set({ narrationRead: state });
       return state;
     };
-    commit([], false, false);
-
-    const pagesFrom = (
-      results: Array<{ text: string; targetCardId: string | null }>,
-    ): NarrationReadPage[] =>
-      results.flatMap((result) =>
-        splitNarrationSegments(result.text, NARRATION_TTS_SEGMENT_MAX_CHARS).map((text) => ({
-          text,
-          targetCardId: result.targetCardId,
-        })),
-      );
+    commit(visiblePages, [], false, false);
 
     if (!api.isTauriRuntime()) {
-      // Browser preview has no background model; screen and browser TTS share
-      // the deterministic cleaned text and the exact same page/target table.
-      const pages = pagesFrom(
-        normalized.map((beat) => ({
-          text: prepareFallbackSpeechText(beat.bubble),
-          targetCardId: beat.targetCardId ?? null,
-        })),
-      );
-      return commit(pages, false, true);
+      // Browser preview has no background read-script model: synthesize the
+      // deterministic spoken fallback per original page; display stays original.
+      const speechPages = visiblePages.map((page) => ({
+        text: prepareFallbackSpeechText(page.text),
+        targetCardId: page.targetCardId,
+      }));
+      return commit(visiblePages, speechPages, false, true);
     }
 
     const results = await Promise.all(
-      normalized.map(async (beat) => {
-        const key = ttsScriptCacheKey(beat.bubble, cfg);
+      visiblePages.map(async (page) => {
+        const key = ttsScriptCacheKey(page.text, cfg);
         try {
           return {
-            text: await convertReadScriptOnce(key, beat.bubble),
-            targetCardId: beat.targetCardId ?? null,
+            text: await convertReadScriptOnce(key, page.text),
+            targetCardId: page.targetCardId,
             converted: true,
           };
         } catch {
           return {
-            text: prepareFallbackSpeechText(beat.bubble),
-            targetCardId: beat.targetCardId ?? null,
+            text: prepareFallbackSpeechText(page.text),
+            targetCardId: page.targetCardId,
             converted: false,
           };
         }
       }),
     );
+    const converted = results.every((result) => result.converted);
+    if (converted) warnedReadScriptSignature = '';
     return commit(
-      pagesFrom(results),
-      results.every((result) => result.converted),
+      visiblePages,
+      results.map((result, index) => ({
+        text: result.text,
+        targetCardId: visiblePages[index]?.targetCardId ?? null,
+      })),
+      converted,
       true,
     );
   },
@@ -197,8 +209,8 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
   },
 
   speakNarration: async (beats, startSegment = 0) => {
-    // One read-script/page table is shared by display, audio and whale anchor.
-    // Conversion is isolated, bounded in memory, and never writes back to Step.
+    // Original pages drive display and whale anchors; converted speechPages
+    // drive audio only. Conversion is isolated, bounded, and never writes back.
     const normalized = beats
       .map((beat) => ({ ...beat, bubble: stripCompanionTags(beat.bubble).trim() }))
       .filter((beat) => beat.bubble.length > 0);
@@ -210,17 +222,19 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
     const prepared = await get().prepareNarrationBeats(normalized);
     if (!isCurrent() || !prepared) return false;
     const pages = prepared.pages;
-    if (pages.length === 0) {
+    const speechPages =
+      prepared.speechPages?.length === pages.length ? prepared.speechPages : pages;
+    if (pages.length === 0 || speechPages.length === 0) {
       if (isCurrent()) set({ isTtsSpeaking: false, ttsPlayback: null });
       return false;
     }
-    const segments = pages.map((page) => page.text);
+    const segments = speechPages.map((page) => page.text);
     const firstSegment = Math.min(Math.max(0, Math.trunc(startSegment)), pages.length - 1);
     if (api.isTauriRuntime() && !prepared.converted) {
       const signature = scriptConfigSignature(get().config);
       if (warnedReadScriptSignature !== signature) {
         warnedReadScriptSignature = signature;
-        get().showToast('读稿转换模型暂不可用，已按降级读稿同步展示和朗读');
+        get().showToast('读稿转换模型暂不可用，已按降级读稿生成语音（展示保留原讲稿）');
       }
     }
     const markSegment = (index: number, active = true) => {

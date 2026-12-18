@@ -78,9 +78,8 @@ export const CompanionAvatar: React.FC<CompanionAvatarProps> = ({
     [displayText],
   );
   const [manualPageIndex, setManualPageIndex] = useState(0);
-  // Display paging is deliberately independent from TTS chunk generation/playback.
-  // Pages advance on their own reading timer (or manual next/prev); audio keeps
-  // generating sequentially in the background.
+  // Legacy standalone avatar: split the original rich script for display; TTS
+  // indexes align because speechPages are converted from these same pages.
   const safePageIndex = Math.min(manualPageIndex, Math.max(0, segments.length - 1));
   const currentRich = segments[safePageIndex] ?? '';
 
@@ -88,9 +87,8 @@ export const CompanionAvatar: React.FC<CompanionAvatarProps> = ({
     setManualPageIndex(0);
   }, [richBubble]);
 
-  // Visible narration uses the same converted read-script/pages as TTS. In Step
-  // mode NarrationDock is the visible surface; this shared state keeps even the
-  // standalone avatar bubble consistent if rendered directly.
+  // Conversion prepares speech only; the visible bubble remains the original
+  // narration. In Step mode NarrationDock is the visible surface.
   useEffect(() => {
     if (!speechBubble || hideBubble) return;
     void prepareNarrationRead(speechBubble);

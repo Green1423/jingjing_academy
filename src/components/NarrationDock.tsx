@@ -68,8 +68,8 @@ export const NarrationDock: React.FC<NarrationDockProps> = ({
       ? narrationRead
       : null;
   const readyPages = readState?.ready ? readState.pages : null;
-  // Before conversion settles, render the original Markdown in the same page
-  // table. Once ready, display/TTS/whale all consume readState.pages verbatim.
+  // Display always consumes original Markdown pages. Conversion only fills the
+  // TTS-only speechPages table; it must never overwrite the lesson script.
   const pages = useMemo(
     () =>
       readyPages ??
@@ -154,7 +154,7 @@ export const NarrationDock: React.FC<NarrationDockProps> = ({
           }`}
         >
           <span className="px-2 py-0.5 mt-0.5 rounded-full text-jj-10-5 font-medium bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] shrink-0">
-            {isThinking ? 'Thinking...' : readState && !readState.ready ? '正在准备读稿…' : '小鲸鱼讲稿'}
+            {isThinking ? 'Thinking...' : readState && !readState.ready ? '正在准备语音…' : '小鲸鱼讲稿'}
           </span>
           <div className="flex-1 min-w-0 text-jj-13 leading-relaxed">
             {hasNarration ? (

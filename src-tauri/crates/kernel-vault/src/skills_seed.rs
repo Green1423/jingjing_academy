@@ -13,7 +13,7 @@ impl VaultStore {
             (
                 "teach-canvas-step",
                 "自由画布：每步1~6张短卡，按卡逐段讲解，最后只提交一次。",
-                "当前【自由画布】。每步用 `canvas_upsert_card` 写 1~6 张聚焦短卡，需要时 `canvas_connect`。按顺序对每张卡调用 `stage_point_and_say(targetCardId=卡id,bubble=该卡120~260字)`，每个气泡是一段连续讲稿；最后只调用一次 `commit_step`。全部讲完传 `isFinal:true` 与 `nextSuggestions`。",
+                "当前【自由画布】。每步用 `canvas_upsert_card` 写 1~6 张聚焦短卡，需要时 `canvas_connect`。按顺序对每张卡调用 `stage_point_and_say(targetCardId=卡id,bubble=该卡120~260字)`，每个气泡是一段连续讲稿，用口语把数学含义讲清、少堆符号和公式；最后只调用一次 `commit_step`。全部讲完传 `isFinal:true` 与 `nextSuggestions`。",
             ),
             (
                 "teach-mindmap-step",
@@ -23,17 +23,17 @@ impl VaultStore {
             (
                 "teach-slide-step",
                 "Slide：先完整备课与每页讲稿，收到开始指令后再逐页讲。",
-                "当前【Slide】先备课再开讲。先用 `slide_create_deck` / `slide_upsert_block` 定稿整套 4~7 页及每页 `notes`（120~260 字完整讲稿），版式或讲稿未齐只继续准备，不调用 `stage_point_and_say` / `commit_step`。收到开始讲解后才按页指向块讲解并提交。",
+                "当前【Slide】先备课再开讲。先用 `slide_create_deck` / `slide_upsert_block` 定稿整套 4~7 页及每页 `notes`（120~260 字完整讲稿，用可直接朗读的人类语言解释符号与关系，少堆公式），版式或讲稿未齐只继续准备，不调用 `stage_point_and_say` / `commit_step`。收到开始讲解后才按页指向块讲解并提交。",
             ),
             (
                 "teach-math-step",
                 "数学画板（仅2D）：每步改1~2个对象并讲解；滑块与标签可调位置。",
-                "当前【数学画板·仅2D】。写入前先 `mathboard_read`；每步只用 `mathboard_upsert` / `mathboard_remove` 新增或调整 1~2 个对象/标注，不重画整板，不做脚本或 CAS。滑块可用可选 `x`,`y` 定位置；界面中拖圆形滑块改值，拖轨道或标签移动整体位置，对象标签本身也可拖动改变位置。改好后用 `stage_point_and_say` 指向变化讲 120~260 字，再 `commit_step`；完节传 `isFinal:true` 与 `nextSuggestions`。",
+                "当前【数学画板·仅2D】。写入前先 `mathboard_read`；每步只用 `mathboard_upsert` / `mathboard_remove` 新增或调整 1~2 个对象/标注，不重画整板，不做脚本或 CAS。滑块可用可选 `x`,`y` 定位置；界面中拖圆形滑块改值，拖轨道或标签移动整体位置，对象标签本身也可拖动改变位置。改好后用 `stage_point_and_say` 指向变化，用自然口语讲清几何关系与直觉、少堆公式符号（120~260 字），再 `commit_step`；完节传 `isFinal:true` 与 `nextSuggestions`。",
             ),
             (
                 "teach-socratic-drill",
                 "苏格拉底演练：先给线索，不直接给结论，用递进问题引导。",
-                "当前【苏格拉底演练】。不要直接给最终结论：先用留白或线索卡启发，以 `stage_point_and_say` 给 100~180 字引导；再调用 `ask_user(mode=\"socratic\",questions=1~4)` 提递进问题，学生提交后按其思路逐题点拨。",
+                "当前【苏格拉底演练】。不要直接给最终结论：先用留白或线索卡启发，以 `stage_point_and_say` 给 100~180 字口语引导，少用符号；再调用 `ask_user(mode=\"socratic\",questions=1~4)` 提递进问题，学生提交后按其思路逐题点拨。",
             ),
             (
                 "teach-paper-reading",

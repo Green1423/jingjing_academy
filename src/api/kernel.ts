@@ -418,6 +418,8 @@ export async function runAgentTurn(
     sessionId?: string | null;
     assistantMsgId?: string | null;
     images?: TurnImageInput[] | null;
+    /** Next-step transaction: publish staged edits only after successful commit_step. */
+    requireStepCommit?: boolean;
   },
 ): Promise<void> {
   const channel = new Channel<RuntimeEvent>();
@@ -430,6 +432,7 @@ export async function runAgentTurn(
     sessionId: options?.sessionId ?? null,
     assistantMsgId: options?.assistantMsgId ?? null,
     images: options?.images ?? null,
+    requireStepCommit: options?.requireStepCommit ?? false,
     onEvent: channel,
   });
 }

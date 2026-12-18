@@ -75,6 +75,7 @@ interface SendPromptRetryState {
   isNextStep: boolean;
   branchStep: number | null;
   images: TurnImageInput[];
+  requireStepCommit: boolean;
 }
 
 export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
@@ -87,8 +88,10 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
     branchStep: number | null = null,
     explicitImages?: TurnImageInput[],
     attachments?: ComposerAttachment[],
+    requireStepCommit?: boolean,
     retryState?: SendPromptRetryState,
   ): Promise<void> => {
+    const guardStepCommit = retryState?.requireStepCommit ?? requireStepCommit === true;
     const preparedAttachments = retryState
       ? { attachments: [], droppedCount: 0 }
       : prepareTurnAttachmentsForNotebook(attachments, get().doc.sources);
@@ -457,6 +460,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
       isNextStep,
       branchStep,
       images: allImages,
+      requireStepCommit: guardStepCommit,
     };
 
     const offerSendRetry = () => {
@@ -479,6 +483,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
           retryStateForNext.branchStep,
           undefined,
           undefined,
+          retryStateForNext.requireStepCommit,
           retryStateForNext,
         );
       });
@@ -1201,6 +1206,10 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
               );
             break;
           }
+          case 'step-draft-discarded': {
+            get().showToast(ev.message);
+            break;
+          }
           case 'turn-finished': {
             finalizeThinkingIfNeeded();
             const wasViewing = isViewingOrigin(get());
@@ -1338,6 +1347,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
           sessionId: originSessionId,
           assistantMsgId: assistantId,
           images: allImages.length > 0 ? allImages : null,
+          requireStepCommit: guardStepCommit,
         },
       );
       if (turnFailed && !retryOffered) offerSendRetry();

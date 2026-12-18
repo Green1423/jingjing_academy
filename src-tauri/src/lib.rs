@@ -366,6 +366,7 @@ async fn run_agent_turn(
     state: State<'_, AppState>,
     prompt: String,
     is_next_step: bool,
+    require_step_commit: Option<bool>,
     branch_parent_step: Option<u32>,
     notebook_id: Option<String>,
     session_id: Option<String>,
@@ -382,6 +383,7 @@ async fn run_agent_turn(
             .run_turn(
                 prompt,
                 is_next_step,
+                require_step_commit.unwrap_or(false),
                 branch_parent_step,
                 notebook_id,
                 session_id,

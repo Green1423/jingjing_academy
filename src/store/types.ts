@@ -49,14 +49,17 @@ export interface NarrationReadPage {
 export interface NarrationReadState {
   source: string;
   signature: string;
+  /** Original visible narration (raw teaching text), never the converted TTS script. */
   text: string;
   converted: boolean;
   ready: boolean;
-  /** Canonical displayed/spoken segments, each carrying its whale anchor. */
+  /** Visible pages cut from the original teaching script, each carrying its whale anchor. */
   pages: NarrationReadPage[];
+  /** Converted TTS-only text aligned 1:1 with `pages`; never rendered as the lesson script. */
+  speechPages: NarrationReadPage[];
 }
 
-/** One audio queue entry per displayed read-script segment. */
+/** One audio queue entry per original narration page. */
 export interface TtsPlaybackState {
   source: string;
   segmentIndex: number;
@@ -379,6 +382,8 @@ deleteStep: (stepIndex: number) => boolean;
     branchStep?: number | null,
     images?: TurnImageInput[],
     attachments?: ComposerAttachment[],
+    /** True only for actual advancement commands: edits stay private until commit_step. */
+    requireStepCommit?: boolean,
   ) => Promise<void>;
   stopGeneration: (turnKey?: string) => Promise<void>;
 
