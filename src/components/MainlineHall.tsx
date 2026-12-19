@@ -128,6 +128,15 @@ export const MainlineHall: React.FC<MainlineHallProps> = ({ chatPane }) => {
   if (!mainline) return null;
 
   const branchOwnedFiles = files.filter((file) => file.fromBranch).length;
+  const runningBranchIds = new Set(
+    branches
+      .filter(
+        (branch) =>
+          branch.viewState?.branchProduction === 'running' ||
+          Boolean(runningTurns[sessionTurnKey(doc.id, branch.id)]),
+      )
+      .map((branch) => branch.id),
+  );
   const openFile = async (file: HallFile) => {
     setMainlineHallOpen(false);
     if (file.ownerSessionId !== activeSessionId) {
@@ -267,6 +276,9 @@ export const MainlineHall: React.FC<MainlineHallProps> = ({ chatPane }) => {
                     data-file-name={file.fileName}
                     data-file-owner={file.ownerSessionId}
                     data-file-from-branch={file.fromBranch ? 'true' : 'false'}
+                    data-file-branch-running={
+                      file.fromBranch && runningBranchIds.has(file.ownerSessionId) ? 'true' : 'false'
+                    }
                     onClick={() => void openFile(file)}
                     title={`打开 ${file.fileName}${file.fromBranch ? `（来自支线「${file.ownerTitle}」）` : ''}`}
                     className="group flex w-full items-center gap-2.5 rounded-2xl px-2 py-2 text-left transition-colors hover:bg-[var(--md-sys-color-surface-container-high)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--md-sys-color-primary)]/55"
@@ -293,6 +305,14 @@ export const MainlineHall: React.FC<MainlineHallProps> = ({ chatPane }) => {
                         )}
                       </span>
                     </span>
+                    {file.fromBranch && runningBranchIds.has(file.ownerSessionId) && (
+                      <span
+                        data-testid="hall-file-running-dot"
+                        className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-emerald-400"
+                        title="所属分支正在后台运行"
+                        aria-label="所属分支正在后台运行"
+                      />
+                    )}
                     <ChevronRight
                       className="h-3.5 w-3.5 shrink-0 text-[var(--md-sys-color-on-surface-variant)] opacity-45 transition-opacity group-hover:opacity-90"
                       aria-hidden="true"
@@ -394,6 +414,13 @@ export const MainlineHall: React.FC<MainlineHallProps> = ({ chatPane }) => {
                             data-testid="hall-branch-status"
                             className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-jj-9-5 font-medium ${statusTone}`}
                           >
+                            {production === 'running' && (
+                              <span
+                                data-testid="hall-branch-running-dot"
+                                className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-emerald-400"
+                                aria-hidden="true"
+                              />
+                            )}
                             {production === 'running' ? (
                               <Loader2 className="h-2.5 w-2.5 animate-spin" aria-hidden="true" />
                             ) : production === 'done' ? (

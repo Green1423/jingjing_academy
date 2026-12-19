@@ -32,12 +32,54 @@ export function narrationBeatsFromFocus(
   ];
 }
 
+/**
+ * Defensive companion to the Rust target resolver for live/replayed snapshots:
+ * a Step that introduced several cards must never attach every beat to the
+ * same new card. Repeated, missing, or unknown targets are moved to the next
+ * unrevealed new card in narration order. Beats explicitly pointing at a card
+ * from an earlier Step remain untouched.
+ */
+export function alignNarrationBeatTargets(
+  beats: readonly NarrationBeat[],
+  newCardIds: readonly string[],
+  existingCardIds: readonly string[] = [],
+): NarrationBeat[] {
+  if (beats.length === 0 || newCardIds.length === 0) return beats.map((beat) => ({ ...beat }));
+  const targetedNew: string[] = [];
+  const existing = new Set(existingCardIds);
+  return beats.map((beat) => {
+    const requested = beat.targetCardId ?? null;
+    const isNew = Boolean(requested && newCardIds.includes(requested));
+    const alreadyUsed = Boolean(requested && targetedNew.includes(requested));
+    const exists = Boolean(requested && existing.has(requested));
+    const needsCard = !requested || (!isNew && !exists) || (isNew && alreadyUsed);
+    const resolved = needsCard
+      ? newCardIds.find((id) => !targetedNew.includes(id)) ?? requested
+      : requested;
+    if (resolved && newCardIds.includes(resolved) && !targetedNew.includes(resolved)) {
+      targetedNew.push(resolved);
+    }
+    return { ...beat, targetCardId: resolved ?? null };
+  });
+}
+
 /** Stable source key for the complete visible read-script across its beats. */
 export function narrationBeatsSource(beats: readonly NarrationBeat[]): string {
   return beats
     .map((beat) => stripCompanionTags(beat.bubble).trim())
     .filter(Boolean)
     .join('\n\n');
+}
+
+/**
+ * Visible-page anchor identity. Cached read-script pages are reusable only when
+ * both text AND the ordered targetCardIds match; identical narration reused in
+ * another Step must never drag the whale back to the previous Step's card.
+ */
+export function narrationTargetSignature(
+  pages: readonly { targetCardId?: string | null }[],
+): string {
+  return JSON.stringify(pages.map((page) => page.targetCardId ?? null));
 }
 
 const NARRATION_META_PREFIXES = [

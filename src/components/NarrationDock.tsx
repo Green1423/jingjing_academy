@@ -6,6 +6,7 @@ import { useAcademyStore } from '@/store/useAcademyStore';
 import {
   narrationBeatsFromFocus,
   narrationBeatsSource,
+  narrationTargetSignature,
   normalizeCompanionRichText,
   splitNarrationSegments,
 } from '@/utils/narration';
@@ -70,9 +71,22 @@ export const NarrationDock: React.FC<NarrationDockProps> = ({
     [focusBeats, fallbackBeat],
   );
   const expectedSource = useMemo(() => narrationBeatsSource(beats), [beats]);
+  const expectedTargets = useMemo(
+    () =>
+      narrationTargetSignature(
+        beats.flatMap((beat) =>
+          splitNarrationSegments(
+            normalizeCompanionRichText(beat.bubble),
+            NARRATION_TTS_SEGMENT_MAX_CHARS,
+          ).map(() => ({ targetCardId: beat.targetCardId ?? null })),
+        ),
+      ),
+    [beats],
+  );
   const hasNarration = Boolean(bubble) || beats.length > 0;
   const readState =
     narrationRead?.source === expectedSource &&
+    narrationRead.targetSignature === expectedTargets &&
     narrationRead.signature === readConfigKey
       ? narrationRead
       : null;

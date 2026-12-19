@@ -39,6 +39,9 @@ export function ConciergeThread({
   onSpeak,
 }: ConciergeThreadProps) {
   const [expandedReasoning, setExpandedReasoning] = useState<Record<string, boolean>>({});
+  const activeAssistantId = conciergeRunning
+    ? [...concierge.messages].reverse().find((message) => message.role === 'assistant')?.id ?? null
+    : null;
   const timelineRowIds = timelineToolRowIds(
     concierge.messages,
     concierge.isSystem ? 'sys-t-' : 'cm-t-',
@@ -149,6 +152,7 @@ export function ConciergeThread({
                     ]
                   : []),
               ];
+          const isActiveAssistant = m.id === activeAssistantId;
           const lastReasoningIdx = displayEntries.reduce(
             (last, entry, idx) => (entry.kind === 'reasoning' ? idx : last),
             -1,
@@ -160,7 +164,7 @@ export function ConciergeThread({
                   if (entry.kind === 'reasoning') {
                     const open = expandedReasoning[entry.entryKey] ?? false;
                     const activeThinking =
-                      conciergeRunning && entryIdx === displayEntries.length - 1;
+                      isActiveAssistant && entryIdx === displayEntries.length - 1;
                     return (
                       <div
                         key={entry.entryKey}
@@ -234,7 +238,7 @@ export function ConciergeThread({
                     </div>
                   );
                 })}
-                {displayEntries.length === 0 && conciergeRunning && (
+                {displayEntries.length === 0 && isActiveAssistant && (
                   <span className="text-xs text-[var(--md-sys-color-primary)] animate-pulse">
                     学习管家正在规划与调度中...
                   </span>

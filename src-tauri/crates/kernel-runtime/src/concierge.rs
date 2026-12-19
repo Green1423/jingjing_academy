@@ -332,7 +332,7 @@ impl AcademyRuntime {
                 reasoning_effort: cfg.reasoning_effort,
                 session_id: Some(turn_key.clone()),
             };
-            let mut stream_res = self.run_with_retry(req, cancel.clone()).await;
+            let mut stream_res = self.request_provider_stream(req, cancel.clone()).await;
             if let Err(ref e) = stream_res {
                 let err_lower = e.to_string().to_ascii_lowercase();
                 if (err_lower.contains("image")
@@ -350,7 +350,7 @@ impl AcademyRuntime {
                         reasoning_effort: cfg.reasoning_effort,
                         session_id: Some(turn_key.clone()),
                     };
-                    stream_res = self.run_with_retry(retry_req, cancel.clone()).await;
+                    stream_res = self.request_provider_stream(retry_req, cancel.clone()).await;
                 }
             }
             let mut stream = match stream_res {

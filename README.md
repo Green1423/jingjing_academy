@@ -1,6 +1,16 @@
-# 鲸鲸大学堂（Jingjing Academy）2.0.0-beta.3
+# 鲸鲸大学堂（Jingjing Academy）2.0.0-beta.4
 
 AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel + Material Design 3。支持笔记本/资料精读、自由画布、思维导图、数学画板（2D JSXGraph + 3D SVG）、Slide 分镜、闪卡、Step 单步讲解与小鲸鱼助教语音。
+
+## 2.0.0-beta.4 鲸鱼娘首启引导、Step 可见性修复、分支绿点与全局优化（2026-12-19）
+
+- **第一次打开 App 由鲸鱼娘带路**：无完成记录时自动弹出五步全屏新手引导（欢迎、左侧笔记本与会话、主线大厅与文件、单步讲解、开始学习）；每步切换鲸鱼娘姿势与说明卡片、可上一步/下一步/点进度点/跳过/Esc/完成，移动端竖屏可滚动。完成或跳过后写本机界面偏好 `jj_onboarding_complete_v1`，后续启动不再自动弹；不发送消息、不改学习文档。随时可在「设置 → 关于 → 重新观看新手引导」重播，不重置已完成状态。
+- **Step 卡片与鲸鱼娘可见性**：移除画布/思维导图上覆盖在节点之上的暗角遮罩（`spotlight-veil`），卡片与鲸鱼娘不再被压暗或遮挡；鲸鱼节点带稳定 `companion-avatar` 与姿势标记。底部讲稿正常占独立布局，不遮住画布。
+- **stage_point_and_say 不再把多张新卡挤在一张上**：工具 schema 将 `targetCardId` 列为必填；Rust 在画布同一步新建多卡时把重复/缺失的讲解指向下一张尚未讲的新卡；`commit_step` 新增【卡片讲稿护栏】，任何新建卡尚无自己的讲解就拒绝提交并保留卡片/计数/已录讲稿；单卡只靠 `commit_step.bubble` 的旧路径继续兼容。前端只对本次回合 AI 新建卡做防御性对齐，提交时信任 Rust 已校正的逐段目标，不再用前后 Step 差集猜测。
+- **讲稿缓存按焦点身份失效**：`NarrationReadState.targetSignature` 把每页 `targetCardId` 纳入复用键；不同 Step 即使讲稿文字完全相同，只要指向新卡就重新生成页面映射，朗读/手动翻页的鲸鱼与镜头不会回到上一张卡。
+- **分支运行小绿点**：左侧「笔记本」行在对话或分支后台制作时亮起绿色脉冲点（`sidebar-notebook-running-dot`，含已标记 running 的排队/刚启动支线）；主线大厅中，运行中支线所属的 Markdown 笔记等文件行显示 `hall-file-running-dot`，支线卡状态胶囊与主线消息后的支线链接也带绿色运行点，首轮教学支线尚未产出文件时仍能在支线卡看到。运行结束后只按活动状态显示，不永久残留。
+- **AI 对话重复造轮子审核与收敛**：所有输入框已共用 `UnifiedComposer`，但 Inline/Drawer/Hub-Concierge 三套 transcript、滚动和流式状态各自复制。beta.4 先把 Concierge 错误/重试时间线更新抽成 `messageTimeline` 共享纯函数并修复漂移：失败时结算 pending 工具、警告写入 timeline 不再被隐藏、重试移除失败工具行、预览提前返回清 running 标记、旧助手消息不误显示「思考中」。内联与抽屉的滚动/草稿及全量窗口统一仍列为后续（见 HANDOVER §61 审核）。
+- **全局代码优化审核**：修复 LLM stream 双层重试导致的 3×3 最多 9 次请求，runtime 只保留上下文压缩/图像降级恢复，provider `retry_stream` 单层总预算 3 次（含真实 loopback HTTP 500 回归）。新增可跟踪 `pnpm test`（9 项）及消息时间线/讲稿目标单测；其余按严重度列出的性能、重试、主题 token、巨型文件、类型安全和死代码项见 HANDOVER §61，不在 beta.4 冒险大重构。
 
 ## 2.0.0-beta.3 Step 严格按文件归属（2026-12-19）
 

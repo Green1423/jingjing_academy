@@ -293,18 +293,18 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "stage_point_and_say".into(),
-                description: "设置鲸鱼焦点与讲解气泡的唯一入口：targetCardId 指当前对象，bubble 写 120~260 字纯教学口播：用自然、可直接朗读的人类语言转写，把符号/公式含义用口语讲清，只留少量必要公式，禁止堆砌符号、LaTeX或公式串；讲直觉、因果与易错点，不写工具调用、备课过程或“点下一步”等元话。同一步可按讲稿分段多次调用，每次指向对应对象；最后只提交一次 commit_step，提交前必须有有效 bubble。".into(),
+                description: "设置鲸鱼焦点与讲解气泡的唯一入口：targetCardId 必填，指当前对象，bubble 写 120~260 字纯教学口播：用自然、可直接朗读的人类语言转写，把符号/公式含义用口语讲清，只留少量必要公式，禁止堆砌符号、LaTeX或公式串；讲直觉、因果与易错点，不写工具调用、备课过程或“点下一步”等元话。同一步可按讲稿分段多次调用，每次指向对应对象；画布本步新建多张卡时，每张新卡都必须至少有一次 targetCardId=该卡id 的讲解，绝不可全部填同一个 id；最后只提交一次 commit_step，提交前必须有有效 bubble。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
-                        "targetCardId": { "type": "string", "description": "焦点对象 id：卡/导图节点/数学对象/Slide blockId" },
+                        "targetCardId": { "type": "string", "description": "必填焦点对象 id：卡/导图节点/数学对象/Slide blockId；多张新卡逐张填写各自 id" },
                         "pose": {
                             "type": "string",
                             "enum": ["explaining", "thinking", "caution", "celebrating", "idle", "writing", "handover", "curious"]
                         },
                         "bubble": { "type": "string", "description": "该段 120~260 字自然口语讲稿，少用符号/公式，必要公式可 $LaTeX$，不含过程铺垫/HTML" }
                     },
-                    "required": ["pose", "bubble"]
+                    "required": ["targetCardId", "pose", "bubble"]
                 }),
             },
             ToolSchema {

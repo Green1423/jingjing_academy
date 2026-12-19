@@ -1,4 +1,4 @@
-import type { ChatDrawerItem, MessageTimelineEntry } from '@/types/models';
+import type { ChatDrawerItem, MessageTimelineEntry, SessionMessage } from '@/types/models';
 
 /**
  * Timeline helpers for assistant turns.
@@ -83,6 +83,81 @@ export function finalizePendingTimelineTools(
       ? { ...entry, pending: false, isError: true, text: entry.text || message }
       : entry,
   );
+}
+
+/**
+ * Close any still-pending tool entries on one assistant message without adding
+ * a visible warning. Aborted turns use this to settle their tool rows while
+ * keeping whatever partial prose/reasoning was already received.
+ */
+export function finalizeAssistantPendingTools(
+  messages: readonly SessionMessage[],
+  assistantId: string,
+  interruptedToolMessage = '工具调用已中止，未返回结果。',
+): SessionMessage[] {
+  return messages.map((message) => {
+    if (message.id !== assistantId || message.role !== 'assistant') return message;
+    const timeline = finalizePendingTimelineTools(message.timeline, interruptedToolMessage);
+    return timeline === message.timeline ? message : { ...message, timeline };
+  });
+}
+
+/**
+ * Terminal failure for one assistant message: settle pending tools first, then
+ * put the warning in both the aggregated `text` and the ordered timeline. The
+ * latter keeps the error visible in UIs that prefer timeline entries whenever
+ * any partial reasoning/text has already streamed in.
+ */
+export function failAssistantMessage(
+  messages: readonly SessionMessage[],
+  assistantId: string,
+  warning: string,
+  interruptedToolMessage = '工具调用因错误中断，未返回结果。',
+): SessionMessage[] {
+  const warningText = warning.startsWith('⚠️') ? warning : `⚠️ ${warning}`;
+  return messages.map((message) => {
+    if (message.id !== assistantId || message.role !== 'assistant') return message;
+    const timeline = finalizePendingTimelineTools(message.timeline, interruptedToolMessage) ?? [];
+    return {
+      ...message,
+      text: warningText,
+      timeline: [...timeline, { kind: 'text' as const, text: warningText }],
+    };
+  });
+}
+
+/**
+ * Prepare a failed assistant turn for an id-preserving retry. The new attempt
+ * streams into an empty timeline, so standalone tool rows owned by the failed
+ * attempt must be removed as well; otherwise they outlive the reset timeline
+ * and duplicate/stale tool output remains visible after the retry.
+ */
+export function resetAssistantForRetry(
+  messages: readonly SessionMessage[],
+  assistantId: string,
+  standaloneToolPrefix = 't-',
+): SessionMessage[] {
+  const failed = messages.find(
+    (message) => message.id === assistantId && message.role === 'assistant',
+  );
+  const staleToolRowIds = failed
+    ? timelineToolRowIds([failed], standaloneToolPrefix)
+    : new Set<string>();
+  return messages
+    .filter((message) => !(message.role === 'tool' && staleToolRowIds.has(message.id)))
+    .map((message) => {
+      if (message.id !== assistantId || message.role !== 'assistant') return message;
+      return {
+        ...message,
+        text: '',
+        reasoning: '',
+        timeline: [],
+        thinkingDurationSec: undefined,
+        launchedStage: undefined,
+        isLessonCompleted: undefined,
+        nextSuggestions: undefined,
+      };
+    });
 }
 
 /**

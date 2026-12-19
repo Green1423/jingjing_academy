@@ -2711,6 +2711,10 @@ mod tests {
         let last_bubble = "先拆成两个因式，再分别判断符号，就能避免直接代入造成的误判。";
         for (tc, target, bubble) in [
             ("tc-say-1", "short-1", first_bubble),
+            ("tc-say-2", "short-2", "先抓住定义里的变化趋势，再把这一条与相邻条件连起来，就能说清它为什么成立。"),
+            ("tc-say-4", "short-4", "把这个要点放回原来的例子里对照，先看条件有没有改变，再检查结论适用不适用。"),
+            ("tc-say-5", "short-5", "这里最容易漏掉一个前提，做题前先圈出限制，再用一句话解释每一步为什么可以这样推。"),
+            ("tc-say-6", "short-6", "最后把前面几条性质合在一起看，比较它们的差别，试着用自己的话完整复述一遍。"),
             ("tc-say-3", "short-3", last_bubble),
         ] {
             let args = serde_json::json!({"targetCardId": target, "pose": "explaining", "bubble": bubble})
@@ -2792,7 +2796,12 @@ mod tests {
             "id": "orphan", "title": "孤立的反例", "markdown": "还没有边"
         })).await;
         assert!(!orphan.is_error, "{}", orphan.content);
-        let say = call("stage_point_and_say", "a7-say-root", serde_json::json!({
+        let say_root = call("stage_point_and_say", "a7-say-root", serde_json::json!({
+            "targetCardId": "root", "pose": "explaining",
+            "bubble": "先看极限定义：它描述的是自变量无限接近某一点时，函数值持续靠近的那个确定趋势。"
+        })).await;
+        assert!(!say_root.is_error, "{}", say_root.content);
+        let say = call("stage_point_and_say", "a7-say-orphan", serde_json::json!({
             "targetCardId": "orphan", "pose": "explaining",
             "bubble": "先看极限定义描述的是无限接近时的变化趋势，再看孤立的反例为什么无法说明这种趋势。"
         })).await;

@@ -1,12 +1,51 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：2.0.0-beta.3（package.json / src/constants/version.ts / tauri.conf.json / Cargo workspace / Cargo.lock / Android versionName 2.0.0-beta.3 / versionCode 2001003；最新 §60：Step 按具体文件 id 一一对应，单文件会话不例外）
+> 当前版本：2.0.0-beta.4（package.json / src/constants/version.ts / tauri.conf.json / Cargo workspace / Cargo.lock / Android versionName 2.0.0-beta.4 / versionCode 2001004；最新 §61：鲸鱼娘首启教程、Step 可见性与讲稿目标修复、分支绿点、AI 对话与全局优化审核）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
 > 依据：源码通读 + 实际构建/自动化 + 本机 Pad 安装调试；旧版本限制为历史记录，当前端到端范围以各版本最新节为准。
 >
 > 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11–§30 与附录 B 为准。
+
+## 61. 2.0.0-beta.4：首启鲸鱼娘引导、Step 可见性/讲稿归属、分支绿点与优化审核（2026-12-19）
+
+### 61.1 首次启动鲸鱼娘教程
+
+- 新 `src/components/OnboardingTour.tsx` 在 `App` 根部（路由之外、所有页面之上）挂载。`hasCompletedOnboarding()` 读取 localStorage `jj_onboarding_complete_v1`；缺失才自动打开。五步：欢迎与定位、左侧笔记本/会话/绿点、主线大厅与独立文件/分支、Step 小步讲解与多卡焦点、开始学习。步骤含 pose idle/explaining/curious/celebrating、标题/正文/双信息卡/提示/进度点；支持下一步、上一步、点步点、跳过、Esc、完成；完成/跳过都写完成标记且不写学习文档、不发 AI 请求。移动端390×844卡片完整可操作、内容区可滚动。
+- 重播：`requestOpenOnboarding()` 派发 `jj:open-onboarding` 事件（不重置 localStorage）；「设置 → 关于」新增 `about-replay-onboarding` 卡片按钮，点击开教程并关闭设置。`Narration/Companion` 不复用于教程，避免触发 TTS/朗读状态副作用。
+- 已验证 `.tmp/feedback-200b4.mjs`：fresh context 自动出现1/5→next2/5 pose explaining→back1→到5/5 celebrating→finish 写1；reload 不自动显示；设置关于重播回1/5且 settingsOpen=false；skip/Esc 同样持久化；无 page error。截图 `.tmp/feedback-200b4-onboarding-1.png`、`feedback-200b4-onboarding-5.png`、`feedback-200b4-onboarding-mobile.png`、`feedback-200b4-about-replay.png`。旧 `.tmp/feedback-200b2.mjs`、`feedback-200b3-steps.mjs` 已在 fresh context 的 initScript seed 完成标记后重跑 exit0，不回归。
+
+### 61.2 Step 吞掉卡片/鲸鱼与 stage_point_and_say 同卡错配
+
+- **暗角遮罩根因**：beta.3 `CanvasOverlays.tsx` 与 `MindmapView.tsx` 在 ReactFlow 之后画 `absolute inset-0 spotlight-veil z-10`；ReactFlow viewport 自身 z-index 2 / renderer 4 是独立层叠上下文，节点的 zIndex 90 无法越过兄弟遮罩，所以边缘变暗并看似吞掉卡片/鲸鱼。现删除两处 `.jj-spotlight` 渲染、CanvasOverlays 的 usePresence 与 `src/styles/index.css` 的 `.spotlight-veil`；没有 pointer-events 变更。`CompanionAvatar` 根加 `data-testid=companion-avatar`/`data-pose`。反馈截图 `.tmp/feedback-200b4-step-visible.png` 可见三卡与鲸鱼；测试 `.tmp/feedback-200b4.mjs::PASS_STEP_VISIBLE` 断言3/3卡有尺寸、avatar visible且 elementFromPoint 命中自身、无 veil、页锚实际遍历 A→B→C。仍待后续：视图变窄/打开抽屉时相机自动 fit card+avatar，以及激活墨迹工具时捕获点击的产品优化（见审核）。
+- **Rust 工具**：`schemas.rs::stage_point_and_say` 描述明确逐张新卡各自 target，`required=["targetCardId","pose","bubble"]`。`dispatch_stage.rs` 新增 `resolve_beat_target`：新卡存在时，缺失/未知 target 或指向已讲过的新卡的重复 target 改派给下一张尚未讲的新卡；显式旧卡 target 保留；无新卡时不变。`commit_step` 在消耗单次提交额度/清追踪前新增【卡片讲稿护栏】：`new_canvas_cards_this_step` 中每个仍存在的卡必须有自身 target 的 beat；否则返回可恢复守卫（列出未讲卡 id），不提交、不清卡片/跟踪/已有讲稿。单新卡只给 `commit_step(targetCardId,bubble)` 的有效 commit-only 路径计入覆盖并仍走旧 fallback beat。两个旧 Rust 测试的讲解夹具已补齐每张新卡（不再依赖漏洞）。
+- **前端**：`alignNarrationBeatTargets` 防御性把重复/缺失/未知目标映射到下一张未讲新卡，保留显式旧卡和文本顺序；live PointAndSay 仅以本轮 `canvas-mutated` 实际带来的 AI 新卡 id（`turnAiCardIds`）对齐，绝不包括开始时已有或用户新增卡；`StepCommitted` 信任 Rust 已校验的 snapshot beats，不按前一步差集猜测（避免第一步/手工卡误改）。`focusTargetCardId` 优先首个已提交 beat 的目标，修复直播/恢复时起始落回最后卡。恶意/旧重复目标由上游修复，前端防线只处理本轮 AI 新卡。
+- **独立缓存根因**：`speechActions.prepareNarrationBeats` 原来只按合并文字 source、模型签名和页数复用；`NarrationDock` 也只按 source 信任 `narrationRead`。相同讲稿在下一 Step 指向新卡时，旧 pages/speechPages 仍携带旧 targetCardId，播放与手动翻页把鲸鱼/镜头拖回旧卡。现 `narrationTargetSignature(pages)` 按有序 targetCardId 列表生成 JSON 身份；`NarrationReadState.targetSignature` 写入，`prepareNarrationBeats` 复用必须 source+targetSignature+signature 全匹配，`NarrationDock` 以当前 beats 实际分页 targetSignature 校验 readyPages。TTS 文本缓存仍按文字+配置，不需失效。
+- **验证**：`pnpm test` 中 `tests/narration.test.mts` 覆盖 all-same/missing、旧卡保留、文本同而 target 不同签名；浏览器 `.tmp/feedback-200b4.mjs::PASS_NARRATION_CACHE` 同文先 card-old 后 card-new 返回 pages 全为目标新卡、signature 不同、相同目标复用。Rust `kernel-tools` 63 tests通过（含新 target resolver 单测及所有旧回归，补全6卡/root讲解夹具）；全量见61.4。
+
+### 61.3 分支运行小绿点
+
+- `Sidebar.tsx`：`nbHasBgRunning` 原有 `runningTurns` 前缀检查外，对当前笔记本增加 `session.viewState.branchProduction==='running'` 或当前会话 live turn；像素点加 `data-testid=sidebar-notebook-running-dot`、aria-label。这样首轮教学支线刚启动/排队尾部时「笔记本那栏」也亮，不因 branch 被 sessions 过滤而消失。
+- `MainlineHall.tsx`：`runningBranchIds` 由 live `runningTurns[sessionTurnKey(doc.id,branch.id)]` 或 branchProduction running 构成；「全部文件」来自运行支线的行（含 Markdown 笔记）增加脉冲 `hall-file-running-dot` 和 `data-file-branch-running`，分支卡状态胶囊内新增 `hall-branch-running-dot`（首轮教学支线尚无文件时也能在卡片看到）；`TeachingBranchLinks.tsx` running 状态新增 `teaching-branch-running-dot`。已有文件可见规则/`hall-file-count` 不改，running 教学支线出生空白模板仍不计真实产物；turn 结束后 live dot 消失。
+- **验证** `.tmp/feedback-200b4-branches.mjs` exit0 `PASS_BRANCH_DOTS`：真实 store/Hall fixture，若 Step 追问支线有 live `runningTurns`：Sidebar 笔记本点1、Hall note `分支实时笔记.md` 行 `data-file-branch-running=true` 且 dot1、该支线卡 dot1；清除 runningTurns 后 Hall 文件 dot0、该追问支线卡 dot0；教学支线 persistent production=running 仍让 Sidebar 点1与教学支线卡 dot1（覆盖首轮无文件场景）。截图 `.tmp/feedback-200b4-running-branch.png`。
+
+### 61.4 AI 对话重复造轮子结论与已实施收敛
+
+- **结论：输入框已共享，周边逻辑确实重复。** 全部四处输入使用 `UnifiedComposer`（Inline、ChatDrawer、Hub/Concierge、NewNotebook），没有第二个 textarea/composer 实现；MainlineHall **不是**另一套对话组件，它把真实 `InlineSessionChat hall` 作为 chatPane。重复的是三套 transcript 组装/推理与工具渲染/滚动/草稿与提交路由：`SessionView.tsx`、`ChatDrawer.tsx`、`ConciergeThread.tsx`；Hub 的 `useHubScroll` 是整页滚动特例。通用与 Concierge 流式 reducer 也各写一遍，已产生行为漂移。
+- **已实施**：`src/utils/messageTimeline.ts` 新增共享纯函数 `finalizeAssistantPendingTools`（中止只结算悬空工具行不改正文）、`failAssistantMessage`（结算 pending + 警告同时写聚合 text 与有序 timeline，避免有部分输出时错误被 timeline 隐藏）、`resetAssistantForRetry`（清空失败消息并移除对应前缀 standalone tool rows）。Concierge 普通/系统同步/异常拒绝/retry/abort 与预览提前 return 均接共享 helpers；`ConciergeThread` 只让当前最后一个 assistant 消息在运行时显示思考/规划状态，旧消息不再误闪。新 `tests/messageTimeline.test.mts`（6 tests）+ `tests/narration.test.mts`（3 tests），`pnpm test` **9 pass / 0 fail**。
+- **建议后续（beta.4 未做，避免大重构风险）**：① Inline/ChatDrawer 抽出共用 `useConversationScroll`，保留 Hub 专用滚动；② 按 `{notebookId,threadId}` 保存 Hub draft，Inline/Drawer 共用按 sessionId 的暂存草稿并只在接受提交后清空，修复切换表示/失败 fork 丢输入与跨笔记本串草稿；③ 把 transcript 归一/最后 reasoning 索引抽纯函数、用共享 `ChatTimelineEntries`/已有 `ChatRecordParts` + React.memo 行，先保留各窗头/用户气泡样式；④ 将 `UnifiedComposer` 等全 store 订阅改窄 selector；⑤ 不合并普通/Concierge 两个状态机，不删除 `chatItems` 镜像（需先特性测试）。
+
+### 61.5 全局代码优化审核：已修复与优先待办
+
+- **已修复 P1：双层 LLM 重试。** kernel-llm providers 的 `retry_stream` 本身预算3次，runtime `run_with_retry` 外层 lại循环3次，持续500/429会发9请求并叠加退避。quality-audit 子代理移除 runtime 外层重试，改 `AcademyRuntime::request_provider_stream` 单次 `self.llm.stream`；普通请求和 Concierge 共用入口，只保留 `ContextWindowExceeded` 压缩、InvalidRequest/图像不支持剥离这两类显式恢复各一次，取消/RetryHint 不变。新增 `turn::tests::provider_retry_budget_is_not_multiplied_by_runtime` 本地 loopback HTTP 500 mock，经真实 LlmRegistry 验证总 POST **3**。Rust 全量184通过/0失败/2忽略/0警告。
+- **已修复测试可重复性**：`package.json` 增 `"test":"node --test tests/*.test.mts"`，跟踪共享时间线与 narration 单测（9项）；浏览器回归仍在 `.tmp/feedback-200b4*.mjs` 与旧 b2/b3（clean env 可重跑，本轮均 exit0）。类型检查 `pnpm exec tsc --noEmit` exit0，`pnpm build` exit0（27.6s，仅既有 chunk 提示）。
+- **审核确认但未在本轮大改（按优先级）**：P1 36文件/38处 selector-less `useAcademyStore()` 导致每 token 全树重渲染，先改 App/MaterialViewerModal/CanvasWorkspace/ChatDrawer/SessionView/StepControlBar/StepAutoController 用 useShallow/窄 selector；`useAppContextMenuController` 的 doc 依赖导致每个 delta 重建4个 window listeners，可改 getState/ref。P1/P2 Hub draft 全局跨 notebook/thread；三套 transcript/滚动重复见61.4；主题 token 仍有约67文件/307处命名 Tailwind palette（优先 ExamStageView/MaterialViewerModal/UnifiedComposer/StudyCardNode/CommandApprovalCard，再 token 化并防回归）。P2 `src/utils/retry.ts` 当前无差别重试 UI IPC 的永久 4xx/校验错误，应改 transient-only；超大函数（chartOptions 3171行 buildChartOption、sendPromptAction 1400+、MathBoardView 1385、sessionActions 1314、turn.rs 1041）须先用 golden/集成测试固定行为再拆；JSON chart fence 直转 ChartSpec 的裸 any/未校验边界（chartOptions 10处、hydration JSON.parse）应加共享 parser/类型；9个无调用导出（如过时的 `syncMindmapEditToSteps`）可确认后删除；`mathjsIdentifierCache` 无上限、`kernel.ts` save 全量 forever 队列无 latest-wins 合并可后续加界。Step 相机应在抽屉/侧栏/窗口 resize 后 fit 卡片+鲸鱼并尊重 reduced motion；激活 ink 工具应在进入 Step 时回落 pointer/明确捕获排他，以免抢卡片点击。
+
+### 61.6 最终产物
+
+- 版本统一 `2.0.0-beta.4` / Android versionCode `2001004`。Windows x64/ARM64 release 构建成功，PE 版本均 `2.0.0-beta.4`；Linux arm64 先交叉构建，切回 amd64 库后产出 deb/rpm；Android 从新版本 Rust 重编并 finally 还原 `crate-type=["rlib"]`。核验 DPkg Version/Architecture、RPM Version `2.0.0~beta.4`/Architecture x86_64、aapt2 versionCode/Name + arm64-v8a、apksigner release 证书 SHA-256 仍 `09609720be96ff6a3a994dc6a7e5c3978d322f3dd293a635feeddd00c1828c75`。
+- 六件套 `release/SHA256SUMS-2.0.0-beta.4.txt`（UTF-8）：`鲸鲸大学堂_2.0.0-beta.4_x64_portable.zip` 19,979,380B `3be7ef5f9392bc74bdc466bb3def853e7c4adb52b4af1a3b6a51880200d8339b`；`鲸鲸大学堂_2.0.0-beta.4_arm64_portable.zip` 15,721,320B `e50e8c5b883bfe09ea458c61e4427d96d2a194818587495aec390e5952061a96`；`鲸鲸大学堂_2.0.0-beta.4_arm64.apk` 85,528,710B `31468a1d8c2eaf6e4e92dbd89b5a3bb57043bff46c0178ca8b5ab8bf4906400b`；`JingjingAcademy_2.0.0-beta.4_amd64.deb` 18,709,062B `f7a154ab44d777706b0046fb1ea2f79a7263cfa010d48c211de5edc4cd088e7e`；`JingjingAcademy-2.0.0-beta.4-1.x86_64.rpm` 18,714,179B `106bf6e7256fe6726414a24b33f4e173723880ceb31145cc2599bce0a535f1f5`；`JingjingAcademy_2.0.0-beta.4_arm64.deb` 18,920,040B `e002b3538e7831f3314adabd2b7dcf6c0bb74ba4eeedeebac25446ee445d0420`。ZIP 含改名 exe + WebView2Loader + 使用说明，已核验版本/说明含 beta.4；Linux 包只做构建与元数据/架构核验，未在 Linux 图形桌面安装启动。Pad 实机 `adb -s 407a2949 install -r ...beta.4_arm64.apk` Success，dumpsys versionName `2.0.0-beta.4` / versionCode `2001004` / lastUpdateTime `2026-12-19 15:59:11`；monkey 冷启后真实截图 `.tmp/pad-200b4.png` 显示升级后首次打开即由鲸鱼娘弹出五步引导第1步（全屏暗色遮罩、鲸鱼娘 idle 插画、欢迎标题、两张信息卡、五进度点、跳过/下一步），mCurrentFocus 为 `com.jingjing.academy/com.jingjing.academy.MainActivity`，确认 APK 正常加载且教程在真实 WebView 生效。
 
 ## 60. 2.0.0-beta.3：Step 历史按文件 id 一一对应（2026-12-19）
 

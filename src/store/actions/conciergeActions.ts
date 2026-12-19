@@ -16,6 +16,9 @@ import { buildTurnPayloadFromAttachments, prepareTurnAttachmentsForNotebook } fr
 import { withRetryHint } from '@/utils/retry';
 import {
   appendTimelineDelta,
+  failAssistantMessage,
+  finalizeAssistantPendingTools,
+  resetAssistantForRetry,
   upsertTimelineToolFinish,
   upsertTimelineToolStart,
 } from '@/utils/messageTimeline';
@@ -248,9 +251,7 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
 
     if (retryState) {
       // Reuse the failed turn's message ids: never append another user bubble.
-      appendToTarget((msgs) =>
-        msgs.map((m) => (m.id === assistantId ? { ...m, text: '', reasoning: '', timeline: [] } : m)),
-      );
+      appendToTarget((msgs) => resetAssistantForRetry(msgs, assistantId, 'cm-t-'));
     } else {
       appendToTarget((msgs) => [...msgs, userMsg, assistantMsg]);
     }
@@ -291,7 +292,16 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
             : m,
         ),
       );
-      set({ conciergeRunning: false });
+      set((s) => {
+        const nextRunning = { ...s.runningTurns };
+        delete nextRunning[cTurnKey];
+        const viewingSame =
+          s.doc.id === originNotebookId && s.doc.activeConciergeSessionId === targetCid;
+        return {
+          runningTurns: nextRunning,
+          ...(viewingSame ? { conciergeRunning: false } : {}),
+        };
+      });
       return;
     }
 
@@ -444,22 +454,13 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
           } else if (ev.type === 'error') {
             if (!isAbortErrorMessage(ev.message)) {
               attemptFailed = true;
-              appendToTarget((msgs) =>
-                msgs.map((m) =>
-                  m.id === assistantId
-                    ? {
-                        ...m,
-                        text: `⚠️ ${ev.message}`,
-                        timeline: [
-                          ...(m.timeline ?? []),
-                          { kind: 'text' as const, text: `⚠️ ${ev.message}` },
-                        ],
-                      }
-                    : m,
-                ),
-              );
+              appendToTarget((msgs) => failAssistantMessage(msgs, assistantId, ev.message));
               get().showToast(withRetryHint(ev.message));
               if (!retryOffered) offerConciergeRetry();
+            } else {
+              appendToTarget((msgs) =>
+                finalizeAssistantPendingTools(msgs, assistantId, '工具调用已中止，未返回结果。'),
+              );
             }
           } else if (ev.type === 'turn-finished') {
             // Approval/ask cards belong to this concierge turn; clear any request
@@ -479,11 +480,13 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
       const msg = String(err);
       if (!isAbortErrorMessage(msg)) {
         attemptFailed = true;
-        appendToTarget((msgs) =>
-          msgs.map((m) => (m.id === assistantId ? { ...m, text: `⚠️ ${msg}` } : m)),
-        );
+        appendToTarget((msgs) => failAssistantMessage(msgs, assistantId, msg));
         get().showToast(withRetryHint(msg));
         if (!retryOffered) offerConciergeRetry();
+      } else {
+        appendToTarget((msgs) =>
+          finalizeAssistantPendingTools(msgs, assistantId, '工具调用已中止，未返回结果。'),
+        );
       }
     } finally {
       set((s) => {
@@ -628,7 +631,16 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
             : m,
         ),
       );
-      if (openInHub) set({ conciergeRunning: false });
+      set((s) => {
+        const nextRunning = { ...s.runningTurns };
+        delete nextRunning[sysTurnKey];
+        const viewingSys =
+          s.doc.id === originNotebookId && s.doc.activeConciergeSessionId === sysId;
+        return {
+          runningTurns: nextRunning,
+          ...(openInHub || viewingSys ? { conciergeRunning: false } : {}),
+        };
+      });
       return;
     }
 
@@ -715,19 +727,10 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
               );
           } else if (ev.type === 'error') {
             if (!isAbortErrorMessage(ev.message)) {
+              appendSys((msgs) => failAssistantMessage(msgs, assistantId, ev.message));
+            } else {
               appendSys((msgs) =>
-                msgs.map((m) =>
-                  m.id === assistantId
-                    ? {
-                        ...m,
-                        text: `⚠️ ${ev.message}`,
-                        timeline: [
-                          ...(m.timeline ?? []),
-                          { kind: 'text' as const, text: `⚠️ ${ev.message}` },
-                        ],
-                      }
-                    : m,
-                ),
+                finalizeAssistantPendingTools(msgs, assistantId, '工具调用已中止，未返回结果。'),
               );
             }
           }
@@ -744,8 +747,14 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
         await api.saveDocument(get().doc);
         get().showToast(opts?.toastOnDone ?? '系统管家已自动同步更新首页进度 ✓');
       }
-    } catch {
-      // Non-blocking background sync
+    } catch (err) {
+      // Non-blocking background sync: settle the assistant row, but never toast.
+      const msg = String(err);
+      appendSys((msgs) =>
+        isAbortErrorMessage(msg)
+          ? finalizeAssistantPendingTools(msgs, assistantId, '工具调用已中止，未返回结果。')
+          : failAssistantMessage(msgs, assistantId, msg),
+      );
     } finally {
       set((s) => {
         const nextRunning = { ...s.runningTurns };

@@ -15,7 +15,7 @@ import { autoLayoutCards, hasCardOverlaps } from '@/utils/canvasLayout';
 import { fulfillVisualInspectRequest } from '@/utils/visualRender';
 import { shouldUseSocraticModal } from '@/utils/socratic';
 import { normalizeMathBoard } from '@/utils/mathboard/spec';
-import { narrationBeatsFromFocus, stripCompanionTags } from '@/utils/narration';
+import { alignNarrationBeatTargets, narrationBeatsFromFocus, stripCompanionTags } from '@/utils/narration';
 import { rotateStepHistories } from '@/utils/stepHistories';
 import { reconcileStepEditView } from '@/utils/stepEdit';
 import { isStageFileKind } from '@/utils/stageFiles';
@@ -134,7 +134,10 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
     };
     // Snapshot live note cards before the turn starts. AI snapshots are merged
     // against this baseline so cards the learner creates/edits meanwhile survive.
-    const turnCardMerge = createTurnCardMergeState(originCardsOf(get()));
+    const turnStartCards = originCardsOf(get());
+    const turnStartCardIds = new Set(turnStartCards.map((card) => card.id));
+    const turnAiCardIds = new Set<string>();
+    const turnCardMerge = createTurnCardMergeState(turnStartCards);
     const clearedStepView = {
       stepMode: false,
       activeStepIndex: 0,
@@ -699,6 +702,9 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
               const incomingCards = hasCardOverlaps(eff.document.cards)
                 ? autoLayoutCards(eff.document.cards, eff.document.edges)
                 : eff.document.cards;
+              for (const card of incomingCards) {
+                if (!turnStartCardIds.has(card.id)) turnAiCardIds.add(card.id);
+              }
               set((s) => {
                 if (s.doc.id !== originNotebookId) return {};
                 const updatedTitle = eff.document.title || s.doc.title;
@@ -873,17 +879,32 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                   eff.bubble,
                 );
                 const bubbleText = stripCompanionTags(nextBubble ?? '').trim();
-                const targetCardId = eff.targetCardId ?? null;
                 const previousBeat = s.focusBeats[s.focusBeats.length - 1];
+                const liveCards = originCardsOf(s);
+                const liveNewCardIds = liveCards
+                  .filter((card) => turnAiCardIds.has(card.id))
+                  .map((card) => card.id);
                 const isSameBeat =
                   Boolean(bubbleText) &&
                   previousBeat?.bubble === bubbleText &&
-                  (previousBeat?.targetCardId ?? null) === targetCardId &&
+                  (previousBeat?.targetCardId ?? null) === (eff.targetCardId ?? null) &&
                   previousBeat?.pose === eff.pose;
-                const nextBeats =
-                  bubbleText && !isSameBeat
-                    ? [...s.focusBeats, { targetCardId, pose: eff.pose, bubble: bubbleText }]
-                    : s.focusBeats;
+                const alignedBeats = bubbleText && !isSameBeat
+                  ? alignNarrationBeatTargets(
+                      [
+                        ...s.focusBeats,
+                        {
+                          targetCardId: eff.targetCardId ?? null,
+                          pose: eff.pose,
+                          bubble: bubbleText,
+                        },
+                      ],
+                      liveNewCardIds,
+                      liveCards.map((card) => card.id),
+                    )
+                  : s.focusBeats;
+                const targetCardId = alignedBeats[alignedBeats.length - 1]?.targetCardId ?? null;
+                const nextBeats = alignedBeats;
                 return {
                   focusBubbleByTurn: { ...s.focusBubbleByTurn, [turnKey]: nextBubble },
                   ...(isViewingOrigin(s)
@@ -897,7 +918,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                         // reveal Step narration immediately instead of waiting for a
                         // later commit (or making the tool look like a no-op).
                         stepMode: true,
-                        focusTargetCardId: eff.targetCardId ?? s.focusTargetCardId,
+                        focusTargetCardId: targetCardId ?? eff.targetCardId ?? s.focusTargetCardId,
                         focusPose: eff.pose,
                         focusBubble: nextBubble,
                       }
@@ -1003,14 +1024,6 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                   s.focusBubbleByTurn[turnKey] ?? null,
                   eff.snapshot.focus.bubble,
                 );
-                const committedBeats = narrationBeatsFromFocus(
-                  { ...eff.snapshot.focus, bubble: stableBubble },
-                  {
-                    targetCardId: eff.snapshot.focus.targetCardId ?? null,
-                    pose: eff.snapshot.focus.pose,
-                    bubble: stableBubble ?? '',
-                  },
-                );
                 // Prefetched or concurrent AI snapshots may predate a note card the
                 // learner created/edited while reading; merge it before persisting.
                 const mergedSnapshot = {
@@ -1024,6 +1037,18 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                           ?.stageData?.stageFileActiveIds,
                   ),
                 };
+                // The committed snapshot already carries Rust-validated per-beat
+                // targets. Never guess "new cards" by diffing snapshots here:
+                // Step 1 on an existing board (or a card the learner added mid-turn)
+                // would be misclassified and legitimate emphasis on one card remapped.
+                const committedBeats = narrationBeatsFromFocus(
+                  { ...eff.snapshot.focus, bubble: stableBubble },
+                  {
+                    targetCardId: eff.snapshot.focus.targetCardId ?? null,
+                    pose: eff.snapshot.focus.pose,
+                    bubble: stableBubble ?? '',
+                  },
+                );
                 const patched = patchOriginMessages(s, (msgs) =>
                   msgs.map((it) => {
                     if (it.id !== assistantId) return it;
@@ -1055,7 +1080,10 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                   const viewPatch = {
                     stepMode: true,
                     activeStepIndex: eff.snapshot.stepIndex,
-                    focusTargetCardId: eff.snapshot.focus.targetCardId ?? s.focusTargetCardId,
+                    focusTargetCardId:
+                      committedBeats[0]?.targetCardId ??
+                      eff.snapshot.focus.targetCardId ??
+                      s.focusTargetCardId,
                     focusPose: isFinal ? ('celebrating' as const) : eff.snapshot.focus.pose,
                     focusBubble: stableBubble,
                     lessonCompleted: isFinal,

@@ -2,6 +2,7 @@
 import { playBase64Audio, stopActiveAudio } from '@/utils/audio';
 import {
   narrationBeatsSource,
+  narrationTargetSignature,
   normalizeCompanionRichText,
   splitNarrationSegments,
   stripCompanionTags,
@@ -119,12 +120,14 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
         })),
       );
     if (visiblePages.length === 0) return null;
+    const targetSignature = narrationTargetSignature(visiblePages);
     const cfg = get().config;
     const signature = scriptConfigSignature(cfg);
     const existing = get().narrationRead;
     if (
       existing?.ready &&
       existing.source === source &&
+      existing.targetSignature === targetSignature &&
       existing.signature === signature &&
       existing.pages.length === visiblePages.length &&
       existing.speechPages?.length === visiblePages.length
@@ -140,6 +143,7 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
     ): NarrationReadState => {
       const state: NarrationReadState = {
         source,
+        targetSignature,
         signature,
         // Display is the original teaching script, never the TTS rewrite.
         text: pages.map((page) => page.text).join(' '),

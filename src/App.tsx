@@ -14,6 +14,7 @@ import { CreateResourceModal } from '@/components/CreateResourceModal';
 import { SocraticQuestionModal } from '@/components/SocraticQuestionModal';
 import { AppContextMenu } from '@/components/AppContextMenu';
 import { RetryBanner } from '@/components/RetryBanner';
+import { OnboardingTour } from '@/components/OnboardingTour';
 import { usePresence } from '@/utils/motion';
 import { isMainlineWithBranches } from '@/utils/mainlineHall';
 
@@ -170,6 +171,9 @@ export const App: React.FC = () => {
           </div>
         )}
       </div>
+
+      {/* First-launch whale-girl tour; mounted globally so every restored view gets it. */}
+      <OnboardingTour />
     </div>
   );
 };

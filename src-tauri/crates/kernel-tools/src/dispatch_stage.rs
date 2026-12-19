@@ -51,6 +51,34 @@ pub(super) async fn open_teaching_stage(
     ))
 }
 
+/// Keep one narration beat per newly-created canvas card even when a model
+/// repeats the first card id (or omits it) for several calls. Existing cards
+/// outside this Step remain valid explicit targets.
+fn resolve_beat_target(
+    requested: Option<&str>,
+    new_cards: &[String],
+    already_targeted_new: &[String],
+    requested_exists: bool,
+) -> Option<String> {
+    if new_cards.is_empty() {
+        return requested.map(str::to_owned);
+    }
+    let requested_is_new = requested.is_some_and(|id| new_cards.iter().any(|new_id| new_id == id));
+    let requested_already_used = requested
+        .is_some_and(|id| already_targeted_new.iter().any(|used| used == id));
+    let needs_card = requested.is_none()
+        || (!requested_exists && !requested_is_new)
+        || (requested_is_new && requested_already_used);
+    if !needs_card {
+        return requested.map(str::to_owned);
+    }
+    new_cards
+        .iter()
+        .find(|id| !already_targeted_new.iter().any(|used| used == *id))
+        .cloned()
+        .or_else(|| requested.map(str::to_owned))
+}
+
 pub(super) async fn stage_point_and_say(
     args: &Value,
     ctx: &StudyToolContext,
@@ -58,12 +86,39 @@ pub(super) async fn stage_point_and_say(
     let pose = parse_pose(args.get("pose").and_then(|v| v.as_str()).unwrap_or("explaining"));
     let bubble = req_str(args, "bubble")?;
     let bubble = validate_narration_bubble(&bubble)?;
-    let target_card_id = args
+    let requested_target = args
         .get("targetCardId")
         .and_then(|v| v.as_str())
         .map(String::from);
+    let new_cards = ctx
+        .new_canvas_cards_this_step
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    let requested_exists = match requested_target.as_deref() {
+        Some(id) if !new_cards.iter().any(|new_id| new_id == id) => ctx
+            .document
+            .read()
+            .await
+            .cards
+            .iter()
+            .any(|card| card.id == id),
+        _ => false,
+    };
+    let target_card_id;
     {
         let mut focus = ctx.current_focus.write().await;
+        let targeted_new: Vec<String> = focus
+            .narration_beats
+            .iter()
+            .filter_map(|beat| beat.target_card_id.clone())
+            .collect();
+        target_card_id = resolve_beat_target(
+            requested_target.as_deref(),
+            &new_cards,
+            &targeted_new,
+            requested_exists,
+        );
         focus.target_card_id = target_card_id.clone();
         focus.pose = pose;
         focus.bubble = Some(bubble.clone());
@@ -179,6 +234,57 @@ pub(super) async fn commit_step(
             "【讲解气泡护栏】本步还没有可用的讲解气泡。请先调用 `stage_point_and_say(pose=\"explaining\", bubble=..., targetCardId=...)`，用 120~260 字纯教学口播填写本步讲解（不要写“我先查看资料/我已读完/已调用工具”等铺垫、过程汇报或元话语），然后再调用 `commit_step` 暂停把控制权交给学习者。",
             None,
         ));
+    }
+
+    // A multi-card Canvas Step is one slide deck of short cards: every newly
+    // written card must own at least one narration beat. Without this guard a
+    // model could point every call (or a single big bubble) at card A; the
+    // snapshot would then look valid while cards B/C never receive focus.
+    {
+        let pending_ids = ctx
+            .new_canvas_cards_this_step
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if !pending_ids.is_empty() {
+            let doc = ctx.document.read().await;
+            // A single card can be narrated by the optional commit_step bubble
+            // alone. In that case the fallback beat is materialized below with
+            // this same target, so count it as coverage for that one card.
+            let commit_only_target = if focus.narration_beats.is_empty() && has_incoming_narration {
+                args.get("targetCardId")
+                    .and_then(|value| value.as_str())
+                    .map(str::to_owned)
+                    .or_else(|| focus.target_card_id.clone())
+            } else {
+                None
+            };
+            let uncovered: Vec<String> = pending_ids
+                .iter()
+                .filter(|id| doc.cards.iter().any(|card| &card.id == *id))
+                .filter(|id| {
+                    !focus.narration_beats.iter().any(|beat| {
+                        beat.target_card_id.as_deref() == Some(id.as_str())
+                    }) && commit_only_target.as_deref() != Some(id.as_str())
+                })
+                .cloned()
+                .collect();
+            if !uncovered.is_empty() {
+                let names = uncovered
+                    .iter()
+                    .map(|id| format!("`{id}`"))
+                    .collect::<Vec<_>>()
+                    .join("、");
+                drop(doc);
+                drop(focus);
+                return Ok(DispatchOutput::step(
+                    format!(
+                        "【卡片讲稿护栏】本步新建的知识卡 {names} 还没有属于自己的讲解。一个 Step 的多张新卡必须逐张调用 `stage_point_and_say(targetCardId=\"该卡id\", pose=\"explaining\", bubble=\"该卡120~260字纯教学口播\")`，不能把全部内容都写在同一个 targetCardId 上；每张新卡都已有讲稿后才能 `commit_step`。当前尚未提交，卡片、已有讲稿与本步计数均保留。"
+                    ),
+                    None,
+                ));
+            }
+        }
     }
 
     // Knowledge cards form a connected graph. Auto-connecting via
@@ -1275,5 +1381,21 @@ mod narration_tests {
             assert!(is_valid_narration_bubble(text), "should accept: {text}");
             assert_eq!(validate_narration_bubble(text).unwrap(), text);
         }
+    }
+
+    #[test]
+    fn narration_targets_follow_each_new_canvas_card() {
+        let cards = vec!["card-a".to_string(), "card-b".to_string(), "card-c".to_string()];
+        // The model repeats card-a for every call: each beat still lands on a distinct new card.
+        assert_eq!(resolve_beat_target(Some("card-a"), &cards, &[], false).as_deref(), Some("card-a"));
+        assert_eq!(resolve_beat_target(Some("card-a"), &cards, &["card-a".into()], false).as_deref(), Some("card-b"));
+        assert_eq!(resolve_beat_target(Some("card-a"), &cards, &["card-a".into(), "card-b".into()], false).as_deref(), Some("card-c"));
+        // Missing / hallucinated ids fall back to the next unrevealed new card.
+        assert_eq!(resolve_beat_target(None, &cards, &[], false).as_deref(), Some("card-a"));
+        assert_eq!(resolve_beat_target(Some("missing"), &cards, &["card-a".into()], false).as_deref(), Some("card-b"));
+        // An explicitly targeted existing card outside this Step is preserved.
+        assert_eq!(resolve_beat_target(Some("old-card"), &cards, &[], true).as_deref(), Some("old-card"));
+        // No new cards in this Step: explicit targets (including legacy ones) are untouched.
+        assert_eq!(resolve_beat_target(Some("old-card"), &[], &[], true).as_deref(), Some("old-card"));
     }
 }

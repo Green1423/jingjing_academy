@@ -59,6 +59,13 @@ export const TeachingBranchLinks: React.FC<{ links?: TeachingBranchLink[] }> = (
                   data-testid="teaching-branch-status"
                   className={`inline-flex shrink-0 items-center gap-1 text-jj-9-5 font-medium ${statusTone}`}
                 >
+                  {production === 'running' && (
+                    <span
+                      data-testid="teaching-branch-running-dot"
+                      className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-emerald-400"
+                      aria-hidden="true"
+                    />
+                  )}
                   {production === 'running' ? (
                     <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
                   ) : production === 'done' ? (

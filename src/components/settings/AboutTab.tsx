@@ -6,11 +6,14 @@ import {
   GraduationCap,
   Heart,
   Palette,
+  Sparkles,
   ShieldCheck,
   Volume2,
 } from 'lucide-react';
 import * as api from '@/api/kernel';
 import { APP_VERSION } from '@/constants/version';
+import { useAcademyStore } from '@/store/useAcademyStore';
+import { requestOpenOnboarding } from '@/components/OnboardingTour';
 
 export interface AboutTabProps {
   vaultPath: string;
@@ -72,6 +75,27 @@ export const AboutTab: FC<AboutTabProps> = ({ vaultPath }) => {
             </div>
           </div>
         ))}
+      </div>
+
+      <div className="flex flex-col gap-2 rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] p-3 sm:flex-row sm:items-center">
+        <div className="min-w-0 flex-1">
+          <div className="text-xs font-medium">第一次来，或者想再听一遍？</div>
+          <p className="mt-0.5 text-jj-11 leading-relaxed text-[var(--md-sys-color-on-surface-variant)]">
+            鲸鱼娘会用五小步介绍笔记本、分支、学习文件与单步讲解。教程只在首次打开时自动出现。
+          </p>
+        </div>
+        <button
+          type="button"
+          data-testid="about-replay-onboarding"
+          onClick={() => {
+            requestOpenOnboarding();
+            useAcademyStore.getState().setSettingsOpen(false);
+          }}
+          className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full bg-[var(--md-sys-color-primary-container)] px-3.5 py-2 text-jj-11-5 font-medium text-[var(--md-sys-color-on-primary-container)] transition-colors hover:bg-[var(--md-sys-color-primary)] hover:text-[var(--md-sys-color-on-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--md-sys-color-primary)]/55"
+        >
+          <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+          重新观看新手引导
+        </button>
       </div>
 
       <div className="pt-4 border-t border-[var(--md-sys-color-outline-variant)]/60 space-y-3">

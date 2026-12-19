@@ -162,6 +162,8 @@ export const CompanionAvatar: React.FC<CompanionAvatarProps> = ({
 
   return (
     <div
+      data-testid="companion-avatar"
+      data-pose={effectivePose}
       style={{
         transform: isOffset
           ? `translate3d(${focusManualOffset.dx}px, ${focusManualOffset.dy}px, 0)`

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Controls, ReactFlow, ReactFlowProvider, useReactFlow } from '@xyflow/react';
 import { useAcademyStore } from '@/store/useAcademyStore';
-import { usePresence, useReducedMotion } from '@/utils/motion';
+import { useReducedMotion } from '@/utils/motion';
 import { StageMarqueeOverlay, type MarqueeRect } from '@/components/StageMarqueeOverlay';
 import { captureMindmapRegionPng } from '@/utils/stageCapture';
 import { mmNodeTypes } from './mindmap/mindmapNodeTypes';
@@ -51,7 +51,6 @@ const MindmapInner: React.FC = () => {
   const showInspector = selectedNode !== null && inspectorOpen;
   const { setCenter, fitView, screenToFlowPosition } = useReactFlow();
   const stageRef = useRef<HTMLDivElement>(null);
-  const spotlight = usePresence(stepMode, 200);
   const reducedMotion = useReducedMotion();
   const cameraDuration = reducedMotion ? 0 : 500;
   const fitDuration = reducedMotion ? 0 : 350;
@@ -205,10 +204,6 @@ const MindmapInner: React.FC = () => {
           onResolveCapture={resolveMindmapCapture}
           onPinCreated={(id) => setExpandedPinId(id)}
         />
-
-        {spotlight.mounted && (
-          <div data-state={spotlight.state} className="jj-spotlight pointer-events-none absolute inset-0 spotlight-veil z-10" />
-        )}
 
         </div>
       </div>

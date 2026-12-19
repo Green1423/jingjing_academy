@@ -177,7 +177,11 @@ export const Sidebar: React.FC = () => {
             const confirmingDel = confirmDeleteNbId === nb.id;
             const nbHasBgRunning = Object.keys(runningTurns).some(
               (k) => runningTurns[k] && (k.startsWith(`session:${nb.id}:`) || k.startsWith(`concierge:${nb.id}:`)),
-            );
+            ) || (nb.id === doc.id && (doc.sessions ?? []).some(
+              (session) =>
+                session.viewState?.branchProduction === 'running' ||
+                Boolean(runningTurns[`session:${nb.id}:${session.id}`]),
+            ));
             return (
               <div key={nb.id} className="space-y-0.5">
                 <div
@@ -205,8 +209,10 @@ export const Sidebar: React.FC = () => {
                     </span>
                     {nbHasBgRunning && !confirmingDel ? (
                       <span
+                        data-testid="sidebar-notebook-running-dot"
                         className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0"
-                        title="此笔记本有会话正在后台运行"
+                        title="此笔记本有对话或分支正在后台运行"
+                        aria-label="此笔记本有任务在后台运行"
                       />
                     ) : active && !confirmingDel ? (
                       <span className="w-1.5 h-1.5 rounded-full bg-[var(--md-sys-color-primary)] shrink-0" />

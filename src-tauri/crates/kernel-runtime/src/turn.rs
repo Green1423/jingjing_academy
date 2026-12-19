@@ -1,4 +1,6 @@
-//! The teaching turn loop (`run_turn`) and the shared LLM retry helper.
+//! The teaching turn loop (`run_turn`). Provider adapters own the stream retry
+//! budget; the runtime only issues explicit context-compaction/image recovery
+//! requests and never wraps ordinary stream calls in a second retry loop.
 
 use super::*;
 use crate::sessions::{
@@ -357,7 +359,7 @@ impl AcademyRuntime {
             };
 
             let started = Instant::now();
-            let mut stream_res = self.run_with_retry(req, cancel.clone()).await;
+            let mut stream_res = self.request_provider_stream(req, cancel.clone()).await;
             // Provider rejected the prompt as too large: compact with the same
             // transactional helper once and retry this step exactly once. If there is
             // nothing to compact (or the summary fails) the original error surfaces.
@@ -386,7 +388,7 @@ impl AcademyRuntime {
                             reasoning_effort: cfg.reasoning_effort,
                             session_id: Some(turn_key.clone()),
                         };
-                        stream_res = self.run_with_retry(retry_req, cancel.clone()).await;
+                        stream_res = self.request_provider_stream(retry_req, cancel.clone()).await;
                     }
                 }
             }
@@ -410,7 +412,7 @@ impl AcademyRuntime {
                         reasoning_effort: cfg.reasoning_effort,
                         session_id: Some(turn_key.clone()),
                     };
-                    stream_res = self.run_with_retry(retry_req, cancel.clone()).await;
+                    stream_res = self.request_provider_stream(retry_req, cancel.clone()).await;
                 }
             }
             let mut stream = match stream_res {
@@ -1108,25 +1110,115 @@ impl AcademyRuntime {
         (report.shadowed_messages > 0).then_some(report)
     }
 
-    pub(crate) async fn run_with_retry(
+    /// Issues exactly one provider stream request. Retry ownership lives in the
+    /// provider adapters (`kernel-llm::retry::retry_stream`, three attempts
+    /// total, first-item guard); adding an outer retry loop here multiplies the
+    /// budget and stacks both backoffs. The only follow-up requests are the
+    /// explicit context-compaction/image-strip recovery paths at the call sites.
+    pub(crate) async fn request_provider_stream(
         &self,
         req: GenerateRequest,
         cancel: CancellationToken,
     ) -> Result<kernel_llm::ChunkStream, LlmError> {
-        let mut delay_ms = 500u64;
-        for attempt in 0..3 {
-            match self.llm.stream(req.clone(), cancel.clone()).await {
-                Ok(s) => return Ok(s),
-                Err(e) if e.code.is_retryable() && attempt < 2 => {
-                    tokio::select! {
-                        _ = cancel.cancelled() => return Err(LlmError::new(LlmFailureCode::Aborted, "Cancelled")),
-                        _ = tokio::time::sleep(std::time::Duration::from_millis(delay_ms)) => {}
+        self.llm.stream(req, cancel).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kernel_auth::{CredentialManager, CustomProviderConfig};
+    use kernel_llm::LlmRegistry;
+    use kernel_skills::SkillRegistry;
+    use kernel_vault::VaultStore;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+    use tokio::sync::RwLock;
+
+    /// A persistently retryable HTTP failure must consume the provider's
+    /// three-attempt budget exactly once. Reintroducing a runtime-level retry
+    /// wrapper around the provider would turn this into nine requests.
+    #[tokio::test]
+    async fn provider_retry_budget_is_not_multiplied_by_runtime() {
+        let tmp = std::env::temp_dir().join(format!("jj_rt_stream_retry_{}", Uuid::new_v4()));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let server_attempts = Arc::clone(&attempts);
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    return;
+                };
+                let mut received = Vec::with_capacity(2048);
+                let mut chunk = [0u8; 2048];
+                while !received.windows(4).any(|window| window == b"\r\n\r\n") {
+                    let Ok(read) = socket.read(&mut chunk).await else {
+                        break;
+                    };
+                    if read == 0 {
+                        break;
                     }
-                    delay_ms = (delay_ms * 2).min(10_000);
+                    received.extend_from_slice(&chunk[..read]);
                 }
-                Err(e) => return Err(e),
+                server_attempts.fetch_add(1, Ordering::SeqCst);
+                let _ = socket
+                    .write_all(
+                        b"HTTP/1.1 500 Internal Server Error\r\nContent-Type: text/plain\r\nContent-Length: 4\r\nConnection: close\r\n\r\nfail",
+                    )
+                    .await;
+                let _ = socket.shutdown().await;
             }
-        }
-        Err(LlmError::new(LlmFailureCode::Server, "Exhausted retries"))
+        });
+
+        let auth = Arc::new(CredentialManager::new(tmp.clone()));
+        auth.upsert_custom_provider(
+            CustomProviderConfig {
+                id: "custom-local-retry-test".into(),
+                name: "Local Retry Test".into(),
+                protocol: "open-ai-completions".into(),
+                base_url: format!("http://{address}/v1"),
+                models: vec!["mock-model".into()],
+                api_key_configured: false,
+            },
+            None,
+        )
+        .await
+        .unwrap();
+        let runtime = AcademyRuntime::new(
+            tmp.clone(),
+            Arc::clone(&auth),
+            Arc::new(LlmRegistry::new(auth)),
+            Arc::new(VaultStore::new(tmp.join("vault")).unwrap()),
+            Arc::new(RwLock::new(SkillRegistry::new(None, vec![], None))),
+            VaultStore::empty_placeholder_document(),
+        );
+        let request = GenerateRequest {
+            provider: "custom-local-retry-test".into(),
+            model: "mock-model".into(),
+            messages: vec![Message::user("ping")],
+            tools: vec![],
+            max_tokens: 32,
+            reasoning_effort: ReasoningEffort::Off,
+            session_id: None,
+        };
+
+        let error = runtime
+            .request_provider_stream(request, CancellationToken::new())
+            .await
+            .err()
+            .expect("the mock provider always returns HTTP 500");
+        assert_eq!(error.code, LlmFailureCode::Server, "{error}");
+        assert_eq!(
+            attempts.load(Ordering::SeqCst),
+            3,
+            "one runtime stream request must use the provider's three-attempt budget, not multiply it"
+        );
+
+        server.abort();
+        let _ = server.await;
+        let _ = std::fs::remove_dir_all(tmp);
     }
 }

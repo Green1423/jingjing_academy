@@ -48,6 +48,8 @@ export interface NarrationReadPage {
 
 export interface NarrationReadState {
   source: string;
+  /** Ordered targetCardId mapping of visible pages; part of the cache key. */
+  targetSignature: string;
   signature: string;
   /** Original visible narration (raw teaching text), never the converted TTS script. */
   text: string;
