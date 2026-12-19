@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { GripHorizontal, RotateCcw, Volume2 } from 'lucide-react';
 import type { CompanionPose } from '@/types/models';
 import { useAcademyStore } from '@/store/useAcademyStore';
@@ -42,8 +43,7 @@ export const CompanionAvatar: React.FC<CompanionAvatarProps> = ({
   draggable = true,
   hideBubble = false,
 }) => {
-  const {
-    speakText,
+  const { speakText,
     prepareNarrationRead,
     narrationRead,
     ttsPlayback,
@@ -54,8 +54,9 @@ export const CompanionAvatar: React.FC<CompanionAvatarProps> = ({
     pendingApproval,
     focusManualOffset,
     setFocusManualOffset,
-    resetFocusManualOffset,
-  } = useAcademyStore();
+    resetFocusManualOffset, } = useAcademyStore(
+    useShallow((s) => ({ speakText: s.speakText, prepareNarrationRead: s.prepareNarrationRead, narrationRead: s.narrationRead, ttsPlayback: s.ttsPlayback, config: s.config, lessonCompleted: s.lessonCompleted, lessonNarrationPending: s.lessonNarrationPending, pendingQuestion: s.pendingQuestion, pendingApproval: s.pendingApproval, focusManualOffset: s.focusManualOffset, setFocusManualOffset: s.setFocusManualOffset, resetFocusManualOffset: s.resetFocusManualOffset })),
+  );
   const [dragging, setDragging] = useState(false);
   const dragOriginRef = useRef<{
     clientX: number;

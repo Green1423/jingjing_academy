@@ -9,7 +9,6 @@ import type {
   TeachingMode,
   TurnImageInput,
 } from '@/types/models';
-import { fulfillVisualInspectRequest } from '@/utils/visualRender';
 import { shouldUseSocraticModal } from '@/utils/socratic';
 import { normalizeMathBoard } from '@/utils/mathboard/spec';
 import { buildTurnPayloadFromAttachments, prepareTurnAttachmentsForNotebook } from '@/utils/attachments';
@@ -464,7 +463,8 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
               socraticModalOpen: shouldUseSocraticModal(ev.request, s.config.teachingMode),
             }));
           } else if (ev.type === 'visual-inspect-required') {
-            void fulfillVisualInspectRequest(ev.request)
+            void import('@/utils/visualRender')
+              .then(({ fulfillVisualInspectRequest }) => fulfillVisualInspectRequest(ev.request))
               .then((result) => api.resolveVisualInspect(ev.request.requestId, result))
               .catch((e) =>
                 api.resolveVisualInspect(ev.request.requestId, {
@@ -748,7 +748,8 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
               };
             });
           } else if (ev.type === 'visual-inspect-required') {
-            void fulfillVisualInspectRequest(ev.request)
+            void import('@/utils/visualRender')
+              .then(({ fulfillVisualInspectRequest }) => fulfillVisualInspectRequest(ev.request))
               .then((result) => api.resolveVisualInspect(ev.request.requestId, result))
               .catch((e) =>
                 api.resolveVisualInspect(ev.request.requestId, {

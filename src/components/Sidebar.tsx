@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import {
   BookX,
   BookOpen,
@@ -27,8 +28,7 @@ import { usePresence } from '@/utils/motion';
  * - Notebooks list (+ nested sessions under the active notebook) + "+ 新建笔记本" opening NewNotebookView.
  */
 export const Sidebar: React.FC = () => {
-  const {
-    sidebarOpen,
+  const { sidebarOpen,
     setSidebarOpen,
     viewMode,
     activeSessionId,
@@ -46,8 +46,9 @@ export const Sidebar: React.FC = () => {
     importNotebookFromFile,
     setSettingsOpen,
     auth,
-    customProviders,
-  } = useAcademyStore();
+    customProviders, } = useAcademyStore(
+    useShallow((s) => ({ sidebarOpen: s.sidebarOpen, setSidebarOpen: s.setSidebarOpen, viewMode: s.viewMode, activeSessionId: s.activeSessionId, openNewNotebookWizard: s.openNewNotebookWizard, openSession: s.openSession, openExamBank: s.openExamBank, openWrongBook: s.openWrongBook, renameSession: s.renameSession, openCreateModal: s.openCreateModal, notebooks: s.notebooks, doc: s.doc, runningTurns: s.runningTurns, selectNotebook: s.selectNotebook, deleteNotebook: s.deleteNotebook, importNotebookFromFile: s.importNotebookFromFile, setSettingsOpen: s.setSettingsOpen, auth: s.auth, customProviders: s.customProviders })),
+  );
 
   const [searchQuery, setSearchQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);

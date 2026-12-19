@@ -17,6 +17,7 @@ import { createNotebookTransferActions } from './actions/notebookTransferActions
 import { createRetryActions } from './actions/retryActions';
 import { createMathBoardActions } from './actions/mathboardActions';
 import { createBranchActions } from './actions/branchActions';
+import * as api from '@/api/kernel';
 
 export type { AcademyStore };
 
@@ -45,4 +46,12 @@ export const useAcademyStore = create<AcademyStore>((set, get) => {
     ...createMathBoardActions(ctx),
     ...createBranchActions(ctx),
   };
+});
+
+let lastSaveFailureNoticeAt = 0;
+api.setSaveErrorListener((message) => {
+  const now = Date.now();
+  if (now - lastSaveFailureNoticeAt < 5000) return;
+  lastSaveFailureNoticeAt = now;
+  useAcademyStore.getState().showToast(message);
 });

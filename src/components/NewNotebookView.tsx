@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import {
   BookMarked,
   Check,
@@ -32,7 +33,9 @@ interface DraftSource {
  * 2. Provides a standard AI composer below for the user to state requirements/goals for this new notebook.
  */
 export const NewNotebookView: React.FC = () => {
-  const { createNotebookFromWizard, openNotebookHub, notebooks } = useAcademyStore();
+  const { createNotebookFromWizard, openNotebookHub, notebooks } = useAcademyStore(
+    useShallow((s) => ({ createNotebookFromWizard: s.createNotebookFromWizard, openNotebookHub: s.openNotebookHub, notebooks: s.notebooks })),
+  );
 
   const [startMode, setStartMode] = useState<'materials' | 'empty'>('empty');
   const [notebookName, setNotebookName] = useState('');

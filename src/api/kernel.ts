@@ -1,6 +1,7 @@
 import { invoke, Channel } from '@tauri-apps/api/core';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { retryWithBackoff } from '@/utils/retry';
+import { createLatestSaveQueue } from './documentSaveQueue';
 import { APP_VERSION } from '@/constants/version';
 import type {
   ApprovalDecision,
@@ -374,20 +375,32 @@ export async function createNotebook(title: string): Promise<CanvasDocument> {
 // Serialize whole-document writes. Rapid edits (typing in a note, dragging a
 // Slide block, streaming UI effects) fire many fire-and-forget save_document
 // invokes; without ordering a slower earlier write could overwrite a newer one.
-let saveDocumentChain: Promise<void> = Promise.resolve();
+export type SaveErrorListener = (message: string, error: unknown) => void;
+let saveErrorListener: SaveErrorListener | null = null;
+export function setSaveErrorListener(listener: SaveErrorListener | null): void {
+  saveErrorListener = listener;
+}
 
-export async function saveDocument(document: CanvasDocument): Promise<void> {
-  if (!isTauriRuntime()) return;
-  const run = async () => {
-    try {
-      await invoke('save_document', { document });
-    } catch (err) {
-      console.error('[save_document] 保存失败:', err);
-    }
-  };
-  const next = saveDocumentChain.then(run, run);
-  saveDocumentChain = next.catch(() => undefined);
-  await next;
+const documentSaveQueue = createLatestSaveQueue<CanvasDocument>({
+  write: (document) => invoke<void>('save_document', { document }),
+  // Coalesce edits made in the same few frames; a failed write is surfaced
+  // through the registered UI listener instead of being silently swallowed.
+  delayMs: 40,
+  onError: (error) => {
+    console.error('[save_document] 保存失败:', error);
+    saveErrorListener?.(`文档保存失败：${String(error)}。当前修改仍在内存中，请检查存储空间后重试。`, error);
+  },
+});
+
+/** Latest-wins coalesced document persistence; resolves to whether the write succeeded. */
+export function saveDocument(document: CanvasDocument): Promise<boolean> {
+  if (!isTauriRuntime()) return Promise.resolve(true);
+  return documentSaveQueue.enqueue(document);
+}
+
+/** Await pending document persistence before destructive navigation/export. */
+export function flushDocumentSaves(): Promise<void> {
+  return documentSaveQueue.flush();
 }
 
 export async function deleteNotebook(notebookId: string): Promise<{

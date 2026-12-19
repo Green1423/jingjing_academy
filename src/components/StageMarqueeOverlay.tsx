@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { Loader2, Mic, Send, Square, X } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { startWavRecording } from '@/utils/audio';
@@ -36,8 +37,9 @@ export const StageMarqueeOverlay: React.FC<StageMarqueeOverlayProps> = ({
   onResolveCapture,
   onPinCreated,
 }) => {
-  const { marqueeMode, setMarqueeMode, askRegionAndPin, transcribeWav, showToast } =
-    useAcademyStore();
+  const { marqueeMode, setMarqueeMode, askRegionAndPin, transcribeWav, showToast } = useAcademyStore(
+    useShallow((s) => ({ marqueeMode: s.marqueeMode, setMarqueeMode: s.setMarqueeMode, askRegionAndPin: s.askRegionAndPin, transcribeWav: s.transcribeWav, showToast: s.showToast })),
+  );
 
   const [dragRect, setDragRect] = useState<MarqueeRect | null>(null);
   const [pendingAsk, setPendingAsk] = useState<ResolvedScreenshotAsk | null>(null);

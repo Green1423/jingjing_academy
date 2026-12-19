@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { ArrowLeft, BookX, CheckCircle2, FileCheck2, MessageSquare, Sparkles } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { InlineMath, MathMarkdown } from '@/components/MathMarkdown';
@@ -17,7 +18,9 @@ import type { ExamQuestion } from '@/types/models';
  * Follow-up always targets the paper's corresponding session when one exists.
  */
 export const WrongBookView: React.FC = () => {
-  const { doc, openNotebookHub, openExamBank, sendExamFollowUp } = useAcademyStore();
+  const { doc, openNotebookHub, openExamBank, sendExamFollowUp } = useAcademyStore(
+    useShallow((s) => ({ doc: s.doc, openNotebookHub: s.openNotebookHub, openExamBank: s.openExamBank, sendExamFollowUp: s.sendExamFollowUp })),
+  );
   const [busyQuestionKey, setBusyQuestionKey] = useState<string | null>(null);
   const groups = useMemo(() => collectWrongQuestionGroups(doc.examPapers), [doc.examPapers]);
   const total = groups.reduce((sum, group) => sum + group.questionIndexes.length, 0);

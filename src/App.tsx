@@ -1,20 +1,14 @@
 import React, { Suspense, lazy, useEffect, useRef } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { AlarmClock, Play, X } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { Sidebar } from '@/components/Sidebar';
 import { TopBar } from '@/components/TopBar';
 import { TelemetryBar } from '@/components/TelemetryBar';
 import { NotebookHubView } from '@/components/NotebookHubView';
-import { NewNotebookView } from '@/components/NewNotebookView';
 import { SessionView } from '@/components/SessionView';
-import { ExamBankView } from '@/components/ExamBankView';
-import { WrongBookView } from '@/components/WrongBookView';
-import { NoteEditorModal } from '@/components/NoteEditorModal';
-import { CreateResourceModal } from '@/components/CreateResourceModal';
-import { SocraticQuestionModal } from '@/components/SocraticQuestionModal';
 import { AppContextMenu } from '@/components/AppContextMenu';
 import { RetryBanner } from '@/components/RetryBanner';
-import { OnboardingTour } from '@/components/OnboardingTour';
 import { usePresence } from '@/utils/motion';
 import { isMainlineWithBranches } from '@/utils/mainlineHall';
 
@@ -24,10 +18,30 @@ const MaterialViewerModal = lazy(() =>
 const SettingsView = lazy(() =>
   import('@/components/SettingsView').then((m) => ({ default: m.SettingsView })),
 );
+const NewNotebookView = lazy(() =>
+  import('@/components/NewNotebookView').then((m) => ({ default: m.NewNotebookView })),
+);
+const ExamBankView = lazy(() =>
+  import('@/components/ExamBankView').then((m) => ({ default: m.ExamBankView })),
+);
+const WrongBookView = lazy(() =>
+  import('@/components/WrongBookView').then((m) => ({ default: m.WrongBookView })),
+);
+const NoteEditorModal = lazy(() =>
+  import('@/components/NoteEditorModal').then((m) => ({ default: m.NoteEditorModal })),
+);
+const CreateResourceModal = lazy(() =>
+  import('@/components/CreateResourceModal').then((m) => ({ default: m.CreateResourceModal })),
+);
+const SocraticQuestionModal = lazy(() =>
+  import('@/components/SocraticQuestionModal').then((m) => ({ default: m.SocraticQuestionModal })),
+);
+const OnboardingTour = lazy(() =>
+  import('@/components/OnboardingTour').then((m) => ({ default: m.OnboardingTour })),
+);
 
 export const App: React.FC = () => {
-  const {
-    bootstrap,
+  const { bootstrap,
     viewMode,
     activeSessionId,
     mainlineHallOpen,
@@ -36,8 +50,9 @@ export const App: React.FC = () => {
     dueSchedule,
     checkDueSchedules,
     triggerStudyScheduleNow,
-    dismissDueSchedule,
-  } = useAcademyStore();
+    dismissDueSchedule, } = useAcademyStore(
+    useShallow((s) => ({ bootstrap: s.bootstrap, viewMode: s.viewMode, activeSessionId: s.activeSessionId, mainlineHallOpen: s.mainlineHallOpen, doc: s.doc, toastMessage: s.toastMessage, dueSchedule: s.dueSchedule, checkDueSchedules: s.checkDueSchedules, triggerStudyScheduleNow: s.triggerStudyScheduleNow, dismissDueSchedule: s.dismissDueSchedule })),
+  );
   const toastPresence = usePresence(Boolean(toastMessage), 140);
   const lastToastRef = useRef<string | null>(null);
   if (toastMessage) lastToastRef.current = toastMessage;
@@ -83,17 +98,19 @@ export const App: React.FC = () => {
         <TopBar />
 
         <div key={viewMode} className="flex-1 flex min-h-0 overflow-hidden relative ui-view-enter">
-          {viewMode === 'new-notebook' ? (
-            <NewNotebookView />
-          ) : viewMode === 'hub' ? (
-            <NotebookHubView />
-          ) : viewMode === 'exam-bank' ? (
-            <ExamBankView />
-          ) : viewMode === 'wrong-book' ? (
-            <WrongBookView />
-          ) : (
-            <SessionView />
-          )}
+          <Suspense fallback={null}>
+            {viewMode === 'new-notebook' ? (
+              <NewNotebookView />
+            ) : viewMode === 'hub' ? (
+              <NotebookHubView />
+            ) : viewMode === 'exam-bank' ? (
+              <ExamBankView />
+            ) : viewMode === 'wrong-book' ? (
+              <WrongBookView />
+            ) : (
+              <SessionView />
+            )}
+          </Suspense>
         </div>
 
         {/* Flow-layout retry bar (never overlaps the composer) */}
@@ -104,12 +121,14 @@ export const App: React.FC = () => {
       </div>
 
       {/* Focused Modals & Context Menu (Heavy modals dynamically loaded via Suspense) */}
-      <NoteEditorModal />
-      <CreateResourceModal />
-      <SocraticQuestionModal />
       <Suspense fallback={null}>
+        <NoteEditorModal />
+        <CreateResourceModal />
+        <SocraticQuestionModal />
         <MaterialViewerModal />
         <SettingsView />
+        {/* First-launch whale-girl tour; loaded only after the app shell paints. */}
+        <OnboardingTour />
       </Suspense>
       <AppContextMenu />
 
@@ -172,8 +191,6 @@ export const App: React.FC = () => {
         )}
       </div>
 
-      {/* First-launch whale-girl tour; mounted globally so every restored view gets it. */}
-      <OnboardingTour />
     </div>
   );
 };

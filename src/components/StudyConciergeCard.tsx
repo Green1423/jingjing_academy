@@ -1,4 +1,5 @@
 import React from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { Bot, Cpu, FilePenLine, GraduationCap } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { InlineMath } from '@/components/MathMarkdown';
@@ -15,13 +16,13 @@ interface StudyConciergeCardProps {
  * 2. 「教务处」(concierge-academic): ALL interactive Hub planning, scheduling & teaching task dispatch
  */
 export const StudyConciergeCard: React.FC<StudyConciergeCardProps> = ({ onSelectSession }) => {
-  const {
-    doc,
+  const { doc,
     conciergeRunning,
     runningTurns,
     sendConciergePrompt,
-    openConciergeSession,
-  } = useAcademyStore();
+    openConciergeSession, } = useAcademyStore(
+    useShallow((s) => ({ doc: s.doc, conciergeRunning: s.conciergeRunning, runningTurns: s.runningTurns, sendConciergePrompt: s.sendConciergePrompt, openConciergeSession: s.openConciergeSession })),
+  );
 
   const conciergeSessions = doc.conciergeSessions ?? [];
   const activeCid = doc.activeConciergeSessionId ?? null;

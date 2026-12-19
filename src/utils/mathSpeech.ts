@@ -137,3 +137,23 @@ export function prepareFallbackSpeechText(raw: string): string {
     .replace(/\s+([，。；！？、])/g, '$1')
     .trim();
 }
+
+/**
+ * Last-resort guard around the deterministic speech rewrite. TTS preparation
+ * must never leave `isTtsSpeaking` stuck or fail the whole utterance because
+ * an unusual Markdown/LaTeX fragment tripped the richer verbalizer.
+ */
+export function safePrepareFallbackSpeechText(raw: string): string {
+  try {
+    const spoken = prepareFallbackSpeechText(raw);
+    if (spoken) return spoken;
+  } catch {
+    // Fall through to the deliberately tiny formatter below.
+  }
+  return raw
+    .replace(/\$\$([\s\S]*?)\$\$/g, (_, math) => ` ${String(math).replace(/\\[a-zA-Z]+|[{}^_$\\]/g, ' ')} `)
+    .replace(/\$([^$\n]+)\$/g, (_, math) => ` ${String(math).replace(/\\[a-zA-Z]+|[{}^_$\\]/g, ' ')} `)
+    .replace(/[`*_#>~]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}

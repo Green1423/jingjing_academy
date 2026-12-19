@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { ArrowDown } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import type { ComposerAttachment, StudySession } from '@/types/models';
@@ -30,8 +31,7 @@ import { copyTextToClipboard } from '@/utils/clipboard';
  *   lets AI launch only the needed single teaching stage during conversation).
  */
 export const NotebookHubView: React.FC = () => {
-  const {
-    doc,
+  const { doc,
     startNewSession,
     openCreateModal,
     openSession,
@@ -55,8 +55,9 @@ export const NotebookHubView: React.FC = () => {
     speakText,
     composerDraft,
     setComposerDraft,
-    exportNotebook,
-  } = useAcademyStore();
+    exportNotebook, } = useAcademyStore(
+    useShallow((s) => ({ doc: s.doc, startNewSession: s.startNewSession, openCreateModal: s.openCreateModal, openSession: s.openSession, renameSession: s.renameSession, deleteSession: s.deleteSession, addNotebookSource: s.addNotebookSource, uploadStudyFiles: s.uploadStudyFiles, openMaterialViewer: s.openMaterialViewer, deleteNotebookSource: s.deleteNotebookSource, conciergeRunning: s.conciergeRunning, runningTurns: s.runningTurns, sendConciergePrompt: s.sendConciergePrompt, startNewConciergeSession: s.startNewConciergeSession, triggerSystemConciergeSync: s.triggerSystemConciergeSync, deleteNotebook: s.deleteNotebook, stopGeneration: s.stopGeneration, addStudySchedule: s.addStudySchedule, toggleStudySchedule: s.toggleStudySchedule, deleteStudySchedule: s.deleteStudySchedule, triggerStudyScheduleNow: s.triggerStudyScheduleNow, speakText: s.speakText, composerDraft: s.composerDraft, setComposerDraft: s.setComposerDraft, exportNotebook: s.exportNotebook })),
+  );
 
   const promptInput = composerDraft;
   const [renamingSessionId, setRenamingSessionId] = useState<string | null>(null);

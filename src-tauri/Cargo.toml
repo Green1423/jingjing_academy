@@ -15,7 +15,7 @@ members = [
 resolver = "2"
 
 [workspace.package]
-version = "2.0.0-beta.14"
+version = "2.0.0-rc1"
 edition = "2021"
 license = "MIT"
 authors = ["JingJing Academy"]
@@ -104,3 +104,12 @@ kernel-vault.workspace = true
 kernel-export.workspace = true
 kernel-speech.workspace = true
 kernel-runtime.workspace = true
+
+# Release binaries ship to desktop and Android; shrink size and remove dead
+# cross-crate code without sacrificing runtime performance. Applied only to
+# release builds so developer iteration stays incremental.
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

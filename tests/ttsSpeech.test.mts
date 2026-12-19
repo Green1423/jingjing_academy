@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { latexMathToSpeech, prepareFallbackSpeechText } from '../src/utils/mathSpeech.ts';
+import { latexMathToSpeech, prepareFallbackSpeechText, safePrepareFallbackSpeechText } from '../src/utils/mathSpeech.ts';
 import { narrationBeatsFromFocus } from '../src/utils/narration.ts';
 
 test('TTS fallback verbalizes real LaTeX rather than replacing it with a placeholder', () => {
@@ -41,4 +41,13 @@ test('display lecture script and TTS read script are separate serializable field
   assert.equal(saved.focus.narrationBeats[0].bubble.includes('$A_{ij}'), true);
   assert.equal(saved.focus.narrationBeats[0].ttsScript.includes('$'), false);
   assert.notEqual(saved.focus.narrationBeats[0].bubble, saved.focus.narrationBeats[0].ttsScript);
+});
+
+test('safe TTS fallback always returns speakable non-placeholder text for hostile fragments', () => {
+  const odd = '求 $\\frac{$ 与 `$bad` 的值';
+  const spoken = safePrepareFallbackSpeechText(odd);
+  assert.equal(typeof spoken, 'string');
+  assert.ok(spoken.length > 0);
+  assert.ok(!spoken.includes('公式'));
+  assert.equal(safePrepareFallbackSpeechText('x^2').includes('公式'), false);
 });

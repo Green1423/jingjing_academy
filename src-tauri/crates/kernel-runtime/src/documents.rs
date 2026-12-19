@@ -11,7 +11,7 @@ impl AcademyRuntime {
         self.document.read().await.clone()
     }
 
-    pub async fn set_document(&self, mut doc: CanvasDocument) {
+    pub async fn set_document(&self, mut doc: CanvasDocument) -> Result<(), String> {
         // Switching the visible notebook/session (or saving one from another view) must
         // retire the global prompt/history state just like switch_notebook does, so an
         // in-flight background turn from the previous view can never write its history
@@ -30,7 +30,7 @@ impl AcademyRuntime {
         // document (and committed Step) backward. Monotonic saves per view prevent
         // stale whole-document writes from clobbering newer turn/prefetch state.
         if !view_changed && doc.revision < live_rev {
-            return;
+            return Ok(());
         }
         if view_changed {
             self.history_epoch.fetch_add(1, Ordering::SeqCst);
@@ -54,8 +54,17 @@ impl AcademyRuntime {
         migrate_legacy_step_histories(&mut doc);
         repair_duplicate_mindmap_ids(&mut doc);
         doc.sync_active_session_stage();
-        let _ = self.vault.save_notebook(&doc);
+        // File IO can take hundreds of milliseconds on Android flash. Run the
+        // atomic vault write off the async runtime, and propagate failures to
+        // the invoking command instead of silently pretending the save worked.
+        let vault = self.vault.clone();
+        let snapshot = doc.clone();
+        let saved = tokio::task::spawn_blocking(move || vault.save_notebook(&snapshot))
+            .await
+            .map_err(|e| format!("保存文档任务异常：{e}"))?;
+        saved.map_err(|e| format!("保存文档失败：{e}"))?;
         *self.document.write().await = doc;
+        Ok(())
     }
 
     pub async fn reset_conversation(&self) {

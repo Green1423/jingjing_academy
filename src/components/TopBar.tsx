@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import {
   ArrowLeft,
   Check,
@@ -52,8 +53,7 @@ function stageShortLabel(stage: StageKind): string {
  * (All stage tools such as 框选问 AI, 笔记卡, 纸纹, 讲解语音, 导出 live in each stage's toolbar.)
  */
 export const TopBar: React.FC = () => {
-  const {
-    viewMode,
+  const { viewMode,
     activeSessionId,
     mobileSessionPane,
     setMobileSessionPane,
@@ -77,8 +77,9 @@ export const TopBar: React.FC = () => {
     renameSession,
     openSession,
     mainlineHallOpen,
-    setMainlineHallOpen,
-  } = useAcademyStore();
+    setMainlineHallOpen, } = useAcademyStore(
+    useShallow((s) => ({ viewMode: s.viewMode, activeSessionId: s.activeSessionId, mobileSessionPane: s.mobileSessionPane, setMobileSessionPane: s.setMobileSessionPane, openNotebookHub: s.openNotebookHub, sidebarOpen: s.sidebarOpen, setSidebarOpen: s.setSidebarOpen, setSettingsOpen: s.setSettingsOpen, doc: s.doc, stepMode: s.stepMode, enterStepMode: s.enterStepMode, exitStepMode: s.exitStepMode, chatDrawerOpen: s.chatDrawerOpen, setChatDrawerOpen: s.setChatDrawerOpen, config: s.config, models: s.models, setModelAndEffort: s.setModelAndEffort, activeStepIndex: s.activeStepIndex, lessonCompleted: s.lessonCompleted, lessonNarrationPending: s.lessonNarrationPending, telemetry: s.telemetry, renameSession: s.renameSession, openSession: s.openSession, mainlineHallOpen: s.mainlineHallOpen, setMainlineHallOpen: s.setMainlineHallOpen })),
+  );
 
   const [renamingTitle, setRenamingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState('');

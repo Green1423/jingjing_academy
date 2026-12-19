@@ -1,4 +1,5 @@
 import React from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { BoxSelect, Download, MoreHorizontal, Volume2, VolumeX } from 'lucide-react';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import * as Popover from '@radix-ui/react-popover';
@@ -28,15 +29,15 @@ export const StageActionControls: React.FC<StageActionControlsProps> = ({
   collapsed = false,
   className = '',
 }) => {
-  const {
-    doc,
+  const { doc,
     marqueeMode,
     setMarqueeMode,
     setMobileSessionPane,
     speechConfig,
     updateSpeechConfigPartial,
-    showToast,
-  } = useAcademyStore();
+    showToast, } = useAcademyStore(
+    useShallow((s) => ({ doc: s.doc, marqueeMode: s.marqueeMode, setMarqueeMode: s.setMarqueeMode, setMobileSessionPane: s.setMobileSessionPane, speechConfig: s.speechConfig, updateSpeechConfigPartial: s.updateSpeechConfigPartial, showToast: s.showToast })),
+  );
 
   const handleExport = async (
     fmt: 'pptx' | 'xmind' | 'mm' | 'excalidraw' | 'svg' | 'mmd' | 'pdf',

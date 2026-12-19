@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { Check, HelpCircle, Maximize2, Send, Sparkles, X } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { InlineMath } from '@/components/MathMarkdown';
@@ -13,13 +14,13 @@ interface AskUserCardProps {
 }
 
 export const AskUserCard: React.FC<AskUserCardProps> = ({ variant }) => {
-  const {
-    pendingQuestion,
+  const { pendingQuestion,
     respondAskUser,
     config,
     socraticModalOpen,
-    setSocraticModalOpen,
-  } = useAcademyStore();
+    setSocraticModalOpen, } = useAcademyStore(
+    useShallow((s) => ({ pendingQuestion: s.pendingQuestion, respondAskUser: s.respondAskUser, config: s.config, socraticModalOpen: s.socraticModalOpen, setSocraticModalOpen: s.setSocraticModalOpen })),
+  );
   const [selected, setSelected] = useState<string[]>([]);
   const [customText, setCustomText] = useState('');
 

@@ -1,4 +1,5 @@
 import React, { useRef } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import type { FlashcardDeck } from '@/types/models';
 import { FlashcardAddDrawer } from './flashcard/FlashcardAddDrawer';
@@ -20,8 +21,7 @@ import { useQuickAddCard } from './flashcard/useQuickAddCard';
  * - Flip & Manage deck + SM-2 7-day Review Plan synced to Study Concierge.
  */
 export const FlashcardStageView: React.FC = () => {
-  const {
-    doc,
+  const { doc,
     activeSessionId,
     mutateDocument,
     sendPrompt,
@@ -29,8 +29,9 @@ export const FlashcardStageView: React.FC = () => {
     speakText,
     addStudySchedule,
     triggerSystemConciergeSync,
-    showToast,
-  } = useAcademyStore();
+    showToast, } = useAcademyStore(
+    useShallow((s) => ({ doc: s.doc, activeSessionId: s.activeSessionId, mutateDocument: s.mutateDocument, sendPrompt: s.sendPrompt, isRunning: s.isRunning, speakText: s.speakText, addStudySchedule: s.addStudySchedule, triggerSystemConciergeSync: s.triggerSystemConciergeSync, showToast: s.showToast })),
+  );
 
   const deck = doc.flashcardDeck ?? null;
   const cards = deck?.cards ?? [];

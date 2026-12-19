@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import {
   Award,
   Check,
@@ -66,14 +67,14 @@ function formatTimer(secs: number): string {
 }
 
 export const ExamStageView: React.FC<{ paperId: string }> = ({ paperId }) => {
-  const {
-    doc,
+  const { doc,
     mutateDocument,
     isRunning,
     triggerSystemConciergeSync,
     showToast,
-    sendExamFollowUp,
-  } = useAcademyStore();
+    sendExamFollowUp, } = useAcademyStore(
+    useShallow((s) => ({ doc: s.doc, mutateDocument: s.mutateDocument, isRunning: s.isRunning, triggerSystemConciergeSync: s.triggerSystemConciergeSync, showToast: s.showToast, sendExamFollowUp: s.sendExamFollowUp })),
+  );
 
   const paper = (doc.examPapers ?? []).find((item) => item.id === paperId) ?? null;
   const [activeIdx, setActiveIdx] = useState(0);

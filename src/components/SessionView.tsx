@@ -1,4 +1,5 @@
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import {
   ArrowDown,
   Check,
@@ -94,8 +95,7 @@ const EMPTY_CHAT_ITEMS: ChatDrawerItem[] = [];
  * OR on mobile when the user switches to the "对话" pane of an active session.
  */
 const InlineSessionChat: React.FC<{ activeStage: StageKind; hall?: boolean }> = ({ activeStage, hall = false }) => {
-  const {
-    chatItems,
+  const { chatItems,
     isRunning,
     isThinking,
     streamingAssistantId,
@@ -112,8 +112,9 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind; hall?: boolean }> = 
     activeSessionId,
     stepMode,
     activeStepIndex,
-    sendStepFollowup,
-  } = useAcademyStore();
+    sendStepFollowup, } = useAcademyStore(
+    useShallow((s) => ({ chatItems: s.chatItems, isRunning: s.isRunning, isThinking: s.isThinking, streamingAssistantId: s.streamingAssistantId, focusPose: s.focusPose, sendPrompt: s.sendPrompt, stopGeneration: s.stopGeneration, speakText: s.speakText, setMobileSessionPane: s.setMobileSessionPane, retryPrompt: s.retryPrompt, retryBusy: s.retryBusy, retryLastAction: s.retryLastAction, lessonNarrationPending: s.lessonNarrationPending, doc: s.doc, activeSessionId: s.activeSessionId, stepMode: s.stepMode, activeStepIndex: s.activeStepIndex, sendStepFollowup: s.sendStepFollowup })),
+  );
 
   const [input, setInput] = useState('');
   const [expandedReasoning, setExpandedReasoning] = useState<Record<string, boolean>>({});
@@ -611,15 +612,15 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind; hall?: boolean }> = 
  *   - Mobile: clean 1-tap toggle between full-screen Conversation and full-screen Stage.
  */
 export const SessionView: React.FC = () => {
-  const {
-    doc,
+  const { doc,
     activeSessionId,
     mobileSessionPane,
     stepMode,
     chatDrawerOpen,
     setChatDrawerOpen,
-    mainlineHallOpen,
-  } = useAcademyStore();
+    mainlineHallOpen, } = useAcademyStore(
+    useShallow((s) => ({ doc: s.doc, activeSessionId: s.activeSessionId, mobileSessionPane: s.mobileSessionPane, stepMode: s.stepMode, chatDrawerOpen: s.chatDrawerOpen, setChatDrawerOpen: s.setChatDrawerOpen, mainlineHallOpen: s.mainlineHallOpen })),
+  );
   const activeSession = (doc.sessions ?? []).find((s) => s.id === activeSessionId) ?? null;
   const activeStage: StageKind = activeSession?.activeStage ?? 'none';
   const activeStageFileId =

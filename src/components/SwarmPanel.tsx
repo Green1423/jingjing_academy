@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import {
   AlertCircle,
   CheckCircle2,
@@ -16,7 +17,9 @@ import { MathMarkdown } from '@/components/MathMarkdown';
  * Renders whenever the coordinator invokes `swarm_dispatch` to run parallel workers.
  */
 export const SwarmPanel: React.FC<{ compact?: boolean }> = ({ compact = false }) => {
-  const { activeSwarm, dismissSwarm } = useAcademyStore();
+  const { activeSwarm, dismissSwarm } = useAcademyStore(
+    useShallow((s) => ({ activeSwarm: s.activeSwarm, dismissSwarm: s.dismissSwarm })),
+  );
   const [expandedWorkerId, setExpandedWorkerId] = useState<string | null>(null);
 
   if (!activeSwarm) return null;

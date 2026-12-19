@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import type { MindmapNode } from '@/types/models';
 import { findNode, findParentId, updateNodeInTree } from './treeOperations';
@@ -17,12 +18,12 @@ export interface MindmapEditing {
  * tree-edit commands used by the canvas, inspector and keyboard shortcuts.
  */
 export function useMindmapEditing(root: MindmapNode): MindmapEditing {
-  const {
-    mutateDocument,
+  const { mutateDocument,
     addMindmapChild,
     selectedMindmapNodeId,
-    setSelectedMindmapNodeId,
-  } = useAcademyStore();
+    setSelectedMindmapNodeId, } = useAcademyStore(
+    useShallow((s) => ({ mutateDocument: s.mutateDocument, addMindmapChild: s.addMindmapChild, selectedMindmapNodeId: s.selectedMindmapNodeId, setSelectedMindmapNodeId: s.setSelectedMindmapNodeId })),
+  );
 
   const [selectedId, setSelectedIdState] = useState<string | null>(root.id);
   const setSelectedId = useCallback(

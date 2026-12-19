@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import * as Dialog from '@radix-ui/react-dialog';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import {
@@ -119,8 +120,7 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
   compact = false,
   rows = 2,
 }) => {
-  const {
-    doc,
+  const { doc,
     config,
     telemetry,
     pendingApproval,
@@ -132,8 +132,9 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
     setPermissionPreset,
     compactNow,
     transcribeWav,
-    showToast,
-  } = useAcademyStore();
+    showToast, } = useAcademyStore(
+    useShallow((s) => ({ doc: s.doc, config: s.config, telemetry: s.telemetry, pendingApproval: s.pendingApproval, pendingQuestion: s.pendingQuestion, viewMode: s.viewMode, activeSessionId: s.activeSessionId, mobileSessionPane: s.mobileSessionPane, mainlineHallOpen: s.mainlineHallOpen, setPermissionPreset: s.setPermissionPreset, compactNow: s.compactNow, transcribeWav: s.transcribeWav, showToast: s.showToast })),
+  );
 
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);

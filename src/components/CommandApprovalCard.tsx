@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { AlertTriangle, Check, Info, ShieldAlert, Terminal, X } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import type { ApprovalDecision, CommandRisk } from '@/types/models';
@@ -42,7 +43,9 @@ const RISK_META: Record<
 export const CommandApprovalCard: React.FC<CommandApprovalCardProps> = ({
   variant = 'composer',
 }) => {
-  const { pendingApproval, respondCommandApproval } = useAcademyStore();
+  const { pendingApproval, respondCommandApproval } = useAcademyStore(
+    useShallow((s) => ({ pendingApproval: s.pendingApproval, respondCommandApproval: s.respondCommandApproval })),
+  );
   const [rejectReason, setRejectReason] = useState('');
   const [responding, setResponding] = useState(false);
 

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import * as Dialog from '@radix-ui/react-dialog';
 import {
   Check,
@@ -34,8 +35,7 @@ import {
  * inspect the canvas, mindmap, slides, or PDF while composing their reasoning.
  */
 export const SocraticQuestionModal: React.FC = () => {
-  const {
-    pendingQuestion,
+  const { pendingQuestion,
     handoverActive,
     handoverTitle,
     handoverQuestions,
@@ -49,8 +49,9 @@ export const SocraticQuestionModal: React.FC = () => {
     sendPrompt,
     sendStepFollowup,
     stepMode,
-    activeStepIndex,
-  } = useAcademyStore();
+    activeStepIndex, } = useAcademyStore(
+    useShallow((s) => ({ pendingQuestion: s.pendingQuestion, handoverActive: s.handoverActive, handoverTitle: s.handoverTitle, handoverQuestions: s.handoverQuestions, focusBubble: s.focusBubble, config: s.config, activeSessionId: s.activeSessionId, isRunning: s.isRunning, socraticModalOpen: s.socraticModalOpen, setSocraticModalOpen: s.setSocraticModalOpen, respondAskUser: s.respondAskUser, sendPrompt: s.sendPrompt, sendStepFollowup: s.sendStepFollowup, stepMode: s.stepMode, activeStepIndex: s.activeStepIndex })),
+  );
 
   const isAskUser = Boolean(pendingQuestion);
   const isHandover = !isAskUser && (handoverActive || config.teachingMode === 'socratic-drill');

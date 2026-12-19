@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import * as Dialog from '@radix-ui/react-dialog';
 import type * as pdfjsLib from 'pdfjs-dist';
 import { getOrLoadPdfDocument } from '@/utils/pdfEngine';
@@ -51,13 +52,13 @@ import { FIXED_COLORS } from '@/theme/palette';
  *   auto-saved per notebook material!
  */
 export const MaterialViewerModal: React.FC = () => {
-  const {
-    doc,
+  const { doc,
     viewingMaterialId,
     closeMaterialViewer,
     startNewSession,
-    showToast,
-  } = useAcademyStore();
+    showToast, } = useAcademyStore(
+    useShallow((s) => ({ doc: s.doc, viewingMaterialId: s.viewingMaterialId, closeMaterialViewer: s.closeMaterialViewer, startNewSession: s.startNewSession, showToast: s.showToast })),
+  );
 
   const [payload, setPayload] = useState<MaterialViewPayload | null>(null);
   const [loading, setLoading] = useState(false);

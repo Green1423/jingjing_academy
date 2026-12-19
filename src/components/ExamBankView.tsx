@@ -1,4 +1,5 @@
 import React from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -28,14 +29,14 @@ function formatPaperTime(iso?: string | null): string {
  * the exam setter or a scheduled quiz lands here instead of the notebook stage.
  */
 export const ExamBankView: React.FC = () => {
-  const {
-    doc,
+  const { doc,
     selectedExamPaperId,
     openExamBank,
     openNotebookHub,
     openConciergeSession,
-    sendConciergePrompt,
-  } = useAcademyStore();
+    sendConciergePrompt, } = useAcademyStore(
+    useShallow((s) => ({ doc: s.doc, selectedExamPaperId: s.selectedExamPaperId, openExamBank: s.openExamBank, openNotebookHub: s.openNotebookHub, openConciergeSession: s.openConciergeSession, sendConciergePrompt: s.sendConciergePrompt })),
+  );
 
   const papers = sortExamPapers(doc.examPapers);
   const selectedId =

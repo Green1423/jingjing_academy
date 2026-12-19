@@ -1,4 +1,5 @@
 import React from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import * as Popover from '@radix-ui/react-popover';
 import { Check, ChevronDown, RefreshCw } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
@@ -28,15 +29,15 @@ export const ModelPickerPopover: React.FC<PickerProps> = ({
   side = 'top',
   triggerClassName,
 }) => {
-  const {
-    auth,
+  const { auth,
     customProviders,
     models,
     modelsRefreshing,
     refreshModels,
     config,
-    setModelAndEffort,
-  } = useAcademyStore();
+    setModelAndEffort, } = useAcademyStore(
+    useShallow((s) => ({ auth: s.auth, customProviders: s.customProviders, models: s.models, modelsRefreshing: s.modelsRefreshing, refreshModels: s.refreshModels, config: s.config, setModelAndEffort: s.setModelAndEffort })),
+  );
   const currentModel =
     models.find((m) => m.provider === config.provider && m.id === config.model) ?? models[0];
   const displayName = cleanModelDisplayName(currentModel, config.model);
@@ -157,7 +158,9 @@ export const EffortPickerPopover: React.FC<PickerProps> = ({
   side = 'top',
   triggerClassName,
 }) => {
-  const { models, config, setModelAndEffort } = useAcademyStore();
+  const { models, config, setModelAndEffort } = useAcademyStore(
+    useShallow((s) => ({ models: s.models, config: s.config, setModelAndEffort: s.setModelAndEffort })),
+  );
   const currentModel = models.find(
     (m) => m.provider === config.provider && m.id === config.model,
   );

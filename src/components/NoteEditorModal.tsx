@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import * as Dialog from '@radix-ui/react-dialog';
 import { CheckCircle2, Image as ImageIcon, Sparkles, Trash2, X } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
@@ -15,8 +16,9 @@ import {
  * Saves straight back into open Markdown (`cards/<id>.md`) via VaultStore.
  */
 export const NoteEditorModal: React.FC = () => {
-  const { editingCardId, setEditingCardId, doc, mutateDocument, toggleCardDigestion } =
-    useAcademyStore();
+  const { editingCardId, setEditingCardId, doc, mutateDocument, toggleCardDigestion } = useAcademyStore(
+    useShallow((s) => ({ editingCardId: s.editingCardId, setEditingCardId: s.setEditingCardId, doc: s.doc, mutateDocument: s.mutateDocument, toggleCardDigestion: s.toggleCardDigestion })),
+  );
 
   const card = doc.cards.find((c) => c.id === editingCardId);
   const [title, setTitle] = useState('');

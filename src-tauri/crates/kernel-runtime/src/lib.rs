@@ -500,7 +500,7 @@ mod tests {
 
         let vault = Arc::clone(&rt.vault);
         let mut doc = vault.create_notebook("epoch 测试").unwrap();
-        rt.set_document(doc.clone()).await; // placeholder -> notebook
+        rt.set_document(doc.clone()).await.unwrap(); // placeholder -> notebook
         let e1 = rt.history_epoch.load(Ordering::SeqCst);
         assert_eq!(e1, e0 + 1);
 
@@ -515,11 +515,11 @@ mod tests {
             updated_at: Utc::now(),
         });
         doc.active_session_id = Some("sess-epoch-1".into());
-        rt.set_document(doc.clone()).await; // session switched inside same notebook
+        rt.set_document(doc.clone()).await.unwrap(); // session switched inside same notebook
         let e2 = rt.history_epoch.load(Ordering::SeqCst);
         assert_eq!(e2, e1 + 1);
 
-        rt.set_document(doc).await; // same view again -> no bump
+        rt.set_document(doc).await.unwrap(); // same view again -> no bump
         assert_eq!(rt.history_epoch.load(Ordering::SeqCst), e2);
 
         let _ = std::fs::remove_dir_all(tmp);

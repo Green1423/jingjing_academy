@@ -13,7 +13,6 @@ import type {
   TurnImageInput,
 } from '@/types/models';
 import { autoLayoutCards, hasCardOverlaps } from '@/utils/canvasLayout';
-import { fulfillVisualInspectRequest } from '@/utils/visualRender';
 import { shouldUseSocraticModal } from '@/utils/socratic';
 import { normalizeMathBoard } from '@/utils/mathboard/spec';
 import { alignNarrationBeatTargets, narrationBeatsFromFocus, stripCompanionTags } from '@/utils/narration';
@@ -487,6 +486,70 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
 
     let thinkingStartedAt: number | null = null;
     let thinkingFinalized = false;
+    // SSE chunks arrive much faster than a display frame. Coalesce all text and
+    // reasoning deltas into at most one store projection per animation frame;
+    // every non-delta event and turn end flushes immediately to keep ordering.
+    let pendingReasoningDelta = '';
+    let pendingTextDelta = '';
+    let frameHandle: number | null = null;
+    const flushPendingDeltas = () => {
+      frameHandle = null;
+      const reasoning = pendingReasoningDelta;
+      const text = pendingTextDelta;
+      pendingReasoningDelta = '';
+      pendingTextDelta = '';
+      if (!reasoning && !text) return;
+      set((s) => {
+        const patched = patchOriginMessages(s, (msgs) =>
+          msgs.map((it) => {
+            if (it.id !== assistantId) return it;
+            let next = it;
+            if (reasoning) {
+              next = {
+                ...next,
+                reasoning: (next.reasoning ?? '') + reasoning,
+                timeline: appendTimelineDelta(next.timeline, 'reasoning', reasoning),
+              };
+            }
+            if (text) {
+              next = {
+                ...next,
+                text: next.text + text,
+                timeline: appendTimelineDelta(next.timeline, 'text', text),
+              };
+            }
+            return next;
+          }),
+        );
+        return {
+          ...patched,
+          ...(reasoning
+            ? { thinkingTurns: { ...s.thinkingTurns, [turnKey]: !text } }
+            : {}),
+          ...(text ? { thinkingTurns: { ...s.thinkingTurns, [turnKey]: false } } : {}),
+          ...(isViewingOrigin(s)
+            ? reasoning && !text
+              ? { isThinking: true, focusPose: 'thinking' as const }
+              : text
+                ? {
+                    isThinking: false,
+                    focusPose: s.focusPose === 'thinking' ? ('explaining' as const) : s.focusPose,
+                  }
+                : {}
+            : {}),
+        };
+      });
+    };
+    const schedulePendingDeltas = () => {
+      if (frameHandle !== null) return;
+      const run = () => {
+        frameHandle = null;
+        flushPendingDeltas();
+      };
+      frameHandle = typeof requestAnimationFrame === 'function'
+        ? requestAnimationFrame(run)
+        : (setTimeout(run, 16) as unknown as number);
+    };
     const finalizeThinkingIfNeeded = () => {
       if (thinkingStartedAt !== null && !thinkingFinalized) {
         thinkingFinalized = true;
@@ -569,6 +632,9 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
         isNextStep,
         branchStep,
         (ev: RuntimeEvent) => {
+          if (ev.type !== 'reasoning-delta' && ev.type !== 'text-delta') {
+            flushPendingDeltas();
+          }
           switch (ev.type) {
           case 'thinking-started':
             if (thinkingStartedAt === null) thinkingStartedAt = Date.now();
@@ -581,51 +647,13 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
           case 'reasoning-delta':
             if (thinkingStartedAt === null) thinkingStartedAt = Date.now();
             thinkingFinalized = false;
-            set((s) => {
-              const patched = patchOriginMessages(s, (msgs) =>
-                msgs.map((it) =>
-                  it.id === assistantId
-                    ? {
-                        ...it,
-                        reasoning: (it.reasoning ?? '') + ev.delta,
-                        timeline: appendTimelineDelta(it.timeline, 'reasoning', ev.delta),
-                      }
-                    : it,
-                ),
-              );
-              return {
-                ...patched,
-                thinkingTurns: { ...s.thinkingTurns, [turnKey]: true },
-                ...(isViewingOrigin(s) ? { isThinking: true, focusPose: 'thinking' } : {}),
-              };
-            });
+            pendingReasoningDelta += ev.delta;
+            schedulePendingDeltas();
             break;
           case 'text-delta':
             finalizeThinkingIfNeeded();
-            set((s) => {
-              const patched = patchOriginMessages(s, (msgs) =>
-                msgs.map((it) =>
-                  it.id === assistantId
-                    ? {
-                        ...it,
-                        text: it.text + ev.delta,
-                        timeline: appendTimelineDelta(it.timeline, 'text', ev.delta),
-                      }
-                    : it,
-                ),
-              );
-              const nextThinking = { ...s.thinkingTurns, [turnKey]: false };
-              return {
-                ...patched,
-                thinkingTurns: nextThinking,
-                ...(isViewingOrigin(s)
-                  ? {
-                      isThinking: false,
-                      focusPose: s.focusPose === 'thinking' ? 'explaining' : s.focusPose,
-                    }
-                  : {}),
-              };
-            });
+            pendingTextDelta += ev.delta;
+            schedulePendingDeltas();
             break;
           case 'tool-started': {
             finalizeThinkingIfNeeded();
@@ -1328,7 +1356,8 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
             });
             break;
           case 'visual-inspect-required': {
-            void fulfillVisualInspectRequest(ev.request)
+            void import('@/utils/visualRender')
+              .then(({ fulfillVisualInspectRequest }) => fulfillVisualInspectRequest(ev.request))
               .then((result) => api.resolveVisualInspect(ev.request.requestId, result))
               .catch((e) =>
                 api.resolveVisualInspect(ev.request.requestId, {

@@ -1,4 +1,5 @@
 import React from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { GitBranch, Plus } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { sessionTurnKey } from '@/store/documentHelpers';
@@ -10,16 +11,16 @@ import { classroomSessionIdOf, isStepBranchSession, stepBranchesFor } from '@/ut
  * mainline session is never edited by these chat turns.
  */
 export const StepBranchSwitcher: React.FC = () => {
-  const {
-    doc,
+  const { doc,
     activeSessionId,
     activeStepIndex,
     isRunning,
     isThinking,
     createStepBranch,
     switchStepBranch,
-    runningTurns,
-  } = useAcademyStore();
+    runningTurns, } = useAcademyStore(
+    useShallow((s) => ({ doc: s.doc, activeSessionId: s.activeSessionId, activeStepIndex: s.activeStepIndex, isRunning: s.isRunning, isThinking: s.isThinking, createStepBranch: s.createStepBranch, switchStepBranch: s.switchStepBranch, runningTurns: s.runningTurns })),
+  );
   const activeSession = (doc.sessions ?? []).find((session) => session.id === activeSessionId);
   if (!activeSession) return null;
   // Mainline and delegated teaching-task lessons are both real classrooms;

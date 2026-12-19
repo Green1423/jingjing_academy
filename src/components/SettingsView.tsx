@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { listen } from '@tauri-apps/api/event';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useAcademyStore } from '@/store/useAcademyStore';
@@ -16,8 +17,7 @@ import { StudyTab } from './settings/StudyTab';
 import type { SettingsTab } from './settings/types';
 
 export const SettingsView: React.FC = () => {
-  const {
-    settingsOpen,
+  const { settingsOpen,
     setSettingsOpen,
     auth,
     customProviders,
@@ -44,8 +44,9 @@ export const SettingsView: React.FC = () => {
     updateSpeechConfigPartial,
     clearSpeechCacheNow,
     speakText,
-    showToast,
-  } = useAcademyStore();
+    showToast, } = useAcademyStore(
+    useShallow((s) => ({ settingsOpen: s.settingsOpen, setSettingsOpen: s.setSettingsOpen, auth: s.auth, customProviders: s.customProviders, refreshAuth: s.refreshAuth, saveCustomProvider: s.saveCustomProvider, removeCustomProvider: s.removeCustomProvider, config: s.config, models: s.models, modelsRefreshing: s.modelsRefreshing, refreshModels: s.refreshModels, updateConfigPartial: s.updateConfigPartial, setModelAndEffort: s.setModelAndEffort, uiMode: s.uiMode, seedColor: s.seedColor, setTheme: s.setTheme, motionPreference: s.motionPreference, setMotionPreference: s.setMotionPreference, doc: s.doc, setPaperBackground: s.setPaperBackground, vaultPath: s.vaultPath, skills: s.skills, speechConfig: s.speechConfig, speechCacheStats: s.speechCacheStats, updateSpeechConfigPartial: s.updateSpeechConfigPartial, clearSpeechCacheNow: s.clearSpeechCacheNow, speakText: s.speakText, showToast: s.showToast })),
+  );
   const settingsPresence = usePresence(settingsOpen, 140);
 
   const [tab, setTab] = useState<SettingsTab>('model');

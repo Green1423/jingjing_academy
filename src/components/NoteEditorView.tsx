@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import {
   Bold,
   ChartColumnBig,
@@ -216,8 +217,7 @@ function ToolButton({
  * switching, restarts and notebook export.
  */
 export const NoteEditorView: React.FC = () => {
-  const {
-    doc,
+  const { doc,
     activeSessionId,
     updateSessionNote,
     openCreateModal,
@@ -225,8 +225,9 @@ export const NoteEditorView: React.FC = () => {
     showToast,
     speakText,
     stopSpeaking,
-    isTtsSpeaking,
-  } = useAcademyStore();
+    isTtsSpeaking, } = useAcademyStore(
+    useShallow((s) => ({ doc: s.doc, activeSessionId: s.activeSessionId, updateSessionNote: s.updateSessionNote, openCreateModal: s.openCreateModal, deleteSessionNote: s.deleteSessionNote, showToast: s.showToast, speakText: s.speakText, stopSpeaking: s.stopSpeaking, isTtsSpeaking: s.isTtsSpeaking })),
+  );
   const session = (doc.sessions ?? []).find((s) => s.id === activeSessionId) ?? null;
   const notes = doc.notes ?? [];
   const activeNote: MarkdownNote | null =

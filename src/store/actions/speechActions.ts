@@ -12,7 +12,7 @@ import {
   BoundedReadScriptCache,
   NARRATION_TTS_SEGMENT_MAX_CHARS,
   normalizeConvertedReadScript,
-  prepareFallbackSpeechText,
+  safePrepareFallbackSpeechText,
   type TtsScriptModelConfig,
   ttsScriptCacheKey,
 } from '@/utils/ttsReadScript';
@@ -283,7 +283,7 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
       // Browser preview has no background read-script model: synthesize the
       // deterministic spoken fallback per original page; display stays original.
       const speechPages = visiblePages.map((page) => ({
-        text: prepareFallbackSpeechText(page.text),
+        text: safePrepareFallbackSpeechText(page.text),
         targetCardId: page.targetCardId,
       }));
       return commit(visiblePages, speechPages, false, true);
@@ -300,7 +300,7 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
           };
         } catch {
           return {
-            text: prepareFallbackSpeechText(page.text),
+            text: safePrepareFallbackSpeechText(page.text),
             targetCardId: page.targetCardId,
             converted: false,
           };
@@ -357,7 +357,19 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
     const runId = ++speechRunGeneration;
     const isCurrent = () => runId === speechRunGeneration;
     set({ isTtsSpeaking: true });
-    const prepared = await get().prepareNarrationBeats(normalized);
+    let prepared: NarrationReadState | null = null;
+    try {
+      prepared = await get().prepareNarrationBeats(normalized);
+    } catch (error) {
+      if (isCurrent()) {
+        set({ isTtsSpeaking: false, ttsPlayback: null });
+        get().showToast(withRetryHint(`读稿准备失败，未开始朗读：${String(error)}`));
+        get().offerRetry('重试语音朗读（TTS）', async () => {
+          await get().speakNarration(normalized);
+        });
+      }
+      return false;
+    }
     if (!isCurrent() || !prepared) return false;
     const pages = prepared.pages;
     const speechPages =

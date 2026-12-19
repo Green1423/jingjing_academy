@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import '@xyflow/react/dist/style.css';
+import { useShallow } from 'zustand/react/shallow';
 import { Controls, ReactFlow, ReactFlowProvider, useReactFlow } from '@xyflow/react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { useReducedMotion } from '@/utils/motion';
@@ -13,8 +15,7 @@ import { useMindmapShortcuts } from './mindmap/useMindmapShortcuts';
 import type { MindmapLayoutDir } from './mindmap/types';
 
 const MindmapInner: React.FC = () => {
-  const {
-    doc,
+  const { doc,
     stepMode,
     isRunning,
     handoverActive,
@@ -31,8 +32,9 @@ const MindmapInner: React.FC = () => {
     deleteMindmapNode,
     deletePinTag,
     speakText,
-    setChatDrawerOpen,
-  } = useAcademyStore();
+    setChatDrawerOpen, } = useAcademyStore(
+    useShallow((s) => ({ doc: s.doc, stepMode: s.stepMode, isRunning: s.isRunning, handoverActive: s.handoverActive, pendingQuestion: s.pendingQuestion, focusTargetCardId: s.focusTargetCardId, focusPose: s.focusPose, focusBubble: s.focusBubble, isThinking: s.isThinking, docUndoStack: s.docUndoStack, docRedoStack: s.docRedoStack, mutateDocument: s.mutateDocument, undoDocument: s.undoDocument, redoDocument: s.redoDocument, deleteMindmapNode: s.deleteMindmapNode, deletePinTag: s.deletePinTag, speakText: s.speakText, setChatDrawerOpen: s.setChatDrawerOpen })),
+  );
 
   const {
     selectedId,

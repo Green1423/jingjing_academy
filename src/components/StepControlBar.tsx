@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import {
   ArrowLeft,
   ArrowRight,
@@ -51,8 +52,7 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
   onOpenExtension,
   onCloseExtension,
 }) => {
-  const {
-    viewMode,
+  const { viewMode,
     activeSessionId,
     stepMode,
     doc,
@@ -83,8 +83,9 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
     autoCompleteSteps,
     setAutoCompleteSteps,
     pendingQuestion,
-    pendingApproval,
-  } = useAcademyStore();
+    pendingApproval, } = useAcademyStore(
+    useShallow((s) => ({ viewMode: s.viewMode, activeSessionId: s.activeSessionId, stepMode: s.stepMode, doc: s.doc, config: s.config, activeStepIndex: s.activeStepIndex, isRunning: s.isRunning, isThinking: s.isThinking, handoverActive: s.handoverActive, handoverTitle: s.handoverTitle, handoverQuestions: s.handoverQuestions, socraticModalOpen: s.socraticModalOpen, setSocraticModalOpen: s.setSocraticModalOpen, focusBubble: s.focusBubble, sendPrompt: s.sendPrompt, stopGeneration: s.stopGeneration, lessonCompleted: s.lessonCompleted, lessonNarrationPending: s.lessonNarrationPending, lessonNextSuggestions: s.lessonNextSuggestions, exitStepMode: s.exitStepMode, stepCandidate: s.stepCandidate, sendStepFollowup: s.sendStepFollowup, speechConfig: s.speechConfig, updateSpeechConfigPartial: s.updateSpeechConfigPartial, isTtsSpeaking: s.isTtsSpeaking, autoAdvanceStep: s.autoAdvanceStep, setAutoAdvanceStep: s.setAutoAdvanceStep, autoAdvanceCountdownSec: s.autoAdvanceCountdownSec, autoCompleteSteps: s.autoCompleteSteps, setAutoCompleteSteps: s.setAutoCompleteSteps, pendingQuestion: s.pendingQuestion, pendingApproval: s.pendingApproval })),
+  );
 
   const [socraticAnswer, setSocraticAnswer] = useState('');
 

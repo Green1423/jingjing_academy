@@ -1,4 +1,5 @@
 import React, { useRef } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { RotateCw, X } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { usePresence } from '@/utils/motion';
@@ -8,15 +9,15 @@ import { usePresence } from '@/utils/motion';
  * so it never covers the composer. Hidden while a turn/speech is busy via disabled buttons.
  */
 export const RetryBanner: React.FC = () => {
-  const {
-    retryPrompt,
+  const { retryPrompt,
     retryBusy,
     isRunning,
     conciergeRunning,
     isTtsSpeaking,
     retryLastAction,
-    clearRetry,
-  } = useAcademyStore();
+    clearRetry, } = useAcademyStore(
+    useShallow((s) => ({ retryPrompt: s.retryPrompt, retryBusy: s.retryBusy, isRunning: s.isRunning, conciergeRunning: s.conciergeRunning, isTtsSpeaking: s.isTtsSpeaking, retryLastAction: s.retryLastAction, clearRetry: s.clearRetry })),
+  );
   const bannerPresence = usePresence(Boolean(retryPrompt), 160);
   const lastPromptRef = useRef(retryPrompt);
   if (retryPrompt) lastPromptRef.current = retryPrompt;

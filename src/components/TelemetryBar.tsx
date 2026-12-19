@@ -1,4 +1,5 @@
 import React from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { Database, Gauge } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { EFFORT_FULL_LABELS } from '@/components/ReasoningEffortSlider';
@@ -9,7 +10,9 @@ import { formatTokens } from '@/utils/format';
  * `1 轮 1 步 · 165 tok/s | 12.6K tok · 缓存命中 86% | ◔ 1% | DeepSeek-V4.1-Flash Max | 100%`
  */
 export const TelemetryBar: React.FC = () => {
-  const { telemetry, zoomPct, models } = useAcademyStore();
+  const { telemetry, zoomPct, models } = useAcademyStore(
+    useShallow((s) => ({ telemetry: s.telemetry, zoomPct: s.zoomPct, models: s.models })),
+  );
   const modelName =
     models.find((m) => m.provider === telemetry.provider && m.id === telemetry.model)?.name ??
     telemetry.model;

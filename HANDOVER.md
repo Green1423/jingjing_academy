@@ -1,12 +1,45 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：2.0.0-beta.14（Android versionCode 2001014；最新 §71：全域数学渲染、讲稿/读稿分字段落盘、数学感知 TTS 降级）
+> 当前版本：2.0.0-rc1（Android versionCode 2002001；最新 §72：性能/持久化/TTS 稳定加固与模块化定稿）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
 > 依据：源码通读 + 实际构建/自动化 + 本机 Pad 安装调试；旧版本限制为历史记录，当前端到端范围以各版本最新节为准。
 >
 > 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11–§30 与附录 B 为准。
+
+## 72. 2.0.0-rc1：发布候选性能、持久化与模块化（2026-12-20）
+
+### 72.1 已完成的高收益优化
+- 订阅治理：35 个 `useAcademyStore()` 全量解构改为 `useAcademyStore(useShallow(s => ({...显式字段})))`，`App`、流式会话、composer、TTS 控制/步骤自动控制器等不再因无关字段（输入、toast、诊断）全部重渲染。`useAppContextMenuController` 仍需整店读取（事件时一次性 getState 可后续优化，不在本轮阻塞项）。
+- 流式：`sendPromptAction` 的 `reasoning-delta/text-delta` 累积到同一帧一次 `set`；非 delta（工具/阶段/完成/错误）前、turn end、error 均先 flush，顺序不丢。无 `requestAnimationFrame` 环境支持 setTimeout。
+- 懒加载：`App` 的 7 个低频组件引用全部改 `lazy` + `Suspense fallback=null`；`visualRender.ts` 现在仅应用层轻壳：`slideInspectDom`、modern-screenshot、diagram hydration 在 capture 内动态 import，PDF engine 在 PDF 分支、`mathboardInspect` 在 math 分支、`d3-hierarchy` 在抽出 `utils/mindmapInspectRender.ts` 分支加载。视觉返图最终只由动态 `import('@/utils/visualRender')` 触发。
+- Markdown：`MathMarkdown` 使用 `React.memo`，直接 import `diagram/kinds` 避免 barrel 静态拖入 hydration；effect 先检查 `[data-jj-diagram], [data-jj-mathboard]`，无占位文本零重型工作，有占位才 dynamic import `diagram/hydration`；`InlineMath` memo 化，数学渲染缓存结果仍由 content/text 决定。
+- CSS：从 `styles/index.css` 删除全局 XYFlow 样式；只在 `CanvasWorkspace.tsx`、`MindmapView.tsx` import。
+- 保存：`src/api/documentSaveQueue.ts` 纯队列，`enqueue` 去抖40ms首次写；写盘期间新文档只替换 pending，旧调用者收到最终快照相同结果；所有等待者永不因写失败产生 unhandled rejection。`kernel.ts` `saveDocument` 返回 `Promise<boolean>`，`flushDocumentSaves()` 可强制等最后快照；`setSaveErrorListener` 由 `useAcademyStore.ts` 注册，5s 节流 toast。
+- Rust：`VaultStore #[derive(Clone)]`；`AcademyRuntime::set_document -> Result<(),String>`，`spawn_blocking` 执行文件写、成功后更新内存文档，失败不假装成功；`create_notebook/import_notebook_file` 同步文档错误也返回，`save_document` 直接 `?`。测试批量 `.await.unwrap()`。`[profile.release] opt-level=3, lto="thin", codegen-units=1, strip="symbols"`；`tokio full` 保留（避免跨 crate feature 回归）。
+- 拆分：`src-tauri/src/lib.rs` 抽出 `notebook_transfer_tests.rs`(452行)；`kernel-tools/src/lib.rs` 抽出 `tests.rs`(2629行，生产入口约670行)；`kernel-runtime/src/sessions.rs` 抽 `sessions_tests.rs`(860行)，`turn.rs` 抽 `turn_tests.rs`(105行)；`visualRender.ts` 抽 `mindmapInspectRender.ts`(217行) 与 `visualInspectText.ts`。更大算法文件（chartOptions/MathBoardView/engine）本轮未盲目拆函数闭包，留作后续渐进重构避免行为回归。
+- 未纳入 rc1 的低收益项：PNG→WebP立绘转换、katex字体子集裁剪、world.json 精度压缩、完整 ESLint/CI 工作流；不影响上述优化与发布。
+
+### 72.2 TTS 回归防护
+- 现有链路保持：`bubble` 显示讲稿；模型读稿与降级读稿只进 `speechPages/ttsScript`。`speakNarration` 在 `prepareNarrationBeats` 外 try/catch，异常时复位朗读状态、提示原因并调用 `offerRetry`（不遗留永久加载）；`safePrepareFallbackSpeechText` 捕获极端 Markdown/LaTeX 组合，最终最小清洗仍实际输出非空文本，不使用“公式”占位。
+- 未获得设备实际听感复现（release 包无调试socket，logcat无 TTS 错误）。因此本轮声称的是读稿准备异常路径/空态卡死防护与单元验证，不虚称已定位唯一真机根因。### 72.3 rc1 验证与六平台产物（2026-12-20）
+- 源码：`pnpm exec tsc --noEmit` exit0；`pnpm test` **50 passed / 0 failed**（新增 `documentSaveQueue.test.mts` 3 项、TTS 保底 1 项）；Rust `cargo +stable-x86_64-pc-windows-gnu test --workspace --locked` **195 passed / 0 failed / 2 ignored**，`cargo check --workspace --tests --locked` exit0。`git diff --check` 通过。
+- 前端构建（Android 构建内实际产物）：主入口 `dist/assets/index-B8f7quX4.js` **1,178.6 KB raw**（优化前实测 3,309.2 KB，下降约 **64.4%**）；`WorkerMessageHandler` 命中 **0**、`modern-screenshot` 命中 **0**；`pdfEngine` 成为 1,690.9 KB 独立懒加载 chunk；主 CSS `index-Bc0oJY3A.css` 190.1 KB（原 204.8 KB）。总 dist 仍约17.5 MB（多格式/平台资产未删，只是首屏不必解析）。
+- 六平台最终产物（`release/SHA256SUMS-2.0.0-rc1.txt`）：
+
+| 平台 | 文件 | 字节数 | SHA-256 |
+| --- | --- | ---: | --- |
+| Android arm64 | 鲸鲸大学堂_2.0.0-rc1_arm64.apk | 56,083,942 | `b53fcf2cbaf83e9bd9b85584f48ef8839adb12f97664e2ab8b08910e3a1578d6` |
+| Windows x64 portable | 鲸鲸大学堂_2.0.0-rc1_x64_portable.zip | 14,267,943 | `ad2f53222710070a5434852710596f472c837bbe1bec4ac5e54964ddaccbaf73` |
+| Windows ARM64 portable | 鲸鲸大学堂_2.0.0-rc1_arm64_portable.zip | 13,729,281 | `08dfdfe7a68285afddf6cf85be80b9f93a582d9668c8a30a46db0a9da2304771` |
+| Linux amd64 DEB | JingjingAcademy_2.0.0-rc1_amd64.deb | 16,086,552 | `827a6abde97b739dd8943754496f9fd063d1fa1240a48dd2012b676959a32b36` |
+| Linux arm64 DEB | JingjingAcademy_2.0.0-rc1_arm64.deb | 15,730,846 | `569255ae2daa575bcbdf90a03a3a258517d58010ecf1d7401ddc6ee731bd7473` |
+| Linux x86_64 RPM | JingjingAcademy-2.0.0-rc1-1.x86_64.rpm | 16,091,081 | `1574a2e5a3e8835571367f2e3e593dedf65e8c99150cc539dcaeecbc7d1124f4` |
+
+- 优化收益：Windows x64 zip 20,044,927→14,267,943 B（-28.8%）；Windows ARM64 zip 15,765,655→13,729,281 B（-12.9%）；Linux amd64 deb 18,760,870→16,086,552 B（-14.3%）；Android APK 85.7→56.1 MB（-34.6%，包含 strip/LTO 及本次前端拆包）。
+- 元数据校验：Windows 两 zip 均通过 Python zipfile.testzip、内含 `鲸鲸大学堂.exe` ProductVersion 均为 `2.0.0-rc1`；Linux DEB `dpkg-deb -f` 确认 Package/Version/Architecture 正确，RPM `rpm -qip` 确认 Version `2.0.0~rc1` / x86_64。Android `aapt2 dump badging` 确认 `versionName=2.0.0-rc1`、`versionCode=2002001`、arm64-v8a；已覆盖安装到 Pad 407a2949，dumpsys 确认版本/versionCode，冷启后 WebView 调试 socket=0、Gboard 默认。
+- 验证边界：Windows/Linux 只做构建、格式/元数据/校验和验证，未实机启动；Pad 完成 rc1 安装冷启与版本/IME/调试面核验，但未在 rc1 上进行真实模型生成、真实语音听感或自动播放实测，且本次 TTS 加固针对异常捕获/状态复位及保底读稿，不宣称已定位设备上的唯一听感根因。
 
 ## 71. 2.0.0-beta.14：全域 LaTeX 渲染、讲稿/读稿分字段落盘与 TTS 公式读法（2026-12-19）
 

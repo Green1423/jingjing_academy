@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { StickyNote } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import type { SlideBlock, SlideBlockContent } from '@/types/models';
@@ -49,8 +50,7 @@ import type { FlowchartNodeKind } from '@/utils/flowchartCatalog';
  * presentation overlay) and their hooks (`useSlide*`).
  */
 export const SlideEditorView: React.FC = () => {
-  const {
-    doc,
+  const { doc,
     stepMode,
     isRunning,
     focusTargetCardId,
@@ -67,8 +67,9 @@ export const SlideEditorView: React.FC = () => {
     selectedSlideBlockId,
     setSelectedSlideBlockId,
     speakText,
-    showToast,
-  } = useAcademyStore();
+    showToast, } = useAcademyStore(
+    useShallow((s) => ({ doc: s.doc, stepMode: s.stepMode, isRunning: s.isRunning, focusTargetCardId: s.focusTargetCardId, focusPose: s.focusPose, focusBubble: s.focusBubble, isThinking: s.isThinking, docUndoStack: s.docUndoStack, docRedoStack: s.docRedoStack, mutateDocument: s.mutateDocument, undoDocument: s.undoDocument, redoDocument: s.redoDocument, setChatDrawerOpen: s.setChatDrawerOpen, deletePinTag: s.deletePinTag, selectedSlideBlockId: s.selectedSlideBlockId, setSelectedSlideBlockId: s.setSelectedSlideBlockId, speakText: s.speakText, showToast: s.showToast })),
+  );
 
   const [frameIdx, setFrameIdx] = useState(0);
   const [selectedBlockId, setSelectedBlockIdState] = useState<string | null>(null);

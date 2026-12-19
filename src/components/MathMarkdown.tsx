@@ -1,11 +1,7 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import katex from 'katex';
 import { escapeHtml } from '@/utils/html';
-import {
-  diagramKindForFence,
-  diagramPlaceholderHtml,
-  hydrateDiagramBlocks,
-} from '@/utils/diagramRuntime';
+import { diagramKindForFence, diagramPlaceholderHtml } from '@/utils/diagram/kinds';
 import {
   hydrateMathBoardBlocks,
   isMathBoardFence,
@@ -47,15 +43,27 @@ export function renderKatex(expr: string, displayMode: boolean, fallback: string
 /**
  * Lightweight, zero-bloat Markdown + KaTeX + GFM Table renderer for Cards, Slides, and Chat Drawer.
  */
-export const MathMarkdown: React.FC<MathMarkdownProps> = ({ content, className = '' }) => {
+const MathMarkdownComponent: React.FC<MathMarkdownProps> = ({ content, className = '' }) => {
   const html = useMemo(() => renderMarkdownWithKatex(content ?? ''), [content]);
   const containerRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const container = containerRef.current;
-    if (!container) return undefined;
-    const disposeDiagrams = hydrateDiagramBlocks(container);
+    if (
+      !container ||
+      !container.querySelector('[data-jj-diagram], [data-jj-mathboard]')
+    ) {
+      return undefined;
+    }
     const disposeMathBoards = hydrateMathBoardBlocks(container);
+    let disposeDiagrams = () => {};
+    let cancelled = false;
+    // Plain prose/KaTeX never pays for loading Mermaid/ECharts hydration.
+    void import('@/utils/diagram/hydration').then(({ hydrateDiagramBlocks }) => {
+      if (cancelled) return;
+      disposeDiagrams = hydrateDiagramBlocks(container);
+    });
     return () => {
+      cancelled = true;
       disposeDiagrams();
       disposeMathBoards();
     };
@@ -68,12 +76,14 @@ export const MathMarkdown: React.FC<MathMarkdownProps> = ({ content, className =
     />
   );
 };
+MathMarkdownComponent.displayName = 'MathMarkdown';
+export const MathMarkdown = React.memo(MathMarkdownComponent);
 
 /**
  * Single-line / compact inline Markdown + KaTeX renderer for Companion bubbles,
  * Card titles, Mindmap nodes, Slide table cells/callouts, and Pin tags.
  */
-export const InlineMath: React.FC<InlineMathProps> = ({ text, className = '' }) => {
+const InlineMathComponent: React.FC<InlineMathProps> = ({ text, className = '' }) => {
   const html = useMemo(() => renderInline(text ?? ''), [text]);
   return (
     <span
@@ -82,6 +92,8 @@ export const InlineMath: React.FC<InlineMathProps> = ({ text, className = '' }) 
     />
   );
 };
+InlineMathComponent.displayName = 'InlineMath';
+export const InlineMath = React.memo(InlineMathComponent);
 
 function renderInline(line: string): string {
   const tokens: string[] = [];

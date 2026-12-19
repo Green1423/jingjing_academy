@@ -13,6 +13,7 @@ pub use samples::build_sample_transformer_notebook;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
+#[derive(Clone)]
 pub struct VaultStore {
     root: PathBuf,
 }

@@ -63,4 +63,8 @@ export function normalizeConvertedReadScript(text: string): string {
   return text.replace(/\s+/g, ' ').trim();
 }
 
-export { latexMathToSpeech, prepareFallbackSpeechText } from './mathSpeech';
+export {
+  latexMathToSpeech,
+  prepareFallbackSpeechText,
+  safePrepareFallbackSpeechText,
+} from './mathSpeech';

@@ -494,7 +494,7 @@ mod tests {
 
         // set_document view switching must keep the live session-state cache.
         let another = rt.vault.create_notebook("另一个").unwrap();
-        rt.set_document(another).await;
+        rt.set_document(another).await.unwrap();
         assert!(rt.session_states.read().await.contains_key(&key));
 
         // clear_session_state removes both cache and file for that one session.

@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import '@xyflow/react/dist/style.css';
+import { useShallow } from 'zustand/react/shallow';
 import { ChartColumnBig } from 'lucide-react';
 import {
   ReactFlow,
@@ -37,8 +39,7 @@ import type { InkToolConfig } from '@/components/InkAnnotationStudio';
 import type { ChartSpec } from '@/utils/chartTemplates';
 
 const CanvasInner: React.FC = () => {
-  const {
-    doc,
+  const { doc,
     activeSessionId,
     activeStepIndex,
     stepMode,
@@ -69,8 +70,9 @@ const CanvasInner: React.FC = () => {
     speakText,
     showToast,
     openCreateModal,
-    insertMathBoardReferenceIntoCurrentSession,
-  } = useAcademyStore();
+    insertMathBoardReferenceIntoCurrentSession, } = useAcademyStore(
+    useShallow((s) => ({ doc: s.doc, activeSessionId: s.activeSessionId, activeStepIndex: s.activeStepIndex, stepMode: s.stepMode, isRunning: s.isRunning, handoverActive: s.handoverActive, pendingQuestion: s.pendingQuestion, focusTargetCardId: s.focusTargetCardId, focusPose: s.focusPose, focusBubble: s.focusBubble, isThinking: s.isThinking, docUndoStack: s.docUndoStack, docRedoStack: s.docRedoStack, mutateDocument: s.mutateDocument, setPaperBackground: s.setPaperBackground, undoDocument: s.undoDocument, redoDocument: s.redoDocument, autoLayoutCanvas: s.autoLayoutCanvas, selectedCardId: s.selectedCardId, editingCardId: s.editingCardId, setSelectedCardId: s.setSelectedCardId, setEditingCardId: s.setEditingCardId, toggleCardDigestion: s.toggleCardDigestion, setActiveTab: s.setActiveTab, setChatDrawerOpen: s.setChatDrawerOpen, setZoomPct: s.setZoomPct, deletePinTag: s.deletePinTag, convertPinToNoteCard: s.convertPinToNoteCard, speakText: s.speakText, showToast: s.showToast, openCreateModal: s.openCreateModal, insertMathBoardReferenceIntoCurrentSession: s.insertMathBoardReferenceIntoCurrentSession })),
+  );
   const freshCardIds = useFreshIds(doc.cards.map((card) => card.id));
 
   const { setCenter, fitView, screenToFlowPosition } = useReactFlow();

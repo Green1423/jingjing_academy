@@ -1,6 +1,5 @@
 @import "tailwindcss";
 @import "katex/dist/katex.min.css";
-@import "@xyflow/react/dist/style.css";
 
 /*
  * Design tokens (single source of truth for the frontend).

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { estimateNarrationMs } from '@/utils/audio';
 import { slideReadiness } from '@/utils/slideReadiness';
@@ -34,8 +35,7 @@ import { isStepBranchSession } from '@/utils/sessionBranches';
  *    finishes without producing a new Step (so errors can never cause an infinite retry loop).
  */
 export const StepAutoController: React.FC = () => {
-  const {
-    viewMode,
+  const { viewMode,
     activeSessionId,
     stepMode,
     isRunning,
@@ -54,8 +54,9 @@ export const StepAutoController: React.FC = () => {
     lessonNarrationPending,
     doc,
     speakNarration,
-    setAutoAdvanceCountdownSec,
-  } = useAcademyStore();
+    setAutoAdvanceCountdownSec, } = useAcademyStore(
+    useShallow((s) => ({ viewMode: s.viewMode, activeSessionId: s.activeSessionId, stepMode: s.stepMode, isRunning: s.isRunning, isThinking: s.isThinking, activeStepIndex: s.activeStepIndex, focusBubble: s.focusBubble, handoverActive: s.handoverActive, lessonCompleted: s.lessonCompleted, pendingQuestion: s.pendingQuestion, pendingApproval: s.pendingApproval, prefetchHold: s.prefetchHold, focusBeats: s.focusBeats, speechConfig: s.speechConfig, autoAdvanceStep: s.autoAdvanceStep, autoCompleteSteps: s.autoCompleteSteps, lessonNarrationPending: s.lessonNarrationPending, doc: s.doc, speakNarration: s.speakNarration, setAutoAdvanceCountdownSec: s.setAutoAdvanceCountdownSec })),
+  );
   const activeSessionIsBranch = isStepBranchSession(
     (doc.sessions ?? []).find((session) => session.id === activeSessionId),
   );

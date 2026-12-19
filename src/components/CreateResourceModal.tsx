@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import {
   ArrowLeft,
   Camera,
@@ -33,8 +34,7 @@ const PAPER_OPTIONS: { id: PaperPattern; label: string }[] = [
 ];
 
 export const CreateResourceModal: React.FC = () => {
-  const {
-    createModalOpen,
+  const { createModalOpen,
     createModalTab,
     createModalScope,
     closeCreateModal,
@@ -47,8 +47,9 @@ export const CreateResourceModal: React.FC = () => {
     addNotebookSource,
     openMaterialViewer,
     createNotesFromPhotos,
-    showToast,
-  } = useAcademyStore();
+    showToast, } = useAcademyStore(
+    useShallow((s) => ({ createModalOpen: s.createModalOpen, createModalTab: s.createModalTab, createModalScope: s.createModalScope, closeCreateModal: s.closeCreateModal, doc: s.doc, createBlankCanvasSession: s.createBlankCanvasSession, createMathBoardSession: s.createMathBoardSession, createSessionFile: s.createSessionFile, createSessionNote: s.createSessionNote, importNativeStudyFiles: s.importNativeStudyFiles, addNotebookSource: s.addNotebookSource, openMaterialViewer: s.openMaterialViewer, createNotesFromPhotos: s.createNotesFromPhotos, showToast: s.showToast })),
+  );
 
   const [tab, setTab] = useState<ModalTab>('menu');
   const [title, setTitle] = useState('');

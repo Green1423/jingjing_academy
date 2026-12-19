@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import {
   ArrowDown,
   Check,
@@ -30,8 +31,7 @@ const EMPTY_CHAT_ITEMS: ChatDrawerItem[] = [];
  * users can slide it open anytime to read full reasoning chains, tool logs, or branch Q&A.
  */
 export const ChatDrawer: React.FC = () => {
-  const {
-    chatDrawerOpen,
+  const { chatDrawerOpen,
     setChatDrawerOpen,
     chatItems,
     isRunning,
@@ -48,8 +48,9 @@ export const ChatDrawer: React.FC = () => {
     activeSessionId,
     lessonNarrationPending,
     sendStepFollowup,
-    doc,
-  } = useAcademyStore();
+    doc, } = useAcademyStore(
+    useShallow((s) => ({ chatDrawerOpen: s.chatDrawerOpen, setChatDrawerOpen: s.setChatDrawerOpen, chatItems: s.chatItems, isRunning: s.isRunning, isThinking: s.isThinking, streamingAssistantId: s.streamingAssistantId, sendPrompt: s.sendPrompt, stopGeneration: s.stopGeneration, compactNow: s.compactNow, stepMode: s.stepMode, activeStepIndex: s.activeStepIndex, retryPrompt: s.retryPrompt, retryBusy: s.retryBusy, retryLastAction: s.retryLastAction, activeSessionId: s.activeSessionId, lessonNarrationPending: s.lessonNarrationPending, sendStepFollowup: s.sendStepFollowup, doc: s.doc })),
+  );
   const drawerPresence = usePresence(chatDrawerOpen, 160);
 
   const [input, setInput] = useState('');

@@ -1,6 +1,16 @@
-# 鲸鲸大学堂（Jingjing Academy）2.0.0-beta.14
+# 鲸鲸大学堂（Jingjing Academy）2.0.0-rc1
 
 AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel + Material Design 3。支持笔记本/资料精读、自由画布、思维导图、数学画板（2D JSXGraph + 3D SVG）、Slide 分镜、闪卡、Step 单步讲解与小鲸鱼助教语音。
+
+## 2.0.0-rc1 性能、可靠性与模块化定稿（2026-12-20）
+
+本版以 `2.0.0-beta.14` 为基线，按 `OPTIMIZATION_SUGGESTIONS.md` 的高收益项完成发布候选优化；功能与文档数据格式保持向后兼容。
+
+- **首屏减重**：`visualRender` 不再被 store 静态引入，仅真实 `visual-inspect-required` 时动态加载；pdf.js worker/PDF 渲染、modern-screenshot、导图返图（独立 `mindmapInspectRender.ts`）与数学画板返图按需拆包。`App.tsx` 低频视图/弹层（错题本、题库、新建笔记本、笔记编辑、资源创建、苏格拉底弹窗、首次引导）全部 `React.lazy`；XYFlow CSS 仅在画布/导图视图加载。
+- **渲染与状态**：35 个组件/编辑钩子的整店订阅改为 `useShallow` 显式字段选择器；`MathMarkdown`/`InlineMath` 记忆化，普通正文不再执行图表/画板 hydration，出现占位块才异步加载重型运行时；流式正文与推理 delta 用 `requestAnimationFrame` 合批，工具事件/回合结束立即 flush。
+- **文档持久化**：前端 `documentSaveQueue` 实现 40ms 合并 + in-flight 期间 latest-wins，避免每个 token/编辑都全量写盘；失败不再吞掉，经 `setSaveErrorListener` 统一提示用户并保留内存修改。Rust `set_document` 将 `VaultStore::save_notebook` 放入 `spawn_blocking` 并返回错误给 Tauri 命令；VaultStore 可克隆用于阻塞任务。
+- **发布构建**：`[profile.release]` 启用 thin LTO、单 codegen unit、strip symbols；`package.json` 增加 `typecheck` 与 `verify`。`kernel-tools` 内联测试抽出为 `src/tests.rs`，`kernel-runtime` 的 session/turn 测试抽出为独立模块，Tauri 中转测试抽出为 `notebook_transfer_tests.rs`，生产源码外壳显著缩小。
+- **TTS 稳定性加固**：读稿 fallback 增加不可抛出的 `safePrepareFallbackSpeechText`；`speakNarration` 在读稿准备阶段捕获异常、复位 `isTtsSpeaking/ttsPlayback`、提示并挂接单次重试，不再因异常读稿卡死在“正在朗读”。仍坚持讲稿 `bubble` 与纯朗读 `ttsScript` 分字段保存，正常优先隔离模型、降级实际口语化公式。新增队列与保底回归，最终 `pnpm test` **50/50**，`tsc`/`cargo check --workspace --tests` 通过。
 
 ## 2.0.0-beta.14 全域数学渲染、讲稿/读稿分字段落盘与数学 TTS 降级（2026-12-19）
 
