@@ -110,7 +110,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "canvas_upsert_card".into(),
-                description: "在自由画布上创建或更新一张笔记卡（note 普通笔记；clip 摘录与 live 自测都是笔记卡的子卡类型，仍沿用兼容 kind，不另设独立创建入口）/mindmap/slide-stage。每个 Step 围绕一个知识组可新建 1~6 张短而聚焦的卡片，内容长就拆成多张（每次用不同 id）；全部写完并逐张用 stage_point_and_say 讲完，最后只调用一次 commit_step，合并为同一个 Step。传已有 id 是更新，不占新增名额。`markdown` 支持完整 Markdown 与 `$LaTeX$` 公式，并可内嵌 ```flowchart（Mermaid 流程图）或 ```chart（JSON 图表）围栏块直接渲染图形。".into(),
+                description: "在自由画布上创建或更新一张知识卡（note 普通笔记；clip 摘录与 live 自测都是笔记卡的子卡类型，仍沿用兼容 kind，不另设独立创建入口）/mindmap/slide-stage。每个 Step 围绕一个知识组可新建 1~6 张短而聚焦的卡片，内容长就拆成多张（每次用不同 id）。**连线是知识卡创建的必需部分**：每张新建卡（除空白画布的第一张根卡外）都必须在同一次调用传 `connectFrom=已存在的源卡id`（建议同时传 `linkLabel` 简述关系），自动生成 source→新卡 的边；如需其他方向/多条关系再用 `canvas_connect` 补边。只在更新标题/正文时省略 connectFrom。全部卡都连接并用 stage_point_and_say 逐张讲完后，只调用一次 commit_step；任何新卡仍孤立会被【知识卡连线护栏】拒绝提交。传已有 id 是更新，不占新增名额。`markdown` 支持完整 Markdown 与 `$LaTeX$` 公式，并可内嵌 ```flowchart（Mermaid 流程图）或 ```chart（JSON 图表）围栏块直接渲染图形。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
@@ -120,7 +120,9 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
                         "markdown": { "type": "string", "description": format!("卡片正文，支持 Markdown、$行内$ 与 $$块级$$。{DIAGRAM_GUIDE}") },
                         "x": { "type": "number" },
                         "y": { "type": "number" },
-                        "stepBadge": { "type": "integer" }
+                        "stepBadge": { "type": "integer" },
+                        "connectFrom": { "type": "string", "description": "必填（新建卡且画布已有卡时）：已存在的源卡 id。写卡的同时原子创建 source→本卡 的有向边；源卡不存在则整次写入被拒绝，不消耗卡片额度。更新已有卡时可省略。" },
+                        "linkLabel": { "type": "string", "description": "可选：与 connectFrom 同时使用，写在这条关系边上的简短推演关系（如“由定义推出”“特例”“逆否”）。" }
                     },
                     "required": ["id", "title", "markdown"]
                 }),
@@ -152,7 +154,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "canvas_connect".into(),
-                description: "在画布两张卡片之间绘制有向推演连线。".into(),
+                description: "在画布两张已存在知识卡之间绘制/更新有向推演连线 source→target。每张新知识卡都必须至少接入一条边；创建时若漏传 canvas_upsert_card.connectFrom，请在 commit_step 前调用本工具补齐（按讲解顺序连接，可用 label 写明关系，分支卡连到它依据的卡）。source=target 或任一端不存在时拒绝且不写边；commit_step 的【知识卡连线护栏】会列出仍未连接的新卡。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {

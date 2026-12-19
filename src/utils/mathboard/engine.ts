@@ -7,6 +7,7 @@
  * or other main-bundle modules.
  */
 import * as JXG from 'jsxgraph';
+import katex from 'katex';
 import type {
   MathBoardCircle,
   MathBoardFunction,
@@ -38,6 +39,7 @@ import {
 } from './snap';
 import {
   MIN_ZOOM_SPAN,
+  commonGridTickDistance,
   fitViewportToAspect,
   isFreeDraggablePoint,
   sameRanges,
@@ -48,10 +50,21 @@ import {
   type JxgElement,
 } from './engineHelpers';
 import {
+  MATHBOARD_KATEX_MACROS,
+  katexLabelAttributes,
+  katexSourceForLabel,
+  renderedLabelName,
+} from './labels';
+import {
   registerMathBoardEngineFactory,
   renderSvgToPngDataUrl,
   serializeBoardSvg,
 } from './exportBoard';
+
+// JSXGraph's built-in HTML label renderer calls the global `katex.render`.
+// The app bundles KaTeX (already used by Markdown/chat) instead of a CDN;
+// exposing that same constructor lets Labels render real TeX under CSP.
+(globalThis as unknown as { katex?: unknown }).katex = katex;
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -161,6 +174,7 @@ export class MathBoardEngine implements MathBoardHandle {
   } | null = null;
   private warnings: MathBoardWarning[] = [];
   private lastAppliedViewport: MathBoardViewport | null = null;
+  private gridTickDistance = 1;
   private applyingBounds = false;
   private destroyed = false;
   private dragDirty = new Set<string>();
@@ -954,11 +968,25 @@ export class MathBoardEngine implements MathBoardHandle {
     this.lastAppliedViewport = { ...vp };
     const { showGrid, showAxes } = this.spec.viewport;
     const theme = this.theme;
+    const gridTickDistance = commonGridTickDistance(
+      vp,
+      this.boardEl.clientWidth,
+      this.boardEl.clientHeight,
+    );
+    this.gridTickDistance = gridTickDistance;
     const axisStyle = {
       strokeColor: theme.axis,
       strokeWidth: 1,
       highlight: false,
-      ticks: { strokeColor: theme.axis, label: { strokeColor: theme.muted, fontSize: 11 } },
+      ticks: {
+        strokeColor: theme.axis,
+        // Both axes share one world-space interval; automatic per-axis tick
+        // selection produces rectangular grid cells on wide/short boards.
+        ticksDistance: gridTickDistance,
+        insertTicks: false,
+        minorTicks: 0,
+        label: { strokeColor: theme.muted, fontSize: 11 },
+      },
     };
     let board: JxgBoard = null;
     try {
@@ -1038,6 +1066,7 @@ export class MathBoardEngine implements MathBoardHandle {
 
   private pointAttrs(obj: MathBoardObject, color: string, draggable: boolean): Record<string, unknown> {
     const label = obj.label?.trim() || '';
+    const renderedName = renderedLabelName(label);
     return {
       size: 4,
       fillColor: color,
@@ -1046,9 +1075,16 @@ export class MathBoardEngine implements MathBoardHandle {
       highlightFillColor: color,
       highlightStrokeColor: this.theme.background,
       highlightStrokeWidth: 2.5,
-      name: label,
+      name: renderedName,
       withLabel: Boolean(label),
-      label: { fontSize: 13, strokeColor: this.theme.text, highlightStrokeColor: this.theme.text, offset: [8, 8], ...(obj.label ? { position: 'rt' } : {}) },
+      label: {
+        fontSize: 13,
+        strokeColor: this.theme.text,
+        highlightStrokeColor: this.theme.text,
+        offset: [8, 8],
+        ...(obj.label ? { position: 'rt' } : {}),
+        ...katexLabelAttributes(label),
+      },
       showInfobox: false,
       fixed: !draggable,
       visible: obj.hidden !== true,
@@ -1058,6 +1094,7 @@ export class MathBoardEngine implements MathBoardHandle {
 
   private lineAttrs(obj: MathBoardObject, color: string, defaultWidth = 2.5): Record<string, unknown> {
     const label = obj.label?.trim() || '';
+    const renderedName = renderedLabelName(label);
     const strokeWidth = 'strokeWidth' in obj && typeof obj.strokeWidth === 'number' ? obj.strokeWidth : defaultWidth;
     const dashed = 'dashed' in obj && obj.dashed === true;
     return {
@@ -1067,9 +1104,14 @@ export class MathBoardEngine implements MathBoardHandle {
       highlightStrokeWidth: strokeWidth + 1,
       dash: dashed ? 2 : 0,
       fixed: true,
-      name: label,
+      name: renderedName,
       withLabel: Boolean(label),
-      label: { fontSize: 13, strokeColor: this.theme.text, highlightStrokeColor: this.theme.text },
+      label: {
+        fontSize: 13,
+        strokeColor: this.theme.text,
+        highlightStrokeColor: this.theme.text,
+        ...katexLabelAttributes(label),
+      },
       showInfobox: false,
       visible: obj.hidden !== true,
       highlight: this.interactive && this.tool === 'select',
@@ -1448,14 +1490,18 @@ export class MathBoardEngine implements MathBoardHandle {
     this.elements.set(obj.id, el);
     this.maybeOnSelect(el, obj.id);
     if (obj.label && obj.hidden !== true) {
-      this.addValueText(obj.id, () => obj.label ?? '', () => v.X() + 0.35, () => v.Y() + 0.65, this.theme.text, false);
+      const angleLabel = obj.label;
+      const texLabel = katexSourceForLabel(angleLabel);
+      this.addValueText(obj.id, () => texLabel ?? angleLabel, () => v.X() + 0.35, () => v.Y() + 0.65, this.theme.text, false, texLabel !== null);
     }
   }
 
   private buildMeasure(obj: MathBoardMeasure, color: string): void {
     const board = this.board;
     const label = obj.label?.trim();
-    const choose = (prefix: string) => (label ? label : prefix);
+    const texLabel = katexSourceForLabel(label);
+    const katexEnabled = texLabel !== null;
+    const choose = (prefix: string) => (katexEnabled ? texLabel : label ? label : prefix);
     let textFn: () => string;
     let posX: () => number;
     let posY: () => number;
@@ -1477,7 +1523,7 @@ export class MathBoardEngine implements MathBoardHandle {
       } else if (obj.metric === 'slope') {
         textFn = () => {
           const dx = b.X() - a.X();
-          if (Math.abs(dx) < 1e-9) return `${choose('k')} 不存在`;
+          if (Math.abs(dx) < 1e-9) return katexEnabled ? `${choose('k')} \\text{ 不存在}` : `${choose('k')} 不存在`;
           return `${choose('k')} = ${formatMathNumber((b.Y() - a.Y()) / dx)}`;
         };
         posX = () => (a.X() + b.X()) / 2;
@@ -1499,12 +1545,13 @@ export class MathBoardEngine implements MathBoardHandle {
       showInfobox: false,
       visible: obj.hidden !== true,
       cssClass: 'mb-measure-label',
+      ...(katexEnabled ? { display: 'html', useKatex: true, parse: false, katexMacros: MATHBOARD_KATEX_MACROS } : {}),
     });
     this.elements.set(obj.id, el);
     this.maybeOnSelect(el, obj.id);
   }
 
-  private addValueText(id: string, textFn: () => string, x: () => number, y: () => number, color: string, register: boolean): void {
+  private addValueText(id: string, textFn: () => string, x: () => number, y: () => number, color: string, register: boolean, katexText = false): void {
     try {
       const el = this.board.create('text', [x, y, textFn], {
         fontSize: 12,
@@ -1514,6 +1561,7 @@ export class MathBoardEngine implements MathBoardHandle {
         showInfobox: false,
         visible: true,
         cssClass: 'mb-measure-label',
+        ...(katexText ? { display: 'html', useKatex: true, parse: false, katexMacros: MATHBOARD_KATEX_MACROS } : {}),
       });
       if (register && !this.elements.has(id)) this.elements.set(id, el);
     } catch { /* ignore decorative label failure */ }
@@ -1667,11 +1715,29 @@ export class MathBoardEngine implements MathBoardHandle {
     // keepaspectratio=true keeps unitX == unitY after zoom bounds or a
       // sidebar/aspect change instead of letting JSXGraph stretch one axis.
       this.board.setBoundingBox([vp.xMin, vp.yMax, vp.xMax, vp.yMin], true);
+      this.syncGridTickDistance(vp);
       this.board.update?.();
     } catch { /* ignore */ } finally {
       this.applyingBounds = false;
     }
     this.lastAppliedViewport = viewportFromBoard(this.board, vp);
+  }
+
+  /** Keep one shared nice tick interval so rendered grid cells stay square after resizing/zoom. */
+  private syncGridTickDistance(vp: MathBoardViewport): void {
+    if (!this.board) return;
+    const next = commonGridTickDistance(vp, this.boardEl.clientWidth, this.boardEl.clientHeight);
+    if (Math.abs(next - this.gridTickDistance) <= Math.max(1e-12, this.gridTickDistance * 1e-9)) return;
+    this.gridTickDistance = next;
+    for (const key of ['x', 'y'] as const) {
+      try {
+        (this.board as any).defaultAxes?.[key]?.defaultTicks?.setAttribute?.({
+          ticksDistance: next,
+          insertTicks: false,
+          minorTicks: 0,
+        });
+      } catch { /* ticks are optional decorations; geometry remains square */ }
+    }
   }
 
   private applySpecViewport(force = false): void {

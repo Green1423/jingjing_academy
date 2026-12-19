@@ -1,12 +1,52 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：2.0.0-alpha.6（package.json / src/constants/version.ts / tauri.conf.json / Cargo workspace / Cargo.lock / Android versionName 2.0.0-alpha.6 / versionCode 2000006 一致；最新 §55：学习会话主线—支线教学任务分工、完整课程安排＋单项任务发送到新支线制作、主线对应消息后的进入按钮）
-> 生成日期：2026-12-15；最近更新：2026-12-19（§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4 数学图像插入与语义动作边界；§52 alpha.3 完成态继续延伸；§51 alpha.1 动效与多文件；§50 及以下保留历史基线）
+> 当前版本：2.0.0-alpha.7（package.json / src/constants/version.ts / tauri.conf.json / Cargo workspace / Cargo.lock / Android versionName 2.0.0-alpha.7 / versionCode 2000007 一致；最新 §56：侧栏标题不可选、数学画板等距方格/默认收起/标签 LaTeX/代数区右键/紧凑滑块、画布 AI 强制连线）
+> 生成日期：2026-12-15；最近更新：2026-12-19（§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4 数学图像插入与语义动作边界；§52 alpha.3 完成态继续延伸；§51 alpha.1 动效与多文件；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
 > 依据：源码通读 + 实际构建/自动化 + 本机 Pad 安装调试；旧版本限制为历史记录，当前端到端范围以各版本最新节为准。
 >
 > 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11–§30 与附录 B 为准。
+
+## 56. 2.0.0-alpha.7：触屏数学画板与画布知识网络连线（2026-12-19）
+
+### 56.1 应用侧栏
+
+- `Sidebar.tsx` 的笔记本选择按钮与标题文本显式 `select-none`（标题节点带 `data-sidebar-notebook-title`），覆盖内联 KaTeX/Markdown 标题，拖动标题不会再选中文字；行内重命名输入框行为不变。
+
+### 56.2 数学画板：真正等距的方格、默认收起、KaTeX 标签、代数区菜单、紧凑滑块
+
+- **等距的上下文中立规则**：`unitX==unitY` 只是像素比例一致，JSXGraph 会分别给 x/y 轴自动挑“好刻度”（例如宽板 x 每 5、y 每 2，仍画出长方形网格）。`engineHelpers.ts::commonGridTickDistance(viewport,width,height,targetPx=64)` 现在根据共同单位像素从好看的 `1/2/5×10ⁿ` 中选一个 world 步长；`engine.ts` 把同一 `ticksDistance`、`insertTicks:false`、`minorTicks:0` 配给 x/y 两轴。`setBoardBoundingBox` → `syncGridTickDistance` 在折叠/展开、窗口 resize、zoomBy、zoomFit 后随新 viewport 更新两轴；原有 `fitViewportToAspect`/`keepaspectratio:true` 继续维持等比例单位。不再允许靠改宽高比隐藏长方形网格；网格由共同主轴刻度间隔驱动，必须保持方格。
+- **默认收起**：2D `MathBoardView.sidebarCollapsed` 与 3D `MathBoard3DView.sidebarCollapsed` 初始均为 `true`；保持窄的 58px 三标签轨道，首次渲染不挂载内容。点击任一标签展开（点当前激活标签也展开）；`showSidebarTab` 程序化打开（添加对象/等式/属性/插入引线）仍会 `setSidebarCollapsed(false)`；3D 空态「打开工具」改走 `showSidebarTab('tools')`，不会在默认折叠后失效。窄屏底部面板 `sheetOpen` 逻辑不变。
+- **标签支持 LaTeX**：新 `src/utils/mathboard/labels.ts`：`katexSourceForLabel` 识别整段或混排的 `$…$`、`$$…$$`、`\\(…\\)`、`\\[…\\]`，输出 KaTeX source；`katexLabelAttributes` 提供 JSXGraph `display:'html', useKatex:true, parse:false, katexMacros`；`renderedLabelName` 仅把去掉分界的源码给 JSXGraph，**保存的 `obj.label` 始终原样含 `$…$`，Inspector 编辑框仍显示源码**。`engine.ts` 复用 App 已打包的 `katex`（设 `globalThis.katex`，无 CDN/无 `unsafe-eval`）让点、线/圆/多边形/函数等 `pointAttrs`/`lineAttrs` 标签、角的可选标签及度量前缀（`$S$` 等）以 KaTeX HTML 实体排版。原 SVG text 普通标签路径不变；HTML 标签节点仍登记进 `labelEls`，`labelOffset` 拖动经实际浏览器验证（拖动 34×19px 后 `labelOffset=[34,19]`）。代数区 `MathBoardInspector` 的行方程、函数编辑标题改用现有 `InlineMath` 渲染，标签不再是 `$…$` 原文。SVG/PNG 导出仍沿用原导出器，会移除 HTML foreignObject；带 TeX 的导出保真不在本版已验证范围。
+- **代数区右键菜单**：`AlgebraObjectRow` 增加可选 `onContextMenu`（3D 行不传不受影响）。`MathBoardInspector` 桌面与移动两处均接 `onOpenContextMenu(objectId|null,clientX,clientY)`：右键某行 `preventDefault/stopPropagation` 后以该对象 id 打开已有 `MathBoardContextMenu`（`data-mb-context-kind=object`，与画布右键同组件、同 action）；右键代数区空白只打开画板的 canvas 菜单（加函数/滑动条、适配/重置/清空，不伪造世界坐标添加点），不再漏给浏览器原生或全局文本菜单。关闭、焦点管理、颜色/显示/删除/编辑表达式继续复用既有实现。
+- **滑动条紧凑触屏判定**：新 `src/components/mathboard/CompactRangeSlider.tsx`，2D `SlidersPanel`、3D `SlidersPanel3D` 与 3D 属性编辑共用。可见轨道不变、滑钮 12 CSS px；自定义轨道与 thumb 仅为展示，真实 `<input type=range>` 仍保留在 DOM（`sr-only`，可聚焦/方向键、`min/max/step/value/disabled` 与原有 `data-testid`/`data-slider-id` 不变）。指针按下时**只有距滑钮中心 ≤ `MATHBOARD_SLIDER_HIT_RADIUS=11` CSS px 才捕获拖动**（不再靠整个轨道或系统大触控热区命中最近滑钮）；在范围内保留抓取偏移，避免按下时跳位，移动按 step 量化、松手/取消释放 capture。范围外触摸完全忽略、不改值也不产生 undo。根节点 `data-mb-slider-hit-radius="11"`；回退到键盘/原生语义仍可用。
+
+### 56.3 画布：AI 新建知识卡必须接入知识网络
+
+- **模型契约**：`kernel-vault/src/skills_seed.rs` 的 `teach-canvas-step`（在 `<900 bytes` 内置技能长度约束内）以及 `kernel-tools/src/schemas.rs` 的 `canvas_upsert_card`/`canvas_connect` 说明、`open_teaching_stage` 的 Canvas next hint 均从“需要时连线”升级为硬规则：空白画布先建根卡；此后每张**新建**知识卡都要接入网络，分支卡和最后一张也不能漏。`canvas_upsert_card` 新增可选 `connectFrom`（已存在源卡 id）与 `linkLabel`（关系短文），同一次调用原子创建 `source→新卡` 边；普通更新可省略。
+- **后端工具**：`dispatch_canvas::upsert_card` 在消耗每步 6 卡配额、改动卡片前验证 `connectFrom` 非自身且源卡确实存在；无效时返回中文护栏、不写卡不增计数不发效果。新卡仍入 `new_canvas_cards_this_step`（`StudyToolContext` 新 `Arc<Mutex<Vec<String>>>`，runtime concierge/prefetch/turn 与所有测试 ctx 初始化同步）；合法 `connectFrom` 生成或更新 `edge-{source}-{id}`，label=`linkLabel`、highlighted/animated=true，成功文案含「自动连接」。`canvas_connect` 也拒绝自环或不存在的端点，防 AI 用错 id 假装修好边；支持 `label` 的显式补边保持原 id 语义。
+- **提交护栏**：`dispatch_stage::commit_step` 在消耗每回合单次提交额度、写入 Step 之前检查本步新建且仍存在的卡：若画布至少两张卡，每张新卡必须至少有一条有效入边或出边（另一端也必须是画布已有卡）。不满足时返回 `【知识卡连线护栏】` 列出精确孤立 id 与一条可复制的 `canvas_connect(source=...,target=...)` 示例，不提交、不发出 `StepCommitted`、不清卡片/讲稿/本步追踪，AI 补边后可以重新提交。唯一一张空白画布根卡是合法的单节点图；当又有新卡时，仍在本步追踪中的根卡也必须接入。成功 commit、切换/创建教学文件、同回合后台切 stage 时清理追踪；每新回合 runtime 新建 ctx。手动编辑/导入/其他卡片操作不被此 AI 新建卡护栏改写。
+
+### 56.4 版本、验证与产物
+
+- 版本统一 `2.0.0-alpha.7` / Android `versionCode=2000007`；版本号见各 package/tauri/Cargo/lock，本轮最终测试将记录在下方证据块。
+- **版本**：`package.json` / `src/constants/version.ts` / `src-tauri/tauri.conf.json` / `src-tauri/Cargo.toml` / `src-tauri/Cargo.lock` 全部 `2.0.0-alpha.7`；Android versionCode `2000007`。Cargo `crate-type` 最终还原 `["rlib"]`。
+- **最终前端验证**：`pnpm exec tsc --noEmit` exit0；`pnpm build` exit0（33.61s wall，Vite built 27.42s；仅既有大 chunk 提示，无编译/类型错误）。`.tmp/feedback-200a7-ui.mjs` → **PASS alpha.7 frontend UI acceptance**，日志 `.tmp/feedback-200a7-ui.out.txt`，截图 `.tmp/feedback-200a7-collapsed-grid-katex.png`、`.tmp/feedback-200a7-algebra-katex.png`、`.tmp/feedback-200a7-sliders-compact.png`。覆盖：侧栏标题三层计算样式 `user-select:none` 且拖动后选区为空；2D 默认 `data-collapsed=true`、内容未挂载、rail宽≤62；实际浏览器展开前后可见 x/y 非零轴刻度像素间隔均同为 **45.3px**（省略 0 造成偶发90.6=2格，仍为整数倍）；canvas `.katex`≥3 且无 `$`/`\frac` 原文；拖动 TeX 点标签 34×19px 后 `pt-tex.labelOffset=[34,19]` 保存；代数区行/编辑标题 KaTeX；右键对象打开 `mb-context-menu[data-mb-context-kind=object]` 并实际隐藏/恢复对象；右键空白列表打开 `canvas` 菜单、Esc 关闭；原生鼠标指针远于滑钮 40/52px 时值保持1且不产生 undo，从滑钮中心拖到值3成功，间隔14px不捕获，`ArrowRight` 令值2→2.1；3D 初始 `mb3d-sidebar[data-collapsed=true]`、点击工具轨展开。真实触摸还由下方 Pad adb 手势验证。
+- **最终 Rust 验证**：`cargo +stable-x86_64-pc-windows-gnu test --workspace --locked` exit0，日志 `.tmp/test-200a7-full-final.log`：**182 passed, 0 failed, 2 ignored, 0 compiler warnings**（alpha.6 的181 + 新 `canvas_cards_stay_connected_atomic_connect_and_commit_guard`）。kernel-tools 62通过；kernel-vault 内置 canvas skill 压缩后在 `<900 bytes` 契约内；kernel-prompt 3通过。新测试验证：新建 root+orphan 均未连接时 commit 被护栏拦截且列两个 id、不耗提交额度/不产 Step；未知端点 `canvas_connect` 不发效果；显式补边后 commit 成功并清追踪；下一步 `connectFrom=orphan,linkLabel="反例引出两侧逼近"` 单次调用同时写卡与带标签边、提交成功；无效 `connectFrom=missing-card` 整次拒绝，不写卡/不耗配额/不增追踪。既有6卡节奏合并测试已更新为后续各卡传 `connectFrom` 并继续通过。
+- **六项最终重建产物**（全部由 alpha.7 最终源码重建；`release/` 被忽略，清单 `.tmp/manifest-200a7.py` 生成）：
+
+| 平台/包 | 大小 bytes | SHA-256 |
+| --- | ---: | --- |
+| Windows x64 portable ZIP | 19,010,445 | `26f67eeea1a6ace302009ee2c8268d40c6a8430418a6f2203791bff47db383c6` |
+| Windows ARM64 portable ZIP | 15,703,077 | `927deecd5a11c9c073968a993ffeaf2982efc34e70c8da15d03cda7d39f8b0f5` |
+| Linux amd64 DEB | 18,688,832 | `3c6bce1a4127f2ad10854da7efdfc34e23faf4ee9f8ea5004990237d1f829c1c` |
+| Linux x86_64 RPM | 18,692,962 | `10b6b05d3837d8da2390ff0a3bc6dae2b7e900c5c6f11ff5081434426a0b86f9` |
+| Linux arm64 DEB | 18,902,248 | `7df4c6c26ae4e8a57f9ab1f697c00bb43cf825ee2f8a17f760fc98e10166a5be` |
+| Android arm64 release APK | 85,510,486 | `1af99e0a3ccdf475ebc615303ef847ecc1c768545b75f921d3b7e396e4fb0424` |
+
+- **构建证据**：Windows x64 `pnpm tauri build --no-bundle` Finished release 1m03s → `.tmp/stage-win-200a7-x64.py` / `.tmp/package-win-200a7-x64.py`，x64 exe 50,366,352B + WebView2Loader160,880B + 说明2,608B，zip `testzip None`，说明列 alpha.7 新内容与解压到普通目录提示。Windows ARM64 使用 `CARGO_TARGET_DIR=C:\jj-build-target`、PATH `arm-bin-shim;<原PATH>;llvm-mingw\bin`（保留 CLion host gcc）→ Finished release 1m42s → `.tmp/stage-package-win-200a7-arm64.py`，ARM64 说明标题与 `-arm64` 路径确认，zip `testzip None`。首次并行触发两个 Windows Tauri 构建同时运行 `pnpm build` 清空 `dist`，ARM 的 Vite 因 `ENOTEMPTY dist/pdfjs` 失败；x64 完成后单独重跑 ARM 完整 exit0，最终产物不含失败构建。WSL Ubuntu root 空间充足；Linux x64 切 `libwebkit2gtk-4.1-dev:amd64`/`libsoup-3.0-dev:amd64` 后 `pnpm tauri build --bundles deb,rpm --config tauri.linux-build.json` 成功，17.82/17.83MiB；再切 arm64 库 `source /root/jingjing-build-env.sh; pnpm tauri build --target aarch64-unknown-linux-gnu --bundles deb --config tauri.linux-build.json` Finished release 54.30s，18.03MiB。`dpkg-deb -f` 验证 amd64/arm64 版本均 `2.0.0-alpha.7`；`rpm -qip` 验证 `2.0.0~alpha.7-1` x86_64。Android `.tmp/build-android-200a7.ps1` 临时 staticlib/cdylib/rlib 并最终还原 `["rlib"]`；首次在链接 archive 时宿主 D 盘仅余约67MB而 `磁盘空间不足 os error112`，x64 portable 已打包后清理被忽略的生成缓存 `src-tauri\target\release` 释放约7.6GB，重跑成功、APK 复制后由既有 Gradle daemon 保持 wrapper，终止回收。APK `.tmp/verify-apk-200a7.py`：`testzip None`、697 entries、`libjingjing_academy_lib.so`82,875,728B、ELF machine183、rustpython markers true；`apksigner verify --print-certs` exit0，release DN `CN=Jingjing Academy, OU=Release, O=Jingjing Academy...`，cert SHA-256 `09609720be96ff6a3a994dc6a7e5c3978d322f3dd293a635feeddd00c1828c75`；`aapt2 dump badging` exit0：versionName `2.0.0-alpha.7`、versionCode `2000007`、native-code `arm64-v8a`。日志 `.tmp/build-win-x64-200a7.log`、`.tmp/build-win-arm64-200a7.log`、`.tmp/build-linux-x64-200a7.log`、`.tmp/wsl-200a7-linux-arm64.log`、`.tmp/android-build-200a7.log`、`.tmp/verify-apk-200a7.out.txt`、`.tmp/apksigner-200a7.txt`、`.tmp/aapt2-200a7.txt`。
+- **Pad 实机通过（最终签名 APK 已覆盖 alpha.6 并亲测真实触摸）**：`adb -s 407a2949 install -r release\鲸鲸大学堂_2.0.0-alpha.7_arm64.apk` exit0 `Success`；`dumpsys package com.jingjing.academy`：versionName **2.0.0-alpha.7**、versionCode **2000007**、lastUpdateTime **2026-12-19 12:39:15**；monkey 启动后焦点 `com.jingjing.academy/com.jingjing.academy.MainActivity`，Hub `.tmp/pad-200a7-hub.png` 正常且保留测试笔记本原进度。点击已有数学学习会话（真实用户数据中原先保存的 `$...$` 标签未迁移/未改动）：`.tmp/pad-200a7-math-collapsed.png` 实际显示**仅58px标签轨道**，无代数内容栏，横纵网格线肉眼及刻度位置为等距方格，画布上既有 `A(e1+e2)`、`det A = ad − bc`、`面积 1` 等全部由 KaTeX 排版且无 `$`/命令原文；`pad-200a7-math-algebra.png` 为真实手指点按轨道展开，代数区对象公式同样以数学排版显示（`Ae_1` 等原标签均原样保留，重叠来自原有多标签布局），关闭后点滑动条轨道显示4枚12px小滑钮 `.tmp/pad-200a7-sliders.png`。**触屏实际菜单**：adb 长按代数行 `input swipe 800 615 800 615 900` → `.tmp/pad-200a7-algebra-menu.png` 实际弹出同一对象菜单（编辑原始表达式/编辑属性/颜色/隐藏对象/删除此对象），点按外部关闭；**触屏实际滑块**：`input swipe 1100 547 1150 547 600` 起点距 a 滑钮中心约44 CSS px（>22 native radius），`.tmp/pad-200a7-slider-far.png` 值仍 a=2.5、滑钮/几何未动；真实触摸从滑钮拖动 `1013→1071` 得到 `.tmp/pad-200a7-slider-drag.png` a=3.5、引用几何即时重画；反向拖动恢复 `.tmp/pad-200a7-slider-restored.png` a=2.5、几何恢复原值。最后返回 Hub `.tmp/pad-200a7-hub-return.png`，安装版本复查仍 alpha.7/2000007。**边界**：本轮没有在 Pad 的正式笔记本触发真实模型生成一整个画布，因此 AI 建卡/补边/commit 护栏的实机证据是 Rust 工具执行级自动化（含真实文档读写、效果断言）；Pad 实机覆盖安装/启动、布局、数学排版、右键菜单与真实触摸滑块。
 
 ## 55. 2.0.0-alpha.6：学习会话主线—支线教学任务分工（2026-12-19）
 

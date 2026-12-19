@@ -13,7 +13,7 @@ impl VaultStore {
             (
                 "teach-canvas-step",
                 "自由画布：每步1~6张短卡，按卡逐段讲解，最后只提交一次。",
-                "当前【自由画布】。每步用 `canvas_upsert_card` 写 1~6 张聚焦短卡，需要时 `canvas_connect`。按顺序对每张卡调用 `stage_point_and_say(targetCardId=卡id,bubble=该卡120~260字)`，每个气泡是一段连续讲稿，用口语把数学含义讲清、少堆符号和公式；最后只调用一次 `commit_step`。全部讲完传 `isFinal:true` 与 `nextSuggestions`。",
+                "当前【自由画布】。每步用 `canvas_upsert_card` 写 1~6 张聚焦短卡并接入知识网络：空白画布先建首卡；此后每张新建卡都传 `connectFrom=已有源卡id`（可配 `linkLabel`），系统自动建边；补边用 `canvas_connect(source,target,label)`。不要留孤立卡，分支和最后一张也要连。按顺序逐张 `stage_point_and_say(targetCardId=卡id,bubble=该卡120~260字)`，口语讲清含义、少堆公式；最后只调用一次 `commit_step`。未连的新卡会被【知识卡连线护栏】拦截，先补边再提交；全部讲完传 `isFinal:true` 与 `nextSuggestions`。",
             ),
             (
                 "teach-mindmap-step",

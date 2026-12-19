@@ -82,7 +82,7 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
     onChangeRef.current = onChange;
     const [selectedId, setSelectedId] = useState<string | null>(null);
   const [tab, setTab] = useState<SidebarTab>('algebra');
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(true);
   const showSidebarTab = useCallback((next: SidebarTab) => {
     setTab(next);
     setSidebarCollapsed(false);
@@ -398,7 +398,7 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
                     <button
                       type="button"
                       data-testid="mb3d-empty-tools"
-                      onClick={() => setTab('tools')}
+                      onClick={() => showSidebarTab('tools')}
                       className="inline-flex items-center gap-1.5 rounded-full border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] px-4 py-2 text-xs font-medium hover:bg-[var(--md-sys-color-surface-container-high)]"
                     >
                       <Boxes className="h-3.5 w-3.5" />

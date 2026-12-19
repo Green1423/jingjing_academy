@@ -33,13 +33,13 @@ pub(super) async fn open_teaching_stage(
         _ => StageKind::Canvas,
     };
     let next_hint = match stage {
-        StageKind::Canvas => "现在请围绕一个知识组新建 1~6 张短而清晰的核心卡片（内容长就拆成多卡；可在本步依次多次调用 canvas_upsert_card / canvas_connect）；对正在讲的卡逐个调用 stage_point_and_say(targetCardId=该卡 id, bubble=该卡 120~260 字纯教学口播)，让鲸鱼娘随焦点在卡间移动；全部讲完后本步只调用一次 commit_step，把多卡合并为同一个 Step。",
+        StageKind::Canvas => "现在请围绕一个知识组新建 1~6 张短而清晰的核心知识卡（内容长就拆成多卡）。必须把每张新卡接入知识网络：空白画布先建根卡；之后每张新卡都在 canvas_upsert_card 中传 connectFrom=已存在源卡id（可配 linkLabel 写关系），系统同次调用自动连边；分支或多条关系再用 canvas_connect 补边，绝不留孤立卡。然后对每张卡逐个调用 stage_point_and_say(targetCardId=该卡 id, bubble=该卡 120~260 字纯教学口播)，最后只调用一次 commit_step；若仍有新卡未连接，提交会被【知识卡连线护栏】拦截，须补边后重试。",
         StageKind::Mindmap => "现在请严格只新增或展开 1 个导图节点；调用 stage_point_and_say 并使用 targetCardId=\"刚新增或正在讲的那个节点 id\"，输出 120~260 字充实纯讲解口播，然后调用 commit_step。一个 Step 只讲一个节点，commit_step.summary 也只能概括这个节点；第二个新节点会被护栏拒绝，留到下一步再讲。",
         StageKind::Slide => "请进入备课阶段：先用 slide_create_deck 完成整套多页高质感 PPT，并为每一页写入 frames[].notes 完整口播讲稿（每页 120~260 字，缺失用 slide_set_frame_notes 补齐）；用户点击「开始讲解」前不要调用 stage_point_and_say / commit_step，收到开始指令后再从第 1 页起逐页讲解。",
         StageKind::Math => "请使用数学画板工具：先调用 mathboard_read 查看当前对象与 id，再用 mathboard_upsert 按 id 小步新增/更新对象（每步 1~2 个，整体重画才传 replace:true），需要时用 mathboard_remove 删除；然后调用 stage_point_and_say 讲清这一步的几何关系（targetCardId 可指向刚改动的对象 id），最后调用 commit_step 暂停。不要调用画布/脚本类工具。",
         StageKind::Exam => "请调用 exam_create_paper 将试卷收入本笔记本「试题集」，然后回到对话或让学生到左侧「试题集」作答；试卷不占用讲解舞台。",
         StageKind::Flashcard => "请调用 flashcard_create_deck 一次性生成完整知识小卡组（含音标、SVG配图、干扰项与复习计划）。",
-        _ => "现在请围绕一个知识组新建 1~6 张短卡，对正在讲的卡逐次调用 stage_point_and_say(targetCardId=该卡 id, bubble=纯教学口播)，最后只调用一次 commit_step。",
+        _ => "现在请围绕一个知识组新建 1~6 张短卡，每张新卡传 connectFrom 接入已有知识卡（空白画布首卡除外；遗漏的边可用 canvas_connect 补齐），对正在讲的卡逐次调用 stage_point_and_say(targetCardId=该卡 id, bubble=纯教学口播)，最后只调用一次 commit_step。",
     };
     Ok(DispatchOutput::step(
         format!("已为用户拉起单一讲解板块：{stage_str}（{title}）。{next_hint}"),
@@ -181,6 +181,68 @@ pub(super) async fn commit_step(
         ));
     }
 
+    // Knowledge cards form a connected graph. Auto-connecting via
+    // `canvas_upsert_card.connectFrom` is the happy path; this final check also
+    // catches a card created without it and never let commit seal an isolated
+    // card. The first card of an empty board is a valid single-node graph.
+    {
+        let pending_ids = ctx
+            .new_canvas_cards_this_step
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if !pending_ids.is_empty() {
+            let doc = ctx.document.read().await;
+            if doc.cards.len() >= 2 {
+                let isolated: Vec<String> = pending_ids
+                    .iter()
+                    .filter(|id| doc.cards.iter().any(|c| &c.id == *id))
+                    .filter(|id| {
+                        !doc.edges.iter().any(|edge| {
+                            (edge.source == **id && doc.cards.iter().any(|c| c.id == edge.target))
+                                || (edge.target == **id && doc.cards.iter().any(|c| c.id == edge.source))
+                        })
+                    })
+                    .cloned()
+                    .collect();
+                if !isolated.is_empty() {
+                    let previous = doc
+                        .cards
+                        .iter()
+                        .rev()
+                        .find(|c| !pending_ids.contains(&c.id))
+                        .map(|c| c.id.clone());
+                    let first = &isolated[0];
+                    let example = if let Some(ref source) = previous {
+                        format!("`canvas_connect(source=\"{source}\", target=\"{first}\")`")
+                    } else if let Some(other) = doc
+                        .cards
+                        .iter()
+                        .find(|c| c.id != *first && !isolated.contains(&c.id))
+                        .or_else(|| doc.cards.iter().find(|c| c.id != *first))
+                    {
+                        format!("`canvas_connect(source=\"{first}\", target=\"{}\")`", other.id)
+                    } else {
+                        format!("`canvas_connect(source=\"{first}\", target=\"...\")`")
+                    };
+                    let names = isolated
+                        .iter()
+                        .map(|id| format!("`{id}`"))
+                        .collect::<Vec<_>>()
+                        .join("、");
+                    drop(doc);
+                    drop(focus);
+                    return Ok(DispatchOutput::step(
+                        format!(
+                            "【知识卡连线护栏】本步新建的知识卡 {names} 还没有连接到知识网络。每张新知识卡都必须至少有一条入边或出边（第一张卡也应在后续卡片出现时接入）。请先调用 `canvas_connect` 补连线，例如 {example}；多张卡按讲解/推演顺序逐对连接，使每张新卡都有边（也可继续用 `canvas_upsert_card(..., connectFrom=\"源卡id\", linkLabel=\"关系\")` 创建后续卡并自动连线）。连线完成后再调用 `commit_step`；当前尚未提交，卡片、讲稿与本步计数均保留。"
+                        ),
+                        None,
+                    ));
+                }
+            }
+        }
+    }
+
     if ctx.nodes_inserted_this_step.load(Ordering::SeqCst) > 0 {
         let active_stage = {
             let doc = ctx.document.read().await;
@@ -278,6 +340,10 @@ pub(super) async fn commit_step(
         }
     }
     ctx.cards_inserted_this_step.store(0, Ordering::SeqCst);
+    ctx.new_canvas_cards_this_step
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
     ctx.nodes_inserted_this_step.store(0, Ordering::SeqCst);
     *ctx.new_mindmap_node_this_step
         .lock()
@@ -770,6 +836,10 @@ pub(super) async fn study_file_select(
         };
     }
     ctx.cards_inserted_this_step.store(0, Ordering::SeqCst);
+    ctx.new_canvas_cards_this_step
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
     ctx.nodes_inserted_this_step.store(0, Ordering::SeqCst);
     *ctx.new_mindmap_node_this_step
         .lock()
@@ -983,6 +1053,10 @@ pub(super) async fn study_file_create(
         };
     }
     ctx.cards_inserted_this_step.store(0, Ordering::SeqCst);
+    ctx.new_canvas_cards_this_step
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
     ctx.nodes_inserted_this_step.store(0, Ordering::SeqCst);
     *ctx.new_mindmap_node_this_step.lock().unwrap_or_else(|e| e.into_inner()) = None;
     Ok(DispatchOutput::step(

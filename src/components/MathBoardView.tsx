@@ -141,7 +141,10 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
   const [constructPreset, setConstructPreset] = useState<string>('midpoint');
   const [sheetOpen, setSheetOpen] = useState(false);
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>(() => (spec.objects.length === 0 ? 'tools' : 'algebra'));
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  // The algebra/tools column starts folded to give the geometry surface room,
+  // especially on tablets. Clicking any rail tab (or programmatically showing
+  // a tab) expands it; clicking the active rail tab toggles it back in.
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(true);
   const [expressionEditRequest, setExpressionEditRequest] = useState<{ id: string; nonce: number } | null>(null);
   const [dimension, setDimension] = useState<MathBoardDimension>(() =>
     threeDView && spec.mode === '3d' ? '3d' : '2d',
@@ -742,6 +745,12 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
 
   const closeContextMenu = useCallback(() => setContextMenu(null), []);
 
+  const handleAlgebraContextMenu = useCallback((objectId: string | null, clientX: number, clientY: number) => {
+    if (is3D) return;
+    if (objectId) setSelectedId(objectId);
+    setContextMenu({ clientX, clientY, objectId, worldX: null, worldY: null });
+  }, [is3D]);
+
   const addPointAtWorld = useCallback((worldX: number, worldY: number) => {
     const current = specRef.current;
     let px = worldX;
@@ -1178,6 +1187,7 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
                 onEditExpressionDone={() => setExpressionEditRequest(null)}
                 onBeginEditExpression={beginEditExpression}
                 onOpenConstruct={() => openConstruct('midpoint')}
+                onOpenContextMenu={handleAlgebraContextMenu}
                 hideSliders
               />
             ) : sidebarTab === 'tools' ? (
@@ -1372,6 +1382,7 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
                     onEditExpressionDone={() => setExpressionEditRequest(null)}
                     onBeginEditExpression={beginEditExpression}
                     onOpenConstruct={() => { setSheetOpen(false); openConstruct('midpoint'); }}
+                    onOpenContextMenu={handleAlgebraContextMenu}
                     onClose={() => setSheetOpen(false)}
                     hideSliders
                   />

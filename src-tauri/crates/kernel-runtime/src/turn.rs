@@ -298,6 +298,7 @@ impl AcademyRuntime {
             nodes_inserted_this_step: Arc::new(AtomicUsize::new(0)),
             step_commits_this_turn: Arc::new(AtomicUsize::new(0)),
             new_mindmap_node_this_step: Arc::new(std::sync::Mutex::new(None)),
+            new_canvas_cards_this_step: Arc::new(std::sync::Mutex::new(Vec::new())),
             prefetch: false,
             origin_is_branch,
             is_teaching_branch,
@@ -717,6 +718,11 @@ impl AcademyRuntime {
                         // Counters are per-stage teaching rhythm guards; a freshly
                         // activated file starts with a clean step budget.
                         tool_ctx.cards_inserted_this_step.store(0, Ordering::SeqCst);
+                        tool_ctx
+                            .new_canvas_cards_this_step
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .clear();
                         tool_ctx.nodes_inserted_this_step.store(0, Ordering::SeqCst);
                         *tool_ctx
                             .new_mindmap_node_this_step

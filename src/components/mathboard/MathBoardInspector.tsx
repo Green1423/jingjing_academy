@@ -26,6 +26,7 @@ import {
 } from '@/utils/mathboard/algebra';
 import { MathBoardAlgebraInput } from './MathBoardAlgebraInput';
 import { AlgebraObjectRow } from './AlgebraObjectRow';
+import { InlineMath } from '@/components/MathMarkdown';
 import { COLOR_DOT_CLASS } from './MathBoardSidebar';
 import { DraftField, FieldLabel, MiniToggle } from './MathBoardFieldControls';
 import { describePointConstruct } from './MathBoardViewHelpers';
@@ -51,13 +52,15 @@ export interface InspectorProps {
   onBeginEditExpression?: (id: string) => void;
   onOpenConstruct: () => void;
   onClose?: () => void;
+  /** Right-click an algebra row (objectId) or blank list space (null). */
+  onOpenContextMenu?: (objectId: string | null, clientX: number, clientY: number) => void;
   /** Sliders live in their own sibling tab; their selected-object editor stays available here. */
   hideSliders?: boolean;
 }
 
 export const Inspector: React.FC<InspectorProps> = ({
   spec, selectedId, warnings, issues, onSelect, onReplace, onDelete, onAddEquation, onEditExpression,
-  expressionEditRequest, onEditExpressionDone, onBeginEditExpression, onOpenConstruct, onClose, hideSliders = false,
+  expressionEditRequest, onEditExpressionDone, onBeginEditExpression, onOpenConstruct, onClose, onOpenContextMenu, hideSliders = false,
 }) => {
   const obj = spec.objects.find((o) => o.id === selectedId) ?? null;
   const visibleObjectCount = spec.objects.filter(
@@ -358,7 +361,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                 编辑原始表达式 · {MATHBOARD_KIND_LABELS[editTarget.kind]}
               </span>
               <span className="text-jj-9-5 text-[var(--md-sys-color-on-surface-variant)] truncate max-w-[120px]" title={editTarget.id}>
-                {editTarget.label?.trim() || editTarget.id}
+                <InlineMath text={editTarget.label?.trim() || editTarget.id} />
               </span>
             </div>
             <MathBoardAlgebraInput
@@ -402,7 +405,16 @@ export const Inspector: React.FC<InspectorProps> = ({
         </div>
       )}
 
-      <div className="flex-1 min-h-[110px] overflow-y-auto py-1" data-testid="mb-object-list">
+      <div
+        className="flex-1 min-h-[110px] overflow-y-auto py-1"
+        data-testid="mb-object-list"
+        onContextMenu={(event) => {
+          if (!onOpenContextMenu) return;
+          event.preventDefault();
+          event.stopPropagation();
+          onOpenContextMenu(null, event.clientX, event.clientY);
+        }}
+      >
         {visibleObjectCount === 0 ? (
           <div className="px-4 py-3 text-jj-11 text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">
             {hideSliders && spec.objects.some((o) => o.kind === 'slider')
@@ -440,11 +452,16 @@ export const Inspector: React.FC<InspectorProps> = ({
                     onCycleColor={() => onReplace({ ...o, color: nextColor })}
                     onSelect={() => onSelect(o.id)}
                     onDoubleClick={onBeginEditExpression ? () => onBeginEditExpression(o.id) : undefined}
+                    onContextMenu={onOpenContextMenu ? (event) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      onOpenContextMenu(o.id, event.clientX, event.clientY);
+                    } : undefined}
                     onToggleHidden={() => onReplace({ ...o, hidden: !o.hidden })}
                     swatch={<span className={`w-3 h-3 rounded-full ${COLOR_DOT_CLASS[currentColor]}`} />}
                     title={(
                       <span className={`text-jj-11-5 leading-snug break-words ${active ? 'font-semibold' : 'font-medium'} ${o.hidden ? 'opacity-45 line-through' : ''}`}>
-                        {equation}
+                        <InlineMath text={equation} />
                       </span>
                     )}
                     subtitle={meta ? (

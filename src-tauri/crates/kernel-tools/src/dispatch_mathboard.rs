@@ -626,6 +626,7 @@ mod tests {
             nodes_inserted_this_step: Arc::new(AtomicUsize::new(0)),
             step_commits_this_turn: Arc::new(AtomicUsize::new(0)),
             new_mindmap_node_this_step: Arc::new(std::sync::Mutex::new(None)),
+            new_canvas_cards_this_step: Arc::new(std::sync::Mutex::new(Vec::new())),
             prefetch: false,
             origin_is_branch: false,
             is_teaching_branch: false,

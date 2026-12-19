@@ -1,6 +1,7 @@
 import type { FC } from 'react';
 import { Plus, SlidersHorizontal, X } from 'lucide-react';
 import type { MathBoardObject, MathBoardSlider } from '@/types/mathboard';
+import { CompactRangeSlider } from './CompactRangeSlider';
 
 interface SlidersPanelProps {
   sliders: MathBoardSlider[];
@@ -116,26 +117,21 @@ export const SlidersPanel: FC<SlidersPanelProps> = ({
                   </button>
                 )}
               </div>
-              <input
+              <CompactRangeSlider
                 id={`mb-slider-range-${slider.id}`}
-                type="range"
-                data-testid="mb-slider-range"
-                data-slider-id={slider.id}
-                aria-label={`调整滑动条 ${slider.name}`}
+                testId="mb-slider-range"
+                sliderId={slider.id}
+                ariaLabel={`调整滑动条 ${slider.name}`}
                 min={min}
                 max={max}
                 step={step}
                 value={value}
                 disabled={max <= min}
                 onFocus={() => onSelect?.(slider.id)}
-                onPointerDown={() => onSelect?.(slider.id)}
-                onChange={(event) => {
-                  const next = Number(event.target.value);
-                  if (!Number.isFinite(next)) return;
+                onChange={(next) => {
                   onSelect?.(slider.id);
                   onReplace({ ...slider, value: next });
                 }}
-                className="h-1.5 w-full cursor-pointer accent-[var(--md-sys-color-primary)] disabled:cursor-not-allowed"
               />
               <div className="flex items-center justify-between font-mono text-jj-9-5 text-[var(--md-sys-color-on-surface-variant)]">
                 <span>{formatValue(slider.min)}</span>

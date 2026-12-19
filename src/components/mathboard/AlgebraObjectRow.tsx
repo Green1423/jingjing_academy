@@ -37,6 +37,8 @@ export interface AlgebraObjectRowProps {
   /** Double-click the equation/name to edit its defining expression. */
   onDoubleClick?: () => void;
   onToggleHidden: () => void;
+  /** Row-level context menu (stop browser native menu and open board actions). */
+  onContextMenu?: (event: React.MouseEvent<HTMLDivElement>) => void;
   /** 2D has no per-row delete; 3D exposes it here. */
   onDelete?: () => void;
   /** 2D's historic eye button means "visible"; 3D's means "hidden". */
@@ -53,12 +55,13 @@ export interface AlgebraObjectRowProps {
  */
 export const AlgebraObjectRow: React.FC<AlgebraObjectRowProps> = ({
   active, hidden = false, name, colorLabel, colorTitle, swatch, icon, title, subtitle, badges,
-  onCycleColor, onSelect, onDoubleClick, onToggleHidden, onDelete, eyePressedWhenHidden = true,
+  onCycleColor, onSelect, onDoubleClick, onToggleHidden, onContextMenu, onDelete, eyePressedWhenHidden = true,
   testIds, dataAttributes, compact = false,
 }) => (
   <div
     {...dataAttributes?.row}
     data-testid={testIds?.row}
+    onContextMenu={onContextMenu}
     className={`group mx-1.5 flex items-start rounded-xl py-1.5 transition-colors ${
       compact ? 'gap-1 px-1.5' : 'gap-1.5 px-2'
     } ${

@@ -23,6 +23,7 @@ import {
 } from '@/utils/mathboard3d/scene';
 import { KIND_ICONS, SOLID_TOOLS, SURFACE_TOOL, colorVar } from './MathBoard3DControls';
 import { AlgebraObjectRow } from '@/components/mathboard/AlgebraObjectRow';
+import { CompactRangeSlider } from '@/components/mathboard/CompactRangeSlider';
 import { MathBoardAlgebraInput, type MathBoardAlgebraSubmitResult } from '@/components/mathboard/MathBoardAlgebraInput';
 import { ObjectEditor } from './MathBoard3DObjectEditor';
 
@@ -351,26 +352,21 @@ export const SlidersPanel3D: FC<{
                   属性
                 </button>
               </div>
-              <input
+              <CompactRangeSlider
                 id={`mb3d-slider-range-${slider.id}`}
-                type="range"
-                data-testid="mb3d-sidebar-slider-range"
-                data-slider-id={slider.id}
-                aria-label={`调整参数 ${slider.name}`}
+                testId="mb3d-sidebar-slider-range"
+                sliderId={slider.id}
+                ariaLabel={`调整参数 ${slider.name}`}
                 min={min}
                 max={max}
                 step={step}
                 value={value}
                 disabled={max <= min}
                 onFocus={() => onSelect(slider.id)}
-                onPointerDown={() => onSelect(slider.id)}
-                onChange={(event) => {
-                  const next = Number(event.target.value);
-                  if (!Number.isFinite(next)) return;
+                onChange={(next) => {
                   onSelect(slider.id);
                   onReplace({ ...slider, value: next });
                 }}
-                className="h-1.5 w-full cursor-pointer accent-[var(--md-sys-color-primary)] disabled:cursor-not-allowed"
               />
               <div className="flex items-center justify-between font-mono text-jj-9-5 text-[var(--md-sys-color-on-surface-variant)]">
                 <span>{String(Number(slider.min.toFixed(6)))}</span>

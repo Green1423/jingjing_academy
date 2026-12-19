@@ -106,6 +106,37 @@ export function sameRanges(a: MathBoardViewport, b: MathBoardViewport): boolean 
   );
 }
 
+/**
+ * One shared world-coordinate tick interval for BOTH axes. JSXGraph (or any
+ * automatic ticker) picks nice steps per axis independently; after aspect-fit
+ * that keeps unitX == unitY but a wide board can still get x ticks every 5
+ * units and y ticks every 2, drawing rectangular "grid squares". Choosing one
+ * nice 1/2/5×10ⁿ step from the common pixels-per-unit keeps every rendered
+ * grid cell square at every viewport aspect and zoom level.
+ */
+export function commonGridTickDistance(
+  viewport: Pick<MathBoardViewport, 'xMin' | 'xMax' | 'yMin' | 'yMax'>,
+  width: number,
+  height: number,
+  targetPx = 64,
+): number {
+  const xRange = viewport.xMax - viewport.xMin;
+  const yRange = viewport.yMax - viewport.yMin;
+  if (
+    !(width > 0) || !(height > 0) || !(xRange > 0) || !(yRange > 0) ||
+    ![xRange, yRange].every(Number.isFinite)
+  ) {
+    return 1;
+  }
+  const pixelsPerUnit = Math.min(width / xRange, height / yRange);
+  if (!(pixelsPerUnit > 0) || !Number.isFinite(pixelsPerUnit)) return 1;
+  const target = targetPx / pixelsPerUnit;
+  const magnitude = 10 ** Math.floor(Math.log10(target));
+  const normalized = target / magnitude;
+  const nice = normalized < 1.5 ? 1 : normalized < 3.5 ? 2 : normalized < 7.5 ? 5 : 10;
+  return Number((nice * magnitude).toPrecision(12));
+}
+
 export function usesAnyName(sources: Array<string | number | undefined>, names: Set<string>): boolean {
   for (const src of sources) {
     if (typeof src !== 'string') continue;

@@ -197,10 +197,10 @@ export const Sidebar: React.FC = () => {
                       void selectNotebook(nb.id);
                       closeIfMobile();
                     }}
-                    className="flex-1 min-w-0 flex items-center gap-3 pl-3.5 pr-1 py-2.5 text-jj-13-5 text-left"
+                    className="flex-1 min-w-0 flex items-center gap-3 pl-3.5 pr-1 py-2.5 text-jj-13-5 text-left select-none"
                   >
                     <BookOpen className="w-4 h-4 shrink-0 opacity-80" />
-                    <span className="truncate flex-1">
+                    <span className="truncate flex-1 select-none" data-sidebar-notebook-title={nb.id}>
                       <InlineMath text={nb.title} />
                     </span>
                     {nbHasBgRunning && !confirmingDel ? (

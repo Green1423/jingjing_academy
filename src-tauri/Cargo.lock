@@ -2552,7 +2552,7 @@ dependencies = [
 
 [[package]]
 name = "jingjing-academy"
-version = "2.0.0-alpha.6"
+version = "2.0.0-alpha.7"
 dependencies = [
  "chrono",
  "dirs 6.0.0",
@@ -2678,7 +2678,7 @@ dependencies = [
 
 [[package]]
 name = "kernel-auth"
-version = "2.0.0-alpha.6"
+version = "2.0.0-alpha.7"
 dependencies = [
  "base64 0.22.1",
  "dirs 6.0.0",
@@ -2700,7 +2700,7 @@ dependencies = [
 
 [[package]]
 name = "kernel-export"
-version = "2.0.0-alpha.6"
+version = "2.0.0-alpha.7"
 dependencies = [
  "base64 0.22.1",
  "kernel-vault",
@@ -2713,7 +2713,7 @@ dependencies = [
 
 [[package]]
 name = "kernel-llm"
-version = "2.0.0-alpha.6"
+version = "2.0.0-alpha.7"
 dependencies = [
  "bytes",
  "futures-util",
@@ -2731,14 +2731,14 @@ dependencies = [
 
 [[package]]
 name = "kernel-net"
-version = "2.0.0-alpha.6"
+version = "2.0.0-alpha.7"
 dependencies = [
  "reqwest 0.12.28",
 ]
 
 [[package]]
 name = "kernel-prompt"
-version = "2.0.0-alpha.6"
+version = "2.0.0-alpha.7"
 dependencies = [
  "kernel-llm",
  "serde",
@@ -2748,7 +2748,7 @@ dependencies = [
 
 [[package]]
 name = "kernel-runtime"
-version = "2.0.0-alpha.6"
+version = "2.0.0-alpha.7"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -2771,7 +2771,7 @@ dependencies = [
 
 [[package]]
 name = "kernel-skills"
-version = "2.0.0-alpha.6"
+version = "2.0.0-alpha.7"
 dependencies = [
  "dirs 6.0.0",
  "serde",
@@ -2782,7 +2782,7 @@ dependencies = [
 
 [[package]]
 name = "kernel-speech"
-version = "2.0.0-alpha.6"
+version = "2.0.0-alpha.7"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -2802,7 +2802,7 @@ dependencies = [
 
 [[package]]
 name = "kernel-tools"
-version = "2.0.0-alpha.6"
+version = "2.0.0-alpha.7"
 dependencies = [
  "chrono",
  "futures-util",
@@ -2827,7 +2827,7 @@ dependencies = [
 
 [[package]]
 name = "kernel-vault"
-version = "2.0.0-alpha.6"
+version = "2.0.0-alpha.7"
 dependencies = [
  "base64 0.22.1",
  "chrono",

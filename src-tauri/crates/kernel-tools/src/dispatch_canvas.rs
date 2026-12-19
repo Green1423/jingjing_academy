@@ -38,9 +38,35 @@ pub(super) async fn upsert_card(
         .get("stepBadge")
         .and_then(|v| v.as_u64())
         .map(|n| n as u32);
+    // Optional atomic edge: create/update card and connect an existing source
+    // card into it in one tool call. The model is told to pass this for every
+    // new knowledge card after the first; commit_step still verifies the graph.
+    let connect_from = args
+        .get("connectFrom")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    let link_label = args
+        .get("linkLabel")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
 
     let mut doc = ctx.document.write().await;
     let is_brand_new = !doc.cards.iter().any(|c| c.id == id);
+    if let Some(ref source) = connect_from {
+        let valid = source != &id && doc.cards.iter().any(|c| c.id == *source);
+        if !valid {
+            return Ok(DispatchOutput::step(
+                format!(
+                    "【卡片连线参数无效】`connectFrom=\"{source}\"` 不是当前画布上另一张已存在的卡。本次未写入或修改任何卡片。请先把源卡建好，并为新卡传入已存在的 `connectFrom`；也可以先创建卡片，再用 `canvas_connect(source,target)` 明确连线。"
+                ),
+                None,
+            ));
+        }
+    }
     if is_brand_new {
         let inserted_so_far = ctx.cards_inserted_this_step.load(Ordering::SeqCst);
         if inserted_so_far >= MAX_NEW_CANVAS_CARDS_PER_STEP && !ctx.is_teaching_branch {
@@ -86,12 +112,41 @@ pub(super) async fn upsert_card(
             locked_preview: false,
             ref_doc_id: None,
         });
+        ctx.new_canvas_cards_this_step
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(id.clone());
     }
+    let linked_from = if let Some(ref source) = connect_from {
+        let edge_id = format!("edge-{source}-{id}");
+        if let Some(edge) = doc.edges.iter_mut().find(|e| e.id == edge_id) {
+            edge.source = source.clone();
+            edge.target = id.clone();
+            edge.label = link_label.clone();
+            edge.highlighted = true;
+            edge.animated = true;
+        } else {
+            doc.edges.push(CanvasEdge {
+                id: edge_id,
+                source: source.clone(),
+                target: id.clone(),
+                label: link_label.clone(),
+                highlighted: true,
+                animated: true,
+            });
+        }
+        Some(source.as_str())
+    } else {
+        None
+    };
     doc.revision += 1;
     let snapshot_doc = doc.clone();
     ctx.current_focus.write().await.target_card_id = Some(id.clone());
     Ok(DispatchOutput::step(
-        format!("已更新画布卡片 `{id}` ({title})"),
+        match linked_from {
+            Some(source) => format!("已更新画布卡片 `{id}` ({title})，并自动连接 `{source}` → `{id}`。"),
+            None => format!("已更新画布卡片 `{id}` ({title})"),
+        },
         Some(StudyUiEffect::CanvasMutated {
             document: snapshot_doc,
             focus_target_id: Some(id),
@@ -117,6 +172,25 @@ pub(super) async fn connect(
         .unwrap_or(true);
 
     let mut doc = ctx.document.write().await;
+    if source == target {
+        return Ok(DispatchOutput::step(
+            format!("【连线未写入】源卡与目标卡不能相同（`{source}`）。请把一张知识卡连接到另一张已存在的知识卡。"),
+            None,
+        ));
+    }
+    let unknown = [source.as_str(), target.as_str()]
+        .into_iter()
+        .filter(|card_id| !doc.cards.iter().any(|c| c.id == *card_id))
+        .collect::<Vec<_>>();
+    if !unknown.is_empty() {
+        return Ok(DispatchOutput::step(
+            format!(
+                "【连线未写入】找不到卡片 {}。请使用本步刚创建或画布上已存在的精确卡片 id 再调用 `canvas_connect`；不要引用不存在的 id。",
+                unknown.iter().map(|id| format!("`{id}`")).collect::<Vec<_>>().join("、")
+            ),
+            None,
+        ));
+    }
     if let Some(e) = doc.edges.iter_mut().find(|e| e.id == id) {
         e.label = label;
         e.highlighted = highlighted;

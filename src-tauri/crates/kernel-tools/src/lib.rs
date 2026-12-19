@@ -205,6 +205,11 @@ pub struct StudyToolContext {
     /// this exact id, so a Step cannot silently bundle several nodes and only
     /// remember the last focus target.
     pub new_mindmap_node_this_step: Arc<Mutex<Option<String>>>,
+    /// Brand-new canvas card ids created during the current Step. `commit_step`
+    /// refuses to seal a canvas Step while any of them is still an isolated
+    /// knowledge card; connecting every card is a teaching invariant, not a
+    /// best-effort style hint the model may forget between tool calls.
+    pub new_canvas_cards_this_step: Arc<Mutex<Vec<String>>>,
     /// True for speculative 1-step prefetch runs: side-effecting tools (shell,
     /// Python, network, swarm) must never execute for real in a shadow run.
     pub prefetch: bool,
@@ -402,6 +407,7 @@ impl ToolEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::Ordering;
 
     pub(crate) fn test_ctx(tmp: &std::path::Path, prefetch: bool) -> StudyToolContext {
         let vault = VaultStore::new(tmp.join("vault")).unwrap();
@@ -433,6 +439,7 @@ mod tests {
             nodes_inserted_this_step: Arc::new(AtomicUsize::new(0)),
             step_commits_this_turn: Arc::new(AtomicUsize::new(0)),
             new_mindmap_node_this_step: Arc::new(std::sync::Mutex::new(None)),
+            new_canvas_cards_this_step: Arc::new(std::sync::Mutex::new(Vec::new())),
             prefetch,
             origin_is_branch: false,
             is_teaching_branch: false,
@@ -646,6 +653,7 @@ mod tests {
             nodes_inserted_this_step: Arc::new(AtomicUsize::new(0)),
             step_commits_this_turn: Arc::new(AtomicUsize::new(0)),
             new_mindmap_node_this_step: Arc::new(std::sync::Mutex::new(None)),
+            new_canvas_cards_this_step: Arc::new(std::sync::Mutex::new(Vec::new())),
             prefetch: false,
             origin_is_branch: false,
             is_teaching_branch: false,
@@ -848,6 +856,7 @@ mod tests {
             nodes_inserted_this_step: Arc::new(AtomicUsize::new(0)),
             step_commits_this_turn: Arc::new(AtomicUsize::new(0)),
             new_mindmap_node_this_step: Arc::new(std::sync::Mutex::new(None)),
+            new_canvas_cards_this_step: Arc::new(std::sync::Mutex::new(Vec::new())),
             prefetch: false,
             origin_is_branch: false,
             is_teaching_branch: false,
@@ -909,6 +918,7 @@ mod tests {
             nodes_inserted_this_step: Arc::new(AtomicUsize::new(0)),
             step_commits_this_turn: Arc::new(AtomicUsize::new(0)),
             new_mindmap_node_this_step: Arc::new(std::sync::Mutex::new(None)),
+            new_canvas_cards_this_step: Arc::new(std::sync::Mutex::new(Vec::new())),
             prefetch: false,
             origin_is_branch: false,
             is_teaching_branch: false,
@@ -2647,13 +2657,19 @@ mod tests {
         let initial_cards = ctx.document.read().await.cards.len();
 
         for i in 1..=6 {
-            let args = serde_json::json!({
+            let mut args_value = serde_json::json!({
                 "id": format!("short-{i}"),
                 "kind": "note",
                 "title": format!("短卡 {i}"),
                 "markdown": format!("极限拆解要点 {i}")
-            })
-            .to_string();
+            });
+            if i > 1 {
+                // Every knowledge card after the root is connected in the same
+                // call that creates it; commit_step enforces the invariant.
+                args_value["connectFrom"] = serde_json::json!(format!("short-{}", i - 1));
+                args_value["linkLabel"] = serde_json::json!("推演");
+            }
+            let args = args_value.to_string();
             let out = engine
                 .execute_one_allowed(
                     &format!("tc-short-{i}"),
@@ -2748,6 +2764,121 @@ mod tests {
         assert!(!next.is_error, "{}", next.content);
         assert_eq!(ctx.document.read().await.steps.len(), 1);
         assert_eq!(ctx.document.read().await.cards.len(), initial_cards + 7);
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
+    async fn canvas_cards_stay_connected_atomic_connect_and_commit_guard() {
+        let tmp = std::env::temp_dir().join(format!("jj_canvas_connect_{}", uuid::Uuid::new_v4()));
+        let ctx = test_ctx(&tmp, false);
+        let engine = ToolEngine::default();
+        let call = |name: &'static str, tc: &'static str, args: serde_json::Value| {
+            let engine = &engine;
+            let ctx = &ctx;
+            async move {
+                engine
+                    .execute_one_allowed(tc, name, &args.to_string(), ctx, TeachingMode::CanvasStep)
+                    .await
+            }
+        };
+
+        // Blank board: the root is allowed by itself, but once a second card
+        // exists BOTH must join the graph before commit may seal the Step.
+        let root = call("canvas_upsert_card", "a7-root", serde_json::json!({
+            "id": "root", "title": "极限的定义", "markdown": "从无限接近出发"
+        })).await;
+        assert!(!root.is_error, "{}", root.content);
+        let orphan = call("canvas_upsert_card", "a7-orphan", serde_json::json!({
+            "id": "orphan", "title": "孤立的反例", "markdown": "还没有边"
+        })).await;
+        assert!(!orphan.is_error, "{}", orphan.content);
+        let say = call("stage_point_and_say", "a7-say-root", serde_json::json!({
+            "targetCardId": "orphan", "pose": "explaining",
+            "bubble": "先看极限定义描述的是无限接近时的变化趋势，再看孤立的反例为什么无法说明这种趋势。"
+        })).await;
+        assert!(!say.is_error, "{}", say.content);
+        let blocked = call("commit_step", "a7-commit-blocked", serde_json::json!({
+            "summary": "极限初步"
+        })).await;
+        assert!(!blocked.is_error, "{}", blocked.content);
+        assert!(blocked.ui_effect.is_none(), "guard must not emit StepCommitted");
+        assert!(!blocked.concludes_turn);
+        assert!(blocked.content.contains("知识卡连线护栏"), "{}", blocked.content);
+        assert!(blocked.content.contains("`root`") && blocked.content.contains("`orphan`"), "{}", blocked.content);
+        assert_eq!(ctx.document.read().await.steps.len(), 0);
+        assert_eq!(ctx.cards_inserted_this_step.load(Ordering::SeqCst), 2);
+        assert_eq!(ctx.step_commits_this_turn.load(Ordering::SeqCst), 0, "guard runs before consuming commit");
+
+        // Bad endpoints never fabricate an edge; valid connect then satisfies guard.
+        let bad_edge = call("canvas_connect", "a7-edge-unknown", serde_json::json!({
+            "source": "root", "target": "ghost", "label": "不存在"
+        })).await;
+        assert!(bad_edge.ui_effect.is_none());
+        assert!(bad_edge.content.contains("找不到卡片"), "{}", bad_edge.content);
+        assert!(ctx.document.read().await.edges.is_empty());
+        let edge = call("canvas_connect", "a7-edge-good", serde_json::json!({
+            "source": "root", "target": "orphan", "label": "定义→反例"
+        })).await;
+        assert!(!edge.is_error, "{}", edge.content);
+        let committed = call("commit_step", "a7-commit-one", serde_json::json!({
+            "summary": "极限的定义与反例"
+        })).await;
+        assert!(committed.concludes_turn, "{}", committed.content);
+        assert!(matches!(&committed.ui_effect, Some(StudyUiEffect::StepCommitted { snapshot }) if snapshot.step_index == 1));
+        {
+            let doc = ctx.document.read().await;
+            assert_eq!(doc.steps.len(), 1);
+            assert_eq!(doc.edges.len(), 1);
+            assert_eq!(doc.edges[0].source, "root");
+            assert_eq!(doc.edges[0].target, "orphan");
+            assert_eq!(doc.edges[0].label.as_deref(), Some("定义→反例"));
+        }
+        assert_eq!(ctx.cards_inserted_this_step.load(Ordering::SeqCst), 0);
+        assert!(ctx.new_canvas_cards_this_step.lock().unwrap().is_empty());
+
+        // Atomic create+connect: one tool call saves card and labelled edge.
+        let leaf = call("canvas_upsert_card", "a7-leaf", serde_json::json!({
+            "id": "leaf", "title": "左右极限", "markdown": "从两侧逼近",
+            "connectFrom": "orphan", "linkLabel": "反例引出两侧逼近"
+        })).await;
+        assert!(!leaf.is_error && leaf.ui_effect.is_some(), "{}", leaf.content);
+        assert!(leaf.content.contains("自动连接"), "{}", leaf.content);
+        {
+            let doc = ctx.document.read().await;
+            assert_eq!(doc.cards.len(), 4, "starter card + root + orphan + leaf");
+            assert_eq!(doc.edges.len(), 2);
+            let atomic = doc.edges.iter().find(|e| e.id == "edge-orphan-leaf").expect("atomic edge");
+            assert_eq!(atomic.source, "orphan");
+            assert_eq!(atomic.target, "leaf");
+            assert_eq!(atomic.label.as_deref(), Some("反例引出两侧逼近"));
+        }
+        call("stage_point_and_say", "a7-say-leaf", serde_json::json!({
+            "targetCardId": "leaf", "pose": "explaining",
+            "bubble": "从左侧和右侧分别靠近同一个点时，左右极限可能不同，因此要把两个方向都检查一遍。"
+        })).await;
+        // Each simulated teaching turn gets a fresh one-commit budget.
+        ctx.step_commits_this_turn.store(0, Ordering::SeqCst);
+        let committed2 = call("commit_step", "a7-commit-two", serde_json::json!({
+            "summary": "左右极限"
+        })).await;
+        assert!(committed2.concludes_turn, "{}", committed2.content);
+        assert!(matches!(&committed2.ui_effect, Some(StudyUiEffect::StepCommitted { snapshot }) if snapshot.step_index == 2));
+        assert!(ctx.new_canvas_cards_this_step.lock().unwrap().is_empty());
+
+        // Invalid connectFrom is rejected BEFORE quota/counter/card mutation.
+        let bad = call("canvas_upsert_card", "a7-bad-source", serde_json::json!({
+            "id": "never-written", "title": "不应创建", "markdown": "...",
+            "connectFrom": "missing-card", "linkLabel": "无效"
+        })).await;
+        assert!(bad.ui_effect.is_none());
+        assert!(bad.content.contains("卡片连线参数无效"), "{}", bad.content);
+        {
+            let doc = ctx.document.read().await;
+            assert_eq!(doc.cards.len(), 4, "invalid connectFrom must not insert a card");
+            assert_eq!(doc.edges.len(), 2);
+        }
+        assert_eq!(ctx.cards_inserted_this_step.load(Ordering::SeqCst), 0);
+        assert!(ctx.new_canvas_cards_this_step.lock().unwrap().is_empty());
         let _ = std::fs::remove_dir_all(tmp);
     }
 

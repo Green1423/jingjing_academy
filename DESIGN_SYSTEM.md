@@ -133,3 +133,13 @@
 - **结构隐藏而非复制导航**：支线是同 notebook `sessions` 内的兄弟会话，主线和支线各有自己的消息与 stageData；侧栏/Hub 只列主线。进入分支的唯一入口来自发出委派的主线助手消息，不在全局菜单堆叠支线条目。支线顶栏用低饱和 tertiary-container 的「返回主线」胶囊回主线，保留主线上下文。
 - **消息后的任务卡**：主线助手气泡正文之后用紧凑的圆角 surface-container-low 卡呈现每个被委派的具体任务，左侧 tertiary-container 图标底座，中间是加粗支线标题 + 完成状态 + 两行内截断的任务摘要（完整任务在 title），右侧是 primary-container 胶囊按钮，文字固定为「进入此分支」，带向右箭头。多个任务用 `space-y-1.5` 纵向排列，整组与同一条助手消息绑定，不能漂移到上一条或下一条。状态色只用语义 token：进行中/待处理为 primary 并配旋转 loader，完成为 mastery + Check，中断为 error + CircleAlert；不靠仅颜色传达状态。
 - **课程分工文案**：单任务主线直接完成；多任务主线明确说明课程包含哪些独立任务、每项交给哪个支线；不把技术工具名、内部会话 ID、超长课程安排或“已完成”假话写进主线可见正文。支线正文首条用户消息保留完整【课程安排】与【本次具体教学任务（只做这一项）】，让成果有确定范围且可追溯。
+
+## 15. 触屏数学画板与知识网络（2.0.0-alpha.7）
+
+- **不可选标题**：`Sidebar` 笔记本行按钮和标题 span 使用 `select-none`，即便标题是内联 KaTeX/Markdown 也不可拖选；标题的编辑态输入框不继承该限制。不要用整页 `user-select:none` 波及聊天或笔记正文。
+- **网格是视觉契约**：画板每格必须等宽高。除 `unitX==unitY` 外，x/y 主轴必须共享 `commonGridTickDistance` 的同一 nice tick；resize/折叠/缩放后两个轴同步更新。不要恢复各轴独立自动选刻度，否则宽屏会退化为长方形网格。轴刻度可省 0，但相邻非零刻度像素间距应相等（或为漏掉 0 的整数倍）。
+- **折叠优先**：2D/3D 数学侧栏初始 `sidebarCollapsed=true`，rail 58px 固定、图标/标签/计数可辨；内容按下才展开。`data-collapsed` 为状态依据，`showSidebarTab` 或空态显式打开操作必须同时展开。代数区标题、空态、Inspector 仅展开时存在。
+- **TeX 标签与可编辑性**：存储始终是原始 label（含 `$…$`），渲染才通过 `katexLabelAttributes` 用 app 自带 KaTeX HTML 输出；不要在 store 中剥离分界。普通标签维持 JSXGraph SVG text，TeX 标签必须仍能被 `labelIdAtTarget`/`labelOffset` 拖动并保存。Inspector 输入保持 LaTeX 源码；代数行用 `InlineMath`。不要从 CDN 加载 KaTeX 或放开 CSP `unsafe-eval`。
+- **行级菜单**：`AlgebraObjectRow` 可选 `onContextMenu` 只由 2D `Inspector` 接线，复用 `MathBoardContextMenu`（portal、z-90、键盘/边界夹紧一致）。对象菜单 `data-mb-context-kind=object`；空白列表 `canvas`，没有坐标不显示「在此添加点」。不要为代数区另造一套视觉或让事件冒泡到全局文本菜单。
+- **紧凑滑块**：轨道细（6px）、滑钮小（12px）、命中半径 11px，只有靠近滑钮的触摸才拖动并保留 grab offset；远离滑钮点按不跳值。展示可自绘，但 DOM 必须保留真实 `input[type=range]`（sr-only 也可）供键盘/读屏，testid/data-slider-id 兼容。手柄的语义 token 用 primary 与 surface-container-highest；不要写 rgb/hex。
+- **连线护栏文案**：工具错误/护栏用中文先说明发生了什么（未写入/未提交）、再列精确卡 id 与一个可照抄的 `canvas_connect` 调用；不要仅说“请连接所有卡片”。自动连线的边沿用既有 primary highlighted/animated 样式与关系 label，不引入新图形语言。

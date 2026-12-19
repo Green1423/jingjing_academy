@@ -16,6 +16,7 @@ import {
   validateSurfaceExpression,
 } from '@/utils/mathboard3d/expr';
 import { DraftField, FieldLabel, MiniToggle, PointSelect, colorVar } from './MathBoard3DControls';
+import { CompactRangeSlider } from '@/components/mathboard/CompactRangeSlider';
 
 export interface ObjectEditorProps {
   obj: MathBoard3DObject;
@@ -181,16 +182,14 @@ export const ObjectEditor: FC<ObjectEditorProps> = ({ obj, scene, onReplace, onD
             </div>
             <label className="block">
               <FieldLabel>拖动调整参数值</FieldLabel>
-              <input
-                type="range"
-                data-testid="mb3d-slider-range"
-                aria-label={`滑动条 ${selected.name}`}
+              <CompactRangeSlider
+                testId="mb3d-slider-range"
+                ariaLabel={`滑动条 ${selected.name}`}
                 min={selected.min}
                 max={selected.max}
                 step={selected.step}
                 value={rangeValue}
-                onChange={(e) => replace({ ...selected, value: Number(e.target.value) })}
-                className="h-2 w-full accent-[var(--md-sys-color-primary)]"
+                onChange={(next) => replace({ ...selected, value: next })}
               />
             </label>
             <p className="text-jj-10 leading-relaxed text-[var(--md-sys-color-on-surface-variant)]">
