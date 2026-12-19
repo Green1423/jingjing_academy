@@ -8,7 +8,6 @@ import {
   GitFork,
   Layers,
   LayoutGrid,
-  NotebookPen,
   Plus,
   Presentation,
 } from 'lucide-react';
@@ -113,52 +112,16 @@ export const SessionArtifactsBar: React.FC<SessionArtifactsBarProps> = ({
             {files.length}
           </span>
         </span>
-        <span className="flex flex-wrap items-center justify-end gap-0.5">
-          <button
-            type="button"
-            data-testid="session-new-note"
-            onClick={() => openCreateModal('note', 'session')}
-            className="inline-flex items-center gap-0.5 px-1.5 py-1 rounded-md text-jj-10 text-[var(--md-sys-color-primary)] hover:bg-[var(--md-sys-color-primary-container)]/50 transition-colors"
-            title="在当前会话新建一个 Markdown 笔记文件"
-          >
-            <Plus className="w-3 h-3" />
-            <NotebookPen className="w-3 h-3" />
-            <span>笔记</span>
-          </button>
-          <button
-            type="button"
-            data-testid="session-new-canvas"
-            onClick={() => openCreateModal('canvas', 'session')}
-            className="inline-flex items-center gap-0.5 px-1.5 py-1 rounded-md text-jj-10 text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)] transition-colors"
-            title="在本会话新建画布文件"
-          >
-            <Plus className="w-3 h-3" />
-            <LayoutGrid className="w-3 h-3" />
-            <span>画布</span>
-          </button>
-          <button
-            type="button"
-            data-testid="session-new-math"
-            onClick={() => openCreateModal('math', 'session')}
-            className="inline-flex items-center gap-0.5 px-1.5 py-1 rounded-md text-jj-10 text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)] transition-colors"
-            title="在本会话新建数学画板文件"
-          >
-            <Plus className="w-3 h-3" />
-            <DraftingCompass className="w-3 h-3" />
-            <span>画板</span>
-          </button>
-          <button
-            type="button"
-            data-testid="session-new-mindmap"
-            onClick={() => openCreateModal('mindmap', 'session')}
-            className="inline-flex items-center gap-0.5 px-1.5 py-1 rounded-md text-jj-10 text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)] transition-colors"
-            title="在本会话新建思维导图文件"
-          >
-            <Plus className="w-3 h-3" />
-            <GitFork className="w-3 h-3" />
-            <span>导图</span>
-          </button>
-        </span>
+        <button
+          type="button"
+          data-testid="session-new-file"
+          onClick={() => openCreateModal('menu', 'session')}
+          className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-jj-10 font-medium text-[var(--md-sys-color-primary)] hover:bg-[var(--md-sys-color-primary-container)]/50 transition-colors"
+          title="新建文件：选择类型并填写文件名"
+        >
+          <Plus className="w-3 h-3" aria-hidden="true" />
+          <span>新建文件</span>
+        </button>
       </div>
 
       {files.length > 0 ? (

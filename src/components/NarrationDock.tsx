@@ -146,6 +146,41 @@ export const NarrationDock: React.FC<NarrationDockProps> = ({
   const showExtensionTopics = extensionOpen && extensionSuggestions.length > 0 && Boolean(onSelectExtension);
   if (!pending && !isThinking && !hasNarration && !showExtensionTopics) return null;
 
+  // In the completed-Step continuation view only the exploration choices
+  // belong here. The old lesson's transcript, read-aloud control, pagination,
+  // and "小鲸鱼讲稿" label stay out of this transient page.
+  if (extensionOpen && showExtensionTopics && !pending) {
+    return (
+      <div
+        data-testid="narration-dock"
+        data-extension-only="true"
+        aria-live="polite"
+        onClick={(event) => event.stopPropagation()}
+        className={`no-print ui-motion-pop w-full pointer-events-auto ${className}`}
+      >
+        <div
+          data-testid="narration-extension-suggestions"
+          className={`flex w-full flex-wrap items-center gap-1.5 px-4 py-3 md:px-5 md:py-3.5 ${
+            stepMode ? 'border-t border-[var(--md-sys-color-outline-variant)]/70' : ''
+          }`}
+        >
+          {extensionSuggestions.map((suggestion, index) => (
+            <button
+              key={`${index}:${suggestion}`}
+              type="button"
+              data-testid="narration-extension-suggestion"
+              onClick={() => onSelectExtension?.(suggestion)}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[var(--md-sys-color-primary)]/35 bg-[var(--md-sys-color-primary-container)] px-3 py-1.5 text-jj-11-5 font-medium text-[var(--md-sys-color-on-primary-container)] shadow-sm transition-colors hover:bg-[var(--md-sys-color-primary)] hover:text-[var(--md-sys-color-on-primary)]"
+            >
+              <Sparkles className="h-3 w-3 shrink-0" aria-hidden="true" />
+              <span>继续延伸：{suggestion}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       data-testid="narration-dock"

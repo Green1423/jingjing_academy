@@ -68,6 +68,7 @@ import {
 } from '@/components/mathboard/MathBoardSidebar';
 import { Inspector } from '@/components/mathboard/MathBoardInspector';
 import { SlidersPanel } from '@/components/mathboard/MathBoardSlidersPanel';
+import { GraphSlidersDock } from '@/components/mathboard/GraphSlidersDock';
 import { ConstructDialog } from '@/components/mathboard/MathBoardConstructDialog';
 import {
   TWO_POINT_LABELS,
@@ -496,10 +497,9 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
     setPendingRefs([]);
     commitSpec(next);
     setSelectedId(obj.id);
-    showSidebarTab('sliders');
-    maybeOpenSheet();
-    showToast(`已添加滑动条 ${name}（0–5，步长 0.1），可在滑动条栏调整当前值`);
-  }, [commitSpec, maybeOpenSheet, showToast]);
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) setSheetOpen(false);
+    showToast(`已添加滑动条 ${name}（0–5，步长 0.1），已放到图上，可收回或输入当前值`);
+  }, [commitSpec, showToast]);
 
   const handleAddEquation = useCallback((raw: string) => {
     const current = specRef.current;
@@ -800,6 +800,7 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
 
   const handleCanvasContextMenu = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
     if (is3D) return;
+    if (event.target instanceof Element && event.target.closest('[data-mb-graph-sliders]')) return;
     event.preventDefault();
     event.stopPropagation();
     const handle = canvasRef.current?.getHandle();
@@ -850,6 +851,7 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
   const handleCanvasPointerDown = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     surfacePointerButtonRef.current = event.button;
     draggingFreePointRef.current = false;
+    if (event.target instanceof Element && event.target.closest('[data-mb-graph-sliders]')) return;
     if (is3D || event.button !== 0 || toolRef.current !== 'select') return;
     const handle = canvasRef.current?.getHandle();
     const hitId = handle?.getObjectIdAtClientPoint(event.clientX, event.clientY);
@@ -876,6 +878,7 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
 
   const handleCanvasPointerMove = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     if (is3D) return;
+    if (event.target instanceof Element && event.target.closest('[data-mb-graph-sliders]')) return;
     const handle = canvasRef.current?.getHandle();
     if (!handle) return;
     const activeTool = toolRef.current;
@@ -1314,6 +1317,21 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
               </button>
             </div>
           )}
+          <GraphSlidersDock
+            sliders={sliders}
+            selectedId={selectedId}
+            onSelect={setSelectedId}
+            onCommit={(id, value) => {
+              const target = specRef.current.objects.find(
+                (obj): obj is MathBoardSlider => obj.id === id && obj.kind === 'slider',
+              );
+              if (target) replaceObject({ ...target, value });
+            }}
+            onEdit={(id) => {
+              setSelectedId(id);
+              showSidebarTab('algebra');
+            }}
+          />
           {showExplanationCompanion && companionTargetId && companionAnchor && (
             <div
               className="jj-math-companion no-print pointer-events-none absolute left-0 top-0 z-30"

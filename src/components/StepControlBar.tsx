@@ -525,16 +525,18 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
                   <span>继续延伸</span>
                 </button>
               )}
-              <button
-                type="button"
-                onClick={exitStepMode}
-                aria-label="退出讲解"
-                title="退出 Step 讲解并恢复自由浏览"
-                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)] transition-colors hover:bg-[var(--md-sys-color-surface-container-highest)]"
-              >
-                <X className="w-4 h-4" />
-                <span className="sr-only">退出讲解</span>
-              </button>
+              {!extensionOpen && (
+                <button
+                  type="button"
+                  onClick={exitStepMode}
+                  aria-label="退出讲解"
+                  title="退出 Step 讲解并恢复自由浏览"
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)] transition-colors hover:bg-[var(--md-sys-color-surface-container-highest)]"
+                >
+                  <X className="w-4 h-4" />
+                  <span className="sr-only">退出讲解</span>
+                </button>
+              )}
             </>
           ) : (
             <button

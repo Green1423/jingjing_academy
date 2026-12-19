@@ -1,12 +1,44 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：2.0.0-beta.1（package.json / src/constants/version.ts / tauri.conf.json / Cargo workspace / Cargo.lock / Android versionName 2.0.0-beta.1 / versionCode 2001001 一致；最新 §58：支线未点进入不制作，显式进入才启动；主线大厅隐藏最下面的全宽遥测条）
-> 生成日期：2026-12-15；最近更新：2026-12-19（§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4 数学图像插入与语义边界；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
+> 当前版本：2.0.0-beta.2（package.json / src/constants/version.ts / tauri.conf.json / Cargo workspace / Cargo.lock / Android versionName 2.0.0-beta.2 / versionCode 2001002 一致；最新 §59：新建菜单 2×2 且会话文件条只留新建文件，继续延伸页只留主题，数学画板图上滑动条+草稿提交）
+> 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
 > 依据：源码通读 + 实际构建/自动化 + 本机 Pad 安装调试；旧版本限制为历史记录，当前端到端范围以各版本最新节为准。
 >
 > 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11–§30 与附录 B 为准。
+
+## 59. 2.0.0-beta.2：新建排版收口、继续延伸精简、图上滑动条（2026-12-19）
+
+### 59.1 新建文件入口与菜单
+
+- `CreateResourceModal` 的类型菜单由原来数学画板 `sm:col-span-2` 的主色整行卡改为 `grid grid-cols-2 gap-3` 四张等宽等高普通卡：DOM/视觉顺序为 `create-canvas-tile`（新建空画布）、`create-mindmap-tile`（新建思维导图）、`create-note-tile`（新建 Markdown 笔记）、`create-mathboard-tile`（新建数学画板）。数学画板去掉 `2D 作图` badge 和 primary-container 整行样式，回到右下；笔记本级 scope 的导入/拍照继续按两列跟随（第三行）。必填文件名、`branchInitialPrompt` 等 beta.1 流程完全保持。1440×900 实测四卡宽均 250.56px、高约97.92px，第一行 y381.6、第二行 y491.04。
+- `SessionArtifactsBar` 移除原并排四个 `session-new-{note,canvas,math,mindmap}` 按钮和未用的 NotebookPen import，只保留一个 `data-testid="session-new-file"`「＋ 新建文件」胶囊，点击 `openCreateModal('menu','session')`。大厅右上 `hall-new-file` 仍为同一 session-scope 菜单；Hub/Sidebar notebook scope 不变。空笔记页 `note-empty-new-file` 与插入数学图像里的新建仍直接进各自必填文件名页。
+
+### 59.2 继续延伸页只显示延伸主题
+
+- `NarrationDock` 在 `extensionOpen && showExtensionTopics && !pending` 时走独立精简渲染：`data-testid="narration-dock"` 加 `data-extension-only="true"`，只包含 `narration-extension-suggestions` 下的主题按钮 `narration-extension-suggestion`；不渲染「小鲸鱼讲稿」徽标、旧讲稿 `<InlineMath>` 正文、朗读 `narration-play`/`narration-stop`、分段 `companion-page-*`/`companion-page-indicator` 与「分段」文字。普通完成态/讲解态仍用原完整 NarrationDock。
+- `StepControlBar` 完成态的右侧「继续延伸」pill（`step-continue-extension`）仍保留用于收起/展开；仅当 `extensionOpen` 时条件隐藏原来旁边的 X `aria-label="退出讲解"`，左侧 `step-extension-back`「返回」仍可退出继续页。退出继续页后旧讲稿、播放、分页、X 都恢复。尚未改动的 TopBar 全局「退出讲解」仍在顶栏，不属底部讲稿面板。
+- 回归锚点 `.tmp/feedback-200b2.mjs::PASS_B`：真实 StageFooter fixture（isFinal Step + nextSuggestions + 150字以上旧 bubble）普通态显示 label/play/pages/exit；展开继续延伸后 dock 文本只含三条「继续延伸：…」，无旧讲稿 sentinel、无小鲸鱼讲稿/分段，play/pagination/exit按钮计数0，back/继续延伸 pill各1；点返回全部恢复。
+
+### 59.3 数学画板：图上滑动条默认显示、可收回、数栏可输入、提交才同步
+
+- 新 `src/components/mathboard/SliderControlCard.tsx`：参数卡共用组件。拖动/键入只改本行 `draft`、`draftText`（root `data-slider-draft`），滑轨与草稿输入可即时反映草稿；`committedRef` 保存最近已提交值。**普通拖动在指针松开时才调用一次 `onReplace`**，手输当前值在 Enter 或 blur 时解析、按 min/max/step 归一并提交，Esc 复原草稿；输入非法/空在 blur 恢复提交值。范围/步长/下限上限仍显示原信息。原 `mb-slider-value` / `mb3d-slider-value` 保留为 sr-only `<output>` 以兼容读取，可见的编辑框分别是 `mb-slider-value-input` / `mb-graph-slider-value-input` / `mb3d-slider-value-input`。
+- `CompactRangeSlider` 新增 `onDragEnd(next)` 与 `onBlur`：pointermove 仍按 alpha.7 的12px/11px命中规则与 grab offset 产生预览 `onChange`，pointerup 完成数据后回调最终值，pointercancel/lost 不提交；未传 onDragEnd 的普通 Inspector 控件行为保持原即时。命中半径、键盘原生 input、防误触逻辑未改。
+- 新 `GraphSlidersDock.tsx`：`mb-graph-sliders` 在 2D MathBoardView 的 `mb-canvas-shell` 内左下（3D 在 `mb3d-canvas-shell`）默认 `data-collapsed="false"` 显示，只在有 slider/slider3d 时出现；`mb-graph-sliders-collapse`「收回」→ 小型 `mb-graph-sliders-expand` 胶囊（仍可一键展开）。卡片使用同一 SliderControlCard（`mb-graph-slider-row/value/input/edit/range`），M3 语义 token/backdrop blur/shadow。无参数移除后重新添加会自动恢复默认显示。
+- 2D `addSlider` 不再强制展开侧栏「滑动条」并更新 toast/工具帮助，默认新参数直接出现在图上；桌面原侧栏「滑动条」页、移动/平板 bottom sheet 仍保留并共用草稿组件（3D SlidersPanel3D 同样替换）。2D canvas capture handlers 对 `[data-mb-graph-sliders]` 内部事件跳过选点/吸附/右键画布菜单；dock 是 DOM overlay 不写入几何也不进 PNG/SVG 导出。3D 通过 `MathBoard3DView` 的 `sceneRef/replaceObject` 提交。
+- 未提交草稿不调用 `replaceObject/updateMathBoard`，因此不改 `doc.mathBoard`、不重绘图、不产生 history/undo；提交一次才走既有 mutateDocument。图上与侧栏两个实例各自保留本地草稿，提交后由同一 committed prop 同步。
+- 自动验收 `.tmp/feedback-200b2.mjs` exit0 **PASS beta.2 menu, continuation page, and deferred graph sliders**（输出 `.tmp/feedback-200b2.out.txt`）：PASS_A `session-new-file` 唯一旧四按钮均0，菜单标题新建文件无导入/拍照；四卡2×2等宽等高、数学在右下且文本只有「新建数学画板」无2D。PASS_B 见59.2。PASS_C1 图上 dock 默认 false、位于 canvas shell、sidebar 仍默认 collapsed true，收回后 row0/expand1，再展开 row恢复。PASS_C2 图上输入2.5预览 draft2.5而 store仍1、sr output仍1、等180ms仍1；Enter才提交2.5、output2.5。再输4 store仍2.5，Esc恢复2.5不提交。PASS_C3 真实 mouse down/move 从2.5拖到约4：按住时 draft算术结果4/store仍2.5/output2.5，mouseup后 store吸附4，draft/output4。PASS_C4 展开侧栏滑动条 tab（mb-slider-row/range），输入3.7仅侧栏草稿/图上输入仍4.0/store4；Enter后 store=3.7、图上input与output都同步3.7。由同一组件同时覆盖2D/3D（tsc检查两处类型）。截图 `.tmp/feedback-200b2-menu.png`、`.tmp/feedback-200b2-extension.png`、`.tmp/feedback-200b2-sliders.png`。
+
+### 59.4 版本、最终回归与产物
+
+- **最终验证**：版本统一 `2.0.0-beta.2` / Android `2001002`；`pnpm build` exit0（33.9s wall，含 tsc，仅既有大 chunk 提示）。从清理后的空 target 重跑 Rust 全量 `cargo +stable-x86_64-pc-windows-gnu test --workspace --locked` exit0：**182 passed / 0 failed / 2 ignored / 0 warnings**（日志 `.tmp/test-200b2-full.log`）。浏览器 `.tmp/feedback-200b2.mjs` exit0：PASS_A/B/C1–C4 全部通过（见59.1–59.3），输出 `.tmp/feedback-200b2.out.txt`。
+- **最终重建产物（本次只有 Windows 两架构与 Android）**：
+  - Windows x64：`release/鲸鲸大学堂_2.0.0-beta.2_x64_portable.zip` **19,972,349B** SHA-256 `05c7c74961b847f3b144ee3b49634ccbc4312feebb5adb3a741c1c86407089a4`；exe51,329,503B、WebView2Loader160,880B、说明1,331B，PE ProductVersion/FileVersion均 `2.0.0-beta.2`，testzip None。
+  - Windows ARM64：`release/鲸鲸大学堂_2.0.0-beta.2_arm64_portable.zip` **15,699,653B** SHA-256 `856c9c5c18c4fee422c0b5f93f1975426cac95592cdd95f0a59f5a7103be5844`；exe34,288,128B、dll146,536B、说明1,333B，PE版本 `2.0.0-beta.2`，testzip None。两包说明均已写beta.2四组改动。
+  - Android：`release/鲸鲸大学堂_2.0.0-beta.2_arm64.apk` **85,526,158B** SHA-256 `3a3a20b8e31b7a2e4b5b760a0970a5ff711fb15de2aed5e73e92005de493f3e3`；aapt2确认 versionName `2.0.0-beta.2` / versionCode `2001002` / arm64-v8a；apksigner exit0，release证书 SHA-256仍 `09609720be96ff6a3a994dc6a7e5c3978d322f3dd293a635feeddd00c1828c75`。Android从清理后的空target与空Gradle中间目录重新构建成功，wrapper finally恢复 `crate-type=["rlib"]`。`.tmp` 同步写 `release/SHA256SUMS-2.0.0-beta.2.txt`，只列本次实际构建的以上3项，绝不把beta.1的旧Linux包冒充beta.2。
+  - **Linux beta.2未重建（明确缺口）**：用户上一步要求清理临时文件，已删除项目内 `.tmp`，其中也包含 `JingjingBuild` 的 ext4.vhdx 与离线rootfs；本轮 `wsl -d JingjingBuild` 报 `ERROR_PATH_NOT_FOUND`（`.tmp\wsl-jingjing-build\disk\ext4.vhdx`缺失），同步/交叉构建未执行。`release/` 里现有 `JingjingAcademy_2.0.0-beta.1_*.deb/rpm` 是上一版产物，不属于beta.2；如需Linux beta.2须先重建WSL构建环境并安装webkit/soup交叉依赖后重跑。
+- **Pad**：`adb -s 407a2949 install -r release\鲸鲸大学堂_2.0.0-beta.2_arm64.apk` exit0 Success；dumpsys versionName `2.0.0-beta.2` / versionCode `2001002` / lastUpdateTime `2026-12-19 14:47:36`。monkey拉起后 mCurrentFocus 为 `com.jingjing.academy/com.jingjing.academy.MainActivity`，真实截图 `.tmp/pad-200b2-hub.png` 显示Hub数据与底部遥测正常，应用正常启动未崩溃。本轮Pad只做最终签名包安装/启动核查，未重复beta.1的真实模型支线生产长测；beta.2新增菜单/延伸页/滑块草稿由上述浏览器自动化覆盖。
 
 ## 58. 2.0.0-beta.1：支线点进入才制作，主线大厅不显示底栏（2026-12-19）
 

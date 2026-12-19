@@ -311,7 +311,7 @@ export const ToolsPanel: React.FC<{
             </button>
           </div>
           <p className="text-jj-10 leading-relaxed text-[var(--md-sys-color-on-surface-variant)]">
-            选择工具后在画板上操作：基本对象依次点击（点击空白会自动创建点）；函数添加到代数区，滑动条添加到滑动条栏；构造与度量在弹窗里选择引用对象。按 Esc 取消当前工具。
+            选择工具后在画板上操作：基本对象依次点击（点击空白会自动创建点）；函数添加到代数区，滑动条默认放到图上、可收回，也可在滑动条栏输入当前值；构造与度量在弹窗里选择引用对象。按 Esc 取消当前工具。
           </p>
         </section>
       </div>

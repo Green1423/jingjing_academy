@@ -16,6 +16,9 @@ export interface CompactRangeSliderProps {
   disabled?: boolean;
   onFocus?: () => void;
   onChange: (next: number) => void;
+  /** Pointer drag ended normally: commit the previewed value to the board. */
+  onDragEnd?: (next: number) => void;
+  onBlur?: () => void;
 }
 
 /**
@@ -26,7 +29,7 @@ export interface CompactRangeSliderProps {
  * remains in the DOM (and keyboard-operable) for accessibility and tests.
  */
 export const CompactRangeSlider: React.FC<CompactRangeSliderProps> = ({
-  id, testId, sliderId, ariaLabel, min, max, step, value, disabled = false, onFocus, onChange,
+  id, testId, sliderId, ariaLabel, min, max, step, value, disabled = false, onFocus, onChange, onDragEnd, onBlur,
 }) => {
   const rootRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -57,12 +60,13 @@ export const CompactRangeSlider: React.FC<CompactRangeSliderProps> = ({
     onChange(next);
   };
 
-  const finishDrag = (event: React.PointerEvent<HTMLDivElement>) => {
+  const finishDrag = (event: React.PointerEvent<HTMLDivElement>, commit = false) => {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     dragRef.current = null;
     setDragging(false);
     try { event.currentTarget.releasePointerCapture(event.pointerId); } catch { /* already released */ }
+    if (commit) onDragEnd?.(drag.last);
   };
 
   return (
@@ -94,7 +98,7 @@ export const CompactRangeSlider: React.FC<CompactRangeSliderProps> = ({
       }}
       onPointerUp={(event) => {
         if (dragRef.current?.pointerId === event.pointerId) emitForClientX(event.clientX);
-        finishDrag(event);
+        finishDrag(event, true);
       }}
       onPointerCancel={finishDrag}
       onLostPointerCapture={finishDrag}
@@ -129,6 +133,7 @@ export const CompactRangeSlider: React.FC<CompactRangeSliderProps> = ({
         value={clamped}
         disabled={disabled || span <= 0}
         onFocus={onFocus}
+        onBlur={onBlur}
         onChange={(event) => {
           const next = Number(event.target.value);
           if (Number.isFinite(next)) onChange(next);

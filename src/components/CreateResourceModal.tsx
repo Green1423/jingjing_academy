@@ -486,96 +486,86 @@ export const CreateResourceModal: React.FC = () => {
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-5 space-y-4">
           {tab === 'menu' && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-2 gap-3">
               <button
                 type="button"
-                data-testid="create-mathboard-tile"
-                onClick={() => setTab('math')}
-                className="sm:col-span-2 group text-left p-4 rounded-2xl bg-[var(--md-sys-color-primary-container)] hover:opacity-95 border border-[var(--md-sys-color-primary)]/45 transition-all flex items-start gap-3.5 shadow-sm"
-              >
-                <div className="w-11 h-11 rounded-2xl bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] flex items-center justify-center shrink-0 shadow-sm">
-                  <DraftingCompass className="w-5.5 h-5.5" />
-                </div>
-                <div className="min-w-0 flex-1 space-y-1">
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className="text-sm font-semibold text-[var(--md-sys-color-on-primary-container)]">新建数学画板</span>
-                    <span className="px-1.5 py-0.5 rounded-full text-jj-10 font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)]">2D 作图</span>
-                  </div>
-                </div>
-              </button>
-
-              <button
-                type="button"
+                data-testid="create-canvas-tile"
                 onClick={() => {
                   setPaperPattern('dot');
                   setTab('canvas');
                 }}
-                data-testid="create-canvas-tile"
-                className="group text-left p-4 rounded-2xl bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] hover:border-[var(--md-sys-color-primary)]/60 transition-all space-y-2"
+                className="group space-y-2 rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] p-4 text-left transition-all hover:border-[var(--md-sys-color-primary)]/60 hover:bg-[var(--md-sys-color-surface-container-high)]"
               >
-                <div className="w-10 h-10 rounded-2xl bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] flex items-center justify-center">
-                  <LayoutGrid className="w-5 h-5" />
+                <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]">
+                  <LayoutGrid className="h-5 w-5" aria-hidden="true" />
                 </div>
                 <div className="text-sm font-semibold">新建空画布</div>
               </button>
 
               <button
                 type="button"
-                onClick={() => setTab('mindmap')}
                 data-testid="create-mindmap-tile"
-                className="group text-left p-4 rounded-2xl bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] hover:border-[var(--md-sys-color-primary)]/60 transition-all space-y-2"
+                onClick={() => setTab('mindmap')}
+                className="group space-y-2 rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] p-4 text-left transition-all hover:border-[var(--md-sys-color-primary)]/60 hover:bg-[var(--md-sys-color-surface-container-high)]"
               >
-                <div className="w-10 h-10 rounded-2xl bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-tertiary)] flex items-center justify-center">
-                  <GitFork className="w-5 h-5" />
+                <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-tertiary)]">
+                  <GitFork className="h-5 w-5" aria-hidden="true" />
                 </div>
                 <div className="text-sm font-semibold">新建思维导图</div>
               </button>
 
-              {!sessionScope && (
               <button
                 type="button"
-                onClick={() => setTab('import')}
-                data-testid="create-import-tile"
-                className="group text-left p-4 rounded-2xl bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] hover:border-emerald-400/60 transition-all space-y-2"
-              >
-                <div className="w-10 h-10 rounded-2xl bg-emerald-500/15 text-emerald-300 flex items-center justify-center">
-                  <FileUp className="w-5 h-5" />
-                </div>
-                <div className="text-sm font-semibold">导入学习资料</div>
-              </button>
-              )}
-
-              <button
-                type="button"
-                onClick={() => setTab('note')}
                 data-testid="create-note-tile"
-                className="group text-left p-4 rounded-2xl bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] hover:border-[var(--md-sys-color-primary)]/60 transition-all space-y-2"
+                onClick={() => setTab('note')}
+                className="group space-y-2 rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] p-4 text-left transition-all hover:border-[var(--md-sys-color-primary)]/60 hover:bg-[var(--md-sys-color-surface-container-high)]"
               >
-                <div className="w-10 h-10 rounded-2xl bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] flex items-center justify-center">
-                  <NotebookPen className="w-5 h-5" />
+                <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]">
+                  <NotebookPen className="h-5 w-5" aria-hidden="true" />
                 </div>
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <span className="text-sm font-semibold">新建 Markdown 笔记</span>
-                  <span className="px-1.5 py-0.5 rounded-full text-jj-10 font-medium bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]">
-                    .md
-                  </span>
+                  <span className="rounded-full bg-[var(--md-sys-color-primary-container)] px-1.5 py-0.5 text-jj-10 font-medium text-[var(--md-sys-color-on-primary-container)]">.md</span>
                 </div>
               </button>
 
-              {!sessionScope && (
               <button
                 type="button"
-                onClick={() => setTab('photo')}
-                data-testid="create-photo-tile"
-                className="group text-left p-4 rounded-2xl bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] hover:border-[var(--md-sys-color-tertiary)]/60 transition-all space-y-2"
+                data-testid="create-mathboard-tile"
+                onClick={() => setTab('math')}
+                className="group space-y-2 rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] p-4 text-left transition-all hover:border-[var(--md-sys-color-primary)]/60 hover:bg-[var(--md-sys-color-surface-container-high)]"
               >
-                <div className="w-10 h-10 rounded-2xl bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-tertiary)] flex items-center justify-center">
-                  <Camera className="w-5 h-5" />
+                <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]">
+                  <DraftingCompass className="h-5 w-5" aria-hidden="true" />
                 </div>
-                <div className="flex items-center gap-1.5">
-                  <span className="text-sm font-semibold">拍照转笔记</span>
-                </div>
+                <div className="text-sm font-semibold">新建数学画板</div>
               </button>
+
+              {!sessionScope && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setTab('import')}
+                    data-testid="create-import-tile"
+                    className="group space-y-2 rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] p-4 text-left transition-all hover:border-[var(--md-sys-color-primary)]/60 hover:bg-[var(--md-sys-color-surface-container-high)]"
+                  >
+                    <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-primary)]">
+                      <FileUp className="h-5 w-5" aria-hidden="true" />
+                    </div>
+                    <div className="text-sm font-semibold">导入学习资料</div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTab('photo')}
+                    data-testid="create-photo-tile"
+                    className="group space-y-2 rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] p-4 text-left transition-all hover:border-[var(--md-sys-color-primary)]/60 hover:bg-[var(--md-sys-color-surface-container-high)]"
+                  >
+                    <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-tertiary)]">
+                      <Camera className="h-5 w-5" aria-hidden="true" />
+                    </div>
+                    <div className="text-sm font-semibold">拍照转笔记</div>
+                  </button>
+                </>
               )}
             </div>
           )}

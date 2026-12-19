@@ -23,7 +23,7 @@ import {
 } from '@/utils/mathboard3d/scene';
 import { KIND_ICONS, SOLID_TOOLS, SURFACE_TOOL, colorVar } from './MathBoard3DControls';
 import { AlgebraObjectRow } from '@/components/mathboard/AlgebraObjectRow';
-import { CompactRangeSlider } from '@/components/mathboard/CompactRangeSlider';
+import { SliderControlCard } from '@/components/mathboard/SliderControlCard';
 import { MathBoardAlgebraInput, type MathBoardAlgebraSubmitResult } from '@/components/mathboard/MathBoardAlgebraInput';
 import { ObjectEditor } from './MathBoard3DObjectEditor';
 
@@ -315,67 +315,23 @@ export const SlidersPanel3D: FC<{
           还没有滑动条
         </p>
       ) : (
-        sliders.map((slider) => {
-          const active = selectedId === slider.id;
-          const min = Number.isFinite(slider.min) ? slider.min : 0;
-          const max = Number.isFinite(slider.max) ? slider.max : 1;
-          const step = Number.isFinite(slider.step) && slider.step > 0 ? slider.step : 0.1;
-          const value = Number.isFinite(slider.value) ? Math.max(min, Math.min(max, slider.value)) : min;
-          return (
-            <div
-              key={slider.id}
-              data-testid="mb3d-slider-row"
-              data-slider-id={slider.id}
-              data-slider-name={slider.name}
-              className={`space-y-2 rounded-2xl border p-3 transition-colors ${
-                active
-                  ? 'border-[var(--md-sys-color-primary)] bg-[var(--md-sys-color-primary-container)]/25'
-                  : 'border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)]'
-              } ${slider.hidden ? 'opacity-55' : ''}`}
-            >
-              <div className="flex min-w-0 items-center gap-2">
-                <span className="min-w-0 flex-1 truncate font-mono text-jj-12-5 font-semibold">{slider.name}</span>
-                <output
-                  data-testid="mb3d-slider-value"
-                  htmlFor={`mb3d-slider-range-${slider.id}`}
-                  className="rounded-full bg-[var(--md-sys-color-surface-container-high)] px-2 py-0.5 font-mono text-jj-11 tabular-nums text-[var(--md-sys-color-primary)]"
-                >
-                  {String(Number(slider.value.toFixed(6)))}
-                </output>
-                <button
-                  type="button"
-                  data-testid="mb3d-slider-edit"
-                  onClick={() => onEdit(slider.id)}
-                  title={`编辑 ${slider.name} 的范围、步长与位置`}
-                  className="rounded-full px-2 py-0.5 text-jj-10-5 font-medium text-[var(--md-sys-color-primary)] hover:bg-[var(--md-sys-color-surface-container-high)]"
-                >
-                  属性
-                </button>
-              </div>
-              <CompactRangeSlider
-                id={`mb3d-slider-range-${slider.id}`}
-                testId="mb3d-sidebar-slider-range"
-                sliderId={slider.id}
-                ariaLabel={`调整参数 ${slider.name}`}
-                min={min}
-                max={max}
-                step={step}
-                value={value}
-                disabled={max <= min}
-                onFocus={() => onSelect(slider.id)}
-                onChange={(next) => {
-                  onSelect(slider.id);
-                  onReplace({ ...slider, value: next });
-                }}
-              />
-              <div className="flex items-center justify-between font-mono text-jj-9-5 text-[var(--md-sys-color-on-surface-variant)]">
-                <span>{String(Number(slider.min.toFixed(6)))}</span>
-                <span>步长 {String(Number(slider.step.toFixed(6)))}</span>
-                <span>{String(Number(slider.max.toFixed(6)))}</span>
-              </div>
-            </div>
-          );
-        })
+        sliders.map((slider) => (
+          <SliderControlCard
+            key={slider.id}
+            slider={slider}
+            active={selectedId === slider.id}
+            testIds={{
+              row: 'mb3d-slider-row',
+              value: 'mb3d-slider-value',
+              input: 'mb3d-slider-value-input',
+              edit: 'mb3d-slider-edit',
+              range: 'mb3d-sidebar-slider-range',
+            }}
+            onSelect={onSelect}
+            onCommit={(value) => onReplace({ ...slider, value })}
+            onEdit={onEdit}
+          />
+        ))
       )}
     </div>
   </div>

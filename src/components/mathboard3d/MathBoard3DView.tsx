@@ -41,6 +41,7 @@ import { validateMathBoard3DScene } from '@/utils/mathboard3d/render';
 import { parseMathBoard3DAlgebraInput } from '@/utils/mathboard3d/algebraInput';
 import { ToggleChip } from './MathBoard3DControls';
 import { AlgebraPanel, SidebarRail3D, SlidersPanel3D, ToolsPanel, type SidebarTab } from './MathBoard3DPanels';
+import { GraphSlidersDock } from '@/components/mathboard/GraphSlidersDock';
 
 export interface MathBoard3DViewHandle {
   exportSvg: () => string;
@@ -333,6 +334,21 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
               selectedId={selectedId}
               onSelect={handleSelect}
               className="absolute inset-0"
+            />
+            <GraphSlidersDock
+              sliders={sliders3d}
+              selectedId={selectedId}
+              onSelect={setSelectedId}
+              onCommit={(id, value) => {
+                const target = sceneRef.current.objects.find(
+                  (obj): obj is MathBoard3DSlider => obj.id === id && obj.kind === 'slider3d',
+                );
+                if (target) replaceObject({ ...target, value });
+              }}
+              onEdit={(id) => {
+                setSelectedId(id);
+                showSidebarTab('algebra');
+              }}
             />
 
             {/* Compact orbit hint + zoom readout (bottom-left on narrow screens). */}
