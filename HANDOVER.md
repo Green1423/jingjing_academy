@@ -1,12 +1,36 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：2.0.0-beta.12（package.json / src/constants/version.ts / tauri.conf.json / Cargo workspace / Cargo.lock / Android versionCode 2001012；最新 §69：会话级底部遥测、教学支线自动播放恢复与首步 finality 护栏、展示讲稿与 TTS 读稿分流）
+> 当前版本：2.0.0-beta.14（Android versionCode 2001014；最新 §71：全域数学渲染、讲稿/读稿分字段落盘、数学感知 TTS 降级）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
 > 依据：源码通读 + 实际构建/自动化 + 本机 Pad 安装调试；旧版本限制为历史记录，当前端到端范围以各版本最新节为准。
 >
 > 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11–§30 与附录 B 为准。
+
+## 71. 2.0.0-beta.14：全域 LaTeX 渲染、讲稿/读稿分字段落盘与 TTS 公式读法（2026-12-19）
+
+### 71.1 全域 LaTeX 渲染审计
+- 用户截图：边标签“换列求 $D_j$”原样显示。根因是 React Flow 默认 edge label 把模型写入的 `CanvasEdge.label` 当纯文本。`canvasFlow.buildCanvasEdges` 现在仅当 label 非空时传 `createElement(InlineMath,{text})` 作为 ReactNode（TS 校验通过），edge label 进入既有 KaTeX/Markdown 数学渲染链；边 id/source/target/anchor 不变。
+- 同类缺口审计并修复：`MathBoardView` 的 `mb-step-context` summary/bubble → InlineMath；`MainlineHall` 支线 title、description、file.fileName → InlineMath；`TeachingBranchLinks` title/task → InlineMath。`TopBar`/`Sidebar`/`ChatDrawer`/`CompanionAvatar`/`NarrationDock`/卡片 Markdown 已在数学渲染链。保留源码的输入框、Markdown 源码编辑、LaTeX 编辑器、工具原始 JSON 必须继续原文，不做二次解释。
+### 71.2 讲稿与读稿分字段保存
+- TS/Rust `NarrationBeat` 新增可选 `ttsScript/ttsScriptSignature`（Rust `tts_script/tts_script_signature`，`skip_serializing_if=Option::is_none`）；`FocusState` 新增 legacy 单气泡的 `ttsBubble/ttsBubbleSignature`。`bubble` 永远是显示讲稿；`ttsScript` 只供 TTS，每页换行分隔；签名 `${ttsScriptProvider}/${ttsScriptModel}/${effort}:${model|fallback}` 防止换了读稿配置后误用旧稿。
+- `speechActions.prepareNarrationBeats` 按每个原 beat 拆出的页数分组生成 scriptedBeats，转换完成调用 `persistNarrationTtsScripts(source, beats, notebookId, sessionId, stepIndex)`：仅当仍在同一 notebook/活动 session 时，更新活动 Step 的 `focus.narrationBeats[].ttsScript` 与 session.stageData 对应快照，并 `api.saveDocument(nextDoc)` 写入文档文件；旧无 beats 的单气泡写 `focus.ttsBubble`。`narrationBeatsFromFocus` 保留新字段，`normalizeDoc`/事件 merge/Rust round-trip 的 spread/模型保留字段。重载后当所有 beat 的 `ttsScriptSignature===当前配置:model` 且逐页数量一致，直接复用落盘读稿；fallback 稿也分字段保存但标记 fallback，模型恢复后重新转换，不把降级稿当永久标准。
+- 存储示例（`canvas.json` / session snapshot 的 focus）：`{ "targetCardId":"...", "pose":"explaining", "bubble":"... $D_j$ ...", "ttsScript":"...D下标j...", "ttsScriptSignature":"deepseek-official/...:model" }`。读稿不写回 `bubble`，也不改历史正文。该持久化不新增独立文件/表，沿用现有 Vault 文档 step 快照结构，兼容旧文件缺字段。
+### 71.3 TTS 公式读法
+- 用户反馈 TTS 读“公式”。排查：隔离读稿模型 prompt 已禁止此行为，但 `prepareFallbackSpeechText` 在转换失败/离线时明确把 `$...$`/`$$...$$` 替换为字面量“公式”。这是实际朗读输入的降级 bug。
+- 新 `src/utils/mathSpeech.ts`（`ttsReadScript.ts` 原导出兼容）：纯确定性 LaTeX→中文口语转换，覆盖分式（c分之括号…括号）、根号/带次数根、平方/立方/高次方/转置、下标、求和/连乘/积分上下限、常见 Greek/运算符/关系符/括号；先解析数学再剥 Markdown，绝不以“公式”占位，也不把 TTS 稿写回 UI。正常路径优先独立读稿模型，失败时 toast 说明降级、展示原讲稿、朗读采用数学感知 fallback。
+- `tests/ttsSpeech.test.mts`：真实求和定义/上下标/分式/根号/平方/Greek/运算符断言，确认输出不含“公式”或 LaTeX 控制符；另断言 `NarrationBeat.bubble` 与 `ttsScript/ttsScriptSignature` 序列化后各自保留、讲稿含 `$` 而读稿不含。本次最终交付 **Android arm64 beta.14**：`release/鲸鲸大学堂_2.0.0-beta.14_arm64.apk`，85,712,354 B，SHA-256 `502b5aae86b07f537ab784de1c66278430c830c971a29ea4be3f1f37348da00`。已覆盖安装 OPPO Pad 407a2949，确认 `versionName=2.0.0-beta.14`、`versionCode=2001014`、冷启动后 WebView 调试 socket=0、Gboard 为默认输入法。最终 Vite bundle 含 `ttsScriptSignature` 与数学口语转换逻辑；最终 `pnpm test` **46 pass / 0 fail**、`pnpm exec tsc --noEmit` exit0、Rust workspace **195 passed / 0 failed / 2 ignored / 0 warnings**。Windows/Linux 未在本轮重新构建（此前 beta.13  intermediates 不属交付，已清理；上一版六平台 beta.12 不冒充 beta.14）。本轮 Android 真机验证覆盖安装/冷启动，未在最终包上再次进行真实模型语音播放；TTS 与字段持久化通过纯函数/类型/模型保留测试和 bundle 检查。
+
+## 70. 2.0.0-beta.13：教学任务课堂的多条追问分支（2026-12-19）
+
+- 用户截图：教学任务 §1.4 的 Step 1 讲解中，右侧“Step 1 · 追问”只显示空态说明，无 `step-branch-switcher`/多条分支/“新分支”。根因是 beta10 起允许教学任务作为完整课堂，但追问分支的创建和列示仍沿用旧规则 `isTeachingBranchSession` 直接拒绝；且 `mainlineSessionIdOf` 会把任何非 Step 分支归到顶层主线，不能用作教学任务的子课堂归属。
+- `sessionBranches.ts` 新增 `classroomSessionIdOf`：Step follow-up 返回其直接 owner（主线或教学任务课堂）；主线和教学任务自身都返回 self。`StepBranchSwitcher` 删除教学任务早退，用 `classroomSessionIdOf` 列当前课堂当前 Step 的全部追问并提供切换和“新分支”。`branchActions.createStepBranch/sendStepFollowup` 移除教学任务拒绝，新的追问 parentId 为教学任务自身，stage/history fork 该课堂，branchKind 仍 step-followup，角色仍是追问协作而不是教学制作。多次点击“新分支”或从某追问再点，都归同一课堂、同一 Step 并从1累增标题；原教学任务和其它分支不被修改。
+- `ChatDrawer`/`SessionView` 的 `branchPickerEmpty` 仅对主线 Step 无分支时隐藏主线消息；教学任务 Step 正常显示本课堂内容与分支栏，不再误用空态。
+- 保留并延伸运行绿点：Sidebar notebook / Hall 文件行与支线卡 / 教学支线链接原有的 `runningTurns` 绿点逻辑不动；`StepBranchSwitcher` 每条追问 chip 在 `runningTurns[session:<notebook>:<branch>]` 为真时额外显示 `step-branch-running-dot-N` 绿色脉冲点、title 标“正在运行”，切换至其它分支后仍在原分支 chip 上保留运行指示。
+- **TTS 读稿补充修正（同版 beta.13）**：用户反馈 TTS 把 LaTeX 读成“公式”。根因是 `prepareFallbackSpeechText` 在模型读稿失败时把 `$...$`/`$$...$$` 直接替换成字面量“公式”；UI 与读稿页表虽分开，但降级音频仍是坏读法。现将纯函数抽到 `src/utils/mathSpeech.ts`（`ttsReadScript.ts` 保持导出兼容），离线/重试降级会实际口语化数学：`\frac{a+b}{c}`→“c分之括号a加b括号”、`x^2`/`x^3`→平方/立方、`\sqrt{x^2+y^2}`→根号、上下标、求和/连乘/积分、常见希腊字母与运算符转中文，不再出现“公式”占位；正常路径仍优先调用隔离读稿模型。新增 `tests/ttsSpeech.test.mts` 三组断言，最终 `pnpm test` **45 pass / 0 fail**、`tsc` 通过。该修正仅影响 TTS 合成输入，UI 讲稿仍走原始 `pages` 的数学渲染，不改写公式。
+
+- 回归 `tests/followupBranches.test.mts`：主线、教学任务、嵌套追问的 classroom owner；同一课堂同一 Step 两条追问共存，主线自己的追问不混入。`pnpm test` **42 pass / 0 fail**，`pnpm exec tsc --noEmit` exit0。Rust 无新逻辑改动。B13_ARTIFACT_STATUS
 
 ## 69. 2.0.0-beta.12：真机续讲回归、教学支线自动模式、会话统计与展示讲稿（2026-12-19）
 

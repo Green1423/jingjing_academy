@@ -144,7 +144,12 @@ export interface SlideDeck {
 export interface NarrationBeat {
   targetCardId?: string | null;
   pose: CompanionPose;
+  /** Authoritative displayed teaching script (Markdown + LaTeX); never TTS text. */
   bubble: string;
+  /** Persisted TTS-only read script for this beat, one speech page per line. */
+  ttsScript?: string | null;
+  /** Converter config signature + `model`/`fallback` readiness marker. */
+  ttsScriptSignature?: string | null;
 }
 
 export interface FocusState {
@@ -153,6 +158,9 @@ export interface FocusState {
   bubble?: string | null;
   /** Ordered narration beats; each page/anchor comes from the same beat. */
   narrationBeats?: NarrationBeat[];
+  /** TTS-only read script for legacy single-bubble Steps (never displayed). */
+  ttsBubble?: string | null;
+  ttsBubbleSignature?: string | null;
   highlightedEdgeId?: string | null;
   handover: boolean;
 }

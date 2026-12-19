@@ -603,6 +603,8 @@ mod tests {
             document: Arc::new(RwLock::new(doc)),
             skills: Arc::new(RwLock::new(SkillRegistry::new(None, vec![], None))),
             current_focus: Arc::new(RwLock::new(FocusState {
+                tts_bubble: None,
+                tts_bubble_signature: None,
                 narration_beats: Vec::new(),
                 target_card_id: None,
                 pose: CompanionPose::Idle,

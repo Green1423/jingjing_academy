@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { CompanionAvatar } from '@/components/CompanionAvatar';
+import { InlineMath } from '@/components/MathMarkdown';
 import type {
   MathBoardFunction,
   MathBoardObject,
@@ -1157,7 +1158,7 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
               Step {Math.max(1, activeStepIndex)}
             </span>
             <span className="truncate text-[var(--md-sys-color-on-surface)]" title={activeStep?.summary || focusBubble || ''}>
-              {activeStep?.summary || focusBubble || '等待 AI 在本步数学画板上做出一处构造或标注…'}
+              <InlineMath text={activeStep?.summary || focusBubble || '等待 AI 在本步数学画板上做出一处构造或标注…'} />
             </span>
           </div>
         )}

@@ -138,6 +138,8 @@ pub(super) async fn stage_point_and_say(
                 target_card_id: target_card_id.clone(),
                 pose,
                 bubble: bubble.clone(),
+                tts_script: None,
+                tts_script_signature: None,
             });
         }
     }
@@ -445,6 +447,8 @@ pub(super) async fn commit_step(
                 target_card_id,
                 pose,
                 bubble,
+                tts_script: None,
+                tts_script_signature: None,
             });
         }
     } else if let Some(bubble) = focus.bubble.clone() {
@@ -963,6 +967,8 @@ pub(super) async fn study_file_select(
     {
         let mut focus = ctx.current_focus.write().await;
         *focus = FocusState {
+            tts_bubble: None,
+            tts_bubble_signature: None,
             narration_beats: Vec::new(),
             target_card_id: None,
             pose: CompanionPose::Idle,
@@ -1184,6 +1190,8 @@ pub(super) async fn study_file_create(
     {
         let mut focus = ctx.current_focus.write().await;
         *focus = FocusState {
+            tts_bubble: None,
+            tts_bubble_signature: None,
             narration_beats: Vec::new(), target_card_id: None, pose: CompanionPose::Idle,
             bubble: None, highlighted_edge_id: None, handover: false,
         };

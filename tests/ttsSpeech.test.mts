@@ -1,0 +1,44 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { latexMathToSpeech, prepareFallbackSpeechText } from '../src/utils/mathSpeech.ts';
+import { narrationBeatsFromFocus } from '../src/utils/narration.ts';
+
+test('TTS fallback verbalizes real LaTeX rather than replacing it with a placeholder', () => {
+  const speech = prepareFallbackSpeechText('由定义，$$D=\\sum_{i=1}^{n} a_{ij}A_{ij}$$，其中 $A_{ij}=(-1)^{i+j}M_{ij}$。');
+  assert.ok(!speech.includes('公式'), speech);
+  assert.ok(!/[\\$^_{}]/.test(speech), speech);
+  assert.match(speech, /西格玛求和，对i等于1，到n/);
+  assert.match(speech, /a下标ijA下标ij/);
+  assert.match(speech, /i加j/);
+});
+
+test('TTS fallback reads fractions, roots, powers and Greek symbols', () => {
+  assert.match(latexMathToSpeech('\\frac{a+b}{c}'), /c分之括号a加b括号/);
+  assert.equal(latexMathToSpeech('x^2'), 'x的平方');
+  assert.equal(latexMathToSpeech('\\sqrt{x^2+y^2}'), '根号x的平方加y的平方');
+  assert.match(latexMathToSpeech('\\alpha\\le\\beta'), /阿尔法小于等于贝塔/);
+  assert.match(latexMathToSpeech('\\operatorname{sgn}(p)'), /符号函数.*p.*右括号/);
+});
+
+test('display Markdown outside formulas remains intact for TTS, not replaced', () => {
+  assert.equal(prepareFallbackSpeechText('**观察**：当 $x>0$ 时成立。'), '观察：当 x大于0 时成立。');
+});
+
+test('display lecture script and TTS read script are separate serializable fields', () => {
+  const beat = {
+    targetCardId: 'cofactor',
+    pose: 'explaining' as const,
+    bubble: '代数余子式 $A_{ij}=(-1)^{i+j}M_{ij}$。',
+    ttsScript: '代数余子式，A下标ij，等于负一的i加j次方乘M下标ij。',
+    ttsScriptSignature: 'provider/model/low:model',
+  };
+  const fromFocus = narrationBeatsFromFocus({ pose: 'explaining', targetCardId: 'cofactor', narrationBeats: [beat] });
+  assert.equal(fromFocus[0].bubble, beat.bubble);
+  assert.equal(fromFocus[0].ttsScript, beat.ttsScript);
+  assert.equal(fromFocus[0].ttsScriptSignature, beat.ttsScriptSignature);
+  const saved = JSON.parse(JSON.stringify({ focus: { pose: 'explaining', narrationBeats: fromFocus, ttsBubble: null } }));
+  assert.equal(saved.focus.narrationBeats[0].bubble.includes('$A_{ij}'), true);
+  assert.equal(saved.focus.narrationBeats[0].ttsScript.includes('$'), false);
+  assert.notEqual(saved.focus.narrationBeats[0].bubble, saved.focus.narrationBeats[0].ttsScript);
+});

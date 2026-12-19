@@ -35,7 +35,7 @@ import { MainlineHall } from '@/components/MainlineHall';
 import { isChatRetryLabel } from '@/utils/retry';
 import { timelineToolRowIds } from '@/utils/messageTimeline';
 import type { ChatDrawerItem, ComposerAttachment, StageKind } from '@/types/models';
-import { isStepBranchSession, sessionBranchParentId } from '@/utils/sessionBranches';
+import { isStepBranchSession, isTeachingBranchSession, sessionBranchParentId } from '@/utils/sessionBranches';
 import { isStageFileKind } from '@/utils/stageFiles';
 import { isMainlineWithBranches } from '@/utils/mainlineHall';
 import { SHADOW_CLASSES } from '@/theme/palette';
@@ -126,7 +126,8 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind; hall?: boolean }> = 
   // Inside the mainline hall this column is always the mainline dialogue:
   // even if a Step was previously open, the hall composer talks to the mainline.
   const isStepFollowupMode = !hall && stepMode && activeStepIndex > 0;
-  const branchPickerEmpty = isStepFollowupMode && activeBranchParent === null;
+  const branchPickerEmpty =
+    isStepFollowupMode && activeBranchParent === null && !isTeachingBranchSession(activeSession);
   const displayedItems = branchPickerEmpty ? EMPTY_CHAT_ITEMS : chatItems;
   const timelineRowIds = timelineToolRowIds(displayedItems);
   const freshMessageIds = useFreshIds(displayedItems.map((item) => item.id));

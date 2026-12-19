@@ -63,12 +63,4 @@ export function normalizeConvertedReadScript(text: string): string {
   return text.replace(/\s+/g, ' ').trim();
 }
 
-/** Existing deterministic cleanup used when the optional model conversion is unavailable. */
-export function prepareFallbackSpeechText(raw: string): string {
-  return raw
-    .replace(/\$\$[\s\S]*?\$\$/g, ' 公式 ')
-    .replace(/\$[^$\n]+\$/g, ' 公式 ')
-    .replace(/[$#*`>]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
+export { latexMathToSpeech, prepareFallbackSpeechText } from './mathSpeech';

@@ -19,7 +19,7 @@ import { timelineToolRowIds } from '@/utils/messageTimeline';
 import { ChatReasoningBlock, ChatToolRow } from '@/components/ChatRecordParts';
 import { StepBranchSwitcher } from '@/components/StepBranchSwitcher';
 import { TeachingBranchLinks } from '@/components/TeachingBranchLinks';
-import { isStepBranchSession, sessionBranchParentId } from '@/utils/sessionBranches';
+import { isStepBranchSession, isTeachingBranchSession, sessionBranchParentId } from '@/utils/sessionBranches';
 import type { ChatDrawerItem, ComposerAttachment } from '@/types/models';
 
 const EMPTY_CHAT_ITEMS: ChatDrawerItem[] = [];
@@ -60,7 +60,8 @@ export const ChatDrawer: React.FC = () => {
     ? sessionBranchParentId(activeSession)
     : null;
   const isStepFollowupMode = stepMode && activeStepIndex > 0;
-  const branchPickerEmpty = isStepFollowupMode && activeBranchParent === null;
+  const branchPickerEmpty =
+    isStepFollowupMode && activeBranchParent === null && !isTeachingBranchSession(activeSession);
   const displayedItems = branchPickerEmpty ? EMPTY_CHAT_ITEMS : chatItems;
   const timelineRowIds = timelineToolRowIds(displayedItems);
   const freshMessageIds = useFreshIds(displayedItems.map((item) => item.id));

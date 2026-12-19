@@ -1,6 +1,16 @@
-# 鲸鲸大学堂（Jingjing Academy）2.0.0-beta.12
+# 鲸鲸大学堂（Jingjing Academy）2.0.0-beta.14
 
 AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel + Material Design 3。支持笔记本/资料精读、自由画布、思维导图、数学画板（2D JSXGraph + 3D SVG）、Slide 分镜、闪卡、Step 单步讲解与小鲸鱼助教语音。
+
+## 2.0.0-beta.14 全域数学渲染、讲稿/读稿分字段落盘与数学 TTS 降级（2026-12-19）
+
+- 修复画布连线标签 `$D_j$` 原样输出：React Flow 边 label 改由 `InlineMath` ReactNode 渲染；同时补齐数学画板 Step summary、主线大厅分支标题/说明/预览/文件名、教学支线链接标题与任务的数学渲染。可编辑输入、源代码、工具原始 JSON 保持源码；它们不属于展示渲染层。
+- **教学讲稿与 TTS 读稿明确分字段保存进文档**：`NarrationBeat.bubble` 是展示讲稿（Markdown+数学），同一 beat 的 `ttsScript` 是逐页换行分隔的纯 TTS 读稿，`ttsScriptSignature` 记录转换器配置与 model/fallback 来源；旧单气泡 `FocusState` 用 `ttsBubble/ttsBubbleSignature`。Rust/TS 模型、Step 快照、阶段同步与保存均保留这些字段；隔离读稿模型成功后写回当前活动 Step 与 session.stageData 并保存，重载后签名匹配直接复用，不重新请求。
+- **TTS 不再把公式读成“公式”占位**：新增纯函数 `mathSpeech.ts`，降级路径实际口语化公式（分式读“c分之…”、根号、平方/立方/次方、上下标、求和/连乘/积分、希腊字母与运算符）；正常路径仍优先使用隔离读稿模型，展示 pages 永远原讲稿。详见 HANDOVER §71。
+
+## 2.0.0-beta.13 教学课堂的多条 Step 追问分支（2026-12-19）
+
+- 修复独立教学任务支线进入 Step 讲解后右侧只出现空态、没有分支切换器和「新分支」的问题：教学任务支线现在是完整课堂，可像主线一样在同一个 Step 上创建、保留、切换多条追问分支；追问嵌套的父课堂是当前教学任务，而不会误挂到顶层主线。每个追问仍独立保存画布与对话，不修改原课堂及其它追问。
 
 ## 2.0.0-beta.12 会话级统计、教学支线 Step 续讲与数学讲稿（2026-12-19）
 

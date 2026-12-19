@@ -1,4 +1,6 @@
+import { createElement } from 'react';
 import type { Edge, Node } from '@xyflow/react';
+import { InlineMath } from '@/components/MathMarkdown';
 import type { PinTagNodeData } from '@/components/PinTagNode';
 import { pickBestEdgeHandles } from '@/utils/canvasLayout';
 import { deriveCommittedCardStepBadges } from '@/utils/stepBadge';
@@ -169,7 +171,9 @@ export function buildCanvasEdges(
       type: 'smoothstep',
       className: freshEdgeIds.has(e.id) ? 'jj-new-edge' : undefined,
       pathOptions: { borderRadius: 20 },
-      label: e.label ?? undefined,
+      // Edge labels are model-authored mathematics (e.g. 换列求 $D_j$).
+      // React Flow accepts a node for its edge text; never print raw LaTeX.
+      label: e.label ? createElement(InlineMath, { text: e.label }) : undefined,
       animated: e.animated || e.highlighted || isSel,
       style: {
         stroke: isSel

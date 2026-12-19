@@ -514,6 +514,8 @@ mod tests {
             document: Arc::new(RwLock::new(doc)),
             skills: Arc::new(RwLock::new(SkillRegistry::new(None, vec![], None))),
             current_focus: Arc::new(RwLock::new(FocusState {
+                tts_bubble: None,
+                tts_bubble_signature: None,
                 narration_beats: Vec::new(),
                 target_card_id: None,
                 pose: CompanionPose::Idle,
@@ -728,6 +730,8 @@ mod tests {
                 Some(vault.bundled_skills_dir()),
             ))),
             current_focus: Arc::new(RwLock::new(FocusState {
+                tts_bubble: None,
+                tts_bubble_signature: None,
                 narration_beats: Vec::new(),
                 target_card_id: None,
                 pose: CompanionPose::Idle,
@@ -931,6 +935,8 @@ mod tests {
                 Some(vault.bundled_skills_dir()),
             ))),
             current_focus: Arc::new(RwLock::new(FocusState {
+                tts_bubble: None,
+                tts_bubble_signature: None,
                 narration_beats: Vec::new(),
                 target_card_id: None,
                 pose: CompanionPose::Idle,
@@ -993,6 +999,8 @@ mod tests {
                 Some(vault.bundled_skills_dir()),
             ))),
             current_focus: Arc::new(RwLock::new(FocusState {
+                tts_bubble: None,
+                tts_bubble_signature: None,
                 narration_beats: Vec::new(),
                 target_card_id: None,
                 pose: CompanionPose::Idle,
@@ -2259,6 +2267,8 @@ mod tests {
                 cards: vec![],
                 edges: vec![],
                 focus: FocusState {
+                    tts_bubble: None,
+                    tts_bubble_signature: None,
                     narration_beats: Vec::new(),
                     target_card_id: Some("mm-a".into()),
                     pose: CompanionPose::Explaining,
@@ -2413,6 +2423,8 @@ mod tests {
             cards: vec![],
             edges: vec![],
             focus: FocusState {
+                tts_bubble: None,
+                tts_bubble_signature: None,
                 narration_beats: Vec::new(),
                 target_card_id: Some(format!("target-{index}")),
                 pose: CompanionPose::Explaining,

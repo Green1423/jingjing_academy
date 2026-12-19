@@ -10,7 +10,7 @@ import type { CompanionPose, FocusState, NarrationBeat } from '@/types/models';
 
 /** Normalize persisted/live focus into ordered authoritative narration beats. */
 export function narrationBeatsFromFocus(
-  focus?: Pick<FocusState, 'targetCardId' | 'pose' | 'bubble' | 'narrationBeats'> | null,
+  focus?: Pick<FocusState, 'targetCardId' | 'pose' | 'bubble' | 'narrationBeats' | 'ttsBubble' | 'ttsBubbleSignature'> | null,
   fallback?: NarrationBeat | null,
 ): NarrationBeat[] {
   const saved = (focus?.narrationBeats ?? [])
@@ -18,6 +18,8 @@ export function narrationBeatsFromFocus(
       targetCardId: beat.targetCardId ?? null,
       pose: beat.pose ?? 'explaining',
       bubble: stripCompanionTags(beat.bubble).trim(),
+      ...(beat.ttsScript ? { ttsScript: beat.ttsScript } : {}),
+      ...(beat.ttsScriptSignature ? { ttsScriptSignature: beat.ttsScriptSignature } : {}),
     }))
     .filter((beat) => beat.bubble.length > 0);
   if (saved.length > 0) return saved;
@@ -28,6 +30,8 @@ export function narrationBeatsFromFocus(
       targetCardId: focus?.targetCardId ?? fallback?.targetCardId ?? null,
       pose: (focus?.pose ?? fallback?.pose ?? 'explaining') as CompanionPose,
       bubble,
+      ...(focus?.ttsBubble ? { ttsScript: focus.ttsBubble } : {}),
+      ...(focus?.ttsBubbleSignature ? { ttsScriptSignature: focus.ttsBubbleSignature } : {}),
     },
   ];
 }

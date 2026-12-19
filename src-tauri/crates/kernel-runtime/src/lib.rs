@@ -367,6 +367,8 @@ impl AcademyRuntime {
             config: Arc::new(RwLock::new(cfg)),
             document: Arc::new(RwLock::new(initial_doc)),
             focus: Arc::new(RwLock::new(FocusState {
+                tts_bubble: None,
+                tts_bubble_signature: None,
                 narration_beats: Vec::new(),
                 target_card_id: None,
                 pose: CompanionPose::Idle,

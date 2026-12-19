@@ -1023,7 +1023,14 @@ pub struct SlideDeck {
 pub struct NarrationBeat {
     pub target_card_id: Option<String>,
     pub pose: CompanionPose,
+    /// Displayed teaching script (Markdown + math), never the spoken rewrite.
     pub bubble: String,
+    /// Separate TTS read script for this beat, page-separated by newlines.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tts_script: Option<String>,
+    /// Converter config signature + readiness marker for `tts_script`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tts_script_signature: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1034,6 +1041,11 @@ pub struct FocusState {
     pub bubble: Option<String>,
     pub highlighted_edge_id: Option<String>,
     pub handover: bool,
+    /// TTS read script for legacy single-bubble snapshots without beats.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tts_bubble: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tts_bubble_signature: Option<String>,
     /// Ordered `stage_point_and_say` beats in the current Step. Each beat owns
     /// the whale anchor for its part of the visible/spoken read-script. Older
     /// snapshots omit it and fall back to the single final bubble/target.
@@ -1360,6 +1372,8 @@ mod tests {
                 bubble: Some("点 p1 位于 (1, 2)".into()),
                 highlighted_edge_id: None,
                 handover: false,
+                tts_bubble: None,
+                tts_bubble_signature: None,
                 narration_beats: Vec::new(),
             },
             is_final: false,

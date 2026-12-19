@@ -1490,6 +1490,8 @@ mod tests {
             cards: vec![],
             edges: vec![],
             focus: FocusState {
+                tts_bubble: None,
+                tts_bubble_signature: None,
                 narration_beats: Vec::new(),
                 target_card_id: None,
                 pose: CompanionPose::Explaining,

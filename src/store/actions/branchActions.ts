@@ -17,7 +17,7 @@ import {
   isBranchSession,
   isStepBranchSession,
   isTeachingBranchSession,
-  mainlineSessionIdOf,
+  classroomSessionIdOf,
   sessionBranchKind,
   sessionBranchParentId,
   stepBranchesFor,
@@ -142,8 +142,10 @@ export const createBranchActions = ({ set, get }: StoreActionContext): Pick<
       const activeSession = (before.doc.sessions ?? []).find(
         (session) => session.id === before.activeSessionId,
       );
-      if (!activeSession || isTeachingBranchSession(activeSession)) return null;
-      const parentId = mainlineSessionIdOf(activeSession);
+      if (!activeSession) return null;
+      // A teaching-task is a real Step classroom too: its follow-ups fork that
+      // lesson (not the top-level mainline) and stay isolated from the lesson.
+      const parentId = classroomSessionIdOf(activeSession);
       if (!parentId) return null;
       const stepIndex =
         sessionBranchParentId(activeSession) !== null
@@ -228,7 +230,6 @@ export const createBranchActions = ({ set, get }: StoreActionContext): Pick<
         (session) => session.id === before.activeSessionId,
       );
       const inBranch = sessionBranchParentId(activeSession) !== null;
-      if (isTeachingBranchSession(activeSession)) return;
       if (!inBranch) {
         const branchId = await before.createStepBranch();
         if (!branchId) return;

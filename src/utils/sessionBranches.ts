@@ -133,14 +133,19 @@ export function effectiveTeachingBranchProduction(
   return stored;
 }
 
-export function mainlineSessionIdOf(
+/**
+ * The classroom owning the current Step conversation. A Step follow-up
+ * returns its immediate owner (mainline or delegated teaching-task lesson);
+ * a classroom itself returns its own id so it can own several follow-ups.
+ */
+export function classroomSessionIdOf(
   session: Pick<StudySession, 'id' | 'viewState'> | null | undefined,
 ): string | null {
   if (!session) return null;
-  return sessionBranchParentId(session) ?? session.id;
+  return isStepBranchSession(session) ? (sessionBranchParentId(session) ?? session.id) : session.id;
 }
 
-/** All follow-up forks anchored to one mainline Step, in creation order. */
+/** All follow-up forks anchored to one classroom Step, in creation order. */
 export function stepBranchesFor(
   doc: Pick<CanvasDocument, 'sessions'>,
   parentSessionId: string | null,

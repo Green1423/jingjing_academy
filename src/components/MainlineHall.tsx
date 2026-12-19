@@ -24,6 +24,7 @@ import {
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { sessionTurnKey } from '@/store/documentHelpers';
 import type { StudySession } from '@/types/models';
+import { InlineMath } from '@/components/MathMarkdown';
 import {
   branchesForMainline,
   collectHallFiles,
@@ -295,7 +296,7 @@ export const MainlineHall: React.FC<MainlineHallProps> = ({ chatPane }) => {
                     </span>
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-jj-12 font-medium text-[var(--md-sys-color-on-surface)]">
-                        {file.fileName}
+                  <InlineMath text={file.fileName} />
                       </span>
                       <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-jj-9-5 text-[var(--md-sys-color-on-surface-variant)]">
                         <span className="shrink-0">{file.label}</span>
@@ -452,10 +453,10 @@ export const MainlineHall: React.FC<MainlineHallProps> = ({ chatPane }) => {
                         />
                       </span>
                       <span className="mt-1.5 block truncate text-jj-12-5 font-semibold text-[var(--md-sys-color-on-surface)]" title={title}>
-                        {title}
+                  <InlineMath text={title} />
                       </span>
                       <span className="mt-1 block line-clamp-2 text-jj-10-5 leading-relaxed text-[var(--md-sys-color-on-surface-variant)]" title={description}>
-                        {description}
+                  <InlineMath text={description} />
                       </span>
                       <span className="mt-2 flex flex-wrap items-center gap-x-1.5 text-jj-9-5 text-[var(--md-sys-color-on-surface-variant)]">
                         {isTeaching ? (

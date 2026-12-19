@@ -366,6 +366,14 @@ moveMindmapNode: (nodeId: string, newParentId: string) => boolean;
   prepareNarrationBeats: (
     beats: import('@/types/models').NarrationBeat[],
   ) => Promise<NarrationReadState | null>;
+  persistNarrationTtsScripts: (
+    source: string,
+    scriptedBeats: import('@/types/models').NarrationBeat[],
+    notebookId: string,
+    sessionId: string | null,
+    stepIndex: number,
+    retry?: number,
+  ) => void;
   speakNarration: (
     beats: import('@/types/models').NarrationBeat[],
     startSegment?: number,

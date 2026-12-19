@@ -4,6 +4,7 @@ import { useAcademyStore } from '@/store/useAcademyStore';
 import { sessionTurnKey } from '@/store/documentHelpers';
 import { effectiveTeachingBranchProduction } from '@/utils/sessionBranches';
 import type { TeachingBranchLink } from '@/types/models';
+import { InlineMath } from '@/components/MathMarkdown';
 
 /**
  * Mainline-only buttons rendered directly after the assistant message that
@@ -58,7 +59,7 @@ export const TeachingBranchLinks: React.FC<{ links?: TeachingBranchLink[] }> = (
             <div className="min-w-0 flex-1 space-y-0.5">
               <div className="flex min-w-0 items-center gap-2">
                 <span className="truncate text-jj-12-5 font-semibold text-[var(--md-sys-color-on-surface)]">
-                  {link.title}
+                  <InlineMath text={link.title} />
                 </span>
                 <span
                   data-testid="teaching-branch-status"
@@ -85,7 +86,7 @@ export const TeachingBranchLinks: React.FC<{ links?: TeachingBranchLink[] }> = (
                 className="line-clamp-2 text-jj-10-5 leading-relaxed text-[var(--md-sys-color-on-surface-variant)]"
                 title={link.task}
               >
-                {link.task}
+                <InlineMath text={link.task} />
               </p>
             </div>
             <button

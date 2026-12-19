@@ -1,12 +1,8 @@
 import React from 'react';
 import { GitBranch, Plus } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
-import {
-  isStepBranchSession,
-  isTeachingBranchSession,
-  mainlineSessionIdOf,
-  stepBranchesFor,
-} from '@/utils/sessionBranches';
+import { sessionTurnKey } from '@/store/documentHelpers';
+import { classroomSessionIdOf, isStepBranchSession, stepBranchesFor } from '@/utils/sessionBranches';
 
 /**
  * Step-mode drawer header: only follow-up forks are listed. Each fork owns a
@@ -22,10 +18,13 @@ export const StepBranchSwitcher: React.FC = () => {
     isThinking,
     createStepBranch,
     switchStepBranch,
+    runningTurns,
   } = useAcademyStore();
   const activeSession = (doc.sessions ?? []).find((session) => session.id === activeSessionId);
-  if (!activeSession || isTeachingBranchSession(activeSession)) return null;
-  const parentId = mainlineSessionIdOf(activeSession);
+  if (!activeSession) return null;
+  // Mainline and delegated teaching-task lessons are both real classrooms;
+  // follow-ups opened from either one are listed and can be added here.
+  const parentId = classroomSessionIdOf(activeSession);
   if (!parentId) return null;
   const branchParentStep =
     isStepBranchSession(activeSession)
@@ -50,13 +49,20 @@ export const StepBranchSwitcher: React.FC = () => {
       <div className="flex flex-wrap gap-1.5">
         {branches.map((branch, index) => {
           const isActive = branch.id === activeBranchId;
+          const isBranchRunning = Boolean(runningTurns[sessionTurnKey(doc.id, branch.id)]);
           return (
             <button
               key={branch.id}
               type="button"
               disabled={busy && !isActive}
               onClick={() => void switchStepBranch(branch.id)}
-              title={isActive ? '当前追问分支' : `切换到 ${branch.title}`}
+              title={
+                isBranchRunning
+                  ? `${isActive ? '当前追问分支' : `切换到 ${branch.title}`} · 正在运行`
+                  : isActive
+                    ? '当前追问分支'
+                    : `切换到 ${branch.title}`
+              }
               data-testid={`step-branch-chip-${index + 1}`}
               className={`max-w-full truncate px-2.5 py-1 rounded-full text-jj-10-5 border transition-colors disabled:opacity-45 disabled:cursor-not-allowed ${
                 isActive
@@ -64,6 +70,13 @@ export const StepBranchSwitcher: React.FC = () => {
                   : 'bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)] border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container-highest)]'
               }`}
             >
+              {isBranchRunning && (
+                <span
+                  data-testid={`step-branch-running-dot-${index + 1}`}
+                  className="mr-1.5 inline-block h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-emerald-400 align-middle"
+                  aria-label="正在运行"
+                />
+              )}
               {branch.title}
             </button>
           );

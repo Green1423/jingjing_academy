@@ -1,6 +1,7 @@
 /** 语音动作：朗读、停止、转写、语音配置与缓存。（自 useAcademyStore.ts 原样拆分，动作体保持原逻辑） */
 import { playBase64Audio, stopActiveAudio } from '@/utils/audio';
 import {
+  narrationBeatsFromFocus,
   narrationBeatsSource,
   narrationTargetSignature,
   normalizeCompanionRichText,
@@ -59,6 +60,7 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
   | 'stopSpeaking'
   | 'prepareNarrationRead'
   | 'prepareNarrationBeats'
+  | 'persistNarrationTtsScripts'
   | 'speakNarration'
   | 'speakText'
   | 'setNarrationPageAnchor'
@@ -92,6 +94,84 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
   },
 
   /**
+   * Store the TTS read script beside (never inside) the displayed teaching
+   * script. `bubble` stays Markdown/LaTeX; `ttsScript` is the speech-only field
+   * persisted with its converter signature on the same beat in the Step file.
+   */
+  persistNarrationTtsScripts: (source, scriptedBeats, notebookId, sessionId, stepIndex, retry = 0) => {
+    const state = get();
+    if (state.doc.id !== notebookId || state.activeSessionId !== sessionId) return;
+    const turnKey = `session:${notebookId}:${sessionId ?? 'default'}`;
+    if (state.runningTurns[turnKey] || state.thinkingTurns[turnKey]) {
+      // Never write the whole document under an active streaming turn. Retry
+      // shortly after that turn settles; the read script lives in memory until then.
+      if (retry < 120) {
+        setTimeout(
+          () => get().persistNarrationTtsScripts(source, scriptedBeats, notebookId, sessionId, stepIndex, retry + 1),
+          750,
+        );
+      }
+      return;
+    }
+    const patchSteps = (steps: typeof state.doc.steps): typeof state.doc.steps =>
+      (steps ?? []).map((step) => {
+        if (step.stepIndex !== stepIndex) return step;
+        const existing = step.focus.narrationBeats ?? [];
+        if (existing.length > 0) {
+          if (narrationBeatsSource(existing) !== source || existing.length !== scriptedBeats.length) {
+            return step;
+          }
+          return {
+            ...step,
+            focus: {
+              ...step.focus,
+              narrationBeats: existing.map((beat, index) => ({
+                ...beat,
+                ttsScript: scriptedBeats[index]?.ttsScript ?? null,
+                ttsScriptSignature: scriptedBeats[index]?.ttsScriptSignature ?? null,
+              })),
+            },
+          };
+        }
+        if (narrationBeatsSource(narrationBeatsFromFocus(step.focus)) !== source) return step;
+        return {
+          ...step,
+          focus: {
+            ...step.focus,
+            ttsBubble: scriptedBeats.map((beat) => beat.ttsScript ?? '').filter(Boolean).join('\n'),
+            ttsBubbleSignature: scriptedBeats[0]?.ttsScriptSignature ?? null,
+          },
+        };
+      });
+    const steps = patchSteps(state.doc.steps ?? []);
+    const sessions = (state.doc.sessions ?? []).map((session) =>
+      session.id === sessionId && session.stageData
+        ? {
+            ...session,
+            stageData: {
+              ...session.stageData,
+              steps: patchSteps(session.stageData.steps ?? []),
+            },
+          }
+        : session,
+    );
+    const nextDoc = { ...state.doc, steps, sessions };
+    const currentFocusSource = narrationBeatsSource(narrationBeatsFromFocus({
+      pose: 'explaining',
+      bubble: state.focusBubble,
+      narrationBeats: state.focusBeats,
+      targetCardId: state.focusTargetCardId,
+    }));
+    set({
+      doc: nextDoc,
+      ...(currentFocusSource === source && state.focusBeats.length > 0
+        ? { focusBeats: scriptedBeats }
+        : {}),
+    });
+    void api.saveDocument(nextDoc);
+  },
+
+  /**
    * Build human-facing pages from the ORIGINAL narration and a separate,
    * index-aligned speech-only conversion. The TTS rewrite may never replace
    * the teacher's displayed script. Each original page gets one speech clip so
@@ -103,10 +183,15 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
         targetCardId: beat.targetCardId ?? null,
         pose: beat.pose ?? 'explaining',
         bubble: stripCompanionTags(beat.bubble).trim(),
+        ...(beat.ttsScript ? { ttsScript: beat.ttsScript } : {}),
+        ...(beat.ttsScriptSignature ? { ttsScriptSignature: beat.ttsScriptSignature } : {}),
       }))
       .filter((beat) => beat.bubble.length > 0);
     if (normalized.length === 0) return null;
     const source = narrationBeatsSource(normalized);
+    const notebookId = get().doc.id;
+    const sessionId = get().activeSessionId;
+    const activeStepIndex = Math.max(1, get().activeStepIndex);
     const visiblePages: NarrationReadPage[] = beats
       .map((beat) => ({
         targetCardId: beat.targetCardId ?? null,
@@ -120,6 +205,13 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
         })),
       );
     if (visiblePages.length === 0) return null;
+    const beatPageCounts = normalized.map(
+      (beat) =>
+        splitNarrationSegments(
+          normalizeCompanionRichText(beat.bubble),
+          NARRATION_TTS_SEGMENT_MAX_CHARS,
+        ).length,
+    );
     const targetSignature = narrationTargetSignature(visiblePages);
     const cfg = get().config;
     const signature = scriptConfigSignature(cfg);
@@ -157,6 +249,36 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
     };
     commit(visiblePages, [], false, false);
 
+    // Reuse read scripts persisted beside the lecture scripts. Only successful
+    // model conversions are authoritative across reloads; fallback text is
+    // saved for inspection/offline use but retried when the model is available.
+    const expectedSignature = `${signature}:model`;
+    let preservedValid = normalized.length > 0;
+    let speechCursor = 0;
+    const preservedSpeechPages: NarrationReadPage[] = [];
+    for (let beatIndex = 0; beatIndex < normalized.length; beatIndex += 1) {
+      const beat = normalized[beatIndex];
+      const pageCount = beatPageCounts[beatIndex] ?? 0;
+      const savedPages = (beat.ttsScript ?? '').split('\n').filter((line) => line.trim());
+      if (
+        beat.ttsScriptSignature !== expectedSignature ||
+        savedPages.length !== pageCount
+      ) {
+        preservedValid = false;
+        break;
+      }
+      for (const text of savedPages) {
+        preservedSpeechPages.push({ text, targetCardId: visiblePages[speechCursor]?.targetCardId ?? null });
+        speechCursor += 1;
+      }
+    }
+    if (
+      preservedValid &&
+      preservedSpeechPages.length === visiblePages.length
+    ) {
+      return commit(visiblePages, preservedSpeechPages, true, true);
+    }
+
     if (!api.isTauriRuntime()) {
       // Browser preview has no background read-script model: synthesize the
       // deterministic spoken fallback per original page; display stays original.
@@ -187,6 +309,18 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
     );
     const converted = results.every((result) => result.converted);
     if (converted) warnedReadScriptSignature = '';
+    let scriptCursor = 0;
+    const scriptedBeats: NarrationBeat[] = normalized.map((beat, beatIndex) => {
+      const take = beatPageCounts[beatIndex] ?? 0;
+      const pages = results.slice(scriptCursor, scriptCursor + take);
+      scriptCursor += take;
+      return {
+        ...beat,
+        ttsScript: pages.map((page) => page.text).join('\n'),
+        ttsScriptSignature: `${signature}:${converted ? 'model' : 'fallback'}`,
+      };
+    });
+    get().persistNarrationTtsScripts(source, scriptedBeats, notebookId, sessionId, activeStepIndex);
     return commit(
       visiblePages,
       results.map((result, index) => ({
