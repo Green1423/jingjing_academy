@@ -8,6 +8,7 @@ AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel
 - 切到其他类型再回来、创建同类型新文件、切换归档文件、AI 后台开新舞台时只恢复目标文件自己的 Step。全新同类型文件为空；不同文件的 Step 不串用、不继承。
 - 删除文件同时删除该文件的 Step 索引；删除唯一的活动文件不会把旧 Step 留在会话或后续新文件上。未带文件 id 的旧文档继续兼容旧类型键迁移；桌面与 Rust 内核均维护这一归属。
 - 保留 beta.2 的 2×2 新建菜单/会话单一新建入口、继续延伸页精简、图上可收回滑动条及草稿提交语义。
+- **恢复 Linux 构建并补齐三包（2026-12-19 后续）**：丢失的 WSL `JingjingBuild` 以全新 Ubuntu 24.04.4 rootfs 导入到 `.tmp/wsl-jingjing-build`，恢复 Node/pnpm/Rust 工具链及双架构 GTK/WebKit 开发库，重新同步最终源码并成功构建 `release/JingjingAcademy_2.0.0-beta.3_arm64.deb`、`JingjingAcademy_2.0.0-beta.3_amd64.deb`、`JingjingAcademy-2.0.0-beta.3-1.x86_64.rpm`；与 Windows x64/ARM64 ZIP、Android arm64 APK 共六件交付物，校验值见 `release/SHA256SUMS-2.0.0-beta.3.txt`，证据见 HANDOVER §60。
 
 ## 2.0.0-beta.2 排版收口、继续延伸页精简、图上滑动条（2026-12-19）
 
