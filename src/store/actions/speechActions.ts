@@ -29,6 +29,7 @@ const readScriptCache = new BoundedReadScriptCache();
 const readScriptInflight = new Map<string, Promise<string>>();
 let warnedReadScriptSignature = '';
 let narrationPrepareSeq = 0;
+const NARRATION_PREPARE_TIMEOUT_MS = 60_000;
 
 /** Deduplicate requests for the same displayed script; failed conversions are retryable. */
 function convertReadScriptOnce(key: string, rawNarration: string): Promise<string> {
@@ -359,7 +360,18 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
     set({ isTtsSpeaking: true });
     let prepared: NarrationReadState | null = null;
     try {
-      prepared = await get().prepareNarrationBeats(normalized);
+      let timeoutHandle: number | undefined;
+      const timeout = new Promise<never>((_, reject) => {
+        timeoutHandle = window.setTimeout(
+          () => reject(new Error('读稿准备超时（60 秒）')),
+          NARRATION_PREPARE_TIMEOUT_MS,
+        );
+      });
+      try {
+        prepared = await Promise.race([get().prepareNarrationBeats(normalized), timeout]);
+      } finally {
+        if (timeoutHandle !== undefined) window.clearTimeout(timeoutHandle);
+      }
     } catch (error) {
       if (isCurrent()) {
         set({ isTtsSpeaking: false, ttsPlayback: null });
@@ -399,7 +411,11 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
 
     const speakWebSegment = (segment: string): Promise<boolean> =>
       new Promise<boolean>((resolve) => {
-        if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+        if (
+          typeof window === 'undefined' ||
+          !('speechSynthesis' in window) ||
+          typeof SpeechSynthesisUtterance === 'undefined'
+        ) {
           resolve(false);
           return;
         }
@@ -440,6 +456,15 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
     try {
       const useSystemVoice =
         !api.isTauriRuntime() || get().speechConfig.ttsProvider === 'system';
+      if (
+        useSystemVoice &&
+        (typeof window === 'undefined' ||
+          !('speechSynthesis' in window) ||
+          typeof SpeechSynthesisUtterance === 'undefined')
+      ) {
+        get().showToast('当前设备 WebView 不支持系统朗读，请在设置中选择网络 TTS');
+        return false;
+      }
       if (useSystemVoice) return await speakSystemPages(firstSegment);
       for (let index = firstSegment; index < segments.length; index += 1) {
         if (!isCurrent()) return false;
@@ -461,7 +486,11 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
           if (!played) {
             get().showToast(withRetryHint(`TTS 音频播放失败（${res.provider}），当前段回退系统朗读`));
             offerTtsRetry();
-            return await speakSystemPages(index);
+            const fallbackPlayed = await speakSystemPages(index);
+            if (!fallbackPlayed && isCurrent()) {
+              get().showToast('音频播放失败，且当前设备 WebView 不支持系统朗读；请检查网络后重试');
+            }
+            return fallbackPlayed;
           }
         } catch (e) {
           if (!isCurrent()) return false;
@@ -469,7 +498,11 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
           offerTtsRetry();
           // Try the system voice for the remaining segments (and let the user
           // retry once the provider is reachable again; cached segments will not be re-billed).
-          return await speakSystemPages(index);
+          const fallbackPlayed = await speakSystemPages(index);
+          if (!fallbackPlayed && isCurrent()) {
+            get().showToast('TTS 合成失败，且当前设备 WebView 不支持系统朗读；请检查网络后重试');
+          }
+          return fallbackPlayed;
         }
       }
       return isCurrent();

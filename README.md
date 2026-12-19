@@ -1,6 +1,13 @@
-# 鲸鲸大学堂（Jingjing Academy）2.0.0-rc1
+# 鲸鲸大学堂（Jingjing Academy）2.0.0-rc2
 
 AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel + Material Design 3。支持笔记本/资料精读、自由画布、思维导图、数学画板（2D JSXGraph + 3D SVG）、Slide 分镜、闪卡、Step 单步讲解与小鲸鱼助教语音。
+
+## 2.0.0-rc2 TTS 实机根因修复（2026-12-20）
+
+- **实机实证**：Pad 407a2949 抓包证明讲稿/读稿未混：界面保留 LaTeX 原讲稿，`synthesize_speech.text` 收到的是口语化读稿；失败发生在 Edge TTS 后端。
+- **根因一**：Tokio `TcpStream` 域名解析出现 `failed to lookup address information`；新增 Android 系统解析回退（ping 返回字面 IP）与 AliDNS JSON-over-HTTPS（固定 IP `223.5.5.5`，不依赖 DNS），按 IPv4 优先连接，WebSocket URL 保持原主机名以供 TLS SNI/Host 校验。
+- **根因二**：连接成功后 `tokio-tungstenite` 在 rustls 0.23.49 获取进程级 CryptoProvider 时因 ring/aws-lc 特性歧义 panic，导致 invoke 永不返回、前端一直“停止播放语音”。`kernel-speech` 直接依赖 `rustls`，在 Edge 合成前幂等安装 ring provider；每次合成尝试放入 `tokio::spawn` JoinHandle 隔离第三方 panic，失败转为可重试错误而非卡死。
+- **前端防线**：读稿准备 60 秒超时并复位朗读状态；Android WebView 无 `speechSynthesis` 时明确提示切换网络 TTS/检查网络，不再静默回到“开始播放语音”。详见 HANDOVER §73。
 
 ## 2.0.0-rc1 性能、可靠性与模块化定稿（2026-12-20）
 

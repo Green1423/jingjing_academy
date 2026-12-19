@@ -1,12 +1,47 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：2.0.0-rc1（Android versionCode 2002001；最新 §72：性能/持久化/TTS 稳定加固与模块化定稿）
+> 当前版本：2.0.0-rc2（Android versionCode 2002002；最新 §73：Pad 实测 TTS 合成修复——DNS 解析回退、rustls CryptoProvider、panic 隔离与播放验证）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
 > 依据：源码通读 + 实际构建/自动化 + 本机 Pad 安装调试；旧版本限制为历史记录，当前端到端范围以各版本最新节为准。
 >
 > 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11–§30 与附录 B 为准。
+
+## 73. 2.0.0-rc2：Pad 实测 TTS 根因与修复（2026-12-20）
+
+### 73.1 实机诊断（临时 WebView 调试包，仅 .tmp 保存，不交付）
+- 设备 OPPO Pad `407a2949`，用户数据保持。为诊断临时在 ignored 的 `MainActivity.kt` 设置 `WebView.setWebContentsDebuggingEnabled(true)`，构建到 `.tmp/jingjing-rc1-debug-arm64.apk`；结束时恢复原 MainActivity 并验证 `WebView|Debugging` 命中 0，最终产物用无调试构建重打。
+- 通过 `adb forward tcp:9222 localabstract:webview_devtools_remote_<pid>` + CDP 打开真实线性代数笔记本→§1.5 教学支线→Step 讲解→点击 `narration-play`。截图无关的用户远程控制应用不读取；只读取本应用页面与日志。
+- 两稿验真：页面 Step 6 讲稿显示正式数学；Pad 原生 IPC（包装 `window.ipc.postMessage`）捕获的真实 `synthesize_speech.payload.text` 为 `两个记号分别是余子式M下标i j，和代数余子式A下标i j。代数余子式A下标i j等于负一的i加j次方乘以余子式M下标i j。`，来自独立模型读稿而非展示 bubble。失败时前端一度保持 `isTtsSpeaking=true`（按钮“停止播放语音”）但无音频、缓存0；旧前端 finally 未执行。
+- 原生日志第一层：`TTS API 回退本地朗读：Service error: Edge TTS TCP connect failed: failed to lookup address information: No address associated with hostname（已自动重试 3 次）`。Android WebView 无 `speechSynthesis`，无法本地兜底。
+- 加入解析回退后原生日志第二层：`[edge-tts] TCP connected to 150.171.28.10:443` 后紧接 `thread 'tokio-rt-worker' panicked ... Could not automatically determine the process-level CryptoProvider from Rustls crate features. Call CryptoProvider::install_default() ... exactly one of 'aws-lc-rs' and 'ring'`。panic 杀死合成任务而不返回 invoke，这是 UI 永久等待的直接根因。Windows workspace `cargo tree -e features -i rustls` 确认 ring 与 aws-lc 特性同时进入依赖图；reqwest 自身选择 provider 正常，但 tokio-tungstenite 走全局自动访问器触发歧义。
+
+### 73.2 修复
+- `src-tauri/crates/kernel-speech/src/edge_tts.rs`：`ensure_rustls_crypto_provider()` 用 `Once` 调 `rustls::crypto::ring::default_provider().install_default()`（幂等，已安装则忽略）；`Cargo.toml` 增加 `rustls.workspace=true`，Cargo.lock 仅新增 kernel-speech 的该依赖边。
+- 每次 `synthesize_edge_tts_once` 尝试通过 `tokio::spawn` 取得 JoinHandle；JoinError 转成 `Edge TTS 内部任务异常（已安全取消）` 后进入既有 3 次重试/前端回退，任何第三方 panic 不再让 invoke 悬空。
+- 域名解析：优先常规 Tokio lookup；为空时 Android 调用 `/system/bin/ping -c 1 -W 2 <host>` 仅提取标准输出的字面 IP；再不行用 reqwest 请求 `https://223.5.5.5/resolve?name=...&type=A`（`Accept: application/dns-json`，DnsJSON Answer type=1/28），避免 DNS 依赖。得到 SocketAddr 后 IPv4 优先逐个 TCP 连接并保留原 wss URL 的 hostname；不对内网/用户自定义 host 使用此公共回退（仅在 Edge 固定 host `speech.platform.bing.com` 调用路径）。
+- 前端 `speechActions.ts`：读稿准备外层 Promise.race 设置 60 秒超时并清理 timer；准备异常复位 `isTtsSpeaking/ttsPlayback`、保留重试。系统 TTS 不可用或网络合成失败且 Android WebView无 `speechSynthesis` 时给出明确提示；不再把“无语音能力”伪装成已回退系统朗读。
+- 单测：`kernel-speech` 单测 8 passed / 0 failed / 2 ignored（含 ping 解析、幂等 provider 安装、原 edge 解析提取测试）；额外跑原先 ignored 的 `live_edge_tts_synthesis_returns_mp3` **通过**，真实微软端点返回 MP3 18,576 B（host 证据 `.tmp/test-edge-live.log`）。
+
+### 73.3 Pad 真机功能验证
+- 安装含修复的诊断 rc2 源码同版本调试包（数据保留），重启进程→进入同一 §1.5 Step→点击播放。原生 IPC 依次捕获并实际合成 5 段读稿（无 LaTeX/无“公式”占位）：余子式/代数余子式两条、`两式合写为德尔塔下标 i k 乘以 D…`、`零多的时候直接展开…`、`最后是随堂检查…`，voice=`zh-CN-XiaoxiaoNeural`。
+- `window.Audio` 包装记录：4 个 blob 音频元素依次生成；前 3 个自然播放结束 `ended=true`，时长分别 13.8s、11.112s、11.232s；第 4 个 `paused=false,currentTime≈1.97s,duration≈11.016s,readyState=4`。缓存统计 `ttsEntries=3,totalBytes=216894`。Android logcat 有 `AudioTrack` 启动/音量记录，无 rustls panic。自动续播从讲稿页进入后续 Step/页面并继续合成，停止按钮可正常停止。证据 `.tmp/pad-tts-success-evidence.out`、`pad-rustls1.out`、`pad-rustls2.out`。
+- 此验证是真实 Pad 上 Rust 后端合成到 WebView AudioTrack 播放的链路；未人工听辨音色/发音准确度。### 73.4 rc2 验证与六平台产物（2026-12-20）
+- `pnpm exec tsc --noEmit` exit0；`pnpm test` **50 passed / 0 failed**；浏览器 TTS 状态机回归重新在 rc2 源码跑 **5/5 PASS**（`.tmp/feedback-rc2-tts.out.log`）。Rust workspace `cargo +stable-x86_64-pc-windows-gnu test --workspace --locked` **197 passed / 0 failed / 2 ignored / 0 warnings**；`-p kernel-speech` 8 passed/2 ignored，额外 `live_edge_tts_synthesis_returns_mp3 -- --ignored` 通过，真实返回 **18,576 B MP3**，首字节 `FF F3 64 C4`。
+- 最终 rc2 产物（UTF-8 `release/SHA256SUMS-2.0.0-rc2.txt`）：
+
+| 平台 | 文件 | 字节数 | SHA-256 |
+| --- | --- | ---: | --- |
+| Android arm64 | 鲸鲸大学堂_2.0.0-rc2_arm64.apk | 56,133,570 | `cae2227215cd6091966a816c54574bfd72d533bf6a9664968e8ffb64ea7ac883` |
+| Windows x64 portable | 鲸鲸大学堂_2.0.0-rc2_x64_portable.zip | 14,285,880 | `1a3cf281900673ed8fb818fcd6ab2d98b64e118cc2173711ef07f81ef1aa3eed` |
+| Windows ARM64 portable | 鲸鲸大学堂_2.0.0-rc2_arm64_portable.zip | 13,742,663 | `a0246741c879257c2a9e2994f62745ecd72ffb715592254858d9ff4f1a80c04a` |
+| Linux amd64 DEB | JingjingAcademy_2.0.0-rc2_amd64.deb | 16,101,004 | `f3de6c6a1dc5331d0de5b26c337f90de3a4b6b6293d475d4cbedd419c81cadf5` |
+| Linux arm64 DEB | JingjingAcademy_2.0.0-rc2_arm64.deb | 15,746,886 | `a8cf0e9554becdc14c204c885823a41e40be7604420eddef8d804e5182a88437` |
+| Linux x86_64 RPM | JingjingAcademy-2.0.0-rc2-1.x86_64.rpm | 16,106,253 | `4e0391680c67e2fb1cc47e56e0f335f7e97ae7094db31b1c5c89ed95bd36fe6e` |
+
+- 产物核验：Windows x64/ARM64 `鲸鲸大学堂.exe` ProductVersion 均 `2.0.0-rc2`，Python `zipfile.testzip()` 通过；Linux amd64/arm64 DEB `dpkg-deb -f` Version/Architecture 正确，RPM `Version: 2.0.0~rc2`；Android `aapt2` `versionName=2.0.0-rc2` / `versionCode=2002002` / arm64-v8a，最终 APK 的 `.so` 含 DoH 回退实现。最终无调试 rc2 APK 已覆盖安装 Pad 407a2949 并冷启动，MainActivity 源码 `WebView/Debugging` 命中 0，WebView 调试 socket=0，Gboard 默认。真实音频播放测试在同源码临时调试包上进行，随后重新安装最终无调试包；最终包未重复人工点击播放（同一 .so 实现已实测）。Windows/Linux 仅构建+元数据/完整性校验，未实机启动。人工听审未做，只验证了真实合成音频被连续播放与时长/位置/缓存变化。
+
 
 ## 72. 2.0.0-rc1：发布候选性能、持久化与模块化（2026-12-20）
 

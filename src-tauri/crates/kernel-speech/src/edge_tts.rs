@@ -3,6 +3,8 @@ use crate::edge_tts_drm::{
 };
 use chrono::{DateTime, Utc};
 use futures_util::{SinkExt, StreamExt};
+use std::net::{IpAddr, SocketAddr};
+use std::sync::Once;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -39,6 +41,20 @@ pub fn normalize_edge_voice(raw: &str) -> String {
             _ => "zh-CN-XiaoxiaoNeural".into(),
         }
     }
+}
+
+/// Select the ring-backed rustls provider once per process before opening the
+/// Edge WebSocket. reqwest may configure its own provider internally, but
+/// tokio-tungstenite calls rustls' process-wide accessor. With both ring and
+/// aws-lc-rs enabled transitively, that accessor panics unless installed here;
+/// the panic used to cancel synthesis and leave the frontend "speaking" state
+/// waiting forever. Installing is idempotent and harmless if already selected.
+#[allow(deprecated)] // rustls' ring-only constructor is deprecated for PQ advice, but ring is our explicit provider.
+fn ensure_rustls_crypto_provider() {
+    static INSTALL: Once = Once::new();
+    INSTALL.call_once(|| {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    });
 }
 
 fn voice_locale(voice: &str) -> String {
@@ -146,13 +162,135 @@ async fn connect_tcp_maybe_via_proxy(
         }
     }
 
-    tokio::time::timeout(
-        std::time::Duration::from_secs(15),
-        TcpStream::connect((target_host, target_port)),
+    // On some Android builds Tokio's blocking `getaddrinfo` lookup reports
+    // EAI_NODATA even though Android's own resolver (and WebView/LLM traffic)
+    // resolves the public Edge endpoint. Fall back to the system resolver
+    // output and connect to the returned literal addresses while preserving
+    // the original hostname in the WebSocket URL for TLS SNI/Host validation.
+    let mut addrs = match tokio::time::timeout(
+        std::time::Duration::from_secs(12),
+        tokio::net::lookup_host((target_host, target_port)),
     )
     .await
-    .map_err(|_| "Edge TTS TCP connect timeout".to_string())?
-    .map_err(|e| format!("Edge TTS TCP connect failed: {e}"))
+    {
+        Ok(Ok(iter)) => iter.collect::<Vec<_>>(),
+        _ => Vec::new(),
+    };
+    if addrs.is_empty() {
+        #[cfg(target_os = "android")]
+        {
+            addrs = resolve_android_with_ping(target_host, target_port).await;
+        }
+    }
+    if addrs.is_empty() {
+        addrs = resolve_via_doh(target_host, target_port).await;
+    }
+    if addrs.is_empty() {
+        return Err("Edge TTS 域名解析失败（DNS 未返回可用地址）".to_string());
+    }
+    addrs.sort_by_key(|addr| !addr.is_ipv4());
+    addrs.dedup();
+    let mut last_error = "Edge TTS TCP connect timeout".to_string();
+    for addr in addrs {
+        match tokio::time::timeout(std::time::Duration::from_secs(15), TcpStream::connect(addr)).await {
+            Ok(Ok(stream)) => {
+                return Ok(stream);
+            }
+            Ok(Err(error)) => {
+                last_error = format!("Edge TTS TCP connect failed for {addr}: {error}");
+            }
+            Err(_) => {
+                last_error = format!("Edge TTS TCP connect timeout for {addr}");
+            }
+        }
+    }
+    Err(last_error)
+}
+
+/// Resolve through AliDNS JSON-over-HTTPS by IP literal. This bypasses the
+/// failing libc/Tokio resolver entirely; the URL contains no hostname, so even
+/// TLS setup cannot re-enter DNS. The literal addresses are only used for TCP;
+/// the WebSocket request still carries the original hostname for SNI/Host.
+async fn resolve_via_doh(host: &str, port: u16) -> Vec<SocketAddr> {
+    let Ok(client) = reqwest::Client::builder()
+        .no_proxy()
+        .connect_timeout(std::time::Duration::from_secs(4))
+        .timeout(std::time::Duration::from_secs(6))
+        .build()
+    else {
+        return Vec::new();
+    };
+    let url = format!("https://223.5.5.5/resolve?name={host}&type=A");
+    let response = match client
+        .get(url)
+        .header(reqwest::header::ACCEPT, "application/dns-json")
+        .send()
+        .await
+    {
+        Ok(response) => response,
+        Err(_) => return Vec::new(),
+    };
+    let Ok(value) = response.json::<serde_json::Value>().await else {
+        return Vec::new();
+    };
+    let mut addresses: Vec<SocketAddr> = Vec::new();
+    if let Some(answers) = value.get("Answer").and_then(|answers| answers.as_array()) {
+        for answer in answers {
+            let record_type = answer.get("type").and_then(|value| value.as_u64());
+            if !matches!(record_type, Some(1) | Some(28)) {
+                continue;
+            }
+            if let Some(ip) = answer
+                .get("data")
+                .and_then(|value| value.as_str())
+                .and_then(|value| value.parse::<IpAddr>().ok())
+            {
+                let addr = SocketAddr::new(ip, port);
+                if !addresses.contains(&addr) {
+                    addresses.push(addr);
+                }
+            }
+        }
+    }
+    addresses
+}
+
+/// Parse literal IPv4/IPv6 tokens from standard `ping` output. Android toybox
+/// prints the resolved target in parentheses before any echo reply, so this
+/// works even where ICMP echo itself is filtered.
+#[cfg(any(target_os = "android", test))]
+fn parse_resolved_ips_from_ping(output: &str) -> Vec<IpAddr> {
+    output
+        .split(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | ',' | ';'))
+        .filter_map(|token| token.trim_matches(|c: char| !c.is_ascii_hexdigit() && c != '.' && c != ':').parse::<IpAddr>().ok())
+        .fold(Vec::new(), |mut unique, addr| {
+            if !unique.contains(&addr) {
+                unique.push(addr);
+            }
+            unique
+        })
+}
+
+#[cfg(target_os = "android")]
+async fn resolve_android_with_ping(host: &str, port: u16) -> Vec<SocketAddr> {
+    let output = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        tokio::process::Command::new("/system/bin/ping")
+            .args(["-c", "1", "-W", "2", host])
+            .output(),
+    )
+    .await;
+    match output {
+        Ok(Ok(out)) => {
+            let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
+            text.push_str(&String::from_utf8_lossy(&out.stderr));
+            parse_resolved_ips_from_ping(&text)
+                .into_iter()
+                .map(|ip| SocketAddr::new(ip, port))
+                .collect()
+        }
+        _ => Vec::new(),
+    }
 }
 
 async fn open_edge_ws(
@@ -230,10 +368,21 @@ async fn open_edge_ws(
 /// retry a few times with a fresh connection and freshly computed GEC token before
 /// surfacing an error to the UI.
 pub async fn synthesize_edge_tts(text: &str, voice_raw: &str) -> Result<Vec<u8>, String> {
+    ensure_rustls_crypto_provider();
     const MAX_ATTEMPTS: u32 = 3;
     let mut last_error = String::new();
     for attempt in 0..MAX_ATTEMPTS {
-        match synthesize_edge_tts_once(text, voice_raw).await {
+        let attempt_text = text.to_string();
+        let attempt_voice = voice_raw.to_string();
+        // Contain any third-party TLS/websocket panic inside this attempt.
+        // Without an owned JoinHandle, a panic cancels the command future and
+        // leaves the UI awaiting synthesis forever instead of showing retry.
+        let outcome = tokio::spawn(async move {
+            synthesize_edge_tts_once(&attempt_text, &attempt_voice).await
+        })
+        .await
+        .map_err(|error| format!("Edge TTS 内部任务异常（已安全取消）：{error}"));
+        match outcome.and_then(|result| result) {
             Ok(mp3) if !mp3.is_empty() => return Ok(mp3),
             Ok(_) => last_error = "Edge TTS returned empty audio stream".into(),
             Err(e) => last_error = e,
@@ -373,6 +522,25 @@ mod tests {
         frame.extend_from_slice(&[0xFF, 0xFB, 0x90, 0x64]);
         let audio = extract_audio_chunk(&frame).unwrap();
         assert_eq!(audio, &[0xFF, 0xFB, 0x90, 0x64]);
+    }
+
+    #[test]
+    fn parses_android_ping_resolution_for_dns_fallback() {
+        let output = "PING ax-0001.ax-msedge.net (150.171.28.10) 56(84) bytes of data.\n\
+                      64 bytes from 150.171.28.10: icmp_seq=1 ttl=46 time=35.8 ms\n";
+        let parsed = parse_resolved_ips_from_ping(output);
+        assert_eq!(parsed, vec!["150.171.28.10".parse::<IpAddr>().unwrap()]);
+        // Header + reply containing the same IP are deduplicated; punctuation
+        // and timing decimals are never mistaken for addresses.
+        assert!(parse_resolved_ips_from_ping("PING example.com (2606:2800:220:1:248:1893:25c8:1946) 32 bytes").contains(&"2606:2800:220:1:248:1893:25c8:1946".parse::<IpAddr>().unwrap()));
+        assert!(parse_resolved_ips_from_ping("unknown host, ttl=64 time=35.8").is_empty());
+    }
+
+    #[test]
+    fn installs_rustls_crypto_provider_idempotently_before_websocket_tls() {
+        ensure_rustls_crypto_provider();
+        ensure_rustls_crypto_provider();
+        assert!(rustls::crypto::CryptoProvider::get_default().is_some());
     }
 
     #[tokio::test]
