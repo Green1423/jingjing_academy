@@ -177,8 +177,13 @@ pub(super) async fn create_session(
         .and_then(|v| v.as_str())
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(String::from);
-    validate_directive("initialPrompt", initial_prompt.as_deref())?;
+        .map(String::from)
+        .ok_or_else(|| {
+            ToolError::ExecutionFailed(
+                "【新会话提示词必填】notebook_create_session 必须由你新写 initialPrompt（交给新会话讲师的独立任务说明），不要留空或省略。请围绕用户本次目标写明要学习/转化什么、范围、交付要求与资料 sourceId，不要原样照抄用户发给教务处的整句，也不要编排「先讲xx/再讲xx」式步骤。请补齐后重试；本次未创建会话。".into(),
+            )
+        })?;
+    validate_directive("initialPrompt", Some(initial_prompt.as_str()))?;
     let target_stage_raw = args
         .get("targetStage")
         .and_then(|v| v.as_str())
@@ -277,7 +282,7 @@ pub(super) async fn create_session(
         Some(StudyUiEffect::SessionCreated {
             session_id,
             title,
-            initial_prompt,
+            initial_prompt: Some(initial_prompt),
             target_stage,
             teaching_mode,
             skills,

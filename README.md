@@ -1,6 +1,13 @@
-# 鲸鲸大学堂（Jingjing Academy）2.0.0-beta.6
+# 鲸鲸大学堂（Jingjing Academy）2.0.0-beta.7
 
 AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel + Material Design 3。支持笔记本/资料精读、自由画布、思维导图、数学画板（2D JSXGraph + 3D SVG）、Slide 分镜、闪卡、Step 单步讲解与小鲸鱼助教语音。
+
+## 2.0.0-beta.7 教务处唤起会话必须使用 AI 新写的独立首轮提示词（2026-12-19）
+
+- **修复 `notebook_create_session` 没有 AI 新提示词 / 新会话照搬发给教务处原句**：创建会话时 `initialPrompt` 现为**必填**，必须由教务处 AI 根据用户需求重新组织成交给新会话讲师的独立任务说明（学习/转化目标、范围、交付要求、资料 `sourceId`），不能省略、留空或原样照抄用户发给教务处的整句。工具 schema 列为 required；Runtime 对缺失/纯空白直接返回【新会话提示词必填】且不创建会话，模型可补齐后重试；继续保留 beta.6 的「先讲xx/再讲xx」顺序护栏。
+- **新会话首轮实际发送 AI 新提示词**：前端严格采用 `session-created` UI effect 携带的 `initialPrompt` 来创建并启动新会话，教务处在自己会话里仍只显示用户原请求；工具产出的标题、目标舞台、教学模式、技能与附带图片照旧生效。续学 `notebook_resume_session` 时，AI 新写的 `followUpPrompt` 发送给已有会话，不会把用户对教务处说的原句转发给讲师。
+- **Pad 真机先调通再打全平台包**：在 OPPO Pad（序列 407a2949，Android/ColorOS，已连接真实 DeepSeek V4.1 Flash）安装并调试 beta.7；在教务处发送请求后，教务处气泡仍是用户原话，而自动打开的新会话「神经网络如何学习：梯度下降可视化」首条用户消息是 AI 新写的长任务说明（可视化画布交付、损失曲面/梯度更新/学习率对比、参考本笔记本线性代数资料与关键假设），并继续调用 Python 绘图工具；确认修复后才构建其余平台产物。
+- 保留 beta.6 的图标化幻灯片顶栏、统一设置菜单与续写式重试，以及 beta.5 单条支线安全重置。
 
 ## 2.0.0-beta.6 幻灯片工具栏精简、属性侧栏可收起、续写式重试与教务指令护栏（2026-12-19）
 

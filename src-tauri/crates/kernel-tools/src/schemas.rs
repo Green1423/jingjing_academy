@@ -737,12 +737,12 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "notebook_create_session".into(),
-                description: "由学习管家在当前笔记本内新建一个专题学习会话，并按需精准指定单一目标舞台（targetStage）与需注入的专属技能（skills），严禁一股脑注入无关工具与技能。initialPrompt 只写学习目标、范围、要求与资料，不得预写「先讲xx/再讲xx」式授课步骤（会被拒绝）。同一节知识点的补充优先调取已有会话；出卷/命题不要新建学习会话，直接调用 exam_create_paper 收入试题集。".into(),
+                description: "由学习管家在当前笔记本内新建一个专题学习会话，并按需精准指定单一目标舞台（targetStage）与需注入的专属技能（skills），严禁一股脑注入无关工具与技能。必须填写由你新写的 initialPrompt：它是交给新会话讲师的首轮任务说明，要基于用户需求重新组织学习目标、范围、要求与资料，不能省略、留空或原样照抄用户发给教务处的整句；工具会拒绝缺失的 initialPrompt。initialPrompt 也不得预写「先讲xx/再讲xx」式授课步骤（会被拒绝）。同一节知识点的补充优先调取已有会话；出卷/命题不要新建学习会话，直接调用 exam_create_paper 收入试题集。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
                         "title": { "type": "string", "description": "新学习会话的简短标题" },
-                        "initialPrompt": { "type": "string", "description": "进入该会话后自动发给 AI 讲师的任务说明：只交代主题、范围、学习/转化目标、交付要求与资料 sourceId；不要编排讲法、起开场白，严禁「先讲xx」「再讲xx」「最后讲xx」式表述" },
+                        "initialPrompt": { "type": "string", "description": "必填。由学习管家根据用户需求新写的首轮任务说明，进入新会话后自动发给 AI 讲师：需重新组织并交代学习/转化主题、范围、目标、交付要求与资料 sourceId；不要省略、留空或原样照抄用户发给教务处的整句，不要编排讲法、起开场白，严禁「先讲xx」「再讲xx」「最后讲xx」式表述" },
                         "targetStage": {
                             "type": "string",
                             "enum": ["none", "canvas", "mindmap", "slide", "math", "flashcard", "socratic"],
@@ -755,7 +755,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
                         },
                         "autoOpen": { "type": "boolean", "description": "创建后是否立即跳转打开该会话（默认 true）" }
                     },
-                    "required": ["title"]
+                    "required": ["title", "initialPrompt"]
                 }),
             },
             ToolSchema {
@@ -765,7 +765,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
                     "type": "object",
                     "properties": {
                         "sessionId": { "type": "string", "description": "已有学习会话的 ID（或标题关键词）" },
-                        "followUpPrompt": { "type": "string", "description": "打开已有会话后交给 AI 讲师的补充目标：只交代要继续/补充什么、范围与资料；不要替讲师规定「先讲xx/再讲xx」式顺序或开场白" },
+                        "followUpPrompt": { "type": "string", "description": "调取已有会话继续学习时，由你新写给 AI 讲师的衔接任务说明（不要照抄用户原句）：交代要继续/补充什么、范围与资料；不要替讲师规定「先讲xx/再讲xx」式顺序或开场白" },
                         "targetStage": {
                             "type": "string",
                             "enum": ["none", "canvas", "mindmap", "slide", "math", "flashcard", "socratic"],

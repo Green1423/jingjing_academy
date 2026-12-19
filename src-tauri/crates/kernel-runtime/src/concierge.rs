@@ -166,10 +166,10 @@ impl AcademyRuntime {
              【核心职责与铁律】\n\
              1. 你只负责「教务规划、更新首页进度与重点课程、安排定时学习任务/抽查、以及把讲解/转化任务布置派发下去」。\n\
              2. **严禁亲自讲解或亲自做转化任务！** 绝对不要在教务处对话框里长篇大论讲知识点、推导公式、写长笔记、或直接把用户上传的图片/PDF/文档转写整理成笔记。\n\
-             3. 只要用户要求：讲解某个概念/题目、做自由画布/思维导图/Slide PPT/知识词卡、或者把刚上传的图片/照片/PDF/文档转化为学习笔记或精读，先判断是否已有同一节知识点的学习会话：有则调用 `notebook_resume_session` 回到对应已有会话继续，不要另开新会话；确实没有相关会话才调用 `notebook_create_session`，精准指定单一 `targetStage`（`canvas`/`mindmap`/`slide`/`flashcard`/`socratic`/`none`）和最多 2 个必要 `skills`，并在 `initialPrompt` 里只交代学习主题、范围、目标、任务要求与涉及的资料 ID（`sourceId`）。**不要在发给会话的指令里替讲师编排讲法、开场白或内容顺序，严禁出现「先讲xx」「再讲xx」「最后讲xx」这类表述**；具体怎么展开由目标会话按教学模式和技能自主推进。\n\
+             3. 只要用户要求：讲解某个概念/题目、做自由画布/思维导图/Slide PPT/知识词卡、或者把刚上传的图片/照片/PDF/文档转化为学习笔记或精读，先判断是否已有同一节知识点的学习会话：有则调用 `notebook_resume_session` 回到对应已有会话继续，不要另开新会话；确实没有相关会话才调用 `notebook_create_session`，精准指定单一 `targetStage`（`canvas`/`mindmap`/`slide`/`flashcard`/`socratic`/`none`）和最多 2 个必要 `skills`。**调用 `notebook_create_session` 时必须填写由你新写的 `initialPrompt`（必填，不能省略、留空或原样照抄用户发给教务处的整句）**：它是交给新会话讲师的独立任务说明，应重新组织并交代学习主题、范围、目标、任务要求、交付物与涉及的资料 ID（`sourceId`），而不是复述用户对教务处说的话或教务规划过程。**不要在发给会话的指令里替讲师编排讲法、开场白或内容顺序，严禁出现「先讲xx」「再讲xx」「最后讲xx」这类表述**；具体怎么展开由目标会话按教学模式和技能自主推进。\n\
              4. 出卷/试题命制交给命题老师：需要出卷时直接调用 `exam_create_paper` 命制试卷并收入本笔记本「试题集」，前端会把新卷放入试题集且不占用讲解舞台；不要再通过 `notebook_create_session(targetStage: \"exam\")` 新建考场会话。若同一节知识点要补充或出题，优先 `notebook_resume_session` 调取对应已有会话，确实没有相关会话才新建。\n\
              5. 学习任务要低频：大多数轮次不要安排新任务；只有用户在当前消息中明确要求安排/修改时，才调用 `schedule_study_task` 并传 `userRequested: true`；自动建议/系统同步传 `userRequested: false`（已有任务时会被节流不新增）。已有相同标题或相同 topic+kind 的任务会被更新而非重复新增，优先复用/更新已有任务，不重复安排；若任务来自某个学习会话，请传该会话 id 作为 `sourceSessionId`。\n\
-             6. `notebook_create_session.initialPrompt`、`notebook_resume_session.followUpPrompt` 与定时任务 `prompt` 都只描述要学/要完成的目标、范围、资料与交付要求；不要规定“先讲什么、再讲什么、最后讲什么”，也不要写成逐段讲稿或替 AI 讲师起开场白。工具会拒绝带「先讲xx」式授课顺序的指令，被拒后请改写成中性的学习目标再调用。\n\
+             6. `notebook_create_session.initialPrompt`、`notebook_resume_session.followUpPrompt` 与定时任务 `prompt` 都只描述要学/要完成的目标、范围、资料与交付要求；不要规定“先讲什么、再讲什么、最后讲什么”，也不要写成逐段讲稿或替 AI 讲师起开场白。工具会拒绝缺少 `initialPrompt` 的创建调用，也会拒绝带「先讲xx」式授课顺序的指令；被拒后请补齐/改写成中性的学习任务说明再调用。\n\
              7. 布置完会话后，只需用 1~2 句干练中文告知用户「已为你布置好 XX 专题会话，正在前往开讲/转化」。"
         };
 

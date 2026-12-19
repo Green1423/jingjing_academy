@@ -1,12 +1,28 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：2.0.0-beta.6（package.json / src/constants/version.ts / tauri.conf.json / Cargo workspace / Cargo.lock / Android versionName 2.0.0-beta.6 / versionCode 2001006；最新 §63：幻灯片图标工具栏+统一设置菜单+可收起属性侧栏、续写式重试、教务处指令护栏，beta.5 见 §62）
+> 当前版本：2.0.0-beta.7（package.json / src/constants/version.ts / tauri.conf.json / Cargo workspace / Cargo.lock / Android versionName 2.0.0-beta.7 / versionCode 2001007；最新 §64：教务处唤起会话必须新写并实际发送 AI 独立首轮提示词，beta.6 见 §63）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
 > 依据：源码通读 + 实际构建/自动化 + 本机 Pad 安装调试；旧版本限制为历史记录，当前端到端范围以各版本最新节为准。
 >
 > 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11–§30 与附录 B 为准。
+
+## 64. 2.0.0-beta.7：教务处分发会话的 AI 新首轮提示词（2026-12-19）
+
+### 64.1 根因与修复
+
+- 现象：教务处调用 `notebook_create_session` 后新会话的首轮消息与发给教务处的用户请求相同；检查工具调用，创建会话没有带入 AI 新写的独立提示词。原 schema `initialPrompt` 可选且 `required` 仅 `title`，Runtime `dispatch_notebook::create_session` 对缺失/空白静默降级为 `None`；模型因而可能省略或复读用户原话，虽然 UI effect 与前端本可转发 AI 提示词。
+- `schemas.rs`：`notebook_create_session.required` 改为 `["title","initialPrompt"]`；工具/字段描述明确 initialPrompt **必填且必须由 AI 新写**，按学习/转化目标、范围、交付与资料 sourceId 重新组织，禁止省略、留空或原样照抄用户发给教务处的整句；仍禁止预写「先讲xx/再讲xx」式讲解顺序。`notebook_resume_session.followUpPrompt` 描述强调调取续学时由 AI 新写衔接任务说明，不照抄用户原句。
+- `dispatch_notebook.rs::create_session`：缺失/空白 `initialPrompt` 直接返回可读 `ToolError::ExecutionFailed`【新会话提示词必填】并提示补齐后重试，在写文档前失败、不创建空提示会话；有效字段继续走 beta.6 `validate_directive` 护栏，再原样放入 `StudyUiEffect::SessionCreated.initialPrompt`。`resume_session` 保持可选但存在即校验并透传 `followUpPrompt`，未填只打开不自动发消息。
+- `concierge.rs` 教务处系统角色要求：调用 create 时必须填写新写的 initialPrompt，它是交给新会话讲师的独立任务说明，不是复述用户或教务规划；工具会拒绝缺失创建和带先讲顺序的指令。前端 `conciergeActions.ts` 保持将 `SessionCreated.initialPrompt` 传给 `startNewSession`、将 `SessionResumed.followUpPrompt` 传给 `sendPrompt`，用户原请求只留在教务处会话，不转发、不覆盖 AI 新提示词。
+
+### 64.2 真机 Pad 调试与回归
+
+- **真实 Pad 验证通过后才打包**：OPPO Pad（`407a2949` / OPD2404）安装已 release 签名且 versionCode `2001007` / versionName `2.0.0-beta.7` 的 arm64 APK，保留既有真实笔记本/模型连接。通过教务处输入一句简短请求（ADB 键盘把部分英文音节转成中文，原句显示为「Teach么how neural networks learn with gradient descent on阿visual」）；教务处气泡保存原句不变，新会话标题由 AI 生成「神经网络如何学习：梯度下降可视化」，舞台 canvas 运行；打开其对话抽屉，第一条用户消息为 AI 新写的长提示词，开头阐述目标与要求（可视化画布交付、损失曲面/等高线、梯度向量、参数更新轨迹、学习率对比、核心要点小结，并要求参考本笔记本资料 `src-f9243c0f` 的线性代数背景、深度学习部分注明关键假设），与发给教务处的短句明显不同。随后模型实际发起 Python 绘图命令（工作表审批）并继续生成，证明新会话收到的是该 AI 提示词而非原句。证据 `.tmp/pad-b7c-sent2.png`、`.tmp/pad-b7c-wait1.png`、`.tmp/pad-b7c-session-top.png`、`.tmp/pad-b7c-session.png`。
+- `pnpm test` **15 pass / 0 fail**；Rust 全量 **188 passed / 0 failed / 2 ignored / 0 warnings**（`.tmp/test-200b7-final-full.log`），kernel-vault 技能总字节约束仍通过。
+- `.tmp/feedback-200b7-concierge-prompt.mjs` exit0（输出 `.tmp/feedback-200b7-concierge-prompt.out.txt`）：真实 store + mock Tauri invoke/runtime events。`PASS_CREATE_DISPATCH`：用户原句只进入 run_concierge_turn 与教务处用户气泡；模型给出独立 AI `initialPrompt` 后 `run_agent_turn` 的 prompt 与新会话首条用户消息严格等于该 AI 提示词且不等于用户原句，标题/舞台/技能保留。`PASS_RESUME_DISPATCH`：续学 `followUpPrompt` 专属传给已有会话，用户对教务处的原句不泄漏到讲师消息。类型检查 `tsc --noEmit`、生产 `pnpm build` 通过。
+- 六平台重新构建并核验版本/架构，Android APK 与 Pad 调试使用同一份 release 签名产物。- 版本 `2.0.0-beta.7` / Android versionCode `2001007`。六平台产物：Windows x64/ARM64 PE ProductVersion 均 `2.0.0-beta.7`；Linux arm64/amd64 DEB Version `2.0.0-beta.7`、架构对应正确，x86_64 RPM 2.0.0~beta.7-1；Android aapt2 versionCode `2001007` / versionName `2.0.0-beta.7` / arm64-v8a，apksigner exit0 且 release 证书 SHA-256 仍 `09609720be96ff6a3a994dc6a7e5c3978d322f3dd293a635feeddd00c1828c75`。Linux 包仅构建/元数据/架构核验，未在 Linux 图形桌面启动；真实 Pad 的发布签 APK 已装入并验证教务处分发链路。六件套 `release/SHA256SUMS-2.0.0-beta.7.txt`（UTF-8）：`鲸鲸大学堂_2.0.0-beta.7_x64_portable.zip` 20,021,526B `353bef139a7ad4178c9a23b1072334fbeba2eee054b09d1e0568041dc35560f0`；`鲸鲸大学堂_2.0.0-beta.7_arm64_portable.zip` 15,744,359B `cb44ab7ecb2ba09a9e56f082653e0f66970b023e97970cfccc21bc7074313f2e`；`鲸鲸大学堂_2.0.0-beta.7_arm64.apk` 85,583,806B `4d2e90879af9578c0c049f97fc23c7709a5a6190d97f99f490afc738acbc22f8`；`JingjingAcademy_2.0.0-beta.7_amd64.deb` 18,739,596B `75f95a46454c34133e8cb7d1405e5814afcdd82657f39eea97cd8749944a7d77`；`JingjingAcademy-2.0.0-beta.7-1.x86_64.rpm` 18,744,885B `852fbab66725d879599dac32d7b428e54565d3ec5d96cf7dd5daf33e8d4f3732`；`JingjingAcademy_2.0.0-beta.7_arm64.deb` 18,938,234B `d7d4b2e2947333b8bb895a8d98adce81668f3327329244e84c2faefde347b905`。
 
 ## 63. 2.0.0-beta.6：幻灯片工具栏、续写重试与教务处指令护栏（2026-12-19）
 
