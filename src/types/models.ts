@@ -470,6 +470,11 @@ export interface SessionViewState {
   branchInitialPrompt?: string | null;
   /** Selective teaching skills requested at delegation time; applied only when production starts. */
   branchSkills?: string[] | null;
+  /** Original target stage captured when a teaching task is delegated (survives AI stage changes). */
+  branchTargetStage?: StageKind | null;
+  /** Original parent stage/mode captured at Step-fork creation for deterministic reset. */
+  branchOriginStage?: StageKind | null;
+  branchOriginTeachingMode?: TeachingMode | null;
   branchProduction?: 'queued' | 'running' | 'done' | 'error' | null;
   /**
    * Mainline-only links rendered immediately after the assistant message that

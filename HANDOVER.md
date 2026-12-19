@@ -1,12 +1,44 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：2.0.0-beta.4（package.json / src/constants/version.ts / tauri.conf.json / Cargo workspace / Cargo.lock / Android versionName 2.0.0-beta.4 / versionCode 2001004；最新 §61：鲸鱼娘首启教程、Step 可见性与讲稿目标修复、分支绿点、AI 对话与全局优化审核）
+> 当前版本：2.0.0-beta.5（package.json / src/constants/version.ts / tauri.conf.json / Cargo workspace / Cargo.lock / Android versionName 2.0.0-beta.5 / versionCode 2001005；最新 §62：单条教学/Step 支线安全独立重置，beta.4 见 §61）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
 > 依据：源码通读 + 实际构建/自动化 + 本机 Pad 安装调试；旧版本限制为历史记录，当前端到端范围以各版本最新节为准。
 >
 > 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11–§30 与附录 B 为准。
+
+## 62. 2.0.0-beta.5：单条支线重置（2026-12-19）
+
+### 62.1 数据与动作
+
+- `SessionViewState` 新增可选 `branchTargetStage`（教学支线委派时记录的原始目标舞台，避免 AI 制作中途切舞台后重置丢目标）与 `branchOriginStage` / `branchOriginTeachingMode`（Step fork 创建时原舞台/教学形态）；`buildTeachingBranchSession` 与 `createStepBranch` 写入，`withSessionViewState`/`sessionViewState` 的 branchMeta 捕获必须保留。旧数据缺失时分别从主线 `teachingBranchLinks.targetStage` / 当前主线 stage+mode 回退。
+- `src/utils/teachingBranches.ts` 新增纯构建器：
+  - `buildResetTeachingBranch(branch,parent,now)`：保留 id/title/委派来源、branchTitle/Task/CourseArrangement/InitialPrompt/Skills 与目标舞台；`messages=[]`、`stageData=createEmptySessionStageData`、`activeStage=targetStage`、`viewState=defaultSessionViewState()+branch metadata`、`branchProduction='queued'`、更新时间。旧 focus/handover/stepMode 等瞬态全部清除。
+  - `buildResetStepBranch(branch,parent,now)`：从 parent.stageData 深拷贝并过滤 `steps <= branchParentStepIndex`，以该原始 Step 快照的 cards/edges（以及可用 mathBoard/mindmap）重置工作舞台；保留父级基线 notes/boards，丢掉分支后来新增污染文件；`messages=[]`，恢复原始 stage/mode（优先新记录的 origin 字段）、`stepMode=Boolean(snapshot)`、`activeStepIndex=该 Step`、focusTarget/pose/bubble/lessonCompleted/nextSuggestions 来自原快照，branchKind/父会话/父 Step 保留，父缺失或 Step 无效返回 null。
+- `branchActions.resetBranch(sessionId): Promise<boolean>`（`AcademyStore` 类型同步）：
+  - 仅接受 `isBranchSession`；活动回合保护 `runningTurns[sessionTurnKey(notebookId,sessionId)]` 为真直接 toast 拒绝且零修改；queued 无实际回合的旧 running 状态可被重置，`productionTail` 醒来复验 queued→running 失败自动跳过。
+  - 若目标是当前 activeSession，先 `stopSpeaking()` + `openSession(parentId,{preserveChrome:true})` 导航主线大厅；随后才构建/写回，避免 openSession capture 把旧视图盖回重置快照。
+  - 调 `api.clearSessionState(notebookId,sessionId)` 清理该支线私有模型状态/取消令牌（绝不清主线或其他支线）；Step 追问再 `api.forkSessionState(notebookId,parentId,sessionId)` 重建隔离上下文。失败 toast 且不写前端重置快照。浏览器非 Tauri API 为 no-op。
+  - 用 `mutateDocument` 仅替换 sessions 中该 id 的 StudySession，并删除 notebook 级 `examPapers/schedules.sourceSessionId===sessionId` 及对应 legacy examPaper 引用；最后清 `docUndoStack/docRedoStack`，toast「已重置教学支线…重新进入即可开始制作」或「已重置追问支线…将从原 Step 重新开始」。
+
+### 62.2 UI
+
+- `MainlineHall.tsx` 的支线卡由单独 button 改为 relative wrapper + 主进入 button + 独立 reset icon button（不嵌套交互元素）。`data-testid=hall-branch-reset`、`data-branch-session-id`、`data-reset-enabled`；RotateCcw 图标、aria-label/title；`running || production==='queued'` 时 disabled（活动回合不能重置；未开始制作无可清理；persistent running 但无 live turn 可重置）。
+- 点击展开 `hall-branch-reset-confirm-panel`：文字说明清空消息/生成文件、保留主线和其他支线；教学支线说明保留任务/首轮提示并回到待制作，Step 追问说明回到原 Step 初始状态。`hall-branch-reset-cancel` 只收起，`hall-branch-reset-confirm` 调用 action，reset icon 旋转等待，finally 清确认态。错误色按钮使用 `on-error`/`error` 语义 tokens；不改其他卡片操作/进入路由。
+
+### 62.3 验证
+
+- `pnpm exec tsc --noEmit` exit0；`pnpm test` 9/9；Rust 全量 **184 passed / 0 failed / 2 ignored / 0 warnings**（`.tmp/test-200b5-full.log`）。beta.4/beta.3/beta.2 浏览器回归在 seed onboarding 完成后全部 exit0（`.tmp/b5-reg-feedback-*.out.txt`）。
+- `.tmp/feedback-200b5-reset.mjs` exit0（输出 `.tmp/feedback-200b5.out.txt`），真实 store + Hall UI + Tauri invoke spy 三组 PASS：
+  - `PASS_RESET_TEACHING`：A 教学支线 done、带旧2消息/生成卡片+笔记+paper/schedule。UI 直接 reset 运行中的 B 被禁用；直接 `resetBranch(B)` 返回 false、calls0、sessions 深等不变且 toast 说明运行中。点 A 重置→面板出现→取消后零变化；再确认→A `branchProduction=queued`、messages[]、cards/steps/notes empty、activeStage 恢复 `slide`、branchTitle/Task/CourseArrangement/InitialPrompt/Skills/TargetStage 全保留、旧 stepMode/handover/focus/lessonCompleted 清空、title/id 保留；A 的 paper/schedule 被清（仅 main paper/task 剩）；B 会话深等、主线 session 深等、主线 cards/notes/activeNote 不变、父 teachingBranchLinks 仍指 A/B；undoStack0；IPC 仅 `clear_session_state A`；DOM `data-branch-status=queued`、状态文字「待制作」、reset disabled。截图 `.tmp/feedback-200b5-reset-confirm.png` / `feedback-200b5-reset-done.png`。
+  - `PASS_RESET_STEP_FORK`：Step 追问曾被污染为 activeStage note/mindmap-step、自有文件+旧消息+2步；UI 确认后消息[]、标题「追问 1（已改名）」保留、activeStage canvas/mode canvas-step、stageData.steps仅[1]、cards恢复 Step1 的两张原卡（丢弃后来污染卡）、edges仅原边、notes回到主线基线 main-note、activeNoteId main-note；stepMode true/activeStepIndex1/focusTarget=step1-c1/pose explaining/bubble原讲解/isFinal false/handover false/questions[]；mainline 保留两步且主线、A、B deepEqual不变；IPC 精确追加 clear step + fork parent=main child=step；undo0；toast重置追问。
+  - `PASS_RESET_ACTIVE`：真实 openSession 进入已重置的 Step 分支后直接 resetBranch，动作先回主线大厅再替换；最终 activeSessionId=main，branch messages空、Step1快照与讲解视图仍正确，不会被切换会话的 capture 覆盖。
+
+### 62.4 最终产物
+
+- 版本统一 `2.0.0-beta.5` / Android versionCode `2001005`。Windows x64/ARM64 release 构建成功且 PE 版本均 `2.0.0-beta.5`；WSL 恢复的 Ubuntu 24.04.4 环境同步源码后先构建 arm64 deb，切回 amd64 开发库后构建 amd64 deb + x86_64 rpm；Android 从 beta.5 重编 APK，wrapper finally 还原 `crate-type=["rlib"]`。核验 DEB Version/Architecture，RPM `2.0.0~beta.5`/Release1/x86_64，aapt2 `versionCode=2001005`/`versionName=2.0.0-beta.5`/arm64-v8a，apksigner exit0 且 release 证书 SHA-256 仍 `09609720be96ff6a3a994dc6a7e5c3978d322f3dd293a635feeddd00c1828c75`。Linux 包仅构建与元数据/架构核验，未在 Linux 图形桌面启动；Pad 本轮未重复实机交互回归。
+- 六件套 `release/SHA256SUMS-2.0.0-beta.5.txt`（UTF-8）：`鲸鲸大学堂_2.0.0-beta.5_x64_portable.zip` 19,981,204B `9d90fcb159a3e2118ba0266c770f7b2fa9aaf1f9dcf3097a487e88f103dace31`；`鲸鲸大学堂_2.0.0-beta.5_arm64_portable.zip` 15,714,413B `d9d1a61894ab6c25456d96bde4de5904a2de7e1cf81f45e66df1f85f9f89c60c`；`鲸鲸大学堂_2.0.0-beta.5_arm64.apk` 85,525,438B `cededdcdbce56e096847b22d3eb6063ff645bcc08c625fb4dbaa81f1b2d563c7`；`JingjingAcademy_2.0.0-beta.5_amd64.deb` 18,706,722B `15f38f9d3e024f34671d4da3fc512946d1105b1048d2ec482a5070f0decd4b25`；`JingjingAcademy-2.0.0-beta.5-1.x86_64.rpm` 18,711,011B `8ea5d829fceb1bed0ebd113b33b5869560888482b5336e13a7f62eaef6ce800c`；`JingjingAcademy_2.0.0-beta.5_arm64.deb` 18,920,710B `32ae421f033bbb318e3f33fd8bd6cab5537827ceadc7bef8f2b2eb58152f7e3e`。
 
 ## 61. 2.0.0-beta.4：首启鲸鱼娘引导、Step 可见性/讲稿归属、分支绿点与优化审核（2026-12-19）
 

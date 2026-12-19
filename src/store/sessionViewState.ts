@@ -126,6 +126,9 @@ export function withSessionViewState(
         branchMeta.branchCourseArrangement = previous.branchCourseArrangement;
         branchMeta.branchInitialPrompt = previous.branchInitialPrompt;
         branchMeta.branchSkills = previous.branchSkills;
+        branchMeta.branchTargetStage = previous.branchTargetStage;
+        branchMeta.branchOriginStage = previous.branchOriginStage;
+        branchMeta.branchOriginTeachingMode = previous.branchOriginTeachingMode;
         branchMeta.branchProduction = previous.branchProduction;
       }
       if (previous?.teachingBranchLinks) {

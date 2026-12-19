@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import {
   Check,
@@ -18,6 +18,8 @@ import {
   MessagesSquare,
   Plus,
   Presentation,
+  RotateCcw,
+  X,
 } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { sessionTurnKey } from '@/store/documentHelpers';
@@ -101,6 +103,7 @@ export const MainlineHall: React.FC<MainlineHallProps> = ({ chatPane }) => {
     isThinking,
     openSession,
     enterTeachingBranch,
+    resetBranch,
     openCreateModal,
     setMainlineHallOpen,
   } = useAcademyStore(
@@ -112,6 +115,7 @@ export const MainlineHall: React.FC<MainlineHallProps> = ({ chatPane }) => {
       isThinking: state.isThinking,
       openSession: state.openSession,
       enterTeachingBranch: state.enterTeachingBranch,
+      resetBranch: state.resetBranch,
       openCreateModal: state.openCreateModal,
       setMainlineHallOpen: state.setMainlineHallOpen,
     })),
@@ -128,6 +132,8 @@ export const MainlineHall: React.FC<MainlineHallProps> = ({ chatPane }) => {
   if (!mainline) return null;
 
   const branchOwnedFiles = files.filter((file) => file.fromBranch).length;
+  const [resetConfirmId, setResetConfirmId] = useState<string | null>(null);
+  const [resettingBranchId, setResettingBranchId] = useState<string | null>(null);
   const runningBranchIds = new Set(
     branches
       .filter(
@@ -379,9 +385,12 @@ export const MainlineHall: React.FC<MainlineHallProps> = ({ chatPane }) => {
                 const ownFileCount = files.filter((file) => file.ownerSessionId === branch.id).length;
                 const ownMessageCount = (branch.messages ?? []).filter((message) => message.role !== 'tool' && message.text?.trim()).length;
                 const stepIndex = branch.viewState?.branchParentStepIndex;
+                const resetDisabled = running || production === 'queued';
+                const resetting = resettingBranchId === branch.id;
+                const confirmingReset = resetConfirmId === branch.id;
                 return (
+                  <div key={branch.id} className="relative">
                   <button
-                    key={branch.id}
                     type="button"
                     data-testid="hall-branch"
                     data-branch-session-id={branch.id}
@@ -389,7 +398,7 @@ export const MainlineHall: React.FC<MainlineHallProps> = ({ chatPane }) => {
                     data-branch-status={production ?? ''}
                     onClick={() => void enterBranch(branch.id)}
                     aria-label={`进入${isTeaching ? '教学支线' : 'Step 追问'}：${title}${statusLabel ? `（${statusLabel}）` : ''}`}
-                    className="group flex w-full items-start gap-2.5 rounded-2xl border border-[var(--md-sys-color-outline-variant)]/70 bg-[var(--md-sys-color-surface-container)] p-3 text-left transition-colors hover:border-[var(--md-sys-color-tertiary)]/45 hover:bg-[var(--md-sys-color-surface-container-high)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--md-sys-color-tertiary)]/55"
+                    className="group flex w-full items-start gap-2.5 rounded-2xl border border-[var(--md-sys-color-outline-variant)]/70 bg-[var(--md-sys-color-surface-container)] p-3 pr-11 text-left transition-colors hover:border-[var(--md-sys-color-tertiary)]/45 hover:bg-[var(--md-sys-color-surface-container-high)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--md-sys-color-tertiary)]/55"
                   >
                     <span
                       className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${
@@ -462,6 +471,73 @@ export const MainlineHall: React.FC<MainlineHallProps> = ({ chatPane }) => {
                       </span>
                     </span>
                   </button>
+                    <button
+                      type="button"
+                      data-testid="hall-branch-reset"
+                      data-branch-session-id={branch.id}
+                      data-reset-enabled={resetDisabled ? 'false' : 'true'}
+                      disabled={resetDisabled || resetting}
+                      onClick={() => setResetConfirmId(confirmingReset ? null : branch.id)}
+                      aria-label={`重置${isTeaching ? '教学支线' : 'Step 追问'}：${title}`}
+                      title={
+                        running
+                          ? '正在运行，完成后可重置'
+                          : production === 'queued'
+                            ? '尚未开始制作，无需重置'
+                            : '重置这条支线（不影响主线与其他支线）'
+                      }
+                      className="absolute right-2 top-1/2 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full text-[var(--md-sys-color-on-surface-variant)] transition-colors hover:bg-[var(--md-sys-color-surface-container-highest)] hover:text-[var(--md-sys-color-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--md-sys-color-primary)]/55 disabled:cursor-not-allowed disabled:opacity-35"
+                    >
+                      <RotateCcw className={`h-3.5 w-3.5 ${resetting ? 'animate-spin' : ''}`} aria-hidden="true" />
+                    </button>
+                    {confirmingReset && !resetDisabled && (
+                      <div
+                        data-testid="hall-branch-reset-confirm-panel"
+                        data-branch-session-id={branch.id}
+                        role="group"
+                        aria-label={`确认重置支线 ${title}`}
+                        className="mx-1 mt-1.5 flex flex-col gap-2 rounded-xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] px-3 py-2.5"
+                      >
+                        <span className="text-jj-10-5 leading-relaxed text-[var(--md-sys-color-on-surface-variant)]">
+                          重置会清空此支线的消息与生成文件，保留主线和其它支线。
+                          {isTeaching
+                            ? '任务要求与首轮提示会保留，回到「待制作」。'
+                            : '会从原主线 Step 的初始状态重新开始。'}
+                        </span>
+                        <span className="flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            data-testid="hall-branch-reset-cancel"
+                            onClick={() => setResetConfirmId(null)}
+                            className="inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-jj-10-5 font-medium text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--md-sys-color-primary)]/55"
+                          >
+                            <X className="h-3 w-3" aria-hidden="true" />
+                            取消
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="hall-branch-reset-confirm"
+                            disabled={resetting}
+                            onClick={() => {
+                              setResettingBranchId(branch.id);
+                              void resetBranch(branch.id).finally(() => {
+                                setResettingBranchId(null);
+                                setResetConfirmId(null);
+                              });
+                            }}
+                            className="inline-flex items-center gap-1 rounded-full bg-[var(--md-sys-color-error)] px-3 py-1.5 text-jj-10-5 font-semibold text-[var(--md-sys-color-on-error)] shadow-sm hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--md-sys-color-error)]/55 disabled:opacity-50"
+                          >
+                            {resetting ? (
+                              <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                            ) : (
+                              <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                            )}
+                            确认重置
+                          </button>
+                        </span>
+                      </div>
+                    )}
+                  </div>
                 );
               })}
             </div>

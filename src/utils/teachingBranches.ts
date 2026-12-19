@@ -69,6 +69,7 @@ export function buildTeachingBranchSession(
       branchCourseArrangement: payload.courseArrangement,
       branchInitialPrompt: payload.initialPrompt,
       branchSkills: [...(payload.skills ?? [])],
+      branchTargetStage: payload.targetStage,
       branchProduction: 'queued',
     },
     updatedAt: nowIso,
@@ -162,4 +163,94 @@ export function teachingBranchLinksFor(
   messageId: string,
 ): TeachingBranchLink[] {
   return session?.viewState?.teachingBranchLinks?.[messageId] ?? [];
+}
+
+/**
+ * Reset ONE teaching-task branch to a pristine queued production. The original
+ * delegation (task, arrangement, initial prompt, skills and target stage) is
+ * retained, while all branch messages and generated artifacts are discarded.
+ */
+export function buildResetTeachingBranch(
+  branch: StudySession,
+  parent: StudySession | undefined,
+  nowIso = new Date().toISOString(),
+): StudySession {
+  const view = branch.viewState ?? defaultSessionViewState();
+  const linked = parent?.viewState?.teachingBranchLinks;
+  const linkTarget = linked
+    ? Object.values(linked).flat().find((item) => item.sessionId === branch.id)?.targetStage
+    : undefined;
+  const targetStage = view.branchTargetStage ?? linkTarget ?? branch.activeStage ?? 'canvas';
+  return {
+    ...branch,
+    activeStage: targetStage,
+    messages: [],
+    stageData: createEmptySessionStageData(branch.id, branch.title),
+    viewState: {
+      ...defaultSessionViewState(),
+      branchKind: 'teaching-task',
+      branchParentSessionId: view.branchParentSessionId,
+      branchParentMessageId: view.branchParentMessageId,
+      branchTitle: view.branchTitle,
+      branchTask: view.branchTask,
+      branchCourseArrangement: view.branchCourseArrangement,
+      branchInitialPrompt: view.branchInitialPrompt,
+      branchSkills: [...(view.branchSkills ?? [])],
+      branchTargetStage: targetStage,
+      branchProduction: 'queued',
+    },
+    updatedAt: nowIso,
+  };
+}
+
+/**
+ * Rebuild one Step follow-up branch from the mainline Step it forked at.
+ * Returns null when the parent/mainline snapshot no longer exists.
+ */
+export function buildResetStepBranch(
+  branch: StudySession,
+  parent: StudySession | undefined,
+  nowIso = new Date().toISOString(),
+): StudySession | null {
+  const parentId = branch.viewState?.branchParentSessionId;
+  const stepIndex = branch.viewState?.branchParentStepIndex ?? 0;
+  if (!parent || !parentId || stepIndex <= 0) return null;
+  const originalStage = branch.viewState?.branchOriginStage ?? parent.activeStage;
+  const originalMode =
+    branch.viewState?.branchOriginTeachingMode ?? parent.teachingMode;
+  const source = JSON.parse(
+    JSON.stringify(parent.stageData ?? createEmptySessionStageData(parent.id, parent.title)),
+  ) as SessionStageData;
+  source.steps = (source.steps ?? []).filter((step) => step.stepIndex <= stepIndex);
+  const snapshot = [...source.steps].reverse().find((step) => step.stepIndex === stepIndex);
+  if (snapshot) {
+    source.cards = [...snapshot.cards];
+    source.edges = [...snapshot.edges];
+    if (snapshot.mathBoard) source.mathBoard = snapshot.mathBoard;
+    if (snapshot.mindmap) source.mindmap = snapshot.mindmap;
+  }
+  return {
+    ...branch,
+    teachingMode: originalMode,
+    activeStage: originalStage,
+    messages: [],
+    stageData: { ...source, steps: source.steps },
+    viewState: {
+      ...defaultSessionViewState(),
+      stepMode: Boolean(snapshot),
+      activeStepIndex: snapshot ? stepIndex : 0,
+      focusTargetCardId: snapshot?.focus.targetCardId ?? null,
+      focusPose: snapshot?.focus.pose ?? 'idle',
+      focusBubble: snapshot?.focus.bubble ?? null,
+      lessonCompleted: Boolean(snapshot?.isFinal),
+      lessonNextSuggestions: [...(snapshot?.nextSuggestions ?? [])],
+      branchKind: 'step-followup',
+      branchParentSessionId: parentId,
+      branchParentStepIndex: stepIndex,
+      branchOriginStage: originalStage,
+      branchOriginTeachingMode: originalMode,
+      branchTitle: branch.viewState?.branchTitle ?? null,
+    },
+    updatedAt: nowIso,
+  };
 }

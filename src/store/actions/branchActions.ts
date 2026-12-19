@@ -8,13 +8,17 @@ import {
 } from '../documentHelpers';
 import { captureSessionViewState, withSessionViewState } from '../sessionViewState';
 import {
+  buildResetStepBranch,
+  buildResetTeachingBranch,
   setTeachingBranchProduction,
   teachingBranchInitialPrompt,
 } from '@/utils/teachingBranches';
 import {
+  isBranchSession,
   isStepBranchSession,
   isTeachingBranchSession,
   mainlineSessionIdOf,
+  sessionBranchKind,
   sessionBranchParentId,
   stepBranchesFor,
 } from '@/utils/sessionBranches';
@@ -23,7 +27,7 @@ import type { StoreActionContext } from '../actionContext';
 
 export const createBranchActions = ({ set, get }: StoreActionContext): Pick<
   AcademyStore,
-  'createStepBranch' | 'switchStepBranch' | 'sendStepFollowup' | 'enterTeachingBranch'
+  'createStepBranch' | 'switchStepBranch' | 'sendStepFollowup' | 'enterTeachingBranch' | 'resetBranch'
 > => {
   // Production starts only from enterTeachingBranch (the explicit 进入此分支
   // click) and a single shared tail keeps simultaneously clicked branches
@@ -179,6 +183,8 @@ export const createBranchActions = ({ set, get }: StoreActionContext): Pick<
           branchKind: 'step-followup',
           branchParentSessionId: parentId,
           branchParentStepIndex: stepIndex,
+          branchOriginStage: parent.activeStage,
+          branchOriginTeachingMode: parent.teachingMode,
         },
         updatedAt: new Date().toISOString(),
       };
@@ -256,6 +262,77 @@ export const createBranchActions = ({ set, get }: StoreActionContext): Pick<
       ) {
         beginTeachingBranchProduction(sessionId);
       }
+    },
+
+    resetBranch: async (sessionId) => {
+      const before = get();
+      const nbId = before.doc.id;
+      const branch = (before.doc.sessions ?? []).find((session) => session.id === sessionId);
+      if (!branch || !isBranchSession(branch)) return false;
+      const liveKey = sessionTurnKey(nbId, sessionId);
+      if (before.runningTurns[liveKey]) {
+        before.showToast('这条支线正在运行，请等它完成后再重置');
+        return false;
+      }
+      const kind = sessionBranchKind(branch);
+      const parentId = branch.viewState?.branchParentSessionId ?? null;
+      if (kind === 'step-followup' && !parentId) return false;
+      const wasActive = before.activeSessionId === sessionId;
+      if (wasActive && parentId) {
+        // Flush/navigate away before replacing the snapshot, otherwise opening
+        // another session would write the old branch view back over the reset.
+        before.stopSpeaking();
+        await before.openSession(parentId, { preserveChrome: true });
+      }
+      const current = get();
+      if (current.doc.id !== nbId) {
+        current.showToast('已切换笔记本，未重置支线');
+        return false;
+      }
+      const parent = parentId
+        ? (current.doc.sessions ?? []).find((session) => session.id === parentId)
+        : undefined;
+      const now = new Date().toISOString();
+      const replacement =
+        kind === 'teaching-task'
+          ? buildResetTeachingBranch(branch, parent, now)
+          : buildResetStepBranch(branch, parent, now);
+      if (!replacement) {
+        current.showToast('找不到这条支线所属的主线或原始 Step，无法重置');
+        return false;
+      }
+      try {
+        await api.clearSessionState(nbId, sessionId);
+        if (kind === 'step-followup' && parentId) {
+          // A fresh fork inherits the mainline model context again; old branch
+          // reasoning/tool state must not leak into the reset conversation.
+          await api.forkSessionState(nbId, parentId, sessionId);
+        }
+      } catch (error) {
+        current.showToast(`重置支线失败：${String(error)}`);
+        return false;
+      }
+      const latest = get();
+      if (latest.doc.id !== nbId || !(latest.doc.sessions ?? []).some((s) => s.id === sessionId)) {
+        return false;
+      }
+      get().mutateDocument((doc) => ({
+        ...doc,
+        sessions: (doc.sessions ?? []).map((session) =>
+          session.id === sessionId ? replacement : session,
+        ),
+        examPapers: (doc.examPapers ?? []).filter((paper) => paper.sourceSessionId !== sessionId),
+        ...(doc.examPaper?.sourceSessionId === sessionId ? { examPaper: null } : {}),
+        schedules: (doc.schedules ?? []).filter((task) => task.sourceSessionId !== sessionId),
+      }));
+      set({ docUndoStack: [], docRedoStack: [] });
+      const shownTitle = replacement.viewState?.branchTitle?.trim() || replacement.title;
+      get().showToast(
+        kind === 'teaching-task'
+          ? `已重置教学支线「${shownTitle}」，重新进入即可开始制作`
+          : `已重置追问支线「${shownTitle}」，将从原 Step 重新开始`,
+      );
+      return true;
     },
   };
 };

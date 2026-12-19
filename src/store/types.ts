@@ -394,6 +394,8 @@ deleteStep: (stepIndex: number) => boolean;
   sendStepFollowup: (prompt: string, attachments?: ComposerAttachment[]) => Promise<void>;
   /** Open a mainline-delegated teaching branch via the entry button after its source message. */
   enterTeachingBranch: (sessionId: string) => Promise<void>;
+  /** Reset one branch (teaching task or Step fork) without touching its mainline or siblings. */
+  resetBranch: (sessionId: string) => Promise<boolean>;
   sendPrompt: (
     prompt: string,
     isNextStep?: boolean,
