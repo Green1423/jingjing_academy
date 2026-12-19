@@ -1,6 +1,6 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：2.0.0-beta.2（package.json / src/constants/version.ts / tauri.conf.json / Cargo workspace / Cargo.lock / Android versionName 2.0.0-beta.2 / versionCode 2001002 一致；最新 §59：新建菜单 2×2 且会话文件条只留新建文件，继续延伸页只留主题，数学画板图上滑动条+草稿提交）
+> 当前版本：2.0.0-beta.3（package.json / src/constants/version.ts / tauri.conf.json / Cargo workspace / Cargo.lock / Android versionName 2.0.0-beta.3 / versionCode 2001003；最新 §60：Step 按具体文件 id 一一对应，单文件会话不例外）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
@@ -8,6 +8,17 @@
 >
 > 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11–§30 与附录 B 为准。
 
+## 60. 2.0.0-beta.3：Step 历史按文件 id 一一对应（2026-12-19）
+
+- **模型**：`stepHistories` 的规范键是具体 `StageFileSnapshot.id` / `stageFileActiveIds[kind]`，且**同时保存当前活动文件**的 Step；`steps` 只是该文件当前物化列表。`src/utils/stepHistories.ts` 新增 `bindStepHistory(histories,fileId,steps)`，`rotateStepHistories(...,fromFileId?,toFileId?)` 优先用文件 id 读写并清理旧类型名别名；无 id 的旧文档保留类型键迁移兼容。`StepHistories` TS 类型显式允许文件 id 索引。
+- **前端边界**：`syncWorkingStageIntoSession` 每次物化都把活动文件 `steps` 绑定到其 fileId（note/exam/none 无 stage 文件不绑定），因而 mutate、创建、AI 事件与保存都持久化归属。`switchSessionArtifact`、`switchSessionFile`、`sendPromptAction` 的后台 open-stage 向 rotate 传双方 fileId；同类型新文件只从自己的空快照恢复，归档旧文件保留自己的 steps；删除归档/活动/唯一文件同步清除对应文件 id 的 Step 索引，不会残留为会话级数据。
+- **Rust 内核**：`CanvasDocument::sync_active_session_stage` 根据活动 stage 的 `stage_file_active_ids` 把 `steps` 同步到该 fileId 的历史条目（空列表移除），再写入 SessionStageData；`rotate_step_history` 存在文件 id 时按 id 保存/恢复活动文件并保留目标条目，旧文档无 id 走原类型键分支，因此旧迁移测试语义仍通过。
+- **验收**：`pnpm exec tsc --noEmit` exit0；`.tmp/feedback-200b3-steps.mjs` exit0 `PASS beta.3 Steps are owned one-to-one by file ids, including single-file sessions`（输出 `.tmp/feedback-200b3-steps.out.txt`）。真实 store 流程：仅一个 canvas 文件 A 带两步 → `stepHistories` 只有 `file-A:[2]`、无 `canvas` 键；切到 mindmap 时活动 steps=0 而 A 仍2，再切回 canvas 精确恢复 A 两步；创建同类型 B 后 B steps=0、无 B 条目、A 归档快照仍两步；切回归档 A 恢复两步、B 归档为空；给 B 写入唯一一步后 `file-A:[A1,A2]` 与 `file-B:[B1]` 独立；删除活动 B 同时移除 B 索引并恢复 A 两步；删除此时唯一文件 A 后 steps0、索引{}、stageData.steps0、activeStage none。Rust 全量 **182 passed / 0 failed / 2 ignored / 0 warnings**（`.tmp/test-200b3-full.log`）。
+- **版本与产物**：所有版本统一 `2.0.0-beta.3` / Android `2001003`。`pnpm build` exit0；Windows x64/ARM64 `pnpm tauri build --no-bundle` 均 exit0，PE ProductVersion/FileVersion `2.0.0-beta.3`，pack zip testzip None，说明已写 beta.3 Step 文件级归属。
+  - `release/鲸鲸大学堂_2.0.0-beta.3_x64_portable.zip` 19,982,426B SHA-256 `17170b454bcb26c1d5302132f3501e1da71b434d246fff7687d6cab820159d98`（staging `release/win-ready-2.0.0-beta.3/`，exe+dll+说明）。
+  - `release/鲸鲸大学堂_2.0.0-beta.3_arm64_portable.zip` 15,712,672B SHA-256 `70e47feaaee9c38bdfde14627b7ed97bb2545e9ba319aa2193d682e456c59195`（staging `release/win-ready-2.0.0-beta.3-arm64/`）。
+  - Android `pnpm tauri android build ...` exit0，`release/鲸鲸大学堂_2.0.0-beta.3_arm64.apk` 85,546,598B SHA-256 `ee7b9bf3904fb6562d1b21c3ed608861cec1675940e955ab538cf259da2d3f8f`；aapt2 versionCode `2001003` / versionName `2.0.0-beta.3` / arm64-v8a；apksigner exit0，release证书SHA-256 `09609720be96ff6a3a994dc6a7e5c3978d322f3dd293a635feeddd00c1828c75`；wrapper finally 恢复 `crate-type=["rlib"]`。本轮构建脚本一度把 beta.3 APK 写到旧 beta.2 文件名，已立即重命名为 beta.3 并校验版本；新清单 `release/SHA256SUMS-2.0.0-beta.3.txt` 列本次三件套。构建后核对 `release/` 目前只包含 beta.3 的三件套与 `win-ready-2.0.0-beta.3{,-arm64}` staging；此前 beta.2/beta.1 的包与清单已不在该目录（非本轮显式删除），因此本轮不提供 beta.2 校验清单或旧版包下载。
+  - **Linux beta.2/beta.3 均未重建**：上一轮清理删除了 `.tmp` 中的 WSL 虚拟磁盘/rootfs，`JingjingBuild` 尚未恢复，不能构建 DEB/RPM；当前 `release/` 没有 Linux 包。Pad 本轮未重复实机回归（仅完成 APK 签名/元数据校验），Step 行为以自动化与 Rust 测试为准。
 ## 59. 2.0.0-beta.2：新建排版收口、继续延伸精简、图上滑动条（2026-12-19）
 
 ### 59.1 新建文件入口与菜单

@@ -29,18 +29,40 @@ export function rotateStepHistories(
   histories: StepHistories | null | undefined,
   fromStage: StageKind,
   toStage: StageKind,
+  fromFileId?: string | null,
+  toFileId?: string | null,
 ): { steps: StepSnapshot[]; stepHistories: StepHistories } {
   const next: StepHistories = { ...(histories ?? {}) };
   if (fromStage === toStage) return { steps, stepHistories: next };
   const fromKey = stepHistoryKey(fromStage);
-  if (fromKey) {
-    if (steps.length > 0) next[fromKey] = steps;
-    else delete next[fromKey];
-  }
   const toKey = stepHistoryKey(toStage);
-  const incoming = toKey ? next[toKey] : undefined;
-  if (toKey) delete next[toKey];
+  const fromStorage = fromFileId?.trim() || fromKey;
+  const toStorage = toFileId?.trim() || toKey;
+  if (fromKey && fromKey !== fromStorage) delete next[fromKey];
+  if (fromStorage) {
+    if (steps.length > 0) next[fromStorage] = steps;
+    else delete next[fromStorage];
+  }
+  if (toKey && toKey !== toStorage) delete next[toKey];
+  const incoming = toStorage ? next[toStorage] : undefined;
+  // File-id keyed archives are canonical for every file, including the one
+  // currently mounted. Only the legacy stage-kind alias is consumed.
+  if (!toFileId && toKey) delete next[toKey];
   return { steps: incoming ?? [], stepHistories: next };
+}
+
+/** Associate a Step list with one concrete file id (never with its session). */
+export function bindStepHistory(
+  histories: StepHistories | null | undefined,
+  fileId: string | null | undefined,
+  steps: StepSnapshot[],
+): StepHistories {
+  const next: StepHistories = { ...(histories ?? {}) };
+  const key = fileId?.trim();
+  if (!key) return next;
+  if (steps.length > 0) next[key] = steps;
+  else delete next[key];
+  return next;
 }
 
 /**

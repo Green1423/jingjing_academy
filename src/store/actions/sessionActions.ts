@@ -25,7 +25,7 @@ import {
   withSessionViewState,
 } from '../sessionViewState';
 import { collectSessionArtifacts, stageToTeachingMode } from '@/utils/sessionArtifacts';
-import { rotateStepHistories } from '@/utils/stepHistories';
+import { bindStepHistory, rotateStepHistories } from '@/utils/stepHistories';
 import {
   STAGE_FILE_META,
   buildBlankStageFileSnapshot,
@@ -220,7 +220,9 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
     get().stopSpeaking();
     const nextMode = stageToTeachingMode(stage);
     get().mutateDocument((d) => {
-      const steps = rotateStepHistories(d.steps ?? [], d.stepHistories, session.activeStage, stage);
+      const fromId = d.stageFileActiveIds?.[session.activeStage as keyof typeof d.stageFileActiveIds] ?? session.stageData?.stageFileActiveIds?.[session.activeStage as keyof typeof d.stageFileActiveIds];
+      const toId = d.stageFileActiveIds?.[stage as keyof typeof d.stageFileActiveIds] ?? session.stageData?.stageFileActiveIds?.[stage as keyof typeof d.stageFileActiveIds];
+      const steps = rotateStepHistories(d.steps ?? [], d.stepHistories, session.activeStage, stage, fromId, toId);
       return {
         ...d,
         steps: steps.steps,
@@ -394,6 +396,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       archive = archive.filter((file) => file.id !== target.id);
       nextDoc = loadStageFileIntoDoc(baseDoc, target);
       histories = withoutStageSteps(histories, targetKind);
+      histories = bindStepHistory(histories, target.id, target.steps ?? []);
     } else {
       // Archive the outgoing active file's Steps by the existing stage key,
       // while grabbing the target kind's current active Steps for its snapshot.
@@ -402,6 +405,8 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
         histories,
         rawSession.activeStage,
         targetKind,
+        currentKind ? knownIds[currentKind] : undefined,
+        knownIds[targetKind],
       );
       histories = rotated.stepHistories;
       const oldTargetId = knownIds[targetKind];
@@ -654,6 +659,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       get().mutateDocument((doc) => ({
         ...doc,
         stageFiles: (doc.stageFiles ?? []).filter((item) => item.id !== archivedTarget.id),
+        stepHistories: bindStepHistory(doc.stepHistories, archivedTarget.id, []),
       }));
       set({ docUndoStack: [], docRedoStack: [] });
       get().showToast(`已删除文件「${file.fileName ?? archivedTarget.fileName ?? stageKind}」`);
@@ -669,6 +675,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
         get().mutateDocument((doc) => ({
           ...doc,
           stageFiles: (doc.stageFiles ?? []).filter((item) => item.id !== oldActiveId),
+          stepHistories: bindStepHistory(doc.stepHistories, oldActiveId, []),
         }));
       }
       set({ docUndoStack: [], docRedoStack: [] });
@@ -684,6 +691,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
     get().mutateDocument((doc) => {
       const stepHistories = { ...(doc.stepHistories ?? {}) };
       delete stepHistories[stageKind];
+      if (isActive && activeIds[stageKind]) delete stepHistories[activeIds[stageKind]];
       const nextActiveIds = { ...(doc.stageFileActiveIds ?? {}) };
       delete nextActiveIds[stageKind];
       const nextActiveNames = { ...(doc.stageFileActiveNames ?? {}) };

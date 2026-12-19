@@ -1247,6 +1247,37 @@ impl CanvasDocument {
         let Some(sid) = self.active_session_id.as_deref() else {
             return;
         };
+        // Step lists belong to concrete stage-file ids, including when this is
+        // the session's only file. Keep the working list archived by that id.
+        let active_file_owner = self
+            .sessions
+            .iter()
+            .find(|s| s.id == sid)
+            .and_then(|sess| {
+                let key = sess.active_stage.step_history_key()?;
+                let id = self
+                    .stage_file_active_ids
+                    .as_ref()?
+                    .get(key)
+                    .cloned()
+                    .or_else(|| {
+                        sess.stage_data
+                            .as_ref()?
+                            .stage_file_active_ids
+                            .as_ref()?
+                            .get(key)
+                            .cloned()
+                    })?;
+                Some(id)
+            });
+        if let Some(file_id) = active_file_owner {
+            let histories = self.step_histories.get_or_insert_with(BTreeMap::new);
+            if self.steps.is_empty() {
+                histories.remove(&file_id);
+            } else {
+                histories.insert(file_id, self.steps.clone());
+            }
+        }
         if let Some(sess) = self.sessions.iter_mut().find(|s| s.id == sid) {
             sess.stage_data = Some(SessionStageData {
                 cards: self.cards.clone(),

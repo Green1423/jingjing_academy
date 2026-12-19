@@ -177,7 +177,9 @@ export interface StepSnapshot {
 export type StepHistoryStage = Exclude<StageKind, 'none' | 'exam'>;
 /** Archived Step histories of the session's inactive files. The active file's
  * history stays in `steps`; the two are swapped when `switchSessionArtifact` runs. */
-export type StepHistories = Partial<Record<StepHistoryStage, StepSnapshot[]>>;
+/** Keyed by concrete stage-file id (legacy documents may still use stage-kind aliases). */
+export type StepHistories = Partial<Record<StepHistoryStage, StepSnapshot[]>> &
+  Record<string, StepSnapshot[] | undefined>;
 /** Stage-backed files that can have several siblings inside one study session. */
 export type StageFileKind = 'canvas' | 'mindmap' | 'math' | 'slide' | 'flashcard';
 /**

@@ -8,7 +8,7 @@ import type {
 } from '@/types/models';
 import { createEmptyMathBoard, normalizeMathBoard } from '@/utils/mathboard/spec';
 import { repairDuplicateMindmapIds } from '@/utils/mindmapIds';
-import { migrateLegacyStepHistories } from '@/utils/stepHistories';
+import { bindStepHistory, migrateLegacyStepHistories } from '@/utils/stepHistories';
 import { ensureStageFileRegistry } from '@/utils/stageFiles';
 
 // Kept as a stable import path for older callers; the implementation now lives
@@ -105,9 +105,23 @@ export function syncWorkingStageIntoSession(
   if (!hasSession) {
     return doc;
   }
-  const stageData = extractStageData(doc);
+  const activeSession = (doc.sessions ?? []).find((s) => s.id === sessionId);
+  const activeKind = activeSession?.activeStage;
+  const activeFileId =
+    activeKind &&
+    !['none', 'exam', 'note'].includes(activeKind)
+      ? doc.stageFileActiveIds?.[activeKind as keyof typeof doc.stageFileActiveIds] ??
+        activeSession?.stageData?.stageFileActiveIds?.[activeKind as keyof typeof doc.stageFileActiveIds]
+      : null;
+  // The archive is keyed by file id for every file, including a session's
+  // only active file. Never leave Steps attached to a session without owner.
+  const stepHistories = activeFileId
+    ? bindStepHistory(doc.stepHistories, activeFileId, doc.steps ?? [])
+    : doc.stepHistories;
+  const withOwnedSteps = stepHistories === doc.stepHistories ? doc : { ...doc, stepHistories };
+  const stageData = extractStageData(withOwnedSteps);
   return {
-    ...doc,
+    ...withOwnedSteps,
     activeSessionId: sessionId,
     sessions: (doc.sessions ?? []).map((s) =>
       s.id === sessionId ? { ...s, stageData } : s,

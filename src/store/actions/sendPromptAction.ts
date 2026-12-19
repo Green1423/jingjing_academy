@@ -1139,6 +1139,8 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                         sess.stageData.stepHistories,
                         sess.activeStage,
                         eff.stage,
+                        (sess.stageData.stageFileActiveIds as Record<string, string | undefined> | undefined)?.[sess.activeStage],
+                        (sess.stageData.stageFileActiveIds as Record<string, string | undefined> | undefined)?.[eff.stage],
                       );
                       return {
                         ...sess,

@@ -154,17 +154,33 @@ pub(crate) fn rotate_step_history(doc: &mut CanvasDocument, from: StageKind, to:
         return;
     }
     let mut histories = doc.step_histories.take().unwrap_or_default();
+    let from_owner = from
+        .step_history_key()
+        .and_then(|key| doc.stage_file_active_ids.as_ref()?.get(key).cloned());
+    let to_owner = to
+        .step_history_key()
+        .and_then(|key| doc.stage_file_active_ids.as_ref()?.get(key).cloned());
     if let Some(from_key) = from.step_history_key() {
-        if doc.steps.is_empty() {
+        let storage = from_owner.clone().unwrap_or_else(|| from_key.to_string());
+        if storage != from_key {
             histories.remove(from_key);
+        }
+        if doc.steps.is_empty() {
+            histories.remove(&storage);
         } else {
-            histories.insert(from_key.to_string(), std::mem::take(&mut doc.steps));
+            histories.insert(storage, std::mem::take(&mut doc.steps));
         }
     }
-    doc.steps = to
-        .step_history_key()
-        .and_then(|key| histories.remove(key))
-        .unwrap_or_default();
+    doc.steps = match (to.step_history_key(), to_owner) {
+        (Some(key), Some(owner)) => {
+            if key != owner {
+                histories.remove(key);
+            }
+            histories.get(&owner).cloned().unwrap_or_default()
+        }
+        (Some(key), None) => histories.remove(key).unwrap_or_default(),
+        _ => Vec::new(),
+    };
     doc.step_histories = Some(histories);
 }
 
