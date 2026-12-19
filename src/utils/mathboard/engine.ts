@@ -40,10 +40,8 @@ import {
   MIN_ZOOM_SPAN,
   fitViewportToAspect,
   isFreeDraggablePoint,
-  readSlidersScope,
   sameRanges,
   snapToStep,
-  stepToPrecision,
   usesAnyName,
   viewportFromBoard,
   type JxgBoard,
@@ -147,9 +145,7 @@ export class MathBoardEngine implements MathBoardHandle {
   private focusId: string | null;
   private snapEnabled: boolean;
   private structuralKey = '';
-  private sliderDefaultsMaterialized = false;
   private elements = new Map<string, JxgElement>();
-  private sliderEls = new Map<string, JxgElement>();
   private labelEls = new Map<string, {
     el: any;
     node: Element;
@@ -166,7 +162,6 @@ export class MathBoardEngine implements MathBoardHandle {
   private warnings: MathBoardWarning[] = [];
   private lastAppliedViewport: MathBoardViewport | null = null;
   private applyingBounds = false;
-  private applyingValue = false;
   private destroyed = false;
   private dragDirty = new Set<string>();
   private dragStarts = new Map<string, { x: number; y: number }>();
@@ -492,14 +487,6 @@ export class MathBoardEngine implements MathBoardHandle {
     this.boardEl.style.cssText = 'position:relative;width:100%;height:100%;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;';
     host.appendChild(this.boardEl);
     this.buildBoard(true);
-    if (this.sliderDefaultsMaterialized) {
-      this.sliderDefaultsMaterialized = false;
-      // Persist the auto-placed slider coordinates once. Otherwise every later
-      // rebuild (theme/tool change, label edit, resize) re-derives placement
-      // from the then-current viewport and shifts the picture/labels.
-      const notify = this.opts.onChange;
-      queueMicrotask(() => { if (!this.destroyed) notify?.(this.spec); });
-    }
     this.observeSize();
     try {
       this.themeObserver = new MutationObserver(() => {
@@ -541,8 +528,8 @@ export class MathBoardEngine implements MathBoardHandle {
           ? spec.viewport
           : null;
       this.spec = spec;
-      const materializedSliderDefaults = this.rebuild(requestedViewport);
-      if (materializedSliderDefaults || !sameRanges(spec.viewport, this.spec.viewport)) {
+      this.rebuild(requestedViewport);
+      if (!sameRanges(spec.viewport, this.spec.viewport)) {
         this.opts.onChange?.(this.spec);
       }
       return;
@@ -829,7 +816,6 @@ export class MathBoardEngine implements MathBoardHandle {
     this.freeBoard();
     try { this.boardEl.remove(); } catch { /* ignore */ }
     this.elements.clear();
-    this.sliderEls.clear();
     this.labelEls.clear();
     this.labelDrag = null;
     this.dragDirty.clear();
@@ -938,22 +924,19 @@ export class MathBoardEngine implements MathBoardHandle {
     });
   }
 
-  private rebuild(preferredViewport: MathBoardViewport | null = null): boolean {
-    if (this.destroyed) return false;
+  private rebuild(preferredViewport: MathBoardViewport | null = null): void {
+    if (this.destroyed) return;
     let preserved: MathBoardViewport | null = null;
     if (this.board) preserved = preferredViewport ?? viewportFromBoard(this.board, this.spec.viewport);
     else if (preferredViewport) preserved = preferredViewport;
     this.boardEl.querySelectorAll('svg').forEach((n) => n.remove());
     this.freeBoard();
     this.structuralKey = this.computeStructuralKey(this.spec);
-    this.sliderDefaultsMaterialized = false;
     this.buildBoard(false, preserved);
-    return this.sliderDefaultsMaterialized;
   }
 
   private buildBoard(initial: boolean, preserved?: MathBoardViewport | null): void {
     this.elements.clear();
-    this.sliderEls.clear();
     this.labelEls.clear();
     this.warnings = [];
     this.dragDirty.clear();
@@ -1094,7 +1077,14 @@ export class MathBoardEngine implements MathBoardHandle {
   }
 
   private liveScope(): Record<string, number> {
-    return readSlidersScope(this.sliderEls);
+    // Sliders moved into the dedicated left parameter panel and are no longer
+    // drawn on the geometry surface. Their values still drive every
+    // expression/point/curve through this scope; only the UI control renders.
+    const scope: Record<string, number> = {};
+    for (const obj of this.spec.objects) {
+      if (obj.kind === 'slider' && Number.isFinite(obj.value)) scope[obj.name] = obj.value;
+    }
+    return scope;
   }
 
   private getPointEl(id: string | undefined): JxgElement | undefined {
@@ -1112,7 +1102,8 @@ export class MathBoardEngine implements MathBoardHandle {
   private buildObject(obj: MathBoardObject): void {
     const color = this.theme.semantic[obj.color ?? 'primary'] ?? this.theme.primary;
     switch (obj.kind) {
-      case 'slider': { this.buildSlider(obj, color); break; }
+      // Sliders are controls in the left slider panel, never canvas geometry.
+      case 'slider': break;
       case 'point': { this.buildPoint(obj, color); break; }
       case 'segment':
       case 'line':
@@ -1151,80 +1142,6 @@ export class MathBoardEngine implements MathBoardHandle {
     }
   }
 
-  private buildSlider(obj: MathBoardSlider, color: string): void {
-    const board = this.board;
-    const vp = this.spec.viewport;
-    const index = Math.max(0, this.spec.objects.filter((o) => o.kind === 'slider').findIndex((o) => o.id === obj.id));
-    const hasX = Number.isFinite(obj.x);
-    const hasY = Number.isFinite(obj.y);
-    const x = hasX ? Number(obj.x) : vp.xMin + Math.min(1, (vp.xMax - vp.xMin) * 0.08) + 0.6;
-    const y = hasY ? Number(obj.y) : vp.yMin + 0.9 + index * 0.85;
-    if (!hasX || !hasY) {
-      // Auto-placement is chosen once on first paint and becomes part of the
-      // working spec. It must never be recomputed from a zoomed/fitted viewport.
-      this.spec = {
-        ...this.spec,
-        objects: this.spec.objects.map((o) => (o.id === obj.id ? { ...o, x, y } : o)),
-      };
-      this.sliderDefaultsMaterialized = true;
-    }
-    const width = Math.min(2.4, Math.max(0.8, (vp.xMax - vp.xMin) * 0.22));
-    const attrs = {
-      name: obj.label?.trim() || obj.name,
-      withLabel: true,
-      snapWidth: obj.step > 0 ? obj.step : 0.1,
-      precision: stepToPrecision(obj.step),
-      strokeColor: color,
-      fillColor: color,
-      highlightStrokeColor: color,
-      highlightFillColor: color,
-      fixed: !this.interactive || obj.hidden === true || this.tool !== 'select',
-      visible: obj.hidden !== true,
-      showInfobox: false,
-      highlight: this.interactive && this.tool === 'select',
-      label: { fontSize: 13, strokeColor: this.theme.text, highlightStrokeColor: this.theme.text },
-      // JSXGraph defaults the rail/highline to opaque black even in dark
-      // themes, making sliders look like floating knobs. Draw a visible colored
-      // rail so it can also serve as the drag target for moving the whole slider.
-      baseline: {
-        strokeColor: color,
-        highlightStrokeColor: color,
-        strokeWidth: 6,
-        fixed: true,
-      },
-      highline: {
-        strokeColor: color,
-        highlightStrokeColor: color,
-        strokeWidth: 6,
-        fixed: true,
-      },
-    };
-    const el = board.create('slider', [[x, y], [x + width, y], [obj.min, obj.value, obj.max]], attrs);
-    this.elements.set(obj.id, el);
-    this.sliderEls.set(obj.name, el);
-    if (typeof el.on === 'function') {
-      el.on('drag', () => {
-        if (this.applyingValue || this.sliderPositionDrag || !this.interactive || this.tool !== 'select') return;
-        this.dragDirty.add(obj.id);
-      });
-      el.on('down', () => {
-        if (this.interactive && this.tool === 'select') this.opts.onSelect?.(obj.id);
-      });
-      // The draggable part is the glider; attach the same handlers defensively.
-      const glider = el?.subs?.glider ?? el?.subs?.point3 ?? el?.slides?.[0]?.subs?.glider;
-      if (glider && glider !== el && typeof glider.on === 'function') {
-        glider.on('drag', () => {
-          if (this.applyingValue || this.sliderPositionDrag || !this.interactive || this.tool !== 'select') return;
-          this.dragDirty.add(obj.id);
-        });
-        glider.on('down', () => {
-          if (this.interactive && this.tool === 'select') this.opts.onSelect?.(obj.id);
-        });
-      }
-    }
-    if (obj.hidden) return;
-  }
-
   private buildPoint(obj: MathBoardPoint, color: string): void {
     const board = this.board;
     const label = obj.label?.trim() || '';
@@ -1261,7 +1178,9 @@ export class MathBoardEngine implements MathBoardHandle {
       this.pushWarning(obj.id, `点 ${label || obj.id} 的坐标表达式无效，已跳过`);
       return;
     }
-    const sliderNames = new Set(Array.from(this.sliderEls.keys()));
+    const sliderNames = new Set(
+      this.spec.objects.filter((o): o is MathBoardSlider => o.kind === 'slider').map((o) => o.name),
+    );
     const draggable = this.interactive && obj.fixed !== true && !usesAnyName([obj.x, obj.y], sliderNames) && this.tool === 'select';
     if (draggable) {
       const scope = this.liveScope();
@@ -1628,18 +1547,7 @@ export class MathBoardEngine implements MathBoardHandle {
     for (const obj of this.spec.objects) {
       const el = this.elements.get(obj.id);
       if (!el) continue;
-      if (obj.kind === 'slider') {
-        if (this.dragDirty.has(obj.id)) continue;
-        try {
-          const current = typeof el.Value === 'function' ? el.Value() : NaN;
-          if (Number.isFinite(current) && Math.abs(current - obj.value) > 1e-9) {
-            this.applyingValue = true;
-            el.setValue?.(obj.value);
-            this.applyingValue = false;
-            this.board?.update?.();
-          }
-        } catch { /* ignore */ }
-      } else if (obj.kind === 'point' && !obj.construct && isFreeDraggablePoint(obj, sliderNames)) {
+      if (obj.kind === 'point' && !obj.construct && isFreeDraggablePoint(obj, sliderNames)) {
         if (this.dragDirty.has(obj.id)) continue;
         const fx = compileNumericExpression(obj.x), fy = compileNumericExpression(obj.y);
         if (!fx || !fy) continue;

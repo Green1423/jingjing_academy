@@ -212,33 +212,24 @@ pub(super) async fn insert_math_image(
     }
     let board_title = source_map.get("title").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())
         .map(str::to_string).unwrap_or_else(|| file_name.trim_end_matches(".mathboard").to_string());
-    let mut payload = serde_json::Map::new();
-    payload.insert("version".into(), Value::from(1));
-    payload.insert("title".into(), Value::String(board_title.clone()));
-    payload.insert("objects".into(), Value::Array(objects.clone()));
-    payload.insert("viewport".into(), source_map.get("viewport").cloned().unwrap_or_else(default_viewport_value));
-    if let Some(mode) = source_map.get("mode") { payload.insert("mode".into(), mode.clone()); }
-    if let Some(scene) = source_map.get("scene3d") { payload.insert("scene3d".into(), scene.clone()); }
-    let fence = format!("```mathboard\n{}\n```", serde_json::to_string_pretty(&Value::Object(payload)).unwrap_or_default());
+    // Reference, don't copy: only the filename is stored on the canvas card.
+    // The frontend resolves the latest file content when rendering (including
+    // resized/read-only boards), so the card never freezes stale source JSON.
     let card_id = format!("card-math-{}", Uuid::new_v4().simple());
     let y = doc.cards.iter().map(|c| c.y + c.height).fold(0.0_f64, f64::max);
     let y = if doc.cards.is_empty() { 80.0 } else { y + 40.0 };
     doc.cards.push(CanvasCard {
         id: card_id.clone(), kind: CardKind::Note, title: format!("数学画板 · {board_title}"),
         x: 80.0, y, width: 520.0, height: 420.0,
-        markdown: format!("## {board_title}\n\n{fence}"), digestion: DigestionState::Internalized,
-        source_anchor: None, step_badge: None, revealed: true, manual_height: false, locked_preview: false, ref_doc_id: None,
+        markdown: format!("[{board_title}]({file_name})"), digestion: DigestionState::Internalized,
+        source_anchor: None, step_badge: None, revealed: true, manual_height: true, locked_preview: false, ref_doc_id: Some(file_name.clone()),
     });
     doc.revision += 1;
     let snapshot_doc = doc.clone();
     Ok(DispatchOutput::step(
-        format!("已通过舞台动作将数学画板《{board_title}》作为只读图像插入画布卡片 `{card_id}`（原对象文件保持不变）。"),
+        format!("已通过舞台动作在画布卡片 `{card_id}` 中按文件名引用数学画板《{board_title}》（`{file_name}`），只存引用，不复制源码。"),
         Some(StudyUiEffect::CanvasMutated { document: snapshot_doc, focus_target_id: Some(card_id) }),
     ))
-}
-
-fn default_viewport_value() -> Value {
-    serde_json::json!({"xMin":-6.0,"xMax":6.0,"yMin":-4.0,"yMax":4.0,"showGrid":true,"showAxes":true})
 }
 
 pub(super) async fn upsert_mindmap_node(

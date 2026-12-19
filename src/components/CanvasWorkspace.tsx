@@ -25,7 +25,11 @@ import { useCanvasHistoryShortcuts } from '@/components/canvas/useCanvasHistoryS
 import { useCanvasInk } from '@/components/canvas/useCanvasInk';
 import { useFreshIds } from '@/utils/motion';
 import { InsertMathImageModal } from '@/components/canvas/InsertMathImageModal';
-import { collectSessionMathImages } from '@/utils/sessionMathImages';
+import {
+  collectSessionMathFiles,
+  collectSessionMathImages,
+  mathFilesByName,
+} from '@/utils/sessionMathImages';
 import { useCanvasSearch } from '@/components/canvas/useCanvasSearch';
 import { CANVAS_FLOW_COLORS } from '@/theme/palette';
 import { ChartBuilderModal } from '@/components/diagram/ChartBuilderModal';
@@ -63,7 +67,7 @@ const CanvasInner: React.FC = () => {
     speakText,
     showToast,
     createSessionFile,
-    insertMathBoardIntoCurrentSession,
+    insertMathBoardReferenceIntoCurrentSession,
   } = useAcademyStore();
   const freshCardIds = useFreshIds(doc.cards.map((card) => card.id));
 
@@ -179,6 +183,10 @@ const CanvasInner: React.FC = () => {
   );
 
   const { searchQuery, setSearchQuery, searchMatches } = useCanvasSearch(doc.cards);
+  const mathFiles = useMemo(
+    () => mathFilesByName(collectSessionMathFiles(doc, doc.activeSessionId)),
+    [doc.mathBoard, doc.stageFiles, doc.sessions, doc.activeSessionId],
+  );
 
   useCanvasCamera({
     cards: doc.cards,
@@ -253,6 +261,7 @@ const CanvasInner: React.FC = () => {
         setExpandedPinId,
         setChatDrawerOpen,
         onResizeCard: handleResizeCard,
+        mathFiles,
         freshCardIds,
       }),
     [
@@ -280,6 +289,7 @@ const CanvasInner: React.FC = () => {
       deletePinTag,
       setChatDrawerOpen,
       handleResizeCard,
+      mathFiles,
       freshCardIds,
     ],
   );
@@ -456,7 +466,7 @@ const CanvasInner: React.FC = () => {
         onClose={() => setMathImageModalOpen(false)}
         onSelect={(image) => {
           setMathImageModalOpen(false);
-          insertMathBoardIntoCurrentSession('canvas', image.spec);
+          insertMathBoardReferenceIntoCurrentSession(image.fileName);
         }}
         onCreateNew={() => {
           setMathImageModalOpen(false);

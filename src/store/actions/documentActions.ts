@@ -2,7 +2,7 @@
 import type { CanvasDocument, PermissionPreset } from '@/types/models';
 import * as api from '@/api/kernel';
 import { syncWorkingStageIntoSession } from '../documentHelpers';
-import { syncMindmapEditToSteps } from '@/utils/mindmapStepSync';
+import { syncUserPictureEditToSteps } from '@/utils/stepContentSync';
 import {
   captureSessionViewState,
   patchSessionViewState,
@@ -37,18 +37,17 @@ export const createDocumentActions = ({ set, get }: StoreActionContext): Pick<
   mutateDocument: (updater) => {
     const prev = get().doc;
     const updated = updater(prev);
-    const withSyncedSteps =
-      updated.mindmap !== prev.mindmap
-        ? {
-            ...updated,
-            steps: syncMindmapEditToSteps(
-              prev.mindmap,
-              updated.mindmap,
-              updated.steps,
-              get().activeStepIndex,
-            ),
-          }
-        : updated;
+    // Any manual picture edit (cards/edges, math objects, mindmap nodes) is
+    // recorded in the Step the learner is viewing. Outside Step mode it belongs
+    // to the latest Step. AI writes still arrive through their own runtime
+    // effects and never pass through this manual-edit path.
+    const withSyncedSteps = {
+      ...updated,
+      steps: syncUserPictureEditToSteps(prev, updated, updated.steps, {
+        stepMode: get().stepMode,
+        activeStepIndex: get().activeStepIndex,
+      }),
+    };
     const synced = syncWorkingStageIntoSession(withSyncedSteps, get().activeSessionId);
     const bumped: CanvasDocument = { ...synced, revision: prev.revision + 1 };
     const nextUndo = [...get().docUndoStack.slice(-29), prev];

@@ -1,5 +1,6 @@
 import type { Node } from '@xyflow/react';
 import type { CanvasCard, CompanionPose, PaperTheme } from '@/types/models';
+import type { MathBoardSpec } from '@/types/mathboard';
 
 export interface StudyNodeData extends Record<string, unknown> {
   card: CanvasCard;
@@ -14,6 +15,8 @@ export interface StudyNodeData extends Record<string, unknown> {
   onToggleDigestion: (id: string) => void;
   onOpenSubView: (kind: CanvasCard['kind']) => void;
   onResizeCard: (id: string, width: number, height: number) => void;
+  /** Session math files resolved by filename for live readonly canvas references. */
+  mathFiles: Record<string, MathBoardSpec>;
 }
 
 export interface CompanionFocusNodeData extends Record<string, unknown> {

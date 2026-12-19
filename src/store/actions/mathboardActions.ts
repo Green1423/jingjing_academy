@@ -14,6 +14,7 @@ import {
   serializeMathBoardFence,
 } from '@/utils/mathboard/spec';
 import { sanitizeFileBaseName } from '@/utils/fileName';
+import { collectSessionMathFiles } from '@/utils/sessionMathImages';
 import { createEmptySessionStageData, syncWorkingStageIntoSession } from '../documentHelpers';
 import type { AcademyStore } from '../types';
 import type { StoreActionContext } from '../actionContext';
@@ -24,6 +25,7 @@ export const createMathBoardActions = ({ set, get }: StoreActionContext): Pick<
   | 'updateMathBoard'
   | 'updateMathBoardViewport'
   | 'insertMathBoardIntoCurrentSession'
+  | 'insertMathBoardReferenceIntoCurrentSession'
 > => ({
   createMathBoardSession: async (customTitle) => {
     if (get().notebooks.length === 0 || get().doc.id === '__empty__') {
@@ -134,6 +136,23 @@ export const createMathBoardActions = ({ set, get }: StoreActionContext): Pick<
   },
 
   insertMathBoardIntoCurrentSession: (target, spec) => {
+    if (target === 'canvas') {
+      const state = get();
+      const session = (state.doc.sessions ?? []).find((item) => item.id === state.activeSessionId);
+      const files = collectSessionMathFiles(state.doc, state.activeSessionId);
+      const activeName =
+        state.doc.stageFileActiveNames?.math ??
+        session?.stageData?.stageFileActiveNames?.math;
+      const fileName =
+        files.find((file) => file.active)?.fileName ??
+        (activeName && /\.mathboard$/i.test(activeName) ? activeName : null);
+      if (!fileName) {
+        state.showToast('当前会话还没有可引用的数学画板文件');
+        return;
+      }
+      get().insertMathBoardReferenceIntoCurrentSession(fileName);
+      return;
+    }
     const board = normalizeMathBoard(spec ?? get().doc.mathBoard ?? createEmptyMathBoard(get().doc.title), get().doc.title);
     const fence = serializeMathBoardFence(board);
     const boardTitle = board.title?.trim() || '数学画板';
@@ -142,27 +161,7 @@ export const createMathBoardActions = ({ set, get }: StoreActionContext): Pick<
     const stamp = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     let message = '';
 
-    if (target === 'canvas') {
-      get().mutateDocument((d) => {
-        const cards = d.cards ?? [];
-        const y = cards.length > 0 ? Math.max(...cards.map((c) => c.y + c.height)) + 40 : 80;
-        const card: CanvasCard = {
-          id: `card-math-${stamp}`,
-          kind: 'note',
-          title: `数学画板 · ${boardTitle}`,
-          x: 80,
-          y,
-          width: 520,
-          height: 420,
-          markdown: `## ${boardTitle}\n\n${fence}`,
-          digestion: 'internalized',
-          revealed: true,
-          lockedPreview: false,
-        };
-        return { ...d, cards: [...cards, card] };
-      });
-      message = `已插入到画布笔记卡（${boardTitle}）`;
-    } else if (target === 'note') {
+    if (target === 'note') {
       get().mutateDocument((d) => {
         const notes = d.notes ?? [];
         const current = notes.find((n) => n.id === d.activeNoteId) ?? notes[0];
@@ -212,5 +211,38 @@ export const createMathBoardActions = ({ set, get }: StoreActionContext): Pick<
       message = `已插入到 Slide（新增 1 页：数学画板 · ${boardTitle}）`;
     }
     get().showToast(message);
+  },
+
+  insertMathBoardReferenceIntoCurrentSession: (fileName) => {
+    const state = get();
+    const file = collectSessionMathFiles(state.doc, state.activeSessionId).find(
+      (item) => item.fileName === fileName,
+    );
+    if (!file) {
+      state.showToast(`未找到当前会话的数学画板文件：${fileName}`);
+      return;
+    }
+    const stamp = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const card: CanvasCard = {
+      id: `card-math-${stamp}`,
+      kind: 'note',
+      title: `数学画板 · ${file.title}`,
+      x: 80,
+      y: 80,
+      width: 520,
+      height: 420,
+      manualHeight: true,
+      markdown: `[${file.title}](${file.fileName})`,
+      digestion: 'internalized',
+      revealed: true,
+      lockedPreview: false,
+      refDocId: file.fileName,
+    };
+    state.mutateDocument((d) => {
+      const cards = d.cards ?? [];
+      const y = cards.length > 0 ? Math.max(...cards.map((c) => c.y + c.height)) + 40 : 80;
+      return { ...d, cards: [...cards, { ...card, y }] };
+    });
+    state.showToast(`已引用数学画板「${file.fileName}」`);
   },
 });

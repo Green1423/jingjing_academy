@@ -12,6 +12,8 @@ export interface MathBoardFenceProps {
   onReady?: () => void;
   /** Fired when the canvas crashes while mounting/rendering. */
   onError?: (message: string) => void;
+  /** Stretch the board body inside a fixed-height host (live canvas reference cards). */
+  fill?: boolean;
 }
 
 const CARD_SHELL_CLASS =
@@ -47,6 +49,7 @@ function MathBoardGlyph() {
 interface BoundaryProps {
   children: ReactNode;
   onError?: (message: string) => void;
+  fill?: boolean;
 }
 
 interface BoundaryState {
@@ -68,7 +71,7 @@ class MathBoardBoundary extends Component<BoundaryProps, BoundaryState> {
   render(): ReactNode {
     if (this.state.message !== null) {
       return (
-        <div className="flex h-[320px] w-full flex-col items-center justify-center gap-1.5 px-4 text-center">
+        <div className={`flex ${this.props.fill ? 'h-full min-h-0 flex-1' : 'h-[320px]'} w-full flex-col items-center justify-center gap-1.5 px-4 text-center`}>
           <div className="text-jj-12-5 font-semibold text-[var(--md-sys-color-primary)]">
             数学画板渲染失败
           </div>
@@ -93,6 +96,7 @@ export const MathBoardFence: FC<MathBoardFenceProps> = ({
   className = '',
   onReady,
   onError,
+  fill = false,
 }) => {
   const [warnings, setWarnings] = useState<MathBoardWarning[]>([]);
   const cardRef = useRef<HTMLDivElement>(null);
@@ -123,7 +127,7 @@ export const MathBoardFence: FC<MathBoardFenceProps> = ({
       ref={cardRef}
       role="figure"
       aria-label={title ? `数学画板：${title}` : '数学画板'}
-      className={`${CARD_SHELL_CLASS} ${className}`}
+      className={`${CARD_SHELL_CLASS} ${fill ? 'h-full min-h-0' : ''} ${className}`}
     >
       <div className="flex min-w-0 items-center gap-2 px-3 py-2">
         <span className={CHIP_CLASS}>
@@ -145,8 +149,8 @@ export const MathBoardFence: FC<MathBoardFenceProps> = ({
         </span>
       </div>
 
-      <div className={BOARD_BODY_CLASS}>
-        <MathBoardBoundary onError={onError}>
+      <div className={`${fill ? 'relative min-h-0 w-full flex-1 overflow-hidden border-t border-current/10 bg-[var(--md-sys-color-surface-container-lowest)]' : BOARD_BODY_CLASS}`}>
+        <MathBoardBoundary onError={onError} fill={fill}>
           {is3D && scene3d ? (
             <MathBoard3DCanvas
               scene={scene3d}

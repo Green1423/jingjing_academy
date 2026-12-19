@@ -13,6 +13,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { InlineMath, MathMarkdown } from '@/components/MathMarkdown';
+import { MathBoardFence } from '@/components/MathBoardFence';
 import { SHADOW_CLASSES } from '@/theme/palette';
 import { CanvasCardHandles } from './CanvasCardHandles';
 import type { StudyFlowNode } from './types';
@@ -31,6 +32,7 @@ export const StudyCardNode: React.FC<NodeProps<StudyFlowNode>> = ({ data }) => {
     onToggleDigestion,
     onOpenSubView,
     onResizeCard,
+    mathFiles,
   } = data;
   const isLightPaper = paperTheme === 'light';
   const [draftSize, setDraftSize] = React.useState<{ width: number; height: number } | null>(null);
@@ -86,6 +88,44 @@ export const StudyCardNode: React.FC<NodeProps<StudyFlowNode>> = ({ data }) => {
       }}
     />
   );
+
+  const referencedMathFile =
+    card.kind === 'note' && card.refDocId && /\.mathboard$/i.test(card.refDocId.trim())
+      ? card.refDocId.trim()
+      : null;
+  if (referencedMathFile) {
+    const spec = mathFiles?.[referencedMathFile];
+    return (
+      <div
+        data-ctx-card-id={card.id}
+        data-math-card-ref={referencedMathFile}
+        onClick={() => onSelect(card.id)}
+        onContextMenu={() => onSelect(card.id)}
+        style={{ ...sizeStyle, height: displayHeight ?? card.height }}
+        className={`group relative rounded-2xl overflow-visible touch-none select-none transition-shadow duration-150 ${focusRing} ${dimmed}`}
+      >
+        {resizeControls}
+        <div className="relative h-full w-full overflow-hidden rounded-2xl">
+          <CanvasCardHandles />
+          {spec ? (
+            <MathBoardFence
+              spec={spec}
+              fill
+              className="!h-full"
+            />
+          ) : (
+            <div
+              data-testid="canvas-math-file-missing"
+              className={`flex h-full w-full flex-col items-center justify-center gap-1 rounded-2xl border px-4 text-center ${cardSurface}`}
+            >
+              <span className="text-jj-12-5 font-semibold">未找到数学画板文件</span>
+              <span className="break-all text-jj-11 opacity-70">{referencedMathFile}</span>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   // Lightweight floating Text Box card
   if (card.kind === 'text') {

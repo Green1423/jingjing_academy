@@ -8,6 +8,7 @@ import type {
   CompanionPose,
 } from '@/types/models';
 import { CANVAS_FLOW_COLORS } from '@/theme/palette';
+import type { MathBoardSpec } from '@/types/mathboard';
 import type { CompanionFocusFlowNode, StudyFlowNode } from './types';
 
 export const COMPANION_FOCUS_NODE_ID = '__companion-focus__';
@@ -36,6 +37,7 @@ export interface BuildCanvasNodesParams {
   setExpandedPinId: (id: string | null) => void;
   setChatDrawerOpen: (open: boolean) => void;
   onResizeCard: (id: string, width: number, height: number) => void;
+  mathFiles: Record<string, MathBoardSpec>;
   freshCardIds: ReadonlySet<string>;
 }
 
@@ -66,6 +68,7 @@ export function buildCanvasNodes(params: BuildCanvasNodesParams): Node[] {
     setExpandedPinId,
     setChatDrawerOpen,
     onResizeCard,
+    mathFiles,
     freshCardIds,
   } = params;
 
@@ -87,6 +90,7 @@ export function buildCanvasNodes(params: BuildCanvasNodesParams): Node[] {
       onToggleDigestion: toggleCardDigestion,
       onOpenSubView: handleOpenSubView,
       onResizeCard,
+      mathFiles,
     },
   }));
 

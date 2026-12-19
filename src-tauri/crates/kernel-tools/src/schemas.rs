@@ -141,7 +141,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "canvas_insert_math_image".into(),
-                description: "把当前学习会话中已经绘制好的某个数学画板作为只读图像插入当前画布。必须先唤起画布 Step 讲解（open_teaching_stage(stage=\"canvas\", reason=\"插入数学图像\")）。可选 fileId 必须是同一会话的数学画板文件；省略则使用当前数学文件。由舞台动作层读取可信快照并生成卡片，不要手写 ```mathboard、viewport 或坐标 JSON。".into(),
+                description: "把当前学习会话中已经绘制好的某个数学画板以文件名引用方式插入当前画布，卡片只保存文件名与引用标记、不复制画板源码，显示时解析同会话文件并支持调整大小。必须先唤起画布 Step 讲解（open_teaching_stage(stage=\"canvas\", reason=\"插入数学图像\")）。可选 fileId 必须是同一会话的数学画板文件；省略则使用当前数学文件。由舞台动作层校验并生成引用卡片，不要手写 ```mathboard、viewport 或坐标 JSON。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {

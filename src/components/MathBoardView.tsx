@@ -67,6 +67,7 @@ import {
   type SidebarTab,
 } from '@/components/mathboard/MathBoardSidebar';
 import { Inspector } from '@/components/mathboard/MathBoardInspector';
+import { SlidersPanel } from '@/components/mathboard/MathBoardSlidersPanel';
 import { ConstructDialog } from '@/components/mathboard/MathBoardConstructDialog';
 import {
   TWO_POINT_LABELS,
@@ -119,6 +120,14 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
     [doc.mathBoard, doc.title, activeSession?.title],
   );
   const issues = useMemo(() => validateMathBoard(spec), [spec]);
+  const sliders = useMemo(
+    () => spec.objects.filter((o): o is MathBoardSlider => o.kind === 'slider'),
+    [spec],
+  );
+  const algebraObjectCount = useMemo(
+    () => spec.objects.filter((o) => o.kind !== 'slider' && !(o.kind === 'point' && o.helper)).length,
+    [spec],
+  );
   const activeStep = stepMode ? doc.steps.find((s) => s.stepIndex === activeStepIndex) : undefined;
   const focusId = stepMode && focusTargetCardId && spec.objects.some((o) => o.id === focusTargetCardId)
     ? focusTargetCardId
@@ -484,9 +493,9 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
     setPendingRefs([]);
     commitSpec(next);
     setSelectedId(obj.id);
-    showSidebarTab('algebra');
+    showSidebarTab('sliders');
     maybeOpenSheet();
-    showToast(`已添加滑动条 ${name}（0–5，步长 0.1），可在代数区修改范围与当前值`);
+    showToast(`已添加滑动条 ${name}（0–5，步长 0.1），可在滑动条栏调整当前值`);
   }, [commitSpec, maybeOpenSheet, showToast]);
 
   const handleAddEquation = useCallback((raw: string) => {
@@ -1152,7 +1161,7 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
           data-testid="mb-sidebar"
           data-collapsed={sidebarCollapsed ? 'true' : 'false'}
         >
-          <SidebarRail tab={sidebarTab} onTab={handleSidebarRailTab} collapsed={sidebarCollapsed} objectCount={spec.objects.length} />
+          <SidebarRail tab={sidebarTab} onTab={handleSidebarRailTab} collapsed={sidebarCollapsed} objectCount={algebraObjectCount} sliderCount={sliders.length} />
           {!sidebarCollapsed && <div className="flex-1 min-w-0 flex flex-col min-h-0" data-testid="mb-sidebar-content">
             {sidebarTab === 'algebra' ? (
               <Inspector
@@ -1169,8 +1178,9 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
                 onEditExpressionDone={() => setExpressionEditRequest(null)}
                 onBeginEditExpression={beginEditExpression}
                 onOpenConstruct={() => openConstruct('midpoint')}
+                hideSliders
               />
-            ) : (
+            ) : sidebarTab === 'tools' ? (
               <ToolsPanel
                 tool={tool}
                 canClear={!isEmpty}
@@ -1179,6 +1189,18 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
                 onAddFunction={addFunction}
                 onAddSlider={addSlider}
                 onClear={clearBoard}
+              />
+            ) : (
+              <SlidersPanel
+                sliders={sliders}
+                selectedId={selectedId}
+                onSelect={setSelectedId}
+                onReplace={replaceObject}
+                onAddSlider={addSlider}
+                onEdit={(id) => {
+                  setSelectedId(id);
+                  showSidebarTab('algebra');
+                }}
               />
             )}
           </div>}
@@ -1333,7 +1355,7 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
               <span className="w-10 h-1 rounded-full bg-[var(--md-sys-color-outline-variant)]" />
             </div>
             <div className="flex flex-1 min-h-0">
-              <SidebarRail tab={sidebarTab} onTab={handleSidebarRailTab} objectCount={spec.objects.length} />
+              <SidebarRail tab={sidebarTab} onTab={handleSidebarRailTab} objectCount={algebraObjectCount} sliderCount={sliders.length} />
               <div className="flex-1 min-w-0 flex flex-col min-h-0">
                 {sidebarTab === 'algebra' ? (
                   <Inspector
@@ -1351,8 +1373,9 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
                     onBeginEditExpression={beginEditExpression}
                     onOpenConstruct={() => { setSheetOpen(false); openConstruct('midpoint'); }}
                     onClose={() => setSheetOpen(false)}
+                    hideSliders
                   />
-                ) : (
+                ) : sidebarTab === 'tools' ? (
                   <ToolsPanel
                     tool={tool}
                     canClear={!isEmpty}
@@ -1361,6 +1384,19 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
                     onAddFunction={addFunction}
                     onAddSlider={addSlider}
                     onClear={clearBoard}
+                    onClose={() => setSheetOpen(false)}
+                  />
+                ) : (
+                  <SlidersPanel
+                    sliders={sliders}
+                    selectedId={selectedId}
+                    onSelect={setSelectedId}
+                    onReplace={replaceObject}
+                    onAddSlider={addSlider}
+                    onEdit={(id) => {
+                      setSelectedId(id);
+                      showSidebarTab('algebra');
+                    }}
                     onClose={() => setSheetOpen(false)}
                   />
                 )}

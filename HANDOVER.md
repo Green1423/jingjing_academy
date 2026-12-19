@@ -1,12 +1,53 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：2.0.0-alpha.4（package.json / src/constants/version.ts / tauri.conf.json / Cargo workspace / Cargo.lock / Android versionName 2.0.0-alpha.4 / versionCode 2000004 一致；最新 §53：画布插入本会话数学图像、AI 语义动作与只读 viewport、数学菜单整合去示例、导图节点配图、文案清理）
-> 生成日期：2026-12-15；最近更新：2026-12-18（§53 alpha.4；§52 alpha.3 完成态继续延伸与编辑修复；§51 alpha.1 动效与多文件；§50 及以下保留历史基线）
+> 当前版本：2.0.0-alpha.5（package.json / src/constants/version.ts / tauri.conf.json / Cargo workspace / Cargo.lock / Android versionName 2.0.0-alpha.5 / versionCode 2000005 一致；最新 §54：画布数学画板按文件名引用不抄源码且可缩放、逐 Step 手动编辑归属、左侧独立滑动条栏且滑块从画面移除）
+> 生成日期：2026-12-15；最近更新：2026-12-19（§54 alpha.5；§53 alpha.4 数学图像插入与语义动作边界；§52 alpha.3 完成态继续延伸；§51 alpha.1 动效与多文件；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
 > 依据：源码通读 + 实际构建/自动化 + 本机 Pad 安装调试；旧版本限制为历史记录，当前端到端范围以各版本最新节为准。
 >
 > 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11–§30 与附录 B 为准。
+
+## 54. 2.0.0-alpha.5：画布数学文件引用、逐 Step 手动编辑与左侧滑动条栏（2026-12-19）
+
+### 54.1 画布数学图像改为文件名引用，实时解析并可缩放
+
+- **存储契约**：画布插入不再序列化/复制 `MathBoardSpec`。新卡 `kind:'note'`、`refDocId:<同会话 .mathboard 文件名>`、`manualHeight:true`、默认 520×420，`markdown` 仅为 `[显示标题](文件名)` 可读链接；无 ```` ```mathboard ````、无 objects/expressions/viewport 源码。沿用既有可选 `CanvasCard.refDocId`，Rust 现有 serde 已持久化/转发，无需迁移 schema。笔记和 Slide 的静态可移植嵌入仍保留原 fence 行为；alpha.4 已存在的画布源码嵌入卡仍可照旧渲染，新插入走引用。
+- **同会话解析**：`src/utils/sessionMathImages.ts` 新增 `collectSessionMathFiles`（含空文件，活动文件工作副本优先，归档 `doc.stageFiles`/stageData 去重合并）与 `mathFilesByName`；`collectSessionMathImages` 复用它后仍只向选择框暴露非空已绘制文件。`CanvasWorkspace` 根据 doc.mathBoard/stageFiles/sessions 生成按文件名索引的规格映射，经 `buildCanvasNodes` → `StudyNodeData.mathFiles` → `StudyCardNode`。引用卡分支 `data-math-card-ref=<文件名>` 从映射取最新规格渲染 `MathBoardFence`，源数学文件改标题/增删对象后即时更新；不存在时显示 `canvas-math-file-missing`，不崩、不伪造源码。
+- **可调画面大小**：`MathBoardFence` 新增 `fill`，标题/只读标签保留固定高度，正文以 flex-1/min-h-0 填满卡片剩余空间；引用卡保留标准 React Flow `NodeResizer`，选中可拖拽改宽高（260×140…1400×1400），松手经 `handleResizeCard` 写回宽高/manualHeight。引擎已有 ResizeObserver 80ms 防抖保持等比例适配；实时数学内容更新只换 spec，不重置 resize。前端回归真实选择引用卡、fitView 后拖右下 handle：520×420 → **682×534** 并持久化，再次更新源标题仍 682×534；`[data-mathboard-root]` 高度随卡伸展。
+- **入口与 AI 同步**：`insertMathBoardIntoCurrentSession('canvas', …)` 现解析当前活动文件并委托新 action `insertMathBoardReferenceIntoCurrentSession(fileName)`（拒绝不属当前会话的文件名）；模态框选择直接传 `image.fileName`，保留 toast 提示引用成功。Rust `dispatch_canvas::insert_math_image` 仍验证当前画布舞台/同会话 fileId/非空源，但生成的是 reference card：`markdown:[标题](文件名)`、`refDocId=Some(file_name)`、`manualHeight:true`，不写快照、不做 JSON 序列化。更新 schema 描述；删除旧 viewport 默认值 helper。Rust 回归原语义动作测试更新为断言 markdown 不含 fence/`objects`/源码点、含 `正弦函数图.mathboard`、ref_doc_id 与手动高度正确，源文件视口/对象仍不变，防原始围栏测试保持。
+
+### 54.2 手动修改画面：Step 模式写当前快照，非 Step 写当前最后 Step
+
+- **统一同步器**：新 `src/utils/stepContentSync.ts::syncUserPictureEditToSteps(before,after,steps,{stepMode,activeStepIndex})`。`stepContentTarget` 仅在 Step 模式且 activeStepIndex 匹配真实 snapshot 时选它，否则取最大 stepIndex（覆盖临时索引 `activeStepIndex===steps.length` 与非 Step 编辑）；比较 cards/edges/mathBoard/mindmap 引用，只克隆并写入实际变化的字段到目标快照；focus、summary、canvasRev、isFinal、nextSuggestions 与其它快照逐项保持。`documentActions.mutateDocument` 用它替换旧 `syncMindmapEditToSteps` 手动接线，再 `syncWorkingStageIntoSession` 同步当前会话 stageData；因此 canvas 卡片编辑/拖放/缩放、数学 2D/3D updateMathBoard、导图内容与配图都走同一规则。相机纯 viewport 更新仍走 `updateMathBoardViewport` 不写内容快照。AI 的 CanvasMutated/StepCommitted 独立 set 路径不变。
+- **语义变化**：alpha.4 之前手动导图编辑会同步到所有含该节点的旧快照；alpha.5 按用户要求改成独立维护每个 Step 画面：在 Step 1 改导图只改 Step 1，切到 Step 2 保留 Step 2 原图，其后再改只改 Step 2。非 Step 的修改只归当前最新 Step，不会因 `activeStepIndex` 停在旧编号而写旧画面。`syncMindmapEditToSteps` 文件及旧导出保留供历史兼容，但不再接入手动 mutate 路径。
+- **浏览器回归 B（真实 store + jumpToStep + mutateDocument）**：构造 Step1/2 两个不同标题/数学板/导图的快照。非 Step 且故意 activeStepIndex=1 时改卡片：仅 Step2 与该会话 stageData.steps[1] 更新，Step1 不变，焦点气泡/摘要不变；Step 1 改卡片只有 Step1 变；跳 Step 2 工作稿不混入 Step1 改动，改 Step2 只写 Step2；退出 Step 后再次修改只写 Step2。另独立验证 updateMathBoard 与导图在 Step 1/非 Step 分别只更新当前/最新，全部断言 PASS。
+
+### 54.3 左侧滑动条栏（2D/3D）
+
+- **2D**：`SidebarTab = 'algebra'|'tools'|'sliders'`，`SidebarRail` 三个并列 role=tab，顺序代数区→工具→滑动条，`mb-side-tab-algebra/tools/sliders`，代数计数不含滑块，滑动条计数独立。`Inspector` 新增 `hideSliders`（仍是选中 slider 时编辑其属性的检查器）：列表分组过滤 slider，空态解释已移至滑动条栏，已选 slider 的变量名/范围/步长/位置/颜色/标签/删除编辑仍可用。新 `MathBoardSlidersPanel.tsx`（`mb-sliders-panel/list/row/range/value/edit/add`）：每枚滑块显示等宽名称、当前值、min/步长/max、原生 range 与「属性」；拖动/键盘 onChange 直接 `onReplace({...slider,value})` 走 updateMathBoard→mutate，引擎实时重算，参与撤销重做；加号/空态按钮复用 addSlider。addSlider 现在选中新滑块并自动打开滑动条栏；`replaceMathBoardObjectExpression` 等入口仍经右键编辑或「属性」选回检查器。移动端 sheet 同样渲染三栏。
+- **3D**：`MathBoard3DPanels.tsx` 的 `SidebarTab` 增 sliders；`AlgebraPanel` 过滤 `slider3d` 列表，`SlidersPanel3D` 展示全部 slider3d（含隐藏项，可在属性编辑时显示/修改）；`MathBoard3DView` 删除 `mb3d-slider-strip`/`mb3d-floating-slider-*` 底部悬浮条，改为 `mb3d-tab-sliders` 侧栏栏内 `mb3d-slider-row/range/value/edit`（`mb3d-sidebar-slider-range`），onChange 走既有 `replaceObject`→scene commit→updateMathBoard，点「属性」回代数编辑范围。3D 轨道顺序同为代数区→工具→滑动条；计数不含 slider3d。
+- **浏览器回归 C/D（真实 UI）**：2D rail 文本精确为 代数区/工具/滑动条（计数1/—/2），代数列表只有点无滑块；滑块栏两卡 a/b，a range fill 2.5 后 store 工作稿、会话 stageData 与 UI 值均 2.5，撤销恢复1/重做回到2.5；b 的「属性」切回代数且 `mb-field-slider-name=b`，列表仍无 slider 行；工具面板添加滑块自动进入滑块栏、共3枚。3D 切到 scene 后同样三栏、代数列表仅 P、滑块栏 a/b；a range fill 3.2 真实驱动 scene.slider3d.value=3.2；无浮动 strip；「属性」回代数编辑 b。截图 `.tmp/feedback-200a5-reference.png`、`.tmp/feedback-200a5-sliders.png`、`.tmp/feedback-200a5-sliders3d.png`，浏览器日志 `.tmp/feedback-200a5-ui.out.txt`。
+- **补充口径（用户明确“移入指不出现在画面上”）**：滑条不是同时在画布和侧栏各画一份，而是从几何画面完全移除，只作为左侧参数控件存在。2D `engine.buildObject` 不再为 slider 创建 JSXGraph 对象，删除 `buildSlider`/`sliderEls`/自动摆放与 slider DOM；`liveScope()` 直接从当前 `spec.objects` 中滑条的有限 value 构造参数作用域，`buildPoint` 的依赖参数名集合也从 spec 获取，非结构 setSpec 仍经 `syncLiveValues` 重算参数化自由点、函数闭包/曲线读取新 scope，画板更新。3D `resolveScene` 原本不产生 slider 几何（case只读参数不入 geos），本轮同时去掉底部浮动条。重跑浏览器回归 C/D：在 spec 有点 P 与 `a*x+b` 函数时，侧栏 a 改2.5，`[data-mb-canvas-shell]` 文本/几何中无 `a=`/`b=` 滑条标签或轨道，SVG innerHTML 确实随 P/函数重绘改变；更新截图 `.tmp/feedback-200a5-sliders.png` 显示左侧仅滑条控件、右侧只有移动后的 P 和新斜率函数，不再有任何蓝/橙滑块条。Rust全量测试 exit0（176 passed/0 failed/2 ignored）。
+
+### 54.4 版本、验证与交付
+
+- 最终版 **2.0.0-alpha.5**，Android versionCode **2000005**；package.json/version.ts/tauri.conf.json/Cargo.toml/Cargo.lock（11 workspace 包）同步。新增/修改代码与文档纳入 git，`release/`、`.tmp/` 不提交。
+- **前端/引擎验证**：最终 `pnpm exec tsc --noEmit` exit 0（含单测式浏览器后的引擎清理复跑）；`pnpm build` exit 0（30.76s，最终含滑块不作为画面几何的构建）。完整浏览器脚本 `.tmp/feedback-200a5-ui.mjs` → **PASS_A/B/C/D + PASS alpha.5 all browser acceptance**，日志 `.tmp/feedback-200a5-ui.out.txt`；验证真实文件名引用与内容更新、NodeResizer 拖动 520×420→682×534、逐 Step 改动目标、2D/3D 三栏、侧栏 range 真改值并触发点/函数重绘且画布无滑条。
+- **Rust 验证**：`cargo +stable-x86_64-pc-windows-gnu test --workspace --locked` exit 0，日志 `.tmp/test-200a5-full.log`；聚合 **176 passed, 0 failed, 2 ignored, 0 编译 warning**（与 alpha.4 总数相同：仅把既有 canvas_math_image 语义动作测试改为引用断言）。最终 Rust 代码/依赖版本与全量测试一致。
+- **六项最终重建产物**（全部重新由最终源码构建，非沿用 alpha.4 二进制；`release/`被忽略；`.tmp/manifest-200a5.py` 生成 `release/SHA256SUMS-2.0.0-alpha.5.txt`）：
+
+| 平台/包 | 大小 bytes | SHA-256 |
+| --- | ---: | --- |
+| Windows x64 portable ZIP | 19,921,881 | `c0ff90a52d93e01970746c8b3fc516341e1d5ef40b4f06e954b2a27cd2d288b9` |
+| Windows ARM64 portable ZIP | 15,651,959 | `2cc2346ce9d25b3fac7fff6d7417e964625725d62d096ae6b77d81802bd6589f` |
+| Linux amd64 DEB | 18,656,398 | `2a3787e681005986d458ddbc456329d164df410e9ce55ca1e64ef217e9228571` |
+| Linux x86_64 RPM | 18,662,350 | `2d0c5b09b3427a2268ae9bec3bf3a9cf7b89d639bd0154255e314623f09ed55c` |
+| Linux arm64 DEB | 18,883,814 | `cb4c1a10528d0bf8f25130e02dde9959bddb38cba5edaf745a257eb1f22219ad` |
+| Android arm64 release APK | 85,384,914 | `7aca2f7cbc8e23823c79ad65cd13de6d3499d4303eb1a9134ddfcafa5d9dc0c8` |
+
+- **构建细节**：Windows x64 `pnpm tauri build --no-bundle`（1m16s）→ `.tmp/stage-win-200a5-x64.py`（sealed x64 exe + WebView2Loader.dll + 使用说明）→ `.tmp/package-win-200a5-x64.py`；zip testzip None。Windows ARM64 用 `CARGO_TARGET_DIR=C:\jj-build-target`，ARM shim 保持在 PATH 前以避开 CLion x86 windres，但 x64 LLVM GCC 不能抢先于 CLion host GCC（否则构建脚本链接缺 `-lgcc_eh/-lgcc`）：正确为 `PATH=arm-bin-shim;<原PATH>;llvm-mingw\bin`，`pnpm tauri build --target aarch64-pc-windows-gnullvm --no-bundle` 成功 3m11s；`.tmp/stage-package-win-200a5-arm64.py` 生成并校验 testzip None，说明文修正为 Windows ARM64 及 `D:\JingjingAcademy-2.0.0-alpha.5-arm64`。WSL `JingjingBuild` rsync 后恢复 amd64 webkit/soup dev 包先构 x64 deb+rpm（1m05s），再 `source /root/jingjing-build-env.sh` 并切回 arm64 dev 包构 arm64 deb（1m54s）；`dpkg-deb -f` 验证版本/架构，`rpm -qip` 版本 `2.0.0~alpha.5-1` x86_64。Android `.tmp/build-android-200a5.ps1` 临时 expanded crate-type，Gradle 完成并复制 APK 后恢复 `src-tauri/Cargo.toml` 为 `["rlib"]`；wrapper 被 Gradle daemon 挂住按既有流程回收但产物已落盘。APK zip testzip None 697 entries、arm64-v8a ELF machine183 含 rustpython markers、arm64-v8a 主库 82,750,152B；`apksigner verify --print-certs` exit0 release DN `CN=Jingjing Academy, OU=Release...`，cert SHA256 `09609720be96ff6a3a994dc6a7e5c3978d322f3dd293a635feeddd00c1828c75`（同签名可覆盖升级）；`aapt2 dump badging` versionCode `2000005` versionName `2.0.0-alpha.5` native-code arm64-v8a。证据日志 `.tmp/build-win-x64-200a5.log`、`.tmp/build-win-arm64-200a5b.log`、`.tmp/build-linux-x64-200a5.log`、`.tmp/wsl-200a5-linux-arm64.log`、`.tmp/android-build-200a5.log`、`.tmp/verify-apk-200a5.out.txt`、`.tmp/apksigner-200a5.txt`、`.tmp/aapt2-200a5.txt`。
+- **Pad 实机安装：本次未能执行（设备离线）**。安装前 `adb devices -l` 为空，`adb -s 407a2949` 报 device not found；检查无 Android/OPD USB PnP 设备，重启 adb server 仍无设备；尝试历史无线端点 192.168.10.235:5555 不可达并回收。未向 Pad 安装 alpha.5，因此不声称本轮 Pad 实机验证通过；Pad 保留 alpha.4 最后已验证状态（序列号 407a2949，上次安装 2.0.0-alpha.4 / versionCode 2000004）。最终 APK 已通过 zip/ELF/签名/aapt2 元数据验证；待 Pad 重新连接后执行 `adb install -r release\鲸鲸大学堂_2.0.0-alpha.5_arm64.apk` 并核对 versionName/versionCode 与实机滑条栏/画布无滑条即可补齐。
 
 ## 51. 2.0.0-alpha.1：统一 UI 动效、减弱偏好与 AI 不同主题独立新文件（2026-12-18）
 

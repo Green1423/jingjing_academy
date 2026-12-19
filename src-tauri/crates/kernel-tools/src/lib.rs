@@ -2783,8 +2783,13 @@ mod tests {
             let doc = ctx.document.read().await;
             assert_eq!(doc.cards.len(), 1);
             assert_eq!(doc.cards[0].kind, CardKind::Note);
-            assert!(doc.cards[0].markdown.contains("```mathboard"));
-            assert!(doc.cards[0].markdown.contains("p-action"));
+            assert!(!doc.cards[0].markdown.contains("```mathboard"), "reference card must not copy board source");
+            assert!(!doc.cards[0].markdown.contains("p-action"));
+            assert!(!doc.cards[0].markdown.contains("\"objects\""));
+            assert!(doc.cards[0].markdown.contains("正弦函数图.mathboard"));
+            assert_eq!(doc.cards[0].ref_doc_id.as_deref(), Some("正弦函数图.mathboard"));
+            assert!(doc.cards[0].manual_height);
+            assert_eq!((doc.cards[0].width, doc.cards[0].height), (520.0, 420.0));
             assert!(doc.cards[0].markdown.contains("正弦函数图"));
             // The source board remains untouched; insertion made only a card snapshot.
             assert_eq!(doc.sessions[0].stage_data.as_ref().unwrap().math_board.as_ref().unwrap()["objects"].as_array().unwrap().len(), 1);

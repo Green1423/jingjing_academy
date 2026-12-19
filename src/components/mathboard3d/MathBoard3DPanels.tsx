@@ -8,9 +8,10 @@ import {
   ListTree,
   Plus,
   Sigma,
+  SlidersHorizontal,
   Sparkles,
 } from 'lucide-react';
-import type { MathBoard3DObject, MathBoard3DScene } from '@/types/mathboard3d';
+import type { MathBoard3DObject, MathBoard3DScene, MathBoard3DSlider } from '@/types/mathboard3d';
 import type { MathBoard3DIssue } from '@/utils/mathboard3d/render';
 import {
   MATHBOARD3D_COLOR_LABELS,
@@ -25,7 +26,7 @@ import { AlgebraObjectRow } from '@/components/mathboard/AlgebraObjectRow';
 import { MathBoardAlgebraInput, type MathBoardAlgebraSubmitResult } from '@/components/mathboard/MathBoardAlgebraInput';
 import { ObjectEditor } from './MathBoard3DObjectEditor';
 
-export type SidebarTab = 'algebra' | 'tools';
+export type SidebarTab = 'algebra' | 'tools' | 'sliders';
 
 // ---------------------------------------------------------------------------
 // Sidebar content: algebra list + tools tab
@@ -47,6 +48,7 @@ const AlgebraPanel: FC<AlgebraPanelProps> = ({
   scene, issues, selectedId, onSelect, onCycleColor, onToggleHidden, onDelete, onReplace, onAddExpression,
 }) => {
   const selected = scene.objects.find((o) => o.id === selectedId) ?? null;
+  const algebraObjects = scene.objects.filter((obj) => obj.kind !== 'slider3d');
   const issueLabel = (issue: MathBoard3DIssue): string => {
     if (!issue.objectId) return issue.message;
     const obj = scene.objects.find((o) => o.id === issue.objectId);
@@ -61,7 +63,7 @@ const AlgebraPanel: FC<AlgebraPanelProps> = ({
           <span className="truncate">代数区 · 3D</span>
         </span>
         <span className="shrink-0 rounded-full bg-[var(--md-sys-color-surface-container-high)] px-1.5 py-0.5 text-jj-10 tabular-nums text-[var(--md-sys-color-on-surface-variant)]">
-          {scene.objects.length}
+          {algebraObjects.length}
         </span>
         <span className="ml-auto shrink-0 rounded-full bg-[var(--md-sys-color-tertiary-container)] px-1.5 py-0.5 text-jj-9-5 font-medium text-[var(--md-sys-color-tertiary)]">公式与点</span>
       </div>
@@ -93,12 +95,14 @@ const AlgebraPanel: FC<AlgebraPanelProps> = ({
       )}
 
       <div className="min-h-[96px] flex-1 overflow-y-auto py-1" data-testid="mb3d-object-list">
-        {scene.objects.length === 0 ? (
+        {algebraObjects.length === 0 ? (
           <div className="px-4 py-4 text-jj-11 leading-relaxed text-[var(--md-sys-color-on-surface-variant)]">
-            还没有 3D 对象。可以直接在上方输入 P=(a,b,2)、v=(1,2,3)、w=2u-v、z=x^2+y^2 或 a=2，也可以切换到「工具」标签添加点、线段、多边形、长方体、球、圆柱、圆锥或函数曲面。
+            {scene.objects.some((obj) => obj.kind === 'slider3d')
+              ? '代数区暂无对象；滑动条已移至「滑动条」栏。'
+              : '还没有 3D 对象。可以直接在上方输入，或切换到「工具」标签添加。'}
           </div>
         ) : (
-          scene.objects.map((obj) => {
+          algebraObjects.map((obj) => {
             const active = obj.id === selectedId;
             const name = objectDisplayName(obj);
             const kindLabel = MATHBOARD3D_KIND_LABELS[obj.kind];
@@ -286,13 +290,109 @@ const ToolsPanel: FC<ToolsPanelProps> = ({ onAdd, onClear, canClear }) => (
   </div>
 );
 
-/** Vertical two-tab rail mirroring the 2D sidebar rail (代数区 / 工具). */
+/** 3D parameter sliders, kept in the left rail alongside algebra and tools. */
+export const SlidersPanel3D: FC<{
+  sliders: MathBoard3DSlider[];
+  selectedId: string | null;
+  onSelect: (id: string) => void;
+  onReplace: (next: MathBoard3DObject) => void;
+  onEdit: (id: string) => void;
+}> = ({ sliders, selectedId, onSelect, onReplace, onEdit }) => (
+  <div className="flex h-full min-h-0 flex-1 flex-col" data-testid="mb3d-sliders-panel">
+    <div className="flex shrink-0 items-center gap-2 border-b border-[var(--md-sys-color-outline-variant)]/70 px-3 py-2.5">
+      <span className="inline-flex min-w-0 items-center gap-1.5 text-jj-12 font-semibold">
+        <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--md-sys-color-primary)]" aria-hidden="true" />
+        <span>滑动条</span>
+      </span>
+      <span className="rounded-full bg-[var(--md-sys-color-surface-container-high)] px-1.5 py-0.5 text-jj-10 tabular-nums text-[var(--md-sys-color-on-surface-variant)]">
+        {sliders.length}
+      </span>
+    </div>
+    <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-3" data-testid="mb3d-slider-list">
+      {sliders.length === 0 ? (
+        <p className="py-6 text-center text-jj-11 leading-relaxed text-[var(--md-sys-color-on-surface-variant)]">
+          还没有滑动条
+        </p>
+      ) : (
+        sliders.map((slider) => {
+          const active = selectedId === slider.id;
+          const min = Number.isFinite(slider.min) ? slider.min : 0;
+          const max = Number.isFinite(slider.max) ? slider.max : 1;
+          const step = Number.isFinite(slider.step) && slider.step > 0 ? slider.step : 0.1;
+          const value = Number.isFinite(slider.value) ? Math.max(min, Math.min(max, slider.value)) : min;
+          return (
+            <div
+              key={slider.id}
+              data-testid="mb3d-slider-row"
+              data-slider-id={slider.id}
+              data-slider-name={slider.name}
+              className={`space-y-2 rounded-2xl border p-3 transition-colors ${
+                active
+                  ? 'border-[var(--md-sys-color-primary)] bg-[var(--md-sys-color-primary-container)]/25'
+                  : 'border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)]'
+              } ${slider.hidden ? 'opacity-55' : ''}`}
+            >
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="min-w-0 flex-1 truncate font-mono text-jj-12-5 font-semibold">{slider.name}</span>
+                <output
+                  data-testid="mb3d-slider-value"
+                  htmlFor={`mb3d-slider-range-${slider.id}`}
+                  className="rounded-full bg-[var(--md-sys-color-surface-container-high)] px-2 py-0.5 font-mono text-jj-11 tabular-nums text-[var(--md-sys-color-primary)]"
+                >
+                  {String(Number(slider.value.toFixed(6)))}
+                </output>
+                <button
+                  type="button"
+                  data-testid="mb3d-slider-edit"
+                  onClick={() => onEdit(slider.id)}
+                  title={`编辑 ${slider.name} 的范围、步长与位置`}
+                  className="rounded-full px-2 py-0.5 text-jj-10-5 font-medium text-[var(--md-sys-color-primary)] hover:bg-[var(--md-sys-color-surface-container-high)]"
+                >
+                  属性
+                </button>
+              </div>
+              <input
+                id={`mb3d-slider-range-${slider.id}`}
+                type="range"
+                data-testid="mb3d-sidebar-slider-range"
+                data-slider-id={slider.id}
+                aria-label={`调整参数 ${slider.name}`}
+                min={min}
+                max={max}
+                step={step}
+                value={value}
+                disabled={max <= min}
+                onFocus={() => onSelect(slider.id)}
+                onPointerDown={() => onSelect(slider.id)}
+                onChange={(event) => {
+                  const next = Number(event.target.value);
+                  if (!Number.isFinite(next)) return;
+                  onSelect(slider.id);
+                  onReplace({ ...slider, value: next });
+                }}
+                className="h-1.5 w-full cursor-pointer accent-[var(--md-sys-color-primary)] disabled:cursor-not-allowed"
+              />
+              <div className="flex items-center justify-between font-mono text-jj-9-5 text-[var(--md-sys-color-on-surface-variant)]">
+                <span>{String(Number(slider.min.toFixed(6)))}</span>
+                <span>步长 {String(Number(slider.step.toFixed(6)))}</span>
+                <span>{String(Number(slider.max.toFixed(6)))}</span>
+              </div>
+            </div>
+          );
+        })
+      )}
+    </div>
+  </div>
+);
+
+/** Vertical three-tab rail mirroring the 2D sidebar rail (代数区 / 工具 / 滑动条). */
 export const SidebarRail3D: FC<{
   tab: SidebarTab;
   onTab: (tab: SidebarTab) => void;
   objectCount: number;
+  sliderCount: number;
   collapsed?: boolean;
-}> = ({ tab, onTab, objectCount, collapsed = false }) => {
+}> = ({ tab, onTab, objectCount, sliderCount, collapsed = false }) => {
   const tabClass = (active: boolean) =>
     `w-full flex flex-col items-center justify-center gap-1 py-2.5 rounded-2xl text-jj-10 font-medium leading-none transition-colors ${
       active
@@ -343,6 +443,29 @@ export const SidebarRail3D: FC<{
       >
         <Boxes className="w-4 h-4" />
         <span>工具</span>
+      </button>
+      <button
+        type="button"
+        role="tab"
+        data-testid="mb3d-tab-sliders"
+        data-mb-side-tab="sliders"
+        aria-selected={tab === 'sliders'}
+        aria-expanded={!collapsed}
+        title="滑动条：集中调整 3D 参数当前值"
+        onClick={() => onTab('sliders')}
+        className={tabClass(tab === 'sliders')}
+      >
+        <SlidersHorizontal className="w-4 h-4" />
+        <span>滑动条</span>
+        <span
+          className={`px-1.5 py-px rounded-full text-jj-9-5 tabular-nums ${
+            tab === 'sliders'
+              ? 'bg-[var(--md-sys-color-on-primary)]/15'
+              : 'bg-[var(--md-sys-color-surface-container-high)]'
+          }`}
+        >
+          {sliderCount}
+        </span>
       </button>
     </div>
   );

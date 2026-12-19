@@ -51,15 +51,17 @@ export interface InspectorProps {
   onBeginEditExpression?: (id: string) => void;
   onOpenConstruct: () => void;
   onClose?: () => void;
+  /** Sliders live in their own sibling tab; their selected-object editor stays available here. */
+  hideSliders?: boolean;
 }
 
 export const Inspector: React.FC<InspectorProps> = ({
   spec, selectedId, warnings, issues, onSelect, onReplace, onDelete, onAddEquation, onEditExpression,
-  expressionEditRequest, onEditExpressionDone, onBeginEditExpression, onOpenConstruct, onClose,
+  expressionEditRequest, onEditExpressionDone, onBeginEditExpression, onOpenConstruct, onClose, hideSliders = false,
 }) => {
   const obj = spec.objects.find((o) => o.id === selectedId) ?? null;
   const visibleObjectCount = spec.objects.filter(
-    (o) => !(o.kind === 'point' && o.helper === true),
+    (o) => !(o.kind === 'point' && o.helper === true) && !(hideSliders && o.kind === 'slider'),
   ).length;
   const [fnError, setFnError] = useState<string | null>(null);
   useEffect(() => { setFnError(null); }, [selectedId]);
@@ -403,10 +405,18 @@ export const Inspector: React.FC<InspectorProps> = ({
       <div className="flex-1 min-h-[110px] overflow-y-auto py-1" data-testid="mb-object-list">
         {visibleObjectCount === 0 ? (
           <div className="px-4 py-3 text-jj-11 text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">
-            代数区为空。在「工具」标签页选择「基本对象 / 构造 / 函数与曲线 / 度量」工具组开始作图（窄屏可点顶部的「工具 / 代数区」打开）；对象会按类别列出并显示坐标、方程或定义式。
+            {hideSliders && spec.objects.some((o) => o.kind === 'slider')
+              ? '代数区暂无对象；滑动条已移至「滑动条」栏。'
+              : '代数区为空。在「工具」标签页选择工具开始作图。'}
           </div>
         ) : (
-          groupMathBoardObjects(spec).map((group) => (
+          groupMathBoardObjects(spec)
+            .map((group) => ({
+              ...group,
+              objects: hideSliders ? group.objects.filter((o) => o.kind !== 'slider') : group.objects,
+            }))
+            .filter((group) => group.objects.length > 0)
+            .map((group) => (
             <div key={group.id} data-mb-group={group.id} className="mb-1">
               <div className="sticky top-0 z-10 flex items-center gap-1.5 px-4 py-1.5 bg-[var(--md-sys-color-surface-container-low)]/95 backdrop-blur-sm text-jj-10 font-semibold text-[var(--md-sys-color-on-surface-variant)]">
                 <span>{group.label}</span>

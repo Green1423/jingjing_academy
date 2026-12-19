@@ -64,15 +64,16 @@ export const QUICK_MEASURE_TOOLS: { id: string; label: string }[] = [
   { id: 'angle', label: '角度' },
 ];
 
-export type SidebarTab = 'algebra' | 'tools';
+export type SidebarTab = 'algebra' | 'tools' | 'sliders';
 
-/** Narrow vertical rail with exactly two main tabs: 代数区 and 工具. */
+/** Narrow vertical rail with three sibling tabs: 代数区, 工具 and 滑动条. */
 export const SidebarRail: React.FC<{
   tab: SidebarTab;
   onTab: (tab: SidebarTab) => void;
   objectCount: number;
+  sliderCount: number;
   collapsed?: boolean;
-}> = ({ tab, onTab, objectCount, collapsed = false }) => {
+}> = ({ tab, onTab, objectCount, sliderCount, collapsed = false }) => {
   const tabClass = (active: boolean) =>
     `w-full flex flex-col items-center justify-center gap-1 py-2.5 rounded-2xl text-jj-10 font-medium leading-none transition-colors ${
       active
@@ -121,6 +122,29 @@ export const SidebarRail: React.FC<{
       >
         <DraftingCompass className="w-4 h-4" />
         <span>工具</span>
+      </button>
+      <button
+        type="button"
+        role="tab"
+        data-testid="mb-side-tab-sliders"
+        data-mb-side-tab="sliders"
+        aria-selected={tab === 'sliders'}
+        aria-expanded={!collapsed}
+        title="滑动条：集中调整参数当前值"
+        onClick={() => onTab('sliders')}
+        className={tabClass(tab === 'sliders')}
+      >
+        <SlidersHorizontal className="w-4 h-4" />
+        <span>滑动条</span>
+        <span
+          className={`px-1.5 py-px rounded-full text-jj-9-5 tabular-nums ${
+            tab === 'sliders'
+              ? 'bg-[var(--md-sys-color-on-primary)]/15'
+              : 'bg-[var(--md-sys-color-surface-container-high)]'
+          }`}
+        >
+          {sliderCount}
+        </span>
       </button>
     </div>
   );
@@ -287,7 +311,7 @@ export const ToolsPanel: React.FC<{
             </button>
           </div>
           <p className="text-jj-10 leading-relaxed text-[var(--md-sys-color-on-surface-variant)]">
-            选择工具后在画板上操作：基本对象依次点击（点击空白会自动创建点）；函数 / 滑动条会立即添加并切到代数区编辑；构造与度量在弹窗里选择引用对象。按 Esc 取消当前工具。
+            选择工具后在画板上操作：基本对象依次点击（点击空白会自动创建点）；函数添加到代数区，滑动条添加到滑动条栏；构造与度量在弹窗里选择引用对象。按 Esc 取消当前工具。
           </p>
         </section>
       </div>

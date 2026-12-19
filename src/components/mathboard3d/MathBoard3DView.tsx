@@ -40,7 +40,7 @@ import {
 import { validateMathBoard3DScene } from '@/utils/mathboard3d/render';
 import { parseMathBoard3DAlgebraInput } from '@/utils/mathboard3d/algebraInput';
 import { ToggleChip } from './MathBoard3DControls';
-import { AlgebraPanel, SidebarRail3D, ToolsPanel, type SidebarTab } from './MathBoard3DPanels';
+import { AlgebraPanel, SidebarRail3D, SlidersPanel3D, ToolsPanel, type SidebarTab } from './MathBoard3DPanels';
 
 export interface MathBoard3DViewHandle {
   exportSvg: () => string;
@@ -111,7 +111,7 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
     const sliders3d = useMemo(
       () =>
         scene.objects.filter(
-          (obj): obj is MathBoard3DSlider => obj.kind === 'slider3d' && obj.hidden !== true,
+          (obj): obj is MathBoard3DSlider => obj.kind === 'slider3d',
         ),
       [scene.objects],
     );
@@ -286,7 +286,7 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
             data-collapsed={sidebarCollapsed ? 'true' : 'false'}
             aria-label="3D 工作区侧边栏"
           >
-            <SidebarRail3D tab={tab} onTab={handleRailTab} collapsed={sidebarCollapsed} objectCount={scene.objects.length} />
+            <SidebarRail3D tab={tab} onTab={handleRailTab} collapsed={sidebarCollapsed} objectCount={scene.objects.length - sliders3d.length} sliderCount={sliders3d.length} />
             {!sidebarCollapsed && <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="mb3d-sidebar-content">
               {tab === 'algebra' ? (
                 <AlgebraPanel
@@ -300,11 +300,22 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
                   onReplace={replaceObject}
                   onAddExpression={handleAddAlgebraInput}
                 />
-              ) : (
+              ) : tab === 'tools' ? (
                 <ToolsPanel
                   onAdd={handleAdd}
                   onClear={clearObjects}
                   canClear={!isEmpty}
+                />
+              ) : (
+                <SlidersPanel3D
+                  sliders={sliders3d}
+                  selectedId={selectedId}
+                  onSelect={setSelectedId}
+                  onReplace={replaceObject}
+                  onEdit={(id) => {
+                    setSelectedId(id);
+                    showSidebarTab('algebra');
+                  }}
                 />
               )}
             </div>}
@@ -323,39 +334,6 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
               onSelect={handleSelect}
               className="absolute inset-0"
             />
-
-            {/* Always-available parameter sliders; they update all 3D expressions immediately. */}
-            {sliders3d.length > 0 && (
-              <div
-                className="absolute bottom-2 left-2 z-20 flex max-h-[46%] max-w-[calc(100%-1rem)] flex-col gap-1 overflow-y-auto"
-                data-testid="mb3d-slider-strip"
-                aria-label="3D 参数滑动条"
-              >
-                {sliders3d.map((slider) => (
-                  <label
-                    key={slider.id}
-                    className="pointer-events-auto inline-flex w-fit max-w-full items-center gap-1.5 rounded-full border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)]/94 px-2.5 py-1 text-jj-11 shadow-sm backdrop-blur-md"
-                    title={`${slider.name} ∈ [${slider.min}, ${slider.max}]，步长 ${slider.step}`}
-                  >
-                    <span className="min-w-5 font-mono font-semibold text-[var(--md-sys-color-primary)]">{slider.name}</span>
-                    <input
-                      type="range"
-                      aria-label={`调整参数 ${slider.name}`}
-                      data-testid={`mb3d-floating-slider-${slider.name}`}
-                      min={slider.min}
-                      max={slider.max}
-                      step={slider.step}
-                      value={Math.max(slider.min, Math.min(slider.max, slider.value))}
-                      onChange={(e) => replaceObject({ ...slider, value: Number(e.target.value) })}
-                      className="h-1.5 w-24 accent-[var(--md-sys-color-primary)] sm:w-32"
-                    />
-                    <span className="w-10 text-right font-mono text-jj-10-5 tabular-nums text-[var(--md-sys-color-on-surface-variant)]">
-                      {String(Number(slider.value.toFixed(3)))}
-                    </span>
-                  </label>
-                ))}
-              </div>
-            )}
 
             {/* Compact orbit hint + zoom readout (bottom-left on narrow screens). */}
             <div className="pointer-events-none absolute left-2 top-2 z-10 flex max-w-[calc(100%-1rem)] flex-wrap items-center gap-1.5">

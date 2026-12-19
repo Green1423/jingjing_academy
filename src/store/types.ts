@@ -263,14 +263,15 @@ moveMindmapNode: (nodeId: string, newParentId: string) => boolean;
   /** Persist camera pan/zoom without pushing a whole-document undo entry. */
   updateMathBoardViewport: (viewport: MathBoardSpec['viewport']) => void;
   /**
-   * Insert a ```mathboard fence from the given (or current) spec into the
-   * current session: a canvas note card, the active Markdown note, or a new
-   * Slide frame.
+   * Insert the current math board: canvas gets a live filename reference,
+   * while Markdown notes / Slide frames receive a portable ```mathboard snapshot.
    */
   insertMathBoardIntoCurrentSession: (
     target: 'canvas' | 'note' | 'slide',
     spec?: MathBoardSpec,
   ) => void;
+  /** Add a read-only canvas card that resolves a math file of this session by filename. */
+  insertMathBoardReferenceIntoCurrentSession: (fileName: string) => void;
   createSessionNote: (fileName?: string) => Promise<string | null>;
   updateSessionNote: (
     noteId: string,
