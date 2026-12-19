@@ -51,8 +51,7 @@ export const SessionArtifactsBar: React.FC<SessionArtifactsBarProps> = ({
     switchSessionArtifact,
     switchSessionFile,
     selectSessionNote,
-    createSessionNote,
-    createSessionFile,
+    openCreateModal,
     openExamBank,
   } = useAcademyStore(
     useShallow((state) => ({
@@ -61,8 +60,7 @@ export const SessionArtifactsBar: React.FC<SessionArtifactsBarProps> = ({
       switchSessionArtifact: state.switchSessionArtifact,
       switchSessionFile: state.switchSessionFile,
       selectSessionNote: state.selectSessionNote,
-      createSessionNote: state.createSessionNote,
-      createSessionFile: state.createSessionFile,
+      openCreateModal: state.openCreateModal,
       openExamBank: state.openExamBank,
     })),
   );
@@ -118,7 +116,8 @@ export const SessionArtifactsBar: React.FC<SessionArtifactsBarProps> = ({
         <span className="flex flex-wrap items-center justify-end gap-0.5">
           <button
             type="button"
-            onClick={() => void createSessionNote()}
+            data-testid="session-new-note"
+            onClick={() => openCreateModal('note', 'session')}
             className="inline-flex items-center gap-0.5 px-1.5 py-1 rounded-md text-jj-10 text-[var(--md-sys-color-primary)] hover:bg-[var(--md-sys-color-primary-container)]/50 transition-colors"
             title="在当前会话新建一个 Markdown 笔记文件"
           >
@@ -128,7 +127,8 @@ export const SessionArtifactsBar: React.FC<SessionArtifactsBarProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => void createSessionFile('canvas')}
+            data-testid="session-new-canvas"
+            onClick={() => openCreateModal('canvas', 'session')}
             className="inline-flex items-center gap-0.5 px-1.5 py-1 rounded-md text-jj-10 text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)] transition-colors"
             title="在本会话新建画布文件"
           >
@@ -138,7 +138,8 @@ export const SessionArtifactsBar: React.FC<SessionArtifactsBarProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => void createSessionFile('math')}
+            data-testid="session-new-math"
+            onClick={() => openCreateModal('math', 'session')}
             className="inline-flex items-center gap-0.5 px-1.5 py-1 rounded-md text-jj-10 text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)] transition-colors"
             title="在本会话新建数学画板文件"
           >
@@ -148,7 +149,8 @@ export const SessionArtifactsBar: React.FC<SessionArtifactsBarProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => void createSessionFile('mindmap')}
+            data-testid="session-new-mindmap"
+            onClick={() => openCreateModal('mindmap', 'session')}
             className="inline-flex items-center gap-0.5 px-1.5 py-1 rounded-md text-jj-10 text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)] transition-colors"
             title="在本会话新建思维导图文件"
           >

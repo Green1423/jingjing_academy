@@ -220,7 +220,7 @@ export const NoteEditorView: React.FC = () => {
     doc,
     activeSessionId,
     updateSessionNote,
-    createSessionNote,
+    openCreateModal,
     deleteSessionNote,
     showToast,
     speakText,
@@ -341,7 +341,9 @@ export const NoteEditorView: React.FC = () => {
         <div className="text-sm font-medium">这个会话还没有 Markdown 笔记</div>
         <button
           type="button"
-          onClick={() => void createSessionNote()}
+          data-testid="note-empty-new-file"
+          onClick={() => openCreateModal('note', 'session')}
+          title="新建 Markdown 笔记（需要填写文件名）"
           className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)]"
         >
           <Plus className="w-3.5 h-3.5" /> 新建 Markdown 笔记

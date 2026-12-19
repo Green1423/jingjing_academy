@@ -66,7 +66,7 @@ const CanvasInner: React.FC = () => {
     convertPinToNoteCard,
     speakText,
     showToast,
-    createSessionFile,
+    openCreateModal,
     insertMathBoardReferenceIntoCurrentSession,
   } = useAcademyStore();
   const freshCardIds = useFreshIds(doc.cards.map((card) => card.id));
@@ -470,7 +470,7 @@ const CanvasInner: React.FC = () => {
         }}
         onCreateNew={() => {
           setMathImageModalOpen(false);
-          void createSessionFile('math');
+          openCreateModal('math', 'session');
         }}
       />
     </div>

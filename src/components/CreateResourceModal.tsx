@@ -36,10 +36,13 @@ export const CreateResourceModal: React.FC = () => {
   const {
     createModalOpen,
     createModalTab,
+    createModalScope,
     closeCreateModal,
     doc,
     createBlankCanvasSession,
     createMathBoardSession,
+    createSessionFile,
+    createSessionNote,
     importNativeStudyFiles,
     addNotebookSource,
     openMaterialViewer,
@@ -72,6 +75,8 @@ export const CreateResourceModal: React.FC = () => {
   const streamRef = useRef<MediaStream | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const restoreFocusRef = useRef<HTMLElement | null>(null);
+  const sessionScope = createModalScope === 'session';
+  const trimmedTitle = title.trim();
 
   const stopCamera = () => {
     if (streamRef.current) {
@@ -198,23 +203,23 @@ export const CreateResourceModal: React.FC = () => {
     closeCreateModal();
   };
 
-  const handleCreateCanvasOrMindmap = async (stage: 'canvas' | 'mindmap' | 'note') => {
+  const handleCreateFile = async (stage: 'canvas' | 'mindmap' | 'note' | 'math') => {
+    const fileName = trimmedTitle;
+    if (!fileName) return;
     setBusy(true);
     try {
-      await createBlankCanvasSession(title.trim() || undefined, {
-        stage,
-        paperPattern,
-      });
-      handleClose();
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleCreateMathBoard = async () => {
-    setBusy(true);
-    try {
-      await createMathBoardSession(title.trim() || undefined);
+      if (sessionScope) {
+        if (stage === 'note') {
+          const noteId = await createSessionNote(fileName);
+          if (!noteId) return;
+        } else {
+          await createSessionFile(stage, fileName);
+        }
+      } else if (stage === 'math') {
+        await createMathBoardSession(fileName);
+      } else {
+        await createBlankCanvasSession(fileName, { stage, paperPattern });
+      }
       handleClose();
     } finally {
       setBusy(false);
@@ -367,7 +372,7 @@ export const CreateResourceModal: React.FC = () => {
   };
 
   const handleSubmitPhotos = async () => {
-    if (photos.length === 0) return;
+    if (photos.length === 0 || !photoTitle.trim()) return;
     setBusy(true);
     try {
       stopCamera();
@@ -456,7 +461,7 @@ export const CreateResourceModal: React.FC = () => {
             <h2 id="create-resource-modal-title" className="text-sm font-semibold truncate">
               {tab === 'menu' && (
                 <>
-                  新建内容 / 导入资料 · <InlineMath text={doc.title} />
+                  {sessionScope ? '新建文件' : '新建内容 / 导入资料'} · <InlineMath text={doc.title} />
                 </>
               )}
               {tab === 'canvas' && '新建空画布'}
@@ -505,6 +510,7 @@ export const CreateResourceModal: React.FC = () => {
                   setPaperPattern('dot');
                   setTab('canvas');
                 }}
+                data-testid="create-canvas-tile"
                 className="group text-left p-4 rounded-2xl bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] hover:border-[var(--md-sys-color-primary)]/60 transition-all space-y-2"
               >
                 <div className="w-10 h-10 rounded-2xl bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] flex items-center justify-center">
@@ -516,6 +522,7 @@ export const CreateResourceModal: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setTab('mindmap')}
+                data-testid="create-mindmap-tile"
                 className="group text-left p-4 rounded-2xl bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] hover:border-[var(--md-sys-color-primary)]/60 transition-all space-y-2"
               >
                 <div className="w-10 h-10 rounded-2xl bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-tertiary)] flex items-center justify-center">
@@ -524,9 +531,11 @@ export const CreateResourceModal: React.FC = () => {
                 <div className="text-sm font-semibold">新建思维导图</div>
               </button>
 
+              {!sessionScope && (
               <button
                 type="button"
                 onClick={() => setTab('import')}
+                data-testid="create-import-tile"
                 className="group text-left p-4 rounded-2xl bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] hover:border-emerald-400/60 transition-all space-y-2"
               >
                 <div className="w-10 h-10 rounded-2xl bg-emerald-500/15 text-emerald-300 flex items-center justify-center">
@@ -534,10 +543,12 @@ export const CreateResourceModal: React.FC = () => {
                 </div>
                 <div className="text-sm font-semibold">导入学习资料</div>
               </button>
+              )}
 
               <button
                 type="button"
                 onClick={() => setTab('note')}
+                data-testid="create-note-tile"
                 className="group text-left p-4 rounded-2xl bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] hover:border-[var(--md-sys-color-primary)]/60 transition-all space-y-2"
               >
                 <div className="w-10 h-10 rounded-2xl bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] flex items-center justify-center">
@@ -551,9 +562,11 @@ export const CreateResourceModal: React.FC = () => {
                 </div>
               </button>
 
+              {!sessionScope && (
               <button
                 type="button"
                 onClick={() => setTab('photo')}
+                data-testid="create-photo-tile"
                 className="group text-left p-4 rounded-2xl bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] hover:border-[var(--md-sys-color-tertiary)]/60 transition-all space-y-2"
               >
                 <div className="w-10 h-10 rounded-2xl bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-tertiary)] flex items-center justify-center">
@@ -563,37 +576,52 @@ export const CreateResourceModal: React.FC = () => {
                   <span className="text-sm font-semibold">拍照转笔记</span>
                 </div>
               </button>
+              )}
             </div>
           )}
 
           {(tab === 'canvas' || tab === 'mindmap' || tab === 'note' || tab === 'math') && (
             <div className="space-y-4">
               <div className="space-y-1.5">
-                <label className="text-xs font-medium text-[var(--md-sys-color-on-surface-variant)]">
-                  {tab === 'mindmap'
-                    ? '导图名称（可选）'
-                    : tab === 'note'
-                      ? '笔记文件名（可选）'
-                      : tab === 'math'
-                        ? '画板名称（可选）'
-                        : '画布名称（可选）'}
+                <label
+                  htmlFor="create-resource-name"
+                  className="flex items-center gap-1.5 text-xs font-medium text-[var(--md-sys-color-on-surface-variant)]"
+                >
+                  文件名
+                  <span className="text-[var(--md-sys-color-error)]" aria-hidden="true">*</span>
+                  <span className="sr-only">（必填）</span>
                 </label>
                 <input
+                  id="create-resource-name"
+                  data-testid="create-resource-name"
                   type="text"
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
+                    e.preventDefault();
+                    if (trimmedTitle && !busy) void handleCreateFile(tab);
+                  }}
                   placeholder={
                     tab === 'mindmap'
-                      ? '例如：线性代数知识结构'
+                      ? '例如：线性代数知识结构.mindmap'
                       : tab === 'note'
                         ? '例如：线性代数复习笔记.md'
                         : tab === 'math'
-                          ? '例如：二次函数图像与性质'
-                          : '例如：量子力学自由推导画布'
+                          ? '例如：二次函数图像与性质.mathboard'
+                          : '例如：量子力学自由推导画布.canvas'
                   }
+                  aria-required="true"
+                  required
+                  maxLength={160}
                   autoFocus
                   className="w-full px-3.5 py-2.5 rounded-2xl text-sm bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] focus:border-[var(--md-sys-color-primary)] outline-none"
                 />
+                <p className="text-jj-10-5 text-[var(--md-sys-color-on-surface-variant)]">
+                  {sessionScope
+                    ? '必填。文件将创建在当前学习会话中；未写扩展名会自动补全。'
+                    : '必填。未写扩展名会自动补全；创建后会打开这个新文件。'}
+                </p>
               </div>
 
 
@@ -634,14 +662,9 @@ export const CreateResourceModal: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  disabled={busy}
-                  onClick={() =>
-                    void (tab === 'math'
-                      ? handleCreateMathBoard()
-                      : handleCreateCanvasOrMindmap(
-                          tab === 'mindmap' ? 'mindmap' : tab === 'note' ? 'note' : 'canvas',
-                        ))
-                  }
+                  data-testid={`create-resource-submit-${tab}`}
+                  disabled={busy || !trimmedTitle}
+                  onClick={() => void handleCreateFile(tab)}
                   className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full text-xs font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90 disabled:opacity-50"
                 >
                   {busy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
@@ -850,13 +873,27 @@ export const CreateResourceModal: React.FC = () => {
               </div>
 
               <div className="space-y-2">
-                <input
-                  type="text"
-                  value={photoTitle}
-                  onChange={(e) => setPhotoTitle(e.target.value)}
-                  placeholder="笔记标题（可选，留空自动命名）"
-                  className="w-full px-3.5 py-2 rounded-xl text-xs bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] outline-none focus:border-[var(--md-sys-color-primary)]"
-                />
+                <div className="space-y-1">
+                  <label
+                    htmlFor="create-photo-name"
+                    className="flex items-center gap-1 text-jj-10-5 font-medium text-[var(--md-sys-color-on-surface-variant)]"
+                  >
+                    笔记文件名
+                    <span className="text-[var(--md-sys-color-error)]" aria-hidden="true">*</span>
+                    <span className="sr-only">（必填）</span>
+                  </label>
+                  <input
+                    id="create-photo-name"
+                    data-testid="create-photo-name"
+                    type="text"
+                    value={photoTitle}
+                    onChange={(e) => setPhotoTitle(e.target.value)}
+                    aria-required="true"
+                    required
+                    placeholder="必填，例如：第三单元错题整理"
+                    className="w-full px-3.5 py-2 rounded-xl text-xs bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] outline-none focus:border-[var(--md-sys-color-primary)]"
+                  />
+                </div>
                 <textarea
                   rows={2}
                   value={photoInstruction}
@@ -891,7 +928,8 @@ export const CreateResourceModal: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  disabled={busy || photos.length === 0}
+                  data-testid="create-photo-submit"
+                  disabled={busy || photos.length === 0 || !photoTitle.trim()}
                   onClick={() => void handleSubmitPhotos()}
                   className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full text-xs font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90 disabled:opacity-40"
                 >

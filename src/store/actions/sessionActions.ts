@@ -34,13 +34,14 @@ import {
   isStageFileKind,
   loadStageFileIntoDoc,
   stageFileDefaultName,
+  stageFileNameFromInput,
   uniqueStageFileName,
   withoutStageSteps,
 } from '@/utils/stageFiles';
 import { isBranchSession, sessionBranchParentId } from '@/utils/sessionBranches';
 import { createEmptyMathBoard, normalizeMathBoard } from '@/utils/mathboard/spec';
 import { narrationBeatsFromFocus } from '@/utils/narration';
-import { sanitizeFileBaseName } from '@/utils/fileName';
+import { ensureMarkdownExtension, sanitizeFileBaseName } from '@/utils/fileName';
 import type { AcademyStore } from '../types';
 import type { StoreActionContext } from '../actionContext';
 
@@ -287,8 +288,12 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
         fileName = `笔记 ${n}.md`;
         n += 1;
       } while (existing.some((note) => note.fileName === fileName));
-    } else if (!/\.md$/i.test(fileName)) {
-      fileName = `${fileName}.md`;
+    } else {
+      const stem = sanitizeFileBaseName(fileName.replace(/\.md$/i, ''), {
+        fallback: '笔记',
+        maxLength: 120,
+      });
+      fileName = ensureMarkdownExtension(stem);
     }
     const noteId = `note-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     const note = {
@@ -317,6 +322,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       mobileSessionPane: 'stage',
       stepMode: false,
       chatDrawerOpen: false,
+      mainlineHallOpen: false,
       docUndoStack: [],
       docRedoStack: [],
     });
@@ -459,7 +465,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
     if (!options?.silent) get().showToast(`已切换到文件「${target.fileName}」`);
   },
 
-  createSessionFile: async (stage) => {
+  createSessionFile: async (stage, customFileName) => {
     const sid = get().activeSessionId;
     if (!sid) return;
     const before = get();
@@ -482,8 +488,11 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       ...Object.values(registryDoc.stageFileActiveNames ?? {}).filter(Boolean),
       ...(registryDoc.stageFiles ?? []).map((file) => file.fileName),
     ] as string[];
+    const requestedName = customFileName?.trim();
     const fileName = uniqueStageFileName(
-      stageFileDefaultName(title, registryDoc, stage),
+      requestedName
+        ? stageFileNameFromInput(requestedName, stage)
+        : stageFileDefaultName(title, registryDoc, stage),
       usedNames,
     );
     const displayTitle = fileName.replace(/\.[^.]+$/, '');
@@ -527,6 +536,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
     set({ doc: withWelcome });
     void api.saveDocument(withWelcome);
     set((s) => ({
+      mainlineHallOpen: false,
       chatItems: [
         ...s.chatItems,
         {
@@ -857,6 +867,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       streamingAssistantId: null,
       focusPose: 'idle',
       focusBubble: null,
+      mainlineHallOpen: false,
       focusBeats: [],
       lessonCompleted: false,
       lessonNextSuggestions: [],
@@ -1027,8 +1038,12 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
     const id = `sess-${isNote ? 'note' : isMindmap ? 'mindmap' : 'canvas'}-${Date.now().toString(36)}`;
     const now = new Date().toISOString();
     const count = (get().doc.sessions ?? []).length + 1;
+    const rawCustomTitle = customTitle?.trim().replace(
+      isNote ? /\.md$/i : isMindmap ? /\.mindmap$/i : /\.canvas$/i,
+      '',
+    ).trim();
     const title =
-      customTitle?.trim() ||
+      rawCustomTitle ||
       (isNote ? `Markdown 笔记 ${count}` : isMindmap ? `思维导图 ${count}` : `自由画布 ${count}`);
     const baseStage = createEmptySessionStageData(id, title);
     const noteId = `note-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;

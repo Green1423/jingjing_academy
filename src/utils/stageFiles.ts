@@ -92,6 +92,13 @@ export function stageFileDefaultName(
   return `${cleanStageFileName(stripped, meta.label)}${meta.ext}`;
 }
 
+/** Turn a filename explicitly entered by the learner into a safe stage filename. */
+export function stageFileNameFromInput(raw: string, kind: StageFileKind): string {
+  const meta = STAGE_FILE_META[kind];
+  const stripped = raw.trim().replace(/(\.canvas|\.mindmap|\.slides|\.flashcards|\.mathboard)$/i, '');
+  return `${cleanStageFileName(stripped, meta.label)}${meta.ext}`;
+}
+
 export function uniqueStageFileName(preferred: string, existing: Iterable<string>): string {
   const taken = new Set(existing);
   if (!taken.has(preferred)) return preferred;

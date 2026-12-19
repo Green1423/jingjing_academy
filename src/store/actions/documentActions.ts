@@ -116,7 +116,8 @@ export const createDocumentActions = ({ set, get }: StoreActionContext): Pick<
 
   closeMaterialViewer: () => set({ viewingMaterialId: null }),
 
-  openCreateModal: (tab = 'menu') => set({ createModalOpen: true, createModalTab: tab }),
+  openCreateModal: (tab = 'menu', scope = 'notebook') =>
+    set({ createModalOpen: true, createModalTab: tab, createModalScope: scope }),
 
   closeCreateModal: () => set({ createModalOpen: false }),
 

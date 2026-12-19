@@ -464,6 +464,10 @@ export interface SessionViewState {
   branchTitle?: string | null;
   branchTask?: string | null;
   branchCourseArrangement?: string | null;
+  /** Exact composed user prompt saved at delegation time; sent only when the learner explicitly enters this branch. */
+  branchInitialPrompt?: string | null;
+  /** Selective teaching skills requested at delegation time; applied only when production starts. */
+  branchSkills?: string[] | null;
   branchProduction?: 'queued' | 'running' | 'done' | 'error' | null;
   /**
    * Mainline-only links rendered immediately after the assistant message that

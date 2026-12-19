@@ -116,6 +116,7 @@ export const createInitialState = (): AcademyStoreState => ({
   viewingMaterialId: null,
   createModalOpen: false,
   createModalTab: 'menu',
+  createModalScope: 'notebook',
   docUndoStack: [],
   docRedoStack: [],
 

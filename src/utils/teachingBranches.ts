@@ -67,6 +67,8 @@ export function buildTeachingBranchSession(
       branchTitle: title,
       branchTask: payload.task,
       branchCourseArrangement: payload.courseArrangement,
+      branchInitialPrompt: payload.initialPrompt,
+      branchSkills: [...(payload.skills ?? [])],
       branchProduction: 'queued',
     },
     updatedAt: nowIso,
@@ -123,6 +125,35 @@ export function setTeachingBranchProduction(
           },
     ),
   };
+}
+
+/**
+ * Prompt persisted with a delegated task, used when production is started by
+ * the learner's explicit entry (possibly much later or after an app restart).
+ * Older queued branches created before branchInitialPrompt was stored still
+ * have everything needed to compose an equivalent full-arrangement prompt.
+ */
+export function teachingBranchInitialPrompt(
+  branch: Pick<StudySession, 'title' | 'viewState'> | null | undefined,
+): string | null {
+  if (!branch || branch.viewState?.branchKind !== 'teaching-task') return null;
+  const saved = branch.viewState?.branchInitialPrompt?.trim();
+  if (saved) return saved;
+  const title = branch.viewState?.branchTitle?.trim() || branch.title.trim() || '教学支线';
+  const task = branch.viewState?.branchTask?.trim();
+  const arrangement = branch.viewState?.branchCourseArrangement?.trim();
+  if (!task || !arrangement) return null;
+  return [
+    `【主线的支线教学任务】${title}`,
+    '',
+    '【课程安排】',
+    arrangement,
+    '',
+    '【本次具体教学任务（只做这一项）】',
+    task,
+    '',
+    '请直接完成这一项具体教学任务，不要再次委派，也不要把工作推回主线。',
+  ].join('\n');
 }
 
 /** Mainline links attached to one assistant message, in delegation order. */

@@ -155,6 +155,8 @@ export interface AcademyStore {
   viewingMaterialId: string | null;
   createModalOpen: boolean;
   createModalTab: 'menu' | 'canvas' | 'mindmap' | 'note' | 'math' | 'import' | 'photo';
+  /** notebook creates a new top-level study session; session adds a file inside the active session. */
+  createModalScope: 'notebook' | 'session';
   docUndoStack: CanvasDocument[];
   docRedoStack: CanvasDocument[];
 
@@ -258,7 +260,7 @@ moveMindmapNode: (nodeId: string, newParentId: string) => boolean;
    * Create a blank canvas / mindmap / math file in the CURRENT session.
    * Existing stage files of that kind are opened instead of overwritten.
    */
-  createSessionFile: (stage: 'canvas' | 'mindmap' | 'math') => Promise<void>;
+  createSessionFile: (stage: 'canvas' | 'mindmap' | 'math', fileName?: string) => Promise<void>;
   /** Switch to any stage-backed file by id, including archived same-type siblings. */
   switchSessionFile: (fileId: string, options?: { silent?: boolean; persist?: boolean }) => void;
   /** Replace the working math board spec (undoable, syncs session stageData). */
@@ -290,7 +292,10 @@ moveMindmapNode: (nodeId: string, newParentId: string) => boolean;
   fileId?: string | null;
   fileName?: string;
   }) => boolean;
-  openCreateModal: (tab?: 'menu' | 'canvas' | 'mindmap' | 'note' | 'math' | 'import' | 'photo') => void;
+  openCreateModal: (
+    tab?: 'menu' | 'canvas' | 'mindmap' | 'note' | 'math' | 'import' | 'photo',
+    scope?: 'notebook' | 'session',
+  ) => void;
   closeCreateModal: () => void;
   createNotesFromPhotos: (args: {
     title?: string;

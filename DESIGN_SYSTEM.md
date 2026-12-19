@@ -151,3 +151,15 @@
 - **文件归属与去重**：文件来自现有真实 session 数据，文件名保持不改写；已完成教学支线的独立产物在右上以 `来自支线「标题」` 小字注释，合法 owner 是支线时点击必须先进入 owner 再切文件，不能拷回主线。Step fork 继承的同 id 文件、未完成支线出生自带的空模板都不显示成新成果。不要给 `SessionArtifactsBar` 另存一套重复文件模型。
 - **支线卡**：教学与 Step 追问都在列表中；显示真实标题、任务/消息预览、类型、消息/产物摘要。教学状态优先读 `runningTurns[turnKey]` 再读 `branchProduction`：待制作 Clock3 / 制作中 Loader2 spin / 已完成 Check / 制作中断 CircleAlert；`data-branch-status` 用原 queued|running|done|error。点击卡进独立支线，TopBar「返回主线」对两类分支都回到该主线的大厅；无支线会话绝不出现大厅或入口。
 - **可访问锚点**：`mainline-hall`、`mainline-hall-chat/chat-body`、`mainline-hall-files`、`mainline-hall-branches`、`hall-file`（含 `data-file-owner/from-branch`）、`hall-branch`（含 `data-branch-kind/status`）、`mainline-hall-badge/open`。标题用 h2，区域带 aria-label，文件与支线都用真实 button、键盘可达，状态不只靠颜色。
+
+### 16.1 beta.1 补充：按需制作与大厅底部留白
+
+- **支线状态先诚实后行动**：委派结果只生成 `branchProduction='queued'` 的待制作卡/按钮，不显示「制作中」直到用户真的点「进入此分支」或大厅里的教学支线卡。不要用定时器、焦点、打开大厅或后台预热来提前发送首轮提示词。Step 追问不是教学制作队列，用户提交追问时本来就在进入/继续该会话，仍即时发送。
+- **Spinner 只跟真实工作**：点击某条 queued 教学支线后该卡变 `running`（Loader2 +「制作中」），未点击的兄弟卡继续 Clock3 +「待制作」。点已完成的支线只导航；error 保留 CircleAlert +「制作中断」与入口可查看，不自动重试。
+- **大厅没有 App 级底栏**：大厅可见时 App 不挂载全宽的 `TelemetryBar`（`data-testid=telemetry-bar`），圆角面板底部直接结束；InlineSessionChat composer 内的紧凑上下文信息是输入区的一部分，可保留。普通 canvas/math/slide 等舞台和无支线普通会话仍有原来的底栏；不要全局删除 `TelemetryBar` 或把它的样式破坏。
+
+### 16.2 beta.1 补充：统一新建文件入口与必填文件名
+
+- **一套对话框、两种归属**：`CreateResourceModal` + `createModalScope` 是所有手动新建文件入口的唯一 UI。`notebook` scope（Hub/Sidebar 的新建菜单）创建新的学习会话文件，仍展示导入资料/拍照转笔记；`session` scope（大厅「全部文件」的 `hall-new-file`、会话文件条 `session-new-{note,canvas,math,mindmap}`、空笔记 `note-empty-new-file`、画布插图弹窗的「新建数学画板」）把文件建在当前会话，不额外新建会话或支线，且菜单只显示四种可新建学习文件。不要在各按钮里直接调用 `createSessionFile`/`createSessionNote`/`createBlankCanvasSession`/`createMathBoardSession` 绕过命名。
+- **必填表单**：四个文件页签使用同一个可见标签「文件名 *」（`label[for=create-resource-name]`）、同一 `input#create-resource-name[data-testid=create-resource-name][required][aria-required=true]` 与说明「必填…未写扩展名会自动补全」。空或纯空白时提交按钮 `disabled`，Enter 不提交；不静默回退到「自由画布 N / 笔记 N」默认名。提交按钮 `create-resource-submit-{canvas,mindmap,note,math}`。拍照转笔记的 `create-photo-name` 同样必填且无照片或无文件名不能提交。
+- **文件名规范化与导航**：输入可带或不带扩展名，动作层统一 `stageFileNameFromInput` / `ensureMarkdownExtension`，不重复扩展、清理非法字符、保留用户可读文件名；同会话同名 stage 文件由 `uniqueStageFileName` 加安全序号。创建成功后关闭对话框并像打开文件一样进入新文件（大厅创建会离开 hall 显示新舞台，普通舞台保留底栏）；大厅右上面板头部新建按钮为 M3 secondary-container 小圆角 pill，`text-jj-10-5`，与标题块不挤压、可换行；失败（如无活动会话）不虚报成功。创建空白文件不自动呼出模型、不切换支线制作状态。

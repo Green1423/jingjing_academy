@@ -16,6 +16,7 @@ import {
   Loader2,
   MessageSquare,
   MessagesSquare,
+  Plus,
   Presentation,
 } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
@@ -99,6 +100,8 @@ export const MainlineHall: React.FC<MainlineHallProps> = ({ chatPane }) => {
     isRunning,
     isThinking,
     openSession,
+    enterTeachingBranch,
+    openCreateModal,
     setMainlineHallOpen,
   } = useAcademyStore(
     useShallow((state) => ({
@@ -108,6 +111,8 @@ export const MainlineHall: React.FC<MainlineHallProps> = ({ chatPane }) => {
       isRunning: state.isRunning,
       isThinking: state.isThinking,
       openSession: state.openSession,
+      enterTeachingBranch: state.enterTeachingBranch,
+      openCreateModal: state.openCreateModal,
       setMainlineHallOpen: state.setMainlineHallOpen,
     })),
   );
@@ -147,6 +152,13 @@ export const MainlineHall: React.FC<MainlineHallProps> = ({ chatPane }) => {
   };
 
   const enterBranch = async (branchId: string) => {
+    const branch = (doc.sessions ?? []).find((session) => session.id === branchId);
+    if (branch && sessionBranchKind(branch) === 'teaching-task') {
+      // Explicitly opening a delegated branch is the user's instruction to
+      // begin its production. Merely seeing its card in the hall never starts it.
+      await enterTeachingBranch(branchId);
+      return;
+    }
     await openSession(branchId, { preserveChrome: true });
   };
 
@@ -219,6 +231,16 @@ export const MainlineHall: React.FC<MainlineHallProps> = ({ chatPane }) => {
                       : '本会话的全部学习文件，点击打开'}
                 </p>
               </div>
+              <button
+                type="button"
+                data-testid="hall-new-file"
+                onClick={() => openCreateModal('menu', 'session')}
+                title="新建文件（需要填写文件名）"
+                className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--md-sys-color-secondary-container)] px-2.5 py-1.5 text-jj-10-5 font-medium text-[var(--md-sys-color-on-secondary-container)] transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--md-sys-color-primary)]/55"
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>新建文件</span>
+              </button>
             </header>
             {files.length === 0 ? (
               <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 px-6 py-5 text-center">

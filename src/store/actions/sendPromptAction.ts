@@ -54,7 +54,6 @@ import { stageToTeachingMode } from '@/utils/sessionArtifacts';
 import {
   appendTeachingBranchLink,
   buildTeachingBranchSession,
-  setTeachingBranchProduction,
   type TeachingBranchCreatedPayload,
 } from '@/utils/teachingBranches';
 import type { AcademyStore } from '../types';
@@ -442,71 +441,6 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
       return;
     }
 
-    // Mainline → teaching-branch delegations emitted during THIS turn. The
-    // branch sessions are materialized immediately (so their entry buttons are
-    // persisted on the assistant message), then produced sequentially after
-    // this mainline turn finishes.
-    const pendingTeachingBranches: Array<{
-      sessionId: string;
-      initialPrompt: string;
-      teachingMode: TeachingBranchCreatedPayload['teachingMode'];
-      skills: string[];
-    }> = [];
-    const launchDelegatedBranches = async () => {
-      try {
-        if (get().doc.id !== originNotebookId) return;
-        const originalMode = get().config.teachingMode;
-        const originalSkills = get().config.selectiveSkills;
-        await api.saveDocument(get().doc);
-        for (const task of pendingTeachingBranches) {
-          if (get().doc.id !== originNotebookId) break;
-          const live = get();
-          const branch = (live.doc.sessions ?? []).find(
-            (session) => session.id === task.sessionId && session.viewState?.branchKind === 'teaching-task',
-          );
-          if (!branch || branch.viewState?.branchProduction !== 'queued') continue;
-          set((state) =>
-            state.doc.id === originNotebookId
-              ? { doc: setTeachingBranchProduction(state.doc, task.sessionId, 'running') }
-              : {},
-          );
-          await api.saveDocument(get().doc);
-          if (task.skills.length > 0 || task.teachingMode !== get().config.teachingMode || (get().config.selectiveSkills ?? []).length > 0) {
-            await get().updateConfigPartial({
-              teachingMode: task.teachingMode,
-              selectiveSkills: task.skills,
-            });
-          }
-          // Background branch turn: the user stays in the mainline (or any
-          // other session) and its entry button shows the live running state.
-          await get().sendPrompt(task.initialPrompt, false, null, undefined, undefined, false, task.sessionId);
-          if (
-            get().doc.id === originNotebookId &&
-            get().activeSessionId !== task.sessionId
-          ) {
-            await get().updateConfigPartial({
-              teachingMode: originalMode,
-              selectiveSkills: originalSkills ?? [],
-            });
-          }
-          if (get().doc.id === originNotebookId) {
-            const finished = (get().doc.sessions ?? []).find((session) => session.id === task.sessionId);
-            const reply = [...(finished?.messages ?? [])].reverse().find((message) => message.role === 'assistant');
-            const failed = Boolean(reply?.isError) || Boolean(reply?.text?.startsWith('⚠️')) || !reply;
-            set((state) =>
-              state.doc.id === originNotebookId
-                ? { doc: setTeachingBranchProduction(state.doc, task.sessionId, failed ? 'error' : 'done') }
-                : {},
-            );
-            await api.saveDocument(get().doc);
-          }
-        }
-      } catch (error) {
-        console.warn('[teaching-branch] production failed:', error);
-        get().showToast(`支线制作未能完成：${String(error)}`);
-      }
-    };
-
     let thinkingStartedAt: number | null = null;
     let thinkingFinalized = false;
     const finalizeThinkingIfNeeded = () => {
@@ -728,18 +662,12 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
             const eff = ev.effect;
             if (eff.kind === 'teaching-branch-created') {
               const payload: TeachingBranchCreatedPayload = eff;
-              if (originSessionId && !pendingTeachingBranches.some((item) => item.sessionId === payload.sessionId)) {
+              if (originSessionId) {
                 const parentAtReceipt = (get().doc.sessions ?? []).find(
                   (session) => session.id === originSessionId,
                 );
                 // Only a mainline can delegate; never materialize a nested branch.
                 if (parentAtReceipt && !parentAtReceipt.viewState?.branchParentSessionId) {
-                  pendingTeachingBranches.push({
-                    sessionId: payload.sessionId,
-                    initialPrompt: payload.initialPrompt,
-                    teachingMode: payload.teachingMode,
-                    skills: payload.skills ?? [],
-                  });
                   set((s) => {
                     if (s.doc.id !== originNotebookId || !originSessionId) return {};
                     const link = {
@@ -1466,9 +1394,6 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
           requireStepCommit: guardStepCommit,
         },
       );
-      if (!turnFailed && pendingTeachingBranches.length > 0) {
-        void launchDelegatedBranches();
-      }
       if (turnFailed && !retryOffered) offerSendRetry();
     } catch (err) {
       finalizeThinkingIfNeeded();

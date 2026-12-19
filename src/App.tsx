@@ -15,6 +15,7 @@ import { SocraticQuestionModal } from '@/components/SocraticQuestionModal';
 import { AppContextMenu } from '@/components/AppContextMenu';
 import { RetryBanner } from '@/components/RetryBanner';
 import { usePresence } from '@/utils/motion';
+import { isMainlineWithBranches } from '@/utils/mainlineHall';
 
 const MaterialViewerModal = lazy(() =>
   import('@/components/MaterialViewerModal').then((m) => ({ default: m.MaterialViewerModal })),
@@ -28,6 +29,7 @@ export const App: React.FC = () => {
     bootstrap,
     viewMode,
     activeSessionId,
+    mainlineHallOpen,
     doc,
     toastMessage,
     dueSchedule,
@@ -62,7 +64,13 @@ export const App: React.FC = () => {
     viewMode === 'session'
       ? (doc.sessions ?? []).find((s) => s.id === activeSessionId) ?? null
       : null;
-  const stageActive = Boolean(activeSession && activeSession.activeStage !== 'none');
+  const hallVisible =
+    viewMode === 'session' &&
+    Boolean(mainlineHallOpen) &&
+    Boolean(activeSession && isMainlineWithBranches(doc, activeSession.id));
+  // The hall is a three-pane workspace of its own. Its bottom edge ends at the
+  // panels/composer; never append the full-width stage telemetry strip there.
+  const stageActive = Boolean(activeSession && activeSession.activeStage !== 'none') && !hallVisible;
 
   return (
     <div className="w-full h-[100dvh] flex overflow-hidden bg-[var(--md-sys-color-surface)] text-[var(--md-sys-color-on-surface)]">

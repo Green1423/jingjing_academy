@@ -28,15 +28,16 @@ export const createMathBoardActions = ({ set, get }: StoreActionContext): Pick<
   | 'insertMathBoardReferenceIntoCurrentSession'
 > => ({
   createMathBoardSession: async (customTitle) => {
+    const requestedTitle = customTitle?.trim().replace(/\.mathboard$/i, '').trim();
     if (get().notebooks.length === 0 || get().doc.id === '__empty__') {
-      await get().createNewNotebook(customTitle?.trim() || '数学画板');
+      await get().createNewNotebook(requestedTitle || '数学画板');
     }
     const prevSid = get().activeSessionId;
     const baseDoc = prevSid ? syncWorkingStageIntoSession(get().doc, prevSid) : get().doc;
     const id = `sess-math-${Date.now().toString(36)}`;
     const now = new Date().toISOString();
     const count = (baseDoc.sessions ?? []).length + 1;
-    const title = customTitle?.trim() || `数学画板 ${count}`;
+    const title = requestedTitle || `数学画板 ${count}`;
     const stageData: SessionStageData = {
       ...createEmptySessionStageData(id, title),
       mathBoard: createEmptyMathBoard(title),
