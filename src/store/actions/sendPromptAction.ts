@@ -757,7 +757,13 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                         sessions: [...(nextDoc.sessions ?? []), branch],
                       };
                     }
-                    return { doc: nextDoc };
+                    return {
+                      doc: nextDoc,
+                      // A mainline view that just acquired its first branch
+                      // becomes the overview in place; background branch runs
+                      // target a child and never trigger this branch of code.
+                      ...(s.activeSessionId === originSessionId ? { mainlineHallOpen: true } : {}),
+                    };
                   });
                 }
               }

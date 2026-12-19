@@ -1,12 +1,60 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：2.0.0-alpha.7（package.json / src/constants/version.ts / tauri.conf.json / Cargo workspace / Cargo.lock / Android versionName 2.0.0-alpha.7 / versionCode 2000007 一致；最新 §56：侧栏标题不可选、数学画板等距方格/默认收起/标签 LaTeX/代数区右键/紧凑滑块、画布 AI 强制连线）
-> 生成日期：2026-12-15；最近更新：2026-12-19（§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4 数学图像插入与语义动作边界；§52 alpha.3 完成态继续延伸；§51 alpha.1 动效与多文件；§50 及以下保留历史基线）
+> 当前版本：2.0.0-alpha.8（package.json / src/constants/version.ts / tauri.conf.json / Cargo workspace / Cargo.lock / Android versionName 2.0.0-alpha.8 / versionCode 2000008 一致；最新 §57：有支线的会话进入即为主线大厅，左主线实时对话、右上全部文件、右下全部支线）
+> 生成日期：2026-12-15；最近更新：2026-12-19（§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4 数学图像插入与语义边界；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
 > 依据：源码通读 + 实际构建/自动化 + 本机 Pad 安装调试；旧版本限制为历史记录，当前端到端范围以各版本最新节为准。
 >
 > 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11–§30 与附录 B 为准。
+
+## 57. 2.0.0-alpha.8：主线大厅（2026-12-19）
+
+### 57.1 入口、状态和返回
+
+- **存在条件**：`src/utils/mainlineHall.ts` 的 `isMainlineWithBranches(doc,id)` 只对主会话本身（`!isBranchSession`）且 `branchesForMainline` 至少有一个直接子支线为真；子支线按 `viewState.branchParentSessionId===mainline.id` 收集，含 `teaching-task` 与 `step-followup`（旧无 kind 也由 `sessionBranchKind` 兼容）。没有支线的会话不显示大厅，也不显示大厅入口。
+- **Store 状态**：`AcademyStoreState.mainlineHallOpen:boolean`（初值 false）及 `setMainlineHallOpen`。`openSession` 根据目标 `sess` 与 flushed sessions 计算 `targetHasHall` 并写入；每次进入有支线的主线都是 true（包括从支线/文件返回），进入任何支线都是 false。`sendPromptAction` 收到主线合法的 `teaching-branch-created` 并物化分支后，如果当前活跃仍是该主线，就同时置 true，首个支线出现即就地进入大厅。该字段是瞬态导航，不写 canvas/viewState；渲染还同时要求 `isMainlineWithBranches(doc,activeSessionId)`，所以最后一条支线消失后旧标记不会造成空大厅。
+- **TopBar**：`hallAvailable && mainlineHallOpen` 时显示 `mainline-hall-badge`「主线大厅」，并隐藏舞台标签、Step 讲解/退出与对话抽屉按钮；离开大厅打开具体文件后 `hallAvailable && !hallVisible` 显示 `mainline-hall-open`「主线大厅」按钮，`setMainlineHallOpen(true)` 返回。主会话即使之前记着 activeStage=canvas，在 hall 可见时也由 SessionView 优先渲染大厅。`teaching-branch-back`「返回主线」现在对任何 `isBranchSession`（教学/Step）都显示，调用 `openSession(parent,{preserveChrome:true})`，父主线有该支线所以默认回大厅。TopBar 的后台模型/思考强度控件仍在。
+
+### 57.2 布局与左侧真实主线对话
+
+- `src/components/MainlineHall.tsx`：`SessionView` 在 `isMainlineWithBranches && mainlineHallOpen` 时提前返回 `<MainlineHall chatPane={<InlineSessionChat key=activeSessionId activeStage="none" hall />} />`，因此不挂载 Canvas/Math 等舞台或 StepAutoController，也不会同时跑普通 StageFooter。普通无支线路径原封不动。
+- 桌面 `lg` 起 `grid-cols-[minmax(0,1.38fr)_minmax(310px,0.92fr)]`、1440 实测左679px右453px；右侧 `grid-rows-[minmax(180px,0.92fr) minmax(230px,1.08fr)]` 上文件、下支线。1280×800（Pad横屏CSS尺寸）左583px右389px，仍三栏无横向溢出；窄屏 `grid-cols-1`、根可纵向滚动、inner min-height680、左 min-height460，左右不重叠。
+- `InlineSessionChat` 新增可选 `hall` 属性：大厅里强制按主线普通对话发送 `sendPrompt`（即使之前 stepMode/activeStepIndex 有值，也不会把输入误送到 Step 追问），不渲染 StepBranchSwitcher 与重复的 SessionArtifactsBar。输入框、发送/停止、重试、附件、消息复制/朗读、TeachingBranchLinks 全是现有真实组件；composer placeholder 为「继续与主线讨论课程安排、教学任务或下一步…」。空主线大厅有专用引导。主会话的 id 不变，不复制消息到新状态。
+- 左 panel `data-testid=mainline-hall-chat`、聊天体 `mainline-hall-chat-body`；右侧 `mainline-hall-files` / `mainline-hall-branches`。标题区用 M3 primary/secondary/tertiary-container 图标底座，font-jj/语义 token，不新增颜色/字体字面量。
+
+### 57.3 右上全部文件、来源和打开语义
+
+- `collectHallFiles(mainline,branches,examPapers)` 复用 `collectSessionArtifacts` 收集主线所有已存在/归档文件、notes、examPapers（sourceSessionId=主线），再追加支线文件并赋 `ownerSessionId/ownerTitle/fromBranch`。主线的 stage 当前/归档、数学板、导图、Slide、词卡、多笔记、试卷全部保留真实文件名与类型。
+- **不污染与去重**：先以主线的 `ownerSessionId` 保留原件；Step 追问分支会深拷贝父 stageData，使用同一 fileId/noteId/paperId，因此按真实文件 id 以及主线原始注册表（active ids、archived stageFiles、notes、exam papers）跳过继承副本，只把支线真正新 id 的文件作为 `来自支线「…」` 展示。教学支线只有 `branchProduction==='done'` 才展示其产物；出生时带有的目标舞台空白模板（queued/running/error 早期）不列为成果，避免假文件。测试 fixture 中 done 分支新增 `分支成果-函数概念.canvas` 进入列表；error 分支的默认幻灯片模板未进入。
+- 文件行 `data-testid=hall-file`、`data-file-key/kind/name/owner/from-branch`；计数 `hall-file-count`。点击 `openFile`：先置 hall false；若 owner 不是当前主线，先 `await openSession(owner,{preserveChrome:true})` 再检查仍同 notebook/owner；exam→`openExamBank(paperId)`；note→`selectSessionNote(noteId)` 后 `switchSessionArtifact('note')`；stage 文件→`switchSessionFile(fileId)`（无 id 才回退 switchSessionArtifact）。实测主线笔记按 activeNoteId 打开、归档 canvas 精确换入并自动归档旧 active、由 done 支线拥有的 canvas 在切到该支线后打开，主线的 activeCanvas 仍保持原文件。
+
+### 57.4 右下全部支线
+
+- 卡片 `data-testid=hall-branch`、`data-branch-session-id/kind/status`；顺序沿用 `doc.sessions` 创建顺序。教学支线显示 `教学支线`、标题（`viewState.branchTitle || title`）、`viewState.branchTask`；Step 支线显示 `Step 追问`、`branchParentStepIndex` 与本人最后一条非工具消息的纯文本预览。底部显示消息数（不含 tool）与该分支拥有的文件数。
+- 教学状态由 `runningTurns[sessionTurnKey(doc.id,branch.id)]` 优先覆盖 `viewState.branchProduction`，映射「待制作/制作中/已完成/制作中断」并用 Clock3/Loader2/Check/CircleAlert + primary/mastery/error 语义色；`data-branch-status` 为 queued/running/done/error。Step 分支不伪造制作状态。支线标题/任务/消息都来自真实 StudySession，后台 runner 更新由 store 驱动实时刷新。
+- 点击任意卡直接 `openSession(branchId,{preserveChrome:true})`；不调用仅接受 teaching 的 `enterTeachingBranch`。进入后大厅卸载，显示该支线自己的真实页面；TopBar 返回该主线，`openSession` 重新置 hall true。alpha.6 的左消息分支按钮仍保留并走 `enterTeachingBranch`→openSession，同样默认 hall false/返回 true。
+
+### 57.5 版本、验证与产物
+
+- 前端最终 `pnpm build` exit0（33.01s wall，Vite 26.45s；正常大 chunk 提示）。Rust 最终全量 **182 passed, 0 failed, 2 ignored, 0 warnings**（alpha.8 未改 Rust 行为，日志 `.tmp/test-200a8-full-final.log`）。
+- 新浏览器验收 `.tmp/feedback-200a8-hall.mjs` → **PASS alpha.8 mainline hall acceptance**（exit0，输出 `.tmp/feedback-200a8-hall.out.txt`，截图 `.tmp/feedback-200a8-hall.png`、`.tmp/feedback-200a8-hall-pad-width.png`）：真实 store `openSession` 进入带支线且 activeStage 曾经是 canvas 的主线默认 hall=true；左侧679×784px、右上453×353、右下453×415，右两区同x/宽、上文件下支线；左 pane 有真实 teaching-branch-links 和主线旧消息，不含支线成果；在大厅输入「主线，请继续安排下一次复习。」press Enter 后 mock `run_agent_turn` 只对 `sess-main-a8` 调用1次、messages 2→4、真实回应显示在左 pane、hall 仍开、3条分支不变，表明不是只读或把支线串入主线。文件8项精确名称/类型/owner/fromBranch（包括两份归档文件与支线成果，无 errored模板）；三支线 done/error/step 精确状态与预览/1个文件/消息数。逐项点击：笔记→hall=false active main stage note activeNote note-b→TopBar mainline-hall-open 回 hall；归档 canvas→active fileId sf-a8-old-canvas且原 sf-a8-main-canvas 入归档→回 hall；分支成果→active=br-a8-done、其 active fileId 为 sf-a8-branch-canvas、主线仍保持原 active canvas→返回 hall。依次点 error/Step 卡进入各自 id、hall=false、TopBar 返回后 active main hall=true；新增无支线 solo 会话 openSession 后 hall=false且无 hall-open按钮，普通页保持。1280×800 Pad宽仍左583×684、右上389×307、右下389×361且无横向溢出。
+- alpha.6 回归：`.tmp/feedback-200a6-branches.mjs` 端口改1475运行 `.tmp/feedback-200a6-regress-a8.mjs` exit0；主/两后台支线消息、状态、真实进入分支与返回主线仍通过，新大厅左 pane 保留全部主线和按钮。alpha.7 回归：`.tmp/feedback-200a7-ui.mjs` exit0，标题不可选/KaTeX/网格/菜单/紧凑滑块/3D默认收起全部通过。
+- 版本统一 `2.0.0-alpha.8` / Android `versionCode=2000008`。
+- **最终验证记录**：版本统一 `2.0.0-alpha.8` / Android `2000008`；Cargo `crate-type` 最终 `["rlib"]`。`pnpm exec tsc --noEmit` exit0；最终 `pnpm build` exit0（33.01s wall，Vite built 26.45s；仅既有大 chunk 提示）。Rust 最终 `cargo +stable-x86_64-pc-windows-gnu test --workspace --locked` exit0，日志 `.tmp/test-200a8-full-final.log`，**182 passed / 0 failed / 2 ignored / 0 warnings**（alpha.8 仅前端/store，无 Rust 行为改动）。浏览器主验收 `.tmp/feedback-200a8-hall.mjs` exit0 **PASS alpha.8 mainline hall acceptance**，输出 `.tmp/feedback-200a8-hall.out.txt`、截图 `.tmp/feedback-200a8-hall.png` / `.tmp/feedback-200a8-hall-pad-width.png`：1440 三区几何、左真实输入→mock `run_agent_turn` 主线调用1次/messages 2→4/回复显示/仍在大厅；全部8文件含归档、2笔记、paper、支线产物，无errored空模板；3分支 done/error/step 精确状态/预览/1个支线文件；notes、归档 canvas、支线 owned canvas 打开语义；两类分支卡进入与 TopBar 返回；无支线 solo 不显示 hall/入口；1280×800 Pad宽三区无横溢。回归 `.tmp/feedback-200a6-regress-a8.mjs` 与 `.tmp/feedback-200a7-ui.mjs` 均 exit0（alpha.6 主支线真实发送/后台制作/进入返回；alpha.7 标题不可选/网格/TeX/代数菜单/紧凑滑块/3D折叠）。
+- **六项最终重建产物**（`release/` 忽略；`.tmp/manifest-200a8.py` 写 `release/SHA256SUMS-2.0.0-alpha.8.txt`）：
+
+| 平台/包 | 大小 bytes | SHA-256 |
+| --- | ---: | --- |
+| Windows x64 portable ZIP | 19,969,235 | `00e2cd279dbaba44833cae1e272f67d957276e339e59801a32cbbf96d7c0d162` |
+| Windows ARM64 portable ZIP | 15,699,280 | `bcd2bf272bfbf6c1b7bd9d7af2daaaed7d3e8dab2d63fad40329ca45d84613dc` |
+| Linux amd64 DEB | 18,691,584 | `9f27df257535070e183542bb72d284f6aeede8f4484983c8bde7b7ae5f57890b` |
+| Linux x86_64 RPM | 18,696,574 | `dcf71a5acae130632ca264569d16e6faee905955dcd8a6d373a951dd03c81da8` |
+| Linux arm64 DEB | 18,903,828 | `715082c1bc9e5e6954489d2c316363c510d45ca83dd0e3dc8ad3235ec7731f42` |
+| Android arm64 release APK | 85,526,778 | `dacf684f4739cd9fca46ee4a9ddc8ee30a098cd7b31e448fadb054505654187b` |
+
+- **构建证据**：测试完成后先删除被忽略的生成缓存 `src-tauri\target\debug` 释放约17GB；D盘可用约20GB后构建。Windows x64 first attempt因未设 TEMP命中 `ring` custom build `Permission denied`；设置 `TEMP/TMP=D:\projects\jingjing_academy\.tmp` 重跑 exit0 Finished release 2m26s → `.tmp/stage-win-200a8-x64.py` / `.tmp/package-win-200a8-x64.py`：exe51,308,828B、WebView2Loader160,880B、说明2,334B、zip19,969,235B testzip None，说明开头确认alpha.8主线大厅。Windows ARM64同样设 TEMP/TMP并用 `CARGO_TARGET_DIR=C:\jj-build-target`、PATH `arm-bin-shim;<原PATH>;llvm-mingw\bin` → Finished release1m03s → `.tmp/stage-package-win-200a8-arm64.py`：exe34,286,592B、dll146,536B、说明2,342B、zip15,699,280B testzip None，ARM64说明标题正确。WSL同步最终源码并先构建 arm64（source env，target aarch64-unknown-linux-gnu，bundles deb，config tauri.linux-build.json）Finished release50.61s，18.03MiB；切 amd64 dev库（libwebkit2gtk-4.1-dev:amd64/libsoup-3.0-dev:amd64）再 `env -u PKG_CONFIG... pnpm tauri build --bundles deb,rpm --config tauri.linux-build.json` 成功，17.83MiB两包；分别复制主机。`dpkg-deb -f`：amd64/arm64均 Package jingjing-academy Version2.0.0-alpha.8；`rpm -qip`：Version2.0.0~alpha.8 Release1 x86_64。Android `.tmp/build-android-200a8.ps1` 临时 staticlib/cdylib/rlib → Gradle release完成 → 复制 `release\鲸鲸大学堂_2.0.0-alpha.8_arm64.apk`并还原 `["rlib"]`，wrapper由既有Gradle daemon保留，确认产物后终止。APK校验 `.tmp/verify-apk-200a8.py`：testzip None、entries697、libjingjing_academy_lib.so82,892,016B、ELF machine183、rustpython markers true；apksigner exit0，release DN `CN=Jingjing Academy, OU=Release...`，cert SHA-256 `09609720be96ff6a3a994dc6a7e5c3978d322f3dd293a635feeddd00c1828c75`；aapt2 dump badging exit0：versionName2.0.0-alpha.8、versionCode2000008、native-code arm64-v8a。日志 `.tmp/build-win-x64-200a8.log`、`.tmp/build-win-arm64-200a8.log`、`.tmp/build-linux-x64-200a8.log`、`.tmp/wsl-200a8-linux-arm64.log`、`.tmp/android-build-200a8.log`、`.tmp/verify-apk-200a8.out.txt`、`.tmp/apksigner-200a8.txt`、`.tmp/aapt2-200a8.txt`。
+- **Pad 实机通过（真实模型端到端产出支线与成果，Pad停在主线大厅）**：`adb -s 407a2949 install -r release\鲸鲸大学堂_2.0.0-alpha.8_arm64.apk` exit0 Success；dumpsys versionName **2.0.0-alpha.8** / versionCode **2000008** / lastUpdateTime **2026-12-19 13:09:40**；启动Hub `.tmp/pad-200a8-hub.png`。先打开原有只有主线无支线的数学会话：`.tmp/pad-200a8-branchless.png` 仍是正常数学画板且保留 alpha.7 的收起代数轨道、KaTeX标签与方格，证明无支线不误入大厅。随后在测试笔记本「测试」的既有学习会话的对话抽屉里用真实键盘输入并发送英文多任务请求：「Please create two independent teaching tasks and delegate each to its own new learning branch using delegate_teaching_task. Task 1: create a Canvas lesson on eigenvalues. Task 2: create a Markdown note with eigenvalue formulas. Start them now.」首次中文输入法产生乱码时用 Ctrl+A/Delete清空并把Gboard切到英文重新输入，截图 `.tmp/pad-200a8-typed2.png` 确认发送文本正确；无 mock、无脚本注入，使用 Pad 上已连接的真实 DeepSeek V4.1 Flash / opencode-go 模型。`.tmp/pad-200a8-live1.png` 为运行中的真实思考；真实模型调用委派工具，主会话消息显示分工说明、两条 TeachingBranchLinks 与状态，`.tmp/pad-200a8-hall-live.png` 为返回主线后 alpha.8 **真实主线大厅**：左列完整主线回复与两条真实「进入此分支」按钮（当时第一支线制作中、第二待制作），右上「全部文件 2」为原有主线的 canvas、mathboard；右下「全部支线 2」，第一张教学支线「特征值几何直觉互动讲义」制作中/第二张「特征值公式速查笔记」待制作，卡片显示真实任务。等待后台制作推进，`.tmp/pad-200a8-hall-live2.png` 左下已是第一支线**已完成**、第二制作中，右上「全部文件 3」实时新增 `特征值几何直觉互动讲义.canvas`，下方标注「来自支线『特征值几何直觉互动讲义』」，主线链接状态也同步已完成。最终 `.tmp/pad-200a8-hall-live4.png`（13:16）两条支线均**已完成**，右上「全部文件 4」包含两条支线实际产出的 `特征值几何直觉互动讲义.canvas` 与 `特征值公式速查笔记.md`（可滚动列表），主线和支线状态实时一致；该真实请求只在测试笔记本「测试」产生两条教学支线/产物及对话记录，便于下次进入直接复验大厅。最终 validation 文本 `.tmp/final-validation-200a8.txt`。
 
 ## 56. 2.0.0-alpha.7：触屏数学画板与画布知识网络连线（2026-12-19）
 

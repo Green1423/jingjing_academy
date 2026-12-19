@@ -22,7 +22,8 @@ import * as Popover from '@radix-ui/react-popover';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { InlineMath } from '@/components/MathMarkdown';
 import type { StageKind } from '@/types/models';
-import { isTeachingBranchSession, sessionBranchParentId } from '@/utils/sessionBranches';
+import { isBranchSession, sessionBranchParentId } from '@/utils/sessionBranches';
+import { isMainlineWithBranches } from '@/utils/mainlineHall';
 import {
   cleanModelDisplayName,
   EffortPickerPopover,
@@ -75,6 +76,8 @@ export const TopBar: React.FC = () => {
     telemetry,
     renameSession,
     openSession,
+    mainlineHallOpen,
+    setMainlineHallOpen,
   } = useAcademyStore();
 
   const [renamingTitle, setRenamingTitle] = useState(false);
@@ -85,14 +88,16 @@ export const TopBar: React.FC = () => {
       ? (doc.sessions ?? []).find((s) => s.id === activeSessionId) ?? null
       : null;
   const activeStage: StageKind = activeSession?.activeStage ?? 'none';
-  const teachingBranchParentId =
-    activeSession && isTeachingBranchSession(activeSession)
+  const branchParentId =
+    activeSession && isBranchSession(activeSession)
       ? sessionBranchParentId(activeSession)
       : null;
-  const teachingBranchParent = teachingBranchParentId
-    ? (doc.sessions ?? []).find((session) => session.id === teachingBranchParentId) ?? null
+  const branchParent = branchParentId
+    ? (doc.sessions ?? []).find((session) => session.id === branchParentId) ?? null
     : null;
   const isStepFollowupMode = stepMode && activeStepIndex > 0;
+  const hallAvailable = Boolean(activeSession && isMainlineWithBranches(doc, activeSession.id));
+  const hallVisible = hallAvailable && mainlineHallOpen;
   const drawerToggleLabel = chatDrawerOpen
     ? isStepFollowupMode
       ? `收起 Step ${Math.max(1, activeStepIndex)} · 追问`
@@ -192,12 +197,12 @@ export const TopBar: React.FC = () => {
               </div>
             )}
 
-            {teachingBranchParent && (
+            {branchParent && (
               <button
                 type="button"
                 data-testid="teaching-branch-back"
-                onClick={() => void openSession(teachingBranchParent.id, { preserveChrome: true })}
-                title={`返回主线「${teachingBranchParent.title}」`}
+                onClick={() => void openSession(branchParent.id, { preserveChrome: true })}
+                title={`返回主线大厅「${branchParent.title}」`}
                 className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[var(--md-sys-color-tertiary)]/35 bg-[var(--md-sys-color-tertiary-container)]/55 px-2.5 py-1 text-jj-11 font-medium text-[var(--md-sys-color-on-tertiary-container)] transition-colors hover:bg-[var(--md-sys-color-tertiary-container)]"
               >
                 <GitFork className="h-3 w-3" aria-hidden="true" />
@@ -205,7 +210,30 @@ export const TopBar: React.FC = () => {
               </button>
             )}
 
-            {activeStage !== 'none' && !stepMode && (
+            {hallVisible && (
+              <span
+                data-testid="mainline-hall-badge"
+                className="hidden sm:inline-flex shrink-0 items-center gap-1 rounded-full border border-[var(--md-sys-color-tertiary)]/35 bg-[var(--md-sys-color-tertiary-container)]/60 px-2.5 py-1 text-jj-11 font-medium text-[var(--md-sys-color-on-tertiary-container)]"
+              >
+                <LayoutGrid className="h-3 w-3" aria-hidden="true" />
+                <span>主线大厅</span>
+              </span>
+            )}
+
+            {hallAvailable && !hallVisible && (
+              <button
+                type="button"
+                data-testid="mainline-hall-open"
+                onClick={() => setMainlineHallOpen(true)}
+                title="回到主线大厅：主线对话、全部文件与全部支线"
+                className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[var(--md-sys-color-tertiary)]/35 bg-[var(--md-sys-color-tertiary-container)]/50 px-2.5 py-1 text-jj-11 font-medium text-[var(--md-sys-color-on-tertiary-container)] transition-colors hover:bg-[var(--md-sys-color-tertiary-container)]"
+              >
+                <LayoutGrid className="h-3 w-3" aria-hidden="true" />
+                <span>主线大厅</span>
+              </button>
+            )}
+
+            {activeStage !== 'none' && !stepMode && !hallVisible && (
               <span className="hidden md:inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-jj-11 font-medium bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] shrink-0">
                 {activeStage === 'canvas' && <LayoutGrid className="w-3 h-3" />}
                 {activeStage === 'mindmap' && <GitFork className="w-3 h-3" />}
@@ -218,7 +246,7 @@ export const TopBar: React.FC = () => {
               </span>
             )}
 
-            {stepMode &&
+            {stepMode && !hallVisible &&
               (lessonCompleted && !lessonNarrationPending && activeStepIndex >= doc.steps.length ? (
                 <span className="hidden sm:inline-flex px-2.5 py-1 rounded-full text-xs font-medium bg-[var(--md-sys-color-mastery-container)] text-[var(--md-sys-color-mastery)] border border-[var(--md-sys-color-mastery)]/35 whitespace-nowrap items-center gap-1.5 shrink-0">
                   <Check className="w-3.5 h-3.5" />
@@ -389,7 +417,7 @@ export const TopBar: React.FC = () => {
         </div>
 
         {/* Step 讲解 button */}
-        {viewMode === 'session' && activeStage !== 'none' && activeStage !== 'note' &&
+        {viewMode === 'session' && !hallVisible && activeStage !== 'none' && activeStage !== 'note' &&
           (stepMode ? (
             <button
               type="button"
@@ -415,7 +443,7 @@ export const TopBar: React.FC = () => {
           ))}
 
         {/* 对话抽屉 Toggle */}
-        {viewMode === 'session' && activeStage !== 'none' && (
+        {viewMode === 'session' && !hallVisible && activeStage !== 'none' && (
           <button
             type="button"
             data-testid="drawer-toggle"

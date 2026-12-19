@@ -77,6 +77,8 @@ export interface AcademyStore {
   mobileSessionPane: 'chat' | 'stage';
   sidebarOpen: boolean;
   chatDrawerOpen: boolean; // DEFAULT FALSE per user design!
+  /** Mainline overview (dialogue + files + branches); entering a branched mainline defaults to it. */
+  mainlineHallOpen: boolean;
   settingsOpen: boolean;
   activeTab: WorkspaceTab;
   stepMode: boolean;
@@ -176,6 +178,7 @@ export interface AcademyStore {
   bootstrap: () => Promise<void>;
   setSidebarOpen: (v: boolean) => void;
   setChatDrawerOpen: (v: boolean) => void;
+  setMainlineHallOpen: (open: boolean) => void;
   setSettingsOpen: (v: boolean) => void;
   setActiveTab: (t: WorkspaceTab) => void;
   setMarqueeMode: (v: boolean) => void;

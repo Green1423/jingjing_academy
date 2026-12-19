@@ -143,3 +143,11 @@
 - **行级菜单**：`AlgebraObjectRow` 可选 `onContextMenu` 只由 2D `Inspector` 接线，复用 `MathBoardContextMenu`（portal、z-90、键盘/边界夹紧一致）。对象菜单 `data-mb-context-kind=object`；空白列表 `canvas`，没有坐标不显示「在此添加点」。不要为代数区另造一套视觉或让事件冒泡到全局文本菜单。
 - **紧凑滑块**：轨道细（6px）、滑钮小（12px）、命中半径 11px，只有靠近滑钮的触摸才拖动并保留 grab offset；远离滑钮点按不跳值。展示可自绘，但 DOM 必须保留真实 `input[type=range]`（sr-only 也可）供键盘/读屏，testid/data-slider-id 兼容。手柄的语义 token 用 primary 与 surface-container-highest；不要写 rgb/hex。
 - **连线护栏文案**：工具错误/护栏用中文先说明发生了什么（未写入/未提交）、再列精确卡 id 与一个可照抄的 `canvas_connect` 调用；不要仅说“请连接所有卡片”。自动连线的边沿用既有 primary highlighted/animated 样式与关系 label，不引入新图形语言。
+
+## 16. 主线大厅（2.0.0-alpha.8）
+
+- **是真实工作台，不是只读仪表盘**：有支线的主线进入默认显示大厅。左侧直接复用 `InlineSessionChat`（hall variant）与真实主线 store/composer，不要复制一份假消息或把支线消息拼进来。大厅不挂舞台、不显示底部文件条和 Step 追问切换；即使 mainline 之前停在 canvas 或 stepMode，大厅输入仍发主线普通 `sendPrompt`。
+- **三区布局**：桌面/Pad 横屏左宽右窄：左主线对话，右边同一列上「全部文件」、下「全部支线」，两个右面板各自内部滚动；`lg` 以下单列整页滚动，保留最小可用高度，不横向溢出。面板统一 rounded-3xl / surface-container-low / outline-variant 边框；标题底座按语义用 primary（对话）、secondary（文件）、tertiary（支线）。继续只用 `text-jj-*` 与语义 token；状态色 mastery/error/primary 必须同时配图标/文字。
+- **文件归属与去重**：文件来自现有真实 session 数据，文件名保持不改写；已完成教学支线的独立产物在右上以 `来自支线「标题」` 小字注释，合法 owner 是支线时点击必须先进入 owner 再切文件，不能拷回主线。Step fork 继承的同 id 文件、未完成支线出生自带的空模板都不显示成新成果。不要给 `SessionArtifactsBar` 另存一套重复文件模型。
+- **支线卡**：教学与 Step 追问都在列表中；显示真实标题、任务/消息预览、类型、消息/产物摘要。教学状态优先读 `runningTurns[turnKey]` 再读 `branchProduction`：待制作 Clock3 / 制作中 Loader2 spin / 已完成 Check / 制作中断 CircleAlert；`data-branch-status` 用原 queued|running|done|error。点击卡进独立支线，TopBar「返回主线」对两类分支都回到该主线的大厅；无支线会话绝不出现大厅或入口。
+- **可访问锚点**：`mainline-hall`、`mainline-hall-chat/chat-body`、`mainline-hall-files`、`mainline-hall-branches`、`hall-file`（含 `data-file-owner/from-branch`）、`hall-branch`（含 `data-branch-kind/status`）、`mainline-hall-badge/open`。标题用 h2，区域带 aria-label，文件与支线都用真实 button、键盘可达，状态不只靠颜色。

@@ -13,6 +13,7 @@ export const createInitialState = (): AcademyStoreState => ({
   mobileSessionPane: 'chat',
   sidebarOpen: typeof window !== 'undefined' ? window.innerWidth >= 768 : true,
   chatDrawerOpen: false, // 严格默认关闭
+  mainlineHallOpen: false,
   settingsOpen: false,
   activeTab: 'canvas',
   stepMode: false,

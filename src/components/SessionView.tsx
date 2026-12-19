@@ -31,11 +31,13 @@ import { AskUserCard } from '@/components/AskUserCard';
 import { SwarmPanel } from '@/components/SwarmPanel';
 import { MessageAttachmentsRow } from '@/components/MessageAttachmentsRow';
 import { SessionArtifactsBar } from '@/components/SessionArtifactsBar';
+import { MainlineHall } from '@/components/MainlineHall';
 import { isChatRetryLabel } from '@/utils/retry';
 import { timelineToolRowIds } from '@/utils/messageTimeline';
 import type { ChatDrawerItem, ComposerAttachment, StageKind } from '@/types/models';
 import { isStepBranchSession, sessionBranchParentId } from '@/utils/sessionBranches';
 import { isStageFileKind } from '@/utils/stageFiles';
+import { isMainlineWithBranches } from '@/utils/mainlineHall';
 import { SHADOW_CLASSES } from '@/theme/palette';
 import { copyTextToClipboard } from '@/utils/clipboard';
 
@@ -91,7 +93,7 @@ const EMPTY_CHAT_ITEMS: ChatDrawerItem[] = [];
  * Standard AI Conversation Panel used when AI hasn't launched a teaching stage yet,
  * OR on mobile when the user switches to the "对话" pane of an active session.
  */
-const InlineSessionChat: React.FC<{ activeStage: StageKind }> = ({ activeStage }) => {
+const InlineSessionChat: React.FC<{ activeStage: StageKind; hall?: boolean }> = ({ activeStage, hall = false }) => {
   const {
     chatItems,
     isRunning,
@@ -121,7 +123,9 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind }> = ({ activeStage }
   const activeBranchParent = isStepBranchSession(activeSession)
     ? sessionBranchParentId(activeSession)
     : null;
-  const isStepFollowupMode = stepMode && activeStepIndex > 0;
+  // Inside the mainline hall this column is always the mainline dialogue:
+  // even if a Step was previously open, the hall composer talks to the mainline.
+  const isStepFollowupMode = !hall && stepMode && activeStepIndex > 0;
   const branchPickerEmpty = isStepFollowupMode && activeBranchParent === null;
   const displayedItems = branchPickerEmpty ? EMPTY_CHAT_ITEMS : chatItems;
   const timelineRowIds = timelineToolRowIds(displayedItems);
@@ -220,7 +224,7 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind }> = ({ activeStage }
 
   return (
     <div className="w-full h-full flex flex-col bg-[var(--md-sys-color-surface)] overflow-hidden relative">
-      {isStepFollowupMode && <StepBranchSwitcher />}
+      {!hall && isStepFollowupMode && <StepBranchSwitcher />}
       {/* Centered Gemini-style Conversation Stream */}
       <div className="relative flex-1 min-h-0">
         <div
@@ -236,7 +240,17 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind }> = ({ activeStage }
               在下方输入问题会自动新建并进入一条 Step {Math.max(1, activeStepIndex)} 追问分支；退出 Step 后可看完整主线。
             </div>
           )}
-          {!branchPickerEmpty && displayedItems.length === 0 && (
+          {!branchPickerEmpty && displayedItems.length === 0 && hall && (
+            <div
+              data-testid="mainline-hall-chat-empty"
+              className="px-3 py-10 text-center text-jj-11-5 leading-relaxed text-[var(--md-sys-color-on-surface-variant)]"
+            >
+              这里是主线大厅。
+              <br />
+              在左侧继续与主线讨论课程安排，在右上打开学习文件，在右下进入各条支线。
+            </div>
+          )}
+          {!branchPickerEmpty && displayedItems.length === 0 && !hall && (
             <div className="px-3 py-10 text-center text-jj-11-5 text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">
               这是 Step {Math.max(1, activeStepIndex)} 的一条追问分支。
               <br />
@@ -570,7 +584,9 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind }> = ({ activeStage }
             isRunning={isRunning}
             onStop={() => void stopGeneration()}
             placeholder={
-              isStepFollowupMode
+              hall
+                ? '继续与主线讨论课程安排、教学任务或下一步…'
+                : isStepFollowupMode
                 ? activeBranchParent
                   ? `继续追问 Step ${Math.max(1, activeStepIndex)}...`
                   : `输入问题，创建 Step ${Math.max(1, activeStepIndex)} 追问分支...`
@@ -579,7 +595,7 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind }> = ({ activeStage }
                 : '针对当前讲解内容继续追问，Enter 发送；用左侧 + 添加附件/资料'
             }
           />
-          <SessionArtifactsBar />
+          {!hall && <SessionArtifactsBar />}
         </div>
       </div>
     </div>
@@ -601,6 +617,7 @@ export const SessionView: React.FC = () => {
     stepMode,
     chatDrawerOpen,
     setChatDrawerOpen,
+    mainlineHallOpen,
   } = useAcademyStore();
   const activeSession = (doc.sessions ?? []).find((s) => s.id === activeSessionId) ?? null;
   const activeStage: StageKind = activeSession?.activeStage ?? 'none';
@@ -620,6 +637,20 @@ export const SessionView: React.FC = () => {
   // Only an active Step lesson moves the whale to its focus target and shows
   // narration. Ordinary chatting/AI runs keep the idle whale at bottom-right.
   const isExplainingActive = stepMode;
+
+  if (isMainlineWithBranches(doc, activeSessionId) && mainlineHallOpen) {
+    return (
+      <MainlineHall
+        chatPane={
+          <InlineSessionChat
+            key={activeSessionId ?? 'none'}
+            activeStage="none"
+            hall
+          />
+        }
+      />
+    );
+  }
 
   if (activeStage === 'none') {
     // Keyed by session: an unsent draft typed in session A must never be sent to B.

@@ -37,7 +37,7 @@ import {
   uniqueStageFileName,
   withoutStageSteps,
 } from '@/utils/stageFiles';
-import { sessionBranchParentId } from '@/utils/sessionBranches';
+import { isBranchSession, sessionBranchParentId } from '@/utils/sessionBranches';
 import { createEmptyMathBoard, normalizeMathBoard } from '@/utils/mathboard/spec';
 import { narrationBeatsFromFocus } from '@/utils/narration';
 import { sanitizeFileBaseName } from '@/utils/fileName';
@@ -47,6 +47,7 @@ import type { StoreActionContext } from '../actionContext';
 export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
   AcademyStore,
   | 'setMobileSessionPane'
+  | 'setMainlineHallOpen'
   | 'openSession'
   | 'switchSessionArtifact'
   | 'createSessionNote'
@@ -64,6 +65,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
   | 'renameSession'
 > => ({
   setMobileSessionPane: (mobileSessionPane) => set({ mobileSessionPane }),
+  setMainlineHallOpen: (mainlineHallOpen) => set({ mainlineHallOpen }),
 
   openSession: async (sessionId, options) => {
     const before = get();
@@ -108,6 +110,14 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
                   ? 'math'
                   : 'canvas';
     const targetTurnKey = sessionTurnKey(nextDoc.id, sess.id);
+    // Entering a mainline that has delegated branches always lands in its hall,
+    // including when returning from a branch. The hall itself is derived from
+    // live branches, so a stale flag can never hide a branchless session.
+    const targetHasHall =
+      !isBranchSession(sess) &&
+      (flushed.sessions ?? []).some((candidate) =>
+        sessionBranchParentId(candidate) === sess.id,
+      );
     const isRunningTarget = Boolean(get().runningTurns[targetTurnKey]);
     const isThinkingTarget = Boolean(get().thinkingTurns[targetTurnKey]);
     const targetStreamMsgId = get().streamingMsgByTurn[targetTurnKey] ?? null;
@@ -152,6 +162,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       activeStepIndex: restoredView.activeStepIndex,
       focusTargetCardId: restoredView.focusTargetCardId,
       chatDrawerOpen: options?.preserveChrome ? before.chatDrawerOpen : false,
+      mainlineHallOpen: targetHasHall,
       stepMode: restoredView.stepMode,
       prefetchHold: true,
       marqueeMode: false,
