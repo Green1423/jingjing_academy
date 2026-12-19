@@ -6,6 +6,7 @@ import * as api from '@/api/kernel';
 import { resolveEffortForModel } from '@/components/ReasoningEffortSlider';
 import { withModelBudget } from './configActions';
 import { normalizeDoc } from '../documentHelpers';
+import { hasEarlyFinalTeachingBranchSteps } from '@/utils/teachingBranchSteps';
 import {
   LAST_NOTEBOOK_KEY,
   THEME_MODE_KEY,
@@ -21,6 +22,8 @@ import type { StoreActionContext } from '../actionContext';
 export const createAppActions = ({ set, get }: StoreActionContext): Pick<
   AcademyStore,
   | 'bootstrap'
+  | 'refreshSessionTelemetry'
+  | 'applyTelemetryEvent'
   | 'setSidebarOpen'
   | 'setChatDrawerOpen'
   | 'setSettingsOpen'
@@ -49,7 +52,6 @@ export const createAppActions = ({ set, get }: StoreActionContext): Pick<
         config,
         speechConfig,
         speechCacheStats,
-        savedTelemetry,
         vaultPath,
         skills,
         nbs,
@@ -60,7 +62,6 @@ export const createAppActions = ({ set, get }: StoreActionContext): Pick<
         api.getRuntimeConfig(),
         api.getSpeechConfig(),
         api.getSpeechCacheStats(),
-        api.getTelemetry(),
         api.getVaultPath(),
         api.listSkills(),
         api.listNotebooks(),
@@ -99,11 +100,21 @@ export const createAppActions = ({ set, get }: StoreActionContext): Pick<
         speechCacheStats,
         vaultPath,
         skills,
+        // Legacy global totals are not attributable to a session. Start at a
+        // zero projection; opening/starting a session loads its own counters.
+        telemetryBySession: {},
         telemetry: {
-          ...savedTelemetry,
+          turnCount: 0,
+          stepCount: 0,
+          tokensPerSec: 0,
+          totalTokens: 0,
+          cacheHitPct: 0,
+          contextUsagePct: 0,
           provider: effectiveConfig.provider,
           model: effectiveConfig.model,
           reasoningEffort: effectiveConfig.reasoningEffort,
+          notebookId: null,
+          sessionId: null,
         },
       });
 
@@ -112,7 +123,9 @@ export const createAppActions = ({ set, get }: StoreActionContext): Pick<
         // fall back to the first notebook when the remembered one was deleted or missing.
         const rememberedId = readStoredSetting(LAST_NOTEBOOK_KEY);
         const target = nbs.find((n) => n.id === rememberedId) ?? nbs[0];
-        const loaded = normalizeDoc(await api.loadNotebook(target.id));
+        const rawLoaded = await api.loadNotebook(target.id);
+        const loaded = normalizeDoc(rawLoaded);
+        if (hasEarlyFinalTeachingBranchSteps(rawLoaded)) void api.saveDocument(loaded);
         writeStoredSetting(LAST_NOTEBOOK_KEY, target.id);
         set({
           notebooks: nbs,
@@ -131,6 +144,34 @@ export const createAppActions = ({ set, get }: StoreActionContext): Pick<
     } catch (err) {
       console.warn('Bootstrap running in preview fallback:', err);
     }
+  },
+
+  refreshSessionTelemetry: async (sessionId, notebookId) => {
+    const id = notebookId ?? get().doc.id;
+    try {
+      const stats = await api.getSessionTelemetry(id, sessionId);
+      const key = `session:${id}:${sessionId}`;
+      set((s) => ({
+        telemetryBySession: { ...s.telemetryBySession, [key]: stats },
+        ...(s.doc.id === id && s.activeSessionId === sessionId
+          ? { telemetry: { ...stats, provider: s.config.provider, model: s.config.model, reasoningEffort: s.config.reasoningEffort } }
+          : {}),
+      }));
+    } catch (err) {
+      console.warn('session telemetry unavailable:', err);
+    }
+  },
+
+  applyTelemetryEvent: (stats) => {
+    if (!stats.sessionId) return;
+    const nb = stats.notebookId ?? get().doc.id;
+    const key = `session:${nb}:${stats.sessionId}`;
+    set((s) => ({
+      telemetryBySession: { ...s.telemetryBySession, [key]: stats },
+      ...(s.doc.id === nb && s.activeSessionId === stats.sessionId
+        ? { telemetry: { ...stats, provider: s.config.provider, model: s.config.model, reasoningEffort: s.config.reasoningEffort } }
+        : {}),
+    }));
   },
 
   setSidebarOpen: (sidebarOpen) => set({ sidebarOpen }),

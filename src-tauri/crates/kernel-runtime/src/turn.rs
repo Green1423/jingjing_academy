@@ -120,8 +120,12 @@ impl AcademyRuntime {
         self.invalidate_prefetch().await;
 
         let cfg = self.config.read().await.clone();
+        // Counters belong to THIS AI session only. Background branches update
+        // their own row and never overwrite the active learner's bottom bar.
+        self.session_telemetry_entry(&turn_key, &cfg, Some(&origin_doc_id), origin_session_id.as_deref()).await;
         let turn_num = {
-            let mut tel = self.telemetry.write().await;
+            let mut all = self.session_telemetry.write().await;
+            let tel = all.get_mut(&turn_key).expect("session telemetry initialized");
             tel.turn_count += 1;
             tel.turn_count
         };
@@ -166,7 +170,7 @@ impl AcademyRuntime {
             assembler.register_section(kernel_prompt::PromptSection {
                 name: "mode:branch-task".into(),
                 order: 500,
-                text: "当前角色是教学支线制作讲师。用户消息已给出完整【课程安排】与【本次具体教学任务】。标准工作流：① 阅读目标舞台、已有文件和必要资料 → ② 本次只制作系统分配的当前一个 Step，可用本角色生产工具新建本支线文件并在单步配额内写入知识内容 → ③ 必须用 stage_point_and_say 对本次新建/更新的每张卡逐张写清教学口播 → ④ 只调用一次 commit_step 提交，并结束本回合等待学习者手动下一步；Slide 先完整备课再按开讲指令逐 Step。禁止一次生成 S1、S2 或更多 Step；S1/S2… 是系统根据已提交快照生成的只读徽章，不要向 canvas_upsert_card 传 stepBadge，也不要自行声明已完成后续 Step。角色仅保留当前教学阶段的生产、讲解和提交工具：delegate_teaching_task、open_teaching_stage、move_step、delete_step、handover_control、ask_user、swarm_dispatch、exam_grade_submission 不在工具集中且会被 TOOL_NOT_ALLOWED 拒绝。不得委派或嵌套、不等待逐张点击，但每个模型回合仅交付一个完整 Step；若自检命令失败，保留已提交成果并报告失败点。".into(),
+                text: "当前角色是教学支线制作讲师。用户消息已给出完整【课程安排】与【本次具体教学任务】。标准工作流：① 阅读目标舞台、已有文件和必要资料 → ② 本回合只制作系统分配的当前一个 Step，优先把当前知识组拆小，不要把整节内容都堆进首步 → ③ 画布新建的每张卡必须传 connectFrom=已有卡 id（系统自动连边），并用 stage_point_and_say 对本次新建/更新的每张卡逐张写正式教学讲稿（bubble 是界面展示：数学公式/符号用标准 $...$ / $$...$$，保留变量与推导；绝不为 TTS 改写成纯汉字口语稿） → ④ 只调用一次 commit_step 提交并结束本回合，等待学习者手动下一步。**教学支线首步必须 isFinal:false**：首步不能结束整节，即使已写完一批内容，系统也会把提前填写的 isFinal/completed=true 纠正为 false；至少再用一个后续 Step（续篇、例题或小结）讲清后才能标记完成。之后按学习者手动 Next 继续一个 Step。Slide 先完整备课再按开讲指令逐 Step。禁止一次提交多个 Step、自行填写 stepBadge/S1/S2 或自行声明已完成后续 Step；不要把未连接的卡留给学习者。角色仅保留当前教学阶段的生产、讲解和提交工具：delegate_teaching_task、open_teaching_stage、move_step、delete_step、handover_control、ask_user、swarm_dispatch、exam_grade_submission 不在工具集中且会被 TOOL_NOT_ALLOWED 拒绝。不得委派或嵌套；每个模型回合仅交付一个完整 Step；若自检命令失败，保留已提交成果并报告失败点。".into(),
                 interpolate: false,
                 complete: false,
             });
@@ -638,7 +642,8 @@ impl AcademyRuntime {
                             StreamChunk::Usage { usage } => {
                                 last_usage = Some(usage.clone());
                                 let elapsed = started.elapsed().as_secs_f64().max(0.05);
-                                let mut tel = self.telemetry.write().await;
+                                let mut all = self.session_telemetry.write().await;
+                                let tel = all.get_mut(&turn_key).expect("session telemetry initialized");
                                 tel.total_tokens = usage.total_tokens();
                                 tel.tokens_per_sec = usage.output_tokens as f64 / elapsed;
                                 tel.cache_hit_pct = usage.cache_hit_rate();
@@ -647,8 +652,10 @@ impl AcademyRuntime {
                                 tel.context_usage_pct =
                                     ((usage.total_tokens() as f64 / window.max(1.0)) * 100.0)
                                         .min(100.0);
+                                let stats_snapshot = tel.clone();
+                                drop(all);
                                 let _ = tx
-                                    .send(RuntimeEvent::Telemetry { stats: tel.clone() })
+                                    .send(RuntimeEvent::Telemetry { stats: stats_snapshot })
                                     .await;
                             }
                             _ => {}
@@ -716,17 +723,19 @@ impl AcademyRuntime {
             }
 
             {
-                let mut tel = self.telemetry.write().await;
-                tel.step_count += 1;
-                let stats_snapshot = tel.clone();
-                drop(tel);
+                let mut all = self.session_telemetry.write().await;
+                let stats_snapshot = {
+                    let tel = all.get_mut(&turn_key).expect("session telemetry initialized");
+                    tel.step_count += 1;
+                    tel.clone()
+                };
+                drop(all);
                 let _ = tx
                     .send(RuntimeEvent::Telemetry {
                         stats: stats_snapshot.clone(),
                     })
                     .await;
-                let nb_id = self.document.read().await.id.clone();
-                self.persist_telemetry(&stats_snapshot, last_usage.as_ref(), Some(&nb_id));
+                self.persist_telemetry(&turn_key, &stats_snapshot, last_usage.as_ref(), Some(&origin_doc_id));
             }
 
             let assistant_msg = assembler_blk.into_message();

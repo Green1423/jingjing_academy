@@ -33,13 +33,13 @@ pub(super) async fn open_teaching_stage(
         _ => StageKind::Canvas,
     };
     let next_hint = match stage {
-        StageKind::Canvas => "现在请围绕一个知识组新建 1~6 张短而清晰的核心知识卡（内容长就拆成多卡）。必须把每张新卡接入知识网络：空白画布先建根卡；之后每张新卡都在 canvas_upsert_card 中传 connectFrom=已存在源卡id（可配 linkLabel 写关系），系统同次调用自动连边；分支或多条关系再用 canvas_connect 补边，绝不留孤立卡。然后对每张卡逐个调用 stage_point_and_say(targetCardId=该卡 id, bubble=该卡 120~260 字纯教学口播)，最后只调用一次 commit_step；若仍有新卡未连接，提交会被【知识卡连线护栏】拦截，须补边后重试。",
+        StageKind::Canvas => "现在请围绕一个知识组新建 1~6 张短而清晰的核心知识卡（内容长就拆成多卡）。必须把每张新卡接入知识网络：空白画布先建根卡；之后每张新卡都在 canvas_upsert_card 中传 connectFrom=已存在源卡id（可配 linkLabel 写关系），系统同次调用自动连边；分支或多条关系再用 canvas_connect 补边，绝不留孤立卡。然后对每张卡逐个调用 stage_point_and_say(targetCardId=该卡 id, bubble=该卡 120~260 字正式教学讲稿（数学公式用标准 $...$ / $$...$$，不是 TTS 读稿）)，最后只调用一次 commit_step；若仍有新卡未连接，提交会被【知识卡连线护栏】拦截，须补边后重试。",
         StageKind::Mindmap => "现在请严格只新增或展开 1 个导图节点；调用 stage_point_and_say 并使用 targetCardId=\"刚新增或正在讲的那个节点 id\"，输出 120~260 字充实纯讲解口播，然后调用 commit_step。一个 Step 只讲一个节点，commit_step.summary 也只能概括这个节点；第二个新节点会被护栏拒绝，留到下一步再讲。",
         StageKind::Slide => "请进入备课阶段：先用 slide_create_deck 完成整套多页高质感 PPT，并为每一页写入 frames[].notes 完整口播讲稿（每页 120~260 字，缺失用 slide_set_frame_notes 补齐）；用户点击「开始讲解」前不要调用 stage_point_and_say / commit_step，收到开始指令后再从第 1 页起逐页讲解。",
         StageKind::Math => "请使用数学画板工具：先调用 mathboard_read 查看当前对象与 id，再用 mathboard_upsert 按 id 小步新增/更新对象（每步 1~2 个，整体重画才传 replace:true），需要时用 mathboard_remove 删除；然后调用 stage_point_and_say 讲清这一步的几何关系（targetCardId 可指向刚改动的对象 id），最后调用 commit_step 暂停。不要调用画布/脚本类工具。",
         StageKind::Exam => "请调用 exam_create_paper 将试卷收入本笔记本「试题集」，然后回到对话或让学生到左侧「试题集」作答；试卷不占用讲解舞台。",
         StageKind::Flashcard => "请调用 flashcard_create_deck 一次性生成完整知识小卡组（含音标、SVG配图、干扰项与复习计划）。",
-        _ => "现在请围绕一个知识组新建 1~6 张短卡，每张新卡传 connectFrom 接入已有知识卡（空白画布首卡除外；遗漏的边可用 canvas_connect 补齐），对正在讲的卡逐次调用 stage_point_and_say(targetCardId=该卡 id, bubble=纯教学口播)，最后只调用一次 commit_step。",
+        _ => "现在请围绕一个知识组新建 1~6 张短卡，每张新卡传 connectFrom 接入已有知识卡（空白画布首卡除外；遗漏的边可用 canvas_connect 补齐），对正在讲的卡逐次调用 stage_point_and_say(targetCardId=该卡 id, bubble=正式教学讲稿（数学公式用标准 $...$ / $$...$$，不是 TTS 读稿）)，最后只调用一次 commit_step。",
     };
     Ok(DispatchOutput::step(
         format!("已为用户拉起单一讲解板块：{stage_str}（{title}）。{next_hint}"),
@@ -188,12 +188,20 @@ pub(super) async fn commit_step(
     ctx: &StudyToolContext,
 ) -> Result<DispatchOutput, ToolError> {
     let summary = req_str(args, "summary")?;
-    let is_final = args
+    let requested_final = args
         .get("isFinal")
         .or_else(|| args.get("completed"))
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
-    let next_suggestions: Vec<String> = args
+    // A delegated teaching task is a lesson, not a single giant card pack.
+    // The first committed Step can never finish the lesson: even when the
+    // model delivered a full first batch and set isFinal/completed, seal it as
+    // a continuing Step so the learner gets a real manual Next and the model
+    // must produce a second Step. Later Steps may finish normally.
+    let existing_steps = ctx.document.read().await.steps.len();
+    let (is_final, corrected_early_final) =
+        teaching_branch_commit_finality(ctx.is_teaching_branch, existing_steps, requested_final);
+    let mut next_suggestions: Vec<String> = args
         .get("nextSuggestions")
         .and_then(|v| v.as_array())
         .map(|arr| {
@@ -204,6 +212,9 @@ pub(super) async fn commit_step(
                 .collect()
         })
         .unwrap_or_default();
+    if corrected_early_final {
+        next_suggestions.clear();
+    }
 
     let mut focus = ctx.current_focus.write().await;
     if let Some(tid) = args.get("targetCardId").and_then(|v| v.as_str()) {
@@ -231,7 +242,7 @@ pub(super) async fn commit_step(
     if !has_existing_narration && !has_incoming_narration {
         drop(focus);
         return Ok(DispatchOutput::step(
-            "【讲解气泡护栏】本步还没有可用的讲解气泡。请先调用 `stage_point_and_say(pose=\"explaining\", bubble=..., targetCardId=...)`，用 120~260 字纯教学口播填写本步讲解（不要写“我先查看资料/我已读完/已调用工具”等铺垫、过程汇报或元话语），然后再调用 `commit_step` 暂停把控制权交给学习者。",
+            "【讲解气泡护栏】本步还没有可用的讲解气泡。请先调用 `stage_point_and_say(pose=\"explaining\", bubble=..., targetCardId=...)`，用 120~260 字正式教学讲稿（数学公式用标准 $...$ / $$...$$，不是 TTS 读稿）填写本步讲解（不要写“我先查看资料/我已读完/已调用工具”等铺垫、过程汇报或元话语），然后再调用 `commit_step` 暂停把控制权交给学习者。",
             None,
         ));
     }
@@ -279,7 +290,7 @@ pub(super) async fn commit_step(
                 drop(focus);
                 return Ok(DispatchOutput::step(
                     format!(
-                        "【卡片讲稿护栏】本步新建的知识卡 {names} 还没有属于自己的讲解。一个 Step 的多张新卡必须逐张调用 `stage_point_and_say(targetCardId=\"该卡id\", pose=\"explaining\", bubble=\"该卡120~260字纯教学口播\")`，不能把全部内容都写在同一个 targetCardId 上；每张新卡都已有讲稿后才能 `commit_step`。当前尚未提交，卡片、已有讲稿与本步计数均保留。"
+                        "【卡片讲稿护栏】本步新建的知识卡 {names} 还没有属于自己的讲解。一个 Step 的多张新卡必须逐张调用 `stage_point_and_say(targetCardId=\"该卡id\", pose=\"explaining\", bubble=\"该卡120~260字正式教学讲稿（数学公式用标准 $...$ / $$...$$，不是 TTS 读稿）\")`，不能把全部内容都写在同一个 targetCardId 上；每张新卡都已有讲稿后才能 `commit_step`。当前尚未提交，卡片、已有讲稿与本步计数均保留。"
                     ),
                     None,
                 ));
@@ -471,7 +482,11 @@ pub(super) async fn commit_step(
         mindmap: Some(doc.mindmap.clone()),
     };
     doc.steps.push(snapshot.clone());
-    let content = if is_final {
+    let content = if corrected_early_final {
+        format!(
+            "Step {step_index} 已提交（{summary}），等待用户点击下一步。教学支线至少需要两个 Step；系统已把本回合提前填写的 isFinal/completed 纠正为 false（下一轮也不要把全部后续内容当成已完成）。"
+        )
+    } else if is_final {
         format!("Step {step_index} 已提交（{summary}）· 本节讲解已完成 ✓")
     } else {
         format!("Step {step_index} 已提交（{summary}），等待用户点击下一步。")
@@ -483,6 +498,21 @@ pub(super) async fn commit_step(
         lesson_completed: is_final,
         ui_effect: Some(StudyUiEffect::StepCommitted { snapshot }),
     })
+}
+
+/// Returns `(effective_is_final, corrected_early_final)`.
+/// Only a teaching-task branch's very first commit is protected; ordinary
+/// classroom lessons, later branch Steps and explicit finalization are intact.
+pub(super) fn teaching_branch_commit_finality(
+    is_teaching_branch: bool,
+    existing_steps: usize,
+    requested_final: bool,
+) -> (bool, bool) {
+    if is_teaching_branch && existing_steps == 0 && requested_final {
+        (false, true)
+    } else {
+        (requested_final, false)
+    }
 }
 
 fn step_position_arg(args: &Value, key: &str) -> Result<u32, ToolError> {
@@ -1266,17 +1296,17 @@ fn validate_narration_bubble(text: &str) -> Result<String, ToolError> {
     let len = trimmed.chars().count();
     if len < MIN_NARRATION_CHARS {
         return Err(ToolError::InvalidArgs(
-            "讲解气泡太短。请填写 120~260 字纯教学口播（不是流程汇报或“已更新气泡”之类的元话语）。".into(),
+            "讲解气泡太短。请填写 120~260 字正式教学讲稿（数学公式用标准 $...$ / $$...$$，不是 TTS 读稿）（不是流程汇报或“已更新气泡”之类的元话语）。".into(),
         ));
     }
     if len > MAX_NARRATION_CHARS {
         return Err(ToolError::InvalidArgs(
-            "讲解气泡过长（上限 1200 字）。请只保留本步 120~260 字的纯教学口播，把铺垫、资料查看汇报和工具调用过程留在对话正文里。".into(),
+            "讲解气泡过长（上限 1200 字）。请只保留本步 120~260 字的正式教学讲稿（数学公式用标准 $...$ / $$...$$，不是 TTS 读稿），把铺垫、资料查看汇报和工具调用过程留在对话正文里。".into(),
         ));
     }
     if is_meta_chatter(trimmed) {
         return Err(ToolError::InvalidArgs(
-            "讲解气泡混入了过程铺垫/元话语（如“我先查看资料”“我已读完”“已调用工具”）。请只填写面向学生的纯教学口播：直接讲本步知识点、直觉或易错点。".into(),
+            "讲解气泡混入了过程铺垫/元话语（如“我先查看资料”“我已读完”“已调用工具”）。请只填写面向学生的正式教学讲稿（数学公式用标准 $...$ / $$...$$，不是 TTS 读稿）：直接讲本步知识点、直觉或易错点。".into(),
         ));
     }
     Ok(trimmed.to_string())
@@ -1381,6 +1411,85 @@ mod narration_tests {
             assert!(is_valid_narration_bubble(text), "should accept: {text}");
             assert_eq!(validate_narration_bubble(text).unwrap(), text);
         }
+    }
+
+    #[test]
+    fn teaching_branch_first_commit_cannot_finalize_the_lesson() {
+        assert_eq!(teaching_branch_commit_finality(true, 0, true), (false, true));
+        assert_eq!(teaching_branch_commit_finality(true, 0, false), (false, false));
+        assert_eq!(teaching_branch_commit_finality(true, 1, true), (true, false));
+        assert_eq!(teaching_branch_commit_finality(false, 0, true), (true, false));
+    }
+
+    #[tokio::test]
+    async fn first_teaching_branch_commit_is_reopened_and_next_commit_can_finish() {
+        let tmp = std::env::temp_dir().join(format!("jj_branch_finality_{}", uuid::Uuid::new_v4()));
+        let mut ctx = crate::test_ctx(&tmp, false);
+        ctx.is_teaching_branch = true;
+        ctx.origin_is_branch = true;
+        {
+            let mut doc = ctx.document.write().await;
+            doc.cards.clear();
+            doc.edges.clear();
+        }
+        let engine = crate::ToolEngine::default();
+        let call = |name: &'static str, tc: &'static str, args: serde_json::Value| {
+            let engine = &engine;
+            let ctx = &ctx;
+            async move {
+                engine
+                    .execute_one_allowed(tc, name, &args.to_string(), ctx, TeachingMode::CanvasStep)
+                    .await
+            }
+        };
+        let root = call("canvas_upsert_card", "tf-root", serde_json::json!({
+            "id": "root", "title": "定义", "markdown": "先建立定义。"
+        })).await;
+        assert!(!root.is_error, "{}", root.content);
+        let say1 = call("stage_point_and_say", "tf-say1", serde_json::json!({
+            "targetCardId": "root", "pose": "explaining",
+            "bubble": "先看定义本身：它把研究对象从具体计算里抽象出来，接下来还要用第二个例子说明它为什么成立。"
+        })).await;
+        assert!(!say1.is_error, "{}", say1.content);
+        let first = call("commit_step", "tf-commit1", serde_json::json!({
+            "summary": "先认识定义", "isFinal": true, "nextSuggestions": ["不必显示"]
+        })).await;
+        assert!(!first.is_error, "{}", first.content);
+        assert!(first.content.contains("纠正为 false"), "{}", first.content);
+        assert!(matches!(first.ui_effect, Some(StudyUiEffect::StepCommitted { .. })));
+        assert!(!first.concludes_turn || first.lesson_completed == false);
+        {
+            let doc = ctx.document.read().await;
+            assert_eq!(doc.steps.len(), 1);
+            assert!(!doc.steps[0].is_final, "first teaching branch Step must stay continuing");
+            assert!(doc.steps[0].next_suggestions.is_empty());
+            assert_eq!(doc.steps[0].cards.len(), 1);
+        }
+        ctx.step_commits_this_turn.store(0, Ordering::SeqCst);
+        let child = call("canvas_upsert_card", "tf-child", serde_json::json!({
+            "id": "child", "title": "例子", "markdown": "再代入一个例子。",
+            "connectFrom": "root", "linkLabel": "举例说明"
+        })).await;
+        assert!(!child.is_error, "{}", child.content);
+        let say2 = call("stage_point_and_say", "tf-say2", serde_json::json!({
+            "targetCardId": "child", "pose": "explaining",
+            "bubble": "现在代入这个例子：每一步都回到刚才的定义，就能看出符号和计算结果为什么正好对应起来。"
+        })).await;
+        assert!(!say2.is_error, "{}", say2.content);
+        let second = call("commit_step", "tf-commit2", serde_json::json!({
+            "summary": "例子与收束", "isFinal": true, "nextSuggestions": ["继续练习"]
+        })).await;
+        assert!(!second.is_error, "{}", second.content);
+        assert!(second.content.contains("本节讲解已完成"), "{}", second.content);
+        let doc = ctx.document.read().await;
+        assert_eq!(doc.steps.len(), 2);
+        assert!(!doc.steps[0].is_final);
+        assert!(doc.steps[1].is_final, "second Step may explicitly finish");
+        assert_eq!(doc.steps[0].cards.len(), 1);
+        assert_eq!(doc.steps[1].cards.len(), 2);
+        assert_eq!(doc.edges.len(), 1, "the next Step keeps its knowledge graph connection");
+        drop(doc);
+        let _ = std::fs::remove_dir_all(tmp);
     }
 
     #[test]

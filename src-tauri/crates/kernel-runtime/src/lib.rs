@@ -52,6 +52,11 @@ pub struct TelemetryStats {
     pub provider: String,
     pub model: String,
     pub reasoning_effort: ReasoningEffort,
+    /// Owning AI session for bottom-bar scoping. Missing on legacy telemetry.
+    #[serde(default)]
+    pub notebook_id: Option<String>,
+    #[serde(default)]
+    pub session_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -237,6 +242,8 @@ struct PersistedTelemetryFile {
     #[serde(default)]
     cumulative_output_tokens: u64,
     updated_at: chrono::DateTime<Utc>,
+    #[serde(default)]
+    sessions: HashMap<String, TelemetryStats>,
 }
 
 /// Pure-Rust Cordis-free Turn-by-Turn AgentLoop with KV-cache prefix preservation,
@@ -267,6 +274,7 @@ pub struct AcademyRuntime {
     last_skill_hash: Arc<RwLock<Option<String>>>,
     last_injected_mode_skill: Arc<RwLock<Option<String>>>,
     telemetry: Arc<RwLock<TelemetryStats>>,
+    session_telemetry: Arc<RwLock<HashMap<String, TelemetryStats>>>,
     turn_seq: Arc<AtomicU64>,
     turn_cancels: Arc<RwLock<HashMap<String, (u64, CancellationToken)>>>,
     session_states: Arc<RwLock<HashMap<String, SessionConversationState>>>,
@@ -301,9 +309,20 @@ impl AcademyRuntime {
             .and_then(|raw| serde_json::from_str::<RuntimeConfig>(&raw).ok())
             .unwrap_or_default();
 
-        let initial_telemetry = std::fs::read_to_string(&telemetry_path)
+        let persisted_initial = std::fs::read_to_string(&telemetry_path)
             .ok()
-            .and_then(|raw| serde_json::from_str::<PersistedTelemetryFile>(&raw).ok())
+            .and_then(|raw| serde_json::from_str::<PersistedTelemetryFile>(&raw).ok());
+        let initial_session_map: HashMap<String, TelemetryStats> = persisted_initial
+            .as_ref()
+            .map(|p| p.sessions.iter().map(|(key, stats)| {
+                let mut stats = stats.clone();
+                stats.provider = cfg.provider.clone();
+                stats.model = cfg.model.clone();
+                stats.reasoning_effort = cfg.reasoning_effort;
+                (key.clone(), stats)
+            }).collect())
+            .unwrap_or_default();
+        let initial_telemetry = persisted_initial
             .map(|mut p| {
                 p.latest.provider = cfg.provider.clone();
                 p.latest.model = cfg.model.clone();
@@ -320,6 +339,8 @@ impl AcademyRuntime {
                 provider: cfg.provider.clone(),
                 model: cfg.model.clone(),
                 reasoning_effort: cfg.reasoning_effort,
+                notebook_id: None,
+                session_id: None,
             });
 
         Self {
@@ -342,6 +363,7 @@ impl AcademyRuntime {
             ask_user_gate: Arc::new(AskUserGate::new()),
             visual_inspect_gate: Arc::new(VisualInspectGate::new()),
             telemetry: Arc::new(RwLock::new(initial_telemetry)),
+            session_telemetry: Arc::new(RwLock::new(initial_session_map)),
             config: Arc::new(RwLock::new(cfg)),
             document: Arc::new(RwLock::new(initial_doc)),
             focus: Arc::new(RwLock::new(FocusState {

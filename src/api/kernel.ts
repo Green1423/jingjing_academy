@@ -211,6 +211,11 @@ export async function getRuntimeConfig(): Promise<RuntimeConfig> {
   return invokeWithRetry<RuntimeConfig>('get_runtime_config');
 }
 
+export async function getSessionTelemetry(notebookId: string, sessionId: string): Promise<TelemetryStats> {
+  if (!isTauriRuntime()) return { turnCount: 0, stepCount: 0, tokensPerSec: 0, totalTokens: 0, cacheHitPct: 0, contextUsagePct: 0, provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: 'max', notebookId, sessionId };
+  return invokeWithRetry<TelemetryStats>('get_session_telemetry', { notebookId, sessionId });
+}
+
 export async function getTelemetry(): Promise<TelemetryStats> {
   if (!isTauriRuntime()) {
     return {

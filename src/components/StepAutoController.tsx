@@ -18,7 +18,7 @@ import {
   isGraphStepStage,
   isStepCompletedNow,
 } from '@/utils/stepFlow';
-import { isBranchSession } from '@/utils/sessionBranches';
+import { isStepBranchSession } from '@/utils/sessionBranches';
 
 /**
  * Headless controller that powers:
@@ -56,7 +56,7 @@ export const StepAutoController: React.FC = () => {
     speakNarration,
     setAutoAdvanceCountdownSec,
   } = useAcademyStore();
-  const activeSessionIsBranch = isBranchSession(
+  const activeSessionIsBranch = isStepBranchSession(
     (doc.sessions ?? []).find((session) => session.id === activeSessionId),
   );
 
@@ -231,7 +231,7 @@ export const StepAutoController: React.FC = () => {
         st.pendingQuestion ||
         st.pendingApproval ||
         st.viewMode !== 'session' ||
-        isBranchSession(st.doc.sessions?.find((session) => session.id === st.activeSessionId))
+        isStepBranchSession(st.doc.sessions?.find((session) => session.id === st.activeSessionId))
       ) {
         return;
       }
@@ -532,7 +532,7 @@ export const StepAutoController: React.FC = () => {
       live.handoverActive ||
       live.pendingQuestion ||
       live.pendingApproval ||
-      isBranchSession(live.doc.sessions?.find((s) => s.id === live.activeSessionId)) ||
+      isStepBranchSession(live.doc.sessions?.find((s) => s.id === live.activeSessionId)) ||
       !live.stepMode
     ) {
       return;

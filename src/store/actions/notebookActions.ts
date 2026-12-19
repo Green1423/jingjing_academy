@@ -9,6 +9,7 @@ import {
 } from '../documentHelpers';
 import { forgetLastNotebookId, rememberLastNotebookId } from '../storeSettings';
 import { captureSessionViewState, withSessionViewState } from '../sessionViewState';
+import { hasEarlyFinalTeachingBranchSteps } from '@/utils/teachingBranchSteps';
 import type { AcademyStore } from '../types';
 import type { StoreActionContext } from '../actionContext';
 
@@ -336,7 +337,12 @@ export const createNotebookActions = ({ set, get }: StoreActionContext): Pick<
         void api.saveDocument(flushed);
       }
       if (api.isTauriRuntime()) {
-        const loaded = normalizeDoc(await api.loadNotebook(id));
+    const rawLoaded = await api.loadNotebook(id);
+    const loaded = normalizeDoc(rawLoaded);
+    // One-time migration for beta.10/11 branches that were marked complete on
+    // their first Step: persist the reopened state so the real Next turn (and
+    // the backend snapshot) sees the same continuing Step as the UI.
+    if (hasEarlyFinalTeachingBranchSteps(rawLoaded)) void api.saveDocument(loaded);
         rememberLastNotebookId(loaded.id);
         set({
           doc: { ...loaded, activeConciergeSessionId: null },

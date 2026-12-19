@@ -230,8 +230,11 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
             autoAdvanceCountdownSec: null,
             autoAdvanceNarrationPage: null,
           }
-        : {}),
-    });
+    : {}),
+  });
+  // Bottom counters are loaded for the newly active AI session, never copied
+  // from whichever session happened to emit the latest runtime event.
+  void get().refreshSessionTelemetry(sess.id, get().doc.id);
     if (stoppedAutoOnBranchEntry) {
       get().showToast(
         isTeachingBranchSession(sess)

@@ -1,12 +1,44 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：2.0.0-beta.11（package.json / src/constants/version.ts / tauri.conf.json / Cargo workspace / Cargo.lock / Android versionName 2.0.0-beta.11 / versionCode 2001011；最新 §68：鲸鱼娘 bubble 内嵌命令批准执行窗口；§67 为 beta.10 的生成拦截与真实 Pad 验证）
+> 当前版本：2.0.0-beta.12（package.json / src/constants/version.ts / tauri.conf.json / Cargo workspace / Cargo.lock / Android versionCode 2001012；最新 §69：会话级底部遥测、教学支线自动播放恢复与首步 finality 护栏、展示讲稿与 TTS 读稿分流）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
 > 依据：源码通读 + 实际构建/自动化 + 本机 Pad 安装调试；旧版本限制为历史记录，当前端到端范围以各版本最新节为准。
 >
 > 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11–§30 与附录 B 为准。
+
+## 69. 2.0.0-beta.12：真机续讲回归、教学支线自动模式、会话统计与展示讲稿（2026-12-19）
+
+### 69.1 教学支线提交 Step 1 后没有 Step 2
+
+- Pad 真机 raw `load_notebook` 证据：§1.1/§1.2/§1.3 三个 teaching-task 均为 `steps.length=1` 且唯一快照 `isFinal=true`，所有卡片 raw stepBadge=null；§1.3 的工具轨迹是一回合 6 次 canvas_upsert_card + 6 次 stage_point_and_say + 1 次 commit_step，commit 输出“本节讲解已完成”。故不是 commit 写入失败，而是首步被自报结束，前端进入完成态隐藏 Next。
+- Rust `dispatch_stage::teaching_branch_commit_finality`：仅当 `ctx.is_teaching_branch && existing_steps==0 && requested_final` 时把 effective `is_final` 强制改为 false，清空 nextSuggestions，输出明确纠正说明；第二个及以后 Step 可正常 final。`commit_step` schema 与 TeachingBranch mode prompt 明示首步必须 false、内容拆小逐回合一个。新增纯测试与真实 ToolEngine 测试：首步提交后 is_final=false，第二轮连接新卡提交后两 Step、is_final=true。
+- 已有数据修复：`repairEarlyFinalTeachingBranchSteps` 只对“教学支线仅一个 Step 且 isFinal=true”重开完成标记（pose celebrating→explaining、清空建议），保留所有卡、边、讲稿、历史；`normalizeDoc` 同时修 sessions[].stageData 与活跃顶层 steps，`hasEarlyFinalTeachingBranchSteps` 让 bootstrap/openNotebook 一次性 saveDocument。普通课堂、后续最终 Step 不受影响。Pad 上旧三条支线均转为 final=false，卡数6/6/6、边数6/5/5 原样保留。
+- Pad 真机复验：进入 §1.3 点“Step讲解”，底部手动 Next 可用；实际点击后真实 DeepSeek 模型运行，持久化新增第二 Step `定义式计算与余子式书写` final=true，cards 6→10、edges 5→9。原内容未重建，新增卡均连接。
+
+### 69.2 “一键推完和自动播放没了”
+
+- 根因是上一版把自动门禁写成 `isBranchSession`（所有支线）且隐藏教学支线控件；教学任务支线实际是独立课堂，应允许自动模式，真正禁止自动的是追问分支 step-followup。
+- 修正 `stepGenerationGate.ts`、`StepControlBar.tsx`、`StepAutoController.tsx`、`stepActions` 调用统一只拦 `isStepBranchSession`；教学支线恢复自动播放/一键完成全图/自动 next，主线原因逻辑不变。Rust `prefetch::view_is_followup_branch` 改名为真实语义：追问分支（branchKind 缺省/step-followup）禁止预取；teaching-task 可预取自己的下一 Step，turn_key 含 notebook/session 不会串到主线。`automatic_branch_turn_blocked` 原本已允许 teaching-task。Node 测试更新为教学支线 autoCompleteBlock=null、真实 availability reasons 仍有效。
+
+### 69.3 底部统计与当前 AI 会话挂钩
+
+- Rust `TelemetryStats` 带可选 `notebookId/sessionId`；`AcademyRuntime.session_telemetry: HashMap<turn_key,TelemetryStats>` 为唯一计数源。回合开始只递增当前 turn_key 的 turn_count；Usage 只更新该会话 tokensPerSec/totalTokens/cacheHitPct/contextUsagePct；每个模型子步只递增该会话 step_count。prefetch 从所选会话基线取快照，消费时写回其会话；usage 事件、持久化 `telemetry.json.sessions` 和日志 aiSessionId 都归属同一会话。旧全局 `latest` 保留兼容但不向新会话分配其累计值。
+- 前端 `telemetryBySession` 按 `session:<notebookId>:<sessionId>` 缓存；Tauri `get_session_telemetry` 在 openSession 后加载该会话计数；RuntimeEvent::Telemetry 经 `applyTelemetryEvent` 只更新所属 key，只有当前活跃 notebook/session 才投影到 `telemetry` 底栏，后台支线不覆盖当前 UI。bootstrap 从零投影，不把旧全局统计冒充会话历史。
+
+### 69.4 鲸鱼展示讲稿与 TTS 读稿分流
+
+- 真机 raw 证据：§1.3 第二 Step 的 `focusBubble` 与 narrationBeats 都是“二十八减六十、负一加二次方”等转写口语，没有 `$...$` 公式。排查发现 UI 实际读取的仍是 original pages；根因是 beta 历史工具 schema/skills 明确要求 bubble “口语转写、少堆公式、禁止 LaTeX”，模型把 TTS 读稿写进了权威 bubble，之后即便 speechPages 分离，显示原稿也已被污染。
+- 修正 `schemas.rs` 的 stage_point_and_say/commit_step bubble 与 slide notes 契约：bubble 是面向上课展示的正式教学讲稿，正常使用数学语言，变量/上下标/公式/推导保留为 `$...$`/`$$...$$`；明确禁止模型代做 TTS 转写或省略符号为纯汉字。同步 `skills_seed.rs`（启动覆写 bundled skills）、`dispatch_stage.rs` 护栏文案与 runtime TeachingBranch prompt。`speechActions.ts` 中 UI `pages` 始终来自原讲稿，`speechPages` 只供 TTS 合成/缓存；不回写 bubble 或 narrationRead.pages。旧版已生成的读稿式文本无法可靠反推出原始公式，不伪造数学改写；重生成的新讲稿遵循新契约。
+- 自动/单元测试与最终全平台产物：验证结果：`pnpm test` 40 pass / 0 fail；`pnpm exec tsc --noEmit` exit0；`cargo +stable-x86_64-pc-windows-gnu test --workspace --locked` **195 passed / 0 failed / 2 ignored / 0 warnings**。新增 teaching branch finality ToolEngine 测试 2 个（纯函数+真实首步/次步提交）及前端修复测试；无新增真实模型朗读验收，Pad 上实测验的是 Step 1→2 续讲与重开 Next，展示讲稿新契约经编译、模式技能预算测试（总额<5400 bytes）和代码路径审计确认。最终全平台从 beta.12 二进制重打完成，`release/SHA256SUMS-2.0.0-beta.12.txt` 记录全部六类交付文件：
+- Android arm64 APK：`release/鲸鲸大学堂_2.0.0-beta.12_arm64.apk`，85,688,130 B，SHA-256 `bd17957f1bef8df8b29a63e20e44f954812be6ca528989bdf3dc879ce441db88`。最终非诊断包已覆盖安装 OPPO Pad 407a2949，`versionName=2.0.0-beta.12` / `versionCode=2001012`，冷启动无 WebView 调试 socket，Gboard 为默认。
+- Windows x64：`release/鲸鲸大学堂_2.0.0-beta.12_x64_portable.zip`，20,044,225 B，SHA-256 `f057e41cae0836c20e82e6cd453eb302c30ecccbe0a2a93eb270292916184c04`；exe 51,535,811 B ProductVersion 2.0.0-beta.12。
+- Windows ARM64：`release/鲸鲸大学堂_2.0.0-beta.12_arm64_portable.zip`，15,764,053 B，SHA-256 `0ace6859eaec8387f204a10b0d521d07c7a392a7245e451f974054da9712f105`；原生 gnullvm exe 34,445,312 B ProductVersion 2.0.0-beta.12。
+- Linux x64 DEB：`release/JingjingAcademy_2.0.0-beta.12_amd64.deb`，18,760,870 B，SHA-256 `f805601a35abd19775454243f8e1e2028c3deb49b211e9f346d15a7f535a8e94`；dpkg-deb 元数据 Package=jingjing-academy Version=2.0.0-beta.12 Architecture=amd64。
+- Linux x64 RPM：`release/JingjingAcademy-2.0.0-beta.12-1.x86_64.rpm`，18,766,547 B，SHA-256 `9ad5b25947638d6591b0cae683bdb95cb4cf5d09b9977cb3503b0f30e1b4dcef`；由同一 WSL x64 构建 bundler 生成。
+- Linux arm64 DEB：`release/JingjingAcademy_2.0.0-beta.12_arm64.deb`，18,942,498 B，SHA-256 `994a75fcd55e2701d23a99bf53cc0bd17a8d6a85fc41057411c17552781230e2`；dpkg-deb Version=2.0.0-beta.12 Architecture=arm64；交叉编译 ELF64 ARM aarch64，使用 arm64 GTK/WebKit 开发库。
+- 构建日志：`.tmp/android-build-200b12.log`、`windows-build-200b12-x64.log`、`windows-build-200b12-arm64.log`、WSL `/root/jj-linux-x64.log`、`/root/jj-linux-arm64.log`、`.tmp/test-beta12-final-clean.log`。本轮释放磁盘时清理了旧 WSL 构建虚拟机映像，已重建全新 Ubuntu-22.04 环境并完成 Linux x64/arm64 重新构建；Windows ARM64 与 Linux 包未在对应真实硬件启动（除 Android 真机外仅做构建与格式/元数据校验）。
 
 ## 68. 2.0.0-beta.11：鲸鱼娘 bubble 内嵌命令批准执行窗口（2026-12-19）
 

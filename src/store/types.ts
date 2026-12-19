@@ -113,6 +113,10 @@ export interface AcademyStore {
   narrationRead: NarrationReadState | null;
   ttsPlayback: TtsPlaybackState | null;
   telemetry: TelemetryStats;
+  /** Canonical `session:<notebookId>:<sessionId>` → counters owned by that AI session. */
+  telemetryBySession: Record<string, TelemetryStats>;
+  refreshSessionTelemetry: (sessionId: string, notebookId?: string) => Promise<void>;
+  applyTelemetryEvent: (stats: TelemetryStats) => void;
 
   // Step Engine & Companion Focus
   isRunning: boolean;

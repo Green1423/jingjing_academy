@@ -769,6 +769,8 @@ export interface TelemetryStats {
   provider: string;
   model: string;
   reasoningEffort: ReasoningEffort;
+  notebookId?: string | null;
+  sessionId?: string | null;
 }
 
 export interface SkillMetadata {

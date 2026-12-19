@@ -11,6 +11,7 @@ import { repairDuplicateMindmapIds } from '@/utils/mindmapIds';
 import { bindStepHistory, migrateLegacyStepHistories } from '@/utils/stepHistories';
 import { ensureStageFileRegistry } from '@/utils/stageFiles';
 import { effectiveTeachingBranchProduction } from '@/utils/sessionBranches';
+import { repairEarlyFinalTeachingBranchSteps } from '@/utils/teachingBranchSteps';
 
 // Kept as a stable import path for older callers; the implementation now lives
 // in utils/narration and only accepts tool-provided bubbles (never assistant prose).
@@ -525,6 +526,7 @@ export function normalizeDoc(doc: CanvasDocument): CanvasDocument {
   for (const sess of sessions) {
     mergeLegacyExam(sess.stageData?.examPaper, sess.id);
   }
+  const reopenedTeachingBranchIds = new Set<string>();
   const normalizedSessions = sessions.map((sess) => {
     const notes = normalizeNotes(sess.stageData?.notes);
     const activeNoteId =
@@ -550,6 +552,15 @@ export function normalizeDoc(doc: CanvasDocument): CanvasDocument {
       (sess.viewState?.activeStepIndex ?? 0) > 0 &&
       !stepsAfterMigration.some((step) => step.stepIndex === sess.viewState?.activeStepIndex);
     const clearStepView = movedLegacySteps || staleStepView;
+    const isTeachingTask = sess.viewState?.branchKind === 'teaching-task';
+    const repairedSteps = isTeachingTask && sess.stageData
+      ? repairEarlyFinalTeachingBranchSteps(stepsAfterMigration)
+      : null;
+    const reopenedEarlyFinal =
+      Boolean(repairedSteps) &&
+      repairedSteps !== stepsAfterMigration &&
+      repairedSteps?.[0] !== stepsAfterMigration[0];
+    if (reopenedEarlyFinal) reopenedTeachingBranchIds.add(sess.id);
     return {
       ...sess,
       activeStage: normalizedActiveStage,
@@ -558,6 +569,7 @@ export function normalizeDoc(doc: CanvasDocument): CanvasDocument {
             stageData: {
               ...sess.stageData,
               ...legacySteps,
+              ...(reopenedEarlyFinal && repairedSteps ? { steps: repairedSteps } : {}),
               examPaper: null,
               notes,
               activeNoteId,
@@ -594,7 +606,8 @@ export function normalizeDoc(doc: CanvasDocument): CanvasDocument {
       Boolean(viewState.handoverActive) ||
       Boolean(viewState.handoverTitle) ||
       (viewState.handoverQuestions?.length ?? 0) > 0;
-    if (effective === viewState.branchProduction && !hadLiveStepView) return ensured;
+    const reopenedEarlyFinal = reopenedTeachingBranchIds.has(sess.id);
+    if (effective === viewState.branchProduction && !hadLiveStepView && !reopenedEarlyFinal) return ensured;
     return {
       ...ensured,
       viewState: {
@@ -624,6 +637,10 @@ export function normalizeDoc(doc: CanvasDocument): CanvasDocument {
     doc.stepHistories,
     activeSessionForSteps?.activeStage ?? 'none',
   );
+  const topLevelSteps =
+    activeSessionForSteps?.viewState?.branchKind === 'teaching-task'
+      ? repairEarlyFinalTeachingBranchSteps(topLevelStepHistory.steps)
+      : topLevelStepHistory.steps;
 
   const nowIso = new Date().toISOString();
   const existingConcierge = doc.conciergeSessions ?? [];
@@ -696,6 +713,7 @@ export function normalizeDoc(doc: CanvasDocument): CanvasDocument {
     notes,
     activeNoteId,
     ...topLevelStepHistory,
+    steps: topLevelSteps,
     mathBoard: normalizeMathBoard(doc.mathBoard, doc.title),
     sessions: normalizedSessions,
     conciergeMessages: [],

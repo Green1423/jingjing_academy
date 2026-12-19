@@ -75,7 +75,10 @@ export const createInitialState = (): AcademyStoreState => ({
     provider: 'deepseek-official',
     model: 'deepseek-flash',
     reasoningEffort: 'max',
+    notebookId: null,
+    sessionId: null,
   },
+  telemetryBySession: {},
 
   isRunning: false,
   runningSessionId: null,

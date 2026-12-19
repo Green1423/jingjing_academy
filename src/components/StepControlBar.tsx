@@ -28,11 +28,7 @@ import {
   isGraphStepStage,
   isStepCompletedNow,
 } from '@/utils/stepFlow';
-import {
-  isBranchSession,
-  isStepBranchSession,
-  sessionBranchParentId,
-} from '@/utils/sessionBranches';
+import { isStepBranchSession, sessionBranchParentId } from '@/utils/sessionBranches';
 import { autoCompleteBlock, automaticTurnBlockMessage } from '@/utils/stepGenerationGate';
 import { sessionTurnKey } from '@/store/documentHelpers';
 
@@ -97,7 +93,9 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
       ? (doc.sessions ?? []).find((s) => s.id === activeSessionId) ?? null
       : null;
   const activeStage = activeSession?.activeStage ?? 'none';
-  const isBranchActive = isBranchSession(activeSession);
+  // Only Step follow-up forks are side Q&A. A delegated teaching-task is a
+  // real lesson and must keep its autoplay / one-click completion / Next.
+  const isBranchActive = isStepBranchSession(activeSession);
   const branchParentId = isBranchActive
     ? sessionBranchParentId(activeSession)
     : null;

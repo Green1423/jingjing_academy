@@ -125,6 +125,8 @@ impl AcademyRuntime {
                     self.store_session_state(&turn_key, &state_snapshot);
                     *self.history.write().await = resulting_history.clone();
                     *self.focus.write().await = resulting_focus.clone();
+                    self.session_telemetry.write().await.insert(turn_key.clone(), resulting_telemetry.clone());
+                    self.persist_telemetry(&turn_key, &resulting_telemetry, None, Some(&origin_doc_id));
                     *self.telemetry.write().await = resulting_telemetry;
                     self.persist_turn_doc_update(
                         &resulting_document,

@@ -14,7 +14,24 @@ impl AcademyRuntime {
         self.telemetry.read().await.clone()
     }
 
-    pub(crate) fn persist_telemetry(&self, stats: &TelemetryStats, usage: Option<&TokenUsage>, notebook_id: Option<&str>) {
+    pub async fn get_session_telemetry(&self, notebook_id: &str, session_id: &str) -> TelemetryStats {
+        let key = crate::sessions::session_turn_key(notebook_id, Some(session_id));
+        let cfg = self.config.read().await.clone();
+        self.session_telemetry.read().await.get(&key).cloned().unwrap_or_else(|| zero_session_telemetry(&cfg, notebook_id, session_id))
+    }
+
+    pub(crate) async fn session_telemetry_entry(&self, key: &str, cfg: &RuntimeConfig, notebook_id: Option<&str>, session_id: Option<&str>) -> TelemetryStats {
+        let mut all = self.session_telemetry.write().await;
+        let entry = all.entry(key.to_string()).or_insert_with(|| zero_session_telemetry(cfg, notebook_id.unwrap_or_default(), session_id.unwrap_or_default()));
+        entry.provider = cfg.provider.clone();
+        entry.model = cfg.model.clone();
+        entry.reasoning_effort = cfg.reasoning_effort;
+        entry.notebook_id = notebook_id.map(str::to_string);
+        entry.session_id = session_id.map(str::to_string);
+        entry.clone()
+    }
+
+    pub(crate) fn persist_telemetry(&self, key: &str, stats: &TelemetryStats, usage: Option<&TokenUsage>, notebook_id: Option<&str>) {
         let mut persisted = std::fs::read_to_string(&self.telemetry_path)
             .ok()
             .and_then(|raw| serde_json::from_str::<PersistedTelemetryFile>(&raw).ok())
@@ -25,9 +42,11 @@ impl AcademyRuntime {
                 cumulative_cache_read_tokens: 0,
                 cumulative_output_tokens: 0,
                 updated_at: Utc::now(),
+                sessions: HashMap::new(),
             });
 
         persisted.latest = stats.clone();
+        persisted.sessions.insert(key.to_string(), stats.clone());
         persisted.updated_at = Utc::now();
         if let Some(u) = usage {
             persisted.total_requests += 1;
@@ -39,6 +58,7 @@ impl AcademyRuntime {
                 "ts": Utc::now().to_rfc3339(),
                 "sessionId": self.session_id,
                 "notebookId": notebook_id,
+                "aiSessionId": stats.session_id,
                 "provider": stats.provider,
                 "model": stats.model,
                 "reasoningEffort": stats.reasoning_effort,
@@ -79,7 +99,13 @@ impl AcademyRuntime {
             let mut tel = self.telemetry.write().await;
             tel.provider = next.provider.clone();
             tel.model = next.model.clone();
-                tel.reasoning_effort = next.reasoning_effort;
+            tel.reasoning_effort = next.reasoning_effort;
+            let mut all = self.session_telemetry.write().await;
+            for stats in all.values_mut() {
+                stats.provider = next.provider.clone();
+                stats.model = next.model.clone();
+                stats.reasoning_effort = next.reasoning_effort;
+            }
         }
         self.persist_config(&next);
         *self.config.write().await = next;
@@ -148,5 +174,15 @@ mod tests {
         let mut budget = base.clone();
         budget.context_window += 1;
         assert!(runtime_affects_prefetch(&base, &budget));
+    }
+}
+
+fn zero_session_telemetry(cfg: &RuntimeConfig, notebook_id: &str, session_id: &str) -> TelemetryStats {
+    TelemetryStats {
+        turn_count: 0, step_count: 0, tokens_per_sec: 0.0, total_tokens: 0,
+        cache_hit_pct: 0.0, context_usage_pct: 0.0,
+        provider: cfg.provider.clone(), model: cfg.model.clone(), reasoning_effort: cfg.reasoning_effort,
+        notebook_id: (!notebook_id.is_empty()).then(|| notebook_id.to_string()),
+        session_id: (!session_id.is_empty()).then(|| session_id.to_string()),
     }
 }

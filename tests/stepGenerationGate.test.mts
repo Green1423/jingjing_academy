@@ -13,15 +13,11 @@ const production = { id: 'produce', viewState: { branchKind: 'teaching-task', br
 const main = { id: 'main', viewState: {} };
 const ready = { stepMode: true, isGraphStage: true, isCompleted: false, isBusy: false, isWaiting: false };
 
-test('auto-complete is rejected in every kind of branch with an accurate reason', () => {
+test('auto-complete is rejected in Step follow-up branches with a follow-up reason', () => {
   const focus = autoCompleteBlock({ ...ready, session: followup });
   assert.equal(focus?.code, 'branch');
   assert.match(focus!.message, /追问分支.*不会自动推进或一键成图/);
-  const lesson = autoCompleteBlock({ ...ready, session: production });
-  assert.equal(lesson?.code, 'branch');
-  assert.match(lesson!.message, /教学支线.*不会自动推进或一键成图/);
-  assert.ok(!lesson!.message.includes('追问分支'));
-  assert.equal(automaticStepBlockMessage(production, 'advance')?.includes('教学支线内不会自动推进'), true);
+  assert.ok(!focus!.message.includes('教学支线'));
 });
 
 test('mainline auto-complete keeps real availability reasons instead of a permanent branch toast', () => {
@@ -40,10 +36,13 @@ test('automatic next-step turns are blocked in follow-ups but ordinary branch qu
   assert.equal(automaticTurnBlockMessage({ session: main, isNextStep: true, requireStepCommit: true }), null);
 });
 
-test('a teaching-task branch may only be continued by explicit manual Next, never its auto modes', () => {
+test('a teaching-task is a real delegated lesson and keeps autoplay, one-click completion and manual Next', () => {
   assert.equal(automaticTurnBlockMessage({ session: production, isNextStep: true, requireStepCommit: true }), null);
-  assert.equal(autoCompleteBlock({ ...ready, session: production })?.code, 'branch');
-  assert.ok(automaticStepBlockMessage(production, 'advance'));
+  assert.equal(autoCompleteBlock({ ...ready, session: production }), null);
+  assert.equal(automaticStepBlockMessage(production, 'advance'), null);
+  assert.equal(automaticStepBlockMessage(production, 'complete'), null);
+  assert.equal(autoCompleteBlock({ ...ready, session: production, isCompleted: true })?.code, 'completed');
+  assert.equal(autoCompleteBlock({ ...ready, session: production, isBusy: true })?.code, 'busy');
 });
 
 test('S badges are projected only from committed snapshots in ascending file-step order', () => {

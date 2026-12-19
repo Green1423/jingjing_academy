@@ -278,6 +278,15 @@ async fn get_telemetry(state: State<'_, AppState>) -> Result<TelemetryStats, Str
 }
 
 #[tauri::command]
+async fn get_session_telemetry(
+    state: State<'_, AppState>,
+    notebook_id: String,
+    session_id: String,
+) -> Result<TelemetryStats, String> {
+    Ok(state.runtime.get_session_telemetry(&notebook_id, &session_id).await)
+}
+
+#[tauri::command]
 async fn update_runtime_config(
     state: State<'_, AppState>,
     config: RuntimeConfig,
@@ -2573,7 +2582,8 @@ pub fn run() {
             upsert_custom_provider,
             delete_custom_provider,
             get_runtime_config,
-            get_telemetry,
+    get_telemetry,
+    get_session_telemetry,
             update_runtime_config,
             list_notebooks,
             load_notebook,

@@ -1,10 +1,11 @@
 import type { StudySession } from '@/types/models';
-import { isBranchSession, isStepBranchSession, sessionBranchKind } from './sessionBranches.ts';
+import { isStepBranchSession } from './sessionBranches.ts';
 
 /**
  * Single frontend gate shared by the Step bar and the store actions.
  * Branch kind is derived from the same helper the runtime uses; automatic
- * generation is forbidden in EVERY branch, not only Step follow-ups.
+ * generation is forbidden inside Step follow-up forks. A teaching-task branch
+ * is a separate delegated lesson and keeps its automatic classroom controls.
  */
 export type AutoCompleteBlock = {
   code: 'branch' | 'not-step' | 'stage' | 'completed' | 'busy' | 'waiting';
@@ -15,12 +16,7 @@ export function automaticStepBlockMessage(
   session: Pick<StudySession, 'viewState'> | null | undefined,
   kind: 'advance' | 'complete' = 'complete',
 ): string | null {
-  if (!isBranchSession(session)) return null;
-  if (sessionBranchKind(session) === 'teaching-task') {
-    return kind === 'advance'
-      ? '教学支线内不会自动推进；请返回主线后手动继续'
-      : '教学支线只负责制作成果，不会自动推进或一键成图；请返回主线后手动继续';
-  }
+  if (!isStepBranchSession(session)) return null;
   return kind === 'advance'
     ? '追问分支内不会自动推进，请先返回主线'
     : '追问分支内不会自动推进或一键成图，请先返回主线';
@@ -46,8 +42,8 @@ export function autoCompleteBlock(input: {
 
 /**
  * Follow-up branches may never trigger next-Step generation. A teaching-task
- * branch is a separate lesson: its auto controls are disabled, but the learner
- * may explicitly click manual Next to advance that branch one Step at a time.
+ * branch is a separate delegated lesson: autoplay, one-click completion and
+ * manual Next all advance that lesson without touching the mainline.
  */
 export function automaticTurnBlockMessage(input: {
   session: Pick<StudySession, 'viewState'> | null | undefined;

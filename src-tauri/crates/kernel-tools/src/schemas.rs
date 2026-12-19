@@ -220,7 +220,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
                                 "properties": {
                                     "id": { "type": "string", "description": "页面唯一 ID（如 frame-1）" },
                                     "title": { "type": "string", "description": "本页标题" },
-                                    "notes": { "type": "string", "description": "本页完整口播讲稿（每页 120~260 字；用自然口语解释含义和关系，少堆符号/公式，写清逻辑、直觉与易错点，勿留空或“待补充”）" },
+                                    "notes": { "type": "string", "description": "本页完整教学讲稿（每页 120~260 字；面向上课展示，数学符号/公式用标准 `$...$`/`$$...$$` 保留，不做 TTS 口语转写；写清逻辑、直觉与易错点，勿留空或占位）" },
                                     "blocks": {
                                         "type": "array",
                                         "items": {
@@ -285,14 +285,14 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
                     "type": "object",
                     "properties": {
                         "frameIndex": { "type": "integer", "description": "从 0 开始的幻灯片页索引（0 = 第 1 页）" },
-                        "notes": { "type": "string", "description": "本页 120~260 字完整口语讲稿：用人类语言解释符号与关系、少堆公式，写清逻辑/直觉/易错点，勿留空或占位" }
+                        "notes": { "type": "string", "description": "本页 120~260 字正式教学讲稿（展示用）：用数学语言解释符号与关系，公式用标准 `$...$`/`$$...$$` 保留，不做 TTS 口语转写，写清逻辑/直觉/易错点，勿留空或占位" }
                     },
                     "required": ["frameIndex", "notes"]
                 }),
             },
             ToolSchema {
                 name: "stage_point_and_say".into(),
-                description: "设置鲸鱼焦点与讲解气泡的唯一入口：targetCardId 必填，指当前对象，bubble 写 120~260 字纯教学口播：用自然、可直接朗读的人类语言转写，把符号/公式含义用口语讲清，只留少量必要公式，禁止堆砌符号、LaTeX或公式串；讲直觉、因果与易错点，不写工具调用、备课过程或“点下一步”等元话。同一步可按讲稿分段多次调用，每次指向对应对象；画布本步新建多张卡时，每张新卡都必须至少有一次 targetCardId=该卡id 的讲解，绝不可全部填同一个 id；最后只提交一次 commit_step，提交前必须有有效 bubble。".into(),
+                description: "设置鲸鱼焦点与讲解气泡的唯一入口：targetCardId 必填，指当前对象，bubble 写 120~260 字面向学生的正式教学讲稿（供界面展示，不是给 TTS 的读稿）。正常使用数学语言、符号、公式和推导，变量/运算/上下标/等式等必须写成标准 Markdown/LaTeX 行内 `$...$` 或块级 `$$...$$`，例如 `$a_{ij}$`、`$(-1)^{i+j}M_{ij}$`、`$\\sum_{p\\in S_n}\\operatorname{sgn}(p)a_{1p_1}\\cdots a_{np_n}$`；用中文书面讲解含义、直觉、因果与易错点。绝对不要为了朗读把公式改写成纯汉字、把数字写成汉字或省略符号，也不要输出 TTS 读稿。系统会在展示之外单独把原讲稿转换成朗读稿，模型不要代做。同一步可按讲稿分段多次调用，每次指向对应对象；画布本步新建多张卡时，每张新卡都必须至少有一次 targetCardId=该卡id 的讲解，绝不可全部填同一个 id；最后只提交一次 commit_step，提交前必须有有效 bubble。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
@@ -301,7 +301,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
                             "type": "string",
                             "enum": ["explaining", "thinking", "caution", "celebrating", "idle", "writing", "handover", "curious"]
                         },
-                        "bubble": { "type": "string", "description": "该段 120~260 字自然口语讲稿，少用符号/公式，必要公式可 $LaTeX$，不含过程铺垫/HTML" }
+                        "bubble": { "type": "string", "description": "该段 120~260 字正式教学讲稿（UI 展示）：数学内容用标准 `$...$`/`$$...$$`，保留符号与公式，不做 TTS 口语转写，不含过程铺垫/HTML" }
                     },
                     "required": ["targetCardId", "pose", "bubble"]
                 }),
@@ -330,20 +330,20 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "commit_step".into(),
-                description: "提交当前 Step 快照并暂停；提交前须经 stage_point_and_say 或可选 bubble 提供有效讲解。导图新增节点时焦点与 summary/bubble 只能对应那一个节点。本节全部讲完传 isFinal: true 并给 nextSuggestions；每步只提交一次，由本工具还回控制权。".into(),
+                description: "提交当前 Step 快照并暂停；提交前须经 stage_point_and_say 或可选 bubble 提供有效讲解。导图新增节点时焦点与 summary/bubble 只能对应那一个节点。本节全部讲完传 isFinal: true 并给 nextSuggestions；每步只提交一次，由本工具还回控制权。教学支线每回合只提交一个 Step，且第一个 Step 必须 isFinal:false（至少还需一个后续 Step；首步提前传 true 也会被系统纠正且建议清空），之后再按学习者手动下一步逐步提交。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
                         "summary": { "type": "string", "description": "本步的简短标题（6~16字）；导图只概括本步唯一节点，不要写「A与B」式合并标题" },
                         "targetCardId": { "type": "string", "description": "焦点锚定目标 ID：画布卡片 id / 导图节点 id / Slide 元素块 blockId" },
-                        "bubble": { "type": "string", "description": "可选：本步 120~260 字纯教学口播；用自然口语转写、少堆符号公式，不含过程铺垫/工具汇报；若本轮已调用 stage_point_and_say，则以其充实的 bubble 为准" },
+                        "bubble": { "type": "string", "description": "可选：本步 120~260 字正式教学讲稿（UI 展示）；数学公式/符号保留标准 `$...$`/`$$...$$`，不要写成 TTS 读稿或纯汉字转写，不含过程铺垫/工具汇报；若本轮已调用 stage_point_and_say，则以其充实的 bubble 为准" },
                         "pose": {
                             "type": "string",
                             "enum": ["explaining", "caution", "celebrating", "writing", "curious"]
                         },
                         "isFinal": {
                             "type": "boolean",
-                            "description": "本节是否已全部讲完并结束；还有后续则 false（默认 false）。"
+                            "description": "本节是否已全部讲完并结束；还有后续则 false（默认 false）。教学支线首步必须 false，至少经过一个后续 Step 才可结束；首个 true 会被系统纠正。"
                         },
                         "nextSuggestions": {
                             "type": "array",

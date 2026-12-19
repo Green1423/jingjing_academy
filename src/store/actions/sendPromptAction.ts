@@ -1282,7 +1282,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
             set((s) => (isViewingOrigin(s) ? { activeSwarm: ev.update } : {}));
             break;
           case 'telemetry':
-            set({ telemetry: ev.stats });
+            get().applyTelemetryEvent(ev.stats);
             break;
           case 'compacted':
             get().showToast(`已自动压缩上下文（收拢 ${ev.report.shadowedMessages} 条历史）`);

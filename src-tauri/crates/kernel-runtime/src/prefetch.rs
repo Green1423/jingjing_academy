@@ -52,10 +52,15 @@ pub(crate) struct PrefetchInflight {
     pub(crate) done: tokio::sync::watch::Receiver<bool>,
 }
 
-/// Backend guard: a branch is never a speculation target, regardless of which
-/// stale or injected frontend state requested it.
-fn view_is_branch(view: Option<&serde_json::Value>) -> bool {
-    view.and_then(|state| state.get("branchParentSessionId"))
+/// Backend guard: a Step follow-up is never a speculation target, regardless
+/// of which stale or injected frontend state requested it. A delegated
+/// teaching-task is its own classroom and may prefetch its next Step.
+fn view_is_followup_branch(view: Option<&serde_json::Value>) -> bool {
+    let Some(state) = view else { return false };
+    if state.get("branchKind").and_then(|kind| kind.as_str()) == Some("teaching-task") {
+        return false;
+    }
+    state.get("branchParentSessionId")
         .and_then(|parent| parent.as_str())
         .is_some_and(|parent| !parent.is_empty())
 }
@@ -66,13 +71,14 @@ mod tests {
 
     #[test]
     fn branch_view_state_is_never_a_backend_prefetch_target() {
-        use super::view_is_branch;
+        use super::view_is_followup_branch;
         use serde_json::json;
-        assert!(view_is_branch(Some(&json!({ "branchParentSessionId": "main-1" }))));
-        assert!(view_is_branch(Some(&json!({ "branchKind": "teaching-task", "branchParentSessionId": "main-1" }))));
-        assert!(!view_is_branch(Some(&json!({ "branchParentSessionId": "" }))));
-        assert!(!view_is_branch(Some(&json!({ "stepMode": true }))));
-        assert!(!view_is_branch(None));
+        assert!(view_is_followup_branch(Some(&json!({ "branchParentSessionId": "main-1" }))));
+        assert!(view_is_followup_branch(Some(&json!({ "branchKind": "step-followup", "branchParentSessionId": "main-1" }))));
+        assert!(!view_is_followup_branch(Some(&json!({ "branchKind": "teaching-task", "branchParentSessionId": "main-1" }))));
+        assert!(!view_is_followup_branch(Some(&json!({ "branchParentSessionId": "" }))));
+        assert!(!view_is_followup_branch(Some(&json!({ "stepMode": true }))));
+        assert!(!view_is_followup_branch(None));
     }
 
     #[test]
@@ -233,7 +239,7 @@ impl AcademyRuntime {
         // Speculation is a mainline automatic-generation privilege. Re-check
         // branch metadata in the backend rather than trusting only the mounted
         // UI, including for teaching-task branches.
-        if view_is_branch(session.view_state.as_ref()) {
+        if view_is_followup_branch(session.view_state.as_ref()) {
             return Ok(());
         }
         let mode = session.teaching_mode;
@@ -310,7 +316,7 @@ impl AcademyRuntime {
         });
         *self.prefetch_inflight.write().await = Some(Arc::clone(&inflight));
         let base_epoch = self.history_epoch.load(Ordering::SeqCst);
-        let base_telemetry = self.telemetry.read().await.clone();
+        let base_telemetry = self.get_session_telemetry(&base_doc.id, base_doc.active_session_id.as_deref().unwrap_or("default")).await;
 
         let runtime = Arc::clone(self);
         tokio::spawn(async move {
