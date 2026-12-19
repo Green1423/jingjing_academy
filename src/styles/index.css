@@ -796,11 +796,11 @@ textarea,
 .jj-present-overlay[data-state='open'] > div:nth-of-type(2) { animation: jjZoomIn 200ms var(--ease-jj-out) both; }
 @keyframes jjZoomIn { from { opacity: 0; scale: 0.96; } }
 @keyframes jjNewCardIn {
-  0% { opacity: 0; scale: 0.94; box-shadow: 0 0 0 0 var(--md-sys-color-primary-container); }
+  0% { opacity: 1; scale: 0.94; box-shadow: 0 0 0 0 var(--md-sys-color-primary-container); }
   65% { opacity: 1; box-shadow: 0 0 0 8px var(--md-sys-color-primary-container); }
   100% { opacity: 1; scale: 1; box-shadow: 0 0 0 0 transparent; }
 }
-.jj-new-card { animation: jjNewCardIn 520ms var(--ease-jj-out) both; }
+.jj-new-card { opacity: 1; animation: jjNewCardIn 520ms var(--ease-jj-out); }
 .jj-new-edge .react-flow__edge-path { animation: jjEdgeDraw 400ms var(--ease-jj-out) both; }
 @keyframes jjEdgeDraw { from { stroke-dasharray: 1200; stroke-dashoffset: 1200; } to { stroke-dasharray: 1200; stroke-dashoffset: 0; } }
 @keyframes jjCorrectPop { 0%, 100% { scale: 1; } 45% { scale: 1.03; } }
