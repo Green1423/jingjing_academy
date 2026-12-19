@@ -4,6 +4,8 @@ import {
   type SessionArtifactDescriptor,
 } from '@/utils/sessionArtifacts';
 import {
+  effectiveTeachingBranchProduction,
+  hasProducedTeachingWork,
   isBranchSession,
   sessionBranchKind,
   sessionBranchParentId,
@@ -68,12 +70,14 @@ export function collectHallFiles(
   ];
   for (const { session, fromBranch } of owners) {
     // A delegated teaching branch is born with the target stage's blank
-    // template (and keeps it while queued or after an early error). Those
-    // placeholders are not files yet; surface them once production finished.
+    // template and keeps it while queued. Never publish that placeholder as a
+    // file, but also never hide real work from an interrupted/partial branch:
+    // a stale error flag must not make produced artifacts disappear.
     if (
       fromBranch &&
       sessionBranchKind(session) === 'teaching-task' &&
-      session.viewState?.branchProduction !== 'done'
+      effectiveTeachingBranchProduction(session) !== 'done' &&
+      !hasProducedTeachingWork(session.stageData)
     ) {
       continue;
     }

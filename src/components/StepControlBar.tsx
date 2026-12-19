@@ -131,7 +131,9 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
   // when the store action would actually start the one-click full-graph loop.
   const autoCompleteBlockedReason = !stepMode
     ? '请先进入 Step 讲解，再使用「一键完成全图」'
-    : !isGraphStage
+    : isBranchActive
+      ? '追问分支内不会自动推进，请先返回主线'
+      : !isGraphStage
       ? '「一键完成全图」仅支持画布 / 思维导图 / 数学画板'
       : isCompletedNow
         ? '本节讲解已完成，无需再开启「一键完成全图」'
@@ -194,9 +196,9 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
 
   const handleAutoCompleteToggle = async () => {
     if (isBranchActive) {
-      const store = await ensureMainline();
-      if (store.autoCompleteSteps) store.setAutoCompleteSteps(false);
-      else store.setAutoCompleteSteps(true);
+      // Follow-up branches never start or resume one-click generation; any stale
+      // flag is cleared by openSession and the controller as well.
+      if (autoCompleteSteps) setAutoCompleteSteps(false);
       return;
     }
     if (autoCompleteSteps) {
@@ -580,7 +582,7 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
             <span className="sr-only">{speechConfig.autoReadStepBubble ? '语音开' : '语音关'}</span>
           </button>
 
-          {stepMode && !isCompletedNow && !autoCompleteSteps && (
+          {stepMode && !isBranchActive && !isCompletedNow && !autoCompleteSteps && (
             <button
               type="button"
               data-testid="step-auto-play"
@@ -613,7 +615,7 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
             </button>
           )}
 
-          {stepMode && isGraphStage && (!isCompletedNow || autoCompleteSteps) && (
+          {stepMode && !isBranchActive && isGraphStage && (!isCompletedNow || autoCompleteSteps) && (
             <button
               type="button"
               data-testid="step-auto-complete"

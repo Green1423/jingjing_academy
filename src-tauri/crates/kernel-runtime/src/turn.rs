@@ -17,7 +17,7 @@ use kernel_prompt::PromptAssembler;
 use kernel_skills::SkillRegistry;
 use kernel_tools::{
     AskUserRequest, CommandApprovalRequest, StudyToolContext, StudyUiEffect, SwarmUpdateEvent,
-    ToolOutcome,
+    ToolOutcome, ToolRole,
 };
 use kernel_vault::{SessionMessage, StageKind, TeachingMode};
 use std::collections::HashMap;
@@ -97,6 +97,15 @@ impl AcademyRuntime {
             .and_then(|view| view.get("branchKind"))
             .and_then(|value| value.as_str())
             == Some("teaching-task");
+        // Role is fixed for the whole turn. A branch may never become a teacher
+        // or regain delegation/Step-commit tools after a stage switch.
+        let tool_role = if is_teaching_branch {
+            ToolRole::TeachingBranch
+        } else if origin_is_branch || branch_parent_step.is_some() {
+            ToolRole::StepFollowup
+        } else {
+            ToolRole::Teacher
+        };
 
         let mut assembler = PromptAssembler::new();
         assembler.set_variable("model", &cfg.model);
@@ -105,7 +114,7 @@ impl AcademyRuntime {
                 name: "mode:branch".into(),
                 order: 500,
                 text: format!(
-                    "当前处于 Step {parent_step} 的独立追问分支。请直接精炼回答用户卡点（附公式推导），可在本分支的画布或笔记里修改；不要 commit_step、推进主线 Step 或交接主线。你仍可使用当前讲解模式的全部工具：仅为临时随堂检查出的题用 `ask_user` 模态框作答，不计入试题集；若用户明确要求出一套题/小测/总结测验（例如“给我出几个题判断失效情况”），即使正在追问分支也必须调用 `exam_create_paper` 命制并收入本笔记本共享的「试题集」（不建新 Step、不拉起 exam 舞台），不要只在正文里罗列裸题，也不要用临时提问代替正式命题。"
+                    "当前角色是 Step {parent_step} 的独立追问协作者，不是主线讲师。标准流程：先准确回答用户卡点（附必要推导）→ 仅在当前分支内按需修改画布/导图/笔记等学习内容 → 用一两句确认结论。角色工具仅含当前模式的协作/阅读/出题工具；`delegate_teaching_task`、`commit_step`、`move_step`、`delete_step`、`handover_control` 已被严格移除，调用会被 TOOL_NOT_ALLOWED 拒绝，也绝不能声称已推进主线 Step。临时随堂检查可用 `ask_user`；明确要求正式小测时用 `exam_create_paper` 收入共享试题集，不要只列裸题。"
                 ),
                 interpolate: false,
                 complete: false,
@@ -114,7 +123,7 @@ impl AcademyRuntime {
             assembler.register_section(kernel_prompt::PromptSection {
                 name: "mode:branch-task".into(),
                 order: 500,
-                text: "当前处于主线按课程安排分派的独立教学支线。用户消息已经给出完整【课程安排】与【本次具体教学任务】。请只完成这一项任务并制作可查看的成果：在当前会话直接使用适用工具，不要再次拆分支或调用 delegate_teaching_task，不要转为追问主线 Step，也不要把制作工作推回主线；如果当前阶段有制作工具，按 schema 完成并验证结果，不要只输出空泛计划。这是生产制作而非等待学习者逐 Step 点击的课堂：可连续用制作工具完成整套卡片、导图节点或全部页面，不要只交付一个节点或停在计划。".into(),
+                text: "当前角色是教学支线制作专员。用户消息已给出完整【课程安排】与【本次具体教学任务】。标准流程：① 阅读当前目标舞台与必要资料/已有文件 → ② 必要时新建本支线独立文件 → ③ 用本角色生产工具连续完成全部要求的卡片/节点/页面/题卷 → ④ 回读或自检成果 → ⑤ 简洁报告交付物。角色只开放生产与读取工具：`delegate_teaching_task`、`open_teaching_stage`、`commit_step`、`move_step`、`delete_step`、`handover_control`、`stage_point_and_say`、`stage_focus_camera`、`ask_user`、`swarm_dispatch` 均不在工具集中且执行会被 TOOL_NOT_ALLOWED 拒绝。不要拆支线、不推回主线、不等待学习者逐 Step 点击、不空泛计划；在配额内可连续制作整套成果。若最后自检或一个非必要命令失败，保留已完成成果并报告失败点，不要因此否定已交付内容。".into(),
                 interpolate: false,
                 complete: false,
             });
@@ -374,7 +383,7 @@ impl AcademyRuntime {
         };
 
         // Proactive Mode-Aware Tool Injection: pass curated tool subset for active TeachingMode
-        let mut mode_tools = self.tools.schemas_for_mode(active_teaching_mode);
+        let mut mode_tools = self.tools.schemas_for_role(active_teaching_mode, tool_role);
 
         let mut step_committed = false;
         let mut handover = false;
@@ -750,7 +759,14 @@ impl AcademyRuntime {
                     }
                 } else {
                     self.tools
-                        .execute_one_allowed(&tc_id, &tc_name, &tc_args, &tool_ctx, current_mode)
+                        .execute_one_allowed_for_role(
+                            &tc_id,
+                            &tc_name,
+                            &tc_args,
+                            &tool_ctx,
+                            current_mode,
+                            tool_role,
+                        )
                         .await
                 };
                 if !outcome.is_error {
@@ -855,7 +871,7 @@ impl AcademyRuntime {
                             let mut cfg_w = self.config.write().await;
                             cfg_w.teaching_mode = new_mode;
                         }
-                        mode_tools = self.tools.schemas_for_mode(new_mode);
+                        mode_tools = self.tools.schemas_for_role(new_mode, tool_role);
                         let reg = self.skills.read().await;
                         let skill_name = new_mode.skill_name();
                         if let Ok(loaded) = reg.load(skill_name, true) {

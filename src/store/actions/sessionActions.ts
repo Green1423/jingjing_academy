@@ -78,6 +78,16 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
     }
     const sess = (flushed.sessions ?? []).find((s) => s.id === sessionId);
     if (!sess) return;
+    const targetIsBranch = isBranchSession(sess);
+    const stoppedAutoOnBranchEntry =
+      targetIsBranch && (before.autoAdvanceStep || before.autoCompleteSteps);
+    if (targetIsBranch && before.autoAdvanceStep) {
+      try {
+        window.localStorage.setItem('jj_auto_advance_step', '0');
+      } catch {
+        // ignore storage failure
+      }
+    }
     // Never let narration from the previous session keep playing in the background.
     get().stopSpeaking();
     const targetStage = {
@@ -191,7 +201,18 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       focusBeats: restoredBeats,
       lessonCompleted: restoredView.lessonCompleted,
       lessonNextSuggestions: restoredView.lessonNextSuggestions,
+      ...(targetIsBranch
+        ? {
+            autoAdvanceStep: false,
+            autoCompleteSteps: false,
+            autoAdvanceCountdownSec: null,
+            autoAdvanceNarrationPage: null,
+          }
+        : {}),
     });
+    if (stoppedAutoOnBranchEntry) {
+      get().showToast('已进入追问分支，已停止自动推进与一键完成全图');
+    }
 
     try {
       if (!isRunningTarget) {

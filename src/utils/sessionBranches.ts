@@ -1,4 +1,4 @@
-import type { CanvasDocument, StudySession } from '@/types/models';
+import type { CanvasDocument, SessionStageData, StudySession } from '@/types/models';
 
 /** The mainline session id when `session` is a Step follow-up fork, else null. */
 export function sessionBranchParentId(
@@ -42,6 +42,95 @@ export function isTeachingBranchSession(
   session: Pick<StudySession, 'viewState'> | null | undefined,
 ): boolean {
   return sessionBranchKind(session) === 'teaching-task';
+}
+
+/** Whether a teaching branch has produced any real, readable learning artifact. */
+export function hasProducedTeachingWork(
+  stageData: Pick<
+    SessionStageData,
+    | 'cards'
+    | 'edges'
+    | 'inkStrokes'
+    | 'steps'
+    | 'mindmap'
+    | 'mathBoard'
+    | 'slideDeck'
+    | 'flashcardDeck'
+    | 'notes'
+    | 'stageFiles'
+  > | null | undefined,
+): boolean {
+  if (!stageData) return false;
+  if (
+    (stageData.cards?.length ?? 0) > 0 ||
+    (stageData.edges?.length ?? 0) > 0 ||
+    (stageData.inkStrokes?.length ?? 0) > 0 ||
+    (stageData.steps?.length ?? 0) > 0 ||
+    (stageData.notes?.length ?? 0) > 0
+  ) {
+    return true;
+  }
+  const root = stageData.mindmap?.root;
+  if (
+    root &&
+    (root.children.length > 0 ||
+      Boolean(root.imageUrl) ||
+      Boolean(root.note && root.note !== '核心主题根节点'))
+  ) {
+    return true;
+  }
+  if ((stageData.mathBoard?.objects?.length ?? 0) > 0) return true;
+  if ((stageData.flashcardDeck?.cards?.length ?? 0) > 0) return true;
+  if (
+    stageData.slideDeck?.frames?.some((frame) =>
+      frame.blocks.some(
+        (block) =>
+          block.content.kind !== 'text' ||
+          !block.content.markdown.includes('等待 AI 分步生成本页内容'),
+      ),
+    )
+  ) {
+    return true;
+  }
+  return (stageData.stageFiles ?? []).some(
+    (file) =>
+      (file.cards?.length ?? 0) > 0 ||
+      (file.steps?.length ?? 0) > 0 ||
+      Boolean(file.mindmap?.root?.children?.length) ||
+      Boolean(file.mathBoard?.objects?.length) ||
+      Boolean(file.flashcardDeck?.cards?.length) ||
+      Boolean(file.slideDeck?.frames?.length),
+  );
+}
+
+/**
+ * Real status shown for a teaching branch, reconciled with what the branch
+ * actually did. The persisted flag alone can be stale: a first production run
+ * can fail after writing a complete lesson, then later learner/automatic
+ * continuations succeed without updating that old flag. Conversely a branch
+ * marked done whose latest assistant turn ended with a warning/error must not
+ * keep claiming completion. `running` is handled by live `runningTurns` in UI;
+ * a persisted `running` with no live turn is an interrupted run and heals here.
+ */
+export function effectiveTeachingBranchProduction(
+  session: Pick<StudySession, 'messages' | 'stageData' | 'viewState'> | null | undefined,
+): 'queued' | 'running' | 'done' | 'error' {
+  const stored = session?.viewState?.branchProduction;
+  if (!session) return 'queued';
+  if (!stored) return 'queued';
+  if (stored === 'queued') return 'queued';
+  const replies = (session.messages ?? []).filter((message) => message.role === 'assistant');
+  const last = replies[replies.length - 1];
+  if (!last) return stored === 'running' ? 'error' : stored;
+  const latestFailed =
+    Boolean(last.isError) || (last.text ?? '').trimStart().startsWith('⚠️');
+  if (latestFailed) return 'error';
+  const hasWork = hasProducedTeachingWork(session.stageData);
+  // A later successful turn with real deliverables repaired an earlier
+  // failure/interruption. A partial first attempt with no artifact stays error.
+  if ((stored === 'error' || stored === 'running') && hasWork) return 'done';
+  if (stored === 'running') return 'error';
+  return stored;
 }
 
 export function mainlineSessionIdOf(

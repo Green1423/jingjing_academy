@@ -5,7 +5,7 @@ import { normalizeMathBoard } from '@/utils/mathboard/spec';
 import { narrationBeatsFromFocus } from '@/utils/narration';
 import { patchSessionViewState } from '../sessionViewState';
 import { getActiveStage, isGraphStepStage, isStepCompletedNow } from '@/utils/stepFlow';
-import { isStepBranchSession, sessionBranchParentId } from '@/utils/sessionBranches';
+import { isBranchSession, isStepBranchSession, sessionBranchParentId } from '@/utils/sessionBranches';
 import {
   deleteStepSnapshot,
   moveStepSnapshot,
@@ -76,6 +76,14 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
     });
   },
   setAutoAdvanceStep: (enabled) => {
+    const current = get();
+    const active = (current.doc.sessions ?? []).find(
+      (session) => session.id === current.activeSessionId,
+    );
+    if (enabled && isBranchSession(active)) {
+      current.showToast('追问分支内不会自动推进，请先返回主线');
+      return;
+    }
     try {
       window.localStorage.setItem('jj_auto_advance_step', enabled ? '1' : '0');
     } catch {
@@ -103,6 +111,13 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
   setAutoCompleteSteps: (enabled, options) => {
     const state = get();
     if (enabled) {
+      const active = (state.doc.sessions ?? []).find(
+        (session) => session.id === state.activeSessionId,
+      );
+      if (isBranchSession(active)) {
+        if (!options?.silent) state.showToast('追问分支内不会自动推进或一键成图，请先返回主线');
+        return;
+      }
       const stage = getActiveStage(state.doc, state.activeSessionId);
       if (!state.stepMode) {
         if (!options?.silent) state.showToast('请先进入 Step 讲解，再使用「一键完成全图」');

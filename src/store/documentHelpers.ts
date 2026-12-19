@@ -10,6 +10,7 @@ import { createEmptyMathBoard, normalizeMathBoard } from '@/utils/mathboard/spec
 import { repairDuplicateMindmapIds } from '@/utils/mindmapIds';
 import { bindStepHistory, migrateLegacyStepHistories } from '@/utils/stepHistories';
 import { ensureStageFileRegistry } from '@/utils/stageFiles';
+import { effectiveTeachingBranchProduction } from '@/utils/sessionBranches';
 
 // Kept as a stable import path for older callers; the implementation now lives
 // in utils/narration and only accepts tool-provided bubbles (never assistant prose).
@@ -579,7 +580,17 @@ export function normalizeDoc(doc: CanvasDocument): CanvasDocument {
           }
         : {}),
     };
-  }).map((sess) => ensureStageFileRegistry(sess));
+  }).map((sess) => {
+    const ensured = ensureStageFileRegistry(sess);
+    const viewState = ensured.viewState;
+    if (viewState?.branchKind !== 'teaching-task') return ensured;
+    const effective = effectiveTeachingBranchProduction(ensured);
+    if (effective === viewState.branchProduction) return ensured;
+    return {
+      ...ensured,
+      viewState: { ...viewState, branchProduction: effective },
+    };
+  });
   const notes = normalizeNotes(doc.notes);
   const activeNoteId =
     doc.activeNoteId && notes.some((n) => n.id === doc.activeNoteId)

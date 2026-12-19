@@ -227,6 +227,86 @@ pub struct ToolEngine {
     max_inline_chars: usize,
 }
 
+/// Who is calling the tool engine. Teaching modes describe the stage workflow;
+/// the role narrows that workflow to the capabilities this actor is allowed to
+/// use. This is enforced both when exposing schemas and again at execution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolRole {
+    Teacher,
+    TeachingBranch,
+    StepFollowup,
+    Prefetch,
+    ConciergeAcademic,
+    ConciergeSystem,
+    ConciergeExam,
+}
+
+impl ToolRole {
+    /// Central role policy. `None` means the role does not narrow the mode.
+    fn permits(self, name: &str) -> bool {
+        match self {
+            Self::Teacher => true,
+            Self::TeachingBranch => !matches!(
+                name,
+                "delegate_teaching_task"
+                    | "open_teaching_stage"
+                    | "commit_step"
+                    | "move_step"
+                    | "delete_step"
+                    | "handover_control"
+                    | "stage_point_and_say"
+                    | "stage_focus_camera"
+                    | "ask_user"
+                    | "swarm_dispatch"
+            ),
+            Self::StepFollowup => !matches!(
+                name,
+                "delegate_teaching_task" | "commit_step" | "move_step" | "delete_step" | "handover_control"
+            ),
+            Self::Prefetch => !matches!(
+                name,
+                "delegate_teaching_task"
+                    | "study_file_create"
+                    | "study_file_select"
+                    | "run_python"
+                    | "run_command"
+                    | "web_search"
+                    | "web_fetch"
+                    | "swarm_dispatch"
+                    | "ask_user"
+                    | "exam_create_paper"
+                    | "exam_grade_submission"
+                    | "notebook_update_overview"
+                    | "schedule_study_task"
+                    | "skill"
+            ),
+            Self::ConciergeAcademic => true,
+            Self::ConciergeSystem => matches!(
+                name,
+                "notebook_update_overview"
+                    | "notebook_read_state"
+                    | "stage_read_canvas"
+                    | "stage_read_mindmap"
+                    | "stage_read_slides"
+                    | "stage_read_exam"
+                    | "stage_read_flashcards"
+                    | "schedule_study_task"
+                    | "list_study_schedules"
+                    | "read_study_file"
+                    | "read_pdf_pages"
+            ),
+            Self::ConciergeExam => matches!(
+                name,
+                "exam_create_paper"
+                    | "notebook_read_state"
+                    | "stage_read_exam"
+                    | "read_study_file"
+                    | "read_pdf_pages"
+            ),
+        }
+    }
+}
+
 impl Default for ToolEngine {
     fn default() -> Self {
         Self {
@@ -238,10 +318,15 @@ impl Default for ToolEngine {
 impl ToolEngine {
     /// Returns only the curated tool subset tailored to the active `TeachingMode`.
     pub fn schemas_for_mode(&self, mode: TeachingMode) -> Vec<ToolSchema> {
+        self.schemas_for_role(mode, ToolRole::Teacher)
+    }
+
+    /// Schemas visible to a concrete agent role (the only tools it can call).
+    pub fn schemas_for_role(&self, mode: TeachingMode, role: ToolRole) -> Vec<ToolSchema> {
         let allowed = mode.allowed_tools();
         self.schemas()
             .into_iter()
-            .filter(|s| allowed.contains(&s.name.as_str()))
+            .filter(|s| allowed.contains(&s.name.as_str()) && role.permits(&s.name))
             .collect()
     }
 
@@ -325,12 +410,27 @@ impl ToolEngine {
         ctx: &StudyToolContext,
         mode: TeachingMode,
     ) -> ToolOutcome {
-        if !mode.allowed_tools().contains(&name) {
+        self.execute_one_allowed_for_role(tool_call_id, name, raw_args, ctx, mode, ToolRole::Teacher)
+            .await
+    }
+
+    /// Re-check mode and role policy immediately before dispatch. Hidden tools
+    /// are never an authorization boundary on their own.
+    pub async fn execute_one_allowed_for_role(
+        &self,
+        tool_call_id: &str,
+        name: &str,
+        raw_args: &str,
+        ctx: &StudyToolContext,
+        mode: TeachingMode,
+        role: ToolRole,
+    ) -> ToolOutcome {
+        if !mode.allowed_tools().contains(&name) || !role.permits(name) {
             return ToolOutcome {
                 tool_call_id: tool_call_id.into(),
                 tool_name: name.into(),
                 content: format!(
-                    "Error: TOOL_NOT_ALLOWED — 工具 `{name}` 不在当前教学模式 {mode:?} 允许的工具集中，已拒绝执行。"
+                    "Error: TOOL_NOT_ALLOWED — 工具 `{name}` 不在当前角色 {role:?} / 教学模式 {mode:?} 允许的工具集中，已拒绝执行。"
                 ),
                 is_error: true,
                 concludes_turn: false,
@@ -3026,3 +3126,122 @@ mod tests {
 
 #[cfg(test)]
 pub(crate) use tests::test_ctx;
+
+#[cfg(test)]
+mod role_policy_tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    fn names(mode: TeachingMode, role: ToolRole) -> HashSet<String> {
+        ToolEngine::default()
+            .schemas_for_role(mode, role)
+            .into_iter()
+            .map(|schema| schema.name)
+            .collect()
+    }
+
+    fn assert_lacks(names: &HashSet<String>, forbidden: &[&str], role: &str) {
+        for name in forbidden {
+            assert!(!names.contains(*name), "{role} must not be offered forbidden tool {name}");
+        }
+    }
+
+    #[test]
+    fn every_role_gets_only_its_standardized_workflow_tools() {
+        let teacher = names(TeachingMode::CanvasStep, ToolRole::Teacher);
+        for required in ["delegate_teaching_task", "open_teaching_stage", "commit_step", "canvas_upsert_card"] {
+            assert!(teacher.contains(required), "teacher needs {required}");
+        }
+
+        let producer = names(TeachingMode::CanvasStep, ToolRole::TeachingBranch);
+        for required in ["canvas_upsert_card", "canvas_connect", "stage_read_canvas", "study_file_create", "run_python"] {
+            assert!(producer.contains(required), "teaching producer needs {required}");
+        }
+        assert_lacks(
+            &producer,
+            &[
+                "delegate_teaching_task", "open_teaching_stage", "commit_step", "move_step",
+                "delete_step", "handover_control", "stage_point_and_say", "stage_focus_camera",
+                "ask_user", "swarm_dispatch",
+            ],
+            "teaching producer",
+        );
+
+        let followup = names(TeachingMode::CanvasStep, ToolRole::StepFollowup);
+        for required in ["canvas_upsert_card", "canvas_connect", "stage_point_and_say", "exam_create_paper", "ask_user"] {
+            assert!(followup.contains(required), "Step follow-up needs {required}");
+        }
+        assert_lacks(
+            &followup,
+            &["delegate_teaching_task", "commit_step", "move_step", "delete_step", "handover_control"],
+            "Step follow-up",
+        );
+
+        let prefetch = names(TeachingMode::CanvasStep, ToolRole::Prefetch);
+        for required in ["canvas_upsert_card", "canvas_connect", "stage_point_and_say", "commit_step"] {
+            assert!(prefetch.contains(required), "shadow prefetch drafts with {required}");
+        }
+        assert_lacks(
+            &prefetch,
+            &[
+                "run_command", "run_python", "web_search", "web_fetch", "swarm_dispatch", "ask_user",
+                "delegate_teaching_task", "study_file_create", "study_file_select", "exam_create_paper",
+                "notebook_update_overview", "schedule_study_task", "skill",
+            ],
+            "shadow prefetch",
+        );
+
+        let academic = names(TeachingMode::Concierge, ToolRole::ConciergeAcademic);
+        for required in ["notebook_create_session", "notebook_resume_session", "schedule_study_task", "exam_create_paper", "notebook_update_overview"] {
+            assert!(academic.contains(required), "academic concierge needs {required}");
+        }
+        assert_lacks(&academic, &["canvas_upsert_card", "commit_step", "run_python", "run_command"], "academic concierge");
+
+        let system = names(TeachingMode::Concierge, ToolRole::ConciergeSystem);
+        for required in ["notebook_update_overview", "schedule_study_task", "notebook_read_state", "read_pdf_pages"] {
+            assert!(system.contains(required), "system concierge needs {required}");
+        }
+        assert_lacks(
+            &system,
+            &["notebook_create_session", "notebook_resume_session", "delete_study_schedule", "exam_create_paper", "ask_user", "web_search", "skill"],
+            "system concierge",
+        );
+
+        let exam = names(TeachingMode::Concierge, ToolRole::ConciergeExam);
+        for required in ["exam_create_paper", "notebook_read_state", "stage_read_exam", "read_study_file", "read_pdf_pages"] {
+            assert!(exam.contains(required), "exam teacher needs {required}");
+        }
+        assert_lacks(
+            &exam,
+            &[
+                "notebook_create_session", "notebook_resume_session", "notebook_update_overview",
+                "schedule_study_task", "delete_study_schedule", "ask_user", "web_search", "web_fetch", "skill",
+            ],
+            "exam teacher",
+        );
+    }
+
+    #[tokio::test]
+    async fn hidden_role_tools_are_rejected_before_dispatch_even_from_concierge_or_branch() {
+        let engine = ToolEngine::default();
+        let tmp = std::env::temp_dir().join("jingjing-role-policy-b8");
+        let _ = std::fs::create_dir_all(&tmp);
+        let ctx = test_ctx(&tmp, false);
+        for (tool, mode, role) in [
+            ("commit_step", TeachingMode::CanvasStep, ToolRole::TeachingBranch),
+            ("delegate_teaching_task", TeachingMode::CanvasStep, ToolRole::StepFollowup),
+            ("notebook_create_session", TeachingMode::Concierge, ToolRole::ConciergeExam),
+            ("delete_study_schedule", TeachingMode::Concierge, ToolRole::ConciergeSystem),
+            ("run_command", TeachingMode::CanvasStep, ToolRole::Prefetch),
+            ("canvas_upsert_card", TeachingMode::Concierge, ToolRole::ConciergeAcademic),
+        ] {
+            let out = engine
+                .execute_one_allowed_for_role("tc-role", tool, "{}", &ctx, mode, role)
+                .await;
+            assert!(out.is_error, "{role:?} must be denied {tool}");
+            assert!(out.content.contains("TOOL_NOT_ALLOWED"), "{}", out.content);
+            assert!(out.ui_effect.is_none(), "denied tool cannot mutate UI");
+        }
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+}

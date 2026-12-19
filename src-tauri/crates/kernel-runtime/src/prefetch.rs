@@ -2,7 +2,7 @@ use crate::{max_tokens_for_effort, AcademyRuntime, RuntimeEvent, TelemetryStats}
 use chrono::Utc;
 use futures_util::StreamExt;
 use kernel_llm::types::*;
-use kernel_tools::StudyToolContext;
+use kernel_tools::{StudyToolContext, ToolRole};
 use kernel_vault::{
     CanvasDocument, FocusState, SessionMessage, TeachingMode,
 };
@@ -349,7 +349,7 @@ impl AcademyRuntime {
                         provider: cfg.provider.clone(),
                         model: cfg.model.clone(),
                         messages: shadow_history.clone(),
-                        tools: runtime.tools.schemas_for_mode(mode),
+                        tools: runtime.tools.schemas_for_role(mode, ToolRole::Prefetch),
                         max_tokens: max_tokens_for_effort(cfg.reasoning_effort),
                         reasoning_effort: cfg.reasoning_effort,
                         session_id: Some(turn_key.clone()),
@@ -423,7 +423,14 @@ impl AcademyRuntime {
                         }
                         let outcome = runtime
                             .tools
-                            .execute_one_allowed(&tc_id, &tc_name, &tc_args, &shadow_ctx, mode)
+                        .execute_one_allowed_for_role(
+                            &tc_id,
+                            &tc_name,
+                            &tc_args,
+                            &shadow_ctx,
+                            mode,
+                            ToolRole::Prefetch,
+                        )
                             .await;
                         if outcome.concludes_turn {
                             if outcome.tool_name == "commit_step" && !outcome.is_error {

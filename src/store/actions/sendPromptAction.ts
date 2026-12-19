@@ -7,6 +7,7 @@ import type {
   ComposerAttachment,
   NotebookSource,
   RuntimeEvent,
+  SessionViewState,
   StageKind,
   TeachingMode,
   TurnImageInput,
@@ -56,6 +57,7 @@ import { stageToTeachingMode } from '@/utils/sessionArtifacts';
 import {
   appendTeachingBranchLink,
   buildTeachingBranchSession,
+  setTeachingBranchProduction,
   type TeachingBranchCreatedPayload,
 } from '@/utils/teachingBranches';
 import type { AcademyStore } from '../types';
@@ -522,7 +524,28 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
       });
     };
 
+    // Production status is a property of the branch's latest real turn, not
+    // just the first auto-started run. Manual "继续下一步"/retries and later
+    // edits must reconcile a stale error (or a completion invalidated by error).
+    const markTeachingBranchStatus = (
+      production: NonNullable<SessionViewState['branchProduction']>,
+    ) => {
+      if (!originSessionId) return;
+      set((s) => {
+        if (s.doc.id !== originNotebookId) return {};
+        const branch = (s.doc.sessions ?? []).find((session) => session.id === originSessionId);
+        if (
+          branch?.viewState?.branchKind !== 'teaching-task' ||
+          branch.viewState.branchProduction === production
+        ) {
+          return {};
+        }
+        return { doc: setTeachingBranchProduction(s.doc, originSessionId, production) };
+      });
+    };
+
     try {
+      markTeachingBranchStatus('running');
       await api.runAgentTurn(
         trimmed,
         isNextStep,
@@ -932,13 +955,10 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                     ? {
                         isThinking: false,
                         focusBeats: nextBeats,
-                        // `stage_point_and_say` is an authoritative request to show
-                        // narration at a focused object. The runtime may still be in
-                        // a step teaching mode after the learner exited the visual Step
-                        // mode, so do not accept the tool update into hidden state:
-                        // reveal Step narration immediately instead of waiting for a
-                        // later commit (or making the tool look like a no-op).
-                        stepMode: true,
+                        // `stage_point_and_say` only focuses/narrates the current
+                        // object. It must never pull the learner back into Step mode
+                        // (e.g. after exiting Step teaching or during ordinary canvas work);
+                        // only an explicit enterStepMode/commit flow controls that UI.
                         focusTargetCardId: targetCardId ?? eff.targetCardId ?? s.focusTargetCardId,
                         focusPose: eff.pose,
                         focusBubble: nextBubble,
@@ -1354,6 +1374,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                   : {}),
               };
             });
+            if (!turnFailed) markTeachingBranchStatus('done');
             if (!wasViewing) {
               get().showToast(`后台会话「${originSessionTitle}」已完成 ✓`);
             }
@@ -1397,9 +1418,11 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                 };
               });
               clearPersistedTurnGates(false);
+              markTeachingBranchStatus('error');
               break;
             }
             turnFailed = true;
+            markTeachingBranchStatus('error');
             retryStateForNext.failureWarning = ev.message;
             set((s) => {
               const patched = patchOriginMessages(s, (msgs) =>
@@ -1478,6 +1501,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
           };
         });
         clearPersistedTurnGates(false);
+        markTeachingBranchStatus('error');
         return;
       }
       set((s) => {
@@ -1512,6 +1536,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
       });
       get().showToast(withRetryHint(msg));
       clearPersistedTurnGates(false);
+      markTeachingBranchStatus('error');
       if (!retryOffered) offerSendRetry();
     }
   };

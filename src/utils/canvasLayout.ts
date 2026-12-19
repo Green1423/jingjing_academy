@@ -181,37 +181,50 @@ export function autoLayoutCards(
   }
 
   let maxRank = 0;
+  // Layered (Sugiyama-style) layout data. Cycles are broken by ignoring DFS
+  // back-edges for ranking only; those cards still keep their original edges
+  // for rendering. This avoids dumping every cycle member into one giant last
+  // column and leaves the remaining DAG readable.
+  const forwardOutgoing: number[][] = nodes.map(() => []);
+  const predecessors: number[][] = nodes.map(() => []);
   if (edgeCount > 0) {
-    const rank = new Map(nodes.map((n) => [n.card.id, 0]));
-    const work = new Map(indegree);
-    const queue = nodes.filter((n) => work.get(n.card.id) === 0).map((n) => n.card.id);
-    let visited = 0;
-    for (let q = 0; q < queue.length; q += 1) {
-      const id = queue[q];
-      const node = byId.get(id)!;
-      visited += 1;
-      const r = rank.get(id) ?? 0;
-      node.rank = r;
-      maxRank = Math.max(maxRank, r);
-      for (const targetOrder of node.outgoing) {
-        const targetId = nodes[targetOrder].card.id;
-        rank.set(targetId, Math.max(rank.get(targetId) ?? 0, r + 1));
-        const left = (work.get(targetId) ?? 1) - 1;
-        work.set(targetId, left);
-        if (left === 0) queue.push(targetId);
-      }
-    }
-    // Any cycle members or their descendants are laid out as an additional
-    // column instead of being dropped or stacked over acyclic nodes.
-    if (visited < nodes.length) {
-      const cyclicRank = Math.max(1, maxRank + 1);
-      for (const node of nodes) {
-        if (!queue.includes(node.card.id)) {
-          node.rank = cyclicRank;
-          node.outgoing = [];
+    const color = new Int8Array(nodes.length);
+    const backEdges = new Set<string>();
+    const visit = (order: number) => {
+      color[order] = 1;
+      for (const targetOrder of nodes[order].outgoing) {
+        if (color[targetOrder] === 1) {
+          backEdges.add(`${order}->${targetOrder}`);
+        } else if (color[targetOrder] === 0) {
+          visit(targetOrder);
         }
       }
-      maxRank = cyclicRank;
+      color[order] = 2;
+    };
+    for (let i = 0; i < nodes.length; i += 1) {
+      if (color[i] === 0) visit(i);
+    }
+    const work = new Map(nodes.map((n) => [n.card.id, 0]));
+    for (let sourceOrder = 0; sourceOrder < nodes.length; sourceOrder += 1) {
+      for (const targetOrder of nodes[sourceOrder].outgoing) {
+        if (backEdges.has(`${sourceOrder}->${targetOrder}`)) continue;
+        forwardOutgoing[sourceOrder].push(targetOrder);
+        predecessors[targetOrder].push(sourceOrder);
+        work.set(nodes[targetOrder].card.id, (work.get(nodes[targetOrder].card.id) ?? 0) + 1);
+      }
+    }
+    const queue = nodes.filter((n) => work.get(n.card.id) === 0).map((n) => n.order);
+    for (let q = 0; q < queue.length; q += 1) {
+      const sourceOrder = queue[q];
+      const r = nodes[sourceOrder].rank;
+      maxRank = Math.max(maxRank, r);
+      for (const targetOrder of forwardOutgoing[sourceOrder]) {
+        const target = nodes[targetOrder];
+        target.rank = Math.max(target.rank, r + 1);
+        const left = (work.get(target.card.id) ?? 1) - 1;
+        work.set(target.card.id, left);
+        if (left === 0) queue.push(targetOrder);
+      }
     }
   }
 
@@ -250,24 +263,190 @@ export function autoLayoutCards(
       columnX += column.width + GAP_X;
     }
   } else {
+    const layers: LayoutNode[][] = Array.from({ length: maxRank + 1 }, () => []);
+    for (const node of nodes) layers[node.rank].push(node);
+
+    // Barycentric crossing reduction: reorder every layer according to the
+    // already-positioned neighbour layer, alternating downward and upward.
+    const orderIndex = new Map<number, number>();
+    const syncOrderIndex = (layer: LayoutNode[]) => {
+      layer.forEach((node, index) => orderIndex.set(node.order, index));
+    };
+    const sortLayer = (layer: LayoutNode[], usePredecessors: boolean) => {
+      if (layer.length <= 1) return;
+      const previousIndex = new Map(layer.map((node) => [node.order, orderIndex.get(node.order) ?? 0]));
+      const barycenter = (node: LayoutNode): number | null => {
+        const adjacent = usePredecessors
+          ? predecessors[node.order]
+          : forwardOutgoing[node.order];
+        if (adjacent.length === 0) return null;
+        let sum = 0;
+        let count = 0;
+        for (const otherOrder of adjacent) {
+          const pos = orderIndex.get(otherOrder);
+          if (pos === undefined) continue;
+          sum += pos;
+          count += 1;
+        }
+        return count > 0 ? sum / count : null;
+      };
+      const keys = new Map(layer.map((node) => [node.order, barycenter(node)]));
+      layer.sort((a, b) => {
+        const ka = keys.get(a.order) ?? null;
+        const kb = keys.get(b.order) ?? null;
+        if (ka === null && kb === null) return previousIndex.get(a.order)! - previousIndex.get(b.order)!;
+        if (ka === null) return 1;
+        if (kb === null) return -1;
+        if (Math.abs(ka - kb) > 1e-9) return ka - kb;
+        return previousIndex.get(a.order)! - previousIndex.get(b.order)!;
+      });
+      syncOrderIndex(layer);
+    };
+    layers.forEach(syncOrderIndex);
+    let bestLayers = layers.map((layer) => [...layer]);
+    const forwardEdges: Array<[number, number]> = [];
+    for (let sourceOrder = 0; sourceOrder < nodes.length; sourceOrder += 1) {
+      for (const targetOrder of forwardOutgoing[sourceOrder]) {
+        forwardEdges.push([sourceOrder, targetOrder]);
+      }
+    }
+    const crossingCount = (current: LayoutNode[][]): number => {
+      const position = new Map<number, { rank: number; index: number }>();
+      current.forEach((layer, rank) =>
+        layer.forEach((node, index) => position.set(node.order, { rank, index })),
+      );
+      let crossings = 0;
+      for (let i = 0; i < forwardEdges.length; i += 1) {
+        const a = forwardEdges[i];
+        const pa = position.get(a[0]);
+        const qa = position.get(a[1]);
+        if (!pa || !qa) continue;
+        for (let j = i + 1; j < forwardEdges.length; j += 1) {
+          const b = forwardEdges[j];
+          if (a[0] === b[0] || a[1] === b[1]) continue;
+          const pb = position.get(b[0]);
+          const qb = position.get(b[1]);
+          if (!pb || !qb) continue;
+          if (pa.rank === pb.rank) {
+            const sourceDelta = pa.index - pb.index;
+            const targetDelta = qa.index - qb.index;
+            if (sourceDelta * targetDelta < 0) crossings += 1;
+          } else if (qa.rank === qb.rank) {
+            const sourceDelta = pa.index - pb.index;
+            const targetDelta = qa.index - qb.index;
+            if (sourceDelta * targetDelta < 0) crossings += 1;
+          }
+        }
+      }
+      return crossings;
+    };
+    let bestCrossings = crossingCount(layers);
+    for (let sweep = 0; sweep < 6 && bestCrossings > 0; sweep += 1) {
+      for (let rank = 1; rank <= maxRank; rank += 1) {
+        sortLayer(layers[rank], true);
+      }
+      for (let rank = maxRank - 1; rank >= 0; rank -= 1) {
+        sortLayer(layers[rank], false);
+      }
+      const crossings = crossingCount(layers);
+      if (crossings < bestCrossings) {
+        bestCrossings = crossings;
+        bestLayers = layers.map((layer) => [...layer]);
+      } else if (crossings >= bestCrossings && sweep >= 2) {
+        break;
+      }
+    }
+    for (let rank = 0; rank < bestLayers.length; rank += 1) layers[rank] = bestLayers[rank];
+
+    // Columns flow left-to-right. Within each column, children are centred on
+    // the average vertical position of their parents (weighted for ordering),
+    // which keeps branches visually attached instead of stacking every column
+    // arbitrarily from the top edge.
+    const layerCenters = new Map<number, number>();
     let columnX = START_X;
     for (let rank = 0; rank <= maxRank; rank += 1) {
-      const column = nodes.filter((n) => n.rank === rank);
-      if (column.length === 0) continue;
-      let y = START_Y;
+      const layer = layers[rank];
+      if (layer.length === 0) continue;
+      const offsets: number[] = [];
+      let cursor = 0;
+      for (const node of layer) {
+        offsets.push(cursor + node.height / 2);
+        cursor += node.height + GAP_Y;
+      }
+      let top = START_Y;
+      if (rank > 0) {
+        let desiredTopSum = 0;
+        let desiredCount = 0;
+        for (let i = 0; i < layer.length; i += 1) {
+          const node = layer[i];
+          const parentCenters = predecessors[node.order]
+            .map((parentOrder) => layerCenters.get(parentOrder))
+            .filter((value): value is number => value !== undefined);
+          if (parentCenters.length === 0) continue;
+          const desiredCenter =
+            parentCenters.reduce((sum, center) => sum + center, 0) / parentCenters.length;
+          desiredTopSum += desiredCenter - offsets[i];
+          desiredCount += 1;
+        }
+        if (desiredCount > 0) {
+          top = Math.max(START_Y, Math.round(desiredTopSum / desiredCount));
+        }
+      }
       let columnWidth = 0;
-      for (const node of column) {
+      for (let i = 0; i < layer.length; i += 1) {
+        const node = layer[i];
+        const y = top + Math.round(offsets[i] - node.height / 2);
+        layerCenters.set(node.order, y + node.height / 2);
         positioned.set(node.card.id, {
           ...node.card,
           x: Math.round(columnX),
-          y: Math.round(y),
+          y,
           width: node.width,
           height: node.height,
         });
-        y += node.height + GAP_Y;
         columnWidth = Math.max(columnWidth, node.width);
       }
       columnX += columnWidth + GAP_X;
+    }
+    const refineLayer = (rank: number, neighbours: number[][]) => {
+      const layer = layers[rank];
+      if (layer.length === 0) return;
+      const offsets: number[] = [];
+      let cursor = 0;
+      for (const node of layer) {
+        offsets.push(cursor + node.height / 2);
+        cursor += node.height + GAP_Y;
+      }
+      let desiredTopSum = 0;
+      let desiredCount = 0;
+      for (let i = 0; i < layer.length; i += 1) {
+        const node = layer[i];
+        const centres = neighbours[node.order]
+          .map((otherOrder) => layerCenters.get(otherOrder))
+          .filter((value): value is number => value !== undefined);
+        if (centres.length === 0) continue;
+        const desiredCenter = centres.reduce((sum, value) => sum + value, 0) / centres.length;
+        desiredTopSum += desiredCenter - offsets[i];
+        desiredCount += 1;
+      }
+      if (desiredCount === 0) return;
+      const top = Math.max(START_Y, Math.round(desiredTopSum / desiredCount));
+      for (let i = 0; i < layer.length; i += 1) {
+        const node = layer[i];
+        const y = top + Math.round(offsets[i] - node.height / 2);
+        layerCenters.set(node.order, y + node.height / 2);
+        const existing = positioned.get(node.card.id);
+        if (existing) positioned.set(node.card.id, { ...existing, y });
+      }
+    };
+    // Alternating down/up coordinate refinement centers parents over their
+    // descendants as well as children under parents without changing ranks or
+    // vertical spacing, so branches stay balanced instead of all leaning down.
+    for (let pass = 0; pass < 2; pass += 1) {
+      for (let rank = 1; rank <= maxRank; rank += 1) refineLayer(rank, predecessors);
+      for (let rank = maxRank - 1; rank >= 0; rank -= 1) {
+        refineLayer(rank, forwardOutgoing);
+      }
     }
   }
   return cards.map((card) => positioned.get(card.id) ?? card);

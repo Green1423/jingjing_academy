@@ -179,7 +179,6 @@ export const Sidebar: React.FC = () => {
               (k) => runningTurns[k] && (k.startsWith(`session:${nb.id}:`) || k.startsWith(`concierge:${nb.id}:`)),
             ) || (nb.id === doc.id && (doc.sessions ?? []).some(
               (session) =>
-                session.viewState?.branchProduction === 'running' ||
                 Boolean(runningTurns[`session:${nb.id}:${session.id}`]),
             ));
             return (

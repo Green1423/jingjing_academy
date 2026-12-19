@@ -152,6 +152,14 @@ export const StepAutoController: React.FC = () => {
   }, [autoAdvanceStep]);
 
   useEffect(() => {
+    if (activeSessionIsBranch) {
+      // Self-heal restored/injected settings: a follow-up branch never auto-advances.
+      // Turn the persisted switch off so returning to the mainline cannot resume it.
+      if (autoAdvanceStep) useAcademyStore.getState().setAutoAdvanceStep(false);
+      setAutoAdvanceCountdownSec(null);
+      useAcademyStore.getState().setAutoAdvanceNarrationPage(null);
+      return;
+    }
     if (
       viewMode !== 'session' ||
       !stepMode ||
@@ -160,8 +168,7 @@ export const StepAutoController: React.FC = () => {
       isThinking ||
       !narrationSource ||
       pendingQuestion ||
-      pendingApproval ||
-      activeSessionIsBranch
+      pendingApproval
     ) {
       setAutoAdvanceCountdownSec(null);
       useAcademyStore.getState().setAutoAdvanceNarrationPage(null);
@@ -405,6 +412,10 @@ export const StepAutoController: React.FC = () => {
       if (message) st.showToast(message);
     };
 
+    if (activeSessionIsBranch) {
+      stopLoop('已进入追问分支，已停止「一键完成全图」');
+      return;
+    }
     if (loop.sessionId === null && loop.stage === null) {
       loop.sessionId = activeSessionId;
       loop.stage = activeStage;
@@ -415,10 +426,6 @@ export const StepAutoController: React.FC = () => {
     }
     if (activeSessionId !== loop.sessionId || activeStage !== loop.stage) {
       stopLoop('舞台或会话已切换，已停止「一键完成全图」');
-      return;
-    }
-    if (activeSessionIsBranch) {
-      stopLoop('已进入追问分支，已停止「一键完成全图」');
       return;
     }
     if (!isGraphStepStage(activeStage)) {

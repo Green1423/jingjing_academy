@@ -7,7 +7,7 @@ use chrono::Utc;
 use futures_util::StreamExt;
 use kernel_llm::types::*;
 use kernel_tools::{
-    AskUserRequest, CommandApprovalRequest, StudyToolContext, SwarmUpdateEvent,
+    AskUserRequest, CommandApprovalRequest, StudyToolContext, SwarmUpdateEvent, ToolRole,
 };
 use kernel_vault::{SessionMessage, TeachingMode};
 use std::sync::atomic::AtomicUsize;
@@ -49,6 +49,13 @@ impl AcademyRuntime {
         // to the thread itself instead of trusting only the caller's flag.
         let is_system = resolve_concierge_is_system(is_system, &effective_cid);
         let is_exam_teacher = effective_cid == "concierge-exam";
+        let tool_role = if is_exam_teacher {
+            ToolRole::ConciergeExam
+        } else if is_system {
+            ToolRole::ConciergeSystem
+        } else {
+            ToolRole::ConciergeAcademic
+        };
         let turn_key = concierge_turn_key(&origin_doc_id, Some(&effective_cid));
 
         // Scoped cancellation: NEVER cancels any teaching session or any other concierge thread!
@@ -349,7 +356,9 @@ impl AcademyRuntime {
             is_teaching_branch: false,
             teaching_branches_this_turn: Arc::new(AtomicUsize::new(0)),
         };
-        let concierge_tools = self.tools.schemas_for_mode(TeachingMode::Concierge);
+        let concierge_tools = self
+            .tools
+            .schemas_for_role(TeachingMode::Concierge, tool_role);
         let mut accumulated_text = String::new();
         let mut tool_msgs: Vec<SessionMessage> = Vec::new();
         let mut visual_inspect_counts: std::collections::HashMap<String, u8> =
@@ -509,12 +518,13 @@ impl AcademyRuntime {
                 }
                 let outcome = self
                     .tools
-                    .execute_one_allowed(
+                    .execute_one_allowed_for_role(
                         &tc_id,
                         &tc_name,
                         &tc_args,
                         &tool_ctx,
                         TeachingMode::Concierge,
+                        tool_role,
                     )
                     .await;
                 if !outcome.is_error {

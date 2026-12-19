@@ -1,12 +1,58 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：2.0.0-beta.7（package.json / src/constants/version.ts / tauri.conf.json / Cargo workspace / Cargo.lock / Android versionName 2.0.0-beta.7 / versionCode 2001007；最新 §64：教务处唤起会话必须新写并实际发送 AI 独立首轮提示词，beta.6 见 §63）
+> 当前版本：2.0.0-beta.9（package.json / src/constants/version.ts / tauri.conf.json / Cargo workspace / Cargo.lock / Android versionName 2.0.0-beta.9 / versionCode 2001009；最新 §66：七类 ToolRole 严格工具边界与标准工作流；§65 beta.8 中间验证修复并入本版）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
 > 依据：源码通读 + 实际构建/自动化 + 本机 Pad 安装调试；旧版本限制为历史记录，当前端到端范围以各版本最新节为准。
 >
 > 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11–§30 与附录 B 为准。
+
+## 66. 2.0.0-beta.9：按角色严格隔离工具与标准工作流（2026-12-19）
+
+- 根因：此前只在 `TeachingMode` 上过滤 schema；教学支线、Step 追问、预取和不同管家角色共用同一套模式工具。系统提示虽写“不要调用”，模型仍能看见并执行越权工具，靠工具内部零散 guard 补救，职责边界不一致。`stage_point_and_say` 曾在普通模式强制 `stepMode:true`，进一步把讲解误带入追问。
+- `kernel-tools/src/lib.rs` 新增 `ToolRole {Teacher,TeachingBranch,StepFollowup,Prefetch,ConciergeAcademic,ConciergeSystem,ConciergeExam}` 与集中 `permits` 矩阵。`schemas_for_role` = 模式允许集 ∩ 角色允许集；`execute_one_allowed_for_role` 同源复核并返回 `TOOL_NOT_ALLOWED`，错误不含 UI effect。旧 `schemas_for_mode` / `execute_one_allowed` 保留为 Teacher 兼容入口。
+- 角色矩阵：Teacher 完整当前模式工具。TeachingBranch 移除 delegate/open_teaching_stage/commit_step/move_step/delete_step/handover/stage_point_and_say/stage_focus_camera/ask_user/swarm，保留读写资料、文件创建选择、生产、运行验证。StepFollowup 移除 delegate/commit/move/delete/handover，保留分支修改、指图、ask_user、exam_create_paper。Prefetch 移除所有副作用/联网/命令/Python/委派/建文件/出题/管家工具，仅草稿与读取。ConciergeAcademic 保留原教务全套；ConciergeSystem 仅 overview/read/schedule/list/read sources；ConciergeExam 仅 exam_create_paper/notebook+exam read/read sources。
+- `turn.rs` 开场一次性确定固定 tool_role（teaching-task → TeachingBranch；其他 branch/父 Step → StepFollowup；否则 Teacher），初始及切舞台后的 mode_tools 都用 `schemas_for_role`，执行用 `execute_one_allowed_for_role`。`concierge.rs` 按 exam→system→academic 三选一。`prefetch.rs` 固定 Prefetch。角色提示补充标准工作流：教学支线按“读状态→必要建文件→连续生产完整成果→自检→报告”且不得等待点击；Step 追问只解决分支问题；禁区工具不在列表且调用被拒。支线末尾非必要命令/自检失败应保留已产出成果并报告失败点，不把已有交付整体标成失败。
+- 回归：`cargo test -p kernel-tools role_policy_tests` 2 pass（各角色必需/禁止工具矩阵 + 6 类越权实际执行均返回 TOOL_NOT_ALLOWED 且无 UI 副作用）。完整 `cargo test --workspace --locked` 见最终验证；`pnpm test` 25 pass。
+- Pad 真机进度：beta.9 arm64 release 已覆盖安装到 OPPO Pad 407a2949（versionName 2.0.0-beta.9 / versionCode 2001009），启动至真实连接 Hub，既有笔记数据保留；尚未由自动流程完成一轮真实模型首轮生成，Step 首次显示仍需在 Pad 上实际操作复测，不能以 mock 回归代替。
+
+- 产物状态：仅 Android arm64 beta.9 APK 已产出并 SHA256 `b5dba39df37008c5e96114c01310a99dd7dca98565044f200f3f29b24d4aba79`；Windows/Linux beta.9 六平台正式产物尚未重编译，暂不发布为完整六平台版。Rust workspace 全量 exit0：190 passed / 0 failed / 2 ignored（`.tmp/test-beta9-final.log`）；TS tsc exit0，pnpm test 25 pass。
+
+## 65. 2.0.0-beta.8：自动推进/首次画布可见性/自动排版/旁白边界（2026-12-19）
+
+### 65.1 自动推进与一键成图必须停在追问分支
+
+- `sessionActions.openSession` 打开的目标是任何 branch（含 `step-followup`）时，同步置 `autoAdvanceStep=false`、`autoCompleteSteps=false`、`autoAdvanceCountdownSec=null`、`autoAdvanceNarrationPage=null`；若此前开着自动播放同时把 localStorage `jj_auto_advance_step` 写为 `0`，并提示「已进入追问分支，已停止自动推进与一键完成全图」。这覆盖新建分支、切已有分支及直接打开分支；`createStepBranch` 不再用 await 之前的旧快照停止，统一交给随后 `openSession`。
+- `stepActions.setAutoAdvanceStep(true)` / `setAutoCompleteSteps(true)` 在活动会话为 branch 时直接拒绝并提示返回主线，不改状态也不写持久化；`sendStepFollowup` 在已处分支时也清掉可能的残留开关。`StepAutoController`：自动推进 effect 分支前置返回并在 `autoAdvanceStep` 残留为真时调用 setter 关闭，一键循环在 session 差判之前先因 branch `stopLoop`，旧倒计时/重试计时器清除。`StepControlBar` 在追问分支不渲染 `step-auto-play`、`step-auto-complete`，移除分支内点一键成图自动 `ensureMainline` 后再启动的旧路径；手工下一步/上一步返回主线仍照常工作。回归 `.tmp/feedback-200b8-branch-auto.mjs` exit0（真实 store+页面）：进入已有分支同时停两种模式并写 `0`、分支直接 setter 无效、注入旧标记自愈、主线新建分支也停、返回主线不恢复且无延迟 `run_agent_turn`。
+
+### 65.2 首次生成画布空白（不是之后才丢失数据）
+
+- Pad 实测定位：在 `$1.2 全排列…` 首次生成中聊天工具轨迹已有多次 `canvas_upsert_card`、`commit_step`，画布却全空；退出 Step、回到主页再点开文件，5 张卡完整出现，说明持久化的卡片并未丢失，而是首次挂载/首帧的显示链路问题。
+- 相机：`useCanvasCamera` 的取景 effect 比 `useCanvasFlowNodes` 的受控 `setRfNodes` 先运行；首回合空画布上 `fitView` 读取的是旧空节点表，直接 no-op，待节点测量完成又没有依赖触发第二次。现用 ReactFlow `useNodesInitialized()` 门控，并以 `activeSessionId`、`activeStepIndex`、测量完成状态为依赖；`stepMode` 下若 `focusTargetCardId` 缺失或不在当前 cards，调用 `fitView({padding:.18,maxZoom:1})` 把当前 Step 全部卡完整纳入视口，有效焦点仍 `setCenter`。回归 `.tmp/feedback-200b8-step-camera.mjs`、`.tmp/feedback-200b8-first-render.mjs`（真空画布→远坐标卡到达→节点测量后取景，两卡边界均在画布内且可读大小）。
+- 入场透明：`useFreshIds` 返回的新 ID 是给 `jj-new-card` 的临时动画标记，但 cache 在 ID 签名不变时永久返回；Android WebView 对尚未入视口的 CSS 动画可能暂停在 `opacity:0` 的首帧，`both` 填充使其一直不可见。现在 `useFreshIds` 在 700ms 动画窗口结束后返回空集合并移除 `jj-new-card`，自动恢复基础可见样式；`first-render` 回归确认卡 computed opacity 非零且无残留标记。
+
+### 65.3 自动排版分层重写
+
+- `src/utils/canvasLayout.ts::autoLayoutCards` 对边图改为：DFS 识别回边仅用于破环排名（保留原边渲染），Kahn 排名避免把循环成员及后继全压到末列；每层按父/子重心上下交替排序，计算交叉数并保留更优分层；列 X 按最大卡宽递增，列内按父节点平均中心定位，随后 2 轮上下坐标细化让父也居中于子，固定 GAP 保证不重叠。去重边、自环、无链卡三列 masonry 保持。
+- 新增 `tests/canvasLayout.test.mts` 5 项：菱形 DAG 不重叠且子/父居中、原始顺序交叉消除、环成员分列、多分支树跟随父列、无链 masonry/手调高度；`pnpm test` 20 pass / 0 fail，`tsc --noEmit` exit0。
+
+### 65.4 旁白工具与追问路由边界
+
+- `sendPromptAction` 处理 `point-and-say` 仅更新当前会话焦点/姿态/讲稿；删去强制 `stepMode:true`。它不再把自由画布普通回合悄悄变为 Step，从而避免下一条普通输入被 `isStepFollowupMode` 送入自动新建的追问分支。已经显式在 Step 的会话仍保留 `stepMode=true` 并正常更新讲稿。回归 `.tmp/feedback-200b8-point-say-no-step.mjs`（真实 store + mock runtime Channel）：普通 canvas 收到工具事件后 `stepMode=false`、无 StageFooter、焦点/讲稿更新；显式 Step 保持 true。注：自动创建分支本身仍是 Step 模式内用户发追问的既定交互，手工下一步/追问入口不改。
+
+### 65.5 Pad 与产物
+
+### 65.6 教学支线状态标记与文件归属实测
+
+- Pad 反馈 §1.1 显示「制作中断」、§1.2 显示「已完成」，且现场曾看到 §1.1 底栏活动文件名像 §1.2。为区分真实覆盖与 UI/状态误导，用最终 APK 从 Hub「导出」得到 `.tmp/pad-b8-diagnostic.jingjing-notebook.zip`（57,006,674B，只读诊断副本）。V3 导出 manifest 中主会话 + 7 教学支线；`sessions/study/br-db42c6e3` 是 §1.1：文件 `files/canvas/§1.1 二、三阶行列式.canvas` 17,587B，18 张卡、5 个已提交 Step（最终摘要「易错点与 §1.1 收束」），最后助手回复为正常讲解且 `isError` 未置位；`sessions/study/br-cbc575ea` 是 §1.2：`files/canvas/§1.2 全排列及其逆序数.canvas` 4,233B，5 张卡、1 个 Step，最后助手正常。两条支线的 active id 分别为 `sf-br-db42c6e3-canvas-primary`、`sf-br-cbc575ea-canvas-primary`，activeNames 各自正确、归档为空，内容与消息各属自己的 session。**结论：底层没有发生 1.1 覆盖 1.2 文件；是陈旧 production 标记 + Hall 对非 done 支线整条跳过文件展示，让 UI 像被覆盖。**诊断 ZIP 仅留 `.tmp`，未导入/改写用户笔记本。
+- 根因：`beginTeachingBranchProduction` 只在首次后台制作返回后写一次 done/error；§1.1 曾遇到工具失败，用户后续在支线点下一步并成功完成到 Step5，持久标志仍 error。`TeachingBranchLinks` / `MainlineHall` 直接显示该旧字段；`collectHallFiles` 对所有非 done 教学支线整条跳过，于是有真实文件的 §1.1 全部隐藏。反向若已 done 的支线最后一轮错误，旧字段仍会显示已完成。
+- 修复：`sessionBranches.ts` 新增 `hasProducedTeachingWork`（真实 cards/edges/ink/steps/notes/mindmap/math/flashcards/slides 或归档内容，不用出生空模板）与 `effectiveTeachingBranchProduction`：最新 assistant 若 `isError` 或正文以⚠️开头即 error；持久 error/running 但后续已有正常最终回复且存在真实产出则校正 done；无产出失败保持 error；queued 不动。`normalizeDoc` 载入时把校正值写回教学支线 viewState。`sendPromptAction` 每个分支真实回合开始时标 running，成功 `turn-finished`（且本轮未发生 error）标 done，错误事件/中断/catch标error；错误后的尾随 turn-finished 不会覆盖 error。Hall、分支链接、Sidebar 运行态均改读 live runningTurns + 有效状态；`collectHallFiles` 对未完成/中断但已有真实产出的支线也列出成果文件，纯空白出生模板仍不列出。页面显示的活动文件来自正确 session.stageData，导出复核两文件独立。
+- 回归：`tests/teachingBranchStatus.test.mts` 5 项（空模板、陈旧 error 经后续成功+真实产出→done、无产出部分失败保持error、done 后最新失败→error、queued/running/稳定态）；`.tmp/feedback-200b8-branch-status.mjs` 真实 store+mock Runtime Channel 验证 normalize 修复旧 error、真实 sendPrompt 成功→running→done、错误事件→error且尾随 finished 不覆盖、再次成功→done、Hall列出工作成果；`pnpm test` 25 pass / 0 fail，`tsc --noEmit` exit0。
+
+Pad 真机已完成 §65 所述排查：导出 ZIP 验证 §1.1/§1.2 独立文件，最终调试验收见 beta.9。
+
+beta.8 仅作为中间调试验收版本，不单独发布；正式六平台产物见 §66 beta.9。
 
 ## 64. 2.0.0-beta.7：教务处分发会话的 AI 新首轮提示词（2026-12-19）
 

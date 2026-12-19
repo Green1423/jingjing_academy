@@ -39,6 +39,8 @@ import type { ChartSpec } from '@/utils/chartTemplates';
 const CanvasInner: React.FC = () => {
   const {
     doc,
+    activeSessionId,
+    activeStepIndex,
     stepMode,
     isRunning,
     handoverActive,
@@ -193,7 +195,10 @@ const CanvasInner: React.FC = () => {
     searchMatches,
     focusTargetCardId,
     stepMode,
+    activeSessionId,
+    activeStepIndex,
     setCenter,
+    fitView,
   });
 
   const handleOpenSubView = useCallback(

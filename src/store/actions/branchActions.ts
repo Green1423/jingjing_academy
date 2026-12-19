@@ -200,8 +200,6 @@ export const createBranchActions = ({ set, get }: StoreActionContext): Pick<
         ...flushed,
         sessions: [...(flushed.sessions ?? []), newBranch],
       };
-      if (before.autoCompleteSteps) before.setAutoCompleteSteps(false, { silent: true });
-      if (before.autoAdvanceStep) before.setAutoAdvanceStep(false);
       set({ doc: nextDoc });
       await get().openSession(branchId, { preserveChrome: true });
       return branchId;
@@ -235,6 +233,8 @@ export const createBranchActions = ({ set, get }: StoreActionContext): Pick<
         const branchId = await before.createStepBranch();
         if (!branchId) return;
       }
+      if (get().autoCompleteSteps) get().setAutoCompleteSteps(false);
+      if (get().autoAdvanceStep) get().setAutoAdvanceStep(false);
       const live = get();
       await live.sendPrompt(
         prompt,

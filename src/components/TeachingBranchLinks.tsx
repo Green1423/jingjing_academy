@@ -2,6 +2,7 @@ import React from 'react';
 import { ArrowRight, Check, CircleAlert, GitBranch, Loader2 } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { sessionTurnKey } from '@/store/documentHelpers';
+import { effectiveTeachingBranchProduction } from '@/utils/sessionBranches';
 import type { TeachingBranchLink } from '@/types/models';
 
 /**
@@ -24,7 +25,11 @@ export const TeachingBranchLinks: React.FC<{ links?: TeachingBranchLink[] }> = (
       {links.map((link) => {
         const branch = (doc.sessions ?? []).find((session) => session.id === link.sessionId);
         const running = Boolean(runningTurns[sessionTurnKey(doc.id, link.sessionId)]);
-        const production = running ? 'running' : branch?.viewState?.branchProduction ?? 'queued';
+        const production = running
+          ? 'running'
+          : branch?.viewState?.branchKind === 'teaching-task'
+            ? effectiveTeachingBranchProduction(branch)
+            : branch?.viewState?.branchProduction ?? 'queued';
         const statusLabel =
           production === 'running'
             ? '支线制作中…'

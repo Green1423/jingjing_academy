@@ -29,7 +29,10 @@ import {
   collectHallFiles,
   type HallFile,
 } from '@/utils/mainlineHall';
-import { sessionBranchKind } from '@/utils/sessionBranches';
+import {
+  effectiveTeachingBranchProduction,
+  sessionBranchKind,
+} from '@/utils/sessionBranches';
 import type { SessionArtifactKind } from '@/utils/sessionArtifacts';
 
 const FILE_ICONS: Record<SessionArtifactKind, React.ReactNode> = {
@@ -137,9 +140,7 @@ export const MainlineHall: React.FC<MainlineHallProps> = ({ chatPane }) => {
   const runningBranchIds = new Set(
     branches
       .filter(
-        (branch) =>
-          branch.viewState?.branchProduction === 'running' ||
-          Boolean(runningTurns[sessionTurnKey(doc.id, branch.id)]),
+        (branch) => Boolean(runningTurns[sessionTurnKey(doc.id, branch.id)]),
       )
       .map((branch) => branch.id),
   );
@@ -363,7 +364,9 @@ export const MainlineHall: React.FC<MainlineHallProps> = ({ chatPane }) => {
                 const running = Boolean(runningTurns[sessionTurnKey(doc.id, branch.id)]);
                 const production = running
                   ? 'running'
-                  : branch.viewState?.branchProduction ?? (isTeaching ? 'queued' : null);
+                  : isTeaching
+                    ? effectiveTeachingBranchProduction(branch)
+                    : branch.viewState?.branchProduction ?? null;
                 const statusLabel =
                   production === 'done'
                     ? '已完成'

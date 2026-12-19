@@ -107,11 +107,14 @@ export function useCountUp(target: number, durationMs = 600): number {
 }
 
 /** Returns ids that arrived after the first render; historical rows never animate in. */
+const EMPTY_FRESH_IDS: ReadonlySet<string> = new Set();
+
 export function useFreshIds(ids: readonly string[]): ReadonlySet<string> {
   const seenRef = useRef<Set<string> | null>(null);
   if (seenRef.current === null) seenRef.current = new Set(ids);
   const signature = ids.join('\u001f');
   const cacheRef = useRef<{ signature: string; fresh: ReadonlySet<string> } | null>(null);
+  const [settledSignature, setSettledSignature] = useState<string | null>(null);
   if (cacheRef.current?.signature !== signature) {
     cacheRef.current = {
       signature,
@@ -120,8 +123,15 @@ export function useFreshIds(ids: readonly string[]): ReadonlySet<string> {
   }
   useEffect(() => {
     for (const id of signature ? signature.split('\u001f') : []) seenRef.current?.add(id);
+    if (!signature || cacheRef.current?.fresh.size === 0) return;
+    // Entrance styling is temporary. WebView may throttle/pause a CSS animation
+    // while freshly generated nodes are still outside the first-paint viewport;
+    // its backwards fill would otherwise leave `opacity: 0` indefinitely. Remove
+    // the marker after the animation window so the natural visible style wins.
+    const timer = window.setTimeout(() => setSettledSignature(signature), 700);
+    return () => window.clearTimeout(timer);
   }, [signature]);
-  return cacheRef.current.fresh;
+  return settledSignature === signature ? EMPTY_FRESH_IDS : cacheRef.current.fresh;
 }
 
 /** Marks a DOM subtree as a screenshot/export surface so CSS motion freezes. */
