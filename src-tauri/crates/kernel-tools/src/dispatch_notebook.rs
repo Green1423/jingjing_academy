@@ -11,6 +11,12 @@ pub(super) async fn update_overview(
     args: &Value,
     ctx: &StudyToolContext,
 ) -> Result<DispatchOutput, ToolError> {
+    if let Some(arr) = args.get("focusLessons").and_then(|v| v.as_array()) {
+        for item in arr {
+            let prompt = item.get("prompt").and_then(|v| v.as_str()).map(str::trim);
+            validate_directive("focusLessons.prompt", prompt)?;
+        }
+    }
     let mut doc = ctx.document.write().await;
     if let Some(new_title) = args.get("title").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()) {
         doc.title = new_title.to_string();
@@ -93,6 +99,74 @@ pub(super) async fn update_overview(
     ))
 }
 
+/// 教务处下发的指令只描述学习目标和交付范围，不替会话讲师编排
+/// “先讲xx、再讲xx、最后讲xx”式授课顺序。确定性拒绝可保证即使模型
+/// 忽略提示词、自行写出台词式指令，也不会写入会话或自动发送。
+pub(super) fn directive_prescribes_lecture_order(text: &str) -> bool {
+    const BANNED: &[&str] = &[
+        "先讲",
+        "再讲",
+        "接着讲",
+        "最后讲",
+        "先介绍",
+        "再介绍",
+        "最后介绍",
+        "先讲解",
+        "再讲解",
+        "最后讲解",
+        "先讲授",
+        "再讲授",
+        "最后讲授",
+    ];
+    BANNED.iter().any(|needle| text.contains(needle))
+}
+
+pub(super) fn validate_directive(label: &str, text: Option<&str>) -> Result<(), ToolError> {
+    if text.is_some_and(directive_prescribes_lecture_order) {
+        return Err(ToolError::ExecutionFailed(format!(
+            "【学习指令护栏】{label} 只需说明主题、范围、学习/转化目标、要求与资料，不得预写「先讲xx/再讲xx/最后讲xx」式讲授顺序或开场白。请改写成中性的任务目标后重试；本次未创建或修改任何会话。"
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod directive_guard_tests {
+    use super::{directive_prescribes_lecture_order, validate_directive};
+
+    #[test]
+    fn rejects_prescribed_lecture_openers_and_sequences() {
+        for text in [
+            "先讲极限的定义，再讲连续性",
+            "请先讲解特征值，再介绍几何意义",
+            "先介绍牛顿定律，最后讲授例题",
+            "先讲xx",
+        ] {
+            assert!(
+                directive_prescribes_lecture_order(text),
+                "must reject scripted directive: {text}"
+            );
+            let err = validate_directive("initialPrompt", Some(text))
+                .expect_err("scripted directive must be rejected");
+            assert!(err.to_string().contains("先讲xx"));
+            assert!(err.to_string().contains("未创建或修改任何会话"));
+        }
+    }
+
+    #[test]
+    fn accepts_goal_oriented_directives_without_lecture_script() {
+        for text in [
+            "学习极限与连续性，结合教材例题理解定义，并能判断常见函数的连续性。",
+            "复习上一节内容，聚焦特征值的几何意义；准备两页幻灯片梳理方法。",
+            "围绕上传的讲义整理知识卡，标出仍不理解的概念，由讲师按教学模式展开。",
+        ] {
+            assert!(!directive_prescribes_lecture_order(text));
+            assert!(validate_directive("initialPrompt", Some(text)).is_ok());
+        }
+        assert!(validate_directive("followUpPrompt", None).is_ok());
+    }
+}
+
 pub(super) async fn create_session(
     args: &Value,
     ctx: &StudyToolContext,
@@ -104,6 +178,7 @@ pub(super) async fn create_session(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(String::from);
+    validate_directive("initialPrompt", initial_prompt.as_deref())?;
     let target_stage_raw = args
         .get("targetStage")
         .and_then(|v| v.as_str())
@@ -222,6 +297,7 @@ pub(super) async fn resume_session(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(String::from);
+    validate_directive("followUpPrompt", follow_up_prompt.as_deref())?;
     let target_stage = args.get("targetStage").and_then(|v| v.as_str()).map(|s| match s {
         "canvas" | "socratic" => StageKind::Canvas,
         "mindmap" => StageKind::Mindmap,

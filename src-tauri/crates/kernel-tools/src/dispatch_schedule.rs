@@ -14,6 +14,7 @@ pub(super) async fn schedule_study_task(
     let title = req_str(args, "title")?;
     let topic = req_str(args, "topic")?;
     let prompt = req_str(args, "prompt")?;
+    super::dispatch_notebook::validate_directive("prompt", Some(&prompt))?;
     let schedule_label = req_str(args, "scheduleLabel")?;
     let kind = args
         .get("kind")

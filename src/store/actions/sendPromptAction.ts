@@ -25,6 +25,8 @@ import {
   type ResolvedTurnAttachments,
 } from '@/utils/attachments';
 import {
+  planRetryContinuation,
+  restoreAssistantForRetryContinuation,
   RETRY_LABEL_NEXT_STEP,
   RETRY_LABEL_SEND_PROMPT,
   withRetryHint,
@@ -81,6 +83,8 @@ interface SendPromptRetryState {
   branchStep: number | null;
   images: TurnImageInput[];
   requireStepCommit: boolean;
+  /** Latest transport/runtime warning appended by failure handling. */
+  failureWarning?: string;
 }
 
 export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
@@ -324,6 +328,21 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
       createdAt: new Date().toISOString(),
     };
 
+    const retryOriginMessages = (() => {
+      const s = get();
+      if (originSessionId) {
+        const stored = (s.doc.sessions ?? []).find((sess) => sess.id === originSessionId)?.messages;
+        if (stored) return stored;
+      }
+      return isViewingOrigin(s) ? s.chatItems : [];
+    })();
+    const retryPlan = retryState
+      ? planRetryContinuation(
+          retryOriginMessages.find((it) => it.id === assistantId),
+          retryState.failureWarning,
+        )
+      : null;
+
     // On a retry, keep the original user bubble and assistant message id; otherwise the
     // failed placeholder would be duplicated. Only clear the failed reply for re-streaming.
     const beginTurn = (isRetry: boolean) =>
@@ -361,7 +380,9 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
             : {}),
           ...patchOriginMessages(s, (msgs) =>
             isRetry
-              ? (() => {
+              ? retryPlan?.continuation
+                ? restoreAssistantForRetryContinuation(msgs, assistantId, retryPlan)
+                : (() => {
                   const failed = msgs.find((it) => it.id === assistantId);
                   const failedToolRowIds = failed ? timelineToolRowIds([failed]) : new Set<string>();
                   return msgs
@@ -1379,6 +1400,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
               break;
             }
             turnFailed = true;
+            retryStateForNext.failureWarning = ev.message;
             set((s) => {
               const patched = patchOriginMessages(s, (msgs) =>
                 msgs.map((it) =>
@@ -1422,12 +1444,21 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
           assistantMsgId: assistantId,
           images: allImages.length > 0 ? allImages : null,
           requireStepCommit: guardStepCommit,
+          retry: Boolean(retryState),
+          retryContext: retryState
+            ? {
+                hasPartial: Boolean(retryPlan?.continuation),
+                partialText: retryPlan?.text ?? '',
+                hasToolProgress: Boolean(retryPlan?.hasToolProgress),
+              }
+            : null,
         },
       );
       if (turnFailed && !retryOffered) offerSendRetry();
     } catch (err) {
       finalizeThinkingIfNeeded();
       const msg = String(err);
+      retryStateForNext.failureWarning = msg;
       if (isAbortErrorMessage(msg)) {
         set((s) => {
           const patched = patchOriginMessages(s, (msgs) =>

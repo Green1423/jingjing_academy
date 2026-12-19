@@ -1,5 +1,5 @@
 import React from 'react';
-import { StickyNote } from 'lucide-react';
+import { PanelRightClose, StickyNote } from 'lucide-react';
 import type { CanvasDocument, SlideFrame } from '@/types/models';
 import { isPlaceholderSpeakerNotes } from '@/utils/slideReadiness';
 import { SLIDE_THEMES, type SlideThemeId } from './slidePresets';
@@ -11,6 +11,7 @@ interface SlideDeckPropertiesProps {
   safeFrameIdx: number;
   slideTheme: SlideThemeId;
   onSelectTheme: (theme: SlideThemeId) => void;
+  onCollapse: () => void;
   mutateDocument: (updater: (doc: CanvasDocument) => CanvasDocument) => void;
 }
 
@@ -22,13 +23,27 @@ export const SlideDeckProperties: React.FC<SlideDeckPropertiesProps> = ({
   safeFrameIdx,
   slideTheme,
   onSelectTheme,
+  onCollapse,
   mutateDocument,
 }) => {
   const notesMissing = activeFrame ? isPlaceholderSpeakerNotes(activeFrame.notes) : false;
   return (
     <div className="space-y-4 text-xs">
-      <div className="font-semibold text-[var(--md-sys-color-on-surface)]">
-        幻灯片与文稿属性
+      <div className="flex items-center justify-between gap-2">
+        <div className="font-semibold text-[var(--md-sys-color-on-surface)]">
+          幻灯片与文稿属性
+        </div>
+        <button
+          type="button"
+          data-testid="slide-inspector-collapse"
+          onClick={onCollapse}
+          title="收起幻灯片与文稿属性侧栏"
+          aria-label="收起幻灯片与文稿属性"
+          aria-expanded="true"
+          className="-mr-1 inline-flex h-7 w-7 items-center justify-center rounded-full text-[var(--md-sys-color-on-surface-variant)] transition-colors hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--md-sys-color-primary)]/55"
+        >
+          <PanelRightClose className="h-3.5 w-3.5" aria-hidden="true" />
+        </button>
       </div>
 
       <label className="block space-y-1">

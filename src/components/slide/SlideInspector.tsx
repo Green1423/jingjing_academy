@@ -1,5 +1,5 @@
-import React from 'react';
-import { Copy, Layers, Trash2, X } from 'lucide-react';
+import React, { useState } from 'react';
+import { Copy, Layers, PanelRightClose, PanelRightOpen, Trash2, X } from 'lucide-react';
 import type { CanvasDocument, SlideBlock, SlideFrame } from '@/types/models';
 import type { SlideThemeId } from './slidePresets';
 import type { UpdateActiveFrameBlocks } from './slideEditorTypes';
@@ -47,9 +47,37 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
     selectedBlock?.content.kind === 'text'
       ? slideMarkdownDiagramKind(selectedBlock.content.markdown)
       : null;
+  const [collapsed, setCollapsed] = useState(false);
+
+  if (collapsed) {
+    return (
+      <aside
+        data-testid="slide-inspector-collapsed"
+        data-collapsed="true"
+        aria-label="幻灯片与文稿属性已收起"
+        className="no-print flex shrink-0 items-center justify-center border-t border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] p-1.5 md:w-11 md:border-l md:border-t-0 xl:w-11"
+      >
+        <button
+          type="button"
+          data-testid="slide-inspector-expand"
+          onClick={() => setCollapsed(false)}
+          title="展开幻灯片与文稿属性"
+          aria-label="展开幻灯片与文稿属性"
+          aria-expanded="false"
+          className="inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--md-sys-color-on-surface-variant)] transition-colors hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--md-sys-color-primary)]/55"
+        >
+          <PanelRightOpen className="h-4 w-4" aria-hidden="true" />
+        </button>
+      </aside>
+    );
+  }
 
   return (
-    <div
+    <aside
+      data-testid="slide-inspector"
+      data-collapsed="false"
+      data-inspector-mode={selectedBlock ? 'block' : 'deck'}
+      aria-label="幻灯片与文稿属性"
       className={`no-print ${
         selectedBlock ? 'flex' : 'hidden xl:flex'
       } w-full xl:w-76 max-h-[45%] xl:max-h-none shrink-0 flex-col p-3.5 md:p-4 gap-3.5 bg-[var(--md-sys-color-surface-container-low)] border-t xl:border-t-0 xl:border-l border-[var(--md-sys-color-outline-variant)] overflow-y-auto`}
@@ -72,6 +100,17 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                         : '图片'}
             </span>
             <div className="flex items-center gap-1">
+              <button
+                type="button"
+                data-testid="slide-inspector-collapse"
+                onClick={() => setCollapsed(true)}
+                className="p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--md-sys-color-primary)]/55"
+                title="收起属性侧栏"
+                aria-label="收起幻灯片与文稿属性"
+                aria-expanded="true"
+              >
+                <PanelRightClose className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
               <button
                 type="button"
                 onClick={onBringToFront}
@@ -192,9 +231,10 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
           safeFrameIdx={safeFrameIdx}
           slideTheme={slideTheme}
           onSelectTheme={onSelectTheme}
+          onCollapse={() => setCollapsed(true)}
           mutateDocument={mutateDocument}
         />
       )}
-    </div>
+    </aside>
   );
 };

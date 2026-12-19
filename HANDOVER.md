@@ -1,12 +1,41 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：2.0.0-beta.5（package.json / src/constants/version.ts / tauri.conf.json / Cargo workspace / Cargo.lock / Android versionName 2.0.0-beta.5 / versionCode 2001005；最新 §62：单条教学/Step 支线安全独立重置，beta.4 见 §61）
+> 当前版本：2.0.0-beta.6（package.json / src/constants/version.ts / tauri.conf.json / Cargo workspace / Cargo.lock / Android versionName 2.0.0-beta.6 / versionCode 2001006；最新 §63：幻灯片图标工具栏+统一设置菜单+可收起属性侧栏、续写式重试、教务处指令护栏，beta.5 见 §62）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
 > 依据：源码通读 + 实际构建/自动化 + 本机 Pad 安装调试；旧版本限制为历史记录，当前端到端范围以各版本最新节为准。
 >
 > 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11–§30 与附录 B 为准。
+
+## 63. 2.0.0-beta.6：幻灯片工具栏、续写重试与教务处指令护栏（2026-12-19）
+
+### 63.1 幻灯片工具栏与属性侧栏
+
+- `SlideEditorToolbar.tsx`：左区工具全部仅图标，中文 `title`/`aria-label` 保持可访问；移除了旧的顶栏三处导出入口（`.pptx`、`.pdf` 和 `StageActionControls` 内导出菜单）。右区只留「播放演示」与齿轮设置按钮。新增 `SlideSettingsMenu.tsx`（Radix Popover，受控 open）：主题三选一写真实 `slideTheme`，揭晓预演/自动语音（`speechConfig.autoReadStepBubble`）/框选（`marqueeMode`）就地更新，`.pptx`（`slide-settings-export-pptx`）与 `.pdf`（`slide-settings-export-pdf`）各一份触发 `onExport` 并关闭；`slide-settings-*`、`slide-editor-toolbar` 为测试锚点。未新增颜色字面量，全用 M3 语义 token。
+- `SlideInspector.tsx` 使用本地 `collapsed` state：`slide-inspector` 默认展开，文稿/元素属性头部 `slide-inspector-collapse`（`PanelRightClose`）收起为 `slide-inspector-collapsed` 窄轨，仅留 `slide-inspector-expand`（`PanelRightOpen`）恢复；选中块时 `data-inspector-mode=block` 显示元素属性，未选时 `deck` 显示 `SlideDeckProperties`。收起状态独立于 selectedBlock，切选择/取消选择不会自行弹开；重新展开保留原块/讲稿编辑内容。`SlideDeckProperties` 新增必填 `onCollapse`。`SlideStage` 增加测试属性 `data-testid=slide-stage/data-slide-theme`。
+
+### 63.2 有上文的续写式重试
+
+- 纯逻辑 `src/utils/retry.ts::planRetryContinuation`：从失败助手时间线剥离末尾 `⚠️` 失败项，重建已输出正文/推理/工具进度；正文或工具进度存在才继续（只有 reasoning 或纯警告均干净重放，避免把未签名推理发给 Anthropic）。`restoreAssistantForRetryContinuation` 原位恢复同一 assistant id 的 text/reasoning/timeline，保留元数据与独立工具行；无上文时沿用 `resetAssistantForRetry` 清掉旧工具行。
+- `sendPromptAction.ts` 与 `conciergeActions.ts` 在重试开始前读取失败消息规划，error/catch 把最后 warning 记到 `failureWarning`；带正文时恢复前缀，重试 API 增传 `retry:true` + `retryContext:{hasPartial,partialText,hasToolProgress?,userMessageId?}`。教学重试覆盖正文与工具进度；管家只续写正文（其模型上下文按可见消息重建，工具结果不原样重放）。用户气泡从不重复创建。`src/api/kernel.ts::TurnRetryContext` 同步 `runAgentTurn/runConciergeTurn`。
+- Rust `TurnRetryRequest`（serde camelCase default）与 `SessionConversationState.pending_retry: Option<PendingRetryState>`（serde default 兼容旧状态）。`turn.rs::run_turn` 显式 retry：若持久化 pending 匹配原 prompt，则不追加重复用户消息；有已保存 partial 时加内部 `retry-continuation` 提醒并保留工具/助手历史。流式/预流失败将当前子流已输出正文追加为 assistant 并保存累计 partial prefix、设置 pending（取消不设，不自动重试）；成功时取前缀+新正文写入最终助手消息，清 pending 和隐藏提醒。新普通回合清旧 pending/提醒。冷回退只剔末尾失败警告、必要时用 IPC partial 重建。`lib.rs` 两个 Tauri command 接收 `retry/retry_context`。
+- `concierge.rs::run_concierge_turn` 显式 retry 时从近 12 条可见历史跳过失败助手 id 与原用户 id，只追加一次带原图的当前用户请求；有 partial 时追加 `assistant(partial)`+隐藏续写提醒，成功持久化 `partial+新输出`，同 id 前端正文聚合一致。不做自动重试。
+
+### 63.3 教务处指令护栏
+
+- `concierge.rs` 教务处角色提示新增：所有派发指令（initialPrompt/followUpPrompt/定时任务 prompt）只写目标、范围、资料、交付要求，不替讲师写「先讲xx/再讲xx/最后讲xx」或开场白/逐段脚本；工具会拒绝违例并让模型改写。
+- `schemas.rs` 更新 `notebook_create_session` / `notebook_resume_session` 工具与 `initialPrompt` / `followUpPrompt` / `focusLessons.prompt` / `schedule_study_task.prompt` 描述；`skills_seed.rs::study-concierge` 同样加边界。
+- `dispatch_notebook.rs::directive_prescribes_lecture_order` 是确定性守卫，覆盖先讲/再讲/接着讲/最后讲及对应介绍/讲解/讲授顺序词；`validate_directive` 应用于 create_session.initialPrompt、resume_session.followUpPrompt、schedule_study_task.prompt（写入/入队前）和 update_overview.focusLessons[].prompt（加锁写前）。违例返回中文【学习指令护栏】+改写提示，不落库；不拦截角色为 user 的真实输入。
+- 前端硬编码 Hub 快速目标去除预排讲法：`NotebookHubView.tsx` 与 `resolveContextTarget.ts` 主题学习目标、`AdditionalMenuItems.tsx` 试卷讲评、`examCollection.ts` 错题讲评、`MaterialViewerModal.tsx` 截图/资料精读，统一改成理解/定位/检验目标，不写「先…再…一步步」。演示种子文本与教学技能内部节奏不在本次范围。
+
+### 63.4 验证与产物
+
+- `pnpm test` **15 pass / 0 fail**（新增 `tests/retryContinuation.test.mts` 6 项：正文+工具前缀保留/剥警告、纯警告与纯推理干净重放、仅工具进度、旧无时间线消息、原位恢复/元数据/独立工具行、干净重置清工具行）；Rust 全量 **188 passed / 0 failed / 2 ignored / 0 warnings**（新增 kernel-tools directive guard 2 + kernel-runtime pending/reminder 2，见 `.tmp/test-200b6-full.log`）。
+- `.tmp/feedback-200b6-slide.mjs` exit0：真实 slide store/Hall UI 检查所有左区图标无文字、无导出重复入口；打开齿轮菜单验证三主题/揭晓预演/自动语音/框选联动真实 store、pptx/pdf 各一份；收起/展开 deck 与 block 属性侧栏及舞台宽度变化、已写讲稿保留。截图 `.tmp/feedback-200b6-slide-settings.png`、`.tmp/feedback-200b6-slide-collapsed.png`。
+- `.tmp/feedback-200b6-retry.mjs` exit0：mock RuntimeEvent + Tauri invoke，真实 store sendPrompt/retryLastAction 验证失败警告前缀剥离、同一助手/用户 id 续写合并、retryContext hasPartial/partialText、无上文干净重放、管家同助手 id+单用户行+userMessageId 无重复。输出 `.tmp/feedback-200b6-retry.out.txt`。
+- 版本统一 `2.0.0-beta.6` / Android versionCode `2001006`；六平台产物重新构建：Windows x64/ARM64 PE ProductVersion 均 `2.0.0-beta.6`；WSL 同步后先 arm64 deb，切回 amd64 库后构建 amd64 deb 与 x86_64 rpm；Android 临时 staticlib/cdylib/rlib 构建后 wrapper 还原 `crate-type=["rlib"]`。核验 DEB 2.0.0-beta.6 / arm64 或 amd64，RPM EVR 2.0.0~beta.6-1 / x86_64，aapt2 versionCode `2001006` / versionName `2.0.0-beta.6` / arm64-v8a，apksigner exit0 且 release 证书 SHA-256 仍 `09609720be96ff6a3a994dc6a7e5c3978d322f3dd293a635feeddd00c1828c75`。Linux 包仅做构建/元数据/架构检查，未在 Linux 图形桌面启动；Pad 未重复实机交互。
+- 六件套 `release/SHA256SUMS-2.0.0-beta.6.txt`（UTF-8）：`鲸鲸大学堂_2.0.0-beta.6_x64_portable.zip` 20,018,909B `b70a8947fe324551bec9fc23f5cf510ef7816f39c7059ba11a86ed41345214b4`；`鲸鲸大学堂_2.0.0-beta.6_arm64_portable.zip` 15,736,832B `2aebd3aead7a5ebc35a7888318dc1eccb87d147dd3249be1bb09d329327ac029`；`鲸鲸大学堂_2.0.0-beta.6_arm64.apk` 85,583,162B `3930b49e6b0c51e7c1f862eafeaf3e7b201e3a8bd25e2370595a3633ddd19282`；`JingjingAcademy_2.0.0-beta.6_amd64.deb` 18,740,242B `f22b8c7c75730f7bd8ad1e301ceb5467bc0d349efab9df7006f1fa8254cec498`；`JingjingAcademy-2.0.0-beta.6-1.x86_64.rpm` 18,744,868B `e23d74aab82029ddcfe48a9c03850c21639ab93d7079ee3b8213095db3488545`；`JingjingAcademy_2.0.0-beta.6_arm64.deb` 18,940,028B `de407e6b95e5e4d5dc0f10b005a2432a91ba4b9b4806347c9e138ccd77a775d1`。
 
 ## 62. 2.0.0-beta.5：单条支线重置（2026-12-19）
 

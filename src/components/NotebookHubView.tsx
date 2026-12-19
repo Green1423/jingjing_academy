@@ -208,7 +208,7 @@ export const NotebookHubView: React.FC = () => {
             onStartTopic={(title) =>
               void startOrOpenSession(
                 title,
-                `请带我学习「${title}」，先了解我的掌握情况，再按需拉起最合适的讲解板块一步步讲清楚。`,
+                `请带我学习「${title}」，帮我掌握核心内容并检验我是否真正理解。`,
               )
             }
           />

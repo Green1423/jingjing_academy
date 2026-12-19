@@ -5,6 +5,8 @@
 use super::*;
 use crate::sessions::{
     hydrated_conversation_state, install_system_head, rotate_step_history, session_turn_key,
+    retry_continuation_reminder, strip_retry_continuation_reminders, PendingRetryState,
+    TurnRetryRequest,
 };
 use crate::turn_context::build_user_turn_message;
 use crate::visual_feedback::strip_visual_inspect_images;
@@ -37,6 +39,7 @@ impl AcademyRuntime {
         session_id: Option<String>,
         assistant_msg_id: Option<String>,
         images: Option<Vec<TurnImageInput>>,
+        retry: Option<TurnRetryRequest>,
         tx: mpsc::Sender<RuntimeEvent>,
     ) {
         let live_doc_snap = self.document.read().await.clone();
@@ -230,10 +233,73 @@ impl AcademyRuntime {
             }
         }
 
+        let retry_requested = retry.is_some();
+        let retry_ctx = retry.unwrap_or_default();
+        if !retry_requested {
+            session_state.pending_retry = None;
+        }
+        strip_retry_continuation_reminders(&mut session_state.history);
+        let pending_retry = session_state.pending_retry.clone();
+        let resuming_pending = retry_requested
+            && pending_retry
+                .as_ref()
+                .is_some_and(|pending| pending.prompt == user_prompt);
         let user_msg = build_user_turn_message(&user_prompt, images);
         let user_turn_message = user_msg.clone();
-        self.append_session_jsonl("user/message", &serde_json::json!({ "text": user_prompt }));
-        new_msgs.push(user_msg);
+        if resuming_pending {
+            // The failed turn's user prompt is already in durable history. Continue
+            // from its saved partial assistant/tool context instead of appending it twice.
+            if pending_retry
+                .as_ref()
+                .is_some_and(|pending| !pending.partial_text.trim().is_empty())
+            {
+                new_msgs.push(retry_continuation_reminder());
+            }
+            self.append_session_jsonl("user/retry", &serde_json::json!({ "retry": true }));
+        } else if retry_requested {
+            // Cold-restart compatibility (no live pending marker): remove only the
+            // terminal warning placeholder, then reconstruct from explicit context.
+            while session_state
+                .history
+                .last()
+                .is_some_and(|last| {
+                    last.role == MessageRole::Assistant
+                        && last.plain_text().trim_start().starts_with('⚠')
+                })
+            {
+                session_state.history.pop();
+            }
+            let partial = if retry_ctx.has_partial {
+                retry_ctx.partial_text.clone().unwrap_or_default()
+            } else {
+                String::new()
+            };
+            if !partial.trim().is_empty() {
+                let already_last = session_state.history.last().is_some_and(|last| {
+                    last.role == MessageRole::Assistant && last.plain_text() == partial
+                });
+                if !already_last {
+                    new_msgs.push(Message {
+                        role: MessageRole::Assistant,
+                        content: vec![ContentBlock::Text { text: partial }],
+                        tool_call_id: None,
+                        is_error: Some(false),
+                        source_kind: None,
+                    });
+                }
+                new_msgs.push(retry_continuation_reminder());
+            } else if !session_state
+                .history
+                .last()
+                .is_some_and(|last| last.role == MessageRole::User && last.plain_text() == user_prompt)
+            {
+                new_msgs.push(user_msg);
+            }
+            self.append_session_jsonl("user/retry", &serde_json::json!({ "retry": true }));
+        } else {
+            self.append_session_jsonl("user/message", &serde_json::json!({ "text": user_prompt }));
+            new_msgs.push(user_msg);
+        }
         let my_epoch = self.history_epoch.load(Ordering::SeqCst);
         session_state.history.extend(new_msgs);
         let mut local_history = session_state.history.clone();
@@ -326,6 +392,7 @@ impl AcademyRuntime {
         let mut visual_inspect_counts: HashMap<String, u8> = HashMap::new();
 
         for _sub_step in 0..24 {
+            let mut substream_text = String::new();
             if cancel.is_cancelled() {
                 break;
             }
@@ -429,6 +496,28 @@ impl AcademyRuntime {
                             })
                             .await;
                     }
+                    strip_retry_continuation_reminders(&mut local_history);
+                    if !substream_text.trim().is_empty() {
+                        local_history.push(Message {
+                            role: MessageRole::Assistant,
+                            content: vec![ContentBlock::Text {
+                                text: substream_text.clone(),
+                            }],
+                            tool_call_id: None,
+                            is_error: Some(false),
+                            source_kind: None,
+                        });
+                    }
+                    let previous_partial = session_state
+                        .pending_retry
+                        .as_ref()
+                        .map(|pending| pending.partial_text.clone())
+                        .unwrap_or_default();
+                    session_state.pending_retry = Some(PendingRetryState {
+                        prompt: user_prompt.clone(),
+                        assistant_msg_id: Some(asst_msg_id.clone()),
+                        partial_text: format!("{previous_partial}{substream_text}"),
+                    });
                     session_state.history = local_history;
                     session_state.teaching_mode = current_mode;
                     self.session_states
@@ -479,6 +568,7 @@ impl AcademyRuntime {
                                         Some(st.elapsed().as_secs_f64().max(1.0).round());
                                 }
                                 accumulated_text.push_str(delta);
+                                substream_text.push_str(delta);
                                 let _ = tx
                                     .send(RuntimeEvent::TextDelta {
                                         delta: delta.clone(),
@@ -533,6 +623,28 @@ impl AcademyRuntime {
                     self.clear_turn_cancel(&turn_key, run_id).await;
                     return;
                 }
+                strip_retry_continuation_reminders(&mut local_history);
+                if !substream_text.trim().is_empty() {
+                    local_history.push(Message {
+                        role: MessageRole::Assistant,
+                        content: vec![ContentBlock::Text {
+                            text: substream_text.clone(),
+                        }],
+                        tool_call_id: None,
+                        is_error: Some(false),
+                        source_kind: None,
+                    });
+                }
+                let previous_partial = session_state
+                    .pending_retry
+                    .as_ref()
+                    .map(|pending| pending.partial_text.clone())
+                    .unwrap_or_default();
+                session_state.pending_retry = Some(PendingRetryState {
+                    prompt: user_prompt.clone(),
+                    assistant_msg_id: Some(asst_msg_id.clone()),
+                    partial_text: format!("{previous_partial}{substream_text}"),
+                });
                 session_state.history = local_history;
                 session_state.teaching_mode = current_mode;
                 self.session_states
@@ -946,6 +1058,12 @@ impl AcademyRuntime {
             self.clear_turn_cancel(&turn_key, run_id).await;
             return;
         }
+        strip_retry_continuation_reminders(&mut local_history);
+        let retry_prefix = session_state
+            .pending_retry
+            .take()
+            .map(|pending| pending.partial_text)
+            .unwrap_or_default();
         let rolled_back = staged_next_step && !step_committed;
         if rolled_back {
             // No successful commit_step: discard every staged edit/focus change.
@@ -985,11 +1103,12 @@ impl AcademyRuntime {
                 .and_then(|s| s.focus.bubble.clone())
                 .unwrap_or_default()
         };
-        let final_text = if accumulated_text.trim().is_empty() && !fallback_bubble.trim().is_empty() {
+        let new_final_text = if accumulated_text.trim().is_empty() && !fallback_bubble.trim().is_empty() {
             fallback_bubble
         } else {
             accumulated_text
         };
+        let final_text = format!("{retry_prefix}{new_final_text}");
         if !final_text.trim().is_empty() || !accumulated_reasoning.trim().is_empty() || !tool_session_msgs.is_empty() {
             final_persisted_msgs.push(SessionMessage {
                 id: asst_msg_id,

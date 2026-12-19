@@ -420,6 +420,9 @@ export async function runAgentTurn(
     images?: TurnImageInput[] | null;
     /** Next-step transaction: publish staged edits only after successful commit_step. */
     requireStepCommit?: boolean;
+    /** Explicit user retry: runtime resumes the failed turn without re-appending its prompt. */
+    retry?: boolean;
+    retryContext?: TurnRetryContext | null;
   },
 ): Promise<void> {
   const channel = new Channel<RuntimeEvent>();
@@ -433,8 +436,19 @@ export async function runAgentTurn(
     assistantMsgId: options?.assistantMsgId ?? null,
     images: options?.images ?? null,
     requireStepCommit: options?.requireStepCommit ?? false,
+    retry: options?.retry ?? false,
+    retryContext: options?.retry ? (options.retryContext ?? null) : null,
     onEvent: channel,
   });
+}
+
+/** Partial turn facts sent only on an explicit retry; never used for automatic retries. */
+export interface TurnRetryContext {
+  hasPartial: boolean;
+  partialText?: string;
+  hasToolProgress?: boolean;
+  /** Concierge only: id of the original visible user row to avoid duplicating it. */
+  userMessageId?: string;
 }
 
 /**
@@ -464,6 +478,8 @@ export async function runConciergeTurn(
     isSystem?: boolean;
     assistantMsgId?: string | null;
     images?: TurnImageInput[] | null;
+    retry?: boolean;
+    retryContext?: TurnRetryContext | null;
   },
 ): Promise<void> {
   const channel = new Channel<RuntimeEvent>();
@@ -475,6 +491,8 @@ export async function runConciergeTurn(
     isSystem: options?.isSystem ?? false,
     assistantMsgId: options?.assistantMsgId ?? null,
     images: options?.images ?? null,
+    retry: options?.retry ?? false,
+    retryContext: options?.retry ? (options.retryContext ?? null) : null,
     onEvent: channel,
   });
 }

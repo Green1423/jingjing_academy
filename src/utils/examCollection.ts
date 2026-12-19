@@ -137,6 +137,6 @@ export function buildWrongQuestionPrompt(
     `原解析：${question.explanation || '（无）'}`,
     ...(question.aiFeedback ? [`批改评语：${question.aiFeedback}`] : []),
     '',
-    '请接着我们这一节已经讲过的方法与符号，先指出我具体卡在哪一步，再用更小的步骤讲透关键转折和易错点；如有必要可以举一个同类型的小例子检查我是否真的理解。',
+    '请接着我们这一节已经讲过的方法与符号，帮我定位具体卡在哪里，理解关键转折和易错点，并检验我是否真正理解。',
   ].join('\n');
 }

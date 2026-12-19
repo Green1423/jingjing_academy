@@ -432,7 +432,7 @@ export function ExamQuestionMenuItems({
         onClick={() => {
           void sendExamFollowUp(
             target.paperId,
-            `请讲评这份试卷的第 ${target.number} 题（${target.stem}）。请先分析考点与解题思路，再指出易错点，不要直接替我改动作答。`,
+            `请讲评这份试卷的第 ${target.number} 题（${target.stem}），帮助我理解考点、解题思路与易错点，不要直接替我改动作答。`,
             { mode: 'explain' },
           );
           onClose();

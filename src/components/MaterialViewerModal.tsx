@@ -454,7 +454,7 @@ export const MaterialViewerModal: React.FC = () => {
     setCaptureMode(false);
     closeMaterialViewer();
     await startNewSession(
-      `【PDF/资料局部截图提问】来源：《${title}》（sourceId: ${payload.source.id}，第 ${cropPageIndex + 1} 页）。\n问题：${q}\n请直接识别附带的高清局部截图（含文字、公式、图表）并一步步讲明白！`,
+      `【PDF/资料局部截图提问】来源：《${title}》（sourceId: ${payload.source.id}，第 ${cropPageIndex + 1} 页）。\n问题：${q}\n请直接识别附带的高清局部截图（含文字、公式、图表）并帮助我理解。`,
       `截图精读 · ${title.slice(0, 12)} P${cropPageIndex + 1}`,
       { targetStage: 'canvas', teachingMode: 'canvas-step', images: [imgPayload] },
     );
@@ -479,7 +479,7 @@ export const MaterialViewerModal: React.FC = () => {
     const prompt =
       payload.renderKind === 'pdf'
         ? `请结合我附带的《${title}》（sourceId: ${payload.source.id}）第 ${pageIdx + 1} 页高清截图（如需继续阅读其他页可调用 \`read_pdf_pages\` 截图读取），带我精读本页核心内容与公式！${noteSummary}`
-        : `请先调用 read_study_file 读取学习资料《${title}》（sourceId: ${payload.source.id}），重点带我精读第 ${pageIdx + 1} 页的核心内容！${noteSummary}`;
+        : `请阅读学习资料《${title}》（sourceId: ${payload.source.id}），帮助我精读第 ${pageIdx + 1} 页的核心内容。${noteSummary}`;
     await startNewSession(
       prompt,
       `精读 · ${title.slice(0, 14)}`,

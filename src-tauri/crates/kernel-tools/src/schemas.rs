@@ -37,7 +37,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
                                     "id": { "type": "string" },
                                     "category": { "type": "string" },
                                     "title": { "type": "string" },
-                                    "prompt": { "type": "string", "description": "用户点击该课程卡片时向你发送的开讲提示词" }
+                                    "prompt": { "type": "string", "description": "用户点击该课程卡片时发送的学习目标/任务提示词：只写想学什么、范围或成果，不预设开场白、先讲什么或讲解顺序/节奏" }
                                 },
                                 "required": ["category", "title", "prompt"]
                             }
@@ -737,12 +737,12 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "notebook_create_session".into(),
-                description: "由学习管家在当前笔记本内新建一个专题学习会话，并按需精准指定单一目标舞台（targetStage）与需注入的专属技能（skills），严禁一股脑注入无关工具与技能。同一节知识点的补充优先调取已有会话；出卷/命题不要新建学习会话，直接调用 exam_create_paper 收入试题集。".into(),
+                description: "由学习管家在当前笔记本内新建一个专题学习会话，并按需精准指定单一目标舞台（targetStage）与需注入的专属技能（skills），严禁一股脑注入无关工具与技能。initialPrompt 只写学习目标、范围、要求与资料，不得预写「先讲xx/再讲xx」式授课步骤（会被拒绝）。同一节知识点的补充优先调取已有会话；出卷/命题不要新建学习会话，直接调用 exam_create_paper 收入试题集。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
                         "title": { "type": "string", "description": "新学习会话的简短标题" },
-                        "initialPrompt": { "type": "string", "description": "进入该会话后自动发给 AI 讲师的开讲要求" },
+                        "initialPrompt": { "type": "string", "description": "进入该会话后自动发给 AI 讲师的任务说明：只交代主题、范围、学习/转化目标、交付要求与资料 sourceId；不要编排讲法、起开场白，严禁「先讲xx」「再讲xx」「最后讲xx」式表述" },
                         "targetStage": {
                             "type": "string",
                             "enum": ["none", "canvas", "mindmap", "slide", "math", "flashcard", "socratic"],
@@ -760,12 +760,12 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "notebook_resume_session".into(),
-                description: "由学习管家调取当前笔记本内已有的学习会话继续深入讲解、追问或巩固，可附带新的衔接指令（followUpPrompt）并按需切换或保持舞台。同一节知识点的补充优先用本工具；若只是出卷/命题则不要调取会话来新建考场，直接调用 exam_create_paper。".into(),
+                description: "由学习管家调取当前笔记本内已有的学习会话继续深入讲解、追问或巩固，可附带新的任务衔接说明（followUpPrompt）并按需切换或保持舞台。followUpPrompt 只说明本次要补充/继续的目标与资料，不得写「先讲xx/再讲xx」式步骤（会被拒绝）。同一节知识点的补充优先用本工具；若只是出卷/命题则不要调取会话来新建考场，直接调用 exam_create_paper。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
                         "sessionId": { "type": "string", "description": "已有学习会话的 ID（或标题关键词）" },
-                        "followUpPrompt": { "type": "string", "description": "调取打开该会话后继续向 AI 讲师发出的衔接讲解指令" },
+                        "followUpPrompt": { "type": "string", "description": "打开已有会话后交给 AI 讲师的补充目标：只交代要继续/补充什么、范围与资料；不要替讲师规定「先讲xx/再讲xx」式顺序或开场白" },
                         "targetStage": {
                             "type": "string",
                             "enum": ["none", "canvas", "mindmap", "slide", "math", "flashcard", "socratic"],
@@ -789,7 +789,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
                     "properties": {
                         "title": { "type": "string", "description": "定时任务名称（如：特征值概念晚间抽查）" },
                         "topic": { "type": "string", "description": "抽查知识点主题" },
-                        "prompt": { "type": "string", "description": "到点点击「立即抽查」时自动执行的提问/出题指令" },
+                        "prompt": { "type": "string", "description": "到点点击「立即抽查」时自动执行的任务目标（抽查范围、题型/要求）；只写要达成什么，不要预写「先讲xx/再讲xx」式讲解步骤" },
                         "kind": { "type": "string", "enum": ["quiz", "flashcard-review", "socratic-check", "lesson-reminder"] },
                         "scheduleLabel": { "type": "string", "description": "可读周期说明（如：每 2 小时、每天 20:30、30 分钟后）" },
                         "delayMinutes": { "type": "integer", "description": "距离下一次触发的分钟数（如 30 表示 30 分钟后，1440 表示明天此时）" },

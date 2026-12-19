@@ -22,6 +22,8 @@ pub(crate) struct SessionConversationState {
     /// Short, durable goal pinned directly after the system head. It is inferred
     /// once from the session's title/first learner request and never summarized.
     pub core_direction: Option<String>,
+    /// Explicit user retry marker for a failed turn; never auto-retried.
+    pub pending_retry: Option<PendingRetryState>,
 }
 
 impl Default for SessionConversationState {
@@ -34,8 +36,42 @@ impl Default for SessionConversationState {
             last_injected_mode_skill: None,
             teaching_mode: TeachingMode::GeneralChat,
             core_direction: None,
+            pending_retry: None,
         }
     }
+}
+
+/// The paused part of a turn that failed mid-way. Kept in the durable session
+/// state so an explicit Retry can continue without duplicating the user prompt
+/// or throwing away earlier assistant/tool context.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PendingRetryState {
+    pub prompt: String,
+    pub assistant_msg_id: Option<String>,
+    pub partial_text: String,
+}
+
+/// Request payload from the UI for an explicit retry only.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TurnRetryRequest {
+    pub has_partial: bool,
+    pub partial_text: Option<String>,
+    pub has_tool_progress: bool,
+    pub user_message_id: Option<String>,
+}
+
+pub(crate) const RETRY_CONTINUATION_KIND: &str = "retry-continuation";
+pub(crate) const RETRY_CONTINUATION_TEXT: &str =
+    "上一条回复在输出途中被网络或服务错误中断。已输出的部分已保留为上一条助手消息。请紧接它自然续写，不要重复已输出内容，不要重新执行已经成功的工具调用。";
+
+pub(crate) fn retry_continuation_reminder() -> Message {
+    Message::user_reminder(RETRY_CONTINUATION_KIND, RETRY_CONTINUATION_TEXT)
+}
+
+pub(crate) fn strip_retry_continuation_reminders(history: &mut Vec<Message>) {
+    history.retain(|message| message.source_kind.as_deref() != Some(RETRY_CONTINUATION_KIND));
 }
 
 fn compact_prompt_text(raw: &str, max_chars: usize) -> String {
@@ -1684,5 +1720,39 @@ mod tests {
         // Idempotent: a second load must not move the recovered mindmap Step again.
         assert!(!migrate_legacy_step_histories(&mut doc));
         assert_eq!(doc.steps[0].summary, "导图旧 Step");
+    }
+
+    #[test]
+    fn pending_retry_reminder_is_stripped_without_touching_real_history() {
+        let mut history = vec![
+            Message::user("请解释极限"),
+            super::retry_continuation_reminder(),
+            Message::user_reminder("other-runtime", "保留其它提醒"),
+        ];
+        assert_eq!(history.len(), 3);
+        super::strip_retry_continuation_reminders(&mut history);
+        assert_eq!(history.len(), 2);
+        assert_eq!(history[0].plain_text(), "请解释极限");
+        assert_eq!(history[1].plain_text(), "保留其它提醒");
+    }
+
+    #[test]
+    fn session_state_without_pending_retry_still_deserializes_and_roundtrips_prefix() {
+        let old: SessionConversationState = serde_json::from_str("{}").unwrap();
+        assert!(old.pending_retry.is_none());
+        let state = SessionConversationState {
+            pending_retry: Some(super::PendingRetryState {
+                prompt: "请解释极限".into(),
+                assistant_msg_id: Some("a-1".into()),
+                partial_text: "极限描述的是自变量接近时".into(),
+            }),
+            ..SessionConversationState::default()
+        };
+        let json = serde_json::to_string(&state).unwrap();
+        let decoded: SessionConversationState = serde_json::from_str(&json).unwrap();
+        let pending = decoded.pending_retry.expect("marker survives reload");
+        assert_eq!(pending.prompt, "请解释极限");
+        assert_eq!(pending.partial_text, "极限描述的是自变量接近时");
+        assert!(json.contains("pendingRetry"));
     }
 }

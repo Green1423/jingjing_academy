@@ -193,7 +193,7 @@ export function resolveContextTarget({
     resolved = {
       kind: 'topic',
       title: topicTitle,
-      prompt: `请带我学习「${topicTitle}」，先了解我的掌握情况，再按需拉起最合适的讲解板块一步步讲清楚。`,
+      prompt: `请带我学习「${topicTitle}」，帮我掌握核心内容并检验我是否真正理解。`,
     };
   } else if (sessionId) {
     const sess = (doc.sessions ?? []).find((s) => s.id === sessionId);

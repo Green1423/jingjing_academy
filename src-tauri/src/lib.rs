@@ -372,12 +372,17 @@ async fn run_agent_turn(
     session_id: Option<String>,
     assistant_msg_id: Option<String>,
     images: Option<Vec<TurnImageInput>>,
+    retry: Option<bool>,
+    retry_context: Option<kernel_runtime::sessions::TurnRetryRequest>,
     on_event: Channel<RuntimeEvent>,
 ) -> Result<(), String> {
     validate_optional_storage_id("笔记本", notebook_id.as_deref())?;
     validate_optional_storage_id("会话", session_id.as_deref())?;
     let (tx, mut rx) = mpsc::channel::<RuntimeEvent>(64);
     let runtime = Arc::clone(&state.runtime);
+    let retry = retry
+        .unwrap_or(false)
+        .then(|| retry_context.unwrap_or_default());
     tokio::spawn(async move {
         runtime
             .run_turn(
@@ -389,6 +394,7 @@ async fn run_agent_turn(
                 session_id,
                 assistant_msg_id,
                 images,
+                retry,
                 tx,
             )
             .await;
@@ -433,12 +439,17 @@ async fn prefetch_next_step(
     is_system: Option<bool>,
     assistant_msg_id: Option<String>,
     images: Option<Vec<TurnImageInput>>,
+    retry: Option<bool>,
+    retry_context: Option<kernel_runtime::sessions::TurnRetryRequest>,
     on_event: Channel<RuntimeEvent>,
 ) -> Result<(), String> {
     validate_optional_storage_id("笔记本", notebook_id.as_deref())?;
     validate_optional_storage_id("会话", concierge_session_id.as_deref())?;
     let (tx, mut rx) = mpsc::channel::<RuntimeEvent>(64);
     let runtime = Arc::clone(&state.runtime);
+    let retry = retry
+        .unwrap_or(false)
+        .then(|| retry_context.unwrap_or_default());
     tokio::spawn(async move {
         runtime
             .run_concierge_turn(
@@ -448,6 +459,7 @@ async fn prefetch_next_step(
                 is_system.unwrap_or(false),
                 assistant_msg_id,
                 images,
+                retry,
                 tx,
             )
             .await;

@@ -86,6 +86,8 @@ export const SlideStage: React.FC<SlideStageProps> = ({
   return (
     <div
       ref={stageHostRef}
+      data-testid="slide-stage"
+      data-slide-theme={slideTheme}
       onClick={onBackgroundClick}
       className="relative flex-1 min-w-0 flex items-center justify-center overflow-hidden paper-dark pattern-dot"
     >

@@ -1,8 +1,6 @@
 import React from 'react';
 import {
   ChartColumnBig,
-  Download,
-  Eye,
   Grid3X3,
   Image as ImageIcon,
   LayoutGrid,
@@ -14,10 +12,10 @@ import {
   Undo2,
 } from 'lucide-react';
 import type { SlideBlockContent } from '@/types/models';
-import { StageActionControls } from '@/components/StageActionControls';
 import { FlowchartInsertPopover } from '@/components/diagram/FlowchartInsertPopover';
 import type { FlowchartNodeKind } from '@/utils/flowchartCatalog';
-import { SLIDE_THEMES, type SlideThemeId } from './slidePresets';
+import { SlideSettingsMenu } from './SlideSettingsMenu';
+import type { SlideThemeId } from './slidePresets';
 
 interface SlideEditorToolbarProps {
   onAddBlock: (kind: SlideBlockContent['kind']) => void;
@@ -40,7 +38,13 @@ interface SlideEditorToolbarProps {
   onExport: (fmt: 'pptx' | 'pdf') => void;
 }
 
-/** Top toolbar of the Slide Studio: block creation, history, view modes, theme, playback and export. */
+const ICON_BUTTON =
+  'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--md-sys-color-primary)]/55 disabled:cursor-not-allowed disabled:opacity-30';
+const NEUTRAL_ICON = `${ICON_BUTTON} text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)]`;
+const ACTIVE_ICON =
+  'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]';
+
+/** Compact icon-first authoring toolbar; secondary settings/export live in one menu. */
 export const SlideEditorToolbar: React.FC<SlideEditorToolbarProps> = ({
   onAddBlock,
   onOpenChartBuilder,
@@ -62,39 +66,46 @@ export const SlideEditorToolbar: React.FC<SlideEditorToolbarProps> = ({
   onExport,
 }) => {
   return (
-    <div className="no-print px-3.5 py-2 border-b border-[var(--md-sys-color-outline-variant)] flex items-center justify-between gap-2 overflow-x-auto bg-[var(--md-sys-color-surface-container-low)]">
-      <div className="flex items-center gap-1.5 shrink-0">
+    <div
+      data-testid="slide-editor-toolbar"
+      className="no-print flex items-center justify-between gap-2 overflow-x-auto border-b border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] px-3 py-1.5"
+    >
+      <div className="flex shrink-0 items-center gap-1" role="toolbar" aria-label="幻灯片编辑工具">
         <button
           type="button"
           onClick={() => onAddBlock('text')}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs whitespace-nowrap bg-[var(--md-sys-color-surface-container-high)] hover:bg-[var(--md-sys-color-surface-container-highest)]"
+          title="添加文字 / 公式"
+          aria-label="添加文字 / 公式"
+          className={NEUTRAL_ICON}
         >
-          <Type className="w-3.5 h-3.5" />
-          <span>+ 文字/公式</span>
+          <Type className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
         <button
           type="button"
           onClick={() => onAddBlock('table')}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs whitespace-nowrap bg-[var(--md-sys-color-surface-container-high)] hover:bg-[var(--md-sys-color-surface-container-highest)]"
+          title="添加表格"
+          aria-label="添加表格"
+          className={NEUTRAL_ICON}
         >
-          <Table2 className="w-3.5 h-3.5" />
-          <span>+ 表格</span>
+          <Table2 className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
         <button
           type="button"
           onClick={() => onAddBlock('image')}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs whitespace-nowrap bg-[var(--md-sys-color-surface-container-high)] hover:bg-[var(--md-sys-color-surface-container-highest)]"
+          title="添加图片"
+          aria-label="添加图片"
+          className={NEUTRAL_ICON}
         >
-          <ImageIcon className="w-3.5 h-3.5" />
-          <span>+ 图片</span>
+          <ImageIcon className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
         <button
           type="button"
           onClick={() => onAddBlock('callout')}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs whitespace-nowrap bg-[var(--md-sys-color-surface-container-high)] hover:bg-[var(--md-sys-color-surface-container-highest)]"
+          title="添加标注块"
+          aria-label="添加标注块"
+          className={NEUTRAL_ICON}
         >
-          <MessageSquarePlus className="w-3.5 h-3.5" />
-          <span>+ 标注块</span>
+          <MessageSquarePlus className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
         <button
           type="button"
@@ -102,122 +113,84 @@ export const SlideEditorToolbar: React.FC<SlideEditorToolbarProps> = ({
           title="插入图表"
           aria-label="插入图表"
           aria-haspopup="dialog"
-          className="inline-flex shrink-0 items-center justify-center p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)] hover:bg-[var(--md-sys-color-surface-container-high)] transition-colors"
+          className={NEUTRAL_ICON}
         >
-          <ChartColumnBig className="w-3.5 h-3.5" />
+          <ChartColumnBig className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
         <span className="inline-flex shrink-0">
           <FlowchartInsertPopover onInsert={onInsertFlowchart} />
         </span>
 
-        <div className="w-px h-4 bg-[var(--md-sys-color-outline-variant)] mx-0.5" />
+        <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-[var(--md-sys-color-outline-variant)]" />
 
         <button
           type="button"
           disabled={!canUndo}
           onClick={onUndo}
-          className="p-1.5 rounded-full hover:bg-[var(--md-sys-color-surface-container-high)] disabled:opacity-30"
           title="撤销 (Ctrl+Z)"
+          aria-label="撤销"
+          className={NEUTRAL_ICON}
         >
-          <Undo2 className="w-3.5 h-3.5" />
+          <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
         <button
           type="button"
           disabled={!canRedo}
           onClick={onRedo}
-          className="p-1.5 rounded-full hover:bg-[var(--md-sys-color-surface-container-high)] disabled:opacity-30"
           title="重做 (Ctrl+Y)"
+          aria-label="重做"
+          className={NEUTRAL_ICON}
         >
-          <Redo2 className="w-3.5 h-3.5" />
+          <Redo2 className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
         <button
           type="button"
           onClick={onToggleGridGuides}
-          className={`p-1.5 rounded-full transition-colors ${
+          title="显示/隐藏 1920×1080 安全边距与对齐参考线（仅辅助视觉，不做自动排版）"
+          aria-label={showGridGuides ? '隐藏参考线' : '显示参考线'}
+          aria-pressed={showGridGuides}
+          className={`${ICON_BUTTON} ${
             showGridGuides
-              ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]'
+              ? ACTIVE_ICON
               : 'hover:bg-[var(--md-sys-color-surface-container-high)]'
           }`}
-          title="显示/隐藏 1920×1080 安全边距与对齐参考线（仅辅助视觉，不做自动排版）"
         >
-          <Grid3X3 className="w-3.5 h-3.5" />
+          <Grid3X3 className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
         <button
           type="button"
           onClick={onToggleOverview}
-          className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs transition-colors whitespace-nowrap ${
+          title="切换幻灯片总览网格视图"
+          aria-label="幻灯片总览"
+          aria-pressed={overviewMode}
+          className={`${ICON_BUTTON} ${
             overviewMode
-              ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] font-medium'
+              ? ACTIVE_ICON
               : 'hover:bg-[var(--md-sys-color-surface-container-high)]'
           }`}
-          title="切换幻灯片总览网格视图"
         >
-          <LayoutGrid className="w-3.5 h-3.5" />
-          <span className="hidden xl:inline">总览</span>
+          <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
       </div>
 
-      <div className="flex items-center gap-2 shrink-0">
-        {/* Theme Switcher */}
-        <div className="hidden lg:flex items-center gap-0.5 p-0.5 rounded-full bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)]">
-          {(['paper', 'academic', 'dark'] as SlideThemeId[]).map((tid) => (
-            <button
-              key={tid}
-              type="button"
-              onClick={() => onSelectTheme(tid)}
-              className={`px-2.5 py-1 rounded-full text-jj-11 transition-colors ${
-                slideTheme === tid
-                  ? 'bg-[var(--md-sys-color-surface-container-highest)] text-[var(--md-sys-color-on-surface)] font-medium'
-                  : 'text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)]'
-              }`}
-            >
-              {SLIDE_THEMES[tid].label}
-            </button>
-          ))}
-        </div>
-
-        {maxRevealInFrame > 0 && (
-          <button
-            type="button"
-            onClick={onAdvancePreview}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap ${
-              previewStep !== null
-                ? 'bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-tertiary)]'
-                : 'bg-[var(--md-sys-color-surface-container-high)]'
-            }`}
-          >
-            <Eye className="w-3.5 h-3.5" />
-            <span>{previewStep === null ? '揭晓预演' : `Step ${previewStep}/${maxRevealInFrame}`}</span>
-          </button>
-        )}
-
-        <StageActionControls stage="slide" />
-
+      <div className="flex shrink-0 items-center gap-1.5">
         <button
           type="button"
           onClick={onStartPresent}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap bg-[var(--md-sys-color-secondary-container)] text-[var(--md-sys-color-on-secondary-container)] hover:opacity-90"
+          className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-[var(--md-sys-color-secondary-container)] px-3 py-1.5 text-jj-11-5 font-medium text-[var(--md-sys-color-on-secondary-container)] transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--md-sys-color-primary)]/55"
           title="全屏演示播放（支持方向键与空格）"
         >
-          <Play className="w-3.5 h-3.5" />
+          <Play className="h-3.5 w-3.5" aria-hidden="true" />
           <span>播放演示</span>
         </button>
-
-        <button
-          type="button"
-          onClick={() => void onExport('pptx')}
-          className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium whitespace-nowrap bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)]"
-        >
-          <Download className="w-3.5 h-3.5" />
-          <span>导出 .pptx</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => void onExport('pdf')}
-          className="px-2.5 py-1.5 rounded-full text-xs whitespace-nowrap bg-[var(--md-sys-color-surface-container-high)]"
-        >
-          .pdf
-        </button>
+        <SlideSettingsMenu
+          slideTheme={slideTheme}
+          onSelectTheme={onSelectTheme}
+          maxRevealInFrame={maxRevealInFrame}
+          previewStep={previewStep}
+          onAdvancePreview={onAdvancePreview}
+          onExport={onExport}
+        />
       </div>
     </div>
   );

@@ -13,7 +13,11 @@ import { fulfillVisualInspectRequest } from '@/utils/visualRender';
 import { shouldUseSocraticModal } from '@/utils/socratic';
 import { normalizeMathBoard } from '@/utils/mathboard/spec';
 import { buildTurnPayloadFromAttachments, prepareTurnAttachmentsForNotebook } from '@/utils/attachments';
-import { withRetryHint } from '@/utils/retry';
+import {
+  planRetryContinuation,
+  restoreAssistantForRetryContinuation,
+  withRetryHint,
+} from '@/utils/retry';
 import {
   appendTimelineDelta,
   failAssistantMessage,
@@ -35,6 +39,8 @@ interface ConciergePromptRetryState {
   preparedPrompt: string;
   images: TurnImageInput[];
   savedSourceRefs: string[];
+  userMessageId: string;
+  failureWarning?: string;
 }
 
 export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
@@ -249,9 +255,24 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
       });
     };
 
+    const retryPlan = retryState
+      ? planRetryContinuation(
+          (() => {
+            const currentDoc = get().doc;
+            const thread = (currentDoc.conciergeSessions ?? []).find((c) => c.id === targetCid);
+            return (thread?.messages ?? []).find((m) => m.id === assistantId);
+          })(),
+          retryState.failureWarning,
+        )
+      : null;
+    const conciergeContinues = Boolean(retryPlan?.hasPartialText);
     if (retryState) {
       // Reuse the failed turn's message ids: never append another user bubble.
-      appendToTarget((msgs) => resetAssistantForRetry(msgs, assistantId, 'cm-t-'));
+      appendToTarget((msgs) =>
+        conciergeContinues && retryPlan
+          ? restoreAssistantForRetryContinuation(msgs, assistantId, retryPlan)
+          : resetAssistantForRetry(msgs, assistantId, 'cm-t-'),
+      );
     } else {
       appendToTarget((msgs) => [...msgs, userMsg, assistantMsg]);
     }
@@ -314,6 +335,7 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
       preparedPrompt: trimmed,
       images: resolvedImages,
       savedSourceRefs,
+      userMessageId: userMsg.id,
     };
     const offerConciergeRetry = () => {
       retryOffered = true;
@@ -454,6 +476,7 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
           } else if (ev.type === 'error') {
             if (!isAbortErrorMessage(ev.message)) {
               attemptFailed = true;
+              retryStateForNext.failureWarning = ev.message;
               appendToTarget((msgs) => failAssistantMessage(msgs, assistantId, ev.message));
               get().showToast(withRetryHint(ev.message));
               if (!retryOffered) offerConciergeRetry();
@@ -474,12 +497,21 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
           isSystem: targetIsSystem,
           assistantMsgId: assistantId,
           images: resolvedImages.length > 0 ? resolvedImages : null,
+          retry: Boolean(retryState),
+          retryContext: retryState
+            ? {
+                hasPartial: conciergeContinues,
+                partialText: conciergeContinues ? (retryPlan?.text ?? '') : '',
+                userMessageId: retryState.userMessageId,
+              }
+            : null,
         },
       );
     } catch (err) {
       const msg = String(err);
       if (!isAbortErrorMessage(msg)) {
         attemptFailed = true;
+        retryStateForNext.failureWarning = msg;
         appendToTarget((msgs) => failAssistantMessage(msgs, assistantId, msg));
         get().showToast(withRetryHint(msg));
         if (!retryOffered) offerConciergeRetry();
