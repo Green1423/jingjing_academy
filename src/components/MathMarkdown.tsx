@@ -27,18 +27,31 @@ const KATEX_MACROS: Record<string, string> = {
 };
 
 export function renderKatex(expr: string, displayMode: boolean, fallback: string): string {
+  const cacheKey = `${displayMode ? 'D' : 'I'}:${expr.trim()}`;
+  const cached = KATEX_CACHE.get(cacheKey);
+  if (cached !== undefined) return cached;
   try {
-    return katex.renderToString(expr.trim(), {
+    const rendered = katex.renderToString(expr.trim(), {
       displayMode,
       throwOnError: false,
       strict: 'ignore',
       trust: false,
       macros: KATEX_MACROS,
     });
+    // Streaming produces many prefixes; cap the cache so long turns cannot
+    // grow memory without bound while repeated formulas avoid re-parsing.
+    if (KATEX_CACHE.size >= KATEX_CACHE_LIMIT) {
+      const oldest = KATEX_CACHE.keys().next().value;
+      if (oldest !== undefined) KATEX_CACHE.delete(oldest);
+    }
+    KATEX_CACHE.set(cacheKey, rendered);
+    return rendered;
   } catch {
     return escapeHtml(fallback);
   }
 }
+const KATEX_CACHE_LIMIT = 512;
+const KATEX_CACHE = new Map<string, string>();
 
 /**
  * Lightweight, zero-bloat Markdown + KaTeX + GFM Table renderer for Cards, Slides, and Chat Drawer.
@@ -319,7 +332,7 @@ function renderMarkdownWithKatex(md: string): string {
       const thHtml = headers
         .map(
           (h) =>
-            `<th class="px-2.5 py-1.5 text-left font-semibold border-b border-white/15 bg-white/[0.04]">${renderInline(h)}</th>`,
+            `<th class="px-2.5 py-1.5 text-left font-semibold border-b border-white/15 bg-[var(--md-sys-color-surface-container-lowest)]/[0.04]">${renderInline(h)}</th>`,
         )
         .join('');
       const trHtml = bodyRows
@@ -330,7 +343,7 @@ function renderMarkdownWithKatex(md: string): string {
                 `<td class="px-2.5 py-1.5 border-t border-white/10 align-top">${renderInline(row[ci] ?? '')}</td>`,
             )
             .join('');
-          return `<tr class="hover:bg-white/[0.02]">${cells}</tr>`;
+          return `<tr class="hover:bg-[var(--md-sys-color-surface-container-lowest)]/[0.02]">${cells}</tr>`;
         })
         .join('');
 

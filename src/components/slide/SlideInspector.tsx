@@ -133,7 +133,7 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                   updateActiveFrameBlocks((bs) => bs.filter((b) => b.id !== selectedBlock.id));
                   onSelectBlock(null);
                 }}
-                className="p-1.5 rounded-full text-red-400 hover:bg-red-500/15"
+                className="p-1.5 rounded-full text-[var(--md-sys-color-error)] hover:bg-[var(--md-sys-color-error-container)]"
                 title="删除元素"
               >
                 <Trash2 className="w-3.5 h-3.5" />

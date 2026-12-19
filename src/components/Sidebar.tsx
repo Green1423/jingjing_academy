@@ -85,7 +85,7 @@ export const Sidebar: React.FC = () => {
       <div
         onClick={() => setSidebarOpen(false)}
         data-state={sidebarPresence.state}
-        className="jj-scrim no-print fixed inset-0 z-40 bg-black/55 backdrop-blur-[1px] md:hidden"
+        className="jj-scrim no-print fixed inset-0 z-40 bg-[var(--md-sys-color-scrim)]/55 md:hidden"
         aria-hidden="true"
       />
       <aside
@@ -210,7 +210,7 @@ export const Sidebar: React.FC = () => {
                     {nbHasBgRunning && !confirmingDel ? (
                       <span
                         data-testid="sidebar-notebook-running-dot"
-                        className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0"
+                        className="w-2 h-2 rounded-full bg-[var(--md-sys-color-mastery)] animate-pulse shrink-0"
                         title="此笔记本有对话或分支正在后台运行"
                         aria-label="此笔记本有任务在后台运行"
                       />
@@ -228,7 +228,7 @@ export const Sidebar: React.FC = () => {
                           setConfirmDeleteNbId(null);
                           void deleteNotebook(nb.id);
                         }}
-                        className="p-1.5 rounded-full bg-red-500/20 text-red-300 hover:bg-red-500/35 transition-colors"
+                        className="p-1.5 rounded-full bg-[var(--md-sys-color-error-container)] text-[var(--md-sys-color-error)] hover:bg-[var(--md-sys-color-error-container)] transition-colors"
                         title="确认删除此笔记本"
                       >
                         <Check className="w-3.5 h-3.5" />
@@ -252,7 +252,7 @@ export const Sidebar: React.FC = () => {
                         e.stopPropagation();
                         setConfirmDeleteNbId(nb.id);
                       }}
-                      className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:text-red-300 hover:bg-red-500/15 transition-all shrink-0"
+                      className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-error)] hover:bg-[var(--md-sys-color-error-container)] transition shrink-0"
                       title={`删除笔记本「${nb.title}」`}
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -344,7 +344,7 @@ export const Sidebar: React.FC = () => {
                             />
                             <button
                               type="submit"
-                              className="p-0.5 rounded-full text-emerald-400 hover:bg-emerald-500/15"
+                              className="p-0.5 rounded-full text-[var(--md-sys-color-mastery)] hover:bg-[var(--md-sys-color-mastery-container)]"
                               title="保存"
                             >
                               <Check className="w-3 h-3" />
@@ -384,7 +384,7 @@ export const Sidebar: React.FC = () => {
                             </span>
                             {sessBgRunning && (
                               <span
-                                className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0"
+                                className="w-1.5 h-1.5 rounded-full bg-[var(--md-sys-color-mastery)] animate-pulse shrink-0"
                                 title="正在后台运行中"
                               />
                             )}
@@ -396,7 +396,7 @@ export const Sidebar: React.FC = () => {
                               setRenameDraft(sess.title);
                               setRenamingSessId(sess.id);
                             }}
-                            className={`p-1 rounded-full hover:bg-black/15 transition-opacity shrink-0 ${
+                            className={`p-1 rounded-full hover:bg-[var(--md-sys-color-scrim)]/15 transition-opacity shrink-0 ${
                               sessActive ? 'opacity-80' : 'opacity-0 group-hover/sess:opacity-80'
                             }`}
                             title="修改会话名称"
@@ -435,13 +435,13 @@ export const Sidebar: React.FC = () => {
             <span
               className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-jj-10-5 font-medium shrink-0 ${
                 deepSeekConnected
-                  ? 'bg-emerald-500/15 text-emerald-400'
-                  : 'bg-amber-500/15 text-amber-300'
+                  ? 'bg-[var(--md-sys-color-mastery-container)] text-[var(--md-sys-color-mastery)]'
+                  : 'bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-tertiary)]'
               }`}
             >
               <span
                 className={`w-1.5 h-1.5 rounded-full ${
-                  deepSeekConnected ? 'bg-emerald-400' : 'bg-amber-400'
+                  deepSeekConnected ? 'bg-[var(--md-sys-color-mastery)]' : 'bg-[var(--md-sys-color-tertiary)]'
                 }`}
               />
               <span>{deepSeekConnected ? '已连接' : '未连接'}</span>

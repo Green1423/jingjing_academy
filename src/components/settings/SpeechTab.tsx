@@ -304,7 +304,7 @@ export const SpeechTab: FC<SpeechTabProps> = ({
             }
             className="w-10 h-6 rounded-full bg-[var(--md-sys-color-surface-container-highest)] data-[state=checked]:bg-[var(--md-sys-color-primary)] transition-colors relative shrink-0"
           >
-            <Switch.Thumb className="block w-4 h-4 rounded-full bg-white translate-x-1 data-[state=checked]:translate-x-5 transition-transform" />
+            <Switch.Thumb className="block w-4 h-4 rounded-full bg-[var(--md-sys-color-surface-container-lowest)] translate-x-1 data-[state=checked]:translate-x-5 transition-transform" />
           </Switch.Root>
         </div>
 
@@ -317,7 +317,7 @@ export const SpeechTab: FC<SpeechTabProps> = ({
             }
             className="w-10 h-6 rounded-full bg-[var(--md-sys-color-surface-container-highest)] data-[state=checked]:bg-[var(--md-sys-color-primary)] transition-colors relative shrink-0"
           >
-            <Switch.Thumb className="block w-4 h-4 rounded-full bg-white translate-x-1 data-[state=checked]:translate-x-5 transition-transform" />
+            <Switch.Thumb className="block w-4 h-4 rounded-full bg-[var(--md-sys-color-surface-container-lowest)] translate-x-1 data-[state=checked]:translate-x-5 transition-transform" />
           </Switch.Root>
         </div>
 
@@ -333,7 +333,7 @@ export const SpeechTab: FC<SpeechTabProps> = ({
           <button
             type="button"
             onClick={() => void clearSpeechCacheNow()}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-jj-11 bg-[var(--md-sys-color-surface-container-high)] hover:bg-red-500/20 hover:text-red-300 transition-colors"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-jj-11 bg-[var(--md-sys-color-surface-container-high)] hover:bg-[var(--md-sys-color-error-container)] hover:text-[var(--md-sys-color-error)] transition-colors"
           >
             <Trash2 className="w-3 h-3" />
             <span>清空缓存</span>

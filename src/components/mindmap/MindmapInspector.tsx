@@ -66,7 +66,7 @@ export const MindmapInspector: React.FC<MindmapInspectorProps> = ({
             onDeleteNode(selectedNode.id);
             onSelectNode(rootId);
           }}
-          className="p-1.5 rounded-full text-red-400 hover:bg-red-500/15"
+          className="p-1.5 rounded-full text-[var(--md-sys-color-error)] hover:bg-[var(--md-sys-color-error-container)]"
           title="删除节点 (Delete)"
         >
           <Trash2 className="w-3.5 h-3.5" />
@@ -238,9 +238,9 @@ export const MindmapInspector: React.FC<MindmapInspectorProps> = ({
     </div>
 
     <div className="mt-auto pt-2 border-t border-[var(--md-sys-color-outline-variant)]/60 text-jj-10-5 text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">
-      快捷键：<code className="px-1 rounded bg-white/8">Tab</code> 添加子节点 ·{' '}
-      <code className="px-1 rounded bg-white/8">Enter</code> 添加同级 ·{' '}
-      <code className="px-1 rounded bg-white/8">Delete</code> 删除
+      快捷键：<code className="px-1 rounded bg-[var(--md-sys-color-surface-container-lowest)]/8">Tab</code> 添加子节点 ·{' '}
+      <code className="px-1 rounded bg-[var(--md-sys-color-surface-container-lowest)]/8">Enter</code> 添加同级 ·{' '}
+      <code className="px-1 rounded bg-[var(--md-sys-color-surface-container-lowest)]/8">Delete</code> 删除
     </div>
     </div>
   );

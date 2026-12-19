@@ -382,7 +382,7 @@ export const ObjectEditor: FC<ObjectEditorProps> = ({ obj, scene, onReplace, onD
                 aria-pressed={active}
                 data-testid={`mb3d-editor-color-${c}`}
                 onClick={() => setColor(c)}
-                className={`flex h-5 w-5 items-center justify-center rounded-full border transition-all ${
+                className={`flex h-5 w-5 items-center justify-center rounded-full border transition ${
                   active ? 'scale-110 border-[var(--md-sys-color-on-surface)]' : 'border-transparent hover:scale-105'
                 }`}
               >

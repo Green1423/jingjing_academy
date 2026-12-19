@@ -55,7 +55,7 @@ export const StageFooter: React.FC = () => {
       className="no-print relative z-[60] w-full shrink-0 px-2 md:px-4 py-2 md:py-3"
     >
       <div className="w-full">
-        <div className="flex w-full flex-col overflow-hidden rounded-3xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-high)]/95 shadow-2xl backdrop-blur-md">
+        <div className="flex w-full flex-col overflow-hidden rounded-3xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-high)]/95 shadow-2xl">
           <StepControlBar
             embedded
             extensionOpen={extensionOpen}

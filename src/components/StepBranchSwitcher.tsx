@@ -74,7 +74,7 @@ export const StepBranchSwitcher: React.FC = () => {
               {isBranchRunning && (
                 <span
                   data-testid={`step-branch-running-dot-${index + 1}`}
-                  className="mr-1.5 inline-block h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-emerald-400 align-middle"
+                  className="mr-1.5 inline-block h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-[var(--md-sys-color-mastery)] align-middle"
                   aria-label="正在运行"
                 />
               )}

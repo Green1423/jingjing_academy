@@ -57,3 +57,42 @@ test('flush bypasses debounce and waits for the last snapshot', async () => {
   assert.equal(await saved, true);
   assert.deepEqual(writes, ['7']);
 });
+
+test('bounded retry recovers transient write failures without surfacing an error', async () => {
+  const writes: string[] = [];
+  const errors: unknown[] = [];
+  let failuresLeft = 2;
+  const queue = createLatestSaveQueue<string>({
+    write: async (value) => {
+      writes.push(value);
+      if (failuresLeft-- > 0) throw new Error('transient fs busy');
+    },
+    delayMs: 0,
+    maxRetries: 2,
+    retryDelayMs: 1,
+    onError: (error) => errors.push(error),
+  });
+  assert.equal(await queue.enqueue('latest'), true);
+  assert.deepEqual(writes, ['latest', 'latest', 'latest']);
+  assert.deepEqual(errors, []);
+});
+
+test('persistent failure exhausts retries then notifies once and keeps recovery writable', async () => {
+  const writes: string[] = [];
+  const errors: unknown[] = [];
+  const queue = createLatestSaveQueue<string>({
+    write: async (value) => {
+      writes.push(value);
+      if (value === 'bad') throw new Error('disk full');
+    },
+    delayMs: 0,
+    maxRetries: 2,
+    retryDelayMs: 1,
+    onError: (error) => errors.push(error),
+  });
+  assert.equal(await queue.enqueue('bad'), false);
+  assert.deepEqual(writes, ['bad', 'bad', 'bad']);
+  assert.equal(errors.length, 1);
+  assert.equal(await queue.enqueue('recovered'), true);
+  assert.deepEqual(writes.slice(-1), ['recovered']);
+});

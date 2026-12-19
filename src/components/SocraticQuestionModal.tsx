@@ -230,8 +230,8 @@ export const SocraticQuestionModal: React.FC = () => {
       }}
     >
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 bg-black/55 backdrop-blur-xs z-[75]" />
-        <Dialog.Content
+        <Dialog.Overlay className="fixed inset-0 bg-[var(--md-sys-color-scrim)]/55 z-[75]" />
+        <Dialog.Content data-slot="dialog-content"
           className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-[76] w-[min(740px,95vw)] max-h-[90dvh] rounded-3xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-tertiary)]/45 shadow-2xl flex flex-col overflow-hidden outline-none"
         >
           {/* Header */}
@@ -323,7 +323,7 @@ export const SocraticQuestionModal: React.FC = () => {
                     key={q.id}
                     type="button"
                     onClick={() => handleJumpToQuestion(idx, q.id)}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium transition-all shrink-0 border ${
+                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium transition shrink-0 border ${
                       active
                         ? 'bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] border-[var(--md-sys-color-primary)]'
                         : done
@@ -419,7 +419,7 @@ export const SocraticQuestionModal: React.FC = () => {
                             key={`${opt.label}-${optIdx}`}
                             type="button"
                             onClick={() => toggleOption(q.id, opt.label, q.allowMultiple)}
-                            className={`text-left px-3 py-2.5 rounded-xl border transition-all flex items-start gap-2.5 text-xs ${
+                            className={`text-left px-3 py-2.5 rounded-xl border transition flex items-start gap-2.5 text-xs ${
                               active
                                 ? 'border-[var(--md-sys-color-primary)] bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] font-medium shadow-xs'
                                 : 'border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] hover:border-[var(--md-sys-color-primary)]/60 text-[var(--md-sys-color-on-surface)]'
@@ -503,7 +503,7 @@ export const SocraticQuestionModal: React.FC = () => {
                   type="button"
                   onClick={() => void handleDismissPending()}
                   disabled={submitting}
-                  className="text-[var(--md-sys-color-on-surface-variant)] hover:text-red-400 underline-offset-2 hover:underline"
+                  className="text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-error)] underline-offset-2 hover:underline"
                 >
                   跳过本轮提问
                 </button>

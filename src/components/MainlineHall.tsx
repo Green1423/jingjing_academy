@@ -316,7 +316,7 @@ export const MainlineHall: React.FC<MainlineHallProps> = ({ chatPane }) => {
                     {file.fromBranch && runningBranchIds.has(file.ownerSessionId) && (
                       <span
                         data-testid="hall-file-running-dot"
-                        className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-emerald-400"
+                        className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[var(--md-sys-color-mastery)]"
                         title="所属分支正在后台运行"
                         aria-label="所属分支正在后台运行"
                       />
@@ -430,7 +430,7 @@ export const MainlineHall: React.FC<MainlineHallProps> = ({ chatPane }) => {
                             {production === 'running' && (
                               <span
                                 data-testid="hall-branch-running-dot"
-                                className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-emerald-400"
+                                className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-[var(--md-sys-color-mastery)]"
                                 aria-hidden="true"
                               />
                             )}

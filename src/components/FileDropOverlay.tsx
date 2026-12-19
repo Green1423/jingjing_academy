@@ -16,7 +16,7 @@ export const FileDropOverlay: React.FC<FileDropOverlayProps> = ({
     role="dialog"
     aria-modal="true"
     aria-labelledby="file-drop-overlay-title"
-    className="pointer-events-none absolute inset-0 z-[120] flex items-center justify-center bg-[var(--md-sys-color-surface)]/75 p-4 backdrop-blur-md ui-motion-pop"
+    className="pointer-events-none absolute inset-0 z-[120] flex items-center justify-center bg-[var(--md-sys-color-surface)]/75 p-4 ui-motion-pop"
   >
     <div className="flex max-w-md flex-col items-center gap-2 rounded-3xl border-2 border-dashed border-[var(--md-sys-color-primary)] bg-[var(--md-sys-color-surface-container-high)]/95 px-8 py-7 text-center shadow-2xl">
       <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]">

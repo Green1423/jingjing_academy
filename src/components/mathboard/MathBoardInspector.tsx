@@ -430,7 +430,7 @@ export const Inspector: React.FC<InspectorProps> = ({
             .filter((group) => group.objects.length > 0)
             .map((group) => (
             <div key={group.id} data-mb-group={group.id} className="mb-1">
-              <div className="sticky top-0 z-10 flex items-center gap-1.5 px-4 py-1.5 bg-[var(--md-sys-color-surface-container-low)]/95 backdrop-blur-sm text-jj-10 font-semibold text-[var(--md-sys-color-on-surface-variant)]">
+              <div className="sticky top-0 z-10 flex items-center gap-1.5 px-4 py-1.5 bg-[var(--md-sys-color-surface-container-low)]/95 text-jj-10 font-semibold text-[var(--md-sys-color-on-surface-variant)]">
                 <span>{group.label}</span>
                 <span className="px-1.5 rounded-full text-jj-9-5 tabular-nums bg-[var(--md-sys-color-surface-container-high)]">{group.objects.length}</span>
               </div>
@@ -515,7 +515,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                       aria-pressed={active}
                       data-mb-color={c}
                       onClick={() => onReplace({ ...obj, color: c })}
-                      className={`w-5 h-5 rounded-full flex items-center justify-center border transition-all ${
+                      className={`w-5 h-5 rounded-full flex items-center justify-center border transition ${
                         active ? 'border-[var(--md-sys-color-on-surface)] scale-110' : 'border-transparent hover:scale-105'
                       }`}
                     >

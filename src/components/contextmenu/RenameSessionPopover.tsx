@@ -30,7 +30,7 @@ export function RenameSessionPopover({
         <button
           type="button"
           onClick={() => setSession(null)}
-          className="p-0.5 rounded-full hover:bg-white/10"
+          className="p-0.5 rounded-full hover:bg-[var(--md-sys-color-surface-container-lowest)]/10"
         >
           <X className="w-3.5 h-3.5" />
         </button>

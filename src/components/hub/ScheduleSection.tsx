@@ -129,7 +129,7 @@ export function ScheduleSection({
             <div
               key={s.id}
               data-ctx-schedule-id={s.id}
-              className={`p-3.5 rounded-2xl border transition-all flex flex-col justify-between gap-2.5 ${
+              className={`p-3.5 rounded-2xl border transition flex flex-col justify-between gap-2.5 ${
                 s.enabled
                   ? 'bg-[var(--md-sys-color-surface-container-low)] border-[var(--md-sys-color-outline-variant)] hover:border-[var(--md-sys-color-primary)]/40'
                   : 'bg-[var(--md-sys-color-surface-container-low)]/40 border-transparent opacity-60'
@@ -168,7 +168,7 @@ export function ScheduleSection({
                   <button
                     type="button"
                     onClick={() => onDelete(s.id)}
-                    className="p-1 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:text-red-400"
+                    className="p-1 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-error)]"
                     title="删除任务"
                   >
                     <Trash2 className="w-3.5 h-3.5" />

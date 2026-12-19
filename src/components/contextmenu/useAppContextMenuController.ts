@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import type { FormEvent } from 'react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import type { StageKind } from '@/types/models';
@@ -20,7 +21,57 @@ import type {
  * the callbacks they need from the returned controller.
  */
 export function useAppContextMenuController() {
-  const store = useAcademyStore();
+  const store = useAcademyStore(
+    useShallow((s) => ({
+      viewMode: s.viewMode,
+      renameSession: s.renameSession,
+      activeSessionId: s.activeSessionId,
+      doc: s.doc,
+      notebooks: s.notebooks,
+      pendingTextAsk: s.pendingTextAsk,
+      setSelectedCardId: s.setSelectedCardId,
+      setSelectedMindmapNodeId: s.setSelectedMindmapNodeId,
+      setSelectedSlideBlockId: s.setSelectedSlideBlockId,
+      openTextAsk: s.openTextAsk,
+      closeTextAsk: s.closeTextAsk,
+      mutateDocument: s.mutateDocument,
+      showToast: s.showToast,
+      composerDraft: s.composerDraft,
+      setComposerDraft: s.setComposerDraft,
+      addMindmapChild: s.addMindmapChild,
+      addQuickNoteCard: s.addQuickNoteCard,
+      autoLayoutCanvas: s.autoLayoutCanvas,
+      chatDrawerOpen: s.chatDrawerOpen,
+      compactNow: s.compactNow,
+      deleteCanvasCard: s.deleteCanvasCard,
+      deleteMindmapNode: s.deleteMindmapNode,
+      deleteNotebook: s.deleteNotebook,
+      deleteNotebookSource: s.deleteNotebookSource,
+      deleteSession: s.deleteSession,
+      deleteStep: s.deleteStep,
+      deleteStudySchedule: s.deleteStudySchedule,
+      docRedoStack: s.docRedoStack,
+      docUndoStack: s.docUndoStack,
+      exportNotebook: s.exportNotebook,
+      moveStep: s.moveStep,
+      openConciergeSession: s.openConciergeSession,
+      openExamBank: s.openExamBank,
+      openMaterialViewer: s.openMaterialViewer,
+      openSession: s.openSession,
+      redoDocument: s.redoDocument,
+      selectNotebook: s.selectNotebook,
+      sendConciergePrompt: s.sendConciergePrompt,
+      sendExamFollowUp: s.sendExamFollowUp,
+      setChatDrawerOpen: s.setChatDrawerOpen,
+      setEditingCardId: s.setEditingCardId,
+      setMarqueeMode: s.setMarqueeMode,
+      setSettingsOpen: s.setSettingsOpen,
+      speakText: s.speakText,
+      toggleCardDigestion: s.toggleCardDigestion,
+      toggleStudySchedule: s.toggleStudySchedule,
+      undoDocument: s.undoDocument,
+    })),
+  );
   const {
     viewMode,
     activeSessionId,

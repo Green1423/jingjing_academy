@@ -85,7 +85,7 @@ export function SourcesCard({
                   e.stopPropagation();
                   onDeleteSource(src.id);
                 }}
-                className="p-1 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:text-red-400"
+                className="p-1 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-error)]"
                 title="移除资料"
               >
                 <X className="w-3 h-3" />

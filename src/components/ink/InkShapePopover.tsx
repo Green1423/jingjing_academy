@@ -28,7 +28,7 @@ export const InkShapePopover: FC<InkShapePopoverProps> = ({ config, onChange }) 
       </button>
     </Popover.Trigger>
     <Popover.Portal>
-      <Popover.Content
+      <Popover.Content data-slot="popover-content"
         side="bottom"
         align="start"
         sideOffset={8}
@@ -49,7 +49,7 @@ export const InkShapePopover: FC<InkShapePopoverProps> = ({ config, onChange }) 
               }
               className={`p-2 rounded-xl flex items-center justify-center transition-colors ${
                 config.shape.kind === sh.id
-                  ? 'bg-amber-400/25 text-amber-300 ring-1 ring-amber-400/60'
+                  ? 'bg-[var(--md-sys-color-tertiary)]/25 text-[var(--md-sys-color-tertiary)] ring-1 ring-[var(--md-sys-color-tertiary)]/60'
                   : 'bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)]'
               }`}
               title={sh.label}
@@ -84,7 +84,7 @@ export const InkShapePopover: FC<InkShapePopoverProps> = ({ config, onChange }) 
               }
               style={{ backgroundColor: hex }}
               className={`w-5 h-5 rounded-full border border-white/25 ${
-                config.shape.color === hex ? 'ring-2 ring-amber-400 scale-110' : ''
+                config.shape.color === hex ? 'ring-2 ring-[var(--md-sys-color-tertiary)] scale-110' : ''
               }`}
             />
           ))}

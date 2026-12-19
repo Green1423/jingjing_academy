@@ -1,6 +1,14 @@
-# 鲸鲸大学堂（Jingjing Academy）2.0.0-rc2
+# 鲸鲸大学堂（Jingjing Academy）2.0.0-rc3
 
 AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel + Material Design 3。支持笔记本/资料精读、自由画布、思维导图、数学画板（2D JSXGraph + 3D SVG）、Slide 分镜、闪卡、Step 单步讲解与小鲸鱼助教语音。
+
+## 2.0.0-rc3 M3 可读性/动效与可靠性整改（2026-12-20）
+
+- 依据 [M3_UI_AND_MOTION_AUDIT.md](./M3_UI_AND_MOTION_AUDIT.md) 与新版 [OPTIMIZATION_SUGGESTIONS.md](./OPTIMIZATION_SUGGESTIONS.md) 完成第一批高优先级整改，详见 [HANDOVER.md](./HANDOVER.md) §74。
+- 全部 32 个被引用的 M3 色彩角色在 CSS 与动态主题中定义；组件内原始状态色板迁移为语义 token，移除所有 `backdrop-blur*`、`transition-all`，全局按钮按压缩放改为紧凑控件显式启用。
+- Android 原生状态栏/导航栏、窗口背景跟随暖纸浅色与沉静深色；主题桥等待 Tauri WebView 挂载后幂等附加，前端 Android Tauri 上重试同步；release 仅 `BuildConfig.DEBUG` 才允许 WebView 调试。
+- 全球面排版最小 11sp、恢复缩放与文本选择；修复设置监听卸载泄漏、最后的整店订阅、文档保存 TOCTOU、隐藏/退出前 flush、保存短暂 I/O 失败退避重试与 KaTeX 渲染缓存。
+- Pad 实测浅色外壳画面与原生上下栏均切换为浅色；`pnpm test` 55 pass、Rust workspace 197 pass / 2 ignored / 0 warnings。**本轮只重打 Android rc3 APK，其余五平台 release 产物仍是已交付 rc2，未包含本批 UI/性能改动。**
 
 ## 2.0.0-rc2 TTS 实机根因修复（2026-12-20）
 

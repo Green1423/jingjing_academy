@@ -73,7 +73,7 @@ export const CustomProvidersSection: FC<CustomProvidersSectionProps> = ({
                 </span>
                 {cp.apiKeyConfigured && (
                   <span
-                    className="w-2 h-2 rounded-full bg-emerald-400 shrink-0"
+                    className="w-2 h-2 rounded-full bg-[var(--md-sys-color-mastery)] shrink-0"
                     title="已配置 API Key"
                   />
                 )}
@@ -156,7 +156,7 @@ export const CustomProvidersSection: FC<CustomProvidersSectionProps> = ({
                   <button
                     type="button"
                     onClick={() => void onDeleteCustomProvider(cp)}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-red-300 border border-red-500/30 hover:bg-red-500/15"
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-[var(--md-sys-color-error)] border border-[var(--md-sys-color-error)]/30 hover:bg-[var(--md-sys-color-error-container)]"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     <span>删除</span>

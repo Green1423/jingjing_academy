@@ -1,330 +1,326 @@
-# 鲸鲸大学堂（jingjing_academy）优化建议
+# 鲸鲸大学堂（jingjing_academy）全面优化审计报告
 
-> **审计基准**：`2.0.0-beta.14`（commit `4f1b91b`）  
-> **范围**：前端包体积与渲染性能、状态管理与流式更新、文档持久化与 IPC、Rust Kernel 与 Tauri 配置、代码组织、测试/CI 与仓库卫生  
-> **与现有文档的关系**：动效与视觉规范已在 `UI_MOTION_SUGGESTIONS.md`、`DESIGN_SYSTEM.md` 中覆盖，架构对比见 `DSH_COMPARISON.md`；本文档聚焦 **性能、稳定性、持久化、构建体积、可维护性与工程化**。
+> **审计基准**：`2.0.0-rc.1`（commit `dbcf032`，含 `355f3c2` 重构；上一版审计基准为 `beta.14` / `4f1b91b`）
+> **审计覆盖**：前端包体积与渲染、状态与流式更新、内存/事件泄漏、文档持久化与并发安全、Rust/Tauri 安全与 I/O、LLM Token 与 Prompt Caching、多端构建（Desktop/Android）、无障碍与代码卫生、测试/CI 与文档治理
+> **配套文档**：动效与视觉规范见 `UI_MOTION_SUGGESTIONS.md`、`DESIGN_SYSTEM.md`；架构对比见 `DSH_COMPARISON.md`。本文聚焦 **稳定性、数据安全、性能、成本、安全加固与工程化**。
 
 ---
 
-## 0. 执行摘要（TL;DR）
+## 0. `beta.14 → rc.1` 复审进展对比
 
-当前项目功能完整度高、模块化意识不错（Rust 已拆分为 10 个 `kernel-*` crate，生产代码 `unwrap()`/`expect()` 控制得非常干净，前端单元测试 46/46 全绿），但在 **2.0 快速迭代中积累了几个高杠杆瓶颈**，投入产出比最高的 5 项如下：
+`rc.1`（`355f3c2`）已经落地了上一轮报告中多项高杠杆改进，实测效果非常显著：
 
-| 优先级 | 问题 | 实测证据 | 预期收益 |
+| 指标 | `beta.14`（初审） | `rc.1`（复审） | 变化 |
+| --- | ---: | ---: | --- |
+| 主入口 JS（raw） | `3,309.2 KB` | **`1,178.6 KB`** | **-64.4%** |
+| 主入口 JS（gzip） | `998.2 KB` | **`347.9 KB`** | **-65.1%** |
+| 全局 CSS（raw） | `204.8 KB` | **`190.1 KB`** | **-7.2%**（已移出 XYFlow CSS） |
+| `pdfEngine` 分包 | 污染主包 | **`1,690.9 KB` 独立异步 chunk** | 已隔离 |
+| 无 selector 的 `useAcademyStore()` | 36 文件 / 38 处 | **仅剩 1 处** | **-97.4%** |
+| 流式 Delta 合批 | 逐 token `set()` | **`rAF` 帧级合批已上线** | 已改善 |
+| `save_document` 队列与报错 | 串行不合并、吞错 | **`documentSaveQueue` + `setSaveErrorListener`** | 已改善 |
+| `set_document` 异步 I/O | 同步阻塞 + `let _ =` | **`spawn_blocking` + 错误透传** | 已改善 |
+| `[profile.release]` | 缺失 | **已补齐 `opt-level=3 / thin LTO / strip`** | 已完成 |
+| 单文件测试拆分 | `lib.rs` / `kernel-tools` 等偏胖 | `lib.rs` `97.7 → 76.1 KB`、`kernel-tools/lib.rs` `138.0 → 26.9 KB`、`sessions.rs` `71.8 → 37.1 KB` | 显著清爽 |
+
+> **当前工作区提示**：审计时存在 3 个未提交修改：`src-tauri/Cargo.toml`（`crate-type` 切换）、`src-tauri/crates/kernel-speech/src/edge_tts.rs`、`src-tauri/gen/android/app/src/main/java/com/jingjing/academy/MainActivity.kt`。
+
+---
+
+## 1. 复审新发现的“高优先级清单”速览
+
+| 优先级 | 分类 | 问题 | 精确位置 |
 | --- | --- | --- | --- |
-| **P0** | 主 JS Bundle 被 `pdfjs-dist` + worker 等静态引入污染 | `dist/assets/index-BucilOlx.js` **3,309.2 KB raw / 998.2 KB gzip**，内含 `WorkerMessageHandler` ×4、`pdfjsWorker` ×4 | 首屏 JS 体积有望下降 **40%–60%**，冷启动解析显著提速 |
-| **P0** | 36 个文件全量订阅 `useAcademyStore()` + 流式逐 token `set()` | 38 处无 selector 订阅；`sendPromptAction.ts` 每个 `text-delta`/`reasoning-delta` 直接触发全量 `set()` | 消除打字、流式回复、遥测刷新时的全树无效重渲染 |
-| **P0** | `save_notebook` 全量重写 + 无防抖/合并 + 吞错 + 阻塞 Tokio 线程 | `src/api/kernel.ts` 仅串行不合并且吞错；`documents.rs:57` 用 `let _ =` 忽略写盘错误；全后端 `spawn_blocking` 为 **0** | 避免丢数据、卡 UI/异步运行时，减少 90%+ 冗余写盘（尤其保护 Android 闪存） |
-| **P1** | 缺少 `[profile.release]`、`Cargo.toml` 手动切换 `crate-type`、`tokio` 全特性 | `src-tauri/Cargo.toml` 无 release 优化段；手动改 `rlib` / `["staticlib","cdylib","rlib"]` | 缩小多平台安装包、加快构建、避免 Android 打包漏改 |
-| **P1** | 缺少 Lint / Format / CI 自动化门禁 | 无 `.github/`、无 ESLint/Biome/Prettier/Clippy 配置；`package.json` 无 `lint`/`typecheck` 脚本 | 降低 2.0 高频迭代回归风险 |
+| **P0** | 并发/数据安全 | `set_document` 在 `spawn_blocking` 后存在 **TOCTOU 覆盖竞态** | `src-tauri/crates/kernel-runtime/src/documents.rs:19-67` |
+| **P0** | 数据安全 | `flushDocumentSaves()` **全仓库 0 调用**（未挂载 `pagehide`/`visibilitychange`） | `src/api/kernel.ts:402` |
+| **P0** | 异步阻塞/吞错 | `kernel-runtime` 仍有 **11+ 处同步 `let _ = self.vault.save_notebook(...)`** | `documents.rs:95`、`materials.rs:85,108`、`pin.rs:133,139`、`sessions.rs:680,685,821,826,888,893` |
+| **P0** | 数据安全/磁盘 | `config.json` 与 `telemetry.json` 非原子写 + 吞错；`telemetry_log_path` 无轮转上限 | `src-tauri/crates/kernel-runtime/src/config.rs:74-85,126-133` |
+| **P0** | 写放大/性能 | `VaultStore::save_notebook` 仍存在 **三重写放大**（全量 `.md` + 冗余 `canvas.json` + `notebooks.json`） | `src-tauri/crates/kernel-vault/src/persistence.rs:78-143` |
+| **P1** | 内存/事件泄漏 | `SettingsView` 异步 Tauri `listen()` 存在**卸载竞态导致的永久监听泄漏** | `src/components/SettingsView.tsx:83-98` |
+| **P1** | LLM 成本/延迟 | **未启用 Anthropic Prompt Caching**（`cache_control` 0 命中），工具 schema 高达 `71.4 KB` | `kernel-llm/src/anthropic.rs`、`kernel-tools/src/schemas.rs` |
+| **P1** | 渲染性能 | 流式 `MathMarkdown` 仍对整条累积消息执行 `O(N²)` 全量解析与 KaTeX 渲染 | `src/components/MathMarkdown.tsx:46-47` |
+| **P1** | 依赖/体积 | 未使用依赖 **`fflate`**（`src/`、`tests/`、`scripts/` 均为 0 引用） | `package.json` |
+| **P1** | 内存 | `docUndoStack` / `docRedoStack` 仍各存 30 份完整 `CanvasDocument`（最多 60 份） | `src/store/actions/documentActions.ts:53,75,93` |
+| **P1** | 安全加固 | Android 端 `.secrets.json` 为应用私有目录明文 JSON（无 Android Keystore 加密） | `src-tauri/crates/kernel-auth/src/secrets.rs` |
+| **P1** | 工程化/CI | 无 `.github/workflows/`、无 Lint/Format/Clippy 配置、无 `typecheck`/`lint` 脚本 | 仓库根目录、`package.json` |
 
 ---
 
-## 1. 现状亮点（建议保持）
+## 2. 已验证做得很好的部分（复审确认无需担忧）
 
-在列问题前先确认已经做得很好的地方，避免重构时丢失：
+避免后续改动误删这些成熟设计：
 
-- **Rust 生产代码异常安全控制良好**：`src-tauri/src/lib.rs` 非测试代码中 `unwrap()`/`expect()` 为 **0**；整个 `src-tauri/crates/` 生产代码合计仅 **10 处**（`turn.rs` 3、`dispatch_mathboard.rs` 3、`embedded_python.rs` 2、`web_search.rs` 1、`kernel-prompt/src/lib.rs` 1）。
-- **XSS/富文本防护意识强**：`MathMarkdown.tsx` 的 KaTeX 使用 `trust: false`；`MarkdownNotePreview.tsx` 的 `markdown-it` 设置 `html: false`；`diagram/hydration.ts` 的 Mermaid 设置 `securityLevel: 'strict'` 与 `suppressErrorRendering: true`；SVG 有 `svgSanitize.ts`。
-- **Mermaid / ECharts / Stage 视图已做部分懒加载**：`SessionView.tsx` 已对 6 个舞台组件使用 `React.lazy`；`mermaid`、`echarts` 与 `elk`/`cytoscape`/`cynefin` 等已拆成独立 chunk。
-- **核心逻辑单测执行极快**：`pnpm test` 运行 `tests/*.test.mts`，**46/46 通过，耗时 170 ms**；`src-tauri/src/lib.rs` 有一半篇幅（line 1276 起）是集成测试。
-- **多端兼容考虑周到**：例如 `rustpython-vm` 开启 `threading` 规避 Android bionic TLS key 上限；`pdfEngine.ts` 将 worker 内联以规避 Android WebView 对 `.mjs` MIME 的拒绝。
-
----
-
-## 2. P0：首屏包体积与懒加载
-
-### 2.1 断开 `visualRender.ts` 的静态重依赖链（最关键）
-
-**实测数据**：
-- `dist/` 总体积：**17.49 MB**（`assets/` 14.07 MB，`pdfjs/` 2.73 MB）
-- 主入口 chunk `dist/assets/index-BucilOlx.js`：**3,309.2 KB raw / 998.2 KB gzip**
-- 在主入口 JS 中直接命中：
-  - `WorkerMessageHandler` ×4
-  - `pdfjsWorker` ×4
-  - `katex-mathml` ×1
-
-**根因链路**：
-```text
-App.tsx
- └─ useAcademyStore.ts
-     ├─ store/actions/sendPromptAction.ts:16  (静态 import fulfillVisualInspectRequest)
-     └─ store/actions/conciergeActions.ts:12  (静态 import fulfillVisualInspectRequest)
-         └─ utils/visualRender.ts:1-3,10
-             ├─ import { hierarchy, tree } from 'd3-hierarchy'
-             ├─ import { domToCanvas } from 'modern-screenshot'
-             ├─ import { ... } from '@/utils/pdfEngine'
-             │   ├─ import * as pdfjsLib from 'pdfjs-dist'
-             │   └─ import * as pdfjsWorker from 'pdfjs-dist/build/pdf.worker.min.mjs'
-             └─ import { renderMathBoardForInspect } from '@/utils/mathboardInspect'
-```
-
-即使启动后完全不打开 PDF 或视觉检查，浏览器/WebView 也必须先下载并解析整套 PDF.js 引擎与 worker。
-
-**优化方案**：
-1. 在 `sendPromptAction.ts` 和 `conciergeActions.ts` 中，仅在真正处理 `visual-inspect` 请求时动态导入：
-   ```ts
-   const { fulfillVisualInspectRequest } = await import('@/utils/visualRender');
-   ```
-2. 在 `visualRender.ts` 内部，将 `pdfEngine`、`modern-screenshot`、`d3-hierarchy`、`mathboardInspect` 改为按分支动态 `import()`（保留 `pdfEngine.ts` 内部将 worker 挂载到 `globalThis.pdfjsWorker` 的逻辑，**不破坏 Android WebView 兼容性**）。
-3. 在 `App.tsx` 中补齐低频视图/弹层的 `React.lazy`（目前只有 `MaterialViewerModal` 和 `SettingsView` 是懒加载）：
-   - 视图：`ExamBankView`、`WrongBookView`、`NewNotebookView`
-   - 弹层：`NoteEditorModal`、`CreateResourceModal`、`SocraticQuestionModal`、`OnboardingTour`
-4. 检查 `vite.config.ts`：当前没有任何 `build.rollupOptions.output.manualChunks` 配置。建议将稳定大库拆为独立 chunk（如 `react`、`katex`、`xyflow`），提高增量更新时的缓存命中率，并在构建时输出 chunk 报告（可用 `rollup-plugin-visualizer` 定期体检）。
-
-### 2.2 `src/styles/index.css` 拆分（204.8 KB）
-
-**现状**：`src/styles/index.css` 顶部直接引入了：
-```css
-@import "tailwindcss";
-@import "katex/dist/katex.min.css";
-@import "@xyflow/react/dist/style.css";
-```
-导致 `dist/assets/index-*.css` 达到 **204.8 KB raw**（`katex` 563 处、`react-flow` 159 处、`md-sys-color` 661 处）。
-
-**建议**：
-- `@xyflow/react/dist/style.css` 仅在画布/导图视图（`CanvasWorkspace.tsx` / `MindmapView.tsx`）中引入，随着懒加载一起下沉。
-- 若需优化 KaTeX CSS，可评估按需保留 `.woff2` 字体格式（移除旧浏览器 `.ttf`/`.woff` 冗余，确认目标 WebView 版本均支持 woff2）。
-
-### 2.3 静态资源压缩
-
-- `public/sprites/*.png`：8 张鲸鱼娘立绘合计约 **710 KB**（单张 87–91 KB），且在 `App.tsx:49-55` 启动时全量预热。转为 **WebP/AVIF** 通常可缩减 50%–75% 体积且不影响透明通道与帧切换速度。
-- `src/assets/geo/world.json`：**986.6 KB**（已通过 URL 异步加载，未进主 JS）。若只需要粗略地理底图，可用 `topojson-client` 或简化几何精度压缩至 100–250 KB。
-- `src-tauri/icons/app-icon-source.png`：**2,305.7 KB**。建议移出主源码包或仅保留压缩后的源文件，减小 git 克隆体积。
+- **ZIP 导入防护扎实**（`src-tauri/src/lib.rs:777-1821`）：已有 `MAX_BUNDLE_BYTES`（128 MB）、`MAX_BUNDLE_UNCOMPRESSED_BYTES`（256 MB）、`MAX_BUNDLE_ENTRY_BYTES`（64 MB）、`MAX_BUNDLE_ENTRIES`（4096）、`MAX_CANVAS_JSON_BYTES`（16 MB）与 bounded 读取。
+- **SSRF 防护完整**（`kernel-tools/src/web_search.rs:158-197,574-595`）：屏蔽 `localhost`/回环/内网/链路本地、禁跟重定向、每次重试均重新校验 DNS，并受硬总超时预算约束。
+- **CSP 与富文本防护到位**：`MathMarkdown.tsx` 使用 `trust: false`；`MarkdownNotePreview.tsx` 设置 `html: false`；Mermaid 设置 `securityLevel: 'strict'` + `suppressErrorRendering: true`；`mathboard/engine.ts:1448` 已专门绕开 JSXGraph `functiongraph` 的 `eval`/`new Function` 以兼容无 `'unsafe-eval'` 的 CSP。
+- **Blob URL 回收规范**：`audio.ts`、`imageCompress.ts`、`exportBoard.ts`、`MathBoardViewHelpers.ts` 均有对应的 `URL.revokeObjectURL`。
+- **异常与类型卫生干净**：非测试 Rust 代码 `unwrap()`/`expect()` 合计仅 **10 处**（`src-tauri/src/lib.rs` 为 **0**）；前端 `@ts-ignore` / `@ts-expect-error` 为 **0**，空 `catch {}` 为 **0**。
+- **无障碍基础良好**：全项目已有 **219 处** `aria-label`/`role=`；`src/styles/index.css:947` 已支持 `prefers-reduced-motion: reduce`。
+- **`tauri-plugin-fs` 确实在使用**（`src-tauri/src/lib.rs:827,868,2071`，用于 Android `content://` URI 读写），**不要误删**。
+- **Android Gradle 配置合理**（`src-tauri/gen/android/app/build.gradle.kts`）：`usesCleartextTraffic = "false"`（仅 debug 为 true）、release 开启 `optimization { enable = true }` 与 ProGuard、签名配置未入库。
+- **测试基线健康**：`pnpm test` 运行 `tests/*.test.mts`，**46/46 通过（~170 ms）**（且 `rc.1` 新增了 `documentSaveQueue.test.mts`）。
 
 ---
 
-## 3. P0：React 渲染性能与 Zustand 订阅治理
+## 3. P0：数据安全、并发竞态与磁盘可靠性
 
-### 3.1 全量订阅 `useAcademyStore()` 导致的重渲染雪崩
+### 3.1 `set_document` 异步写盘后的 TOCTOU 覆盖竞态
 
-**实测**：全项目有 **36 个文件（38 处调用）** 使用无 selector 的 `useAcademyStore()`，包括：
-- `App.tsx`、`TopBar.tsx`、`Sidebar.tsx`、`TelemetryBar.tsx`、`UnifiedComposer.tsx`
-- `SessionView.tsx`（2 处）、`ModelAndEffortControls.tsx`（2 处）、`CanvasWorkspace.tsx`、`ChatDrawer.tsx`、`CompanionAvatar.tsx`
-- `StepAutoController.tsx`、`StepControlBar.tsx`、`ExamStageView.tsx`、`FlashcardStageView.tsx`、`NoteEditorView.tsx`、`MaterialViewerModal.tsx`、`SettingsView.tsx` 等
+**位置**：`src-tauri/crates/kernel-runtime/src/documents.rs:19-67`
+**问题**：
+1. 第 20 行读取 `live_rev` / `view_changed` 后释放读锁；
+2. 第 62–63 行 `await spawn_blocking(...)`（在 Android 闪存上可能耗时数百毫秒）；
+3. 第 66 行无条件执行 `*self.document.write().await = doc;`。
 
-这意味着：**composer 每输入一个字符（`setComposerDraft`）、流式每吐出一个 token、toast 弹出或任何无关字段变化，都会触发几乎整棵组件树的重渲染。**
+如果写盘期间刚好有 **AI Turn 提交了新 Step** 或 **切换了笔记本/会话**，旧的 `doc` 快照会在写完后覆盖内存里更新的 `self.document`！
 
-**建议**：
-1. 全面改用原子 selector 或 Zustand v5 的 `useShallow`：
-   ```ts
-   import { useShallow } from 'zustand/react/shallow';
-   const { viewMode, activeSessionId } = useAcademyStore(
-     useShallow((s) => ({ viewMode: s.viewMode, activeSessionId: s.activeSessionId })),
-   );
-   ```
-2. 将高频易变状态从主 `doc` / 顶层 store 中隔离：
-   - `composerDraft` 下沉为 `UnifiedComposer` 本地状态（或独立轻量 store / 按 sessionId 的 ref+debounce 同步）。
-   - 流式输出中的临时文本缓冲（`streamingText` / `streamingReasoning`）与已落盘的 `doc.sessions[*].messages` 解耦。
+**修复方案**：
+- 给 `set_document` 加一层专用 `save_gate: tokio::sync::Mutex<()>` 串行化提交，或在写锁内二次校验：
+  ```rust
+  let mut live = self.document.write().await;
+  let same_view = live.id == doc.id && live.active_session_id == doc.active_session_id;
+  if same_view && doc.revision >= live.revision {
+      *live = doc;
+  }
+  ```
+- 如果并发期间 `live` 已经切换到别的视图或更新了 revision，甚至应避免把过期快照落盘覆盖新文件（通过 `save_gate` 在锁外仅序列化、持锁校验版本后落盘更彻底）。
 
-### 3.2 流式 Delta 缺少帧级合批（`rAF` Batching）
+### 3.2 `flushDocumentSaves()` 全仓库 0 调用 + 失败后无自动重试
 
-**现状**：`src/store/actions/sendPromptAction.ts:581-629` 中，`reasoning-delta` 和 `text-delta` 每收到一个 SSE chunk 就立即调用 `set((s) => ...)`，并重建 `thinkingTurns`、`messages` 数组与 `timeline` 数组。
+**位置**：`src/api/kernel.ts:384-404`、`src/api/documentSaveQueue.ts:16-77`
+**问题**：
+1. `rc.1` 导出了 `flushDocumentSaves()`，但全 `src/` 没有任何 `pagehide`、`beforeunload`、`visibilitychange` 调用它；在 `delayMs: 40` 窗口内关闭窗口/切后台（Android 被杀进程）会丢最后一次修改。
+2. `documentSaveQueue.ts` 在 `write` 抛错后，所有等待方返回 `false`，但不会把失败的 `job.value` 留在待重试槽位；如果用户看到错误提示后释放了空间却没有再做一次编辑，内存中修改不会自动重存。
 
-**叠加效应**：`MathMarkdown.tsx:50-51` 使用 `useMemo(() => renderMarkdownWithKatex(content ?? ''), [content])`，每个 token 都会对**整条累积消息**重跑全量正则解析 + `katex.renderToString`，流式长回复总复杂度呈 `O(N²)`。
+**修复方案**：
+1. 在 `App.tsx` 启动 effect 中注册 `pagehide`、`visibilitychange`（`document.visibilityState === 'hidden'`）与 `beforeunload`，调用 `void api.flushDocumentSaves()`；切笔记本/导出 ZIP/删除会话前也显式 `await api.flushDocumentSaves()`。
+2. 为 `documentSaveQueue` 增加 `retryPending()` 或保留 `lastFailedValue`，配合 `RetryBanner`/Toast 提供“立即重试保存”按钮。
+3. 考虑将交互编辑 `delayMs` 从 `40ms` 提高到 `200–300ms`（拖拽滑块/连续输入场景减少 Android 闪存写入频率），由 `flushDocumentSaves()` 兜底重要时机。
 
-**建议**：
-1. **引入 `requestAnimationFrame`（或 32–50ms 节流）合批器**：将同一帧内到达的多个 `text-delta` / `reasoning-delta` 字符串拼接后只触发一次 `set()`，在 `tool-started` / `turn-completed` / `error` 时立即 flush。
-2. **流式 Markdown 增量/分段渲染**：将已闭合的段落（按 `\n\n` 或代码块围栏切分）用 `React.memo` 固定住，只对最后一个“正在增长的块”重新调用 `renderMarkdownWithKatex` 与 KaTeX。
-3. **抽离 `MathMarkdown` 的 `React.memo`**：同时检查 `MathMarkdown.tsx` 中的 `useEffect`（第 53–62 行），在流式阶段如果消息不含图/画板围栏，跳过 DOM 扫描 `hydrateDiagramBlocks` / `hydrateMathBoardBlocks`（或只在内容真正出现围栏标记时挂 effect）。
+### 3.3 `kernel-runtime` 剩余 11+ 处同步阻塞写盘与 `let _ =` 吞错
 
-### 3.3 Undo/Redo 内存占用优化
+`rc.1` 只迁移了 `documents.rs:62` 一处，以下路径仍在 Tokio 异步线程上执行同步 `save_notebook` 且丢弃错误：
+- `src-tauri/crates/kernel-runtime/src/documents.rs:95`（`switch_notebook` 迁移保存）
+- `src-tauri/crates/kernel-runtime/src/materials.rs:85, 108`
+- `src-tauri/crates/kernel-runtime/src/pin.rs:133, 139`
+- `src-tauri/crates/kernel-runtime/src/sessions.rs:680, 685, 821, 826, 888, 893`
+- 此外 `documents.rs:84` 的 `self.remove_all_stored_session_states()` 也直接同步删文件。
 
-**现状**：`src/store/actions/documentActions.ts:53,75,93` 中，`docUndoStack` 和 `docRedoStack` 各保留最多 **30 份完整 `CanvasDocument` 快照**（合计最多 60 份，包含所有会话、卡片、思维导图、幻灯片与 Step 历史）。
+**建议**：抽一个统一的 `AcademyRuntime::persist_notebook_blocking(&self, doc: CanvasDocument) -> Result<(), String>` 辅助方法，全部走 `spawn_blocking` 并至少用 `tracing::warn!` 记录失败（关键路径向上返回错误）。
 
-**风险**：在多会话大笔记本场景（尤其是 Android Pad WebView）下内存占用会迅速膨胀。
+### 3.4 `config.rs` 非原子写盘 + `telemetry_log_path` 无限增长
 
-**建议**：
-- 短期：将上限调低为按字节估算的预算，或只保存“当前激活会话的 `stageData` + 共享元数据”（而不是全量 `doc`），非活动会话不重复进栈。
-- 长期：引入轻量 patch（如 `immer` `produceWithPatches`）或按操作类型记录逆操作。
+**位置**：`src-tauri/crates/kernel-runtime/src/config.rs:74-85, 126-133`
+**问题**：
+1. `telemetry_path` 和 `config_path` 直接使用 `std::fs::write(...)` 覆盖写（非临时文件 + rename）。进程崩溃/断电时可能导致配置文件截断损坏，重启后丢失设置。
+2. `let _ =` 忽略所有写错。
+3. `telemetry_log_path` 以 `append(true)` 持续追加 JSONL，**没有任何大小上限或轮转机制**，长期使用会无限膨胀。
 
----
+**修复方案**：
+- 复用 `kernel_vault::atomic_write`（或抽公共原子写函数）写入 `config.json` 与 `telemetry.json`。
+- 给 `telemetry_log_path` 增加简易轮转（例如超过 5 MB 时 rename 为 `.1` 并截断新建），且仅保留最近 1–2 份。
 
-## 4. P0：持久化、IPC 与数据安全
+### 3.5 `VaultStore::save_notebook` 三重写放大
 
-### 4.1 `save_document` 缺少防抖/合并且静默吞错
-
-**现状链路**：
-1. `src/store/actions/documentActions.ts:55,77,96`：每次 `mutateDocument` / `undo` / `redo` 都无防抖地调用 `void api.saveDocument(bumped)`。
-2. `src/api/kernel.ts:377-391`：`saveDocument` 用 `saveDocumentChain` 严格串行化每一次 IPC 调用，**但没有“最新覆盖（coalescing）”**——快速编辑 30 次会排队发送 30 次整份文档 IPC 并执行 30 次全量写盘。
-3. `src/api/kernel.ts:384-386`：`catch (err) { console.error(...) }` 静默吞掉保存失败。
-4. `src-tauri/crates/kernel-runtime/src/documents.rs:57-58`：
-   ```rust
-   let _ = self.vault.save_notebook(&doc);
-   *self.document.write().await = doc;
-   ```
-   **静默忽略写盘错误并继续更新内存态**！一旦遇到磁盘已满、权限异常或杀软锁文件，后端仍向前端返回 `Ok(())`，导致用户以为已保存、重启后内容丢失。
-
-**建议**：
-1. **前端合并写入调度器**：维护 `pendingDoc: CanvasDocument | null` 与定时器（如交互编辑 debounce 250ms，切视图/关闭窗口/`pagehide` 立即 flush），在途写入完成后如果 `pendingDoc` 存在，只写最新一份。
-2. **错误向上透传**：`set_document` 返回 `Result<(), String>`，`save_document` 失败时前端显示非阻塞告警条（复用现有 `RetryBanner` 或 Toast），并标记“有未保存变更”状态，提供一键重试。
-
-### 4.2 `VaultStore::save_notebook` 的三重写放大
-
-**现状**：`src-tauri/crates/kernel-vault/src/persistence.rs:78-143` 每次保存都会：
-1. 遍历 `doc.cards` 对每张卡片执行 `atomic_write`（临时文件 + rename）；
-2. 遍历**所有会话**的 `stage_data.cards`，再次逐张 `atomic_write` 到 `sessions/<sid>/cards/<cid>.md`；
-3. 用 `serde_json::to_string_pretty(doc)` 写出包含全部 `card.markdown` 的 `canvas.json`（内容**冗余存了 2–3 份**）；
+**位置**：`src-tauri/crates/kernel-vault/src/persistence.rs:78-143`
+**现状**：每次保存仍执行：
+1. 重写 `doc.cards` 所有 `cards/<id>.md`；
+2. 重写**所有会话**所有 `sessions/<sid>/cards/<cid>.md`；
+3. 用 `serde_json::to_string_pretty(doc)` 写出内含完整 `card.markdown` 的 `canvas.json`（冗余存 2–3 份）；
 4. 每次都读取并重写 `notebooks.json`。
 
-当笔记本积累 10 个会话 × 20 张卡时，单次保存就是 **200+ 次临时文件创建与原子 rename**。
-
-**建议**：
-1. **脏检测 / 内容哈希缓存**：在 `VaultStore` 内存里维护 `(path -> blake3/sha256 或内容长度+hash)`，只对真正变化的 `.md` 文件执行 `atomic_write`；并清理已删除卡片对应的孤儿 `.md` 文件。
-2. **消除 `canvas.json` 与 `.md` 的双写**：
-   - 选项 A：写 `canvas.json` 时清空/跳过 `card.markdown`（保留结构与元数据），加载时从 `.md` 回填（需保留向后兼容迁移逻辑）。
-   - 选项 B：正式版改用紧凑 JSON `serde_json::to_vec`（减少 25%–40% 体积与序列化耗时），仅在导出/调试时 pretty print。
-3. **`notebooks.json` 仅在变更时写**：只有当 `title` 改变、新增笔记本或距离上次更新 `updated_at` 超过阈值（如 5–10 秒）时才重写索引。
-
-### 4.3 全后端缺少 `tokio::task::spawn_blocking`
-
-**实测**：整个 `src-tauri/` 中 `spawn_blocking` 出现次数为 **0**。  
-所有 `std::fs::*`（全量保存、文件导入读取、目录遍历、ZIP 导出）以及 `serde_json` 大文档序列化均在 Tokio 异步 worker 线程上同步执行。
-
-**建议**：
-- 在 `kernel-runtime/src/documents.rs`、`src-tauri/src/lib.rs` 中将大文件 I/O、ZIP 打包/解压、全量 `save_notebook`/`load_notebook` 包装进 `tokio::task::spawn_blocking`。
-- 同时避免在持有 `RwLock` 写锁期间执行磁盘 I/O。
+**优化方案**：
+1. 在 `VaultStore` 内存维护内容指纹缓存 `(PathBuf -> (len, hash))`，只对内容变更的 `.md` 调用 `atomic_write`；并清理已删除卡片的孤儿 `.md`。
+2. `canvas.json` 在生产写入时改用紧凑 `serde_json::to_vec`（减少 25%–40% 体积与序列化 CPU），中长期消除 `canvas.json` 内嵌 `card.markdown` 的双写（加载时从 `.md` 水合）。
+3. `notebooks.json` 仅在 `title` 变化、增删笔记本或距离上次写入 `updated_at` 超过阈值（如 10 秒）时才重写。
 
 ---
 
-## 5. P1：Rust Kernel、Tauri 配置与多端构建
+## 4. P1：性能、内存、泄漏与 LLM 成本
 
-### 5.1 补齐 `[profile.release]` 优化配置
+### 4.1 `SettingsView` 异步 Tauri `listen()` 监听泄漏竞态
 
-**现状**：`src-tauri/Cargo.toml` 没有任何 `[profile.release]` 段，全部使用 Cargo 默认值（未开 LTO、未开 strip、未调 `codegen-units`）。
-
-**建议**（可根据编译耗时与安装包体积权衡）：
-```toml
-[profile.release]
-opt-level = "s"       # 或 3（偏重运行时性能）；移动/桌面安装包通常推荐 "s" 或 3
-lto = "thin"          # 显著减小二进制体积并提升跨 crate 内联，编译开销远小于 "fat"
-codegen-units = 1     # 提高优化质量
-strip = "symbols"     # 剥离符号表，显著减小可执行文件/APK .so 体积
-```
-
-### 5.2 消除 `crate-type` 手动切换注释
-
-**现状**：`src-tauri/Cargo.toml:74-76`：
-```toml
-# Desktop MinGW debug builds use `rlib` to stay within PE 65535 DLL export ordinal limit.
-# Restore `["staticlib", "cdylib", "rlib"]` when running `pnpm tauri android build`.
-crate-type = ["rlib"]
-```
-每次切换 Desktop 与 Android 构建都要手工改 `Cargo.toml`，极易忘记或误提交。
-
-**建议**：
-- 在 `scripts/tauri.mjs` 中根据参数（`android build` / `ios build` / `dev`）自动化处理，或使用 Cargo target / 单独的 wrapper crate（或 feature / build script / 独立 `Cargo.toml` override）消除手工改动。
-
-### 5.3 裁剪 `tokio` 依赖特性
-
-**现状**：`src-tauri/Cargo.toml:36` 使用 `tokio = { version = "1", features = ["full"] }`。  
-`full` 会引入未必用到的 `io-std`、`signal`、`process`、`test-util`、`rt-multi-thread` 等特性，增加多平台（尤其 Android NDK）编译时间与体积。
-
-**建议**：按实际使用的特性显式声明（如 `rt-multi-thread`, `macros`, `sync`, `time`, `fs`, `io-util`, `net`, `process`），逐步收缩验证。
-
-### 5.4 审视 `tauri.conf.json` 中的 `--no-proxy-server`
-
-**现状**：`src-tauri/tauri.conf.json:23` 配置了：
-```json
-"additionalBrowserArgs": "--no-proxy-server --proxy-bypass-list=<-loopback>;localhost;..."
-```
-虽然能避免本地 IPC 受异常系统代理干扰，但 `--no-proxy-server` 会强制 WebView2 **无视所有系统代理**（可能影响需走企业/校园代理加载外链图片的用户）。建议实测是否仅靠 `--proxy-bypass-list`（不加 `--no-proxy-server`）即可满足 `ipc.localhost` 与 `localhost` 绕过需求。
-
-### 5.5 增强 `src-tauri/src/lib.rs` 错误/日志可观测性
-
-- 55 个 IPC 命令集中注册且大部分逻辑内联在 `lib.rs`（2,628 行，生产代码 1,275 行 + 测试 1,352 行）。建议按域拆分 `src-tauri/src/commands/*.rs`（如 `auth.rs`、`vault.rs`、`materials.rs`、`export.rs`、`runtime.rs`），把集成测试移至 `src-tauri/tests/`，降低单文件认知负荷。
-- 引入 `tracing-subscriber`（按 env/debug 分级，可选写滚动日志文件到应用数据目录）以便排查用户在桌面端/Android 上的问题。
-
----
-
-## 6. P2：大文件拆分与代码可维护性
-
-以下文件体积已明显偏大，建议在下次功能改动时顺手按职责拆分（遵循“改动时渐进拆解，不做大爆炸重写”）：
-
-### 6.1 前端 Top 10 大文件
-
-| 文件 | 大小 | 建议拆分方向 |
-| --- | ---: | --- |
-| `src/utils/diagram/chartOptions.ts` | 100.4 KB | 按图表类别拆分为 `cartesian.ts`、`distribution.ts`、`geo.ts`、`relation.ts`、`special.ts` 等 |
-| `src/utils/mathboard/engine.ts` | 72.1 KB | 拆分板面生命周期、图元创建、交互/拖拽、主题应用、快照序列化 |
-| `src/store/actions/sendPromptAction.ts` | 67.4 KB | 拆分流式事件处理器、重试/续写逻辑、工具副作用应用、Turn 收尾与统计 |
-| `src/components/MathBoardView.tsx` | 63.5 KB | 拆分工具栏、画布宿主、快捷键/手势 hooks、导出对话框 |
-| `src/utils/markdownCompletions.ts` | 52.6 KB | 将静态补全词条数据独立为 JSON/数据模块，保留匹配逻辑 |
-| `src/store/actions/sessionActions.ts` | 51.2 KB | 拆分会话 CRUD、切换/水合、分支与教学任务同步 |
-| `src/utils/mathboard/equationInput.ts` | 50.5 KB | 拆分词法/正则解析、方程分类、JSXGraph spec 生成 |
-| `src/components/MaterialViewerModal.tsx` | 47.2 KB | 拆分 PDF 视图、文本/Markdown 预览、批注工具栏、侧边缩略图 |
-| `src/components/NoteEditorView.tsx` | 43.1 KB | 拆分编辑器 toolbar、大纲侧栏、分屏滚动同步 hook |
-| `src/components/CreateResourceModal.tsx` | 40.6 KB | 拆分 2×2 菜单面板、文件导入表单、各类型创建表单 |
-
-### 6.2 Rust Top 7 大文件
-
-| 文件 | 大小 | 建议拆分方向 |
-| --- | ---: | --- |
-| `src-tauri/crates/kernel-tools/src/lib.rs` | 138.0 KB | 拆出工具注册表、参数解析、公共响应构建、角色权限过滤 |
-| `src-tauri/crates/kernel-runtime/src/sessions.rs` | 71.8 KB | 拆出会话状态迁移、Step 历史归属、思维导图 ID 修复 |
-| `src-tauri/crates/kernel-tools/src/schemas.rs` | 71.4 KB | 按工具域拆分 schema 定义或改用 `serde`/JSON 文件内嵌 |
-| `src-tauri/crates/kernel-runtime/src/turn.rs` | 67.5 KB | 拆出单步执行循环、工具批处理、SSE 转发、收尾持久化 |
-| `src-tauri/crates/kernel-tools/src/dispatch_stage.rs` | 64.1 KB | 按舞台类型拆为 `canvas` / `mindmap` / `note` / `slide` 子模块 |
-| `src-tauri/crates/kernel-tools/src/dispatch_mathboard.rs` | 55.7 KB | 拆出 2D 对象增删改、3D 场景指令、表达式校验 |
-| `src-tauri/crates/kernel-vault/src/models.rs` | 48.4 KB | 按领域拆分 `notebook.rs`、`session.rs`、`stage.rs`、`exam.rs`、`migration.rs` |
-
----
-
-## 7. P1/P2：工程化、测试与文档治理
-
-### 7.1 补齐静态检查与 CI
-
-目前仓库无 `.github/workflows/`，也无 ESLint / Biome / Prettier / Clippy 配置，`package.json` 只有 `dev` / `build` / `test` / `preview` / `tauri`。
-
-建议新增最小闭环：
-1. **`package.json` 脚本**：
-   - `"typecheck": "tsc --noEmit"`
-   - `"lint": "biome check src tests"`（或 ESLint，推荐 Biome：零配置、毫秒级、同时覆盖 lint + format）
-   - `"check:rust": "cargo clippy --manifest-path src-tauri/Cargo.toml --workspace --all-targets"`
-2. **GitHub Actions workflow**（PR / push 触发）：
-   - Job 1（Frontend）：`pnpm install --frozen-lockfile` → `pnpm typecheck` → `pnpm test` → `pnpm build`
-   - Job 2（Rust）：`cargo fmt --check` → `cargo clippy` → `cargo test --workspace`
-   - 可选：在 CI 中加一条 bundle size 守卫（例如主 JS chunk > 1.5 MB raw 或 > 500 KB gzip 时告警/失败）。
-
-### 7.2 补齐关键路径测试
-
-目前 `tests/*.test.mts` 有 46 个纯工具函数单测（覆盖布局、分支、重试、TTS 降级等，质量不错），但缺少：
-- **Store / 状态机集成测试**：`mutateDocument` / `undo` / `redo`、`saveDocument` 合并与失败回退、流式 `rAF` 批处理。
-- **Vault 持久化回归测试**：验证只改单张卡片时不重写未变更文件、磁盘错误正确向上返回、损坏/半写入文件恢复。
-- **组件冒烟 / E2E**：结合已安装的 `playwright-core`，固化 3–5 条关键用户流程（启动建本、打开会话、切换舞台、打开 PDF/数学画板、导出/导入 ZIP）。
-
-### 7.3 文档体量收敛（仓库与 AI 上下文健康）
-
+**位置**：`src/components/SettingsView.tsx:83-98`
 **现状**：
-- `HANDOVER.md`：**755.6 KB**
-- `AGENTS.md`：**107.0 KB**
-- `README.md`：**98.6 KB**
+```ts
+let unlisten: (() => void) | null = null;
+void listen(...).then((fn) => { unlisten = fn; });
+return () => { if (unlisten) unlisten(); };
+```
+若用户在 `listen()` Promise resolve 之前关闭设置页（或 React StrictMode 开发模式立即触发 cleanup），cleanup 时 `unlisten` 仍为 `null`，随后 `.then()` 挂上的监听器将**永久泄漏**并反复触发 `setOauthWaiting` / `refreshAuth` / `showToast`。
 
-超大根文档会导致：
-- 人类开发者难以快速定位最新约定；
-- AI 编程助手读取 `AGENTS.md` / `HANDOVER.md` 时消耗极高 token，容易混入已过期的历史设计决策（`README.md` 中甚至已出现 `*(以下为历史设计记录...)*` 标注）。
+**修复**：
+```ts
+let cancelled = false;
+let unlisten: (() => void) | null = null;
+void listen<{ ok: boolean; message: string }>('auth-status-changed', handler).then((fn) => {
+  if (cancelled) fn();
+  else unlisten = fn;
+});
+return () => {
+  cancelled = true;
+  unlisten?.();
+};
+```
+
+### 4.2 最后一处无 selector 的 `useAcademyStore()` 与 `composerDraft` 下沉
+
+- **最后一处全量订阅**：`src/components/contextmenu/useAppContextMenuController.ts:23`（`const store = useAcademyStore();`）→ 改为 `useShallow` 选取实际字段或调用 `useAcademyStore.getState()` 读取一次性快照。
+- **`composerDraft`**：仍在全局 store（`src/store/actions/documentActions.ts:124`）。即使其它组件使用了 selector，输入状态仍建议下沉到 `UnifiedComposer` 本地 state + 轻量外部草稿 Map（避免无关订阅器比对）。
+
+### 4.3 流式 `MathMarkdown` 的 `O(N²)` 解析开销
+
+**位置**：`src/components/MathMarkdown.tsx:46-47`
+`rc.1` 已加入 `React.memo`、延迟动态导入 `diagram/hydration` 和 `rAF` 帧级合批，体验提升很大；但在生成长回复（数千字 + 多公式）时，每一帧仍会对**整条累积消息**重新执行正则切分与全部 `katex.renderToString(...)`。
 
 **建议**：
-1. 拆分历史归档到 `docs/archive/`：
-   - `HANDOVER.md` 仅保留当前版本状态与最近 2–3 个迭代；历史章节按版本迁入 `docs/archive/handover-2.0-alpha.md` 等。
-   - `README.md` 精简为产品介绍、架构概览、快速开始、构建说明；更新日志迁入 `CHANGELOG.md`。
-   - `AGENTS.md` 精简为 **<= 15–20 KB** 的硬规则、构建命令与目录导航，详细子系统约束下沉到对应目录的说明或 `docs/`。
+- 增加流式分段缓存：按闭合的 `\n\n` 或代码块围栏把历史稳定块与“尾部正在增长块”切开；稳定块按内容字符串 memo（或简单 LRU cache 缓存 `renderKatex(expr, displayMode)` 输出），每次仅重算最后一块。
+
+### 4.4 `docUndoStack` / `docRedoStack` 快照内存占用
+
+**位置**：`src/store/actions/documentActions.ts:53, 75, 93`
+最多保留 30 + 30 = **60 份完整 `CanvasDocument`**（含所有会话与 Step 历史）。在多会话大笔记本 / Android Pad WebView 下内存压力显著。
+
+**建议**：仅入栈当前激活会话的可编辑切片（`stageData` + 共享元数据），或引入 `immer` patch / 估算字节预算动态截断栈深。
+
+### 4.5 大文件 PDF Base64 跨 IPC 内存峰值
+
+**位置**：`src-tauri/crates/kernel-vault/src/materials.rs:73-396`
+上传/读取 PDF 时多次将整份文件 `std::fs::read` 进内存并做 Base64 编解码（体积膨胀 +33%，加 JS 字符串拷贝 + `atob` + `Uint8Array` 拷贝，一份 30 MB PDF 瞬时峰值可超过 150–200 MB，Android WebView 易 OOM）。
+
+**建议**：
+- 优先使用 Tauri 自定义协议（或本地临时受控 `asset` scope / 二进制 `tauri::ipc::Response` 返回 raw bytes 而非 Base64 JSON），避免 JSON 序列化和 Base64 膨胀；
+- 校验并限制单次导入材料上限，给出友好提示。
+
+### 4.6 未启用 Anthropic Prompt Caching（最大成本/TTFT 杠杆）
+
+**实测**：`src-tauri/crates/kernel-llm/src/anthropic.rs` 与 `kernel-prompt/src/lib.rs` 中 `cache_control` / `ephemeral` 出现次数为 **0**，而 `kernel-tools/src/schemas.rs` 仅工具定义就高达 **71.4 KB**。
+
+**建议**：
+1. 在 `anthropic.rs` 为稳定的 `system` 前缀与最后一个 `tools` 定义加上 `cache_control: { "type": "ephemeral" }`（注意保持前缀绝对稳定，将时间戳、会话动态状态放到末尾非缓存块）。
+2. 同时为工具 schema 做“按角色/当前舞台按需裁剪”（核对 beta.9/beta.10 角色边界是否已经同时裁减了发送给 LLM 的 schema，避免发送当前角色不可调用的工具定义）。
+3. 预期收益：多轮教学会话输入 Token 成本与首 Token 延迟（TTFT）可下降 **50%–80%**。
+
+### 4.7 清理未使用依赖与大体积资源
+
+- **移除未使用依赖 `fflate`**：在 `package.json` 的 `dependencies` 中声明，但 `src/`、`tests/`、`scripts/` 均为 **0 引用**（ZIP 已完全由 Rust `zip` crate 处理）。
+- **评估 `mathjs` 体积**：`scalarExpr-*.js` 独立 chunk 为 **658.3 KB raw**（已懒加载）。确认是否只使用了 `parse` / `compile` / `derivative` / `simplify`——必要时可用轻量表达式求值器替代热路径或确保 tree-shaking。
+- **静态资源瘦身**：
+  - `public/sprites/*.png`：8 张约 **710 KB**，且 `App.tsx` 首屏全量预热。转为 **WebP/AVIF** 可减重 50%–75%。
+  - `src/assets/geo/world.json`：**986.6 KB**，改用简化 TopoJSON 可压至 100–250 KB。
+  - `src-tauri/icons/app-icon-source.png`：**2,305.7 KB**，建议移出代码仓库或无损压缩。
 
 ---
 
-## 8. 推荐落地路线图
+## 5. P1/P2：安全加固与多端细节
 
-### 第一阶段：快速止血（1–2 天，收益最大）
-1. 断开 `visualRender.ts` 的静态重依赖链，将 `pdfEngine` 等改为动态 `import()`；补齐 `App.tsx` 低频视图/弹层 `React.lazy`；将 XYFlow CSS 移出全局 `index.css`。
-2. 在 `src/api/kernel.ts` 为 `saveDocument` 增加 latest-wins 合并 + debounce + 错误透传；在 `documents.rs:57` 移除 `let _ =` 并改用 `tokio::task::spawn_blocking`。
-3. 在 `src-tauri/Cargo.toml` 补齐 `[profile.release]`。
+### 5.1 Android 端密钥存储明文回退
 
-### 第二阶段：体验跃升（3–5 天）
-4. `sendPromptAction.ts` 增加流式 `rAF` 批处理；`MathMarkdown.tsx` 加 `React.memo` 与流式分段渲染。
-5. 将核心高频组件（`App`、`TopBar`、`Sidebar`、`SessionView`、`UnifiedComposer`、`TelemetryBar`、`ChatDrawer`、`CanvasWorkspace`）的 `useAcademyStore()` 迁移为原子 selector / `useShallow`，并将 `composerDraft` 下沉。
-6. 为 `VaultStore::save_notebook` 增加脏检测、紧凑 JSON（或消除双写）与 `notebooks.json` 节流写入。
+**位置**：`src-tauri/crates/kernel-auth/src/secrets.rs:81-119`
+Desktop 端使用系统 Keyring；Android 端回退到应用私有目录的 `.secrets.json`（权限 `0600`，但内容为明文 JSON）。在 Root 设备或系统备份场景下存在泄露风险。
 
-### 第三阶段：长期稳健（1–2 周）
-7. 接入 Biome/ESLint + Clippy + GitHub Actions CI + bundle size 预算检查。
-8. 自动化 `scripts/tauri.mjs` 的 Desktop/Android `crate-type` 切换，裁剪 `tokio` features。
-9. 渐进拆分超大文档（`HANDOVER.md` / `AGENTS.md` / `README.md`）与 Top 超大源码文件，补充压缩后的 WebP 立绘与 Playwright 冒烟脚本。
+**建议**：
+- 在 `gen/android` 通过轻量 Kotlin bridge 接入 Android Keystore（AES-GCM 加密 `.secrets.json` 的 DEK）或 `EncryptedSharedPreferences`，并在 `AndroidManifest.xml` 中确认排除密钥文件出云端/ADB 自动备份（`data_extraction_rules.xml`）。
+
+### 5.2 `embedded_python.rs` 超时后游离线程 CPU 空转
+
+**位置**：`src-tauri/crates/kernel-tools/src/embedded_python.rs:34-47,154-164`
+当前设计 `MAX_LIVE_EMBEDDED_PYTHON_WORKERS = 2` 很好地防止了无限派生线程；但若 LLM 生成的 Python 死循环（如 `while True: pass`）超时，旧 worker 线程被 detach 后会持续占用一个 CPU 核心直到进程退出（Android 手机/平板会明显发热耗电）。
+
+**建议**：给 RustPython 评估周期性指令计数/协作中断钩子（若版本支持），或在 UI/日志侧提示并在连续两次超时后明确拒绝新 Python 调用以保护设备电量。
+
+### 5.3 `web_search.rs` DNS Rebinding（P3 理论加固）
+
+`web_search.rs` 已做完善的 SSRF 校验并禁用重定向。若需进一步消除 DNS 校验与实际连接之间的极短窗口，可在 `reqwest::Client::builder().resolve(host, validated_addr)` 上绑定已校验 IP。
+
+### 5.4 `tauri.conf.json` 的 `--no-proxy-server`
+
+**位置**：`src-tauri/tauri.conf.json:23`
+`--no-proxy-server` 会使桌面端 WebView2 忽略系统代理（可能影响企业/校园代理下加载外部图片）。建议实测是否仅保留 `--proxy-bypass-list=<-loopback>;localhost;127.0.0.1;[::1];tauri.localhost;*.tauri.localhost;*.localhost;<local>` 即可稳定绕过本地 IPC 代理干扰。
+
+---
+
+## 6. P1/P2：多端构建、工程化、测试与文档治理
+
+### 6.1 自动化 `crate-type` 切换与裁剪 `tokio` 特性
+
+- `src-tauri/Cargo.toml:74-76` 仍需手工切换 `rlib`（MinGW debug 防 PE 65535 导出上限）与 `["staticlib", "cdylib", "rlib"]`（Android 构建）；当前工作区正存在该行的未提交变更。建议在 `scripts/tauri.mjs` 中根据命令自动处理，或通过独立包装 crate / 构建参数彻底消除手工改文件。
+- `src-tauri/Cargo.toml:36` 的 `tokio = { version = "1", features = ["full"] }` 建议按实际使用的 feature 列表显式裁剪，缩小 Android `.so` 与编译时间。
+
+### 6.2 补齐 Lint / Format / CI 与 Bundle Budget
+
+仓库目前无 `.github/workflows/`、无 ESLint/Biome/Prettier、无 Clippy/rustfmt 配置；`package.json` 缺少 `typecheck` / `lint` 脚本。
+
+建议落地最小闭环：
+- `package.json` 增加：
+  - `"typecheck": "tsc --noEmit"`
+  - `"lint": "biome check src tests"`（或 ESLint）
+  - `"check:rust": "cargo clippy --manifest-path src-tauri/Cargo.toml --workspace --all-targets"`
+- GitHub Actions（PR/push）：
+  - **Frontend**：`pnpm install --frozen-lockfile` → `pnpm typecheck` → `pnpm test` → `pnpm build` → 主 JS chunk 体积预算告警（例如 > `1.5 MB` raw / > `450 KB` gzip）
+  - **Rust**：`cargo fmt --check` → `cargo clippy` → `cargo test --workspace`
+
+### 6.3 补齐关键回归测试
+
+在现有 46 个纯工具单测基础上，优先补：
+1. **Concurrency/Vault**：并发 `set_document` + AI turn 不发生旧快照回滚；只改单卡时不重写其它会话 `.md`；写失败时正确透传且保留内存态。
+2. **SaveQueue**：`flushDocumentSaves()` 与失败重试。
+3. **SettingsView**：模拟快速开关弹窗，验证 `listen()` 不泄漏。
+4. **Playwright E2E 冒烟**（仓库已装 `playwright-core`）：启动 → 建本 → 开会话 → 切舞台 → 开 PDF/数学画板 → 导出/导入 ZIP。
+
+### 6.4 超大源码文件（`rc.1` 复审后最新榜单）
+
+| 端 | 文件 | 大小 | 建议拆分方向 |
+| --- | --- | ---: | --- |
+| FE | `src/utils/diagram/chartOptions.ts` | 100.4 KB | 按图表类型拆分子模块 |
+| FE | `src/utils/mathboard/engine.ts` | 72.1 KB | 拆分生命周期、图元、交互、主题、导出 |
+| FE | `src/store/actions/sendPromptAction.ts` | 67.4 KB | 拆分事件处理、重试续写、副作用、收尾 |
+| FE | `src/components/MathBoardView.tsx` | 63.5 KB | 拆分工具栏、宿主、快捷键/手势 hooks |
+| FE | `src/utils/markdownCompletions.ts` | 52.6 KB | 词条数据与匹配逻辑分离 |
+| FE | `src/store/actions/sessionActions.ts` | 51.2 KB | 拆分 CRUD、切换水合、分支同步 |
+| FE | `src/utils/mathboard/equationInput.ts` | 50.5 KB | 拆分解析、分类、spec 生成 |
+| FE | `src/components/MaterialViewerModal.tsx` | 47.2 KB | 拆分 PDF/Markdown 预览、批注、缩略图 |
+| FE | `src/components/NoteEditorView.tsx` | 43.1 KB | 拆分 toolbar、大纲、滚动同步 hook |
+| FE | `src/components/CreateResourceModal.tsx` | 40.6 KB | 拆分菜单面板与各类表单 |
+| RS | `src-tauri/src/lib.rs` | 76.1 KB | 按域拆为 `commands/*.rs` |
+| RS | `src-tauri/crates/kernel-tools/src/schemas.rs` | 71.4 KB | 按工具域拆分或改用内嵌 JSON |
+| RS | `src-tauri/crates/kernel-tools/src/dispatch_stage.rs` | 64.1 KB | 按舞台类型拆分子模块 |
+| RS | `src-tauri/crates/kernel-runtime/src/turn.rs` | 63.2 KB | 拆出执行循环、工具批处理、SSE 转发 |
+| RS | `src-tauri/crates/kernel-tools/src/dispatch_mathboard.rs` | 55.7 KB | 拆出 2D / 3D / 校验 |
+| RS | `src-tauri/crates/kernel-vault/src/models.rs` | 48.4 KB | 按领域拆分模型与迁移 |
+
+> *备注：`rc.1` 已大幅瘦身 `kernel-tools/src/lib.rs`（138.0 → 26.9 KB）和 `kernel-runtime/src/sessions.rs`（71.8 → 37.1 KB），可作为其余文件拆分的样板。*
+
+### 6.5 类型 Hygiene、A11y 与文档收敛
+
+- **TS Hygiene**：逐步清除仅剩的 **12 处 `as any`**（`src/utils/mathboard/engine.ts` 9 处、`MarkdownNotePreview.tsx` 2 处、`diagram/hydration.ts` 1 处）。
+- **A11y 巡检**：全量 `components/` 约有 244 个未显式带 `aria-label` 的 `<button>`，其中大部分有可见文本；建议专门筛查**纯图标按钮**补齐 `aria-label`/`title`，并核查弹窗键盘 Escape 与焦点归还。
+- **文档体量收敛**：
+  - `HANDOVER.md`（**755.6 KB**）→ 仅留当前版本 + 最近 2–3 个迭代，历史迁入 `docs/archive/`。
+  - `AGENTS.md`（**107.0 KB**）→ 压至 **≤ 15–20 KB** 的硬规则与导航，减少 AI 上下文 token 消耗与过期规则干扰。
+  - `README.md`（**98.6 KB**）→ 将更新日志迁入 `CHANGELOG.md`。
+
+---
+
+## 7. 推荐落地路线图与验收标准
+
+### 第一阶段：防丢数据与止血（1–2 天）
+1. 修复 `documents.rs` `set_document` TOCTOU 覆盖竞态，抽取 `persist_notebook_blocking` 清理剩余 11+ 处同步 `let _ = save_notebook(...)`。
+2. 挂载 `pagehide` / `visibilitychange` / `beforeunload` 调用 `flushDocumentSaves()`，并补齐 `documentSaveQueue` 失败重试能力。
+3. 修复 `SettingsView.tsx:83-98` 异步 `listen()` 泄漏竞态；迁移最后一处 `useAppContextMenuController.ts:23` 全量 store 订阅；移除未使用依赖 `fflate`。
+4. 将 `config.rs` 的 `config.json` / `telemetry.json` 改为原子写，给 `telemetry_log_path` 加上轮转上限。
+
+**验收标准**：模拟磁盘写失败 + 快速切视图/关窗 + 并发 AI Turn 回归测试全绿；`useAcademyStore()` 无 selector 调用清零。
+
+### 第二阶段：成本与大文件体验跃升（3–5 天）
+5. 为 `kernel-llm/src/anthropic.rs` 开启 Prompt Caching（`cache_control: ephemeral`），并核对工具 schema 是否按角色裁剪。
+6. `VaultStore::save_notebook` 增加内容哈希脏检测、紧凑 `canvas.json` 写入与 `notebooks.json` 节流写入。
+7. `MathMarkdown.tsx` 增加流式分段 memo 与 `renderKatex` 缓存；`docUndoStack` 改为仅存当前会话切片。
+8. 改造大 PDF 读取为二进制响应/受控协议，减少 Base64 IPC 峰值内存。
+
+**验收标准**：多轮对话实测 `cacheReadTokens > 0` 且命中率稳定；大笔记本单卡编辑写盘文件数从 `O(全量卡片)` 降至 `O(1)`。
+
+### 第三阶段：长期稳健与工程化（1–2 周）
+9. 接入 Biome/ESLint + Clippy + GitHub Actions CI + 主包体积守卫。
+10. 自动化 `scripts/tauri.mjs` 的 Desktop/Android `crate-type` 切换，裁剪 `tokio` features。
+11. Android Keystore 加密 `.secrets.json`、立绘转 WebP、拆分 `HANDOVER.md`/`AGENTS.md`/`README.md` 与剩余超大源码文件。

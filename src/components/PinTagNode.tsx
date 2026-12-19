@@ -29,7 +29,7 @@ export const PinTagBadgeView: React.FC<{
         onToggleExpand(pin.id);
       }}
       data-testid={`pin-tag-${pin.id}`}
-      className={`group flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-full border text-jj-11-5 font-medium shadow-lg transition-all cursor-pointer ${
+      className={`group flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-full border text-jj-11-5 font-medium shadow-lg transition cursor-pointer ${
         expanded
           ? 'bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] border-transparent scale-[1.03]'
           : 'bg-[var(--md-sys-color-surface-container-high)]/95 text-[var(--md-sys-color-on-surface)] border-[var(--md-sys-color-primary)]/45 hover:border-[var(--md-sys-color-primary)] hover:bg-[var(--md-sys-color-primary-container)]'
@@ -48,7 +48,7 @@ export const PinTagBadgeView: React.FC<{
       <span
         className={`px-1.5 py-0.5 rounded-full text-jj-9-5 font-semibold shrink-0 ${
           expanded
-            ? 'bg-black/20 text-current'
+            ? 'bg-[var(--md-sys-color-scrim)]/20 text-current'
             : 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]'
         }`}
       >
@@ -93,7 +93,7 @@ export const PinTagBadgeView: React.FC<{
             <img
               src={pin.thumbnailDataUrl}
               alt="框选区域截图"
-              className="w-full max-h-[110px] object-contain rounded-xl border border-[var(--md-sys-color-outline-variant)] bg-black/20"
+              className="w-full max-h-[110px] object-contain rounded-xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-scrim)]/20"
             />
           )}
 
@@ -127,7 +127,7 @@ export const PinTagBadgeView: React.FC<{
               <button
                 type="button"
                 onClick={() => onDelete(pin.id)}
-                className="p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-red-500/15 hover:text-red-400 transition-colors"
+                className="p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-error-container)] hover:text-[var(--md-sys-color-error)] transition-colors"
                 title="删除小标签"
               >
                 <Trash2 className="w-3.5 h-3.5" />

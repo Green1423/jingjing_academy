@@ -1,6 +1,6 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：2.0.0-rc2（Android versionCode 2002002；最新 §73：Pad 实测 TTS 合成修复——DNS 解析回退、rustls CryptoProvider、panic 隔离与播放验证）
+> 当前版本：2.0.0-rc3（Android versionCode 2002003；最新 §74：M3 色彩/动效/触屏可读性与数据保存可靠性整改，Pad 实测原生栏位跟随浅色主题）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
@@ -42,6 +42,39 @@
 
 - 产物核验：Windows x64/ARM64 `鲸鲸大学堂.exe` ProductVersion 均 `2.0.0-rc2`，Python `zipfile.testzip()` 通过；Linux amd64/arm64 DEB `dpkg-deb -f` Version/Architecture 正确，RPM `Version: 2.0.0~rc2`；Android `aapt2` `versionName=2.0.0-rc2` / `versionCode=2002002` / arm64-v8a，最终 APK 的 `.so` 含 DoH 回退实现。最终无调试 rc2 APK 已覆盖安装 Pad 407a2949 并冷启动，MainActivity 源码 `WebView/Debugging` 命中 0，WebView 调试 socket=0，Gboard 默认。真实音频播放测试在同源码临时调试包上进行，随后重新安装最终无调试包；最终包未重复人工点击播放（同一 .so 实现已实测）。Windows/Linux 仅构建+元数据/完整性校验，未实机启动。人工听审未做，只验证了真实合成音频被连续播放与时长/位置/缓存变化。
 
+
+## 74. 2.0.0-rc3：M3 UI/动效与首轮优化整改（2026-12-20）
+
+### 74.1 范围与优先级
+- 用户指定 [M3_UI_AND_MOTION_AUDIT.md](./M3_UI_AND_MOTION_AUDIT.md) 与更新后的 [OPTIMIZATION_SUGGESTIONS.md](./OPTIMIZATION_SUGGESTIONS.md)，要求直接修改并用 Pad 实测。保留 rc2 的 TTS 修复；本轮落第一阶段全部视觉正确性/安全项与部分第二阶段流畅度项，未声称完成审计全部路线图。
+- 新回归 [tests/m3Design.test.mts](./tests/m3Design.test.mts) 守护：引用 token 有定义、状态色无原始 Tailwind 色板、无 `backdrop-blur*`/`transition-all`、按钮缩放只 opt-in、viewport 不禁缩放、Android debug 仅 BuildConfig.DEBUG、native bridge 重试与 Android Tauri 同步存在。
+
+### 74.2 M3 色彩、主题与原生栏位
+- `src/theme/m3Theme.ts` 从官方 scheme 派生 secondary/onSecondary/secondaryContainer/onSecondaryContainer/error/onError/errorContainer/onErrorContainer/outline，并补 scrim、inverse-on-surface、focus-ring、on-tertiary-container、on-mastery-container 等角色；`src/styles/index.css :root` 同步完整暗色默认值。原缺失 7 角色全部补齐，32 引用角色当前 CSS/主题定义 0 缺失。默认 `primary-container` 改为不透明 tonal（与运行时一致）；浅色 tertiary 加深到 `#805300` 保证小标签在暖纸上的对比。
+- 组件内 255 处 emerald/amber/red/rose 原始状态色改为 mastery/tertiary/error 及容器语义色；黑/白浮层改为 scrim/inverse-on-surface/surface token；剩余 border-white 为深色画幅/渐变的刻意描边，不是语义状态色泄漏。
+- 原生 `MainActivity.kt`（tracked，位于 ignored 生成目录但纳入提交）：`BuildConfig.DEBUG` 才启用 WebView 调试；`ThemeBridge` 暴露 `JingjingAndroidTheme.setDarkMode`，同步 `enableEdgeToEdge` light/dark 图标极性、status/navigationBarColor、decorView 与 content 背景。Tauri 在 onCreate 返回时不暴露 WebView，onPostResume 后以主线程 Handler 每 100ms 幂等重试（最多100次，onDestroy 取消），attach 成功后 `ThemeStore` 的 Android Tauri 前端每 80ms 重试同步（最多125次，最新 class 状态优先），解决冷启动“Web 已浅色、原生栏仍黑色”。
+- **Pad 真实证据**：最终 APK 安装到 407a2949，light 为真实 UI 点击“浅色外壳”。视角截图 `.tmp/pad-now.png`（诊断 Kotlin 构建与最终源码仅去日志差异）显示顶部像素 `(250,249,246)`、底部 `(248,247,244)`、侧栏背景 `(244,244,240)`；此前缺陷截图 `.tmp/pad-rc3-light.png` 顶部 `(19,19,20)` 作为复现。logcat 诊断版真实记录 `attachThemeBridge attached` 与 `applyNativeTheme dark=false`（进程21206），最终版删除诊断日志。浅色设置/暖纸 Hub 可读，正常深色可切回。未做所有组件逐屏对比度仪器认证，仅 token+关键 Hub/设置实机核验。
+
+### 74.3 排版、动效、无障碍与交互
+- `text-jj-9-5/10/10-5` 字阶统一提升到最小 11px，保留旧 utility 名避免全库改类；移除 `user-scalable=no/maximum-scale`，恢复双指缩放；取消全局 body `select-none`，由画布/按钮显式控制，自然文本可选。
+- 组件全部 53 处 `backdrop-blur*` 移除，Android WebView 不再为持久卡片/输入区/工具条合成背景模糊；全部 41 处 `transition-all` 改标准 `transition` 属性集。按钮过渡改用 `--motion-jj-fast/--ease-jj-spatial-*`，新增 M3 `--ease-jj-effects-*` 与 `.jj-state-layer` 工具类供后续状态层渐进使用。
+- 移除 `button:active` 全局缩放，改为 `.jj-press-scale` 显式 opt-in；避免整行列表/卡片被压缩造成低端触屏误触反馈。
+- `.jj-collapse-banner` 删除与 CSS transition 冲突的双重 grid keyframes；settings indicator 不再动画 width/height；移除被覆盖的泛化 `[role=dialog/menu/listbox]` 动画，Radix 表面显式 `data-slot` 作用域与 transform-origin；prefers-reduced-motion/冻结截图路径保持。
+- 细小图标 48dp 热区全量改造、所有 Bottom Sheet/Snackbar 状态层/Expressive 逐屏弹簧尚未全做；仅建立 tokens/工具并完成上述基础整改。浏览器 Playwright `.tmp/feedback-m3-theme.mjs` 在 1440×960 验证 24 角色浅/暗计算值、过渡属性非 all、前三类微型字阶最小值 11px、bridge 浅/暗调用，截图 `.tmp/m3-ui-light.png`、`.tmp/m3-ui-dark.png`（过渡 260ms 后颜色稳定）；首次只等两帧捕获到 120ms 颜色过渡中间态，不计为缺陷。
+
+### 74.4 性能、内存与数据可靠性
+- `kernel-runtime/src/lib.rs::AcademyRuntime.save_gate` + `documents.rs::set_document` 从 revision 检查到 spawn_blocking 落盘完成持有 `document` 写锁，串行化整份保存，消除“旧快照写盘后又覆盖新内存”的 TOCTOU；仍错误透传。Rust workspace 197 pass/0 fail/2 ignored/0 warnings。
+- `useAcademyStore` 挂 `pagehide` 和 `visibilitychange(hidden)` → `flushDocumentSaves()`，不留 40ms 合并窗口丢最后编辑；`documentSaveQueue` 增加可选有界自动重试（kernel 配置 maxRetries=2、80ms 指数退避，仍 latest-wins、只最终失败通知、调用者不 reject）。测试新增短暂失败二次重试恢复、持续失败恰好通知一次并可写后续快照；前端 `pnpm test` **55 passed / 0 failed**，`tsc --noEmit` 0。
+- `SettingsView` listen 异步完成加 disposed/迟到 unlisten/catch，修复关闭早于注册的永久监听泄漏。`contextmenu/useAppContextMenuController` 最后 1 处无 selector `useAcademyStore()` 改 `useShallow` 显式字段，仓库该反模式命中 0；移除了不需要的 `composerDraft` 订阅。
+- `package.json` 移除未使用 `fflate`，lockfile 同步。`MathMarkdown.renderKatex` 增加 512 项有界 FIFO 公式缓存，重复公式不重复 KaTeX 解析；流式整段 Markdown O(N²) 分段尚未重构。`pnpm build` 通过：主 JS 1,213,167 B（raw，较 rc2 因语义类/token 字符串增加约 2.9%）、主 CSS 194,396 B；后续需继续观察包预算。
+
+### 74.6 rc3 Android 最终产物与 Pad 状态
+- `release/鲸鲸大学堂_2.0.0-rc3_arm64.apk`，**56,133,574 B**，SHA-256 `1a295d71b84074dfaf0184d0f781118380cdb84bb998eb0b9e9ad3aa9057e3a8`；`release/SHA256SUMS-2.0.0-rc3.txt`。Android `versionName=2.0.0-rc3`, `versionCode=2002003`, arm64；最终从无日志源码重打，Pad 安装保留原数据。
+- 最终版冷启动仍为测试前保留的浅色外壳：`.tmp/pad-now.png` 顶部 `(250,249,246)`、底部 `(248,247,244)`，说明晚挂载 bridge 的 Kotlin Handler + JS 有限重试实机生效。随后通过真实设置 UI 切回用户原深色外壳并关闭对话框，`.tmp/pad-rc3-clean-dark.png` 顶部 `(19,19,20)`、底部 `(8,8,8)`、侧栏 `(12,12,13)`；最终 PID22281 前台、`FATAL EXCEPTION=0`、`webview_devtools_remote_*` socket=0、无 `JingjingTheme` 诊断日志、Gboard 默认。没有修改用户 notebook/源码以外的业务文档数据。
+
+### 74.5 未完成审计项（后续接手不要误报完成）
+- 仍有多处 `let _ = self.vault.save_notebook` 同步调用/吞错（materials/pin/sessions 与 set_document之外的路径）；`VaultStore` 三重写放大、config/telemetry 原子写、telemetry 轮转、undo 快照裁剪、PDF Base64 IPC 改造、Anthropic Prompt Caching、Android Keystore、全仓同步阻塞磁盘审计其余项均未在本轮宣称完成。
+- 无新 CI/Lint/Clippy 配置、无其他五大源码文件拆分、无全平台重打。本轮只产 Android rc3 arm64 并通过真机验证，其他平台 rc2 包仍保留但不得声称含 rc3 修复。
 
 ## 72. 2.0.0-rc1：发布候选性能、持久化与模块化（2026-12-20）
 

@@ -68,7 +68,7 @@ export const CanvasToolbar: React.FC<CanvasToolbarProps> = ({
   onActivateChartTool,
 }) => (
   <div className="no-print absolute top-2.5 left-2.5 right-2.5 z-20 flex flex-wrap items-center justify-between gap-1.5 pointer-events-none">
-    <div className="pointer-events-auto flex items-center gap-1 p-1 rounded-full bg-[var(--md-sys-color-surface-container-low)]/95 backdrop-blur-md border border-[var(--md-sys-color-outline-variant)] shadow-lg overflow-x-auto no-scrollbar max-w-full">
+    <div className="pointer-events-auto flex items-center gap-1 p-1 rounded-full bg-[var(--md-sys-color-surface-container-low)]/95 border border-[var(--md-sys-color-outline-variant)] shadow-lg overflow-x-auto no-scrollbar max-w-full">
       <button
         type="button"
         onClick={() => onAddTypedCard('note')}
@@ -152,7 +152,7 @@ export const CanvasToolbar: React.FC<CanvasToolbarProps> = ({
     </div>
 
     {/* Right: Search box + collapsed ⋯ tools menu (框选问 AI / 讲解语音 / 导出) */}
-    <div className="pointer-events-auto flex items-center gap-1 p-1 rounded-full bg-[var(--md-sys-color-surface-container-low)]/95 backdrop-blur-md border border-[var(--md-sys-color-outline-variant)] shadow-lg">
+    <div className="pointer-events-auto flex items-center gap-1 p-1 rounded-full bg-[var(--md-sys-color-surface-container-low)]/95 border border-[var(--md-sys-color-outline-variant)] shadow-lg">
       <div className="flex relative items-center">
         <Search className="w-3.5 h-3.5 absolute left-2.5 text-[var(--md-sys-color-on-surface-variant)]" />
         <input
@@ -160,7 +160,7 @@ export const CanvasToolbar: React.FC<CanvasToolbarProps> = ({
           value={searchQuery}
           onChange={(e) => onSearchQueryChange(e.target.value)}
           placeholder="搜索卡片..."
-          className="w-24 sm:w-28 focus:w-40 transition-all pl-8 pr-6 py-1 rounded-full text-xs bg-[var(--md-sys-color-surface-container)] outline-none"
+          className="w-24 sm:w-28 focus:w-40 transition pl-8 pr-6 py-1 rounded-full text-xs bg-[var(--md-sys-color-surface-container)] outline-none"
         />
         {searchQuery && (
           <button

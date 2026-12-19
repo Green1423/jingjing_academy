@@ -48,7 +48,7 @@ export const MindmapToolbar: React.FC<MindmapToolbarProps> = ({
 }) => (
   /* Top Studio Controls Bar */
   <div className="no-print absolute top-2.5 left-2.5 right-2.5 z-20 flex items-center justify-between gap-2 pointer-events-none">
-    <div className="pointer-events-auto flex items-center gap-1 p-1 rounded-full bg-[var(--md-sys-color-surface-container-low)]/95 backdrop-blur-md border border-[var(--md-sys-color-outline-variant)] shadow-lg overflow-x-auto no-scrollbar">
+    <div className="pointer-events-auto flex items-center gap-1 p-1 rounded-full bg-[var(--md-sys-color-surface-container-low)]/95 border border-[var(--md-sys-color-outline-variant)] shadow-lg overflow-x-auto no-scrollbar">
       {/* 3 Layout Directions */}
       {(
         [
@@ -127,7 +127,7 @@ export const MindmapToolbar: React.FC<MindmapToolbarProps> = ({
       </button>
     </div>
 
-    <div className="pointer-events-auto flex items-center gap-1 p-1 rounded-full bg-[var(--md-sys-color-surface-container-low)]/95 backdrop-blur-md border border-[var(--md-sys-color-outline-variant)] shadow-lg">
+    <div className="pointer-events-auto flex items-center gap-1 p-1 rounded-full bg-[var(--md-sys-color-surface-container-low)]/95 border border-[var(--md-sys-color-outline-variant)] shadow-lg">
       <div className="flex relative items-center">
         <Search className="w-3.5 h-3.5 absolute left-2.5 text-[var(--md-sys-color-on-surface-variant)]" />
         <input
@@ -135,7 +135,7 @@ export const MindmapToolbar: React.FC<MindmapToolbarProps> = ({
           value={searchQuery}
           onChange={(e) => onSearchQueryChange(e.target.value)}
           placeholder="搜节点..."
-          className="w-24 sm:w-28 focus:w-36 transition-all pl-7 pr-5 py-1 rounded-full text-xs bg-[var(--md-sys-color-surface-container)] outline-none"
+          className="w-24 sm:w-28 focus:w-36 transition pl-7 pr-5 py-1 rounded-full text-xs bg-[var(--md-sys-color-surface-container)] outline-none"
         />
         {searchQuery && (
           <button

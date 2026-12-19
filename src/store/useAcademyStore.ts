@@ -55,3 +55,14 @@ api.setSaveErrorListener((message) => {
   lastSaveFailureNoticeAt = now;
   useAcademyStore.getState().showToast(message);
 });
+
+// Do not lose the 40 ms coalescing window when the app is backgrounded or
+// closed. `flushDocumentSaves` writes only the newest pending snapshot.
+if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+  window.addEventListener('pagehide', () => {
+    void api.flushDocumentSaves();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') void api.flushDocumentSaves();
+  });
+}

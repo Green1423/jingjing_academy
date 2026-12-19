@@ -52,7 +52,7 @@ export function ConciergeThread({
       {/* Top Back-to-Home Bar — highlighted when scrolled to top to return to Hub & fold this session */}
       <div className="max-w-3xl mx-auto flex flex-col gap-3">
         <div
-          className={`flex items-center justify-between gap-3 px-4 py-2.5 rounded-2xl border transition-all ${
+          className={`flex items-center justify-between gap-3 px-4 py-2.5 rounded-2xl border transition ${
             isAtTop
               ? 'bg-[var(--md-sys-color-primary-container)]/45 border-[var(--md-sys-color-primary)]/45 shadow-md'
               : 'bg-[var(--md-sys-color-surface-container-low)] border-[var(--md-sys-color-outline-variant)]'
@@ -91,7 +91,7 @@ export function ConciergeThread({
                 key={m.id}
                 className={`px-3 py-1.5 rounded-xl text-jj-11-5 flex items-center gap-2 border ${
                   m.isError
-                    ? 'bg-red-500/10 border-red-500/30 text-red-300'
+                    ? 'bg-[var(--md-sys-color-error-container)] border-[var(--md-sys-color-error)]/30 text-[var(--md-sys-color-error)]'
                     : 'bg-[var(--md-sys-color-surface-container-low)] border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-on-surface-variant)]'
                 }`}
               >
@@ -224,7 +224,7 @@ export function ConciergeThread({
                       key={entry.entryKey}
                       className={`px-3 py-1.5 rounded-xl text-jj-11-5 flex items-center gap-2 border ${
                         entry.isError
-                          ? 'bg-red-500/10 border-red-500/30 text-red-300'
+                          ? 'bg-[var(--md-sys-color-error-container)] border-[var(--md-sys-color-error)]/30 text-[var(--md-sys-color-error)]'
                           : 'bg-[var(--md-sys-color-surface-container-low)] border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-on-surface-variant)]'
                       } ${entry.pending ? 'animate-pulse' : ''}`}
                     >

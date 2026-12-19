@@ -257,7 +257,7 @@ export const CompanionAvatar: React.FC<CompanionAvatarProps> = ({
         <div
           className={`mb-2 max-w-[min(360px,74vw)] md:max-w-[390px] px-3.5 md:px-4 py-2.5 md:py-3 rounded-2xl ${
             bubbleSide === 'right' ? 'rounded-bl-sm' : 'rounded-br-sm'
-          } bg-[var(--md-sys-color-surface-container-high)]/95 backdrop-blur-md border border-[var(--md-sys-color-outline-variant)] shadow-xl text-jj-12-5 md:text-jj-13 leading-relaxed text-[var(--md-sys-color-on-surface)] transition-all duration-300 ${
+          } bg-[var(--md-sys-color-surface-container-high)]/95 border border-[var(--md-sys-color-outline-variant)] shadow-xl text-jj-12-5 md:text-jj-13 leading-relaxed text-[var(--md-sys-color-on-surface)] transition duration-300 ${
             isThinking ? 'opacity-85 border-[var(--md-sys-color-primary)]/40' : 'opacity-100'
           }`}
         >
@@ -312,7 +312,7 @@ export const CompanionAvatar: React.FC<CompanionAvatarProps> = ({
         <button
           type="button"
           onClick={onOpenDrawer}
-          className="mb-3 px-3.5 py-2 rounded-full bg-[var(--md-sys-color-surface-container-high)]/95 backdrop-blur-md border border-[var(--md-sys-color-primary)]/35 shadow-lg flex items-center gap-2 text-xs font-medium text-[var(--md-sys-color-primary)] hover:bg-[var(--md-sys-color-surface-container-highest)] transition-colors"
+          className="mb-3 px-3.5 py-2 rounded-full bg-[var(--md-sys-color-surface-container-high)]/95 border border-[var(--md-sys-color-primary)]/35 shadow-lg flex items-center gap-2 text-xs font-medium text-[var(--md-sys-color-primary)] hover:bg-[var(--md-sys-color-surface-container-highest)] transition-colors"
         >
           <span className="tracking-wide">Thinking</span>
           <ThinkingDots className="scale-125" />

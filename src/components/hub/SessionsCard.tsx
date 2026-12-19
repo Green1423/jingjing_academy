@@ -63,7 +63,7 @@ export function SessionsCard({
                 key={sess.id}
                 data-ctx-session-id={sess.id}
                 onClick={() => onOpenSession(sess.id)}
-                className="group p-3 rounded-2xl bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] border border-transparent hover:border-[var(--md-sys-color-primary)]/35 cursor-pointer transition-all space-y-1.5"
+                className="group p-3 rounded-2xl bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] border border-transparent hover:border-[var(--md-sys-color-primary)]/35 cursor-pointer transition space-y-1.5"
               >
                 <div className="flex items-start justify-between gap-2">
                   {renamingSessionId === sess.id ? (
@@ -87,7 +87,7 @@ export function SessionsCard({
                       />
                       <button
                         type="submit"
-                        className="p-1 rounded-full text-emerald-400 hover:bg-emerald-500/15"
+                        className="p-1 rounded-full text-[var(--md-sys-color-mastery)] hover:bg-[var(--md-sys-color-mastery-container)]"
                         title="保存"
                       >
                         <Check className="w-3.5 h-3.5" />
@@ -106,7 +106,7 @@ export function SessionsCard({
                       <div className="flex items-center gap-1.5 min-w-0">
                         {isBgRunning && (
                           <span
-                            className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0"
+                            className="w-2 h-2 rounded-full bg-[var(--md-sys-color-mastery)] animate-pulse shrink-0"
                             title="正在后台运行中"
                           />
                         )}
@@ -121,7 +121,7 @@ export function SessionsCard({
                             e.stopPropagation();
                             onStartRename(sess);
                           }}
-                          className="p-1 rounded-full opacity-60 hover:opacity-100 hover:bg-[var(--md-sys-color-surface-container-highest)] transition-all"
+                          className="p-1 rounded-full opacity-60 hover:opacity-100 hover:bg-[var(--md-sys-color-surface-container-highest)] transition"
                           title="修改会话名称"
                         >
                           <Pencil className="w-3.5 h-3.5" />
@@ -132,7 +132,7 @@ export function SessionsCard({
                             e.stopPropagation();
                             onDeleteSession(sess.id);
                           }}
-                          className="p-1 rounded-full opacity-50 hover:opacity-100 hover:bg-red-500/15 hover:text-red-400 transition-all"
+                          className="p-1 rounded-full opacity-50 hover:opacity-100 hover:bg-[var(--md-sys-color-error-container)] hover:text-[var(--md-sys-color-error)] transition"
                           title="删除会话"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -151,8 +151,8 @@ export function SessionsCard({
                 <div className="flex items-center justify-between gap-2 pt-0.5 text-jj-10-5 text-[var(--md-sys-color-on-surface-variant)]">
                   <div className="flex items-center gap-1.5 flex-wrap">
                     {isBgRunning && (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 font-medium">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--md-sys-color-mastery-container)] text-[var(--md-sys-color-mastery)] font-medium">
+                        <span className="w-1.5 h-1.5 rounded-full bg-[var(--md-sys-color-mastery)] animate-pulse" />
                         <span>后台进行中</span>
                       </span>
                     )}

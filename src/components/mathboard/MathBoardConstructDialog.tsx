@@ -189,7 +189,7 @@ export const ConstructDialog: React.FC<{
 
   return (
     <div
-      className="no-print fixed inset-0 z-[70] bg-black/55 backdrop-blur-sm flex items-center justify-center p-3"
+      className="no-print fixed inset-0 z-[70] bg-[var(--md-sys-color-scrim)]/55 flex items-center justify-center p-3"
       data-testid="mb-construct-dialog"
       onClick={onClose}
       role="presentation"

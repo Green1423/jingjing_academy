@@ -179,7 +179,7 @@ export function FlipCardsView({
               key={c.id}
               data-ctx-flashcard-id={c.id}
               onClick={() => onSelectCard(idx)}
-              className={`p-3 rounded-2xl border cursor-pointer flex items-center justify-between gap-2 transition-all ${
+              className={`p-3 rounded-2xl border cursor-pointer flex items-center justify-between gap-2 transition ${
                 idx === flipIdx
                   ? 'border-[var(--md-sys-color-primary)] bg-[var(--md-sys-color-primary-container)]/30'
                   : 'border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] hover:bg-[var(--md-sys-color-surface-container)]'
@@ -204,7 +204,7 @@ export function FlipCardsView({
                   e.stopPropagation();
                   onDeleteCard(c.id);
                 }}
-                className="p-1 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:text-red-400 shrink-0"
+                className="p-1 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-error)] shrink-0"
               >
                 <Trash2 className="w-3.5 h-3.5" />
               </button>

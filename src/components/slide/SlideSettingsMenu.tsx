@@ -81,7 +81,7 @@ export const SlideSettingsMenu: React.FC<SlideSettingsMenuProps> = ({
         </button>
       </Popover.Trigger>
       <Popover.Portal>
-        <Popover.Content
+        <Popover.Content data-slot="popover-content"
           align="end"
           side="bottom"
           sideOffset={8}

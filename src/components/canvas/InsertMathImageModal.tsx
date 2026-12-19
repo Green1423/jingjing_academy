@@ -34,7 +34,7 @@ export const InsertMathImageModal: React.FC<InsertMathImageModalProps> = ({
   if (!open) return null;
   return (
     <div
-      className="no-print fixed inset-0 z-[85] flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm"
+      className="no-print fixed inset-0 z-[85] flex items-center justify-center bg-[var(--md-sys-color-scrim)]/55 p-4"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}

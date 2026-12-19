@@ -23,11 +23,11 @@ export const InkSteppedSlider: FC<InkSteppedSliderProps> = ({ values, current, u
             type="button"
             onClick={() => onPick(v)}
             className={`w-4 h-4 rounded-full flex items-center justify-center transition-transform ${
-              isCur ? 'scale-125 bg-amber-400 ring-2 ring-white' : active ? 'bg-amber-400/75' : 'bg-white/20'
+              isCur ? 'scale-125 bg-[var(--md-sys-color-tertiary)] ring-2 ring-white' : active ? 'bg-[var(--md-sys-color-tertiary)]/75' : 'bg-[var(--md-sys-color-surface-container-lowest)]/20'
             }`}
             title={`${v} ${unit}`}
           >
-            <span className="w-1.5 h-1.5 rounded-full bg-white/90" />
+            <span className="w-1.5 h-1.5 rounded-full bg-[var(--md-sys-color-surface-container-lowest)]/90" />
           </button>
         );
       })}

@@ -430,7 +430,7 @@ export const CreateResourceModal: React.FC = () => {
 
       <div
         onClick={handleClose}
-        className="no-print fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
+        className="no-print fixed inset-0 z-50 bg-[var(--md-sys-color-scrim)]/60 flex items-center justify-center p-3 sm:p-4"
       >
       <div
         ref={panelRef}
@@ -495,7 +495,7 @@ export const CreateResourceModal: React.FC = () => {
                   setPaperPattern('dot');
                   setTab('canvas');
                 }}
-                className="group space-y-2 rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] p-4 text-left transition-all hover:border-[var(--md-sys-color-primary)]/60 hover:bg-[var(--md-sys-color-surface-container-high)]"
+                className="group space-y-2 rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] p-4 text-left transition hover:border-[var(--md-sys-color-primary)]/60 hover:bg-[var(--md-sys-color-surface-container-high)]"
               >
                 <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]">
                   <LayoutGrid className="h-5 w-5" aria-hidden="true" />
@@ -507,7 +507,7 @@ export const CreateResourceModal: React.FC = () => {
                 type="button"
                 data-testid="create-mindmap-tile"
                 onClick={() => setTab('mindmap')}
-                className="group space-y-2 rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] p-4 text-left transition-all hover:border-[var(--md-sys-color-primary)]/60 hover:bg-[var(--md-sys-color-surface-container-high)]"
+                className="group space-y-2 rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] p-4 text-left transition hover:border-[var(--md-sys-color-primary)]/60 hover:bg-[var(--md-sys-color-surface-container-high)]"
               >
                 <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-tertiary)]">
                   <GitFork className="h-5 w-5" aria-hidden="true" />
@@ -519,7 +519,7 @@ export const CreateResourceModal: React.FC = () => {
                 type="button"
                 data-testid="create-note-tile"
                 onClick={() => setTab('note')}
-                className="group space-y-2 rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] p-4 text-left transition-all hover:border-[var(--md-sys-color-primary)]/60 hover:bg-[var(--md-sys-color-surface-container-high)]"
+                className="group space-y-2 rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] p-4 text-left transition hover:border-[var(--md-sys-color-primary)]/60 hover:bg-[var(--md-sys-color-surface-container-high)]"
               >
                 <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]">
                   <NotebookPen className="h-5 w-5" aria-hidden="true" />
@@ -534,7 +534,7 @@ export const CreateResourceModal: React.FC = () => {
                 type="button"
                 data-testid="create-mathboard-tile"
                 onClick={() => setTab('math')}
-                className="group space-y-2 rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] p-4 text-left transition-all hover:border-[var(--md-sys-color-primary)]/60 hover:bg-[var(--md-sys-color-surface-container-high)]"
+                className="group space-y-2 rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] p-4 text-left transition hover:border-[var(--md-sys-color-primary)]/60 hover:bg-[var(--md-sys-color-surface-container-high)]"
               >
                 <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]">
                   <DraftingCompass className="h-5 w-5" aria-hidden="true" />
@@ -548,7 +548,7 @@ export const CreateResourceModal: React.FC = () => {
                     type="button"
                     onClick={() => setTab('import')}
                     data-testid="create-import-tile"
-                    className="group space-y-2 rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] p-4 text-left transition-all hover:border-[var(--md-sys-color-primary)]/60 hover:bg-[var(--md-sys-color-surface-container-high)]"
+                    className="group space-y-2 rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] p-4 text-left transition hover:border-[var(--md-sys-color-primary)]/60 hover:bg-[var(--md-sys-color-surface-container-high)]"
                   >
                     <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-primary)]">
                       <FileUp className="h-5 w-5" aria-hidden="true" />
@@ -559,7 +559,7 @@ export const CreateResourceModal: React.FC = () => {
                     type="button"
                     onClick={() => setTab('photo')}
                     data-testid="create-photo-tile"
-                    className="group space-y-2 rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] p-4 text-left transition-all hover:border-[var(--md-sys-color-primary)]/60 hover:bg-[var(--md-sys-color-surface-container-high)]"
+                    className="group space-y-2 rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] p-4 text-left transition hover:border-[var(--md-sys-color-primary)]/60 hover:bg-[var(--md-sys-color-surface-container-high)]"
                   >
                     <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-tertiary)]">
                       <Camera className="h-5 w-5" aria-hidden="true" />
@@ -627,7 +627,7 @@ export const CreateResourceModal: React.FC = () => {
                         key={p.id}
                         type="button"
                         onClick={() => setPaperPattern(p.id)}
-                        className={`p-2.5 rounded-2xl border flex flex-col items-center gap-1.5 transition-all ${
+                        className={`p-2.5 rounded-2xl border flex flex-col items-center gap-1.5 transition ${
                           paperPattern === p.id
                             ? 'border-[var(--md-sys-color-primary)] bg-[var(--md-sys-color-primary-container)]/30'
                             : 'border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)]'
@@ -753,13 +753,13 @@ export const CreateResourceModal: React.FC = () => {
             <div className="space-y-4">
               {/* Camera / Gallery action row */}
               {cameraActive ? (
-                <div className="relative rounded-2xl overflow-hidden bg-black border border-[var(--md-sys-color-outline-variant)]">
+                <div className="relative rounded-2xl overflow-hidden bg-[var(--md-sys-color-scrim)] border border-[var(--md-sys-color-outline-variant)]">
                   <video ref={videoRef} autoPlay playsInline muted className="w-full max-h-64 object-cover" />
                   <div className="absolute bottom-3 inset-x-0 flex items-center justify-center gap-3">
                     <button
                       type="button"
                       onClick={() => void captureLiveFrame()}
-                      className="px-5 py-2 rounded-full text-xs font-semibold bg-white text-black shadow-xl hover:opacity-90 inline-flex items-center gap-1.5"
+                      className="px-5 py-2 rounded-full text-xs font-semibold bg-[var(--md-sys-color-surface-container-lowest)] text-[var(--md-sys-color-on-surface)] shadow-xl hover:opacity-90 inline-flex items-center gap-1.5"
                     >
                       <Camera className="w-4 h-4" />
                       <span>快门拍照</span>
@@ -767,7 +767,7 @@ export const CreateResourceModal: React.FC = () => {
                     <button
                       type="button"
                       onClick={stopCamera}
-                      className="px-3.5 py-2 rounded-full text-xs bg-black/65 text-white border border-white/25"
+                      className="px-3.5 py-2 rounded-full text-xs bg-[var(--md-sys-color-scrim)]/65 text-[var(--md-sys-color-inverse-on-surface)] border border-white/25"
                     >
                       取消取景
                     </button>
@@ -803,7 +803,7 @@ export const CreateResourceModal: React.FC = () => {
               )}
 
               {cameraError && (
-                <div className="text-jj-11-5 text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-xl px-3 py-2">
+                <div className="text-jj-11-5 text-[var(--md-sys-color-tertiary)] bg-[var(--md-sys-color-tertiary-container)] border border-[var(--md-sys-color-tertiary)]/30 rounded-xl px-3 py-2">
                   {cameraError}
                 </div>
               )}
@@ -814,13 +814,13 @@ export const CreateResourceModal: React.FC = () => {
                   {photos.map((p, idx) => (
                     <div
                       key={`${p.name}-${idx}`}
-                      className="relative group rounded-xl overflow-hidden border border-[var(--md-sys-color-outline-variant)] bg-black/25 aspect-[4/3]"
+                      className="relative group rounded-xl overflow-hidden border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-scrim)]/25 aspect-[4/3]"
                     >
                       <img src={p.dataUrl} alt={p.name} className="w-full h-full object-cover" />
                       <button
                         type="button"
                         onClick={() => setPhotos((prev) => prev.filter((_, i) => i !== idx))}
-                        className="absolute top-1.5 right-1.5 p-1 rounded-full bg-black/70 text-white hover:bg-red-500 transition-colors"
+                        className="absolute top-1.5 right-1.5 p-1 rounded-full bg-[var(--md-sys-color-scrim)]/70 text-[var(--md-sys-color-inverse-on-surface)] hover:bg-[var(--md-sys-color-error-container)] transition-colors"
                         title="移除此照片"
                       >
                         <Trash2 className="w-3 h-3" />

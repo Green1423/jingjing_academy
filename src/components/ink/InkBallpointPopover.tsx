@@ -31,7 +31,7 @@ export const InkBallpointPopover: FC<InkBallpointPopoverProps> = ({ config, onCh
       </button>
     </Popover.Trigger>
     <Popover.Portal>
-      <Popover.Content
+      <Popover.Content data-slot="popover-content"
         side="bottom"
         align="start"
         sideOffset={8}
@@ -79,7 +79,7 @@ export const InkBallpointPopover: FC<InkBallpointPopoverProps> = ({ config, onCh
                 ballpoint: { ...config.ballpoint, opacity: Number(e.target.value) / 100 },
               })
             }
-            className="w-full accent-amber-400"
+            className="w-full accent-[var(--md-sys-color-tertiary)]"
           />
         </div>
         <div className="space-y-1">
@@ -98,7 +98,7 @@ export const InkBallpointPopover: FC<InkBallpointPopoverProps> = ({ config, onCh
                 }
                 style={{ backgroundColor: hex }}
                 className={`w-6 h-6 rounded-full border border-white/25 ${
-                  config.ballpoint.color === hex ? 'ring-2 ring-amber-400 scale-110' : ''
+                  config.ballpoint.color === hex ? 'ring-2 ring-[var(--md-sys-color-tertiary)] scale-110' : ''
                 }`}
               />
             ))}

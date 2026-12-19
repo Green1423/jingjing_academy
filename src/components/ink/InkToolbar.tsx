@@ -53,7 +53,7 @@ export const InkAnnotationToolbar: FC<InkToolbarProps> = ({
   const pointerActive = config.activeTool === 'pointer' && !chartToolActive;
 
   return (
-    <div className="inline-flex items-center gap-1 p-1 rounded-full bg-[var(--md-sys-color-surface-container-low)]/95 backdrop-blur-md border border-[var(--md-sys-color-outline-variant)] shadow-lg text-xs">
+    <div className="inline-flex items-center gap-1 p-1 rounded-full bg-[var(--md-sys-color-surface-container-low)]/95 border border-[var(--md-sys-color-outline-variant)] shadow-lg text-xs">
       {/* Pointer / Select Mode */}
       <button
         type="button"

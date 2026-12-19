@@ -229,7 +229,7 @@ export const StageMarqueeOverlay: React.FC<StageMarqueeOverlayProps> = ({
 
           <div className="p-3 space-y-2.5">
             {pendingAsk.snapshotDataUrl && (
-              <div className="rounded-xl overflow-hidden border border-[var(--md-sys-color-outline-variant)] bg-black/20">
+              <div className="rounded-xl overflow-hidden border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-scrim)]/20">
                 <img
                   src={pendingAsk.snapshotDataUrl}
                   alt="框选截图预览"
@@ -255,7 +255,7 @@ export const StageMarqueeOverlay: React.FC<StageMarqueeOverlayProps> = ({
                 disabled={transcribing}
                 className={`p-2 rounded-full transition-colors ${
                   recording
-                    ? 'bg-red-500/25 text-red-300 animate-pulse'
+                    ? 'bg-[var(--md-sys-color-error-container)] text-[var(--md-sys-color-error)] animate-pulse'
                     : 'bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-primary)]'
                 }`}
                 title={recording ? '点击停止录音转写' : '语音提问 (ASR)'}

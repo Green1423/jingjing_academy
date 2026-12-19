@@ -132,7 +132,7 @@ export const StudyConciergeCard: React.FC<StudyConciergeCardProps> = ({ onSelect
                 openConciergeSession(cs.id);
                 onSelectSession?.();
               }}
-              className={`group p-2.5 rounded-2xl border cursor-pointer transition-all space-y-1 ${
+              className={`group p-2.5 rounded-2xl border cursor-pointer transition space-y-1 ${
                 isActive
                   ? 'bg-[var(--md-sys-color-primary-container)]/35 border-[var(--md-sys-color-primary)]/55'
                   : 'bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] border-transparent hover:border-[var(--md-sys-color-outline-variant)]'
@@ -152,7 +152,7 @@ export const StudyConciergeCard: React.FC<StudyConciergeCardProps> = ({ onSelect
                   </span>
                   {isCsRunning && (
                     <span
-                      className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0"
+                      className="w-1.5 h-1.5 rounded-full bg-[var(--md-sys-color-mastery)] animate-pulse shrink-0"
                       title="正在后台运行中"
                     />
                   )}

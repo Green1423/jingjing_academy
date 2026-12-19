@@ -27,8 +27,8 @@ export function AddSourceDialog({ sourceImport }: AddSourceDialogProps) {
   return (
     <Dialog.Root open={sourceModalOpen} onOpenChange={setSourceModalOpen}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 bg-black/55 backdrop-blur-xs z-50" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[min(480px,94vw)] rounded-3xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] shadow-2xl p-5 space-y-4">
+        <Dialog.Overlay className="fixed inset-0 bg-[var(--md-sys-color-scrim)]/55 z-50" />
+        <Dialog.Content data-slot="dialog-content" className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[min(480px,94vw)] rounded-3xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] shadow-2xl p-5 space-y-4">
           <div className="flex items-center justify-between">
             <Dialog.Title className="text-sm font-semibold">添加学习资料</Dialog.Title>
             <button

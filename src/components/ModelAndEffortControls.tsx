@@ -66,7 +66,7 @@ export const ModelPickerPopover: React.FC<PickerProps> = ({
         <div className="px-2.5 pt-1.5 pb-1 flex items-center justify-between gap-2 text-jj-11 font-medium text-[var(--md-sys-color-on-surface-variant)]">
           <span className="truncate">{header}</span>
           {isLive && (
-            <span className="px-1.5 py-0.2 rounded text-jj-9-5 font-mono bg-emerald-500/15 text-emerald-400 shrink-0">
+            <span className="px-1.5 py-0.2 rounded text-jj-9-5 font-mono bg-[var(--md-sys-color-mastery-container)] text-[var(--md-sys-color-mastery)] shrink-0">
               API
             </span>
           )}
@@ -120,7 +120,7 @@ export const ModelPickerPopover: React.FC<PickerProps> = ({
         </button>
       </Popover.Trigger>
       <Popover.Portal>
-        <Popover.Content
+        <Popover.Content data-slot="popover-content"
           side={side}
           align="end"
           sideOffset={8}
@@ -188,7 +188,7 @@ export const EffortPickerPopover: React.FC<PickerProps> = ({
         </button>
       </Popover.Trigger>
       <Popover.Portal>
-        <Popover.Content
+        <Popover.Content data-slot="popover-content"
           side={side}
           align="end"
           sideOffset={8}

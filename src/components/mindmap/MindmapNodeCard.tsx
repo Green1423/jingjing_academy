@@ -42,13 +42,13 @@ export const MindmapNodeCard: React.FC<NodeProps<Node<MmNodeData>>> = ({ data })
       data-ctx-mm-node-id={node.id}
       onClick={() => onSelect(node.id)}
       onContextMenu={() => onSelect(node.id)}
-      className={`group relative px-4 py-3 rounded-2xl border transition-all cursor-pointer min-w-[205px] max-w-[330px] ${
+      className={`group relative px-4 py-3 rounded-2xl border transition cursor-pointer min-w-[205px] max-w-[330px] ${
         isRoot
           ? 'bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] border-transparent shadow-lg font-semibold'
           : 'bg-[var(--md-sys-color-surface-container)] text-[var(--md-sys-color-on-surface)] border-[var(--md-sys-color-outline-variant)] shadow-md'
       } ${
         isSearchMatch
-          ? `ring-2 ring-amber-400 ${SHADOW_CLASSES.mindmapSearch}`
+          ? `ring-2 ring-[var(--md-sys-color-tertiary)] ${SHADOW_CLASSES.mindmapSearch}`
           : isFocused
             ? `ring-2 ring-[var(--md-sys-color-primary)] ${SHADOW_CLASSES.mindmapFocus}`
             : selected

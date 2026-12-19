@@ -41,7 +41,7 @@ export const AskUserCard: React.FC<AskUserCardProps> = ({ variant }) => {
         onPointerDown={(e) => e.stopPropagation()}
         className={
           variant === 'floating'
-            ? 'w-[min(320px,78vw)] p-3 rounded-2xl bg-[var(--md-sys-color-surface-container-low)]/98 backdrop-blur-md border border-[var(--md-sys-color-tertiary)]/55 shadow-2xl space-y-2 text-xs'
+            ? 'w-[min(320px,78vw)] p-3 rounded-2xl bg-[var(--md-sys-color-surface-container-low)]/98 border border-[var(--md-sys-color-tertiary)]/55 shadow-2xl space-y-2 text-xs'
             : 'rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-tertiary)]/50 p-3.5 shadow-xl space-y-2 text-xs'
         }
       >
@@ -143,7 +143,7 @@ export const AskUserCard: React.FC<AskUserCardProps> = ({ variant }) => {
       onPointerDown={(e) => e.stopPropagation()}
       className={
         variant === 'floating'
-          ? 'w-[min(340px,80vw)] p-3.5 rounded-2xl bg-[var(--md-sys-color-surface-container-low)]/98 backdrop-blur-md border border-[var(--md-sys-color-primary)]/45 shadow-2xl space-y-2.5 text-xs'
+          ? 'w-[min(340px,80vw)] p-3.5 rounded-2xl bg-[var(--md-sys-color-surface-container-low)]/98 border border-[var(--md-sys-color-primary)]/45 shadow-2xl space-y-2.5 text-xs'
           : 'rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-primary)]/40 p-4 shadow-xl space-y-3 text-xs'
       }
     >
@@ -184,7 +184,7 @@ export const AskUserCard: React.FC<AskUserCardProps> = ({ variant }) => {
                 key={`${opt.label}-${idx}`}
                 type="button"
                 onClick={() => toggleOption(opt.label)}
-                className={`w-full text-left px-3 py-2 rounded-xl border transition-all flex items-start gap-2 ${
+                className={`w-full text-left px-3 py-2 rounded-xl border transition flex items-start gap-2 ${
                   active
                     ? 'border-[var(--md-sys-color-primary)] bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] font-medium'
                     : 'border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] hover:border-[var(--md-sys-color-primary)]/60 hover:bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)]'

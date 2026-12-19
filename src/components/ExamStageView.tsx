@@ -282,14 +282,14 @@ export const ExamStageView: React.FC<{ paperId: string }> = ({ paperId }) => {
             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] text-xs font-mono">
               <Clock
                 className={`w-3.5 h-3.5 ${
-                  remainingSecs < 180 ? 'text-red-400 animate-pulse' : 'text-[var(--md-sys-color-tertiary)]'
+                  remainingSecs < 180 ? 'text-[var(--md-sys-color-error)] animate-pulse' : 'text-[var(--md-sys-color-tertiary)]'
                 }`}
               />
               <span>{formatTimer(remainingSecs)}</span>
               <button
                 type="button"
                 onClick={() => setTimerRunning((v) => !v)}
-                className="p-0.5 rounded hover:bg-white/10"
+                className="p-0.5 rounded hover:bg-[var(--md-sys-color-surface-container-lowest)]/10"
                 title={timerRunning ? '暂停计时' : '继续计时'}
               >
                 {timerRunning ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
@@ -351,7 +351,7 @@ export const ExamStageView: React.FC<{ paperId: string }> = ({ paperId }) => {
                 </span>
               </div>
               {hasPendingSubjective && (
-                <div className="text-jj-10-5 text-amber-300">
+                <div className="text-jj-10-5 text-[var(--md-sys-color-tertiary)]">
                   含待批改主观题，点击右上角「AI 批改」完成终评
                 </div>
               )}
@@ -404,13 +404,13 @@ export const ExamStageView: React.FC<{ paperId: string }> = ({ paperId }) => {
                   data-ctx-exam-question-id={q.id}
                   data-ctx-exam-question-paper-id={paper.id}
                   onClick={() => setActiveIdx(idx)}
-                  className={`relative h-9 rounded-xl text-xs font-mono font-medium border transition-all ${
+                  className={`relative h-9 rounded-xl text-xs font-mono font-medium border transition ${
                     isCurrent
                       ? 'ring-2 ring-[var(--md-sys-color-primary)] border-[var(--md-sys-color-primary)] bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]'
                       : isFull
-                        ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                        ? 'bg-[var(--md-sys-color-mastery-container)] border-[var(--md-sys-color-mastery)]/40 text-[var(--md-sys-color-mastery)]'
                         : isWrong
-                          ? 'bg-red-500/15 border-red-500/40 text-red-300'
+                          ? 'bg-[var(--md-sys-color-error-container)] border-[var(--md-sys-color-error)]/40 text-[var(--md-sys-color-error)]'
                           : isAnswered
                             ? 'bg-[var(--md-sys-color-surface-container-high)] border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-on-surface)]'
                             : 'bg-[var(--md-sys-color-surface-container)] border-transparent text-[var(--md-sys-color-on-surface-variant)] hover:border-[var(--md-sys-color-outline-variant)]'
@@ -418,7 +418,7 @@ export const ExamStageView: React.FC<{ paperId: string }> = ({ paperId }) => {
                 >
                   {idx + 1}
                   {q.flagged && (
-                    <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-amber-400" />
+                    <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-[var(--md-sys-color-tertiary)]" />
                   )}
                 </button>
               );
@@ -457,7 +457,7 @@ export const ExamStageView: React.FC<{ paperId: string }> = ({ paperId }) => {
                   onClick={() => handleToggleFlag(currentQuestion.id)}
                   className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs border transition-colors ${
                     currentQuestion.flagged
-                      ? 'bg-amber-500/20 border-amber-400/50 text-amber-300'
+                      ? 'bg-[var(--md-sys-color-tertiary-container)] border-[var(--md-sys-color-tertiary)]/50 text-[var(--md-sys-color-tertiary)]'
                       : 'border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)]'
                   }`}
                 >
@@ -494,11 +494,11 @@ export const ExamStageView: React.FC<{ paperId: string }> = ({ paperId }) => {
                         type="button"
                         disabled={paper.submitted}
                         onClick={() => handleSelectSingle(currentQuestion, key)}
-                        className={`w-full text-left px-4 py-3.5 rounded-2xl border transition-all flex items-start gap-3 ${
+                        className={`w-full text-left px-4 py-3.5 rounded-2xl border transition flex items-start gap-3 ${
                           paper.submitted && isCorrectOpt
-                            ? 'border-emerald-500/60 bg-emerald-500/12 text-[var(--md-sys-color-on-surface)]'
+                            ? 'border-[var(--md-sys-color-mastery)]/60 bg-[var(--md-sys-color-mastery-container)] text-[var(--md-sys-color-on-surface)]'
                             : paper.submitted && selected && !isCorrectOpt
-                              ? 'border-red-500/60 bg-red-500/12 text-[var(--md-sys-color-on-surface)]'
+                              ? 'border-[var(--md-sys-color-error)]/60 bg-[var(--md-sys-color-error-container)] text-[var(--md-sys-color-on-surface)]'
                               : selected
                                 ? 'border-[var(--md-sys-color-primary)] bg-[var(--md-sys-color-primary-container)]/50 text-[var(--md-sys-color-on-surface)] font-medium'
                                 : 'border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] hover:bg-[var(--md-sys-color-surface-container)] hover:border-[var(--md-sys-color-primary)]/45'
@@ -545,11 +545,11 @@ export const ExamStageView: React.FC<{ paperId: string }> = ({ paperId }) => {
                         type="button"
                         disabled={paper.submitted}
                         onClick={() => handleToggleMulti(currentQuestion, key)}
-                        className={`w-full text-left px-4 py-3.5 rounded-2xl border transition-all flex items-start gap-3 ${
+                        className={`w-full text-left px-4 py-3.5 rounded-2xl border transition flex items-start gap-3 ${
                           paper.submitted && isCorrectOpt
-                            ? 'border-emerald-500/60 bg-emerald-500/12'
+                            ? 'border-[var(--md-sys-color-mastery)]/60 bg-[var(--md-sys-color-mastery-container)]'
                             : paper.submitted && selected && !isCorrectOpt
-                              ? 'border-red-500/60 bg-red-500/12'
+                              ? 'border-[var(--md-sys-color-error)]/60 bg-[var(--md-sys-color-error-container)]'
                               : selected
                                 ? 'border-[var(--md-sys-color-primary)] bg-[var(--md-sys-color-primary-container)]/50 font-medium'
                                 : 'border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] hover:bg-[var(--md-sys-color-surface-container)]'
@@ -603,20 +603,20 @@ export const ExamStageView: React.FC<{ paperId: string }> = ({ paperId }) => {
                     <div className="flex items-center gap-2 text-sm font-semibold">
                       {currentQuestion.earnedPoints == null ? (
                         <>
-                          <HelpCircle className="w-4 h-4 text-amber-400" />
-                          <span className="text-amber-300">待 AI 批改主观题</span>
+                          <HelpCircle className="w-4 h-4 text-[var(--md-sys-color-tertiary)]" />
+                          <span className="text-[var(--md-sys-color-tertiary)]">待 AI 批改主观题</span>
                         </>
                       ) : currentQuestion.earnedPoints >= currentQuestion.points ? (
                         <>
-                          <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                          <span className="text-emerald-300">
+                          <CheckCircle2 className="w-4 h-4 text-[var(--md-sys-color-mastery)]" />
+                          <span className="text-[var(--md-sys-color-mastery)]">
                             回答正确 (+{currentQuestion.earnedPoints} 分)
                           </span>
                         </>
                       ) : (
                         <>
-                          <XCircle className="w-4 h-4 text-red-400" />
-                          <span className="text-red-300">
+                          <XCircle className="w-4 h-4 text-[var(--md-sys-color-error)]" />
+                          <span className="text-[var(--md-sys-color-error)]">
                             得分 {currentQuestion.earnedPoints} / {currentQuestion.points}
                           </span>
                         </>

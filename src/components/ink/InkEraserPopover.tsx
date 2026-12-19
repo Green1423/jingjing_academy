@@ -23,7 +23,7 @@ export const InkEraserPopover: FC<InkEraserPopoverProps> = ({
         onClick={() => onChange({ ...config, activeTool: 'eraser' })}
         className={`p-1.5 rounded-full transition-colors ${
           config.activeTool === 'eraser'
-            ? 'bg-red-500/20 text-red-300'
+            ? 'bg-[var(--md-sys-color-error-container)] text-[var(--md-sys-color-error)]'
             : 'text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]'
         }`}
         title="橡皮擦（笔画擦除 / 精细擦除 / 全部擦除）"
@@ -32,7 +32,7 @@ export const InkEraserPopover: FC<InkEraserPopoverProps> = ({
       </button>
     </Popover.Trigger>
     <Popover.Portal>
-      <Popover.Content
+      <Popover.Content data-slot="popover-content"
         side="bottom"
         align="start"
         sideOffset={8}
@@ -51,7 +51,7 @@ export const InkEraserPopover: FC<InkEraserPopoverProps> = ({
             }
             className={`py-1.5 rounded-xl text-jj-11 font-medium ${
               config.eraser.mode === 'stroke'
-                ? 'bg-amber-400/25 text-amber-300 ring-1 ring-amber-400/60'
+                ? 'bg-[var(--md-sys-color-tertiary)]/25 text-[var(--md-sys-color-tertiary)] ring-1 ring-[var(--md-sys-color-tertiary)]/60'
                 : 'bg-[var(--md-sys-color-surface-container)]'
             }`}
           >
@@ -68,7 +68,7 @@ export const InkEraserPopover: FC<InkEraserPopoverProps> = ({
             }
             className={`py-1.5 rounded-xl text-jj-11 font-medium ${
               config.eraser.mode === 'precision'
-                ? 'bg-amber-400/25 text-amber-300 ring-1 ring-amber-400/60'
+                ? 'bg-[var(--md-sys-color-tertiary)]/25 text-[var(--md-sys-color-tertiary)] ring-1 ring-[var(--md-sys-color-tertiary)]/60'
                 : 'bg-[var(--md-sys-color-surface-container)]'
             }`}
           >
@@ -78,7 +78,7 @@ export const InkEraserPopover: FC<InkEraserPopoverProps> = ({
             type="button"
             disabled={strokeCount === 0}
             onClick={onClearAll}
-            className="py-1.5 rounded-xl text-jj-11 font-medium bg-red-500/15 text-red-300 hover:bg-red-500/25 disabled:opacity-35 inline-flex items-center justify-center gap-0.5"
+            className="py-1.5 rounded-xl text-jj-11 font-medium bg-[var(--md-sys-color-error-container)] text-[var(--md-sys-color-error)] hover:bg-[var(--md-sys-color-error-container)] disabled:opacity-35 inline-flex items-center justify-center gap-0.5"
           >
             <Trash2 className="w-3 h-3" />
             <span>全擦</span>

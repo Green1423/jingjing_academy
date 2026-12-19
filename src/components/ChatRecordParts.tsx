@@ -52,7 +52,7 @@ export const ChatToolRow: React.FC<{
   <div
     className={`px-3 py-1.5 rounded-xl text-jj-11-5 flex items-center gap-2 border ${
       isError
-        ? 'bg-red-500/10 border-red-500/30 text-red-300'
+        ? 'bg-[var(--md-sys-color-error-container)] border-[var(--md-sys-color-error)]/30 text-[var(--md-sys-color-error)]'
         : 'bg-[var(--md-sys-color-surface-container)] border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-on-surface-variant)]'
     } ${pending ? 'animate-pulse' : ''}`}
   >

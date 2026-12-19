@@ -354,14 +354,14 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
             {/* Compact orbit hint + zoom readout (bottom-left on narrow screens). */}
             <div className="pointer-events-none absolute left-2 top-2 z-10 flex max-w-[calc(100%-1rem)] flex-wrap items-center gap-1.5">
               <span
-                className="inline-flex items-center gap-1.5 rounded-full border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)]/92 px-2.5 py-1 text-jj-11 text-[var(--md-sys-color-on-surface-variant)] shadow-sm backdrop-blur-md"
+                className="inline-flex items-center gap-1.5 rounded-full border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)]/92 px-2.5 py-1 text-jj-11 text-[var(--md-sys-color-on-surface-variant)] shadow-sm"
                 data-testid="mb3d-orbit-hint"
               >
                 <Move3d className="h-3 w-3 shrink-0 text-[var(--md-sys-color-primary)]" />
                 拖动旋转 · 滚轮缩放
               </span>
               <span
-                className="hidden items-center rounded-full border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)]/92 px-2 py-1 text-jj-10 tabular-nums text-[var(--md-sys-color-on-surface-variant)] shadow-sm backdrop-blur-md sm:inline-flex"
+                className="hidden items-center rounded-full border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)]/92 px-2 py-1 text-jj-10 tabular-nums text-[var(--md-sys-color-on-surface-variant)] shadow-sm sm:inline-flex"
                 data-testid="mb3d-zoom-readout"
               >
                 缩放 {zoomPercent}%
@@ -370,7 +370,7 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
 
             {/* 3D-only view controls: compact overlay cluster instead of a second app bar. */}
             <div
-              className="absolute right-2 top-2 z-20 flex items-center gap-0.5 rounded-full border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)]/92 p-1 shadow-sm backdrop-blur-md"
+              className="absolute right-2 top-2 z-20 flex items-center gap-0.5 rounded-full border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)]/92 p-1 shadow-sm"
               role="toolbar"
               aria-label="3D 视图控制"
               data-testid="mb3d-view-controls"
@@ -403,7 +403,7 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
 
             {isEmpty && (
               <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center p-4" data-testid="mb3d-empty">
-                <div className="pointer-events-auto w-full max-w-sm space-y-3 rounded-3xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)]/95 p-5 text-center shadow-xl backdrop-blur-md">
+                <div className="pointer-events-auto w-full max-w-sm space-y-3 rounded-3xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)]/95 p-5 text-center shadow-xl">
                   <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]">
                     <Boxes className="h-6 w-6" />
                   </div>

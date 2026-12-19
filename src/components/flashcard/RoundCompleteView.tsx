@@ -53,7 +53,7 @@ export function RoundCompleteView({
           className="w-24 h-24 object-contain animate-companion-float drop-shadow-xl"
           draggable={false}
         />
-        <span className="mt-1 inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
+        <span className="mt-1 inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-[var(--md-sys-color-mastery-container)] text-[var(--md-sys-color-mastery)] border border-[var(--md-sys-color-mastery)]/40">
           <PartyPopper className="w-3.5 h-3.5" />
           <span>Congratulations!</span>
         </span>
@@ -79,13 +79,13 @@ export function RoundCompleteView({
         </div>
         <div className="p-3.5 rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)]">
           <div className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">斩词秒过</div>
-          <div className="text-xl font-bold text-emerald-400 mt-0.5 tabular-nums">
+          <div className="text-xl font-bold text-[var(--md-sys-color-mastery)] mt-0.5 tabular-nums">
             {shownSlashed} 词
           </div>
         </div>
         <div className="p-3.5 rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)]">
           <div className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">错词攻克</div>
-          <div className="text-xl font-bold text-amber-400 mt-0.5 tabular-nums">
+          <div className="text-xl font-bold text-[var(--md-sys-color-tertiary)] mt-0.5 tabular-nums">
             {shownMissed} 词
           </div>
         </div>

@@ -55,19 +55,19 @@ const PERMISSION_PRESETS: {
     id: 'read-only-safe',
     label: '只读自动放行',
     desc: '工作区内被判定为只读的命令自动放行；其余命令逐次确认，高危命令强制确认',
-    icon: <Shield className="w-3.5 h-3.5 text-emerald-400 shrink-0" />,
+    icon: <Shield className="w-3.5 h-3.5 text-[var(--md-sys-color-mastery)] shrink-0" />,
   },
   {
     id: 'full-access',
     label: '宽松放行',
     desc: '常规与网络命令自动放行；高危破坏性命令仍强制逐次确认',
-    icon: <ShieldAlert className="w-3.5 h-3.5 text-amber-400 shrink-0" />,
+    icon: <ShieldAlert className="w-3.5 h-3.5 text-[var(--md-sys-color-tertiary)] shrink-0" />,
   },
   {
     id: 'strict-silent',
     label: '静默拒绝',
     desc: '需审批的命令一律自动拒绝且不弹窗；只读判定仍可能放行，并非只读沙箱',
-    icon: <ShieldOff className="w-3.5 h-3.5 text-red-400 shrink-0" />,
+    icon: <ShieldOff className="w-3.5 h-3.5 text-[var(--md-sys-color-error)] shrink-0" />,
   },
 ];
 
@@ -249,9 +249,9 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
   };
 
   const renderSourceKindIcon = (kind: NotebookSource['kind']) => {
-    if (kind === 'image') return <ImageIcon className="w-4 h-4 text-emerald-400 shrink-0" />;
+    if (kind === 'image') return <ImageIcon className="w-4 h-4 text-[var(--md-sys-color-mastery)] shrink-0" />;
     if (kind === 'code') return <FileCode2 className="w-4 h-4 text-sky-400 shrink-0" />;
-    if (kind === 'pdf') return <FileText className="w-4 h-4 text-rose-400 shrink-0" />;
+    if (kind === 'pdf') return <FileText className="w-4 h-4 text-[var(--md-sys-color-error)] shrink-0" />;
     return <FileText className="w-4 h-4 text-[var(--md-sys-color-primary)] shrink-0" />;
   };
 
@@ -382,7 +382,7 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
 
       <form
         onSubmit={handleFormSubmit}
-        className={`rounded-jj-26 bg-[var(--md-sys-color-surface-container)]/92 backdrop-blur-xl border border-[var(--md-sys-color-outline-variant)] focus-within:border-[var(--md-sys-color-primary)]/50 transition-all composer-float-shadow ${
+        className={`rounded-jj-26 bg-[var(--md-sys-color-surface-container)]/92 border border-[var(--md-sys-color-outline-variant)] focus-within:border-[var(--md-sys-color-primary)]/50 transition composer-float-shadow ${
           compact ? 'px-3 pt-2.5 pb-2' : 'px-4 pt-3.5 pb-2.5'
         }`}
       >
@@ -393,7 +393,7 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
               att.kind === 'image' && att.dataUrl ? (
                 <div
                   key={att.id}
-                  className="relative group w-16 h-16 rounded-2xl overflow-hidden border border-[var(--md-sys-color-outline-variant)] bg-black/25 shrink-0 shadow-sm"
+                  className="relative group w-16 h-16 rounded-2xl overflow-hidden border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-scrim)]/25 shrink-0 shadow-sm"
                   title={att.name}
                 >
                   <img
@@ -406,7 +406,7 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
                     onClick={() =>
                       setAttachments((prev) => prev.filter((item) => item.id !== att.id))
                     }
-                    className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/70 text-white hover:bg-red-500 flex items-center justify-center transition-colors"
+                    className="absolute top-1 right-1 w-5 h-5 rounded-full bg-[var(--md-sys-color-scrim)]/70 text-[var(--md-sys-color-inverse-on-surface)] hover:bg-[var(--md-sys-color-error-container)] flex items-center justify-center transition-colors"
                     title="移除图片"
                   >
                     <X className="w-3 h-3" />
@@ -433,7 +433,7 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
                     onClick={() =>
                       setAttachments((prev) => prev.filter((item) => item.id !== att.id))
                     }
-                    className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-black/40 text-white hover:bg-red-500 flex items-center justify-center transition-colors"
+                    className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-[var(--md-sys-color-scrim)]/40 text-[var(--md-sys-color-inverse-on-surface)] hover:bg-[var(--md-sys-color-error-container)] flex items-center justify-center transition-colors"
                     title="移除文件"
                   >
                     <X className="w-3 h-3" />
@@ -497,7 +497,7 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
                 </button>
               </DropdownMenu.Trigger>
               <DropdownMenu.Portal>
-                <DropdownMenu.Content
+                <DropdownMenu.Content data-slot="menu-content"
                   side="top"
                   align="start"
                   sideOffset={8}
@@ -518,7 +518,7 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
                     }}
                     className="flex items-center gap-2 px-3 py-2 rounded-xl cursor-pointer outline-none hover:bg-[var(--md-sys-color-surface-container-highest)]"
                   >
-                    <ImageIcon className="w-3.5 h-3.5 text-emerald-400" />
+                    <ImageIcon className="w-3.5 h-3.5 text-[var(--md-sys-color-mastery)]" />
                     <span>添加图片 / 相册</span>
                   </DropdownMenu.Item>
                   <DropdownMenu.Item
@@ -535,7 +535,7 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
                     className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl cursor-pointer outline-none hover:bg-[var(--md-sys-color-surface-container-highest)]"
                   >
                     <span className="flex items-center gap-2 min-w-0">
-                      <FolderOpen className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                      <FolderOpen className="w-3.5 h-3.5 text-[var(--md-sys-color-tertiary)] shrink-0" />
                       <span className="truncate">选择已上传资料</span>
                     </span>
                     <span className="text-jj-10-5 font-mono px-1.5 py-0.5 rounded-full bg-[var(--md-sys-color-surface-container)] text-[var(--md-sys-color-on-surface-variant)] shrink-0">
@@ -569,7 +569,7 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
                 </button>
               </DropdownMenu.Trigger>
               <DropdownMenu.Portal>
-                <DropdownMenu.Content
+                <DropdownMenu.Content data-slot="menu-content"
                   side="top"
                   align="start"
                   sideOffset={8}
@@ -612,7 +612,7 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
               disabled={transcribing}
               className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors ${
                 recording
-                  ? 'bg-red-500/20 text-red-400 animate-pulse'
+                  ? 'bg-[var(--md-sys-color-error-container)] text-[var(--md-sys-color-error)] animate-pulse'
                   : 'text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)]'
               }`}
               title={recording ? '点击停止并转文字' : '语音输入 (ASR)'}
@@ -628,7 +628,7 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
               <button
                 type="button"
                 onClick={onStop}
-                className="w-9 h-9 rounded-full bg-red-500/20 text-red-300 border border-red-400/35 hover:bg-red-500/30 flex items-center justify-center transition-colors"
+                className="w-9 h-9 rounded-full bg-[var(--md-sys-color-error-container)] text-[var(--md-sys-color-error)] border border-[var(--md-sys-color-error)]/35 hover:bg-[var(--md-sys-color-error-container)] flex items-center justify-center transition-colors"
                 title="停止当前生成"
               >
                 <Square className="w-3.5 h-3.5 fill-current" />
@@ -658,8 +658,8 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
       {/* Picker dialog for selecting already-uploaded study materials as attachments */}
       <Dialog.Root open={existingPickerOpen} onOpenChange={setExistingPickerOpen}>
         <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 bg-black/55 backdrop-blur-xs z-50" />
-          <Dialog.Content className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[min(460px,94vw)] max-h-[80dvh] rounded-3xl bg-[var(--md-sys-color-surface)] border border-[var(--md-sys-color-outline-variant)] shadow-2xl flex flex-col overflow-hidden">
+          <Dialog.Overlay className="fixed inset-0 bg-[var(--md-sys-color-scrim)]/55 z-50" />
+          <Dialog.Content data-slot="dialog-content" className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[min(460px,94vw)] max-h-[80dvh] rounded-3xl bg-[var(--md-sys-color-surface)] border border-[var(--md-sys-color-outline-variant)] shadow-2xl flex flex-col overflow-hidden">
             <div className="px-5 py-3.5 border-b border-[var(--md-sys-color-outline-variant)] flex items-center justify-between gap-2 shrink-0">
               <div className="min-w-0">
                 <Dialog.Title className="text-sm font-semibold truncate">
@@ -774,7 +774,7 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
       {/* Subtle frosted pill telemetry strip directly below the composer */}
       {showTelemetry && (
         <div className="flex justify-center px-2">
-          <div className="inline-flex items-center justify-center gap-x-4 gap-y-1 flex-wrap px-4 py-1 rounded-full bg-[var(--md-sys-color-surface)]/95 backdrop-blur-md border border-[var(--md-sys-color-outline-variant)]/75 shadow-sm text-jj-11 font-mono text-[var(--md-sys-color-on-surface-variant)] select-none">
+          <div className="inline-flex items-center justify-center gap-x-4 gap-y-1 flex-wrap px-4 py-1 rounded-full bg-[var(--md-sys-color-surface)]/95 border border-[var(--md-sys-color-outline-variant)]/75 shadow-sm text-jj-11 font-mono text-[var(--md-sys-color-on-surface-variant)] select-none">
             <span className="inline-flex items-center gap-1">
               <Gauge className="w-3 h-3 opacity-80" />
               <span>

@@ -56,7 +56,7 @@ export function MeaningQuizView({
           <button
             type="button"
             onClick={onSlashMaster}
-            className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/35 hover:bg-emerald-500/30 font-semibold"
+            className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[var(--md-sys-color-mastery-container)] text-[var(--md-sys-color-mastery)] border border-[var(--md-sys-color-mastery)]/35 hover:bg-[var(--md-sys-color-mastery-container)] font-semibold"
             title="已经彻底记住？一键斩掉，跳过后续拼写！"
           >
             <Scissors className="w-3.5 h-3.5" />
@@ -85,7 +85,7 @@ export function MeaningQuizView({
                   : '新学'}
             </span>
             {missedIds.includes(activeCard.id) && (
-              <span className="px-2 py-0.5 rounded-full text-jj-10-5 bg-amber-500/20 text-amber-300 font-medium">
+              <span className="px-2 py-0.5 rounded-full text-jj-10-5 bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-tertiary)] font-medium">
                 错词重练
               </span>
             )}
@@ -134,9 +134,9 @@ export function MeaningQuizView({
               onClick={() => onPickMeaning(choice)}
               className={`text-left p-4 rounded-2xl border transition-[border-color,background-color,box-shadow] flex items-start gap-3 ${
                 pickedOption !== null && isAnswer
-                  ? 'border-emerald-500 bg-emerald-500/15 shadow-md animate-jj-correct-pop'
+                  ? 'border-[var(--md-sys-color-mastery)] bg-[var(--md-sys-color-mastery-container)] shadow-md animate-jj-correct-pop'
                   : pickedOption !== null && isPicked && !isAnswer
-                    ? 'border-red-500 bg-red-500/15 animate-jj-shake'
+                    ? 'border-[var(--md-sys-color-error)] bg-[var(--md-sys-color-error-container)] animate-jj-shake'
                     : 'border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] hover:bg-[var(--md-sys-color-surface-container)] hover:border-[var(--md-sys-color-primary)]/60'
               }`}
             >
@@ -158,13 +158,13 @@ export function MeaningQuizView({
             <div className="flex items-center gap-2 text-sm font-semibold">
               {pickedOption.trim() === activeCard.meaning.trim() ? (
                 <>
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                  <span className="text-emerald-300">答对啦！本词释义已通过</span>
+                  <CheckCircle2 className="w-4 h-4 text-[var(--md-sys-color-mastery)]" />
+                  <span className="text-[var(--md-sys-color-mastery)]">答对啦！本词释义已通过</span>
                 </>
               ) : (
                 <>
-                  <XCircle className="w-4 h-4 text-red-400" />
-                  <span className="text-red-300">
+                  <XCircle className="w-4 h-4 text-[var(--md-sys-color-error)]" />
+                  <span className="text-[var(--md-sys-color-error)]">
                     已加入错词队尾重练 · 正确释义：
                     <InlineMath text={activeCard.meaning} />
                   </span>

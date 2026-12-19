@@ -175,8 +175,8 @@ export const NewNotebookView: React.FC = () => {
           <div className="flex items-start justify-between gap-3">
             <div className="space-y-2">
               <div className="w-11 h-12 rounded-xl bg-gradient-to-br from-jj-violet to-jj-plum-deep border border-white/15 shadow-md flex items-center justify-center relative overflow-hidden">
-                <div className="absolute left-0 inset-y-0 w-1.5 bg-black/25" />
-                <BookMarked className="w-5 h-5 text-white/95" />
+                <div className="absolute left-0 inset-y-0 w-1.5 bg-[var(--md-sys-color-scrim)]/25" />
+                <BookMarked className="w-5 h-5 text-[var(--md-sys-color-inverse-on-surface)]/95" />
               </div>
               <h1 className="text-2xl md:text-3xl font-semibold tracking-tight">新建笔记本</h1>
               <p className="text-xs md:text-jj-13-5 text-[var(--md-sys-color-on-surface-variant)]">
@@ -214,7 +214,7 @@ export const NewNotebookView: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setStartMode('materials')}
-                className={`relative text-left p-4 rounded-2xl border transition-all space-y-2 ${
+                className={`relative text-left p-4 rounded-2xl border transition space-y-2 ${
                   startMode === 'materials'
                     ? 'bg-[var(--md-sys-color-primary-container)]/35 border-[var(--md-sys-color-primary)] shadow-md'
                     : 'bg-[var(--md-sys-color-surface-container-low)] border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container)]'
@@ -239,7 +239,7 @@ export const NewNotebookView: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setStartMode('empty')}
-                className={`relative text-left p-4 rounded-2xl border transition-all space-y-2 ${
+                className={`relative text-left p-4 rounded-2xl border transition space-y-2 ${
                   startMode === 'empty'
                     ? 'bg-[var(--md-sys-color-primary-container)]/35 border-[var(--md-sys-color-primary)] shadow-md'
                     : 'bg-[var(--md-sys-color-surface-container-low)] border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container)]'
@@ -345,7 +345,7 @@ export const NewNotebookView: React.FC = () => {
                         onClick={() =>
                           setPickedAttachments((prev) => prev.filter((x) => x.id !== att.id))
                         }
-                        className="p-1 rounded-full hover:text-red-400"
+                        className="p-1 rounded-full hover:text-[var(--md-sys-color-error)]"
                         aria-label={`移除 ${att.name}`}
                       >
                         <X className="w-3 h-3" />
@@ -364,7 +364,7 @@ export const NewNotebookView: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => setSources((prev) => prev.filter((x) => x.id !== s.id))}
-                        className="p-1 rounded-full hover:text-red-400"
+                        className="p-1 rounded-full hover:text-[var(--md-sys-color-error)]"
                         aria-label={`移除 ${s.title}`}
                       >
                         <X className="w-3 h-3" />

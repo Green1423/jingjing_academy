@@ -35,8 +35,8 @@ export function HubHeader({
     <div className="space-y-3.5 min-w-0">
       <div className="space-y-2.5 min-w-0">
         <div className="w-10 h-11 rounded-xl bg-gradient-to-br from-jj-violet to-jj-plum-deep border border-white/15 shadow-md flex items-center justify-center relative overflow-hidden">
-          <div className="absolute left-0 inset-y-0 w-1.5 bg-black/25" />
-          <BookMarked className="w-5 h-5 text-white/95" />
+          <div className="absolute left-0 inset-y-0 w-1.5 bg-[var(--md-sys-color-scrim)]/25" />
+          <BookMarked className="w-5 h-5 text-[var(--md-sys-color-inverse-on-surface)]/95" />
         </div>
         <h1 className="text-2xl md:text-3xl font-semibold tracking-tight leading-tight whitespace-normal break-words">
           <InlineMath text={title} />
@@ -86,12 +86,12 @@ export function HubHeader({
           <Plus className="w-3.5 h-3.5" />
         </button>
         {confirmDelete ? (
-          <div className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-red-500/15 border border-red-400/40 text-xs">
-            <span className="text-red-300 font-medium px-1">确认删除？</span>
+          <div className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-[var(--md-sys-color-error-container)] border border-[var(--md-sys-color-error)]/40 text-xs">
+            <span className="text-[var(--md-sys-color-error)] font-medium px-1">确认删除？</span>
             <button
               type="button"
               onClick={onConfirmDelete}
-              className="px-2 py-0.5 rounded-full bg-red-500 text-white hover:bg-red-600 transition-colors"
+              className="px-2 py-0.5 rounded-full bg-[var(--md-sys-color-error-container)] text-[var(--md-sys-color-inverse-on-surface)] hover:bg-[var(--md-sys-color-error-container)] transition-colors"
             >
               删除
             </button>
@@ -107,7 +107,7 @@ export function HubHeader({
           <button
             type="button"
             onClick={onRequestDelete}
-            className="p-2 rounded-full bg-[var(--md-sys-color-surface-container-high)] hover:bg-red-500/15 text-[var(--md-sys-color-on-surface-variant)] hover:text-red-300 border border-[var(--md-sys-color-outline-variant)] transition-colors"
+            className="p-2 rounded-full bg-[var(--md-sys-color-surface-container-high)] hover:bg-[var(--md-sys-color-error-container)] text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-error)] border border-[var(--md-sys-color-outline-variant)] transition-colors"
             title="删除当前笔记本"
             aria-label="删除当前笔记本"
           >

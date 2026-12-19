@@ -25,7 +25,7 @@ export function FlashcardAddDrawer({
           <button
             type="button"
             onClick={onClose}
-            className="p-1 rounded-full hover:bg-white/10"
+            className="p-1 rounded-full hover:bg-[var(--md-sys-color-surface-container-lowest)]/10"
           >
             <X className="w-3.5 h-3.5" />
           </button>

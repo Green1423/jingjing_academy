@@ -39,7 +39,7 @@ export const SlideFrameStrip: React.FC<SlideFrameStripProps> = ({
             data-ctx-slide-frame-idx={idx}
             onClick={() => onSelectFrame(idx)}
             onContextMenu={() => onSelectFrame(idx)}
-            className={`group w-32 md:w-full shrink-0 text-left p-1.5 rounded-xl border cursor-pointer transition-all ${
+            className={`group w-32 md:w-full shrink-0 text-left p-1.5 rounded-xl border cursor-pointer transition ${
               active
                 ? 'border-[var(--md-sys-color-primary)] bg-[var(--md-sys-color-primary-container)]/35'
                 : 'border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)]'
@@ -56,13 +56,13 @@ export const SlideFrameStrip: React.FC<SlideFrameStripProps> = ({
                   style={slideBlockPercentStyle(b)}
                   className={`absolute rounded-jj-2 ${
                     b.content.kind === 'callout'
-                      ? 'bg-amber-400/55'
+                      ? 'bg-[var(--md-sys-color-tertiary)]/55'
                       : b.content.kind === 'table'
                         ? 'bg-blue-400/45'
                         : b.content.kind === 'image'
-                          ? 'bg-emerald-400/45'
+                          ? 'bg-[var(--md-sys-color-mastery)]/45'
                           : slideTheme === 'dark'
-                            ? 'bg-white/25'
+                            ? 'bg-[var(--md-sys-color-surface-container-lowest)]/25'
                             : 'bg-slate-600/20'
                   }`}
                 />
@@ -84,7 +84,7 @@ export const SlideFrameStrip: React.FC<SlideFrameStripProps> = ({
                   type="button"
                   disabled={idx === 0}
                   onClick={() => onMoveFrame(idx, -1)}
-                  className="p-0.5 rounded hover:bg-white/10 disabled:opacity-30"
+                  className="p-0.5 rounded hover:bg-[var(--md-sys-color-surface-container-lowest)]/10 disabled:opacity-30"
                   title="上移"
                 >
                   <ArrowUp className="w-3 h-3" />
@@ -93,7 +93,7 @@ export const SlideFrameStrip: React.FC<SlideFrameStripProps> = ({
                   type="button"
                   disabled={idx === frames.length - 1}
                   onClick={() => onMoveFrame(idx, 1)}
-                  className="p-0.5 rounded hover:bg-white/10 disabled:opacity-30"
+                  className="p-0.5 rounded hover:bg-[var(--md-sys-color-surface-container-lowest)]/10 disabled:opacity-30"
                   title="下移"
                 >
                   <ArrowDown className="w-3 h-3" />
@@ -101,7 +101,7 @@ export const SlideFrameStrip: React.FC<SlideFrameStripProps> = ({
                 <button
                   type="button"
                   onClick={() => onDuplicateFrame(idx)}
-                  className="p-0.5 rounded hover:bg-white/10"
+                  className="p-0.5 rounded hover:bg-[var(--md-sys-color-surface-container-lowest)]/10"
                   title="复制页"
                 >
                   <Copy className="w-3 h-3" />
@@ -110,7 +110,7 @@ export const SlideFrameStrip: React.FC<SlideFrameStripProps> = ({
                   <button
                     type="button"
                     onClick={() => onDeleteFrame(idx)}
-                    className="p-0.5 rounded text-red-400 hover:bg-red-500/20"
+                    className="p-0.5 rounded text-[var(--md-sys-color-error)] hover:bg-[var(--md-sys-color-error-container)]"
                     title="删除页"
                   >
                     <Trash2 className="w-3 h-3" />

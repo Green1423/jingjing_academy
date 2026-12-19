@@ -108,7 +108,7 @@ export const TopBar: React.FC = () => {
       : '对话抽屉';
 
   return (
-    <header className="no-print h-13 md:h-14 px-2.5 md:px-3.5 flex items-center justify-between gap-2 bg-[var(--md-sys-color-surface)]/95 backdrop-blur-md border-b border-[var(--md-sys-color-outline-variant)] shrink-0 z-20">
+    <header className="no-print h-13 md:h-14 px-2.5 md:px-3.5 flex items-center justify-between gap-2 bg-[var(--md-sys-color-surface)]/95 border-b border-[var(--md-sys-color-outline-variant)] shrink-0 z-20">
       {/* Left: Menu / Back + Title */}
       <div className="flex items-center gap-1.5 md:gap-2 min-w-0 flex-1">
         {!sidebarOpen && (
@@ -342,7 +342,7 @@ export const TopBar: React.FC = () => {
             </button>
           </Popover.Trigger>
           <Popover.Portal>
-            <Popover.Content
+            <Popover.Content data-slot="popover-content"
               align="end"
               sideOffset={8}
               className="z-50 w-[min(310px,92vw)] max-h-[75dvh] overflow-y-auto p-3.5 rounded-3xl bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] shadow-2xl space-y-3"

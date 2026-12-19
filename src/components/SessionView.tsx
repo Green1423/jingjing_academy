@@ -267,7 +267,7 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind; hall?: boolean }> = 
                   key={item.id}
                   className={`px-3 py-1.5 rounded-xl text-jj-11-5 flex items-center gap-2 border ${
                     item.isError
-                      ? 'bg-red-500/10 border-red-500/30 text-red-300'
+                      ? 'bg-[var(--md-sys-color-error-container)] border-[var(--md-sys-color-error)]/30 text-[var(--md-sys-color-error)]'
                       : 'bg-[var(--md-sys-color-surface-container-low)] border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-on-surface-variant)]'
                   }`}
                 >
@@ -434,7 +434,7 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind; hall?: boolean }> = 
                       key={entry.entryKey}
                       className={`px-3 py-1.5 rounded-xl text-jj-11-5 flex items-center gap-2 border ${
                         entry.isError
-                          ? 'bg-red-500/10 border-red-500/30 text-red-300'
+                          ? 'bg-[var(--md-sys-color-error-container)] border-[var(--md-sys-color-error)]/30 text-[var(--md-sys-color-error)]'
                           : 'bg-[var(--md-sys-color-surface-container-low)] border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-on-surface-variant)]'
                       } ${entry.pending ? 'animate-pulse' : ''}`}
                     >
@@ -562,7 +562,7 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind; hall?: boolean }> = 
             <button
               type="button"
               onClick={resumeAutoFollow}
-              className="pointer-events-auto inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--md-sys-color-surface-container-high)]/95 hover:bg-[var(--md-sys-color-surface-container-highest)] border border-[var(--md-sys-color-outline-variant)] text-xs font-medium text-[var(--md-sys-color-on-surface)] shadow-xl backdrop-blur-md transition-all animate-fade-in-up"
+              className="pointer-events-auto inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--md-sys-color-surface-container-high)]/95 hover:bg-[var(--md-sys-color-surface-container-highest)] border border-[var(--md-sys-color-outline-variant)] text-xs font-medium text-[var(--md-sys-color-on-surface)] shadow-xl transition animate-fade-in-up"
               title="一键回到末尾并恢复自动跟随"
             >
               <ArrowDown className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)]" />

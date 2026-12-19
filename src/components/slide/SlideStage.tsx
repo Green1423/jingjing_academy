@@ -206,13 +206,13 @@ export const SlideStage: React.FC<SlideStageProps> = ({
       {frames.length > 1 && (
         <div
           onClick={(e) => e.stopPropagation()}
-          className="no-print absolute bottom-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--md-sys-color-surface-container-high)]/90 backdrop-blur border border-[var(--md-sys-color-outline-variant)] text-xs shadow-lg"
+          className="no-print absolute bottom-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--md-sys-color-surface-container-high)]/90 border border-[var(--md-sys-color-outline-variant)] text-xs shadow-lg"
         >
           <button
             type="button"
             disabled={safeFrameIdx === 0}
             onClick={() => onQuickSwitchFrame(safeFrameIdx - 1)}
-            className="p-1 rounded-full hover:bg-white/10 disabled:opacity-30"
+            className="p-1 rounded-full hover:bg-[var(--md-sys-color-surface-container-lowest)]/10 disabled:opacity-30"
           >
             <ChevronLeft className="w-3.5 h-3.5" />
           </button>
@@ -223,7 +223,7 @@ export const SlideStage: React.FC<SlideStageProps> = ({
             type="button"
             disabled={safeFrameIdx >= frames.length - 1}
             onClick={() => onQuickSwitchFrame(safeFrameIdx + 1)}
-            className="p-1 rounded-full hover:bg-white/10 disabled:opacity-30"
+            className="p-1 rounded-full hover:bg-[var(--md-sys-color-surface-container-lowest)]/10 disabled:opacity-30"
           >
             <ChevronRight className="w-3.5 h-3.5" />
           </button>

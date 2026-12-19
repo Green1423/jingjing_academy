@@ -149,7 +149,7 @@ export function ProgressSection({
               {progress.strong > 0 && (
                 <span
                   style={{ left: strongBadgeX, top: strongBadgeY }}
-                  className="absolute -translate-x-1/2 -translate-y-1/2 min-w-[26px] h-[22px] px-1.5 rounded-full bg-jj-blue text-white text-jj-11 font-semibold flex items-center justify-center shadow-md"
+                  className="absolute -translate-x-1/2 -translate-y-1/2 min-w-[26px] h-[22px] px-1.5 rounded-full bg-jj-blue text-[var(--md-sys-color-inverse-on-surface)] text-jj-11 font-semibold flex items-center justify-center shadow-md"
                 >
                   {shownStrong}
                 </span>
@@ -157,7 +157,7 @@ export function ProgressSection({
               {progress.notStarted > 0 && (
                 <span
                   style={{ left: remBadgeX, top: remBadgeY }}
-                  className="absolute -translate-x-1/2 -translate-y-1/2 min-w-[26px] h-[22px] px-1.5 rounded-full bg-jj-graphite border border-white/15 text-white text-jj-11 font-semibold flex items-center justify-center shadow-md"
+                  className="absolute -translate-x-1/2 -translate-y-1/2 min-w-[26px] h-[22px] px-1.5 rounded-full bg-jj-graphite border border-white/15 text-[var(--md-sys-color-inverse-on-surface)] text-jj-11 font-semibold flex items-center justify-center shadow-md"
                 >
                   {shownRemaining}
                 </span>

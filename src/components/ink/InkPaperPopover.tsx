@@ -26,7 +26,7 @@ export const InkPaperPopover: FC<InkPaperPopoverProps> = ({
       </button>
     </Popover.Trigger>
     <Popover.Portal>
-      <Popover.Content
+      <Popover.Content data-slot="popover-content"
         side="bottom"
         align="start"
         sideOffset={8}
@@ -50,7 +50,7 @@ export const InkPaperPopover: FC<InkPaperPopoverProps> = ({
                 <span
                   style={{ backgroundColor: t.bg }}
                   className={`w-7 h-7 rounded-full border ${
-                    paperTheme === t.id ? 'ring-2 ring-amber-400 border-amber-400' : 'border-white/25'
+                    paperTheme === t.id ? 'ring-2 ring-[var(--md-sys-color-tertiary)] border-[var(--md-sys-color-tertiary)]' : 'border-white/25'
                   }`}
                 />
                 <span className="text-jj-10-5">{t.label}</span>
@@ -72,7 +72,7 @@ export const InkPaperPopover: FC<InkPaperPopoverProps> = ({
                 onClick={() => onPaperChange(paperTheme, p.id)}
                 className={`py-1.5 rounded-xl border text-jj-10-5 ${
                   paperPattern === p.id
-                    ? 'border-amber-400 bg-amber-400/20 text-amber-300 font-medium'
+                    ? 'border-[var(--md-sys-color-tertiary)] bg-[var(--md-sys-color-tertiary)]/20 text-[var(--md-sys-color-tertiary)] font-medium'
                     : 'border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)]'
                 }`}
               >

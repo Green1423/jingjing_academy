@@ -216,7 +216,7 @@ export const CanvasRulerOverlay: React.FC<CanvasRulerOverlayProps> = ({
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerUp}
-      className={`no-print absolute z-25 select-none touch-none cursor-grab active:cursor-grabbing rounded-lg bg-jj-blue-mist/80 dark:bg-jj-midnight/78 text-[var(--md-sys-color-on-surface)] backdrop-blur-md border-y-2 border-x border-[var(--md-sys-color-primary)]/75 ${SHADOW_CLASSES.ruler}`}
+      className={`no-print absolute z-25 select-none touch-none cursor-grab active:cursor-grabbing rounded-lg bg-jj-blue-mist/80 dark:bg-jj-midnight/78 text-[var(--md-sys-color-on-surface)] border-y-2 border-x border-[var(--md-sys-color-primary)]/75 ${SHADOW_CLASSES.ruler}`}
     >
       {/* Top & bottom ruler tick marks */}
       <svg
@@ -285,7 +285,7 @@ export const CanvasRulerOverlay: React.FC<CanvasRulerOverlayProps> = ({
             e.stopPropagation();
             onClose();
           }}
-          className="pointer-events-auto p-1 rounded-full bg-[var(--md-sys-color-surface-container-high)]/95 text-[var(--md-sys-color-on-surface-variant)] hover:text-red-300 border border-[var(--md-sys-color-outline-variant)] shadow-sm"
+          className="pointer-events-auto p-1 rounded-full bg-[var(--md-sys-color-surface-container-high)]/95 text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-error)] border border-[var(--md-sys-color-outline-variant)] shadow-sm"
           title="隐藏直尺"
         >
           <X className="w-3 h-3" />

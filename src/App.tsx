@@ -134,7 +134,7 @@ export const App: React.FC = () => {
 
       {/* Due Study Schedule Reminder Toast Card */}
       {dueSchedule && (
-        <div className="no-print fixed top-16 right-4 z-[68] w-[min(340px,92vw)] p-4 rounded-2xl bg-[var(--md-sys-color-surface-container-high)]/95 backdrop-blur-md border border-[var(--md-sys-color-tertiary)]/55 shadow-2xl space-y-2.5 animate-fade-in-up">
+        <div className="no-print fixed top-16 right-4 z-[68] w-[min(340px,92vw)] p-4 rounded-2xl bg-[var(--md-sys-color-surface-container-high)]/95 border border-[var(--md-sys-color-tertiary)]/55 shadow-2xl space-y-2.5 animate-fade-in-up">
           <div className="flex items-start justify-between gap-2">
             <div className="flex items-center gap-2">
               <span className="w-7 h-7 rounded-xl bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-tertiary)] flex items-center justify-center shrink-0">
@@ -185,7 +185,7 @@ export const App: React.FC = () => {
         className="no-print pointer-events-none fixed top-16 left-1/2 -translate-x-1/2 max-w-[90vw] z-[70]"
       >
         {toastPresence.mounted && visibleToast && (
-          <div data-state={toastPresence.state} className="jj-toast px-4 py-2 rounded-full bg-[var(--md-sys-color-surface-container-highest)]/95 backdrop-blur-md text-[var(--md-sys-color-on-surface)] text-xs shadow-2xl border border-[var(--md-sys-color-outline-variant)] text-center">
+          <div data-state={toastPresence.state} className="jj-toast px-4 py-2 rounded-full bg-[var(--md-sys-color-surface-container-highest)]/95 text-[var(--md-sys-color-on-surface)] text-xs shadow-2xl border border-[var(--md-sys-color-outline-variant)] text-center">
             {visibleToast}
           </div>
         )}

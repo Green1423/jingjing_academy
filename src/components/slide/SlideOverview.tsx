@@ -60,7 +60,7 @@ export const SlideOverview: React.FC<SlideOverviewProps> = ({
               key={f.id}
               data-ctx-slide-frame-idx={idx}
               onClick={() => onOpenFrame(idx)}
-              className={`p-3 rounded-2xl border cursor-pointer transition-all space-y-2 ${
+              className={`p-3 rounded-2xl border cursor-pointer transition space-y-2 ${
                 idx === safeFrameIdx
                   ? 'border-[var(--md-sys-color-primary)] bg-[var(--md-sys-color-primary-container)]/30'
                   : 'border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] hover:bg-[var(--md-sys-color-surface-container)]'
@@ -76,14 +76,14 @@ export const SlideOverview: React.FC<SlideOverviewProps> = ({
                     style={slideBlockPercentStyle(b)}
                     className={`absolute rounded px-1 py-0.5 text-jj-7 overflow-hidden border ${
                       b.content.kind === 'callout'
-                        ? 'bg-amber-400/35 border-amber-500/40'
+                        ? 'bg-[var(--md-sys-color-tertiary)]/35 border-[var(--md-sys-color-tertiary)]/40'
                         : b.content.kind === 'table'
                           ? 'bg-blue-400/25 border-blue-500/35'
                           : b.content.kind === 'image'
-                            ? 'bg-emerald-400/25 border-emerald-500/35'
+                            ? 'bg-[var(--md-sys-color-mastery)]/25 border-[var(--md-sys-color-mastery)]/35'
                             : slideTheme === 'dark'
-                              ? 'bg-white/10 border-white/15'
-                              : 'bg-black/5 border-black/10'
+                              ? 'bg-[var(--md-sys-color-surface-container-lowest)]/10 border-white/15'
+                              : 'bg-[var(--md-sys-color-scrim)]/5 border-black/10'
                     }`}
                   >
                     {slideBlockOverviewLabel(b)}

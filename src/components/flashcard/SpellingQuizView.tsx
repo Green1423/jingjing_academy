@@ -39,7 +39,7 @@ export function SpellingQuizView({
           阶段 2/2 · 拼写默写（剩余 {spellingQueueLength} 词 · 答对即过，仅错词重练）
         </span>
         {missedIds.includes(activeCard.id) && (
-          <span className="px-2 py-0.5 rounded-full text-jj-10-5 bg-amber-500/20 text-amber-300 font-medium">
+          <span className="px-2 py-0.5 rounded-full text-jj-10-5 bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-tertiary)] font-medium">
             强化重练
           </span>
         )}
@@ -114,8 +114,8 @@ export function SpellingQuizView({
           <div
             className={`p-3.5 rounded-2xl text-xs space-y-1.5 ${
               spellChecked === 'correct'
-                ? 'bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 animate-jj-correct-pop'
-                : 'bg-red-500/15 border border-red-500/40 text-red-300 animate-jj-shake'
+                ? 'bg-[var(--md-sys-color-mastery-container)] border border-[var(--md-sys-color-mastery)]/40 text-[var(--md-sys-color-mastery)] animate-jj-correct-pop'
+                : 'bg-[var(--md-sys-color-error-container)] border border-[var(--md-sys-color-error)]/40 text-[var(--md-sys-color-error)] animate-jj-shake'
             }`}
           >
             <div className="font-semibold">
@@ -132,7 +132,7 @@ export function SpellingQuizView({
                     <span
                       key={idx}
                       style={{ animationDelay: `${idx * 20}ms` }}
-                      className={`inline-block animate-jj-text-in ${match ? 'text-emerald-300' : 'text-red-300 underline'}`}
+                      className={`inline-block animate-jj-text-in ${match ? 'text-[var(--md-sys-color-mastery)]' : 'text-[var(--md-sys-color-error)] underline'}`}
                     >
                       {ch}
                     </span>

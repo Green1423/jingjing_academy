@@ -43,16 +43,16 @@ export const AccountTab: FC<AccountTabProps> = ({
             <div className="flex items-center gap-2">
               <h3 className="text-sm font-semibold">DeepSeek 账号</h3>
               {auth?.deepseekAccountSignedIn ? (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-jj-10-5 bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-jj-10-5 bg-[var(--md-sys-color-mastery-container)] text-[var(--md-sys-color-mastery)] border border-[var(--md-sys-color-mastery)]/30">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[var(--md-sys-color-mastery)]" />
                   已登录
                 </span>
               ) : oauthWaiting || auth?.oauthInProgress ? (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-jj-10-5 bg-amber-500/15 text-amber-300 border border-amber-500/30 animate-pulse">
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-jj-10-5 bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-tertiary)] border border-[var(--md-sys-color-tertiary)]/30 animate-pulse">
                   等待浏览器授权...
                 </span>
               ) : (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-jj-10-5 bg-white/5 text-[var(--md-sys-color-on-surface-variant)]">
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-jj-10-5 bg-[var(--md-sys-color-surface-container-lowest)]/5 text-[var(--md-sys-color-on-surface-variant)]">
                   未登录
                 </span>
               )}
@@ -81,7 +81,7 @@ export const AccountTab: FC<AccountTabProps> = ({
                 <button
                   type="button"
                   onClick={() => void onSignOut()}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs bg-[var(--md-sys-color-surface-container-high)] hover:bg-red-500/20 hover:text-red-300"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs bg-[var(--md-sys-color-surface-container-high)] hover:bg-[var(--md-sys-color-error-container)] hover:text-[var(--md-sys-color-error)]"
                 >
                   <LogOut className="w-3.5 h-3.5" />
                   <span>退出登录</span>
@@ -91,7 +91,7 @@ export const AccountTab: FC<AccountTabProps> = ({
               <button
                 type="button"
                 onClick={() => void onCancelOAuth()}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium bg-red-500/15 text-red-300 border border-red-500/30 hover:bg-red-500/25"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium bg-[var(--md-sys-color-error-container)] text-[var(--md-sys-color-error)] border border-[var(--md-sys-color-error)]/30 hover:bg-[var(--md-sys-color-error-container)]"
               >
                 <X className="w-3.5 h-3.5" />
                 <span>取消授权</span>
@@ -133,7 +133,7 @@ export const AccountTab: FC<AccountTabProps> = ({
             onCheckedChange={(checked) => void onSetDshCompat(checked)}
             className="w-10 h-6 rounded-full bg-[var(--md-sys-color-surface-container-highest)] data-[state=checked]:bg-[var(--md-sys-color-primary)] transition-colors relative shrink-0"
           >
-            <Switch.Thumb className="block w-4 h-4 rounded-full bg-white translate-x-1 data-[state=checked]:translate-x-5 transition-transform" />
+            <Switch.Thumb className="block w-4 h-4 rounded-full bg-[var(--md-sys-color-surface-container-lowest)] translate-x-1 data-[state=checked]:translate-x-5 transition-transform" />
           </Switch.Root>
         </div>
       </div>

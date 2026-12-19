@@ -581,14 +581,14 @@ export const MaterialViewerModal: React.FC = () => {
                       });
                       setEditingNoteId(null);
                     }}
-                    className="p-0.5 text-red-600 hover:bg-red-500/15 rounded"
+                    className="p-0.5 text-[var(--md-sys-color-error)] hover:bg-[var(--md-sys-color-error-container)] rounded"
                   >
                     <Trash2 className="w-3 h-3" />
                   </button>
                   <button
                     type="button"
                     onClick={() => setEditingNoteId(null)}
-                    className="p-0.5 hover:bg-black/10 rounded"
+                    className="p-0.5 hover:bg-[var(--md-sys-color-scrim)]/10 rounded"
                   >
                     <X className="w-3 h-3" />
                   </button>
@@ -608,7 +608,7 @@ export const MaterialViewerModal: React.FC = () => {
                   });
                 }}
                 placeholder="写下你的批注与疑问..."
-                className="w-full p-1.5 rounded-lg bg-white/80 border border-jj-gold/40 outline-none resize-none text-xs"
+                className="w-full p-1.5 rounded-lg bg-[var(--md-sys-color-surface-container-lowest)]/80 border border-jj-gold/40 outline-none resize-none text-xs"
               />
             </div>
           ) : (
@@ -628,8 +628,8 @@ export const MaterialViewerModal: React.FC = () => {
   return (
     <Dialog.Root open={Boolean(viewingMaterialId)} onOpenChange={(o) => !o && closeMaterialViewer()}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 bg-black/75 backdrop-blur-xs z-50" />
-        <Dialog.Content className="fixed inset-3 md:inset-6 z-50 rounded-3xl bg-[var(--md-sys-color-surface)] border border-[var(--md-sys-color-outline-variant)] shadow-2xl flex flex-col overflow-hidden">
+        <Dialog.Overlay className="fixed inset-0 bg-[var(--md-sys-color-scrim)]/75 z-50" />
+        <Dialog.Content data-slot="dialog-content" className="fixed inset-3 md:inset-6 z-50 rounded-3xl bg-[var(--md-sys-color-surface)] border border-[var(--md-sys-color-outline-variant)] shadow-2xl flex flex-col overflow-hidden">
           {/* Header & Reference Annotation Toolbar */}
           <div className="px-4 py-2.5 border-b border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] flex items-center justify-between gap-2 flex-wrap shrink-0">
             <div className="flex items-center gap-2.5 min-w-0">
@@ -699,7 +699,7 @@ export const MaterialViewerModal: React.FC = () => {
                 }}
                 className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs border transition-colors ${
                   placingNote
-                    ? 'border-amber-400 bg-amber-400/20 text-amber-300 font-medium'
+                    ? 'border-[var(--md-sys-color-tertiary)] bg-[var(--md-sys-color-tertiary)]/20 text-[var(--md-sys-color-tertiary)] font-medium'
                     : 'border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-high)] hover:bg-[var(--md-sys-color-surface-container-highest)]'
                 }`}
                 title="点击文档任意位置贴上文字批注便签"
@@ -733,7 +733,7 @@ export const MaterialViewerModal: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => changeZoom(Math.max(0.6, +(zoom - 0.15).toFixed(2)))}
-                  className="p-1 rounded-full hover:bg-white/10"
+                  className="p-1 rounded-full hover:bg-[var(--md-sys-color-surface-container-lowest)]/10"
                   title="缩小"
                 >
                   <ZoomOut className="w-3.5 h-3.5" />
@@ -742,7 +742,7 @@ export const MaterialViewerModal: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => changeZoom(Math.min(2.4, +(zoom + 0.15).toFixed(2)))}
-                  className="p-1 rounded-full hover:bg-white/10"
+                  className="p-1 rounded-full hover:bg-[var(--md-sys-color-surface-container-lowest)]/10"
                   title="放大"
                 >
                   <ZoomIn className="w-3.5 h-3.5" />
@@ -791,7 +791,7 @@ export const MaterialViewerModal: React.FC = () => {
                 <span>正在解析并加载资料...</span>
               </div>
             ) : error ? (
-              <div className="my-auto max-w-md p-4 rounded-2xl bg-red-500/10 border border-red-500/30 text-red-300 text-xs">
+              <div className="my-auto max-w-md p-4 rounded-2xl bg-[var(--md-sys-color-error-container)] border border-[var(--md-sys-color-error)]/30 text-[var(--md-sys-color-error)] text-xs">
                 加载失败：{error}
               </div>
             ) : payload ? (
@@ -832,7 +832,7 @@ export const MaterialViewerModal: React.FC = () => {
                           <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2.5 px-6 text-center">
                             {status === 'error' ? (
                               <>
-                                <div className="text-xs font-medium text-red-600">
+                                <div className="text-xs font-medium text-[var(--md-sys-color-error)]">
                                   第 {pageNumber} 页渲染失败
                                 </div>
                                 {runtime?.error && (
@@ -903,7 +903,7 @@ export const MaterialViewerModal: React.FC = () => {
                             onPointerDown={startCaptureDrag}
                             onPointerMove={moveCaptureDrag}
                             onPointerUp={(e) => finishCaptureDrag(e, pageIndex)}
-                            className="absolute inset-0 z-40 bg-black/10 touch-none"
+                            className="absolute inset-0 z-40 bg-[var(--md-sys-color-scrim)]/10 touch-none"
                           >
                             {renderCaptureSelection()}
                           </div>
@@ -998,7 +998,7 @@ export const MaterialViewerModal: React.FC = () => {
                     onPointerDown={startCaptureDrag}
                     onPointerMove={moveCaptureDrag}
                     onPointerUp={(e) => finishCaptureDrag(e, pageIdx)}
-                    className="absolute inset-0 z-40 bg-black/10 touch-none"
+                    className="absolute inset-0 z-40 bg-[var(--md-sys-color-scrim)]/10 touch-none"
                   >
                     {renderCaptureSelection()}
                   </div>
@@ -1041,7 +1041,7 @@ export const MaterialViewerModal: React.FC = () => {
               <img
                 src={capturedCrop.dataUrl}
                 alt="PDF局部截图"
-                className="h-14 max-w-[120px] rounded-xl object-contain border border-white/15 bg-white shrink-0"
+                className="h-14 max-w-[120px] rounded-xl object-contain border border-white/15 bg-[var(--md-sys-color-surface-container-lowest)] shrink-0"
               />
               <input
                 type="text"
@@ -1057,7 +1057,7 @@ export const MaterialViewerModal: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setCapturedCrop(null)}
-                  className="px-3 py-1.5 rounded-full text-xs text-[var(--md-sys-color-on-surface-variant)] hover:bg-white/5"
+                  className="px-3 py-1.5 rounded-full text-xs text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-lowest)]/5"
                 >
                   取消
                 </button>

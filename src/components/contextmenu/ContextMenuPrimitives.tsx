@@ -8,8 +8,8 @@ type MenuItemTone = 'default' | 'danger' | 'confirm';
 
 const TONE_CLASS_NAMES: Record<MenuItemTone, string> = {
   default: MENU_BUTTON_CLASS,
-  danger: `${MENU_BUTTON_CLASS} !text-red-300 hover:!bg-red-500/15`,
-  confirm: `${MENU_BUTTON_CLASS} !bg-red-500/20 !text-red-200 font-medium`,
+  danger: `${MENU_BUTTON_CLASS} !text-[var(--md-sys-color-error)] hover:!bg-[var(--md-sys-color-error-container)]`,
+  confirm: `${MENU_BUTTON_CLASS} !bg-[var(--md-sys-color-error-container)] !text-[var(--md-sys-color-error)] font-medium`,
 };
 
 interface ContextMenuItemProps {

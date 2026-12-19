@@ -48,7 +48,7 @@ export const StudyCardNode: React.FC<NodeProps<StudyFlowNode>> = ({ data }) => {
   };
 
   const cardSurface = isLightPaper
-    ? `bg-white text-jj-ink border-black/10 ${SHADOW_CLASSES.cardLight}`
+    ? `bg-[var(--md-sys-color-surface-container-lowest)] text-jj-ink border-black/10 ${SHADOW_CLASSES.cardLight}`
     : `bg-jj-slate text-jj-mist border-white/10 ${SHADOW_CLASSES.cardDark}`;
 
   const stripColor =
@@ -57,7 +57,7 @@ export const StudyCardNode: React.FC<NodeProps<StudyFlowNode>> = ({ data }) => {
       : 'bg-[var(--md-sys-color-tertiary)]';
 
   const focusRing = isSearchMatch
-    ? `ring-2 ring-amber-400 ${SHADOW_CLASSES.searchAmber}`
+    ? `ring-2 ring-[var(--md-sys-color-tertiary)] ${SHADOW_CLASSES.searchAmber}`
     : isSelected
       ? `ring-2 ring-[var(--md-sys-color-tertiary)] ${SHADOW_CLASSES.selectedAmber}`
       : isFocused
@@ -131,7 +131,7 @@ export const StudyCardNode: React.FC<NodeProps<StudyFlowNode>> = ({ data }) => {
   // Lightweight floating Text Box card
   if (card.kind === 'text') {
     const textBg = isLightPaper
-      ? 'bg-white/75 text-jj-ink border-black/10'
+      ? 'bg-[var(--md-sys-color-surface-container-lowest)]/75 text-jj-ink border-black/10'
       : 'bg-jj-slate/70 text-jj-mist border-white/10';
     return (
       <div
@@ -140,7 +140,7 @@ export const StudyCardNode: React.FC<NodeProps<StudyFlowNode>> = ({ data }) => {
         onContextMenu={() => onSelect(card.id)}
         onDoubleClick={() => onEdit(card.id)}
         style={sizeStyle}
-        className={`group relative rounded-2xl border overflow-visible backdrop-blur-sm px-4 py-3 touch-none select-none transition-shadow duration-150 ${isFresh ? 'jj-new-card' : ''} ${textBg} ${focusRing} ${dimmed}`}
+        className={`group relative rounded-2xl border overflow-visible px-4 py-3 touch-none select-none transition-shadow duration-150 ${isFresh ? 'jj-new-card' : ''} ${textBg} ${focusRing} ${dimmed}`}
       >
         {resizeControls}
         <div className="relative h-full overflow-hidden rounded-2xl">
@@ -152,7 +152,7 @@ export const StudyCardNode: React.FC<NodeProps<StudyFlowNode>> = ({ data }) => {
             e.stopPropagation();
             onEdit(card.id);
           }}
-          className="opacity-0 group-hover:opacity-100 absolute top-2 right-2 p-1 rounded-full bg-black/20 hover:bg-black/35 transition-opacity"
+          className="opacity-0 group-hover:opacity-100 absolute top-2 right-2 p-1 rounded-full bg-[var(--md-sys-color-scrim)]/20 hover:bg-[var(--md-sys-color-scrim)]/35 transition-opacity"
           title="编辑文本"
         >
           <Edit3 className="w-3 h-3" />
@@ -193,7 +193,7 @@ export const StudyCardNode: React.FC<NodeProps<StudyFlowNode>> = ({ data }) => {
           <img
             src={imgSrc}
             alt={card.title}
-            className="w-full max-h-[340px] object-contain bg-black/15 block select-none pointer-events-none"
+            className="w-full max-h-[340px] object-contain bg-[var(--md-sys-color-scrim)]/15 block select-none pointer-events-none"
           />
         ) : (
           <div className="h-36 flex items-center justify-center text-xs opacity-60">
@@ -220,7 +220,7 @@ export const StudyCardNode: React.FC<NodeProps<StudyFlowNode>> = ({ data }) => {
               e.stopPropagation();
               onEdit(card.id);
             }}
-            className="p-1.5 rounded-full opacity-75 hover:opacity-100 hover:bg-white/10 shrink-0"
+            className="p-1.5 rounded-full opacity-75 hover:opacity-100 hover:bg-[var(--md-sys-color-surface-container-lowest)]/10 shrink-0"
             title="编辑图片标题与说明"
           >
             <Edit3 className="w-3.5 h-3.5" />
@@ -257,7 +257,7 @@ export const StudyCardNode: React.FC<NodeProps<StudyFlowNode>> = ({ data }) => {
           <div className="flex items-center gap-1.5 text-jj-11 opacity-80">
             {card.kind === 'note' && <FileText className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)]" />}
             {card.kind === 'clip' && <Link2 className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)]" />}
-            {card.kind === 'live' && <HelpCircle className="w-3.5 h-3.5 text-emerald-400" />}
+            {card.kind === 'live' && <HelpCircle className="w-3.5 h-3.5 text-[var(--md-sys-color-mastery)]" />}
             {card.kind === 'mindmap' && <GitFork className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)]" />}
             {card.kind === 'slide-stage' && <Presentation className="w-3.5 h-3.5 text-[var(--md-sys-color-tertiary)]" />}
             <button
@@ -281,7 +281,7 @@ export const StudyCardNode: React.FC<NodeProps<StudyFlowNode>> = ({ data }) => {
               <span>{card.digestion === 'internalized' ? '已内化' : 'AI 初稿'}</span>
             </button>
             {stepBadge ? (
-              <span className="px-1.5 py-0.2 rounded-full text-jj-10 font-mono bg-white/8 text-[var(--md-sys-color-on-surface-variant)]">
+              <span className="px-1.5 py-0.2 rounded-full text-jj-10 font-mono bg-[var(--md-sys-color-surface-container-lowest)]/8 text-[var(--md-sys-color-on-surface-variant)]">
                 S{stepBadge}
               </span>
             ) : null}
@@ -300,7 +300,7 @@ export const StudyCardNode: React.FC<NodeProps<StudyFlowNode>> = ({ data }) => {
                   e.stopPropagation();
                   onEdit(card.id);
                 }}
-                className="p-1.5 rounded-full opacity-75 hover:opacity-100 hover:bg-white/10 transition-opacity"
+                className="p-1.5 rounded-full opacity-75 hover:opacity-100 hover:bg-[var(--md-sys-color-surface-container-lowest)]/10 transition-opacity"
                 title="编辑笔记卡"
               >
                 <Edit3 className="w-3.5 h-3.5" />

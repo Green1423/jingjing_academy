@@ -83,7 +83,7 @@ export const StageActionControls: React.FC<StageActionControlsProps> = ({
           </button>
         </Popover.Trigger>
         <Popover.Portal>
-          <Popover.Content
+          <Popover.Content data-slot="popover-content"
             align="end"
             sideOffset={8}
             className="z-50 w-56 p-2 rounded-2xl bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] shadow-2xl text-xs space-y-1"
@@ -253,7 +253,7 @@ export const StageActionControls: React.FC<StageActionControlsProps> = ({
           </button>
         </DropdownMenu.Trigger>
         <DropdownMenu.Portal>
-          <DropdownMenu.Content
+          <DropdownMenu.Content data-slot="menu-content"
             align="end"
             sideOffset={8}
             className="z-50 w-52 p-1.5 rounded-2xl bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] shadow-2xl text-xs"

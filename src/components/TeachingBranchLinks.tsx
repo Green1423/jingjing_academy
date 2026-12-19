@@ -68,7 +68,7 @@ export const TeachingBranchLinks: React.FC<{ links?: TeachingBranchLink[] }> = (
                   {production === 'running' && (
                     <span
                       data-testid="teaching-branch-running-dot"
-                      className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-emerald-400"
+                      className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-[var(--md-sys-color-mastery)]"
                       aria-hidden="true"
                     />
                   )}

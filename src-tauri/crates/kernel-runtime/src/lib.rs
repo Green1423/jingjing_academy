@@ -249,6 +249,9 @@ struct PersistedTelemetryFile {
 /// Pure-Rust Cordis-free Turn-by-Turn AgentLoop with KV-cache prefix preservation,
 /// proactive mode-aware Skill + Tool injection, Compaction, Region Pin Ask, and 1-step Prefetch.
 pub struct AcademyRuntime {
+    /// Serializes whole-document saves with the live document write lock so a
+    /// completed blocking disk write cannot overwrite a newer in-memory view.
+    save_gate: tokio::sync::Mutex<()>,
     session_id: String,
     session_log_path: PathBuf,
     session_state_dir: PathBuf,
@@ -344,6 +347,7 @@ impl AcademyRuntime {
             });
 
         Self {
+            save_gate: tokio::sync::Mutex::new(()),
             session_id,
             session_log_path,
             session_state_dir,

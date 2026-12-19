@@ -19,7 +19,7 @@ export function FocusLessonsSection({ lessons, onStartLesson }: FocusLessonsSect
             type="button"
             data-ctx-focus-lesson-id={lesson.id}
             onClick={() => onStartLesson(lesson)}
-            className="text-left p-4 rounded-2xl bg-[var(--md-sys-color-surface-container-low)] hover:bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] hover:border-[var(--md-sys-color-primary)]/45 transition-all space-y-1.5 group"
+            className="text-left p-4 rounded-2xl bg-[var(--md-sys-color-surface-container-low)] hover:bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] hover:border-[var(--md-sys-color-primary)]/45 transition space-y-1.5 group"
           >
             <div className="text-jj-11-5 italic text-[var(--md-sys-color-on-surface-variant)] truncate">
               <InlineMath text={lesson.category} />

@@ -425,7 +425,7 @@ export const ChatDrawer: React.FC = () => {
             <button
               type="button"
               onClick={resumeAutoFollow}
-              className="pointer-events-auto inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[var(--md-sys-color-surface-container-high)]/95 hover:bg-[var(--md-sys-color-surface-container-highest)] border border-[var(--md-sys-color-outline-variant)] text-jj-11 font-medium shadow-xl backdrop-blur-md animate-fade-in-up"
+              className="pointer-events-auto inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[var(--md-sys-color-surface-container-high)]/95 hover:bg-[var(--md-sys-color-surface-container-highest)] border border-[var(--md-sys-color-outline-variant)] text-jj-11 font-medium shadow-xl animate-fade-in-up"
               title="一键回到末尾并恢复自动跟随"
             >
               <ArrowDown className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)]" />

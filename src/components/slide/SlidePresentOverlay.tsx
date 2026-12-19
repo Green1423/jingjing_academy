@@ -100,7 +100,7 @@ export const SlidePresentOverlay: React.FC<SlidePresentOverlayProps> = ({
         onClick={(e) => e.stopPropagation()}
         className="no-print fixed top-4 right-5 z-50 flex items-center gap-2"
       >
-        <span className="px-3 py-1.5 rounded-full bg-white/10 text-white/80 text-xs font-mono backdrop-blur-md">
+        <span className="px-3 py-1.5 rounded-full bg-[var(--md-sys-color-surface-container-lowest)]/10 text-[var(--md-sys-color-inverse-on-surface)]/80 text-xs font-mono">
           P{safeFrameIdx + 1} / {frames.length}
         </span>
         <button
@@ -109,7 +109,7 @@ export const SlidePresentOverlay: React.FC<SlidePresentOverlayProps> = ({
             manualExitPresentRef.current = true;
             setPresenting(false);
           }}
-          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white/12 hover:bg-white/20 text-white text-xs font-medium backdrop-blur-md border border-white/15 transition-colors"
+          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--md-sys-color-surface-container-lowest)]/12 hover:bg-[var(--md-sys-color-surface-container-lowest)]/20 text-[var(--md-sys-color-inverse-on-surface)] text-xs font-medium border border-white/15 transition-colors"
         >
           <X className="w-3.5 h-3.5" />
           <span>{stepMode ? '退出放映 / 编辑 PPT' : '退出演示 (Esc)'}</span>
@@ -199,9 +199,9 @@ export const SlidePresentOverlay: React.FC<SlidePresentOverlayProps> = ({
       {showPresentNotes && activeFrame.notes && (
         <div
           onClick={(e) => e.stopPropagation()}
-          className="fixed bottom-18 left-1/2 -translate-x-1/2 max-w-2xl w-[90vw] p-3.5 rounded-2xl bg-jj-navy/95 border border-white/15 text-white/90 text-xs leading-relaxed shadow-2xl"
+          className="fixed bottom-18 left-1/2 -translate-x-1/2 max-w-2xl w-[90vw] p-3.5 rounded-2xl bg-jj-navy/95 border border-white/15 text-[var(--md-sys-color-inverse-on-surface)]/90 text-xs leading-relaxed shadow-2xl"
         >
-          <div className="text-jj-10-5 text-white/60 mb-1">演讲者备注</div>
+          <div className="text-jj-10-5 text-[var(--md-sys-color-inverse-on-surface)]/60 mb-1">演讲者备注</div>
                 <div className="whitespace-pre-wrap">
                   <InlineMath text={activeFrame.notes} />
                 </div>
@@ -212,7 +212,7 @@ export const SlidePresentOverlay: React.FC<SlidePresentOverlayProps> = ({
       {!stepMode && (
         <div
           onClick={(e) => e.stopPropagation()}
-          className="fixed bottom-5 left-1/2 -translate-x-1/2 flex items-center gap-2 px-4 py-2 rounded-full bg-jj-navy/90 border border-white/15 text-white text-xs shadow-2xl"
+          className="fixed bottom-5 left-1/2 -translate-x-1/2 flex items-center gap-2 px-4 py-2 rounded-full bg-jj-navy/90 border border-white/15 text-[var(--md-sys-color-inverse-on-surface)] text-xs shadow-2xl"
         >
           {activeFrame.notes && (
             <>
@@ -220,14 +220,14 @@ export const SlidePresentOverlay: React.FC<SlidePresentOverlayProps> = ({
                 type="button"
                 onClick={onTogglePresentNotes}
                 className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full ${
-                  showPresentNotes ? 'bg-white/20 text-white' : 'hover:bg-white/15 text-white/75'
+                  showPresentNotes ? 'bg-[var(--md-sys-color-surface-container-lowest)]/20 text-[var(--md-sys-color-inverse-on-surface)]' : 'hover:bg-[var(--md-sys-color-surface-container-lowest)]/15 text-[var(--md-sys-color-inverse-on-surface)]/75'
                 }`}
                 title="显示/隐藏演讲者备注"
               >
                 <StickyNote className="w-3.5 h-3.5" />
                 <span>备注</span>
               </button>
-              <div className="w-px h-4 bg-white/15" />
+              <div className="w-px h-4 bg-[var(--md-sys-color-surface-container-lowest)]/15" />
             </>
           )}
           <button
@@ -241,7 +241,7 @@ export const SlidePresentOverlay: React.FC<SlidePresentOverlayProps> = ({
                 setPresentRevealIdx(getRevealSteps(prevFrame).length);
               }
             }}
-            className="p-1.5 rounded-full hover:bg-white/15"
+            className="p-1.5 rounded-full hover:bg-[var(--md-sys-color-surface-container-lowest)]/15"
             title="上一页 / 上一步 (←)"
           >
             <ChevronLeft className="w-4 h-4" />
@@ -261,19 +261,19 @@ export const SlidePresentOverlay: React.FC<SlidePresentOverlayProps> = ({
                 setPresentRevealIdx(0);
               }
             }}
-            className="p-1.5 rounded-full hover:bg-white/15"
+            className="p-1.5 rounded-full hover:bg-[var(--md-sys-color-surface-container-lowest)]/15"
             title="下一页 / 下一步 (→ / Space)"
           >
             <ChevronRight className="w-4 h-4" />
           </button>
-          <div className="w-px h-4 bg-white/15 mx-1" />
+          <div className="w-px h-4 bg-[var(--md-sys-color-surface-container-lowest)]/15 mx-1" />
           <button
             type="button"
             onClick={() => {
               manualExitPresentRef.current = true;
               setPresenting(false);
             }}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full hover:bg-white/15"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full hover:bg-[var(--md-sys-color-surface-container-lowest)]/15"
           >
             <X className="w-3.5 h-3.5" />
             <span>退出演示 (Esc)</span>

@@ -57,7 +57,7 @@ export const EdgeLabelEditor: React.FC<EdgeLabelEditorProps> = ({ edge, mutateDo
         }));
         onClose();
       }}
-      className="p-1 rounded-full text-red-400 hover:bg-red-500/15"
+      className="p-1 rounded-full text-[var(--md-sys-color-error)] hover:bg-[var(--md-sys-color-error-container)]"
       title="删除连线"
     >
       <Trash2 className="w-3.5 h-3.5" />
@@ -65,7 +65,7 @@ export const EdgeLabelEditor: React.FC<EdgeLabelEditorProps> = ({ edge, mutateDo
     <button
       type="button"
       onClick={() => onClose()}
-      className="p-1 rounded-full hover:bg-white/10"
+      className="p-1 rounded-full hover:bg-[var(--md-sys-color-surface-container-lowest)]/10"
     >
       <X className="w-3.5 h-3.5" />
     </button>

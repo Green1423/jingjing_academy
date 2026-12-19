@@ -33,7 +33,7 @@ export const AppContextMenu: FC = () => {
         <div
           ref={menuRef}
           style={{ left: menu.x, top: menu.y }}
-          className="no-print ui-motion-pop fixed z-[90] w-[236px] p-1.5 rounded-2xl bg-[var(--md-sys-color-surface-container-high)]/95 backdrop-blur-md border border-[var(--md-sys-color-outline-variant)] shadow-2xl space-y-0.5"
+          className="no-print ui-motion-pop fixed z-[90] w-[236px] p-1.5 rounded-2xl bg-[var(--md-sys-color-surface-container-high)]/95 border border-[var(--md-sys-color-outline-variant)] shadow-2xl space-y-0.5"
         >
           <ContextMenuContent target={menu.target} controller={controller} />
         </div>

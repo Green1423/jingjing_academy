@@ -259,7 +259,7 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
       {showSocraticBox && (
         <form
           onSubmit={handleSocraticSubmit}
-          className={`w-[min(560px,92vw)] max-w-full p-3 rounded-2xl bg-[var(--md-sys-color-surface-container-low)]/95 backdrop-blur-md border border-[var(--md-sys-color-tertiary)]/55 shadow-2xl space-y-2 animate-fade-in-up ${
+          className={`w-[min(560px,92vw)] max-w-full p-3 rounded-2xl bg-[var(--md-sys-color-surface-container-low)]/95 border border-[var(--md-sys-color-tertiary)]/55 shadow-2xl space-y-2 animate-fade-in-up ${
             embedded ? 'mt-2' : ''
           }`}
         >
@@ -333,7 +333,7 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
         className={
           embedded
             ? 'flex w-full max-w-full items-center gap-2 px-3 py-2 md:gap-3 md:px-5 md:py-3'
-            : 'flex max-w-full items-center gap-1.5 overflow-hidden rounded-full border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)]/95 px-2.5 py-1.5 shadow-2xl backdrop-blur-md md:gap-2.5 md:px-3.5 md:py-2'
+            : 'flex max-w-full items-center gap-1.5 overflow-hidden rounded-full border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)]/95 px-2.5 py-1.5 shadow-2xl md:gap-2.5 md:px-3.5 md:py-2'
         }
       >
         {/* Only the earlier Step timeline scrolls. Its own box is the sole
@@ -409,7 +409,7 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
                             : `回到 Step ${idx} 快照`
                           : `Step ${idx} 尚未生成`
                       }
-                      className={`relative w-6 h-6 rounded-full text-jj-11 font-medium flex items-center justify-center transition-all ${
+                      className={`relative w-6 h-6 rounded-full text-jj-11 font-medium flex items-center justify-center transition ${
                         isCandidate ? 'ui-motion-pop ' : ''
                       }${
                         active

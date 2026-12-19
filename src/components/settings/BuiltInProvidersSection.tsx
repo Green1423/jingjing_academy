@@ -49,8 +49,8 @@ export const BuiltInProvidersSection: FC<BuiltInProvidersSectionProps> = ({
               DeepSeek 账号
             </span>
             {auth?.deepseekAccountSignedIn ? (
-              <span className="inline-flex items-center gap-1.5 text-jj-13 text-emerald-400">
-                <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
+              <span className="inline-flex items-center gap-1.5 text-jj-13 text-[var(--md-sys-color-mastery)]">
+                <span className="w-2 h-2 rounded-full bg-[var(--md-sys-color-mastery)] shrink-0" />
                 <span>已登录</span>
                 {auth.deepseekAccountEmail && (
                   <span className="text-xs text-[var(--md-sys-color-on-surface-variant)] hidden sm:inline">
@@ -60,7 +60,7 @@ export const BuiltInProvidersSection: FC<BuiltInProvidersSectionProps> = ({
               </span>
             ) : (
               <span className="inline-flex items-center gap-1.5 text-jj-12-5 text-[var(--md-sys-color-on-surface-variant)]">
-                <span className="w-2 h-2 rounded-full bg-white/20 shrink-0" />
+                <span className="w-2 h-2 rounded-full bg-[var(--md-sys-color-surface-container-lowest)]/20 shrink-0" />
                 <span>未登录</span>
               </span>
             )}
@@ -107,7 +107,7 @@ export const BuiltInProvidersSection: FC<BuiltInProvidersSectionProps> = ({
               <button
                 type="button"
                 onClick={() => void onSignOut()}
-                className="px-3 py-1.5 rounded-xl border border-red-500/35 text-red-300 hover:bg-red-500/15"
+                className="px-3 py-1.5 rounded-xl border border-[var(--md-sys-color-error)]/35 text-[var(--md-sys-color-error)] hover:bg-[var(--md-sys-color-error-container)]"
               >
                 退出登录
               </button>
@@ -125,7 +125,7 @@ export const BuiltInProvidersSection: FC<BuiltInProvidersSectionProps> = ({
             </span>
             {auth?.deepseekApiKeyConfigured && (
               <span
-                className="w-2 h-2 rounded-full bg-emerald-400 shrink-0"
+                className="w-2 h-2 rounded-full bg-[var(--md-sys-color-mastery)] shrink-0"
                 title={`已配置 (${auth.deepseekApiKeySource})`}
               />
             )}
@@ -181,7 +181,7 @@ export const BuiltInProvidersSection: FC<BuiltInProvidersSectionProps> = ({
                   type="button"
                   disabled={busy === 'clear-DEEPSEEK_API_KEY'}
                   onClick={() => void onClearKey('DEEPSEEK_API_KEY')}
-                  className="px-3 py-2 rounded-xl text-xs border border-red-500/35 text-red-300 hover:bg-red-500/15"
+                  className="px-3 py-2 rounded-xl text-xs border border-[var(--md-sys-color-error)]/35 text-[var(--md-sys-color-error)] hover:bg-[var(--md-sys-color-error-container)]"
                 >
                   清除
                 </button>
@@ -200,7 +200,7 @@ export const BuiltInProvidersSection: FC<BuiltInProvidersSectionProps> = ({
             </span>
             {auth?.opencodeGoConfigured && (
               <span
-                className="w-2 h-2 rounded-full bg-emerald-400 shrink-0"
+                className="w-2 h-2 rounded-full bg-[var(--md-sys-color-mastery)] shrink-0"
                 title={`已配置 (${auth.opencodeGoSource})`}
               />
             )}
@@ -260,7 +260,7 @@ export const BuiltInProvidersSection: FC<BuiltInProvidersSectionProps> = ({
                     type="button"
                     disabled={busy === 'clear-OPENCODE_API_KEY'}
                     onClick={() => void onClearKey('OPENCODE_API_KEY')}
-                    className="px-3 py-2 rounded-xl text-xs border border-red-500/35 text-red-300 hover:bg-red-500/15 shrink-0"
+                    className="px-3 py-2 rounded-xl text-xs border border-[var(--md-sys-color-error)]/35 text-[var(--md-sys-color-error)] hover:bg-[var(--md-sys-color-error-container)] shrink-0"
                   >
                     清除
                   </button>

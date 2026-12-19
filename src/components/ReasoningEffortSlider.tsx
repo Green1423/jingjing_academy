@@ -166,7 +166,7 @@ export const ReasoningEffortSlider: React.FC<ReasoningEffortSliderProps> = ({
         aria-label={label}
       >
         <Slider.Track className="relative h-7 w-full rounded-full bg-[var(--md-sys-color-surface-container-highest)] border border-[var(--md-sys-color-outline-variant)] overflow-hidden">
-          <Slider.Range className="absolute h-full rounded-full bg-[var(--md-sys-color-primary)]/85 transition-all duration-150" />
+          <Slider.Range className="absolute h-full rounded-full bg-[var(--md-sys-color-primary)]/85 transition duration-150" />
 
           {/* Dynamic vertical stop ticks matching model's supported efforts */}
           <div className="pointer-events-none absolute inset-0 px-3 flex items-center justify-between">

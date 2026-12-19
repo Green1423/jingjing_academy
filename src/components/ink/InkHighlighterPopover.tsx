@@ -31,7 +31,7 @@ export const InkHighlighterPopover: FC<InkHighlighterPopoverProps> = ({ config, 
       </button>
     </Popover.Trigger>
     <Popover.Portal>
-      <Popover.Content
+      <Popover.Content data-slot="popover-content"
         side="bottom"
         align="start"
         sideOffset={8}
@@ -77,7 +77,7 @@ export const InkHighlighterPopover: FC<InkHighlighterPopoverProps> = ({ config, 
                 highlighter: { ...config.highlighter, opacity: Number(e.target.value) / 100 },
               })
             }
-            className="w-full accent-amber-400"
+            className="w-full accent-[var(--md-sys-color-tertiary)]"
           />
         </div>
         <div className="flex items-center gap-2">
@@ -94,7 +94,7 @@ export const InkHighlighterPopover: FC<InkHighlighterPopoverProps> = ({ config, 
               }
               style={{ backgroundColor: hex }}
               className={`w-6 h-6 rounded-full border border-white/25 ${
-                config.highlighter.color === hex ? 'ring-2 ring-amber-400 scale-110' : ''
+                config.highlighter.color === hex ? 'ring-2 ring-[var(--md-sys-color-tertiary)] scale-110' : ''
               }`}
             />
           ))}
@@ -123,7 +123,7 @@ export const InkHighlighterPopover: FC<InkHighlighterPopoverProps> = ({ config, 
                 highlighter: { ...config.highlighter, straightLine: e.target.checked },
               })
             }
-            className="accent-amber-400 w-4 h-4"
+            className="accent-[var(--md-sys-color-tertiary)] w-4 h-4"
           />
         </label>
       </Popover.Content>

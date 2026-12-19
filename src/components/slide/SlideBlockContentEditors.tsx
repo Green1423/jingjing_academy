@@ -254,7 +254,7 @@ export const SlideBlockContentEditor: React.FC<SlideBlockContentEditorProps> = (
                             }),
                           )
                         }
-                        className="p-1 text-red-400 hover:bg-red-500/15 rounded"
+                        className="p-1 text-[var(--md-sys-color-error)] hover:bg-[var(--md-sys-color-error-container)] rounded"
                         title="删除此列"
                       >
                         <X className="w-3 h-3" />
@@ -294,7 +294,7 @@ export const SlideBlockContentEditor: React.FC<SlideBlockContentEditorProps> = (
                         }),
                       )
                     }
-                    className="text-red-400 hover:underline"
+                    className="text-[var(--md-sys-color-error)] hover:underline"
                   >
                     删除
                   </button>

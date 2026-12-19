@@ -287,7 +287,7 @@ export const NotebookHubView: React.FC = () => {
             <button
               type="button"
               onClick={scrollHubToBottom}
-              className="pointer-events-auto inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--md-sys-color-surface-container-high)]/95 hover:bg-[var(--md-sys-color-surface-container-highest)] border border-[var(--md-sys-color-outline-variant)] text-xs font-medium text-[var(--md-sys-color-on-surface)] shadow-xl backdrop-blur-md transition-all animate-fade-in-up"
+              className="pointer-events-auto inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--md-sys-color-surface-container-high)]/95 hover:bg-[var(--md-sys-color-surface-container-highest)] border border-[var(--md-sys-color-outline-variant)] text-xs font-medium text-[var(--md-sys-color-on-surface)] shadow-xl transition animate-fade-in-up"
             >
               <ArrowDown className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)]" />
               <span>{conciergeRunning ? '回到底部继续跟随' : '回到底部'}</span>

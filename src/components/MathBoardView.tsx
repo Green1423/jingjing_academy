@@ -1082,7 +1082,7 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
                 </button>
               </DropdownMenu.Trigger>
               <DropdownMenu.Portal>
-                <DropdownMenu.Content
+                <DropdownMenu.Content data-slot="menu-content"
                   align="end"
                   sideOffset={8}
                   className="z-[60] w-64 p-1.5 rounded-2xl bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] shadow-2xl text-xs"
@@ -1260,7 +1260,7 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
 
           {/* Tool hint overlay (never blocks the board) */}
           <div className="absolute top-2 left-2 right-2 z-10 flex items-start justify-between gap-2 pointer-events-none">
-            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-jj-11 bg-[var(--md-sys-color-surface-container-low)]/92 backdrop-blur-md border border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-on-surface-variant)] shadow-sm max-w-full">
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-jj-11 bg-[var(--md-sys-color-surface-container-low)]/92 border border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-on-surface-variant)] shadow-sm max-w-full">
               <DraftingCompass className="w-3 h-3 shrink-0 text-[var(--md-sys-color-primary)]" />
               <span className="truncate" data-testid="mb-tool-hint">{toolHint}</span>
             </div>
@@ -1298,7 +1298,7 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
 
           {/* Polygon / pending completion chip */}
           {tool === 'polygon' && pendingRefs.length >= 3 && (
-            <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 px-2 py-1.5 rounded-full bg-[var(--md-sys-color-surface-container-low)]/95 backdrop-blur-md border border-[var(--md-sys-color-outline-variant)] shadow-xl">
+            <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 px-2 py-1.5 rounded-full bg-[var(--md-sys-color-surface-container-low)]/95 border border-[var(--md-sys-color-outline-variant)] shadow-xl">
               <button
                 type="button"
                 data-testid="mb-finish-polygon"
@@ -1370,7 +1370,7 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
       {/* Mobile/tablet 代数区 bottom sheet */}
       {sheetOpen && (
         <div
-          className="no-print lg:hidden fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-end"
+          className="no-print lg:hidden fixed inset-0 z-50 bg-[var(--md-sys-color-scrim)]/50 flex items-end"
           data-testid="mb-panel-overlay"
           onClick={() => setSheetOpen(false)}
           role="presentation"

@@ -119,7 +119,7 @@ export const DefaultModelSection: FC<DefaultModelSectionProps> = ({
           <span
             className={`px-2 py-0.5 rounded-full font-medium ${
               activeModel.fromApi
-                ? 'bg-emerald-500/15 text-emerald-400'
+                ? 'bg-[var(--md-sys-color-mastery-container)] text-[var(--md-sys-color-mastery)]'
                 : 'bg-[var(--md-sys-color-surface-container)] text-[var(--md-sys-color-on-surface-variant)]'
             }`}
           >

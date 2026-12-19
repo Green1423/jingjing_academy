@@ -12,12 +12,17 @@ impl AcademyRuntime {
     }
 
     pub async fn set_document(&self, mut doc: CanvasDocument) -> Result<(), String> {
+        // Hold ownership of the live document from the revision check through
+        // disk completion. Previously another turn/view could update memory
+        // while spawn_blocking was writing, after which this save replaced it
+        // with its stale snapshot (TOCTOU lost update).
+        let _save_serial = self.save_gate.lock().await;
+        let mut live = self.document.write().await;
         // Switching the visible notebook/session (or saving one from another view) must
         // retire the global prompt/history state just like switch_notebook does, so an
         // in-flight background turn from the previous view can never write its history
         // or focus into the newly-opened session's global runtime state.
         let (view_changed, revision_changed, live_rev) = {
-            let live = self.document.read().await;
             (
                 live.id != doc.id || live.active_session_id != doc.active_session_id,
                 live.revision != doc.revision,
@@ -63,7 +68,7 @@ impl AcademyRuntime {
             .await
             .map_err(|e| format!("保存文档任务异常：{e}"))?;
         saved.map_err(|e| format!("保存文档失败：{e}"))?;
-        *self.document.write().await = doc;
+        *live = doc;
         Ok(())
     }
 

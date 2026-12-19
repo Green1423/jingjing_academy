@@ -11,9 +11,11 @@
 @theme {
   --text-jj-7: 7px;
   --text-jj-8: 8px;
-  --text-jj-9-5: 9.5px;
-  --text-jj-10: 10px;
-  --text-jj-10-5: 10.5px;
+  /* M3 Label Small floor (11sp) for CJK legibility; legacy utility names stay
+     source-compatible for dense diagnostics without dropping below the floor. */
+  --text-jj-9-5: 11px;
+  --text-jj-10: 11px;
+  --text-jj-10-5: 11px;
   --text-jj-11: 11px;
   --text-jj-11-5: 11.5px;
   --text-jj-12: 12px;
@@ -37,6 +39,11 @@
   --ease-jj-standard: cubic-bezier(0.2, 0, 0, 1);
   --ease-jj-decel: cubic-bezier(0.05, 0.7, 0.1, 1);
   --ease-jj-accel: cubic-bezier(0.3, 0, 0.8, 0.15);
+  --ease-jj-spatial-fast: cubic-bezier(0.38, 1.21, 0.22, 1);
+  --ease-jj-spatial-default: cubic-bezier(0.2, 0, 0, 1);
+  --ease-jj-spatial-slow: cubic-bezier(0.05, 0.7, 0.1, 1);
+  --ease-jj-effects-fast: cubic-bezier(0.31, 0.94, 0.34, 1);
+  --ease-jj-effects-default: cubic-bezier(0.34, 0.8, 0.34, 1);
   --animate-jj-pop-out: uiPopOut 140ms var(--ease-jj-accel) both;
   --animate-jj-text-in: jjTextIn 180ms var(--ease-jj-out) both;
   --animate-jj-shake: jjShake 320ms var(--ease-jj-standard) both;
@@ -92,12 +99,26 @@
   --md-sys-color-outline-variant: rgba(255, 255, 255, 0.08);
   --md-sys-color-primary: #8ab4f8;
   --md-sys-color-on-primary: #062e6f;
-  --md-sys-color-primary-container: rgba(138, 180, 248, 0.16);
+  --md-sys-color-primary-container: #284777;
   --md-sys-color-on-primary-container: #d3e3fd;
+  --md-sys-color-secondary: #cac4d0;
+  --md-sys-color-on-secondary: #332d41;
+  --md-sys-color-secondary-container: #4a4458;
+  --md-sys-color-on-secondary-container: #e8def8;
+  --md-sys-color-error: #f2b8b5;
+  --md-sys-color-on-error: #601410;
+  --md-sys-color-error-container: #8c1d18;
+  --md-sys-color-on-error-container: #f9dedc;
+  --md-sys-color-outline: #8e9099;
+  --md-sys-color-scrim: #000000;
+  --md-sys-color-inverse-on-surface: #f5f2f7;
+  --md-sys-color-focus-ring: color-mix(in srgb, #8ab4f8 68%, transparent);
   --md-sys-color-tertiary: #f2b84b;
   --md-sys-color-tertiary-container: rgba(242, 184, 75, 0.16);
+  --md-sys-color-on-tertiary-container: #ffe0a3;
   --md-sys-color-mastery: #6dd58c;
   --md-sys-color-mastery-container: rgba(109, 213, 140, 0.14);
+  --md-sys-color-on-mastery-container: #b8f0c8;
 }
 
 body {
@@ -831,8 +852,6 @@ textarea,
 .jj-settings-nav > span[data-testid='settings-nav-indicator'] {
   transition:
     translate var(--motion-jj-base) var(--ease-jj-decel),
-    width var(--motion-jj-base) var(--ease-jj-standard),
-    height var(--motion-jj-base) var(--ease-jj-standard),
     opacity var(--motion-jj-fast) linear;
 }
 .jj-stream-cursor {
@@ -847,9 +866,9 @@ textarea,
 .jj-spotlight[data-state='closed'] { animation: jjFadeOut 200ms var(--ease-jj-accel) both; }
 .jj-toast[data-state='open'] { animation: uiPopIn 200ms var(--ease-jj-out) both; }
 .jj-toast[data-state='closed'] { animation: uiPopOut 140ms var(--ease-jj-accel) both; }
-.jj-collapse-banner { display: grid; grid-template-rows: 0fr; opacity: 0; overflow: hidden; transition: grid-template-rows var(--motion-jj-fast) var(--ease-jj-accel), opacity var(--motion-jj-fast) var(--ease-jj-accel); }
+.jj-collapse-banner { display: grid; grid-template-rows: 0fr; opacity: 0; overflow: hidden; transition: grid-template-rows var(--motion-jj-base) var(--ease-jj-out), opacity var(--motion-jj-fast) var(--ease-jj-effects-fast); }
 .jj-collapse-banner > * { min-height: 0; }
-.jj-collapse-banner[data-state='open'] { grid-template-rows: 1fr; opacity: 1; animation: jjExpandRows var(--motion-jj-base) var(--ease-jj-out) both; }
+.jj-collapse-banner[data-state='open'] { grid-template-rows: 1fr; opacity: 1; }
 .jj-collapse-banner[data-state='closed'] { grid-template-rows: 0fr; opacity: 0; }
 
 /* Active session-file marker: the inset bar slides/fades via the shared
@@ -865,21 +884,23 @@ textarea,
   summary,
   [role='button']:not([aria-disabled='true']) {
     transition:
-      color 160ms ease,
-      background-color 160ms ease,
-      border-color 160ms ease,
-      box-shadow 160ms ease,
-      opacity 160ms ease,
-      transform 160ms cubic-bezier(0.22, 1, 0.36, 1),
-      translate 160ms cubic-bezier(0.22, 1, 0.36, 1),
-      scale 160ms cubic-bezier(0.22, 1, 0.36, 1),
-      rotate 160ms cubic-bezier(0.22, 1, 0.36, 1);
+      color var(--motion-jj-fast) var(--ease-jj-effects-fast),
+      background-color var(--motion-jj-fast) var(--ease-jj-effects-fast),
+      border-color var(--motion-jj-fast) var(--ease-jj-effects-fast),
+      box-shadow var(--motion-jj-fast) var(--ease-jj-effects-fast),
+      opacity var(--motion-jj-fast) var(--ease-jj-effects-fast),
+      transform var(--motion-jj-fast) var(--ease-jj-spatial-fast),
+      translate var(--motion-jj-fast) var(--ease-jj-spatial-fast),
+      scale var(--motion-jj-fast) var(--ease-jj-spatial-fast),
+      rotate var(--motion-jj-fast) var(--ease-jj-spatial-fast);
   }
 
-  button:not(:disabled):active,
-  [role='button']:not([aria-disabled='true']):active {
+  /* Only compact controls opt into press-scale. Whole list rows/cards use the
+     tonal state layer instead of shrinking 3% under the finger. */
+  .jj-press-scale:not(:disabled):active,
+  [role='button'].jj-press-scale:not([aria-disabled='true']):active {
     scale: 0.97;
-    transition-duration: 60ms;
+    transition-duration: var(--motion-jj-instant);
   }
 
   input,
@@ -894,29 +915,57 @@ textarea,
   input:focus-visible,
   textarea:focus-visible,
   select:focus-visible {
-    box-shadow: 0 0 0 2px var(--md-sys-color-primary-container);
+    outline: 2px solid var(--md-sys-color-primary);
+    outline-offset: 1px;
+    box-shadow: 0 0 0 2px var(--md-sys-color-focus-ring);
   }
 
-  [role='dialog'],
-  [aria-modal='true'],
-  [role='menu'],
-  [role='listbox'] {
-    animation: uiPopIn 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+  :where(button, a[href], summary, [role='button'], [tabindex]):focus-visible {
+    outline: 2px solid var(--md-sys-color-primary);
+    outline-offset: 2px;
   }
 
-  .react-flow__node {
-    transition: filter 180ms ease;
+  [data-slot='dialog-content'] {
+    animation: uiPopIn 200ms var(--ease-jj-spatial-default) both;
+  }
+  [data-slot='menu-content'],
+  [data-slot='popover-content'] {
+    transform-origin: var(
+      --radix-dropdown-menu-content-transform-origin,
+      var(--radix-popover-content-transform-origin, center)
+    );
+    animation: uiPopIn 160ms var(--ease-jj-spatial-fast) both;
   }
 }
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  [role='dialog'][data-state='closed'],
-  [role='menu'][data-state='closed'],
-  [role='listbox'][data-state='closed'] {
-    animation: uiPopOut 140ms var(--ease-jj-accel) both;
+  [data-slot='dialog-content'][data-state='closed'],
+  [data-slot='menu-content'][data-state='closed'],
+  [data-slot='popover-content'][data-state='closed'] {
+    animation: uiPopOut 110ms var(--ease-jj-effects-fast) both;
   }
 }
+
+/* M3 state layer (8% hover / 10% focus / 12% pressed) driven by currentColor.
+   Use on tonal rows/cards in place of per-theme black/white overlay hacks. */
+.jj-state-layer {
+  position: relative;
+  isolation: isolate;
+}
+.jj-state-layer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: currentColor;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--motion-jj-fast) var(--ease-jj-effects-fast);
+}
+.jj-state-layer:hover::after { opacity: 0.08; }
+.jj-state-layer:focus-visible::after { opacity: 0.10; }
+.jj-state-layer:active::after { opacity: 0.12; }
 
 html[data-motion='full'] .jj-drawer-desktop,
 html[data-motion='full'] .jj-drawer-panel,

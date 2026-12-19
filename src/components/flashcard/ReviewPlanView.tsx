@@ -24,13 +24,13 @@ export function ReviewPlanView({ deck, stats, updateDeck, addStudySchedule }: Re
         </div>
         <div className="p-4 rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)]">
           <div className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">已彻底掌握</div>
-          <div className="text-2xl font-bold text-emerald-400 mt-1 tabular-nums">
+          <div className="text-2xl font-bold text-[var(--md-sys-color-mastery)] mt-1 tabular-nums">
             {stats.mastered}
           </div>
         </div>
         <div className="p-4 rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)]">
           <div className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">强化巩固中</div>
-          <div className="text-2xl font-bold text-amber-400 mt-1 tabular-nums">
+          <div className="text-2xl font-bold text-[var(--md-sys-color-tertiary)] mt-1 tabular-nums">
             {stats.learning}
           </div>
         </div>
@@ -50,7 +50,7 @@ export function ReviewPlanView({ deck, stats, updateDeck, addStudySchedule }: Re
                 </span>
                 <div
                   style={{ height: `${hPct}%` }}
-                  className={`w-full rounded-t-lg transition-all ${
+                  className={`w-full rounded-t-lg transition ${
                     f.day === 0
                       ? 'bg-[var(--md-sys-color-primary)]'
                       : 'bg-[var(--md-sys-color-primary)]/45'

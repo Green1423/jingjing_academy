@@ -83,8 +83,8 @@ export const NoteEditorModal: React.FC = () => {
   return (
     <Dialog.Root open={Boolean(card)} onOpenChange={(o) => !o && handleSave()}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 bg-black/55 backdrop-blur-xs z-50" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[min(900px,96vw)] h-[min(640px,90dvh)] rounded-3xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] shadow-2xl flex flex-col overflow-hidden">
+        <Dialog.Overlay className="fixed inset-0 bg-[var(--md-sys-color-scrim)]/55 z-50" />
+        <Dialog.Content data-slot="dialog-content" className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[min(900px,96vw)] h-[min(640px,90dvh)] rounded-3xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] shadow-2xl flex flex-col overflow-hidden">
           <div className="px-3.5 md:px-5 py-3 border-b border-[var(--md-sys-color-outline-variant)] flex items-center justify-between gap-2">
             <input
               type="text"
@@ -111,7 +111,7 @@ export const NoteEditorModal: React.FC = () => {
             <button
               type="button"
               onClick={handleDelete}
-              className="p-2 rounded-full text-red-400 hover:bg-red-500/15"
+              className="p-2 rounded-full text-[var(--md-sys-color-error)] hover:bg-[var(--md-sys-color-error-container)]"
               title="删除卡片"
             >
               <Trash2 className="w-4 h-4" />
@@ -162,7 +162,7 @@ export const NoteEditorModal: React.FC = () => {
 
           {card.kind === 'image' ? (
             <div className="flex-1 grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-[var(--md-sys-color-outline-variant)] overflow-hidden">
-              <div className="p-4 flex flex-col items-center justify-center gap-3 bg-black/20 overflow-auto">
+              <div className="p-4 flex flex-col items-center justify-center gap-3 bg-[var(--md-sys-color-scrim)]/20 overflow-auto">
                 <input
                   ref={replaceImgRef}
                   type="file"

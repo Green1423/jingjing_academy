@@ -82,6 +82,7 @@ export const SettingsView: React.FC = () => {
   // Listen for live OAuth completion / error events from Rust backend
   useEffect(() => {
     if (!settingsOpen || !api.isTauriRuntime()) return;
+    let disposed = false;
     let unlisten: (() => void) | null = null;
     void listen<{ ok: boolean; message: string }>('auth-status-changed', (ev) => {
       setOauthWaiting(false);
@@ -90,10 +91,15 @@ export const SettingsView: React.FC = () => {
         showToast(ev.payload.message);
       }
     }).then((fn) => {
-      unlisten = fn;
-    });
+      // The settings dialog can close before `listen` resolves. Registering a
+      // late listener after unmount was a permanent event bridge leak.
+      if (disposed) fn();
+      else unlisten = fn;
+    }).catch(() => undefined);
     return () => {
-      if (unlisten) unlisten();
+      disposed = true;
+      unlisten?.();
+      unlisten = null;
     };
   }, [settingsOpen, refreshAuth, showToast]);
 
@@ -316,8 +322,8 @@ export const SettingsView: React.FC = () => {
   return (
     <Dialog.Root open={settingsOpen} onOpenChange={setSettingsOpen}>
         <Dialog.Portal forceMount>
-          <Dialog.Overlay className="jj-overlay fixed inset-0 bg-black/60 backdrop-blur-xs z-50" />
-          <Dialog.Content forceMount className="jj-dialog-content fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[min(860px,96vw)] h-[min(640px,90dvh)] rounded-3xl bg-[var(--md-sys-color-surface)] border border-[var(--md-sys-color-outline-variant)] shadow-2xl flex flex-col overflow-hidden">
+          <Dialog.Overlay className="jj-overlay fixed inset-0 bg-[var(--md-sys-color-scrim)]/60 z-50" />
+          <Dialog.Content data-slot="dialog-content" forceMount className="jj-dialog-content fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[min(860px,96vw)] h-[min(640px,90dvh)] rounded-3xl bg-[var(--md-sys-color-surface)] border border-[var(--md-sys-color-outline-variant)] shadow-2xl flex flex-col overflow-hidden">
           <SettingsHeader vaultPath={vaultPath} onClose={() => setSettingsOpen(false)} />
 
           {/* Body: Left Category Nav + Right Content Pane */}

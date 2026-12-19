@@ -15,13 +15,13 @@ const RISK_META: Record<
 > = {
   destructive: {
     label: '高危破坏性操作',
-    badgeClass: 'bg-red-500/20 text-red-300 border-red-500/40',
-    borderClass: 'border-red-500/45',
+    badgeClass: 'bg-[var(--md-sys-color-error-container)] text-[var(--md-sys-color-error)] border-[var(--md-sys-color-error)]/40',
+    borderClass: 'border-[var(--md-sys-color-error)]/45',
   },
   'outside-or-network': {
     label: '越界或网络访问',
-    badgeClass: 'bg-amber-500/20 text-amber-300 border-amber-500/40',
-    borderClass: 'border-amber-500/45',
+    badgeClass: 'bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-tertiary)] border-[var(--md-sys-color-tertiary)]/40',
+    borderClass: 'border-[var(--md-sys-color-tertiary)]/45',
   },
   'workspace-mutation': {
     label: '工作区命令执行',
@@ -30,8 +30,8 @@ const RISK_META: Record<
   },
   'safe-read-only': {
     label: '只读查询',
-    badgeClass: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40',
-    borderClass: 'border-emerald-500/40',
+    badgeClass: 'bg-[var(--md-sys-color-mastery-container)] text-[var(--md-sys-color-mastery)] border-[var(--md-sys-color-mastery)]/40',
+    borderClass: 'border-[var(--md-sys-color-mastery)]/40',
   },
 };
 
@@ -80,9 +80,9 @@ export const CommandApprovalCard: React.FC<CommandApprovalCardProps> = ({
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <div className="flex items-center gap-2">
           {pendingApproval.risk === 'destructive' ? (
-            <ShieldAlert className="w-4 h-4 text-red-400 shrink-0" />
+            <ShieldAlert className="w-4 h-4 text-[var(--md-sys-color-error)] shrink-0" />
           ) : (
-            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+            <AlertTriangle className="w-4 h-4 text-[var(--md-sys-color-tertiary)] shrink-0" />
           )}
           <span className="font-semibold text-jj-13 text-[var(--md-sys-color-on-surface)]">
             {isBubble ? '小鲸鱼申请执行命令' : '命令执行权限审批'}
@@ -100,7 +100,7 @@ export const CommandApprovalCard: React.FC<CommandApprovalCardProps> = ({
         {pendingApproval.reason}
       </p>
 
-      <div className={`${isBubble ? 'bg-[var(--md-sys-color-surface-container-lowest)]' : 'bg-black/35'} rounded-xl border border-white/10 p-2.5 space-y-1`}>
+      <div className={`${isBubble ? 'bg-[var(--md-sys-color-surface-container-lowest)]' : 'bg-[var(--md-sys-color-scrim)]/35'} rounded-xl border border-white/10 p-2.5 space-y-1`}>
         <div className="flex items-center gap-1.5 text-jj-10-5 text-[var(--md-sys-color-on-surface-variant)]">
           <Terminal className="w-3 h-3 shrink-0" />
           <span className="truncate font-mono" title={pendingApproval.cwd}>
@@ -161,7 +161,7 @@ export const CommandApprovalCard: React.FC<CommandApprovalCardProps> = ({
                 reason: rejectReason.trim() || null,
               });
             }}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-red-500/35 text-red-300 hover:bg-red-500/15 disabled:opacity-50 shrink-0"
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-[var(--md-sys-color-error)]/35 text-[var(--md-sys-color-error)] hover:bg-[var(--md-sys-color-error-container)] disabled:opacity-50 shrink-0"
           >
             <X className="w-3.5 h-3.5" />
             <span>拒绝</span>

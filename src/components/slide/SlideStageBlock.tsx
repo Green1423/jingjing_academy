@@ -68,7 +68,7 @@ export const SlideStageBlock: React.FC<SlideStageBlockProps> = ({
       } ${masked ? 'opacity-20 border-4 border-dashed border-jj-gold' : ''}`}
     >
       {blk.revealOrder > 0 && (
-        <span className="no-print absolute -top-4 right-5 px-4 py-1 rounded-full text-jj-18 font-semibold bg-jj-cobalt text-white shadow z-10">
+        <span className="no-print absolute -top-4 right-5 px-4 py-1 rounded-full text-jj-18 font-semibold bg-jj-cobalt text-[var(--md-sys-color-inverse-on-surface)] shadow z-10">
           Step {blk.revealOrder}
         </span>
       )}

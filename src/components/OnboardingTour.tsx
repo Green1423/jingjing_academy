@@ -65,7 +65,7 @@ const TOUR_STEPS: TourStep[] = [
     body: '左侧「笔记本」按学习主题分组，展开后能看到这门的全部主线会话。点击任意一行即可切换；不用担心切换会丢掉正在后台进行的讲解。',
     highlights: [
       { icon: <Plus className="h-4 w-4" />, title: '新建或导入', copy: '从一个新笔记本开始，或导入已有资料。开始后完成按钮会替你记住上次的位置。' },
-      { icon: <span className="block h-2 w-2 animate-pulse rounded-full bg-emerald-400" />, title: '小绿点正在运行', copy: '分支或对话在后台制作时，左侧笔记本那栏会亮起小绿点；切换页面也不会打断它。' },
+      { icon: <span className="block h-2 w-2 animate-pulse rounded-full bg-[var(--md-sys-color-mastery)]" />, title: '小绿点正在运行', copy: '分支或对话在后台制作时，左侧笔记本那栏会亮起小绿点；切换页面也不会打断它。' },
     ],
     tip: '手机和平板上，左侧栏会收成抽屉，用左上角按钮打开。',
   },
@@ -162,7 +162,7 @@ export const OnboardingTour: React.FC = () => {
       role="dialog"
       aria-modal="true"
       aria-labelledby="onboarding-title"
-      className="no-print fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-black/70 p-3 backdrop-blur-md md:p-6"
+      className="no-print fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-[var(--md-sys-color-scrim)]/70 p-3 md:p-6"
     >
       <section className="ui-motion-pop relative my-auto w-full max-w-[900px] overflow-hidden rounded-[28px] border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] shadow-2xl">
         <button
@@ -181,7 +181,7 @@ export const OnboardingTour: React.FC = () => {
             <div aria-hidden="true" className="pointer-events-none absolute -left-16 -top-16 h-48 w-48 rounded-full bg-[var(--md-sys-color-primary)]/10" />
             <div aria-hidden="true" className="pointer-events-none absolute -bottom-20 -right-12 h-52 w-52 rounded-full bg-[var(--md-sys-color-tertiary)]/15" />
             <div className="relative flex flex-col items-center text-center">
-              <div className="relative flex h-[148px] w-[148px] items-center justify-center rounded-[44px] border border-[var(--md-sys-color-primary)]/20 bg-[var(--md-sys-color-surface)]/75 shadow-xl backdrop-blur-sm md:h-[168px] md:w-[168px]">
+              <div className="relative flex h-[148px] w-[148px] items-center justify-center rounded-[44px] border border-[var(--md-sys-color-primary)]/20 bg-[var(--md-sys-color-surface)]/75 shadow-xl md:h-[168px] md:w-[168px]">
                 <span className="absolute -right-1 top-2 flex h-7 w-7 items-center justify-center rounded-full bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-on-tertiary-container)] shadow-sm" aria-hidden="true">
                   <Sparkles className="h-3.5 w-3.5" />
                 </span>
@@ -241,7 +241,7 @@ export const OnboardingTour: React.FC = () => {
                     aria-label={`第 ${dotIndex + 1} 步：${item.eyebrow}`}
                     data-testid={`onboarding-dot-${dotIndex}`}
                     onClick={() => setIndex(dotIndex)}
-                    className={`h-1.5 rounded-full transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--md-sys-color-primary)] ${
+                    className={`h-1.5 rounded-full transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--md-sys-color-primary)] ${
                       dotIndex === index ? 'w-6 bg-[var(--md-sys-color-primary)]' : 'w-2 bg-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-outline)]'
                     }`}
                   />

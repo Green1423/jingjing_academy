@@ -38,7 +38,7 @@ export const GraphSlidersDock: React.FC<GraphSlidersDockProps> = ({
         <div
           role="region"
           aria-label="图上滑动条"
-          className="overflow-hidden rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)]/95 shadow-2xl backdrop-blur-md"
+          className="overflow-hidden rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)]/95 shadow-2xl"
         >
           <div className="flex items-center gap-2 border-b border-[var(--md-sys-color-outline-variant)]/70 px-3 py-2">
             <span className="inline-flex items-center gap-1.5 text-jj-11-5 font-semibold text-[var(--md-sys-color-on-surface)]">
@@ -88,7 +88,7 @@ export const GraphSlidersDock: React.FC<GraphSlidersDockProps> = ({
           onClick={() => setOpen(true)}
           aria-expanded="false"
           title="展开图上滑动条"
-          className="inline-flex items-center gap-1.5 rounded-full border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)]/95 px-3 py-1.5 text-jj-11 font-medium text-[var(--md-sys-color-on-surface)] shadow-xl backdrop-blur-md transition-colors hover:bg-[var(--md-sys-color-surface-container-high)]"
+          className="inline-flex items-center gap-1.5 rounded-full border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)]/95 px-3 py-1.5 text-jj-11 font-medium text-[var(--md-sys-color-on-surface)] shadow-xl transition-colors hover:bg-[var(--md-sys-color-surface-container-high)]"
         >
           <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--md-sys-color-primary)]" aria-hidden="true" />
           <span>滑动条</span>

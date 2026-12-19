@@ -29,7 +29,7 @@ export const SwarmPanel: React.FC<{ compact?: boolean }> = ({ compact = false })
 
   return (
     <div
-      className={`rounded-2xl bg-[var(--md-sys-color-surface-container-low)]/95 backdrop-blur-md border border-[var(--md-sys-color-primary)]/40 shadow-xl overflow-hidden animate-fade-in-up ${
+      className={`rounded-2xl bg-[var(--md-sys-color-surface-container-low)]/95 border border-[var(--md-sys-color-primary)]/40 shadow-xl overflow-hidden animate-fade-in-up ${
         compact ? 'text-jj-11-5' : 'text-xs'
       }`}
     >
@@ -67,7 +67,7 @@ export const SwarmPanel: React.FC<{ compact?: boolean }> = ({ compact = false })
           return (
             <div
               key={w.id}
-              className="rounded-xl bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)]/70 p-2.5 space-y-1.5 transition-all"
+              className="rounded-xl bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)]/70 p-2.5 space-y-1.5 transition"
             >
               <button
                 type="button"
@@ -78,9 +78,9 @@ export const SwarmPanel: React.FC<{ compact?: boolean }> = ({ compact = false })
                   {w.status === 'running' ? (
                     <Loader2 className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)] animate-spin shrink-0" />
                   ) : w.status === 'error' ? (
-                    <AlertCircle className="w-3.5 h-3.5 text-red-400 shrink-0" />
+                    <AlertCircle className="w-3.5 h-3.5 text-[var(--md-sys-color-error)] shrink-0" />
                   ) : (
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    <CheckCircle2 className="w-3.5 h-3.5 text-[var(--md-sys-color-mastery)] shrink-0" />
                   )}
                   <span className="font-semibold truncate">{w.role}</span>
                 </div>

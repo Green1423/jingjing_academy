@@ -15,7 +15,7 @@ import {
 import type { NotebookSource, StageKind } from '@/types/models';
 
 export function sourceIcon(kind: NotebookSource['kind']): React.ReactNode {
-  if (kind === 'image') return <FileImage className="w-3.5 h-3.5 text-emerald-400 shrink-0" />;
+  if (kind === 'image') return <FileImage className="w-3.5 h-3.5 text-[var(--md-sys-color-mastery)] shrink-0" />;
   if (kind === 'code') return <FileCode2 className="w-3.5 h-3.5 text-sky-400 shrink-0" />;
   if (kind === 'url') return <Globe className="w-3.5 h-3.5 text-purple-400 shrink-0" />;
   return <FileText className="w-3.5 h-3.5 text-[var(--md-sys-color-tertiary)] shrink-0" />;

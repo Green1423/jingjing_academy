@@ -386,6 +386,10 @@ const documentSaveQueue = createLatestSaveQueue<CanvasDocument>({
   // Coalesce edits made in the same few frames; a failed write is surfaced
   // through the registered UI listener instead of being silently swallowed.
   delayMs: 40,
+  // Filesystem writes are idempotent (whole snapshot). Retry transient I/O
+  // failures with backoff; only the final failure reaches the UI listener.
+  maxRetries: 2,
+  retryDelayMs: 80,
   onError: (error) => {
     console.error('[save_document] 保存失败:', error);
     saveErrorListener?.(`文档保存失败：${String(error)}。当前修改仍在内存中，请检查存储空间后重试。`, error);

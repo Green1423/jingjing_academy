@@ -13,8 +13,8 @@ export function SourcePreviewDialog({ source, onClose }: SourcePreviewDialogProp
   return (
     <Dialog.Root open={Boolean(source)} onOpenChange={(o) => !o && onClose()}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 bg-black/55 backdrop-blur-xs z-50" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[min(600px,94vw)] max-h-[80vh] rounded-3xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] shadow-2xl p-5 flex flex-col gap-3">
+        <Dialog.Overlay className="fixed inset-0 bg-[var(--md-sys-color-scrim)]/55 z-50" />
+        <Dialog.Content data-slot="dialog-content" className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[min(600px,94vw)] max-h-[80vh] rounded-3xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] shadow-2xl p-5 flex flex-col gap-3">
           <div className="flex items-center justify-between gap-2">
             <Dialog.Title className="text-sm font-semibold truncate">
               <InlineMath text={source?.title ?? ''} />

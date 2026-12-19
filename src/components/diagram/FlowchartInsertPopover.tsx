@@ -23,7 +23,7 @@ export function FlowchartInsertPopover({ onInsert, hint }: FlowchartInsertPopove
         </button>
       </Popover.Trigger>
       <Popover.Portal>
-        <Popover.Content
+        <Popover.Content data-slot="popover-content"
           side="bottom"
           align="start"
           sideOffset={8}

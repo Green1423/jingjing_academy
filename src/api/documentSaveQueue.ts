@@ -17,6 +17,9 @@ export function createLatestSaveQueue<T>(options: {
   write: (value: T) => Promise<void>;
   delayMs: number;
   onError: (error: unknown) => void;
+  /** Automatic retries for transient filesystem failures (0 keeps fail-fast). */
+  maxRetries?: number;
+  retryDelayMs?: number;
 }): LatestSaveQueue<T> {
   let pending: SaveJob<T> | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -36,12 +39,23 @@ export function createLatestSaveQueue<T>(options: {
     if (!job) return Promise.resolve();
     pending = null;
     inFlight = (async () => {
-      let ok = true;
-      try {
-        await options.write(job.value);
-      } catch (error) {
-        ok = false;
-        options.onError(error);
+      let ok = false;
+      const maxRetries = Math.max(0, options.maxRetries ?? 0);
+      const retryDelay = Math.max(0, options.retryDelayMs ?? 80);
+      for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+        try {
+          await options.write(job.value);
+          ok = true;
+          break;
+        } catch (error) {
+          if (attempt < maxRetries) {
+            await new Promise<void>((resolve) =>
+              setTimeout(resolve, retryDelay * 2 ** attempt),
+            );
+            continue;
+          }
+          options.onError(error);
+        }
       }
       for (const resolve of job.resolvers) resolve(ok);
     })().finally(() => {

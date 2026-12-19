@@ -41,7 +41,7 @@ export const AppearanceTab: FC<AppearanceTabProps> = ({
                 seedColor === preset.hex ? 'ring-2 ring-offset-2 ring-white scale-110' : ''
               }`}
             >
-              {seedColor === preset.hex && <Check className="w-3.5 h-3.5 text-white" />}
+              {seedColor === preset.hex && <Check className="w-3.5 h-3.5 text-[var(--md-sys-color-inverse-on-surface)]" />}
             </button>
           ))}
         </div>
