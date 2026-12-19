@@ -23,7 +23,14 @@
 - **修复**：新增纯函数 `src/utils/reconcileFlowNodes.ts::reconcileFlowNodes(previous, derivedNodes, draggingNodeId)`。文档内容/派生 UI 字段始终取新 `derivedNodes`；同一 id 保留 ReactFlow 运行时 `measured/width/height/dragging/resizing/selected`（派生明确提供 selected 时用派生值），拖拽节点保留实时 position；新出现节点保持未测量以便 ReactFlow 首次观察，移除节点随派生数组消失。`useCanvasFlowNodes` effect 改用该函数，不再整数组覆盖运行态。动画层仍保持基础 opacity=1、无 `both` 填充作为防御，但根因是 ReactFlow 测量数据被覆盖，不是 CSS 动画。
 - **Pad 最终真机验收（诊断构建含同一修复代码）**：新建 `probethree.canvas`，真实模型流式创建 4 张卡并提交 Step。CDP 采样 `.tmp/cdp-samples-b9.jsonl`：12:06:26Z 第1张新增卡 visible/opacity1；12:06:29Z 第2张；12:06:34–35Z 共5节点（欢迎卡+4张）全部 visible、无 hidden；12:06:42Z done 后目标 Step 卡完整显示。Pad 截图 `.tmp/pad-b9-fixed-success.png`：Step1/共1步、讲稿正常、聚焦知识卡“导数=这一点的曲线斜率”及正文公式可见。此次是真机真实模型首轮生成，不是 mock/浏览器替代。
 - **测试**：新增 `tests/reconcileFlowNodes.test.mts` 5项（刷新保留 measured/width/height、新节点保持未测量、删除不泄漏、拖拽 position 保留、派生数据与选择仍更新）。`pnpm test` 30 pass / 0 fail；`pnpm exec tsc --noEmit` exit0。
-- **产物状态**：B9_ARTIFACT_STATUS
+- **产物状态**：六平台正式产物已全部重建并写入 `release/SHA256SUMS-2.0.0-beta.9.txt`：
+  - Android arm64 APK：`鲸鲸大学堂_2.0.0-beta.9_arm64.apk`，sha256 `85548b857fa64e78f8b70a37edfd0987fbc27310e1d0410c1484e6bdb04d48b2`，aapt 验 versionCode 2001009/versionName 2.0.0-beta.9；最终非诊断包已覆盖安装 Pad，冷启动后 `/proc/net/unix` 无 webview_devtools 套接字，调试开关确认关闭。
+  - Windows x64：`鲸鲸大学堂_2.0.0-beta.9_x64_portable.zip`，sha256 `f35e602800908dc6001c03b8ddb07825c2dc03a4129bbb6997e53e9ec55c8663`，PE machine x64 / File+ProductVersion 2.0.0-beta.9，zip 含 exe、WebView2Loader.dll、使用说明并 CRC 通过。
+  - Windows ARM64：`鲸鲸大学堂_2.0.0-beta.9_arm64_portable.zip`，sha256 `562079207d91d83b83867348ead91650a2b0372b8e74e201b3f8eeb35d254267`，PE machine ARM64 / File+ProductVersion 2.0.0-beta.9，zip CRC 通过。
+  - Linux arm64：`JingjingAcademy_2.0.0-beta.9_arm64.deb`，sha256 `bd9b4c65c3f7c0a13bbba7c1ee7f927053592c920070e0c2e3f6b0c62d373c84`，dpkg Version 2.0.0-beta.9/Architecture arm64。
+  - Linux amd64：`JingjingAcademy_2.0.0-beta.9_amd64.deb`，sha256 `3ef170c1bdce97811763d3f3a0925b210d38bd7d5dea0fff97e9b25d820c3eda`，dpkg Version 2.0.0-beta.9/Architecture amd64。
+  - Linux amd64 RPM：`JingjingAcademy-2.0.0-beta.9-1.x86_64.rpm`，sha256 `ef502683cd2223802e470322c91d9330d792f5256a1a067800adc6f046b689cb`，rpm metadata `jingjing-academy 2.0.0~beta.9-1 x86_64`（RPM 将预发布分隔符规范为 ~beta.9）。
+- 最终验证汇总：前端 `pnpm exec tsc --noEmit` exit0，`pnpm test` 30 pass/0 fail；Rust workspace `cargo test --workspace --locked` exit0，190 pass/0 fail/2 ignored；Android release Gradle 构建 exit0；Linux arm64/amd64 构建 exit0；Windows x64/ARM64 构建 exit0。源码与文档提交后 `git status --porcelain` 应无未提交源码；二进制与校验清单位于 ignored 的 `release/`。
 
 ## 65. 2.0.0-beta.8：自动推进/首次画布可见性/自动排版/旁白边界（2026-12-19）
 
