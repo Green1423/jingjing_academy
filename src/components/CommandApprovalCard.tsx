@@ -1,7 +1,12 @@
 import React, { useState } from 'react';
 import { AlertTriangle, Check, Info, ShieldAlert, Terminal, X } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
-import type { CommandRisk } from '@/types/models';
+import type { ApprovalDecision, CommandRisk } from '@/types/models';
+
+interface CommandApprovalCardProps {
+  /** `bubble` embeds the approval directly in Whale-chan's narration surface. */
+  variant?: 'composer' | 'bubble';
+}
 
 const RISK_META: Record<
   CommandRisk,
@@ -30,20 +35,44 @@ const RISK_META: Record<
 };
 
 /**
- * 自定义命令审批卡片：当命令审批网关的启发式判定要求确认时显示在输入框上方。
- * 判定只基于命令字符串（不是 OS 沙箱）；一次批准只对当前请求生效。
+ * 命令审批窗口：默认保留给没有鲸鱼气泡的输入区作兜底；bubble 变体嵌在
+ * 小鲸鱼讲稿气泡里，用户可直接批准本次或带原因拒绝。判定只基于命令字符串
+ * （不是 OS 沙箱）；一次批准只对当前请求生效，回传失败时窗口保留可重试。
  */
-export const CommandApprovalCard: React.FC = () => {
+export const CommandApprovalCard: React.FC<CommandApprovalCardProps> = ({
+  variant = 'composer',
+}) => {
   const { pendingApproval, respondCommandApproval } = useAcademyStore();
   const [rejectReason, setRejectReason] = useState('');
+  const [responding, setResponding] = useState(false);
 
   if (!pendingApproval) return null;
 
   const meta = RISK_META[pendingApproval.risk] ?? RISK_META['workspace-mutation'];
+  const isBubble = variant === 'bubble';
+  const decide = async (decision: ApprovalDecision) => {
+    if (responding) return;
+    setResponding(true);
+    try {
+      await respondCommandApproval(decision);
+      if (decision.outcome === 'rejected') setRejectReason('');
+    } finally {
+      setResponding(false);
+    }
+  };
 
   return (
     <div
-      className={`rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border ${meta.borderClass} p-3.5 shadow-2xl space-y-2.5 text-xs`}
+      data-testid="command-approval-window"
+      data-variant={variant}
+      data-request-id={pendingApproval.requestId}
+      role="alertdialog"
+      aria-label="批准执行小鲸鱼的命令"
+      className={
+        isBubble
+          ? `w-full rounded-2xl border ${meta.borderClass} bg-[var(--md-sys-color-surface-container-low)]/95 p-3.5 shadow-xl space-y-2.5 text-xs`
+          : `rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border ${meta.borderClass} p-3.5 shadow-2xl space-y-2.5 text-xs`
+      }
     >
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <div className="flex items-center gap-2">
@@ -53,7 +82,7 @@ export const CommandApprovalCard: React.FC = () => {
             <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
           )}
           <span className="font-semibold text-jj-13 text-[var(--md-sys-color-on-surface)]">
-            命令执行权限审批
+            {isBubble ? '小鲸鱼申请执行命令' : '命令执行权限审批'}
           </span>
           <span className={`px-2 py-0.5 rounded-full text-jj-10-5 border ${meta.badgeClass}`}>
             {meta.label}
@@ -68,7 +97,7 @@ export const CommandApprovalCard: React.FC = () => {
         {pendingApproval.reason}
       </p>
 
-      <div className="rounded-xl bg-black/35 border border-white/10 p-2.5 space-y-1">
+      <div className={`${isBubble ? 'bg-[var(--md-sys-color-surface-container-lowest)]' : 'bg-black/35'} rounded-xl border border-white/10 p-2.5 space-y-1`}>
         <div className="flex items-center gap-1.5 text-jj-10-5 text-[var(--md-sys-color-on-surface-variant)]">
           <Terminal className="w-3 h-3 shrink-0" />
           <span className="truncate font-mono" title={pendingApproval.cwd}>
@@ -90,32 +119,46 @@ export const CommandApprovalCard: React.FC = () => {
       <div className="flex items-center gap-2 flex-wrap pt-0.5">
         <button
           type="button"
-          onClick={() => void respondCommandApproval({ outcome: 'allowed-once' })}
-          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90"
+          data-testid="approval-allow-once"
+          disabled={responding}
+          onClick={() => void decide({ outcome: 'allowed-once' })}
+          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90 disabled:opacity-50"
         >
           <Check className="w-3.5 h-3.5" />
-          <span>允许本次执行</span>
+          <span>{responding ? '正在提交…' : '允许本次执行'}</span>
         </button>
 
         <div className="flex items-center gap-1.5 ml-auto flex-1 sm:flex-initial justify-end min-w-[160px]">
           <input
             type="text"
             value={rejectReason}
+            disabled={responding}
             onChange={(e) => setRejectReason(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                void decide({
+                  outcome: 'rejected',
+                  reason: rejectReason.trim() || null,
+                });
+              }
+            }}
             placeholder="拒绝原因（可选）"
+            aria-label="拒绝原因（可选）"
+            data-testid="approval-reject-reason"
             className="w-28 sm:w-36 px-2.5 py-1.5 rounded-full text-jj-11 bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] outline-none"
           />
           <button
             type="button"
+            data-testid="approval-reject"
+            disabled={responding}
             onClick={() => {
-              const r = rejectReason.trim();
-              setRejectReason('');
-              void respondCommandApproval({
+              void decide({
                 outcome: 'rejected',
-                reason: r || null,
+                reason: rejectReason.trim() || null,
               });
             }}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-red-500/35 text-red-300 hover:bg-red-500/15 shrink-0"
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-red-500/35 text-red-300 hover:bg-red-500/15 disabled:opacity-50 shrink-0"
           >
             <X className="w-3.5 h-3.5" />
             <span>拒绝</span>

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Sparkles, Square, Volume2 } from 'lucide-react';
 import { AskUserCard } from '@/components/AskUserCard';
+import { CommandApprovalCard } from '@/components/CommandApprovalCard';
 import { InlineMath } from '@/components/MathMarkdown';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import {
@@ -43,6 +44,7 @@ export const NarrationDock: React.FC<NarrationDockProps> = ({
   const stopSpeaking = useAcademyStore((s) => s.stopSpeaking);
   const isTtsSpeaking = useAcademyStore((s) => s.isTtsSpeaking);
   const autoAdvanceStep = useAcademyStore((s) => s.autoAdvanceStep);
+  const pendingApproval = useAcademyStore((s) => s.pendingApproval);
   const autoAdvanceNarrationPage = useAcademyStore((s) => s.autoAdvanceNarrationPage);
   const narrationRead = useAcademyStore((s) => s.narrationRead);
   const ttsPlayback = useAcademyStore((s) => s.ttsPlayback);
@@ -158,12 +160,13 @@ export const NarrationDock: React.FC<NarrationDockProps> = ({
   };
 
   const showExtensionTopics = extensionOpen && extensionSuggestions.length > 0 && Boolean(onSelectExtension);
-  if (!pending && !isThinking && !hasNarration && !showExtensionTopics) return null;
+  const showApprovalInBubble = Boolean(pendingApproval) && !pending;
+  if (!pending && !showApprovalInBubble && !isThinking && !hasNarration && !showExtensionTopics) return null;
 
   // In the completed-Step continuation view only the exploration choices
   // belong here. The old lesson's transcript, read-aloud control, pagination,
   // and "小鲸鱼讲稿" label stay out of this transient page.
-  if (extensionOpen && showExtensionTopics && !pending) {
+  if (extensionOpen && showExtensionTopics && !pending && !showApprovalInBubble) {
     return (
       <div
         data-testid="narration-dock"
@@ -212,6 +215,17 @@ export const NarrationDock: React.FC<NarrationDockProps> = ({
           }`}
         >
           <AskUserCard variant="floating" />
+        </div>
+      ) : showApprovalInBubble ? (
+        <div
+          data-testid="bubble-approval-window"
+          className={`w-full p-2.5 md:p-3 ${
+            stepMode
+              ? 'border-t border-[var(--md-sys-color-outline-variant)]/70'
+              : ''
+          }`}
+        >
+          <CommandApprovalCard variant="bubble" />
         </div>
       ) : (
         <div

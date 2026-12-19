@@ -123,6 +123,12 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
     doc,
     config,
     telemetry,
+    pendingApproval,
+    pendingQuestion,
+    viewMode,
+    activeSessionId,
+    mobileSessionPane,
+    mainlineHallOpen,
     setPermissionPreset,
     compactNow,
     transcribeWav,
@@ -153,6 +159,26 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
   const composingRef = useRef(false);
 
   const activePresetId: PermissionPreset = config.permissionPreset ?? 'workspace-write';
+  // With a real stage visible, the approval lives in Whale-chan's narration
+  // bubble (StageFooter). Keep this composer window only as the fallback for
+  // chat-only / mobile-chat / flashcard views where that bubble is not mounted.
+  const approvalStage =
+    viewMode === 'session'
+      ? (doc.sessions ?? []).find((session) => session.id === activeSessionId)?.activeStage
+      : undefined;
+  const whaleBubbleVisible =
+    viewMode === 'session' &&
+    !mainlineHallOpen &&
+    approvalStage !== undefined &&
+    approvalStage !== 'none' &&
+    approvalStage !== 'flashcard' &&
+    !(
+      mobileSessionPane === 'chat' &&
+      typeof window !== 'undefined' &&
+      !window.matchMedia('(min-width: 768px)').matches
+    );
+  const approvalInWhaleBubble =
+    whaleBubbleVisible && Boolean(pendingApproval) && !pendingQuestion;
   const currentPreset =
     PERMISSION_PRESETS.find((p) => p.id === activePresetId) ?? PERMISSION_PRESETS[0];
   const allSources = doc.sources ?? [];
@@ -316,7 +342,7 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
 
   return (
     <div className="w-full space-y-2">
-      <CommandApprovalCard />
+      {!approvalInWhaleBubble && <CommandApprovalCard />}
 
       {/* Persistent hidden file/camera inputs directly mounted on composer (Android WebView safe) */}
       <input

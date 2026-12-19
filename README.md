@@ -1,6 +1,12 @@
-# 鲸鲸大学堂（Jingjing Academy）2.0.0-beta.10
+# 鲸鲸大学堂（Jingjing Academy）2.0.0-beta.11
 
 AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel + Material Design 3。支持笔记本/资料精读、自由画布、思维导图、数学画板（2D JSXGraph + 3D SVG）、Slide 分镜、闪卡、Step 单步讲解与小鲸鱼助教语音。
+
+## 2.0.0-beta.11 鲸鱼气泡内的命令批准执行窗口（2026-12-19）
+
+- 当模型调用本地命令触发审批门时，鲸鱼娘讲稿气泡现在直接显示 **「小鲸鱼申请执行命令」** 窗口：风险等级、规则、原因、工作目录、完整命令、安全边界说明，以及「允许本次执行」「拒绝原因（可选）+ 拒绝」。等待期间按钮禁用并显示正在提交；后端回传失败时请求保留在气泡内并 toast 错误，可重试，不静默取消。
+- `CommandApprovalCard` 增加 `variant="composer" | "bubble"`；真实舞台由 `StageFooter → NarrationDock` 在气泡内渲染 bubble 变体（非 Step、无讲稿时也会单独出现），`CompanionAvatar` 直接显示的语音气泡也支持同款审批。气泡接管时 `UnifiedComposer` 不再重复显示同一请求，纯聊天/移动端聊天/闪卡等无鲸鱼气泡场景继续保留 input 上方兜底窗口。
+- Pad 真实模型触发 `run_command("mkdir whale_approval_probe")`：界面只有 1 个批准窗口且位于 `narration-dock/stage-footer`，风险显示“工作区命令执行 / workspace-exec-gate”；实际点击「允许本次执行」后 Rust 命令完成 exit_code=0，模型确认目录创建且审批窗口消失。浏览器回归覆盖批准一次精确 IPC、带原因拒绝、失败后保留重试与兜底路径。详见 HANDOVER §68。
 
 ## 2.0.0-beta.10 全流程生成拦截与真实 Step 徽章（2026-12-19）
 

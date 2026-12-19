@@ -17,6 +17,7 @@ export const StageFooter: React.FC = () => {
   const isThinking = useAcademyStore((s) => s.isThinking);
   const socraticModalOpen = useAcademyStore((s) => s.socraticModalOpen);
   const pendingQuestion = useAcademyStore((s) => s.pendingQuestion);
+  const pendingApproval = useAcademyStore((s) => s.pendingApproval);
   const focusBubble = useAcademyStore((s) => s.focusBubble);
   const doc = useAcademyStore((s) => s.doc);
   const activeStepIndex = useAcademyStore((s) => s.activeStepIndex);
@@ -46,7 +47,7 @@ export const StageFooter: React.FC = () => {
   };
   const hasSocratic = (handoverActive || config.teachingMode === 'socratic-drill') &&
     !isRunning && !socraticModalOpen;
-  if (!stepMode && !hasSocratic && !pendingQuestion) return null;
+  if (!stepMode && !hasSocratic && !pendingQuestion && !pendingApproval) return null;
 
   return (
     <footer
@@ -61,7 +62,7 @@ export const StageFooter: React.FC = () => {
             onOpenExtension={() => setExtensionOpen(true)}
             onCloseExtension={() => setExtensionOpen(false)}
           />
-          {(stepMode || pendingQuestion) && (
+          {(stepMode || pendingQuestion || pendingApproval) && (
             <NarrationDock
               bubble={stepMode ? focusBubble : null}
               isThinking={stepMode && isThinking}

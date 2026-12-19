@@ -1,12 +1,35 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：2.0.0-beta.10（package.json / src/constants/version.ts / tauri.conf.json / Cargo workspace / Cargo.lock / Android versionName 2.0.0-beta.10 / versionCode 2001010；最新 §67：S 徽章仅来自已提交快照、教学支线逐 Step 生产、自动推进全支线拦截与真实 Pad 验收；§66 为 beta.9 记录，其中教学支线工具策略已由 §67 修订）
+> 当前版本：2.0.0-beta.11（package.json / src/constants/version.ts / tauri.conf.json / Cargo workspace / Cargo.lock / Android versionName 2.0.0-beta.11 / versionCode 2001011；最新 §68：鲸鱼娘 bubble 内嵌命令批准执行窗口；§67 为 beta.10 的生成拦截与真实 Pad 验证）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
 > 依据：源码通读 + 实际构建/自动化 + 本机 Pad 安装调试；旧版本限制为历史记录，当前端到端范围以各版本最新节为准。
 >
 > 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11–§30 与附录 B 为准。
+
+## 68. 2.0.0-beta.11：鲸鱼娘 bubble 内嵌命令批准执行窗口（2026-12-19）
+
+### 68.1 交互与组件设计
+
+- `CommandApprovalCard` 升级为可复用双变体：`composer` 保留原输入区外观；`bubble` 使用 `w-full` 圆角窗口，标题“小鲸鱼申请执行命令”，与风险 badge（高危破坏性/越界或网络/工作区命令/只读）、matched rule、reason、cwd、完整命令、只读判定非沙箱提示一起出现。按钮仍是「允许本次执行」一次授权与「拒绝」；拒绝原因可空，支持 Enter 提交（跳过 IME composition）。
+- 新增稳定锚点：`command-approval-window`（`data-variant`/`data-request-id`）、`approval-allow-once`、`approval-reject-reason`、`approval-reject`；气泡包装 `bubble-approval-window`。提交时本地 `responding` 禁用两按钮与输入防止重复回传；`respondCommandApproval` 仍只在后端接受后清 pending，失败则保留请求与输入原因并显示原有错误 toast，可重试。未更改审批策略、风险分级、一次授权语义或后端网关。
+- `NarrationDock` 订阅 `pendingApproval`：等待审批时以 bubble 窗口取代讲稿正文（不播过期讲稿），即使 `stepMode=false`、无讲稿、未手点 Step，`StageFooter` 也会因 pendingApproval 单独显示，所以非 Step 画布同样可见。`CompanionAvatar` 未隐藏气泡的模式也以 `CommandApprovalCard variant="bubble"` 替代 speechBubble。
+- `UnifiedComposer` 不再无条件重复一张审批卡：真实教学舞台中 `StageFooter/NarrationDock` 可见时由鲸鱼气泡唯一接管；activeStage none 的纯聊天、主大厅、窄屏切到 chat pane、flashcard（没有 StageFooter）仍渲染默认 composer 窗口兜底，避免审批无处可点。真正审批状态仍只存 `pendingApproval` 一份。
+
+### 68.2 自动化回归与 Pad 实测
+
+- 浏览器真实 React UI（Playwright Edge，`.tmp/feedback-approval-bubble.mjs`，exit0，输出 `.tmp/run-feedback-approval-bubble.log`）5项 PASS：
+  1. 单窗口：`command-approval-window` 仅1张，variant=bubble，位于 `bubble-approval-window` ⊂ `narration-dock` ⊂ `stage-footer`，右侧 composer 不重复；等待审批时原讲稿被替换。截图 `.tmp/approval-bubble-browser.png`。
+  2. 输入拒绝原因并点拒绝：mock IPC 收到 `resolve_command_approval {requestId, decision:{outcome:'rejected',reason:'不要修改工作区，只用口算'}}`，接受后窗口消失、原讲稿恢复。
+  3. destructive 请求点允许：首次 mock 后端失败时窗口/requestId 保留，拒绝与允许按钮恢复可用并出现“审批回传失败”；关闭 failure 再点，精确回传 `allowed-once`，窗口消失，无重复请求。
+  4. stepMode=false 且 focusBubble=null 时仍显示 `stage-footer > narration-dock > bubble approval`，无 `step-control-bar`。
+  5. activeStage none 回退为 composer 单窗口，不出现 bubble。
+- `pnpm exec tsc --noEmit` exit0；既有纯 Node 前端测试仍36 pass（本功能无新增 tracked 单测，新增UI回归为上述 Playwright 脚本）。Rust 工具/审批内核本版未改动。
+- **真实 Pad 实测（beta.11 diag，407a2949）**：隔离笔记本 `bubblecheck` → `commandprobe.canvas`，切换 Oplus IME 并以 CDP 确认纯 ASCII prompt；真实 DeepSeek 模型调用 `run_command {command:"mkdir whale_approval_probe"}`，Rust 审批门在 `workspace-exec-gate` 挂起。Pad DOM：`command-approval-window` 数量1、variant=bubble、closest bubble/dock/footer 全为 true、allow disabled=false、reject可见；截图 `.tmp/pad-b11-approval.png`、`.tmp/pad-b11-approval-retry.png` 可见完整窗口在右下小鲸鱼讲稿位置，右侧只显示“run_command 执行中…”，无重复审批卡。
+- **实际触摸批准并执行**：按 Pad dpr=1.875 与 WebView 顶部偏移计算真实触摸坐标点“允许本次执行”，窗口立刻消失；随后模型收到 `exit_code: 0`，确认工作区目录 `whale_approval_probe` 已创建并完成回复（`.tmp/pad-b11-approved-done.png`）。这验证 UI→store→Tauri IPC→ApprovalGate→Rust run_command→模型回执 全链路。另在浏览器验证带原因拒绝；首次 Pad 坐标偏移导致的等待超时由既有网关 TIMEOUT 安全拒绝，未作为通过依据。
+- 测试后恢复 Gboard 为默认并禁用 Oplus；隔离测试笔记本 `bubblecheck`（含无害 `whale_approval_probe` 目录）留在 Pad 可删除，原线性代数笔记未修改。
+- 最终交付 Android arm64 beta.11 包 `release/鲸鲸大学堂_2.0.0-beta.11_arm64.apk`，85,585,426 bytes，SHA-256 `ddff45a56ad91614a4fb0c6e3d65940df8632ed719878d707e04ed92c91609e2`。已覆盖安装 OPPO Pad 407a2949，dumpsys 确认 versionName=2.0.0-beta.11 / versionCode=2001011；最终非诊断包冷启动后调试 socket=0、Gboard 为默认 IME。测试结束 `pnpm test` 36 pass / 0 fail、`pnpm exec tsc --noEmit` exit0。Windows/Linux beta.11 产物本次未重打，release 中桌面文件仍为旧版不可当 beta.11 交付。
 
 ## 67. 2.0.0-beta.10：全流程生成拦截、系统拥有的 Step 徽章与教学支线逐 Step 生产（2026-12-19）
 

@@ -4,6 +4,7 @@ import type { CompanionPose } from '@/types/models';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { InlineMath } from '@/components/MathMarkdown';
 import { AskUserCard } from '@/components/AskUserCard';
+import { CommandApprovalCard } from '@/components/CommandApprovalCard';
 import { SHADOW_CLASSES } from '@/theme/palette';
 import { normalizeCompanionRichText, splitNarrationSegments, stripCompanionTags } from '@/utils/narration';
 import { NARRATION_TTS_SEGMENT_MAX_CHARS } from '@/utils/ttsReadScript';
@@ -50,6 +51,7 @@ export const CompanionAvatar: React.FC<CompanionAvatarProps> = ({
     lessonCompleted,
     lessonNarrationPending,
     pendingQuestion,
+    pendingApproval,
     focusManualOffset,
     setFocusManualOffset,
     resetFocusManualOffset,
@@ -242,6 +244,13 @@ export const CompanionAvatar: React.FC<CompanionAvatarProps> = ({
       {!hideBubble && (pendingQuestion ? (
         <div className="mb-1 animate-fade-in-up">
           <AskUserCard variant="floating" />
+        </div>
+      ) : pendingApproval ? (
+        <div
+          data-testid="companion-approval-bubble"
+          className="mb-1 w-[min(390px,74vw)] animate-fade-in-up"
+        >
+          <CommandApprovalCard variant="bubble" />
         </div>
       ) : speechBubble ? (
         <div
