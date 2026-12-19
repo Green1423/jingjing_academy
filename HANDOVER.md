@@ -39,6 +39,7 @@
 
 - 优化收益：Windows x64 zip 20,044,927→14,267,943 B（-28.8%）；Windows ARM64 zip 15,765,655→13,729,281 B（-12.9%）；Linux amd64 deb 18,760,870→16,086,552 B（-14.3%）；Android APK 85.7→56.1 MB（-34.6%，包含 strip/LTO 及本次前端拆包）。
 - 元数据校验：Windows 两 zip 均通过 Python zipfile.testzip、内含 `鲸鲸大学堂.exe` ProductVersion 均为 `2.0.0-rc1`；Linux DEB `dpkg-deb -f` 确认 Package/Version/Architecture 正确，RPM `rpm -qip` 确认 Version `2.0.0~rc1` / x86_64。Android `aapt2 dump badging` 确认 `versionName=2.0.0-rc1`、`versionCode=2002001`、arm64-v8a；已覆盖安装到 Pad 407a2949，dumpsys 确认版本/versionCode，冷启后 WebView 调试 socket=0、Gboard 默认。
+- 浏览器状态机回归（`.tmp/feedback-rc1-tts.mjs`，Edge headless + 实际 Vite 源码模块 + mock `__TAURI_INTERNALS__` / `speechSynthesis`）：**5/5 PASS**，日志 `.tmp/feedback-rc1-tts.out.log`。验证①转换成功时送入 speechSynthesis 的仅为 `spokenText`，`narrationRead.pages` 仍含原 LaTeX；②`bubble` 与 `ttsScript/ttsScriptSignature` 真实写入 `save_document` 文档字段，模拟重载后用持久稿复用且转换 API 调用数不增加；③转换失败口语化为“c分之括号a加b括号大于0，故 x的平方 非负”，无“公式”/LaTeX 控制符，保存签名 `:fallback`；④fallback 不被当权威，模型恢复重新转换；⑤`prepareNarrationBeats` 抛异常时 `isTtsSpeaking=false`、`ttsPlayback=null`，提供“重试语音朗读（TTS）”。这是源码级浏览器链路验证，不等价于设备扬声器听审。
 - 验证边界：Windows/Linux 只做构建、格式/元数据/校验和验证，未实机启动；Pad 完成 rc1 安装冷启与版本/IME/调试面核验，但未在 rc1 上进行真实模型生成、真实语音听感或自动播放实测，且本次 TTS 加固针对异常捕获/状态复位及保底读稿，不宣称已定位设备上的唯一听感根因。
 
 ## 71. 2.0.0-beta.14：全域 LaTeX 渲染、讲稿/读稿分字段落盘与 TTS 公式读法（2026-12-19）
