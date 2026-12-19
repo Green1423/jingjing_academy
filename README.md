@@ -7,6 +7,7 @@ AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel
 - **不同代理角色只暴露且只能执行本角色工具**：新增 `ToolRole` 七类策略（主线讲师、教学支线制作专员、Step 追问协作者、影子预取、教务处、系统管家、命题老师）。`ToolEngine::schemas_for_role` 同时按教学阶段与角色过滤；`execute_one_allowed_for_role` 在真正调度前再次校验，返回 `TOOL_NOT_ALLOWED`，拒绝时不产生任何 UI 效果或文档修改。避免只靠系统提示“请不要调用”而模型仍可见/可执行越权工具。
 - **各角色标准工作流**：主线讲师可使用完整当前阶段工具及委派；教学支线制作专员只有阅读、独立文件、生产和自检工具，移除 delegate/open_teaching_stage/commit_step/Step增删移/交接/指图/ask_user/swarm，必须一次准备完整成果而非伪装 Step 课堂或等待点击；Step 追问协作者保留分支内修改、讲解、ask_user、正式出题，移除委派及推进/重排 Step/交接工具；影子预取仅保留只读与草稿工具，移除命令/Python/联网/问用户/建文件/委派等；教务处保留教务规划、建/续会话、定时任务、命题和阅读；系统管家仅维护进度/任务及读取，不得建会话/命题/删任务/联网/问用户；命题老师只可命题与读取。
 - 教学支线与 Step 追问角色在整回合固定，切舞台后重新生成的工具模式仍按该角色过滤，不会恢复禁区工具。系统提示同步为标准流程，明确工具缺失即不得声称完成相应动作。
+- **首次生成画布空白真正根因已用 Pad WebView CDP 定位**：ReactFlow 通过 `onNodesChange(dimensions)` 把可测量尺寸写入节点 `measured`，未测量节点以 `visibility:hidden` 挂载。旧节点同步 effect 每次文档刷新都整数组覆盖，删除 `measured`；DOM 尺寸未变时不重新报告，因此实时生成期间一直隐藏，重开才会出现。现使用 `reconcileFlowNodes` 合并派生文档字段与 ReactFlow 运行态（保留 measured/width/height/drag），新节点正常进入测量后可见。新增 5 项回归测试；真实 Pad 新建画布由真实模型生成 4 张卡、提交 Step，CDP 从首卡到完成均 visible，最终截图聚焦目标卡完整显示。
 - 包含 beta.8 的追问分支停止自动推进/一键成图、首次生成取景与新卡标记过期、分层自动排版、`stage_point_and_say` 不自动进入 Step、教学支线真实状态与文件归属修复；详见 HANDOVER §65–§66。
 
 ## 2.0.0-beta.8 自动推进尊重追问分支、首次生成图纸可见、层次排版与讲解边界（2026-12-19）

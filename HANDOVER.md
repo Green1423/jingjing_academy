@@ -8,16 +8,22 @@
 >
 > 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11–§30 与附录 B 为准。
 
-## 66. 2.0.0-beta.9：按角色严格隔离工具与标准工作流（2026-12-19）
+## 66. 2.0.0-beta.9：角色工具隔离、标准工作流与 Step 实时显示修复（2026-12-19）
 
 - 根因：此前只在 `TeachingMode` 上过滤 schema；教学支线、Step 追问、预取和不同管家角色共用同一套模式工具。系统提示虽写“不要调用”，模型仍能看见并执行越权工具，靠工具内部零散 guard 补救，职责边界不一致。`stage_point_and_say` 曾在普通模式强制 `stepMode:true`，进一步把讲解误带入追问。
 - `kernel-tools/src/lib.rs` 新增 `ToolRole {Teacher,TeachingBranch,StepFollowup,Prefetch,ConciergeAcademic,ConciergeSystem,ConciergeExam}` 与集中 `permits` 矩阵。`schemas_for_role` = 模式允许集 ∩ 角色允许集；`execute_one_allowed_for_role` 同源复核并返回 `TOOL_NOT_ALLOWED`，错误不含 UI effect。旧 `schemas_for_mode` / `execute_one_allowed` 保留为 Teacher 兼容入口。
 - 角色矩阵：Teacher 完整当前模式工具。TeachingBranch 移除 delegate/open_teaching_stage/commit_step/move_step/delete_step/handover/stage_point_and_say/stage_focus_camera/ask_user/swarm，保留读写资料、文件创建选择、生产、运行验证。StepFollowup 移除 delegate/commit/move/delete/handover，保留分支修改、指图、ask_user、exam_create_paper。Prefetch 移除所有副作用/联网/命令/Python/委派/建文件/出题/管家工具，仅草稿与读取。ConciergeAcademic 保留原教务全套；ConciergeSystem 仅 overview/read/schedule/list/read sources；ConciergeExam 仅 exam_create_paper/notebook+exam read/read sources。
 - `turn.rs` 开场一次性确定固定 tool_role（teaching-task → TeachingBranch；其他 branch/父 Step → StepFollowup；否则 Teacher），初始及切舞台后的 mode_tools 都用 `schemas_for_role`，执行用 `execute_one_allowed_for_role`。`concierge.rs` 按 exam→system→academic 三选一。`prefetch.rs` 固定 Prefetch。角色提示补充标准工作流：教学支线按“读状态→必要建文件→连续生产完整成果→自检→报告”且不得等待点击；Step 追问只解决分支问题；禁区工具不在列表且调用被拒。支线末尾非必要命令/自检失败应保留已产出成果并报告失败点，不把已有交付整体标成失败。
-- 回归：`cargo test -p kernel-tools role_policy_tests` 2 pass（各角色必需/禁止工具矩阵 + 6 类越权实际执行均返回 TOOL_NOT_ALLOWED 且无 UI 副作用）。完整 `cargo test --workspace --locked` 见最终验证；`pnpm test` 25 pass。
-- Pad 真机进度：beta.9 arm64 release 已覆盖安装到 OPPO Pad 407a2949（versionName 2.0.0-beta.9 / versionCode 2001009），启动至真实连接 Hub，既有笔记数据保留；尚未由自动流程完成一轮真实模型首轮生成，Step 首次显示仍需在 Pad 上实际操作复测，不能以 mock 回归代替。
+- 角色回归：`cargo test -p kernel-tools role_policy_tests` 2 pass（各角色必需/禁止工具矩阵 + 6 类越权实际执行均返回 TOOL_NOT_ALLOWED 且无 UI 副作用）；Rust workspace 190 pass / 0 fail / 2 ignored（`.tmp/test-beta9-final.log`）。
+### 66.1 首次生成 Step 空白：真机 + WebView CDP 根因与修复
 
-- 产物状态：仅 Android arm64 beta.9 APK 已产出并 SHA256 `b5dba39df37008c5e96114c01310a99dd7dca98565044f200f3f29b24d4aba79`；Windows/Linux beta.9 六平台正式产物尚未重编译，暂不发布为完整六平台版。Rust workspace 全量 exit0：190 passed / 0 failed / 2 ignored（`.tmp/test-beta9-final.log`）；TS tsc exit0，pnpm test 25 pass。
+- **Beta.9 前一候选在真实 Pad 稳定复现**：在 OPPO Pad 407a2949 创建隔离测试笔记本 `Beta9——` 与全新空白画布；用真实 DeepSeek V4.1 Flash 生成课程，模型真实提交 Step，底部讲稿/“讲解已完成 · 共1步”正常，但实时画布空白。退出 Step、手动 Fit 仍空白；返回 Hub 重开后欢迎卡和 4 张生成卡全部可见。证据 `.tmp/pad-b9-live55.png`（实时空白）、`.tmp/pad-b9-afterfit.png`（退出/Fit 后空白）、`.tmp/pad-b9-reopened.png`（重开全部出现）。可见不是文件覆盖、数据丢失或数学公式导致。
+- **实时调试接地**：诊断 APK 在生成目录 `MainActivity.onCreate` 临时调用 `WebView.setWebContentsDebuggingEnabled(true)`，通过 `/proc/net/unix` 找 `webview_devtools_remote_<pid>`，`adb forward tcp:9222 localabstract:webview_devtools_remote_<pid>`，使用 `.tmp/cdp-b9.mjs` 连真实 WebView 的 Runtime.evaluate。诊断开关未提交，正式 Android 构建前已移除，最终包不开放调试端口。
+- **CDP 直接证据**：真实模型新增/切换画布后，`.react-flow__node-studyCard` 已在 DOM，ReactFlow 内联样式为 `visibility: hidden; transform: translate(0px,0px)`；子卡 opacity=1、animation=none、尺寸存在。ReactFlow 源码以 `hasDimensions ? 'visible' : 'hidden'` 决定可见性，所述 dimensions 来自节点 `measured`。旧 `useCanvasFlowNodes` effect 在 `derivedNodes` 每次刷新时整个替换 `rfNodes`，剥掉 `applyNodeChanges({type:'dimensions'})` 写回的 `measured`；同一 DOM 尺寸不变化，ResizeObserver 不重新报告，节点一直隐藏。重开初始 store 稳定，测量写回后未被覆盖，所以重开可见。
+- **修复**：新增纯函数 `src/utils/reconcileFlowNodes.ts::reconcileFlowNodes(previous, derivedNodes, draggingNodeId)`。文档内容/派生 UI 字段始终取新 `derivedNodes`；同一 id 保留 ReactFlow 运行时 `measured/width/height/dragging/resizing/selected`（派生明确提供 selected 时用派生值），拖拽节点保留实时 position；新出现节点保持未测量以便 ReactFlow 首次观察，移除节点随派生数组消失。`useCanvasFlowNodes` effect 改用该函数，不再整数组覆盖运行态。动画层仍保持基础 opacity=1、无 `both` 填充作为防御，但根因是 ReactFlow 测量数据被覆盖，不是 CSS 动画。
+- **Pad 最终真机验收（诊断构建含同一修复代码）**：新建 `probethree.canvas`，真实模型流式创建 4 张卡并提交 Step。CDP 采样 `.tmp/cdp-samples-b9.jsonl`：12:06:26Z 第1张新增卡 visible/opacity1；12:06:29Z 第2张；12:06:34–35Z 共5节点（欢迎卡+4张）全部 visible、无 hidden；12:06:42Z done 后目标 Step 卡完整显示。Pad 截图 `.tmp/pad-b9-fixed-success.png`：Step1/共1步、讲稿正常、聚焦知识卡“导数=这一点的曲线斜率”及正文公式可见。此次是真机真实模型首轮生成，不是 mock/浏览器替代。
+- **测试**：新增 `tests/reconcileFlowNodes.test.mts` 5项（刷新保留 measured/width/height、新节点保持未测量、删除不泄漏、拖拽 position 保留、派生数据与选择仍更新）。`pnpm test` 30 pass / 0 fail；`pnpm exec tsc --noEmit` exit0。
+- **产物状态**：B9_ARTIFACT_STATUS
 
 ## 65. 2.0.0-beta.8：自动推进/首次画布可见性/自动排版/旁白边界（2026-12-19）
 

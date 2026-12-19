@@ -6,6 +6,7 @@ import {
   type OnNodesChange,
 } from '@xyflow/react';
 import type { AcademyStore } from '@/store/types';
+import { reconcileFlowNodes } from '@/utils/reconcileFlowNodes';
 
 /**
  * Controlled React Flow node state: local 60fps changes for dragging while
@@ -22,15 +23,7 @@ export function useCanvasFlowNodes(
   // Controlled ReactFlow node state with onNodesChange for 60fps 1:1 touch & mouse dragging!
   const [rfNodes, setRfNodes] = useState<Node[]>(derivedNodes);
   useEffect(() => {
-    setRfNodes((prev) => {
-      const draggingId = draggingNodeIdRef.current;
-      if (!draggingId) return derivedNodes;
-      const prevDrag = prev.find((n) => n.id === draggingId);
-      if (!prevDrag) return derivedNodes;
-      return derivedNodes.map((n) =>
-        n.id === draggingId ? { ...n, position: prevDrag.position } : n,
-      );
-    });
+    setRfNodes((prev) => reconcileFlowNodes(prev, derivedNodes, draggingNodeIdRef.current));
   }, [derivedNodes]);
 
   const onNodesChange: OnNodesChange = useCallback((changes) => {
