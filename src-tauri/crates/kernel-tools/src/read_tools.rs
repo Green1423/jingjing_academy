@@ -37,7 +37,6 @@ fn summarize_cards_json(cards: &[CanvasCard], filter_id: Option<&str>) -> Vec<Va
                 "width": c.width.round(),
                 "height": c.height.round(),
                 "digestion": c.digestion,
-                "stepBadge": c.step_badge,
                 "sourceAnchor": c.source_anchor,
                 "markdown": sanitize_card_markdown(&c.markdown),
             })

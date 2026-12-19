@@ -38,7 +38,11 @@ import {
   uniqueStageFileName,
   withoutStageSteps,
 } from '@/utils/stageFiles';
-import { isBranchSession, sessionBranchParentId } from '@/utils/sessionBranches';
+import {
+  isBranchSession,
+  isTeachingBranchSession,
+  sessionBranchParentId,
+} from '@/utils/sessionBranches';
 import { createEmptyMathBoard, normalizeMathBoard } from '@/utils/mathboard/spec';
 import { narrationBeatsFromFocus } from '@/utils/narration';
 import { ensureMarkdownExtension, sanitizeFileBaseName } from '@/utils/fileName';
@@ -133,11 +137,29 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
     const isThinkingTarget = Boolean(get().thinkingTurns[targetTurnKey]);
     const targetStreamMsgId = get().streamingMsgByTurn[targetTurnKey] ?? null;
     const targetFocusBubble = get().focusBubbleByTurn[targetTurnKey] ?? null;
-    const restoredView = resolveSessionViewState(sess, targetStage, {
+    let restoredView = resolveSessionViewState(sess, targetStage, {
       runningBubble: targetFocusBubble,
       isRunning: isRunningTarget,
       isThinking: isThinkingTarget,
     });
+    if (isTeachingBranchSession(sess)) {
+      // A production branch may run headlessly in the background while the
+      // learner returns to it later. It must never reopen in Step mode or
+      // resurrect a Socratic handover inherited from older snapshots.
+      restoredView = {
+        ...restoredView,
+        stepMode: false,
+        activeStepIndex: 0,
+        focusTargetCardId: null,
+        focusPose: 'idle',
+        focusBubble: null,
+        lessonCompleted: false,
+        lessonNextSuggestions: [],
+        handoverActive: false,
+        handoverTitle: null,
+        handoverQuestions: [],
+      };
+    }
     // Pending question/approval gates belong to a live turn. A persisted gate from a
     // background turn that already ended (or from before a cold start) must never
     // reappear as an unanswerable modal; an unanswered handover prompt intentionally
@@ -211,7 +233,11 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
         : {}),
     });
     if (stoppedAutoOnBranchEntry) {
-      get().showToast('已进入追问分支，已停止自动推进与一键完成全图');
+      get().showToast(
+        isTeachingBranchSession(sess)
+          ? '已进入教学支线，已停止自动推进与一键完成全图'
+          : '已进入追问分支，已停止自动推进与一键完成全图',
+      );
     }
 
     try {

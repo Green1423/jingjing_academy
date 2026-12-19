@@ -585,10 +585,32 @@ export function normalizeDoc(doc: CanvasDocument): CanvasDocument {
     const viewState = ensured.viewState;
     if (viewState?.branchKind !== 'teaching-task') return ensured;
     const effective = effectiveTeachingBranchProduction(ensured);
-    if (effective === viewState.branchProduction) return ensured;
+    // Production branches are never a Step classroom. Older builds could
+    // persist stepMode/handover/focus from the mainline snapshot; scrub those
+    // view-only flags on load while preserving committed history for reading.
+    const hadLiveStepView =
+      Boolean(viewState.stepMode) ||
+      viewState.activeStepIndex !== 0 ||
+      Boolean(viewState.handoverActive) ||
+      Boolean(viewState.handoverTitle) ||
+      (viewState.handoverQuestions?.length ?? 0) > 0;
+    if (effective === viewState.branchProduction && !hadLiveStepView) return ensured;
     return {
       ...ensured,
-      viewState: { ...viewState, branchProduction: effective },
+      viewState: {
+        ...viewState,
+        branchProduction: effective,
+        stepMode: false,
+        activeStepIndex: 0,
+        focusTargetCardId: null,
+        focusPose: 'idle' as const,
+        focusBubble: null,
+        lessonCompleted: false,
+        lessonNextSuggestions: [],
+        handoverActive: false,
+        handoverTitle: null,
+        handoverQuestions: [],
+      },
     };
   });
   const notes = normalizeNotes(doc.notes);

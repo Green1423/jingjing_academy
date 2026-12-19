@@ -28,7 +28,12 @@ import {
   isGraphStepStage,
   isStepCompletedNow,
 } from '@/utils/stepFlow';
-import { sessionBranchParentId, isStepBranchSession } from '@/utils/sessionBranches';
+import {
+  isBranchSession,
+  isStepBranchSession,
+  sessionBranchParentId,
+} from '@/utils/sessionBranches';
+import { autoCompleteBlock, automaticTurnBlockMessage } from '@/utils/stepGenerationGate';
 import { sessionTurnKey } from '@/store/documentHelpers';
 
 /**
@@ -92,10 +97,10 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
       ? (doc.sessions ?? []).find((s) => s.id === activeSessionId) ?? null
       : null;
   const activeStage = activeSession?.activeStage ?? 'none';
-  const branchParentId = isStepBranchSession(activeSession)
+  const isBranchActive = isBranchSession(activeSession);
+  const branchParentId = isBranchActive
     ? sessionBranchParentId(activeSession)
     : null;
-  const isBranchActive = isStepBranchSession(activeSession);
   const mainlineSessionId = branchParentId ?? activeSessionId;
   const stepCandidateVisible = Boolean(
     stepMode &&
@@ -127,21 +132,16 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
     currentSnap?.nextSuggestions && currentSnap.nextSuggestions.length > 0
       ? currentSnap.nextSuggestions
       : lessonNextSuggestions;
-  // Mirrors setAutoCompleteSteps()'s gates so the fast-forward button is only enabled
-  // when the store action would actually start the one-click full-graph loop.
-  const autoCompleteBlockedReason = !stepMode
-    ? '请先进入 Step 讲解，再使用「一键完成全图」'
-    : isBranchActive
-      ? '追问分支内不会自动推进，请先返回主线'
-      : !isGraphStage
-      ? '「一键完成全图」仅支持画布 / 思维导图 / 数学画板'
-      : isCompletedNow
-        ? '本节讲解已完成，无需再开启「一键完成全图」'
-        : isRunning || isThinking
-          ? '当前正在生成，请稍候再开启「一键完成全图」'
-          : handoverActive || pendingQuestion || pendingApproval
-            ? 'AI 正在等待你的作答或授权，请先完成交互'
-            : null;
+  // Same pure gate as setAutoCompleteSteps(): every branch is blocked, and
+  // the visible state/action can never disagree about why a mode is unavailable.
+  const autoCompleteBlockedReason = autoCompleteBlock({
+    session: activeSession,
+    stepMode,
+    isGraphStage,
+    isCompleted: isCompletedNow,
+    isBusy: isRunning || isThinking,
+    isWaiting: Boolean(handoverActive || pendingQuestion || pendingApproval),
+  })?.message ?? null;
   const canStartAutoComplete = autoCompleteBlockedReason === null;
   const autoCompleteLabel = autoCompleteSteps
     ? '停止一键完成全图（正在自动逐 Step 完成全图）'
@@ -165,7 +165,19 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
   };
 
   const handleNextStep = async () => {
-    const store = await ensureMainline();
+    const store = useAcademyStore.getState();
+    const current = (store.doc.sessions ?? []).find(
+      (session) => session.id === store.activeSessionId,
+    );
+    const branchBlock = automaticTurnBlockMessage({
+      session: current,
+      isNextStep: true,
+      requireStepCommit: false,
+    });
+    if (branchBlock) {
+      store.showToast(branchBlock);
+      return;
+    }
     if (store.isRunning) return;
     const session = (store.doc.sessions ?? []).find((s) => s.id === store.activeSessionId);
     const stage = session?.activeStage ?? 'none';

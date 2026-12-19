@@ -1,8 +1,15 @@
-# 鲸鲸大学堂（Jingjing Academy）2.0.0-beta.9
+# 鲸鲸大学堂（Jingjing Academy）2.0.0-beta.10
 
 AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel + Material Design 3。支持笔记本/资料精读、自由画布、思维导图、数学画板（2D JSXGraph + 3D SVG）、Slide 分镜、闪卡、Step 单步讲解与小鲸鱼助教语音。
 
-## 2.0.0-beta.9 角色工具边界与标准工作流（2026-12-19）
+## 2.0.0-beta.10 全流程生成拦截与真实 Step 徽章（2026-12-19）
+
+- **假 Step 徽章根因**：Pad 真机 RPC 取证显示教学支线 `br-db42c6e3`（teaching-task）实际只有 **0 个已提交 Step**，却有 10 张卡由模型自报 `stepBadge`：4 张 S1、4 张 S2、2 张 S3，同一生产回合调用 20 次 `canvas_upsert_card`。旧 schema 将 `stepBadge` 当可写整数，只用于装饰渲染，不关联真实 Step。现将其从 schema 删除；工具若收到该字段在访问文档/计数器前直接返回 `STEP_BADGE_READ_ONLY`、零修改。画布 S1/S2…只由前端 `deriveCommittedCardStepBadges` 从具体文件已提交快照投影；未提交卡不显示任何 S 编号，旧模型伪造值不再渲染或回传模型。
+- **教学支线恢复逐 Step 生产**：修正 beta.9“一个教学支线回合连续交付整套成果”的过度放权。TeachingBranch 恢复 `stage_point_and_say`/`stage_focus_camera`/`commit_step`，仍禁止委派、乱切舞台、增删移 Step、交接、ask_user、swarm、评分。移除 `is_teaching_branch` 对画布 6 卡/导图 1 节点的配额豁免；系统提示改为一次只推进当前一个 Step，完成讲解→一次 commit→结束回合。自动播放与一键全图在所有支线隐藏并拒绝；教学支线仅允许用户显式手动“下一步”，每次只推进一个 Step。
+- **所有自动入口统一拦截**：新增 [stepGenerationGate.ts](<D:/projects/jingjing_academy/src/utils/stepGenerationGate.ts>) 为 Step 栏、store 和 sendPrompt 共用；自动模式在任何支线以准确原因拒绝（追问分支/教学支线分开），主页无阻塞时一键全图正常可用。追问分支自动下一步在 sendPrompt 与 Rust run_turn 双层拒绝（`BRANCH_AUTO_BLOCKED`）；后端预取也拒绝任何带 `branchParentSessionId` 的会话。教学支线持久化的旧 stepMode/handover 在载入归一与 openSession 中清除。
+- **Pad 实测**：切换原 Gboard 拼音到 Oplus 输入法发送纯 ASCII 后恢复 Gboard。真实模型主线生成 Step1 后，一键全图按钮 enabled，点击后正常完成 Step2并提示成功，没有误报分支；DOM 徽章为系统投影 S1×2、S2×2，持久化 raw card.stepBadge 全为 null。真实主线委派 Task A/B 后，进入教学支线 Task A 首轮生产仅提交 **1 个 Step/2 个数学对象**（read→upsert→point×2→commit），没有自动按钮；显式点一次手动下一步只新增 **1 个 Step**（累计2步、4对象），每回合一次 commit。用户原 §1.1 的旧脏数据在修复包中打开显示 10 张卡、无任何假 S 徽章、无 Step 控制条。证据见 HANDOVER §67。
+
+## 2.0.0-beta.9 角色工具边界与标准工作流（2026-12-19） *(以下为历史设计记录；教学支线工具与一回合多步策略已由 §67 beta.10 修订)*
 
 - **不同代理角色只暴露且只能执行本角色工具**：新增 `ToolRole` 七类策略（主线讲师、教学支线制作专员、Step 追问协作者、影子预取、教务处、系统管家、命题老师）。`ToolEngine::schemas_for_role` 同时按教学阶段与角色过滤；`execute_one_allowed_for_role` 在真正调度前再次校验，返回 `TOOL_NOT_ALLOWED`，拒绝时不产生任何 UI 效果或文档修改。避免只靠系统提示“请不要调用”而模型仍可见/可执行越权工具。
 - **各角色标准工作流**：主线讲师可使用完整当前阶段工具及委派；教学支线制作专员只有阅读、独立文件、生产和自检工具，移除 delegate/open_teaching_stage/commit_step/Step增删移/交接/指图/ask_user/swarm，必须一次准备完整成果而非伪装 Step 课堂或等待点击；Step 追问协作者保留分支内修改、讲解、ask_user、正式出题，移除委派及推进/重排 Step/交接工具；影子预取仅保留只读与草稿工具，移除命令/Python/联网/问用户/建文件/委派等；教务处保留教务规划、建/续会话、定时任务、命题和阅读；系统管家仅维护进度/任务及读取，不得建会话/命题/删任务/联网/问用户；命题老师只可命题与读取。

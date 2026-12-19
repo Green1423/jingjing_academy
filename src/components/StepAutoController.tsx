@@ -413,7 +413,7 @@ export const StepAutoController: React.FC = () => {
     };
 
     if (activeSessionIsBranch) {
-      stopLoop('已进入追问分支，已停止「一键完成全图」');
+      stopLoop('已进入支线，已停止「一键完成全图」');
       return;
     }
     if (loop.sessionId === null && loop.stage === null) {

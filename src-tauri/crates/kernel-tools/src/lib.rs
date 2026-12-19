@@ -250,14 +250,12 @@ impl ToolRole {
                 name,
                 "delegate_teaching_task"
                     | "open_teaching_stage"
-                    | "commit_step"
                     | "move_step"
                     | "delete_step"
                     | "handover_control"
-                    | "stage_point_and_say"
-                    | "stage_focus_camera"
                     | "ask_user"
                     | "swarm_dispatch"
+                    | "exam_grade_submission"
             ),
             Self::StepFollowup => !matches!(
                 name,
@@ -3130,6 +3128,7 @@ pub(crate) use tests::test_ctx;
 #[cfg(test)]
 mod role_policy_tests {
     use super::*;
+    use std::sync::atomic::Ordering;
     use std::collections::HashSet;
 
     fn names(mode: TeachingMode, role: ToolRole) -> HashSet<String> {
@@ -3154,15 +3153,17 @@ mod role_policy_tests {
         }
 
         let producer = names(TeachingMode::CanvasStep, ToolRole::TeachingBranch);
-        for required in ["canvas_upsert_card", "canvas_connect", "stage_read_canvas", "study_file_create", "run_python"] {
+        for required in [
+            "canvas_upsert_card", "canvas_connect", "stage_read_canvas", "study_file_create",
+            "run_python", "stage_point_and_say", "stage_focus_camera", "commit_step",
+        ] {
             assert!(producer.contains(required), "teaching producer needs {required}");
         }
         assert_lacks(
             &producer,
             &[
-                "delegate_teaching_task", "open_teaching_stage", "commit_step", "move_step",
-                "delete_step", "handover_control", "stage_point_and_say", "stage_focus_camera",
-                "ask_user", "swarm_dispatch",
+                "delegate_teaching_task", "open_teaching_stage", "move_step", "delete_step",
+                "handover_control", "ask_user", "swarm_dispatch",
             ],
             "teaching producer",
         );
@@ -3228,7 +3229,6 @@ mod role_policy_tests {
         let _ = std::fs::create_dir_all(&tmp);
         let ctx = test_ctx(&tmp, false);
         for (tool, mode, role) in [
-            ("commit_step", TeachingMode::CanvasStep, ToolRole::TeachingBranch),
             ("delegate_teaching_task", TeachingMode::CanvasStep, ToolRole::StepFollowup),
             ("notebook_create_session", TeachingMode::Concierge, ToolRole::ConciergeExam),
             ("delete_study_schedule", TeachingMode::Concierge, ToolRole::ConciergeSystem),
@@ -3241,6 +3241,50 @@ mod role_policy_tests {
             assert!(out.is_error, "{role:?} must be denied {tool}");
             assert!(out.content.contains("TOOL_NOT_ALLOWED"), "{}", out.content);
             assert!(out.ui_effect.is_none(), "denied tool cannot mutate UI");
+        }
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
+    async fn model_authored_step_badges_are_rejected_without_any_mutation() {
+        let engine = ToolEngine::default();
+        let schema = engine
+            .schemas_for_role(TeachingMode::CanvasStep, ToolRole::TeachingBranch)
+            .into_iter()
+            .find(|schema| schema.name == "canvas_upsert_card")
+            .expect("canvas upsert is available to the paced producer");
+        assert!(
+            schema.parameters.get("properties").and_then(|p| p.get("stepBadge")).is_none(),
+            "stepBadge must not be advertised as writable model metadata"
+        );
+        let tmp = std::env::temp_dir().join("jingjing-step-badge-readonly-b10");
+        let _ = std::fs::remove_dir_all(&tmp);
+        let _ = std::fs::create_dir_all(&tmp);
+        let ctx = test_ctx(&tmp, false);
+        let before = ctx.document.read().await.clone();
+        for role in [ToolRole::Teacher, ToolRole::TeachingBranch] {
+            for badge in [1, 2, 3] {
+                let args = format!(
+                    r#"{{"id":"forged-s{badge}","title":"伪造步骤卡","markdown":"正文","stepBadge":{badge}}}"#
+                );
+                let out = engine
+                    .execute_one_allowed_for_role(
+                        "tc-forged-badge",
+                        "canvas_upsert_card",
+                        &args,
+                        &ctx,
+                        TeachingMode::CanvasStep,
+                        role,
+                    )
+                    .await;
+                assert!(out.is_error, "role {role:?} must not mint S{badge}");
+                assert!(out.content.contains("STEP_BADGE_READ_ONLY"), "{}", out.content);
+                assert!(out.ui_effect.is_none());
+                assert_eq!(ctx.cards_inserted_this_step.load(Ordering::SeqCst), 0);
+                let after = ctx.document.read().await.clone();
+                assert_eq!(after.cards.len(), before.cards.len());
+                assert!(after.cards.iter().all(|card| card.id != format!("forged-s{badge}")));
+            }
         }
         let _ = std::fs::remove_dir_all(tmp);
     }

@@ -25,6 +25,7 @@ export const StudyCardNode: React.FC<NodeProps<StudyFlowNode>> = ({ data }) => {
     isFocused,
     isSearchMatch,
     stepMode,
+    stepBadge,
     paperTheme,
     isFresh,
     onSelect,
@@ -279,9 +280,9 @@ export const StudyCardNode: React.FC<NodeProps<StudyFlowNode>> = ({ data }) => {
               )}
               <span>{card.digestion === 'internalized' ? '已内化' : 'AI 初稿'}</span>
             </button>
-            {card.stepBadge ? (
+            {stepBadge ? (
               <span className="px-1.5 py-0.2 rounded-full text-jj-10 font-mono bg-white/8 text-[var(--md-sys-color-on-surface-variant)]">
-                S{card.stepBadge}
+                S{stepBadge}
               </span>
             ) : null}
           </div>

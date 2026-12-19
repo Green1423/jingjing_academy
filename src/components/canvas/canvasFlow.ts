@@ -1,6 +1,7 @@
 import type { Edge, Node } from '@xyflow/react';
 import type { PinTagNodeData } from '@/components/PinTagNode';
 import { pickBestEdgeHandles } from '@/utils/canvasLayout';
+import { deriveCommittedCardStepBadges } from '@/utils/stepBadge';
 import type {
   AskUserRequest,
   CanvasCard,
@@ -71,6 +72,7 @@ export function buildCanvasNodes(params: BuildCanvasNodesParams): Node[] {
     mathFiles,
     freshCardIds,
   } = params;
+  const committedStepBadges = deriveCommittedCardStepBadges(doc.steps);
 
   const cardNodes: StudyFlowNode[] = doc.cards.map((card) => ({
     id: card.id,
@@ -83,6 +85,7 @@ export function buildCanvasNodes(params: BuildCanvasNodesParams): Node[] {
       isFocused: activeFocusCard?.id === card.id,
       isSearchMatch: searchMatches.has(card.id),
       stepMode,
+      stepBadge: committedStepBadges[card.id] ?? null,
       paperTheme: doc.paperTheme,
       isFresh: freshCardIds.has(card.id),
       onSelect: setSelectedCardId,

@@ -120,7 +120,6 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
                         "markdown": { "type": "string", "description": format!("卡片正文，支持 Markdown、$行内$ 与 $$块级$$。{DIAGRAM_GUIDE}") },
                         "x": { "type": "number" },
                         "y": { "type": "number" },
-                        "stepBadge": { "type": "integer" },
                         "connectFrom": { "type": "string", "description": "必填（新建卡且画布已有卡时）：已存在的源卡 id。写卡的同时原子创建 source→本卡 的有向边；源卡不存在则整次写入被拒绝，不消耗卡片额度。更新已有卡时可省略。" },
                         "linkLabel": { "type": "string", "description": "可选：与 connectFrom 同时使用，写在这条关系边上的简短推演关系（如“由定义推出”“特例”“逆否”）。" }
                     },

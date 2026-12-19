@@ -8,6 +8,8 @@ export interface StudyNodeData extends Record<string, unknown> {
   isFocused: boolean;
   isSearchMatch: boolean;
   stepMode: boolean;
+  /** Authoritative S-number projected from committed snapshots, never model input. */
+  stepBadge: number | null;
   paperTheme: PaperTheme;
   isFresh: boolean;
   onSelect: (id: string) => void;

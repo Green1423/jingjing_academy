@@ -52,9 +52,28 @@ pub(crate) struct PrefetchInflight {
     pub(crate) done: tokio::sync::watch::Receiver<bool>,
 }
 
+/// Backend guard: a branch is never a speculation target, regardless of which
+/// stale or injected frontend state requested it.
+fn view_is_branch(view: Option<&serde_json::Value>) -> bool {
+    view.and_then(|state| state.get("branchParentSessionId"))
+        .and_then(|parent| parent.as_str())
+        .is_some_and(|parent| !parent.is_empty())
+}
+
 #[cfg(test)]
 mod tests {
     use super::PrefetchUpdate;
+
+    #[test]
+    fn branch_view_state_is_never_a_backend_prefetch_target() {
+        use super::view_is_branch;
+        use serde_json::json;
+        assert!(view_is_branch(Some(&json!({ "branchParentSessionId": "main-1" }))));
+        assert!(view_is_branch(Some(&json!({ "branchKind": "teaching-task", "branchParentSessionId": "main-1" }))));
+        assert!(!view_is_branch(Some(&json!({ "branchParentSessionId": "" }))));
+        assert!(!view_is_branch(Some(&json!({ "stepMode": true }))));
+        assert!(!view_is_branch(None));
+    }
 
     #[test]
     fn prefetch_lifecycle_event_is_metadata_only() {
@@ -211,6 +230,12 @@ impl AcademyRuntime {
             return Ok(());
         };
         let session_id = session.id.clone();
+        // Speculation is a mainline automatic-generation privilege. Re-check
+        // branch metadata in the backend rather than trusting only the mounted
+        // UI, including for teaching-task branches.
+        if view_is_branch(session.view_state.as_ref()) {
+            return Ok(());
+        }
         let mode = session.teaching_mode;
         if !matches!(
             mode,

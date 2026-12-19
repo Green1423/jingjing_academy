@@ -1,12 +1,48 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：2.0.0-beta.9（package.json / src/constants/version.ts / tauri.conf.json / Cargo workspace / Cargo.lock / Android versionName 2.0.0-beta.9 / versionCode 2001009；最新 §66：七类 ToolRole 严格工具边界与标准工作流；§65 beta.8 中间验证修复并入本版）
+> 当前版本：2.0.0-beta.10（package.json / src/constants/version.ts / tauri.conf.json / Cargo workspace / Cargo.lock / Android versionName 2.0.0-beta.10 / versionCode 2001010；最新 §67：S 徽章仅来自已提交快照、教学支线逐 Step 生产、自动推进全支线拦截与真实 Pad 验收；§66 为 beta.9 记录，其中教学支线工具策略已由 §67 修订）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
 > 依据：源码通读 + 实际构建/自动化 + 本机 Pad 安装调试；旧版本限制为历史记录，当前端到端范围以各版本最新节为准。
 >
 > 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11–§30 与附录 B 为准。
+
+## 67. 2.0.0-beta.10：全流程生成拦截、系统拥有的 Step 徽章与教学支线逐 Step 生产（2026-12-19）
+
+### 67.1 真实 Pad 现场与根因
+
+- beta.9 final 安装在 OPPO Pad `407a2949`。用户反馈 §1.1 同时出现 S1/S2 与自动按钮一直报分支禁止。界面截图保存于用户附件，分析与现场保存在 `.tmp/pad-b10-*`。
+- 以仅用于诊断的 `WebView.setWebContentsDebuggingEnabled(true)` 构建 beta.10 diag，经 `/proc/net/unix` + `adb forward tcp:9222` 连接 CDP。Pad 原输入法为 Gboard 拼音，`adb input text` 会把英文转成中文合成词，**该乱码请求已取消且不计入验收**；随后 `ime enable/set com.oplus.keyboard/.service.ImeService`，用 CDP 确认 textarea 纯 ASCII 原文，再发送真实请求；测试结束后恢复 Gboard 默认并 disable Oplus。诊断开关未提交，正式包前已移除。
+- 通过 Pad `__TAURI_INTERNALS__.invoke('load_notebook',...)` 只读取证，`.tmp/pad-b10-state-summary.json`：用户 §1.1 `br-db42c6e3`，`branchKind=teaching-task`，`parent=sess-mxu8760d`，`branchProduction=done`，教学舞台 canvas，`steps=0`、`stepHistories={}`，`cards=10`，每卡保存的 raw `stepBadge` 分布 `{1:4, 2:4, 3:2}`；最近工具计数包含 20 次 `canvas_upsert_card`，没有 commit_step。即 **S1/S2/S3 全是模型自行写入的装饰字段，不是一个已提交 Step，更不是三个正式 Step**。beta.9 移除教学支线的 `stage_point_and_say/commit_step` 并鼓励一回合交付全套，导致模型继续按 S1/S2/S3 编排却永远不能提交；这是上轮角色收紧时遗漏的根因。
+- 自动按钮原因：`StepControlBar` 用 `isStepBranchSession` 判定隐藏，仅排除 `step-followup`，而 store setter 用 `isBranchSession` 拒绝任何支线。教学支线于是显示 Play/FastForward，可点击但每次都走拒绝路径并错误提示成“追问分支内…”。同一概念两套 predicate，且 UI/store 文案不分 branchKind。
+
+### 67.2 Step 徽章改为系统拥有的只读投影
+
+- `src-tauri/crates/kernel-tools/src/schemas.rs` 删除 `canvas_upsert_card.stepBadge` 属性；`dispatch_canvas.rs` 在任何锁/计数/写文档之前检查该键，传入即 `ToolError::InvalidArgs("STEP_BADGE_READ_ONLY: …")`，无卡片、边、配额或 UI effect。读取投影 `read_tools.rs` 不再把 raw `step_badge` 返回给模型。
+- `src/utils/stepBadge.ts::deriveCommittedCardStepBadges` 按具体文件已提交 `StepSnapshot.stepIndex` 升序，将每张卡归属到首次包含它的快照；旧 raw 字段不参与。`canvasFlow.ts` 把派生 `stepBadge` 放入节点 data；`StudyCardNode.tsx` 只渲 data.stepBadge。未提交卡无 S 编号；真实提交后的 S1/S2 只反映快照事实。
+- 新卡仍写 `step_badge: None`；旧记录保留历史 raw 字段兼容序列化但不再展示或供模型读取。没有删除/覆盖用户已生成的卡片内容。
+
+### 67.3 教学支线逐 Step 生产，自动能力全支线禁用
+
+- `ToolRole::TeachingBranch`：恢复 `stage_point_and_say`、`stage_focus_camera`、`commit_step`（提交需要合法讲解、限一回合一次），保留读取/文件/生产/运行验证；仍拒绝 `delegate_teaching_task/open_teaching_stage/move_step/delete_step/handover_control/ask_user/swarm_dispatch/exam_grade_submission`。`dispatch_canvas.rs` 不再因 `is_teaching_branch` 放行超过6卡或超过1个新导图节点；前后端提示标准改为“一回合仅当前一个 Step→逐张 point_and_say→一次 commit→结束等用户手动下一步；不要传 stepBadge”。
+- `src/utils/stepGenerationGate.ts`：`autoCompleteBlock` 与 `automaticStepBlockMessage` 统一供 StepControlBar 与 stepActions 使用，自动播放/一键成图拒绝所有支线并分别提示追问/教学支线；主线的未进入 Step、非图表、已完成、忙碌、等待作答等原因保持独立。`StepControlBar` 的 `isBranchActive` 改用 `isBranchSession`，在追问和教学支线都隐藏 `step-auto-play`、`step-auto-complete`。教学支线在 Step 模式仍显示手动“下一步”，验证其逐步推进；追问分支自动/推进不生成。
+- `automaticTurnBlockMessage` + `sendPromptAction.ts` 在任何消息/上传/IPC 变更前拒绝追问分支的自动 next/requireStepCommit；StepAutoController 全支线自愈停止自动模式。Rust `turn.rs::automatic_branch_turn_blocked` 对非 teaching-task 支线的 is_next_step/require_step_commit 直接发 Error+TurnFinished 返回，不调用模型；`prefetch.rs` 在 backend 对任何支线 viewState 直接 return，不启动影子生成。
+- `normalizeDoc` 对 teaching-task 清洗遗留 stepMode/activeStepIndex/focus/handover 等运行视图（不清除已提交历史）；`openSession` 同样不恢复 teaching-task 的旧课堂状态，停止自动模式 toast 按 branchKind 准确显示。旧脏分支打开不再出现虚假的 Step 控制条。
+
+### 67.4 自动化回归
+
+- `tests/stepGenerationGate.test.mts` 6项：所有支线一键全图准确拒绝、主线真实可用/不可用原因、追问自动 next 拦截但普通问答放行、教学支线仅手动 Next、S 徽章按快照升序与首见归属、未提交/旧 raw S 字段不产生徽章。`pnpm test` 36 pass / 0 fail，`pnpm exec tsc --noEmit` exit0。
+- Rust 新增：role matrix 断言 TeachingBranch 拥有 point/commit/focus 且缺禁区工具；`model_authored_step_badges_are_rejected_without_any_mutation` 验证 schema 不暴露、Teacher/TeachingBranch 传 S1/S2/S3 都被拒且卡片/计数器/UI 零变化；turn gate 单测覆盖追问自动拦截/普通问答允许/教学支线手动 next 允许/主线允许；prefetch 单测覆盖任何 branch view 不成为目标。全量结果：Rust workspace **193 passed / 0 failed / 2 ignored / 0 warnings**，`cargo +stable-x86_64-pc-windows-gnu test --workspace --locked` exit0（`.tmp/test-beta10-clean.log`）。
+- 既有 `.tmp/feedback-200b8-branch-auto.mjs` 5项 PASS，主线可开启、进入追问自愈并隐藏按钮、分支不可重开、新分支不延迟补发。
+
+### 67.5 真实 Pad 验收（beta.10 diag 同源修复代码）
+
+- **主线一键全图恢复可用**：隔离新笔记本 `guardprobe` → 新画布 `guardcanvas`。用 Oplus IME 输入并核对原文 `Call delegate_teaching_task twice…`／先前真实课程请求。真实模型完成 Step1 后，DOM `[data-testid=step-auto-complete]` 存在、`disabled=false`、aria-label=“一键完成全图”。CDP `.click()` 后正常应用后台已完成预取候选 Step2，最终提示“一键全图已生成 ✓”，全程 `toastBranch=false`，无 ⚠️/无 branch reject。`load_notebook` 校验：session main `sess-canvas-mxug4odm`，steps 2（Step1“先看开口，再配方求顶点”final=false cards=2；Step2“公式法与区间陷阱”final=true cards=4），全部 raw card.stepBadge=null；DOM 真实徽章：Step1 两卡 `S1`、Step2 两卡 `S2`。说明按钮不是永久 toast，徽章来自真实快照。
+- **教学支线首轮只产一个 Step**：真实主线收到 clean ASCII 请求后调用 `delegate_teaching_task` 两次，Hall 出现 Task A“一次函数斜率”和 Task B“反比例函数”，均 queued。点击 Task A 触发真实 background production；`load_notebook`：id `br-7d47854e`，kind teaching-task，mode math-step，stage math，status done；工具序列 `mathboard_read → mathboard_upsert → stage_point_and_say ×2 → commit_step`；持久化恰好 1 个 Step（summary“斜率要问的：右移1格，升高多少”，objects=2，final=false），不再是 S1/S2/S3 一锅端。`.tmp/pad-b10-branch-one-step.png` 真机截图：Step1/1、直线 y=2x 与讲解可见；底栏只有手动下一步/语音关，`step-auto-play=false`、`step-auto-complete=false`。
+- **教学支线手动 Next 单步推进**：CDP 点击一次“下一步”，真实模型再执行一轮相同序列并只 commit 第2步；`.tmp/pad-b10-branch-state.json`：steps=[1 objects2、2 objects4]，运行轮次206→207，auto 按钮始终不存在，两回合各一次 commit_step。后续不会自动连生 S3。
+- **旧脏数据兼容**：打开用户原 §1.1（未重置、未删除内容），CDP 查 `.react-flow__node-studyCard=10`、`step-control-bar=false`、`step-auto-complete=false`、可见 S 徽章=[]；`.tmp/pad-b10-legacy-open3.png` 显示 10 张卡但无任何 S1/S2/S3 标签、无 Step 控制条。测试新笔记本 `guardprobe` 为本次验证产物，位于 Pad，可手动删除；原线性代数笔记内容保留。
+- 本次反馈修订版为 **2.0.0-beta.10**，仅重打并真机安装 Android arm64 包：`release/鲸鲸大学堂_2.0.0-beta.10_arm64.apk`，85,586,694 bytes，SHA-256 `9d3fa3c47ae7aef1970d25c808410cf6df520867b9b5300f4bc1a4813524bf7e`。最终非诊断包已覆盖安装到 OPPO Pad 407a2949，aapt/dumpsys 验 versionName 2.0.0-beta.10 / versionCode 2001010；冷启动后调试 socket 数量0，最终界面证据 `.tmp/pad-b10-final-release.png`。测试环境已恢复 Gboard（default_input_method=com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME，Oplus 测试 IME 已 disable）。Windows/Linux beta.10 产物本次未重打，`release/` 中原 beta.9 桌面文件仍属于上一版，不冒充 beta.10。
 
 ## 66. 2.0.0-beta.9：角色工具隔离、标准工作流与 Step 实时显示修复（2026-12-19）
 

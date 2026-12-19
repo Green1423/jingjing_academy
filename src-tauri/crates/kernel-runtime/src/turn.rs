@@ -28,6 +28,19 @@ use tokio::sync::{mpsc, RwLock};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+/// Follow-up branches may answer/edit locally with ordinary prompts, but an
+/// automatic next-Step/speculative generation request must never start a model
+/// turn. Teaching-task branches are separate lessons and may advance only when
+/// the learner explicitly triggers their manual Next.
+pub(crate) fn automatic_branch_turn_blocked(
+    is_branch: bool,
+    is_teaching_task: bool,
+    is_next_step: bool,
+    require_step_commit: bool,
+) -> bool {
+    is_branch && !is_teaching_task && (is_next_step || require_step_commit)
+}
+
 impl AcademyRuntime {
     pub async fn run_turn(
         self: &Arc<Self>,
@@ -46,6 +59,36 @@ impl AcademyRuntime {
         let origin_doc_id = notebook_id.unwrap_or_else(|| live_doc_snap.id.clone());
         let origin_session_id = session_id.or_else(|| live_doc_snap.active_session_id.clone());
         let turn_key = session_turn_key(&origin_doc_id, origin_session_id.as_deref());
+        let guard_view = live_doc_snap
+            .sessions
+            .iter()
+            .find(|session| Some(session.id.as_str()) == origin_session_id.as_deref())
+            .and_then(|session| session.view_state.as_ref());
+        let guard_is_branch = guard_view
+            .and_then(|view| view.get("branchParentSessionId"))
+            .and_then(|value| value.as_str())
+            .is_some_and(|parent| !parent.is_empty());
+        let guard_is_teaching_task = guard_view
+            .and_then(|view| view.get("branchKind"))
+            .and_then(|value| value.as_str())
+            == Some("teaching-task");
+        if automatic_branch_turn_blocked(
+            guard_is_branch,
+            guard_is_teaching_task,
+            is_next_step,
+            require_step_commit,
+        ) {
+            let message = "BRANCH_AUTO_BLOCKED：追问分支只用于答疑和局部修改，后端已拦截自动生成下一步；请返回主线后手动继续。".to_string();
+            let _ = tx.send(RuntimeEvent::Error { message }).await;
+            let _ = tx
+                .send(RuntimeEvent::TurnFinished {
+                    step_committed: false,
+                    handover: false,
+                    lesson_completed: false,
+                })
+                .await;
+            return;
+        }
 
         // Only cancel a previous run of THIS EXACT session — NEVER interrupt other sessions or concierge!
         let (run_id, cancel) = self.register_turn_cancel(&turn_key).await;
@@ -123,7 +166,7 @@ impl AcademyRuntime {
             assembler.register_section(kernel_prompt::PromptSection {
                 name: "mode:branch-task".into(),
                 order: 500,
-                text: "当前角色是教学支线制作专员。用户消息已给出完整【课程安排】与【本次具体教学任务】。标准流程：① 阅读当前目标舞台与必要资料/已有文件 → ② 必要时新建本支线独立文件 → ③ 用本角色生产工具连续完成全部要求的卡片/节点/页面/题卷 → ④ 回读或自检成果 → ⑤ 简洁报告交付物。角色只开放生产与读取工具：`delegate_teaching_task`、`open_teaching_stage`、`commit_step`、`move_step`、`delete_step`、`handover_control`、`stage_point_and_say`、`stage_focus_camera`、`ask_user`、`swarm_dispatch` 均不在工具集中且执行会被 TOOL_NOT_ALLOWED 拒绝。不要拆支线、不推回主线、不等待学习者逐 Step 点击、不空泛计划；在配额内可连续制作整套成果。若最后自检或一个非必要命令失败，保留已完成成果并报告失败点，不要因此否定已交付内容。".into(),
+                text: "当前角色是教学支线制作讲师。用户消息已给出完整【课程安排】与【本次具体教学任务】。标准工作流：① 阅读目标舞台、已有文件和必要资料 → ② 本次只制作系统分配的当前一个 Step，可用本角色生产工具新建本支线文件并在单步配额内写入知识内容 → ③ 必须用 stage_point_and_say 对本次新建/更新的每张卡逐张写清教学口播 → ④ 只调用一次 commit_step 提交，并结束本回合等待学习者手动下一步；Slide 先完整备课再按开讲指令逐 Step。禁止一次生成 S1、S2 或更多 Step；S1/S2… 是系统根据已提交快照生成的只读徽章，不要向 canvas_upsert_card 传 stepBadge，也不要自行声明已完成后续 Step。角色仅保留当前教学阶段的生产、讲解和提交工具：delegate_teaching_task、open_teaching_stage、move_step、delete_step、handover_control、ask_user、swarm_dispatch、exam_grade_submission 不在工具集中且会被 TOOL_NOT_ALLOWED 拒绝。不得委派或嵌套、不等待逐张点击，但每个模型回合仅交付一个完整 Step；若自检命令失败，保留已提交成果并报告失败点。".into(),
                 interpolate: false,
                 complete: false,
             });
@@ -1355,5 +1398,14 @@ mod tests {
         server.abort();
         let _ = server.await;
         let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[test]
+    fn automatic_generation_is_blocked_in_followup_but_manual_teaching_branch_next_is_allowed() {
+        assert!(automatic_branch_turn_blocked(true, false, true, false));
+        assert!(automatic_branch_turn_blocked(true, false, false, true));
+        assert!(!automatic_branch_turn_blocked(true, false, false, false), "ordinary branch Q&A stays available");
+        assert!(!automatic_branch_turn_blocked(true, true, true, true), "teaching branch manual Next continues one Step");
+        assert!(!automatic_branch_turn_blocked(false, false, true, true), "mainline Next is allowed");
     }
 }

@@ -25,6 +25,13 @@ pub(super) async fn upsert_card(
             "MATHBOARD_FENCE_WRITE_BLOCKED: AI 不能手写 mathboard 底层片段；请调用 canvas_insert_math_image(fileId=...) 插入本会话已有的数学画板，由舞台动作层生成只读快照。".into(),
         ));
     }
+    // S1/S2… belongs to committed snapshots, never to model-authored card
+    // metadata. Reject the attempt before touching counters or the document.
+    if args.get("stepBadge").is_some() {
+        return Err(ToolError::InvalidArgs(
+            "STEP_BADGE_READ_ONLY: stepBadge（S1/S2…）由系统根据已提交的 Step 快照生成，模型只读且不得传入。一次生成只推进当前一个 Step；请省略 stepBadge，不要自行编号或同时生成后续 Step。".into(),
+        ));
+    }
     let kind = match args.get("kind").and_then(|v| v.as_str()).unwrap_or("note") {
         "clip" => CardKind::Clip,
         "mindmap" => CardKind::Mindmap,
@@ -34,10 +41,6 @@ pub(super) async fn upsert_card(
         "image" => CardKind::Image,
         _ => CardKind::Note,
     };
-    let step_badge = args
-        .get("stepBadge")
-        .and_then(|v| v.as_u64())
-        .map(|n| n as u32);
     // Optional atomic edge: create/update card and connect an existing source
     // card into it in one tool call. The model is told to pass this for every
     // new knowledge card after the first; commit_step still verifies the graph.
@@ -69,7 +72,7 @@ pub(super) async fn upsert_card(
     }
     if is_brand_new {
         let inserted_so_far = ctx.cards_inserted_this_step.load(Ordering::SeqCst);
-        if inserted_so_far >= MAX_NEW_CANVAS_CARDS_PER_STEP && !ctx.is_teaching_branch {
+        if inserted_so_far >= MAX_NEW_CANVAS_CARDS_PER_STEP {
             return Ok(DispatchOutput::step(
                 format!(
                     "【单步卡片上限】本 Step 已新建 {MAX_NEW_CANVAS_CARDS_PER_STEP} 张画布卡片；请先依次用 `stage_point_and_say` 讲完已新建的卡片，再只调用一次 `commit_step` 合并为一个 Step。剩余内容留到下一个 Step 再建，不要在本 Step 继续插入。"
@@ -91,9 +94,6 @@ pub(super) async fn upsert_card(
         existing.kind = kind;
         existing.revealed = true;
         existing.locked_preview = false;
-        if step_badge.is_some() {
-            existing.step_badge = step_badge;
-        }
     } else {
         doc.cards.push(CanvasCard {
             id: id.clone(),
@@ -106,7 +106,7 @@ pub(super) async fn upsert_card(
             markdown,
             digestion: DigestionState::AiDraft,
             source_anchor: None,
-            step_badge,
+            step_badge: None,
             revealed: true,
             manual_height: false,
             locked_preview: false,
@@ -364,7 +364,7 @@ pub(super) async fn upsert_mindmap_node(
     }
     if !exists {
         let inserted_so_far = ctx.nodes_inserted_this_step.load(Ordering::SeqCst);
-        if inserted_so_far >= 1 && !ctx.is_teaching_branch {
+        if inserted_so_far >= 1 {
             let pending = ctx
                 .new_mindmap_node_this_step
                 .lock()

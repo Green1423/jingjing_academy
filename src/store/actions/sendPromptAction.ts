@@ -54,6 +54,7 @@ import {
   patchSessionViewState,
 } from '../sessionViewState';
 import { stageToTeachingMode } from '@/utils/sessionArtifacts';
+import { automaticTurnBlockMessage } from '@/utils/stepGenerationGate';
 import {
   appendTeachingBranchLink,
   buildTeachingBranchSession,
@@ -130,6 +131,23 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
       ? retryState.sessionId
       : targetSessionId ?? get().activeSessionId;
     const originNotebookId = retryState ? retryState.notebookId : get().doc.id;
+    const requestedOriginSession =
+      get().doc.id === originNotebookId
+        ? (get().doc.sessions ?? []).find((session) => session.id === originSessionId)
+        : undefined;
+    const automaticBranchBlock = automaticTurnBlockMessage({
+      session: requestedOriginSession,
+      isNextStep,
+      requireStepCommit: guardStepCommit,
+    });
+    if (automaticBranchBlock) {
+      // Last frontend barrier before any message, upload or IPC mutation.
+      // Free-form branch questions and production (`isNextStep=false`,
+      // `requireStepCommit=false`) remain allowed.
+      get().showToast(automaticBranchBlock);
+      if (retryState?.requireStepCommit) get().setAutoCompleteSteps(false, { silent: true });
+      return;
+    }
     const originCardsOf = (state: AcademyStore): CanvasCard[] => {
       if (!originSessionId || state.doc.id !== originNotebookId) return [];
       if (state.activeSessionId === originSessionId) return state.doc.cards ?? [];

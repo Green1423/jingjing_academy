@@ -5,7 +5,8 @@ import { normalizeMathBoard } from '@/utils/mathboard/spec';
 import { narrationBeatsFromFocus } from '@/utils/narration';
 import { patchSessionViewState } from '../sessionViewState';
 import { getActiveStage, isGraphStepStage, isStepCompletedNow } from '@/utils/stepFlow';
-import { isBranchSession, isStepBranchSession, sessionBranchParentId } from '@/utils/sessionBranches';
+import { isStepBranchSession, sessionBranchParentId } from '@/utils/sessionBranches';
+import { autoCompleteBlock, automaticStepBlockMessage } from '@/utils/stepGenerationGate';
 import {
   deleteStepSnapshot,
   moveStepSnapshot,
@@ -80,8 +81,9 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
     const active = (current.doc.sessions ?? []).find(
       (session) => session.id === current.activeSessionId,
     );
-    if (enabled && isBranchSession(active)) {
-      current.showToast('追问分支内不会自动推进，请先返回主线');
+    const branchAdvanceBlock = enabled ? automaticStepBlockMessage(active, 'advance') : null;
+    if (branchAdvanceBlock) {
+      current.showToast(branchAdvanceBlock);
       return;
     }
     try {
@@ -114,29 +116,17 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
       const active = (state.doc.sessions ?? []).find(
         (session) => session.id === state.activeSessionId,
       );
-      if (isBranchSession(active)) {
-        if (!options?.silent) state.showToast('追问分支内不会自动推进或一键成图，请先返回主线');
-        return;
-      }
       const stage = getActiveStage(state.doc, state.activeSessionId);
-      if (!state.stepMode) {
-        if (!options?.silent) state.showToast('请先进入 Step 讲解，再使用「一键完成全图」');
-        return;
-      }
-      if (!isGraphStepStage(stage)) {
-        if (!options?.silent) state.showToast('「一键完成全图」仅支持画布 / 思维导图 / 数学画板');
-        return;
-      }
-      if (isStepCompletedNow(state.doc, state.activeStepIndex, state.lessonCompleted)) {
-        if (!options?.silent) state.showToast('本节讲解已完成 ✓');
-        return;
-      }
-      if (state.isRunning || state.isThinking) {
-        if (!options?.silent) state.showToast('当前正在生成，请稍候再开启「一键完成全图」');
-        return;
-      }
-      if (state.handoverActive || state.pendingQuestion || state.pendingApproval) {
-        if (!options?.silent) state.showToast('AI 正在等待你的作答或授权，请先完成交互');
+      const block = autoCompleteBlock({
+        session: active,
+        stepMode: state.stepMode,
+        isGraphStage: isGraphStepStage(stage),
+        isCompleted: isStepCompletedNow(state.doc, state.activeStepIndex, state.lessonCompleted),
+        isBusy: state.isRunning || state.isThinking,
+        isWaiting: Boolean(state.handoverActive || state.pendingQuestion || state.pendingApproval),
+      });
+      if (block) {
+        if (!options?.silent) state.showToast(block.message);
         return;
       }
     }
