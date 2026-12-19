@@ -5,7 +5,7 @@ import { normalizeMathBoard } from '@/utils/mathboard/spec';
 import { narrationBeatsFromFocus } from '@/utils/narration';
 import { patchSessionViewState } from '../sessionViewState';
 import { getActiveStage, isGraphStepStage, isStepCompletedNow } from '@/utils/stepFlow';
-import { sessionBranchParentId } from '@/utils/sessionBranches';
+import { isStepBranchSession, sessionBranchParentId } from '@/utils/sessionBranches';
 import {
   deleteStepSnapshot,
   moveStepSnapshot,
@@ -200,7 +200,9 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
     const activeSession = (before.doc.sessions ?? []).find(
       (session) => session.id === before.activeSessionId,
     );
-    const parentId = sessionBranchParentId(activeSession);
+    const parentId = isStepBranchSession(activeSession)
+      ? sessionBranchParentId(activeSession)
+      : null;
     if (parentId) {
       // Exiting Step mode always returns to the full mainline conversation,
       // never to the hidden follow-up fork that happens to be active.

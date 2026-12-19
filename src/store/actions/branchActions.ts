@@ -3,13 +3,19 @@ import * as api from '@/api/kernel';
 import type { CanvasDocument, SessionStageData, StudySession } from '@/types/models';
 import { createEmptySessionStageData, syncWorkingStageIntoSession } from '../documentHelpers';
 import { captureSessionViewState, withSessionViewState } from '../sessionViewState';
-import { mainlineSessionIdOf, sessionBranchParentId, stepBranchesFor } from '@/utils/sessionBranches';
+import {
+  isStepBranchSession,
+  isTeachingBranchSession,
+  mainlineSessionIdOf,
+  sessionBranchParentId,
+  stepBranchesFor,
+} from '@/utils/sessionBranches';
 import type { AcademyStore } from '../types';
 import type { StoreActionContext } from '../actionContext';
 
 export const createBranchActions = ({ set, get }: StoreActionContext): Pick<
   AcademyStore,
-  'createStepBranch' | 'switchStepBranch' | 'sendStepFollowup'
+  'createStepBranch' | 'switchStepBranch' | 'sendStepFollowup' | 'enterTeachingBranch'
 > => ({
   createStepBranch: async () => {
     const before = get();
@@ -24,7 +30,7 @@ export const createBranchActions = ({ set, get }: StoreActionContext): Pick<
     const activeSession = (before.doc.sessions ?? []).find(
       (session) => session.id === before.activeSessionId,
     );
-    if (!activeSession) return null;
+    if (!activeSession || isTeachingBranchSession(activeSession)) return null;
     const parentId = mainlineSessionIdOf(activeSession);
     if (!parentId) return null;
     const stepIndex =
@@ -62,6 +68,7 @@ export const createBranchActions = ({ set, get }: StoreActionContext): Pick<
         socraticModalOpen: false,
         pendingApproval: null,
         pendingQuestion: null,
+        branchKind: 'step-followup',
         branchParentSessionId: parentId,
         branchParentStepIndex: stepIndex,
       },
@@ -90,7 +97,7 @@ export const createBranchActions = ({ set, get }: StoreActionContext): Pick<
     const before = get();
     if (branchId === before.activeSessionId || before.isRunning || before.isThinking) return;
     const target = (before.doc.sessions ?? []).find((session) => session.id === branchId);
-    if (!target || sessionBranchParentId(target) === null) return;
+    if (!target || !isStepBranchSession(target)) return;
     get().stopSpeaking();
     await get().openSession(branchId, { preserveChrome: true });
   },
@@ -109,6 +116,7 @@ export const createBranchActions = ({ set, get }: StoreActionContext): Pick<
       (session) => session.id === before.activeSessionId,
     );
     const inBranch = sessionBranchParentId(activeSession) !== null;
+    if (isTeachingBranchSession(activeSession)) return;
     if (!inBranch) {
       const branchId = await before.createStepBranch();
       if (!branchId) return;
@@ -121,5 +129,14 @@ export const createBranchActions = ({ set, get }: StoreActionContext): Pick<
       undefined,
       attachments,
     );
+  },
+
+  enterTeachingBranch: async (sessionId) => {
+    const before = get();
+    if (!sessionId || sessionId === before.activeSessionId) return;
+    const target = (before.doc.sessions ?? []).find((session) => session.id === sessionId);
+    if (!target || !isTeachingBranchSession(target)) return;
+    before.stopSpeaking();
+    await before.openSession(sessionId, { preserveChrome: true });
   },
 });

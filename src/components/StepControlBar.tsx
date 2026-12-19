@@ -92,7 +92,9 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
       ? (doc.sessions ?? []).find((s) => s.id === activeSessionId) ?? null
       : null;
   const activeStage = activeSession?.activeStage ?? 'none';
-  const branchParentId = sessionBranchParentId(activeSession);
+  const branchParentId = isStepBranchSession(activeSession)
+    ? sessionBranchParentId(activeSession)
+    : null;
   const isBranchActive = isStepBranchSession(activeSession);
   const mainlineSessionId = branchParentId ?? activeSessionId;
   const stepCandidateVisible = Boolean(
@@ -155,7 +157,7 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
     const current = (store.doc.sessions ?? []).find(
       (session) => session.id === store.activeSessionId,
     );
-    const parent = sessionBranchParentId(current);
+    const parent = isStepBranchSession(current) ? sessionBranchParentId(current) : null;
     if (parent) await store.openSession(parent, { preserveChrome: true });
     return useAcademyStore.getState();
   };

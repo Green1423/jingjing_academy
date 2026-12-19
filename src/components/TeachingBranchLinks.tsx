@@ -1,0 +1,96 @@
+import React from 'react';
+import { ArrowRight, Check, CircleAlert, GitBranch, Loader2 } from 'lucide-react';
+import { useAcademyStore } from '@/store/useAcademyStore';
+import { sessionTurnKey } from '@/store/documentHelpers';
+import type { TeachingBranchLink } from '@/types/models';
+
+/**
+ * Mainline-only buttons rendered directly after the assistant message that
+ * delegated each concrete teaching task to a branch session.
+ */
+export const TeachingBranchLinks: React.FC<{ links?: TeachingBranchLink[] }> = ({ links }) => {
+  const doc = useAcademyStore((state) => state.doc);
+  const runningTurns = useAcademyStore((state) => state.runningTurns);
+  const enterTeachingBranch = useAcademyStore((state) => state.enterTeachingBranch);
+  if (!links || links.length === 0) return null;
+
+  return (
+    <div
+      data-testid="teaching-branch-links"
+      role="group"
+      aria-label="主线分派的支线教学任务"
+      className="space-y-1.5 pt-0.5"
+    >
+      {links.map((link) => {
+        const branch = (doc.sessions ?? []).find((session) => session.id === link.sessionId);
+        const running = Boolean(runningTurns[sessionTurnKey(doc.id, link.sessionId)]);
+        const production = running ? 'running' : branch?.viewState?.branchProduction ?? 'queued';
+        const statusLabel =
+          production === 'running'
+            ? '支线制作中…'
+            : production === 'done'
+              ? '支线已完成'
+              : production === 'error'
+                ? '支线制作中断'
+                : '支线待制作';
+        const statusTone =
+          production === 'done'
+            ? 'text-[var(--md-sys-color-mastery)]'
+            : production === 'error'
+              ? 'text-[var(--md-sys-color-error)]'
+              : 'text-[var(--md-sys-color-primary)]';
+        return (
+          <div
+            key={link.sessionId}
+            data-testid="teaching-branch-link"
+            data-branch-session-id={link.sessionId}
+            data-branch-status={production}
+            className="flex items-center gap-2.5 rounded-2xl border border-[var(--md-sys-color-tertiary)]/35 bg-[var(--md-sys-color-surface-container-low)] px-3 py-2.5"
+          >
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-on-tertiary-container)]">
+              <GitBranch className="h-4 w-4" aria-hidden="true" />
+            </span>
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="truncate text-jj-12-5 font-semibold text-[var(--md-sys-color-on-surface)]">
+                  {link.title}
+                </span>
+                <span
+                  data-testid="teaching-branch-status"
+                  className={`inline-flex shrink-0 items-center gap-1 text-jj-9-5 font-medium ${statusTone}`}
+                >
+                  {production === 'running' ? (
+                    <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                  ) : production === 'done' ? (
+                    <Check className="h-3 w-3" aria-hidden="true" />
+                  ) : production === 'error' ? (
+                    <CircleAlert className="h-3 w-3" aria-hidden="true" />
+                  ) : null}
+                  {statusLabel}
+                </span>
+              </div>
+              <p
+                className="line-clamp-2 text-jj-10-5 leading-relaxed text-[var(--md-sys-color-on-surface-variant)]"
+                title={link.task}
+              >
+                {link.task}
+              </p>
+            </div>
+            <button
+              type="button"
+              data-testid="teaching-branch-enter"
+              data-branch-session-id={link.sessionId}
+              disabled={!branch}
+              onClick={() => void enterTeachingBranch(link.sessionId)}
+              aria-label={`进入此分支：${link.title}`}
+              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--md-sys-color-primary-container)] px-3 py-1.5 text-jj-11 font-medium text-[var(--md-sys-color-on-primary-container)] transition-colors hover:bg-[var(--md-sys-color-primary)] hover:text-[var(--md-sys-color-on-primary)] disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              <span>进入此分支</span>
+              <ArrowRight className="h-3 w-3" aria-hidden="true" />
+            </button>
+          </div>
+        );
+      })}
+    </div>
+  );
+};

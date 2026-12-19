@@ -79,6 +79,20 @@ impl AcademyRuntime {
         };
         let _ = tx.send(RuntimeEvent::TurnStarted { turn: turn_num }).await;
 
+        let origin_view_state = live_doc_snap
+            .sessions
+            .iter()
+            .find(|session| Some(session.id.as_str()) == origin_session_id.as_deref())
+            .and_then(|session| session.view_state.as_ref());
+        let origin_is_branch = origin_view_state
+            .and_then(|view| view.get("branchParentSessionId"))
+            .and_then(|value| value.as_str())
+            .is_some_and(|parent| !parent.is_empty());
+        let is_teaching_branch = origin_view_state
+            .and_then(|view| view.get("branchKind"))
+            .and_then(|value| value.as_str())
+            == Some("teaching-task");
+
         let mut assembler = PromptAssembler::new();
         assembler.set_variable("model", &cfg.model);
         if let Some(parent_step) = branch_parent_step {
@@ -88,6 +102,14 @@ impl AcademyRuntime {
                 text: format!(
                     "当前处于 Step {parent_step} 的独立追问分支。请直接精炼回答用户卡点（附公式推导），可在本分支的画布或笔记里修改；不要 commit_step、推进主线 Step 或交接主线。你仍可使用当前讲解模式的全部工具：仅为临时随堂检查出的题用 `ask_user` 模态框作答，不计入试题集；若用户明确要求出一套题/小测/总结测验（例如“给我出几个题判断失效情况”），即使正在追问分支也必须调用 `exam_create_paper` 命制并收入本笔记本共享的「试题集」（不建新 Step、不拉起 exam 舞台），不要只在正文里罗列裸题，也不要用临时提问代替正式命题。"
                 ),
+                interpolate: false,
+                complete: false,
+            });
+        } else if is_teaching_branch {
+            assembler.register_section(kernel_prompt::PromptSection {
+                name: "mode:branch-task".into(),
+                order: 500,
+                text: "当前处于主线按课程安排分派的独立教学支线。用户消息已经给出完整【课程安排】与【本次具体教学任务】。请只完成这一项任务并制作可查看的成果：在当前会话直接使用适用工具，不要再次拆分支或调用 delegate_teaching_task，不要转为追问主线 Step，也不要把制作工作推回主线；如果当前阶段有制作工具，按 schema 完成并验证结果，不要只输出空泛计划。这是生产制作而非等待学习者逐 Step 点击的课堂：可连续用制作工具完成整套卡片、导图节点或全部页面，不要只交付一个节点或停在计划。".into(),
                 interpolate: false,
                 complete: false,
             });
@@ -277,6 +299,9 @@ impl AcademyRuntime {
             step_commits_this_turn: Arc::new(AtomicUsize::new(0)),
             new_mindmap_node_this_step: Arc::new(std::sync::Mutex::new(None)),
             prefetch: false,
+            origin_is_branch,
+            is_teaching_branch,
+            teaching_branches_this_turn: Arc::new(AtomicUsize::new(0)),
         };
 
         // Proactive Mode-Aware Tool Injection: pass curated tool subset for active TeachingMode
@@ -733,7 +758,9 @@ impl AcademyRuntime {
                             deferred_reminders.push(context_message);
                         }
                     }
-                    if staged_next_step {
+                    if staged_next_step
+                        && !matches!(effect, StudyUiEffect::TeachingBranchCreated { .. })
+                    {
                         // The outcome is already authoritative here; the UI is only
                         // updated when commit_step seals the complete next Step.
                         if step_committed && outcome.tool_name == "commit_step" {

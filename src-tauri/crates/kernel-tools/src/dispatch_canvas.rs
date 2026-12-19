@@ -43,7 +43,7 @@ pub(super) async fn upsert_card(
     let is_brand_new = !doc.cards.iter().any(|c| c.id == id);
     if is_brand_new {
         let inserted_so_far = ctx.cards_inserted_this_step.load(Ordering::SeqCst);
-        if inserted_so_far >= MAX_NEW_CANVAS_CARDS_PER_STEP {
+        if inserted_so_far >= MAX_NEW_CANVAS_CARDS_PER_STEP && !ctx.is_teaching_branch {
             return Ok(DispatchOutput::step(
                 format!(
                     "【单步卡片上限】本 Step 已新建 {MAX_NEW_CANVAS_CARDS_PER_STEP} 张画布卡片；请先依次用 `stage_point_and_say` 讲完已新建的卡片，再只调用一次 `commit_step` 合并为一个 Step。剩余内容留到下一个 Step 再建，不要在本 Step 继续插入。"
@@ -290,7 +290,7 @@ pub(super) async fn upsert_mindmap_node(
     }
     if !exists {
         let inserted_so_far = ctx.nodes_inserted_this_step.load(Ordering::SeqCst);
-        if inserted_so_far >= 1 {
+        if inserted_so_far >= 1 && !ctx.is_teaching_branch {
             let pending = ctx
                 .new_mindmap_node_this_step
                 .lock()

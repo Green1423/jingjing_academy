@@ -1,6 +1,7 @@
 mod args;
 mod approval;
 mod dispatch_ask_user;
+mod dispatch_branches;
 mod dispatch_canvas;
 mod dispatch_exam;
 mod dispatch_exec;
@@ -161,6 +162,21 @@ pub enum StudyUiEffect {
         skills: Vec<String>,
         auto_open: bool,
     },
+    /// Mainline asks the frontend to materialize and run a child teaching
+    /// session. The complete course arrangement and this one concrete task are
+    /// sent to the new branch; the mainline never fabricates the deliverable.
+    #[serde(rename_all = "camelCase")]
+    TeachingBranchCreated {
+        session_id: String,
+        title: String,
+        task: String,
+        course_arrangement: String,
+        initial_prompt: String,
+        target_stage: StageKind,
+        teaching_mode: TeachingMode,
+        #[serde(default)]
+        skills: Vec<String>,
+    },
 }
 
 pub struct StudyToolContext {
@@ -192,6 +208,14 @@ pub struct StudyToolContext {
     /// True for speculative 1-step prefetch runs: side-effecting tools (shell,
     /// Python, network, swarm) must never execute for real in a shadow run.
     pub prefetch: bool,
+    /// True when the current turn belongs to any child branch (Step follow-up
+    /// or a mainline-delegated teaching task). Only a mainline may delegate.
+    pub origin_is_branch: bool,
+    /// True only for a branch producing a concrete mainline-delegated task:
+    /// it may create the whole requested artifact in one production turn.
+    pub is_teaching_branch: bool,
+    /// Delegations accepted during this model turn (bounded per turn).
+    pub teaching_branches_this_turn: Arc<AtomicUsize>,
 }
 
 pub struct ToolEngine {
@@ -365,6 +389,7 @@ impl ToolEngine {
             "flashcard_upsert_card" => dispatch_flashcard::upsert_card(args, ctx).await,
             "notebook_create_session" => dispatch_notebook::create_session(args, ctx).await,
             "notebook_resume_session" => dispatch_notebook::resume_session(args, ctx).await,
+            "delegate_teaching_task" => dispatch_branches::delegate_teaching_task(args, ctx).await,
             "schedule_study_task" => dispatch_schedule::schedule_study_task(args, ctx).await,
             "list_study_schedules" => dispatch_schedule::list_study_schedules(args, ctx).await,
             "delete_study_schedule" => dispatch_schedule::delete_study_schedule(args, ctx).await,
@@ -378,7 +403,7 @@ impl ToolEngine {
 mod tests {
     use super::*;
 
-    fn test_ctx(tmp: &std::path::Path, prefetch: bool) -> StudyToolContext {
+    pub(crate) fn test_ctx(tmp: &std::path::Path, prefetch: bool) -> StudyToolContext {
         let vault = VaultStore::new(tmp.join("vault")).unwrap();
         let doc = vault.create_notebook("工具权限测试").unwrap();
         StudyToolContext {
@@ -409,6 +434,9 @@ mod tests {
             step_commits_this_turn: Arc::new(AtomicUsize::new(0)),
             new_mindmap_node_this_step: Arc::new(std::sync::Mutex::new(None)),
             prefetch,
+            origin_is_branch: false,
+            is_teaching_branch: false,
+            teaching_branches_this_turn: Arc::new(AtomicUsize::new(0)),
         }
     }
 
@@ -619,6 +647,9 @@ mod tests {
             step_commits_this_turn: Arc::new(AtomicUsize::new(0)),
             new_mindmap_node_this_step: Arc::new(std::sync::Mutex::new(None)),
             prefetch: false,
+            origin_is_branch: false,
+            is_teaching_branch: false,
+            teaching_branches_this_turn: Arc::new(AtomicUsize::new(0)),
         };
 
         let engine = ToolEngine::default();
@@ -818,6 +849,9 @@ mod tests {
             step_commits_this_turn: Arc::new(AtomicUsize::new(0)),
             new_mindmap_node_this_step: Arc::new(std::sync::Mutex::new(None)),
             prefetch: false,
+            origin_is_branch: false,
+            is_teaching_branch: false,
+            teaching_branches_this_turn: Arc::new(AtomicUsize::new(0)),
         };
 
         let engine = ToolEngine::default();
@@ -876,6 +910,9 @@ mod tests {
             step_commits_this_turn: Arc::new(AtomicUsize::new(0)),
             new_mindmap_node_this_step: Arc::new(std::sync::Mutex::new(None)),
             prefetch: false,
+            origin_is_branch: false,
+            is_teaching_branch: false,
+            teaching_branches_this_turn: Arc::new(AtomicUsize::new(0)),
         };
 
         let engine = ToolEngine::default();
@@ -2846,3 +2883,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(tmp);
     }
 }
+
+#[cfg(test)]
+pub(crate) use tests::test_ctx;

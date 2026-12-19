@@ -382,6 +382,8 @@ deleteStep: (stepIndex: number) => boolean;
   createStepBranch: () => Promise<string | null>;
   switchStepBranch: (branchId: string) => Promise<void>;
   sendStepFollowup: (prompt: string, attachments?: ComposerAttachment[]) => Promise<void>;
+  /** Open a mainline-delegated teaching branch via the entry button after its source message. */
+  enterTeachingBranch: (sessionId: string) => Promise<void>;
   sendPrompt: (
     prompt: string,
     isNextStep?: boolean,
@@ -390,6 +392,8 @@ deleteStep: (stepIndex: number) => boolean;
     attachments?: ComposerAttachment[],
     /** True only for actual advancement commands: edits stay private until commit_step. */
     requireStepCommit?: boolean,
+    /** Internal background runner target (mainline-delegated branch session). */
+    targetSessionId?: string | null,
   ) => Promise<void>;
   stopGeneration: (turnKey?: string) => Promise<void>;
 

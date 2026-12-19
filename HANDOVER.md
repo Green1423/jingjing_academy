@@ -1,12 +1,51 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：2.0.0-alpha.5（package.json / src/constants/version.ts / tauri.conf.json / Cargo workspace / Cargo.lock / Android versionName 2.0.0-alpha.5 / versionCode 2000005 一致；最新 §54：画布数学画板按文件名引用不抄源码且可缩放、逐 Step 手动编辑归属、左侧独立滑动条栏且滑块从画面移除）
-> 生成日期：2026-12-15；最近更新：2026-12-19（§54 alpha.5；§53 alpha.4 数学图像插入与语义动作边界；§52 alpha.3 完成态继续延伸；§51 alpha.1 动效与多文件；§50 及以下保留历史基线）
+> 当前版本：2.0.0-alpha.6（package.json / src/constants/version.ts / tauri.conf.json / Cargo workspace / Cargo.lock / Android versionName 2.0.0-alpha.6 / versionCode 2000006 一致；最新 §55：学习会话主线—支线教学任务分工、完整课程安排＋单项任务发送到新支线制作、主线对应消息后的进入按钮）
+> 生成日期：2026-12-15；最近更新：2026-12-19（§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4 数学图像插入与语义动作边界；§52 alpha.3 完成态继续延伸；§51 alpha.1 动效与多文件；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
 > 依据：源码通读 + 实际构建/自动化 + 本机 Pad 安装调试；旧版本限制为历史记录，当前端到端范围以各版本最新节为准。
 >
 > 说明：§0–§10 是接手时的基线快照，文件行数/行号/测试数可能已过时；当前状态以 §11–§30 与附录 B 为准。
+
+## 55. 2.0.0-alpha.6：学习会话主线—支线教学任务分工（2026-12-19）
+
+### 55.1 产品规则与数据归属
+
+- **规则**：每个学习会话都有主线和支线。主线先判断课程包含多少项具体教学任务：只有一项时直接在主线完成，禁止委派；有多个独立任务时，主线负责规划和分工，每项具体任务交给一个新支线会话制作。发送给新会话的内容必须同时包括**完整课程安排**和**这一项具体教学任务**，不是只发一句模糊标题，也不把整份课程塞给一个支线做。
+- **不是 Step 追问 fork**：alpha.1 已有的 `createStepBranch` 是 Step 模式用户追问用的隐藏 fork，继续保留但归属为 `branchKind='step-followup'`（旧数据无 kind 时兼容推断）。新教学支线 `branchKind='teaching-task'`，有自己的空消息/空 stageData，由 `branchParentSessionId` 指向主线、`branchParentMessageId` 指向发起委派的主线助手消息；`branchTitle/branchTask/branchCourseArrangement/branchProduction` 保存在 `StudySession.viewState`（Rust 中仍是 opaque JSON，无需改 StudySession/SessionMessage schema）。`isBranchSession` 判所有支线给 Sidebar/Hub 过滤；`isStepBranchSession` 和 StepAutoController/StepSwitcher/StepControlBar/stepActions 只认 step-followup，不得把 teaching-task 当追问或自动预取/一键完成。
+- **消息后按钮的数据**：`SessionViewState.teachingBranchLinks?: Record<mainlineAssistantMessageId, TeachingBranchLink[]>`，link 为 `{sessionId,title,task,targetStage}`。`appendTeachingBranchLink` 幂等追加到指定消息键；`withSessionViewState` 在切换/持久化时保留全部 branch 元数据及 teachingBranchLinks。`TeachingBranchLinks.tsx` 根据 `viewState.branchProduction` 与实时 `runningTurns[turnKey]` 显示状态；主线说明文字与工具原始日志照常保存，按钮只出现在委派的那条主线助手消息后，不漂移到旧的对话段。
+
+### 55.2 后端：主线可调用的委派工具与提示契约
+
+- **工具与入口**：`delegate_teaching_task` 在 `kernel-tools/src/schemas.rs` 注册；`kernel-vault/models.rs::TeachingMode::allowed_tools` 为全部 9 种学习模式（GeneralChat/CanvasStep/MindmapStep/SlideStep/MathStep/SocraticDrill/PaperReading/ExamMode/FlashcardMode）开放，Concierge 不可用。参数 `title`、`courseArrangement`（兼容别名 coursePlan/arrangement）、`task` 必填，可选 `targetStage`（none/canvas/mindmap/slide/math/flashcard/note/exam）与 `skills`（最多2个 kebab-case）。`kernel-tools/src/dispatch_branches.rs` 校验去空白后的长度（80/12000/4000字符）、技能格式、未知舞台；校验通过后分配 `br-<8hex>` id 与效果，不在主线复制任何支线文档内容。
+- **拼装与安全**：`compose_initial_prompt` 把完整课程安排放【课程安排】，把单项任务放【本次具体教学任务（只做这一项）】，并明确“不要再次创建或转交其他支线、不要退回主线”。`StudyToolContext.origin_is_branch` 由 `turn.rs` 从 origin session 的 viewState 推导，支线调用报 `BRANCH_CANNOT_DELEGATE`；`prefetch=true` 影子预取报 `PREFETCH_BLOCKED`；每回合 `teaching_branches_this_turn` 上限8，超限 `BRANCH_LIMIT_REACHED`；输入非法不消耗名额。效果 `StudyUiEffect::TeachingBranchCreated` 带 `sessionId/title/task/courseArrangement/initialPrompt/targetStage/teachingMode/skills`。`turn.rs` 的 staged-next-step 分支对该效果立即透传，其余草稿效果仍保持 commit 前暂存；教学支线 `is_teaching_branch` 的运行时提示单独注册为 `mode:branch-task`，告诉模型直接制作分派成果、不继续分派；只有这个生产支线在 dispatch_canvas 中解除画布6张新卡与导图单节点的课堂节奏上限（普通主线仍保持）。通用 `kernel-prompt`  pedagogy 加入“多任务逐项委派/单任务主线完成/支线不分派”的明确契约并有测试断言。
+- **Rust 回归**：新增 `dispatch_branches` 的 5 个测试：完整安排+单项任务拼装与 effect/counter、缺字段/超长/非法舞台/超2技能拒绝且不耗名额、prefetch/支线拒绝、单回合8条上限、所有学习模式 schema 可用且 Concierge 不暴露。`cargo test -p kernel-prompt -p kernel-tools --locked`：kernel-prompt 3 passed；kernel-tools 61 passed（较 alpha.5 +5）；check 0 warnings。最终全量结果见 §55.4。
+
+### 55.3 前端：物化支线、后台制作、进入/返回
+
+- **事件落地**：`sendPromptAction.ts` 的 ui-effect 分支识别 `teaching-branch-created`，主线才接受（若 origin 已有 `branchParentSessionId` 忽略，防嵌套）。`src/utils/teachingBranches.ts::buildTeachingBranchSession` 用 `createEmptySessionStageData` 建 sibling；`appendTeachingBranchLink` 将链接绑定到本次占位 `assistantId`；同 sessionId 重复事件不重复创建/追加。`src/utils/sessionBranches.ts` 增 `isBranchSession/sessionBranchKind/isTeachingBranchSession`，旧 fork 推断兼容；Sidebar/NotebookHub 隐藏所有 branch。
+- **后台制作**：主线 `run_agent_turn` 成功结束后 `launchDelegatedBranches` 顺序处理 pending 队列：保存包含支线/链接的文档 → 将支线 `branchProduction` 置 running 并保存 → 若 mode/skills 不同则 `updateConfigPartial` → 用扩展后的内部 `sendPrompt(prompt,false,null,undefined,undefined,false,targetSessionId)` 运行。`originSessionId` 可显式指定 branch，`beginTurn/turn-finished/error` 按 turnKey 跟踪 flags；activeSessionId 保持主线，所以主线 UI 仍可读/可操作，真实 `runningTurns[branchTurnKey]` 驱动按钮旋转状态。完成后若用户仍在主线则恢复原 `teachingMode/selectiveSkills`；根据最后 assistant 是否错误或无回复标记 done/error。若用户点击按钮进入正在运行/已完成的支线，`openSession` 复用其 live running flags、消息和独立 stageData；TopBar 返回主线恢复原消息/链接。
+- **UI 与浏览器实测**：`TeachingBranchLinks` 在 InlineSessionChat 与 ChatDrawer 均渲染于对应 `data-ctx-msg-id` 的助手消息内部；每任务一张圆角卡，状态「支线已完成/制作中/中断」+ 固定文字按钮「进入此分支」。`.tmp/feedback-200a6-branches.mjs`（真实 Vite React DOM + 受控 Tauri Channel mock）：主线一次委派两个任务，主调用后依次实际发起 `br-a6-1`、`br-a6-2` 两个后台 turn，发送 prompt 与完整安排+单项任务逐字一致；主页面始终停在 main，不以 open 切走；两条支线各自保存 user(initialPrompt)+assistant成果；重复效果与支线内嵌套效果均被忽略；旧消息 `a-before-a6` 无按钮、当前主线助手内恰有2枚「进入此分支」及2个「支线已完成」；Sidebar 仅显示主线不列支线。点击第一分支进入后顶栏显示「返回主线」、分支 transcript 显示自己的安排/任务/成果且不渲染主线链接；点击返回主线后原消息两枚按钮仍在。截图 `.tmp/feedback-200a6-mainline.png`、`.tmp/feedback-200a6-branch.png`；日志 `.tmp/feedback-200a6-branches.out.txt` → **PASS alpha.6 mainline→branches**。
+
+### 55.4 版本、回归、产物与实机状态
+
+- 版本同步 **2.0.0-alpha.6** / Android versionCode **2000006**（package.json、src/constants/version.ts、tauri.conf.json、Cargo.toml、Cargo.lock 11 workspace 包）。
+- **前端验证**：最终 `pnpm exec tsc --noEmit` exit 0；`pnpm build` exit 0（28.04s，包含主线—支线 UI/store/Rust接口类型）。浏览器验收 `.tmp/feedback-200a6-branches.mjs` → **PASS alpha.6 mainline→branches**，日志 `.tmp/feedback-200a6-branches.out.txt`，截图 `.tmp/feedback-200a6-mainline.png`（当前主线助手内有两条完成状态任务卡与「进入此分支」）、`.tmp/feedback-200a6-branch.png`（进入支线 1、顶栏「返回主线」、首条用户消息保留完整课程安排+单项任务、独立成果）。配置恢复也经 mock `update_runtime_config` 接受；最终恢复主线 general-chat。
+- **Rust 最终验证**：`cargo +stable-x86_64-pc-windows-gnu test --workspace --locked` exit 0，最终日志 `.tmp/test-200a6-full-final.log`：**181 passed, 0 failed, 2 ignored, 0 compiler warnings**（alpha.5 的176 + 本版5个委派测试）。`cargo check --workspace --locked --tests` 在接入 `origin_is_branch/is_teaching_branch/teaching_branches_this_turn` 后 exit 0。
+- **六项最终重建产物**（全部本轮最终源码重新构建，`release/` 被忽略，`release/SHA256SUMS-2.0.0-alpha.6.txt` 由 `.tmp/manifest-200a6.py` 生成）：
+
+| 平台/包 | 大小 bytes | SHA-256 |
+| --- | ---: | --- |
+| Windows x64 portable ZIP | 19,949,279 | `a23b1339de5b7e484974297e8310ea2a5ebc265653d0dd2c7fefd936e5fe1b11` |
+| Windows ARM64 portable ZIP | 15,648,838 | `f8e6a3176844d1794935cc82378125d50f7afc5d6d7f5e0825cb2ce004e4a964` |
+| Linux amd64 DEB | 18,674,230 | `b240c50b3d5416cf455916fc99796683d5d756edb492ad982d8c43a7f92e74b5` |
+| Linux x86_64 RPM | 18,681,000 | `16e1031d16ee448b902d2f438402bed59e468eb0c8a8e1e16eeceefe51dfeed6` |
+| Linux arm64 DEB | 18,885,270 | `fe32b1b8ad1000af485e44d2004567eb47e18a90abb891116fa567c9949c9c55` |
+| Android arm64 release APK | 85,462,922 | `b2c3b33dd519b522ffa025d8404e7a72e7541e649c05a006ead0448993546523` |
+
+- **构建证据**：Windows x64 `pnpm tauri build --no-bundle` → Finished release 1m31s → `.tmp/stage-win-200a6-x64.py` / `.tmp/package-win-200a6-x64.py`，zip testzip None，x64 说明为 alpha.6「进入此分支」内容。Windows ARM64 `CARGO_TARGET_DIR=C:\jj-build-target`，PATH=`arm-bin-shim;<原PATH>;llvm-mingw\bin` 保留 CLion host GCC 给 x64 build scripts、LLVM aarch64 gcc 给目标 → Finished release 1m58s → `.tmp/stage-package-win-200a6-arm64.py`，说明文标题确认 Windows ARM64、路径带 `-arm64`，testzip None。WSL JingjingBuild rsync最终源码，切 amd64 webkit/soup dev 包构建 x64（Finished release 54.13s；deb/rpm各17.8MiB），复制主机后切 arm64 dev 包 `source /root/jingjing-build-env.sh` 构建 aarch64 deb（Finished release 1m03s）；`dpkg-deb -f` 验证 deb 版本/架构，`rpm -qip` 验证 `2.0.0~alpha.6-1` x86_64。Android `.tmp/build-android-200a6.ps1` 临时改 crate-type 为 staticlib/cdylib/rlib、Gradle release 完成并复制 APK 后还原 `["rlib"]`；wrapper 由既有 Gradle daemon 挂住回收。APK `.tmp/verify-apk-200a6.py`：testzip None 697 entries、arm64-v8a `libjingjing_academy_lib.so` 82,828,160B、ELF machine183、rustpython markers true；`apksigner verify --print-certs` exit0，release DN `CN=Jingjing Academy, OU=Release, O=Jingjing Academy...`，cert SHA-256 `09609720be96ff6a3a994dc6a7e5c3978d322f3dd293a635feeddd00c1828c75`；`aapt2 dump badging` exit0：versionName `2.0.0-alpha.6`、versionCode `2000006`、native-code `arm64-v8a`。日志 `.tmp/build-win-x64-200a6.log`、`.tmp/build-win-arm64-200a6.log`、`.tmp/build-linux-x64-200a6.log`、`.tmp/wsl-200a6-linux-arm64.log`、`.tmp/android-build-200a6.log`、`.tmp/verify-apk-200a6.out.txt`、`.tmp/apksigner-200a6.txt`、`.tmp/aapt2-200a6.txt`。
+- **Pad 实机通过（alpha.6 已覆盖安装并启动）**：本轮 OPPO Pad 重新在线（序列号 `407a2949` / OPD2404）。`adb install -r release\鲸鲸大学堂_2.0.0-alpha.6_arm64.apk` exit0 `Success`（同 release keystore 覆盖旧 alpha.4）；`dumpsys package com.jingjing.academy`：versionName **2.0.0-alpha.6**、versionCode **2000006**、lastUpdateTime 2026-12-19 11:50:28。monkey 启动后 `mCurrentFocus=com.jingjing.academy/com.jingjing.academy.MainActivity`，截图 `.tmp/pad-200a6-launch-ok.png` 为 Hub（“测试”笔记本、已有学习会话与课程进度正常，无白屏/闪退）；点击侧栏已有学习会话打开“行列式的几何意义：有向面积”数学画板，`.tmp/pad-200a6-session.png` 证明顶栏/原内容/能力正常；点击左侧滑动条栏后 `.tmp/pad-200a6-math-sliders2.png` 实际显示代数区/工具/滑动条三栏、4枚参数卡（a=2.5,b=1.5,c=3,d=3，实际当前值与范围/步长），右侧几何画面没有滑条轨道/滑钮且原有向量多边形正常。点击顶部返回后 `.tmp/pad-200a6-hub.png` 回到 Hub，未改参数或笔记数据。**实机新分支委派流程的边界**：为避免在用户 Pad 的正式笔记本里触发真实模型调用/写入生成内容，本轮没有让真实模型在 Pad 上发起多任务委派；分支按钮、后台制作、入支线/返回的实机可用性证据来自实际安装的同版构建 + 完整前端 DOM/通道自动化（真实 Tauri 命令调用链）与 Rust 工具单测，不声称 Pad 上真实模型生成多支线的端到端结果。
 
 ## 54. 2.0.0-alpha.5：画布数学文件引用、逐 Step 手动编辑与左侧滑动条栏（2026-12-19）
 

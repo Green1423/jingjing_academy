@@ -2,8 +2,9 @@ import React from 'react';
 import { GitBranch, Plus } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import {
+  isStepBranchSession,
+  isTeachingBranchSession,
   mainlineSessionIdOf,
-  sessionBranchParentId,
   stepBranchesFor,
 } from '@/utils/sessionBranches';
 
@@ -23,14 +24,15 @@ export const StepBranchSwitcher: React.FC = () => {
     switchStepBranch,
   } = useAcademyStore();
   const activeSession = (doc.sessions ?? []).find((session) => session.id === activeSessionId);
+  if (!activeSession || isTeachingBranchSession(activeSession)) return null;
   const parentId = mainlineSessionIdOf(activeSession);
-  if (!activeSession || !parentId) return null;
+  if (!parentId) return null;
   const branchParentStep =
-    sessionBranchParentId(activeSession) !== null
+    isStepBranchSession(activeSession)
       ? activeSession.viewState?.branchParentStepIndex ?? activeStepIndex
       : activeStepIndex;
   const branches = stepBranchesFor(doc, parentId, branchParentStep);
-  const activeBranchId = sessionBranchParentId(activeSession) ? activeSession.id : null;
+  const activeBranchId = isStepBranchSession(activeSession) ? activeSession.id : null;
   const busy = isRunning || isThinking;
 
   return (

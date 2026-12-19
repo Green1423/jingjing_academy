@@ -457,6 +457,27 @@ export interface SessionViewState {
   /** Set only on hidden follow-up fork sessions that belong to a Step mode mainline session. */
   branchParentSessionId?: string | null;
   branchParentStepIndex?: number | null;
+  /** Explicit ownership kind; legacy forks without it are Step follow-ups. */
+  branchKind?: 'step-followup' | 'teaching-task' | null;
+  /** Mainline assistant message whose "进入此分支" button opens this branch. */
+  branchParentMessageId?: string | null;
+  branchTitle?: string | null;
+  branchTask?: string | null;
+  branchCourseArrangement?: string | null;
+  branchProduction?: 'queued' | 'running' | 'done' | 'error' | null;
+  /**
+   * Mainline-only links rendered immediately after the assistant message that
+   * delegated each teaching task. Keyed by mainline message id.
+   */
+  teachingBranchLinks?: Record<string, TeachingBranchLink[]>;
+}
+
+/** A concrete teaching task delegated by the mainline to its own branch session. */
+export interface TeachingBranchLink {
+  sessionId: string;
+  title: string;
+  task: string;
+  targetStage?: StageKind;
 }
 
 export interface StudySession {
@@ -800,6 +821,17 @@ export type StudyUiEffect =
       targetStage?: StageKind | null;
       skills?: string[];
       autoOpen: boolean;
+    }
+  | {
+      kind: 'teaching-branch-created';
+      sessionId: string;
+      title: string;
+      task: string;
+      courseArrangement: string;
+      initialPrompt: string;
+      targetStage: StageKind;
+      teachingMode: TeachingMode;
+      skills: string[];
     };
 
 export interface VisualInspectRequest {

@@ -321,6 +321,9 @@ impl AcademyRuntime {
             step_commits_this_turn: Arc::new(AtomicUsize::new(0)),
                     new_mindmap_node_this_step: Arc::new(std::sync::Mutex::new(None)),
                     prefetch: true,
+                    origin_is_branch: false,
+                    is_teaching_branch: false,
+                    teaching_branches_this_turn: Arc::new(AtomicUsize::new(0)),
                 };
 
                 let mut shadow_history = base_history;

@@ -711,6 +711,29 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
                 }),
             },
             ToolSchema {
+                name: "delegate_teaching_task".into(),
+                description: "主线把课程中的一个具体教学任务交给独立支线会话制作。先判断课程实际有几个独立教学任务：如果只有一个，直接在主线完成，禁止调用本工具；只有存在多个可独立交付的教学任务时，主线负责统筹，对每一项具体任务调用本工具一次，把完整课程安排（courseArrangement）和这项任务（task）一起发送给新支线。系统会创建新的支线学习会话、把两者作为初始任务发送过去并自动制作；调用后主线只简短说明分工，绝不自己代做，也不要遗漏或合并不同任务。每次只传一项具体任务；每个主线回合最多 8 个支线；支线内不能继续分派。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "title": { "type": "string", "description": "这条支线任务的简短标题（也是新支线会话标题）" },
+                        "courseArrangement": { "type": "string", "description": "完整课程安排：目标、对象、课时/环节顺序、各任务之间的关系与共同背景；原样发送给新支线" },
+                        "task": { "type": "string", "description": "仅本次支线负责的一项具体教学任务：明确要制作/讲解的内容、交付成果和范围；不要塞入其它任务" },
+                        "targetStage": {
+                            "type": "string",
+                            "enum": ["none", "canvas", "mindmap", "slide", "math", "flashcard", "note", "exam"],
+                            "description": "这项任务最适合的成果形态；默认 none（通用学习会话）"
+                        },
+                        "skills": {
+                            "type": "array",
+                            "items": { "type": "string" },
+                            "description": "可选：额外精准注入的技能名（kebab-case，最多 2 个），勿全量注入"
+                        }
+                    },
+                    "required": ["title", "courseArrangement", "task"]
+                }),
+            },
+            ToolSchema {
                 name: "notebook_create_session".into(),
                 description: "由学习管家在当前笔记本内新建一个专题学习会话，并按需精准指定单一目标舞台（targetStage）与需注入的专属技能（skills），严禁一股脑注入无关工具与技能。同一节知识点的补充优先调取已有会话；出卷/命题不要新建学习会话，直接调用 exam_create_paper 收入试题集。".into(),
                 parameters: json!({

@@ -112,15 +112,23 @@ export function withSessionViewState(
     ...doc,
     sessions: (doc.sessions ?? []).map((sess) => {
       if (sess.id !== sessionId) return sess;
-      // Branch forks store their ownership in the opaque viewState. Capturing a
-      // new view snapshot must never erase that ownership marker.
-      const branchMeta =
-        sess.viewState?.branchParentSessionId || sess.viewState?.branchParentStepIndex != null
-          ? {
-              branchParentSessionId: sess.viewState?.branchParentSessionId,
-              branchParentStepIndex: sess.viewState?.branchParentStepIndex,
-            }
-          : {};
+      // Branch ownership and mainline message→branch links live in the opaque
+      // viewState. Capturing a visual snapshot must never erase them.
+      const previous = sess.viewState;
+      const branchMeta: Partial<SessionViewState> = {};
+      if (previous?.branchParentSessionId || previous?.branchParentStepIndex != null) {
+        branchMeta.branchParentSessionId = previous.branchParentSessionId;
+        branchMeta.branchParentStepIndex = previous.branchParentStepIndex;
+        branchMeta.branchKind = previous.branchKind;
+        branchMeta.branchParentMessageId = previous.branchParentMessageId;
+        branchMeta.branchTitle = previous.branchTitle;
+        branchMeta.branchTask = previous.branchTask;
+        branchMeta.branchCourseArrangement = previous.branchCourseArrangement;
+        branchMeta.branchProduction = previous.branchProduction;
+      }
+      if (previous?.teachingBranchLinks) {
+        branchMeta.teachingBranchLinks = previous.teachingBranchLinks;
+      }
       return { ...sess, viewState: { ...viewState, ...branchMeta } };
     }),
   };

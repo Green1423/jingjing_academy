@@ -18,7 +18,8 @@ import { isChatRetryLabel } from '@/utils/retry';
 import { timelineToolRowIds } from '@/utils/messageTimeline';
 import { ChatReasoningBlock, ChatToolRow } from '@/components/ChatRecordParts';
 import { StepBranchSwitcher } from '@/components/StepBranchSwitcher';
-import { sessionBranchParentId } from '@/utils/sessionBranches';
+import { TeachingBranchLinks } from '@/components/TeachingBranchLinks';
+import { isStepBranchSession, sessionBranchParentId } from '@/utils/sessionBranches';
 import type { ChatDrawerItem, ComposerAttachment } from '@/types/models';
 
 const EMPTY_CHAT_ITEMS: ChatDrawerItem[] = [];
@@ -55,7 +56,9 @@ export const ChatDrawer: React.FC = () => {
   const [expandedReasoning, setExpandedReasoning] = useState<Record<string, boolean>>({});
   const [showScrollDown, setShowScrollDown] = useState(false);
   const activeSession = (doc.sessions ?? []).find((session) => session.id === activeSessionId);
-  const activeBranchParent = sessionBranchParentId(activeSession);
+  const activeBranchParent = isStepBranchSession(activeSession)
+    ? sessionBranchParentId(activeSession)
+    : null;
   const isStepFollowupMode = stepMode && activeStepIndex > 0;
   const branchPickerEmpty = isStepFollowupMode && activeBranchParent === null;
   const displayedItems = branchPickerEmpty ? EMPTY_CHAT_ITEMS : chatItems;
@@ -378,6 +381,8 @@ export const ChatDrawer: React.FC = () => {
                   </span>
                 </div>
               )}
+
+              <TeachingBranchLinks links={activeSession?.viewState?.teachingBranchLinks?.[item.id]} />
 
             {item.isLessonCompleted && !lessonNarrationPending && (
                 <div className="p-2.5 rounded-2xl bg-[var(--md-sys-color-mastery-container)]/70 border border-[var(--md-sys-color-mastery)]/35 space-y-1.5">

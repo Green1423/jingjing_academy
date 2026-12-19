@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import type { StageKind } from '@/types/models';
-import { sessionBranchParentId } from '@/utils/sessionBranches';
+import { isStepBranchSession, sessionBranchParentId } from '@/utils/sessionBranches';
 import { clampMenuPosition } from './clampMenuPosition';
 import { readContextTargetData, resolveContextTarget } from './resolveContextTarget';
 import type {
@@ -225,7 +225,7 @@ export function useAppContextMenuController() {
     const active = (current.doc.sessions ?? []).find(
       (session) => session.id === current.activeSessionId,
     );
-    const parentId = sessionBranchParentId(active);
+    const parentId = isStepBranchSession(active) ? sessionBranchParentId(active) : null;
     if (parentId) await current.openSession(parentId, { preserveChrome: true });
     useAcademyStore.getState().jumpToStep(stepIndex);
   };

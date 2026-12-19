@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { countWrongQuestions } from '@/utils/examCollection';
-import { isStepBranchSession } from '@/utils/sessionBranches';
+import { isBranchSession } from '@/utils/sessionBranches';
 import { InlineMath } from '@/components/MathMarkdown';
 import { usePresence } from '@/utils/motion';
 
@@ -74,7 +74,7 @@ export const Sidebar: React.FC = () => {
       auth?.opencodeGoConfigured ||
       customProviders.some((cp) => cp.models.length > 0),
   );
-  const sessions = (doc.sessions ?? []).filter((session) => !isStepBranchSession(session));
+  const sessions = (doc.sessions ?? []).filter((session) => !isBranchSession(session));
   const examCount = (doc.examPapers ?? []).length;
   const wrongCount = countWrongQuestions(doc.examPapers);
 

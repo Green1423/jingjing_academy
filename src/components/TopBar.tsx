@@ -22,6 +22,7 @@ import * as Popover from '@radix-ui/react-popover';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { InlineMath } from '@/components/MathMarkdown';
 import type { StageKind } from '@/types/models';
+import { isTeachingBranchSession, sessionBranchParentId } from '@/utils/sessionBranches';
 import {
   cleanModelDisplayName,
   EffortPickerPopover,
@@ -73,6 +74,7 @@ export const TopBar: React.FC = () => {
     lessonNarrationPending,
     telemetry,
     renameSession,
+    openSession,
   } = useAcademyStore();
 
   const [renamingTitle, setRenamingTitle] = useState(false);
@@ -83,6 +85,13 @@ export const TopBar: React.FC = () => {
       ? (doc.sessions ?? []).find((s) => s.id === activeSessionId) ?? null
       : null;
   const activeStage: StageKind = activeSession?.activeStage ?? 'none';
+  const teachingBranchParentId =
+    activeSession && isTeachingBranchSession(activeSession)
+      ? sessionBranchParentId(activeSession)
+      : null;
+  const teachingBranchParent = teachingBranchParentId
+    ? (doc.sessions ?? []).find((session) => session.id === teachingBranchParentId) ?? null
+    : null;
   const isStepFollowupMode = stepMode && activeStepIndex > 0;
   const drawerToggleLabel = chatDrawerOpen
     ? isStepFollowupMode
@@ -181,6 +190,19 @@ export const TopBar: React.FC = () => {
                   </button>
                 )}
               </div>
+            )}
+
+            {teachingBranchParent && (
+              <button
+                type="button"
+                data-testid="teaching-branch-back"
+                onClick={() => void openSession(teachingBranchParent.id, { preserveChrome: true })}
+                title={`返回主线「${teachingBranchParent.title}」`}
+                className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[var(--md-sys-color-tertiary)]/35 bg-[var(--md-sys-color-tertiary-container)]/55 px-2.5 py-1 text-jj-11 font-medium text-[var(--md-sys-color-on-tertiary-container)] transition-colors hover:bg-[var(--md-sys-color-tertiary-container)]"
+              >
+                <GitFork className="h-3 w-3" aria-hidden="true" />
+                <span>返回主线</span>
+              </button>
             )}
 
             {activeStage !== 'none' && !stepMode && (

@@ -24,6 +24,7 @@ import { ChatDrawer } from '@/components/ChatDrawer';
 import { StageFooter } from '@/components/StageFooter';
 import { StepAutoController } from '@/components/StepAutoController';
 import { StepBranchSwitcher } from '@/components/StepBranchSwitcher';
+import { TeachingBranchLinks } from '@/components/TeachingBranchLinks';
 import { InlineMath, MathMarkdown } from '@/components/MathMarkdown';
 import { UnifiedComposer } from '@/components/UnifiedComposer';
 import { AskUserCard } from '@/components/AskUserCard';
@@ -33,7 +34,7 @@ import { SessionArtifactsBar } from '@/components/SessionArtifactsBar';
 import { isChatRetryLabel } from '@/utils/retry';
 import { timelineToolRowIds } from '@/utils/messageTimeline';
 import type { ChatDrawerItem, ComposerAttachment, StageKind } from '@/types/models';
-import { sessionBranchParentId } from '@/utils/sessionBranches';
+import { isStepBranchSession, sessionBranchParentId } from '@/utils/sessionBranches';
 import { isStageFileKind } from '@/utils/stageFiles';
 import { SHADOW_CLASSES } from '@/theme/palette';
 import { copyTextToClipboard } from '@/utils/clipboard';
@@ -117,7 +118,9 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind }> = ({ activeStage }
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [showScrollDown, setShowScrollDown] = useState(false);
   const activeSession = (doc.sessions ?? []).find((session) => session.id === activeSessionId);
-  const activeBranchParent = sessionBranchParentId(activeSession);
+  const activeBranchParent = isStepBranchSession(activeSession)
+    ? sessionBranchParentId(activeSession)
+    : null;
   const isStepFollowupMode = stepMode && activeStepIndex > 0;
   const branchPickerEmpty = isStepFollowupMode && activeBranchParent === null;
   const displayedItems = branchPickerEmpty ? EMPTY_CHAT_ITEMS : chatItems;
@@ -457,6 +460,8 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind }> = ({ activeStage }
                     </button>
                   </div>
                 )}
+
+                <TeachingBranchLinks links={activeSession?.viewState?.teachingBranchLinks?.[item.id]} />
 
             {item.isLessonCompleted && !lessonNarrationPending && (
                   <div className="p-3 rounded-2xl bg-[var(--md-sys-color-mastery-container)]/70 border border-[var(--md-sys-color-mastery)]/35 space-y-2">
