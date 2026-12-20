@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import {
   Bold,
@@ -34,6 +34,7 @@ import {
 } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { MAINLINE_THREE_TIER_LOCK_MESSAGE, mainlineHasThreeTierBranches } from '@/utils/mainlineBranchPolicy';
+import { compressImageFile } from '@/utils/imageCompress';
 import {
   extractMarkdownOutline,
   MarkdownNotePreview,
@@ -340,7 +341,10 @@ export const NoteEditorView: React.FC = () => {
     active?.scrollIntoView?.({ block: 'nearest' });
   }, [completion]);
 
-  const outline = useMemo(() => extractMarkdownOutline(draft), [draft]);
+  // Keep the textarea urgent while outline Markdown parsing and the full
+  // preview (including KaTeX/diagrams) render from the latest deferred value.
+  const deferredDraft = useDeferredValue(draft);
+  const outline = useMemo(() => extractMarkdownOutline(deferredDraft), [deferredDraft]);
 
   if (!activeNote) {
     return (
@@ -663,13 +667,16 @@ export const NoteEditorView: React.FC = () => {
     }
   };
 
-  const insertImageFile = (file: File | undefined) => {
+  const insertImageFile = async (file: File | undefined) => {
     if (!file) return;
     const targetNoteId = activeNote?.id ?? null;
     if (!targetNoteId) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+    try {
+      // Never paste the original camera/photo bytes into Markdown source:
+      // downscale/compress first so a large image cannot freeze typing or
+      // balloon canvas.json with megabytes of base64.
+      const compressed = await compressImageFile(file, file.name || 'note-image.jpg', 1440, 0.86);
+      const dataUrl = compressed.dataUrl;
       if (!dataUrl) return;
       if (activeNoteIdRef.current !== targetNoteId) {
         showToast('已切换笔记，刚才选择的图片未插入');
@@ -690,8 +697,9 @@ export const NoteEditorView: React.FC = () => {
         const caret = start + inserted.length;
         area.setSelectionRange(caret, caret);
       });
-    };
-    reader.readAsDataURL(file);
+    } catch (e) {
+      showToast(`笔记插图处理失败：${String(e)}`);
+    }
   };
 
   const scrollToHeading = (id: string) => {
@@ -1080,7 +1088,7 @@ export const NoteEditorView: React.FC = () => {
             >
               <div className="max-w-3xl mx-auto">
                 {draft.trim() ? (
-                  <MarkdownNotePreview content={draft} />
+                  <MarkdownNotePreview content={deferredDraft} />
                 ) : (
                   <div className="text-jj-12-5 text-[var(--md-sys-color-on-surface-variant)] text-center py-12">
                     开始在左侧输入 Markdown 内容，这里会实时显示完整预览。

@@ -5,6 +5,16 @@ import { normalizeScalarNotation } from '../src/utils/mathboard/scalarExpr.ts';
 
 const read = (relative: string) => fs.readFileSync(new URL(`../${relative}`, import.meta.url), 'utf8');
 
+test('audit round 14: note preview uses deferred draft and pasted images are compressed first', () => {
+  const note = read('src/components/NoteEditorView.tsx');
+  assert.match(note, /useDeferredValue\(draft\)/);
+  assert.match(note, /extractMarkdownOutline\(deferredDraft\)/);
+  assert.match(note, /<MarkdownNotePreview content=\{deferredDraft\} \/>/);
+  assert.match(note, /const insertImageFile = async \(file: File \| undefined\)/);
+  assert.match(note, /await compressImageFile\(file, file\.name \|\| 'note-image\.jpg', 1440, 0\.86\)/);
+  assert.doesNotMatch(note, /reader\.readAsDataURL\(file\)/);
+});
+
 test('audit round 13: closed math-image picker stops normalizing all boards and fence scene is memoized', () => {
   const canvas = read('src/components/CanvasWorkspace.tsx');
   assert.match(canvas, /const sessionMathImages = useMemo\(/);

@@ -1,6 +1,12 @@
-# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.15
+# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.16
 
 AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel + Material Design 3。支持笔记本/资料精读、自由画布、思维导图、数学画板（2D JSXGraph + 3D SVG）、Slide 分镜、闪卡、Step 单步讲解与小鲸鱼助教语音。
+
+## 2.1.0-beta.16：审计第十四轮——笔记预览延后重算、插图先压缩再入源码（2026-12-21）
+
+- **笔记输入优先**：NoteEditorView使用`useDeferredValue(draft)`生成deferredDraft，大纲提取与完整MarkdownNotePreview（含KaTeX/图表hydration）从延后值渲染，输入框本身仍用即时draft，减少逐键同步重解析对输入的阻塞。
+- **资料图片不再原始大图直塞Markdown**：`insertImageFile`改async，await `compressImageFile(file,name,1440,0.86)`后仅把压缩dataUrl插入；不再FileReader.readAsDataURL原文件。处理失败toast提示，不改变目标笔记/光标；保留原切换笔记防串写检查。**边界**：deferred为React调度让步，不是固定毫秒debounce；动图/GIF经canvas会静态化，超宽图降采样到1440px；仅Item24部分优化。
+- **验证与交付**：前端**122/122**、tsc/build通过；Rust全工作区**224 passed / 0 failed / 2 ignored**、0 warning（本轮Rust未改，沿用beta.10全量复验）。Android beta.16最终APK（56,510,446字节，versionCode2101600）SHA-256 `5c2e7eaf2892c3b9b9e39ccbacd8965aa73b169d5a08d5c3b15e697edf3abd53` 已覆盖安装Pad407a2949（PID28604，保留数据），签名与CRC通过；生产包3D Step球面/公式标签/鲸鱼与“指重点”正常（`.tmp/beta16-pad-3d-step.png`）。详见[HANDOVER §102](./HANDOVER.md)。
 
 ## 2.1.0-beta.15：审计第十三轮——渲染热路径的重复数学归一化收敛（2026-12-21）
 

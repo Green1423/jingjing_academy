@@ -1,6 +1,6 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：**2.1.0-beta.15**（Android versionCode 2101500；最新 §101：审计第十三轮Canvas数学图片选择器/3D围栏归一化memo化；§100：空录音门控）
+> 当前版本：**2.1.0-beta.16**（Android versionCode 2101600；最新 §102：审计第十四轮笔记deferred预览/插图压缩入源码；§101：Canvas/围栏归一化memo化）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
@@ -42,6 +42,14 @@
 
 - 产物核验：Windows x64/ARM64 `鲸鲸大学堂.exe` ProductVersion 均 `2.0.0-rc2`，Python `zipfile.testzip()` 通过；Linux amd64/arm64 DEB `dpkg-deb -f` Version/Architecture 正确，RPM `Version: 2.0.0~rc2`；Android `aapt2` `versionName=2.0.0-rc2` / `versionCode=2002002` / arm64-v8a，最终 APK 的 `.so` 含 DoH 回退实现。最终无调试 rc2 APK 已覆盖安装 Pad 407a2949 并冷启动，MainActivity 源码 `WebView/Debugging` 命中 0，WebView 调试 socket=0，Gboard 默认。真实音频播放测试在同源码临时调试包上进行，随后重新安装最终无调试包；最终包未重复人工点击播放（同一 .so 实现已实测）。Windows/Linux 仅构建+元数据/完整性校验，未实机启动。人工听审未做，只验证了真实合成音频被连续播放与时长/位置/缓存变化。
 
+
+## 102. 2.1.0-beta.16：审计第十四轮（2026-12-21）
+- **Item24子项**：NoteEditorView引入useDeferredValue(draft)，outline useMemo与MarkdownNotePreview content改deferredDraft；insertImageFile async，使用共享compressImageFile 1440/0.86压缩后插入，不再原始FileReader.base64直塞；失败toast，切换note防串写仍保留。静态回归test122/tsc通过。
+- **未完成**：非固定防抖、GIF动画/透明图/矢量图可能因canvas转静态图；MathBoardEngine.setTool仍rebuild，Item22流式全树重渲染、3D热路径、三路合并等仍后续，goal active。最终/Pad/APK见§102.1。
+
+### 102.1 beta.16 Android实装与鲸鱼回归
+- `release/鲸鲸大学堂_2.1.0-beta.16_arm64.apk`：56,510,446字节，SHA-256 `5c2e7eaf2892c3b9b9e39ccbacd8965aa73b169d5a08d5c3b15e697edf3abd53`，apksigner、ZIP CRC通过；覆盖安装407a2949成功，versionName2.1.0-beta.16/versionCode2101600，PID28604保留数据。
+- 生产包重新打开旧§8.3主线3D Step：球面、公式标签、球面右侧鲸鱼娘及“指重点”正常可见（`.tmp/beta16-pad-3d-step.png`）。自动测试：前端122/122、tsc/build通过；本轮Rust业务未改，沿用beta.10全工作区224 passed /0 failed /2 ignored、0 warning。其余五平台未重打；Item24/22/38仍部分，goal active。
 
 ## 101. 2.1.0-beta.15：审计第十三轮（2026-12-21）
 - **Item22子项**：CanvasWorkspace mathImageModalOpen关闭时不调用collectSessionMathImages，打开时useMemo按doc.mathBoard/doc.stageFiles/doc.sessions/doc.activeSessionId缓存并复用；MathBoardFence引入useMemo([is3D,spec.scene3d])缓存normalizeMathBoard3DScene，同spec身份的render不再重复归整。静态回归test121、tsc通过。
