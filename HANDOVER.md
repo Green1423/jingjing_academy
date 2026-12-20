@@ -71,6 +71,11 @@
 - 结果 **ALL_RC4_CONTROLLER_INTEGRATION_CHECKS_PASS**：① 首段发声后设置 `autoAdvanceStep=true` 并等180ms，spoken仍=1、cancels仍=1、pending仍是原utterance、activeStepIndex=1；② 每段仅在模拟 `ended` 后推进到下一段，5/5段结束前及结束后立查均 activeStepIndex=1；③ 完成记录 outcome=completed，spoken/cancels/finished均精确=5；④ 等700ms仍在Step1（呼吸期内），完成约 **1267ms** 后 activeStepIndex=2，并恰好启动第2步的新朗读（不同讲稿文本），无重复首步朗读。该测试覆盖了 Pad 受控实验未及的后半程真实状态机 + 计时器 + jumpToStep。
 - 边界：这是真实最终前端代码 / React effect / store 的浏览器集成，不是最终 APK 在 Pad 上真实音频+原生 WebView 的复测；最终真机完整收尾仍待设备重连安装 clean APK。`pnpm test` 64项保持通过，Rust200/2 ignored保持通过。
 
+### 75.6 最终 clean APK 字节码/签名核验（Round 2）
+- 设备仍不在 `adb devices`；不能执行最终 clean 包真机安装。
+- 用 `dexdump` 对最终 APK 的 `classes*.dex` 反汇编，与 `.tmp/jingjing-rc4-debug-arm64.apk` 对照：诊断版 `MainActivity.onCreate` 含 `invoke-static WebView.setWebContentsDebuggingEnabled(Z)V`，最终 clean APK 的 `MainActivity` 中该调用完全不存在；两版均含主题桥 `addJavascriptInterface`。证据 `.tmp/rc4-final-dex.txt` / `.tmp/rc4-diag-dex.txt`；APK哈希：诊断 `f75e983016eba1a5231b417fc6974ef185fabc5b4a9122e5cea91644dd41d05a`，最终 `2e03218802a69f9c48dd7852692174c17ab8269472f57bc3d35706f612821c31`。
+- `apksigner verify --print-certs`：最终 APK v2签名验证 true，Signer DN `CN=Jingjing Academy, OU=Release, O=Jingjing Academy, L=Hangzhou, ST=Zhejiang, C=CN`，证书 SHA-256 `09:60:97:20:BE:96:FF:6A:3A:99:4D:C6:A7:E5:C3:97:8D:32:2F:3D:D2:93:A6:35:FE:ED:DD:00:C1:82:8C:75`，与rc2/rc3交付 release证书一致；可与Pad旧release签名覆盖安装。静态核验不等于最终包已上机。
+
 ### 75.4 产物与状态
 - 最终 clean APK：`release/鲸鲸大学堂_2.0.0-rc4_arm64.apk` **56,133,858 B**，SHA-256 `2e03218802a69f9c48dd7852692174c17ab8269472f57bc3d35706f612821c31`；`aapt2` versionName2.0.0-rc4/versionCode2002004/arm64-v8a；MainActivity源码仅BuildConfig.DEBUG开调试；crate-type已还原rlib；manifest `release/SHA256SUMS-2.0.0-rc4.txt`。
 - **交付注意**：Pad当前断开前安装的是 rc4 诊断包（临时 `BuildConfig.DEBUG || true`，release签名，WebView调试开放）。最终clean APK已生成在release，但尚未替换Pad诊断包；设备重新连接后应先 `adb install -r release/鲸鲸大学堂_2.0.0-rc4_arm64.apk` 并复核 debug socket=0。此前 rc3 Android APK被早期诊断构建同名覆盖后已移出release，rc3 manifest移除；上一响应rc3链接不再有效。其余平台rc2不变；本批只重打Android rc4。
