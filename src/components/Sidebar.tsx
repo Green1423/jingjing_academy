@@ -210,7 +210,7 @@ export const Sidebar: React.FC = () => {
                     {nbHasBgRunning && !confirmingDel ? (
                       <span
                         data-testid="sidebar-notebook-running-dot"
-                        className="w-2 h-2 rounded-full bg-[var(--md-sys-color-mastery)] animate-pulse shrink-0"
+                        className="w-2 h-2 rounded-full bg-[var(--md-sys-color-mastery)] jj-live-pulse shrink-0"
                         title="此笔记本有对话或分支正在后台运行"
                         aria-label="此笔记本有任务在后台运行"
                       />
@@ -384,7 +384,7 @@ export const Sidebar: React.FC = () => {
                             </span>
                             {sessBgRunning && (
                               <span
-                                className="w-1.5 h-1.5 rounded-full bg-[var(--md-sys-color-mastery)] animate-pulse shrink-0"
+                                className="w-1.5 h-1.5 rounded-full bg-[var(--md-sys-color-mastery)] jj-live-pulse shrink-0"
                                 title="正在后台运行中"
                               />
                             )}

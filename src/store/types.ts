@@ -112,6 +112,17 @@ export interface AcademyStore {
   speechCacheStats: SpeechCacheStats;
   narrationRead: NarrationReadState | null;
   ttsPlayback: TtsPlaybackState | null;
+  /**
+   * Last finished narration run, written atomically with isTtsSpeaking=false.
+   * Auto-play waits on this real outcome instead of starting a parallel
+   * reading-time countdown while clips are still playing.
+   */
+  lastSpeechCompletion: {
+    runId: number;
+    source: string;
+    outcome: 'completed' | 'failed' | 'cancelled';
+    finishedAt: number;
+  } | null;
   telemetry: TelemetryStats;
   /** Canonical `session:<notebookId>:<sessionId>` → counters owned by that AI session. */
   telemetryBySession: Record<string, TelemetryStats>;

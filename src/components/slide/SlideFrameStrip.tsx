@@ -58,12 +58,12 @@ export const SlideFrameStrip: React.FC<SlideFrameStripProps> = ({
                     b.content.kind === 'callout'
                       ? 'bg-[var(--md-sys-color-tertiary)]/55'
                       : b.content.kind === 'table'
-                        ? 'bg-blue-400/45'
+                        ? 'bg-[var(--md-sys-color-primary)]/45'
                         : b.content.kind === 'image'
                           ? 'bg-[var(--md-sys-color-mastery)]/45'
                           : slideTheme === 'dark'
                             ? 'bg-[var(--md-sys-color-surface-container-lowest)]/25'
-                            : 'bg-slate-600/20'
+                            : 'bg-[var(--md-sys-color-outline-variant)]'
                   }`}
                 />
               ))}

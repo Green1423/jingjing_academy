@@ -306,7 +306,7 @@ export const NarrationDock: React.FC<NarrationDockProps> = ({
                 className="p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-primary)] hover:bg-[var(--md-sys-color-surface-container-highest)] transition-colors"
                 title="开始播放语音（独立于自动播放开关，不改变该设置）"
               >
-                <Volume2 className={`w-4 h-4 ${playingThisNarration ? 'animate-pulse text-[var(--md-sys-color-primary)]' : ''}`} />
+                <Volume2 className={`w-4 h-4 ${playingThisNarration ? 'jj-live-pulse text-[var(--md-sys-color-primary)]' : ''}`} />
                 <span className="sr-only">开始播放语音</span>
               </button>
               {isTtsSpeaking && (

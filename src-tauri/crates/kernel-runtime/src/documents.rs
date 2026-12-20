@@ -7,6 +7,27 @@ use kernel_vault::{CanvasDocument, NotebookMeta, VaultError};
 use std::sync::atomic::Ordering;
 
 impl AcademyRuntime {
+    /// Whole-notebook write on Tokio's blocking filesystem pool. Callers that
+    /// do not already own `save_gate` use `persist_vault_background` so their
+    /// snapshots serialize with `set_document` instead of racing its disk write.
+    pub(crate) async fn persist_vault_snapshot(
+        &self,
+        snapshot: CanvasDocument,
+    ) -> Result<(), String> {
+        let vault = self.vault.clone();
+        tokio::task::spawn_blocking(move || vault.save_notebook(&snapshot))
+            .await
+            .map_err(|error| format!("保存任务异常：{error}"))?
+            .map_err(|error| format!("保存失败：{error}"))
+    }
+
+    pub(crate) async fn persist_vault_background(&self, snapshot: CanvasDocument, label: &str) {
+        let _serial = self.save_gate.lock().await;
+        if let Err(error) = self.persist_vault_snapshot(snapshot).await {
+            eprintln!("[persist:{label}] {error}");
+        }
+    }
+
     pub async fn get_document(&self) -> CanvasDocument {
         self.document.read().await.clone()
     }
@@ -62,12 +83,10 @@ impl AcademyRuntime {
         // File IO can take hundreds of milliseconds on Android flash. Run the
         // atomic vault write off the async runtime, and propagate failures to
         // the invoking command instead of silently pretending the save worked.
-        let vault = self.vault.clone();
         let snapshot = doc.clone();
-        let saved = tokio::task::spawn_blocking(move || vault.save_notebook(&snapshot))
+        self.persist_vault_snapshot(snapshot)
             .await
-            .map_err(|e| format!("保存文档任务异常：{e}"))?;
-        saved.map_err(|e| format!("保存文档失败：{e}"))?;
+            .map_err(|error| format!("保存文档失败：{error}"))?;
         *live = doc;
         Ok(())
     }
@@ -97,7 +116,7 @@ impl AcademyRuntime {
         let migrated = migrate_legacy_step_histories(&mut doc);
         let repaired = repair_duplicate_mindmap_ids(&mut doc);
         if migrated || repaired {
-            let _ = self.vault.save_notebook(&doc);
+            self.persist_vault_background(doc.clone(), "notebook-migration").await;
         }
         *self.document.write().await = doc.clone();
         self.history.write().await.clear();

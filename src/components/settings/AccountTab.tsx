@@ -48,7 +48,7 @@ export const AccountTab: FC<AccountTabProps> = ({
                   已登录
                 </span>
               ) : oauthWaiting || auth?.oauthInProgress ? (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-jj-10-5 bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-tertiary)] border border-[var(--md-sys-color-tertiary)]/30 animate-pulse">
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-jj-10-5 bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-tertiary)] border border-[var(--md-sys-color-tertiary)]/30 jj-live-pulse">
                   等待浏览器授权...
                 </span>
               ) : (

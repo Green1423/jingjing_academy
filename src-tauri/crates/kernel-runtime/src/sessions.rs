@@ -677,12 +677,12 @@ impl AcademyRuntime {
             apply_to(&mut live);
             let snapshot = live.clone();
             drop(live);
-            let _ = self.vault.save_notebook(&snapshot);
+            self.persist_vault_background(snapshot.clone(), "turn-messages").await;
         } else {
             drop(live);
             if let Ok(mut disk_doc) = self.vault.load_notebook(origin_notebook_id) {
                 apply_to(&mut disk_doc);
-                let _ = self.vault.save_notebook(&disk_doc);
+                self.persist_vault_background(disk_doc.clone(), "turn-messages-disk").await;
             }
         }
     }
@@ -818,12 +818,12 @@ impl AcademyRuntime {
             apply_to(&mut live_guard);
             let snapshot = live_guard.clone();
             drop(live_guard);
-            let _ = self.vault.save_notebook(&snapshot);
+            self.persist_vault_background(snapshot.clone(), "turn-doc-update").await;
         } else {
             drop(live_guard);
             if let Ok(mut disk_doc) = self.vault.load_notebook(origin_notebook_id) {
                 apply_to(&mut disk_doc);
-                let _ = self.vault.save_notebook(&disk_doc);
+                self.persist_vault_background(disk_doc.clone(), "turn-doc-update-disk").await;
             }
         }
     }
@@ -885,12 +885,12 @@ impl AcademyRuntime {
             apply_to(&mut live_guard);
             let snapshot = live_guard.clone();
             drop(live_guard);
-            let _ = self.vault.save_notebook(&snapshot);
+            self.persist_vault_background(snapshot.clone(), "concierge-update").await;
         } else {
             drop(live_guard);
             if let Ok(mut disk_doc) = self.vault.load_notebook(origin_notebook_id) {
                 apply_to(&mut disk_doc);
-                let _ = self.vault.save_notebook(&disk_doc);
+                self.persist_vault_background(disk_doc.clone(), "concierge-update-disk").await;
             }
         }
     }

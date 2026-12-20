@@ -204,7 +204,7 @@ export const WrongBookView: React.FC = () => {
                             }
                           >
                             {busy ? (
-                              <MessageSquare className="w-3.5 h-3.5 animate-pulse" />
+                              <MessageSquare className="w-3.5 h-3.5 jj-live-pulse" />
                             ) : (
                               <Sparkles className="w-3.5 h-3.5" />
                             )}

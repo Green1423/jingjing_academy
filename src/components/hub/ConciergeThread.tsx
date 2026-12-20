@@ -158,7 +158,7 @@ export function ConciergeThread({
             -1,
           );
           return (
-            <div key={m.id} className="space-y-1.5" data-ctx-msg-id={m.id} data-ctx-msg-text={m.text}>
+            <div key={m.id} className="jj-deferred-item space-y-1.5" data-ctx-msg-id={m.id} data-ctx-msg-text={m.text}>
               <div className="space-y-1.5 text-jj-14 leading-relaxed text-[var(--md-sys-color-on-surface)]">
                 {displayEntries.map((entry, entryIdx) => {
                   if (entry.kind === 'reasoning') {
@@ -191,7 +191,7 @@ export function ConciergeThread({
                           )}
                           {activeThinking ? (
                             <>
-                              <span className="w-1.5 h-1.5 rounded-full bg-[var(--md-sys-color-primary)] animate-pulse" />
+                              <span className="w-1.5 h-1.5 rounded-full bg-[var(--md-sys-color-primary)] jj-live-pulse" />
                               <span>思考中...</span>
                             </>
                           ) : (
@@ -226,7 +226,7 @@ export function ConciergeThread({
                         entry.isError
                           ? 'bg-[var(--md-sys-color-error-container)] border-[var(--md-sys-color-error)]/30 text-[var(--md-sys-color-error)]'
                           : 'bg-[var(--md-sys-color-surface-container-low)] border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-on-surface-variant)]'
-                      } ${entry.pending ? 'animate-pulse' : ''}`}
+                      } ${entry.pending ? 'jj-live-pulse' : ''}`}
                     >
                       <Wrench className="w-3.5 h-3.5 shrink-0 text-[var(--md-sys-color-primary)]" />
                       <span className="font-mono text-jj-11 text-[var(--md-sys-color-primary)] shrink-0">
@@ -239,7 +239,7 @@ export function ConciergeThread({
                   );
                 })}
                 {displayEntries.length === 0 && isActiveAssistant && (
-                  <span className="text-xs text-[var(--md-sys-color-primary)] animate-pulse">
+                  <span className="text-xs text-[var(--md-sys-color-primary)] jj-live-pulse">
                     学习管家正在规划与调度中...
                   </span>
                 )}

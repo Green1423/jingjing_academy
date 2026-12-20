@@ -173,7 +173,7 @@ export const StageMarqueeOverlay: React.FC<StageMarqueeOverlayProps> = ({
           className="no-print absolute inset-0 z-30 cursor-crosshair bg-[var(--md-sys-color-primary)]/[0.03]"
         >
           <div className="pointer-events-auto absolute top-3 left-1/2 -translate-x-1/2 flex items-center gap-2.5 px-4 py-1.5 rounded-full bg-[var(--md-sys-color-surface-container-high)]/95 border border-[var(--md-sys-color-primary)]/45 shadow-xl text-xs whitespace-nowrap">
-            <span className="w-2 h-2 rounded-full bg-[var(--md-sys-color-primary)] animate-pulse" />
+            <span className="w-2 h-2 rounded-full bg-[var(--md-sys-color-primary)] jj-live-pulse" />
             <span>拖拽框选{stageLabel}区域截图提问，回复将作为小标签插在原地</span>
             <button
               type="button"
@@ -255,7 +255,7 @@ export const StageMarqueeOverlay: React.FC<StageMarqueeOverlayProps> = ({
                 disabled={transcribing}
                 className={`p-2 rounded-full transition-colors ${
                   recording
-                    ? 'bg-[var(--md-sys-color-error-container)] text-[var(--md-sys-color-error)] animate-pulse'
+                    ? 'bg-[var(--md-sys-color-error-container)] text-[var(--md-sys-color-error)] jj-live-pulse'
                     : 'bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-primary)]'
                 }`}
                 title={recording ? '点击停止录音转写' : '语音提问 (ASR)'}

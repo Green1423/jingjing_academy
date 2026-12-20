@@ -121,7 +121,7 @@ export const ExamBankView: React.FC = () => {
                     type="button"
                     data-ctx-exam-paper-id={paper.id}
                     onClick={() => openExamBank(paper.id)}
-                    className={`w-full text-left p-3 rounded-2xl border transition-colors ${
+                    className={`jj-deferred-item w-full text-left p-3 rounded-2xl border transition-colors ${
                       active
                         ? 'bg-[var(--md-sys-color-primary-container)]/55 border-[var(--md-sys-color-primary)]/50'
                         : 'bg-[var(--md-sys-color-surface-container)] border-transparent hover:border-[var(--md-sys-color-outline-variant)]'

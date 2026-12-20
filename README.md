@@ -1,6 +1,14 @@
-# 鲸鲸大学堂（Jingjing Academy）2.0.0-rc3
+# 鲸鲸大学堂（Jingjing Academy）2.0.0-rc4
 
 AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel + Material Design 3。支持笔记本/资料精读、自由画布、思维导图、数学画板（2D JSXGraph + 3D SVG）、Slide 分镜、闪卡、Step 单步讲解与小鲸鱼助教语音。
+
+## 2.0.0-rc4 自动朗读竞态修复与第二轮性能优化（2026-12-20）
+
+- **修复自动播放提前进入下一 Step**：控制器不再在 effect 重入时重置处理键/重启朗读，也不再在真实音频仍播放时并行跑估算倒计时。`speakNarration` 在关闭麦克风/完成/失败时原子写入 `lastSpeechCompletion`；`planAutoNarration` 纯决策表只在真实自然完成后留 1.2 秒呼吸再推进，用户停止/切换不复用为失败回退。时序证据与边界见 [HANDOVER.md](./HANDOVER.md) §75。
+- **Pad 受控复现**：旧诊断包在 Step2 第 3 段中途开启自动播放会暂停当前音频并从第 1 段重播；rc4 诊断包同一操作后继续第 2 段队列，直至 t≈152s 已自然播完 14 个后续音频、推进到 16/19 段，期间没有提前跳 Step3。之后设备被外部远程工具切走并最终断连，最终无调试 APK 尚未安装到 Pad。
+- **M3 最后一公里**：原始彩色 Tailwind 状态类全库 0；浅色 `mastery #2f6448`、`tertiary #805300` 在暖纸/高容器上 ≥4.5:1；装饰/空闲 glow/pulse 改为静止，仅真实在途状态使用 `.jj-live-pulse`。
+- **I/O 与渲染**：Vault 卡片 Markdown 内容指纹跳过未变更写入、`canvas.json` 紧凑字节、`notebooks.json` 元数据不变时节流 10s；config/telemetry 原子写，5 MiB 遥测日志轮转最多两份；原 11 处同步写盘全部改阻塞池串行写入。保存 debounce 200ms（退出/隐藏 flush）；KaTeX 真 LRU、Inline 行缓存 1024 项，历史消息/题库启用 `content-visibility:auto`。
+- 验证：`pnpm test` **64/64**，Rust workspace **200 passed / 0 failed / 2 ignored / 0 warnings**。本批只产 Android rc4 APK，其他五平台仍是 rc2 交付产物，不含这些改动。
 
 ## 2.0.0-rc3 M3 可读性/动效与可靠性整改（2026-12-20）
 

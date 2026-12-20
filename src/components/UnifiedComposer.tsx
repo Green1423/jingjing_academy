@@ -250,7 +250,7 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
 
   const renderSourceKindIcon = (kind: NotebookSource['kind']) => {
     if (kind === 'image') return <ImageIcon className="w-4 h-4 text-[var(--md-sys-color-mastery)] shrink-0" />;
-    if (kind === 'code') return <FileCode2 className="w-4 h-4 text-sky-400 shrink-0" />;
+    if (kind === 'code') return <FileCode2 className="w-4 h-4 text-[var(--md-sys-color-primary)] shrink-0" />;
     if (kind === 'pdf') return <FileText className="w-4 h-4 text-[var(--md-sys-color-error)] shrink-0" />;
     return <FileText className="w-4 h-4 text-[var(--md-sys-color-primary)] shrink-0" />;
   };
@@ -612,7 +612,7 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
               disabled={transcribing}
               className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors ${
                 recording
-                  ? 'bg-[var(--md-sys-color-error-container)] text-[var(--md-sys-color-error)] animate-pulse'
+                  ? 'bg-[var(--md-sys-color-error-container)] text-[var(--md-sys-color-error)] jj-live-pulse'
                   : 'text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)]'
               }`}
               title={recording ? '点击停止并转文字' : '语音输入 (ASR)'}

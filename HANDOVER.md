@@ -1,6 +1,6 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：2.0.0-rc3（Android versionCode 2002003；最新 §74：M3 色彩/动效/触屏可读性与数据保存可靠性整改，Pad 实测原生栏位跟随浅色主题）
+> 当前版本：2.0.0-rc4（Android versionCode 2002004；最新 §75：自动播放重入竞态修复、第二轮回写/渲染/M3 整改；最终 APK 已构建，Pad 断连前受控验证见 §75.2）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
@@ -42,6 +42,34 @@
 
 - 产物核验：Windows x64/ARM64 `鲸鲸大学堂.exe` ProductVersion 均 `2.0.0-rc2`，Python `zipfile.testzip()` 通过；Linux amd64/arm64 DEB `dpkg-deb -f` Version/Architecture 正确，RPM `Version: 2.0.0~rc2`；Android `aapt2` `versionName=2.0.0-rc2` / `versionCode=2002002` / arm64-v8a，最终 APK 的 `.so` 含 DoH 回退实现。最终无调试 rc2 APK 已覆盖安装 Pad 407a2949 并冷启动，MainActivity 源码 `WebView/Debugging` 命中 0，WebView 调试 socket=0，Gboard 默认。真实音频播放测试在同源码临时调试包上进行，随后重新安装最终无调试包；最终包未重复人工点击播放（同一 .so 实现已实测）。Windows/Linux 仅构建+元数据/完整性校验，未实机启动。人工听审未做，只验证了真实合成音频被连续播放与时长/位置/缓存变化。
 
+
+## 75. 2.0.0-rc4：自动播放提前推进修复与性能复审整改（2026-12-20）
+
+### 75.1 用户现场与根因
+- 用户截图（09:33）：标题 Step2，对话右侧已出现下一份 AI 初稿并显示 Thinking，底部讲稿仍是 Step2 最后页。要求依据新版 [PERFORMANCE_REPORT.md]、[M3_UI_AND_MOTION_AUDIT.md]、[OPTIMIZATION_SUGGESTIONS.md] 优化。
+- **Pad 旧诊断包实证**：原 rc3 逻辑中 `lastHandledKeyRef` 被开启自动播放的 effect 清空；真实音频仍由 store 持有。Step2 真实共 19 个显示/音频段，已有第3段在播（11.38s 中播放到0.88s）时点击开启自动播放：旧 `Audio` 立即被 pause，约80ms后新建 Audio 回到 Step2 1/19 段从头朗读。即便调整为先不重置，另一条重入路径（读取转换稿持久化更新 `focusBeats`、auto-read 正在播）会让控制器跳过 await 分支并立刻启动基于原稿的估算倒计时；估算上限24s，而19段真实录音总长超过3分钟，计时到点 `triggerNextStep` 不检查语音仍在播，于是提前跳到下一 Step/开始生成。
+- 另一个并发风险：用户手动点击开始或跳页后 `/speakNarration` 被新 generation 取消返回 false，旧控制器把 false 当“TTS 失败”继续跑估算，手动停止也推进。
+
+### 75.2 修复设计与 Pad 证据
+- `src/store/actions/speechActions.ts`：`speakNarration` 明确记录 `completed|failed|cancelled`；只有最新 run 在 finally 原子写 `lastSpeechCompletion` 与 `isTtsSpeaking=false`；`stopSpeaking` 写 cancelled；取消/被 seek 替换不写 completed。`lastSpeechCompletion` 类型/初态在 types/initialState。
+- `src/utils/narrationAutoPlay.ts::planAutoNarration`：先判定真实在播 `wait`（即使新 Step 尚未被控制器 handle，唤醒后仅 adopt 当前 run，不重播）；新 Step仅 `speak` 一次；自然完成→`pause-then-advance`（1200ms 呼吸后推进，最终页只停）；真失败才 timed fallback；cancelled/stale/missing completion 不跑计时；auto-read off 保持原预计阅读时间分页；最终 Step timed-final 只翻完页不触发 next。`StepAutoController` 删除重置处理键的 effect，改为 store completion 驱动的唯一决策，每次 effect cleanup 只清自身计时器不终止音频；`triggerNextStep` 再查 live `isTtsSpeaking`、`activeStepIndex`、手交/审批状态。
+- **新 Pad 诊断包受控复现对照**（rc4 临时 debug diagnostic，release签名保留数据；测试处在 `.tmp`）：进入§2.2分支 Step2，显示19段。t=0 probe已安装在第2段（第一段 Audio 在注入前创建，故仅作为前情，不计音频事件）；t=14.587s点击开启自动播放，按钮变“自动播放中”；没有 pause/重启现有音频，t=21.033s才在上一段自然结束后开始下一段；此后 audio index0..13 的 playing→ended 均为自然时长（10.0s、6.46s、10.0s、9.2s、11.4s、13.2s、2.0s、11.2s、9.7s、11.5s、3.1s、10.8s、9.9s、12.65s等），页面从2/19逐段至16/19，语音/停止按钮持续在播，没有提前切 Step。旧估算最长24s早就该抢先切 Step；实测一直到 t=152.37s 第16段自然结束都保持 Step2。强证据 `.tmp/rc4-obs-mid.out`（t=167.662s快照完整100事件）、`.tmp/obs-step2b.out`（旧包重播反例）、`.tmp/pad-repro-early-step.png`（旧包重播截图）。
+- **未完成的最终真机步骤**：t≈152s后另一前台应用（NetEase remote）切走 WebView，音频被系统暂停；后续日志出现外部操作/重入音频快速序列，不能当受控验收。到约10:08 Pad 407a2949 从 ADB断开，最终 clean rc4 APK 无法安装/冷启动/缓存统计复测。因此只声称诊断版受控验证前半程及代码/单测，最终 clean 版仅静态构建核验；不得沿用 rc3 已装/已听的结论代替 rc4。
+- 诊断期间误点 Hub 课程说明卡创建了 `sess-mxv6hrhk`（空临时会话）；已通过原生 save_document 移除该单个 id 并 clear_session_state，复核 sessions=16、accidental=false、原 §2.2 `br-e6b2aeca` 3 Steps保留。此操作不影响其他会话/用户内容。
+
+### 75.3 M3/渲染/可靠性第二轮
+- M3复核：浅色 mastery `#2f6448`、tertiary实值 `#805300`；脚本 WCAG相对亮度：tertiary on paper/high/highest =6.32/5.44/?（后两≥4.5），mastery on paper/high/highest=6.57/5.65/5.35。所有原始 Tailwind彩色 status utility（含最后 purple-400/blue-400）扫描0；新增 tests/m3Contrast.test.mts 与扩展 m3Design.test 锁定。29处 Tailwind animate-pulse：CompanionAvatar装饰、Onboarding示意、TopBar静态Step徽标移除；其余26处真实在途状态改用 `.jj-live-pulse`（自定义keyframes，无Tailwind pulse残留）。
+- MathMarkdown：KaTeX命中移至MRU成为真LRU；新增1024项有界Inline行缓存，长流式回复中已稳定行只做 O(1) 缓存查找，尾行/未闭合数学与围栏仍由原渲染器处理（整段O(N²)结构化块解析尚未完全替换，不夸大）。SessionView非fresh历史消息、ConciergeThread消息、ExamBank试卷卡用 `.jj-deferred-item {content-visibility:auto; contain-intrinsic-size:auto 96px}`。
+- `kernel.ts` 保存 debounce 40→200ms，仍 latest-wins、pagehide/visibility flush、有界重试。
+- `kernel-vault`：VaultStore共享(Arc<Mutex>) `written_markdown` 路径→FNV64+len；同内容且文件存在不重写；内容变化只重写那一张卡（其余mtime不变），读体仍由load hydrate；`canvas.json` 改 `serde_json::to_vec` 紧凑；`notebooks.json` 元数据指纹不变且10s内不写，实际写时才更新 updated_at。测试 `.tmp/test-perf-vault2.log`：同文档二次保存文件mtime/索引不变；改标题+一张卡只写该卡并出现新标题；紧凑canvas无pretty缩进。
+- `kernel-runtime/config.rs`：config/telemetry 原子tmp+rename；telemetry_history超过5MiB轮转 `.1/.2` 最多2备份；记录序列化/IO失败。测试原子覆盖无残tmp、30条小阈值轮转备份数有限且尾记录在新文件。
+- 统一 `persist_vault_snapshot`（spawn_blocking+错误）与 `persist_vault_background`（save_gate串行+日志）；原11处 `let _ = self.vault.save_notebook` 已0（documents迁移、materials导入/上传改Result错误透传、pin、sessions turn messages/doc/concierge全部await后台路径）。set_document继续持有save_gate→document写锁→spawn写盘原子内存替换；materials用户写盘遵同一锁顺序。
+- 全量测试：`pnpm test` **64 pass/0 fail**（新增 narrationAutoPlay 8例、contrast1例；旧M3 tests扩为3）；Rust workspace `cargo +stable-x86_64-pc-windows-gnu test --workspace --locked` **200 passed/0 failed/2 ignored/0 warnings**。
+
+### 75.4 产物与状态
+- 最终 clean APK：`release/鲸鲸大学堂_2.0.0-rc4_arm64.apk` **56,133,858 B**，SHA-256 `2e03218802a69f9c48dd7852692174c17ab8269472f57bc3d35706f612821c31`；`aapt2` versionName2.0.0-rc4/versionCode2002004/arm64-v8a；MainActivity源码仅BuildConfig.DEBUG开调试；crate-type已还原rlib；manifest `release/SHA256SUMS-2.0.0-rc4.txt`。
+- **交付注意**：Pad当前断开前安装的是 rc4 诊断包（临时 `BuildConfig.DEBUG || true`，release签名，WebView调试开放）。最终clean APK已生成在release，但尚未替换Pad诊断包；设备重新连接后应先 `adb install -r release/鲸鲸大学堂_2.0.0-rc4_arm64.apk` 并复核 debug socket=0。此前 rc3 Android APK被早期诊断构建同名覆盖后已移出release，rc3 manifest移除；上一响应rc3链接不再有效。其余平台rc2不变；本批只重打Android rc4。
+- 未完成审计项：Anthropic Prompt Caching/工具裁剪、PDF二进制IPC、undo内存裁剪、Keystore、CI/Biome、tokio裁剪、全量实机冷启动/缓存统计验证等，不在本轮宣称完成。
 
 ## 74. 2.0.0-rc3：M3 UI/动效与首轮优化整改（2026-12-20）
 

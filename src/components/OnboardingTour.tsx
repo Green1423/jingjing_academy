@@ -65,7 +65,7 @@ const TOUR_STEPS: TourStep[] = [
     body: '左侧「笔记本」按学习主题分组，展开后能看到这门的全部主线会话。点击任意一行即可切换；不用担心切换会丢掉正在后台进行的讲解。',
     highlights: [
       { icon: <Plus className="h-4 w-4" />, title: '新建或导入', copy: '从一个新笔记本开始，或导入已有资料。开始后完成按钮会替你记住上次的位置。' },
-      { icon: <span className="block h-2 w-2 animate-pulse rounded-full bg-[var(--md-sys-color-mastery)]" />, title: '小绿点正在运行', copy: '分支或对话在后台制作时，左侧笔记本那栏会亮起小绿点；切换页面也不会打断它。' },
+      { icon: <span className="block h-2 w-2 rounded-full bg-[var(--md-sys-color-mastery)]" />, title: '小绿点正在运行', copy: '分支或对话在后台制作时，左侧笔记本那栏会亮起小绿点；切换页面也不会打断它。' },
     ],
     tip: '手机和平板上，左侧栏会收成抽屉，用左上角按钮打开。',
   },

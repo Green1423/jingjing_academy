@@ -140,7 +140,8 @@ export function applyM3Theme(seedHex: string, mode: 'dark' | 'light') {
     root.style.setProperty('--md-sys-color-tertiary', '#805300');
     root.style.setProperty('--md-sys-color-tertiary-container', 'rgba(217, 155, 38, 0.16)');
     root.style.setProperty('--md-sys-color-on-tertiary-container', '#3b2600');
-    root.style.setProperty('--md-sys-color-mastery', '#3d7a5a');
+    // Light success labels are also used on container-high tonal chips.
+    root.style.setProperty('--md-sys-color-mastery', '#2f6448');
     root.style.setProperty('--md-sys-color-mastery-container', 'rgba(61, 122, 90, 0.13)');
     root.style.setProperty('--md-sys-color-on-mastery-container', '#0f3822');
   }

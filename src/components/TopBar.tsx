@@ -255,7 +255,7 @@ export const TopBar: React.FC = () => {
                 </span>
               ) : (
                 <span className="hidden sm:inline-flex px-2.5 py-1 rounded-full text-xs font-medium bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] whitespace-nowrap items-center gap-1.5 shrink-0">
-                  <span className="w-1.5 h-1.5 rounded-full bg-[var(--md-sys-color-primary)] animate-pulse" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-[var(--md-sys-color-primary)]" />
                   Step {Math.max(1, activeStepIndex)} / {Math.max(1, doc.steps.length)}
                 </span>
               ))}

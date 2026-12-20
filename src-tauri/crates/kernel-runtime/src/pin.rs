@@ -130,13 +130,13 @@ impl AcademyRuntime {
                 apply_pin(&mut doc);
                 let snap = doc.clone();
                 drop(doc);
-                let _ = self.vault.save_notebook(&snap);
+                self.persist_vault_background(snap.clone(), "pin").await;
                 snap
             } else {
                 drop(doc);
                 if let Ok(mut disk_doc) = self.vault.load_notebook(&origin_nb_id) {
                     apply_pin(&mut disk_doc);
-                    let _ = self.vault.save_notebook(&disk_doc);
+                    self.persist_vault_background(disk_doc.clone(), "pin-disk").await;
                     disk_doc
                 } else {
                     self.document.read().await.clone()

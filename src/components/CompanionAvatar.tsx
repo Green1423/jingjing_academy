@@ -181,7 +181,7 @@ export const CompanionAvatar: React.FC<CompanionAvatarProps> = ({
       {hideBubble && (
         <span
           aria-hidden="true"
-          className={`pointer-events-none absolute bottom-10 h-3 w-3 rotate-45 rounded-sm bg-[var(--md-sys-color-primary)] shadow-sm animate-pulse ${
+          className={`pointer-events-none absolute bottom-10 h-3 w-3 rotate-45 rounded-sm bg-[var(--md-sys-color-primary)] shadow-sm ${
             bubbleSide === 'left' ? 'right-0 translate-x-1/2' : 'left-0 -translate-x-1/2'
           }`}
         />

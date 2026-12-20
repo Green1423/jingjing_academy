@@ -728,6 +728,16 @@ textarea,
 .animate-jj-reveal-zoom { animation: jjRevealZoom var(--motion-jj-medium) var(--ease-jj-out) both; }
 .animate-jj-reveal-wipe { animation: jjRevealWipe 320ms var(--ease-jj-out) both; }
 .animate-jj-reveal-fade { animation: jjFadeIn var(--motion-jj-base) var(--ease-jj-out) both; }
+/* Only real in-flight speech/generation/recording indicators opt into the
+   breathing opacity effect. Static dots and idle chrome stay still. */
+@keyframes jjLivePulse { 50% { opacity: 0.5; } }
+.jj-live-pulse { animation: jjLivePulse 1.6s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
+/* Browser-skipped layout/paint for long historical lists. The `auto` keyword
+   remembers the real rendered height after an item has been seen once. */
+.jj-deferred-item {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 96px;
+}
 .ui-collapse-grid {
   display: grid;
   grid-template-rows: 0fr;

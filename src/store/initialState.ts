@@ -65,6 +65,7 @@ export const createInitialState = (): AcademyStoreState => ({
   speechCacheStats: { asrEntries: 0, ttsEntries: 0, totalBytes: 0 },
   narrationRead: null,
   ttsPlayback: null,
+  lastSpeechCompletion: null,
   telemetry: {
     turnCount: 0,
     stepCount: 0,

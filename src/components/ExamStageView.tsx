@@ -282,7 +282,7 @@ export const ExamStageView: React.FC<{ paperId: string }> = ({ paperId }) => {
             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] text-xs font-mono">
               <Clock
                 className={`w-3.5 h-3.5 ${
-                  remainingSecs < 180 ? 'text-[var(--md-sys-color-error)] animate-pulse' : 'text-[var(--md-sys-color-tertiary)]'
+                  remainingSecs < 180 ? 'text-[var(--md-sys-color-error)] jj-live-pulse' : 'text-[var(--md-sys-color-tertiary)]'
                 }`}
               />
               <span>{formatTimer(remainingSecs)}</span>

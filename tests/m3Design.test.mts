@@ -34,7 +34,7 @@ test('every referenced M3 color role is defined and no raw status palette remain
   ]) {
     assert.ok(defined.has(`--md-sys-color-${role}`), role);
   }
-  const rawPalette = /(emerald|amber|red|rose)-\d{2,3}/;
+  const rawPalette = /(emerald|amber|red|rose|purple|blue|sky|orange|yellow|green|cyan|indigo|violet|fuchsia|pink|lime|teal|slate|gray|zinc|neutral|stone)-\d{2,3}/;
   for (const file of tsxFiles(path.join(root, 'src/components'))) {
     assert.ok(!rawPalette.test(readFileSync(file, 'utf8')), `raw status palette in ${path.relative(root, file)}`);
   }
@@ -51,7 +51,10 @@ test('M3 motion and compositor guardrails prevent global scale/blur/all-property
     const text = readFileSync(file, 'utf8');
     assert.ok(!/\btransition-all\b/.test(text), `transition-all in ${path.relative(root, file)}`);
     assert.ok(!/\bbackdrop-blur(?:-[a-z0-9[\]-]+)?\b/.test(text), `backdrop filter in ${path.relative(root, file)}`);
+    assert.ok(!/\banimate-pulse\b/.test(text), `untracked Tailwind pulse in ${path.relative(root, file)}`);
   }
+  assert.match(css, /\.jj-live-pulse\s*\{/);
+  assert.match(css, /\.jj-deferred-item\s*\{[\s\S]*content-visibility:\s*auto/);
   assert.ok(!read('index.html').includes('user-scalable=no'), 'pinch zoom must not be globally disabled');
 });
 

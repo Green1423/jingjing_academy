@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { estimateNarrationMs } from '@/utils/audio';
+import { planAutoNarration } from '@/utils/narrationAutoPlay';
 import { slideReadiness } from '@/utils/slideReadiness';
 import {
   narrationBeatsFromFocus,
@@ -51,18 +52,19 @@ export const StepAutoController: React.FC = () => {
     speechConfig,
     autoAdvanceStep,
     autoCompleteSteps,
+    isTtsSpeaking,
+    lastSpeechCompletion,
     lessonNarrationPending,
     doc,
     speakNarration,
     setAutoAdvanceCountdownSec, } = useAcademyStore(
-    useShallow((s) => ({ viewMode: s.viewMode, activeSessionId: s.activeSessionId, stepMode: s.stepMode, isRunning: s.isRunning, isThinking: s.isThinking, activeStepIndex: s.activeStepIndex, focusBubble: s.focusBubble, handoverActive: s.handoverActive, lessonCompleted: s.lessonCompleted, pendingQuestion: s.pendingQuestion, pendingApproval: s.pendingApproval, prefetchHold: s.prefetchHold, focusBeats: s.focusBeats, speechConfig: s.speechConfig, autoAdvanceStep: s.autoAdvanceStep, autoCompleteSteps: s.autoCompleteSteps, lessonNarrationPending: s.lessonNarrationPending, doc: s.doc, speakNarration: s.speakNarration, setAutoAdvanceCountdownSec: s.setAutoAdvanceCountdownSec })),
+    useShallow((s) => ({ viewMode: s.viewMode, activeSessionId: s.activeSessionId, stepMode: s.stepMode, isRunning: s.isRunning, isThinking: s.isThinking, activeStepIndex: s.activeStepIndex, focusBubble: s.focusBubble, handoverActive: s.handoverActive, lessonCompleted: s.lessonCompleted, pendingQuestion: s.pendingQuestion, pendingApproval: s.pendingApproval, prefetchHold: s.prefetchHold, focusBeats: s.focusBeats, speechConfig: s.speechConfig, autoAdvanceStep: s.autoAdvanceStep, autoCompleteSteps: s.autoCompleteSteps, isTtsSpeaking: s.isTtsSpeaking, lastSpeechCompletion: s.lastSpeechCompletion, lessonNarrationPending: s.lessonNarrationPending, doc: s.doc, speakNarration: s.speakNarration, setAutoAdvanceCountdownSec: s.setAutoAdvanceCountdownSec })),
   );
   const activeSessionIsBranch = isStepBranchSession(
     (doc.sessions ?? []).find((session) => session.id === activeSessionId),
   );
 
   const lastHandledKeyRef = useRef<string>('');
-  const prevAutoAdvanceRef = useRef(false);
   const prefetchKeyRef = useRef<string>('');
   const autoLoopRef = useRef<{
     phase: 'idle' | 'awaiting' | 'retrying';
@@ -143,19 +145,13 @@ export const StepAutoController: React.FC = () => {
     }
   }, [stepMode, viewMode, activeSessionId, setAutoAdvanceCountdownSec]);
 
-  // Enabling 「自动播放」 (re)starts the current step narration/countdown, while
-  // disabling it only stops advancement (an already-playing clip may finish).
-  useEffect(() => {
-    if (autoAdvanceStep && !prevAutoAdvanceRef.current) {
-      lastHandledKeyRef.current = '';
-    }
-    prevAutoAdvanceRef.current = autoAdvanceStep;
-  }, [autoAdvanceStep]);
-
+  // Auto-play is a policy over one live speech run, never a second renderer.
+  // Toggling it, persisting read scripts, or any other React re-entry must not
+  // reset the handled key or launch an estimated countdown beside real audio.
+  // `lastSpeechCompletion` is written atomically with isTtsSpeaking=false, so
+  // this effect can always wait for the authoritative outcome and then act.
   useEffect(() => {
     if (activeSessionIsBranch) {
-      // Self-heal restored/injected settings: a follow-up branch never auto-advances.
-      // Turn the persisted switch off so returning to the mainline cannot resume it.
       if (autoAdvanceStep) useAcademyStore.getState().setAutoAdvanceStep(false);
       setAutoAdvanceCountdownSec(null);
       useAcademyStore.getState().setAutoAdvanceNarrationPage(null);
@@ -178,16 +174,9 @@ export const StepAutoController: React.FC = () => {
 
     const plainNarration = narrationSource;
     const stepKey = `${activeSessionId ?? 'none'}:${activeStepIndex}:${plainNarration.slice(0, 128)}`;
-    // Auto-read is an eligibility setting for NEW narration only. A narration
-    // that arrived while auto-read was off is marked as handled here, so merely
-    // flipping the switch on later never doubles as "start playing voice" for
-    // the script already on screen. Manual playback and the auto toggle therefore
-    // stay independent; the next newly displayed Step still auto-plays when on.
-    if (!speechConfig.autoReadStepBubble) {
-      lastHandledKeyRef.current = stepKey;
-    }
-    // One-click full graph is generation-only. On a completed lesson, only read the
-    // final Step when it is awaiting completion (not after an auto-generated finale).
+    // Auto-read controls whether a newly displayed Step starts a spoken run.
+    // It does not disable advancing a run that is already in flight.
+    if (!speechConfig.autoReadStepBubble) lastHandledKeyRef.current = stepKey;
     const shouldSpeak =
       Boolean(speechConfig.autoReadStepBubble) && (!isCompletedNow || lessonNarrationPending);
     const shouldAutoAdvance = Boolean(
@@ -197,10 +186,6 @@ export const StepAutoController: React.FC = () => {
         !handoverActive &&
         !isCompletedNow,
     );
-    // At the final committed Step there is no next turn to trigger, but the
-    // learner still expects Auto-play to walk through the whole last script.
-    // Keep the same timed page progression (or real TTS pages) and stop after
-    // the final page instead of clearing the countdown immediately.
     const shouldPlayFinalNarration = Boolean(
       autoAdvanceStep &&
         !autoCompleteSteps &&
@@ -208,10 +193,35 @@ export const StepAutoController: React.FC = () => {
         !handoverActive &&
         isCompletedNow,
     );
+    const plan = planAutoNarration({
+      eligible: true,
+      shouldSpeak,
+      shouldAutoAdvance,
+      shouldPlayFinal: shouldPlayFinalNarration,
+      isSpeaking: isTtsSpeaking,
+      handledCurrent: lastHandledKeyRef.current === stepKey,
+      completionMatches: lastSpeechCompletion?.source === narrationSource,
+      completionOutcome: lastSpeechCompletion?.outcome ?? null,
+    });
 
-    if (!shouldSpeak && !shouldAutoAdvance && !shouldPlayFinalNarration) {
+    if (plan === 'idle') {
       setAutoAdvanceCountdownSec(null);
       useAcademyStore.getState().setAutoAdvanceNarrationPage(null);
+      return;
+    }
+    if (plan === 'speak') {
+      lastHandledKeyRef.current = stepKey;
+      // The run owns its own cancellation generation and writes its completion
+      // record in finally. This effect only launches it, once per Step.
+      void speakNarration(narrationBeats).catch(() => undefined);
+      return;
+    }
+    if (plan === 'wait') {
+      // Adopt a manual playback already in progress for this Step. Its store
+      // completion record will drive the next decision; never launch a second
+      // narration when this render first observes it.
+      if (shouldSpeak) lastHandledKeyRef.current = stepKey;
+      setAutoAdvanceCountdownSec(null);
       return;
     }
 
@@ -227,6 +237,8 @@ export const StepAutoController: React.FC = () => {
         !st.stepMode ||
         st.isRunning ||
         st.isThinking ||
+        st.isTtsSpeaking ||
+        st.activeStepIndex !== activeStepIndex ||
         st.autoCompleteSteps ||
         st.handoverActive ||
         st.pendingQuestion ||
@@ -236,7 +248,6 @@ export const StepAutoController: React.FC = () => {
       ) {
         return;
       }
-      // Slide 备课阶段 / 尚未开始讲解时绝不自动推进。
       const liveStage = getActiveStage(st.doc, st.activeSessionId);
       if (liveStage === 'slide') {
         const liveReadiness = slideReadiness(st.doc);
@@ -258,14 +269,10 @@ export const StepAutoController: React.FC = () => {
     };
 
     const startTextCountdown = (totalMs: number, syncVisiblePages = true) => {
-      if (cancelled || (!shouldAutoAdvance && !shouldPlayFinalNarration)) return;
+      if (cancelled) return;
       if (!syncVisiblePages) {
         useAcademyStore.getState().setAutoAdvanceNarrationPage(null);
       }
-      // Voice-off auto-play (and TTS-unavailable fallback) advances by the same
-      // reading-time estimate as the Step countdown. Turn the displayed script
-      // pages along that timeline using identical raw pages/segmentation;
-      // actual TTS playback, when available, remains authoritative instead.
       const read = useAcademyStore.getState().narrationRead;
       const pageTexts =
         read?.ready && read.source === narrationSource
@@ -312,41 +319,13 @@ export const StepAutoController: React.FC = () => {
       }, totalMs);
     };
 
-    const run = async () => {
-      if (shouldSpeak && lastHandledKeyRef.current !== stepKey) {
-        lastHandledKeyRef.current = stepKey;
-        const wasPendingFinal = Boolean(useAcademyStore.getState().lessonNarrationPending);
-        let playedNaturally = false;
-        try {
-          playedNaturally = await speakNarration(narrationBeats);
-        } finally {
-          const afterSpeech = useAcademyStore.getState();
-          if (wasPendingFinal && afterSpeech.lessonNarrationPending) {
-            useAcademyStore.setState({ lessonNarrationPending: false });
-            if (!cancelled) afterSpeech.showToast('本节讲解已完成 ✓');
-          }
-        }
-        if (cancelled) return;
-        if (shouldAutoAdvance || shouldPlayFinalNarration) {
-          if (playedNaturally) {
-            // Real TTS walked the real pages. At a non-final Step take a brief
-            // breathing pause then advance; at the final Step simply finish.
-            if (shouldAutoAdvance) startTextCountdown(1200, false);
-          } else {
-            // TTS failed/unavailable -> gracefully fall back to timed visible
-            // page turns; final Step completes pages without triggering a turn.
-            startTextCountdown(estimateNarrationMs(plainNarration));
-          }
-        }
-        return;
-      }
-
-      if (shouldAutoAdvance || shouldPlayFinalNarration) {
-        startTextCountdown(estimateNarrationMs(plainNarration));
-      }
-    };
-
-    void run();
+    if (plan === 'pause-then-advance') {
+      // All clips have ended naturally; keep the last page visible for a short
+      // breath and let the user see it before asking for / moving to the next Step.
+      startTextCountdown(1200, false);
+    } else if (plan === 'timed-advance' || plan === 'timed-final') {
+      startTextCountdown(estimateNarrationMs(plainNarration));
+    }
 
     return () => {
       cancelled = true;
@@ -375,6 +354,8 @@ export const StepAutoController: React.FC = () => {
     autoCompleteSteps,
     slideAutoAdvanceAllowed,
     activeSessionIsBranch,
+    isTtsSpeaking,
+    lastSpeechCompletion,
     speakNarration,
     setAutoAdvanceCountdownSec,
   ]);

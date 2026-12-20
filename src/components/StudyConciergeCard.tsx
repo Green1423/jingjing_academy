@@ -152,7 +152,7 @@ export const StudyConciergeCard: React.FC<StudyConciergeCardProps> = ({ onSelect
                   </span>
                   {isCsRunning && (
                     <span
-                      className="w-1.5 h-1.5 rounded-full bg-[var(--md-sys-color-mastery)] animate-pulse shrink-0"
+                      className="w-1.5 h-1.5 rounded-full bg-[var(--md-sys-color-mastery)] jj-live-pulse shrink-0"
                       title="正在后台运行中"
                     />
                   )}

@@ -78,11 +78,16 @@ impl AcademyRuntime {
             imported.push(src);
         }
         // If importing into the currently loaded notebook, append & save immediately
-        let mut doc = self.document.write().await;
-        if doc.id == notebook_id {
-            doc.sources.extend(imported.clone());
-            doc.revision += 1;
-            let _ = self.vault.save_notebook(&doc);
+        let _serial = self.save_gate.lock().await;
+        let mut live = self.document.write().await;
+        if live.id == notebook_id {
+            let mut next = live.clone();
+            next.sources.extend(imported.clone());
+            next.revision += 1;
+            self.persist_vault_snapshot(next.clone())
+                .await
+                .map_err(|error| format!("保存导入资料失败：{error}"))?;
+            *live = next;
         }
         Ok(imported)
     }
@@ -101,11 +106,16 @@ impl AcademyRuntime {
             .vault
             .save_uploaded_base64(notebook_id, file_name, mime_type.as_deref(), &bytes_base64)
             .map_err(|e| e.to_string())?;
-        let mut doc = self.document.write().await;
-        if doc.id == notebook_id {
-            doc.sources.insert(0, src.clone());
-            doc.revision += 1;
-            let _ = self.vault.save_notebook(&doc);
+        let _serial = self.save_gate.lock().await;
+        let mut live = self.document.write().await;
+        if live.id == notebook_id {
+            let mut next = live.clone();
+            next.sources.insert(0, src.clone());
+            next.revision += 1;
+            self.persist_vault_snapshot(next.clone())
+                .await
+                .map_err(|error| format!("保存上传资料失败：{error}"))?;
+            *live = next;
         }
         Ok(src)
     }

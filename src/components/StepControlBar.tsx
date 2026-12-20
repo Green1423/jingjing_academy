@@ -507,7 +507,7 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
                   title="语音讲解收尾中…"
                   className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--md-sys-color-primary)]/40 bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]"
                 >
-                  <Volume2 className="w-4 h-4 animate-pulse" />
+                  <Volume2 className="w-4 h-4 jj-live-pulse" />
                   <span className="sr-only">语音讲解收尾中…</span>
                 </span>
               ) : (
@@ -586,7 +586,7 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
             }`}
           >
             {speechConfig.autoReadStepBubble ? (
-              <Volume2 className={`w-4 h-4 ${isTtsSpeaking ? 'animate-pulse text-[var(--md-sys-color-primary)]' : ''}`} />
+              <Volume2 className={`w-4 h-4 ${isTtsSpeaking ? 'jj-live-pulse text-[var(--md-sys-color-primary)]' : ''}`} />
             ) : (
               <VolumeX className="w-4 h-4" />
             )}
@@ -642,7 +642,7 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
               }`}
             >
               {autoCompleteSteps ? (
-                <Square className={`w-4 h-4 fill-current ${isRunning ? 'animate-pulse' : ''}`} />
+                <Square className={`w-4 h-4 fill-current ${isRunning ? 'jj-live-pulse' : ''}`} />
               ) : (
                 <FastForward className="w-4 h-4" />
               )}

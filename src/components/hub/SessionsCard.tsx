@@ -106,7 +106,7 @@ export function SessionsCard({
                       <div className="flex items-center gap-1.5 min-w-0">
                         {isBgRunning && (
                           <span
-                            className="w-2 h-2 rounded-full bg-[var(--md-sys-color-mastery)] animate-pulse shrink-0"
+                            className="w-2 h-2 rounded-full bg-[var(--md-sys-color-mastery)] jj-live-pulse shrink-0"
                             title="正在后台运行中"
                           />
                         )}
@@ -152,7 +152,7 @@ export function SessionsCard({
                   <div className="flex items-center gap-1.5 flex-wrap">
                     {isBgRunning && (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--md-sys-color-mastery-container)] text-[var(--md-sys-color-mastery)] font-medium">
-                        <span className="w-1.5 h-1.5 rounded-full bg-[var(--md-sys-color-mastery)] animate-pulse" />
+                        <span className="w-1.5 h-1.5 rounded-full bg-[var(--md-sys-color-mastery)] jj-live-pulse" />
                         <span>后台进行中</span>
                       </span>
                     )}

@@ -11,11 +11,20 @@ pub use models::*;
 pub use samples::build_sample_transformer_notebook;
 
 use std::path::{Path, PathBuf};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 use uuid::Uuid;
 
 #[derive(Clone)]
 pub struct VaultStore {
     root: PathBuf,
+    /// Fingerprints of card Markdown files already atomically written by this
+    /// process. Clones (runtime workers) share the cache so unchanged cards are
+    /// not rewritten for every one-character document edit.
+    written_markdown: Arc<Mutex<HashMap<PathBuf, (u64, usize)>>>,
+    /// Last written notebook-index fingerprint and its write time (10s throttle).
+    index_snapshot: Arc<Mutex<Option<(String, Instant)>>>,
 }
 
 impl VaultStore {
@@ -27,7 +36,11 @@ impl VaultStore {
                 format!("create vault notebooks dir {}: {e}", notebooks_dir.display()),
             ))
         })?;
-        let store = Self { root };
+        let store = Self {
+            root,
+            written_markdown: Arc::new(Mutex::new(HashMap::new())),
+            index_snapshot: Arc::new(Mutex::new(None)),
+        };
         store.seed_bundled_teaching_skills()?;
         Ok(store)
     }
@@ -380,6 +393,36 @@ mod tests {
         assert!(tmp
             .join("notebooks/nb-ai-transformer/cards/card-note-attn.md")
             .exists());
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[test]
+    fn notebook_save_skips_unchanged_markdown_and_throttles_index() {
+        let tmp = std::env::temp_dir().join(format!("jj_vault_dirty_{}", Uuid::new_v4()));
+        let store = VaultStore::new(tmp.clone()).unwrap();
+        let mut sample = build_sample_transformer_notebook();
+        store.save_notebook(&sample).unwrap();
+        assert!(store.written_markdown.lock().unwrap().len() >= sample.cards.len());
+        let first_path = tmp.join("notebooks").join(&sample.id).join("cards/card-note-attn.md");
+        let other_path = tmp.join("notebooks").join(&sample.id).join("cards/card-clip-paper.md");
+        let first_mtime = std::fs::metadata(&first_path).unwrap().modified().unwrap();
+        let other_mtime = std::fs::metadata(&other_path).unwrap().modified().unwrap();
+        let index_path = tmp.join("notebooks.json");
+        let first_index = std::fs::read_to_string(&index_path).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(30));
+
+        store.save_notebook(&sample).unwrap();
+        assert_eq!(std::fs::metadata(&first_path).unwrap().modified().unwrap(), first_mtime);
+        assert_eq!(std::fs::read_to_string(&index_path).unwrap(), first_index);
+
+        sample.title = "改名单卡编辑".into();
+        sample.cards[0].markdown.push_str("\\n只改这一张卡");
+        store.save_notebook(&sample).unwrap();
+        assert!(std::fs::read_to_string(&first_path).unwrap().contains("只改这一张卡"));
+        assert_eq!(std::fs::metadata(&other_path).unwrap().modified().unwrap(), other_mtime);
+        assert!(std::fs::read_to_string(&index_path).unwrap().contains("改名单卡编辑"));
+        let canvas = std::fs::read_to_string(tmp.join("notebooks").join(&sample.id).join("canvas.json")).unwrap();
+        assert!(!canvas.contains("\\n  \\\"id\\\""), "canvas must be compact, not pretty-indented");
         let _ = std::fs::remove_dir_all(tmp);
     }
 

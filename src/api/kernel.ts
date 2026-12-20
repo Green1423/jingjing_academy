@@ -385,7 +385,9 @@ const documentSaveQueue = createLatestSaveQueue<CanvasDocument>({
   write: (document) => invoke<void>('save_document', { document }),
   // Coalesce edits made in the same few frames; a failed write is surfaced
   // through the registered UI listener instead of being silently swallowed.
-  delayMs: 40,
+  // Coalesce rapid typing/slider drags while navigation and background/close
+  // paths flush explicitly. This cuts repeated whole-document flash writes.
+  delayMs: 200,
   // Filesystem writes are idempotent (whole snapshot). Retry transient I/O
   // failures with backoff; only the final failure reaches the UI listener.
   maxRetries: 2,

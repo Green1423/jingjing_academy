@@ -365,7 +365,7 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind; hall?: boolean }> = 
                 key={item.id}
                 data-ctx-msg-id={item.id}
                 data-ctx-msg-text={item.text}
-                className={`space-y-2.5 ${freshMessageIds.has(item.id) ? 'animate-jj-text-in' : ''}`}
+                className={`space-y-2.5 ${freshMessageIds.has(item.id) ? 'animate-jj-text-in' : 'jj-deferred-item'}`}
               >
                 {displayEntries.map((entry, entryIdx) => {
                   if (entry.kind === 'reasoning') {
@@ -389,7 +389,7 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind; hall?: boolean }> = 
                         >
                           {activeThinking ? (
                             <>
-                              <span className="w-1.5 h-1.5 rounded-full bg-[var(--md-sys-color-primary)] animate-pulse" />
+                              <span className="w-1.5 h-1.5 rounded-full bg-[var(--md-sys-color-primary)] jj-live-pulse" />
                               <span>思考中...</span>
                             </>
                           ) : (
@@ -436,7 +436,7 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind; hall?: boolean }> = 
                         entry.isError
                           ? 'bg-[var(--md-sys-color-error-container)] border-[var(--md-sys-color-error)]/30 text-[var(--md-sys-color-error)]'
                           : 'bg-[var(--md-sys-color-surface-container-low)] border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-on-surface-variant)]'
-                      } ${entry.pending ? 'animate-pulse' : ''}`}
+                      } ${entry.pending ? 'jj-live-pulse' : ''}`}
                     >
                       <Wrench className="w-3.5 h-3.5 shrink-0 text-[var(--md-sys-color-primary)]" />
                       <span className="font-mono text-jj-11 text-[var(--md-sys-color-primary)]">

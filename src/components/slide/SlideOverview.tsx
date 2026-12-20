@@ -78,7 +78,7 @@ export const SlideOverview: React.FC<SlideOverviewProps> = ({
                       b.content.kind === 'callout'
                         ? 'bg-[var(--md-sys-color-tertiary)]/35 border-[var(--md-sys-color-tertiary)]/40'
                         : b.content.kind === 'table'
-                          ? 'bg-blue-400/25 border-blue-500/35'
+                          ? 'bg-[var(--md-sys-color-primary)]/25 border-[var(--md-sys-color-primary)]/35'
                           : b.content.kind === 'image'
                             ? 'bg-[var(--md-sys-color-mastery)]/25 border-[var(--md-sys-color-mastery)]/35'
                             : slideTheme === 'dark'

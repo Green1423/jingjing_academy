@@ -106,7 +106,7 @@ impl VaultStore {
 
         for card in &doc.cards {
             let md_path = cards_dir.join(format!("{}.md", safe_file_stem(&card.id)));
-            atomic_write(&md_path, card.markdown.as_bytes())?;
+            self.write_markdown_if_changed(&md_path, card.markdown.as_bytes())?;
         }
 
         for sess in &doc.sessions {
@@ -118,13 +118,15 @@ impl VaultStore {
                 std::fs::create_dir_all(&sess_cards_dir)?;
                 for card in &stage.cards {
                     let md_path = sess_cards_dir.join(format!("{}.md", safe_file_stem(&card.id)));
-                    atomic_write(&md_path, card.markdown.as_bytes())?;
+                    self.write_markdown_if_changed(&md_path, card.markdown.as_bytes())?;
                 }
             }
         }
 
         let canvas_path = dir.join("canvas.json");
-        atomic_write(&canvas_path, serde_json::to_string_pretty(doc)?.as_bytes())?;
+        // Compact bytes are valid for every reader and avoid indentation CPU
+        // and 25–40% extra flash writes on Android.
+        atomic_write(&canvas_path, &serde_json::to_vec(doc)?)?;
 
         let mut list = self.list_notebooks()?;
         if let Some(meta) = list.iter_mut().find(|n| n.id == doc.id) {
@@ -138,8 +140,59 @@ impl VaultStore {
                 updated_at: Utc::now(),
             });
         }
-        self.save_index(&list)?;
+        let fingerprint = list
+            .iter()
+            .map(|meta| format!("{}\0{}\0{}\0", meta.id, meta.title, meta.icon))
+            .collect::<String>();
+        let now = std::time::Instant::now();
+        let should_write = {
+            let snapshot = self
+                .index_snapshot
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            !matches!(snapshot.as_ref(), Some((previous, at))
+                if previous == &fingerprint && now.duration_since(*at) < std::time::Duration::from_secs(10))
+        };
+        if should_write {
+            // Set updated_at only when the index is actually committed, so
+            // throttled saves cannot make memory claim a timestamp not on disk.
+            if let Some(meta) = list.iter_mut().find(|n| n.id == doc.id) {
+                meta.updated_at = Utc::now();
+            }
+            self.save_index(&list)?;
+            *self
+                .index_snapshot
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+                Some((fingerprint, now));
+        }
         Ok(())
+    }
+
+    fn write_markdown_if_changed(&self, path: &std::path::Path, bytes: &[u8]) -> Result<bool, VaultError> {
+        // FNV-1a 64-bit with length: used only as a dirty check for content we
+        // wrote ourselves, never for security or identity.
+        let mut hash = 0xcbf29ce484222325u64;
+        for byte in bytes {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+        let fingerprint = (hash, bytes.len());
+        {
+            let cache = self
+                .written_markdown
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if cache.get(path) == Some(&fingerprint) && path.is_file() {
+                return Ok(false);
+            }
+        }
+        atomic_write(path, bytes)?;
+        self.written_markdown
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(path.to_path_buf(), fingerprint);
+        Ok(true)
     }
 
     pub fn delete_notebook(&self, id: &str) -> Result<(), VaultError> {

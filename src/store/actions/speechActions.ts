@@ -21,6 +21,7 @@ import * as api from '@/api/kernel';
 import type { AcademyStore, NarrationReadPage, NarrationReadState } from '../types';
 import type { NarrationBeat } from '@/types/models';
 import type { StoreActionContext } from '../actionContext';
+import type { SpeechOutcome } from '@/utils/narrationAutoPlay';
 
 /** Incremented on every new utterance/stop so stale chunk loops end silently. */
 let speechRunGeneration = 0;
@@ -81,7 +82,10 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
   },
 
   stopSpeaking: () => {
+    const wasSpeaking = get().isTtsSpeaking;
+    const interruptedSource = get().ttsPlayback?.source ?? get().narrationRead?.source ?? null;
     speechRunGeneration += 1;
+    const runId = speechRunGeneration;
     stopActiveAudio();
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
@@ -91,6 +95,16 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
       isTtsSpeaking: false,
       lessonNarrationPending: false,
       ttsPlayback: playback ? { ...playback, active: false } : null,
+      ...(wasSpeaking && interruptedSource
+        ? {
+            lastSpeechCompletion: {
+              runId,
+              source: interruptedSource,
+              outcome: 'cancelled' as const,
+              finishedAt: Date.now(),
+            },
+          }
+        : {}),
     });
   },
 
@@ -357,7 +371,8 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
     if (!source) return false;
     const runId = ++speechRunGeneration;
     const isCurrent = () => runId === speechRunGeneration;
-    set({ isTtsSpeaking: true });
+    set({ isTtsSpeaking: true, lastSpeechCompletion: null });
+    let outcome: SpeechOutcome = 'failed';
     let prepared: NarrationReadState | null = null;
     try {
       let timeoutHandle: number | undefined;
@@ -374,20 +389,31 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
       }
     } catch (error) {
       if (isCurrent()) {
+        outcome = 'failed';
         set({ isTtsSpeaking: false, ttsPlayback: null });
         get().showToast(withRetryHint(`读稿准备失败，未开始朗读：${String(error)}`));
         get().offerRetry('重试语音朗读（TTS）', async () => {
           await get().speakNarration(normalized);
         });
+      } else {
+        outcome = 'cancelled';
       }
       return false;
     }
-    if (!isCurrent() || !prepared) return false;
+    if (!isCurrent()) {
+      outcome = 'cancelled';
+      return false;
+    }
+    if (!prepared) {
+      outcome = 'failed';
+      return false;
+    }
     const pages = prepared.pages;
     const speechPages =
       prepared.speechPages?.length === pages.length ? prepared.speechPages : pages;
     if (pages.length === 0 || speechPages.length === 0) {
       if (isCurrent()) set({ isTtsSpeaking: false, ttsPlayback: null });
+      outcome = isCurrent() ? 'failed' : 'cancelled';
       return false;
     }
     const segments = speechPages.map((page) => page.text);
@@ -462,12 +488,20 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
           !('speechSynthesis' in window) ||
           typeof SpeechSynthesisUtterance === 'undefined')
       ) {
+        outcome = 'failed';
         get().showToast('当前设备 WebView 不支持系统朗读，请在设置中选择网络 TTS');
         return false;
       }
-      if (useSystemVoice) return await speakSystemPages(firstSegment);
+      if (useSystemVoice) {
+        const completed = await speakSystemPages(firstSegment);
+        outcome = completed ? 'completed' : isCurrent() ? 'failed' : 'cancelled';
+        return completed;
+      }
       for (let index = firstSegment; index < segments.length; index += 1) {
-        if (!isCurrent()) return false;
+        if (!isCurrent()) {
+          outcome = 'cancelled';
+          return false;
+        }
         try {
           // Start the current clip and generate just the next one ahead in the
           // background while the current clip downloads/plays. The anchor and
@@ -476,13 +510,19 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
           const clipPromise = requestClip(index);
           if (index + 1 < segments.length) requestClip(index + 1);
           const res = await clipPromise;
-          if (!isCurrent()) return false;
+          if (!isCurrent()) {
+            outcome = 'cancelled';
+            return false;
+          }
           void api
             .getSpeechCacheStats()
             .then((stats) => set({ speechCacheStats: stats }))
             .catch(() => undefined);
           const played = await playBase64Audio(res.audioBase64, res.mimeType);
-          if (!isCurrent()) return false;
+          if (!isCurrent()) {
+            outcome = 'cancelled';
+            return false;
+          }
           if (!played) {
             get().showToast(withRetryHint(`TTS 音频播放失败（${res.provider}），当前段回退系统朗读`));
             offerTtsRetry();
@@ -490,10 +530,14 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
             if (!fallbackPlayed && isCurrent()) {
               get().showToast('音频播放失败，且当前设备 WebView 不支持系统朗读；请检查网络后重试');
             }
+            outcome = fallbackPlayed ? 'completed' : isCurrent() ? 'failed' : 'cancelled';
             return fallbackPlayed;
           }
         } catch (e) {
-          if (!isCurrent()) return false;
+          if (!isCurrent()) {
+            outcome = 'cancelled';
+            return false;
+          }
           get().showToast(withRetryHint(`TTS API 回退本地朗读：${String(e)}`));
           offerTtsRetry();
           // Try the system voice for the remaining segments (and let the user
@@ -502,16 +546,24 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
           if (!fallbackPlayed && isCurrent()) {
             get().showToast('TTS 合成失败，且当前设备 WebView 不支持系统朗读；请检查网络后重试');
           }
+          outcome = fallbackPlayed ? 'completed' : isCurrent() ? 'failed' : 'cancelled';
           return fallbackPlayed;
         }
       }
-      return isCurrent();
+      outcome = isCurrent() ? 'completed' : 'cancelled';
+      return outcome === 'completed';
     } finally {
       if (isCurrent()) {
         const playback = get().ttsPlayback;
         set({
           isTtsSpeaking: false,
           ttsPlayback: playback ? { ...playback, active: false } : null,
+          lastSpeechCompletion: {
+            runId,
+            source,
+            outcome,
+            finishedAt: Date.now(),
+          },
         });
       }
     }

@@ -29,7 +29,12 @@ const KATEX_MACROS: Record<string, string> = {
 export function renderKatex(expr: string, displayMode: boolean, fallback: string): string {
   const cacheKey = `${displayMode ? 'D' : 'I'}:${expr.trim()}`;
   const cached = KATEX_CACHE.get(cacheKey);
-  if (cached !== undefined) return cached;
+  if (cached !== undefined) {
+    // Touch on hit so hot formulas survive streaming churn (true LRU, not FIFO).
+    KATEX_CACHE.delete(cacheKey);
+    KATEX_CACHE.set(cacheKey, cached);
+    return cached;
+  }
   try {
     const rendered = katex.renderToString(expr.trim(), {
       displayMode,
@@ -108,7 +113,26 @@ const InlineMathComponent: React.FC<InlineMathProps> = ({ text, className = '' }
 InlineMathComponent.displayName = 'InlineMath';
 export const InlineMath = React.memo(InlineMathComponent);
 
+const INLINE_CACHE_LIMIT = 1024;
+const INLINE_CACHE = new Map<string, string>();
+
 function renderInline(line: string): string {
+  const cached = INLINE_CACHE.get(line);
+  if (cached !== undefined) {
+    INLINE_CACHE.delete(line);
+    INLINE_CACHE.set(line, cached);
+    return cached;
+  }
+  const rendered = renderInlineUncached(line);
+  if (INLINE_CACHE.size >= INLINE_CACHE_LIMIT) {
+    const oldest = INLINE_CACHE.keys().next().value;
+    if (oldest !== undefined) INLINE_CACHE.delete(oldest);
+  }
+  INLINE_CACHE.set(line, rendered);
+  return rendered;
+}
+
+function renderInlineUncached(line: string): string {
   const tokens: string[] = [];
   const pushToken = (html: string): string => {
     const idx = tokens.length;

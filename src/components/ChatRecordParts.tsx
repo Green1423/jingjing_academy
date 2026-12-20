@@ -25,7 +25,7 @@ export const ChatReasoningBlock: React.FC<{
       {open ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
       {active ? (
         <>
-          <span className="w-1.5 h-1.5 rounded-full bg-[var(--md-sys-color-primary)] animate-pulse" />
+          <span className="w-1.5 h-1.5 rounded-full bg-[var(--md-sys-color-primary)] jj-live-pulse" />
           <span>思考中... ({text.length} 字)</span>
         </>
       ) : (
@@ -54,7 +54,7 @@ export const ChatToolRow: React.FC<{
       isError
         ? 'bg-[var(--md-sys-color-error-container)] border-[var(--md-sys-color-error)]/30 text-[var(--md-sys-color-error)]'
         : 'bg-[var(--md-sys-color-surface-container)] border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-on-surface-variant)]'
-    } ${pending ? 'animate-pulse' : ''}`}
+    } ${pending ? 'jj-live-pulse' : ''}`}
   >
     <Wrench className="w-3.5 h-3.5 shrink-0 text-[var(--md-sys-color-primary)]" />
     <span className="font-mono text-jj-11 text-[var(--md-sys-color-primary)]">{toolName}</span>
