@@ -1,6 +1,12 @@
-# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.20
+# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.21
 
 AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel + Material Design 3。支持笔记本/资料精读、自由画布、思维导图、数学画板（2D JSXGraph + 3D SVG）、Slide 分镜、闪卡、Step 单步讲解与小鲸鱼助教语音。
+
+## 2.1.0-beta.21：审计第十九轮——侧栏/抽屉/折叠区不再逐帧动画布局属性（2026-12-21）
+
+- **移除触发布局回流的过渡**：`.jj-sidebar`、`.jj-chat-drawer`、`.jj-drawer-desktop`、`.jj-math-sidebar`不再transition width/border-width；`.ui-collapse-grid`和`.jj-collapse-banner`不再transition grid-template-rows。抽屉/横幅保留opacity过渡，侧栏与折叠高度改为即时切换（少动画但避免每帧全页layout）。
+- **移除filter动画**：companionFocus仅保留transform过渡，不再动画filter；其余平移/透明度过渡保持不变。
+- **验证与交付**：前端**127/127**、tsc/build通过；Rust全工作区**224 passed / 0 failed / 2 ignored**、0 warning（本轮Rust未改，沿用beta.10全量复验）。Android beta.21最终APK（56,526,798字节，versionCode2102100）SHA-256 `643e6d4fd4342ef3e2a162bda1a900f98f9af737219fe34ca70a09d17139ae57` 已覆盖安装Pad407a2949（PID5823，保留数据），签名与CRC通过；生产包重开§8.3 3D Step，`.tmp/beta21-pad-3d-step.png`显示球面/公式标签/鲸鱼及“指重点”正常。未做真实FPS/layout回流量化，视觉动效改为更即时；ScriptProcessor、Base64音频拷贝仍未完成。详见[HANDOVER §107](./HANDOVER.md)。
 
 ## 2.1.0-beta.20：审计第十八轮——3D数学画板滚轮缩放仅在260ms静默后提交一次（2026-12-21）
 

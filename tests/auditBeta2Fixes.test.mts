@@ -5,6 +5,16 @@ import { normalizeScalarNotation } from '../src/utils/mathboard/scalarExpr.ts';
 
 const read = (relative: string) => fs.readFileSync(new URL(`../${relative}`, import.meta.url), 'utf8');
 
+test('audit round 19: sidebars and collapse regions do not animate layout properties or filter', () => {
+  const css = read('src/styles/index.css');
+  assert.doesNotMatch(css, /transition:\s*grid-template-rows/);
+  assert.doesNotMatch(css, /transition:\s*\r?\n?\s*width\s/);
+  assert.doesNotMatch(css, /border-(?:left|right)-width var\(--motion-jj-base\)/);
+  assert.doesNotMatch(css, /filter 180ms/);
+  assert.match(css, /\.jj-collapse-banner[^{]*\{[^}]*transition: opacity var\(--motion-jj-fast\) var\(--ease-jj-effects-fast\);/);
+  assert.doesNotMatch(css, /\.jj-math-sidebar\s*\{[^}]*transition:/);
+});
+
 test('audit round 18: 3D wheel paints transient picked view per frame but persists only when quiet', () => {
   const canvas = read('src/components/mathboard3d/MathBoard3DCanvas.tsx');
   const raf = canvas.slice(canvas.indexOf('rafRef.current = requestAnimationFrame(() => {'), canvas.indexOf('if (wheelTimerRef.current !== null)'));

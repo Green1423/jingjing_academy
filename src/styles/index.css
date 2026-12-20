@@ -746,7 +746,6 @@ textarea,
 .ui-collapse-grid {
   display: grid;
   grid-template-rows: 0fr;
-  transition: grid-template-rows var(--motion-jj-fast) var(--ease-jj-standard);
 }
 .ui-collapse-grid[data-open='true'] { grid-template-rows: 1fr; }
 .ui-collapse-grid > * { min-height: 0; overflow: hidden; }
@@ -761,9 +760,7 @@ textarea,
   width: 0;
   opacity: 0;
   overflow: hidden;
-  transition:
-    width var(--motion-jj-base) var(--ease-jj-standard),
-    opacity var(--motion-jj-fast) var(--ease-jj-standard);
+  transition: opacity var(--motion-jj-fast) var(--ease-jj-standard);
 }
 .jj-drawer-desktop[data-state='open'] { opacity: 1; }
 .jj-drawer-panel { transition: translate var(--motion-jj-base) var(--ease-jj-standard); }
@@ -793,9 +790,6 @@ textarea,
     --jj-sidebar-w: 260px;
     translate: 0 0;
     border-right-width: 0;
-    transition:
-      width var(--motion-jj-base) var(--ease-jj-standard),
-      border-right-width var(--motion-jj-base) var(--ease-jj-standard);
   }
   .jj-sidebar[data-state='open'] { width: var(--jj-sidebar-w); border-right-width: 1px; }
   .jj-sidebar[data-state='closed'] { width: 0; translate: 0 0; transition-duration: var(--motion-jj-fast); }
@@ -803,16 +797,13 @@ textarea,
     width: 0;
     translate: 0 0;
     border-left-width: 0;
-    transition:
-      width var(--motion-jj-base) var(--ease-jj-standard),
-      border-left-width var(--motion-jj-base) var(--ease-jj-standard);
   }
   .jj-chat-drawer[data-state='open'] { width: var(--jj-drawer-w); border-left-width: 1px; }
   .jj-chat-drawer[data-state='closed'] { width: 0; translate: 0 0; transition-duration: var(--motion-jj-fast); }
   .jj-chat-drawer > * { width: var(--jj-drawer-w); min-width: var(--jj-drawer-w); }
 }
 .react-flow__node-companionFocus {
-  transition: transform var(--motion-jj-slow) var(--ease-jj-decel), filter 180ms ease;
+  transition: transform var(--motion-jj-slow) var(--ease-jj-decel);
 }
 ::view-transition-old(root),
 ::view-transition-new(root) {
@@ -825,7 +816,6 @@ textarea,
 .jj-thinking-dot:nth-child(3) { animation-delay: 240ms; }
 .jj-slide-companion { transition: translate var(--motion-jj-slow) var(--ease-jj-decel); }
 .jj-math-companion { transition: translate var(--motion-jj-slow) var(--ease-jj-decel); }
-.jj-math-sidebar { transition: width var(--motion-jj-base) var(--ease-jj-decel); }
 .jj-present-overlay[data-state='open'] { animation: jjFadeIn 200ms var(--ease-jj-out) both; }
 .jj-present-overlay[data-state='closed'] { animation: jjFadeOut 140ms var(--ease-jj-accel) both; pointer-events: none; }
 .jj-present-overlay[data-state='open'] > div:nth-of-type(2) { animation: jjZoomIn 200ms var(--ease-jj-out) both; }
@@ -884,7 +874,7 @@ textarea,
 .jj-spotlight[data-state='closed'] { animation: jjFadeOut 200ms var(--ease-jj-accel) both; }
 .jj-toast[data-state='open'] { animation: uiPopIn 200ms var(--ease-jj-out) both; }
 .jj-toast[data-state='closed'] { animation: uiPopOut 140ms var(--ease-jj-accel) both; }
-.jj-collapse-banner { display: grid; grid-template-rows: 0fr; opacity: 0; overflow: hidden; transition: grid-template-rows var(--motion-jj-base) var(--ease-jj-out), opacity var(--motion-jj-fast) var(--ease-jj-effects-fast); }
+.jj-collapse-banner { display: grid; grid-template-rows: 0fr; opacity: 0; overflow: hidden; transition: opacity var(--motion-jj-fast) var(--ease-jj-effects-fast); }
 .jj-collapse-banner > * { min-height: 0; }
 .jj-collapse-banner[data-state='open'] { grid-template-rows: 1fr; opacity: 1; }
 .jj-collapse-banner[data-state='closed'] { grid-template-rows: 0fr; opacity: 0; }

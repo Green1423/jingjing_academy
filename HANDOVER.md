@@ -1,6 +1,6 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：**2.1.0-beta.20**（Android versionCode 2102000；最新 §106：审计第十八轮3D滚轮260ms静默后单次提交；§105：预取450ms静默防抖）
+> 当前版本：**2.1.0-beta.21**（Android versionCode 2102100；最新 §107：审计第十九轮移除width/grid-template-rows/filter过渡；§106：3D滚轮静默单次提交）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
@@ -42,6 +42,15 @@
 
 - 产物核验：Windows x64/ARM64 `鲸鲸大学堂.exe` ProductVersion 均 `2.0.0-rc2`，Python `zipfile.testzip()` 通过；Linux amd64/arm64 DEB `dpkg-deb -f` Version/Architecture 正确，RPM `Version: 2.0.0~rc2`；Android `aapt2` `versionName=2.0.0-rc2` / `versionCode=2002002` / arm64-v8a，最终 APK 的 `.so` 含 DoH 回退实现。最终无调试 rc2 APK 已覆盖安装 Pad 407a2949 并冷启动，MainActivity 源码 `WebView/Debugging` 命中 0，WebView 调试 socket=0，Gboard 默认。真实音频播放测试在同源码临时调试包上进行，随后重新安装最终无调试包；最终包未重复人工点击播放（同一 .so 实现已实测）。Windows/Linux 仅构建+元数据/完整性校验，未实机启动。人工听审未做，只验证了真实合成音频被连续播放与时长/位置/缓存变化。
 
+
+## 107. 2.1.0-beta.21：审计第十九轮（2026-12-21）
+- **Item25 CSS子项**：index.css移除jj-sidebar/jj-chat-drawer/jj-drawer-desktop width、border-width过渡，移除jj-math-sidebar width过渡；ui-collapse-grid/jj-collapse-banner移除grid-template-rows过渡（banner保留opacity）；companionFocus只保留transform过渡移除filter180ms。新增静态回归，tsc/test127通过。
+- **未完成**：视觉行为改变为更快/少动画，未实际量FPS或layout时间；ScriptProcessor与playBase64Audio拷贝、托管音频、移动端其他项仍后续，goal active。最终/Pad/APK见§107.1。
+
+### 107.1 beta.21 Android实装与鲸鱼回归
+- `release/鲸鲸大学堂_2.1.0-beta.21_arm64.apk`：56,526,798字节，SHA-256 `643e6d4fd4342ef3e2a162bda1a900f98f9af737219fe34ca70a09d17139ae57`，apksigner、ZIP CRC通过；覆盖安装407a2949成功，versionName2.1.0-beta.21/versionCode2102100，PID5823保留数据。
+- 生产包重开旧§8.3主线3D Step：`.tmp/beta21-pad-3d-step.png`球面、公式标签、球面右侧鲸鱼娘及“指重点”正常可见。未对开关侧栏/折叠区的帧时间或实际动画主观观感做采样，仅静态CSS回归与3D功能画面验证。
+- 自动测试：前端127/127、tsc/build通过；本轮Rust业务未改，沿用beta.10全工作区224 passed /0 failed /2 ignored、0 warning。其余五平台未重打；Item25仍partial，goal active。
 
 ## 106. 2.1.0-beta.20：审计第十八轮（2026-12-21）
 - **Item23存盘子项**：MathBoard3DCanvas wheel rAF仅applyOverride同zoom，不commitScene/不清pendingZoom；260ms timer到最后一次zoom再commitScene一次并applyOverride(null)，手势进行中不抢其override。静态回归test126/tsc通过。

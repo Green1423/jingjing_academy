@@ -1,7 +1,7 @@
 {
   "name": "jingjing-academy",
   "private": true,
-  "version": "2.1.0-beta.20",
+  "version": "2.1.0-beta.21",
   "type": "module",
   "description": "鲸鲸大学堂 — AI 深度融合学习软件（Tauri v2 + 纯 Rust Kernel + Material Design 3）",
   "scripts": {
