@@ -78,6 +78,14 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
   | 'compactNow'
 > => ({
   updateSpeechConfigPartial: async (patch) => {
+    if (
+      get().speechConfig.autoReadStepBubble &&
+      patch.autoReadStepBubble === false
+    ) {
+      // Turning automatic voice off is an explicit stop request: cancel the
+      // active clip/queue generation immediately, including pending synthesis.
+      get().stopSpeaking();
+    }
     const next = { ...get().speechConfig, ...patch };
     set({ speechConfig: next });
     await api.updateSpeechConfig(next);

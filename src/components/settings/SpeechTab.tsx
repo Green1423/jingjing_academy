@@ -296,7 +296,7 @@ export const SpeechTab: FC<SpeechTabProps> = ({
 
       <div className="space-y-2.5 pt-2 border-t border-[var(--md-sys-color-outline-variant)]">
         <div className="flex items-center justify-between">
-          <span className="text-xs">自动播放新讲稿语音（仅开关：不停止当前播报，也不阻止手动开始）</span>
+          <span className="text-xs">自动播放新讲稿语音（关闭时立即停止当前播报；仍可手动开始）</span>
           <Switch.Root
             checked={speechConfig.autoReadStepBubble}
             onCheckedChange={(checked) =>

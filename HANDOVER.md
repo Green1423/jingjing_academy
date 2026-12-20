@@ -1,6 +1,6 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：**2.1.0-alpha.3**（Android versionCode 2100003；最新 §84：仅导出本笔记本归属音频，导入恢复归属，移除128MiB整包/256MiB总量限制；§83无上限缓存；§82公式门控读稿）
+> 当前版本：**2.1.0-alpha.4**（Android versionCode 2100004；最新 §85：撤回所有Notebook ZIP导入大小/条目上限，仅归属音频导出、无缓存上限）；§84/83历史说明中关于剩余限制的描述已被§85取代
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
@@ -42,6 +42,13 @@
 
 - 产物核验：Windows x64/ARM64 `鲸鲸大学堂.exe` ProductVersion 均 `2.0.0-rc2`，Python `zipfile.testzip()` 通过；Linux amd64/arm64 DEB `dpkg-deb -f` Version/Architecture 正确，RPM `Version: 2.0.0~rc2`；Android `aapt2` `versionName=2.0.0-rc2` / `versionCode=2002002` / arm64-v8a，最终 APK 的 `.so` 含 DoH 回退实现。最终无调试 rc2 APK 已覆盖安装 Pad 407a2949 并冷启动，MainActivity 源码 `WebView/Debugging` 命中 0，WebView 调试 socket=0，Gboard 默认。真实音频播放测试在同源码临时调试包上进行，随后重新安装最终无调试包；最终包未重复人工点击播放（同一 .so 实现已实测）。Windows/Linux 仅构建+元数据/完整性校验，未实机启动。人工听审未做，只验证了真实合成音频被连续播放与时长/位置/缓存变化。
 
+
+## 85. 2.1.0-alpha.4：导入ZIP不再有任何应用层大小/数量上限（2026-12-20）
+
+- 用户报告alpha.3导入失败并明确“不要设这方面的任何上限”。alpha.3虽删128MiB压缩包/256MiB累计，但仍留64MiB单条与4096条，当前笔记本含79.6MB资料PDF与大音频缓存均可能被拒。没有取得用户尝试导入的ZIP原件；Pad Documents里找到的是Dec16旧格式非v3，不能当作本次失败样本。因此按确定残留护栏修复，不宣称已复现用户确切文件。
+- 删除 `MAX_BUNDLE_ENTRY_BYTES=64MiB`、`MAX_BUNDLE_ENTRIES=4096`、`MAX_CANVAS_JSON_BYTES=16MiB`、`read_bounded` 及limits参数；`read_zip_entry_bytes`、notes读取、附件/音频提取均完整`read_to_end`，不查entry.size、不take上限、不计条目数或累计量。取消任何应用层大小/数量限制，只保留格式v3、manifest、路径规范化/遍历防护、UTF-8、JSON与业务字段校验。
+- 安全边界：应用层不再防ZIP炸弹、超大内存/磁盘拒绝服务；整包、解压校验与展开均在`spawn_blocking`，但大包可显著占内存并在导入对象写入前无界等待。必须只导入可信备份。导出仍只带本笔记本归属音频、缓存仍无容量淘汰。
+- **语音关闭即停**：`updateSpeechConfigPartial` 从`autoReadStepBubble=true`切false先`get().stopSpeaking()`，取消audio/system speech和in-flight generation；不写`autoAdvanceStep`、不取消自动推进。`stopSpeaking`写cancelled完成，控制器在语音关闭的`timed-advance/timed-final`分支忽略该取消并继续按阅读时长计时，不立即前进。前端**82/82**（新增该边界回归）。\n- 回归：`notebook_transfer_tests::zip_entry_count_has_no_import_cap`用4097个空条目ZIP验证不再“条目过多”而是继续检查到缺少manifest；workspace check0 warning。版本**2.1.0-alpha.4**/Android **2100004**。前端tsc通过、测试**82/82**；Android clean构建exit0、crate-type已还原rlib，Pad407a2949 `install -r` Success；`versionName=2.1.0-alpha.4`/`versionCode=2100004`、release证书正确、debug socket0、PID889，保留原数据。最终Android产物 `release/鲸鲸大学堂_2.1.0-alpha.4_arm64.apk` **56,251,722B**，SHA-256 `abc02b2606468c2caa7c1e72e9e9576cdd477eb53b461ef53fbedc130f6ee779`；校验`SHA256SUMS-2.1.0-alpha.4.txt`。**本批只重建Android**，alpha.3其他五个平台包因不包含本批无上限/停语音修复已从release移除，不冒充alpha.4；需要时须另行构建。未人工完成大备份导入复测或Pad点按关语音录屏，证据为回归/构建/安装。
 
 ## 84. 2.1.0-alpha.3：按笔记本归属导出音频与移除整包/总量导入护栏（2026-12-20）
 

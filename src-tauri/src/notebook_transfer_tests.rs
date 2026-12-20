@@ -436,18 +436,13 @@
     }
 
     #[test]
-    fn bounded_reader_and_zip_entry_count_are_enforced() {
-        let exact = read_bounded(std::io::Cursor::new(vec![7u8; 16]), 16, "测试").unwrap();
-        assert_eq!(exact.len(), 16);
-        let err = read_bounded(std::io::Cursor::new(vec![7u8; 17]), 16, "测试").unwrap_err();
-        assert!(err.contains("超出大小限制"), "unexpected error: {err}");
-
+    fn zip_entry_count_has_no_import_cap() {
         let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
         let options = zip::write::SimpleFileOptions::default();
-        for index in 0..=MAX_BUNDLE_ENTRIES {
+        for index in 0..4097 {
             writer.start_file(format!("f{index}.txt"), options).unwrap();
         }
-        let too_many = writer.finish().unwrap().into_inner();
-        let err = notebook_document_from_zip(&too_many).unwrap_err();
-        assert!(err.contains("条目过多"), "unexpected error: {err}");
+        let many = writer.finish().unwrap().into_inner();
+        let err = notebook_document_from_zip(&many).unwrap_err();
+        assert!(!err.contains("条目过多") && err.contains("缺少条目：manifest.json"), "unexpected error: {err}");
     }

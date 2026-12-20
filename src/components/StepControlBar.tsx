@@ -567,13 +567,13 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
           <button
             type="button"
             onClick={() => {
-              // Auto-read is an eligibility switch for future narration, never a
-              // play/stop command for audio that is already speaking.
+              // Turning auto-read off stops the active narration immediately;
+              // turning it on releases the muted claim and starts this Step.
               void updateSpeechConfigPartial({ autoReadStepBubble: !speechConfig.autoReadStepBubble });
             }}
             title={
               speechConfig.autoReadStepBubble
-                ? '自动播放新讲稿：已开启 · 点击关闭（不会停止当前播放）'
+                ? '自动播放新讲稿：已开启 · 点击关闭并停止当前语音'
                 : '自动播放新讲稿：已关闭 · 仍可在讲稿栏手动开始播放语音'
             }
             aria-pressed={speechConfig.autoReadStepBubble}

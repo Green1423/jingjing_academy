@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import test from 'node:test';
 
 import { planAutoNarration, reconcileAutoReadHandledKey } from '../src/utils/narrationAutoPlay.ts';
@@ -114,6 +115,24 @@ test('voice-off auto-play uses the timed timeline and can still finish final pag
     planAutoNarration({ ...base, shouldSpeak: false }),
     'pause-then-advance',
   );
+});
+
+test('disabling auto-voice stops speech but keeps auto-advance on its reading-time path', () => {
+  // stopSpeaking records cancelled, but with voice now off the transition must
+  // neither advance immediately nor clear the user's auto-advance setting.
+  assert.equal(
+    planAutoNarration({
+      ...base,
+      shouldSpeak: false,
+      completionOutcome: 'cancelled',
+      completionMatches: true,
+    }),
+    'timed-advance',
+  );
+  const actions = fs.readFileSync(new URL('../src/store/actions/speechActions.ts', import.meta.url), 'utf8');
+  const stop = actions.slice(actions.indexOf('stopSpeaking: () =>'), actions.indexOf('persistNarrationTtsScripts:'));
+  assert.ok(!stop.includes('autoAdvanceStep'));
+  assert.ok(!stop.includes('setAutoAdvanceStep'));
 });
 
 test('ineligible views and switched-off final auto-play are idle', () => {

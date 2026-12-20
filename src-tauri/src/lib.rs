@@ -777,30 +777,9 @@ fn is_content_uri(output_path: &str) -> bool {
         .is_some_and(|scheme| scheme.eq_ignore_ascii_case("content://"))
 }
 
-// Structural limits only; whole-bundle compressed and extracted-total caps are
-// intentionally absent so complete cached audio libraries can be imported.
-const MAX_BUNDLE_ENTRY_BYTES: u64 = 64 * 1024 * 1024;
-const MAX_BUNDLE_ENTRIES: usize = 4096;
-const MAX_CANVAS_JSON_BYTES: u64 = 16 * 1024 * 1024;
-
-/// Read at most `limit` bytes without trusting a size hint from the input. The
-/// buffer starts empty and grows incrementally; reading up to `limit + 1`
-/// bytes detects an oversized input without allocating more than that bound.
-fn read_bounded<R: std::io::Read>(reader: R, limit: u64, what: &str) -> Result<Vec<u8>, String> {
-    use std::io::Read as _;
-    let mut buffer = Vec::new();
-    reader
-        .take(limit.saturating_add(1))
-        .read_to_end(&mut buffer)
-        .map_err(|e| format!("读取{what}失败：{e}"))?;
-    if buffer.len() as u64 > limit {
-        return Err(format!(
-            "{what}超出大小限制（最大 {} MB），已拒绝导入",
-            limit / (1024 * 1024)
-        ));
-    }
-    Ok(buffer)
-}
+// Notebook ZIP import has no compressed, per-entry, entry-count, JSON-document
+// or extracted-total caps. Only format/version, path safety and schema validity
+// are checked; operators accept the memory use of importing trusted backups.
 
 /// Read a user-picked notebook file from a regular filesystem path (desktop,
 /// and Android paths that are not document-provider URIs). No whole-bundle cap.
@@ -1517,22 +1496,21 @@ fn notebook_export_bundle_with_voice(
 fn read_zip_entry_bytes<R: std::io::Read + std::io::Seek>(
     archive: &mut zip::ZipArchive<R>,
     name: &str,
-    limit: u64,
 ) -> Result<Vec<u8>, String> {
-    let entry = archive
+    use std::io::Read as _;
+    let mut entry = archive
         .by_name(name)
         .map_err(|_| format!("新版笔记本 ZIP 缺少条目：{name}"))?;
-    if entry.size() > limit {
-        return Err(format!("{name} 超出大小限制，已拒绝导入"));
-    }
-    read_bounded(entry, limit, name)
+    let mut bytes = Vec::new();
+    entry.read_to_end(&mut bytes).map_err(|e| format!("读取{name}失败：{e}"))?;
+    Ok(bytes)
 }
 
 fn read_zip_entry_json<R: std::io::Read + std::io::Seek>(
     archive: &mut zip::ZipArchive<R>,
     name: &str,
 ) -> Result<serde_json::Value, String> {
-    let bytes = read_zip_entry_bytes(archive, name, MAX_CANVAS_JSON_BYTES)?;
+    let bytes = read_zip_entry_bytes(archive, name)?;
     serde_json::from_slice(&bytes).map_err(|e| format!("{name} 不是有效 JSON：{e}"))
 }
 
@@ -1579,7 +1557,7 @@ fn build_bundle_stage_data<R: std::io::Read + std::io::Seek>(
     if let Some(rows) = meta.get("notes").and_then(|v| v.as_array()) {
         for row in rows {
             let file = row.get("file").and_then(|v| v.as_str()).unwrap_or("");
-            let bytes = read_zip_entry_bytes(archive, file, MAX_BUNDLE_ENTRY_BYTES)?;
+            let bytes = read_zip_entry_bytes(archive, file)?;
             let markdown = String::from_utf8(bytes)
                 .map_err(|_| format!("笔记文件不是 UTF-8：{file}"))?;
             notes.push(serde_json::json!({
@@ -1621,12 +1599,6 @@ fn notebook_document_from_zip(bytes: &[u8]) -> Result<CanvasDocument, String> {
     let cursor = std::io::Cursor::new(bytes);
     let mut archive =
         zip::ZipArchive::new(cursor).map_err(|e| format!("不是有效的笔记本 ZIP：{e}"))?;
-    if archive.len() > MAX_BUNDLE_ENTRIES {
-        return Err(format!(
-            "笔记本 ZIP 条目过多（{} 个，最多 {MAX_BUNDLE_ENTRIES} 个），已拒绝导入",
-            archive.len()
-        ));
-    }
     let manifest = read_zip_entry_json(&mut archive, "manifest.json")?;
     if manifest.get("format").and_then(|v| v.as_str()) != Some(NOTEBOOK_BUNDLE_FORMAT) {
         return Err("不是鲸鲸大学堂新版笔记本导出文件（manifest.format 不匹配）".into());
@@ -1725,12 +1697,6 @@ fn extract_bundle_files(bytes: &[u8], workspace: &std::path::Path) -> Result<(),
     let cursor = std::io::Cursor::new(bytes);
     let mut archive =
         zip::ZipArchive::new(cursor).map_err(|e| format!("笔记本 ZIP 无法打开：{e}"))?;
-    if archive.len() > MAX_BUNDLE_ENTRIES {
-        return Err(format!(
-            "笔记本 ZIP 条目过多（{} 个，最多 {MAX_BUNDLE_ENTRIES} 个），已拒绝导入",
-            archive.len()
-        ));
-    }
     for index in 0..archive.len() {
         let mut entry = archive
             .by_index(index)
@@ -1749,19 +1715,10 @@ fn extract_bundle_files(bytes: &[u8], workspace: &std::path::Path) -> Result<(),
         let Some(relative) = normalized_bundle_entry(&relative_raw) else {
             return Err(format!("笔记本 ZIP 含有不安全的文件路径：{entry_name}"));
         };
-        let limit = MAX_BUNDLE_ENTRY_BYTES;
-        let too_large = || format!("笔记本 ZIP 单文件超出大小限制（最多 {} MB）", MAX_BUNDLE_ENTRY_BYTES / (1024 * 1024));
-        if entry.size() > limit {
-            return Err(too_large());
-        }
         let mut buffer = Vec::new();
-        (&mut entry)
-            .take(limit.saturating_add(1))
+        entry
             .read_to_end(&mut buffer)
             .map_err(|e| format!("解压笔记本附件失败：{e}"))?;
-        if buffer.len() as u64 > limit {
-            return Err(too_large());
-        }
         let destination = if voice {
             let name = relative
                 .file_name()

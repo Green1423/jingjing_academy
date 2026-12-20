@@ -26,4 +26,7 @@ test('read-script UI exposes guarded regeneration and store gates AI by formula'
   assert.match(actions, /api\.synthesizeSpeech\(\s*segments\[index\],\s*get\(\)\.speechConfig\.ttsVoice,\s*ownerNotebookId,?\s*\)/);
   const api = fs.readFileSync(new URL('../src/api/kernel.ts', import.meta.url), 'utf8');
   assert.match(api, /notebookId: notebookId \?\? null/);
+  // Disabling automatic voice is also an explicit stop-current-speech action.
+  assert.match(actions, /get\(\)\.speechConfig\.autoReadStepBubble &&\s+patch\.autoReadStepBubble === false/);
+  assert.match(actions, /get\(\)\.stopSpeaking\(\);/);
 });
