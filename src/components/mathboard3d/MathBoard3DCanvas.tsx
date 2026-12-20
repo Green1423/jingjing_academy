@@ -264,7 +264,6 @@ export const MathBoard3DCanvas = forwardRef<MathBoard3DCanvasHandle, MathBoard3D
           ...base,
           zoom: Math.max(MATHBOARD3D_MIN_ZOOM, Math.min(MATHBOARD3D_MAX_ZOOM, base.zoom * factor)),
         };
-        applyOverride(nextView);
         pendingZoomRef.current = nextView.zoom;
         if (rafRef.current === null) {
           rafRef.current = requestAnimationFrame(() => {

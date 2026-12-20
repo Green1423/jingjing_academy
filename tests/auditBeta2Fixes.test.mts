@@ -5,6 +5,18 @@ import { normalizeScalarNotation } from '../src/utils/mathboard/scalarExpr.ts';
 
 const read = (relative: string) => fs.readFileSync(new URL(`../${relative}`, import.meta.url), 'utf8');
 
+test('audit round 21: repeated wheel events wait for the animation frame instead of synchronously rendering', () => {
+  const canvas = read('src/components/mathboard3d/MathBoard3DCanvas.tsx');
+  const start = canvas.indexOf('const onWheel = (event: WheelEvent) => {');
+  const end = canvas.indexOf('if (wheelTimerRef.current !== null)', start);
+  const handler = canvas.slice(start, end);
+  assert.ok(start >= 0 && end > start);
+  assert.match(handler, /pendingZoomRef\.current = nextView\.zoom;/);
+  assert.doesNotMatch(handler, /applyOverride\(nextView\)/);
+  assert.match(handler, /if \(rafRef\.current === null\) \{\r?\n\s+rafRef\.current = requestAnimationFrame/);
+  assert.match(handler, /applyOverride\(\{ \.\.\.current, zoom \}\);/);
+});
+
 test('audit round 20: playback blobs reuse the dedicated decoded byte view without an extra copy', () => {
   const audio = read('src/utils/audio.ts');
   assert.match(audio, /const bytes = base64ToBytes\(base64\);/);

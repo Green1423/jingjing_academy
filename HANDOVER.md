@@ -1,6 +1,6 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：**2.1.0-beta.22**（Android versionCode 2102200；最新 §108：审计第二十轮音频Blob复用专用字节视图/去一层拷贝；§107：移除布局过渡）
+> 当前版本：**2.1.0-beta.23**（Android versionCode 2102300；最新 §109：审计第二十一轮3D滚轮移除逐事件同步渲染；§108：音频Blob去整段拷贝）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
@@ -42,6 +42,15 @@
 
 - 产物核验：Windows x64/ARM64 `鲸鲸大学堂.exe` ProductVersion 均 `2.0.0-rc2`，Python `zipfile.testzip()` 通过；Linux amd64/arm64 DEB `dpkg-deb -f` Version/Architecture 正确，RPM `Version: 2.0.0~rc2`；Android `aapt2` `versionName=2.0.0-rc2` / `versionCode=2002002` / arm64-v8a，最终 APK 的 `.so` 含 DoH 回退实现。最终无调试 rc2 APK 已覆盖安装 Pad 407a2949 并冷启动，MainActivity 源码 `WebView/Debugging` 命中 0，WebView 调试 socket=0，Gboard 默认。真实音频播放测试在同源码临时调试包上进行，随后重新安装最终无调试包；最终包未重复人工点击播放（同一 .so 实现已实测）。Windows/Linux 仅构建+元数据/完整性校验，未实机启动。人工听审未做，只验证了真实合成音频被连续播放与时长/位置/缓存变化。
 
+
+## 109. 2.1.0-beta.23：审计第二十一轮（2026-12-21）
+- **Item23滚轮混合节拍子项**：删除MathBoard3DCanvas onWheel里同步applyOverride(nextView)，只写pendingZoom并预约rAF；rAF内每帧一次applyOverride，与beta.20的260ms静默commit配合。静态回归test129/tsc通过。
+- **未完成**：每帧全量buildMathBoard3DRender/表达式求值/几何细分/SVG depth key重排仍存在；未采集真实帧时间或输入吞吐，goal active。最终/Pad/APK见§109.1。
+
+### 109.1 beta.23 Android实装与鲸鱼回归
+- `release/鲸鲸大学堂_2.1.0-beta.23_arm64.apk`：56,510,414字节，SHA-256 `6972df248e65e75fa8e90509ed046e7a8cbdd2ef8a36a42a298ae0c0e8d54f58`，apksigner、ZIP CRC通过；覆盖安装407a2949成功，versionName2.1.0-beta.23/versionCode2102300，PID9334保留数据。
+- 生产包重开旧§8.3主线3D Step：`.tmp/beta23-pad-3d-step.png`球面、公式标签、球面右侧鲸鱼娘及“指重点”正常可见。未做真实滚轮帧时间/吞吐采样，只做静态回归与3D视觉效果回归。
+- 自动测试：前端129/129、tsc/build通过；本轮Rust业务未改，沿用beta.10全工作区224 passed /0 failed /2 ignored、0 warning。其余五平台未重打；Item23仍partial，goal active。
 
 ## 108. 2.1.0-beta.22：审计第二十轮（2026-12-21）
 - **Item25音频拷贝子项**：base64ToBytes返回Uint8Array<ArrayBuffer>，playBase64Audio用new Blob([bytes])直接作为BlobPart，删除bytes.buffer.slice整段拷贝。静态回归test128/tsc通过；未做真实音频播放/峰值内存基准。
