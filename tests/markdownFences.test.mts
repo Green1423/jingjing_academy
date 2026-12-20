@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import {
   MAX_FENCE_SOURCE_BYTES,
+  fenceSourceBytes,
   fenceQuotaOverflowHtml,
   safeEncodeFenceSource,
   transformFencedBlocks,
@@ -69,4 +70,21 @@ test('unclosed streaming fences stay a single block without closing on body mark
   assert.equal(blocks[0].closed, false);
   assert.equal(blocks[0].info, 'echarts');
   assert.ok(blocks[0].body.includes('still-json'));
+});
+
+test('UTF-8 fence accounting matches TextEncoder without allocating and quoted fences round-trip', () => {
+  for (const sample of ['abc', '鲸鲸🐳é', '\uD800x\uDC00', '$A_{ij}$\t']) {
+    assert.equal(fenceSourceBytes(sample), new TextEncoder().encode(sample).length);
+  }
+  const blocks: Array<{ info: string; body: string; closed: boolean }> = [];
+  const source = ['> before', '> ````mathboard', '> 第一行', '> ~~~~', '> ````', '> after'].join('\n');
+  const output = transformFencedBlocks(source, (block) => {
+    blocks.push(block);
+    return 'PLACEHOLDER';
+  });
+  assert.equal(blocks.length, 1);
+  assert.equal(blocks[0].info, 'mathboard');
+  assert.equal(blocks[0].body, '第一行\n~~~~');
+  assert.equal(blocks[0].closed, true);
+  assert.equal(output, '> before\n> PLACEHOLDER\n> after');
 });

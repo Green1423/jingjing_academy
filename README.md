@@ -1,6 +1,24 @@
-# 鲸鲸大学堂（Jingjing Academy）2.0.0-rc4
+# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.1
 
 AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel + Material Design 3。支持笔记本/资料精读、自由画布、思维导图、数学画板（2D JSXGraph + 3D SVG）、Slide 分镜、闪卡、Step 单步讲解与小鲸鱼助教语音。
+
+## 2.1.0-beta.1：审计驱动的流式备份、语音恢复与前端减重（2026-12-20）
+
+- **磁盘流式 Notebook ZIP**：导出在`spawn_blocking`用`ZipWriter<File>`直接流式压缩附件与归属音频，Android `content://`先写私有临时ZIP再流式复制并清理；导入将SAF输入流式暂存为文件，再以`ZipArchive<File>`解析并逐条`io::copy`落盘。**不恢复任何压缩包/单条/条目数/总解压/JSON大小上限**；附件/音频不再整块驻留内存，仍须只导入可信来源。
+- **音频恢复**：批次一次整理归属并单次原子写`owners.json`；从磁盘流式复制到缓存临时文件再发布；校验普通文件/拒绝软链；导出索引的真实MIME随暂存`.mime`恢复，未知类型不再误当MP3；成功后清理工作区`voice/`避免双份常驻。
+- **公式与围栏**：双端公式门控先线性遮蔽Markdown围栏（含引用块、任意反引号/波浪线长度）与精确长度行内代码，再扫描真实公式；过滤`$10 到 $20`/`$10/$20`/`$10-$20`等货币，保留`$5$`/`$10^2$`/`$5 and $x$`，不把未闭合开符二次扫尾；读稿输出剥离可变长最外层围栏并按长度收紧生成预算。`markdownFences`无分配统计UTF-8、缓存关闭正则、支持引用块内围栏。
+- **权限辅助**：基线已覆盖审计列举的`env rm`/`cmd /c del`/PowerShell别名/`from os import`等；beta.1再补组合shell参数（`bash -lc`）、引号可执行名、`.exe`后缀、Python空白/续行与常见模块/函数别名，仍只是审批启发式，绝非OS沙箱。
+- **性能/体验**：8姿态图转WebP（727KB→137KB，保留PNG供旧Slide兼容）；会话与错题卡沿用`content-visibility`长列表延迟布局；`NotebookHubView`按需加载。主入口约1196KB→1167KB。未做高风险ECharts/mathjs/world全量拆分、PDF二进制IPC或undo重构。
+- **Step追问分支只硬隔离自己的问答**：追问分支显示层只白名单`sendPrompt`为该分支追加的`Step N.1`归属标记消息（用户气泡/流式助手/落盘替换），不再靠父会话消息id差集；继承消息即使被旧版复制并重新编号、即使父消息列表缺失也会被丢弃。模型私有fork保持完整，父会话/原始记录不修改；教学支线等非Step会话不受影响。
+- **数学画板AI绘图标签自动避重叠**：无显式`labelOffset`的标签仅作为显示派生偏移，在结构重建/容器尺寸变化后按真实DOM包围盒、屏幕边界、其他标签及点标记避让，优先最近候选；用户手动偏移固定不动，拖动从自动位置起算。纯布局回归2项，前端**88/88**。
+- **数学画板AI改色可用**：`mathboard_upsert`对已有对象支持`{id,color}`样式补丁（保留几何/标签/手动偏移），语义色白名单`primary/secondary/tertiary/error/muted`，`null`清除；schema显式列出color枚举，非法`red/#hex`等被后端`INVALID_MATHBOARD_COLOR`明确拒绝而非假成功。
+- **数学画板参数实时刷新**：侧栏参数值仅改变非结构性`spec`，`setSpec`更新值后显式`board.update()`让JSXGraph重新求值依赖滑块的点/函数/曲线；修复值已变但图上几何滞后的回归。
+- **exam_create_paper同步试题集**：考试命题/批改的`CanvasMutated`不再被“下一步requireStepCommit事务”暂存后随未提交草稿丢弃；成功效果立即发往前端并记录标记，即使本轮未commit_step回滚，也只保留`exam_papers`题库变更，Step草稿/焦点仍回滚。
+- **三层支线主线只读栅栏**：仅当主线→教学支线→该支线的Step追问子分支均存在时触发；主线不能创建/编辑/重命名/删除任何类型文件（Markdown/画布/导图/幻灯片/闪卡/数学画板/Step内容）也不能进入Step、开启自动推进/一键全图或调用`open_teaching_stage`。读写由store草稿变更检测、Note编辑器`readOnly`、Step动作、Rust派发`MAINLINE_THREE_TIER_READ_ONLY`多层拒绝；管理元数据、读取、出卷及在教学支线/Step分支正常操作不受影响；两层结构不触发。
+- **分级返回**：删除顶部显式「返回主线」按钮；分支中左上角原生返回箭头/面包屑按父会话逐级返回：Step追问→所属教学支线→主线大厅，主线再←返回笔记本入口。支线被禁自动推进提示也改为返回上一级；主线→Step两层同样回其直接主线，不跨级。
+- 验证：前端**96/96**、TypeScript/build通过；Rust workspace测试**212 passed/0 failed/2 ignored**、check0warning；真实Edge无头引擎实测参数从1→2时依赖点`(2,1)→(4,2)`，密集标签包围盒0重叠。版本`2.1.0-beta.1` / Android versionCode `2100100`。
+
+- **交付**：六个最终平台包已重新构建并写入`release/SHA256SUMS-2.1.0-beta.1.txt`（大小/哈希/实装证据见[HANDOVER §87.12](./HANDOVER.md)）。Windows x64/ARM64便携ZIP、Linux x64 DEB/RPM、Linux ARM64 DEB、Android ARM64 APK。Android最终包已在Pad 407a2949覆盖安装Success并启动；仅Android实装，其他五包为构建/格式/完整性与哈希校验。
 
 ## 2.1.0-alpha.5：最后一步开启自动语音＋自动播放时正常朗读（2026-12-20）
 

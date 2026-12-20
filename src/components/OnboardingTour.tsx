@@ -187,7 +187,7 @@ export const OnboardingTour: React.FC = () => {
                 </span>
                 <img
                   data-testid="onboarding-whale"
-                  src={`/sprites/${step.pose}.png`}
+                  src={`/sprites/${step.pose}.webp`}
                   alt="引导员鲸鱼娘"
                   className="h-[118px] w-[118px] animate-companion-float object-contain drop-shadow-lg md:h-[134px] md:w-[134px]"
                 />

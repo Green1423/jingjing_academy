@@ -36,15 +36,25 @@ pub(crate) const TTS_SCRIPT_SYSTEM_PROMPT: &str = r#"你是中文 TTS 读稿改�
 /// legitimate poetic quotation marks inside the narration as much as possible.
 pub(crate) fn sanitize_tts_script_output(raw: &str) -> String {
     let mut text = raw.trim().replace("\r\n", "\n").replace('\r', "\n");
-    if let Some(inner) = text.strip_prefix("```") {
-        // A model sometimes wraps the answer in an unlabeled or `text` code fence.
-        if let Some(nl) = inner.find('\n') {
-            let first = &inner[..nl];
-            if first.trim().chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ' ')) {
-                text = inner[nl + 1..].to_string();
-                if let Some(body) = text.trim_end().strip_suffix("```") {
-                    text = body.trim_end().to_string();
-                }
+    // Models sometimes wrap the answer in a text fence. Support the whole
+    // CommonMark delimiter family (3+ backticks or tildes), not only one triple.
+    let outer = text.trim_start_matches([' ', '\t']);
+    let marker = outer.chars().next().unwrap_or(' ');
+    let marker_len = outer.chars().take_while(|c| *c == marker).count();
+    if matches!(marker, '`' | '~') && marker_len >= 3 {
+        if let Some(first_nl) = outer.find('\n') {
+            let info = &outer[marker_len..first_nl];
+            let conservative_info = info.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ' ' | '\t'));
+            if conservative_info && (marker == '~' || !info.contains('`')) {
+                let body = outer[first_nl + 1..].trim_end();
+                let last_line_start = body.rfind('\n').map(|index| index + 1).unwrap_or(0);
+                let last_line = body[last_line_start..].trim();
+                let closes = last_line.chars().count() >= marker_len
+                    && last_line.chars().all(|c| c == marker)
+                    && last_line_start > 0;
+                // Preserve historical behavior: remove a recognized outer
+                // opener even if the model forgot its closing line.
+                text = (if closes { &body[..last_line_start] } else { body }).trim_end().to_string();
             }
         }
     }
@@ -72,26 +82,129 @@ pub(crate) fn sanitize_tts_script_output(raw: &str) -> String {
 
 /// Frontend only invokes the model for formula pages. Enforce the same rule at
 /// the command boundary so a prose-only request can never pay for a rewrite.
+fn inline_dollar_content_is_math(content: &[char]) -> bool {
+    let trimmed: String = content.iter().collect::<String>().trim().to_string();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let is_operator = |c: char| matches!(c, '\\' | '^' | '_' | '=' | '+' | '*' | '<' | '>' | '|');
+    let mut chars = trimmed.chars();
+    if chars.next().is_some_and(|c| c.is_ascii_digit()) {
+        // "$10 到 $20" / "$10 and $20" are prices, not inline math.
+        let rest: String = chars
+            .skip_while(|c| c.is_ascii_digit() || matches!(c, ',' | '.'))
+            .collect();
+        let rest = rest.trim();
+        if rest.is_empty() { return true; }
+        if rest.chars().any(is_operator) {
+            return true;
+        }
+        let mut rest_chars = rest.chars();
+        return rest_chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+            && rest_chars.all(|c| c.is_ascii_digit());
+    }
+    trimmed.chars().any(|c| c.is_ascii_alphabetic() || ('\u{0370}'..='\u{03ff}').contains(&c) || is_operator(c))
+}
+
+/// Blank CommonMark fenced blocks and inline code spans while retaining layout.
+/// This is deliberately a small linear masking pass, not a Markdown renderer.
+fn mask_markdown_code_for_math(text: &str) -> String {
+    let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+    let mut fence: Option<(char, usize)> = None;
+    let mut out: Vec<String> = Vec::new();
+    for line in normalized.split('\n') {
+        let mut unquoted_line = line;
+        loop {
+            let spaces = unquoted_line.bytes().take_while(|b| *b == b' ').count();
+            if spaces > 3 { break; }
+            let Some(after) = unquoted_line[spaces..].strip_prefix('>') else { break };
+            unquoted_line = after.strip_prefix(' ').unwrap_or(after);
+        }
+        if let Some((marker, length)) = fence {
+            let leading = unquoted_line.bytes().take_while(|b| *b == b' ').count();
+            let trimmed = unquoted_line[leading..].trim_end_matches([' ', '\t']);
+            if leading <= 3 && trimmed.len() >= length && trimmed.chars().all(|c| c == marker) {
+                fence = None;
+            }
+            out.push(" ".repeat(line.chars().count()));
+            continue;
+        }
+        let candidate = unquoted_line.trim_start_matches(' ');
+        let indent = unquoted_line.chars().take_while(|c| *c == ' ').count();
+        let marker_char = candidate.chars().next();
+        let run = candidate.chars().take_while(|c| Some(*c) == marker_char).count();
+        if indent <= 3 && run >= 3 && matches!(marker_char, Some('`' | '~')) {
+            let marker = marker_char.unwrap();
+            let info = &candidate[run..];
+            if marker == '~' || !info.contains('`') {
+                fence = Some((marker, run));
+                out.push(" ".repeat(line.chars().count()));
+                continue;
+            }
+        }
+        let bytes = line.as_bytes();
+        let mut masked = String::with_capacity(line.len());
+        let mut at = 0usize;
+        while at < bytes.len() {
+            if bytes[at] != b'`' {
+                let start = at;
+                while at < bytes.len() && bytes[at] != b'`' { at += 1; }
+                masked.push_str(&line[start..at]);
+                continue;
+            }
+            let run = bytes[at..].iter().take_while(|b| **b == b'`').count();
+            let mut cursor = at + run;
+            let mut end = None;
+            while cursor < bytes.len() {
+                if bytes[cursor] != b'`' { cursor += 1; continue; }
+                let closing = bytes[cursor..].iter().take_while(|b| **b == b'`').count();
+                if closing == run { end = Some(cursor + closing); break; }
+                cursor += closing;
+            }
+            if let Some(end) = end {
+                masked.push_str(&" ".repeat(end - at));
+                at = end;
+            } else {
+                masked.push_str(&line[at..at + run]);
+                at += run;
+            }
+        }
+        out.push(masked);
+    }
+    out.join("\n")
+}
+
 pub(crate) fn contains_math_formula(text: &str) -> bool {
-    let chars: Vec<char> = text.chars().collect();
+    // Frontend performs the cheap pre-gate; this command-boundary check applies
+    // the same code-exclusion and currency rules so prose can never pay for AI.
+    let chars: Vec<char> = mask_markdown_code_for_math(text).chars().collect();
+    let n = chars.len();
+    let mut next_round = vec![usize::MAX; n + 1];
+    let mut next_square = vec![usize::MAX; n + 1];
+    let mut next_double_dollar = vec![usize::MAX; n + 1];
+    for k in (0..n.saturating_sub(1)).rev() {
+        next_round[k] = next_round[k + 1];
+        next_square[k] = next_square[k + 1];
+        next_double_dollar[k] = next_double_dollar[k + 1];
+        if chars[k] == '\\' && chars[k + 1] == ')' { next_round[k] = k; }
+        if chars[k] == '\\' && chars[k + 1] == ']' { next_square[k] = k; }
+        if chars[k] == '$' && chars[k + 1] == '$' { next_double_dollar[k] = k; }
+    }
     let mut i = 0;
     while i < chars.len() {
         if chars[i] == '\\' {
+            let mut next = i + 2;
             if let Some(open @ ('(' | '[')) = chars.get(i + 1).copied() {
-                let close = if open == '(' { ')' } else { ']' };
-                let mut j = i + 3;
                 let start = i + 2;
-                while j < chars.len() {
-                    if chars[j] == close && chars[j - 1] == '\\' {
-                        if chars[start..j - 1].iter().any(|c| !c.is_whitespace()) {
+                let close_at = (if open == '(' { &next_round } else { &next_square })[start];
+                if close_at != usize::MAX {
+                    if chars[start..close_at].iter().any(|c| !c.is_whitespace()) {
                             return true;
-                        }
-                        break;
                     }
-                    j += 1;
+                    next = close_at + 2;
                 }
             }
-            i += 2;
+            i = next;
             continue;
         }
         if chars[i] != '$' {
@@ -99,34 +212,32 @@ pub(crate) fn contains_math_formula(text: &str) -> bool {
             continue;
         }
         if chars.get(i + 1) == Some(&'$') {
-            let mut j = i + 2;
-            let mut closed = false;
-            while j + 1 < chars.len() {
-                if chars[j] == '$' && chars[j + 1] == '$' {
-                    if chars[i + 2..j].iter().any(|c| !c.is_whitespace()) {
-                        return true;
-                    }
-                    closed = true;
-                    break;
-                }
-                j += 1;
-            }
-            i = if closed { j + 2 } else { i + 2 };
-            continue;
-        }
-        let mut j = i + 1;
-        let mut content = String::new();
-        while j < chars.len() && !matches!(chars[j], '\n' | '\r') {
-            if chars[j] == '$' {
-                if !content.trim().is_empty() {
+            let close_at = next_double_dollar[i + 2];
+            if close_at == usize::MAX {
+                // Not a display pair: let the second dollar try ordinary $…$.
+            } else {
+                if chars[i + 2..close_at].iter().any(|c| !c.is_whitespace()) {
                     return true;
                 }
-                break;
+                i = close_at + 2;
+                continue;
             }
-            content.push(chars[j]);
+        }
+        let mut j = i + 1;
+        while j < chars.len() && !matches!(chars[j], '\n' | '\r') {
+            if chars[j] == '\\' && j + 1 < chars.len() {
+                j += 2;
+                continue;
+            }
+            if chars[j] == '$' { break; }
             j += 1;
         }
-        i += 1;
+        if j < chars.len() && chars[j] == '$' && inline_dollar_content_is_math(&chars[i + 1..j]) {
+            return true;
+        }
+        // This is a while loop (no automatic increment): move onto the rejected
+        // closer so it can open a real math span, and always make progress.
+        i = if j > i { j } else { i + 1 };
     }
     false
 }
@@ -147,7 +258,12 @@ pub(crate) fn build_tts_script_request(
             Message::user(source.to_string()),
         ],
         tools: vec![],
-        max_tokens: TTS_SCRIPT_MAX_TOKENS,
+        // Short formulas should not reserve an 8K completion budget. The output
+        // guard still enforces source_chars*2+12; this is only the provider cap.
+        max_tokens: TTS_SCRIPT_MAX_TOKENS.min(
+            u32::try_from(source.chars().count().saturating_mul(3).saturating_add(128))
+                .unwrap_or(TTS_SCRIPT_MAX_TOKENS),
+        ),
         reasoning_effort: effort,
         // Unique per invocation so providers requiring a routing header cannot
         // reuse a conversation. This id is never stored or sent to another call.
@@ -273,6 +389,21 @@ mod tests {
         assert!(!contains_math_formula("今天读线性代数第三章，注意句子节奏。"));
         assert!(!contains_math_formula("价格是 \\$5，不是数学公式。"));
         assert!(!contains_math_formula("空的 $$ 不是公式"));
+        assert!(!contains_math_formula("环境变量 `$PATH` 和模板 `${name}` 都只是代码示例。"));
+        assert!(!contains_math_formula("价格是 $10 到 $20，应用内显示原价。"));
+        assert!(!contains_math_formula("It costs $10 and $20 respectively."));
+        assert!(!contains_math_formula("```bash\necho $HOME ${USER} $(id)\n```\n结束。"));
+        assert!(!contains_math_formula("~~~js\nconst price = $10 + $20;\n~~~"));
+        assert!(!contains_math_formula("> ````md\n> $x^2$ 仍在代码围栏内\n> ````"));
+        assert!(contains_math_formula("代码 `$x$` 之后，正文有 $y=\\frac12$。"));
+        assert!(!contains_math_formula("``含反引号 ` 的代码 $x^2$``，没有公式。"));
+        assert!(contains_math_formula("由 $2x+1$ 与 $a_1>0$ 可得。"));
+        assert!(contains_math_formula("$10$"));
+        assert!(!contains_math_formula("$10/$20 与 $10-$20"));
+        assert!(contains_math_formula("$5 and $x$"));
+        assert!(contains_math_formula("$$x$"));
+        let hostile = "\\[".repeat(12_000) + &"$ ".repeat(12_000);
+        assert!(!contains_math_formula(&hostile));
     }
 
     #[test]
@@ -286,6 +417,9 @@ mod tests {
             "根号a分之b大于等于0。"
         );
         assert_eq!(sanitize_tts_script_output("他说：“上课了。”"), "他说：“上课了。”");
+        assert_eq!(sanitize_tts_script_output("~~~text\n根号二大于一。\n~~~"), "根号二大于一。");
+        assert_eq!(sanitize_tts_script_output("````text\n负一的平方等于一。\n````"), "负一的平方等于一。");
+        assert_eq!(sanitize_tts_script_output("```text\n正文包含 ``` 内层标记仍保留。\n```"), "正文包含 ``` 内层标记仍保留。");
         assert_eq!(sanitize_tts_script_output(" \n\t"), "");
     }
 

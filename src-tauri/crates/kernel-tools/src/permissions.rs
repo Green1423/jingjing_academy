@@ -163,13 +163,20 @@ fn contains_destructive_pattern(lower: &str) -> Option<&'static str> {
             c.is_ascii_punctuation() && !matches!(c, '"' | '\'' | '\\' | '/')
         });
         if candidate.starts_with('"') || candidate.starts_with('\'') {
+            let previous = index.checked_sub(1).and_then(|i| raw_words.get(i)).copied().unwrap_or("");
+            let combined_shell_payload_flag = previous.starts_with('-')
+                && !previous.starts_with("--")
+                && previous[1..].chars().any(|c| c == 'c' || c == 'k');
             let introduced_by_command = index > 0
-                && matches!(raw_words[index - 1], "-c" | "-command" | "/c" | "/k" | "-encodedcommand");
+                && (matches!(previous, "-c" | "-command" | "/c" | "/k" | "-encodedcommand")
+                    || combined_shell_payload_flag);
             if introduced_by_command {
                 candidate = candidate.trim_matches(|c| c == '"' || c == '\'');
             }
         }
         let basename = candidate.rsplit(['/', '\\']).next().unwrap_or(candidate);
+        let basename = basename.trim_matches(|c| c == '"' || c == '\'');
+        let basename = basename.strip_suffix(".exe").unwrap_or(basename);
         if matches!(
             basename,
             "rm" | "rmdir" | "rd" | "del" | "erase" | "ri" | "remove-item"
@@ -256,6 +263,45 @@ fn contains_destructive_pattern(lower: &str) -> Option<&'static str> {
     ];
     for &(pat, rule) in DESTRUCTIVE_PATTERNS {
         if lower.contains(pat) {
+            return Some(rule);
+        }
+    }
+    // Whitespace between Python tokens (including parenthesized/continued
+    // imports) must not hide the same conservative aliases. This remains a
+    // heuristic pattern gate, not a Python parser or an OS sandbox.
+    let compact: String = lower
+        .replace("\\\r\n", "")
+        .replace("\\\n", "")
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    for &(pat, rule) in &[
+        ("fromosimport", "python-os-alias"),
+        ("fromshutilimport", "python-shutil-alias"),
+        ("frompathlibimport", "python-pathlib-alias"),
+        ("importosas", "python-os-alias"),
+        ("importshutilas", "python-shutil-alias"),
+        ("importpathlibas", "python-pathlib-alias"),
+        ("importsubprocessas", "python-process-exec"),
+        ("eval(", "python-dynamic-code"),
+        ("exec(", "python-dynamic-code"),
+        ("compile(", "python-dynamic-code"),
+        ("__import__(", "python-dynamic-import"),
+        ("=eval", "python-dynamic-code"),
+        ("=exec", "python-dynamic-code"),
+        ("=compile", "python-dynamic-code"),
+        ("=__import__", "python-dynamic-import"),
+        ("=o.remove", "python-file-delete"),
+        ("=s.rmtree", "python-filesystem-mutation"),
+        (".remove", "python-file-delete"),
+        (".unlink", "python-file-delete"),
+        (".rmtree", "python-filesystem-mutation"),
+        ("shutil.rmtree", "python-filesystem-mutation"),
+        ("os.remove(", "python-file-delete"),
+        ("os.unlink(", "python-file-delete"),
+        ("os.system(", "python-process-exec"),
+    ] {
+        if compact.contains(pat) {
             return Some(rule);
         }
     }
@@ -1023,6 +1069,20 @@ mod tests {
             "python -c \"import importlib; importlib.import_module('shutil').rmtree('d')\"",
             "python -c \"eval('1+1')\"",
             "python -c \"open('notes.txt', 'w').write('x')\"",
+            "bash -lc 'rm notes.md'",
+            "sh -ec 'rm x'",
+            "sh -c -- 'rm x'",
+            "env \"/bin/rm\" x",
+            "env \"rm\" x",
+            "rm.exe x",
+            "busybox sh -lc 'rm x'",
+            "python -c \"from  os import remove as r; r('x')\"",
+            "python -c \"import os as o; o.remove('x')\"",
+            "python -c \"import shutil as s; s.rmtree ('d')\"",
+            "python -c \"import shutil as s; f=s.rmtree; f('d')\"",
+            "python -c \"import os as o; f=o.remove; f('x')\"",
+            "python -c \"x = eval; x('1+1')\"",
+            "python -c \"compile ('1+1', 'x', 'eval')\"",
         ] {
             match evaluate_command(command, &ws, &ws, PermissionPreset::FullAccess) {
                 CommandVerdict::RequireApproval { risk, .. } => assert_eq!(risk, CommandRisk::Destructive, "{command}"),

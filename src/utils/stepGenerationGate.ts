@@ -18,8 +18,8 @@ export function automaticStepBlockMessage(
 ): string | null {
   if (!isStepBranchSession(session)) return null;
   return kind === 'advance'
-    ? '追问分支内不会自动推进，请先返回主线'
-    : '追问分支内不会自动推进或一键成图，请先返回主线';
+    ? '追问分支内不会自动推进，请使用左上角返回上一级'
+    : '追问分支内不会自动推进或一键成图，请使用左上角返回上一级';
 }
 
 export function autoCompleteBlock(input: {

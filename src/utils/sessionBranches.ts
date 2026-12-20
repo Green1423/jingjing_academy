@@ -158,3 +158,26 @@ export function stepBranchesFor(
       session.viewState?.branchParentStepIndex === stepIndex,
   );
 }
+
+/**
+ * A Step follow-up drawer owns only messages authored in that follow-up turn.
+ * Those items (user bubble, streamed assistant and its persisted replacement)
+ * are explicitly stamped `Step N.1` by sendPrompt. Inherited mainline messages
+ * are unlabelled, and legacy forks may have copied them with fresh ids, so an
+ * id-diff against the parent is NOT sufficient. Whitelist the ownership stamp
+ * instead and drop everything else from the display projection. The private
+ * forked model history and the parent transcript are never modified.
+ */
+export function withoutInheritedStepBranchMessages<
+  T extends { id: string; branchLabel?: string | null },
+>(
+  branch: Pick<StudySession, 'viewState'> | null | undefined,
+  items: readonly T[],
+  _parentMessages?: readonly { id: string }[] | null,
+): readonly T[] {
+  if (!isStepBranchSession(branch)) return items;
+  const visible = items.filter(
+    (item) => typeof item.branchLabel === 'string' && /^Step \d+\.1$/.test(item.branchLabel.trim()),
+  );
+  return visible.length === items.length ? items : visible;
+}

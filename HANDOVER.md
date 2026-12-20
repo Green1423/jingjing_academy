@@ -1,6 +1,6 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：**2.1.0-alpha.5**（Android versionCode 2100005；最新 §86：最终Step自动语音/自动播放朗读与pending收尾修复；§85无上限导入；§84归属音频导出）
+> 当前版本：**2.1.0-beta.1**（Android versionCode 2100100；最新 §87：审计驱动流式ZIP、音频恢复治理、公式门控与前端减重；§86最终Step自动朗读；§85无上限导入；§84归属音频导出）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
@@ -41,6 +41,73 @@
 | Linux x86_64 RPM | JingjingAcademy-2.0.0-rc2-1.x86_64.rpm | 16,106,253 | `4e0391680c67e2fb1cc47e56e0f335f7e97ae7094db31b1c5c89ed95bd36fe6e` |
 
 - 产物核验：Windows x64/ARM64 `鲸鲸大学堂.exe` ProductVersion 均 `2.0.0-rc2`，Python `zipfile.testzip()` 通过；Linux amd64/arm64 DEB `dpkg-deb -f` Version/Architecture 正确，RPM `Version: 2.0.0~rc2`；Android `aapt2` `versionName=2.0.0-rc2` / `versionCode=2002002` / arm64-v8a，最终 APK 的 `.so` 含 DoH 回退实现。最终无调试 rc2 APK 已覆盖安装 Pad 407a2949 并冷启动，MainActivity 源码 `WebView/Debugging` 命中 0，WebView 调试 socket=0，Gboard 默认。真实音频播放测试在同源码临时调试包上进行，随后重新安装最终无调试包；最终包未重复人工点击播放（同一 .so 实现已实测）。Windows/Linux 仅构建+元数据/完整性校验，未实机启动。人工听审未做，只验证了真实合成音频被连续播放与时长/位置/缓存变化。
+
+
+## 87. 2.1.0-beta.1：审计驱动优化（2026-12-20）
+
+依据`AUDIT_2_1_0_ALPHA5.md`逐项核对后优先解决高风险性能/数据路径，并过滤过期结论。**不砍“无上限备份”目标**：没有新增任何ZIP压缩后/单条/条目/解压总量/JSON文档限额；流式只是降低内存，并非安全沙箱，恶意高压缩比仍可写满磁盘，仅导入可信来源。
+
+### 87.1 流式ZIP与阻塞执行（A1）
+- `export_notebook_file`只异步读取轻量归属/config元数据（`cached_tts_files_for_notebook`→`CachedTtsFile{key,mime_type,path,size_bytes}`），随后整段文件读取、deflate、ZIP完成、Android临时复制和最终SAVE文件复制均在`spawn_blocking`。`write_notebook_export_zip<W: Write+Seek>`把JSON/notes小条目写内存，把附件与音频以`zip.start_file`+`std::io::copy`从磁盘流式写入；`large_file(true)`启用ZIP64单条标志。普通路径直接创建输出文件后`sync_all`；Android `content://`先写app cache私有唯一临时ZIP并守卫Drop删除，再流式复制至SAF，copy失败目标可能部分写入但完整本地归档已独立生成。
+- 导入在现有`spawn_blocking`中`stage_notebook_input`：桌面普通路径原地打开；Android `content://`经fs插件用`io::copy`流式写入app cache唯一临时文件并由`StagedFileGuard`Drop清理。先读4字节保留v3友好拒绝，再从`File`解析`notebook_document_from_reader`，提取时重新打开另一`File`建`ZipArchive`并`extract_bundle_files_from`逐条流式写入；不再`read_to_end`ZIP/附件/音频。环境无存储/解析失败返回错误，不添加人为大小阈值。`store_imported_notebook_with`以闭包注入提取器，原字节wrapper仅供`#[cfg(test)]`。
+- 测试`notebook_transfer_tests::disk_streamed_export_restores_true_mime_from_index_sidecar_and_keeps_owner`用真实磁盘File导出、独立File解析/提取，断言音频字节、index/暂存`.mime`、恢复MIME与重载归属；保留v2拒绝、缺条目、路径逃逸、失败回滚、4097条无上限旧回归。
+
+### 87.2 音频恢复O(N)批处理与MIME（A2）
+- `record_owners`一次锁内合并全部key，去重排序并仅一次pretty JSON原子写`owners.json`；`record_owner`委托单key。`restore_bundled_tts_cache`先用`symlink_metadata`只收普通非空非软链音频（`.mime`sidecar忽略），MIME优先sidecar验证`audio/`前缀与≤128字节，其次扩展名映射，未知旧`.bin`才退回历史MP3默认；新导出走`audio/index.json`真实MIME且提取器写`voice/<key>.mime`临时+rename。`atomic_copy_private`流式复制+sync+原子替换`.bin`（不整条读内存），已有有效缓存只补MIME不覆盖；批次结束一次归属写盘。`cached_tts_files_for_notebook`流式manifest仅返回经过校验的磁盘路径，`cached_tts_for_notebook`保留为测试/兼容小内存适配。
+- 命令在阻塞线程内恢复，再删除导入工作区`voice/`暂存副本（删除失败只日志）；若缓存写入失败保留原备份仍可重试。测试9 passed/2 ignored（含新集成盘恢复）；注意音频真正解码仍由WebView支持且Android实机导入未单独完成。
+
+### 87.3 公式门控与围栏（A4/F1）
+- 前端`ttsReadScript.ts`和Rust`tts_script.rs`同语义：先遮蔽完整Markdown围栏（反引号/波浪线、≥3长度、闭合同字符且不少于开符、最多3空格、引用块前缀）与行内精确长度反引号span，保留位置；单遍预计算下一闭合位置查`\)`/`\]`/`$$`，未闭合开符线性跳过且不吞后续合法公式；单美元候选过滤货币金额（数字开头且余下无强数学符号）但保留单数字公式、幂/上下标、反斜杠命令、隐式乘法变量；拒绝的闭符可再作新开符。双端新增大段未闭合压力样例、代码/货币与真公式、插值、反引号；`tts_script.rs`5项定向通过。Rust输出sanitizer支持3+反引号或`~`仅剥最外层、保留内层标记，沿用保守info白名单，未闭合开层保留历史剥离策略。请求`max_tokens=min(8192, source_chars*3+128)`；实际读稿长度护栏不变。
+- `markdownFences.ts`以UTF-16→UTF-8手算避免大数组（lone surrogate=3字节），开启围栏时一次编译closing正则并存入状态；支持引用块按捕获前缀剥离再回写占位。`tests/markdownFences.test.mts`新增字节/引用回归；既有嵌套/流式测试仍通过。未宣称完整CommonMark列表项/懒续行容器支持。
+
+### 87.4 权限与前端减重（F2/性能）
+- 审计F2所举`env rm`/`FOO=1 rm`/`cmd /c`/PowerShell/`/bin/rm`/`busybox rm`/Python from-import等**基线5d13868已存在并有测试**，不重复冒充新修复。beta.1增补组合shell参数（`bash -lc`/`sh -ec`/`busybox sh -lc`）、引号可执行名与`.exe`归一；Python在既有保守模式后追加去空白/续行的别名检测（`import os as o`、`from  os import`、`os.remove (`、`s.rmtree (`、`x = eval`等）。`kernel-tools permissions::tests`12 passed，良性只读/打印控制保持；启发式仍可被动态构造绕过，非沙箱。
+- 8个姿态PNG全部保留（旧Slide兼容），新增q82 WebP runtime资源共约136.7KB vs PNG726.8KB；所有运行时URL及新Slide默认改`.webp`。`App`懒加载`NotebookHubView`；`SessionsCard`会话行使用`.jj-deferred-item`，`WrongBookView`题卡使用新`.jj-deferred-item-tall`（auto 320px）。生产构建tsc/vite成功、前端**85/85**；主入口由约1,196.1KB→1,167.39KB raw，Hub另为懒chunk约54.98KB；未声称网络首屏实测。
+- **保持暂缓/未修**：A3按笔记本清理缓存UI、F3 `userRequested`自报与教学技能校验、F4 Android Keystore/完整进程树/Python游离线程、F5 DNS固定；PDF检索目录旋转/错题筛选重练/系统通知、原生confirm替换/对比度/术语等UX项目；ECharts模块化、mathjs替换、world几何简化、PDF二进制IPC、manualChunks、undo与Worklet均需独立回归，不在beta.1伪称已完成。审计性能表把懒加载chunk计入首屏的估算不照搬，未改Tokio full节省未知。
+### 87.5 Step追问分支抽屉隔离显示
+- 用户Pad截图显示追问分支仍出现主线讲解/tool提交。初版只剔除“id与直接父消息相同”的继承项，不够：旧版复制的消息可能重新编号，父消息也可能不在展示messages里。改为显式归属硬隔离：Step追问中`sendPrompt`追加的每一条自有展示消息（用户气泡、流式助手占位、后端落盘替换）均带`branchLabel: Step N.1`；`withoutInheritedStepBranchMessages`仅对`isStepBranchSession`白名单该归属标记，无标注的继承主线用户/助手/旧tool行全部不显示，与父messages是否存在或其id无关。模型私有fork、父会话和原始存储不改，教学支线及普通主线消息不应用该过滤。
+- `openSession`仍用同一过滤结果初始化`chatItems`，`ChatDrawer`/`SessionView`以useMemo防御显示；空/纯净数组保持引用。`tests/followupBranches.test.mts`更新旧分支复制但重编号、父消息缺失仍fail-closed、混合时只留自有标注问答；归属useMemo对正在流式的新own消息即时显示。未在Pad重新录屏验收该修复。
+
+### 87.6 数学画板AI绘图标签自动避重叠
+- 用户指出AI画图时标签重叠，要求优化默认位置。新增纯`src/utils/mathboard/labelLayout.ts::placeMathBoardLabels`：输入真实屏幕标签包围盒、板尺寸、手动标签与点标记障碍，保持手动标签不动；自动标签从原生upper-right位置按确定性近邻环（最多6圈）选择无越界/无重叠的首个位置，若无完全空闲取总越界+重叠面积最小候选。
+- `MathBoardEngine`新增显示派生`autoLabelOffsets`（不写spec/labelOffset，不改坐标/undo/导出数据）；`buildBoard`清空后结构重建结束及resizeReflow后调用`layoutAutoLabels`，重算前把旧自动标签归零测原生位置，再用`getBoundingClientRect`得标签/点标记相对画板矩形，应用时沿用screen-X右/Y下`applyLabelDragOffset`；显式`labelOffset`始终优先并作为immovable障碍，`syncLabelOffsets`/拖动起点回退自动偏移。默认原生位置无冲突仍[0,0]；密集时只改显示位置。新增`tests/mathLabelLayout.test.mts`密集六标签+手动+边界+点障碍两回归；前端**88/88**、tsc通过。未做Pad真实AI画图截屏验收，且不承诺标签数量超过可用画布面积时零重叠。
+
+### 87.7 数学画板参数变化实时刷新
+- 用户反馈“参数值变化没有实时反映在图上”。根因：隐藏到侧栏的原生滑块已不再创建JSXGraph控件；其值变化在`computeStructuralKey`中仍归零，所以`setSpec`走非结构分支，只调用`syncLiveValues`（仅更新可拖动自由点）后没有显式`board.update()`。依赖参数的点/函数/曲线由JSXGraph回调延迟求值，值写回但无refresh即显示陈旧。修复：非结构`setSpec`在`syncLabelOffsets`/`syncLiveValues`后始终`this.board?.update?.()`，且原有依赖回调仍读取`liveScope`当前spec值。自动标签绘制update亦无循环；纯静态回归`tests/mathLabelLayout.test.mts`。
+- 真实浏览器验证`.tmp/beta1-math-engine-check.mjs`：Vite加载真实`MathBoardEngine`（不是mock），参数a=1时依赖点P=(2,1)；仅改a=2调用`setSpec`后实际JSXGraph点X=4，四个同坐标密集点标签包围盒重叠对数**0**，自动派生偏移已有值，warnings空，输出`.tmp/beta1-math-engine-check.out.txt`。至此前端**89/89**，tsc通过。
+
+### 87.8 `exam_create_paper`同步试题集与下一步事务
+- 用户报告`exam_create_paper`已调用但试题集未同步。前端常规/管家两事件流本来都合并`examPapers`；根因是命题/批改在需要`requireStepCommit`的推进回合里被当作Step草稿的暂存UI effect，没有commit_step就被丢弃且私有turn_doc回滚。后续普通回合可能显示但持久化题库丢失。
+- `turn.rs`新增`standalone_exam_bank_effect`：仅成功`exam_create_paper`/`exam_grade_submission`的`CanvasMutated`跳过staged暂存立即发射，并设`standalone_exam_bank_mutated`。未提交回滚仍撤销Step草稿/焦点/消息，但仅把`turn_doc.exam_papers`合并回`origin_turn_doc`持久化题库；提交成功继续用完整turn_doc。普通画卡等草稿工具不获豁免。新增`tests/examBankSync.test.mts`双端接线回归；前端**91/91**、workspace check0warning。未在Pad实际调用真实模型出题复测。
+
+### 87.9 主线—教学支线—Step追问三层只读栅栏
+- 用户要求三层结构开启时主线不可编辑任何类型的笔记/学习文件，且主线不可open teaching step。新增`src/utils/mainlineBranchPolicy.ts::mainlineHasThreeTierBranches`：主线非branch且直接teaching-task子支线下存在Step追问子分支才启用；仅主线→Step两层、仅教学支线两层、支线自身均不锁。`PROTECTED_MAINLINE_FILE_FIELDS`覆盖cards/edges/mindmap/slideDeck/examPaper/flashcardDeck/notes+activeNoteId/mathBoard/steps+histories/stageFiles registry/branches/pinTags/inkStrokes；会话/委派管理元数据不在保护集。
+- 前端：`documentActions.mutateDocument`仅在受保护payload引用变化时拒绝并提示（不动doc/revision/undo/保存），管理委派仍可写；undo/redo、`enterStepMode`、开启setAutoAdvanceStep/setAutoCompleteSteps拒绝；`updateSessionNote`、创建/删除文件与创建Markdown笔记直接拒绝；NoteEditor正文和文件名单输入`readOnly`并显示「主线只读」。Stage所有类型的手动编辑都经mutateDocument或这些notes动作；相机viewstate只读非内容仍可调整。
+- Rust：`kernel-tools/src/lib.rs::mainline_three_tier_file_lock`读`view_state` parent/kind并检查turn快照`active_session_id`；`execute_one_allowed_for_role`在角色/模式白名单后对主线非branch拒绝open_teaching_stage、study_file_create、markdown/canvas/mathboard/mindmap/slide/flashcard写入、stage_point_and_say/commit/move/delete_step/handover，返回`MAINLINE_THREE_TIER_READ_ONLY`且无ui_effect。读取/出卷/日程/派工与支线工具保持；这不是文件系统沙箱，run_python/run_command不是文档编辑器（未宣称OS只读）。
+- 新增`tests/mainlineBranchPolicy.test.mts`三层触发/两层不触发/分支可编辑、payload保护、双端接线。前端**94/94**、tsc与cargo check workspace0warning通过。未做Pad点击回归。
+
+### 87.10 数学画板AI工具改色
+- 用户反馈给AI的工具不能改对象颜色。根因：`mathboard_upsert` schema 描述提过color但嵌套properties未声明枚举/样式字段，且后端只接受完整对象；模型易发`{id,color:"red"}`或`{id,color}`局部补丁，得到缺kind失败或后端保留`red`后前端`normalizeMathBoard::cleanColor`静默丢弃。现schema显式声明color enum `primary/secondary/tertiary/error/muted`及hidden/dashed/strokeWidth/showValue/fillOpacity类型，并明确“已有对象仅改色可传{id,color}，不要red/#hex”。
+- `dispatch_mathboard.rs`新增`MATHBOARD_COLORS`与`normalize_object_color`。整对象仍须id+kind及完整几何，颜色须规范枚举或null清默认，否则在写doc前返回`INVALID_MATHBOARD_COLOR`；增量支持已有id的`{id,color}`补丁，从现存对象克隆后仅改color并走同一全对象upsert（保留x/y/kind/label/labelOffset/构造引用等）。replace:true仍是全量对象列表，不接受无kind补丁。新增Rust回归`ai_can_edit_and_clear_semantic_object_colors_without_losing_geometry`覆盖补丁保几何、null清除、整对象更新、四类非法值原子拒绝、未知id/replace缺kind、schema枚举；`kernel-tools`该测试1 passed。前端94/94此前通过。
+
+### 87.11 分级返回、删除返回主线按钮
+- 用户要求分级返回并删除返回主线按钮。`TopBar.tsx`移除独立`teaching-branch-back`「返回主线」胶囊，不再按标签写死主线；左上返回箭头改为`hierarchy-back`：存在`sessions`直接父（`branchParent`）时`openSession(branchParent.id,{preserveChrome:true})`，Step追问回到所属teaching-task，教学支线回到其主线，主线无父仍`openNotebookHub()`。箭头旁面包屑显示直接父标题，title“返回上一级”；没有跳级按钮。`stepGenerationGate.ts`提示改为“使用左上角返回上一级”。新增`tests/hierarchyBackNavigation.test.mts`断言单级父导航、父标题、两处旧文案/按钮移除。前端**96/96**、tsc通过。未做Pad点击验收。
+
+### 87.12 最终六平台产物、安装与验证
+版本 **2.1.0-beta.1** / Android versionCode **2100100**；统一SHA-256清单`release/SHA256SUMS-2.1.0-beta.1.txt`（UTF-8无BOM、LF、六行lowercase）。
+
+| 平台 | 最终包 | 字节 | SHA-256 |
+|---|---|---:|---|
+| Windows x64 portable | 鲸鲸大学堂_2.1.0-beta.1_x64_portable.zip | 14533476 | 4b6d34f760056d1d8b30b77dd9fb8f105f56341b3328cf6b63f00d79c37041c5 |
+| Windows ARM64 portable | 鲸鲸大学堂_2.1.0-beta.1_arm64_portable.zip | 13980701 | c8486c75a93b9846af6173266da433e4b0c3f03cce2031146ae28878011a3b55 |
+| Linux x64 DEB | JingjingAcademy_2.1.0-beta.1_amd64.deb | 16351592 | 4eac1884b72223c62671db5a903febbb83e83998693edaf490e2fda66e9284c8 |
+| Linux x64 RPM | JingjingAcademy-2.1.0-beta.1-1.x86_64.rpm | 16357841 | feb741b76908d6df97a673b4eae8c9e3f5443445e837cc2d1a897a6f39f3c6a6 |
+| Linux ARM64 DEB | JingjingAcademy_2.1.0-beta.1_arm64.deb | 15992424 | 66602657c842c946c0f520b4d7708c31a8fca668d1e7e35efd57f7547590b3de |
+| Android ARM64 APK | 鲸鲸大学堂_2.1.0-beta.1_arm64.apk | 56450434 | 00d46f5d2d9364052b321f2e03eb7666b25e490a388db6fe4007463e3eeec360 |
+
+- 六项均由包含最终分级返回与Step归属硬隔离的源码重新构建；Windows两个ZIP均经`testzip` CRC、PE machine 0x8664/0xaa64检查，内含重命名exe/WebView2Loader.dll/使用说明。Linux三包经`dpkg-deb -f`/`rpm -qp`核对2.1.0-beta.1与amd64/arm64/x86_64，Rust派发新守卫已编入最终二进制。Windows/Linux未做真机安装，仅构建与包/哈希结构校验。
+- Android最终APK CRC 697条通过；`apksigner verify --print-certs`通过，release证书SHA-256 `09609720be96ff6a3a994dc6a7e5c3978d322f3dd293a635feeddd00c1828c75`；`aapt2 dump badging`确认versionName=2.1.0-beta.1/versionCode=2100100；native lib确认含新颜色校验和主线只读标记。Pad序列407a2949最终`adb install -r` Success保留数据、force-stop后重启PID4849存活、versionName/versionCode核对通过。未做最终Pad点击回归/真实模型出图改色录音；用户截图用于定位已修复路径，不冒充该截图来自最终构建。
+- 验证汇总：`pnpm exec tsc --noEmit`通过；`pnpm test` **96/96 pass**；真实Edge无头引擎脚本验证参数1→2时点(2,1)→(4,2)、四密集标签包围盒重叠对数0；`cargo test --workspace --locked` **212 passed / 0 failed / 2 ignored**（联网Edge TTS两项忽略，23个test binaries），0 warning；Rust完整测试在最终两项纯前端修改前执行，Rust树此后未改，最终tsc/96 tests均通过；`git diff --check`通过。编译期Gradle首次遗留锁已清理重跑成功，crate-type最终还原`["rlib"]`。
 
 
 ## 86. 2.1.0-alpha.5：最终Step自动朗读与pending收尾（2026-12-20）

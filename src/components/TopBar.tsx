@@ -127,13 +127,17 @@ export const TopBar: React.FC = () => {
           <>
             <button
               type="button"
-              onClick={openNotebookHub}
+              data-testid="hierarchy-back"
+              onClick={() => {
+                if (branchParent) void openSession(branchParent.id, { preserveChrome: true });
+                else openNotebookHub();
+              }}
               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)] transition-colors shrink-0"
-              title="返回笔记本入口"
+              title={branchParent ? `返回上一级「${branchParent.title}」` : '返回笔记本入口'}
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               <span className="hidden sm:inline max-w-[130px] truncate">
-                <InlineMath text={doc.title} />
+                <InlineMath text={branchParent?.title ?? doc.title} />
               </span>
             </button>
 
@@ -198,19 +202,6 @@ export const TopBar: React.FC = () => {
               </div>
             )}
 
-            {branchParent && (
-              <button
-                type="button"
-                data-testid="teaching-branch-back"
-                onClick={() => void openSession(branchParent.id, { preserveChrome: true })}
-                title={`返回主线大厅「${branchParent.title}」`}
-                className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[var(--md-sys-color-tertiary)]/35 bg-[var(--md-sys-color-tertiary-container)]/55 px-2.5 py-1 text-jj-11 font-medium text-[var(--md-sys-color-on-tertiary-container)] transition-colors hover:bg-[var(--md-sys-color-tertiary-container)]"
-              >
-                <GitFork className="h-3 w-3" aria-hidden="true" />
-                <span>返回主线</span>
-              </button>
-            )}
-
             {hallVisible && (
               <span
                 data-testid="mainline-hall-badge"
@@ -264,7 +255,7 @@ export const TopBar: React.FC = () => {
           <div className="flex items-center gap-2 min-w-0">
             {!sidebarOpen && (
               <img
-                src="/sprites/idle.png"
+                src="/sprites/idle.webp"
                 alt="鲸鲸大学堂"
                 className="w-6 h-6 rounded-full object-contain bg-[var(--md-sys-color-primary-container)] p-0.5 shrink-0 md:hidden"
               />

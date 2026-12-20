@@ -27,7 +27,7 @@ export function TextAskPopover({
     >
       <div className="px-3.5 py-2.5 border-b border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5">
-          <img src="/sprites/curious.png" alt="whale" className="w-5 h-5 object-contain" />
+          <img src="/sprites/curious.webp" alt="whale" className="w-5 h-5 object-contain" />
           <span className="text-xs font-semibold">针对选中文字提问 · 发送到当前会话</span>
         </div>
         <button

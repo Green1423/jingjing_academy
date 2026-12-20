@@ -5,7 +5,6 @@ import { useAcademyStore } from '@/store/useAcademyStore';
 import { Sidebar } from '@/components/Sidebar';
 import { TopBar } from '@/components/TopBar';
 import { TelemetryBar } from '@/components/TelemetryBar';
-import { NotebookHubView } from '@/components/NotebookHubView';
 import { SessionView } from '@/components/SessionView';
 import { AppContextMenu } from '@/components/AppContextMenu';
 import { RetryBanner } from '@/components/RetryBanner';
@@ -14,6 +13,9 @@ import { isMainlineWithBranches } from '@/utils/mainlineHall';
 
 const MaterialViewerModal = lazy(() =>
   import('@/components/MaterialViewerModal').then((m) => ({ default: m.MaterialViewerModal })),
+);
+const NotebookHubView = lazy(() =>
+  import('@/components/NotebookHubView').then((m) => ({ default: m.NotebookHubView })),
 );
 const SettingsView = lazy(() =>
   import('@/components/SettingsView').then((m) => ({ default: m.SettingsView })),
@@ -65,7 +67,7 @@ export const App: React.FC = () => {
     // Warm the eight poses once so narration pose swaps never flash a blank frame.
     for (const pose of ['explaining', 'thinking', 'caution', 'celebrating', 'idle', 'writing', 'handover', 'curious']) {
       const image = new Image();
-      image.src = `/sprites/${pose}.png`;
+      image.src = `/sprites/${pose}.webp`;
     }
   }, []);
 

@@ -14,7 +14,21 @@ export function safeEncodeFenceSource(source: string): string {
 }
 
 export function fenceSourceBytes(source: string): number {
-  return new TextEncoder().encode(source).length;
+  // UTF-8 byte count without allocating an encoded copy of oversized diagrams.
+  let bytes = 0;
+  for (let i = 0; i < source.length; i += 1) {
+    const unit = source.charCodeAt(i);
+    if (unit <= 0x7f) bytes += 1;
+    else if (unit <= 0x7ff) bytes += 2;
+    else if (unit >= 0xd800 && unit <= 0xdbff) {
+      const next = source.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        i += 1;
+      } else bytes += 3; // TextEncoder replaces a lone surrogate with U+FFFD.
+    } else bytes += 3;
+  }
+  return bytes;
 }
 
 /**
@@ -40,6 +54,8 @@ export interface FenceBlock {
   closed: boolean;
 }
 
+const FENCE_OPEN = /^((?: {0,3}> ?)*)( {0,3})(`{3,}|~{3,})(.*)$/;
+
 /**
  * CommonMark-style line state machine for backtick and tilde fences. Closing
  * markers must be on their own line with at least the opening length; nested
@@ -50,33 +66,47 @@ export function transformFencedBlocks(
   renderBlock: (block: FenceBlock) => string,
 ): string {
   const normalized = (markdown ?? '').replace(/\r\n?/g, '\n');
-  let fence: { char: '`' | '~'; length: number; info: string; body: string[] } | null = null;
+  let fence: {
+    char: '`' | '~';
+    length: number;
+    info: string;
+    body: string[];
+    quote: string;
+    closing: RegExp;
+  } | null = null;
   const out: string[] = [];
   for (const line of normalized.split('\n')) {
     if (!fence) {
-      const match = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
-      if (match && !(match[1][0] === '`' && match[2].includes('`'))) {
+      const match = line.match(FENCE_OPEN);
+      if (match && !(match[3][0] === '`' && match[4].includes('`'))) {
+        const char = match[3][0] as '`' | '~';
+        const length = match[3].length;
         fence = {
-          char: match[1][0] as '`' | '~',
-          length: match[1].length,
-          info: match[2].trim(),
+          char,
+          length,
+          info: match[4].trim(),
           body: [],
+          quote: match[1],
+          closing: new RegExp(`^ {0,3}${char === '`' ? '`' : '~'}{${length},}\\s*$`),
         };
         continue;
       }
       out.push(line);
       continue;
     }
-    const closing = new RegExp(`^ {0,3}${fence.char === '`' ? '`' : '~'}{${fence.length},}\\s*$`);
-    if (closing.test(line)) {
-      out.push(renderBlock({ info: fence.info, body: fence.body.join('\n'), closed: true }));
+    const quote = fence.quote;
+    const bodyLine = quote && line.startsWith(quote) ? line.slice(quote.length) : line;
+    if (fence.closing.test(bodyLine)) {
+      const rendered = renderBlock({ info: fence.info, body: fence.body.join('\n'), closed: true });
+      out.push(quote ? rendered.split('\n').map((part) => `${quote}${part}`).join('\n') : rendered);
       fence = null;
     } else {
-      fence.body.push(line);
+      fence.body.push(bodyLine);
     }
   }
   if (fence) {
-    out.push(renderBlock({ info: fence.info, body: fence.body.join('\n'), closed: false }));
+    const rendered = renderBlock({ info: fence.info, body: fence.body.join('\n'), closed: false });
+    out.push(fence.quote ? rendered.split('\n').map((part) => `${fence!.quote}${part}`).join('\n') : rendered);
   }
   return out.join('\n');
 }

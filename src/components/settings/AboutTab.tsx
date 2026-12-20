@@ -46,7 +46,7 @@ export const AboutTab: FC<AboutTabProps> = ({ vaultPath }) => {
     <div data-testid="about-tab" className="p-4 md:p-5 rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] space-y-5">
       <div className="flex flex-col sm:flex-row sm:items-center gap-4">
         <img
-          src="/sprites/idle.png"
+          src="/sprites/idle.webp"
           alt="鲸鲸大学堂小鲸鱼"
           className="w-20 h-20 rounded-3xl object-contain shrink-0 bg-[var(--md-sys-color-primary-container)] p-2"
         />

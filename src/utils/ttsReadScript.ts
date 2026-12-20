@@ -70,52 +70,137 @@ export function normalizeConvertedReadScript(text: string): string {
   return text.replace(/\s+/g, ' ').trim();
 }
 
+const INLINE_FENCE_OPEN = /^((?: {0,3}> ?)*)( {0,3})(`{3,}|~{3,})(.*)$/;
+
+/** Mask fenced blocks and inline code spans while preserving line layout. */
+function maskMarkdownCodeForMath(text: string): string {
+  let fence: { char: string; length: number } | null = null;
+  const masked: string[] = [];
+  for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
+    const unquoted = line.replace(/^(?: {0,3}> ?)+/, '');
+    if (fence) {
+      const close = new RegExp(`^ {0,3}${fence.char === '`' ? '`' : '~'}{${fence.length},}[ \\t]*$`);
+      if (close.test(unquoted)) fence = null;
+      masked.push(' '.repeat(line.length));
+      continue;
+    }
+    const open = line.match(INLINE_FENCE_OPEN);
+    if (open && !(open[3][0] === '`' && open[4].includes('`'))) {
+      fence = { char: open[3][0], length: open[3].length };
+      masked.push(' '.repeat(line.length));
+      continue;
+    }
+    // CommonMark code spans: the closing backtick run must have the same
+    // length as the opener. Unmatched runs stay literal prose.
+    let out = '';
+    let at = 0;
+    while (at < line.length) {
+      if (line[at] !== '`') {
+        out += line[at];
+        at += 1;
+        continue;
+      }
+      let run = 1;
+      while (line[at + run] === '`') run += 1;
+      let cursor = at + run;
+      let end = -1;
+      while (cursor < line.length) {
+        if (line[cursor] !== '`') {
+          cursor += 1;
+          continue;
+        }
+        let closingRun = 1;
+        while (line[cursor + closingRun] === '`') closingRun += 1;
+        if (closingRun === run) {
+          end = cursor + closingRun;
+          break;
+        }
+        cursor += closingRun;
+      }
+      if (end >= 0) {
+        out += ' '.repeat(end - at);
+        at = end;
+      } else {
+        out += line.slice(at, at + run);
+        at += run;
+      }
+    }
+    masked.push(out);
+  }
+  return masked.join('\n');
+}
+
+function dollarContentIsMath(content: string): boolean {
+  const trimmed = content.trim();
+  if (!trimmed) return false;
+  // Hyphen and slash are common in prices/ranges and are deliberately not
+  // sufficient evidence of math. Backslash, scripts and relations are.
+  const strongOperators = /[\\^_=+*<>|]/;
+  if (/^[0-9]/.test(trimmed)) {
+    // "$10 到 $20" / "$10 and $20" are prices, not two inline-math delimiters.
+    const rest = trimmed.replace(/^[0-9][0-9.,]*/, '').trim();
+    if (!rest) return true; // A lone "$5$" is ambiguous; keep real short math.
+    if (strongOperators.test(rest)) return true;
+    return /^[A-Za-z][0-9]*$/.test(rest);
+  }
+  return /[A-Za-z\u0370-\u03ff]/.test(trimmed) || strongOperators.test(trimmed);
+}
+
 /** Whether this page actually contains math that needs spoken verbalization. */
 export function containsMathFormula(text: string): boolean {
-  const chars = Array.from(text ?? '');
+  // Remove code before looking for delimiters. Both this pre-gate and the Rust
+  // command-boundary gate intentionally use the same small linear scanner.
+  const chars = Array.from(maskMarkdownCodeForMath(text ?? ''));
+  const nextRound = new Int32Array(chars.length + 1).fill(-1);
+  const nextSquare = new Int32Array(chars.length + 1).fill(-1);
+  const nextDoubleDollar = new Int32Array(chars.length + 1).fill(-1);
+  for (let i = chars.length - 2; i >= 0; i -= 1) {
+    nextRound[i] = nextRound[i + 1];
+    nextSquare[i] = nextSquare[i + 1];
+    nextDoubleDollar[i] = nextDoubleDollar[i + 1];
+    if (chars[i] === '\\' && chars[i + 1] === ')') nextRound[i] = i;
+    if (chars[i] === '\\' && chars[i + 1] === ']') nextSquare[i] = i;
+    if (chars[i] === '$' && chars[i + 1] === '$') nextDoubleDollar[i] = i;
+  }
   for (let i = 0; i < chars.length; i += 1) {
     if (chars[i] === '\\') {
       const open = chars[i + 1];
       if (open === '(' || open === '[') {
-        const close = open === '(' ? ')' : ']';
-        let content = '';
-        for (let j = i + 2; j + 1 < chars.length; j += 1) {
-          if (chars[j] === '\\' && chars[j + 1] === close) {
-            if (content.trim()) return true;
-            break;
-          }
-          content += chars[j];
-        }
+        const close = (open === '(' ? nextRound : nextSquare)[i + 2];
+        if (close >= 0) {
+          if (chars.slice(i + 2, close).join('').trim()) return true;
+          i = close + 1;
+        } else i += 1;
+      } else {
+        // Escaped dollars (currency) and other escaped characters are prose.
+        i += 1;
       }
-      // Escaped dollars (currency) and other escaped characters are prose.
-      i += 1;
       continue;
     }
     if (chars[i] !== '$') continue;
     if (chars[i + 1] === '$') {
-      for (let j = i + 2; j + 1 < chars.length; j += 1) {
-        if (chars[j] === '$' && chars[j + 1] === '$') {
-          if (chars.slice(i + 2, j).join('').trim()) return true;
-          break;
-        }
-      }
-      i += 1;
-      continue;
-    }
-    let content = '';
-    for (let j = i + 1; j < chars.length && chars[j] !== '\n' && chars[j] !== '\r'; j += 1) {
-      if (chars[j] === '\\') {
-        if (j + 1 >= chars.length) break;
-        content += chars[j] + chars[j + 1];
-        j += 1;
+      const close = nextDoubleDollar[i + 2];
+      if (close < 0) {
+        // Not a display pair: allow the second dollar to open ordinary $…$.
+      } else {
+        if (chars.slice(i + 2, close).join('').trim()) return true;
+        i = close + 1;
         continue;
       }
-      if (chars[j] === '$') {
-        if (content.trim()) return true;
-        break;
-      }
-      content += chars[j];
     }
+    let j = i + 1;
+    while (j < chars.length && chars[j] !== '\n' && chars[j] !== '\r') {
+      if (chars[j] === '\\' && j + 1 < chars.length) {
+        j += 2;
+        continue;
+      }
+      if (chars[j] === '$') break;
+      j += 1;
+    }
+    if (j < chars.length && chars[j] === '$' && dollarContentIsMath(chars.slice(i + 1, j).join(''))) {
+      return true;
+    }
+    i = j > i ? j - 1 : i;
   }
   return false;
 }

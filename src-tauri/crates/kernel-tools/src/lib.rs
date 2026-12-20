@@ -477,6 +477,23 @@ impl ToolEngine {
                 ui_effect: None,
             };
         }
+        if mainline_file_or_step_tool(name) && !ctx.origin_is_branch {
+            let doc = ctx.document.read().await;
+            if mainline_three_tier_file_lock(&doc, doc.active_session_id.as_deref()) {
+                return ToolOutcome {
+                    tool_call_id: tool_call_id.into(),
+                    tool_name: name.into(),
+                    content: format!(
+                        "Error: MAINLINE_THREE_TIER_READ_ONLY — 主线已形成“主线—教学支线—Step 追问分支”三层结构，主线为只读协调层，禁止调用 `{name}` 编辑/新建学习文件或打开教学 Step。请在对应教学支线或其 Step 追问分支操作。"
+                    ),
+                    is_error: true,
+                    concludes_turn: false,
+                    suppress_prefetch: false,
+                    lesson_completed: false,
+                    ui_effect: None,
+                };
+            }
+        }
         self.execute_one(tool_call_id, name, raw_args, ctx).await
     }
 
@@ -540,6 +557,45 @@ impl ToolEngine {
             other => Err(ToolError::UnknownTool(other.into())),
         }
     }
+}
+
+fn branch_parent_id(session: &kernel_vault::StudySession) -> Option<&str> {
+    session.view_state.as_ref()?.get("branchParentSessionId")?.as_str().filter(|id| !id.is_empty())
+}
+
+fn branch_kind(session: &kernel_vault::StudySession) -> &str {
+    session.view_state.as_ref().and_then(|state| state.get("branchKind")).and_then(|v| v.as_str())
+        .unwrap_or("step-followup")
+}
+
+/// Once mainline→teaching-task→Step-followup exists, the mainline classroom is
+/// a coordinator/read-only overview. Branch sessions keep their own tools.
+pub fn mainline_three_tier_file_lock(doc: &kernel_vault::CanvasDocument, session_id: Option<&str>) -> bool {
+    let Some(mainline_id) = session_id else { return false };
+    let Some(mainline) = doc.sessions.iter().find(|session| session.id == mainline_id) else { return false };
+    if branch_parent_id(mainline).is_some() { return false; }
+    doc.sessions.iter().any(|branch| {
+        branch_kind(branch) == "teaching-task"
+            && branch_parent_id(branch) == Some(mainline_id)
+            && doc.sessions.iter().any(|step| {
+                branch_parent_id(step) == Some(branch.id.as_str())
+                    && branch_kind(step) == "step-followup"
+            })
+    })
+}
+
+fn mainline_file_or_step_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "open_teaching_stage" | "study_file_create" | "markdown_note_upsert"
+            | "canvas_upsert_card" | "canvas_insert_math_image" | "canvas_connect"
+            | "mathboard_upsert" | "mathboard_remove"
+            | "mindmap_upsert_node" | "mindmap_move_node" | "mindmap_delete_node"
+            | "slide_create_deck" | "slide_upsert_block" | "slide_set_frame_notes"
+            | "flashcard_create_deck" | "flashcard_upsert_card"
+            | "stage_point_and_say" | "stage_trace_path" | "stage_focus_camera"
+            | "commit_step" | "move_step" | "delete_step" | "handover_control"
+    )
 }
 
 #[cfg(test)]

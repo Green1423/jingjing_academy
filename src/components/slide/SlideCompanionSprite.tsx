@@ -49,7 +49,7 @@ export const SlideCompanionSprite: React.FC<SlideCompanionSpriteProps> = ({
         )}
         <span key={poseName} className="animate-jj-pose inline-flex">
           <img
-            src={`/sprites/${poseName}.png`}
+            src={`/sprites/${poseName}.webp`}
             alt={alt}
             className={`w-[175px] h-[175px] object-contain ${SHADOW_CLASSES.slideSprite} animate-companion-float select-none`}
             draggable={false}

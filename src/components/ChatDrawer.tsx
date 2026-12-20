@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import {
   ArrowDown,
@@ -20,7 +20,12 @@ import { timelineToolRowIds } from '@/utils/messageTimeline';
 import { ChatReasoningBlock, ChatToolRow } from '@/components/ChatRecordParts';
 import { StepBranchSwitcher } from '@/components/StepBranchSwitcher';
 import { TeachingBranchLinks } from '@/components/TeachingBranchLinks';
-import { isStepBranchSession, isTeachingBranchSession, sessionBranchParentId } from '@/utils/sessionBranches';
+import {
+  isStepBranchSession,
+  isTeachingBranchSession,
+  sessionBranchParentId,
+  withoutInheritedStepBranchMessages,
+} from '@/utils/sessionBranches';
 import type { ChatDrawerItem, ComposerAttachment } from '@/types/models';
 
 const EMPTY_CHAT_ITEMS: ChatDrawerItem[] = [];
@@ -63,7 +68,15 @@ export const ChatDrawer: React.FC = () => {
   const isStepFollowupMode = stepMode && activeStepIndex > 0;
   const branchPickerEmpty =
     isStepFollowupMode && activeBranchParent === null && !isTeachingBranchSession(activeSession);
-  const displayedItems = branchPickerEmpty ? EMPTY_CHAT_ITEMS : chatItems;
+  const branchParentMessages = (doc.sessions ?? []).find(
+    (session) => session.id === activeBranchParent,
+  )?.messages;
+  const displayedItems = useMemo(
+    () => (branchPickerEmpty
+      ? EMPTY_CHAT_ITEMS
+      : withoutInheritedStepBranchMessages(activeSession, chatItems, branchParentMessages)),
+    [branchPickerEmpty, activeSession, chatItems, branchParentMessages],
+  );
   const timelineRowIds = timelineToolRowIds(displayedItems);
   const freshMessageIds = useFreshIds(displayedItems.map((item) => item.id));
 

@@ -781,50 +781,60 @@ fn is_content_uri(output_path: &str) -> bool {
 // or extracted-total caps. Only format/version, path safety and schema validity
 // are checked; operators accept the memory use of importing trusted backups.
 
-/// Read a user-picked notebook file from a regular filesystem path (desktop,
-/// and Android paths that are not document-provider URIs). No whole-bundle cap.
-fn read_bundle_file_bounded(input_path: &str) -> Result<Vec<u8>, String> {
-    use std::io::Read as _;
-    let path = PathBuf::from(input_path);
-    let meta = std::fs::metadata(&path).map_err(|e| format!("无法读取所选文件：{e}"))?;
-    if !meta.is_file() {
-        return Err("所选笔记本文件不是普通文件".to_string());
-    }
-    let mut file = std::fs::File::open(&path).map_err(|e| format!("无法读取所选文件：{e}"))?;
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes).map_err(|e| format!("读取笔记本文件失败：{e}"))?;
-    Ok(bytes)
+/// Deletes a temporary staging file even when ZIP parsing/extraction returns
+/// early. File handles are always dropped before this guard in the drivers.
+struct StagedFileGuard {
+    path: PathBuf,
 }
 
-/// Android's open dialog returns a Storage Access Framework `content://` URI
-/// (not a filesystem path). Read it through the fs plugin so Android resolves
-/// it via `ContentResolver` and returns a read-only file descriptor. The fs
-/// plugin is compiled on every platform (on desktop it simply rejects
-/// non-`file://` URLs, which are never produced by the desktop open dialog),
-/// so the routing code is type-checked in host builds too.
-fn read_notebook_content_uri(app: &AppHandle, input_path: &str) -> Result<Vec<u8>, String> {
-    use tauri_plugin_fs::{FilePath, FsExt, OpenOptions};
+impl Drop for StagedFileGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
 
-    let url =
-        tauri::Url::parse(input_path).map_err(|e| format!("导入地址不是有效的 URI：{e}"))?;
-    use std::io::Read as _;
+fn staging_file_path(directory: &std::path::Path, label: &str) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(directory).map_err(|e| format!("无法创建临时目录：{e}"))?;
+    Ok(directory.join(format!("jingjing-{label}-{}.tmp", uuid::Uuid::new_v4())))
+}
+
+/// Stage a user-picked bundle as a seekable disk file. Regular paths are used
+/// in place; Android SAF content URIs are streamed into a private temp file.
+/// No bundle-size limit is imposed here: streaming turns memory from backup-size
+/// to a small copy buffer, while actual storage failures surface normally.
+fn stage_notebook_input(
+    app: &AppHandle,
+    input_path: &str,
+    staging_dir: &std::path::Path,
+) -> Result<(PathBuf, Option<StagedFileGuard>), String> {
+    if !is_content_uri(input_path) {
+        let path = PathBuf::from(input_path);
+        let meta = std::fs::metadata(&path).map_err(|e| format!("无法读取所选文件：{e}"))?;
+        if !meta.is_file() {
+            return Err("所选笔记本文件不是普通文件".to_string());
+        }
+        return Ok((path, None));
+    }
+    use tauri_plugin_fs::{FilePath, FsExt, OpenOptions};
+    let url = tauri::Url::parse(input_path).map_err(|e| format!("导入地址不是有效的 URI：{e}"))?;
     let mut options = OpenOptions::new();
     options.read(true).write(false).create(false).truncate(false);
-    let mut file = app
+    let mut source = app
         .fs()
         .open(FilePath::Url(url), options)
         .map_err(|e| format!("无法打开所选文件（{input_path}）：{e}"))?;
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes).map_err(|e| format!("读取笔记本文件失败：{e}"))?;
-    Ok(bytes)
-}
-
-fn read_notebook_input_bytes(app: &AppHandle, input_path: &str) -> Result<Vec<u8>, String> {
-    if is_content_uri(input_path) {
-        read_notebook_content_uri(app, input_path)
-    } else {
-        read_bundle_file_bounded(input_path)
-    }
+    let path = staging_file_path(staging_dir, "import")?;
+    let guard = StagedFileGuard { path: path.clone() };
+    let mut output = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .map_err(|e| format!("无法创建导入临时文件：{e}"))?;
+    std::io::copy(&mut source, &mut output).map_err(|e| format!("暂存导入文件失败：{e}"))?;
+    use std::io::Write as _;
+    output.flush().map_err(|e| format!("暂存导入文件失败：{e}"))?;
+    drop(output);
+    Ok((path, Some(guard)))
 }
 
 /// Write export bytes to a regular filesystem path (desktop, and Android paths
@@ -874,6 +884,26 @@ fn write_export_to_content_uri(
     Err(format!(
         "当前平台不支持通过 content:// 地址导出：{output_path}"
     ))
+}
+
+#[cfg(target_os = "android")]
+fn write_staged_export_to_content_uri(app: &AppHandle, output_path: &str, archive_path: &std::path::Path) -> Result<(), String> {
+    use tauri_plugin_fs::{FilePath, FsExt, OpenOptions};
+    let url = tauri::Url::parse(output_path).map_err(|e| format!("导出地址不是有效的 URI：{e}"))?;
+    let mut options = OpenOptions::new();
+    options.read(false).write(true).truncate(true).create(false);
+    let mut destination = app.fs().open(FilePath::Url(url), options)
+        .map_err(|e| format!("无法打开导出文件（{output_path}）：{e}"))?;
+    let mut source = std::fs::File::open(archive_path).map_err(|e| format!("无法读取导出临时文件：{e}"))?;
+    std::io::copy(&mut source, &mut destination).map_err(|e| format!("写入导出文件失败（{output_path}）：{e}"))?;
+    use std::io::Write as _;
+    destination.flush().map_err(|e| format!("写入导出文件失败（{output_path}）：{e}"))?;
+    Ok(())
+}
+
+#[cfg(not(target_os = "android"))]
+fn write_staged_export_to_content_uri(_app: &AppHandle, output_path: &str, _archive_path: &std::path::Path) -> Result<(), String> {
+    Err(format!("当前平台不支持通过 content:// 地址导出：{output_path}"))
 }
 
 /// Persist export bytes to wherever the save dialog sent the user.
@@ -1210,11 +1240,41 @@ fn notebook_export_bundle(
     notebook_export_bundle_with_voice(document, vault, &[])
 }
 
+#[cfg(test)]
 fn notebook_export_bundle_with_voice(
     document: &CanvasDocument,
     vault: &VaultStore,
     voice_files: &[(String, String, Vec<u8>)],
 ) -> Result<Vec<u8>, String> {
+    let root = std::env::temp_dir().join(format!("jingjing-export-helper-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+    let mut cached = Vec::new();
+    for (index, (key, mime, bytes)) in voice_files.iter().enumerate() {
+        let path = root.join(format!("voice-{index}.bin"));
+        std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+        cached.push(kernel_speech::CachedTtsFile {
+            key: key.clone(), mime_type: mime.clone(), path, size_bytes: bytes.len() as u64,
+        });
+    }
+    let result = (|| {
+        let output = root.join("bundle.zip");
+        let file = std::fs::File::create(&output).map_err(|e| e.to_string())?;
+        write_notebook_export_zip(file, document, vault, &cached)?;
+        std::fs::read(&output).map_err(|e| e.to_string())
+    })();
+    let _ = std::fs::remove_dir_all(&root);
+    result
+}
+
+/// Stream all archive entries to a seekable writer. Metadata/notes are small
+/// serialized JSON; attachments and cached TTS clips are copied directly from
+/// their immutable disk files, so peak memory does not scale with their size.
+fn write_notebook_export_zip<W: std::io::Write + std::io::Seek>(
+    writer: W,
+    document: &CanvasDocument,
+    vault: &VaultStore,
+    voice_files: &[kernel_speech::CachedTtsFile],
+) -> Result<W, String> {
     let (doc, portable_files) = build_portable_export(document, vault)?;
     let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
     let mut attachment_index: Vec<serde_json::Value> = Vec::new();
@@ -1239,16 +1299,18 @@ fn notebook_export_bundle_with_voice(
     }
 
     let mut audio_index: Vec<serde_json::Value> = Vec::new();
-    for (key, mime, bytes) in voice_files {
-        let ext = audio_extension(mime);
+    let mut audio_entries: Vec<(String, PathBuf)> = Vec::new();
+    for clip in voice_files {
+        let key = &clip.key;
+        let ext = audio_extension(&clip.mime_type);
         let archive_path = format!("audio/files/{key}.{ext}");
         audio_index.push(serde_json::json!({
             "file": archive_path,
             "key": key,
-            "mimeType": mime,
-            "sizeBytes": bytes.len(),
+            "mimeType": clip.mime_type,
+            "sizeBytes": clip.size_bytes,
         }));
-        entries.push((archive_path, bytes.clone()));
+        audio_entries.push((archive_path, clip.path.clone()));
     }
 
     let home = serde_json::json!({
@@ -1473,24 +1535,37 @@ fn notebook_export_bundle_with_voice(
     });
     let manifest_json = bundle_json(&manifest)?;
 
-    let mut cursor = std::io::Cursor::new(Vec::new());
-    {
-        let mut zip = zip::ZipWriter::new(&mut cursor);
-        let options = zip::write::SimpleFileOptions::default()
-            .compression_method(zip::CompressionMethod::Deflated);
-        zip_write_entry(&mut zip, "manifest.json", &manifest_json, options)?;
-        for (name, bytes) in &entries {
-            zip_write_entry(&mut zip, name, bytes, options)?;
-        }
-        let mut attachment_entries = attachment_entries;
-        attachment_entries.sort_by(|a, b| a.0.cmp(&b.0));
-        for (archive_path, absolute) in attachment_entries {
-            let bytes = std::fs::read(&absolute).map_err(|e| e.to_string())?;
-            zip_write_entry(&mut zip, &archive_path, &bytes, options)?;
-        }
-        zip.finish().map_err(|e| e.to_string())?;
+    let mut zip = zip::ZipWriter::new(writer);
+    // ZIP64 entry flag avoids a 4 GiB per-file failure for uncapped attachments.
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated)
+        .large_file(true);
+    zip_write_entry(&mut zip, "manifest.json", &manifest_json, options)?;
+    for (name, bytes) in &entries {
+        zip_write_entry(&mut zip, name, bytes, options)?;
     }
-    Ok(cursor.into_inner())
+    attachment_entries.sort_by(|a, b| a.0.cmp(&b.0));
+    for (archive_path, absolute) in attachment_entries {
+        zip_write_disk_file(&mut zip, &archive_path, &absolute, options)?;
+    }
+    for (archive_path, absolute) in audio_entries {
+        zip_write_disk_file(&mut zip, &archive_path, &absolute, options)?;
+    }
+    let writer = zip.finish().map_err(|e| format!("写入笔记本 ZIP 失败：{e}"))?;
+    Ok(writer)
+}
+
+fn zip_write_disk_file<W: std::io::Write + std::io::Seek>(
+    zip: &mut zip::ZipWriter<W>,
+    name: &str,
+    source: &std::path::Path,
+    options: zip::write::SimpleFileOptions,
+) -> Result<(), String> {
+    let mut file = std::fs::File::open(source)
+        .map_err(|e| format!("无法读取待打包文件 {}：{e}", source.display()))?;
+    zip.start_file(name, options).map_err(|e| format!("写入 ZIP 条目 {name} 失败：{e}"))?;
+    std::io::copy(&mut file, zip).map_err(|e| format!("流式压缩 {name} 失败：{e}"))?;
+    Ok(())
 }
 
 fn read_zip_entry_bytes<R: std::io::Read + std::io::Seek>(
@@ -1595,10 +1670,15 @@ fn build_bundle_stage_data<R: std::io::Read + std::io::Seek>(
     Ok(sd)
 }
 
+#[cfg(test)]
 fn notebook_document_from_zip(bytes: &[u8]) -> Result<CanvasDocument, String> {
-    let cursor = std::io::Cursor::new(bytes);
-    let mut archive =
-        zip::ZipArchive::new(cursor).map_err(|e| format!("不是有效的笔记本 ZIP：{e}"))?;
+    notebook_document_from_reader(std::io::Cursor::new(bytes))
+}
+
+fn notebook_document_from_reader<R: std::io::Read + std::io::Seek>(
+    reader: R,
+) -> Result<CanvasDocument, String> {
+    let mut archive = zip::ZipArchive::new(reader).map_err(|e| format!("不是有效的笔记本 ZIP：{e}"))?;
     let manifest = read_zip_entry_json(&mut archive, "manifest.json")?;
     if manifest.get("format").and_then(|v| v.as_str()) != Some(NOTEBOOK_BUNDLE_FORMAT) {
         return Err("不是鲸鲸大学堂新版笔记本导出文件（manifest.format 不匹配）".into());
@@ -1692,11 +1772,29 @@ fn notebook_document_from_zip(bytes: &[u8]) -> Result<CanvasDocument, String> {
     serde_json::from_value(doc_value).map_err(|e| format!("笔记本内容格式不匹配：{e}"))
 }
 
+#[cfg(test)]
 fn extract_bundle_files(bytes: &[u8], workspace: &std::path::Path) -> Result<(), String> {
-    use std::io::Read;
-    let cursor = std::io::Cursor::new(bytes);
-    let mut archive =
-        zip::ZipArchive::new(cursor).map_err(|e| format!("笔记本 ZIP 无法打开：{e}"))?;
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes))
+        .map_err(|e| format!("笔记本 ZIP 无法打开：{e}"))?;
+    extract_bundle_files_from(&mut archive, workspace)
+}
+
+fn extract_bundle_files_from<R: std::io::Read + std::io::Seek>(
+    archive: &mut zip::ZipArchive<R>,
+    workspace: &std::path::Path,
+) -> Result<(), String> {
+    // Audio is streamed to a temporary workspace-side voice directory. MIME
+    // metadata from the export index is written beside it as a private sidecar
+    // so the global cache restoration never guesses WAV/OGG/unknown types as MP3.
+    let audio_mimes: std::collections::HashMap<String, String> = read_zip_entry_json(archive, "audio/index.json")
+        .ok()
+        .and_then(|index| index.get("entries").and_then(|v| v.as_array()).cloned())
+        .map(|rows| rows.into_iter().filter_map(|row| {
+            let file = row.get("file")?.as_str()?.to_string();
+            let mime = row.get("mimeType")?.as_str()?.trim().to_string();
+            (mime.starts_with("audio/") && mime.len() <= 128).then_some((file, mime))
+        }).collect())
+        .unwrap_or_default();
     for index in 0..archive.len() {
         let mut entry = archive
             .by_index(index)
@@ -1715,10 +1813,6 @@ fn extract_bundle_files(bytes: &[u8], workspace: &std::path::Path) -> Result<(),
         let Some(relative) = normalized_bundle_entry(&relative_raw) else {
             return Err(format!("笔记本 ZIP 含有不安全的文件路径：{entry_name}"));
         };
-        let mut buffer = Vec::new();
-        entry
-            .read_to_end(&mut buffer)
-            .map_err(|e| format!("解压笔记本附件失败：{e}"))?;
         let destination = if voice {
             let name = relative
                 .file_name()
@@ -1730,16 +1824,59 @@ fn extract_bundle_files(bytes: &[u8], workspace: &std::path::Path) -> Result<(),
         if let Some(parent) = destination.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
-        std::fs::write(&destination, buffer).map_err(|e| e.to_string())?;
+        {
+            use std::io::Write as _;
+            let mut output = std::fs::File::create(&destination)
+                .map_err(|e| format!("创建解压文件 {} 失败：{e}", destination.display()))?;
+            // No take()/read_to_end()/size precheck: uncapped backups stream to disk.
+            std::io::copy(&mut entry, &mut output)
+                .map_err(|e| format!("流式解压 {entry_name} 失败：{e}"))?;
+            output.flush().map_err(|e| format!("落盘 {} 失败：{e}", destination.display()))?;
+        }
+        if voice {
+            if let Some(mime) = audio_mimes.get(&entry_name) {
+                if let Some(key) = destination.file_stem().and_then(|stem| stem.to_str()) {
+                    if !key.is_empty() && key.len() <= 128
+                        && key.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+                    {
+                        let sidecar = workspace.join("voice").join(format!("{key}.mime"));
+                        let tmp = sidecar.with_extension(format!("mime.tmp-{}", uuid::Uuid::new_v4()));
+                        if let Err(error) = std::fs::write(&tmp, mime.as_bytes())
+                            .and_then(|_| std::fs::rename(&tmp, &sidecar))
+                        {
+                            let _ = std::fs::remove_file(&tmp);
+                            return Err(format!("写入配音 MIME 元数据失败：{error}"));
+                        }
+                    }
+                }
+            }
+        }
     }
     Ok(())
 }
 
+#[cfg(test)]
 fn store_imported_notebook(
     vault: &VaultStore,
-    mut doc: CanvasDocument,
+    doc: CanvasDocument,
     bundle_zip: Option<&[u8]>,
 ) -> Result<CanvasDocument, String> {
+    store_imported_notebook_with(vault, doc, |workspace| {
+        if let Some(bytes) = bundle_zip {
+            extract_bundle_files(bytes, workspace)?;
+        }
+        Ok(())
+    })
+}
+
+fn store_imported_notebook_with<F>(
+    vault: &VaultStore,
+    mut doc: CanvasDocument,
+    extract_files: F,
+) -> Result<CanvasDocument, String>
+where
+    F: FnOnce(&std::path::Path) -> Result<(), String>,
+{
     let title: String = {
         let trimmed = doc.title.trim();
         if trimmed.is_empty() {
@@ -1760,10 +1897,8 @@ fn store_imported_notebook(
         .map_err(|e| e.to_string())?;
     doc.id = created.id.clone();
     let written: Result<(), String> = (|| {
-        if let Some(zip_bytes) = bundle_zip {
-            let workspace = vault.notebook_workspace_dir(&doc.id);
-            extract_bundle_files(zip_bytes, &workspace)?;
-        }
+        let workspace = vault.notebook_workspace_dir(&doc.id);
+        extract_files(&workspace)?;
         let canonical_workspace = vault.confined_notebook_workspace(&doc.id);
         let display_workspace = vault.notebook_workspace_dir(&doc.id);
         for source in &mut doc.sources {
@@ -1794,9 +1929,34 @@ async fn export_notebook_file(
 ) -> Result<String, String> {
     // Only clips synthesized while playing this notebook, including AI/fallback
     // read scripts and audio shared with other notebooks that also claimed it.
-    let voice_files = state.speech.cached_tts_for_notebook(&document.id).await;
-    let bytes = notebook_export_bundle_with_voice(&document, &state.vault, &voice_files)?;
-    write_export_bytes(&app, &output_path, &bytes)?;
+    // This lightweight async call reads only ownership/config metadata; all
+    // asset reads, compression and destination copies happen on a blocking thread.
+    let voice_files = state.speech.cached_tts_files_for_notebook(&document.id).await;
+    let vault = Arc::clone(&state.vault);
+    let output_for_task = output_path.clone();
+    tokio::task::spawn_blocking(move || -> Result<(), String> {
+        if is_content_uri(&output_for_task) {
+            let cache_dir = app.path().app_cache_dir().unwrap_or_else(|_| std::env::temp_dir());
+            let archive_path = staging_file_path(&cache_dir, "export")?;
+            let _cleanup = StagedFileGuard { path: archive_path.clone() };
+            let file = std::fs::File::create(&archive_path).map_err(|e| format!("无法创建导出临时文件：{e}"))?;
+            let file = write_notebook_export_zip(file, &document, &vault, &voice_files)?;
+            file.sync_all().map_err(|e| format!("写入导出临时文件失败：{e}"))?;
+            drop(file);
+            write_staged_export_to_content_uri(&app, &output_for_task, &archive_path)?;
+        } else {
+            let path = PathBuf::from(&output_for_task);
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| format!("无法创建导出目录 {}：{e}", parent.display()))?;
+            }
+            let file = std::fs::File::create(&path).map_err(|e| format!("无法写入导出文件 {}：{e}", path.display()))?;
+            let file = write_notebook_export_zip(file, &document, &vault, &voice_files)?;
+            file.sync_all().map_err(|e| format!("写入导出文件失败：{e}"))?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("导出任务异常终止：{e}"))??;
     Ok(output_path)
 }
 
@@ -1809,23 +1969,45 @@ async fn import_notebook_file(
     input_path: String,
 ) -> Result<CanvasDocument, String> {
     let vault = Arc::clone(&state.vault);
+    let speech = Arc::clone(&state.speech);
     // Never parse/extract on the Tokio async worker or the desktop UI stalls
-    // during large imports; whole-bundle compressed/total caps are intentionally absent.
+    // during large imports. Inputs are staged as real files and all archive I/O
+    // is streaming; compressed/entry/total caps remain intentionally absent.
     let doc = tokio::task::spawn_blocking(move || -> Result<CanvasDocument, String> {
-        let bytes = read_notebook_input_bytes(&app, &input_path)?;
-        if !(bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(b"PK\x05\x06")) {
+        let cache_dir = app.path().app_cache_dir().unwrap_or_else(|_| std::env::temp_dir());
+        let (staged_path, _cleanup) = stage_notebook_input(&app, &input_path, &cache_dir)?;
+        let mut magic_file = std::fs::File::open(&staged_path).map_err(|e| format!("无法读取所选文件：{e}"))?;
+        let mut magic = [0u8; 4];
+        use std::io::Read as _;
+        let magic_len = magic_file.read(&mut magic).map_err(|e| format!("读取笔记本文件失败：{e}"))?;
+        drop(magic_file);
+        if magic_len < 2 || !(magic.starts_with(b"PK\x03\x04") || magic.starts_with(b"PK\x05\x06")) {
             return Err(
                 "只支持新版 jingjing-notebook v3 ZIP；旧版 JSON / 旧 canvas.json 包不再兼容，请用新版重新导出"
                     .into(),
             );
         }
-        let doc = notebook_document_from_zip(&bytes)?;
-        store_imported_notebook(&vault, doc, Some(&bytes))
+        let archive_file = std::fs::File::open(&staged_path).map_err(|e| format!("无法读取导入文件：{e}"))?;
+        let doc = notebook_document_from_reader(archive_file)?;
+        let extract_path = staged_path.clone();
+        let doc = store_imported_notebook_with(&vault, doc, |workspace| {
+            let file = std::fs::File::open(&extract_path).map_err(|e| format!("无法读取导入文件：{e}"))?;
+            let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("笔记本 ZIP 无法打开：{e}"))?;
+            extract_bundle_files_from(&mut archive, workspace)
+        })?;
+        let imported_voice_dir = vault.notebook_workspace_dir(&doc.id).join("voice");
+        let _restored_voice_clips = speech.restore_bundled_tts_cache(&imported_voice_dir, &doc.id);
+        // The restored cache is now the single local copy. Remove temporary
+        // workspace-side clips so imports do not permanently consume 2× disk.
+        if imported_voice_dir.exists() {
+            if let Err(error) = std::fs::remove_dir_all(&imported_voice_dir) {
+                eprintln!("[notebook-import] 清理音频暂存目录失败：{error}");
+            }
+        }
+        Ok(doc)
     })
     .await
     .map_err(|e| format!("导入任务异常终止：{e}"))??;
-    let imported_voice_dir = state.vault.notebook_workspace_dir(&doc.id).join("voice");
-    let _restored_voice_clips = state.speech.restore_bundled_tts_cache(&imported_voice_dir, &doc.id);
     state
         .runtime
         .set_document(doc.clone())

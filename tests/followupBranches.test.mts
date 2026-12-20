@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { classroomSessionIdOf, stepBranchesFor } from '../src/utils/sessionBranches.ts';
+import { classroomSessionIdOf, stepBranchesFor, withoutInheritedStepBranchMessages } from '../src/utils/sessionBranches.ts';
 
 const main = { id: 'main', viewState: {} };
 const lesson = {
@@ -45,4 +45,34 @@ test('several follow-ups can coexist under one lesson Step without mixing mainli
     ['main-follow'],
   );
   assert.deepEqual(stepBranchesFor(doc, 'lesson', 1), []);
+});
+
+test('legacy polluted Step branch hides inherited classroom messages but keeps its own Q&A', () => {
+  const parentMessages = [
+    { id: 'm-parent-user', role: 'user', text: '继续下一步。' },
+    { id: 'm-parent-ai', role: 'assistant', text: '主线完整讲解' },
+  ];
+  const branchMessages = [
+    // Copies may have regenerated ids; ownership is the Step stamp, not the id.
+    { id: 'copied-main-user', role: 'user', text: '继续下一步。' },
+    { id: 'copied-main-ai', role: 'assistant', text: '主线完整讲解' },
+    { id: 'm-branch-user', role: 'user', text: '为什么这里取负号？', branchLabel: 'Step 1.1' },
+    { id: 'm-branch-ai', role: 'assistant', text: '只看这一项。', branchLabel: 'Step 1.1' },
+  ];
+  const visible = withoutInheritedStepBranchMessages(first as any, branchMessages, parentMessages);
+  assert.deepEqual(visible.map((message) => message.id), ['m-branch-user', 'm-branch-ai']);
+  // Fresh branches and non-step teaching-task sessions are untouched by identity.
+  const empty: typeof parentMessages = [];
+  assert.equal(withoutInheritedStepBranchMessages(first as any, empty, parentMessages), empty);
+  assert.equal(withoutInheritedStepBranchMessages(lesson as any, parentMessages, parentMessages), parentMessages);
+});
+
+test('Step follow-up isolation is fail-closed even when the parent transcript is unavailable', () => {
+  const inheritedOnly = [
+    { id: 'renumbered-u', role: 'user', text: '继续下一步。' },
+    { id: 'renumbered-a', role: 'assistant', text: '主线完整讲解', timeline: [{ type: 'tool', name: 'commit_step' }] },
+  ];
+  assert.deepEqual(withoutInheritedStepBranchMessages(first as any, inheritedOnly, undefined), []);
+  const mixed = [...inheritedOnly, { id: 'own-q', role: 'user', text: '这里为什么等于零？', branchLabel: 'Step 2.1' }];
+  assert.deepEqual(withoutInheritedStepBranchMessages(first as any, mixed, null).map((m: any) => m.id), ['own-q']);
 });

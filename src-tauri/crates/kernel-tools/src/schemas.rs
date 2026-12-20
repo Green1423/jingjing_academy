@@ -68,7 +68,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "mathboard_upsert".into(),
-                description: "仅编辑当前 2D 数学画板的语义内容：新增或按 id 整对象替换 objects（最多200项），已有 id 必须给完整字段，replace:true 才整体替换。必须先处于当前 MathStep 讲解舞台；尚未进入时先 open_teaching_stage(stage=\"math\") 唤起讲解再编辑。每步只改1~2个对象：改完先 stage_point_and_say 再 commit_step，写入前先 mathboard_read。各 kind 字段（引用其他对象写 id）：point 用 x,y 自由坐标（数字/表达式，如 \"a+1\"），或 construct：midpoint{a,b}、intersection{a,b,index?}、perpendicularFoot{point,line}、circumcenter{a,b,c}；segment/line/ray/vector 用 from,to，line 还用 construct：parallel{through,line}、perpendicular{through,line}、perpendicularBisector{a,b}、angleBisector{from,vertex,to}；circle 用 center 与 through 或 radius；polygon 用 vertices[]；function 用 expr 与可选 xMin,xMax；slider 用 name、min,max,step,value 与可选 x,y；angle 用 from,vertex,to；measure 用 metric（distance|slope|area|angle）。通用可选 id,kind(必填)、label,labelOffset,color,hidden、dashed,strokeWidth,showValue,fillOpacity。viewport、相机、选区与主题不属于 AI 写入字段，传 viewport 会被拒绝。".into(),
+                description: "仅编辑当前 2D 数学画板的语义内容：新增或按 id 整对象替换 objects（最多200项），整对象已有 id 必须给完整字段（含原 kind 与几何），replace:true 才整体替换数组。改已有对象颜色可直接传 {id,color} 的单字段样式补丁，其他字段原样保留；color 取 primary（蓝）/secondary（橙）/tertiary（黄）/error（红/警示）/muted（灰），null 清除恢复默认。不要传 red/#hex，这些会被拒绝。必须先处于当前 MathStep 讲解舞台；尚未进入时先 open_teaching_stage(stage=\"math\") 唤起讲解再编辑。每步只改1~2个对象：改完先 stage_point_and_say 再 commit_step，写入前先 mathboard_read。各 kind 字段（引用其他对象写 id）：point 用 x,y 自由坐标（数字/表达式，如 \"a+1\"），或 construct：midpoint{a,b}、intersection{a,b,index?}、perpendicularFoot{point,line}、circumcenter{a,b,c}；segment/line/ray/vector 用 from,to，line 还用 construct：parallel{through,line}、perpendicular{through,line}、perpendicularBisector{a,b}、angleBisector{from,vertex,to}；circle 用 center 与 through 或 radius；polygon 用 vertices[]；function 用 expr 与可选 xMin,xMax；slider 用 name、min,max,step,value 与可选 x,y；angle 用 from,vertex,to；measure 用 metric（distance|slope|area|angle）。通用可选 id,kind(必填)、label,labelOffset,color,hidden、dashed,strokeWidth,showValue,fillOpacity。viewport、相机、选区与主题不属于 AI 写入字段，传 viewport 会被拒绝。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
@@ -80,10 +80,16 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
                                 "type": "object",
                                 "properties": {
                                     "id": { "type": "string" },
-                                    "kind": { "type": "string", "enum": ["point", "segment", "line", "ray", "vector", "circle", "polygon", "function", "slider", "angle", "measure"] },
-                                    "label": { "type": "string" }
+                                    "kind": { "type": "string", "enum": ["point", "segment", "line", "ray", "vector", "circle", "polygon", "function", "slider", "angle", "measure"], "description": "对象类型。新增或整对象更新必填；已有对象仅改 color 可省略（{id,color} 颜色补丁）。" },
+                                    "label": { "type": "string" },
+                                    "color": { "type": "string", "enum": ["primary", "secondary", "tertiary", "error", "muted"], "description": "对象语义色：primary蓝、secondary橙、tertiary黄、error红/警示、muted灰；null可清除恢复默认。" },
+                                    "hidden": { "type": "boolean" },
+                                    "dashed": { "type": "boolean" },
+                                    "strokeWidth": { "type": "number" },
+                                    "showValue": { "type": "boolean" },
+                                    "fillOpacity": { "type": "number" }
                                 },
-                                "required": ["id", "kind"]
+                                "required": ["id"]
                             }
                         },
                         "replace": { "type": "boolean", "default": false, "description": "true 时用本次 objects 整体替换 objects 数组（可传空数组清空）；false/省略为按 id 增量 upsert。" },

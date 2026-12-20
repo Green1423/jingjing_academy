@@ -21,6 +21,7 @@ import type {
   MathBoardViewport,
 } from '@/types/mathboard';
 import { analyzeMathBoardDependencies } from './spec';
+import { placeMathBoardLabels, type LabelRect } from './labelLayout';
 import {
   compileNumericExpression,
   expressionError,
@@ -165,6 +166,8 @@ export class MathBoardEngine implements MathBoardHandle {
     base: [number, number];
     appliedOffset: [number, number];
   }>();
+  /** Display-only automatic offsets; explicit obj.labelOffset always wins. */
+  private autoLabelOffsets = new Map<string, [number, number]>();
   private labelDrag: {
     id: string;
     startClient: { x: number; y: number };
@@ -286,7 +289,9 @@ export class MathBoardEngine implements MathBoardHandle {
       const point = this.pointerClientFromEvent(evt);
       const obj = this.spec.objects.find((o) => o.id === labelId);
       if (point && obj) {
-        const startOffset = obj.labelOffset ? ([...obj.labelOffset] as [number, number]) : ([0, 0] as [number, number]);
+        const startOffset = (obj.labelOffset
+          ? [...obj.labelOffset]
+          : [...(this.autoLabelOffsets.get(labelId) ?? [0, 0])]) as [number, number];
         this.labelDrag = {
           id: labelId,
           startClient: point,
@@ -418,11 +423,62 @@ export class MathBoardEngine implements MathBoardHandle {
   private syncLabelOffsets(): void {
     if (!this.board) return;
     for (const [id, label] of this.labelEls) {
-      const stored = this.spec.objects.find((o) => o.id === id)?.labelOffset;
+      const stored = this.spec.objects.find((o) => o.id === id)?.labelOffset ?? this.autoLabelOffsets.get(id);
       const dx = stored?.[0] ?? 0;
       const dy = stored?.[1] ?? 0;
       if (dx === label.appliedOffset[0] && dy === label.appliedOffset[1]) continue;
       this.applyLabelDragOffset(id, [dx, dy]);
+    }
+  }
+
+  /**
+   * Keep AI-drawn labels apart without persisting presentation offsets. Only
+   * automatic labels move; explicit labelOffset values (including user drags)
+   * remain fixed obstacles. Runs after a structural rebuild and container
+   * resize, where screen anchors/available space actually changed.
+   */
+  private layoutAutoLabels(): void {
+    if (!this.board || this.destroyed) return;
+    const boardRect = this.boardEl.getBoundingClientRect();
+    if (boardRect.width <= 0 || boardRect.height <= 0) return;
+    // Re-measure from native anchors on every pass; prior automatic offsets are
+    // derived values, not manual state.
+    for (const id of this.autoLabelOffsets.keys()) {
+      if (this.labelEls.has(id)) this.applyLabelDragOffset(id, [0, 0]);
+    }
+    try { this.board.update?.(); } catch { /* ignore */ }
+    const rectOf = (node: Element | null | undefined): LabelRect | null => {
+      if (!node) return null;
+      const rect = node.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return null;
+      return {
+        left: rect.left - boardRect.left,
+        top: rect.top - boardRect.top,
+        right: rect.right - boardRect.left,
+        bottom: rect.bottom - boardRect.top,
+      };
+    };
+    const labels = this.spec.objects.flatMap((obj) => {
+      if (obj.hidden || !obj.label?.trim()) return [];
+      const label = this.labelEls.get(obj.id);
+      if (!label) return [];
+      const native = rectOf(label.node);
+      return native ? [{ id: obj.id, native, manual: Boolean(obj.labelOffset) }] : [];
+    });
+    const obstacles: LabelRect[] = [];
+    for (const obj of this.spec.objects) {
+      if (!obj.label?.trim() || obj.kind !== 'point' || obj.hidden) continue;
+      const rect = rectOf(this.elements.get(obj.id)?.rendNode);
+      if (rect) {
+        obstacles.push({ left: rect.left - 3, top: rect.top - 3, right: rect.right + 3, bottom: rect.bottom + 3 });
+      }
+    }
+    const placed = placeMathBoardLabels({ width: boardRect.width, height: boardRect.height, labels, obstacles });
+    this.autoLabelOffsets = new Map();
+    for (const [id, offset] of placed) {
+      if (!offset[0] && !offset[1]) continue;
+      this.autoLabelOffsets.set(id, offset);
+      this.applyLabelDragOffset(id, offset);
     }
   }
 
@@ -564,6 +620,12 @@ export class MathBoardEngine implements MathBoardHandle {
     // placement, and edited values take effect immediately.
     this.syncLabelOffsets();
     this.syncLiveValues();
+    // Parameter sliders live in the side panel, not as JSXGraph elements, so
+    // changing one arrives here as a non-structural spec update. JSXGraph only
+    // re-evaluates dependent point/function callbacks during a board update;
+    // without this explicit refresh the stored value changes while geometry
+    // stays stale (especially slider-dependent points, which are not draggable).
+    try { this.board?.update?.(); } catch { /* ignore */ }
     if (!sameRanges(spec.viewport, fittedViewport)) this.opts.onChange?.(fittedSpec);
     if (fittedSpec.viewport && (!prevViewport || !sameRanges(fittedSpec.viewport, prevViewport) || fittedSpec.viewport.showGrid !== prevViewport.showGrid || fittedSpec.viewport.showAxes !== prevViewport.showAxes)) {
       this.applySpecViewport();
@@ -908,6 +970,7 @@ export class MathBoardEngine implements MathBoardHandle {
             this.spec = { ...this.spec, viewport: fitted };
             this.setBoardBoundingBox(fitted);
             try { this.board.update?.(); } catch { /* ignore */ }
+            this.layoutAutoLabels();
             if (viewportChanged) this.opts.onChange?.(this.spec);
           }
         }, 80);
@@ -952,6 +1015,7 @@ export class MathBoardEngine implements MathBoardHandle {
   private buildBoard(initial: boolean, preserved?: MathBoardViewport | null): void {
     this.elements.clear();
     this.labelEls.clear();
+    this.autoLabelOffsets.clear();
     this.warnings = [];
     this.dragDirty.clear();
     this.dragStarts.clear();
@@ -1044,6 +1108,7 @@ export class MathBoardEngine implements MathBoardHandle {
     this.opts.onWarnings?.(this.warnings);
     if (initial) this.syncLiveValues();
     try { board.update?.(); } catch { /* ignore */ }
+    this.layoutAutoLabels();
   }
 
   private pushWarning(objectId: string | undefined, message: string): void {

@@ -208,7 +208,7 @@ export const StageMarqueeOverlay: React.FC<StageMarqueeOverlayProps> = ({
           <div className="px-3.5 py-2.5 border-b border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
               <img
-                src="/sprites/curious.png"
+                src="/sprites/curious.webp"
                 alt="whale"
                 className="w-5 h-5 object-contain"
                 draggable={false}

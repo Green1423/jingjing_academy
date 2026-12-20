@@ -121,7 +121,7 @@ export const WrongBookView: React.FC = () => {
                         key={key}
                         data-ctx-exam-question-id={question.id}
                         data-ctx-exam-question-paper-id={group.paper.id}
-                        className="rounded-2xl bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)]/70 p-4 space-y-2.5"
+                        className="jj-deferred-item-tall rounded-2xl bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)]/70 p-4 space-y-2.5"
                       >
                         <div className="flex items-center justify-between gap-2 flex-wrap">
                           <span className="text-xs font-semibold text-[var(--md-sys-color-primary)]">

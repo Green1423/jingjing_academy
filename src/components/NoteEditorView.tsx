@@ -33,6 +33,7 @@ import {
   Volume2,
 } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
+import { MAINLINE_THREE_TIER_LOCK_MESSAGE, mainlineHasThreeTierBranches } from '@/utils/mainlineBranchPolicy';
 import {
   extractMarkdownOutline,
   MarkdownNotePreview,
@@ -232,6 +233,7 @@ export const NoteEditorView: React.FC = () => {
   const notes = doc.notes ?? [];
   const activeNote: MarkdownNote | null =
     notes.find((note) => note.id === doc.activeNoteId) ?? notes[0] ?? null;
+  const mainlineLocked = mainlineHasThreeTierBranches(doc, activeSessionId);
 
   const [draft, setDraft] = useState(activeNote?.markdown ?? '');
   const [fileNameDraft, setFileNameDraft] = useState(activeNote?.fileName ?? '');
@@ -386,6 +388,10 @@ export const NoteEditorView: React.FC = () => {
   };
 
   const setMarkdown = (next: string) => {
+    if (mainlineLocked) {
+      showToast(MAINLINE_THREE_TIER_LOCK_MESSAGE);
+      return;
+    }
     dismissCompletion();
     setDraft(next);
     setSaved(false);
@@ -716,8 +722,15 @@ export const NoteEditorView: React.FC = () => {
       >
         <div className="flex items-center gap-2 min-w-0 flex-1">
           <NotebookPen className="w-4 h-4 text-[var(--md-sys-color-primary)] shrink-0" />
+          {mainlineLocked && (
+            <span title={MAINLINE_THREE_TIER_LOCK_MESSAGE} className="shrink-0 rounded-full bg-[var(--md-sys-color-surface-container-high)] px-2 py-0.5 text-jj-10-5 text-[var(--md-sys-color-on-surface-variant)]">
+              主线只读
+            </span>
+          )}
           <input
             value={fileNameDraft}
+            readOnly={mainlineLocked}
+            aria-readonly={mainlineLocked}
             onChange={(e) => setFileNameDraft(e.target.value)}
             onBlur={commitFileName}
             onKeyDown={(e) => {
@@ -924,6 +937,8 @@ export const NoteEditorView: React.FC = () => {
               <textarea
                 ref={textareaRef}
                 value={draft}
+                readOnly={mainlineLocked}
+                aria-readonly={mainlineLocked}
                 onChange={(e) => {
                   const next = e.target.value;
                   const caret = e.target.selectionStart ?? next.length;

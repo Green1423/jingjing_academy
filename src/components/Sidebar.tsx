@@ -98,7 +98,7 @@ export const Sidebar: React.FC = () => {
         <div className="h-14 px-4 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <img
-              src="/sprites/idle.png"
+              src="/sprites/idle.webp"
               alt="鲸鲸大学堂"
               className="w-7 h-7 rounded-full object-contain bg-[var(--md-sys-color-primary-container)] p-0.5 shrink-0"
             />

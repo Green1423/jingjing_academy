@@ -48,7 +48,7 @@ export function RoundCompleteView({
       </div>
       <div className="relative inline-flex flex-col items-center">
         <img
-          src="/sprites/celebrating.png"
+          src="/sprites/celebrating.webp"
           alt="Congratulations"
           className="w-24 h-24 object-contain animate-companion-float drop-shadow-xl"
           draggable={false}

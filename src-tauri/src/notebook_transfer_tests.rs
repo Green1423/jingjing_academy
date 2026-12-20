@@ -446,3 +446,45 @@
         let err = notebook_document_from_zip(&many).unwrap_err();
         assert!(!err.contains("条目过多") && err.contains("缺少条目：manifest.json"), "unexpected error: {err}");
     }
+
+    #[tokio::test]
+    async fn disk_streamed_export_restores_true_mime_from_index_sidecar_and_keeps_owner() {
+        let root = transfer_root("stream-mime");
+        let vault = VaultStore::new(root.join("vault")).unwrap();
+        let original = vault.create_notebook("流式音频").unwrap();
+        let clip_source = root.join("clip-source.bin");
+        let clip_bytes: Vec<u8> = (0..131_072).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&clip_source, &clip_bytes).unwrap();
+        let clip = kernel_speech::CachedTtsFile {
+            key: "streamed-key".into(),
+            mime_type: "audio/x-custom-test".into(),
+            path: clip_source,
+            size_bytes: clip_bytes.len() as u64,
+        };
+        let zip_path = root.join("streamed.zip");
+        let output = std::fs::File::create(&zip_path).unwrap();
+        let output = write_notebook_export_zip(output, &original, &vault, &[clip]).unwrap();
+        drop(output);
+        // The archive is parsed and extracted from independent seekable File
+        // handles; no helper in this path asks for whole-bundle bytes.
+        let parsed = notebook_document_from_reader(std::fs::File::open(&zip_path).unwrap()).unwrap();
+        let imported = store_imported_notebook_with(&vault, parsed, |workspace| {
+            let mut archive = zip::ZipArchive::new(std::fs::File::open(&zip_path).unwrap()).unwrap();
+            extract_bundle_files_from(&mut archive, workspace)
+        }).unwrap();
+        let voice_dir = vault.notebook_workspace_dir(&imported.id).join("voice");
+        assert_eq!(std::fs::read(voice_dir.join("streamed-key.bin")).unwrap(), clip_bytes);
+        assert_eq!(std::fs::read_to_string(voice_dir.join("streamed-key.mime")).unwrap(), "audio/x-custom-test");
+        let speech = SpeechService::new(Arc::new(CredentialManager::new(root.join("auth"))), root.join("appdata"));
+        assert_eq!(speech.restore_bundled_tts_cache(&voice_dir, &imported.id), 1);
+        assert_eq!(std::fs::read_to_string(root.join("appdata/cache/speech/tts/streamed-key.mime")).unwrap(), "audio/x-custom-test");
+        let restored = speech.cached_tts_files_for_notebook(&imported.id).await;
+        assert_eq!(restored.len(), 1);
+        assert_eq!(restored[0].mime_type, "audio/x-custom-test");
+        assert_eq!(restored[0].size_bytes, clip_bytes.len() as u64);
+        let reloaded = SpeechService::new(Arc::new(CredentialManager::new(root.join("auth"))), root.join("appdata"));
+        assert_eq!(reloaded.cached_tts_files_for_notebook(&imported.id).await.len(), 1);
+        std::fs::remove_dir_all(&voice_dir).unwrap();
+        assert!(!voice_dir.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }

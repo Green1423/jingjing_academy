@@ -27,6 +27,25 @@ test('only formula-bearing pages qualify for AI read-script conversion', () => {
   assert.notEqual(readScriptSignature(cfg, 'model'), 'p/m/low:model');
 });
 
+test('formula gate ignores code and currency but keeps real inline and display math', () => {
+  assert.equal(containsMathFormula('环境变量 `$PATH` 和模板 `${name}` 都只是代码示例。'), false);
+  assert.equal(containsMathFormula('价格是 $10 到 $20，应用内显示原价。'), false);
+  assert.equal(containsMathFormula('It costs $10 and $20 respectively.'), false);
+  assert.equal(containsMathFormula('```bash\necho $HOME ${USER} $(id)\n```\n结束。'), false);
+  assert.equal(containsMathFormula('~~~js\nconst price = $10 + $20;\n~~~'), false);
+  assert.equal(containsMathFormula('> ````md\n> $x^2$ 仍在代码围栏内\n> ````'), false);
+  assert.equal(containsMathFormula('代码 `$x$` 之后，正文有 $y=\\frac12$。'), true);
+  assert.equal(containsMathFormula('``含反引号 ` 的代码 $x^2$``，没有公式。'), false);
+  assert.equal(containsMathFormula('由 $2x+1$ 与 $a_1>0$ 可得。'), true);
+  assert.equal(containsMathFormula('$10$'), true);
+  assert.equal(containsMathFormula('$10/$20 与 $10-$20'), false);
+  assert.equal(containsMathFormula('$5 and $x$'), true);
+  assert.equal(containsMathFormula('$$x$'), true);
+  // Previously repeated unclosed openers rescanned the tail: this remains linear.
+  const hostile = '\\['.repeat(12000) + '$ '.repeat(12000);
+  assert.equal(containsMathFormula(hostile), false);
+});
+
 test('TTS fallback reads fractions, roots, powers and Greek symbols', () => {
   assert.match(latexMathToSpeech('\\frac{a+b}{c}'), /c分之括号a加b括号/);
   assert.equal(latexMathToSpeech('x^2'), 'x的平方');

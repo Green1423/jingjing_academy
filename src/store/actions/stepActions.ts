@@ -7,6 +7,7 @@ import { patchSessionViewState } from '../sessionViewState';
 import { getActiveStage, isGraphStepStage, isStepCompletedNow } from '@/utils/stepFlow';
 import { isStepBranchSession, sessionBranchParentId } from '@/utils/sessionBranches';
 import { autoCompleteBlock, automaticStepBlockMessage } from '@/utils/stepGenerationGate';
+import { MAINLINE_THREE_TIER_LOCK_MESSAGE, mainlineHasThreeTierBranches } from '@/utils/mainlineBranchPolicy';
 import {
   deleteStepSnapshot,
   moveStepSnapshot,
@@ -78,6 +79,10 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
   },
   setAutoAdvanceStep: (enabled) => {
     const current = get();
+    if (enabled && mainlineHasThreeTierBranches(current.doc, current.activeSessionId)) {
+      current.showToast(MAINLINE_THREE_TIER_LOCK_MESSAGE);
+      return;
+    }
     const active = (current.doc.sessions ?? []).find(
       (session) => session.id === current.activeSessionId,
     );
@@ -112,6 +117,10 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
    */
   setAutoCompleteSteps: (enabled, options) => {
     const state = get();
+    if (enabled && mainlineHasThreeTierBranches(state.doc, state.activeSessionId)) {
+      if (!options?.silent) state.showToast(MAINLINE_THREE_TIER_LOCK_MESSAGE);
+      return;
+    }
     if (enabled) {
       const active = (state.doc.sessions ?? []).find(
         (session) => session.id === state.activeSessionId,
@@ -149,6 +158,10 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
 
   enterStepMode: () => {
     const { doc } = get();
+    if (mainlineHasThreeTierBranches(doc, get().activeSessionId)) {
+      get().showToast(MAINLINE_THREE_TIER_LOCK_MESSAGE);
+      return;
+    }
     get().stopSpeaking();
     const lastSnap = doc.steps.length > 0 ? doc.steps[doc.steps.length - 1] : null;
     const focusPose = lastSnap?.focus.pose ?? 'explaining';

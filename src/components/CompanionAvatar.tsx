@@ -207,7 +207,7 @@ export const CompanionAvatar: React.FC<CompanionAvatarProps> = ({
           )}
           <span key={effectivePose} className="animate-jj-pose inline-flex">
             <img
-              src={`/sprites/${effectivePose}.png`}
+              src={`/sprites/${effectivePose}.webp`}
               alt={`小鲸鱼 · ${POSE_LABELS[effectivePose]}`}
               className={`${imgSize} object-contain ${SHADOW_CLASSES.avatar} transition-transform duration-300 group-hover:scale-105 ${
                 dragging ? '' : 'animate-companion-float'

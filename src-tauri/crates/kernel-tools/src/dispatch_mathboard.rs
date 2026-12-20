@@ -16,6 +16,9 @@ use std::collections::HashSet;
 const MAX_OBJECTS_PER_CALL: usize = 200;
 const MAX_REMOVE_IDS_PER_CALL: usize = 200;
 
+/// Semantic palette understood by `MathBoardColor` / `normalizeMathBoard`.
+const MATHBOARD_COLORS: [&str; 5] = ["primary", "secondary", "tertiary", "error", "muted"];
+
 /// Object kinds in `MathBoardObjectKind` (`src/types/mathboard.ts`).
 const MATHBOARD_OBJECT_KINDS: [&str; 11] = [
     "point",
@@ -38,6 +41,27 @@ const OBJECT_ID_REFERENCE_FIELDS: [&str; 8] = [
 ];
 
 const NEXT_STEP_HINT: &str = "下一步：先调用 `stage_point_and_say`（targetCardId 可指向刚改动的对象 id）用 120~260 字讲清这一步的几何关系，再调用 `commit_step` 暂停；之后任何修改前都要先用 `mathboard_read` 查看当前对象 id 与参数。";
+
+fn invalid_color(id: &str, value: &Value) -> ToolError {
+    ToolError::InvalidArgs(format!(
+        "INVALID_MATHBOARD_COLOR: 对象 `{id}` 的 color={value} 无效。仅接受语义色 primary（蓝）、secondary（橙）、tertiary（黄）、error（红/警示）、muted（灰），或 null 清除颜色恢复默认。"
+    ))
+}
+
+/// Validate before mutation so an unsupported CSS/color name cannot produce a
+/// "successful" tool call that the frontend normalizer then silently drops.
+fn normalize_object_color(id: &str, object: &mut Map<String, Value>) -> Result<(), ToolError> {
+    let Some(value) = object.get("color").cloned() else { return Ok(()) };
+    if value.is_null() {
+        object.remove("color");
+        return Ok(());
+    }
+    let Some(color) = value.as_str().filter(|color| MATHBOARD_COLORS.contains(color)) else {
+        return Err(invalid_color(id, &value));
+    };
+    object.insert("color".into(), Value::String(color.to_string()));
+    Ok(())
+}
 
 fn default_viewport() -> Value {
     json!({
@@ -271,6 +295,15 @@ pub(super) async fn mathboard_upsert(
 
     // Validate every object before touching the document so a bad element can never
     // leave a half-applied board behind.
+    let existing_objects: Vec<Value> = {
+        let doc = ctx.document.read().await;
+        doc.math_board
+            .as_ref()
+            .and_then(|board| board.get("objects"))
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    };
     let mut incoming: Vec<Value> = Vec::with_capacity(incoming_raw.len());
     let mut seen_ids: HashSet<String> = HashSet::new();
     for (idx, raw) in incoming_raw.iter().enumerate() {
@@ -289,6 +322,33 @@ pub(super) async fn mathboard_upsert(
                 "`objects[{idx}]` 缺少非空字符串 `id`"
             )));
         };
+        // Color-only patch is the convenient path for "make this red": it keeps
+        // all geometry/label fields and updates just the existing object's style.
+        // Any other partial edit still has to provide the complete object.
+        if object.get("kind").is_none()
+            && !replace
+            && object.contains_key("color")
+            && object.keys().all(|key| matches!(key.as_str(), "id" | "color"))
+        {
+            let existing = existing_objects
+                .iter()
+                .find(|existing| existing.get("id").and_then(Value::as_str) == Some(id))
+                .and_then(Value::as_object)
+                .cloned();
+            if let Some(mut existing) = existing {
+                if let Some(value) = object.get("color") {
+                    if value.is_null() {
+                        existing.remove("color");
+                    } else if let Some(color) = value.as_str().filter(|color| MATHBOARD_COLORS.contains(color)) {
+                        existing.insert("color".into(), Value::String(color.to_string()));
+                    } else {
+                        return Err(invalid_color(id, value));
+                    }
+                }
+                incoming.push(Value::Object(existing));
+                continue;
+            }
+        }
         let Some(kind) = object
             .get("kind")
             .and_then(Value::as_str)
@@ -296,7 +356,7 @@ pub(super) async fn mathboard_upsert(
             .filter(|s| !s.is_empty())
         else {
             return Err(ToolError::InvalidArgs(format!(
-                "`objects[{idx}]` (id `{id}`) 缺少字符串 `kind`"
+                "`objects[{idx}]` (id `{id}`) 缺少字符串 `kind`；整对象更新需完整字段，已有对象仅改颜色可传 {{\"id\":\"{id}\",\"color\":\"error\"}}"
             )));
         };
         if !MATHBOARD_OBJECT_KINDS.contains(&kind) {
@@ -314,6 +374,7 @@ pub(super) async fn mathboard_upsert(
         let mut normalized = object.clone();
         normalized.insert("id".to_string(), Value::String(id.to_string()));
         normalized.insert("kind".to_string(), Value::String(kind.to_string()));
+        normalize_object_color(id, &mut normalized)?;
         incoming.push(Value::Object(normalized));
     }
 
@@ -1411,6 +1472,79 @@ mod tests {
             assert_eq!(first.math_board.as_ref().unwrap()["objects"].as_array().unwrap().len(), 1);
             assert_eq!(last.math_board, doc.math_board);
             assert_eq!(last.math_board.as_ref().unwrap()["objects"].as_array().unwrap().len(), 2);
+        }
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
+    async fn ai_can_edit_and_clear_semantic_object_colors_without_losing_geometry() {
+        let tmp = temp_dir("colors");
+        let ctx = test_ctx(&tmp);
+        let engine = ToolEngine::default();
+        {
+            let mut doc = ctx.document.write().await;
+            doc.math_board = Some(json!({
+                "version": 1,
+                "objects": [
+                    {"id":"p1","kind":"point","x":"2","y":"3","label":"A","color":"primary","labelOffset":[12,-8]}
+                ]
+            }));
+        }
+        let color_only = engine.execute_one_allowed(
+            "tc-color-patch", "mathboard_upsert", r#"{"objects":[{"id":"p1","color":"error"}]}"#,
+            &ctx, TeachingMode::MathStep,
+        ).await;
+        assert!(!color_only.is_error, "{}", color_only.content);
+        {
+            let doc = ctx.document.read().await;
+            let p = &doc.math_board.as_ref().unwrap()["objects"][0];
+            assert_eq!(p["color"], "error");
+            assert_eq!(p["kind"], "point");
+            assert_eq!(p["x"], "2");
+            assert_eq!(p["y"], "3");
+            assert_eq!(p["label"], "A");
+            assert_eq!(p["labelOffset"], json!([12, -8]));
+        }
+        let cleared = engine.execute_one_allowed(
+            "tc-color-clear", "mathboard_upsert", r#"{"objects":[{"id":"p1","color":null}]}"#,
+            &ctx, TeachingMode::MathStep,
+        ).await;
+        assert!(!cleared.is_error, "{}", cleared.content);
+        assert!(ctx.document.read().await.math_board.as_ref().unwrap()["objects"][0].get("color").is_none());
+        let full = engine.execute_one_allowed(
+            "tc-color-full", "mathboard_upsert",
+            r#"{"objects":[{"id":"p1","kind":"point","x":"2","y":"3","label":"A","color":"secondary"}]}"#,
+            &ctx, TeachingMode::MathStep,
+        ).await;
+        assert!(!full.is_error, "{}", full.content);
+        let rev = ctx.document.read().await.revision;
+        for (index, invalid) in [r#""red""#, r##""#ff0000""##, "123", "true"].iter().enumerate() {
+            let rejected = engine.execute_one_allowed(
+                &format!("tc-color-invalid-{index}"), "mathboard_upsert",
+                &format!(r#"{{"objects":[{{"id":"p1","color":{invalid}}}]}}"#),
+                &ctx, TeachingMode::MathStep,
+            ).await;
+            assert!(rejected.is_error, "{invalid} must not report success");
+            assert!(rejected.content.contains("INVALID_MATHBOARD_COLOR"), "{}", rejected.content);
+            assert!(rejected.ui_effect.is_none());
+            assert_eq!(ctx.document.read().await.revision, rev);
+            assert_eq!(ctx.document.read().await.math_board.as_ref().unwrap()["objects"][0]["color"], "secondary");
+        }
+        let missing = engine.execute_one_allowed(
+            "tc-color-missing", "mathboard_upsert", r#"{"objects":[{"id":"unknown","color":"error"}]}"#,
+            &ctx, TeachingMode::MathStep,
+        ).await;
+        assert!(missing.is_error && missing.content.contains("kind"), "{}", missing.content);
+        let replace_partial = engine.execute_one_allowed(
+            "tc-color-replace-partial", "mathboard_upsert",
+            r#"{"replace":true,"objects":[{"id":"p1","color":"error"}]}"#,
+            &ctx, TeachingMode::MathStep,
+        ).await;
+        assert!(replace_partial.is_error && replace_partial.content.contains("kind"), "{}", replace_partial.content);
+        let schema = engine.schemas_for_mode(TeachingMode::MathStep)
+            .into_iter().find(|schema| schema.name == "mathboard_upsert").unwrap().parameters.to_string();
+        for token in ["\"color\"", "\"primary\"", "\"error\"", "\"muted\""] {
+            assert!(schema.contains(token), "mathboard_upsert schema missing {token}");
         }
         let _ = std::fs::remove_dir_all(tmp);
     }

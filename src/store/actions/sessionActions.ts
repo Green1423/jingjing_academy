@@ -40,12 +40,15 @@ import {
 } from '@/utils/stageFiles';
 import {
   isBranchSession,
+  isStepBranchSession,
   isTeachingBranchSession,
   sessionBranchParentId,
+  withoutInheritedStepBranchMessages,
 } from '@/utils/sessionBranches';
 import { createEmptyMathBoard, normalizeMathBoard } from '@/utils/mathboard/spec';
 import { narrationBeatsFromFocus } from '@/utils/narration';
 import { ensureMarkdownExtension, sanitizeFileBaseName } from '@/utils/fileName';
+import { MAINLINE_THREE_TIER_LOCK_MESSAGE, mainlineHasThreeTierBranches } from '@/utils/mainlineBranchPolicy';
 import type { AcademyStore } from '../types';
 import type { StoreActionContext } from '../actionContext';
 
@@ -169,6 +172,14 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
     const restoredSocraticModalOpen =
       isRunningTarget || Boolean(restoredView.handoverActive);
     const finalDoc = withSessionViewState(nextDoc, sess.id, restoredView);
+    const branchParent = isStepBranchSession(sess)
+      ? (flushed.sessions ?? []).find((candidate) => candidate.id === sessionBranchParentId(sess))
+      : undefined;
+    const visibleBranchMessages = withoutInheritedStepBranchMessages(
+      sess,
+      sess.messages,
+      branchParent?.messages,
+    );
     const restoredStepIndex = restoredView.activeStepIndex;
     const restoredSnapshot = (targetStage.steps ?? []).find(
       (step) => step.stepIndex === restoredStepIndex,
@@ -186,7 +197,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       viewMode: 'session',
       activeSessionId: sess.id,
       activeTab: stageTab,
-      chatItems: sess.messages.length > 0 ? sess.messages : [],
+      chatItems: visibleBranchMessages.length > 0 ? [...visibleBranchMessages] : [],
       mobileSessionPane: options?.preserveChrome
         ? before.mobileSessionPane
         : sess.activeStage === 'none'
@@ -327,6 +338,10 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
     const sid = get().activeSessionId;
     if (!sid) return null;
     const cur = get().doc;
+    if (mainlineHasThreeTierBranches(cur, sid)) {
+      get().showToast(MAINLINE_THREE_TIER_LOCK_MESSAGE);
+      return null;
+    }
     const session = (cur.sessions ?? []).find((s) => s.id === sid);
     if (!session) return null;
     get().stopSpeaking();
@@ -385,6 +400,10 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
 
   updateSessionNote: (noteId, patch) => {
     const prev = get().doc;
+    if (mainlineHasThreeTierBranches(prev, get().activeSessionId)) {
+      get().showToast(MAINLINE_THREE_TIER_LOCK_MESSAGE);
+      return;
+    }
     if (!(prev.notes ?? []).some((note) => note.id === noteId)) return;
     const now = new Date().toISOString();
     const next = {
@@ -524,6 +543,10 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
     const sid = get().activeSessionId;
     if (!sid) return;
     const before = get();
+    if (mainlineHasThreeTierBranches(before.doc, sid)) {
+      get().showToast(MAINLINE_THREE_TIER_LOCK_MESSAGE);
+      return;
+    }
     const baseDoc = syncWorkingStageIntoSession(before.doc, sid);
     const rawSession = (baseDoc.sessions ?? []).find((s) => s.id === sid);
     if (!rawSession) return;
@@ -619,6 +642,10 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
 
   deleteSessionNote: (noteId) => {
     const prev = get().doc;
+    if (mainlineHasThreeTierBranches(prev, get().activeSessionId)) {
+      get().showToast(MAINLINE_THREE_TIER_LOCK_MESSAGE);
+      return;
+    }
     const notes = prev.notes ?? [];
     if (!notes.some((note) => note.id === noteId)) return;
     const remaining = notes.filter((note) => note.id !== noteId);
@@ -660,6 +687,10 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
     const state = get();
     const sid = state.activeSessionId;
     if (!sid) return false;
+    if (mainlineHasThreeTierBranches(state.doc, sid)) {
+      state.showToast(MAINLINE_THREE_TIER_LOCK_MESSAGE);
+      return false;
+    }
     if (state.isRunning || state.isThinking) {
       state.showToast('正在生成回复，请稍候再删除文件');
       return false;

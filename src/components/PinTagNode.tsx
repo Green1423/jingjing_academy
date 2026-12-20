@@ -37,7 +37,7 @@ export const PinTagBadgeView: React.FC<{
       title="点击展开/收起 AI 区域批注（可拖拽微调位置）"
     >
       <img
-        src="/sprites/curious.png"
+        src="/sprites/curious.webp"
         alt="pin"
         className="w-5 h-5 rounded-full object-contain bg-[var(--md-sys-color-surface)]/80 p-0.5 shrink-0"
         draggable={false}
@@ -64,7 +64,7 @@ export const PinTagBadgeView: React.FC<{
         <div className="px-3 py-2 border-b border-[var(--md-sys-color-outline-variant)] flex items-center justify-between gap-2 bg-[var(--md-sys-color-surface-container)]">
           <div className="flex items-center gap-1.5 min-w-0">
             <img
-              src="/sprites/explaining.png"
+              src="/sprites/explaining.webp"
               alt="whale"
               className="w-5 h-5 object-contain shrink-0"
               draggable={false}

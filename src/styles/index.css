@@ -739,6 +739,10 @@ textarea,
   content-visibility: auto;
   contain-intrinsic-size: auto 96px;
 }
+.jj-deferred-item-tall {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 320px;
+}
 .ui-collapse-grid {
   display: grid;
   grid-template-rows: 0fr;

@@ -27,7 +27,7 @@ export function createSlideBlock(
   } else if (kind === 'image') {
     content = {
       kind: 'image',
-      src: '/sprites/explaining.png',
+      src: '/sprites/explaining.webp',
       caption: '示意图说明',
     };
   } else {

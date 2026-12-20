@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import {
   ArrowDown,
@@ -36,7 +36,12 @@ import { MainlineHall } from '@/components/MainlineHall';
 import { isChatRetryLabel } from '@/utils/retry';
 import { timelineToolRowIds } from '@/utils/messageTimeline';
 import type { ChatDrawerItem, ComposerAttachment, StageKind } from '@/types/models';
-import { isStepBranchSession, isTeachingBranchSession, sessionBranchParentId } from '@/utils/sessionBranches';
+import {
+  isStepBranchSession,
+  isTeachingBranchSession,
+  sessionBranchParentId,
+  withoutInheritedStepBranchMessages,
+} from '@/utils/sessionBranches';
 import { isStageFileKind } from '@/utils/stageFiles';
 import { isMainlineWithBranches } from '@/utils/mainlineHall';
 import { SHADOW_CLASSES } from '@/theme/palette';
@@ -64,7 +69,7 @@ const MathBoardView = lazy(() =>
 const StageLoadingFallback: React.FC = () => (
   <div className="w-full h-full flex flex-col items-center justify-center gap-3 bg-[var(--md-sys-color-surface)] animate-fade-in-up">
     <img
-      src="/sprites/thinking.png"
+      src="/sprites/thinking.webp"
       alt="加载舞台中"
       className="w-14 h-14 object-contain animate-companion-float"
       draggable={false}
@@ -129,7 +134,15 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind; hall?: boolean }> = 
   const isStepFollowupMode = !hall && stepMode && activeStepIndex > 0;
   const branchPickerEmpty =
     isStepFollowupMode && activeBranchParent === null && !isTeachingBranchSession(activeSession);
-  const displayedItems = branchPickerEmpty ? EMPTY_CHAT_ITEMS : chatItems;
+  const branchParentMessages = (doc.sessions ?? []).find(
+    (session) => session.id === activeBranchParent,
+  )?.messages;
+  const displayedItems = useMemo(
+    () => (branchPickerEmpty
+      ? EMPTY_CHAT_ITEMS
+      : withoutInheritedStepBranchMessages(activeSession, chatItems, branchParentMessages)),
+    [branchPickerEmpty, activeSession, chatItems, branchParentMessages],
+  );
   const timelineRowIds = timelineToolRowIds(displayedItems);
   const freshMessageIds = useFreshIds(displayedItems.map((item) => item.id));
 
@@ -540,7 +553,7 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind; hall?: boolean }> = 
             !displayedItems.some((it) => it.id === streamingAssistantId && Boolean(it.reasoning)) && (
             <div className="flex items-center gap-2.5">
               <img
-                src={`/sprites/${focusPose === 'thinking' ? 'thinking' : 'curious'}.png`}
+                src={`/sprites/${focusPose === 'thinking' ? 'thinking' : 'curious'}.webp`}
                 alt="思考中"
                 className="w-7 h-7 object-contain shrink-0"
                 draggable={false}
@@ -701,7 +714,7 @@ export const SessionView: React.FC = () => {
               点我对话 / 开始讲解
             </span>
             <img
-              src="/sprites/idle.png"
+              src="/sprites/idle.webp"
               alt="小鲸鱼待命"
               className={`w-20 h-20 object-contain ${SHADOW_CLASSES.idleCompanion} animate-companion-float select-none`}
               draggable={false}

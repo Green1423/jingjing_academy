@@ -185,9 +185,13 @@ impl AcademyRuntime {
         // this private copy, but neither UI nor persistence may publish those
         // edits unless commit_step succeeds. A failed/partial draft must never
         // mutate the Step the learner is currently reading.
-        let origin_turn_doc = doc_snapshot.clone();
+        let mut origin_turn_doc = doc_snapshot.clone();
         let staged_next_step = require_step_commit && branch_parent_step.is_none();
         let mut staged_ui_effects: Vec<StudyUiEffect> = Vec::new();
+        // Exam authoring/grading changes the notebook-wide shared bank, not the
+        // next Step draft. Keep such effects live and persist their bank rows
+        // even when a require_step_commit advancement fails to commit.
+        let mut standalone_exam_bank_mutated = false;
         let turn_doc = Arc::new(RwLock::new(doc_snapshot.clone()));
         // Clear previous step's stale bubble at the start of every new turn so Step N's
         // narration (especially the final step!) is never blocked or shadowed by Step N-1.
@@ -949,8 +953,16 @@ impl AcademyRuntime {
                             deferred_reminders.push(context_message);
                         }
                     }
+                    let standalone_exam_bank_effect = matches!(
+                        outcome.tool_name.as_str(),
+                        "exam_create_paper" | "exam_grade_submission"
+                    ) && matches!(effect, StudyUiEffect::CanvasMutated { .. });
+                    if standalone_exam_bank_effect {
+                        standalone_exam_bank_mutated = true;
+                    }
                     if staged_next_step
                         && !matches!(effect, StudyUiEffect::TeachingBranchCreated { .. })
+                        && !standalone_exam_bank_effect
                     {
                         // The outcome is already authoritative here; the UI is only
                         // updated when commit_step seals the complete next Step.
@@ -1152,6 +1164,11 @@ impl AcademyRuntime {
             // No successful commit_step: discard every staged edit/focus change.
             // The persisted live document and all already-sent UI remain untouched.
             staged_ui_effects.clear();
+            if standalone_exam_bank_mutated {
+                // Roll back the private Step draft while retaining only the
+                // independent shared exam-bank mutation emitted above.
+                origin_turn_doc.exam_papers = turn_doc.read().await.exam_papers.clone();
+            }
             *turn_focus.write().await = pre_turn_focus.clone();
             current_mode = active_teaching_mode;
             launched_stage = None;

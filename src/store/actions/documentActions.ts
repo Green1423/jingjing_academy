@@ -4,6 +4,11 @@ import * as api from '@/api/kernel';
 import { syncWorkingStageIntoSession } from '../documentHelpers';
 import { syncUserPictureEditToSteps } from '@/utils/stepContentSync';
 import {
+  MAINLINE_THREE_TIER_LOCK_MESSAGE,
+  mainlineFilePayloadChanged,
+  mainlineHasThreeTierBranches,
+} from '@/utils/mainlineBranchPolicy';
+import {
   captureSessionViewState,
   patchSessionViewState,
   withSessionViewState,
@@ -37,6 +42,13 @@ export const createDocumentActions = ({ set, get }: StoreActionContext): Pick<
   mutateDocument: (updater) => {
     const prev = get().doc;
     const updated = updater(prev);
+    if (
+      mainlineHasThreeTierBranches(prev, get().activeSessionId) &&
+      mainlineFilePayloadChanged(prev, updated)
+    ) {
+      get().showToast(MAINLINE_THREE_TIER_LOCK_MESSAGE);
+      return;
+    }
     // Any manual picture edit (cards/edges, math objects, mindmap nodes) is
     // recorded in the Step the learner is viewing. Outside Step mode it belongs
     // to the latest Step. AI writes still arrive through their own runtime
@@ -57,6 +69,10 @@ export const createDocumentActions = ({ set, get }: StoreActionContext): Pick<
 
   undoDocument: () => {
     const state = get();
+    if (mainlineHasThreeTierBranches(state.doc, state.activeSessionId)) {
+      state.showToast(MAINLINE_THREE_TIER_LOCK_MESSAGE);
+      return;
+    }
     const stack = state.docUndoStack;
     if (stack.length === 0) return;
     const prevDoc = stack[stack.length - 1];
@@ -79,6 +95,10 @@ export const createDocumentActions = ({ set, get }: StoreActionContext): Pick<
 
   redoDocument: () => {
     const state = get();
+    if (mainlineHasThreeTierBranches(state.doc, state.activeSessionId)) {
+      state.showToast(MAINLINE_THREE_TIER_LOCK_MESSAGE);
+      return;
+    }
     const stack = state.docRedoStack;
     if (stack.length === 0) return;
     const prevDoc = stack[stack.length - 1];
