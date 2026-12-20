@@ -79,15 +79,18 @@
 
 ## 117. 2.1.0-beta.31：审计第二十八轮（2026-12-21）
 - **Item25音频保存尾样本子项**：public/audio-capture-worklet.js新增flushPartial，flush消息时把buffer[0,offset) slice并transfer发送，offset归零后post flushed。audio.stop在worklet路径先替换port.onmessage为flush排空处理器，acceptSamples不再用stopped提前丢弃，120ms超时保护后cleanup（disconnect/stop track/close）并encode；此前已入队的批次不被立即丢弃。legacy branch同步cleanup；output promise仍幂等；超出max300s保持上限。
-- 回归136/tsc通过（含§117.2可执行Worklet单测）；未做真实尾样本波形/内存或识别质量测量，120ms超时下极端积压可能丢尾，不能宣称完全无丢样本。最终/Pad/APK见§117.1。
+- 回归137/tsc通过（含§117.2–117.3可执行Worklet/停止握手单测）；未做真实尾样本波形/内存或识别质量测量，120ms超时下极端积压可能丢尾，不能宣称完全无丢样本。最终/Pad/APK见§117.1。
 
 ### 117.1 beta.31 Android实装、录音flush停止与鲸鱼回归
 - `release/鲸鲸大学堂_2.1.0-beta.31_arm64.apk`：56,510,478字节，SHA-256 `e4f24cf1ffc57a3137210085befec3849614e79f45dfc8da695ac78f64e146ff`，apksigner、ZIP CRC通过；覆盖安装407a2949成功，versionName2.1.0-beta.31/versionCode2103100，PID26832保留数据。
 - 生产包Hub点麦克风5秒后`.tmp/beta31-pad-mic-recording.png`实际显示“正在聆听语音... [AudioWorklet]”，点红按钮停止等12秒`.tmp/beta31-pad-mic-stopped.png`回到输入框底部有转写重试提示，PID仍26832，无死锁/短录音误报；composer正常。此验证flush握手不会卡住停止清理并回到可用UI；没有插桩确认工作线程flushed是否到达、在途批次/尾样本数量、WAV音质或识别成功文本（ASR仍重试），120ms兜底仍可能极端积压时丢尾，不宣称无损保存。
-- 点掉重试条，从Hub→第3/8章→主线大厅滚清单→§8.3→Step讲解`.tmp/beta31-pad-3d-step.png`正常3D球面/公式标签/鲸鱼和指重点，PID26832。自动测试前端136/136（原实装时135，后续只新增测试至136）、tsc/build通过；本轮Rust业务未改沿用beta10 224 pass/0 fail/2 ignored/0warn。Windows/Linux beta31同源码重打见§118；剩余审计仍未关闭，goal active。
+- 点掉重试条，从Hub→第3/8章→主线大厅滚清单→§8.3→Step讲解`.tmp/beta31-pad-3d-step.png`正常3D球面/公式标签/鲸鱼和指重点，PID26832。自动测试前端137/137（原实装时135，后续只新增测试至137）、tsc/build通过；本轮Rust业务未改沿用beta10 224 pass/0 fail/2 ignored/0warn。Windows/Linux beta31同源码重打见§118；剩余审计仍未关闭，goal active。
 
 ### 117.2 beta.31 AudioWorklet可执行单测（仅测试新增，不改产品码）
-- 新增tests/audioWorklet.test.mts，用Node vm与mock AudioWorkletProcessor/Float32Array关口实际执行public/audio-capture-worklet.js，不用仅正则静态检查：注册名jingjing-pcm-capture；1280样本经10×128输入仅在满1024发一个Float32Array；flush发256样本尾批再发flushed，合并样本值0..1279与输入逐项一致；空buffer再flush不产生零长度Float32Array且仍ack；flush后继续输入100并flush可再发100个正确值；每process输出通道清零、返回true。该测试验证worklet本身批量/flush逻辑，不冒充真实音频线程时序/主线程120ms停止端到端波形验证。全前端测试136/136通过、tsc通过；测试提交在b3e73f9之后，应用源码/五平台产物不含行为改动。记录后仍goal active。
+- 新增tests/audioWorklet.test.mts，用Node vm与mock AudioWorkletProcessor/Float32Array关口实际执行public/audio-capture-worklet.js，不用仅正则静态检查：注册名jingjing-pcm-capture；1280样本经10×128输入仅在满1024发一个Float32Array；flush发256样本尾批再发flushed，合并样本值0..1279与输入逐项一致；空buffer再flush不产生零长度Float32Array且仍ack；flush后继续输入100并flush可再发100个正确值；每process输出通道清零、返回true。该测试验证worklet本身批量/flush逻辑，不冒充真实音频线程时序/主线程120ms停止端到端波形验证。全前端测试137/137通过、tsc通过；测试提交在b3e73f9之后，应用源码/五平台产物不含行为改动。记录后仍goal active。
+
+### 117.3 beta.31 主线程停止握手可执行测试（只增测试，不改产品码）
+- 在tests/audioWorklet.test.mts增加mock AudioContext/AudioWorkletNode/MediaStreamSource/MediaStreamTrack/MessagePort测试，实际import并执行src/utils/audio.ts的startWavRecording。sampleRate16000，启动断言engine=AudioWorklet；先投递一个完整1024批，调用stop后端口收到flush并以microtask依次返回在途2048批、100尾批和flushed。断言上下文在握手期间尚未close；await stop后WAV的data长度/2=1024+2048+100=3172、RIFF/WAVE标识、采样率16000、mono、首尾PCM16值与输入一致；track.stop/source.disconnect/node.disconnect/context.close各仅1次；onmessage已解绑；重复stop返回同一Promise且不二次close。测试全部137/137通过、tsc通过。仅验证mock的既定消息顺序和算法，不等同真实音频线程时延/积压/硬件波形验收；产品源码仍b3e73f9，未改变五平台产物。
 
 ## 116. 2.1.0-beta.30 Linux x64/ARM64重新打包（2026-12-21）
 - **来源同步**：从`D:\projects\jingjing_academy`（HEAD源码f84608b，beta.30）用WSL rsync到既有`/root/jingjing_academy`，排除node_modules/dist/release/.tmp/.git/src-tauri/target/src-tauri/gen/android，保留Linux已装node_modules与`/root/jingjing-target`缓存；`public/audio-capture-worklet.js`与`tauri.linux-build.json`均同步。WSL Ubuntu22.04 node22.24/pnpm9.15/rustc1.100.1；构建前`pnpm build`在Linux实际通过，随后Rust workspace target重编。

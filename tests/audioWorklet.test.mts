@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
+import { startWavRecording } from '../src/utils/audio.ts';
 
 test('AudioWorklet batches full frames, flushes the exact remainder, and resumes after flush', () => {
   const source = fs.readFileSync(new URL('../public/audio-capture-worklet.js', import.meta.url), 'utf8');
@@ -71,4 +72,98 @@ test('AudioWorklet batches full frames, flushes the exact remainder, and resumes
   assert.equal(numericMessages().length, 3);
   assert.equal(numericMessages()[2].length, 100);
   assert.deepEqual([...numericMessages()[2].slice(0, 3)], [10000, 10001, 10002]);
+});
+
+test('WAV recording stop drains an in-flight batch and flushed tail before closing and encoding', async () => {
+  const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const originalAudioContext = Object.getOwnPropertyDescriptor(globalThis, 'AudioContext');
+  const originalAudioWorkletNode = Object.getOwnPropertyDescriptor(globalThis, 'AudioWorkletNode');
+  const originalDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  let createdNode: MockAudioWorkletNode | null = null;
+  let trackStops = 0;
+  let sourceDisconnects = 0;
+  let contextCloses = 0;
+
+  class MockPort {
+    onmessage: ((event: { data: unknown }) => void) | null = null;
+    postMessage(data: unknown) {
+      if (data !== 'flush') return;
+      // Simulate already-posted batches followed by the processor's tail and
+      // acknowledgement. Delivery is asynchronous, as on a real message port.
+      queueMicrotask(() => {
+        this.onmessage?.({ data: new Float32Array(2048).fill(0.25) });
+        this.onmessage?.({ data: new Float32Array(100).fill(0.5) });
+        this.onmessage?.({ data: 'flushed' });
+      });
+    }
+  }
+  class MockAudioWorkletNode {
+    port = new MockPort();
+    disconnects = 0;
+    constructor() { createdNode = this; }
+    connect() {}
+    disconnect() { this.disconnects += 1; }
+  }
+  class MockAudioContext {
+    sampleRate = 16000;
+    destination = {};
+    audioWorklet = { addModule: async (_url: string) => undefined };
+    createMediaStreamSource() {
+      return { connect() {}, disconnect() { sourceDisconnects += 1; } };
+    }
+    close() { contextCloses += 1; return Promise.resolve(); }
+  }
+  const setGlobal = (name: string, value: unknown) => {
+    Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+  };
+  try {
+    setGlobal('navigator', {
+      mediaDevices: {
+        getUserMedia: async () => ({ getTracks: () => [{ stop: () => { trackStops += 1; } }] }),
+      },
+    });
+    setGlobal('AudioContext', MockAudioContext);
+    setGlobal('AudioWorkletNode', MockAudioWorkletNode);
+    setGlobal('document', { baseURI: 'https://local.test/' });
+    setGlobal('window', { setTimeout, clearTimeout });
+
+    const handle = await startWavRecording();
+    assert.equal(handle.engine, 'AudioWorklet');
+    assert.ok(createdNode);
+    const node = createdNode as MockAudioWorkletNode;
+    // One complete batch was already delivered before the user pressed stop.
+    node.port.onmessage?.({ data: new Float32Array(1024).fill(0.25) });
+    const firstStop = handle.stop();
+    assert.equal(handle.stop(), firstStop);
+    assert.equal(contextCloses, 0, 'context must stay open while the flush handshake is pending');
+    const wav = await firstStop;
+    assert.equal(trackStops, 1);
+    assert.equal(sourceDisconnects, 1);
+    assert.equal(node.disconnects, 1);
+    assert.equal(contextCloses, 1);
+    assert.equal(node.port.onmessage, null);
+    const view = new DataView(wav.buffer, wav.byteOffset, wav.byteLength);
+    assert.equal(String.fromCharCode(...wav.slice(0, 4)), 'RIFF');
+    assert.equal(String.fromCharCode(...wav.slice(8, 12)), 'WAVE');
+    assert.equal(view.getUint32(24, true), 16000);
+    assert.equal(view.getUint16(22, true), 1);
+    assert.equal(view.getUint32(40, true) / 2, 1024 + 2048 + 100);
+    assert.equal(view.getInt16(44, true), Math.trunc(0.25 * 0x7fff));
+    assert.equal(view.getInt16(44 + (3172 - 1) * 2, true), Math.trunc(0.5 * 0x7fff));
+    assert.equal(handle.stop(), firstStop);
+    await firstStop;
+    assert.equal(contextCloses, 1, 'idempotent stop must not close the context twice');
+  } finally {
+    for (const [name, descriptor] of [
+      ['navigator', originalNavigator],
+      ['AudioContext', originalAudioContext],
+      ['AudioWorkletNode', originalAudioWorkletNode],
+      ['document', originalDocument],
+      ['window', originalWindow],
+    ] as const) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else delete (globalThis as Record<string, unknown>)[name];
+    }
+  }
 });
