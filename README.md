@@ -1,6 +1,12 @@
-# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.19
+# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.20
 
 AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel + Material Design 3。支持笔记本/资料精读、自由画布、思维导图、数学画板（2D JSXGraph + 3D SVG）、Slide 分镜、闪卡、Step 单步讲解与小鲸鱼助教语音。
+
+## 2.1.0-beta.20：审计第十八轮——3D数学画板滚轮缩放仅在260ms静默后提交一次（2026-12-21）
+
+- **滚轮只做瞬态预览**：MathBoard3DCanvas的wheel on rAF仅更新本地override缩放视图，不再每帧commitScene。轮事件重置260ms定时器，滚轮持续期间不写store、不产生Undo条目、不触发全文档落盘。
+- **静默后一次提交**：最后一次滚动260ms后，取当前override视图的最终zoom，与sceneRef当前场景合并提交一次，再清override；若期间进入拖拽手势，则保留手势逻辑由finishGesture合并提交。取消rAF/定时器清理保留。
+- **验证与交付**：前端**126/126**、tsc/build通过；Rust全工作区**224 passed / 0 failed / 2 ignored**、0 warning（本轮Rust未改，沿用beta.10全量复验）。Android beta.20最终APK（56,510,446字节，versionCode2102000）SHA-256 `d829c857cdf161ce02ee50b93e9911d00ac812919a0b26d4bc0256dfb55d24b3` 已覆盖安装Pad407a2949（PID3347，保留数据），签名与CRC通过；升级首屏在Hub，按原导航进§8.3 3D Step截图`.tmp/beta20-pad-3d-step.png`，球面/公式标签/鲸鱼与“指重点”正常。本轮未用真实滚轮日志/undo栈条数验证单次提交，仅静态回归+启动/3D视觉验证。仅处理Item23滚轮逐帧存盘子项；每帧表达式/网格重算、SVG key重排、拖动结束全量提交仍未关闭；详见[HANDOVER §106](./HANDOVER.md)。
 
 ## 2.1.0-beta.19：审计第十七轮——修订触发的下一步预取加450ms静默窗口（2026-12-21）
 

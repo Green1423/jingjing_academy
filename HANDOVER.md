@@ -1,6 +1,6 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：**2.1.0-beta.19**（Android versionCode 2101900；最新 §105：审计第十七轮下一步预取450ms静默防抖；§104：2D切工具原位更新与Pad实测）
+> 当前版本：**2.1.0-beta.20**（Android versionCode 2102000；最新 §106：审计第十八轮3D滚轮260ms静默后单次提交；§105：预取450ms静默防抖）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
@@ -42,6 +42,15 @@
 
 - 产物核验：Windows x64/ARM64 `鲸鲸大学堂.exe` ProductVersion 均 `2.0.0-rc2`，Python `zipfile.testzip()` 通过；Linux amd64/arm64 DEB `dpkg-deb -f` Version/Architecture 正确，RPM `Version: 2.0.0~rc2`；Android `aapt2` `versionName=2.0.0-rc2` / `versionCode=2002002` / arm64-v8a，最终 APK 的 `.so` 含 DoH 回退实现。最终无调试 rc2 APK 已覆盖安装 Pad 407a2949 并冷启动，MainActivity 源码 `WebView/Debugging` 命中 0，WebView 调试 socket=0，Gboard 默认。真实音频播放测试在同源码临时调试包上进行，随后重新安装最终无调试包；最终包未重复人工点击播放（同一 .so 实现已实测）。Windows/Linux 仅构建+元数据/完整性校验，未实机启动。人工听审未做，只验证了真实合成音频被连续播放与时长/位置/缓存变化。
 
+
+## 106. 2.1.0-beta.20：审计第十八轮（2026-12-21）
+- **Item23存盘子项**：MathBoard3DCanvas wheel rAF仅applyOverride同zoom，不commitScene/不清pendingZoom；260ms timer到最后一次zoom再commitScene一次并applyOverride(null)，手势进行中不抢其override。静态回归test126/tsc通过。
+- **未完成**：3D每帧仍全量buildMathBoard3DRender/表达式求值/细分/DOM key重排；拖动结束仍提交；尚未用真实wheel日志计数/undo栈条数验证。其他合并/取消/性能项仍后续，goal active。最终/Pad/APK见§106.1。
+
+### 106.1 beta.20 Android实装与鲸鱼回归
+- `release/鲸鲸大学堂_2.1.0-beta.20_arm64.apk`：56,510,446字节，SHA-256 `d829c857cdf161ce02ee50b93e9911d00ac812919a0b26d4bc0256dfb55d24b3`，apksigner、ZIP CRC通过；覆盖安装407a2949成功，versionName2.1.0-beta.20/versionCode2102000，PID3347保留数据。
+- 升级首屏为Hub（首次截图不作3D证据），按原§8.3导航到主线3D Step后重拍`.tmp/beta20-pad-3d-step.png`：球面、公式标签、球面右侧鲸鱼娘及“指重点”正常可见。未执行滚轮事件/Undo计数实测；仅静态回归和3D视觉回归。
+- 自动测试：前端126/126、tsc/build通过；本轮Rust业务未改，沿用beta.10全工作区224 passed /0 failed /2 ignored、0 warning。其余五平台未重打；Item23仍partial，goal active。
 
 ## 105. 2.1.0-beta.19：审计第十七轮（2026-12-21）
 - **Item25预取防抖子项**：StepAutoController next-step prefetch effect按key预约window.setTimeout450ms，清理clearTimeout并在未触发时释放自己的key；触发后 fired=true不误清。请求catch仅if prefetchKeyRef.current===key才清ref。新增静态回归，tsc/test125通过。

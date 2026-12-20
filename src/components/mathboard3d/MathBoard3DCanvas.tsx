@@ -245,7 +245,10 @@ export const MathBoard3DCanvas = forwardRef<MathBoard3DCanvasHandle, MathBoard3D
       return () => window.removeEventListener('resize', update);
     }, []);
 
-    // Non-passive wheel zoom on the SVG element (throttled commits per animation frame).
+    // Non-passive wheel zoom on the SVG element. Paint the transient override
+    // per animation frame, but persist/undo only after the wheel becomes quiet.
+    // A fast pinch/wheel burst must not create dozens of full-document saves
+    // and useless undo entries.
     useEffect(() => {
       const el = svgRef.current;
       if (!el || !interactive) return undefined;
@@ -267,17 +270,21 @@ export const MathBoard3DCanvas = forwardRef<MathBoard3DCanvasHandle, MathBoard3D
           rafRef.current = requestAnimationFrame(() => {
             rafRef.current = null;
             const zoom = pendingZoomRef.current;
-            pendingZoomRef.current = null;
             if (zoom === null) return;
             const current = overrideRef.current ?? sceneRef.current.view;
-            const committed: MathBoard3DView = { ...current, zoom };
-            applyOverride(committed);
-            commitScene({ ...sceneRef.current, view: committed });
+            applyOverride({ ...current, zoom });
           });
         }
         if (wheelTimerRef.current !== null) window.clearTimeout(wheelTimerRef.current);
         wheelTimerRef.current = window.setTimeout(() => {
           wheelTimerRef.current = null;
+          const zoom = pendingZoomRef.current;
+          pendingZoomRef.current = null;
+          if (!gestureRef.current && zoom !== null) {
+            const current = overrideRef.current ?? sceneRef.current.view;
+            const committed: MathBoard3DView = { ...current, zoom };
+            commitScene({ ...sceneRef.current, view: committed });
+          }
           if (!gestureRef.current) applyOverride(null);
         }, 260);
       };

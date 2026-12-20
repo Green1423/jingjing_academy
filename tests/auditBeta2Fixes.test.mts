@@ -5,6 +5,15 @@ import { normalizeScalarNotation } from '../src/utils/mathboard/scalarExpr.ts';
 
 const read = (relative: string) => fs.readFileSync(new URL(`../${relative}`, import.meta.url), 'utf8');
 
+test('audit round 18: 3D wheel paints transient picked view per frame but persists only when quiet', () => {
+  const canvas = read('src/components/mathboard3d/MathBoard3DCanvas.tsx');
+  const raf = canvas.slice(canvas.indexOf('rafRef.current = requestAnimationFrame(() => {'), canvas.indexOf('if (wheelTimerRef.current !== null)'));
+  assert.match(raf, /applyOverride\(\{ \.\.\.current, zoom \}\);/);
+  assert.doesNotMatch(raf, /commitScene\(/);
+  assert.match(canvas, /const zoom = pendingZoomRef\.current;\r?\n\s+pendingZoomRef\.current = null;\r?\n\s+if \(!gestureRef\.current && zoom !== null\) \{\r?\n\s+const current = overrideRef\.current \?\? sceneRef\.current\.view;\r?\n\s+const committed: MathBoard3DView = \{ \.\.\.current, zoom \};\r?\n\s+commitScene\(/);
+  assert.match(canvas, /\}, 260\);/);
+});
+
 test('audit round 17: next-step prefetch waits for quiet revision and releases cancelled reservation', () => {
   const controller = read('src/components/StepAutoController.tsx');
   assert.match(controller, /let fired = false;\r?\n\s+const timer = window\.setTimeout\(\(\) => \{\r?\n\s+fired = true;/);
