@@ -670,6 +670,8 @@ export interface CommandApprovalRequest {
   reason: string;
   matchedRule: string;
   preset: PermissionPreset;
+  /** Backend wall-clock deadline (epoch ms); absent only in legacy persisted requests. */
+  expiresAtMs?: number;
 }
 
 export type ApprovalDecision =

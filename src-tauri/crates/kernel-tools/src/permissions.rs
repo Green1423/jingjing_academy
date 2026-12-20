@@ -101,6 +101,10 @@ pub struct CommandApprovalRequest {
     pub reason: String,
     pub matched_rule: String,
     pub preset: PermissionPreset,
+    /// Wall-clock deadline shared with the UI so an expired request collapses
+    /// instead of leaving an unanswerable approval card after the backend exits.
+    #[serde(default)]
+    pub expires_at_ms: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

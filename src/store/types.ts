@@ -351,6 +351,7 @@ moveMindmapNode: (nodeId: string, newParentId: string) => boolean;
   resetFocusManualOffset: () => void;
   setPermissionPreset: (preset: PermissionPreset) => Promise<void>;
   respondCommandApproval: (decision: ApprovalDecision) => Promise<void>;
+  expireCommandApproval: (requestId: string) => void;
   respondAskUser: (answer: AskUserAnswer) => Promise<void>;
   setSocraticModalOpen: (open: boolean) => void;
   autoLayoutCanvas: (measuredHeights?: Record<string, number>, notify?: boolean) => void;

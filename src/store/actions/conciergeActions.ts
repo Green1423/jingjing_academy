@@ -10,6 +10,7 @@ import type {
   TurnImageInput,
 } from '@/types/models';
 import { shouldUseSocraticModal } from '@/utils/socratic';
+import { isApprovalTimeoutOutcome, normalizeCommandApprovalRequest } from '@/utils/approvalExpiry';
 import { normalizeMathBoard } from '@/utils/mathboard/spec';
 import { buildTurnPayloadFromAttachments, prepareTurnAttachmentsForNotebook } from '@/utils/attachments';
 import {
@@ -409,6 +410,10 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
                 createdAt: new Date().toISOString(),
               },
             ]);
+            if (isApprovalTimeoutOutcome(ev.outcome)) {
+              const pending = get().pendingApproval;
+              if (pending) get().expireCommandApproval(pending.requestId);
+            }
           } else if (ev.type === 'ui-effect') {
             if (ev.effect.kind === 'canvas-mutated') {
               const incoming = ev.effect.document;
@@ -452,9 +457,10 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
           } else if (ev.type === 'swarm-update') {
             set({ activeSwarm: ev.update });
           } else if (ev.type === 'command-approval-required') {
+            const deadlineRequest = normalizeCommandApprovalRequest(ev.request, Date.now())!;
             set((s) =>
               s.doc.id === originNotebookId
-                ? { pendingApproval: ev.request, isThinking: false, focusPose: 'caution' as const }
+                ? { pendingApproval: deadlineRequest, isThinking: false, focusPose: 'caution' as const }
                 : {},
             );
           } else if (ev.type === 'ask-user-required') {
@@ -728,6 +734,10 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
                 createdAt: new Date().toISOString(),
               },
             ]);
+            if (isApprovalTimeoutOutcome(ev.outcome)) {
+              const pending = get().pendingApproval;
+              if (pending) get().expireCommandApproval(pending.requestId);
+            }
           } else if (ev.type === 'ui-effect' && ev.effect.kind === 'canvas-mutated') {
             const incoming = ev.effect.document;
             set((s) => {

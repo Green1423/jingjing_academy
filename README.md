@@ -15,10 +15,11 @@ AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel
 - **数学画板参数实时刷新**：侧栏参数值仅改变非结构性`spec`，`setSpec`更新值后显式`board.update()`让JSXGraph重新求值依赖滑块的点/函数/曲线；修复值已变但图上几何滞后的回归。
 - **exam_create_paper同步试题集**：考试命题/批改的`CanvasMutated`不再被“下一步requireStepCommit事务”暂存后随未提交草稿丢弃；成功效果立即发往前端并记录标记，即使本轮未commit_step回滚，也只保留`exam_papers`题库变更，Step草稿/焦点仍回滚。
 - **三层支线主线只读栅栏**：仅当主线→教学支线→该支线的Step追问子分支均存在时触发；主线不能创建/编辑/重命名/删除任何类型文件（Markdown/画布/导图/幻灯片/闪卡/数学画板/Step内容）也不能进入Step、开启自动推进/一键全图或调用`open_teaching_stage`。读写由store草稿变更检测、Note编辑器`readOnly`、Step动作、Rust派发`MAINLINE_THREE_TIER_READ_ONLY`多层拒绝；管理元数据、读取、出卷及在教学支线/Step分支正常操作不受影响；两层结构不触发。
+- **超时审批自动收起**：后端继续以120秒为硬期限并随请求下发绝对`expiresAtMs`；批准卡按该期限自动清除`pendingApproval`及会话持久状态。工具返回`APPROVAL_TIMEOUT`时常规/管家两事件流也立即收起；后端已报“不存在或已过期”时点击不再留下死按钮，短暂IPC失败仍可重试。超时只表示本次命令未执行，不自动放行。
 - **分级返回**：删除顶部显式「返回主线」按钮；分支中左上角原生返回箭头/面包屑按父会话逐级返回：Step追问→所属教学支线→主线大厅，主线再←返回笔记本入口。支线被禁自动推进提示也改为返回上一级；主线→Step两层同样回其直接主线，不跨级。
-- 验证：前端**97/97**、TypeScript/build通过；Rust workspace测试**212 passed/0 failed/2 ignored**、check0warning；真实Edge无头引擎实测参数从1→2时依赖点`(2,1)→(4,2)`，密集标签包围盒0重叠。版本`2.1.0-beta.1` / Android versionCode `2100100`。
+- 验证：前端**100/100**、TypeScript/build通过；Rust workspace测试**212 passed/0 failed/2 ignored**、check0warning；真实Edge无头引擎实测参数从1→2时依赖点`(2,1)→(4,2)`，密集标签包围盒0重叠。版本`2.1.0-beta.1` / Android versionCode `2100100`。
 
-- **交付**：六个最终平台包已重新构建并写入`release/SHA256SUMS-2.1.0-beta.1.txt`（大小/哈希/实装证据见[HANDOVER §87.12](./HANDOVER.md)）。Windows x64/ARM64便携ZIP、Linux x64 DEB/RPM、Linux ARM64 DEB、Android ARM64 APK。本轮最终重打包已完成构建、CRC、签名/版本与哈希校验；Pad 407a2949在复审时已断开，故含最新课堂门控的最终APK尚未重新实装，需连接设备后覆盖安装。上一构建曾成功实装Pad，但该构建不包含本轮最终课堂门控，不以其安装记录替代最终验收。
+- **交付**：六个最终平台包已重新构建并写入`release/SHA256SUMS-2.1.0-beta.1.txt`（大小/哈希/实装证据见[HANDOVER §87.12](./HANDOVER.md)）。Windows x64/ARM64便携ZIP、Linux x64 DEB/RPM、Linux ARM64 DEB、Android ARM64 APK。最终六包已完成构建、CRC、签名/版本与哈希校验；Pad 407a2949在21:35重新上线，包含Step课堂门控和超时审批自动收起的最终APK已覆盖安装Success并启动（PID30252）。Windows/Linux未实机安装；未在Pad实际等待120秒重现审批超时，需人工点击确认。
 
 ## 2.1.0-alpha.5：最后一步开启自动语音＋自动播放时正常朗读（2026-12-20）
 

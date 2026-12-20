@@ -4,7 +4,12 @@ use super::{
     ApprovalDecision, CommandApprovalRequest, CommandVerdict, StudyToolContext, ToolError,
 };
 use std::path::Path;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
+
+/// Backend owns the hard approval deadline. The request carries the same
+/// absolute deadline to the UI; the UI only mirrors expiry, it cannot extend it.
+pub(super) const COMMAND_APPROVAL_TIMEOUT_SECONDS: u64 = 120;
 
 /// Shared fail-closed approval flow used by every side-effecting tool
 /// (`run_command`, `run_python`, `web_search`, `web_fetch`). Evaluates the label
@@ -51,6 +56,12 @@ pub(super) async fn require_tool_approval(
                 ));
             };
             let request_id = format!("apr-{}", &Uuid::new_v4().to_string()[..8]);
+            let approval_timeout = Duration::from_secs(COMMAND_APPROVAL_TIMEOUT_SECONDS);
+            let expires_at_ms = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis()
+                .saturating_add(approval_timeout.as_millis()) as i64;
             let rx = ctx
                 .approval_gate
                 .register_pending(request_id.clone())
@@ -63,6 +74,7 @@ pub(super) async fn require_tool_approval(
                 reason: reason.clone(),
                 matched_rule: matched_rule.clone(),
                 preset: ctx.approval_gate.preset().await,
+                expires_at_ms,
             };
             if tx.send(req).await.is_err() {
                 ctx.approval_gate.remove_pending(&request_id).await;
@@ -71,12 +83,7 @@ pub(super) async fn require_tool_approval(
                 ));
             }
 
-            let decision = match tokio::time::timeout(
-                std::time::Duration::from_secs(120),
-                rx,
-            )
-            .await
-            {
+            let decision = match tokio::time::timeout(approval_timeout, rx).await {
                 Ok(Ok(dec)) => dec,
                 _ => {
                     ctx.approval_gate.remove_pending(&request_id).await;

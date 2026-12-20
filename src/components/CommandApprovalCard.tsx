@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { AlertTriangle, Check, Info, ShieldAlert, Terminal, X } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import type { ApprovalDecision, CommandRisk } from '@/types/models';
+import { commandApprovalExpiresAt, isCommandApprovalExpired } from '@/utils/approvalExpiry';
 
 interface CommandApprovalCardProps {
   /** `bubble` embeds the approval directly in Whale-chan's narration surface. */
@@ -43,13 +44,25 @@ const RISK_META: Record<
 export const CommandApprovalCard: React.FC<CommandApprovalCardProps> = ({
   variant = 'composer',
 }) => {
-  const { pendingApproval, respondCommandApproval } = useAcademyStore(
-    useShallow((s) => ({ pendingApproval: s.pendingApproval, respondCommandApproval: s.respondCommandApproval })),
+  const { pendingApproval, respondCommandApproval, expireCommandApproval } = useAcademyStore(
+    useShallow((s) => ({ pendingApproval: s.pendingApproval, respondCommandApproval: s.respondCommandApproval, expireCommandApproval: s.expireCommandApproval })),
   );
   const [rejectReason, setRejectReason] = useState('');
   const [responding, setResponding] = useState(false);
+  const requestId = pendingApproval?.requestId;
+  const expiresAt = pendingApproval ? commandApprovalExpiresAt(pendingApproval) : 0;
 
-  if (!pendingApproval) return null;
+  useEffect(() => {
+    // A click already submitted before the deadline is authoritative: let the
+    // backend accept/reject it. If that IPC fails transiently, responding flips
+    // back to false and an already-past deadline dismisses on the next effect.
+    if (!requestId || responding) return;
+    const delay = Math.max(0, expiresAt - Date.now());
+    const timer = window.setTimeout(() => expireCommandApproval(requestId), delay);
+    return () => window.clearTimeout(timer);
+  }, [requestId, expiresAt, responding, expireCommandApproval]);
+
+  if (!pendingApproval || isCommandApprovalExpired(pendingApproval)) return null;
 
   const meta = RISK_META[pendingApproval.risk] ?? RISK_META['workspace-mutation'];
   const isBubble = variant === 'bubble';
@@ -115,7 +128,7 @@ export const CommandApprovalCard: React.FC<CommandApprovalCardProps> = ({
       <p className="flex items-start gap-1.5 text-jj-10-5 text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">
         <Info className="w-3.5 h-3.5 shrink-0 mt-px opacity-80" />
         <span>
-          仅对本次请求生效。只读判定基于命令字符串，不代表安全隔离；批准后命令以当前用户权限执行。
+          仅对本次请求生效，超时自动收起。只读判定基于命令字符串，不代表安全隔离；批准后命令以当前用户权限执行。
         </span>
       </p>
 

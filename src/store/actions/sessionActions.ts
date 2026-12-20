@@ -13,6 +13,7 @@ import type {
   WorkspaceTab,
 } from '@/types/models';
 import * as api from '@/api/kernel';
+import { normalizeCommandApprovalRequest } from '@/utils/approvalExpiry';
 import {
   createEmptySessionStageData,
   sessionTurnKey,
@@ -168,7 +169,9 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
     // reappear as an unanswerable modal; an unanswered handover prompt intentionally
     // survives until the learner submits it (beginTurn clears the persisted flag).
     const restoredPendingQuestion = isRunningTarget ? restoredView.pendingQuestion ?? null : null;
-    const restoredPendingApproval = isRunningTarget ? restoredView.pendingApproval ?? null : null;
+    const restoredPendingApproval = isRunningTarget
+      ? normalizeCommandApprovalRequest(restoredView.pendingApproval ?? null, Date.now())
+      : null;
     const restoredSocraticModalOpen =
       isRunningTarget || Boolean(restoredView.handoverActive);
     const finalDoc = withSessionViewState(nextDoc, sess.id, restoredView);

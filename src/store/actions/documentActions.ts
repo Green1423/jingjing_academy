@@ -3,6 +3,7 @@ import type { CanvasDocument, PermissionPreset } from '@/types/models';
 import * as api from '@/api/kernel';
 import { syncWorkingStageIntoSession } from '../documentHelpers';
 import { syncUserPictureEditToSteps } from '@/utils/stepContentSync';
+import { isTerminalApprovalError } from '@/utils/approvalExpiry';
 import {
   MAINLINE_THREE_TIER_LOCK_MESSAGE,
   mainlineFilePayloadChanged,
@@ -33,6 +34,7 @@ export const createDocumentActions = ({ set, get }: StoreActionContext): Pick<
   | 'setComposerDraft'
   | 'setSocraticModalOpen'
   | 'respondCommandApproval'
+  | 'expireCommandApproval'
   | 'respondAskUser'
 > => ({
   openTextAsk: (pendingTextAsk) => set({ pendingTextAsk }),
@@ -151,6 +153,18 @@ export const createDocumentActions = ({ set, get }: StoreActionContext): Pick<
         : {}),
     })),
 
+  expireCommandApproval: (requestId) => {
+    const req = get().pendingApproval;
+    if (!req || req.requestId !== requestId) return;
+    set((s) => ({
+      pendingApproval: null,
+      ...(s.activeSessionId
+        ? { doc: patchSessionViewState(s.doc, s.activeSessionId, { pendingApproval: null }) }
+        : {}),
+    }));
+    get().showToast('审批请求已超时，窗口已自动收起；该命令未执行。');
+  },
+
   respondCommandApproval: async (decision) => {
     const req = get().pendingApproval;
     if (!req) return;
@@ -167,6 +181,10 @@ export const createDocumentActions = ({ set, get }: StoreActionContext): Pick<
         }));
       }
     } catch (e) {
+      if (isTerminalApprovalError(e)) {
+        get().expireCommandApproval(req.requestId);
+        return;
+      }
       get().showToast(`审批回传失败：${String(e)}`);
     }
   },

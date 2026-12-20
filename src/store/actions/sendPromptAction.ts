@@ -14,6 +14,7 @@ import type {
 } from '@/types/models';
 import { autoLayoutCards, hasCardOverlaps } from '@/utils/canvasLayout';
 import { shouldUseSocraticModal } from '@/utils/socratic';
+import { isApprovalTimeoutOutcome, normalizeCommandApprovalRequest } from '@/utils/approvalExpiry';
 import { normalizeMathBoard } from '@/utils/mathboard/spec';
 import { alignNarrationBeatTargets, narrationBeatsFromFocus, stripCompanionTags } from '@/utils/narration';
 import { rotateStepHistories } from '@/utils/stepHistories';
@@ -699,6 +700,10 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                 return [...next, toolRow];
               }),
             );
+            if (isApprovalTimeoutOutcome(ev.outcome)) {
+              const pending = get().pendingApproval;
+              if (pending) get().expireCommandApproval(pending.requestId);
+            }
             // Only a successfully executed stage tool may infer or open an
             // artifact. Failed calls (for example mindmap_upsert_node while
             // still in CanvasStep) must not fabricate a file entry or switch
@@ -1316,17 +1321,20 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
             get().showToast(`已自动压缩上下文（收拢 ${ev.report.shadowedMessages} 条历史）`);
             break;
           case 'command-approval-required':
+            {
+            const deadlineRequest = normalizeCommandApprovalRequest(ev.request, Date.now())!;
             set((s) => {
               if (isViewingOrigin(s)) {
-                return { pendingApproval: ev.request, isThinking: false, focusPose: 'caution' };
+                return { pendingApproval: deadlineRequest, isThinking: false, focusPose: 'caution' };
               }
               if (s.doc.id !== originNotebookId || !originSessionId) return {};
               return {
                 doc: patchSessionViewState(s.doc, originSessionId, {
-                  pendingApproval: ev.request,
+                  pendingApproval: deadlineRequest,
                 }),
               };
             });
+            }
             break;
           case 'ask-user-required':
             set((s) => {
