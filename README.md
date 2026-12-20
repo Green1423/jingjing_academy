@@ -8,6 +8,8 @@ AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel
 - **最后一步收尾顺序**：语音讲解收尾中、正在播报，或文本计时翻页尚未结束时，不显示「继续延伸」按钮；真实TTS播完或文本估算翻过最后一页后才显示。`planAutoNarration`新增`final-complete`，最终朗读完成时自动调用`setAutoAdvanceStep(false)`关闭自动播放，不会多推一步；语音关闭时沿最终页计时结束后同样关闭。
 - 修复`speakNarration`权威收尾未清`lessonNarrationPending`：在isCurrent finally随isTtsSpeaking=false、完成记录一起原子释放，避免完成态永远收尾及最终计时卡住。新最终讲稿、已处理不重播、completed只结束不推进的回归覆盖。前端**83/83**通过。
 
+- 六平台均已构建为alpha.5，最新总校验：`release/SHA256SUMS-2.1.0-alpha.5.txt`；Android已在Pad实装验证，其余五平台构建与包校验通过。
+
 ## 2.1.0-alpha.4：导入 Notebook ZIP 不再设置任何体积/数量上限（2026-12-20）
 
 - 修复导入失败：上一版拆掉整包128MiB/累计256MiB后，仍遗留单条64MiB与ZIP条目4096限制，会拒绝含大PDF/大量音频片段的完整备份；现在一并移除。
