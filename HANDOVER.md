@@ -77,6 +77,9 @@
 - **Linux ARM64**：WSL `/root/wsl-b30-arm64.sh`交叉编译，`pnpm build`通过，Rust release2m20s，生成`JingjingAcademy_2.1.0-beta.31_arm64.deb`15,956,572字节 SHA-256 `8f0759b5c4f5ed3dc21613adf4af44c5f884df91d1ffac5113ee5f6b328ed056`。dpkg-deb元数据Version2.1.0-beta.31/Architecturearm64；解包`usr/bin/jingjing-academy`为ELF64 ARM aarch64 PIE，fsys tar校验成功。日志`.tmp/linux-b31-arm-info.txt`、`.tmp/wsl-b31-arm64-wrapper.log`。Linux两目标均仅编译/打包/元数据/载荷验证，未安装到独立桌面或启动GUI，未做Linux运行验收。
 - 已交付beta.31目标：Android ARM64、Windows x64/ARM64、Linux x64(deb/rpm)/ARM64(deb)。所有平台执行产物均为最新代码；但只有Pad真机实装验证过，Windows/Linux界面未验、未签名/发布签名未做。剩余审计及goal active不变。
 
+### 118.1 beta.31 校验清单
+- `release/SHA256SUMS-2.1.0-beta.31.txt` UTF-8 LF 655字节，6条`sha256␠␠filename`；逐条重新读取实际文件比对通过。范围仅六个发布包，不含临时shims/旧beta版本/源码，完整性通过不改变未实机、未签名或partial边界；产品源码仍b3e73f9，测试至c3e9ec4（137/137），本节仅文档提交。
+
 ## 117. 2.1.0-beta.31：审计第二十八轮（2026-12-21）
 - **Item25音频保存尾样本子项**：public/audio-capture-worklet.js新增flushPartial，flush消息时把buffer[0,offset) slice并transfer发送，offset归零后post flushed。audio.stop在worklet路径先替换port.onmessage为flush排空处理器，acceptSamples不再用stopped提前丢弃，120ms超时保护后cleanup（disconnect/stop track/close）并encode；此前已入队的批次不被立即丢弃。legacy branch同步cleanup；output promise仍幂等；超出max300s保持上限。
 - 回归137/tsc通过（含§117.2–117.3可执行Worklet/停止握手单测）；未做真实尾样本波形/内存或识别质量测量，120ms超时下极端积压可能丢尾，不能宣称完全无丢样本。最终/Pad/APK见§117.1。
