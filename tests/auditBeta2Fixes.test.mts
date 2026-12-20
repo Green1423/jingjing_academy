@@ -86,3 +86,18 @@ test('audit round 6: arbitrary binaries stay out of model text and composer unmo
   assert.match(viewer, /flushPendingAnnotationSave\(\);\n    if \(!viewingMaterialId\)/);
   assert.match(viewer, /useEffect\(\(\) => \(\) => flushPendingAnnotationSave\(\), \[flushPendingAnnotationSave\]\)/);
 });
+
+test('audit round 7: normalization is pure, repairs preserve history and new IDs avoid same-ms collisions', () => {
+  const helpers = read('src/store/documentHelpers.ts');
+  assert.match(helpers, /normalizeDoc\(input: CanvasDocument\): CanvasDocument \{[\s\S]{0,220}structuredClone\(input\)/);
+  assert.match(helpers, /case 'canvas_insert_math_image':/);
+  assert.match(helpers, /case 'slide_set_frame_notes':/);
+  assert.match(helpers, /case 'markdown_note_upsert':\r?\n\s+return 'note'/);
+  const actions = read('src/store/actions/documentActions.ts');
+  assert.match(actions, /if \(options\?\.preserveHistory\) \{\r?\n\s+set\(\{ doc: bumped \}\);/);
+  const schedules = read('src/store/actions/scheduleActions.ts');
+  assert.match(schedules, /id: `sched-\$\{Date\.now\(\)\.toString\(36\)\}-\$\{Math\.random\(\)\.toString\(36\)\.slice\(2, 8\)\}`/);
+  assert.match(schedules, /\{ preserveHistory: true \}/);
+  const math = read('src/store/actions/mathboardActions.ts');
+  assert.match(math, /id = `sess-math-\$\{Date\.now\(\)\.toString\(36\)\}-\$\{Math\.random\(\)/);
+});

@@ -36,7 +36,7 @@ export const createMathBoardActions = ({ set, get }: StoreActionContext): Pick<
     }
     const prevSid = get().activeSessionId;
     const baseDoc = prevSid ? syncWorkingStageIntoSession(get().doc, prevSid) : get().doc;
-    const id = `sess-math-${Date.now().toString(36)}`;
+    const id = `sess-math-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
     const now = new Date().toISOString();
     const count = (baseDoc.sessions ?? []).length + 1;
     const title = requestedTitle || `数学画板 ${count}`;

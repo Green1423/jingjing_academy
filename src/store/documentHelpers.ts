@@ -455,7 +455,10 @@ export function buildFallbackSampleDoc(): CanvasDocument {
   };
 }
 
-export function normalizeDoc(doc: CanvasDocument): CanvasDocument {
+export function normalizeDoc(input: CanvasDocument): CanvasDocument {
+  // Legacy paper/mindmap repair must not mutate the caller's live store state:
+  // React/Zustand snapshots may still be retained by undo or concurrent reads.
+  const doc = structuredClone(input);
   const normalizeNotes = (notes: MarkdownNote[] | null | undefined): MarkdownNote[] => {
     const seen = new Set<string>();
     const clean: MarkdownNote[] = [];
@@ -731,6 +734,7 @@ export function inferStageFromTool(toolName: string): StageKind | null {
   switch (toolName) {
     case 'canvas_upsert_card':
     case 'canvas_connect':
+    case 'canvas_insert_math_image':
     case 'stage_trace_path':
     case 'stage_focus_camera':
       return 'canvas';
@@ -738,7 +742,10 @@ export function inferStageFromTool(toolName: string): StageKind | null {
       return 'mindmap';
     case 'slide_upsert_block':
     case 'slide_create_deck':
+    case 'slide_set_frame_notes':
       return 'slide';
+    case 'markdown_note_upsert':
+      return 'note';
     case 'flashcard_create_deck':
     case 'flashcard_upsert_card':
       return 'flashcard';

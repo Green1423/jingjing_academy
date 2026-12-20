@@ -41,7 +41,7 @@ export const createDocumentActions = ({ set, get }: StoreActionContext): Pick<
 
   closeTextAsk: () => set({ pendingTextAsk: null }),
 
-  mutateDocument: (updater) => {
+  mutateDocument: (updater, options) => {
     const prev = get().doc;
     const updated = updater(prev);
     if (
@@ -64,8 +64,12 @@ export const createDocumentActions = ({ set, get }: StoreActionContext): Pick<
     };
     const synced = syncWorkingStageIntoSession(withSyncedSteps, get().activeSessionId);
     const bumped: CanvasDocument = { ...synced, revision: prev.revision + 1 };
-    const nextUndo = [...get().docUndoStack.slice(-29), prev];
-    set({ doc: bumped, docUndoStack: nextUndo, docRedoStack: [] });
+    if (options?.preserveHistory) {
+      set({ doc: bumped });
+    } else {
+      const nextUndo = [...get().docUndoStack.slice(-29), prev];
+      set({ doc: bumped, docUndoStack: nextUndo, docRedoStack: [] });
+    }
     void api.saveDocument(bumped);
   },
 

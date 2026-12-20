@@ -344,7 +344,10 @@ moveMindmapNode: (nodeId: string, newParentId: string) => boolean;
   selectNotebook: (id: string) => Promise<void>;
   createNewNotebook: (title: string) => Promise<void>;
   deleteNotebook: (notebookId: string) => Promise<void>;
-  mutateDocument: (updater: (doc: CanvasDocument) => CanvasDocument) => void;
+  mutateDocument: (
+    updater: (doc: CanvasDocument) => CanvasDocument,
+    options?: { preserveHistory?: boolean },
+  ) => void;
   undoDocument: () => void;
   redoDocument: () => void;
   setFocusManualOffset: (offset: { dx: number; dy: number }) => void;

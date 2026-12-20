@@ -1,6 +1,14 @@
-# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.8
+# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.9
 
 AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel + Material Design 3。支持笔记本/资料精读、自由画布、思维导图、数学画板（2D JSXGraph + 3D SVG）、Slide 分镜、闪卡、Step 单步讲解与小鲸鱼助教语音。
+
+## 2.1.0-beta.9：审计第七轮——文档规范化纯度、维护不入撤销栈、工具推断与ID唯一（2026-12-21）
+
+- **规范化不原地改入参**：`normalizeDoc`入口先`structuredClone(input)`，旧试题迁移补sourceSessionId、重复思维导图id修复只改副本，不再修改调用方仍持有的store/undo快照。
+- **后台日程修复不破坏撤销栈**：`mutateDocument`新增可选`{preserveHistory:true}`；`checkDueSchedules`仅修复无效nextRunAt时持久化，不写docUndoStack、不清docRedoStack。用户新增/删除/启停等显式操作仍正常入栈可撤销。
+- **工具推断补全**：`inferStageFromTool`补`canvas_insert_math_image`→canvas、`slide_set_frame_notes`→slide、`markdown_note_upsert`→note。
+- **同毫秒ID唯一**：新增日程ID与createMathBoardSession会话ID由纯Date.now追加随机后缀，避免同一毫秒内两次创建碰撞。
+- **验证与交付**：前端**116/116**、tsc/build通过；Rust全工作区**224 passed / 0 failed / 2 ignored**、0 warning（本轮Rust未改，随版本同步复验）。Android beta.9最终APK（56,526,794字节，versionCode2100900）SHA-256 `cd32913cef61c9add6b26a7d67f3d4d91662241024474a61088a96ab5fc1ee08` 已覆盖安装Pad407a2949（PID17870，保留数据），签名与CRC通过；重开§8.3 3D Step，鲸鱼与“指重点”仍在球面右侧可见（`.tmp/beta9-pad-3d-step.png`）。Item37仅关闭上述子项；附件上传锁、错误分支rAF/审批清理、ask_user终态等仍后续。详见[HANDOVER §95](./HANDOVER.md)。
 
 ## 2.1.0-beta.8：审计第六轮——麦克风释放、二进制附件门控、批注关闭落盘（2026-12-21）
 

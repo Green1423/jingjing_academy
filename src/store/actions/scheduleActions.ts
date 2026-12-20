@@ -20,7 +20,7 @@ export const createScheduleActions = ({ set, get }: StoreActionContext): Pick<
   addStudySchedule: (sched) => {
     const item: StudySchedule = {
       ...sched,
-      id: `sched-${Date.now().toString(36)}`,
+      id: `sched-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
       lastRunAt: null,
       createdAt: new Date().toISOString(),
     };
@@ -94,13 +94,18 @@ export const createScheduleActions = ({ set, get }: StoreActionContext): Pick<
         .filter((entry): entry is readonly [string, string] => entry[1] !== null),
     );
     if (repairs.size > 0) {
-      get().mutateDocument((d) => ({
-        ...d,
-        schedules: (d.schedules ?? []).map((schedule) => {
-          const repaired = repairs.get(schedule.id);
-          return repaired ? { ...schedule, nextRunAt: repaired, lastRepairAt: new Date(nowMs).toISOString() } : schedule;
+      // Background repair of an invalid persisted timestamp is not a user edit.
+      // Persist the fix without clearing redo or filling undo with maintenance.
+      get().mutateDocument(
+        (d) => ({
+          ...d,
+          schedules: (d.schedules ?? []).map((schedule) => {
+            const repaired = repairs.get(schedule.id);
+            return repaired ? { ...schedule, nextRunAt: repaired, lastRepairAt: new Date(nowMs).toISOString() } : schedule;
+          }),
         }),
-      }));
+        { preserveHistory: true },
+      );
     }
     const due = selectDueSchedule(
       schedules.map((schedule) => ({ ...schedule, nextRunAt: repairs.get(schedule.id) ?? schedule.nextRunAt })),
