@@ -500,7 +500,7 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
             </button>
           ) : isCompletedNow && !isRunning ? (
             <>
-              {lessonNarrationPending ? (
+              {lessonNarrationPending && (
                 <span
                   data-testid="step-narration-pending"
                   aria-label="语音讲解收尾中…"
@@ -510,34 +510,33 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
                   <Volume2 className="w-4 h-4 jj-live-pulse" />
                   <span className="sr-only">语音讲解收尾中…</span>
                 </span>
-              ) : (
-                <button
-                  type="button"
-                  data-testid="step-continue-extension"
-                  onClick={() => {
-                    if (extensionOpen) onCloseExtension?.();
-                    else onOpenExtension?.();
-                  }}
-                  disabled={suggestions.length === 0 || !onOpenExtension}
-                  aria-expanded={extensionOpen && suggestions.length > 0}
-                  aria-label={extensionOpen ? '收起继续延伸主题' : '继续延伸'}
-                  title={
-                    suggestions.length === 0
-                      ? '本节已完成（暂无延伸主题）'
-                      : extensionOpen
-                        ? '收起继续延伸主题'
-                        : '继续延伸：在鲸鱼讲稿栏选择下一步探究主题'
-                  }
-                  className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-jj-11-5 font-semibold transition-colors disabled:cursor-default disabled:opacity-65 ${
-                    extensionOpen
-                      ? 'bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)]'
-                      : 'border border-[var(--md-sys-color-primary)]/35 bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] hover:bg-[var(--md-sys-color-primary)] hover:text-[var(--md-sys-color-on-primary)]'
-                  }`}
-                >
-                  <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>继续延伸</span>
-                </button>
               )}
+              <button
+                type="button"
+                data-testid="step-continue-extension"
+                onClick={() => {
+                  if (extensionOpen) onCloseExtension?.();
+                  else onOpenExtension?.();
+                }}
+                disabled={suggestions.length === 0 || !onOpenExtension}
+                aria-expanded={extensionOpen && suggestions.length > 0}
+                aria-label={extensionOpen ? '收起继续延伸主题' : '继续延伸'}
+                title={
+                  suggestions.length === 0
+                    ? '本节已完成（暂无延伸主题）'
+                    : extensionOpen
+                      ? '收起继续延伸主题'
+                      : '继续延伸：在鲸鱼讲稿栏选择下一步探究主题'
+                }
+                className={`sticky right-0 z-10 inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-jj-11-5 font-semibold transition-colors disabled:cursor-default disabled:opacity-65 ${
+                  extensionOpen
+                    ? 'bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)]'
+                    : 'border border-[var(--md-sys-color-primary)]/35 bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] hover:bg-[var(--md-sys-color-primary)] hover:text-[var(--md-sys-color-on-primary)]'
+                }`}
+              >
+                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>继续延伸</span>
+              </button>
               {!extensionOpen && (
                 <button
                   type="button"
@@ -593,7 +592,7 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
             <span className="sr-only">{speechConfig.autoReadStepBubble ? '语音开' : '语音关'}</span>
           </button>
 
-          {stepMode && !isBranchActive && !isCompletedNow && !autoCompleteSteps && (
+          {stepMode && !isBranchActive && !autoCompleteSteps && (
             <button
               type="button"
               data-testid="step-auto-play"
@@ -602,7 +601,7 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
               onClick={() => setAutoAdvanceStep(!autoAdvanceStep)}
               title={
                 autoAdvanceStep
-                  ? '自动播放已开启：当前讲解语音（关闭语音时按估算阅读时长）结束后自动进入下一步 · 点击关闭'
+                  ? '自动播放已开启：按真实语音或估算阅读时长推进讲稿并在完成后进入下一步 · 点击关闭'
                   : '自动播放：按语音时长自动切换下一步；未开启语音时按文本估算时长切换'
               }
               className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors ${

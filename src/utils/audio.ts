@@ -9,6 +9,7 @@ export interface WavRecorderHandle {
 }
 
 export const MAX_RECORDING_SECONDS = 300;
+export const MAX_ESTIMATED_NARRATION_MS = 30 * 60 * 1000;
 
 export async function startWavRecording(): Promise<WavRecorderHandle> {
   const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -235,5 +236,7 @@ export function estimateNarrationMs(text: string): number {
     .split(/\s+/)
     .filter(Boolean).length;
   const estimated = cjkChars * 195 + latinWords * 265 + 1600;
-  return Math.max(3500, Math.min(24000, Math.round(estimated)));
+  // Never cap a multi-page narration to a short global 24s estimate: doing so
+  // compressed nineteen pages into ~1.2s each, so voice-off auto-play raced.
+  return Math.max(3500, Math.min(MAX_ESTIMATED_NARRATION_MS, Math.round(estimated)));
 }

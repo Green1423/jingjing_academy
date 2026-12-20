@@ -1,6 +1,6 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：**2.0.0 正式版**（Android versionCode 2002999；最新 §79：终审 N1–N7 修复与正式交付；历史 rc1–rc7 留存于下方）；终审未完成长期项见 §79.3。
+> 当前版本：**2.0.1（fix.1）**（Android versionCode 2003000；最新 §80：末页保留自动播放关闭键、继续延伸不与收尾指示互斥/防挤占、无音频翻页按篇幅估算；见 §80.3 产物）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
@@ -42,6 +42,25 @@
 
 - 产物核验：Windows x64/ARM64 `鲸鲸大学堂.exe` ProductVersion 均 `2.0.0-rc2`，Python `zipfile.testzip()` 通过；Linux amd64/arm64 DEB `dpkg-deb -f` Version/Architecture 正确，RPM `Version: 2.0.0~rc2`；Android `aapt2` `versionName=2.0.0-rc2` / `versionCode=2002002` / arm64-v8a，最终 APK 的 `.so` 含 DoH 回退实现。最终无调试 rc2 APK 已覆盖安装 Pad 407a2949 并冷启动，MainActivity 源码 `WebView/Debugging` 命中 0，WebView 调试 socket=0，Gboard 默认。真实音频播放测试在同源码临时调试包上进行，随后重新安装最终无调试包；最终包未重复人工点击播放（同一 .so 实现已实测）。Windows/Linux 仅构建+元数据/完整性校验，未实机启动。人工听审未做，只验证了真实合成音频被连续播放与时长/位置/缓存变化。
 
+
+## 80. 2.0.1（fix.1）：末页控制稳定性与无音频翻页节奏（2026-12-20）
+
+### 80.1 用户现场
+- 2.0.0正式版安装后用户反馈：①最后页必须保留自动播放按钮，否则无法关闭自动播放造成的讲稿自动翻页；②没开音频时自动翻页跳得过快；③最后页“继续延伸”按钮有概率被静音类图标替换。
+
+### 80.2 修复
+- **末页可关闭**：`StepControlBar` 的 `step-auto-play` 原条件包含 `!isCompletedNow`，完成态直接卸载按钮。现完成态仍显示，开启时Pause可关闭，标题说明真实语音/估算规则；仅在Step追问分支或一键全图运行态隐藏（既有护栏）。
+- **无音频节奏**：`audio.ts::estimateNarrationMs` 原全局 `Math.min(24000, ...)` 将整步19页讲稿压成24秒，按页成本分配后约1.26秒/80汉字，正是过快根因。移除24秒上限，保留 CJK195ms+拉丁词265ms+1600ms与每调用3.5秒下限，新增合理30分钟安全上界（`MAX_ESTIMATED_NARRATION_MS`）。整页/多页按同一函数比例分配，典型19×80汉字估算298,000ms≈4分58秒，约15.7秒/页；最后一页timed-final只翻完，不触发下一步。
+- **继续延伸不再被替换**：原 `lessonNarrationPending ? <span Volume2…> : <button continue>` 在朗读收尾时把按钮整个换为音量指示。现收尾指示与“继续延伸”同时渲染，互不占位。按钮增加 `sticky right-0 z-10` 固定在时间轴横向滚动区域右侧，避免长Step节点/窄宽度时被挤出后看似由旁边音量/静音/自动播放动作按钮替代；原主按钮底色不变。
+- 未改变自动播放开启后对真实音频优先/store completion驱动的状态机；用户主动关闭开关会清timed progressing，不会在下一渲染重启。
+
+### 80.3 验证与产物
+- `pnpm exec tsc --noEmit`通过；`pnpm test` **78/78**（新增 `tests/autoplayControls.test.mts` 与 `tests/ttsSpeech.test.mts` 的长多页估算回归）。
+- 后端自2.0.0终审后未改，Rust workspace既有 **209 passed / 0 failed / 2 ignored / 0 warnings**。
+- 版本 package/version.ts/tauri/Cargo workspace+Cargo.lock bump **2.0.1**；Android versionCode **2003000**（高于2.0.0正式版2002999与所有rc），wrapper exit0/crate-type还原。
+- 最终 Android APK：`release/鲸鲸大学堂_2.0.1_arm64.apk`，**56,235,138 B**，SHA-256 `1b1b52cf2d021cae97aaffb7669cb07efc8fed5c1a03f1ab1f890afe5e5a4b4b`，校验清单 `release/SHA256SUMS-2.0.1.txt`；release签名证书SHA-256 `09:60:97:20:BE:96:FF:6A:3A:99:4D:C6:A7:E5:C3:97:8D:32:2F:3D:D2:93:A6:35:FE:ED:DD:00:C1:82:8C:75`一致；wrapper exit0，crate-type还原rlib。
+- `adb -s 407a2949 install -r release/鲸鲸大学堂_2.0.1_arm64.apk` Success；冷启动PID9227、前台MainActivity；dumpsys `versionName=2.0.1`/`versionCode=2003000`；webview_devtools_remote socket=0；logcat无FATAL/未捕获JS异常；保留原学习数据。带sticky按钮的最终包含在安装包内（首次无sticky临时包同versionCode被最终包覆盖，仅最终hash有效）。
+- 验证边界：估算器与控件结构/互斥移除由78项前端回归覆盖；未在Pad自动执行完整课时到最后一页并录屏逐键点击，不把安装启动冒充完整交互录像。
 
 ## 79. 2.0.0 正式版：FINAL_RC7_AUDIT 终审补漏（2026-12-20）
 

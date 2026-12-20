@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import { latexMathToSpeech, prepareFallbackSpeechText, safePrepareFallbackSpeechText } from '../src/utils/mathSpeech.ts';
 import { narrationBeatsFromFocus } from '../src/utils/narration.ts';
+import { estimateNarrationMs } from '../src/utils/audio.ts';
 
 test('TTS fallback verbalizes real LaTeX rather than replacing it with a placeholder', () => {
   const speech = prepareFallbackSpeechText('由定义，$$D=\\sum_{i=1}^{n} a_{ij}A_{ij}$$，其中 $A_{ij}=(-1)^{i+j}M_{ij}$。');
@@ -82,4 +83,15 @@ test('TTS fallback summarizes visualization and code fence bodies instead of rea
   for (const secret of ['secretKey', 'series', 'flowchart TD', '隐藏节点', '隐藏边', 'objects', 'latex', '不应朗读', 'x^2+y^2']) {
     assert.ok(!speech.includes(secret), `speech leaked fenced body marker: ${secret} => ${speech}`);
   }
+});
+
+test('voice-off auto-play scales reading time across long multi-page narration instead of compressing it to 24s', () => {
+  // Nineteen display pages (~80 CJK characters each), as in the real §2.2 lesson.
+  const narration = '学'.repeat(19 * 80);
+  const totalMs = estimateNarrationMs(narration);
+  assert.ok(totalMs > 24_000 * 5, `multi-page narration must not be capped at 24s, got ${totalMs}`);
+  assert.ok(totalMs / 19 > 10_000, `each page needs comfortable reading time, got ${Math.round(totalMs / 19)}ms`);
+  // A simple long page scales naturally; a short page keeps the 3.5s floor.
+  assert.ok(estimateNarrationMs('学'.repeat(800)) > 100_000);
+  assert.equal(estimateNarrationMs('短'), 3500);
 });
