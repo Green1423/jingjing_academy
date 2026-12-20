@@ -183,6 +183,25 @@ pub fn serialize_anthropic_request(req: &GenerateRequest, is_deepseek: bool) -> 
             .collect();
         body["tools"] = Value::Array(tools);
     }
+    // Anthropic prompt caching: stable leading system instructions and the
+    // final tool schema are safe prefix breakpoints. Do not send this
+    // Anthropic-specific field to DeepSeek's compatible endpoint.
+    if !is_deepseek {
+        if let Some(last_system) = body
+            .get_mut("system")
+            .and_then(Value::as_array_mut)
+            .and_then(|blocks| blocks.last_mut())
+        {
+            last_system["cache_control"] = json!({ "type": "ephemeral" });
+        }
+        if let Some(last_tool) = body
+            .get_mut("tools")
+            .and_then(Value::as_array_mut)
+            .and_then(|tools| tools.last_mut())
+        {
+            last_tool["cache_control"] = json!({ "type": "ephemeral" });
+        }
+    }
 
     // Dynamic reasoning effort mapping (supports full provider-reported effort spectrum)
     match req.reasoning_effort {
@@ -786,5 +805,39 @@ mod tests {
         assert_eq!(blocks[1]["type"], "tool_result");
         assert_eq!(blocks[1]["tool_use_id"], "call_orphan");
         assert_eq!(blocks[2]["type"], "text");
+    }
+
+    #[test]
+    fn anthropic_request_marks_only_final_system_and_tool_blocks_for_ephemeral_cache() {
+        let req = GenerateRequest {
+            provider: "anthropic".into(),
+            model: "claude-test".into(),
+            messages: vec![
+                Message::system("stable system prefix"),
+                Message::user("question"),
+            ],
+            tools: vec![
+                ToolSchema {
+                    name: "a_tool".into(),
+                    description: "first".into(),
+                    parameters: json!({ "type": "object" }),
+                },
+                ToolSchema {
+                    name: "b_tool".into(),
+                    description: "last".into(),
+                    parameters: json!({ "type": "object" }),
+                },
+            ],
+            max_tokens: 4096,
+            reasoning_effort: ReasoningEffort::Low,
+            session_id: None,
+        };
+        let native = serialize_anthropic_request(&req, false);
+        assert_eq!(native["system"][0]["cache_control"]["type"], "ephemeral");
+        assert!(native["tools"][0].get("cache_control").is_none());
+        assert_eq!(native["tools"][1]["cache_control"]["type"], "ephemeral");
+        let compatible = serialize_anthropic_request(&req, true);
+        assert!(compatible["system"][0].get("cache_control").is_none());
+        assert!(compatible["tools"][1].get("cache_control").is_none());
     }
 }

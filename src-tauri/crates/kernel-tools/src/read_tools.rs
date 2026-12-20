@@ -3,6 +3,28 @@ use kernel_vault::models::{
 };
 use serde_json::{json, Value};
 
+/// Shared bounded annotation reader for `read_study_file` and
+/// `notebook_read_state`. Imported source IDs are untrusted: only a single
+/// plain filename component resolving to a ≤1 MiB regular file inside the
+/// workspace `annotations/` directory is readable.
+pub(crate) fn read_safe_annotation_source(
+    workspace_root: &std::path::Path,
+    source_id: &str,
+) -> Option<String> {
+    let file_name = format!("{source_id}.json");
+    let path = std::path::Path::new(&file_name);
+    if path.file_name()?.to_str()? != file_name || path.components().count() != 1 {
+        return None;
+    }
+    let root = workspace_root.join("annotations").canonicalize().ok()?;
+    let resolved = root.join(&file_name).canonicalize().ok()?;
+    let meta = std::fs::metadata(&resolved).ok()?;
+    if !resolved.starts_with(&root) || !meta.is_file() || meta.len() > 1024 * 1024 {
+        return None;
+    }
+    std::fs::read_to_string(resolved).ok()
+}
+
 fn sanitize_card_markdown(md: &str) -> String {
     if !md.contains("data:image/") {
         return md.to_string();
@@ -346,11 +368,34 @@ pub fn execute_notebook_read_state(
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        if let Some(sess) = doc
-            .sessions
-            .iter()
-            .find(|s| s.id == target_sid || s.title.contains(target_sid))
-        {
+        let exact = doc.sessions.iter().find(|s| s.id == target_sid);
+        let partial: Vec<_> = if exact.is_some() {
+            Vec::new()
+        } else {
+            doc.sessions
+                .iter()
+                .filter(|s| s.title.contains(target_sid))
+                .collect()
+        };
+        if exact.is_none() && partial.len() != 1 {
+            let candidates: Vec<Value> = partial
+                .iter()
+                .take(5)
+                .map(|s| json!({ "id": s.id, "title": s.title }))
+                .collect();
+            return serde_json::to_string_pretty(&json!({
+                "error": if partial.is_empty() { "SESSION_NOT_FOUND" } else { "SESSION_AMBIGUOUS" },
+                "requestedSessionId": target_sid,
+                "candidates": candidates,
+                "message": if partial.is_empty() {
+                    "未找到指定学习会话；请先读取会话列表或传完整 sessionId，不会静默回退为整本概览。"
+                } else {
+                    "会话标题匹配到多个会话；请改传精确 sessionId，不会任意取第一个。"
+                }
+            }))
+            .unwrap_or_else(|_| "{\"error\":\"SESSION_LOOKUP_FAILED\"}".into());
+        }
+        if let Some(sess) = exact.or_else(|| partial.first().copied()) {
             let stage_payload = if let Some(sd) = &sess.stage_data {
                 json!({
                     "cards": summarize_cards_json(&sd.cards, None),
@@ -454,16 +499,14 @@ pub fn execute_notebook_read_state(
         })
         .collect();
 
-    let ann_dir = workspace_root.join("annotations");
     let sources: Vec<Value> = doc
         .sources
         .iter()
         .map(|src| {
-            let ann_path = ann_dir.join(format!("{}.json", src.id));
             let mut highlight_count = 0usize;
             let mut note_count = 0usize;
             let mut stroke_count = 0usize;
-            if let Ok(raw) = std::fs::read_to_string(&ann_path) {
+            if let Some(raw) = read_safe_annotation_source(workspace_root, &src.id) {
                 if let Ok(v) = serde_json::from_str::<Value>(&raw) {
                     highlight_count = v
                         .get("highlights")

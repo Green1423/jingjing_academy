@@ -245,43 +245,80 @@ pub enum ToolRole {
 }
 
 impl ToolRole {
-    /// Central role policy. `None` means the role does not narrow the mode.
+    /// Central fail-closed role policy. A newly added tool is denied until it
+    /// is explicitly granted here and remains additionally constrained by the
+    /// active `TeachingMode::allowed_tools()`.
     fn permits(self, name: &str) -> bool {
+        const ALL_TOOLS: &[&str] = &[
+            "notebook_update_overview", "open_teaching_stage", "mathboard_read",
+            "mathboard_upsert", "mathboard_remove", "canvas_upsert_card",
+            "markdown_note_upsert", "canvas_insert_math_image", "canvas_connect",
+            "mindmap_upsert_node", "mindmap_move_node", "mindmap_delete_node",
+            "slide_create_deck", "slide_upsert_block", "slide_set_frame_notes",
+            "stage_point_and_say", "stage_trace_path", "stage_focus_camera",
+            "commit_step", "move_step", "delete_step", "stage_read_steps",
+            "study_file_create", "study_file_select", "handover_control", "skill",
+            "web_search", "web_fetch", "read_study_file", "read_pdf_pages",
+            "run_python", "run_command", "ask_user", "exam_create_paper",
+            "exam_grade_submission", "flashcard_create_deck", "flashcard_upsert_card",
+            "delegate_teaching_task", "notebook_create_session", "notebook_resume_session",
+            "schedule_study_task", "list_study_schedules", "delete_study_schedule",
+            "stage_read_canvas", "stage_read_mindmap", "stage_read_slides",
+            "stage_read_exam", "stage_read_flashcards", "notebook_read_state", "swarm_dispatch",
+        ];
         match self {
-            Self::Teacher => true,
-            Self::TeachingBranch => !matches!(
+            Self::Teacher => ALL_TOOLS.contains(&name),
+            Self::TeachingBranch => ALL_TOOLS.contains(&name) && !matches!(
                 name,
-                "delegate_teaching_task"
-                    | "open_teaching_stage"
-                    | "move_step"
-                    | "delete_step"
-                    | "handover_control"
-                    | "ask_user"
-                    | "swarm_dispatch"
-                    | "exam_grade_submission"
+                "delegate_teaching_task" | "open_teaching_stage" | "move_step" | "delete_step"
+                    | "handover_control" | "ask_user" | "swarm_dispatch" | "exam_grade_submission"
+                    | "schedule_study_task" | "delete_study_schedule"
+                    | "notebook_update_overview" | "notebook_create_session"
+                    | "notebook_resume_session"
             ),
-            Self::StepFollowup => !matches!(
+            // A follow-up is local Q&A/collaboration. It never receives host
+            // execution, network fetch, swarm or global schedule/overview tools.
+            Self::StepFollowup => matches!(
                 name,
-                "delegate_teaching_task" | "commit_step" | "move_step" | "delete_step" | "handover_control"
-            ),
-            Self::Prefetch => !matches!(
-                name,
-                "delegate_teaching_task"
-                    | "study_file_create"
-                    | "study_file_select"
-                    | "run_python"
-                    | "run_command"
-                    | "web_search"
-                    | "web_fetch"
-                    | "swarm_dispatch"
-                    | "ask_user"
-                    | "exam_create_paper"
-                    | "exam_grade_submission"
-                    | "notebook_update_overview"
-                    | "schedule_study_task"
+                "mathboard_read" | "mathboard_upsert" | "mathboard_remove"
+                    | "canvas_upsert_card" | "markdown_note_upsert"
+                    | "canvas_insert_math_image" | "canvas_connect"
+                    | "mindmap_upsert_node" | "mindmap_move_node" | "mindmap_delete_node"
+                    | "slide_create_deck" | "slide_upsert_block" | "slide_set_frame_notes"
+                    | "stage_point_and_say" | "stage_trace_path" | "stage_focus_camera"
+                    | "stage_read_steps" | "study_file_create" | "study_file_select"
+                    | "web_search" | "read_study_file" | "read_pdf_pages"
+                    | "ask_user" | "exam_create_paper" | "exam_grade_submission"
+                    | "flashcard_create_deck" | "flashcard_upsert_card"
+                    | "stage_read_canvas" | "stage_read_mindmap" | "stage_read_slides"
+                    | "stage_read_exam" | "stage_read_flashcards" | "notebook_read_state"
                     | "skill"
             ),
-            Self::ConciergeAcademic => true,
+            // Shadow prefetch only authors a private draft step and reads context.
+            Self::Prefetch => matches!(
+                name,
+                "mathboard_read" | "mathboard_upsert" | "mathboard_remove"
+                    | "canvas_upsert_card" | "markdown_note_upsert"
+                    | "canvas_insert_math_image" | "canvas_connect"
+                    | "mindmap_upsert_node" | "mindmap_move_node" | "mindmap_delete_node"
+                    | "slide_create_deck" | "slide_upsert_block" | "slide_set_frame_notes"
+                    | "stage_point_and_say" | "stage_trace_path" | "stage_focus_camera"
+                    | "commit_step" | "move_step" | "delete_step" | "stage_read_steps"
+                    | "read_study_file" | "read_pdf_pages"
+                    | "flashcard_create_deck" | "flashcard_upsert_card"
+                    | "stage_read_canvas" | "stage_read_mindmap" | "stage_read_slides"
+                    | "stage_read_exam" | "stage_read_flashcards" | "notebook_read_state"
+            ),
+            Self::ConciergeAcademic => matches!(
+                name,
+                "notebook_update_overview" | "notebook_read_state" | "stage_read_canvas"
+                    | "stage_read_mindmap" | "stage_read_slides" | "stage_read_exam"
+                    | "stage_read_flashcards" | "notebook_create_session"
+                    | "notebook_resume_session" | "schedule_study_task"
+                    | "list_study_schedules" | "delete_study_schedule"
+                    | "exam_create_paper" | "read_study_file" | "read_pdf_pages"
+                    | "web_search" | "web_fetch" | "ask_user" | "skill"
+            ),
             Self::ConciergeSystem => matches!(
                 name,
                 "notebook_update_overview"
@@ -529,6 +566,40 @@ mod role_policy_tests {
         for name in forbidden {
             assert!(!names.contains(*name), "{role} must not be offered forbidden tool {name}");
         }
+    }
+
+    #[test]
+    fn role_policy_is_fail_closed_and_followup_cannot_run_global_side_effects() {
+        for role in [
+            ToolRole::Teacher,
+            ToolRole::TeachingBranch,
+            ToolRole::StepFollowup,
+            ToolRole::Prefetch,
+            ToolRole::ConciergeAcademic,
+            ToolRole::ConciergeSystem,
+            ToolRole::ConciergeExam,
+        ] {
+            assert!(!role.permits("future_unregistered_tool"), "{role:?} must deny unknown tools");
+            assert!(!role.permits(""), "{role:?} must deny empty tool name");
+        }
+        for denied in [
+            "run_command", "run_python", "swarm_dispatch", "web_fetch",
+            "schedule_study_task", "delete_study_schedule", "notebook_update_overview",
+            "notebook_create_session", "notebook_resume_session", "delegate_teaching_task",
+            "commit_step", "handover_control",
+        ] {
+            assert!(!ToolRole::StepFollowup.permits(denied), "followup must deny {denied}");
+        }
+        for denied in ["schedule_study_task", "delete_study_schedule", "notebook_update_overview"] {
+            assert!(!ToolRole::TeachingBranch.permits(denied), "teaching branch must deny {denied}");
+        }
+        for denied in ["handover_control", "schedule_study_task", "notebook_create_session", "web_search", "run_command"] {
+            assert!(!ToolRole::Prefetch.permits(denied), "prefetch must deny {denied}");
+        }
+        assert!(ToolRole::Teacher.permits("canvas_upsert_card"));
+        assert!(ToolRole::Teacher.permits("run_command"));
+        assert!(ToolRole::ConciergeAcademic.permits("exam_create_paper"));
+        assert!(ToolRole::StepFollowup.permits("canvas_upsert_card"));
     }
 
     #[test]

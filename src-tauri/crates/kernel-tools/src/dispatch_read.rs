@@ -123,21 +123,7 @@ pub(super) async fn read_study_file(
     let mut ann_section = String::new();
     // Source IDs come from imported documents and are untrusted. Only use a
     // single ordinary filename component for the annotation lookup.
-    let annotation_file = format!("{}.json", src.id);
-    let annotation_is_plain_name = Path::new(&annotation_file)
-        .file_name()
-        .and_then(|name| name.to_str())
-        .is_some_and(|name| name == annotation_file);
-    let ann_path = ctx.workspace_root.join("annotations").join(&annotation_file);
-    let annotation_root = ctx.workspace_root.join("annotations").canonicalize().ok();
-    let annotation_path_safe = annotation_is_plain_name
-        && ann_path
-            .canonicalize()
-            .ok()
-            .zip(annotation_root)
-            .is_some_and(|(resolved, root)| resolved.starts_with(root) && resolved.is_file());
-    if annotation_path_safe {
-      if let Some(raw) = read_bounded_utf8(&ann_path, 1024 * 1024) {
+    if let Some(raw) = read_tools::read_safe_annotation_source(&ctx.workspace_root, &src.id) {
         if let Ok(v) = serde_json::from_str::<Value>(&raw) {
             let mut lines_ann = Vec::new();
             if let Some(hls) = v.get("highlights").and_then(|a| a.as_array()) {
@@ -159,7 +145,6 @@ pub(super) async fn read_study_file(
                 ann_section = format!("\n\n--- 用户在这份资料上的高亮与批注 ---\n{}", lines_ann.join("\n"));
             }
         }
-      }
     }
 
     let pdf_hint = if src.kind == "pdf" {

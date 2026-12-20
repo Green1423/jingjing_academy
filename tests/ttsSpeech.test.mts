@@ -51,3 +51,35 @@ test('safe TTS fallback always returns speakable non-placeholder text for hostil
   assert.ok(!spoken.includes('公式'));
   assert.equal(safePrepareFallbackSpeechText('x^2').includes('公式'), false);
 });
+
+test('TTS fallback summarizes visualization and code fence bodies instead of reading JSON or Mermaid syntax', () => {
+  const raw = [
+    '请先看图示。',
+    '```echarts',
+    '{"series":[{"data":[1,2,3],"type":"bar"}],"xAxis":{"data":["secretKey"]}}',
+    '```',
+    '中间说明保留。',
+    '```mermaid',
+    'flowchart TD',
+    'A[隐藏节点] --> B[隐藏边]',
+    '```',
+    '```mathboard',
+    '{"objects":[{"latex":"x^2+y^2"}]}',
+    '```',
+    '```python',
+    'print("不应朗读的代码")',
+    '```',
+    '最后复习。',
+  ].join('\n');
+  const speech = prepareFallbackSpeechText(raw);
+  assert.match(speech, /请先看图示/);
+  assert.match(speech, /此处是一幅数据图表/);
+  assert.match(speech, /中间说明保留/);
+  assert.match(speech, /此处是一幅流程图/);
+  assert.match(speech, /此处是一幅数学画板图示/);
+  assert.match(speech, /此处是一段代码示例/);
+  assert.match(speech, /最后复习/);
+  for (const secret of ['secretKey', 'series', 'flowchart TD', '隐藏节点', '隐藏边', 'objects', 'latex', '不应朗读', 'x^2+y^2']) {
+    assert.ok(!speech.includes(secret), `speech leaked fenced body marker: ${secret} => ${speech}`);
+  }
+});

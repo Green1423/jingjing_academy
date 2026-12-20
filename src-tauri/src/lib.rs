@@ -1912,15 +1912,22 @@ async fn import_notebook_file(
     state: State<'_, AppState>,
     input_path: String,
 ) -> Result<CanvasDocument, String> {
-    let bytes = read_notebook_input_bytes(&app, &input_path)?;
-    if !(bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(b"PK\x05\x06")) {
-        return Err(
-            "只支持新版 jingjing-notebook v3 ZIP；旧版 JSON / 旧 canvas.json 包不再兼容，请用新版重新导出"
-                .into(),
-        );
-    }
-    let doc = notebook_document_from_zip(&bytes)?;
-    let doc = store_imported_notebook(&state.vault, doc, Some(&bytes))?;
+    let vault = Arc::clone(&state.vault);
+    // Up to 128 MiB ZIP + 256 MiB extracted budget: never parse/extract on the
+    // Tokio async worker or the desktop UI stalls during large imports.
+    let doc = tokio::task::spawn_blocking(move || -> Result<CanvasDocument, String> {
+        let bytes = read_notebook_input_bytes(&app, &input_path)?;
+        if !(bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(b"PK\x05\x06")) {
+            return Err(
+                "只支持新版 jingjing-notebook v3 ZIP；旧版 JSON / 旧 canvas.json 包不再兼容，请用新版重新导出"
+                    .into(),
+            );
+        }
+        let doc = notebook_document_from_zip(&bytes)?;
+        store_imported_notebook(&vault, doc, Some(&bytes))
+    })
+    .await
+    .map_err(|e| format!("导入任务异常终止：{e}"))??;
     state
         .runtime
         .set_document(doc.clone())

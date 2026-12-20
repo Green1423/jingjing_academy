@@ -1,4 +1,5 @@
 // Pure deterministic math-aware speech fallback (TTS-only; never shown in UI).
+import { transformFencedBlocks } from './markdownFences.ts';
 const LATEX_SPEECH_WORDS: Record<string, string> = {
   alpha: '阿尔法', beta: '贝塔', gamma: '伽马', delta: '德尔塔', epsilon: '艾普西龙',
   theta: '西塔', lambda: '兰姆达', mu: '缪', pi: '派', rho: '柔', sigma: '西格玛',
@@ -123,12 +124,21 @@ export function latexMathToSpeech(latex: string): string {
 
 /** Deterministic math-aware speech fallback used only when the converter model fails. */
 export function prepareFallbackSpeechText(raw: string): string {
-  const display = raw.replace(/\$\$([\s\S]*?)\$\$/g, (_, expr) => ` ${latexMathToSpeech(expr)} `);
+  // Remove visualization/code fence bodies before math scanning and speech:
+  // JSON keys, Mermaid arrows and SVG/LaTeX coordinates are not narration.
+  const proseOnly = transformFencedBlocks(raw, ({ info, closed }) => {
+    if (!closed) return ' 此处有一段尚未完成的图示或代码。 ';
+    const language = info.trim().split(/\s+/)[0]?.toLowerCase() ?? '';
+    if (language === 'mathboard') return ' 此处是一幅数学画板图示。 ';
+    if (language === 'mermaid' || language === 'flowchart') return ' 此处是一幅流程图。 ';
+    if (language === 'chart' || language === 'echarts') return ' 此处是一幅数据图表。 ';
+    return ' 此处是一段代码示例。 ';
+  });
+  const display = proseOnly.replace(/\$\$([\s\S]*?)\$\$/g, (_, expr) => ` ${latexMathToSpeech(expr)} `);
   const inline = display.replace(/\$([^$\n]+)\$/g, (_, expr) => ` ${latexMathToSpeech(expr)} `);
   return inline
     .replace(/<\/?[a-zA-Z][^>]*>/g, ' ')
     .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '和').replace(/&lt;/g, '小于').replace(/&gt;/g, '大于')
-    .replace(/```[a-zA-Z0-9_-]*\n?/g, ' ')
     .replace(/`([^`]+)`/g, '$1')
     .replace(/!?\[([^\]]+)\]\([^)]*\)/g, '$1')
     .replace(/^\s{0,3}(#{1,6}|[-+*>])\s+/gm, '')

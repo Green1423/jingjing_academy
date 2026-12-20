@@ -2,6 +2,15 @@
 
 AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel + Material Design 3。支持笔记本/资料精读、自由画布、思维导图、数学画板（2D JSXGraph + 3D SVG）、Slide 分镜、闪卡、Step 单步讲解与小鲸鱼助教语音。
 
+## 2.0.0-rc6：围栏/可视化治理、角色与 Skill 边界加固（2026-12-20）
+
+- **Markdown/图表围栏**：公共 `safeEncodeFenceSource` 处理孤立 UTF-16 代理项，避免 `encodeURIComponent` 使整段回复崩溃；公共逐行围栏状态机支持反引号/波浪线与3个以上长度，4反引号内嵌3反引号不再提前关闭；未闭合图表/画板流显示“正在生成”占位；表格/代码边框改用主题 outline token；笔记预览复用单例 markdown-it、动态加载图表 hydration、同款围栏状态生成大纲。
+- **TTS 降级朗读**：先整块摘要图表/Mermaid/画板/普通代码围栏，JSON 键、坐标数组、节点文本与代码不再被读出来；仅保留“此处是一幅数据图表/流程图/数学画板图示/一段代码示例”。数学/内联公式 verbalizer 与展示 bubble 语义不变。
+- **可视化资源配额**：单围栏源码 ≤64 KiB（字节 UTF-8），超限降级为可展开、已转义源码且不进入 hydration；每视图每类最多24个实例，超过折叠后续实例；图表 JSON 校验纯对象、type 与 series 上限，ResizeObserver 改 rAF 合并。
+- **Rust 角色/权限**：`ToolRole` 改已知工具与角色显式 allowlist，未知工具一律拒绝；Step 追问移除 run_command/run_python/swarm/web_fetch/计划增删/全局概览/建会话；教学支线移除计划增删/概览/建会话；Prefetch 仅保留私有草稿与只读工具。命令识别穿透 env/变量前缀、cmd/路径/busybox/PowerShell 包装；Python from-import 别名/动态 import/eval/exec/写模式 open 命中需审批，只读 open 不再误报。
+- **批注/Skill/后台 IO**：`notebook_read_state` 与 `read_study_file` 共用规范路径+1 MiB 的批注读取；目标 sessionId 精确匹配优先，未找到/多匹配明确报错不回退全景。Skill canonical 根约束、单技能定向加载不扫描全部根、frontmatter 闭合仅认独立整行、技能提示不暴露宿主机绝对基目录。Anthropic 原生请求为最终 system 与 tool schema 添加 ephemeral cache_control（DeepSeek兼容端点不加）。`import_notebook_file` 读取ZIP、解包、校验与落盘整体迁入 spawn_blocking，set_document 仍 await 原子切换。
+- 完整测试/产物见 HANDOVER §77；未做项（TTS/ASR缓存配额、Keystore、PDF/题库、confirm替换等）不宣称完成。
+
 ## 2.0.0-rc5：功能审计加固与确定性进度（2026-12-20）
 
 - **Hub 进度圆环不再恒为 0%**：`summarizeProgress` 纯函数按所有章节的 `completed / total` 计算总体进度，`needs-work` 章节已完成的页数同样计入圆环且用粉色分区；异常计数夹紧，不依赖 AI 判定“强项”。新增 `tests/progress.test.mts`。

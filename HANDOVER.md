@@ -1,6 +1,6 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：2.0.0-rc5（Android versionCode 2002005；最新 §76：功能/工具/Skill 安全与确定性进度整改；rc4 已真机安装验证 release/socket=0，rc5 产物见 §76.5）
+> 当前版本：2.0.0-rc6（Android versionCode 2002006；最新 §77：围栏/流式可视化、ToolRole fail-closed、批注/Skill、Anthropic缓存与后台导入整改；产物见 §77.5）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
@@ -41,6 +41,39 @@
 | Linux x86_64 RPM | JingjingAcademy-2.0.0-rc2-1.x86_64.rpm | 16,106,253 | `4e0391680c67e2fb1cc47e56e0f335f7e97ae7094db31b1c5c89ed95bd36fe6e` |
 
 - 产物核验：Windows x64/ARM64 `鲸鲸大学堂.exe` ProductVersion 均 `2.0.0-rc2`，Python `zipfile.testzip()` 通过；Linux amd64/arm64 DEB `dpkg-deb -f` Version/Architecture 正确，RPM `Version: 2.0.0~rc2`；Android `aapt2` `versionName=2.0.0-rc2` / `versionCode=2002002` / arm64-v8a，最终 APK 的 `.so` 含 DoH 回退实现。最终无调试 rc2 APK 已覆盖安装 Pad 407a2949 并冷启动，MainActivity 源码 `WebView/Debugging` 命中 0，WebView 调试 socket=0，Gboard 默认。真实音频播放测试在同源码临时调试包上进行，随后重新安装最终无调试包；最终包未重复人工点击播放（同一 .so 实现已实测）。Windows/Linux 仅构建+元数据/完整性校验，未实机启动。人工听审未做，只验证了真实合成音频被连续播放与时长/位置/缓存变化。
+
+
+## 77. 2.0.0-rc6：围栏、安全边界与可视化配额整改（2026-12-20）
+
+### 77.1 范围
+- 依据 `PERFORMANCE_FUNCTION_AND_GUARDRAILS_AUDIT.md`（基线rc5/c9f58e1）逐项对照源码；部分M3/本地边界描述已是旧结论，不盲改已通过的token/WAL实现。优先落地 G1/G2/G3/G4/G5、G6主要绕过、G7、G8、G9及Prompt Cache/大导入阻塞。
+
+### 77.2 前端围栏与TTS
+- G1：新增 `src/utils/markdownFences.ts`，`safeEncodeFenceSource` 替换孤立高/低代理项为 U+FFFD；diagramPlaceholderHtml 与 mathboardPlaceholderHtml 共用。单测含两侧孤立代理项及合法emoji/数学。
+- G2：`mathSpeech.ts::prepareFallbackSpeechText` 在公式/HTML处理前调用 `transformFencedBlocks` 整块替换为确定性摘要。echarts JSON、mermaid节点边、mathboard对象、python代码均不会进入朗读；未闭合流以“尚未完成”泛化。回归 `tests/ttsSpeech.test.mts` 覆盖 secretKey/flowchart/隐藏节点/代码标记不泄漏。
+- G3：`MathMarkdown.tsx` 删除仅三反引号正则，改共享逐行状态机；支持反引号/波浪线及任意≥3长度、闭合行独占且不短于开围栏、内嵌较短/不同标记为正文。流式未闭合的 diagram/mathboard 仅显示“正在生成…”，不解析原始 JSON/不暴露 KaTeX；普通未闭合代码保留转义文本。4处硬编码 `border-white/*` 全改 `--md-sys-color-outline-variant`。
+- G4：`MarkdownNotePreview.tsx` 不再值导入 `diagramRuntime` hydration；改为直接 kinds 占位、检测到 `[data-jj-diagram]` 才动态 import hydration，卸载取消晚到任务；markdown-it renderer 模块单例，每次render仅重置标题计数；outline 复用同一围栏状态机，忽略嵌套代码内注释/标记。
+- G5：`MAX_FENCE_SOURCE_BYTES=64KiB` UTF-8字节预算在生成 data-jj-source 前执行，超限返回 `<details>` 转义折叠源码且无 hydration/data source；`MAX_DIAGRAMS_PER_VIEW=24` 与 `MAX_MATHBOARDS_PER_VIEW=24`，超量节点标 deferred 并显示折叠说明，不创建实例；hydration 再检 source 字节上限防伪造DOM。Chart hydration JSON 校验普通对象、type格式、series数组/≤64；ResizeObserver 用 rAF 合并、cleanup cancel。`MathBoardBoundary`局部错误边界在rc5已有（本轮核查保留）。
+
+### 77.3 Rust边界/性能
+- G6：`permissions.rs` 完整词扫描并处理 ASCII标点分隔、env/变量赋值、包装命令、路径basename及 `-c/-command//c//k` 后带引号命令；覆盖 env/FOO=1 rm、cmd /c del、PowerShell -c Remove-Item、/bin/rm、busybox rm。Python新增 from os/shutil/pathlib import、importlib/__import__、eval/exec/compile、remove(/unlink(/rmtree(/`.rmdir(` 识别；`open(`仅在写模式w/a/x或+时确认，普通只读open不再误报。未引入完整Python AST，属安全启发式加固（静态链接等绕过非OS沙箱，文档不夸大）。
+- G7：`ToolRole::permits` 全角色显式枚举；未来未知工具名/空名全部拒绝。Teacher仅列已知50；TeachingBranch进一步排除delegate/open/move/delete/handover/ask/swarm/grade及schedule增删/overview/create/resume；StepFollowup只允许协作编辑、只读、搜索、出题、ask/skill，无本机执行/抓取/swarm/全局计划/建会话/commit/handover；Prefetch仅私有草稿、读文件与schema读取，不含open_stage/handover/create/resume/schedule等。新增 role_policy_is_fail_closed_and_followup_cannot_run_global_side_effects，4项role测试通过。
+- G8：`read_tools.rs::read_safe_annotation_source` 统一给 notebook_read_state 与 read_study_file 用：源ID仅单文件组件、annotations canonical根内、普通文件≤1MiB。`read_tools` 的 sessionId先精确再标题包含；不存在返回SESSION_NOT_FOUND、多匹配SESSION_AMBIGUOUS+candidates，不回落整本或任取第一。dispatch_read仍正文8MiB限制。
+- G9：`kernel-skills` list真实canonicalize root/file并验证file位于root；load按name直接检查各root的name/SKILL.md或name.md，不遍历解析全部技能，信任优先级bundled>custom/user>project不变；frontmatter闭合只接受独立整行`---`，支持多行description内缩进`---`；render_skill_content用技能包名替代宿主机绝对base_dir。新增 multiline/direct-load测试，kernel-skills 10项通过。
+- P0 Anthropic：`kernel-llm/src/anthropic.rs::serialize_anthropic_request` 原生非DeepSeek在最终system block及最终tool schema加 `cache_control:{type:"ephemeral"}`；DeepSeek兼容路径不加。测试检查仅末块有cache_control且兼容路径无该字段；未增加动态工具裁剪或客户端命中率仪表，不宣称tokens实测下降。
+- P0 导入：`import_notebook_file` 将content URI/路径读取、字节校验、ZIP解析、解压落盘全部放入 `tokio::task::spawn_blocking`，只保留set_document异步await；不改ZIP预算和回滚语义。export_notebook_file与cache配额未改。
+
+### 77.4 验证与产物
+- 前端 `pnpm exec tsc --noEmit` 通过；`pnpm test` **72/72**（新增markdownFences4项与TTS围栏1项）。
+- Rust workspace（TEMP/TMP=.tmp）**206 passed / 0 failed / 2 ignored / 0 warnings**；新增role1、skill1、Anthropic缓存1，共比rc5 +3。证据 `.tmp/test-rc6-rust.log`、`.tmp/test-rc6-roles.log`、`.tmp/test-rc6-perm.log`、`.tmp/test-rc6-skills2.log`、`.tmp/test-rc6-llm.log`。
+- 版本已同步 2.0.0-rc6：package.json、src/constants/version.ts、tauri.conf versionCode2002006、Cargo workspace+Cargo.lock。Android clean wrapper `.tmp/build-android-200rc6.ps1`，本批只重打Android，其他五平台无rc6包。
+- rc6 产物/安装回填见77.5。
+
+### 77.5 产物与Pad
+- 最终 clean Android APK：`release/鲸鲸大学堂_2.0.0-rc6_arm64.apk`，**56,201,958 B**，SHA-256 `778c115c6ac6152b65f6234ffdbf438192e4b4846407c3e847c3616d8850f105`，校验清单 `release/SHA256SUMS-2.0.0-rc6.txt`。Android wrapper exit0、`crate-type=["rlib"]`已还原；apksigner证书SHA-256 `09:60:97:20:BE:96:FF:6A:3A:99:4D:C6:A7:E5:C3:97:8D:32:2F:3D:D2:93:A6:35:FE:ED:DD:00:C1:82:8C:75`与此前release一致。
+- `adb -s 407a2949 install -r release/鲸鲸大学堂_2.0.0-rc6_arm64.apk` Success；force-stop冷启PID22251，dumpsys `versionName=2.0.0-rc6`、`versionCode=2002006`；`/proc/net/unix` webview_devtools_remote=0；logcat无FATAL/JS未捕获异常；前台MainActivity。
+- **Pad 真机截图验证用户进度bug**：`.tmp/pad-rc6-progress.png`（2560×1600）显示左侧圆环“整体学习进度 **15%**”，粉色已完成徽标 **6**，剩余徽标 **34**；右侧第1章5/6、第2章1/6（均为待提升粉色）真实计入，不再显示旧版0%。15%=6/40四舍五入，与纯函数定义一致。解锁后只滚动了Hub阅读卡，无强制审批/数据修改。rc6已覆盖rc5 clean包并保留原数据；以上为最终clean包真机实拍。
+- 说明：HANDOVER §76.5记载的rc5安装/锁定边界为历史；本轮Pad重新上线后已解除锁屏并完成rc6验证。rc6取代rc5成为Android最新交付。
 
 
 ## 76. 2.0.0-rc5：依据三份新审计修复功能/安全/性能高价值项（2026-12-20）

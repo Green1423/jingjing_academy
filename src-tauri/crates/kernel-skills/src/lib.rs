@@ -142,11 +142,21 @@ pub fn parse_skill_markdown(raw: &str) -> Result<(Frontmatter, String), SkillErr
         .strip_prefix("\r\n")
         .or_else(|| rest.strip_prefix('\n'))
         .ok_or_else(|| SkillError::InvalidDefinition("Malformed frontmatter opening".into()))?;
-    let end_idx = rest
-        .find("\n---")
+    // Closing delimiter must be a complete line, never a `---` substring in
+    // an indented YAML multiline description.
+    let mut yaml_end = None;
+    let mut cursor = 0usize;
+    for segment in rest.split_inclusive('\n') {
+        if segment.trim_end_matches(['\r', '\n']) == "---" {
+            yaml_end = Some((cursor, cursor + segment.len()));
+            break;
+        }
+        cursor += segment.len();
+    }
+    let (end_idx, body_start) = yaml_end
         .ok_or_else(|| SkillError::InvalidDefinition("Missing closing ---".into()))?;
     let yaml_str = &rest[..end_idx];
-    let body = rest[end_idx + 4..].trim().to_string();
+    let body = rest[body_start..].trim().to_string();
 
     let fm: Frontmatter = serde_yaml::from_str(yaml_str)
         .map_err(|e| SkillError::InvalidDefinition(format!("YAML error: {e}")))?;
@@ -181,6 +191,14 @@ pub struct SkillRegistry {
 }
 
 impl SkillRegistry {
+    fn trust_rank(source: &str) -> u8 {
+        match source {
+            "bundled" => 0,
+            "custom" | "user-dsh" | "user-agents" => 1,
+            _ => 2,
+        }
+    }
+
     pub fn new(
         project_root: Option<PathBuf>,
         custom_dirs: Vec<PathBuf>,
@@ -224,6 +242,9 @@ impl SkillRegistry {
             if !root.is_dir() {
                 continue;
             }
+            let Ok(canonical_root) = root.canonicalize() else {
+                continue;
+            };
             let Ok(entries) = std::fs::read_dir(&root) else {
                 continue;
             };
@@ -254,6 +275,15 @@ impl SkillRegistry {
                 let Some(raw) = read_skill_source(&file_path) else {
                     continue;
                 };
+                // Even when an enclosing directory was swapped between listing
+                // and reading, the resolved file must remain under this root.
+                let Some(canonical_file) = file_path.canonicalize().ok() else {
+                    continue;
+                };
+                if !canonical_file.starts_with(&canonical_root) || !canonical_file.is_file() {
+                    continue;
+                }
+                let file_path = canonical_file;
                 let Ok((fm, _)) = parse_skill_markdown(&raw) else {
                     continue;
                 };
@@ -263,12 +293,8 @@ impl SkillRegistry {
                 let replace = match by_name.get(&fm.name) {
                     None => true,
                     Some(existing) => {
-                        let trust = |source: &str| match source {
-                            "bundled" => 0u8,
-                            "custom" | "user-dsh" | "user-agents" => 1,
-                            _ => 2,
-                        };
-                        (trust(&source), rank) < (trust(&existing.source), existing.rank)
+                        (Self::trust_rank(&source), rank)
+                            < (Self::trust_rank(&existing.source), existing.rank)
                     }
                 };
                 if replace {
@@ -291,19 +317,65 @@ impl SkillRegistry {
         by_name.into_values().collect()
     }
 
-    /// Re-reads the skill body live from disk (never cached, per `dsh-skill`).
+    /// Load one named skill directly instead of rescanning every root and
+    /// parsing every unrelated frontmatter. The body is still read fresh.
     pub fn load(&self, name: &str, from_model: bool) -> Result<SkillLoaded, SkillError> {
-        let all = self.list();
-        let meta = all
-            .into_iter()
-            .find(|s| s.name == name)
-            .ok_or_else(|| SkillError::NotFound(name.to_string()))?;
+        if !is_valid_skill_name(name) {
+            return Err(SkillError::NotFound(name.to_string()));
+        }
+        let mut selected: Option<(SkillMetadata, String)> = None;
+        for (rank, source, root) in self.candidate_roots() {
+            let Ok(canonical_root) = root.canonicalize() else {
+                continue;
+            };
+            if !canonical_root.is_dir() {
+                continue;
+            }
+            let dir_candidate = canonical_root.join(name).join("SKILL.md");
+            let flat_candidate = canonical_root.join(format!("{name}.md"));
+            for candidate in [dir_candidate, flat_candidate] {
+                let Some(canonical_file) = candidate.canonicalize().ok() else {
+                    continue;
+                };
+                if !canonical_file.starts_with(&canonical_root) || !canonical_file.is_file() {
+                    continue;
+                }
+                let Some(raw) = read_skill_source(&canonical_file) else {
+                    continue;
+                };
+                let Ok((fm, content)) = parse_skill_markdown(&raw) else {
+                    continue;
+                };
+                if fm.name != name {
+                    continue;
+                }
+                let metadata = SkillMetadata {
+                    name: fm.name,
+                    description: fm.description,
+                    source: source.clone(),
+                    rank,
+                    model_invocable: !fm.disable_model_invocation,
+                    user_invocable: fm.user_invocable,
+                    base_dir: canonical_file
+                        .parent()
+                        .map(Path::to_path_buf)
+                        .unwrap_or_else(|| canonical_root.clone()),
+                    file_path: canonical_file,
+                };
+                let better = selected.as_ref().is_none_or(|(existing, _)| {
+                    (Self::trust_rank(&source), rank)
+                        < (Self::trust_rank(&existing.source), existing.rank)
+                });
+                if better {
+                    selected = Some((metadata, content));
+                }
+                break;
+            }
+        }
+        let (meta, content) = selected.ok_or_else(|| SkillError::NotFound(name.to_string()))?;
         if from_model && !meta.model_invocable {
             return Err(SkillError::NotModelInvocable(name.to_string()));
         }
-        let raw = read_skill_source(&meta.file_path)
-            .ok_or_else(|| SkillError::InvalidDefinition("Skill file is not a bounded regular file".into()))?;
-        let (_, content) = parse_skill_markdown(&raw)?;
         Ok(SkillLoaded { meta, content })
     }
 
@@ -354,9 +426,9 @@ impl SkillRegistry {
                 .replace('\'', "&apos;")
         }
         format!(
-            "<skill_content name=\"{}\">\n<skill_resources>\nBase directory for this skill: {}\n</skill_resources>\n\n<skill_instructions>\n{}\n</skill_instructions>\n</skill_content>",
+            "<skill_content name=\"{}\">\n<skill_resources>\nSkill package: {}\n</skill_resources>\n\n<skill_instructions>\n{}\n</skill_instructions>\n</skill_content>",
             xml_escape(&loaded.meta.name),
-            xml_escape(&loaded.meta.base_dir.display().to_string()),
+            xml_escape(&loaded.meta.name),
             xml_escape(&loaded.content)
         )
     }
@@ -606,6 +678,25 @@ mod tests {
         assert!(rendered.contains("x &amp; y &lt; z."));
         let gestures = reg.resolve_user_gestures("/math-proof /math-proof");
         assert_eq!(gestures.len(), 1, "duplicate user gestures must render once");
+    }
+
+    #[test]
+    fn frontmatter_closer_is_a_full_line_and_targeted_load_ignores_unrelated_bad_skills() {
+        let raw = "---\nname: multiline-probe\ndescription: |\n  First line.\n  ---\n  Last line.\nuser-invocable: false\n---\nBody survives.\n";
+        let (fm, body) = parse_skill_markdown(raw).unwrap();
+        assert!(fm.description.contains("---"));
+        assert!(fm.description.contains("Last line"));
+        assert!(!fm.user_invocable);
+        assert_eq!(body, "Body survives.");
+
+        let isolated = IsolatedEnv::new("direct_load");
+        let project = isolated.dir.join("project");
+        write_skill(&project, "good-target", "");
+        write_skill(&project, "broken-unrelated", "user-invocable: maybe\n");
+        let reg = SkillRegistry::new(Some(project), vec![], None);
+        let loaded = reg.load("good-target", true).unwrap();
+        assert_eq!(loaded.meta.name, "good-target");
+        assert!(loaded.meta.model_invocable);
     }
 
     #[test]

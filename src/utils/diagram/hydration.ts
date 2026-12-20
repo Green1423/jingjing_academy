@@ -2,6 +2,26 @@ import type { ChartSpec } from '@/utils/chartTemplates';
 import { buildChartOption } from './chartOptions';
 import { escapeHtml, type DiagramKind } from './kinds';
 import { sanitizeMermaidFlowchart } from './flowchartSource';
+import { MAX_FENCE_SOURCE_BYTES, fenceSourceBytes } from '@/utils/markdownFences';
+
+const MAX_DIAGRAMS_PER_VIEW = 24;
+
+function validateChartSpec(value: unknown): ChartSpec {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('图表数据必须是非空 JSON 对象');
+  }
+  const spec = value as Partial<ChartSpec> & Record<string, unknown>;
+  if (typeof spec.type !== 'string' || !/^[a-z][a-z0-9-]{0,39}$/.test(spec.type)) {
+    throw new Error('图表缺少有效的 type 字段');
+  }
+  if (spec.series !== undefined && !Array.isArray(spec.series)) {
+    throw new Error('图表 series 必须是数组');
+  }
+  if (Array.isArray(spec.series) && spec.series.length > 64) {
+    throw new Error('图表 series 数量超过 64');
+  }
+  return value as ChartSpec;
+}
 
 function parseAlpha(value: string | undefined): number {
   if (!value) return 1;
@@ -162,7 +182,7 @@ async function ensureWorldMap(echarts: typeof import('echarts')): Promise<void> 
 async function renderChart(element: HTMLElement, source: string): Promise<() => void> {
   let spec: ChartSpec;
   try {
-    spec = JSON.parse(source);
+    spec = validateChartSpec(JSON.parse(source));
   } catch (error) {
     throw new Error(`chart JSON 解析失败：${String(error)}`);
   }
@@ -191,12 +211,19 @@ async function renderChart(element: HTMLElement, source: string): Promise<() => 
   element.innerHTML = '';
   const chart = echarts.init(element, undefined, { renderer: 'svg' });
   chart.setOption(option);
-  const observer =
-    typeof ResizeObserver !== 'undefined'
-      ? new ResizeObserver(() => chart.resize())
-      : null;
+  let resizeFrame = 0;
+  const observer = typeof ResizeObserver !== 'undefined'
+    ? new ResizeObserver(() => {
+        if (resizeFrame) return;
+        resizeFrame = requestAnimationFrame(() => {
+          resizeFrame = 0;
+          chart.resize();
+        });
+      })
+    : null;
   observer?.observe(element);
   return () => {
+    if (resizeFrame) cancelAnimationFrame(resizeFrame);
     observer?.disconnect();
     chart.dispose();
   };
@@ -275,6 +302,7 @@ export function hydrateDiagramBlocks(root: HTMLElement): () => void {
     ),
   );
   const handled: HTMLElement[] = [];
+  let started = 0;
   for (const element of nodes) {
     const existing = activeHydrations.get(element);
     if (existing) {
@@ -283,13 +311,24 @@ export function hydrateDiagramBlocks(root: HTMLElement): () => void {
       continue;
     }
     if (element.dataset.jjState !== 'pending') continue;
+    if (started >= MAX_DIAGRAMS_PER_VIEW) {
+      element.dataset.jjState = 'deferred';
+      element.innerHTML = `<div class="jj-diagram-error-title">本消息图表超过 ${MAX_DIAGRAMS_PER_VIEW} 个，后续图表已折叠以保持流畅</div>`;
+      continue;
+    }
     let source = '';
     try {
       source = decodeURIComponent(element.dataset.jjSource ?? '');
     } catch {
       source = element.dataset.jjSource ?? '';
     }
+    if (fenceSourceBytes(source) > MAX_FENCE_SOURCE_BYTES) {
+      element.dataset.jjState = 'error';
+      element.innerHTML = `<div class="jj-diagram-error-title">图表源代码超过 ${MAX_FENCE_SOURCE_BYTES} B 上限，已停止渲染</div>`;
+      continue;
+    }
     startHydration(element, element.dataset.jjDiagram as DiagramKind, source);
+    started += 1;
     handled.push(element);
   }
 

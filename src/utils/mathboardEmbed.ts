@@ -13,6 +13,14 @@ import { createElement } from 'react';
 import type { MathBoardSpec } from '@/types/mathboard';
 import { normalizeMathBoard } from '@/utils/mathboard/spec';
 import { escapeHtml } from '@/utils/html';
+import {
+  MAX_FENCE_SOURCE_BYTES,
+  fenceQuotaOverflowHtml,
+  fenceSourceBytes,
+  safeEncodeFenceSource,
+} from '@/utils/markdownFences';
+
+const MAX_MATHBOARDS_PER_VIEW = 24;
 
 export interface MathBoardFenceParseResult {
   spec?: MathBoardSpec;
@@ -76,18 +84,6 @@ export function parseMathBoardFence(source: string): MathBoardFenceParseResult {
   }
 }
 
-function encodeSource(source: string): string {
-  try {
-    return encodeURIComponent(source);
-  } catch {
-    // Lone UTF-16 surrogates make encodeURIComponent throw; replace them so the
-    // placeholder can still be built, then encode normally.
-    return encodeURIComponent(
-      source.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '\uFFFD'),
-    );
-  }
-}
-
 const CARD_SHELL_CLASS =
   'flex w-full min-w-0 max-w-full flex-col overflow-hidden rounded-2xl border border-current/15 bg-[var(--md-sys-color-surface-container-low)] text-current [.slide-paper-scope_&]:bg-[var(--md-sys-color-surface-container-lowest)] [.slide-dark-scope_&]:bg-[var(--md-sys-color-surface-container-lowest)]';
 
@@ -108,8 +104,10 @@ const MATHBOARD_ICON_SVG =
  */
 export function mathboardPlaceholderHtml(source: string): string {
   const body = source.replace(/\n$/, '');
+  const overflow = fenceQuotaOverflowHtml('数学画板', body);
+  if (overflow) return overflow;
   return (
-    `<div class="jj-mathboard my-3 block w-full min-w-0 max-w-full" data-jj-mathboard="" data-jj-state="pending" data-jj-source="${encodeSource(body)}">` +
+    `<div class="jj-mathboard my-3 block w-full min-w-0 max-w-full" data-jj-mathboard="" data-jj-state="pending" data-jj-source="${safeEncodeFenceSource(body)}">` +
     `<div class="${CARD_SHELL_CLASS}" role="status" aria-live="polite" aria-busy="true">` +
     `<div class="flex min-w-0 items-center gap-2 px-3 py-2">` +
     `<span class="${CHIP_CLASS}">${MATHBOARD_ICON_SVG}数学画板</span>` +
@@ -238,6 +236,7 @@ export function hydrateMathBoardBlocks(root: HTMLElement): () => void {
     ),
   );
   const handled: HTMLElement[] = [];
+  let started = 0;
   for (const element of nodes) {
     const existing = activeHydrations.get(element);
     if (existing) {
@@ -246,13 +245,23 @@ export function hydrateMathBoardBlocks(root: HTMLElement): () => void {
       continue;
     }
     if (element.dataset.jjState !== 'pending') continue;
+    if (started >= MAX_MATHBOARDS_PER_VIEW) {
+      element.dataset.jjState = 'deferred';
+      element.innerHTML = `<div class="${CARD_SHELL_CLASS} p-3 text-jj-12">本消息数学画板超过 ${MAX_MATHBOARDS_PER_VIEW} 个，后续内容已折叠以保持流畅</div>`;
+      continue;
+    }
     let source = '';
     try {
       source = decodeURIComponent(element.dataset.jjSource ?? '');
     } catch {
       source = element.dataset.jjSource ?? '';
     }
+    if (fenceSourceBytes(source) > MAX_FENCE_SOURCE_BYTES) {
+      elStateError(element, source);
+      continue;
+    }
     startHydration(element, source);
+    started += 1;
     handled.push(element);
   }
 
@@ -267,4 +276,12 @@ export function hydrateMathBoardBlocks(root: HTMLElement): () => void {
       }
     });
   };
+}
+
+function elStateError(element: HTMLElement, source: string): void {
+  element.dataset.jjState = 'error';
+  element.innerHTML = mathboardErrorHtml(
+    `数学画板源代码超过 ${MAX_FENCE_SOURCE_BYTES} B 上限，已停止渲染`,
+    source.slice(0, 1000),
+  );
 }

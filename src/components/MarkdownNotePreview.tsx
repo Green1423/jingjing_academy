@@ -1,11 +1,8 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import MarkdownIt from 'markdown-it';
 import { renderKatex } from '@/components/MathMarkdown';
-import {
-  diagramKindForFence,
-  diagramPlaceholderHtml,
-  hydrateDiagramBlocks,
-} from '@/utils/diagramRuntime';
+import { diagramKindForFence, diagramPlaceholderHtml } from '@/utils/diagram/kinds';
+import { transformFencedBlocks } from '@/utils/markdownFences';
 import {
   hydrateMathBoardBlocks,
   isMathBoardFence,
@@ -18,7 +15,12 @@ export interface MarkdownOutlineItem {
   text: string;
 }
 
-function createMarkdownRenderer() {
+type MarkdownRenderer = InstanceType<typeof MarkdownIt>;
+let sharedMarkdownRenderer: MarkdownRenderer | null = null;
+let renderedHeadingIndex = 0;
+
+function getMarkdownRenderer(): MarkdownRenderer {
+  if (sharedMarkdownRenderer) return sharedMarkdownRenderer;
   const md = new MarkdownIt({
     html: false,
     linkify: true,
@@ -137,11 +139,10 @@ function createMarkdownRenderer() {
     return `<div class="md-math-block">${renderKatex(token.content, true, fallback)}</div>\n`;
   };
 
-  let headingIndex = 0;
   md.renderer.rules.heading_open = (tokens, idx) => {
     const token = tokens[idx];
-    const id = `md-note-h-${headingIndex}`;
-    headingIndex += 1;
+    const id = `md-note-h-${renderedHeadingIndex}`;
+    renderedHeadingIndex += 1;
     return `<${token.tag} id="${id}">`;
   };
   md.renderer.rules.heading_close = (tokens, idx) => `</${tokens[idx].tag}>`;
@@ -160,19 +161,16 @@ function createMarkdownRenderer() {
     return `<pre><code>${token.content.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</code></pre>\n`;
   };
 
+  sharedMarkdownRenderer = md;
   return md;
 }
 
 export function extractMarkdownOutline(markdown: string): MarkdownOutlineItem[] {
   const items: MarkdownOutlineItem[] = [];
-  let inFence = false;
-  for (const rawLine of (markdown ?? '').replace(/\r\n?/g, '\n').split('\n')) {
+  // Reuse the exact CommonMark-style fence state (tilde + longer backtick runs).
+  const prose = transformFencedBlocks(markdown ?? '', () => '\n');
+  for (const rawLine of prose.split('\n')) {
     const line = rawLine.trimEnd();
-    if (/^\s*(```|~~~)/.test(line)) {
-      inFence = !inFence;
-      continue;
-    }
-    if (inFence) continue;
     const match = line.match(/^(#{1,6})\s+(.+?)\s*#*\s*$/);
     if (!match) continue;
     items.push({
@@ -200,17 +198,25 @@ export const MarkdownNotePreview: React.FC<{ content: string; className?: string
   className = '',
 }) => {
   const html = useMemo(() => {
-    const md = createMarkdownRenderer();
+    const md = getMarkdownRenderer();
+    renderedHeadingIndex = 0;
     return enhanceTaskLists(md.render(content ?? ''));
   }, [content]);
   const previewRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const container = previewRef.current;
     if (!container) return undefined;
-    const disposeDiagrams = hydrateDiagramBlocks(container);
+    let cancelled = false;
+    let disposeDiagrams: (() => void) | null = null;
+    if (container.querySelector('[data-jj-diagram]')) {
+      void import('@/utils/diagram/hydration').then(({ hydrateDiagramBlocks }) => {
+        if (!cancelled) disposeDiagrams = hydrateDiagramBlocks(container);
+      });
+    }
     const disposeMathBoards = hydrateMathBoardBlocks(container);
     return () => {
-      disposeDiagrams();
+      cancelled = true;
+      disposeDiagrams?.();
       disposeMathBoards();
     };
   }, [html]);

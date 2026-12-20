@@ -154,6 +154,51 @@ fn contains_destructive_pattern(lower: &str) -> Option<&'static str> {
     {
         return Some("git-destructive-command");
     }
+    // Also inspect subcommands behind wrappers/env assignments and after shell
+    // separators: `env rm x`, `FOO=1 rm x`, `cmd /c del x`, `/bin/rm x`,
+    // `busybox rm x`, `powershell -c "Remove-Item x"`.
+    let raw_words: Vec<&str> = lower.split_whitespace().collect();
+    for (index, raw) in raw_words.iter().enumerate() {
+        let mut candidate = raw.trim_matches(|c: char| {
+            c.is_ascii_punctuation() && !matches!(c, '"' | '\'' | '\\' | '/')
+        });
+        if candidate.starts_with('"') || candidate.starts_with('\'') {
+            let introduced_by_command = index > 0
+                && matches!(raw_words[index - 1], "-c" | "-command" | "/c" | "/k" | "-encodedcommand");
+            if introduced_by_command {
+                candidate = candidate.trim_matches(|c| c == '"' || c == '\'');
+            }
+        }
+        let basename = candidate.rsplit(['/', '\\']).next().unwrap_or(candidate);
+        if matches!(
+            basename,
+            "rm" | "rmdir" | "rd" | "del" | "erase" | "ri" | "remove-item"
+                | "mv" | "move" | "move-item" | "cp" | "copy" | "copy-item"
+                | "truncate" | "shred" | "chmod" | "chown"
+        ) {
+            return Some("wrapped-filesystem-mutation-command");
+        }
+    }
+    // open() is only high-risk when used for writing; plain read-only opens
+    // must not trigger approval fatigue. Aliases/imports below are checked
+    // conservatively because Python's host API can mutate or execute code.
+    if lower.contains("open(") {
+        for (idx, _) in lower.match_indices("open(") {
+            let tail = &lower[idx..lower.len().min(idx + 180)];
+            let end = tail.find(')').unwrap_or(tail.len());
+            let call = &tail[..end];
+            if call.contains("'w'") || call.contains("\"w\"")
+                || call.contains("'a'") || call.contains("\"a\"")
+                || call.contains("'x'") || call.contains("\"x\"")
+                || call.contains("'w+") || call.contains("\"w+")
+                || call.contains("'a+") || call.contains("\"a+")
+                || call.contains("'wb'") || call.contains("\"wb\"")
+                || call.contains("'ab'") || call.contains("\"ab\"")
+            {
+                return Some("python-file-open-for-write");
+            }
+        }
+    }
     const DESTRUCTIVE_PATTERNS: &[(&str, &str)] = &[
         ("rm -rf", "recursive-force-delete"),
         ("rm -fr", "recursive-force-delete"),
@@ -192,7 +237,18 @@ fn contains_destructive_pattern(lower: &str) -> Option<&'static str> {
         ("pathlib.path.unlink", "python-file-delete"),
         ("pathlib.path.rmdir", "python-directory-delete"),
         ("subprocess", "python-process-exec"),
-        ("open(", "python-file-open"),
+        ("from os import", "python-os-alias"),
+        ("from shutil import", "python-shutil-alias"),
+        ("from pathlib import", "python-pathlib-alias"),
+        ("importlib", "python-dynamic-import"),
+        ("__import__(", "python-dynamic-import"),
+        ("eval(", "python-dynamic-code"),
+        ("exec(", "python-dynamic-code"),
+        ("compile(", "python-dynamic-code"),
+        ("remove(", "python-alias-delete"),
+        ("unlink(", "python-alias-delete"),
+        ("rmtree(", "python-alias-delete"),
+        (".rmdir(", "python-alias-delete"),
         ("urllib", "python-network-access"),
         ("requests.", "python-network-access"),
         ("httpx.", "python-network-access"),
@@ -241,7 +297,6 @@ fn contains_outside_or_network_pattern(lower: &str) -> Option<&'static str> {
         ("/sys/", "system-path-access"),
         ("/home/", "user-home-access"),
         ("/root/", "user-home-access"),
-        ("\\\\", "unc-or-escaped-path"),
         ("/etc/", "system-path-access"),
         ("..\\", "parent-dir-escape"),
         ("../", "parent-dir-escape"),
@@ -954,6 +1009,20 @@ mod tests {
             "python -c \"import os; os.remove('data.json')\"",
             "python -c \"open('notes.md', 'w').write('x')\"",
             "python -c \"import subprocess; subprocess.run(['calc'])\"",
+            "env rm file.txt",
+            "FOO=1 rm file.txt",
+            "cmd /c del file.txt",
+            "cmd /c \"del file.txt\"",
+            "powershell -c \"Remove-Item x\"",
+            "/bin/rm file.txt",
+            "busybox rm file.txt",
+            "python -c \"from os import remove; remove('x')\"",
+            "python -c \"from shutil import rmtree; rmtree('d')\"",
+            "python -c \"from pathlib import Path; Path('x').unlink()\"",
+            "python -c \"__import__('os').remove('x')\"",
+            "python -c \"import importlib; importlib.import_module('shutil').rmtree('d')\"",
+            "python -c \"eval('1+1')\"",
+            "python -c \"open('notes.txt', 'w').write('x')\"",
         ] {
             match evaluate_command(command, &ws, &ws, PermissionPreset::FullAccess) {
                 CommandVerdict::RequireApproval { risk, .. } => assert_eq!(risk, CommandRisk::Destructive, "{command}"),
@@ -969,6 +1038,11 @@ mod tests {
         assert_eq!(
             evaluate_command("python -c \"print('variant model formatting')\"", &ws, &ws, PermissionPreset::FullAccess),
             CommandVerdict::Allow
+        );
+        assert_eq!(
+            evaluate_command("python -c \"open('data.csv').read()\"", &ws, &ws, PermissionPreset::FullAccess),
+            CommandVerdict::Allow,
+            "read-only open() must not trigger destructive approval"
         );
     }
 }

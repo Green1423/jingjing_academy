@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef } from 'react';
 import katex from 'katex';
 import { escapeHtml } from '@/utils/html';
 import { diagramKindForFence, diagramPlaceholderHtml } from '@/utils/diagram/kinds';
+import { pendingFenceHtml, transformFencedBlocks } from '@/utils/markdownFences';
 import {
   hydrateMathBoardBlocks,
   isMathBoardFence,
@@ -286,22 +287,21 @@ function renderMarkdownWithKatex(md: string): string {
     return `\n\uE000B${idx}\uE001\n`;
   };
 
-  // 1. Protect fenced code blocks first so `$` inside code blocks is never parsed as math
-  let working = normalized.replace(
-    /```([^\n]*)\n([\s\S]*?)```/g,
-    (_m, info: string, codeBody: string) => {
-      const diagramKind = diagramKindForFence(info);
-      if (diagramKind) {
-        return pushBlock(diagramPlaceholderHtml(diagramKind, codeBody.replace(/\n$/, '')));
-      }
-      if (isMathBoardFence(info)) {
-        return pushBlock(mathboardPlaceholderHtml(codeBody.replace(/\n$/, '')));
-      }
-      return pushBlock(
-        `<pre class="my-2 p-2.5 rounded-xl bg-[var(--md-sys-color-surface-container-lowest)]/80 border border-white/10 overflow-x-auto text-jj-12 font-mono leading-relaxed"><code>${escapeHtml(codeBody.replace(/\n$/, ''))}</code></pre>`,
-      );
-    },
-  );
+  // 1. CommonMark-style fence state protects `$` from math parsing, handles
+  //    tildes and 4+ backticks, and never exposes streaming diagram JSON.
+  let working = transformFencedBlocks(normalized, ({ info, body, closed }) => {
+    const cleanBody = body.replace(/\n$/, '');
+    const diagramKind = diagramKindForFence(info);
+    const mathBoard = isMathBoardFence(info);
+    if (!closed && (diagramKind || mathBoard)) {
+      return pushBlock(pendingFenceHtml(diagramKind === 'flowchart' ? '流程图' : mathBoard ? '数学画板' : '图表'));
+    }
+    if (diagramKind) return pushBlock(diagramPlaceholderHtml(diagramKind, cleanBody));
+    if (mathBoard) return pushBlock(mathboardPlaceholderHtml(cleanBody));
+    return pushBlock(
+      `<pre class="my-2 p-2.5 rounded-xl bg-[var(--md-sys-color-surface-container-lowest)]/80 border border-[var(--md-sys-color-outline-variant)] overflow-x-auto text-jj-12 font-mono leading-relaxed"><code>${escapeHtml(cleanBody)}</code></pre>`,
+    );
+  });
 
   // 2. Extract standalone/multiline display math blocks ($$...$$ and \[...\])
   //    Wait to leave inline `$$...$$` on a line with other text (tables/lists) for renderInline.
@@ -356,7 +356,7 @@ function renderMarkdownWithKatex(md: string): string {
       const thHtml = headers
         .map(
           (h) =>
-            `<th class="px-2.5 py-1.5 text-left font-semibold border-b border-white/15 bg-[var(--md-sys-color-surface-container-lowest)]/[0.04]">${renderInline(h)}</th>`,
+            `<th class="px-2.5 py-1.5 text-left font-semibold border-b border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-lowest)]/[0.04]">${renderInline(h)}</th>`,
         )
         .join('');
       const trHtml = bodyRows
@@ -364,7 +364,7 @@ function renderMarkdownWithKatex(md: string): string {
           const cells = headers
             .map(
               (_h, ci) =>
-                `<td class="px-2.5 py-1.5 border-t border-white/10 align-top">${renderInline(row[ci] ?? '')}</td>`,
+                `<td class="px-2.5 py-1.5 border-t border-[var(--md-sys-color-outline-variant)] align-top">${renderInline(row[ci] ?? '')}</td>`,
             )
             .join('');
           return `<tr class="hover:bg-[var(--md-sys-color-surface-container-lowest)]/[0.02]">${cells}</tr>`;
@@ -372,7 +372,7 @@ function renderMarkdownWithKatex(md: string): string {
         .join('');
 
       out.push(
-        `<div class="my-2 overflow-x-auto rounded-xl border border-white/10"><table class="w-full text-jj-12 border-collapse"><thead><tr>${thHtml}</tr></thead><tbody>${trHtml}</tbody></table></div>`,
+        `<div class="my-2 overflow-x-auto rounded-xl border border-[var(--md-sys-color-outline-variant)]"><table class="w-full text-jj-12 border-collapse"><thead><tr>${thHtml}</tr></thead><tbody>${trHtml}</tbody></table></div>`,
       );
       continue;
     }
