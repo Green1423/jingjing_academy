@@ -86,9 +86,13 @@ test('WAV recording stop drains an in-flight batch and flushed tail before closi
   let contextCloses = 0;
 
   class MockPort {
+    static acknowledge = true;
+    flushPosts = 0;
     onmessage: ((event: { data: unknown }) => void) | null = null;
     postMessage(data: unknown) {
       if (data !== 'flush') return;
+      this.flushPosts += 1;
+      if (!MockPort.acknowledge) return;
       // Simulate already-posted batches followed by the processor's tail and
       // acknowledgement. Delivery is asynchronous, as on a real message port.
       queueMicrotask(() => {
@@ -154,6 +158,28 @@ test('WAV recording stop drains an in-flight batch and flushed tail before closi
     assert.equal(handle.stop(), firstStop);
     await firstStop;
     assert.equal(contextCloses, 1, 'idempotent stop must not close the context twice');
+
+    // A stuck/missing ack must not leave recording and microphone resources
+    // open forever: after the bounded timeout cleanup still runs and already
+    // drained complete batches can be encoded.
+    MockPort.acknowledge = false;
+    createdNode = null;
+    const silentHandle = await startWavRecording();
+    assert.equal(silentHandle.engine, 'AudioWorklet');
+    assert.ok(createdNode);
+    const silentNode = createdNode as MockAudioWorkletNode;
+    silentNode.port.onmessage?.({ data: new Float32Array(1600).fill(0.125) });
+    const timeoutStart = Date.now();
+    const silentWav = await silentHandle.stop();
+    const timeoutElapsed = Date.now() - timeoutStart;
+    assert.ok(timeoutElapsed >= 100 && timeoutElapsed < 1000, `unexpected flush timeout ${timeoutElapsed}ms`);
+    assert.equal(silentNode.port.flushPosts, 1);
+    assert.equal(trackStops, 2);
+    assert.equal(sourceDisconnects, 2);
+    assert.equal(silentNode.disconnects, 1);
+    assert.equal(contextCloses, 2);
+    assert.equal(silentNode.port.onmessage, null);
+    assert.equal(new DataView(silentWav.buffer).getUint32(40, true) / 2, 1600);
   } finally {
     for (const [name, descriptor] of [
       ['navigator', originalNavigator],
