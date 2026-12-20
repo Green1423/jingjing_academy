@@ -1,6 +1,6 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：**2.1.0-beta.30**（Android versionCode 2103000；最新 §115：审计第二十七轮流式Markdown纯追加保留已hydrate围栏DOM+存量配额；§114：3D排序前身份键）
+> 当前版本：**2.1.0-beta.31**（Android versionCode 2103100；最新 §117：审计第二十八轮AudioWorklet停止flush尾批/排空在途样本；§116：Linux x64/ARM64与Windows x64/ARM64重打）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
@@ -68,6 +68,15 @@
 - **链接修复（仅临时工具链配置，不改产品源码）**：目标是LLVM MinGW `aarch64-pc-windows-gnullvm`。前几次失败分别因主机build script也误用ARM64链接器/库、资源编译windres找不到DLL。最终保留主机CLion mingw gcc；`PATH`前置`C:\jj-build-tools\arm-bin-shim`并把`C:\jj-build-tools\llvm-mingw-20261215-msvcrt-x86_64\bin`追加在末尾供shim加载DLL；`CARGO_TARGET_AARCH64_PC_WINDOWS_GNULLVM_LINKER`指绝对aarch64 clang.exe，`CARGO_TARGET_DIR=C:\jj-build-target`，仅设置`CARGO_TARGET_AARCH64_PC_WINDOWS_GNULLVM_RUSTFLAGS=-L native=D:\projects\jingjing_academy\.tmp\arm64-runtime-shims`。临时shims把LLVM工具链真实ARM64 `libunwind.a`复制命名为`libgcc_eh.a`、`libclang_rt.builtins-aarch64.a`复制命名为`libgcc.a`，供rustc显式请求的UNIX库名找到正确架构实现；未用x64库混链。`WINARM_EXIT=0`，release重编3m19s，日志`.tmp/winarm-b30-build7.log`。
 - 新EXE `C:\jj-build-target\aarch64-pc-windows-gnullvm\release\jingjing-academy.exe`：22,515,712字节，SHA-256 `f450978b08ccba710697eaf0fff28a972499e62fb10ae1c11aacadd640c00f5a`，PE Machine 0xAA64，FileVersion/ProductVersion=2.1.0-beta.30，FileDescription=鲸鲸大学堂。llvm-objdump确认file format coff-arm64、PE32+、Subsystem Windows GUI，导入WebView2Loader.dll；未签名。相邻ARM64 WebView2Loader.dll 146,536字节，machine0xAA64，SHA-256 `a0de1844933a10c898f833771a85f0ab9a0e3c745d4715f63d2d9730f9416025`。
 - `python .tmp/pack-win-2100b30.py arm64` exit0，生成`release/win-ready-2.1.0-beta.30-arm64/`及`release/鲸鲸大学堂_2.1.0-beta.30_arm64_portable.zip`：13,951,311字节，SHA-256 `d4b9a0d3dee7cc0fb9b2cc96dba197e1b65b3165509cef262c3bcf947f848a32`，ZIP CRC通过，内部EXE/DLL均0xAA64且与构建产物哈希一致，使用说明5711字节含最新鲸鱼/优化与partial边界。先前旧beta2 ARM64包仍在release，不是beta30；新ZIP只写新版本文件。未做Windows ARM64硬件/模拟器启动验收，不可宣称Windows交互全通过。Linux等其余目标未重打；继续active。
+
+## 117. 2.1.0-beta.31：审计第二十八轮（2026-12-21）
+- **Item25音频保存尾样本子项**：public/audio-capture-worklet.js新增flushPartial，flush消息时把buffer[0,offset) slice并transfer发送，offset归零后post flushed。audio.stop在worklet路径先替换port.onmessage为flush排空处理器，acceptSamples不再用stopped提前丢弃，120ms超时保护后cleanup（disconnect/stop track/close）并encode；此前已入队的批次不被立即丢弃。legacy branch同步cleanup；output promise仍幂等；超出max300s保持上限。
+- 静态回归135/tsc通过；未做真实尾样本波形/内存或识别质量测量，120ms超时下极端积压可能丢尾，不能宣称完全无丢样本。最终/Pad/APK见§117.1。
+
+### 117.1 beta.31 Android实装、录音flush停止与鲸鱼回归
+- `release/鲸鲸大学堂_2.1.0-beta.31_arm64.apk`：56,510,478字节，SHA-256 `e4f24cf1ffc57a3137210085befec3849614e79f45dfc8da695ac78f64e146ff`，apksigner、ZIP CRC通过；覆盖安装407a2949成功，versionName2.1.0-beta.31/versionCode2103100，PID26832保留数据。
+- 生产包Hub点麦克风5秒后`.tmp/beta31-pad-mic-recording.png`实际显示“正在聆听语音... [AudioWorklet]”，点红按钮停止等12秒`.tmp/beta31-pad-mic-stopped.png`回到输入框底部有转写重试提示，PID仍26832，无死锁/短录音误报；composer正常。此验证flush握手不会卡住停止清理并回到可用UI；没有插桩确认工作线程flushed是否到达、在途批次/尾样本数量、WAV音质或识别成功文本（ASR仍重试），120ms兜底仍可能极端积压时丢尾，不宣称无损保存。
+- 点掉重试条，从Hub→第3/8章→主线大厅滚清单→§8.3→Step讲解`.tmp/beta31-pad-3d-step.png`正常3D球面/公式标签/鲸鱼和指重点，PID26832。自动测试前端135/135、tsc/build通过；本轮Rust业务未改沿用beta10 224 pass/0 fail/2 ignored/0warn。Windows/Linux beta30包未含beta31改动；剩余审计仍未关闭，goal active。
 
 ## 116. 2.1.0-beta.30 Linux x64/ARM64重新打包（2026-12-21）
 - **来源同步**：从`D:\projects\jingjing_academy`（HEAD源码f84608b，beta.30）用WSL rsync到既有`/root/jingjing_academy`，排除node_modules/dist/release/.tmp/.git/src-tauri/target/src-tauri/gen/android，保留Linux已装node_modules与`/root/jingjing-target`缓存；`public/audio-capture-worklet.js`与`tauri.linux-build.json`均同步。WSL Ubuntu22.04 node22.24/pnpm9.15/rustc1.100.1；构建前`pnpm build`在Linux实际通过，随后Rust workspace target重编。

@@ -5,6 +5,21 @@ import { normalizeScalarNotation } from '../src/utils/mathboard/scalarExpr.ts';
 
 const read = (relative: string) => fs.readFileSync(new URL(`../${relative}`, import.meta.url), 'utf8');
 
+test('audit round 28: worklet stop drains in-flight samples and flushes its partial batch before closing', () => {
+  const audio = read('src/utils/audio.ts');
+  const worklet = read('public/audio-capture-worklet.js');
+  assert.match(worklet, /this\.port\.onmessage = \(event\) => \{/);
+  assert.match(worklet, /if \(event\.data !== 'flush'\) return;/);
+  assert.match(worklet, /this\.flushPartial\(\);\r?\n\s+this\.port\.postMessage\('flushed'\);/);
+  assert.match(worklet, /const tail = this\.buffer\.slice\(0, this\.offset\);/);
+  assert.match(audio, /if \(workletNode && !cleaned\) \{/);
+  assert.match(audio, /port\.onmessage = \(ev: MessageEvent\) => \{/);
+  assert.match(audio, /if \(ev\.data instanceof Float32Array\) acceptSamples\(ev\.data\);\r?\n\s+else if \(ev\.data === 'flushed'\) finish\(\);/);
+  assert.match(audio, /try \{ port\.postMessage\('flush'\); \} catch \{ finish\(\); \}/);
+  assert.match(audio, /window\.setTimeout\(finish, 120\)/);
+  assert.match(audio, /cleanup\(\);\r?\n\s+return encodeRecorded\(srcRate\);/);
+});
+
 test('audit round 27: append-only markdown streaming preserves hydrated DOM and counts existing quota', () => {
   const markdown = read('src/components/MathMarkdown.tsx');
   const diagram = read('src/utils/diagram/hydration.ts');

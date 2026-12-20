@@ -6,6 +6,19 @@ class JingjingPcmCapture extends AudioWorkletProcessor {
     this.batchSize = options.processorOptions?.batchSize || 1024;
     this.buffer = new Float32Array(this.batchSize);
     this.offset = 0;
+    this.port.onmessage = (event) => {
+      if (event.data !== 'flush') return;
+      this.flushPartial();
+      this.port.postMessage('flushed');
+    };
+  }
+
+  flushPartial() {
+    if (this.offset === 0) return;
+    const tail = this.buffer.slice(0, this.offset);
+    this.port.postMessage(tail, [tail.buffer]);
+    this.buffer = new Float32Array(this.batchSize);
+    this.offset = 0;
   }
 
   process(inputs, outputs) {

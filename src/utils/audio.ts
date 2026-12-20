@@ -60,7 +60,6 @@ export async function startWavRecording(): Promise<WavRecorderHandle> {
   }
   const chunks: Float32Array[] = [];
   let totalSamples = 0;
-  let stopped = false;
   let cleaned = false;
   let closePromise: Promise<void> = Promise.resolve();
   const maxSamples = Math.max(1, Math.floor(audioCtx.sampleRate * MAX_RECORDING_SECONDS));
@@ -82,7 +81,6 @@ export async function startWavRecording(): Promise<WavRecorderHandle> {
   };
 
   const acceptSamples = (data: Float32Array) => {
-    if (stopped) return;
     const remaining = maxSamples - totalSamples;
     if (remaining <= 0) {
       cleanup();
@@ -105,30 +103,55 @@ export async function startWavRecording(): Promise<WavRecorderHandle> {
     processor.connect(audioCtx.destination);
   }
   let output: Promise<Uint8Array> | null = null;
+  const encodeRecorded = async (srcRate: number): Promise<Uint8Array> => {
+    await closePromise;
+    const totalLen = chunks.reduce((s, c) => s + c.length, 0);
+    if (totalLen < MIN_RECORDING_SAMPLES) {
+      throw new Error('录音时间太短，请至少说一句完整的话后再结束录音');
+    }
+    const merged = new Float32Array(totalLen);
+    let offset = 0;
+    for (const c of chunks) {
+      merged.set(c, offset);
+      offset += c.length;
+    }
+    const resampled = downsampleTo16k(merged, srcRate);
+    return encodePcm16Wav(resampled, 16000);
+  };
 
   return {
     engine: workletNode ? 'AudioWorklet' : 'ScriptProcessor',
     stop: () => {
       if (output) return output;
-      stopped = true;
       const srcRate = audioCtx.sampleRate;
-      cleanup();
-      output = (async () => {
-      await closePromise;
-      const totalLen = chunks.reduce((s, c) => s + c.length, 0);
-      if (totalLen < MIN_RECORDING_SAMPLES) {
-        throw new Error('录音时间太短，请至少说一句完整的话后再结束录音');
+      if (workletNode && !cleaned) {
+        // Messages already posted by the audio thread queue in order. Ask the
+        // processor to emit its sub-batch remainder and acknowledge; drain
+        // both it and any completed batches already in flight before closing.
+        output = (async () => {
+          const port = workletNode!.port;
+          await new Promise<void>((resolve) => {
+            let settled = false;
+            const finish = () => {
+              if (settled) return;
+              settled = true;
+              window.clearTimeout(timer);
+              resolve();
+            };
+            const timer = window.setTimeout(finish, 120);
+            port.onmessage = (ev: MessageEvent) => {
+              if (ev.data instanceof Float32Array) acceptSamples(ev.data);
+              else if (ev.data === 'flushed') finish();
+            };
+            try { port.postMessage('flush'); } catch { finish(); }
+          });
+          cleanup();
+          return encodeRecorded(srcRate);
+        })();
+      } else {
+        cleanup();
+        output = encodeRecorded(srcRate);
       }
-      const merged = new Float32Array(totalLen);
-      let offset = 0;
-      for (const c of chunks) {
-        merged.set(c, offset);
-        offset += c.length;
-      }
-
-      const resampled = downsampleTo16k(merged, srcRate);
-      return encodePcm16Wav(resampled, 16000);
-      })();
       return output;
     },
   };
