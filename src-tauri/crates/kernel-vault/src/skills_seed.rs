@@ -27,8 +27,8 @@ impl VaultStore {
             ),
             (
                 "teach-math-step",
-                "数学画板（仅2D）：每步改1~2个对象并讲解；滑块与标签可调位置。",
-                "当前【数学画板·仅2D】。写入前先 `mathboard_read`；每步只用 `mathboard_upsert` / `mathboard_remove` 新增或调整 1~2 个对象/标注，不重画整板，不做脚本或 CAS。滑块可用可选 `x`,`y` 定位置；界面中拖圆形滑块改值，拖轨道或标签移动整体位置，对象标签本身也可拖动改变位置。改好后用 `stage_point_and_say` 指向变化，用正式教学讲稿讲清几何关系与直觉（120~260 字），公式/符号用标准 `$...$` 保留，勿改写成 TTS 读稿，再 `commit_step`；完节传 `isFinal:true` 与 `nextSuggestions`。",
+                "数学画板2D/3D：自主切换维度，小步作图讲解。",
+                "当前【数学画板·2D/3D】。先读后写，每步1~2对象，不重画整板/脚本/CAS。平面用`mathboard_read`/`mathboard_upsert`/`mathboard_remove`，滑块可选`x`,`y`，可拖轨道或标签。空间用`mathboard_set_dimension(mode=\"3d\")`后`mathboard3d_read`/`mathboard3d_upsert`/`mathboard3d_remove`，可随时切回2D，两维分别保留；3D upsert传完整几何，引用point3d id。Canvas后台作图不切舞台：`mathboard_create_file(title,dimension)`→带fileId用对应upsert/remove→`canvas_insert_math_image(fileId)`。讲清关系用`stage_point_and_say`再`commit_step`；完节`isFinal:true`与`nextSuggestions`。",
             ),
             (
                 "teach-socratic-drill",

@@ -1,6 +1,7 @@
 import type { CanvasDocument } from '@/types/models';
 import type { MathBoardSpec } from '@/types/mathboard';
 import { normalizeMathBoard } from '@/utils/mathboard/spec';
+import { normalizeMathBoard3DScene } from '@/utils/mathboard3d/scene';
 import { sanitizeFileBaseName } from '@/utils/fileName';
 
 export interface SessionMathImage {
@@ -10,6 +11,7 @@ export interface SessionMathImage {
   spec: MathBoardSpec;
   objectCount: number;
   active: boolean;
+  dimension: '2d' | '3d';
 }
 
 /** A math file in the current session that a canvas card may resolve by name. */
@@ -83,9 +85,12 @@ export function mathFilesByName(files: SessionMathFile[]): Record<string, MathBo
  */
 export function collectSessionMathImages(doc: CanvasDocument, sessionId: string | null | undefined): SessionMathImage[] {
   return collectSessionMathFiles(doc, sessionId)
-    .map((file) => ({
-      ...file,
-      objectCount: file.spec.objects.filter((o) => !(o.kind === 'point' && o.helper)).length,
-    }))
+    .map((file) => {
+      const is3D = file.spec.mode === '3d';
+      const objectCount = is3D
+        ? normalizeMathBoard3DScene(file.spec.scene3d ?? {}).objects.length
+        : file.spec.objects.filter((o) => !(o.kind === 'point' && o.helper)).length;
+      return { ...file, objectCount, dimension: is3D ? ('3d' as const) : ('2d' as const) };
+    })
     .filter((file) => file.objectCount > 0);
 }

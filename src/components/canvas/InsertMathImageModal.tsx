@@ -86,7 +86,7 @@ export const InsertMathImageModal: React.FC<InsertMathImageModalProps> = ({
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-jj-12-5 font-semibold">{image.title}</span>
                     <span className="mt-0.5 block truncate text-jj-10-5 text-[var(--md-sys-color-on-surface-variant)]">
-                      {image.fileName} · {image.objectCount} 个对象{image.active ? ' · 当前' : ''}
+                      {image.fileName} · {image.dimension === '3d' ? '3D' : '2D'} · {image.objectCount} 个对象{image.active ? ' · 当前' : ''}
                     </span>
                   </span>
                 </button>

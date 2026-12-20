@@ -280,9 +280,23 @@ pub(super) async fn insert_math_image(
     let Some(source_map) = source.as_object() else {
         return Err(ToolError::ExecutionFailed("数学画板快照格式无效，无法插入。".into()));
     };
+    let is_3d = source_map.get("mode").and_then(Value::as_str) == Some("3d");
     let objects = source_map.get("objects").and_then(Value::as_array).cloned().unwrap_or_default();
-    if objects.is_empty() {
-        return Ok(DispatchOutput::step("该数学画板还没有绘制对象，没有可插入的图像。请先在数学画板中完成作图。", None));
+    let scene_objects = source_map
+        .get("scene3d")
+        .and_then(|scene| scene.get("objects"))
+        .and_then(Value::as_array)
+        .map(|objects| objects.len())
+        .unwrap_or(0);
+    if (is_3d && scene_objects == 0) || (!is_3d && objects.is_empty()) {
+        return Ok(DispatchOutput::step(
+            if is_3d {
+                "该3D数学画板还没有绘制对象，没有可插入的图像。请用 mathboard3d_upsert 在后台完成作图后再插入。"
+            } else {
+                "该数学画板还没有绘制对象，没有可插入的图像。请先在数学画板中完成作图。"
+            },
+            None,
+        ));
     }
     let board_title = source_map.get("title").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())
         .map(str::to_string).unwrap_or_else(|| file_name.trim_end_matches(".mathboard").to_string());
@@ -301,7 +315,7 @@ pub(super) async fn insert_math_image(
     doc.revision += 1;
     let snapshot_doc = doc.clone();
     Ok(DispatchOutput::step(
-        format!("已通过舞台动作在画布卡片 `{card_id}` 中按文件名引用数学画板《{board_title}》（`{file_name}`），只存引用，不复制源码。"),
+        format!("已通过舞台动作在画布卡片 `{card_id}` 中按文件名引用{}数学画板《{board_title}》（`{file_name}`），只存引用，不复制源码；后台文件未被切换为活动舞台。", if is_3d { " 3D " } else { " 2D " }),
         Some(StudyUiEffect::CanvasMutated { document: snapshot_doc, focus_target_id: Some(card_id) }),
     ))
 }

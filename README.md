@@ -1,6 +1,13 @@
-# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.1
+# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.2
 
 AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel + Material Design 3。支持笔记本/资料精读、自由画布、思维导图、数学画板（2D JSXGraph + 3D SVG）、Slide 分镜、闪卡、Step 单步讲解与小鲸鱼助教语音。
+
+## 2.1.0-beta.2：AI 3D数学绘图、2D/3D自主切换、Canvas后台数学图像（2026-12-21）
+
+- **AI 3D绘图工具**：新增 `mathboard3d_read` / `mathboard3d_upsert` / `mathboard3d_remove`，覆盖 point3d、segment3d、vector3d、slider3d、polygon3d、box3d、sphere3d、cylinder3d、cone3d、surface3d，按2D的整对象增量upsert/颜色补丁/原子校验/引用连带删除规则工作。工具schema显式声明x/y/z、from/to、center、radius、尺寸、vertices、expr/范围等；残缺几何、错误点引用、重复slider变量名返回`INVALID_MATHBOARD3D_OBJECT`/维度不匹配，整批零改动。view/相机只读。
+- **数学课自主切换2D↔3D**：`mathboard_set_dimension(mode:"2d"|"3d")` 设置当前数学画板模式并持久化；2D objects与3D scene3d分别保存，来回切换不丢内容；3D工具与维度切换仅在MathStep及有权限的教师/教学支线/追问/预取角色暴露。视觉自检识别活动3D的增删并引导正确工具；Canvas后台编辑不误触活动板自检。
+- **Canvas后台作图+插入**：在CanvasStep中 `mathboard_create_file(title,dimension)` 仅向当前会话归档文件列表追加一个空白`.mathboard`，不切换Canvas舞台/活动文件/卡片/步骤；`mathboard_upsert`与`mathboard3d_upsert/remove`（以及read）可带`fileId`只改该后台文件，`canvas_insert_math_image(fileId)`把其以文件名引用卡插入Canvas。3D-only文件不再被`collectSessionMathImages`计为0对象而隐藏；插入弹窗/卡片显示3D只读空间图并随源文件引用解析。选择`open_teaching_stage("math")`继续讲时仍沿用原活动数学文件，不与后台文件混淆。
+- 验证与交付：`pnpm test` **104/104**、`tsc --noEmit`、`pnpm build`通过；Rust workspace **216 passed / 0 failed / 2 ignored**，`kernel-tools` **78 passed**、0 warning。最终六平台beta.2产物已重打包并写入`release/SHA256SUMS-2.1.0-beta.2.txt`；Android版`2.1.0-beta.2`（versionCode2100200）已覆盖实装Pad407a2949并正常启动（PID17763），Windows/Linux仅包校验。详细大小/哈希/安装与验证边界见[HANDOVER §88](./HANDOVER.md)。未在Pad人工跑真实模型调用3D工具/Canvas后台插图，端到端模型行为仍需人工验收。
 
 ## 2.1.0-beta.1：审计驱动的流式备份、语音恢复与前端减重（2026-12-20）
 

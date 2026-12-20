@@ -744,6 +744,9 @@ export function inferStageFromTool(toolName: string): StageKind | null {
       return 'flashcard';
     case 'mathboard_upsert':
     case 'mathboard_remove':
+    case 'mathboard3d_upsert':
+    case 'mathboard3d_remove':
+    case 'mathboard_set_dimension':
       return 'math';
     default:
       return null;

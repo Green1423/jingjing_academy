@@ -42,7 +42,7 @@ const OBJECT_ID_REFERENCE_FIELDS: [&str; 8] = [
 
 const NEXT_STEP_HINT: &str = "下一步：先调用 `stage_point_and_say`（targetCardId 可指向刚改动的对象 id）用 120~260 字讲清这一步的几何关系，再调用 `commit_step` 暂停；之后任何修改前都要先用 `mathboard_read` 查看当前对象 id 与参数。";
 
-fn invalid_color(id: &str, value: &Value) -> ToolError {
+pub(super) fn invalid_color(id: &str, value: &Value) -> ToolError {
     ToolError::InvalidArgs(format!(
         "INVALID_MATHBOARD_COLOR: 对象 `{id}` 的 color={value} 无效。仅接受语义色 primary（蓝）、secondary（橙）、tertiary（黄）、error（红/警示）、muted（灰），或 null 清除颜色恢复默认。"
     ))
@@ -50,7 +50,7 @@ fn invalid_color(id: &str, value: &Value) -> ToolError {
 
 /// Validate before mutation so an unsupported CSS/color name cannot produce a
 /// "successful" tool call that the frontend normalizer then silently drops.
-fn normalize_object_color(id: &str, object: &mut Map<String, Value>) -> Result<(), ToolError> {
+pub(super) fn normalize_object_color(id: &str, object: &mut Map<String, Value>) -> Result<(), ToolError> {
     let Some(value) = object.get("color").cloned() else { return Ok(()) };
     if value.is_null() {
         object.remove("color");
@@ -91,7 +91,7 @@ fn number_field(object: &Map<String, Value>, key: &str) -> Option<f64> {
         .filter(|value| value.is_finite())
 }
 
-fn slider_name_is_valid(name: &str) -> bool {
+pub(super) fn slider_name_is_valid(name: &str) -> bool {
     let mut chars = name.chars();
     let Some(first) = chars.next() else { return false };
     if !(first.is_ascii_alphabetic() || first == '_')
@@ -157,7 +157,7 @@ fn valid_line_construct(object: &Map<String, Value>) -> bool {
 /// Reject objects the frontend would silently discard during normalizeMathBoard.
 /// The model gets the exact kind, missing geometry and a complete example; the
 /// document is never mutated until every object in the batch passes.
-fn validate_mathboard_shape(id: &str, kind: &str, object: &Map<String, Value>) -> Result<(), ToolError> {
+pub(super) fn validate_mathboard_shape(id: &str, kind: &str, object: &Map<String, Value>) -> Result<(), ToolError> {
     let ok = match kind {
         "point" => valid_point_construct(object) || (expression_field(object, "x") && expression_field(object, "y")),
         "segment" | "ray" | "vector" => nonempty_field(object, "from") && nonempty_field(object, "to"),
@@ -259,7 +259,7 @@ fn check_ref_kind(
 }
 
 /// Check dangling and wrong-kind references after all incoming shapes passed.
-fn validate_mathboard_references(
+pub(super) fn validate_mathboard_references(
     id: &str,
     kind: &str,
     object: &Map<String, Value>,
@@ -343,7 +343,7 @@ fn default_viewport() -> Value {
     })
 }
 
-fn new_math_board() -> Value {
+pub(super) fn new_math_board() -> Value {
     json!({
         "version": 1,
         "objects": [],
@@ -380,7 +380,7 @@ fn ensure_math_board(doc: &mut CanvasDocument) -> &mut Map<String, Value> {
     board
 }
 
-fn describe_objects(objects: &[Value], max_items: usize) -> String {
+pub(super) fn describe_objects(objects: &[Value], max_items: usize) -> String {
     let mut parts: Vec<String> = Vec::new();
     for object in objects.iter().take(max_items) {
         let id = object.get("id").and_then(Value::as_str).unwrap_or("?");
@@ -460,15 +460,24 @@ fn summarize_object(object: &Value) -> Value {
 /// `mathboard_read` — returns a JSON summary of the current MathBoard. It never
 /// creates a board: an unset/blank board is reported as `"mathBoard": null`.
 pub(super) async fn mathboard_read(
-    _args: &Value,
+    args: &Value,
     ctx: &StudyToolContext,
 ) -> Result<DispatchOutput, ToolError> {
+    if let Some(file_id) = super::dispatch_mathboard3d::read_file_id(args)? {
+        return super::dispatch_mathboard3d::read_2d_archived(&file_id, ctx).await;
+    }
     const GUIDANCE: &str = "以上是当前数学画板（只读，不会修改任何内容）。新增或修改对象必须调用 `mathboard_upsert`：按 id 整对象 upsert（给出该对象的完整字段），只有 `replace:true` 才会整体替换 objects 数组；删除对象用 `mathboard_remove(ids)`。修改前请先调用 `mathboard_read` 确认对象 id、kind 与现有参数。";
     let doc = ctx.document.read().await;
+    if super::dispatch_mathboard3d::active_session_is_canvas(&doc) {
+        return Err(ToolError::InvalidArgs(
+            "MATHBOARD_BACKGROUND_FILE_REQUIRED: 当前在 Canvas 舞台，不能在未指定 fileId 时读写活动数学画板。先用 mathboard_create_file 创建后台数学文件，再把返回的 fileId 传给本工具；或先 open_teaching_stage(stage=\"math\") 切换舞台。".into(),
+        ));
+    }
     let Some(board) = doc.math_board.as_ref().and_then(Value::as_object) else {
         let payload = json!({
             "mathBoard": null,
             "objectCount": 0,
+            "activeDimension": doc.math_board.as_ref().and_then(|b| b.get("mode")).and_then(Value::as_str).unwrap_or("2d"),
             "guidance": GUIDANCE,
         });
         return Ok(DispatchOutput::step(payload.to_string(), None));
@@ -502,6 +511,7 @@ pub(super) async fn mathboard_read(
     let payload = json!({
         "mathBoard": Value::Object(summary),
         "objectCount": objects.len(),
+        "activeDimension": board.get("mode").and_then(Value::as_str).unwrap_or("2d"),
         "guidance": GUIDANCE,
     });
     Ok(DispatchOutput::step(payload.to_string(), None))
@@ -525,11 +535,12 @@ pub(super) async fn mathboard_upsert(
             "VIEWPORT_READ_ONLY: viewport 属于数学画板的视图层，AI 只能通过 mathboard_upsert 编辑 objects/title，不能写入或覆盖视口。".into(),
         ));
     }
-    if let Some(unknown) = action.keys().find(|key| !matches!(key.as_str(), "objects" | "replace" | "title")) {
+    if let Some(unknown) = action.keys().find(|key| !matches!(key.as_str(), "objects" | "replace" | "title" | "fileId")) {
         return Err(ToolError::InvalidArgs(format!(
-            "UNSUPPORTED_MATHBOARD_ACTION_FIELD: `{unknown}` 不是可写入的画板动作字段；仅接受 objects、replace、title，其余状态由舞台交互层维护。"
+            "UNSUPPORTED_MATHBOARD_ACTION_FIELD: `{unknown}` 不是可写入的画板动作字段；仅接受 objects、replace、title、fileId，其余状态由舞台交互层维护。"
         )));
     }
+    let file_id = super::dispatch_mathboard3d::read_file_id(args)?;
     let Some(objects_raw) = args.get("objects") else {
         return Err(ToolError::InvalidArgs(
             "缺少 `objects` 数组；用法：mathboard_upsert({\"objects\":[{\"id\":\"p1\",\"kind\":\"point\",\"x\":1,\"y\":2}]})"
@@ -559,6 +570,19 @@ pub(super) async fn mathboard_upsert(
     if !replace && incoming_raw.is_empty() {
         return Err(ToolError::InvalidArgs(
             "`objects` 为空：增量 upsert 至少需要 1 个对象；若要清空全部对象请传 `replace: true`。".into(),
+        ));
+    }
+    if let Some(id) = file_id {
+        return super::dispatch_mathboard3d::upsert_2d_archived(&id, args, ctx).await;
+    }
+    if super::dispatch_mathboard3d::active_session_is_canvas(&*ctx.document.read().await) {
+        return Err(ToolError::InvalidArgs(
+            "MATHBOARD_BACKGROUND_FILE_REQUIRED: 当前在 Canvas 舞台，不能在未指定 fileId 时改写活动数学画板。先 mathboard_create_file 创建后台文件，再带返回的 fileId 调用 mathboard_upsert。".into(),
+        ));
+    }
+    if ctx.document.read().await.math_board.as_ref().and_then(|b| b.get("mode")).and_then(Value::as_str) == Some("3d") {
+        return Err(ToolError::InvalidArgs(
+            "MATHBOARD_DIMENSION_MISMATCH: 当前活动数学画板正显示 3D。请改用 mathboard3d_read / mathboard3d_upsert / mathboard3d_remove，或先 mathboard_set_dimension(mode=\"2d\") 回到平面画板再编辑。".into(),
         ));
     }
 
@@ -807,6 +831,20 @@ pub(super) async fn mathboard_remove(
         return Err(ToolError::InvalidArgs(format!(
             "单次 mathboard_remove 最多接受 {MAX_REMOVE_IDS_PER_CALL} 个 id"
         )));
+    }
+    let file_id = super::dispatch_mathboard3d::read_file_id(args)?;
+    if let Some(id) = file_id {
+        return super::dispatch_mathboard3d::remove_2d_archived(&id, args, ctx).await;
+    }
+    if super::dispatch_mathboard3d::active_session_is_canvas(&*ctx.document.read().await) {
+        return Err(ToolError::InvalidArgs(
+            "MATHBOARD_BACKGROUND_FILE_REQUIRED: 当前在 Canvas 舞台；删除后台数学对象必须带 mathboard_create_file 返回的 fileId。".into(),
+        ));
+    }
+    if ctx.document.read().await.math_board.as_ref().and_then(|b| b.get("mode")).and_then(Value::as_str) == Some("3d") {
+        return Err(ToolError::InvalidArgs(
+            "MATHBOARD_DIMENSION_MISMATCH: 当前活动数学画板正显示 3D。请用 mathboard3d_remove，或先 mathboard_set_dimension(mode=\"2d\") 切回2D。".into(),
+        ));
     }
     let mut requested: Vec<String> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
@@ -1074,14 +1112,16 @@ mod tests {
             .iter()
             .all(|schema| schema.name != "canvas_upsert_card"));
 
-        // Other modes are rejected by the execution-layer whitelist.
+        // Modes without the math-board workflow still reject the tool at the
+        // execution layer. CanvasStep is intentionally allowed for background
+        // math files addressed by fileId, so use MindmapStep here.
         let denied = engine
             .execute_one_allowed(
                 "tc-math-denied",
                 "mathboard_upsert",
                 r#"{"objects":[{"id":"p1","kind":"point","x":1,"y":2}]}"#,
                 &ctx,
-                TeachingMode::CanvasStep,
+                TeachingMode::MindmapStep,
             )
             .await;
         assert!(denied.is_error);

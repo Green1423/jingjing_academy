@@ -9,6 +9,7 @@ mod dispatch_exam;
 mod dispatch_exec;
 mod dispatch_flashcard;
 mod dispatch_mathboard;
+mod dispatch_mathboard3d;
 mod dispatch_notebook;
 mod dispatch_read;
 mod dispatch_schedule;
@@ -253,7 +254,9 @@ impl ToolRole {
     fn permits(self, name: &str) -> bool {
         const ALL_TOOLS: &[&str] = &[
             "notebook_update_overview", "open_teaching_stage", "mathboard_read",
-            "mathboard_upsert", "mathboard_remove", "canvas_upsert_card",
+            "mathboard_upsert", "mathboard_remove", "mathboard_create_file",
+            "mathboard_set_dimension", "mathboard3d_read", "mathboard3d_upsert",
+            "mathboard3d_remove", "canvas_upsert_card",
             "markdown_note_upsert", "canvas_insert_math_image", "canvas_connect",
             "mindmap_upsert_node", "mindmap_move_node", "mindmap_delete_node",
             "slide_create_deck", "slide_upsert_block", "slide_set_frame_notes",
@@ -283,6 +286,8 @@ impl ToolRole {
             Self::StepFollowup => matches!(
                 name,
                 "mathboard_read" | "mathboard_upsert" | "mathboard_remove"
+                    | "mathboard_create_file" | "mathboard_set_dimension"
+                    | "mathboard3d_read" | "mathboard3d_upsert" | "mathboard3d_remove"
                     | "canvas_upsert_card" | "markdown_note_upsert"
                     | "canvas_insert_math_image" | "canvas_connect"
                     | "mindmap_upsert_node" | "mindmap_move_node" | "mindmap_delete_node"
@@ -300,6 +305,7 @@ impl ToolRole {
             Self::Prefetch => matches!(
                 name,
                 "mathboard_read" | "mathboard_upsert" | "mathboard_remove"
+                    | "mathboard_set_dimension" | "mathboard3d_read" | "mathboard3d_upsert" | "mathboard3d_remove"
                     | "canvas_upsert_card" | "markdown_note_upsert"
                     | "canvas_insert_math_image" | "canvas_connect"
                     | "mindmap_upsert_node" | "mindmap_move_node" | "mindmap_delete_node"
@@ -516,6 +522,11 @@ impl ToolEngine {
             "mathboard_read" => dispatch_mathboard::mathboard_read(args, ctx).await,
             "mathboard_upsert" => dispatch_mathboard::mathboard_upsert(args, ctx).await,
             "mathboard_remove" => dispatch_mathboard::mathboard_remove(args, ctx).await,
+            "mathboard_create_file" => dispatch_mathboard3d::mathboard_create_file(args, ctx).await,
+            "mathboard_set_dimension" => dispatch_mathboard3d::mathboard_set_dimension(args, ctx).await,
+            "mathboard3d_read" => dispatch_mathboard3d::mathboard3d_read(args, ctx).await,
+            "mathboard3d_upsert" => dispatch_mathboard3d::mathboard3d_upsert(args, ctx).await,
+            "mathboard3d_remove" => dispatch_mathboard3d::mathboard3d_remove(args, ctx).await,
             "canvas_connect" => dispatch_canvas::connect(args, ctx).await,
     "mindmap_upsert_node" => dispatch_canvas::upsert_mindmap_node(args, ctx).await,
     "mindmap_move_node" => dispatch_canvas::move_mindmap_node(args, ctx).await,
@@ -591,7 +602,8 @@ fn mainline_file_or_step_tool(name: &str) -> bool {
         name,
         "open_teaching_stage" | "study_file_create" | "markdown_note_upsert"
             | "canvas_upsert_card" | "canvas_insert_math_image" | "canvas_connect"
-            | "mathboard_upsert" | "mathboard_remove"
+            | "mathboard_upsert" | "mathboard_remove" | "mathboard_create_file"
+            | "mathboard_set_dimension" | "mathboard3d_upsert" | "mathboard3d_remove"
             | "mindmap_upsert_node" | "mindmap_move_node" | "mindmap_delete_node"
             | "slide_create_deck" | "slide_upsert_block" | "slide_set_frame_notes"
             | "flashcard_create_deck" | "flashcard_upsert_card"

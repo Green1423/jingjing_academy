@@ -1,6 +1,6 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：**2.1.0-beta.1**（Android versionCode 2100100；最新 §87：审计驱动流式ZIP、音频恢复治理、公式门控与前端减重；§86最终Step自动朗读；§85无上限导入；§84归属音频导出）
+> 当前版本：**2.1.0-beta.2**（Android versionCode 2100200；最新 §88：AI 3D MathBoard工具、2D/3D自主切换、Canvas后台数学作图再插入；§86最终Step自动朗读；§85无上限导入；§84归属音频导出）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
@@ -42,6 +42,29 @@
 
 - 产物核验：Windows x64/ARM64 `鲸鲸大学堂.exe` ProductVersion 均 `2.0.0-rc2`，Python `zipfile.testzip()` 通过；Linux amd64/arm64 DEB `dpkg-deb -f` Version/Architecture 正确，RPM `Version: 2.0.0~rc2`；Android `aapt2` `versionName=2.0.0-rc2` / `versionCode=2002002` / arm64-v8a，最终 APK 的 `.so` 含 DoH 回退实现。最终无调试 rc2 APK 已覆盖安装 Pad 407a2949 并冷启动，MainActivity 源码 `WebView/Debugging` 命中 0，WebView 调试 socket=0，Gboard 默认。真实音频播放测试在同源码临时调试包上进行，随后重新安装最终无调试包；最终包未重复人工点击播放（同一 .so 实现已实测）。Windows/Linux 仅构建+元数据/完整性校验，未实机启动。人工听审未做，只验证了真实合成音频被连续播放与时长/位置/缓存变化。
 
+
+## 88. 2.1.0-beta.2：AI 3D绘图、自主维度切换与Canvas后台作图
+- **范围**：用户要求“AI的3D绘图工具也补上，仿照2D绘图工具；AI可在教学时自主切换2D和3D；使用Canvas时可在后台创建数学图像然后插入；beta.2”。版本同步为`2.1.0-beta.2`/Android versionCode`2100200`（package.json、tauri.conf.json、Cargo.toml/lock、src/constants/version.ts）。
+- **数据与工具**：3D场景继续使用既有`MathBoardSpec.scene3d`和`src/utils/mathboard3d/*`，未另造数据格式。新增`src-tauri/crates/kernel-tools/src/dispatch_mathboard3d.rs`：`mathboard3d_read`（mathBoard3d/objectCount/activeDimension/fileId）；`mathboard3d_upsert`（10种kind，按id整对象增量/`replace:true`/`{id,color}`语义色补丁/可选title，写前验证几何、slider名唯一合法与点引用，错误`INVALID_MATHBOARD3D_OBJECT`整批原子拒绝，view/camera拒绝`VIEW_READ_ONLY_3D`）；`mathboard3d_remove`（删除point3d时递归连带依赖的segment/polygon/sphere/cylinder/cone）。不在筛选器只给样式字段，schema显式列全所有几何参数与范围/分辨率/wireframe。
+- **自主切换**：`mathboard_set_dimension({mode})`只在活动MathStep修改`math_board.mode`，3D首次自动建空scene3d，切回2D不删3D；2D tools在mode3d会以`MATHBOARD_DIMENSION_MISMATCH`提示，反之亦然；open_teaching_stage math提示与内置math技能改为2D/3D（只讲2D为旧文案），旧`mathboard_*`活动路径保持。允许集：MathStep新增set_dimension+mathboard3d_*；CanvasStep新增mathboard_create_file+旧2D三件套+3D三件套以支持后台作图；角色矩阵Teacher/TeachingBranch/StepFollowup/Prefetch同步，create_file不在Prefetch。`inferStageFromTool`认3D upsert/remove/setdimension。
+- **Canvas后台文件**：`mathboard_create_file`只接受CanvasStep正式回合（Prefetch拒绝），在当前会话归档`doc.stage_files`追加`sf-mathbg-*`的kind=math、唯一文件名、新board（dimension 2d/3d、scene3d默认view），随后`sync_active_session_stage`并把整doc以CanvasMutated发前端；绝不修改当前画布cards/edges、stageFileActiveIds/Names、steps/选择或舞台。旧2D `mathboard_*`与3D工具支持可选`fileId`仅指向当前会话归档math文件；无fileId时Canvas调用被`MATHBOARD_BACKGROUND_FILE_REQUIRED`拒绝，后台调用不切舞台/不改doc.mathBoard。2D归档路径与3D共用存回/同步逻辑，保留正常2D校验/颜色补丁/依赖删除。后台文件存在`stage_files`，不会成为活动数学画板。
+- **插入3D**：`dispatch_canvas::insert_math_image`依source.mode选对象：2D看objects，3D看scene3d.objects（空才拒绝），生成同一filename引用只读卡，标题保留数学画板·title，消息注2D/3D；StudyCardNode/MathBoardFence既有3D渲染路径消费normalizeMathBoard(scene3d)。`collectSessionMathImages`新增dimension并把3D计数为normalized scene.objects长度，3D-only归档不再被过滤；InsertMathImageModal显示`3D · N 个对象`。后台文件创建后不自动生成/提交Step，模型按Canvas节奏自行插入再stage_point_and_say/commit。
+- **测试**：kernel-tools新增3项：①活动MathStep seed 2D→切3D→完整球/曲面/滑块upsert/read→残缺球/缺范围曲面/悬空点/错kind/重复slider名全部拒绝且revision/board不变→删点级联仅删对应球→切回2D保留1个点及3D余对象→切回3D仍在；②CanvasStep create 3D→fileId upsert/read→insert产生ref card，归档3D三对象；同时2D后台create→fileId upsert/read→insert2D，两条路径doc.mathBoard始终None、活动stage仍Canvas、cards只增引用卡；错误后台id给出MATHBOARD_FILE_NOT_FOUND；③Math/Canvas schema暴露工具与3D字段。kernel-runtime视觉自检测3D活动编辑触发、fileId后台编辑不误触发。`tests/mathboard3dCanvas.test.mts`3项静态回归3D图片计数/弹窗/工具角色接线/版本同步。最终前端**104/104**、tsc/build通过；Rust workspace **216 passed/0 failed/2 ignored**、kernel-tools78、0warning。
+### 88.1 beta.2最终六平台包、安装与验证边界
+统一清单`release/SHA256SUMS-2.1.0-beta.2.txt`（UTF-8无BOM、LF、六行lowercase，版本2.1.0-beta.2 / Android versionCode2100200）。最终源码于2026-12-21 00:18–00:30重打包；首次并发WSL ARM64/Windows x64遇宿主内存压力导致rustc memory allocation失败，待其它构建退出释放内存后两者分别增量重建成功，非源码失败。
+
+| 平台 | 最终包 | 字节 | SHA-256 |
+|---|---|---:|---|
+| Windows x64 portable | 鲸鲸大学堂_2.1.0-beta.2_x64_portable.zip | 14625069 | e35e0b9be0e3ccc78bf66d99be741e9f09a32eee964e6e767e13d315bc0c98e0 |
+| Windows ARM64 portable | 鲸鲸大学堂_2.1.0-beta.2_arm64_portable.zip | 14068608 | d7eaa3d4d23ea319a5e16f20fff27f5603a880b0451cbfa995cc1aa067784799 |
+| Linux x64 DEB | JingjingAcademy_2.1.0-beta.2_amd64.deb | 16452272 | aab23fc4b8c07926616e1903eb509102ff275dfc110e62c6c73ad6ff4673363d |
+| Linux x64 RPM | JingjingAcademy-2.1.0-beta.2-1.x86_64.rpm | 16458984 | 0e34884b378ac288381e868b5502ccad994da9a4081bb41133e7777d038e9b5d |
+| Linux ARM64 DEB | JingjingAcademy_2.1.0-beta.2_arm64.deb | 8994100 | c58a4271528e0aad5f87fc61f6dff3a47cba40f5faa967f06bfeb07925b78c76 |
+| Android ARM64 APK | 鲸鲸大学堂_2.1.0-beta.2_arm64.apk | 56681286 | 0fd876711d79839ec0e568e90ef03a5deb95f9c7aa21c9b9b3efb9b92a33b7ce |
+
+- 六项均完成包校验：Windows两ZIP `testzip` CRC通过、PE目标架构正确，x64 exe内嵌`mathboard3d_upsert`/`mathboard_create_file`；Linux三包版本/amd64/arm64/x86_64核对正确；Android APK CRC通过、`apksigner verify --print-certs`通过，release证书SHA-256 `09609720be96ff6a3a994dc6a7e5c3978d322f3dd293a635feeddd00c1828c75`，`aapt2 dump badging`确认versionName2.1.0-beta.2/versionCode2100200。六个最终文件逐字节重算SHA-256并核对清单。
+- **Pad实装**：`adb -s 407a2949 install -r release/鲸鲸大学堂_2.1.0-beta.2_arm64.apk` Success保留数据；force-stop/start后PID17763存活，已截屏`beta2-pad-home.png`确认升级后正常首屏。旧版原生仍保留聊天/笔记本数据。Windows/Linux未实机安装。
+- **验证边界**：真实Rust工具引擎+归档文档+Canvas插入集成回归通过（含2D/3D后台路线）、前端静态接线/角色/计数/版本测试通过、最终Android包实装启动通过；**未在Pad人工发起真实模型回合实际调用新3D工具或自动后台插图**，因此模型是否按schema选对工具、实际3D渲染视觉与真实Canvas交互仍需人工验证，不把单元测试/静态检查冒充端到端模型验收。旧beta.1六包保留在release供回退，清单不同版本不混用。
 
 ## 87. 2.1.0-beta.1：审计驱动优化（2026-12-20）
 

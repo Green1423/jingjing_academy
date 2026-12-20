@@ -47,7 +47,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "open_teaching_stage".into(),
-                description: "在对话中按需拉起或切换当前会话的活动讲解板块/文件（canvas 自由画布 / mindmap 思维导图 / slide 分镜 / math 数学画板 / exam 互动试题 / flashcard 百词斩风格知识小卡）。同一会话已有多份文件时，用户要求“回到/切换到某个舞台或文件”就调用它切换活动文件；切换不会删除原文件，原文件仍保留在会话文件中。`math` 是仅 2D 的数学作图/函数图像舞台，拉起后用 mathboard_read / mathboard_upsert / mathboard_remove 逐对象增量作图。切勿在一次新内容里同时生成多种讲解板块；只切换或拉起当前最适合用户学习需求的那一种，之后仅使用该文件的工具。".into(),
+                description: "在对话中按需拉起或切换当前会话的活动讲解板块/文件（canvas 自由画布 / mindmap 思维导图 / slide 分镜 / math 数学画板 / exam 互动试题 / flashcard 百词斩风格知识小卡）。同一会话已有多份文件时，用户要求“回到/切换到某个舞台或文件”就调用它切换活动文件；切换不会删除原文件，原文件仍保留在会话文件中。`math` 是同时支持 2D 平面与 3D 空间的数学画板：拉起后默认2D，用 mathboard_read / mathboard_upsert / mathboard_remove；需要空间图时 AI 可自主调用 mathboard_set_dimension(mode=\"3d\") 再 mathboard3d_read / mathboard3d_upsert / mathboard3d_remove，并可随时切回2D，两个维度内容分别保留。注意 math 只指数学画板，和 canvas 自由画布不同；不要在 Canvas 里用本工具切换离开画布来画数学图，后台作图用 mathboard_create_file。切勿在一次新内容里同时生成多种讲解板块。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
@@ -60,10 +60,12 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "mathboard_read".into(),
-                description: "读取当前数学画板（仅 2D 的数学作图板）的只读 JSON 摘要：mathBoard.version / title / viewport、objectCount 与 objects（每个对象的 id、kind、label 及全部几何参数）。尚未创建画板时返回 \"mathBoard\": null。任何写入前先用本工具确认已有对象 id 与参数；本工具不修改任何内容，所有新增/修改必须调用 mathboard_upsert、删除调用 mathboard_remove。".into(),
+                description: "读取当前 2D 数学画板的只读 JSON 摘要：mathBoard.version / title / viewport、objectCount 与 objects（每个对象的 id、kind、label 及全部几何参数）。activeDimension 显示当前舞台维度；当前若是3D请改用 mathboard3d_read 或 mathboard_set_dimension。Canvas后台文件可传 fileId 读取该会话归档画板。任何写入前先用本工具确认已有对象 id 与参数；它不修改任何内容，2D新增/修改用 mathboard_upsert、删除用 mathboard_remove。".into(),
                 parameters: json!({
                     "type": "object",
-                    "properties": {}
+                    "properties": {
+                        "fileId": { "type": "string", "description": "可选：mathboard_create_file 返回的当前会话后台数学文件 id；省略读取活动数学画板。" }
+                    }
                 }),
             },
             ToolSchema {
@@ -131,9 +133,95 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
                             }
                         },
                         "replace": { "type": "boolean", "default": false, "description": "true 时用本次 objects 整体替换 objects 数组（可传空数组清空）；false/省略为按 id 增量 upsert。" },
-                        "title": { "type": "string", "description": "可选：设置数学画板标题（传 null 清除）" }
+                        "title": { "type": "string", "description": "可选：设置数学画板标题（传 null 清除）" },
+                        "fileId": { "type": "string", "description": "可选：在 Canvas 中用 mathboard_create_file 创建的后台数学文件 id。带 fileId 时只修改该后台文件，不切换当前舞台；用 mathboard_read(fileId) 先确认对象。" }
                     },
                     "required": ["objects"]
+                }),
+            },
+            ToolSchema {
+                name: "mathboard_create_file".into(),
+                description: "在 Canvas 舞台为当前会话在后台创建一个不切换舞台的空白 .mathboard 文件（dimension=2d 或3d），返回 fileId。它不会改变当前画布、活动文件、步骤或选择。随后用 mathboard_upsert（2D）或 mathboard3d_upsert（3D）并传同一 fileId 绘制，完成后调用 canvas_insert_math_image(fileId=...) 把只读数学图插到当前画布。适合边讲画布/知识卡、边在后台生成数学图再嵌入；不要用 study_file_create 切换离开当前画布。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "title": { "type": "string", "description": "1~80字图像标题，也用作唯一 .mathboard 文件名。" },
+                        "dimension": { "type": "string", "enum": ["2d","3d"], "default": "2d", "description": "后台数学图维度。" }
+                    },
+                    "required": ["title"]
+                }),
+            },
+            ToolSchema {
+                name: "mathboard_set_dimension".into(),
+                description: "在当前 MathStep 教学中自主切换数学画板的维度（\"2d\" 平面或 \"3d\" 空间）。只改 MathBoardSpec.mode，2D 对象/3D 场景各自保留，不丢内容；3D 首次切换自动建空 scene3d。切到3D后必须用 mathboard3d_read / mathboard3d_upsert / mathboard3d_remove，切回2D用 mathboard_read / mathboard_upsert / mathboard_remove。仅在活动数学画板舞台使用；Canvas后台作图改用 mathboard_create_file。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "mode": { "type": "string", "enum": ["2d","3d"], "description": "目标维度。" }
+                    },
+                    "required": ["mode"]
+                }),
+            },
+            ToolSchema {
+                name: "mathboard3d_read".into(),
+                description: "读取当前3D数学画板的只读JSON：mathBoard3d.version/title/objects/view、objectCount、activeDimension。先切换 mathboard_set_dimension(mode=\"3d\")，或对 Canvas 后台3D文件传 fileId。view/相机/缩放只读；任何写入前先读，新增/修改用 mathboard3d_upsert、删除用 mathboard3d_remove。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": { "fileId": { "type": "string", "description": "可选：Canvas后台3D数学文件id；省略读取当前活动的3D场景。" } }
+                }),
+            },
+            ToolSchema {
+                name: "mathboard3d_upsert".into(),
+                description: "仅编辑3D数学画板scene3d.objects（仿照2D的整对象upsert）。objects最多200项；每项必须给完整几何（不能只给label/color等样式；唯一例外 {id,color} 颜色补丁）。point3d/vector3d 必填 x,y,z（数字或表达式）；segment3d 必填 from,to（point3d的id）；slider3d 必填唯一合法变量名name和min,max,step,value；polygon3d 必填vertices（≥3个point3d id）；box3d 必填中心x,y,z与width,depth,height；sphere3d 必填center（点id）与radius；cylinder3d/cone3d 必填center,radius,height；surface3d 必填 z=expr（含x,y的表达式）与xMin,xMax,yMin,yMax（可选resolution 6..48、wireframe）。引用必须存在且是point3d。缺字段/错误引用会以 INVALID_MATHBOARD3D_OBJECT 拒绝整批，不会假成功。replace:true 才整体替换 objects；空数组与 replace:true 清空。color 取 primary/secondary/tertiary/error/muted，null清除。view/相机不可写。教学时先 set_dimension 3d，再每步少量对象、stage_point_and_say、commit_step；Canvas后台文件必须带 fileId 并使用 mathboard_create_file 创建的文件。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "objects": {
+                            "type": "array", "maxItems": 200,
+                            "description": "要按id整对象upsert的3D对象；每项必须完整。",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "id": { "type": "string" }, "kind": { "type": "string", "enum": ["point3d","segment3d","vector3d","slider3d","polygon3d","box3d","sphere3d","cylinder3d","cone3d","surface3d"] },
+                                    "label": { "type": "string" }, "color": { "type": "string", "enum": ["primary","secondary","tertiary","error","muted"] },
+                                    "hidden": { "type": "boolean" }, "dashed": { "type": "boolean" }, "strokeWidth": { "type": "number" }, "fillOpacity": { "type": "number" },
+                                    "labelOffset": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
+                                    "x": { "anyOf": [{ "type": "number" }, { "type": "string" }], "description": "point3d/vector3d必填x；box3d必填中心x。" },
+                                    "y": { "anyOf": [{ "type": "number" }, { "type": "string" }], "description": "point3d/vector3d必填y；box3d必填中心y。" },
+                                    "z": { "anyOf": [{ "type": "number" }, { "type": "string" }], "description": "point3d/vector3d必填z；box3d必填中心z。" },
+                                    "from": { "type": "string", "description": "segment3d必填：起点point3d id。" }, "to": { "type": "string", "description": "segment3d必填：终点point3d id。" },
+                                    "name": { "type": "string", "description": "slider3d必填：表达式变量名，不可是数学保留名，不能与其它slider重名。" },
+                                    "min": { "type": "number" }, "max": { "type": "number" }, "step": { "type": "number" }, "value": { "type": "number" },
+                                    "vertices": { "type": "array", "items": { "type": "string" }, "minItems": 3, "description": "polygon3d必填：≥3个point3d id。" },
+                                    "width": { "anyOf": [{ "type": "number" }, { "type": "string" }], "description": "box3d必填宽（正值/表达式）。" },
+                                    "depth": { "anyOf": [{ "type": "number" }, { "type": "string" }], "description": "box3d必填深。" }, "height": { "anyOf": [{ "type": "number" }, { "type": "string" }], "description": "box3d/cylinder3d/cone3d必填高。" },
+                                    "center": { "type": "string", "description": "sphere3d/cylinder3d/cone3d必填：中心或底面圆心的point3d id。" },
+                                    "radius": { "anyOf": [{ "type": "number" }, { "type": "string" }], "description": "sphere3d/cylinder3d/cone3d必填半径（正值/表达式）。" },
+                                    "expr": { "type": "string", "description": "surface3d必填：z=f(x,y)右侧表达式，如 \"x^2-y^2\"；可用数学函数与 slider 参数。" },
+                                    "xMin": { "anyOf": [{ "type": "number" }, { "type": "string" }], "description": "surface3d必填x下界。" }, "xMax": { "anyOf": [{ "type": "number" }, { "type": "string" }], "description": "surface3d必填x上界。" },
+                                    "yMin": { "anyOf": [{ "type": "number" }, { "type": "string" }], "description": "surface3d必填y下界。" }, "yMax": { "anyOf": [{ "type": "number" }, { "type": "string" }], "description": "surface3d必填y上界。" },
+                                    "resolution": { "type": "integer", "minimum": 6, "maximum": 48, "description": "surface3d可选网格分辨率。" }, "wireframe": { "type": "boolean", "description": "surface3d可选线框。" }
+                                },
+                                "required": ["id","kind"]
+                            }
+                        },
+                        "replace": { "type": "boolean", "default": false, "description": "true整体替换；false按id增量。" },
+                        "title": { "type": "string", "description": "可选设置画板标题；null清除。" },
+                        "fileId": { "type": "string", "description": "可选：Canvas后台3D文件id；带此字段不会切舞台，完成后 canvas_insert_math_image(fileId)。" }
+                    },
+                    "required": ["objects"]
+                }),
+            },
+            ToolSchema {
+                name: "mathboard3d_remove".into(),
+                description: "从3D数学画板删除ids指定的对象（单次≤200）。会自动连带删除直接/间接引用被删point3d的segment3d、polygon3d、sphere3d、cylinder3d、cone3d，返回连带id和剩余对象；不存在的id忽略并说明。不修改2D对象。教学时切到3D并先mathboard3d_read；Canvas后台文件传同一fileId。".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "ids": { "type": "array", "items": { "type": "string" }, "maxItems": 200 },
+                        "fileId": { "type": "string", "description": "可选：Canvas后台3D数学文件id。" }
+                    },
+                    "required": ["ids"]
                 }),
             },
             ToolSchema {
@@ -147,7 +235,8 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
                             "items": { "type": "string" },
                             "maxItems": 200,
                             "description": "要删除的对象 id 列表"
-                        }
+                        },
+                        "fileId": { "type": "string", "description": "可选：Canvas后台2D数学文件id（来自 mathboard_create_file）；只删除该后台文件内的对象。" }
                     },
                     "required": ["ids"]
                 }),
@@ -186,7 +275,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "canvas_insert_math_image".into(),
-                description: "把当前学习会话中已经绘制好的某个数学画板以文件名引用方式插入当前画布，卡片只保存文件名与引用标记、不复制画板源码，显示时解析同会话文件并支持调整大小。必须先唤起画布 Step 讲解（open_teaching_stage(stage=\"canvas\", reason=\"插入数学图像\")）。可选 fileId 必须是同一会话的数学画板文件；省略则使用当前数学文件。由舞台动作层校验并生成引用卡片，不要手写 ```mathboard、viewport 或坐标 JSON。".into(),
+                description: "把当前学习会话中已经绘制好的2D或3D数学画板以文件名引用方式插入当前画布，卡片只保存引用、不复制源码，3D卡显示只读空间图并支持调整大小。必须先处于画布舞台（open_teaching_stage(stage=\"canvas\")或已在Canvas）。推荐流程：Canvas中 mathboard_create_file(title,dimension:\"2d\"|\"3d\") → 用 mathboard_upsert 或 mathboard3d_upsert 带 fileId 在后台绘制（期间不切换画布）→ 本工具带 fileId 插入。也可省略fileId使用当前会话活动数学文件。由舞台动作层校验，不要手写 mathboard fence、viewport、view 或坐标JSON。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {

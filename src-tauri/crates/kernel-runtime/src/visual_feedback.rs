@@ -318,8 +318,24 @@ impl AcademyRuntime {
 /// True when a successful tool call in this sub-step mutated the math board. Read-only
 /// tools (`mathboard_read`) and other stages never trigger a MathBoard render.
 fn mathboard_edited(executed_calls: &[(String, String)]) -> bool {
-    executed_calls.iter().any(|(name, _)| {
-        matches!(name.as_str(), "mathboard_upsert" | "mathboard_remove")
+    executed_calls.iter().any(|(name, args)| {
+        if !matches!(
+            name.as_str(),
+            "mathboard_upsert"
+                | "mathboard_remove"
+                | "mathboard3d_upsert"
+                | "mathboard3d_remove"
+        ) {
+            return false;
+        }
+        // Canvas background files are never the active board returned by the
+        // frontend MathBoard visual-inspect route. Do not ask it to render the
+        // current Canvas working copy under the background file's title.
+        let background = serde_json::from_str::<serde_json::Value>(args)
+            .ok()
+            .and_then(|value| value.get("fileId").and_then(|id| id.as_str()).map(str::to_string))
+            .is_some_and(|id| !id.trim().is_empty());
+        !background
     })
 }
 
@@ -347,7 +363,7 @@ fn mathboard_feedback_prompt(title: &str, diagnostics: &str, has_image: bool) ->
          2. 形状、位置、交点、平行、垂直等几何关系是否符合数学关系，坐标、函数表达式与 xMin/xMax 等范围是否把对象画在了视口正确区域；\n\
          3. 标签是否可读、不重叠、不被裁切，对象颜色/虚实是否可区分，缩放与视野是否合适；\n\
          4. 若画板包含 3D 场景，还要检查坐标轴、标签、可见对象与遮挡关系是否正确；\n\
-         5. 一旦发现任何偏差，请立即调用 `mathboard_read` 查看当前对象与 id，并在需要时用 `mathboard_upsert` / `mathboard_remove` 修正，然后继续原定教学流程；如果图像与目标一致，不要重复乱改，也不要为了返图而重画。\n\
+         5. 一旦发现任何偏差，2D 请立即调用 `mathboard_read` / `mathboard_upsert` / `mathboard_remove`，3D 请用 `mathboard3d_read` / `mathboard3d_upsert` / `mathboard3d_remove`；先查看当前对象与 id，再修正并继续原定教学流程。如果图像与目标一致，不要重复乱改，也不要为了返图而重画。\n\
          注意：`stage_point_and_say` 的 `bubble` 要像老师在讲解数学关系与直觉，不要描述工具调用或返图流程（如“我已调用工具/已生成/请看渲染图”）。"
     )
 }
@@ -384,6 +400,16 @@ mod tests {
         let calls = |name: &str| vec![(name.to_string(), "{}".to_string())];
         assert!(mathboard_edited(&calls("mathboard_upsert")));
         assert!(mathboard_edited(&calls("mathboard_remove")));
+        assert!(mathboard_edited(&calls("mathboard3d_upsert")));
+        assert!(mathboard_edited(&calls("mathboard3d_remove")));
+        assert!(!mathboard_edited(&[(
+            "mathboard3d_upsert".into(),
+            r#"{"fileId":"sf-mathbg-1","objects":[]}"#.into(),
+        )]));
+        assert!(!mathboard_edited(&[(
+            "mathboard_upsert".into(),
+            r#"{"fileId":"sf-mathbg-2","objects":[]}"#.into(),
+        )]));
         // Mixed batches still trigger once; read-only and non-math tools never do.
         assert!(mathboard_edited(&[
             ("canvas_upsert_card".to_string(), "{}".to_string()),
