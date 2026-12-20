@@ -6,6 +6,8 @@
 
 export interface WavRecorderHandle {
   stop: () => Promise<Uint8Array>;
+  /** Capture path actually selected for this recording (diagnostic). */
+  engine: 'AudioWorklet' | 'ScriptProcessor';
 }
 
 export const MAX_RECORDING_SECONDS = 300;
@@ -18,7 +20,6 @@ export async function startWavRecording(): Promise<WavRecorderHandle> {
   let source: MediaStreamAudioSourceNode | null = null;
   let processor: ScriptProcessorNode | null = null;
   let workletNode: AudioWorkletNode | null = null;
-  let workletUrl: string | null = null;
   try {
     audioCtx = new AudioContext();
     source = audioCtx.createMediaStreamSource(stream);
@@ -26,35 +27,11 @@ export async function startWavRecording(): Promise<WavRecorderHandle> {
     // ScriptProcessor remains a fallback for old/unsupported WebViews.
     if (audioCtx.audioWorklet && typeof AudioWorkletNode !== 'undefined') {
       try {
-        const workletSource = [
-          'class JingjingPcmCapture extends AudioWorkletProcessor {',
-          '  constructor(options) { super();',
-          '    this.batchSize = options.processorOptions?.batchSize || 1024;',
-          '    this.buffer = new Float32Array(this.batchSize); this.offset = 0;',
-          '  }',
-          '  process(inputs, outputs) {',
-          '    const input = inputs[0]?.[0];',
-          '    if (input) {',
-          '      let i = 0;',
-          '      while (i < input.length) {',
-          '        const take = Math.min(input.length - i, this.batchSize - this.offset);',
-          '        this.buffer.set(input.subarray(i, i + take), this.offset);',
-          '        this.offset += take; i += take;',
-          '        if (this.offset === this.batchSize) {',
-          '          this.port.postMessage(this.buffer, [this.buffer.buffer]);',
-          '          this.buffer = new Float32Array(this.batchSize); this.offset = 0;',
-          '        }',
-          '      }',
-          '    }',
-          '    const output = outputs[0];',
-          '    if (output) for (const channel of output) channel.fill(0);',
-          '    return true;',
-          '  }',
-          '}',
-          "registerProcessor('jingjing-pcm-capture', JingjingPcmCapture);",
-        ].join('\n');
-        workletUrl = URL.createObjectURL(new Blob([workletSource], { type: 'application/javascript' }));
-        await audioCtx.audioWorklet.addModule(workletUrl);
+        // Keep the processor as a same-origin static asset: the app CSP
+        // allows 'self' scripts/worker modules but deliberately no blob:
+        // script execution. A blob module would therefore silently fall back.
+        const workletModuleUrl = new URL('/audio-capture-worklet.js', document.baseURI).href;
+        await audioCtx.audioWorklet.addModule(workletModuleUrl);
         workletNode = new AudioWorkletNode(audioCtx, 'jingjing-pcm-capture', {
           numberOfInputs: 1,
           numberOfOutputs: 1,
@@ -62,17 +39,18 @@ export async function startWavRecording(): Promise<WavRecorderHandle> {
           channelCountMode: 'explicit',
           processorOptions: { batchSize: 1024 },
         });
-      } catch {
+      } catch (error) {
         // CSP/secure-context/legacy implementations can reject worklet module
         // loading. Fall back below without retaining the microphone graph.
+        console.warn('[audio] AudioWorklet capture unavailable; using ScriptProcessor fallback', error);
         workletNode = null;
       }
     }
     if (!workletNode) processor = audioCtx.createScriptProcessor(4096, 1, 1);
+    console.info(`[audio] WAV capture engine: ${workletNode ? 'AudioWorklet' : 'ScriptProcessor'}`);
   } catch (error) {
     // Permission was granted but graph construction failed: never leave the
     // microphone capture alive or its hardware indicator lit.
-    if (workletUrl) URL.revokeObjectURL(workletUrl);
     try { (workletNode as unknown as AudioWorkletNode | null)?.disconnect(); } catch { /* not connected */ }
     try { processor?.disconnect(); } catch { /* not connected */ }
     try { source?.disconnect(); } catch { /* not connected */ }
@@ -80,7 +58,6 @@ export async function startWavRecording(): Promise<WavRecorderHandle> {
     if (audioCtx) await audioCtx.close().catch(() => undefined);
     throw error;
   }
-  if (workletUrl) URL.revokeObjectURL(workletUrl);
   const chunks: Float32Array[] = [];
   let totalSamples = 0;
   let stopped = false;
@@ -130,6 +107,7 @@ export async function startWavRecording(): Promise<WavRecorderHandle> {
   let output: Promise<Uint8Array> | null = null;
 
   return {
+    engine: workletNode ? 'AudioWorklet' : 'ScriptProcessor',
     stop: () => {
       if (output) return output;
       stopped = true;

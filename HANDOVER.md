@@ -1,6 +1,6 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：**2.1.0-beta.25**（Android versionCode 2102500；最新 §111：审计第二十三轮AudioWorklet优先采集/保留ScriptProcessor回退；§110：紧凑base64跳过整串replace）
+> 当前版本：**2.1.0-beta.27**（Android versionCode 2102700；最新 §112.2：同源静态AudioWorklet绕过CSP blob脚本限制+录音占位显示实际engine；§111：AudioWorklet优先采集/回退）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
@@ -42,6 +42,22 @@
 
 - 产物核验：Windows x64/ARM64 `鲸鲸大学堂.exe` ProductVersion 均 `2.0.0-rc2`，Python `zipfile.testzip()` 通过；Linux amd64/arm64 DEB `dpkg-deb -f` Version/Architecture 正确，RPM `Version: 2.0.0~rc2`；Android `aapt2` `versionName=2.0.0-rc2` / `versionCode=2002002` / arm64-v8a，最终 APK 的 `.so` 含 DoH 回退实现。最终无调试 rc2 APK 已覆盖安装 Pad 407a2949 并冷启动，MainActivity 源码 `WebView/Debugging` 命中 0，WebView 调试 socket=0，Gboard 默认。真实音频播放测试在同源码临时调试包上进行，随后重新安装最终无调试包；最终包未重复人工点击播放（同一 .so 实现已实测）。Windows/Linux 仅构建+元数据/完整性校验，未实机启动。人工听审未做，只验证了真实合成音频被连续播放与时长/位置/缓存变化。
 
+
+### 112.1 beta.26 诊断结论与发现的CSP问题
+- beta.26 APK 56,526,830字节，SHA-256 `c61a4f2e50e9a1f0ed718d7b770f36dd8cdae69eb8247da4fff19f18270bf8b2`，安装Pad407a2949 PID15039。真机录到“正在聆听语音…”（`.tmp/beta26-pad-mic-recording.png`），但release WebView没有devtools socket且Chromium logcat不转发console.info/warn，诊断不可读。
+- 核对`src-tauri/tauri.conf.json` CSP：`script-src 'self'`不含blob，只有worker-src含blob。AudioWorklet模块脚本可能受脚本策略限制；beta25–26优先路径在Pad可能实际回退ScriptProcessor。beta26不是一个可确认Worklet成功的最终交付，继续beta27修正。
+
+### 112.2 beta.27 修正与实机确认
+- 新增同源静态`public/audio-capture-worklet.js`，`addModule`加载URL由document.baseURI构出；保留legacy回退。WavRecorderHandle.engine与录音占位文本实际显示AudioWorklet/ScriptProcessor，避免releaselogcat不可读。最终测试/Pad/APK见§112.3。
+
+### 112.3 beta.27 Android实装与确认结果
+- `release/鲸鲸大学堂_2.1.0-beta.27_arm64.apk`：56,510,478字节，SHA-256 `e09c61897a1f981983e676d11731db5fcb2e233e60917c9ccd39a401aecab0e7`，apksigner、ZIP CRC通过；覆盖安装407a2949成功，versionName2.1.0-beta.27/versionCode2102700，PID16719保留数据。Vite `dist/audio-capture-worklet.js` 1109字节，APK内嵌前端资源非独立zip条目。
+- **真机确认Worklet**：重开进Hub，点底栏麦克风（已有使用中授权），5秒后`.tmp/beta27-pad-mic-engine.png`占位实际显示“正在聆听语音... [AudioWorklet]”，PID16719。约十余秒后点红色停止，等12秒`.tmp/beta27-pad-mic-stopped.png`回到输入框，底部出现“重试：重新转写语音”，PID仍16719，未出现短录音门控/崩溃。由此在Pad上实证选了AudioWorklet；ASR仍失败无返回文本，不宣称语音识别成功或音质/内存已验。
+- **3D回归**：返回主线大厅滚动文件清单打开§8.3→Step讲解，`.tmp/beta27-pad-3d-step.png`球面、公式标签、鲸鱼及“指重点”正常，PID16719；已点掉残留转写重试条。
+- 自动测试：前端131/131、tsc/build通过；本轮Rust业务未改，沿用beta.10全工作区224 passed /0 failed /2 ignored、0 warning。其余五平台未重打；Item25仍partial，goal active。
+
+## 112. 2.1.0-beta.26：审计第二十四轮（2026-12-21）
+- **Item25录音验证子项**：在addModule/构造失败catch输出warn原因，音频图建立后输出实际engine console.info。仅诊断，不改变样本或回退策略。静态回归/tsc通过，最终日志/Pad/APK见§112.1。
 
 ## 111. 2.1.0-beta.25：审计第二十三轮（2026-12-21）
 - **Item25主线程脚本节拍子项**：audio.startWavRecording优先addModule Blob的JingjingPcmCapture AudioWorklet，每1024 samples转transfer Float32Array经port.onmessage回主线程；成功后revoke module URL，图构造失败清理nodes/tracks/context；不支持或加载失败则回退createScriptProcessor(4096,1,1)。cleanup清两边onmessage/disconnect。静态回归test131/tsc通过。

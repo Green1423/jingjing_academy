@@ -1,6 +1,17 @@
-# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.25
+# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.27
 
 AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel + Material Design 3。支持笔记本/资料精读、自由画布、思维导图、数学画板（2D JSXGraph + 3D SVG）、Slide 分镜、闪卡、Step 单步讲解与小鲸鱼助教语音。
+
+## 2.1.0-beta.27：审计第二十四轮续——Worklet改为同源静态JS绕过CSP对blob脚本的限制，录音界面显示实际引擎（2026-12-21）
+
+- **修正beta.25默认可能回落**：release CSP的`script-src 'self'`不含`blob:`，虽然worker-src允许blob，但AudioWorklet模块可能按脚本策略被拒，导致beta.25在Pad实际走ScriptProcessor回退。beta.26的console诊断在release logcat不可见，故不能只靠日志确认。
+- **同源静态AudioWorklet**：新增`public/audio-capture-worklet.js`（普通JS，AudioWorkletProcessor按1024批量传输Float32Array并输出静音），`startWavRecording`改为`audioWorklet.addModule(new URL('/audio-capture-worklet.js',document.baseURI).href)`，无需Blob URL或放宽脚本CSP。原ScriptProcessor回退仍保留。
+- **验证与交付**：前端**131/131**、tsc/build通过；Rust全工作区**224 passed / 0 failed / 2 ignored**、0 warning（本轮Rust未改，沿用beta.10全量复验）。Android beta.27最终APK（56,510,478字节，versionCode2102700）SHA-256 `e09c61897a1f981983e676d11731db5fcb2e233e60917c9ccd39a401aecab0e7` 已覆盖安装Pad407a2949（PID16719，保留数据），签名与CRC通过。真机Hub点麦克风后界面实际显示“正在聆听语音... [AudioWorklet]”（`.tmp/beta27-pad-mic-engine.png`），停止后回到输入框并出现转写重试提示（`.tmp/beta27-pad-mic-stopped.png`），PID不变；说明Pad已命中AudioWorklet路径而不是legacy回退，但ASR仍未返回文本、未做质量/内存基准。随后从主线大厅打开§8.3→Step讲解，`.tmp/beta27-pad-3d-step.png`球面/公式标签/鲸鱼与“指重点”正常。详见[HANDOVER §112](./HANDOVER.md)。
+
+## 2.1.0-beta.26：审计第二十四轮——录音采集路径可诊断日志与实机确认（2026-12-21）
+
+- **采集路径可确认**：startWavRecording在音频图建立后输出`[audio] WAV capture engine: AudioWorklet|ScriptProcessor`的console.info；Worklet加载/构造失败在回退前console.warn原因。仅诊断日志，不改变音频样本、保留时长或回退策略。
+- **目的**：上轮真实录音时仅能确认可录可停并进入转写，无法区分是否命中AudioWorklet；本轮用logcat核对实际分支。最终验证/Pad/APK见[HANDOVER §112](./HANDOVER.md)。
 
 ## 2.1.0-beta.25：审计第二十三轮——录音优先走AudioWorklet采集，保留ScriptProcessor降级（2026-12-21）
 
