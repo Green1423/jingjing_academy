@@ -1,6 +1,11 @@
-# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.21
+# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.22
 
 AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel + Material Design 3。支持笔记本/资料精读、自由画布、思维导图、数学画板（2D JSXGraph + 3D SVG）、Slide 分镜、闪卡、Step 单步讲解与小鲸鱼助教语音。
+
+## 2.1.0-beta.22：审计第二十轮——音频Blob直接复用已解码的专用字节视图（2026-12-21）
+
+- **少一次整段音频拷贝**：playBase64Audio在base64ToBytes后不再对bytes.buffer.slice(...)另建ArrayBuffer再放进Blob，直接把专属Uint8Array交给Blob；base64ToBytes返回类型明确为Uint8Array<ArrayBuffer>。atob二进制字符串及逐字节填充仍保留，因此只说消除一层冗余拷贝，不宣称全部零拷贝。
+- **验证与交付**：前端**128/128**、tsc/build通过；Rust全工作区**224 passed / 0 failed / 2 ignored**、0 warning（本轮Rust未改，沿用beta.10全量复验）。Android beta.22最终APK（56,510,442字节，versionCode2102200）SHA-256 `6f0c7d117c2a59aca5543978c24b7e64a3d7947f9ca4d1990c48ac6dca0629e4` 已覆盖安装Pad407a2949（PID7695，保留数据），签名与CRC通过；生产包重开§8.3 3D Step，`.tmp/beta22-pad-3d-step.png`球面/公式标签/鲸鱼与“指重点”正常。未更换主线程ScriptProcessor，也未做真实音频播放/内存峰值基准；详见[HANDOVER §108](./HANDOVER.md)。
 
 ## 2.1.0-beta.21：审计第十九轮——侧栏/抽屉/折叠区不再逐帧动画布局属性（2026-12-21）
 

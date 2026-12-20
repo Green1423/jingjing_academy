@@ -167,7 +167,7 @@ export function stopActiveAudio(): void {
   }
 }
 
-function base64ToBytes(base64: string): Uint8Array {
+function base64ToBytes(base64: string): Uint8Array<ArrayBuffer> {
   const binary = atob(base64.replace(/\s+/g, ''));
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i += 1) {
@@ -185,11 +185,9 @@ export function playBase64Audio(base64: string, mimeType: string): Promise<boole
       // Blob URLs are far more reliable than giant `data:` URLs for MP3/WAV audio in
       // WebView2, and avoid CSP ambiguity (media-src blob: is allowed explicitly).
       const bytes = base64ToBytes(base64);
-      const buffer = bytes.buffer.slice(
-        bytes.byteOffset,
-        bytes.byteOffset + bytes.byteLength,
-      ) as ArrayBuffer;
-      const blob = new Blob([buffer], { type: mimeType || 'audio/mpeg' });
+      // base64ToBytes allocates a dedicated, full-length Uint8Array. Passing
+      // the view directly to Blob avoids an extra whole-clip ArrayBuffer copy.
+      const blob = new Blob([bytes], { type: mimeType || 'audio/mpeg' });
       objectUrl = URL.createObjectURL(blob);
       activeAudioUrl = objectUrl;
       el = new Audio(objectUrl);

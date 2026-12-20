@@ -5,6 +5,13 @@ import { normalizeScalarNotation } from '../src/utils/mathboard/scalarExpr.ts';
 
 const read = (relative: string) => fs.readFileSync(new URL(`../${relative}`, import.meta.url), 'utf8');
 
+test('audit round 20: playback blobs reuse the dedicated decoded byte view without an extra copy', () => {
+  const audio = read('src/utils/audio.ts');
+  assert.match(audio, /const bytes = base64ToBytes\(base64\);/);
+  assert.match(audio, /new Blob\(\[bytes\], \{ type: mimeType \|\| 'audio\/mpeg' \}\)/);
+  assert.doesNotMatch(audio, /bytes\.buffer\.slice\(/);
+});
+
 test('audit round 19: sidebars and collapse regions do not animate layout properties or filter', () => {
   const css = read('src/styles/index.css');
   assert.doesNotMatch(css, /transition:\s*grid-template-rows/);
