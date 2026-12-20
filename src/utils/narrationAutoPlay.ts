@@ -17,6 +17,22 @@ export type AutoNarrationPlan =
   | 'timed-advance'
   | 'timed-final';
 
+/**
+ * Auto-read defaults to off, so the live controller marks the visible Step as
+ * "seen" while muted. If the learner turns auto-read on for that same Step, the
+ * off→on transition must release that claim so the planner can choose `speak`.
+ * Already-on re-renders (and manual playback in progress) keep their claim.
+ */
+export function reconcileAutoReadHandledKey(input: {
+  autoReadEnabled: boolean;
+  wasEnabled: boolean;
+  handledKey: string;
+  stepKey: string;
+}): string {
+  if (!input.autoReadEnabled) return input.stepKey;
+  return input.wasEnabled ? input.handledKey : '';
+}
+
 export function planAutoNarration(input: {
   eligible: boolean;
   shouldSpeak: boolean;

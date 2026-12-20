@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { estimateNarrationMs } from '@/utils/audio';
-import { planAutoNarration } from '@/utils/narrationAutoPlay';
+import { planAutoNarration, reconcileAutoReadHandledKey } from '@/utils/narrationAutoPlay';
 import { slideReadiness } from '@/utils/slideReadiness';
 import {
   narrationBeatsFromFocus,
@@ -65,6 +65,7 @@ export const StepAutoController: React.FC = () => {
   );
 
   const lastHandledKeyRef = useRef<string>('');
+  const wasAutoReadEnabledRef = useRef<boolean>(Boolean(speechConfig.autoReadStepBubble));
   const prefetchKeyRef = useRef<string>('');
   const autoLoopRef = useRef<{
     phase: 'idle' | 'awaiting' | 'retrying';
@@ -174,9 +175,16 @@ export const StepAutoController: React.FC = () => {
 
     const plainNarration = narrationSource;
     const stepKey = `${activeSessionId ?? 'none'}:${activeStepIndex}:${plainNarration.slice(0, 128)}`;
-    // Auto-read controls whether a newly displayed Step starts a spoken run.
-    // It does not disable advancing a run that is already in flight.
-    if (!speechConfig.autoReadStepBubble) lastHandledKeyRef.current = stepKey;
+    // Muted Steps are claimed to prevent surprise speech. Turning the control
+    // on releases only that muted claim once, so the visible unspoken Step can
+    // start playback; disabling never stops a run already in flight.
+    lastHandledKeyRef.current = reconcileAutoReadHandledKey({
+      autoReadEnabled: speechConfig.autoReadStepBubble,
+      wasEnabled: wasAutoReadEnabledRef.current,
+      handledKey: lastHandledKeyRef.current,
+      stepKey,
+    });
+    wasAutoReadEnabledRef.current = speechConfig.autoReadStepBubble;
     const shouldSpeak =
       Boolean(speechConfig.autoReadStepBubble) && (!isCompletedNow || lessonNarrationPending);
     const shouldAutoAdvance = Boolean(

@@ -1,6 +1,6 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：**2.0.1（fix.1）**（Android versionCode 2003000；最新 §80：末页保留自动播放关闭键、继续延伸不与收尾指示互斥/防挤占、无音频翻页按篇幅估算；见 §80.3 产物）
+> 当前版本：**2.0.2（fix.2）**（Android versionCode 2003001；最新 §81：自动语音开关即时朗读、语音开关感知计时与六平台交付；§80：末页控制与长讲稿估算）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
@@ -42,6 +42,36 @@
 
 - 产物核验：Windows x64/ARM64 `鲸鲸大学堂.exe` ProductVersion 均 `2.0.0-rc2`，Python `zipfile.testzip()` 通过；Linux amd64/arm64 DEB `dpkg-deb -f` Version/Architecture 正确，RPM `Version: 2.0.0~rc2`；Android `aapt2` `versionName=2.0.0-rc2` / `versionCode=2002002` / arm64-v8a，最终 APK 的 `.so` 含 DoH 回退实现。最终无调试 rc2 APK 已覆盖安装 Pad 407a2949 并冷启动，MainActivity 源码 `WebView/Debugging` 命中 0，WebView 调试 socket=0，Gboard 默认。真实音频播放测试在同源码临时调试包上进行，随后重新安装最终无调试包；最终包未重复人工点击播放（同一 .so 实现已实测）。Windows/Linux 仅构建+元数据/完整性校验，未实机启动。人工听审未做，只验证了真实合成音频被连续播放与时长/位置/缓存变化。
 
+
+## 81. 2.0.2（fix.2）：自动语音开关即时生效、计时感知语音启停、六平台打包（2026-12-20）
+
+### 81.1 用户新增反馈与根因
+- 2.0.1装机后反馈“自动语音按钮失效”，并要求自动播放计时必须考虑语音开启/关闭影响。
+- 根因：`StepAutoController` 语音关闭时把可见Step的 `stepKey` 写入 `lastHandledKeyRef`，以阻止意外朗读；同一个Step随后从关→开，React重新执行effect时误把该Step视为已经处理，`planAutoNarration`不返回`speak`，只亮按钮而不朗读。
+- 修复：纯函数 `reconcileAutoReadHandledKey` 明示单次关→开边界：关闭时当前Step仍claim以防自动朗读；从关→开仅释放该claim，使当前可见讲稿被正常规划为`speak`；开启后的重复渲染保留已启动claim，正在播时切换只`wait`不重启/不叠音。
+
+### 81.2 计时规则（语音开/关是两条明确路径）
+- **开**：`speakNarration`同步置`isTtsSpeaking`，控制器等待真实朗读结果，不能在准备/播报中并存文本倒计时。自然`completed`→`pause-then-advance`（1200ms呼吸）；`cancelled`/缺失匹配完成记录→idle；真实`failed`才降级估算。播放中关闭未来自动朗读不取消当前音频，仍以真实时长。
+- **关**：`shouldSpeak=false`，无已完成真实播放时走`timed-advance`/末页`timed-final`；估算是CJK195ms/字、拉丁265ms/词+1600ms，每调用最低3.5s、最大30min。纯页比例分配不设24s全局上限。
+- **切换清理**：effect cleanup在依赖切换/关闭总自动播放/退出时取消interval、timeout，清`autoAdvanceCountdownSec`及`autoAdvanceNarrationPage`；关语音后在当前可见Step开启语音使plan变`speak`，旧文本计时不会并行推进。开启语音时自动翻页与关闭总开关后的行为均有controller/units覆盖。
+
+### 81.3 验证与六平台
+- 前端 `pnpm exec tsc --noEmit`通过，`pnpm test` **79/79**（含关→开释放claim、关闭claim使用文本分支、开启后只speak一次、播报中只wait等边界）；未新增Rust逻辑，沿用2.0.0终审后209 pass/0 fail/2 ignored/0 warnings。
+- 版本全部同步 **2.0.2**，Android versionCode **2003001**（覆盖2.0.1 2003000）。`pnpm exec tsc --noEmit`通过；最终 `pnpm test` **79/79**。release清单`SHA256SUMS-2.0.2.txt`仅列六包；旧2.0.0/2.0.1被替换。
+
+| 目标 | 最终文件（release/） | 字节 | SHA-256 |
+|---|---|---:|---|
+| Windows x64 portable | `鲸鲸大学堂_2.0.2_x64_portable.zip` | 14,339,439 | `a4b5718eeac882444b842136fb4a43607a96e72784f59e8179920f1c09ff6484` |
+| Windows ARM64 portable | `鲸鲸大学堂_2.0.2_arm64_portable.zip` | 13,796,125 | `d432ab96f6407b6434f141e2d919ea40361a67ce4598d59ffb956928732982e2` |
+| Linux x64 DEB | `JingjingAcademy_2.0.2_amd64.deb` | 16,158,196 | `e0d8907acfda8f37a5da5ce4a75c79af48e8e865d45050af416b0336803ec379` |
+| Linux x64 RPM | `JingjingAcademy-2.0.2-1.x86_64.rpm` | 16,163,861 | `78187afbc41983cd30ca4120ce86f6e0ce7895d300f2c96797326e1da13d0eef` |
+| Linux ARM64 DEB | `JingjingAcademy_2.0.2_arm64.deb` | 15,802,522 | `d9df60b943c96d9bbd11ff8699ce20a43f3b1618db402ce13b2ab1b0ebc23aca` |
+| Android ARM64 APK | `鲸鲸大学堂_2.0.2_arm64.apk` | 56,235,170 | `18728bf6ffd882e14913dcda7c43ca292032e0989594f898be818d0e183fb053` |
+
+- 构建证据：Windows x64 `pnpm tauri build --no-bundle --ci` exit0，exe 24,446,976B；ARM64 `--target aarch64-pc-windows-gnullvm --no-bundle --ci` exit0，exe 22,204,928B；两zip均`testzip()`通过，含改名exe、WebView2Loader.dll（160,880/146,536B）与新版中文说明；未在ARM64 Windows实机运行。
+- Linux WSL Ubuntu22.04 原生/交叉 `pnpm tauri build --bundles deb,rpm`与ARM64 `--bundles deb`最终exit0；dpkg-deb Package `jingjing-academy`/Version`2.0.2`/Architecture `amd64`或`arm64`，arm64 DEB完整性通过；rpm查询exit0。x64首次链接缺64位webkit dev，补装amd64开发包；随后ARM64用匹配runtime库的开发symlink恢复交叉链接，均无源码跳过或伪包；未在Linux桌面实机点验。
+- Android clean release wrapper exit0，crate-type已还原`["rlib"]`；apksigner release证书同上、Pad407a2949 `install -r` Success，冷启PID18737前台MainActivity、`versionName=2.0.2`/`versionCode=2003001`、debug socket0、logcat无FATAL/未捕获JS异常，保留原学习数据。
+- 验证边界：自动语音开关/计时由纯规划器与controller切换代码、79个TS回归和真实构建覆盖；未在Pad录制逐键开启语音并等待整段TTS播放完成的视频，不把构建或单测当作实机全链路手验。
 
 ## 80. 2.0.1（fix.1）：末页控制稳定性与无音频翻页节奏（2026-12-20）
 

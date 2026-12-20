@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { planAutoNarration } from '../src/utils/narrationAutoPlay.ts';
+import { planAutoNarration, reconcileAutoReadHandledKey } from '../src/utils/narrationAutoPlay.ts';
 
 const base = {
   eligible: true,
@@ -16,6 +16,29 @@ const base = {
 
 test('a new Step launches exactly one speech run', () => {
   assert.equal(planAutoNarration({ ...base, handledCurrent: false, completionOutcome: null }), 'speak');
+});
+
+test('enabling auto-read mid-Step releases only the muted claim and launches the visible narration', () => {
+  const stepKey = 'session:1:pending narration';
+  // Voice-off render claims the current Step as intentionally silent.
+  const mutedKey = reconcileAutoReadHandledKey({ autoReadEnabled: false, wasEnabled: false, handledKey: '', stepKey });
+  assert.equal(mutedKey, stepKey);
+  // While muted the same claimed Step uses the reading-time branch, never speech.
+  assert.equal(
+    planAutoNarration({ ...base, shouldSpeak: false, handledCurrent: mutedKey === stepKey, completionOutcome: null, completionMatches: false }),
+    'timed-advance',
+  );
+  // The off→on transition releases that claim; the normal planner then launches speech.
+  const enabledKey = reconcileAutoReadHandledKey({ autoReadEnabled: true, wasEnabled: false, handledKey: mutedKey, stepKey });
+  assert.equal(enabledKey, '');
+  assert.equal(
+    planAutoNarration({ ...base, shouldSpeak: true, handledCurrent: enabledKey === stepKey, completionOutcome: null, completionMatches: false }),
+    'speak',
+  );
+  // Once launched, re-renders retain the handled claim (no duplicate speech).
+  const afterLaunch = reconcileAutoReadHandledKey({ autoReadEnabled: true, wasEnabled: true, handledKey: stepKey, stepKey });
+  assert.equal(afterLaunch, stepKey);
+  assert.equal(planAutoNarration({ ...base, handledCurrent: afterLaunch === stepKey, isSpeaking: true }), 'wait');
 });
 
 test('toggling auto-play while clips play waits, never restarts or starts a parallel countdown', () => {
