@@ -213,6 +213,22 @@ export const createDocumentActions = ({ set, get }: StoreActionContext): Pick<
         }));
       }
     } catch (e) {
+      if (isTerminalApprovalError(e) && get().pendingQuestion?.requestId === req.requestId) {
+        set((s) => ({
+          pendingQuestion: null,
+          socraticModalOpen: false,
+          ...(s.activeSessionId
+            ? {
+                doc: patchSessionViewState(s.doc, s.activeSessionId, {
+                  pendingQuestion: null,
+                  socraticModalOpen: false,
+                }),
+              }
+            : {}),
+        }));
+        get().showToast('提问请求已超时或失效，窗口已自动收起。');
+        return;
+      }
       get().showToast(`回答回传失败：${String(e)}`);
     }
   },

@@ -11,6 +11,17 @@ test('audit beta2: √2.5 normalizes as one decimal radicand, not sqrt(2).5', ()
   assert.equal(normalizeScalarNotation('√x'), 'sqrt(x)');
 });
 
+test('audit round 8: failed turns preserve partial prose, clear gates, cancel rAF, and ask_user expires', () => {
+  const send = read('src/store/actions/sendPromptAction.ts');
+  assert.match(send, /const cancelPendingDeltaFrame = \(flush: boolean\)/);
+  assert.match(send, /cancelPendingDeltaFrame\(true\);\r?\n\s+finalizeThinkingIfNeeded\(\)/);
+  assert.ok((send.match(/text: it\.text\?\.trim\(\)/g) ?? []).length >= 2);
+  assert.match(send, /nextSuggestions: viewing\r?\n\s+\? s\.lessonNextSuggestions\r?\n\s+: \(s\.doc\.sessions/);
+  const acts = read('src/store/actions/documentActions.ts');
+  assert.match(acts, /isTerminalApprovalError\(e\) && get\(\)\.pendingQuestion\?\.requestId === req\.requestId/);
+  assert.match(acts, /提问请求已超时或失效，窗口已自动收起/);
+});
+
 test('audit beta2: pure 3D fence accepts omitted 2D viewport while 2D still validates it', () => {
   const source = read('src/utils/mathboardEmbed.ts');
   assert.match(source, /record\.mode === '3d' && \(viewport === undefined \|\| viewport === null\)/);

@@ -551,6 +551,14 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
         ? requestAnimationFrame(run)
         : (setTimeout(run, 16) as unknown as number);
     };
+    const cancelPendingDeltaFrame = (flush: boolean) => {
+      if (frameHandle !== null) {
+        if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frameHandle);
+        else clearTimeout(frameHandle);
+        frameHandle = null;
+      }
+      if (flush) flushPendingDeltas();
+    };
     const finalizeThinkingIfNeeded = () => {
       if (thinkingStartedAt !== null && !thinkingFinalized) {
         thinkingFinalized = true;
@@ -1395,7 +1403,13 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                 ? patchOriginMessages(s, (msgs) =>
                     msgs.map((it) =>
                       it.id === assistantId && !it.isLessonCompleted
-                        ? { ...it, isLessonCompleted: true, nextSuggestions: s.lessonNextSuggestions }
+                        ? {
+                            ...it,
+                            isLessonCompleted: true,
+                            nextSuggestions: viewing
+                              ? s.lessonNextSuggestions
+                              : (s.doc.sessions ?? []).find((sess) => sess.id === originSessionId)?.viewState?.lessonNextSuggestions ?? [],
+                          }
                         : it,
                     ),
                   )
@@ -1485,7 +1499,9 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                   it.id === assistantId
                     ? {
                         ...it,
-                        text: `⚠️ ${ev.message}`,
+                        text: it.text?.trim()
+                          ? `${it.text}\n\n⚠️ ${ev.message}`
+                          : `⚠️ ${ev.message}`,
                         timeline: [
                           ...(finalizePendingTimelineTools(it.timeline, '工具调用因错误中断，未返回结果。') ?? []),
                           { kind: 'text' as const, text: `⚠️ ${ev.message}` },
@@ -1503,6 +1519,9 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                       isRunning: false,
                       isThinking: false,
                       streamingAssistantId: null,
+                      pendingApproval: null,
+                      pendingQuestion: null,
+                      socraticModalOpen: false,
                       focusPose: 'caution' as const,
                       focusBubble: ev.message,
                     }
@@ -1534,6 +1553,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
       );
       if (turnFailed && !retryOffered) offerSendRetry();
     } catch (err) {
+      cancelPendingDeltaFrame(true);
       finalizeThinkingIfNeeded();
       const msg = String(err);
       retryStateForNext.failureWarning = msg;
@@ -1551,7 +1571,14 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
             ...clearTurnFlags(s),
             ...clearUndoForOrigin(s),
             ...(isViewingOrigin(s)
-              ? { isRunning: false, isThinking: false, streamingAssistantId: null }
+              ? {
+                  isRunning: false,
+                  isThinking: false,
+                  streamingAssistantId: null,
+                  pendingApproval: null,
+                  pendingQuestion: null,
+                  socraticModalOpen: false,
+                }
               : {}),
           };
         });
@@ -1565,7 +1592,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
             it.id === assistantId
               ? {
                   ...it,
-                  text: `⚠️ ${msg}`,
+                  text: it.text?.trim() ? `${it.text}\n\n⚠️ ${msg}` : `⚠️ ${msg}`,
                   timeline: [
                     ...(finalizePendingTimelineTools(it.timeline, '工具调用因错误中断，未返回结果。') ?? []),
                     { kind: 'text' as const, text: `⚠️ ${msg}` },
@@ -1583,6 +1610,9 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                 isRunning: false,
                 isThinking: false,
                 streamingAssistantId: null,
+                pendingApproval: null,
+                pendingQuestion: null,
+                socraticModalOpen: false,
                 focusPose: 'caution' as const,
                 focusBubble: msg,
               }

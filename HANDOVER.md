@@ -1,6 +1,6 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：**2.1.0-beta.9**（Android versionCode 2100900；最新 §95：审计第七轮规范化纯度/后台维护不入撤销栈/工具推断/ID冲突；§94：音频资源释放与批注flush）
+> 当前版本：**2.1.0-beta.10**（Android versionCode 2101000；最新 §96：审计第八轮失败回合文本/弹窗/rAF清理与ask_user终态；§95：规范化纯度/撤销栈/工具推断）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
@@ -42,6 +42,14 @@
 
 - 产物核验：Windows x64/ARM64 `鲸鲸大学堂.exe` ProductVersion 均 `2.0.0-rc2`，Python `zipfile.testzip()` 通过；Linux amd64/arm64 DEB `dpkg-deb -f` Version/Architecture 正确，RPM `Version: 2.0.0~rc2`；Android `aapt2` `versionName=2.0.0-rc2` / `versionCode=2002002` / arm64-v8a，最终 APK 的 `.so` 含 DoH 回退实现。最终无调试 rc2 APK 已覆盖安装 Pad 407a2949 并冷启动，MainActivity 源码 `WebView/Debugging` 命中 0，WebView 调试 socket=0，Gboard 默认。真实音频播放测试在同源码临时调试包上进行，随后重新安装最终无调试包；最终包未重复人工点击播放（同一 .so 实现已实测）。Windows/Linux 仅构建+元数据/完整性校验，未实机启动。人工听审未做，只验证了真实合成音频被连续播放与时长/位置/缓存变化。
 
+
+## 96. 2.1.0-beta.10：审计第八轮（2026-12-21）
+- **Item37子项**：sendPromptAction新增cancelPendingDeltaFrame(flush)，异常catch入口取消rAF/Timeout并flush待写delta；turn-error和generic catch保留原it.text追加警告而非覆写；turn-error/abort/catch在viewing时清pendingApproval/pendingQuestion/socraticModalOpen；turn-finished后台会话nextSuggestions取该origin的viewState而不再读前台s.lessonNextSuggestions。documentActions.respondAskUser遇isTerminalApprovalError且同requestId时清pendingQuestion/socraticModalOpen并patch session view state，显示已自动收起提示；非终态仍可重试。新增静态回归test117通过，tsc通过。
+- **范围**：concierge独立斗路径、附件上传锁、后台stop、pendingResume等Item37其余未完成；不宣称Item37整体关闭。最终全量/Pad/APK见§96.1。
+
+### 96.1 beta.10 Android实装与鲸鱼回归
+- `release/鲸鲸大学堂_2.1.0-beta.10_arm64.apk`：56,526,798字节，SHA-256 `822df18a0ca4d1257329784b0d7d9600d447e8c9850d146e080f32fffffd2b4d`，apksigner、ZIP CRC通过；覆盖安装407a2949成功，versionName2.1.0-beta.10/versionCode2101000，PID19262保留数据。
+- 生产包重新打开旧§8.3主线3D Step：球面、公式标签、球面右侧鲸鱼娘及“指重点”正常可见（`.tmp/beta10-pad-3d-step.png`）。自动测试：前端117/117、tsc/build通过；host Rust全工作区224 passed /0 failed /2 ignored、0 warning。其余五平台未重打；Item37仍部分，goal active。
 
 ## 95. 2.1.0-beta.9：审计第七轮（2026-12-21）
 - **Item37部分**：normalizeDoc参数改名input并`structuredClone(input)`，阻断repairDuplicateMindmapIds/mergeLegacyExam通过共享对象改入参；inferStageFromTool补canvas_insert_math_image、slide_set_frame_notes、markdown_note_upsert；addStudySchedule/createMathBoardSession的Date.now ID加随机后缀。mutateDocument签名增加可选options`{preserveHistory?:boolean}`，true时仅set doc不复写undo/redo；checkDueSchedules的无效日期后台修复走该选项，用户正常编辑仍记录历史。新增前端静态回归test116通过。
