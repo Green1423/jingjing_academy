@@ -389,6 +389,7 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
       .filter((beat) => beat.bubble.length > 0);
     const source = narrationBeatsSource(normalized);
     if (!source) return false;
+    const ownerNotebookId = get().doc.id;
     const runId = ++speechRunGeneration;
     const isCurrent = () => runId === speechRunGeneration;
     set({ isTtsSpeaking: true, lastSpeechCompletion: null });
@@ -482,7 +483,11 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
     const clipRequests: Array<Promise<Awaited<ReturnType<typeof api.synthesizeSpeech>>> | undefined> = [];
     const requestClip = (index: number) => {
       if (!clipRequests[index]) {
-        const request = api.synthesizeSpeech(segments[index], get().speechConfig.ttsVoice);
+        const request = api.synthesizeSpeech(
+          segments[index],
+          get().speechConfig.ttsVoice,
+          ownerNotebookId,
+        );
         // If playback falls back to system voice, queued requests may be unused.
         void request.catch(() => undefined);
         clipRequests[index] = request;

@@ -22,4 +22,8 @@ test('read-script UI exposes guarded regeneration and store gates AI by formula'
   assert.match(actions, /!regenerate &&\s+existing\?\.ready/);
   assert.match(actions, /readScriptSignature\(cfg, beatConverted \? 'model' : 'fallback'\)/);
   assert.match(actions, /readScriptInflight\.get\(key\) === request\) readScriptCache\.set/);
+  assert.match(actions, /const ownerNotebookId = get\(\)\.doc\.id;/);
+  assert.match(actions, /api\.synthesizeSpeech\(\s*segments\[index\],\s*get\(\)\.speechConfig\.ttsVoice,\s*ownerNotebookId,?\s*\)/);
+  const api = fs.readFileSync(new URL('../src/api/kernel.ts', import.meta.url), 'utf8');
+  assert.match(api, /notebookId: notebookId \?\? null/);
 });

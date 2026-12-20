@@ -627,12 +627,18 @@ async fn synthesize_speech(
     state: State<'_, AppState>,
     text: String,
     voice: Option<String>,
+    notebook_id: Option<String>,
 ) -> Result<TtsResult, String> {
-    state
-        .speech
-        .synthesize_speech(&text, voice.as_deref())
-        .await
-        .map_err(|e| e.to_string())
+    let result = match notebook_id.as_deref().map(str::trim).filter(|id| !id.is_empty()) {
+        Some(notebook_id) => {
+            state
+                .speech
+                .synthesize_speech_for_notebook(&text, voice.as_deref(), notebook_id)
+                .await
+        }
+        None => state.speech.synthesize_speech(&text, voice.as_deref()).await,
+    };
+    result.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -771,11 +777,8 @@ fn is_content_uri(output_path: &str) -> bool {
         .is_some_and(|scheme| scheme.eq_ignore_ascii_case("content://"))
 }
 
-/// Hard bounds for untrusted notebook bundles (ZIP v2 or legacy JSON). They are
-/// generous for real study notebooks while keeping one crafted file from
-/// exhausting memory on desktop or the Android tablet.
-const MAX_BUNDLE_BYTES: u64 = 128 * 1024 * 1024;
-const MAX_BUNDLE_UNCOMPRESSED_BYTES: u64 = 256 * 1024 * 1024;
+// Structural limits only; whole-bundle compressed and extracted-total caps are
+// intentionally absent so complete cached audio libraries can be imported.
 const MAX_BUNDLE_ENTRY_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_BUNDLE_ENTRIES: usize = 4096;
 const MAX_CANVAS_JSON_BYTES: u64 = 16 * 1024 * 1024;
@@ -800,21 +803,18 @@ fn read_bounded<R: std::io::Read>(reader: R, limit: u64, what: &str) -> Result<V
 }
 
 /// Read a user-picked notebook file from a regular filesystem path (desktop,
-/// and Android paths that are not document-provider URIs) with a hard size cap.
+/// and Android paths that are not document-provider URIs). No whole-bundle cap.
 fn read_bundle_file_bounded(input_path: &str) -> Result<Vec<u8>, String> {
+    use std::io::Read as _;
     let path = PathBuf::from(input_path);
     let meta = std::fs::metadata(&path).map_err(|e| format!("无法读取所选文件：{e}"))?;
     if !meta.is_file() {
         return Err("所选笔记本文件不是普通文件".to_string());
     }
-    if meta.len() > MAX_BUNDLE_BYTES {
-        return Err(format!(
-            "笔记本文件过大（最大 {} MB），已拒绝导入",
-            MAX_BUNDLE_BYTES / (1024 * 1024)
-        ));
-    }
-    let file = std::fs::File::open(&path).map_err(|e| format!("无法读取所选文件：{e}"))?;
-    read_bounded(file, MAX_BUNDLE_BYTES, "笔记本文件")
+    let mut file = std::fs::File::open(&path).map_err(|e| format!("无法读取所选文件：{e}"))?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).map_err(|e| format!("读取笔记本文件失败：{e}"))?;
+    Ok(bytes)
 }
 
 /// Android's open dialog returns a Storage Access Framework `content://` URI
@@ -828,13 +828,16 @@ fn read_notebook_content_uri(app: &AppHandle, input_path: &str) -> Result<Vec<u8
 
     let url =
         tauri::Url::parse(input_path).map_err(|e| format!("导入地址不是有效的 URI：{e}"))?;
+    use std::io::Read as _;
     let mut options = OpenOptions::new();
     options.read(true).write(false).create(false).truncate(false);
-    let file = app
+    let mut file = app
         .fs()
         .open(FilePath::Url(url), options)
         .map_err(|e| format!("无法打开所选文件（{input_path}）：{e}"))?;
-    read_bounded(file, MAX_BUNDLE_BYTES, "笔记本文件")
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).map_err(|e| format!("读取笔记本文件失败：{e}"))?;
+    Ok(bytes)
 }
 
 fn read_notebook_input_bytes(app: &AppHandle, input_path: &str) -> Result<Vec<u8>, String> {
@@ -1728,7 +1731,6 @@ fn extract_bundle_files(bytes: &[u8], workspace: &std::path::Path) -> Result<(),
             archive.len()
         ));
     }
-    let mut total_written: u64 = 0;
     for index in 0..archive.len() {
         let mut entry = archive
             .by_index(index)
@@ -1747,15 +1749,8 @@ fn extract_bundle_files(bytes: &[u8], workspace: &std::path::Path) -> Result<(),
         let Some(relative) = normalized_bundle_entry(&relative_raw) else {
             return Err(format!("笔记本 ZIP 含有不安全的文件路径：{entry_name}"));
         };
-        let remaining = MAX_BUNDLE_UNCOMPRESSED_BYTES.saturating_sub(total_written);
-        let limit = remaining.min(MAX_BUNDLE_ENTRY_BYTES);
-        let too_large = || {
-            format!(
-                "笔记本 ZIP 解压内容超出大小限制（单文件最多 {} MB、总计最多 {} MB）",
-                MAX_BUNDLE_ENTRY_BYTES / (1024 * 1024),
-                MAX_BUNDLE_UNCOMPRESSED_BYTES / (1024 * 1024)
-            )
-        };
+        let limit = MAX_BUNDLE_ENTRY_BYTES;
+        let too_large = || format!("笔记本 ZIP 单文件超出大小限制（最多 {} MB）", MAX_BUNDLE_ENTRY_BYTES / (1024 * 1024));
         if entry.size() > limit {
             return Err(too_large());
         }
@@ -1767,7 +1762,6 @@ fn extract_bundle_files(bytes: &[u8], workspace: &std::path::Path) -> Result<(),
         if buffer.len() as u64 > limit {
             return Err(too_large());
         }
-        total_written += buffer.len() as u64;
         let destination = if voice {
             let name = relative
                 .file_name()
@@ -1841,9 +1835,9 @@ async fn export_notebook_file(
     document: CanvasDocument,
     output_path: String,
 ) -> Result<String, String> {
-    // Include every synthesized clip, including AI read-script/fallback audio
-    // whose cache hash is over the final spoken text rather than the display bubble.
-    let voice_files = state.speech.all_cached_tts().await;
+    // Only clips synthesized while playing this notebook, including AI/fallback
+    // read scripts and audio shared with other notebooks that also claimed it.
+    let voice_files = state.speech.cached_tts_for_notebook(&document.id).await;
     let bytes = notebook_export_bundle_with_voice(&document, &state.vault, &voice_files)?;
     write_export_bytes(&app, &output_path, &bytes)?;
     Ok(output_path)
@@ -1858,8 +1852,8 @@ async fn import_notebook_file(
     input_path: String,
 ) -> Result<CanvasDocument, String> {
     let vault = Arc::clone(&state.vault);
-    // Up to 128 MiB ZIP + 256 MiB extracted budget: never parse/extract on the
-    // Tokio async worker or the desktop UI stalls during large imports.
+    // Never parse/extract on the Tokio async worker or the desktop UI stalls
+    // during large imports; whole-bundle compressed/total caps are intentionally absent.
     let doc = tokio::task::spawn_blocking(move || -> Result<CanvasDocument, String> {
         let bytes = read_notebook_input_bytes(&app, &input_path)?;
         if !(bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(b"PK\x05\x06")) {
@@ -1874,7 +1868,7 @@ async fn import_notebook_file(
     .await
     .map_err(|e| format!("导入任务异常终止：{e}"))??;
     let imported_voice_dir = state.vault.notebook_workspace_dir(&doc.id).join("voice");
-    let _restored_voice_clips = state.speech.restore_bundled_tts_cache(&imported_voice_dir);
+    let _restored_voice_clips = state.speech.restore_bundled_tts_cache(&imported_voice_dir, &doc.id);
     state
         .runtime
         .set_document(doc.clone())

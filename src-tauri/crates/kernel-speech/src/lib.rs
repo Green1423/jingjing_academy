@@ -245,6 +245,8 @@ fn classify_local_tts_http(
 pub struct SpeechService {
     auth: Arc<CredentialManager>,
     cache_root: PathBuf,
+    owners_path: PathBuf,
+    owners: std::sync::Mutex<std::collections::HashMap<String, Vec<String>>>,
     config_path: PathBuf,
     config: Arc<RwLock<SpeechConfig>>,
     http: reqwest::Client,
@@ -256,6 +258,11 @@ impl SpeechService {
         let _ = std::fs::create_dir_all(cache_root.join("asr"));
         let _ = std::fs::create_dir_all(cache_root.join("tts"));
         let config_path = app_data_dir.join("speech_config.json");
+        let owners_path = cache_root.join("tts").join("owners.json");
+        let owners = std::fs::read_to_string(&owners_path)
+            .ok()
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default();
         let loaded_cfg: SpeechConfig = std::fs::read_to_string(&config_path)
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
@@ -264,6 +271,8 @@ impl SpeechService {
         Self {
             auth,
             cache_root,
+            owners_path,
+            owners: std::sync::Mutex::new(owners),
             config_path,
             config: Arc::new(RwLock::new(loaded_cfg)),
             http,
@@ -328,35 +337,57 @@ impl SpeechService {
         out
     }
 
-    /// Every cached synthesized clip, keyed by its content-addressed filename.
-    /// Export uses this complete inventory instead of guessing frontend speech
-    /// text: AI read scripts and deterministic fallback pages are both keyed by
-    /// the final spoken text, and retaining cache without a quota means all of
-    /// them belong in a portable notebook backup.
-    pub async fn all_cached_tts(&self) -> Vec<(String, String, Vec<u8>)> {
+    /// Attach a cached clip to a notebook. Content-addressed audio may be shared
+    /// by several notebooks, so ownership is a set and metadata is persisted
+    /// atomically in the speech cache directory.
+    fn record_owner(&self, key: &str, notebook_id: &str) {
+        if notebook_id.trim().is_empty() || notebook_id.len() > 256 {
+            return;
+        }
+        let snapshot = {
+            let mut owners = self.owners.lock().unwrap_or_else(|e| e.into_inner());
+            let entry = owners.entry(key.to_string()).or_default();
+            if entry.iter().any(|owner| owner == notebook_id) {
+                return;
+            }
+            entry.push(notebook_id.to_string());
+            entry.sort();
+            owners.clone()
+        };
+        if let Ok(raw) = serde_json::to_vec_pretty(&snapshot) {
+            if let Err(error) = atomic_write_private(&self.owners_path, &raw) {
+                eprintln!("[speech-cache] 写入音频归属失败：{error}");
+            }
+        }
+    }
+
+    /// Only clips recorded as synthesized for this notebook belong in its
+    /// portable export. Never dump the global cache into an unrelated notebook.
+    pub async fn cached_tts_for_notebook(
+        &self,
+        notebook_id: &str,
+    ) -> Vec<(String, String, Vec<u8>)> {
         let cfg = self.config.read().await.clone();
         let default_mime = match cfg.tts_provider {
             SpeechProviderKind::EdgeTts => "audio/mpeg",
             _ => "audio/wav",
         };
-        let Ok(read) = std::fs::read_dir(self.cache_root.join("tts")) else {
-            return Vec::new();
+        let keys = {
+            let owners = self.owners.lock().unwrap_or_else(|e| e.into_inner());
+            let mut keys: Vec<String> = owners
+                .iter()
+                .filter(|(_, names)| names.iter().any(|name| name == notebook_id))
+                .map(|(key, _)| key.clone())
+                .collect();
+            keys.sort();
+            keys
         };
-        let mut files: Vec<PathBuf> = read
-            .flatten()
-            .map(|entry| entry.path())
-            .filter(|path| {
-                path.is_file()
-                    && path.extension().and_then(|ext| ext.to_str()) == Some("bin")
-                    && path.file_stem().and_then(|stem| stem.to_str()).is_some_and(|stem| {
-                        !stem.is_empty() && stem.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
-                    })
-            })
-            .collect();
-        files.sort();
-        let mut out = Vec::with_capacity(files.len());
-        for path in files {
-            let Some(key) = path.file_stem().and_then(|stem| stem.to_str()) else { continue };
+        let mut out = Vec::with_capacity(keys.len());
+        for key in keys {
+            if key.is_empty() || !key.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')) {
+                continue;
+            }
+            let path = self.cache_root.join("tts").join(format!("{key}.bin"));
             let Ok(bytes) = std::fs::read(&path) else { continue };
             if bytes.is_empty() {
                 continue;
@@ -366,14 +397,14 @@ impl SpeechService {
                 .map(|value| value.trim().to_string())
                 .filter(|value| !value.is_empty())
                 .unwrap_or_else(|| default_mime.to_string());
-            out.push((key.to_string(), mime, bytes));
+            out.push((key, mime, bytes));
         }
         out
     }
 
     /// Restore audio clips extracted from an imported v3 bundle into the active
     /// global TTS cache so offline playback can reuse them immediately.
-    pub fn restore_bundled_tts_cache(&self, voice_dir: &std::path::Path) -> usize {
+    pub fn restore_bundled_tts_cache(&self, voice_dir: &std::path::Path, notebook_id: &str) -> usize {
         let Ok(read) = std::fs::read_dir(voice_dir) else {
             return 0;
         };
@@ -402,15 +433,15 @@ impl SpeechService {
                 continue;
             }
             let target = self.cache_root.join("tts").join(format!("{key}.bin"));
-            if target.is_file() {
-                continue;
+            if !target.is_file() {
+                if let Err(error) = atomic_write_private(&target, &bytes)
+                    .and_then(|_| atomic_write_private(&self.cache_root.join("tts").join(format!("{key}.mime")), mime.as_bytes()))
+                {
+                    eprintln!("[speech-cache] 恢复导出配音缓存失败：{error}");
+                    continue;
+                }
             }
-            if let Err(error) = atomic_write_private(&target, &bytes)
-                .and_then(|_| atomic_write_private(&self.cache_root.join("tts").join(format!("{key}.mime")), mime.as_bytes()))
-            {
-                eprintln!("[speech-cache] 恢复导出配音缓存失败：{error}");
-                continue;
-            }
+            self.record_owner(key, notebook_id);
             restored += 1;
         }
         restored
@@ -590,6 +621,26 @@ impl SpeechService {
         text: &str,
         voice_override: Option<&str>,
     ) -> Result<TtsResult, SpeechError> {
+        self.synthesize_speech_inner(text, voice_override, None).await
+    }
+
+    /// Notebook playback tags its cache entries so exports can include exactly
+    /// the clips belonging to that notebook, never the whole global cache.
+    pub async fn synthesize_speech_for_notebook(
+        &self,
+        text: &str,
+        voice_override: Option<&str>,
+        notebook_id: &str,
+    ) -> Result<TtsResult, SpeechError> {
+        self.synthesize_speech_inner(text, voice_override, Some(notebook_id)).await
+    }
+
+    async fn synthesize_speech_inner(
+        &self,
+        text: &str,
+        voice_override: Option<&str>,
+        notebook_id: Option<&str>,
+    ) -> Result<TtsResult, SpeechError> {
         let clean = text.trim();
         if clean.is_empty() {
             return Err(SpeechError::Service("合成文本不能为空".into()));
@@ -630,6 +681,9 @@ impl SpeechService {
                             }
                             SpeechProviderKind::System => "audio/wav".to_string(),
                         });
+                    if let Some(owner) = notebook_id {
+                        self.record_owner(&key, owner);
+                    }
                     return Ok(TtsResult {
                         audio_base64: STANDARD.encode(bytes),
                         mime_type: mime,
@@ -706,8 +760,13 @@ impl SpeechService {
         }
 
         if cfg.cache_enabled {
-            if let Err(error) = atomic_write_private(&cache_file, &audio_bytes) {
-                eprintln!("[speech-cache] 写入 TTS 音频缓存失败：{error}");
+            match atomic_write_private(&cache_file, &audio_bytes) {
+                Ok(()) => {
+                    if let Some(owner) = notebook_id {
+                        self.record_owner(&key, owner);
+                    }
+                }
+                Err(error) => eprintln!("[speech-cache] 写入 TTS 音频缓存失败：{error}"),
             }
             if let Err(error) = atomic_write_private(&meta_file, mime_type.as_bytes()) {
                 eprintln!("[speech-cache] 写入 TTS MIME 缓存失败：{error}");
@@ -805,7 +864,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn speech_cache_is_unbounded_exports_all_clips_restores_them_and_config_save_is_atomic() {
+    async fn speech_cache_is_unbounded_but_exports_only_clips_owned_by_requested_notebook_and_is_atomic() {
         let root = std::env::temp_dir().join(format!("jj_speech_bound_{}", Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         let auth = Arc::new(CredentialManager::new(root.clone()));
@@ -829,24 +888,39 @@ mod tests {
         assert!(stats.total_bytes >= chunk * 3);
         assert!(tts_old.exists() && tts_mime.exists() && tts_new.exists() && tts_new_mime.exists() && asr_new.exists());
 
-        let exported = service.all_cached_tts().await;
-        assert_eq!(exported.len(), 2);
-        assert_eq!(exported[0].0, "new-key");
-        assert_eq!(exported[0].1, "audio/wav");
-        assert_eq!(exported[0].2.len() as u64, chunk);
-        assert_eq!(exported[1].0, "old-key");
-        assert_eq!(exported[1].1, "audio/mpeg");
+        // Untagged cache entries must not leak into any notebook.
+        service.record_owner("old-key", "notebook-a");
+        service.record_owner("new-key", "notebook-b");
+        service.record_owner("old-key", "notebook-b");
+        service.record_owner("old-key", "notebook-b"); // idempotent duplicate
+        let exported_a = service.cached_tts_for_notebook("notebook-a").await;
+        assert_eq!(exported_a.len(), 1);
+        assert_eq!(exported_a[0].0, "old-key");
+        assert_eq!(exported_a[0].1, "audio/mpeg");
+        assert_eq!(exported_a[0].2.len() as u64, chunk);
+        let exported_b = service.cached_tts_for_notebook("notebook-b").await;
+        assert_eq!(exported_b.iter().map(|clip| clip.0.as_str()).collect::<Vec<_>>(), vec!["new-key", "old-key"]);
+        assert_eq!(exported_b[0].1, "audio/wav");
+        assert!(service.cached_tts_for_notebook("notebook-c").await.is_empty());
+        let reloaded = SpeechService::new(Arc::new(CredentialManager::new(root.clone())), root.clone());
+        assert_eq!(reloaded.cached_tts_for_notebook("notebook-a").await.len(), 1);
+        assert_eq!(reloaded.cached_tts_for_notebook("notebook-b").await.len(), 2);
 
         let restore_root = root.join("restore");
         let voice_dir = restore_root.join("voice");
         std::fs::create_dir_all(&voice_dir).unwrap();
         std::fs::write(voice_dir.join("restored-key.mp3"), b"clip bytes").unwrap();
         std::fs::write(voice_dir.join("../ignored.txt"), b"not audio").unwrap();
-        let restored_service = SpeechService::new(Arc::new(CredentialManager::new(restore_root.clone())), restore_root);
-        assert_eq!(restored_service.restore_bundled_tts_cache(&voice_dir), 1);
+        let restored_service = SpeechService::new(Arc::new(CredentialManager::new(restore_root.clone())), restore_root.clone());
+        assert_eq!(restored_service.restore_bundled_tts_cache(&voice_dir, "imported-notebook"), 1);
         assert_eq!(std::fs::read(restored_service.cache_root.join("tts").join("restored-key.bin")).unwrap(), b"clip bytes");
         assert_eq!(std::fs::read_to_string(restored_service.cache_root.join("tts").join("restored-key.mime")).unwrap(), "audio/mpeg");
-        // Scanning again neither duplicates nor evicts restored clips.
+        assert_eq!(restored_service.cached_tts_for_notebook("imported-notebook").await.len(), 1);
+        assert!(restored_service.cached_tts_for_notebook("notebook-a").await.is_empty());
+        let restored_reloaded = SpeechService::new(Arc::new(CredentialManager::new(restore_root.clone())), restore_root);
+        assert_eq!(restored_reloaded.cached_tts_for_notebook("imported-notebook").await.len(), 1);
+        // Reload neither duplicates nor evicts restored clips/ownership.
+        assert_eq!(restored_reloaded.cache_stats().tts_entries, 1);
         assert_eq!(restored_service.cache_stats().tts_entries, 1);
 
         let mut cfg = service.get_config().await;

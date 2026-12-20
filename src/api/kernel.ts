@@ -333,8 +333,12 @@ export async function transcribeAudio(wavBytes: Uint8Array): Promise<AsrResult> 
   return invoke<AsrResult>('transcribe_audio', { wavBytes: Array.from(wavBytes) });
 }
 
-export async function synthesizeSpeech(text: string, voice?: string): Promise<TtsResult> {
-  return invoke<TtsResult>('synthesize_speech', { text, voice: voice ?? null });
+export async function synthesizeSpeech(text: string, voice?: string, notebookId?: string): Promise<TtsResult> {
+  return invoke<TtsResult>('synthesize_speech', {
+    text,
+    voice: voice ?? null,
+    notebookId: notebookId ?? null,
+  });
 }
 
 /**

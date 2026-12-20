@@ -1,6 +1,6 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：**2.1.0-alpha.2**（Android versionCode 2100002；最新 §83：完整音频缓存随v3包导出并在导入恢复、取消TTS/ASR缓存200MiB容量淘汰；§82公式门控读稿与重新生成）
+> 当前版本：**2.1.0-alpha.3**（Android versionCode 2100003；最新 §84：仅导出本笔记本归属音频，导入恢复归属，移除128MiB整包/256MiB总量限制；§83无上限缓存；§82公式门控读稿）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
@@ -42,6 +42,35 @@
 
 - 产物核验：Windows x64/ARM64 `鲸鲸大学堂.exe` ProductVersion 均 `2.0.0-rc2`，Python `zipfile.testzip()` 通过；Linux amd64/arm64 DEB `dpkg-deb -f` Version/Architecture 正确，RPM `Version: 2.0.0~rc2`；Android `aapt2` `versionName=2.0.0-rc2` / `versionCode=2002002` / arm64-v8a，最终 APK 的 `.so` 含 DoH 回退实现。最终无调试 rc2 APK 已覆盖安装 Pad 407a2949 并冷启动，MainActivity 源码 `WebView/Debugging` 命中 0，WebView 调试 socket=0，Gboard 默认。真实音频播放测试在同源码临时调试包上进行，随后重新安装最终无调试包；最终包未重复人工点击播放（同一 .so 实现已实测）。Windows/Linux 仅构建+元数据/完整性校验，未实机启动。人工听审未做，只验证了真实合成音频被连续播放与时长/位置/缓存变化。
 
+
+## 84. 2.1.0-alpha.3：按笔记本归属导出音频与移除整包/总量导入护栏（2026-12-20）
+
+### 84.1 范围纠正
+- 用户明确“只导出本笔记本包含的音频”。alpha.2的`all_cached_tts`导出全局缓存全集已撤回，不再调用/不再保留该方法。
+- **归属数据**：`SpeechService`增加内存互斥`owners: HashMap<key, Vec<notebookId>>`与磁盘`cache/speech/tts/owners.json`，`new`重载。录音/ASR不产生TTS音频、不入包；每次TTS调用来自`speechActions.speakNarration`，捕获开始播放时的`get().doc.id`作为`ownerNotebookId`，经`api.synthesizeSpeech(text,voice,notebookId)`→Tauri `synthesize_speech(...notebook_id)`→`synthesize_speech_for_notebook`。新合成成功原子写`.bin`后`record_owner`；命中旧缓存也`record_owner`，因此升级后首次实际播放也能把旧缓存归到该本。缓存关闭时不落盘也不虚报归属。
+- **多笔记共享与隔离**：`record_owner`按key存排序去重owner集合，原子写JSON；内存先更新，导出立即读到；写归属失败记录stderr不把合成回滚成失败。`cached_tts_for_notebook(id)`只对owners包含id的keys按稳定顺序读`.bin/.mime`。A/B共同播放的key双方都含，各自ZIP一份；C或无owner旧条目不被带出。导出命令改用它，`audio/index.json`和manifest继续是实际子集。
+- **导入恢复**：`restore_bundled_tts_cache(voice_dir,new_doc_id)`为恢复或已存在的同键音频记录新笔记本归属；不覆盖已有缓存字节、不清旧owner。导入新建id，后续该本导出仅带其拥有音频。
+- **边界**：归属从alpha.3起记录；alpha.2及更早没有owners元数据的旧缓存默认不导出，直到新版实际播放该本讲稿时命中并补记。不尝试用展示文本猜测归属，避免重新引入公式读稿错键或混入别本音频。
+
+### 84.2 导入护栏移除
+- 用户进一步明确拆掉128MiB压缩包/256MiB解压总量护栏。删除`MAX_BUNDLE_BYTES`、`MAX_BUNDLE_UNCOMPRESSED_BYTES`及累计`total_written/remaining`计算；`read_bundle_file_bounded`改名保留但语义改为完整`read_to_end`（无metadata整包拒收），Android `content://`同；提取附件/音频逐条最多保留`MAX_BUNDLE_ENTRY_BYTES=64MiB`，不再有跨条累计总量限制。ZIP条目数`MAX_BUNDLE_ENTRIES=4096`、Canvas JSON16MiB、路径规范化/拒绝穿越仍在，按用户点名范围未拆除。无总量限制意味着导入端不再防解压总量型ZIP炸弹，应只导入可信v3包；大包解析/写盘仍走`spawn_blocking`，但整个压缩包与每个展开条目会入内存。
+
+### 84.3 验证
+- `cargo test -p kernel-speech --locked` **9 passed/0 failed/2 ignored**：210MiB缓存仍保留；A只导出old-key、B导出new-key+old-key、C空；重载owners后归属保持；导入恢复clip只归新本、重载仍可导出；原子配置仍通过。
+- `cargo check --workspace --locked --tests`通过0 warning；源码中`MAX_BUNDLE_BYTES/MAX_BUNDLE_UNCOMPRESSED_BYTES/128 MiB/256 MiB`零匹配。前端`pnpm exec tsc --noEmit`通过、`pnpm test`**81/81**（新增静态断言播放API带ownerNotebookId）。
+- 未在Pad做两本各自播放不同讲授→分别导出/交叉导入的人工现场验收；以状态/归属回归和最终六平台构建为证。版本**2.1.0-alpha.3** / Android **2100003**，最终产物：`release/`仅六包与`SHA256SUMS-2.1.0-alpha.3.txt`。
+
+| 目标 | 文件（release/） | 字节 | SHA-256 |
+|---|---|---:|---|
+| Windows x64 | `鲸鲸大学堂_2.1.0-alpha.3_x64_portable.zip` | 14,348,984 | `abdf2e87a0c3c9612f8015e5df8d9859c2e8e14c7bf1de6a7669f7bb7e95afc8` |
+| Windows ARM64 | `鲸鲸大学堂_2.1.0-alpha.3_arm64_portable.zip` | 13,800,177 | `a87df8783b29610aaba4dc47f72bc1aa8f1a03ec815dfa0134abaf0ab119e26d` |
+| Linux x64 DEB | `JingjingAcademy_2.1.0-alpha.3_amd64.deb` | 16,162,332 | `adc1479cca07ad5dcc346e05b990f7ed1789dcaef8569dee85b9a3c7b7a194a7` |
+| Linux x64 RPM | `JingjingAcademy-2.1.0-alpha.3-1.x86_64.rpm` | 16,168,789 | `3d47863c9dc3da970a640d4d9235c7a9dfe28a3ec5b4fc3334e01fe255b73823` |
+| Linux ARM64 DEB | `JingjingAcademy_2.1.0-alpha.3_arm64.deb` | 15,805,540 | `e2b23aec159c093f1cc9a1fe154135c9a3e8b1698febdcbfa4b969c36772b0ca` |
+| Android ARM64 APK | `鲸鲸大学堂_2.1.0-alpha.3_arm64.apk` | 56,251,790 | `3ac742e0be8f82cf2cbfc3b429ad8611c59d7bc4ff28805df9bb00bf6fd691cd` |
+
+- Windows x64/ARM64、Linux x64 DEB/RPM、Linux ARM64 DEB及Android clean wrapper均exit0；两zip/DEB/RPM包元数据检查通过，crate-type还原rlib。Pad407a2949 `install -r` Success保留数据，`versionName=2.1.0-alpha.3`/`versionCode=2100003`、前台PID25917、debug socket0、release签名。
+- 验收边界：归属隔离、共享、持久化、导入恢复由kernel-speech单测和前端静态API断言覆盖；未在Pad做两本分别合成再分别导出解包的人工实测，超大ZIP未做实际导入压力测试。
 
 ## 83. 2.1.0-alpha.2：完整音频缓存入包与取消容量限制（2026-12-20）
 
