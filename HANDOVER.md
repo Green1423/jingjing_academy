@@ -56,6 +56,11 @@
 - **3D回归**：返回主线大厅滚动文件清单打开§8.3→Step讲解，`.tmp/beta27-pad-3d-step.png`球面、公式标签、鲸鱼及“指重点”正常，PID16719；已点掉残留转写重试条。
 - 自动测试：前端131/131、tsc/build通过；本轮Rust业务未改，沿用beta.10全工作区224 passed /0 failed /2 ignored、0 warning。其余五平台未重打；Item25仍partial，goal active。
 
+### 115.2 beta.30 Windows x64 首次重打（不是五平台全部完成）
+- 命令：`pnpm tauri build --no-bundle`，退出码0，Rust release重编2m58s并built应用`src-tauri/target/release/jingjing-academy.exe`（24,806,912字节，2026-12-21 04:49:50，SHA-256 `2c8b34f7fc434957f5ee947d837f6343c3609e6586dc6b3b48ca548bd832e5e3`）；PE FileVersion/ProductVersion=2.1.0-beta.30，FileDescription=鲸鲸大学堂；Authenticode=NotSigned。构建日志`.tmp/win-b30-build.log`。
+- 打包：`.tmp/pack-win-2100b30.py x64`生成`release/win-ready-2.1.0-beta.30/`（鲸鲸大学堂.exe、WebView2Loader.dll、使用说明.txt）及`release/鲸鲸大学堂_2.1.0-beta.30_x64_portable.zip`：14,506,090字节，SHA-256 `a19ff0acd9249787f7d1e8c0a9b267a71c8aed99c7708e5ed77a99dbe6db320f`；ZIP CRC通过，三内部文件CRC/大小记录`.tmp/pack-win-b30.log`，EXE副本与构建产物hash相同，说明含最新鲸鱼与优化条目。使用说明SHA-256 `2da927bc299d6f5d62ae696723f3d22aae26d77490e50d3761989404b3dcbdaa`。无AlternateDataStream Zone.Identifier。
+- 启动冒烟：`Start-Process`该release副本后系统SmartScreen拦截、未产生应用主进程/窗口，仅见smartscreen进程；已结束自己的等待job并关闭该SmartScreen对话框，确认无鲸鲸/jingjing进程残留。未绕过系统安全提示，不宣称Windows界面/交互已验证；未签名是可发布性的限制。本轮Windows x64是beta30新产物，其他Linux/Windows arm64等仍未见beta30新包，五平台最终重打仍未完成；Android beta30是此前实装且未改动的同一提交代码。source commit f84608b，本节/README为后续仅文档提交。
+
 ## 115. 2.1.0-beta.30：审计第二十七轮（2026-12-21）
 - **Item22已闭合围栏保留**：MathMarkdownComponent改用空div + ref + useLayoutEffect应用renderMarkdownWithKatex输出（InlineMath仍用原dangerously）。若新html.startsWith(previous)，只insertAdjacentHTML beforeend追加后缀，旧子DOM（含已hydrate图表/画板）保持连接；否则innerHTML=html整块更新。删除dangerouslySetInnerHTML避免React并行重写。旧hydration cleanup以node.isConnected判断已迁出才dispose，因此追加路径不会销毁旧图表；新effect仅找pending/rendering再hydrate新增部分。changes including pending closed fence cause new HTML non-prefix -> full replace + dispose old.
 - **存量配额**：diagram hydration与mathboardEmbed的started初始为root内state=ready或rendering节点数，再计本次pending，约束24每类每视图；deferred/error不计。未做真实流式token压力/图表实例计数，仅静态回归和Pad生产包渲染回归；完整流式全树重渲染仍partial。

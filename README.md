@@ -2,6 +2,8 @@
 
 AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel + Material Design 3。支持笔记本/资料精读、自由画布、思维导图、数学画板（2D JSXGraph + 3D SVG）、Slide 分镜、闪卡、Step 单步讲解与小鲸鱼助教语音。
 
+- **Windows x64 首次重打**：`release/鲸鲸大学堂_2.1.0-beta.30_x64_portable.zip`（14,506,090字节，SHA-256 `a19ff0acd9249787f7d1e8c0a9b267a71c8aed99c7708e5ed77a99dbe6db320f`，ZIP CRC通过）含新编译的鲸鲸大学堂.exe（24,806,912字节，SHA-256 `2c8b34f7fc434957f5ee947d837f6343c3609e6586dc6b3b48ca548bd832e5e3`，PE ProductVersion=2.1.0-beta.30）、WebView2Loader.dll、刷新后的使用说明。`pnpm tauri build --no-bundle` exit0，2m58s；EXE未签名（NotSigned），本地启动被Windows SmartScreen拦截，未绕过安全提示、未完成Windows界面实机验收。Linux及Windows arm64等其余目标仍是旧版，未宣称五平台完成。
+
 ## 2.1.0-beta.30：审计第二十七轮——流式Markdown仅在HTML纯追加时局部插入，已渲染围栏保持连接并修正每视图存量配额（2026-12-21）
 
 - **避免已闭合围栏每帧被innerHTML重写**：MathMarkdown不再用dangerouslySetInnerHTML整块赋值；useLayoutEffect比较上次输出，若新HTML以旧HTML为前缀则仅`insertAdjacentHTML('beforeend',增量)`，保留已有Mermaid/ECharts/数学画板DOM和实例连接。若更早字节变化（未闭合围栏转为正式围栏、表格重排、编辑/切换内容等）仍整块innerHTML替换并走原清理/重新hydrate。这是局部纯追加优化，不宣称所有流式内容都前缀稳定。
