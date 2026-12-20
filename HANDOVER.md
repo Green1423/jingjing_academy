@@ -1,6 +1,6 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：**2.1.0-beta.23**（Android versionCode 2102300；最新 §109：审计第二十一轮3D滚轮移除逐事件同步渲染；§108：音频Blob去整段拷贝）
+> 当前版本：**2.1.0-beta.24**（Android versionCode 2102400；最新 §110：审计第二十二轮紧凑base64跳过整串replace；§109：3D滚轮rAF合并预览）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
@@ -42,6 +42,15 @@
 
 - 产物核验：Windows x64/ARM64 `鲸鲸大学堂.exe` ProductVersion 均 `2.0.0-rc2`，Python `zipfile.testzip()` 通过；Linux amd64/arm64 DEB `dpkg-deb -f` Version/Architecture 正确，RPM `Version: 2.0.0~rc2`；Android `aapt2` `versionName=2.0.0-rc2` / `versionCode=2002002` / arm64-v8a，最终 APK 的 `.so` 含 DoH 回退实现。最终无调试 rc2 APK 已覆盖安装 Pad 407a2949 并冷启动，MainActivity 源码 `WebView/Debugging` 命中 0，WebView 调试 socket=0，Gboard 默认。真实音频播放测试在同源码临时调试包上进行，随后重新安装最终无调试包；最终包未重复人工点击播放（同一 .so 实现已实测）。Windows/Linux 仅构建+元数据/完整性校验，未实机启动。人工听审未做，只验证了真实合成音频被连续播放与时长/位置/缓存变化。
 
+
+## 110. 2.1.0-beta.24：审计第二十二轮（2026-12-21）
+- **Item25音频分配子项**：base64ToBytes的compact仅在/\s/.test(base64)为真时replace，否则用原串atob。静态回归test130/tsc通过；未做真实音频音质/内存峰值测验。ScriptProcessor、atob二进制字符串+逐字节填充仍保留。
+- **磁盘**：安全删除校验过绝对路径`D:\projects\jingjing_academy\src-tauri\target\debug`可再生缓存37.7GB，释放后约39.82GB；这是构建维护非功能修复。最终/Pad/APK见§110.1。
+
+### 110.1 beta.24 Android实装与鲸鱼回归
+- `release/鲸鲸大学堂_2.1.0-beta.24_arm64.apk`：56,510,414字节，SHA-256 `7fc48b00d8c464cdcb910ce807090b648d7ec571ac781cfd1caea6ebc36f950a`，apksigner、ZIP CRC通过；覆盖安装407a2949成功，versionName2.1.0-beta.24/versionCode2102400，PID10823保留数据。
+- 生产包重开旧§8.3主线3D Step：`.tmp/beta24-pad-3d-step.png`球面、公式标签、球面右侧鲸鱼娘及“指重点”正常可见。未做真实音频播放/内存峰值基准；仅静态回归+3D视觉验证。
+- 自动测试：前端130/130、tsc/build通过；本轮Rust业务未改，沿用beta.10全工作区224 passed /0 failed /2 ignored、0 warning。其余五平台未重打；Item25仍partial，goal active。
 
 ## 109. 2.1.0-beta.23：审计第二十一轮（2026-12-21）
 - **Item23滚轮混合节拍子项**：删除MathBoard3DCanvas onWheel里同步applyOverride(nextView)，只写pendingZoom并预约rAF；rAF内每帧一次applyOverride，与beta.20的260ms静默commit配合。静态回归test129/tsc通过。

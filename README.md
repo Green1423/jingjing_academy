@@ -1,6 +1,11 @@
-# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.23
+# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.24
 
 AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel + Material Design 3。支持笔记本/资料精读、自由画布、思维导图、数学画板（2D JSXGraph + 3D SVG）、Slide 分镜、闪卡、Step 单步讲解与小鲸鱼助教语音。
+
+## 2.1.0-beta.24：审计第二十二轮——紧凑base64不再整段replace复制；清理可再生主机debug缓存（2026-12-21）
+
+- **紧凑音频payload少一次整串分配**：base64ToBytes先检测是否含空白，仅确有空白时replace(/\s+/g,'')；常见缓存/TTS紧凑base64直接atob，不再为原样归一化复制整段字符串。仍保留二进制字符串与逐字节Uint8Array写入，不宣称零拷贝；未做内存基准。
+- **验证与交付**：前端**130/130**、tsc/build通过；Rust全工作区**224 passed / 0 failed / 2 ignored**、0 warning（本轮Rust未改，沿用beta.10全量复验）。Android beta.24最终APK（56,510,414字节，versionCode2102400）SHA-256 `7fc48b00d8c464cdcb910ce807090b648d7ec571ac781cfd1caea6ebc36f950a` 已覆盖安装Pad407a2949（PID10823，保留数据），签名与CRC通过；生产包重开§8.3 3D Step，`.tmp/beta24-pad-3d-step.png`球面/公式标签/鲸鱼与“指重点”正常。未做真实音频内存/音质基准。**构建磁盘维护**：多次Android打包后D盘余量紧张，经确认仅删除gitignored且可再生的`src-tauri/target/debug`（37.7GB主机debug缓存，含先前已清incremental）；D盘可用从约2.1GB恢复约39.82GB。未删除用户数据/最终APK/源码；后续host Rust测试会重新编译debug缓存。详见[HANDOVER §110](./HANDOVER.md)。
 
 ## 2.1.0-beta.23：审计第二十一轮——3D滚轮不再同步逐事件渲染，仅由rAF合并预览（2026-12-21）
 

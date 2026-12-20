@@ -5,6 +5,12 @@ import { normalizeScalarNotation } from '../src/utils/mathboard/scalarExpr.ts';
 
 const read = (relative: string) => fs.readFileSync(new URL(`../${relative}`, import.meta.url), 'utf8');
 
+test('audit round 22: compact cached base64 is decoded without replacing the whole clip string', () => {
+  const audio = read('src/utils/audio.ts');
+  assert.match(audio, /const compact = \/\\s\/\.test\(base64\) \? base64\.replace\(\/\\s\+\/g, ''\) : base64;/);
+  assert.match(audio, /const binary = atob\(compact\);/);
+});
+
 test('audit round 21: repeated wheel events wait for the animation frame instead of synchronously rendering', () => {
   const canvas = read('src/components/mathboard3d/MathBoard3DCanvas.tsx');
   const start = canvas.indexOf('const onWheel = (event: WheelEvent) => {');
