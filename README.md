@@ -9,16 +9,16 @@ AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel
 - **公式与围栏**：双端公式门控先线性遮蔽Markdown围栏（含引用块、任意反引号/波浪线长度）与精确长度行内代码，再扫描真实公式；过滤`$10 到 $20`/`$10/$20`/`$10-$20`等货币，保留`$5$`/`$10^2$`/`$5 and $x$`，不把未闭合开符二次扫尾；读稿输出剥离可变长最外层围栏并按长度收紧生成预算。`markdownFences`无分配统计UTF-8、缓存关闭正则、支持引用块内围栏。
 - **权限辅助**：基线已覆盖审计列举的`env rm`/`cmd /c del`/PowerShell别名/`from os import`等；beta.1再补组合shell参数（`bash -lc`）、引号可执行名、`.exe`后缀、Python空白/续行与常见模块/函数别名，仍只是审批启发式，绝非OS沙箱。
 - **性能/体验**：8姿态图转WebP（727KB→137KB，保留PNG供旧Slide兼容）；会话与错题卡沿用`content-visibility`长列表延迟布局；`NotebookHubView`按需加载。主入口约1196KB→1167KB。未做高风险ECharts/mathjs/world全量拆分、PDF二进制IPC或undo重构。
-- **Step追问分支只硬隔离自己的问答**：追问分支显示层只白名单`sendPrompt`为该分支追加的`Step N.1`归属标记消息（用户气泡/流式助手/落盘替换），不再靠父会话消息id差集；继承消息即使被旧版复制并重新编号、即使父消息列表缺失也会被丢弃。模型私有fork保持完整，父会话/原始记录不修改；教学支线等非Step会话不受影响。
+- **Step模式只显示当前Step追问分支自己的问答**：复核截图发现当时没有已选分支（只有「新分支」、占位为「创建…追问分支」），实际是教学支线课堂本身处于Step模式，被旧条件当作普通课堂而显示了整段讲课。现在只要处于Step模式：主线或教学支线课堂一律显示空态，不显示课堂messages；只有真正进入Step追问分支才显示该分支带`Step N.1`归属标记的自有问答。教学支线退出Step模式仍是正常课堂，模型私有fork/父会话原数据不改。
 - **数学画板AI绘图标签自动避重叠**：无显式`labelOffset`的标签仅作为显示派生偏移，在结构重建/容器尺寸变化后按真实DOM包围盒、屏幕边界、其他标签及点标记避让，优先最近候选；用户手动偏移固定不动，拖动从自动位置起算。纯布局回归2项，前端**88/88**。
 - **数学画板AI改色可用**：`mathboard_upsert`对已有对象支持`{id,color}`样式补丁（保留几何/标签/手动偏移），语义色白名单`primary/secondary/tertiary/error/muted`，`null`清除；schema显式列出color枚举，非法`red/#hex`等被后端`INVALID_MATHBOARD_COLOR`明确拒绝而非假成功。
 - **数学画板参数实时刷新**：侧栏参数值仅改变非结构性`spec`，`setSpec`更新值后显式`board.update()`让JSXGraph重新求值依赖滑块的点/函数/曲线；修复值已变但图上几何滞后的回归。
 - **exam_create_paper同步试题集**：考试命题/批改的`CanvasMutated`不再被“下一步requireStepCommit事务”暂存后随未提交草稿丢弃；成功效果立即发往前端并记录标记，即使本轮未commit_step回滚，也只保留`exam_papers`题库变更，Step草稿/焦点仍回滚。
 - **三层支线主线只读栅栏**：仅当主线→教学支线→该支线的Step追问子分支均存在时触发；主线不能创建/编辑/重命名/删除任何类型文件（Markdown/画布/导图/幻灯片/闪卡/数学画板/Step内容）也不能进入Step、开启自动推进/一键全图或调用`open_teaching_stage`。读写由store草稿变更检测、Note编辑器`readOnly`、Step动作、Rust派发`MAINLINE_THREE_TIER_READ_ONLY`多层拒绝；管理元数据、读取、出卷及在教学支线/Step分支正常操作不受影响；两层结构不触发。
 - **分级返回**：删除顶部显式「返回主线」按钮；分支中左上角原生返回箭头/面包屑按父会话逐级返回：Step追问→所属教学支线→主线大厅，主线再←返回笔记本入口。支线被禁自动推进提示也改为返回上一级；主线→Step两层同样回其直接主线，不跨级。
-- 验证：前端**96/96**、TypeScript/build通过；Rust workspace测试**212 passed/0 failed/2 ignored**、check0warning；真实Edge无头引擎实测参数从1→2时依赖点`(2,1)→(4,2)`，密集标签包围盒0重叠。版本`2.1.0-beta.1` / Android versionCode `2100100`。
+- 验证：前端**97/97**、TypeScript/build通过；Rust workspace测试**212 passed/0 failed/2 ignored**、check0warning；真实Edge无头引擎实测参数从1→2时依赖点`(2,1)→(4,2)`，密集标签包围盒0重叠。版本`2.1.0-beta.1` / Android versionCode `2100100`。
 
-- **交付**：六个最终平台包已重新构建并写入`release/SHA256SUMS-2.1.0-beta.1.txt`（大小/哈希/实装证据见[HANDOVER §87.12](./HANDOVER.md)）。Windows x64/ARM64便携ZIP、Linux x64 DEB/RPM、Linux ARM64 DEB、Android ARM64 APK。Android最终包已在Pad 407a2949覆盖安装Success并启动；仅Android实装，其他五包为构建/格式/完整性与哈希校验。
+- **交付**：六个最终平台包已重新构建并写入`release/SHA256SUMS-2.1.0-beta.1.txt`（大小/哈希/实装证据见[HANDOVER §87.12](./HANDOVER.md)）。Windows x64/ARM64便携ZIP、Linux x64 DEB/RPM、Linux ARM64 DEB、Android ARM64 APK。本轮最终重打包已完成构建、CRC、签名/版本与哈希校验；Pad 407a2949在复审时已断开，故含最新课堂门控的最终APK尚未重新实装，需连接设备后覆盖安装。上一构建曾成功实装Pad，但该构建不包含本轮最终课堂门控，不以其安装记录替代最终验收。
 
 ## 2.1.0-alpha.5：最后一步开启自动语音＋自动播放时正常朗读（2026-12-20）
 

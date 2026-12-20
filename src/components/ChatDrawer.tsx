@@ -22,8 +22,8 @@ import { StepBranchSwitcher } from '@/components/StepBranchSwitcher';
 import { TeachingBranchLinks } from '@/components/TeachingBranchLinks';
 import {
   isStepBranchSession,
-  isTeachingBranchSession,
   sessionBranchParentId,
+  stepFollowupSurfaceIsEmpty,
   withoutInheritedStepBranchMessages,
 } from '@/utils/sessionBranches';
 import type { ChatDrawerItem, ComposerAttachment } from '@/types/models';
@@ -66,8 +66,7 @@ export const ChatDrawer: React.FC = () => {
     ? sessionBranchParentId(activeSession)
     : null;
   const isStepFollowupMode = stepMode && activeStepIndex > 0;
-  const branchPickerEmpty =
-    isStepFollowupMode && activeBranchParent === null && !isTeachingBranchSession(activeSession);
+  const branchPickerEmpty = stepFollowupSurfaceIsEmpty(activeSession, isStepFollowupMode);
   const branchParentMessages = (doc.sessions ?? []).find(
     (session) => session.id === activeBranchParent,
   )?.messages;

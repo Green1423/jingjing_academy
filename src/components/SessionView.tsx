@@ -38,8 +38,8 @@ import { timelineToolRowIds } from '@/utils/messageTimeline';
 import type { ChatDrawerItem, ComposerAttachment, StageKind } from '@/types/models';
 import {
   isStepBranchSession,
-  isTeachingBranchSession,
   sessionBranchParentId,
+  stepFollowupSurfaceIsEmpty,
   withoutInheritedStepBranchMessages,
 } from '@/utils/sessionBranches';
 import { isStageFileKind } from '@/utils/stageFiles';
@@ -132,8 +132,7 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind; hall?: boolean }> = 
   // Inside the mainline hall this column is always the mainline dialogue:
   // even if a Step was previously open, the hall composer talks to the mainline.
   const isStepFollowupMode = !hall && stepMode && activeStepIndex > 0;
-  const branchPickerEmpty =
-    isStepFollowupMode && activeBranchParent === null && !isTeachingBranchSession(activeSession);
+  const branchPickerEmpty = stepFollowupSurfaceIsEmpty(activeSession, isStepFollowupMode);
   const branchParentMessages = (doc.sessions ?? []).find(
     (session) => session.id === activeBranchParent,
   )?.messages;

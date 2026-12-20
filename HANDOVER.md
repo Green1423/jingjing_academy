@@ -91,24 +91,28 @@
 - `dispatch_mathboard.rs`新增`MATHBOARD_COLORS`与`normalize_object_color`。整对象仍须id+kind及完整几何，颜色须规范枚举或null清默认，否则在写doc前返回`INVALID_MATHBOARD_COLOR`；增量支持已有id的`{id,color}`补丁，从现存对象克隆后仅改color并走同一全对象upsert（保留x/y/kind/label/labelOffset/构造引用等）。replace:true仍是全量对象列表，不接受无kind补丁。新增Rust回归`ai_can_edit_and_clear_semantic_object_colors_without_losing_geometry`覆盖补丁保几何、null清除、整对象更新、四类非法值原子拒绝、未知id/replace缺kind、schema枚举；`kernel-tools`该测试1 passed。前端94/94此前通过。
 
 ### 87.11 分级返回、删除返回主线按钮
-- 用户要求分级返回并删除返回主线按钮。`TopBar.tsx`移除独立`teaching-branch-back`「返回主线」胶囊，不再按标签写死主线；左上返回箭头改为`hierarchy-back`：存在`sessions`直接父（`branchParent`）时`openSession(branchParent.id,{preserveChrome:true})`，Step追问回到所属teaching-task，教学支线回到其主线，主线无父仍`openNotebookHub()`。箭头旁面包屑显示直接父标题，title“返回上一级”；没有跳级按钮。`stepGenerationGate.ts`提示改为“使用左上角返回上一级”。新增`tests/hierarchyBackNavigation.test.mts`断言单级父导航、父标题、两处旧文案/按钮移除。前端**96/96**、tsc通过。未做Pad点击验收。
+- 用户要求分级返回并删除返回主线按钮。`TopBar.tsx`移除独立`teaching-branch-back`「返回主线」胶囊，不再按标签写死主线；左上返回箭头改为`hierarchy-back`：存在`sessions`直接父（`branchParent`）时`openSession(branchParent.id,{preserveChrome:true})`，Step追问回到所属teaching-task，教学支线回到其主线，主线无父仍`openNotebookHub()`。箭头旁面包屑显示直接父标题，title“返回上一级”；没有跳级按钮。`stepGenerationGate.ts`提示改为“使用左上角返回上一级”。新增`tests/hierarchyBackNavigation.test.mts`断言单级父导航、父标题、两处旧文案/按钮移除。前端**97/97**、tsc通过。未做Pad点击验收。
+
+### 87.13 再审：Step模式漏掉的是“教学支线课堂”而非已选追问分支
+- 用户反馈仍未解决后重新对照截图：抽屉下方占位是「输入问题，创建 Step 1 追问分支…」，分支切换器只有「+ 新分支」而无已选分支chip；说明`activeSession`不是Step追问子分支，而是某条`teaching-task`教学支线仍处于`stepMode`。原`branchPickerEmpty = isStepFollowupMode && activeBranchParent === null && !isTeachingBranchSession(activeSession)`为了保留教学支线的正常课堂能力，错误地让它在Step模式也回退显示整个课堂messages，用户看到的就是该课堂刚生成的完整Step讲解（含commit_step/口播），不是新分支自己的追问。只按branchLabel过滤已选Step分支的上一轮改动覆盖不到这条路径。
+- 修复：新增纯`sessionBranches.ts::stepFollowupSurfaceIsEmpty(session,inStepMode)` = `inStepMode && !isStepBranchSession(session)`；`ChatDrawer`与`SessionView`的`branchPickerEmpty`统一使用它（SessionView的hall模式仍不计Step模式）。因此主线Step无分支、teaching-task分支Step无追问时都显示“当前只看追问分支”的空态，不渲染课堂messages；点已有追问分支/发送新建后`activeSession`为真正Step分支，只显示其带`Step N.1`归属标记的自有用户/助手问答。退出Step后教学支线恢复普通课堂对话，未修改持久化父/课堂消息或模型私有fork。
+- `tests/followupBranches.test.mts`新增纯策略回归：主线Step隐藏、teaching-task Step隐藏、真正Step追问显示、teaching-task非Step保持普通课堂；连同归属硬隔离测试，最终前端**97/97**、tsc通过。本轮改造初版误判为“已选分支复制了旧消息”，经截图状态复核纠偏；上一轮id过滤和本轮课堂门控缺一不可。
 
 ### 87.12 最终六平台产物、安装与验证
-版本 **2.1.0-beta.1** / Android versionCode **2100100**；统一SHA-256清单`release/SHA256SUMS-2.1.0-beta.1.txt`（UTF-8无BOM、LF、六行lowercase）。
+版本 **2.1.0-beta.1** / Android versionCode **2100100**；统一SHA-256清单`release/SHA256SUMS-2.1.0-beta.1.txt`（UTF-8无BOM、LF、六行lowercase）。以下为**含87.13课堂门控修正**的最终重打包值（2026-12-20 18:50–18:54）。
 
 | 平台 | 最终包 | 字节 | SHA-256 |
 |---|---|---:|---|
-| Windows x64 portable | 鲸鲸大学堂_2.1.0-beta.1_x64_portable.zip | 14533476 | 4b6d34f760056d1d8b30b77dd9fb8f105f56341b3328cf6b63f00d79c37041c5 |
-| Windows ARM64 portable | 鲸鲸大学堂_2.1.0-beta.1_arm64_portable.zip | 13980701 | c8486c75a93b9846af6173266da433e4b0c3f03cce2031146ae28878011a3b55 |
-| Linux x64 DEB | JingjingAcademy_2.1.0-beta.1_amd64.deb | 16351592 | 4eac1884b72223c62671db5a903febbb83e83998693edaf490e2fda66e9284c8 |
-| Linux x64 RPM | JingjingAcademy-2.1.0-beta.1-1.x86_64.rpm | 16357841 | feb741b76908d6df97a673b4eae8c9e3f5443445e837cc2d1a897a6f39f3c6a6 |
-| Linux ARM64 DEB | JingjingAcademy_2.1.0-beta.1_arm64.deb | 15992424 | 66602657c842c946c0f520b4d7708c31a8fca668d1e7e35efd57f7547590b3de |
-| Android ARM64 APK | 鲸鲸大学堂_2.1.0-beta.1_arm64.apk | 56450434 | 00d46f5d2d9364052b321f2e03eb7666b25e490a388db6fe4007463e3eeec360 |
+| Windows x64 portable | 鲸鲸大学堂_2.1.0-beta.1_x64_portable.zip | 14533242 | 6eb51f6b0efa699f03c0a9822069be89249ad8588727c0a4b1a234460ab90e31 |
+| Windows ARM64 portable | 鲸鲸大学堂_2.1.0-beta.1_arm64_portable.zip | 13980855 | c751a281353f565bced2eb63c4e026ef52091aebfb3fcac2dda72f037b49b318 |
+| Linux x64 DEB | JingjingAcademy_2.1.0-beta.1_amd64.deb | 16351172 | 08fc08568469aac44ba3b17355c0022322176c9c6aa928b6830692f1a35c4c89 |
+| Linux x64 RPM | JingjingAcademy-2.1.0-beta.1-1.x86_64.rpm | 16357311 | 6ef7e981e809a666d145348cbb98633160099eb534a5e56fccc943740e608d8e |
+| Linux ARM64 DEB | JingjingAcademy_2.1.0-beta.1_arm64.deb | 15992356 | 547f47f3a9c6b98e2202a92804b2195c2fa74f7e338ae41e039adb434580cbc2 |
+| Android ARM64 APK | 鲸鲸大学堂_2.1.0-beta.1_arm64.apk | 56450434 | 5cda786cd0d74a337c5031bcd06d5694a5ec9bc3428fbccaf852ad9a572521ab |
 
-- 六项均由包含最终分级返回与Step归属硬隔离的源码重新构建；Windows两个ZIP均经`testzip` CRC、PE machine 0x8664/0xaa64检查，内含重命名exe/WebView2Loader.dll/使用说明。Linux三包经`dpkg-deb -f`/`rpm -qp`核对2.1.0-beta.1与amd64/arm64/x86_64，Rust派发新守卫已编入最终二进制。Windows/Linux未做真机安装，仅构建与包/哈希结构校验。
-- Android最终APK CRC 697条通过；`apksigner verify --print-certs`通过，release证书SHA-256 `09609720be96ff6a3a994dc6a7e5c3978d322f3dd293a635feeddd00c1828c75`；`aapt2 dump badging`确认versionName=2.1.0-beta.1/versionCode=2100100；native lib确认含新颜色校验和主线只读标记。Pad序列407a2949最终`adb install -r` Success保留数据、force-stop后重启PID4849存活、versionName/versionCode核对通过。未做最终Pad点击回归/真实模型出图改色录音；用户截图用于定位已修复路径，不冒充该截图来自最终构建。
-- 验证汇总：`pnpm exec tsc --noEmit`通过；`pnpm test` **96/96 pass**；真实Edge无头引擎脚本验证参数1→2时点(2,1)→(4,2)、四密集标签包围盒重叠对数0；`cargo test --workspace --locked` **212 passed / 0 failed / 2 ignored**（联网Edge TTS两项忽略，23个test binaries），0 warning；Rust完整测试在最终两项纯前端修改前执行，Rust树此后未改，最终tsc/96 tests均通过；`git diff --check`通过。编译期Gradle首次遗留锁已清理重跑成功，crate-type最终还原`["rlib"]`。
-
+- 六项均由最终源码重新构建。Windows两ZIP经`testzip` CRC、PE machine 0x8664/0xaa64检查；Linux三包经`dpkg-deb -f`/`rpm -qp`核对2.1.0-beta.1与amd64/arm64/x86_64；Android APK CRC 697条通过、`apksigner verify --print-certs`通过，release证书SHA-256 `09609720be96ff6a3a994dc6a7e5c3978d322f3dd293a635feeddd00c1828c75`，`aapt2 dump badging`确认versionName=2.1.0-beta.1/versionCode=2100100。六项最终哈希均重新逐字节计算并通过清单校验。
+- **安装范围**：17:45旧轮APK曾在Pad407a2949覆盖安装Success并启动；18:41复审时Pad已断开（`adb devices`无设备），因此含87.13最终门控的18:54 APK**尚未实装Pad**，仅完成构建、签名、版本、CRC与哈希验证。Windows/Linux也未实机安装。最终Pad点击验收待设备重新连接；不再把旧包安装记录冒充最终包验收。
+- 验证汇总：`pnpm exec tsc --noEmit`通过；最终`pnpm test` **97/97 pass**；先前真实Edge无头引擎脚本验证参数1→2时点(2,1)→(4,2)、四密集标签包围盒重叠对数0；Rust树自完整测试后未改，`cargo test --workspace --locked` **212 passed / 0 failed / 2 ignored**（联网Edge TTS两项忽略）、0 warning。最终`git diff --check`通过，crate-type最终`["rlib"]`。
 
 ## 86. 2.1.0-alpha.5：最终Step自动朗读与pending收尾（2026-12-20）
 

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { classroomSessionIdOf, stepBranchesFor, withoutInheritedStepBranchMessages } from '../src/utils/sessionBranches.ts';
+import { classroomSessionIdOf, stepBranchesFor, stepFollowupSurfaceIsEmpty, withoutInheritedStepBranchMessages } from '../src/utils/sessionBranches.ts';
 
 const main = { id: 'main', viewState: {} };
 const lesson = {
@@ -75,4 +75,12 @@ test('Step follow-up isolation is fail-closed even when the parent transcript is
   assert.deepEqual(withoutInheritedStepBranchMessages(first as any, inheritedOnly, undefined), []);
   const mixed = [...inheritedOnly, { id: 'own-q', role: 'user', text: '这里为什么等于零？', branchLabel: 'Step 2.1' }];
   assert.deepEqual(withoutInheritedStepBranchMessages(first as any, mixed, null).map((m: any) => m.id), ['own-q']);
+});
+
+test('Step mode hides both mainline and teaching-task classroom transcripts until a real follow-up is active', () => {
+  assert.equal(stepFollowupSurfaceIsEmpty(main as any, true), true);
+  assert.equal(stepFollowupSurfaceIsEmpty(lesson as any, true), true, 'teaching-task is still a classroom in Step mode');
+  assert.equal(stepFollowupSurfaceIsEmpty(first as any, true), false, 'only the active Step follow-up shows its own Q&A');
+  assert.equal(stepFollowupSurfaceIsEmpty(lesson as any, false), false, 'teaching-task remains a normal classroom outside Step mode');
+  assert.equal(stepFollowupSurfaceIsEmpty(main as any, false), false);
 });

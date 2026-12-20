@@ -44,6 +44,20 @@ export function isTeachingBranchSession(
   return sessionBranchKind(session) === 'teaching-task';
 }
 
+/**
+ * Step mode is a follow-up surface, not a second copy of the classroom chat.
+ * Both mainline and delegated teaching-task lessons are classrooms; until a
+ * Step follow-up fork is actually active, their lesson transcript must not be
+ * rendered in the Step drawer/inline chat. (A teaching-task outside Step mode
+ * remains a normal classroom conversation.)
+ */
+export function stepFollowupSurfaceIsEmpty(
+  session: Pick<StudySession, 'viewState'> | null | undefined,
+  inStepMode: boolean,
+): boolean {
+  return inStepMode && !isStepBranchSession(session);
+}
+
 /** Whether a teaching branch has produced any real, readable learning artifact. */
 export function hasProducedTeachingWork(
   stageData: Pick<
