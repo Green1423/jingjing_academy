@@ -1,6 +1,6 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：**2.1.0-beta.6**（Android versionCode 2100600；最新 §92：审计第四轮Provider凭证/URL与持久化删除边界；§91：审计第三轮LLM协议/错误体/技能加载一致性）
+> 当前版本：**2.1.0-beta.7**（Android versionCode 2100700；最新 §93：审计第五轮mathjs主包拆分与生产构建实测；§92：审计第四轮Provider凭证/URL与持久化删除边界）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
@@ -42,6 +42,16 @@
 
 - 产物核验：Windows x64/ARM64 `鲸鲸大学堂.exe` ProductVersion 均 `2.0.0-rc2`，Python `zipfile.testzip()` 通过；Linux amd64/arm64 DEB `dpkg-deb -f` Version/Architecture 正确，RPM `Version: 2.0.0~rc2`；Android `aapt2` `versionName=2.0.0-rc2` / `versionCode=2002002` / arm64-v8a，最终 APK 的 `.so` 含 DoH 回退实现。最终无调试 rc2 APK 已覆盖安装 Pad 407a2949 并冷启动，MainActivity 源码 `WebView/Debugging` 命中 0，WebView 调试 socket=0，Gboard 默认。真实音频播放测试在同源码临时调试包上进行，随后重新安装最终无调试包；最终包未重复人工点击播放（同一 .so 实现已实测）。Windows/Linux 仅构建+元数据/完整性校验，未实机启动。人工听审未做，只验证了真实合成音频被连续播放与时长/位置/缓存变化。
 
+
+## 93. 2.1.0-beta.7：审计第五轮（2026-12-21）
+- **Item20子项**：`vite.config.ts`新增build.rollupOptions.output.manualChunks(id)，规范化模块路径后匹配真实node_modules/.pnpm路径中的mathjs、typed-function、fraction.js、complex.js、decimal.js、seedrandom、tiny-emitter，输出独立`vendor-mathjs`。没有把其他UI/舞台库粗暴打入同一vendor，也未改变表达式求值。
+- **实测**：pnpm build通过；beta.6 index-Cvy2_93z.js 1,864,360字节 -> beta.7 index-p5521fNY.js 1,188,140字节，降676,220字节约36.3%；vendor-mathjs-BzcRkQRS.js 669,571字节。主入口gzip358.97KB，较先前555.01KB降196KB。新增frontend静态测试保护该规则。
+- **范围**：这只解决mathjs混入入口块；其他大懒加载块、全树流式重渲染/重复selector等性能项未标完成。最终测试/Pad见§93.1。
+
+### 93.1 beta.7 Android实装与生产包回归
+- `release/鲸鲸大学堂_2.1.0-beta.7_arm64.apk`：56,510,410字节，SHA-256 `5c1e2de447c1868831a893efea1e4b12d3e8d6a5b84e255f3ee91463bc807c98`，apksigner通过、ZIP CRC无坏项；覆盖安装407a2949成功，versionName2.1.0-beta.7/versionCode2100700，PID14476保留数据。
+- 实机打开旧§8.3主线3D数学Step：数学球面、表达式标签和球面右侧鲸鱼娘/“指重点”正常可见（`.tmp/beta7-pad-3d-step.png`）。这是Android release生产构建，拆分后的vendor-mathjs与实际3D渲染端到端加载成功。期间未改任何鲸鱼源文件，第三次实装确认可见。
+- 最终测试：前端114/114、tsc/build通过；host Rust工作区224 passed /0 failed /2 ignored、0 warning。首次beta.7 host复验因D盘0字节链接报No space left on device；确认后仅删除已gitignore的可再生`src-tauri/target/debug/incremental`（约19GB，绝对路径校验），重跑全过，未删除源码或用户数据。其余五平台未重打；完整三路合并、compaction/取消/渲染性能等其他审计仍待后续，goal active。
 
 ## 92. 2.1.0-beta.6：审计第四轮（2026-12-21）
 - **Item31 provider子项**：`validate_custom_base_url`校验Url::parse、http/https+host，禁止用户名密码、query、fragment；upsert使用该规范化值。delete_custom_provider先try_clear_api_key，失败返回错误保留配置；opencode-go只发Bearer，custom Anthropic只x-api-key，custom OpenAI兼容只Bearer，移除双认证头。新增URL正反例Rust单测；kernel-auth23通过。

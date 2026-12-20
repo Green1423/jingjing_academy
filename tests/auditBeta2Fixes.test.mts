@@ -63,3 +63,11 @@ test('audit round 3: both LLM SSE readers reject premature EOF and non-2xx bodie
   assert.match(body, /MAX_ERROR_BODY_BYTES: usize = 64 \* 1024/);
   assert.match(body, /if bytes\.len\(\) >= max/);
 });
+
+test('audit round 5: mathjs numeric dependency graph is split from the main bundle', () => {
+  const vite = read('vite.config.ts');
+  assert.match(vite, /manualChunks\(id\)/);
+  assert.match(vite, /mathjs\|typed-function\|fraction\\\.js\|complex\\\.js\|decimal\\\.js\|seedrandom\|tiny-emitter/);
+  assert.match(vite, /return 'vendor-mathjs'/);
+  assert.match(vite, /\/node_modules\//);
+});

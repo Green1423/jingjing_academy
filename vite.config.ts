@@ -13,6 +13,25 @@ export default defineConfig({
     },
   },
   clearScreen: false,
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          // Keep the parser/evaluator dependency graph out of the main entry
+          // chunk. mathjs and its numeric helper packages are only needed by
+          // math-board expression editors, not by the shell/home/chat path.
+          const normalized = id.replace(/\\/g, '/');
+          if (
+            normalized.includes('/node_modules/')
+            && /\/node_modules\/(?:\.pnpm\/[^/]+\/node_modules\/)?(?:mathjs|typed-function|fraction\.js|complex\.js|decimal\.js|seedrandom|tiny-emitter)\//.test(normalized)
+          ) {
+            return 'vendor-mathjs';
+          }
+          return undefined;
+        },
+      },
+    },
+  },
   server: {
     port: 1420,
     strictPort: true,

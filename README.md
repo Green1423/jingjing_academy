@@ -1,6 +1,12 @@
-# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.6
+# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.7
 
 AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel + Material Design 3。支持笔记本/资料精读、自由画布、思维导图、数学画板（2D JSXGraph + 3D SVG）、Slide 分镜、闪卡、Step 单步讲解与小鲸鱼助教语音。
+
+## 2.1.0-beta.7：审计第五轮——mathjs从主包拆出（2026-12-21）
+
+- **main bundle减重**：Vite `build.rollupOptions.output.manualChunks`将mathjs及其数值助手依赖（typed-function/fraction.js/complex.js/decimal.js/seedrandom/tiny-emitter）归到独立`vendor-mathjs`缓存块，不再混入主入口。
+- **构建实测**：beta.6主入口`index-Cvy2_93z.js` 1,864,360字节；beta.7主入口`index-p5521fNY.js` 1,188,140字节（约-36%），`vendor-mathjs-BzcRkQRS.js` 669,571字节独立。新增静态回归保护manualChunks规则；其他懒加载大块（engine/echarts/pdfEngine等）不动，不改变数学表达式语义。
+- **验证与交付**：前端**114/114**、tsc/build通过；Rust全工作区**224 passed / 0 failed / 2 ignored**、0 warning（本轮Rust业务代码未改，仍随版本同步复验）。Android beta.7最终APK（56,510,410字节，versionCode2100700）SHA-256 `5c1e2de447c1868831a893efea1e4b12d3e8d6a5b84e255f3ee91463bc807c98` 已覆盖安装Pad407a2949（PID14476，保留数据），签名与CRC通过；生产包打开§8.3 3D Step，球面/函数标签/鲸鱼仍正确显示（`.tmp/beta7-pad-3d-step.png`），证明拆分后vendor-mathjs可被加载且不影响3D数学渲染。本轮不关闭其他剩余审计，其他五平台待最终统一重打。
 
 ## 2.1.0-beta.6：审计第四轮——供应商凭证/URL与持久化边界（2026-12-21）
 
