@@ -66,6 +66,11 @@
 - 统一 `persist_vault_snapshot`（spawn_blocking+错误）与 `persist_vault_background`（save_gate串行+日志）；原11处 `let _ = self.vault.save_notebook` 已0（documents迁移、materials导入/上传改Result错误透传、pin、sessions turn messages/doc/concierge全部await后台路径）。set_document继续持有save_gate→document写锁→spawn写盘原子内存替换；materials用户写盘遵同一锁顺序。
 - 全量测试：`pnpm test` **64 pass/0 fail**（新增 narrationAutoPlay 8例、contrast1例；旧M3 tests扩为3）；Rust workspace `cargo +stable-x86_64-pc-windows-gnu test --workspace --locked` **200 passed/0 failed/2 ignored/0 warnings**。
 
+### 75.5 最终代码的 React 控制器端到端回归（设备断连后的补充验收）
+- 由于最终 clean APK 无法装入已断连 Pad，在本地 Vite + Edge 真实 React 渲染环境中加载最终 `StepAutoController` 与真实 Zustand speech store，仅用可控异步 speechSynthesis mock 替代系统发声；使用 2 个真实 Step 快照、首步 5 个独立显示/TTS 分段，与 rc3 相同的“朗读中开启自动播放”操作。脚本 `.tmp/feedback-rc4-autoplay.mjs`（ignored测试工具，证据 `.tmp/feedback-rc4-autoplay.out`）。
+- 结果 **ALL_RC4_CONTROLLER_INTEGRATION_CHECKS_PASS**：① 首段发声后设置 `autoAdvanceStep=true` 并等180ms，spoken仍=1、cancels仍=1、pending仍是原utterance、activeStepIndex=1；② 每段仅在模拟 `ended` 后推进到下一段，5/5段结束前及结束后立查均 activeStepIndex=1；③ 完成记录 outcome=completed，spoken/cancels/finished均精确=5；④ 等700ms仍在Step1（呼吸期内），完成约 **1267ms** 后 activeStepIndex=2，并恰好启动第2步的新朗读（不同讲稿文本），无重复首步朗读。该测试覆盖了 Pad 受控实验未及的后半程真实状态机 + 计时器 + jumpToStep。
+- 边界：这是真实最终前端代码 / React effect / store 的浏览器集成，不是最终 APK 在 Pad 上真实音频+原生 WebView 的复测；最终真机完整收尾仍待设备重连安装 clean APK。`pnpm test` 64项保持通过，Rust200/2 ignored保持通过。
+
 ### 75.4 产物与状态
 - 最终 clean APK：`release/鲸鲸大学堂_2.0.0-rc4_arm64.apk` **56,133,858 B**，SHA-256 `2e03218802a69f9c48dd7852692174c17ab8269472f57bc3d35706f612821c31`；`aapt2` versionName2.0.0-rc4/versionCode2002004/arm64-v8a；MainActivity源码仅BuildConfig.DEBUG开调试；crate-type已还原rlib；manifest `release/SHA256SUMS-2.0.0-rc4.txt`。
 - **交付注意**：Pad当前断开前安装的是 rc4 诊断包（临时 `BuildConfig.DEBUG || true`，release签名，WebView调试开放）。最终clean APK已生成在release，但尚未替换Pad诊断包；设备重新连接后应先 `adb install -r release/鲸鲸大学堂_2.0.0-rc4_arm64.apk` 并复核 debug socket=0。此前 rc3 Android APK被早期诊断构建同名覆盖后已移出release，rc3 manifest移除；上一响应rc3链接不再有效。其余平台rc2不变；本批只重打Android rc4。
