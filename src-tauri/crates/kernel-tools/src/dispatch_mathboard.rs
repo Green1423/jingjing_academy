@@ -91,6 +91,18 @@ fn number_field(object: &Map<String, Value>, key: &str) -> Option<f64> {
         .filter(|value| value.is_finite())
 }
 
+fn positive_radius_expression(object: &Map<String, Value>) -> bool {
+    match object.get("radius") {
+        Some(Value::Number(number)) => number.as_f64().is_some_and(|value| value.is_finite() && value > 0.0),
+        Some(Value::String(text)) => {
+            let trimmed = text.trim();
+            if trimmed.is_empty() { return false; }
+            trimmed.parse::<f64>().map(|value| value.is_finite() && value > 0.0).unwrap_or(true)
+        }
+        _ => false,
+    }
+}
+
 pub(super) fn slider_name_is_valid(name: &str) -> bool {
     let mut chars = name.chars();
     let Some(first) = chars.next() else { return false };
@@ -101,7 +113,7 @@ pub(super) fn slider_name_is_valid(name: &str) -> bool {
     }
     !matches!(
         name,
-        "x" | "y" | "e" | "pi" | "tau" | "phi" | "i" | "Infinity" | "NaN" | "true" | "false"
+        "x" | "y" | "z" | "e" | "pi" | "tau" | "phi" | "i" | "Infinity" | "NaN" | "true" | "false"
             | "null" | "undefined" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "atan2"
             | "sinh" | "cosh" | "tanh" | "asinh" | "acosh" | "atanh" | "sqrt" | "cbrt" | "abs"
             | "log" | "log2" | "log10" | "exp" | "floor" | "ceil" | "round" | "min" | "max"
@@ -160,11 +172,13 @@ fn valid_line_construct(object: &Map<String, Value>) -> bool {
 pub(super) fn validate_mathboard_shape(id: &str, kind: &str, object: &Map<String, Value>) -> Result<(), ToolError> {
     let ok = match kind {
         "point" => valid_point_construct(object) || (expression_field(object, "x") && expression_field(object, "y")),
-        "segment" | "ray" | "vector" => nonempty_field(object, "from") && nonempty_field(object, "to"),
+        "segment" | "ray" | "vector" => nonempty_field(object, "from") && nonempty_field(object, "to")
+            && object.get("from").and_then(Value::as_str).map(str::trim)
+                != object.get("to").and_then(Value::as_str).map(str::trim),
         "line" => valid_line_construct(object) || (nonempty_field(object, "from") && nonempty_field(object, "to")),
         "circle" => {
             nonempty_field(object, "center")
-                && (nonempty_field(object, "through") || expression_field(object, "radius"))
+                && (nonempty_field(object, "through") || positive_radius_expression(object))
         }
         "polygon" => object
             .get("vertices")
@@ -174,6 +188,7 @@ pub(super) fn validate_mathboard_shape(id: &str, kind: &str, object: &Map<String
                     && vertices
                         .iter()
                         .all(|vertex| vertex.as_str().is_some_and(|value| !value.trim().is_empty()))
+                    && vertices.iter().filter_map(Value::as_str).collect::<HashSet<_>>().len() == vertices.len()
             }),
         "function" => nonempty_field(object, "expr"),
         "slider" => {
@@ -278,6 +293,18 @@ pub(super) fn validate_mathboard_references(
             if let Some(construct) = object.get("construct").and_then(Value::as_object) {
                 match construct.get("type").and_then(Value::as_str) {
                     Some("midpoint") => for field in ["a", "b"] { check_ref_kind(id, kind, construct, field, point, available)?; },
+                    Some("intersection") => {
+                        for field in ["a", "b"] {
+                            check_ref_kind(id, kind, construct, field, &["line", "segment", "ray", "circle", "function"], available)?;
+                        }
+                        if construct.get("a").and_then(Value::as_str).map(str::trim)
+                            == construct.get("b").and_then(Value::as_str).map(str::trim)
+                        {
+                            return Err(ToolError::InvalidArgs(format!(
+                                "INVALID_MATHBOARD_OBJECT: intersection `{id}` 的 a、b 不能是同一对象；整批未写入。"
+                            )));
+                        }
+                    }
                     Some("perpendicularFoot") => {
                         check_ref_kind(id, kind, construct, "point", point, available)?;
                         check_ref_kind(id, kind, construct, "line", &["line", "segment", "ray"], available)?;
@@ -575,12 +602,16 @@ pub(super) async fn mathboard_upsert(
     if let Some(id) = file_id {
         return super::dispatch_mathboard3d::upsert_2d_archived(&id, args, ctx).await;
     }
-    if super::dispatch_mathboard3d::active_session_is_canvas(&*ctx.document.read().await) {
+    // One write lock covers guard checks, existing-state snapshot and mutation.
+    // Taking separate read locks here previously left a TOCTOU window against
+    // concurrent 3D/dimension edits.
+    let mut doc = ctx.document.write().await;
+    if super::dispatch_mathboard3d::active_session_is_canvas(&doc) {
         return Err(ToolError::InvalidArgs(
             "MATHBOARD_BACKGROUND_FILE_REQUIRED: 当前在 Canvas 舞台，不能在未指定 fileId 时改写活动数学画板。先 mathboard_create_file 创建后台文件，再带返回的 fileId 调用 mathboard_upsert。".into(),
         ));
     }
-    if ctx.document.read().await.math_board.as_ref().and_then(|b| b.get("mode")).and_then(Value::as_str) == Some("3d") {
+    if doc.math_board.as_ref().and_then(|b| b.get("mode")).and_then(Value::as_str) == Some("3d") {
         return Err(ToolError::InvalidArgs(
             "MATHBOARD_DIMENSION_MISMATCH: 当前活动数学画板正显示 3D。请改用 mathboard3d_read / mathboard3d_upsert / mathboard3d_remove，或先 mathboard_set_dimension(mode=\"2d\") 回到平面画板再编辑。".into(),
         ));
@@ -588,15 +619,13 @@ pub(super) async fn mathboard_upsert(
 
     // Validate every object before touching the document so a bad element can never
     // leave a half-applied board behind.
-    let existing_objects: Vec<Value> = {
-        let doc = ctx.document.read().await;
-        doc.math_board
-            .as_ref()
-            .and_then(|board| board.get("objects"))
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default()
-    };
+    let existing_objects: Vec<Value> = doc
+        .math_board
+        .as_ref()
+        .and_then(|board| board.get("objects"))
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
     let mut incoming: Vec<Value> = Vec::with_capacity(incoming_raw.len());
     let mut seen_ids: HashSet<String> = HashSet::new();
     for (idx, raw) in incoming_raw.iter().enumerate() {
@@ -615,6 +644,11 @@ pub(super) async fn mathboard_upsert(
                 "`objects[{idx}]` 缺少非空字符串 `id`"
             )));
         };
+        if !seen_ids.insert(id.to_string()) {
+            return Err(ToolError::InvalidArgs(format!(
+                "`objects` 中 id `{id}` 重复出现；同一批里每个 id 只能出现一次"
+            )));
+        }
         // Color-only patch is the convenient path for "make this red": it keeps
         // all geometry/label fields and updates just the existing object's style.
         // Any other partial edit still has to provide the complete object.
@@ -656,11 +690,6 @@ pub(super) async fn mathboard_upsert(
             return Err(ToolError::InvalidArgs(format!(
                 "对象 `{id}` 的 kind `{kind}` 不受支持；可用 kind：{}",
                 MATHBOARD_OBJECT_KINDS.join(" / ")
-            )));
-        }
-        if !seen_ids.insert(id.to_string()) {
-            return Err(ToolError::InvalidArgs(format!(
-                "`objects` 中 id `{id}` 重复出现；同一批里每个 id 只能出现一次"
             )));
         }
         // Keep unknown fields, only normalize the id/kind whitespace.
@@ -709,7 +738,16 @@ pub(super) async fn mathboard_upsert(
         validate_mathboard_shape(id, kind, map)?;
         validate_mathboard_references(id, kind, map, &available)?;
     }
-    let mut doc = ctx.document.write().await;
+    if !replace {
+        for existing in &existing_objects {
+            let Some(id) = existing.get("id").and_then(Value::as_str) else { continue };
+            if incoming.iter().any(|item| item.get("id").and_then(Value::as_str) == Some(id)) { continue; }
+            let kind = existing.get("kind").and_then(Value::as_str).unwrap_or_default();
+            let fields = existing.as_object().expect("existing object");
+            validate_mathboard_references(id, kind, fields, &available)?;
+        }
+    }
+    super::dispatch_mathboard3d::validate_unique_slider_names(&existing_objects, &incoming, replace, "slider")?;
     let (content, focus_target_id) = {
         let board = ensure_math_board(&mut doc);
         match args.get("title") {

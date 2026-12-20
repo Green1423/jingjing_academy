@@ -4,7 +4,7 @@ use kernel_auth::{CredentialManager, INFERENCE_ORIGIN_DEFAULT};
 use kernel_net::is_retryable_status;
 use serde_json::{json, Value};
 use std::future::Future;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
 
 /// Hard cap for the direct-GET fallback body (2 MiB) so a hostile/huge page cannot
@@ -131,18 +131,30 @@ async fn send_and_read_text(
         }
     };
     let status = resp.status();
-    let body_text = match resp.text().await {
-        Ok(body_text) => body_text,
-        Err(e) => {
-            let retryable = is_retryable_status(status) || is_transient_reqwest_error(&e);
-            let message = if status.is_success() {
-                format!("{network_label} network error: {e}")
-            } else {
-                format!("{http_label} HTTP {status}: {e}")
-            };
-            return Err(AttemptFailure::new(message, retryable));
+    let mut bytes: Vec<u8> = Vec::new();
+    let mut stream = resp.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk = match chunk {
+            Ok(chunk) => chunk,
+            Err(e) => {
+                let retryable = is_retryable_status(status) || is_transient_reqwest_error(&e);
+                let message = if status.is_success() {
+                    format!("{network_label} network error: {e}")
+                } else {
+                    format!("{http_label} HTTP {status}: {e}")
+                };
+                return Err(AttemptFailure::new(message, retryable));
+            }
+        };
+        if bytes.len() + chunk.len() > MAX_DIRECT_FETCH_BYTES {
+            return Err(AttemptFailure::permanent(format!(
+                "{http_label} response exceeds {} MiB safety limit",
+                MAX_DIRECT_FETCH_BYTES / (1024 * 1024)
+            )));
         }
-    };
+        bytes.extend_from_slice(&chunk);
+    }
+    let body_text = String::from_utf8_lossy(&bytes).into_owned();
     if !status.is_success() {
         return Err(AttemptFailure::new(
             format!("{http_label} HTTP {status}: {body_text}"),
@@ -155,6 +167,7 @@ async fn send_and_read_text(
 fn is_blocked_fetch_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
+            let octets = v4.octets();
             v4.is_private()
                 || v4.is_loopback()
                 || v4.is_link_local()
@@ -162,21 +175,53 @@ fn is_blocked_fetch_ip(ip: IpAddr) -> bool {
                 || v4.is_broadcast()
                 || v4.is_multicast()
                 || v4.is_documentation()
+                // Non-global ranges missing from std helpers: "this network",
+                // carrier-grade NAT, protocol assignments, benchmarking and
+                // reserved class E. Also rejects 0.x addresses other than 0.0.0.0.
+                || octets[0] == 0
+                || (octets[0] == 100 && (64..=127).contains(&octets[1]))
+                || (octets[0] == 192 && octets[1] == 0 && octets[2] == 0)
+                || (octets[0] == 198 && (18..=19).contains(&octets[1]))
+                || octets[0] >= 240
         }
         IpAddr::V6(v6) => {
+            // IPv4-mapped/compatible and the well-known NAT64 prefix embed an
+            // IPv4 destination in IPv6. Check the embedded address too.
+            if let Some(v4) = v6.to_ipv4_mapped().or_else(|| v6.to_ipv4()) {
+                if is_blocked_fetch_ip(IpAddr::V4(v4)) { return true; }
+            }
+            let s = v6.segments();
+            if s[0] == 0x0064 && s[1] == 0xff9b && s[2..6].iter().all(|part| *part == 0) {
+                let embedded = Ipv4Addr::new((s[6] >> 8) as u8, s[6] as u8, (s[7] >> 8) as u8, s[7] as u8);
+                if is_blocked_fetch_ip(IpAddr::V4(embedded)) { return true; }
+            }
+            if s[0] == 0x2002 { // 6to4 embedded IPv4
+                let embedded = Ipv4Addr::new((s[1] >> 8) as u8, s[1] as u8, (s[2] >> 8) as u8, s[2] as u8);
+                if is_blocked_fetch_ip(IpAddr::V4(embedded)) { return true; }
+            }
             v6.is_loopback()
                 || v6.is_unspecified()
                 || v6.is_unique_local()
                 || v6.is_unicast_link_local()
                 || v6.is_multicast()
+                || (s[0] == 0x2001 && s[1] == 0x0db8) // documentation
+                || (s[0] == 0x2001 && s[1] == 0x0002 && s[2] == 0) // benchmarking
+                || (s[0] == 0x0100 && s[1] == 0 && s[2] == 0 && s[3] == 0) // discard-only
         }
     }
 }
 
+struct ValidatedFetchTarget {
+    url: reqwest::Url,
+    host: String,
+    addresses: Vec<SocketAddr>,
+}
+
 /// Rejects non-HTTP(S), credentialed, local/private and link-local fetch targets.
-/// DNS names are resolved and every returned address is checked (best-effort SSRF guard;
-/// DNS rebinding between this check and the actual request is still possible).
-async fn validate_fetch_url(raw: &str) -> Result<reqwest::Url, ToolError> {
+/// DNS failures are fail-closed and all returned addresses are checked; direct
+/// HTTP requests additionally pin these exact addresses into reqwest so a second
+/// DNS lookup cannot rebind to loopback/private space.
+async fn validate_fetch_target(raw: &str) -> Result<ValidatedFetchTarget, ToolError> {
     let parsed = reqwest::Url::parse(raw)
         .map_err(|e| ToolError::InvalidArgs(format!("无效的 URL：{e}")))?;
     if parsed.scheme() != "http" && parsed.scheme() != "https" {
@@ -202,28 +247,34 @@ async fn validate_fetch_url(raw: &str) -> Result<reqwest::Url, ToolError> {
             "BLOCKED_URL: 拒绝抓取本机或内网地址。".into(),
         ));
     }
+    let port = parsed.port_or_known_default().unwrap_or(if parsed.scheme() == "https" { 443 } else { 80 });
     if let Ok(ip) = host_lower.parse::<IpAddr>() {
         if is_blocked_fetch_ip(ip) {
             return Err(ToolError::ExecutionFailed(
                 "BLOCKED_URL: 拒绝抓取本机或内网地址。".into(),
             ));
         }
-        return Ok(parsed);
+        return Ok(ValidatedFetchTarget { url: parsed, host: host_lower, addresses: vec![SocketAddr::new(ip, port)] });
     }
 
-    let port = parsed
-        .port_or_known_default()
-        .unwrap_or(if parsed.scheme() == "https" { 443 } else { 80 });
-    if let Ok(addrs) = tokio::net::lookup_host((host, port)).await {
-        for addr in addrs {
-            if is_blocked_fetch_ip(addr.ip()) {
-                return Err(ToolError::ExecutionFailed(
-                    "BLOCKED_URL: 目标域名解析到本机或内网地址，已拒绝抓取。".into(),
-                ));
-            }
+    let addrs: Vec<SocketAddr> = tokio::net::lookup_host((host, port)).await
+        .map_err(|_| ToolError::ExecutionFailed("BLOCKED_URL: 域名解析失败，已拒绝抓取。".into()))?
+        .collect();
+    if addrs.is_empty() {
+        return Err(ToolError::ExecutionFailed("BLOCKED_URL: 域名没有可用地址，已拒绝抓取。".into()));
+    }
+    for addr in &addrs {
+        if is_blocked_fetch_ip(addr.ip()) {
+            return Err(ToolError::ExecutionFailed(
+                "BLOCKED_URL: 目标域名解析到本机或内网地址，已拒绝抓取。".into(),
+            ));
         }
     }
-    Ok(parsed)
+    Ok(ValidatedFetchTarget { url: parsed, host: host_lower, addresses: addrs })
+}
+
+async fn validate_fetch_url(raw: &str) -> Result<reqwest::Url, ToolError> {
+    Ok(validate_fetch_target(raw).await?.url)
 }
 
 pub const ANYSEARCH_SEARCH_URL: &str = "https://api.anysearch.com/v1/search";
@@ -273,7 +324,13 @@ pub fn format_anysearch_results(body_text: &str, max_results: usize) -> Result<S
             .and_then(Value::as_str)
             .unwrap_or("")
             .trim();
-        let date_short = if date.len() >= 10 { &date[..10] } else { date };
+        // Remote dates may contain multi-byte CJK text; never slice UTF-8 by
+        // byte offset (a date like "2026年12月21日" used to panic the process).
+        let date_short: String = if date.is_ascii() && date.len() > 10 {
+            date[..10].to_string()
+        } else {
+            date.chars().take(24).collect()
+        };
         let excerpt: String = snippet.chars().take(420).collect();
         lines.push(format!(
             "{}. **{}** {}\n   URL: {}\n   {}",
@@ -573,24 +630,32 @@ pub async fn execute_web_fetch(
 
     // Direct HTTP GET fallback. No redirects are followed (so a 3xx cannot bounce the
     // request to an internal address after validation), and the body is size-capped.
-    let direct_http = kernel_auth::build_http_client(false, Some(Duration::from_secs(20)));
     let target_url_owned = target_url.to_string();
     run_with_retry(
         HTTP_RETRY_POLICY,
         Duration::from_secs(20),
         |attempt_timeout| {
-            let direct_http = direct_http.clone();
             let target_url = target_url_owned.clone();
             async move {
                 let attempt = async {
                     // SSRF guard: re-run the complete URL + DNS check on *every* attempt;
                     // never reuse an earlier attempt's or the pre-provider validation.
-                    let validated = match validate_fetch_url(&target_url).await {
+                    let validated = match validate_fetch_target(&target_url).await {
                         Ok(url) => url,
                         Err(err) => return Err(AttemptFailure::permanent(err)),
                     };
-                    let resp = direct_http
-                        .get(validated)
+                    // Pin the already-checked addresses into the client. The URL
+                    // retains its original hostname, so TLS SNI/Host stay intact.
+                    let pinned_client = reqwest::Client::builder()
+                        .no_proxy()
+                        .redirect(reqwest::redirect::Policy::none())
+                        .connect_timeout(Duration::from_secs(20))
+                        .timeout(Duration::from_secs(20))
+                        .resolve_to_addrs(&validated.host, &validated.addresses)
+                        .build()
+                        .map_err(|error| AttemptFailure::permanent(ToolError::ExecutionFailed(format!("Fetch failed: {error}"))))?;
+                    let resp = pinned_client
+                        .get(validated.url)
                         .header("user-agent", "JingJingAcademy/0.1.0")
                         .timeout(attempt_timeout)
                         .send()
@@ -863,5 +928,27 @@ mod tests {
             .expect_err("an invalid URL must fail before any I/O");
         assert!(!failure.retryable);
         assert!(failure.error.contains("Test network error:"));
+    }
+
+    #[test]
+    fn audit_beta2_blocks_mapped_nat64_cgnat_and_reserved_ip_ranges() {
+        for raw in [
+            "127.0.0.1", "10.1.2.3", "169.254.169.254", "100.64.0.1", "100.127.255.254",
+            "0.1.2.3", "198.18.0.1", "240.0.0.1", "::1", "::ffff:127.0.0.1",
+            "::ffff:169.254.169.254", "::ffff:100.64.0.1", "64:ff9b::7f00:1", "64:ff9b::a9fe:a9fe",
+            "2002:7f00:1::", "2001:db8::1", "fc00::1", "fe80::1",
+        ] {
+            assert!(is_blocked_fetch_ip(raw.parse().unwrap()), "{raw} must be blocked");
+        }
+        for raw in ["8.8.8.8", "1.1.1.1", "2606:4700:4700::1111"] {
+            assert!(!is_blocked_fetch_ip(raw.parse().unwrap()), "{raw} should remain global");
+        }
+    }
+
+    #[test]
+    fn audit_beta2_remote_multibyte_date_does_not_panic() {
+        let body = r#"{"data":{"results":[{"title":"测试","url":"https://example.com","snippet":"摘要","date":"2026年12月21日"}]}}"#;
+        let out = format_anysearch_results(body, 3).expect("valid response");
+        assert!(out.contains("测试") && out.contains("2026年12月21日"), "{out}");
     }
 }

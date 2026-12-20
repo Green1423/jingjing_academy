@@ -1,6 +1,14 @@
-# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.2
+# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.3
 
 AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel + Material Design 3。支持笔记本/资料精读、自由画布、思维导图、数学画板（2D JSXGraph + 3D SVG）、Slide 分镜、闪卡、Step 单步讲解与小鲸鱼助教语音。
+
+## 2.1.0-beta.3：3D 鲸鱼娘修复与审计高危项第一批（2026-12-21）
+
+- **3D 鲸鱼娘可见性**：根因是 Step 讲稿跟随鲸鱼只挂在 `is3D ? 'hidden' : 'flex'` 的 2D 工作区内，且锚点只轮询同样被隐藏的 2D shell（3D 对象即使存在也取不到包围盒）。现在独立在可见的 3D 工作区内叠放鲸鱼，并以 `data-mb3d-object` 的真实投影包围盒逐帧锚定；2D↔3D 切换时校验 focusId 是否属于当前维度，跳过不渲染的 slider3d，自动选最后一个可绘制对象。Step 空画板也会在可视工作区内停靠，不再因没有对象整只消失。3D 拖转视角时鲸鱼会随对象投影移动。
+- **Pad 真实证据**：beta.3覆盖安装 Pad `407a2949`（versionCode 2100300），从主线大厅打开旧 `§8.3 空间曲线及其投影.mathboard`，3D 画板舞台右下角与 Step 讲解中球面上的鲸鱼均实际显示；拖转约 80° 后仍在新投影位置可见。证据 `.tmp/beta3-pad-3d-verified.png`、`.tmp/beta3-pad-3d-step-whale.png`、`.tmp/beta3-pad-3d-rotated-whale.png`（中间构建）。
+- **审计直接修复（beta.3 第一批）**：收紧权限只读快路（PowerShell `-Path:X`、POSIX `/`与通配符/软链、`date -s`），补 Python 写文件/PowerShell写入为高危并消除 `echo copy`/`list.remove()`/`arr.copy()` 误杀；`web_fetch` 拒绝 IPv4-mapped/NAT64/6to4/CGNAT/保留段，DNS 失败闭合、直接请求固定已校验地址，响应流式≤2MiB，远端日期不再按UTF-8字节截断panic；`TeachingBranch` 改显式工具allowlist（不含本机命令/网络抓取）；Android Python 输出双向≤1MiB、清理跨作业新导入模块并移除运行时写`HOME`环境变量（进程级chdir/恶意native/死循环强停仍是剩余边界）。
+- **3D/数学/音频**：修复3D坐标轴刻度二次投影飞出画布；3D/后台2D upsert 保留手工`labelOffset`、拒绝重复id与重复slider名、重验整图引用、校验surface范围/segment异端点/polygon不重复点/正数trim，2D补圆半径/滑块重名/intersection引用类型/单写锁；`z`保留且3D滑块自动命名跳过数学保留字；纯3D围栏允许无viewport、√2.5按单一小数处理、3D schema接受颜色/null补丁和title null；视觉自检不再诱导写只读viewport/相机；纯文本讲稿不误报模型转换失败，Web朗读加看门狗；Canvas后台插入数学图计入单步卡片/连线护栏、同步stage并转义Markdown；SVG按localName拦命名空间外链并按实例重写渐变/裁切id，后端也拒绝不安全SVG；数学图插入和后台作图继续遵守原只读引用语义。
+- **验证**：前端 `pnpm test` **112/112**、`tsc --noEmit`、`pnpm build`通过；Rust全工作区 **220 passed / 0 failed / 2 ignored**、0 warning（`kernel-tools` **82**、`kernel-runtime` **54**）。Android beta.3最终APK（56,698,698字节，versionCode 2100300）SHA-256 `b30551ce2cf31685cd04521e9deeff35b324dff46e3387ec9e68ef99092b70cd` 已覆盖安装Pad并完成最终重取证；本轮只重打了Android beta.3，Windows/Linux其余五平台尚未用此提交重打包。**未宣称整个审计清单已全部关闭**：原生Python隔离/强停、三层只读全部穿透、死循环熔断、事务回滚、流式重渲染、主包mathjs减重、并发持久化、LLM协议、图像MIME、前端竞态/移动端等剩余项仍需后续轮次；本轮只关闭上述已验证条目。
 
 ## 2.1.0-beta.2：AI 3D数学绘图、2D/3D自主切换、Canvas后台数学图像（2026-12-21）
 

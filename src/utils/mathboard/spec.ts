@@ -57,7 +57,7 @@ export const MATHBOARD_COLOR_LABELS: Record<MathBoardColor, string> = {
 
 /** Identifiers that must never be used as slider names (mathjs constants / functions / JS operators). */
 export const MATHBOARD_RESERVED_IDS = new Set([
-  'x', 'y', 'e', 'pi', 'tau', 'phi', 'i', 'Infinity', 'NaN', 'true', 'false', 'null', 'undefined',
+  'x', 'y', 'z', 'e', 'pi', 'tau', 'phi', 'i', 'Infinity', 'NaN', 'true', 'false', 'null', 'undefined',
   'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'atan2', 'sinh', 'cosh', 'tanh', 'asinh', 'acosh', 'atanh',
   'sqrt', 'cbrt', 'abs', 'log', 'log2', 'log10', 'exp', 'floor', 'ceil', 'round', 'min', 'max', 'pow',
   'mod', 'sign', 'sec', 'csc', 'cot', 'random', 'gcd', 'lcm', 're', 'im', 'arg', 'conj',

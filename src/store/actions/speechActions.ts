@@ -447,7 +447,11 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
     }
     const segments = speechPages.map((page) => page.text);
     const firstSegment = Math.min(Math.max(0, Math.trunc(startSegment)), pages.length - 1);
-    if (api.isTauriRuntime() && !prepared.converted) {
+    // Pure-prose narration deliberately skips the read-script converter; that
+    // is a successful direct path, not a degraded fallback. Only warning-worthy
+    // fallback is when at least one formula page needed the model rewrite.
+    const needsReadScript = normalized.some((beat) => containsMathFormula(beat.bubble));
+    if (api.isTauriRuntime() && needsReadScript && !prepared.converted) {
       const signature = scriptConfigSignature(get().config);
       if (warnedReadScriptSignature !== signature) {
         warnedReadScriptSignature = signature;
@@ -475,11 +479,28 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
           return;
         }
         window.speechSynthesis.cancel();
-        const u = new SpeechSynthesisUtterance(segment);
-        u.lang = 'zh-CN';
-        u.onend = () => resolve(true);
-        u.onerror = () => resolve(false);
-        window.speechSynthesis.speak(u);
+        let settled = false;
+        // WebView2/Chromium can drop both onend and onerror when the speech
+        // engine is unavailable or voices are being refreshed. Without a
+        // watchdog the whole playback + auto-advance state machine stalls.
+        const watchdogMs = Math.min(90_000, Math.max(8_000, segment.length * 450 + 4_000));
+        const finish = (ok: boolean, cancelEngine = false) => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(watchdog);
+          if (cancelEngine) window.speechSynthesis.cancel();
+          resolve(ok);
+        };
+        const watchdog = window.setTimeout(() => finish(false, true), watchdogMs);
+        try {
+          const u = new SpeechSynthesisUtterance(segment);
+          u.lang = 'zh-CN';
+          u.onend = () => finish(true);
+          u.onerror = () => finish(false);
+          window.speechSynthesis.speak(u);
+        } catch {
+          finish(false);
+        }
       });
 
     const offerTtsRetry = () => {

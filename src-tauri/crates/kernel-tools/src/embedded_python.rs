@@ -7,6 +7,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 #[cfg(target_os = "android")]
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
+#[cfg(not(target_os = "android"))]
+use tokio::io::{AsyncRead, AsyncReadExt};
 
 #[derive(Debug, Clone)]
 pub struct EmbeddedPythonOutput {
@@ -173,6 +175,24 @@ pub async fn run_embedded_python(
     cwd: std::path::PathBuf,
     timeout_secs: u64,
 ) -> Result<EmbeddedPythonOutput, String> {
+    async fn read_capped<R: AsyncRead + Unpin>(reader: &mut R) -> std::io::Result<(Vec<u8>, bool)> {
+        const LIMIT: usize = 1024 * 1024;
+        let mut data = Vec::new();
+        let mut truncated = false;
+        let mut chunk = [0u8; 8192];
+        loop {
+            let read = reader.read(&mut chunk).await?;
+            if read == 0 { break; }
+            if data.len() < LIMIT {
+                let take = (LIMIT - data.len()).min(read);
+                data.extend_from_slice(&chunk[..take]);
+                if take < read { truncated = true; }
+            } else {
+                truncated = true;
+            }
+        }
+        Ok((data, truncated))
+    }
     let candidates: &[&str] = if cfg!(target_os = "windows") {
         &["python", "py", "python3"]
     } else {
@@ -190,26 +210,48 @@ pub async fn run_embedded_python(
             cmd.current_dir(&cwd);
         }
         cmd.kill_on_drop(true);
+        cmd.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
         #[cfg(target_os = "windows")]
         {
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
 
-        match tokio::time::timeout(Duration::from_secs(timeout_secs.clamp(2, 60)), cmd.output()).await {
-            Ok(Ok(output)) => {
+        let spawned = cmd.spawn();
+        match spawned {
+            Ok(mut child) => {
+                let mut stdout = child.stdout.take().expect("piped stdout");
+                let mut stderr = child.stderr.take().expect("piped stderr");
+                let collect = async {
+                    let (out, err, status) = tokio::join!(
+                        read_capped(&mut stdout),
+                        read_capped(&mut stderr),
+                        child.wait(),
+                    );
+                    (out, err, status)
+                };
+                let result = tokio::time::timeout(Duration::from_secs(timeout_secs.clamp(2, 60)), collect).await;
+                let Ok((out, err, status)) = result else {
+                    return Err(format!("Python 执行超时（超过 {timeout_secs} 秒）"));
+                };
+                let (stdout, stdout_truncated) = out.map_err(|e| format!("读取 Python 输出失败：{e}"))?;
+                let (stderr, stderr_truncated) = err.map_err(|e| format!("读取 Python 错误输出失败：{e}"))?;
+                let mut stdout = String::from_utf8_lossy(&stdout).into_owned();
+                let mut stderr = String::from_utf8_lossy(&stderr).into_owned();
+                if stdout_truncated { stdout.push_str("\n[输出超过 1 MiB，已截断]"); }
+                if stderr_truncated { stderr.push_str("\n[错误输出超过 1 MiB，已截断]"); }
+                let status = status.map_err(|e| format!("等待 Python 退出失败：{e}"))?;
                 return Ok(EmbeddedPythonOutput {
-                    exit_code: output.status.code().unwrap_or(-1),
-                    stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-                    stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+                    exit_code: status.code().unwrap_or(-1),
+                    stdout,
+                    stderr,
                 });
             }
-            Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 last_err = format!("未找到 `{bin}`");
                 continue;
             }
-            Ok(Err(e)) => return Err(format!("Python 启动失败：{e}")),
-            Err(_) => return Err(format!("Python 执行超时（超过 {timeout_secs} 秒）")),
+            Err(e) => return Err(format!("Python 启动失败：{e}")),
         }
     }
     Err(last_err)
@@ -278,8 +320,14 @@ fn run_embedded_python_on(
 import io, json, os, sys, traceback
 
 __jj_exit__ = 0
-__jj_out_raw__ = io.BytesIO()
-__jj_err_raw__ = io.BytesIO()
+class __JjBoundedBytesIO(io.BytesIO):
+    __jj_limit__ = 1048576
+    def write(self, __b):
+        if self.tell() + len(__b) > self.__jj_limit__:
+            raise MemoryError("Python 输出超过 1 MiB 安全上限，本次写入已中止")
+        return super().write(__b)
+__jj_out_raw__ = __JjBoundedBytesIO()
+__jj_err_raw__ = __JjBoundedBytesIO()
 __jj_out__ = io.TextIOWrapper(
     __jj_out_raw__, encoding="utf-8", errors="replace", newline="\n", write_through=True
 )
@@ -289,6 +337,7 @@ __jj_err__ = io.TextIOWrapper(
 __jj_old_out__, __jj_old_err__, __jj_old_in__ = sys.stdout, sys.stderr, sys.stdin
 __jj_old_argv__ = list(sys.argv)
 __jj_old_path__ = list(sys.path)
+__jj_old_modules__ = set(sys.modules)
 try:
     __jj_old_cwd__ = os.getcwd()
 except OSError:
@@ -312,7 +361,6 @@ if __jj_cwd__:
         # Canonicalize Android's /data/user/0 -> /data/data alias so cwd,
         # sys.path[0] and HOME compare equal for pathlib users.
         __jj_cwd__ = os.getcwd()
-        os.environ["HOME"] = __jj_cwd__
     except OSError as _cwd_error:
         __jj_ready__ = False
         __jj_exit__ = 2
@@ -370,6 +418,12 @@ finally:
     sys.argv = __jj_old_argv__
     try:
         sys.path[:] = __jj_old_path__
+    except BaseException:
+        pass
+    try:
+        for __jj_module_name__ in list(sys.modules):
+            if __jj_module_name__ not in __jj_old_modules__:
+                del sys.modules[__jj_module_name__]
     except BaseException:
         pass
     if __jj_old_cwd__:

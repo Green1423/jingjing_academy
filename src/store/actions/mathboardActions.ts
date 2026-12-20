@@ -15,6 +15,7 @@ import {
 } from '@/utils/mathboard/spec';
 import { sanitizeFileBaseName } from '@/utils/fileName';
 import { collectSessionMathFiles } from '@/utils/sessionMathImages';
+import { markdownMathBoardReference } from '@/utils/markdownLink';
 import { createEmptySessionStageData, syncWorkingStageIntoSession } from '../documentHelpers';
 import type { AcademyStore } from '../types';
 import type { StoreActionContext } from '../actionContext';
@@ -233,7 +234,7 @@ export const createMathBoardActions = ({ set, get }: StoreActionContext): Pick<
       width: 520,
       height: 420,
       manualHeight: true,
-      markdown: `[${file.title}](${file.fileName})`,
+      markdown: markdownMathBoardReference(file.title, file.fileName),
       digestion: 'internalized',
       revealed: true,
       lockedPreview: false,

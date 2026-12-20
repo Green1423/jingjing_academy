@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { CompanionAvatar } from '@/components/CompanionAvatar';
+import { MATHBOARD_COMPANION_CANVAS_ANCHOR, resolveMathBoardCompanionTarget } from '@/utils/mathboardCompanion';
 import { InlineMath } from '@/components/MathMarkdown';
 import type {
   MathBoardFunction,
@@ -196,6 +197,7 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
 
   const canvasRef = useRef<MathBoardCanvasHandle>(null);
   const boardShellRef = useRef<HTMLDivElement>(null);
+  const threeDShellRef = useRef<HTMLDivElement>(null);
   const lastCompanionAnchorRef = useRef<{
     left: number;
     top: number;
@@ -212,10 +214,7 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
   // outside Step mode the idle whale stays docked at bottom-right.
   const showExplanationCompanion = stepMode;
   const companionTargetId = showExplanationCompanion
-    ? focusId ??
-      (is3D
-        ? spec.scene3d?.objects[spec.scene3d.objects.length - 1]?.id ?? null
-        : spec.objects[spec.objects.length - 1]?.id ?? null)
+    ? resolveMathBoardCompanionTarget(spec, is3D, focusId) ?? MATHBOARD_COMPANION_CANVAS_ANCHOR
     : null;
   const threeDObjectCount = spec.scene3d?.objects.length ?? 0;
 
@@ -230,10 +229,13 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
     }
     let raf = 0;
     const update = () => {
-      const shell = boardShellRef.current;
+      // The 2D shell is `display:none` while 3D is active. Anchor against the
+      // visible 3D workspace instead of polling a hidden node (which yielded
+      // no bounding rect and therefore never mounted the companion).
+      const shell = is3D ? threeDShellRef.current : boardShellRef.current;
       if (shell) {
         let center: { x: number; y: number } | null = null;
-        if (is3D) {
+        if (is3D && companionTargetId !== MATHBOARD_COMPANION_CANVAS_ANCHOR) {
           try {
             const selector = `[data-mb3d-object="${CSS.escape(companionTargetId)}"]`;
             let left = Infinity;
@@ -254,8 +256,16 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
           } catch {
             center = null;
           }
-        } else {
+        } else if (!is3D && companionTargetId !== MATHBOARD_COMPANION_CANVAS_ANCHOR) {
           center = canvasRef.current?.getHandle()?.getObjectClientCenter(companionTargetId) ?? null;
+        }
+        if (!center) {
+          // Empty boards (or the brief interval before SVG objects mount) still
+          // need the teaching companion: dock it inside the visible workspace.
+          const fallbackRect = shell.getBoundingClientRect();
+          if (fallbackRect.width > 0 && fallbackRect.height > 0) {
+            center = { x: fallbackRect.right - 72, y: fallbackRect.bottom - 72 };
+          }
         }
         if (center) {
           const rect = shell.getBoundingClientRect();
@@ -976,6 +986,27 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
 
   const title = spec.title?.trim() || activeSession?.title || '数学画板';
   const isEmpty = spec.objects.length === 0;
+  const companionOverlay =
+    showExplanationCompanion && companionTargetId && companionAnchor ? (
+      <div
+        className="jj-math-companion no-print pointer-events-none absolute left-0 top-0 z-30"
+        data-testid="mb-companion"
+        data-companion-target={companionTargetId}
+        data-companion-dimension={is3D ? '3d' : '2d'}
+        style={{ translate: `${companionAnchor.left}px ${companionAnchor.top}px` }}
+      >
+        <CompanionAvatar
+          pose={focusPose}
+          isThinking={isThinking}
+          bubble={null}
+          hideBubble
+          draggable={false}
+          onOpenDrawer={() => setChatDrawerOpen(true)}
+          size="md"
+          bubbleSide={companionAnchor.side}
+        />
+      </div>
+    ) : null;
 
   return (
     <div
@@ -1333,25 +1364,7 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
               showSidebarTab('algebra');
             }}
           />
-          {showExplanationCompanion && companionTargetId && companionAnchor && (
-            <div
-              className="jj-math-companion no-print pointer-events-none absolute left-0 top-0 z-30"
-              data-testid="mb-companion"
-              data-companion-target={companionTargetId}
-              style={{ translate: `${companionAnchor.left}px ${companionAnchor.top}px` }}
-            >
-              <CompanionAvatar
-                pose={focusPose}
-                isThinking={isThinking}
-                bubble={null}
-                hideBubble
-                draggable={false}
-                onOpenDrawer={() => setChatDrawerOpen(true)}
-                size="md"
-                bubbleSide={companionAnchor.side}
-              />
-            </div>
-          )}
+          {!is3D && companionOverlay}
         </div>
 
       </div>
@@ -1359,10 +1372,12 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
       {threeDView && (
         <MathBoard3DBridgeContext.Provider value={setThreeDController}>
           <div
-            className={`flex-1 min-h-0 overflow-hidden ${is3D ? 'flex flex-col' : 'hidden'}`}
+            ref={threeDShellRef}
+            className={`relative flex-1 min-h-0 overflow-hidden ${is3D ? 'flex flex-col' : 'hidden'}`}
             data-testid="mb-3d-workspace"
           >
             {threeDView}
+            {is3D && companionOverlay}
           </div>
         </MathBoard3DBridgeContext.Provider>
       )}

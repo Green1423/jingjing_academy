@@ -47,11 +47,11 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "open_teaching_stage".into(),
-                description: "在对话中按需拉起或切换当前会话的活动讲解板块/文件（canvas 自由画布 / mindmap 思维导图 / slide 分镜 / math 数学画板 / exam 互动试题 / flashcard 百词斩风格知识小卡）。同一会话已有多份文件时，用户要求“回到/切换到某个舞台或文件”就调用它切换活动文件；切换不会删除原文件，原文件仍保留在会话文件中。`math` 是同时支持 2D 平面与 3D 空间的数学画板：拉起后默认2D，用 mathboard_read / mathboard_upsert / mathboard_remove；需要空间图时 AI 可自主调用 mathboard_set_dimension(mode=\"3d\") 再 mathboard3d_read / mathboard3d_upsert / mathboard3d_remove，并可随时切回2D，两个维度内容分别保留。注意 math 只指数学画板，和 canvas 自由画布不同；不要在 Canvas 里用本工具切换离开画布来画数学图，后台作图用 mathboard_create_file。切勿在一次新内容里同时生成多种讲解板块。".into(),
+                description: "在对话中按需拉起或切换当前会话的活动讲解板块/文件（canvas 自由画布 / mindmap 思维导图 / slide 分镜 / math 数学画板 / flashcard 百词斩风格知识小卡）。同一会话已有多份文件时，用户要求“回到/切换到某个舞台或文件”就调用它切换活动文件；切换不会删除原文件，原文件仍保留在会话文件中。`math` 是同时支持 2D 平面与 3D 空间的数学画板：拉起后默认2D，用 mathboard_read / mathboard_upsert / mathboard_remove；需要空间图时 AI 可自主调用 mathboard_set_dimension(mode=\"3d\") 再 mathboard3d_read / mathboard3d_upsert / mathboard3d_remove，并可随时切回2D，两个维度内容分别保留。注意 math 只指数学画板，和 canvas 自由画布不同；不要在 Canvas 里用本工具切换离开画布来画数学图，后台作图用 mathboard_create_file。互动试题仍用专用出题工具并走 exam_create_paper，不要从本工具拉起。切勿在一次新内容里同时生成多种讲解板块。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
-                        "stage": { "type": "string", "enum": ["canvas", "mindmap", "slide", "math", "exam", "flashcard"], "description": "要拉起的单一讲解板块类型；数学作图/函数图像讲解放选择 math" },
+                        "stage": { "type": "string", "enum": ["canvas", "mindmap", "slide", "math", "flashcard"], "description": "要拉起的单一讲解板块类型；数学作图/函数图像讲解放选择 math" },
                         "title": { "type": "string", "description": "讲解舞台简短标题（6-16字）" },
                         "reason": { "type": "string", "description": "简短说明为什么选择这种讲解形态" }
                     },
@@ -183,7 +183,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
                                 "type": "object",
                                 "properties": {
                                     "id": { "type": "string" }, "kind": { "type": "string", "enum": ["point3d","segment3d","vector3d","slider3d","polygon3d","box3d","sphere3d","cylinder3d","cone3d","surface3d"] },
-                                    "label": { "type": "string" }, "color": { "type": "string", "enum": ["primary","secondary","tertiary","error","muted"] },
+                                    "label": { "type": "string" }, "color": { "type": ["string","null"], "enum": ["primary","secondary","tertiary","error","muted",null] },
                                     "hidden": { "type": "boolean" }, "dashed": { "type": "boolean" }, "strokeWidth": { "type": "number" }, "fillOpacity": { "type": "number" },
                                     "labelOffset": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
                                     "x": { "anyOf": [{ "type": "number" }, { "type": "string" }], "description": "point3d/vector3d必填x；box3d必填中心x。" },
@@ -202,11 +202,12 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
                                     "yMin": { "anyOf": [{ "type": "number" }, { "type": "string" }], "description": "surface3d必填y下界。" }, "yMax": { "anyOf": [{ "type": "number" }, { "type": "string" }], "description": "surface3d必填y上界。" },
                                     "resolution": { "type": "integer", "minimum": 6, "maximum": 48, "description": "surface3d可选网格分辨率。" }, "wireframe": { "type": "boolean", "description": "surface3d可选线框。" }
                                 },
-                                "required": ["id","kind"]
+                                "required": ["id"],
+                                "anyOf": [{ "required": ["kind"] }, { "required": ["color"] }]
                             }
                         },
                         "replace": { "type": "boolean", "default": false, "description": "true整体替换；false按id增量。" },
-                        "title": { "type": "string", "description": "可选设置画板标题；null清除。" },
+                        "title": { "type": ["string","null"], "description": "可选设置画板标题；null清除。" },
                         "fileId": { "type": "string", "description": "可选：Canvas后台3D文件id；带此字段不会切舞台，完成后 canvas_insert_math_image(fileId)。" }
                     },
                     "required": ["objects"]

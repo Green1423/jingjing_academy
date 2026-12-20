@@ -2556,8 +2556,11 @@
             doc.sessions = vec![sess];
             doc.active_session_id = Some(sid.into());
             doc.cards.clear();
-            doc.stage_file_active_ids = Some(std::collections::BTreeMap::from([("math".into(), "math-action-file".into())]));
-            doc.stage_file_active_names = Some(std::collections::BTreeMap::from([("math".into(), "正弦函数图.mathboard".into())]));
+                doc.stage_file_active_ids = Some(std::collections::BTreeMap::from([("math".into(), "math-action-file".into())]));
+                doc.stage_file_active_names = Some(std::collections::BTreeMap::from([("math".into(), "正弦函数图.mathboard".into())]));
+                // Canvas master fields mirror the active snapshot in production;
+                // inserting a card now syncs them back into the session stage.
+                doc.math_board = doc.sessions[0].stage_data.as_ref().and_then(|s| s.math_board.clone());
         }
         let inserted = engine.execute_one_allowed(
             "tc-insert-math", "canvas_insert_math_image", "{}", &ctx, TeachingMode::CanvasStep,

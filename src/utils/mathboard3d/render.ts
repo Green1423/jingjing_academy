@@ -598,10 +598,23 @@ function addAxes(ctx: BuildCtx, extent: number): void {
       const value = k * step;
       if (Math.abs(value) > extent + 1e-9) continue;
       const p = projector.project(scale3(axis.dir, value));
-      pushPolyline(ctx, [
-        v3(p.x + nx * 3.2, p.y + ny * 3.2, 0),
-        v3(p.x - nx * 3.2, p.y - ny * 3.2, 0),
-      ], { stroke: theme.axis, strokeOpacity: 0.9, strokeWidth: 1.1, layer: 5 });
+      // `p` is already a screen-space projection. Tick strokes are a 2D
+      // perpendicular decoration at that projected point: emit their screen
+      // coordinates directly. Wrapping them in v3(...) and calling
+      // pushPolyline re-projected them a second time, throwing every tick
+      // mark far outside the viewport.
+      ctx.primitives.push({
+        type: 'polyline',
+        points: [
+          [p.x + nx * 3.2, p.y + ny * 3.2],
+          [p.x - nx * 3.2, p.y - ny * 3.2],
+        ],
+        stroke: theme.axis,
+        strokeOpacity: 0.9,
+        strokeWidth: 1.1,
+        depth: p.depth,
+        layer: 5,
+      });
       if (view.showLabels) {
         const rounded = Math.round(value * 1000) / 1000;
         addText(ctx, {

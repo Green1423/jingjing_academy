@@ -5,6 +5,7 @@
  */
 import type { MathBoardColor } from '@/types/mathboard';
 import { makeUniqueMathBoardId } from '@/utils/mathboard/objectId';
+import { MATHBOARD_RESERVED_IDS } from '@/utils/mathboard/spec';
 import {
   DEFAULT_MATHBOARD3D_VIEW,
   type MathBoard3DBox,
@@ -173,6 +174,7 @@ export function normalizeMathBoard3DScene(input: unknown): MathBoard3DScene {
   const rawView = isRecord(raw.view) ? (raw.view as Partial<MathBoard3DView>) : {};
   const rawObjects = Array.isArray(raw.objects) ? raw.objects : [];
   const taken = new Set<string>();
+  const usedSliderNames = new Set<string>();
   const objects: MathBoard3DObject[] = [];
 
   for (const item of rawObjects) {
@@ -199,13 +201,14 @@ export function normalizeMathBoard3DScene(input: unknown): MathBoard3DScene {
         }
         break;
       case 'slider3d': {
-        const name = isNonEmptyString(item.name) ? item.name.trim() : '';
+        const rawName = isNonEmptyString(item.name) ? item.name.trim() : '';
         const min = toFiniteNumber(item.min);
         const max = toFiniteNumber(item.max);
         const step = toFiniteNumber(item.step);
         const value = toFiniteNumber(item.value);
         if (
-          /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) &&
+          /^[A-Za-z_][A-Za-z0-9_]*$/.test(rawName) &&
+          !MATHBOARD_RESERVED_IDS.has(rawName) &&
           min !== undefined &&
           max !== undefined &&
           step !== undefined &&
@@ -213,6 +216,12 @@ export function normalizeMathBoard3DScene(input: unknown): MathBoard3DScene {
           min < max &&
           step > 0
         ) {
+          let name = rawName;
+          let suffix = 2;
+          while (usedSliderNames.has(name) || MATHBOARD_RESERVED_IDS.has(name)) {
+            name = `${rawName}${suffix}`;
+            suffix += 1;
+          }
           obj = {
             ...base,
             kind: 'slider3d',
@@ -275,6 +284,7 @@ export function normalizeMathBoard3DScene(input: unknown): MathBoard3DScene {
     }
     if (obj) {
       taken.add(obj.id);
+      if (obj.kind === 'slider3d') usedSliderNames.add(obj.name);
       objects.push(obj);
     }
   }
@@ -532,7 +542,7 @@ export function appendDefaultMathBoard3DObject(scene: MathBoard3DScene, kind: Ma
       let name = '';
       for (let i = 0; i < 26; i += 1) {
         const candidate = String.fromCharCode(97 + i);
-        if (!usedNames.has(candidate)) {
+        if (!usedNames.has(candidate) && !MATHBOARD_RESERVED_IDS.has(candidate)) {
           name = candidate;
           break;
         }

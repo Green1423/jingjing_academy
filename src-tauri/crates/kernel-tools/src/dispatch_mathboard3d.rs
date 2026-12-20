@@ -335,10 +335,25 @@ fn number3d(object: &Map<String, Value>, key: &str) -> Option<f64> {
     object.get(key).and_then(Value::as_f64).filter(|value| value.is_finite())
 }
 
+fn literal_number(value: &Value) -> Option<f64> {
+    let parsed = match value {
+        Value::Number(number) => number.as_f64(),
+        Value::String(text) => text.trim().parse::<f64>().ok(),
+        _ => None,
+    }?;
+    parsed.is_finite().then_some(parsed)
+}
+
 fn positive_literal(value: &Value) -> bool {
     match value {
-        Value::Number(number) => number.as_f64().is_some_and(|value| value > 0.0),
-        Value::String(text) => text.parse::<f64>().map(|value| value > 0.0).unwrap_or(true),
+        Value::Number(_) | Value::String(_) => literal_number(value).is_none_or(|value| value > 0.0),
+        _ => false,
+    }
+}
+
+fn ordered_literal_range(object: &Map<String, Value>, low: &str, high: &str) -> bool {
+    match (object.get(low).and_then(literal_number), object.get(high).and_then(literal_number)) {
+        (Some(low), Some(high)) => low < high,
         _ => true,
     }
 }
@@ -346,14 +361,18 @@ fn positive_literal(value: &Value) -> bool {
 fn validate_shape_3d(id: &str, kind: &str, object: &Map<String, Value>) -> Result<(), ToolError> {
     let ok = match kind {
         "point3d" | "vector3d" => ["x", "y", "z"].iter().all(|key| expr3d(object, key)),
-        "segment3d" => str3d(object, "from") && str3d(object, "to"),
+        "segment3d" => str3d(object, "from") && str3d(object, "to")
+            && object.get("from").and_then(Value::as_str).map(str::trim)
+                != object.get("to").and_then(Value::as_str).map(str::trim),
         "slider3d" => {
             let name_ok = object.get("name").and_then(Value::as_str).is_some_and(slider_name_is_valid);
             let vals = (number3d(object, "min"), number3d(object, "max"), number3d(object, "step"), number3d(object, "value"));
             name_ok && matches!(vals, (Some(min), Some(max), Some(step), Some(value)) if max > min && step > 0.0 && value >= min && value <= max)
         }
         "polygon3d" => object.get("vertices").and_then(Value::as_array).is_some_and(|vertices| {
-            vertices.len() >= 3 && vertices.iter().all(|v| v.as_str().is_some_and(|s| !s.trim().is_empty()))
+            vertices.len() >= 3
+                && vertices.iter().all(|v| v.as_str().is_some_and(|s| !s.trim().is_empty()))
+                && vertices.iter().filter_map(Value::as_str).collect::<HashSet<_>>().len() == vertices.len()
         }),
         "box3d" => ["x", "y", "z", "width", "depth", "height"].iter().all(|key| expr3d(object, key))
             && ["width", "depth", "height"].iter().all(|key| object.get(*key).is_none_or(positive_literal)),
@@ -361,7 +380,10 @@ fn validate_shape_3d(id: &str, kind: &str, object: &Map<String, Value>) -> Resul
             && object.get("radius").is_none_or(positive_literal),
         "cylinder3d" | "cone3d" => str3d(object, "center") && expr3d(object, "radius") && expr3d(object, "height")
             && object.get("radius").is_none_or(positive_literal) && object.get("height").is_none_or(positive_literal),
-        "surface3d" => str3d(object, "expr") && ["xMin", "xMax", "yMin", "yMax"].iter().all(|key| expr3d(object, key)),
+        "surface3d" => str3d(object, "expr")
+            && ["xMin", "xMax", "yMin", "yMax"].iter().all(|key| expr3d(object, key))
+            && ordered_literal_range(object, "xMin", "xMax")
+            && ordered_literal_range(object, "yMin", "yMax"),
         _ => true,
     };
     if ok {
@@ -401,6 +423,38 @@ fn validate_refs_3d(id: &str, kind: &str, object: &Map<String, Value>, available
             None => return Err(ToolError::InvalidArgs(format!(
                 "INVALID_MATHBOARD3D_OBJECT: `{id}` (kind={kind}) 引用了不存在的对象 `{reference}`；整批未写入。引用必须指向已有对象或同一批新增对象。"
             ))),
+        }
+    }
+    Ok(())
+}
+
+/// Slider names form one shared expression scope. Duplicate names would make
+/// the later slider silently shadow the earlier one; reject before mutation.
+pub(super) fn validate_unique_slider_names(
+    existing: &[Value],
+    incoming: &[Value],
+    replace: bool,
+    slider_kind: &str,
+) -> Result<(), ToolError> {
+    let incoming_ids: HashSet<&str> = incoming.iter().filter_map(|o| o.get("id").and_then(Value::as_str)).collect();
+    let mut names: HashSet<String> = if replace {
+        HashSet::new()
+    } else {
+        existing
+            .iter()
+            .filter(|o| o.get("kind").and_then(Value::as_str) == Some(slider_kind)
+                && !incoming_ids.contains(o.get("id").and_then(Value::as_str).unwrap_or_default()))
+            .filter_map(|o| o.get("name").and_then(Value::as_str).map(str::to_string))
+            .collect()
+    };
+    for object in incoming {
+        if object.get("kind").and_then(Value::as_str) == Some(slider_kind) {
+            let name = object.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
+            if !names.insert(name.clone()) {
+                return Err(ToolError::InvalidArgs(format!(
+                    "INVALID_MATHBOARD_OBJECT: slider 的变量名 `{name}` 与另一个 slider 重名；整批未写入。"
+                )));
+            }
         }
     }
     Ok(())
@@ -479,6 +533,9 @@ pub(super) async fn mathboard3d_upsert(
     for (idx, raw) in incoming_raw.iter().enumerate() {
         let object = raw.as_object().ok_or_else(|| ToolError::InvalidArgs(format!("`objects[{idx}]` 必须是对象")))?;
         let id = object.get("id").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).ok_or_else(|| ToolError::InvalidArgs(format!("`objects[{idx}]` 缺少非空字符串 `id`")))?;
+        if !seen_ids.insert(id.to_string()) {
+            return Err(ToolError::InvalidArgs(format!("`objects` 中 id `{id}` 重复；每个 id 每批只能一次")));
+        }
         if object.get("kind").is_none() && !replace && object.contains_key("color") && object.keys().all(|key| matches!(key.as_str(), "id" | "color")) {
             if let Some(mut existing) = existing_objects.iter().find(|existing| existing.get("id").and_then(Value::as_str) == Some(id)).and_then(Value::as_object).cloned() {
                 if let Some(color) = object.get("color") {
@@ -493,9 +550,6 @@ pub(super) async fn mathboard3d_upsert(
         let kind = object.get("kind").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).ok_or_else(|| ToolError::InvalidArgs(format!("对象 `{id}` 缺少字符串 `kind`；整对象更新必须给完整字段，仅改颜色可传 {{\"id\":\"{id}\",\"color\":\"error\"}}")))?;
         if !KINDS_3D.contains(&kind) {
             return Err(ToolError::InvalidArgs(format!("对象 `{id}` 的 kind `{kind}` 不支持；可用：{}", KINDS_3D.join(" / "))));
-        }
-        if !seen_ids.insert(id.to_string()) {
-            return Err(ToolError::InvalidArgs(format!("`objects` 中 id `{id}` 重复；每个 id 每批只能一次")));
         }
         let mut normalized = object.clone();
         normalized.insert("id".into(), Value::String(id.to_string()));
@@ -523,20 +577,21 @@ pub(super) async fn mathboard3d_upsert(
         validate_shape_3d(id, kind, fields)?;
         validate_refs_3d(id, kind, fields, &available)?;
     }
-    // Slider names share one expression scope. Reject duplicate active names
-    // rather than silently letting the last value shadow another parameter.
-    let incoming_ids: HashSet<&str> = incoming.iter().filter_map(|o| o.get("id").and_then(Value::as_str)).collect();
-    let mut slider_names: HashSet<String> = if replace { HashSet::new() } else {
-        existing_objects.iter().filter(|o| o.get("kind").and_then(Value::as_str) == Some("slider3d") && !incoming_ids.contains(o.get("id").and_then(Value::as_str).unwrap_or_default())).filter_map(|o| o.get("name").and_then(Value::as_str).map(str::to_string)).collect()
-    };
-    for object in &incoming {
-        if object.get("kind").and_then(Value::as_str) == Some("slider3d") {
-            let name = object.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
-            if !slider_names.insert(name.clone()) {
-                return Err(ToolError::InvalidArgs(format!("INVALID_MATHBOARD3D_OBJECT: slider 的变量名 `{name}` 与另一个 slider 重名；整批未写入。")));
-            }
+    if !replace {
+        // Changing an existing object's kind can invalidate references held by
+        // OTHER untouched objects. Re-check the complete post-update graph
+        // against the final id→kind map before committing anything.
+        for existing in &existing_objects {
+            let Some(id) = existing.get("id").and_then(Value::as_str) else { continue };
+            if incoming.iter().any(|item| item.get("id").and_then(Value::as_str) == Some(id)) { continue; }
+            let kind = existing.get("kind").and_then(Value::as_str).unwrap_or_default();
+            let fields = existing.as_object().expect("existing object");
+            validate_refs_3d(id, kind, fields, &available)?;
         }
     }
+    // Slider names share one expression scope. Reject duplicate active names
+    // rather than silently letting the last value shadow another parameter.
+    validate_unique_slider_names(&existing_objects, &incoming, replace, "slider3d")?;
     let map = board.as_object_mut().expect("board is object");
     match args.get("title") {
         Some(Value::String(title)) if !title.trim().is_empty() => { map.insert("title".into(), Value::String(title.trim().to_string())); }
@@ -546,12 +601,21 @@ pub(super) async fn mathboard3d_upsert(
     let objects = ensure_3d_scene(map).get_mut("objects").and_then(Value::as_array_mut).expect("scene objects array");
     let mut added = 0usize;
     let mut updated = 0usize;
-    if replace { *objects = incoming.clone(); }
+    if replace { *objects = incoming.clone(); added = incoming.len(); }
     else {
         for object in &incoming {
             let id = object.get("id").and_then(Value::as_str).unwrap_or_default();
             if let Some(existing) = objects.iter_mut().find(|existing| existing.get("id").and_then(Value::as_str) == Some(id)) {
-                *existing = object.clone();
+                let mut replacement = object.clone();
+                // labelOffset is a user drag preference, not model geometry.
+                // Incremental whole-object upserts preserve it when omitted;
+                // explicit null/[0,0] or replace:true still resets it.
+                if replacement.get("labelOffset").is_none() {
+                    if let Some(previous) = existing.get("labelOffset") {
+                        replacement.as_object_mut().expect("incoming object").insert("labelOffset".into(), previous.clone());
+                    }
+                }
+                *existing = replacement;
                 updated += 1;
             } else { objects.push(object.clone()); added += 1; }
         }
@@ -685,6 +749,7 @@ pub(super) async fn upsert_2d_archived(
     for (idx, raw) in incoming_raw.iter().enumerate() {
         let object = raw.as_object().ok_or_else(|| ToolError::InvalidArgs(format!("`objects[{idx}]` 必须是对象")))?;
         let id = object.get("id").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).ok_or_else(|| ToolError::InvalidArgs(format!("`objects[{idx}]` 缺少字符串 id")))?;
+        if !seen_ids.insert(id.to_string()) { return Err(ToolError::InvalidArgs(format!("`objects` 中 id `{id}` 重复"))); }
         if object.get("kind").is_none() && !replace && object.contains_key("color") && object.keys().all(|k| matches!(k.as_str(), "id" | "color")) {
             if let Some(mut existing) = existing_objects.iter().find(|o| o.get("id").and_then(Value::as_str) == Some(id)).and_then(Value::as_object).cloned() {
                 if let Some(color) = object.get("color") {
@@ -700,7 +765,6 @@ pub(super) async fn upsert_2d_archived(
         if !["point", "segment", "line", "ray", "vector", "circle", "polygon", "function", "slider", "angle", "measure"].contains(&kind) {
             return Err(ToolError::InvalidArgs(format!("对象 `{id}` 的 kind `{kind}` 不受支持")));
         }
-        if !seen_ids.insert(id.to_string()) { return Err(ToolError::InvalidArgs(format!("`objects` 中 id `{id}` 重复"))); }
         let mut normalized = object.clone();
         normalized.insert("id".into(), Value::String(id.to_string()));
         normalized.insert("kind".into(), Value::String(kind.to_string()));
@@ -723,6 +787,16 @@ pub(super) async fn upsert_2d_archived(
         validate_mathboard_shape(id, kind, fields)?;
         validate_mathboard_references(id, kind, fields, &available)?;
     }
+    validate_unique_slider_names(&existing_objects, &incoming, replace, "slider")?;
+    if !replace {
+        for existing in &existing_objects {
+            let Some(id) = existing.get("id").and_then(Value::as_str) else { continue };
+            if incoming.iter().any(|item| item.get("id").and_then(Value::as_str) == Some(id)) { continue; }
+            let kind = existing.get("kind").and_then(Value::as_str).unwrap_or_default();
+            let fields = existing.as_object().expect("existing object");
+            validate_mathboard_references(id, kind, fields, &available)?;
+        }
+    }
     let map = board.as_object_mut().expect("board object");
     match args.get("title") {
         Some(Value::String(title)) if !title.trim().is_empty() => { map.insert("title".into(), Value::String(title.trim().to_string())); }
@@ -732,11 +806,20 @@ pub(super) async fn upsert_2d_archived(
     let objects = map.get_mut("objects").and_then(Value::as_array_mut).expect("math board objects array");
     let mut added = 0usize;
     let mut updated = 0usize;
-    if replace { *objects = incoming.clone(); }
+    if replace { *objects = incoming.clone(); added = incoming.len(); }
     else {
         for object in &incoming {
             let id = object.get("id").and_then(Value::as_str).unwrap_or_default();
-            if let Some(existing) = objects.iter_mut().find(|o| o.get("id").and_then(Value::as_str) == Some(id)) { *existing = object.clone(); updated += 1; }
+            if let Some(existing) = objects.iter_mut().find(|o| o.get("id").and_then(Value::as_str) == Some(id)) {
+                let mut replacement = object.clone();
+                if replacement.get("labelOffset").is_none() {
+                    if let Some(previous) = existing.get("labelOffset") {
+                        replacement.as_object_mut().expect("incoming object").insert("labelOffset".into(), previous.clone());
+                    }
+                }
+                *existing = replacement;
+                updated += 1;
+            }
             else { objects.push(object.clone()); added += 1; }
         }
     }

@@ -238,6 +238,11 @@ pub(super) async fn set_frame_notes(
     args: &Value,
     ctx: &StudyToolContext,
 ) -> Result<DispatchOutput, ToolError> {
+    if super::dispatch_canvas::value_contains_mathboard_fence(args) {
+        return Err(ToolError::InvalidArgs(
+            "MATHBOARD_FENCE_WRITE_BLOCKED: AI 不能在任何 Slide 文本/讲稿中手写 mathboard 围栏；请用 canvas_insert_math_image 插入只读数学图。".into(),
+        ));
+    }
     let frame_idx = args
         .get("frameIndex")
         .and_then(|v| v.as_u64())
@@ -316,6 +321,11 @@ pub(super) async fn upsert_block(
     args: &Value,
     ctx: &StudyToolContext,
 ) -> Result<DispatchOutput, ToolError> {
+    if super::dispatch_canvas::value_contains_mathboard_fence(args) {
+        return Err(ToolError::InvalidArgs(
+            "MATHBOARD_FENCE_WRITE_BLOCKED: AI 不能在任何 Slide 文本中手写 mathboard 围栏；请用 canvas_insert_math_image 插入只读数学图。".into(),
+        ));
+    }
     let block_id = req_str(args, "blockId")?;
     let kind = req_str(args, "kind")?;
     let frame_idx = args.get("frameIndex").and_then(|v| v.as_u64()).unwrap_or(0) as usize;

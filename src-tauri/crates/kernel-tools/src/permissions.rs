@@ -140,7 +140,8 @@ fn contains_destructive_pattern(lower: &str) -> Option<&'static str> {
         .next()
         .unwrap_or_default()
         .trim_matches(|c| c == '"' || c == '\'' || c == '&');
-    let first = first.strip_prefix(".\\").unwrap_or(first);
+    let first = first.rsplit(['/', '\\']).next().unwrap_or(first);
+    let first = first.strip_suffix(".exe").unwrap_or(first);
     if matches!(
         first,
         "rm" | "rmdir" | "rd" | "del" | "erase" | "ri" | "remove-item"
@@ -163,20 +164,25 @@ fn contains_destructive_pattern(lower: &str) -> Option<&'static str> {
     // `busybox rm x`, `powershell -c "Remove-Item x"`.
     let raw_words: Vec<&str> = lower.split_whitespace().collect();
     for (index, raw) in raw_words.iter().enumerate() {
+        if index == 0 { continue; }
         let mut candidate = raw.trim_matches(|c: char| {
             c.is_ascii_punctuation() && !matches!(c, '"' | '\'' | '\\' | '/')
         });
+        let previous = raw_words.get(index - 1).copied().unwrap_or("");
+        let combined_shell_payload_flag = previous.starts_with('-')
+            && !previous.starts_with("--")
+            && previous[1..].chars().any(|c| c == 'c' || c == 'k');
+        let previous_is_assignment = previous.split_once('=').is_some_and(|(name, _)| {
+            !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        });
+        let introduced_by_command = matches!(previous, "env" | "busybox" | "command" | "exec" | "nohup" | "sudo" | "then" | "do" | "else")
+            || previous_is_assignment
+            || matches!(previous, "-c" | "-command" | "/c" | "/k" | "-encodedcommand")
+            || combined_shell_payload_flag
+            || (previous == "--" && index >= 2 && matches!(raw_words.get(index - 2).copied(), Some("-c" | "-command" | "/c" | "/k")));
+        if !introduced_by_command { continue; }
         if candidate.starts_with('"') || candidate.starts_with('\'') {
-            let previous = index.checked_sub(1).and_then(|i| raw_words.get(i)).copied().unwrap_or("");
-            let combined_shell_payload_flag = previous.starts_with('-')
-                && !previous.starts_with("--")
-                && previous[1..].chars().any(|c| c == 'c' || c == 'k');
-            let introduced_by_command = index > 0
-                && (matches!(previous, "-c" | "-command" | "/c" | "/k" | "-encodedcommand")
-                    || combined_shell_payload_flag);
-            if introduced_by_command {
-                candidate = candidate.trim_matches(|c| c == '"' || c == '\'');
-            }
+            candidate = candidate.trim_matches(|c| c == '"' || c == '\'');
         }
         let basename = candidate.rsplit(['/', '\\']).next().unwrap_or(candidate);
         let basename = basename.trim_matches(|c| c == '"' || c == '\'');
@@ -198,15 +204,22 @@ fn contains_destructive_pattern(lower: &str) -> Option<&'static str> {
             let tail = &lower[idx..lower.len().min(idx + 180)];
             let end = tail.find(')').unwrap_or(tail.len());
             let call = &tail[..end];
-            if call.contains("'w'") || call.contains("\"w\"")
-                || call.contains("'a'") || call.contains("\"a\"")
-                || call.contains("'x'") || call.contains("\"x\"")
-                || call.contains("'w+") || call.contains("\"w+")
-                || call.contains("'a+") || call.contains("\"a+")
-                || call.contains("'wb'") || call.contains("\"wb\"")
-                || call.contains("'ab'") || call.contains("\"ab\"")
-            {
-                return Some("python-file-open-for-write");
+            let bytes = call.as_bytes();
+            let mut cursor = 0usize;
+            while cursor < bytes.len() {
+                let quote = bytes[cursor];
+                if quote != b'\'' && quote != b'"' { cursor += 1; continue; }
+                let start = cursor + 1;
+                let Some(relative_end) = bytes[start..].iter().position(|b| *b == quote) else { break };
+                let value = &call[start..start + relative_end];
+                if !value.is_empty()
+                    && value.len() <= 6
+                    && value.chars().all(|c| matches!(c, 'r' | 'w' | 'a' | 'x' | 't' | 'b' | '+' | 'u'))
+                    && value.chars().any(|c| matches!(c, 'w' | 'a' | 'x' | '+'))
+                {
+                    return Some("python-file-open-for-write");
+                }
+                cursor = start + relative_end + 1;
             }
         }
     }
@@ -236,6 +249,7 @@ fn contains_destructive_pattern(lower: &str) -> Option<&'static str> {
         (":(){:|:&};:", "fork-bomb"),
         ("taskkill /f", "force-kill-process"),
         ("stop-process -force", "force-kill-process"),
+        ("date -s ", "system-time-change"),
         // Embedded Python has host filesystem/process/network capabilities.
         // FullAccess must still ask before API-level side effects.
         ("shutil.", "python-filesystem-mutation"),
@@ -245,6 +259,31 @@ fn contains_destructive_pattern(lower: &str) -> Option<&'static str> {
         ("os.removedirs", "python-directory-delete"),
         ("os.system", "python-process-exec"),
         ("os.popen", "python-process-exec"),
+        ("os.rename", "python-file-mutation"),
+        ("os.replace", "python-file-mutation"),
+        ("os.truncate", "python-file-mutation"),
+        ("os.kill", "python-process-control"),
+        ("os.startfile", "python-process-exec"),
+        ("os.putenv", "python-environment-mutation"),
+        ("os.mkdir", "python-file-mutation"),
+        ("os.makedirs", "python-file-mutation"),
+        ("os.chmod", "python-file-mutation"),
+        ("os.symlink", "python-file-mutation"),
+        ("os.chdir", "python-process-state"),
+        (".write_text(", "python-file-mutation"),
+        (".write_bytes(", "python-file-mutation"),
+        (".touch(", "python-file-mutation"),
+        ("set-content", "powershell-file-write"),
+        ("add-content", "powershell-file-write"),
+        ("clear-content", "powershell-file-write"),
+        ("out-file", "powershell-file-write"),
+        ("rename-item", "filesystem-mutation-command"),
+        ("move-item", "filesystem-mutation-command"),
+        ("copy-item", "filesystem-mutation-command"),
+        ("new-item", "filesystem-mutation-command"),
+        ("-encodedcommand", "powershell-encoded-command"),
+        ("powershell -enc ", "powershell-encoded-command"),
+        ("powershell.exe -enc ", "powershell-encoded-command"),
         ("pathlib.path.unlink", "python-file-delete"),
         ("pathlib.path.rmdir", "python-directory-delete"),
         ("subprocess", "python-process-exec"),
@@ -256,10 +295,6 @@ fn contains_destructive_pattern(lower: &str) -> Option<&'static str> {
         ("eval(", "python-dynamic-code"),
         ("exec(", "python-dynamic-code"),
         ("compile(", "python-dynamic-code"),
-        ("remove(", "python-alias-delete"),
-        ("unlink(", "python-alias-delete"),
-        ("rmtree(", "python-alias-delete"),
-        (".rmdir(", "python-alias-delete"),
         ("urllib", "python-network-access"),
         ("requests.", "python-network-access"),
         ("httpx.", "python-network-access"),
@@ -297,9 +332,6 @@ fn contains_destructive_pattern(lower: &str) -> Option<&'static str> {
         ("=__import__", "python-dynamic-import"),
         ("=o.remove", "python-file-delete"),
         ("=s.rmtree", "python-filesystem-mutation"),
-        (".remove", "python-file-delete"),
-        (".unlink", "python-file-delete"),
-        (".rmtree", "python-filesystem-mutation"),
         ("shutil.rmtree", "python-filesystem-mutation"),
         ("os.remove(", "python-file-delete"),
         ("os.unlink(", "python-file-delete"),
@@ -428,14 +460,23 @@ fn read_only_arguments_within_workspace(command: &str, cwd: &Path, workspace_roo
     if !c_cwd.starts_with(&c_root) {
         return false;
     }
+    let cmd = command.split_whitespace().next().unwrap_or_default().to_ascii_lowercase();
     for raw in command.split_whitespace().skip(1) {
         let token = raw.trim_matches(|c| c == '"' || c == '\'');
-        if token.is_empty() || token.starts_with('-') {
+        if token.is_empty() {
+            continue;
+        }
+        if token.starts_with('-') {
+            // PowerShell also accepts attached parameter values such as
+            // `-Path:D:\secret` / `-LiteralPath=notes.txt`. Those contain a
+            // hidden path; send them to one-shot approval rather than skipping
+            // every dash-prefixed token. Plain switches remain fast-path safe.
+            if token.contains(':') || token.contains('=') { return false; }
             continue;
         }
         // DOS-style switches such as `dir /s`; longer slash paths are not flags.
         if token.starts_with('/') {
-            if token.len() <= 3 && token[1..].chars().all(|c| c.is_ascii_alphabetic()) {
+            if matches!(cmd.as_str(), "dir" | "ls") && matches!(token, "/s" | "/b" | "/q" | "/w" | "/d") {
                 continue;
             }
             return false;
@@ -450,15 +491,18 @@ fn read_only_arguments_within_workspace(command: &str, cwd: &Path, workspace_roo
         if normalized.starts_with('/') || normalized.starts_with("//") {
             return false;
         }
+        // A wildcard may expand to a symlink that does not exist under its
+        // literal spelling. Do not auto-allow globbed reads; ask once instead.
+        if token.contains('*') || token.contains('?') || token.contains('[') {
+            return false;
+        }
         // A symlink inside the workspace must not turn a benign-looking read
         // into an outside read. Non-existent relative tokens are still checked
         // lexically and cannot escape without `..`.
         let candidate = c_cwd.join(&normalized);
-        if candidate.exists() {
-            let resolved = candidate.canonicalize().unwrap_or(candidate);
-            if !resolved.starts_with(&c_root) {
-                return false;
-            }
+        if candidate.exists() || candidate.symlink_metadata().is_ok() {
+            let Ok(resolved) = candidate.canonicalize() else { return false };
+            if !resolved.starts_with(&c_root) { return false; }
         }
     }
     true
@@ -1108,5 +1152,47 @@ mod tests {
             CommandVerdict::Allow,
             "read-only open() must not trigger destructive approval"
         );
+    }
+
+    #[test]
+    fn audit_beta2_blocks_attached_paths_root_date_mutation_and_write_apis_without_keyword_false_positives() {
+        let ws = std::env::temp_dir();
+        for denied in [
+            "Get-Content -Path:D:\\secret.txt",
+            "Get-ChildItem -LiteralPath:D:\\",
+            "ls /",
+            "cat /a",
+            "cat a*",
+        ] {
+            assert!(!matches!(evaluate_command(denied, &ws, &ws, PermissionPreset::StrictSilent), CommandVerdict::Allow), "{denied}");
+            assert!(!matches!(evaluate_command(denied, &ws, &ws, PermissionPreset::WorkspaceWrite), CommandVerdict::Allow), "{denied}");
+        }
+        for destructive in [
+            "python -c \"open('a','r+').write('x')\"",
+            "python -c \"open('a','wt').write('x')\"",
+            "python -c \"from pathlib import Path; Path('a').write_text('x')\"",
+            "python -c \"import os; os.rename('a','b')\"",
+            "python -c \"import os; os.truncate('a',0)\"",
+            "Set-Content a.txt x",
+            "Clear-Content a.txt",
+            "Out-File a.txt",
+            "Rename-Item a b",
+            "powershell -enc ZQBjAGgAbwA=",
+            "date -s 2026-01-01",
+        ] {
+            match evaluate_command(destructive, &ws, &ws, PermissionPreset::FullAccess) {
+                CommandVerdict::RequireApproval { risk, .. } => assert_eq!(risk, CommandRisk::Destructive, "{destructive}"),
+                other => panic!("expected destructive approval for {destructive}: {other:?}"),
+            }
+        }
+        for benign in [
+            "echo copy",
+            "echo move",
+            "python -c \"arr.copy()\"",
+            "python -c \"my_list.remove(x)\"",
+            "python -c \"open('notes.txt').read()\"",
+        ] {
+            assert_eq!(evaluate_command(benign, &ws, &ws, PermissionPreset::FullAccess), CommandVerdict::Allow, "{benign}");
+        }
     }
 }

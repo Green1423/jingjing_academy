@@ -45,7 +45,8 @@ export function normalizeScalarNotation(raw: string): string {
     return converted ? `^(${converted})` : run;
   });
   // Square-root sign: √(x + 1) -> sqrt(x + 1), √x -> sqrt(x).
-  text = text.replace(/√\s*\(/g, 'sqrt(').replace(/√\s*([A-Za-z0-9_]+)/g, 'sqrt($1)');
+  // Radicand may be a decimal literal (√2.5); old class produced sqrt(2).5.
+  text = text.replace(/√\s*\(/g, 'sqrt(').replace(/√\s*([A-Za-z0-9_]+(?:\.[0-9]+)?)/g, 'sqrt($1)');
   return text.trim();
 }
 

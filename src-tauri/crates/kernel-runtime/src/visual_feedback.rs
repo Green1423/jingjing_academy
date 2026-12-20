@@ -360,7 +360,7 @@ fn mathboard_feedback_prompt(title: &str, diagnostics: &str, has_image: bool) ->
     format!(
         "【系统视觉自检 · 数学画板「{title}」】\n{diagnostics}\n\n{image_note}\n\
          1. 点、线（线段/直线/射线/向量）、圆、多边形、函数、滑动条、构造对象与度量是否正确、齐全，没有漏画、错画或多画；\n\
-         2. 形状、位置、交点、平行、垂直等几何关系是否符合数学关系，坐标、函数表达式与 xMin/xMax 等范围是否把对象画在了视口正确区域；\n\
+         2. 形状、位置、交点、平行、垂直等几何关系是否符合数学关系，坐标、函数表达式与对象自身范围是否把对象画在当前视野正确区域；若被裁切，2D 的 viewport/xMin/xMax 与 3D 的 view/camera 都由前端和用户只读控制，不要修改；请调整对象自己的定义域、表达式或几何位置，确需缩放时提示用户操作缩放。\n\
          3. 标签是否可读、不重叠、不被裁切，对象颜色/虚实是否可区分，缩放与视野是否合适；\n\
          4. 若画板包含 3D 场景，还要检查坐标轴、标签、可见对象与遮挡关系是否正确；\n\
          5. 一旦发现任何偏差，2D 请立即调用 `mathboard_read` / `mathboard_upsert` / `mathboard_remove`，3D 请用 `mathboard3d_read` / `mathboard3d_upsert` / `mathboard3d_remove`；先查看当前对象与 id，再修正并继续原定教学流程。如果图像与目标一致，不要重复乱改，也不要为了返图而重画。\n\

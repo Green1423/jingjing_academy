@@ -61,20 +61,24 @@ export function parseMathBoardFence(source: string): MathBoardFenceParseResult {
   }
 
   const viewport = record.viewport;
-  if (!viewport || typeof viewport !== 'object' || Array.isArray(viewport)) {
+  // Pure 3D fences deliberately have no 2D viewport. Only 2D boards require it.
+  const viewportOptional = record.mode === '3d' && (viewport === undefined || viewport === null);
+  if (!viewportOptional && (!viewport || typeof viewport !== 'object' || Array.isArray(viewport))) {
     return { error: 'viewport 缺失或格式无效' };
   }
-  const vp = viewport as Record<string, unknown>;
-  const numbers = [vp.xMin, vp.xMax, vp.yMin, vp.yMax];
-  if (numbers.some((value) => typeof value !== 'number' || !Number.isFinite(value))) {
-    return { error: 'viewport.xMin、xMax、yMin、yMax 必须是有限数值' };
-  }
-  const [xMin, xMax, yMin, yMax] = numbers as number[];
-  if (!(xMax - xMin > 1e-6) || !(yMax - yMin > 1e-6)) {
-    return { error: 'viewport 范围无效：xMin 必须小于 xMax，yMin 必须小于 yMax' };
-  }
-  if (Math.max(Math.abs(xMin), Math.abs(xMax), Math.abs(yMin), Math.abs(yMax)) >= 1e7) {
-    return { error: 'viewport 范围过大' };
+  if (!viewportOptional) {
+    const vp = viewport as Record<string, unknown>;
+    const numbers = [vp.xMin, vp.xMax, vp.yMin, vp.yMax];
+    if (numbers.some((value) => typeof value !== 'number' || !Number.isFinite(value))) {
+      return { error: 'viewport.xMin、xMax、yMin、yMax 必须是有限数值' };
+    }
+    const [xMin, xMax, yMin, yMax] = numbers as number[];
+    if (!(xMax - xMin > 1e-6) || !(yMax - yMin > 1e-6)) {
+      return { error: 'viewport 范围无效：xMin 必须小于 xMax，yMin 必须小于 yMax' };
+    }
+    if (Math.max(Math.abs(xMin), Math.abs(xMax), Math.abs(yMin), Math.abs(yMax)) >= 1e7) {
+      return { error: 'viewport 范围过大' };
+    }
   }
 
   try {

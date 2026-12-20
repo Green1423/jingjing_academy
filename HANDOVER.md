@@ -1,6 +1,6 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：**2.1.0-beta.2**（Android versionCode 2100200；最新 §88：AI 3D MathBoard工具、2D/3D自主切换、Canvas后台数学作图再插入；§86最终Step自动朗读；§85无上限导入；§84归属音频导出）
+> 当前版本：**2.1.0-beta.3**（Android versionCode 2100300；最新 §89：3D 鲸鱼娘不可见修复与审计第一批安全/数学/音频加固；§88：AI 3D MathBoard工具、2D/3D自主切换、Canvas后台数学作图再插入）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
@@ -42,6 +42,30 @@
 
 - 产物核验：Windows x64/ARM64 `鲸鲸大学堂.exe` ProductVersion 均 `2.0.0-rc2`，Python `zipfile.testzip()` 通过；Linux amd64/arm64 DEB `dpkg-deb -f` Version/Architecture 正确，RPM `Version: 2.0.0~rc2`；Android `aapt2` `versionName=2.0.0-rc2` / `versionCode=2002002` / arm64-v8a，最终 APK 的 `.so` 含 DoH 回退实现。最终无调试 rc2 APK 已覆盖安装 Pad 407a2949 并冷启动，MainActivity 源码 `WebView/Debugging` 命中 0，WebView 调试 socket=0，Gboard 默认。真实音频播放测试在同源码临时调试包上进行，随后重新安装最终无调试包；最终包未重复人工点击播放（同一 .so 实现已实测）。Windows/Linux 仅构建+元数据/完整性校验，未实机启动。人工听审未做，只验证了真实合成音频被连续播放与时长/位置/缓存变化。
 
+
+## 89. 2.1.0-beta.3：3D鲸鱼娘可见性与审计第一批修复（2026-12-21）
+
+### 89.1 3D鲸鱼娘根因与修复
+- `MathBoardView` 的 Step 跟随鲸鱼JSX过去仅放在2D `mb-workspace`（3D时整块`hidden`）内部；锚点effect又始终读隐藏的`boardShellRef`，3D对象不可能被该shell查到，所以同时出现容器不可见+anchor为空。修复：新增`threeDShellRef`指向可见`data-testid="mb-3d-workspace"`，加`relative`并将同一个`companionOverlay`条件渲染到活动维度的可见shell内；锚点按`is3D ? threeDShellRef : boardShellRef`查`[data-mb3d-object]`的合并包围盒，继续用rAF跟随旋转/缩放/切换。
+- 新增`src/utils/mathboardCompanion.ts::resolveMathBoardCompanionTarget`：当前focusId在活动维度不可见时回退最后可绘制对象，排除3D不渲染的slider3d，避免后台新增slider后鲸鱼消失；完全空画板用`MATHBOARD_COMPANION_CANVAS_ANCHOR`哨兵停靠工作区右内角（Step模式不再因无对象整只消失）。数据属性新增`data-companion-dimension`用于实机/回归识别。
+
+### 89.2 本轮已落地修复
+1. `permissions.rs`：命令首词统一取basename及`.exe`；参数门禁不再跳过含`:`/`=`的PowerShell连写参数；POSIX仅对`dir/ls`明确DOS开关`/s /b /q /w /d`放行（`/`、`/a`、`/db`拒绝）；通配符读和悬空软链转审批；Python `open(mode)`以引号模式解析`r+/wt/at/xt/xb/w+b/wb+`，补pathlib写/`os.rename/replace/truncate/kill/startfile/...`及PowerShell写入/rename/new-item/encodedcommand、`date -s`；用受控命令位包裹扫描替代所有词basename扫描并删除泛化`.remove/.unlink/.rmtree/remove(`规则，保留真实危险API及原有包裹命令回归。
+2. `web_search.rs`：IPv4 mapped/compatible/NAT64/6to4嵌入地址递归阻断，补CGNAT、0/8、benchmark、保留段、IPv6文档/benchmark；DNS解析失败空结果fail-closed，所有地址检查后`resolve_to_addrs`固定到本次客户端（保留原URL用于SNI/Host），直接与提供商响应均流式2MiB上限并按瞬态分类；ISO日期保留10字节，非ASCII日期按字符最多24，绝不做非法UTF-8字节切片。
+3. `ToolRole::TeachingBranch` 从ALL_TOOLS黑名单改为独立显式allowlist，不包含run_command/run_python/web_fetch/swarm等；角色测试同步修改并保留新增数学/Canvas内容工具。
+4. `embedded_python.rs`：Android harness用1MiB有界BytesIO子类分别限stdout/stderr，初入时记录sys.modules、finally删除本作业新增模块，移除运行时`os.environ["HOME"]=...`；桌面spawn管道的stdout/stderr并发有界读取，超限继续drain但只留1MiB+截断提示，超时kill_on_drop。**未解决**进程级CWD chdir、native/ctypes/posix底层绕过和不可强停的CPU死循环，仍属待办安全边界。
+5. `svgSanitize.ts` 按`attr.localName`拦任意XLink前缀href与src，按实例唯一前缀重写id、href#与url(#id)引用且重复id去重；`dispatch_flashcard.rs`后端丢弃脚本/style/foreignObject/事件处理/外部引用/非本地paint或超512KiB/1200节点SVG（前端仍做DOM allowlist二次净化）。
+6. 数学：3D `positive_literal` trim、surface数值界有序、segment异端点、polygon去重；3D/归档2D重复id在颜色分支前登记，整图重验未改对象的引用，3D/归档2D upsert漏传labelOffset保留原值，replace计数为incoming.len；共享`validate_unique_slider_names`；2D补`z`保留、intersection引用仅曲线类且禁止自交、圆radius字面量>0、滑块重名、单doc写锁；前端规范化过滤保留/重名slider并自动命名跳过保留字。
+7. `dispatch_canvas.rs`/`dispatch_markdown_note`/`dispatch_slide`：按Markdown围栏语法和info word大小写/缩进检测所有反引号长度与`~`围栏；Canvas `insert_math_image`新增单步6卡额度与new_canvas_cards追踪、`sync_active_session_stage()`、标题/文件名Markdown转义（前端`markdownLink.ts`共用）。仍保留若干既有护栏`Ok(is_error:false)`的兼容行为，列为未完全关闭项。
+8. 3D坐标轴tick直接发屏幕polyline primitive，不再把像素坐标包回v3二次投影。`mathboardEmbed`纯3D无viewport放行；`scalarExpr`√小数统一；3D schema `required:id + anyOf kind/color`，color enum含null；title允许null；开场工具schema移除废弃exam；视觉提示明确viewport/camera只读。
+9. `speechActions.ts`仅在确有公式页需要转换时警告，纯文本直达不报错；Web Speech utterance增加按字数有界8–90秒watchdog，超时cancel并返回失败，防永久卡住语音/自动推进。未完成计费预取请求的主动取消。
+10. `tests/mathboardCompanion.test.mts`、`tests/auditBeta2Fixes.test.mts`和Rust权限/SSRF/日期/SVG测试为上述行为留回归；既有mathboard3d集成测试加强为插入后活动stage同步真实断言。
+
+### 89.3 实测与验证边界
+- 自动：`pnpm test` 112/112、`tsc --noEmit`、`pnpm build`；Rust全工作区 **220 passed / 0 failed / 2 ignored**、0 warning（`kernel-tools`82 = 78旧+4新增、`kernel-runtime`54）；第一次全工作区测试与临时展开Android cdylib的wrapper并发，误用cdylib触`ld export ordinal too large`；等wrapper恢复`crate-type=["rlib"]`后单独重跑220全通过，非源码错误。
+- Pad 407a2949：最终beta.3 APK `release/鲸鲸大学堂_2.1.0-beta.3_arm64.apk`（56,698,698字节，versionCode2100300，SHA-256 `b30551ce2cf31685cd04521e9deeff35b324dff46e3387ec9e68ef99092b70cd`）`adb install -r`成功保留数据，PID31684，前台为Jingjing。先水平/竖直路径进入旧会话 `§8.3 空间曲线及其投影`：从2D空Step画板可见鲸鱼停靠工作区右下角（fallback验证，`.tmp/beta3-final-pad-2d-empty-whale.png`）；切3D，持久旋转角度下画板舞台右下角可见（`.tmp/beta3-final-pad-3d-canvas-whale.png`）；点「Step 讲解」，鲸鱼随球面最后对象投影移动到球面右上方可见，标签「指重点」正常（`.tmp/beta3-final-pad-3d-step-whale.png`）；早前候选包也已实触拖转约80°确认鲸鱼随新投影重排（`.tmp/beta3-pad-3d-rotated-whale.png`），最终包保留了持久后的旋转场景。验证后把Pad留在3D Step视图。
+- 交付范围：本轮只重新构建并实装验证Android beta.3；Windows/Linux beta.3五包尚未重打，旧beta.2六包/manifest保留原样不可冒充beta.3。代码/文档将提交，goal保持active等待下一轮继续。
+- 审计清单剩余：多种运行时/事务/并发/流式性能/LLM协议/前端竞态等条目尚未全部修复，见用户提供的`AUDIT_2_1_0_BETA2.md`与README本节范围；goal保持进行中，不将部分修复冒充全量关闭。
 
 ## 88. 2.1.0-beta.2：AI 3D绘图、自主维度切换与Canvas后台作图
 - **范围**：用户要求“AI的3D绘图工具也补上，仿照2D绘图工具；AI可在教学时自主切换2D和3D；使用Canvas时可在后台创建数学图像然后插入；beta.2”。版本同步为`2.1.0-beta.2`/Android versionCode`2100200`（package.json、tauri.conf.json、Cargo.toml/lock、src/constants/version.ts）。

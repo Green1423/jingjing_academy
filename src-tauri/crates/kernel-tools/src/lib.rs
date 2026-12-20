@@ -273,13 +273,26 @@ impl ToolRole {
         ];
         match self {
             Self::Teacher => ALL_TOOLS.contains(&name),
-            Self::TeachingBranch => ALL_TOOLS.contains(&name) && !matches!(
+            // Teaching branches author teaching content only. This is an
+            // explicit allowlist (never "everything except a blacklist"), so a
+            // future host/network tool cannot silently leak to a branch.
+            Self::TeachingBranch => matches!(
                 name,
-                "delegate_teaching_task" | "open_teaching_stage" | "move_step" | "delete_step"
-                    | "handover_control" | "ask_user" | "swarm_dispatch" | "exam_grade_submission"
-                    | "schedule_study_task" | "delete_study_schedule"
-                    | "notebook_update_overview" | "notebook_create_session"
-                    | "notebook_resume_session"
+                "notebook_read_state"
+                    | "mathboard_read" | "mathboard_upsert" | "mathboard_remove"
+                    | "mathboard_create_file" | "mathboard_set_dimension"
+                    | "mathboard3d_read" | "mathboard3d_upsert" | "mathboard3d_remove"
+                    | "canvas_upsert_card" | "markdown_note_upsert"
+                    | "canvas_insert_math_image" | "canvas_connect"
+                    | "mindmap_upsert_node" | "mindmap_move_node" | "mindmap_delete_node"
+                    | "slide_create_deck" | "slide_upsert_block" | "slide_set_frame_notes"
+                    | "stage_point_and_say" | "stage_trace_path" | "stage_focus_camera"
+                    | "commit_step" | "stage_read_steps"
+                    | "study_file_create" | "study_file_select" | "skill"
+                    | "web_search" | "read_study_file" | "read_pdf_pages"
+                    | "exam_create_paper" | "flashcard_create_deck" | "flashcard_upsert_card"
+                    | "stage_read_canvas" | "stage_read_mindmap" | "stage_read_slides"
+                    | "stage_read_exam" | "stage_read_flashcards" | "list_study_schedules"
             ),
             // A follow-up is local Q&A/collaboration. It never receives host
             // execution, network fetch, swarm or global schedule/overview tools.
@@ -682,7 +695,7 @@ mod role_policy_tests {
         let producer = names(TeachingMode::CanvasStep, ToolRole::TeachingBranch);
         for required in [
             "canvas_upsert_card", "canvas_connect", "stage_read_canvas", "study_file_create",
-            "run_python", "stage_point_and_say", "stage_focus_camera", "commit_step",
+            "stage_point_and_say", "stage_focus_camera", "commit_step",
         ] {
             assert!(producer.contains(required), "teaching producer needs {required}");
         }
@@ -690,7 +703,8 @@ mod role_policy_tests {
             &producer,
             &[
                 "delegate_teaching_task", "open_teaching_stage", "move_step", "delete_step",
-                "handover_control", "ask_user", "swarm_dispatch",
+                "handover_control", "ask_user", "swarm_dispatch", "run_command", "run_python",
+                "web_fetch", "exam_grade_submission",
             ],
             "teaching producer",
         );

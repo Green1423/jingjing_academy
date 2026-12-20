@@ -7,6 +7,42 @@ use kernel_vault::*;
 use serde_json::Value;
 use uuid::Uuid;
 
+/// Backend defense-in-depth for model-authored SVG. The renderer sanitizes with
+/// a DOM allowlist too; here unsafe markup is discarded (fallback illustration)
+/// rather than ever persisting it into a notebook snapshot.
+fn sanitized_model_illustration_svg(raw: &str) -> Option<String> {
+    if raw.len() > 512 * 1024 || raw.matches('<').count() > 1200 { return None; }
+    let lower = raw.to_ascii_lowercase();
+    if !lower.contains("<svg") || !lower.contains("</svg>") { return None; }
+    const FORBIDDEN: &[&str] = &[
+        "<script", "<style", "<foreignobject", "<iframe", "<object", "<embed", "<use",
+        "<animate", "<handler", "<!doctype", "<!entity", "javascript:", "vbscript:",
+        "data:text/html", "href=", "src=", "style=", " onload",
+    ];
+    if FORBIDDEN.iter().any(|pattern| lower.contains(pattern)) { return None; }
+    // External paint URLs are rejected; local url(#id) gradients remain.
+    let mut rest = lower.as_str();
+    while let Some(at) = rest.find("url") {
+        let tail = rest[at + 3..].trim_start();
+        if !tail.starts_with('(') { rest = &rest[at + 3..]; continue; }
+        let arg = tail[1..].trim_start();
+        let arg = arg.strip_prefix(['\'', '"']).unwrap_or(arg);
+        if !arg.starts_with('#') { return None; }
+        rest = &tail[1..];
+    }
+    // Any `on...=` attribute name or namespaced href/src inside a tag is unsafe.
+    for (i, _) in lower.match_indices('<') {
+        if !lower.as_bytes().get(i + 1).is_some_and(|b| b.is_ascii_alphabetic()) { continue; }
+        let end = lower[i..].find('>').map(|n| i + n).unwrap_or(lower.len());
+        let tag = &lower[i..end];
+        if tag.split_whitespace().skip(1).any(|part| {
+            let name = part.split('=').next().unwrap_or_default();
+            name.starts_with("on") || name.ends_with(":href") || name.ends_with(":src")
+        }) { return None; }
+    }
+    Some(raw.to_string())
+}
+
 pub(super) async fn create_deck(
     args: &Value,
     ctx: &StudyToolContext,
@@ -165,8 +201,7 @@ fn parse_flashcard_item(obj: &Value, index: usize) -> Option<FlashcardItem> {
         .get("illustrationSvg")
         .and_then(|v| v.as_str())
         .map(str::trim)
-        .filter(|s| s.contains("<svg") && s.contains("</svg>"))
-        .map(String::from);
+        .and_then(sanitized_model_illustration_svg);
     let tags: Vec<String> = obj
         .get("tags")
         .and_then(|v| v.as_array())
@@ -196,4 +231,24 @@ fn parse_flashcard_item(obj: &Value, index: usize) -> Option<FlashcardItem> {
         next_review_at: Some(Utc::now()),
         mastery: "new".into(),
     })
+}
+
+#[cfg(test)]
+mod audit_svg_tests {
+    use super::sanitized_model_illustration_svg;
+
+    #[test]
+    fn backend_discards_active_or_namespaced_external_svg_and_keeps_static_local_gradient() {
+        assert!(sanitized_model_illustration_svg(r#"<svg xmlns="http://www.w3.org/2000/svg"><circle cx="1" cy="1" r="1"/></svg>"#).is_some());
+        assert!(sanitized_model_illustration_svg(r#"<svg><defs><linearGradient id="g"><stop offset="0"/></linearGradient></defs><rect fill="url(#g)"/></svg>"#).is_some());
+        for dangerous in [
+            r#"<svg xmlns:x="http://www.w3.org/1999/xlink"><image x:href="https://evil.example/a.png"/></svg>"#,
+            r#"<svg onload="alert(1)"><circle/></svg>"#,
+            r#"<svg><script>alert(1)</script></svg>"#,
+            r#"<svg><rect fill="url(https://evil.example/x)"/></svg>"#,
+            r#"<svg><style>*{background:url(https://evil.example)}</style></svg>"#,
+        ] {
+            assert!(sanitized_model_illustration_svg(dangerous).is_none(), "unsafe SVG must be discarded: {dangerous}");
+        }
+    }
 }

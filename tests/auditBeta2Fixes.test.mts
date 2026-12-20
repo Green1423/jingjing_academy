@@ -1,0 +1,49 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import test from 'node:test';
+import { normalizeScalarNotation } from '../src/utils/mathboard/scalarExpr.ts';
+
+const read = (relative: string) => fs.readFileSync(new URL(`../${relative}`, import.meta.url), 'utf8');
+
+test('audit beta2: √2.5 normalizes as one decimal radicand, not sqrt(2).5', () => {
+  assert.equal(normalizeScalarNotation('√2.5'), 'sqrt(2.5)');
+  assert.equal(normalizeScalarNotation('√(x + 1)'), 'sqrt(x + 1)');
+  assert.equal(normalizeScalarNotation('√x'), 'sqrt(x)');
+});
+
+test('audit beta2: pure 3D fence accepts omitted 2D viewport while 2D still validates it', () => {
+  const source = read('src/utils/mathboardEmbed.ts');
+  assert.match(source, /record\.mode === '3d' && \(viewport === undefined \|\| viewport === null\)/);
+  assert.match(source, /if \(!viewportOptional\)[\s\S]{0,500}viewport\.xMin/);
+});
+
+test('audit beta2: 3D tick marks emit projected screen polylines directly (no double projection)', () => {
+  const source = read('src/utils/mathboard3d/render.ts');
+  assert.match(source, /ctx\.primitives\.push\(\{[\s\S]{0,120}type: 'polyline',[\s\S]{0,180}p\.x \+ nx \* 3\.2, p\.y \+ ny \* 3\.2/);
+  assert.doesNotMatch(source, /pushPolyline\(ctx, \[\s*v3\(p\.x \+ nx/);
+});
+
+test('audit beta2: 3D reserved/duplicate slider names are rejected or uniquified', () => {
+  assert.match(read('src/utils/mathboard/spec.ts'), /'x', 'y', 'z', 'e', 'pi'/);
+  const scene = read('src/utils/mathboard3d/scene.ts');
+  assert.match(scene, /MATHBOARD_RESERVED_IDS\.has\(rawName\)/);
+  assert.match(scene, /usedSliderNames\.has\(name\)/);
+  assert.match(scene, /!usedNames\.has\(candidate\) && !MATHBOARD_RESERVED_IDS\.has\(candidate\)/);
+});
+
+test('audit beta2: SVG checks namespaced localName and scopes ids/url references per instance', () => {
+  const svg = read('src/utils/svgSanitize.ts');
+  assert.match(svg, /attr\.localName\.toLowerCase\(\)/);
+  assert.match(svg, /function scopeSvgIds/);
+  assert.match(svg, /scopeSvgIds\(root\)/);
+  assert.match(svg, /jj-svg-\$\{\+\+svgScopeCounter\}-/);
+});
+
+test('audit beta2: pure prose narration does not report converter failure; Web speech has watchdog', () => {
+  const speech = read('src/store/actions/speechActions.ts');
+  assert.match(speech, /const needsReadScript = normalized\.some/);
+  assert.match(speech, /needsReadScript && !prepared\.converted/);
+  assert.match(speech, /speechSynthesis\.cancel\(\)/);
+  assert.match(speech, /const watchdogMs =/);
+  assert.match(speech, /window\.setTimeout\(\(\) => finish\(false, true\), watchdogMs\)/);
+});

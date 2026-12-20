@@ -18,6 +18,7 @@ export const MAX_SVG_INPUT_BYTES = 512 * 1024;
 export const MAX_SVG_NODES = 1200;
 
 const SAFE_RASTER_DATA_URL = /^data:image\/(png|jpe?g|gif|webp);base64,[a-z0-9+/=\s]+$/i;
+let svgScopeCounter = 0;
 
 function sanitizeAttributes(el: Element): void {
   for (const attr of Array.from(el.attributes)) {
@@ -31,11 +32,14 @@ function sanitizeAttributes(el: Element): void {
       el.removeAttribute(attr.name);
       continue;
     }
-    if (name === 'href' || name === 'xlink:href' || name === 'src') {
+    // Namespaces may bind any prefix to the XLink namespace (`xmlns:x=…` +
+    // `x:href=…`). Compare the DOM local name, not just the literal attr.name.
+    const localName = attr.localName.toLowerCase();
+    if (localName === 'href' || name === 'src') {
       const compact = value.replace(/[\u0000-\u0020]/g, '').toLowerCase();
       const allowed =
         compact.startsWith('#') ||
-        ((name === 'href' || name === 'xlink:href') && SAFE_RASTER_DATA_URL.test(compact));
+        (localName === 'href' && SAFE_RASTER_DATA_URL.test(compact));
       if (!allowed) el.removeAttribute(attr.name);
     }
     if (name === 'attributename' && value.toLowerCase().startsWith('on')) {
@@ -50,6 +54,38 @@ function sanitizeAttributes(el: Element): void {
         return !/^#[A-Za-z_][\w:.-]*$/.test(target);
       });
       if (unsafe) el.removeAttribute(attr.name);
+    }
+  }
+}
+
+/** Scope ids/references per rendered SVG so two cards cannot cross-wire gradients/clips. */
+function scopeSvgIds(root: Element): void {
+  const prefix = `jj-svg-${++svgScopeCounter}-`;
+  const ids = new Map<string, string>();
+  const used = new Set<string>();
+  const nodes = [root, ...Array.from(root.querySelectorAll('[id]'))];
+  for (const el of nodes) {
+    const old = el.getAttribute('id');
+    if (!old) continue;
+    let next = `${prefix}${old.replace(/[^\w:.-]/g, '_')}`;
+    let suffix = 2;
+    while (used.has(next)) next = `${prefix}${old.replace(/[^\w:.-]/g, '_')}-${suffix++}`;
+    used.add(next);
+    if (!ids.has(old)) ids.set(old, next);
+    el.setAttribute('id', next);
+  }
+  if (ids.size === 0) return;
+  for (const el of [root, ...Array.from(root.querySelectorAll('*'))]) {
+    for (const attr of Array.from(el.attributes)) {
+      const localName = attr.localName.toLowerCase();
+      let value = attr.value;
+      if (localName === 'href' && value.trim().startsWith('#')) {
+        value = `#${ids.get(value.trim().slice(1)) ?? value.trim().slice(1)}`;
+      }
+      value = value.replace(/url\s*\(\s*(['"]?)#([^)'"\s]+)\1\s*\)/gi, (whole, quote, old) => (
+        ids.has(old) ? `url(${quote}#${ids.get(old)}${quote})` : whole
+      ));
+      if (value !== attr.value) el.setAttribute(attr.name, value);
     }
   }
 }
@@ -77,6 +113,7 @@ export function sanitizeSvgIllustration(raw: string | null | undefined): string 
     if (doc.getElementsByTagName('parsererror').length > 0) return null;
     const root = doc.documentElement;
     if (!root || root.tagName.toLowerCase() !== 'svg') return null;
+    scopeSvgIds(root);
     if (!walk(root, { count: 0 })) return null;
     const output = new XMLSerializer().serializeToString(root);
     return output.includes('<svg') ? output : null;

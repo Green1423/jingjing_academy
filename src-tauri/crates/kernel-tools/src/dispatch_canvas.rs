@@ -13,6 +13,47 @@ use uuid::Uuid;
 /// one Step snapshot and one learner pause.
 const MAX_NEW_CANVAS_CARDS_PER_STEP: usize = 6;
 
+/// Detect a fenced `mathboard` info string regardless of fence character,
+/// length (>=3), spacing, tilde vs backtick, or up-to-three-space indentation.
+/// Raw model-authored fences bypass the read-only Canvas math image route.
+pub(super) fn contains_mathboard_fence(text: &str) -> bool {
+    for line in text.lines() {
+        let indent = line.chars().take_while(|ch| *ch == ' ').count();
+        if indent > 3 {
+            continue;
+        }
+        let rest = &line[indent..];
+        let Some(fence_char) = rest.chars().next().filter(|ch| matches!(ch, '`' | '~')) else {
+            continue;
+        };
+        let fence_len = rest.chars().take_while(|ch| *ch == fence_char).count();
+        if fence_len < 3 {
+            continue;
+        }
+        let info = rest[fence_char.len_utf8() * fence_len..].trim_start();
+        let language = info.split_whitespace().next().unwrap_or_default().to_ascii_lowercase();
+        if language == "mathboard" {
+            return true;
+        }
+    }
+    false
+}
+
+fn markdown_mathboard_reference(title: &str, file_name: &str) -> String {
+    let label = title.replace('\\', "\\\\").replace('[', "\\[").replace(']', "\\]");
+    let destination = file_name.replace('\\', "\\\\").replace('(', "%28").replace(')', "%29");
+    format!("[{label}]({destination})")
+}
+
+pub(super) fn value_contains_mathboard_fence(value: &Value) -> bool {
+    match value {
+        Value::String(text) => contains_mathboard_fence(text),
+        Value::Array(items) => items.iter().any(value_contains_mathboard_fence),
+        Value::Object(map) => map.values().any(value_contains_mathboard_fence),
+        _ => false,
+    }
+}
+
 pub(super) async fn upsert_card(
     args: &Value,
     ctx: &StudyToolContext,
@@ -20,7 +61,7 @@ pub(super) async fn upsert_card(
     let id = req_str(args, "id")?;
     let title = req_str(args, "title")?;
     let markdown = req_str(args, "markdown")?;
-    if markdown.to_ascii_lowercase().contains("```mathboard") {
+    if contains_mathboard_fence(&markdown) {
         return Err(ToolError::InvalidArgs(
             "MATHBOARD_FENCE_WRITE_BLOCKED: AI 不能手写 mathboard 底层片段；请调用 canvas_insert_math_image(fileId=...) 插入本会话已有的数学画板，由舞台动作层生成只读快照。".into(),
         ));
@@ -304,15 +345,27 @@ pub(super) async fn insert_math_image(
     // The frontend resolves the latest file content when rendering (including
     // resized/read-only boards), so the card never freezes stale source JSON.
     let card_id = format!("card-math-{}", Uuid::new_v4().simple());
+    let inserted_so_far = ctx.cards_inserted_this_step.load(Ordering::SeqCst);
+    if inserted_so_far >= MAX_NEW_CANVAS_CARDS_PER_STEP {
+        return Err(ToolError::ExecutionFailed(format!(
+            "【单步卡片上限】本 Step 已新建 {MAX_NEW_CANVAS_CARDS_PER_STEP} 张画布卡片；请先讲解并使用 commit_step 合并 Step，剩余数学图留到下一个 Step 再插入。本次未写入任何卡片。"
+        )));
+    }
     let y = doc.cards.iter().map(|c| c.y + c.height).fold(0.0_f64, f64::max);
     let y = if doc.cards.is_empty() { 80.0 } else { y + 40.0 };
     doc.cards.push(CanvasCard {
         id: card_id.clone(), kind: CardKind::Note, title: format!("数学画板 · {board_title}"),
         x: 80.0, y, width: 520.0, height: 420.0,
-        markdown: format!("[{board_title}]({file_name})"), digestion: DigestionState::Internalized,
+        markdown: markdown_mathboard_reference(&board_title, &file_name), digestion: DigestionState::Internalized,
         source_anchor: None, step_badge: None, revealed: true, manual_height: true, locked_preview: false, ref_doc_id: Some(file_name.clone()),
     });
+    ctx.cards_inserted_this_step.fetch_add(1, Ordering::SeqCst);
+    ctx.new_canvas_cards_this_step
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(card_id.clone());
     doc.revision += 1;
+    doc.sync_active_session_stage();
     let snapshot_doc = doc.clone();
     Ok(DispatchOutput::step(
         format!("已通过舞台动作在画布卡片 `{card_id}` 中按文件名引用{}数学画板《{board_title}》（`{file_name}`），只存引用，不复制源码；后台文件未被切换为活动舞台。", if is_3d { " 3D " } else { " 2D " }),
@@ -590,6 +643,11 @@ pub(super) async fn markdown_note_upsert(
     ctx: &StudyToolContext,
 ) -> Result<DispatchOutput, ToolError> {
     let markdown = req_str(args, "markdown")?;
+    if contains_mathboard_fence(&markdown) {
+        return Err(ToolError::InvalidArgs(
+            "MATHBOARD_FENCE_WRITE_BLOCKED: AI 不能在 Markdown 笔记中手写 mathboard/tilde mathboard 围栏；请用 canvas_insert_math_image(fileId=...) 插入本会话已有或后台创建的只读数学画板。".into(),
+        ));
+    }
     let requested_note_id = args
         .get("noteId")
         .and_then(|v| v.as_str())
