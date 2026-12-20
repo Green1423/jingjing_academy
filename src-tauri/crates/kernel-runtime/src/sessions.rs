@@ -771,14 +771,18 @@ impl AcademyRuntime {
             }
             doc.revision = doc.revision.max(turn_doc.revision);
             doc.merge_exam_papers(&turn_doc.exam_papers);
-            if !turn_doc.topics.is_empty() {
-                doc.topics = turn_doc.topics.clone();
-            }
-            if !turn_doc.focus_lessons.is_empty() {
-                doc.focus_lessons = turn_doc.focus_lessons.clone();
-            }
-            if !turn_doc.schedules.is_empty() {
-                doc.schedules = turn_doc.schedules.clone();
+            // Empty is meaningful: deleting the last topic/focus lesson/schedule
+            // must persist as an empty list rather than being ignored.
+            doc.topics = turn_doc.topics.clone();
+            doc.focus_lessons = turn_doc.focus_lessons.clone();
+            doc.schedules = turn_doc.schedules.clone();
+            // Concierge tools may append sessions that did not exist in the live
+            // notebook yet (notebook_create_session autoOpen:false). Merge by id
+            // instead of dropping them; never remove concurrent live additions.
+            for added in &turn_doc.sessions {
+                if !doc.sessions.iter().any(|existing| existing.id == added.id) {
+                    doc.sessions.push(added.clone());
+                }
             }
             if let Some(sid) = origin_session_id {
                 if let Some(sess) = doc.sessions.iter_mut().find(|s| s.id == sid) {
@@ -841,18 +845,17 @@ impl AcademyRuntime {
         let apply_to = |doc: &mut CanvasDocument| {
             doc.revision = doc.revision.max(turn_doc.revision);
             doc.merge_exam_papers(&turn_doc.exam_papers);
+            for added in &turn_doc.sessions {
+                if !doc.sessions.iter().any(|existing| existing.id == added.id) {
+                    doc.sessions.push(added.clone());
+                }
+            }
             if !turn_doc.title.trim().is_empty() {
                 doc.title = turn_doc.title.clone();
             }
-            if !turn_doc.topics.is_empty() {
-                doc.topics = turn_doc.topics.clone();
-            }
-            if !turn_doc.focus_lessons.is_empty() {
-                doc.focus_lessons = turn_doc.focus_lessons.clone();
-            }
-            if !turn_doc.schedules.is_empty() {
-                doc.schedules = turn_doc.schedules.clone();
-            }
+            doc.topics = turn_doc.topics.clone();
+            doc.focus_lessons = turn_doc.focus_lessons.clone();
+            doc.schedules = turn_doc.schedules.clone();
             if let Some(cid) = concierge_session_id {
                 if !persisted_msgs.is_empty() {
                     if let Some(cs) = doc.concierge_sessions.iter_mut().find(|c| c.id == cid) {

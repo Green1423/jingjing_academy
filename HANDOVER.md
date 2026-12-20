@@ -1,6 +1,6 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：**2.1.0-beta.5**（Android versionCode 2100500；最新 §91：审计第三轮LLM协议/错误体/技能加载一致性；§90：审计第二轮只读主线/循环熔断/事务回滚/缓存导出完整性）
+> 当前版本：**2.1.0-beta.6**（Android versionCode 2100600；最新 §92：审计第四轮Provider凭证/URL与持久化删除边界；§91：审计第三轮LLM协议/错误体/技能加载一致性）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
@@ -42,6 +42,16 @@
 
 - 产物核验：Windows x64/ARM64 `鲸鲸大学堂.exe` ProductVersion 均 `2.0.0-rc2`，Python `zipfile.testzip()` 通过；Linux amd64/arm64 DEB `dpkg-deb -f` Version/Architecture 正确，RPM `Version: 2.0.0~rc2`；Android `aapt2` `versionName=2.0.0-rc2` / `versionCode=2002002` / arm64-v8a，最终 APK 的 `.so` 含 DoH 回退实现。最终无调试 rc2 APK 已覆盖安装 Pad 407a2949 并冷启动，MainActivity 源码 `WebView/Debugging` 命中 0，WebView 调试 socket=0，Gboard 默认。真实音频播放测试在同源码临时调试包上进行，随后重新安装最终无调试包；最终包未重复人工点击播放（同一 .so 实现已实测）。Windows/Linux 仅构建+元数据/完整性校验，未实机启动。人工听审未做，只验证了真实合成音频被连续播放与时长/位置/缓存变化。
 
+
+## 92. 2.1.0-beta.6：审计第四轮（2026-12-21）
+- **Item31 provider子项**：`validate_custom_base_url`校验Url::parse、http/https+host，禁止用户名密码、query、fragment；upsert使用该规范化值。delete_custom_provider先try_clear_api_key，失败返回错误保留配置；opencode-go只发Bearer，custom Anthropic只x-api-key，custom OpenAI兼容只Bearer，移除双认证头。新增URL正反例Rust单测；kernel-auth23通过。
+- **Item29部分**：persist_turn_doc_update/persist_concierge_doc_update的topics/focus_lessons/schedules无条件从turn_doc写回，空列表不再被忽略；两路径按id把turn_doc新增sessions补入live（autoOpen:false不再丢）。runtime55通过。**未完成**完整三路字段合并：仍可能旧快照覆盖并发对既有stageData/notes/mathBoard等编辑；不将P0整体标完成。
+- **验证**：最终全工作区/前端/Android beta.6实装见§92.1；其他平台未重打，剩余compaction/取消/性能等仍在goal后续。
+
+### 92.1 beta.6 Android实装与鲸鱼回归
+- `release/鲸鲸大学堂_2.1.0-beta.6_arm64.apk`：56,526,758字节，SHA-256 `a640ac50b36ed7db3140e97f06a79254159bd0fb8a078e45b8b6303c2b47dbd9`，`apksigner verify`通过、ZIP CRC无坏项；`adb install -r`到407a2949成功，versionName2.1.0-beta.6/versionCode2100600，PID12237保留用户数据。
+- 实机重开§8.3主线的3D数学Step，球面右侧鲸鱼娘与“指重点”仍可见（`.tmp/beta6-pad-3d-step.png`）；本轮仅Provider/持久化改动，再次确认未回归3D鲸鱼。其余五平台未重打。
+- 最终验证：host Rust全工作区224 passed /0 failed /2 ignored、0 warning；前端113/113、tsc/build通过。本轮未完成完整三路并发合并，不将Item29整体视为关闭，goal保持active。
 
 ## 91. 2.1.0-beta.5：审计第三轮（2026-12-21）
 - **Item28协议**：新`kernel-llm/src/http_body.rs`，共享非2xx错误体流式读取上限64KiB并标明截断；OpenAI/Anthropic不再用无界`resp.text()`。OpenAI `classify_openai_http_failure(status,body)`识别上下文超限（context_length_exceeded/context window/maximum context/prompt too long/too many tokens/input too long等；400/413/422常规，429仅在文案匹配上下文时），归属ContextWindowExceeded使runtime自动压缩分支生效。新增Rust单测覆盖上述状态与普通400/429/503/401。

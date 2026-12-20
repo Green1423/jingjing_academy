@@ -37,6 +37,25 @@ pub(crate) fn is_loopback_http_endpoint(endpoint: &Url) -> bool {
     }
 }
 
+#[cfg(test)]
+mod custom_provider_validation_tests {
+    use super::CredentialManager;
+
+    #[test]
+    fn custom_provider_base_url_requires_real_http_origin_without_embedded_secrets() {
+        for valid in ["https://api.example.com/v1/", "http://127.0.0.1:11434/v1/", "https://gateway.example/anthropic"] {
+            assert!(CredentialManager::validate_custom_base_url(valid).is_ok(), "{valid}");
+        }
+        for invalid in [
+            "", "api.example.com", "file:///tmp/x", "javascript:alert(1)", "ftp://example.com/v1",
+            "https://user:pass@example.com/v1", "https://example.com/v1?key=secret", "https://example.com/v1#frag",
+        ] {
+            assert!(CredentialManager::validate_custom_base_url(invalid).is_err(), "{invalid}");
+        }
+        assert_eq!(CredentialManager::validate_custom_base_url(" https://api.example.com/v1/// ").unwrap(), "https://api.example.com/v1");
+    }
+}
+
 /// Exact-origin binding for the built-in DeepSeek providers: accept either the
 /// trusted HTTPS origin exactly (same scheme, host and port; no suffix matches) or
 /// an explicit loopback plain-HTTP proxy endpoint.
@@ -55,6 +74,22 @@ pub fn same_endpoint_origin(a: &str, b: &str) -> bool {
 }
 
 impl CredentialManager {
+    fn validate_custom_base_url(raw: &str) -> Result<String, AuthError> {
+        let trimmed = raw.trim().trim_end_matches('/');
+        let parsed = Url::parse(trimmed)
+            .map_err(|e| AuthError::InvalidCredential(format!("Base URL 格式无效：{e}")))?;
+        if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
+            return Err(AuthError::InvalidCredential("Base URL 必须是带主机名的 http(s) 地址".into()));
+        }
+        if !parsed.username().is_empty() || parsed.password().is_some() {
+            return Err(AuthError::InvalidCredential("Base URL 不得内嵌用户名或密码；请单独配置 API Key".into()));
+        }
+        if parsed.query().is_some() || parsed.fragment().is_some() {
+            return Err(AuthError::InvalidCredential("Base URL 不得包含查询参数或片段".into()));
+        }
+        Ok(trimmed.to_string())
+    }
+
     pub async fn list_custom_providers(&self) -> Vec<CustomProviderConfig> {
         let list = self.custom_providers.read().await.clone();
         let mut out = Vec::with_capacity(list.len());
@@ -84,10 +119,7 @@ impl CredentialManager {
         if trimmed_name.is_empty() {
             return Err(AuthError::InvalidCredential("提供商名称不能为空".into()));
         }
-        let trimmed_url = cfg.base_url.trim().trim_end_matches('/').to_string();
-        if trimmed_url.is_empty() {
-            return Err(AuthError::InvalidCredential("Base URL 不能为空".into()));
-        }
+        let trimmed_url = Self::validate_custom_base_url(&cfg.base_url)?;
         if cfg.id.trim().is_empty() {
             let slug: String = trimmed_name
                 .chars()
@@ -143,6 +175,9 @@ impl CredentialManager {
         &self,
         id: &str,
     ) -> Result<Vec<CustomProviderConfig>, AuthError> {
+        // Refuse to remove the provider config while its credential deletion
+        // fails; otherwise an orphan key remains in keychain with no UI owner.
+        self.try_clear_api_key(&custom_provider_key_ref(id)).await?;
         {
             let mut guard = self.custom_providers.write().await;
             guard.retain(|p| p.id != id);
@@ -261,10 +296,7 @@ impl CredentialManager {
                     .ok_or_else(|| AuthError::MissingCredential("请配置 OPENCODE_API_KEY".into()))?;
                 Ok(ResolvedHeaders {
                     kind: "api-key".into(),
-                    headers: vec![
-                        ("authorization".into(), format!("Bearer {key}")),
-                        ("x-api-key".into(), key),
-                    ],
+                    headers: vec![("authorization".into(), format!("Bearer {key}"))],
                     revoked,
                 })
             }
@@ -272,10 +304,11 @@ impl CredentialManager {
                 if let Some(custom) = self.get_custom_provider(other).await {
                     let key_ref = custom_provider_key_ref(&custom.id);
                     let headers = if let Some((key, _)) = self.resolve_api_key(&key_ref).await {
-                        vec![
-                            ("authorization".into(), format!("Bearer {key}")),
-                            ("x-api-key".into(), key),
-                        ]
+                        if custom.protocol == "anthropic-messages" {
+                            vec![("x-api-key".into(), key)]
+                        } else {
+                            vec![("authorization".into(), format!("Bearer {key}"))]
+                        }
                     } else {
                         vec![]
                     };

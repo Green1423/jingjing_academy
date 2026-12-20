@@ -1,6 +1,12 @@
-# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.5
+# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.6
 
 AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel + Material Design 3。支持笔记本/资料精读、自由画布、思维导图、数学画板（2D JSXGraph + 3D SVG）、Slide 分镜、闪卡、Step 单步讲解与小鲸鱼助教语音。
+
+## 2.1.0-beta.6：审计第四轮——供应商凭证/URL与持久化边界（2026-12-21）
+
+- **供应商安全**：自定义Provider的Base URL必须是有效http(s)主机，拒绝内嵌用户名/密码及query/fragment；删除自定义Provider先调用可失败的`try_clear_api_key`，凭证删除失败时保留配置而不是留下孤儿密钥。`opencode-go`及自定义Provider不再同时发送Authorization与x-api-key：Anthropic messages协议仅x-api-key，其余仅Authorization Bearer。
+- **删除最后日程与隐藏新会话**：round-turn/concierge持久化不再把空`topics`/`focus_lessons`/`schedules`当“没修改”忽略，删除最后一项可真实落盘；twice路径都按id把turn快照中尚不存在于live的新会话补入（含`notebook_create_session(autoOpen:false)`），且不回删并发新增。**仍为partial**：完整三路合并以防旧快照覆盖并发已有内容尚未完成，不能声称Item29整体关闭。
+- **验证与交付**：前端**113/113**、tsc/build通过；Rust全工作区**224 passed / 0 failed / 2 ignored**、0 warning（kernel-auth23、kernel-runtime55）。Android beta.6最终APK（56,526,758字节，versionCode2100600）SHA-256 `a640ac50b36ed7db3140e97f06a79254159bd0fb8a078e45b8b6303c2b47dbd9` 已覆盖安装Pad407a2949（PID12237，保留数据），签名与CRC通过；重新打开§8.3 3D Step实机截图`.tmp/beta6-pad-3d-step.png`，鲸鱼仍按球面投影在右侧可见显示“指重点”。其余平台仍待最终统一重打，完整三路并发合并等剩余项后续继续。
 
 ## 2.1.0-beta.5：审计第三轮——LLM协议完整性与技能目录一致性（2026-12-21）
 
