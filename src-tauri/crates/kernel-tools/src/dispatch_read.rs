@@ -8,6 +8,17 @@ use kernel_vault::paths::confine_existing_file;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
+/// Read a regular UTF-8 file only when it fits within the tool's byte budget.
+/// Metadata is checked before allocation so oversized imported logs cannot
+/// exhaust the app process just by being opened.
+fn read_bounded_utf8(path: &Path, max_bytes: u64) -> Option<String> {
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > max_bytes {
+        return None;
+    }
+    std::fs::read_to_string(path).ok()
+}
+
 /// Imported notebook sources carry untrusted `file_path` values. Only open a
 /// path that canonicalizes to an existing regular file inside the active
 /// notebook workspace (`ctx.workspace_root`); otherwise callers fall back to the
@@ -50,19 +61,36 @@ pub(super) async fn read_study_file(
 
     let doc = ctx.document.read().await;
     let q_lower = query.to_ascii_lowercase();
-    let found = doc
+    let exact = doc.sources.iter().find(|s| s.id == query).cloned();
+    let partial: Vec<_> = doc
         .sources
         .iter()
-        .find(|s| {
-            s.id == query
-                || s.title.to_ascii_lowercase().contains(&q_lower)
+        .filter(|s| {
+            s.title.to_ascii_lowercase().contains(&q_lower)
                 || s.file_path
                     .as_deref()
                     .map(|p| p.to_ascii_lowercase().contains(&q_lower))
                     .unwrap_or(false)
         })
-        .cloned();
+        .cloned()
+        .collect();
     drop(doc);
+    let found = if let Some(exact) = exact {
+        Some(exact)
+    } else if partial.len() > 1 {
+        let names = partial
+            .iter()
+            .take(5)
+            .map(|s| format!("{}（{}）", s.title, s.id))
+            .collect::<Vec<_>>()
+            .join("、");
+        return Err(ToolError::ExecutionFailed(format!(
+            "资料名称匹配到 {} 份：{names}。请用更完整的名称或直接传 sourceId。",
+            partial.len()
+        )));
+    } else {
+        partial.into_iter().next()
+    };
 
     let Some(src) = found else {
         return Err(ToolError::ExecutionFailed(format!(
@@ -76,7 +104,7 @@ pub(super) async fn read_study_file(
         .and_then(|fp| confined_study_path(&ctx.workspace_root, fp));
     let full_text = match safe_path.as_deref() {
         Some(path) if src.kind == "note" || src.kind == "code" => {
-            std::fs::read_to_string(path).unwrap_or_else(|_| src.content.clone())
+            read_bounded_utf8(path, 8 * 1024 * 1024).unwrap_or_else(|| src.content.clone())
         }
         _ => src.content.clone(),
     };
@@ -93,11 +121,23 @@ pub(super) async fn read_study_file(
         .join("\n");
 
     let mut ann_section = String::new();
-    let ann_path = ctx
-        .workspace_root
-        .join("annotations")
-        .join(format!("{}.json", src.id));
-    if let Ok(raw) = std::fs::read_to_string(&ann_path) {
+    // Source IDs come from imported documents and are untrusted. Only use a
+    // single ordinary filename component for the annotation lookup.
+    let annotation_file = format!("{}.json", src.id);
+    let annotation_is_plain_name = Path::new(&annotation_file)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name == annotation_file);
+    let ann_path = ctx.workspace_root.join("annotations").join(&annotation_file);
+    let annotation_root = ctx.workspace_root.join("annotations").canonicalize().ok();
+    let annotation_path_safe = annotation_is_plain_name
+        && ann_path
+            .canonicalize()
+            .ok()
+            .zip(annotation_root)
+            .is_some_and(|(resolved, root)| resolved.starts_with(root) && resolved.is_file());
+    if annotation_path_safe {
+      if let Some(raw) = read_bounded_utf8(&ann_path, 1024 * 1024) {
         if let Ok(v) = serde_json::from_str::<Value>(&raw) {
             let mut lines_ann = Vec::new();
             if let Some(hls) = v.get("highlights").and_then(|a| a.as_array()) {
@@ -119,6 +159,7 @@ pub(super) async fn read_study_file(
                 ann_section = format!("\n\n--- 用户在这份资料上的高亮与批注 ---\n{}", lines_ann.join("\n"));
             }
         }
+      }
     }
 
     let pdf_hint = if src.kind == "pdf" {

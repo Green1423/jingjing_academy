@@ -11,7 +11,61 @@ import { forgetLastNotebookId, rememberLastNotebookId } from '../storeSettings';
 import { captureSessionViewState, withSessionViewState } from '../sessionViewState';
 import { hasEarlyFinalTeachingBranchSteps } from '@/utils/teachingBranchSteps';
 import type { AcademyStore } from '../types';
-import type { StoreActionContext } from '../actionContext';
+import type { AcademyStoreState, StoreActionContext } from '../actionContext';
+
+/** Clear every piece of notebook-bound ephemeral UI before replacing `doc`. */
+export function resetTransientNotebookState(
+  viewMode: AcademyStoreState['viewMode'] = 'hub',
+): Partial<AcademyStoreState> {
+  return {
+    viewMode,
+    activeSessionId: null,
+    selectedExamPaperId: null,
+    stepMode: false,
+    marqueeMode: false,
+    chatDrawerOpen: false,
+    mainlineHallOpen: false,
+    activeStepIndex: 0,
+    activeBranchStep: null,
+    selectedCardId: null,
+    selectedMindmapNodeId: null,
+    selectedSlideBlockId: null,
+    editingCardId: null,
+    viewingMaterialId: null,
+    pendingTextAsk: null,
+    dueSchedule: null,
+    pendingApproval: null,
+    pendingQuestion: null,
+    socraticModalOpen: false,
+    handoverActive: false,
+    handoverTitle: null,
+    handoverQuestions: [],
+    activeSwarm: null,
+    narrationRead: null,
+    ttsPlayback: null,
+    lessonNarrationPending: false,
+    autoCompleteSteps: false,
+    autoAdvanceStep: false,
+    autoAdvanceCountdownSec: null,
+    autoAdvanceNarrationPage: null,
+    docUndoStack: [],
+    docRedoStack: [],
+    isRunning: false,
+    isThinking: false,
+    conciergeRunning: false,
+    streamingAssistantId: null,
+    focusPose: 'idle',
+    focusBubble: null,
+    focusBeats: [],
+    focusTargetCardId: null,
+    focusManualOffset: { dx: 0, dy: 0 },
+    lessonCompleted: false,
+    lessonNextSuggestions: [],
+    retryPrompt: null,
+    retryBusy: false,
+    createModalOpen: false,
+  };
+}
 
 export const createNotebookActions = ({ set, get }: StoreActionContext): Pick<
   AcademyStore,
@@ -327,6 +381,7 @@ export const createNotebookActions = ({ set, get }: StoreActionContext): Pick<
   selectNotebook: async (id) => {
     try {
       get().stopSpeaking();
+      await api.flushDocumentSaves();
       const prevSid = get().activeSessionId;
       if (prevSid) {
         const flushed = withSessionViewState(
@@ -345,37 +400,8 @@ export const createNotebookActions = ({ set, get }: StoreActionContext): Pick<
     if (hasEarlyFinalTeachingBranchSteps(rawLoaded)) void api.saveDocument(loaded);
         rememberLastNotebookId(loaded.id);
         set({
+          ...resetTransientNotebookState('hub'),
           doc: { ...loaded, activeConciergeSessionId: null },
-          viewMode: 'hub',
-          activeSessionId: null,
-          stepMode: false,
-          marqueeMode: false,
-          chatDrawerOpen: false,
-          activeStepIndex: 0,
-          selectedCardId: null,
-          selectedMindmapNodeId: null,
-          selectedSlideBlockId: null,
-          editingCardId: null,
-          pendingTextAsk: null,
-          focusManualOffset: { dx: 0, dy: 0 },
-          handoverActive: false,
-          handoverTitle: null,
-          handoverQuestions: [],
-          socraticModalOpen: false,
-          activeBranchStep: null,
-          pendingQuestion: null,
-          pendingApproval: null,
-          activeSwarm: null,
-          docUndoStack: [],
-          docRedoStack: [],
-          isRunning: false,
-          isThinking: false,
-          conciergeRunning: false,
-          streamingAssistantId: null,
-          focusPose: 'idle',
-          focusBubble: null,
-          lessonCompleted: false,
-          lessonNextSuggestions: [],
         });
       } else {
         set({
@@ -396,11 +422,13 @@ export const createNotebookActions = ({ set, get }: StoreActionContext): Pick<
   createNewNotebook: async (title) => {
     const clean = title.trim();
     if (!clean) return;
+    get().stopSpeaking();
+    await api.flushDocumentSaves();
     if (api.isTauriRuntime()) {
       const created = await api.createNotebook(clean);
       const list = await api.listNotebooks();
       rememberLastNotebookId(created.id);
-      set({ notebooks: list, doc: created, activeTab: 'canvas', stepMode: false });
+      set({ ...resetTransientNotebookState('hub'), notebooks: list, doc: created, activeTab: 'canvas' });
       get().showToast(`已创建笔记本「${clean}」`);
     } else {
       const id = `nb-${Date.now().toString(36)}`;
@@ -427,6 +455,7 @@ export const createNotebookActions = ({ set, get }: StoreActionContext): Pick<
       };
       rememberLastNotebookId(id);
       set((s) => ({
+        ...resetTransientNotebookState('hub'),
         notebooks: [
           { id, title: clean, icon: 'book', updatedAt: new Date().toISOString() },
           ...s.notebooks,
@@ -442,6 +471,10 @@ export const createNotebookActions = ({ set, get }: StoreActionContext): Pick<
     const title = targetMeta?.title ?? notebookId;
     const isDeletingCurrent = get().doc.id === notebookId;
     try {
+      if (isDeletingCurrent) {
+        get().stopSpeaking();
+        await api.flushDocumentSaves();
+      }
       if (api.isTauriRuntime()) {
         const res = await api.deleteNotebook(notebookId);
         if (isDeletingCurrent) {
@@ -449,32 +482,15 @@ export const createNotebookActions = ({ set, get }: StoreActionContext): Pick<
             const loaded = normalizeDoc(res.nextDocument);
             rememberLastNotebookId(loaded.id);
             set({
+              ...resetTransientNotebookState('hub'),
               notebooks: res.notebooks,
               doc: loaded,
-              viewMode: 'hub',
-              activeSessionId: null,
-              stepMode: false,
-              marqueeMode: false,
-              chatDrawerOpen: false,
-              activeStepIndex: 0,
-              isRunning: false,
-              isThinking: false,
-              focusPose: 'idle',
-              focusBubble: null,
-              lessonCompleted: false,
-              lessonNextSuggestions: [],
             });
           } else {
             forgetLastNotebookId();
             set({
+              ...resetTransientNotebookState('new-notebook'),
               notebooks: res.notebooks,
-              viewMode: 'new-notebook',
-              activeSessionId: null,
-              stepMode: false,
-              marqueeMode: false,
-              chatDrawerOpen: false,
-              isRunning: false,
-              isThinking: false,
             });
           }
         } else {
@@ -487,13 +503,10 @@ export const createNotebookActions = ({ set, get }: StoreActionContext): Pick<
           else forgetLastNotebookId();
         }
         set({
-          notebooks: remaining,
           ...(isDeletingCurrent
-            ? {
-                viewMode: remaining.length === 0 ? 'new-notebook' : 'hub',
-                activeSessionId: null,
-              }
+            ? resetTransientNotebookState(remaining.length === 0 ? 'new-notebook' : 'hub')
             : {}),
+          notebooks: remaining,
         });
       }
       get().showToast(`已删除笔记本「${title}」`);

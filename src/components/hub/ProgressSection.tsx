@@ -4,6 +4,7 @@ import type { TopicProgress } from '@/types/models';
 import { PROGRESS_COLORS } from '@/theme/palette';
 import { InlineMath } from '@/components/MathMarkdown';
 import { useCountUp } from '@/utils/motion';
+import { summarizeProgress } from '@/utils/progress';
 
 interface ProgressSectionProps {
   topics: TopicProgress[] | undefined;
@@ -19,26 +20,10 @@ export function ProgressSection({
   onInitialize,
   onStartTopic,
 }: ProgressSectionProps) {
-  const progress = useMemo(() => {
-    const list = topics ?? [];
-    let total = 0;
-    let strong = 0;
-    let needsWork = 0;
-    for (const t of list) {
-      total += Math.max(t.total, 1);
-      if (t.status === 'strong') {
-        strong += t.completed;
-      } else if (t.status === 'needs-work') {
-        needsWork += t.completed;
-      }
-    }
-    const safeTotal = Math.max(total, 1);
-    const notStarted = Math.max(0, total - strong - needsWork);
-    const pct = Math.round((strong / safeTotal) * 100);
-    return { total: safeTotal, strong, needsWork, notStarted, pct };
-  }, [topics]);
+  const progress = useMemo(() => summarizeProgress(topics), [topics]);
   const shownPct = Math.round(useCountUp(progress.pct, 700));
   const shownStrong = Math.round(useCountUp(progress.strong, 700));
+  const shownNeedsWork = Math.round(useCountUp(progress.needsWork, 700));
   const shownRemaining = Math.round(useCountUp(progress.notStarted, 700));
 
   // Donut SVG geometry (matching reference screenshot)
@@ -49,8 +34,9 @@ export function ProgressSection({
   const cy = size / 2;
   const circumference = 2 * Math.PI * radius;
 
-  const strongFrac = progress.strong / progress.total;
-  const needsFrac = progress.needsWork / progress.total;
+  const safeTotal = Math.max(progress.total, 1);
+  const strongFrac = progress.strong / safeTotal;
+  const needsFrac = progress.needsWork / safeTotal;
   const strongLen = circumference * strongFrac;
   const needsLen = circumference * needsFrac;
 
@@ -58,6 +44,9 @@ export function ProgressSection({
   const strongMidAngle = -Math.PI / 2 + Math.PI * strongFrac;
   const strongBadgeX = cx + radius * Math.cos(strongMidAngle);
   const strongBadgeY = cy + radius * Math.sin(strongMidAngle);
+  const needsMidAngle = -Math.PI / 2 + Math.PI * (2 * strongFrac + needsFrac);
+  const needsBadgeX = cx + radius * Math.cos(needsMidAngle);
+  const needsBadgeY = cy + radius * Math.sin(needsMidAngle);
 
   const remMidAngle =
     -Math.PI / 2 + 2 * Math.PI * (strongFrac + needsFrac + (1 - strongFrac - needsFrac) / 2);
@@ -138,7 +127,7 @@ export function ProgressSection({
               {/* Center percentage label */}
               <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
                 <span className="text-jj-11-5 text-[var(--md-sys-color-on-surface-variant)]">
-                  你擅长的主题
+                  整体学习进度
                 </span>
                 <span className="text-3xl font-semibold tracking-tight mt-0.5 tabular-nums">
                   {shownPct}%
@@ -160,6 +149,14 @@ export function ProgressSection({
                   className="absolute -translate-x-1/2 -translate-y-1/2 min-w-[26px] h-[22px] px-1.5 rounded-full bg-jj-graphite border border-white/15 text-[var(--md-sys-color-inverse-on-surface)] text-jj-11 font-semibold flex items-center justify-center shadow-md"
                 >
                   {shownRemaining}
+                </span>
+              )}
+              {progress.needsWork > 0 && (
+                <span
+                  style={{ left: needsBadgeX, top: needsBadgeY }}
+                  className="absolute -translate-x-1/2 -translate-y-1/2 min-w-[26px] h-[22px] px-1.5 rounded-full bg-jj-pink text-[var(--md-sys-color-inverse-on-surface)] text-jj-11 font-semibold flex items-center justify-center shadow-md"
+                >
+                  {shownNeedsWork}
                 </span>
               )}
             </div>

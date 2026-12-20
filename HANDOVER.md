@@ -1,6 +1,6 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：2.0.0-rc4（Android versionCode 2002004；最新 §75：自动播放重入竞态修复、第二轮回写/渲染/M3 整改；最终 APK 已构建，Pad 断连前受控验证见 §75.2）
+> 当前版本：2.0.0-rc5（Android versionCode 2002005；最新 §76：功能/工具/Skill 安全与确定性进度整改；rc4 已真机安装验证 release/socket=0，rc5 产物见 §76.5）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
@@ -43,6 +43,38 @@
 - 产物核验：Windows x64/ARM64 `鲸鲸大学堂.exe` ProductVersion 均 `2.0.0-rc2`，Python `zipfile.testzip()` 通过；Linux amd64/arm64 DEB `dpkg-deb -f` Version/Architecture 正确，RPM `Version: 2.0.0~rc2`；Android `aapt2` `versionName=2.0.0-rc2` / `versionCode=2002002` / arm64-v8a，最终 APK 的 `.so` 含 DoH 回退实现。最终无调试 rc2 APK 已覆盖安装 Pad 407a2949 并冷启动，MainActivity 源码 `WebView/Debugging` 命中 0，WebView 调试 socket=0，Gboard 默认。真实音频播放测试在同源码临时调试包上进行，随后重新安装最终无调试包；最终包未重复人工点击播放（同一 .so 实现已实测）。Windows/Linux 仅构建+元数据/完整性校验，未实机启动。人工听审未做，只验证了真实合成音频被连续播放与时长/位置/缓存变化。
 
 
+## 76. 2.0.0-rc5：依据三份新审计修复功能/安全/性能高价值项（2026-12-20）
+
+### 76.1 基线、rc4 真机收尾
+- 用户要求依据 `USER_PERSPECTIVE_UX_AUDIT.md`、`TOOLS_SKILLS_AND_BUGS_AUDIT.md`、`FUNCTIONAL_AND_PERFORMANCE_AUDIT.md` 继续优化，并附 Pad 截图：Hub 章节进度已有 5/6、1/6、7/7 等真实数据，但圆环中央显示 0%。明确要求确定性可纯代码计算的功能不交给 AI。
+- 用户重连 Pad `407a2949` 后，`adb install -r release/鲸鲸大学堂_2.0.0-rc4_arm64.apk` 成功；`dumpsys package` versionName 2.0.0-rc4 / versionCode 2002004；启动后 PID6347，`/proc/net/unix` webview_devtools_remote=0；最终 clean 包已替代诊断版，保留数据。rc4 的自动播放修复已有前文源码/单测/React集成证据；本轮继续以 rc5 取代 rc4。
+
+### 76.2 用户可见 Bug 与确定性计算
+- **进度圆环 0%**：旧 `ProgressSection` 只把 `status==='strong'` 的 completed 放进分子，needs-work 章节即使 5/6 完成也不计入圆环，导致真实进度为零。新 `src/utils/progress.ts::summarizeProgress` 纯函数：总进度=全部完成量/全部总量，与强项标签无关；clamp 负数/超过总量/NaN；保留 strong/needsWork/notStarted 分区。圆环表示整体进度，蓝色强项、粉色待提升各自已完成量，未开始为余量；中央加待提升徽标。`tests/progress.test.mts` 3 项覆盖 needs-work 非零、边界和脏数据。
+- **Hooks 崩溃 U7/B1**：`MainlineHall` 两个 `useState` 移到 `if(!mainline)return null` 之前，切换无 mainline 会话不再改变 Hooks 数量。
+- **假附加成功 U2/B2**：`NewNotebookView` 不再把解析异常塞成 `kind:'pdf'` 的假 source；保留文件名、可读错误、显式 `role=alert` 红容器、移除与重试同一 File，仅成功才进 attachments。
+- **幽灵状态/丢编辑 F1/F2/B3**：`notebookActions.ts` 新增共享 `resetTransientNotebookState`；select/create/delete 先 stopSpeaking 并 flushDocumentSaves，统一清 sessions/undo/redo/pending/approval/audio/retry/auto等临时状态；create 明确 hub+无 activeSessionId；删除当前清理，删除其他不动当前状态。
+- **导入导出 F3/B4**：导出当前本先 flush 再检查 saveDocument boolean，失败抛错取消导出；导入前检查保存，失败取消；移除 Tauri `import_notebook_file` 后冗余 saveDocument（Rust 已单次落盘）。仍保留 Rust import 的后续优化空间见76.4。
+- **B5**：新增 `src/components/AppErrorBoundary.tsx`，在 `main.tsx` 包裹 App；显示恢复/重载说明和错误摘要，记录 componentStack，不白屏。
+
+### 76.3 工具与 Skill 安全边界
+- **T1 审批绕过**：`permissions.rs` 只读快路新增逐参数词法/真实路径校验（工作区内、存在路径 canonicalize、拒绝父目录/盘符绝对路径/UNC/家目录/env/敏感目录、保留 dir /s 等开关）；outside/network 补单级 `../` `..\`、/proc /sys /home /root、c:\users、AppData、%USERPROFILE%/$env、irm/iwr 等。破坏性检查先按完整首词识别 rm/rmdir/rd/del/erase/ri/remove-item/mv/cp/copy/truncate/shred/chmod/chown 与 git clean/reset/checkout等，并补 Python shutil/os删除/os.system/subprocess/open(/urllib/requests/socket 高危 API，FullAccess 也必须审批、StrictSilent 拒绝；普通包含类似子串的文本不误伤。`permissions::` 12项通过。
+- **T2 Swarm**：`StudyToolContext.cancel: Option<CancellationToken>`，真实 turn 注入父 `cancel.clone()`，其他非Teacher上下文 None；每个 worker 继承父 token，`select! cancel` 与 `timeout(60s, 完整流消费)`；超过5个在 dispatch 返回明确 InvalidArgs 且 swarm 自身也拒绝，不再静默 take5；输出/role/goal 做 XML 转义并包 `<swarm_worker_output trust="untrusted">`。
+- **T3 Android Python**：ScriptFile canonicalize 后必须位于 canonical workspace且是普通文件，上限256 KiB，再读文本。桌面正常过程与 Android分支共用源码（cfg android），未在Android单独实测脚本路径越界，Rust编译/回归覆盖。
+- **T4 输出内存**：run_command 改 `spawn` + stdout/stderr 各 1 MiB 上限的 `tokio::io::AsyncReadExt` 持续排空，截断有明确说明；timeout kill+wait 回收直接子进程。未实现 Windows Job Object / POSIX killpg 整棵孙进程树，detached 后代仍是限制。
+- **T5 read_study_file**：模糊查询多个资料时返回明确歧义及最多5候选，不取第一；正文读仅≤8 MiB、批注≤1 MiB 先 metadata 再分配；批注源ID只接受单文件名组件且 canonical 在 annotations 内。legacy content fallback 本身若超大仍受已加载文档大小约束，不宣称文档总内存限制。
+- **S1/S2/S3/S4**：Skill 信任优先级 bundled=0、custom/user=1、project=2，项目同名不能劫持官方优先于；发现/加载拒绝 symlink、每源≤256 KiB、每root最多256 entries；render_skill_content 对 name/base dir/content全部XML转义；用户 gesture 去重。新增 official_skill_cannot_be_shadowed_and_render_escapes_xml_boundaries，kernel-skills 9项通过。
+- 尚未修：S5 路径暴露/frontmatter更全面解析、S6 按角色收窄 skill 集合、T6 fail-open 全面重审、T7/T8、Keystore、PDF检索/目录/旋转、题库导出筛选、离线提醒队列/系统通知、Prompt Cache、TTS/ASR缓存配额、虚拟化/增量Markdown、WebP/echarts core等均未在本轮宣称完成。已完成的rc4项不重复列为待办。
+
+### 76.4 测试与构建
+- `pnpm exec tsc --noEmit` 通过；`pnpm test` **67/67**（progress新增3）。
+- `cargo +stable-x86_64-pc-windows-gnu test --workspace --locked`（TEMP/TMP=.tmp）**203 passed / 0 failed / 2 ignored / 0 warnings**；证据 `.tmp/test-audit3-rust.log`、`.tmp/test-audit3-perm.log`、`.tmp/test-audit3-skills.log`。
+- 源码版本已 bump 2.0.0-rc5（package/version.ts/tauri.conf versionCode2002005/Cargo workspace+Cargo.lock）。Android final clean构建脚本 `.tmp/build-android-200rc5.ps1`，完成后记录产物/hash/安装再验收。
+
+### 76.5 产物
+- 最终 Android release APK：`release/鲸鲸大学堂_2.0.0-rc5_arm64.apk`，**56,184,326 B**，SHA-256 `5fda8bf2093f496b36e5edd55213ce1314d6a864b9e110ceb13120dd13fe6804`，清单 `release/SHA256SUMS-2.0.0-rc5.txt`。wrapper exit0，crate-type已还原 `["rlib"]`，MainActivity仍仅BuildConfig.DEBUG分支。apksigner 验证 release 证书 SHA-256 `09:60:97:20:BE:96:FF:6A:3A:99:4D:C6:A7:E5:C3:97:8D:32:2F:3D:D2:93:A6:35:FE:ED:DD:00:C1:82:8C:75`（与rc2–rc4一致）。
+- `adb -s 407a2949 install -r release/鲸鲸大学堂_2.0.0-rc5_arm64.apk` Success；force-stop 冷启 PID13650；dumpsys package versionName=2.0.0-rc5 / versionCode=2002005；`/proc/net/unix` webview_devtools_remote socket=0；logcat 无 FATAL/JS未捕获异常。干净rc5已覆盖rc4并保留既有数据，rc5取代rc4成为Android最新交付。
+- 此时Pad锁屏（dumpsys mCurrentFocus=NotificationShade，`wm dismiss-keyguard`未解锁），无法通过截图复测Hub圆环实际显示或做模拟点击。已通过纯函数3项单测、tsc与真实APK安装/启动/无调试socket/包版本验证；不声称锁屏下完成UI视觉/完整播完实机复测。需用户解锁设备后可继续视觉点击复核。
 ## 75. 2.0.0-rc4：自动播放提前推进修复与性能复审整改（2026-12-20）
 
 ### 75.1 用户现场与根因

@@ -4,6 +4,7 @@ import { normalizeDoc, syncWorkingStageIntoSession } from '../documentHelpers';
 import { sanitizeFileBaseName } from '@/utils/fileName';
 import type { AcademyStore } from '../types';
 import type { StoreActionContext } from '../actionContext';
+import { resetTransientNotebookState } from './notebookActions';
 
 function safeFileName(title: string): string {
   return sanitizeFileBaseName(title, {
@@ -22,7 +23,10 @@ export const createNotebookTransferActions = ({ set, get }: StoreActionContext):
       if (id === doc.id) {
         doc = syncWorkingStageIntoSession(doc, get().activeSessionId);
         set({ doc });
-        await api.saveDocument(doc);
+        await api.flushDocumentSaves();
+        if (!(await api.saveDocument(doc))) {
+          throw new Error('当前笔记本保存失败，已取消导出；请检查存储空间后重试');
+        }
       } else {
         doc = await api.loadNotebook(id);
       }
@@ -36,30 +40,31 @@ export const createNotebookTransferActions = ({ set, get }: StoreActionContext):
   importNotebookFromFile: async () => {
     try {
       const prevSid = get().activeSessionId;
+      await api.flushDocumentSaves();
       if (prevSid) {
         const flushed = syncWorkingStageIntoSession(get().doc, prevSid);
         set({ doc: flushed });
-        await api.saveDocument(flushed);
+        if (!(await api.saveDocument(flushed))) {
+          throw new Error('导入前保存当前笔记本失败，已取消导入；请检查存储空间后重试');
+        }
       }
       const imported = await api.importNotebookFromFile();
       if (!imported) return;
       const normalized = normalizeDoc(imported);
       if (api.isTauriRuntime()) {
-        await api.saveDocument(normalized);
+        // Rust import_notebook_file already atomically created and set this
+        // document. Re-saving here doubled import writes and ignored failure.
         const list = await api.listNotebooks();
         set({ notebooks: list });
         await get().selectNotebook(normalized.id);
       } else {
         set((s) => ({
+          ...resetTransientNotebookState('hub'),
           notebooks: [
             ...s.notebooks.filter((n) => n.id !== normalized.id),
             { id: normalized.id, title: normalized.title, icon: 'book', updatedAt: new Date().toISOString() },
           ],
           doc: normalized,
-          viewMode: 'hub',
-          activeSessionId: null,
-          stepMode: false,
-          chatDrawerOpen: false,
         }));
       }
       get().showToast(`已导入笔记本「${normalized.title}」`);

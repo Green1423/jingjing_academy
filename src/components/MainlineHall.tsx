@@ -125,6 +125,10 @@ export const MainlineHall: React.FC<MainlineHallProps> = ({ chatPane }) => {
     })),
   );
   const mainline = (doc.sessions ?? []).find((session) => session.id === activeSessionId) ?? null;
+  // Hooks must run in the same order even when the hall has no mainline
+  // session (e.g. switching notebooks); never place them after `return null`.
+  const [resetConfirmId, setResetConfirmId] = useState<string | null>(null);
+  const [resettingBranchId, setResettingBranchId] = useState<string | null>(null);
   const branches = useMemo(
     () => branchesForMainline(doc, mainline?.id),
     [doc, mainline?.id],
@@ -136,8 +140,6 @@ export const MainlineHall: React.FC<MainlineHallProps> = ({ chatPane }) => {
   if (!mainline) return null;
 
   const branchOwnedFiles = files.filter((file) => file.fromBranch).length;
-  const [resetConfirmId, setResetConfirmId] = useState<string | null>(null);
-  const [resettingBranchId, setResettingBranchId] = useState<string | null>(null);
   const runningBranchIds = new Set(
     branches
       .filter(

@@ -633,6 +633,7 @@ mod tests {
             origin_is_branch: false,
             is_teaching_branch: false,
             teaching_branches_this_turn: Arc::new(AtomicUsize::new(0)),
+            cancel: None,
         }
     }
 

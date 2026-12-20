@@ -128,6 +128,32 @@ pub enum CommandVerdict {
 }
 
 fn contains_destructive_pattern(lower: &str) -> Option<&'static str> {
+    // Shell command names are matched as complete tokens, not substrings.
+    // This catches flag/order variants (`rm -r -f`, `Remove-Item`, `ri`,
+    // `mv`, `del file`) without treating e.g. "model" as `del`.
+    let first = lower
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .trim_matches(|c| c == '"' || c == '\'' || c == '&');
+    let first = first.strip_prefix(".\\").unwrap_or(first);
+    if matches!(
+        first,
+        "rm" | "rmdir" | "rd" | "del" | "erase" | "ri" | "remove-item"
+            | "mv" | "move" | "move-item" | "cp" | "copy" | "copy-item"
+            | "truncate" | "shred" | "chmod" | "chown"
+    ) {
+        return Some("filesystem-mutation-command");
+    }
+    let mut words = lower.split_whitespace();
+    if matches!(words.next(), Some("git"))
+        && matches!(
+            words.next(),
+            Some("clean" | "reset" | "checkout" | "restore" | "rm" | "rebase" | "filter-branch")
+        )
+    {
+        return Some("git-destructive-command");
+    }
     const DESTRUCTIVE_PATTERNS: &[(&str, &str)] = &[
         ("rm -rf", "recursive-force-delete"),
         ("rm -fr", "recursive-force-delete"),
@@ -154,6 +180,23 @@ fn contains_destructive_pattern(lower: &str) -> Option<&'static str> {
         (":(){:|:&};:", "fork-bomb"),
         ("taskkill /f", "force-kill-process"),
         ("stop-process -force", "force-kill-process"),
+        // Embedded Python has host filesystem/process/network capabilities.
+        // FullAccess must still ask before API-level side effects.
+        ("shutil.", "python-filesystem-mutation"),
+        ("os.remove", "python-file-delete"),
+        ("os.unlink", "python-file-delete"),
+        ("os.rmdir", "python-directory-delete"),
+        ("os.removedirs", "python-directory-delete"),
+        ("os.system", "python-process-exec"),
+        ("os.popen", "python-process-exec"),
+        ("pathlib.path.unlink", "python-file-delete"),
+        ("pathlib.path.rmdir", "python-directory-delete"),
+        ("subprocess", "python-process-exec"),
+        ("open(", "python-file-open"),
+        ("urllib", "python-network-access"),
+        ("requests.", "python-network-access"),
+        ("httpx.", "python-network-access"),
+        ("socket.", "python-network-access"),
     ];
     for &(pat, rule) in DESTRUCTIVE_PATTERNS {
         if lower.contains(pat) {
@@ -174,16 +217,34 @@ fn contains_outside_or_network_pattern(lower: &str) -> Option<&'static str> {
         ("wget ", "network-command"),
         ("invoke-webrequest", "network-command"),
         ("invoke-restmethod", "network-command"),
+        ("irm ", "network-command"),
+        ("iwr ", "network-command"),
+        ("downloadstring", "dynamic-code-exec"),
+        ("webclient", "network-command"),
         ("ssh ", "remote-shell"),
         ("scp ", "remote-copy"),
         ("c:\\windows", "system-path-access"),
         ("c:/windows", "system-path-access"),
-        ("/etc/", "system-path-access"),
+        // Check explicit secret stores before broader home/AppData prefixes so
+        // the audit rule remains `sensitive-credential-path`.
         (".ssh", "sensitive-credential-path"),
         (".credentials", "sensitive-credential-path"),
         (".secrets", "sensitive-credential-path"),
-        ("..\\..\\", "parent-dir-escape"),
-        ("../../", "parent-dir-escape"),
+        ("c:\\users", "user-home-access"),
+        ("c:/users", "user-home-access"),
+        ("\\appdata", "credential-path-access"),
+        ("/appdata", "credential-path-access"),
+        ("%userprofile%", "user-home-access"),
+        ("%appdata%", "credential-path-access"),
+        ("$env:", "environment-variable-access"),
+        ("/proc/", "system-path-access"),
+        ("/sys/", "system-path-access"),
+        ("/home/", "user-home-access"),
+        ("/root/", "user-home-access"),
+        ("\\\\", "unc-or-escaped-path"),
+        ("/etc/", "system-path-access"),
+        ("..\\", "parent-dir-escape"),
+        ("../", "parent-dir-escape"),
     ];
     for &(pat, rule) in PATTERNS {
         if lower.contains(pat) {
@@ -251,6 +312,53 @@ fn is_pure_read_only_command(command: &str) -> bool {
     }
 }
 
+/// Conservative argument gate for the read-only fast path. Any path-looking
+/// token must remain inside the workspace; absolute/UNC/home/env paths and
+/// parent traversal go through the normal one-shot approval flow instead.
+fn read_only_arguments_within_workspace(command: &str, cwd: &Path, workspace_root: &Path) -> bool {
+    let c_root = workspace_root
+        .canonicalize()
+        .unwrap_or_else(|_| workspace_root.to_path_buf());
+    let c_cwd = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
+    if !c_cwd.starts_with(&c_root) {
+        return false;
+    }
+    for raw in command.split_whitespace().skip(1) {
+        let token = raw.trim_matches(|c| c == '"' || c == '\'');
+        if token.is_empty() || token.starts_with('-') {
+            continue;
+        }
+        // DOS-style switches such as `dir /s`; longer slash paths are not flags.
+        if token.starts_with('/') {
+            if token.len() <= 3 && token[1..].chars().all(|c| c.is_ascii_alphabetic()) {
+                continue;
+            }
+            return false;
+        }
+        if token.contains(':') || token.contains('%') || token.starts_with('~') || token.starts_with('\\') {
+            return false;
+        }
+        let normalized = token.replace('\\', "/");
+        if normalized.split('/').any(|part| part == "..") {
+            return false;
+        }
+        if normalized.starts_with('/') || normalized.starts_with("//") {
+            return false;
+        }
+        // A symlink inside the workspace must not turn a benign-looking read
+        // into an outside read. Non-existent relative tokens are still checked
+        // lexically and cannot escape without `..`.
+        let candidate = c_cwd.join(&normalized);
+        if candidate.exists() {
+            let resolved = candidate.canonicalize().unwrap_or(candidate);
+            if !resolved.starts_with(&c_root) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 fn is_within_workspace(cwd: &Path, workspace_root: &Path) -> bool {
     let c_cwd = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
     let c_root = workspace_root
@@ -302,6 +410,7 @@ pub fn evaluate_command(
     if in_ws
         && is_pure_read_only_command(trimmed)
         && contains_outside_or_network_pattern(&lower).is_none()
+        && read_only_arguments_within_workspace(trimmed, cwd, workspace_root)
     {
         return CommandVerdict::Allow;
     }
@@ -789,5 +898,77 @@ mod tests {
             gate.evaluate(cmd, &ws, &ws).await,
             CommandVerdict::RequireApproval { .. }
         ));
+    }
+
+    #[test]
+    fn read_only_fast_path_confines_every_path_argument_and_blocks_single_parent_escape() {
+        let ws = std::env::temp_dir();
+        for command in [
+            "cat ../other_notebook/canvas.json",
+            "Get-Content ..\\private.txt",
+            "cat /proc/self/environ",
+            "type C:\\Users\\someone\\private.txt",
+            "cat %USERPROFILE%\\secret.txt",
+            "dir ..",
+        ] {
+            assert!(!is_pure_read_only_command(command) || !read_only_arguments_within_workspace(command, &ws, &ws), "{command}");
+            assert!(
+                matches!(
+                    evaluate_command(command, &ws, &ws, PermissionPreset::WorkspaceWrite),
+                    CommandVerdict::RequireApproval { .. }
+                ),
+                "bypass must require one-shot approval: {command}"
+            );
+            assert!(
+                matches!(
+                    evaluate_command(command, &ws, &ws, PermissionPreset::StrictSilent),
+                    CommandVerdict::Deny { .. }
+                ),
+                "silent mode must deny: {command}"
+            );
+        }
+        for allowed in ["dir /s", "cat notes.md", "Get-Content .\\notes.md", "Select-String -Path notes.md -Pattern chapter"] {
+            assert_eq!(
+                evaluate_command(allowed, &ws, &ws, PermissionPreset::WorkspaceWrite),
+                CommandVerdict::Allow,
+                "{allowed}"
+            );
+        }
+    }
+
+    #[test]
+    fn destructive_variants_and_embedded_python_apis_require_approval_even_full_access() {
+        let ws = std::env::temp_dir();
+        for command in [
+            "rm -r -f dir",
+            "del file.txt",
+            "erase file.txt",
+            "ri file.txt",
+            "Remove-Item file.txt",
+            "mv a b",
+            "cp a b",
+            "truncate -s 0 notes.md",
+            "shred file.txt",
+            "git clean -fd",
+            "python -c \"import shutil; shutil.rmtree('data')\"",
+            "python -c \"import os; os.remove('data.json')\"",
+            "python -c \"open('notes.md', 'w').write('x')\"",
+            "python -c \"import subprocess; subprocess.run(['calc'])\"",
+        ] {
+            match evaluate_command(command, &ws, &ws, PermissionPreset::FullAccess) {
+                CommandVerdict::RequireApproval { risk, .. } => assert_eq!(risk, CommandRisk::Destructive, "{command}"),
+                other => panic!("destructive must require approval even FullAccess: {command}: {other:?}"),
+            }
+            assert!(matches!(
+                evaluate_command(command, &ws, &ws, PermissionPreset::StrictSilent),
+                CommandVerdict::Deny { .. }
+            ));
+        }
+        // Ordinary strings/commands must not become destructive just because a
+        // keyword appears inside another word.
+        assert_eq!(
+            evaluate_command("python -c \"print('variant model formatting')\"", &ws, &ws, PermissionPreset::FullAccess),
+            CommandVerdict::Allow
+        );
     }
 }

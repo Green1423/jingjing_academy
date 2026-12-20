@@ -2,6 +2,13 @@
 
 AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel + Material Design 3。支持笔记本/资料精读、自由画布、思维导图、数学画板（2D JSXGraph + 3D SVG）、Slide 分镜、闪卡、Step 单步讲解与小鲸鱼助教语音。
 
+## 2.0.0-rc5：功能审计加固与确定性进度（2026-12-20）
+
+- **Hub 进度圆环不再恒为 0%**：`summarizeProgress` 纯函数按所有章节的 `completed / total` 计算总体进度，`needs-work` 章节已完成的页数同样计入圆环且用粉色分区；异常计数夹紧，不依赖 AI 判定“强项”。新增 `tests/progress.test.mts`。
+- **崩溃与状态修复**：修正 `MainlineHall` 条件 return 后调用 Hooks；根挂载新增可恢复的 `AppErrorBoundary`；新建/切换/删除/导入笔记本统一清理临时状态并 flush 待保存文档；导出检查保存返回值，移除导入二次冗余落盘；新笔记本不支持文件显示真实失败原因与重试，不再伪造“已附加”。
+- **审批/工具边界**：只读快路逐参数限制在工作区并阻止单级父目录、绝对/UNC/环境变量路径；破坏性命令按完整命令词识别，Python 文件/进程/网络 API 在 FullAccess 仍需确认；Android Python 脚本经真实路径约束且 ≤256 KiB；命令输出管道各限 1 MiB 且持续排空；Swarm 继承父回合并有60秒超时，超5个明确拒绝，输出按不可信 XML 转义；Skill 官方优先于项目同名、禁止 symlink 跟随、256 KiB/目录256项上限与 XML 转义。
+- 回归：前端 **67/67**；Rust **203 passed / 0 failed / 2 ignored / 0 warnings**。仍未完成的账户加密、离线系统通知、PDF/题库功能扩展、Prompt Cache/二进制 IPC/TTS 缓存配额等不宣称完成，详见 HANDOVER §76。
+
 ## 2.0.0-rc4 自动朗读竞态修复与第二轮性能优化（2026-12-20）
 
 - **修复自动播放提前进入下一 Step**：控制器不再在 effect 重入时重置处理键/重启朗读，也不再在真实音频仍播放时并行跑估算倒计时。`speakNarration` 在关闭麦克风/完成/失败时原子写入 `lastSpeechCompletion`；`planAutoNarration` 纯决策表只在真实自然完成后留 1.2 秒呼吸再推进，用户停止/切换不复用为失败回退。时序证据与边界见 [HANDOVER.md](./HANDOVER.md) §75。

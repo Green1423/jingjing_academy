@@ -6,6 +6,35 @@ use crate::args::req_str;
 use crate::embedded_python;
 use serde_json::Value;
 use std::path::PathBuf;
+use std::process::Stdio;
+use tokio::io::{AsyncRead, AsyncReadExt};
+
+const MAX_COMMAND_CAPTURE_BYTES: usize = 1024 * 1024;
+
+/// Drain a child pipe continuously, retaining at most `limit` bytes. Reading
+/// to EOF while discarding the excess prevents a chatty child from blocking on
+/// a full pipe or growing an unbounded buffer in the app process.
+async fn read_capped<R: AsyncRead + Unpin>(mut reader: R, limit: usize) -> std::io::Result<(Vec<u8>, bool)> {
+    let mut kept = Vec::with_capacity(limit.min(64 * 1024));
+    let mut truncated = false;
+    let mut chunk = [0u8; 8192];
+    loop {
+        let n = reader.read(&mut chunk).await?;
+        if n == 0 {
+            break;
+        }
+        if kept.len() < limit {
+            let take = n.min(limit - kept.len());
+            kept.extend_from_slice(&chunk[..take]);
+            if take < n {
+                truncated = true;
+            }
+        } else {
+            truncated = true;
+        }
+    }
+    Ok((kept, truncated))
+}
 
 pub(super) async fn run_python(
     args: &Value,
@@ -103,11 +132,26 @@ pub(super) async fn run_command(
                     embedded_python::run_embedded_python(code, args, cwd.clone(), timeout_secs).await
                 }
                 embedded_python::ParsedPythonCommand::ScriptFile { path, args } => {
-                    let full_path = if PathBuf::from(&path).is_absolute() {
+                    let root = ctx.workspace_root.canonicalize().map_err(|e| {
+                        ToolError::ExecutionFailed(format!("工作区不可用，无法读取 Python 脚本：{e}"))
+                    })?;
+                    let candidate = if PathBuf::from(&path).is_absolute() {
                         PathBuf::from(&path)
                     } else {
                         cwd.join(&path)
                     };
+                    let full_path = candidate.canonicalize().ok().filter(|resolved| {
+                        resolved.starts_with(&root) && resolved.is_file()
+                    }).ok_or_else(|| ToolError::ExecutionFailed(
+                        "SCRIPT_OUTSIDE_WORKSPACE: Python 脚本必须是当前笔记本工作区内已存在的普通文件".into()
+                    ))?;
+                    const MAX_PY_SCRIPT_BYTES: u64 = 256 * 1024;
+                    let size = std::fs::metadata(&full_path).map(|m| m.len()).unwrap_or(u64::MAX);
+                    if size > MAX_PY_SCRIPT_BYTES {
+                        return Err(ToolError::ExecutionFailed(format!(
+                            "Python 脚本过大（{size} B），上限为 {MAX_PY_SCRIPT_BYTES} B"
+                        )));
+                    }
                     match std::fs::read_to_string(&full_path) {
                         Ok(code) => {
                             embedded_python::run_embedded_python(code, args, cwd.clone(), timeout_secs).await
@@ -159,38 +203,63 @@ pub(super) async fn run_command(
     };
     cmd.current_dir(&cwd);
     cmd.kill_on_drop(true);
-
-    let out_res = tokio::time::timeout(
-        std::time::Duration::from_secs(timeout_secs),
-        cmd.output(),
-    )
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = cmd.spawn().map_err(|e| ToolError::ExecutionFailed(format!("启动进程失败：{e}")))?;
+    let stdout_pipe = child.stdout.take();
+    let stderr_pipe = child.stderr.take();
+    let out_res = tokio::time::timeout(std::time::Duration::from_secs(timeout_secs), async {
+        let (stdout_res, stderr_res) = tokio::join!(
+            async {
+                match stdout_pipe {
+                    Some(pipe) => read_capped(pipe, MAX_COMMAND_CAPTURE_BYTES).await,
+                    None => Ok((Vec::new(), false)),
+                }
+            },
+            async {
+                match stderr_pipe {
+                    Some(pipe) => read_capped(pipe, MAX_COMMAND_CAPTURE_BYTES).await,
+                    None => Ok((Vec::new(), false)),
+                }
+            },
+        );
+        let status = child.wait().await?;
+        Ok::<_, std::io::Error>((status, stdout_res?, stderr_res?))
+    })
     .await;
 
     match out_res {
-        Ok(Ok(output)) => {
-            let code = output.status.code().unwrap_or(-1);
-            let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-            let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        Ok(Ok((status, (stdout_bytes, stdout_truncated), (stderr_bytes, stderr_truncated)))) => {
+            let code = status.code().unwrap_or(-1);
+            let stdout = String::from_utf8_lossy(&stdout_bytes).into_owned();
+            let stderr = String::from_utf8_lossy(&stderr_bytes).into_owned();
             ctx.approval_gate
                 .record_audit(&command, &cwd, "executed", Some(code));
             let mut rendered = format!("exit_code: {code}\ncwd: {}\n", cwd.display());
             if !stdout.trim().is_empty() {
-                let s: String = stdout.chars().take(14_000).collect();
                 rendered.push_str("\n--- stdout ---\n");
-                rendered.push_str(&s);
+                rendered.push_str(&stdout);
+                if stdout_truncated {
+                    rendered.push_str(&format!("\n[输出超过 {} B 上限，后续内容已丢弃]", MAX_COMMAND_CAPTURE_BYTES));
+                }
             }
             if !stderr.trim().is_empty() {
-                let e: String = stderr.chars().take(4_000).collect();
                 rendered.push_str("\n--- stderr ---\n");
-                rendered.push_str(&e);
+                rendered.push_str(&stderr);
+                if stderr_truncated {
+                    rendered.push_str(&format!("\n[错误输出超过 {} B 上限，后续内容已丢弃]", MAX_COMMAND_CAPTURE_BYTES));
+                }
             }
             if stdout.trim().is_empty() && stderr.trim().is_empty() {
                 rendered.push_str("\n(无标准输出)");
             }
             Ok(DispatchOutput::step(rendered, None))
         }
-        Ok(Err(e)) => Err(ToolError::ExecutionFailed(format!("启动进程失败：{e}"))),
+        Ok(Err(e)) => Err(ToolError::ExecutionFailed(format!("执行进程失败：{e}"))),
         Err(_) => {
+            // Kill the direct child and reap it. Descendants that detached
+            // themselves are an OS-level limitation of the heuristic runner.
+            let _ = child.kill().await;
+            let _ = child.wait().await;
             ctx.approval_gate.record_audit(&command, &cwd, "timeout", None);
             Err(ToolError::ExecutionFailed(format!(
                 "命令执行超过 {timeout_secs} 秒已自动终止"

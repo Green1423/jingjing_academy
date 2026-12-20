@@ -1,0 +1,45 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { summarizeProgress } from '../src/utils/progress.ts';
+
+test('overall progress counts completed work even when topic status is needs-work', () => {
+  const summary = summarizeProgress([
+    { completed: 5, total: 6, status: 'needs-work' },
+    { completed: 1, total: 6, status: 'needs-work' },
+    { completed: 7, total: 7, status: 'strong' },
+    { completed: 0, total: 7, status: 'not-started' },
+  ]);
+  assert.deepEqual(summary, {
+    total: 26,
+    completed: 13,
+    strong: 7,
+    needsWork: 6,
+    notStarted: 13,
+    pct: 50,
+  });
+  assert.notEqual(summary.pct, 0, 'non-zero chapter completion must never show a zero headline');
+});
+
+test('zero completed topics stay at zero while a real strong topic counts', () => {
+  assert.equal(summarizeProgress([{ completed: 0, total: 6, status: 'needs-work' }]).pct, 0);
+  assert.equal(summarizeProgress([{ completed: 2, total: 3, status: 'strong' }]).pct, 67);
+});
+
+test('progress clamps malformed counts and ignores non-finite or empty totals safely', () => {
+  const summary = summarizeProgress([
+    { completed: 99, total: 4, status: 'strong' },
+    { completed: -2, total: 3, status: 'needs-work' },
+    { completed: Number.NaN, total: Number.POSITIVE_INFINITY, status: 'not-started' },
+  ]);
+  assert.deepEqual(summary, {
+    total: 7,
+    completed: 4,
+    strong: 4,
+    needsWork: 0,
+    notStarted: 3,
+    pct: 57,
+  });
+  assert.equal(summarizeProgress(undefined).pct, 0);
+  assert.equal(summarizeProgress([]).total, 0);
+});

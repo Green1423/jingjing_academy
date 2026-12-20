@@ -11,6 +11,8 @@ import {
   Plus,
   Sparkles,
   X,
+  AlertTriangle,
+  RefreshCw,
 } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { UnifiedComposer } from '@/components/UnifiedComposer';
@@ -25,6 +27,12 @@ interface DraftSource {
   title: string;
   kind: 'note' | 'url' | 'pdf';
   content: string;
+}
+interface FailedAttachment {
+  id: string;
+  name: string;
+  reason: string;
+  file: File;
 }
 
 /**
@@ -49,6 +57,7 @@ export const NewNotebookView: React.FC = () => {
   const [srcContent, setSrcContent] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [processingFiles, setProcessingFiles] = useState(0);
+  const [failedAttachments, setFailedAttachments] = useState<FailedAttachment[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // 用户已提供的有效输入：名称、资料（含尚未点「加入资料列表」的粘贴框内容）或学习要求。
@@ -85,18 +94,20 @@ export const NewNotebookView: React.FC = () => {
     setStartMode('materials');
     setProcessingFiles((count) => count + files.length);
     const addedAttachments: ComposerAttachment[] = [];
-    const failedSources: DraftSource[] = [];
+    const failures: FailedAttachment[] = [];
     try {
       for (const file of files) {
+        const failureId = `f-${file.name}-${file.size}-${file.lastModified}`;
         try {
           const att = await processFileToComposerAttachment(file, false);
           addedAttachments.push(att);
-        } catch {
-          failedSources.push({
-            id: `fsrc-${Date.now().toString(36)}`,
-            title: file.name,
-            kind: 'pdf',
-            content: `已附加本地文件：${file.name}`,
+          setFailedAttachments((prev) => prev.filter((item) => item.id !== failureId));
+        } catch (error) {
+          failures.push({
+            id: failureId,
+            name: file.name,
+            reason: error instanceof Error ? error.message : String(error),
+            file,
           });
         }
       }
@@ -104,8 +115,11 @@ export const NewNotebookView: React.FC = () => {
       if (addedAttachments.length > 0) {
         setPickedAttachments((prev) => [...prev, ...addedAttachments]);
       }
-      if (failedSources.length > 0) {
-        setSources((prev) => [...prev, ...failedSources]);
+      if (failures.length > 0) {
+        setFailedAttachments((prev) => [
+          ...prev.filter((item) => !failures.some((failure) => failure.id === item.id)),
+          ...failures,
+        ]);
       }
     } finally {
       setProcessingFiles((count) => Math.max(0, count - files.length));
@@ -327,7 +341,7 @@ export const NewNotebookView: React.FC = () => {
                 </div>
               )}
 
-              {(pickedAttachments.length > 0 || sources.length > 0) && (
+              {(pickedAttachments.length > 0 || sources.length > 0 || failedAttachments.length > 0) && (
                 <div className="space-y-1.5 pt-2 border-t border-[var(--md-sys-color-outline-variant)]">
                   {pickedAttachments.map((att) => (
                     <div
@@ -369,6 +383,43 @@ export const NewNotebookView: React.FC = () => {
                       >
                         <X className="w-3 h-3" />
                       </button>
+                    </div>
+                  ))}
+                  {failedAttachments.map((failure) => (
+                    <div
+                      key={failure.id}
+                      role="alert"
+                      data-testid="attachment-failed"
+                      className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[var(--md-sys-color-error-container)] text-[var(--md-sys-color-on-error-container)] text-xs"
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <AlertTriangle className="w-4 h-4 text-[var(--md-sys-color-error)] shrink-0" />
+                        <span className="min-w-0">
+                          <span className="block truncate font-medium" title={failure.name}>{failure.name}</span>
+                          <span className="block text-jj-11 opacity-85">未能读取：{failure.reason}</span>
+                        </span>
+                      </span>
+                      <span className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFailedAttachments((prev) => prev.filter((item) => item.id !== failure.id));
+                            void addNativeFiles([failure.file]);
+                          }}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-full hover:bg-[var(--md-sys-color-surface-container-lowest)]/20"
+                          aria-label={`重试读取 ${failure.name}`}
+                        >
+                          <RefreshCw className="w-3 h-3" />重试
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setFailedAttachments((prev) => prev.filter((item) => item.id !== failure.id))}
+                          className="p-1 rounded-full hover:bg-[var(--md-sys-color-surface-container-lowest)]/20"
+                          aria-label={`移除失败文件 ${failure.name}`}
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
                     </div>
                   ))}
                 </div>

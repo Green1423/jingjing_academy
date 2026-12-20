@@ -356,6 +356,7 @@ impl AcademyRuntime {
                     origin_is_branch: false,
                     is_teaching_branch: false,
                     teaching_branches_this_turn: Arc::new(AtomicUsize::new(0)),
+                    cancel: None,
                 };
 
                 let mut shadow_history = base_history;

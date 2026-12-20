@@ -221,6 +221,9 @@ pub struct StudyToolContext {
     pub is_teaching_branch: bool,
     /// Delegations accepted during this model turn (bounded per turn).
     pub teaching_branches_this_turn: Arc<AtomicUsize>,
+    /// Parent turn cancellation. Child agents inherit this token so stopping
+    /// generation also stops all background workers.
+    pub cancel: Option<tokio_util::sync::CancellationToken>,
 }
 
 pub struct ToolEngine {

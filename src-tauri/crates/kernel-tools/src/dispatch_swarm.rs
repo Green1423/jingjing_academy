@@ -21,6 +21,12 @@ pub(super) async fn swarm_dispatch(
         .and_then(|v| v.as_array())
         .filter(|a| !a.is_empty())
         .ok_or_else(|| ToolError::InvalidArgs("`workers` must be a non-empty array".into()))?;
+    if raw_workers.len() > 5 {
+        return Err(ToolError::InvalidArgs(format!(
+            "`workers` 最多 5 个子代理，当前传入 {} 个；请合并或分批后再调用，系统不会静默截断。",
+            raw_workers.len()
+        )));
+    }
     let specs: Vec<SwarmWorkerSpec> = raw_workers
         .iter()
         .filter_map(|w| {
@@ -59,6 +65,7 @@ pub(super) async fn swarm_dispatch(
         ctx_summary,
         specs,
         ctx.swarm_tx.clone(),
+        ctx.cancel.clone().unwrap_or_default(),
     )
     .await
     .map_err(ToolError::ExecutionFailed)?;

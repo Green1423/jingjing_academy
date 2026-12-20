@@ -427,6 +427,7 @@ impl AcademyRuntime {
             origin_is_branch,
             is_teaching_branch,
             teaching_branches_this_turn: Arc::new(AtomicUsize::new(0)),
+            cancel: Some(cancel.clone()),
         };
 
         // Proactive Mode-Aware Tool Injection: pass curated tool subset for active TeachingMode
