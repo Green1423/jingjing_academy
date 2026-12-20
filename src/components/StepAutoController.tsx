@@ -185,8 +185,10 @@ export const StepAutoController: React.FC = () => {
       stepKey,
     });
     wasAutoReadEnabledRef.current = speechConfig.autoReadStepBubble;
+    const finalSpeechUnhandled = isCompletedNow && lastHandledKeyRef.current !== stepKey;
     const shouldSpeak =
-      Boolean(speechConfig.autoReadStepBubble) && (!isCompletedNow || lessonNarrationPending);
+      Boolean(speechConfig.autoReadStepBubble) &&
+      (!isCompletedNow || lessonNarrationPending || finalSpeechUnhandled);
     const shouldAutoAdvance = Boolean(
       autoAdvanceStep &&
         !autoCompleteSteps &&
@@ -212,9 +214,14 @@ export const StepAutoController: React.FC = () => {
       completionOutcome: lastSpeechCompletion?.outcome ?? null,
     });
 
-    if (plan === 'idle') {
+    if (plan === 'idle' || plan === 'final-complete') {
       setAutoAdvanceCountdownSec(null);
       useAcademyStore.getState().setAutoAdvanceNarrationPage(null);
+      if (plan === 'final-complete') {
+        // The final narration has really finished. Stop auto-play now that the
+        // last page is on screen; this also reveals "继续延伸" in StepControlBar.
+        useAcademyStore.getState().setAutoAdvanceStep(false);
+      }
       return;
     }
     if (plan === 'speak') {
@@ -324,6 +331,11 @@ export const StepAutoController: React.FC = () => {
         }
         setAutoAdvanceCountdownSec(null);
         if (shouldAutoAdvance) triggerNextStep();
+        else if (shouldPlayFinalNarration) {
+          // Text-timed final reading reached its last page. Do not leave the
+          // auto-play control armed with nowhere further to go.
+          useAcademyStore.getState().setAutoAdvanceStep(false);
+        }
       }, totalMs);
     };
 

@@ -127,6 +127,15 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
   const stepsByIndex = new Map(doc.steps.map((step) => [step.stepIndex, step]));
   const currentSnap = stepsByIndex.get(activeStepIndex);
   const isCompletedNow = isStepCompletedNow(doc, activeStepIndex, lessonCompleted);
+  const isFinalNarrationStep =
+    isCompletedNow &&
+    (Boolean(doc.steps.find((step) => step.stepIndex === activeStepIndex)?.isFinal) ||
+      activeStepIndex >= doc.steps.length - 1);
+  const holdExtensionUntilNarrationDone =
+    isFinalNarrationStep &&
+    (lessonNarrationPending ||
+      isTtsSpeaking ||
+      (autoAdvanceStep && Boolean(focusBubble?.trim())));
   const suggestions =
     currentSnap?.nextSuggestions && currentSnap.nextSuggestions.length > 0
       ? currentSnap.nextSuggestions
@@ -511,6 +520,7 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
                   <span className="sr-only">语音讲解收尾中…</span>
                 </span>
               )}
+              {!holdExtensionUntilNarrationDone && (
               <button
                 type="button"
                 data-testid="step-continue-extension"
@@ -537,6 +547,7 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
                 <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>继续延伸</span>
               </button>
+              )}
               {!extensionOpen && (
                 <button
                   type="button"

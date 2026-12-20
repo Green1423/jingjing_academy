@@ -1,6 +1,6 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：**2.1.0-alpha.4**（Android versionCode 2100004；最新 §85：撤回所有Notebook ZIP导入大小/条目上限，仅归属音频导出、无缓存上限）；§84/83历史说明中关于剩余限制的描述已被§85取代
+> 当前版本：**2.1.0-alpha.5**（Android versionCode 2100005；最新 §86：最终Step自动语音/自动播放朗读与pending收尾修复；§85无上限导入；§84归属音频导出）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
@@ -42,6 +42,12 @@
 
 - 产物核验：Windows x64/ARM64 `鲸鲸大学堂.exe` ProductVersion 均 `2.0.0-rc2`，Python `zipfile.testzip()` 通过；Linux amd64/arm64 DEB `dpkg-deb -f` Version/Architecture 正确，RPM `Version: 2.0.0~rc2`；Android `aapt2` `versionName=2.0.0-rc2` / `versionCode=2002002` / arm64-v8a，最终 APK 的 `.so` 含 DoH 回退实现。最终无调试 rc2 APK 已覆盖安装 Pad 407a2949 并冷启动，MainActivity 源码 `WebView/Debugging` 命中 0，WebView 调试 socket=0，Gboard 默认。真实音频播放测试在同源码临时调试包上进行，随后重新安装最终无调试包；最终包未重复人工点击播放（同一 .so 实现已实测）。Windows/Linux 仅构建+元数据/完整性校验，未实机启动。人工听审未做，只验证了真实合成音频被连续播放与时长/位置/缓存变化。
 
+
+## 86. 2.1.0-alpha.5：最终Step自动朗读与pending收尾（2026-12-20）
+
+- 用户反馈最后一步同时开启自动语音、自动播放仍不播音频。`StepAutoController`原`shouldSpeak=autoRead && (!isCompletedNow || lessonNarrationPending)`，若完成态pending未及时为真/被清则只走读估计时`timed-final`。其次`speakNarration`的isCurrent finally只写isTtsSpeaking=false/ttsPlayback/lastSpeechCompletion，从未清`lessonNarrationPending`，污染完成态与最终推进。
+- 修复：reconcile后计算`finalSpeechUnhandled=isCompletedNow && lastHandledKeyRef.current!==stepKey`，`shouldSpeak=autoRead && (!isCompletedNow || lessonNarrationPending || finalSpeechUnhandled)`；最终新讲稿plan为speak并记录handled防重复，播报中wait，真实完成后shouldAutoAdvance=false回到idle，不跨过最后一步。`speakNarration`在isCurrent finally随isTtsSpeaking=false原子写lessonNarrationPending:false，失败/取消也释放；旧run finally不污染新run。完成typed UI可恢复；关自动语音时stopSpeaking→cancelled→pending释放，之后仅语音关闭路径按时长自动翻页，自动推进设置保留。
+- 最终收尾进一步改为`final-complete`：`planAutoNarration`检测最终语音completed（无论自动语音是否仍开但解说已完成）返回该计划；控制器在idle/final-complete分支调用`setAutoAdvanceStep(false)`，文本计时路线的timeout完成最后一页同样仅关自动播放不调用下一步。`StepControlBar`的`holdExtensionUntilNarrationDone`在最终Step的pending/正在播报或（有讲稿且autoAdvance仍开）期间隐藏`step-continue-extension`；真实完成/失败后计时翻完清掉自动播放后才显示，已关闭自动播放的最终页仍可手动语音并在完成后显示。回归`planAutoNarration`最终新稿未处理→speak、播报中wait、completed→final-complete；静态断言controller未处理最终gate和finally释放pending。`pnpm exec tsc --noEmit`通过、`pnpm test`**83/83**。版本2.1.0-alpha.5/Android2100005。六平台产物在`release/`及`SHA256SUMS-2.1.0-alpha.5.txt`：Windows x64 zip 14,346,824B / `558f1c7ef79c6664e8fb72da1a450fbc954e880b12ed45b16f25663dd0a0dd1c`；Windows ARM64 zip 13,799,817B / `1673c3afa610024dfb68a6ecee2b327ffc8253c6cb2d0a32b9d22cf40c9ac776`；Linux x64 DEB 16,164,866B / `9b91ac15460eaf02072bb7b807514c5779fe6b036f7ca39bcccf6efab3e50834`；Linux x64 RPM 16,170,508B / `382fa0d873b7ff1bbe6b460d3838ba8f3cedac3554c98ce521f3e899c8b18533`；Linux ARM64 DEB 15,804,306B / `e69ad0187a9a26783ff0c4ed0b9ad82e7f98063567698a08bed1b62ec88194ad`；Android APK 56,235,402B / `4bf0a86db263b5965c48f963565d8d3137aa56435af2ecec31860f31762adaf1`。Windows/Linux/Android clean构建均exit0、crate-type还原rlib；DPKG/RPM校验和zip打包成功，Pad407a2949覆盖安装Success保留数据，`versionName=2.1.0-alpha.5`/`versionCode=2100005`、debug socket0、PID16639。只做Android实装，其余为构建/包校验；未人工在Pad跑完真实最后一步做录屏，行为由规划回归和静态接线/构建验证。
 
 ## 85. 2.1.0-alpha.4：导入ZIP不再有任何应用层大小/数量上限（2026-12-20）
 

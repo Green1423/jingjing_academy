@@ -15,7 +15,8 @@ export type AutoNarrationPlan =
   | 'wait'
   | 'pause-then-advance'
   | 'timed-advance'
-  | 'timed-final';
+  | 'timed-final'
+  | 'final-complete';
 
 /**
  * Auto-read defaults to off, so the live controller marks the visible Step as
@@ -71,14 +72,14 @@ export function planAutoNarration(input: {
       return shouldAutoAdvance ? 'timed-advance' : 'timed-final';
     }
     if (completionOutcome !== 'completed') return 'idle';
-    return shouldAutoAdvance ? 'pause-then-advance' : 'idle';
+    return shouldAutoAdvance ? 'pause-then-advance' : shouldPlayFinal ? 'final-complete' : 'idle';
   }
 
   // Auto-read is off (voice-off auto-play, or a manual read completed earlier).
   // A completed real playback still earns the breathing pause; everything else
   // follows the same reading-time page timeline as before.
   if (completionMatches && completionOutcome === 'completed') {
-    return shouldAutoAdvance ? 'pause-then-advance' : 'idle';
+    return shouldAutoAdvance ? 'pause-then-advance' : shouldPlayFinal ? 'final-complete' : 'idle';
   }
   return shouldAutoAdvance ? 'timed-advance' : 'timed-final';
 }

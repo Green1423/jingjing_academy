@@ -64,8 +64,35 @@ test('natural playback completion advances only after the breathing pause', () =
   assert.equal(planAutoNarration(base), 'pause-then-advance');
   assert.equal(
     planAutoNarration({ ...base, shouldAutoAdvance: false, shouldPlayFinal: true }),
-    'idle',
+    'final-complete',
   );
+});
+
+test('fresh final Step speaks once with auto-read and auto-play on, then never advances beyond the final page', () => {
+  const finalVoice = {
+    ...base,
+    shouldAutoAdvance: false,
+    shouldPlayFinal: true,
+    isSpeaking: false,
+    handledCurrent: false,
+    completionMatches: false,
+    completionOutcome: null,
+  };
+  assert.equal(planAutoNarration(finalVoice), 'speak');
+  // After launch the handled claim prevents another utterance.
+  assert.equal(planAutoNarration({ ...finalVoice, isSpeaking: true }), 'wait');
+  // Authoritative final completion settles the final page without another Step advance.
+  assert.equal(planAutoNarration({ ...base, shouldAutoAdvance: false, shouldPlayFinal: true }), 'final-complete');
+  const controller = fs.readFileSync(new URL('../src/components/StepAutoController.tsx', import.meta.url), 'utf8');
+  assert.match(controller, /finalSpeechUnhandled = isCompletedNow && lastHandledKeyRef\.current !== stepKey/);
+  assert.match(controller, /!isCompletedNow \|\| lessonNarrationPending \|\| finalSpeechUnhandled/);
+  assert.match(controller, /if \(plan === 'final-complete'\) \{[\s\S]*?useAcademyStore\.getState\(\)\.setAutoAdvanceStep\(false\);/);
+  assert.match(controller, /else if \(shouldPlayFinalNarration\) \{[\s\S]*?setAutoAdvanceStep\(false\);/);
+  const actions = fs.readFileSync(new URL('../src/store/actions/speechActions.ts', import.meta.url), 'utf8');
+  assert.match(actions, /lessonNarrationPending: false,\s+ttsPlayback: playback \? \{ \.\.\.playback, active: false \}/);
+  const bar = fs.readFileSync(new URL('../src/components/StepControlBar.tsx', import.meta.url), 'utf8');
+  assert.match(bar, /holdExtensionUntilNarrationDone =[\s\S]*?lessonNarrationPending \|\|\s+isTtsSpeaking \|\|[\s\S]*?autoAdvanceStep && Boolean\(focusBubble\?\.trim\(\)\)/);
+  assert.match(bar, /\{!holdExtensionUntilNarrationDone && \([\s\S]*?data-testid="step-continue-extension"/);
 });
 
 test('cancelled speech never falls through into estimated auto-advance', () => {

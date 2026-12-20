@@ -590,6 +590,10 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
         const playback = get().ttsPlayback;
         set({
           isTtsSpeaking: false,
+          // Final-Step narration is launched by StepAutoController while this
+          // pending flag is true. Release it with the authoritative outcome so
+          // the completed UI and final-page timer are not held forever.
+          lessonNarrationPending: false,
           ttsPlayback: playback ? { ...playback, active: false } : null,
           lastSpeechCompletion: {
             runId,
