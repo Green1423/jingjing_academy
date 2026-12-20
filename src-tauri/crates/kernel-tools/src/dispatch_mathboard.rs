@@ -9,7 +9,7 @@
 use super::{DispatchOutput, StudyToolContext, StudyUiEffect, ToolError};
 use kernel_vault::CanvasDocument;
 use serde_json::{json, Map, Value};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// Upper bound on objects accepted in a single tool call. Keeps tool results bounded
 /// and gently pushes the model toward the small-step teaching rhythm.
@@ -60,6 +60,275 @@ fn normalize_object_color(id: &str, object: &mut Map<String, Value>) -> Result<(
         return Err(invalid_color(id, &value));
     };
     object.insert("color".into(), Value::String(color.to_string()));
+    Ok(())
+}
+
+fn invalid_shape(id: &str, kind: &str, detail: &str, example: &str) -> ToolError {
+    ToolError::InvalidArgs(format!(
+        "INVALID_MATHBOARD_OBJECT: 对象 `{id}` (kind={kind}) {detail}。前端无法绘制不完整对象，因此整批未写入；请按完整几何重传。示例：{example}"
+    ))
+}
+
+fn nonempty_field(object: &Map<String, Value>, key: &str) -> bool {
+    object
+        .get(key)
+        .and_then(Value::as_str)
+        .is_some_and(|value| !value.trim().is_empty())
+}
+
+fn expression_field(object: &Map<String, Value>, key: &str) -> bool {
+    match object.get(key) {
+        Some(Value::Number(number)) => number.as_f64().is_some_and(f64::is_finite),
+        Some(Value::String(value)) => !value.trim().is_empty(),
+        _ => false,
+    }
+}
+
+fn number_field(object: &Map<String, Value>, key: &str) -> Option<f64> {
+    object
+        .get(key)
+        .and_then(Value::as_f64)
+        .filter(|value| value.is_finite())
+}
+
+fn slider_name_is_valid(name: &str) -> bool {
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else { return false };
+    if !(first.is_ascii_alphabetic() || first == '_')
+        || !chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+    {
+        return false;
+    }
+    !matches!(
+        name,
+        "x" | "y" | "e" | "pi" | "tau" | "phi" | "i" | "Infinity" | "NaN" | "true" | "false"
+            | "null" | "undefined" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "atan2"
+            | "sinh" | "cosh" | "tanh" | "asinh" | "acosh" | "atanh" | "sqrt" | "cbrt" | "abs"
+            | "log" | "log2" | "log10" | "exp" | "floor" | "ceil" | "round" | "min" | "max"
+            | "pow" | "mod" | "sign" | "sec" | "csc" | "cot" | "random" | "gcd" | "lcm" | "re"
+            | "im" | "arg" | "conj" | "and" | "or" | "not" | "xor" | "in" | "to" | "if" | "else"
+            | "function" | "end" | "for" | "while" | "do" | "return" | "const" | "let" | "var"
+            | "new" | "delete" | "typeof" | "void" | "instanceof" | "try" | "catch" | "throw"
+            | "switch" | "case" | "break" | "continue" | "class" | "extends" | "super" | "this"
+            | "import" | "export" | "default" | "yield" | "await" | "async" | "static" | "get"
+            | "set"
+    )
+}
+
+fn valid_point_construct(object: &Map<String, Value>) -> bool {
+    let Some(construct) = object.get("construct").and_then(Value::as_object) else {
+        return false;
+    };
+    match construct.get("type").and_then(Value::as_str) {
+        Some("midpoint") => nonempty_field(construct, "a") && nonempty_field(construct, "b"),
+        Some("intersection") => nonempty_field(construct, "a") && nonempty_field(construct, "b"),
+        Some("perpendicularFoot") => {
+            nonempty_field(construct, "point") && nonempty_field(construct, "line")
+        }
+        Some("circumcenter") => {
+            nonempty_field(construct, "a")
+                && nonempty_field(construct, "b")
+                && nonempty_field(construct, "c")
+        }
+        _ => false,
+    }
+}
+
+fn valid_line_construct(object: &Map<String, Value>) -> bool {
+    let Some(construct) = object.get("construct").and_then(Value::as_object) else {
+        return false;
+    };
+    match construct.get("type").and_then(Value::as_str) {
+        Some("parallel") | Some("perpendicular") => {
+            nonempty_field(construct, "through") && nonempty_field(construct, "line")
+        }
+        Some("perpendicularBisector") => {
+            nonempty_field(construct, "a") && nonempty_field(construct, "b")
+        }
+        Some("angleBisector") => {
+            nonempty_field(construct, "from")
+                && nonempty_field(construct, "vertex")
+                && nonempty_field(construct, "to")
+        }
+        _ => false,
+    }
+}
+
+/// Reject objects the frontend would silently discard during normalizeMathBoard.
+/// The model gets the exact kind, missing geometry and a complete example; the
+/// document is never mutated until every object in the batch passes.
+fn validate_mathboard_shape(id: &str, kind: &str, object: &Map<String, Value>) -> Result<(), ToolError> {
+    let ok = match kind {
+        "point" => valid_point_construct(object) || (expression_field(object, "x") && expression_field(object, "y")),
+        "segment" | "ray" | "vector" => nonempty_field(object, "from") && nonempty_field(object, "to"),
+        "line" => valid_line_construct(object) || (nonempty_field(object, "from") && nonempty_field(object, "to")),
+        "circle" => {
+            nonempty_field(object, "center")
+                && (nonempty_field(object, "through") || expression_field(object, "radius"))
+        }
+        "polygon" => object
+            .get("vertices")
+            .and_then(Value::as_array)
+            .is_some_and(|vertices| {
+                vertices.len() >= 3
+                    && vertices
+                        .iter()
+                        .all(|vertex| vertex.as_str().is_some_and(|value| !value.trim().is_empty()))
+            }),
+        "function" => nonempty_field(object, "expr"),
+        "slider" => {
+            let Some(name) = object.get("name").and_then(Value::as_str).map(str::trim) else {
+                return Err(invalid_shape(id, kind, "缺少字符串 `name`；同时必须给 `min`、`max`、`step`、`value`", r#"{"id":"s1","kind":"slider","name":"c","min":0,"max":2,"step":0.1,"value":1}"#));
+            };
+            if !slider_name_is_valid(name) {
+                return Err(invalid_shape(id, kind, &format!("变量名 `{name}` 非法或为数学保留名；同时必须给 `min`、`max`、`step`、`value`"), r#"{"id":"s1","kind":"slider","name":"c","min":0,"max":2,"step":0.1,"value":1}"#));
+            }
+            let (Some(min), Some(max), Some(step), Some(value)) = (
+                number_field(object, "min"),
+                number_field(object, "max"),
+                number_field(object, "step"),
+                number_field(object, "value"),
+            ) else {
+                return Err(invalid_shape(id, kind, "缺少有限数字 `min`、`max`、`step`、`value` 中至少一项", r#"{"id":"s1","kind":"slider","name":"c","min":0,"max":2,"step":0.1,"value":1}"#));
+            };
+            if max <= min || step <= 0.0 || value < min || value > max {
+                return Err(invalid_shape(id, kind, "数值范围非法：须 max>min、step>0、min≤value≤max", r#"{"id":"s1","kind":"slider","name":"c","min":0,"max":2,"step":0.1,"value":1}"#));
+            }
+            true
+        }
+        "angle" => nonempty_field(object, "from") && nonempty_field(object, "vertex") && nonempty_field(object, "to"),
+        "measure" => match object.get("metric").and_then(Value::as_str) {
+            Some("distance") | Some("slope") => nonempty_field(object, "a") && nonempty_field(object, "b"),
+            Some("area") => nonempty_field(object, "polygon"),
+            Some("angle") => nonempty_field(object, "a") && nonempty_field(object, "vertex") && nonempty_field(object, "b"),
+            _ => false,
+        },
+        _ => true,
+    };
+    if ok {
+        return Ok(());
+    }
+    let example = match kind {
+        "point" => r#"{"id":"O","kind":"point","x":0,"y":0}"#,
+        "segment" | "ray" | "vector" => r#"{"id":"s1","kind":"segment","from":"O","to":"P"}"#,
+        "line" => r#"{"id":"l1","kind":"line","from":"O","to":"P"}"#,
+        "circle" => r#"{"id":"c1","kind":"circle","center":"O","radius":"sqrt(9-c^2/4)"}"#,
+        "polygon" => r#"{"id":"poly1","kind":"polygon","vertices":["A","B","C"]}"#,
+        "function" => r#"{"id":"f1","kind":"function","expr":"x^2-1"}"#,
+        "angle" => r#"{"id":"a1","kind":"angle","from":"O","vertex":"P","to":"Q"}"#,
+        "measure" => r#"{"id":"m1","kind":"measure","metric":"distance","a":"O","b":"P"}"#,
+        _ => r#"{"id":"s1","kind":"slider","name":"c","min":0,"max":2,"step":0.1,"value":1}"#,
+    };
+    let requirement = match kind {
+        "point" => "缺少可用坐标：自由点必须同时给 `x`、`y`（有限数字或非空表达式），或给合法 construct",
+        "segment" | "ray" | "vector" => "缺少 `from`、`to` 两个已有点 id",
+        "line" => "缺少 `from`、`to` 两个已有点 id，或缺少合法 construct",
+        "circle" => "缺少 `center`，或同时缺少 `radius` 与非空 `through`（三者必须齐全并给出半径来源）",
+        "polygon" => "`vertices` 必须是至少3个非空点 id 的数组",
+        "function" => "缺少非空字符串 `expr`",
+        "angle" => "缺少 `from`、`vertex`、`to` 三个已有点 id",
+        "measure" => "缺少合法 metric 或该度量所需引用（distance/slope: a,b；area: polygon；angle: a,vertex,b）",
+        _ => "缺少必要字段",
+    };
+    Err(invalid_shape(id, kind, requirement, example))
+}
+
+fn check_ref_kind(
+    id: &str,
+    kind: &str,
+    object: &Map<String, Value>,
+    field: &str,
+    expected: &[&str],
+    available: &HashMap<String, String>,
+) -> Result<(), ToolError> {
+    let Some(reference) = object.get(field).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(());
+    };
+    let Some(actual) = available.get(reference) else {
+        return Err(ToolError::InvalidArgs(format!(
+            "INVALID_MATHBOARD_OBJECT: 对象 `{id}` (kind={kind}) 的 `{field}` 引用了不存在的对象 `{reference}`；整批未写入。引用必须指向已有对象或同一批新增对象。"
+        )));
+    };
+    if !expected.contains(&actual.as_str()) {
+        return Err(ToolError::InvalidArgs(format!(
+            "INVALID_MATHBOARD_OBJECT: 对象 `{id}` (kind={kind}) 的 `{field}` 引用 `{reference}` 是 {actual}，这里需要 {}；整批未写入。",
+            expected.join("/")
+        )));
+    }
+    Ok(())
+}
+
+/// Check dangling and wrong-kind references after all incoming shapes passed.
+fn validate_mathboard_references(
+    id: &str,
+    kind: &str,
+    object: &Map<String, Value>,
+    available: &HashMap<String, String>,
+) -> Result<(), ToolError> {
+    for reference in referenced_ids(&Value::Object(object.clone())) {
+        if !available.contains_key(&reference) {
+            return Err(ToolError::InvalidArgs(format!(
+                "INVALID_MATHBOARD_OBJECT: 对象 `{id}` (kind={kind}) 引用了不存在的对象 `{reference}`；整批未写入。引用必须指向已有对象或同一批新增对象。"
+            )));
+        }
+    }
+    let point = &["point"];
+    match kind {
+        "point" => {
+            if let Some(construct) = object.get("construct").and_then(Value::as_object) {
+                match construct.get("type").and_then(Value::as_str) {
+                    Some("midpoint") => for field in ["a", "b"] { check_ref_kind(id, kind, construct, field, point, available)?; },
+                    Some("perpendicularFoot") => {
+                        check_ref_kind(id, kind, construct, "point", point, available)?;
+                        check_ref_kind(id, kind, construct, "line", &["line", "segment", "ray"], available)?;
+                    }
+                    Some("circumcenter") => for field in ["a", "b", "c"] { check_ref_kind(id, kind, construct, field, point, available)?; },
+                    _ => {}
+                }
+            }
+        }
+        "segment" | "ray" | "vector" => for field in ["from", "to"] { check_ref_kind(id, kind, object, field, point, available)?; },
+        "line" => {
+            if valid_line_construct(object) {
+                let construct = object["construct"].as_object().expect("validated construct");
+                match construct.get("type").and_then(Value::as_str) {
+                    Some("parallel") | Some("perpendicular") => {
+                        check_ref_kind(id, kind, construct, "through", point, available)?;
+                        check_ref_kind(id, kind, construct, "line", &["line", "segment", "ray"], available)?;
+                    }
+                    Some("perpendicularBisector") => for field in ["a", "b"] { check_ref_kind(id, kind, construct, field, point, available)?; },
+                    Some("angleBisector") => for field in ["from", "vertex", "to"] { check_ref_kind(id, kind, construct, field, point, available)?; },
+                    _ => {}
+                }
+            } else {
+                for field in ["from", "to"] { check_ref_kind(id, kind, object, field, point, available)?; }
+            }
+        }
+        "circle" => {
+            check_ref_kind(id, kind, object, "center", point, available)?;
+            check_ref_kind(id, kind, object, "through", point, available)?;
+        }
+        "polygon" => if let Some(vertices) = object.get("vertices").and_then(Value::as_array) {
+            for vertex in vertices {
+                if let Some(reference) = vertex.as_str() {
+                    let actual = available.get(reference.trim()).map(String::as_str).unwrap_or("");
+                    if actual != "point" {
+                        return Err(ToolError::InvalidArgs(format!(
+                            "INVALID_MATHBOARD_OBJECT: polygon `{id}` 的顶点 `{reference}` 是 {actual}，这里需要 point；整批未写入。"
+                        )));
+                    }
+                }
+            }
+        },
+        "angle" => for field in ["from", "vertex", "to"] { check_ref_kind(id, kind, object, field, point, available)?; },
+        "measure" => match object.get("metric").and_then(Value::as_str) {
+            Some("distance") | Some("slope") => for field in ["a", "b"] { check_ref_kind(id, kind, object, field, point, available)?; },
+            Some("area") => check_ref_kind(id, kind, object, "polygon", &["polygon"], available)?,
+            Some("angle") => for field in ["a", "vertex", "b"] { check_ref_kind(id, kind, object, field, point, available)?; },
+            _ => {}
+        },
+        _ => {}
+    }
     Ok(())
 }
 
@@ -386,6 +655,36 @@ pub(super) async fn mathboard_upsert(
             ));
         }
     }
+    // The frontend deliberately drops objects with unusable geometry. Validate
+    // the completed batch here instead of reporting a misleading success that
+    // would later vanish from the rendered board. Existing ids count as
+    // reference targets unless replace:true removes them.
+    let mut available: HashMap<String, String> = HashMap::new();
+    if !replace {
+        for existing in &existing_objects {
+            if let Some(id) = existing.get("id").and_then(Value::as_str) {
+                available.insert(
+                    id.trim().to_string(),
+                    existing.get("kind").and_then(Value::as_str).unwrap_or("unknown").to_string(),
+                );
+            }
+        }
+    }
+    for object in &incoming {
+        if let (Some(id), Some(kind)) = (
+            object.get("id").and_then(Value::as_str),
+            object.get("kind").and_then(Value::as_str),
+        ) {
+            available.insert(id.to_string(), kind.to_string());
+        }
+    }
+    for object in &incoming {
+        let id = object.get("id").and_then(Value::as_str).unwrap_or_default();
+        let kind = object.get("kind").and_then(Value::as_str).unwrap_or_default();
+        let map = object.as_object().expect("incoming is normalized to an object");
+        validate_mathboard_shape(id, kind, map)?;
+        validate_mathboard_references(id, kind, map, &available)?;
+    }
     let mut doc = ctx.document.write().await;
     let (content, focus_target_id) = {
         let board = ensure_math_board(&mut doc);
@@ -700,6 +999,17 @@ mod tests {
 
     fn temp_dir(tag: &str) -> std::path::PathBuf {
         std::env::temp_dir().join(format!("jj_mathboard_{tag}_{}", uuid::Uuid::new_v4()))
+    }
+
+    async fn try_mathboard_upsert(
+        engine: &ToolEngine,
+        ctx: &StudyToolContext,
+        call_id: &str,
+        args: &str,
+    ) -> crate::ToolOutcome {
+        engine
+            .execute_one_allowed(call_id, "mathboard_upsert", args, ctx, TeachingMode::MathStep)
+            .await
     }
 
     fn object_ids(document: &CanvasDocument) -> Vec<String> {
@@ -1546,6 +1856,73 @@ mod tests {
         for token in ["\"color\"", "\"primary\"", "\"error\"", "\"muted\""] {
             assert!(schema.contains(token), "mathboard_upsert schema missing {token}");
         }
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
+    async fn malformed_geometry_is_rejected_atomically_with_actionable_shape_errors() {
+        let tmp = temp_dir("shape-validation");
+        let ctx = test_ctx(&tmp);
+        let engine = ToolEngine::default();
+        let seeded = engine
+            .execute_one_allowed(
+                "tc-shape-seed",
+                "mathboard_upsert",
+                r#"{"objects":[{"id":"sl_c","kind":"slider","name":"c","min":0,"max":2,"step":0.1,"value":1},{"id":"O","kind":"point","x":0,"y":0}]}"#,
+                &ctx,
+                TeachingMode::MathStep,
+            )
+            .await;
+        assert!(!seeded.is_error, "{}", seeded.content);
+        let before = ctx.document.read().await.clone();
+        // Exact failure from the Pad export: a point with label/style only.
+        let malformed_point = try_mathboard_upsert(&engine, &ctx, "tc-shape-bad-point", r#"{"objects":[{"id":"P","kind":"point","label":"P","showValue":false,"strokeWidth":1}]}"#).await;
+        assert!(malformed_point.is_error, "incomplete point must not report success");
+        for needle in ["INVALID_MATHBOARD_OBJECT", "kind=point", "`x`", "`y`", "O"] {
+            assert!(malformed_point.content.contains(needle), "missing {needle}: {}", malformed_point.content);
+        }
+        assert!(malformed_point.ui_effect.is_none());
+        // Exact failure from the Pad export: a circle with label/style only.
+        let malformed_circle = try_mathboard_upsert(&engine, &ctx, "tc-shape-bad-circle", r#"{"objects":[{"id":"tr1","kind":"circle","label":"截痕","strokeWidth":2}]}"#).await;
+        assert!(malformed_circle.is_error);
+        for needle in ["INVALID_MATHBOARD_OBJECT", "kind=circle", "`center`", "`radius`", "`through`"] {
+            assert!(malformed_circle.content.contains(needle), "missing {needle}: {}", malformed_circle.content);
+        }
+        // The Pad also overwrote a working slider with only kind/label/strokeWidth.
+        let partial_slider = try_mathboard_upsert(&engine, &ctx, "tc-shape-bad-slider", r#"{"objects":[{"id":"sl_c","kind":"slider","label":"r = 3√(1−c²/4)","strokeWidth":2}]}"#).await;
+        assert!(partial_slider.is_error);
+        for needle in ["INVALID_MATHBOARD_OBJECT", "`min`", "`max`", "`step`", "`value`"] {
+            assert!(partial_slider.content.contains(needle), "missing {needle}: {}", partial_slider.content);
+        }
+        // One bad object poisons the whole batch: the valid new point is not persisted.
+        let mixed = try_mathboard_upsert(&engine, &ctx, "tc-shape-mixed", r#"{"objects":[{"id":"P","kind":"point","x":2,"y":1},{"id":"tr1","kind":"circle","label":"截痕"}]}"#).await;
+        assert!(mixed.is_error);
+        // Geometry-complete but dangling and wrong-kind references also fail closed.
+        let dangling = try_mathboard_upsert(&engine, &ctx, "tc-shape-dangling", r#"{"objects":[{"id":"bad-circle","kind":"circle","center":"missing-center","radius":"sqrt(9-c^2/4)"}]}"#).await;
+        assert!(dangling.is_error && dangling.content.contains("不存在"), "{}", dangling.content);
+        let wrong_kind = try_mathboard_upsert(&engine, &ctx, "tc-shape-wrong-kind", r#"{"objects":[{"id":"bad-circle","kind":"circle","center":"sl_c","radius":2}]}"#).await;
+        assert!(wrong_kind.is_error && wrong_kind.content.contains("point"), "{}", wrong_kind.content);
+        let after_bad = ctx.document.read().await;
+        assert_eq!(after_bad.revision, before.revision);
+        assert_eq!(after_bad.math_board, before.math_board);
+        drop(after_bad);
+        // Complete geometry with valid existing references still applies normally.
+        let good = try_mathboard_upsert(&engine, &ctx, "tc-shape-good", r#"{"objects":[{"id":"P","kind":"point","x":"2*cos(c)","y":0},{"id":"tr1","kind":"circle","center":"O","radius":"3*sqrt(1-c^2/4)"}]}"#).await;
+        assert!(!good.is_error, "{}", good.content);
+        assert!(good.ui_effect.is_some());
+        let doc = ctx.document.read().await;
+        assert_eq!(object_ids(&doc), vec!["sl_c", "O", "P", "tr1"]);
+        let circle = doc.math_board.as_ref().unwrap()["objects"].as_array().unwrap().iter()
+            .find(|o| o["id"] == "tr1").unwrap();
+        assert_eq!(circle["center"], "O");
+        assert_eq!(circle["radius"], "3*sqrt(1-c^2/4)");
+        drop(doc);
+        let schema = engine.schemas_for_mode(TeachingMode::MathStep)
+            .into_iter().find(|schema| schema.name == "mathboard_upsert").unwrap().parameters;
+        for field in ["x", "y", "center", "radius", "through", "vertices", "expr", "name", "min", "max", "step", "value", "metric", "construct"] {
+            assert!(schema["properties"]["objects"]["items"]["properties"].get(field).is_some(), "schema missing geometry property {field}");
+        }
+        assert!(schema["properties"]["objects"]["items"]["required"].as_array().unwrap().contains(&json!("kind")));
         let _ = std::fs::remove_dir_all(tmp);
     }
 }

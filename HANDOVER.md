@@ -93,6 +93,11 @@
 ### 87.11 分级返回、删除返回主线按钮
 - 用户要求分级返回并删除返回主线按钮。`TopBar.tsx`移除独立`teaching-branch-back`「返回主线」胶囊，不再按标签写死主线；左上返回箭头改为`hierarchy-back`：存在`sessions`直接父（`branchParent`）时`openSession(branchParent.id,{preserveChrome:true})`，Step追问回到所属teaching-task，教学支线回到其主线，主线无父仍`openNotebookHub()`。箭头旁面包屑显示直接父标题，title“返回上一级”；没有跳级按钮。`stepGenerationGate.ts`提示改为“使用左上角返回上一级”。新增`tests/hierarchyBackNavigation.test.mts`断言单级父导航、父标题、两处旧文案/按钮移除。前端**101/101**、tsc通过。未做Pad点击验收。
 
+### 87.16 MathBoard图没画上去：工具假成功与残缺对象静默丢弃
+- 用户反馈Pad22:28 §8.2截痕观察台只剩旧滑块a=0、图未绘制。通过Pad系统导出按钮把笔记本临时导出到Download再ADB拉取（`.tmp/mathboard-diagnostic.zip`，仅诊断副本），直接读取`sessions/study/br-26c71e03/messages.json`与`steps.json`确认真因，不是渲染器：14:19:14–14:20:42的`mathboard_upsert`全部返回成功，却把point O写成仅`id,kind,label,showValue,strokeWidth`（无x/y）、circle tr1仅`id,kind,label,strokeWidth`（无center/radius/through）、甚至用仅`id,kind,label,strokeWidth`整对象覆盖原滑块sl_c使其失去name/min/max/step/value；模型随后不断mathboard_read/remove重试，最终commit_step快照只留下残缺sl_c。`Guidance`虽写完整字段，工具JSON Schema的items.properties却只有id/kind/label/color等样式，根本没暴露x/y/center/radius/...，模型按schema只生成这些键；dispatch_mathboard.rs原先只验证id/kind/颜色，未知/缺字段一律接受。后端返回成功后`normalizeMathBoard`的既定防线丢弃残缺point/circle并把残缺slider补默认成a=0，故UI只显示旧默认滑块，讲解却声称有滑块c和截痕。
+- 根修三层（不是放松前端normalize）：(1)`schemas.rs`的mathboard_upsert items补齐point x,y；from,to；center,through,radius；vertices；expr,xMin,xMax；slider name,min,max,step,value；vertex,metric,a,b,c,polygon,construct(含type enum和引用字段)及样式/固定字段，description明言整对象非样式补丁、各kind必填、引用规则；参数schema宏加深，kernel-tools crate`recursion_limit=512`。(2)`dispatch_mathboard.rs`新增`validate_mathboard_shape`与`validate_mathboard_references`，在写文档前逐项验证几何完整性、有限数字/slider范围/合法name、引用存在与所需kind（construct如midpoint/circumcenter/parallel/perpendicularBisector/angleBisector等；line构造兼容segment/ray）；任一坏对象返回`INVALID_MATHBOARD_OBJECT`并指明id/kind/缺哪些字段/完整示例，整批零改动、不成功假象；仅`{id,color}`补丁仍展开已有完整对象再校验，release不支持残缺对象颜色补丁。(3)`mathboard_read`仍返回raw对象和原guidance，模型可识别旧残缺对象后用mathboard_remove删除或replace:true完整重建；前端normalize防线保留。
+- 回归：`kernel-tools`新增`malformed_geometry_is_rejected_atomically_with_actionable_shape_errors`，直接用Pad导出的三类残缺payload断言拒绝、错误含字段与示例、UI effect none/revision和整板不变，悬空/错kind引用原子拒绝，完整point+circle同批及完整slider通过，schema确含全部几何属性和kind required。`cargo test -p kernel-tools --locked` **75 passed**、`pnpm test` **101/101**、tsc通过；完整workspace结果在最终提交记录。未人工回滚/改写用户原笔记本，旧分支的坏对象不会神奇恢复；装最终包后需让模型重读并重建该Step图形（本修复保证下一次调用不会再假成功后消失）。
+
 ### 87.15 连续工具调用不再按24轮硬停
 - 用户明确“连续工具调用不要拦截”，澄清指的是运行时`本次任务连续执行了24轮工具调用，已自动暂停以防无限循环`。`turn.rs`移除`MAX_TOOL_ITERATIONS=24`、`hit_tool_iteration_limit`、计数`sub_step`与暂停文案注入，外层改为无固定轮数的`loop`。自然结束条件不变：模型无工具调用、`commit_step`/handover产生`conclude_now`、流失败/请求错误、用户取消；运行中仍可随时停止，显式审批仍只逐次（用户已批准的连续调用不被轮数统计暂停）。
 - 保留上下文窗口自动压缩（每模型调用前检查）、单工具超时/取消与视觉自检次数预算；不把本修改解释为沙箱或无界单次工具时长。旧AGENTS“24轮须提示”/README历史条目已明确被§87.15覆盖。新增`tests/unboundedToolLoop.test.mts`断言硬上限常量/计数/文案移除且取消、无tool_calls、conclude、stream_failed四类自然退出保留。最终前端**101/101**、tsc通过；`cargo test -p kernel-runtime --locked`54 passed rlib库（另有0 test二进制），0 warning。
@@ -109,20 +114,20 @@
 - `tests/followupBranches.test.mts`新增纯策略回归：主线Step隐藏、teaching-task Step隐藏、真正Step追问显示、teaching-task非Step保持普通课堂；连同归属硬隔离测试，最终前端**101/101**、tsc通过。本轮改造初版误判为“已选分支复制了旧消息”，经截图状态复核纠偏；上一轮id过滤和本轮课堂门控缺一不可。
 
 ### 87.12 最终六平台产物、安装与验证
-版本 **2.1.0-beta.1** / Android versionCode **2100100**；统一SHA-256清单`release/SHA256SUMS-2.1.0-beta.1.txt`（UTF-8无BOM、LF、六行lowercase）。以下为**含87.15移除24轮工具硬停**的最终重打包值（2026-12-20 22:11–22:16）。
+版本 **2.1.0-beta.1** / Android versionCode **2100100**；统一SHA-256清单`release/SHA256SUMS-2.1.0-beta.1.txt`（UTF-8无BOM、LF、六行lowercase）。以下为**含87.16 MathBoard严格几何校验**的最终重打包值（2026-12-20 22:45–22:53）。
 
 | 平台 | 最终包 | 字节 | SHA-256 |
 |---|---|---:|---|
-| Windows x64 portable | 鲸鲸大学堂_2.1.0-beta.1_x64_portable.zip | 14532942 | 1dddd5909dbd3535cb47a31cfc9c920dd539e97b55e554f57ff2832d8e0e0ee4 |
-| Windows ARM64 portable | 鲸鲸大学堂_2.1.0-beta.1_arm64_portable.zip | 13980770 | acb6e54269494d76f81925536e6178a0ab5cd6e0d4dcdb48bd27b9caf9b4020f |
-| Linux x64 DEB | JingjingAcademy_2.1.0-beta.1_amd64.deb | 16352170 | e4ef3707489ceeec1aff0a4f65aec952afb951939a5955f10b442dd30d9e8c6a |
-| Linux x64 RPM | JingjingAcademy-2.1.0-beta.1-1.x86_64.rpm | 16358122 | 2c9ba1a85fa3409d8fbab6abca7ff86bfcba76f21d0ca5516bfac19032635580 |
-| Linux ARM64 DEB | JingjingAcademy_2.1.0-beta.1_arm64.deb | 15992572 | acbcddc97d9c132e1dfb9e56397abd239b456ad498e8adcdd154991bff10c1b0 |
-| Android ARM64 APK | 鲸鲸大学堂_2.1.0-beta.1_arm64.apk | 56450466 | f93ae4a1f8563d68ba747085f59457f291212f9f70c89308b403f10697ccebef |
+| Windows x64 portable | 鲸鲸大学堂_2.1.0-beta.1_x64_portable.zip | 14553299 | ca4a3a0b385646f8a69e6ee71abc700fcecdb84c0ee9c7d5e3ed6978245249fa |
+| Windows ARM64 portable | 鲸鲸大学堂_2.1.0-beta.1_arm64_portable.zip | 14002020 | d56bfb991ff07b266a16e5751f168db3e19863a6fc9a053fd0b1d0132d260b27 |
+| Linux x64 DEB | JingjingAcademy_2.1.0-beta.1_amd64.deb | 16374982 | d5086c32a17245faeb6080b6a44050e120ac55af5e82627151f1a1814575848c |
+| Linux x64 RPM | JingjingAcademy-2.1.0-beta.1-1.x86_64.rpm | 16381261 | 9c1e14ea534329729a64053a541edd5179309ea63ac603c5c06c23c71f37c336 |
+| Linux ARM64 DEB | JingjingAcademy_2.1.0-beta.1_arm64.deb | 16012636 | f3b4461b2ecad99700f2417e418cfb4d8bb822613c72a105823715105faeebf6 |
+| Android ARM64 APK | 鲸鲸大学堂_2.1.0-beta.1_arm64.apk | 56516098 | 1c3899a8831c3b35319dabc2d18d84d3835135fd1708146aa571e8a88b814ba1 |
 
-- 六项均由最终源码重新构建。Windows两ZIP经`testzip` CRC、PE machine检查，x64 exe内嵌新`expiresAtMs`协议且不含已移除的24轮暂停文案；Linux三包经`dpkg-deb -f`/`rpm -qp`核对2.1.0-beta.1与amd64/arm64/x86_64；Android APK CRC 697条通过、`apksigner verify --print-certs`通过，release证书SHA-256 `09609720be96ff6a3a994dc6a7e5c3978d322f3dd293a635feeddd00c1828c75`，`aapt2 dump badging`确认versionName=2.1.0-beta.1/versionCode=2100100。六项最终哈希均重新逐字节计算并通过清单校验。
-- **最终安装**：Pad407a2949 `adb install -r` Success保留数据；force-stop后重启PID12281存活，versionName=2.1.0-beta.1/versionCode=2100100。最终APK含课堂门控、超时审批自动收起与无固定轮数工具链。Windows/Linux未实机安装。未在Pad人工构造超过24轮的模型工具调用或实际空等120秒，分别由取消/自然退出静态回归、截止边界/契约测试和实装验证。
-- 验证汇总：`pnpm exec tsc --noEmit`通过；最终`pnpm test` **101/101 pass**；Rust `cargo test -p kernel-runtime --locked`54 passed，`cargo check --workspace --locked --tests`0 warning，完整`cargo test --workspace --locked` **212 passed / 0 failed / 2 ignored**，0 warning。最终crate-type还原`["rlib"]`。
+- 六项均由最终源码重新构建。Windows两ZIP经`testzip` CRC、PE machine检查，x64 exe确认内嵌`INVALID_MATHBOARD_OBJECT`与扩展几何schema；Linux三包经`dpkg-deb -f`/`rpm -qp`核对2.1.0-beta.1与amd64/arm64/x86_64；Android APK CRC全部通过、`apksigner verify --print-certs`通过，release证书SHA-256 `09609720be96ff6a3a994dc6a7e5c3978d322f3dd293a635feeddd00c1828c75`，`aapt2 dump badging`确认versionName=2.1.0-beta.1/versionCode=2100100。六项最终哈希均重新逐字节计算并通过清单校验。
+- **最终安装**：Pad407a2949 `adb install -r` Success保留数据；force-stop后重启PID22463存活，versionName=2.1.0-beta.1/versionCode=2100100。最终APK含MathBoard严格校验、课堂门控、超时审批自动收起与无固定轮数工具链。Windows/Linux未实机安装。原`br-26c71e03`残缺快照未人工改写；需重跑该Step作图，后端回归用导出的真实残缺payload证明下次会拒绝并给出缺字段，完整几何调用正常写入。
+- 验证汇总：`pnpm exec tsc --noEmit`通过；`pnpm test` **101/101 pass**；`cargo test -p kernel-tools --locked` **75 passed**；完整`cargo test --workspace --locked` **213 passed / 0 failed / 2 ignored**（联网Edge TTS忽略），0 warning。最终crate-type还原`["rlib"]`。
 
 ## 86. 2.1.0-alpha.5：最终Step自动朗读与pending收尾（2026-12-20）
 

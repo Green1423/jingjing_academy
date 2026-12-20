@@ -1,3 +1,5 @@
+#![recursion_limit = "512"]
+
 mod args;
 mod approval;
 mod dispatch_ask_user;

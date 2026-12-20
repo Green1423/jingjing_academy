@@ -68,7 +68,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "mathboard_upsert".into(),
-                description: "仅编辑当前 2D 数学画板的语义内容：新增或按 id 整对象替换 objects（最多200项），整对象已有 id 必须给完整字段（含原 kind 与几何），replace:true 才整体替换数组。改已有对象颜色可直接传 {id,color} 的单字段样式补丁，其他字段原样保留；color 取 primary（蓝）/secondary（橙）/tertiary（黄）/error（红/警示）/muted（灰），null 清除恢复默认。不要传 red/#hex，这些会被拒绝。必须先处于当前 MathStep 讲解舞台；尚未进入时先 open_teaching_stage(stage=\"math\") 唤起讲解再编辑。每步只改1~2个对象：改完先 stage_point_and_say 再 commit_step，写入前先 mathboard_read。各 kind 字段（引用其他对象写 id）：point 用 x,y 自由坐标（数字/表达式，如 \"a+1\"），或 construct：midpoint{a,b}、intersection{a,b,index?}、perpendicularFoot{point,line}、circumcenter{a,b,c}；segment/line/ray/vector 用 from,to，line 还用 construct：parallel{through,line}、perpendicular{through,line}、perpendicularBisector{a,b}、angleBisector{from,vertex,to}；circle 用 center 与 through 或 radius；polygon 用 vertices[]；function 用 expr 与可选 xMin,xMax；slider 用 name、min,max,step,value 与可选 x,y；angle 用 from,vertex,to；measure 用 metric（distance|slope|area|angle）。通用可选 id,kind(必填)、label,labelOffset,color,hidden、dashed,strokeWidth,showValue,fillOpacity。viewport、相机、选区与主题不属于 AI 写入字段，传 viewport 会被拒绝。".into(),
+                description: "仅编辑当前 2D 数学画板的语义内容：新增或按 id 整对象替换 objects（最多200项）。**每项必须是完整几何对象，不是只改样式**：已有 id 也要重传该 kind 的全部几何；唯一例外是 {id,color} 单字段颜色补丁。缺坐标/引用/半径会被后端以 INVALID_MATHBOARD_OBJECT 拒绝（整批不写入），不会假成功。各 kind 必填：point=x,y（有限数字或表达式如 \"a+1\"）或 construct{type,a,b,...}；segment/ray/vector=from,to；line=from,to 或 construct{type,through,line,...}；circle=center 且 radius 或 through（center/through 都填已有点的 id）；polygon=vertices（至少3个点id）；function=expr；slider=name,min,max,step,value；angle=from,vertex,to；measure=metric（distance/slope 用 a,b；area 用 polygon；angle 用 a,vertex,b）。construct.type：point 用 midpoint/intersection/perpendicularFoot/circumcenter；line 用 parallel/perpendicular/perpendicularBisector/angleBisector。引用必须指向已存在或同批新增对象。replace:true 才整体替换数组（空数组清空）。color 取 primary蓝/secondary橙/tertiary黄/error红/muted灰，null清除；不要 red/#hex。先 open_teaching_stage(stage=\"math\")，写入前先 mathboard_read（读回的对象可原样修改后整对象传回）。未改动的旧残缺对象可 mathboard_remove 后重建。viewport/相机/选区/主题不可写，会被拒绝。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
@@ -79,7 +79,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
                             "items": {
                                 "type": "object",
                                 "properties": {
-                                    "id": { "type": "string" },
+                                    "id": { "type": "string", "description": "非空且唯一的对象 id。" },
                                     "kind": { "type": "string", "enum": ["point", "segment", "line", "ray", "vector", "circle", "polygon", "function", "slider", "angle", "measure"], "description": "对象类型。新增或整对象更新必填；已有对象仅改 color 可省略（{id,color} 颜色补丁）。" },
                                     "label": { "type": "string" },
                                     "color": { "type": "string", "enum": ["primary", "secondary", "tertiary", "error", "muted"], "description": "对象语义色：primary蓝、secondary橙、tertiary黄、error红/警示、muted灰；null可清除恢复默认。" },
@@ -87,9 +87,47 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
                                     "dashed": { "type": "boolean" },
                                     "strokeWidth": { "type": "number" },
                                     "showValue": { "type": "boolean" },
-                                    "fillOpacity": { "type": "number" }
+                                    "fillOpacity": { "type": "number" },
+                                    "labelOffset": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
+                                    "x": { "anyOf": [{ "type": "number" }, { "type": "string" }], "description": "point 必填：自由点横坐标（数字或表达式）；slider 可选：手柄横坐标数字。" },
+                                    "y": { "anyOf": [{ "type": "number" }, { "type": "string" }], "description": "point 必填：自由点纵坐标（数字或表达式）；slider 可选：手柄纵坐标数字。" },
+                                    "from": { "type": "string", "description": "segment/ray/vector/line/angle 必填：起点的对象 id。" },
+                                    "to": { "type": "string", "description": "segment/ray/vector/line/angle 必填：终点或角的另一边的点 id。" },
+                                    "center": { "type": "string", "description": "circle 必填：圆心的点 id。" },
+                                    "through": { "type": "string", "description": "circle：圆上一点的 id；与 radius 二选一。" },
+                                    "radius": { "anyOf": [{ "type": "number" }, { "type": "string" }], "description": "circle：半径数字或表达式；与 through 二选一。" },
+                                    "vertices": { "type": "array", "items": { "type": "string" }, "minItems": 3, "description": "polygon 必填：至少3个顶点的对象 id，按环绕顺序。" },
+                                    "expr": { "type": "string", "description": "function 必填：y = f(x) 的右侧表达式，如 \"x^2-1\"。" },
+                                    "xMin": { "anyOf": [{ "type": "number" }, { "type": "string" }], "description": "function 可选绘图区左界。" },
+                                    "xMax": { "anyOf": [{ "type": "number" }, { "type": "string" }], "description": "function 可选绘图区右界。" },
+                                    "name": { "type": "string", "description": "slider 必填：表达式里引用的变量名（字母/下划线开头，不能是 x、y、sin 等保留名）；同一画板不可重名。" },
+                                    "min": { "type": "number", "description": "slider 必填最小值。" },
+                                    "max": { "type": "number", "description": "slider 必填最大值，须大于 min。" },
+                                    "step": { "type": "number", "description": "slider 必填正步长。" },
+                                    "value": { "type": "number", "description": "slider 必填当前值，须在 min..max。" },
+                                    "vertex": { "type": "string", "description": "angle：角的顶点 id；measure(angle)：顶点 id。" },
+                                    "metric": { "type": "string", "enum": ["distance", "slope", "area", "angle"], "description": "measure 必填；按 metric 同时提供相应引用。" },
+                                    "a": { "type": "string", "description": "measure/construct 的引用对象 id。" },
+                                    "b": { "type": "string", "description": "measure/construct 的引用对象 id。" },
+                                    "c": { "type": "string", "description": "circumcenter 的第三个点 id。" },
+                                    "polygon": { "type": "string", "description": "measure(metric=area) 必填：被测量的 polygon id。" },
+                                    "fixed": { "type": "boolean", "description": "point 可选：固定坐标。" },
+                                    "helper": { "type": "boolean", "description": "point 可选：内部辅助点。" },
+                                    "construct": {
+                                        "type": "object",
+                                        "description": "point 的派生构造，或 line 的平行/垂直等构造。对象必须用 type 指定且给齐引用。",
+                                        "properties": {
+                                            "type": { "type": "string", "enum": ["midpoint", "intersection", "perpendicularFoot", "circumcenter", "parallel", "perpendicular", "perpendicularBisector", "angleBisector"] },
+                                            "a": { "type": "string" }, "b": { "type": "string" }, "c": { "type": "string" },
+                                            "point": { "type": "string" }, "line": { "type": "string" },
+                                            "through": { "type": "string" }, "vertex": { "type": "string" },
+                                            "from": { "type": "string" }, "to": { "type": "string" },
+                                            "index": { "type": "number" }
+                                        },
+                                        "required": ["type"]
+                                    }
                                 },
-                                "required": ["id"]
+                                "required": ["id", "kind"]
                             }
                         },
                         "replace": { "type": "boolean", "default": false, "description": "true 时用本次 objects 整体替换 objects 数组（可传空数组清空）；false/省略为按 id 增量 upsert。" },
