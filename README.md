@@ -1,6 +1,12 @@
-# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.24
+# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.25
 
 AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel + Material Design 3。支持笔记本/资料精读、自由画布、思维导图、数学画板（2D JSXGraph + 3D SVG）、Slide 分镜、闪卡、Step 单步讲解与小鲸鱼助教语音。
+
+## 2.1.0-beta.25：审计第二十三轮——录音优先走AudioWorklet采集，保留ScriptProcessor降级（2026-12-21）
+
+- **主线程ScriptProcessor降级为回退**：startWavRecording优先用Blob模块注册`jingjing-pcm-capture` AudioWorkletProcessor，按1024采样批量经port消息送到主线程并输出静音；音频图输出每样本0以继续采集。若audioWorklet缺失、module load/构造被CSP/安全上下文拒绝，则回退原ScriptProcessor(4096,1,1)路径。
+- **清理**：成功加载后撤销worklet Blob URL；失败构造释放已建节点/source/轨道/context；正常cleanup同时清port.onmessage、断开worklet与legacy节点，保留stop幂等与瞬时短录音门控。捕获的是分批量，不宣称零拷贝或移除全部主线程消息。
+- **验证与交付**：前端**131/131**、tsc/build通过；Rust全工作区**224 passed / 0 failed / 2 ignored**、0 warning（本轮Rust未改，沿用beta.10全量复验）。Android beta.25最终APK（56,526,798字节，versionCode2102500）SHA-256 `29238bb93ed22d69f16036595e922d0b76c90b1eb6e8811bc740bf9c2799ce58` 已覆盖安装Pad407a2949（PID13346，保留数据），签名与CRC通过。生产包重开§8.3 3D Step正常（`.tmp/beta25-pad-3d-step.png`）；随后退出讲解、开对话抽屉、点麦克风并授予“使用时允许”，界面进入“正在聆听语音…”并保持PID13346，数秒后停止回到输入框并出现“重试：重新转写语音”底部提示（`.tmp/beta25-pad-mic-recording.png`、`.tmp/beta25-pad-mic-stopped.png`），说明录音可启动/停止且未触发短录音门控；未插桩无法证明走的是AudioWorklet而非回退，也未得到转写成功或人体语音内容验收。停止后关闭抽屉并重新进入Step，`.tmp/beta25-pad-after-recording.png`仍显示3D球面/公式标签/鲸鱼与“指重点”，可继续讲解（底部仍有转写重试提示）。其余音频未完成项仍保留。详见[HANDOVER §111](./HANDOVER.md)。
 
 ## 2.1.0-beta.24：审计第二十二轮——紧凑base64不再整段replace复制；清理可再生主机debug缓存（2026-12-21）
 

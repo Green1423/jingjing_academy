@@ -1,6 +1,6 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：**2.1.0-beta.24**（Android versionCode 2102400；最新 §110：审计第二十二轮紧凑base64跳过整串replace；§109：3D滚轮rAF合并预览）
+> 当前版本：**2.1.0-beta.25**（Android versionCode 2102500；最新 §111：审计第二十三轮AudioWorklet优先采集/保留ScriptProcessor回退；§110：紧凑base64跳过整串replace）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
@@ -42,6 +42,16 @@
 
 - 产物核验：Windows x64/ARM64 `鲸鲸大学堂.exe` ProductVersion 均 `2.0.0-rc2`，Python `zipfile.testzip()` 通过；Linux amd64/arm64 DEB `dpkg-deb -f` Version/Architecture 正确，RPM `Version: 2.0.0~rc2`；Android `aapt2` `versionName=2.0.0-rc2` / `versionCode=2002002` / arm64-v8a，最终 APK 的 `.so` 含 DoH 回退实现。最终无调试 rc2 APK 已覆盖安装 Pad 407a2949 并冷启动，MainActivity 源码 `WebView/Debugging` 命中 0，WebView 调试 socket=0，Gboard 默认。真实音频播放测试在同源码临时调试包上进行，随后重新安装最终无调试包；最终包未重复人工点击播放（同一 .so 实现已实测）。Windows/Linux 仅构建+元数据/完整性校验，未实机启动。人工听审未做，只验证了真实合成音频被连续播放与时长/位置/缓存变化。
 
+
+## 111. 2.1.0-beta.25：审计第二十三轮（2026-12-21）
+- **Item25主线程脚本节拍子项**：audio.startWavRecording优先addModule Blob的JingjingPcmCapture AudioWorklet，每1024 samples转transfer Float32Array经port.onmessage回主线程；成功后revoke module URL，图构造失败清理nodes/tracks/context；不支持或加载失败则回退createScriptProcessor(4096,1,1)。cleanup清两边onmessage/disconnect。静态回归test131/tsc通过。
+- **未完成**：需真实Pad录音测试确认Worklet路径或CSP回退，未测不宣称成功；atob逐字节复制等仍存在，goal active。最终/Pad/APK见§111.1。
+
+### 111.1 beta.25 Android实装、录音与鲸鱼回归
+- `release/鲸鲸大学堂_2.1.0-beta.25_arm64.apk`：56,526,798字节，SHA-256 `29238bb93ed22d69f16036595e922d0b76c90b1eb6e8811bc740bf9c2799ce58`，apksigner、ZIP CRC通过；覆盖安装407a2949成功，versionName2.1.0-beta.25/versionCode2102500，PID13346保留数据。
+- 生产包重开§8.3 3D Step：`.tmp/beta25-pad-3d-step.png`球面/公式标签/鲸鱼与“指重点”正常。
+- 真机录音：退出讲解→开对话抽屉（`.tmp/beta25-pad-drawer.png`）→点麦克风→系统弹授权→允许“使用时允许”→约4秒后`.tmp/beta25-pad-mic-recording.png`可见“正在聆听语音…”，PID13346→停止后等10秒`.tmp/beta25-pad-mic-stopped.png`回到输入框，底部出现“重试：重新转写语音”，同时PID13346仍在。说明用户可实际启动/停止录音并拿到可解码WAV进入转写流程；没有出现beta.14短录音门控错误，也没有崩溃。日志无捕获到AudioWorklet异常（未加路径插桩），无法确认实际选中worklet还是legacy回退；ASR未得出文本（有重试提示），不宣称成功转写或降级分支已被真机覆盖。停止后关闭抽屉→重新进入Step，`.tmp/beta25-pad-after-recording.png`显示3D球面/公式标签/鲸鱼及“指重点”，底部仍留转写重试条，说明录音释放后界面可继续使用。
+- 自动测试：前端131/131、tsc/build通过；本轮Rust业务未改，沿用beta.10全工作区224 passed /0 failed /2 ignored、0 warning。其余五平台未重打；Item25仍partial，goal active。
 
 ## 110. 2.1.0-beta.24：审计第二十二轮（2026-12-21）
 - **Item25音频分配子项**：base64ToBytes的compact仅在/\s/.test(base64)为真时replace，否则用原串atob。静态回归test130/tsc通过；未做真实音频音质/内存峰值测验。ScriptProcessor、atob二进制字符串+逐字节填充仍保留。

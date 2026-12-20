@@ -5,6 +5,18 @@ import { normalizeScalarNotation } from '../src/utils/mathboard/scalarExpr.ts';
 
 const read = (relative: string) => fs.readFileSync(new URL(`../${relative}`, import.meta.url), 'utf8');
 
+test('audit round 23: WAV capture prefers an AudioWorklet and keeps an explicit legacy fallback with cleanup', () => {
+  const audio = read('src/utils/audio.ts');
+  assert.match(audio, /if \(audioCtx\.audioWorklet && typeof AudioWorkletNode !== 'undefined'\)/);
+  assert.match(audio, /registerProcessor\('jingjing-pcm-capture', JingjingPcmCapture\)/);
+  assert.match(audio, /new AudioWorkletNode\(audioCtx, 'jingjing-pcm-capture'/);
+  assert.match(audio, /if \(!workletNode\) processor = audioCtx\.createScriptProcessor\(4096, 1, 1\)/);
+  assert.match(audio, /workletNode\.port\.onmessage = \(ev: MessageEvent\)/);
+  assert.match(audio, /workletNode\.port\.onmessage = null;\r?\n\s+try \{ workletNode\.disconnect\(\); \}/);
+  assert.match(audio, /processor\.onaudioprocess = null;\r?\n\s+try \{ processor\.disconnect\(\); \}/);
+  assert.match(audio, /if \(workletUrl\) URL\.revokeObjectURL\(workletUrl\);\r?\n\s+const chunks/);
+});
+
 test('audit round 22: compact cached base64 is decoded without replacing the whole clip string', () => {
   const audio = read('src/utils/audio.ts');
   assert.match(audio, /const compact = \/\\s\/\.test\(base64\) \? base64\.replace\(\/\\s\+\/g, ''\) : base64;/);
