@@ -476,7 +476,7 @@
         assert_eq!(std::fs::read(voice_dir.join("streamed-key.bin")).unwrap(), clip_bytes);
         assert_eq!(std::fs::read_to_string(voice_dir.join("streamed-key.mime")).unwrap(), "audio/x-custom-test");
         let speech = SpeechService::new(Arc::new(CredentialManager::new(root.join("auth"))), root.join("appdata"));
-        assert_eq!(speech.restore_bundled_tts_cache(&voice_dir, &imported.id), 1);
+        assert_eq!(speech.restore_bundled_tts_cache(&voice_dir, &imported.id).unwrap(), 1);
         assert_eq!(std::fs::read_to_string(root.join("appdata/cache/speech/tts/streamed-key.mime")).unwrap(), "audio/x-custom-test");
         let restored = speech.cached_tts_files_for_notebook(&imported.id).await;
         assert_eq!(restored.len(), 1);

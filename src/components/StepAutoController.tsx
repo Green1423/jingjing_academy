@@ -21,6 +21,7 @@ import {
   isStepCompletedNow,
 } from '@/utils/stepFlow';
 import { isStepBranchSession } from '@/utils/sessionBranches';
+import { mainlineHasThreeTierBranches } from '@/utils/mainlineBranchPolicy';
 
 /**
  * Headless controller that powers:
@@ -534,6 +535,7 @@ export const StepAutoController: React.FC = () => {
       live.handoverActive ||
       live.pendingQuestion ||
       live.pendingApproval ||
+      mainlineHasThreeTierBranches(live.doc, activeSessionId) ||
       isStepBranchSession(live.doc.sessions?.find((s) => s.id === live.activeSessionId)) ||
       !live.stepMode
     ) {

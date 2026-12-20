@@ -32,7 +32,7 @@ test('only file payload changes trip the mainline guard; delegation metadata cha
 test('startup, store, editor, auto-advance and Rust dispatch enforce the same mainline fence', () => {
   const root = new URL('../', import.meta.url);
   const tools = fs.readFileSync(new URL('src-tauri/crates/kernel-tools/src/lib.rs', root), 'utf8');
-  for (const name of ['open_teaching_stage', 'study_file_create', 'markdown_note_upsert', 'canvas_upsert_card', 'mathboard_upsert', 'mindmap_upsert_node', 'slide_upsert_block', 'flashcard_upsert_card', 'commit_step']) {
+  for (const name of ['open_teaching_stage', 'study_file_create', 'study_file_select', 'markdown_note_upsert', 'canvas_upsert_card', 'mathboard_upsert', 'mindmap_upsert_node', 'slide_upsert_block', 'flashcard_upsert_card', 'commit_step']) {
     assert.ok(tools.includes(`"${name}"`), `Rust fence lists ${name}`);
   }
   assert.match(tools, /MAINLINE_THREE_TIER_READ_ONLY/);
@@ -43,4 +43,22 @@ test('startup, store, editor, auto-advance and Rust dispatch enforce the same ma
   assert.ok((steps.match(/mainlineHasThreeTierBranches\(/g) ?? []).length >= 3, 'enter + both auto modes guarded');
   const notes = fs.readFileSync(new URL('src/components/NoteEditorView.tsx', root), 'utf8');
   assert.ok((notes.match(/readOnly=\{mainlineLocked\}/g) ?? []).length >= 2, 'note body and name are read-only');
+  assert.match(notes, /if \(mainlineLocked\)[\s\S]{0,100}window\.confirm/);
+  assert.match(notes, /disabled=\{mainlineLocked\}/);
+  assert.ok((steps.match(/mainlineHasThreeTierBranches\(/g) ?? []).length >= 5, 'move/delete also reject before optimistic UI updates');
+  const math = fs.readFileSync(new URL('src/store/actions/mathboardActions.ts', root), 'utf8');
+  assert.match(math, /updateMathBoardViewport[\s\S]{0,350}mainlineHasThreeTierBranches/);
+  assert.ok((math.match(/mainlineHasThreeTierBranches\(/g) ?? []).length >= 3);
+  const controller = fs.readFileSync(new URL('src/components/StepAutoController.tsx', root), 'utf8');
+  assert.match(controller, /live\.pendingApproval \|\|[\s\S]{0,100}mainlineHasThreeTierBranches\(live\.doc, activeSessionId\)/);
+  const turn = fs.readFileSync(new URL('src-tauri/crates/kernel-runtime/src/turn.rs', root), 'utf8');
+  assert.match(turn, /let mainline_locked = !origin_is_branch[\s\S]{0,200}mainline_three_tier_file_lock/);
+  assert.match(turn, /if mainline_locked \{\s*mode_tools\.retain/);
+  assert.match(turn, /!mainline_locked && session_state\.last_injected_mode_skill/);
+  const prefetch = fs.readFileSync(new URL('src-tauri/crates/kernel-runtime/src/prefetch.rs', root), 'utf8');
+  assert.doesNotMatch(prefetch, /branchKind"\).*== Some\("teaching-task"\)[\s\S]{0,80}return false;\s*\}\s*state\.get\("branchParentSessionId/);
+  assert.match(prefetch, /origin_is_branch: shadow_origin_is_branch/);
+  assert.match(prefetch, /is_teaching_branch: shadow_is_teaching_branch/);
+  const pin = fs.readFileSync(new URL('src-tauri/crates/kernel-runtime/src/pin.rs', root), 'utf8');
+  assert.ok((pin.match(/mainline_three_tier_file_lock\(/g) ?? []).length >= 4, 'pin guards before model and before both writes');
 });

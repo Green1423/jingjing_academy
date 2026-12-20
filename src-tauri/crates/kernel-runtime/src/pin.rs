@@ -32,6 +32,22 @@ impl AcademyRuntime {
             )
         };
         let pin_turn_key = session_turn_key(&origin_nb_id, origin_sid.as_deref());
+        // Pins are part of a protected three-tier mainline's file payload. Check
+        // before spending an LLM call and again under the write lock below (the
+        // branch tree can change while the model is streaming).
+        {
+            let doc = self.document.read().await;
+            let locked = if doc.id == origin_nb_id {
+                kernel_tools::mainline_three_tier_file_lock(&doc, origin_sid.as_deref())
+            } else {
+                self.vault.load_notebook(&origin_nb_id)
+                    .map(|disk| kernel_tools::mainline_three_tier_file_lock(&disk, origin_sid.as_deref()))
+                    .unwrap_or(false)
+            };
+            if locked {
+                return Err("MAINLINE_THREE_TIER_READ_ONLY: 主线现为只读协调层，不能写入 Pin 快答；请进入对应教学支线或 Step 追问分支。".into());
+            }
+        }
 
         let sys = Message::system(
             "你是「鲸鲸大学堂」的画布框选快答助手。用户刚刚在学习画布上框选了一块区域向你提问。请直接给出精准、简明、带 LaTeX 公式的中文解答（150字以内，适合折叠在画布小标签里阅读）。第一行请用 `# 短标题`（不超过14字）概括回答主题，空一行后写正文。",
@@ -127,6 +143,9 @@ impl AcademyRuntime {
         let updated_doc = {
             let mut doc = self.document.write().await;
             if doc.id == origin_nb_id {
+                if kernel_tools::mainline_three_tier_file_lock(&doc, origin_sid.as_deref()) {
+                    return Err("MAINLINE_THREE_TIER_READ_ONLY: 主线在回答期间变为三层只读协调层，本次 Pin 未写入。".into());
+                }
                 apply_pin(&mut doc);
                 let snap = doc.clone();
                 drop(doc);
@@ -135,6 +154,9 @@ impl AcademyRuntime {
             } else {
                 drop(doc);
                 if let Ok(mut disk_doc) = self.vault.load_notebook(&origin_nb_id) {
+                    if kernel_tools::mainline_three_tier_file_lock(&disk_doc, origin_sid.as_deref()) {
+                        return Err("MAINLINE_THREE_TIER_READ_ONLY: 主线为只读协调层，本次 Pin 未写入。".into());
+                    }
                     apply_pin(&mut disk_doc);
                     self.persist_vault_background(disk_doc.clone(), "pin-disk").await;
                     disk_doc

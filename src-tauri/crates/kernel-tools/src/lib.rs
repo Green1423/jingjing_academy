@@ -610,10 +610,10 @@ pub fn mainline_three_tier_file_lock(doc: &kernel_vault::CanvasDocument, session
     })
 }
 
-fn mainline_file_or_step_tool(name: &str) -> bool {
+pub fn mainline_file_or_step_tool(name: &str) -> bool {
     matches!(
         name,
-        "open_teaching_stage" | "study_file_create" | "markdown_note_upsert"
+        "open_teaching_stage" | "study_file_create" | "study_file_select" | "markdown_note_upsert"
             | "canvas_upsert_card" | "canvas_insert_math_image" | "canvas_connect"
             | "mathboard_upsert" | "mathboard_remove" | "mathboard_create_file"
             | "mathboard_set_dimension" | "mathboard3d_upsert" | "mathboard3d_remove"

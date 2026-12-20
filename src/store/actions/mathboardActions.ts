@@ -16,6 +16,7 @@ import {
 import { sanitizeFileBaseName } from '@/utils/fileName';
 import { collectSessionMathFiles } from '@/utils/sessionMathImages';
 import { markdownMathBoardReference } from '@/utils/markdownLink';
+import { MAINLINE_THREE_TIER_LOCK_MESSAGE, mainlineHasThreeTierBranches } from '@/utils/mainlineBranchPolicy';
 import { createEmptySessionStageData, syncWorkingStageIntoSession } from '../documentHelpers';
 import type { AcademyStore } from '../types';
 import type { StoreActionContext } from '../actionContext';
@@ -124,6 +125,9 @@ export const createMathBoardActions = ({ set, get }: StoreActionContext): Pick<
 
   updateMathBoardViewport: (viewport) => {
     const state = get();
+    // Camera/view updates are still part of the protected working document.
+    // Never bypass mutateDocument's three-tier lock with a direct save.
+    if (mainlineHasThreeTierBranches(state.doc, state.activeSessionId)) return;
     const board = state.doc.mathBoard;
     if (!board) return;
     const normalized = normalizeMathBoard({ ...board, viewport }, state.doc.title);
@@ -138,6 +142,13 @@ export const createMathBoardActions = ({ set, get }: StoreActionContext): Pick<
   },
 
   insertMathBoardIntoCurrentSession: (target, spec) => {
+    {
+      const state = get();
+      if (mainlineHasThreeTierBranches(state.doc, state.activeSessionId)) {
+        state.showToast(MAINLINE_THREE_TIER_LOCK_MESSAGE);
+        return;
+      }
+    }
     if (target === 'canvas') {
       const state = get();
       const session = (state.doc.sessions ?? []).find((item) => item.id === state.activeSessionId);
@@ -217,6 +228,10 @@ export const createMathBoardActions = ({ set, get }: StoreActionContext): Pick<
 
   insertMathBoardReferenceIntoCurrentSession: (fileName) => {
     const state = get();
+    if (mainlineHasThreeTierBranches(state.doc, state.activeSessionId)) {
+      state.showToast(MAINLINE_THREE_TIER_LOCK_MESSAGE);
+      return;
+    }
     const file = collectSessionMathFiles(state.doc, state.activeSessionId).find(
       (item) => item.fileName === fileName,
     );

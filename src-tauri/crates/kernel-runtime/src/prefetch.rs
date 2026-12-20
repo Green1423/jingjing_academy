@@ -52,14 +52,11 @@ pub(crate) struct PrefetchInflight {
     pub(crate) done: tokio::sync::watch::Receiver<bool>,
 }
 
-/// Backend guard: a Step follow-up is never a speculation target, regardless
-/// of which stale or injected frontend state requested it. A delegated
-/// teaching-task is its own classroom and may prefetch its next Step.
+/// Backend guard: no branch is a speculation target. In particular a delegated
+/// teaching-task must keep its one-Step-per-turn finality and can only advance
+/// after an explicit learner Next, never through shadow prefetch.
 fn view_is_followup_branch(view: Option<&serde_json::Value>) -> bool {
     let Some(state) = view else { return false };
-    if state.get("branchKind").and_then(|kind| kind.as_str()) == Some("teaching-task") {
-        return false;
-    }
     state.get("branchParentSessionId")
         .and_then(|parent| parent.as_str())
         .is_some_and(|parent| !parent.is_empty())
@@ -75,7 +72,7 @@ mod tests {
         use serde_json::json;
         assert!(view_is_followup_branch(Some(&json!({ "branchParentSessionId": "main-1" }))));
         assert!(view_is_followup_branch(Some(&json!({ "branchKind": "step-followup", "branchParentSessionId": "main-1" }))));
-        assert!(!view_is_followup_branch(Some(&json!({ "branchKind": "teaching-task", "branchParentSessionId": "main-1" }))));
+        assert!(view_is_followup_branch(Some(&json!({ "branchKind": "teaching-task", "branchParentSessionId": "main-1" }))));
         assert!(!view_is_followup_branch(Some(&json!({ "branchParentSessionId": "" }))));
         assert!(!view_is_followup_branch(Some(&json!({ "stepMode": true }))));
         assert!(!view_is_followup_branch(None));
@@ -317,6 +314,11 @@ impl AcademyRuntime {
         *self.prefetch_inflight.write().await = Some(Arc::clone(&inflight));
         let base_epoch = self.history_epoch.load(Ordering::SeqCst);
         let base_telemetry = self.get_session_telemetry(&base_doc.id, base_doc.active_session_id.as_deref().unwrap_or("default")).await;
+        let shadow_view = base_doc.sessions.iter()
+            .find(|s| Some(s.id.as_str()) == base_doc.active_session_id.as_deref())
+            .and_then(|s| s.view_state.as_ref());
+        let shadow_origin_is_branch = shadow_view.and_then(|v| v.get("branchParentSessionId")).and_then(|v| v.as_str()).is_some_and(|p| !p.is_empty());
+        let shadow_is_teaching_branch = shadow_view.and_then(|v| v.get("branchKind")).and_then(|v| v.as_str()) == Some("teaching-task");
 
         let runtime = Arc::clone(self);
         tokio::spawn(async move {
@@ -353,8 +355,8 @@ impl AcademyRuntime {
                     new_mindmap_node_this_step: Arc::new(std::sync::Mutex::new(None)),
                     new_canvas_cards_this_step: Arc::new(std::sync::Mutex::new(Vec::new())),
                     prefetch: true,
-                    origin_is_branch: false,
-                    is_teaching_branch: false,
+                    origin_is_branch: shadow_origin_is_branch,
+                    is_teaching_branch: shadow_is_teaching_branch,
                     teaching_branches_this_turn: Arc::new(AtomicUsize::new(0)),
                     cancel: None,
                 };

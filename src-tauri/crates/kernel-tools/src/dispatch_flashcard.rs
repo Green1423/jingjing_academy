@@ -66,6 +66,11 @@ pub(super) async fn create_deck(
             cards.push(item);
         }
     }
+    if cards.is_empty() {
+        return Err(ToolError::InvalidArgs(
+            "`cards` 中没有任何同时包含非空 term 与 meaning 的有效词卡；未覆盖原卡组。".into(),
+        ));
+    }
     let mut review_plan = FlashcardReviewPlan::default();
     if let Some(rp) = args.get("reviewPlan").and_then(|v| v.as_object()) {
         if let Some(v) = rp.get("dailyNewLimit").and_then(|x| x.as_u64()) {
@@ -119,10 +124,17 @@ pub(super) async fn upsert_card(
         review_plan: FlashcardReviewPlan::default(),
     });
     let idx = deck.cards.len();
-    let item = parse_flashcard_item(args, idx)
+    let mut item = parse_flashcard_item(args, idx)
         .ok_or_else(|| ToolError::InvalidArgs("Missing `term` or `meaning`".into()))?;
     let term = item.term.clone();
     if let Some(existing) = deck.cards.iter_mut().find(|c| c.id == item.id) {
+        // Editing wording/illustration must not erase the learner's spaced
+        // repetition schedule, mastery, or next-review timestamp.
+        item.interval_days = existing.interval_days;
+        item.ease_factor = existing.ease_factor;
+        item.repetitions = existing.repetitions;
+        item.next_review_at = existing.next_review_at;
+        item.mastery = existing.mastery.clone();
         *existing = item;
     } else {
         deck.cards.push(item);

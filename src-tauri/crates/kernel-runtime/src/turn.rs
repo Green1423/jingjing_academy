@@ -16,17 +16,64 @@ use kernel_llm::types::*;
 use kernel_prompt::PromptAssembler;
 use kernel_skills::SkillRegistry;
 use kernel_tools::{
-    AskUserRequest, CommandApprovalRequest, StudyToolContext, StudyUiEffect, SwarmUpdateEvent,
-    ToolOutcome, ToolRole,
+    mainline_file_or_step_tool, mainline_three_tier_file_lock, AskUserRequest,
+    CommandApprovalRequest, StudyToolContext, StudyUiEffect, SwarmUpdateEvent, ToolOutcome,
+    ToolRole,
 };
 use kernel_vault::{SessionMessage, StageKind, TeachingMode};
 use std::collections::HashMap;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 use tokio::sync::{mpsc, RwLock};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
+
+/// Streak-based circuit breaker for the unbounded agent tool loop. Unlike the
+/// removed fixed 24-round cap, progress or even a different call resets these
+/// counters: long legitimate read/build/verify chains still run to natural
+/// completion. Only repeated error/no-progress streaks open the circuit.
+#[derive(Default)]
+pub(crate) struct ToolLoopBreaker {
+    last_signature: Option<u64>,
+    same_signature_rounds: usize,
+    consecutive_error_rounds: usize,
+    no_progress_staged_rounds: usize,
+}
+
+impl ToolLoopBreaker {
+    pub(crate) fn observe(
+        &mut self,
+        signature: u64,
+        all_errors: bool,
+        made_progress: bool,
+        staged_next_step: bool,
+    ) -> Option<&'static str> {
+        if self.last_signature == Some(signature) {
+            self.same_signature_rounds += 1;
+        } else {
+            self.last_signature = Some(signature);
+            self.same_signature_rounds = 1;
+        }
+        self.consecutive_error_rounds = if all_errors { self.consecutive_error_rounds + 1 } else { 0 };
+        if staged_next_step {
+            self.no_progress_staged_rounds = if made_progress { 0 } else { self.no_progress_staged_rounds + 1 };
+        } else {
+            self.no_progress_staged_rounds = 0;
+        }
+        if self.consecutive_error_rounds >= 6 {
+            Some("连续 6 轮工具调用全部报错，已熔断停止重试")
+        } else if self.same_signature_rounds >= 6 {
+            Some("连续 6 轮重复发送完全相同的工具及参数，已熔断避免死循环")
+        } else if staged_next_step && self.no_progress_staged_rounds >= 8 {
+            Some("下一步草稿连续 8 轮没有产生任何有效进展，已熔断并丢弃暂存草稿")
+        } else {
+            None
+        }
+    }
+}
 
 /// Follow-up branches may answer/edit locally with ordinary prompts, but an
 /// automatic next-Step/speculative generation request must never start a model
@@ -186,12 +233,18 @@ impl AcademyRuntime {
         // edits unless commit_step succeeds. A failed/partial draft must never
         // mutate the Step the learner is currently reading.
         let mut origin_turn_doc = doc_snapshot.clone();
+        // Three-tier mainlines coordinate read-only: never advertise tools that
+        // the authoritative dispatcher will reject, and do not inject editing
+        // skills that would keep tempting the model into a failure loop.
+        let mainline_locked = !origin_is_branch
+            && mainline_three_tier_file_lock(&doc_snapshot, origin_session_id.as_deref());
         let staged_next_step = require_step_commit && branch_parent_step.is_none();
         let mut staged_ui_effects: Vec<StudyUiEffect> = Vec::new();
         // Exam authoring/grading changes the notebook-wide shared bank, not the
         // next Step draft. Keep such effects live and persist their bank rows
         // even when a require_step_commit advancement fails to commit.
         let mut standalone_exam_bank_mutated = false;
+        let mut config_mode_changed_by_turn = false;
         let turn_doc = Arc::new(RwLock::new(doc_snapshot.clone()));
         // Clear previous step's stale bubble at the start of every new turn so Step N's
         // narration (especially the final step!) is never blocked or shadowed by Step N-1.
@@ -269,7 +322,7 @@ impl AcademyRuntime {
             // Proactive Mode-Aware Skill Injection: ONLY inject the active mode's single skill
             // (plus any explicitly requested selective_skills from Study Concierge — never dump all!)
             let mode_skill_name = active_teaching_mode.skill_name();
-            if session_state.last_injected_mode_skill.as_deref() != Some(mode_skill_name) {
+            if !mainline_locked && session_state.last_injected_mode_skill.as_deref() != Some(mode_skill_name) {
                 if let Ok(loaded) = reg.load(mode_skill_name, true) {
                     new_msgs.push(Message::user_reminder(
                         "teaching-mode-skill",
@@ -436,6 +489,9 @@ impl AcademyRuntime {
 
         // Proactive Mode-Aware Tool Injection: pass curated tool subset for active TeachingMode
         let mut mode_tools = self.tools.schemas_for_role(active_teaching_mode, tool_role);
+        if mainline_locked {
+            mode_tools.retain(|schema| !mainline_file_or_step_tool(&schema.name));
+        }
 
         let mut step_committed = false;
         let mut handover = false;
@@ -451,6 +507,10 @@ impl AcademyRuntime {
         let mut thinking_started_at: Option<Instant> = None;
         let mut thinking_duration_sec: Option<f64> = None;
         let mut visual_inspect_counts: HashMap<String, u8> = HashMap::new();
+        let mut tool_loop_breaker = ToolLoopBreaker::default();
+        // Used only when a staged draft fails: retry/conversation state must not
+        // retain tool calls that were rolled back and never became visible.
+        let pre_loop_history = local_history.clone();
 
         // Tool chains run until the model naturally concludes (no tool calls,
         // commit_step/handover), a stream/request fails, or the user cancels.
@@ -561,6 +621,29 @@ impl AcademyRuntime {
                                 message: e.to_string(),
                             })
                             .await;
+                    }
+                    if staged_next_step && !step_committed {
+                        staged_ui_effects.clear();
+                        if standalone_exam_bank_mutated {
+                            origin_turn_doc.exam_papers = turn_doc.read().await.exam_papers.clone();
+                            self.persist_turn_doc_update(
+                                &origin_turn_doc,
+                                &origin_doc_id,
+                                origin_session_id.as_deref(),
+                                None,
+                                Some(active_teaching_mode),
+                                &[],
+                            ).await;
+                        }
+                        *turn_focus.write().await = pre_turn_focus.clone();
+                        current_mode = active_teaching_mode;
+                        local_history = pre_loop_history.clone();
+                        if config_mode_changed_by_turn && self.history_epoch.load(Ordering::SeqCst) == my_epoch {
+                            self.config.write().await.teaching_mode = active_teaching_mode;
+                        }
+                        let _ = tx.send(RuntimeEvent::StepDraftDiscarded {
+                            message: "本轮在提交下一步前中断：暂存工具调用与焦点已丢弃，当前 Step 保持不变。".into(),
+                        }).await;
                     }
                     strip_retry_continuation_reminders(&mut local_history);
                     if !substream_text.trim().is_empty() {
@@ -790,6 +873,17 @@ impl AcademyRuntime {
             // before ALL `tool_result` blocks for this assistant turn have been pushed!
             let mut deferred_reminders: Vec<Message> = Vec::new();
             let mut executed_for_visual: Vec<(String, String)> = Vec::new();
+            let round_signature = {
+                let mut hasher = DefaultHasher::new();
+                for (_, name, args) in &tool_calls {
+                    name.hash(&mut hasher);
+                    args.hash(&mut hasher);
+                }
+                hasher.finish()
+            };
+            let round_start_revision = tool_ctx.document.read().await.revision;
+            let mut round_had_effect = false;
+            let mut round_all_errors = true;
             for (tc_id, tc_name, tc_args) in tool_calls {
                 if cancel.is_cancelled() {
                     let aborted_res = Message::tool_result(
@@ -833,6 +927,10 @@ impl AcademyRuntime {
                 };
                 if !outcome.is_error {
                     executed_for_visual.push((tc_name.clone(), tc_args.clone()));
+                    round_all_errors = false;
+                    if outcome.ui_effect.is_some() || outcome.concludes_turn {
+                        round_had_effect = true;
+                    }
                 }
                 if outcome.concludes_turn {
                     conclude_now = true;
@@ -932,6 +1030,7 @@ impl AcademyRuntime {
                         if self.history_epoch.load(Ordering::SeqCst) == my_epoch {
                             let mut cfg_w = self.config.write().await;
                             cfg_w.teaching_mode = new_mode;
+                            config_mode_changed_by_turn = true;
                         }
                         mode_tools = self.tools.schemas_for_role(new_mode, tool_role);
                         let reg = self.skills.read().await;
@@ -1102,6 +1201,26 @@ impl AcademyRuntime {
                 }
             }
 
+            let round_made_progress = round_had_effect
+                || tool_ctx.document.read().await.revision != round_start_revision;
+            if let Some(reason) = tool_loop_breaker.observe(
+                round_signature,
+                round_all_errors,
+                round_made_progress,
+                staged_next_step,
+            ) {
+                if !conclude_now {
+                    let _ = tx
+                        .send(RuntimeEvent::Error {
+                            message: format!(
+                                "TOOL_LOOP_CIRCUIT_OPEN: {reason}。本回合未提交的暂存改动会按事务规则丢弃；请查看已有结果后由用户决定是否重试或换一种做法。"
+                            ),
+                        })
+                        .await;
+                    break;
+                }
+            }
+
             // Visual self-correction feedback loop: right after building/editing a Slide page or Mindmap,
             // request a live rendered PNG + overflow diagnostics from the frontend and inject it for the model!
             if !conclude_now && !cancel.is_cancelled() && !executed_for_visual.is_empty()
@@ -1165,6 +1284,9 @@ impl AcademyRuntime {
             launched_stage = None;
             handover = false;
             lesson_completed = false;
+            if config_mode_changed_by_turn && self.history_epoch.load(Ordering::SeqCst) == my_epoch {
+                self.config.write().await.teaching_mode = active_teaching_mode;
+            }
             let reminder = Message::user_reminder(
                 "step-commit-rollback",
                 "上一轮未成功调用 commit_step，所有暂存工具改动均已丢弃，没有修改当前 Step。不要假设那些改动已经生效；以后收到下一步指令时，请在一个回合内生成并 commit_step 收尾。",
@@ -1231,7 +1353,7 @@ impl AcademyRuntime {
             final_persisted_msgs.extend(tool_session_msgs);
         }
 
-        if rolled_back {
+        if rolled_back && !standalone_exam_bank_mutated {
             self.persist_turn_messages_only(
                 &origin_doc_id,
                 origin_session_id.as_deref(),

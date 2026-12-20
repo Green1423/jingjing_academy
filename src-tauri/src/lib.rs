@@ -1949,9 +1949,34 @@ async fn export_notebook_file(
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent).map_err(|e| format!("无法创建导出目录 {}：{e}", parent.display()))?;
             }
-            let file = std::fs::File::create(&path).map_err(|e| format!("无法写入导出文件 {}：{e}", path.display()))?;
+            // Write beside the destination and only replace it after the whole
+            // archive is closed + fsynced. A mid-export failure never truncates
+            // an existing user backup. On Windows rename cannot replace, so use
+            // a rollbackable same-directory backup swap.
+            let temp = staging_file_path(path.parent().unwrap_or_else(|| std::path::Path::new(".")), "export-target")?;
+            let _cleanup = StagedFileGuard { path: temp.clone() };
+            let file = std::fs::File::create(&temp).map_err(|e| format!("无法写入导出文件 {}：{e}", temp.display()))?;
             let file = write_notebook_export_zip(file, &document, &vault, &voice_files)?;
             file.sync_all().map_err(|e| format!("写入导出文件失败：{e}"))?;
+            drop(file);
+            #[cfg(windows)]
+            {
+                if path.exists() {
+                    let backup = staging_file_path(path.parent().unwrap_or_else(|| std::path::Path::new(".")), "export-backup")?;
+                    std::fs::rename(&path, &backup).map_err(|e| format!("无法暂存已有导出文件：{e}"))?;
+                    if let Err(error) = std::fs::rename(&temp, &path) {
+                        let _ = std::fs::rename(&backup, &path);
+                        return Err(format!("无法原子替换导出文件：{error}"));
+                    }
+                    let _ = std::fs::remove_file(&backup);
+                } else {
+                    std::fs::rename(&temp, &path).map_err(|e| format!("无法发布导出文件：{e}"))?;
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                std::fs::rename(&temp, &path).map_err(|e| format!("无法原子替换导出文件：{e}"))?;
+            }
         }
         Ok(())
     })
@@ -1996,12 +2021,19 @@ async fn import_notebook_file(
             extract_bundle_files_from(&mut archive, workspace)
         })?;
         let imported_voice_dir = vault.notebook_workspace_dir(&doc.id).join("voice");
-        let _restored_voice_clips = speech.restore_bundled_tts_cache(&imported_voice_dir, &doc.id);
-        // The restored cache is now the single local copy. Remove temporary
-        // workspace-side clips so imports do not permanently consume 2× disk.
-        if imported_voice_dir.exists() {
-            if let Err(error) = std::fs::remove_dir_all(&imported_voice_dir) {
-                eprintln!("[notebook-import] 清理音频暂存目录失败：{error}");
+        match speech.restore_bundled_tts_cache(&imported_voice_dir, &doc.id) {
+            Ok(_) => {
+                // Restored cache is now the single local copy. Remove temporary
+                // workspace-side clips so imports do not permanently consume 2× disk.
+                if imported_voice_dir.exists() {
+                    if let Err(error) = std::fs::remove_dir_all(&imported_voice_dir) {
+                        eprintln!("[notebook-import] 清理音频暂存目录失败：{error}");
+                    }
+                }
+            }
+            Err(error) => {
+                // Never delete the only imported voice copy when restoration fails.
+                eprintln!("[notebook-import] 恢复内置音频缓存失败，保留暂存目录：{error}");
             }
         }
         Ok(doc)

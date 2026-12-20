@@ -189,20 +189,25 @@ function ToolButton({
   onClick,
   children,
   active = false,
+  disabled = false,
 }: {
   title: string;
   onClick: () => void;
   children: React.ReactNode;
   active?: boolean;
+  disabled?: boolean;
 }) {
   return (
     <button
       type="button"
       title={title}
+      disabled={disabled}
       onMouseDown={(e) => e.preventDefault()}
       onClick={onClick}
       className={`inline-flex h-7 min-w-7 items-center justify-center gap-1 rounded-lg px-2 text-jj-11 transition-colors ${
-        active
+        disabled
+          ? 'cursor-not-allowed opacity-45'
+          : active
           ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]'
           : 'text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)]'
       }`}
@@ -698,6 +703,10 @@ export const NoteEditorView: React.FC = () => {
   };
 
   const onDelete = async () => {
+    if (mainlineLocked) {
+      showToast(MAINLINE_THREE_TIER_LOCK_MESSAGE);
+      return;
+    }
     if (!window.confirm(`删除「${fileNameDraft || activeNote.fileName}」？此操作不可撤销。`)) return;
     if (timerRef.current !== null) {
       window.clearTimeout(timerRef.current);
@@ -890,7 +899,7 @@ export const NoteEditorView: React.FC = () => {
           <Copy className="w-3.5 h-3.5" />
         </ToolButton>
         <span className="flex-1" />
-        <ToolButton title="删除当前笔记" onClick={() => void onDelete()}>
+        <ToolButton title={mainlineLocked ? MAINLINE_THREE_TIER_LOCK_MESSAGE : '删除当前笔记'} disabled={mainlineLocked} onClick={() => void onDelete()}>
           <Trash2 className="w-3.5 h-3.5" />
         </ToolButton>
         <input

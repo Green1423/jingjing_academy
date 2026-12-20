@@ -1,6 +1,14 @@
-# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.3
+# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.4
 
 AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel + Material Design 3。支持笔记本/资料精读、自由画布、思维导图、数学画板（2D JSXGraph + 3D SVG）、Slide 分镜、闪卡、Step 单步讲解与小鲸鱼助教语音。
+
+## 2.1.0-beta.4：审计第二轮——只读主线、循环熔断、回滚、缓存与边界（2026-12-21）
+
+- **三层只读主线**：`study_file_select` 纳入Rust只读守卫；锁定主线初始不再注入编辑工具和模式/选择性编辑技能；教学支线（包括teaching-task）后端预取全部拒绝，影子上下文真实传播origin分支标记；Pin快答在模型调用前及写锁内再次检查，主线不再被写入；前端移动/删除Step、Markdown/Slide插图、数学画板viewport与引用插入都在改UI/保存前拒绝，笔记删除按钮禁用且不弹原生确认。
+- **工具循环熔断**：保留“无固定24轮上限”，新增纯状态`ToolLoopBreaker`：连续6轮全报错、连续6轮完全相同工具+参数、或staged_next_step连续8轮无任何有效进展则发送`TOOL_LOOP_CIRCUIT_OPEN`并停止该回合；成功后计数重置，长而有效的不同调用链不受限。
+- **staged事务**：失败/熔断的staged草稿现在清UI效果、恢复焦点/全局模式并重置到本轮循环前历史，不再让已回滚工具调用污染后续上下文，并发送`StepDraftDiscarded`；正常回滚若修改了独立共享试题库，改用持久化文档路径保留真实新卷，不再走只存消息而丢卷；全局teaching_mode只在本次实际写入且epoch仍匹配时恢复。
+- **缓存/导出完整性**：`SpeechService::clear_cache`同时清内存owners，防止幽灵归属回写；桌面导出先写同目录临时文件、fsync后原子替换（Windows已有目标用可回滚备份交换），中途失败不再截断旧备份；导入恢复TTS改为Result传播，失败保留暂存voice，成功才清理。词卡编辑保留间隔重复进度/掌握度，空有效词卡不覆盖原组；Slide upsert限制frameIndex<200防大整数空帧分配。
+- **验证与交付**：前端112/112、`tsc --noEmit`、`pnpm build`通过；Rust全工作区**221 passed / 0 failed / 2 ignored**、0 warning。Android beta.4最终APK（56,715,082字节，versionCode 2100400）SHA-256 `072a2551326f33f97873e487b204d5a4d7499be7e287c37c4cc464d7911597e2` 已覆盖安装Pad407a2949（保留数据），在3D画板舞台及3D Step再次看到鲸鱼随球面投影显示（`.tmp/beta4-pad-3d.png`、`.tmp/beta4-pad-3d-step.png`）。本轮只重打Android beta.4，其余五平台待后续统一重打；详细见[HANDOVER §90](./HANDOVER.md)。审计剩余项（并发快照合并、OpenAI/Anthropic EOF、compaction、大会话前端性能等）仍保留goal后续轮次，不声称全关闭。
 
 ## 2.1.0-beta.3：3D 鲸鱼娘修复与审计高危项第一批（2026-12-21）
 

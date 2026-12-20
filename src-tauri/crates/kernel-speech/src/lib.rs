@@ -475,11 +475,15 @@ impl SpeechService {
 
     /// Restore audio clips extracted from an imported v3 bundle into the active
     /// global TTS cache so offline playback can reuse them immediately.
-    pub fn restore_bundled_tts_cache(&self, voice_dir: &std::path::Path, notebook_id: &str) -> usize {
+    pub fn restore_bundled_tts_cache(&self, voice_dir: &std::path::Path, notebook_id: &str) -> Result<usize, SpeechError> {
         if notebook_id.trim().is_empty() || notebook_id.len() > 256 {
-            return 0;
+            return Ok(0);
         }
-        let Ok(read) = std::fs::read_dir(voice_dir) else { return 0 };
+        let read = match std::fs::read_dir(voice_dir) {
+            Ok(read) => read,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+            Err(error) => return Err(error.into()),
+        };
         let mut restored_keys: Vec<String> = Vec::new();
         for entry in read.flatten() {
             let path = entry.path();
@@ -523,23 +527,17 @@ impl SpeechService {
                 .map(|m| m.file_type().is_file() && m.len() > 0)
                 .unwrap_or(false);
             if !target_exists {
-                if let Err(error) = atomic_copy_private(&path, &target) {
-                    eprintln!("[speech-cache] 恢复导出配音缓存失败：{error}");
-                    continue;
-                }
+                atomic_copy_private(&path, &target)?;
             }
             let mime_path = self.cache_root.join("tts").join(format!("{key}.mime"));
             let existing_mime = std::fs::read_to_string(&mime_path).ok();
             if existing_mime.as_deref().map(str::trim) != Some(mime.as_str()) {
-                if let Err(error) = atomic_write_private(&mime_path, mime.as_bytes()) {
-                    eprintln!("[speech-cache] 恢复配音 MIME 失败：{error}");
-                    continue;
-                }
+                atomic_write_private(&mime_path, mime.as_bytes())?;
             }
             restored_keys.push(key.to_string());
         }
         self.record_owners(restored_keys.iter().map(String::as_str), notebook_id);
-        restored_keys.len()
+        Ok(restored_keys.len())
     }
 
     pub async fn update_config(&self, cfg: SpeechConfig) -> Result<(), String> {
@@ -598,6 +596,9 @@ impl SpeechService {
                 }
             }
         }
+        // clear_cache removed owners.json from disk; drop the in-memory map too,
+        // otherwise the next restored/synthesized clip rewrites ghost ownership.
+        self.owners.lock().unwrap_or_else(|e| e.into_inner()).clear();
         Ok(())
     }
 
@@ -1007,7 +1008,7 @@ mod tests {
         std::fs::write(voice_dir.join("restored-key.mp3"), b"clip bytes").unwrap();
         std::fs::write(voice_dir.join("../ignored.txt"), b"not audio").unwrap();
         let restored_service = SpeechService::new(Arc::new(CredentialManager::new(restore_root.clone())), restore_root.clone());
-        assert_eq!(restored_service.restore_bundled_tts_cache(&voice_dir, "imported-notebook"), 1);
+        assert_eq!(restored_service.restore_bundled_tts_cache(&voice_dir, "imported-notebook").unwrap(), 1);
         assert_eq!(std::fs::read(restored_service.cache_root.join("tts").join("restored-key.bin")).unwrap(), b"clip bytes");
         assert_eq!(std::fs::read_to_string(restored_service.cache_root.join("tts").join("restored-key.mime")).unwrap(), "audio/mpeg");
         assert_eq!(restored_service.cached_tts_for_notebook("imported-notebook").await.len(), 1);

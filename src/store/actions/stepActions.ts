@@ -344,6 +344,10 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
 
   moveStep: (stepIndex, newIndex) => {
     const state = get();
+    if (mainlineHasThreeTierBranches(state.doc, state.activeSessionId)) {
+      state.showToast(MAINLINE_THREE_TIER_LOCK_MESSAGE);
+      return false;
+    }
     if (state.isRunning || state.isThinking) {
       state.showToast('正在生成讲解，请稍候再移动 Step');
       return false;
@@ -385,6 +389,10 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
 
   deleteStep: (stepIndex) => {
     const state = get();
+    if (mainlineHasThreeTierBranches(state.doc, state.activeSessionId)) {
+      state.showToast(MAINLINE_THREE_TIER_LOCK_MESSAGE);
+      return false;
+    }
     if (state.isRunning || state.isThinking) {
       state.showToast('正在生成讲解，请稍候再删除 Step');
       return false;

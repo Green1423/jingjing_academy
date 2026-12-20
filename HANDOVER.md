@@ -1,6 +1,6 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：**2.1.0-beta.3**（Android versionCode 2100300；最新 §89：3D 鲸鱼娘不可见修复与审计第一批安全/数学/音频加固；§88：AI 3D MathBoard工具、2D/3D自主切换、Canvas后台数学作图再插入）
+> 当前版本：**2.1.0-beta.4**（Android versionCode 2100400；最新 §90：审计第二轮只读主线/循环熔断/事务回滚/缓存导出完整性；§89：3D 鲸鱼娘不可见修复与审计第一批安全/数学/音频加固）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
@@ -42,6 +42,18 @@
 
 - 产物核验：Windows x64/ARM64 `鲸鲸大学堂.exe` ProductVersion 均 `2.0.0-rc2`，Python `zipfile.testzip()` 通过；Linux amd64/arm64 DEB `dpkg-deb -f` Version/Architecture 正确，RPM `Version: 2.0.0~rc2`；Android `aapt2` `versionName=2.0.0-rc2` / `versionCode=2002002` / arm64-v8a，最终 APK 的 `.so` 含 DoH 回退实现。最终无调试 rc2 APK 已覆盖安装 Pad 407a2949 并冷启动，MainActivity 源码 `WebView/Debugging` 命中 0，WebView 调试 socket=0，Gboard 默认。真实音频播放测试在同源码临时调试包上进行，随后重新安装最终无调试包；最终包未重复人工点击播放（同一 .so 实现已实测）。Windows/Linux 仅构建+元数据/完整性校验，未实机启动。人工听审未做，只验证了真实合成音频被连续播放与时长/位置/缓存变化。
 
+
+## 90. 2.1.0-beta.4：审计第二轮（2026-12-21）
+- **Item9三层只读**：`mainline_file_or_step_tool`公开供runtime同源使用，补`study_file_select`；`turn.rs`在load后算`mainline_locked`(仅非branch且共享helper true)，初始`mode_tools.retain`剔除只读工具并跳过mode/selective skills注入。`prefetch::view_is_followup_branch`对所有带非空branchParentSessionId的会话返回true（含teaching-task，保护一步完结）；shadow ctx真实传origin以保防御。`pin.rs`先读内存/磁盘判lock，模型流式返回后在内存写锁或磁盘load后再次判，拒绝则不写pin不持久化。前端`moveStep/deleteStep`在构造patch前guard；`updateMathBoardViewport`不再绕过mutate锁直接设doc+save；2D/3D数学插图/引用入口guard；NoteEditor的onDelete先guard且ToolButton支持disabled，锁定不打开window.confirm。
+- **Item10熔断**：`turn.rs::ToolLoopBreaker`保存上一轮调用签名hash、同调用连续轮、全错连续轮、staged无进展连续轮。每轮算成功/error和是否progress（UI effect/concludes/doc revision变化），差异调用或progress重置相关计数；只对连续streak 6/6/8(仅staged)触发`TOOL_LOOP_CIRCUIT_OPEN`。没有MAX_TOOL_ITERATIONS、没有总轮数上限。新增Rust单测证明100轮不同有效调用不触发、错误或相同重复才触发。
+- **Item11**：staged流失败早退路径与正常未commit回滚都清理暂存UI并恢复turn_focus/全局mode，重置本轮失败的工具草稿历史（保留循环前历史和待重试partial做法），发送StepDraftDiscarded；正常回滚若`standalone_exam_bank_mutated`则`origin_turn_doc.exam_papers`复制后走`persist_turn_doc_update`保留独立共享试题库。stage切换清turn_focus/保留selective_skills与已读资料的深层上下文重构未完全解决，仍后续。
+- **Item30/32**：clear_cache清内存owners；桌面导出临时同目录+fsync后rename，Windows先备份现有目标并失败回滚；`restore_bundled_tts_cache`改Result<usize,SpeechError>，实际传播原子写错误，调用方成功才清理voice否则保留唯一副本；flashcard upsert保留interval/ease/repetitions/next_review_at/mastery，拒绝全无效0卡覆盖；slide upsert frameIndex>=200直接报错未写入。仍余其他题卡/试题/PDF提取等未完全关闭。
+- **测试**：`pnpm test`112/112、`tsc --noEmit`、`pnpm build`通过；host Rust全工作区221 passed /0 failed /2 ignored（55 runtime、82 tools）、0 warning。第一次host全工作区测试与wrapper展开cdylib并发导致GNU ld `export ordinal too large`，等Android wrapper恢复rlib后重跑全通过，不是源码错误。Android最终包安装/复测与哈希见§90.1。
+
+### 90.1 beta.4 Android实装回归
+- `release/鲸鲸大学堂_2.1.0-beta.4_arm64.apk`：56,715,082字节，SHA-256 `072a2551326f33f97873e487b204d5a4d7499be7e287c37c4cc464d7911597e2`，`apksigner verify`通过、ZIP CRC无坏项；`adb install -r`到407a2949成功（versionName2.1.0-beta.4/versionCode2100400，PID6348保留数据）。
+- 重开旧§8.3 3D数学会话（之前停在Step模式，安装后进入画板舞台）：右下角鲸鱼在最终beta.4 APK上可见（`.tmp/beta4-pad-3d.png`）；点Step回教学过程，当前已旋转的3D场景里鲸鱼仍按焦点对象投影停在球面右侧并显示“指重点”（`.tmp/beta4-pad-3d-step.png`）。本轮新只读UI/熔断/事务代码不回归上一轮鲸鱼修复。
+- 范围：仅Android beta.4重新打包实装；Windows/Linux五平台仍待统一重打。README/HANDOVER保留beta.3历史哈希作为旧版记录。
 
 ## 89. 2.1.0-beta.3：3D鲸鱼娘可见性与审计第一批修复（2026-12-21）
 

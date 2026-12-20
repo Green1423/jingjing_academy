@@ -345,6 +345,11 @@ pub(super) async fn upsert_block(
     let height = args.get("height").and_then(|v| v.as_f64()).unwrap_or(420.0).max(80.0);
 
     let content = parse_slide_block_content(&kind, args);
+    if frame_idx >= 200 {
+        return Err(ToolError::InvalidArgs(format!(
+            "frameIndex {frame_idx} 超出安全范围：单套 Slide 最多 200 页；未写入任何内容。"
+        )));
+    }
 
     let mut doc = ctx.document.write().await;
     while doc.slide_deck.frames.len() <= frame_idx {

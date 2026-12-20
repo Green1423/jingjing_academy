@@ -103,3 +103,30 @@
         assert!(!automatic_branch_turn_blocked(true, true, true, true), "teaching branch manual Next continues one Step");
         assert!(!automatic_branch_turn_blocked(false, false, true, true), "mainline Next is allowed");
     }
+
+    #[test]
+    fn tool_loop_breaker_opens_on_error_streaks_but_resets_on_progress_or_different_calls() {
+        let mut breaker = ToolLoopBreaker::default();
+        for round in 1..=6 {
+            let reason = breaker.observe(7, true, false, false);
+            if round < 6 { assert!(reason.is_none()); }
+            else { assert!(reason.unwrap().contains("全部报错")); }
+        }
+        let mut legitimate = ToolLoopBreaker::default();
+        for round in 0..100u64 {
+            // Different calls, successful progress: never a fixed 24-round stop.
+            assert!(legitimate.observe(round, false, true, false).is_none());
+        }
+        let mut repeated = ToolLoopBreaker::default();
+        assert!(repeated.observe(42, false, false, false).is_none());
+        assert!(repeated.observe(43, false, false, false).is_none());
+        // A different call breaks the identical streak, then six identical calls open it.
+        for _ in 0..4 { assert!(repeated.observe(43, false, false, false).is_none()); }
+        assert!(repeated.observe(43, false, false, false).unwrap().contains("重复发送"));
+        let mut staged = ToolLoopBreaker::default();
+        for round in 1..=8 {
+            let result = staged.observe(round, false, false, true);
+            if round < 8 { assert!(result.is_none()); }
+            else { assert!(result.unwrap().contains("没有产生任何有效进展")); }
+        }
+    }
