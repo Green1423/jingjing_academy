@@ -660,8 +660,37 @@ export class MathBoardEngine implements MathBoardHandle {
     if (this.tool === tool) return;
     this.tool = tool;
     this.opts.tool = tool;
-    this.rebuild();
+    this.applyToolMode();
   };
+
+  /**
+   * Tool changes only affect interaction flags. Keep all compiled geometry,
+   * labels and DOM nodes alive instead of tearing down and rebuilding the
+   * complete JSXGraph board for every pen/tool switch.
+   */
+  private applyToolMode(): void {
+    const board = this.board;
+    if (!board) return;
+    const selecting = this.interactive && this.tool === 'select';
+    const sliderNames = new Set(
+      this.spec.objects.filter((o): o is MathBoardSlider => o.kind === 'slider').map((o) => o.name),
+    );
+    try {
+      board.setAttribute?.({
+        pan: { enabled: selecting, needShift: false, needTwoFingers: false },
+      });
+    } catch { /* ignore */ }
+    for (const obj of this.spec.objects) {
+      const el = this.elements.get(obj.id);
+      if (!el) continue;
+      const attrs: Record<string, unknown> = { highlight: selecting };
+      if (obj.kind === 'point' && !obj.construct) {
+        attrs.fixed = !(selecting && isFreeDraggablePoint(obj, sliderNames));
+      }
+      try { el.setAttribute?.(attrs); } catch { /* ignore */ }
+    }
+    try { board.update?.(); } catch { /* ignore */ }
+  }
 
   setSurfaceClick = (fn: ((x: number, y: number) => void) | undefined): void => {
     this.opts.onSurfaceClick = fn;
@@ -996,7 +1025,6 @@ export class MathBoardEngine implements MathBoardHandle {
       showGrid: spec.viewport.showGrid,
       showAxes: spec.viewport.showAxes,
       interactive: this.interactive,
-      tool: this.tool,
       theme: this.theme.primary + '|' + this.theme.background + '|' + this.theme.text,
     });
   }

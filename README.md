@@ -1,6 +1,12 @@
-# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.17
+# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.18
 
 AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel + Material Design 3。支持笔记本/资料精读、自由画布、思维导图、数学画板（2D JSXGraph + 3D SVG）、Slide 分镜、闪卡、Step 单步讲解与小鲸鱼助教语音。
+
+## 2.1.0-beta.18：审计第十六轮——2D数学画板切工具原位更新交互属性，不再整板重建（2026-12-21）
+
+- **`MathBoardEngine.setTool`不再`rebuild()`**：新增`applyToolMode()`，保留当前JSXGraph board、SVG几何、编译表达式与标签节点；退出select工具时关闭`pan.enabled`、将可自由拖动点的`fixed`置true并关闭highlight；回到select时按同一`isFreeDraggablePoint`及interactive判断恢复可拖动/高亮。构造点/派生点仍保持固定。
+- **结构键**：`computeStructuralKey`不再包含瞬时tool，避免后续setSpec只因切过工具触发整板重建；真正结构/interactive/theme变化仍走原重建路径。
+- **实机验证与交付**：前端**124/124**、tsc/build通过；Rust全工作区**224 passed / 0 failed / 2 ignored**、0 warning（本轮Rust未改，沿用beta.10全量复验）。Android beta.18最终APK（56,510,414字节，versionCode2101800）SHA-256 `4ffe89e73eb9d88997adc72bb6b140217608fa891c1f8d78f9df75ff6b729366` 已覆盖安装Pad407a2949（PID30970，保留数据），签名与CRC通过。生产包先验3D Step球面/公式标签/鲸鱼与“指重点”正常（`.tmp/beta18-pad-3d-step.png`）；继而切2D→工具→点→点画板新增A（代数区0→1，`.tmp/beta18-pad-2d-after-point-tool.png`）→右上选择工具→拖动A到新位置（`.tmp/beta18-pad-2d-after-select-drag.png`），PID不变，原位工具切换后新增点/恢复选择/拖动正常。未逐个验证全部工具。prefetch去抖、3D热路径、流式全树/围栏重挂、三路并发合并等仍后续；详见[HANDOVER §104](./HANDOVER.md)。
 
 ## 2.1.0-beta.17：审计第十五轮——数学标识符缓存封顶、自动推进空写入不再通知订阅者（2026-12-21）
 

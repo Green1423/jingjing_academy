@@ -5,6 +5,16 @@ import { normalizeScalarNotation } from '../src/utils/mathboard/scalarExpr.ts';
 
 const read = (relative: string) => fs.readFileSync(new URL(`../${relative}`, import.meta.url), 'utf8');
 
+test('audit round 16: switching mathboard tools updates interaction flags in place without rebuilding geometry', () => {
+  const engine = read('src/utils/mathboard/engine.ts');
+  assert.match(engine, /this\.tool = tool;\r?\n\s+this\.opts\.tool = tool;\r?\n\s+this\.applyToolMode\(\);/);
+  assert.match(engine, /private applyToolMode\(\): void \{/);
+  assert.match(engine, /board\.setAttribute\?\.\(\{\r?\n\s+pan: \{ enabled: selecting, needShift: false, needTwoFingers: false \}/);
+  assert.match(engine, /attrs\.fixed = !\(selecting && isFreeDraggablePoint\(obj, sliderNames\)\)/);
+  assert.match(engine, /el\.setAttribute\?\.\(attrs\)/);
+  assert.match(engine, /try \{ board\.update\?\.\(\); \} catch/);
+});
+
 test('audit round 15: repeatedly typed mathjs identifiers are bounded by the scalar cache capacity', () => {
   const source = read('src/utils/mathboard/scalarExpr.ts');
   assert.match(

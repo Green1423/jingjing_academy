@@ -1,6 +1,6 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：**2.1.0-beta.17**（Android versionCode 2101700；最新 §103：审计第十五轮数学标识符缓存有界与narrationPage空白写入跳过；§102：笔记deferred预览/插图压缩）
+> 当前版本：**2.1.0-beta.18**（Android versionCode 2101800；最新 §104：审计第十六轮2D画板切工具原位更新/不再整板重建；§103：标识符缓存有界与narrationPage空白写入跳过）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
@@ -42,6 +42,16 @@
 
 - 产物核验：Windows x64/ARM64 `鲸鲸大学堂.exe` ProductVersion 均 `2.0.0-rc2`，Python `zipfile.testzip()` 通过；Linux amd64/arm64 DEB `dpkg-deb -f` Version/Architecture 正确，RPM `Version: 2.0.0~rc2`；Android `aapt2` `versionName=2.0.0-rc2` / `versionCode=2002002` / arm64-v8a，最终 APK 的 `.so` 含 DoH 回退实现。最终无调试 rc2 APK 已覆盖安装 Pad 407a2949 并冷启动，MainActivity 源码 `WebView/Debugging` 命中 0，WebView 调试 socket=0，Gboard 默认。真实音频播放测试在同源码临时调试包上进行，随后重新安装最终无调试包；最终包未重复人工点击播放（同一 .so 实现已实测）。Windows/Linux 仅构建+元数据/完整性校验，未实机启动。人工听审未做，只验证了真实合成音频被连续播放与时长/位置/缓存变化。
 
+
+## 104. 2.1.0-beta.18：审计第十六轮（2026-12-21）
+- **Item24切工具子项（实现）**：engine.setTool改applyToolMode，不调用rebuild。Board.setAttribute更新pan.enabled，elements按spec遍历el.setAttribute更新highlight及普通点fixed（select && interactive && isFreeDraggablePoint才可拖）；构造点不写fixed，仍固定。computeStructuralKey移除tool。新增静态回归（未做浏览器交互冒烟）；tsc/test124通过。
+- **未完成**：真实2D画板逐工具切换的Pad交互验收、prefetch防抖、3D旋转/缩放全存盘、三路合并等仍后续，goal active。最终/Pad/APK见§104.1。
+
+### 104.1 beta.18 Android实装、2D切工具交互及鲸鱼回归
+- `release/鲸鲸大学堂_2.1.0-beta.18_arm64.apk`：56,510,414字节，SHA-256 `4ffe89e73eb9d88997adc72bb6b140217608fa891c1f8d78f9df75ff6b729366`，apksigner、ZIP CRC通过；覆盖安装407a2949成功，versionName2.1.0-beta.18/versionCode2101800，PID30970保留数据。
+- 生产包重开旧§8.3主线3D Step：球面、公式标签、球面右侧鲸鱼娘及“指重点”正常可见（`.tmp/beta18-pad-3d-step.png`）。
+- 实机2D交互：点2D按钮（坐标修正为1970,245）看到2D空板及鲸鱼fallback；点工具rail打开工具面板（`.tmp/beta18-pad-2d-tools.png`，此前误点不改变视图的截图已由后续有效截图替代）；点“点”→画板(1650,700)成功新增A、代数区计数0→1（`.tmp/beta18-pad-2d-after-point-tool.png`）；点右上“选择工具”→拖动A到新位置，A从旧位置移到右下新位置且视图/其他节点正常（`.tmp/beta18-pad-2d-after-select-drag.png`），PID始终30970无崩溃。此为新增点后切换选择并拖动，未声称已在有滑块的2D内容逐项验证全部工具；构造点固定/滑条仍需后续。
+- 自动测试：前端124/124、tsc/build通过；本轮Rust业务未改，沿用beta.10全工作区224 passed /0 failed /2 ignored、0 warning。其余五平台未重打；Item24/25/22/38仍部分，goal active。
 
 ## 103. 2.1.0-beta.17：审计第十五轮（2026-12-21）
 - **Item25子项**：mathjsIdentifierCache达到既有MAX_CACHE_ENTRIES 512时clear再set，避免随输入识别符无限增长；setAutoAdvanceNarrationPage update前比较旧值，无变化return，避免StepAutoController每帧重复写null触发订阅。新增静态回归，tsc/test123通过。
