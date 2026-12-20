@@ -515,9 +515,9 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
               );
             }
           } else if (ev.type === 'turn-finished') {
-            // Approval/ask cards belong to this concierge turn; clear any request
-            // that timed out or was superseded when the turn ends.
-            set({ pendingApproval: null, pendingQuestion: null, socraticModalOpen: false });
+            // Terminal clearing happens in finally only when this concierge
+            // thread is on screen; a concurrent teaching session may own the
+            // global approval/ask cards.
           }
         },
         {
@@ -557,7 +557,14 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
           s.doc.id === originNotebookId && s.doc.activeConciergeSessionId === targetCid;
         return {
           runningTurns: nextRunning,
-          ...(viewingSame ? { conciergeRunning: false } : {}),
+          ...(viewingSame
+            ? {
+                conciergeRunning: false,
+                ...(s.viewMode === 'hub'
+                  ? { pendingApproval: null, pendingQuestion: null, socraticModalOpen: false }
+                  : {}),
+              }
+            : {}),
         };
       });
       if (get().doc.id === originNotebookId) {
@@ -595,9 +602,21 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
             get().launchStageForSession(target.targetStage, '教务处学习管家已调取并定位讲解舞台');
           }
           if (target.skills && target.skills.length > 0) {
+            const previousSelectiveSkills = get().config.selectiveSkills ?? [];
             await get().updateConfigPartial({ selectiveSkills: target.skills });
-          }
-          if (target.followUpPrompt || resolvedImages.length > 0) {
+            try {
+              if (target.followUpPrompt || resolvedImages.length > 0) {
+                await get().sendPrompt(
+                  target.followUpPrompt ?? '请结合我新上传的资料继续讲解。',
+                  false,
+                  null,
+                  resolvedImages.length > 0 ? resolvedImages : undefined,
+                );
+              }
+            } finally {
+              await get().updateConfigPartial({ selectiveSkills: previousSelectiveSkills });
+            }
+          } else if (target.followUpPrompt || resolvedImages.length > 0) {
             await get().sendPrompt(
               target.followUpPrompt ?? '请结合我新上传的资料继续讲解。',
               false,

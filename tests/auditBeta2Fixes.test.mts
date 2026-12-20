@@ -5,6 +5,17 @@ import { normalizeScalarNotation } from '../src/utils/mathboard/scalarExpr.ts';
 
 const read = (relative: string) => fs.readFileSync(new URL(`../${relative}`, import.meta.url), 'utf8');
 
+test('audit round 10: background stop and concierge terminal cleanup are scoped to the foreground owner', () => {
+  const step = read('src/store/actions/stepActions.ts');
+  assert.match(step, /const stopsCurrentAuto = !explicitTurnKey \|\| explicitTurnKey === foregroundTurnKeyOf\(state\)/);
+  assert.match(step, /const isStoppingSession = !targetKey \|\| targetKey === foregroundKey &&/);
+  assert.match(step, /const isStoppingConcierge = !targetKey \|\| targetKey === foregroundKey &&/);
+  const concierge = read('src/store/actions/conciergeActions.ts');
+  assert.match(concierge, /target\.skills && target\.skills\.length > 0\) \{\r?\n\s+const previousSelectiveSkills/);
+  assert.match(concierge, /finally \{\r?\n\s+await get\(\)\.updateConfigPartial\(\{ selectiveSkills: previousSelectiveSkills \}\);/);
+  assert.doesNotMatch(concierge, /set\(\{ pendingApproval: null, pendingQuestion: null, socraticModalOpen: false \}\);/);
+});
+
 test('audit round 9: both send paths reserve runningTurns before awaiting attachment uploads', () => {
   const send = read('src/store/actions/sendPromptAction.ts');
   assert.match(send, /const uploadReserved = !retryState[\s\S]{0,180}safeAttachments\.some/);

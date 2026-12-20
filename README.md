@@ -1,6 +1,13 @@
-# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.11
+# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.12
 
 AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel + Material Design 3。支持笔记本/资料精读、自由画布、思维导图、数学画板（2D JSXGraph + 3D SVG）、Slide 分镜、闪卡、Step 单步讲解与小鲸鱼助教语音。
+
+## 2.1.0-beta.12：审计第十轮——后台停止/管家收尾不再误伤前台，恢复选择性技能（2026-12-21）
+
+- **停止后台不误停前台**：`stopGeneration(explicitTurnKey)`仅当目标等于当前前台会话/前台教务处线程（或明确全停无key）才清`isRunning/isThinking/streamingAssistantId/runningSessionId/focusPose`和`conciergeRunning`；同时仅该前台目标才取消一键全图/倒计时。后台目标仍从各自turnKey maps中取消并清其running/thinking/streaming。
+- **教务处终态清弹窗按所有权**：移除`turn-finished`的无条件清；finally在仍查看同一教务处线程且`viewMode==='hub'`时才清全局`pendingApproval/pendingQuestion/socraticModalOpen`，不擦掉并发教学回合的弹窗。
+- **pendingResume临时技能恢复**：教务处调取旧会话时先保存原`config.selectiveSkills`，应用目标skills执行随后的followUp发送，finally恢复原值，避免一次性恢复污染全局后续回合。
+- **验证与交付**：前端**119/119**、tsc/build通过；Rust全工作区**224 passed / 0 failed / 2 ignored**、0 warning（本轮Rust未改，沿用beta.10全量复验）。Android beta.12最终APK（56,526,794字节，versionCode2101200）SHA-256 `f0b0334f30d9ad4d65ef745de1d06d6a28b12220465207ab5f284922f498c528` 已覆盖安装Pad407a2949（保留数据），签名与CRC通过。首次启动时Pad被用户远程桌面app占前台，重新拉起后PID22630；再次打开§8.3 3D Step截图`.tmp/beta12-pad-3d-step.png`，球面、公式标签、鲸鱼与“指重点”正常。Item37仍partial；多项pendingCreate排队、concierge错误文本保留等仍后续。详见[HANDOVER §98](./HANDOVER.md)。
 
 ## 2.1.0-beta.11：审计第九轮——附件上传前先占回合锁，失败不再静默缺附件发送（2026-12-21）
 

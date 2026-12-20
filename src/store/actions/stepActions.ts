@@ -432,8 +432,15 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
   stopGeneration: async (explicitTurnKey) => {
     const state = get();
     const wasAutoCompleting = state.autoCompleteSteps;
+    const foregroundTurnKeyOf = (s: typeof state): string | null =>
+      s.viewMode === 'session' && s.activeSessionId
+        ? sessionTurnKey(s.doc.id, s.activeSessionId)
+        : s.viewMode === 'hub'
+          ? conciergeTurnKey(s.doc.id, s.doc.activeConciergeSessionId)
+          : null;
     // 手动暂停必须立刻取消「一键完成全图」，避免回合结束后控制器再次自动触发下一步。
-    if (wasAutoCompleting) {
+    const stopsCurrentAuto = !explicitTurnKey || explicitTurnKey === foregroundTurnKeyOf(state);
+    if (wasAutoCompleting && stopsCurrentAuto) {
       set({ autoCompleteSteps: false, autoAdvanceCountdownSec: null });
     }
     const targetKey =
@@ -457,8 +464,9 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
         for (const k of Object.keys(nextThinking)) delete nextThinking[k];
         for (const k of Object.keys(nextStreaming)) delete nextStreaming[k];
       }
-      const isStoppingSession = !targetKey || targetKey.startsWith('session:');
-      const isStoppingConcierge = !targetKey || targetKey.startsWith('concierge:');
+      const foregroundKey = foregroundTurnKeyOf(s);
+      const isStoppingSession = !targetKey || targetKey === foregroundKey && targetKey.startsWith('session:');
+      const isStoppingConcierge = !targetKey || targetKey === foregroundKey && targetKey.startsWith('concierge:');
       return {
         runningTurns: nextRunning,
         thinkingTurns: nextThinking,
@@ -475,7 +483,7 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
         ...(isStoppingConcierge ? { conciergeRunning: false } : {}),
       };
     });
-    if (wasAutoCompleting) {
+    if (wasAutoCompleting && stopsCurrentAuto) {
       get().showToast('已停止「一键完成全图」');
     }
   },
