@@ -1,6 +1,12 @@
-# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.14
+# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.15
 
 AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel + Material Design 3。支持笔记本/资料精读、自由画布、思维导图、数学画板（2D JSXGraph + 3D SVG）、Slide 分镜、闪卡、Step 单步讲解与小鲸鱼助教语音。
+
+## 2.1.0-beta.15：审计第十三轮——渲染热路径的重复数学归一化收敛（2026-12-21）
+
+- **画布插图选择器空闲不再全量归一化数学文件**：CanvasWorkspace新增`sessionMathImages=useMemo`，弹窗关闭时为`[]`，打开时仅随`doc.mathBoard/stageFiles/sessions/activeSessionId`及open状态变化重算，不再每次父组件render直接执行`collectSessionMathImages`。
+- **3D数学围栏场景归一化memo化**：MathBoardFence用`useMemo([is3D,spec.scene3d])`复用`normalizeMathBoard3DScene`结果，同一spec对象重渲染时不再反复扫描/归整场景。
+- **验证与交付**：前端**121/121**、tsc/build通过；Rust全工作区**224 passed / 0 failed / 2 ignored**、0 warning（本轮Rust未改，沿用beta.10全量复验）。Android beta.15最终APK（56,510,414字节，versionCode2101500）SHA-256 `72f7204bd5383ca559c7662e710cdf2154403c9df881517e01b49ce3a936411d` 已覆盖安装Pad407a2949（保留数据），签名与CRC通过；首次启动前台被用户远程app占用，重新am start后PID27459，生产包3D Step球面/公式标签/鲸鱼与“指重点”正常（`.tmp/beta15-pad-3d-step.png`）。这是Item22里的两处重复计算优化，不等同关闭流式全树重渲染、MathMarkdown历史块复用或其他性能项；详见[HANDOVER §101](./HANDOVER.md)。
 
 ## 2.1.0-beta.14：审计第十二轮——阻止瞬间空录音WAV送ASR并提示用户（2026-12-21）
 

@@ -191,6 +191,13 @@ const CanvasInner: React.FC = () => {
     () => mathFilesByName(collectSessionMathFiles(doc, doc.activeSessionId)),
     [doc.mathBoard, doc.stageFiles, doc.sessions, doc.activeSessionId],
   );
+  const sessionMathImages = useMemo(
+    () =>
+      mathImageModalOpen
+        ? collectSessionMathImages(doc, doc.activeSessionId)
+        : [],
+    [mathImageModalOpen, doc.mathBoard, doc.stageFiles, doc.sessions, doc.activeSessionId],
+  );
 
   useCanvasCamera({
     cards: doc.cards,
@@ -469,7 +476,7 @@ const CanvasInner: React.FC = () => {
       )}
       <InsertMathImageModal
         open={mathImageModalOpen}
-        images={collectSessionMathImages(doc, doc.activeSessionId)}
+        images={sessionMathImages}
         onClose={() => setMathImageModalOpen(false)}
         onSelect={(image) => {
           setMathImageModalOpen(false);

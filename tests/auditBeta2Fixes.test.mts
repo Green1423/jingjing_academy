@@ -5,6 +5,17 @@ import { normalizeScalarNotation } from '../src/utils/mathboard/scalarExpr.ts';
 
 const read = (relative: string) => fs.readFileSync(new URL(`../${relative}`, import.meta.url), 'utf8');
 
+test('audit round 13: closed math-image picker stops normalizing all boards and fence scene is memoized', () => {
+  const canvas = read('src/components/CanvasWorkspace.tsx');
+  assert.match(canvas, /const sessionMathImages = useMemo\(/);
+  assert.match(canvas, /mathImageModalOpen\r?\n\s+\? collectSessionMathImages\(doc, doc\.activeSessionId\)\r?\n\s+: \[\]/);
+  assert.match(canvas, /images=\{sessionMathImages\}/);
+  assert.doesNotMatch(canvas, /images=\{collectSessionMathImages\(doc, doc\.activeSessionId\)\}/);
+  const fence = read('src/components/MathBoardFence.tsx');
+  assert.match(fence, /const scene3d = useMemo\(/);
+  assert.match(fence, /\[is3D, spec\.scene3d\]/);
+});
+
 test('audit round 12: instant microphone stop is rejected with a user-visible error instead of empty WAV', () => {
   const audio = read('src/utils/audio.ts');
   assert.match(audio, /MIN_RECORDING_SAMPLES = 1600/);

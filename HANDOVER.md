@@ -1,6 +1,6 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：**2.1.0-beta.14**（Android versionCode 2101400；最新 §100：审计第十二轮空录音WAV门控与UI提示；§99：教务处部分正文与多会话派发）
+> 当前版本：**2.1.0-beta.15**（Android versionCode 2101500；最新 §101：审计第十三轮Canvas数学图片选择器/3D围栏归一化memo化；§100：空录音门控）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
@@ -42,6 +42,15 @@
 
 - 产物核验：Windows x64/ARM64 `鲸鲸大学堂.exe` ProductVersion 均 `2.0.0-rc2`，Python `zipfile.testzip()` 通过；Linux amd64/arm64 DEB `dpkg-deb -f` Version/Architecture 正确，RPM `Version: 2.0.0~rc2`；Android `aapt2` `versionName=2.0.0-rc2` / `versionCode=2002002` / arm64-v8a，最终 APK 的 `.so` 含 DoH 回退实现。最终无调试 rc2 APK 已覆盖安装 Pad 407a2949 并冷启动，MainActivity 源码 `WebView/Debugging` 命中 0，WebView 调试 socket=0，Gboard 默认。真实音频播放测试在同源码临时调试包上进行，随后重新安装最终无调试包；最终包未重复人工点击播放（同一 .so 实现已实测）。Windows/Linux 仅构建+元数据/完整性校验，未实机启动。人工听审未做，只验证了真实合成音频被连续播放与时长/位置/缓存变化。
 
+
+## 101. 2.1.0-beta.15：审计第十三轮（2026-12-21）
+- **Item22子项**：CanvasWorkspace mathImageModalOpen关闭时不调用collectSessionMathImages，打开时useMemo按doc.mathBoard/doc.stageFiles/doc.sessions/doc.activeSessionId缓存并复用；MathBoardFence引入useMemo([is3D,spec.scene3d])缓存normalizeMathBoard3DScene，同spec身份的render不再重复归整。静态回归test121、tsc通过。
+- **未完成**：App/UnifiedComposer/StepAutoController仍订阅整份doc；sendPrompt每帧doc新引用、MathMarkdown已闭合围栏仍然重写DOM/重挂hydrate、3D旋转全量render等核心问题未变。只称Item22部分优化，不宣称性能P0关闭。最终/Pad/APK见§101.1。
+
+### 101.1 beta.15 Android实装与鲸鱼回归
+- `release/鲸鲸大学堂_2.1.0-beta.15_arm64.apk`：56,510,414字节，SHA-256 `72f7204bd5383ca559c7662e710cdf2154403c9df881517e01b49ce3a936411d`，apksigner、ZIP CRC通过；覆盖安装407a2949成功，versionName2.1.0-beta.15/versionCode2101500。
+- 首次启动PID为空，前台为用户远程app；重新am start后PID27459为鲸鲸大学堂，执行原§8.3导航取得生产包3D Step截图`.tmp/beta15-pad-3d-step.png`，球面、公式标签、鲸鱼/“指重点”正常。
+- 自动测试：前端121/121、tsc/build通过；Rust本轮业务未改，沿用beta.10全工作区224 passed /0 failed /2 ignored、0 warning。其余五平台未重打；Item22仅部分优化，goal active。
 
 ## 100. 2.1.0-beta.14：审计第十二轮（2026-12-21）
 - **Item38音频子项**：audio.ts新增MIN_RECORDING_SAMPLES=1600；startWavRecording.stop在合并encode前若totalLen<1600抛用户可读Error，cleanup已先释放麦克风，不生成空/单采样WAV；UnifiedComposer停止录音与ASR包入try/catch，showToast反馈且finally复位transcribing。新增静态回归，tsc/test120通过。

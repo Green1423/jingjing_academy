@@ -1,4 +1,4 @@
-import { Component, useEffect, useLayoutEffect, useRef, useState, type FC, type ReactNode } from 'react';
+import { Component, useEffect, useLayoutEffect, useMemo, useRef, useState, type FC, type ReactNode } from 'react';
 import type { MathBoardSpec } from '@/types/mathboard';
 import { MathBoardCanvas } from '@/components/mathboard/MathBoardCanvas';
 import { MathBoard3DCanvas } from '@/components/mathboard3d/MathBoard3DCanvas';
@@ -102,7 +102,10 @@ export const MathBoardFence: FC<MathBoardFenceProps> = ({
   const cardRef = useRef<HTMLDivElement>(null);
   const title = typeof spec.title === 'string' ? spec.title.trim() : '';
   const is3D = spec.mode === '3d' && Boolean(spec.scene3d);
-  const scene3d = is3D && spec.scene3d ? normalizeMathBoard3DScene(spec.scene3d) : null;
+  const scene3d = useMemo(
+    () => (is3D && spec.scene3d ? normalizeMathBoard3DScene(spec.scene3d) : null),
+    [is3D, spec.scene3d],
+  );
 
   // Slides paint light/dark paper scopes with their own inline text color while
   // the app-level M3 tokens stay on the app theme. Let the canvas engine read
