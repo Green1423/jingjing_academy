@@ -94,6 +94,11 @@ export const MaterialViewerModal: React.FC = () => {
   const viewportScrollRef = useRef<HTMLDivElement>(null);
   const stageContainerRef = useRef<HTMLDivElement>(null);
   const saveTimerRef = useRef<number | null>(null);
+  const pendingAnnotationSaveRef = useRef<{
+    notebookId: string;
+    materialId: string;
+    annotations: MaterialAnnotationFile;
+  } | null>(null);
   const pdfPageElementsRef = useRef<Map<number, HTMLDivElement>>(new Map());
   const pageIdxRef = useRef(0);
   const programmaticScrollRef = useRef<number | null>(null);
@@ -167,8 +172,30 @@ export const MaterialViewerModal: React.FC = () => {
     pageIdxRef.current = pageIdx;
   }, [pageIdx]);
 
+  const flushPendingAnnotationSave = useCallback(() => {
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    const pending = pendingAnnotationSaveRef.current;
+    pendingAnnotationSaveRef.current = null;
+    if (!pending) return;
+    void api.saveStudyMaterialAnnotations(
+      pending.notebookId,
+      pending.materialId,
+      pending.annotations,
+    ).catch((err) => {
+      showToast(`保存资料批注失败：${String(err)}`);
+    });
+  }, [showToast]);
+
+  // Closing/replacing the viewer can happen within the 350ms debounce window.
+  // Flush the snapshot against its captured material id instead of losing it.
+  useEffect(() => () => flushPendingAnnotationSave(), [flushPendingAnnotationSave]);
+
   // Load material payload whenever viewingMaterialId changes
   useEffect(() => {
+    flushPendingAnnotationSave();
     if (!viewingMaterialId) {
       setPayload(null);
       setPdfDoc(null);
@@ -220,7 +247,7 @@ export const MaterialViewerModal: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [viewingMaterialId, doc.id, clearProgrammaticScrollLock]);
+  }, [viewingMaterialId, doc.id, clearProgrammaticScrollLock, flushPendingAnnotationSave]);
 
   // Track the active PDF page while the user scrolls naturally (no wrap-around).
   useEffect(() => {
@@ -338,11 +365,17 @@ export const MaterialViewerModal: React.FC = () => {
   const scheduleSave = (nextAnn: MaterialAnnotationFile) => {
     setAnnotations(nextAnn);
     if (!viewingMaterialId) return;
+    pendingAnnotationSaveRef.current = {
+      notebookId: doc.id,
+      materialId: viewingMaterialId,
+      annotations: nextAnn,
+    };
     if (saveTimerRef.current !== null) {
       window.clearTimeout(saveTimerRef.current);
     }
     saveTimerRef.current = window.setTimeout(() => {
-      void api.saveStudyMaterialAnnotations(doc.id, viewingMaterialId, nextAnn);
+      saveTimerRef.current = null;
+      flushPendingAnnotationSave();
     }, 350);
   };
 

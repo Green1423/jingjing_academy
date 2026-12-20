@@ -154,6 +154,18 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
   }, [doc.id]);
 
   const recorderRef = useRef<WavRecorderHandle | null>(null);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      const handle = recorderRef.current;
+      recorderRef.current = null;
+      // Switching views unmounts the composer. Release the hardware capture
+      // immediately; an unmounted composer must never keep the mic lit.
+      if (handle) void handle.stop().catch(() => undefined);
+    };
+  }, []);
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -296,7 +308,12 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
     }
 
     try {
-      recorderRef.current = await startWavRecording();
+      const handle = await startWavRecording();
+      if (!mountedRef.current) {
+        void handle.stop().catch(() => undefined);
+        return;
+      }
+      recorderRef.current = handle;
       setRecording(true);
     } catch (e) {
       showToast(`无法打开麦克风：${String(e)}`);

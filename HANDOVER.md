@@ -1,6 +1,6 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：**2.1.0-beta.7**（Android versionCode 2100700；最新 §93：审计第五轮mathjs主包拆分与生产构建实测；§92：审计第四轮Provider凭证/URL与持久化删除边界）
+> 当前版本：**2.1.0-beta.8**（Android versionCode 2100800；最新 §94：后端/前端音频资源释放、二进制附件门控、批注flush；§93：审计第五轮mathjs主包拆分）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
@@ -42,6 +42,15 @@
 
 - 产物核验：Windows x64/ARM64 `鲸鲸大学堂.exe` ProductVersion 均 `2.0.0-rc2`，Python `zipfile.testzip()` 通过；Linux amd64/arm64 DEB `dpkg-deb -f` Version/Architecture 正确，RPM `Version: 2.0.0~rc2`；Android `aapt2` `versionName=2.0.0-rc2` / `versionCode=2002002` / arm64-v8a，最终 APK 的 `.so` 含 DoH 回退实现。最终无调试 rc2 APK 已覆盖安装 Pad 407a2949 并冷启动，MainActivity 源码 `WebView/Debugging` 命中 0，WebView 调试 socket=0，Gboard 默认。真实音频播放测试在同源码临时调试包上进行，随后重新安装最终无调试包；最终包未重复人工点击播放（同一 .so 实现已实测）。Windows/Linux 仅构建+元数据/完整性校验，未实机启动。人工听审未做，只验证了真实合成音频被连续播放与时长/位置/缓存变化。
 
+
+## 94. 2.1.0-beta.8：审计第六轮（2026-12-21）
+- **Item38子项**：UnifiedComposer新增mountedRef及空依赖effect cleanup，卸载时释放录音handle并清ref；异步startWavRecording返回若已unmount则stop不再setRecording。`isLikelyTextAttachment`对MIME text/*、application/json/xml/yaml等及常见文本/代码扩展白名单；图片走压缩、PDF/Office走Rust extract，其他二进制在read base64前抛可读错误，避免乱码入Prompt。MaterialViewerModal新增pendingAnnotationSaveRef及flushPendingAnnotationSave，调度时捕获doc.id/materialId/最新annotations，timer到点/切换/关闭/卸载均发送一次并catching提示；替换原timer仅void异步保存。
+- **未完成**：Item38其余相机手势激活、matchMedia监听、波形重采样/空WAV、全部Item37状态机、Item22流式重渲染等仍待后续。新增前端静态回归；tsc/test115通过。
+- **最终测试/Pad实装/APK见§94.1**；其余五平台仍待统一重打，goal active。
+
+### 94.1 beta.8 Android实装与鲸鱼回归
+- `release/鲸鲸大学堂_2.1.0-beta.8_arm64.apk`：56,526,794字节，SHA-256 `4038c04934d6386f797e0feead55e7c2c9bf48f190107f954f2860f8bf3f1215`，apksigner、ZIP CRC通过；覆盖安装407a2949成功，versionName2.1.0-beta.8/versionCode2100800，PID16213保留数据。
+- 生产包重新打开旧§8.3主线3D Step：球面、公式标签、球面右侧鲸鱼娘及“指重点”正常可见（`.tmp/beta8-pad-3d-step.png`）。自动测试：前端115/115、tsc/build通过；host Rust全工作区224 passed /0 failed /2 ignored、0 warning。其余五平台未重打；Item38仍部分，goal active。
 
 ## 93. 2.1.0-beta.7：审计第五轮（2026-12-21）
 - **Item20子项**：`vite.config.ts`新增build.rollupOptions.output.manualChunks(id)，规范化模块路径后匹配真实node_modules/.pnpm路径中的mathjs、typed-function、fraction.js、complex.js、decimal.js、seedrandom、tiny-emitter，输出独立`vendor-mathjs`。没有把其他UI/舞台库粗暴打入同一vendor，也未改变表达式求值。

@@ -1,6 +1,13 @@
-# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.7
+# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.8
 
 AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel + Material Design 3。支持笔记本/资料精读、自由画布、思维导图、数学画板（2D JSXGraph + 3D SVG）、Slide 分镜、闪卡、Step 单步讲解与小鲸鱼助教语音。
+
+## 2.1.0-beta.8：审计第六轮——麦克风释放、二进制附件门控、批注关闭落盘（2026-12-21）
+
+- **录音卸载释放麦克风**：`UnifiedComposer`记录mountedRef；组件卸载（包括录音态切换视图）清除recorder ref并立刻`handle.stop()`释放stream/processor/AudioContext；`getUserMedia`异步返回时若已卸载也立即stop且不setState。重挂载/StrictMode下重新置mounted true，不受旧异步回调影响。
+- **任意二进制不再乱码入Prompt**：`attachments.ts::isLikelyTextAttachment`按明确文本MIME/扩展名白名单允许纯文本/代码，PDF/Office继续走Rust提取；`.doc/.xls/.zip/.exe`等未知格式直接给用户可读错误，不再`file.text()`解码注入模型上下文。
+- **资料批注关闭/切换不丢**：`MaterialViewerModal`用`pendingAnnotationSaveRef`保存捕获的notebookId/materialId/annotations；350ms防抖timer到点或关闭/切换/卸载时统一flush，清理旧timer并对保存失败提示。旧资料最后一笔不再因立即关闭而丢失。
+- **验证与交付**：前端**115/115**、tsc/build通过；Rust全工作区**224 passed / 0 failed / 2 ignored**、0 warning（本轮Rust未改，仍复验）。Android beta.8最终APK（56,526,794字节，versionCode2100800）SHA-256 `4038c04934d6386f797e0feead55e7c2c9bf48f190107f954f2860f8bf3f1215` 已覆盖安装Pad407a2949（PID16213，保留数据），签名与CRC通过；重开§8.3 3D Step，球面、公式标签、鲸鱼与“指重点”仍正常（`.tmp/beta8-pad-3d-step.png`）。Item38仅关闭上述代码路径；移动端相机手势激活、matchMedia监听、抗混叠重采样/瞬间空WAV以及Item37状态机等仍后续。详见[HANDOVER §94](./HANDOVER.md)。
 
 ## 2.1.0-beta.7：审计第五轮——mathjs从主包拆出（2026-12-21）
 

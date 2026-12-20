@@ -71,3 +71,18 @@ test('audit round 5: mathjs numeric dependency graph is split from the main bund
   assert.match(vite, /return 'vendor-mathjs'/);
   assert.match(vite, /\/node_modules\//);
 });
+
+test('audit round 6: arbitrary binaries stay out of model text and composer unmount releases microphone', () => {
+  const attachments = read('src/utils/attachments.ts');
+  assert.match(attachments, /isLikelyTextAttachment\(name, file\.type\)/);
+  assert.match(attachments, /暂不支持直接读取此文件格式/);
+  assert.match(attachments, /TEXT_EXT_RE.*\|rs\|java\|/);
+  assert.match(attachments, /TEXT_MIME_RE.*text\\\//);
+  const composer = read('src/components/UnifiedComposer.tsx');
+  assert.match(composer, /mountedRef\.current = false;[\s\S]{0,350}handle\.stop\(\)/);
+  assert.match(composer, /const handle = await startWavRecording\(\);[\s\S]{0,180}if \(!mountedRef\.current\)/);
+  const viewer = read('src/components/MaterialViewerModal.tsx');
+  assert.match(viewer, /pendingAnnotationSaveRef = useRef/);
+  assert.match(viewer, /flushPendingAnnotationSave\(\);\n    if \(!viewingMaterialId\)/);
+  assert.match(viewer, /useEffect\(\(\) => \(\) => flushPendingAnnotationSave\(\), \[flushPendingAnnotationSave\]\)/);
+});
