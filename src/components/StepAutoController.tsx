@@ -557,13 +557,25 @@ export const StepAutoController: React.FC = () => {
       activeStage === 'math' ? buildMathNextStepPrompt(live.doc) : buildNextStepPrompt(live.doc);
     // Revision participates in the key: learner edits invalidate the shadow buffer
     // (and its base revision) in the backend, so a new revision asks for a fresh one.
+    // Wait for a short quiet period so a drag, slider move or rapid typing does
+    // not schedule one costly LLM prefetch per persisted revision.
     const key = `${live.doc.id}:${activeSessionId}:${steps.length}:${live.doc.revision}:${activeStage}:${prompt}`;
     if (prefetchKeyRef.current === key) return;
     prefetchKeyRef.current = key;
-    void api.prefetchNextStep(prompt, live.doc.id, activeSessionId).catch((e) => {
-      prefetchKeyRef.current = '';
-      console.warn('[prefetch] next-step request failed', e);
-    });
+    let fired = false;
+    const timer = window.setTimeout(() => {
+      fired = true;
+      void api.prefetchNextStep(prompt, live.doc.id, activeSessionId).catch((e) => {
+        if (prefetchKeyRef.current === key) prefetchKeyRef.current = '';
+        console.warn('[prefetch] next-step request failed', e);
+      });
+    }, 450);
+    return () => {
+      window.clearTimeout(timer);
+      // A cancelled timer never reached the backend. Release its reservation
+      // so returning to the same revision can schedule the prefetch again.
+      if (!fired && prefetchKeyRef.current === key) prefetchKeyRef.current = '';
+    };
   }, [
     viewMode,
     stepMode,

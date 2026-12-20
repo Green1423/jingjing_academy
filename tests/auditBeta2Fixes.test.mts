@@ -5,6 +5,14 @@ import { normalizeScalarNotation } from '../src/utils/mathboard/scalarExpr.ts';
 
 const read = (relative: string) => fs.readFileSync(new URL(`../${relative}`, import.meta.url), 'utf8');
 
+test('audit round 17: next-step prefetch waits for quiet revision and releases cancelled reservation', () => {
+  const controller = read('src/components/StepAutoController.tsx');
+  assert.match(controller, /let fired = false;\r?\n\s+const timer = window\.setTimeout\(\(\) => \{\r?\n\s+fired = true;/);
+  assert.match(controller, /\}, 450\);\r?\n\s+return \(\) => \{\r?\n\s+window\.clearTimeout\(timer\);/);
+  assert.match(controller, /if \(!fired && prefetchKeyRef\.current === key\) prefetchKeyRef\.current = '';/);
+  assert.match(controller, /if \(prefetchKeyRef\.current === key\) prefetchKeyRef\.current = '';\r?\n\s+console\.warn\('\[prefetch\] next-step request failed'/);
+});
+
 test('audit round 16: switching mathboard tools updates interaction flags in place without rebuilding geometry', () => {
   const engine = read('src/utils/mathboard/engine.ts');
   assert.match(engine, /this\.tool = tool;\r?\n\s+this\.opts\.tool = tool;\r?\n\s+this\.applyToolMode\(\);/);

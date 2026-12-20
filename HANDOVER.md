@@ -1,6 +1,6 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：**2.1.0-beta.18**（Android versionCode 2101800；最新 §104：审计第十六轮2D画板切工具原位更新/不再整板重建；§103：标识符缓存有界与narrationPage空白写入跳过）
+> 当前版本：**2.1.0-beta.19**（Android versionCode 2101900；最新 §105：审计第十七轮下一步预取450ms静默防抖；§104：2D切工具原位更新与Pad实测）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
@@ -42,6 +42,15 @@
 
 - 产物核验：Windows x64/ARM64 `鲸鲸大学堂.exe` ProductVersion 均 `2.0.0-rc2`，Python `zipfile.testzip()` 通过；Linux amd64/arm64 DEB `dpkg-deb -f` Version/Architecture 正确，RPM `Version: 2.0.0~rc2`；Android `aapt2` `versionName=2.0.0-rc2` / `versionCode=2002002` / arm64-v8a，最终 APK 的 `.so` 含 DoH 回退实现。最终无调试 rc2 APK 已覆盖安装 Pad 407a2949 并冷启动，MainActivity 源码 `WebView/Debugging` 命中 0，WebView 调试 socket=0，Gboard 默认。真实音频播放测试在同源码临时调试包上进行，随后重新安装最终无调试包；最终包未重复人工点击播放（同一 .so 实现已实测）。Windows/Linux 仅构建+元数据/完整性校验，未实机启动。人工听审未做，只验证了真实合成音频被连续播放与时长/位置/缓存变化。
 
+
+## 105. 2.1.0-beta.19：审计第十七轮（2026-12-21）
+- **Item25预取防抖子项**：StepAutoController next-step prefetch effect按key预约window.setTimeout450ms，清理clearTimeout并在未触发时释放自己的key；触发后 fired=true不误清。请求catch仅if prefetchKeyRef.current===key才清ref。新增静态回归，tsc/test125通过。
+- **未完成**：450ms是经验静默窗口，未做真实Pad点击节拍测量；其他Item25（CSS布局过渡、ScriptProcessor、Base64音频拷贝）仍后续，Item25仍partial goal active。最终/Pad/APK见§105.1。
+
+### 105.1 beta.19 Android实装与鲸鱼回归
+- `release/鲸鲸大学堂_2.1.0-beta.19_arm64.apk`：56,510,414字节，SHA-256 `9c6f0675e0c66ea5cc5f282f558b43d4a81942bf99fe7a7812d9eeae9c07f773`，apksigner、ZIP CRC通过；覆盖安装407a2949成功，versionName2.1.0-beta.19/versionCode2101900，PID461保留数据。
+- 安装后首张沿用上一轮2D状态，2D空板鲸鱼fallback仍可见；点3D后重拍`.tmp/beta19-pad-3d-step.png`，球面、公式标签、球面右侧鲸鱼娘及“指重点”正常可见。未采集真实模型预取调用次数日志，450ms防抖仅静态回归+生产APK启动验证。
+- 自动测试：前端125/125、tsc/build通过；本轮Rust业务未改，沿用beta.10全工作区224 passed /0 failed /2 ignored、0 warning。其余五平台未重打；Item25仍partial，goal active。
 
 ## 104. 2.1.0-beta.18：审计第十六轮（2026-12-21）
 - **Item24切工具子项（实现）**：engine.setTool改applyToolMode，不调用rebuild。Board.setAttribute更新pan.enabled，elements按spec遍历el.setAttribute更新highlight及普通点fixed（select && interactive && isFreeDraggablePoint才可拖）；构造点不写fixed，仍固定。computeStructuralKey移除tool。新增静态回归（未做浏览器交互冒烟）；tsc/test124通过。

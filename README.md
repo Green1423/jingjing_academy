@@ -1,6 +1,12 @@
-# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.18
+# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.19
 
 AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel + Material Design 3。支持笔记本/资料精读、自由画布、思维导图、数学画板（2D JSXGraph + 3D SVG）、Slide 分镜、闪卡、Step 单步讲解与小鲸鱼助教语音。
+
+## 2.1.0-beta.19：审计第十七轮——修订触发的下一步预取加450ms静默窗口（2026-12-21）
+
+- **预取防抖**：StepAutoController的next-step shadow prefetch在revision/步数/舞台等key变化后等待450ms再调用`api.prefetchNextStep`；拖动、滑条移动、快速打字产生的连续revision只在前一次定时器取消后重新计时，静默期结束最多发一次。
+- **取消预约正确释放**：effect清理会clearTimeout，若定时器尚未触发则仅清自己的prefetchKeyRef预约；已发出的预取不被误清，旧请求失败也仅当key仍匹配才清ref，避免干扰新请求。
+- **验证与交付**：前端**125/125**、tsc/build通过；Rust全工作区**224 passed / 0 failed / 2 ignored**、0 warning（本轮Rust未改，沿用beta.10全量复验）。Android beta.19最终APK（56,510,414字节，versionCode2101900）SHA-256 `9c6f0675e0c66ea5cc5f282f558b43d4a81942bf99fe7a7812d9eeae9c07f773` 已覆盖安装Pad407a2949（PID461，保留数据），签名与CRC通过。升级后首个截图继承上次2D状态（鲸鱼仍在右下fallback）；点3D后重拍`.tmp/beta19-pad-3d-step.png`，球面、公式标签、鲸鱼与“指重点”正常。仍为Item25部分优化；doc.revision仍参与key、后台shadow逻辑未改，450ms暂未做实测I/O节拍验证，CSS布局过渡/ScriptProcessor/Base64音频拷贝等未完成。详见[HANDOVER §105](./HANDOVER.md)。
 
 ## 2.1.0-beta.18：审计第十六轮——2D数学画板切工具原位更新交互属性，不再整板重建（2026-12-21）
 
