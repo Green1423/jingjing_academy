@@ -310,13 +310,13 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
     }));
     void api.saveDocument(get().doc);
 
-    let pendingCreate: {
+    const pendingCreates: Array<{
       title: string;
       initialPrompt?: string | null;
       targetStage?: StageKind;
       teachingMode?: TeachingMode;
       skills?: string[];
-    } | null = null;
+    }> = [];
     let pendingResume: {
       sessionId: string;
       followUpPrompt?: string | null;
@@ -459,13 +459,13 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
               });
             } else if (ev.effect.kind === 'session-created') {
               if (ev.effect.autoOpen) {
-                pendingCreate = {
+                pendingCreates.push({
                   title: ev.effect.title,
                   initialPrompt: ev.effect.initialPrompt,
                   targetStage: ev.effect.targetStage,
                   teachingMode: ev.effect.teachingMode,
                   skills: ev.effect.skills,
-                };
+                });
               }
             } else if (ev.effect.kind === 'session-resumed') {
               if (ev.effect.autoOpen) {
@@ -569,26 +569,22 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
       });
       if (get().doc.id === originNotebookId) {
         await api.saveDocument(get().doc);
-        if (!attemptFailed && pendingCreate) {
-          const target = pendingCreate as {
-            title: string;
-            initialPrompt?: string | null;
-            targetStage?: StageKind;
-            teachingMode?: TeachingMode;
-            skills?: string[];
-          };
+        if (!attemptFailed && pendingCreates.length > 0) {
           // Fold back to Hub cleanly & jump into the newly dispatched study session (forwarding attached images!)
           set((s) => ({ doc: { ...s.doc, activeConciergeSessionId: null } }));
-          const dispatchedPrompt =
-            savedSourceRefs.length > 0 && target.initialPrompt
-              ? `${target.initialPrompt}\n\n[关联学习资料：\n${savedSourceRefs.join('\n')}]`
-              : target.initialPrompt ?? undefined;
-          await get().startNewSession(dispatchedPrompt, target.title, {
-            targetStage: target.targetStage,
-            teachingMode: target.teachingMode,
-            skills: target.skills,
-            images: resolvedImages.length > 0 ? resolvedImages : undefined,
-          });
+          for (const target of pendingCreates) {
+            if (get().doc.id !== originNotebookId) break;
+            const dispatchedPrompt =
+              savedSourceRefs.length > 0 && target.initialPrompt
+                ? `${target.initialPrompt}\n\n[关联学习资料：\n${savedSourceRefs.join('\n')}]`
+                : target.initialPrompt ?? undefined;
+            await get().startNewSession(dispatchedPrompt, target.title, {
+              targetStage: target.targetStage,
+              teachingMode: target.teachingMode,
+              skills: target.skills,
+              images: resolvedImages.length > 0 ? resolvedImages : undefined,
+            });
+          }
         } else if (!attemptFailed && pendingResume) {
           const target = pendingResume as {
             sessionId: string;

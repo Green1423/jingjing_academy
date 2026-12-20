@@ -1,6 +1,12 @@
-# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.12
+# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.13
 
 AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel + Material Design 3。支持笔记本/资料精读、自由画布、思维导图、数学画板（2D JSXGraph + 3D SVG）、Slide 分镜、闪卡、Step 单步讲解与小鲸鱼助教语音。
+
+## 2.1.0-beta.13：审计第十一轮——教务处保留部分正文、多个新建会话按序入队（2026-12-21）
+
+- **共享失败收尾保留正文**：`failAssistantMessage`不再把已有`text`覆写为警告；有已输出正文时追加`\n\n⚠️ 错误`，timeilne保留部分文本/思维并结束挂起工具；无正文或已含同一警告时不重复拼接。
+- **多个`notebook_create_session(autoOpen:true)`不再只留最后一个**：conciergeActions改为`pendingCreates`数组，按SSE到达顺序逐个`await startNewSession`，共享原附件/资料引用与各自targetStage/teachingMode/skills；切换笔记本后停止派发剩余项。若中途`startNewSession`抛错仍未事务回滚先前已启动会话，未保证全有或全无。
+- **验证与交付**：前端**119/119**、tsc/build通过；Rust全工作区**224 passed / 0 failed / 2 ignored**、0 warning（本轮Rust未改，沿用beta.10全量复验）。Android beta.13最终APK（56,526,798字节，versionCode2101300）SHA-256 `cb26da72fff91050278148093dd5d261bb78d9dfdbfe9165e3a384e7db25e2b2` 已覆盖安装Pad407a2949（PID23500，保留数据），签名与CRC通过；生产包重开§8.3 3D Step，球面、公式标签、鲸鱼与“指重点”仍正常（`.tmp/beta13-pad-3d-step.png`）。Item37仍partial，其他剩余项继续后续；详见[HANDOVER §99](./HANDOVER.md)。
 
 ## 2.1.0-beta.12：审计第十轮——后台停止/管家收尾不再误伤前台，恢复选择性技能（2026-12-21）
 

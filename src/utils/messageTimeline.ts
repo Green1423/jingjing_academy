@@ -118,10 +118,13 @@ export function failAssistantMessage(
   return messages.map((message) => {
     if (message.id !== assistantId || message.role !== 'assistant') return message;
     const timeline = finalizePendingTimelineTools(message.timeline, interruptedToolMessage) ?? [];
+    const alreadyWarned = message.text.includes(warningText);
     return {
       ...message,
-      text: warningText,
-      timeline: [...timeline, { kind: 'text' as const, text: warningText }],
+      text: message.text.trim()
+        ? alreadyWarned ? message.text : `${message.text}\n\n${warningText}`
+        : warningText,
+      timeline: alreadyWarned ? timeline : [...timeline, { kind: 'text' as const, text: warningText }],
     };
   });
 }

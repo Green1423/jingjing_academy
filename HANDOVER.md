@@ -1,6 +1,6 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：**2.1.0-beta.12**（Android versionCode 2101200；最新 §98：审计第十轮后台停止/管家弹窗作用域与临时skills恢复；§97：上传前回合锁）
+> 当前版本：**2.1.0-beta.13**（Android versionCode 2101300；最新 §99：审计第十一轮失败收尾保留教务处部分正文与多个新建会话按序派发；§98：停止/弹窗作用域与skills恢复）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
@@ -42,6 +42,14 @@
 
 - 产物核验：Windows x64/ARM64 `鲸鲸大学堂.exe` ProductVersion 均 `2.0.0-rc2`，Python `zipfile.testzip()` 通过；Linux amd64/arm64 DEB `dpkg-deb -f` Version/Architecture 正确，RPM `Version: 2.0.0~rc2`；Android `aapt2` `versionName=2.0.0-rc2` / `versionCode=2002002` / arm64-v8a，最终 APK 的 `.so` 含 DoH 回退实现。最终无调试 rc2 APK 已覆盖安装 Pad 407a2949 并冷启动，MainActivity 源码 `WebView/Debugging` 命中 0，WebView 调试 socket=0，Gboard 默认。真实音频播放测试在同源码临时调试包上进行，随后重新安装最终无调试包；最终包未重复人工点击播放（同一 .so 实现已实测）。Windows/Linux 仅构建+元数据/完整性校验，未实机启动。人工听审未做，只验证了真实合成音频被连续播放与时长/位置/缓存变化。
 
+
+## 99. 2.1.0-beta.13：审计第十一轮（2026-12-21）
+- **Item37子项**：messageTimeline.failAssistantMessage共享收尾改为保留已有text并追加warning（已警告则幂等），concierge SSE error/catch也使用该helper故保留部分正文；messageTimeline对应partial断言更新并全过。concierge pendingCreate改pendingCreates数组，session-created按到达顺序push，成功后逐个await startNewSession；每项使用自己的title/initialPrompt/targetStage/teachingMode/skills，图片/savedSourceRefs按原轮共享，离开origin notebook后停止剩余派发。无跨新会话启动事务，后项失败不回滚前项。
+- **验证**：tsc通过、前端test119 pass。Item37仍partial；最终/Pad/APK见§99.1。
+
+### 99.1 beta.13 Android实装与鲸鱼回归
+- `release/鲸鲸大学堂_2.1.0-beta.13_arm64.apk`：56,526,798字节，SHA-256 `cb26da72fff91050278148093dd5d261bb78d9dfdbfe9165e3a384e7db25e2b2`，apksigner、ZIP CRC通过；覆盖安装407a2949成功，versionName2.1.0-beta.13/versionCode2101300，PID23500保留数据。
+- 生产包重新打开旧§8.3主线3D Step：球面、公式标签、球面右侧鲸鱼娘及“指重点”正常可见（`.tmp/beta13-pad-3d-step.png`）。自动测试：前端119/119、tsc/build通过；本轮Rust业务未改，沿用beta.10全工作区224 passed /0 failed /2 ignored、0 warning。其余五平台未重打；Item37仍部分，goal active。
 
 ## 98. 2.1.0-beta.12：审计第十轮（2026-12-21）
 - **Item37子项**：stepActions.stopGeneration提取foregroundTurnKeyOf(s)，仅no explicit key或target等于当前前台session/hub key才清当前UI flags/conciergeRunning与autoCompleteSteps/countdown；后台key仍清各map条目不误伤前台。conciergeActions移除turn-finished无条件清全局弹窗，finally仅viewingSame且hub时清；pendingResume捕获previousSelectiveSkills，应用目标skills后try/finally恢复原值，无skills分支不修改。tsc/test119通过。

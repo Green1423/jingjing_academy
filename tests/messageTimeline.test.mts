@@ -40,7 +40,7 @@ test('failAssistantMessage settles pending tools and appends the warning to text
   assert.notEqual(next, input);
   assert.equal(next[0], user);
   assert.equal(next[1], previous);
-  assert.equal(next[2].text, '⚠️ 网络连接中断');
+  assert.equal(next[2].text, '部分回答\n\n⚠️ 网络连接中断');
   assert.equal(next[2].timeline.length, 3);
   assert.deepEqual(next[2].timeline[1], {
     kind: 'tool',
@@ -63,7 +63,7 @@ test('failAssistantMessage shows a rejection warning even after partial timeline
   const next = failAssistantMessage([failed], 'cm-a-1', '⚠️ 连接被拒绝');
   const target = next[0];
 
-  assert.equal(target.text, '⚠️ 连接被拒绝');
+  assert.equal(target.text, '部分回答\n\n⚠️ 连接被拒绝');
   assert.deepEqual(target.timeline.at(-1), { kind: 'text', text: '⚠️ 连接被拒绝' });
   assert.equal(target.timeline.filter((entry) => entry.kind === 'text').length, 2);
 });
