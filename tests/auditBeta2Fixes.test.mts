@@ -5,6 +5,19 @@ import { normalizeScalarNotation } from '../src/utils/mathboard/scalarExpr.ts';
 
 const read = (relative: string) => fs.readFileSync(new URL(`../${relative}`, import.meta.url), 'utf8');
 
+test('audit round 25: camera-only 3D frames reuse expression/grid resolution for the same objects array', () => {
+  const render = read('src/utils/mathboard3d/render.ts');
+  const canvas = read('src/components/mathboard3d/MathBoard3DCanvas.tsx');
+  assert.match(render, /resolved\?: MathBoard3DResolvedScene;/);
+  assert.match(render, /export function resolveMathBoard3DScene\(scene: MathBoard3DScene, draft = false\)/);
+  assert.match(render, /const \{ items, issues \} = options\.resolved \?\? resolveScene\(scene, draft\);/);
+  assert.match(canvas, /const geometryCacheRef = useRef\(new WeakMap<object, \{/);
+  assert.match(canvas, /if \(cached && cached\.draft === draft\) return cached\.resolved;/);
+  assert.match(canvas, /const resolved = resolveMathBoard3DScene\(renderScene, draft\);/);
+  assert.match(canvas, /resolved: resolvedGeometry,/);
+  assert.match(canvas, /\[renderScene, size\.width, size\.height, theme, selectedId, showSelection, draft, resolvedGeometry\]/);
+});
+
 test('audit round 23: WAV capture prefers an AudioWorklet and keeps an explicit legacy fallback with cleanup', () => {
   const audio = read('src/utils/audio.ts');
   assert.match(audio, /if \(audioCtx\.audioWorklet && typeof AudioWorkletNode !== 'undefined'\)/);

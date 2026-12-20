@@ -1,6 +1,11 @@
-# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.27
+# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.28
 
 AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel + Material Design 3。支持笔记本/资料精读、自由画布、思维导图、数学画板（2D JSXGraph + 3D SVG）、Slide 分镜、闪卡、Step 单步讲解与小鲸鱼助教语音。
+
+## 2.1.0-beta.28：审计第二十五轮——3D轨道/缩放帧复用已解析几何，避免逐帧求值表达式与细分曲面（2026-12-21）
+
+- **按objects数组身份缓存几何**：`resolveMathBoard3DScene(scene,draft)`导出已解析的点/线/面/曲面网格；Canvas按objects数组WeakMap缓存normal与draft两份结果。仅视图yaw/pitch/zoom变化时objects数组身份不变，后续动画帧直接复用几何，不再逐帧编译/求值表达式或重建曲面采样网格；仍每帧投影/着色/排序并生成SVG primitives。
+- **验证与交付**：前端**132/132**、tsc/build通过；Rust全工作区**224 passed / 0 failed / 2 ignored**、0 warning（本轮Rust未改，沿用beta.10全量复验）。Android beta.28最终APK（56,526,862字节，versionCode2102800）SHA-256 `cd9d5cbcd6ceff9da4febe6e8b2fcaff06df4555a24c4107502e300d3de3fa10` 已覆盖安装Pad407a2949（PID18954，保留数据），签名与CRC通过。从Hub→第3/8章→主线大厅→§8.3，真实`input swipe 1700 470→2000 650`（1200ms）轨道旋转前后`.tmp/beta28-pad-3d-before.png`/`beta28-pad-3d-after-orbit.png`可见x/y轴与球面投影确已改变、鲸鱼仍在右下；随后点Step讲解，`.tmp/beta28-pad-3d-step.png`旋转后球面/标签/鲸鱼和“指重点”正常（PID18954）。未做真实帧时间/CPU/分配计数，不宣称SVG每帧重建或全部每帧开销消失；**安全性**：缓存按数组身份及draft区分，场景变更走新数组即失效，不跨Canvas实例，WeakMap不阻止旧数组回收；labelPreview临时数组不缓存；导出不传resolved。详见[HANDOVER §113](./HANDOVER.md)。
 
 ## 2.1.0-beta.27：审计第二十四轮续——Worklet改为同源静态JS绕过CSP对blob脚本的限制，录音界面显示实际引擎（2026-12-21）
 

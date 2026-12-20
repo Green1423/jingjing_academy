@@ -114,6 +114,13 @@ export interface MathBoard3DRenderOptions {
    * gestures stay responsive on dense scenes. Exports never use draft mode.
    */
   draft?: boolean;
+  /**
+   * Geometry resolved by the caller for this exact objects array. The canvas
+   * reuses this while only the camera/view changes, avoiding expression and
+   * surface-grid evaluation on every orbit/zoom animation frame. Omit it to
+   * resolve from the scene as usual (exports and standalone callers).
+   */
+  resolved?: MathBoard3DResolvedScene;
 }
 
 export interface MathBoard3DRenderResult {
@@ -333,6 +340,17 @@ function resolveScene(scene: MathBoard3DScene, draft = false): ResolveResult {
 /** Validate a scene without rendering; returns per-object issue messages. */
 export function validateMathBoard3DScene(scene: MathBoard3DScene): MathBoard3DIssue[] {
   return resolveScene(scene).issues;
+}
+
+/** Opaque resolved geometry for a fixed objects array (draft affects tessellation). */
+export interface MathBoard3DResolvedScene {
+  items: ResolvedItem[];
+  issues: MathBoard3DIssue[];
+}
+
+/** Resolve expressions/geometry without projecting or building SVG primitives. */
+export function resolveMathBoard3DScene(scene: MathBoard3DScene, draft = false): MathBoard3DResolvedScene {
+  return resolveScene(scene, draft);
 }
 
 function geoMaxAbs(geo: Geo, acc: { m: number }): void {
@@ -927,7 +945,7 @@ export function buildMathBoard3DRender(scene: MathBoard3DScene, options: MathBoa
   const theme = options.theme;
   const selectedId = options.showSelection === false ? null : options.selectedId ?? null;
   const draft = options.draft === true;
-  const { items, issues } = resolveScene(scene, draft);
+  const { items, issues } = options.resolved ?? resolveScene(scene, draft);
 
   const visible = items.filter((it) => !it.obj.hidden);
   const bounds = { m: 0 };

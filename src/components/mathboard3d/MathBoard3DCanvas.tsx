@@ -19,6 +19,7 @@ import {
 } from '@/utils/mathboard3d/scene';
 import {
   buildMathBoard3DRender,
+  resolveMathBoard3DScene,
   type MathBoard3DPrimitive,
 } from '@/utils/mathboard3d/render';
 import { buildMathBoard3DSvgString, renderMathBoard3DPng } from '@/utils/mathboard3d/export';
@@ -185,6 +186,10 @@ export const MathBoard3DCanvas = forwardRef<MathBoard3DCanvasHandle, MathBoard3D
     const [override, setOverrideState] = useState<MathBoard3DView | null>(null);
     const [dragging, setDragging] = useState(false);
     const [labelPreview, setLabelPreview] = useState<{ id: string; offset: [number, number] } | null>(null);
+    const geometryCacheRef = useRef(new WeakMap<object, {
+      draft: boolean;
+      resolved: ReturnType<typeof resolveMathBoard3DScene>;
+    }>());
 
     const theme = useMathBoard3DTheme(wrapRef);
 
@@ -502,6 +507,18 @@ export const MathBoard3DCanvas = forwardRef<MathBoard3DCanvasHandle, MathBoard3D
       };
     }, [scene, override, labelPreview]);
     const draft = override !== null;
+    const resolvedGeometry = useMemo(() => {
+      // Label drags only change labelOffset; their transient mapped objects
+      // array is intentionally not cached here. Camera-only frames retain the
+      // exact same objects array and reuse resolved geometry + draft grids.
+      if (labelPreview) return undefined;
+      const objects = renderScene.objects;
+      const cached = geometryCacheRef.current.get(objects);
+      if (cached && cached.draft === draft) return cached.resolved;
+      const resolved = resolveMathBoard3DScene(renderScene, draft);
+      geometryCacheRef.current.set(objects, { draft, resolved });
+      return resolved;
+    }, [renderScene, draft, labelPreview]);
     const render = useMemo(
       () => buildMathBoard3DRender(renderScene, {
         width: size.width,
@@ -510,8 +527,9 @@ export const MathBoard3DCanvas = forwardRef<MathBoard3DCanvasHandle, MathBoard3D
         selectedId,
         showSelection,
         draft,
+        resolved: resolvedGeometry,
       }),
-      [renderScene, size.width, size.height, theme, selectedId, showSelection, draft],
+      [renderScene, size.width, size.height, theme, selectedId, showSelection, draft, resolvedGeometry],
     );
 
     // Release any pending drag frame if the canvas unmounts mid-gesture.

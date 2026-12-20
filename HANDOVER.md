@@ -1,6 +1,6 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：**2.1.0-beta.27**（Android versionCode 2102700；最新 §112.2：同源静态AudioWorklet绕过CSP blob脚本限制+录音占位显示实际engine；§111：AudioWorklet优先采集/回退）
+> 当前版本：**2.1.0-beta.28**（Android versionCode 2102800；最新 §113：审计第二十五轮3D仅视图帧缓存解析几何；§112：同源静态AudioWorklet真机确认）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
@@ -55,6 +55,15 @@
 - **真机确认Worklet**：重开进Hub，点底栏麦克风（已有使用中授权），5秒后`.tmp/beta27-pad-mic-engine.png`占位实际显示“正在聆听语音... [AudioWorklet]”，PID16719。约十余秒后点红色停止，等12秒`.tmp/beta27-pad-mic-stopped.png`回到输入框，底部出现“重试：重新转写语音”，PID仍16719，未出现短录音门控/崩溃。由此在Pad上实证选了AudioWorklet；ASR仍失败无返回文本，不宣称语音识别成功或音质/内存已验。
 - **3D回归**：返回主线大厅滚动文件清单打开§8.3→Step讲解，`.tmp/beta27-pad-3d-step.png`球面、公式标签、鲸鱼及“指重点”正常，PID16719；已点掉残留转写重试条。
 - 自动测试：前端131/131、tsc/build通过；本轮Rust业务未改，沿用beta.10全工作区224 passed /0 failed /2 ignored、0 warning。其余五平台未重打；Item25仍partial，goal active。
+
+## 113. 2.1.0-beta.28：审计第二十五轮（2026-12-21）
+- **Item23 3D每帧几何重算子项**：render导出resolveMathBoard3DScene(scene,draft)，buildMathBoard3DRender options可接收resolved。Canvas用组件内WeakMap按renderScene.objects数组身份缓存{normal,draft}解析结果；仅yaw/pitch/zoom变化即override展开新scene时objects同一数组，命中缓存跳过resolveScene中的表达式/坐标求值和曲面网格采样，仍执行每帧投影/绘制/primitive排序。scene对象更改通常产生新数组即重新解析；labelPreview临时数组不缓存。导出器不传resolved，语义不变。
+- 静态回归test132/tsc通过；未做真实帧时间/CPU/分配计数采样，SVG每帧primitives重建/排序、拖动完毕全量commit仍留后续。最终/Pad/APK见§113.1。
+
+### 113.1 beta.28 Android实装与轨道拖动后鲸鱼回归
+- `release/鲸鲸大学堂_2.1.0-beta.28_arm64.apk`：56,526,862字节，SHA-256 `cd9d5cbcd6ceff9da4febe6e8b2fcaff06df4555a24c4107502e300d3de3fa10`，apksigner、ZIP CRC通过；覆盖安装407a2949成功，versionName2.1.0-beta.28/versionCode2102800，PID18954保留数据。
+- 真机导航：重开Hub→左侧第3、8章会话→主线大厅→滚文件清单→打开§8.3（先落入画板舞台，3D对象正常，鲸鱼右下`.tmp/beta28-pad-3d-before.png`）。在画布空白处真实`input swipe 1700 470 2000 650 1200`→`.tmp/beta28-pad-3d-after-orbit.png`球面投影/x-y轴方向确已改变，鲸鱼仍可正常绘制在右下且PID18954。再点Step讲解→`.tmp/beta28-pad-3d-step.png`旋转后3D球面/公式标签/鲸鱼与“指重点”在Step内正常（底部显示正在准备语音，未做本轮TTS声音验证）。
+- 自动测试：前端132/132、tsc/build通过；本轮Rust业务未改，沿用beta.10全工作区224 passed /0 failed /2 ignored、0 warning。本轮只验证轨道手势期间画面持续更新/最终视图提交正确，未测真实帧时间、主线程耗时或分配，不能声称性能提升数值或SVG每帧重建已消除；其余五平台未重打，Item23仍partial，goal active。
 
 ## 112. 2.1.0-beta.26：审计第二十四轮（2026-12-21）
 - **Item25录音验证子项**：在addModule/构造失败catch输出warn原因，音频图建立后输出实际engine console.info。仅诊断，不改变样本或回退策略。静态回归/tsc通过，最终日志/Pad/APK见§112.1。
