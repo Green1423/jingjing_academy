@@ -1,6 +1,11 @@
-# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.28
+# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.29
 
 AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel + Material Design 3。支持笔记本/资料精读、自由画布、思维导图、数学画板（2D JSXGraph + 3D SVG）、Slide 分镜、闪卡、Step 单步讲解与小鲸鱼助教语音。
+
+## 2.1.0-beta.29：审计第二十六轮——3D深度排序前分配SVG图元身份键，避免排序槽位跨kind复用DOM节点（2026-12-21）
+
+- **问题**：之前SVG节点用排序后数组下标`key={index}`。视角变化引起深度排序换位后，同一槽位可能由polygon变成polyline/circle/text，React便销毁重建该槽位DOM，增加SVG节点抖动。
+- **修复与实机验证**：buildMathBoard3DRender对未排序图元按原始生成顺序及kind生成`${index}:${type}`身份键，排序只移动(p,key)条目，结果同时返回与最终primitives对齐的keys；Canvas改用render.keys[index]作为React key。同一语义图元的节点在深度重排时可被React移动复用，不再因槽位类型变化销毁。前端**133/133**、tsc/build通过；Rust全工作区**224 passed / 0 failed / 2 ignored**、0 warning（本轮Rust未改，沿用beta.10全量复验）。Android beta.29最终APK（56,510,482字节，versionCode2102900）SHA-256 `a4ff4cdca8d0dc46a9642f5a2b552596c50b79f5e5efff11ee4c5d73f43a2379` 已覆盖安装Pad407a2949（PID20538，保留数据），签名与CRC通过。从Hub→第3/8章→主线大厅→§8.3，真实`input swipe 2050 650→1500 480`（1300ms）前后`.tmp/beta29-pad-3d-before.png`/`beta29-pad-3d-after-orbit.png`可见x/y/z布局与球面透视明显改变，鲸鱼仍在右下；随后Step讲解`.tmp/beta29-pad-3d-step.png`可见旋转后的球面/标签/鲸鱼和“指重点”，PID20538。仍每帧全量构建/排序primitives并更新SVG属性；未做DOM mutation计数/帧时间实测，不宣称零重建或帧率提升。详见[HANDOVER §114](./HANDOVER.md)。
 
 ## 2.1.0-beta.28：审计第二十五轮——3D轨道/缩放帧复用已解析几何，避免逐帧求值表达式与细分曲面（2026-12-21）
 

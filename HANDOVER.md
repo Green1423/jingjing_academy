@@ -1,6 +1,6 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：**2.1.0-beta.28**（Android versionCode 2102800；最新 §113：审计第二十五轮3D仅视图帧缓存解析几何；§112：同源静态AudioWorklet真机确认）
+> 当前版本：**2.1.0-beta.29**（Android versionCode 2102900；最新 §114：审计第二十六轮3D深度排序前身份键避免SVG DOM跨kind重建；§113：仅视图帧缓存解析几何）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
@@ -55,6 +55,14 @@
 - **真机确认Worklet**：重开进Hub，点底栏麦克风（已有使用中授权），5秒后`.tmp/beta27-pad-mic-engine.png`占位实际显示“正在聆听语音... [AudioWorklet]”，PID16719。约十余秒后点红色停止，等12秒`.tmp/beta27-pad-mic-stopped.png`回到输入框，底部出现“重试：重新转写语音”，PID仍16719，未出现短录音门控/崩溃。由此在Pad上实证选了AudioWorklet；ASR仍失败无返回文本，不宣称语音识别成功或音质/内存已验。
 - **3D回归**：返回主线大厅滚动文件清单打开§8.3→Step讲解，`.tmp/beta27-pad-3d-step.png`球面、公式标签、鲸鱼及“指重点”正常，PID16719；已点掉残留转写重试条。
 - 自动测试：前端131/131、tsc/build通过；本轮Rust业务未改，沿用beta.10全工作区224 passed /0 failed /2 ignored、0 warning。其余五平台未重打；Item25仍partial，goal active。
+
+## 114. 2.1.0-beta.29：审计第二十六轮（2026-12-21）
+- **Item23 SVG DOM抖动子项**：MathBoard3DRenderResult新增keys，buildMathBoard3DRender在ctx.primitives按原生成顺序映射为{index,key:`${index}:${type}`}后再按layer/depth/index排序，返回排序后对齐的keys。Canvas将React key从排序槽位index改为render.keys[index]；同身份图元换位时React可复用/移动原DOM节点，而非因槽位元素kind变化重建。仍然每帧创建primitives并diff全部属性，未做DOM mutation计数/帧时间实测，不宣称所有重建消失。最终Pad/APK见§114.1。
+
+### 114.1 beta.29 Android实装与反向大幅轨道拖动回归
+- `release/鲸鲸大学堂_2.1.0-beta.29_arm64.apk`：56,510,482字节，SHA-256 `a4ff4cdca8d0dc46a9642f5a2b552596c50b79f5e5efff11ee4c5d73f43a2379`，apksigner、ZIP CRC通过；覆盖安装407a2949成功，versionName2.1.0-beta.29/versionCode2102900，PID20538保留数据。
+- 生产包Hub→左侧第3/8章→主线大厅→文件清单→§8.3（`.tmp/beta29-pad-3d-before.png`）。真实反向大幅`input swipe 2050 650 1500 480 1300`→`.tmp/beta29-pad-3d-after-orbit.png`可见z轴转至上方、y轴偏左、球面透视/网格朝向明显改变、鲸鱼仍右下，PID20538。再点Step讲解→`.tmp/beta29-pad-3d-step.png`旋转后3D球面/公式标签/鲸鱼和“指重点”正常（底部“正在准备语音”未做本轮TTS验收）。
+- 自动测试：前端133/133、tsc/build通过；本轮Rust业务未改，沿用beta.10全工作区224 passed /0 failed /2 ignored、0 warning。仅验证稳定key静态回归及旋转画面功能，没有真机DOM mutation/帧时间/主线程耗时采样；仍每帧生成/排序primitives并diff更新SVG属性，不宣称零重建/提速数值。其余五平台未重打，Item23仍partial，goal active。
 
 ## 113. 2.1.0-beta.28：审计第二十五轮（2026-12-21）
 - **Item23 3D每帧几何重算子项**：render导出resolveMathBoard3DScene(scene,draft)，buildMathBoard3DRender options可接收resolved。Canvas用组件内WeakMap按renderScene.objects数组身份缓存{normal,draft}解析结果；仅yaw/pitch/zoom变化即override展开新scene时objects同一数组，命中缓存跳过resolveScene中的表达式/坐标求值和曲面网格采样，仍执行每帧投影/绘制/primitive排序。scene对象更改通常产生新数组即重新解析；labelPreview临时数组不缓存。导出器不传resolved，语义不变。

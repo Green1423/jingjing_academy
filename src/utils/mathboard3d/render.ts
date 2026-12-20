@@ -127,6 +127,12 @@ export interface MathBoard3DRenderResult {
   width: number;
   height: number;
   primitives: MathBoard3DPrimitive[];
+  /**
+   * Stable React keys aligned with `primitives`, assigned in pre-sort painter
+   * emission order. Depth sorting only reorders these identities instead of
+   * making React reuse a sorted slot's old node for a different primitives kind.
+   */
+  keys: string[];
   issues: MathBoard3DIssue[];
   extent: number;
 }
@@ -976,10 +982,11 @@ export function buildMathBoard3DRender(scene: MathBoard3DScene, options: MathBoa
   for (const { obj, pos } of pointsToDraw) drawPoint(ctx, obj, pos);
 
   // Painter's order: layer first, far (large depth) before near.
-  const primitives = ctx.primitives
-    .map((p, index) => ({ p, index }))
-    .sort((a, b) => a.p.layer - b.p.layer || b.p.depth - a.p.depth || a.index - b.index)
-    .map((entry) => entry.p);
+  const ordered = ctx.primitives
+    .map((p, index) => ({ p, index, key: `${index}:${p.type}` }))
+    .sort((a, b) => a.p.layer - b.p.layer || b.p.depth - a.p.depth || a.index - b.index);
+  const primitives = ordered.map((entry) => entry.p);
+  const keys = ordered.map((entry) => entry.key);
 
-  return { width, height, primitives, issues, extent };
+  return { width, height, primitives, keys, issues, extent };
 }

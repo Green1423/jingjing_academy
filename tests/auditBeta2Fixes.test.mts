@@ -18,6 +18,17 @@ test('audit round 25: camera-only 3D frames reuse expression/grid resolution for
   assert.match(canvas, /\[renderScene, size\.width, size\.height, theme, selectedId, showSelection, draft, resolvedGeometry\]/);
 });
 
+test('audit round 26: sorted 3D primitives keep pre-sort identity keys for React DOM reuse', () => {
+  const render = read('src/utils/mathboard3d/render.ts');
+  const canvas = read('src/components/mathboard3d/MathBoard3DCanvas.tsx');
+  assert.match(render, /keys: string\[\];/);
+  assert.match(render, /\.map\(\(p, index\) => \(\{ p, index, key: `\$\{index\}:\$\{p\.type\}` \}\)\)/);
+  assert.match(render, /\.sort\(\(a, b\) => a\.p\.layer - b\.p\.layer \|\| b\.p\.depth - a\.p\.depth \|\| a\.index - b\.index\)/);
+  assert.match(render, /const keys = ordered\.map\(\(entry\) => entry\.key\);/);
+  assert.match(render, /return \{ width, height, primitives, keys, issues, extent \};/);
+  assert.match(canvas, /<PrimitiveNode key=\{render\.keys\[index\] \?\? index\} primitive=\{primitive\} \/>/);
+});
+
 test('audit round 23: WAV capture prefers an AudioWorklet and keeps an explicit legacy fallback with cleanup', () => {
   const audio = read('src/utils/audio.ts');
   assert.match(audio, /if \(audioCtx\.audioWorklet && typeof AudioWorkletNode !== 'undefined'\)/);

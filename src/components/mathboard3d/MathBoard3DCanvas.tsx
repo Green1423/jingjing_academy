@@ -571,7 +571,7 @@ export const MathBoard3DCanvas = forwardRef<MathBoard3DCanvasHandle, MathBoard3D
         >
           <rect x={0} y={0} width={size.width} height={size.height} fill={theme.background} data-mb3d-background="1" />
           {render.primitives.map((primitive, index) => (
-            <PrimitiveNode key={index} primitive={primitive} />
+            <PrimitiveNode key={render.keys[index] ?? index} primitive={primitive} />
           ))}
         </svg>
       </div>
