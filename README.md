@@ -1,6 +1,12 @@
-# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.29
+# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.30
 
 AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel + Material Design 3。支持笔记本/资料精读、自由画布、思维导图、数学画板（2D JSXGraph + 3D SVG）、Slide 分镜、闪卡、Step 单步讲解与小鲸鱼助教语音。
+
+## 2.1.0-beta.30：审计第二十七轮——流式Markdown仅在HTML纯追加时局部插入，已渲染围栏保持连接并修正每视图存量配额（2026-12-21）
+
+- **避免已闭合围栏每帧被innerHTML重写**：MathMarkdown不再用dangerouslySetInnerHTML整块赋值；useLayoutEffect比较上次输出，若新HTML以旧HTML为前缀则仅`insertAdjacentHTML('beforeend',增量)`，保留已有Mermaid/ECharts/数学画板DOM和实例连接。若更早字节变化（未闭合围栏转为正式围栏、表格重排、编辑/切换内容等）仍整块innerHTML替换并走原清理/重新hydrate。这是局部纯追加优化，不宣称所有流式内容都前缀稳定。
+- **存量也计配额**：hydrateDiagramBlocks/hydrateMathBoardBlocks原本每轮started从0；追加保留旧实例后可能让长回合越过24上限。现初始化时对当前根内ready/rendering实例计数，再计新增pending，保持每视图每类≤24；达到上限的新pending照旧deferred折叠。
+- **验证与交付**：前端**134/134**、tsc/build通过；Rust全工作区**224 passed / 0 failed / 2 ignored**、0 warning（本轮Rust未改，沿用beta.10全量复验）。Android beta.30最终APK（56,526,862字节，versionCode2103000）SHA-256 `9a82948e3bb2a6394a5a3ac7967b5c3c8198d8858859c0f9e8caf5a6454446e0` 已覆盖安装Pad407a2949（PID22426，保留数据），签名与CRC通过。生产包重开Hub及主线大厅`.tmp/beta30-pad-launch.png`/`beta30-pad-mainline.png`正常显示，§8.3→Step讲解`.tmp/beta30-pad-3d-step.png`正常显示讲解文本/3D球面标签/鲸鱼和“指重点”。仅验证初始挂载、已有消息文本与Step更新后的视觉渲染；未做真实流式token期间DOM节点/SVG实例身份或性能计数，不宣称所有流式内容都走增量前缀路径或整树不再重渲染。静态测试见[HANDOVER §115](./HANDOVER.md)。
 
 ## 2.1.0-beta.29：审计第二十六轮——3D深度排序前分配SVG图元身份键，避免排序槽位跨kind复用DOM节点（2026-12-21）
 

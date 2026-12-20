@@ -302,7 +302,12 @@ export function hydrateDiagramBlocks(root: HTMLElement): () => void {
     ),
   );
   const handled: HTMLElement[] = [];
-  let started = 0;
+  // Count already-live instances in this view. Streaming may call this helper
+  // again after an append keeps earlier placeholders connected, so resetting
+  // the quota to zero here would let a long turn accumulate unbounded charts.
+  let started = root.querySelectorAll<HTMLElement>(
+    '[data-jj-diagram][data-jj-state="ready"], [data-jj-diagram][data-jj-state="rendering"]',
+  ).length;
   for (const element of nodes) {
     const existing = activeHydrations.get(element);
     if (existing) {

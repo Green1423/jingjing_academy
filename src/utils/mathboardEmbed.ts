@@ -240,7 +240,11 @@ export function hydrateMathBoardBlocks(root: HTMLElement): () => void {
     ),
   );
   const handled: HTMLElement[] = [];
-  let started = 0;
+  // Existing live boards still count after a streaming append preserves them;
+  // the quota is per view, not only for the placeholders added in this call.
+  let started = root.querySelectorAll<HTMLElement>(
+    '[data-jj-mathboard][data-jj-state="ready"], [data-jj-mathboard][data-jj-state="rendering"]',
+  ).length;
   for (const element of nodes) {
     const existing = activeHydrations.get(element);
     if (existing) {

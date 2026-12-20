@@ -1,6 +1,6 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：**2.1.0-beta.29**（Android versionCode 2102900；最新 §114：审计第二十六轮3D深度排序前身份键避免SVG DOM跨kind重建；§113：仅视图帧缓存解析几何）
+> 当前版本：**2.1.0-beta.30**（Android versionCode 2103000；最新 §115：审计第二十七轮流式Markdown纯追加保留已hydrate围栏DOM+存量配额；§114：3D排序前身份键）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
@@ -55,6 +55,14 @@
 - **真机确认Worklet**：重开进Hub，点底栏麦克风（已有使用中授权），5秒后`.tmp/beta27-pad-mic-engine.png`占位实际显示“正在聆听语音... [AudioWorklet]”，PID16719。约十余秒后点红色停止，等12秒`.tmp/beta27-pad-mic-stopped.png`回到输入框，底部出现“重试：重新转写语音”，PID仍16719，未出现短录音门控/崩溃。由此在Pad上实证选了AudioWorklet；ASR仍失败无返回文本，不宣称语音识别成功或音质/内存已验。
 - **3D回归**：返回主线大厅滚动文件清单打开§8.3→Step讲解，`.tmp/beta27-pad-3d-step.png`球面、公式标签、鲸鱼及“指重点”正常，PID16719；已点掉残留转写重试条。
 - 自动测试：前端131/131、tsc/build通过；本轮Rust业务未改，沿用beta.10全工作区224 passed /0 failed /2 ignored、0 warning。其余五平台未重打；Item25仍partial，goal active。
+
+## 115. 2.1.0-beta.30：审计第二十七轮（2026-12-21）
+- **Item22已闭合围栏保留**：MathMarkdownComponent改用空div + ref + useLayoutEffect应用renderMarkdownWithKatex输出（InlineMath仍用原dangerously）。若新html.startsWith(previous)，只insertAdjacentHTML beforeend追加后缀，旧子DOM（含已hydrate图表/画板）保持连接；否则innerHTML=html整块更新。删除dangerouslySetInnerHTML避免React并行重写。旧hydration cleanup以node.isConnected判断已迁出才dispose，因此追加路径不会销毁旧图表；新effect仅找pending/rendering再hydrate新增部分。changes including pending closed fence cause new HTML non-prefix -> full replace + dispose old.
+- **存量配额**：diagram hydration与mathboardEmbed的started初始为root内state=ready或rendering节点数，再计本次pending，约束24每类每视图；deferred/error不计。未做真实流式token压力/图表实例计数，仅静态回归和Pad生产包渲染回归；完整流式全树重渲染仍partial。
+
+### 115.1 beta.30 Android实装与Markdown/鲸鱼渲染回归
+- `release/鲸鲸大学堂_2.1.0-beta.30_arm64.apk`：56,526,862字节，SHA-256 `9a82948e3bb2a6394a5a3ac7967b5c3c8198d8858859c0f9e8caf5a6454446e0`，apksigner、ZIP CRC通过；覆盖安装407a2949成功，versionName2.1.0-beta.30/versionCode2103000，PID22426保留数据。
+- 生产包重开Hub`.tmp/beta30-pad-launch.png`可见进度/会话文本，进入第3/8章主线大厅`.tmp/beta30-pad-mainline.png`消息正文/思考条正常；再进§8.3→Step讲解`.tmp/beta30-pad-3d-step.png`可见KaTeX讲稿、3D球面/标签/鲸鱼及“指重点”，PID22426。Rust仍沿用beta10全验。未做真实流式token期间DOM mutation观测/图表实例计数，所以只报告静态逻辑与上述实际渲染；全树重渲染、倒序/非前缀编辑全量重写和流式压力仍未关闭。其余五平台未重打，goal active。
 
 ## 114. 2.1.0-beta.29：审计第二十六轮（2026-12-21）
 - **Item23 SVG DOM抖动子项**：MathBoard3DRenderResult新增keys，buildMathBoard3DRender在ctx.primitives按原生成顺序映射为{index,key:`${index}:${type}`}后再按layer/depth/index排序，返回排序后对齐的keys。Canvas将React key从排序槽位index改为render.keys[index]；同身份图元换位时React可复用/移动原DOM节点，而非因槽位元素kind变化重建。仍然每帧创建primitives并diff全部属性，未做DOM mutation计数/帧时间实测，不宣称所有重建消失。最终Pad/APK见§114.1。

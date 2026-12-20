@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import katex from 'katex';
 import { escapeHtml } from '@/utils/html';
 import { diagramKindForFence, diagramPlaceholderHtml } from '@/utils/diagram/kinds';
@@ -65,6 +65,24 @@ const KATEX_CACHE = new Map<string, string>();
 const MathMarkdownComponent: React.FC<MathMarkdownProps> = ({ content, className = '' }) => {
   const html = useMemo(() => renderMarkdownWithKatex(content ?? ''), [content]);
   const containerRef = useRef<HTMLDivElement>(null);
+  const appliedHtmlRef = useRef<string | null>(null);
+  // During streaming, an append-only suffix often leaves the HTML for every
+  // already-rendered block unchanged. Append that suffix to the existing DOM
+  // instead of assigning innerHTML again, which would disconnect every closed
+  // Mermaid/ECharts/math-board instance above it. Any changed earlier byte
+  // (closing a pending fence, table reformat, edit/reload) still replaces html.
+  useLayoutEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    const previous = appliedHtmlRef.current;
+    if (previous === html) return;
+    if (previous !== null && html.startsWith(previous)) {
+      if (html.length > previous.length) container.insertAdjacentHTML('beforeend', html.slice(previous.length));
+    } else {
+      container.innerHTML = html;
+    }
+    appliedHtmlRef.current = html;
+  }, [html]);
   useEffect(() => {
     const container = containerRef.current;
     if (
@@ -91,7 +109,6 @@ const MathMarkdownComponent: React.FC<MathMarkdownProps> = ({ content, className
     <div
       ref={containerRef}
       className={`prose-math text-jj-13-5 leading-relaxed break-words ${className}`}
-      dangerouslySetInnerHTML={{ __html: html }}
     />
   );
 };

@@ -5,6 +5,24 @@ import { normalizeScalarNotation } from '../src/utils/mathboard/scalarExpr.ts';
 
 const read = (relative: string) => fs.readFileSync(new URL(`../${relative}`, import.meta.url), 'utf8');
 
+test('audit round 27: append-only markdown streaming preserves hydrated DOM and counts existing quota', () => {
+  const markdown = read('src/components/MathMarkdown.tsx');
+  const diagram = read('src/utils/diagram/hydration.ts');
+  const mathboard = read('src/utils/mathboardEmbed.ts');
+  const blockComponent = markdown.slice(
+    markdown.indexOf('const MathMarkdownComponent'),
+    markdown.indexOf('MathMarkdownComponent.displayName'),
+  );
+  assert.doesNotMatch(blockComponent, /dangerouslySetInnerHTML/);
+  assert.match(markdown, /const appliedHtmlRef = useRef<string \| null>\(null\);/);
+  assert.match(markdown, /if \(previous !== null && html\.startsWith\(previous\)\) \{/);
+  assert.match(markdown, /container\.insertAdjacentHTML\('beforeend', html\.slice\(previous\.length\)\);/);
+  assert.match(markdown, /container\.innerHTML = html;/);
+  assert.match(markdown, /appliedHtmlRef\.current = html;/);
+  assert.match(diagram, /\[data-jj-diagram\]\[data-jj-state="ready"\], \[data-jj-diagram\]\[data-jj-state="rendering"\]/);
+  assert.match(mathboard, /\[data-jj-mathboard\]\[data-jj-state="ready"\], \[data-jj-mathboard\]\[data-jj-state="rendering"\]/);
+});
+
 test('audit round 25: camera-only 3D frames reuse expression/grid resolution for the same objects array', () => {
   const render = read('src/utils/mathboard3d/render.ts');
   const canvas = read('src/components/mathboard3d/MathBoard3DCanvas.tsx');
