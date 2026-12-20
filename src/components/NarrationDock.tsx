@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Sparkles, Square, Volume2 } from 'lucide-react';
+import { RefreshCw, Sparkles, Square, Volume2 } from 'lucide-react';
 import { AskUserCard } from '@/components/AskUserCard';
 import { CommandApprovalCard } from '@/components/CommandApprovalCard';
 import { InlineMath } from '@/components/MathMarkdown';
@@ -11,7 +11,7 @@ import {
   normalizeCompanionRichText,
   splitNarrationSegments,
 } from '@/utils/narration';
-import { NARRATION_TTS_SEGMENT_MAX_CHARS } from '@/utils/ttsReadScript';
+import { NARRATION_TTS_SEGMENT_MAX_CHARS, containsMathFormula } from '@/utils/ttsReadScript';
 
 interface NarrationDockProps {
   bubble: string | null;
@@ -40,6 +40,7 @@ export const NarrationDock: React.FC<NarrationDockProps> = ({
 }) => {
   const speakNarration = useAcademyStore((s) => s.speakNarration);
   const prepareNarrationBeats = useAcademyStore((s) => s.prepareNarrationBeats);
+  const showToast = useAcademyStore((s) => s.showToast);
   const setNarrationPageAnchor = useAcademyStore((s) => s.setNarrationPageAnchor);
   const stopSpeaking = useAcademyStore((s) => s.stopSpeaking);
   const isTtsSpeaking = useAcademyStore((s) => s.isTtsSpeaking);
@@ -86,6 +87,11 @@ export const NarrationDock: React.FC<NarrationDockProps> = ({
     [beats],
   );
   const hasNarration = Boolean(bubble) || beats.length > 0;
+  const hasFormula = useMemo(
+    () => beats.some((beat) => containsMathFormula(beat.bubble)),
+    [beats],
+  );
+  const [regenerating, setRegenerating] = useState(false);
   const readState =
     narrationRead?.source === expectedSource &&
     narrationRead.targetSignature === expectedTargets &&
@@ -156,6 +162,27 @@ export const NarrationDock: React.FC<NarrationDockProps> = ({
       // Seeking while playing restarts the same audio queue at the visible
       // segment, whose anchor is defined by the identical page table.
       void speakNarration(beats, target);
+    }
+  };
+
+  const regenerateReadScript = async () => {
+    if (regenerating || !hasFormula) return;
+    setRegenerating(true);
+    const wasSpeaking = useAcademyStore.getState().isTtsSpeaking;
+    if (wasSpeaking) stopSpeaking();
+    try {
+      const next = await prepareNarrationBeats(beats, { regenerate: true });
+      showToast(
+        next?.ready
+          ? wasSpeaking
+            ? '已重新生成口语读稿，旧播放已停止，可重新播放'
+            : '已重新生成口语读稿，展示讲稿保持不变'
+          : '重新生成口语读稿未完成，请重试',
+      );
+    } catch (error) {
+      showToast(`重新生成口语读稿失败：${String(error)}`);
+    } finally {
+      setRegenerating(false);
     }
   };
 
@@ -298,6 +325,25 @@ export const NarrationDock: React.FC<NarrationDockProps> = ({
           </div>
           {hasNarration && (
             <div className="flex items-center gap-1 shrink-0">
+              {hasFormula && !isThinking && (
+                <button
+                  type="button"
+                  data-testid="narration-regenerate"
+                  aria-label="重新生成口语读稿"
+                  aria-busy={regenerating || !readState?.ready}
+                  disabled={regenerating || !readState?.ready}
+                  onClick={() => void regenerateReadScript()}
+                  className="p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-primary)] hover:bg-[var(--md-sys-color-surface-container-highest)] disabled:cursor-wait disabled:opacity-55 transition-colors"
+                  title={
+                    regenerating
+                      ? '正在重新生成含公式段落的口语读稿…'
+                      : '重新生成口语读稿（仅含公式段落调用AI，不扩写短句、不改展示讲稿）'
+                  }
+                >
+                  <RefreshCw className={`w-4 h-4 ${regenerating || !readState?.ready ? 'animate-spin' : ''}`} />
+                  <span className="sr-only">重新生成口语读稿</span>
+                </button>
+              )}
               <button
                 type="button"
                 data-testid="narration-play"

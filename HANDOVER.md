@@ -1,6 +1,6 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：**2.0.2（fix.2）**（Android versionCode 2003001；最新 §81：自动语音开关即时朗读、语音开关感知计时与六平台交付；§80：末页控制与长讲稿估算）
+> 当前版本：**2.1.0-alpha.1**（Android versionCode 2100001；最新 §82：公式门控TTS读稿、短句不扩写、手动重新生成；§81：自动语音即时生效与语音开关感知计时）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
@@ -42,6 +42,32 @@
 
 - 产物核验：Windows x64/ARM64 `鲸鲸大学堂.exe` ProductVersion 均 `2.0.0-rc2`，Python `zipfile.testzip()` 通过；Linux amd64/arm64 DEB `dpkg-deb -f` Version/Architecture 正确，RPM `Version: 2.0.0~rc2`；Android `aapt2` `versionName=2.0.0-rc2` / `versionCode=2002002` / arm64-v8a，最终 APK 的 `.so` 含 DoH 回退实现。最终无调试 rc2 APK 已覆盖安装 Pad 407a2949 并冷启动，MainActivity 源码 `WebView/Debugging` 命中 0，WebView 调试 socket=0，Gboard 默认。真实音频播放测试在同源码临时调试包上进行，随后重新安装最终无调试包；最终包未重复人工点击播放（同一 .so 实现已实测）。Windows/Linux 仅构建+元数据/完整性校验，未实机启动。人工听审未做，只验证了真实合成音频被连续播放与时长/位置/缓存变化。
 
+
+## 82. 2.1.0-alpha.1：公式门控读稿、短句不扩写与重新生成（2026-12-20）
+
+### 82.1 行为与边界
+- **为什么门控**：旧 `prepareNarrationBeats` 在Tauri运行时对所有 `visiblePages` 发 `convert_tts_read_script`，纯文字也会被AI润色/扩写。现 `containsMathFormula` 逐页检测LaTeX定界符（含转义美元排除、跨行display math、`\(…\)`/`\[…\]`），只有公式页进入模型；纯文字页直接 `safePrepareFallbackSpeechText` 本地清理（保留原意并屏蔽图示/代码正文），不写模型稿也不调用API。后端 `contains_math_formula` 同样检查，无公式直接Err，避免绕过前端浪费调用。
+- **短句约束**：`TTS_SCRIPT_SYSTEM_PROMPT` 新增短句必须短读/禁补主语背景解释举例重复/保持同样简短；`collect_read_script` 长度上限改 `source_chars*2+12`（上限24k），长输出或扩写判异常，前端逐页catch回退确定性公式 verbalization，不让错误文本进入TTS或保存为model。该护栏保证不无限扩写并限制短句扩写空间；它不是语义相似度模型，<=上限的轻微改写仍依赖强指令拒绝，不宣称数学上杜绝所有改写。
+- **重新生成**：`NarrationDock` 在检测到讲稿公式且非thinking时显示 `RefreshCw` 按钮 `narration-regenerate`。`prepareNarrationBeats(beats,{regenerate:true})` 跳过 ready-state与已存model脚本，`convertReadScriptOnce(..., true)` 删除内存cache key、替换inflight且仅当前请求才写回cache；旧请求受 prepare seq保护不能覆盖新状态。播放中点击先 `stopSpeaking` 避免旧读稿音频继续；完成后toast提示，展示 `pages/原bubble` 不变，用户手动再播。初次准备显示等待态禁用，失败回退可重试。
+- **按页与持久化**：只有公式页调AI；纯文字页同beat混排也本地读。含公式的beat才保存 `ttsScript`，签名 `readScriptSignature=cfg:v2:model|fallback`；只承认v2 model供重载复用，任何fallback beat触发重算（仍有本地fallback可播）。旧 `:model` 全页改写缓存不兼容新策略。TTS内存缓存只存成功模型response，空response失败可重试。
+
+### 82.2 验证
+- 前端 `pnpm exec tsc --noEmit`通过，`pnpm test` **81/81**：`ttsSpeech`新增公式true/false/转义货币/空标记/v2签名；`readScriptPolicy`验证按钮只在hasFormula出现、传regenerate、纯文字guard先于converter、inflight身份保护。
+- Rust `cargo test -p kernel-runtime tts_script` **5 passed**：LaTeX与转义货币边界、短句禁止扩写prompt、扩写超长拒绝、无公式命令边界拒绝且不触会话状态。日志 `.tmp/test-210a1-ttsrust.log`、`.tmp/test-210a1c.log`。
+- 版本同步package/version.ts/tauri/Cargo workspace+Cargo.lock为 **2.1.0-alpha.1**，Android versionCode **2100001**（单调高于2.0.2的2003001）。release仅保留六包与`SHA256SUMS-2.1.0-alpha.1.txt`，旧2.0.2被替换。
+
+| 目标 | 文件（release/） | 字节 | SHA-256 |
+|---|---|---:|---|
+| Windows x64 portable | `鲸鲸大学堂_2.1.0-alpha.1_x64_portable.zip` | 14,341,187 | `97b817267b4667e674a53215970d327fd92dd988841b59293bac47de56532ccb` |
+| Windows ARM64 portable | `鲸鲸大学堂_2.1.0-alpha.1_arm64_portable.zip` | 13,797,574 | `6f1a48223b4443768c5f70122336b16407a8fe83036dcf73d8242e685487ef80` |
+| Linux x64 DEB | `JingjingAcademy_2.1.0-alpha.1_amd64.deb` | 16,159,304 | `5692811a7638ba4aeb4bcb2bdf85e35b3c77cf06af93ab562ae2be3a26a0fad7` |
+| Linux x64 RPM | `JingjingAcademy-2.1.0-alpha.1-1.x86_64.rpm` | 16,165,170 | `780e8f8facde46043aacf9bb22ea8dc84de39581e9a197faba5c857718f9db8c` |
+| Linux ARM64 DEB | `JingjingAcademy_2.1.0-alpha.1_arm64.deb` | 15,804,430 | `7885963e006f092f96e4f1c772c420504e139bbc5ca905a479def38a0b0015ca` |
+| Android ARM64 APK | `鲸鲸大学堂_2.1.0-alpha.1_arm64.apk` | 56,235,178 | `8c7d67b6db1b2aac1217a272db29fb237d5582574c4089d68dc1060c968ff361` |
+
+- 构建证据：Windows x64 5m00s / ARM64 5m30s `pnpm tauri build --target ... --no-bundle --ci` exit0，两zip `testzip()`通过且含新版说明；ARM64首次并发Vite清理`dist/pdfjs`遇EPERM，x64前端完成后使用`.tmp/tauri-arm-skip-frontend.json`复用同一份最终alpha前端bundle只构建native，重新exit0，不修改源码绕过功能。Linux WSL x64 `deb,rpm`与ARM64 `deb` exit0，dpkg-deb两包Version2.1.0-alpha.1/amd64或arm64/Integrity通过、rpm查询通过。未在Windows ARM64或Linux桌面实机运行。
+- Android clean wrapper exit0、crate-type还原`["rlib"]`、release签名证书同上；Pad407a2949 `install -r` Success保留数据，dumpsys versionName2.1.0-alpha.1/versionCode2100001、前台MainActivity PID29052、debug socket0、logcat无FATAL/未捕获JS异常。
+- 验收边界：公式门控与不扩写逻辑经81个前端回归及5个Rust专项，六平台最终产物均含该代码；未在Pad用真实读稿模型逐步点击“重新生成”观察多次响应的交互录屏，也未用真实模型对短句扩写做统计评测；不把构建通过或单测当成真模型质量实测。
 
 ## 81. 2.0.2（fix.2）：自动语音开关即时生效、计时感知语音启停、六平台打包（2026-12-20）
 

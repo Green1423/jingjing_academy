@@ -4,6 +4,7 @@ import test from 'node:test';
 import { latexMathToSpeech, prepareFallbackSpeechText, safePrepareFallbackSpeechText } from '../src/utils/mathSpeech.ts';
 import { narrationBeatsFromFocus } from '../src/utils/narration.ts';
 import { estimateNarrationMs } from '../src/utils/audio.ts';
+import { containsMathFormula, readScriptSignature } from '../src/utils/ttsReadScript.ts';
 
 test('TTS fallback verbalizes real LaTeX rather than replacing it with a placeholder', () => {
   const speech = prepareFallbackSpeechText('由定义，$$D=\\sum_{i=1}^{n} a_{ij}A_{ij}$$，其中 $A_{ij}=(-1)^{i+j}M_{ij}$。');
@@ -12,6 +13,18 @@ test('TTS fallback verbalizes real LaTeX rather than replacing it with a placeho
   assert.match(speech, /西格玛求和，对i等于1，到n/);
   assert.match(speech, /a下标ijA下标ij/);
   assert.match(speech, /i加j/);
+});
+
+test('only formula-bearing pages qualify for AI read-script conversion', () => {
+  assert.equal(containsMathFormula('我们直接读这段概念讲解。'), false);
+  assert.equal(containsMathFormula('价格是 \\$5，这里只是金额。'), false);
+  assert.equal(containsMathFormula('空标记 $$ 不是公式。'), false);
+  assert.equal(containsMathFormula('由 $x^2$ 可得。'), true);
+  assert.equal(containsMathFormula('由 $$\\frac{a}{b}$$ 可得。'), true);
+  assert.equal(containsMathFormula('由 \\(a+b\\) 与 \\[c=d\\] 可得。'), true);
+  const cfg = { ttsScriptProvider: 'p', ttsScriptModel: 'm', ttsScriptReasoningEffort: 'low' };
+  assert.equal(readScriptSignature(cfg, 'model'), 'p/m/low:v2:model');
+  assert.notEqual(readScriptSignature(cfg, 'model'), 'p/m/low:model');
 });
 
 test('TTS fallback reads fractions, roots, powers and Greek symbols', () => {

@@ -11,7 +11,9 @@ import {
 import {
   BoundedReadScriptCache,
   NARRATION_TTS_SEGMENT_MAX_CHARS,
+  containsMathFormula,
   normalizeConvertedReadScript,
+  readScriptSignature,
   safePrepareFallbackSpeechText,
   type TtsScriptModelConfig,
   ttsScriptCacheKey,
@@ -33,15 +35,21 @@ let narrationPrepareSeq = 0;
 const NARRATION_PREPARE_TIMEOUT_MS = 60_000;
 
 /** Deduplicate requests for the same displayed script; failed conversions are retryable. */
-function convertReadScriptOnce(key: string, rawNarration: string): Promise<string> {
-  const cached = readScriptCache.get(key);
-  if (cached) return Promise.resolve(cached);
-  const existing = readScriptInflight.get(key);
-  if (existing) return existing;
+function convertReadScriptOnce(key: string, rawNarration: string, regenerate = false): Promise<string> {
+  if (!regenerate) {
+    const cached = readScriptCache.get(key);
+    if (cached) return Promise.resolve(cached);
+    const existing = readScriptInflight.get(key);
+    if (existing) return existing;
+  } else {
+    readScriptCache.delete(key);
+  }
   const request = api.convertTtsReadScript(rawNarration).then((result) => {
     const normalized = normalizeConvertedReadScript(result?.spokenText ?? '');
     if (!normalized) throw new Error('empty read script');
-    readScriptCache.set(key, normalized);
+    // A superseded request (possibly from an earlier regeneration) must not
+    // repopulate the cache after a newer request started.
+    if (readScriptInflight.get(key) === request) readScriptCache.set(key, normalized);
     return normalized;
   });
   readScriptInflight.set(key, request);
@@ -192,7 +200,8 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
    * the teacher's displayed script. Each original page gets one speech clip so
    * the visible page, playing clip and whale anchor always share an index.
    */
-  prepareNarrationBeats: async (beats) => {
+  prepareNarrationBeats: async (beats, options = {}) => {
+    const regenerate = Boolean(options.regenerate);
     const normalized: NarrationBeat[] = beats
       .map((beat) => ({
         targetCardId: beat.targetCardId ?? null,
@@ -232,6 +241,7 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
     const signature = scriptConfigSignature(cfg);
     const existing = get().narrationRead;
     if (
+      !regenerate &&
       existing?.ready &&
       existing.source === source &&
       existing.targetSignature === targetSignature &&
@@ -264,78 +274,88 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
     };
     commit(visiblePages, [], false, false);
 
-    // Reuse read scripts persisted beside the lecture scripts. Only successful
-    // model conversions are authoritative across reloads; fallback text is
-    // saved for inspection/offline use but retried when the model is available.
-    const expectedSignature = `${signature}:model`;
-    let preservedValid = normalized.length > 0;
-    let speechCursor = 0;
-    const preservedSpeechPages: NarrationReadPage[] = [];
-    for (let beatIndex = 0; beatIndex < normalized.length; beatIndex += 1) {
-      const beat = normalized[beatIndex];
-      const pageCount = beatPageCounts[beatIndex] ?? 0;
-      const savedPages = (beat.ttsScript ?? '').split('\n').filter((line) => line.trim());
-      if (
-        beat.ttsScriptSignature !== expectedSignature ||
-        savedPages.length !== pageCount
-      ) {
-        preservedValid = false;
-        break;
+    // Reuse persisted read scripts only for formula-bearing beats under the new
+    // formula-only policy. Plain beats are always derived locally from prose.
+    // A manual regeneration bypasses both the memory cache and saved scripts.
+    if (!regenerate) {
+      let preservedValid = normalized.length > 0;
+      let speechCursor = 0;
+      let preservedModel = false;
+      const preservedSpeechPages: NarrationReadPage[] = [];
+      for (let beatIndex = 0; beatIndex < normalized.length; beatIndex += 1) {
+        const beat = normalized[beatIndex];
+        const pageCount = beatPageCounts[beatIndex] ?? 0;
+        const beatPages = visiblePages.slice(speechCursor, speechCursor + pageCount);
+        if (containsMathFormula(beat.bubble)) {
+          const savedPages = (beat.ttsScript ?? '').split('\n').filter((line) => line.trim());
+          if (
+            beat.ttsScriptSignature !== readScriptSignature(cfg, 'model') ||
+            savedPages.length !== pageCount
+          ) {
+            preservedValid = false;
+            break;
+          }
+          preservedModel = true;
+          for (const text of savedPages) {
+            preservedSpeechPages.push({ text, targetCardId: visiblePages[speechCursor]?.targetCardId ?? null });
+            speechCursor += 1;
+          }
+        } else {
+          for (const page of beatPages) {
+            preservedSpeechPages.push({
+              text: safePrepareFallbackSpeechText(page.text),
+              targetCardId: page.targetCardId,
+            });
+            speechCursor += 1;
+          }
+        }
       }
-      for (const text of savedPages) {
-        preservedSpeechPages.push({ text, targetCardId: visiblePages[speechCursor]?.targetCardId ?? null });
-        speechCursor += 1;
+      if (preservedValid && preservedSpeechPages.length === visiblePages.length) {
+        return commit(visiblePages, preservedSpeechPages, preservedModel, true);
       }
-    }
-    if (
-      preservedValid &&
-      preservedSpeechPages.length === visiblePages.length
-    ) {
-      return commit(visiblePages, preservedSpeechPages, true, true);
-    }
-
-    if (!api.isTauriRuntime()) {
-      // Browser preview has no background read-script model: synthesize the
-      // deterministic spoken fallback per original page; display stays original.
-      const speechPages = visiblePages.map((page) => ({
-        text: safePrepareFallbackSpeechText(page.text),
-        targetCardId: page.targetCardId,
-      }));
-      return commit(visiblePages, speechPages, false, true);
     }
 
     const results = await Promise.all(
       visiblePages.map(async (page) => {
+        const targetCardId = page.targetCardId;
+        if (!containsMathFormula(page.text)) {
+          // Prose-only pages never contact the converter model.
+          return { text: safePrepareFallbackSpeechText(page.text), targetCardId, mode: 'direct' as const };
+        }
+        if (!api.isTauriRuntime()) {
+          return { text: safePrepareFallbackSpeechText(page.text), targetCardId, mode: 'fallback' as const };
+        }
         const key = ttsScriptCacheKey(page.text, cfg);
         try {
           return {
-            text: await convertReadScriptOnce(key, page.text),
-            targetCardId: page.targetCardId,
-            converted: true,
+            text: await convertReadScriptOnce(key, page.text, regenerate),
+            targetCardId,
+            mode: 'model' as const,
           };
         } catch {
-          return {
-            text: safePrepareFallbackSpeechText(page.text),
-            targetCardId: page.targetCardId,
-            converted: false,
-          };
+          return { text: safePrepareFallbackSpeechText(page.text), targetCardId, mode: 'fallback' as const };
         }
       }),
     );
-    const converted = results.every((result) => result.converted);
+    const formulaPages = results.filter((result) => result.mode !== 'direct');
+    const converted = formulaPages.length > 0 && formulaPages.every((result) => result.mode === 'model');
     if (converted) warnedReadScriptSignature = '';
-    let scriptCursor = 0;
-    const scriptedBeats: NarrationBeat[] = normalized.map((beat, beatIndex) => {
-      const take = beatPageCounts[beatIndex] ?? 0;
-      const pages = results.slice(scriptCursor, scriptCursor + take);
-      scriptCursor += take;
-      return {
-        ...beat,
-        ttsScript: pages.map((page) => page.text).join('\n'),
-        ttsScriptSignature: `${signature}:${converted ? 'model' : 'fallback'}`,
-      };
-    });
-    get().persistNarrationTtsScripts(source, scriptedBeats, notebookId, sessionId, activeStepIndex);
+    if (api.isTauriRuntime() && formulaPages.length > 0) {
+      let scriptCursor = 0;
+      const scriptedBeats: NarrationBeat[] = normalized.map((beat, beatIndex) => {
+        const take = beatPageCounts[beatIndex] ?? 0;
+        const pages = results.slice(scriptCursor, scriptCursor + take);
+        scriptCursor += take;
+        if (!containsMathFormula(beat.bubble)) return beat;
+        const beatConverted = pages.every((page) => page.mode !== 'fallback');
+        return {
+          ...beat,
+          ttsScript: pages.map((page) => page.text).join('\n'),
+          ttsScriptSignature: readScriptSignature(cfg, beatConverted ? 'model' : 'fallback'),
+        };
+      });
+      get().persistNarrationTtsScripts(source, scriptedBeats, notebookId, sessionId, activeStepIndex);
+    }
     return commit(
       visiblePages,
       results.map((result, index) => ({

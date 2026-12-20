@@ -27,7 +27,8 @@ pub struct TtsReadScript {
 /// no app persona, tool definitions, teaching history, or learner data.
 pub(crate) const TTS_SCRIPT_SYSTEM_PROMPT: &str = r#"你是中文 TTS 读稿改写器。把输入讲稿改写成自然、准确、可直接朗读的纯文本。始终用人类能听懂的口语转写讲解，减少符号堆砌：先说清符号代表什么、关系是什么，不把一连串公式或字母记号直接当讲稿；输入若符号密集，也必须转成连贯的中文口语，而不是机械罗列符号。
 - 数学与符号改成中文口语：`2^3`→`2的3次方`，`x^2`→`x的平方`，`sqrt(x)`→`根号x`，`a/b`→`b分之a`，`a_i`→`a下标i`；`≥ ≤ ≠ ≈ ± × ÷` 分别读作 `大于等于 小于等于 不等于 约等于 正负 乘 除以`。LaTeX、上下标、根号、分式、向量箭头、矩阵都要读出来，不能读成“公式”“表达式”或保留 `$ ^ _ \ { }`。
-- 保留原意、事实、逻辑连接和讲解顺序，不扩写、不总结、不回答、不添加开场白或结束语。
+- 保留原意、事实、逻辑连接、句子边界和讲解顺序，不扩写、不润色、不缩写、不总结、不回答、不添加开场白或结束语。
+- **短句必须短读**：原文只有一两个词、一个公式或很短的一句话时，只把其中的公式读出来，保持同样简短；禁止补主语、补背景、补解释、举例、接话、重复或改写成完整长句。不得输出原文没有的说明或评价。
 - 代码标识符、英文缩写和专有名词若需要朗读，按其通常读法写；普通标点用逗号、句号、问号，删掉 Markdown、HTML、LaTeX 定界符与表情标签。
 - 只输出读稿正文，不输出标题、列表编号、角色名、解释、引号或代码围栏。"#;
 
@@ -67,6 +68,67 @@ pub(crate) fn sanitize_tts_script_output(raw: &str) -> String {
         .join("\n")
         .trim()
         .to_string()
+}
+
+/// Frontend only invokes the model for formula pages. Enforce the same rule at
+/// the command boundary so a prose-only request can never pay for a rewrite.
+pub(crate) fn contains_math_formula(text: &str) -> bool {
+    let chars: Vec<char> = text.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '\\' {
+            if let Some(open @ ('(' | '[')) = chars.get(i + 1).copied() {
+                let close = if open == '(' { ')' } else { ']' };
+                let mut j = i + 3;
+                let start = i + 2;
+                while j < chars.len() {
+                    if chars[j] == close && chars[j - 1] == '\\' {
+                        if chars[start..j - 1].iter().any(|c| !c.is_whitespace()) {
+                            return true;
+                        }
+                        break;
+                    }
+                    j += 1;
+                }
+            }
+            i += 2;
+            continue;
+        }
+        if chars[i] != '$' {
+            i += 1;
+            continue;
+        }
+        if chars.get(i + 1) == Some(&'$') {
+            let mut j = i + 2;
+            let mut closed = false;
+            while j + 1 < chars.len() {
+                if chars[j] == '$' && chars[j + 1] == '$' {
+                    if chars[i + 2..j].iter().any(|c| !c.is_whitespace()) {
+                        return true;
+                    }
+                    closed = true;
+                    break;
+                }
+                j += 1;
+            }
+            i = if closed { j + 2 } else { i + 2 };
+            continue;
+        }
+        let mut j = i + 1;
+        let mut content = String::new();
+        while j < chars.len() && !matches!(chars[j], '\n' | '\r') {
+            if chars[j] == '$' {
+                if !content.trim().is_empty() {
+                    return true;
+                }
+                break;
+            }
+            content.push(chars[j]);
+            j += 1;
+        }
+        i += 1;
+    }
+    false
 }
 
 /// Pure request builder: exactly two messages, no tools and no prior turns.
@@ -114,9 +176,9 @@ where
     if clean.is_empty() {
         return Err("读稿转换返回空文本".into());
     }
-    // A rewrite can expand symbols ("x^2" → "x的平方") but must not be an essay or
-    // an unbounded repetition. Keep a generous finite guard for model misbehaviour.
-    let max_chars = source_chars.saturating_mul(5).saturating_add(500).min(24_000);
+    // Spoken expansions like "x的平方" add a few characters, never a new clause.
+    // Tight guard rejects essays/elaborate short sentences and falls back locally.
+    let max_chars = source_chars.saturating_mul(2).saturating_add(12).min(24_000);
     if clean.chars().count() > max_chars {
         return Err("读稿转换结果异常过长".into());
     }
@@ -137,6 +199,9 @@ impl AcademyRuntime {
         }
         if source_chars > MAX_TTS_SCRIPT_INPUT_CHARS {
             return Err(format!("朗读原文过长（最多 {MAX_TTS_SCRIPT_INPUT_CHARS} 字符）"));
+        }
+        if !contains_math_formula(source) {
+            return Err("无公式讲稿直接朗读原文，无需 AI 转写".into());
         }
         let cfg = self.config.read().await.clone();
         if cfg.tts_script_provider.trim().is_empty() || cfg.tts_script_model.trim().is_empty() {
@@ -195,6 +260,19 @@ mod tests {
         for rule in ["2^3", "2的3次方", "x^2", "x的平方", "不输出标题"] {
             assert!(TTS_SCRIPT_SYSTEM_PROMPT.contains(rule), "converter missing rule: {rule}");
         }
+        assert!(TTS_SCRIPT_SYSTEM_PROMPT.contains("短句必须短读"));
+        assert!(TTS_SCRIPT_SYSTEM_PROMPT.contains("禁止补主语"));
+        assert!(TTS_SCRIPT_SYSTEM_PROMPT.contains("不扩写"));
+    }
+
+    #[test]
+    fn formula_gate_accepts_latex_and_rejects_prose_or_escaped_currency() {
+        assert!(contains_math_formula("当 $x^2>0$ 时成立"));
+        assert!(contains_math_formula("结论：$$\\frac{a}{b}$$。"));
+        assert!(contains_math_formula("行内 \\(a+b\\) 与 \\[c=d\\]"));
+        assert!(!contains_math_formula("今天读线性代数第三章，注意句子节奏。"));
+        assert!(!contains_math_formula("价格是 \\$5，不是数学公式。"));
+        assert!(!contains_math_formula("空的 $$ 不是公式"));
     }
 
     #[test]
@@ -236,6 +314,12 @@ mod tests {
         let essay = "很长的扩写".repeat(500);
         let too_long = stream::iter(vec![delta(&essay), stop()]);
         assert!(collect_read_script(too_long, 10).await.unwrap_err().contains("异常过长"));
+
+        let expanded = stream::iter(vec![
+            delta("这里是在给原本很短的句子擅自补充背景、举例和完整解释。"),
+            stop(),
+        ]);
+        assert!(collect_read_script(expanded, 4).await.unwrap_err().contains("异常过长"));
     }
 
     #[tokio::test]
@@ -248,7 +332,9 @@ mod tests {
         let skills = Arc::new(RwLock::new(SkillRegistry::new(None, vec![], None)));
         let rt = AcademyRuntime::new(tmp.clone(), auth, llm, vault, skills, doc);
         rt.config.write().await.tts_script_provider = "missing-tts-script-provider".into();
-        let err = rt.convert_narration_for_tts("2^3 等于 8").await.unwrap_err();
+        let prose = rt.convert_narration_for_tts("这是一句没有公式的短句。").await.unwrap_err();
+        assert!(prose.contains("无需 AI 转写"), "unexpected error: {prose}");
+        let err = rt.convert_narration_for_tts("$2^3$ 等于 8").await.unwrap_err();
         assert!(err.contains("读稿转换请求失败"), "unexpected error: {err}");
         assert!(rt.history.read().await.is_empty());
         assert!(rt.session_states.read().await.is_empty());

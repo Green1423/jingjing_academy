@@ -13,8 +13,11 @@ export const NARRATION_TTS_SEGMENT_MAX_CHARS = 96;
  */
 export class BoundedReadScriptCache {
   private entries = new Map<string, string>();
+  readonly limit: number;
 
-  constructor(readonly limit = TTS_READ_SCRIPT_CACHE_LIMIT) {}
+  constructor(limit = TTS_READ_SCRIPT_CACHE_LIMIT) {
+    this.limit = limit;
+  }
 
   get(key: string): string | undefined {
     const value = this.entries.get(key);
@@ -33,6 +36,10 @@ export class BoundedReadScriptCache {
       if (oldest === undefined) break;
       this.entries.delete(oldest);
     }
+  }
+
+  delete(key: string): void {
+    this.entries.delete(key);
   }
 
   clear(): void {
@@ -63,8 +70,70 @@ export function normalizeConvertedReadScript(text: string): string {
   return text.replace(/\s+/g, ' ').trim();
 }
 
+/** Whether this page actually contains math that needs spoken verbalization. */
+export function containsMathFormula(text: string): boolean {
+  const chars = Array.from(text ?? '');
+  for (let i = 0; i < chars.length; i += 1) {
+    if (chars[i] === '\\') {
+      const open = chars[i + 1];
+      if (open === '(' || open === '[') {
+        const close = open === '(' ? ')' : ']';
+        let content = '';
+        for (let j = i + 2; j + 1 < chars.length; j += 1) {
+          if (chars[j] === '\\' && chars[j + 1] === close) {
+            if (content.trim()) return true;
+            break;
+          }
+          content += chars[j];
+        }
+      }
+      // Escaped dollars (currency) and other escaped characters are prose.
+      i += 1;
+      continue;
+    }
+    if (chars[i] !== '$') continue;
+    if (chars[i + 1] === '$') {
+      for (let j = i + 2; j + 1 < chars.length; j += 1) {
+        if (chars[j] === '$' && chars[j + 1] === '$') {
+          if (chars.slice(i + 2, j).join('').trim()) return true;
+          break;
+        }
+      }
+      i += 1;
+      continue;
+    }
+    let content = '';
+    for (let j = i + 1; j < chars.length && chars[j] !== '\n' && chars[j] !== '\r'; j += 1) {
+      if (chars[j] === '\\') {
+        if (j + 1 >= chars.length) break;
+        content += chars[j] + chars[j + 1];
+        j += 1;
+        continue;
+      }
+      if (chars[j] === '$') {
+        if (content.trim()) return true;
+        break;
+      }
+      content += chars[j];
+    }
+  }
+  return false;
+}
+
+/**
+ * Versioned policy: plain pages never call AI and are read from deterministic
+ * local cleanup; only formula pages may use the model. Old rc-era persisted
+ * read scripts were generated for every page and must not bypass this rule.
+ */
+export function readScriptSignature(
+  cfg: TtsScriptModelConfig,
+  mode: 'direct' | 'model' | 'fallback',
+): string {
+  return `${cfg.ttsScriptProvider}/${cfg.ttsScriptModel}/${cfg.ttsScriptReasoningEffort}:v2:${mode}`;
+}
+
 export {
   latexMathToSpeech,
   prepareFallbackSpeechText,
   safePrepareFallbackSpeechText,
-} from './mathSpeech';
+} from './mathSpeech.ts';
