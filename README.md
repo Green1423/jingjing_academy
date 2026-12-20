@@ -15,11 +15,12 @@ AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel
 - **数学画板参数实时刷新**：侧栏参数值仅改变非结构性`spec`，`setSpec`更新值后显式`board.update()`让JSXGraph重新求值依赖滑块的点/函数/曲线；修复值已变但图上几何滞后的回归。
 - **exam_create_paper同步试题集**：考试命题/批改的`CanvasMutated`不再被“下一步requireStepCommit事务”暂存后随未提交草稿丢弃；成功效果立即发往前端并记录标记，即使本轮未commit_step回滚，也只保留`exam_papers`题库变更，Step草稿/焦点仍回滚。
 - **三层支线主线只读栅栏**：仅当主线→教学支线→该支线的Step追问子分支均存在时触发；主线不能创建/编辑/重命名/删除任何类型文件（Markdown/画布/导图/幻灯片/闪卡/数学画板/Step内容）也不能进入Step、开启自动推进/一键全图或调用`open_teaching_stage`。读写由store草稿变更检测、Note编辑器`readOnly`、Step动作、Rust派发`MAINLINE_THREE_TIER_READ_ONLY`多层拒绝；管理元数据、读取、出卷及在教学支线/Step分支正常操作不受影响；两层结构不触发。
+- **连续工具调用不再被轮数拦截**：移除运行时`MAX_TOOL_ITERATIONS=24`及“连续执行了24轮工具调用，已自动暂停”的硬停提示。工具链持续执行到模型自然结束（无工具调用、commit_step/handover）、流/请求失败或用户取消；仍保留上下文自动压缩、单工具超时、显式审批与视觉检查独立预算。
 - **超时审批自动收起**：后端继续以120秒为硬期限并随请求下发绝对`expiresAtMs`；批准卡按该期限自动清除`pendingApproval`及会话持久状态。工具返回`APPROVAL_TIMEOUT`时常规/管家两事件流也立即收起；后端已报“不存在或已过期”时点击不再留下死按钮，短暂IPC失败仍可重试。超时只表示本次命令未执行，不自动放行。
 - **分级返回**：删除顶部显式「返回主线」按钮；分支中左上角原生返回箭头/面包屑按父会话逐级返回：Step追问→所属教学支线→主线大厅，主线再←返回笔记本入口。支线被禁自动推进提示也改为返回上一级；主线→Step两层同样回其直接主线，不跨级。
-- 验证：前端**100/100**、TypeScript/build通过；Rust workspace测试**212 passed/0 failed/2 ignored**、check0warning；真实Edge无头引擎实测参数从1→2时依赖点`(2,1)→(4,2)`，密集标签包围盒0重叠。版本`2.1.0-beta.1` / Android versionCode `2100100`。
+- 验证：前端**101/101**、TypeScript/build通过；Rust workspace测试**212 passed/0 failed/2 ignored**、check0warning；真实Edge无头引擎实测参数从1→2时依赖点`(2,1)→(4,2)`，密集标签包围盒0重叠。版本`2.1.0-beta.1` / Android versionCode `2100100`。
 
-- **交付**：六个最终平台包已重新构建并写入`release/SHA256SUMS-2.1.0-beta.1.txt`（大小/哈希/实装证据见[HANDOVER §87.12](./HANDOVER.md)）。Windows x64/ARM64便携ZIP、Linux x64 DEB/RPM、Linux ARM64 DEB、Android ARM64 APK。最终六包已完成构建、CRC、签名/版本与哈希校验；Pad 407a2949在21:35重新上线，包含Step课堂门控和超时审批自动收起的最终APK已覆盖安装Success并启动（PID30252）。Windows/Linux未实机安装；未在Pad实际等待120秒重现审批超时，需人工点击确认。
+- **交付**：六个最终平台包已重新构建并写入`release/SHA256SUMS-2.1.0-beta.1.txt`（大小/哈希/实装证据见[HANDOVER §87.12](./HANDOVER.md)）。Windows x64/ARM64便携ZIP、Linux x64 DEB/RPM、Linux ARM64 DEB、Android ARM64 APK。最终六包已完成构建、CRC、签名/版本与哈希校验；Pad 407a2949已覆盖安装含无固定轮数工具链、Step课堂门控与超时审批自动收起的最终APK，重启后PID12281存活。Windows/Linux未实机安装；未在Pad人工构造超过24轮的模型调用，需真实长任务确认。
 
 ## 2.1.0-alpha.5：最后一步开启自动语音＋自动播放时正常朗读（2026-12-20）
 
@@ -79,7 +80,7 @@ AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel
 - PPTX 等 OOXML 转义剔除非法 XML 1.0 控制符；Mermaid 节点 ID 加安全前缀规范化，标题/边标签折叠换行并转义引号、尖括号、方括号和反引号。
 - 模型发现请求仅允许 http/https，禁跟随重定向，响应体≤2MiB（错误摘要≤4KiB）。
 - 录音异常释放麦克风，最多300秒自动停止采集，`stop()` 幂等；保留 ScriptProcessor 兼容降级，AudioWorklet 迁移仍待做。
-- 工具迭代达到24轮时向用户显示暂停/继续说明并写入最终助手消息，不再静默停下。
+- （历史，beta.1已移除24轮暂停上限，见顶部与HANDOVER §87.15）工具迭代达到24轮时向用户显示暂停/继续说明并写入最终助手消息，不再静默停下。
 - Anthropic/OpenAI SSE 读取增加90秒空闲超时、2MiB单行/事件上限，改为游标处理后一次性 drain。
 
 正式版版本号 **2.0.0**，Android versionCode **2002999**。完整交付与验证见 HANDOVER §79；终审第二部分的长期项未全部实施，不作为本次已交付能力宣传。

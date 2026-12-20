@@ -91,34 +91,38 @@
 - `dispatch_mathboard.rs`新增`MATHBOARD_COLORS`与`normalize_object_color`。整对象仍须id+kind及完整几何，颜色须规范枚举或null清默认，否则在写doc前返回`INVALID_MATHBOARD_COLOR`；增量支持已有id的`{id,color}`补丁，从现存对象克隆后仅改color并走同一全对象upsert（保留x/y/kind/label/labelOffset/构造引用等）。replace:true仍是全量对象列表，不接受无kind补丁。新增Rust回归`ai_can_edit_and_clear_semantic_object_colors_without_losing_geometry`覆盖补丁保几何、null清除、整对象更新、四类非法值原子拒绝、未知id/replace缺kind、schema枚举；`kernel-tools`该测试1 passed。前端94/94此前通过。
 
 ### 87.11 分级返回、删除返回主线按钮
-- 用户要求分级返回并删除返回主线按钮。`TopBar.tsx`移除独立`teaching-branch-back`「返回主线」胶囊，不再按标签写死主线；左上返回箭头改为`hierarchy-back`：存在`sessions`直接父（`branchParent`）时`openSession(branchParent.id,{preserveChrome:true})`，Step追问回到所属teaching-task，教学支线回到其主线，主线无父仍`openNotebookHub()`。箭头旁面包屑显示直接父标题，title“返回上一级”；没有跳级按钮。`stepGenerationGate.ts`提示改为“使用左上角返回上一级”。新增`tests/hierarchyBackNavigation.test.mts`断言单级父导航、父标题、两处旧文案/按钮移除。前端**100/100**、tsc通过。未做Pad点击验收。
+- 用户要求分级返回并删除返回主线按钮。`TopBar.tsx`移除独立`teaching-branch-back`「返回主线」胶囊，不再按标签写死主线；左上返回箭头改为`hierarchy-back`：存在`sessions`直接父（`branchParent`）时`openSession(branchParent.id,{preserveChrome:true})`，Step追问回到所属teaching-task，教学支线回到其主线，主线无父仍`openNotebookHub()`。箭头旁面包屑显示直接父标题，title“返回上一级”；没有跳级按钮。`stepGenerationGate.ts`提示改为“使用左上角返回上一级”。新增`tests/hierarchyBackNavigation.test.mts`断言单级父导航、父标题、两处旧文案/按钮移除。前端**101/101**、tsc通过。未做Pad点击验收。
+
+### 87.15 连续工具调用不再按24轮硬停
+- 用户明确“连续工具调用不要拦截”，澄清指的是运行时`本次任务连续执行了24轮工具调用，已自动暂停以防无限循环`。`turn.rs`移除`MAX_TOOL_ITERATIONS=24`、`hit_tool_iteration_limit`、计数`sub_step`与暂停文案注入，外层改为无固定轮数的`loop`。自然结束条件不变：模型无工具调用、`commit_step`/handover产生`conclude_now`、流失败/请求错误、用户取消；运行中仍可随时停止，显式审批仍只逐次（用户已批准的连续调用不被轮数统计暂停）。
+- 保留上下文窗口自动压缩（每模型调用前检查）、单工具超时/取消与视觉自检次数预算；不把本修改解释为沙箱或无界单次工具时长。旧AGENTS“24轮须提示”/README历史条目已明确被§87.15覆盖。新增`tests/unboundedToolLoop.test.mts`断言硬上限常量/计数/文案移除且取消、无tool_calls、conclude、stream_failed四类自然退出保留。最终前端**101/101**、tsc通过；`cargo test -p kernel-runtime --locked`54 passed rlib库（另有0 test二进制），0 warning。
 
 ### 87.14 超时命令批准窗自动收起（Pad截图）
 - 用户截图：Step运行到`run_python Error: EXECUTION_FAILED`后，审批窗仍停留，两个按钮无法生效。根因是审批后端`approval.rs`等待120秒后移除pending并返回`APPROVAL_TIMEOUT`，但前端只在用户点击resolve成功或turn-finished清`pendingApproval`；超时后点击`resolve`被后端以“不存在或已过期”拒绝，`respondCommandApproval`的catch却保留卡片等待重试，于是成为永久死窗。后端超时后仍继续模型回合，卡片可能继续遮住未批准的命令。
 - 后端协议：`approval.rs`统一常量`COMMAND_APPROVAL_TIMEOUT_SECONDS=120`，创建`CommandApprovalRequest`时写入绝对epoch毫秒`expiresAtMs`（`permissions.rs`字段，serde default兼容旧记录），timeout等待与下发截止时间同源；审批仍是one-shot fail-closed，超时不会放行。
 - 前端：`src/utils/approvalExpiry.ts`纯函数负责保留后端截止/兼容旧请求按收到时+120s补齐、判断过期、识别`APPROVAL_TIMEOUT`/过期错误。`sendPromptAction`与`conciergeActions`收到approval事件即normalize并持久化；tool-finished若返回审批超时立即清除对应数字并收起窗；`CommandApprovalCard`用绝对deadline设置定时器，截止即`expireCommandApproval`清store与会话viewState并提示“已超时…未执行”，已到期的卡首帧不渲染。用户点击在期限内提交后若IPC短暂失败仍可重试；后端返回不存在/已过期视为终态并自动收起，不再永久禁用。旧`openSession`恢复的pending也补齐deadline。
-- 新增`tests/approvalExpiry.test.mts`3项：120s/截止边界/旧请求补齐，超时outcome与终态错误区分短暂失败，本地模板/事件流/卡片/动作双端接线。最终前端**100/100**、tsc通过；`cargo check --workspace --locked --tests`0 warning、`cargo test -p kernel-tools --locked`74 passed。尚未在Pad实机重现120秒等待（复审时ADB设备断开），由时间边界、真实后端事件契约与静态接线回归验证。
+- 新增`tests/approvalExpiry.test.mts`3项：120s/截止边界/旧请求补齐，超时outcome与终态错误区分短暂失败，本地模板/事件流/卡片/动作双端接线。最终前端**101/101**、tsc通过；`cargo check --workspace --locked --tests`0 warning、`cargo test -p kernel-tools --locked`74 passed。尚未在Pad实机重现120秒等待（复审时ADB设备断开），由时间边界、真实后端事件契约与静态接线回归验证。
 
 ### 87.13 再审：Step模式漏掉的是“教学支线课堂”而非已选追问分支
 - 用户反馈仍未解决后重新对照截图：抽屉下方占位是「输入问题，创建 Step 1 追问分支…」，分支切换器只有「+ 新分支」而无已选分支chip；说明`activeSession`不是Step追问子分支，而是某条`teaching-task`教学支线仍处于`stepMode`。原`branchPickerEmpty = isStepFollowupMode && activeBranchParent === null && !isTeachingBranchSession(activeSession)`为了保留教学支线的正常课堂能力，错误地让它在Step模式也回退显示整个课堂messages，用户看到的就是该课堂刚生成的完整Step讲解（含commit_step/口播），不是新分支自己的追问。只按branchLabel过滤已选Step分支的上一轮改动覆盖不到这条路径。
 - 修复：新增纯`sessionBranches.ts::stepFollowupSurfaceIsEmpty(session,inStepMode)` = `inStepMode && !isStepBranchSession(session)`；`ChatDrawer`与`SessionView`的`branchPickerEmpty`统一使用它（SessionView的hall模式仍不计Step模式）。因此主线Step无分支、teaching-task分支Step无追问时都显示“当前只看追问分支”的空态，不渲染课堂messages；点已有追问分支/发送新建后`activeSession`为真正Step分支，只显示其带`Step N.1`归属标记的自有用户/助手问答。退出Step后教学支线恢复普通课堂对话，未修改持久化父/课堂消息或模型私有fork。
-- `tests/followupBranches.test.mts`新增纯策略回归：主线Step隐藏、teaching-task Step隐藏、真正Step追问显示、teaching-task非Step保持普通课堂；连同归属硬隔离测试，最终前端**100/100**、tsc通过。本轮改造初版误判为“已选分支复制了旧消息”，经截图状态复核纠偏；上一轮id过滤和本轮课堂门控缺一不可。
+- `tests/followupBranches.test.mts`新增纯策略回归：主线Step隐藏、teaching-task Step隐藏、真正Step追问显示、teaching-task非Step保持普通课堂；连同归属硬隔离测试，最终前端**101/101**、tsc通过。本轮改造初版误判为“已选分支复制了旧消息”，经截图状态复核纠偏；上一轮id过滤和本轮课堂门控缺一不可。
 
 ### 87.12 最终六平台产物、安装与验证
-版本 **2.1.0-beta.1** / Android versionCode **2100100**；统一SHA-256清单`release/SHA256SUMS-2.1.0-beta.1.txt`（UTF-8无BOM、LF、六行lowercase）。以下为**含87.14超时审批自动收起**的最终重打包值（2026-12-20 21:33–21:35）。
+版本 **2.1.0-beta.1** / Android versionCode **2100100**；统一SHA-256清单`release/SHA256SUMS-2.1.0-beta.1.txt`（UTF-8无BOM、LF、六行lowercase）。以下为**含87.15移除24轮工具硬停**的最终重打包值（2026-12-20 22:11–22:16）。
 
 | 平台 | 最终包 | 字节 | SHA-256 |
 |---|---|---:|---|
-| Windows x64 portable | 鲸鲸大学堂_2.1.0-beta.1_x64_portable.zip | 14533098 | ee4dcec75ff01800ea5c97a813b5737f0659fce2c9e442db0cfc20fd69b811ea |
-| Windows ARM64 portable | 鲸鲸大学堂_2.1.0-beta.1_arm64_portable.zip | 13980978 | c4ce3dda8ff2f57bded4c26d87a8ae79ef830e4273741d166275b23307104b47 |
-| Linux x64 DEB | JingjingAcademy_2.1.0-beta.1_amd64.deb | 16351566 | 269b3ef8b406232162856de2b4c441e83b792d4ab920b55aa650c982d3f2c277 |
-| Linux x64 RPM | JingjingAcademy-2.1.0-beta.1-1.x86_64.rpm | 16357862 | 1a325af8bd82deaa13ea885137519c7fe4e5c58546f824e13924ce822b09c149 |
-| Linux ARM64 DEB | JingjingAcademy_2.1.0-beta.1_arm64.deb | 15992084 | f7246f2cb54e7c8d07b4664ebfaa3277d51aea89d51405b0398bcc0da3f3bf6e |
-| Android ARM64 APK | 鲸鲸大学堂_2.1.0-beta.1_arm64.apk | 56450434 | 37a5ebf9cf0783a18fb6d548d82952c5a7c01451dd1fcb697e1ff449ef92d1a1 |
+| Windows x64 portable | 鲸鲸大学堂_2.1.0-beta.1_x64_portable.zip | 14532942 | 1dddd5909dbd3535cb47a31cfc9c920dd539e97b55e554f57ff2832d8e0e0ee4 |
+| Windows ARM64 portable | 鲸鲸大学堂_2.1.0-beta.1_arm64_portable.zip | 13980770 | acb6e54269494d76f81925536e6178a0ab5cd6e0d4dcdb48bd27b9caf9b4020f |
+| Linux x64 DEB | JingjingAcademy_2.1.0-beta.1_amd64.deb | 16352170 | e4ef3707489ceeec1aff0a4f65aec952afb951939a5955f10b442dd30d9e8c6a |
+| Linux x64 RPM | JingjingAcademy-2.1.0-beta.1-1.x86_64.rpm | 16358122 | 2c9ba1a85fa3409d8fbab6abca7ff86bfcba76f21d0ca5516bfac19032635580 |
+| Linux ARM64 DEB | JingjingAcademy_2.1.0-beta.1_arm64.deb | 15992572 | acbcddc97d9c132e1dfb9e56397abd239b456ad498e8adcdd154991bff10c1b0 |
+| Android ARM64 APK | 鲸鲸大学堂_2.1.0-beta.1_arm64.apk | 56450466 | f93ae4a1f8563d68ba747085f59457f291212f9f70c89308b403f10697ccebef |
 
-- 六项均由最终源码重新构建。Windows两ZIP经`testzip` CRC、PE machine检查，x64 exe确认内嵌新`expiresAtMs`审批协议；Linux三包经`dpkg-deb -f`/`rpm -qp`核对2.1.0-beta.1与amd64/arm64/x86_64；Android APK CRC 697条通过、`apksigner verify --print-certs`通过，release证书SHA-256 `09609720be96ff6a3a994dc6a7e5c3978d322f3dd293a635feeddd00c1828c75`，`aapt2 dump badging`确认versionName=2.1.0-beta.1/versionCode=2100100。六项最终哈希均重新逐字节计算并通过清单校验。
-- **最终安装**：Pad407a2949在21:35重新上线；包含87.13课堂门控与87.14超时审批修复的最终APK `adb install -r` Success保留数据，force-stop后重启PID30252存活、versionName=2.1.0-beta.1/versionCode=2100100核对通过。Windows/Linux未实机安装。未在Pad实际等待120秒重现审批超时（由截止边界回归、后端真实120s契约、事件清理接线及最终包实装验证）；Step模式空态与此前课堂门控修正已包含同一最终APK，仍需人工点击确认视觉结果。
-- 验证汇总：`pnpm exec tsc --noEmit`通过；最终`pnpm test` **100/100 pass**；Rust `cargo check --workspace --locked --tests` 0 warning、`cargo test -p kernel-tools --locked`74 passed；最终完整`cargo test --workspace --locked` **212 passed / 0 failed / 2 ignored**（联网Edge TTS忽略），0 warning。最终`git diff --check`通过，crate-type已还原`["rlib"]`。
+- 六项均由最终源码重新构建。Windows两ZIP经`testzip` CRC、PE machine检查，x64 exe内嵌新`expiresAtMs`协议且不含已移除的24轮暂停文案；Linux三包经`dpkg-deb -f`/`rpm -qp`核对2.1.0-beta.1与amd64/arm64/x86_64；Android APK CRC 697条通过、`apksigner verify --print-certs`通过，release证书SHA-256 `09609720be96ff6a3a994dc6a7e5c3978d322f3dd293a635feeddd00c1828c75`，`aapt2 dump badging`确认versionName=2.1.0-beta.1/versionCode=2100100。六项最终哈希均重新逐字节计算并通过清单校验。
+- **最终安装**：Pad407a2949 `adb install -r` Success保留数据；force-stop后重启PID12281存活，versionName=2.1.0-beta.1/versionCode=2100100。最终APK含课堂门控、超时审批自动收起与无固定轮数工具链。Windows/Linux未实机安装。未在Pad人工构造超过24轮的模型工具调用或实际空等120秒，分别由取消/自然退出静态回归、截止边界/契约测试和实装验证。
+- 验证汇总：`pnpm exec tsc --noEmit`通过；最终`pnpm test` **101/101 pass**；Rust `cargo test -p kernel-runtime --locked`54 passed，`cargo check --workspace --locked --tests`0 warning，完整`cargo test --workspace --locked` **212 passed / 0 failed / 2 ignored**，0 warning。最终crate-type还原`["rlib"]`。
 
 ## 86. 2.1.0-alpha.5：最终Step自动朗读与pending收尾（2026-12-20）
 
@@ -271,7 +275,7 @@
 - N3 导出 (`kernel-export/lib.rs`)：xml_escape剔除XML1.0非法C0控制/C1/DEL（保留TAB/LF/CR）后再转义；Mermaid节点ID统一`n_`前缀且仅ASCII字母数字下划线，防止end/subgraph/标点；标题/边标签折叠换行，转义& " ' < > [ ]，移除反引号/竖线，不能新增Mermaid指令行。新增xml_escape/mermaid注入回归，Rust总计209 pass。
 - N4发现 (`kernel-llm/discovery/fetch.rs`)：使用禁止重定向的独立短超时客户端，候选仅http/https；响应流式分块最多2MiB（Content-Length预检），HTTP错误摘要最多4KiB。旧的响应错误重试辅助因此不再使用并删除，保持0 warning。
 - N5录音 (`src/utils/audio.ts`)：getUserMedia成功后图构建失败即停止全部track并close AudioContext；录音最多300秒采样，达到后自动cleanup断开release麦克风；stop首次即cleanup并缓存同一Promise，重复调用幂等。仍用ScriptProcessorNode作为跨WebView兼容降级，未完成AudioWorklet迁移，不声称迁移完成。
-- N6回合上限 (`kernel-runtime/turn.rs`)：24轮常量；未conclude跑满上限向RuntimeEvent::TextDelta发明确暂停防无限循环/已完成保留/回复继续，并追加到最终落盘助手消息；取消仍优先不写迟到消息。未实现独立一键继续按钮，用户可在对话回复继续。
+- N6回合上限（历史，beta.1 §87.15已移除该24轮硬停）：原24轮常量；未conclude跑满上限向RuntimeEvent::TextDelta发明确暂停防无限循环/已完成保留/回复继续，并追加到最终落盘助手消息；取消仍优先不写迟到消息。未实现独立一键继续按钮，用户可在对话回复继续。
 - N7 SSE (`kernel-llm/openai.rs`, `anthropic.rs`)：每次byte_stream.next套90秒timeout，超时发可重试Transport错误；缓冲未完结行≤2MiB、事件current_data≤2MiB、预追加总缓冲≤4MiB保护；每数据块用游标扫描换行并复制当前行后一次drain(..consumed)，消除每行O(N)搬移。未做SSE压缩炸弹专门解压预算（reqwest自动gzip默认未启用/由客户端决定）和真实移动网络切网压力测试。
 
 ### 79.2 验证与正式版本

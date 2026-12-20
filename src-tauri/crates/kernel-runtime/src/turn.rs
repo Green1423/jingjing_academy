@@ -452,9 +452,12 @@ impl AcademyRuntime {
         let mut thinking_duration_sec: Option<f64> = None;
         let mut visual_inspect_counts: HashMap<String, u8> = HashMap::new();
 
-        const MAX_TOOL_ITERATIONS: usize = 24;
-        let mut hit_tool_iteration_limit = false;
-        for sub_step in 0..MAX_TOOL_ITERATIONS {
+        // Tool chains run until the model naturally concludes (no tool calls,
+        // commit_step/handover), a stream/request fails, or the user cancels.
+        // There is deliberately NO fixed per-turn tool-round cap: long legitimate
+        // read/build/verify chains must not be interrupted after an arbitrary
+        // count. Cancellation and visual-inspection budgets remain independent.
+        loop {
             let mut substream_text = String::new();
             if cancel.is_cancelled() {
                 break;
@@ -1133,9 +1136,6 @@ impl AcademyRuntime {
                     self.history.write().await.push(reminder);
                 }
             }
-            if sub_step + 1 == MAX_TOOL_ITERATIONS {
-                hit_tool_iteration_limit = true;
-            }
         }
 
         // A replaced/stopped run must not persist stale stage/messages or emit a late
@@ -1143,15 +1143,6 @@ impl AcademyRuntime {
         if cancel.is_cancelled() {
             self.clear_turn_cancel(&turn_key, run_id).await;
             return;
-        }
-        if hit_tool_iteration_limit {
-            let notice = format!(
-                "\n\n⚠️ 本次任务连续执行了 {MAX_TOOL_ITERATIONS} 轮工具调用，已自动暂停以防无限循环。已完成的内容会保留；请检查结果后回复“继续”再接着处理。"
-            );
-            accumulated_text.push_str(&notice);
-            let _ = tx
-                .send(RuntimeEvent::TextDelta { delta: notice })
-                .await;
         }
         strip_retry_continuation_reminders(&mut local_history);
         let retry_prefix = session_state
