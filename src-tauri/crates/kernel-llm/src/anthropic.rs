@@ -612,14 +612,27 @@ fn spawn_anthropic_stream(
                     let _ = tx.send(Err(LlmError::new(LlmFailureCode::Auth, "Session revoked"))).await;
                     break;
                 }
-                item = byte_stream.next() => item,
+                item = tokio::time::timeout(std::time::Duration::from_secs(90), byte_stream.next()) => match item {
+                    Ok(item) => item,
+                    Err(_) => {
+                        let _ = tx.send(Err(LlmError::new(LlmFailureCode::Transport, "SSE 空闲读取超时（90秒）"))).await;
+                        break;
+                    }
+                },
             };
 
             match next_item {
                 Some(Ok(bytes)) => {
+                    if raw_buf.len().saturating_add(bytes.len()) > 4 * 1024 * 1024 {
+                        let _ = tx.send(Err(LlmError::new(LlmFailureCode::Transport, "SSE 行缓冲超过 2 MiB 上限"))).await;
+                        break;
+                    }
                     raw_buf.extend_from_slice(&bytes);
-                    while let Some(pos) = raw_buf.iter().position(|&b| b == b'\n') {
-                        let mut line_bytes: Vec<u8> = raw_buf.drain(..=pos).collect();
+                    let mut consumed = 0usize;
+                    while let Some(rel) = raw_buf[consumed..].iter().position(|&b| b == b'\n') {
+                        let pos = consumed + rel;
+                        let mut line_bytes: Vec<u8> = raw_buf[consumed..=pos].to_vec();
+                        consumed = pos + 1;
                         if line_bytes.ends_with(b"\n") {
                             line_bytes.pop();
                         }
@@ -663,7 +676,16 @@ fn spawn_anthropic_stream(
                                 current_data.push('\n');
                             }
                             current_data.push_str(rest.trim_start());
+                            if current_data.len() > 2 * 1024 * 1024 {
+                                let _ = tx.send(Err(LlmError::new(LlmFailureCode::Transport, "SSE 事件数据超过 2 MiB 上限"))).await;
+                                return;
+                            }
                         }
+                    }
+                    raw_buf.drain(..consumed);
+                    if raw_buf.len() > 2 * 1024 * 1024 {
+                        let _ = tx.send(Err(LlmError::new(LlmFailureCode::Transport, "SSE 单行超过 2 MiB 上限"))).await;
+                        break;
                     }
                 }
                 Some(Err(e)) => {

@@ -8,29 +8,71 @@ export interface WavRecorderHandle {
   stop: () => Promise<Uint8Array>;
 }
 
+export const MAX_RECORDING_SECONDS = 300;
+
 export async function startWavRecording(): Promise<WavRecorderHandle> {
   const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-  const audioCtx = new AudioContext();
-  const source = audioCtx.createMediaStreamSource(stream);
-  const processor = audioCtx.createScriptProcessor(4096, 1, 1);
+  let audioCtx: AudioContext | null = null;
+  let source: MediaStreamAudioSourceNode | null = null;
+  let processor: ScriptProcessorNode | null = null;
+  try {
+    audioCtx = new AudioContext();
+    source = audioCtx.createMediaStreamSource(stream);
+    processor = audioCtx.createScriptProcessor(4096, 1, 1);
+  } catch (error) {
+    // Permission was granted but graph construction failed: never leave the
+    // microphone capture alive or its hardware indicator lit.
+    stream.getTracks().forEach((track) => track.stop());
+    if (audioCtx) await audioCtx.close().catch(() => undefined);
+    throw error;
+  }
   const chunks: Float32Array[] = [];
+  let totalSamples = 0;
+  let stopped = false;
+  let cleaned = false;
+  let closePromise: Promise<void> = Promise.resolve();
+  const maxSamples = Math.max(1, Math.floor(audioCtx.sampleRate * MAX_RECORDING_SECONDS));
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    if (processor) {
+      processor.onaudioprocess = null;
+      try { processor.disconnect(); } catch { /* already disconnected */ }
+    }
+    try { source?.disconnect(); } catch { /* already disconnected */ }
+    stream.getTracks().forEach((track) => track.stop());
+    const ctx = audioCtx;
+    closePromise = ctx ? ctx.close().catch(() => undefined) : Promise.resolve();
+  };
 
   processor.onaudioprocess = (ev) => {
+    if (stopped) return;
     const data = ev.inputBuffer.getChannelData(0);
-    chunks.push(new Float32Array(data));
+    const remaining = maxSamples - totalSamples;
+    if (remaining <= 0) {
+      cleanup();
+      return;
+    }
+    const accepted = remaining < data.length ? data.subarray(0, remaining) : data;
+    chunks.push(new Float32Array(accepted));
+    totalSamples += accepted.length;
+    if (totalSamples >= maxSamples) cleanup();
   };
 
   source.connect(processor);
+  // Legacy processor graph retained as universal fallback; no sample is
+  // written, and cleanup always disconnects and releases the microphone.
   processor.connect(audioCtx.destination);
+  let output: Promise<Uint8Array> | null = null;
 
   return {
-    stop: async () => {
-      processor.disconnect();
-      source.disconnect();
-      stream.getTracks().forEach((t) => t.stop());
+    stop: () => {
+      if (output) return output;
+      stopped = true;
       const srcRate = audioCtx.sampleRate;
-      await audioCtx.close();
-
+      cleanup();
+      output = (async () => {
+      await closePromise;
       const totalLen = chunks.reduce((s, c) => s + c.length, 0);
       const merged = new Float32Array(totalLen);
       let offset = 0;
@@ -41,6 +83,8 @@ export async function startWavRecording(): Promise<WavRecorderHandle> {
 
       const resampled = downsampleTo16k(merged, srcRate);
       return encodePcm16Wav(resampled, 16000);
+      })();
+      return output;
     },
   };
 }

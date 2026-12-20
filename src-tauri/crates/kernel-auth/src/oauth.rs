@@ -180,38 +180,70 @@ impl CredentialManager {
     ) -> Result<DeepSeekAccountGrant, AuthError> {
         let timeout = tokio::time::sleep(std::time::Duration::from_secs(600));
         tokio::pin!(timeout);
+        const MAX_CALLBACK_HEADER_BYTES: usize = 16 * 1024;
 
-        let (mut socket, _) = tokio::select! {
-            _ = cancel.cancelled() => {
-                self.fire_auth_cancel(&authorize_id, &verifier).await;
-                return Err(AuthError::OAuthCancelled);
+        // Browsers often prefetch /favicon.ico (or a local probe connects), and
+        // mobile browsers may open the callback with delayed headers. Keep
+        // accepting until the real callback arrives or the total deadline ends.
+        let (mut socket, full_url) = loop {
+            let (mut candidate, _) = tokio::select! {
+                _ = cancel.cancelled() => {
+                    self.fire_auth_cancel(&authorize_id, &verifier).await;
+                    return Err(AuthError::OAuthCancelled);
+                }
+                _ = &mut timeout => {
+                    self.fire_auth_cancel(&authorize_id, &verifier).await;
+                    return Err(AuthError::OAuthFailed("登录超时（10分钟）".into()));
+                }
+                accepted = listener.accept() => {
+                    accepted.map_err(|e| AuthError::OAuthFailed(e.to_string()))?
+                }
+            };
+            let request = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                let mut buf = Vec::with_capacity(2048);
+                let mut chunk = [0u8; 4096];
+                loop {
+                    let n = candidate.read(&mut chunk).await?;
+                    if n == 0 {
+                        return Ok::<_, std::io::Error>(None);
+                    }
+                    if buf.len() + n > MAX_CALLBACK_HEADER_BYTES {
+                        return Ok(Some((buf, true)));
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                    if buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                        return Ok(Some((buf, false)));
+                    }
+                }
+            })
+            .await;
+            let Ok(Ok(Some((buf, oversized)))) = request else {
+                // Idle/empty/reset connection: drop it and keep waiting.
+                continue;
+            };
+            if oversized {
+                let _ = candidate
+                    .write_all(b"HTTP/1.1 431 Request Header Fields Too Large\r\nContent-Length: 0\r\n\r\n")
+                    .await;
+                continue;
             }
-            _ = &mut timeout => {
-                self.fire_auth_cancel(&authorize_id, &verifier).await;
-                return Err(AuthError::OAuthFailed("登录超时（10分钟）".into()));
+            let req_str = String::from_utf8_lossy(&buf);
+            let first_line = req_str.lines().next().unwrap_or_default();
+            let path_part = first_line.split_whitespace().nth(1).unwrap_or("/");
+            let Ok(parsed) = Url::parse(&format!("http://127.0.0.1{path_part}")) else {
+                let _ = candidate
+                    .write_all(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n")
+                    .await;
+                continue;
+            };
+            if parsed.path() != "/oauth/callback" {
+                let _ = candidate
+                    .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
+                    .await;
+                continue;
             }
-            accepted = listener.accept() => {
-                accepted.map_err(|e| AuthError::OAuthFailed(e.to_string()))?
-            }
+            break (candidate, parsed);
         };
-
-        let mut buf = vec![0u8; 4096];
-        let n = socket
-            .read(&mut buf)
-            .await
-            .map_err(|e| AuthError::OAuthFailed(e.to_string()))?;
-        let req_str = String::from_utf8_lossy(&buf[..n]);
-        let first_line = req_str.lines().next().unwrap_or_default();
-        let path_part = first_line.split_whitespace().nth(1).unwrap_or("/");
-        let full_url = Url::parse(&format!("http://127.0.0.1{path_part}"))
-            .map_err(|e| AuthError::OAuthFailed(e.to_string()))?;
-
-        if full_url.path() != "/oauth/callback" {
-            let _ = socket
-                .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
-                .await;
-            return Err(AuthError::OAuthFailed("Unexpected callback path".into()));
-        }
 
         let mut code = None;
         let mut state = None;

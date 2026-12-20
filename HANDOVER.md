@@ -1,6 +1,6 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：2.0.0-rc7（Android versionCode 2002007；最新 §78：进度圆环真实弧长修复、200MiB语音缓存淘汰/原子配置、Vault孤儿卡片回收、计划日期/跨本边界；产物见 §78.4）
+> 当前版本：**2.0.0 正式版**（Android versionCode 2002999；最新 §79：终审 N1–N7 修复与正式交付；历史 rc1–rc7 留存于下方）；终审未完成长期项见 §79.3。
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
@@ -42,6 +42,32 @@
 
 - 产物核验：Windows x64/ARM64 `鲸鲸大学堂.exe` ProductVersion 均 `2.0.0-rc2`，Python `zipfile.testzip()` 通过；Linux amd64/arm64 DEB `dpkg-deb -f` Version/Architecture 正确，RPM `Version: 2.0.0~rc2`；Android `aapt2` `versionName=2.0.0-rc2` / `versionCode=2002002` / arm64-v8a，最终 APK 的 `.so` 含 DoH 回退实现。最终无调试 rc2 APK 已覆盖安装 Pad 407a2949 并冷启动，MainActivity 源码 `WebView/Debugging` 命中 0，WebView 调试 socket=0，Gboard 默认。真实音频播放测试在同源码临时调试包上进行，随后重新安装最终无调试包；最终包未重复人工点击播放（同一 .so 实现已实测）。Windows/Linux 仅构建+元数据/完整性校验，未实机启动。人工听审未做，只验证了真实合成音频被连续播放与时长/位置/缓存变化。
 
+
+## 79. 2.0.0 正式版：FINAL_RC7_AUDIT 终审补漏（2026-12-20）
+
+### 79.1 本轮修复
+- N1 OAuth (`kernel-auth/oauth.rs`)：600秒 deadline内循环accept；每连接5秒读取超时/空/断开只丢该连接继续等；非`/oauth/callback`回404继续，头部上限16KiB（超限431），读到完整头结束符。不再让favicon或半开探测终止登录。
+- N2 SVG (`src/utils/svgSanitize.ts`)：黑名单换严格静态元素白名单（svg/g/defs/几何/渐变/stop/clipPath/mask/文字/image，排除style/script/动画/filter/use/foreignObject），移除全部style属性与on*；href/xlink:href仅#本地或安全栅格data；所有url(...)仅允许`#identifier`；输入UTF-8≤512KiB、节点≤1200。image安全data regex沿用，巨大内嵌图受整体512KiB约束。
+- N3 导出 (`kernel-export/lib.rs`)：xml_escape剔除XML1.0非法C0控制/C1/DEL（保留TAB/LF/CR）后再转义；Mermaid节点ID统一`n_`前缀且仅ASCII字母数字下划线，防止end/subgraph/标点；标题/边标签折叠换行，转义& " ' < > [ ]，移除反引号/竖线，不能新增Mermaid指令行。新增xml_escape/mermaid注入回归，Rust总计209 pass。
+- N4发现 (`kernel-llm/discovery/fetch.rs`)：使用禁止重定向的独立短超时客户端，候选仅http/https；响应流式分块最多2MiB（Content-Length预检），HTTP错误摘要最多4KiB。旧的响应错误重试辅助因此不再使用并删除，保持0 warning。
+- N5录音 (`src/utils/audio.ts`)：getUserMedia成功后图构建失败即停止全部track并close AudioContext；录音最多300秒采样，达到后自动cleanup断开release麦克风；stop首次即cleanup并缓存同一Promise，重复调用幂等。仍用ScriptProcessorNode作为跨WebView兼容降级，未完成AudioWorklet迁移，不声称迁移完成。
+- N6回合上限 (`kernel-runtime/turn.rs`)：24轮常量；未conclude跑满上限向RuntimeEvent::TextDelta发明确暂停防无限循环/已完成保留/回复继续，并追加到最终落盘助手消息；取消仍优先不写迟到消息。未实现独立一键继续按钮，用户可在对话回复继续。
+- N7 SSE (`kernel-llm/openai.rs`, `anthropic.rs`)：每次byte_stream.next套90秒timeout，超时发可重试Transport错误；缓冲未完结行≤2MiB、事件current_data≤2MiB、预追加总缓冲≤4MiB保护；每数据块用游标扫描换行并复制当前行后一次drain(..consumed)，消除每行O(N)搬移。未做SSE压缩炸弹专门解压预算（reqwest自动gzip默认未启用/由客户端决定）和真实移动网络切网压力测试。
+
+### 79.2 验证与正式版本
+- `pnpm exec tsc --noEmit` 通过；`pnpm test` **76/76**。
+- `cargo +stable-x86_64-pc-windows-gnu test --workspace --locked` **209 passed / 0 failed / 2 ignored / 0 warnings**；证据 `.tmp/test-final-rust.log`。
+- 正式版同步：package.json/version.ts/tauri.conf/Cargo.toml/Cargo.lock均`2.0.0`；Android versionCode `2002999`。不保留预发布后缀。
+- 本批构建Android正式版；其他平台旧产物不是2.0.0正式交付。若未另构建Windows，不提供旧rc文件冒充正式版。
+
+### 79.3 终审遗留（未完成，不作为已交付）
+- `FINAL_RC7_AUDIT.md` 第二部分：主包manualChunks/echarts core/资产瘦身、长列表虚拟化、PDF二进制IPC、Undo全量快照预算、width/filter过渡、composerDraft下沉/tokio full裁剪/prefetch命中率；3处window.confirm替换、Android Keystore、embedded python超时线程、PDF检索目录旋转续读、题库错题筛选重练导出、离线系统通知、开发者信息默认隐藏与新手引导、亮色微字对比度系统重审、CI/Biome/Clippy/Playwright冒烟、DNS固定IP。终审N1–N7已修但上述长期项保留为后续版本待办，不宣称全清单完成。
+
+### 79.4 正式产物与Pad
+- 最终 Android 正式 APK：`release/鲸鲸大学堂_2.0.0_arm64.apk`，**56,235,102 B**，SHA-256 `7cd709c8a9f6239930ec8563a807eea73f9e77c8d348990d2cde5d5271c5dec6`，清单 `release/SHA256SUMS-2.0.0.txt`。
+- **versionCode修正说明**：首次正式包尝试2000000被Pad以`INSTALL_FAILED_VERSION_DOWNGRADE`拒绝（已装rc7为2002007）。正式发布必须可升级覆盖预发布，已将versionCode提高到单调递增的 **2002999**（仍小于后续2003000+），重新clean构建；版本名严格`2.0.0`。build wrapper exit0，Cargo crate-type还原`["rlib"]`，release证书SHA-256 `09:60:97:20:BE:96:FF:6A:3A:99:4D:C6:A7:E5:C3:97:8D:32:2F:3D:D2:93:A6:35:FE:ED:DD:00:C1:82:8C:75`一致。
+- `adb -s 407a2949 install -r release/鲸鲸大学堂_2.0.0_arm64.apk` **Success**（从rc7直接覆盖保留数据）；force-stop冷启PID1350，dumpsys `versionName=2.0.0` / `versionCode=2002999`；前台MainActivity；webview_devtools_remote socket=0；logcat无FATAL/未捕获JS错误。正式截图 `.tmp/pad-2.0.0-launch.png` 可见原数据与进度粉弧正常。
+- 本批只产Android正式包；Windows/Linux等平台未在本轮重打2.0.0，旧rc2/其它平台文件不视作正式版交付，未宣称已做跨平台正式安装验证。
 
 ## 78. 2.0.0-rc7：圆环显示修复与缓存/持久化/学习计划边界（2026-12-20）
 

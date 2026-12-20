@@ -2,6 +2,18 @@
 
 AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel + Material Design 3。支持笔记本/资料精读、自由画布、思维导图、数学画板（2D JSXGraph + 3D SVG）、Slide 分镜、闪卡、Step 单步讲解与小鲸鱼助教语音。
 
+## 2.0.0 正式版（2026-12-20）：终审 N1–N7 修复
+
+- OAuth 回调循环接收并忽略 favicon/探测请求，单连接5秒读超时、请求头≤16KiB，600秒总截止不变。
+- SVG 改静态元素白名单（剔除 style/script/动画/filter/use 等），全部 url(...) 仅允许本地 #id，输入≤512KiB、节点≤1200。
+- PPTX 等 OOXML 转义剔除非法 XML 1.0 控制符；Mermaid 节点 ID 加安全前缀规范化，标题/边标签折叠换行并转义引号、尖括号、方括号和反引号。
+- 模型发现请求仅允许 http/https，禁跟随重定向，响应体≤2MiB（错误摘要≤4KiB）。
+- 录音异常释放麦克风，最多300秒自动停止采集，`stop()` 幂等；保留 ScriptProcessor 兼容降级，AudioWorklet 迁移仍待做。
+- 工具迭代达到24轮时向用户显示暂停/继续说明并写入最终助手消息，不再静默停下。
+- Anthropic/OpenAI SSE 读取增加90秒空闲超时、2MiB单行/事件上限，改为游标处理后一次性 drain。
+
+正式版版本号 **2.0.0**，Android versionCode **2002999**。完整交付与验证见 HANDOVER §79；终审第二部分的长期项未全部实施，不作为本次已交付能力宣传。
+
 ## 2.0.0-rc7：圆环弧长修复、缓存配额与持久化可靠性（2026-12-20）
 
 - **进度圆环只显示一个粉点**：`jjArcDraw` 动画的 CSS `stroke-dasharray` 覆盖了 SVG 展示属性，结束后仍为 `0 var(--c)`，圆头线帽只剩一个点。现用 `--arc` 传入真实弧长，keyframes 的 `to` 和基础规则均保留 `var(--arc) var(--c)`；强项蓝弧与待提升粉弧按总量比例绘制，数值仍由纯函数计算。回归 `progress.test.mts` 锁定CSS/参数。

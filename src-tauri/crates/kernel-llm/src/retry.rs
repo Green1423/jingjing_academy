@@ -45,12 +45,6 @@ pub(crate) fn is_transient_reqwest_error(err: &reqwest::Error) -> bool {
     shared_transient_reqwest_error(err, false)
 }
 
-/// Body-read failures on an otherwise successful response (connection reset
-/// mid-body, timeout, decode interruption) are transient as well.
-pub(crate) fn is_transient_response_error(err: &reqwest::Error) -> bool {
-    is_transient_reqwest_error(err) || err.is_body() || err.is_decode()
-}
-
 /// Errors produced while reading a streaming response before its first item was
 /// handed to the caller. Permanent/parse/auth failures are excluded.
 pub(crate) fn is_retryable_stream_error(err: &LlmError) -> bool {

@@ -7,15 +7,39 @@ use crate::types::{ModelDescriptor, WireProtocol};
 use serde_json::Value;
 use std::time::Duration;
 
+const MAX_DISCOVERY_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
+
+async fn read_discovery_text(mut resp: reqwest::Response, limit: usize) -> Result<String, String> {
+    if resp.content_length().is_some_and(|len| len > limit as u64) {
+        return Err(format!("响应体超过 {limit} B 上限"));
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(|e| e.to_string())? {
+        if bytes.len().saturating_add(chunk.len()) > limit {
+            return Err(format!("响应体超过 {limit} B 上限"));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
 /// Calls the Provider's live `/models` HTTP API and parses models + supported reasoning efforts.
 pub async fn fetch_provider_models(
-    http: &reqwest::Client,
+    _http: &reqwest::Client,
     provider: &str,
     provider_label: Option<&str>,
     base_url: &str,
     default_protocol: WireProtocol,
     auth_headers: &[(String, String)],
 ) -> Result<Vec<ModelDescriptor>, String> {
+    // Discovery carries provider credentials. Do not inherit a redirect-following
+    // shared client: a 3xx to another host could forward API keys or return an
+    // unbounded response. The candidate URL scheme is checked before each call.
+    let http = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(6))
+        .build()
+        .map_err(|e| format!("无法创建模型发现客户端：{e}"))?;
     let candidates = model_listing_urls(provider, base_url, default_protocol);
     if candidates.is_empty() {
         return Err("无效的 Provider Base URL".into());
@@ -23,6 +47,10 @@ pub async fn fetch_provider_models(
 
     let mut last_err = String::from("未能从 Provider API 获取模型列表");
     for url in candidates {
+        if !(url.starts_with("http://") || url.starts_with("https://")) {
+            last_err = "仅允许 http:// 或 https:// 的模型发现地址".into();
+            continue;
+        }
         // Each candidate gets up to MAX_DISCOVERY_ATTEMPTS total attempts. A
         // transient failure is retried with backoff; otherwise (or after the
         // last attempt) we fall through to the next candidate URL.
@@ -56,8 +84,7 @@ pub async fn fetch_provider_models(
 
             let status = resp.status();
             if !status.is_success() {
-                let snippet: String = resp
-                    .text()
+                let snippet: String = read_discovery_text(resp, 4096)
                     .await
                     .unwrap_or_default()
                     .chars()
@@ -73,16 +100,10 @@ pub async fn fetch_provider_models(
                 break;
             }
 
-            let text = match resp.text().await {
+            let text = match read_discovery_text(resp, MAX_DISCOVERY_RESPONSE_BYTES).await {
                 Ok(text) => text,
                 Err(e) => {
-                    last_err = format!("无法连接 {url}: {e}");
-                    if retry::is_transient_response_error(&e)
-                        && retry::attempts_remain(attempt, retry::MAX_DISCOVERY_ATTEMPTS)
-                    {
-                        tokio::time::sleep(retry::backoff_delay(attempt)).await;
-                        continue;
-                    }
+                    last_err = format!("读取 {url} 响应失败：{e}");
                     break;
                 }
             };

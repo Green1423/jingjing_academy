@@ -18,7 +18,15 @@ pub enum ExportError {
 }
 
 fn xml_escape(s: &str) -> String {
-    s.replace('&', "&amp;")
+    // XML 1.0 forbids most C0 controls even when numeric-escaped. Source
+    // material/PDF extraction can contain them and corrupt PPTX/XLSX XML.
+    s.chars()
+        .filter(|c| {
+            matches!(*c, '\t' | '\n' | '\r')
+                || ((*c as u32) >= 0x20 && *c != '\u{7f}' && !('\u{80}'..='\u{9f}').contains(c))
+        })
+        .collect::<String>()
+        .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
@@ -722,16 +730,37 @@ pub fn export_canvas_svg(doc: &CanvasDocument) -> String {
 /// Pure-Rust Mermaid `.mmd` flowchart + mindmap exporter.
 pub fn export_canvas_mermaid(doc: &CanvasDocument) -> String {
     let mut out = String::from("flowchart LR\n");
+    fn safe_mermaid_id(raw: &str) -> String {
+        let cleaned: String = raw
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' })
+            .collect();
+        format!("n_{cleaned}")
+    }
+    fn safe_mermaid_label(raw: &str) -> String {
+        raw.replace(['\r', '\n', '\t'], " ")
+            .replace('&', "&amp;")
+            .replace('"', "&quot;")
+            .replace('\'', "&#39;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+            .replace('[', "&#91;")
+            .replace(']', "&#93;")
+            .replace(['`', '|'], " ")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
     for c in &doc.cards {
-        let safe_id = c.id.replace('-', "_");
-        let safe_title = c.title.replace('"', "'");
+        let safe_id = safe_mermaid_id(&c.id);
+        let safe_title = safe_mermaid_label(&c.title);
         out.push_str(&format!("  {safe_id}[\"{safe_title}\"]\n"));
     }
     for e in &doc.edges {
-        let s = e.source.replace('-', "_");
-        let t = e.target.replace('-', "_");
+        let s = safe_mermaid_id(&e.source);
+        let t = safe_mermaid_id(&e.target);
         if let Some(lbl) = &e.label {
-            out.push_str(&format!("  {s} -->|\"{}\"| {t}\n", lbl.replace('"', "'")));
+            out.push_str(&format!("  {s} -->|\"{}\"| {t}\n", safe_mermaid_label(lbl)));
         } else {
             out.push_str(&format!("  {s} --> {t}\n"));
         }
@@ -870,5 +899,25 @@ mod tests {
             0
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn xml_escape_strips_illegal_controls_and_mermaid_labels_cannot_inject_lines() {
+        let escaped = xml_escape("合法\t换行\n回车\r坏\u{000b}\u{000c}\u{0000}\u{0001}结束");
+        assert_eq!(escaped, "合法\t换行\n回车\r坏结束");
+        assert!(!escaped.chars().any(|c| (c as u32) < 0x20 && !matches!(c, '\t' | '\n' | '\r')));
+        assert_eq!(xml_escape("a < b & c > \"d\""), "a &lt; b &amp; c &gt; &quot;d&quot;");
+
+        let mut doc = build_sample_transformer_notebook();
+        doc.cards[0].id = "end-->click evil\n".into();
+        doc.cards[0].title = "恶意]\nclick A \"http://evil\"\n<style>bad</style>".into();
+        let mmd = export_canvas_mermaid(&doc);
+        assert!(mmd.lines().all(|line| line == "flowchart LR"
+            || line.starts_with("  n_")
+            || !line.trim().is_empty()));
+        assert!(mmd.contains("n_end___click_evil_"));
+        assert!(!mmd.contains("\nclick "));
+        assert!(!mmd.contains("<style>"));
+        assert!(mmd.contains("&lt;style&gt;"));
     }
 }
