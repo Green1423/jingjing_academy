@@ -1,6 +1,6 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：**2.1.0-beta.10**（Android versionCode 2101000；最新 §96：审计第八轮失败回合文本/弹窗/rAF清理与ask_user终态；§95：规范化纯度/撤销栈/工具推断）
+> 当前版本：**2.1.0-beta.11**（Android versionCode 2101100；最新 §97：审计第九轮附件上传前回合锁与失败中止；§96：失败回合文本/弹窗/rAF清理与ask_user终态）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
@@ -42,6 +42,14 @@
 
 - 产物核验：Windows x64/ARM64 `鲸鲸大学堂.exe` ProductVersion 均 `2.0.0-rc2`，Python `zipfile.testzip()` 通过；Linux amd64/arm64 DEB `dpkg-deb -f` Version/Architecture 正确，RPM `Version: 2.0.0~rc2`；Android `aapt2` `versionName=2.0.0-rc2` / `versionCode=2002002` / arm64-v8a，最终 APK 的 `.so` 含 DoH 回退实现。最终无调试 rc2 APK 已覆盖安装 Pad 407a2949 并冷启动，MainActivity 源码 `WebView/Debugging` 命中 0，WebView 调试 socket=0，Gboard 默认。真实音频播放测试在同源码临时调试包上进行，随后重新安装最终无调试包；最终包未重复人工点击播放（同一 .so 实现已实测）。Windows/Linux 仅构建+元数据/完整性校验，未实机启动。人工听审未做，只验证了真实合成音频被连续播放与时长/位置/缓存变化。
 
+
+## 97. 2.1.0-beta.11：审计第九轮（2026-12-21）
+- **Item37上传锁**：sendPrompt把原仅非retry检查的runningTurns守卫用于所有进入，同时在有实际Vault上传（新base64附件）时先set runningTurns[turnKey]=true再await逐个saveUploadedStudyMaterial；错误catch释放本reservation、toast并return；成功继续原有beginTurn/placeholder逻辑。conciergeActions提前解析activeCid/targetCid/cTurnKey，同样上传前占锁并设当前目标conciergeRunning，错误释放锁与spinner并toast不发送缺附件回合。
+- **限制**：仅修复上传前并发/失败静默；若多附件中先成功后失败，已存Vault文件未纳入doc sources，可能成为暂存孤儿（不向模型发送缺件回合）；后续可补回滚/回收。Item37其余子项仍未完成，goal active。新增静态回归test118通过，最终全量/Pad/APK见§97.1。
+
+### 97.1 beta.11 Android实装与鲸鱼回归
+- `release/鲸鲸大学堂_2.1.0-beta.11_arm64.apk`：56,526,794字节，SHA-256 `d0fd8435da64ed0e839be9c6d7ada17cc3fe2bce1c3a5420110a3df246767ec6`，apksigner、ZIP CRC通过；覆盖安装407a2949成功，versionName2.1.0-beta.11/versionCode2101100，PID20711保留数据。
+- 生产包重新打开旧§8.3主线3D Step：球面、公式标签、球面右侧鲸鱼娘及“指重点”正常可见（`.tmp/beta11-pad-3d-step.png`）。自动测试：前端118/118、tsc/build通过；本轮Rust业务未改，沿用beta.10全工作区224 passed /0 failed /2 ignored、0 warning。其余五平台未重打；Item37仍部分，goal active。
 
 ## 96. 2.1.0-beta.10：审计第八轮（2026-12-21）
 - **Item37子项**：sendPromptAction新增cancelPendingDeltaFrame(flush)，异常catch入口取消rAF/Timeout并flush待写delta；turn-error和generic catch保留原it.text追加警告而非覆写；turn-error/abort/catch在viewing时清pendingApproval/pendingQuestion/socraticModalOpen；turn-finished后台会话nextSuggestions取该origin的viewState而不再读前台s.lessonNextSuggestions。documentActions.respondAskUser遇isTerminalApprovalError且同requestId时清pendingQuestion/socraticModalOpen并patch session view state，显示已自动收起提示；非终态仍可重试。新增静态回归test117通过，tsc通过。

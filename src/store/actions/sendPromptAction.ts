@@ -196,8 +196,18 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
     // Fast double-submit guard before any attachment upload/turn state mutation.
     // A retry is only offered after its turn cleared; a speculative prefetch is not
     // in `runningTurns` and therefore never blocks the real next turn.
-    if (!retryState && get().runningTurns[sessionTurnKey(originNotebookId, originSessionId)]) {
+    if (get().runningTurns[sessionTurnKey(originNotebookId, originSessionId)]) {
       return;
+    }
+    const uploadReserved = !retryState
+      && safeAttachments.some((att) => !att.existingSourceId && Boolean(att.base64Data));
+    if (uploadReserved) {
+      // Reserve the turn before awaiting Vault uploads. The placeholder
+      // conversation is only appended after uploads; the runningTurns key is
+      // enough to make a second click return instead of uploading twice.
+      set((s) => ({
+        runningTurns: { ...s.runningTurns, [turnKey]: true },
+      }));
     }
 
     // Persist newly uploaded attachments (photos, images, PDFs, Office docs, Markdown, code)
@@ -205,6 +215,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
     if (!retryState && safeAttachments.length > 0) {
       const newlySaved: NotebookSource[] = [];
       const reusedSources: NotebookSource[] = [];
+      try {
       for (const att of safeAttachments) {
         if (att.existingSourceId) {
           const existing = (get().doc.sources ?? []).find((s) => s.id === att.existingSourceId);
@@ -212,17 +223,24 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
           continue;
         }
         if (!att.base64Data) continue;
-        try {
-          const saved = await api.saveUploadedStudyMaterial(
-            originNotebookId,
-            att.name,
-            att.mediaType || null,
-            att.base64Data,
-          );
-          newlySaved.push(saved);
-        } catch (e) {
-          console.warn('Save uploaded attachment to sources failed:', e);
+        const saved = await api.saveUploadedStudyMaterial(
+          originNotebookId,
+          att.name,
+          att.mediaType || null,
+          att.base64Data,
+        );
+        newlySaved.push(saved);
+      }
+      } catch (e) {
+        if (uploadReserved) {
+          set((s) => {
+            const nextRunning = { ...s.runningTurns };
+            delete nextRunning[turnKey];
+            return { runningTurns: nextRunning };
+          });
         }
+        get().showToast(`附件上传失败，未发送本轮：${String(e)}`);
+        return;
       }
       if (newlySaved.length > 0) {
         set((s) => {

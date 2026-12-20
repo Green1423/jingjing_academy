@@ -134,12 +134,28 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
     const nowIso = new Date().toISOString();
 
     const originNotebookId = retryState ? retryState.notebookId : get().doc.id;
+    const activeCid = get().doc.activeConciergeSessionId;
+    const targetCid = retryState?.conciergeSessionId ?? activeCid ?? 'concierge-academic';
+    const targetIsSystem = targetCid === 'concierge-system';
+    const cTurnKey = conciergeTurnKey(originNotebookId, targetCid);
+    if (get().runningTurns[cTurnKey]) return;
+    const uploadReserved = !retryState
+      && safeAttachments.some((att) => !att.existingSourceId && Boolean(att.base64Data));
+    if (uploadReserved) {
+      set((s) => ({
+        runningTurns: { ...s.runningTurns, [cTurnKey]: true },
+        ...(s.doc.id === originNotebookId && s.doc.activeConciergeSessionId === targetCid
+          ? { conciergeRunning: true }
+          : {}),
+      }));
+    }
     // Persist newly uploaded attachments into Vault & `doc.sources`;
     // reuse existing `doc.sources` directly without duplicating!
     let savedSourceRefs: string[] = retryState ? retryState.savedSourceRefs : [];
     if (!retryState && safeAttachments.length > 0) {
       const newlySaved: NotebookSource[] = [];
       const reusedSources: NotebookSource[] = [];
+      try {
       for (const att of safeAttachments) {
         if (att.existingSourceId) {
           const existing = (get().doc.sources ?? []).find((s) => s.id === att.existingSourceId);
@@ -147,17 +163,29 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
           continue;
         }
         if (!att.base64Data) continue;
-        try {
-          const saved = await api.saveUploadedStudyMaterial(
-            originNotebookId,
-            att.name,
-            att.mediaType || null,
-            att.base64Data,
-          );
-          newlySaved.push(saved);
-        } catch (e) {
-          console.warn('Save concierge attachment to sources failed:', e);
+        const saved = await api.saveUploadedStudyMaterial(
+          originNotebookId,
+          att.name,
+          att.mediaType || null,
+          att.base64Data,
+        );
+        newlySaved.push(saved);
+      }
+      } catch (e) {
+        if (uploadReserved) {
+          set((s) => {
+            const nextRunning = { ...s.runningTurns };
+            delete nextRunning[cTurnKey];
+            const viewingSame =
+              s.doc.id === originNotebookId && s.doc.activeConciergeSessionId === targetCid;
+            return {
+              runningTurns: nextRunning,
+              ...(viewingSame ? { conciergeRunning: false } : {}),
+            };
+          });
         }
+        get().showToast(`附件上传失败，未发送本轮：${String(e)}`);
+        return;
       }
       if (newlySaved.length > 0) {
         set((s) => {
@@ -188,10 +216,6 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
     // composer on the dashboard (no active concierge thread) is the only
     // entry point that defaults to 「教务处」; an open 系统 / 命题老师 thread
     // must send to that thread instead of being rerouted to 教务处.
-    const activeCid = get().doc.activeConciergeSessionId;
-    const targetCid =
-      retryState?.conciergeSessionId ?? activeCid ?? 'concierge-academic';
-    const targetIsSystem = targetCid === 'concierge-system';
     if (!retryState) {
       set((s) => {
         if (s.doc.id !== originNotebookId) return {};
@@ -276,7 +300,6 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
     } else {
       appendToTarget((msgs) => [...msgs, userMsg, assistantMsg]);
     }
-    const cTurnKey = conciergeTurnKey(originNotebookId, targetCid);
     set((s) => ({
       runningTurns: { ...s.runningTurns, [cTurnKey]: true },
       // Only reflect the "running" UI spinner when the target concierge is the one on

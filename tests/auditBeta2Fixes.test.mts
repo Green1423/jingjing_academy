@@ -5,6 +5,16 @@ import { normalizeScalarNotation } from '../src/utils/mathboard/scalarExpr.ts';
 
 const read = (relative: string) => fs.readFileSync(new URL(`../${relative}`, import.meta.url), 'utf8');
 
+test('audit round 9: both send paths reserve runningTurns before awaiting attachment uploads', () => {
+  const send = read('src/store/actions/sendPromptAction.ts');
+  assert.match(send, /const uploadReserved = !retryState[\s\S]{0,180}safeAttachments\.some/);
+  assert.match(send, /if \(uploadReserved\) \{[\s\S]{0,350}runningTurns: \{ \.\.\.s\.runningTurns, \[turnKey\]: true \}/);
+  assert.match(send, /附件上传失败，未发送本轮/);
+  const concierge = read('src/store/actions/conciergeActions.ts');
+  assert.match(concierge, /const cTurnKey = conciergeTurnKey\(originNotebookId, targetCid\);[\s\S]{0,360}uploadReserved/);
+  assert.match(concierge, /附件上传失败，未发送本轮/);
+});
+
 test('audit beta2: √2.5 normalizes as one decimal radicand, not sqrt(2).5', () => {
   assert.equal(normalizeScalarNotation('√2.5'), 'sqrt(2.5)');
   assert.equal(normalizeScalarNotation('√(x + 1)'), 'sqrt(x + 1)');

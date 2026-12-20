@@ -1,6 +1,12 @@
-# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.10
+# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.11
 
 AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel + Material Design 3。支持笔记本/资料精读、自由画布、思维导图、数学画板（2D JSXGraph + 3D SVG）、Slide 分镜、闪卡、Step 单步讲解与小鲸鱼助教语音。
+
+## 2.1.0-beta.11：审计第九轮——附件上传前先占回合锁，失败不再静默缺附件发送（2026-12-21）
+
+- **主教学`sendPrompt`**：`runningTurns[turnKey]`成为统一的未完成锁，纳入retry场景；存在新base64附件时，在第一个`await saveUploadedStudyMaterial`之前先置true，双击/连点第二次进入即return，不会重复上传和并发开两回合。上传抛错时只清本回合reservation并toast“附件上传失败，未发送本轮”，不再`console.warn`后带缺失附件继续。
+- **教务处`sendConciergePrompt`**：将targetCid/cTurnKey计算前移，上传前同样按本concierge key检查并占锁；当前是该目标concierge时同步`conciergeRunning=true`，上传失败则清锁/停spinner并提示，不向后续回合发送缺材料prompt。
+- **验证与交付**：前端**118/118**、tsc/build通过；Rust全工作区**224 passed / 0 failed / 2 ignored**、0 warning（本轮Rust未改，沿用beta.10全量复验）。Android beta.11最终APK（56,526,794字节，versionCode2101100）SHA-256 `d0fd8435da64ed0e839be9c6d7ada17cc3fe2bce1c3a5420110a3df246767ec6` 已覆盖安装Pad407a2949（PID20711，保留数据），签名与CRC通过；生产包重开§8.3 3D Step，球面、公式标签、鲸鱼与“指重点”仍正常（`.tmp/beta11-pad-3d-step.png`）。Item37仍是partial；concierge独立错误/审批恢复、pendingResume、后台停止误停前台、多项pendingCreate等仍后续。详见[HANDOVER §97](./HANDOVER.md)。
 
 ## 2.1.0-beta.10：审计第八轮——失败回合收尾与失效提问自动收起（2026-12-21）
 
