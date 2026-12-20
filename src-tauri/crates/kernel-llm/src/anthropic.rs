@@ -558,7 +558,7 @@ pub async fn stream_anthropic_messages(
 
                 let status = resp.status();
                 if !status.is_success() {
-                    let err_text = resp.text().await.unwrap_or_default();
+                    let err_text = crate::http_body::read_error_body_capped(resp, crate::http_body::MAX_ERROR_BODY_BYTES).await;
                     let code = match status.as_u16() {
                         401 | 403 => LlmFailureCode::Auth,
                         402 => LlmFailureCode::Quota,
@@ -601,6 +601,7 @@ fn spawn_anthropic_stream(
         let mut current_data = String::new();
         let mut usage_acc = TokenUsage::default();
         let mut stop_reason = None;
+        let mut finished = false;
 
         loop {
             let next_item = tokio::select! {
@@ -656,6 +657,7 @@ fn spawn_anthropic_stream(
                                 ) {
                                     Ok(chunks) => {
                                         for c in chunks {
+                                            if matches!(c, StreamChunk::Finish { .. }) { finished = true; }
                                             if tx.send(Ok(c)).await.is_err() {
                                                 return;
                                             }
@@ -719,17 +721,19 @@ fn spawn_anthropic_stream(
                             &mut stop_reason,
                         ) {
                             for c in chunks {
+                                if matches!(c, StreamChunk::Finish { .. }) { finished = true; }
                                 if tx.send(Ok(c)).await.is_err() {
                                     return;
                                 }
                             }
                         }
                     }
-                    if stop_reason.is_none() {
+                    if !finished {
                         let _ = tx
-                            .send(Ok(StreamChunk::Finish {
-                                reason: FinishReason::Stop,
-                            }))
+                            .send(Err(LlmError::new(
+                                LlmFailureCode::Transport,
+                                "Anthropic SSE 在收到 message_stop 前提前结束；输出可能被截断",
+                            )))
                             .await;
                     }
                     break;

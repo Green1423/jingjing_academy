@@ -47,3 +47,19 @@ test('audit beta2: pure prose narration does not report converter failure; Web s
   assert.match(speech, /const watchdogMs =/);
   assert.match(speech, /window\.setTimeout\(\(\) => finish\(false, true\), watchdogMs\)/);
 });
+
+test('audit round 3: both LLM SSE readers reject premature EOF and non-2xx bodies are capped', () => {
+  const openai = read('src-tauri/crates/kernel-llm/src/openai.rs');
+  const anthropic = read('src-tauri/crates/kernel-llm/src/anthropic.rs');
+  assert.match(openai, /classify_openai_http_failure/);
+  assert.match(openai, /ContextWindowExceeded/);
+  assert.match(openai, /OpenAI-compatible SSE 在收到 finish_reason\/\[DONE\] 前提前结束/);
+  assert.doesNotMatch(openai, /resp\.text\(\)\.await/);
+  assert.match(anthropic, /let mut finished = false/);
+  assert.match(anthropic, /if !finished \{/);
+  assert.match(anthropic, /Anthropic SSE 在收到 message_stop 前提前结束/);
+  assert.doesNotMatch(anthropic, /resp\.text\(\)\.await/);
+  const body = read('src-tauri/crates/kernel-llm/src/http_body.rs');
+  assert.match(body, /MAX_ERROR_BODY_BYTES: usize = 64 \* 1024/);
+  assert.match(body, /if bytes\.len\(\) >= max/);
+});

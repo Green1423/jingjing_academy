@@ -372,6 +372,25 @@ impl SkillRegistry {
                 break;
             }
         }
+        if selected.is_none() {
+            // Discovery uses frontmatter `name`, which may intentionally differ
+            // from its directory/file basename. Loading by the catalog-visible
+            // name must use the same index instead of returning NotFound.
+            if let Some(meta) = self.list().into_iter().find(|skill| skill.name == name) {
+                let Some(canonical_file) = meta.file_path.canonicalize().ok() else {
+                    return Err(SkillError::NotFound(name.to_string()));
+                };
+                let Some(raw) = read_skill_source(&canonical_file) else {
+                    return Err(SkillError::NotFound(name.to_string()));
+                };
+                let Ok((fm, content)) = parse_skill_markdown(&raw) else {
+                    return Err(SkillError::NotFound(name.to_string()));
+                };
+                if fm.name == name {
+                    selected = Some((meta, content));
+                }
+            }
+        }
         let (meta, content) = selected.ok_or_else(|| SkillError::NotFound(name.to_string()))?;
         if from_model && !meta.model_invocable {
             return Err(SkillError::NotModelInvocable(name.to_string()));
@@ -804,5 +823,20 @@ mod tests {
             .render_catalog_delta(&mut hash)
             .unwrap()
             .contains("temp-skill"));
+    }
+
+    #[test]
+    fn catalog_name_from_frontmatter_loads_when_directory_basename_differs() {
+        let isolated = IsolatedEnv::new("frontmatter_name_load");
+        let dir = isolated.dir.join(".dsh/skills/odd-directory-name");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("SKILL.md"),
+            "---\nname: visible-alias\ndescription: Alias listed in catalog must be loadable\n---\nAlias body content.",
+        ).unwrap();
+        let reg = SkillRegistry::new(Some(isolated.dir.clone()), vec![], None);
+        assert!(reg.list().iter().any(|skill| skill.name == "visible-alias"));
+        let loaded = reg.load("visible-alias", true).expect("listed frontmatter name must load");
+        assert!(loaded.content.contains("Alias body content"));
     }
 }

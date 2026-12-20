@@ -301,14 +301,8 @@ pub async fn stream_openai_completions(
 
                 let status = resp.status();
                 if !status.is_success() {
-                    let err_text = resp.text().await.unwrap_or_default();
-                    let code = match status.as_u16() {
-                        401 | 403 => LlmFailureCode::Auth,
-                        402 => LlmFailureCode::Quota,
-                        429 => LlmFailureCode::RateLimit,
-                        s if s >= 500 => LlmFailureCode::Server,
-                        _ => LlmFailureCode::InvalidRequest,
-                    };
+                    let err_text = crate::http_body::read_error_body_capped(resp, crate::http_body::MAX_ERROR_BODY_BYTES).await;
+                    let code = classify_openai_http_failure(status.as_u16(), &err_text);
                     return Err(retry::AttemptFailure::new(
                         LlmError::new(code, format!("HTTP {status}: {err_text}")),
                         retry::is_retryable_status(status),
@@ -427,9 +421,10 @@ fn spawn_openai_stream(resp: reqwest::Response, cancel: CancellationToken) -> Ch
                     }
                     if !finished {
                         let _ = tx
-                            .send(Ok(StreamChunk::Finish {
-                                reason: FinishReason::Stop,
-                            }))
+                            .send(Err(LlmError::new(
+                                LlmFailureCode::Transport,
+                                "OpenAI-compatible SSE 在收到 finish_reason/[DONE] 前提前结束；输出可能被截断",
+                            )))
                             .await;
                     }
                     break;
@@ -444,6 +439,29 @@ fn spawn_openai_stream(resp: reqwest::Response, cancel: CancellationToken) -> Ch
     Box::pin(stream)
 }
 
+/// Classify non-success OpenAI-compatible HTTP replies. Context overflow is
+/// commonly HTTP 400/413/422 (occasionally 429 with a context code), not only
+/// provider-specific exceptions; without this mapping auto-compaction never
+/// retried.
+fn classify_openai_http_failure(status: u16, body: &str) -> LlmFailureCode {
+    let lower = body.to_ascii_lowercase();
+    let context_exceeded = [
+        "context_length_exceeded", "context length", "context window", "maximum context",
+        "max context", "prompt is too long", "prompt too long", "too many tokens",
+        "reduce the length", "token limit", "input is too long",
+    ].iter().any(|needle| lower.contains(needle));
+    match status {
+        401 | 403 => LlmFailureCode::Auth,
+        402 => LlmFailureCode::Quota,
+        429 if context_exceeded => LlmFailureCode::ContextWindowExceeded,
+        429 => LlmFailureCode::RateLimit,
+        400 | 413 | 422 if context_exceeded => LlmFailureCode::ContextWindowExceeded,
+        400 | 404 | 409 | 413 | 422 => LlmFailureCode::InvalidRequest,
+        s if s >= 500 => LlmFailureCode::Server,
+        _ => LlmFailureCode::InvalidRequest,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -455,5 +473,22 @@ mod tests {
         )
         .unwrap();
         assert_eq!(chunks.len(), 4);
+    }
+
+    #[test]
+    fn classifies_openai_context_overflow_and_keeps_other_errors_distinct() {
+        use crate::types::LlmFailureCode;
+        for (status, body) in [
+            (400u16, r#"{"error":{"code":"context_length_exceeded","message":"too long"}}"#),
+            (413, "prompt is too long: maximum context length is 128000 tokens"),
+            (422, "Input is too long for requested model"),
+            (429, r#"{"error":{"code":"context_length_exceeded"}}"#),
+        ] {
+            assert_eq!(classify_openai_http_failure(status, body), LlmFailureCode::ContextWindowExceeded);
+        }
+        assert_eq!(classify_openai_http_failure(400, "invalid JSON field"), LlmFailureCode::InvalidRequest);
+        assert_eq!(classify_openai_http_failure(429, "rate limit"), LlmFailureCode::RateLimit);
+        assert_eq!(classify_openai_http_failure(503, "overloaded"), LlmFailureCode::Server);
+        assert_eq!(classify_openai_http_failure(401, "bad key"), LlmFailureCode::Auth);
     }
 }

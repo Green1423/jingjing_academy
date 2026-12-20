@@ -1,6 +1,14 @@
-# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.4
+# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.5
 
 AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel + Material Design 3。支持笔记本/资料精读、自由画布、思维导图、数学画板（2D JSXGraph + 3D SVG）、Slide 分镜、闪卡、Step 单步讲解与小鲸鱼助教语音。
+
+## 2.1.0-beta.5：审计第三轮——LLM协议完整性与技能目录一致性（2026-12-21）
+
+- **OpenAI兼容上下文超限分类**：新增`classify_openai_http_failure`，对400/413/422（及带上下文代码的429）中包含`context_length_exceeded`/context window/maximum context/prompt too long等识别的响应归入`ContextWindowExceeded`，恢复自动压缩重试；认证/额度/限流/服务器分类保持独立。
+- **提前EOF不再伪装正常结束**：OpenAI兼容SSE在收到`finish_reason`/`[DONE]`前EOF改发Transport错误；Anthropic SSE用独立`finished`记录是否真正收到`message_stop`，提前EOF报错，不再合成Finish Stop。保留正常`[DONE]`/`message_stop`路径和90秒空闲超时。
+- **错误体有界**：两协议非2xx错误体改走共享`read_error_body_capped`，最多读64KiB并标注截断，避免恶意/异常大错误响应耗尽内存。
+- **技能目录/加载一致**：`SkillRegistry::load`先按旧直查，未命中时按`list()`的frontmatter name索引读取同一条元数据，目录展示的别名不再调用即NotFound；保留model_invocable/正文上限/非软链检查。
+- **验证与交付**：前端**113/113**、`tsc --noEmit`、`pnpm build`通过；Rust全工作区**223 passed / 0 failed / 2 ignored**、0 warning（kernel-llm16、kernel-skills11）。Android beta.5最终APK（56,510,378字节，versionCode2100500）SHA-256 `830f03ae08059969fbb5070088c0fb0e10271651bf2d13e82213ec4adc4c8c28` 已覆盖安装Pad407a2949（保留数据，PID9495），签名与CRC通过；实际发送真实模型回合“Do not call tools. Reply exactly OK.”收到完整“OK”，更新后的SSE完成路径端到端可用（`.tmp/beta5-pad-smoke-result.png`）。其余平台仍待最终统一重打，其他审计条目（并发持久化合并、compaction竞态、流式性能/主包等）继续留在goal后续。
 
 ## 2.1.0-beta.4：审计第二轮——只读主线、循环熔断、回滚、缓存与边界（2026-12-21）
 

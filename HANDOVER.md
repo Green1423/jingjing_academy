@@ -1,6 +1,6 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：**2.1.0-beta.4**（Android versionCode 2100400；最新 §90：审计第二轮只读主线/循环熔断/事务回滚/缓存导出完整性；§89：3D 鲸鱼娘不可见修复与审计第一批安全/数学/音频加固）
+> 当前版本：**2.1.0-beta.5**（Android versionCode 2100500；最新 §91：审计第三轮LLM协议/错误体/技能加载一致性；§90：审计第二轮只读主线/循环熔断/事务回滚/缓存导出完整性）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
@@ -42,6 +42,17 @@
 
 - 产物核验：Windows x64/ARM64 `鲸鲸大学堂.exe` ProductVersion 均 `2.0.0-rc2`，Python `zipfile.testzip()` 通过；Linux amd64/arm64 DEB `dpkg-deb -f` Version/Architecture 正确，RPM `Version: 2.0.0~rc2`；Android `aapt2` `versionName=2.0.0-rc2` / `versionCode=2002002` / arm64-v8a，最终 APK 的 `.so` 含 DoH 回退实现。最终无调试 rc2 APK 已覆盖安装 Pad 407a2949 并冷启动，MainActivity 源码 `WebView/Debugging` 命中 0，WebView 调试 socket=0，Gboard 默认。真实音频播放测试在同源码临时调试包上进行，随后重新安装最终无调试包；最终包未重复人工点击播放（同一 .so 实现已实测）。Windows/Linux 仅构建+元数据/完整性校验，未实机启动。人工听审未做，只验证了真实合成音频被连续播放与时长/位置/缓存变化。
 
+
+## 91. 2.1.0-beta.5：审计第三轮（2026-12-21）
+- **Item28协议**：新`kernel-llm/src/http_body.rs`，共享非2xx错误体流式读取上限64KiB并标明截断；OpenAI/Anthropic不再用无界`resp.text()`。OpenAI `classify_openai_http_failure(status,body)`识别上下文超限（context_length_exceeded/context window/maximum context/prompt too long/too many tokens/input too long等；400/413/422常规，429仅在文案匹配上下文时），归属ContextWindowExceeded使runtime自动压缩分支生效。新增Rust单测覆盖上述状态与普通400/429/503/401。
+- **EOF**：OpenAI SSE仅在真实finish_reason或`[DONE]`后正常结束，未完成EOF改Transport错误说明可能截断；Anthropic新增finished标记由解析得到StreamChunk::Finish（message_stop）置真，EOF前未见则Transport错误，不再发送伪造Finish Stop。SSE取消/90秒空闲/2MiB行限制保持。
+- **Item31子项SKILL**：`SkillRegistry::load`直查失败时按`list()`的frontmatter name选择同一元数据并读取内容，解决目录名≠frontmatter name时展示可见但load NotFound。新增Rust回归测试odd-directory-name→visible-alias。Provider凭证/并发compaction等仍待后续。
+- **验证**：host Rust全工作区223 passed /0 failed /2 ignored、0 warning（kernel-llm16、kernel-skills11、runtime55、tools82）；前端113/113、tsc/build通过。Android beta.5实装见§91.1，其他五平台未重打。
+
+### 91.1 beta.5 Android实装与真实模型回环
+- `release/鲸鲸大学堂_2.1.0-beta.5_arm64.apk`：56,510,378字节，SHA-256 `830f03ae08059969fbb5070088c0fb0e10271651bf2d13e82213ec4adc4c8c28`，`apksigner verify`通过、ZIP CRC无坏项；`adb install -r`到407a2949成功，最终versionName2.1.0-beta.5/versionCode2100500，PID9495保留原数据。
+- 为验证SSE EOF stricter处理没有把正常结束误判截断，在Pad真实发送纯文本测试“Do not call tools. Reply exactly OK.”：界面收到完整“OK”，无传输错误，证明当前OpenAI-compatible流确实带完成标记且新读取器端到端工作（`.tmp/beta5-pad-smoke-typed2.png`输入、`.tmp/beta5-pad-smoke-result.png`结果）。这是测试消息，新增到用户原教务处对话时间线；未修改3D数学数据。
+- 鲸鱼代码沿用beta.4已实机验证的3D Step可见路径；本轮仅LLM/技能查找改动，未再次改UI鲸鱼。其余五平台待最终统一重打。
 
 ## 90. 2.1.0-beta.4：审计第二轮（2026-12-21）
 - **Item9三层只读**：`mainline_file_or_step_tool`公开供runtime同源使用，补`study_file_select`；`turn.rs`在load后算`mainline_locked`(仅非branch且共享helper true)，初始`mode_tools.retain`剔除只读工具并跳过mode/selective skills注入。`prefetch::view_is_followup_branch`对所有带非空branchParentSessionId的会话返回true（含teaching-task，保护一步完结）；shadow ctx真实传origin以保防御。`pin.rs`先读内存/磁盘判lock，模型流式返回后在内存写锁或磁盘load后再次判，拒绝则不写pin不持久化。前端`moveStep/deleteStep`在构造patch前guard；`updateMathBoardViewport`不再绕过mutate锁直接设doc+save；2D/3D数学插图/引用入口guard；NoteEditor的onDelete先guard且ToolButton支持disabled，锁定不打开window.confirm。
