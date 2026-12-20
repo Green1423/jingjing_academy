@@ -158,6 +158,9 @@ export function isMathjsBuiltinIdentifier(name: string): boolean {
   } catch {
     builtin = false;
   }
+  if (mathjsIdentifierCache.size >= MAX_CACHE_ENTRIES) {
+    mathjsIdentifierCache.clear();
+  }
   mathjsIdentifierCache.set(name, builtin);
   return builtin;
 }

@@ -1,6 +1,11 @@
-# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.16
+# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.17
 
 AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel + Material Design 3。支持笔记本/资料精读、自由画布、思维导图、数学画板（2D JSXGraph + 3D SVG）、Slide 分镜、闪卡、Step 单步讲解与小鲸鱼助教语音。
+
+## 2.1.0-beta.17：审计第十五轮——数学标识符缓存封顶、自动推进空写入不再通知订阅者（2026-12-21）
+
+- **数学标识符缓存有界**：scalarExpr的`mathjsIdentifierCache`在新增前若达到`MAX_CACHE_ENTRIES=512`即清空，和编译AST/错误缓存容量一致；反复编辑不同标识符不再无界增长Map。
+- **自动推进停止时不再每帧写store**：`setAutoAdvanceNarrationPage`先比较当前值，null→null等无变化调用直接return，不创建新state/触发订阅更新；真正翻页/null切换仍写入。**验证与交付**：前端**123/123**、tsc/build通过；Rust全工作区**224 passed / 0 failed / 2 ignored**、0 warning（本轮Rust未改，沿用beta.10全量复验）。Android beta.17最终APK（56,510,378字节，versionCode2101700）SHA-256 `fd2616de1ffab475e5964b044c4bffb426b7975e2a4ffc4e4ed95ce79531a711` 已覆盖安装Pad407a2949（PID29877，保留数据），签名与CRC通过；生产包重开3D Step，球面、公式标签、鲸鱼与“指重点”正常（`.tmp/beta17-pad-3d-step.png`）。只优化Item25部分子项；StepAutoController prefetch doc.revision防抖、CSS布局过渡、ScriptProcessor替代、Base64音频拷贝仍未关闭。详见[HANDOVER §103](./HANDOVER.md)。
 
 ## 2.1.0-beta.16：审计第十四轮——笔记预览延后重算、插图先压缩再入源码（2026-12-21）
 

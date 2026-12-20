@@ -5,6 +5,20 @@ import { normalizeScalarNotation } from '../src/utils/mathboard/scalarExpr.ts';
 
 const read = (relative: string) => fs.readFileSync(new URL(`../${relative}`, import.meta.url), 'utf8');
 
+test('audit round 15: repeatedly typed mathjs identifiers are bounded by the scalar cache capacity', () => {
+  const source = read('src/utils/mathboard/scalarExpr.ts');
+  assert.match(
+    source,
+    /if \(mathjsIdentifierCache\.size >= MAX_CACHE_ENTRIES\) \{\r?\n\s+mathjsIdentifierCache\.clear\(\);\r?\n\s+\}\r?\n\s+mathjsIdentifierCache\.set\(name, builtin\);/,
+  );
+  assert.equal((source.match(/set\(name, builtin\)/g) ?? []).length, 1);
+  const stepActions = read('src/store/actions/stepActions.ts');
+  assert.match(
+    stepActions,
+    /if \(get\(\)\.autoAdvanceNarrationPage === autoAdvanceNarrationPage\) return;\r?\n\s+set\(\{ autoAdvanceNarrationPage \}\);/,
+  );
+});
+
 test('audit round 14: note preview uses deferred draft and pasted images are compressed first', () => {
   const note = read('src/components/NoteEditorView.tsx');
   assert.match(note, /useDeferredValue\(draft\)/);

@@ -108,7 +108,10 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
   },
 
   setAutoAdvanceCountdownSec: (autoAdvanceCountdownSec) => set({ autoAdvanceCountdownSec }),
-  setAutoAdvanceNarrationPage: (autoAdvanceNarrationPage) => set({ autoAdvanceNarrationPage }),
+  setAutoAdvanceNarrationPage: (autoAdvanceNarrationPage) => {
+    if (get().autoAdvanceNarrationPage === autoAdvanceNarrationPage) return;
+    set({ autoAdvanceNarrationPage });
+  },
 
   /**
    * 「一键完成全图」开关：仅画布 / 导图 Step 模式可用。
