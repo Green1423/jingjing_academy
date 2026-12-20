@@ -1,6 +1,12 @@
-# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.13
+# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.14
 
 AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel + Material Design 3。支持笔记本/资料精读、自由画布、思维导图、数学画板（2D JSXGraph + 3D SVG）、Slide 分镜、闪卡、Step 单步讲解与小鲸鱼助教语音。
+
+## 2.1.0-beta.14：审计第十二轮——阻止瞬间空录音WAV送ASR并提示用户（2026-12-21）
+
+- **音频最小有效采样门控**：`startWavRecording.stop()`在重采样前检查总采样数，少于`MIN_RECORDING_SAMPLES=1600`（16kHz约0.1秒）直接抛用户可读错误“录音时间太短，请至少说一句完整的话后再结束录音”，不再把0/1采样的空WAV送往ASR。达到最小长度才保留原重采样和PCM16 WAV编码；麦克风清理仍先执行。
+- **UI可恢复提示**：UnifiedComposer停止录音/转写外层catch将错误通过showToast反馈并finally复位transcribing，不再成为未处理的Promise拒绝；下一次可重新录音。
+- **验证与交付**：前端**120/120**、tsc/build通过；Rust全工作区**224 passed / 0 failed / 2 ignored**、0 warning（本轮Rust未改，沿用beta.10全量复验）。Android beta.14最终APK（56,510,446字节，versionCode2101400）SHA-256 `9b125882b4ec0886af6c836ba015849f48fbbf48e961ef663790ef4e0aec14ac` 已覆盖安装Pad407a2949（PID25328，保留数据），签名与CRC通过；生产包重开§8.3 3D Step，球面、公式标签、鲸鱼与“指重点”仍正常（`.tmp/beta14-pad-3d-step.png`）。Item38仍partial；抗混叠重采样算法、相机手势激活、matchMedia监听、移动端其他项仍后续。详见[HANDOVER §100](./HANDOVER.md)。
 
 ## 2.1.0-beta.13：审计第十一轮——教务处保留部分正文、多个新建会话按序入队（2026-12-21）
 

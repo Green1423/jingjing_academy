@@ -301,6 +301,8 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
         if (text) {
           onChange(value ? `${value} ${text}` : text);
         }
+      } catch (e) {
+        showToast(`语音识别未完成：${String(e)}`);
       } finally {
         setTranscribing(false);
       }

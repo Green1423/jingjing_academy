@@ -9,6 +9,7 @@ export interface WavRecorderHandle {
 }
 
 export const MAX_RECORDING_SECONDS = 300;
+export const MIN_RECORDING_SAMPLES = 1600;
 export const MAX_ESTIMATED_NARRATION_MS = 30 * 60 * 1000;
 
 export async function startWavRecording(): Promise<WavRecorderHandle> {
@@ -75,6 +76,9 @@ export async function startWavRecording(): Promise<WavRecorderHandle> {
       output = (async () => {
       await closePromise;
       const totalLen = chunks.reduce((s, c) => s + c.length, 0);
+      if (totalLen < MIN_RECORDING_SAMPLES) {
+        throw new Error('录音时间太短，请至少说一句完整的话后再结束录音');
+      }
       const merged = new Float32Array(totalLen);
       let offset = 0;
       for (const c of chunks) {

@@ -5,6 +5,15 @@ import { normalizeScalarNotation } from '../src/utils/mathboard/scalarExpr.ts';
 
 const read = (relative: string) => fs.readFileSync(new URL(`../${relative}`, import.meta.url), 'utf8');
 
+test('audit round 12: instant microphone stop is rejected with a user-visible error instead of empty WAV', () => {
+  const audio = read('src/utils/audio.ts');
+  assert.match(audio, /MIN_RECORDING_SAMPLES = 1600/);
+  assert.match(audio, /if \(totalLen < MIN_RECORDING_SAMPLES\)/);
+  assert.match(audio, /录音时间太短/);
+  const composer = read('src/components/UnifiedComposer.tsx');
+  assert.match(composer, /catch \(e\) \{\r?\n\s+showToast\(`语音识别未完成：\$\{String\(e\)\}`\);/);
+});
+
 test('audit round 10: background stop and concierge terminal cleanup are scoped to the foreground owner', () => {
   const step = read('src/store/actions/stepActions.ts');
   assert.match(step, /const stopsCurrentAuto = !explicitTurnKey \|\| explicitTurnKey === foregroundTurnKeyOf\(state\)/);
