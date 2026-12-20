@@ -127,6 +127,49 @@ impl VaultStore {
         // Compact bytes are valid for every reader and avoid indentation CPU
         // and 25–40% extra flash writes on Android.
         atomic_write(&canvas_path, &serde_json::to_vec(doc)?)?;
+        // canvas.json is now authoritative. Reclaim `.md` bodies for cards
+        // that were removed/re-keyed or belonged to deleted sessions. Only
+        // this notebook's `cards/` directories and `.md` files are touched;
+        // a crash before cleanup leaves harmless files for the next save.
+        let expected_flat: std::collections::HashSet<String> = doc
+            .cards
+            .iter()
+            .map(|card| format!("{}.md", safe_file_stem(&card.id)))
+            .collect();
+        self.remove_orphan_markdown(&cards_dir, &expected_flat);
+        let sessions_dir = dir.join("sessions");
+        let mut live_session_dirs: std::collections::HashSet<String> =
+            std::collections::HashSet::new();
+        for sess in &doc.sessions {
+            let stem = safe_file_stem(&sess.id);
+            live_session_dirs.insert(stem.clone());
+            let expected: std::collections::HashSet<String> = sess
+                .stage_data
+                .as_ref()
+                .map(|stage| {
+                    stage
+                        .cards
+                        .iter()
+                        .map(|card| format!("{}.md", safe_file_stem(&card.id)))
+                        .collect()
+                })
+                .unwrap_or_default();
+            self.remove_orphan_markdown(&sessions_dir.join(stem).join("cards"), &expected);
+        }
+        if let Ok(entries) = std::fs::read_dir(&sessions_dir) {
+            for entry in entries.flatten() {
+                let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+                    continue;
+                };
+                if live_session_dirs.contains(&name) || !entry.path().is_dir() {
+                    continue;
+                }
+                self.remove_orphan_markdown(
+                    &entry.path().join("cards"),
+                    &std::collections::HashSet::new(),
+                );
+            }
+        }
 
         let mut list = self.list_notebooks()?;
         if let Some(meta) = list.iter_mut().find(|n| n.id == doc.id) {
@@ -167,6 +210,35 @@ impl VaultStore {
                 Some((fingerprint, now));
         }
         Ok(())
+    }
+
+    fn remove_orphan_markdown(
+        &self,
+        dir: &std::path::Path,
+        expected: &std::collections::HashSet<String>,
+    ) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("md") {
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            if expected.contains(name) {
+                continue;
+            }
+            // Best effort: stale bodies never invalidate a committed canvas.
+            if std::fs::remove_file(&path).is_ok() {
+                self.written_markdown
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .remove(&path);
+            }
+        }
     }
 
     fn write_markdown_if_changed(&self, path: &std::path::Path, bytes: &[u8]) -> Result<bool, VaultError> {

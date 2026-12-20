@@ -92,7 +92,7 @@ export function ProgressSection({
                   <circle
                     key={`strong-${progress.pct}`}
                     className="jj-arc-draw"
-                    style={{ '--c': `${circumference}px` } as CSSProperties}
+                    style={{ '--c': `${circumference}px`, '--arc': `${strongLen}px` } as CSSProperties}
                     cx={cx}
                     cy={cy}
                     r={radius}
@@ -109,7 +109,7 @@ export function ProgressSection({
                   <circle
                     key={`needs-${progress.pct}-${progress.needsWork}`}
                     className="jj-arc-draw jj-arc-draw-pink"
-                    style={{ '--c': `${circumference}px` } as CSSProperties}
+                    style={{ '--c': `${circumference}px`, '--arc': `${needsLen}px` } as CSSProperties}
                     cx={cx}
                     cy={cy}
                     r={radius}

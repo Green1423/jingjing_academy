@@ -595,7 +595,7 @@ async fn update_speech_config(
     state: State<'_, AppState>,
     config: SpeechConfig,
 ) -> Result<(), String> {
-    state.speech.update_config(config).await;
+    state.speech.update_config(config).await?;
     Ok(())
 }
 

@@ -427,6 +427,32 @@ mod tests {
     }
 
     #[test]
+    fn save_reclaims_deleted_card_markdown_and_cache_but_keeps_unrelated_files() {
+        let tmp = std::env::temp_dir().join(format!("jj_vault_orphan_{}", Uuid::new_v4()));
+        let store = VaultStore::new(tmp.clone()).unwrap();
+        let mut sample = build_sample_transformer_notebook();
+        store.save_notebook(&sample).unwrap();
+        let cards_dir = tmp.join("notebooks").join(&sample.id).join("cards");
+        let removed_path = cards_dir.join("card-clip-paper.md");
+        let kept_path = cards_dir.join("card-note-attn.md");
+        let unrelated = cards_dir.join("README.txt");
+        std::fs::write(&unrelated, "not card markdown").unwrap();
+        assert!(removed_path.exists());
+        let removed_id = sample.cards[1].id.clone();
+        sample.cards.retain(|card| card.id != removed_id);
+        store.save_notebook(&sample).unwrap();
+        assert!(!removed_path.exists(), "deleted card body must be reclaimed");
+        assert!(kept_path.exists(), "live card body must remain");
+        assert!(unrelated.exists(), "non-card files are never touched");
+        assert!(!store
+            .written_markdown
+            .lock()
+            .unwrap()
+            .contains_key(&removed_path));
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[test]
     fn sessions_isolate_stage_data_and_card_markdown() {
         let tmp = std::env::temp_dir().join(format!("jj_vault_sess_iso_{}", Uuid::new_v4()));
         let store = VaultStore::new(tmp.clone()).unwrap();

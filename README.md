@@ -2,6 +2,13 @@
 
 AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel + Material Design 3。支持笔记本/资料精读、自由画布、思维导图、数学画板（2D JSXGraph + 3D SVG）、Slide 分镜、闪卡、Step 单步讲解与小鲸鱼助教语音。
 
+## 2.0.0-rc7：圆环弧长修复、缓存配额与持久化可靠性（2026-12-20）
+
+- **进度圆环只显示一个粉点**：`jjArcDraw` 动画的 CSS `stroke-dasharray` 覆盖了 SVG 展示属性，结束后仍为 `0 var(--c)`，圆头线帽只剩一个点。现用 `--arc` 传入真实弧长，keyframes 的 `to` 和基础规则均保留 `var(--arc) var(--c)`；强项蓝弧与待提升粉弧按总量比例绘制，数值仍由纯函数计算。回归 `progress.test.mts` 锁定CSS/参数。
+- **语音缓存上限与原子配置**：TTS/ASR 磁盘缓存总预算 **200 MiB**，写入按 mtime 淘汰最旧项，淘汰 `.bin` 同时清理 `.mime`；命中刷新 mtime 支持 LRU；缓存/`speech_config.json` 写临时文件+sync+替换，配置保存失败向前端返回错误且不覆盖内存配置。
+- **Vault 孤儿回收**：canvas 已提交后清理 `cards/` 与各会话 `cards/` 不再引用的 `.md`，同时移除 `written_markdown` 缓存；回收已删除会话的卡片正文；保留非 md 文件，删除失败不破坏已提交状态。
+- **学习计划确定性边界**：非法 `nextRunAt` 的启用计划按间隔修复并记录，不再永久失效或被当作立即到期；禁用计划不会因稍后提醒重新排期；触发前保存 notebookId，切换后不再跨本启动；纯函数回归 `scheduleRules.test.mts`。系统级离线通知/多条到期队列仍属未完成体验项。
+
 ## 2.0.0-rc6：围栏/可视化治理、角色与 Skill 边界加固（2026-12-20）
 
 - **Markdown/图表围栏**：公共 `safeEncodeFenceSource` 处理孤立 UTF-16 代理项，避免 `encodeURIComponent` 使整段回复崩溃；公共逐行围栏状态机支持反引号/波浪线与3个以上长度，4反引号内嵌3反引号不再提前关闭；未闭合图表/画板流显示“正在生成”占位；表格/代码边框改用主题 outline token；笔记预览复用单例 markdown-it、动态加载图表 hydration、同款围栏状态生成大纲。

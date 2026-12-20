@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { summarizeProgress } from '../src/utils/progress.ts';
+import fs from 'node:fs';
 
 test('overall progress counts completed work even when topic status is needs-work', () => {
   const summary = summarizeProgress([
@@ -42,4 +43,16 @@ test('progress clamps malformed counts and ignores non-finite or empty totals sa
   });
   assert.equal(summarizeProgress(undefined).pct, 0);
   assert.equal(summarizeProgress([]).total, 0);
+});
+
+test('donut CSS retains the real arc length after its draw animation', () => {
+  const css = fs.readFileSync(new URL('../src/styles/index.css', import.meta.url), 'utf8');
+  const component = fs.readFileSync(new URL('../src/components/hub/ProgressSection.tsx', import.meta.url), 'utf8');
+  // Regression: CSS stroke-dasharray: 0 var(--c) won over the SVG presentation
+  // attribute, leaving only a round-cap dot even for 15% completed.
+  assert.match(css, /@keyframes jjArcDraw\s*\{[\s\S]*?to\s*\{\s*stroke-dasharray:\s*var\(--arc\)\s+var\(--c\)/);
+  assert.match(css, /\.jj-arc-draw\s*\{[\s\S]*?stroke-dasharray:\s*var\(--arc\)\s+var\(--c\)/);
+  assert.equal((component.match(/'--arc'/g) ?? []).length, 2);
+  assert.ok(component.includes("'--arc': `${strongLen}px`"));
+  assert.ok(component.includes("'--arc': `${needsLen}px`"));
 });

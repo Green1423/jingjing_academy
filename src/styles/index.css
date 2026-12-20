@@ -713,6 +713,7 @@ textarea,
 @keyframes jjExpandRows { from { grid-template-rows: 0fr; opacity: 0; } to { grid-template-rows: 1fr; opacity: 1; } }
 @keyframes jjArcDraw {
   from { stroke-dasharray: 0 var(--c); }
+  to { stroke-dasharray: var(--arc) var(--c); }
 }
 
 .animate-jj-text-in { animation: jjTextIn var(--motion-jj-base) var(--ease-jj-out) both; }
@@ -851,7 +852,10 @@ textarea,
 }
 .jj-arc-draw {
   animation: jjArcDraw 700ms var(--ease-jj-decel) both;
-  stroke-dasharray: 0 var(--c);
+  /* Keep the real segment length after the draw animation. A 0-length round
+     cap looks like a stray dot (the old bug); the SVG attribute alone cannot
+     win over this CSS animation property. */
+  stroke-dasharray: var(--arc) var(--c);
 }
 .jj-arc-draw-pink { animation-delay: 150ms; }
 .jj-progress-fill {

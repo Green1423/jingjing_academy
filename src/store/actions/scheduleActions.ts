@@ -2,6 +2,11 @@
 import type { StudySchedule } from '@/types/models';
 import type { AcademyStore } from '../types';
 import type { StoreActionContext } from '../actionContext';
+import {
+  repairedNextRunAt,
+  scheduleTimestamp,
+  selectDueSchedule,
+} from '@/utils/scheduleRules';
 
 export const createScheduleActions = ({ set, get }: StoreActionContext): Pick<
   AcademyStore,
@@ -46,6 +51,7 @@ export const createScheduleActions = ({ set, get }: StoreActionContext): Pick<
   },
 
   triggerStudyScheduleNow: async (id) => {
+    const targetNotebookId = get().doc.id;
     const sched = (get().doc.schedules ?? []).find((s) => s.id === id);
     if (!sched) return;
     const now = new Date();
@@ -66,6 +72,10 @@ export const createScheduleActions = ({ set, get }: StoreActionContext): Pick<
       ),
     }));
     set({ dueSchedule: null });
+    if (get().doc.id !== targetNotebookId) {
+      get().showToast('已切换笔记本，本次学习计划未在其他笔记本中启动');
+      return;
+    }
     if (sched.kind === 'quiz') {
       // 命题老师 / 原学习会话负责出卷，试卷直接进入试题集，不新建学习会话。
       await get().generateExamForSchedule(id);
@@ -77,8 +87,24 @@ export const createScheduleActions = ({ set, get }: StoreActionContext): Pick<
   checkDueSchedules: () => {
     if (get().dueSchedule) return;
     const nowMs = Date.now();
-    const due = (get().doc.schedules ?? []).find(
-      (s) => s.enabled && new Date(s.nextRunAt).getTime() <= nowMs,
+    const schedules = get().doc.schedules ?? [];
+    const repairs = new Map(
+      schedules
+        .map((schedule) => [schedule.id, repairedNextRunAt(schedule, nowMs)] as const)
+        .filter((entry): entry is readonly [string, string] => entry[1] !== null),
+    );
+    if (repairs.size > 0) {
+      get().mutateDocument((d) => ({
+        ...d,
+        schedules: (d.schedules ?? []).map((schedule) => {
+          const repaired = repairs.get(schedule.id);
+          return repaired ? { ...schedule, nextRunAt: repaired, lastRepairAt: new Date(nowMs).toISOString() } : schedule;
+        }),
+      }));
+    }
+    const due = selectDueSchedule(
+      schedules.map((schedule) => ({ ...schedule, nextRunAt: repairs.get(schedule.id) ?? schedule.nextRunAt })),
+      nowMs,
     );
     if (due) {
       set({ dueSchedule: due });
@@ -94,7 +120,9 @@ export const createScheduleActions = ({ set, get }: StoreActionContext): Pick<
       get().mutateDocument((d) => ({
         ...d,
         schedules: (d.schedules ?? []).map((s) =>
-          s.id === due.id ? { ...s, nextRunAt: snooze } : s,
+          s.id === due.id && s.enabled && scheduleTimestamp(s.nextRunAt) !== null
+            ? { ...s, nextRunAt: snooze }
+            : s,
         ),
       }));
     }

@@ -1,6 +1,6 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：2.0.0-rc6（Android versionCode 2002006；最新 §77：围栏/流式可视化、ToolRole fail-closed、批注/Skill、Anthropic缓存与后台导入整改；产物见 §77.5）
+> 当前版本：2.0.0-rc7（Android versionCode 2002007；最新 §78：进度圆环真实弧长修复、200MiB语音缓存淘汰/原子配置、Vault孤儿卡片回收、计划日期/跨本边界；产物见 §78.4）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
@@ -42,6 +42,33 @@
 
 - 产物核验：Windows x64/ARM64 `鲸鲸大学堂.exe` ProductVersion 均 `2.0.0-rc2`，Python `zipfile.testzip()` 通过；Linux amd64/arm64 DEB `dpkg-deb -f` Version/Architecture 正确，RPM `Version: 2.0.0~rc2`；Android `aapt2` `versionName=2.0.0-rc2` / `versionCode=2002002` / arm64-v8a，最终 APK 的 `.so` 含 DoH 回退实现。最终无调试 rc2 APK 已覆盖安装 Pad 407a2949 并冷启动，MainActivity 源码 `WebView/Debugging` 命中 0，WebView 调试 socket=0，Gboard 默认。真实音频播放测试在同源码临时调试包上进行，随后重新安装最终无调试包；最终包未重复人工点击播放（同一 .so 实现已实测）。Windows/Linux 仅构建+元数据/完整性校验，未实机启动。人工听审未做，只验证了真实合成音频被连续播放与时长/位置/缓存变化。
 
+
+## 78. 2.0.0-rc7：圆环显示修复与缓存/持久化/学习计划边界（2026-12-20）
+
+### 78.1 用户截图：圆环只剩粉点
+- rc5数值修复后Pad实拍显示15%，但用户裁图坐标圆环只有顶部粉点与白灰整圈，未画出15%的粉色弧。
+- 根因：`index.css` 的 `.jj-arc-draw` 将CSS `stroke-dasharray` 固定为 `0 var(--c)`；CSS动画属性优先于SVG展示属性，`jjArcDraw` 只有from(0)而to回落到类自身0，700ms后仍零长度，round linecap留下一个点。
+- 修法：两圆通过CSS变量 `--arc` 分别传 strongLen/needsLen（px），keyframes明确 `from 0 var(--c)` → `to var(--arc) var(--c)`，基础类设置 `var(--arc) var(--c)`，motion off/reduced只跳过动画仍保留真实弧长。保留原有强项蓝/待提升粉分段和dashoffset。测试读取CSS/组件锁定to与两个--arc注入。
+
+### 78.2 存储配额与持久化
+- `kernel-speech/src/lib.rs`：`SPEECH_CACHE_MAX_BYTES=200MiB`，`enforce_cache_budget` 统计asr/tts文件（mime计入）按mtime旧→新删除至预算内，删`.bin`同步删除同stem `.mime`；ASR/TTS命中touch mtime刷新LRU。缓存正文与mime改私有原子tmp（唯一UUID）+sync_all+rename；tmp失败清理并eprintln。只对写缓存调用预算，read不删除。
+- `update_config` 改 `Result<(),String>`，配置先原子落盘成功才替换内存值；Tauri `update_speech_config`透传失败。测试 `speech_cache_evicts_oldest_files_over_budget_and_config_save_is_atomic` 三份80MiB fake entries总240MiB，最旧bin+mime被清、两份最新保留、统计≤200MiB、配置落盘无.tmp。
+- `kernel-vault/persistence.rs`：成功atomic_write canvas.json后，回收扁平cards目录、各live session cards目录及已无session的旧cards目录内不再引用的`.md`；仅md扩展且移除成功才清written_markdown键，非md不动，回收失败不影响已提交文档。测试 `save_reclaims_deleted_card_markdown_and_cache_but_keeps_unrelated_files` 验证删卡md与缓存键移除、live md和README.txt保留。未做跨并发进程锁，假设现有单实例保存串行。
+
+### 78.3 学习计划与边界
+- 新 `src/utils/scheduleRules.ts` 纯函数：`parse/Date.parse` finite检查、非法启用项修复为now+合法间隔（默认24h，限制1min–7d）、`selectDueSchedule` 跳过禁用/非法/未来。`scheduleActions.ts` checkDueSchedules先修复非法nextRunAt并写 `lastRepairAt`，返回不把坏日期当due；dismiss只对仍启用且日期有效的同一schedule snooze；trigger保存targetNotebookId，更新lastRun后若用户已切换笔记本不再调用出卷/新会话，toast说明未在其他本启动。
+- 未实现：系统离线通知插件、多条同时到期可见队列角标；不把本次称为通知完整闭环。
+
+### 78.4 验证与产物
+- 前端 tsc通过，`pnpm test` **76/76**（新增scheduleRules3、donut1、总计+4）。
+- Rust workspace（TEMP=.tmp）**208 passed / 0 failed / 2 ignored / 0 warnings**（speech+1、vault+1）。证据 `.tmp/test-rc7-final.log`、`.tmp/test-rc7-rust.log`、`.tmp/test-rc7-speech.log`、`.tmp/test-rc7-orphan.log`。
+- 版本同步2.0.0-rc7：package.json/version.ts/tauri.conf versionCode2002007/Cargo workspace+Cargo.lock。wrapper `.tmp/build-android-200rc7.ps1`；仅重打Android，其他平台无rc7。
+- 产物/安装/复拍见78.5。
+
+### 78.5 rc7产物与Pad复拍
+- 最终 clean Android APK：`release/鲸鲸大学堂_2.0.0-rc7_arm64.apk`，**56,218,466 B**，SHA-256 `5ccc4ef921f7716012c8768b3fcd07ba909413423f772a5e07d22595e037386d`，清单 `release/SHA256SUMS-2.0.0-rc7.txt`；wrapper exit0，crate-type已还原`["rlib"]`；apksigner release证书SHA-256 `09:60:97:20:BE:96:FF:6A:3A:99:4D:C6:A7:E5:C3:97:8D:32:2F:3D:D2:93:A6:35:FE:ED:DD:00:C1:82:8C:75`与rc2–rc6一致。
+- `adb -s 407a2949 install -r release/鲸鲸大学堂_2.0.0-rc7_arm64.apk` Success；dumpsys `versionName=2.0.0-rc7`/`versionCode=2002007`；冷启动后PID27354稳定运行、前台MainActivity，webview_devtools_remote socket=0，logcat无FATAL/JS未捕获异常。
+- **Pad真机复拍圆环修复**：`.tmp/pad-rc7-progress.png`（2560×1600）显示整体进度15%，粉色完成弧从顶部顺时针延伸约15%（约54°）而非旧版零点，粉色徽标6位于弧中点，灰色剩余弧与34徽标正确。截图作为用户指出圆环显示bug修复后的最终clean包实拍证据；rc7已覆盖rc6并保留原数据。
 
 ## 77. 2.0.0-rc6：围栏、安全边界与可视化配额整改（2026-12-20）
 

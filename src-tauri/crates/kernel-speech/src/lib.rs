@@ -14,6 +14,41 @@ use thiserror::Error;
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
+/// Total on-device TTS/ASR cache budget. Oldest files are evicted first when
+/// writes push the cache above this bound.
+pub const SPEECH_CACHE_MAX_BYTES: u64 = 200 * 1024 * 1024;
+
+fn atomic_write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_file_name(format!(
+        ".{}.tmp-{}",
+        path.file_name().and_then(|n| n.to_str()).unwrap_or("speech"),
+        Uuid::new_v4()
+    ));
+    let result = (|| {
+        use std::io::Write;
+        let mut file = std::fs::File::create(&tmp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
+fn touch_cache_file(path: &std::path::Path) {
+    // Do not rewrite cached audio just to refresh LRU; mtime update is enough.
+    let _ = std::fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .and_then(|file| file.set_modified(std::time::SystemTime::now()));
+}
+
 #[derive(Debug, Error)]
 pub enum SpeechError {
     #[error("Auth error: {0}")]
@@ -297,14 +332,13 @@ impl SpeechService {
         out
     }
 
-    pub async fn update_config(&self, cfg: SpeechConfig) {
-        if let Some(parent) = self.config_path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        if let Ok(raw) = serde_json::to_string_pretty(&cfg) {
-            let _ = std::fs::write(&self.config_path, raw);
-        }
+    pub async fn update_config(&self, cfg: SpeechConfig) -> Result<(), String> {
+        let raw = serde_json::to_string_pretty(&cfg)
+            .map_err(|error| format!("语音配置序列化失败：{error}"))?;
+        atomic_write_private(&self.config_path, raw.as_bytes())
+            .map_err(|error| format!("语音配置保存失败（旧配置仍保留）：{error}"))?;
         *self.config.write().await = cfg;
+        Ok(())
     }
 
     pub fn cache_stats(&self) -> SpeechCacheStats {
@@ -378,6 +412,7 @@ impl SpeechService {
             if let Ok(raw) = std::fs::read_to_string(&cache_file) {
                 if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
                     if let Some(text) = val.get("text").and_then(|v| v.as_str()) {
+                        touch_cache_file(&cache_file);
                         return Ok(AsrResult {
                             text: text.to_string(),
                             cached: true,
@@ -449,10 +484,13 @@ impl SpeechService {
         .await?;
 
         if cfg.cache_enabled {
-            let _ = std::fs::write(
+            if let Err(error) = atomic_write_private(
                 &cache_file,
-                serde_json::json!({ "text": transcript, "provider": provider_tag }).to_string(),
-            );
+                serde_json::json!({ "text": transcript, "provider": provider_tag }).to_string().as_bytes(),
+            ) {
+                eprintln!("[speech-cache] 写入 ASR 缓存失败：{error}");
+            }
+            self.enforce_cache_budget();
         }
 
         Ok(AsrResult {
@@ -497,6 +535,7 @@ impl SpeechService {
         if cfg.cache_enabled && cache_file.is_file() {
             if let Ok(bytes) = std::fs::read(&cache_file) {
                 if !bytes.is_empty() {
+                    touch_cache_file(&cache_file);
                     let mime = std::fs::read_to_string(&meta_file)
                         .ok()
                         .map(|s| s.trim().to_string())
@@ -584,8 +623,13 @@ impl SpeechService {
         }
 
         if cfg.cache_enabled {
-            let _ = std::fs::write(&cache_file, &audio_bytes);
-            let _ = std::fs::write(&meta_file, &mime_type);
+            if let Err(error) = atomic_write_private(&cache_file, &audio_bytes) {
+                eprintln!("[speech-cache] 写入 TTS 音频缓存失败：{error}");
+            }
+            if let Err(error) = atomic_write_private(&meta_file, mime_type.as_bytes()) {
+                eprintln!("[speech-cache] 写入 TTS MIME 缓存失败：{error}");
+            }
+            self.enforce_cache_budget();
         }
 
         Ok(TtsResult {
@@ -594,6 +638,47 @@ impl SpeechService {
             cached: false,
             provider: provider_tag.into(),
         })
+    }
+
+    /// Evict least-recently-used cache files until total bytes fit the budget.
+    /// `.bin`/`.mime` pairs share a stem; removing audio also removes its sidecar.
+    fn enforce_cache_budget(&self) {
+        let mut entries: Vec<(std::path::PathBuf, u64, std::time::SystemTime)> = Vec::new();
+        let mut total = 0u64;
+        for sub in ["asr", "tts"] {
+            let Ok(read) = std::fs::read_dir(self.cache_root.join(sub)) else {
+                continue;
+            };
+            for entry in read.flatten() {
+                let path = entry.path();
+                let Ok(meta) = entry.metadata() else { continue };
+                if !meta.is_file() || path.extension().and_then(|e| e.to_str()) == Some("tmp") {
+                    continue;
+                }
+                let modified = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+                total = total.saturating_add(meta.len());
+                entries.push((path, meta.len(), modified));
+            }
+        }
+        if total <= SPEECH_CACHE_MAX_BYTES {
+            return;
+        }
+        entries.sort_by_key(|(_, _, modified)| *modified);
+        for (path, size, _) in entries {
+            if total <= SPEECH_CACHE_MAX_BYTES {
+                break;
+            }
+            if std::fs::remove_file(&path).is_ok() {
+                total = total.saturating_sub(size);
+                if path.extension().and_then(|e| e.to_str()) == Some("bin") {
+                    if let Ok(meta) = std::fs::metadata(path.with_extension("mime")) {
+                        if std::fs::remove_file(path.with_extension("mime")).is_ok() {
+                            total = total.saturating_sub(meta.len());
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -675,6 +760,49 @@ mod tests {
             classify_local_tts_http(StatusCode::TOO_MANY_REQUESTS, None, b"slow down"),
             Attempt::Retry(_)
         ));
+    }
+
+    #[tokio::test]
+    async fn speech_cache_evicts_oldest_files_over_budget_and_config_save_is_atomic() {
+        let root = std::env::temp_dir().join(format!("jj_speech_bound_{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let auth = Arc::new(CredentialManager::new(root.clone()));
+        let service = SpeechService::new(auth, root.clone());
+        let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000);
+        let newer = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(2_000);
+        let newest = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(3_000);
+        // Three entries total 240 MiB: evicting only the oldest 80 MiB brings
+        // the cache back under the 200 MiB budget and must retain the other two.
+        let chunk = 80 * 1024 * 1024;
+        let tts_old = service.cache_root.join("tts").join("old.bin");
+        let tts_mime = service.cache_root.join("tts").join("old.mime");
+        let tts_new = service.cache_root.join("tts").join("new.bin");
+        let asr_new = service.cache_root.join("asr").join("new.json");
+        for (path, modified) in [(&tts_old, old), (&tts_mime, old), (&tts_new, newer), (&asr_new, newest)] {
+            let file = std::fs::File::create(path).unwrap();
+            if path.extension().and_then(|e| e.to_str()) != Some("mime") {
+                file.set_len(chunk).unwrap();
+            }
+            file.set_modified(modified).unwrap();
+        }
+        service.enforce_cache_budget();
+        assert!(!tts_old.exists(), "oldest TTS audio must be evicted");
+        assert!(!tts_mime.exists(), "evicted audio sidecar must not remain");
+        assert!(tts_new.exists(), "newer TTS audio retained");
+        assert!(asr_new.exists(), "newest ASR retained");
+        assert!(service.cache_stats().total_bytes <= SPEECH_CACHE_MAX_BYTES);
+
+        let mut cfg = service.get_config().await;
+        cfg.tts_voice = "bounded-test-voice".into();
+        service.update_config(cfg.clone()).await.unwrap();
+        assert_eq!(service.get_config().await.tts_voice, "bounded-test-voice");
+        let saved = std::fs::read_to_string(root.join("speech_config.json")).unwrap();
+        assert!(saved.contains("bounded-test-voice"));
+        let leftovers: Vec<_> = std::fs::read_dir(&root).unwrap().flatten()
+            .filter(|e| e.file_name().to_string_lossy().contains(".tmp-"))
+            .collect();
+        assert!(leftovers.is_empty(), "atomic config must leave no temp file");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[tokio::test]
