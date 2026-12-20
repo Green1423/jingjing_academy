@@ -14,10 +14,6 @@ use thiserror::Error;
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
-/// Total on-device TTS/ASR cache budget. Oldest files are evicted first when
-/// writes push the cache above this bound.
-pub const SPEECH_CACHE_MAX_BYTES: u64 = 200 * 1024 * 1024;
-
 fn atomic_write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
@@ -332,6 +328,94 @@ impl SpeechService {
         out
     }
 
+    /// Every cached synthesized clip, keyed by its content-addressed filename.
+    /// Export uses this complete inventory instead of guessing frontend speech
+    /// text: AI read scripts and deterministic fallback pages are both keyed by
+    /// the final spoken text, and retaining cache without a quota means all of
+    /// them belong in a portable notebook backup.
+    pub async fn all_cached_tts(&self) -> Vec<(String, String, Vec<u8>)> {
+        let cfg = self.config.read().await.clone();
+        let default_mime = match cfg.tts_provider {
+            SpeechProviderKind::EdgeTts => "audio/mpeg",
+            _ => "audio/wav",
+        };
+        let Ok(read) = std::fs::read_dir(self.cache_root.join("tts")) else {
+            return Vec::new();
+        };
+        let mut files: Vec<PathBuf> = read
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.is_file()
+                    && path.extension().and_then(|ext| ext.to_str()) == Some("bin")
+                    && path.file_stem().and_then(|stem| stem.to_str()).is_some_and(|stem| {
+                        !stem.is_empty() && stem.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+                    })
+            })
+            .collect();
+        files.sort();
+        let mut out = Vec::with_capacity(files.len());
+        for path in files {
+            let Some(key) = path.file_stem().and_then(|stem| stem.to_str()) else { continue };
+            let Ok(bytes) = std::fs::read(&path) else { continue };
+            if bytes.is_empty() {
+                continue;
+            }
+            let mime = std::fs::read_to_string(path.with_extension("mime"))
+                .ok()
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+                .unwrap_or_else(|| default_mime.to_string());
+            out.push((key.to_string(), mime, bytes));
+        }
+        out
+    }
+
+    /// Restore audio clips extracted from an imported v3 bundle into the active
+    /// global TTS cache so offline playback can reuse them immediately.
+    pub fn restore_bundled_tts_cache(&self, voice_dir: &std::path::Path) -> usize {
+        let Ok(read) = std::fs::read_dir(voice_dir) else {
+            return 0;
+        };
+        let mut restored = 0usize;
+        for entry in read.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let Some(key) = path.file_stem().and_then(|stem| stem.to_str()) else { continue };
+            if key.is_empty() || !key.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')) {
+                continue;
+            }
+            let mime = match path.extension().and_then(|ext| ext.to_str()) {
+                Some("mp3") => "audio/mpeg",
+                Some("wav") => "audio/wav",
+                Some("ogg") => "audio/ogg",
+                Some("webm") => "audio/webm",
+                Some("aac") => "audio/aac",
+                Some("m4a") => "audio/mp4",
+                Some("bin") => "audio/mpeg",
+                _ => continue,
+            };
+            let Ok(bytes) = std::fs::read(&path) else { continue };
+            if bytes.is_empty() {
+                continue;
+            }
+            let target = self.cache_root.join("tts").join(format!("{key}.bin"));
+            if target.is_file() {
+                continue;
+            }
+            if let Err(error) = atomic_write_private(&target, &bytes)
+                .and_then(|_| atomic_write_private(&self.cache_root.join("tts").join(format!("{key}.mime")), mime.as_bytes()))
+            {
+                eprintln!("[speech-cache] 恢复导出配音缓存失败：{error}");
+                continue;
+            }
+            restored += 1;
+        }
+        restored
+    }
+
     pub async fn update_config(&self, cfg: SpeechConfig) -> Result<(), String> {
         let raw = serde_json::to_string_pretty(&cfg)
             .map_err(|error| format!("语音配置序列化失败：{error}"))?;
@@ -490,7 +574,6 @@ impl SpeechService {
             ) {
                 eprintln!("[speech-cache] 写入 ASR 缓存失败：{error}");
             }
-            self.enforce_cache_budget();
         }
 
         Ok(AsrResult {
@@ -629,7 +712,6 @@ impl SpeechService {
             if let Err(error) = atomic_write_private(&meta_file, mime_type.as_bytes()) {
                 eprintln!("[speech-cache] 写入 TTS MIME 缓存失败：{error}");
             }
-            self.enforce_cache_budget();
         }
 
         Ok(TtsResult {
@@ -640,46 +722,6 @@ impl SpeechService {
         })
     }
 
-    /// Evict least-recently-used cache files until total bytes fit the budget.
-    /// `.bin`/`.mime` pairs share a stem; removing audio also removes its sidecar.
-    fn enforce_cache_budget(&self) {
-        let mut entries: Vec<(std::path::PathBuf, u64, std::time::SystemTime)> = Vec::new();
-        let mut total = 0u64;
-        for sub in ["asr", "tts"] {
-            let Ok(read) = std::fs::read_dir(self.cache_root.join(sub)) else {
-                continue;
-            };
-            for entry in read.flatten() {
-                let path = entry.path();
-                let Ok(meta) = entry.metadata() else { continue };
-                if !meta.is_file() || path.extension().and_then(|e| e.to_str()) == Some("tmp") {
-                    continue;
-                }
-                let modified = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
-                total = total.saturating_add(meta.len());
-                entries.push((path, meta.len(), modified));
-            }
-        }
-        if total <= SPEECH_CACHE_MAX_BYTES {
-            return;
-        }
-        entries.sort_by_key(|(_, _, modified)| *modified);
-        for (path, size, _) in entries {
-            if total <= SPEECH_CACHE_MAX_BYTES {
-                break;
-            }
-            if std::fs::remove_file(&path).is_ok() {
-                total = total.saturating_sub(size);
-                if path.extension().and_then(|e| e.to_str()) == Some("bin") {
-                    if let Ok(meta) = std::fs::metadata(path.with_extension("mime")) {
-                        if std::fs::remove_file(path.with_extension("mime")).is_ok() {
-                            total = total.saturating_sub(meta.len());
-                        }
-                    }
-                }
-            }
-        }
-    }
 }
 
 #[cfg(test)]
@@ -763,34 +805,49 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn speech_cache_evicts_oldest_files_over_budget_and_config_save_is_atomic() {
+    async fn speech_cache_is_unbounded_exports_all_clips_restores_them_and_config_save_is_atomic() {
         let root = std::env::temp_dir().join(format!("jj_speech_bound_{}", Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         let auth = Arc::new(CredentialManager::new(root.clone()));
         let service = SpeechService::new(auth, root.clone());
-        let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000);
-        let newer = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(2_000);
-        let newest = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(3_000);
-        // Three entries total 240 MiB: evicting only the oldest 80 MiB brings
-        // the cache back under the 200 MiB budget and must retain the other two.
-        let chunk = 80 * 1024 * 1024;
-        let tts_old = service.cache_root.join("tts").join("old.bin");
-        let tts_mime = service.cache_root.join("tts").join("old.mime");
-        let tts_new = service.cache_root.join("tts").join("new.bin");
+        // 210 MiB across TTS + ASR. This deliberately exceeds the removed
+        // 200 MiB budget: no write/hit/stat operation may evict any old entry.
+        let chunk = 70 * 1024 * 1024;
+        let tts_old = service.cache_root.join("tts").join("old-key.bin");
+        let tts_mime = service.cache_root.join("tts").join("old-key.mime");
+        let tts_new = service.cache_root.join("tts").join("new-key.bin");
+        let tts_new_mime = service.cache_root.join("tts").join("new-key.mime");
         let asr_new = service.cache_root.join("asr").join("new.json");
-        for (path, modified) in [(&tts_old, old), (&tts_mime, old), (&tts_new, newer), (&asr_new, newest)] {
+        for path in [&tts_old, &tts_new, &asr_new] {
             let file = std::fs::File::create(path).unwrap();
-            if path.extension().and_then(|e| e.to_str()) != Some("mime") {
-                file.set_len(chunk).unwrap();
-            }
-            file.set_modified(modified).unwrap();
+            file.set_len(chunk).unwrap();
         }
-        service.enforce_cache_budget();
-        assert!(!tts_old.exists(), "oldest TTS audio must be evicted");
-        assert!(!tts_mime.exists(), "evicted audio sidecar must not remain");
-        assert!(tts_new.exists(), "newer TTS audio retained");
-        assert!(asr_new.exists(), "newest ASR retained");
-        assert!(service.cache_stats().total_bytes <= SPEECH_CACHE_MAX_BYTES);
+        std::fs::write(&tts_mime, b"audio/mpeg").unwrap();
+        std::fs::write(&tts_new_mime, b"audio/wav").unwrap();
+        let stats = service.cache_stats();
+        assert_eq!(stats.tts_entries, 2);
+        assert!(stats.total_bytes >= chunk * 3);
+        assert!(tts_old.exists() && tts_mime.exists() && tts_new.exists() && tts_new_mime.exists() && asr_new.exists());
+
+        let exported = service.all_cached_tts().await;
+        assert_eq!(exported.len(), 2);
+        assert_eq!(exported[0].0, "new-key");
+        assert_eq!(exported[0].1, "audio/wav");
+        assert_eq!(exported[0].2.len() as u64, chunk);
+        assert_eq!(exported[1].0, "old-key");
+        assert_eq!(exported[1].1, "audio/mpeg");
+
+        let restore_root = root.join("restore");
+        let voice_dir = restore_root.join("voice");
+        std::fs::create_dir_all(&voice_dir).unwrap();
+        std::fs::write(voice_dir.join("restored-key.mp3"), b"clip bytes").unwrap();
+        std::fs::write(voice_dir.join("../ignored.txt"), b"not audio").unwrap();
+        let restored_service = SpeechService::new(Arc::new(CredentialManager::new(restore_root.clone())), restore_root);
+        assert_eq!(restored_service.restore_bundled_tts_cache(&voice_dir), 1);
+        assert_eq!(std::fs::read(restored_service.cache_root.join("tts").join("restored-key.bin")).unwrap(), b"clip bytes");
+        assert_eq!(std::fs::read_to_string(restored_service.cache_root.join("tts").join("restored-key.mime")).unwrap(), "audio/mpeg");
+        // Scanning again neither duplicates nor evicts restored clips.
+        assert_eq!(restored_service.cache_stats().tts_entries, 1);
 
         let mut cfg = service.get_config().await;
         cfg.tts_voice = "bounded-test-voice".into();

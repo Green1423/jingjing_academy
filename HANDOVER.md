@@ -1,6 +1,6 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：**2.1.0-alpha.1**（Android versionCode 2100001；最新 §82：公式门控TTS读稿、短句不扩写、手动重新生成；§81：自动语音即时生效与语音开关感知计时）
+> 当前版本：**2.1.0-alpha.2**（Android versionCode 2100002；最新 §83：完整音频缓存随v3包导出并在导入恢复、取消TTS/ASR缓存200MiB容量淘汰；§82公式门控读稿与重新生成）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
@@ -42,6 +42,32 @@
 
 - 产物核验：Windows x64/ARM64 `鲸鲸大学堂.exe` ProductVersion 均 `2.0.0-rc2`，Python `zipfile.testzip()` 通过；Linux amd64/arm64 DEB `dpkg-deb -f` Version/Architecture 正确，RPM `Version: 2.0.0~rc2`；Android `aapt2` `versionName=2.0.0-rc2` / `versionCode=2002002` / arm64-v8a，最终 APK 的 `.so` 含 DoH 回退实现。最终无调试 rc2 APK 已覆盖安装 Pad 407a2949 并冷启动，MainActivity 源码 `WebView/Debugging` 命中 0，WebView 调试 socket=0，Gboard 默认。真实音频播放测试在同源码临时调试包上进行，随后重新安装最终无调试包；最终包未重复人工点击播放（同一 .so 实现已实测）。Windows/Linux 仅构建+元数据/完整性校验，未实机启动。人工听审未做，只验证了真实合成音频被连续播放与时长/位置/缓存变化。
 
+
+## 83. 2.1.0-alpha.2：完整音频缓存入包与取消容量限制（2026-12-20）
+
+### 83.1 根因与实现
+- **旧导出为何漏音频**：`export_notebook_file` 先 `collect_narration_tts_texts`，按展示 `bubble` 清洗拆分后让 `cached_tts_for_texts` 查哈希。真实前端 `speakNarration` 合成的却是 `speechPages`（AI读稿/降级口语/公式verbalization），缓存键也是最终朗读文本的SHA-256；两者只要不同就查不到；只拿到部分匹配音频甚至0个。原设计还漏掉未持久化的在途/当前转写。
+- **完整收集**：`SpeechService::all_cached_tts` 扫描 `cache/tts/*.bin`（只接受非空安全文件名stem），按名稳定排序，读bytes与`.mime`（缺sidecar时当前provider默认mime）。`export_notebook_file`直接取全集交给v3打包流程，`audio/index.json`含file/key/mimeType/sizeBytes，清单`voiceFiles`计数与包内文件一致。不导出ASR `.json`文本（教学转写文本可能含用户语音内容且不是音频播放缓存）；不做网络合成，不把“未缓存”的音频伪造成已包含。
+- **为什么取消配额**：删除 `SPEECH_CACHE_MAX_BYTES`、`enforce_cache_budget` 和ASR/TTS写后调用；不再按mtime删除旧音频/ASR及`.mime`，也不以容量拒绝写入。原子写与配置失败语义不变；用户手动“清空本地语音缓存”仍显式删除。旧缓存自然存量不清理。
+- **导出记忆占用边界**：现有v3 builder在内存中组装全部附件+所有缓存字节并ZIP压缩；无缓存上限后大缓存导出占用会增大。为保持可恢复性未擅自调低/截断音频。导入端仍有压缩128MiB/总解压256MiB/单条64MiB/4096条防zip炸弹护栏，因此超大包不会绕过安全边界；若要导出GB级完整音频备份需后续流式导出与分级限额，不声称本版已实现。
+- **导入恢复**：`import_notebook_file`在安全导入新笔记本后取`notebook_workspace_dir(id)/voice`，`restore_bundled_tts_cache`只接受ASCII字母数字/下划线/连字符stem与mp3/wav/ogg/webm/aac/m4a/bin后缀，在全局tts目录原子恢复`<key>.bin`+`.mime`，已有key跳过；导入仍落新notebook id，不覆盖原资料。缓存恢复用于离线直接命中，若当前provider/voice/model不同则按现有内容寻址键自然不匹配，不错误播放别的声音。
+
+### 83.2 回归
+- kernel-speech单测：缓存与ASR共三份70MiB稀疏文件总计210MiB（超过已移除200MiB预算），`cache_stats`保留全部条目；`all_cached_tts`返回两个完整音频及各自MIME；新建另一个service将临时voice目录片段恢复到tts缓存、忽略非音频/非安全名，验证bytes/MIME；配置原子写仍通过。`cargo test -p kernel-speech --locked` **9 passed/0 failed/2 ignored**（两个为既有联网测试）。
+- `cargo check --workspace --locked --tests`通过，0 warning（保留的旧纯文本清洗辅助仅以dead-code占位兼容，不用于新导出路径）。前端本轮未改，既有81/81；tsc通过。
+- 版本同步 **2.1.0-alpha.2** / Android **2100002**。release替换为alpha.2六包与`SHA256SUMS-2.1.0-alpha.2.txt`。
+
+| 目标 | 文件（release/） | 字节 | SHA-256 |
+|---|---|---:|---|
+| Windows x64 portable | `鲸鲸大学堂_2.1.0-alpha.2_x64_portable.zip` | 14,334,438 | `858960b0a56a7f67099227d4053c49c7411f74fb6c79b7f9ea042fccc7a2004b` |
+| Windows ARM64 portable | `鲸鲸大学堂_2.1.0-alpha.2_arm64_portable.zip` | 13,790,802 | `f7b3388e617f3408cb2905a86a4ac1139feb6f9034c7d462819781b72a73e64b` |
+| Linux x64 DEB | `JingjingAcademy_2.1.0-alpha.2_amd64.deb` | 16,155,760 | `78ea430ce88dcb09c051b0554c98b88fe2a436ee4a9e4d304751988b886d5ae8` |
+| Linux x64 RPM | `JingjingAcademy-2.1.0-alpha.2-1.x86_64.rpm` | 16,162,810 | `171345a8443a982054ac51a48f29262bffd9bdd1b9f8628b34081ecb449de5b3` |
+| Linux ARM64 DEB | `JingjingAcademy_2.1.0-alpha.2_arm64.deb` | 15,799,946 | `c310d478bf20cc3aabb2068ee3e2298dc7887bffdc1fdef8c28dccad2ab57937` |
+| Android ARM64 APK | `鲸鲸大学堂_2.1.0-alpha.2_arm64.apk` | 56,218,826 | `3c3aff10e9b6408ec1d1bf67d8287df50f0a469fce07a080279e399d083208e0` |
+
+- 构建：Windows x64/ARM64最终`--no-bundle --ci` exit0（复用Android唯一成功生成的alpha.2前端bundle，规避之前并发Vite清dist冲突）；两个zip均打包校验含新版说明。Linux WSL x64 DEB/RPM与ARM64 DEB exit0，dpkg-deb版本/架构和完整性、rpm查询通过。Android clean wrapper exit0、crate-type还原rlib；Pad407a2949 `install -r` Success保留数据，versionName2.1.0-alpha.2/versionCode2100002、前台MainActivity PID19077、release签名正确、debug socket0、logcat无FATAL/未捕获JS异常。
+- 验收边界：缓存无上限保留/全TTS收集/导入恢复由kernel-speech回归与导出builder测试覆盖；Pad本轮未创建大音频缓存后实际导出ZIP人工查看，也未验证超过128MiB的缓存全集ZIP导入（受既有护栏限制），不把构建或安装当成端到端大包实测。
 
 ## 82. 2.1.0-alpha.1：公式门控读稿、短句不扩写与重新生成（2026-12-20）
 

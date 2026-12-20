@@ -1220,62 +1220,6 @@ fn split_tts_segments(text: &str, max_chars: usize) -> Vec<String> {
     pieces
 }
 
-/// Collect exact TTS request strings for every narration bubble in this notebook
-/// (current Step, per-file Step histories and saved viewState focus).
-fn collect_narration_tts_texts(document: &CanvasDocument) -> Vec<String> {
-    let mut bubbles: Vec<String> = Vec::new();
-    let push_bubble = |bubble: &str, out: &mut Vec<String>| {
-        let clean = clean_tts_text(bubble);
-        if clean.is_empty() {
-            return;
-        }
-        out.extend(split_tts_segments(&clean, 96));
-    };
-    let inspect_session = |session: &kernel_vault::StudySession, out: &mut Vec<String>| {
-        if let Some(stage) = &session.stage_data {
-            for step in &stage.steps {
-                if let Some(bubble) = &step.focus.bubble {
-                    push_bubble(bubble, out);
-                }
-            }
-            if let Some(histories) = &stage.step_histories {
-                for list in histories.values() {
-                    for step in list {
-                        if let Some(bubble) = &step.focus.bubble {
-                            push_bubble(bubble, out);
-                        }
-                    }
-                }
-            }
-            if let Some(files) = &stage.stage_files {
-                for file in files {
-                    for step in &file.steps {
-                        if let Some(bubble) = &step.focus.bubble {
-                            push_bubble(bubble, out);
-                        }
-                    }
-                }
-            }
-        }
-        if let Some(view) = &session.view_state {
-            if let Some(bubble) = view.get("focusBubble").and_then(|v| v.as_str()) {
-                push_bubble(bubble, out);
-            }
-        }
-    };
-    for session in &document.sessions {
-        inspect_session(session, &mut bubbles);
-    }
-    for step in &document.steps {
-        if let Some(bubble) = &step.focus.bubble {
-            push_bubble(bubble, &mut bubbles);
-        }
-    }
-    let mut seen = std::collections::HashSet::new();
-    bubbles.retain(|text| !text.is_empty() && seen.insert(text.clone()));
-    bubbles
-}
-
 #[cfg(test)]
 fn notebook_export_bundle(
     document: &CanvasDocument,
@@ -1514,7 +1458,7 @@ fn notebook_export_bundle_with_voice(
             "path": format!("{dir}/session.json"),
         }));
     }
-    let _ = clean_tts_text;
+    let _ = (clean_tts_text, split_tts_segments);
 
     for (name, index) in [
         ("attachments/index.json", serde_json::json!({"entries": attachment_index})),
@@ -1897,8 +1841,9 @@ async fn export_notebook_file(
     document: CanvasDocument,
     output_path: String,
 ) -> Result<String, String> {
-    let narration_texts = collect_narration_tts_texts(&document);
-    let voice_files = state.speech.cached_tts_for_texts(&narration_texts).await;
+    // Include every synthesized clip, including AI read-script/fallback audio
+    // whose cache hash is over the final spoken text rather than the display bubble.
+    let voice_files = state.speech.all_cached_tts().await;
     let bytes = notebook_export_bundle_with_voice(&document, &state.vault, &voice_files)?;
     write_export_bytes(&app, &output_path, &bytes)?;
     Ok(output_path)
@@ -1928,6 +1873,8 @@ async fn import_notebook_file(
     })
     .await
     .map_err(|e| format!("导入任务异常终止：{e}"))??;
+    let imported_voice_dir = state.vault.notebook_workspace_dir(&doc.id).join("voice");
+    let _restored_voice_clips = state.speech.restore_bundled_tts_cache(&imported_voice_dir);
     state
         .runtime
         .set_document(doc.clone())
