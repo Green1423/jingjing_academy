@@ -23,7 +23,12 @@ interface SliderControlCardProps {
   slider: SliderControlModel;
   active: boolean;
   testIds: SliderControlTestIds;
+  /** On-graph rows: allow pressing anywhere on the track and seeking to it. */
+  fullTrackHit?: boolean;
   onSelect: (id: string) => void;
+  /** Transient graph-only value while the range input is being operated. */
+  onPreview?: (value: number) => void;
+  onPreviewEnd?: () => void;
   onCommit: (value: number) => void;
   onEdit?: (id: string) => void;
 }
@@ -52,17 +57,20 @@ export const normalizeSliderValue = (
 };
 
 /**
- * One parameter slider with a deferred commit boundary. Dragging or typing
- * changes only this row's draft thumb/text; the graph/spec (and undo stack)
- * is updated on pointer release, Enter, or blur. The sidebar keeps its
- * historical accessible <output> test ids while the visible compact pill is a
- * real numeric input.
+ * One parameter slider with a transient preview boundary. Dragging updates
+ * both this row's thumb/text and (through onPreview) the math geometry live,
+ * while the persisted spec/undo stack changes once on pointer release, Enter,
+ * or blur. The sidebar keeps its historical accessible <output> test ids while
+ * the visible compact pill is a real numeric input.
  */
 export const SliderControlCard: React.FC<SliderControlCardProps> = ({
   slider,
   active,
   testIds,
+  fullTrackHit = false,
   onSelect,
+  onPreview,
+  onPreviewEnd,
   onCommit,
   onEdit,
 }) => {
@@ -75,8 +83,15 @@ export const SliderControlCard: React.FC<SliderControlCardProps> = ({
   const draftRef = useRef(committed);
   const textRef = useRef(formatSliderNumber(committed));
   const committedRef = useRef(committed);
+  const previewingRef = useRef(false);
+  const previewEndRef = useRef(onPreviewEnd);
+  previewEndRef.current = onPreviewEnd;
 
   useEffect(() => {
+    if (previewingRef.current) {
+      previewingRef.current = false;
+      previewEndRef.current?.();
+    }
     committedRef.current = committed;
     draftRef.current = committed;
     const formatted = formatSliderNumber(committed);
@@ -84,6 +99,13 @@ export const SliderControlCard: React.FC<SliderControlCardProps> = ({
     setDraft(committed);
     setDraftText(formatted);
   }, [committed]);
+
+  useEffect(() => () => {
+    if (previewingRef.current) {
+      previewingRef.current = false;
+      previewEndRef.current?.();
+    }
+  }, []);
 
   const showPreview = (next: number) => {
     draftRef.current = next;
@@ -93,16 +115,36 @@ export const SliderControlCard: React.FC<SliderControlCardProps> = ({
     setDraftText(formatted);
   };
 
+  /** Live geometry preview while the range control is grabbed (no undo entry). */
+  const previewValue = (next: number) => {
+    previewingRef.current = true;
+    showPreview(next);
+    onPreview?.(next);
+  };
+
+  const cancelPreview = () => {
+    if (!previewingRef.current) return;
+    previewingRef.current = false;
+    onPreviewEnd?.();
+    showPreview(committedRef.current);
+  };
+
   const commitValue = (next: number) => {
+    const wasPreviewing = previewingRef.current;
+    previewingRef.current = false;
     const normalized = normalizeSliderValue(next, min, max, step);
     draftRef.current = normalized;
     setDraft(normalized);
     const formatted = formatSliderNumber(normalized);
     textRef.current = formatted;
     setDraftText(formatted);
-    if (Math.abs(normalized - committedRef.current) < 1e-9) return;
+    if (Math.abs(normalized - committedRef.current) < 1e-9) {
+      if (wasPreviewing) onPreviewEnd?.();
+      return;
+    }
     committedRef.current = normalized;
     onCommit(normalized);
+    if (wasPreviewing) onPreviewEnd?.();
   };
 
   const commitText = () => {
@@ -196,9 +238,11 @@ export const SliderControlCard: React.FC<SliderControlCardProps> = ({
         step={step}
         value={draft}
         disabled={max <= min}
+        fullTrackHit={fullTrackHit}
         onFocus={() => onSelect(slider.id)}
-        onChange={showPreview}
+        onChange={previewValue}
         onDragEnd={(next) => commitValue(next)}
+        onDragCancel={cancelPreview}
         onBlur={commitText}
       />
       <div className="flex items-center justify-between font-mono text-jj-9-5 text-[var(--md-sys-color-on-surface-variant)]">

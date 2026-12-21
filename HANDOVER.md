@@ -78,7 +78,7 @@
 - 验证：`cargo test --release -p kernel-runtime --lib prefetch::tests` 2 passed；新增prefetchTeachingTask.test.mts锁定谓词一致、无固定8轮、共享breaker/progress接线。最终clean源码（确认无DBG/prefetch-debug）tsc0、前端171/171。Android beta.38最终构建安装/Pad复验见§125.1。Goal active（其余审计不因此完成）。
 
 ### 125.1 beta.38最终Android实装与Pad复验
-- 最终`release/鲸鲸大学堂_2.1.0-beta.38_arm64.apk`：56,543,506字节，SHA-256 `7a446409eb792371c102517dbacdb912ce58fcdaad38c88c4812eca0a561a6eb`，versionName2.1.0-beta.38/versionCode2103800；覆盖安装、apksigner、ZIP CRC通过，Cargo crate-type恢复rlib。临时诊断APK未作为交付，最终源码已移除诊断toast/日志/Err改道。
+- 最终`release/鲸鲸大学堂_2.1.0-beta.38_arm64.apk`：56,543,506字节，SHA-256 `874f12dcefaaaf64dbb9a5dfa0a8c9fcddb29fdd49346b452b53113c0c5be2df`，versionName2.1.0-beta.38/versionCode2103800；覆盖安装、apksigner、ZIP CRC通过，Cargo crate-type恢复rlib。临时诊断APK未作为交付，最终源码已移除诊断toast/日志/Err改道。 此哈希是预取修复阶段中间包；后续同号重建见§126/§127，当前交付清单以最终APK为准。
 - Pad 407a2949 beta.38重启PID18304。经Hub→主线大厅数学画板文件§8.3→Step讲解进入Step3/3（mode MathStep，末步未显示完结），等待后台影子多轮生成；`.tmp/beta38-final-prefetch-t2.png`、`...t60.png`、`...t115.png`阶段尚无候选，约10:42:26 `.tmp/beta38-final-prefetch-t150.png` 底部时间线出现蓝色描边的候选数字4（连接在3后），证明ready事件与可见性匹配恢复。没有把等待时间短时的“未出现”误判为失败。
 - `.tmp/beta38-prefetch-step4.png`：10:42:52点击候选4，约2秒后显示Step4/4「投影柱面与投影曲线」，新3D投影柱面/曲线、P(t)/Q(t)与讲稿出现，确认候选可消费且生成内容完整；不宣称瞬时0延迟。
 - 仍只在Pad实测；未重打Windows/Linux。临时日志观察到的数学板读取一次错误后模型自行恢复，属于模型工具调用回合而非本次新增阻断。Goal active。
@@ -4007,3 +4007,15 @@ audio/
 - 前序beta.28已复用同一objects/draft的几何解析，但仍每帧对全量items做hidden filter与geoMaxAbs求extent。现render.ts用模块级WeakMap<MathBoard3DResolvedScene,{visible,issues,extent}>，仅在调用方传入`options.resolved`时缓存。Canvas原geometryCacheRef对同objects/draft给出同一resolved对象，因此orbit/pinch/wheel rAF重复帧跳过filter/geoMaxAbs。
 - 仅缓存帧不变输入；createProjector、全部SVG primitives、标签/深度排序、唯一keys仍逐帧构建。临时draft(label preview)数组不命中/不写入；导出与无resolved调用继续现场resolveScene。WeakMap随resolved对象回收，无全局无限增长。
 - 回归：新增tests/mathboard3DResolvedPlanCache.test.mts锁定WeakMap、稳定resolved复用、无resolved兜底与不缓存primitives；更新auditBeta2Fixes的旧窄解构断言。`pnpm test`172/172，`tsc --noEmit`0。最终同一beta.38重新打包并覆盖安装Pad407a2949（PID20496，versionName2.1.0-beta.38/versionCode2103800），apksigner/安装通过；冷启进入§8.3 Step4/4，鲸鱼娘、P(t)/Q(t)与投影柱面/曲线可见；单指滑动前`.tmp/r23-3d-step4-before.png`（156%）→后`.tmp/r23-3d-step4-after-orbit.png`视角改变、形状/标签/鲸鱼锚定正常且无崩溃。新APK SHA-256 `7a446409eb792371c102517dbacdb912ce58fcdaad38c88c4812eca0a561a6eb`，56,543,506字节，旧hash为前一版同号中间包已废弃。仍无真实profiler/FPS与完整全树渲染证明，审计其余项未关闭、goal active。
+
+---
+
+## 127. 用户反馈：图上滑动条拖动即时改图且全轨可拖（2.1.0-beta.38，2026-12-21）
+
+- 缺陷事实：旧`SliderControlCard`把`CompactRangeSlider.onChange`仅接到`showPreview`（改本地draft），`onDragEnd`才`onCommit`→`replaceObject`。所以拖时只有拇指/数字动，数学几何直到松手才变。`CompactRangeSlider`旧命中仅`abs(x-thumbX)<=11 CSS px`，缩在286px dock内的12px thumb对Pad触屏很难命中；按轨道其它位置完全无响应。旧beta.38已安装包现场拖动后留`.tmp/r24-before-middrag.png`、`.tmp/r24-before-afterup.png`作反馈背景，不作为修复后证据。
+- 新交互：`CompactRangeSlider`增`fullTrackHit`；仅`GraphSlidersDock`及图上`SliderControlCard`开启（侧栏/属性编辑默认false，保留11px knob-only）。图上行root高度h-8（32 CSS px），全轨按下：落点在knob±11内保留抓取偏移；远离knob则以0偏移立即seek到手指并进入拖动。多点/轨道外由pointer capture持续跟随；`onPointerCancel`/意外lost capture调用`onDragCancel`恢复最近committed并结束preview。
+- 实时预览：`SliderControlCard.previewValue`先更新本地draft/text，再把next交给GraphSlidersDock的`onPreview(id,value)`。2D `MathBoardView`只把命中slider的value合入局部`previewSpec`→`MathBoardCanvas`的新的render-only `previewSpec` effect→`engine.setSpec`→`syncLiveValues`+`board.update`；onChange在preview调用期间被封住，避免fitted viewport echo意外持久化。3D `MathBoard3DView`只把命中`slider3d`的value合入局部`previewScene`，Canvas以独立`previewScene`渲染；`sceneRef`仍由受控`scene`更新，相机事件仍提交持久scene，不把预览值带进文档。
+- 提交边界：`onCommit`仍有唯一持久化入口`replaceObject({...target,value})`→`updateMathBoard`/`mutateDocument`（一次undo），正常`commitValue`先结束preview、相同值不写；Enter/blur仍沿用一次提交，取消还原。预览state不调用store update、不增doc revision，也不影响预取；Typescript noUnused/no error。
+- 回归：新增`tests/mathboardSliderLivePreview.test.mts`锁全轨seek、拖动中onPreview、2D/3D render-only通道、onChange防泄漏与单次提交边界。`pnpm test` **173/173**，`tsc --noEmit`0。
+- Pad 407a2949最终APK覆盖安装PID23348。§8.3 Step5/5（3D数学画板，t初值1.28）真实`input swipe`从x=550（距当时knob约224实际px，远离±11px命中圈）拖到x=380，持续4.5秒：开始后约1.7s屏幕中`.tmp/r24-live-middrag-track.png`显示**尚未松手**、轨道已seek且draft t=**3.72**，P(t)/Q(t)已从上图原点附近移到左下方向、鲸鱼娘随P移动；约2.5s `.tmp/r24-live-middrag-later.png` t=**3.00**，P/Q继续沿轨迹移动，仍显示抓取态；松手`.tmp/r24-live-after-release.png` t=**2.08**，几何/鲸鱼保持一致。这是拖动中间帧，不是松手后才渲染的延迟截图。
+- 最终APK 56,543,506字节，SHA-256 `e38149da69393b6f11fadf02807f71782103adf621748635016c09fc60191e43`，ZIP CRC/apksigner通过，Cargo crate-type恢复rlib。仅3D图上行完成Pad直接实机；2D走相同previewSpec契约和静态回归、未另行声称Pad 2D点验；没有真实profiler/FPS与完整全树/所有设备手势证明。其余审计与Windows/Linux最终交付仍未关闭，goal active。

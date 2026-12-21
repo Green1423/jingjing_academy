@@ -6,6 +6,9 @@ interface GraphSlidersDockProps {
   sliders: SliderControlModel[];
   selectedId?: string | null;
   onSelect: (id: string) => void;
+  /** Graph-only transient value while dragging; must not persist/change revision. */
+  onPreview?: (sliderId: string, value: number) => void;
+  onPreviewEnd?: (sliderId: string) => void;
   onCommit: (sliderId: string, value: number) => void;
   onEdit?: (id: string) => void;
 }
@@ -13,12 +16,16 @@ interface GraphSlidersDockProps {
 /**
  * On-graph slider controls. Visible by default whenever the board has
  * parameters; collapse to a compact pill to reclaim canvas area, then expand
- * from the pill. Commits happen on release/Enter/blur inside each row.
+ * from the pill. On-graph rows accept the whole track for touch seeking and
+ * preview geometry live while dragging; persisted commits happen once on
+ * release/Enter/blur inside each row.
  */
 export const GraphSlidersDock: React.FC<GraphSlidersDockProps> = ({
   sliders,
   selectedId = null,
   onSelect,
+  onPreview,
+  onPreviewEnd,
   onCommit,
   onEdit,
 }) => {
@@ -67,6 +74,7 @@ export const GraphSlidersDock: React.FC<GraphSlidersDockProps> = ({
                 key={slider.id}
                 slider={slider}
                 active={selectedId === slider.id}
+                fullTrackHit
                 testIds={{
                   row: 'mb-graph-slider-row',
                   value: 'mb-graph-slider-value',
@@ -75,6 +83,8 @@ export const GraphSlidersDock: React.FC<GraphSlidersDockProps> = ({
                   range: 'mb-graph-slider-range',
                 }}
                 onSelect={onSelect}
+                onPreview={onPreview ? (value) => onPreview(slider.id, value) : undefined}
+                onPreviewEnd={onPreviewEnd ? () => onPreviewEnd(slider.id) : undefined}
                 onCommit={(value) => onCommit(slider.id, value)}
                 onEdit={onEdit}
               />

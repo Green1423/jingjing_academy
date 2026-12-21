@@ -86,6 +86,7 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
     const onViewChangeRef = useRef(onViewChange);
     onViewChangeRef.current = onViewChange;
     const [selectedId, setSelectedId] = useState<string | null>(null);
+    const [previewSlider, setPreviewSlider] = useState<{ id: string; value: number } | null>(null);
   const [tab, setTab] = useState<SidebarTab>('algebra');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(true);
   const showSidebarTab = useCallback((next: SidebarTab) => {
@@ -125,6 +126,16 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
         ),
       [scene.objects],
     );
+    const previewScene = useMemo(() => {
+      if (!previewSlider) return null;
+      let matched = false;
+      const objects = scene.objects.map((object) => {
+        if (object.id !== previewSlider.id || object.kind !== 'slider3d') return object;
+        matched = true;
+        return { ...object, value: previewSlider.value };
+      });
+      return matched ? { ...scene, objects } : null;
+    }, [scene, previewSlider]);
 
     useEffect(() => {
       if (selectedId && !scene.objects.some((o) => o.id === selectedId)) setSelectedId(null);
@@ -339,6 +350,7 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
             <MathBoard3DCanvas
               ref={canvasRef}
               scene={scene}
+              previewScene={previewScene}
               onChange={commitScene}
               selectedId={selectedId}
               onSelect={handleSelect}
@@ -348,7 +360,12 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
               sliders={sliders3d}
               selectedId={selectedId}
               onSelect={setSelectedId}
+              onPreview={(id, value) => setPreviewSlider({ id, value })}
+              onPreviewEnd={(id) => {
+                setPreviewSlider((current) => (current?.id === id ? null : current));
+              }}
               onCommit={(id, value) => {
+                setPreviewSlider(null);
                 const target = sceneRef.current.objects.find(
                   (obj): obj is MathBoard3DSlider => obj.id === id && obj.kind === 'slider3d',
                 );

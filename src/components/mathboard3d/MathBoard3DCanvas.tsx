@@ -36,6 +36,12 @@ export interface MathBoard3DCanvasHandle {
 
 export interface MathBoard3DCanvasProps {
   scene: MathBoard3DScene;
+  /**
+   * Render-only scene for a transient on-graph slider preview. Kept separate
+   * from `scene`/sceneRef so camera commits continue to use the persisted
+   * values and a preview can never leak into the document.
+   */
+  previewScene?: MathBoard3DScene | null;
   /** Called with the next scene on orbit/zoom/reset view changes (controlled). */
   onChange?: (next: MathBoard3DScene) => void;
   selectedId?: string | null;
@@ -179,7 +185,7 @@ interface LabelGestureState {
 export const MathBoard3DCanvas = forwardRef<MathBoard3DCanvasHandle, MathBoard3DCanvasProps>(
   function MathBoard3DCanvas(props, ref) {
     const {
-      scene,
+      scene, previewScene = null,
       onChange,
       selectedId = null,
       onSelect,
@@ -607,7 +613,8 @@ export const MathBoard3DCanvas = forwardRef<MathBoard3DCanvasHandle, MathBoard3D
     // Rebuild the projected SVG from the LIVE view (local gesture override
     // included), so geometry moves on every animation frame during orbit/zoom.
     const renderScene = useMemo(() => {
-      const base = override ? { ...scene, view: override } : scene;
+      const visualScene = previewScene ?? scene;
+      const base = override ? { ...visualScene, view: override } : visualScene;
       if (!labelPreview) return base;
       return {
         ...base,
@@ -615,7 +622,7 @@ export const MathBoard3DCanvas = forwardRef<MathBoard3DCanvasHandle, MathBoard3D
           o.id === labelPreview.id ? { ...o, labelOffset: labelPreview.offset } : o
         )),
       };
-    }, [scene, override, labelPreview]);
+    }, [scene, previewScene, override, labelPreview]);
     const draft = override !== null;
     const resolvedGeometry = useMemo(() => {
       // Label drags only change labelOffset; their transient mapped objects

@@ -19,6 +19,12 @@ export interface MathBoardCanvasHandle {
 
 export interface MathBoardCanvasProps {
   spec: MathBoardSpec;
+  /**
+   * Transient render-only spec (e.g. an on-graph slider drag). It is applied
+   * to the engine for live geometry updates but is never reported back through
+   * onChange, so preview frames cannot enter the persisted spec or undo stack.
+   */
+  previewSpec?: MathBoardSpec | null;
   onChange?: (next: MathBoardSpec) => void;
   /** Read-only mode (no dragging, no pan/zoom, no clicks). */
   readOnly?: boolean;
@@ -45,12 +51,13 @@ export interface MathBoardCanvasProps {
 export const MathBoardCanvas = forwardRef<MathBoardCanvasHandle, MathBoardCanvasProps>(
   function MathBoardCanvas(props, ref) {
     const {
-      spec, onChange, readOnly = false, interactive = true,
+      spec, previewSpec = null, onChange, readOnly = false, interactive = true,
       selectedId = null, onSelect, focusObjectId = null, tool = 'select', snapEnabled = true,
       onSurfaceClick, onWarnings, onReady, className = '',
     } = props;
     const hostRef = useRef<HTMLDivElement>(null);
     const engineRef = useRef<MathBoardHandle | null>(null);
+    const previewingRef = useRef(false);
     const cbRef = useRef({ onChange, onSelect, onSurfaceClick, onWarnings, onReady });
     cbRef.current = { onChange, onSelect, onSurfaceClick, onWarnings, onReady };
     const initialRef = useRef({ spec, readOnly, interactive, selectedId, focusObjectId, tool, snapEnabled });
@@ -80,7 +87,12 @@ export const MathBoardCanvas = forwardRef<MathBoardCanvasHandle, MathBoardCanvas
         focusObjectId: init.focusObjectId,
         tool: init.tool,
         snapEnabled: init.snapEnabled,
-        onChange: (next) => cbRef.current.onChange?.(next),
+        onChange: (next) => {
+          // setSpec may normalize a fitted viewport. During a drag that echo
+          // still belongs to the transient render spec and must not persist.
+          if (previewingRef.current) return;
+          cbRef.current.onChange?.(next);
+        },
         onSelect: (id) => cbRef.current.onSelect?.(id),
         onSurfaceClick: (x, y) => cbRef.current.onSurfaceClick?.(x, y),
         onWarnings: (warnings) => cbRef.current.onWarnings?.(warnings),
@@ -96,8 +108,10 @@ export const MathBoardCanvas = forwardRef<MathBoardCanvasHandle, MathBoardCanvas
     }, []);
 
     useEffect(() => {
-      engineRef.current?.setSpec(spec);
-    }, [spec]);
+      previewingRef.current = previewSpec !== null;
+      engineRef.current?.setSpec(previewSpec ?? spec);
+      previewingRef.current = false;
+    }, [spec, previewSpec]);
 
     useEffect(() => {
       engineRef.current?.setInteractive(effectiveInteractive);

@@ -14,10 +14,18 @@ export interface CompactRangeSliderProps {
   step: number;
   value: number;
   disabled?: boolean;
+  /**
+   * On-graph controls must be easy to grab on a tablet: accept the whole
+   * track (a press away from the knob seeks to the finger, then follows it).
+   * Side-panel rows keep the conservative 11px knob-only hit test.
+   */
+  fullTrackHit?: boolean;
   onFocus?: () => void;
   onChange: (next: number) => void;
   /** Pointer drag ended normally: commit the previewed value to the board. */
   onDragEnd?: (next: number) => void;
+  /** Pointer stream was cancelled: restore the last committed value. */
+  onDragCancel?: () => void;
   onBlur?: () => void;
 }
 
@@ -29,7 +37,8 @@ export interface CompactRangeSliderProps {
  * remains in the DOM (and keyboard-operable) for accessibility and tests.
  */
 export const CompactRangeSlider: React.FC<CompactRangeSliderProps> = ({
-  id, testId, sliderId, ariaLabel, min, max, step, value, disabled = false, onFocus, onChange, onDragEnd, onBlur,
+  id, testId, sliderId, ariaLabel, min, max, step, value, disabled = false, fullTrackHit = false,
+  onFocus, onChange, onDragEnd, onDragCancel, onBlur,
 }) => {
   const rootRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -60,33 +69,41 @@ export const CompactRangeSlider: React.FC<CompactRangeSliderProps> = ({
     onChange(next);
   };
 
-  const finishDrag = (event: React.PointerEvent<HTMLDivElement>, commit = false) => {
+  const finishDrag = (event: React.PointerEvent<HTMLDivElement>, commit = false, cancelled = false) => {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     dragRef.current = null;
     setDragging(false);
     try { event.currentTarget.releasePointerCapture(event.pointerId); } catch { /* already released */ }
     if (commit) onDragEnd?.(drag.last);
+    else if (cancelled) onDragCancel?.();
   };
 
   return (
     <div
       ref={rootRef}
       data-mb-slider-hit-radius={MATHBOARD_SLIDER_HIT_RADIUS}
-      className={`relative h-6 w-full touch-none select-none ${disabled || span <= 0 ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'}`}
+      className={`relative ${fullTrackHit ? 'h-8' : 'h-6'} w-full touch-none select-none ${disabled || span <= 0 ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'}`}
       onPointerDown={(event) => {
         if (disabled || span <= 0 || (event.pointerType === 'mouse' && event.button !== 0)) return;
         const metrics = trackMetrics();
         if (!metrics) return;
         const x = event.clientX - metrics.left;
         const thumbX = ratio * metrics.width;
-        // This is the complete hit test. Touches farther from the 12 px knob
-        // are deliberately ignored instead of grabbing the nearest thumb.
-        if (Math.abs(x - thumbX) > MATHBOARD_SLIDER_HIT_RADIUS) return;
+        const onKnob = Math.abs(x - thumbX) <= MATHBOARD_SLIDER_HIT_RADIUS;
+        // Sidebar rows retain the strict knob-only hit test. The on-graph dock
+        // opts into the full track; a press away from the knob first seeks
+        // there (zero grab offset) so the value previews immediately.
+        if (!fullTrackHit && !onKnob) return;
         event.preventDefault();
-        dragRef.current = { pointerId: event.pointerId, grabOffset: x - thumbX, last: clamped };
+        dragRef.current = {
+          pointerId: event.pointerId,
+          grabOffset: onKnob ? x - thumbX : 0,
+          last: clamped,
+        };
         setDragging(true);
         try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* optional */ }
+        if (fullTrackHit && !onKnob) emitForClientX(event.clientX);
         inputRef.current?.focus({ preventScroll: true });
         onFocus?.();
       }}
@@ -100,8 +117,8 @@ export const CompactRangeSlider: React.FC<CompactRangeSliderProps> = ({
         if (dragRef.current?.pointerId === event.pointerId) emitForClientX(event.clientX);
         finishDrag(event, true);
       }}
-      onPointerCancel={finishDrag}
-      onLostPointerCapture={finishDrag}
+      onPointerCancel={(event) => finishDrag(event, false, true)}
+      onLostPointerCapture={(event) => finishDrag(event, false, true)}
     >
       <div
         aria-hidden="true"

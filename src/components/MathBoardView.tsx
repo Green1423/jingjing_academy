@@ -211,6 +211,19 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
   toolRef.current = tool;
   pendingRefsRef.current = pendingRefs;
   const is3D = dimension === '3d' && Boolean(threeDView);
+  // On-graph slider drags need live geometry, but only one undo entry on release.
+  // Keep the moving value local and hand MathBoardCanvas a render-only spec.
+  const [previewSlider, setPreviewSlider] = useState<{ id: string; value: number } | null>(null);
+  const previewSpec = useMemo(() => {
+    if (!previewSlider) return null;
+    let matched = false;
+    const objects = spec.objects.map((object) => {
+      if (object.id !== previewSlider.id || object.kind !== 'slider') return object;
+      matched = true;
+      return { ...object, value: previewSlider.value };
+    });
+    return matched ? { ...spec, objects } : null;
+  }, [spec, previewSlider]);
   // Mirror SessionView's rule: only Step explanation owns the moving companion;
   // outside Step mode the idle whale stays docked at bottom-right.
   const showExplanationCompanion = stepMode;
@@ -1265,6 +1278,7 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
           <MathBoardCanvas
             ref={canvasRef}
             spec={spec}
+            previewSpec={previewSpec}
             onChange={handleEngineChange}
             selectedId={selectedId}
             onSelect={handleSelect}
@@ -1354,7 +1368,12 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
             sliders={sliders}
             selectedId={selectedId}
             onSelect={setSelectedId}
+            onPreview={(id, value) => setPreviewSlider({ id, value })}
+            onPreviewEnd={(id) => {
+              setPreviewSlider((current) => (current?.id === id ? null : current));
+            }}
             onCommit={(id, value) => {
+              setPreviewSlider(null);
               const target = specRef.current.objects.find(
                 (obj): obj is MathBoardSlider => obj.id === id && obj.kind === 'slider',
               );
