@@ -4396,3 +4396,12 @@ audio/
 - motion.ts usePresence新增entered useState(open)。open分支setMounted(true)，若entered false则window.requestAnimationFrame(()=>setEntered(true))并cleanup cancelAnimationFrame；初次挂载open=true时entered=true立即原样open不延迟。close分支setEntered(false)，退出mounted/exitMs/reduced逻辑不变。新增纯`resolvePresenceState(open,entered)`返回open&&entered?'open':'closed'；hook用该函数。快速开关会取消上一frame；effect依赖[open,exitMs,mounted,entered]确保mounted变true后重新预约（实际会多等一帧，仅入場）。保持useReducedMotion/countup/动画冻结原逻辑。
 - 新增tests/motionPresence.test.mts：纯函数4组合真值断言（仅open&&entered为open；新开enteredfalse是closed）；静态校验entered初值/rAF/cancel/close reset及hook返回函数。`pnpm exec tsc --noEmit`0，`pnpm test` **217/217**。
 - 范围：仅修复初次打开缺起始帧；实际CSS time/视觉动画未录屏，未重启dev做CUA，未处理reduced与off语义/死CSS/视图叠播等其他动效审计。未重打包，goal active。
+
+---
+
+## 166. AUDIT_2_1_0_BETA38.md 动效Item3（部分）：reduced/off/system reduce不再冻死加载spinner
+
+- 原html[data-motion=off/reduced] *与系统prefers-reduced-motion reduce块把animation-duration压至0.001ms且iteration-count1，Loader2/Tailwind animate-spin一次即停，等待状态看起来卡死；reduced与off语义完全同一问题仍未整体重做。
+- index.css末尾增加`html:not([data-jj-capturing]) .animate-spin { animation-duration:1s !important; animation-iteration-count:infinite !important; }`，更高specificity且后置覆盖功能性不确定进度spinner，在off/reduced/system reduce/full均保持旋转（normal原本1s/infinite不变）。明确排除data-jj-capturing，保留截图冻结优先级；其它动画仍按原冻结规则。
+- 新tests/loadingMotion.test.mts验证rule两重要属性、位于系统reduce规则后、capture freeze存在。`pnpm exec tsc --noEmit`0、`pnpm test` **218/218**。
+- 仅关闭“加载指示器冻死”子问题，不改变reduced/off语义合并/颜色反馈缺失/其它死CSS/叠播等；未做真实视觉timing，未点击触发加载；未重打包，goal未重建。
