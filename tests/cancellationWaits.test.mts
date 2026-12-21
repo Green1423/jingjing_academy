@@ -41,3 +41,15 @@ test('visual feedback gates unregister pending requests when the turn is cancell
   assert.match(fs.readFileSync(new URL('../src-tauri/crates/kernel-runtime/src/turn.rs', import.meta.url), 'utf8'), /collect_visual_feedback_messages\([\s\S]{0,220}?&cancel,\s+\)/);
   assert.match(fs.readFileSync(new URL('../src-tauri/crates/kernel-runtime/src/concierge.rs', import.meta.url), 'utf8'), /collect_visual_feedback_messages\([\s\S]{0,220}?&cancel,\s+\)/);
 });
+
+test('TTS read-script conversion has a Rust-side 60 second bound around stream and collection', () => {
+  const tts = fs.readFileSync(new URL('../src-tauri/crates/kernel-runtime/src/tts_script.rs', import.meta.url), 'utf8');
+  assert.match(tts, /const TTS_SCRIPT_CONVERSION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs\(60\);/);
+  const start = tts.indexOf('let conversion = async {');
+  const end = tts.indexOf('Ok(result) => result', start);
+  assert.ok(start >= 0 && end > start);
+  const block = tts.slice(start, end);
+  assert.match(block, /self\s+\.llm\s+\.stream\(req, CancellationToken::new\(\)\)/);
+  assert.match(block, /collect_read_script\(stream, source_chars\)\.await\?/);
+  assert.match(tts, /match tokio::time::timeout\(TTS_SCRIPT_CONVERSION_TIMEOUT, conversion\)\.await/);
+});

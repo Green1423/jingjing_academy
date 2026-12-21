@@ -14,6 +14,10 @@ use kernel_llm::types::{FinishReason, GenerateRequest, LlmError, StreamChunk};
 /// frontend, while a long displayed message can still be read as a whole.
 pub(crate) const MAX_TTS_SCRIPT_INPUT_CHARS: usize = 12_000;
 const TTS_SCRIPT_MAX_TOKENS: u32 = 8192;
+/// The frontend gives a preparation a 60 second budget. Enforce the same bound
+/// in Rust so dropping the invoke/Promise cannot leave the provider stream and
+/// its HTTP task alive indefinitely.
+const TTS_SCRIPT_CONVERSION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -331,17 +335,23 @@ impl AcademyRuntime {
             cfg.tts_script_reasoning_effort,
             &ephemeral,
         );
-        let stream = self
-            .llm
-            .stream(req, CancellationToken::new())
-            .await
-            .map_err(|e| format!("读稿转换请求失败：{e}"))?;
-        let spoken_text = collect_read_script(stream, source_chars).await?;
-        Ok(TtsReadScript {
-            spoken_text,
-            provider: cfg.tts_script_provider,
-            model: cfg.tts_script_model,
-        })
+        let conversion = async {
+            let stream = self
+                .llm
+                .stream(req, CancellationToken::new())
+                .await
+                .map_err(|e| format!("读稿转换请求失败：{e}"))?;
+            let spoken_text = collect_read_script(stream, source_chars).await?;
+            Ok(TtsReadScript {
+                spoken_text,
+                provider: cfg.tts_script_provider,
+                model: cfg.tts_script_model,
+            })
+        };
+        match tokio::time::timeout(TTS_SCRIPT_CONVERSION_TIMEOUT, conversion).await {
+            Ok(result) => result,
+            Err(_) => Err("读稿转换超时：请稍后重试，或关闭公式读稿转换使用原文朗读。".into()),
+        }
     }
 }
 
