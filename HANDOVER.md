@@ -4108,3 +4108,13 @@ audio/
 - 单测新增`extractors::pdf_flate_tests`3条：普通未压PDF保持、真实Zlib压缩含BT/Tj内容得Hello compressed PDF、非文本Flate流不破坏/替换普通可读文本（此fixture确实回退）。`cargo test --release -p kernel-vault --lib --locked` **18 passed**（累计新增文件名2+XML2+PDF3=7）。
 - 明确未完成：只识别literal `(text)`字符串，hex strings/CID/ToUnicode字库映射、复杂多页阅读顺序、加密PDF、对象流/其他filter不支持；因此不能说PDF提取与整个审计已完成。桌面最终交付未做。
 - 最终APK 56,560,178字节 SHA-256 `c4393df75c10f0ee9cac30352105987cbeeab25876eff214d0b71f3a0c26dfcb`，ZIP CRC None/apksigner SIGN=0，crate-type rlib。**Pad仍从ADB缺失**（本轮再查`adb devices -l`空，安全脚本跳过install），新包未在Pad安装/冷启，PID未知；不沿用旧PID。
+
+---
+
+## 137. 审计Item32收尾：XLSX共享字符串与单元格值解析（2.1.0-beta.38，2026-12-21）
+
+- 原`extract_ooxml_text`对xlsx只是遍历`sharedStrings.xml`和`worksheets/sheet*.xml`，全部`strip_xml_tags`拼接，所以学生看到/模型读到的只是`0 1 2`索引数字混着文字。
+- 新增`extract_xlsx_text(path)`：从sharedStrings的`<si>`提取各`<t>`并按片段直接拼接（不走会额外插空格的strip_xml_tags，实体单遍解码），按sheet编号数值排序。扫描`<c ...>` tag属性r取row数字、t取类型，读取`</c>`前body：`t=s`的`<v>`解析usize映射shared；`inlineStr`的`<is>`走`<t>`片段；布尔`b` 1/0→TRUE/FALSE；其余数字/str按实体解码输出。row变更换行、非空单元tab分隔、每sheet加`--- worksheet N ---`头。自闭合空cell跳过。
+- 测试`extractors::xlsx_text_tests::xlsx_shared_strings_inline_numbers_and_boolean_are_resolved_in_row_order`实际写ZIP：sst含`Apple &amp; Pear`、富文本`Hel`+`lo`、中文世界；sheet含shared索引0/1/2、数字42、inline `inline &amp; ok`、布尔1，断言输出完整表头两行且非索引。全量`kernel-vault --lib --locked` **19 passed**。
+- 未完成/限制：不计算公式（取缓存值）、不处理日期样式、合并单元格、空单元占位、多sheet名称映射，富文本phonetic未专门剔除；PPTX通用文本路径顺序/讲稿仍未在这次修，PDF CID仍遗留。不得称全部提取或审计完成。
+- 最终APK 56,576,978字节 SHA-256 `df2ec6a2f67b30ff45afb0e7a7b28af396ef6680473db8ffce9a91fc1c75ee16`；ZIP CRC None/apksigner SIGN=0，crate-type rlib。Pad仍ADB缺失，安全脚本跳过安装，未冷启/PID未知。

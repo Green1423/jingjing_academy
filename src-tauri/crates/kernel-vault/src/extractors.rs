@@ -91,6 +91,9 @@ pub(crate) fn extract_pptx_sections(path: &Path) -> Result<Vec<MaterialSection>,
 }
 
 pub(crate) fn extract_ooxml_text(path: &Path, ext: &str) -> Result<String, VaultError> {
+    if ext == "xlsx" {
+        return extract_xlsx_text(path);
+    }
     let f = std::fs::File::open(path)?;
     let mut archive = zip::ZipArchive::new(f)
         .map_err(|e| VaultError::Io(std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string())))?;
@@ -103,7 +106,6 @@ pub(crate) fn extract_ooxml_text(path: &Path, ext: &str) -> Result<String, Vault
         let wanted = match ext {
             "docx" => name == "word/document.xml",
             "pptx" => name.starts_with("ppt/slides/slide") && name.ends_with(".xml"),
-            "xlsx" => name == "xl/sharedStrings.xml" || (name.starts_with("xl/worksheets/sheet") && name.ends_with(".xml")),
             _ => false,
         };
         if !wanted {
@@ -118,6 +120,130 @@ pub(crate) fn extract_ooxml_text(path: &Path, ext: &str) -> Result<String, Vault
             out.push_str(&strip_xml_tags(&xml));
             out.push('\n');
         }
+    }
+    Ok(out.trim().to_string())
+}
+
+fn xml_text_fragments_without_space(xml: &str) -> String {
+    let mut out = String::new();
+    let mut rest = xml;
+    while let Some(start) = rest.find("<t") {
+        let after_name = &rest[start + 2..];
+        let Some(tag_end) = after_name.find('>') else { break };
+        let boundary = after_name.chars().next().map(|c| c == '>' || c.is_whitespace()).unwrap_or(false);
+        if !boundary {
+            rest = &rest[start + 2..];
+            continue;
+        }
+        let content_start = &after_name[tag_end + 1..];
+        let Some(close) = content_start.find("</t>") else { break };
+        out.push_str(&decode_xml_entities(&content_start[..close]));
+        rest = &content_start[close + 4..];
+    }
+    out
+}
+
+fn xlsx_cell_text(cell: &str, cell_type: &str, shared: &[String]) -> String {
+    if cell_type == "inlineStr" {
+        if let Some(start) = cell.find("<is>") {
+            let rest = &cell[start + 4..];
+            if let Some(end) = rest.find("</is>") {
+                return xml_text_fragments_without_space(&rest[..end]);
+            }
+        }
+        return String::new();
+    }
+    let Some(value_start) = cell.find("<v>") else { return String::new() };
+    let rest = &cell[value_start + 3..];
+    let Some(value_end) = rest.find("</v>") else { return String::new() };
+    let raw = rest[..value_end].trim();
+    match cell_type {
+        "s" => raw.parse::<usize>().ok().and_then(|index| shared.get(index).cloned()).unwrap_or_default(),
+        "b" => {
+            if raw == "1" { "TRUE".into() } else if raw == "0" { "FALSE".into() } else { raw.into() }
+        }
+        _ => decode_xml_entities(raw),
+    }
+}
+
+fn xml_attr(tag: &str, name: &str) -> Option<String> {
+    let needle = format!("{name}=\"");
+    let start = tag.find(&needle)? + needle.len();
+    let rest = &tag[start..];
+    let end = rest.find('"')?;
+    Some(rest[..end].to_string())
+}
+
+/// Resolve XLSX cell values through the shared-string table instead of dumping
+/// the numeric `v` indexes (which are meaningless to the learner/model).
+fn extract_xlsx_text(path: &Path) -> Result<String, VaultError> {
+    let f = std::fs::File::open(path)?;
+    let mut archive = zip::ZipArchive::new(f)
+        .map_err(|e| VaultError::Io(std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string())))?;
+    use std::io::Read;
+    let mut shared = Vec::new();
+    if let Ok(mut entry) = archive.by_name("xl/sharedStrings.xml") {
+        let mut xml = String::new();
+        let _ = entry.read_to_string(&mut xml);
+        let mut rest = xml.as_str();
+        while let Some(start) = rest.find("<si>") {
+            let content = &rest[start + 4..];
+            let Some(end) = content.find("</si>") else { break };
+            shared.push(xml_text_fragments_without_space(&content[..end]));
+            rest = &content[end + 5..];
+        }
+    }
+    let mut sheets: Vec<(u32, String)> = Vec::new();
+    for i in 0..archive.len() {
+        if let Ok(entry) = archive.by_index(i) {
+            let name = entry.name().to_string();
+            if let Some(rest) = name.strip_prefix("xl/worksheets/sheet") {
+                if let Some(num) = rest.strip_suffix(".xml").and_then(|n| n.parse::<u32>().ok()) {
+                    sheets.push((num, name));
+                }
+            }
+        }
+    }
+    sheets.sort_by_key(|(num, _)| *num);
+    let mut out = String::new();
+    for (num, name) in sheets {
+        let mut xml = String::new();
+        if let Ok(mut entry) = archive.by_name(&name) {
+            let _ = entry.read_to_string(&mut xml);
+        }
+        if !out.is_empty() { out.push('\n'); }
+        out.push_str(&format!("--- worksheet {num} ---\n"));
+        let mut rest = xml.as_str();
+        let mut last_row: Option<u32> = None;
+        let mut first_cell_in_row = true;
+        while let Some(start) = rest.find("<c ") {
+            let after = &rest[start + 3..];
+            let Some(tag_close) = after.find('>') else { break };
+            let tag = &after[..tag_close];
+            let body_start = &after[tag_close + 1..];
+            if tag.ends_with('/') {
+                rest = body_start;
+                continue;
+            }
+            let Some(cell_end) = body_start.find("</c>") else { break };
+            let cell = &body_start[..cell_end];
+            rest = &body_start[cell_end + 4..];
+            let row = xml_attr(tag, "r")
+                .and_then(|r| r.trim_start_matches(|c: char| c.is_ascii_alphabetic()).parse::<u32>().ok());
+            if row != last_row && row.is_some() {
+                if last_row.is_some() { out.push('\n'); }
+                last_row = row;
+                first_cell_in_row = true;
+            }
+            let cell_type = xml_attr(tag, "t").unwrap_or_default();
+            let text = xlsx_cell_text(cell, &cell_type, &shared);
+            if !text.is_empty() {
+                if !first_cell_in_row { out.push('\t'); }
+                out.push_str(&text);
+                first_cell_in_row = false;
+            }
+        }
+        out.push('\n');
     }
     Ok(out.trim().to_string())
 }
@@ -425,5 +551,34 @@ mod pdf_flate_tests {
         pdf.extend_from_slice(&compressed);
         pdf.extend_from_slice(b"\nendstream\nendobj\n");
         assert_eq!(extract_basic_pdf_text(&pdf), "Readable fallback");
+    }
+}
+
+#[cfg(test)]
+mod xlsx_text_tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn xlsx_shared_strings_inline_numbers_and_boolean_are_resolved_in_row_order() {
+        let root = std::env::temp_dir().join(format!("jj_xlsx_extract_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("book.xlsx");
+        let file = std::fs::File::create(&path).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        let shared = "<sst><si><t>Apple &amp; Pear</t></si><si><r><t>Hel</t></r><r><t>lo</t></r></si><si><t>世界</t></si></sst>";
+        let sheet = "<worksheet><sheetData><row r=\"1\"><c r=\"A1\" t=\"s\"><v>0</v></c><c r=\"B1\" t=\"s\"><v>1</v></c></row><row r=\"2\"><c r=\"A2\" t=\"s\"><v>2</v></c><c r=\"B2\"><v>42</v></c><c r=\"C2\" t=\"inlineStr\"><is><t>inline &amp; ok</t></is></c><c r=\"D2\" t=\"b\"><v>1</v></c></row></sheetData></worksheet>";
+        zip.start_file("xl/sharedStrings.xml", options).unwrap();
+        zip.write_all(shared.as_bytes()).unwrap();
+        zip.start_file("xl/worksheets/sheet1.xml", options).unwrap();
+        zip.write_all(sheet.as_bytes()).unwrap();
+        zip.finish().unwrap();
+        let text = extract_ooxml_text(&path, "xlsx").unwrap();
+        assert_eq!(
+            text,
+            "--- worksheet 1 ---\nApple & Pear\tHello\n世界\t42\tinline & ok\tTRUE"
+        );
+        let _ = std::fs::remove_dir_all(root);
     }
 }
