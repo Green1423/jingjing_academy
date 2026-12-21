@@ -10,11 +10,11 @@ AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel
 
 - **校验清单**：`release/SHA256SUMS-2.1.0-beta.31.txt`（655字节，UTF-8 LF，6条）覆盖Android ARM64 APK、Windows x64/ARM64 portable ZIP、Linux x64 deb/rpm、Linux ARM64 deb；逐条重新读取六个实际文件核验digest一致。它只描述文件完整性，不代表各平台已运行验收或审计关闭。
 
-## 2.1.0-beta.37：视觉返图等待也能被回合取消唤醒并清理pending（2026-12-21，仅源码）
+## 2.1.0-beta.37：视觉返图等待取消、历史截图裁剪与流式订阅收敛（2026-12-21）
 
 - **审计取消链路继续收口**：kernel-tools新增`VisualInspectGate::await_result_until(request_id,rx,timeout,&cancel)`，用select让cancelled与前端回图/超时竞争；取消或超时统一移除pending，迟到的前端回复不会唤醒已停止turn。旧`await_result`保留给非turn调用/测试。
 - visual_feedback的Slide/Mindmap/MathBoard/PDF四类返图等待全部改用取消版本；collect入口预先检查取消并提前返回，两处调用点（turn、concierge）把原turn取消令牌传入。未取消时仍按原6/6/8/30秒超时与原反馈内容工作。
-- 验证：kernel-tools release测试`visual_inspect_gate_roundtrip_and_timeout`加入稍后cancel场景并通过；kernel-runtime release check通过。前端新增静态接线断言，158/158通过。本版按要求先只修审计，尚未打APK或重打任何平台；已装beta.36不含本条visual取消改动。
+- 验证：kernel-tools release测试`visual_inspect_gate_roundtrip_and_timeout`加入稍后cancel场景并通过；kernel-runtime release check通过。前端新增静态接线断言，158/158通过。（这是打包前源码阶段记录，最终Android beta.37见本节末尾交付。）
 - **内嵌Python等待**：`run_embedded_python`两个目标实现均接收`Option<&CancellationToken>`，`run_python`与Android shell内联/脚本入口传turn令牌。入口已取消不发job；Android取消后reset worker停止再排新job，但RustPython线程本身仍可能运行到脚本结束（有界worker数仍生效）；桌面回退取消时drop等待future并kill/wait直接子进程（取消实测只在宿主Python单测，不在桌面GUI）。
 - **TTS读稿等待超时**：Rust `convert_narration_for_tts`原先把新建CancellationToken交给provider后不设等待上限；现用60秒`TTS_SCRIPT_CONVERSION_TIMEOUT`包住首流等待和collect_read_script，超时返回中文提示并丢弃stream/HTTP future。前端stopSpeaking仍只让Promise失效，没有把取消令牌传给该独立Tauri命令；因此这里是超时保护而非用户点停止即刻中止请求，不能将此子项说成完全关闭。
 - **SettingsView外观订阅裁剪**：设置页原传整doc给AppearanceTab，但只用paperTheme/paperPattern。现在SettingsView只选docPaperTheme/docPaperPattern，AppearanceTab props改显式paperTheme/paperPattern；纸面选择setPaperBackground语义不变。167/167、tsc通过，仍无profiler/性能数据。
@@ -25,6 +25,7 @@ AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel
 - **StepAutoController订阅裁剪**：同一轮把该headless控制器的`doc:s.doc`订阅换成派生`activeSessionIsBranch`、`activeStage`、`isCompletedNow`、`slideAutoAdvanceAllowed`及`docId/docRevision/docStepsLength`；流式替换doc但步骤数/revision相关条件不变时不因整doc引用重渲染。异步effect仍通过`getState()`读实时文档，未改自动推进/预取语义；选择器每次set仍会计算派生值，未做性能基准。
 - **App外壳订阅裁剪**：`App.tsx`不再把整个`doc`放进useShallow选择器，改为在selector里派生`stageActive`布尔量，仅用于底栏遥测挂载判断；流式替换doc但activeStage/支线关系未变时外壳不重渲染。UnifiedComposer与StepAutoController等仍可能因doc变化重渲染，尚未做真实帧计数或整树收口。
 - **历史视觉自检图片裁剪**：compaction在Pass1之前调用`prune_older_visual_inspect_images`，保留最新一条visual-inspect截图供当前自检，旧visual-inspect的Image块改为文字占位，原文字诊断和用户上传图片不受影响；历史再次压缩幂等。仅压缩时清理，未改实时消息写入/内存上限，也未承诺全部视觉历史体积问题关闭。
+- **beta.37 Android实装与Pad回归**：`release/鲸鲸大学堂_2.1.0-beta.37_arm64.apk` 56,543,470字节，SHA-256 `764f21dc95a89d5d326497c11f31d007710d9f9d85eabc1f057975712fef4fe7`，versionCode2103700；覆盖安装/apksigner/ZIP CRC通过，Cargo crate-type恢复rlib。Pad开机进度停在§8.3 Step2/2，3D 350%与指重点可见；单指旋转前后场景变化206,394像素，鲸鱼随P(t)焦点锚定，Undo区域最大亮度仍70（未新增可撤销事务）。force-stop重启PID2136后重进Step，相机朝向/350%/3D/鲸鱼焦点保持（`.tmp/beta37-step3d-before.png`、`beta37-step3d-after.png`、`beta37-after-restart.png`）。仅Pad测试；Windows/Linux未重打或实机。
 - 实测范围：仅Pad真机；不再尝试Windows/Linux桌面运行或为桌面补装测试工具。Python内嵌任务终止、三路并发合并/compaction、流式全树、3D每帧成本等仍未关闭，goal active。
 
 ## 2.1.0-beta.36：回合取消现在结束审批/提问等待并终止命令（2026-12-21）

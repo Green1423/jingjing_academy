@@ -1,6 +1,6 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：**2.1.0-beta.37（源码待审后打包）**（最新 §124：视觉返图gate接turn取消；已装beta.36不含本条）
+> 当前版本：**2.1.0-beta.37**（已装Pad；最新 §124：取消等待/历史视觉PNG裁剪/流式订阅收敛；仅Android重打并只在Pad实测）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
@@ -83,6 +83,11 @@
 - **StepAutoController订阅裁剪（Item22继续）**：移出整doc返回字段，selector内从s.doc派生activeSessionIsBranch、activeStage、isCompletedNow、slideAutoAdvanceAllowed（仅slide查slideReadiness），返回docId/docRevision/docStepsLength和原状态/action字段。组件体内原activeSession局部及isCompletedNow/slideInfo计算删除，两处effect依赖doc.id/doc.steps.length改稳定primitive，getState实时路径及live.doc.id !== docId比较保留。tsc0、前端appShellStreamingSubscription新断言后162/162。注意仍每次store更新执行派生，UnifiedComposer/Chat/Canvas未全改，无profiler/FPS证据，Goal active。
 - **流式全树优化局部（Item22）**：App.tsx的useShallow选择器移除`doc:s.doc`及未消费的activeSessionId/mainlineHallOpen/hallVisible返回字段；在selector内按viewMode/activeSessionId找session，调用isMainlineWithBranches派生hallVisible并仅返回stageActive布尔量给TelemetryBar条件。外壳在流式doc换引用但stageActive不变时不再重渲染。注意选择器每次set仍会执行派生，StepAutoController/UnifiedComposer/Chat/Canvas等热点未全改；无React profiler/帧率数据，不能宣称高频全树重渲染关闭。前端新增appShellStreamingSubscription.test.mts，161/161、tsc通过。仍只在Pad实测；当前无新包，goal active。
 - **压缩裁剪历史视觉PNG（Item27部分）**：compaction.rs新增纯函数prune_older_visual_inspect_images，找最后一条含Image的visual-inspect消息并保留，遍历history[..newest]仅对visual-inspect的Image块替换为`[已压缩移除旧视觉自检渲染图；保留文字诊断供参考。]`，其余Text和source_kind=user图片不改。compact_session Pass1开始即调用，短历史无摘要路径也走同一裁剪并持久化。不会清除最新自检截图，避免打断当前self-correction。仅压缩时生效，未做实时内存上限/存量磁盘迁移/多次工具轮base64峰值测量；并发合并与compaction竞态仍未关闭。Rust compaction::tests 11 passed（新回归验证2旧图移除、最新图和用户图保留、幂等）；前端新增compactionVisualPruning.test.mts，160/160、tsc通过。
+
+### 124.1 beta.37 Android实装与Pad实测
+- `release/鲸鲸大学堂_2.1.0-beta.37_arm64.apk`：56,543,470字节，SHA-256 `764f21dc95a89d5d326497c11f31d007710d9f9d85eabc1f057975712fef4fe7`，versionName2.1.0-beta.37/versionCode2103700；覆盖安装、apksigner、ZIP CRC通过，Cargo.toml恢复rlib。首次开机PID1024，后续force-stop/start PID2136。
+- Pad 407a2949当前进度§8.3《空间曲线及其投影》Step2/2（参数t驱动交线上的点），3D/350%，焦点P(t)与鲸鱼“指重点”可见（`.tmp/beta37-step3d-before.png`）。一次单指拖拽后3D朝向改变206,394像素、仍有鲸鱼锚点与350%（`.tmp/beta37-step3d-after.png`）；Undo区域最大亮度前后均70（禁用），验证beta35纯相机路径未回退。force-stop重启PID2136，按Hub→§8.3→讲解进入后仍Step2/2 3D朝向/缩放相同，场景区>30亮度的差异2022像素（小幅重绘/抗锯齿差异，朝向与焦点肉眼一致）（`.tmp/beta37-after-restart.png`）。
+- 本轮未做真机双指、真实审批/Python/视觉返图取消端到端、流式帧率/Profiler、视觉压缩或并发事务压测；编译/单测证据只说明代码接线。仅Pad实测，Windows/Linux未更新产物且按用户要求不再做桌面实际测试。剩余审计保持active。
 
 ## 123. 2.1.0-beta.36：取消令牌贯穿关键工具等待（2026-12-21）
 - **审计Item12部分关闭**：之前approval.rs的120s审批和dispatch_ask_user.rs的900s问答只用timeout包裹rx，取消回合不会让等待返回或清pending；run_command的60s进程等待也忽略ctx.cancel。现在kernel-tools::wait_for_cancel(Option<&CancellationToken>)在Some时等cancelled，None时pending；wait_for_turn_cancel(ctx)包装。turn_cancelled_error明确返回“某标签: 回合已取消”。
