@@ -183,6 +183,37 @@ fn build_compaction_transcript(to_summarize: &[Message], cfg: &RuntimeConfig) ->
     }
 }
 
+/// Rendered visual-inspection images are ephemeral model input, not lesson
+/// content. Keep the newest screenshot for the active self-correction loop but
+/// replace every earlier one before compaction persists history, so repeated
+/// tool rounds cannot accumulate base64 PNGs indefinitely in session state.
+fn prune_older_visual_inspect_images(history: &mut [Message]) -> usize {
+    let Some(newest) = history
+        .iter()
+        .rposition(|m| {
+            m.source_kind.as_deref() == Some("visual-inspect")
+                && m.content.iter().any(|b| matches!(b, ContentBlock::Image { .. }))
+        })
+    else {
+        return 0;
+    };
+    let mut removed = 0usize;
+    for msg in history[..newest].iter_mut() {
+        if msg.source_kind.as_deref() != Some("visual-inspect") {
+            continue;
+        }
+        for block in &mut msg.content {
+            if matches!(block, ContentBlock::Image { .. }) {
+                *block = ContentBlock::Text {
+                    text: "[已压缩移除旧视觉自检渲染图；保留文字诊断供参考。]".into(),
+                };
+                removed += 1;
+            }
+        }
+    }
+    removed
+}
+
 impl AcademyRuntime {
     /// Compacts session history strictly scoped to `(notebook_id, session_id)` following `dsh-compaction-basic`:
     /// 1. Prunes oversized historical tool outputs (model-free pass)
@@ -211,6 +242,11 @@ impl AcademyRuntime {
                 .map(|s| s.history.clone())
                 .unwrap_or_default()
         };
+
+        // Pass 1: Model-free pruning. Old visual-inspect PNGs can be hundreds
+        // of KiB each; retain only the most recent screenshot for the current
+        // self-correction loop, and keep the textual diagnostics unchanged.
+        prune_older_visual_inspect_images(&mut hist);
 
         // Pass 1: Model-free tool-result pruning (> 4000 chars -> head + tail)
         for msg in hist.iter_mut() {
@@ -721,5 +757,48 @@ mod tests {
         assert_eq!(snapshot(&loaded.history), snapshot(&live.history));
         assert_eq!(loaded.last_skill_hash.as_deref(), Some("旧哈希"));
         let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[test]
+    fn compaction_keeps_only_newest_visual_diagnostic_image() {
+        let mut old_a = Message::user_with_image(
+            "幻灯片旧诊断：右侧文字溢出",
+            "image/png",
+            "b2xkLWE=",
+        );
+        old_a.source_kind = Some("visual-inspect".into());
+        let mut old_b = Message::user_with_image(
+            "画板旧诊断：标签重叠",
+            "image/png",
+            "b2xkLWI=",
+        );
+        old_b.source_kind = Some("visual-inspect".into());
+        let mut newest = Message::user_with_image(
+            "思维导图最新诊断：分支已对齐",
+            "image/png",
+            "bmV3ZXN0",
+        );
+        newest.source_kind = Some("visual-inspect".into());
+        let user_upload = Message::user_with_image("用户上传", "image/png", "dXNlcg==");
+        let mut history = vec![Message::system("sys"), old_a, old_b, user_upload, newest];
+        let before_user_image = match &history[3].content[0] {
+            ContentBlock::Image { base64_data, .. } => base64_data.clone(),
+            _ => panic!("user image expected"),
+        };
+
+        assert_eq!(prune_older_visual_inspect_images(&mut history), 2);
+        for index in [1usize, 2] {
+            assert!(!history[index]
+                .content
+                .iter()
+                .any(|b| matches!(b, ContentBlock::Image { .. })));
+            assert!(history[index].plain_text().contains("旧诊断"));
+            assert!(history[index].plain_text().contains("已压缩移除旧视觉自检渲染图"));
+        }
+        assert!(matches!(history[4].content[0], ContentBlock::Image { .. }));
+        assert!(history[4].plain_text().contains("最新诊断"));
+        assert!(matches!(&history[3].content[0], ContentBlock::Image { base64_data, .. } if base64_data == &before_user_image));
+        // Idempotent once only the preserved newest diagnostic remains.
+        assert_eq!(prune_older_visual_inspect_images(&mut history), 0);
     }
 }
