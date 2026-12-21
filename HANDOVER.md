@@ -4370,3 +4370,11 @@ audio/
 - AdditionalMenuItems.tsx导入confirmAction。StepMenuItems危险项onClick先onClose，再void confirmAction(title:`删除 Step N「summary」？`,description:'只删除这个讲解快照…重排编号',confirmLabel:'删除这个 Step').then(accepted=>{if(accepted)deleteStep(target.stepIndex)})。即使context menu已卸载，全局host仍拥有Promise和resolve，只有确认才调用deleteStep。
 - 测试新增tests/confirmAction.test.mts2项：真实调用confirmAction验证确认true/取消false/旧id无效/新请求取代旧请求旧false/监听通知；静态断言两处无window.confirm且用confirmAction，App挂Host。更新mainlineBranchPolicy旧断言为mainlineLocked→confirmAction。`pnpm exec tsc --noEmit`0，`pnpm test` **214/214**。
 - Windows dev CUA：初次打开Notes遇到旧Vite HMR缓存Failed to fetch dynamically imported module（watcher因编辑临时文件EBUSY退出），点错误边界重新加载时Vite已退导致localhost refused；后台重启pnpm tauri dev新窗口27268798，重新读取Hub树找到PUA-Markdown-Regression并Invoke打开成功，无错误边界；读树定位Button“删除当前笔记”并invoke，确认真实Radix Window/标题“删除「PUA-Markdown-Regression.md」？”、描述“此操作不可撤销。”、取消/删除笔记按钮；没有点确认，invoke取消后回到笔记（已自动保存、保存按钮、删除当前笔记仍在），证明非原生阻塞且取消不删。未测试确认删除（保护dev数据）、未直接走Step右键弹窗，未Android真机。safe-area等仍部分未修，goal active。
+
+---
+
+## 163. AUDIT_2_1_0_BETA38.md 功能Item4：根壳四向safe-area inset适配（真机待验）
+
+- index.html的viewport已含`width=device-width, initial-scale=1.0, viewport-fit=cover`（env生效前提）。src/App.tsx唯一根div由`w-full h-[100dvh] flex overflow-hidden...`增加`jj-safe-area-frame`，整壳（Sidebar、TopBar、主区、StageFooter、flex bottom Composer）位于安全区padding内，不更改各子布局宽度/高度。
+- src/styles/index.css新增`.jj-safe-area-frame { box-sizing: border-box; padding-top: env(safe-area-inset-top,0px); padding-right: env(safe-area-inset-right,0px); padding-bottom: env(safe-area-inset-bottom,0px); padding-left: env(safe-area-inset-left,0px); }`。桌面/无裁切浏览器fallback0不变；移动端顶部刘海、圆角、侧边及底部手势条由根padding让出。采用四向fallback避免在不支持某方向env的旧WebView整条padding失效。
+- tests/mobileInteraction.test.mts新增1项：查index.html viewport-fit=cover、App根class、css边框盒模型及四向env fallback。`pnpm exec tsc --noEmit`0、`pnpm test` **215/215**。HMR日志应用App.tsx/styles，CUA重新取Windows dev树见Hub进度/PUA笔记正常无错误边界；未测量任何真机inset像素，Pad不在线无法确认Android WebView实际env行为。仅补齐样式，无重打包，goal active。

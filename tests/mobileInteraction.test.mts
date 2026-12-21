@@ -37,3 +37,15 @@ test('icon-only composer controls expose explicit accessible names in every stat
     );
   }
 });
+
+test('app shell consumes all four display safe-area insets with zero desktop fallback', () => {
+  const css = read('../src/styles/index.css');
+  const app = read('../src/App.tsx');
+  const html = read('../index.html');
+  assert.match(html, /name="viewport" content="width=device-width, initial-scale=1\.0, viewport-fit=cover"/);
+  assert.match(app, /className="jj-safe-area-frame w-full h-\[100dvh\]/);
+  for (const side of ['top', 'right', 'bottom', 'left']) {
+    assert.match(css, new RegExp(`\\.jj-safe-area-frame[\\s\\S]*?padding-${side}: env\\(safe-area-inset-${side}, 0px\\);`));
+  }
+  assert.match(css, /\.jj-safe-area-frame\s*\{[\s\S]*?box-sizing: border-box;/);
+});

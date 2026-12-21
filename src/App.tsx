@@ -100,7 +100,7 @@ export const App: React.FC = () => {
   }, [checkDueSchedules]);
 
   return (
-    <div className="w-full h-[100dvh] flex overflow-hidden bg-[var(--md-sys-color-surface)] text-[var(--md-sys-color-on-surface)]">
+    <div className="jj-safe-area-frame w-full h-[100dvh] flex overflow-hidden bg-[var(--md-sys-color-surface)] text-[var(--md-sys-color-on-surface)]">
       {/* Gemini-Style Collapsible Sidebar (Desktop persistent / Mobile modal drawer) */}
       <Sidebar />
 
