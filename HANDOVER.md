@@ -4349,3 +4349,13 @@ audio/
 - UnifiedComposer.tsx可访问性：加号button aria-label="添加图片或文件"；mic动态aria-label开始语音输入/正在请求麦克风权限/停止录音并转文字（busy/disabled状态保留）；停止aria-label="停止当前生成"；发送aria-label="发送消息"；资料选择Dialog关闭aria-label="关闭资料选择"。title视觉提示保留。
 - 测试`tests/mobileInteraction.test.mts`3项：1)aside含overflow-y-auto/overscroll-contain/touch-pan-y且旧md-only滚动已移除；2)3个ref的onSelect同步click，断言无旧setTimeout click；3)7个aria-label逐项覆盖三态。`pnpm exec tsc --noEmit`0，`pnpm test` **210/210**。
 - 边界：未运行Android WebView/真实手势或文件选择器，本批仅源码/静态回归。审计提及触摸重命名/删除：现有仓库无试卷rename/delete action，ExamPaperMenuItems只有打开/复制标题，故未新增伪造入口；window.confirm替换、CommandApprovalCard浅色边框/倒计时、safe-area env适配仍未做。Item4只部分，未重打包，goal active。
+
+---
+
+## 161. AUDIT_2_1_0_BETA38.md 功能Item4（部分）：审批卡透明浅色边框/120s可见倒计时 + Windows dev CUA文件选择手势实测
+
+- CommandApprovalCard.tsx命令审批面板原`rounded-xl border border-white/10`在浅色主题边框不可见；现`rounded-xl border border-[var(--md-sys-color-outline-variant)]`，bubble/composer内嵌面板保留原背景（surface-container-lowest或scrim/35）。
+- 倒计时：state用`const [,setCountdownTick]=useState(0)`，effect [requestId,expiresAt]先立即tick并在有request时每1000ms tick；cleanup clearInterval。每次渲染派生`remainingSeconds = requestId ? Math.max(0, Math.ceil((expiresAt-Date.now())/1000)):0`，避免换请求首帧显示旧state。标题区data-testid=approval-countdown、aria-label=距离超时约 N 秒、tabular-nums：>0显示约N秒后超时，0显示“即将超时”；保留matchedRule。既有精确expire timeout、responding时暂停过期、允许本次/拒绝提交逻辑未改。
+- 新测试tests/approvalCardUx.test.mts2项：拒绝border-white/10并要求语义outline；断言tick/interval1000/cleanup/derived ceil/aria及文字。`pnpm exec tsc --noEmit`0，`pnpm test` **212/212**。
+- Windows dev CUA（本会话已读skill并确认sessionLocked=false、systemInput=false，使用窗口级无障碍/点击）：win54=7807446在Hub，读取tree见Composer `添加图片或文件`与`开始语音输入`；performAction ExpandCollapse.Expand打开菜单；取新截图见菜单项坐标，window.click([750,938])“添加图片/相册”；随后getAccessibilityTree确认真实原生“打开”对话框（Window “打开”、文件名Edit、打开按钮，主Window disabled）；invoke取消后主界面恢复，无disabled/打开窗口。后续编辑审批卡HMR后重新取树仍见进度/添加图片/语音输入且两窗口正常无ErrorOverlay。该证据验证上轮同步input.click在Windows下保持手势可打开picker；未选文件上传来验证格式/权限，不代表Android WebView真机通过。
+- 未构造真实pendingApproval做倒计时视觉/超时链路实测；window.confirm替换、safe-area等仍未做。未重打包，goal active。

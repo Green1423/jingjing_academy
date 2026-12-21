@@ -51,6 +51,18 @@ export const CommandApprovalCard: React.FC<CommandApprovalCardProps> = ({
   const [responding, setResponding] = useState(false);
   const requestId = pendingApproval?.requestId;
   const expiresAt = pendingApproval ? commandApprovalExpiresAt(pendingApproval) : 0;
+  const [, setCountdownTick] = useState(0);
+
+  useEffect(() => {
+    if (!requestId) return;
+    const updateCountdown = () => setCountdownTick((tick) => tick + 1);
+    updateCountdown();
+    const timer = window.setInterval(updateCountdown, 1000);
+    return () => window.clearInterval(timer);
+  }, [requestId, expiresAt]);
+  const remainingSeconds = requestId
+    ? Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000))
+    : 0;
 
   useEffect(() => {
     // A click already submitted before the deadline is authoritative: let the
@@ -104,16 +116,20 @@ export const CommandApprovalCard: React.FC<CommandApprovalCardProps> = ({
             {meta.label}
           </span>
         </div>
-        <span className="font-mono text-jj-10-5 text-[var(--md-sys-color-on-surface-variant)]">
-          规则：{pendingApproval.matchedRule}
-        </span>
+        <div className="flex items-center gap-2 font-mono text-jj-10-5 text-[var(--md-sys-color-on-surface-variant)]">
+          <span data-testid="approval-countdown" aria-label={`距离超时约 ${remainingSeconds} 秒`} className="tabular-nums">
+            {remainingSeconds > 0 ? `约 ${remainingSeconds} 秒后超时` : '即将超时'}
+          </span>
+          <span aria-hidden="true">·</span>
+          <span>规则：{pendingApproval.matchedRule}</span>
+        </div>
       </div>
 
       <p className="text-jj-11-5 text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">
         {pendingApproval.reason}
       </p>
 
-      <div className={`${isBubble ? 'bg-[var(--md-sys-color-surface-container-lowest)]' : 'bg-[var(--md-sys-color-scrim)]/35'} rounded-xl border border-white/10 p-2.5 space-y-1`}>
+      <div className={`${isBubble ? 'bg-[var(--md-sys-color-surface-container-lowest)]' : 'bg-[var(--md-sys-color-scrim)]/35'} rounded-xl border border-[var(--md-sys-color-outline-variant)] p-2.5 space-y-1`}>
         <div className="flex items-center gap-1.5 text-jj-10-5 text-[var(--md-sys-color-on-surface-variant)]">
           <Terminal className="w-3 h-3 shrink-0" />
           <span className="truncate font-mono" title={pendingApproval.cwd}>
