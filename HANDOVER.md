@@ -4088,3 +4088,12 @@ audio/
 - 抽` sanitize_material_file_component` `（源码原名无前导空格）：非法字符或`char::is_control()`→`_`，trim尾部`.`/空格，空或`.`/`..`回退`study_file`；stem（首个点前）忽略大小写等于CON/PRN/AUX/NUL或COM/LPT后接单个1-9时前缀`_`，COM10不误伤。两个上传分支共用该helper，不改UUID前缀、扩展名、正文提取、内容或MIME逻辑。
 - 测试：`materials::upload_filename_tests`2条，纯helper验证控制符（NUL/BEL/CR/LF）、各种保留名/带扩展名/COM10反例、尾点空格和非法字符；实际调用save_uploaded_bytes上传`evil<控制><CRLF>CON?.txt`，断言磁盘文件名无控制符、后缀`_evil___CON_.txt`且存在。`cargo test --release -p kernel-vault --lib`全量 **13 passed**。
 - 最终APK 56,559,954字节 SHA-256 `82000066684ed7229622eb1e2fcd3db2877a5d730910374719acdb4deb24840f`；Python zipfile CRC None，apksigner verify exit0。**Pad安装遇阻**：本次`adb -s 407a2949 install -r`返回`device not found`，`adb devices -l`为空；`adb reconnect offline`、`adb kill-server/start-server`、`adb mdns services`后仍无设备，USB枚举只有普通外设/无线网卡，没有Pad。因此新包未在Pad安装/冷启，PID未知；当前Pad上仍是上一包(59932…/PID9957)，不可宣称新包实机验证。待连接恢复后先install并冷启验证。其余审计/桌面最终交付仍active。
+
+---
+
+## 135. 审计Item32收尾：OOXML提取的XML实体单遍解码（2.1.0-beta.38，2026-12-21）
+
+- `kernel-vault/src/extractors.rs::strip_xml_tags`原在提取纯文本后对整串链式`replace`:先`&amp;`→`&`，然后`&lt;`→`<`等；`&amp;lt;`（字面&lt;）因此被二次反转义成`<`；`&#65;`/`&#x42;`数字引用原样留在资料文本。
+- 修复新增私有`decode_xml_entities`，只扫描一遍：遇`&`查看有界窗口内`;`，命名amp/lt/gt/quot/apos或`#十进制`/`#x`十六进制→`char::from_u32`；未知实体/无分号/非法/代理码点逐字保留&并继续，不二次处理刚生成的&，因此`&amp;lt;`→`&lt;`、`&amp;amp;`→`&amp;`、`&#x1F600;`→😀。标签字符扫描、空白折叠与trim调用方可保持不变。仅改提取后的实体解码，不涉及UI、写文档或原始上传字节。
+- 测试新增`extractors::xml_entity_tests`2条：命名/数字/十六进制emoji、未知bogus、缺分号、代理码点、NUL和双层转义；strip_xml_tags只做一层。全量`cargo test --release -p kernel-vault --lib` **15 passed**（包含上轮文件名净化2条+原confinement11条）。PDF FlateDecode、XLSX共享字符串数值、PPTX笔记layout未在本次修改，仍属于未关闭遗留。
+- 最终APK 56,560,050字节 SHA-256 `cddbbc082c034d901cb7c119b7a68f61e259f8b0f38dad703c60dc111cd581b1`；ZIP CRC None/apksigner SIGN=0，crate-type rlib。**Pad连接仍未恢复**：`adb devices -l`空，安全脚本跳过install；新包没有安装/冷启实机证据，PID未知，不沿用旧PID。见§134的首轮掉线记录。其它审计/桌面最终交付仍active。

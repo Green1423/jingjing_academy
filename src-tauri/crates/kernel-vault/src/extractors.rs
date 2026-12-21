@@ -150,11 +150,58 @@ fn strip_xml_tags(xml: &str) -> String {
             _ => {}
         }
     }
-    out.replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&apos;", "'")
+    decode_xml_entities(&out)
+}
+
+/// Decode one XML entity layer in a single pass. Sequential `replace("&amp;")`
+/// first would turn `&amp;lt;` into `<` (double-unescaping literal source text),
+/// and named-only replacement dropped numeric character references entirely.
+fn decode_xml_entities(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(amp) = rest.find('&') {
+        out.push_str(&rest[..amp]);
+        rest = &rest[amp..];
+        let window = &rest[..rest.len().min(16)];
+        let Some(end) = window.find(';') else {
+            out.push('&');
+            rest = &rest[1..];
+            continue;
+        };
+        let entity = &rest[1..end];
+        let numeric = entity
+            .strip_prefix("#x")
+            .or_else(|| entity.strip_prefix("#X"))
+            .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+            .or_else(|| {
+                entity
+                    .strip_prefix('#')
+                    .and_then(|dec| dec.parse::<u32>().ok())
+            });
+        let decoded = if let Some(code) = numeric {
+            char::from_u32(code).filter(|ch| *ch != '\0')
+        } else {
+            match entity {
+                "amp" => Some('&'),
+                "lt" => Some('<'),
+                "gt" => Some('>'),
+                "quot" => Some('"'),
+                "apos" => Some('\''),
+                _ => None,
+            }
+        };
+        if let Some(ch) = decoded {
+            out.push(ch);
+            rest = &rest[end + 1..];
+        } else {
+            // Unknown or malformed entities stay verbatim; never leave the '&'
+            // at the start of the next iteration (which could cascade).
+            out.push('&');
+            rest = &rest[1..];
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Lightweight pure-Rust PDF text extractor (pulls literal string runs inside text objects).
@@ -200,4 +247,28 @@ pub(crate) fn extract_basic_pdf_text(bytes: &[u8]) -> String {
         }
     }
     out.trim().to_string()
+}
+
+#[cfg(test)]
+mod xml_entity_tests {
+    use super::*;
+
+    #[test]
+    fn xml_text_decodes_exactly_one_entity_layer_including_numeric_references() {
+        assert_eq!(
+            decode_xml_entities("A &amp; B &lt; C &gt; D &quot;x&quot; &apos;y&apos;"),
+            "A & B < C > D \"x\" 'y'"
+        );
+        // `&amp;lt;` represents the literal text `&lt;`, not a second `<`.
+        assert_eq!(decode_xml_entities("literal: &amp;lt; and &amp;amp;"), "literal: &lt; and &amp;");
+        assert_eq!(decode_xml_entities("decimal &#65;&#47; hex &#x42;&#X1F600;"), "decimal A/ hex B😀");
+        assert_eq!(decode_xml_entities("unknown &bogus; malformed &amp &#xD800; &#0; &"), "unknown &bogus; malformed &amp &#xD800; &#0; &");
+    }
+
+    #[test]
+    fn xml_tag_stripping_uses_single_pass_decoder() {
+        assert_eq!(strip_xml_tags("<w:t>价格 &amp; 折扣</w:t>").trim(), "价格 & 折扣");
+        assert_eq!(strip_xml_tags("<a:t>x &lt; y &amp;lt; z</a:t>").trim(), "x < y &lt; z");
+        assert_eq!(strip_xml_tags("<a:t>&#x4E2D;&#25991;</a:t>").trim(), "中文");
+    }
 }
