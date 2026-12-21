@@ -94,6 +94,9 @@ pub(crate) fn extract_ooxml_text(path: &Path, ext: &str) -> Result<String, Vault
     if ext == "xlsx" {
         return extract_xlsx_text(path);
     }
+    if ext == "pptx" {
+        return extract_pptx_ordered_text(path);
+    }
     let f = std::fs::File::open(path)?;
     let mut archive = zip::ZipArchive::new(f)
         .map_err(|e| VaultError::Io(std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string())))?;
@@ -105,7 +108,6 @@ pub(crate) fn extract_ooxml_text(path: &Path, ext: &str) -> Result<String, Vault
         let name = entry.name().to_string();
         let wanted = match ext {
             "docx" => name == "word/document.xml",
-            "pptx" => name.starts_with("ppt/slides/slide") && name.ends_with(".xml"),
             _ => false,
         };
         if !wanted {
@@ -118,6 +120,27 @@ pub(crate) fn extract_ooxml_text(path: &Path, ext: &str) -> Result<String, Vault
                 out.push_str(&format!("\n--- {name} ---\n"));
             }
             out.push_str(&strip_xml_tags(&xml));
+            out.push('\n');
+        }
+    }
+    Ok(out.trim().to_string())
+}
+
+fn extract_pptx_ordered_text(path: &Path) -> Result<String, VaultError> {
+    let sections = extract_pptx_sections(path)?;
+    let mut out = String::new();
+    for section in sections {
+        if !out.is_empty() && !out.ends_with('\n') {
+            out.push('\n');
+        }
+        out.push_str(&format!("--- slide {} ---\n", section.index));
+        for block in section.blocks {
+            out.push_str(block.trim());
+            out.push('\n');
+        }
+        if let Some(notes) = section.notes {
+            out.push_str("Notes: ");
+            out.push_str(notes.trim());
             out.push('\n');
         }
     }
@@ -579,6 +602,43 @@ mod xlsx_text_tests {
             text,
             "--- worksheet 1 ---\nApple & Pear\tHello\n世界\t42\tinline & ok\tTRUE"
         );
+        let _ = std::fs::remove_dir_all(root);
+    }
+}
+
+#[cfg(test)]
+mod pptx_text_tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn pptx_generic_extraction_uses_slide_number_order_and_includes_speaker_notes() {
+        let root = std::env::temp_dir().join(format!("jj_pptx_extract_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("deck.pptx");
+        let file = std::fs::File::create(&path).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        // Deliberately insert slide 2 before slide 1, as real ZIP ordering is arbitrary.
+        for (name, text) in [
+            ("ppt/slides/slide2.xml", "Second slide"),
+            ("ppt/notesSlides/notesSlide2.xml", "Notes for two"),
+            ("ppt/slides/slide1.xml", "First slide"),
+            ("ppt/notesSlides/notesSlide1.xml", "Notes for one"),
+        ] {
+            zip.start_file(name, options).unwrap();
+            zip.write_all(format!("<a:p><a:t>{text}</a:t></a:p>").as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+        let text = extract_ooxml_text(&path, "pptx").unwrap();
+        assert_eq!(
+            text,
+            "--- slide 1 ---\nFirst slide\nNotes: Notes for one\n--- slide 2 ---\nSecond slide\nNotes: Notes for two"
+        );
+        let sections = extract_pptx_sections(&path).unwrap();
+        assert_eq!(sections.iter().map(|s| s.index).collect::<Vec<_>>(), vec![1, 2]);
+        assert_eq!(sections[0].notes.as_deref(), Some("Notes for one"));
+        assert_eq!(sections[1].notes.as_deref(), Some("Notes for two"));
         let _ = std::fs::remove_dir_all(root);
     }
 }

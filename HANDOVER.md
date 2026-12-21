@@ -4118,3 +4118,13 @@ audio/
 - 测试`extractors::xlsx_text_tests::xlsx_shared_strings_inline_numbers_and_boolean_are_resolved_in_row_order`实际写ZIP：sst含`Apple &amp; Pear`、富文本`Hel`+`lo`、中文世界；sheet含shared索引0/1/2、数字42、inline `inline &amp; ok`、布尔1，断言输出完整表头两行且非索引。全量`kernel-vault --lib --locked` **19 passed**。
 - 未完成/限制：不计算公式（取缓存值）、不处理日期样式、合并单元格、空单元占位、多sheet名称映射，富文本phonetic未专门剔除；PPTX通用文本路径顺序/讲稿仍未在这次修，PDF CID仍遗留。不得称全部提取或审计完成。
 - 最终APK 56,576,978字节 SHA-256 `df2ec6a2f67b30ff45afb0e7a7b28af396ef6680473db8ffce9a91fc1c75ee16`；ZIP CRC None/apksigner SIGN=0，crate-type rlib。Pad仍ADB缺失，安全脚本跳过安装，未冷启/PID未知。
+
+---
+
+## 138. 审计Item32收尾：通用PPTX提取按页码排序并包含讲稿（2.1.0-beta.38，2026-12-21）
+
+- `extract_ooxml_text`此前xlsx已单独解析，pptx仍遍历ZIP entry物理顺序并直接strip整份slide XML。ZIP创建顺序可能与slide1..N不同，且notesSlides不在match，故通用上传原文丢失页码顺序和讲稿；`extract_pptx_sections`已有数值排序+notes是另一路径。
+- 修复：extract_ooxml_text遇`ext=="pptx"`早返回新`extract_pptx_ordered_text`，内部调用extract_pptx_sections获得数字排序（排除presentation关系页序/隐藏页语义，仅文件名编号）和notes；输出每页`--- slide N ---`头、正文各段逐行、notes `Notes: ...`，页之间恰一换行。docx常规路径未动，xlsx仍走extract_xlsx_text。
+- 回归`pptx_text_tests::pptx_generic_extraction_uses_slide_number_order_and_includes_speaker_notes`：实际创建ZIP依次写slide2、notes2、slide1、notes1；核验extract_pptx_sections索引[1,2]且notes匹配；通用输出精确等于ordered slide1→notes→slide2→notes。`cargo test --release -p kernel-vault --lib --locked` **20 passed**。
+- 限制：按slideN数值不是presentation.xml关系顺序；不解析layout/master继承文字、备注占位编号过滤、SmartArt/图表标签、图片OCR；不算关闭整个Office提取。
+- 最终APK 56,577,010字节 SHA-256 `e01306a0a6ca4941dfead1a11f21957e76bd7e6b5827f1273cb16a304971b878`；CRC None/apksigner SIGN=0，crate-type rlib。Pad仍未ADB连接，安全脚本跳过install，无新包实机证据/PID。
