@@ -4052,3 +4052,12 @@ audio/
 - 修复仅改成功文案分支：`replace:true`分别对当前/后台fileId显示「已整体替换…现为该批N个对象，当前共M个对象…」；`replace:false`仍准确报告新增/更新/本批数量。校验、labelOffset保留、写入、effect与撤销语义未改。
 - 回归：新增`replacing_3d_board_reports_replacement_instead_of_zero_added_and_updated`（tokio，先mathboard_set_dimension 3d，写A/B，replace:true写C，核对成功文案不再含新增0/更新0且doc scene3d只剩C）；定向cargo test通过1/1。未重跑workspace全量Rust测试，不宣称全量本轮新跑。
 - 同号APK最终 56,559,922字节 SHA-256 `0ba73a7fed02e99ce325aedd45444eac0ba343b0398f66a7f08ffb0c344b5bc0`；ZIP CRC/apksigner通过，crate-type rlib。Pad407a2949覆盖安装PID3765，冷启Hub正常`.tmp/r27-final-smoke.png`。这是工具反馈文案修复，未在Pad重新走完模型3D整体替换回合；审计其它项与桌面最终交付仍active。
+
+---
+
+## 131. 审计收尾：create_session文件注册表初始化、missing日程删除纯no-op（2.1.0-beta.38，2026-12-21）
+
+- `dispatch_notebook::create_session`新建StudySession时previously固定`stage_file_active_ids: None / stage_file_active_names: None`。即使目标舞台math/canvas已有默认内容，`study_file_select`或`study_file_create`在Rust拿不到活动文件id，会返回“当前活动文件缺少 id 注册…重新打开会话完成迁移”。修复：依据targetStage取`step_history_key`，设置规范primary id `sf-{session_id}-{key}-primary`和名称（Canvas title.canvas；Mindmap title.mindmap；Math title.mathboard；Slide title · 演示文稿.slides；Flashcard title.flashcards；None/Exam为Some空表），与前端`stageFiles.ts::ensureStageFileRegistry`的默认规则一致。不改autoOpen/event/frontend行为。
+- `dispatch_schedule::delete_study_schedule`以前先`doc.schedules.retain`并无条件`revision += 1`，id不存在没有effect却已脏化文档触发无意义保存；现仅在len真正减少时自增revision并返回CanvasMutated快照，miss直接Ok文本未找到且完全no-op。
+- 回归：`dispatch_notebook::session_registry_tests::created_math_session_has_primary_file_registered_so_create_and_select_are_not_blocked`核验math会话有规范id/名称，将该session设为active并把registry映到工作副本，立刻调用study_file_create成功创建新主题而不再“缺少id注册”；`dispatch_schedule::delete_regression_tests::missing_schedule_delete_is_a_true_noop_and_existing_delete_advances_revision_once`核验miss revision不变/schedule原样/no effect，命中恰好+1、移除并提供CanvasMutated。`cargo test --release -p kernel-tools --lib`全量 **89 passed**（不是workspace）。
+- 最终同号APK 56,559,922字节 SHA-256 `79a6ad3ad520789abfc158273b5e356705bcf65021d9582feb5a510389497483`；ZIP CRC/apksigner过，crate-type rlib。Pad407a2949覆盖安装PID6624，冷启Hub正常`.tmp/r28-final-smoke.png`。本轮为Rust工具单测+Pad安装冷启验证，未在Pad用真实模型重新创建新课堂或点不存在日程。其余审计及桌面最终交付仍active。

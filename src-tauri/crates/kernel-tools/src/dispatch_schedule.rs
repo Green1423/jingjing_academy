@@ -185,9 +185,9 @@ pub(super) async fn delete_study_schedule(
     let mut doc = ctx.document.write().await;
     let before = doc.schedules.len();
     doc.schedules.retain(|s| s.id != sid);
-    doc.revision += 1;
-    let snapshot_doc = doc.clone();
-    if snapshot_doc.schedules.len() < before {
+    if doc.schedules.len() < before {
+        doc.revision += 1;
+        let snapshot_doc = doc.clone();
         Ok(DispatchOutput::step(
             format!("已取消定时任务 `{sid}`"),
             Some(StudyUiEffect::CanvasMutated {
@@ -197,5 +197,60 @@ pub(super) async fn delete_study_schedule(
         ))
     } else {
         Ok(DispatchOutput::step(format!("未找到定时任务 `{sid}`"), None))
+    }
+}
+
+#[cfg(test)]
+mod delete_regression_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn missing_schedule_delete_is_a_true_noop_and_existing_delete_advances_revision_once() {
+        let tmp = std::env::temp_dir().join(format!("jj_schedule_delete_noop_{}", Uuid::new_v4()));
+        let ctx = crate::test_ctx(&tmp, false);
+        let (rev, snapshot) = {
+            let mut doc = ctx.document.write().await;
+            doc.schedules.clear();
+            doc.schedules.push(StudySchedule {
+                id: "sched-delete-regression".into(),
+                title: "复习极限".into(),
+                topic: "极限".into(),
+                prompt: "围绕极限的定义完成一组针对性练习。".into(),
+                kind: "quiz".into(),
+                schedule_label: "每天 20:30".into(),
+                interval_minutes: None,
+                next_run_at: Utc::now() + Duration::hours(1),
+                last_run_at: None,
+                enabled: true,
+                created_at: Utc::now(),
+                source_session_id: None,
+            });
+            (doc.revision, doc.clone())
+        };
+        let missing = delete_study_schedule(&json!({"scheduleId": "does-not-exist"}), &ctx)
+            .await
+            .expect("missing delete should report normally");
+        assert!(missing.content.contains("未找到定时任务"));
+        assert!(missing.ui_effect.is_none());
+        {
+            let doc = ctx.document.read().await;
+            assert_eq!(doc.revision, rev, "missing delete must not dirty revision/save");
+            assert_eq!(doc.schedules.len(), 1);
+            assert_eq!(doc.schedules[0].id, snapshot.schedules[0].id);
+            assert_eq!(doc.schedules[0].next_run_at, snapshot.schedules[0].next_run_at);
+        }
+        let found = delete_study_schedule(&json!({"scheduleId": "sched-delete-regression"}), &ctx)
+            .await
+            .expect("existing delete should succeed");
+        assert!(found.content.contains("已取消定时任务"));
+        assert!(matches!(found.ui_effect, Some(StudyUiEffect::CanvasMutated { .. })));
+        {
+            let doc = ctx.document.read().await;
+            assert_eq!(doc.revision, rev + 1);
+            assert!(doc.schedules.is_empty());
+        }
+        drop(ctx);
+        let _ = std::fs::remove_dir_all(tmp);
     }
 }

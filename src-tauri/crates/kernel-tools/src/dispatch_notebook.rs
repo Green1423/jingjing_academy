@@ -5,6 +5,7 @@ use crate::args::req_str;
 use chrono::Utc;
 use kernel_vault::*;
 use serde_json::Value;
+use std::collections::BTreeMap;
 use uuid::Uuid;
 
 pub(super) async fn update_overview(
@@ -167,6 +168,71 @@ mod directive_guard_tests {
     }
 }
 
+#[cfg(test)]
+mod session_registry_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn created_math_session_has_primary_file_registered_so_create_and_select_are_not_blocked() {
+        let tmp = std::env::temp_dir().join(format!("jj_create_session_registry_{}", Uuid::new_v4()));
+        let ctx = crate::test_ctx(&tmp, false);
+        let title = "解析几何专项";
+        let out = create_session(
+            &json!({
+                "title": title,
+                "initialPrompt": "围绕解析几何建立学习路径，梳理坐标法与几何意义并完成针对性练习。",
+                "targetStage": "math",
+                "autoOpen": false
+            }),
+            &ctx,
+        )
+        .await
+        .expect("create_session should succeed");
+        assert!(matches!(out.ui_effect, Some(StudyUiEffect::SessionCreated { .. })));
+        let (sid, ids, names, stage) = {
+            let doc = ctx.document.read().await;
+            let sess = doc.sessions.iter().find(|s| s.title == title).expect("new session inserted");
+            (
+                sess.id.clone(),
+                sess.stage_data.as_ref().and_then(|s| s.stage_file_active_ids.clone()),
+                sess.stage_data.as_ref().and_then(|s| s.stage_file_active_names.clone()),
+                sess.active_stage,
+            )
+        };
+        assert_eq!(stage, StageKind::Math);
+        let expected_id = format!("sf-{sid}-math-primary");
+        let expected_name = format!("{title}.mathboard");
+        assert_eq!(ids.as_ref().and_then(|m| m.get("math")).map(String::as_str), Some(expected_id.as_str()));
+        assert_eq!(names.as_ref().and_then(|m| m.get("math")).map(String::as_str), Some(expected_name.as_str()));
+
+        // Opening a session mirrors its registry into the live working copy.
+        // Immediately creating another topic must not hit "缺少 id 注册".
+        {
+            let mut doc = ctx.document.write().await;
+            doc.active_session_id = Some(sid);
+            doc.stage_files = Some(Vec::new());
+            doc.stage_file_active_ids = ids;
+            doc.stage_file_active_names = names;
+            doc.steps.clear();
+        }
+        let created = crate::dispatch_stage::study_file_create(&json!({"title": "导数切线专题"}), &ctx)
+            .await
+            .expect("study_file_create should return a dispatch result");
+        assert!(
+            created.content.contains("已为不同主题创建并切换到独立空白 `math` 文件"),
+            "{}",
+            created.content
+        );
+        assert!(!created.content.contains("缺少 id 注册"), "{}", created.content);
+        let doc = ctx.document.read().await;
+        assert_ne!(doc.stage_file_active_ids.as_ref().and_then(|m| m.get("math")), Some(&expected_id));
+        assert_eq!(doc.stage_files.as_ref().map(Vec::len), Some(1));
+        drop(doc);
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+}
+
 pub(super) async fn create_session(
     args: &Value,
     ctx: &StudyToolContext,
@@ -241,6 +307,34 @@ pub(super) async fn create_session(
                 notes: None,
             }],
         };
+        // A newly created teaching session starts with one legacy active file
+        // for its chosen stage. Initialize the same canonical registry that
+        // ensureStageFileRegistry gives frontend-created sessions; leaving
+        // these as None (or an empty map with no active id) makes an immediate
+        // study_file_select / study_file_create fail with "缺少 id 注册".
+        let registry_key = target_stage.step_history_key();
+        let safe_title = super::dispatch_stage::clean_stage_file_base(&title, "学习文件");
+        let primary_id = registry_key.map(|key| format!("sf-{session_id}-{key}-primary"));
+        let primary_name = match target_stage {
+            StageKind::Canvas => Some(format!("{safe_title}.canvas")),
+            StageKind::Mindmap => Some(format!("{safe_title}.mindmap")),
+            StageKind::Math => Some(format!("{safe_title}.mathboard")),
+            StageKind::Slide => Some(format!("{safe_title} · 演示文稿.slides")),
+            StageKind::Flashcard => Some(format!("{safe_title}.flashcards")),
+            _ => None,
+        };
+        let active_ids: BTreeMap<String, String> = registry_key
+            .zip(primary_id.clone())
+            .map(|(key, id)| [(key.to_string(), id)])
+            .into_iter()
+            .flatten()
+            .collect();
+        let active_names: BTreeMap<String, String> = registry_key
+            .zip(primary_name)
+            .map(|(key, name)| [(key.to_string(), name)])
+            .into_iter()
+            .flatten()
+            .collect();
         doc.sessions.insert(
             0,
             StudySession {
@@ -261,8 +355,8 @@ pub(super) async fn create_session(
                     steps: vec![],
                     step_histories: Some(Default::default()),
                     stage_files: None,
-                    stage_file_active_ids: None,
-                    stage_file_active_names: None,
+                    stage_file_active_ids: Some(active_ids),
+                    stage_file_active_names: Some(active_names),
                     branches: vec![],
                     pin_tags: vec![],
                     ink_strokes: vec![],
