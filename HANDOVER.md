@@ -4387,3 +4387,12 @@ audio/
 - 现从该媒体块删除两条focus-visible规则，放到@layer base块之后无条件CSS（unlayered覆盖）：input/textarea/select outline2px primary offset1px + box-shadow focus-ring；:where(button,a[href],summary,role=button,tabindex):focus-visible outline2px primary offset2px。媒体no-preference内保留按钮过渡/按压缩放/弹窗菜单弹出等装饰性动画；不改语义/布局/交互。
 - 新增tests/focusVisibility.test.mts验证focus规则位于no-preference媒体前/不到其内，selector+outline/focus-ring完整且只出现一次；`pnpm exec tsc --noEmit`0，`pnpm test` **216/216**。
 - 范围:只关闭该动效无障碍Item1的焦点环部分；data-motion=full覆盖系统reduce、reduced/off语义分化、usePresence、抽屉过渡、视图双三重播等其它条目未做。Windows dev watcher再次因原子编辑临时文件EBUSY退出，本轮未据此宣称HMR/GUI验收；无重打包，goal active。
+
+---
+
+## 165. AUDIT_2_1_0_BETA38.md 动效Item4：usePresence初次open没有closed起始帧
+
+- 原usePresence(open) mounted初值open，state=open?open:closed。关闭态首次→true时useEffect才setMounted(true)，此刻已直接以state=open挂载，浏览器没有closed样式的旧计算值，CSS transition的opacity/translate/sidebar等无起点，只有离场动画生效。
+- motion.ts usePresence新增entered useState(open)。open分支setMounted(true)，若entered false则window.requestAnimationFrame(()=>setEntered(true))并cleanup cancelAnimationFrame；初次挂载open=true时entered=true立即原样open不延迟。close分支setEntered(false)，退出mounted/exitMs/reduced逻辑不变。新增纯`resolvePresenceState(open,entered)`返回open&&entered?'open':'closed'；hook用该函数。快速开关会取消上一frame；effect依赖[open,exitMs,mounted,entered]确保mounted变true后重新预约（实际会多等一帧，仅入場）。保持useReducedMotion/countup/动画冻结原逻辑。
+- 新增tests/motionPresence.test.mts：纯函数4组合真值断言（仅open&&entered为open；新开enteredfalse是closed）；静态校验entered初值/rAF/cancel/close reset及hook返回函数。`pnpm exec tsc --noEmit`0，`pnpm test` **217/217**。
+- 范围：仅修复初次打开缺起始帧；实际CSS time/视觉动画未录屏，未重启dev做CUA，未处理reduced与off语义/死CSS/视图叠播等其他动效审计。未重打包，goal active。

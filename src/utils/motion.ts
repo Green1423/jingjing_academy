@@ -56,11 +56,18 @@ export function usePresence(
   exitMs = 160,
 ): { mounted: boolean; state: 'open' | 'closed' } {
   const [mounted, setMounted] = useState(open);
+  // Mount a newly opened panel in its closed style for one paint, then flip
+  // to open on the next animation frame so CSS transitions have a start value.
+  // A panel that was already open on first render is shown immediately.
+  const [entered, setEntered] = useState(open);
   useEffect(() => {
     if (open) {
       setMounted(true);
-      return;
+      if (entered) return;
+      const frame = window.requestAnimationFrame(() => setEntered(true));
+      return () => window.cancelAnimationFrame(frame);
     }
+    setEntered(false);
     if (!mounted) return;
     if (prefersReducedMotion() || exitMs <= 0) {
       setMounted(false);
@@ -68,8 +75,13 @@ export function usePresence(
     }
     const timer = window.setTimeout(() => setMounted(false), exitMs);
     return () => window.clearTimeout(timer);
-  }, [open, exitMs, mounted]);
-  return { mounted, state: open ? 'open' : 'closed' } as const;
+  }, [open, exitMs, mounted, entered]);
+  return { mounted, state: resolvePresenceState(open, entered) } as const;
+}
+
+/** Open styling is deferred until the frame after a closed-to-open mount. */
+export function resolvePresenceState(open: boolean, entered: boolean): 'open' | 'closed' {
+  return open && entered ? 'open' : 'closed';
 }
 
 /** Animated numeric counter for metrics. Always settles exactly on target. */
