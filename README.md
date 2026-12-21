@@ -17,6 +17,7 @@ AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel
 - 验证：kernel-tools release测试`visual_inspect_gate_roundtrip_and_timeout`加入稍后cancel场景并通过；kernel-runtime release check通过。前端新增静态接线断言，158/158通过。（这是打包前源码阶段记录，最终Android beta.37见本节末尾交付。）
 - **内嵌Python等待**：`run_embedded_python`两个目标实现均接收`Option<&CancellationToken>`，`run_python`与Android shell内联/脚本入口传turn令牌。入口已取消不发job；Android取消后reset worker停止再排新job，但RustPython线程本身仍可能运行到脚本结束（有界worker数仍生效）；桌面回退取消时drop等待future并kill/wait直接子进程（取消实测只在宿主Python单测，不在桌面GUI）。
 - **TTS读稿等待超时**：Rust `convert_narration_for_tts`原先把新建CancellationToken交给provider后不设等待上限；现用60秒`TTS_SCRIPT_CONVERSION_TIMEOUT`包住首流等待和collect_read_script，超时返回中文提示并丢弃stream/HTTP future。前端stopSpeaking仍只让Promise失效，没有把取消令牌传给该独立Tauri命令；因此这里是超时保护而非用户点停止即刻中止请求，不能将此子项说成完全关闭。
+- **MaterialViewerModal订阅裁剪**：始终挂载的学习资料查看模态仅使用笔记本id，去掉整doc订阅，改为docId用于加载、批注保存与effect依赖。168/168、tsc通过；未改其它热点，无性能数据。
 - **SettingsView外观订阅裁剪**：设置页原传整doc给AppearanceTab，但只用paperTheme/paperPattern。现在SettingsView只选docPaperTheme/docPaperPattern，AppearanceTab props改显式paperTheme/paperPattern；纸面选择setPaperBackground语义不变。167/167、tsc通过，仍无profiler/性能数据。
 - **NoteEditorModal订阅裁剪**：关闭状态也挂载的笔记卡模态从整doc改为只选cards数组身份；查找editingCardId对应卡片不变，保存/删除仍经mutateDocument函数式读取最新状态。166/166、tsc通过；未改其它热点，无性能数据。
 - **CreateResourceModal订阅裁剪**：始终挂载的新建对话框不再订阅整doc，只选docId/docTitle/docPaperPattern/docPaperTheme；相册/文件导入、标题显示、纸纹/主题按钮与打开重置effect均保持原值传递。165/165、tsc通过；未覆盖其它模态/Chat/Canvas热点，无性能基准。

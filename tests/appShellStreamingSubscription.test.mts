@@ -103,3 +103,12 @@ test('SettingsView and AppearanceTab receive only paper theme/pattern primitives
   assert.match(appearance, /setPaperBackground\(pt, paperPattern\)/);
   assert.match(appearance, /setPaperBackground\(paperTheme, p\.id\)/);
 });
+
+test('MaterialViewerModal stays mounted but subscribes only to notebook id for viewer API calls', () => {
+  const source = fs.readFileSync(new URL('../src/components/MaterialViewerModal.tsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /\bdoc:\s*s\.doc\b/);
+  assert.match(source, /docId:\s*s\.doc\.id/);
+  assert.match(source, /loadStudyMaterialView\(docId, viewingMaterialId\)/);
+  assert.match(source, /notebookId: docId/);
+  assert.match(source, /\[viewingMaterialId, docId, clearProgrammaticScrollLock, flushPendingAnnotationSave\]/);
+});

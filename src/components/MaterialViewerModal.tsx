@@ -52,12 +52,12 @@ import { FIXED_COLORS } from '@/theme/palette';
  *   auto-saved per notebook material!
  */
 export const MaterialViewerModal: React.FC = () => {
-  const { doc,
+  const { docId,
     viewingMaterialId,
     closeMaterialViewer,
     startNewSession,
     showToast, } = useAcademyStore(
-    useShallow((s) => ({ doc: s.doc, viewingMaterialId: s.viewingMaterialId, closeMaterialViewer: s.closeMaterialViewer, startNewSession: s.startNewSession, showToast: s.showToast })),
+    useShallow((s) => ({ docId: s.doc.id, viewingMaterialId: s.viewingMaterialId, closeMaterialViewer: s.closeMaterialViewer, startNewSession: s.startNewSession, showToast: s.showToast })),
   );
 
   const [payload, setPayload] = useState<MaterialViewPayload | null>(null);
@@ -219,7 +219,7 @@ export const MaterialViewerModal: React.FC = () => {
 
     (async () => {
       try {
-        const res = await api.loadStudyMaterialView(doc.id, viewingMaterialId);
+        const res = await api.loadStudyMaterialView(docId, viewingMaterialId);
         if (cancelled) return;
         setPayload(res);
         setAnnotations(res.annotations ?? { strokes: [], stickyNotes: [] });
@@ -227,7 +227,7 @@ export const MaterialViewerModal: React.FC = () => {
         if (res.renderKind === 'pdf') {
           if (!res.binaryBase64) throw new Error('未能读取到 PDF 二进制数据');
           const loadedPdfDoc = await getOrLoadPdfDocument({
-            notebookId: doc.id,
+            notebookId: docId,
             sourceId: viewingMaterialId,
             pdfBase64: res.binaryBase64,
           });
@@ -247,7 +247,7 @@ export const MaterialViewerModal: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [viewingMaterialId, doc.id, clearProgrammaticScrollLock, flushPendingAnnotationSave]);
+  }, [viewingMaterialId, docId, clearProgrammaticScrollLock, flushPendingAnnotationSave]);
 
   // Track the active PDF page while the user scrolls naturally (no wrap-around).
   useEffect(() => {
@@ -366,7 +366,7 @@ export const MaterialViewerModal: React.FC = () => {
     setAnnotations(nextAnn);
     if (!viewingMaterialId) return;
     pendingAnnotationSaveRef.current = {
-      notebookId: doc.id,
+      notebookId: docId,
       materialId: viewingMaterialId,
       annotations: nextAnn,
     };
