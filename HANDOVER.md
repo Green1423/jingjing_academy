@@ -4508,3 +4508,13 @@ audio/
 - 日志有界：定义`SESSION_TRANSCRIPT_MAX_BYTES=5*1024*1024`。追加前metadata.len>=阈值时，删既有backup（path.with_extension("jsonl.1")）、rename当前到backup，再以create+append打开当前写新行。只保留当前+一份backup，失败的rename不会删当前；目录create_all及追加错误由eprintln诊断。仍是诊断日志非防篡改审计系统。
 - 新真实测试`session_transcript_rotates_before_unbounded_growth`：阈值10，写aaaa→bbbbbbbbbb（跨过阈值但下一写才转）→cccc后当前仅cccc\n，backup包含旧两行且不含新行，临时目录清理。cargo +stable... test --release -p kernel-runtime --lib --locked session_transcript_rotates =>1 passed；再跑session_state_store::tests => **7 passed/0 failed**（含cold restore、clear/delete、fork）；两次无warning。
 - 边界：load_session_state/load_stored_session_state/delete/clear文件枚举等仍可同步访问磁盘，未宣称所有Tokio同步I/O清零；vault.list_notebooks/session-state其它、导入双解析、set_document锁未改；未真实长会话I/O压测或重打包。
+
+---
+
+## 176. AUDIT_2_1_0_BETA38.md 动效Item2/3：full覆盖系统reduce，reduced与off分化
+
+- 原index.css基础按钮/输入过渡和Radix dialog/menu/popover进场在`@media(prefers-reduced-motion:no-preference)`内；OS开reduce时即使用户选full也不生效。底部媒体块`html:not([data-motion='full']) *`全压0.001ms；显式reduced与off共用全属性0.001ms，让颜色反馈也消失。上一轮仅spinner功能性例外已保存。
+- 移出基础motion媒体包装：@layer base的button/a/summary/rolebutton过渡、press-scale、input/textarea/select过渡、dialog/menu/popover uiPopIn，及dialog/menu/popover closed uiPopOut现在直生效；full在OS reduce时prefersReducedMotion及useCountUp等JS也仍为false，CSS和JS一致。普通system无reduce也正常。
+- off块保持所有元素animation-duration .001ms iteration1、transition-duration .001ms、scroll auto。新增独立reduced块（不在媒体中）：animation .001ms/1次去装饰动画；transition-property仅color/background-color/border-color/outline-color/box-shadow/opacity/fill/stroke，duration var(--motion-jj-fast)=160ms、effects easing；不包含transform/translate/scale/rotate/尺寸，确保保留颜色反馈去掉位移。显式reduced优先级不依赖OS。系统reduce媒体块改只匹配`html:not([data-motion])`和`html[data-motion='system']`（含通配子节点及root scroll-behavior auto），与reduced相同颜色-only语义；不再用not(full)抑制full，也不误压显式off。capture freeze保持优先；最后的animate-spin仍1s infinite覆盖。
+- 新tests/motionSemantics.test.mts验证无no-preference包装、button transition规则在媒体外、off .001ms、reduced只有允许属性160ms、system媒体仅system/无属性、spinner最后。`tsc --noEmit`0；`pnpm test` **225/225**，m3Design/loading/motionPresence等旧守护全过。
+- Windows dev Vite HMR实际应用CSS更新无watcher退出；未实际切换OS Reduce/四档在CUA里量computed style，仅CSS/JS源与静态回归。其余动效Item4-7（usePresence完整timeline、桌面过渡替代、视图叠播、具体组件动效）未全完成；未重打包。

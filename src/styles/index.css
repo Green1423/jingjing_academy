@@ -896,7 +896,6 @@ textarea,
 }
 
 @layer base {
-@media (prefers-reduced-motion: no-preference) {
   button:not(:disabled),
   a[href],
   summary,
@@ -942,7 +941,6 @@ textarea,
     animation: uiPopIn 160ms var(--ease-jj-spatial-fast) both;
   }
 }
-}
 
 /* Keyboard focus is a functional accessibility indicator, not decoration.
    Keep it unconditional when the OS requests reduced/off animation. */
@@ -959,12 +957,10 @@ select:focus-visible {
   outline-offset: 2px;
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  [data-slot='dialog-content'][data-state='closed'],
-  [data-slot='menu-content'][data-state='closed'],
-  [data-slot='popover-content'][data-state='closed'] {
-    animation: uiPopOut 110ms var(--ease-jj-effects-fast) both;
-  }
+[data-slot='dialog-content'][data-state='closed'],
+[data-slot='menu-content'][data-state='closed'],
+[data-slot='popover-content'][data-state='closed'] {
+  animation: uiPopOut 110ms var(--ease-jj-effects-fast) both;
 }
 
 /* M3 state layer (8% hover / 10% focus / 12% pressed) driven by currentColor.
@@ -1003,24 +999,43 @@ html[data-jj-capturing] *::after {
 
 html[data-motion='off'] *,
 html[data-motion='off'] *::before,
-html[data-motion='off'] *::after,
-html[data-motion='reduced'] *,
-html[data-motion='reduced'] *::before,
-html[data-motion='reduced'] *::after {
+html[data-motion='off'] *::after {
   animation-duration: 0.001ms !important;
   animation-iteration-count: 1 !important;
   transition-duration: 0.001ms !important;
   scroll-behavior: auto !important;
 }
 
+/* Reduced (explicit, or system preference through "system") keeps quick
+   color/tonal feedback but removes decorative animation and spatial travel. */
+html[data-motion='reduced'] *,
+html[data-motion='reduced'] *::before,
+html[data-motion='reduced'] *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-property: color, background-color, border-color, outline-color, box-shadow, opacity, fill, stroke !important;
+  transition-duration: var(--motion-jj-fast) !important;
+  transition-timing-function: var(--ease-jj-effects-fast) !important;
+  scroll-behavior: auto !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  html:not([data-motion='full']) *,
-  html:not([data-motion='full']) *::before,
-  html:not([data-motion='full']) *::after {
+  html:not([data-motion]),
+  html[data-motion='system'] {
+    scroll-behavior: auto !important;
+  }
+  html:not([data-motion]) *,
+  html:not([data-motion]) *::before,
+  html:not([data-motion]) *::after,
+  html[data-motion='system'] *,
+  html[data-motion='system'] *::before,
+  html[data-motion='system'] *::after {
     animation-duration: 0.001ms !important;
     animation-iteration-count: 1 !important;
+    transition-property: color, background-color, border-color, outline-color, box-shadow, opacity, fill, stroke !important;
+    transition-duration: var(--motion-jj-fast) !important;
+    transition-timing-function: var(--ease-jj-effects-fast) !important;
     scroll-behavior: auto !important;
-    transition-duration: 0.001ms !important;
   }
 }
 
