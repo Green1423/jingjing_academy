@@ -45,15 +45,35 @@ const OnboardingTour = lazy(() =>
 export const App: React.FC = () => {
   const { bootstrap,
     viewMode,
-    activeSessionId,
-    mainlineHallOpen,
-    doc,
+    stageActive,
     toastMessage,
     dueSchedule,
     checkDueSchedules,
     triggerStudyScheduleNow,
     dismissDueSchedule, } = useAcademyStore(
-    useShallow((s) => ({ bootstrap: s.bootstrap, viewMode: s.viewMode, activeSessionId: s.activeSessionId, mainlineHallOpen: s.mainlineHallOpen, doc: s.doc, toastMessage: s.toastMessage, dueSchedule: s.dueSchedule, checkDueSchedules: s.checkDueSchedules, triggerStudyScheduleNow: s.triggerStudyScheduleNow, dismissDueSchedule: s.dismissDueSchedule })),
+    useShallow((s) => {
+      // Keep the shell subscribed to derived booleans, not the whole document:
+      // streaming deltas replace doc every frame even though this component
+      // only needs to know whether the hall is visible and whether a stage
+      // owns the bottom telemetry strip.
+      const session = s.viewMode === 'session'
+        ? (s.doc.sessions ?? []).find((item) => item.id === s.activeSessionId) ?? null
+        : null;
+      const hallVisible = Boolean(
+        session && s.viewMode === 'session' && s.mainlineHallOpen
+        && isMainlineWithBranches(s.doc, session.id),
+      );
+      return {
+        bootstrap: s.bootstrap,
+        viewMode: s.viewMode,
+        stageActive: Boolean(session && session.activeStage !== 'none') && !hallVisible,
+        toastMessage: s.toastMessage,
+        dueSchedule: s.dueSchedule,
+        checkDueSchedules: s.checkDueSchedules,
+        triggerStudyScheduleNow: s.triggerStudyScheduleNow,
+        dismissDueSchedule: s.dismissDueSchedule,
+      };
+    }),
   );
   const toastPresence = usePresence(Boolean(toastMessage), 140);
   const lastToastRef = useRef<string | null>(null);
@@ -77,18 +97,6 @@ export const App: React.FC = () => {
     const timer = window.setInterval(checkDueSchedules, 30_000);
     return () => window.clearInterval(timer);
   }, [checkDueSchedules]);
-
-  const activeSession =
-    viewMode === 'session'
-      ? (doc.sessions ?? []).find((s) => s.id === activeSessionId) ?? null
-      : null;
-  const hallVisible =
-    viewMode === 'session' &&
-    Boolean(mainlineHallOpen) &&
-    Boolean(activeSession && isMainlineWithBranches(doc, activeSession.id));
-  // The hall is a three-pane workspace of its own. Its bottom edge ends at the
-  // panels/composer; never append the full-width stage telemetry strip there.
-  const stageActive = Boolean(activeSession && activeSession.activeStage !== 'none') && !hallVisible;
 
   return (
     <div className="w-full h-[100dvh] flex overflow-hidden bg-[var(--md-sys-color-surface)] text-[var(--md-sys-color-on-surface)]">
