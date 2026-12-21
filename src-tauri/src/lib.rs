@@ -645,8 +645,18 @@ async fn synthesize_speech(
 async fn convert_tts_read_script(
     state: State<'_, AppState>,
     text: String,
+    request_id: String,
 ) -> Result<TtsReadScript, String> {
-    state.runtime.convert_narration_for_tts(&text).await
+    state.runtime.convert_narration_for_tts(&text, &request_id).await
+}
+
+#[tauri::command]
+fn cancel_tts_read_script(
+    state: State<'_, AppState>,
+    request_ids: Vec<String>,
+) -> Result<(), String> {
+    state.runtime.cancel_tts_script_conversions(&request_ids);
+    Ok(())
 }
 
 #[tauri::command]
@@ -2281,6 +2291,7 @@ pub fn run() {
             transcribe_audio,
             synthesize_speech,
             convert_tts_read_script,
+            cancel_tts_read_script,
             get_app_version,
             set_permission_preset,
             resolve_command_approval,

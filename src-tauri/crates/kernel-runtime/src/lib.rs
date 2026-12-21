@@ -286,6 +286,9 @@ pub struct AcademyRuntime {
     prefetch_inflight: Arc<RwLock<Option<Arc<PrefetchInflight>>>>,
     prefetch_observer: Arc<RwLock<Option<tokio::sync::mpsc::UnboundedSender<PrefetchUpdate>>>>,
     prefetch_job_seq: AtomicU64,
+    /// Request-scoped tokens for ephemeral TTS read-script conversions. The
+    /// user can stop narration without cancelling an unrelated teaching turn.
+    tts_script_cancels: Arc<std::sync::Mutex<HashMap<String, CancellationToken>>>,
 }
 
 impl AcademyRuntime {
@@ -394,6 +397,7 @@ impl AcademyRuntime {
             prefetch_inflight: Arc::new(RwLock::new(None)),
             prefetch_observer: Arc::new(RwLock::new(None)),
             prefetch_job_seq: AtomicU64::new(0),
+            tts_script_cancels: Arc::new(std::sync::Mutex::new(HashMap::new())),
         }
     }
 }

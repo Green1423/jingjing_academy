@@ -346,11 +346,17 @@ export async function synthesizeSpeech(text: string, voice?: string, notebookId?
  * No teaching history or model output is persisted; callers keep only bounded
  * in-memory derived text for repeated playback.
  */
-export async function convertTtsReadScript(text: string): Promise<TtsReadScript> {
+export async function convertTtsReadScript(text: string, requestId: string): Promise<TtsReadScript> {
   if (!isTauriRuntime()) {
     return { spokenText: text, provider: 'browser-preview', model: '' };
   }
-  return invoke<TtsReadScript>('convert_tts_read_script', { text });
+  return invoke<TtsReadScript>('convert_tts_read_script', { text, requestId });
+}
+
+/** Stop only these ephemeral read-script conversions; teaching turns stay alive. */
+export async function cancelTtsReadScript(requestIds: string[]): Promise<void> {
+  if (!isTauriRuntime() || requestIds.length === 0) return;
+  await invoke('cancel_tts_read_script', { requestIds });
 }
 
 export async function getAppVersion(): Promise<string> {

@@ -311,7 +311,11 @@ impl AcademyRuntime {
     /// Nothing from the teaching session is attached, and no output or model state
     /// is stored by the runtime. On any error the frontend falls back to reading
     /// the original text with its existing deterministic cleanup.
-    pub async fn convert_narration_for_tts(&self, text: &str) -> Result<TtsReadScript, String> {
+    pub async fn convert_narration_for_tts(
+        &self,
+        text: &str,
+        request_id: &str,
+    ) -> Result<TtsReadScript, String> {
         let source = text.trim();
         let source_chars = source.chars().count();
         if source.is_empty() {
@@ -328,6 +332,13 @@ impl AcademyRuntime {
             return Err("未配置读稿转换模型".into());
         }
         let ephemeral = format!("tts-read-script-{}", Uuid::new_v4());
+        let cancel = CancellationToken::new();
+        if !request_id.is_empty() {
+            self.tts_script_cancels
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .insert(request_id.to_string(), cancel.clone());
+        }
         let req = build_tts_script_request(
             source,
             cfg.tts_script_provider.trim(),
@@ -348,9 +359,33 @@ impl AcademyRuntime {
                 model: cfg.tts_script_model,
             })
         };
-        match tokio::time::timeout(TTS_SCRIPT_CONVERSION_TIMEOUT, conversion).await {
-            Ok(result) => result,
-            Err(_) => Err("读稿转换超时：请稍后重试，或关闭公式读稿转换使用原文朗读。".into()),
+        let result = tokio::select! {
+            _ = cancel.cancelled() => Err("读稿转换已取消".into()),
+            timed = tokio::time::timeout(TTS_SCRIPT_CONVERSION_TIMEOUT, conversion) => match timed {
+                Ok(result) => result,
+                Err(_) => Err("读稿转换超时：请稍后重试，或关闭公式读稿转换使用原文朗读。".into()),
+            },
+        };
+        if !request_id.is_empty() {
+            self.tts_script_cancels
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .remove(request_id);
+        }
+        result
+    }
+
+    /// Cancel only the listed in-flight conversions. New requests use distinct
+    /// ids and stay runnable even if this IPC is delivered after they start.
+    pub fn cancel_tts_script_conversions(&self, request_ids: &[String]) {
+        let mut pending = self
+            .tts_script_cancels
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        for request_id in request_ids {
+            if let Some(token) = pending.remove(request_id) {
+                token.cancel();
+            }
         }
     }
 }
@@ -476,14 +511,24 @@ mod tests {
         let skills = Arc::new(RwLock::new(SkillRegistry::new(None, vec![], None)));
         let rt = AcademyRuntime::new(tmp.clone(), auth, llm, vault, skills, doc);
         rt.config.write().await.tts_script_provider = "missing-tts-script-provider".into();
-        let prose = rt.convert_narration_for_tts("这是一句没有公式的短句。").await.unwrap_err();
+        let prose = rt.convert_narration_for_tts("这是一句没有公式的短句。", "test-prose").await.unwrap_err();
         assert!(prose.contains("无需 AI 转写"), "unexpected error: {prose}");
-        let err = rt.convert_narration_for_tts("$2^3$ 等于 8").await.unwrap_err();
+        let err = rt.convert_narration_for_tts("$2^3$ 等于 8", "test-no-provider").await.unwrap_err();
         assert!(err.contains("读稿转换请求失败"), "unexpected error: {err}");
         assert!(rt.history.read().await.is_empty());
         assert!(rt.session_states.read().await.is_empty());
         assert!(rt.committed_prompt.read().await.sections.is_empty());
         assert!(rt.last_runtime_ctx.read().await.is_none());
+        // Stopping narration cancels exactly the registered read-script ids
+        // and removes their tokens; other ids are never affected.
+        let cancel_token = CancellationToken::new();
+        rt.tts_script_cancels
+            .lock()
+            .unwrap()
+            .insert("tts-live".into(), cancel_token.clone());
+        rt.cancel_tts_script_conversions(&["tts-live".into(), "tts-other".into()]);
+        assert!(cancel_token.is_cancelled());
+        assert!(!rt.tts_script_cancels.lock().unwrap().contains_key("tts-live"));
         let _ = std::fs::remove_dir_all(tmp);
     }
 }

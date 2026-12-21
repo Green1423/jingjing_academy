@@ -30,6 +30,8 @@ let speechRunGeneration = 0;
 /** Disposable derived read scripts only; never parts of model context or the vault. */
 const readScriptCache = new BoundedReadScriptCache();
 const readScriptInflight = new Map<string, Promise<string>>();
+const activeReadScriptRequestIds = new Set<string>();
+let readScriptRequestSeq = 0;
 let warnedReadScriptSignature = '';
 let narrationPrepareSeq = 0;
 const NARRATION_PREPARE_TIMEOUT_MS = 60_000;
@@ -44,7 +46,9 @@ function convertReadScriptOnce(key: string, rawNarration: string, regenerate = f
   } else {
     readScriptCache.delete(key);
   }
-  const request = api.convertTtsReadScript(rawNarration).then((result) => {
+  const requestId = `tts-read-${Date.now().toString(36)}-${++readScriptRequestSeq}`;
+  activeReadScriptRequestIds.add(requestId);
+  const request = api.convertTtsReadScript(rawNarration, requestId).then((result) => {
     const normalized = normalizeConvertedReadScript(result?.spokenText ?? '');
     if (!normalized) throw new Error('empty read script');
     // A superseded request (possibly from an earlier regeneration) must not
@@ -54,6 +58,7 @@ function convertReadScriptOnce(key: string, rawNarration: string, regenerate = f
   });
   readScriptInflight.set(key, request);
   void request.finally(() => {
+    activeReadScriptRequestIds.delete(requestId);
     if (readScriptInflight.get(key) === request) readScriptInflight.delete(key);
   }).catch(() => undefined);
   return request;
@@ -103,6 +108,16 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
     speechRunGeneration += 1;
     const runId = speechRunGeneration;
     stopActiveAudio();
+    const pendingReadRequests = Array.from(activeReadScriptRequestIds);
+    activeReadScriptRequestIds.clear();
+    if (pendingReadRequests.length > 0) {
+      // Let an immediate re-speak start a fresh request instead of joining the
+      // conversion we just cancelled; the old finally removed itself by id.
+      readScriptInflight.clear();
+      if (api.isTauriRuntime()) {
+        void api.cancelTtsReadScript(pendingReadRequests).catch(() => undefined);
+      }
+    }
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }

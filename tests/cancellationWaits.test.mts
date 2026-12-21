@@ -51,7 +51,20 @@ test('TTS read-script conversion has a Rust-side 60 second bound around stream a
   const block = tts.slice(start, end);
   assert.match(block, /self\s+\.llm\s+\.stream\(req, CancellationToken::new\(\)\)/);
   assert.match(block, /collect_read_script\(stream, source_chars\)\.await\?/);
-  assert.match(tts, /match tokio::time::timeout\(TTS_SCRIPT_CONVERSION_TIMEOUT, conversion\)\.await/);
+  assert.match(tts, /timed = tokio::time::timeout\(TTS_SCRIPT_CONVERSION_TIMEOUT, conversion\) => match timed \{/);
+  assert.match(tts, /_ = cancel\.cancelled\(\) => Err\("读稿转换已取消"\.into\(\)\),/);
+  assert.match(tts, /\.insert\(request_id\.to_string\(\), cancel\.clone\(\)\);/);
+  assert.match(tts, /pub fn cancel_tts_script_conversions\(&self, request_ids: &\[String\]\)[\s\S]*?if let Some\(token\) = pending\.remove\(request_id\) \{\s+token\.cancel\(\);/);
+  const api = fs.readFileSync(new URL('../src/api/kernel.ts', import.meta.url), 'utf8');
+  assert.match(api, /export async function convertTtsReadScript\(text: string, requestId: string\)/);
+  assert.match(api, /invoke<TtsReadScript>\('convert_tts_read_script', \{ text, requestId \}\)/);
+  assert.match(api, /export async function cancelTtsReadScript\(requestIds: string\[\]\): Promise<void>/);
+  assert.match(api, /invoke\('cancel_tts_read_script', \{ requestIds \}\)/);
+  const speech = fs.readFileSync(new URL('../src/store/actions/speechActions.ts', import.meta.url), 'utf8');
+  assert.match(speech, /activeReadScriptRequestIds\.add\(requestId\)/);
+  assert.match(speech, /api\.convertTtsReadScript\(rawNarration, requestId\)/);
+  assert.match(speech, /activeReadScriptRequestIds\.delete\(requestId\)/);
+  assert.match(speech, /const pendingReadRequests = Array\.from\(activeReadScriptRequestIds\);\s+activeReadScriptRequestIds\.clear\(\);\s+if \(pendingReadRequests\.length > 0\) \{[\s\S]{0,220}?readScriptInflight\.clear\(\);[\s\S]{0,220}?api\.cancelTtsReadScript\(pendingReadRequests\)/);
 });
 
 test('embedded Python waits honor the optional turn token and bound late cancellation', () => {
