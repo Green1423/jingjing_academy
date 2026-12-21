@@ -3,7 +3,7 @@ import { ArrowRight, Bot } from 'lucide-react';
 import type { TopicProgress } from '@/types/models';
 import { PROGRESS_COLORS } from '@/theme/palette';
 import { InlineMath } from '@/components/MathMarkdown';
-import { useCountUp } from '@/utils/motion';
+import { useCountUpMany } from '@/utils/motion';
 import { summarizeProgress } from '@/utils/progress';
 
 interface ProgressSectionProps {
@@ -21,10 +21,10 @@ export function ProgressSection({
   onStartTopic,
 }: ProgressSectionProps) {
   const progress = useMemo(() => summarizeProgress(topics), [topics]);
-  const shownPct = Math.round(useCountUp(progress.pct, 700));
-  const shownStrong = Math.round(useCountUp(progress.strong, 700));
-  const shownNeedsWork = Math.round(useCountUp(progress.needsWork, 700));
-  const shownRemaining = Math.round(useCountUp(progress.notStarted, 700));
+  const [shownPct, shownStrong, shownNeedsWork, shownRemaining] = useCountUpMany(
+    [progress.pct, progress.strong, progress.needsWork, progress.notStarted],
+    700,
+  ).map(Math.round);
 
   // Donut SVG geometry (matching reference screenshot)
   const size = 210;

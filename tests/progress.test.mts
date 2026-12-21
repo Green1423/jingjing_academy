@@ -56,3 +56,18 @@ test('donut CSS retains the real arc length after its draw animation', () => {
   assert.ok(component.includes("'--arc': `${strongLen}px`"));
   assert.ok(component.includes("'--arc': `${needsLen}px`"));
 });
+
+test('progress totals share one count-up animation loop instead of scheduling four', () => {
+  const motion = fs.readFileSync(new URL('../src/utils/motion.ts', import.meta.url), 'utf8');
+  const component = fs.readFileSync(new URL('../src/components/hub/ProgressSection.tsx', import.meta.url), 'utf8');
+  assert.match(motion, /export function useCountUpMany\(targets: readonly number\[\], durationMs = 600\): number\[\]/);
+  const start = motion.indexOf('export function useCountUpMany');
+  const end = motion.indexOf('export function useCountUp(', start);
+  assert.ok(start >= 0 && end > start);
+  const body = motion.slice(start, end);
+  // One initial request plus the recurring request inside the same tick.
+  assert.equal((body.match(/requestAnimationFrame\(tick\)/g) ?? []).length, 2);
+  assert.match(body, /const next = safeTargets\.map\(\(target, index\) =>/);
+  assert.match(component, /const \[shownPct, shownStrong, shownNeedsWork, shownRemaining\] = useCountUpMany\(/);
+  assert.doesNotMatch(component, /\buseCountUp\b/);
+});

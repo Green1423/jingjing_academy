@@ -73,21 +73,27 @@ export function usePresence(
 }
 
 /** Animated numeric counter for metrics. Always settles exactly on target. */
-export function useCountUp(target: number, durationMs = 600): number {
+/**
+ * Drive several count-up values with one shared rAF loop. Progress cards show
+ * four linked totals; separate hooks meant four browser callbacks per frame.
+ */
+export function useCountUpMany(targets: readonly number[], durationMs = 600): number[] {
   const reduced = useReducedMotion();
-  const safeTarget = Number.isFinite(target) ? target : 0;
-  const [value, setValue] = useState(() => (reduced ? safeTarget : 0));
-  const previousRef = useRef(reduced ? safeTarget : 0);
+  const safeTargets = targets.map((target) => (Number.isFinite(target) ? target : 0));
+  const targetSignature = safeTargets.join('\u001f');
+  const [values, setValues] = useState(() => (reduced ? safeTargets : safeTargets.map(() => 0)));
+  const previousRef = useRef(reduced ? safeTargets : safeTargets.map(() => 0));
   useEffect(() => {
     if (reduced || durationMs <= 0 || typeof requestAnimationFrame === 'undefined') {
-      previousRef.current = safeTarget;
-      setValue(safeTarget);
+      previousRef.current = safeTargets;
+      setValues(safeTargets);
       return;
     }
     const from = previousRef.current;
-    const delta = safeTarget - from;
-    if (Math.abs(delta) < 1e-9) {
-      setValue(safeTarget);
+    const deltas = safeTargets.map((target, index) => target - (from[index] ?? 0));
+    if (deltas.every((delta) => Math.abs(delta) < 1e-9)) {
+      previousRef.current = safeTargets;
+      setValues(safeTargets);
       return;
     }
     let frame = 0;
@@ -95,15 +101,21 @@ export function useCountUp(target: number, durationMs = 600): number {
     const tick = (now: number) => {
       const progress = Math.min(1, (now - started) / durationMs);
       const eased = 1 - Math.pow(1 - progress, 3);
-      const next = from + delta * eased;
+      const next = safeTargets.map((target, index) =>
+        progress >= 1 ? target : (from[index] ?? 0) + deltas[index] * eased,
+      );
       previousRef.current = next;
-      setValue(progress >= 1 ? safeTarget : next);
+      setValues(next);
       if (progress < 1) frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [safeTarget, durationMs, reduced]);
-  return value;
+  }, [targetSignature, durationMs, reduced]);
+  return values;
+}
+
+export function useCountUp(target: number, durationMs = 600): number {
+  return useCountUpMany([target], durationMs)[0] ?? 0;
 }
 
 /** Returns ids that arrived after the first render; historical rows never animate in. */

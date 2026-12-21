@@ -4299,3 +4299,13 @@ audio/
 - 测试：`tests/mathMarkdownDomMorph.test.mts`两项静态逻辑接线+行为约束，更新auditBeta2Fixes round27旧期望（innerHTML→morph）。`pnpm exec tsc --noEmit`0、`pnpm test` **201/201**。
 - 独立真实Edge（playwright-core测试脚本.tmp/r53-dom-morph-check.mjs，esbuild bundling纯domMorph.ts，非mock DOM，不是Windows dev WebView）：先将data-jj-diagram占位标ready并放`<svg id=live-chart>`，对同源新HTML（loading占位+p文字变长+li更新增加）morph后断言sameMarker=true、sameSvg=true、state=ready、sameParagraph=true(含firstChild文本node)、textUpdated=true、listItems[new,second]；随后换data-jj-source，旧SVG disconnected/新占位pending=true。DOM_MORPH_CHECK=PASS。
 - 局限：这是单测工具级真实浏览器DOM身份验证；Windows dev HMR已应用改动但本轮没有可驱动真实模型流式聊天气泡来观测时序，不宣称实际模型流式或全性能审计通过。首次大切换仍可能按位置重建，hydrate async中途错位未做全面fuzz；真实Pad/Linux/重打包仍未做，goal active。
+
+---
+
+## 156. AUDIT_2_1_0_BETA38.md 性能Item3：ProgressSection四个独立count-up rAF合并为一个
+
+- 审计：ProgressSection调用四次useCountUp，每项各自requestAnimationFrame调度，每帧4次回调/状态更新。
+- `src/utils/motion.ts`新增`useCountUpMany(targets: readonly number[], durationMs=600): number[]`：sanitize每项有限数→safeTargets，signature依赖；useState初始reduced?目标:zeros；previousRef逐项记当前；effect reduced/时长≤0/无rAF直接set目标；否则算deltas，仅所有delta≈0直接目标；一个tick算easeOutCubic并对safeTargets.map生成next一次性setValues，progress<1再预约同一tick，cleanup cancel；目标变化从previousRef续动。`useCountUp(target,duration)`改调用useCountUpMany([target])[0]保证旧行为/调用API。
+- `src/components/hub/ProgressSection.tsx`改import useCountUpMany，四项一个数组调用`.map(Math.round)`，保留700ms与四项显示/Donut逻辑。每帧由一个hook维护一个rAF，React状态每帧一次而非4次；DOM/可访问/视觉样式未改。
+- `tests/progress.test.mts`新增静态回归：useCountUpMany签名/map批量next/一个body内两处requestAnimationFrame(tick)（首次预约+同tick续约，属同一循环）；组件仅一次useCountUpMany解构四项且无旧useCountUp调用。`pnpm exec tsc --noEmit`0，`pnpm test` **202/202**。
+- Windows dev由Vite HMR应用后CUA观察“你的进度/还没有课程与进度”空态仍正常、无ErrorOverlay；该dev笔记本没有课程进度，本轮没有在GUI观察非零数字动画，也没有帧时间profiling，不能把静态回归当性能基准。其余前端订阅/Concierge rAF/动效/异步Rust等性能项未完成，无重打包，goal active。
