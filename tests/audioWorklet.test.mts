@@ -210,3 +210,45 @@ test('recording indicator hides engine diagnostics and resumes a suspended captu
   assert.match(audio, /if \(audioCtx\.state === 'suspended'\) \{\s+throw new Error\('音频输入尚未就绪，请再次点击麦克风重试'\);/);
   assert.match(audio, /console\.info\(`\[audio\] WAV capture engine:/);
 });
+
+test('a unanswered microphone permission request times out and releases a late-granted stream', async () => {
+  const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  let resolvePermission: ((stream: unknown) => void) | null = null;
+  let stoppedLateTracks = 0;
+  try {
+    Object.defineProperty(globalThis, 'navigator', {
+      value: {
+        mediaDevices: {
+          getUserMedia: () => new Promise((resolve) => {
+            resolvePermission = resolve;
+          }),
+        },
+      },
+      configurable: true,
+      writable: true,
+    });
+    await assert.rejects(
+      startWavRecording({ permissionTimeoutMs: 25 }),
+      /等待麦克风权限超时/,
+    );
+    assert.ok(resolvePermission, 'the permission request stayed pending until the timeout');
+    resolvePermission!({
+      getTracks: () => [{ stop: () => { stoppedLateTracks += 1; } }],
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(stoppedLateTracks, 1, 'a late-granted microphone stream must be closed immediately');
+  } finally {
+    if (originalNavigator) Object.defineProperty(globalThis, 'navigator', originalNavigator);
+    else delete (globalThis as Record<string, unknown>).navigator;
+  }
+});
+
+test('composer exposes pending permission state, blocks duplicate requests, and always clears it', () => {
+  const composer = fs.readFileSync(new URL('../src/components/UnifiedComposer.tsx', import.meta.url), 'utf8');
+  assert.match(composer, /const \[startingRecording, setStartingRecording\] = useState\(false\)/);
+  assert.match(composer, /if \(startingRecording\) return;\s+try \{\s+setStartingRecording\(true\);\s+const handle = await startWavRecording\(\);/);
+  assert.match(composer, /finally \{\s+if \(mountedRef\.current\) setStartingRecording\(false\);/);
+  assert.match(composer, /startingRecording\s+\? '正在请求麦克风权限…'/);
+  assert.match(composer, /disabled=\{transcribing \|\| startingRecording\}/);
+  assert.match(composer, /transcribing \|\| startingRecording \? \(/);
+});

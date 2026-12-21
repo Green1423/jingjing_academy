@@ -4214,3 +4214,13 @@ audio/
 - 通过UIA setValue向真实`Markdown 源码编辑器`写入74字符测试fixture：标题「PUA 占位符回归」、正文旧inline标记E000T0E001夹在中文间、旧block标记独立一段E000B0E001、公式`$x^2$`与`$\frac{1}{2}$`、以及「应显示公式…并保留上一行」。等待后界面显示「已自动保存」，分屏两侧可见；无障碍树中旧inline/block标记仍在预览文字中，CUA截图显示为其字形缺字方框并保留T0/B0，两个公式渲染成上标x²与二分之一分数，标题/说明未丢失。
 - 独立读取`.tmp/dev-data/vault/notebooks/.../canvas.json`：找到id nb-0b38b807的notes[PUA-Markdown-Regression.md]，hasOldInline=True、hasOldBlock=True、hasFormula=True，74 chars。确认不是仅源码编辑器展示而是真实保存到测试vault。只写.tmp开发数据，未触碰AUDIT文件或正式用户数据。
 - CUA原始截图（规范副本）保留`.tmp/r45-pua-markdown-actual.webp`。这是一项真实Windows GUI渲染/保存证据，不外推到审计所有Markdown规则、流式段落内增量重建、Pad、真实麦克风或Linux交付；这些仍未完成，goal active。
+
+---
+
+## 148. Windows dev + CUA 实际调试：麦克风权限等待反馈与有界超时（未重打包）
+
+- 用户要求用Windows dev+CUA继续，不再仅等Pad。运行中的最新dev PID116384，CUA在本轮继续观察。先在dev笔记本点语音按钮，UIA截图只出现焦点环，等>5秒仍无文字/spinner/toast；源码`handleToggleMic`直接`await startWavRecording()`，`getUserMedia`等待期间无状态，若系统权限未答复会看似无反应且按钮仍可重复点。尝试切前台后仍pending，无法确认/操作OS隐私授权窗口（CUA listApps未暴露相关prompt），未取得真实麦克风授权/采样。
+- `src/components/UnifiedComposer.tsx`：新增`startingRecording`；点击后立即set true并禁用语音按钮/`aria-busy`，placeholder显示「正在请求麦克风权限…」，图标用既有Loader2 animate-spin；重复点击early return；成功或catch/finally且mounted才清startingRecording。
+- `src/utils/audio.ts`：新增`MICROPHONE_PERMISSION_TIMEOUT_MS=15000`，`startWavRecording({permissionTimeoutMs?})`将getUserMedia包在有界Promise中。超时reject「等待麦克风权限超时，请检查系统隐私授权后重试」；若超时后权限才迟到批准，立即对granted.getTracks()逐个stop避免麦克风残留。正常路径仍用原AudioWorklet/logic并恢复suspended context；测试可注入短timeout。
+- 实际Windows CUA验证（Vite HMR后）：点语音按钮350ms内UIA显示disabled Button "正在请求麦克风权限…"且截图底部spinner与placeholder；约15.5s后按钮恢复"语音输入 (ASR)"可用，toast显示「无法打开麦克风：Error: 等待麦克风权限超时，请检查系统隐私授权后重试」。证据`.tmp/r46-mic-permission-pending.webp`、`.tmp/r46-mic-permission-timeout.webp`。这证明真实WebView2中的权限pending反馈和超时恢复，不代表获得真实麦克风音频/录音/转写成功。
+- 回归：`tests/audioWorklet.test.mts`新增2项（pending Promise25ms超时且迟到流stop一次；composer pending状态/防双击/finally清）；同时修复上一轮async record_audit导致的2处旧静态断言（cancellationWaits.test.mts改期待`.await;`），现在前端**187/187**、`pnpm exec tsc --noEmit`0。未重打包APK，未完成真实录音/转写、Pad/Linux/桌面最终交付，goal active。

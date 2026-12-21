@@ -13,9 +13,44 @@ export interface WavRecorderHandle {
 export const MAX_RECORDING_SECONDS = 300;
 export const MIN_RECORDING_SAMPLES = 1600;
 export const MAX_ESTIMATED_NARRATION_MS = 30 * 60 * 1000;
+export const MICROPHONE_PERMISSION_TIMEOUT_MS = 15_000;
 
-export async function startWavRecording(): Promise<WavRecorderHandle> {
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+export async function startWavRecording(options?: {
+  permissionTimeoutMs?: number;
+}): Promise<WavRecorderHandle> {
+  const requested = options?.permissionTimeoutMs ?? MICROPHONE_PERMISSION_TIMEOUT_MS;
+  const timeoutMs = Number.isFinite(requested) && requested > 0
+    ? requested
+    : MICROPHONE_PERMISSION_TIMEOUT_MS;
+  const permissionRequest = navigator.mediaDevices.getUserMedia({ audio: true });
+  let permissionTimer: ReturnType<typeof setTimeout> | null = null;
+  const stream = await new Promise<MediaStream>((resolve, reject) => {
+    let settled = false;
+    permissionTimer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(new Error('等待麦克风权限超时，请检查系统隐私授权后重试'));
+    }, timeoutMs);
+    permissionRequest.then(
+      (granted) => {
+        if (settled) {
+          // The caller already timed out/unmounted. Release a permission that
+          // arrives late instead of leaving the microphone indicator active.
+          granted.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        settled = true;
+        if (permissionTimer !== null) clearTimeout(permissionTimer);
+        resolve(granted);
+      },
+      (error) => {
+        if (settled) return;
+        settled = true;
+        if (permissionTimer !== null) clearTimeout(permissionTimer);
+        reject(error);
+      },
+    );
+  });
   let audioCtx: AudioContext | null = null;
   let source: MediaStreamAudioSourceNode | null = null;
   let processor: ScriptProcessorNode | null = null;

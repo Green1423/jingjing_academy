@@ -153,6 +153,7 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
   );
 
   const [recording, setRecording] = useState(false);
+  const [startingRecording, setStartingRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const [attaching, setAttaching] = useState(false);
@@ -320,8 +321,10 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
       }
       return;
     }
+    if (startingRecording) return;
 
     try {
+      setStartingRecording(true);
       const handle = await startWavRecording();
       if (!mountedRef.current) {
         void handle.stop().catch(() => undefined);
@@ -331,6 +334,8 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
       setRecording(true);
     } catch (e) {
       showToast(`无法打开麦克风：${String(e)}`);
+    } finally {
+      if (mountedRef.current) setStartingRecording(false);
     }
   };
 
@@ -502,7 +507,9 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
           }}
           rows={rows}
           placeholder={
-            recording
+            startingRecording
+              ? '正在请求麦克风权限…'
+              : recording
               ? '正在聆听语音...'
               : attachments.length > 0
                 ? '补充你的问题或整理要求（直接发送将自动分析上方附件）...'
@@ -640,15 +647,22 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
             <button
               type="button"
               onClick={() => void handleToggleMic()}
-              disabled={transcribing}
+              disabled={transcribing || startingRecording}
+              aria-busy={startingRecording || transcribing}
               className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors ${
                 recording
                   ? 'bg-[var(--md-sys-color-error-container)] text-[var(--md-sys-color-error)] jj-live-pulse'
                   : 'text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)]'
               }`}
-              title={recording ? '点击停止并转文字' : '语音输入 (ASR)'}
+              title={
+                startingRecording
+                  ? '正在请求麦克风权限…'
+                  : recording
+                    ? '点击停止并转文字'
+                    : '语音输入 (ASR)'
+              }
             >
-              {transcribing ? (
+              {transcribing || startingRecording ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
                 <Mic className="w-4 h-4" />
