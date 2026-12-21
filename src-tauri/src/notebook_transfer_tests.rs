@@ -488,3 +488,84 @@
         assert!(!voice_dir.exists());
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    fn collision_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        use std::io::Write as _;
+        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        for (name, bytes) in entries {
+            writer.start_file(*name, options).unwrap();
+            writer.write_all(bytes).unwrap();
+        }
+        writer.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn duplicate_attachment_targets_fail_closed_without_overwriting_the_first_entry() {
+        let root = transfer_root("duplicate-attachment");
+        let workspace = root.join("workspace");
+        let bytes = collision_zip(&[
+            ("attachments/files/docs/note.txt", b"first attachment"),
+            // A distinct raw ZIP name whose internal `.` component normalizes
+            // to the same output path as the first attachment.
+            ("attachments/files/docs/./note.txt", b"attacker replacement"),
+        ]);
+        let error = extract_bundle_files(&bytes, &workspace).unwrap_err();
+        assert!(error.contains("重复或冲突的文件目标"), "{error}");
+        assert_eq!(std::fs::read(workspace.join("docs/note.txt")).unwrap(), b"first attachment");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn flattened_voice_names_and_cross_kind_targets_cannot_silently_collide() {
+        let root = transfer_root("duplicate-voice");
+        let workspace = root.join("workspace");
+        let nested_voice = collision_zip(&[
+            ("audio/files/shard-a/voice.wav", b"first clip"),
+            ("audio/files/shard-b/voice.wav", b"second clip"),
+        ]);
+        let error = extract_bundle_files(&nested_voice, &workspace).unwrap_err();
+        assert!(error.contains("重复或冲突的文件目标"), "{error}");
+        assert_eq!(std::fs::read(workspace.join("voice/voice.wav")).unwrap(), b"first clip");
+
+        let other = root.join("cross-workspace");
+        let cross_kind = collision_zip(&[
+            ("attachments/files/voice/shared.wav", b"attachment bytes"),
+            ("audio/files/shared.wav", b"voice bytes"),
+        ]);
+        let error = extract_bundle_files(&cross_kind, &other).unwrap_err();
+        assert!(error.contains("重复或冲突的文件目标"), "{error}");
+        assert_eq!(std::fs::read(other.join("voice/shared.wav")).unwrap(), b"attachment bytes");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn case_only_and_voice_sidecar_collisions_are_rejected_before_overwrite() {
+        let root = transfer_root("case-sidecar");
+        let workspace = root.join("workspace");
+        let case_only = collision_zip(&[
+            ("attachments/files/Guide/Picture.txt", b"upper"),
+            ("attachments/files/guide/picture.txt", b"lower"),
+        ]);
+        let error = extract_bundle_files(&case_only, &workspace).unwrap_err();
+        assert!(error.contains("重复或冲突的文件目标"), "{error}");
+        assert_eq!(std::fs::read(workspace.join("Guide/Picture.txt")).unwrap(), b"upper");
+
+        let sidecar_workspace = root.join("sidecar-workspace");
+        let index = br#"{"entries":[{"file":"audio/files/same-key.wav","mimeType":"audio/wav"},{"file":"audio/files/same-key.mp3","mimeType":"audio/mpeg"}]}"#;
+        let sidecar_collision = collision_zip(&[
+            ("audio/index.json", index),
+            ("audio/files/same-key.wav", b"wav bytes"),
+            ("audio/files/same-key.mp3", b"mp3 bytes"),
+        ]);
+        let error = extract_bundle_files(&sidecar_collision, &sidecar_workspace).unwrap_err();
+        assert!(error.contains("冲突的配音 MIME 元数据目标"), "{error}");
+        assert_eq!(std::fs::read(sidecar_workspace.join("voice/same-key.wav")).unwrap(), b"wav bytes");
+        assert_eq!(
+            std::fs::read_to_string(sidecar_workspace.join("voice/same-key.mime")).unwrap(),
+            "audio/wav",
+            "the colliding second entry must not overwrite the first clip's MIME sidecar"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }

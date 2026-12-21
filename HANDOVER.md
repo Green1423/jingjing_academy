@@ -4178,3 +4178,11 @@ audio/
 - `get_session_telemetry`对notebook_id/session_id先validate再查询；`synthesize_speech`通过`validated_speech_notebook_id` trim后空→None，非空验证笔记本ID再传`SpeechService`，保留原可选语义。无Tauri状态mock调用命令；验证helper与编译。
 - 验证：`cargo test --manifest-path src-tauri/Cargo.toml --lib --locked storage_id_validation_tests` **2 passed**（样本真实文档注入非法卡片/笔记/舞台文件/教务处会话/嵌套会话卡片；speech id合法、空白与路径字符）。新增`tests/auditBeta38StorageIds.test.mts`2项静态回归；`pnpm test` **182/182**。未做GUI恶意payload实测，未重打包。
 - 同Item6剩余未修：SpeechConfig.local_api_key 仍明文入speech_config.json，Android `.secrets.json` fallback仍明文；审计Item7 ZIP同名条目静默覆盖仍待处理。Pad仍离线，goal active。
+
+---
+
+## 144. AUDIT_2_1_0_BETA38.md 跟进：ZIP 同名/扁平化/大小写/MIME sidecar 目标冲突拒绝静默覆盖（开发中，未重打包）
+
+- 审计Item7：extract_bundle_files_from直接File::create，附件可达同目标，audio/files扁平化到voice/<file_name>后不同子目录同名也会覆盖；未攻击时正常多条目导出仍照常。
+- 修改`src-tauri/src/lib.rs::extract_bundle_files_from`：引入`claimed_destinations: HashSet<String>`，key为相对workspace路径（去前缀、/统一、lowercase，Windows/macOS大小写不敏感和跨平台兼容）。每条非目录附件/voice先算最终destination和可选有效MIME sidecar；插入destination冲突立即Err「重复或冲突的文件目标」，sidecar冲突Err「冲突的配音 MIME 元数据目标」，都在File::create之前检查，因此不覆盖第一条内容；冲突时此前已写出的新文件由store_imported_notebook_with失败分支delete_notebook整体回滚。检查覆盖顶/nested同目标（如docs/note.txt与docs/./note.txt）、audio/files/a/x.wav与b/x.wav、附件voice/x.wav与audio/files/x.wav、仅大小写不同路径、异扩展但同stem导致同一mime sidecar。保留无压缩包/条目/总量业务上限。
+- 验证：`notebook_transfer_tests`新增3项，全套**9 passed**；host lib全套`cargo test --manifest-path src-tauri/Cargo.toml --lib --locked` **15 passed**（含storage_id验证），无warning。测试直接检查第一条bytes未被覆盖、冲突返回Err、sidecar保留第一条MIME。未启动Windows dev GUI实际导入恶意ZIP，未重打包APK。审计其余大量项与真机/桌面最终验证仍未完成，goal active。

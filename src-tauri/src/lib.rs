@@ -1874,6 +1874,19 @@ fn extract_bundle_files_from<R: std::io::Read + std::io::Seek>(
             (mime.starts_with("audio/") && mime.len() <= 128).then_some((file, mime))
         }).collect())
         .unwrap_or_default();
+    // Archive paths are attacker-controlled. Detect duplicate/case-colliding
+    // attachment paths, flattened voice names and MIME sidecars BEFORE creating
+    // each output; never let a later entry silently replace an earlier clip or
+    // attachment. Case-insensitive keys also protect Windows/macOS imports of
+    // bundles that were produced on a case-sensitive filesystem.
+    let mut claimed_destinations = std::collections::HashSet::<String>::new();
+    let destination_key = |path: &std::path::Path| {
+        path.strip_prefix(workspace)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .replace('\\', "/")
+            .to_lowercase()
+    };
     for index in 0..archive.len() {
         let mut entry = archive
             .by_index(index)
@@ -1900,6 +1913,37 @@ fn extract_bundle_files_from<R: std::io::Read + std::io::Seek>(
         } else {
             workspace.join(relative)
         };
+        let sidecar = if voice {
+            audio_mimes.get(&entry_name).and_then(|mime| {
+                let key = destination.file_stem().and_then(|stem| stem.to_str())?;
+                if key.is_empty() || key.len() > 128
+                    || !key.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+                {
+                    return None;
+                }
+                Some((
+                    workspace.join("voice").join(format!("{key}.mime")),
+                    mime.clone(),
+                ))
+            })
+        } else {
+            None
+        };
+        let path_key = destination_key(&destination);
+        if !claimed_destinations.insert(path_key) {
+            return Err(format!(
+                "笔记本 ZIP 含有重复或冲突的文件目标：{entry_name} -> {}",
+                destination.display()
+            ));
+        }
+        if let Some((sidecar_path, _)) = &sidecar {
+            if !claimed_destinations.insert(destination_key(sidecar_path)) {
+                return Err(format!(
+                    "笔记本 ZIP 含有冲突的配音 MIME 元数据目标：{entry_name} -> {}",
+                    sidecar_path.display()
+                ));
+            }
+        }
         if let Some(parent) = destination.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
@@ -1912,22 +1956,13 @@ fn extract_bundle_files_from<R: std::io::Read + std::io::Seek>(
                 .map_err(|e| format!("流式解压 {entry_name} 失败：{e}"))?;
             output.flush().map_err(|e| format!("落盘 {} 失败：{e}", destination.display()))?;
         }
-        if voice {
-            if let Some(mime) = audio_mimes.get(&entry_name) {
-                if let Some(key) = destination.file_stem().and_then(|stem| stem.to_str()) {
-                    if !key.is_empty() && key.len() <= 128
-                        && key.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
-                    {
-                        let sidecar = workspace.join("voice").join(format!("{key}.mime"));
-                        let tmp = sidecar.with_extension(format!("mime.tmp-{}", uuid::Uuid::new_v4()));
-                        if let Err(error) = std::fs::write(&tmp, mime.as_bytes())
-                            .and_then(|_| std::fs::rename(&tmp, &sidecar))
-                        {
-                            let _ = std::fs::remove_file(&tmp);
-                            return Err(format!("写入配音 MIME 元数据失败：{error}"));
-                        }
-                    }
-                }
+        if let Some((sidecar_path, mime)) = sidecar {
+            let tmp = sidecar_path.with_extension(format!("mime.tmp-{}", uuid::Uuid::new_v4()));
+            if let Err(error) = std::fs::write(&tmp, mime.as_bytes())
+                .and_then(|_| std::fs::rename(&tmp, &sidecar_path))
+            {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(format!("写入配音 MIME 元数据失败：{error}"));
             }
         }
     }
