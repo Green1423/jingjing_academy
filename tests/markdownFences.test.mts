@@ -142,3 +142,29 @@ test('standalone quoted block placeholders stay top-level instead of becoming bl
   const mathMarkdown = fs.readFileSync(new URL('../src/components/MathMarkdown.tsx', import.meta.url), 'utf8');
   assert.match(mathMarkdown, /return quote \? \{ html: rendered, standalone: true \} : rendered;/);
 });
+
+test('four-space list-indented fences are recognized and their container indentation is removed', () => {
+  const blocks: Array<{ info: string; body: string; closed: boolean; startLine: number }> = [];
+  const source = ['- task', '', '    ```mermaid', '    flowchart LR', '      A-->B', '    ```', '', 'after'].join('\n');
+  const output = transformFencedBlocks(source, (block) => {
+    blocks.push(block);
+    return 'BLOCK';
+  });
+  assert.equal(blocks.length, 1);
+  assert.equal(blocks[0].info, 'mermaid');
+  assert.equal(blocks[0].closed, true);
+  assert.equal(blocks[0].startLine, 2);
+  assert.equal(blocks[0].body, 'flowchart LR\n  A-->B');
+  assert.equal(output, '- task\n\nBLOCK\n\nafter');
+
+  let topLevelIndentedCallbacks = 0;
+  const indentedCode = ['    ```mermaid', '    flowchart LR', '    A-->B', '    ```'].join('\n');
+  assert.equal(
+    transformFencedBlocks(indentedCode, () => {
+      topLevelIndentedCallbacks += 1;
+      return '';
+    }),
+    indentedCode,
+  );
+  assert.equal(topLevelIndentedCallbacks, 0);
+});

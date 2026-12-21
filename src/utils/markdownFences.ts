@@ -62,6 +62,12 @@ export type FenceRenderResult = string | { html: string; standalone?: boolean };
 
 const FENCE_OPEN = /^((?: {0,3}> ?)*)( {0,3})(`{3,}|~{3,})(.*)$/;
 
+function listContentIndentAfter(line: string): number | null {
+  const unquoted = line.replace(/^(?: {0,3}> ?)+/, '');
+  const marker = unquoted.match(/^( *)(?:[-+*]|\d{1,9}[.)])([ \t]+)(?=\S)/);
+  return marker ? marker[0].length : null;
+}
+
 /**
  * CommonMark-style line state machine for backtick and tilde fences. Closing
  * markers must be on their own line with at least the opening length; nested
@@ -79,24 +85,55 @@ export function transformFencedBlocks(
     body: string[];
     startLine: number;
     quote: string;
+    indent: string;
     closing: RegExp;
   } | null = null;
   const out: string[] = [];
   const lines = normalized.split('\n');
+  let listContentIndent: number | null = null;
   for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
     const line = lines[lineIndex];
     if (!fence) {
+      const quoteMatch = line.match(/^(?: {0,3}> ?)+/);
+      const quotePrefix = quoteMatch?.[0] ?? '';
+      const afterQuote = line.slice(quotePrefix.length);
+      const leading = afterQuote.match(/^ */)?.[0].length ?? 0;
+      const nextListContentIndent = listContentIndentAfter(line);
+      if (nextListContentIndent !== null) {
+        listContentIndent = nextListContentIndent;
+      } else if (afterQuote.trim() && listContentIndent !== null && leading < listContentIndent) {
+        listContentIndent = null;
+      }
       const match = line.match(FENCE_OPEN);
+      let opening: { marker: string; info: string; quote: string; indent: string } | null = null;
       if (match && !(match[3][0] === '`' && match[4].includes('`'))) {
-        const char = match[3][0] as '`' | '~';
-        const length = match[3].length;
+        opening = { marker: match[3], info: match[4], quote: match[1], indent: match[2] };
+      } else if (
+        listContentIndent !== null &&
+        leading >= listContentIndent &&
+        leading - listContentIndent <= 3
+      ) {
+        const candidate = afterQuote.slice(leading).match(/^(`{3,}|~{3,})(.*)$/);
+        if (candidate && !(candidate[1][0] === '`' && candidate[2].includes('`'))) {
+          opening = {
+            marker: candidate[1],
+            info: candidate[2],
+            quote: quotePrefix,
+            indent: ' '.repeat(leading),
+          };
+        }
+      }
+      if (opening) {
+        const char = opening.marker[0] as '`' | '~';
+        const length = opening.marker.length;
         fence = {
           char,
           length,
-          info: match[4].trim(),
+          info: opening.info.trim(),
           body: [],
           startLine: lineIndex,
-          quote: match[1],
+          quote: opening.quote,
+          indent: opening.indent,
           closing: new RegExp(`^ {0,3}${char === '`' ? '`' : '~'}{${length},}\\s*$`),
         };
         continue;
@@ -105,7 +142,10 @@ export function transformFencedBlocks(
       continue;
     }
     const quote = fence.quote;
-    const bodyLine = quote && line.startsWith(quote) ? line.slice(quote.length) : line;
+    const unquotedLine = quote && line.startsWith(quote) ? line.slice(quote.length) : line;
+    let strip = 0;
+    while (strip < fence.indent.length && unquotedLine[strip] === ' ') strip += 1;
+    const bodyLine = unquotedLine.slice(strip);
     if (fence.closing.test(bodyLine)) {
       const rendered = renderBlock({
         info: fence.info,

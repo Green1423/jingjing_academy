@@ -4278,3 +4278,13 @@ audio/
 - `MathMarkdown.tsx`回调改收整个block：仍然处理未闭合diagram/mathboard→pending、diagram placeholder、mathboard placeholder、普通代码pre；所有结果先pushBlock，随后`return quote ? {html:rendered,standalone:true} : rendered;`。quoted fence前文/后文仍各自是原引用块，中间placeholder成为顶层div/pre/blockquote-free HTML，再按present per-source前缀token恢复，不再产生被包裹token或空壳blockquote。
 - 回归：tests/markdownFences.test.mts新增standalone top-level测试：输入`> before\n> ```chart\n> {"type":"bar"}\n> ```\n> after`，确认block.quote='> '、startLine=1，输出`> before\n\nTOKEN-1\n\n> after`且不含`> TOKEN`；另静态确认MathMarkdown返回standalone对象。`pnpm exec tsc --noEmit`0、`pnpm test` **198/198**。Vite HMR已应用，CUA查看Windows dev窗口回到hub无ErrorOverlay；本轮没有真实构造MathMarkdown聊天气泡做引用图视觉验证，不把HMR当作引用图GUI验收。
 - 仍未修：4空格列表容器内围栏识别、MathMarkdown流式处于段落/列表/引用内部的全量innerHTML重建（审计Item12后半），以及真实Pad/Linux/桌面交付；未重打包，goal active。
+
+---
+
+## 154. AUDIT_2_1_0_BETA38.md Item13 / BETA2 Item17（部分）：列表容器内4空格缩进的围栏识别与缩进剥离
+
+- 原FENCE_OPEN只允许开围栏前0..3空格；列表项内容区常见的4空格/有序列表内容列缩进无法识别，导致其内mermaid/chart/mathboard被当普通文本、pending检测也漏掉。
+- `markdownFences.ts` transformFencedBlocks新增listContentIndent状态：在非fence行通过listContentIndentAfter识别（去引用前缀后）`^( *)([-+*]|digits[.)])([ \t]+)(?=\S)`，取整段前缀的字符长度作为内容列（- item→2，10. item→4等）；若当前非空行leading小于该内容列则退出列表上下文；空行不清。仅当leading>=contentIndent且差≤3时尝试把剩余行解析为三连以上backtick/tilde开围栏并保留info。普通顶层≤3空格路径不变；顶层4空格缩进代码块因无列表上下文不被误判。Fence state新增indent（引用外的前导空格）；正文/关闭扫描对unquotedLine剥离开围栏缩进最多indent.length个空格（不足则剥到非空格），保留相对缩进；已闭合引用的standalone等既有逻辑保持。
+- 回归`tests/markdownFences.test.mts`新增1项：`- task\n\n    ```mermaid\n    flowchart LR\n      A-->B\n    ````识别 info=mermaid closed startLine2 body=`flowchart LR\n  A-->B`且output占位；顶层4空格` ```mermaid`不触发回调、文本原样。全套tsc0、`pnpm test` **199/199**。
+- Windows dev+CUA真实（windowId20124856）：在dev笔记先写`# 列表缩进围栏`、`- 列表项`、空行、4空格缩进未闭合mermaid/flowchart TD/A --> B；2s截图/树显示列表保持且status「正在生成流程图…」；改成4空格闭合后3.5s截图真实Mermaid出现A→B两节点及箭头、pending消失、无渲染失败。证据`.tmp/r52-list-indented-fence-pending.webp`、`.tmp/r52-list-indented-fence-rendered.webp`。真实GUI用MarkdownNotePreview（其findUnclosed已用新transform）；MathMarkdown内已闭合列表围栏仅逻辑transform测试，未构造模型气泡视觉验收。
+- 未宣称嵌套/混合无序有序列表、tab或引用+列表全部CommonMark精确兼容；MathMarkdown流式段落内部全量innerHTML重建、其他性能/事务/安全项仍未修；无重打包，goal active。
