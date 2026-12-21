@@ -368,7 +368,7 @@ impl AcademyRuntime {
             {
                 new_msgs.push(retry_continuation_reminder());
             }
-            self.append_session_jsonl("user/retry", &serde_json::json!({ "retry": true }));
+            self.append_session_jsonl("user/retry", &serde_json::json!({ "retry": true })).await;
         } else if retry_requested {
             // Cold-restart compatibility (no live pending marker): remove only the
             // terminal warning placeholder, then reconstruct from explicit context.
@@ -408,9 +408,9 @@ impl AcademyRuntime {
             {
                 new_msgs.push(user_msg);
             }
-            self.append_session_jsonl("user/retry", &serde_json::json!({ "retry": true }));
+            self.append_session_jsonl("user/retry", &serde_json::json!({ "retry": true })).await;
         } else {
-            self.append_session_jsonl("user/message", &serde_json::json!({ "text": user_prompt }));
+            self.append_session_jsonl("user/message", &serde_json::json!({ "text": user_prompt })).await;
             new_msgs.push(user_msg);
         }
         let my_epoch = self.history_epoch.load(Ordering::SeqCst);
@@ -674,7 +674,7 @@ impl AcademyRuntime {
                         .write()
                         .await
                         .insert(turn_key.clone(), session_state.clone());
-                    self.store_session_state(&turn_key, &session_state);
+                    self.store_session_state(&turn_key, &session_state).await;
                     self.clear_turn_cancel(&turn_key, run_id).await;
                     let _ = tx
                         .send(RuntimeEvent::TurnFinished {
@@ -804,7 +804,7 @@ impl AcademyRuntime {
                     .write()
                     .await
                     .insert(turn_key.clone(), session_state.clone());
-                self.store_session_state(&turn_key, &session_state);
+                self.store_session_state(&turn_key, &session_state).await;
                 self.clear_turn_cancel(&turn_key, run_id).await;
                 let _ = tx
                     .send(RuntimeEvent::TurnFinished {
@@ -859,7 +859,7 @@ impl AcademyRuntime {
             self.append_session_jsonl(
                 "assistant/message",
                 &serde_json::to_value(&assistant_msg).unwrap_or_default(),
-            );
+            ).await;
             local_history.push(assistant_msg.clone());
             if self.history_epoch.load(Ordering::SeqCst) == my_epoch {
                 self.history.write().await.push(assistant_msg);
@@ -1383,7 +1383,7 @@ impl AcademyRuntime {
             .write()
             .await
             .insert(turn_key.clone(), session_state.clone());
-        self.store_session_state(&turn_key, &session_state);
+        self.store_session_state(&turn_key, &session_state).await;
         if self.history_epoch.load(Ordering::SeqCst) == my_epoch {
             *self.history.write().await = local_history.clone();
             *self.focus.write().await = turn_focus.read().await.clone();

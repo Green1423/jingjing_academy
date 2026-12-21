@@ -634,7 +634,7 @@ impl AcademyRuntime {
             .write()
             .await
             .insert(child_key.clone(), parent_state.clone());
-        self.store_session_state(&child_key, &parent_state);
+        self.store_session_state(&child_key, &parent_state).await;
         Ok(())
     }
 

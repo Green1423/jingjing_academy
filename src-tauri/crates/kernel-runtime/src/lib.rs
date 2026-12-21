@@ -403,21 +403,45 @@ impl AcademyRuntime {
 }
 
 impl AcademyRuntime {
-    fn append_session_jsonl(&self, kind: &str, payload: &serde_json::Value) {
+    async fn append_session_jsonl(&self, kind: &str, payload: &serde_json::Value) {
         let entry = serde_json::json!({
             "ts": Utc::now().to_rfc3339(),
             "kind": kind,
             "data": payload
         });
-        if let Ok(mut f) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.session_log_path)
-        {
-            use std::io::Write;
-            let _ = writeln!(f, "{entry}");
-        }
+        let path = self.session_log_path.clone();
+        let line = entry.to_string();
+        let _ = tokio::task::spawn_blocking(move || {
+            if let Err(error) = append_session_transcript_line(
+                &path,
+                &line,
+                SESSION_TRANSCRIPT_MAX_BYTES,
+            ) {
+                eprintln!("[session-transcript] 追加会话日志失败：{error}");
+            }
+        })
+        .await;
     }
+}
+
+const SESSION_TRANSCRIPT_MAX_BYTES: u64 = 5 * 1024 * 1024;
+
+fn append_session_transcript_line(
+    path: &std::path::Path,
+    line: &str,
+    max_bytes: u64,
+) -> std::io::Result<()> {
+    use std::io::Write;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    if std::fs::metadata(path).is_ok_and(|meta| meta.len() >= max_bytes) {
+        let backup = path.with_extension("jsonl.1");
+        let _ = std::fs::remove_file(&backup);
+        let _ = std::fs::rename(path, &backup);
+    }
+    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
+    writeln!(file, "{line}")
 }
 
 #[cfg(test)]
@@ -530,6 +554,22 @@ mod tests {
         rt.set_document(doc).await.unwrap(); // same view again -> no bump
         assert_eq!(rt.history_epoch.load(Ordering::SeqCst), e2);
 
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[test]
+    fn session_transcript_rotates_before_unbounded_growth() {
+        let tmp = std::env::temp_dir().join(format!("jj_transcript_rotate_{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let path = tmp.join("session.jsonl");
+        append_session_transcript_line(&path, "aaaa", 10).unwrap();
+        append_session_transcript_line(&path, "bbbbbbbbbb", 10).unwrap();
+        append_session_transcript_line(&path, "cccc", 10).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "cccc\n");
+        let backup = path.with_extension("jsonl.1");
+        let archived = std::fs::read_to_string(&backup).unwrap();
+        assert!(archived.contains("aaaa\n") && archived.contains("bbbbbbbbbb\n"));
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("aaaa"));
         let _ = std::fs::remove_dir_all(tmp);
     }
 }

@@ -306,7 +306,7 @@ impl AcademyRuntime {
                 }
             };
             if let Some(st) = snapshot {
-                self.store_session_state(&turn_key, &st);
+                self.store_session_state(&turn_key, &st).await;
             }
             return Ok(CompactionReport {
                 shadowed_messages: 0,
@@ -352,7 +352,7 @@ impl AcademyRuntime {
             let remaining = commit_compaction(st, &hist, end_idx, &summary_text)?.len();
             (remaining, st.clone())
         };
-        self.store_session_state(&turn_key, &state_snapshot);
+        self.store_session_state(&turn_key, &state_snapshot).await;
 
         self.append_session_jsonl(
             "compaction/summary",
@@ -362,7 +362,7 @@ impl AcademyRuntime {
                 "remaining": remaining,
                 "summary": summary_text
             }),
-        );
+        ).await;
 
         Ok(CompactionReport {
             shadowed_messages: shadowed_count,

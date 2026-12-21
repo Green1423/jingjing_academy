@@ -122,7 +122,7 @@ impl AcademyRuntime {
                         st.teaching_mode = resulting_mode;
                         st.clone()
                     };
-                    self.store_session_state(&turn_key, &state_snapshot);
+                    self.store_session_state(&turn_key, &state_snapshot).await;
                     *self.history.write().await = resulting_history.clone();
                     *self.focus.write().await = resulting_focus.clone();
                     self.session_telemetry.write().await.insert(turn_key.clone(), resulting_telemetry.clone());

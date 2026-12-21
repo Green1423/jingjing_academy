@@ -200,8 +200,15 @@ pub(crate) fn clear_session_state_files(dir: &Path) {
 impl AcademyRuntime {
     /// Persist a snapshot. Callers must clone the state and drop the
     /// `session_states` guard before calling: no filesystem I/O under the lock.
-    pub(crate) fn store_session_state(&self, turn_key: &str, state: &SessionConversationState) {
-        let _ = write_session_state(&self.session_state_dir, turn_key, state);
+    pub(crate) async fn store_session_state(&self, turn_key: &str, state: &SessionConversationState) {
+        let dir = self.session_state_dir.clone();
+        let key = turn_key.to_string();
+        let state = state.clone();
+        match tokio::task::spawn_blocking(move || write_session_state(&dir, &key, &state)).await {
+            Ok(Ok(_)) => {}
+            Ok(Err(error)) => eprintln!("[session-state] 保存会话状态失败：{error}"),
+            Err(error) => eprintln!("[session-state] 保存会话状态任务异常：{error}"),
+        }
     }
 
     pub(crate) fn load_stored_session_state(
@@ -426,7 +433,7 @@ mod tests {
         let key = session_turn_key(&doc.id, Some("sess-1"));
         let state = rich_state(TeachingMode::CanvasStep);
         rt.session_states.write().await.insert(key.clone(), state.clone());
-        rt.store_session_state(&key, &state);
+        rt.store_session_state(&key, &state).await;
         drop(rt);
 
         let (reloaded, _) = make_runtime(&tmp);
@@ -487,10 +494,10 @@ mod tests {
             states.insert(key.clone(), state.clone());
             states.insert(other_key.clone(), state.clone());
         }
-        rt.store_session_state(&key, &state);
-        rt.store_session_state(&other_key, &state);
-        rt.store_session_state(&concierge_key, &state);
-        rt.store_session_state(&long_key, &state);
+        rt.store_session_state(&key, &state).await;
+        rt.store_session_state(&other_key, &state).await;
+        rt.store_session_state(&concierge_key, &state).await;
+        rt.store_session_state(&long_key, &state).await;
 
         // set_document view switching must keep the live session-state cache.
         let another = rt.vault.create_notebook("另一个").unwrap();

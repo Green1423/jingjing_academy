@@ -4497,3 +4497,14 @@ audio/
 - tests/appShellStreamingSubscription.test.mts第四项锁定以上无整doc selector/关键调用；`pnpm tsc --noEmit`0；`pnpm test` **224/224**。
 - Windows dev存活并HMR更新；真实CUA从Hub invoke PUA-Markdown-Regression，最新dev实际显示Markdown源码编辑器（列表缩进围栏+Mermaid源码）、大纲、已自动保存，无ErrorOverlay/运行错误。未在本次CUA对Slide/Mindmap/导出控件做真实操作，未profiler测。
 - 剩余：CanvasWorkspace、ExamBankView、ExamStageView、FlashcardStageView、NotebookHubView等仍整doc selector；未重打包。
+
+---
+
+## 175. AUDIT_2_1_0_BETA38.md 性能Item5（session-state/transcript子项）：写盘移出Tokio、JSONL有界轮转
+
+- 审计原状：`store_session_state`在Tokio async线程直接write_session_state（create_dir_all/temp write/fsync/rename），每回合/压缩/预取/fork落盘可能阻塞runtime；`append_session_jsonl`直接std::fs::OpenOptions/writeln在async线程同步写`<app_data>/sessions/sess-*.jsonl`，日志永不清理。
+- session_state_store.rs `store_session_state`签名改`async fn`：clone dir/turn_key/state，`tokio::task::spawn_blocking(move || write_session_state(&dir,&key,&state)).await`；Ok(Ok(_))保持成功；同步写错误/JoinError只eprintln诊断，不改变原来best-effort不panic行为，也不持任何session_states锁。所有生产调用compaction 2、sessions fork1、turn 3、prefetch1加.await；session_state_store tests调用补await。原write_session_state纯函数原子写/fsync/0600等逻辑未改。
+- lib.rs `append_session_jsonl`改async：entry仍含ts/kind/data，to_string后clone session_log_path，spawn_blocking中调用新`append_session_transcript_line(path,line,max_bytes)->io::Result`；不阻塞async线程，不持锁。4个调用点（turn retry/user message/assistant message、compaction summary）await。
+- 日志有界：定义`SESSION_TRANSCRIPT_MAX_BYTES=5*1024*1024`。追加前metadata.len>=阈值时，删既有backup（path.with_extension("jsonl.1")）、rename当前到backup，再以create+append打开当前写新行。只保留当前+一份backup，失败的rename不会删当前；目录create_all及追加错误由eprintln诊断。仍是诊断日志非防篡改审计系统。
+- 新真实测试`session_transcript_rotates_before_unbounded_growth`：阈值10，写aaaa→bbbbbbbbbb（跨过阈值但下一写才转）→cccc后当前仅cccc\n，backup包含旧两行且不含新行，临时目录清理。cargo +stable... test --release -p kernel-runtime --lib --locked session_transcript_rotates =>1 passed；再跑session_state_store::tests => **7 passed/0 failed**（含cold restore、clear/delete、fork）；两次无warning。
+- 边界：load_session_state/load_stored_session_state/delete/clear文件枚举等仍可同步访问磁盘，未宣称所有Tokio同步I/O清零；vault.list_notebooks/session-state其它、导入双解析、set_document锁未改；未真实长会话I/O压测或重打包。
