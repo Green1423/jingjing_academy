@@ -8,6 +8,7 @@ import { TelemetryBar } from '@/components/TelemetryBar';
 import { SessionView } from '@/components/SessionView';
 import { AppContextMenu } from '@/components/AppContextMenu';
 import { RetryBanner } from '@/components/RetryBanner';
+import { ConfirmActionHost } from '@/components/ConfirmActionHost';
 import { usePresence } from '@/utils/motion';
 import { isMainlineWithBranches } from '@/utils/mainlineHall';
 
@@ -201,6 +202,7 @@ export const App: React.FC = () => {
         )}
       </div>
 
+      <ConfirmActionHost />
     </div>
   );
 };

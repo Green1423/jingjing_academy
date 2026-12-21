@@ -42,6 +42,7 @@ import {
 import { InlineMath } from '@/components/MathMarkdown';
 import { FlowchartInsertPopover } from '@/components/diagram/FlowchartInsertPopover';
 import { ChartBuilderModal } from '@/components/diagram/ChartBuilderModal';
+import { confirmAction } from '@/utils/confirmAction';
 import {
   buildFlowchartBlock,
   buildFlowchartNodeStatement,
@@ -715,7 +716,16 @@ export const NoteEditorView: React.FC = () => {
       showToast(MAINLINE_THREE_TIER_LOCK_MESSAGE);
       return;
     }
-    if (!window.confirm(`删除「${fileNameDraft || activeNote.fileName}」？此操作不可撤销。`)) return;
+    const accepted = await confirmAction({
+      title: `删除「${fileNameDraft || activeNote.fileName}」？`,
+      description: '此操作不可撤销。',
+      confirmLabel: '删除笔记',
+    });
+    if (!accepted) return;
+    if (mainlineLocked) {
+      showToast(MAINLINE_THREE_TIER_LOCK_MESSAGE);
+      return;
+    }
     if (timerRef.current !== null) {
       window.clearTimeout(timerRef.current);
       timerRef.current = null;

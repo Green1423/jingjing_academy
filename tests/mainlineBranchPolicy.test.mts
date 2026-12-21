@@ -43,7 +43,7 @@ test('startup, store, editor, auto-advance and Rust dispatch enforce the same ma
   assert.ok((steps.match(/mainlineHasThreeTierBranches\(/g) ?? []).length >= 3, 'enter + both auto modes guarded');
   const notes = fs.readFileSync(new URL('src/components/NoteEditorView.tsx', root), 'utf8');
   assert.ok((notes.match(/readOnly=\{mainlineLocked\}/g) ?? []).length >= 2, 'note body and name are read-only');
-  assert.match(notes, /if \(mainlineLocked\)[\s\S]{0,100}window\.confirm/);
+  assert.match(notes, /if \(mainlineLocked\)[\s\S]{0,280}confirmAction/);
   assert.match(notes, /disabled=\{mainlineLocked\}/);
   assert.ok((steps.match(/mainlineHasThreeTierBranches\(/g) ?? []).length >= 5, 'move/delete also reject before optimistic UI updates');
   const math = fs.readFileSync(new URL('src/store/actions/mathboardActions.ts', root), 'utf8');

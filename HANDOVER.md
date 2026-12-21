@@ -4359,3 +4359,14 @@ audio/
 - 新测试tests/approvalCardUx.test.mts2项：拒绝border-white/10并要求语义outline；断言tick/interval1000/cleanup/derived ceil/aria及文字。`pnpm exec tsc --noEmit`0，`pnpm test` **212/212**。
 - Windows dev CUA（本会话已读skill并确认sessionLocked=false、systemInput=false，使用窗口级无障碍/点击）：win54=7807446在Hub，读取tree见Composer `添加图片或文件`与`开始语音输入`；performAction ExpandCollapse.Expand打开菜单；取新截图见菜单项坐标，window.click([750,938])“添加图片/相册”；随后getAccessibilityTree确认真实原生“打开”对话框（Window “打开”、文件名Edit、打开按钮，主Window disabled）；invoke取消后主界面恢复，无disabled/打开窗口。后续编辑审批卡HMR后重新取树仍见进度/添加图片/语音输入且两窗口正常无ErrorOverlay。该证据验证上轮同步input.click在Windows下保持手势可打开picker；未选文件上传来验证格式/权限，不代表Android WebView真机通过。
 - 未构造真实pendingApproval做倒计时视觉/超时链路实测；window.confirm替换、safe-area等仍未做。未重打包，goal active。
+
+---
+
+## 162. AUDIT_2_1_0_BETA38.md 功能Item4（部分）：去原生window.confirm，改应用根级Promise确认对话框
+
+- 审计涉及NoteEditorView.onDelete和Step右键菜单。新增src/utils/confirmAction.ts：ConfirmActionOptions/Required{title,description,confirmLabel,cancelLabel}，module pending{id,options}/pendingResolve/listeners；confirmAction返回Promise<boolean>，若旧pending先resolve(false)，设新id/options emit；resolveConfirmAction(id,accepted)仅匹配当前id才清空并resolve，防旧按钮/竞态误关。subscribe返回退订，getPending供useSyncExternalStore。
+- 新增src/components/ConfirmActionHost.tsx（React.FC）在App.tsx根级常驻：useSyncExternalStore订阅；pending为空return null；否则Radix Dialog.Root open onOpenChange(false)取消，Overlay scrim/55 z90，Content z91焦点陷进 role dialog标题/描述，语义surface/outline token，按钮confirm-action-cancel/confirm-action-accept，取消/确定分别resolve当前id；Esc显式preventDefault后resolve false避免受控open不关闭。无window.confirm阻塞，不依赖右键菜单卸载后的本地state。
+- NoteEditorView.tsx onDelete：mainlineLocked检查后await confirmAction({title:`删除「${fileNameDraft||activeNote.fileName}」？`,description:'此操作不可撤销。',confirmLabel:'删除笔记'})；false直接return；await后再次mainlineLocked（异步期间权限可变化）；确认后保留清timer/pending ref/deleteSessionNote。工具栏onClick仍void onDelete。
+- AdditionalMenuItems.tsx导入confirmAction。StepMenuItems危险项onClick先onClose，再void confirmAction(title:`删除 Step N「summary」？`,description:'只删除这个讲解快照…重排编号',confirmLabel:'删除这个 Step').then(accepted=>{if(accepted)deleteStep(target.stepIndex)})。即使context menu已卸载，全局host仍拥有Promise和resolve，只有确认才调用deleteStep。
+- 测试新增tests/confirmAction.test.mts2项：真实调用confirmAction验证确认true/取消false/旧id无效/新请求取代旧请求旧false/监听通知；静态断言两处无window.confirm且用confirmAction，App挂Host。更新mainlineBranchPolicy旧断言为mainlineLocked→confirmAction。`pnpm exec tsc --noEmit`0，`pnpm test` **214/214**。
+- Windows dev CUA：初次打开Notes遇到旧Vite HMR缓存Failed to fetch dynamically imported module（watcher因编辑临时文件EBUSY退出），点错误边界重新加载时Vite已退导致localhost refused；后台重启pnpm tauri dev新窗口27268798，重新读取Hub树找到PUA-Markdown-Regression并Invoke打开成功，无错误边界；读树定位Button“删除当前笔记”并invoke，确认真实Radix Window/标题“删除「PUA-Markdown-Regression.md」？”、描述“此操作不可撤销。”、取消/删除笔记按钮；没有点确认，invoke取消后回到笔记（已自动保存、保存按钮、删除当前笔记仍在），证明非原生阻塞且取消不删。未测试确认删除（保护dev数据）、未直接走Step右键弹窗，未Android真机。safe-area等仍部分未修，goal active。

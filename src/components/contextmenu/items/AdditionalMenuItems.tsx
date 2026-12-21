@@ -26,6 +26,7 @@ import type {
   StepTarget,
   CanvasEdgeTarget,
 } from '../types';
+import { confirmAction } from '@/utils/confirmAction';
 
 interface MenuProps {
   onClose: () => void;
@@ -161,10 +162,14 @@ export function StepMenuItems({
         icon={<Trash2 className="w-3.5 h-3.5 shrink-0" />}
         tone="danger"
         onClick={() => {
-          if (window.confirm(`删除 Step ${target.stepIndex}「${target.summary}」？\n只删除这个讲解快照，不会删除聊天消息、节点或笔记；剩余 Step 将重排编号。`)) {
-            deleteStep(target.stepIndex);
-          }
           onClose();
+          void confirmAction({
+            title: `删除 Step ${target.stepIndex}「${target.summary}」？`,
+            description: '只删除这个讲解快照，不会删除聊天消息、节点或笔记；剩余 Step 将重排编号。',
+            confirmLabel: '删除这个 Step',
+          }).then((accepted) => {
+            if (accepted) deleteStep(target.stepIndex);
+          });
         }}
       >
         删除这个 Step…
