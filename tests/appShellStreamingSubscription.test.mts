@@ -91,3 +91,15 @@ test('NoteEditorModal subscribes to the cards array rather than the whole stream
   // Card edits still use the latest functional store update, not the subscription.
   assert.match(source, /mutateDocument\(\(d\) => \(\{/);
 });
+
+test('SettingsView and AppearanceTab receive only paper theme/pattern primitives, not the streaming doc', () => {
+  const settings = fs.readFileSync(new URL('../src/components/SettingsView.tsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(settings, /\bdoc:\s*s\.doc\b/);
+  assert.match(settings, /docPaperTheme:\s*s\.doc\.paperTheme,\s*docPaperPattern:\s*s\.doc\.paperPattern/);
+  assert.match(settings, /<AppearanceTab[\s\S]{0,260}?paperTheme=\{docPaperTheme\}\s+paperPattern=\{docPaperPattern\}/);
+  const appearance = fs.readFileSync(new URL('../src/components/settings/AppearanceTab.tsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(appearance, /\bdoc\b/);
+  assert.match(appearance, /paperTheme: PaperTheme;\s+paperPattern: PaperPattern;/);
+  assert.match(appearance, /setPaperBackground\(pt, paperPattern\)/);
+  assert.match(appearance, /setPaperBackground\(paperTheme, p\.id\)/);
+});

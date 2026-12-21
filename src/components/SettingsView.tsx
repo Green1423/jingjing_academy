@@ -35,7 +35,8 @@ export const SettingsView: React.FC = () => {
     setTheme,
     motionPreference,
     setMotionPreference,
-    doc,
+    docPaperTheme,
+    docPaperPattern,
     setPaperBackground,
     vaultPath,
     skills,
@@ -45,7 +46,7 @@ export const SettingsView: React.FC = () => {
     clearSpeechCacheNow,
     speakText,
     showToast, } = useAcademyStore(
-    useShallow((s) => ({ settingsOpen: s.settingsOpen, setSettingsOpen: s.setSettingsOpen, auth: s.auth, customProviders: s.customProviders, refreshAuth: s.refreshAuth, saveCustomProvider: s.saveCustomProvider, removeCustomProvider: s.removeCustomProvider, config: s.config, models: s.models, modelsRefreshing: s.modelsRefreshing, refreshModels: s.refreshModels, updateConfigPartial: s.updateConfigPartial, setModelAndEffort: s.setModelAndEffort, uiMode: s.uiMode, seedColor: s.seedColor, setTheme: s.setTheme, motionPreference: s.motionPreference, setMotionPreference: s.setMotionPreference, doc: s.doc, setPaperBackground: s.setPaperBackground, vaultPath: s.vaultPath, skills: s.skills, speechConfig: s.speechConfig, speechCacheStats: s.speechCacheStats, updateSpeechConfigPartial: s.updateSpeechConfigPartial, clearSpeechCacheNow: s.clearSpeechCacheNow, speakText: s.speakText, showToast: s.showToast })),
+    useShallow((s) => ({ settingsOpen: s.settingsOpen, setSettingsOpen: s.setSettingsOpen, auth: s.auth, customProviders: s.customProviders, refreshAuth: s.refreshAuth, saveCustomProvider: s.saveCustomProvider, removeCustomProvider: s.removeCustomProvider, config: s.config, models: s.models, modelsRefreshing: s.modelsRefreshing, refreshModels: s.refreshModels, updateConfigPartial: s.updateConfigPartial, setModelAndEffort: s.setModelAndEffort, uiMode: s.uiMode, seedColor: s.seedColor, setTheme: s.setTheme, motionPreference: s.motionPreference, setMotionPreference: s.setMotionPreference, docPaperTheme: s.doc.paperTheme, docPaperPattern: s.doc.paperPattern, setPaperBackground: s.setPaperBackground, vaultPath: s.vaultPath, skills: s.skills, speechConfig: s.speechConfig, speechCacheStats: s.speechCacheStats, updateSpeechConfigPartial: s.updateSpeechConfigPartial, clearSpeechCacheNow: s.clearSpeechCacheNow, speakText: s.speakText, showToast: s.showToast })),
   );
   const settingsPresence = usePresence(settingsOpen, 140);
 
@@ -415,7 +416,8 @@ export const SettingsView: React.FC = () => {
                   setTheme={setTheme}
                   motionPreference={motionPreference}
                   setMotionPreference={setMotionPreference}
-                  doc={doc}
+                  paperTheme={docPaperTheme}
+                  paperPattern={docPaperPattern}
                   setPaperBackground={setPaperBackground}
                 />
               )}

@@ -1,7 +1,7 @@
 import type { FC } from 'react';
 import { Check } from 'lucide-react';
 import { M3_SEED_PRESETS } from '@/theme/m3Theme';
-import type { CanvasDocument, PaperPattern, PaperTheme } from '@/types/models';
+import type { PaperPattern, PaperTheme } from '@/types/models';
 
 export interface AppearanceTabProps {
   uiMode: 'dark' | 'light';
@@ -9,7 +9,8 @@ export interface AppearanceTabProps {
   setTheme: (seedColor: string, uiMode: 'dark' | 'light', origin?: { x: number; y: number }) => void;
   motionPreference: 'system' | 'full' | 'reduced' | 'off';
   setMotionPreference: (preference: 'system' | 'full' | 'reduced' | 'off') => void;
-  doc: CanvasDocument;
+  paperTheme: PaperTheme;
+  paperPattern: PaperPattern;
   setPaperBackground: (theme: PaperTheme, pattern: PaperPattern) => void;
 }
 
@@ -19,7 +20,8 @@ export const AppearanceTab: FC<AppearanceTabProps> = ({
   setTheme,
   motionPreference,
   setMotionPreference,
-  doc,
+  paperTheme,
+  paperPattern,
   setPaperBackground,
 }) => {
   return (
@@ -101,9 +103,9 @@ export const AppearanceTab: FC<AppearanceTabProps> = ({
             <button
               key={pt}
               type="button"
-              onClick={() => setPaperBackground(pt, doc.paperPattern)}
+              onClick={() => setPaperBackground(pt, paperPattern)}
               className={`px-3 py-1 rounded-full text-xs border ${
-                doc.paperTheme === pt
+                paperTheme === pt
                   ? 'border-[var(--md-sys-color-tertiary)] text-[var(--md-sys-color-tertiary)]'
                   : 'border-[var(--md-sys-color-outline-variant)]'
               }`}
@@ -122,9 +124,9 @@ export const AppearanceTab: FC<AppearanceTabProps> = ({
             <button
               key={p.id}
               type="button"
-              onClick={() => setPaperBackground(doc.paperTheme, p.id)}
+              onClick={() => setPaperBackground(paperTheme, p.id)}
               className={`px-3 py-1 rounded-full text-xs border ${
-                doc.paperPattern === p.id
+                paperPattern === p.id
                   ? 'border-[var(--md-sys-color-primary)] bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]'
                   : 'border-[var(--md-sys-color-outline-variant)]'
               }`}
