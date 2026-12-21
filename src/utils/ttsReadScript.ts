@@ -179,7 +179,7 @@ function maskMarkdownCodeForMath(text: string): string {
   return masked.join('\n');
 }
 
-function dollarContentIsMath(content: string): boolean {
+export function inlineDollarContentLooksLikeMath(content: string): boolean {
   const trimmed = content.trim();
   if (!trimmed) return false;
   // Hyphen and slash are common in prices/ranges and are deliberately not
@@ -248,7 +248,7 @@ export function containsMathFormula(text: string): boolean {
       if (chars[j] === '$') break;
       j += 1;
     }
-    if (j < chars.length && chars[j] === '$' && dollarContentIsMath(chars.slice(i + 1, j).join(''))) {
+    if (j < chars.length && chars[j] === '$' && inlineDollarContentLooksLikeMath(chars.slice(i + 1, j).join(''))) {
       return true;
     }
     i = j > i ? j - 1 : i;

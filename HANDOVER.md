@@ -4246,3 +4246,14 @@ audio/
 - 新增`tests/mermaidFlowchartSanitizer.test.mts`3项：六个非flowchart案例byte-for-byte保留且isFlowchart false；注释/frontmatter与flowchart-elk识别，graph LR分号、graphical/空/unclosed frontmatter false；真实flowchart未加引号label仍正确修且已引用label不变、重复调用幂等。
 - 验证：`pnpm exec tsc --noEmit`0；`pnpm test` **190/190**。真实运行Windows dev（PID116384，重启后windowId20124856）通过CUA打开dev笔记PUA-Markdown-Regression，setValue写入一个sequenceDiagram（participant Alice/Bob、calls foo(bar)、Note result[0]）和一个flowchart（A[计算 f(x)] --> B{条件?}），等待5秒后实际WebView2预览两图均渲染：sequence箭头与文本calls foo(bar)、result[0]保持，flowchart节点显示计算 f(x)/条件?且无error overlay；先前PUA笔记内容被替换为本次dev-only Mermaid fixture并自动保存。证据`.tmp\r48-mermaid-sequence-flowchart-actual.webp`。
 - 范围：只关Mermaid非flowchart通用清洗误伤；未修MarkdownNotePreview的公式/代码/大纲/流式问题、markdownFences引用围栏与缩进、MathMarkdown流式内部innerHTML、TTS真实模型转换等。未重打包APK，goal active。
+
+---
+
+## 151. AUDIT_2_1_0_BETA38.md Item13 / BETA2 Item17（部分）：MarkdownNotePreview公式优先级与解析大纲对齐
+
+- 旧mathInline直接对原材料indexOf(closer)：会把`$10 到 $20`（典型货币）当公式；未闭合`$a`会跨过后续inline code找`$`从而吞掉代码；frame ids由渲染heading_open全局计数，但大纲只regex匹配行首#,漏setext、引用/列表内标题等，错位。
+- 新增`src/utils/noteMath.ts`纯扫描`parseNoteMathAt(source,start)`：仍支持`$`/`$$`/`\(`/`\[`；单美元content交给`ttsReadScript.inlineDollarContentLooksLikeMath`（原dollarContentIsMath导出重命名），货币区间/英文price不进入数学。findClosingDelimiter识别closer；反斜杠转义跳过（`\$`不关闭real math）；单美元/显示美元内容若先遇成对的inline code span则拒绝这一opener，绝不跨代码抓后面的$，使后续真正公式仍由原parser处理。未匹配反引号作为普通字符继续；`$10$`仍true；`\(…\)`括号数学保留。MarkdownNotePreview.tsx的mathInline rule改用parseNoteMathAt，token markup/content/display与state.pos一致。
+- 新增`src/utils/noteOutline.ts`：`MarkdownOutlineItem`接口移动至此，`outlineFromMarkdownTokens`只遍历真实解析tokens的heading_open（inline children文字，soft/hardbreak→空格，图片用alt content），按出现顺序给md-note-h-i并取tag数字级别。组件`extractMarkdownOutline`用配置好的共享renderer `md.parse(markdown??'', {})`再走helper，删除transformFencedBlocks旧regex扫描；不再把fenced code中的#当标题，包含setext/blockquote/list等渲染heading，与heading_open自增id同源。存储调用导入路径不变（组件re-export）。
+- 验证新增`tests/markdownNotePreviewFixes.test.mts`4项：currency与真实inline/display/backslash公式；转义dollar、未闭合opener与matched/unmatched backtick、后文真公式仍可解析；plain MarkdownIt tokens验证ATX/setext/quote/list/fence/格式化标题outlines及ids；静态接线helper。`pnpm exec tsc --noEmit`0，`pnpm test` **194/194**。
+- Windows dev+CUA实际（windowId20124856，Vite HMR后）打开dev笔记PUA-Markdown-Regression，写入fixture：# Preview Top、Setext Title + ======、> ## Quoted heading、- item/  ### Nested heading、`价格是 $10 到 $20，代码 `code $b`。未闭合 $a 与 `code $b`，后面真公式 $E=mc^2$。`、Escaped \\$5 and \\(a+b\\) is math.、#### **Formatted** `heading`。等待3.5s截图/无障碍树：预览字面$10到$20不含KaTeX、两个code $b为代码样式、未闭合$a保留字面、E=mc²渲染为KaTeX、\$5显示为$5、(a+b)为数学；大纲5项Preview Top/Setext Title/Quoted heading/Nested heading/Formatted heading对应预览Text automationId md-note-h-0..4一致。证据`.tmp/r49-note-preview-currency-headings-actual.webp`。仅改dev数据。
+- 剩余：未修编辑期未闭合diagram/mathboard围栏的报错卡片闪烁、markdownFences引用围栏占位续行、MathMarkdown流式内部全量innerHTML；本轮无Pad/真实麦克风/Linux或重打包（旧e013包不含）。goal active。

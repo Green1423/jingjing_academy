@@ -2,18 +2,15 @@ import React, { useEffect, useMemo, useRef } from 'react';
 import MarkdownIt from 'markdown-it';
 import { renderKatex } from '@/components/MathMarkdown';
 import { diagramKindForFence, diagramPlaceholderHtml } from '@/utils/diagram/kinds';
-import { transformFencedBlocks } from '@/utils/markdownFences';
+import { parseNoteMathAt } from '@/utils/noteMath';
+import { outlineFromMarkdownTokens, type MarkdownOutlineItem } from '@/utils/noteOutline';
 import {
   hydrateMathBoardBlocks,
   isMathBoardFence,
   mathboardPlaceholderHtml,
 } from '@/utils/mathboardEmbed';
 
-export interface MarkdownOutlineItem {
-  id: string;
-  level: number;
-  text: string;
-}
+export type { MarkdownOutlineItem };
 
 type MarkdownRenderer = InstanceType<typeof MarkdownIt>;
 let sharedMarkdownRenderer: MarkdownRenderer | null = null;
@@ -31,41 +28,16 @@ function getMarkdownRenderer(): MarkdownRenderer {
   const mathInline = (state: any, silent: boolean): boolean => {
     const src: string = state.src;
     const start: number = state.pos;
-    let opener = '';
-    let closer = '';
-    let display = false;
-    if (src.startsWith('$$', start)) {
-      opener = '$$';
-      closer = '$$';
-      display = true;
-    } else if (src[start] === '$') {
-      opener = '$';
-      closer = '$';
-    } else if (src.startsWith('\\(', start)) {
-      opener = '\\(';
-      closer = '\\)';
-    } else if (src.startsWith('\\[', start)) {
-      opener = '\\[';
-      closer = '\\]';
-      display = true;
-    } else {
-      return false;
-    }
-
-    const contentStart = start + opener.length;
-    const closeAt = src.indexOf(closer, contentStart);
-    if (closeAt < 0) return false;
-    const content = src.slice(contentStart, closeAt);
-    if (!content.trim()) return false;
-    if (opener === '$' && src[contentStart] === '$') return false;
+    const math = parseNoteMathAt(src, start);
+    if (!math) return false;
 
     if (!silent) {
       const token = state.push('jj_math_inline', 'math', 0);
-      token.markup = opener;
-      token.content = content;
-      token.meta = { display };
+      token.markup = math.opener;
+      token.content = math.content;
+      token.meta = { display: math.display };
     }
-    state.pos = closeAt + closer.length;
+    state.pos = math.end;
     return true;
   };
 
@@ -166,20 +138,10 @@ function getMarkdownRenderer(): MarkdownRenderer {
 }
 
 export function extractMarkdownOutline(markdown: string): MarkdownOutlineItem[] {
-  const items: MarkdownOutlineItem[] = [];
-  // Reuse the exact CommonMark-style fence state (tilde + longer backtick runs).
-  const prose = transformFencedBlocks(markdown ?? '', () => '\n');
-  for (const rawLine of prose.split('\n')) {
-    const line = rawLine.trimEnd();
-    const match = line.match(/^(#{1,6})\s+(.+?)\s*#*\s*$/);
-    if (!match) continue;
-    items.push({
-      id: `md-note-h-${items.length}`,
-      level: match[1].length,
-      text: match[2].trim(),
-    });
-  }
-  return items;
+  // Parsing the configured renderer (rather than a line regex) includes
+  // setext/blockquote/list headings and excludes fences/math blocks exactly
+  // like the rendered heading ids.
+  return outlineFromMarkdownTokens(getMarkdownRenderer().parse(markdown ?? '', {}));
 }
 
 function enhanceTaskLists(html: string): string {
