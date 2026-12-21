@@ -5,6 +5,7 @@ use crate::args::req_str;
 use chrono::Utc;
 use kernel_vault::*;
 use serde_json::Value;
+use std::collections::HashSet;
 use uuid::Uuid;
 
 pub(super) async fn create_paper(
@@ -36,6 +37,7 @@ pub(super) async fn create_paper(
         .ok_or_else(|| ToolError::InvalidArgs("`questions` must be a non-empty array".into()))?;
 
     let mut questions = Vec::with_capacity(raw_qs.len());
+    let mut seen_question_ids = HashSet::new();
     let mut max_score = 0u32;
     for (i, rq) in raw_qs.iter().enumerate() {
         let qid = rq
@@ -68,6 +70,11 @@ pub(super) async fn create_paper(
             .to_string();
         if stem.is_empty() {
             continue;
+        }
+        if !seen_question_ids.insert(qid.clone()) {
+            return Err(ToolError::InvalidArgs(format!(
+                "题目 id `{qid}` 重复：每道题必须有唯一 id，本次未写入试题集。请修改重复 id 后重试。"
+            )));
         }
         let mut options: Vec<String> = rq
             .get("options")
@@ -126,6 +133,11 @@ pub(super) async fn create_paper(
             flagged: false,
         });
     }
+    if questions.is_empty() {
+        return Err(ToolError::InvalidArgs(
+            "没有任何可命制的题目：每道题至少需要非空 stem；本次未写入试题集，也未修改原试卷。".into(),
+        ));
+    }
 
     let mut paper = ExamPaper {
         id: format!("exam-{}", &Uuid::new_v4().to_string()[..8]),
@@ -182,17 +194,26 @@ pub(super) async fn grade_submission(
         .map(String::from);
     let mut doc = ctx.document.write().await;
     let index = match paper_id.as_deref() {
-        Some(pid) => doc.exam_papers.iter().position(|p| p.id == pid),
+        Some(pid) => doc.exam_papers.iter().position(|p| p.id == pid).ok_or_else(|| {
+            ToolError::ExecutionFailed(format!(
+                "未找到试卷 `{pid}`；本次未批改或修改任何试卷。"
+            ))
+        })?,
         None => doc
             .exam_papers
             .iter()
             .position(|p| p.submitted && p.overall_feedback.is_none())
-            .or_else(|| if doc.exam_papers.is_empty() { None } else { Some(0) }),
-    };
-    let Some(index) = index else {
-        return Err(ToolError::ExecutionFailed(
-            "当前笔记本的试题集中没有可批改的试卷".into(),
-        ));
+            .ok_or_else(|| {
+                if doc.exam_papers.is_empty() {
+                    ToolError::ExecutionFailed(
+                        "当前笔记本的试题集中没有可批改的试卷".into(),
+                    )
+                } else {
+                    ToolError::ExecutionFailed(
+                        "当前没有已交卷且待批改的试卷；请先让学生交卷或明确指定 paperId，本次未修改任何试卷。".into(),
+                    )
+                }
+            })?,
     };
     let paper = &mut doc.exam_papers[index];
     for g in &grades {
@@ -225,4 +246,77 @@ pub(super) async fn grade_submission(
             focus_target_id: None,
         }),
     ))
+}
+
+#[cfg(test)]
+mod exam_integrity_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn invalid_papers_are_rejected_atomically_and_omitted_paper_id_never_auto_grades_unsubmitted() {
+        let tmp = std::env::temp_dir().join(format!("jj_exam_integrity_{}", Uuid::new_v4()));
+        let ctx = crate::test_ctx(&tmp, false);
+        {
+            let mut doc = ctx.document.write().await;
+            doc.exam_papers.clear();
+        }
+        let rev = ctx.document.read().await.revision;
+        let blank = create_paper(&json!({
+            "title": "空卷不得保存",
+            "questions": [{"stem": "   "}, {"stem": ""}]
+        }), &ctx).await;
+        assert!(matches!(blank, Err(ToolError::InvalidArgs(_))), "empty effective paper must be rejected");
+        let duplicate = create_paper(&json!({
+            "title": "重复ID不得保存",
+            "questions": [
+                {"id": "same", "stem": "第一题"},
+                {"id": "same", "stem": "第二题"}
+            ]
+        }), &ctx).await;
+        assert!(matches!(duplicate, Err(ToolError::InvalidArgs(_))), "duplicate ids must be rejected");
+        {
+            let doc = ctx.document.read().await;
+            assert!(doc.exam_papers.is_empty());
+            assert_eq!(doc.revision, rev, "rejected authoring must not dirty the document");
+        }
+
+        for title in ["待批改A", "未交卷B"] {
+            let created = create_paper(&json!({
+                "title": title,
+                "questions": [{"stem": format!("{title}的题干"), "kind": "short-answer"}]
+            }), &ctx).await;
+            assert!(created.is_ok(), "{title} should be saved");
+        }
+        let before_no_id = ctx.document.read().await.clone();
+        let missing = grade_submission(&json!({"overallFeedback": "不错", "grades": []}), &ctx).await;
+        assert!(matches!(missing, Err(ToolError::ExecutionFailed(_))), "no submitted paper must not be auto-graded");
+        {
+            let doc = ctx.document.read().await;
+            assert_eq!(doc.revision, before_no_id.revision);
+            assert_eq!(doc.exam_papers.len(), 2);
+            assert!(doc.exam_papers.iter().all(|p| !p.submitted && p.overall_feedback.is_none()));
+        }
+        let (target_id, other_id) = {
+            let mut doc = ctx.document.write().await;
+            let target = doc.exam_papers.iter_mut().find(|p| p.title == "待批改A").expect("A paper");
+            target.submitted = true;
+            let target_id = target.id.clone();
+            let other = doc.exam_papers.iter().find(|p| p.title == "未交卷B").expect("B paper");
+            (target_id, other.id.clone())
+        };
+        let rev_before_grade = ctx.document.read().await.revision;
+        let graded = grade_submission(&json!({"overallFeedback": "已认真批改", "grades": []}), &ctx)
+            .await.expect("submitted and ungraded paper should be selected");
+        assert!(graded.content.contains("待批改A"), "{}", graded.content);
+        assert!(matches!(graded.ui_effect, Some(StudyUiEffect::CanvasMutated { .. })));
+        let doc = ctx.document.read().await;
+        let target = doc.exam_papers.iter().find(|p| p.id == target_id).unwrap();
+        let other = doc.exam_papers.iter().find(|p| p.id == other_id).unwrap();
+        assert!(target.submitted && target.overall_feedback.as_deref() == Some("已认真批改"));
+        assert!(!other.submitted && other.overall_feedback.is_none() && other.total_score.is_none());
+        assert_eq!(doc.revision, rev_before_grade + 1);
+        drop(doc);
+        let _ = std::fs::remove_dir_all(tmp);
+    }
 }

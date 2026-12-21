@@ -4070,3 +4070,12 @@ audio/
 - 修复：select在加载target后删除legacy `key`和归档的`current_id`；target非空steps按前端规范绑定到`target.id`，空steps删除该键。create删除legacy key与旧活动`current_id`；fresh空白文件不继承任何旧历史；旧steps已在`StageFileSnapshot`中完整归档。为避免移动后借用，归档调用传`current_id.clone()`；未改前端、payload校验或revision语义。
 - 回归`dispatch_stage::file_history_cleanup_tests::create_and_select_remove_legacy_and_outgoing_file_id_step_history_keys`：使用新math课堂注册表，设置legacy `math`与旧活动id的step_histories，create后核验规范id变更、旧两键消失且归档存在；重新注入伪旧键后用study_file_select回旧id，核验再次清理旧kind和退出文件id、active正确切回且fresh归档仍在。`kernel-tools --lib`全量 **90 passed**，0 failed。
 - 最终APK 56,559,954字节 SHA-256 `f0f90d2fbff524313012c99d6dd591d8d3e8e5c02794a020b30d3f7eea23c618`；ZIP CRC/apksigner过，crate-type rlib。Pad407a2949覆盖安装PID8274，冷启Hub正常`.tmp/r29-final-smoke.png`。验证边界：这是Rust工具回归+Pad安装冷启，未在Pad用真实模型连续新建/切换两类数学文件；整个审计清单其余项（并发/全树性能/桌面交付等）仍未全部关闭，goal active。
+
+---
+
+## 133. 审计Item32收尾：试题创建空卷/重复题ID与省略paperId误选未交卷（2.1.0-beta.38，2026-12-21）
+
+- `dispatch_exam::create_paper`原跳过空stem后即使questions为0仍保存空卷且revision+1；现循环后`questions.is_empty()`直接InvalidArgs，未取得doc写锁前失败，因此不写试卷/不改revision/不发effect。有效题ID（非空stem后）用`HashSet`去重，重复显式id或显式id与默认q-N撞车时整批返回InvalidArgs，尚无任何写入。
+- `grade_submission`省略paperId原来`submitted && overall_feedback.none`找不到就回退第一份（通常最新未作答）并强制submitted=true。现无待批就不选并返回ExecutionFailed，revision/试卷不变；空试题集保留旧文案「当前笔记本的试题集中没有可批改的试卷」，非空但无已交卷/待批用明确提示。省略ID仅匹配已交卷且未总评试卷。**显式paperId保持原有契约**：既有测试明确要求老师可指定一份尚未提交试卷批改并报告标题，因此未禁显式；这不算省略时的静默误选。
+- 回归新增`dispatch_exam::exam_integrity_tests::invalid_papers_are_rejected_atomically_and_omitted_paper_id_never_auto_grades_unsubmitted`：空卷/重复ID均拒绝且exam_papers空、revision不变；创建两份正常卷后无已交卷时省略ID报错、两卷状态/revision原样；标一份submitted后省略ID批改该卷、另一份未提交无评分不动、revision+1。全量`cargo test --release -p kernel-tools --lib` **91 passed**（含题库/显式paperId旧回归）。
+- 最终APK 56,559,954字节 SHA-256 `59932db1dfcce2abea41c0b465a223006368638b6208ee0f1e325095fda88961`；ZIP CRC/apksigner过，crate-type rlib。Pad407a2949覆盖安装PID9957，冷启Hub正常`.tmp/r30-final-smoke.png`。验证边界：Rust工具单测+Pad安装冷启，未在Pad走真实AI出卷/评分UI；其它审计项及Windows/Linux最终交付仍active。
