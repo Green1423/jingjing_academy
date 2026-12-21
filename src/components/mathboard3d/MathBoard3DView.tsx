@@ -358,7 +358,7 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
                 data-testid="mb3d-orbit-hint"
               >
                 <Move3d className="h-3 w-3 shrink-0 text-[var(--md-sys-color-primary)]" />
-                拖动旋转 · 滚轮缩放
+                拖动旋转 · 双指缩放 · 滚轮缩放
               </span>
               <span
                 className="hidden items-center rounded-full border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)]/92 px-2 py-1 text-jj-10 tabular-nums text-[var(--md-sys-color-on-surface-variant)] shadow-sm sm:inline-flex"

@@ -48,6 +48,7 @@ import {
 } from '@/utils/mathboard/spec';
 import { compileNumericExpression } from '@/utils/mathboard/expr';
 import { MathBoardModeSwitch, type MathBoardDimension } from '@/components/mathboard/MathBoardModeSwitch';
+import { resolveMathBoardDimension } from '@/utils/mathboard/dimension';
 import { MathBoard3DBridgeContext, type MathBoard3DController } from '@/components/mathboard3d/MathBoard3DBridge';
 import { createEmptyMathBoard3DScene } from '@/utils/mathboard3d/scene';
 import {
@@ -150,7 +151,7 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(true);
   const [expressionEditRequest, setExpressionEditRequest] = useState<{ id: string; nonce: number } | null>(null);
   const [dimension, setDimension] = useState<MathBoardDimension>(() =>
-    threeDView && spec.mode === '3d' ? '3d' : '2d',
+    resolveMathBoardDimension(spec, Boolean(threeDView)),
   );
   const [exportingPng, setExportingPng] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -962,13 +963,13 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
 
   useEffect(() => {
     if (!threeDView) return;
-    const next: MathBoardDimension = spec.mode === '3d' ? '3d' : '2d';
+    const next: MathBoardDimension = resolveMathBoardDimension(spec, Boolean(threeDView));
     setDimension((cur) => (cur === next ? cur : next));
-  }, [spec.mode, threeDView]);
+  }, [spec, threeDView]);
 
   let toolHint = '';
   if (tool === 'select') {
-    toolHint = '拖自由点/滑块改值 · 拖对象标签调整位置 · 拖空白平移 · 滚轮缩放';
+    toolHint = '拖自由点/滑块改值 · 拖对象标签调整位置 · 拖空白平移 · 双指平移 · 捏合或滚轮缩放';
   } else if (tool === 'point') {
     toolHint = '点击画板放置自由点（点击已有点可选中它）';
   } else if (tool === 'polygon') {

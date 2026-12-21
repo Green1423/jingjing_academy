@@ -18,6 +18,7 @@ import { collectSessionMathFiles } from '@/utils/sessionMathImages';
 import { markdownMathBoardReference } from '@/utils/markdownLink';
 import { MAINLINE_THREE_TIER_LOCK_MESSAGE, mainlineHasThreeTierBranches } from '@/utils/mainlineBranchPolicy';
 import { createEmptySessionStageData, syncWorkingStageIntoSession } from '../documentHelpers';
+import { stepContentTarget } from '@/utils/stepContentSync';
 import type { AcademyStore } from '../types';
 import type { StoreActionContext } from '../actionContext';
 
@@ -131,7 +132,25 @@ export const createMathBoardActions = ({ set, get }: StoreActionContext): Pick<
     const board = state.doc.mathBoard;
     if (!board) return;
     const normalized = normalizeMathBoard({ ...board, viewport }, state.doc.title);
-    const synced = syncWorkingStageIntoSession({ ...state.doc, mathBoard: normalized }, state.activeSessionId);
+    const syncedWorking = syncWorkingStageIntoSession({ ...state.doc, mathBoard: normalized }, state.activeSessionId);
+    // Viewport-only interaction still belongs to the Step being explained.
+    // Persist zoom/pan in that Step snapshot without bumping content revision
+    // or touching undo/redo.
+    let synced = syncedWorking;
+    if (state.stepMode) {
+      const target = stepContentTarget(syncedWorking.steps, {
+        stepMode: true,
+        activeStepIndex: state.activeStepIndex,
+      });
+      if (target !== null) {
+        synced = {
+          ...syncedWorking,
+          steps: syncedWorking.steps.map((step) => (
+            step.stepIndex === target ? { ...step, mathBoard: normalized } : step
+          )),
+        };
+      }
+    }
     // Camera movement is view state, not an editable document mutation: persist
     // it without advancing the learning-document revision. A synthetic revision
     // bump used to arrive late from JSXGraph's initial auto-fit, cancel the fresh

@@ -358,7 +358,41 @@ export const MathBoard3DCanvas = forwardRef<MathBoard3DCanvasHandle, MathBoard3D
     }, [applyOverride, commitScene]);
 
     const handlePointerDown = useCallback((event: ReactPointerEvent<SVGSVGElement>) => {
-      if (!interactive || event.button !== 0 || gestureRef.current || pinchRef.current || labelGestureRef.current) return;
+      if (!interactive || event.button !== 0 || pinchRef.current || labelGestureRef.current) return;
+      // A second contact upgrades the active one-finger orbit into pinch.
+      // Do this BEFORE label hit-testing or the old `gestureRef.current`
+      // guard: both used to make the pinch branch unreachable and also left
+      // the second finger able to start a competing drag when a one-finger
+      // gesture was already active.
+      const existingPointer = pointersRef.current.entries().next().value;
+      if (existingPointer) {
+        const [firstId, firstPoint] = existingPointer;
+        if (firstId === event.pointerId) return;
+        if (gestureRef.current) {
+          try { event.currentTarget.setPointerCapture?.(event.pointerId); } catch { /* enhancement */ }
+          pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+          const distance = Math.hypot(event.clientX - firstPoint.x, event.clientY - firstPoint.y);
+          if (dragRafRef.current !== null) {
+            cancelAnimationFrame(dragRafRef.current);
+            dragRafRef.current = null;
+          }
+          pendingDragViewRef.current = null;
+          gestureRef.current = null;
+          pinchRef.current = {
+            pointers: [firstId, event.pointerId],
+            startDistance: Math.max(distance, 1),
+            startView: currentView(),
+            moved: false,
+          };
+          setDragging(true);
+          event.preventDefault();
+          return;
+        }
+        // No owning gesture exists (for example a lost pointerup from an
+        // OS-level interruption). Never let stale bookkeeping block new input.
+        pointersRef.current.clear();
+      }
+      if (gestureRef.current) return;
       const labelHolder = typeof (event.target as Element).closest === 'function'
         ? (event.target as Element).closest('[data-mb3d-label]')
         : null;
@@ -374,29 +408,6 @@ export const MathBoard3DCanvas = forwardRef<MathBoard3DCanvasHandle, MathBoard3D
           startOffset, current: startOffset, moved: false,
         };
         onSelectRef.current?.(labelObject.id);
-        event.preventDefault();
-        return;
-      }
-      const existingPointer = pointersRef.current.entries().next().value;
-      if (existingPointer) {
-        const [firstId, firstPoint] = existingPointer;
-        if (firstId === event.pointerId || !gestureRef.current) return;
-        try { event.currentTarget.setPointerCapture?.(event.pointerId); } catch { /* enhancement */ }
-        pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
-        const distance = Math.hypot(event.clientX - firstPoint.x, event.clientY - firstPoint.y);
-        if (dragRafRef.current !== null) {
-          cancelAnimationFrame(dragRafRef.current);
-          dragRafRef.current = null;
-        }
-        pendingDragViewRef.current = null;
-        gestureRef.current = null;
-        pinchRef.current = {
-          pointers: [firstId, event.pointerId],
-          startDistance: Math.max(distance, 1),
-          startView: currentView(),
-          moved: false,
-        };
-        setDragging(true);
         event.preventDefault();
         return;
       }
@@ -654,7 +665,7 @@ export const MathBoard3DCanvas = forwardRef<MathBoard3DCanvasHandle, MathBoard3D
           viewBox={`0 0 ${size.width} ${size.height}`}
           className={`block h-full w-full select-none ${interactiveClass} ${draggingClass}`}
           role="img"
-          aria-label="3D 数学画板：拖动旋转视图，滚轮缩放"
+          aria-label="3D 数学画板：拖动旋转视图，双指或滚轮缩放"
           onPointerDown={interactive ? handlePointerDown : undefined}
           onPointerMove={interactive ? handlePointerMove : undefined}
           onPointerUp={interactive ? handlePointerUp : undefined}

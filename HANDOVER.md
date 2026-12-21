@@ -1,6 +1,6 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：**2.1.0-beta.32**（Android versionCode 2103200；最新 §119：审计第二十九轮3D双指捏合缩放状态机；§118：beta.31跨平台校验）
+> 当前版本：**2.1.0-beta.33**（Android versionCode 2103300；最新 §120：beta.32实测报告的3D手势卡死/双指入口、2D刻度、Step维度与视口记忆修复）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
@@ -68,6 +68,19 @@
 - **链接修复（仅临时工具链配置，不改产品源码）**：目标是LLVM MinGW `aarch64-pc-windows-gnullvm`。前几次失败分别因主机build script也误用ARM64链接器/库、资源编译windres找不到DLL。最终保留主机CLion mingw gcc；`PATH`前置`C:\jj-build-tools\arm-bin-shim`并把`C:\jj-build-tools\llvm-mingw-20261215-msvcrt-x86_64\bin`追加在末尾供shim加载DLL；`CARGO_TARGET_AARCH64_PC_WINDOWS_GNULLVM_LINKER`指绝对aarch64 clang.exe，`CARGO_TARGET_DIR=C:\jj-build-target`，仅设置`CARGO_TARGET_AARCH64_PC_WINDOWS_GNULLVM_RUSTFLAGS=-L native=D:\projects\jingjing_academy\.tmp\arm64-runtime-shims`。临时shims把LLVM工具链真实ARM64 `libunwind.a`复制命名为`libgcc_eh.a`、`libclang_rt.builtins-aarch64.a`复制命名为`libgcc.a`，供rustc显式请求的UNIX库名找到正确架构实现；未用x64库混链。`WINARM_EXIT=0`，release重编3m19s，日志`.tmp/winarm-b30-build7.log`。
 - 新EXE `C:\jj-build-target\aarch64-pc-windows-gnullvm\release\jingjing-academy.exe`：22,515,712字节，SHA-256 `f450978b08ccba710697eaf0fff28a972499e62fb10ae1c11aacadd640c00f5a`，PE Machine 0xAA64，FileVersion/ProductVersion=2.1.0-beta.30，FileDescription=鲸鲸大学堂。llvm-objdump确认file format coff-arm64、PE32+、Subsystem Windows GUI，导入WebView2Loader.dll；未签名。相邻ARM64 WebView2Loader.dll 146,536字节，machine0xAA64，SHA-256 `a0de1844933a10c898f833771a85f0ab9a0e3c745d4715f63d2d9730f9416025`。
 - `python .tmp/pack-win-2100b30.py arm64` exit0，生成`release/win-ready-2.1.0-beta.30-arm64/`及`release/鲸鲸大学堂_2.1.0-beta.30_arm64_portable.zip`：13,951,311字节，SHA-256 `d4b9a0d3dee7cc0fb9b2cc96dba197e1b65b3165509cef262c3bcf947f848a32`，ZIP CRC通过，内部EXE/DLL均0xAA64且与构建产物哈希一致，使用说明5711字节含最新鲸鱼/优化与partial边界。先前旧beta2 ARM64包仍在release，不是beta30；新ZIP只写新版本文件。未做Windows ARM64硬件/模拟器启动验收，不可宣称Windows交互全通过。Linux等其余目标未重打；继续active。
+
+## 120. 2.1.0-beta.33：修复实测报告（2026-12-21）
+- **根因1（3D双指从未启用）**：beta.32 handlePointerDown首句仍包含gestureRef.current早退；第二根手指按下时第一根仍在，进入函数即return，永远到不了后文的pinch分支。现早退只保留pinch/label已占用；先处理existingPointer/gesture升级pinch并capture第二指，再才标签hit-test/新单指。重复同pointerId忽略；有残留映射但无gesture则clear后继续接收新输入，避免一次手势后卡死。finish/cancel仍清map并commit一次。
+- **根因2（2D缩放刻度陈旧）**：JSXGraph自身wheel/pinch仅在onBoardBoundingBox得到新vp，旧代码不调用syncGridTickDistance；store的回写又触及lastApplied短路。现在先按vp重算两边共享nice步长并board.update，再持久化vp。2D自定义标签/整滑块拖动同时记pointerId：第二pointerdown取消自定义拖动（标签回滚offset、整滑块回滚两端到start），不越权结束/提交不属于自己的pointerup。
+- **根因3（Step维度/缩放记忆）**：新增utils/mathboard/dimension.ts::resolveMathBoardDimension，显式mode优先，旧快照仅scene3d.objects非空推断3d；MathBoardView订阅完整spec，在Step回放/自动推进时切换本地视图；updateMathBoardViewport在Step模式用stepContentTarget把规范化mathBoard同步到当前Step快照，保留原revision与undo栈。查看/缩放2D/3D属于学习步骤状态，不应只在当前临时本地state。
+- **提示与测试**：3D提示“拖动旋转·双指缩放·滚轮缩放”，2D提示含双指平移/捏合或滚轮。新增mathboardStepDimension.test.mts及扩展sceneGestures测试，共151/151、tsc通过。结论：此前beta.32静态状态机测试存在“分支不可达”盲区；本轮把入口顺序和真实调用路径作为断言并须Pad复验。最终结果见§120.1。
+
+### 120.1 beta.33 实装与用户反馈复验
+- 最终`release/鲸鲸大学堂_2.1.0-beta.33_arm64.apk`：56,510,510字节，SHA-256 `c35ec906a5a50d32d6162074077fcfac79c91690b0dd120ee20d98bd75a3ff40`，versionName2.1.0-beta.33/versionCode2103300；覆盖安装成功、apksigner/ZIP CRC通过。装载后PID22438，重启后PID23165。`release/SHA256SUMS-2.1.0-beta.33.txt`复算一致。
+- **2D尺度/连续缩放**：重装后从Hub进§8.3→Step自动恢复此前2D，画面显示新提示“双指平移·捏合或滚轮缩放”。在Step内连续两次点放大按钮：`.tmp/beta33-step-restored.png`横轴约-70..90/纵轴-10..30且刻度10；第一次`.tmp/beta33-step2d-zoom1.png`横轴-55..80/纵轴约-10..25、刻度5；第二次`.tmp/beta33-step2d-zoom2.png`横轴-40..65/纵轴约-4..22、刻度5且网格/点/鲸鱼一同按新尺度定位。图标按钮路径实际变化；JSXGraph原生wheel/pinch触发onBoardBoundingBox的刻度重算由单测锁定，本轮仍无法注入真多指，未冒充原生pinch实测。
+- **3D不再一用就卡**：切到3D后`.tmp/beta33-step3d-before-restart.png`显示“拖动旋转·双指缩放·滚轮缩放”和缩放113%。连续三次实际单指拖拽分别得到`.tmp/beta33-orbit1.png`、`beta33-orbit2.png`、`beta33-orbit3.png`；相邻画布/模型区域变化像素分别91,739、97,278、79,261，轴朝向连续改变，无一次后冻结，鲸鱼始终锚定球面并显示“指重点”。证明旧守卫确实阻挡触摸入口/状态需要清理的问题在单指路径已恢复；双指实际缩放仍未做硬件证据。
+- **Step模式记忆**：同一次安装首次进入Step恢复2D，之后切3D并连续旋转；force-stop重启PID23165，再从Hub进§8.3→Step，`.tmp/beta33-step-after-restart.png`仍为3D，缩放113%和上次旋转方位、鲸鱼位置保留。Step内更新只写当前Step快照、不增revision/undo由单测覆盖。未对第二Step实际翻页做另一组真人测试，旧快照mode推断由纯测试覆盖。
+- 自动测试151/151、tsc通过。仅Android beta.33重打；Windows/Linux仍有beta.31旧包不含任何beta.32/33手势。双指硬件注入限制与其余审计/跨平台缺口不变，goal active。
 
 ## 119. 2.1.0-beta.32：审计第二十九轮——跨场景手势（2026-12-21）
 - **Item39 3D触屏双指缩放子项**：MathBoard3DCanvas新增PinchState与pointersRef Map；第二pointerdown进入pinch并取消待orbit rAF，startView=currentView、startDistance两指距离下限1。pointermove在pinch中算两指距离，超过6px阈值才标记moved，以纯函数mathBoard3DPinchZoom(startZoom,startDistance,currentDistance,MIN0.4,MAX3.5)得到新zoom，复用pendingDragViewRef+dragRaf把yaw/pitch固定在startView；rAF回调同时认gestureRef或pinchRef。finishPinch释放两capture/清map/取消待帧，moved且非canceled时commit一次，随后applyOverride(null)；cancel不写。pointerup/cancel和外部scene adoption、wheel抢占、unmount cleanup纳入pinch状态。旧单指orbit/点选、标签、滚轮代码保留。

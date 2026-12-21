@@ -175,6 +175,8 @@ export class MathBoardEngine implements MathBoardHandle {
     current: [number, number];
     moved: boolean;
   } | null = null;
+  /** Active PointerEvent owner; touch events have no pointerId and use null. */
+  private labelDragPointerId: number | null = null;
   private warnings: MathBoardWarning[] = [];
   private lastAppliedViewport: MathBoardViewport | null = null;
   private gridTickDistance = 1;
@@ -194,6 +196,7 @@ export class MathBoardEngine implements MathBoardHandle {
     currentY: number;
     moved: boolean;
   } | null = null;
+  private sliderPositionDragPointerId: number | null = null;
   private lastPointerClient: { x: number; y: number } | null = null;
   private releasePointerClient: { x: number; y: number } | null = null;
   private viewportTimer: number | null = null;
@@ -216,16 +219,24 @@ export class MathBoardEngine implements MathBoardHandle {
     const point = touch.changedTouches?.[0] ?? touch.touches?.[0];
     return point ? { x: point.clientX, y: point.clientY } : null;
   }
+  private eventPointerId(evt?: Event | null): number | null {
+    if (!evt?.type.startsWith('pointer')) return null;
+    const id = (evt as PointerEvent).pointerId;
+    return typeof id === 'number' ? id : null;
+  }
 
   /** Capture the true browser pointer position, independent of JSXGraph's drag throttle. */
   private handlePointerCoordinate = (evt: Event) => {
     const point = this.pointerClientFromEvent(evt);
+    const pointerId = this.eventPointerId(evt);
+    const ownsLabelDrag = pointerId === null || pointerId === this.labelDragPointerId;
+    const ownsSliderDrag = pointerId === null || pointerId === this.sliderPositionDragPointerId;
     if (point) this.lastPointerClient = point;
-    if (point && this.sliderPositionDrag) {
+    if (point && this.sliderPositionDrag && ownsSliderDrag) {
       this.updateSliderPositionDrag(point);
       if (evt.cancelable) evt.preventDefault();
       evt.stopPropagation();
-    } else if (point && this.labelDrag) {
+    } else if (point && this.labelDrag && ownsLabelDrag) {
       this.updateLabelDrag(point);
       if (evt.cancelable) evt.preventDefault();
       evt.stopPropagation();
@@ -281,6 +292,14 @@ export class MathBoardEngine implements MathBoardHandle {
 
   private handlePointerDown = (evt: Event) => {
     this.handlePointerCoordinate(evt);
+    // A second finger belongs to the camera gesture, never to a custom label
+    // or whole-slider drag. Roll back the first-finger transcript and leave
+    // this event to JSXGraph's pinch/two-finger-pan recognizer.
+    if (evt.type === 'pointerdown' && (evt as PointerEvent).isPrimary === false) {
+      if (this.labelDrag) this.finishLabelDrag(false);
+      if (this.sliderPositionDrag) this.cancelSliderPositionDrag();
+      return;
+    }
     if (!this.interactive || this.tool !== 'select' || this.destroyed) return;
     const mouse = evt as MouseEvent;
     if (evt.type === 'pointerdown' && typeof mouse.button === 'number' && mouse.button !== 0) return;
@@ -299,6 +318,7 @@ export class MathBoardEngine implements MathBoardHandle {
           current: startOffset,
           moved: false,
         };
+        this.labelDragPointerId = this.eventPointerId(evt);
         this.opts.onSelect?.(labelId);
         if (evt.cancelable) evt.preventDefault();
         evt.stopPropagation();
@@ -330,11 +350,13 @@ export class MathBoardEngine implements MathBoardHandle {
         currentY: startY,
         moved: false,
       };
+      this.sliderPositionDragPointerId = this.eventPointerId(evt);
       this.opts.onSelect?.(id);
       if (evt.cancelable) evt.preventDefault();
       evt.stopPropagation();
     } catch {
       this.sliderPositionDrag = null;
+      this.sliderPositionDragPointerId = null;
     }
   };
 
@@ -366,6 +388,7 @@ export class MathBoardEngine implements MathBoardHandle {
     const drag = this.sliderPositionDrag;
     if (!drag) return false;
     this.sliderPositionDrag = null;
+    this.sliderPositionDragPointerId = null;
     if (!drag.moved) return true;
     const x = roundMathCoordinate(drag.currentX, 2);
     const y = roundMathCoordinate(drag.currentY, 2);
@@ -377,6 +400,22 @@ export class MathBoardEngine implements MathBoardHandle {
     };
     this.opts.onChange?.(this.spec);
     return true;
+  }
+
+  /** Restore a whole-slider drag when a second finger turns it into camera input. */
+  private cancelSliderPositionDrag(): void {
+    const drag = this.sliderPositionDrag;
+    if (!drag) return;
+    this.sliderPositionDrag = null;
+    this.sliderPositionDragPointerId = null;
+    try {
+      const el = this.elements.get(drag.id) as any;
+      const p1 = el?.point1 ?? el?.subs?.point1;
+      const p2 = el?.point2 ?? el?.subs?.point2;
+      p1?.moveTo?.([drag.startX, drag.startY]);
+      p2?.moveTo?.([drag.startX + drag.width, drag.startY]);
+      this.board?.update?.();
+    } catch { /* the persisted spec was never touched */ }
   }
 
   private labelIdAtTarget(target: EventTarget | null): string | null {
@@ -496,6 +535,7 @@ export class MathBoardEngine implements MathBoardHandle {
     const drag = this.labelDrag;
     if (!drag) return false;
     this.labelDrag = null;
+    this.labelDragPointerId = null;
     if (!drag.moved || !commit) {
       this.applyLabelDragOffset(drag.id, drag.startOffset);
       return true;
@@ -515,13 +555,16 @@ export class MathBoardEngine implements MathBoardHandle {
 
   private handlePointerUp = (evt?: Event) => {
     const point = this.pointerClientFromEvent(evt);
+    const pointerId = this.eventPointerId(evt);
     if (this.labelDrag) {
+      if (pointerId !== null && pointerId !== this.labelDragPointerId) return;
       if (point && evt?.type !== 'pointercancel') this.updateLabelDrag(point);
       this.finishLabelDrag(evt?.type !== 'pointercancel');
       this.releasePointerClient = null;
       return;
     }
     if (this.sliderPositionDrag) {
+      if (pointerId !== null && pointerId !== this.sliderPositionDragPointerId) return;
       if (point) this.updateSliderPositionDrag(point);
       this.finishSliderPositionDrag();
       this.releasePointerClient = null;
@@ -927,10 +970,12 @@ export class MathBoardEngine implements MathBoardHandle {
     this.elements.clear();
     this.labelEls.clear();
     this.labelDrag = null;
+    this.labelDragPointerId = null;
     this.dragDirty.clear();
     this.dragStarts.clear();
     this.dragOffsets.clear();
     this.sliderPositionDrag = null;
+    this.sliderPositionDragPointerId = null;
   };
 
   // ---------------------------------------------------------------------
@@ -1842,6 +1887,7 @@ export class MathBoardEngine implements MathBoardHandle {
         });
       } catch { /* ticks are optional decorations; geometry remains square */ }
     }
+    try { this.board.update?.(); } catch { /* ignore */ }
   }
 
   private applySpecViewport(force = false): void {
@@ -1868,6 +1914,10 @@ export class MathBoardEngine implements MathBoardHandle {
         this.boardEl.clientHeight,
       );
       if (!sameRanges(rawViewport, vp)) this.setBoardBoundingBox(vp);
+      // JSXGraph wheel/pinch zoom changes the board directly. Recompute the
+      // shared nice grid interval here, otherwise ruler labels keep the
+      // pre-zoom scale until some unrelated resize/setSpec happens.
+      this.syncGridTickDistance(vp);
       if (this.lastAppliedViewport && sameRanges(vp, this.lastAppliedViewport)) return;
       this.lastAppliedViewport = vp;
       this.spec = { ...this.spec, viewport: vp };
