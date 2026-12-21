@@ -4168,3 +4168,13 @@ audio/
 - 只读快路径`read_only_arguments_within_workspace`把DOS `/s,/b,/q,/w,/d`豁免限制到`dir`；POSIX `ls /s`等以`/`开头视为根路径，不再WorkspaceWrite/StrictSilent自动放行。`dir /s`仍允许。
 - `posix_date_is_setting_time`识别`date`裸操作数（未由`-d/--date/-r/--reference/-f/--file`消费）、`-s...`、`--set...`、`--`为`system-time-change` Destructive（FullAccess也需逐次确认）。`date`、`date -u`、`date -d tomorrow`、`date -r notes.txt`、`date --date tomorrow`保持只读允许（`%`格式和`=`附着参数仍沿用原有更保守的参数门）。带空格的`-d`引号值启发式可能更保守报高危，不称完整解析器。
 - 验证：`cargo +stable-x86_64-pc-windows-gnu test --release -p kernel-tools --lib --locked` **98 passed**（新增3，覆盖打开文件名误报/真写模式、编码前缀与脚本文本、ls/date快路径）。仅Rust回归，未在Windows GUI逐项审批实测，未重打包。该审计同条剩余：`record_audit`仍在异步线程同步追加完整脚本文本且未限制0600权限；其他权限启发式健壮性未全量审计，不宣称permissions关闭。Pad仍离线。goal active。
+
+---
+
+## 143. AUDIT_2_1_0_BETA38.md 跟进：IPC 存储 ID 校验补全（开发中，未重打包）
+
+- 审计原状：validate_document_ids 只验doc.id/sessions.id/sources.id；get_session_telemetry 和 synthesize_speech的notebook_id/session_id未过validate_storage_id。
+- `src-tauri/src/lib.rs`：`validate_document_ids`新增顶层doc.cards、doc.notes、doc.stage_files、doc.concierge_sessions、doc.steps；遍历每个session.stage_data的cards/notes/stage_files/steps；`validate_stage_file_ids`验证舞台文件id及可选cards、steps；`validate_stage_steps`验证StepSnapshot.cards。沿用`validate_storage_id`（非空≤128，仅ASCII字母数字/-/_），覆盖`../`、斜杠/反斜杠、冒号、空白、超长，拒绝set_document等方式写入。仅验证这些已点名集合，未声称所有潜在引用/自由文本ID均被全量约束。
+- `get_session_telemetry`对notebook_id/session_id先validate再查询；`synthesize_speech`通过`validated_speech_notebook_id` trim后空→None，非空验证笔记本ID再传`SpeechService`，保留原可选语义。无Tauri状态mock调用命令；验证helper与编译。
+- 验证：`cargo test --manifest-path src-tauri/Cargo.toml --lib --locked storage_id_validation_tests` **2 passed**（样本真实文档注入非法卡片/笔记/舞台文件/教务处会话/嵌套会话卡片；speech id合法、空白与路径字符）。新增`tests/auditBeta38StorageIds.test.mts`2项静态回归；`pnpm test` **182/182**。未做GUI恶意payload实测，未重打包。
+- 同Item6剩余未修：SpeechConfig.local_api_key 仍明文入speech_config.json，Android `.secrets.json` fallback仍明文；审计Item7 ZIP同名条目静默覆盖仍待处理。Pad仍离线，goal active。

@@ -55,15 +55,67 @@ fn validate_optional_storage_id(kind: &str, value: Option<&str>) -> Result<(), S
     Ok(())
 }
 
+fn validated_speech_notebook_id(value: Option<&str>) -> Result<Option<&str>, String> {
+    let normalized = value.map(str::trim).filter(|id| !id.is_empty());
+    if let Some(notebook_id) = normalized {
+        validate_storage_id("笔记本", notebook_id)?;
+    }
+    Ok(normalized)
+}
+
 fn validate_document_ids(doc: &CanvasDocument) -> Result<(), String> {
     validate_storage_id("笔记本", &doc.id)?;
     for sess in &doc.sessions {
         validate_storage_id("会话", &sess.id)?;
+        if let Some(stage) = &sess.stage_data {
+            for card in &stage.cards {
+                validate_storage_id("卡片", &card.id)?;
+            }
+            for note in &stage.notes {
+                validate_storage_id("笔记", &note.id)?;
+            }
+            for stage_file in stage.stage_files.iter().flatten() {
+                validate_stage_file_ids(stage_file)?;
+            }
+            validate_stage_steps(&stage.steps)?;
+        }
     }
     for source in &doc.sources {
         validate_storage_id("资料", &source.id)?;
     }
+    for card in &doc.cards {
+        validate_storage_id("卡片", &card.id)?;
+    }
+    for note in &doc.notes {
+        validate_storage_id("笔记", &note.id)?;
+    }
+    for stage_file in doc.stage_files.iter().flatten() {
+        validate_stage_file_ids(stage_file)?;
+    }
+    validate_stage_steps(&doc.steps)?;
+    for concierge in &doc.concierge_sessions {
+        validate_storage_id("教务处会话", &concierge.id)?;
+    }
     Ok(())
+}
+
+fn validate_stage_steps(steps: &[kernel_vault::StepSnapshot]) -> Result<(), String> {
+    for step in steps {
+        for card in &step.cards {
+            validate_storage_id("步骤卡片", &card.id)?;
+        }
+    }
+    Ok(())
+}
+
+fn validate_stage_file_ids(stage_file: &kernel_vault::StageFileSnapshot) -> Result<(), String> {
+    validate_storage_id("舞台文件", &stage_file.id)?;
+    if let Some(cards) = &stage_file.cards {
+        for card in cards {
+            validate_storage_id("舞台卡片", &card.id)?;
+        }
+    }
+    validate_stage_steps(&stage_file.steps)
 }
 
 #[tauri::command]
@@ -297,6 +349,8 @@ async fn get_session_telemetry(
     notebook_id: String,
     session_id: String,
 ) -> Result<TelemetryStats, String> {
+    validate_storage_id("笔记本", &notebook_id)?;
+    validate_storage_id("会话", &session_id)?;
     Ok(state.runtime.get_session_telemetry(&notebook_id, &session_id).await)
 }
 
@@ -643,7 +697,8 @@ async fn synthesize_speech(
     voice: Option<String>,
     notebook_id: Option<String>,
 ) -> Result<TtsResult, String> {
-    let result = match notebook_id.as_deref().map(str::trim).filter(|id| !id.is_empty()) {
+    let notebook_id = validated_speech_notebook_id(notebook_id.as_deref())?;
+    let result = match notebook_id {
         Some(notebook_id) => {
             state
                 .speech
@@ -2324,4 +2379,66 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running 鲸鲸大学堂");
+}
+
+#[cfg(test)]
+mod storage_id_validation_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn invalid_document_with(field: &str, value: serde_json::Value) -> CanvasDocument {
+        let base = kernel_vault::build_sample_transformer_notebook();
+        assert!(validate_document_ids(&base).is_ok());
+        let mut raw = serde_json::to_value(&base).unwrap();
+        raw[field] = value;
+        serde_json::from_value(raw).expect("mutated fixture remains a document")
+    }
+
+    #[test]
+    fn document_validation_covers_cards_notes_stage_files_and_concierge_sessions() {
+        let base = kernel_vault::build_sample_transformer_notebook();
+        let mut bad_card = base.cards.first().expect("sample notebook has a card").clone();
+        bad_card.id = "../escape".into();
+        let mut with_card = base.clone();
+        with_card.cards = vec![bad_card];
+        assert!(validate_document_ids(&with_card).unwrap_err().contains("卡片"));
+
+        let with_note = invalid_document_with(
+            "notes",
+            json!([{ "id": "../escape", "fileName": "note.md", "markdown": "", "updatedAt": "2026-01-01T00:00:00Z" }]),
+        );
+        assert!(validate_document_ids(&with_note).unwrap_err().contains("笔记"));
+
+        let with_stage_file = invalid_document_with(
+            "stageFiles",
+            json!([{ "id": "..\\escape", "kind": "canvas" }]),
+        );
+        assert!(validate_document_ids(&with_stage_file).unwrap_err().contains("舞台文件"));
+
+        let with_concierge = invalid_document_with(
+            "conciergeSessions",
+            json!([{ "id": "bad/session", "title": "bad", "updatedAt": "2026-01-01T00:00:00Z" }]),
+        );
+        assert!(validate_document_ids(&with_concierge).unwrap_err().contains("教务处会话"));
+
+        let mut raw = serde_json::to_value(&base).unwrap();
+        let mut card_json = serde_json::to_value(&base.cards[0]).unwrap();
+        card_json["id"] = json!("../nested-card");
+        raw["sessions"][0]["stageData"]["cards"] = json!([card_json]);
+        let nested: CanvasDocument = serde_json::from_value(raw).expect("nested fixture remains a document");
+        assert!(validate_document_ids(&nested).unwrap_err().contains("卡片"));
+    }
+
+    #[test]
+    fn speech_notebook_id_allows_empty_or_safe_ids_and_rejects_path_material() {
+        assert_eq!(validated_speech_notebook_id(None).unwrap(), None);
+        assert_eq!(validated_speech_notebook_id(Some("   ")).unwrap(), None);
+        assert_eq!(
+            validated_speech_notebook_id(Some("  nb-beta38_ok  ")).unwrap(),
+            Some("nb-beta38_ok")
+        );
+        for bad in ["../nb", "nb/child", "nb\\child", "nb:stream", "nb id", &"a".repeat(129)] {
+            assert!(validated_speech_notebook_id(Some(bad)).is_err(), "{bad:?}");
+        }
+    }
 }
