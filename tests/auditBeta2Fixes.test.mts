@@ -43,7 +43,7 @@ test('audit round 25: camera-only 3D frames reuse expression/grid resolution for
   const canvas = read('src/components/mathboard3d/MathBoard3DCanvas.tsx');
   assert.match(render, /resolved\?: MathBoard3DResolvedScene;/);
   assert.match(render, /export function resolveMathBoard3DScene\(scene: MathBoard3DScene, draft = false\)/);
-  assert.match(render, /const \{ items, issues \} = options\.resolved \?\? resolveScene\(scene, draft\);/);
+  assert.match(render, /const resolved = options\.resolved \?\? resolveScene\(scene, draft\);/);
   assert.match(canvas, /const geometryCacheRef = useRef\(new WeakMap<object, \{/);
   assert.match(canvas, /if \(cached && cached\.draft === draft\) return cached\.resolved;/);
   assert.match(canvas, /const resolved = resolveMathBoard3DScene\(renderScene, draft\);/);

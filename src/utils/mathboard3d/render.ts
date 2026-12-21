@@ -137,6 +137,13 @@ export interface MathBoard3DRenderResult {
   extent: number;
 }
 
+/** Frame-invariant projection inputs cached only for a live, memoized resolved scene. */
+const resolvedPlanCache = new WeakMap<MathBoard3DResolvedScene, {
+  visible: MathBoard3DResolvedScene['items'];
+  issues: MathBoard3DIssue[];
+  extent: number;
+}>();
+
 // ---------------------------------------------------------------------------
 // Small vector helpers
 // ---------------------------------------------------------------------------
@@ -951,12 +958,20 @@ export function buildMathBoard3DRender(scene: MathBoard3DScene, options: MathBoa
   const theme = options.theme;
   const selectedId = options.showSelection === false ? null : options.selectedId ?? null;
   const draft = options.draft === true;
-  const { items, issues } = options.resolved ?? resolveScene(scene, draft);
-
-  const visible = items.filter((it) => !it.obj.hidden);
-  const bounds = { m: 0 };
-  for (const it of visible) geoMaxAbs(it.geo, bounds);
-  const extent = clamp(Math.ceil(Math.max(3, bounds.m)), 3, 60);
+  // Resolving geometry only depends on objects/draft, and visibility + world
+  // bounds only depend on that resolved scene. Orbit/zoom reuse the same
+  // resolved object, so skip repeating filter/geoMaxAbs on every preview frame.
+  let plan = options.resolved ? resolvedPlanCache.get(options.resolved) : undefined;
+  if (!plan) {
+    const resolved = options.resolved ?? resolveScene(scene, draft);
+    const visible = resolved.items.filter((it) => !it.obj.hidden);
+    const bounds = { m: 0 };
+    for (const it of visible) geoMaxAbs(it.geo, bounds);
+    const extent = clamp(Math.ceil(Math.max(3, bounds.m)), 3, 60);
+    plan = { visible, issues: resolved.issues, extent };
+    if (options.resolved) resolvedPlanCache.set(options.resolved, plan);
+  }
+  const { visible, issues, extent } = plan;
 
   const projector = createProjector(scene.view, width, height, extent);
   const ctx: BuildCtx = { view: scene.view, theme, projector, selectedId, primitives: [], draft };

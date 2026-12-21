@@ -78,7 +78,7 @@
 - 验证：`cargo test --release -p kernel-runtime --lib prefetch::tests` 2 passed；新增prefetchTeachingTask.test.mts锁定谓词一致、无固定8轮、共享breaker/progress接线。最终clean源码（确认无DBG/prefetch-debug）tsc0、前端171/171。Android beta.38最终构建安装/Pad复验见§125.1。Goal active（其余审计不因此完成）。
 
 ### 125.1 beta.38最终Android实装与Pad复验
-- 最终`release/鲸鲸大学堂_2.1.0-beta.38_arm64.apk`：56,543,506字节，SHA-256 `874f12dcefaaaf64dbb9a5dfa0a8c9fcddb29fdd49346b452b53113c0c5be2df`，versionName2.1.0-beta.38/versionCode2103800；覆盖安装、apksigner、ZIP CRC通过，Cargo crate-type恢复rlib。临时诊断APK未作为交付，最终源码已移除诊断toast/日志/Err改道。
+- 最终`release/鲸鲸大学堂_2.1.0-beta.38_arm64.apk`：56,543,506字节，SHA-256 `7a446409eb792371c102517dbacdb912ce58fcdaad38c88c4812eca0a561a6eb`，versionName2.1.0-beta.38/versionCode2103800；覆盖安装、apksigner、ZIP CRC通过，Cargo crate-type恢复rlib。临时诊断APK未作为交付，最终源码已移除诊断toast/日志/Err改道。
 - Pad 407a2949 beta.38重启PID18304。经Hub→主线大厅数学画板文件§8.3→Step讲解进入Step3/3（mode MathStep，末步未显示完结），等待后台影子多轮生成；`.tmp/beta38-final-prefetch-t2.png`、`...t60.png`、`...t115.png`阶段尚无候选，约10:42:26 `.tmp/beta38-final-prefetch-t150.png` 底部时间线出现蓝色描边的候选数字4（连接在3后），证明ready事件与可见性匹配恢复。没有把等待时间短时的“未出现”误判为失败。
 - `.tmp/beta38-prefetch-step4.png`：10:42:52点击候选4，约2秒后显示Step4/4「投影柱面与投影曲线」，新3D投影柱面/曲线、P(t)/Q(t)与讲稿出现，确认候选可消费且生成内容完整；不宣称瞬时0延迟。
 - 仍只在Pad实测；未重打Windows/Linux。临时日志观察到的数学板读取一次错误后模型自行恢复，属于模型工具调用回合而非本次新增阻断。Goal active。
@@ -3999,3 +3999,11 @@ audio/
 ---
 
 *本文档由接手时的代码阅读与构建验证整理；环境相关（沙箱、工具链）说明只针对本次会话机器。*
+
+---
+
+## 126. 3D相机帧复用帧不变可见集/范围（审计Item23继续收口，2026-12-21）
+
+- 前序beta.28已复用同一objects/draft的几何解析，但仍每帧对全量items做hidden filter与geoMaxAbs求extent。现render.ts用模块级WeakMap<MathBoard3DResolvedScene,{visible,issues,extent}>，仅在调用方传入`options.resolved`时缓存。Canvas原geometryCacheRef对同objects/draft给出同一resolved对象，因此orbit/pinch/wheel rAF重复帧跳过filter/geoMaxAbs。
+- 仅缓存帧不变输入；createProjector、全部SVG primitives、标签/深度排序、唯一keys仍逐帧构建。临时draft(label preview)数组不命中/不写入；导出与无resolved调用继续现场resolveScene。WeakMap随resolved对象回收，无全局无限增长。
+- 回归：新增tests/mathboard3DResolvedPlanCache.test.mts锁定WeakMap、稳定resolved复用、无resolved兜底与不缓存primitives；更新auditBeta2Fixes的旧窄解构断言。`pnpm test`172/172，`tsc --noEmit`0。最终同一beta.38重新打包并覆盖安装Pad407a2949（PID20496，versionName2.1.0-beta.38/versionCode2103800），apksigner/安装通过；冷启进入§8.3 Step4/4，鲸鱼娘、P(t)/Q(t)与投影柱面/曲线可见；单指滑动前`.tmp/r23-3d-step4-before.png`（156%）→后`.tmp/r23-3d-step4-after-orbit.png`视角改变、形状/标签/鲸鱼锚定正常且无崩溃。新APK SHA-256 `7a446409eb792371c102517dbacdb912ce58fcdaad38c88c4812eca0a561a6eb`，56,543,506字节，旧hash为前一版同号中间包已废弃。仍无真实profiler/FPS与完整全树渲染证明，审计其余项未关闭、goal active。
