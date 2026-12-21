@@ -4,6 +4,7 @@ import { escapeHtml } from '@/utils/html';
 import { diagramKindForFence, diagramPlaceholderHtml } from '@/utils/diagram/kinds';
 import { pendingFenceHtml, transformFencedBlocks } from '@/utils/markdownFences';
 import { uniqueMathPlaceholderPrefix } from '@/utils/mathPlaceholderTokens';
+import { morphHtmlIntoElement } from '@/utils/domMorph';
 import {
   hydrateMathBoardBlocks,
   isMathBoardFence,
@@ -67,11 +68,10 @@ const MathMarkdownComponent: React.FC<MathMarkdownProps> = ({ content, className
   const html = useMemo(() => renderMarkdownWithKatex(content ?? ''), [content]);
   const containerRef = useRef<HTMLDivElement>(null);
   const appliedHtmlRef = useRef<string | null>(null);
-  // During streaming, an append-only suffix often leaves the HTML for every
-  // already-rendered block unchanged. Append that suffix to the existing DOM
-  // instead of assigning innerHTML again, which would disconnect every closed
-  // Mermaid/ECharts/math-board instance above it. Any changed earlier byte
-  // (closing a pending fence, table reformat, edit/reload) still replaces html.
+  // During streaming, an append-only suffix is the cheap path. When text grows
+  // inside an existing paragraph/list/quote the closing tag moves, so reconcile
+  // the parsed fragments in place instead of assigning innerHTML wholesale.
+  // Matching hydrated diagram/chart/board nodes are preserved by input source.
   useLayoutEffect(() => {
     const container = containerRef.current;
     if (!container) return;
@@ -80,7 +80,7 @@ const MathMarkdownComponent: React.FC<MathMarkdownProps> = ({ content, className
     if (previous !== null && html.startsWith(previous)) {
       if (html.length > previous.length) container.insertAdjacentHTML('beforeend', html.slice(previous.length));
     } else {
-      container.innerHTML = html;
+      morphHtmlIntoElement(container, html);
     }
     appliedHtmlRef.current = html;
   }, [html]);

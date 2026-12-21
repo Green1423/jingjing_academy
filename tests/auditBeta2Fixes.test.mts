@@ -32,7 +32,7 @@ test('audit round 27: append-only markdown streaming preserves hydrated DOM and 
   assert.match(markdown, /const appliedHtmlRef = useRef<string \| null>\(null\);/);
   assert.match(markdown, /if \(previous !== null && html\.startsWith\(previous\)\) \{/);
   assert.match(markdown, /container\.insertAdjacentHTML\('beforeend', html\.slice\(previous\.length\)\);/);
-  assert.match(markdown, /container\.innerHTML = html;/);
+  assert.match(markdown, /morphHtmlIntoElement\(container, html\);/);
   assert.match(markdown, /appliedHtmlRef\.current = html;/);
   assert.match(diagram, /\[data-jj-diagram\]\[data-jj-state="ready"\], \[data-jj-diagram\]\[data-jj-state="rendering"\]/);
   assert.match(mathboard, /\[data-jj-mathboard\]\[data-jj-state="ready"\], \[data-jj-mathboard\]\[data-jj-state="rendering"\]/);

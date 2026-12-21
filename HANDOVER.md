@@ -4288,3 +4288,14 @@ audio/
 - 回归`tests/markdownFences.test.mts`新增1项：`- task\n\n    ```mermaid\n    flowchart LR\n      A-->B\n    ````识别 info=mermaid closed startLine2 body=`flowchart LR\n  A-->B`且output占位；顶层4空格` ```mermaid`不触发回调、文本原样。全套tsc0、`pnpm test` **199/199**。
 - Windows dev+CUA真实（windowId20124856）：在dev笔记先写`# 列表缩进围栏`、`- 列表项`、空行、4空格缩进未闭合mermaid/flowchart TD/A --> B；2s截图/树显示列表保持且status「正在生成流程图…」；改成4空格闭合后3.5s截图真实Mermaid出现A→B两节点及箭头、pending消失、无渲染失败。证据`.tmp/r52-list-indented-fence-pending.webp`、`.tmp/r52-list-indented-fence-rendered.webp`。真实GUI用MarkdownNotePreview（其findUnclosed已用新transform）；MathMarkdown内已闭合列表围栏仅逻辑transform测试，未构造模型气泡视觉验收。
 - 未宣称嵌套/混合无序有序列表、tab或引用+列表全部CommonMark精确兼容；MathMarkdown流式段落内部全量innerHTML重建、其他性能/事务/安全项仍未修；无重打包，goal active。
+
+---
+
+## 155. AUDIT_2_1_0_BETA38.md Item12后半 / BETA2 Item22（部分）：MathMarkdown流式段落内部改为原位DOM reconciliation
+
+- 原实现只在整段HTML字符串严格prefix时追加；流式增加段落/列表/引用内的文字会移动closing标签，startsWith恒false而container.innerHTML=html整块替换，断开并销毁已水合Mermaid/ECharts/mathboard。首次渲染也直接innerHTML。
+- 新增`src/utils/domMorph.ts`：`morphHtmlIntoElement(container,html)`用template.innerHTML/parse获得新DocumentFragment；morphChildren按位置处理，canReuse要求nodeType相同且元素tagName+namespaceURI相同；同节点morphNode原位处理。文本/注释只改nodeValue（保留文本node）；元素syncAttributes增删/赋值，然后递归morphChildren，其中类型/标签不匹配replaceChild(cloneNode)，多余旧节点removeChild，末尾新节点appendChild(clone)。关键：hydrationKind识别data-jj-diagram/mathboard，sameHydrationInput要求kind及data-jj-source/data-jj-diagram一致则**整个返回不改**，保留data-jj-state=ready、SVG/Canvas/控件等水合子DOM；source变化不保留，属性改回pending并以新loading占位替换旧水合子节点，旧图断开并由现有microtask cleanup释放。
+- `MathMarkdown.tsx`：老append-only prefix fast path不变；任何非prefix变化（含首次previous null）改调morphHtmlIntoElement，不再container.innerHTML赋值。现有useEffect cleanup只dispose disconnected handled节点；保留的connected ready节点不会被清掉，hydrateDiagramBlocks/hydrateMathBoardBlocks只处理pending并计ready存量配额。
+- 测试：`tests/mathMarkdownDomMorph.test.mts`两项静态逻辑接线+行为约束，更新auditBeta2Fixes round27旧期望（innerHTML→morph）。`pnpm exec tsc --noEmit`0、`pnpm test` **201/201**。
+- 独立真实Edge（playwright-core测试脚本.tmp/r53-dom-morph-check.mjs，esbuild bundling纯domMorph.ts，非mock DOM，不是Windows dev WebView）：先将data-jj-diagram占位标ready并放`<svg id=live-chart>`，对同源新HTML（loading占位+p文字变长+li更新增加）morph后断言sameMarker=true、sameSvg=true、state=ready、sameParagraph=true(含firstChild文本node)、textUpdated=true、listItems[new,second]；随后换data-jj-source，旧SVG disconnected/新占位pending=true。DOM_MORPH_CHECK=PASS。
+- 局限：这是单测工具级真实浏览器DOM身份验证；Windows dev HMR已应用改动但本轮没有可驱动真实模型流式聊天气泡来观测时序，不宣称实际模型流式或全性能审计通过。首次大切换仍可能按位置重建，hydrate async中途错位未做全面fuzz；真实Pad/Linux/重打包仍未做，goal active。
