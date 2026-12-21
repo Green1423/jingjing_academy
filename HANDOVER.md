@@ -4417,3 +4417,14 @@ audio/
 - Concierge原wrapper删除（无调用/无测试），`persist_concierge_doc_update_from_base`实际生产；与turn相同base merge fields/title。调用点：turn.rs 628 standalone exam（以此前未改doc_snapshot为base）、1129 staged中间落盘、1365最终；concierge.rs 564每次工具后增量、616最终，均baseline为真正回合起始doc_snapshot。
 - 验证：`cargo +stable... test --release -p kernel-runtime --lib --locked merge_by_id`1 passed；再跑`... sessions::tests` **15 passed/0 failed**，无dead_code warning。测试覆盖base A1/B2/C3/D4/E5、live A9/B2/D4/U5/E5、incoming A5/B2/C6/E8/N6/U7 => A9/B2/U5/E8/N6：并发编辑/新增/删除保留，AI无冲突B/E更新与N新增也保留，C的AI更新不复活用户删除，A/U冲突用户胜。
 - 明确剩余：仅topics/focusLessons/schedules/title。cards/edges/inkStrokes/mindmap/notes/mathBoard/pinTags/branches等异步合并未做；Concierge前端canvas-mutated未接收incoming.sessions与session-created未使用effect.sessionId仍未修；无实际并发GUI模型实测、无重打包。
+
+---
+
+## 168. AUDIT_2_1_0_BETA38.md Item9三处围栏：effective会话历史、命题用户文本角色、Concierge工具取消
+
+- 审计原状：history_src通过原始入参concierge_session_id查历史，未用resolve后的effective_cid，新线程可能回退旧消息/错读别线程；系统角色后对exam teacher把user_prompt截600字拼进sys_prompt，令用户文本以system指令角色出现；StudyToolContext.cancel固定None，工具不继承本Concierge回合取消。
+- 修复concierge.rs：删`if is_exam_teacher { request_preview...sys_prompt.push_str... }`并去sys_prompt mut。role系统prompt只保留fixed角色/笔记本概览/操作约束；真实user_prompt只经既有末尾`Message::user`或`Message::user_with_images`，命题老师同样读取最后user message。
+- history_src改为`doc_snap.concierge_sessions.iter().find(|c| c.id == effective_cid)`，找到用其messages，否则legacy concierge_messages（与现有effective_cid=args or default/系统路由一致）。不会因请求传新建thread id回退legacy或旧session历史。
+- tool_ctx.cancel `Some(cancel.clone())`，与turn.rs相同用register_turn_cancel所得本线程token；不取消教学线程/其它Concierge线程。
+- tests::concierge_routing_tests新增test：include真实源断言system概览块不含user_prompt、history块只按effective_cid不引用concierge_session_id、tool_ctx块有Some(cancel.clone())且无None；加原system thread打开测试。cargo test --release -p kernel-runtime --lib --locked concierge_routing_tests => **2 passed/0 failed/0 warnings**。
+- 范围：未修固定`for _sub in 0..10`静默退出与Concierge上下文压缩；未真实模型调用/取消GUI验收；仅Rust单测/编译。未重打包。

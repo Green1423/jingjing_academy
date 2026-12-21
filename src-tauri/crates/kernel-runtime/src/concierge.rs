@@ -180,7 +180,7 @@ impl AcademyRuntime {
              7. 布置完会话后，只需用 1~2 句干练中文告知用户「已为你布置好 XX 专题会话，正在前往开讲/转化」。"
         };
 
-        let mut sys_prompt = format!(
+        let sys_prompt = format!(
             "{sys_role}\n当前笔记本：《{}》\n\
              - 进度模块：{}\n\
              - 已有学习会话（可用 notebook_resume_session 调取）：{}\n\
@@ -195,11 +195,6 @@ impl AcademyRuntime {
             papers_str,
             sources_str
         );
-        if is_exam_teacher {
-            let request_preview: String = user_prompt.chars().take(600).collect();
-            sys_prompt.push_str(&format!("\n用户本次命题要求：{}", request_preview.trim()));
-        }
-
         let retry_requested = retry.is_some();
         let retry_ctx = retry.unwrap_or_default();
         let retry_prefix = if retry_requested && retry_ctx.has_partial {
@@ -209,9 +204,10 @@ impl AcademyRuntime {
         };
         let mut messages: Vec<Message> = vec![Message::system(sys_prompt)];
         // Load recent messages from the targeted ConciergeSession (or fallback legacy concierge_messages)
-        let history_src: &[SessionMessage] = concierge_session_id
-            .as_deref()
-            .and_then(|cid| doc_snap.concierge_sessions.iter().find(|c| c.id == cid))
+        let history_src: &[SessionMessage] = doc_snap
+            .concierge_sessions
+            .iter()
+            .find(|c| c.id == effective_cid)
             .map(|c| c.messages.as_slice())
             .unwrap_or(&doc_snap.concierge_messages);
         let recent_start = history_src.len().saturating_sub(12);
@@ -355,7 +351,7 @@ impl AcademyRuntime {
             origin_is_branch: false,
             is_teaching_branch: false,
             teaching_branches_this_turn: Arc::new(AtomicUsize::new(0)),
-            cancel: None,
+            cancel: Some(cancel.clone()),
         };
         let concierge_tools = self
             .tools
@@ -651,5 +647,21 @@ mod concierge_routing_tests {
         assert!(!resolve_concierge_is_system(false, "concierge-academic"));
         assert!(!resolve_concierge_is_system(false, "concierge-exam"));
         assert!(resolve_concierge_is_system(true, "concierge-system"));
+    }
+
+    #[test]
+    fn concierge_history_and_system_role_are_isolated_and_tools_receive_turn_cancel() {
+        let source = include_str!("concierge.rs");
+        let system_block = &source[source.find("let sys_prompt = format!(").unwrap()
+            ..source.find("let mut messages: Vec<Message> = vec![Message::system(sys_prompt)];").unwrap()];
+        assert!(!system_block.contains("user_prompt"), "user text must not be embedded into the system role");
+        let history_block = &source[source.find("let history_src: &[SessionMessage]").unwrap()
+            ..source.find("let recent_start = history_src.len()").unwrap()];
+        assert!(history_block.contains("find(|c| c.id == effective_cid)"), "history must resolve the effective Concierge thread");
+        assert!(!history_block.contains("concierge_session_id"), "raw requested thread id must not bypass new-thread isolation");
+        let ctx_block = &source[source.find("let tool_ctx = StudyToolContext").unwrap()
+            ..source.find("let concierge_tools = self").unwrap()];
+        assert!(ctx_block.contains("cancel: Some(cancel.clone()),"));
+        assert!(!ctx_block.contains("cancel: None,"));
     }
 }
