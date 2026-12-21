@@ -4204,3 +4204,13 @@ audio/
 - `kernel-tools/src/permissions.rs`：`ApprovalGate::record_audit`改`async fn`，构造含ts/command/cwd/verdict/exitCode的JSON行后clone path，`tokio::task::spawn_blocking(move || append_audit_record(&path,&line)).await`，等待写入以保留offload与审计顺序；`append_audit_record`负责建父目录/append/write。approval.rs七处、dispatch_exec.rs四处调用全部`.await`；编译成功且全套测试通过即无漏掉未await的调用。保留best-effort：写入失败/Join取消不改变原工具执行结果。
 - Unix（含Android）用`std::os::unix::fs::OpenOptionsExt::mode(0o600)`创日志，并对已有文件`set_permissions(0o600)`修复过宽原权限；非Unix含Windows沿用OS默认ACL，未新增Windows DACL限制，不宣称Windows同等0600。
 - 验证新增`audit_record_is_awaited_in_order_and_unix_file_is_private`：await两次写入后文件两行、JSON verdict/exitCode/完整command正确且顺序approved-once→executed；cfg(unix)在Linux/Android构建时编译0600断言（本次Windows host运行不含权限断言）。`cargo test --release -p kernel-tools --lib --locked` **99 passed**。未在真实浏览器/桌面运行期做日志并发压测，未重打包APK。
+
+---
+
+## 147. Windows dev + CUA 实机补证：MathMarkdown 旧PUA标记在真实WebView2保持字面（源码3503fab，未重打包）
+
+- 用户要求恢复用Windows dev+CUA推进，不再仅等Pad。重新启动`pnpm tauri dev`（TEMP/TMP=.tmp，数据仅.tmp/dev-data），debug构建成功，PID116384窗口标题鲸鲸大学堂。没有重新打包，release APK仍e013...旧包。
+- 通过CUA窗口后台UI操作：填写标题创建dev-only笔记本「Windows CUA 审计回归」（vault id nb-0b38b807，看到Toast已创建及首页正常渲染）；打开新建资源模态（六选项画布/导图/笔记/数学画板/导入/拍照），选择新建Markdown笔记，填写`PUA-Markdown-Regression`创建后自动进入分屏笔记舞台。
+- 通过UIA setValue向真实`Markdown 源码编辑器`写入74字符测试fixture：标题「PUA 占位符回归」、正文旧inline标记E000T0E001夹在中文间、旧block标记独立一段E000B0E001、公式`$x^2$`与`$\frac{1}{2}$`、以及「应显示公式…并保留上一行」。等待后界面显示「已自动保存」，分屏两侧可见；无障碍树中旧inline/block标记仍在预览文字中，CUA截图显示为其字形缺字方框并保留T0/B0，两个公式渲染成上标x²与二分之一分数，标题/说明未丢失。
+- 独立读取`.tmp/dev-data/vault/notebooks/.../canvas.json`：找到id nb-0b38b807的notes[PUA-Markdown-Regression.md]，hasOldInline=True、hasOldBlock=True、hasFormula=True，74 chars。确认不是仅源码编辑器展示而是真实保存到测试vault。只写.tmp开发数据，未触碰AUDIT文件或正式用户数据。
+- CUA原始截图（规范副本）保留`.tmp/r45-pua-markdown-actual.webp`。这是一项真实Windows GUI渲染/保存证据，不外推到审计所有Markdown规则、流式段落内增量重建、Pad、真实麦克风或Linux交付；这些仍未完成，goal active。
