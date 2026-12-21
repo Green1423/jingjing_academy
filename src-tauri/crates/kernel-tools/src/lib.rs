@@ -64,6 +64,65 @@ pub enum ToolError {
     ExecutionFailed(String),
 }
 
+/// Resolves only when the owning turn is cancelled. Without a token this
+/// never resolves, so timeout-only waits preserve their existing behaviour.
+pub(crate) async fn wait_for_turn_cancel(ctx: &StudyToolContext) {
+    wait_for_cancel(ctx.cancel.as_ref()).await
+}
+
+pub(crate) async fn wait_for_cancel(
+    token: Option<&tokio_util::sync::CancellationToken>,
+) {
+    match token {
+        Some(token) => token.cancelled().await,
+        None => std::future::pending::<()>().await,
+    }
+}
+
+pub(crate) fn turn_cancelled_error(label: &str) -> ToolError {
+    ToolError::ExecutionFailed(format!("{label}: 回合已取消"))
+}
+
+#[cfg(test)]
+mod turn_cancel_tests {
+    use super::*;
+    use std::time::Duration;
+    use tokio_util::sync::CancellationToken;
+
+    #[tokio::test]
+    async fn cancellation_future_never_resolves_without_a_turn_token() {
+        let result = tokio::time::timeout(Duration::from_millis(20), wait_for_cancel(None)).await;
+        assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn cancellation_future_resolves_for_pre_cancelled_and_later_cancel() {
+        let already = CancellationToken::new();
+        already.cancel();
+        assert!(tokio::time::timeout(Duration::from_millis(50), wait_for_cancel(Some(&already)))
+            .await
+            .is_ok());
+
+        let later = CancellationToken::new();
+        let canceller = later.clone();
+        let task = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(15)).await;
+            canceller.cancel();
+        });
+        assert!(tokio::time::timeout(Duration::from_millis(250), wait_for_cancel(Some(&later)))
+            .await
+            .is_ok());
+        task.await.expect("canceller task should finish");
+    }
+
+    #[test]
+    fn cancelled_tool_error_is_explicit_and_non_retryable_reason_is_visible() {
+        let message = turn_cancelled_error("APPROVAL_CANCELLED").to_string();
+        assert!(message.contains("APPROVAL_CANCELLED"));
+        assert!(message.contains("回合已取消"));
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolOutcome {

@@ -20,6 +20,9 @@ pub(super) async fn require_tool_approval(
     command_label: &str,
     cwd: &Path,
 ) -> Result<(), ToolError> {
+    if ctx.cancel.as_ref().is_some_and(|token| token.is_cancelled()) {
+        return Err(super::turn_cancelled_error("APPROVAL_CANCELLED"));
+    }
     let verdict = ctx
         .approval_gate
         .evaluate(command_label, cwd, &ctx.workspace_root)
@@ -83,15 +86,23 @@ pub(super) async fn require_tool_approval(
                 ));
             }
 
-            let decision = match tokio::time::timeout(approval_timeout, rx).await {
-                Ok(Ok(dec)) => dec,
-                _ => {
+            let decision = tokio::select! {
+                _ = super::wait_for_turn_cancel(ctx) => {
                     ctx.approval_gate.remove_pending(&request_id).await;
                     ctx.approval_gate
-                        .record_audit(command_label, cwd, "approval-timeout", None);
-                    return Err(ToolError::ExecutionFailed(
-                        "APPROVAL_TIMEOUT: 等待用户审批超时，已按安全策略拒绝执行。".into(),
-                    ));
+                        .record_audit(command_label, cwd, "approval-cancelled", None);
+                    return Err(super::turn_cancelled_error("APPROVAL_CANCELLED"));
+                }
+                result = tokio::time::timeout(approval_timeout, rx) => match result {
+                    Ok(Ok(dec)) => dec,
+                    _ => {
+                        ctx.approval_gate.remove_pending(&request_id).await;
+                        ctx.approval_gate
+                            .record_audit(command_label, cwd, "approval-timeout", None);
+                        return Err(ToolError::ExecutionFailed(
+                            "APPROVAL_TIMEOUT: 等待用户审批超时，已按安全策略拒绝执行。".into(),
+                        ));
+                    }
                 }
             };
 

@@ -78,16 +78,17 @@ pub(super) async fn ask_user(
         return Err(ToolError::ExecutionFailed("提问通道已关闭".into()));
     }
 
-    let answer = match tokio::time::timeout(
-        std::time::Duration::from_secs(900),
-        rx,
-    )
-    .await
-    {
-        Ok(Ok(ans)) => ans,
-        _ => {
+    let answer = tokio::select! {
+        _ = super::wait_for_turn_cancel(ctx) => {
             ctx.ask_user_gate.remove_pending(&request_id).await;
-            return Err(ToolError::ExecutionFailed("等待学习者回答超时".into()));
+            return Err(super::turn_cancelled_error("ASK_USER_CANCELLED"));
+        }
+        result = tokio::time::timeout(std::time::Duration::from_secs(900), rx) => match result {
+            Ok(Ok(ans)) => ans,
+            _ => {
+                ctx.ask_user_gate.remove_pending(&request_id).await;
+                return Err(ToolError::ExecutionFailed("等待学习者回答超时".into()));
+            }
         }
     };
 

@@ -1,4 +1,4 @@
-# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.35
+# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.36
 
 AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel + Material Design 3。支持笔记本/资料精读、自由画布、思维导图、数学画板（2D JSXGraph + 3D SVG）、Slide 分镜、闪卡、Step 单步讲解与小鲸鱼助教语音。
 
@@ -9,6 +9,14 @@ AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel
 - **beta.32交付与实机边界**：最终Android beta.32 APK 56,510,478字节 SHA-256 `c185f8a17efc25ec111cd9106995d12913ea18d2f45c524ce17203086efd3c79`，覆盖安装Pad407a2949后重启PID20235；实测2D单指平移画面/坐标及鲸鱼锚点、3D单指旋转球面与鲸鱼指重点，测试143/143。双指3D/2D绘图工具及画布/导图触控仅数学/状态机/显式配置回归，未做真机多指；“等场景”中画布与导图是锁定ReactFlow原生手势，不冒充新增自定义多指实现。Windows/Linux仍是beta.31，不含本轮手势；详见[HANDOVER §119](./HANDOVER.md)。
 
 - **校验清单**：`release/SHA256SUMS-2.1.0-beta.31.txt`（655字节，UTF-8 LF，6条）覆盖Android ARM64 APK、Windows x64/ARM64 portable ZIP、Linux x64 deb/rpm、Linux ARM64 deb；逐条重新读取六个实际文件核验digest一致。它只描述文件完整性，不代表各平台已运行验收或审计关闭。
+
+## 2.1.0-beta.36：回合取消现在结束审批/提问等待并终止命令（2026-12-21）
+
+- **取消令牌接入**：`kernel-tools`新增`wait_for_turn_cancel`公共future，接入三项原本只看超时的等待。
+  - Side-effecting工具审批：等待审批的`tokio::select!`同时监听turn cancel；取消时移除pending、审计记录`approval-cancelled`并返回失败，不会自动放行。进入审批前已有取消令牌时立即拒绝。
+  - `ask_user`：等待学习者回答同轮select取消，移除pending提问并返回`ASK_USER_CANCELLED`，不再挂住900秒。
+  - `run_command`：取消与超时竞争；取消时drop读取/等待future后kill并wait回收直接子进程，审计`cancelled`并返回`COMMAND_CANCELLED`。孙进程/分离进程仍属OS级残余，Python子进程和PDF视觉返图/答案TTS等待尚未全接入，不宣称取消令牌已贯穿全部链路。
+- Rust release `cargo check -p kernel-tools --lib`通过；新增3个`turn_cancel_tests`在release profile实际执行通过；前端增加取消接线回归，156/156、tsc通过。详见[HANDOVER §123](./HANDOVER.md)。Android新包等实测。
 
 ## 2.1.0-beta.35：3D旋转/缩放收手改为纯相机状态，不再提交整份文档撤销项（2026-12-21）
 

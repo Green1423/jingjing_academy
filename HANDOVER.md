@@ -1,6 +1,6 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：**2.1.0-beta.35**（Android versionCode 2103500；最新 §122：3D相机变化纯视图持久化不增revision/undo）
+> 当前版本：**2.1.0-beta.36**（Android versionCode 2103600；最新 §123：审批/ask_user/run_command等待接入turn取消令牌）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
@@ -68,6 +68,16 @@
 - **链接修复（仅临时工具链配置，不改产品源码）**：目标是LLVM MinGW `aarch64-pc-windows-gnullvm`。前几次失败分别因主机build script也误用ARM64链接器/库、资源编译windres找不到DLL。最终保留主机CLion mingw gcc；`PATH`前置`C:\jj-build-tools\arm-bin-shim`并把`C:\jj-build-tools\llvm-mingw-20261215-msvcrt-x86_64\bin`追加在末尾供shim加载DLL；`CARGO_TARGET_AARCH64_PC_WINDOWS_GNULLVM_LINKER`指绝对aarch64 clang.exe，`CARGO_TARGET_DIR=C:\jj-build-target`，仅设置`CARGO_TARGET_AARCH64_PC_WINDOWS_GNULLVM_RUSTFLAGS=-L native=D:\projects\jingjing_academy\.tmp\arm64-runtime-shims`。临时shims把LLVM工具链真实ARM64 `libunwind.a`复制命名为`libgcc_eh.a`、`libclang_rt.builtins-aarch64.a`复制命名为`libgcc.a`，供rustc显式请求的UNIX库名找到正确架构实现；未用x64库混链。`WINARM_EXIT=0`，release重编3m19s，日志`.tmp/winarm-b30-build7.log`。
 - 新EXE `C:\jj-build-target\aarch64-pc-windows-gnullvm\release\jingjing-academy.exe`：22,515,712字节，SHA-256 `f450978b08ccba710697eaf0fff28a972499e62fb10ae1c11aacadd640c00f5a`，PE Machine 0xAA64，FileVersion/ProductVersion=2.1.0-beta.30，FileDescription=鲸鲸大学堂。llvm-objdump确认file format coff-arm64、PE32+、Subsystem Windows GUI，导入WebView2Loader.dll；未签名。相邻ARM64 WebView2Loader.dll 146,536字节，machine0xAA64，SHA-256 `a0de1844933a10c898f833771a85f0ab9a0e3c745d4715f63d2d9730f9416025`。
 - `python .tmp/pack-win-2100b30.py arm64` exit0，生成`release/win-ready-2.1.0-beta.30-arm64/`及`release/鲸鲸大学堂_2.1.0-beta.30_arm64_portable.zip`：13,951,311字节，SHA-256 `d4b9a0d3dee7cc0fb9b2cc96dba197e1b65b3165509cef262c3bcf947f848a32`，ZIP CRC通过，内部EXE/DLL均0xAA64且与构建产物哈希一致，使用说明5711字节含最新鲸鱼/优化与partial边界。先前旧beta2 ARM64包仍在release，不是beta30；新ZIP只写新版本文件。未做Windows ARM64硬件/模拟器启动验收，不可宣称Windows交互全通过。Linux等其余目标未重打；继续active。
+
+## 123. 2.1.0-beta.36：取消令牌贯穿关键工具等待（2026-12-21）
+- **审计Item12部分关闭**：之前approval.rs的120s审批和dispatch_ask_user.rs的900s问答只用timeout包裹rx，取消回合不会让等待返回或清pending；run_command的60s进程等待也忽略ctx.cancel。现在kernel-tools::wait_for_cancel(Option<&CancellationToken>)在Some时等cancelled，None时pending；wait_for_turn_cancel(ctx)包装。turn_cancelled_error明确返回“某标签: 回合已取消”。
+- approval：入口先查is_cancelled；select的cancel分支remove_pending、record_audit("approval-cancelled")并Err，绝不进入allow；超时和正常回答原分支保留。ask_user：select取消分支remove_pending并Err，超时保留。run_command：把读stdout/stderr+child.wait包装进timeout future并放进局部块select；不再取消分支引用child以免借用冲突；返回None后future已drop，child.kill().await+wait().await回收直接子进程并审计cancelled。
+- 验证：`cargo +stable... check --release -p kernel-tools --lib --locked` exit0；`cargo test --release -p kernel-tools --lib turn_cancel_tests`运行3 tests通过（无token永不完成、预取消/稍后取消完成、错误内容）；前端cancellationWaits.test.mts检查select接线，156/156、tsc通过。未完整覆盖embedded Python内部任务终止、视觉反馈/答案TTS等待、其他阻塞链路；仍不能称“取消令牌贯穿全部等待”，goal active。最终Android结果§123.1。
+
+### 123.1 beta.36 Android实装
+- 最终`release/鲸鲸大学堂_2.1.0-beta.36_arm64.apk`：56,510,606字节，SHA-256 `de7f63c17fb7161a8e768a01ec52fef984b22b1b6cda69256f3af3aef8dc917d`，versionCode2103600/versionName2.1.0-beta.36；覆盖安装、apksigner、ZIP CRC通过，PID29104。旧数据保留，重启后正常回到Hub（`.tmp/beta36-launch.png`）。`release/SHA256SUMS-2.1.0-beta.36.txt`一致。未在本轮真实进行“审批中/问答中点击停止”的端到端Pad操作，取消行为由Rust真实future测试+release编译+前端接线测试验证，不冒充真机取消实测；Win/Linux仍旧包，goal active。
+
+
 
 ## 122. 2.1.0-beta.35：3D相机状态纯视图持久化（2026-12-21）
 - **审计残余（3D拖动结束全量提交）**：此前MathBoard3DView.commitScene所有view-only手势都调用MathBoardStage.handleSceneChange→updateMathBoard→mutateDocument；会normalize全3D对象、递增revision并推入整份文档undo。beta35加入onViewChange prop/ref，previous.objects===next.objects且view对象变化时直接交view给新store action；对象操作仍走原onChange。

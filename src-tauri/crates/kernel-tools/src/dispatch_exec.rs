@@ -207,7 +207,8 @@ pub(super) async fn run_command(
     let mut child = cmd.spawn().map_err(|e| ToolError::ExecutionFailed(format!("启动进程失败：{e}")))?;
     let stdout_pipe = child.stdout.take();
     let stderr_pipe = child.stderr.take();
-    let out_res = tokio::time::timeout(std::time::Duration::from_secs(timeout_secs), async {
+    let wait_result = {
+    let run = async {
         let (stdout_res, stderr_res) = tokio::join!(
             async {
                 match stdout_pipe {
@@ -224,8 +225,21 @@ pub(super) async fn run_command(
         );
         let status = child.wait().await?;
         Ok::<_, std::io::Error>((status, stdout_res?, stderr_res?))
-    })
-    .await;
+    };
+    tokio::select! {
+        _ = super::wait_for_turn_cancel(ctx) => None,
+        result = tokio::time::timeout(std::time::Duration::from_secs(timeout_secs), run) => Some(result),
+    }
+    };
+    let out_res = match wait_result {
+        Some(result) => result,
+        None => {
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            ctx.approval_gate.record_audit(&command, &cwd, "cancelled", None);
+            return Err(super::turn_cancelled_error("COMMAND_CANCELLED"));
+        }
+    };
 
     match out_res {
         Ok(Ok((status, (stdout_bytes, stdout_truncated), (stderr_bytes, stderr_truncated)))) => {
