@@ -8,6 +8,26 @@ use kernel_llm::types::*;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+/// Keep the image's declared raster MIME when stripping a base64 data URL.
+/// Plain base64 stays on the historical PNG default used by canvas captures.
+pub(crate) fn split_image_data_url(raw: &str) -> (String, String) {
+    if let Some((meta, payload)) = raw.strip_prefix("data:").and_then(|rest| rest.split_once(',')) {
+        if let Some(media_type) = meta.strip_suffix(";base64") {
+            let normalized = match media_type.trim().to_ascii_lowercase().as_str() {
+                "image/png" => Some("image/png"),
+                "image/jpeg" | "image/jpg" => Some("image/jpeg"),
+                "image/webp" => Some("image/webp"),
+                "image/gif" => Some("image/gif"),
+                _ => None,
+            };
+            if let Some(media_type) = normalized {
+                return (media_type.to_string(), payload.to_string());
+            }
+        }
+    }
+    ("image/png".to_string(), raw.to_string())
+}
+
 impl AcademyRuntime {
     /// Marquee / Region Ask: takes selected canvas text OR captured region PNG screenshot,
     /// queries the active model, and pins a compact `PinTag` strictly into the originating session!
@@ -55,14 +75,10 @@ impl AcademyRuntime {
 
         let user_msg = if ask_mode == "image" {
             if let Some(b64) = image_base64.as_ref().filter(|s| !s.trim().is_empty()) {
-                let cleaned = b64
-                    .strip_prefix("data:image/png;base64,")
-                    .or_else(|| b64.strip_prefix("data:image/jpeg;base64,"))
-                    .unwrap_or(b64)
-                    .to_string();
+                let (media_type, cleaned) = split_image_data_url(b64);
                 Message::user_with_image(
                     format!("笔记本：《{doc_title}》\n这是我框选的画布截图区域。\n问题：{question}"),
-                    "image/png",
+                    media_type,
                     cleaned,
                 )
             } else {
@@ -171,5 +187,54 @@ impl AcademyRuntime {
             pin,
             document: updated_doc,
         })
+    }
+}
+
+#[cfg(test)]
+mod pin_mime_tests {
+    use super::split_image_data_url;
+
+    #[test]
+    fn split_image_data_url_preserves_supported_mime_and_strips_only_the_data_header() {
+        assert_eq!(
+            split_image_data_url("data:image/jpeg;base64,YWJj"),
+            ("image/jpeg".into(), "YWJj".into())
+        );
+        assert_eq!(
+            split_image_data_url("data:image/png;base64,QUJD"),
+            ("image/png".into(), "QUJD".into())
+        );
+        assert_eq!(
+            split_image_data_url("data:IMAGE/JPG;base64,QUJD"),
+            ("image/jpeg".into(), "QUJD".into())
+        );
+        assert_eq!(
+            split_image_data_url("data:image/webp;base64,UklGRg=="),
+            ("image/webp".into(), "UklGRg==".into())
+        );
+        assert_eq!(
+            split_image_data_url("data:image/gif;base64,R0lGODlh"),
+            ("image/gif".into(), "R0lGODlh".into())
+        );
+    }
+
+    #[test]
+    fn split_image_data_url_keeps_bare_payload_default_and_rejects_unknown_or_non_base64_headers() {
+        assert_eq!(
+            split_image_data_url("YWJj"),
+            ("image/png".into(), "YWJj".into())
+        );
+        assert_eq!(
+            split_image_data_url("data:image/svg+xml;base64,PHN2Zz4="),
+            ("image/png".into(), "data:image/svg+xml;base64,PHN2Zz4=".into())
+        );
+        assert_eq!(
+            split_image_data_url("data:text/html;base64,PHNjcmlwdD4="),
+            ("image/png".into(), "data:text/html;base64,PHNjcmlwdD4=".into())
+        );
+        assert_eq!(
+            split_image_data_url("data:image/png,raw-not-base64"),
+            ("image/png".into(), "data:image/png,raw-not-base64".into())
+        );
     }
 }

@@ -4309,3 +4309,14 @@ audio/
 - `src/components/hub/ProgressSection.tsx`改import useCountUpMany，四项一个数组调用`.map(Math.round)`，保留700ms与四项显示/Donut逻辑。每帧由一个hook维护一个rAF，React状态每帧一次而非4次；DOM/可访问/视觉样式未改。
 - `tests/progress.test.mts`新增静态回归：useCountUpMany签名/map批量next/一个body内两处requestAnimationFrame(tick)（首次预约+同tick续约，属同一循环）；组件仅一次useCountUpMany解构四项且无旧useCountUp调用。`pnpm exec tsc --noEmit`0，`pnpm test` **202/202**。
 - Windows dev由Vite HMR应用后CUA观察“你的进度/还没有课程与进度”空态仍正常、无ErrorOverlay；该dev笔记本没有课程进度，本轮没有在GUI观察非零数字动画，也没有帧时间profiling，不能把静态回归当性能基准。其余前端订阅/Concierge rAF/动效/异步Rust等性能项未完成，无重打包，goal active。
+
+---
+
+## 157. AUDIT_2_1_0_BETA38.md 功能Item2（部分）：多模态图片MIME按真实data URL传递
+
+- 审计：pin.rs剥离jpeg前缀后硬编码image/png且用独立CancellationToken::new()无超时不可取消；MaterialViewerModal图片资料PNG/WebP/SVG一律硬编码image/jpeg，`^data:image/\w+;base64,`不能剥svg+xml。
+- 新增`src/utils/imageDataUrl.ts::parseImageDataUrl(raw)`：正则`^data:(image/[a-z0-9.+-]+);base64,`（忽略大小写）捕获实际MIME并转小写，base64Data只slice匹配header长度，dataUrl原样；裸base64无头按旧默认image/png返回。
+- `MaterialViewerModal.tsx`：capturedCrop状态和captureFullVisualPage/cropVisualRegion返回类型扩为ParsedImageDataUrl，PDF画布/裁剪生成的jpeg与图片payload.binaryBase64统一走parseImageDataUrl；去掉四处手工replace的\w+正则。handleSubmitCapturedCrop的imgPayload用capturedCrop.mediaType，整页startNewSession images用pageShot.mediaType；这两处原来硬编码jpeg。PNG/WebP/SVG原页因此不再误标成JPEG；SVG仍按真实`image/svg+xml`，并不保证上游Vision模型支持SVG，若要跨供应商稳定识别仍需服务端转栅格化（未做）。
+- `kernel-runtime/src/pin.rs`：新增纯`split_image_data_url(raw)->(String,String)`，识别data:前缀、分号前meta、要求以`;base64`结尾；仅接受PNG、JPEG(image/jpg归一jpeg)、WebP、GIF，返回归一MIME与严格去掉header后的payload；裸base64→image/png原样payload；未知MIME或非base64头→旧fallback image/png+raw原样（不剥任意不可信头）。ask_region_pin从data URL取media_type传给Message::user_with_image，不再硬编码png。
+- 测试：`tests/imageMime.test.mts`2项（PNG/JPEG/WebP/GIF/SVG+xml全header剥离、大小写、裸base64；组件静态传真实MIME且无残留硬编码jpeg/旧regex）；`pin.rs`新增pin_mime_tests2项（四支持MIME与jpg归一/裸默认/未知svg+xml或text与无base64不误解析）。前端tsc0、**204/204**；Rust `cargo test --release -p kernel-runtime --lib --locked pin_mime` **2 passed**（不是全workspace）。
+- 未做真实Vision API调用、SVG栅格化或GUI上传PDF/图片验证。pin的独立CancellationToken::new()且无timeout、无法被turn cancel仍保留原缺口，不宣称整个Item2关闭。为编辑Rust停止并随后重启Windows dev；无重打包，goal active。

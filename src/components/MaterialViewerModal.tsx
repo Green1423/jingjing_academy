@@ -40,6 +40,7 @@ import {
 } from '@/components/CanvasRulerOverlay';
 import { InlineMath, MathMarkdown } from '@/components/MathMarkdown';
 import { FIXED_COLORS } from '@/theme/palette';
+import { parseImageDataUrl, type ParsedImageDataUrl } from '@/utils/imageDataUrl';
 
 /**
  * Full In-App Study Material Reader & Annotator:
@@ -85,6 +86,7 @@ export const MaterialViewerModal: React.FC = () => {
   const [capturedCrop, setCapturedCrop] = useState<{
     dataUrl: string;
     base64Data: string;
+    mediaType: string;
     question: string;
     pageIndex: number;
   } | null>(null);
@@ -413,18 +415,16 @@ export const MaterialViewerModal: React.FC = () => {
     setPlacingNote(false);
   };
 
-  const captureFullVisualPage = (): { dataUrl: string; base64Data: string } | null => {
+  const captureFullVisualPage = (): ParsedImageDataUrl | null => {
     if (payload?.renderKind === 'pdf') {
       const c = getPageCanvas(pageIdx + 1);
       if (!c) return null;
       if (c.width > 0 && c.height > 0) {
-        const dataUrl = c.toDataURL('image/jpeg', 0.88);
-        return { dataUrl, base64Data: dataUrl.replace(/^data:image\/\w+;base64,/, '') };
+        return parseImageDataUrl(c.toDataURL('image/jpeg', 0.88));
       }
     }
     if (payload?.renderKind === 'image' && payload.binaryBase64) {
-      const dataUrl = payload.binaryBase64;
-      return { dataUrl, base64Data: dataUrl.replace(/^data:image\/\w+;base64,/, '') };
+      return parseImageDataUrl(payload.binaryBase64);
     }
     return null;
   };
@@ -437,7 +437,7 @@ export const MaterialViewerModal: React.FC = () => {
     stageW: number,
     stageH: number,
     pdfPageIndex?: number,
-  ): { dataUrl: string; base64Data: string } | null => {
+  ): ParsedImageDataUrl | null => {
     if (rw < 14 || rh < 14 || stageW <= 0 || stageH <= 0) return null;
     if (payload?.renderKind === 'pdf' && pdfPageIndex !== undefined) {
       const srcCanvas = getPageCanvas(pdfPageIndex + 1);
@@ -454,8 +454,7 @@ export const MaterialViewerModal: React.FC = () => {
       ctx.fillStyle = FIXED_COLORS.white;
       ctx.fillRect(0, 0, sw, sh);
       ctx.drawImage(srcCanvas, sx, sy, sw, sh, 0, 0, sw, sh);
-      const dataUrl = out.toDataURL('image/jpeg', 0.9);
-      return { dataUrl, base64Data: dataUrl.replace(/^data:image\/\w+;base64,/, '') };
+      return parseImageDataUrl(out.toDataURL('image/jpeg', 0.9));
     }
     if (payload?.renderKind === 'image' && imgViewerRef.current) {
       const img = imgViewerRef.current;
@@ -471,8 +470,7 @@ export const MaterialViewerModal: React.FC = () => {
       const ctx = out.getContext('2d');
       if (!ctx) return null;
       ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
-      const dataUrl = out.toDataURL('image/jpeg', 0.9);
-      return { dataUrl, base64Data: dataUrl.replace(/^data:image\/\w+;base64,/, '') };
+      return parseImageDataUrl(out.toDataURL('image/jpeg', 0.9));
     }
     return null;
   };
@@ -483,7 +481,7 @@ export const MaterialViewerModal: React.FC = () => {
     const title = payload.source.title;
     const cropPageIndex = capturedCrop.pageIndex;
     const q = capturedCrop.question.trim() || `请识图精讲我从《${title}》第 ${cropPageIndex + 1} 页框选截图的内容与公式！`;
-    const imgPayload = { mediaType: 'image/jpeg', base64Data: capturedCrop.base64Data };
+    const imgPayload = { mediaType: capturedCrop.mediaType, base64Data: capturedCrop.base64Data };
     setCapturedCrop(null);
     setCaptureMode(false);
     closeMaterialViewer();
@@ -521,7 +519,7 @@ export const MaterialViewerModal: React.FC = () => {
         ? {
             targetStage: 'canvas',
             teachingMode: 'canvas-step',
-            images: [{ mediaType: 'image/jpeg', base64Data: pageShot.base64Data }],
+            images: [{ mediaType: pageShot.mediaType, base64Data: pageShot.base64Data }],
           }
         : undefined,
     );
