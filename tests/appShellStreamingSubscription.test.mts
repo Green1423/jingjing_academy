@@ -48,3 +48,20 @@ test('UnifiedComposer derives approval placement and keeps stable source identit
   assert.match(body, /convertNotebookSourceToComposerAttachment\(docId, src\)/);
   assert.match(body, /const allSources = sources \?\? \[\];/);
 });
+
+test('TopBar subscribes only to selected titles, stage, branch metadata, and derived hall availability', () => {
+  const source = fs.readFileSync(new URL('../src/components/TopBar.tsx', import.meta.url), 'utf8');
+  const start = source.indexOf('useShallow((s) => {', source.indexOf('export const TopBar'));
+  const end = source.indexOf('const [renamingTitle', start);
+  assert.ok(start > 0 && end > start);
+  const selector = source.slice(start, end);
+  assert.doesNotMatch(selector, /\bdoc:\s*s\.doc\b/);
+  assert.match(selector, /docTitle:\s*s\.doc\.title,\s*docStepsLength:\s*s\.doc\.steps\.length/);
+  assert.match(selector, /activeSessionTitle:\s*activeSession\?\.title \?\? null/);
+  assert.match(selector, /branchParentId,\s*branchParentTitle:\s*branchParent\?\.title \?\? null/);
+  assert.match(selector, /hallAvailable:\s*Boolean\(activeSession && isMainlineWithBranches\(s\.doc, activeSession\.id\)\)/);
+  const body = source.slice(end);
+  assert.doesNotMatch(body, /\bdoc\.|\bactiveSession\b|\bbranchParent\b/);
+  assert.match(body, /const hallVisible = hallAvailable && mainlineHallOpen;/);
+  assert.match(body, /if \(branchParentId\) void openSession\(branchParentId, \{ preserveChrome: true \}\);/);
+});

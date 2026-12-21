@@ -61,7 +61,13 @@ export const TopBar: React.FC = () => {
     sidebarOpen,
     setSidebarOpen,
     setSettingsOpen,
-    doc,
+    docTitle,
+    docStepsLength,
+    activeSessionTitle,
+    activeStage,
+    branchParentId,
+    branchParentTitle,
+    hallAvailable,
     stepMode,
     enterStepMode,
     exitStepMode,
@@ -78,27 +84,44 @@ export const TopBar: React.FC = () => {
     openSession,
     mainlineHallOpen,
     setMainlineHallOpen, } = useAcademyStore(
-    useShallow((s) => ({ viewMode: s.viewMode, activeSessionId: s.activeSessionId, mobileSessionPane: s.mobileSessionPane, setMobileSessionPane: s.setMobileSessionPane, openNotebookHub: s.openNotebookHub, sidebarOpen: s.sidebarOpen, setSidebarOpen: s.setSidebarOpen, setSettingsOpen: s.setSettingsOpen, doc: s.doc, stepMode: s.stepMode, enterStepMode: s.enterStepMode, exitStepMode: s.exitStepMode, chatDrawerOpen: s.chatDrawerOpen, setChatDrawerOpen: s.setChatDrawerOpen, config: s.config, models: s.models, setModelAndEffort: s.setModelAndEffort, activeStepIndex: s.activeStepIndex, lessonCompleted: s.lessonCompleted, lessonNarrationPending: s.lessonNarrationPending, telemetry: s.telemetry, renameSession: s.renameSession, openSession: s.openSession, mainlineHallOpen: s.mainlineHallOpen, setMainlineHallOpen: s.setMainlineHallOpen })),
+    useShallow((s) => {
+      // Keep the always-mounted header off the whole-document streaming path.
+      // Only title/stage/branch identity affect what it renders.
+      const activeSession = s.viewMode === 'session'
+        ? (s.doc.sessions ?? []).find((session) => session.id === s.activeSessionId) ?? null
+        : null;
+      const branchParentId = activeSession && isBranchSession(activeSession)
+        ? sessionBranchParentId(activeSession)
+        : null;
+      const branchParent = branchParentId
+        ? (s.doc.sessions ?? []).find((session) => session.id === branchParentId) ?? null
+        : null;
+      return {
+        viewMode: s.viewMode, activeSessionId: s.activeSessionId,
+        mobileSessionPane: s.mobileSessionPane, setMobileSessionPane: s.setMobileSessionPane,
+        openNotebookHub: s.openNotebookHub, sidebarOpen: s.sidebarOpen,
+        setSidebarOpen: s.setSidebarOpen, setSettingsOpen: s.setSettingsOpen,
+        docTitle: s.doc.title, docStepsLength: s.doc.steps.length,
+        activeSessionTitle: activeSession?.title ?? null,
+        activeStage: activeSession?.activeStage ?? 'none',
+        branchParentId, branchParentTitle: branchParent?.title ?? null,
+        hallAvailable: Boolean(activeSession && isMainlineWithBranches(s.doc, activeSession.id)),
+        stepMode: s.stepMode, enterStepMode: s.enterStepMode, exitStepMode: s.exitStepMode,
+        chatDrawerOpen: s.chatDrawerOpen, setChatDrawerOpen: s.setChatDrawerOpen,
+        config: s.config, models: s.models, setModelAndEffort: s.setModelAndEffort,
+        activeStepIndex: s.activeStepIndex, lessonCompleted: s.lessonCompleted,
+        lessonNarrationPending: s.lessonNarrationPending, telemetry: s.telemetry,
+        renameSession: s.renameSession, openSession: s.openSession,
+        mainlineHallOpen: s.mainlineHallOpen, setMainlineHallOpen: s.setMainlineHallOpen,
+      };
+    }),
   );
 
   const [renamingTitle, setRenamingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState('');
 
-  const activeSession =
-    viewMode === 'session'
-      ? (doc.sessions ?? []).find((s) => s.id === activeSessionId) ?? null
-      : null;
-  const activeStage: StageKind = activeSession?.activeStage ?? 'none';
-  const branchParentId =
-    activeSession && isBranchSession(activeSession)
-      ? sessionBranchParentId(activeSession)
-      : null;
-  const branchParent = branchParentId
-    ? (doc.sessions ?? []).find((session) => session.id === branchParentId) ?? null
-    : null;
-  const isStepFollowupMode = stepMode && activeStepIndex > 0;
-  const hallAvailable = Boolean(activeSession && isMainlineWithBranches(doc, activeSession.id));
   const hallVisible = hallAvailable && mainlineHallOpen;
+  const isStepFollowupMode = stepMode && activeStepIndex > 0;
   const drawerToggleLabel = chatDrawerOpen
     ? isStepFollowupMode
       ? `收起 Step ${Math.max(1, activeStepIndex)} · 追问`
@@ -129,25 +152,25 @@ export const TopBar: React.FC = () => {
               type="button"
               data-testid="hierarchy-back"
               onClick={() => {
-                if (branchParent) void openSession(branchParent.id, { preserveChrome: true });
+                if (branchParentId) void openSession(branchParentId, { preserveChrome: true });
                 else openNotebookHub();
               }}
               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)] transition-colors shrink-0"
-              title={branchParent ? `返回上一级「${branchParent.title}」` : '返回笔记本入口'}
+              title={branchParentId ? `返回上一级「${branchParentTitle}」` : '返回笔记本入口'}
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               <span className="hidden sm:inline max-w-[130px] truncate">
-                <InlineMath text={branchParent?.title ?? doc.title} />
+                <InlineMath text={branchParentTitle ?? docTitle} />
               </span>
             </button>
 
             <span className="hidden sm:inline text-[var(--md-sys-color-outline-variant)]">/</span>
 
-            {renamingTitle && activeSession ? (
+            {renamingTitle && activeSessionTitle !== null && activeSessionId !== null ? (
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  if (titleDraft.trim()) renameSession(activeSession.id, titleDraft);
+                  if (titleDraft.trim()) renameSession(activeSessionId, titleDraft);
                   setRenamingTitle(false);
                 }}
                 className="flex items-center gap-1 min-w-0"
@@ -157,8 +180,8 @@ export const TopBar: React.FC = () => {
                   value={titleDraft}
                   onChange={(e) => setTitleDraft(e.target.value)}
                   onBlur={() => {
-                    if (titleDraft.trim() && titleDraft.trim() !== activeSession.title) {
-                      renameSession(activeSession.id, titleDraft);
+                    if (titleDraft.trim() && titleDraft.trim() !== activeSessionTitle) {
+                      renameSession(activeSessionId, titleDraft);
                     }
                     setRenamingTitle(false);
                   }}
@@ -172,10 +195,10 @@ export const TopBar: React.FC = () => {
             ) : (
               <div className="flex items-center gap-1 min-w-0">
                 <h1
-                  title={activeSession ? `${activeSession.title}（点击修改会话名称）` : doc.title}
+                  title={activeSessionTitle !== null ? `${activeSessionTitle}（点击修改会话名称）` : docTitle}
                   onClick={() => {
-                    if (!activeSession) return;
-                    setTitleDraft(activeSession.title);
+                    if (activeSessionTitle === null) return;
+                    setTitleDraft(activeSessionTitle);
                     setRenamingTitle(true);
                   }}
                   className={`text-jj-13-5 font-medium truncate min-w-0 cursor-pointer hover:text-[var(--md-sys-color-primary)] transition-colors ${
@@ -184,13 +207,13 @@ export const TopBar: React.FC = () => {
                       : 'flex-1 md:max-w-[280px]'
                   }`}
                 >
-                  <InlineMath text={activeSession?.title ?? '新会话'} />
+                  <InlineMath text={activeSessionTitle ?? '新会话'} />
                 </h1>
-                {activeSession && (
+                {activeSessionTitle !== null && (
                   <button
                     type="button"
                     onClick={() => {
-                      setTitleDraft(activeSession.title);
+                      setTitleDraft(activeSessionTitle);
                       setRenamingTitle(true);
                     }}
                     className="p-1 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)] shrink-0"
@@ -239,15 +262,15 @@ export const TopBar: React.FC = () => {
             )}
 
             {stepMode && !hallVisible &&
-              (lessonCompleted && !lessonNarrationPending && activeStepIndex >= doc.steps.length ? (
+              (lessonCompleted && !lessonNarrationPending && activeStepIndex >= docStepsLength ? (
                 <span className="hidden sm:inline-flex px-2.5 py-1 rounded-full text-xs font-medium bg-[var(--md-sys-color-mastery-container)] text-[var(--md-sys-color-mastery)] border border-[var(--md-sys-color-mastery)]/35 whitespace-nowrap items-center gap-1.5 shrink-0">
                   <Check className="w-3.5 h-3.5" />
-                  <span>讲解已完成 · 共 {Math.max(1, doc.steps.length)} 步</span>
+                  <span>讲解已完成 · 共 {Math.max(1, docStepsLength)} 步</span>
                 </span>
               ) : (
                 <span className="hidden sm:inline-flex px-2.5 py-1 rounded-full text-xs font-medium bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] whitespace-nowrap items-center gap-1.5 shrink-0">
                   <span className="w-1.5 h-1.5 rounded-full bg-[var(--md-sys-color-primary)]" />
-                  Step {Math.max(1, activeStepIndex)} / {Math.max(1, doc.steps.length)}
+                  Step {Math.max(1, activeStepIndex)} / {Math.max(1, docStepsLength)}
                 </span>
               ))}
           </>
@@ -270,7 +293,7 @@ export const TopBar: React.FC = () => {
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />
                   <span className="hidden sm:inline max-w-[130px] truncate">
-                    <InlineMath text={doc.title} />
+                    <InlineMath text={docTitle} />
                   </span>
                 </button>
                 <span className="text-[var(--md-sys-color-outline-variant)]">/</span>
@@ -283,7 +306,7 @@ export const TopBar: React.FC = () => {
                 {viewMode === 'new-notebook'
                   ? '新建笔记本'
                   : sidebarOpen
-                    ? doc.title
+                    ? docTitle
                     : '鲸鲸大学堂'}
               </span>
             )}
