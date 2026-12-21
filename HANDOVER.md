@@ -4428,3 +4428,13 @@ audio/
 - tool_ctx.cancel `Some(cancel.clone())`，与turn.rs相同用register_turn_cancel所得本线程token；不取消教学线程/其它Concierge线程。
 - tests::concierge_routing_tests新增test：include真实源断言system概览块不含user_prompt、history块只按effective_cid不引用concierge_session_id、tool_ctx块有Some(cancel.clone())且无None；加原system thread打开测试。cargo test --release -p kernel-runtime --lib --locked concierge_routing_tests => **2 passed/0 failed/0 warnings**。
 - 范围：未修固定`for _sub in 0..10`静默退出与Concierge上下文压缩；未真实模型调用/取消GUI验收；仅Rust单测/编译。未重打包。
+
+---
+
+## 169. AUDIT_2_1_0_BETA38.md Item9（后续）：Concierge去固定10轮静默退出，共享ToolLoopBreaker熔断并显式告警
+
+- 原concierge.rs `for _sub in 0..10`每轮若仍tool_calls，执行后再进模型；第10轮工具执行后循环结束，直接走持久化/TurnFinished，无最终模型答复也无Error/警告，用户看到静默收尾。
+- 改为loop + `crate::turn::ToolLoopBreaker::default()`（turn.rs既有观察器；6轮同参/全错熔断，staged8仅对staged_next_step，本处false）。每轮工具调用前算DefaultHasher对(name,args)签名，记录round_start_revision；循环工具时任意!is_error将round_all_errors=false，ui_effect Some置round_had_effect=true；工具全执行后progress=had_effect||document.revision变，observe(round_signature,round_all_errors,progress,false)。observe Some(reason)保存`breaker_stop_reason`并break。正常无tool_calls仍自然break，合法长链不再被固定10截断。
+- cancel检查在熔断处理前：cancel仍清理/直接return。熔断后发送Error(`TOOL_LOOP_CIRCUIT_OPEN: {reason}。学习管家已停止重复尝试并保留当前进度；请查看已有结果后决定是否重试或换一种说法。`)，并将⚠️警告追加accumulated_text，随后既有persist/Assistant消息保留工具结果和警告，TurnFinished正常收尾。不再静默。
+- 测试新增源断言无for _sub0..10、实际有ToolLoopBreaker.default/observe/stop reason/告警；修正测试include自身字面导致的假阳性（只扫`#[cfg(test)]`前production）。cargo test --release -p kernel-runtime --lib --locked concierge_routing_tests => **2 passed/0 failed/0 warning**。
+- 局限：只接入共享熔断，未将Concierge历史接入compact_session/上下文压缩，未进行真实模型多轮/取消集成测试。未重打包。

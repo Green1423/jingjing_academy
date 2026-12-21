@@ -1,6 +1,7 @@
 use crate::sessions::{
     concierge_turn_key, retry_continuation_reminder, TurnRetryRequest,
 };
+use crate::turn::ToolLoopBreaker;
 use crate::visual_feedback::strip_visual_inspect_images;
 use crate::{AcademyRuntime, RuntimeEvent, TurnImageInput};
 use chrono::Utc;
@@ -12,6 +13,8 @@ use kernel_tools::{
 use kernel_vault::{SessionMessage, TeachingMode};
 use std::sync::atomic::AtomicUsize;
 use std::sync::Arc;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use tokio::sync::{mpsc, RwLock};
 use uuid::Uuid;
 
@@ -363,7 +366,9 @@ impl AcademyRuntime {
         let asst_msg_id = assistant_msg_id
             .unwrap_or_else(|| format!("cm-a-{}", &Uuid::new_v4().to_string()[..8]));
 
-        for _sub in 0..10 {
+        let mut tool_loop_breaker = ToolLoopBreaker::default();
+        let mut breaker_stop_reason: Option<&'static str> = None;
+        loop {
             if cancel.is_cancelled() {
                 break;
             }
@@ -508,6 +513,17 @@ impl AcademyRuntime {
             if tool_calls.is_empty() {
                 break;
             }
+            let round_signature = {
+                let mut hasher = DefaultHasher::new();
+                for (_, name, args) in &tool_calls {
+                    name.hash(&mut hasher);
+                    args.hash(&mut hasher);
+                }
+                hasher.finish()
+            };
+            let round_start_revision = tool_ctx.document.read().await.revision;
+            let mut round_all_errors = true;
+            let mut round_had_effect = false;
             let mut executed_for_visual: Vec<(String, String)> = Vec::new();
             for (tc_id, tc_name, tc_args) in tool_calls {
                 if cancel.is_cancelled() {
@@ -526,8 +542,10 @@ impl AcademyRuntime {
                     .await;
                 if !outcome.is_error {
                     executed_for_visual.push((tc_name.clone(), tc_args.clone()));
+                    round_all_errors = false;
                 }
                 if let Some(effect) = &outcome.ui_effect {
+                    round_had_effect = true;
                     let _ = tx
                         .send(RuntimeEvent::UiEffect {
                             effect: effect.clone(),
@@ -580,6 +598,17 @@ impl AcademyRuntime {
                     messages.extend(visual_msgs);
                 }
             }
+            let round_made_progress = round_had_effect
+                || tool_ctx.document.read().await.revision != round_start_revision;
+            if let Some(reason) = tool_loop_breaker.observe(
+                round_signature,
+                round_all_errors,
+                round_made_progress,
+                false,
+            ) {
+                breaker_stop_reason = Some(reason);
+                break;
+            }
         }
 
         // Stopped/replaced concierge turns must not overwrite newer state or fire a late
@@ -587,6 +616,17 @@ impl AcademyRuntime {
         if cancel.is_cancelled() {
             self.clear_turn_cancel(&turn_key, run_id).await;
             return;
+        }
+        if let Some(reason) = breaker_stop_reason {
+            let warning = format!(
+                "TOOL_LOOP_CIRCUIT_OPEN: {reason}。学习管家已停止重复尝试并保留当前进度；请查看已有结果后决定是否重试或换一种说法。"
+            );
+            if !accumulated_text.is_empty() {
+                accumulated_text.push_str("\n\n");
+            }
+            accumulated_text.push_str("⚠️ ");
+            accumulated_text.push_str(&warning);
+            let _ = tx.send(RuntimeEvent::Error { message: warning }).await;
         }
 
         // Durably persist final concierge reply + overview updates even if user switched notebooks!
@@ -652,6 +692,7 @@ mod concierge_routing_tests {
     #[test]
     fn concierge_history_and_system_role_are_isolated_and_tools_receive_turn_cancel() {
         let source = include_str!("concierge.rs");
+        let production = source.split("#[cfg(test)]").next().unwrap();
         let system_block = &source[source.find("let sys_prompt = format!(").unwrap()
             ..source.find("let mut messages: Vec<Message> = vec![Message::system(sys_prompt)];").unwrap()];
         assert!(!system_block.contains("user_prompt"), "user text must not be embedded into the system role");
@@ -663,5 +704,10 @@ mod concierge_routing_tests {
             ..source.find("let concierge_tools = self").unwrap()];
         assert!(ctx_block.contains("cancel: Some(cancel.clone()),"));
         assert!(!ctx_block.contains("cancel: None,"));
+        assert!(!production.contains("for _sub in 0..10"));
+        assert!(production.contains("let mut tool_loop_breaker = ToolLoopBreaker::default();"));
+        assert!(production.contains("tool_loop_breaker.observe("));
+        assert!(production.contains("breaker_stop_reason = Some(reason);"));
+        assert!(production.contains("TOOL_LOOP_CIRCUIT_OPEN: {reason}。学习管家已停止重复尝试并保留当前进度"));
     }
 }
