@@ -72,21 +72,70 @@ export function normalizeConvertedReadScript(text: string): string {
 
 const INLINE_FENCE_OPEN = /^((?: {0,3}> ?)*)( {0,3})(`{3,}|~{3,})(.*)$/;
 
+function isClosingFenceLine(line: string, marker: string, length: number): boolean {
+  let end = line.length;
+  while (end > 0 && (line[end - 1] === ' ' || line[end - 1] === '\t')) end -= 1;
+  let leading = 0;
+  while (leading < line.length && line[leading] === ' ') leading += 1;
+  if (leading > 3 || end - leading < length) return false;
+  for (let at = leading; at < end; at += 1) {
+    if (line[at] !== marker) return false;
+  }
+  return true;
+}
+
+/** Blockquote affinity: leaving a quote closes a fence opened inside it. */
+function quoteDepthOf(line: string): number {
+  const match = line.match(/^(?: {0,3}> ?)+/);
+  return match ? (match[0].match(/>/g)?.length ?? 0) : 0;
+}
+
+const TEX_MATH_ENVIRONMENTS = [
+  'equation', 'equation*', 'align', 'align*', 'alignat', 'alignat*',
+  'gather', 'gather*', 'multline', 'multline*', 'eqnarray', 'eqnarray*',
+  'math', 'displaymath', 'split',
+] as const;
+
+function containsMathEnvironment(masked: string): boolean {
+  for (const environment of TEX_MATH_ENVIRONMENTS) {
+    const open = `\\begin{${environment}}`;
+    const close = `\\end{${environment}}`;
+    let cursor = 0;
+    while (cursor < masked.length) {
+      const start = masked.indexOf(open, cursor);
+      if (start < 0) break;
+      const bodyStart = start + open.length;
+      const end = masked.indexOf(close, bodyStart);
+      if (end < 0) break;
+      if (/\S/.test(masked.slice(bodyStart, end))) return true;
+      cursor = end + close.length;
+    }
+  }
+  return false;
+}
+
 /** Mask fenced blocks and inline code spans while preserving line layout. */
 function maskMarkdownCodeForMath(text: string): string {
-  let fence: { char: string; length: number } | null = null;
+  let fence: { char: string; length: number; quoteDepth: number } | null = null;
   const masked: string[] = [];
   for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
     const unquoted = line.replace(/^(?: {0,3}> ?)+/, '');
     if (fence) {
-      const close = new RegExp(`^ {0,3}${fence.char === '`' ? '`' : '~'}{${fence.length},}[ \\t]*$`);
-      if (close.test(unquoted)) fence = null;
-      masked.push(' '.repeat(line.length));
-      continue;
+      const depth = quoteDepthOf(line);
+      if (depth < fence.quoteDepth) {
+        // A blockquote container cannot continue a fence after its `>` ends.
+        fence = null;
+      } else {
+        if (depth === fence.quoteDepth && isClosingFenceLine(unquoted, fence.char, fence.length)) {
+          fence = null;
+        }
+        masked.push(' '.repeat(line.length));
+        continue;
+      }
     }
     const open = line.match(INLINE_FENCE_OPEN);
     if (open && !(open[3][0] === '`' && open[4].includes('`'))) {
-      fence = { char: open[3][0], length: open[3].length };
+      fence = { char: open[3][0], length: open[3].length, quoteDepth: quoteDepthOf(line) };
       masked.push(' '.repeat(line.length));
       continue;
     }
@@ -150,7 +199,9 @@ function dollarContentIsMath(content: string): boolean {
 export function containsMathFormula(text: string): boolean {
   // Remove code before looking for delimiters. Both this pre-gate and the Rust
   // command-boundary gate intentionally use the same small linear scanner.
-  const chars = Array.from(maskMarkdownCodeForMath(text ?? ''));
+  const masked = maskMarkdownCodeForMath(text ?? '');
+  if (containsMathEnvironment(masked)) return true;
+  const chars = Array.from(masked);
   const nextRound = new Int32Array(chars.length + 1).fill(-1);
   const nextSquare = new Int32Array(chars.length + 1).fill(-1);
   const nextDoubleDollar = new Int32Array(chars.length + 1).fill(-1);

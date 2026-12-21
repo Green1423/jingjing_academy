@@ -114,24 +114,35 @@ fn inline_dollar_content_is_math(content: &[char]) -> bool {
 /// This is deliberately a small linear masking pass, not a Markdown renderer.
 fn mask_markdown_code_for_math(text: &str) -> String {
     let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
-    let mut fence: Option<(char, usize)> = None;
+    let mut fence: Option<(char, usize, usize)> = None;
     let mut out: Vec<String> = Vec::new();
     for line in normalized.split('\n') {
         let mut unquoted_line = line;
+        let mut quote_depth = 0usize;
         loop {
             let spaces = unquoted_line.bytes().take_while(|b| *b == b' ').count();
             if spaces > 3 { break; }
             let Some(after) = unquoted_line[spaces..].strip_prefix('>') else { break };
             unquoted_line = after.strip_prefix(' ').unwrap_or(after);
+            quote_depth += 1;
         }
-        if let Some((marker, length)) = fence {
-            let leading = unquoted_line.bytes().take_while(|b| *b == b' ').count();
-            let trimmed = unquoted_line[leading..].trim_end_matches([' ', '\t']);
-            if leading <= 3 && trimmed.len() >= length && trimmed.chars().all(|c| c == marker) {
+        if let Some((marker, length, fence_depth)) = fence {
+            if quote_depth < fence_depth {
+                // A blockquote container ending also ends a fence opened inside it.
                 fence = None;
+            } else {
+                let leading = unquoted_line.bytes().take_while(|b| *b == b' ').count();
+                let trimmed = unquoted_line[leading..].trim_end_matches([' ', '\t']);
+                if quote_depth == fence_depth
+                    && leading <= 3
+                    && trimmed.len() >= length
+                    && trimmed.chars().all(|c| c == marker)
+                {
+                    fence = None;
+                }
+                out.push(" ".repeat(line.chars().count()));
+                continue;
             }
-            out.push(" ".repeat(line.chars().count()));
-            continue;
         }
         let candidate = unquoted_line.trim_start_matches(' ');
         let indent = unquoted_line.chars().take_while(|c| *c == ' ').count();
@@ -141,7 +152,7 @@ fn mask_markdown_code_for_math(text: &str) -> String {
             let marker = marker_char.unwrap();
             let info = &candidate[run..];
             if marker == '~' || !info.contains('`') {
-                fence = Some((marker, run));
+                fence = Some((marker, run, quote_depth));
                 out.push(" ".repeat(line.chars().count()));
                 continue;
             }
@@ -178,10 +189,38 @@ fn mask_markdown_code_for_math(text: &str) -> String {
     out.join("\n")
 }
 
+const TEX_MATH_ENVIRONMENTS: [&str; 15] = [
+    "equation", "equation*", "align", "align*", "alignat", "alignat*",
+    "gather", "gather*", "multline", "multline*", "eqnarray", "eqnarray*",
+    "math", "displaymath", "split",
+];
+
+fn contains_math_environment(masked: &str) -> bool {
+    for environment in TEX_MATH_ENVIRONMENTS {
+        let open = format!("\\begin{{{environment}}}");
+        let close = format!("\\end{{{environment}}}");
+        let mut cursor = 0usize;
+        while let Some(relative_start) = masked[cursor..].find(&open) {
+            let body_start = cursor + relative_start + open.len();
+            let Some(relative_end) = masked[body_start..].find(&close) else { break; };
+            let body_end = body_start + relative_end;
+            if masked[body_start..body_end].chars().any(|c| !c.is_whitespace()) {
+                return true;
+            }
+            cursor = body_end + close.len();
+        }
+    }
+    false
+}
+
 pub(crate) fn contains_math_formula(text: &str) -> bool {
     // Frontend performs the cheap pre-gate; this command-boundary check applies
     // the same code-exclusion and currency rules so prose can never pay for AI.
-    let chars: Vec<char> = mask_markdown_code_for_math(text).chars().collect();
+    let masked = mask_markdown_code_for_math(text);
+    if contains_math_environment(&masked) {
+        return true;
+    }
+    let chars: Vec<char> = masked.chars().collect();
     let n = chars.len();
     let mut next_round = vec![usize::MAX; n + 1];
     let mut next_square = vec![usize::MAX; n + 1];
@@ -279,11 +318,21 @@ async fn collect_read_script<S>(mut stream: S, source_chars: usize) -> Result<St
 where
     S: futures_util::Stream<Item = Result<StreamChunk, LlmError>> + Unpin,
 {
+    let max_chars = source_chars.saturating_mul(2).saturating_add(12).min(24_000);
+    // The final bound is checked on the sanitized text below. Bound the raw
+    // accumulation on every delta too (leaving room for temporary whitespace
+    // and an outer code fence), so an oversized stream is dropped promptly.
+    let max_raw_bytes = max_chars.saturating_mul(8).saturating_add(1024);
     let mut acc = String::new();
     let mut finish: Option<FinishReason> = None;
     while let Some(item) = stream.next().await {
         match item {
-            Ok(StreamChunk::TextDelta { delta, .. }) => acc.push_str(&delta),
+            Ok(StreamChunk::TextDelta { delta, .. }) => {
+                if acc.len().saturating_add(delta.len()) > max_raw_bytes {
+                    return Err("读稿转换结果异常过长".into());
+                }
+                acc.push_str(&delta);
+            }
             Ok(StreamChunk::Finish { reason }) => finish = Some(reason),
             Ok(_) => {} // reasoning/signature and tool deltas are not read aloud
             Err(e) => return Err(format!("读稿转换流中断：{e}")),
@@ -298,7 +347,6 @@ where
     }
     // Spoken expansions like "x的平方" add a few characters, never a new clause.
     // Tight guard rejects essays/elaborate short sentences and falls back locally.
-    let max_chars = source_chars.saturating_mul(2).saturating_add(12).min(24_000);
     if clean.chars().count() > max_chars {
         return Err("读稿转换结果异常过长".into());
     }
@@ -447,6 +495,13 @@ mod tests {
         assert!(!contains_math_formula("$10/$20 与 $10-$20"));
         assert!(contains_math_formula("$5 and $x$"));
         assert!(contains_math_formula("$$x$"));
+        assert!(!contains_math_formula("It costs $10 a month and $20 a year."));
+        assert!(contains_math_formula("\\begin{equation}\nx^2+1=0\n\\end{equation}"));
+        assert!(contains_math_formula("前文\\begin{align*}a&=b\\end{align*}后文"));
+        assert!(!contains_math_formula("\\begin{equation}   \\end{equation}"));
+        assert!(!contains_math_formula("`\\begin{equation}x=1\\end{equation}`"));
+        assert!(contains_math_formula("> ````md\n> $x^2$ 仍在代码围栏内\n正文有 $y=1$"));
+        assert!(contains_math_formula("> ```md\n> $x^2$ 仍在代码围栏内\n> ```\n$y=1$"));
         let hostile = "\\[".repeat(12_000) + &"$ ".repeat(12_000);
         assert!(!contains_math_formula(&hostile));
     }
@@ -493,6 +548,12 @@ mod tests {
         let essay = "很长的扩写".repeat(500);
         let too_long = stream::iter(vec![delta(&essay), stop()]);
         assert!(collect_read_script(too_long, 10).await.unwrap_err().contains("异常过长"));
+
+        // Without a Finish chunk this used to be buffered to EOF and only then
+        // reported as truncated. The raw accumulator must reject it while
+        // reading deltas instead.
+        let oversized_without_finish = stream::iter(vec![delta(&"长".repeat(600))]);
+        assert!(collect_read_script(oversized_without_finish, 10).await.unwrap_err().contains("异常过长"));
 
         let expanded = stream::iter(vec![
             delta("这里是在给原本很短的句子擅自补充背景、举例和完整解释。"),

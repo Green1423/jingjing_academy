@@ -41,6 +41,17 @@ test('formula gate ignores code and currency but keeps real inline and display m
   assert.equal(containsMathFormula('$10/$20 与 $10-$20'), false);
   assert.equal(containsMathFormula('$5 and $x$'), true);
   assert.equal(containsMathFormula('$$x$'), true);
+  assert.equal(containsMathFormula('It costs $10 a month and $20 a year.'), false);
+  assert.equal(containsMathFormula('\\begin{equation}\nx^2+1=0\n\\end{equation}'), true);
+  assert.equal(containsMathFormula('前文\\begin{align*}a&=b\\end{align*}后文'), true);
+  assert.equal(containsMathFormula('\\begin{equation}   \\end{equation}'), false);
+  assert.equal(containsMathFormula('`\\begin{equation}x=1\\end{equation}`'), false);
+  assert.equal(
+    containsMathFormula('> ````md\n> $x^2$ 仍在代码围栏内\n正文有 $y=1$'),
+    true,
+    'leaving a blockquote must end its unclosed fence instead of hiding later prose math',
+  );
+  assert.equal(containsMathFormula('> ```md\n> $x^2$ 仍在代码围栏内\n> ```\n$y=1$'), true);
   // Previously repeated unclosed openers rescanned the tail: this remains linear.
   const hostile = '\\['.repeat(12000) + '$ '.repeat(12000);
   assert.equal(containsMathFormula(hostile), false);

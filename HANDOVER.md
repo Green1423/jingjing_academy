@@ -4224,3 +4224,14 @@ audio/
 - `src/utils/audio.ts`：新增`MICROPHONE_PERMISSION_TIMEOUT_MS=15000`，`startWavRecording({permissionTimeoutMs?})`将getUserMedia包在有界Promise中。超时reject「等待麦克风权限超时，请检查系统隐私授权后重试」；若超时后权限才迟到批准，立即对granted.getTracks()逐个stop避免麦克风残留。正常路径仍用原AudioWorklet/logic并恢复suspended context；测试可注入短timeout。
 - 实际Windows CUA验证（Vite HMR后）：点语音按钮350ms内UIA显示disabled Button "正在请求麦克风权限…"且截图底部spinner与placeholder；约15.5s后按钮恢复"语音输入 (ASR)"可用，toast显示「无法打开麦克风：Error: 等待麦克风权限超时，请检查系统隐私授权后重试」。证据`.tmp/r46-mic-permission-pending.webp`、`.tmp/r46-mic-permission-timeout.webp`。这证明真实WebView2中的权限pending反馈和超时恢复，不代表获得真实麦克风音频/录音/转写成功。
 - 回归：`tests/audioWorklet.test.mts`新增2项（pending Promise25ms超时且迟到流stop一次；composer pending状态/防双击/finally清）；同时修复上一轮async record_audit导致的2处旧静态断言（cancellationWaits.test.mts改期待`.await;`），现在前端**187/187**、`pnpm exec tsc --noEmit`0。未重打包APK，未完成真实录音/转写、Pad/Linux/桌面最终交付，goal active。
+
+---
+
+## 149. AUDIT_2_1_0_BETA2.md Item19（部分）：TTS公式门控双端环境/引用围栏与Rust流缓冲上限
+
+- 审计原文指出：英文含单字母词价格句 `It costs $10 a month and $20 a year`误判；引用块内未闭合围栏吞噬正文导致后文真实公式漏判；不识别`\begin{equation}`/`\begin{align}`；前端mask围栏内逐行new RegExp；Rust collect_read_script无实时字节上限，完整缓冲后才验长度。
+- 复现：当前前端对审计精确英文句本身已false（numeric后rest不匹配单字母规则），未改变该规则；本轮将其与句号版本写入回归锁住。`\begin{equation}`/`align`确实false；引用围栏未闭合会让后文`$y=1$`漏判。
+- 前端`src/utils/ttsReadScript.ts`：新增固定TEX_MATH_ENVIRONMENTS（equation/equation*/align/align*/alignat/alignat*/gather/gather*/multline/multline*/eqnarray/eqnarray*/math/displaymath/split）。maskMarkdownCodeForMath之后用containsMathEnvironment扫描成对begin/end且body非空白才true；代码遮蔽保留，空环境/代码中环境false。围栏state新增quoteDepth，引用块换行结束（当前quoteDepth<open）即结束围栏，并继续处理该行；同深度仅真实closing line结束。关闭围栏不再逐行new RegExp，改isClosingFenceLine纯字符检查保持≤3 spaces、足够同字符、尾部空白规则。原有圆括号/方括号/$与代码遮蔽保持。
+- Rust `tts_script.rs`：mask_markdown_code_for_math返回同等quoteDepth语义（计数剥离的>`）；contains_math_environment对同样的15个环境做线性find（每次跳过已消费空环境），在dollar扫描前调用。collect_read_script预先计算max_chars=source_chars*2+12 capped24000与max_raw_bytes=max_chars*8+1024；每个TextDelta push前检查累计字节（saturating），超限立即Err「读稿转换结果异常过长」，不再等Finish/EOF后才看上限；最终sanitize后的字符上限仍二次检查。
+- 回归：`tests/ttsSpeech.test.mts`扩展现有公式门控测试（精确英文价格句、equation/align*、空环境、代码环境、引用围栏未闭合后文真公式、引用内正确关闭围栏）；Rust `tts_script::tests::formula_gate...`同步加入环境/围栏案例；`conversion_requires...`新增无Finish且单个600汉字大delta的stream，验证返回异常过长而不是截断/完整缓冲。验证`pnpm exec tsc --noEmit`0，`pnpm test` **187/187**，`cargo test --release -p kernel-runtime --lib --locked` **57 passed**（TTS定向5passed）。
+- 实机：编辑Rust后运行中的Windows dev由Tauri自动重建重启，新窗口id20124856，CUA截图确认先前dev笔记本「Windows CUA 审计回归」与PUA-Markdown-Regression笔记仍在、无ErrorOverlay（dev vault持久化，不是安装包）。本轮未做真实模型读稿转换请求，未重打包；本次只关闭Item19的公式门控/collect缓冲部分，不宣称Markdown围栏整体、MathMarkdown流式、笔记预览/Mermaid、TTSP全链路或整体审计已关闭，goal active。
