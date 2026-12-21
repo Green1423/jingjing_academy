@@ -4449,3 +4449,14 @@ audio/
 - 类型store/types.ts startNewSession opts增sessionId?:string。sessionActions.startNewSession：先查flushed.sessions.find(id===opts.sessionId)；found复用id、existing.stageData与messages，并更新activeStage=targetStage；不存在走原empty welcome/stageData。nextDoc.sessions把同id已有项过滤掉后把复用newSession放首位，避免重复；chatItems用existing.messages??welcome。math空板初始化仅新session；updateConfig/sendPrompt/saveDocument后续原逻辑。
 - 测试tests/conciergeSessionIdentity.test.mts两项：真实merge检查保留local对象同引用/title、新Rust添加、重复不复制；静态检查两个handler、effect.sessionId传递/类型/startNewSession查找与去重。pnpm exec tsc --noEmit0、pnpm test **220/220**。
 - 未做真实Concierge模型GUI建会话/刷新持久化/多创建并发，未重打包。
+
+---
+
+## 171. AUDIT_2_1_0_BETA38.md 性能Item5（Providers子项）：模型提供商配置原子写与错误透传
+
+- 原providers.rs upsert/delete持custom_providers.write().await期间同步std::fs::create_dir_all/to_string_pretty/write；IO与serde失败用let _丢弃，内存已改而磁盘未改/损坏未知；并发写内存与写盘耦合，无跨进程原子保障。clear key需避免与更动provider并发。
+- manager.rs CredentialManager增加custom_providers_mutation_gate: tokio::sync::Mutex<()>，new中初始化。providers.rs upsert/delete/clear_key进入gate（delete在清key前取，clear key也取；upsert在set_api_key前取）。gate只串行provider凭证/配置写，不跨网络。
+- `persist_custom_providers(&self,&[CustomProviderConfig]) -> Result<(),AuthError>`序列化Vec（错误Storage），clone path+bytes并`tokio::task::spawn_blocking(move || crate::secrets::write_file_atomic(&path,&json)).await`；JoinError/IO error全部映射Storage带中文说明，调用方`?`。upsert先在read lock clone并就地替换/append得到next，然后释放lock await持久化，成功后write lock替换；delete同理clone过滤。任何持久化错误时内存不更新；upsert新api_key在落盘前已写key，失败时可能残留该key但配置不发布，未承诺key+config原子事务；delete仍先清key再落盘，失败可能key已清而配置仍在，保留既有“清key失败不删config”优先。
+- secrets.rs原write_fallback_secrets_atomic改名pub(crate) write_file_atomic，同目录tmp改`.jj-atomic-<uuid>.tmp`；create_new、Unix0600、write_all+sync_all+rename、失败remove tmp都保留；secrets调用点同改。auth_prefs save_prefs的同步写未在此次范围。
+- 新测试`custom_provider_mutation_is_durable_atomic_and_does_not_mutate_memory_on_save_failure`：临时root中custom_providers.json先设为目录强制rename失败，upsert返回含“保存模型提供商配置失败”的Err且get为None；移除目录后upsert成功、新CredentialManager重读得到base_url、无.jj-atomic临时文件。`cargo +stable... test --release -p kernel-auth --lib --locked custom_provider` **3 passed /0 failed**无warning。
+- 明确未修：set_document仍按旧不变量持live.write()跨spawn_blocking以避免TOCTOU；其它Tokio同步文件I/O、导入双解析、notebooks索引重复读等审计性能项未做；未重打包。

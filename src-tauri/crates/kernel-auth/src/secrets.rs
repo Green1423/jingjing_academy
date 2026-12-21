@@ -20,12 +20,12 @@ fn fallback_secrets_guard() -> std::sync::MutexGuard<'static, ()> {
 /// Replace `.secrets.json` atomically: write a fresh temp file in the same
 /// directory, fsync it, then rename over the destination. On Unix the temp file
 /// is created with mode 0600. Windows rename replaces the existing file.
-fn write_fallback_secrets_atomic(path: &Path, contents: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_file_atomic(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
 
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     std::fs::create_dir_all(parent)?;
-    let tmp_path = parent.join(format!(".secrets-{}.tmp", uuid::Uuid::new_v4()));
+    let tmp_path = parent.join(format!(".jj-atomic-{}.tmp", uuid::Uuid::new_v4()));
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -182,7 +182,7 @@ impl CredentialManager {
         }
         let serialized =
             serde_json::to_vec_pretty(&map).map_err(|e| AuthError::Storage(e.to_string()))?;
-        write_fallback_secrets_atomic(&path, &serialized)
+        write_file_atomic(&path, &serialized)
             .map_err(|e| AuthError::Storage(e.to_string()))?;
         Ok(true)
     }

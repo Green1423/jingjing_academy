@@ -54,6 +54,39 @@ mod custom_provider_validation_tests {
         }
         assert_eq!(CredentialManager::validate_custom_base_url(" https://api.example.com/v1/// ").unwrap(), "https://api.example.com/v1");
     }
+
+    #[tokio::test]
+    async fn custom_provider_mutation_is_durable_atomic_and_does_not_mutate_memory_on_save_failure() {
+        use crate::types::CustomProviderConfig;
+        let root = std::env::temp_dir().join(format!("jj_provider_persist_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        // A directory at the destination forces the atomic rename to fail after serialization.
+        std::fs::create_dir_all(root.join("custom_providers.json")).unwrap();
+        let manager = CredentialManager::new(root.clone());
+        let cfg = CustomProviderConfig {
+            id: "custom-atomic".into(),
+            name: "Atomic test".into(),
+            protocol: "open-ai-completions".into(),
+            base_url: "https://api.example.com/v1".into(),
+            models: vec!["model-a".into()],
+            api_key_configured: false,
+        };
+        let error = manager.upsert_custom_provider(cfg.clone(), None).await.unwrap_err();
+        assert!(error.to_string().contains("保存模型提供商配置失败"), "{error}");
+        assert!(manager.get_custom_provider("custom-atomic").await.is_none(), "failed save must not publish in-memory provider");
+
+        std::fs::remove_dir(root.join("custom_providers.json")).unwrap();
+        manager.upsert_custom_provider(cfg, None).await.unwrap();
+        let reloaded = CredentialManager::new(root.clone());
+        let saved = reloaded.get_custom_provider("custom-atomic").await.unwrap();
+        assert_eq!(saved.base_url, "https://api.example.com/v1");
+        let leftovers: Vec<_> = std::fs::read_dir(&root).unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with(".jj-atomic-"))
+            .collect();
+        assert!(leftovers.is_empty());
+        let _ = std::fs::remove_dir_all(root);
+    }
 }
 
 /// Exact-origin binding for the built-in DeepSeek providers: accept either the
@@ -74,6 +107,19 @@ pub fn same_endpoint_origin(a: &str, b: &str) -> bool {
 }
 
 impl CredentialManager {
+    async fn persist_custom_providers(
+        &self,
+        providers: &[CustomProviderConfig],
+    ) -> Result<(), AuthError> {
+        let path = self.app_data_dir.join("custom_providers.json");
+        let json = serde_json::to_vec_pretty(providers)
+            .map_err(|error| AuthError::Storage(format!("无法序列化模型提供商配置：{error}")))?;
+        tokio::task::spawn_blocking(move || crate::secrets::write_file_atomic(&path, &json))
+            .await
+            .map_err(|error| AuthError::Storage(format!("保存模型提供商配置任务异常：{error}")))?
+            .map_err(|error| AuthError::Storage(format!("保存模型提供商配置失败：{error}")))
+    }
+
     fn validate_custom_base_url(raw: &str) -> Result<String, AuthError> {
         let trimmed = raw.trim().trim_end_matches('/');
         let parsed = Url::parse(trimmed)
@@ -148,6 +194,7 @@ impl CredentialManager {
             .filter(|m| !m.is_empty())
             .collect();
 
+        let _mutation = self.custom_providers_mutation_gate.lock().await;
         if let Some(raw_key) = api_key {
             if !raw_key.trim().is_empty() {
                 let key_ref = custom_provider_key_ref(&cfg.id);
@@ -155,19 +202,17 @@ impl CredentialManager {
             }
         }
 
-        {
-            let mut guard = self.custom_providers.write().await;
-            if let Some(existing) = guard.iter_mut().find(|p| p.id == cfg.id) {
+        let next = {
+            let mut providers = self.custom_providers.read().await.clone();
+            if let Some(existing) = providers.iter_mut().find(|provider| provider.id == cfg.id) {
                 *existing = cfg;
             } else {
-                guard.push(cfg);
+                providers.push(cfg);
             }
-            let path = self.app_data_dir.join("custom_providers.json");
-            let _ = std::fs::create_dir_all(&self.app_data_dir);
-            if let Ok(json_str) = serde_json::to_string_pretty(&*guard) {
-                let _ = std::fs::write(path, json_str);
-            }
-        }
+            providers
+        };
+        self.persist_custom_providers(&next).await?;
+        *self.custom_providers.write().await = next;
         Ok(self.list_custom_providers().await)
     }
 
@@ -175,17 +220,20 @@ impl CredentialManager {
         &self,
         id: &str,
     ) -> Result<Vec<CustomProviderConfig>, AuthError> {
+        let _mutation = self.custom_providers_mutation_gate.lock().await;
         // Refuse to remove the provider config while its credential deletion
         // fails; otherwise an orphan key remains in keychain with no UI owner.
         self.try_clear_api_key(&custom_provider_key_ref(id)).await?;
-        {
-            let mut guard = self.custom_providers.write().await;
-            guard.retain(|p| p.id != id);
-            let path = self.app_data_dir.join("custom_providers.json");
-            if let Ok(json_str) = serde_json::to_string_pretty(&*guard) {
-                let _ = std::fs::write(path, json_str);
-            }
-        }
+        let next: Vec<CustomProviderConfig> = self
+            .custom_providers
+            .read()
+            .await
+            .iter()
+            .filter(|provider| provider.id != id)
+            .cloned()
+            .collect();
+        self.persist_custom_providers(&next).await?;
+        *self.custom_providers.write().await = next;
         Ok(self.list_custom_providers().await)
     }
 
@@ -196,6 +244,7 @@ impl CredentialManager {
         &self,
         id: &str,
     ) -> Result<Vec<CustomProviderConfig>, AuthError> {
+        let _mutation = self.custom_providers_mutation_gate.lock().await;
         let ids = self.custom_providers.read().await;
         if !ids.iter().any(|provider| provider.id == id) {
             return Err(AuthError::InvalidCredential(format!(
