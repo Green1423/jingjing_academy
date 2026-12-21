@@ -31,11 +31,13 @@ pub(super) async fn require_tool_approval(
     match verdict {
         CommandVerdict::Allow => {
             ctx.approval_gate
-                .record_audit(command_label, cwd, "auto-allow", None);
+                .record_audit(command_label, cwd, "auto-allow", None)
+                .await;
         }
         CommandVerdict::Deny { reason, matched_rule } => {
             ctx.approval_gate
-                .record_audit(command_label, cwd, &format!("deny:{matched_rule}"), None);
+                .record_audit(command_label, cwd, &format!("deny:{matched_rule}"), None)
+                .await;
             return Err(ToolError::ExecutionFailed(format!(
                 "PERMISSION_DENIED ({matched_rule}): {reason}"
             )));
@@ -53,7 +55,7 @@ pub(super) async fn require_tool_approval(
                     cwd,
                     "unavailable-fail-closed",
                     None,
-                );
+                ).await;
                 return Err(ToolError::ExecutionFailed(
                     "APPROVAL_UNAVAILABLE: 当前环境没有可用的审批通道，已按 fail-closed 原则拒绝执行。".into(),
                 ));
@@ -90,7 +92,8 @@ pub(super) async fn require_tool_approval(
                 _ = super::wait_for_turn_cancel(ctx) => {
                     ctx.approval_gate.remove_pending(&request_id).await;
                     ctx.approval_gate
-                        .record_audit(command_label, cwd, "approval-cancelled", None);
+                        .record_audit(command_label, cwd, "approval-cancelled", None)
+                        .await;
                     return Err(super::turn_cancelled_error("APPROVAL_CANCELLED"));
                 }
                 result = tokio::time::timeout(approval_timeout, rx) => match result {
@@ -98,7 +101,8 @@ pub(super) async fn require_tool_approval(
                     _ => {
                         ctx.approval_gate.remove_pending(&request_id).await;
                         ctx.approval_gate
-                            .record_audit(command_label, cwd, "approval-timeout", None);
+                            .record_audit(command_label, cwd, "approval-timeout", None)
+                            .await;
                         return Err(ToolError::ExecutionFailed(
                             "APPROVAL_TIMEOUT: 等待用户审批超时，已按安全策略拒绝执行。".into(),
                         ));
@@ -109,11 +113,13 @@ pub(super) async fn require_tool_approval(
             match decision {
                 ApprovalDecision::AllowedOnce => {
                     ctx.approval_gate
-                        .record_audit(command_label, cwd, "approved-once", None);
+                        .record_audit(command_label, cwd, "approved-once", None)
+                        .await;
                 }
                 ApprovalDecision::Rejected { reason: note } => {
                     ctx.approval_gate
-                        .record_audit(command_label, cwd, "user-rejected", None);
+                        .record_audit(command_label, cwd, "user-rejected", None)
+                        .await;
                     let extra = note
                         .as_deref()
                         .filter(|s| !s.trim().is_empty())

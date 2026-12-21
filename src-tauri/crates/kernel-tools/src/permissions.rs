@@ -816,26 +816,47 @@ impl ApprovalGate {
         Ok(())
     }
 
-    pub fn record_audit(&self, command: &str, cwd: &Path, verdict: &str, exit_code: Option<i32>) {
-        if let Some(parent) = self.audit_log_path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
+    pub async fn record_audit(&self, command: &str, cwd: &Path, verdict: &str, exit_code: Option<i32>) {
         let line = serde_json::json!({
             "ts": Utc::now().to_rfc3339(),
             "command": command,
             "cwd": cwd.to_string_lossy(),
             "verdict": verdict,
             "exitCode": exit_code,
-        });
-        if let Ok(mut f) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.audit_log_path)
-        {
-            use std::io::Write;
-            let _ = writeln!(f, "{line}");
-        }
+        }).to_string();
+        let path = self.audit_log_path.clone();
+        // Approval is awaited before a tool runs, so awaiting this blocking
+        // writer preserves audit ordering without doing file I/O on a Tokio
+        // worker. A closed runtime/shutdown only loses the diagnostic line,
+        // exactly like the previous best-effort write failure behavior.
+        let _ = tokio::task::spawn_blocking(move || append_audit_record(&path, &line)).await;
     }
+}
+
+fn append_audit_record(path: &Path, line: &str) {
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let Ok(mut file) = options.open(path) else {
+        return;
+    };
+    #[cfg(unix)]
+    {
+        // mode() only affects new files. Tighten an already-existing audit log
+        // as well so upgrading does not leave script text world-readable.
+        use std::os::unix::fs::PermissionsExt;
+        let _ = file.set_permissions(std::fs::Permissions::from_mode(0o600));
+    }
+    use std::io::Write as _;
+    let _ = file.write_all(line.as_bytes());
+    let _ = file.write_all(b"\n");
 }
 
 #[cfg(test)]
@@ -1412,5 +1433,36 @@ mod tests {
                 "non-setting date display should remain read-only: {command}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn audit_record_is_awaited_in_order_and_unix_file_is_private() {
+        let root = std::env::temp_dir().join(format!("jj-audit-{}", uuid::Uuid::new_v4()));
+        let path = root.join("audit.jsonl");
+        let gate = ApprovalGate::with_preset(path.clone(), PermissionPreset::WorkspaceWrite);
+        #[cfg(unix)]
+        {
+            std::fs::create_dir_all(&root).unwrap();
+            std::fs::write(&path, "").unwrap();
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        gate.record_audit("python script with sensitive body", &root, "approved-once", None).await;
+        gate.record_audit("python script finished", &root, "executed", Some(0)).await;
+        let raw = std::fs::read_to_string(&path).unwrap();
+        let lines: Vec<_> = raw.lines().collect();
+        assert_eq!(lines.len(), 2);
+        let first: serde_json::Value = serde_json::from_str(lines[0]).unwrap();
+        let second: serde_json::Value = serde_json::from_str(lines[1]).unwrap();
+        assert_eq!(first["verdict"], "approved-once");
+        assert_eq!(second["verdict"], "executed");
+        assert_eq!(second["exitCode"], 0);
+        assert_eq!(first["command"], "python script with sensitive body");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        let _ = std::fs::remove_dir_all(root);
     }
 }

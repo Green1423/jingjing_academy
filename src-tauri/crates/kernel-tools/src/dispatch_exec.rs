@@ -178,7 +178,7 @@ pub(super) async fn run_command(
             return match py_out {
                 Ok(output) => {
                     ctx.approval_gate
-                        .record_audit(&command, &cwd, "executed-embedded-python", Some(output.exit_code));
+            .record_audit(&command, &cwd, "executed-embedded-python", Some(output.exit_code)).await;
                     let mut rendered = format!(
                         "exit_code: {}\nruntime: embedded-python-3.14 (RustPython 0.6.0)\ncwd: {}\n",
                         output.exit_code,
@@ -251,7 +251,7 @@ pub(super) async fn run_command(
         None => {
             let _ = child.kill().await;
             let _ = child.wait().await;
-            ctx.approval_gate.record_audit(&command, &cwd, "cancelled", None);
+        ctx.approval_gate.record_audit(&command, &cwd, "cancelled", None).await;
             return Err(super::turn_cancelled_error("COMMAND_CANCELLED"));
         }
     };
@@ -262,7 +262,7 @@ pub(super) async fn run_command(
             let stdout = String::from_utf8_lossy(&stdout_bytes).into_owned();
             let stderr = String::from_utf8_lossy(&stderr_bytes).into_owned();
             ctx.approval_gate
-                .record_audit(&command, &cwd, "executed", Some(code));
+            .record_audit(&command, &cwd, "executed", Some(code)).await;
             let mut rendered = format!("exit_code: {code}\ncwd: {}\n", cwd.display());
             if !stdout.trim().is_empty() {
                 rendered.push_str("\n--- stdout ---\n");
@@ -289,7 +289,7 @@ pub(super) async fn run_command(
             // themselves are an OS-level limitation of the heuristic runner.
             let _ = child.kill().await;
             let _ = child.wait().await;
-            ctx.approval_gate.record_audit(&command, &cwd, "timeout", None);
+        ctx.approval_gate.record_audit(&command, &cwd, "timeout", None).await;
             Err(ToolError::ExecutionFailed(format!(
                 "命令执行超过 {timeout_secs} 秒已自动终止"
             )))
