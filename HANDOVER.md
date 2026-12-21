@@ -4378,3 +4378,12 @@ audio/
 - index.html的viewport已含`width=device-width, initial-scale=1.0, viewport-fit=cover`（env生效前提）。src/App.tsx唯一根div由`w-full h-[100dvh] flex overflow-hidden...`增加`jj-safe-area-frame`，整壳（Sidebar、TopBar、主区、StageFooter、flex bottom Composer）位于安全区padding内，不更改各子布局宽度/高度。
 - src/styles/index.css新增`.jj-safe-area-frame { box-sizing: border-box; padding-top: env(safe-area-inset-top,0px); padding-right: env(safe-area-inset-right,0px); padding-bottom: env(safe-area-inset-bottom,0px); padding-left: env(safe-area-inset-left,0px); }`。桌面/无裁切浏览器fallback0不变；移动端顶部刘海、圆角、侧边及底部手势条由根padding让出。采用四向fallback避免在不支持某方向env的旧WebView整条padding失效。
 - tests/mobileInteraction.test.mts新增1项：查index.html viewport-fit=cover、App根class、css边框盒模型及四向env fallback。`pnpm exec tsc --noEmit`0、`pnpm test` **215/215**。HMR日志应用App.tsx/styles，CUA重新取Windows dev树见Hub进度/PUA笔记正常无错误边界；未测量任何真机inset像素，Pad不在线无法确认Android WebView实际env行为。仅补齐样式，无重打包，goal active。
+
+---
+
+## 164. AUDIT_2_1_0_BETA38.md 动效/无障碍Item1：系统reduce时键盘焦点环消失
+
+- index.css原在`@layer base`内、`@media (prefers-reduced-motion: no-preference)`包裹下才有input/textarea/select及button/a/summary/role=button/tabindex的:focus-visible轮廓与input focus-ring。OS开启减少动态时无媒体匹配，所有键盘焦点指示消失，属严重无障碍回归。
+- 现从该媒体块删除两条focus-visible规则，放到@layer base块之后无条件CSS（unlayered覆盖）：input/textarea/select outline2px primary offset1px + box-shadow focus-ring；:where(button,a[href],summary,role=button,tabindex):focus-visible outline2px primary offset2px。媒体no-preference内保留按钮过渡/按压缩放/弹窗菜单弹出等装饰性动画；不改语义/布局/交互。
+- 新增tests/focusVisibility.test.mts验证focus规则位于no-preference媒体前/不到其内，selector+outline/focus-ring完整且只出现一次；`pnpm exec tsc --noEmit`0，`pnpm test` **216/216**。
+- 范围:只关闭该动效无障碍Item1的焦点环部分；data-motion=full覆盖系统reduce、reduced/off语义分化、usePresence、抽屉过渡、视图双三重播等其它条目未做。Windows dev watcher再次因原子编辑临时文件EBUSY退出，本轮未据此宣称HMR/GUI验收；无重打包，goal active。

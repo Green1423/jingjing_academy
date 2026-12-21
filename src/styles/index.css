@@ -930,19 +930,6 @@ textarea,
       background-color 160ms ease;
   }
 
-  input:focus-visible,
-  textarea:focus-visible,
-  select:focus-visible {
-    outline: 2px solid var(--md-sys-color-primary);
-    outline-offset: 1px;
-    box-shadow: 0 0 0 2px var(--md-sys-color-focus-ring);
-  }
-
-  :where(button, a[href], summary, [role='button'], [tabindex]):focus-visible {
-    outline: 2px solid var(--md-sys-color-primary);
-    outline-offset: 2px;
-  }
-
   [data-slot='dialog-content'] {
     animation: uiPopIn 200ms var(--ease-jj-spatial-default) both;
   }
@@ -955,6 +942,21 @@ textarea,
     animation: uiPopIn 160ms var(--ease-jj-spatial-fast) both;
   }
 }
+}
+
+/* Keyboard focus is a functional accessibility indicator, not decoration.
+   Keep it unconditional when the OS requests reduced/off animation. */
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--md-sys-color-primary);
+  outline-offset: 1px;
+  box-shadow: 0 0 0 2px var(--md-sys-color-focus-ring);
+}
+
+:where(button, a[href], summary, [role='button'], [tabindex]):focus-visible {
+  outline: 2px solid var(--md-sys-color-primary);
+  outline-offset: 2px;
 }
 
 @media (prefers-reduced-motion: no-preference) {
