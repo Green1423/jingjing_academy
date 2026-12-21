@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import test from 'node:test';
 
 import {
@@ -123,4 +124,21 @@ test('UTF-8 fence accounting matches TextEncoder without allocating and quoted f
   assert.equal(blocks[0].body, '第一行\n~~~~');
   assert.equal(blocks[0].closed, true);
   assert.equal(output, '> before\n> PLACEHOLDER\n> after');
+});
+
+test('standalone quoted block placeholders stay top-level instead of becoming blockquote paragraphs', () => {
+  const source = ['> before', '> ```chart', '> {"type":"bar"}', '> ```', '> after'].join('\n');
+  const blocks: Array<{ info: string; quote: string; startLine: number }> = [];
+  const output = transformFencedBlocks(source, (block) => {
+    blocks.push(block);
+    return { html: `\nTOKEN-${block.startLine}\n`, standalone: true };
+  });
+  assert.equal(blocks.length, 1);
+  assert.equal(blocks[0].quote, '> ');
+  assert.equal(blocks[0].startLine, 1);
+  assert.equal(output, '> before\n\nTOKEN-1\n\n> after');
+  assert.equal(output.includes('> TOKEN'), false);
+
+  const mathMarkdown = fs.readFileSync(new URL('../src/components/MathMarkdown.tsx', import.meta.url), 'utf8');
+  assert.match(mathMarkdown, /return quote \? \{ html: rendered, standalone: true \} : rendered;/);
 });

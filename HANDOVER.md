@@ -4268,3 +4268,13 @@ audio/
 - 回归：`tests/markdownFences.test.mts`新增2项，先闭合mermaid(startLine2)再尾随未闭合echarts(startLine7)证明只报最后一个，人和闭合末尾null；pendingFenceHtml仅role=status/正在生成图表，无hydrate属性。`tests/markdownNotePreviewFixes.test.mts`新增1项静态接线。`pnpm exec tsc --noEmit`0，`pnpm test` **197/197**。
 - 真实Windows dev+CUA（windowId20124856，Vite HMR）：在PUA-Markdown-Regression编辑源码写入`# 流式围栏编辑`、`已完成文字 **保留**`、未闭合```echarts和半截`{"type":"bar","series":[{"type":"bar","data":[1,2]}`。等待2s截图/无障碍树：标题与加粗前缀保留，仅显示status「正在生成图表…」，无“图表渲染失败”；再改成有效完整JSON加闭合```后等待4s，预览实际出现ECharts柱状图（1、2两柱、坐标轴），pending消失。证据`.tmp/r50-note-pending-chart-actual.webp`、`.tmp/r50-note-valid-chart-actual.webp`。仅修改.tmp dev数据。
 - 未修：transformFencedBlocks对引用块占位插入多行产生空blockquote/4空格列表围栏、MathMarkdown段落内部流式全量innerHTML重建、真实Pad/麦克风/Linux与重打包；goal active。
+
+---
+
+## 153. AUDIT_2_1_0_BETA38.md Item13 / BETA2 Item17（部分）：引用块MathMarkdown多行围栏token保持顶层
+
+- 原transformFencedBlocks对quote fence的渲染结果逐行加原quote前缀。MathMarkdown的pushBlock返回以`\n`首尾包裹的私有token，于是变成`>`空行、`> TOKEN`、`>`空行，trim后无法匹配token，最后被包进blockquote段落（甚至空blockquote），图表/画板/代码围栏在引用中无法还原。
+- `markdownFences.ts` FenceBlock新增quote字段（开围栏原先保留的quote前缀）；新增导出type FenceRenderResult = string | {html:string; standalone?:boolean}；renderBlock参数与调用两处统一处理。默认返回string仍按原行为把每个part+quote，现有mathSpeech“引用里替换成摘要文字”与旧测试保持。返回standalone:true时直接按块插入，不加quote。findUnclosedFence继续返回含quote/startLine的完整block。
+- `MathMarkdown.tsx`回调改收整个block：仍然处理未闭合diagram/mathboard→pending、diagram placeholder、mathboard placeholder、普通代码pre；所有结果先pushBlock，随后`return quote ? {html:rendered,standalone:true} : rendered;`。quoted fence前文/后文仍各自是原引用块，中间placeholder成为顶层div/pre/blockquote-free HTML，再按present per-source前缀token恢复，不再产生被包裹token或空壳blockquote。
+- 回归：tests/markdownFences.test.mts新增standalone top-level测试：输入`> before\n> ```chart\n> {"type":"bar"}\n> ```\n> after`，确认block.quote='> '、startLine=1，输出`> before\n\nTOKEN-1\n\n> after`且不含`> TOKEN`；另静态确认MathMarkdown返回standalone对象。`pnpm exec tsc --noEmit`0、`pnpm test` **198/198**。Vite HMR已应用，CUA查看Windows dev窗口回到hub无ErrorOverlay；本轮没有真实构造MathMarkdown聊天气泡做引用图视觉验证，不把HMR当作引用图GUI验收。
+- 仍未修：4空格列表容器内围栏识别、MathMarkdown流式处于段落/列表/引用内部的全量innerHTML重建（审计Item12后半），以及真实Pad/Linux/桌面交付；未重打包，goal active。

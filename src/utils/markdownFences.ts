@@ -54,7 +54,11 @@ export interface FenceBlock {
   closed: boolean;
   /** Zero-based source line of the opening fence (for incremental note previews). */
   startLine: number;
+  /** Original blockquote prefix (for example `> `), when the fence was quoted. */
+  quote: string;
 }
+
+export type FenceRenderResult = string | { html: string; standalone?: boolean };
 
 const FENCE_OPEN = /^((?: {0,3}> ?)*)( {0,3})(`{3,}|~{3,})(.*)$/;
 
@@ -65,7 +69,7 @@ const FENCE_OPEN = /^((?: {0,3}> ?)*)( {0,3})(`{3,}|~{3,})(.*)$/;
  */
 export function transformFencedBlocks(
   markdown: string,
-  renderBlock: (block: FenceBlock) => string,
+  renderBlock: (block: FenceBlock) => FenceRenderResult,
 ): string {
   const normalized = (markdown ?? '').replace(/\r\n?/g, '\n');
   let fence: {
@@ -108,8 +112,11 @@ export function transformFencedBlocks(
         body: fence.body.join('\n'),
         closed: true,
         startLine: fence.startLine,
+        quote: fence.quote,
       });
-      out.push(quote ? rendered.split('\n').map((part) => `${quote}${part}`).join('\n') : rendered);
+      const finalRendered = typeof rendered === 'string' ? rendered : rendered.html;
+      const standalone = typeof rendered !== 'string' && rendered.standalone === true;
+      out.push(quote && !standalone ? finalRendered.split('\n').map((part) => `${quote}${part}`).join('\n') : finalRendered);
       fence = null;
     } else {
       fence.body.push(bodyLine);
@@ -121,8 +128,11 @@ export function transformFencedBlocks(
       body: fence.body.join('\n'),
       closed: false,
       startLine: fence.startLine,
+      quote: fence.quote,
     });
-    out.push(fence.quote ? rendered.split('\n').map((part) => `${fence!.quote}${part}`).join('\n') : rendered);
+    const finalRendered = typeof rendered === 'string' ? rendered : rendered.html;
+    const standalone = typeof rendered !== 'string' && rendered.standalone === true;
+    out.push(fence.quote && !standalone ? finalRendered.split('\n').map((part) => `${fence!.quote}${part}`).join('\n') : finalRendered);
   }
   return out.join('\n');
 }

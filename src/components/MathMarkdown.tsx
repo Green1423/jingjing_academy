@@ -309,18 +309,28 @@ function renderMarkdownWithKatex(md: string): string {
 
   // 1. CommonMark-style fence state protects `$` from math parsing, handles
   //    tildes and 4+ backticks, and never exposes streaming diagram JSON.
-  let working = transformFencedBlocks(normalized, ({ info, body, closed }) => {
+  let working = transformFencedBlocks(normalized, (block) => {
+    const { info, body, closed, quote } = block;
     const cleanBody = body.replace(/\n$/, '');
     const diagramKind = diagramKindForFence(info);
     const mathBoard = isMathBoardFence(info);
+    let rendered: string;
     if (!closed && (diagramKind || mathBoard)) {
-      return pushBlock(pendingFenceHtml(diagramKind === 'flowchart' ? '流程图' : mathBoard ? '数学画板' : '图表'));
+      rendered = pushBlock(pendingFenceHtml(diagramKind === 'flowchart' ? '流程图' : mathBoard ? '数学画板' : '图表'));
+    } else if (diagramKind) {
+      rendered = pushBlock(diagramPlaceholderHtml(diagramKind, cleanBody));
+    } else if (mathBoard) {
+      rendered = pushBlock(mathboardPlaceholderHtml(cleanBody));
+    } else {
+      rendered = pushBlock(
+        `<pre class="my-2 p-2.5 rounded-xl bg-[var(--md-sys-color-surface-container-lowest)]/80 border border-[var(--md-sys-color-outline-variant)] overflow-x-auto text-jj-12 font-mono leading-relaxed"><code>${escapeHtml(cleanBody)}</code></pre>`,
+      );
     }
-    if (diagramKind) return pushBlock(diagramPlaceholderHtml(diagramKind, cleanBody));
-    if (mathBoard) return pushBlock(mathboardPlaceholderHtml(cleanBody));
-    return pushBlock(
-      `<pre class="my-2 p-2.5 rounded-xl bg-[var(--md-sys-color-surface-container-lowest)]/80 border border-[var(--md-sys-color-outline-variant)] overflow-x-auto text-jj-12 font-mono leading-relaxed"><code>${escapeHtml(cleanBody)}</code></pre>`,
-    );
+    // pushBlock emits a multiline private token which must stay at top level
+    // to be restored by this renderer. Prefixing its blank lines with `> `
+    // would turn it into a paragraph inside a blockquote and create empty
+    // quote shells around diagrams/code.
+    return quote ? { html: rendered, standalone: true } : rendered;
   });
 
   // 2. Extract standalone/multiline display math blocks ($$...$$ and \[...\])
