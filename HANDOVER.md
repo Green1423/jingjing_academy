@@ -4329,3 +4329,13 @@ audio/
 - `pin.rs`新增`PIN_ASK_TIMEOUT: Duration=60s`。把从llm.stream(req, CancellationToken::new())请求开始到所有TextDelta/Err收集完放入async块`collect`，返回Result<String,String>；外层`tokio::time::timeout(PIN_ASK_TIMEOUT, collect).await`：Ok(result)=>result?；Err=>Err("PIN_ASK_TIMEOUT: 框选快答等待模型超时（60秒），未写入 Pin。")，早于后续解析/写入PinTag。timeout drop流future，使在途HTTP/流对象被取消释放；不改变成功路径文本/错误映射。
 - 未做：Tauri命令/前端未传取消令牌，仍使用独立CancellationToken且调用方turn取消无法中断；其他LLM等待/审批不在本轮。未对真实模型做60秒超时GUI测试，只编译+静态回归。
 - 验证：Rust `cargo test --release -p kernel-runtime --lib --locked pin::`2 passed；前端tests/imageMime.test新增1项静态检查超时常量/timeout接线，`pnpm test` **205/205**。无重打包，goal active。
+
+---
+
+## 159. AUDIT_2_1_0_BETA38.md 性能Item2：Concierge流式文本/推理delta按帧合批，两路径一致
+
+- 审计原状：sendConciergePrompt和triggerSystemConciergeSync两条api.runConciergeTurn回调对每个reasoning-delta/text-delta立即append到store消息数组，逐delta全量map/时间线重建；不同于教学路径已有rAF合批，可能几十Hz驱动订阅者。
+- 新增`src/utils/conciergeDeltaBatcher.ts::createConciergeDeltaBatcher(append,assistantId)`：返回push(kind,delta)/flush。push空串忽略；pendings数组同kind相邻累积，不同kind交错保留chunks；第一次push预约requestAnimationFrame（无rAF环境setTimeout16ms），后续同帧delta不另预约；tick清frame标记，一次性取chunks并清空pending，通过一个append(msgs=>msgs.map(...))一次投影assistant，顺次对timeline调用appendTimelineDelta，text/reasoning聚合路径与原回调一致，其他消息原样。flush先cancelAnimationFrame/clearTimeout释放预约，再应用pending，对空buffer幂等。
+- conciergeActions.ts移除内联两条旧delta分支及不再使用的appendTimelineDelta import，模块导入batcher。两条流回调统一：if reasoning-delta|text-delta -> push并return；否则先flush再做后续event。这样tool-started/tool-finished不会早于此前正文，tool-finished插入tool消息前累计内容已落；error分支failAssistantMessage前已flush；成功后await runConciergeTurn返回再flush，catch/finally再flush兜底取消/异常路径。直接管家和系统触发同步均有独立batcher/assistantId，互不串线。预览模式整段文本赋值不是delta热路径，继续保留。
+- 测试新增`tests/conciergeDeltaBatch.test.mts`2项。1)真实调用batcher注入伪rAF：6个交错delta只预约1个frame/运行前append=0；tick后append=1，reasoning=r1r2r3、text=t1t2t3，timeline严格`[reasoning:r1r2,text:t1,reasoning:r3,text:t2t3]`；后续t4仅1 frame，flush=立即append2、取消frame、text=t1t2t3t4，再flush不append。2)静态断言两条路径创建batcher/均push/共8处flush且无旧直接text/reasoning delta投影。
+- 验证tsc --noEmit0，pnpm test **207/207**。实际Windows dev在原子编辑期间Vite watcher因旧tmp重命名报错退出，该日志不是功能通过证据；运行验证需重启，本轮不宣称GUI流式验收/帧时间profiling。未重打包，goal active。

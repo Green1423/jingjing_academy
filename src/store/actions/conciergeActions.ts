@@ -19,7 +19,6 @@ import {
   withRetryHint,
 } from '@/utils/retry';
 import {
-  appendTimelineDelta,
   failAssistantMessage,
   finalizeAssistantPendingTools,
   resetAssistantForRetry,
@@ -30,6 +29,7 @@ import * as api from '@/api/kernel';
 import { conciergeTurnKey, isAbortErrorMessage } from '../documentHelpers';
 import type { AcademyStore } from '../types';
 import type { StoreActionContext } from '../actionContext';
+import { createConciergeDeltaBatcher } from '@/utils/conciergeDeltaBatcher';
 
 /** Prepared concierge request kept for a no-duplicate-bubble retry of the same turn. */
 interface ConciergePromptRetryState {
@@ -381,35 +381,17 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
       });
     };
 
+    const deltaBatcher = createConciergeDeltaBatcher(appendToTarget, assistantId);
     try {
       await api.runConciergeTurn(
         trimmed,
         (ev: RuntimeEvent) => {
-          if (ev.type === 'reasoning-delta') {
-            appendToTarget((msgs) =>
-              msgs.map((m) =>
-                m.id === assistantId
-                  ? {
-                      ...m,
-                      reasoning: (m.reasoning ?? '') + ev.delta,
-                      timeline: appendTimelineDelta(m.timeline, 'reasoning', ev.delta),
-                    }
-                  : m,
-              ),
-            );
-          } else if (ev.type === 'text-delta') {
-            appendToTarget((msgs) =>
-              msgs.map((m) =>
-                m.id === assistantId
-                  ? {
-                      ...m,
-                      text: m.text + ev.delta,
-                      timeline: appendTimelineDelta(m.timeline, 'text', ev.delta),
-                    }
-                  : m,
-              ),
-            );
-          } else if (ev.type === 'tool-started') {
+          if (ev.type === 'reasoning-delta' || ev.type === 'text-delta') {
+            deltaBatcher.push(ev.type === 'reasoning-delta' ? 'reasoning' : 'text', ev.delta);
+            return;
+          }
+          deltaBatcher.flush();
+          if (ev.type === 'tool-started') {
             appendToTarget((msgs) =>
               msgs.map((m) =>
                 m.id === assistantId
@@ -536,7 +518,9 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
             : null,
         },
       );
+      deltaBatcher.flush();
     } catch (err) {
+      deltaBatcher.flush();
       const msg = String(err);
       if (!isAbortErrorMessage(msg)) {
         attemptFailed = true;
@@ -550,6 +534,7 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
         );
       }
     } finally {
+      deltaBatcher.flush();
       set((s) => {
         const nextRunning = { ...s.runningTurns };
         delete nextRunning[cTurnKey];
@@ -720,35 +705,17 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
       return;
     }
 
+    const deltaBatcher = createConciergeDeltaBatcher(appendSys, assistantId);
     try {
       await api.runConciergeTurn(
         summaryWithSource,
         (ev: RuntimeEvent) => {
-          if (ev.type === 'reasoning-delta') {
-            appendSys((msgs) =>
-              msgs.map((m) =>
-                m.id === assistantId
-                  ? {
-                      ...m,
-                      reasoning: (m.reasoning ?? '') + ev.delta,
-                      timeline: appendTimelineDelta(m.timeline, 'reasoning', ev.delta),
-                    }
-                  : m,
-              ),
-            );
-          } else if (ev.type === 'text-delta') {
-            appendSys((msgs) =>
-              msgs.map((m) =>
-                m.id === assistantId
-                  ? {
-                      ...m,
-                      text: m.text + ev.delta,
-                      timeline: appendTimelineDelta(m.timeline, 'text', ev.delta),
-                    }
-                  : m,
-              ),
-            );
-          } else if (ev.type === 'tool-started') {
+          if (ev.type === 'reasoning-delta' || ev.type === 'text-delta') {
+            deltaBatcher.push(ev.type === 'reasoning-delta' ? 'reasoning' : 'text', ev.delta);
+            return;
+          }
+          deltaBatcher.flush();
+          if (ev.type === 'tool-started') {
             appendSys((msgs) =>
               msgs.map((m) =>
                 m.id === assistantId
@@ -824,11 +791,13 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
           images: opts?.images && opts.images.length > 0 ? opts.images : null,
         },
       );
+      deltaBatcher.flush();
       if (get().doc.id === originNotebookId) {
         await api.saveDocument(get().doc);
         get().showToast(opts?.toastOnDone ?? '系统管家已自动同步更新首页进度 ✓');
       }
     } catch (err) {
+      deltaBatcher.flush();
       // Non-blocking background sync: settle the assistant row, but never toast.
       const msg = String(err);
       appendSys((msgs) =>
@@ -837,6 +806,7 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
           : failAssistantMessage(msgs, assistantId, msg),
       );
     } finally {
+      deltaBatcher.flush();
       set((s) => {
         const nextRunning = { ...s.runningTurns };
         delete nextRunning[sysTurnKey];
