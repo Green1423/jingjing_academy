@@ -558,6 +558,15 @@ export const MathBoard3DCanvas = forwardRef<MathBoard3DCanvasHandle, MathBoard3D
       else if (pinchRef.current) finishPinch(event, true);
       else finishGesture(event, true);
     }, [finishGesture, finishLabelGesture, finishPinch]);
+    // Android/WebView can revoke pointer capture without delivering the
+    // matching pointerup (for example a palm rejection or an OS gesture).
+    // Settle the same cleanup as pointercancel so the next touch is never
+    // blocked by a stale orbit/pinch/label owner.
+    const handleLostPointerCapture = useCallback((event: ReactPointerEvent<SVGSVGElement>) => {
+      if (labelGestureRef.current?.pointerId === event.pointerId) finishLabelGesture(event, true);
+      else if (pinchRef.current?.pointers.includes(event.pointerId)) finishPinch(event, true);
+      else if (gestureRef.current?.pointerId === event.pointerId) finishGesture(event, true);
+    }, [finishGesture, finishLabelGesture, finishPinch]);
 
     useImperativeHandle(ref, () => ({
       exportSvg: () => buildMathBoard3DSvgString(sceneRef.current, {
@@ -670,6 +679,7 @@ export const MathBoard3DCanvas = forwardRef<MathBoard3DCanvasHandle, MathBoard3D
           onPointerMove={interactive ? handlePointerMove : undefined}
           onPointerUp={interactive ? handlePointerUp : undefined}
           onPointerCancel={interactive ? handlePointerCancel : undefined}
+          onLostPointerCapture={interactive ? handleLostPointerCapture : undefined}
           onContextMenu={(e) => e.preventDefault()}
         >
           <rect x={0} y={0} width={size.width} height={size.height} fill={theme.background} data-mb3d-background="1" />

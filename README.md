@@ -1,4 +1,4 @@
-# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.33
+# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.34
 
 AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel + Material Design 3。支持笔记本/资料精读、自由画布、思维导图、数学画板（2D JSXGraph + 3D SVG）、Slide 分镜、闪卡、Step 单步讲解与小鲸鱼助教语音。
 
@@ -9,6 +9,12 @@ AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel
 - **beta.32交付与实机边界**：最终Android beta.32 APK 56,510,478字节 SHA-256 `c185f8a17efc25ec111cd9106995d12913ea18d2f45c524ce17203086efd3c79`，覆盖安装Pad407a2949后重启PID20235；实测2D单指平移画面/坐标及鲸鱼锚点、3D单指旋转球面与鲸鱼指重点，测试143/143。双指3D/2D绘图工具及画布/导图触控仅数学/状态机/显式配置回归，未做真机多指；“等场景”中画布与导图是锁定ReactFlow原生手势，不冒充新增自定义多指实现。Windows/Linux仍是beta.31，不含本轮手势；详见[HANDOVER §119](./HANDOVER.md)。
 
 - **校验清单**：`release/SHA256SUMS-2.1.0-beta.31.txt`（655字节，UTF-8 LF，6条）覆盖Android ARM64 APK、Windows x64/ARM64 portable ZIP、Linux x64 deb/rpm、Linux ARM64 deb；逐条重新读取六个实际文件核验digest一致。它只描述文件完整性，不代表各平台已运行验收或审计关闭。
+
+## 2.1.0-beta.34：3D手势补齐 pointer capture 被系统撤销时的状态回收（2026-12-21）
+
+- **问题**：Android/WebView 可能因掌缘误触、系统返回/分屏手势等直接撤销pointer capture而不送pointerup，原3D状态机会保留gesture/pinch/label所有者，之后触摸被自锁。
+- **修复**：MathBoard3DCanvas新增onLostPointerCapture处理，按pointerId分别结束正在进行的手指拖动、pinch或单指orbit，统一释放剩余capture、清空指针表、取消挂起rAF并回滚未提交视图；正常pointerup主动releasePointerCapture时状态已清空，重复lost事件为幂等无操作。
+- 可执行状态机/入口回归之外新增静态接线测试，前端152/152、tsc通过。最终Pad实测见[HANDOVER §121](./HANDOVER.md)。仅Android重打；Win/Linux仍旧包。
 
 ## 2.1.0-beta.33：修复3D双指入口不可达/手势后卡死、2D缩放刻度不刷新、Step维度与视口记忆（2026-12-21）
 

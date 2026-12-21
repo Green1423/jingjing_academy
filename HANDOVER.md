@@ -1,6 +1,6 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：**2.1.0-beta.33**（Android versionCode 2103300；最新 §120：beta.32实测报告的3D手势卡死/双指入口、2D刻度、Step维度与视口记忆修复）
+> 当前版本：**2.1.0-beta.34**（Android versionCode 2103400；最新 §121：pointer capture被WebView撤销时的3D手势状态回收）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
@@ -68,6 +68,17 @@
 - **链接修复（仅临时工具链配置，不改产品源码）**：目标是LLVM MinGW `aarch64-pc-windows-gnullvm`。前几次失败分别因主机build script也误用ARM64链接器/库、资源编译windres找不到DLL。最终保留主机CLion mingw gcc；`PATH`前置`C:\jj-build-tools\arm-bin-shim`并把`C:\jj-build-tools\llvm-mingw-20261215-msvcrt-x86_64\bin`追加在末尾供shim加载DLL；`CARGO_TARGET_AARCH64_PC_WINDOWS_GNULLVM_LINKER`指绝对aarch64 clang.exe，`CARGO_TARGET_DIR=C:\jj-build-target`，仅设置`CARGO_TARGET_AARCH64_PC_WINDOWS_GNULLVM_RUSTFLAGS=-L native=D:\projects\jingjing_academy\.tmp\arm64-runtime-shims`。临时shims把LLVM工具链真实ARM64 `libunwind.a`复制命名为`libgcc_eh.a`、`libclang_rt.builtins-aarch64.a`复制命名为`libgcc.a`，供rustc显式请求的UNIX库名找到正确架构实现；未用x64库混链。`WINARM_EXIT=0`，release重编3m19s，日志`.tmp/winarm-b30-build7.log`。
 - 新EXE `C:\jj-build-target\aarch64-pc-windows-gnullvm\release\jingjing-academy.exe`：22,515,712字节，SHA-256 `f450978b08ccba710697eaf0fff28a972499e62fb10ae1c11aacadd640c00f5a`，PE Machine 0xAA64，FileVersion/ProductVersion=2.1.0-beta.30，FileDescription=鲸鲸大学堂。llvm-objdump确认file format coff-arm64、PE32+、Subsystem Windows GUI，导入WebView2Loader.dll；未签名。相邻ARM64 WebView2Loader.dll 146,536字节，machine0xAA64，SHA-256 `a0de1844933a10c898f833771a85f0ab9a0e3c745d4715f63d2d9730f9416025`。
 - `python .tmp/pack-win-2100b30.py arm64` exit0，生成`release/win-ready-2.1.0-beta.30-arm64/`及`release/鲸鲸大学堂_2.1.0-beta.30_arm64_portable.zip`：13,951,311字节，SHA-256 `d4b9a0d3dee7cc0fb9b2cc96dba197e1b65b3165509cef262c3bcf947f848a32`，ZIP CRC通过，内部EXE/DLL均0xAA64且与构建产物哈希一致，使用说明5711字节含最新鲸鱼/优化与partial边界。先前旧beta2 ARM64包仍在release，不是beta30；新ZIP只写新版本文件。未做Windows ARM64硬件/模拟器启动验收，不可宣称Windows交互全通过。Linux等其余目标未重打；继续active。
+
+## 121. 2.1.0-beta.34：3D手势 lostpointercapture 恢复（2026-12-21）
+- **根因**：只处理pointerup/pointercancel不能覆盖WebView或系统撤销capture而不送匹配终结事件的情况；gestureRef/pinchRef/labelGestureRef任一残留会让后续pointerdown早退。用户报告“操作一次便卡死”与这种中断形态吻合。
+- **修复**：在SVG interactive分支绑定onLostPointerCapture→handleLostPointerCapture。先按pointerId认labelGesture，其次pinch.pointers.includes，最后gesture pointerId，分别调用已存在的finish* canceled=true；统一清空状态、取消动画帧、取消时回滚未提交视图并释放剩余capture。没有匹配owner的lost事件忽略；正常pointerup路径已清空的重复lost事件幂等。
+- 测试：sceneGestures新增静态接线回归（owner匹配、各finish调用、JSX绑定），152/152、tsc通过。beta33已有真实Pad连续三次单指旋转及Step重启记忆证据见§120.1；beta34最终安装/回归见§121.1。双指实际硬件限制不变，goal active。
+
+### 121.1 beta.34 Android实装与回归
+- 最终`release/鲸鲸大学堂_2.1.0-beta.34_arm64.apk`：56,510,478字节，SHA-256 `91857484acfb06b8478d59598d24a0d96a7faa99ffdfea1594699e6e6c0d0206`，versionCode2103400/versionName2.1.0-beta.34；覆盖安装、apksigner、ZIP CRC通过，PID24192。`release/SHA256SUMS-2.1.0-beta.34.txt`一致。
+- Pad从Hub→§8.3→Step恢复3D，`.tmp/beta34-step3d-before.png`经两次连续单指拖拽得到`.tmp/beta34-step3d-orbit1.png`、`beta34-step3d-orbit2.png`；第一段可见像素变化80,328、第二段画布76,518，两段方位均改变且第二段鲸鱼仍锚定球面/指重点，无初次手势后冻结或崩溃。本轮新增lostpointercapture只在真实系统撤销capture时触发，未能用ADB可靠制造该OS级中断，故其效果仅代码/静态测试，不宣称实机复现该异常后恢复；beta.33已实跑的单指连续操作/2D缩放/Step重启记忆不回退。双指实际硬件、Win/Linux实机仍未验，goal active。
+
+
 
 ## 120. 2.1.0-beta.33：修复实测报告（2026-12-21）
 - **根因1（3D双指从未启用）**：beta.32 handlePointerDown首句仍包含gestureRef.current早退；第二根手指按下时第一根仍在，进入函数即return，永远到不了后文的pinch分支。现早退只保留pinch/label已占用；先处理existingPointer/gesture升级pinch并capture第二指，再才标签hit-test/新单指。重复同pointerId忽略；有残留映射但无gesture则clear后继续接收新输入，避免一次手势后卡死。finish/cancel仍清map并commit一次。

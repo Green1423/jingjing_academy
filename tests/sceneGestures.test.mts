@@ -51,3 +51,12 @@ test('interactive hints disclose pinch and two-finger pan without claiming deskt
   assert.match(read('../src/components/mathboard3d/MathBoard3DCanvas.tsx'), /aria-label="3D 数学画板：拖动旋转视图，双指或滚轮缩放"/);
   assert.match(read('../src/components/MathBoardView.tsx'), /双指平移 · 捏合或滚轮缩放/);
 });
+
+test('3D canvas settles orbit, pinch, and label drags when WebView revokes pointer capture', () => {
+  const canvas = read('../src/components/mathboard3d/MathBoard3DCanvas.tsx');
+  assert.match(canvas, /const handleLostPointerCapture = useCallback\(\(event: ReactPointerEvent<SVGSVGElement>\) => \{/);
+  assert.match(canvas, /if \(labelGestureRef\.current\?\.pointerId === event\.pointerId\) finishLabelGesture\(event, true\);/);
+  assert.match(canvas, /else if \(pinchRef\.current\?\.pointers\.includes\(event\.pointerId\)\) finishPinch\(event, true\);/);
+  assert.match(canvas, /else if \(gestureRef\.current\?\.pointerId === event\.pointerId\) finishGesture\(event, true\);/);
+  assert.match(canvas, /onLostPointerCapture=\{interactive \? handleLostPointerCapture : undefined\}/);
+});
