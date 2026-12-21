@@ -3,6 +3,7 @@ import katex from 'katex';
 import { escapeHtml } from '@/utils/html';
 import { diagramKindForFence, diagramPlaceholderHtml } from '@/utils/diagram/kinds';
 import { pendingFenceHtml, transformFencedBlocks } from '@/utils/markdownFences';
+import { uniqueMathPlaceholderPrefix } from '@/utils/mathPlaceholderTokens';
 import {
   hydrateMathBoardBlocks,
   isMathBoardFence,
@@ -152,10 +153,11 @@ function renderInline(line: string): string {
 
 function renderInlineUncached(line: string): string {
   const tokens: string[] = [];
+  const tokenPrefix = uniqueMathPlaceholderPrefix(line, 'T');
   const pushToken = (html: string): string => {
     const idx = tokens.length;
     tokens.push(html);
-    return `\uE000T${idx}\uE001`;
+    return `${tokenPrefix}${idx}\uE001`;
   };
 
   // 1. Protect escaped dollars (\$ -> literal $)
@@ -196,7 +198,7 @@ function renderInlineUncached(line: string): string {
   safe = safe.replace(/(?<!\*)\*(?!\s)([^*]+?)(?<!\s)\*(?!\*)/g, '<em class="italic">$1</em>');
 
   // 5. Restore protected HTML / KaTeX tokens using function replacer ($-safe)
-  return safe.replace(/\uE000T(\d+)\uE001/g, (_m, i) => tokens[Number(i)] ?? '');
+  return safe.replace(new RegExp(`${tokenPrefix}(\\d+)\uE001`, 'g'), (_m, i) => tokens[Number(i)] ?? '');
 }
 
 /**
@@ -298,10 +300,11 @@ function isTableSeparatorLine(line: string): boolean {
 function renderMarkdownWithKatex(md: string): string {
   const normalized = md.replace(/\r\n?/g, '\n');
   const blockTokens: string[] = [];
+  const blockPrefix = uniqueMathPlaceholderPrefix(normalized, 'B');
   const pushBlock = (html: string): string => {
     const idx = blockTokens.length;
     blockTokens.push(html);
-    return `\n\uE000B${idx}\uE001\n`;
+    return `\n${blockPrefix}${idx}\uE001\n`;
   };
 
   // 1. CommonMark-style fence state protects `$` from math parsing, handles
@@ -349,7 +352,7 @@ function renderMarkdownWithKatex(md: string): string {
       continue;
     }
 
-    const blkMatch = trimmed.match(/^\uE000B(\d+)\uE001$/);
+    const blkMatch = trimmed.match(new RegExp(`^${blockPrefix}(\\d+)\uE001$`));
     if (blkMatch) {
       out.push(blockTokens[Number(blkMatch[1])] ?? '');
       i += 1;
@@ -427,5 +430,5 @@ function renderMarkdownWithKatex(md: string): string {
 
   return out
     .join('')
-    .replace(/\uE000B(\d+)\uE001/g, (_m, idx) => blockTokens[Number(idx)] ?? '');
+    .replace(new RegExp(`${blockPrefix}(\\d+)\uE001`, 'g'), (_m, idx) => blockTokens[Number(idx)] ?? '');
 }

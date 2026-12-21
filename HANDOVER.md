@@ -4186,3 +4186,12 @@ audio/
 - 审计Item7：extract_bundle_files_from直接File::create，附件可达同目标，audio/files扁平化到voice/<file_name>后不同子目录同名也会覆盖；未攻击时正常多条目导出仍照常。
 - 修改`src-tauri/src/lib.rs::extract_bundle_files_from`：引入`claimed_destinations: HashSet<String>`，key为相对workspace路径（去前缀、/统一、lowercase，Windows/macOS大小写不敏感和跨平台兼容）。每条非目录附件/voice先算最终destination和可选有效MIME sidecar；插入destination冲突立即Err「重复或冲突的文件目标」，sidecar冲突Err「冲突的配音 MIME 元数据目标」，都在File::create之前检查，因此不覆盖第一条内容；冲突时此前已写出的新文件由store_imported_notebook_with失败分支delete_notebook整体回滚。检查覆盖顶/nested同目标（如docs/note.txt与docs/./note.txt）、audio/files/a/x.wav与b/x.wav、附件voice/x.wav与audio/files/x.wav、仅大小写不同路径、异扩展但同stem导致同一mime sidecar。保留无压缩包/条目/总量业务上限。
 - 验证：`notebook_transfer_tests`新增3项，全套**9 passed**；host lib全套`cargo test --manifest-path src-tauri/Cargo.toml --lib --locked` **15 passed**（含storage_id验证），无warning。测试直接检查第一条bytes未被覆盖、冲突返回Err、sidecar保留第一条MIME。未启动Windows dev GUI实际导入恶意ZIP，未重打包APK。审计其余大量项与真机/桌面最终验证仍未完成，goal active。
+
+---
+
+## 145. AUDIT_2_1_0_BETA38.md 跟进：MathMarkdown 用户正文与内部 PUA 占位符冲突（开发中，未重打包）
+
+- 审计Item12前半：原 renderInline固定token `\uE000T{idx}\uE001`，块token固定`\uE000B{idx}\uE001`；原文若包含同形文本，最终restore会把它当作内部token（替换为其他math/图表HTML或空串）。
+- 新增`src/utils/mathPlaceholderTokens.ts::uniqueMathPlaceholderPrefix(source,kind)`：前缀`E000 E003 J J kind nonce E002`，nonce由空开始追加E004直到前缀不出现在当前source，有限输入内必有解且确定性。MathMarkdown inline按当前line选T前缀，块处理按normalized全文选B前缀；pushToken/pushBlock、块行识别、inline/block最终恢复全部改用动态前缀RegExp，不再匹配固定E000T/E000B。旧auditor标记或包含连续更早候选前缀的用户文本都原样保留，不调用任何HTML还原。
+- 验证：新增`tests/mathPlaceholderCollision.test.mts`3项，纯helper断言旧T/B marker不被选、候选前缀若出现则前进nonce且确定性、只恢复本轮token而保留旧字面文本；静态断言MathMarkdown的inline/block创建/检测/恢复全部接线且旧固定regex不再存在。`pnpm exec tsc --noEmit`0；`pnpm test` **185/185**。未做真实浏览器DOM渲染/截图，仅逻辑+静态验证。
+- 同条后半未修：`useLayoutEffect`仍以`html.startsWith(previous)`判断追加，流式处于段落/列表/引用内部时仍可能退回container.innerHTML全量重建；不要宣称MathMarkdown流式已整体修复。未重打包，Pad仍离线，goal active。
