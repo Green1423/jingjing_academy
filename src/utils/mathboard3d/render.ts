@@ -982,11 +982,24 @@ export function buildMathBoard3DRender(scene: MathBoard3DScene, options: MathBoa
   for (const { obj, pos } of pointsToDraw) drawPoint(ctx, obj, pos);
 
   // Painter's order: layer first, far (large depth) before near.
-  const ordered = ctx.primitives
-    .map((p, index) => ({ p, index, key: `${index}:${p.type}` }))
-    .sort((a, b) => a.p.layer - b.p.layer || b.p.depth - a.p.depth || a.index - b.index);
-  const primitives = ordered.map((entry) => entry.p);
-  const keys = ordered.map((entry) => entry.key);
+  // Sort indices instead of allocating an {p,index,key} wrapper plus a key
+  // string for every primitive on each orbit/zoom frame. The stable key is
+  // assigned from the original generation index after ordering, so the DOM
+  // identity contract stays identical while hot frames allocate fewer objects.
+  const order = ctx.primitives.map((_, index) => index);
+  order.sort((a, b) => {
+    const pa = ctx.primitives[a];
+    const pb = ctx.primitives[b];
+    return pa.layer - pb.layer || pb.depth - pa.depth || a - b;
+  });
+  const primitives = new Array(order.length);
+  const keys = new Array(order.length);
+  for (let slot = 0; slot < order.length; slot++) {
+    const sourceIndex = order[slot];
+    const primitive = ctx.primitives[sourceIndex];
+    primitives[slot] = primitive;
+    keys[slot] = `${sourceIndex}:${primitive.type}`;
+  }
 
   return { width, height, primitives, keys, issues, extent };
 }

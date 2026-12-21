@@ -55,9 +55,11 @@ test('audit round 26: sorted 3D primitives keep pre-sort identity keys for React
   const render = read('src/utils/mathboard3d/render.ts');
   const canvas = read('src/components/mathboard3d/MathBoard3DCanvas.tsx');
   assert.match(render, /keys: string\[\];/);
-  assert.match(render, /\.map\(\(p, index\) => \(\{ p, index, key: `\$\{index\}:\$\{p\.type\}` \}\)\)/);
-  assert.match(render, /\.sort\(\(a, b\) => a\.p\.layer - b\.p\.layer \|\| b\.p\.depth - a\.p\.depth \|\| a\.index - b\.index\)/);
-  assert.match(render, /const keys = ordered\.map\(\(entry\) => entry\.key\);/);
+  assert.match(render, /const order = ctx\.primitives\.map\(\(_, index\) => index\);/);
+  assert.match(render, /order\.sort\(\(a, b\) => \{\s+const pa = ctx\.primitives\[a\];\s+const pb = ctx\.primitives\[b\];\s+return pa\.layer - pb\.layer \|\| pb\.depth - pa\.depth \|\| a - b;\s+\}\);/);
+  assert.match(render, /keys\[slot\] = `\$\{sourceIndex\}:\$\{primitive\.type\}`;/);
+  assert.match(render, /const primitives = new Array\(order\.length\);\s+const keys = new Array\(order\.length\);/);
+  assert.doesNotMatch(render, /\.map\(\(p, index\) => \(\{ p, index, key:/);
   assert.match(render, /return \{ width, height, primitives, keys, issues, extent \};/);
   assert.match(canvas, /<PrimitiveNode key=\{render\.keys\[index\] \?\? index\} primitive=\{primitive\} \/>/);
 });
