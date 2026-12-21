@@ -4235,3 +4235,14 @@ audio/
 - Rust `tts_script.rs`：mask_markdown_code_for_math返回同等quoteDepth语义（计数剥离的>`）；contains_math_environment对同样的15个环境做线性find（每次跳过已消费空环境），在dollar扫描前调用。collect_read_script预先计算max_chars=source_chars*2+12 capped24000与max_raw_bytes=max_chars*8+1024；每个TextDelta push前检查累计字节（saturating），超限立即Err「读稿转换结果异常过长」，不再等Finish/EOF后才看上限；最终sanitize后的字符上限仍二次检查。
 - 回归：`tests/ttsSpeech.test.mts`扩展现有公式门控测试（精确英文价格句、equation/align*、空环境、代码环境、引用围栏未闭合后文真公式、引用内正确关闭围栏）；Rust `tts_script::tests::formula_gate...`同步加入环境/围栏案例；`conversion_requires...`新增无Finish且单个600汉字大delta的stream，验证返回异常过长而不是截断/完整缓冲。验证`pnpm exec tsc --noEmit`0，`pnpm test` **187/187**，`cargo test --release -p kernel-runtime --lib --locked` **57 passed**（TTS定向5passed）。
 - 实机：编辑Rust后运行中的Windows dev由Tauri自动重建重启，新窗口id20124856，CUA截图确认先前dev笔记本「Windows CUA 审计回归」与PUA-Markdown-Regression笔记仍在、无ErrorOverlay（dev vault持久化，不是安装包）。本轮未做真实模型读稿转换请求，未重打包；本次只关闭Item19的公式门控/collect缓冲部分，不宣称Markdown围栏整体、MathMarkdown流式、笔记预览/Mermaid、TTSP全链路或整体审计已关闭，goal active。
+
+---
+
+## 150. AUDIT_2_1_0_BETA38.md Item13 / BETA2 Item18（部分）：Mermaid仅对flowchart/graph清洗标签
+
+- 原`hydration.ts`把所有```mermaid/```flowchart来源传给sanitizeMermaidFlowchart；该函数按flowchart节点括号规则给所有ID后标签加引号，误改sequenceDiagram/classDiagram/stateDiagram-v2/erDiagram合法指令。
+- Node实测原输出：sequence `A->>B: calls foo(bar)`→`calls foo("bar")`、`Note right of B: result[0]`→`result["0"]`；class `+bar(baz)`→`+bar("baz")`；state `start(x)`→`start("x")`；ER `places(paid)`→`places("paid")`；带frontmatter sequence同样误改。
+- `flowchartSource.ts`新增导出`isFlowchartMermaidSource`：跳过开头空白/%%注释（含%%{init...}%%），若首实际内容为YAML frontmatter的`---`则找结束`---`，再找首个非空非%%行，限定/^(?:flowchart|graph)(?=$|[\s;-])/i。仅flowchart/graph经原sanitizeFlowchartLine，其它Mermaid类型原样return；graphical等词不误判。hydration.ts继续经同一入口无需新增分支。
+- 新增`tests/mermaidFlowchartSanitizer.test.mts`3项：六个非flowchart案例byte-for-byte保留且isFlowchart false；注释/frontmatter与flowchart-elk识别，graph LR分号、graphical/空/unclosed frontmatter false；真实flowchart未加引号label仍正确修且已引用label不变、重复调用幂等。
+- 验证：`pnpm exec tsc --noEmit`0；`pnpm test` **190/190**。真实运行Windows dev（PID116384，重启后windowId20124856）通过CUA打开dev笔记PUA-Markdown-Regression，setValue写入一个sequenceDiagram（participant Alice/Bob、calls foo(bar)、Note result[0]）和一个flowchart（A[计算 f(x)] --> B{条件?}），等待5秒后实际WebView2预览两图均渲染：sequence箭头与文本calls foo(bar)、result[0]保持，flowchart节点显示计算 f(x)/条件?且无error overlay；先前PUA笔记内容被替换为本次dev-only Mermaid fixture并自动保存。证据`.tmp\r48-mermaid-sequence-flowchart-actual.webp`。
+- 范围：只关Mermaid非flowchart通用清洗误伤；未修MarkdownNotePreview的公式/代码/大纲/流式问题、markdownFences引用围栏与缩进、MathMarkdown流式内部innerHTML、TTS真实模型转换等。未重打包APK，goal active。

@@ -97,7 +97,39 @@ function sanitizeFlowchartLine(line: string): string {
   return out;
 }
 
-/** Repairs unquoted flowchart node labels without touching edges or directives. */
+/**
+ * Only flowchart/graph sources use the shape lexer above. Other Mermaid
+ * diagram languages use parentheses and brackets in their own directives,
+ * so rewriting their labels as flowchart nodes corrupts valid syntax.
+ */
+export function isFlowchartMermaidSource(source: string): boolean {
+  const lines = source.replace(/\r\n?/g, '\n').split('\n');
+  let index = 0;
+  while (index < lines.length) {
+    const trimmed = lines[index].trim();
+    if (!trimmed || trimmed.startsWith('%%')) {
+      index += 1;
+      continue;
+    }
+    break;
+  }
+  // Mermaid supports a leading YAML frontmatter block before the diagram type.
+  if (lines[index]?.trim() === '---') {
+    index += 1;
+    while (index < lines.length && lines[index].trim() !== '---') index += 1;
+    if (index >= lines.length) return false;
+    index += 1;
+  }
+  for (; index < lines.length; index += 1) {
+    const trimmed = lines[index].trim();
+    if (!trimmed || trimmed.startsWith('%%')) continue;
+    return /^(?:flowchart|graph)(?=$|[\s;-])/i.test(trimmed);
+  }
+  return false;
+}
+
+/** Repairs unquoted flowchart node labels without touching other Mermaid diagram types. */
 export function sanitizeMermaidFlowchart(source: string): string {
+  if (!isFlowchartMermaidSource(source)) return source;
   return source.split('\n').map(sanitizeFlowchartLine).join('\n');
 }
