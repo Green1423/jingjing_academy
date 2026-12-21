@@ -39,7 +39,9 @@ export const Sidebar: React.FC = () => {
     renameSession,
     openCreateModal,
     notebooks,
-    doc,
+    docId,
+    allSessions,
+    examPapers,
     runningTurns,
     selectNotebook,
     deleteNotebook,
@@ -47,7 +49,7 @@ export const Sidebar: React.FC = () => {
     setSettingsOpen,
     auth,
     customProviders, } = useAcademyStore(
-    useShallow((s) => ({ sidebarOpen: s.sidebarOpen, setSidebarOpen: s.setSidebarOpen, viewMode: s.viewMode, activeSessionId: s.activeSessionId, openNewNotebookWizard: s.openNewNotebookWizard, openSession: s.openSession, openExamBank: s.openExamBank, openWrongBook: s.openWrongBook, renameSession: s.renameSession, openCreateModal: s.openCreateModal, notebooks: s.notebooks, doc: s.doc, runningTurns: s.runningTurns, selectNotebook: s.selectNotebook, deleteNotebook: s.deleteNotebook, importNotebookFromFile: s.importNotebookFromFile, setSettingsOpen: s.setSettingsOpen, auth: s.auth, customProviders: s.customProviders })),
+    useShallow((s) => ({ sidebarOpen: s.sidebarOpen, setSidebarOpen: s.setSidebarOpen, viewMode: s.viewMode, activeSessionId: s.activeSessionId, openNewNotebookWizard: s.openNewNotebookWizard, openSession: s.openSession, openExamBank: s.openExamBank, openWrongBook: s.openWrongBook, renameSession: s.renameSession, openCreateModal: s.openCreateModal, notebooks: s.notebooks, docId: s.doc.id, allSessions: s.doc.sessions, examPapers: s.doc.examPapers, runningTurns: s.runningTurns, selectNotebook: s.selectNotebook, deleteNotebook: s.deleteNotebook, importNotebookFromFile: s.importNotebookFromFile, setSettingsOpen: s.setSettingsOpen, auth: s.auth, customProviders: s.customProviders })),
   );
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -75,9 +77,9 @@ export const Sidebar: React.FC = () => {
       auth?.opencodeGoConfigured ||
       customProviders.some((cp) => cp.models.length > 0),
   );
-  const sessions = (doc.sessions ?? []).filter((session) => !isBranchSession(session));
-  const examCount = (doc.examPapers ?? []).length;
-  const wrongCount = countWrongQuestions(doc.examPapers);
+  const sessions = (allSessions ?? []).filter((session) => !isBranchSession(session));
+  const examCount = (examPapers ?? []).length;
+  const wrongCount = countWrongQuestions(examPapers);
 
   return (
     <>
@@ -174,11 +176,11 @@ export const Sidebar: React.FC = () => {
           </button>
 
           {filteredNotebooks.map((nb) => {
-            const active = nb.id === doc.id && viewMode !== 'new-notebook';
+            const active = nb.id === docId && viewMode !== 'new-notebook';
             const confirmingDel = confirmDeleteNbId === nb.id;
             const nbHasBgRunning = Object.keys(runningTurns).some(
               (k) => runningTurns[k] && (k.startsWith(`session:${nb.id}:`) || k.startsWith(`concierge:${nb.id}:`)),
-            ) || (nb.id === doc.id && (doc.sessions ?? []).some(
+            ) || (nb.id === docId && (allSessions ?? []).some(
               (session) =>
                 Boolean(runningTurns[`session:${nb.id}:${session.id}`]),
             ));
@@ -319,7 +321,7 @@ export const Sidebar: React.FC = () => {
                     )}
                     {sessions.slice(0, 8).map((sess) => {
                       const sessActive = viewMode === 'session' && activeSessionId === sess.id;
-                      const sessBgRunning = Boolean(runningTurns[`session:${doc.id}:${sess.id}`]);
+                      const sessBgRunning = Boolean(runningTurns[`session:${docId}:${sess.id}`]);
                       const isRenaming = renamingSessId === sess.id;
                       if (isRenaming) {
                         return (

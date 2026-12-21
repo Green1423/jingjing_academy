@@ -19,7 +19,7 @@ export const StageFooter: React.FC = () => {
   const pendingQuestion = useAcademyStore((s) => s.pendingQuestion);
   const pendingApproval = useAcademyStore((s) => s.pendingApproval);
   const focusBubble = useAcademyStore((s) => s.focusBubble);
-  const doc = useAcademyStore((s) => s.doc);
+  const steps = useAcademyStore((s) => s.doc.steps);
   const activeStepIndex = useAcademyStore((s) => s.activeStepIndex);
   const lessonCompleted = useAcademyStore((s) => s.lessonCompleted);
   const lessonNextSuggestions = useAcademyStore((s) => s.lessonNextSuggestions);
@@ -27,8 +27,8 @@ export const StageFooter: React.FC = () => {
   // Extension chooser is transient view state, never persisted into a Step or
   // another session. It only exists for the completed final Step.
   const [extensionOpen, setExtensionOpen] = useState(false);
-  const isCompletedNow = isStepCompletedNow(doc, activeStepIndex, lessonCompleted);
-  const activeSnap = doc.steps.find((step) => step.stepIndex === activeStepIndex);
+  const isCompletedNow = isStepCompletedNow({ steps }, activeStepIndex, lessonCompleted);
+  const activeSnap = steps.find((step) => step.stepIndex === activeStepIndex);
   const extensionSuggestions =
     activeSnap?.nextSuggestions && activeSnap.nextSuggestions.length > 0
       ? activeSnap.nextSuggestions

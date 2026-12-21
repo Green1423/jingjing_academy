@@ -20,13 +20,13 @@ test('queued shadow prefetch is shown as a non-clickable loading node after the 
 
   const bar = read('src/components/StepControlBar.tsx');
   assert.match(bar, /pendingStepPrefetch: s\.pendingStepPrefetch,/);
-  assert.match(bar, /const pendingStepVisible = Boolean\([\s\S]{0,800}?pendingStepPrefetch\.baseCanvasRev === doc\.revision &&\s+pendingStepPrefetch\.nextStepNumber === doc\.steps\.length \+ 1 &&\s+activeStepIndex === doc\.steps\.length,/);
-  assert.match(bar, /doc\.steps\.length \+ \(stepCandidateVisible \|\| pendingStepVisible \? 1 : 0\)/);
-  assert.match(bar, /const isPending =\s+pendingStepVisible && idx === \(pendingStepPrefetch\?\.nextStepNumber \?\? doc\.steps\.length \+ 1\);/);
+  assert.match(bar, /const pendingStepVisible = Boolean\([\s\S]{0,800}?pendingStepPrefetch\.baseCanvasRev === docRevision &&\s+pendingStepPrefetch\.nextStepNumber === steps\.length \+ 1 &&\s+activeStepIndex === steps\.length,/);
+  assert.match(bar, /steps\.length \+ \(stepCandidateVisible \|\| pendingStepVisible \? 1 : 0\)/);
+  assert.match(bar, /const isPending =\s+pendingStepVisible && idx === \(pendingStepPrefetch\?\.nextStepNumber \?\? steps\.length \+ 1\);/);
   assert.match(bar, /disabled=\{!navigable\}/);
   assert.match(bar, /data-step-state=\{isPending \? 'loading' : isCandidate \? 'candidate' : snap \? 'committed' : 'empty'\}/);
   assert.match(bar, /aria-busy=\{isPending \|\| undefined\}/);
   assert.match(bar, /<span className="text-jj-11 font-semibold tabular-nums">\{idx\}<\/span>\s+<Loader2 className="absolute -inset-1 h-8 w-8 animate-spin/);
   assert.match(bar, /isPending\s+\? `Step \$\{idx\} · 正在预取下一步，完成后点击进入`/);
-  assert.match(bar, /pendingStepVisible && idx === doc\.steps\.length\s+\? 'bg-\[var\(--md-sys-color-primary\)\]\/50'/);
+  assert.match(bar, /pendingStepVisible && idx === steps\.length\s+\? 'bg-\[var\(--md-sys-color-primary\)\]\/50'/);
 });

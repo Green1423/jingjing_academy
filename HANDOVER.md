@@ -4460,3 +4460,15 @@ audio/
 - secrets.rs原write_fallback_secrets_atomic改名pub(crate) write_file_atomic，同目录tmp改`.jj-atomic-<uuid>.tmp`；create_new、Unix0600、write_all+sync_all+rename、失败remove tmp都保留；secrets调用点同改。auth_prefs save_prefs的同步写未在此次范围。
 - 新测试`custom_provider_mutation_is_durable_atomic_and_does_not_mutate_memory_on_save_failure`：临时root中custom_providers.json先设为目录强制rename失败，upsert返回含“保存模型提供商配置失败”的Err且get为None；移除目录后upsert成功、新CredentialManager重读得到base_url、无.jj-atomic临时文件。`cargo +stable... test --release -p kernel-auth --lib --locked custom_provider` **3 passed /0 failed**无warning。
 - 明确未修：set_document仍按旧不变量持live.write()跨spawn_blocking以避免TOCTOU；其它Tokio同步文件I/O、导入双解析、notebooks索引重复读等审计性能项未做；未重打包。
+
+---
+
+## 172. AUDIT_2_1_0_BETA38.md 性能Item1：核心常驻组件窄订阅批修（Sidebar/ChatDrawer/StageFooter/StepControlBar/SessionView）
+
+- 审计原状：Sidebar、ChatDrawer（即便mounted=false仍selector计算）、StageFooter、StepControlBar、InlineSessionChat均整对象订阅s.doc；流式文本/推理更新期间每token做filteredNotebooks/countWrongQuestions/slideReadiness/steps Map/useFreshIds等。此前部分性能项已修，本轮处理仍存在的主组件selector。
+- Sidebar：useShallow改docId:s.doc.id, allSessions:s.doc.sessions, examPapers:s.doc.examPapers；Sessions仍filteredNotebooks等局部派生，错题countWrongQuestions(examPapers)，active/后台运行键用docId。不订阅整个doc后steps/messages/mathBoard等变化不再因对象身份直接触发；sessions/examPapers自身变更仍触发，属必要。
+- ChatDrawer与InlineSessionChat：useShallow doc:s.doc→sessions:s.doc.sessions；仅基于sessions找activeSession/branchParentMessages，不改行为。SessionView外层仅sessions与stageFileActiveIds；isMainlineWithBranches({sessions},activeSessionId)，stageFileActiveId先查该map再session fallback。StageFooter仅steps（isStepCompletedNow({steps})/activeSnap.nextSuggestions）。
+- StepControlBar：selector仅docId/docRevision/steps/sessions/slideDeck，移除doc:s.doc；slideReadiness({steps,slideDeck})、isStepCompletedNow({steps})；candidate/prefetch校验用docId/docRevision/steps.length；Step nodes Map用steps；handlers原本在action时getState()读最新store未改。其它字段config/activation flags必要保留。
+- 测试：tests/appShellStreamingSubscription.test.mts增两项源回归（命名稳定字段、无整doc selector、Slide readiness/完成判断仍传steps/slides），更新tests/prefetchLoadingIndicator.test.mts旧doc.steps/doc.revision期待为docRevision/steps，保持原加载占位行为测试。`pnpm exec tsc --noEmit`0；`pnpm test` **222/222**。
+- Windows dev/CUA实际验证：旧`pnpm tauri dev`曾因watcher临时文件EBUSY退出并留下target/debug/jingjing-academy.exe锁住新构建（cargo remove exe AccessDenied）。仅停止`D:\...\src-tauri\target\debug\`这一自有进程后，用TEMP/TMP=.tmp重新启动（后台job pwsh-bba9b4b6688045a4，日志.tmp/r71-tauri-dev2.log），最新源码编译并Running。CUA新窗口35528454实际从Hub invoke PUA-Markdown-Regression：笔记内容/大纲“列表缩进围栏”/flowchart A→B/已自动保存显示正常；invoke对话抽屉实际出现历史消息、“对话与思考抽屉”、本会话文件1（PUA-Markdown-Regression.md）和Composer；随后收起。无ErrorOverlay或运行错误。此为功能smoke，不是流式60fps/profiler测量，也未真实模型长stream计时。
+- 边界：MathBoardView、TeachingBranchLinks等还存在整doc订阅，未宣称全仓清除；本批未测帧率/React profiler；未重打包，其他审计/设备交付未完成。

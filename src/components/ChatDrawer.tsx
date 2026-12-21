@@ -53,21 +53,21 @@ export const ChatDrawer: React.FC = () => {
     activeSessionId,
     lessonNarrationPending,
     sendStepFollowup,
-    doc, } = useAcademyStore(
-    useShallow((s) => ({ chatDrawerOpen: s.chatDrawerOpen, setChatDrawerOpen: s.setChatDrawerOpen, chatItems: s.chatItems, isRunning: s.isRunning, isThinking: s.isThinking, streamingAssistantId: s.streamingAssistantId, sendPrompt: s.sendPrompt, stopGeneration: s.stopGeneration, compactNow: s.compactNow, stepMode: s.stepMode, activeStepIndex: s.activeStepIndex, retryPrompt: s.retryPrompt, retryBusy: s.retryBusy, retryLastAction: s.retryLastAction, activeSessionId: s.activeSessionId, lessonNarrationPending: s.lessonNarrationPending, sendStepFollowup: s.sendStepFollowup, doc: s.doc })),
+    sessions, } = useAcademyStore(
+    useShallow((s) => ({ chatDrawerOpen: s.chatDrawerOpen, setChatDrawerOpen: s.setChatDrawerOpen, chatItems: s.chatItems, isRunning: s.isRunning, isThinking: s.isThinking, streamingAssistantId: s.streamingAssistantId, sendPrompt: s.sendPrompt, stopGeneration: s.stopGeneration, compactNow: s.compactNow, stepMode: s.stepMode, activeStepIndex: s.activeStepIndex, retryPrompt: s.retryPrompt, retryBusy: s.retryBusy, retryLastAction: s.retryLastAction, activeSessionId: s.activeSessionId, lessonNarrationPending: s.lessonNarrationPending, sendStepFollowup: s.sendStepFollowup, sessions: s.doc.sessions })),
   );
   const drawerPresence = usePresence(chatDrawerOpen, 160);
 
   const [input, setInput] = useState('');
   const [expandedReasoning, setExpandedReasoning] = useState<Record<string, boolean>>({});
   const [showScrollDown, setShowScrollDown] = useState(false);
-  const activeSession = (doc.sessions ?? []).find((session) => session.id === activeSessionId);
+  const activeSession = (sessions ?? []).find((session) => session.id === activeSessionId);
   const activeBranchParent = isStepBranchSession(activeSession)
     ? sessionBranchParentId(activeSession)
     : null;
   const isStepFollowupMode = stepMode && activeStepIndex > 0;
   const branchPickerEmpty = stepFollowupSurfaceIsEmpty(activeSession, isStepFollowupMode);
-  const branchParentMessages = (doc.sessions ?? []).find(
+  const branchParentMessages = (sessions ?? []).find(
     (session) => session.id === activeBranchParent,
   )?.messages;
   const displayedItems = useMemo(

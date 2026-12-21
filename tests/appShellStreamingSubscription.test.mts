@@ -113,6 +113,45 @@ test('MaterialViewerModal stays mounted but subscribes only to notebook id for v
   assert.match(source, /\[viewingMaterialId, docId, clearProgrammaticScrollLock, flushPendingAnnotationSave\]/);
 });
 
+test('StageFooter and ChatDrawer no longer rerender on every doc field during streaming', () => {
+  const footer = fs.readFileSync(new URL('../src/components/StageFooter.tsx', import.meta.url), 'utf8');
+  assert.match(footer, /const steps = useAcademyStore\(\(s\) => s\.doc\.steps\);/);
+  assert.match(footer, /isStepCompletedNow\(\{ steps \}, activeStepIndex, lessonCompleted\)/);
+  assert.doesNotMatch(footer, /const doc = useAcademyStore\(\(s\) => s\.doc\)/);
+  const drawer = fs.readFileSync(new URL('../src/components/ChatDrawer.tsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(drawer, /\bdoc:\s*s\.doc\b/);
+  assert.match(drawer, /sessions:\s*s\.doc\.sessions/);
+  assert.match(drawer, /const activeSession = \(sessions \?\? \[\]\)\.find/);
+  assert.doesNotMatch(drawer, /(?<!\.)\bdoc\.sessions\b/);
+});
+
+test('Sidebar, InlineSessionChat, SessionView, and StepControlBar subscribe to named stable fields, not doc', () => {
+  const sidebar = fs.readFileSync(new URL('../src/components/Sidebar.tsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(sidebar, /\bdoc:\s*s\.doc\b/);
+  assert.match(sidebar, /docId:\s*s\.doc\.id,\s*allSessions:\s*s\.doc\.sessions,\s*examPapers:\s*s\.doc\.examPapers/);
+  assert.match(sidebar, /countWrongQuestions\(examPapers\)/);
+  assert.doesNotMatch(sidebar, /(?<!\.)\bdoc\.(?:id|sessions|examPapers)\b/);
+
+  const view = fs.readFileSync(new URL('../src/components/SessionView.tsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(view, /\bdoc:\s*s\.doc\b/);
+  assert.match(view, /sessions:\s*s\.doc\.sessions/);
+  assert.match(view, /stageFileActiveIds:\s*s\.doc\.stageFileActiveIds/);
+  assert.match(view, /isMainlineWithBranches\(\{ sessions \}, activeSessionId\)/);
+  assert.doesNotMatch(view, /(?<!\.)\bdoc\.(?:sessions|stageFileActiveIds)\b/);
+
+  const bar = fs.readFileSync(new URL('../src/components/StepControlBar.tsx', import.meta.url), 'utf8');
+  const selectorStart = bar.indexOf('useShallow((s) => ({');
+  const selectorEnd = bar.indexOf('const [socraticAnswer', selectorStart);
+  assert.ok(selectorStart > 0 && selectorEnd > selectorStart);
+  const selector = bar.slice(selectorStart, selectorEnd);
+  assert.doesNotMatch(selector, /\bdoc:\s*s\.doc\b/);
+  assert.match(selector, /docId:\s*s\.doc\.id,\s*docRevision:\s*s\.doc\.revision,\s*steps:\s*s\.doc\.steps,\s*sessions:\s*s\.doc\.sessions,\s*slideDeck:\s*s\.doc\.slideDeck/);
+  const renderDeps = bar.slice(selectorEnd);
+  assert.doesNotMatch(renderDeps, /(?<!\.)\bdoc\.(?:id|revision|sessions|steps|slideDeck)\b/);
+  assert.match(renderDeps, /slideReadiness\(\{ steps, slideDeck \}\)/);
+  assert.match(renderDeps, /isStepCompletedNow\(\{ steps \}, activeStepIndex, lessonCompleted\)/);
+});
+
 test('closed context menu reads live document on contextmenu instead of subscribing to streaming doc', () => {
   const controller = fs.readFileSync(new URL('../src/components/contextmenu/useAppContextMenuController.ts', import.meta.url), 'utf8');
   const start = controller.indexOf('useAcademyStore(');

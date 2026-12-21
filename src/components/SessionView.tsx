@@ -113,19 +113,19 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind; hall?: boolean }> = 
     retryBusy,
     retryLastAction,
     lessonNarrationPending,
-    doc,
+    sessions,
     activeSessionId,
     stepMode,
     activeStepIndex,
     sendStepFollowup, } = useAcademyStore(
-    useShallow((s) => ({ chatItems: s.chatItems, isRunning: s.isRunning, isThinking: s.isThinking, streamingAssistantId: s.streamingAssistantId, focusPose: s.focusPose, sendPrompt: s.sendPrompt, stopGeneration: s.stopGeneration, speakText: s.speakText, setMobileSessionPane: s.setMobileSessionPane, retryPrompt: s.retryPrompt, retryBusy: s.retryBusy, retryLastAction: s.retryLastAction, lessonNarrationPending: s.lessonNarrationPending, doc: s.doc, activeSessionId: s.activeSessionId, stepMode: s.stepMode, activeStepIndex: s.activeStepIndex, sendStepFollowup: s.sendStepFollowup })),
+    useShallow((s) => ({ chatItems: s.chatItems, isRunning: s.isRunning, isThinking: s.isThinking, streamingAssistantId: s.streamingAssistantId, focusPose: s.focusPose, sendPrompt: s.sendPrompt, stopGeneration: s.stopGeneration, speakText: s.speakText, setMobileSessionPane: s.setMobileSessionPane, retryPrompt: s.retryPrompt, retryBusy: s.retryBusy, retryLastAction: s.retryLastAction, lessonNarrationPending: s.lessonNarrationPending, sessions: s.doc.sessions, activeSessionId: s.activeSessionId, stepMode: s.stepMode, activeStepIndex: s.activeStepIndex, sendStepFollowup: s.sendStepFollowup })),
   );
 
   const [input, setInput] = useState('');
   const [expandedReasoning, setExpandedReasoning] = useState<Record<string, boolean>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [showScrollDown, setShowScrollDown] = useState(false);
-  const activeSession = (doc.sessions ?? []).find((session) => session.id === activeSessionId);
+  const activeSession = (sessions ?? []).find((session) => session.id === activeSessionId);
   const activeBranchParent = isStepBranchSession(activeSession)
     ? sessionBranchParentId(activeSession)
     : null;
@@ -133,7 +133,7 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind; hall?: boolean }> = 
   // even if a Step was previously open, the hall composer talks to the mainline.
   const isStepFollowupMode = !hall && stepMode && activeStepIndex > 0;
   const branchPickerEmpty = stepFollowupSurfaceIsEmpty(activeSession, isStepFollowupMode);
-  const branchParentMessages = (doc.sessions ?? []).find(
+  const branchParentMessages = (sessions ?? []).find(
     (session) => session.id === activeBranchParent,
   )?.messages;
   const displayedItems = useMemo(
@@ -624,20 +624,21 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind; hall?: boolean }> = 
  *   - Mobile: clean 1-tap toggle between full-screen Conversation and full-screen Stage.
  */
 export const SessionView: React.FC = () => {
-  const { doc,
+  const { sessions,
+    stageFileActiveIds,
     activeSessionId,
     mobileSessionPane,
     stepMode,
     chatDrawerOpen,
     setChatDrawerOpen,
     mainlineHallOpen, } = useAcademyStore(
-    useShallow((s) => ({ doc: s.doc, activeSessionId: s.activeSessionId, mobileSessionPane: s.mobileSessionPane, stepMode: s.stepMode, chatDrawerOpen: s.chatDrawerOpen, setChatDrawerOpen: s.setChatDrawerOpen, mainlineHallOpen: s.mainlineHallOpen })),
+    useShallow((s) => ({ sessions: s.doc.sessions, stageFileActiveIds: s.doc.stageFileActiveIds, activeSessionId: s.activeSessionId, mobileSessionPane: s.mobileSessionPane, stepMode: s.stepMode, chatDrawerOpen: s.chatDrawerOpen, setChatDrawerOpen: s.setChatDrawerOpen, mainlineHallOpen: s.mainlineHallOpen })),
   );
-  const activeSession = (doc.sessions ?? []).find((s) => s.id === activeSessionId) ?? null;
+  const activeSession = (sessions ?? []).find((s) => s.id === activeSessionId) ?? null;
   const activeStage: StageKind = activeSession?.activeStage ?? 'none';
   const activeStageFileId =
     activeSession && isStageFileKind(activeStage)
-      ? doc.stageFileActiveIds?.[activeStage] ??
+      ? stageFileActiveIds?.[activeStage] ??
         activeSession.stageData?.stageFileActiveIds?.[activeStage] ??
         null
       : null;
@@ -652,7 +653,7 @@ export const SessionView: React.FC = () => {
   // narration. Ordinary chatting/AI runs keep the idle whale at bottom-right.
   const isExplainingActive = stepMode;
 
-  if (isMainlineWithBranches(doc, activeSessionId) && mainlineHallOpen) {
+  if (isMainlineWithBranches({ sessions }, activeSessionId) && mainlineHallOpen) {
     return (
       <MainlineHall
         chatPane={

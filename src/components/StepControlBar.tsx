@@ -56,7 +56,11 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
   const { viewMode,
     activeSessionId,
     stepMode,
-    doc,
+    docId,
+    docRevision,
+    steps,
+    sessions,
+    slideDeck,
     config,
     activeStepIndex,
     isRunning,
@@ -86,14 +90,14 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
     setAutoCompleteSteps,
     pendingQuestion,
     pendingApproval, } = useAcademyStore(
-    useShallow((s) => ({ viewMode: s.viewMode, activeSessionId: s.activeSessionId, stepMode: s.stepMode, doc: s.doc, config: s.config, activeStepIndex: s.activeStepIndex, isRunning: s.isRunning, isThinking: s.isThinking, handoverActive: s.handoverActive, handoverTitle: s.handoverTitle, handoverQuestions: s.handoverQuestions, socraticModalOpen: s.socraticModalOpen, setSocraticModalOpen: s.setSocraticModalOpen, focusBubble: s.focusBubble, sendPrompt: s.sendPrompt, stopGeneration: s.stopGeneration, lessonCompleted: s.lessonCompleted, lessonNarrationPending: s.lessonNarrationPending, lessonNextSuggestions: s.lessonNextSuggestions, exitStepMode: s.exitStepMode, stepCandidate: s.stepCandidate, pendingStepPrefetch: s.pendingStepPrefetch, sendStepFollowup: s.sendStepFollowup, speechConfig: s.speechConfig, updateSpeechConfigPartial: s.updateSpeechConfigPartial, isTtsSpeaking: s.isTtsSpeaking, autoAdvanceStep: s.autoAdvanceStep, setAutoAdvanceStep: s.setAutoAdvanceStep, autoAdvanceCountdownSec: s.autoAdvanceCountdownSec, autoCompleteSteps: s.autoCompleteSteps, setAutoCompleteSteps: s.setAutoCompleteSteps, pendingQuestion: s.pendingQuestion, pendingApproval: s.pendingApproval })),
+    useShallow((s) => ({ viewMode: s.viewMode, activeSessionId: s.activeSessionId, stepMode: s.stepMode, docId: s.doc.id, docRevision: s.doc.revision, steps: s.doc.steps, sessions: s.doc.sessions, slideDeck: s.doc.slideDeck, config: s.config, activeStepIndex: s.activeStepIndex, isRunning: s.isRunning, isThinking: s.isThinking, handoverActive: s.handoverActive, handoverTitle: s.handoverTitle, handoverQuestions: s.handoverQuestions, socraticModalOpen: s.socraticModalOpen, setSocraticModalOpen: s.setSocraticModalOpen, focusBubble: s.focusBubble, sendPrompt: s.sendPrompt, stopGeneration: s.stopGeneration, lessonCompleted: s.lessonCompleted, lessonNarrationPending: s.lessonNarrationPending, lessonNextSuggestions: s.lessonNextSuggestions, exitStepMode: s.exitStepMode, stepCandidate: s.stepCandidate, pendingStepPrefetch: s.pendingStepPrefetch, sendStepFollowup: s.sendStepFollowup, speechConfig: s.speechConfig, updateSpeechConfigPartial: s.updateSpeechConfigPartial, isTtsSpeaking: s.isTtsSpeaking, autoAdvanceStep: s.autoAdvanceStep, setAutoAdvanceStep: s.setAutoAdvanceStep, autoAdvanceCountdownSec: s.autoAdvanceCountdownSec, autoCompleteSteps: s.autoCompleteSteps, setAutoCompleteSteps: s.setAutoCompleteSteps, pendingQuestion: s.pendingQuestion, pendingApproval: s.pendingApproval })),
   );
 
   const [socraticAnswer, setSocraticAnswer] = useState('');
 
   const activeSession =
     viewMode === 'session'
-      ? (doc.sessions ?? []).find((s) => s.id === activeSessionId) ?? null
+      ? (sessions ?? []).find((s) => s.id === activeSessionId) ?? null
       : null;
   const activeStage = activeSession?.activeStage ?? 'none';
   // Only Step follow-up forks are side Q&A. A delegated teaching-task is a
@@ -107,12 +111,12 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
     stepMode &&
       !isBranchActive &&
       stepCandidate &&
-      stepCandidate.notebookId === doc.id &&
+    stepCandidate.notebookId === docId &&
       stepCandidate.sessionId === mainlineSessionId &&
-      stepCandidate.turnKey === sessionTurnKey(doc.id, mainlineSessionId) &&
-      stepCandidate.baseCanvasRev === doc.revision &&
-      stepCandidate.nextStepNumber === doc.steps.length + 1 &&
-      activeStepIndex === doc.steps.length,
+    stepCandidate.turnKey === sessionTurnKey(docId, mainlineSessionId) &&
+    stepCandidate.baseCanvasRev === docRevision &&
+    stepCandidate.nextStepNumber === steps.length + 1 &&
+    activeStepIndex === steps.length,
   );
   const isGraphStage = isGraphStepStage(activeStage);
   // The queued metadata is emitted as soon as the backend shadow job exists.
@@ -124,31 +128,31 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
       isGraphStage &&
       !stepCandidateVisible &&
       pendingStepPrefetch &&
-      pendingStepPrefetch.notebookId === doc.id &&
+    pendingStepPrefetch.notebookId === docId &&
       pendingStepPrefetch.sessionId === mainlineSessionId &&
-      pendingStepPrefetch.turnKey === sessionTurnKey(doc.id, mainlineSessionId) &&
-      pendingStepPrefetch.baseCanvasRev === doc.revision &&
-      pendingStepPrefetch.nextStepNumber === doc.steps.length + 1 &&
-      activeStepIndex === doc.steps.length,
+    pendingStepPrefetch.turnKey === sessionTurnKey(docId, mainlineSessionId) &&
+    pendingStepPrefetch.baseCanvasRev === docRevision &&
+    pendingStepPrefetch.nextStepNumber === steps.length + 1 &&
+    activeStepIndex === steps.length,
   );
-  const slideInfo = slideReadiness(doc);
+  const slideInfo = slideReadiness({ steps, slideDeck });
   const slideNeedsPrep = stepMode && activeStage === 'slide' && !slideInfo.ready;
   const slideNeedsStart =
-    stepMode && activeStage === 'slide' && slideInfo.ready && doc.steps.length === 0;
+    stepMode && activeStage === 'slide' && slideInfo.ready && steps.length === 0;
 
   const showSocraticBox =
     (handoverActive || config.teachingMode === 'socratic-drill') && !isRunning && !socraticModalOpen;
 
   if (!stepMode && !showSocraticBox) return null;
 
-  const totalSteps = Math.max(doc.steps.length + (stepCandidateVisible || pendingStepVisible ? 1 : 0), 1);
-  const stepsByIndex = new Map(doc.steps.map((step) => [step.stepIndex, step]));
+  const totalSteps = Math.max(steps.length + (stepCandidateVisible || pendingStepVisible ? 1 : 0), 1);
+  const stepsByIndex = new Map(steps.map((step) => [step.stepIndex, step]));
   const currentSnap = stepsByIndex.get(activeStepIndex);
-  const isCompletedNow = isStepCompletedNow(doc, activeStepIndex, lessonCompleted);
+  const isCompletedNow = isStepCompletedNow({ steps }, activeStepIndex, lessonCompleted);
   const isFinalNarrationStep =
     isCompletedNow &&
-    (Boolean(doc.steps.find((step) => step.stepIndex === activeStepIndex)?.isFinal) ||
-      activeStepIndex >= doc.steps.length - 1);
+    (Boolean(steps.find((step) => step.stepIndex === activeStepIndex)?.isFinal) ||
+      activeStepIndex >= steps.length - 1);
   const holdExtensionUntilNarrationDone =
     isFinalNarrationStep &&
     (lessonNarrationPending ||
@@ -414,9 +418,9 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
               {Array.from({ length: Math.max(totalSteps, 3) }, (_, i) => i + 1).map((idx) => {
                 const snap = stepsByIndex.get(idx);
                 const isCandidate =
-                  stepCandidateVisible && idx === (stepCandidate?.nextStepNumber ?? doc.steps.length + 1);
+    stepCandidateVisible && idx === (stepCandidate?.nextStepNumber ?? steps.length + 1);
                 const isPending =
-                  pendingStepVisible && idx === (pendingStepPrefetch?.nextStepNumber ?? doc.steps.length + 1);
+    pendingStepVisible && idx === (pendingStepPrefetch?.nextStepNumber ?? steps.length + 1);
                 const exists = Boolean(snap) || isCandidate || isPending;
                 const navigable = Boolean(snap) || isCandidate;
                 const isFinalNode = Boolean(snap?.isFinal);
@@ -473,7 +477,7 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
                         className={`jj-timeline-link w-3 h-0.5 rounded-full ${
                           idx < activeStepIndex
                             ? 'bg-[var(--md-sys-color-primary)]'
-                            : pendingStepVisible && idx === doc.steps.length
+              : pendingStepVisible && idx === steps.length
                               ? 'bg-[var(--md-sys-color-primary)]/50'
                             : 'bg-[var(--md-sys-color-outline-variant)]'
                         }`}
