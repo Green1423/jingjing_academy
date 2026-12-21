@@ -6,6 +6,7 @@ import {
   Check,
   FastForward,
   FileText,
+  Loader2,
   Maximize2,
   Pause,
   Play,
@@ -73,6 +74,7 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
     lessonNextSuggestions,
     exitStepMode,
     stepCandidate,
+    pendingStepPrefetch,
     sendStepFollowup,
     speechConfig,
     updateSpeechConfigPartial,
@@ -84,7 +86,7 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
     setAutoCompleteSteps,
     pendingQuestion,
     pendingApproval, } = useAcademyStore(
-    useShallow((s) => ({ viewMode: s.viewMode, activeSessionId: s.activeSessionId, stepMode: s.stepMode, doc: s.doc, config: s.config, activeStepIndex: s.activeStepIndex, isRunning: s.isRunning, isThinking: s.isThinking, handoverActive: s.handoverActive, handoverTitle: s.handoverTitle, handoverQuestions: s.handoverQuestions, socraticModalOpen: s.socraticModalOpen, setSocraticModalOpen: s.setSocraticModalOpen, focusBubble: s.focusBubble, sendPrompt: s.sendPrompt, stopGeneration: s.stopGeneration, lessonCompleted: s.lessonCompleted, lessonNarrationPending: s.lessonNarrationPending, lessonNextSuggestions: s.lessonNextSuggestions, exitStepMode: s.exitStepMode, stepCandidate: s.stepCandidate, sendStepFollowup: s.sendStepFollowup, speechConfig: s.speechConfig, updateSpeechConfigPartial: s.updateSpeechConfigPartial, isTtsSpeaking: s.isTtsSpeaking, autoAdvanceStep: s.autoAdvanceStep, setAutoAdvanceStep: s.setAutoAdvanceStep, autoAdvanceCountdownSec: s.autoAdvanceCountdownSec, autoCompleteSteps: s.autoCompleteSteps, setAutoCompleteSteps: s.setAutoCompleteSteps, pendingQuestion: s.pendingQuestion, pendingApproval: s.pendingApproval })),
+    useShallow((s) => ({ viewMode: s.viewMode, activeSessionId: s.activeSessionId, stepMode: s.stepMode, doc: s.doc, config: s.config, activeStepIndex: s.activeStepIndex, isRunning: s.isRunning, isThinking: s.isThinking, handoverActive: s.handoverActive, handoverTitle: s.handoverTitle, handoverQuestions: s.handoverQuestions, socraticModalOpen: s.socraticModalOpen, setSocraticModalOpen: s.setSocraticModalOpen, focusBubble: s.focusBubble, sendPrompt: s.sendPrompt, stopGeneration: s.stopGeneration, lessonCompleted: s.lessonCompleted, lessonNarrationPending: s.lessonNarrationPending, lessonNextSuggestions: s.lessonNextSuggestions, exitStepMode: s.exitStepMode, stepCandidate: s.stepCandidate, pendingStepPrefetch: s.pendingStepPrefetch, sendStepFollowup: s.sendStepFollowup, speechConfig: s.speechConfig, updateSpeechConfigPartial: s.updateSpeechConfigPartial, isTtsSpeaking: s.isTtsSpeaking, autoAdvanceStep: s.autoAdvanceStep, setAutoAdvanceStep: s.setAutoAdvanceStep, autoAdvanceCountdownSec: s.autoAdvanceCountdownSec, autoCompleteSteps: s.autoCompleteSteps, setAutoCompleteSteps: s.setAutoCompleteSteps, pendingQuestion: s.pendingQuestion, pendingApproval: s.pendingApproval })),
   );
 
   const [socraticAnswer, setSocraticAnswer] = useState('');
@@ -113,6 +115,22 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
       activeStepIndex === doc.steps.length,
   );
   const isGraphStage = isGraphStepStage(activeStage);
+  // The queued metadata is emitted as soon as the backend shadow job exists.
+  // Show the next Step immediately after the current last node as a loading
+  // placeholder; it is not clickable until `ready` replaces it with a candidate.
+  const pendingStepVisible = Boolean(
+    stepMode &&
+      !isBranchActive &&
+      isGraphStage &&
+      !stepCandidateVisible &&
+      pendingStepPrefetch &&
+      pendingStepPrefetch.notebookId === doc.id &&
+      pendingStepPrefetch.sessionId === mainlineSessionId &&
+      pendingStepPrefetch.turnKey === sessionTurnKey(doc.id, mainlineSessionId) &&
+      pendingStepPrefetch.baseCanvasRev === doc.revision &&
+      pendingStepPrefetch.nextStepNumber === doc.steps.length + 1 &&
+      activeStepIndex === doc.steps.length,
+  );
   const slideInfo = slideReadiness(doc);
   const slideNeedsPrep = stepMode && activeStage === 'slide' && !slideInfo.ready;
   const slideNeedsStart =
@@ -123,7 +141,7 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
 
   if (!stepMode && !showSocraticBox) return null;
 
-  const totalSteps = Math.max(doc.steps.length + (stepCandidateVisible ? 1 : 0), 1);
+  const totalSteps = Math.max(doc.steps.length + (stepCandidateVisible || pendingStepVisible ? 1 : 0), 1);
   const stepsByIndex = new Map(doc.steps.map((step) => [step.stepIndex, step]));
   const currentSnap = stepsByIndex.get(activeStepIndex);
   const isCompletedNow = isStepCompletedNow(doc, activeStepIndex, lessonCompleted);
@@ -397,7 +415,10 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
                 const snap = stepsByIndex.get(idx);
                 const isCandidate =
                   stepCandidateVisible && idx === (stepCandidate?.nextStepNumber ?? doc.steps.length + 1);
-                const exists = Boolean(snap) || isCandidate;
+                const isPending =
+                  pendingStepVisible && idx === (pendingStepPrefetch?.nextStepNumber ?? doc.steps.length + 1);
+                const exists = Boolean(snap) || isCandidate || isPending;
+                const navigable = Boolean(snap) || isCandidate;
                 const isFinalNode = Boolean(snap?.isFinal);
                 const active = activeStepIndex === idx;
                 return (
@@ -405,12 +426,16 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
                     <button
                       type="button"
                       data-ctx-step-index={snap ? idx : undefined}
-                      disabled={!exists}
+                      data-step-state={isPending ? 'loading' : isCandidate ? 'candidate' : snap ? 'committed' : 'empty'}
+                      disabled={!navigable}
+                      aria-busy={isPending || undefined}
                       onClick={() =>
                         isCandidate ? void handleCandidateStep() : void handleStepNode(idx)
                       }
                       title={
-                        exists
+                        isPending
+                          ? `Step ${idx} · 正在预取下一步，完成后点击进入`
+                          : exists
                           ? isCandidate
                             ? `Step ${idx} · 已预生成，点击进入`
                             : isFinalNode
@@ -427,6 +452,8 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
                             : 'bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] scale-105'
                           : isCandidate
                             ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] border border-dashed border-[var(--md-sys-color-primary)]/70 hover:bg-[var(--md-sys-color-primary-container)]/75'
+                            : isPending
+                              ? 'border border-dashed border-[var(--md-sys-color-primary)]/60 bg-[var(--md-sys-color-surface-container-low)] text-[var(--md-sys-color-primary)] cursor-wait'
                             : exists
                             ? isFinalNode
                               ? 'bg-[var(--md-sys-color-mastery-container)] text-[var(--md-sys-color-mastery)] ring-1 ring-[var(--md-sys-color-mastery)]/70'
@@ -434,13 +461,20 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
                             : 'bg-transparent text-[var(--md-sys-color-on-surface-variant)]/45 cursor-default'
                       }`}
                     >
-                      {isFinalNode ? <Check className="w-3.5 h-3.5" /> : idx}
+                      {isPending ? (
+                        <span className="relative flex h-6 w-6 items-center justify-center" aria-hidden="true">
+                          <span className="text-jj-11 font-semibold tabular-nums">{idx}</span>
+                          <Loader2 className="absolute -inset-1 h-8 w-8 animate-spin text-[var(--md-sys-color-primary)]/60" strokeWidth={1.5} />
+                        </span>
+                      ) : isFinalNode ? <Check className="w-3.5 h-3.5" /> : idx}
                     </button>
                     {idx < Math.max(totalSteps, 3) && (
                       <span
                         className={`jj-timeline-link w-3 h-0.5 rounded-full ${
                           idx < activeStepIndex
                             ? 'bg-[var(--md-sys-color-primary)]'
+                            : pendingStepVisible && idx === doc.steps.length
+                              ? 'bg-[var(--md-sys-color-primary)]/50'
                             : 'bg-[var(--md-sys-color-outline-variant)]'
                         }`}
                       />

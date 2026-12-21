@@ -316,6 +316,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       lessonNextSuggestions: [],
       activeBranchStep: null,
       stepCandidate: null,
+      pendingStepPrefetch: null,
       docUndoStack: [],
       docRedoStack: [],
       ...(s.activeSessionId
@@ -534,6 +535,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       lessonNextSuggestions: [],
       activeBranchStep: null,
       stepCandidate: null,
+      pendingStepPrefetch: null,
       docUndoStack: [],
       docRedoStack: [],
     });
@@ -826,7 +828,8 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
         focusBeats: [],
         lessonCompleted: false,
         lessonNextSuggestions: [],
-        stepCandidate: null,
+      stepCandidate: null,
+      pendingStepPrefetch: null,
         lessonNarrationPending: false,
         autoCompleteSteps: false,
         autoAdvanceCountdownSec: null,

@@ -91,6 +91,7 @@ export const createInitialState = (): AcademyStoreState => ({
   isThinking: false,
   prefetchHold: false,
   stepCandidate: null,
+  pendingStepPrefetch: null,
   activeStepIndex: 0,
   activeBranchStep: null,
   focusTargetCardId: 'card-note-attn',

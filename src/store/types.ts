@@ -143,6 +143,8 @@ export interface AcademyStore {
   prefetchHold: boolean;
   /** Minimal "next Step is ready" signal; never carries prefetch reasoning/tools/prose. */
   stepCandidate: StepCandidate | null;
+  /** Metadata-only in-flight shadow job for the loading placeholder after the last Step. */
+  pendingStepPrefetch: PrefetchUpdate | null;
   activeStepIndex: number; // 0 = live canvas, 1..N = step snapshot index
   activeBranchStep: number | null;
   focusTargetCardId: string | null;

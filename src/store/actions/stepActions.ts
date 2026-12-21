@@ -33,48 +33,54 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
   applyStepCandidate: (update) => {
     set((s) => {
       const current = s.stepCandidate;
+      const pending = s.pendingStepPrefetch;
+      const sameScope = (entry: { notebookId: string; sessionId: string | null } | null) =>
+        Boolean(entry && entry.notebookId === update.notebookId && entry.sessionId === update.sessionId);
+      const isCurrentView =
+        update.notebookId === s.doc.id && update.sessionId === s.activeSessionId;
+      if (update.state === 'queued') {
+        if (!isCurrentView) return {};
+        if (
+          (sameScope(current) && current && update.jobId < current.jobId) ||
+          (sameScope(pending) && pending && update.jobId < pending.jobId)
+        ) {
+          return {};
+        }
+        // A queued replacement owns the one placeholder; any previous ready
+        // candidate is stale and must no longer look clickable.
+        return { stepCandidate: null, pendingStepPrefetch: update };
+      }
       if (
-        current &&
-        current.notebookId === update.notebookId &&
-        current.sessionId === update.sessionId &&
-        update.jobId < current.jobId
+        (sameScope(current) && current && update.jobId < current.jobId) ||
+        (sameScope(pending) && pending && update.jobId < pending.jobId)
       ) {
         return {};
       }
-      const isCurrentView =
-        update.notebookId === s.doc.id && update.sessionId === s.activeSessionId;
       if (!isCurrentView) {
         // Terminal events may still retire our own stale candidate after switching
         // away from the session that started it.
-        if (
-          (update.state === 'discarded' || update.state === 'consumed') &&
-          current &&
-          current.notebookId === update.notebookId &&
-          current.sessionId === update.sessionId &&
-          current.jobId === update.jobId
-        ) {
-          return { stepCandidate: null };
+        if (update.state === 'discarded' || update.state === 'consumed') {
+          return {
+            stepCandidate: current && sameScope(current) && current.jobId === update.jobId ? null : current,
+            pendingStepPrefetch: pending && pending.jobId === update.jobId ? null : pending,
+          };
         }
         return {};
       }
       if (update.state === 'discarded' || update.state === 'consumed') {
-        if (
-          current &&
-          current.notebookId === update.notebookId &&
-          current.sessionId === update.sessionId &&
-          current.jobId === update.jobId
-        ) {
-          return { stepCandidate: null };
-        }
         // Never let a late terminal event for an older job clear a newer preview.
-        if (!current || current.jobId <= update.jobId) {
-          return { stepCandidate: null };
-        }
-        return {};
+        const clearCandidate = !current || current.jobId <= update.jobId;
+        return {
+          stepCandidate: clearCandidate ? null : current,
+          pendingStepPrefetch: pending?.jobId === update.jobId ? null : pending,
+        };
       }
       // Only a fully committed next Step becomes visible, and only as metadata.
       if (update.state !== 'ready') return {};
-      return { stepCandidate: { ...update, receivedAt: Date.now() } };
+      return {
+        stepCandidate: { ...update, receivedAt: Date.now() },
+        pendingStepPrefetch: pending?.jobId === update.jobId ? null : pending,
+      };
     });
   },
   setAutoAdvanceStep: (enabled) => {

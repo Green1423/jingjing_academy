@@ -1,4 +1,4 @@
-export type PrefetchRecordState = 'ready' | 'discarded' | 'consumed';
+export type PrefetchRecordState = 'queued' | 'ready' | 'discarded' | 'consumed';
 
 /**
  * Minimal lifecycle signal for a completed speculative next Step. Findings,

@@ -95,6 +95,24 @@ export const StepAutoController: React.FC = () => {
   const lastHandledKeyRef = useRef<string>('');
   const wasAutoReadEnabledRef = useRef<boolean>(Boolean(speechConfig.autoReadStepBubble));
   const prefetchKeyRef = useRef<string>('');
+  // `prefetchKeyRef` reserves a revision; this ref records that the IPC which
+  // actually registers the backend job was dispatched. Auto-advance can then
+  // join that inflight job instead of racing the 450ms debounce with a real turn.
+  const prefetchFiredKeyRef = useRef<string>('');
+  const prefetchArmingRef = useRef<{ key: string; promise: Promise<void> } | null>(null);
+  const armNextPrefetch = (key: string, prompt: string, docId: string, sessionId: string): Promise<void> => {
+    const existing = prefetchArmingRef.current;
+    if (prefetchFiredKeyRef.current === key && existing?.key === key) return existing.promise;
+    prefetchKeyRef.current = key;
+    prefetchFiredKeyRef.current = key;
+    const promise = api.prefetchNextStep(prompt, docId, sessionId).then(() => undefined).catch((error) => {
+      if (prefetchFiredKeyRef.current === key) prefetchFiredKeyRef.current = '';
+      if (prefetchKeyRef.current === key) prefetchKeyRef.current = '';
+      console.warn('[prefetch] failed to arm next step', error);
+    });
+    prefetchArmingRef.current = { key, promise };
+    return promise;
+  };
   const autoLoopRef = useRef<{
     phase: 'idle' | 'awaiting' | 'retrying';
     baselineSteps: number;
@@ -141,9 +159,9 @@ export const StepAutoController: React.FC = () => {
   // Never let a stale ready record resurface if the user left the session while
   // the listener was unmounted and missed the backend's discarded event.
   useEffect(() => {
-    useAcademyStore.setState({ stepCandidate: null });
+    useAcademyStore.setState({ stepCandidate: null, pendingStepPrefetch: null });
     return () => {
-      useAcademyStore.setState({ stepCandidate: null });
+      useAcademyStore.setState({ stepCandidate: null, pendingStepPrefetch: null });
     };
   }, [docId, activeSessionId, viewMode]);
 
@@ -291,14 +309,47 @@ export const StepAutoController: React.FC = () => {
       if (st.activeStepIndex < st.doc.steps.length) {
         st.jumpToStep(st.activeStepIndex + 1);
       } else {
-        void st.sendPrompt(
-          liveStage === 'math' ? buildMathNextStepPrompt(st.doc) : buildNextStepPrompt(st.doc),
-          true,
-          null,
-          undefined,
-          undefined,
-          true,
-        );
+        const sessionId = st.activeSessionId;
+        if (!sessionId) return;
+        const prompt = liveStage === 'math' ? buildMathNextStepPrompt(st.doc) : buildNextStepPrompt(st.doc);
+        const key = `${st.doc.id}:${sessionId}:${st.doc.steps.length}:${st.doc.revision}:${liveStage}:${prompt}`;
+        const launchNext = async () => {
+          if (prefetchFiredKeyRef.current !== key) {
+            useAcademyStore.getState().showToast('画板已更新，正在按新版本重新预取下一步…');
+          }
+          // A slider release (or other late edit) just changed the revision;
+          // its debounce timer may not have fired. Register the replacement
+          // prefetch NOW. Await the IPC spawn acknowledgement even when the
+          // timer armed it a moment ago: only then is prefetch_inflight
+          // visible to run_turn, which can join it instead of launching a
+          // duplicate foreground turn (old candidate was invalidated by the
+          // revision change; the replacement is generated for the new state).
+          await armNextPrefetch(key, prompt, st.doc.id, sessionId);
+          const latest = useAcademyStore.getState();
+          // The awaited IPC is short, but Stop/navigation/edit can still win.
+          if (
+            cancelled ||
+            latest.doc.id !== st.doc.id ||
+            latest.doc.revision !== st.doc.revision ||
+            latest.activeSessionId !== st.activeSessionId ||
+            latest.activeStepIndex !== st.activeStepIndex ||
+            getActiveStage(latest.doc, latest.activeSessionId) !== liveStage ||
+            latest.isRunning ||
+            latest.isThinking ||
+            latest.isTtsSpeaking ||
+            latest.autoAdvanceStep !== true ||
+            latest.autoCompleteSteps ||
+            latest.handoverActive ||
+            latest.pendingQuestion ||
+            latest.pendingApproval ||
+            latest.viewMode !== 'session' ||
+            !latest.stepMode
+          ) {
+            return;
+          }
+          void latest.sendPrompt(prompt, true, null, undefined, undefined, true);
+        };
+        void launchNext();
       }
     };
 
@@ -583,10 +634,10 @@ export const StepAutoController: React.FC = () => {
     let fired = false;
     const timer = window.setTimeout(() => {
       fired = true;
-      void api.prefetchNextStep(prompt, live.doc.id, activeSessionId).catch((e) => {
-        if (prefetchKeyRef.current === key) prefetchKeyRef.current = '';
-        console.warn('[prefetch] next-step request failed', e);
-      });
+      // Auto-advance may already have armed this exact revision while its
+      // debounce timer was pending; never cancel/restart that same job.
+      if (prefetchFiredKeyRef.current === key) return;
+      void armNextPrefetch(key, prompt, live.doc.id, activeSessionId);
     }, 450);
     return () => {
       window.clearTimeout(timer);

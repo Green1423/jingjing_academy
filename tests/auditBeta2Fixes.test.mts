@@ -129,7 +129,7 @@ test('audit round 17: next-step prefetch waits for quiet revision and releases c
   assert.match(controller, /let fired = false;\r?\n\s+const timer = window\.setTimeout\(\(\) => \{\r?\n\s+fired = true;/);
   assert.match(controller, /\}, 450\);\r?\n\s+return \(\) => \{\r?\n\s+window\.clearTimeout\(timer\);/);
   assert.match(controller, /if \(!fired && prefetchKeyRef\.current === key\) prefetchKeyRef\.current = '';/);
-  assert.match(controller, /if \(prefetchKeyRef\.current === key\) prefetchKeyRef\.current = '';\r?\n\s+console\.warn\('\[prefetch\] next-step request failed'/);
+  assert.match(controller, /if \(prefetchKeyRef\.current === key\) prefetchKeyRef\.current = '';\r?\n\s+console\.warn\('\[prefetch\] failed to arm next step'/);
 });
 
 test('audit round 16: switching mathboard tools updates interaction flags in place without rebuilding geometry', () => {

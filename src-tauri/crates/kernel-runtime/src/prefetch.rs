@@ -124,7 +124,7 @@ pub struct PrefetchUpdate {
     pub session_id: Option<String>,
     pub base_canvas_rev: u64,
     pub next_step_number: u32,
-    /// ready | discarded | consumed
+    /// queued | ready | discarded | consumed
     pub state: String,
     pub prompt: String,
 }
@@ -323,6 +323,10 @@ impl AcademyRuntime {
             done: done_rx,
         });
         *self.prefetch_inflight.write().await = Some(Arc::clone(&inflight));
+        // Metadata only: the UI may show "next Step loading" after the last
+        // timeline node while the shadow job runs. No generated content crosses
+        // this event; it also never touches the live document or undo stack.
+        self.emit_prefetch_update(meta.update("queued")).await;
         let base_epoch = self.history_epoch.load(Ordering::SeqCst);
         let base_telemetry = self.get_session_telemetry(&base_doc.id, base_doc.active_session_id.as_deref().unwrap_or("default")).await;
         let shadow_view = base_doc.sessions.iter()
