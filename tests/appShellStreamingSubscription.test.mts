@@ -112,3 +112,21 @@ test('MaterialViewerModal stays mounted but subscribes only to notebook id for v
   assert.match(source, /notebookId: docId/);
   assert.match(source, /\[viewingMaterialId, docId, clearProgrammaticScrollLock, flushPendingAnnotationSave\]/);
 });
+
+test('closed context menu reads live document on contextmenu instead of subscribing to streaming doc', () => {
+  const controller = fs.readFileSync(new URL('../src/components/contextmenu/useAppContextMenuController.ts', import.meta.url), 'utf8');
+  const start = controller.indexOf('useAcademyStore(');
+  const end = controller.indexOf('const [menu', start);
+  const selector = controller.slice(start, end);
+  assert.doesNotMatch(selector, /\bdoc:\s*s\.doc\b/);
+  assert.match(selector, /activeStage:\s*\(s\.viewMode === 'session'\s+\? \(s\.doc\.sessions \?\? \[\]\)\.find\(\(session\) => session\.id === s\.activeSessionId\)\?\.activeStage\s+: undefined\) \?\? 'none'/);
+  assert.match(selector, /totalSteps:\s*s\.doc\.steps\.length,\s*slideFrameCount:\s*s\.doc\.slideDeck\.frames\.length/);
+  assert.match(controller, /const fresh = useAcademyStore\.getState\(\);\s*const contextDoc = fresh\.doc;/);
+  assert.match(controller, /doc: contextDoc,\s*notebooks,\s*viewMode,\s*activeStage: contextStage,/);
+  assert.match(controller, /useAcademyStore\.getState\(\)\.doc\.cards\.find/);
+  assert.match(controller, /useAcademyStore\.getState\(\)\.doc\.slideDeck\.frames\.length <= 1/);
+  const content = fs.readFileSync(new URL('../src/components/contextmenu/ContextMenuContent.tsx', import.meta.url), 'utf8');
+  assert.match(content, /totalSteps=\{store\.totalSteps\}/);
+  assert.match(content, /slideFrameCount=\{store\.slideFrameCount\}/);
+  assert.doesNotMatch(content, /store\.doc\./);
+});

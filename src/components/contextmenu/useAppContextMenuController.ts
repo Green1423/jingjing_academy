@@ -25,8 +25,11 @@ export function useAppContextMenuController() {
     useShallow((s) => ({
       viewMode: s.viewMode,
       renameSession: s.renameSession,
-      activeSessionId: s.activeSessionId,
-      doc: s.doc,
+      activeStage: (s.viewMode === 'session'
+        ? (s.doc.sessions ?? []).find((session) => session.id === s.activeSessionId)?.activeStage
+        : undefined) ?? 'none',
+      totalSteps: s.doc.steps.length,
+      slideFrameCount: s.doc.slideDeck.frames.length,
       notebooks: s.notebooks,
       pendingTextAsk: s.pendingTextAsk,
       setSelectedCardId: s.setSelectedCardId,
@@ -74,8 +77,7 @@ export function useAppContextMenuController() {
   );
   const {
     viewMode,
-    activeSessionId,
-    doc,
+    activeStage,
     notebooks,
     pendingTextAsk,
     setSelectedCardId,
@@ -97,12 +99,6 @@ export function useAppContextMenuController() {
   const [submitting, setSubmitting] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
-  const activeSession =
-    viewMode === 'session'
-      ? (doc.sessions ?? []).find((s) => s.id === activeSessionId) ?? null
-      : null;
-  const activeStage: StageKind = activeSession?.activeStage ?? 'none';
-
   const closeMenu = () => setMenu(null);
 
   useEffect(() => {
@@ -122,12 +118,20 @@ export function useAppContextMenuController() {
       if (data.mindmapNodeId) setSelectedMindmapNodeId(data.mindmapNodeId);
       if (data.slideBlockId) setSelectedSlideBlockId(data.slideBlockId);
 
+      // Read live document/stage at event time. Keeping a whole-doc render
+      // subscription here made the closed menu rerender for every streamed
+      // token even though it is only needed when the learner actually opens it.
+      const fresh = useAcademyStore.getState();
+      const contextDoc = fresh.doc;
+      const contextStage: StageKind = fresh.viewMode === 'session'
+        ? (contextDoc.sessions ?? []).find((session) => session.id === fresh.activeSessionId)?.activeStage ?? 'none'
+        : 'none';
       const resolved = resolveContextTarget({
         data,
-        doc,
+        doc: contextDoc,
         notebooks,
         viewMode,
-        activeStage,
+        activeStage: contextStage,
       });
       const position = clampMenuPosition(e.clientX, e.clientY);
 
@@ -152,10 +156,8 @@ export function useAppContextMenuController() {
       window.removeEventListener('scroll', onClose, true);
     };
   }, [
-    doc,
     notebooks,
     viewMode,
-    activeStage,
     setSelectedCardId,
     setSelectedMindmapNodeId,
     setSelectedSlideBlockId,
@@ -166,7 +168,7 @@ export function useAppContextMenuController() {
     let flowX: number | undefined;
     let flowY: number | undefined;
     if (cardId) {
-      const card = doc.cards.find((c) => c.id === cardId);
+      const card = useAcademyStore.getState().doc.cards.find((c) => c.id === cardId);
       if (card) {
         flowX = card.x + card.width - 40;
         flowY = card.y + 18;
@@ -402,7 +404,7 @@ export function useAppContextMenuController() {
   };
 
   const deleteSlideAt = (idx: number) => {
-    if (doc.slideDeck.frames.length <= 1) return;
+    if (useAcademyStore.getState().doc.slideDeck.frames.length <= 1) return;
     mutateDocument((d) => ({
       ...d,
       slideDeck: {

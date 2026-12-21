@@ -204,7 +204,7 @@ export function ContextMenuContent({ target, controller }: ContextMenuContentPro
           onClose={closeMenu}
           showToast={store.showToast}
           jumpToStep={(stepIndex) => void jumpToStepFromMenu(stepIndex)}
-          totalSteps={store.doc.steps.length}
+          totalSteps={store.totalSteps}
           moveStep={store.moveStep}
           deleteStep={store.deleteStep}
         />
@@ -269,7 +269,7 @@ export function ContextMenuContent({ target, controller }: ContextMenuContentPro
           chatDrawerOpen={store.chatDrawerOpen}
           undoDisabled={store.docUndoStack.length === 0}
           redoDisabled={store.docRedoStack.length === 0}
-          slideFrameCount={store.doc.slideDeck.frames.length}
+          slideFrameCount={store.slideFrameCount}
           onClose={closeMenu}
           setMarqueeMode={store.setMarqueeMode}
           addQuickNoteCard={store.addQuickNoteCard}
