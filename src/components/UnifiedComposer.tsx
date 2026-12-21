@@ -528,6 +528,7 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
               <DropdownMenu.Trigger asChild>
                 <button
                   type="button"
+                  aria-label="添加图片或文件"
                   className="w-8 h-8 rounded-full bg-[var(--md-sys-color-surface-container-high)] hover:bg-[var(--md-sys-color-surface-container-highest)] text-[var(--md-sys-color-on-surface)] flex items-center justify-center transition-colors shrink-0"
                   title="拍照、添加图片、添加文件或压缩上下文"
                 >
@@ -543,7 +544,7 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
                 >
                   <DropdownMenu.Item
                     onSelect={() => {
-                      window.setTimeout(() => cameraInputRef.current?.click(), 80);
+                      cameraInputRef.current?.click();
                     }}
                     className="flex items-center gap-2 px-3 py-2 rounded-xl cursor-pointer outline-none hover:bg-[var(--md-sys-color-surface-container-highest)]"
                   >
@@ -552,7 +553,7 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
                   </DropdownMenu.Item>
                   <DropdownMenu.Item
                     onSelect={() => {
-                      window.setTimeout(() => imageInputRef.current?.click(), 80);
+                      imageInputRef.current?.click();
                     }}
                     className="flex items-center gap-2 px-3 py-2 rounded-xl cursor-pointer outline-none hover:bg-[var(--md-sys-color-surface-container-highest)]"
                   >
@@ -561,7 +562,7 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
                   </DropdownMenu.Item>
                   <DropdownMenu.Item
                     onSelect={() => {
-                      window.setTimeout(() => fileInputRef.current?.click(), 80);
+                      fileInputRef.current?.click();
                     }}
                     className="flex items-center gap-2 px-3 py-2 rounded-xl cursor-pointer outline-none hover:bg-[var(--md-sys-color-surface-container-highest)]"
                   >
@@ -649,6 +650,13 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
               onClick={() => void handleToggleMic()}
               disabled={transcribing || startingRecording}
               aria-busy={startingRecording || transcribing}
+              aria-label={
+                startingRecording
+                  ? '正在请求麦克风权限'
+                  : recording
+                    ? '停止录音并转文字'
+                    : '开始语音输入'
+              }
               className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors ${
                 recording
                   ? 'bg-[var(--md-sys-color-error-container)] text-[var(--md-sys-color-error)] jj-live-pulse'
@@ -673,6 +681,7 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
               <button
                 type="button"
                 onClick={onStop}
+                aria-label="停止当前生成"
                 className="w-9 h-9 rounded-full bg-[var(--md-sys-color-error-container)] text-[var(--md-sys-color-error)] border border-[var(--md-sys-color-error)]/35 hover:bg-[var(--md-sys-color-error-container)] flex items-center justify-center transition-colors"
                 title="停止当前生成"
               >
@@ -682,6 +691,7 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
               <button
                 type="submit"
                 disabled={!canSubmit}
+                aria-label="发送消息"
                 className="w-9 h-9 rounded-full bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90 disabled:opacity-35 flex items-center justify-center transition-opacity shadow-sm"
                 title="发送 (Enter)"
               >
@@ -717,6 +727,7 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
               <Dialog.Close asChild>
                 <button
                   type="button"
+                  aria-label="关闭资料选择"
                   className="p-1.5 rounded-full hover:bg-[var(--md-sys-color-surface-container-high)] shrink-0"
                   title="关闭"
                 >

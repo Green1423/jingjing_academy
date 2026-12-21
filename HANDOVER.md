@@ -4339,3 +4339,13 @@ audio/
 - conciergeActions.ts移除内联两条旧delta分支及不再使用的appendTimelineDelta import，模块导入batcher。两条流回调统一：if reasoning-delta|text-delta -> push并return；否则先flush再做后续event。这样tool-started/tool-finished不会早于此前正文，tool-finished插入tool消息前累计内容已落；error分支failAssistantMessage前已flush；成功后await runConciergeTurn返回再flush，catch/finally再flush兜底取消/异常路径。直接管家和系统触发同步均有独立batcher/assistantId，互不串线。预览模式整段文本赋值不是delta热路径，继续保留。
 - 测试新增`tests/conciergeDeltaBatch.test.mts`2项。1)真实调用batcher注入伪rAF：6个交错delta只预约1个frame/运行前append=0；tick后append=1，reasoning=r1r2r3、text=t1t2t3，timeline严格`[reasoning:r1r2,text:t1,reasoning:r3,text:t2t3]`；后续t4仅1 frame，flush=立即append2、取消frame、text=t1t2t3t4，再flush不append。2)静态断言两条路径创建batcher/均push/共8处flush且无旧直接text/reasoning delta投影。
 - 验证tsc --noEmit0，pnpm test **207/207**。实际Windows dev在原子编辑期间Vite watcher因旧tmp重命名报错退出，该日志不是功能通过证据；运行验证需重启，本轮不宣称GUI流式验收/帧时间profiling。未重打包，goal active。
+
+---
+
+## 160. AUDIT_2_1_0_BETA38.md 功能Item4移动端批修（部分）：题库窄屏滚动 + Composer同步选文件/明确可访问名称
+
+- ExamBankView.tsx:114：试卷列表aside旧`md:overflow-y-auto max-h-56 md:max-h-none`在<768px无overflow-y-auto且硬裁切。现p-3后统一`overflow-y-auto overscroll-contain touch-pan-y max-h-56 md:max-h-none`：手机保留256px高度但可触摸纵滚全部试卷，桌面md取消max-height沿用flex管滚动。选中试卷/打开/提交逻辑未改。
+- UnifiedComposer.tsx:544-568：相机/图片/文件三个DropdownMenu.Item旧onSelect里window.setTimeout(...,80)后才隐藏input.click，Android WebView可能因脱离手势被拦。现直接`cameraInputRef.current?.click()`/`imageInputRef.current?.click()`/`fileInputRef.current?.click()`（同一onSelect同步调用），不改变accept/multiple/onChange ingest。没有添加click on mobile claim真机通过，仍需Pad/Chrome手机实测。
+- UnifiedComposer.tsx可访问性：加号button aria-label="添加图片或文件"；mic动态aria-label开始语音输入/正在请求麦克风权限/停止录音并转文字（busy/disabled状态保留）；停止aria-label="停止当前生成"；发送aria-label="发送消息"；资料选择Dialog关闭aria-label="关闭资料选择"。title视觉提示保留。
+- 测试`tests/mobileInteraction.test.mts`3项：1)aside含overflow-y-auto/overscroll-contain/touch-pan-y且旧md-only滚动已移除；2)3个ref的onSelect同步click，断言无旧setTimeout click；3)7个aria-label逐项覆盖三态。`pnpm exec tsc --noEmit`0，`pnpm test` **210/210**。
+- 边界：未运行Android WebView/真实手势或文件选择器，本批仅源码/静态回归。审计提及触摸重命名/删除：现有仓库无试卷rename/delete action，ExamPaperMenuItems只有打开/复制标题，故未新增伪造入口；window.confirm替换、CommandApprovalCard浅色边框/倒计时、safe-area env适配仍未做。Item4只部分，未重打包，goal active。

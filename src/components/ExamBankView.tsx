@@ -111,7 +111,7 @@ export const ExamBankView: React.FC = () => {
         </div>
       ) : (
         <div className="flex-1 flex flex-col md:flex-row min-h-0 overflow-hidden">
-          <aside className="w-full md:w-72 shrink-0 border-b md:border-b-0 md:border-r border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)]/60 p-3 md:overflow-y-auto max-h-56 md:max-h-none">
+          <aside className="w-full md:w-72 shrink-0 border-b md:border-b-0 md:border-r border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)]/60 p-3 overflow-y-auto overscroll-contain touch-pan-y max-h-56 md:max-h-none">
             <div className="space-y-1.5">
               {papers.map((paper) => {
                 const active = paper.id === selectedId;
