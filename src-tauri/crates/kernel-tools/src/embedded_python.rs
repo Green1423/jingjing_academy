@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 #[cfg(target_os = "android")]
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
+use tokio_util::sync::CancellationToken;
 #[cfg(not(target_os = "android"))]
 use tokio::io::{AsyncRead, AsyncReadExt};
 
@@ -128,7 +129,11 @@ pub async fn run_embedded_python(
     args: Vec<String>,
     cwd: std::path::PathBuf,
     timeout_secs: u64,
+    cancel: Option<&CancellationToken>,
 ) -> Result<EmbeddedPythonOutput, String> {
+    if cancel.is_some_and(CancellationToken::is_cancelled) {
+        return Err("Python 执行已取消".into());
+    }
     let (reply, reply_rx) = tokio::sync::oneshot::channel();
     let mut pending = Some(EmbeddedPythonJob { code, args, cwd, reply });
     let mut send_attempts = 0u8;
@@ -154,7 +159,21 @@ pub async fn run_embedded_python(
         }
     }
     let deadline = Duration::from_secs(timeout_secs.clamp(2, 60));
-    match tokio::time::timeout(deadline, reply_rx).await {
+    let wait = tokio::time::timeout(deadline, reply_rx);
+    let result = match cancel {
+        Some(token) => tokio::select! {
+            _ = token.cancelled() => {
+                // Stopping the wait must not allow another job onto this wedged
+                // worker. RustPython itself is cooperative-only: a runaway
+                // script may keep its accounted worker thread until it returns.
+                reset_python_worker();
+                return Err("Python 执行已取消".into());
+            }
+            result = wait => result,
+        },
+        None => wait.await,
+    };
+    match result {
         Ok(Ok(out)) => Ok(out),
         Ok(Err(_)) => {
             reset_python_worker();
@@ -174,7 +193,11 @@ pub async fn run_embedded_python(
     args: Vec<String>,
     cwd: std::path::PathBuf,
     timeout_secs: u64,
+    cancel: Option<&CancellationToken>,
 ) -> Result<EmbeddedPythonOutput, String> {
+    if cancel.is_some_and(CancellationToken::is_cancelled) {
+        return Err("Python 执行已取消".into());
+    }
     async fn read_capped<R: AsyncRead + Unpin>(reader: &mut R) -> std::io::Result<(Vec<u8>, bool)> {
         const LIMIT: usize = 1024 * 1024;
         let mut data = Vec::new();
@@ -222,15 +245,29 @@ pub async fn run_embedded_python(
             Ok(mut child) => {
                 let mut stdout = child.stdout.take().expect("piped stdout");
                 let mut stderr = child.stderr.take().expect("piped stderr");
-                let collect = async {
-                    let (out, err, status) = tokio::join!(
-                        read_capped(&mut stdout),
-                        read_capped(&mut stderr),
-                        child.wait(),
-                    );
-                    (out, err, status)
+                let wait = {
+                    let collect = async {
+                        let (out, err, status) = tokio::join!(
+                            read_capped(&mut stdout),
+                            read_capped(&mut stderr),
+                            child.wait(),
+                        );
+                        (out, err, status)
+                    };
+                    let timed = tokio::time::timeout(Duration::from_secs(timeout_secs.clamp(2, 60)), collect);
+                    match cancel {
+                        Some(token) => tokio::select! {
+                            _ = token.cancelled() => None,
+                            result = timed => Some(result),
+                        },
+                        None => Some(timed.await),
+                    }
                 };
-                let result = tokio::time::timeout(Duration::from_secs(timeout_secs.clamp(2, 60)), collect).await;
+                let Some(result) = wait else {
+                    let _ = child.kill().await;
+                    let _ = child.wait().await;
+                    return Err("Python 执行已取消".into());
+                };
                 let Ok((out, err, status)) = result else {
                     return Err(format!("Python 执行超时（超过 {timeout_secs} 秒）"));
                 };
@@ -611,12 +648,48 @@ print(json.dumps({"sqrt2": round(math.sqrt(2), 4), "mean": statistics.mean(vals)
             vec![],
             std::env::temp_dir(),
             15,
+            None,
         )
         .await
         .expect("python runner should succeed");
         assert_eq!(out.exit_code, 0, "stderr: {}", out.stderr);
         assert!(out.stdout.contains("1.4142"));
         assert!(out.stdout.contains("\"mean\": 3"));
+    }
+
+    #[tokio::test]
+    async fn python_runner_cancellation_rejects_before_spawn_and_kills_mid_run() {
+        let pre_cancelled = CancellationToken::new();
+        pre_cancelled.cancel();
+        let error = run_embedded_python(
+            "print('must not run')".into(),
+            vec![],
+            std::env::temp_dir(),
+            15,
+            Some(&pre_cancelled),
+        )
+        .await
+        .expect_err("pre-cancelled python must not execute");
+        assert_eq!(error, "Python 执行已取消");
+
+        let later = CancellationToken::new();
+        let canceller = later.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            canceller.cancel();
+        });
+        let start = std::time::Instant::now();
+        let error = run_embedded_python(
+            "import time\ntime.sleep(10)\nprint('must not finish')".into(),
+            vec![],
+            std::env::temp_dir(),
+            15,
+            Some(&later),
+        )
+        .await
+        .expect_err("cancelled python must not finish normally");
+        assert_eq!(error, "Python 执行已取消");
+        assert!(start.elapsed() < Duration::from_secs(4));
     }
 
     #[test]

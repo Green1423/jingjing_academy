@@ -53,3 +53,15 @@ test('TTS read-script conversion has a Rust-side 60 second bound around stream a
   assert.match(block, /collect_read_script\(stream, source_chars\)\.await\?/);
   assert.match(tts, /match tokio::time::timeout\(TTS_SCRIPT_CONVERSION_TIMEOUT, conversion\)\.await/);
 });
+
+test('embedded Python waits honor the optional turn token and bound late cancellation', () => {
+  const python = fs.readFileSync(new URL('../src-tauri/crates/kernel-tools/src/embedded_python.rs', import.meta.url), 'utf8');
+  assert.equal((python.match(/cancel: Option<&CancellationToken>/g) ?? []).length, 2);
+  assert.equal((python.match(/if cancel\.is_some_and\(CancellationToken::is_cancelled\)/g) ?? []).length, 2);
+  assert.match(python, /_ = token\.cancelled\(\) => \{[\s\S]{0,500}?reset_python_worker\(\);[\s\S]{0,120}?return Err\("Python 执行已取消"\.into\(\)\);/);
+  assert.match(python, /_ = token\.cancelled\(\) => None,\s+result = timed => Some\(result\)/);
+  assert.match(python, /let Some\(result\) = wait else \{\s+let _ = child\.kill\(\)\.await;\s+let _ = child\.wait\(\)\.await;\s+return Err\("Python 执行已取消"\.into\(\)\);\s+\};/);
+  const dispatch = rust('dispatch_exec.rs');
+  assert.equal((dispatch.match(/ctx\.cancel\.as_ref\(\)/g) ?? []).length, 3);
+  assert.match(dispatch, /run_embedded_python\(\s*code,\s*args,\s*cwd\.clone\(\),\s*timeout_secs,\s*ctx\.cancel\.as_ref\(\),\s*\)/);
+});

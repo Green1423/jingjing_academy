@@ -66,6 +66,7 @@ pub(super) async fn run_python(
         vec!["<run_python>".into()],
         ctx.workspace_root.clone(),
         timeout_secs,
+        ctx.cancel.as_ref(),
     )
     .await
     .map_err(ToolError::ExecutionFailed)?;
@@ -129,7 +130,14 @@ pub(super) async fn run_command(
                     },
                 ),
                 embedded_python::ParsedPythonCommand::InlineCode { code, args } => {
-                    embedded_python::run_embedded_python(code, args, cwd.clone(), timeout_secs).await
+                    embedded_python::run_embedded_python(
+                        code,
+                        args,
+                        cwd.clone(),
+                        timeout_secs,
+                        ctx.cancel.as_ref(),
+                    )
+                    .await
                 }
                 embedded_python::ParsedPythonCommand::ScriptFile { path, args } => {
                     let root = ctx.workspace_root.canonicalize().map_err(|e| {
@@ -154,7 +162,14 @@ pub(super) async fn run_command(
                     }
                     match std::fs::read_to_string(&full_path) {
                         Ok(code) => {
-                            embedded_python::run_embedded_python(code, args, cwd.clone(), timeout_secs).await
+                            embedded_python::run_embedded_python(
+                                code,
+                                args,
+                                cwd.clone(),
+                                timeout_secs,
+                                ctx.cancel.as_ref(),
+                            )
+                            .await
                         }
                         Err(e) => Err(format!("无法读取 Python 脚本 `{}`: {e}", full_path.display())),
                     }
