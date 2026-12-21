@@ -97,7 +97,10 @@ export interface MathBoardViewProps {
 }
 
 export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
-  const doc = useAcademyStore((s) => s.doc);
+  const sessions = useAcademyStore((s) => s.doc.sessions);
+  const mathBoard = useAcademyStore((s) => s.doc.mathBoard);
+  const docTitle = useAcademyStore((s) => s.doc.title);
+  const steps = useAcademyStore((s) => s.doc.steps);
   const activeSessionId = useAcademyStore((s) => s.activeSessionId);
   const updateMathBoard = useAcademyStore((s) => s.updateMathBoard);
   const updateMathBoardViewport = useAcademyStore((s) => s.updateMathBoardViewport);
@@ -116,12 +119,12 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
   const setChatDrawerOpen = useAcademyStore((s) => s.setChatDrawerOpen);
 
   const activeSession = useMemo(
-    () => (doc.sessions ?? []).find((s) => s.id === activeSessionId) ?? null,
-    [doc.sessions, activeSessionId],
+    () => (sessions ?? []).find((s) => s.id === activeSessionId) ?? null,
+    [sessions, activeSessionId],
   );
   const spec = useMemo(
-    () => doc.mathBoard ?? createEmptyMathBoard(activeSession?.title || doc.title),
-    [doc.mathBoard, doc.title, activeSession?.title],
+    () => mathBoard ?? createEmptyMathBoard(activeSession?.title || docTitle),
+    [mathBoard, docTitle, activeSession?.title],
   );
   const issues = useMemo(() => validateMathBoard(spec), [spec]);
   const sliders = useMemo(
@@ -132,7 +135,7 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
     () => spec.objects.filter((o) => o.kind !== 'slider' && !(o.kind === 'point' && o.helper)).length,
     [spec],
   );
-  const activeStep = stepMode ? doc.steps.find((s) => s.stepIndex === activeStepIndex) : undefined;
+  const activeStep = stepMode ? steps.find((s) => s.stepIndex === activeStepIndex) : undefined;
   const focusId = stepMode && focusTargetCardId && spec.objects.some((o) => o.id === focusTargetCardId)
     ? focusTargetCardId
     : null;

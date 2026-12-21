@@ -16,19 +16,19 @@ interface StudyConciergeCardProps {
  * 2. 「教务处」(concierge-academic): ALL interactive Hub planning, scheduling & teaching task dispatch
  */
 export const StudyConciergeCard: React.FC<StudyConciergeCardProps> = ({ onSelectSession }) => {
-  const { doc,
+  const { docId,
+    docTitle,
+    conciergeSessions,
+    activeCid,
     conciergeRunning,
     runningTurns,
     sendConciergePrompt,
     openConciergeSession, } = useAcademyStore(
-    useShallow((s) => ({ doc: s.doc, conciergeRunning: s.conciergeRunning, runningTurns: s.runningTurns, sendConciergePrompt: s.sendConciergePrompt, openConciergeSession: s.openConciergeSession })),
+    useShallow((s) => ({ docId: s.doc.id, docTitle: s.doc.title, conciergeSessions: s.doc.conciergeSessions, activeCid: s.doc.activeConciergeSessionId, conciergeRunning: s.conciergeRunning, runningTurns: s.runningTurns, sendConciergePrompt: s.sendConciergePrompt, openConciergeSession: s.openConciergeSession })),
   );
 
-  const conciergeSessions = doc.conciergeSessions ?? [];
-  const activeCid = doc.activeConciergeSessionId ?? null;
-
   const sysSession =
-    conciergeSessions.find((c) => c.id === 'concierge-system' || c.isSystem) ?? {
+    (conciergeSessions ?? []).find((c) => c.id === 'concierge-system' || c.isSystem) ?? {
       id: 'concierge-system',
       title: '系统',
       isSystem: true,
@@ -36,7 +36,7 @@ export const StudyConciergeCard: React.FC<StudyConciergeCardProps> = ({ onSelect
       updatedAt: new Date().toISOString(),
     };
   const academicSession =
-    conciergeSessions.find((c) => c.id === 'concierge-academic') ?? {
+    (conciergeSessions ?? []).find((c) => c.id === 'concierge-academic') ?? {
       id: 'concierge-academic',
       title: '教务处',
       isSystem: false,
@@ -44,7 +44,7 @@ export const StudyConciergeCard: React.FC<StudyConciergeCardProps> = ({ onSelect
       updatedAt: new Date().toISOString(),
     };
   const examTeacherSession =
-    conciergeSessions.find((c) => c.id === 'concierge-exam') ?? {
+    (conciergeSessions ?? []).find((c) => c.id === 'concierge-exam') ?? {
       id: 'concierge-exam',
       title: '命题老师',
       isSystem: false,
@@ -94,10 +94,10 @@ export const StudyConciergeCard: React.FC<StudyConciergeCardProps> = ({ onSelect
       {/* Quick One-Tap Academic Concierge Intents */}
       <div className="flex flex-wrap gap-1.5">
         {[
-          { label: '规划课程', prompt: `请帮我梳理并更新《${doc.title}》的首页进度模块与重点课程。` },
-          { label: '安排抽查', prompt: `请为《${doc.title}》安排一条 60 分钟后的核心概念定时抽查学习任务。` },
-          { label: '布置测试卷', prompt: `请命题老师为《${doc.title}》出一套随堂小测卷，直接收入笔记本的「试题集」，不要新建学习会话。` },
-          { label: '布置词卡', prompt: `请为我布置一个知识词卡会话（targetStage: flashcard），制作《${doc.title}》百词斩风格知识小卡与复习计划。` },
+          { label: '规划课程', prompt: `请帮我梳理并更新《${docTitle}》的首页进度模块与重点课程。` },
+          { label: '安排抽查', prompt: `请为《${docTitle}》安排一条 60 分钟后的核心概念定时抽查学习任务。` },
+          { label: '布置测试卷', prompt: `请命题老师为《${docTitle}》出一套随堂小测卷，直接收入笔记本的「试题集」，不要新建学习会话。` },
+          { label: '布置词卡', prompt: `请为我布置一个知识词卡会话（targetStage: flashcard），制作《${docTitle}》百词斩风格知识小卡与复习计划。` },
         ].map((q) => (
           <button
             key={q.label}
@@ -119,7 +119,7 @@ export const StudyConciergeCard: React.FC<StudyConciergeCardProps> = ({ onSelect
       <div className="space-y-1.5">
         {fixedPair.map((cs) => {
           const isActive = cs.id === activeCid;
-          const isCsRunning = Boolean(runningTurns[`concierge:${doc.id}:${cs.id}`]);
+          const isCsRunning = Boolean(runningTurns[`concierge:${docId}:${cs.id}`]);
           const visibleCount = cs.messages.filter((m) => m.role !== 'tool').length;
           const lastText =
             [...cs.messages]

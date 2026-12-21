@@ -11,7 +11,8 @@ import { InlineMath } from '@/components/MathMarkdown';
  * delegated each concrete teaching task to a branch session.
  */
 export const TeachingBranchLinks: React.FC<{ links?: TeachingBranchLink[] }> = ({ links }) => {
-  const doc = useAcademyStore((state) => state.doc);
+  const sessions = useAcademyStore((state) => state.doc.sessions);
+  const docId = useAcademyStore((state) => state.doc.id);
   const runningTurns = useAcademyStore((state) => state.runningTurns);
   const enterTeachingBranch = useAcademyStore((state) => state.enterTeachingBranch);
   if (!links || links.length === 0) return null;
@@ -24,8 +25,8 @@ export const TeachingBranchLinks: React.FC<{ links?: TeachingBranchLink[] }> = (
       className="space-y-1.5 pt-0.5"
     >
       {links.map((link) => {
-        const branch = (doc.sessions ?? []).find((session) => session.id === link.sessionId);
-        const running = Boolean(runningTurns[sessionTurnKey(doc.id, link.sessionId)]);
+        const branch = (sessions ?? []).find((session) => session.id === link.sessionId);
+        const running = Boolean(runningTurns[sessionTurnKey(docId, link.sessionId)]);
         const production = running
           ? 'running'
           : branch?.viewState?.branchKind === 'teaching-task'

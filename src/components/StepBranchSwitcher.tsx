@@ -11,7 +11,8 @@ import { classroomSessionIdOf, isStepBranchSession, stepBranchesFor } from '@/ut
  * mainline session is never edited by these chat turns.
  */
 export const StepBranchSwitcher: React.FC = () => {
-  const { doc,
+  const { sessions,
+    docId,
     activeSessionId,
     activeStepIndex,
     isRunning,
@@ -19,9 +20,9 @@ export const StepBranchSwitcher: React.FC = () => {
     createStepBranch,
     switchStepBranch,
     runningTurns, } = useAcademyStore(
-    useShallow((s) => ({ doc: s.doc, activeSessionId: s.activeSessionId, activeStepIndex: s.activeStepIndex, isRunning: s.isRunning, isThinking: s.isThinking, createStepBranch: s.createStepBranch, switchStepBranch: s.switchStepBranch, runningTurns: s.runningTurns })),
+    useShallow((s) => ({ sessions: s.doc.sessions, docId: s.doc.id, activeSessionId: s.activeSessionId, activeStepIndex: s.activeStepIndex, isRunning: s.isRunning, isThinking: s.isThinking, createStepBranch: s.createStepBranch, switchStepBranch: s.switchStepBranch, runningTurns: s.runningTurns })),
   );
-  const activeSession = (doc.sessions ?? []).find((session) => session.id === activeSessionId);
+  const activeSession = (sessions ?? []).find((session) => session.id === activeSessionId);
   if (!activeSession) return null;
   // Mainline and delegated teaching-task lessons are both real classrooms;
   // follow-ups opened from either one are listed and can be added here.
@@ -31,7 +32,7 @@ export const StepBranchSwitcher: React.FC = () => {
     isStepBranchSession(activeSession)
       ? activeSession.viewState?.branchParentStepIndex ?? activeStepIndex
       : activeStepIndex;
-  const branches = stepBranchesFor(doc, parentId, branchParentStep);
+  const branches = stepBranchesFor({ sessions }, parentId, branchParentStep);
   const activeBranchId = isStepBranchSession(activeSession) ? activeSession.id : null;
   const busy = isRunning || isThinking;
 
@@ -50,7 +51,7 @@ export const StepBranchSwitcher: React.FC = () => {
       <div className="flex flex-wrap gap-1.5">
         {branches.map((branch, index) => {
           const isActive = branch.id === activeBranchId;
-          const isBranchRunning = Boolean(runningTurns[sessionTurnKey(doc.id, branch.id)]);
+          const isBranchRunning = Boolean(runningTurns[sessionTurnKey(docId, branch.id)]);
           return (
             <button
               key={branch.id}

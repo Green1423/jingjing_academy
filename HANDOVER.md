@@ -4472,3 +4472,16 @@ audio/
 - 测试：tests/appShellStreamingSubscription.test.mts增两项源回归（命名稳定字段、无整doc selector、Slide readiness/完成判断仍传steps/slides），更新tests/prefetchLoadingIndicator.test.mts旧doc.steps/doc.revision期待为docRevision/steps，保持原加载占位行为测试。`pnpm exec tsc --noEmit`0；`pnpm test` **222/222**。
 - Windows dev/CUA实际验证：旧`pnpm tauri dev`曾因watcher临时文件EBUSY退出并留下target/debug/jingjing-academy.exe锁住新构建（cargo remove exe AccessDenied）。仅停止`D:\...\src-tauri\target\debug\`这一自有进程后，用TEMP/TMP=.tmp重新启动（后台job pwsh-bba9b4b6688045a4，日志.tmp/r71-tauri-dev2.log），最新源码编译并Running。CUA新窗口35528454实际从Hub invoke PUA-Markdown-Regression：笔记内容/大纲“列表缩进围栏”/flowchart A→B/已自动保存显示正常；invoke对话抽屉实际出现历史消息、“对话与思考抽屉”、本会话文件1（PUA-Markdown-Regression.md）和Composer；随后收起。无ErrorOverlay或运行错误。此为功能smoke，不是流式60fps/profiler测量，也未真实模型长stream计时。
 - 边界：MathBoardView、TeachingBranchLinks等还存在整doc订阅，未宣称全仓清除；本批未测帧率/React profiler；未重打包，其他审计/设备交付未完成。
+
+---
+
+## 173. AUDIT_2_1_0_BETA38.md 性能Item1（第二批）：MathBoardView/TeachingBranchLinks/StepBranchSwitcher/StudyConciergeCard窄订阅
+
+- 第一轮只处理Sidebar/ChatDrawer/SessionView/StageFooter/StepControlBar，之后全仓扫描仍见多个核心组件doc:s.doc。本批处理直接与教学舞台/支线/教务处卡相关四处，均不改业务计算：
+  - MathBoardView：原`const doc=useAcademyStore(s=>s.doc)`全文仅用6处（sessions/mathBoard/title/steps）。改4个单独selector sessions、mathBoard、docTitle、steps；activeSession useMemo依赖[sessions,activeSessionId]，spec依赖[mathBoard,docTitle,activeSession?.title]，空板标题docTitle；activeStep仅在stepMode查steps当前stepIndex。其它状态/回调未变。
+  - TeachingBranchLinks：原整doc selector仅用于sessions和doc.id；改独立sessions/docId selector，runningTurns键sessionTurnKey(docId,link.sessionId)，branch按sessions查。
+  - StepBranchSwitcher：useShallow改sessions:s.doc.sessions,docId:s.doc.id；activeSession/stepBranchesFor({sessions},parentId,branchParentStep)/running键docId；其余字段保持。
+  - StudyConciergeCard：useShallow doc:s.doc→docId,docTitle,conciergeSessions:s.doc.conciergeSessions,activeCid:s.doc.activeConciergeSessionId；系统/教务/命题卡、快速意图文案只读这些切片；running键concierge:${docId}:${cs.id}。不再因steps/revision/其它doc域改动直接重渲。
+- tests/appShellStreamingSubscription.test.mts第三项锁定4个文件无整doc selector、字段依赖及关键调用。`pnpm exec tsc --noEmit`0；`pnpm test` **223/223**。
+- Windows dev同一后台job仍活着，Vite HMR实际更新四组件并page reload。CUA读取Update后的窗口：应用回到Hub，Concierge卡“学习管家”和笔记本/既有PUA-Markdown-Regression入口正常、无ErrorOverlay。CUA只确认能加载，未实际创建/进入教学支线或MathBoard非空场景，未做帧率/profiler量化。
+- 边界：仍有CanvasWorkspace、ExamBankView、ExamStageView、FlashcardStageView、MindmapView、NotebookHubView、NoteEditorView、SlideEditorView、StageActionControls等整doc selector，不能宣称所有性能项清零；未重打包。

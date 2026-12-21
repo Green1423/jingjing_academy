@@ -152,6 +152,35 @@ test('Sidebar, InlineSessionChat, SessionView, and StepControlBar subscribe to n
   assert.match(renderDeps, /isStepCompletedNow\(\{ steps \}, activeStepIndex, lessonCompleted\)/);
 });
 
+test('MathBoardView, teaching links, branch switcher, and Concierge card use stable doc slices', () => {
+  const math = fs.readFileSync(new URL('../src/components/MathBoardView.tsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(math, /useAcademyStore\(\(s\) => s\.doc\)/);
+  assert.match(math, /const sessions = useAcademyStore\(\(s\) => s\.doc\.sessions\);/);
+  assert.match(math, /const mathBoard = useAcademyStore\(\(s\) => s\.doc\.mathBoard\);/);
+  assert.match(math, /const docTitle = useAcademyStore\(\(s\) => s\.doc\.title\);/);
+  assert.match(math, /const steps = useAcademyStore\(\(s\) => s\.doc\.steps\);/);
+  assert.match(math, /\[sessions, activeSessionId\]/);
+  assert.match(math, /\[mathBoard, docTitle, activeSession\?\.title\]/);
+  assert.doesNotMatch(math, /(?<!\.)\bdoc\.(?:sessions|mathBoard|title|steps)\b/);
+
+  const links = fs.readFileSync(new URL('../src/components/TeachingBranchLinks.tsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(links, /useAcademyStore\(\(state\) => state\.doc\)/);
+  assert.match(links, /state\.doc\.sessions/);
+  assert.match(links, /state\.doc\.id/);
+  assert.match(links, /sessionTurnKey\(docId, link\.sessionId\)/);
+
+  const switcher = fs.readFileSync(new URL('../src/components/StepBranchSwitcher.tsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(switcher, /\bdoc:\s*s\.doc\b/);
+  assert.match(switcher, /sessions:\s*s\.doc\.sessions,\s*docId:\s*s\.doc\.id/);
+  assert.match(switcher, /stepBranchesFor\(\{ sessions \}, parentId, branchParentStep\)/);
+  assert.match(switcher, /sessionTurnKey\(docId, branch\.id\)/);
+
+  const card = fs.readFileSync(new URL('../src/components/StudyConciergeCard.tsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(card, /\bdoc:\s*s\.doc\b/);
+  assert.match(card, /docId:\s*s\.doc\.id,\s*docTitle:\s*s\.doc\.title,\s*conciergeSessions:\s*s\.doc\.conciergeSessions,\s*activeCid:\s*s\.doc\.activeConciergeSessionId/);
+  assert.doesNotMatch(card, /(?<!\.)\bdoc\.(?:title|id|conciergeSessions|activeConciergeSessionId)\b/);
+});
+
 test('closed context menu reads live document on contextmenu instead of subscribing to streaming doc', () => {
   const controller = fs.readFileSync(new URL('../src/components/contextmenu/useAppContextMenuController.ts', import.meta.url), 'utf8');
   const start = controller.indexOf('useAcademyStore(');
