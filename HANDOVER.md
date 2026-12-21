@@ -1,6 +1,6 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：**2.1.0-beta.31**（Android versionCode 2103100；最新 §117：审计第二十八轮AudioWorklet停止flush尾批/排空在途样本；§116：Linux x64/ARM64与Windows x64/ARM64重打）
+> 当前版本：**2.1.0-beta.32**（Android versionCode 2103200；最新 §119：审计第二十九轮3D双指捏合缩放状态机；§118：beta.31跨平台校验）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
@@ -68,6 +68,19 @@
 - **链接修复（仅临时工具链配置，不改产品源码）**：目标是LLVM MinGW `aarch64-pc-windows-gnullvm`。前几次失败分别因主机build script也误用ARM64链接器/库、资源编译windres找不到DLL。最终保留主机CLion mingw gcc；`PATH`前置`C:\jj-build-tools\arm-bin-shim`并把`C:\jj-build-tools\llvm-mingw-20261215-msvcrt-x86_64\bin`追加在末尾供shim加载DLL；`CARGO_TARGET_AARCH64_PC_WINDOWS_GNULLVM_LINKER`指绝对aarch64 clang.exe，`CARGO_TARGET_DIR=C:\jj-build-target`，仅设置`CARGO_TARGET_AARCH64_PC_WINDOWS_GNULLVM_RUSTFLAGS=-L native=D:\projects\jingjing_academy\.tmp\arm64-runtime-shims`。临时shims把LLVM工具链真实ARM64 `libunwind.a`复制命名为`libgcc_eh.a`、`libclang_rt.builtins-aarch64.a`复制命名为`libgcc.a`，供rustc显式请求的UNIX库名找到正确架构实现；未用x64库混链。`WINARM_EXIT=0`，release重编3m19s，日志`.tmp/winarm-b30-build7.log`。
 - 新EXE `C:\jj-build-target\aarch64-pc-windows-gnullvm\release\jingjing-academy.exe`：22,515,712字节，SHA-256 `f450978b08ccba710697eaf0fff28a972499e62fb10ae1c11aacadd640c00f5a`，PE Machine 0xAA64，FileVersion/ProductVersion=2.1.0-beta.30，FileDescription=鲸鲸大学堂。llvm-objdump确认file format coff-arm64、PE32+、Subsystem Windows GUI，导入WebView2Loader.dll；未签名。相邻ARM64 WebView2Loader.dll 146,536字节，machine0xAA64，SHA-256 `a0de1844933a10c898f833771a85f0ab9a0e3c745d4715f63d2d9730f9416025`。
 - `python .tmp/pack-win-2100b30.py arm64` exit0，生成`release/win-ready-2.1.0-beta.30-arm64/`及`release/鲸鲸大学堂_2.1.0-beta.30_arm64_portable.zip`：13,951,311字节，SHA-256 `d4b9a0d3dee7cc0fb9b2cc96dba197e1b65b3165509cef262c3bcf947f848a32`，ZIP CRC通过，内部EXE/DLL均0xAA64且与构建产物哈希一致，使用说明5711字节含最新鲸鱼/优化与partial边界。先前旧beta2 ARM64包仍在release，不是beta30；新ZIP只写新版本文件。未做Windows ARM64硬件/模拟器启动验收，不可宣称Windows交互全通过。Linux等其余目标未重打；继续active。
+
+## 119. 2.1.0-beta.32：审计第二十九轮——跨场景手势（2026-12-21）
+- **Item39 3D触屏双指缩放子项**：MathBoard3DCanvas新增PinchState与pointersRef Map；第二pointerdown进入pinch并取消待orbit rAF，startView=currentView、startDistance两指距离下限1。pointermove在pinch中算两指距离，超过6px阈值才标记moved，以纯函数mathBoard3DPinchZoom(startZoom,startDistance,currentDistance,MIN0.4,MAX3.5)得到新zoom，复用pendingDragViewRef+dragRaf把yaw/pitch固定在startView；rAF回调同时认gestureRef或pinchRef。finishPinch释放两capture/清map/取消待帧，moved且非canceled时commit一次，随后applyOverride(null)；cancel不写。pointerup/cancel和外部scene adoption、wheel抢占、unmount cleanup纳入pinch状态。旧单指orbit/点选、标签、滚轮代码保留。
+- **2D画板**：MathBoardEngine初始boardOptions与applyToolMode把原`pan:{enabled:interactive&&tool===select,needTwoFingers:false}`改为`pan:{enabled:interactive,needTwoFingers:tool!==select}`；保留zoom pinch interactive及keepaspectratio。select仍单指pan、绘图工具新增两指pan，JSXGraph gestureChangeListener区分两指pan/pinch；工具切换仍只更新属性不rebuild，只读interactive:false仍全部禁用。旧auditBeta2Fixes的选项正则随新不变量更新。
+- **画布/导图**：CanvasWorkspace与MindmapView `<ReactFlow>`显式加`panOnDrag zoomOnPinch zoomOnScroll`（React Flow 12默认本已为true，本次锁定触控契约），导图显式minZoom0.35/maxZoom2。保留原节点拖动、框选、pin等。
+- **验证**：mathboard3DPinchZoom.test.mts可执行测试（1.4×450/300≈2.1、收敛/放大/clamp0.4/3.5、非法参数返回startZoom）；Canvas静态接线检查；sceneGestures.test.mts验证2D初始及动态pan设置、工具切换不rebuild、画布/导图三手势属性与CSS引入。tsc、143/143通过。ADB getevent确认event3支持MT但sendevent Permission denied，input仅单指针，免root ADB无法双指注入；Pad在beta32初包实跑单指大幅旋转后视图改变且鲸鱼/指重点仍在，最终含2D/ReactFlow改动的包验证见§119.1。不宣称任意场景双指真机已通过，goal active。
+
+### 119.1 beta.32 Android实装与最终验证
+- 最终`release/鲸鲸大学堂_2.1.0-beta.32_arm64.apk`：56,510,478字节，SHA-256 `c185f8a17efc25ec111cd9106995d12913ea18d2f45c524ce17203086efd3c79`，versionCode2103200/versionName2.1.0-beta.32，覆盖安装成功、apksigner与ZIP CRC通过。安装后强制停止重启启动，PID20235；APK内嵌最终Vite chunks（MathBoard3DCanvas-CYo9QxEJ.js、engine-CCFyVQBL.js、CanvasWorkspace-Bb8Sdrti.js、MindmapView-Bj9EO64l.js），非旧包缓存。`release/SHA256SUMS-2.1.0-beta.32.txt`对最终APK复算一致。
+- Pad真实单指回归：从Hub进入§8.3→Step；在2D模式单指拖空白，`.tmp/beta32-cleanstep-before.png`→`.tmp/beta32-cleanstep-after.png`可见坐标刻度与点/鲸鱼位置整体平移（画布变化约13.3万像素），鲸鱼锚定当前点A；切到3D模式后单指从空白拖过，`.tmp/beta32-final3d-before.png`→`.tmp/beta32-final3d-after.png`球面、网格和坐标轴方位实际改变（画布像素变化约10.1万，zoom读度仍113%），鲸鱼娘仍锚定球面对象并保持“指重点”。此前先2D再3D切换后部分ADB注入未改变画面，强制停止重启从Hub重进后上述步骤成功；该输入间歇原因未定位，不把它当作代码已解释。
+- 这是beta.32 Android真机验证范围：单指3D旋转、2D空白平移/3D鲸鱼回归、既有滚轮/缩放按钮未重新实测。ADB sendevent Permission denied、input只单指针，双指3D捏合只能由纯函数+静态状态机/单测143/143验证，不能声称实际多指真机通过；2D新绘图工具两指平移及画布/导图ReactFlow手势只完成配置/既有库行为/静态测试，未做实际双指触摸。beta.32仅Android最终重打；Windows/Linux仍是beta.31产物，不含本轮手势。Rust业务未改沿用beta10全量224pass；goal active。
+
+
 
 ## 118. 2.1.0-beta.31 五目标重新打包（2026-12-21）
 - 源码提交b3e73f9（含Worklet flush）；Android ARM64已在Pad实装（§117.1）。其余四目标在Windows x64 GNU release、ARM64 gnullvm交叉和WSL Ubuntu22.04 x64/ARM64上从同一源码重编。未改产品源码；Linux构建前在WSL rsync当前源码，grep flushPartial确认同步，前后端实际构建通过，Rust release各约2m12s/2m20s。

@@ -677,7 +677,11 @@ export class MathBoardEngine implements MathBoardHandle {
     );
     try {
       board.setAttribute?.({
-        pan: { enabled: selecting, needShift: false, needTwoFingers: false },
+        pan: {
+          enabled: this.interactive,
+          needShift: false,
+          needTwoFingers: this.tool !== 'select',
+        },
       });
     } catch { /* ignore */ }
     for (const obj of this.spec.objects) {
@@ -1094,7 +1098,14 @@ export class MathBoardEngine implements MathBoardHandle {
         showClearTraces: false,
         axis: showAxes,
         grid: showGrid ? { strokeColor: theme.grid, strokeWidth: 1, highlight: false } : false,
-        pan: { enabled: this.interactive && this.tool === 'select', needShift: false, needTwoFingers: false },
+        // One-finger pan is reserved for the select tool (so drawing tools
+        // keep their primary finger). Drawing tools still get two-finger pan
+        // from JSXGraph's gesture recognizer, alongside proportional pinch.
+        pan: {
+          enabled: this.interactive,
+          needShift: false,
+          needTwoFingers: this.tool !== 'select',
+        },
         zoom: { enabled: this.interactive, wheel: this.interactive, needShift: false, pinch: this.interactive, factorX: 1.2, factorY: 1.2 },
         resize: { enabled: false, throttle: 120 },
         backgroundColor: theme.background,

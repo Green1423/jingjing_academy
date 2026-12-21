@@ -190,6 +190,13 @@ const MindmapInner: React.FC = () => {
             setExpandedPinId(null);
             setSelectedId(null);
           }}
+          // React Flow handles touch through Pointer Events. Make the touch
+          // contract explicit instead of inheriting it from library defaults.
+          panOnDrag
+          zoomOnPinch
+          zoomOnScroll
+          minZoom={0.35}
+          maxZoom={2}
           fitView
           fitViewOptions={{ padding: 0.28 }}
           proOptions={{ hideAttribution: true }}

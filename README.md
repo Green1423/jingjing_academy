@@ -1,4 +1,4 @@
-# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.31
+# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.32
 
 AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel + Material Design 3。支持笔记本/资料精读、自由画布、思维导图、数学画板（2D JSXGraph + 3D SVG）、Slide 分镜、闪卡、Step 单步讲解与小鲸鱼助教语音。
 
@@ -6,7 +6,16 @@ AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel
 
 - **beta.31跨平台重打**：在Pad实装后重打同一b3e73f9源码的Windows与Linux包。Windows x64新的portable ZIP 14,505,544字节，SHA-256 `84d61793b2e05c0b67dafcc84f2644e005b92431013f3a5c658b0de876ff0aca`（EXE24,805,376字节，SHA-256 `50a535cc60e19feac1d4703629139eca4dd2c69b351d9cdcf90143b8af0b62d3`，File/ProductVersion=2.1.0-beta.31，0x8664）；Windows ARM64 ZIP 13,950,331字节，SHA-256 `46d703caf72a1a364325d2328d0b53ef7b354dba7ada8a40e911a29a7950129c`（EXE22,513,152字节，SHA-256 `a5d47d4b24ca16b14f4ec45d57b1e37f378b2ad439ce6e3f320c0604bdd93162`，版本beta.31，0xAA64，DLL0xAA64）。ZIP CRC/使用说明均含beta.31录音条目；两个EXE仍NotSigned且未做Windows桌面启动验收。Linux x64 deb16,329,120字节 SHA-256 `d2141089813daefdb5131d3a43810c87f8ccb7a25ca02d5964ff9a9146da1a4f`、rpm16,335,261字节 SHA-256 `ef86185506b7ba0ff594e5d1b34256596a15bec690e2e3121cc48eb108246d9d`，元数据2.1.0-beta.31 amd64/x86_64且rpm摘要OK；Linux ARM64 deb15,956,572字节 SHA-256 `8f0759b5c4f5ed3dc21613adf4af44c5f884df91d1ffac5113ee5f6b328ed056`，元数据arm64、解包ELF为ARM aarch64 PIE且tar校验通过。Linux WSL构建实际通过，但Windows/Linux均未桌面实机验收；详细结果见[HANDOVER §118](./HANDOVER.md)。
 
+- **beta.32交付与实机边界**：最终Android beta.32 APK 56,510,478字节 SHA-256 `c185f8a17efc25ec111cd9106995d12913ea18d2f45c524ce17203086efd3c79`，覆盖安装Pad407a2949后重启PID20235；实测2D单指平移画面/坐标及鲸鱼锚点、3D单指旋转球面与鲸鱼指重点，测试143/143。双指3D/2D绘图工具及画布/导图触控仅数学/状态机/显式配置回归，未做真机多指；“等场景”中画布与导图是锁定ReactFlow原生手势，不冒充新增自定义多指实现。Windows/Linux仍是beta.31，不含本轮手势；详见[HANDOVER §119](./HANDOVER.md)。
+
 - **校验清单**：`release/SHA256SUMS-2.1.0-beta.31.txt`（655字节，UTF-8 LF，6条）覆盖Android ARM64 APK、Windows x64/ARM64 portable ZIP、Linux x64 deb/rpm、Linux ARM64 deb；逐条重新读取六个实际文件核验digest一致。它只描述文件完整性，不代表各平台已运行验收或审计关闭。
+
+## 2.1.0-beta.32：审计第二十九轮——3D双指捏合、2D多指平移缩放、画布与导图触控契约（2026-12-21）
+
+- **手势状态机**：interactive 3D SVG现在跟踪两个contact pointers。第二根手指按下时取消未提交的orbit帧、以当前视图和两指距离启动pinch；移动时用`max(startZoom * distance/startDistance, MIN..MAX)`生成`{...startView,zoom}`，yaw/pitch保持起始角度；同一rAF只渲染最新预览。任一参与指针抬起/取消即结束pinch、释放两个pointer capture并清空映射；正常结束有位移才一次commitScene写回view，取消不提交并还原override。单指轨道/点选、标签拖动、滚轮缩放仍是原路径；滚轮在pinch中不抢占。
+- **2D数学画板手势**：保留JSXGraph原生比例pinch及滚轮；pan交互从“仅select且单指”改为select单指平移，尺规/描点等绘图工具也支持两指平移（`needTwoFingers: tool !== 'select'`），切工具只原位改属性、不重建几何，避免单指绘图被抢作平移。只读板仍禁用pan/zoom。Pad实测进入3D Step；2D触控手势本身仍仅配置/库行为/静态回归，未完成真实多指触控验证。
+- **画布与导图**：React Flow 12本身已带触控pinch/拖拽平移，本轮把`panOnDrag`、`zoomOnPinch`、`zoomOnScroll`显式固定，避免库默认变化悄悄丢失手势；导图同时把缩放范围明确为0.35..2与画布一致。节点拖动、双方框/卡片点选沿用原逻辑。
+- **纯函数与回归**：新增`src/utils/mathboard3d/pinchZoom.ts`、`sceneGestures.test.mts`及可执行单测验证放大/缩小/夹到0.4..3.5、零/负/NaN/Infinity等非法测量不改zoom，2D pan配置与两张ReactFlow显式属性均由测试锁定。共143/143测试通过、tsc通过。ADB getevent确认触屏支持MT但sendevent Permission denied，input仅单指针，无法在免root ADB上双指注入；Pad已实跑升级后3D单指轨道旋转、鲸鱼仍正常，不宣称任意场景双指真机已验。最终/Pad/APK见[HANDOVER §119](./HANDOVER.md)。
 
 ## 2.1.0-beta.31：审计第二十八轮——停止录音时先flush AudioWorklet尾批并排空在途样本，再关麦克风与编码（2026-12-21）
 

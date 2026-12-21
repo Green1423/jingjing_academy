@@ -422,6 +422,11 @@ const CanvasInner: React.FC = () => {
           setSelectedCardId(null);
         }}
         onMoveEnd={(_e, vp) => setZoomPct(Math.round(vp.zoom * 100))}
+        // Explicit touch contract: pane drag pans (one or multiple fingers),
+        // pinch zooms, and wheel/trackpad zoom remains available on desktop.
+        panOnDrag
+        zoomOnPinch
+        zoomOnScroll
         fitView
         fitViewOptions={{ padding: 0.22 }}
         minZoom={0.35}

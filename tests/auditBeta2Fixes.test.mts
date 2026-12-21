@@ -118,7 +118,7 @@ test('audit round 18: 3D wheel paints transient picked view per frame but persis
   const raf = canvas.slice(canvas.indexOf('rafRef.current = requestAnimationFrame(() => {'), canvas.indexOf('if (wheelTimerRef.current !== null)'));
   assert.match(raf, /applyOverride\(\{ \.\.\.current, zoom \}\);/);
   assert.doesNotMatch(raf, /commitScene\(/);
-  assert.match(canvas, /const zoom = pendingZoomRef\.current;\r?\n\s+pendingZoomRef\.current = null;\r?\n\s+if \(!gestureRef\.current && zoom !== null\) \{\r?\n\s+const current = overrideRef\.current \?\? sceneRef\.current\.view;\r?\n\s+const committed: MathBoard3DView = \{ \.\.\.current, zoom \};\r?\n\s+commitScene\(/);
+  assert.match(canvas, /const zoom = pendingZoomRef\.current;\r?\n\s+pendingZoomRef\.current = null;\r?\n\s+if \(!gestureRef\.current && !pinchRef\.current && zoom !== null\) \{\r?\n\s+const current = overrideRef\.current \?\? sceneRef\.current\.view;\r?\n\s+const committed: MathBoard3DView = \{ \.\.\.current, zoom \};\r?\n\s+commitScene\(/);
   assert.match(canvas, /\}, 260\);/);
 });
 
@@ -134,7 +134,7 @@ test('audit round 16: switching mathboard tools updates interaction flags in pla
   const engine = read('src/utils/mathboard/engine.ts');
   assert.match(engine, /this\.tool = tool;\r?\n\s+this\.opts\.tool = tool;\r?\n\s+this\.applyToolMode\(\);/);
   assert.match(engine, /private applyToolMode\(\): void \{/);
-  assert.match(engine, /board\.setAttribute\?\.\(\{\r?\n\s+pan: \{ enabled: selecting, needShift: false, needTwoFingers: false \}/);
+  assert.match(engine, /board\.setAttribute\?\.\(\{\r?\n\s+pan: \{\r?\n\s+enabled: this\.interactive,\r?\n\s+needShift: false,\r?\n\s+needTwoFingers: this\.tool !== 'select',/);
   assert.match(engine, /attrs\.fixed = !\(selecting && isFreeDraggablePoint\(obj, sliderNames\)\)/);
   assert.match(engine, /el\.setAttribute\?\.\(attrs\)/);
   assert.match(engine, /try \{ board\.update\?\.\(\); \} catch/);
