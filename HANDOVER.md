@@ -4079,3 +4079,12 @@ audio/
 - `grade_submission`省略paperId原来`submitted && overall_feedback.none`找不到就回退第一份（通常最新未作答）并强制submitted=true。现无待批就不选并返回ExecutionFailed，revision/试卷不变；空试题集保留旧文案「当前笔记本的试题集中没有可批改的试卷」，非空但无已交卷/待批用明确提示。省略ID仅匹配已交卷且未总评试卷。**显式paperId保持原有契约**：既有测试明确要求老师可指定一份尚未提交试卷批改并报告标题，因此未禁显式；这不算省略时的静默误选。
 - 回归新增`dispatch_exam::exam_integrity_tests::invalid_papers_are_rejected_atomically_and_omitted_paper_id_never_auto_grades_unsubmitted`：空卷/重复ID均拒绝且exam_papers空、revision不变；创建两份正常卷后无已交卷时省略ID报错、两卷状态/revision原样；标一份submitted后省略ID批改该卷、另一份未提交无评分不动、revision+1。全量`cargo test --release -p kernel-tools --lib` **91 passed**（含题库/显式paperId旧回归）。
 - 最终APK 56,559,954字节 SHA-256 `59932db1dfcce2abea41c0b465a223006368638b6208ee0f1e325095fda88961`；ZIP CRC/apksigner过，crate-type rlib。Pad407a2949覆盖安装PID9957，冷启Hub正常`.tmp/r30-final-smoke.png`。验证边界：Rust工具单测+Pad安装冷启，未在Pad走真实AI出卷/评分UI；其它审计项及Windows/Linux最终交付仍active。
+
+---
+
+## 134. 审计Item32收尾：上传资料保存在盘文件名控制字符/保留设备名净化（2.1.0-beta.38，2026-12-21）
+
+- `kernel-vault/src/materials.rs::save_uploaded_bytes`与`import_study_file`各自复制了一份替换表，只处理`<>:"/\|?*`，控制字符可进入sources文件名；尾点/尾空格和Windows保留设备stem也没有单独处理。实际目的地有UUID六位前缀可避免保留名命中，但仍应收紧单一文件名component。
+- 抽` sanitize_material_file_component` `（源码原名无前导空格）：非法字符或`char::is_control()`→`_`，trim尾部`.`/空格，空或`.`/`..`回退`study_file`；stem（首个点前）忽略大小写等于CON/PRN/AUX/NUL或COM/LPT后接单个1-9时前缀`_`，COM10不误伤。两个上传分支共用该helper，不改UUID前缀、扩展名、正文提取、内容或MIME逻辑。
+- 测试：`materials::upload_filename_tests`2条，纯helper验证控制符（NUL/BEL/CR/LF）、各种保留名/带扩展名/COM10反例、尾点空格和非法字符；实际调用save_uploaded_bytes上传`evil<控制><CRLF>CON?.txt`，断言磁盘文件名无控制符、后缀`_evil___CON_.txt`且存在。`cargo test --release -p kernel-vault --lib`全量 **13 passed**。
+- 最终APK 56,559,954字节 SHA-256 `82000066684ed7229622eb1e2fcd3db2877a5d730910374719acdb4deb24840f`；Python zipfile CRC None，apksigner verify exit0。**Pad安装遇阻**：本次`adb -s 407a2949 install -r`返回`device not found`，`adb devices -l`为空；`adb reconnect offline`、`adb kill-server/start-server`、`adb mdns services`后仍无设备，USB枚举只有普通外设/无线网卡，没有Pad。因此新包未在Pad安装/冷启，PID未知；当前Pad上仍是上一包(59932…/PID9957)，不可宣称新包实机验证。待连接恢复后先install并冷启验证。其余审计/桌面最终交付仍active。

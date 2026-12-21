@@ -13,6 +13,40 @@ use chrono::Utc;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
+/// Make a single filename component safe for the workspace even when it came
+/// from an uploaded/Drop filename. The UUID prefix at the call-site already
+/// avoids most collisions and reserved device names, but sanitize the raw
+/// component itself so diagnostics and future callers cannot reintroduce NUL,
+/// CR/LF, trailing-dot or CON/NUL-style Win32 path surprises.
+fn sanitize_material_file_component(raw: &str) -> String {
+    let replaced: String = raw
+        .chars()
+        .map(|c| {
+            if c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let trimmed = replaced.trim_end_matches(|c| c == '.' || c == ' ');
+    if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
+        return "study_file".into();
+    }
+    let stem = trimmed.split('.').next().unwrap_or(trimmed).to_ascii_uppercase();
+    let numbered_device = |rest: &str| {
+        rest.len() == 1 && matches!(rest.as_bytes()[0], b'1'..=b'9')
+    };
+    let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || stem.strip_prefix("COM").is_some_and(numbered_device)
+        || stem.strip_prefix("LPT").is_some_and(numbered_device);
+    if reserved {
+        format!("_{trimmed}")
+    } else {
+        trimmed.to_string()
+    }
+}
+
 impl VaultStore {
     /// Canonical directory of an existing notebook workspace, or `None` when the
     /// notebook id is malformed or the workspace has not been created yet.
@@ -110,16 +144,7 @@ impl VaultStore {
             .filter(|s| !s.trim().is_empty())
             .unwrap_or("study_file")
             .to_string();
-        let safe_name: String = orig_name
-            .chars()
-            .map(|c| {
-                if matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') {
-                    '_'
-                } else {
-                    c
-                }
-            })
-            .collect();
+        let safe_name = sanitize_material_file_component(&orig_name);
         let stamp = &Uuid::new_v4().to_string()[..6];
         let dest_path = sources_dir.join(format!("{stamp}_{safe_name}"));
         std::fs::write(&dest_path, bytes)?;
@@ -258,16 +283,7 @@ impl VaultStore {
             .and_then(|s| s.to_str())
             .unwrap_or("study_file")
             .to_string();
-        let safe_name: String = orig_name
-            .chars()
-            .map(|c| {
-                if matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') {
-                    '_'
-                } else {
-                    c
-                }
-            })
-            .collect();
+        let safe_name = sanitize_material_file_component(&orig_name);
         let stamp = &Uuid::new_v4().to_string()[..6];
         let dest_path = sources_dir.join(format!("{stamp}_{safe_name}"));
         std::fs::copy(src_path, &dest_path)?;
@@ -657,6 +673,41 @@ mod confinement_tests {
             .unwrap();
         assert!(!inside.exists());
 
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod upload_filename_tests {
+    use super::*;
+
+    #[test]
+    fn uploaded_filename_component_neutralizes_controls_reserved_devices_and_trailing_dots() {
+        assert_eq!(sanitize_material_file_component("chap\u{0000}ter\u{0007}\r\n.txt"), "chap_ter___.txt");
+        assert_eq!(sanitize_material_file_component("CON.txt"), "_CON.txt");
+        assert_eq!(sanitize_material_file_component("nul"), "_nul");
+        assert_eq!(sanitize_material_file_component("COM1.notes.md"), "_COM1.notes.md");
+        assert_eq!(sanitize_material_file_component("LPT9"), "_LPT9");
+        assert_eq!(sanitize_material_file_component("COM10.txt"), "COM10.txt");
+        assert_eq!(sanitize_material_file_component("lesson... "), "lesson");
+        assert_eq!(sanitize_material_file_component("   "), "study_file");
+        assert_eq!(sanitize_material_file_component("a<b>c:d\"e/f\\g|h?i*j.pdf"), "a_b_c_d_e_f_g_h_i_j.pdf");
+    }
+
+    #[test]
+    fn uploaded_material_on_disk_uses_sanitized_component() {
+        let root = std::env::temp_dir().join(format!("jj_vault_upload_name_{}", Uuid::new_v4()));
+        let vault = VaultStore::new(root.join("vault")).unwrap();
+        let note = vault.create_notebook("上传文件名").unwrap();
+        let saved = vault
+            .save_uploaded_bytes(&note.id, "evil\u{0007}\r\nCON?.txt", Some("text/plain"), b"safe text")
+            .unwrap();
+        let saved_path = saved.file_path.as_deref().expect("uploaded source has a file_path");
+        let path = Path::new(saved_path);
+        let name = path.file_name().and_then(|s| s.to_str()).unwrap();
+        assert_eq!(name, &name.chars().filter(|c| !c.is_control()).collect::<String>());
+        assert!(name.ends_with("_evil___CON_.txt"), "{name}");
+        assert!(path.exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 }
