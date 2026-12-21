@@ -16,11 +16,13 @@ import {
  * Saves straight back into open Markdown (`cards/<id>.md`) via VaultStore.
  */
 export const NoteEditorModal: React.FC = () => {
-  const { editingCardId, setEditingCardId, doc, mutateDocument, toggleCardDigestion } = useAcademyStore(
-    useShallow((s) => ({ editingCardId: s.editingCardId, setEditingCardId: s.setEditingCardId, doc: s.doc, mutateDocument: s.mutateDocument, toggleCardDigestion: s.toggleCardDigestion })),
+  const { editingCardId, setEditingCardId, cards, mutateDocument, toggleCardDigestion } = useAcademyStore(
+    // The modal stays mounted while closed. The cards array keeps its identity
+    // during message streaming unless the canvas actually changes.
+    useShallow((s) => ({ editingCardId: s.editingCardId, setEditingCardId: s.setEditingCardId, cards: s.doc.cards, mutateDocument: s.mutateDocument, toggleCardDigestion: s.toggleCardDigestion })),
   );
 
-  const card = doc.cards.find((c) => c.id === editingCardId);
+  const card = cards.find((c) => c.id === editingCardId);
   const [title, setTitle] = useState('');
   const [rawMd, setRawMd] = useState('');
   const [imgSrc, setImgSrc] = useState('');

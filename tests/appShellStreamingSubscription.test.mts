@@ -81,3 +81,13 @@ test('CreateResourceModal is mounted but subscribes only to notebook id/title/pa
   assert.match(body, /<InlineMath text=\{docTitle\} \/>/);
   assert.match(body, /paper-\$\{docPaperTheme\} pattern-/);
 });
+
+test('NoteEditorModal subscribes to the cards array rather than the whole streaming doc', () => {
+  const source = fs.readFileSync(new URL('../src/components/NoteEditorModal.tsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /\bdoc:\s*s\.doc\b/);
+  assert.match(source, /cards:\s*s\.doc\.cards/);
+  assert.match(source, /const card = cards\.find\(\(c\) => c\.id === editingCardId\);/);
+  assert.match(source, /if \(!card\) return null;/);
+  // Card edits still use the latest functional store update, not the subscription.
+  assert.match(source, /mutateDocument\(\(d\) => \(\{/);
+});
