@@ -125,7 +125,7 @@ export const AccountTab: FC<AccountTabProps> = ({
               ~/.dsh/.credentials.yaml
             </code>
             <span className="text-[var(--md-sys-color-on-surface-variant)]">
-              （免重复登录；退出后可重新开启以恢复）
+              （免重复登录；退出后可重新开启以恢复。逐项清空密钥仅停用应用内对应读取，不改原文件）
             </span>
           </div>
           <Switch.Root

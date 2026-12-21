@@ -680,3 +680,63 @@ async fn retry_helper_retries_request_timeouts_up_to_limit() {
     assert_eq!(attempts.load(Ordering::SeqCst), MAX_ATTEMPTS as usize);
     assert!(started.elapsed() < Duration::from_secs(5));
 }
+
+#[tokio::test]
+async fn clear_custom_provider_key_rejects_unknown_and_ambiguous_ids_before_touching_secrets() {
+    let tmp = std::env::temp_dir().join(format!("jj_auth_clear_one_{}", uuid::Uuid::new_v4()));
+    let manager = CredentialManager::new(tmp.clone());
+    let missing = manager
+        .clear_custom_provider_key("not-configured")
+        .await
+        .expect_err("unknown provider ids must not map to an arbitrary keychain ref");
+    assert!(matches!(missing, AuthError::InvalidCredential(_)));
+
+    let provider = |id: &str| CustomProviderConfig {
+        id: id.into(),
+        name: id.into(),
+        protocol: "open-ai-completions".into(),
+        base_url: "https://example.invalid/v1".into(),
+        models: vec![],
+        api_key_configured: true,
+    };
+    // Both ids normalize to CUSTOM_PROVIDER_A_B_API_KEY. Clearing either one
+    // would also clear the other, so the scoped action must refuse.
+    manager
+        .custom_providers
+        .write()
+        .await
+        .extend([provider("a-b"), provider("a_b")]);
+    for id in ["a-b", "a_b"] {
+        let err = manager
+            .clear_custom_provider_key(id)
+            .await
+            .expect_err("an ambiguous key ref must not be cleared by one provider");
+        assert!(matches!(err, AuthError::InvalidCredential(_)));
+    }
+    let _ = std::fs::remove_dir_all(tmp);
+}
+
+#[tokio::test]
+async fn clearing_an_external_key_persists_a_local_tombstone_without_touching_the_source() {
+    let tmp = std::env::temp_dir().join(format!("jj_auth_clear_external_{}", uuid::Uuid::new_v4()));
+    let key = format!("JJ_TEST_CLEAR_EXTERNAL_{}", uuid::Uuid::new_v4());
+    std::env::set_var(&key, "external-test-value");
+    let manager = CredentialManager::new(tmp.clone());
+    let before = manager.resolve_api_key(&key).await.expect("test env key resolves");
+    assert_eq!(before.1, "env");
+
+    manager.try_clear_api_key(&key).await.unwrap();
+    assert!(manager.resolve_api_key(&key).await.is_none());
+    // The source environment is read-only from the app's perspective and was
+    // not deleted; only the app-local tombstone hides it.
+    assert_eq!(std::env::var(&key).as_deref(), Ok("external-test-value"));
+    drop(manager);
+
+    // Recreating the manager simulates an app restart: the cleared key must
+    // not silently reappear from the external source.
+    let reloaded = CredentialManager::new(tmp.clone());
+    assert!(reloaded.resolve_api_key(&key).await.is_none());
+    assert!(reloaded.cleared_api_key_refs.read().await.contains(&key));
+    std::env::remove_var(&key);
+    let _ = std::fs::remove_dir_all(tmp);
+}

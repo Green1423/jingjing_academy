@@ -89,6 +89,11 @@ pub(crate) struct PersistedAuthPrefs {
     pub(crate) opencode_base_url: String,
     #[serde(default)]
     pub(crate) deepseek_account_signed_out: bool,
+    /// API-key refs explicitly cleared by the user. External read-only
+    /// sources (~/.dsh and process env) are never edited, but a cleared ref
+    /// must stay ignored across restarts until a new key is saved.
+    #[serde(default)]
+    pub(crate) cleared_api_key_refs: std::collections::HashSet<String>,
 }
 
 fn default_true() -> bool {
@@ -105,6 +110,7 @@ impl Default for PersistedAuthPrefs {
             read_dsh_compat: true,
             opencode_base_url: default_opencode_url(),
             deepseek_account_signed_out: false,
+            cleared_api_key_refs: std::collections::HashSet::new(),
         }
     }
 }

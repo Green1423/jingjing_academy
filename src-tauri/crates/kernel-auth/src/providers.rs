@@ -189,6 +189,35 @@ impl CredentialManager {
         Ok(self.list_custom_providers().await)
     }
 
+    /// Clear only this provider's API key while keeping its name, endpoint,
+    /// protocol and model list. Never removes a key for an id that is not
+    /// currently configured: normalized keychain refs can collide.
+    pub async fn clear_custom_provider_key(
+        &self,
+        id: &str,
+    ) -> Result<Vec<CustomProviderConfig>, AuthError> {
+        let ids = self.custom_providers.read().await;
+        if !ids.iter().any(|provider| provider.id == id) {
+            return Err(AuthError::InvalidCredential(format!(
+                "未找到模型提供商：{id}"
+            )));
+        }
+        let key_ref = custom_provider_key_ref(id);
+        if ids
+            .iter()
+            .filter(|provider| custom_provider_key_ref(&provider.id) == key_ref)
+            .count()
+            > 1
+        {
+            return Err(AuthError::InvalidCredential(
+                "多个模型提供商映射到同一密钥引用，无法只清空其中一个".into(),
+            ));
+        }
+        drop(ids);
+        self.try_clear_api_key(&key_ref).await?;
+        Ok(self.list_custom_providers().await)
+    }
+
     /// Resolve provider auth headers following `dsh` DeepSeekAuth + OpenCode Go rules.
     pub async fn authorize_provider(
         &self,

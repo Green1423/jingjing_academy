@@ -25,6 +25,7 @@ export interface CustomProvidersSectionProps {
   onProbeCustomModels: (existingId?: string) => Promise<void>;
   onSaveCustomProvider: (existingId?: string) => Promise<void>;
   onDeleteCustomProvider: (cp: CustomProviderConfig) => Promise<void>;
+  onClearCustomProviderKey: (cp: CustomProviderConfig) => Promise<void>;
   onTest: (provider: string) => Promise<void>;
 }
 
@@ -50,6 +51,7 @@ export const CustomProvidersSection: FC<CustomProvidersSectionProps> = ({
   onProbeCustomModels,
   onSaveCustomProvider,
   onDeleteCustomProvider,
+  onClearCustomProviderKey,
   onTest,
 }) => {
   return (
@@ -120,17 +122,31 @@ export const CustomProvidersSection: FC<CustomProvidersSectionProps> = ({
                   placeholder="Base URL（例如 https://api.openai.com/v1）"
                   className="w-full px-3 py-2 rounded-xl font-mono bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] outline-none focus:border-[var(--md-sys-color-primary)]"
                 />
-                <input
-                  type="password"
-                  value={cpApiKey}
-                  onChange={(e) => setCpApiKey(e.target.value)}
-                  placeholder={
-                    cp.apiKeyConfigured
-                      ? '已配置 API Key（留空保持不变）'
-                      : '输入 API Key（本地模型无鉴权可填 local）'
-                  }
-                  className="w-full px-3 py-2 rounded-xl bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] outline-none focus:border-[var(--md-sys-color-primary)]"
-                />
+                <div className="flex items-center gap-2">
+                  <input
+                    type="password"
+                    value={cpApiKey}
+                    onChange={(e) => setCpApiKey(e.target.value)}
+                    placeholder={
+                      cp.apiKeyConfigured
+                        ? '已配置 API Key（留空保持不变）'
+                        : '输入 API Key（本地模型无鉴权可填 local）'
+                    }
+                    className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] outline-none focus:border-[var(--md-sys-color-primary)]"
+                  />
+                  {cp.apiKeyConfigured && (
+                    <button
+                      type="button"
+                      data-testid={`clear-custom-provider-key-${cp.id}`}
+                      disabled={busy === `clear-cp-key-${cp.id}`}
+                      onClick={() => void onClearCustomProviderKey(cp)}
+                      title="只清空这个提供商的 API Key，保留名称、地址、协议和模型列表"
+                      className="shrink-0 px-3 py-2 rounded-xl text-xs border border-[var(--md-sys-color-error)]/35 text-[var(--md-sys-color-error)] hover:bg-[var(--md-sys-color-error-container)] disabled:opacity-50"
+                    >
+                      清空密钥
+                    </button>
+                  )}
+                </div>
                 <div className="flex gap-2">
                   <input
                     type="text"

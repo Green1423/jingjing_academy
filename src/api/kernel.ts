@@ -115,6 +115,11 @@ export async function deleteCustomProvider(id: string): Promise<CustomProviderCo
   return invoke<CustomProviderConfig[]>('delete_custom_provider', { id });
 }
 
+/** Clear one custom provider's stored key without deleting its configuration. */
+export async function clearCustomProviderKey(id: string): Promise<CustomProviderConfig[]> {
+  return invoke<CustomProviderConfig[]>('clear_custom_provider_key', { id });
+}
+
 export async function listModels(forceRefresh = false): Promise<ModelDescriptor[]> {
   if (!isTauriRuntime()) {
     return [

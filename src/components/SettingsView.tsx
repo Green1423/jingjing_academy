@@ -214,6 +214,32 @@ export const SettingsView: React.FC = () => {
     }
   };
 
+  const handleClearCustomProviderKey = async (cp: CustomProviderConfig) => {
+    setBusy(`clear-cp-key-${cp.id}`);
+    try {
+      await api.clearCustomProviderKey(cp.id);
+      setCpApiKey('');
+      await refreshAuth();
+      showToast(`已清空「${cp.name}」的 API 密钥，提供商配置保留`);
+    } catch (e) {
+      showToast(`清空密钥失败：${String(e)}`);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleClearLocalSpeechKey = async () => {
+    setBusy('clear-local-speech-api-key');
+    try {
+      await updateSpeechConfigPartial({ localApiKey: '' });
+      showToast('已清空本地语音 API 密钥');
+    } catch (e) {
+      showToast(`清空密钥失败：${String(e)}`);
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const handleDeepSeekOAuth = async () => {
     setBusy('oauth');
     setOauthWaiting(true);
@@ -271,8 +297,11 @@ export const SettingsView: React.FC = () => {
     setBusy(`clear-${refName}`);
     try {
       await api.setApiKey(refName, '');
+      if (refName === 'DEEPSEEK_API_KEY') setDsKeyInput('');
+      if (refName === 'OPENCODE_API_KEY') setOcKeyInput('');
+      if (refName === 'ANYSEARCH_API_KEY') setAnysearchKeyInput('');
       await refreshAuth();
-      showToast(`已清除本地保存的 ${refName}`);
+      showToast(`已清空 ${refName}，应用将不再使用该密钥（不修改外部只读来源）`);
     } catch (e) {
       showToast(`清除失败：${String(e)}`);
     } finally {
@@ -381,6 +410,7 @@ export const SettingsView: React.FC = () => {
                   onProbeCustomModels={handleProbeCustomModels}
                   onSaveCustomProvider={handleSaveCustomProvider}
                   onDeleteCustomProvider={handleDeleteCustomProvider}
+                  onClearCustomProviderKey={handleClearCustomProviderKey}
                   onStartOAuth={handleDeepSeekOAuth}
                   onSignOut={handleSignOutModelAccount}
                   onSaveKey={handleSaveKey}
@@ -395,6 +425,7 @@ export const SettingsView: React.FC = () => {
 
               {tab === 'speech' && (
                 <SpeechTab
+                  busy={busy}
                   speechConfig={speechConfig}
                   speechCacheStats={speechCacheStats}
                   updateSpeechConfigPartial={updateSpeechConfigPartial}
@@ -406,6 +437,7 @@ export const SettingsView: React.FC = () => {
                   modelsRefreshing={modelsRefreshing}
                   refreshModels={refreshModels}
                   updateConfigPartial={updateConfigPartial}
+                  onClearLocalSpeechKey={handleClearLocalSpeechKey}
                 />
               )}
 

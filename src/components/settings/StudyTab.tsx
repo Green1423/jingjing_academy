@@ -115,12 +115,13 @@ export const StudyTab: FC<StudyTabProps> = ({
             </button>
             <button
               type="button"
+              data-testid="clear-anysearch-api-key"
               disabled={busy === 'clear-ANYSEARCH_API_KEY'}
               onClick={() => void onClearKey('ANYSEARCH_API_KEY')}
               className="px-2.5 py-1.5 rounded-xl text-xs border border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] shrink-0"
               title="清除已保存 Key，切回匿名模式"
             >
-              恢复匿名
+              清空密钥
             </button>
           </div>
         )}

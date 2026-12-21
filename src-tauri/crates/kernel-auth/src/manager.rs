@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -17,6 +17,7 @@ pub struct CredentialManager {
     pub(crate) revoked_token: Arc<RwLock<CancellationToken>>,
     pub(crate) active_oauth_cancel: Arc<RwLock<Option<CancellationToken>>>,
     pub(crate) memory_cache: Arc<RwLock<HashMap<String, String>>>,
+    pub(crate) cleared_api_key_refs: Arc<RwLock<HashSet<String>>>,
     pub(crate) http: reqwest::Client,
 }
 
@@ -43,15 +44,18 @@ impl CredentialManager {
             revoked_token: Arc::new(RwLock::new(CancellationToken::new())),
             active_oauth_cancel: Arc::new(RwLock::new(None)),
             memory_cache: Arc::new(RwLock::new(HashMap::new())),
+            cleared_api_key_refs: Arc::new(RwLock::new(prefs.cleared_api_key_refs)),
             http,
         }
     }
 
     pub(crate) async fn save_prefs(&self) {
+        let cleared_api_key_refs = self.cleared_api_key_refs.read().await.clone();
         let prefs = PersistedAuthPrefs {
             read_dsh_compat: *self.read_dsh_compat.read().await,
             opencode_base_url: self.opencode_base_url.read().await.clone(),
             deepseek_account_signed_out: *self.deepseek_account_signed_out.read().await,
+            cleared_api_key_refs,
         };
         let _ = std::fs::create_dir_all(&self.app_data_dir);
         if let Ok(json_str) = serde_json::to_string_pretty(&prefs) {

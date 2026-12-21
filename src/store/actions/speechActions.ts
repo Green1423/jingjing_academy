@@ -91,9 +91,18 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
       // active clip/queue generation immediately, including pending synthesis.
       get().stopSpeaking();
     }
-    const next = { ...get().speechConfig, ...patch };
+    const previous = get().speechConfig;
+    const next = { ...previous, ...patch };
     set({ speechConfig: next });
-    await api.updateSpeechConfig(next);
+    try {
+      await api.updateSpeechConfig(next);
+    } catch (error) {
+      // The edit is optimistic for responsive typing. If persistence fails,
+      // restore only if no newer edit superseded this snapshot, so a failed
+      // clear cannot leave the UI claiming the key is gone.
+      if (get().speechConfig === next) set({ speechConfig: previous });
+      throw error;
+    }
   },
 
   clearSpeechCacheNow: async () => {

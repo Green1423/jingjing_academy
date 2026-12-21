@@ -283,13 +283,27 @@ impl CredentialManager {
 
     pub async fn set_api_key(&self, ref_name: &str, raw_key: &str) -> Result<(), AuthError> {
         let normalized = normalize_api_key(raw_key)?;
-        self.write_secret(ref_name, &normalized).await
+        self.write_secret(ref_name, &normalized).await?;
+        // A newly saved key explicitly re-enables this ref, even if a
+        // previous read-only source was cleared for it.
+        self.cleared_api_key_refs.write().await.remove(ref_name);
+        self.save_prefs().await;
+        Ok(())
     }
 
     /// Fallible API-key removal. Returns a storage error and leaves the cached
     /// secret in place when keyring/fallback deletion fails.
     pub async fn try_clear_api_key(&self, ref_name: &str) -> Result<(), AuthError> {
-        self.try_delete_secret(ref_name).await
+        self.try_delete_secret(ref_name).await?;
+        // "Clear" must also stop using read-only external sources for this
+        // ref. Do not edit ~/.dsh or the environment; persist a local
+        // tombstone instead so the key cannot silently reappear on restart.
+        self.cleared_api_key_refs
+            .write()
+            .await
+            .insert(ref_name.to_string());
+        self.save_prefs().await;
+        Ok(())
     }
 
     pub async fn clear_api_key(&self, ref_name: &str) {
@@ -304,6 +318,9 @@ impl CredentialManager {
             if let Ok(k) = normalize_api_key(&val) {
                 return Some((k, "keychain".into()));
             }
+        }
+        if self.cleared_api_key_refs.read().await.contains(ref_name) {
+            return None;
         }
         // 2. Optional read-only compatibility with ~/.dsh/.credentials.yaml
         if *self.read_dsh_compat.read().await {

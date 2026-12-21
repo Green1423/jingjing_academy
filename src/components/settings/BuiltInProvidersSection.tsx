@@ -176,14 +176,20 @@ export const BuiltInProvidersSection: FC<BuiltInProvidersSectionProps> = ({
               >
                 测试
               </button>
-              {auth?.deepseekApiKeyConfigured && auth.deepseekApiKeySource === 'keychain' && (
+              {auth?.deepseekApiKeyConfigured && (
                 <button
                   type="button"
+                  data-testid="clear-deepseek-api-key"
                   disabled={busy === 'clear-DEEPSEEK_API_KEY'}
                   onClick={() => void onClearKey('DEEPSEEK_API_KEY')}
+                  title={
+                    auth.deepseekApiKeySource === 'keychain'
+                      ? '清空本应用保存的 DeepSeek API 密钥'
+                      : '清空这项密钥并停止在应用内读取该来源；不会修改 ~/.dsh 文件或环境变量'
+                  }
                   className="px-3 py-2 rounded-xl text-xs border border-[var(--md-sys-color-error)]/35 text-[var(--md-sys-color-error)] hover:bg-[var(--md-sys-color-error-container)]"
                 >
-                  清除
+                  清空密钥
                 </button>
               )}
             </div>
@@ -255,14 +261,20 @@ export const BuiltInProvidersSection: FC<BuiltInProvidersSectionProps> = ({
                 >
                   测试
                 </button>
-                {auth?.opencodeGoConfigured && auth.opencodeGoSource === 'keychain' && (
+                {auth?.opencodeGoConfigured && (
                   <button
                     type="button"
+                    data-testid="clear-opencode-api-key"
                     disabled={busy === 'clear-OPENCODE_API_KEY'}
                     onClick={() => void onClearKey('OPENCODE_API_KEY')}
+                    title={
+                      auth.opencodeGoSource === 'keychain'
+                        ? '清空本应用保存的 OpenCode API 密钥'
+                        : '清空这项密钥并停止在应用内读取该来源；不会修改 ~/.dsh 文件或环境变量'
+                    }
                     className="px-3 py-2 rounded-xl text-xs border border-[var(--md-sys-color-error)]/35 text-[var(--md-sys-color-error)] hover:bg-[var(--md-sys-color-error-container)] shrink-0"
                   >
-                    清除
+                    清空密钥
                   </button>
                 )}
               </div>

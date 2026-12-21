@@ -13,6 +13,7 @@ import { formatBytes } from './helpers';
 import { TtsScriptModelSection } from './TtsScriptModelSection';
 
 export interface SpeechTabProps {
+  busy: string | null;
   speechConfig: SpeechConfig;
   speechCacheStats: SpeechCacheStats;
   updateSpeechConfigPartial: (patch: Partial<SpeechConfig>) => Promise<void>;
@@ -24,6 +25,7 @@ export interface SpeechTabProps {
   modelsRefreshing: boolean;
   refreshModels: (force?: boolean) => Promise<void>;
   updateConfigPartial: (patch: Partial<RuntimeConfig>) => Promise<void>;
+  onClearLocalSpeechKey: () => Promise<void>;
 }
 
 /** Curated OpenAI-compatible `/v1/audio/speech` endpoints (all configurable below). */
@@ -55,6 +57,7 @@ const TTS_PRESETS = [
 ] as const;
 
 export const SpeechTab: FC<SpeechTabProps> = ({
+  busy,
   speechConfig,
   speechCacheStats,
   updateSpeechConfigPartial,
@@ -66,6 +69,7 @@ export const SpeechTab: FC<SpeechTabProps> = ({
   modelsRefreshing,
   refreshModels,
   updateConfigPartial,
+  onClearLocalSpeechKey,
 }) => {
   return (
     <div className="p-4 md:p-5 rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] space-y-4">
@@ -282,15 +286,29 @@ export const SpeechTab: FC<SpeechTabProps> = ({
               className="px-3 py-1.5 rounded-xl text-xs font-mono bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] outline-none focus:border-[var(--md-sys-color-primary)]"
             />
           </div>
-          <input
-            type="password"
-            value={speechConfig.localApiKey}
-            onChange={(e) =>
-              void updateSpeechConfigPartial({ localApiKey: e.target.value })
-            }
-            placeholder="可选：本地语音 API Bearer Token（无鉴权可留空）"
-            className="w-full px-3 py-1.5 rounded-xl text-xs bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] outline-none focus:border-[var(--md-sys-color-primary)]"
-          />
+          <div className="flex items-center gap-2">
+            <input
+              type="password"
+              value={speechConfig.localApiKey}
+              onChange={(e) =>
+                void updateSpeechConfigPartial({ localApiKey: e.target.value })
+              }
+              placeholder="可选：本地语音 API Bearer Token（无鉴权可留空）"
+              className="flex-1 min-w-0 px-3 py-1.5 rounded-xl text-xs bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] outline-none focus:border-[var(--md-sys-color-primary)]"
+            />
+            {speechConfig.localApiKey.length > 0 && (
+              <button
+                type="button"
+                data-testid="clear-speech-local-api-key"
+                disabled={busy === 'clear-local-speech-api-key'}
+                onClick={() => void onClearLocalSpeechKey()}
+                title="只清空本地语音 API Bearer Token，保留端点、模型和音色"
+                className="shrink-0 px-3 py-1.5 rounded-xl text-xs border border-[var(--md-sys-color-error)]/35 text-[var(--md-sys-color-error)] hover:bg-[var(--md-sys-color-error-container)] disabled:opacity-50"
+              >
+                清空密钥
+              </button>
+            )}
+          </div>
         </div>
       )}
 

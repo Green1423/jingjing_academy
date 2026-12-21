@@ -268,6 +268,20 @@ async fn delete_custom_provider(
 }
 
 #[tauri::command]
+async fn clear_custom_provider_key(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Vec<CustomProviderConfig>, String> {
+    let res = state
+        .auth
+        .clear_custom_provider_key(&id)
+        .await
+        .map_err(|e| e.to_string())?;
+    state.llm.invalidate_models_cache().await;
+    Ok(res)
+}
+
+#[tauri::command]
 async fn get_runtime_config(state: State<'_, AppState>) -> Result<RuntimeConfig, String> {
     Ok(state.runtime.get_config().await)
 }
@@ -2264,6 +2278,7 @@ pub fn run() {
             list_custom_providers,
             upsert_custom_provider,
             delete_custom_provider,
+            clear_custom_provider_key,
             get_runtime_config,
     get_telemetry,
     get_session_telemetry,
