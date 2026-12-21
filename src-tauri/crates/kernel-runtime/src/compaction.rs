@@ -90,6 +90,18 @@ fn commit_compaction(
     Ok(next_hist)
 }
 
+/// Compare-before-commit guard for compaction. Pruning and the summary request
+/// operate on a local snapshot while other turn work may update live history.
+fn history_still_matches_baseline(
+    state: &SessionConversationState,
+    baseline_history: &[Message],
+) -> Result<(), String> {
+    if state.history != baseline_history {
+        return Err("会话历史在压缩期间已更新，已放弃写回旧结果，请重试。".into());
+    }
+    Ok(())
+}
+
 /// Number of leading messages that form the protected system head.
 fn system_head_len(history: &[Message]) -> usize {
     usize::from(
@@ -242,6 +254,11 @@ impl AcademyRuntime {
                 .map(|s| s.history.clone())
                 .unwrap_or_default()
         };
+        // Capture the exact pre-compaction history before any optimistic pruning.
+        // Summarization awaits the provider, so another turn/compaction may append
+        // or rewrite this session meanwhile. Publication below is compare-before-
+        // commit: a stale local snapshot must never replace a newer live history.
+        let baseline_history = hist.clone();
 
         // Pass 1: Model-free pruning. Old visual-inspect PNGs can be hundreds
         // of KiB each; retain only the most recent screenshot for the current
@@ -279,10 +296,14 @@ impl AcademyRuntime {
             // unbreakable tool sequence): still commit the pruned tool outputs.
             let snapshot = {
                 let mut states = self.session_states.write().await;
-                states.get_mut(&turn_key).map(|st| {
-                    st.history = hist.clone();
-                    st.clone()
-                })
+                match states.get_mut(&turn_key) {
+                    Some(st) => {
+                        history_still_matches_baseline(st, &baseline_history)?;
+                        st.history = hist.clone();
+                        Some(st.clone())
+                    }
+                    None => None,
+                }
             };
             if let Some(st) = snapshot {
                 self.store_session_state(&turn_key, &st);
@@ -327,6 +348,7 @@ impl AcademyRuntime {
             let st = states
                 .get_mut(&turn_key)
                 .ok_or_else(|| "会话状态已不存在，已放弃写回压缩结果。".to_string())?;
+            history_still_matches_baseline(st, &baseline_history)?;
             let remaining = commit_compaction(st, &hist, end_idx, &summary_text)?.len();
             (remaining, st.clone())
         };
@@ -757,6 +779,28 @@ mod tests {
         assert_eq!(snapshot(&loaded.history), snapshot(&live.history));
         assert_eq!(loaded.last_skill_hash.as_deref(), Some("旧哈希"));
         let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[test]
+    fn compaction_rejects_stale_snapshot_after_append_or_in_place_delta() {
+        let state = state_with_cached_prompt();
+        let baseline = state.history.clone();
+        assert!(history_still_matches_baseline(&state, &baseline).is_ok());
+
+        let mut appended = state.clone();
+        appended.history.push(Message::user("并发到达的新消息"));
+        let append_error = history_still_matches_baseline(&appended, &baseline).unwrap_err();
+        assert!(append_error.contains("压缩期间已更新"));
+        assert_eq!(appended.history.last().unwrap().plain_text(), "并发到达的新消息");
+
+        let mut streamed = state.clone();
+        if let ContentBlock::Text { text } = &mut streamed.history[1].content[0] {
+            text.push_str("（流式续写）");
+        } else {
+            panic!("expected user text block");
+        }
+        assert_eq!(streamed.history.len(), baseline.len());
+        assert!(history_still_matches_baseline(&streamed, &baseline).is_err());
     }
 
     #[test]
