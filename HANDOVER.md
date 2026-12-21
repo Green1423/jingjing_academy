@@ -4061,3 +4061,12 @@ audio/
 - `dispatch_schedule::delete_study_schedule`以前先`doc.schedules.retain`并无条件`revision += 1`，id不存在没有effect却已脏化文档触发无意义保存；现仅在len真正减少时自增revision并返回CanvasMutated快照，miss直接Ok文本未找到且完全no-op。
 - 回归：`dispatch_notebook::session_registry_tests::created_math_session_has_primary_file_registered_so_create_and_select_are_not_blocked`核验math会话有规范id/名称，将该session设为active并把registry映到工作副本，立刻调用study_file_create成功创建新主题而不再“缺少id注册”；`dispatch_schedule::delete_regression_tests::missing_schedule_delete_is_a_true_noop_and_existing_delete_advances_revision_once`核验miss revision不变/schedule原样/no effect，命中恰好+1、移除并提供CanvasMutated。`cargo test --release -p kernel-tools --lib`全量 **89 passed**（不是workspace）。
 - 最终同号APK 56,559,922字节 SHA-256 `79a6ad3ad520789abfc158273b5e356705bcf65021d9582feb5a510389497483`；ZIP CRC/apksigner过，crate-type rlib。Pad407a2949覆盖安装PID6624，冷启Hub正常`.tmp/r28-final-smoke.png`。本轮为Rust工具单测+Pad安装冷启验证，未在Pad用真实模型重新创建新课堂或点不存在日程。其余审计及桌面最终交付仍active。
+
+---
+
+## 132. 审计Item32收尾：后端文件切换/新建时清理规范file-id Step历史（2.1.0-beta.38，2026-12-21）
+
+- 核对`dispatch_stage::study_file_select`与`study_file_create`：此前两者归档旧活动文件后仅`doc.step_histories.remove(kind key)`，未删旧的canonical `current_id`键；旧文件私有Step仍留在map中，新活动文件可能出现过期别名/历史键，后续保存又sync回会话。
+- 修复：select在加载target后删除legacy `key`和归档的`current_id`；target非空steps按前端规范绑定到`target.id`，空steps删除该键。create删除legacy key与旧活动`current_id`；fresh空白文件不继承任何旧历史；旧steps已在`StageFileSnapshot`中完整归档。为避免移动后借用，归档调用传`current_id.clone()`；未改前端、payload校验或revision语义。
+- 回归`dispatch_stage::file_history_cleanup_tests::create_and_select_remove_legacy_and_outgoing_file_id_step_history_keys`：使用新math课堂注册表，设置legacy `math`与旧活动id的step_histories，create后核验规范id变更、旧两键消失且归档存在；重新注入伪旧键后用study_file_select回旧id，核验再次清理旧kind和退出文件id、active正确切回且fresh归档仍在。`kernel-tools --lib`全量 **90 passed**，0 failed。
+- 最终APK 56,559,954字节 SHA-256 `f0f90d2fbff524313012c99d6dd591d8d3e8e5c02794a020b30d3f7eea23c618`；ZIP CRC/apksigner过，crate-type rlib。Pad407a2949覆盖安装PID8274，冷启Hub正常`.tmp/r29-final-smoke.png`。验证边界：这是Rust工具回归+Pad安装冷启，未在Pad用真实模型连续新建/切换两类数学文件；整个审计清单其余项（并发/全树性能/桌面交付等）仍未全部关闭，goal active。

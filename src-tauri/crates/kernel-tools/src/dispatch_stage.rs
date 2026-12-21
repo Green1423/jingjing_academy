@@ -906,7 +906,7 @@ pub(super) async fn study_file_select(
         ));
     }
     let archived_steps = doc.steps.clone();
-    let snapshot = snapshot_active_stage_file(&doc, &session_title, current_kind, current_id, archived_steps);
+    let snapshot = snapshot_active_stage_file(&doc, &session_title, current_kind, current_id.clone(), archived_steps);
     if let Some(archive) = doc.stage_files.as_mut() {
         archive.push(snapshot);
     }
@@ -946,6 +946,15 @@ pub(super) async fn study_file_select(
         .insert(key.to_string(), target.file_name.clone());
     if let Some(histories) = doc.step_histories.as_mut() {
         histories.remove(key);
+        // The outgoing active file is archived in stage_files with its Steps.
+        // Its canonical file-id entry (and any legacy kind alias) would be a
+        // stale second history if left behind; bind the now-active target.
+        histories.remove(&current_id);
+        if target.steps.is_empty() {
+            histories.remove(&target.id);
+        } else {
+            histories.insert(target.id.clone(), target.steps.clone());
+        }
     }
     // Clear the persisted Step/focus view for the selected file so a later
     // reopen cannot show the previous sibling's activeStep/focus on this file.
@@ -1171,7 +1180,13 @@ pub(super) async fn study_file_create(
     }
     doc.stage_file_active_ids.get_or_insert_with(Default::default).insert(key.to_string(), file_id.clone());
     doc.stage_file_active_names.get_or_insert_with(Default::default).insert(key.to_string(), file_name.clone());
-    if let Some(histories) = doc.step_histories.as_mut() { histories.remove(key); }
+    if let Some(histories) = doc.step_histories.as_mut() {
+        // The archived outgoing file now owns its Steps in stage_files. Do not
+        // leave either the legacy alias or its canonical file-id key pointing
+        // at the previous file after the fresh, blank file becomes active.
+        histories.remove(key);
+        histories.remove(&current_id);
+    }
     if let Some(sess) = doc.sessions.iter_mut().find(|s| s.id == sid) {
         if let Some(Value::Object(view)) = sess.view_state.as_mut() {
             view.insert("stepMode".into(), Value::Bool(false));
@@ -1514,5 +1529,88 @@ mod narration_tests {
         assert_eq!(resolve_beat_target(Some("old-card"), &cards, &[], true).as_deref(), Some("old-card"));
         // No new cards in this Step: explicit targets (including legacy ones) are untouched.
         assert_eq!(resolve_beat_target(Some("old-card"), &[], &[], true).as_deref(), Some("old-card"));
+    }
+}
+
+#[cfg(test)]
+mod file_history_cleanup_tests {
+    use super::*;
+    use serde_json::json;
+    use std::collections::BTreeMap;
+
+    #[tokio::test]
+    async fn create_and_select_remove_legacy_and_outgoing_file_id_step_history_keys() {
+        let tmp = std::env::temp_dir().join(format!("jj_stage_file_history_{}", uuid::Uuid::new_v4()));
+        let ctx = crate::test_ctx(&tmp, false);
+        let created_session = crate::dispatch_notebook::create_session(
+            &json!({
+                "title": "文件历史隔离",
+                "initialPrompt": "围绕函数性质建立学习路径，整理图像变换与典型例题。",
+                "targetStage": "math",
+                "autoOpen": false
+            }),
+            &ctx,
+        ).await.expect("create math session");
+        assert!(matches!(created_session.ui_effect, Some(StudyUiEffect::SessionCreated { .. })));
+        let (sid, old_id, ids, names) = {
+            let doc = ctx.document.read().await;
+            let sess = doc.sessions.iter().find(|s| s.title == "文件历史隔离").expect("created session");
+            let data = sess.stage_data.as_ref().expect("stage data");
+            (
+                sess.id.clone(),
+                data.stage_file_active_ids.as_ref().unwrap().get("math").unwrap().clone(),
+                data.stage_file_active_ids.clone().unwrap(),
+                data.stage_file_active_names.clone().unwrap(),
+            )
+        };
+        {
+            let mut doc = ctx.document.write().await;
+            doc.active_session_id = Some(sid);
+            doc.stage_files = Some(Vec::new());
+            doc.stage_file_active_ids = Some(ids);
+            doc.stage_file_active_names = Some(names);
+            doc.steps.clear();
+            doc.math_board = Some(json!({
+                "version": 1,
+                "title": "文件历史隔离",
+                "objects": [],
+                "viewport": { "xMin": -6.0, "xMax": 6.0, "yMin": -4.0, "yMax": 4.0, "showGrid": true, "showAxes": true }
+            }));
+            doc.step_histories = Some(BTreeMap::from([
+                ("math".to_string(), Vec::new()),
+                (old_id.clone(), Vec::new()),
+            ]));
+        }
+        let created = study_file_create(&json!({"title": "新主题文件历史"}), &ctx)
+            .await.expect("create fresh stage file");
+        assert!(created.content.contains("已为不同主题创建并切换到独立空白 `math` 文件"), "{}", created.content);
+        let fresh_id = {
+            let doc = ctx.document.read().await;
+            let fresh = doc.stage_file_active_ids.as_ref().unwrap().get("math").unwrap().clone();
+            assert_ne!(fresh, old_id);
+            let histories = doc.step_histories.as_ref().expect("step histories preserved");
+            assert!(!histories.contains_key("math"), "legacy kind alias must be consumed");
+            assert!(!histories.contains_key(&old_id), "outgoing active file-id history must be consumed");
+            fresh
+        };
+        {
+            let mut doc = ctx.document.write().await;
+            let histories = doc.step_histories.get_or_insert_with(Default::default);
+            // Simulate older/rotated state that still has both aliases for
+            // the file which is about to become inactive again.
+            histories.insert("math".to_string(), Vec::new());
+            histories.insert(fresh_id.clone(), Vec::new());
+        }
+        let selected = study_file_select(&json!({"fileId": old_id}), &ctx)
+            .await.expect("select archived math file");
+        assert!(matches!(selected.ui_effect, Some(StudyUiEffect::CanvasMutated { .. })), "{}", selected.content);
+        let doc = ctx.document.read().await;
+        assert_eq!(doc.stage_file_active_ids.as_ref().unwrap().get("math"), Some(&old_id));
+        let histories = doc.step_histories.as_ref().expect("step histories preserved");
+        assert!(!histories.contains_key("math"), "legacy kind alias must be consumed after select");
+        assert!(!histories.contains_key(&fresh_id), "outgoing file-id history must be consumed after select");
+        assert!(doc.stage_files.as_ref().unwrap().iter().any(|f| f.id == fresh_id));
+        drop(doc);
+        let _ = std::fs::remove_dir_all(tmp);
     }
 }
