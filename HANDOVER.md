@@ -4043,3 +4043,12 @@ audio/
 - 前端修复：新增prefetchFiredKeyRef+prefetchArmingRef及armNextPrefetch(key,prompt,docId,sessionId)，统一450ms timer和自动推进两个入口；same key只arm一次并返回同一个Promise。TTS结束无现成候选时，triggerNextStep先`await armNextPrefetch`（即使timer刚点火也等待它的IPC Promise），只有后端prefetch_inflight已登记才sendPrompt；backend已有try_apply等待/join同key inflight并提升，不重复启动真实turn。await后重核cancelled、doc id/revision、session、step、stage、isRunning/isThinking/isTtsSpeaking、autoAdvanceStep、pending gate等；若Stop/导航/编辑抢先则放弃。刚失效需要重建时toast「画板已更新，正在按新版本重新预取下一步…」。
 - 加载占位：Rust `maybe_spawn_prefetch`设置inflight后、启动task前仅emit `meta.update("queued")`（PrefetchUpdate元数据，无草稿/content）；TS `PrefetchRecordState`加`queued`。store新增`pendingStepPrefetch: PrefetchUpdate|null`；applyStepCandidate queued清除旧ready并记录pending（jobId单调，旧job的迟到discard不清新pending），ready/匹配discard/consumed清对应pending并保留较新job；openSession/reset及controller切换清空。StepControlBar校验notebook/session/turnKey/baseRev/nextStepNumber/activeStepIndex后，在最后一项之后增加不可点击节点：显示下一Step数字+Loader2 animate-spin环、虚线边、当前到它的连线用primary/50；candidate可见优先，ready后自然替换为蓝色可点击候选。未用被m3Design禁止的Tailwind animate-pulse；aria-busy/data-step-state=loading与title可读。
 - 测试：前端新增autoAdvancePrefetchJoin.test.mts与prefetchLoadingIndicator.test.mts；更新旧prefetch静态断言到集中arm函数但保留同一意图。`pnpm test` **175/175**、tsc0；`cargo test --release -p kernel-runtime --lib prefetch::tests` **2 passed**。最终APK 56,559,922字节 SHA-256 `f52c66dc8373651e49c010e784d1ba9da0317a6f7932668ed25cc943ccb32f3c`，ZIP CRC/apksigner过，crate-type rlib；Pad407a2949安装PID31529，旧文档状态Step6已完结（无下一步预取条件），因此此包只做安装/冷启/状态保持验证，加载动画未取得实机截图、仅组件接线静态回归；不声称已直接复现修复后的join全过程。审计/桌面最终交付仍active。
+
+---
+
+## 130. 审计Item35：3D mathboard3d_upsert replace:true成功提示纠正（2.1.0-beta.38，2026-12-21）
+
+- 前序审计指出replace:true整体替换对象后仍提示“新增0个、更新0个”。核对`dispatch_mathboard3d.rs`确有`added=incoming.len(); updated=0`导致成功文案“新增N个、更新0个”，以及清空/整体替换语境不准确；写入本身已整体替换。
+- 修复仅改成功文案分支：`replace:true`分别对当前/后台fileId显示「已整体替换…现为该批N个对象，当前共M个对象…」；`replace:false`仍准确报告新增/更新/本批数量。校验、labelOffset保留、写入、effect与撤销语义未改。
+- 回归：新增`replacing_3d_board_reports_replacement_instead_of_zero_added_and_updated`（tokio，先mathboard_set_dimension 3d，写A/B，replace:true写C，核对成功文案不再含新增0/更新0且doc scene3d只剩C）；定向cargo test通过1/1。未重跑workspace全量Rust测试，不宣称全量本轮新跑。
+- 同号APK最终 56,559,922字节 SHA-256 `0ba73a7fed02e99ce325aedd45444eac0ba343b0398f66a7f08ffb0c344b5bc0`；ZIP CRC/apksigner通过，crate-type rlib。Pad407a2949覆盖安装PID3765，冷启Hub正常`.tmp/r27-final-smoke.png`。这是工具反馈文案修复，未在Pad重新走完模型3D整体替换回合；审计其它项与桌面最终交付仍active。

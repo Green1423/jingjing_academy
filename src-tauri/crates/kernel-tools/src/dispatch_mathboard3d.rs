@@ -601,7 +601,7 @@ pub(super) async fn mathboard3d_upsert(
     let objects = ensure_3d_scene(map).get_mut("objects").and_then(Value::as_array_mut).expect("scene objects array");
     let mut added = 0usize;
     let mut updated = 0usize;
-    if replace { *objects = incoming.clone(); added = incoming.len(); }
+    if replace { *objects = incoming.clone(); }
     else {
         for object in &incoming {
             let id = object.get("id").and_then(Value::as_str).unwrap_or_default();
@@ -624,10 +624,11 @@ pub(super) async fn mathboard3d_upsert(
     let focus_target_id = incoming.last().and_then(|o| o.get("id").and_then(Value::as_str)).map(str::to_string)
         .or_else(|| objects.first().and_then(|o| o.get("id").and_then(Value::as_str)).map(str::to_string));
     let all_desc = describe_3d(objects, 48);
-    let content = if let Some(id) = &file_id {
-        format!("已更新后台 3D 数学画板 `{id}`：新增 {added} 个、更新 {updated} 个对象，当前共 {total} 个对象：{all_desc}。当前 Canvas 未被切换；完成后调用 `canvas_insert_math_image(fileId=\"{id}\")` 把只读 3D 图插入画布。")
-    } else {
-        format!("已更新 3D 数学画板：新增 {added} 个、更新 {updated} 个对象（本批 {} 个），当前共 {total} 个对象：{all_desc}。{NEXT_STEP_HINT_3D}", incoming.len())
+    let content = match (replace, &file_id) {
+        (true, Some(id)) => format!("已整体替换后台 3D 数学画板 `{id}`：现为该批 {} 个对象，当前共 {total} 个对象：{all_desc}。当前 Canvas 未被切换；完成后调用 `canvas_insert_math_image(fileId=\"{id}\")` 把只读 3D 图插入画布。", incoming.len()),
+        (true, None) => format!("已整体替换 3D 数学画板：现为该批 {} 个对象，当前共 {total} 个对象：{all_desc}。{NEXT_STEP_HINT_3D}", incoming.len()),
+        (false, Some(id)) => format!("已更新后台 3D 数学画板 `{id}`：新增 {added} 个、更新 {updated} 个对象，当前共 {total} 个对象：{all_desc}。当前 Canvas 未被切换；完成后调用 `canvas_insert_math_image(fileId=\"{id}\")` 把只读 3D 图插入画布。"),
+        (false, None) => format!("已更新 3D 数学画板：新增 {added} 个、更新 {updated} 个对象（本批 {} 个），当前共 {total} 个对象：{all_desc}。{NEXT_STEP_HINT_3D}", incoming.len()),
     };
     write_board_back(&mut doc, archived, board);
     let snapshot_doc = doc.clone();
@@ -1041,6 +1042,40 @@ mod tests {
         let missing = call(&engine, &ctx, "bg-missing", "mathboard3d_upsert",
             r#"{"fileId":"not-this-session","objects":[{"id":"A","kind":"point3d","x":1,"y":0,"z":0}]}"#, mode).await;
         assert!(missing.is_error && missing.content.contains("MATHBOARD_FILE_NOT_FOUND"), "{}", missing.content);
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
+    async fn replacing_3d_board_reports_replacement_instead_of_zero_added_and_updated() {
+        let tmp = std::env::temp_dir().join(format!("jj_math3d_replace_msg_{}", Uuid::new_v4()));
+        let ctx = test_ctx(&tmp, false);
+        let engine = ToolEngine::default();
+        let mode = kernel_vault::TeachingMode::MathStep;
+        activate(&ctx, "sess-3d-replace", StageKind::Math, mode).await;
+        let switched = call(
+            &engine, &ctx, "m3d-replace-switch", "mathboard_set_dimension", r#"{"mode":"3d"}"#, mode,
+        ).await;
+        assert!(!switched.is_error, "{}", switched.content);
+        let seed = call(
+            &engine, &ctx, "m3d-replace-seed", "mathboard3d_upsert",
+            r#"{"objects":[{"id":"A","kind":"point3d","x":0,"y":0,"z":0},{"id":"B","kind":"point3d","x":1,"y":0,"z":0}]}"#,
+            mode,
+        ).await;
+        assert!(!seed.is_error, "{}", seed.content);
+        let replaced = call(
+            &engine, &ctx, "m3d-replace", "mathboard3d_upsert",
+            r#"{"replace":true,"objects":[{"id":"C","kind":"point3d","x":2,"y":0,"z":0}]}"#,
+            mode,
+        ).await;
+        assert!(!replaced.is_error, "{}", replaced.content);
+        assert!(replaced.content.contains("已整体替换"), "{}", replaced.content);
+        assert!(replaced.content.contains("当前共 1 个对象"), "{}", replaced.content);
+        assert!(!replaced.content.contains("新增 0") && !replaced.content.contains("更新 0"), "{}", replaced.content);
+        let doc = ctx.document.read().await;
+        let objects = doc.math_board.as_ref().unwrap()["scene3d"]["objects"].as_array().unwrap();
+        assert_eq!(objects.len(), 1);
+        assert_eq!(objects[0]["id"], "C");
+        drop(doc);
         let _ = std::fs::remove_dir_all(tmp);
     }
 
