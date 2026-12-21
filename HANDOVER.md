@@ -1,6 +1,6 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：**2.1.0-beta.37**（已装Pad；最新 §124：取消等待/历史视觉PNG裁剪/流式订阅收敛；仅Android重打并只在Pad实测）
+> 当前版本：**2.1.0-beta.38**（2026-12-21：修复teaching-task数学画板下一步影子预取被后端误拦；仅Android重打/Pad实测）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
@@ -68,6 +68,20 @@
 - **链接修复（仅临时工具链配置，不改产品源码）**：目标是LLVM MinGW `aarch64-pc-windows-gnullvm`。前几次失败分别因主机build script也误用ARM64链接器/库、资源编译windres找不到DLL。最终保留主机CLion mingw gcc；`PATH`前置`C:\jj-build-tools\arm-bin-shim`并把`C:\jj-build-tools\llvm-mingw-20261215-msvcrt-x86_64\bin`追加在末尾供shim加载DLL；`CARGO_TARGET_AARCH64_PC_WINDOWS_GNULLVM_LINKER`指绝对aarch64 clang.exe，`CARGO_TARGET_DIR=C:\jj-build-target`，仅设置`CARGO_TARGET_AARCH64_PC_WINDOWS_GNULLVM_RUSTFLAGS=-L native=D:\projects\jingjing_academy\.tmp\arm64-runtime-shims`。临时shims把LLVM工具链真实ARM64 `libunwind.a`复制命名为`libgcc_eh.a`、`libclang_rt.builtins-aarch64.a`复制命名为`libgcc.a`，供rustc显式请求的UNIX库名找到正确架构实现；未用x64库混链。`WINARM_EXIT=0`，release重编3m19s，日志`.tmp/winarm-b30-build7.log`。
 - 新EXE `C:\jj-build-target\aarch64-pc-windows-gnullvm\release\jingjing-academy.exe`：22,515,712字节，SHA-256 `f450978b08ccba710697eaf0fff28a972499e62fb10ae1c11aacadd640c00f5a`，PE Machine 0xAA64，FileVersion/ProductVersion=2.1.0-beta.30，FileDescription=鲸鲸大学堂。llvm-objdump确认file format coff-arm64、PE32+、Subsystem Windows GUI，导入WebView2Loader.dll；未签名。相邻ARM64 WebView2Loader.dll 146,536字节，machine0xAA64，SHA-256 `a0de1844933a10c898f833771a85f0ab9a0e3c745d4715f63d2d9730f9416025`。
 - `python .tmp/pack-win-2100b30.py arm64` exit0，生成`release/win-ready-2.1.0-beta.30-arm64/`及`release/鲸鲸大学堂_2.1.0-beta.30_arm64_portable.zip`：13,951,311字节，SHA-256 `d4b9a0d3dee7cc0fb9b2cc96dba197e1b65b3165509cef262c3bcf947f848a32`，ZIP CRC通过，内部EXE/DLL均0xAA64且与构建产物哈希一致，使用说明5711字节含最新鲸鱼/优化与partial边界。先前旧beta2 ARM64包仍在release，不是beta30；新ZIP只写新版本文件。未做Windows ARM64硬件/模拟器启动验收，不可宣称Windows交互全通过。Linux等其余目标未重打；继续active。
+
+## 125. 2.1.0-beta.38：修复教学任务数学画板下一步预填充（2026-12-21）
+- **现场/用户报告**：Pad 407a2949在§8.3教学任务数学画板Step3/3（未显示完结hint）等待超过12s没有任何下一步候选；Pad截图为beta.37安装包。前端`StepAutoController`确实可在teaching-task Step模式进入预取effect（activeSessionIsBranch:isStepBranchSession只对step-followup真；activeStage math且isGraphStepStage真），并会invoke prefetch_next_step。
+- **根因**：`prefetch.rs::view_is_followup_branch` 的实现把任意非空branchParentSessionId当Step追问，包括branchKind:"teaching-task"；`prefetch_next_step` line239 因该谓词静默return Ok(())，没有task/job/candidate。前端`sessionBranchKind`则明确只把step-followup或缺失kind的旧fork视为追问分支。双方对teaching-task资格不一致。
+- **修复**：谓词改为 has_parent && branchKind != Some("teaching-task")。teaching-task现在可进入maybe_spawn_prefetch；mainline仍允许；step-followup和legacy无kind fork仍拦截。影子上下文已有 origin_is_branch/is_teaching_branch 及ToolRole::Prefetch的commit_step权限，dispatch_stage.teaching_branch_commit_finality(ctx.is_teaching_branch,...)继续负责首步非final护栏，未放宽追问/生产预算。
+- **第二重根因/实机trace**：beta38初版仅修谓词后Pad仍无候选。临时（未提交，已从最终源码移除）前端toast确认`DBG prefetch go math rev990 steps3 idx3`，后端prefetch-record确认`started job1`；临时RustStdoutStderr日志显示job mode MathStep/history64/rev994逐轮执行：r0 mathboard3d_read；r1 stage_read_steps+mathboard3d_read；r2读错一次后恢复；r3/r4 mathboard3d_upsert；r5-r7 stage_point_and_say；随后`not committed job1`。旧`for _round in 0..8`在合法多轮构建未到commit_step前硬截断，`committed=false`导致buffer不发ready（用户侧表现为预填充失效/等几分钟仍无候选）。
+- **第二重修复**：prefetch影子循环改`loop` + `crate::turn::ToolLoopBreaker`，每轮在工具调用前hash(name,args)、记录shadow_doc revision和ui_effect/concludes进展、标记任意错误，按与真实turn相同 observe(signature, all_errors, made_progress, staged=true) 在6轮同参/全错或8轮staged无进展时熔断；取消检查保留，不再有固定轮数上限。仍用ToolRole::Prefetch与shadow flags。
+- 验证：`cargo test --release -p kernel-runtime --lib prefetch::tests` 2 passed；新增prefetchTeachingTask.test.mts锁定谓词一致、无固定8轮、共享breaker/progress接线。最终clean源码（确认无DBG/prefetch-debug）tsc0、前端171/171。Android beta.38最终构建安装/Pad复验见§125.1。Goal active（其余审计不因此完成）。
+
+### 125.1 beta.38最终Android实装与Pad复验
+- 最终`release/鲸鲸大学堂_2.1.0-beta.38_arm64.apk`：56,543,506字节，SHA-256 `874f12dcefaaaf64dbb9a5dfa0a8c9fcddb29fdd49346b452b53113c0c5be2df`，versionName2.1.0-beta.38/versionCode2103800；覆盖安装、apksigner、ZIP CRC通过，Cargo crate-type恢复rlib。临时诊断APK未作为交付，最终源码已移除诊断toast/日志/Err改道。
+- Pad 407a2949 beta.38重启PID18304。经Hub→主线大厅数学画板文件§8.3→Step讲解进入Step3/3（mode MathStep，末步未显示完结），等待后台影子多轮生成；`.tmp/beta38-final-prefetch-t2.png`、`...t60.png`、`...t115.png`阶段尚无候选，约10:42:26 `.tmp/beta38-final-prefetch-t150.png` 底部时间线出现蓝色描边的候选数字4（连接在3后），证明ready事件与可见性匹配恢复。没有把等待时间短时的“未出现”误判为失败。
+- `.tmp/beta38-prefetch-step4.png`：10:42:52点击候选4，约2秒后显示Step4/4「投影柱面与投影曲线」，新3D投影柱面/曲线、P(t)/Q(t)与讲稿出现，确认候选可消费且生成内容完整；不宣称瞬时0延迟。
+- 仍只在Pad实测；未重打Windows/Linux。临时日志观察到的数学板读取一次错误后模型自行恢复，属于模型工具调用回合而非本次新增阻断。Goal active。
 
 ## 124. 2.1.0-beta.37：视觉返图等待接入turn取消（2026-12-21，仅源码）
 - **审计Item12继续**：VisualInspectGate新增await_result_until(... cancel:&CancellationToken)。tokio::select在cancel.cancelled和timeout(timeout,rx)间选择；正常结果立即return Some（resolve已经remove pending）；取消/超时移除pending后None。新增测试扩展现有gate测试：后置cancel后返回None且pending.contains_key为false；同时原roundtrip/timeout仍过。

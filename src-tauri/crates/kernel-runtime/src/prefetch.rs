@@ -6,6 +6,9 @@ use kernel_tools::{StudyToolContext, ToolRole};
 use kernel_vault::{
     CanvasDocument, FocusState, SessionMessage, TeachingMode,
 };
+use crate::turn::ToolLoopBreaker;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use tokio::sync::RwLock;
@@ -52,14 +55,21 @@ pub(crate) struct PrefetchInflight {
     pub(crate) done: tokio::sync::watch::Receiver<bool>,
 }
 
-/// Backend guard: no branch is a speculation target. In particular a delegated
-/// teaching-task must keep its one-Step-per-turn finality and can only advance
-/// after an explicit learner Next, never through shadow prefetch.
+/// Backend guard: Step follow-up forks are not speculation targets. Delegated
+/// teaching-task classrooms may precompute their next Step; that shadow context
+/// carries `is_teaching_branch` so the existing one-Step/finality guards apply.
 fn view_is_followup_branch(view: Option<&serde_json::Value>) -> bool {
     let Some(state) = view else { return false };
-    state.get("branchParentSessionId")
+    let has_parent = state
+        .get("branchParentSessionId")
         .and_then(|parent| parent.as_str())
-        .is_some_and(|parent| !parent.is_empty())
+        .is_some_and(|parent| !parent.is_empty());
+    // Mainline and delegated teaching-task classrooms are allowed to
+    // speculatively generate their next Step (the shadow context carries the
+    // teaching-task finality guard). Only Step follow-ups are ineligible.
+    // Missing branchKind on a legacy fork means step-followup, matching the
+    // frontend sessionBranchKind fallback.
+    has_parent && state.get("branchKind").and_then(|kind| kind.as_str()) != Some("teaching-task")
 }
 
 #[cfg(test)]
@@ -67,12 +77,13 @@ mod tests {
     use super::PrefetchUpdate;
 
     #[test]
-    fn branch_view_state_is_never_a_backend_prefetch_target() {
+    fn only_step_followup_branches_are_excluded_from_backend_prefetch() {
         use super::view_is_followup_branch;
         use serde_json::json;
         assert!(view_is_followup_branch(Some(&json!({ "branchParentSessionId": "main-1" }))));
         assert!(view_is_followup_branch(Some(&json!({ "branchKind": "step-followup", "branchParentSessionId": "main-1" }))));
-        assert!(view_is_followup_branch(Some(&json!({ "branchKind": "teaching-task", "branchParentSessionId": "main-1" }))));
+        assert!(!view_is_followup_branch(Some(&json!({ "branchKind": "teaching-task", "branchParentSessionId": "main-1" }))));
+        assert!(view_is_followup_branch(Some(&json!({ "branchKind": "step-followup", "branchParentSessionId": "teaching-1" }))));
         assert!(!view_is_followup_branch(Some(&json!({ "branchParentSessionId": "" }))));
         assert!(!view_is_followup_branch(Some(&json!({ "stepMode": true }))));
         assert!(!view_is_followup_branch(None));
@@ -375,7 +386,8 @@ impl AcademyRuntime {
                 // then calls commit_step (and a later round may finalize). Mirror that loop
                 // here so the shadow turn actually reaches a committed Step rather than
                 // storing a partial first assistant response with no StepSnapshot.
-                for _round in 0..8 {
+                let mut prefetch_loop_breaker = ToolLoopBreaker::default();
+                loop {
                     if cancel.is_cancelled() {
                         return;
                     }
@@ -450,6 +462,17 @@ impl AcademyRuntime {
                     if tool_calls.is_empty() {
                         break;
                     }
+                    let round_signature = {
+                        let mut hasher = DefaultHasher::new();
+                        for (_, name, args) in &tool_calls {
+                            name.hash(&mut hasher);
+                            args.hash(&mut hasher);
+                        }
+                        hasher.finish()
+                    };
+                    let round_start_revision = shadow_doc.read().await.revision;
+                    let mut round_had_effect = false;
+                    let mut round_all_errors = true;
                     let mut conclude_now = false;
                     for (tc_id, tc_name, tc_args) in tool_calls {
                         if cancel.is_cancelled() {
@@ -466,6 +489,12 @@ impl AcademyRuntime {
                             ToolRole::Prefetch,
                         )
                             .await;
+                        if !outcome.is_error {
+                            round_all_errors = false;
+                            if outcome.ui_effect.is_some() || outcome.concludes_turn {
+                                round_had_effect = true;
+                            }
+                        }
                         if outcome.concludes_turn {
                             if outcome.tool_name == "commit_step" && !outcome.is_error {
                                 committed = true;
@@ -506,6 +535,14 @@ impl AcademyRuntime {
                         recorded_events.push(RuntimeEvent::ToolFinished { outcome });
                     }
                     if conclude_now {
+                        break;
+                    }
+                    let round_made_progress = round_had_effect
+                        || shadow_doc.read().await.revision != round_start_revision;
+                    if prefetch_loop_breaker
+                        .observe(round_signature, round_all_errors, round_made_progress, true)
+                        .is_some()
+                    {
                         break;
                     }
                 }

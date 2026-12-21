@@ -1,4 +1,4 @@
-# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.37
+# 鲸鲸大学堂（Jingjing Academy）2.1.0-beta.38
 
 AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel + Material Design 3。支持笔记本/资料精读、自由画布、思维导图、数学画板（2D JSXGraph + 3D SVG）、Slide 分镜、闪卡、Step 单步讲解与小鲸鱼助教语音。
 
@@ -9,6 +9,13 @@ AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel
 - **beta.32交付与实机边界**：最终Android beta.32 APK 56,510,478字节 SHA-256 `c185f8a17efc25ec111cd9106995d12913ea18d2f45c524ce17203086efd3c79`，覆盖安装Pad407a2949后重启PID20235；实测2D单指平移画面/坐标及鲸鱼锚点、3D单指旋转球面与鲸鱼指重点，测试143/143。双指3D/2D绘图工具及画布/导图触控仅数学/状态机/显式配置回归，未做真机多指；“等场景”中画布与导图是锁定ReactFlow原生手势，不冒充新增自定义多指实现。Windows/Linux仍是beta.31，不含本轮手势；详见[HANDOVER §119](./HANDOVER.md)。
 
 - **校验清单**：`release/SHA256SUMS-2.1.0-beta.31.txt`（655字节，UTF-8 LF，6条）覆盖Android ARM64 APK、Windows x64/ARM64 portable ZIP、Linux x64 deb/rpm、Linux ARM64 deb；逐条重新读取六个实际文件核验digest一致。它只描述文件完整性，不代表各平台已运行验收或审计关闭。
+
+## 2.1.0-beta.38：修复教学任务数学画板“下一步预填充”被后端误拦（2026-12-21）
+
+- **根因**：前端`StepAutoController`用`isStepBranchSession`只排除Step追问，所以§8.3教学任务数学画板最后未完成Step仍会发预取请求；但后端`prefetch::view_is_followup_branch`按任意`branchParentSessionId`判真，对teaching-task也静默`Ok(())`直接返回，没有生成影子候选，造成数学画板预填充看似失效。
+- **修复**：仅step-followup及无明确branchKind的旧fork被拦；明确`branchKind:"teaching-task"`允许进入原生预取，继续携带`origin_is_branch`/`is_teaching_branch`，由影子工具上下文保留教学任务单步/首步非final等护栏。主线和teaching-task教学数学画板恢复下一步候选；Step追问继续不预取。
+- **第二重根因（实测诊断）**：仅放行teaching-task后Pad上后端已启动MathStep影子job，但临时Rust trace显示它跑满`for _round in 0..8`：阶段是读3D画板/更新对象/写讲稿，尚未轮到commit_step；第8轮结束直接`not committed`丢弃。这是固定轮数截断合法数学构建链，不是模型无输出。现移除固定8轮，影子循环复用真实turn的`ToolLoopBreaker`（同调用签名、全错误、progress观察）与取消检查；正常多轮读写/讲解不算无进展，只有6轮同参/全错或staged8轮无进展才停，允许数学板跑到commit_step。
+- 验证：Rust prefetch::tests 2 passed；前端prefetchTeachingTask.test.mts增加无固定8轮/breaker接线断言，171/171、tsc通过。`release/鲸鲸大学堂_2.1.0-beta.38_arm64.apk` 56,543,506字节 SHA-256 `874f12dcefaaaf64dbb9a5dfa0a8c9fcddb29fdd49346b452b53113c0c5be2df`。Pad实测§8.3 Step3/3候选4出现，点击后Step4/4新3D画板/讲稿呈现（证据`.tmp/beta38-final-prefetch-t150.png`、`.tmp/beta38-prefetch-step4.png`）。仅Android/Pad；Windows/Linux未重打。之前beta.37安装包已保留，勿混用。
 
 ## 2.1.0-beta.37：视觉返图等待取消、历史截图裁剪与流式订阅收敛（2026-12-21）
 
