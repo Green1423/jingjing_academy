@@ -204,9 +204,12 @@ fn decode_xml_entities(text: &str) -> String {
     out
 }
 
-/// Lightweight pure-Rust PDF text extractor (pulls literal string runs inside text objects).
-pub(crate) fn extract_basic_pdf_text(bytes: &[u8]) -> String {
-    let raw = String::from_utf8_lossy(bytes);
+const PDF_EXTRACT_MAX_BYTES: usize = 30_000;
+const PDF_STREAM_MAX_INFLATED: usize = 4 * 1024 * 1024;
+
+/// Pull literal PDF string runs. Used only on plain PDF source when no
+/// Flate-encoded text streams exist, or on streams already inflated below.
+fn extract_pdf_literal_strings(raw: &str) -> String {
     let mut out = String::new();
     let mut chars = raw.chars().peekable();
     let mut in_paren = false;
@@ -242,9 +245,111 @@ pub(crate) fn extract_basic_pdf_text(bytes: &[u8]) -> String {
         } else {
             current.push(ch);
         }
-        if out.len() > 30_000 {
+        if out.len() > PDF_EXTRACT_MAX_BYTES {
             break;
         }
+    }
+    out.trim().to_string()
+}
+
+fn inflate_pdf_stream(compressed: &[u8]) -> Option<Vec<u8>> {
+    use flate2::read::{DeflateDecoder, ZlibDecoder};
+    use std::io::Read;
+    let mut out = Vec::new();
+    let mut zlib = ZlibDecoder::new(compressed).take(PDF_STREAM_MAX_INFLATED as u64 + 1);
+    if zlib.read_to_end(&mut out).is_ok() && out.len() <= PDF_STREAM_MAX_INFLATED {
+        return Some(out);
+    }
+    // A few producers omit the two-byte zlib wrapper and store raw DEFLATE.
+    out.clear();
+    let mut deflate = DeflateDecoder::new(compressed).take(PDF_STREAM_MAX_INFLATED as u64 + 1);
+    if deflate.read_to_end(&mut out).is_ok() && out.len() <= PDF_STREAM_MAX_INFLATED {
+        Some(out)
+    } else {
+        None
+    }
+}
+
+fn find_ascii(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
+    haystack
+        .get(from..)?
+        .windows(needle.len())
+        .position(|window| window == needle)
+        .map(|offset| from + offset)
+}
+
+fn flated_pdf_text(bytes: &[u8]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut search_from = 0usize;
+    let mut total_chars = 0usize;
+    while let Some(index) = find_ascii(bytes, b"stream", search_from) {
+        let keyword_end = index + b"stream".len();
+        search_from = keyword_end;
+        // Do not treat the suffix of `endstream` as a new `stream` keyword.
+        if index >= 3 && &bytes[index - 3..index] == b"end" {
+            continue;
+        }
+        if index > 0 && (bytes[index - 1].is_ascii_alphanumeric() || bytes[index - 1] == b'_') {
+            continue;
+        }
+        let mut payload_start = keyword_end;
+        if bytes.get(payload_start) == Some(&b'\r') {
+            payload_start += 1;
+            if bytes.get(payload_start) == Some(&b'\n') {
+                payload_start += 1;
+            }
+        } else if bytes.get(payload_start) == Some(&b'\n') {
+            payload_start += 1;
+        } else {
+            continue;
+        }
+        let dictionary_start = index.saturating_sub(8 * 1024);
+        let dictionary = &bytes[dictionary_start..index];
+        if find_ascii(dictionary, b"/FlateDecode", 0).is_none() {
+            continue;
+        }
+        let Some(endstream) = find_ascii(bytes, b"endstream", payload_start) else {
+            break;
+        };
+        let mut payload_end = endstream;
+        if payload_end > payload_start && bytes[payload_end - 1] == b'\n' {
+            payload_end -= 1;
+            if payload_end > payload_start && bytes[payload_end - 1] == b'\r' {
+                payload_end -= 1;
+            }
+        } else if payload_end > payload_start && bytes[payload_end - 1] == b'\r' {
+            payload_end -= 1;
+        }
+        if let Some(inflated) = inflate_pdf_stream(&bytes[payload_start..payload_end]) {
+            let looks_like_text = inflated.windows(2).any(|w| w == b"BT")
+                && (inflated.windows(2).any(|w| w == b"Tj" || w == b"TJ"));
+            if looks_like_text {
+                let decoded = String::from_utf8_lossy(&inflated);
+                let text = extract_pdf_literal_strings(&decoded);
+                if !text.is_empty() {
+                    total_chars += text.chars().count();
+                    out.push(text);
+                    if total_chars >= PDF_EXTRACT_MAX_BYTES {
+                        break;
+                    }
+                }
+            }
+        }
+        search_from = endstream + b"endstream".len();
+    }
+    out
+}
+
+/// Lightweight pure-Rust PDF text extractor. Prefers bounded /FlateDecode
+/// content streams; uncompressed PDFs use literal runs from their source.
+pub(crate) fn extract_basic_pdf_text(bytes: &[u8]) -> String {
+    let flated = flated_pdf_text(bytes);
+    if flated.is_empty() {
+        return extract_pdf_literal_strings(&String::from_utf8_lossy(bytes));
+    }
+    let mut out = flated.join("\n");
+    if out.chars().count() > PDF_EXTRACT_MAX_BYTES {
+        out = out.chars().take(PDF_EXTRACT_MAX_BYTES).collect();
     }
     out.trim().to_string()
 }
@@ -270,5 +375,55 @@ mod xml_entity_tests {
         assert_eq!(strip_xml_tags("<w:t>价格 &amp; 折扣</w:t>").trim(), "价格 & 折扣");
         assert_eq!(strip_xml_tags("<a:t>x &lt; y &amp;lt; z</a:t>").trim(), "x < y &lt; z");
         assert_eq!(strip_xml_tags("<a:t>&#x4E2D;&#25991;</a:t>").trim(), "中文");
+    }
+}
+
+#[cfg(test)]
+mod pdf_flate_tests {
+    use super::*;
+    use flate2::write::ZlibEncoder;
+    use flate2::Compression;
+    use std::io::Write;
+
+    fn pdf_with_flate_content(content: &[u8]) -> Vec<u8> {
+        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
+        encoder.write_all(content).unwrap();
+        let compressed = encoder.finish().unwrap();
+        let mut pdf = format!(
+            "%PDF-1.4\n1 0 obj\n<< /Length {} /Filter /FlateDecode >>\nstream\n",
+            compressed.len()
+        )
+        .into_bytes();
+        pdf.extend_from_slice(&compressed);
+        pdf.extend_from_slice(b"\r\nendstream\nendobj\n%%EOF\n");
+        pdf
+    }
+
+    #[test]
+    fn pdf_literal_strings_keep_plain_pdf_behavior() {
+        assert_eq!(
+            extract_basic_pdf_text(b"%PDF-1.4\nBT (Plain text) Tj ET\n%%EOF"),
+            "Plain text"
+        );
+    }
+
+    #[test]
+    fn pdf_flated_text_stream_is_inflated_before_extracting_strings() {
+        let pdf = pdf_with_flate_content(b"BT /F1 12 Tf 72 720 Td (Hello compressed PDF) Tj ET");
+        assert_eq!(extract_basic_pdf_text(&pdf), "Hello compressed PDF");
+    }
+
+    #[test]
+    fn pdf_flate_non_text_stream_does_not_replace_readable_content() {
+        let mut pdf = b"%PDF-1.4\nBT (Readable fallback) Tj ET\n".to_vec();
+        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
+        encoder.write_all(&vec![0u8; 1024]).unwrap();
+        let compressed = encoder.finish().unwrap();
+        pdf.extend_from_slice(
+            format!("1 0 obj\n<< /Length {} /Filter /FlateDecode >>\nstream\n", compressed.len()).as_bytes(),
+        );
+        pdf.extend_from_slice(&compressed);
+        pdf.extend_from_slice(b"\nendstream\nendobj\n");
+        assert_eq!(extract_basic_pdf_text(&pdf), "Readable fallback");
     }
 }

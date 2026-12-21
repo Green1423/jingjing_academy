@@ -4097,3 +4097,14 @@ audio/
 - 修复新增私有`decode_xml_entities`，只扫描一遍：遇`&`查看有界窗口内`;`，命名amp/lt/gt/quot/apos或`#十进制`/`#x`十六进制→`char::from_u32`；未知实体/无分号/非法/代理码点逐字保留&并继续，不二次处理刚生成的&，因此`&amp;lt;`→`&lt;`、`&amp;amp;`→`&amp;`、`&#x1F600;`→😀。标签字符扫描、空白折叠与trim调用方可保持不变。仅改提取后的实体解码，不涉及UI、写文档或原始上传字节。
 - 测试新增`extractors::xml_entity_tests`2条：命名/数字/十六进制emoji、未知bogus、缺分号、代理码点、NUL和双层转义；strip_xml_tags只做一层。全量`cargo test --release -p kernel-vault --lib` **15 passed**（包含上轮文件名净化2条+原confinement11条）。PDF FlateDecode、XLSX共享字符串数值、PPTX笔记layout未在本次修改，仍属于未关闭遗留。
 - 最终APK 56,560,050字节 SHA-256 `cddbbc082c034d901cb7c119b7a68f61e259f8b0f38dad703c60dc111cd581b1`；ZIP CRC None/apksigner SIGN=0，crate-type rlib。**Pad连接仍未恢复**：`adb devices -l`空，安全脚本跳过install；新包没有安装/冷启实机证据，PID未知，不沿用旧PID。见§134的首轮掉线记录。其它审计/桌面最终交付仍active。
+
+---
+
+## 136. 审计Item32收尾：PDF FlateDecode内容流有界解压（2.1.0-beta.38，2026-12-21）
+
+- `kernel-vault/src/extractors.rs::extract_basic_pdf_text`此前只拿整份PDF字节做lossy UTF8扫描括号literal，无视压缩流；真实PDF文本内容流大多用`/FlateDecode`，所以中文/英文都常抽不到或乱码。
+- 实现：`flated_pdf_text`按`stream`关键字扫描，排除`endstream`内部匹配、要求前边界和CR/LF，近8KiB字典须含`/FlateDecode`；取到`endstream`前payload，先试`flate2::read::ZlibDecoder`，失败试`DeflateDecoder`，`Read::take(4MiB+1)`限制单流解压内存（拒绝超限），且只对同时含`BT`文本对象和`Tj`/`TJ`操作符的解压内容再跑literal字符串抽取。单结果30,000 bytes上限；多个有效Flate文本按换行拼接。无有效Flate文本时退回原UTF8 literal路径。
+- 依赖：`src-tauri/crates/kernel-vault/Cargo.toml`增加`flate2 = { version = "1", default-features = false, features = ["rust_backend"] }`；`src-tauri/Cargo.lock`仅给kernel-vault依赖列表补flate2，无新版本解析。已`--locked`全量测试通过。
+- 单测新增`extractors::pdf_flate_tests`3条：普通未压PDF保持、真实Zlib压缩含BT/Tj内容得Hello compressed PDF、非文本Flate流不破坏/替换普通可读文本（此fixture确实回退）。`cargo test --release -p kernel-vault --lib --locked` **18 passed**（累计新增文件名2+XML2+PDF3=7）。
+- 明确未完成：只识别literal `(text)`字符串，hex strings/CID/ToUnicode字库映射、复杂多页阅读顺序、加密PDF、对象流/其他filter不支持；因此不能说PDF提取与整个审计已完成。桌面最终交付未做。
+- 最终APK 56,560,178字节 SHA-256 `c4393df75c10f0ee9cac30352105987cbeeab25876eff214d0b71f3a0c26dfcb`，ZIP CRC None/apksigner SIGN=0，crate-type rlib。**Pad仍从ADB缺失**（本轮再查`adb devices -l`空，安全脚本跳过install），新包未在Pad安装/冷启，PID未知；不沿用旧PID。
