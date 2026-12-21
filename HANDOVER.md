@@ -4320,3 +4320,12 @@ audio/
 - `kernel-runtime/src/pin.rs`：新增纯`split_image_data_url(raw)->(String,String)`，识别data:前缀、分号前meta、要求以`;base64`结尾；仅接受PNG、JPEG(image/jpg归一jpeg)、WebP、GIF，返回归一MIME与严格去掉header后的payload；裸base64→image/png原样payload；未知MIME或非base64头→旧fallback image/png+raw原样（不剥任意不可信头）。ask_region_pin从data URL取media_type传给Message::user_with_image，不再硬编码png。
 - 测试：`tests/imageMime.test.mts`2项（PNG/JPEG/WebP/GIF/SVG+xml全header剥离、大小写、裸base64；组件静态传真实MIME且无残留硬编码jpeg/旧regex）；`pin.rs`新增pin_mime_tests2项（四支持MIME与jpg归一/裸默认/未知svg+xml或text与无base64不误解析）。前端tsc0、**204/204**；Rust `cargo test --release -p kernel-runtime --lib --locked pin_mime` **2 passed**（不是全workspace）。
 - 未做真实Vision API调用、SVG栅格化或GUI上传PDF/图片验证。pin的独立CancellationToken::new()且无timeout、无法被turn cancel仍保留原缺口，不宣称整个Item2关闭。为编辑Rust停止并随后重启Windows dev；无重打包，goal active。
+
+---
+
+## 158. AUDIT_2_1_0_BETA38.md 功能Item2（部分）：ask_region_pin模型流等待加60秒timeout
+
+- §157只修MIME；pin.rs仍`self.llm.stream(req, CancellationToken::new())`后无期限循环stream.next，Rust侧无超时且token独立不可由调用方取消。
+- `pin.rs`新增`PIN_ASK_TIMEOUT: Duration=60s`。把从llm.stream(req, CancellationToken::new())请求开始到所有TextDelta/Err收集完放入async块`collect`，返回Result<String,String>；外层`tokio::time::timeout(PIN_ASK_TIMEOUT, collect).await`：Ok(result)=>result?；Err=>Err("PIN_ASK_TIMEOUT: 框选快答等待模型超时（60秒），未写入 Pin。")，早于后续解析/写入PinTag。timeout drop流future，使在途HTTP/流对象被取消释放；不改变成功路径文本/错误映射。
+- 未做：Tauri命令/前端未传取消令牌，仍使用独立CancellationToken且调用方turn取消无法中断；其他LLM等待/审批不在本轮。未对真实模型做60秒超时GUI测试，只编译+静态回归。
+- 验证：Rust `cargo test --release -p kernel-runtime --lib --locked pin::`2 passed；前端tests/imageMime.test新增1项静态检查超时常量/timeout接线，`pnpm test` **205/205**。无重打包，goal active。

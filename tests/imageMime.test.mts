@@ -24,3 +24,11 @@ test('MaterialViewerModal passes parsed MIME for original image pages and captur
   assert.doesNotMatch(component, /mediaType: 'image\/jpeg'/);
   assert.doesNotMatch(component, /replace\(\/\^data:image\\\/\\w\+;base64,\//);
 });
+
+test('Pin model waiting is bounded even though the Tauri command has no turn cancellation token yet', () => {
+  const pin = fs.readFileSync(new URL('../src-tauri/crates/kernel-runtime/src/pin.rs', import.meta.url), 'utf8');
+  assert.match(pin, /const PIN_ASK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs\(60\);/);
+  assert.match(pin, /tokio::time::timeout\(PIN_ASK_TIMEOUT, collect\)\.await/);
+  assert.match(pin, /PIN_ASK_TIMEOUT: 框选快答等待模型超时（60秒），未写入 Pin。/);
+  assert.match(pin, /Pin model waiting is bounded|async fn ask_region_pin/);
+});

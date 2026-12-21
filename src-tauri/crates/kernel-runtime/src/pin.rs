@@ -8,6 +8,8 @@ use kernel_llm::types::*;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+const PIN_ASK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// Keep the image's declared raster MIME when stripping a base64 data URL.
 /// Plain base64 stays on the historical PNG default used by canvas captures.
 pub(crate) fn split_image_data_url(raw: &str) -> (String, String) {
@@ -101,20 +103,27 @@ impl AcademyRuntime {
             session_id: Some(pin_turn_key),
         };
 
-        let mut stream = self
-            .llm
-            .stream(req, CancellationToken::new())
-            .await
-            .map_err(|e| e.to_string())?;
+        let collect = async {
+            let mut stream = self
+                .llm
+                .stream(req, CancellationToken::new())
+                .await
+                .map_err(|e| e.to_string())?;
 
-        let mut full_text = String::new();
-        while let Some(item) = stream.next().await {
-            match item {
-                Ok(StreamChunk::TextDelta { delta, .. }) => full_text.push_str(&delta),
-                Err(e) => return Err(e.to_string()),
-                _ => {}
+            let mut text = String::new();
+            while let Some(item) = stream.next().await {
+                match item {
+                    Ok(StreamChunk::TextDelta { delta, .. }) => text.push_str(&delta),
+                    Err(e) => return Err(e.to_string()),
+                    _ => {}
+                }
             }
-        }
+            Ok::<String, String>(text)
+        };
+        let full_text = match tokio::time::timeout(PIN_ASK_TIMEOUT, collect).await {
+            Ok(result) => result?,
+            Err(_) => return Err("PIN_ASK_TIMEOUT: 框选快答等待模型超时（60秒），未写入 Pin。".into()),
+        };
 
         let trimmed = full_text.trim();
         let (title, answer) = if let Some(first_line) = trimmed.lines().next() {
