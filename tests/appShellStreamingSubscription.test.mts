@@ -32,3 +32,19 @@ test('StepAutoController subscribes to derived stage/completion fields and strea
   assert.match(source, /live\.doc\.id !== docId/);
   assert.match(source, /useShallow\(\(s\) => \{[\s\S]*?setAutoAdvanceCountdownSec:\s*s\.setAutoAdvanceCountdownSec,\s*\};\s*\}\)/);
 });
+
+test('UnifiedComposer derives approval placement and keeps stable source identity without subscribing to doc', () => {
+  const source = fs.readFileSync(new URL('../src/components/UnifiedComposer.tsx', import.meta.url), 'utf8');
+  const start = source.indexOf('useShallow((s) => {', source.indexOf('export const UnifiedComposer'));
+  const end = source.indexOf('const [recording', start);
+  assert.ok(start > 0 && end > start);
+  const selector = source.slice(start, end);
+  assert.doesNotMatch(selector, /\bdoc:\s*s\.doc\b/);
+  assert.match(selector, /docId:\s*s\.doc\.id,\s*sources:\s*s\.doc\.sources,\s*approvalStage,/);
+  assert.match(selector, /const approvalStage = s\.viewMode === 'session'[\s\S]*?\.find\(\(session\) => session\.id === s\.activeSessionId\)\?\.activeStage\s*:\s*undefined;/);
+  const body = source.slice(end);
+  assert.doesNotMatch(body, /\bdoc\b/);
+  assert.match(body, /\}, \[docId\]\);/);
+  assert.match(body, /convertNotebookSourceToComposerAttachment\(docId, src\)/);
+  assert.match(body, /const allSources = sources \?\? \[\];/);
+});

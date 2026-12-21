@@ -120,20 +120,36 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
   compact = false,
   rows = 2,
 }) => {
-  const { doc,
+  const { docId,
+    approvalStage,
+    sources,
     config,
     telemetry,
     pendingApproval,
     pendingQuestion,
     viewMode,
-    activeSessionId,
     mobileSessionPane,
     mainlineHallOpen,
     setPermissionPreset,
     compactNow,
     transcribeWav,
     showToast, } = useAcademyStore(
-    useShallow((s) => ({ doc: s.doc, config: s.config, telemetry: s.telemetry, pendingApproval: s.pendingApproval, pendingQuestion: s.pendingQuestion, viewMode: s.viewMode, activeSessionId: s.activeSessionId, mobileSessionPane: s.mobileSessionPane, mainlineHallOpen: s.mainlineHallOpen, setPermissionPreset: s.setPermissionPreset, compactNow: s.compactNow, transcribeWav: s.transcribeWav, showToast: s.showToast })),
+    useShallow((s) => {
+      // Streaming replaces the document each delta; the composer only needs
+      // the notebook identity, source list identity and the active stage for
+      // approval placement. Derive those here instead of subscribing to doc.
+      const approvalStage = s.viewMode === 'session'
+        ? (s.doc.sessions ?? []).find((session) => session.id === s.activeSessionId)?.activeStage
+        : undefined;
+      return {
+        docId: s.doc.id, sources: s.doc.sources, approvalStage,
+        config: s.config, telemetry: s.telemetry, pendingApproval: s.pendingApproval,
+        pendingQuestion: s.pendingQuestion, viewMode: s.viewMode,
+        mobileSessionPane: s.mobileSessionPane, mainlineHallOpen: s.mainlineHallOpen,
+        setPermissionPreset: s.setPermissionPreset, compactNow: s.compactNow,
+        transcribeWav: s.transcribeWav, showToast: s.showToast,
+      };
+    }),
   );
 
   const [recording, setRecording] = useState(false);
@@ -152,7 +168,7 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
     setExistingPickerOpen(false);
     setExistingQuery('');
     setPendingSourceIds([]);
-  }, [doc.id]);
+  }, [docId]);
 
   const recorderRef = useRef<WavRecorderHandle | null>(null);
   const mountedRef = useRef(true);
@@ -176,10 +192,6 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
   // With a real stage visible, the approval lives in Whale-chan's narration
   // bubble (StageFooter). Keep this composer window only as the fallback for
   // chat-only / mobile-chat / flashcard views where that bubble is not mounted.
-  const approvalStage =
-    viewMode === 'session'
-      ? (doc.sessions ?? []).find((session) => session.id === activeSessionId)?.activeStage
-      : undefined;
   const whaleBubbleVisible =
     viewMode === 'session' &&
     !mainlineHallOpen &&
@@ -195,7 +207,7 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
     whaleBubbleVisible && Boolean(pendingApproval) && !pendingQuestion;
   const currentPreset =
     PERMISSION_PRESETS.find((p) => p.id === activePresetId) ?? PERMISSION_PRESETS[0];
-  const allSources = doc.sources ?? [];
+  const allSources = sources ?? [];
   const sourceCount = allSources.length;
 
   const attachedExistingIds = useMemo(
@@ -249,7 +261,7 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
         const src = allSources.find((s) => s.id === sid);
         if (!src) continue;
         try {
-          const att = await convertNotebookSourceToComposerAttachment(doc.id, src);
+          const att = await convertNotebookSourceToComposerAttachment(docId, src);
           added.push(att);
         } catch (err) {
           showToast(`读取已上传资料失败（${src.title}）：${String(err)}`);
