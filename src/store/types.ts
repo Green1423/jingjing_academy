@@ -284,6 +284,8 @@ moveMindmapNode: (nodeId: string, newParentId: string) => boolean;
   updateMathBoard: (spec: MathBoardSpec) => void;
   /** Persist camera pan/zoom without pushing a whole-document undo entry. */
   updateMathBoardViewport: (viewport: MathBoardSpec['viewport']) => void;
+  /** Persist 3D orbit/pinch/toolbar view changes without an undoable document revision. */
+  updateMathBoard3DView: (view: import('@/types/mathboard3d').MathBoard3DView) => void;
   /**
    * Insert the current math board: canvas gets a live filename reference,
    * while Markdown notes / Slide frames receive a portable ```mathboard snapshot.

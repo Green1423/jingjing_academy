@@ -19,6 +19,7 @@ export const MathBoardStage: React.FC = () => {
   const doc = useAcademyStore((s) => s.doc);
   const activeSessionId = useAcademyStore((s) => s.activeSessionId);
   const updateMathBoard = useAcademyStore((s) => s.updateMathBoard);
+  const updateMathBoard3DView = useAcademyStore((s) => s.updateMathBoard3DView);
   const activeSession = useMemo(
     () => (doc.sessions ?? []).find((s) => s.id === activeSessionId) ?? null,
     [doc.sessions, activeSessionId],
@@ -48,7 +49,7 @@ export const MathBoardStage: React.FC = () => {
 
   return (
     <MathBoardView
-      threeDView={<MathBoard3DView scene={scene} onChange={handleSceneChange} title={title} />}
+      threeDView={<MathBoard3DView scene={scene} onChange={handleSceneChange} onViewChange={updateMathBoard3DView} title={title} />}
     />
   );
 };

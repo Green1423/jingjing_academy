@@ -57,6 +57,8 @@ export interface MathBoard3DViewProps {
   scene: MathBoard3DScene;
   /** Persist scene changes: view orbit/zoom, added/edited/hidden/colored objects. */
   onChange: (next: MathBoard3DScene) => void;
+  /** Optional camera-only path (no object change, no undo/revision). */
+  onViewChange?: (view: MathBoard3DViewState) => void;
   title?: string;
   className?: string;
 }
@@ -66,7 +68,7 @@ export interface MathBoard3DViewProps {
 // ---------------------------------------------------------------------------
 
 export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DViewProps>(
-  function MathBoard3DView({ scene, onChange, title, className = '' }, ref) {
+  function MathBoard3DView({ scene, onChange, onViewChange, title, className = '' }, ref) {
     const rootRef = useRef<HTMLDivElement>(null);
     const theme = useMathBoard3DTheme(rootRef);
     const themeStyle = useMemo(() => ({
@@ -81,6 +83,8 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
     const sceneRef = useRef(scene);
     const onChangeRef = useRef(onChange);
     onChangeRef.current = onChange;
+    const onViewChangeRef = useRef(onViewChange);
+    onViewChangeRef.current = onViewChange;
     const [selectedId, setSelectedId] = useState<string | null>(null);
   const [tab, setTab] = useState<SidebarTab>('algebra');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(true);
@@ -103,7 +107,12 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
     }, [scene]);
 
     const commitScene = useCallback((next: MathBoard3DScene) => {
+      const previous = sceneRef.current;
       sceneRef.current = next;
+      if (previous !== next && previous.objects === next.objects && previous.view !== next.view && onViewChangeRef.current) {
+        onViewChangeRef.current(next.view);
+        return;
+      }
       onChangeRef.current(next);
     }, []);
 

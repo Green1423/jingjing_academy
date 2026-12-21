@@ -1,6 +1,6 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：**2.1.0-beta.34**（Android versionCode 2103400；最新 §121：pointer capture被WebView撤销时的3D手势状态回收）
+> 当前版本：**2.1.0-beta.35**（Android versionCode 2103500；最新 §122：3D相机变化纯视图持久化不增revision/undo）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
@@ -68,6 +68,19 @@
 - **链接修复（仅临时工具链配置，不改产品源码）**：目标是LLVM MinGW `aarch64-pc-windows-gnullvm`。前几次失败分别因主机build script也误用ARM64链接器/库、资源编译windres找不到DLL。最终保留主机CLion mingw gcc；`PATH`前置`C:\jj-build-tools\arm-bin-shim`并把`C:\jj-build-tools\llvm-mingw-20261215-msvcrt-x86_64\bin`追加在末尾供shim加载DLL；`CARGO_TARGET_AARCH64_PC_WINDOWS_GNULLVM_LINKER`指绝对aarch64 clang.exe，`CARGO_TARGET_DIR=C:\jj-build-target`，仅设置`CARGO_TARGET_AARCH64_PC_WINDOWS_GNULLVM_RUSTFLAGS=-L native=D:\projects\jingjing_academy\.tmp\arm64-runtime-shims`。临时shims把LLVM工具链真实ARM64 `libunwind.a`复制命名为`libgcc_eh.a`、`libclang_rt.builtins-aarch64.a`复制命名为`libgcc.a`，供rustc显式请求的UNIX库名找到正确架构实现；未用x64库混链。`WINARM_EXIT=0`，release重编3m19s，日志`.tmp/winarm-b30-build7.log`。
 - 新EXE `C:\jj-build-target\aarch64-pc-windows-gnullvm\release\jingjing-academy.exe`：22,515,712字节，SHA-256 `f450978b08ccba710697eaf0fff28a972499e62fb10ae1c11aacadd640c00f5a`，PE Machine 0xAA64，FileVersion/ProductVersion=2.1.0-beta.30，FileDescription=鲸鲸大学堂。llvm-objdump确认file format coff-arm64、PE32+、Subsystem Windows GUI，导入WebView2Loader.dll；未签名。相邻ARM64 WebView2Loader.dll 146,536字节，machine0xAA64，SHA-256 `a0de1844933a10c898f833771a85f0ab9a0e3c745d4715f63d2d9730f9416025`。
 - `python .tmp/pack-win-2100b30.py arm64` exit0，生成`release/win-ready-2.1.0-beta.30-arm64/`及`release/鲸鲸大学堂_2.1.0-beta.30_arm64_portable.zip`：13,951,311字节，SHA-256 `d4b9a0d3dee7cc0fb9b2cc96dba197e1b65b3165509cef262c3bcf947f848a32`，ZIP CRC通过，内部EXE/DLL均0xAA64且与构建产物哈希一致，使用说明5711字节含最新鲸鱼/优化与partial边界。先前旧beta2 ARM64包仍在release，不是beta30；新ZIP只写新版本文件。未做Windows ARM64硬件/模拟器启动验收，不可宣称Windows交互全通过。Linux等其余目标未重打；继续active。
+
+## 122. 2.1.0-beta.35：3D相机状态纯视图持久化（2026-12-21）
+- **审计残余（3D拖动结束全量提交）**：此前MathBoard3DView.commitScene所有view-only手势都调用MathBoardStage.handleSceneChange→updateMathBoard→mutateDocument；会normalize全3D对象、递增revision并推入整份文档undo。beta35加入onViewChange prop/ref，previous.objects===next.objects且view对象变化时直接交view给新store action；对象操作仍走原onChange。
+- 新增AcademyStore.updateMathBoard3DView(view)（types+mathboardActions Pick）：保持mainline三层锁；normalizeMathBoard仅构造新scene view（objects数组沿用引用）；syncWorkingStageIntoSession后直接set doc并saveDocument，不调用mutateDocument、不写revision/undo/redo；Step模式把该mathBoard同步到当前Step快照。MathBoardStage把动作传给MathBoard3DView。这关闭“每次手势落地整份编辑事务”的性能问题，但不等于已移除每帧全量primitives/属性diff（仍partial，未做真实FPS/CPU测量）。
+- 新增mathboard3DCameraPersistence.test.mts检查引用识别、view-only分支、Stage传递、动作不碰revision/undo并镜像当前Step。154/154、tsc通过。最终安装/实见§122.1。
+
+### 122.1 beta.35 Android实装与相机动作回归
+- 最终`release/鲸鲸大学堂_2.1.0-beta.35_arm64.apk`：56,510,482字节，SHA-256 `b822521c35106cebea1292b33e29a22e337ec12fc9f81bc0b348da22bba63032`，versionName2.1.0-beta.35/versionCode2103500；覆盖安装、apksigner、ZIP CRC通过，PID25985，重启后PID26398。`release/SHA256SUMS-2.1.0-beta.35.txt`一致。
+- Step进入时为3D/350%（这是安装后保留的既有用户交互状态，不把它归为本轮测试产生）。单指拖拽前后`.tmp/beta35-step3d-before.png`→`.tmp/beta35-step3d-after.png`模型朝向改变（不同像素210,924），zoom读度仍350%、鲸鱼仍锚定；force-stop重启重进Step`.tmp/beta35-after-restart.png`保留新朝向、350%与3D。证明新纯view store动作确实保存且回放。
+- **撤销栈实测旁证**：beta34连续旋转后截图顶部Undo图标像素最大亮度163（启用，已推入整文档撤销）；beta35本次拖拽前/后与重启后Undo区域像素最大亮度均70、平均亮度相同（禁用），即相机手势未产生可撤销内容事务，符合新动作不写revision/undo栈。未做CPU/FPS/net内存定量，不能宣称全帧成本已关闭。
+- 测试154/154、tsc通过；仅Android beta.35重打，Win/Linux仍旧包。双指硬件注入限制、其余审计与跨平台验收缺口不变，goal active。
+
+
 
 ## 121. 2.1.0-beta.34：3D手势 lostpointercapture 恢复（2026-12-21）
 - **根因**：只处理pointerup/pointercancel不能覆盖WebView或系统撤销capture而不送匹配终结事件的情况；gestureRef/pinchRef/labelGestureRef任一残留会让后续pointerdown早退。用户报告“操作一次便卡死”与这种中断形态吻合。

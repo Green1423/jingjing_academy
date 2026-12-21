@@ -27,6 +27,7 @@ export const createMathBoardActions = ({ set, get }: StoreActionContext): Pick<
   | 'createMathBoardSession'
   | 'updateMathBoard'
   | 'updateMathBoardViewport'
+  | 'updateMathBoard3DView'
   | 'insertMathBoardIntoCurrentSession'
   | 'insertMathBoardReferenceIntoCurrentSession'
 > => ({
@@ -156,6 +157,38 @@ export const createMathBoardActions = ({ set, get }: StoreActionContext): Pick<
     // bump used to arrive late from JSXGraph's initial auto-fit, cancel the fresh
     // next-Step prefetch and make the preview disappear (or never start). Keeping
     // the content revision also keeps undo/redo stacks anchored to real edits.
+    set({ doc: synced });
+    void api.saveDocument(synced);
+  },
+
+  updateMathBoard3DView: (view) => {
+    const state = get();
+    if (mainlineHasThreeTierBranches(state.doc, state.activeSessionId)) return;
+    const board = state.doc.mathBoard;
+    if (!board?.scene3d) return;
+    // Orbit, pinch, and 3D toolbar zoom are camera state. Keep the object
+    // array identity and do not push an undoable whole-document revision.
+    const normalized = normalizeMathBoard({
+      ...board,
+      mode: '3d',
+      scene3d: { ...board.scene3d, view },
+    }, state.doc.title);
+    const syncedWorking = syncWorkingStageIntoSession({ ...state.doc, mathBoard: normalized }, state.activeSessionId);
+    let synced = syncedWorking;
+    if (state.stepMode) {
+      const target = stepContentTarget(syncedWorking.steps, {
+        stepMode: true,
+        activeStepIndex: state.activeStepIndex,
+      });
+      if (target !== null) {
+        synced = {
+          ...syncedWorking,
+          steps: syncedWorking.steps.map((step) => (
+            step.stepIndex === target ? { ...step, mathBoard: normalized } : step
+          )),
+        };
+      }
+    }
     set({ doc: synced });
     void api.saveDocument(synced);
   },
