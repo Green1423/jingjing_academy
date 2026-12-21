@@ -109,6 +109,14 @@ export function useAppContextMenuController() {
       if (target.closest('input, textarea, [contenteditable="true"]')) {
         return;
       }
+      // Graph slider tracks cancel synthetic long-press context menus in
+      // CompactRangeSlider; keep this window-level safety net for WebViews
+      // that deliver contextmenu straight to the document. The numeric text
+      // input inside the dock keeps its native copy/paste menu above.
+      if (target.closest('[data-mb-graph-sliders]')) {
+        e.preventDefault();
+        return;
+      }
 
       e.preventDefault();
       const data = readContextTargetData(target);

@@ -14,6 +14,10 @@ test('graph slider drag previews both 2D and 3D geometry live without per-move d
   assert.match(compact, /if \(fullTrackHit && !onKnob\) emitForClientX\(event\.clientX\);/);
   assert.match(compact, /onDragCancel\?: \(\) => void;/);
   assert.match(compact, /onPointerCancel=\{\(event\) => finishDrag\(event, false, true\)\}/);
+  // Slow/small touches must not turn into Android long-press app menus.
+  assert.match(compact, /onContextMenu=\{\(event\) => \{[\s\S]{0,420}?event\.preventDefault\(\);[\s\S]{0,300}?event\.stopPropagation\(\);/);
+  const contextMenu = read('src/components/contextmenu/useAppContextMenuController.ts');
+  assert.match(contextMenu, /if \(target\.closest\('\[data-mb-graph-sliders\]'\)\) \{\s+e\.preventDefault\(\);\s+return;/);
   assert.match(dock, /fullTrackHit\s*$/m);
   assert.match(dock, /onPreview=\{onPreview \? \(value\) => onPreview\(slider\.id, value\) : undefined\}/);
   assert.match(card, /const previewValue = \(next: number\) => \{\s+previewingRef\.current = true;\s+showPreview\(next\);\s+onPreview\?\.\(next\);/);

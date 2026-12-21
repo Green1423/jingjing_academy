@@ -96,6 +96,7 @@ pub fn export_slide_deck_pptx_within(
   <Default Extension="jpg" ContentType="image/jpeg"/>
   <Default Extension="jpeg" ContentType="image/jpeg"/>
   <Default Extension="gif" ContentType="image/gif"/>
+  <Default Extension="webp" ContentType="image/webp"/>
   <Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>
   <Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/>
   <Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/>
@@ -289,7 +290,12 @@ pub fn export_slide_deck_pptx_within(
                     }
                     let mut rows_xml = String::new();
                     rows_xml.push_str(r#"<a:tr h="440000">"#);
-                    for h in headers {
+                    // OOXML tables require every row (including the header
+                    // row) to have exactly one <a:tc> per grid column. Empty
+                    // headers used to emit <a:tr></a:tr>, which PowerPoint
+                    // reports as corrupt. Keep an empty styled header cell.
+                    for hi in 0..cols {
+                        let h = headers.get(hi).map(String::as_str).unwrap_or("");
                         rows_xml.push_str(&format!(
                             r#"<a:tc><a:txBody><a:bodyPr anchor="ctr"/><a:lstStyle/><a:p><a:r><a:rPr lang="zh-CN" sz="1400" b="1"><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></a:rPr><a:t>{}</a:t></a:r></a:p></a:txBody><a:tcPr><a:solidFill><a:srgbClr val="365899"/></a:solidFill></a:tcPr></a:tc>"#,
                             xml_escape(h)
@@ -459,7 +465,11 @@ fn resolve_embeddable_image(
         let ext = match mime_part.to_ascii_lowercase().as_str() {
             "jpeg" | "jpg" => "jpg",
             "gif" => "gif",
-            _ => "png",
+            "png" => "png",
+            "webp" => "webp",
+            // Never label arbitrary SVG/other image bytes as PNG. Unsupported
+            // inline images fall back to the text placeholder path instead.
+            _ => return None,
         };
         let bytes = base64::engine::general_purpose::STANDARD.decode(b64.trim()).ok()?;
         return Some((ext, bytes));
@@ -477,6 +487,7 @@ fn resolve_embeddable_image(
         "jpg" | "jpeg" => "jpg",
         "gif" => "gif",
         "png" => "png",
+        "webp" => "webp",
         _ => return None,
     };
     let bytes = std::fs::read(&resolved).ok()?;
@@ -503,13 +514,68 @@ fn render_pptx_paragraphs(md: &str, font_scale: f32) -> String {
             (1500.0, false, false, trimmed)
         };
         let size = (base_size * scale).round() as i32;
-        let clean_text = text.replace("**", "");
-        let b_attr = if bold { r#" b="1""# } else { "" };
         let prefix = if bullet { "• " } else { "" };
-        out.push_str(&format!(
-            r#"<a:p><a:pPr spcAft="90000"/><a:r><a:rPr lang="zh-CN" sz="{size}"{b_attr}><a:solidFill><a:srgbClr val="1C1B1F"/></a:solidFill></a:rPr><a:t>{prefix}{}</a:t></a:r></a:p>"#,
-            xml_escape(&clean_text)
-        ));
+        // Render paired Markdown **emphasis** as bold runs, but keep literal
+        // `**` when it is a math power operator (x**2 / x**(n+1) / 2**x).
+        // The old blind replace("**", "") silently changed the formula.
+        let chars: Vec<char> = text.chars().collect();
+        let mut runs: Vec<(String, bool)> = Vec::new();
+        let mut plain = String::new();
+        let mut i = 0usize;
+        while i < chars.len() {
+            if i + 1 < chars.len() && chars[i] == '*' && chars[i + 1] == '*' {
+                let prev = if i == 0 { None } else { Some(chars[i - 1]) };
+                let next = chars.get(i + 2).copied();
+                let can_open = next.is_some_and(|c| {
+                    !c.is_whitespace()
+                        && match prev {
+                            None => true,
+                            Some(p) => !p.is_alphanumeric() || !c.is_ascii(),
+                        }
+                });
+                if can_open {
+                    let mut closing = None;
+                    let mut j = i + 2;
+                    while j + 1 < chars.len() {
+                        if chars[j] == '*'
+                            && chars[j + 1] == '*'
+                            && j > i + 2
+                            && !chars[j - 1].is_whitespace()
+                        {
+                            closing = Some(j);
+                            break;
+                        }
+                        j += 1;
+                    }
+                    if let Some(close) = closing {
+                        if !plain.is_empty() {
+                            runs.push((std::mem::take(&mut plain), bold));
+                        }
+                        runs.push((chars[i + 2..close].iter().collect(), true));
+                        i = close + 2;
+                        continue;
+                    }
+                }
+            }
+            plain.push(chars[i]);
+            i += 1;
+        }
+        if !plain.is_empty() {
+            runs.push((plain, bold));
+        }
+        out.push_str(r#"<a:p><a:pPr spcAft="90000"/>"#);
+        for (run_index, (run_text, run_bold)) in runs.iter().enumerate() {
+            let b_attr = if *run_bold { r#" b="1""# } else { "" };
+            let shown = format!(
+                "{}{}",
+                if run_index == 0 { prefix } else { "" },
+                xml_escape(run_text)
+            );
+            out.push_str(&format!(
+                r#"<a:r><a:rPr lang="zh-CN" sz="{size}"{b_attr}><a:solidFill><a:srgbClr val="1C1B1F"/></a:solidFill></a:rPr><a:t>{shown}</a:t></a:r>"#,
+            ));
+        }
+        out.push_str("</a:p>");
     }
     if out.is_empty() {
         out.push_str("<a:p/>");
@@ -668,20 +734,25 @@ pub fn export_canvas_excalidraw(doc: &CanvasDocument) -> Result<String, ExportEr
 
 /// Pure-Rust standalone `.svg` exporter for the spatial canvas.
 pub fn export_canvas_svg(doc: &CanvasDocument) -> String {
-    let max_x = doc
-        .cards
-        .iter()
-        .map(|c| c.x + c.width + 80.0)
-        .fold(1200.0_f64, f64::max);
-    let max_y = doc
-        .cards
-        .iter()
-        .map(|c| c.y + c.height + 80.0)
-        .fold(800.0_f64, f64::max);
+    // Preserve the historical positive-canvas minimum, but also include cards
+    // placed on negative world coordinates. A 0..max viewBox used to clip every
+    // negative-x/y card (and edges to it) out of the exported file.
+    let mut min_x = 0.0_f64;
+    let mut min_y = 0.0_f64;
+    let mut max_x = 1200.0_f64;
+    let mut max_y = 800.0_f64;
+    for c in &doc.cards {
+        min_x = min_x.min(c.x - 80.0);
+        min_y = min_y.min(c.y - 80.0);
+        max_x = max_x.max(c.x + c.width + 80.0);
+        max_y = max_y.max(c.y + c.height + 80.0);
+    }
+    let width = (max_x - min_x).max(1.0);
+    let height = (max_y - min_y).max(1.0);
 
     let mut svg = format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{max_x}" height="{max_y}" viewBox="0 0 {max_x} {max_y}">
-  <rect width="100%" height="100%" fill="#FAF9F6"/>
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="{min_x} {min_y} {width} {height}">
+  <rect x="{min_x}" y="{min_y}" width="{width}" height="{height}" fill="#FAF9F6"/>
   <defs><marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#365899"/></marker></defs>
 "##
     );
@@ -712,7 +783,6 @@ pub fn export_canvas_svg(doc: &CanvasDocument) -> String {
     <rect width="{}" height="{}" rx="16" fill="#FFFFFF" stroke="#E0E0DC" stroke-width="1.5"/>
     <rect x="0" y="12" width="4" height="{}" rx="2" fill="{accent}"/>
     <text x="20" y="34" font-family="sans-serif" font-size="16" font-weight="600" fill="#1C1B1F">{}</text>
-  </g>
 "##,
             c.x,
             c.y,
@@ -721,6 +791,42 @@ pub fn export_canvas_svg(doc: &CanvasDocument) -> String {
             (c.height - 24.0).max(20.0),
             xml_escape(&c.title)
         ));
+        // Keep a readable, bounded plain-text preview of the card body. The
+        // old exporter emitted only the title, so concept/formula content was
+        // completely absent from standalone SVG exports.
+        let max_chars = (((c.width - 40.0) / 13.0).floor() as isize).clamp(6, 80) as usize;
+        let max_lines = (((c.height - 56.0) / 19.0).floor() as isize).max(0) as usize;
+        let mut body_lines: Vec<String> = Vec::new();
+        for raw in c.markdown.lines() {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() || trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+                continue;
+            }
+            let unheaded = trimmed.trim_start_matches('#').trim_start_matches('>').trim();
+            let plain = unheaded.strip_prefix("- ").map(str::trim).unwrap_or(unheaded);
+            let chars: Vec<char> = plain.chars().collect();
+            if chars.is_empty() {
+                continue;
+            }
+            for chunk in chars.chunks(max_chars) {
+                body_lines.push(chunk.iter().collect());
+            }
+        }
+        if body_lines.len() > max_lines {
+            body_lines.truncate(max_lines);
+            if let Some(last) = body_lines.last_mut() {
+                last.push('…');
+            }
+        }
+        for (line_index, line) in body_lines.iter().enumerate() {
+            let y = 59.0 + (line_index as f64) * 19.0;
+            svg.push_str(&format!(
+                r##"    <text x="20" y="{y}" font-family="sans-serif" font-size="13" fill="#3F4552">{}</text>
+"##,
+                xml_escape(line)
+            ));
+        }
+        svg.push_str("  </g>\n");
     }
 
     svg.push_str("</svg>\n");
@@ -735,7 +841,19 @@ pub fn export_canvas_mermaid(doc: &CanvasDocument) -> String {
             .chars()
             .map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' })
             .collect();
-        format!("n_{cleaned}")
+        // IDs already in the Mermaid alphabet are injective after prefixing.
+        // Anything rewritten (notably every non-ASCII/Chinese card id) gets a
+        // stable raw-byte fingerprint too; otherwise 卡片甲 and 卡片乙 both
+        // collapsed to n____ and merged/collided in the exported diagram.
+        if !raw.is_empty() && raw.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            return format!("n_{raw}");
+        }
+        let mut hash = 0xcbf29ce484222325_u64;
+        for byte in raw.as_bytes() {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+        format!("n_{cleaned}_{hash:016x}")
     }
     fn safe_mermaid_label(raw: &str) -> String {
         raw.replace(['\r', '\n', '\t'], " ")
@@ -919,5 +1037,106 @@ mod tests {
         assert!(!mmd.contains("\nclick "));
         assert!(!mmd.contains("<style>"));
         assert!(mmd.contains("&lt;style&gt;"));
+    }
+
+    #[test]
+    fn pptx_empty_table_headers_emit_cells_and_math_powers_are_not_eaten() {
+        let block = |id: &str, content: SlideBlockContent| SlideBlock {
+            id: id.into(), x: 10.0, y: 10.0, width: 600.0, height: 300.0,
+            reveal_order: 0, reveal_effect: None, font_scale: None, content,
+        };
+        let deck = SlideDeck {
+            id: "deck-edge".into(), title: "edge".into(),
+            frames: vec![SlideFrame {
+                id: "frame-edge".into(), title: "edge".into(),
+                blocks: vec![
+                    block("empty-header", SlideBlockContent::Table {
+                        headers: vec![], rows: vec![vec!["甲".into()]],
+                    }),
+                    block("power", SlideBlockContent::Text {
+                        markdown: "面积 = x**2 + y**(n+1) + 2**x\n**重点**：x**2 保持幂".into(),
+                    }),
+                ],
+                notes: None,
+            }],
+        };
+        let bytes = export_slide_deck_pptx(&deck).unwrap();
+        let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+        let mut slide = String::new();
+        archive.by_name("ppt/slides/slide1.xml").unwrap().read_to_string(&mut slide).unwrap();
+        let start = slide.find("<a:tbl>").unwrap();
+        let end = start + slide[start..].find("</a:tbl>").unwrap() + "</a:tbl>".len();
+        let table = &slide[start..end];
+        assert_eq!(table.matches("<a:tr ").count(), 2);
+        assert_eq!(table.matches("<a:tc>").count(), 2, "one header cell + one data cell");
+        assert!(table.contains(r#"<a:tr h="440000"><a:tc>"#));
+        assert!(slide.contains("面积 = x**2 + y**(n+1) + 2**x"));
+        assert!(slide.contains(r#"<a:rPr lang="zh-CN" sz="1500" b="1"><a:solidFill><a:srgbClr val="1C1B1F"/></a:solidFill></a:rPr><a:t>重点</a:t>"#));
+        assert!(slide.contains("：x**2 保持幂"));
+        assert!(!slide.contains(">**重点**"));
+    }
+
+    #[test]
+    fn pptx_embeds_webp_but_never_mislabels_svg_as_png() {
+        use base64::Engine as _;
+        let block = |id: &str, src: String, caption: &str| SlideBlock {
+            id: id.into(), x: 10.0, y: 10.0, width: 400.0, height: 200.0,
+            reveal_order: 0, reveal_effect: None, font_scale: None,
+            content: SlideBlockContent::Image { src, caption: Some(caption.into()) },
+        };
+        let webp = format!("data:image/webp;base64,{}", base64::engine::general_purpose::STANDARD.encode(b"RIFF-WEBP"));
+        let svg = format!("data:image/svg+xml;base64,{}", base64::engine::general_purpose::STANDARD.encode(b"<svg/>"));
+        let deck = SlideDeck {
+            id: "deck-media".into(), title: "media".into(),
+            frames: vec![SlideFrame {
+                id: "frame-media".into(), title: "media".into(),
+                blocks: vec![block("webp", webp, "webp caption"), block("svg", svg, "svg caption")],
+                notes: None,
+            }],
+        };
+        let bytes = export_slide_deck_pptx(&deck).unwrap();
+        let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+        let media: Vec<String> = archive.file_names().filter(|n| n.starts_with("ppt/media/")).map(String::from).collect();
+        assert_eq!(media, vec!["ppt/media/image1.webp"]);
+        let mut payload = Vec::new();
+        archive.by_name("ppt/media/image1.webp").unwrap().read_to_end(&mut payload).unwrap();
+        assert_eq!(payload, b"RIFF-WEBP");
+        let mut types = String::new();
+        archive.by_name("[Content_Types].xml").unwrap().read_to_string(&mut types).unwrap();
+        assert!(types.contains(r#"<Default Extension="webp" ContentType="image/webp"/>"#));
+        let mut slide = String::new();
+        archive.by_name("ppt/slides/slide1.xml").unwrap().read_to_string(&mut slide).unwrap();
+        assert!(slide.contains("svg caption"));
+        assert!(!slide.contains("image2.png"));
+    }
+
+    #[test]
+    fn canvas_svg_includes_negative_cards_and_body_while_mermaid_ids_do_not_collide() {
+        let mut doc = build_sample_transformer_notebook();
+        assert!(doc.cards.len() >= 3);
+        doc.cards[0].x = -320.0;
+        doc.cards[0].y = -140.0;
+        doc.cards[0].width = 360.0;
+        doc.cards[0].height = 240.0;
+        doc.cards[0].title = "负坐标 & <卡>".into();
+        doc.cards[0].markdown = "第一行**粗体** & <tag>\n第二行内容\n".into();
+        doc.cards[1].id = "卡片甲".into();
+        doc.cards[2].id = "卡片乙".into();
+        let svg = export_canvas_svg(&doc);
+        assert!(svg.contains(r#"viewBox="-400 -220 "#), "negative world bounds must be in the viewBox");
+        assert!(svg.contains(r#"<rect x="-400" y="-220""#));
+        assert!(svg.contains("负坐标 &amp; &lt;卡&gt;"));
+        assert!(svg.contains("第一行**粗体** &amp; &lt;tag&gt;"));
+        assert!(svg.contains("第二行内容"));
+        assert!(svg.contains(r#"<text x="20" y="59""#));
+
+        let mmd = export_canvas_mermaid(&doc);
+        let ids: std::collections::HashSet<&str> = mmd
+            .lines()
+            .filter(|line| line.starts_with("  n_") && line.contains("["))
+            .filter_map(|line| line.trim().strip_suffix(']').and_then(|s| s.split_once("[\"").map(|(id, _)| id)))
+            .collect();
+        assert_eq!(ids.len(), doc.cards.len(), "one unique Mermaid node per card: {mmd}");
+        assert!(!mmd.contains("n____["), "Chinese ids must not all collapse to n____");
     }
 }

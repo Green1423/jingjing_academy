@@ -4019,3 +4019,17 @@ audio/
 - 回归：新增`tests/mathboardSliderLivePreview.test.mts`锁全轨seek、拖动中onPreview、2D/3D render-only通道、onChange防泄漏与单次提交边界。`pnpm test` **173/173**，`tsc --noEmit`0。
 - Pad 407a2949最终APK覆盖安装PID23348。§8.3 Step5/5（3D数学画板，t初值1.28）真实`input swipe`从x=550（距当时knob约224实际px，远离±11px命中圈）拖到x=380，持续4.5秒：开始后约1.7s屏幕中`.tmp/r24-live-middrag-track.png`显示**尚未松手**、轨道已seek且draft t=**3.72**，P(t)/Q(t)已从上图原点附近移到左下方向、鲸鱼娘随P移动；约2.5s `.tmp/r24-live-middrag-later.png` t=**3.00**，P/Q继续沿轨迹移动，仍显示抓取态；松手`.tmp/r24-live-after-release.png` t=**2.08**，几何/鲸鱼保持一致。这是拖动中间帧，不是松手后才渲染的延迟截图。
 - 最终APK 56,543,506字节，SHA-256 `e38149da69393b6f11fadf02807f71782103adf621748635016c09fc60191e43`，ZIP CRC/apksigner通过，Cargo crate-type恢复rlib。仅3D图上行完成Pad直接实机；2D走相同previewSpec契约和静态回归、未另行声称Pad 2D点验；没有真实profiler/FPS与完整全树/所有设备手势证明。其余审计与Windows/Linux最终交付仍未关闭，goal active。
+
+---
+
+## 128. 审计Item32导出边界补齐 + 图上滑条慢拖长按菜单自审（2.1.0-beta.38，2026-12-21）
+
+- 审计前序已修Schema null/补丁等，但核对`kernel-export/src/lib.rs`仍有下列真实缺陷，现已修复并加Rust测试：
+  - PPTX表格：`headers=[]`时旧代码写`<a:tr h="440000"></a:tr>`然后数据行有tc，表头行0格违反DrawingML。现始终按`cols=headers.len().max(1)`循环，缺的header写空字符串，表头/数据行每行a:tc数一致；测试核对空头+一行数据的表恰2行2 tc。
+  - PPTX Markdown：旧`text.replace("**","")`把`x**2`吃成x2。现扫描`**`：空白/词边界判定可作为强调起点时配对成独立bold run（标题基础bold保留），数学幂`x**2 / y**(n+1) / 2**x`保持字面量；新测试检查bold run与公式同时保住。
+  - PPTX图片：仅`jpeg/jpg/gif/png/webp`按真实扩展嵌入，`[Content_Types].xml`加`webp image/webp`，本地文件白名单也支持webp；未知内联image(含svg+xml)返回None走文字占位，绝不写png。测试确认只有`ppt/media/image1.webp`、字节和content-type正确、SVG caption变文字占位。
+  - Canvas SVG：旧viewBox固定0..max裁掉负坐标卡，且仅title无正文。现以默认0..1200/800并扩展包含每张卡±80px（负轴为负的viewBox origin），背景rect同步origin/width/height；正文按markdown纯文本行去围栏/标题符号，按宽度折行、按高度限行，overflow末尾加…，逐行xml_escape，只读摘要不是完整Markdown渲染；测试负坐标、转义正文、第二行y=78。
+  - Canvas Mermaid：旧ID把非ASCII全部变_导致「卡片甲/乙」同ID；现ASCII alnum/_原样`n_<raw>`保持单射，任何发生重写的raw id追加原始UTF8的稳定FNV-1a 64位hex，边与节点同函数；测试所有卡片节点ID唯一且无`n____`碰撞，旧注入安全测试仍过。
+- Rust：`cargo +stable-x86_64-pc-windows-gnu test --release -p kernel-export --lib --locked` **6 passed**（新增3、旧3全过）；前端173/173、tsc0。仅OOXML/XML/字符串字节级测试，未在桌面PowerPoint/LibreOffice打开验收，不宣称全平台导出人工验收。
+- **自审实机追加发现**：在含导出修复的中间APK做小位移慢拖持久化测试（从knob x380→430，3秒），Android长按合成contextmenu触发全局「教学舞台」菜单盖住dock（`.tmp/r25-persist-mid.png`、`.tmp/r25-persist-released.png`）；数值仍实时从2.04→2.36→2.76且释放后冷重启为2.76，说明提交持久化正常但慢拖交互被菜单干扰。修法：CompactRangeSlider根节点onContextMenu preventDefault+stopPropagation；useAppContextMenuController在可编辑input放行之后、stage菜单之前对`[data-mb-graph-sliders]`兜底preventDefault+return（dock数值输入仍保留原生菜单）。回归mathboardSliderLivePreview新增静态断言。
+- 最终同号APK 56,559,890字节 SHA-256 `c1f68a4de4625dd15f8de32ec216a05de3209b354d6258b48840126461be8219`；ZIP CRC/apksigner通过，crate-type恢复rlib。覆盖安装Pad407a2949无重启PID28019；冷启自动推进到§8.3 Step6/6完结，继承上轮persist值t2.76。最终包实测慢速小位移（x433→483耗时3秒）1.4s未松手`.tmp/r25b-slowdrag-mid.png`：t2.76→3.08、拇指/P/Q/鲸鱼同步移动、无contextmenu；松手`.tmp/r25b-slowdrag-released.png`：t3.48、仍无菜单。前轮快速全轨长拖（§127）和本轮慢拖均通过；Rust导出仅主机单测，Pad未进行导出GUI流程。审计/桌面最终交付仍未全部关闭，goal active。

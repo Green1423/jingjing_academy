@@ -84,6 +84,13 @@ export const CompactRangeSlider: React.FC<CompactRangeSliderProps> = ({
       ref={rootRef}
       data-mb-slider-hit-radius={MATHBOARD_SLIDER_HIT_RADIUS}
       className={`relative ${fullTrackHit ? 'h-8' : 'h-6'} w-full touch-none select-none ${disabled || span <= 0 ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'}`}
+      onContextMenu={(event) => {
+        // A slow/small drag is still a long-press on Android; suppress the
+        // platform contextmenu before it reaches the app's global stage menu
+        // and covers the slider mid-gesture. Right-click elsewhere is unchanged.
+        event.preventDefault();
+        event.stopPropagation();
+      }}
       onPointerDown={(event) => {
         if (disabled || span <= 0 || (event.pointerType === 'mouse' && event.button !== 0)) return;
         const metrics = trackMetrics();
