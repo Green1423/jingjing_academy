@@ -16,3 +16,19 @@ test('App shell subscribes to derived stage visibility instead of the streaming 
   assert.doesNotMatch(body, /\bdoc\./);
   assert.match(body, /\{stageActive && <TelemetryBar \/>\}/);
 });
+
+test('StepAutoController subscribes to derived stage/completion fields and stream-stable doc counters, not doc', () => {
+  const source = fs.readFileSync(new URL('../src/components/StepAutoController.tsx', import.meta.url), 'utf8');
+  const start = source.indexOf('useShallow((s) => {');
+  const end = source.indexOf('const lastHandledKeyRef', start);
+  assert.ok(start > 0 && end > start);
+  const selector = source.slice(start, end);
+  assert.doesNotMatch(selector, /\bdoc:\s*s\.doc\b/);
+  assert.match(selector, /activeSessionIsBranch:\s*isStepBranchSession\(activeSession\)/);
+  assert.match(selector, /isCompletedNow:\s*isStepCompletedNow\(s\.doc, s\.activeStepIndex, s\.lessonCompleted\)/);
+  assert.match(selector, /slideAutoAdvanceAllowed:\s*activeStage !== 'slide'\s*\|\| \(slideReadiness\(s\.doc\)\.ready && s\.doc\.steps\.length > 0\)/);
+  assert.match(selector, /docId:\s*s\.doc\.id,\s*docRevision:\s*s\.doc\.revision,\s*docStepsLength:\s*s\.doc\.steps\.length/);
+  assert.match(source, /\}, \[docId, activeSessionId, viewMode\]\);/);
+  assert.match(source, /live\.doc\.id !== docId/);
+  assert.match(source, /useShallow\(\(s\) => \{[\s\S]*?setAutoAdvanceCountdownSec:\s*s\.setAutoAdvanceCountdownSec,\s*\};\s*\}\)/);
+});

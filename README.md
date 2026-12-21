@@ -17,6 +17,7 @@ AI 深度融合学习软件：Tauri v2 + React 19 + TypeScript + 纯 Rust Kernel
 - 验证：kernel-tools release测试`visual_inspect_gate_roundtrip_and_timeout`加入稍后cancel场景并通过；kernel-runtime release check通过。前端新增静态接线断言，158/158通过。本版按要求先只修审计，尚未打APK或重打任何平台；已装beta.36不含本条visual取消改动。
 - **内嵌Python等待**：`run_embedded_python`两个目标实现均接收`Option<&CancellationToken>`，`run_python`与Android shell内联/脚本入口传turn令牌。入口已取消不发job；Android取消后reset worker停止再排新job，但RustPython线程本身仍可能运行到脚本结束（有界worker数仍生效）；桌面回退取消时drop等待future并kill/wait直接子进程（取消实测只在宿主Python单测，不在桌面GUI）。
 - **TTS读稿等待超时**：Rust `convert_narration_for_tts`原先把新建CancellationToken交给provider后不设等待上限；现用60秒`TTS_SCRIPT_CONVERSION_TIMEOUT`包住首流等待和collect_read_script，超时返回中文提示并丢弃stream/HTTP future。前端stopSpeaking仍只让Promise失效，没有把取消令牌传给该独立Tauri命令；因此这里是超时保护而非用户点停止即刻中止请求，不能将此子项说成完全关闭。
+- **StepAutoController订阅裁剪**：同一轮把该headless控制器的`doc:s.doc`订阅换成派生`activeSessionIsBranch`、`activeStage`、`isCompletedNow`、`slideAutoAdvanceAllowed`及`docId/docRevision/docStepsLength`；流式替换doc但步骤数/revision相关条件不变时不因整doc引用重渲染。异步effect仍通过`getState()`读实时文档，未改自动推进/预取语义；选择器每次set仍会计算派生值，未做性能基准。
 - **App外壳订阅裁剪**：`App.tsx`不再把整个`doc`放进useShallow选择器，改为在selector里派生`stageActive`布尔量，仅用于底栏遥测挂载判断；流式替换doc但activeStage/支线关系未变时外壳不重渲染。UnifiedComposer与StepAutoController等仍可能因doc变化重渲染，尚未做真实帧计数或整树收口。
 - **历史视觉自检图片裁剪**：compaction在Pass1之前调用`prune_older_visual_inspect_images`，保留最新一条visual-inspect截图供当前自检，旧visual-inspect的Image块改为文字占位，原文字诊断和用户上传图片不受影响；历史再次压缩幂等。仅压缩时清理，未改实时消息写入/内存上限，也未承诺全部视觉历史体积问题关闭。
 - 实测范围：仅Pad真机；不再尝试Windows/Linux桌面运行或为桌面补装测试工具。Python内嵌任务终止、三路并发合并/compaction、流式全树、3D每帧成本等仍未关闭，goal active。

@@ -56,15 +56,42 @@ export const StepAutoController: React.FC = () => {
     isTtsSpeaking,
     lastSpeechCompletion,
     lessonNarrationPending,
-    doc,
+    activeSessionIsBranch,
+    activeStage,
+    isCompletedNow,
+    slideAutoAdvanceAllowed,
+    docId,
+    docRevision,
+    docStepsLength,
     speakNarration,
     setAutoAdvanceCountdownSec, } = useAcademyStore(
-    useShallow((s) => ({ viewMode: s.viewMode, activeSessionId: s.activeSessionId, stepMode: s.stepMode, isRunning: s.isRunning, isThinking: s.isThinking, activeStepIndex: s.activeStepIndex, focusBubble: s.focusBubble, handoverActive: s.handoverActive, lessonCompleted: s.lessonCompleted, pendingQuestion: s.pendingQuestion, pendingApproval: s.pendingApproval, prefetchHold: s.prefetchHold, focusBeats: s.focusBeats, speechConfig: s.speechConfig, autoAdvanceStep: s.autoAdvanceStep, autoCompleteSteps: s.autoCompleteSteps, isTtsSpeaking: s.isTtsSpeaking, lastSpeechCompletion: s.lastSpeechCompletion, lessonNarrationPending: s.lessonNarrationPending, doc: s.doc, speakNarration: s.speakNarration, setAutoAdvanceCountdownSec: s.setAutoAdvanceCountdownSec })),
+    useShallow((s) => {
+      // Streaming replaces s.doc on every delta. Return only values this
+      // controller actually reads, so unchanged stage/completion state does
+      // not rerender the always-mounted controller for each token.
+      const activeSession = s.viewMode === 'session'
+        ? (s.doc.sessions ?? []).find((session) => session.id === s.activeSessionId) ?? null
+        : null;
+      const activeStage = activeSession?.activeStage ?? 'none';
+      return {
+        viewMode: s.viewMode, activeSessionId: s.activeSessionId, stepMode: s.stepMode,
+        isRunning: s.isRunning, isThinking: s.isThinking, activeStepIndex: s.activeStepIndex,
+        focusBubble: s.focusBubble, handoverActive: s.handoverActive, lessonCompleted: s.lessonCompleted,
+        pendingQuestion: s.pendingQuestion, pendingApproval: s.pendingApproval,
+        prefetchHold: s.prefetchHold, focusBeats: s.focusBeats, speechConfig: s.speechConfig,
+        autoAdvanceStep: s.autoAdvanceStep, autoCompleteSteps: s.autoCompleteSteps,
+        isTtsSpeaking: s.isTtsSpeaking, lastSpeechCompletion: s.lastSpeechCompletion,
+        lessonNarrationPending: s.lessonNarrationPending,
+        activeSessionIsBranch: isStepBranchSession(activeSession),
+        activeStage,
+        isCompletedNow: isStepCompletedNow(s.doc, s.activeStepIndex, s.lessonCompleted),
+        slideAutoAdvanceAllowed: activeStage !== 'slide'
+          || (slideReadiness(s.doc).ready && s.doc.steps.length > 0),
+        docId: s.doc.id, docRevision: s.doc.revision, docStepsLength: s.doc.steps.length,
+        speakNarration: s.speakNarration, setAutoAdvanceCountdownSec: s.setAutoAdvanceCountdownSec,
+      };
+    }),
   );
-  const activeSessionIsBranch = isStepBranchSession(
-    (doc.sessions ?? []).find((session) => session.id === activeSessionId),
-  );
-
   const lastHandledKeyRef = useRef<string>('');
   const wasAutoReadEnabledRef = useRef<boolean>(Boolean(speechConfig.autoReadStepBubble));
   const prefetchKeyRef = useRef<string>('');
@@ -118,17 +145,8 @@ export const StepAutoController: React.FC = () => {
     return () => {
       useAcademyStore.setState({ stepCandidate: null });
     };
-  }, [doc.id, activeSessionId, viewMode]);
+  }, [docId, activeSessionId, viewMode]);
 
-  const activeSession =
-    viewMode === 'session'
-      ? (doc.sessions ?? []).find((session) => session.id === activeSessionId) ?? null
-      : null;
-  const activeStage = activeSession?.activeStage ?? 'none';
-  const isCompletedNow = isStepCompletedNow(doc, activeStepIndex, lessonCompleted);
-  const slideInfo = slideReadiness(doc);
-  const slideAutoAdvanceAllowed =
-    activeStage !== 'slide' || (slideInfo.ready && doc.steps.length > 0);
   const narrationBeats =
     focusBeats.length > 0
       ? focusBeats
@@ -499,7 +517,7 @@ export const StepAutoController: React.FC = () => {
     isRunning,
     isThinking,
     activeStepIndex,
-    doc.steps.length,
+    docStepsLength,
     activeSessionIsBranch,
   ]);
 
@@ -526,7 +544,7 @@ export const StepAutoController: React.FC = () => {
     if (!activeSessionId || !isGraphStepStage(activeStage)) return;
     const live = useAcademyStore.getState();
     if (
-      live.doc.id !== doc.id ||
+      live.doc.id !== docId ||
       live.activeSessionId !== activeSessionId ||
       live.isRunning ||
       live.isThinking ||
@@ -589,9 +607,9 @@ export const StepAutoController: React.FC = () => {
     pendingApproval,
     activeStage,
     activeSessionId,
-    doc.id,
-    doc.revision,
-    doc.steps.length,
+    docId,
+    docRevision,
+    docStepsLength,
     activeStepIndex,
     lessonCompleted,
   ]);
