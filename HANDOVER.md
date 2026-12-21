@@ -4257,3 +4257,14 @@ audio/
 - 验证新增`tests/markdownNotePreviewFixes.test.mts`4项：currency与真实inline/display/backslash公式；转义dollar、未闭合opener与matched/unmatched backtick、后文真公式仍可解析；plain MarkdownIt tokens验证ATX/setext/quote/list/fence/格式化标题outlines及ids；静态接线helper。`pnpm exec tsc --noEmit`0，`pnpm test` **194/194**。
 - Windows dev+CUA实际（windowId20124856，Vite HMR后）打开dev笔记PUA-Markdown-Regression，写入fixture：# Preview Top、Setext Title + ======、> ## Quoted heading、- item/  ### Nested heading、`价格是 $10 到 $20，代码 `code $b`。未闭合 $a 与 `code $b`，后面真公式 $E=mc^2$。`、Escaped \\$5 and \\(a+b\\) is math.、#### **Formatted** `heading`。等待3.5s截图/无障碍树：预览字面$10到$20不含KaTeX、两个code $b为代码样式、未闭合$a保留字面、E=mc²渲染为KaTeX、\$5显示为$5、(a+b)为数学；大纲5项Preview Top/Setext Title/Quoted heading/Nested heading/Formatted heading对应预览Text automationId md-note-h-0..4一致。证据`.tmp/r49-note-preview-currency-headings-actual.webp`。仅改dev数据。
 - 剩余：未修编辑期未闭合diagram/mathboard围栏的报错卡片闪烁、markdownFences引用围栏占位续行、MathMarkdown流式内部全量innerHTML；本轮无Pad/真实麦克风/Linux或重打包（旧e013包不含）。goal active。
+
+---
+
+## 152. AUDIT_2_1_0_BETA38.md Item13（部分）：MarkdownNotePreview编辑期未闭合图表围栏先显示非hydrating状态
+
+- 原预览直接用MarkdownIt渲染；用户输入```chart / ```mermaid / ```mathboard尚未闭合时，fence rule已产生diagram占位并马上hydration，半截JSON/SVG源触发图表渲染失败，每敲字反复闪错误卡。
+- `src/utils/markdownFences.ts`：FenceBlock新增必填startLine（0基开围栏行）；transformFencedBlocks保存fence.startLine并传给closed/unclosed回调；新增导出`findUnclosedFence(markdown)`只探测到达EOF的未闭合围栏（复用同一状态机，返回startLine/info/body/closed=false的拷贝；正常闭合末尾返回null）。
+- `MarkdownNotePreview.tsx` useMemo：先findUnclosedFence(source)；仅当info命中diagramKindForFence（mermaid/flowchart/chart/echarts）或isMathBoardFence时才启用pending逻辑。规范化换行后按startLine切出**完整前缀**交md.render（已有标题/文字/前面已闭合图仍照常），结果追加pendingFenceHtml(label)（纯status div，无data-jj-diagram/source/state，不触发hydration），未闭合尾部作为编辑中的半成品不显示源码/错误；其他未闭合普通代码围栏仍走原MarkdownIt代码块；有效闭合图表仍走原hydration路径。
+- 回归：`tests/markdownFences.test.mts`新增2项，先闭合mermaid(startLine2)再尾随未闭合echarts(startLine7)证明只报最后一个，人和闭合末尾null；pendingFenceHtml仅role=status/正在生成图表，无hydrate属性。`tests/markdownNotePreviewFixes.test.mts`新增1项静态接线。`pnpm exec tsc --noEmit`0，`pnpm test` **197/197**。
+- 真实Windows dev+CUA（windowId20124856，Vite HMR）：在PUA-Markdown-Regression编辑源码写入`# 流式围栏编辑`、`已完成文字 **保留**`、未闭合```echarts和半截`{"type":"bar","series":[{"type":"bar","data":[1,2]}`。等待2s截图/无障碍树：标题与加粗前缀保留，仅显示status「正在生成图表…」，无“图表渲染失败”；再改成有效完整JSON加闭合```后等待4s，预览实际出现ECharts柱状图（1、2两柱、坐标轴），pending消失。证据`.tmp/r50-note-pending-chart-actual.webp`、`.tmp/r50-note-valid-chart-actual.webp`。仅修改.tmp dev数据。
+- 未修：transformFencedBlocks对引用块占位插入多行产生空blockquote/4空格列表围栏、MathMarkdown段落内部流式全量innerHTML重建、真实Pad/麦克风/Linux与重打包；goal active。

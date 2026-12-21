@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef } from 'react';
 import MarkdownIt from 'markdown-it';
 import { renderKatex } from '@/components/MathMarkdown';
 import { diagramKindForFence, diagramPlaceholderHtml } from '@/utils/diagram/kinds';
+import { findUnclosedFence, pendingFenceHtml } from '@/utils/markdownFences';
 import { parseNoteMathAt } from '@/utils/noteMath';
 import { outlineFromMarkdownTokens, type MarkdownOutlineItem } from '@/utils/noteOutline';
 import {
@@ -162,7 +163,21 @@ export const MarkdownNotePreview: React.FC<{ content: string; className?: string
   const html = useMemo(() => {
     const md = getMarkdownRenderer();
     renderedHeadingIndex = 0;
-    return enhanceTaskLists(md.render(content ?? ''));
+    const source = content ?? '';
+    const pending = findUnclosedFence(source);
+    if (pending) {
+      const kind = diagramKindForFence(pending.info);
+      const mathBoard = isMathBoardFence(pending.info);
+      if (kind || mathBoard) {
+        // While the user is still typing a diagram fence, keep the completed
+        // prefix intact and show a status card instead of mounting a viewer
+        // against incomplete source (which would flash a render-error card).
+        const prefix = source.replace(/\r\n?/g, '\n').split('\n').slice(0, pending.startLine).join('\n');
+        const label = kind === 'flowchart' ? '流程图' : kind === 'chart' ? '图表' : '数学画板';
+        return enhanceTaskLists(md.render(prefix)) + pendingFenceHtml(label);
+      }
+    }
+    return enhanceTaskLists(md.render(source));
   }, [content]);
   const previewRef = useRef<HTMLDivElement>(null);
   useEffect(() => {

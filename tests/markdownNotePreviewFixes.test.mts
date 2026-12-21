@@ -70,3 +70,11 @@ test('MarkdownNotePreview uses the shared parsed tokens and safe math scanner', 
   assert.doesNotMatch(source, /transformFencedBlocks/);
   assert.match(source, /const math = parseNoteMathAt\(src, start\);/);
 });
+
+test('MarkdownNotePreview renders only the completed prefix plus a non-hydrating status for an unclosed diagram fence', () => {
+  const source = fs.readFileSync(new URL('../src/components/MarkdownNotePreview.tsx', import.meta.url), 'utf8');
+  assert.match(source, /const pending = findUnclosedFence\(source\);/);
+  assert.match(source, /if \(kind \|\| mathBoard\)/);
+  assert.match(source, /slice\(0, pending\.startLine\)\.join\('\\n'\)/);
+  assert.match(source, /md\.render\(prefix\)\) \+ pendingFenceHtml\(label\)/);
+});

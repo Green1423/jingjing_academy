@@ -5,6 +5,8 @@ import {
   MAX_FENCE_SOURCE_BYTES,
   fenceSourceBytes,
   fenceQuotaOverflowHtml,
+  findUnclosedFence,
+  pendingFenceHtml,
   safeEncodeFenceSource,
   transformFencedBlocks,
 } from '../src/utils/markdownFences.ts';
@@ -70,6 +72,40 @@ test('unclosed streaming fences stay a single block without closing on body mark
   assert.equal(blocks[0].closed, false);
   assert.equal(blocks[0].info, 'echarts');
   assert.ok(blocks[0].body.includes('still-json'));
+});
+
+test('findUnclosedFence reports the unresolved tail opening line without confusing closed fences', () => {
+  const source = [
+    '# Heading',
+    '',
+    '```mermaid',
+    'flowchart TD',
+    'A --> B',
+    '```',
+    '',
+    '```echarts',
+    '{"series":[1,',
+  ].join('\n');
+  let closedStartLine = -1;
+  transformFencedBlocks(source, (block) => {
+    if (block.closed) closedStartLine = block.startLine;
+    return '';
+  });
+  assert.equal(closedStartLine, 2);
+  const pending = findUnclosedFence(source);
+  assert.ok(pending);
+  assert.equal(pending.closed, false);
+  assert.equal(pending.startLine, 7);
+  assert.equal(pending.info, 'echarts');
+  assert.equal(pending.body, '{"series":[1,');
+  assert.equal(findUnclosedFence('```mermaid\nflowchart TD\nA-->B\n```'), null);
+});
+
+test('pending fence status is non-hydrating and does not expose partial diagram source', () => {
+  const html = pendingFenceHtml('图表');
+  assert.match(html, /role="status"/);
+  assert.match(html, /正在生成图表/);
+  assert.doesNotMatch(html, /data-jj-diagram|data-jj-source|data-jj-state/);
 });
 
 test('UTF-8 fence accounting matches TextEncoder without allocating and quoted fences round-trip', () => {

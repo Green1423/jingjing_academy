@@ -52,6 +52,8 @@ export interface FenceBlock {
   info: string;
   body: string;
   closed: boolean;
+  /** Zero-based source line of the opening fence (for incremental note previews). */
+  startLine: number;
 }
 
 const FENCE_OPEN = /^((?: {0,3}> ?)*)( {0,3})(`{3,}|~{3,})(.*)$/;
@@ -71,11 +73,14 @@ export function transformFencedBlocks(
     length: number;
     info: string;
     body: string[];
+    startLine: number;
     quote: string;
     closing: RegExp;
   } | null = null;
   const out: string[] = [];
-  for (const line of normalized.split('\n')) {
+  const lines = normalized.split('\n');
+  for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
+    const line = lines[lineIndex];
     if (!fence) {
       const match = line.match(FENCE_OPEN);
       if (match && !(match[3][0] === '`' && match[4].includes('`'))) {
@@ -86,6 +91,7 @@ export function transformFencedBlocks(
           length,
           info: match[4].trim(),
           body: [],
+          startLine: lineIndex,
           quote: match[1],
           closing: new RegExp(`^ {0,3}${char === '`' ? '`' : '~'}{${length},}\\s*$`),
         };
@@ -97,7 +103,12 @@ export function transformFencedBlocks(
     const quote = fence.quote;
     const bodyLine = quote && line.startsWith(quote) ? line.slice(quote.length) : line;
     if (fence.closing.test(bodyLine)) {
-      const rendered = renderBlock({ info: fence.info, body: fence.body.join('\n'), closed: true });
+      const rendered = renderBlock({
+        info: fence.info,
+        body: fence.body.join('\n'),
+        closed: true,
+        startLine: fence.startLine,
+      });
       out.push(quote ? rendered.split('\n').map((part) => `${quote}${part}`).join('\n') : rendered);
       fence = null;
     } else {
@@ -105,10 +116,25 @@ export function transformFencedBlocks(
     }
   }
   if (fence) {
-    const rendered = renderBlock({ info: fence.info, body: fence.body.join('\n'), closed: false });
+    const rendered = renderBlock({
+      info: fence.info,
+      body: fence.body.join('\n'),
+      closed: false,
+      startLine: fence.startLine,
+    });
     out.push(fence.quote ? rendered.split('\n').map((part) => `${fence!.quote}${part}`).join('\n') : rendered);
   }
   return out.join('\n');
+}
+
+/** The one fence that reaches EOF unresolved, if any. */
+export function findUnclosedFence(markdown: string): FenceBlock | null {
+  let pending: FenceBlock | null = null;
+  transformFencedBlocks(markdown, (block) => {
+    if (!block.closed) pending = { ...block };
+    return '';
+  });
+  return pending;
 }
 
 export function pendingFenceHtml(label: string): string {
