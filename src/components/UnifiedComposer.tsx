@@ -153,7 +153,6 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
   );
 
   const [recording, setRecording] = useState(false);
-  const [recordingEngine, setRecordingEngine] = useState<'AudioWorklet' | 'ScriptProcessor' | null>(null);
   const [transcribing, setTranscribing] = useState(false);
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const [attaching, setAttaching] = useState(false);
@@ -304,7 +303,6 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
   const handleToggleMic = async () => {
     if (recording) {
       setRecording(false);
-      setRecordingEngine(null);
       const handle = recorderRef.current;
       recorderRef.current = null;
       if (!handle) return;
@@ -330,7 +328,6 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
         return;
       }
       recorderRef.current = handle;
-      setRecordingEngine(handle.engine);
       setRecording(true);
     } catch (e) {
       showToast(`无法打开麦克风：${String(e)}`);
@@ -506,7 +503,7 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
           rows={rows}
           placeholder={
             recording
-              ? `正在聆听语音... [${recordingEngine ?? '...'}]`
+              ? '正在聆听语音...'
               : attachments.length > 0
                 ? '补充你的问题或整理要求（直接发送将自动分析上方附件）...'
                 : placeholder

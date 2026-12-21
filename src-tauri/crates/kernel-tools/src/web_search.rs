@@ -234,10 +234,19 @@ async fn validate_fetch_target(raw: &str) -> Result<ValidatedFetchTarget, ToolEr
             "不允许在 URL 中携带用户名/密码".into(),
         ));
     }
-    let host = parsed
-        .host_str()
-        .ok_or_else(|| ToolError::InvalidArgs("URL 缺少主机名".into()))?;
-    let host_lower = host.trim_end_matches('.').to_ascii_lowercase();
+    let (host_lower, literal_ip) = match parsed.host() {
+        Some(url::Host::Domain(domain)) => (
+            domain.trim_end_matches('.').to_ascii_lowercase(),
+            None,
+        ),
+        // `Url::host_str()` keeps IPv6 brackets, so parsing it as IpAddr always
+        // failed and lookup_host rejected every legal numeric IPv6 URL. Match
+        // the typed URL host instead and keep its canonical unbracketed form
+        // for the pinned DNS override.
+        Some(url::Host::Ipv4(ip)) => (ip.to_string(), Some(IpAddr::V4(ip))),
+        Some(url::Host::Ipv6(ip)) => (ip.to_string(), Some(IpAddr::V6(ip))),
+        None => return Err(ToolError::InvalidArgs("URL 缺少主机名".into())),
+    };
     if host_lower == "localhost"
         || host_lower.ends_with(".localhost")
         || host_lower.ends_with(".local")
@@ -248,7 +257,7 @@ async fn validate_fetch_target(raw: &str) -> Result<ValidatedFetchTarget, ToolEr
         ));
     }
     let port = parsed.port_or_known_default().unwrap_or(if parsed.scheme() == "https" { 443 } else { 80 });
-    if let Ok(ip) = host_lower.parse::<IpAddr>() {
+    if let Some(ip) = literal_ip {
         if is_blocked_fetch_ip(ip) {
             return Err(ToolError::ExecutionFailed(
                 "BLOCKED_URL: 拒绝抓取本机或内网地址。".into(),
@@ -257,7 +266,7 @@ async fn validate_fetch_target(raw: &str) -> Result<ValidatedFetchTarget, ToolEr
         return Ok(ValidatedFetchTarget { url: parsed, host: host_lower, addresses: vec![SocketAddr::new(ip, port)] });
     }
 
-    let addrs: Vec<SocketAddr> = tokio::net::lookup_host((host, port)).await
+    let addrs: Vec<SocketAddr> = tokio::net::lookup_host((host_lower.as_str(), port)).await
         .map_err(|_| ToolError::ExecutionFailed("BLOCKED_URL: 域名解析失败，已拒绝抓取。".into()))?
         .collect();
     if addrs.is_empty() {
@@ -801,6 +810,14 @@ mod tests {
         assert!(validate_fetch_url("http://192.168.1.1/").await.is_err());
         assert!(validate_fetch_url("http://169.254.169.254/latest/meta-data/").await.is_err());
         assert!(validate_fetch_url("https://example.com/article").await.is_ok());
+        assert!(validate_fetch_url("http://[::1]/").await.is_err());
+        assert!(validate_fetch_url("http://[fe80::1]/").await.is_err());
+        assert!(validate_fetch_url("http://[fd00::1234]/").await.is_err());
+        let public_v6 = validate_fetch_target("https://[2606:4700:4700::1111]:443/article")
+            .await
+            .expect("a legal public IPv6 literal must pass without DNS lookup");
+        assert_eq!(public_v6.host, "2606:4700:4700::1111");
+        assert_eq!(public_v6.addresses, vec![SocketAddr::new("2606:4700:4700::1111".parse::<IpAddr>().unwrap(), 443)]);
     }
 
     #[test]

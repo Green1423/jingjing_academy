@@ -4128,3 +4128,14 @@ audio/
 - 回归`pptx_text_tests::pptx_generic_extraction_uses_slide_number_order_and_includes_speaker_notes`：实际创建ZIP依次写slide2、notes2、slide1、notes1；核验extract_pptx_sections索引[1,2]且notes匹配；通用输出精确等于ordered slide1→notes→slide2→notes。`cargo test --release -p kernel-vault --lib --locked` **20 passed**。
 - 限制：按slideN数值不是presentation.xml关系顺序；不解析layout/master继承文字、备注占位编号过滤、SmartArt/图表标签、图片OCR；不算关闭整个Office提取。
 - 最终APK 56,577,010字节 SHA-256 `e01306a0a6ca4941dfead1a11f21957e76bd7e6b5827f1273cb16a304971b878`；CRC None/apksigner SIGN=0，crate-type rlib。Pad仍未ADB连接，安全脚本跳过install，无新包实机证据/PID。
+
+---
+
+## 139. AUDIT_2_1_0_BETA38.md 首轮修复：录音 UX/AudioContext、IPv6 fetch、Skill 边界（开发中，未重打包）
+
+- 用户提供新审阅文件 AUDIT_2_1_0_BETA38.md（未跟踪，不改不提交）并指示：bug 没修好前先别 build，用 dev 在 Windows 操作调试。本轮先修三组高优先新回归，仅源码/测试/Windows dev，未完成 APK 重打或 manifest 更新。
+- 录音：UnifiedComposer 删除 recordingEngine 状态与占位符里的 [] 调试标签，录音时仅显示「正在聆听语音...」；audio.ts 仍保留 console.info engine 诊断供验收。startWavRecording 建立 AudioContext 后若 state=suspended：Promise.race([audioCtx.resume(), 900ms超时])，finally 清 timer，resume 后仍 suspended 则 throw「音频输入尚未就绪，请再次点击麦克风重试」；此 throw 被原 graph 构造 catch 捕获并 disconnect/source.stop/tracks.stop/close context。已运行功能 mock 改 state='suspended'/resume 计数核对调用 1 次，并加静态回归确保 debug 标签不回来。未在 Windows 取得真实麦克风采样，不声称 resume 硬件实测。
+- IPv6 fetch：validate_fetch_target 以 parsed.host() 的 Domain/IPv4/IPv6 三分支得 canonical host（IP 无括号）和 literal_ip，literal 直接 SocketAddr，不再拿 host_str() 的方括号解析失败。kernel-tools Cargo/Lock 仅增加已有 url 直接依赖；定向测试补 [::1]/fe80/fd00 拒、公网 2606:4700:4700::1111 成功且 addresses 正确；全量 kernel-tools 91 passed。未发真实 IPv6 HTTP 请求。
+- Skill：新增 skill_candidate_without_symlinks 逐组件 symlink_metadata 拒绝任意 symlink，load 在 canonicalize 前验证并读取 candidate，frontmatter alias fallback 改读 meta.file_path 本身不先 canonicalize；render_catalog_delta 对 name/description 做 XML 转义防止关闭 container/system-reminder。新增实际临时 skill 描述含恶意闭合标签与 &<> 的 catalog 回归，kernel-skills 12 passed。未在 Windows 构造 symlink 特权文件实测绕过，仅代码路径审查+编译/其他测试。
+- Windows dev：pnpm tauri dev 首次退出 101，ring build 脚本提示系统 Temp Permission denied；将 TEMP/TMP 设 D:\projects\jingjing_academy\.tmp 后 debug 构建 1m01s 成功，target\debug\jingjing-academy.exe PID15492 标题鲸鲸大学堂，数据 .tmp/dev-data 独立。通过 CUA 在后台跳过首次引导观察新建笔记本界面（未触碰生产 Pad 数据）。尝试定位语音按钮，但 Invoke 只聚焦未进入录音，随后 Enter 打开设置，Escape 关闭未改设置；真实录音流程仍未在 Windows 验证。
+- 未完成新审计其余项：web审批失真/取消、permissions误报绕过、embedded Python进程污染、IPC ID/secret、ZIP重名、persist并发覆盖、Concierge、全局focus、预取回放状态、MathMarkdown DOM/占位符、motion/无障碍等仍存在/未逐项复测。旧 APK 仍旧，goal active。未构建新 APK，release hash 仍 e013...。

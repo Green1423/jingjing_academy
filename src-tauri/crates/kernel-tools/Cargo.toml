@@ -12,6 +12,7 @@ kernel-net.workspace = true
 kernel-skills.workspace = true
 kernel-vault.workspace = true
 reqwest.workspace = true
+url.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

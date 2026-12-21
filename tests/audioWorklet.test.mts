@@ -84,6 +84,7 @@ test('WAV recording stop drains an in-flight batch and flushed tail before closi
   let trackStops = 0;
   let sourceDisconnects = 0;
   let contextCloses = 0;
+  let contextResumes = 0;
 
   class MockPort {
     static acknowledge = true;
@@ -112,7 +113,12 @@ test('WAV recording stop drains an in-flight batch and flushed tail before closi
   class MockAudioContext {
     sampleRate = 16000;
     destination = {};
+    state: string = 'suspended';
     audioWorklet = { addModule: async (_url: string) => undefined };
+    async resume() {
+      contextResumes += 1;
+      this.state = 'running';
+    }
     createMediaStreamSource() {
       return { connect() {}, disconnect() { sourceDisconnects += 1; } };
     }
@@ -134,6 +140,7 @@ test('WAV recording stop drains an in-flight batch and flushed tail before closi
 
     const handle = await startWavRecording();
     assert.equal(handle.engine, 'AudioWorklet');
+    assert.equal(contextResumes, 1, 'a suspended AudioContext must be resumed before capture');
     assert.ok(createdNode);
     const node = createdNode as MockAudioWorkletNode;
     // One complete batch was already delivered before the user pressed stop.
@@ -192,4 +199,14 @@ test('WAV recording stop drains an in-flight batch and flushed tail before closi
       else delete (globalThis as Record<string, unknown>)[name];
     }
   }
+});
+
+test('recording indicator hides engine diagnostics and resumes a suspended capture context before sampling', () => {
+  const composer = fs.readFileSync(new URL('../src/components/UnifiedComposer.tsx', import.meta.url), 'utf8');
+  assert.match(composer, /\? '正在聆听语音\.\.\.'/);
+  assert.doesNotMatch(composer, /正在聆听语音\.\.\. \[\$\{recordingEngine/);
+  const audio = fs.readFileSync(new URL('../src/utils/audio.ts', import.meta.url), 'utf8');
+  assert.match(audio, /if \(audioCtx\.state === 'suspended'\) \{[\s\S]{0,700}?await Promise\.race\(\[\s+audioCtx\.resume\(\)/);
+  assert.match(audio, /if \(audioCtx\.state === 'suspended'\) \{\s+throw new Error\('音频输入尚未就绪，请再次点击麦克风重试'\);/);
+  assert.match(audio, /console\.info\(`\[audio\] WAV capture engine:/);
 });

@@ -22,6 +22,28 @@ export async function startWavRecording(): Promise<WavRecorderHandle> {
   let workletNode: AudioWorkletNode | null = null;
   try {
     audioCtx = new AudioContext();
+    if (audioCtx.state === 'suspended') {
+      // Mobile WebViews can create an AudioContext in suspended state after
+      // the async getUserMedia gap. Without resuming, the capture graph is
+      // connected but emits zero samples and is misreported as "too short".
+      let resumeTimer: ReturnType<typeof setTimeout> | null = null;
+      try {
+        await Promise.race([
+          audioCtx.resume(),
+          new Promise<never>((_, reject) => {
+            resumeTimer = setTimeout(
+              () => reject(new Error('音频输入尚未就绪，请再次点击麦克风重试')),
+              900,
+            );
+          }),
+        ]);
+      } finally {
+        if (resumeTimer !== null) clearTimeout(resumeTimer);
+      }
+      if (audioCtx.state === 'suspended') {
+        throw new Error('音频输入尚未就绪，请再次点击麦克风重试');
+      }
+    }
     source = audioCtx.createMediaStreamSource(stream);
     // Prefer an AudioWorklet capture processor; the deprecated main-thread
     // ScriptProcessor remains a fallback for old/unsupported WebViews.
