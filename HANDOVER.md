@@ -4485,3 +4485,15 @@ audio/
 - tests/appShellStreamingSubscription.test.mts第三项锁定4个文件无整doc selector、字段依赖及关键调用。`pnpm exec tsc --noEmit`0；`pnpm test` **223/223**。
 - Windows dev同一后台job仍活着，Vite HMR实际更新四组件并page reload。CUA读取Update后的窗口：应用回到Hub，Concierge卡“学习管家”和笔记本/既有PUA-Markdown-Regression入口正常、无ErrorOverlay。CUA只确认能加载，未实际创建/进入教学支线或MathBoard非空场景，未做帧率/profiler量化。
 - 边界：仍有CanvasWorkspace、ExamBankView、ExamStageView、FlashcardStageView、MindmapView、NotebookHubView、NoteEditorView、SlideEditorView、StageActionControls等整doc selector，不能宣称所有性能项清零；未重打包。
+
+---
+
+## 174. AUDIT_2_1_0_BETA38.md 性能Item1（第三批）：SlideEditorView/MindmapView/NoteEditorView/StageActionControls窄订阅
+
+- SlideEditorView：selector doc:s.doc→slideDeck:s.doc.slideDeck, steps:s.doc.steps, pinTags:s.doc.pinTags（其余editor flags不变）。frames=slideDeck.frames；readiness useMemo slideReadiness({slideDeck,steps})且依赖[slideDeck,steps]；导出安全名及4处 deckTitle 改slideDeck.title，Pin tags传pinTags??[]。仍对slideDeck.identity变化触发；普通文本流不动文档这些切片时不重渲。
+- MindmapView：selector改mindmap,pinTags,paperTheme,paperPattern；useMindmapEditing(mindmap.root)/useMindmapShortcuts/{useMindmapGraph root:mindmap.root,pinTags}/截图captureMindmapRegionPng主题/背景paper与pattern类/rootId全部用切片，删除doc:s.doc。仍不重算必要图数据。
+- NoteEditorView：selector改sessions,sourceNotes,activeNoteId；session查找用sessions，notes=sourceNotes??[]，activeNote按activeNoteId，mainlineHasThreeTierBranches({sessions},activeSessionId)。本地draft/保存/编辑器逻辑不变。
+- StageActionControls：selector仅docTitle:s.doc.title，safeName用docTitle.replace；导出相关其它状态原样。
+- tests/appShellStreamingSubscription.test.mts第四项锁定以上无整doc selector/关键调用；`pnpm tsc --noEmit`0；`pnpm test` **224/224**。
+- Windows dev存活并HMR更新；真实CUA从Hub invoke PUA-Markdown-Regression，最新dev实际显示Markdown源码编辑器（列表缩进围栏+Mermaid源码）、大纲、已自动保存，无ErrorOverlay/运行错误。未在本次CUA对Slide/Mindmap/导出控件做真实操作，未profiler测。
+- 剩余：CanvasWorkspace、ExamBankView、ExamStageView、FlashcardStageView、NotebookHubView等仍整doc selector；未重打包。

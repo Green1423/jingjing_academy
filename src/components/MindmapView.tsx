@@ -15,7 +15,10 @@ import { useMindmapShortcuts } from './mindmap/useMindmapShortcuts';
 import type { MindmapLayoutDir } from './mindmap/types';
 
 const MindmapInner: React.FC = () => {
-  const { doc,
+  const { mindmap,
+    pinTags,
+    paperTheme,
+    paperPattern,
     stepMode,
     isRunning,
     handoverActive,
@@ -33,7 +36,7 @@ const MindmapInner: React.FC = () => {
     deletePinTag,
     speakText,
     setChatDrawerOpen, } = useAcademyStore(
-    useShallow((s) => ({ doc: s.doc, stepMode: s.stepMode, isRunning: s.isRunning, handoverActive: s.handoverActive, pendingQuestion: s.pendingQuestion, focusTargetCardId: s.focusTargetCardId, focusPose: s.focusPose, focusBubble: s.focusBubble, isThinking: s.isThinking, docUndoStack: s.docUndoStack, docRedoStack: s.docRedoStack, mutateDocument: s.mutateDocument, undoDocument: s.undoDocument, redoDocument: s.redoDocument, deleteMindmapNode: s.deleteMindmapNode, deletePinTag: s.deletePinTag, speakText: s.speakText, setChatDrawerOpen: s.setChatDrawerOpen })),
+    useShallow((s) => ({ mindmap: s.doc.mindmap, pinTags: s.doc.pinTags, paperTheme: s.doc.paperTheme, paperPattern: s.doc.paperPattern, stepMode: s.stepMode, isRunning: s.isRunning, handoverActive: s.handoverActive, pendingQuestion: s.pendingQuestion, focusTargetCardId: s.focusTargetCardId, focusPose: s.focusPose, focusBubble: s.focusBubble, isThinking: s.isThinking, docUndoStack: s.docUndoStack, docRedoStack: s.docRedoStack, mutateDocument: s.mutateDocument, undoDocument: s.undoDocument, redoDocument: s.redoDocument, deleteMindmapNode: s.deleteMindmapNode, deletePinTag: s.deletePinTag, speakText: s.speakText, setChatDrawerOpen: s.setChatDrawerOpen })),
   );
 
   const {
@@ -43,7 +46,7 @@ const MindmapInner: React.FC = () => {
     handleAddChild,
     handleAddSibling,
     handleToggleCollapse,
-  } = useMindmapEditing(doc.mindmap.root);
+  } = useMindmapEditing(mindmap.root);
 
   const [expandedPinId, setExpandedPinId] = useState<string | null>(null);
   // Default to bilateral ('both') layout so branches extend left & right around the central core node
@@ -58,7 +61,7 @@ const MindmapInner: React.FC = () => {
   const fitDuration = reducedMotion ? 0 : 350;
 
   useMindmapShortcuts({
-    root: doc.mindmap.root,
+    root: mindmap.root,
     selectedNodeId: selectedNode?.id ?? null,
     onAddChild: handleAddChild,
     onAddSibling: handleAddSibling,
@@ -69,8 +72,8 @@ const MindmapInner: React.FC = () => {
   });
 
   const { nodes, edges, captureList, focusNodePos, firstSearchPos } = useMindmapGraph({
-    root: doc.mindmap.root,
-    pinTags: doc.pinTags,
+    root: mindmap.root,
+    pinTags,
     layoutDir,
     selectedId,
     searchQuery,
@@ -133,7 +136,7 @@ const MindmapInner: React.FC = () => {
       const snapshotDataUrl = captureMindmapRegionPng(
         { x: fx1, y: fy1, w: Math.max(180, fx2 - fx1), h: Math.max(120, fy2 - fy1) },
         captureList,
-        doc.paperTheme,
+        paperTheme,
       );
 
       const popoverW = Math.min(340, Math.max(260, bounds.width - 24));
@@ -145,7 +148,7 @@ const MindmapInner: React.FC = () => {
         snapshotDataUrl,
       };
     },
-    [captureList, doc.paperTheme, screenToFlowPosition],
+    [captureList, paperTheme, screenToFlowPosition],
   );
 
   return (
@@ -156,7 +159,7 @@ const MindmapInner: React.FC = () => {
       >
         <div
           ref={stageRef}
-          className={`relative flex-1 min-h-0 paper-${doc.paperTheme} pattern-${doc.paperPattern}`}
+          className={`relative flex-1 min-h-0 paper-${paperTheme} pattern-${paperPattern}`}
         >
         <MindmapToolbar
           layoutDir={layoutDir}
@@ -230,7 +233,7 @@ const MindmapInner: React.FC = () => {
       >
         <MindmapInspector
           key={selectedNode?.id ?? 'empty'}
-          rootId={doc.mindmap.root.id}
+          rootId={mindmap.root.id}
           selectedNode={selectedNode}
           onSelectNode={setSelectedId}
           onDeleteNode={deleteMindmapNode}

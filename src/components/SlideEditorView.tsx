@@ -50,7 +50,9 @@ import type { FlowchartNodeKind } from '@/utils/flowchartCatalog';
  * presentation overlay) and their hooks (`useSlide*`).
  */
 export const SlideEditorView: React.FC = () => {
-  const { doc,
+  const { slideDeck,
+    steps,
+    pinTags,
     stepMode,
     isRunning,
     focusTargetCardId,
@@ -68,7 +70,7 @@ export const SlideEditorView: React.FC = () => {
     setSelectedSlideBlockId,
     speakText,
     showToast, } = useAcademyStore(
-    useShallow((s) => ({ doc: s.doc, stepMode: s.stepMode, isRunning: s.isRunning, focusTargetCardId: s.focusTargetCardId, focusPose: s.focusPose, focusBubble: s.focusBubble, isThinking: s.isThinking, docUndoStack: s.docUndoStack, docRedoStack: s.docRedoStack, mutateDocument: s.mutateDocument, undoDocument: s.undoDocument, redoDocument: s.redoDocument, setChatDrawerOpen: s.setChatDrawerOpen, deletePinTag: s.deletePinTag, selectedSlideBlockId: s.selectedSlideBlockId, setSelectedSlideBlockId: s.setSelectedSlideBlockId, speakText: s.speakText, showToast: s.showToast })),
+    useShallow((s) => ({ slideDeck: s.doc.slideDeck, steps: s.doc.steps, pinTags: s.doc.pinTags, stepMode: s.stepMode, isRunning: s.isRunning, focusTargetCardId: s.focusTargetCardId, focusPose: s.focusPose, focusBubble: s.focusBubble, isThinking: s.isThinking, docUndoStack: s.docUndoStack, docRedoStack: s.docRedoStack, mutateDocument: s.mutateDocument, undoDocument: s.undoDocument, redoDocument: s.redoDocument, setChatDrawerOpen: s.setChatDrawerOpen, deletePinTag: s.deletePinTag, selectedSlideBlockId: s.selectedSlideBlockId, setSelectedSlideBlockId: s.setSelectedSlideBlockId, speakText: s.speakText, showToast: s.showToast })),
   );
 
   const [frameIdx, setFrameIdx] = useState(0);
@@ -102,12 +104,12 @@ export const SlideEditorView: React.FC = () => {
   const stageBoxRef = useRef<HTMLDivElement>(null);
   const presentHostRef = useRef<HTMLDivElement>(null);
 
-  const frames = doc.slideDeck.frames;
+  const frames = slideDeck.frames;
   const safeFrameIdx = Math.min(frameIdx, Math.max(0, frames.length - 1));
   const activeFrame = frames[safeFrameIdx];
   const selectedBlock = activeFrame?.blocks.find((b) => b.id === selectedBlockId) ?? null;
   const theme = SLIDE_THEMES[slideTheme];
-  const readiness = useMemo(() => slideReadiness(doc), [doc]);
+  const readiness = useMemo(() => slideReadiness({ slideDeck, steps }), [slideDeck, steps]);
 
   // AI focus-following, auto presentation entry, reveal-step sync and frame-index clamping.
   useSlidePlaybackSync({
@@ -328,7 +330,7 @@ export const SlideEditorView: React.FC = () => {
     try {
       const res = await exportArtifactWithDialog(
         fmt,
-        doc.slideDeck.title.replace(/[^\w\u4e00-\u9fa5-]+/g, '_'),
+        slideDeck.title.replace(/[^\w\u4e00-\u9fa5-]+/g, '_'),
       );
       if (res) showToast(`Slide 已导出：${res}`);
     } catch (e) {
@@ -377,7 +379,7 @@ export const SlideEditorView: React.FC = () => {
       {/* 3-Pane Slide Studio or Slide Grid Overview */}
       {overviewMode ? (
         <SlideOverview
-          deckTitle={doc.slideDeck.title}
+          deckTitle={slideDeck.title}
           frames={frames}
           safeFrameIdx={safeFrameIdx}
           theme={theme}
@@ -414,7 +416,7 @@ export const SlideEditorView: React.FC = () => {
             activeFrame={activeFrame}
             frames={frames}
             safeFrameIdx={safeFrameIdx}
-            deckTitle={doc.slideDeck.title}
+            deckTitle={slideDeck.title}
             theme={theme}
             slideTheme={slideTheme}
             scale={scale}
@@ -427,7 +429,7 @@ export const SlideEditorView: React.FC = () => {
             selectedBlockId={selectedBlockId}
             previewStep={previewStep}
             dragState={dragState}
-            pinTags={doc.pinTags ?? []}
+            pinTags={pinTags ?? []}
             expandedPinId={expandedPinId}
             onBackgroundClick={() => {
               setExpandedPinId(null);
@@ -455,7 +457,7 @@ export const SlideEditorView: React.FC = () => {
             activeFrame={activeFrame}
             framesCount={frames.length}
             safeFrameIdx={safeFrameIdx}
-            deckTitle={doc.slideDeck.title}
+            deckTitle={slideDeck.title}
             slideTheme={slideTheme}
             onSelectTheme={setSlideTheme}
             updateActiveFrameBlocks={updateActiveFrameBlocks}
@@ -476,7 +478,7 @@ export const SlideEditorView: React.FC = () => {
           frames={frames}
           activeFrame={activeFrame}
           safeFrameIdx={safeFrameIdx}
-          deckTitle={doc.slideDeck.title}
+          deckTitle={slideDeck.title}
           theme={theme}
           slideTheme={slideTheme}
           presentScale={presentScale}

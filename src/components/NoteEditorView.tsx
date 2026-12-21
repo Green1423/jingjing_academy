@@ -225,7 +225,9 @@ function ToolButton({
  * switching, restarts and notebook export.
  */
 export const NoteEditorView: React.FC = () => {
-  const { doc,
+  const { sessions,
+    sourceNotes,
+    activeNoteId,
     activeSessionId,
     updateSessionNote,
     openCreateModal,
@@ -234,13 +236,13 @@ export const NoteEditorView: React.FC = () => {
     speakText,
     stopSpeaking,
     isTtsSpeaking, } = useAcademyStore(
-    useShallow((s) => ({ doc: s.doc, activeSessionId: s.activeSessionId, updateSessionNote: s.updateSessionNote, openCreateModal: s.openCreateModal, deleteSessionNote: s.deleteSessionNote, showToast: s.showToast, speakText: s.speakText, stopSpeaking: s.stopSpeaking, isTtsSpeaking: s.isTtsSpeaking })),
+    useShallow((s) => ({ sessions: s.doc.sessions, sourceNotes: s.doc.notes, activeNoteId: s.doc.activeNoteId, activeSessionId: s.activeSessionId, updateSessionNote: s.updateSessionNote, openCreateModal: s.openCreateModal, deleteSessionNote: s.deleteSessionNote, showToast: s.showToast, speakText: s.speakText, stopSpeaking: s.stopSpeaking, isTtsSpeaking: s.isTtsSpeaking })),
   );
-  const session = (doc.sessions ?? []).find((s) => s.id === activeSessionId) ?? null;
-  const notes = doc.notes ?? [];
+  const session = (sessions ?? []).find((s) => s.id === activeSessionId) ?? null;
+  const notes = sourceNotes ?? [];
   const activeNote: MarkdownNote | null =
-    notes.find((note) => note.id === doc.activeNoteId) ?? notes[0] ?? null;
-  const mainlineLocked = mainlineHasThreeTierBranches(doc, activeSessionId);
+    notes.find((note) => note.id === activeNoteId) ?? notes[0] ?? null;
+  const mainlineLocked = mainlineHasThreeTierBranches({ sessions }, activeSessionId);
 
   const [draft, setDraft] = useState(activeNote?.markdown ?? '');
   const [fileNameDraft, setFileNameDraft] = useState(activeNote?.fileName ?? '');

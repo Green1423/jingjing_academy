@@ -29,21 +29,21 @@ export const StageActionControls: React.FC<StageActionControlsProps> = ({
   collapsed = false,
   className = '',
 }) => {
-  const { doc,
+  const { docTitle,
     marqueeMode,
     setMarqueeMode,
     setMobileSessionPane,
     speechConfig,
     updateSpeechConfigPartial,
     showToast, } = useAcademyStore(
-    useShallow((s) => ({ doc: s.doc, marqueeMode: s.marqueeMode, setMarqueeMode: s.setMarqueeMode, setMobileSessionPane: s.setMobileSessionPane, speechConfig: s.speechConfig, updateSpeechConfigPartial: s.updateSpeechConfigPartial, showToast: s.showToast })),
+    useShallow((s) => ({ docTitle: s.doc.title, marqueeMode: s.marqueeMode, setMarqueeMode: s.setMarqueeMode, setMobileSessionPane: s.setMobileSessionPane, speechConfig: s.speechConfig, updateSpeechConfigPartial: s.updateSpeechConfigPartial, showToast: s.showToast })),
   );
 
   const handleExport = async (
     fmt: 'pptx' | 'xmind' | 'mm' | 'excalidraw' | 'svg' | 'mmd' | 'pdf',
   ) => {
     try {
-      const safeName = doc.title.replace(/[^\w\u4e00-\u9fa5-]+/g, '_');
+  const safeName = docTitle.replace(/[^\w\u4e00-\u9fa5-]+/g, '_');
       const res = await exportArtifactWithDialog(fmt, safeName);
       if (res) showToast(`已导出：${res}`);
     } catch (e) {

@@ -181,6 +181,33 @@ test('MathBoardView, teaching links, branch switcher, and Concierge card use sta
   assert.doesNotMatch(card, /(?<!\.)\bdoc\.(?:title|id|conciergeSessions|activeConciergeSessionId)\b/);
 });
 
+test('Slide, Mindmap, NoteEditor, and StageActionControls subscribe only to their required doc slices', () => {
+  const slide = fs.readFileSync(new URL('../src/components/SlideEditorView.tsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(slide, /\bdoc:\s*s\.doc\b/);
+  assert.match(slide, /slideDeck:\s*s\.doc\.slideDeck,\s*steps:\s*s\.doc\.steps,\s*pinTags:\s*s\.doc\.pinTags/);
+  assert.match(slide, /slideReadiness\(\{ slideDeck, steps \}\), \[slideDeck, steps\]/);
+  assert.doesNotMatch(slide, /(?<!\.)\bdoc\.(?:slideDeck|steps|pinTags|title|id)\b/);
+
+  const mindmap = fs.readFileSync(new URL('../src/components/MindmapView.tsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(mindmap, /\bdoc:\s*s\.doc\b/);
+  assert.match(mindmap, /mindmap:\s*s\.doc\.mindmap,\s*pinTags:\s*s\.doc\.pinTags,\s*paperTheme:\s*s\.doc\.paperTheme,\s*paperPattern:\s*s\.doc\.paperPattern/);
+  assert.match(mindmap, /useMindmapEditing\(mindmap\.root\)/);
+  assert.doesNotMatch(mindmap, /(?<!\.)\bdoc\.(?:mindmap|pinTags|paperTheme|paperPattern)\b/);
+
+  const note = fs.readFileSync(new URL('../src/components/NoteEditorView.tsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(note, /\bdoc:\s*s\.doc\b/);
+  assert.match(note, /sessions:\s*s\.doc\.sessions,\s*sourceNotes:\s*s\.doc\.notes,\s*activeNoteId:\s*s\.doc\.activeNoteId/);
+  assert.match(note, /const notes = sourceNotes \?\? \[\];/);
+  assert.match(note, /mainlineHasThreeTierBranches\(\{ sessions \}, activeSessionId\)/);
+  assert.doesNotMatch(note, /(?<!\.)\bdoc\.(?:sessions|notes|activeNoteId)\b/);
+
+  const controls = fs.readFileSync(new URL('../src/components/StageActionControls.tsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(controls, /\bdoc:\s*s\.doc\b/);
+  assert.match(controls, /docTitle:\s*s\.doc\.title/);
+  assert.match(controls, /const safeName = docTitle\.replace/);
+  assert.doesNotMatch(controls, /(?<!\.)\bdoc\.title\b/);
+});
+
 test('closed context menu reads live document on contextmenu instead of subscribing to streaming doc', () => {
   const controller = fs.readFileSync(new URL('../src/components/contextmenu/useAppContextMenuController.ts', import.meta.url), 'utf8');
   const start = controller.indexOf('useAcademyStore(');
