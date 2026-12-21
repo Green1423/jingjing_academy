@@ -38,7 +38,10 @@ export const CreateResourceModal: React.FC = () => {
     createModalTab,
     createModalScope,
     closeCreateModal,
-    doc,
+    docId,
+    docTitle,
+    docPaperPattern,
+    docPaperTheme,
     createBlankCanvasSession,
     createMathBoardSession,
     createSessionFile,
@@ -48,7 +51,7 @@ export const CreateResourceModal: React.FC = () => {
     openMaterialViewer,
     createNotesFromPhotos,
     showToast, } = useAcademyStore(
-    useShallow((s) => ({ createModalOpen: s.createModalOpen, createModalTab: s.createModalTab, createModalScope: s.createModalScope, closeCreateModal: s.closeCreateModal, doc: s.doc, createBlankCanvasSession: s.createBlankCanvasSession, createMathBoardSession: s.createMathBoardSession, createSessionFile: s.createSessionFile, createSessionNote: s.createSessionNote, importNativeStudyFiles: s.importNativeStudyFiles, addNotebookSource: s.addNotebookSource, openMaterialViewer: s.openMaterialViewer, createNotesFromPhotos: s.createNotesFromPhotos, showToast: s.showToast })),
+    useShallow((s) => ({ createModalOpen: s.createModalOpen, createModalTab: s.createModalTab, createModalScope: s.createModalScope, closeCreateModal: s.closeCreateModal, docId: s.doc.id, docTitle: s.doc.title, docPaperPattern: s.doc.paperPattern, docPaperTheme: s.doc.paperTheme, createBlankCanvasSession: s.createBlankCanvasSession, createMathBoardSession: s.createMathBoardSession, createSessionFile: s.createSessionFile, createSessionNote: s.createSessionNote, importNativeStudyFiles: s.importNativeStudyFiles, addNotebookSource: s.addNotebookSource, openMaterialViewer: s.openMaterialViewer, createNotesFromPhotos: s.createNotesFromPhotos, showToast: s.showToast })),
   );
 
   const [tab, setTab] = useState<ModalTab>('menu');
@@ -92,13 +95,13 @@ export const CreateResourceModal: React.FC = () => {
     if (createModalOpen) {
       setTab(createModalTab);
       setTitle('');
-      setPaperPattern(doc.paperPattern);
+      setPaperPattern(docPaperPattern);
       setBusy(false);
       setCameraError(null);
     } else {
       stopCamera();
     }
-  }, [createModalOpen, createModalTab, doc.paperPattern]);
+  }, [createModalOpen, createModalTab, docPaperPattern]);
 
   useEffect(() => {
     return () => stopCamera();
@@ -231,7 +234,7 @@ export const CreateResourceModal: React.FC = () => {
     setBusy(true);
     try {
       if (isTauriRuntime()) {
-        const added = await importNativeStudyFiles(doc.id);
+        const added = await importNativeStudyFiles(docId);
         if (added.length > 0) {
           handleClose();
           openMaterialViewer(added[0].id);
@@ -462,7 +465,7 @@ export const CreateResourceModal: React.FC = () => {
             <h2 id="create-resource-modal-title" className="text-sm font-semibold truncate">
               {tab === 'menu' && (
                 <>
-                  {sessionScope ? '新建文件' : '新建内容 / 导入资料'} · <InlineMath text={doc.title} />
+                  {sessionScope ? '新建文件' : '新建内容 / 导入资料'} · <InlineMath text={docTitle} />
                 </>
               )}
               {tab === 'canvas' && '新建空画布'}
@@ -634,7 +637,7 @@ export const CreateResourceModal: React.FC = () => {
                         }`}
                       >
                         <span
-                          className={`w-10 h-8 rounded-xl paper-${doc.paperTheme} pattern-${p.id} border border-[var(--md-sys-color-outline-variant)]`}
+                          className={`w-10 h-8 rounded-xl paper-${docPaperTheme} pattern-${p.id} border border-[var(--md-sys-color-outline-variant)]`}
                         />
                         <span className="text-xs">{p.label}</span>
                       </button>

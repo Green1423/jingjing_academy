@@ -65,3 +65,19 @@ test('TopBar subscribes only to selected titles, stage, branch metadata, and der
   assert.match(body, /const hallVisible = hallAvailable && mainlineHallOpen;/);
   assert.match(body, /if \(branchParentId\) void openSession\(branchParentId, \{ preserveChrome: true \}\);/);
 });
+
+test('CreateResourceModal is mounted but subscribes only to notebook id/title/paper fields', () => {
+  const source = fs.readFileSync(new URL('../src/components/CreateResourceModal.tsx', import.meta.url), 'utf8');
+  const start = source.indexOf('useShallow((s) =>');
+  const end = source.indexOf('const [tab', start);
+  assert.ok(start > 0 && end > start);
+  const selector = source.slice(start, end);
+  assert.doesNotMatch(selector, /\bdoc:\s*s\.doc\b/);
+  assert.match(selector, /docId:\s*s\.doc\.id,\s*docTitle:\s*s\.doc\.title,\s*docPaperPattern:\s*s\.doc\.paperPattern,\s*docPaperTheme:\s*s\.doc\.paperTheme/);
+  const body = source.slice(end);
+  assert.match(body, /setPaperPattern\(docPaperPattern\)/);
+  assert.match(body, /\[createModalOpen, createModalTab, docPaperPattern\]/);
+  assert.match(body, /importNativeStudyFiles\(docId\)/);
+  assert.match(body, /<InlineMath text=\{docTitle\} \/>/);
+  assert.match(body, /paper-\$\{docPaperTheme\} pattern-/);
+});
