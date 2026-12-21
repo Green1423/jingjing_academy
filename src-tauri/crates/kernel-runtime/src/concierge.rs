@@ -561,8 +561,9 @@ impl AcademyRuntime {
                 let _ = tx.send(RuntimeEvent::ToolFinished { outcome }).await;
             }
             let tdoc_snap = turn_doc.read().await.clone();
-            self.persist_concierge_doc_update(
+            self.persist_concierge_doc_update_from_base(
                 &tdoc_snap,
+                Some(&doc_snap),
                 &origin_doc_id,
                 Some(&effective_cid),
                 is_system,
@@ -613,9 +614,10 @@ impl AcademyRuntime {
             final_msgs.extend(tool_msgs);
         }
         let final_tdoc = turn_doc.read().await.clone();
-        self.persist_concierge_doc_update(
-            &final_tdoc,
-            &origin_doc_id,
+            self.persist_concierge_doc_update_from_base(
+                &final_tdoc,
+                Some(&doc_snap),
+                &origin_doc_id,
             Some(&effective_cid),
             is_system,
             &final_msgs,

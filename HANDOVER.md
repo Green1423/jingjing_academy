@@ -4405,3 +4405,15 @@ audio/
 - index.css末尾增加`html:not([data-jj-capturing]) .animate-spin { animation-duration:1s !important; animation-iteration-count:infinite !important; }`，更高specificity且后置覆盖功能性不确定进度spinner，在off/reduced/system reduce/full均保持旋转（normal原本1s/infinite不变）。明确排除data-jj-capturing，保留截图冻结优先级；其它动画仍按原冻结规则。
 - 新tests/loadingMotion.test.mts验证rule两重要属性、位于系统reduce规则后、capture freeze存在。`pnpm exec tsc --noEmit`0、`pnpm test` **218/218**。
 - 仅关闭“加载指示器冻死”子问题，不改变reduced/off语义合并/颜色反馈缺失/其它死CSS/叠播等；未做真实视觉timing，未点击触发加载；未重打包，goal未重建。
+
+---
+
+## 167. AUDIT_2_1_0_BETA38.md Item8（重大部分）：异步基站回合的notebook概览三路合并
+
+- 原persist_turn_doc_update/persist_concierge_doc_update直接`doc.topics/focus_lessons/schedules=turn_doc.*`，后台教学/教务处回合运行中用户新增进度/焦点/日程，在回合完成写回时丢失。首轮审计并指出cards/edges等更广域也有覆盖。
+- kernel-vault models TopicProgress/FocusLesson/StudySchedule仅追加PartialEq derive（不影响serde）。
+- kernel-runtime sessions.rs新增纯`merge_by_id<T:Clone+PartialEq>(base,live,incoming,key)`：以live顺序：base无此id（用户并发新增）保留live；base有且live==base（用户未动）时若incoming有同id取AI更新/有变化，若incoming缺该id视为AI删除；live!=base（用户并发修改）一律保留live（含AI同时改的字段冲突用户优先）；base有但live缺（用户并发删除）不由incoming补回。最后append incoming中base和live均无的新id（AI新增，冲突同id用户新增优先live）。
+- 新增`persist_turn_doc_update_from_base(turn_doc, base_doc:Option<&CanvasDocument>, ...)`，旧`persist_turn_doc_update`保留为base None兼容wrapper（旧测试调用原样通过）。base Some时topics/focus_lessons/schedules走merge_by_id；title只有在turn!=base且live.title==base.title时接受AI标题，避免覆盖并发改名。其余exam合并/stage数据/cards live补回/消息/session合并保持。
+- Concierge原wrapper删除（无调用/无测试），`persist_concierge_doc_update_from_base`实际生产；与turn相同base merge fields/title。调用点：turn.rs 628 standalone exam（以此前未改doc_snapshot为base）、1129 staged中间落盘、1365最终；concierge.rs 564每次工具后增量、616最终，均baseline为真正回合起始doc_snapshot。
+- 验证：`cargo +stable... test --release -p kernel-runtime --lib --locked merge_by_id`1 passed；再跑`... sessions::tests` **15 passed/0 failed**，无dead_code warning。测试覆盖base A1/B2/C3/D4/E5、live A9/B2/D4/U5/E5、incoming A5/B2/C6/E8/N6/U7 => A9/B2/U5/E8/N6：并发编辑/新增/删除保留，AI无冲突B/E更新与N新增也保留，C的AI更新不复活用户删除，A/U冲突用户胜。
+- 明确剩余：仅topics/focusLessons/schedules/title。cards/edges/inkStrokes/mindmap/notes/mathBoard/pinTags/branches等异步合并未做；Concierge前端canvas-mutated未接收incoming.sessions与session-created未使用effect.sessionId仍未修；无实际并发GUI模型实测、无重打包。

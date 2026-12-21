@@ -367,7 +367,7 @@ impl StageKind {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TopicProgress {
     pub id: String,
@@ -378,7 +378,7 @@ pub struct TopicProgress {
     pub status: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FocusLesson {
     pub id: String,
@@ -617,7 +617,7 @@ pub struct FlashcardDeck {
     pub review_plan: FlashcardReviewPlan,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StudySchedule {
     pub id: String,

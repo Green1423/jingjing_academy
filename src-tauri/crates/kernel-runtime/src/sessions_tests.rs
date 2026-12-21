@@ -858,3 +858,21 @@
         assert_eq!(pending.partial_text, "极限描述的是自变量接近时");
         assert!(json.contains("pendingRetry"));
     }
+
+    #[test]
+    fn merge_by_id_preserves_live_additions_edits_and_deletions_while_accepting_unconflicted_ai_changes() {
+        use kernel_vault::TopicProgress;
+        let topic = |id: &str, completed: u32| TopicProgress {
+            id: id.into(),
+            title: format!("主题{id}"),
+            completed,
+            total: 10,
+            status: "not-started".into(),
+        };
+        let base = vec![topic("A", 1), topic("B", 2), topic("C", 3), topic("D", 4), topic("E", 5)];
+        let live = vec![topic("A", 9), topic("B", 2), topic("D", 4), topic("U", 5), topic("E", 5)];
+        let incoming = vec![topic("A", 5), topic("B", 2), topic("C", 6), topic("E", 8), topic("N", 6), topic("U", 7)];
+        let merged = merge_by_id(&base, &live, &incoming, |item| item.id.clone());
+        let pairs: Vec<(&str, u32)> = merged.iter().map(|item| (item.id.as_str(), item.completed)).collect();
+        assert_eq!(pairs, vec![("A", 9), ("B", 2), ("U", 5), ("E", 8), ("N", 6)]);
+    }

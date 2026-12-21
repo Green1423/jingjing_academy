@@ -626,8 +626,9 @@ impl AcademyRuntime {
                         staged_ui_effects.clear();
                         if standalone_exam_bank_mutated {
                             origin_turn_doc.exam_papers = turn_doc.read().await.exam_papers.clone();
-                            self.persist_turn_doc_update(
+                            self.persist_turn_doc_update_from_base(
                                 &origin_turn_doc,
+                                Some(&doc_snapshot),
                                 &origin_doc_id,
                                 origin_session_id.as_deref(),
                                 None,
@@ -1127,8 +1128,9 @@ impl AcademyRuntime {
             // A commit-required turn stays private until successful commit_step.
             let tdoc_snap = turn_doc.read().await.clone();
             if !staged_next_step || step_committed {
-                self.persist_turn_doc_update(
+                self.persist_turn_doc_update_from_base(
                     &tdoc_snap,
+                    Some(&doc_snapshot),
                     &origin_doc_id,
                     origin_session_id.as_deref(),
                     launched_stage,
@@ -1362,8 +1364,9 @@ impl AcademyRuntime {
             )
             .await;
         } else {
-            self.persist_turn_doc_update(
+            self.persist_turn_doc_update_from_base(
                 &final_tdoc,
+                Some(&doc_snapshot),
                 &origin_doc_id,
                 origin_session_id.as_deref(),
                 launched_stage,

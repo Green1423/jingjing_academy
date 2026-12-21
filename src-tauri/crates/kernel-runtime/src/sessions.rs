@@ -10,6 +10,41 @@ use serde::{Deserialize, Serialize};
 use std::sync::atomic::Ordering;
 use tokio_util::sync::CancellationToken;
 
+/// Three-way merge for id-bearing notebook overview lists.
+/// - Live additions and live edits always survive.
+/// - An unchanged live item accepts the model's edit or deletion.
+/// - An item the model did not touch keeps the live value (including a live deletion).
+/// - New model items are appended when the live side did not add the same id.
+fn merge_by_id<T: Clone + PartialEq>(
+    base: &[T],
+    live: &[T],
+    incoming: &[T],
+    key: impl Fn(&T) -> String,
+) -> Vec<T> {
+    let mut merged = Vec::with_capacity(live.len() + incoming.len());
+    for live_item in live {
+        let id = key(live_item);
+        if let Some(base_item) = base.iter().find(|item| key(item) == id) {
+            if live_item == base_item {
+                if let Some(incoming_item) = incoming.iter().find(|item| key(item) == id) {
+                    merged.push(incoming_item.clone());
+                }
+            } else {
+                merged.push(live_item.clone());
+            }
+        } else {
+            merged.push(live_item.clone());
+        }
+    }
+    for incoming_item in incoming {
+        let id = key(incoming_item);
+        if !base.iter().any(|item| key(item) == id) && !live.iter().any(|item| key(item) == id) {
+            merged.push(incoming_item.clone());
+        }
+    }
+    merged
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub(crate) struct SessionConversationState {
@@ -689,9 +724,35 @@ impl AcademyRuntime {
 
     /// Safely persists an isolated teaching turn's mutations back into the originating notebook
     /// (both live `self.document` if still open AND vault disk storage even if user switched notebooks!).
+    /// Legacy callers without a baseline retain last-writer-wins behavior for notebook overview lists.
     pub(crate) async fn persist_turn_doc_update(
         &self,
         turn_doc: &CanvasDocument,
+        origin_notebook_id: &str,
+        origin_session_id: Option<&str>,
+        launched_stage: Option<StageKind>,
+        updated_mode: Option<TeachingMode>,
+        persisted_msgs: &[SessionMessage],
+    ) {
+        self.persist_turn_doc_update_from_base(
+            turn_doc,
+            None,
+            origin_notebook_id,
+            origin_session_id,
+            launched_stage,
+            updated_mode,
+            persisted_msgs,
+        )
+        .await;
+    }
+
+    /// Persist an isolated turn using the snapshot it started from as a three-way
+    /// merge base for topics, focus lessons, schedules, and title.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn persist_turn_doc_update_from_base(
+        &self,
+        turn_doc: &CanvasDocument,
+        base_doc: Option<&CanvasDocument>,
         origin_notebook_id: &str,
         origin_session_id: Option<&str>,
         launched_stage: Option<StageKind>,
@@ -771,11 +832,25 @@ impl AcademyRuntime {
             }
             doc.revision = doc.revision.max(turn_doc.revision);
             doc.merge_exam_papers(&turn_doc.exam_papers);
-            // Empty is meaningful: deleting the last topic/focus lesson/schedule
-            // must persist as an empty list rather than being ignored.
-            doc.topics = turn_doc.topics.clone();
-            doc.focus_lessons = turn_doc.focus_lessons.clone();
-            doc.schedules = turn_doc.schedules.clone();
+            // Empty is meaningful. With a base snapshot, apply only the model's
+            // delta and preserve concurrent user additions/edits/deletions.
+            doc.topics = match base_doc {
+                Some(base) => merge_by_id(&base.topics, &doc.topics, &turn_doc.topics, |x| x.id.clone()),
+                None => turn_doc.topics.clone(),
+            };
+            doc.focus_lessons = match base_doc {
+                Some(base) => merge_by_id(&base.focus_lessons, &doc.focus_lessons, &turn_doc.focus_lessons, |x| x.id.clone()),
+                None => turn_doc.focus_lessons.clone(),
+            };
+            doc.schedules = match base_doc {
+                Some(base) => merge_by_id(&base.schedules, &doc.schedules, &turn_doc.schedules, |x| x.id.clone()),
+                None => turn_doc.schedules.clone(),
+            };
+            if let Some(base) = base_doc {
+                if turn_doc.title != base.title && !turn_doc.title.trim().is_empty() && doc.title == base.title {
+                    doc.title = turn_doc.title.clone();
+                }
+            }
             // Concierge tools may append sessions that did not exist in the live
             // notebook yet (notebook_create_session autoOpen:false). Merge by id
             // instead of dropping them; never remove concurrent live additions.
@@ -832,11 +907,13 @@ impl AcademyRuntime {
         }
     }
 
-    /// Safely persists an isolated Study Concierge (or System Concierge) turn's overview & chat updates
-    /// back into the originating notebook — even if the user switched to another notebook mid-turn!
-    pub(crate) async fn persist_concierge_doc_update(
+    /// Persist an isolated Study Concierge (or System Concierge) turn's overview
+    /// and chat updates with an optional turn-start snapshot as merge base.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn persist_concierge_doc_update_from_base(
         &self,
         turn_doc: &CanvasDocument,
+        base_doc: Option<&CanvasDocument>,
         origin_notebook_id: &str,
         concierge_session_id: Option<&str>,
         is_system: bool,
@@ -850,12 +927,25 @@ impl AcademyRuntime {
                     doc.sessions.push(added.clone());
                 }
             }
-            if !turn_doc.title.trim().is_empty() {
+            if let Some(base) = base_doc {
+                if turn_doc.title != base.title && !turn_doc.title.trim().is_empty() && doc.title == base.title {
+                    doc.title = turn_doc.title.clone();
+                }
+            } else if !turn_doc.title.trim().is_empty() {
                 doc.title = turn_doc.title.clone();
             }
-            doc.topics = turn_doc.topics.clone();
-            doc.focus_lessons = turn_doc.focus_lessons.clone();
-            doc.schedules = turn_doc.schedules.clone();
+            doc.topics = match base_doc {
+                Some(base) => merge_by_id(&base.topics, &doc.topics, &turn_doc.topics, |x| x.id.clone()),
+                None => turn_doc.topics.clone(),
+            };
+            doc.focus_lessons = match base_doc {
+                Some(base) => merge_by_id(&base.focus_lessons, &doc.focus_lessons, &turn_doc.focus_lessons, |x| x.id.clone()),
+                None => turn_doc.focus_lessons.clone(),
+            };
+            doc.schedules = match base_doc {
+                Some(base) => merge_by_id(&base.schedules, &doc.schedules, &turn_doc.schedules, |x| x.id.clone()),
+                None => turn_doc.schedules.clone(),
+            };
             if let Some(cid) = concierge_session_id {
                 if !persisted_msgs.is_empty() {
                     if let Some(cs) = doc.concierge_sessions.iter_mut().find(|c| c.id == cid) {
