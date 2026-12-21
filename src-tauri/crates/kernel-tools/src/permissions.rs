@@ -131,6 +131,128 @@ pub enum CommandVerdict {
     },
 }
 
+/// Return the argument substring after `open(`'s first top-level comma. The
+/// first positional argument is the filename: strings such as "war", "bat" or
+/// "wax" must never be mistaken for a write mode.
+fn python_open_arguments_after_filename(call: &str) -> Option<&str> {
+    if !call.starts_with("open(") {
+        return None;
+    }
+    let bytes = call.as_bytes();
+    let mut depth = 1usize;
+    let mut quote: Option<u8> = None;
+    let mut i = 5usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = quote {
+            if b == b'\\' {
+                i += 2;
+                continue;
+            }
+            if b == q {
+                quote = None;
+            }
+        } else {
+            match b {
+                b'\'' | b'"' => quote = Some(b),
+                b'(' | b'[' | b'{' => depth += 1,
+                b')' | b']' | b'}' => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        return None;
+                    }
+                }
+                b',' if depth == 1 => return Some(&call[i + 1..]),
+                _ => {}
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+/// PowerShell resolves `-EncodedCommand` from any unambiguous prefix. Flag the
+/// accepted short forms only after a powershell/pwsh executable word, avoiding
+/// false positives for unrelated tools such as `grep -e`.
+fn powershell_encoded_command_switch(words: &[&str]) -> bool {
+    let mut saw_shell = false;
+    for raw in words {
+        let word = raw.trim_matches(|c: char| {
+            c == '"' || c == '\'' || c == '(' || c == ')' || c == ';' || c == ','
+        });
+        let basename = word.rsplit(['/', '\\']).next().unwrap_or(word);
+        let basename = basename.strip_suffix(".exe").unwrap_or(basename);
+        if !saw_shell {
+            if matches!(basename, "powershell" | "pwsh") {
+                saw_shell = true;
+            }
+            continue;
+        }
+        let Some(flag) = basename.strip_prefix('-') else {
+            continue;
+        };
+        let name = flag.split([':', '=']).next().unwrap_or(flag);
+        if !name.is_empty()
+            && name.chars().all(|c| c.is_ascii_alphabetic())
+            // Observed PowerShell forms include -e, -ec, -en, -enc. "ec" is
+            // not a literal prefix of encodedcommand, so include it explicitly
+            // alongside every ordinary prefix.
+            && (name == "ec" || "encodedcommand".starts_with(name))
+        {
+            return true;
+        }
+        if !name.is_empty()
+            && name.chars().all(|c| c.is_ascii_alphabetic())
+            && ("command".starts_with(name) || "file".starts_with(name))
+        {
+            // The remaining words are script text/file arguments, not more
+            // PowerShell parameters. Do not mistake e.g. `Write-Host -e` for
+            // the encoded-command switch.
+            break;
+        }
+    }
+    false
+}
+
+/// POSIX `date` can set the system clock using a bare operand (for example
+/// `date 122100002026`) in addition to `-s`/`--set`. Value-taking display
+/// options consume the next token; everything else non-`+FORMAT` is treated as
+/// a clock-setting operand. This is deliberately conservative for FullAccess.
+fn posix_date_is_setting_time(lower: &str) -> bool {
+    let mut words = lower.split_whitespace();
+    let Some(first) = words.next() else {
+        return false;
+    };
+    let first = first.trim_matches(|c: char| c == '"' || c == '\'' || c == '(' || c == ')');
+    let first = first.rsplit(['/', '\\']).next().unwrap_or(first);
+    if first != "date" {
+        return false;
+    }
+    let mut skip_safe_value = false;
+    for raw in words {
+        let token = raw.trim_matches(|c: char| c == '"' || c == '\'' || c == '(' || c == ')' || c == ';');
+        if skip_safe_value {
+            skip_safe_value = false;
+            continue;
+        }
+        if token.starts_with('+') {
+            continue;
+        }
+        if token.starts_with('-') {
+            if token == "--" || token.starts_with("-s") || token.starts_with("--set") {
+                return true;
+            }
+            if matches!(token, "-d" | "--date" | "-r" | "--reference" | "-f" | "--file") {
+                skip_safe_value = true;
+            }
+            continue;
+        }
+        // A bare operand (MMDDhhmm, YYYY..., etc.) changes the system clock.
+        return true;
+    }
+    false
+}
+
 fn contains_destructive_pattern(lower: &str) -> Option<&'static str> {
     // Shell command names are matched as complete tokens, not substrings.
     // This catches flag/order variants (`rm -r -f`, `Remove-Item`, `ri`,
@@ -163,6 +285,12 @@ fn contains_destructive_pattern(lower: &str) -> Option<&'static str> {
     // separators: `env rm x`, `FOO=1 rm x`, `cmd /c del x`, `/bin/rm x`,
     // `busybox rm x`, `powershell -c "Remove-Item x"`.
     let raw_words: Vec<&str> = lower.split_whitespace().collect();
+    if powershell_encoded_command_switch(&raw_words) {
+        return Some("powershell-encoded-command");
+    }
+    if posix_date_is_setting_time(lower) {
+        return Some("system-time-change");
+    }
     for (index, raw) in raw_words.iter().enumerate() {
         if index == 0 { continue; }
         let mut candidate = raw.trim_matches(|c: char| {
@@ -204,14 +332,18 @@ fn contains_destructive_pattern(lower: &str) -> Option<&'static str> {
             let tail = &lower[idx..lower.len().min(idx + 180)];
             let end = tail.find(')').unwrap_or(tail.len());
             let call = &tail[..end];
-            let bytes = call.as_bytes();
+            // Only the mode argument(s) after the filename can imply a write.
+            let Some(mode_args) = python_open_arguments_after_filename(call) else {
+                continue;
+            };
+            let bytes = mode_args.as_bytes();
             let mut cursor = 0usize;
             while cursor < bytes.len() {
                 let quote = bytes[cursor];
                 if quote != b'\'' && quote != b'"' { cursor += 1; continue; }
                 let start = cursor + 1;
                 let Some(relative_end) = bytes[start..].iter().position(|b| *b == quote) else { break };
-                let value = &call[start..start + relative_end];
+                let value = &mode_args[start..start + relative_end];
                 if !value.is_empty()
                     && value.len() <= 6
                     && value.chars().all(|c| matches!(c, 'r' | 'w' | 'a' | 'x' | 't' | 'b' | '+' | 'u'))
@@ -474,9 +606,10 @@ fn read_only_arguments_within_workspace(command: &str, cwd: &Path, workspace_roo
             if token.contains(':') || token.contains('=') { return false; }
             continue;
         }
-        // DOS-style switches such as `dir /s`; longer slash paths are not flags.
+            // DOS-style switches such as `dir /s`; longer slash paths are not flags.
+            // POSIX `ls /s`, `ls /d` etc. are absolute root paths, never switches.
         if token.starts_with('/') {
-            if matches!(cmd.as_str(), "dir" | "ls") && matches!(token, "/s" | "/b" | "/q" | "/w" | "/d") {
+            if cmd.as_str() == "dir" && matches!(token, "/s" | "/b" | "/q" | "/w" | "/d") {
                 continue;
             }
             return false;
@@ -1193,6 +1326,91 @@ mod tests {
             "python -c \"open('notes.txt').read()\"",
         ] {
             assert_eq!(evaluate_command(benign, &ws, &ws, PermissionPreset::FullAccess), CommandVerdict::Allow, "{benign}");
+        }
+    }
+
+    #[test]
+    fn beta38_open_filename_literals_are_not_write_modes_but_real_modes_still_require_approval() {
+        let ws = std::env::temp_dir();
+        for filename in ["war", "bat", "art", "bar", "wax", "raw", "wrap", "x"] {
+            let read = format!("python -c \"open('{filename}').read()\"");
+            assert_eq!(
+                evaluate_command(&read, &ws, &ws, PermissionPreset::FullAccess),
+                CommandVerdict::Allow,
+                "filename literal must not be treated as a mode: {read}"
+            );
+        }
+        for write in [
+            "python -c \"open('war','w')\"",
+            "python -c \"open('war','a')\"",
+            "python -c \"open(path,'x')\"",
+            "python -c \"open('war','r+')\"",
+            "python -c \"open('war','w+')\"",
+            "python -c \"open('war','wb')\"",
+            "python -c \"open(path, mode='wt')\"",
+            "python -c \"open('war', buffering=1, mode='at')\"",
+        ] {
+            match evaluate_command(write, &ws, &ws, PermissionPreset::FullAccess) {
+                CommandVerdict::RequireApproval { risk, .. } => assert_eq!(risk, CommandRisk::Destructive, "{write}"),
+                other => panic!("write mode must still be destructive: {write}: {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn beta38_powershell_encoded_command_prefixes_are_destructive_but_script_text_is_not_a_flag() {
+        let ws = std::env::temp_dir();
+        for command in [
+            "powershell -e ZQBjAGgAbwA=",
+            "powershell.exe -ec ZQBjAGgAbwA=",
+            "pwsh -en ZQBjAGgAbwA=",
+            "pwsh -enc ZQBjAGgAbwA=",
+            "pwsh -encodedcommand:ZQBjAGgAbwA=",
+            "/usr/bin/pwsh -e ZQBjAGgAbwA=",
+            "powershell -NoProfile -e ZQBjAGgAbwA=",
+        ] {
+            match evaluate_command(command, &ws, &ws, PermissionPreset::FullAccess) {
+                CommandVerdict::RequireApproval { risk, .. } => assert_eq!(risk, CommandRisk::Destructive, "{command}"),
+                other => panic!("encoded-command prefix must require approval: {command}: {other:?}"),
+            }
+        }
+        assert_eq!(
+            evaluate_command("grep -e pattern notes.txt", &ws, &ws, PermissionPreset::FullAccess),
+            CommandVerdict::Allow,
+            "unrelated -e flags must not be treated as PowerShell encoding"
+        );
+        assert!(contains_destructive_pattern("powershell -command \"write-host -e abc\"").is_none());
+    }
+
+    #[test]
+    fn beta38_posix_ls_slash_flags_and_bare_date_clock_operands_cannot_use_the_read_only_fast_path() {
+        let ws = std::env::temp_dir();
+        for command in ["ls /s", "ls /d", "ls /b", "ls /q", "ls /w"] {
+            assert!(!matches!(evaluate_command(command, &ws, &ws, PermissionPreset::WorkspaceWrite), CommandVerdict::Allow), "{command}");
+            assert!(!matches!(evaluate_command(command, &ws, &ws, PermissionPreset::StrictSilent), CommandVerdict::Allow), "{command}");
+        }
+        assert_eq!(
+            evaluate_command("dir /s", &ws, &ws, PermissionPreset::WorkspaceWrite),
+            CommandVerdict::Allow,
+            "Windows dir /s is a legitimate read-only switch"
+        );
+        for command in [
+            "date 122100002026",
+            "/bin/date 010100002026",
+            "date -s2026-01-01",
+            "date --set=2026-01-01",
+        ] {
+            match evaluate_command(command, &ws, &ws, PermissionPreset::FullAccess) {
+                CommandVerdict::RequireApproval { risk, .. } => assert_eq!(risk, CommandRisk::Destructive, "{command}"),
+                other => panic!("date clock-setting syntax must be destructive: {command}: {other:?}"),
+            }
+        }
+        for command in ["date", "date -u", "date -d tomorrow", "date -r notes.txt", "date --date tomorrow"] {
+            assert_eq!(
+                evaluate_command(command, &ws, &ws, PermissionPreset::ReadOnlySafe),
+                CommandVerdict::Allow,
+                "non-setting date display should remain read-only: {command}"
+            );
         }
     }
 }

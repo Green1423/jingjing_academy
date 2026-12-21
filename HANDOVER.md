@@ -4158,3 +4158,13 @@ audio/
 - 修复在 `kernel-tools/src/dispatch_web.rs`：新增纯函数 `search_approval_label(mode,active_provider,query,count,tag)`。显式 deepseek-official→DeepSeek `/v1/tools/search`，显式 anysearch→AnySearch `/v1/search`，auto仅当 active_provider以deepseek开头且无tag时先DeepSeek并把AnySearch fallback写入标签，其余auto仅AnySearch。标签保留curl首行供既有权限分类，后附未经截断的完整query/count/tag。`fetch_approval_label` 保留整个目标URL（不再600截断）并列出可能路由：DeepSeek官方 `/v1/tools/fetch`、AnySearch `/v1/extract`、直连目标。
 - `cancellable_web_execution(cancel, future)` 只包网络/解析阶段，若ctx.cancel存在用biased tokio::select与token.cancelled竞速，取消返回`WEB_CANCELLED: 回合已取消`，drop执行future从而停止reqwest send/body stream与retry backoff；已取消不poll内部future，无token原行为不变。审批等待取消沿用beta.36。仅dispatch入口调用，外部直调execute_web_*未额外约束。
 - 回归在dispatch_web内cfg(test)：审批标签校验deepseek-only不出现AnySearch、anysearch-only、auto回退/tag选择、完整query；超过600字符长URL原样进入fetch标签且列全路由；pending future取消20ms完成；already cancelled future零poll。`cargo +stable-x86_64-pc-windows-gnu test --release -p kernel-tools --lib --locked` **95 passed**（新增4）。未在Windows dev进行真实外网搜索/抓取或GUI审批取消；只Rust自动化，未重打包APK，Pad仍离线。goal active。
+
+---
+
+## 142. AUDIT_2_1_0_BETA38.md 跟进：权限启发式的新误报与绕过（开发中，未重打包）
+
+- `permissions.rs::python_open_arguments_after_filename`：从`open(`后扫描引号/嵌套括号，取第一个顶层逗号后的实参，只检查后续位置的模式字符串。修复`open("war") / open("bat") / open("art") / open("bar") / open("wax")`等合法只读文件名误报`python-file-open-for-write`；回归含`open(path,'w'/'a'/'x'/'r+'/'w+'/'wb')`、关键字`mode='wt'`、前置 buffering 后 mode='at' 仍高危。启发式不是Python AST；非常规动态拼接不宣称完整解析。
+- PowerShell编码开关：`powershell_encoded_command_switch`在识别到powershell/powershell.exe/pwsh（支持路径及.exe）后扫描标志，接受主审计列出的`-e/-ec/-en/-enc`及encodedcommand前缀（含`:`/`=`附着）；遇`-Command/-File`缩写则停止，避免把脚本文本中的`-e`当开关。`grep -e`等无关程序不受影响。之前仅硬编码`-encodedcommand`/两种-enc字符串。
+- 只读快路径`read_only_arguments_within_workspace`把DOS `/s,/b,/q,/w,/d`豁免限制到`dir`；POSIX `ls /s`等以`/`开头视为根路径，不再WorkspaceWrite/StrictSilent自动放行。`dir /s`仍允许。
+- `posix_date_is_setting_time`识别`date`裸操作数（未由`-d/--date/-r/--reference/-f/--file`消费）、`-s...`、`--set...`、`--`为`system-time-change` Destructive（FullAccess也需逐次确认）。`date`、`date -u`、`date -d tomorrow`、`date -r notes.txt`、`date --date tomorrow`保持只读允许（`%`格式和`=`附着参数仍沿用原有更保守的参数门）。带空格的`-d`引号值启发式可能更保守报高危，不称完整解析器。
+- 验证：`cargo +stable-x86_64-pc-windows-gnu test --release -p kernel-tools --lib --locked` **98 passed**（新增3，覆盖打开文件名误报/真写模式、编码前缀与脚本文本、ls/date快路径）。仅Rust回归，未在Windows GUI逐项审批实测，未重打包。该审计同条剩余：`record_audit`仍在异步线程同步追加完整脚本文本且未限制0600权限；其他权限启发式健壮性未全量审计，不宣称permissions关闭。Pad仍离线。goal active。
