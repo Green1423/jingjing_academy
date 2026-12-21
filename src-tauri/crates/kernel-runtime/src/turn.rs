@@ -1232,6 +1232,7 @@ impl AcademyRuntime {
                         &tdoc_snap,
                         &mut visual_inspect_counts,
                         &tx,
+                        &cancel,
                     )
                     .await;
                 if !visual_msgs.is_empty() {

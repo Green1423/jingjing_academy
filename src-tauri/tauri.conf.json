@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "鲸鲸大学堂",
-    "version": "2.1.0-beta.36",
+    "version": "2.1.0-beta.37",
   "identifier": "com.jingjing.academy",
   "build": {
     "beforeDevCommand": "pnpm dev",
@@ -31,7 +31,7 @@
     "active": true,
     "targets": "all",
     "android": {
-      "versionCode": 2103600
+      "versionCode": 2103700
     },
     "icon": [
       "icons/32x32.png",

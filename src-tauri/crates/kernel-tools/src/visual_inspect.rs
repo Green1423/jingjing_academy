@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::time::Duration;
 use tokio::sync::{oneshot, Mutex};
+use tokio_util::sync::CancellationToken;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -87,6 +88,27 @@ impl VisualInspectGate {
         }
     }
 
+    /// Wait for a rendered visual result, but leave the wait on turn cancel and
+    /// unregister the pending request so a late frontend reply cannot wake a
+    /// stopped turn.
+    pub async fn await_result_until(
+        &self,
+        request_id: &str,
+        rx: oneshot::Receiver<VisualInspectResult>,
+        timeout: Duration,
+        cancel: &CancellationToken,
+    ) -> Option<VisualInspectResult> {
+        let result = tokio::select! {
+            _ = cancel.cancelled() => None,
+            resolved = tokio::time::timeout(timeout, rx) => match resolved {
+                Ok(Ok(result)) => return Some(result),
+                _ => None,
+            },
+        };
+        self.pending.lock().await.remove(request_id);
+        result
+    }
+
     pub async fn resolve(
         &self,
         request_id: &str,
@@ -133,6 +155,21 @@ mod tests {
             .await_result("vis-timeout", rx2, Duration::from_millis(30))
             .await;
         assert!(none.is_none());
+
+        let token = CancellationToken::new();
+        let rx3 = gate.register("vis-cancel").await;
+        let gate = &gate;
+        let canceller = token.clone();
+        let cancel_task = async {
+            tokio::time::sleep(Duration::from_millis(15)).await;
+            canceller.cancel();
+        };
+        let (res, ()) = tokio::join!(
+            gate.await_result_until("vis-cancel", rx3, Duration::from_secs(5), &token),
+            cancel_task
+        );
+        assert!(res.is_none());
+        assert!(!gate.pending.lock().await.contains_key("vis-cancel"));
     }
 
     #[test]

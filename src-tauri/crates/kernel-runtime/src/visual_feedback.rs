@@ -5,6 +5,7 @@ use kernel_vault::CanvasDocument;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 impl AcademyRuntime {
@@ -18,6 +19,7 @@ impl AcademyRuntime {
         turn_doc: &CanvasDocument,
         inspect_counts: &mut HashMap<String, u8>,
         tx: &mpsc::Sender<RuntimeEvent>,
+        cancel: &CancellationToken,
     ) -> Vec<Message> {
         let mut target_frame_indices: Vec<usize> = Vec::new();
         let mut seen_frames: HashSet<usize> = HashSet::new();
@@ -87,6 +89,9 @@ impl AcademyRuntime {
         }
 
         let mut feedback_msgs: Vec<Message> = Vec::new();
+        if cancel.is_cancelled() {
+            return feedback_msgs;
+        }
 
         for idx in target_frame_indices {
             let Some(frame) = turn_doc.slide_deck.frames.get(idx) else {
@@ -125,7 +130,7 @@ impl AcademyRuntime {
             }
             if let Some(res) = self
                 .visual_inspect_gate
-                .await_result(&req_id, rx, Duration::from_secs(6))
+                .await_result_until(&req_id, rx, Duration::from_secs(6), cancel)
                 .await
             {
                 let prompt = format!(
@@ -175,7 +180,7 @@ impl AcademyRuntime {
                 {
                     if let Some(res) = self
                         .visual_inspect_gate
-                        .await_result(&req_id, rx, Duration::from_secs(6))
+                        .await_result_until(&req_id, rx, Duration::from_secs(6), cancel)
                         .await
                     {
                         let prompt = format!(
@@ -227,7 +232,7 @@ impl AcademyRuntime {
                 {
                     if let Some(res) = self
                         .visual_inspect_gate
-                        .await_result(&req_id, rx, Duration::from_secs(8))
+                        .await_result_until(&req_id, rx, Duration::from_secs(8), cancel)
                         .await
                     {
                         let has_image = !res.image_base64.is_empty();
@@ -293,7 +298,7 @@ impl AcademyRuntime {
                 }
                 if let Some(res) = self
                     .visual_inspect_gate
-                    .await_result(&req_id, rx, Duration::from_secs(30))
+                    .await_result_until(&req_id, rx, Duration::from_secs(30), cancel)
                     .await
                 {
                     let prompt = format!(

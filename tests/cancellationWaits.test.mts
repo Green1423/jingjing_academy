@@ -28,3 +28,16 @@ test('run_command races cancellation against timeout and kills/reaps the child b
   assert.match(block, /tokio::select! \{\s+_ = super::wait_for_turn_cancel\(ctx\) => None,\s+result = tokio::time::timeout\(std::time::Duration::from_secs\(timeout_secs\), run\) => Some\(result\)/);
   assert.match(block, /None => \{\s+let _ = child\.kill\(\)\.await;\s+let _ = child\.wait\(\)\.await;\s+ctx\.approval_gate\.record_audit\(&command, &cwd, "cancelled", None\);\s+return Err\(super::turn_cancelled_error\("COMMAND_CANCELLED"\)\);/);
 });
+
+test('visual feedback gates unregister pending requests when the turn is cancelled', () => {
+  const gate = fs.readFileSync(new URL('../src-tauri/crates/kernel-tools/src/visual_inspect.rs', import.meta.url), 'utf8');
+  assert.match(gate, /pub async fn await_result_until\(/);
+  assert.match(gate, /_ = cancel\.cancelled\(\) => None,\s+resolved = tokio::time::timeout\(timeout, rx\) => match resolved \{\s+Ok\(Ok\(result\)\) => return Some\(result\),/);
+  assert.match(gate, /self\.pending\.lock\(\)\.await\.remove\(request_id\);\s+result\s+\}/);
+  const feedback = fs.readFileSync(new URL('../src-tauri/crates/kernel-runtime/src/visual_feedback.rs', import.meta.url), 'utf8');
+  assert.equal((feedback.match(/\.await_result_until\(/g) ?? []).length, 4);
+  assert.doesNotMatch(feedback, /\.await_result\(/);
+  assert.match(feedback, /if cancel\.is_cancelled\(\) \{\s+return feedback_msgs;\s+\}/);
+  assert.match(fs.readFileSync(new URL('../src-tauri/crates/kernel-runtime/src/turn.rs', import.meta.url), 'utf8'), /collect_visual_feedback_messages\([\s\S]{0,220}?&cancel,\s+\)/);
+  assert.match(fs.readFileSync(new URL('../src-tauri/crates/kernel-runtime/src/concierge.rs', import.meta.url), 'utf8'), /collect_visual_feedback_messages\([\s\S]{0,220}?&cancel,\s+\)/);
+});

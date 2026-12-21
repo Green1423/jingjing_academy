@@ -1,6 +1,6 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
-> 当前版本：**2.1.0-beta.36**（Android versionCode 2103600；最新 §123：审批/ask_user/run_command等待接入turn取消令牌）
+> 当前版本：**2.1.0-beta.37（源码待审后打包）**（最新 §124：视觉返图gate接turn取消；已装beta.36不含本条）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
 > 接手工作副本：`D:\Projects\jingjing_academy`
@@ -68,6 +68,11 @@
 - **链接修复（仅临时工具链配置，不改产品源码）**：目标是LLVM MinGW `aarch64-pc-windows-gnullvm`。前几次失败分别因主机build script也误用ARM64链接器/库、资源编译windres找不到DLL。最终保留主机CLion mingw gcc；`PATH`前置`C:\jj-build-tools\arm-bin-shim`并把`C:\jj-build-tools\llvm-mingw-20261215-msvcrt-x86_64\bin`追加在末尾供shim加载DLL；`CARGO_TARGET_AARCH64_PC_WINDOWS_GNULLVM_LINKER`指绝对aarch64 clang.exe，`CARGO_TARGET_DIR=C:\jj-build-target`，仅设置`CARGO_TARGET_AARCH64_PC_WINDOWS_GNULLVM_RUSTFLAGS=-L native=D:\projects\jingjing_academy\.tmp\arm64-runtime-shims`。临时shims把LLVM工具链真实ARM64 `libunwind.a`复制命名为`libgcc_eh.a`、`libclang_rt.builtins-aarch64.a`复制命名为`libgcc.a`，供rustc显式请求的UNIX库名找到正确架构实现；未用x64库混链。`WINARM_EXIT=0`，release重编3m19s，日志`.tmp/winarm-b30-build7.log`。
 - 新EXE `C:\jj-build-target\aarch64-pc-windows-gnullvm\release\jingjing-academy.exe`：22,515,712字节，SHA-256 `f450978b08ccba710697eaf0fff28a972499e62fb10ae1c11aacadd640c00f5a`，PE Machine 0xAA64，FileVersion/ProductVersion=2.1.0-beta.30，FileDescription=鲸鲸大学堂。llvm-objdump确认file format coff-arm64、PE32+、Subsystem Windows GUI，导入WebView2Loader.dll；未签名。相邻ARM64 WebView2Loader.dll 146,536字节，machine0xAA64，SHA-256 `a0de1844933a10c898f833771a85f0ab9a0e3c745d4715f63d2d9730f9416025`。
 - `python .tmp/pack-win-2100b30.py arm64` exit0，生成`release/win-ready-2.1.0-beta.30-arm64/`及`release/鲸鲸大学堂_2.1.0-beta.30_arm64_portable.zip`：13,951,311字节，SHA-256 `d4b9a0d3dee7cc0fb9b2cc96dba197e1b65b3165509cef262c3bcf947f848a32`，ZIP CRC通过，内部EXE/DLL均0xAA64且与构建产物哈希一致，使用说明5711字节含最新鲸鱼/优化与partial边界。先前旧beta2 ARM64包仍在release，不是beta30；新ZIP只写新版本文件。未做Windows ARM64硬件/模拟器启动验收，不可宣称Windows交互全通过。Linux等其余目标未重打；继续active。
+
+## 124. 2.1.0-beta.37：视觉返图等待接入turn取消（2026-12-21，仅源码）
+- **审计Item12继续**：VisualInspectGate新增await_result_until(... cancel:&CancellationToken)。tokio::select在cancel.cancelled和timeout(timeout,rx)间选择；正常结果立即return Some（resolve已经remove pending）；取消/超时移除pending后None。新增测试扩展现有gate测试：后置cancel后返回None且pending.contains_key为false；同时原roundtrip/timeout仍过。
+- visual_feedback::collect_visual_feedback_messages签名加cancel参数，入口若已取消直接返回空；Slide(6s)、Mindmap(6s)、MathBoard(8s)、PDF(30s)四处全部改为await_result_until，不再让关闭回合后等待最多30s/4页。turn.rs与concierge.rs原token传入（concierge借&cancel修正类型）。未取消行为保持。
+- `cargo test --release -p kernel-tools --lib visual_inspect_gate_roundtrip_and_timeout`通过；`cargo check --release -p kernel-runtime --lib --locked`通过。前端cancellationWaits新增接线测试，157/157；tsc待本轮再跑。按要求先继续审计，不生成beta37平台包；Android beta36旧包及Windows x64 beta36中间产物不含本改动。答案TTS读稿取消尚未接（Tauri命令非turn），Python内嵌任务、全树流式、并发/compaction及性能基线仍待做。goal active。
 
 ## 123. 2.1.0-beta.36：取消令牌贯穿关键工具等待（2026-12-21）
 - **审计Item12部分关闭**：之前approval.rs的120s审批和dispatch_ask_user.rs的900s问答只用timeout包裹rx，取消回合不会让等待返回或清pending；run_command的60s进程等待也忽略ctx.cancel。现在kernel-tools::wait_for_cancel(Option<&CancellationToken>)在Some时等cancelled，None时pending；wait_for_turn_cancel(ctx)包装。turn_cancelled_error明确返回“某标签: 回合已取消”。
