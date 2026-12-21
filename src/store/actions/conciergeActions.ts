@@ -30,6 +30,7 @@ import { conciergeTurnKey, isAbortErrorMessage } from '../documentHelpers';
 import type { AcademyStore } from '../types';
 import type { StoreActionContext } from '../actionContext';
 import { createConciergeDeltaBatcher } from '@/utils/conciergeDeltaBatcher';
+import { mergeIncomingSessions } from '@/utils/conciergeSessionMerge';
 
 /** Prepared concierge request kept for a no-duplicate-bubble retry of the same turn. */
 interface ConciergePromptRetryState {
@@ -311,6 +312,7 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
     void api.saveDocument(get().doc);
 
     const pendingCreates: Array<{
+      sessionId: string;
       title: string;
       initialPrompt?: string | null;
       targetStage?: StageKind;
@@ -435,6 +437,7 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
                     notes: incoming.notes ?? s.doc.notes,
                     activeNoteId: incoming.activeNoteId ?? s.doc.activeNoteId,
                     mathBoard: normalizeMathBoard(incoming.mathBoard ?? s.doc.mathBoard, incoming.title || s.doc.title),
+                    sessions: mergeIncomingSessions(s.doc.sessions, incoming.sessions),
                     revision: incoming.revision,
                   },
                 };
@@ -442,6 +445,7 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
             } else if (ev.effect.kind === 'session-created') {
               if (ev.effect.autoOpen) {
                 pendingCreates.push({
+                  sessionId: ev.effect.sessionId,
                   title: ev.effect.title,
                   initialPrompt: ev.effect.initialPrompt,
                   targetStage: ev.effect.targetStage,
@@ -568,6 +572,7 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
               teachingMode: target.teachingMode,
               skills: target.skills,
               images: resolvedImages.length > 0 ? resolvedImages : undefined,
+              sessionId: target.sessionId,
             });
           }
         } else if (!attemptFailed && pendingResume) {
@@ -757,8 +762,9 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
                   examPapers: incoming.examPapers ?? s.doc.examPapers ?? [],
                   notes: incoming.notes ?? s.doc.notes,
                   activeNoteId: incoming.activeNoteId ?? s.doc.activeNoteId,
-                  mathBoard: normalizeMathBoard(incoming.mathBoard ?? s.doc.mathBoard, incoming.title || s.doc.title),
-                  revision: incoming.revision,
+                    mathBoard: normalizeMathBoard(incoming.mathBoard ?? s.doc.mathBoard, incoming.title || s.doc.title),
+                    sessions: mergeIncomingSessions(s.doc.sessions, incoming.sessions),
+                    revision: incoming.revision,
                 },
               };
             });

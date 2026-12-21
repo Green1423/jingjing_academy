@@ -263,6 +263,8 @@ moveMindmapNode: (nodeId: string, newParentId: string) => boolean;
       teachingMode?: TeachingMode;
       skills?: string[];
       images?: TurnImageInput[];
+      /** Reuse an existing Rust-created row instead of minting a second session id. */
+      sessionId?: string;
     },
   ) => Promise<void>;
   createBlankCanvasSession: (

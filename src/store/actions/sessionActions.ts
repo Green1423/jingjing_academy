@@ -867,7 +867,10 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
     const title =
       customTitle?.trim() ||
       (trimmed ? trimmed.slice(0, 22) : `新学习会话 ${(flushed.sessions?.length ?? 0) + 1}`);
-    const id = `sess-${Date.now().toString(36)}`;
+    const existingSession = opts?.sessionId
+      ? (flushed.sessions ?? []).find((session) => session.id === opts.sessionId)
+      : undefined;
+    const id = existingSession?.id ?? `sess-${Date.now().toString(36)}`;
     const nowIso = new Date().toISOString();
     const targetStage: StageKind = opts?.targetStage ?? 'none';
     const teachingMode: TeachingMode =
@@ -909,24 +912,27 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
             createdAt: nowIso,
           },
         ];
-    const freshStage = createEmptySessionStageData(id, title);
-    if (targetStage === 'math') freshStage.mathBoard = createEmptyMathBoard(title);
-    const newSession: StudySession = {
-      id,
-      title,
-      teachingMode,
-      activeStage: targetStage,
-      messages: welcome,
-      stageData: freshStage,
-      updatedAt: nowIso,
-    };
+    const freshStage = existingSession?.stageData ?? createEmptySessionStageData(id, title);
+    if (!existingSession && targetStage === 'math') freshStage.mathBoard = createEmptyMathBoard(title);
+    const newSession: StudySession = existingSession
+      ? { ...existingSession, activeStage: targetStage, messages: existingSession.messages ?? welcome }
+      : {
+          id,
+          title,
+          teachingMode,
+          activeStage: targetStage,
+          messages: welcome,
+          stageData: freshStage,
+          updatedAt: nowIso,
+        };
+    const chatItems = existingSession?.messages ?? welcome;
     const nextDoc: CanvasDocument = {
       ...flushed,
       revision: flushed.revision + 1,
       activeSessionId: id,
       ...freshStage,
       inkStrokes: [],
-      sessions: [newSession, ...(flushed.sessions ?? [])],
+      sessions: [newSession, ...(flushed.sessions ?? []).filter((session) => session.id !== id)],
     };
 
     set({
@@ -934,7 +940,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       viewMode: 'session',
       activeSessionId: id,
       activeTab: stageTab,
-      chatItems: welcome,
+      chatItems,
       mobileSessionPane: targetStage === 'none' ? 'chat' : 'stage',
       activeStepIndex: 0,
       focusTargetCardId: null,

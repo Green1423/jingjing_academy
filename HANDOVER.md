@@ -4438,3 +4438,14 @@ audio/
 - cancel检查在熔断处理前：cancel仍清理/直接return。熔断后发送Error(`TOOL_LOOP_CIRCUIT_OPEN: {reason}。学习管家已停止重复尝试并保留当前进度；请查看已有结果后决定是否重试或换一种说法。`)，并将⚠️警告追加accumulated_text，随后既有persist/Assistant消息保留工具结果和警告，TurnFinished正常收尾。不再静默。
 - 测试新增源断言无for _sub0..10、实际有ToolLoopBreaker.default/observe/stop reason/告警；修正测试include自身字面导致的假阳性（只扫`#[cfg(test)]`前production）。cargo test --release -p kernel-runtime --lib --locked concierge_routing_tests => **2 passed/0 failed/0 warning**。
 - 局限：只接入共享熔断，未将Concierge历史接入compact_session/上下文压缩，未进行真实模型多轮/取消集成测试。未重打包。
+
+---
+
+## 170. AUDIT_2_1_0_BETA38.md Item8（后续）：Concierge新建session id联动，防Rust行被旧前端保存抹除或双份
+
+- 原conciergeActions两条canvas-mutated仅带title/topics/.../revision不接收incoming.sessions：autoOpen:false时后续saveDocument用旧sessions把Rust刚创建的sess-XXXXXXXX抹掉；autoOpen:true时pendingCreates不含effect.sessionId，startNewSession再random生成第二个id，发生幽灵空会话。
+- 新增src/utils/conciergeSessionMerge.ts T extends{id:string}：mergeIncomingSessions(current,incoming)基于current ids只append incoming缺失session，保留当前行对象/顺序/内容，不拿旧incoming覆盖本地；返回新array便于store。若incoming全重复返回浅新数组不改变内容。
+- conciergeActions：两处canvas-mutated doc重建加`sessions: mergeIncomingSessions(s.doc.sessions, incoming.sessions)`，System/直接两path覆盖；pendingCreates item增sessionId，session-created接收effect.sessionId，最终startNewSession调用传sessionId。
+- 类型store/types.ts startNewSession opts增sessionId?:string。sessionActions.startNewSession：先查flushed.sessions.find(id===opts.sessionId)；found复用id、existing.stageData与messages，并更新activeStage=targetStage；不存在走原empty welcome/stageData。nextDoc.sessions把同id已有项过滤掉后把复用newSession放首位，避免重复；chatItems用existing.messages??welcome。math空板初始化仅新session；updateConfig/sendPrompt/saveDocument后续原逻辑。
+- 测试tests/conciergeSessionIdentity.test.mts两项：真实merge检查保留local对象同引用/title、新Rust添加、重复不复制；静态检查两个handler、effect.sessionId传递/类型/startNewSession查找与去重。pnpm exec tsc --noEmit0、pnpm test **220/220**。
+- 未做真实Concierge模型GUI建会话/刷新持久化/多创建并发，未重打包。
