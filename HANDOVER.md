@@ -4149,3 +4149,12 @@ audio/
 - 自定义提供商：`clear_custom_provider_key(id)` 验证 id 已存在且没有多个 id 归一化到同一 key ref（否则拒绝，避免误删别的提供商），只 `try_clear_api_key` 自己的 ref 并返回保存了配置的列表，不删 provider、不改 URL/模型；IPC 注册、模型缓存失效，前端 API `clearCustomProviderKey` 经 SettingsView handler + refreshAuth 更新。编辑表单每个 apiKeyConfigured 的提供商显示独立 `clear-custom-provider-key-{id}` 按钮。
 - 本地语音：`SpeechTab` 的 localApiKey 非空时在输入旁显示独立 `clear-speech-local-api-key`，handler 只 patch `{localApiKey:''}`，保留端点/模型/音色/provider，busy+toast；`updateSpeechConfigPartial` 持久化失败时，仅当当前配置仍是这次 optimistic next 才回滚为 previous，然后抛错。
 - 验证：`pnpm exec tsc --noEmit` 0；`pnpm test` **180/180**（新增 perKeySecretClear 3项）；`cargo test --release -p kernel-auth --lib --locked` **25 passed**，新增外部 key tombstone 重启保持且 env 源不变测试、未知/冲突 custom id 零接触拒绝测试；`cargo check --manifest-path src-tauri/Cargo.toml --lib --locked` dev通过。Windows dev：独立 .tmp/dev-data，对本地语音临时写入 test key→点击清空→ toast 成功、输入空、按钮消失，speech_config.json 里仅 localApiKey 空且 ttsProvider/localTtsUrl/localTtsModel/localAsrUrl/localAsrModel/ttsVoice保留；测试后已将dev TTS provider恢复 deepseek-official。DeepSeek API dsh-compat 在 dev 清空后界面绿点消失，auth_prefs.json 的 clearedApiKeyRefs 仅 DEEPSEEK_API_KEY，readDshCompat 仍 true，OpenCode Go 绿点保持；没有改真实 ~/.dsh。未在真实发布包/生产键链上执行破坏性测试，未重打包 APK（用户要求先不build，仍用 Windows dev）。
+
+---
+
+## 141. AUDIT_2_1_0_BETA38.md 跟进：web_search/web_fetch 审批标签真实公开 + 在途回合取消（开发中，未重打包）
+
+- 审计原状：dispatch_web 搜索审批始终 `curl https://api.anysearch.com/v1/search`，deepseek-official 模式误导且隐藏 query；fetch URL按600字符截断；审批通过后 execute_web_* 没有取消，HTTP/重试仍可运行。
+- 修复在 `kernel-tools/src/dispatch_web.rs`：新增纯函数 `search_approval_label(mode,active_provider,query,count,tag)`。显式 deepseek-official→DeepSeek `/v1/tools/search`，显式 anysearch→AnySearch `/v1/search`，auto仅当 active_provider以deepseek开头且无tag时先DeepSeek并把AnySearch fallback写入标签，其余auto仅AnySearch。标签保留curl首行供既有权限分类，后附未经截断的完整query/count/tag。`fetch_approval_label` 保留整个目标URL（不再600截断）并列出可能路由：DeepSeek官方 `/v1/tools/fetch`、AnySearch `/v1/extract`、直连目标。
+- `cancellable_web_execution(cancel, future)` 只包网络/解析阶段，若ctx.cancel存在用biased tokio::select与token.cancelled竞速，取消返回`WEB_CANCELLED: 回合已取消`，drop执行future从而停止reqwest send/body stream与retry backoff；已取消不poll内部future，无token原行为不变。审批等待取消沿用beta.36。仅dispatch入口调用，外部直调execute_web_*未额外约束。
+- 回归在dispatch_web内cfg(test)：审批标签校验deepseek-only不出现AnySearch、anysearch-only、auto回退/tag选择、完整query；超过600字符长URL原样进入fetch标签且列全路由；pending future取消20ms完成；already cancelled future零poll。`cargo +stable-x86_64-pc-windows-gnu test --release -p kernel-tools --lib --locked` **95 passed**（新增4）。未在Windows dev进行真实外网搜索/抓取或GUI审批取消；只Rust自动化，未重打包APK，Pad仍离线。goal active。
