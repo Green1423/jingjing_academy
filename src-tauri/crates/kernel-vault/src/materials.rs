@@ -47,6 +47,76 @@ fn sanitize_material_file_component(raw: &str) -> String {
     }
 }
 
+/// Use an exclusive destination for every selection, including repeated names.
+/// Keep the display title intact even if the filesystem cannot fit a prefixed name.
+fn store_material(
+    dir: &Path,
+    name: &str,
+    mut input: impl std::io::Read,
+) -> Result<(PathBuf, u64), VaultError> {
+    // Reserve 32 hex digits and the underscore before the filename.
+    const SUFFIX_BYTES: usize = 255 - 32 - 1;
+    let safe_name = sanitize_material_file_component(name);
+    let suffix = if safe_name.len() <= SUFFIX_BYTES {
+        safe_name
+    } else {
+        match Path::new(&safe_name).extension().and_then(|s| s.to_str()) {
+            Some(ext) if "file.".len() + ext.len() <= SUFFIX_BYTES => format!("file.{ext}"),
+            _ => "file".to_owned(),
+        }
+    };
+    loop {
+        let path = dir.join(format!("{}_{suffix}", Uuid::new_v4().simple()));
+        let mut output = match std::fs::File::create_new(&path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.into()),
+        };
+        let result = std::io::copy(&mut input, &mut output);
+        drop(output);
+        match result {
+            Ok(size) => return Ok((path, size)),
+            Err(e) => {
+                let _ = std::fs::remove_file(path);
+                return Err(e.into());
+            }
+        }
+    }
+}
+
+// File type selects a decoder only. Unknown formats keep their original bytes and MIME.
+fn text_kind(ext: &str, mime: &str) -> Option<&'static str> {
+    match ext {
+        "py" | "rs" | "ts" | "tsx" | "js" | "jsx" | "c" | "cpp" | "h" | "java" | "go"
+        | "sql" | "sh" | "ps1" => Some("code"),
+        "txt" | "text" | "md" | "markdown" | "json" | "jsonc" | "csv" | "tsv" | "log"
+        | "xml" | "yaml" | "yml" | "toml" | "ini" | "cfg" | "conf" | "css" | "scss"
+        | "less" | "html" | "htm" | "mjs" | "cjs" | "kt" | "kts" | "swift" | "rb"
+        | "php" | "cc" | "hpp" | "cs" | "bash" | "zsh" | "bat" | "cmd" | "tex"
+        | "latex" | "gradle" | "properties" | "rst" | "adoc" => Some("note"),
+        _ if mime.starts_with("text/") || matches!(
+            mime.split(';').next().unwrap_or(""),
+            "application/json" | "application/xml" | "application/yaml" | "application/yml"
+            | "application/javascript" | "application/ecmascript" | "application/x-javascript"
+            | "application/x-httpd-php" | "application/x-sh" | "application/sql"
+            | "application/toml" | "application/x-tex" | "application/rtf"
+        ) => Some("note"),
+        _ => None,
+    }
+}
+
+fn file_metadata(mime: &str, size: u64) -> (String, String, String) {
+    let mime = if mime.is_empty() { "application/octet-stream" } else { mime };
+    let message = if size == 0 { "文件为空。" } else { "已保存原文件，暂时无法预览此格式。" };
+    ("file".into(), mime.into(), message.into())
+}
+
+fn text_metadata(kind: &str, mime: &str, bytes: &[u8]) -> (String, String, String) {
+    let mime = if mime.is_empty() { "text/plain" } else { mime };
+    let preview = String::from_utf8_lossy(&bytes[..bytes.len().min(4 * 24_000)]);
+    (kind.into(), mime.into(), preview.chars().take(24_000).collect())
+}
+
 impl VaultStore {
     /// Canonical directory of an existing notebook workspace, or `None` when the
     /// notebook id is malformed or the workspace has not been created yet.
@@ -98,7 +168,8 @@ impl VaultStore {
                     .join("\n\n")
             }),
             "xlsx" | "odt" | "ods" | "odp" => extract_ooxml_text(&tmp_path, &ext),
-            _ => Ok(String::from_utf8_lossy(bytes).into_owned()),
+            _ if text_kind(&ext, "").is_some() => Ok(String::from_utf8_lossy(bytes).into_owned()),
+            _ => Ok(String::new()),
         };
         let _ = std::fs::remove_file(&tmp_path);
         res
@@ -144,12 +215,7 @@ impl VaultStore {
             .filter(|s| !s.trim().is_empty())
             .unwrap_or("study_file")
             .to_string();
-        let safe_name = sanitize_material_file_component(&orig_name);
-        let stamp = &Uuid::new_v4().to_string()[..6];
-        let dest_path = sources_dir.join(format!("{stamp}_{safe_name}"));
-        std::fs::write(&dest_path, bytes)?;
-
-        let size_bytes = bytes.len() as u64;
+        let (dest_path, size_bytes) = store_material(&sources_dir, &orig_name, bytes)?;
         let ext = Path::new(&orig_name)
             .extension()
             .and_then(|e| e.to_str())
@@ -157,7 +223,9 @@ impl VaultStore {
             .to_ascii_lowercase();
         let mime_hint = mime_type_hint.unwrap_or("").to_ascii_lowercase();
 
-        let (kind, mime_type, extracted) = if matches!(
+        let (kind, mime_type, extracted) = if bytes.is_empty() {
+            file_metadata(&mime_hint, 0)
+        } else if matches!(
             ext.as_str(),
             "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp"
         ) || mime_hint.starts_with("image/")
@@ -202,32 +270,14 @@ impl VaultStore {
                 "application/vnd.openxmlformats-officedocument".to_string(),
                 text.chars().take(24_000).collect(),
             )
-        } else if matches!(
-            ext.as_str(),
-            "py" | "rs" | "ts" | "tsx" | "js" | "jsx" | "c" | "cpp" | "h" | "java" | "go"
-                | "sql" | "sh" | "ps1"
-        ) {
-            let text = String::from_utf8_lossy(bytes).into_owned();
-            (
-                "code".to_string(),
-                "text/plain".to_string(),
-                text.chars().take(24_000).collect(),
-            )
+        } else if let Some(kind) = text_kind(&ext, &mime_hint) {
+            text_metadata(kind, &mime_hint, bytes)
         } else {
-            let text = String::from_utf8_lossy(bytes).into_owned();
-            (
-                "note".to_string(),
-                if mime_hint.is_empty() {
-                    "text/plain".to_string()
-                } else {
-                    mime_hint
-                },
-                text.chars().take(24_000).collect(),
-            )
+            file_metadata(&mime_hint, size_bytes)
         };
 
         Ok(NotebookSource {
-            id: format!("src-{}", &Uuid::new_v4().to_string()[..8]),
+            id: format!("src-{}", Uuid::new_v4().simple()),
             title: orig_name,
             kind,
             content: extracted,
@@ -283,13 +333,9 @@ impl VaultStore {
             .and_then(|s| s.to_str())
             .unwrap_or("study_file")
             .to_string();
-        let safe_name = sanitize_material_file_component(&orig_name);
-        let stamp = &Uuid::new_v4().to_string()[..6];
-        let dest_path = sources_dir.join(format!("{stamp}_{safe_name}"));
-        std::fs::copy(src_path, &dest_path)?;
-
-        let meta = std::fs::metadata(&dest_path)?;
-        let size_bytes = meta.len();
+        let (dest_path, size_bytes) = store_material(
+            &sources_dir, &orig_name, std::fs::File::open(src_path)?,
+        )?;
         let ext = src_path
             .extension()
             .and_then(|e| e.to_str())
@@ -297,6 +343,7 @@ impl VaultStore {
             .to_ascii_lowercase();
 
         let (kind, mime_type, extracted) = match ext.as_str() {
+            _ if size_bytes == 0 => file_metadata("", 0),
             "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" => {
                 let mime = match ext.as_str() {
                     "jpg" | "jpeg" => "image/jpeg",
@@ -340,29 +387,19 @@ impl VaultStore {
                     text.chars().take(24_000).collect(),
                 )
             }
-            "py" | "rs" | "ts" | "tsx" | "js" | "jsx" | "c" | "cpp" | "h" | "java" | "go"
-            | "sql" | "sh" | "ps1" => {
-                let raw = std::fs::read(&dest_path)?;
-                let text = String::from_utf8_lossy(&raw).into_owned();
-                (
-                    "code".to_string(),
-                    "text/plain".to_string(),
-                    text.chars().take(24_000).collect(),
-                )
-            }
-            _ => {
-                let raw = std::fs::read(&dest_path)?;
-                let text = String::from_utf8_lossy(&raw).into_owned();
-                (
-                    "note".to_string(),
-                    "text/plain".to_string(),
-                    text.chars().take(24_000).collect(),
-                )
-            }
+            _ => match text_kind(&ext, "") {
+                Some(kind) => {
+                    use std::io::Read;
+                    let mut preview = Vec::new();
+                    std::fs::File::open(&dest_path)?.take(4 * 24_000).read_to_end(&mut preview)?;
+                    text_metadata(kind, "", &preview)
+                }
+                None => file_metadata("", size_bytes),
+            },
         };
 
         Ok(NotebookSource {
-            id: format!("src-{}", &Uuid::new_v4().to_string()[..8]),
+            id: format!("src-{}", Uuid::new_v4().simple()),
             title: orig_name,
             kind,
             content: extracted,
@@ -397,6 +434,21 @@ impl VaultStore {
             .file_path
             .as_deref()
             .and_then(|fp| self.confine_notebook_file(notebook_id, fp));
+        if source.kind == "file" {
+            return Ok(MaterialViewPayload {
+                source: source.clone(),
+                render_kind: "text".into(),
+                binary_base64: None,
+                sections: vec![MaterialSection {
+                    index: 1,
+                    title: source.title.clone(),
+                    blocks: vec![source.content.clone()],
+                    tables: vec![],
+                    notes: None,
+                }],
+                annotations,
+            });
+        }
         let ext = fp_opt
             .as_deref()
             .and_then(|p| p.extension())
@@ -680,6 +732,52 @@ mod confinement_tests {
 #[cfg(test)]
 mod upload_filename_tests {
     use super::*;
+
+    #[test]
+    fn repeated_and_long_filenames_use_distinct_files_without_changing_titles() {
+        let root = std::env::temp_dir().join(format!("jj_names_{}", Uuid::new_v4()));
+        let vault = VaultStore::new(root.clone()).unwrap();
+        let note = vault.create_notebook("同名资料").unwrap();
+        let name = format!("{}.txt", "长".repeat(128));
+        let first = vault.save_uploaded_bytes(&note.id, &name, None, b"first").unwrap();
+        let second = vault.save_uploaded_bytes(&note.id, &name, None, b"second").unwrap();
+        assert_eq!(first.title, name);
+        assert_eq!(second.title, name);
+        assert_ne!(first.id, second.id);
+        assert_ne!(first.file_path, second.file_path);
+        assert_eq!(std::fs::read(first.file_path.unwrap()).unwrap(), b"first");
+        assert_eq!(std::fs::read(second.file_path.unwrap()).unwrap(), b"second");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn generic_uploads_preserve_bytes_without_exposing_binary_data_as_text() {
+        let root = std::env::temp_dir().join(format!("jj_binary_{}", Uuid::new_v4()));
+        let vault = VaultStore::new(root.clone()).unwrap();
+        let note = vault.create_notebook("任意格式").unwrap();
+        let raw = b"not model text\0\xff";
+        let path = root.join("archive.custom");
+        std::fs::write(&path, raw).unwrap();
+        let encoded = base64::engine::general_purpose::STANDARD.encode(raw);
+        let uploaded = vault.save_uploaded_base64(&note.id, "archive.custom", Some("application/zip"), &encoded).unwrap();
+        assert_eq!(uploaded.mime_type.as_deref(), Some("application/zip"));
+        for source in [uploaded, vault.import_study_file(&note.id, &path).unwrap()] {
+            assert_eq!(source.kind, "file");
+            assert_eq!(std::fs::read(source.file_path.as_ref().unwrap()).unwrap(), raw);
+            assert!(!source.content.contains("not model text"));
+            let view = vault.load_material_view(&note.id, &source).unwrap();
+            assert_eq!(view.sections[0].blocks, vec![source.content]);
+        }
+        let empty = vault.save_uploaded_base64(&note.id, "empty.pdf", None, "").unwrap();
+        assert_eq!(empty.size_bytes, Some(0));
+        assert_eq!(vault.load_material_view(&note.id, &empty).unwrap().render_kind, "text");
+        let plain = vault.save_uploaded_bytes(&note.id, "lesson.abc", Some("text/plain"), b"hello").unwrap();
+        assert_eq!(plain.content, "hello");
+        let unknown = vault.save_uploaded_bytes(&note.id, "no-extension", None, b"not model text").unwrap();
+        assert_eq!(unknown.kind, "file");
+        assert!(!unknown.content.contains("not model text"));
+        let _ = std::fs::remove_dir_all(root);
+    }
 
     #[test]
     fn uploaded_filename_component_neutralizes_controls_reserved_devices_and_trailing_dots() {

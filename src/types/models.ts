@@ -19,6 +19,8 @@ export interface ComposerAttachment {
   dataUrl?: string;
   base64Data?: string;
   textContent?: string;
+  /** In-memory only. Read one original at a time when archiving a batch. */
+  originalFile?: File;
   /** Present when this attachment reuses an already-uploaded NotebookSource (prevents duplicate archiving). */
   existingSourceId?: string;
   sourceKind?: NotebookSource['kind'];
@@ -256,7 +258,7 @@ export interface FocusLesson {
 export interface NotebookSource {
   id: string;
   title: string;
-  kind: 'note' | 'url' | 'pdf' | 'image' | 'code' | 'doc';
+  kind: 'note' | 'url' | 'pdf' | 'image' | 'code' | 'doc' | 'file';
   content: string;
   filePath?: string | null;
   sizeBytes?: number | null;

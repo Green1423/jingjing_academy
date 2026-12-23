@@ -9,7 +9,7 @@ interface FileDropOverlayProps {
 /** Animated dashed drop surface shown while files are dragged over a page. */
 export const FileDropOverlay: React.FC<FileDropOverlayProps> = ({
   title = '松手导入',
-  hint = '松开鼠标即可导入文件 · 支持 PDF、Word、PPT、Markdown、代码、文本和图片',
+  hint = '可一次导入多个文件，格式不限',
 }) => (
   <div
     data-testid="file-drop-overlay"

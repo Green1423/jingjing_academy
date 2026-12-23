@@ -22,7 +22,7 @@ import { reconcileStepEditView } from '@/utils/stepEdit';
 import { isStageFileKind } from '@/utils/stageFiles';
 import {
   buildTurnPayloadFromAttachments,
-  prepareTurnAttachmentsForNotebook,
+  isLocalAttachment, prepareTurnAttachmentsForNotebook, saveLocalAttachments,
   type ResolvedTurnAttachments,
 } from '@/utils/attachments';
 import {
@@ -108,11 +108,9 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
     retryState?: SendPromptRetryState,
   ): Promise<void> => {
     const guardStepCommit = retryState?.requireStepCommit ?? requireStepCommit === true;
-    const preparedAttachments = retryState
-      ? { attachments: [], droppedCount: 0 }
-      : prepareTurnAttachmentsForNotebook(attachments, get().doc.sources);
-    const safeAttachments = preparedAttachments.attachments;
-    if (!retryState && preparedAttachments.droppedCount > 0) {
+    const { attachments: safeAttachments, reusedSources, droppedCount } =
+      prepareTurnAttachmentsForNotebook(retryState ? undefined : attachments, get().doc.sources);
+    if (droppedCount > 0) {
       get().showToast('已忽略不属于当前笔记本的引用资料');
     }
     const resolved: ResolvedTurnAttachments = retryState
@@ -204,7 +202,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
       return;
     }
     const uploadReserved = !retryState
-      && safeAttachments.some((att) => !att.existingSourceId && Boolean(att.base64Data));
+      && safeAttachments.some(isLocalAttachment);
     if (uploadReserved) {
       // Reserve the turn before awaiting Vault uploads. The placeholder
       // conversation is only appended after uploads; the runningTurns key is
@@ -217,24 +215,9 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
     // Persist newly uploaded attachments (photos, images, PDFs, Office docs, Markdown, code)
     // into Vault & `doc.sources`; skip re-uploading attachments reused from existing `doc.sources`!
     if (!retryState && safeAttachments.length > 0) {
-      const newlySaved: NotebookSource[] = [];
-      const reusedSources: NotebookSource[] = [];
+      let newlySaved: NotebookSource[] = [];
       try {
-      for (const att of safeAttachments) {
-        if (att.existingSourceId) {
-          const existing = (get().doc.sources ?? []).find((s) => s.id === att.existingSourceId);
-          if (existing) reusedSources.push(existing);
-          continue;
-        }
-        if (!att.base64Data) continue;
-        const saved = await api.saveUploadedStudyMaterial(
-          originNotebookId,
-          att.name,
-          att.mediaType || null,
-          att.base64Data,
-        );
-        newlySaved.push(saved);
-      }
+        if (uploadReserved) newlySaved = await saveLocalAttachments(originNotebookId, safeAttachments);
       } catch (e) {
         if (uploadReserved) {
           set((s) => {

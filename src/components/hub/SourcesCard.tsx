@@ -55,7 +55,7 @@ export function SourcesCard({
           className="w-full py-4 px-3 rounded-2xl border border-dashed border-[var(--md-sys-color-outline-variant)] hover:border-[var(--md-sys-color-primary)]/60 text-jj-11-5 text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)] flex flex-col items-center gap-1.5 transition-colors disabled:opacity-50"
         >
           <FileUp className="w-4 h-4 text-[var(--md-sys-color-primary)]" />
-          <span>点击上传 PDF / Word / PPT / Markdown / 代码 / 图片</span>
+          <span>点击选择文件，支持多选和拖入</span>
         </button>
       ) : (
         <div className="space-y-1.5">
@@ -75,7 +75,7 @@ export function SourcesCard({
             </div>
                   <div className="text-jj-10 text-[var(--md-sys-color-on-surface-variant)] flex items-center gap-1.5">
                     <span className="uppercase">{src.kind}</span>
-                    {src.sizeBytes ? <span>· {formatFileSize(src.sizeBytes)}</span> : null}
+                    {src.sizeBytes != null ? <span>· {formatFileSize(src.sizeBytes)}</span> : null}
                   </div>
                 </div>
               </div>

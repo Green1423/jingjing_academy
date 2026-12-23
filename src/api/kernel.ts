@@ -1,4 +1,4 @@
-import { ATTACHMENT_ACCEPT } from '@/utils/attachmentPolicy';
+import { attachmentKind } from '@/utils/attachmentPolicy';
 import type { PrefetchRecord, PrefetchRegistration } from '@/types/prefetch';
 import { invoke, Channel } from '@tauri-apps/api/core';
 import { open, save } from '@tauri-apps/plugin-dialog';
@@ -565,13 +565,7 @@ export async function extractUploadedFile(
   fileName: string,
   bytesBase64: string,
 ): Promise<string> {
-  if (!isTauriRuntime()) {
-    try {
-      return atob(bytesBase64);
-    } catch {
-      return '';
-    }
-  }
+  if (!isTauriRuntime()) return '';
   return invoke<string>('extract_uploaded_file', {
     fileName,
     bytesBase64,
@@ -650,23 +644,17 @@ export async function saveUploadedStudyMaterial(
 ): Promise<NotebookSource> {
   if (!isTauriRuntime()) {
     const ext = fileName.split('.').pop()?.toLowerCase() ?? '';
-    const kind: NotebookSource['kind'] =
-      mimeType?.startsWith('image/') || /^(png|jpe?g|webp|gif|bmp)$/.test(ext)
-        ? 'image'
-        : ext === 'pdf'
-          ? 'pdf'
-          : /^(docx|pptx|xlsx)$/.test(ext)
-            ? 'doc'
-            : /^(py|ts|tsx|js|rs|c|cpp|java|go)$/.test(ext)
-              ? 'code'
-              : 'note';
+    const preview = attachmentKind({ name: fileName, type: mimeType ?? '', size: bytesBase64.length });
+    const kind: NotebookSource['kind'] = preview === 'document' ? (ext === 'pdf' ? 'pdf' : 'doc')
+      : preview === 'text' ? (/^(py|ts|tsx|js|rs|c|cpp|java|go)$/.test(ext) ? 'code' : 'note')
+      : preview;
     return {
       id: `src-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
       title: fileName,
       kind,
       content: '',
       filePath: null,
-      sizeBytes: Math.round((bytesBase64.length * 3) / 4),
+      sizeBytes: (bytesBase64.length / 4) * 3 - (bytesBase64.endsWith('==') ? 2 : bytesBase64.endsWith('=') ? 1 : 0),
       mimeType,
       addedAt: new Date().toISOString(),
     };
@@ -688,7 +676,6 @@ export function pickStudyFilesViaWebView(): Promise<File[]> {
     const input = document.createElement('input');
     input.type = 'file';
     input.multiple = true;
-    input.accept = ATTACHMENT_ACCEPT;
     input.style.position = 'fixed';
     input.style.left = '-9999px';
     input.style.top = '-9999px';

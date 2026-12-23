@@ -1347,16 +1347,19 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
           : 'canvas-step';
 
     // Embed original photo(s) as image cards on canvas so user can compare side-by-side with AI notes
+    let nextPhotoY = 90;
     const photoCards: CanvasCard[] = photos.map((p, idx) => {
       const aspect = p.width / Math.max(1, p.height);
       const cardW = Math.min(400, Math.max(260, Math.round(280 * Math.min(1.5, aspect))));
       const cardH = Math.min(340, Math.max(180, Math.round(cardW / Math.max(0.55, aspect)) + 52));
+      const y = nextPhotoY;
+      nextPhotoY += cardH + 36;
       return {
         id: `photo-card-${Date.now().toString(36)}-${idx}`,
         kind: 'image',
         title: photos.length > 1 ? `原始照片 #${idx + 1}` : `原始照片 · ${p.name.replace(/\.[^.]+$/, '')}`,
         x: 80,
-        y: 90 + idx * (cardH + 36),
+        y,
         width: cardW,
         height: cardH,
         markdown: `![${p.name}](${p.dataUrl})`,
@@ -1401,11 +1404,13 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       }
     }
 
+    if (get().doc.id !== nbIdForPhotos) return;
     const prevSid = get().activeSessionId;
     const baseDoc = prevSid ? syncWorkingStageIntoSession(get().doc, prevSid) : get().doc;
     const nextDoc: CanvasDocument = {
       ...baseDoc,
-      revision: baseDoc.revision + 1,
+      // Native uploads advance the live document once per successfully saved photo.
+      revision: baseDoc.revision + savedPhotoSources.length + 1,
       activeSessionId: id,
       cards: stageData.cards,
       edges: stageData.edges,

@@ -1,37 +1,55 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
-import {
-  ATTACHMENT_ACCEPT, MAX_ATTACHMENT_MIB, MAX_ATTACHMENTS, selectAttachments, validateAttachment,
-} from '../src/utils/attachmentPolicy.ts';
+import { formatFileSize } from '../src/utils/format.ts';
+import { attachmentKind, duplicateAttachmentNotice } from '../src/utils/attachmentPolicy.ts';
 
 const read = (file: string) => readFileSync(new URL('../src/' + file, import.meta.url), 'utf8');
 const file = (name: string, size = 2, lastModified = 1, type = '') =>
   ({ name, size, lastModified, type } as File);
 
-test('all pickers share file validation including unnamed camera images, documents and binary rejections', () => {
-  const limit = MAX_ATTACHMENT_MIB * 1024 * 1024;
-  for (const name of ['a.xlsx', 'a.tsx', 'a.yaml', 'a.md', 'a.odt', 'a.pdf', 'a.rs']) {
-    assert.ok(ATTACHMENT_ACCEPT.split(',').includes(name.slice(1)));
-    assert.doesNotThrow(() => validateAttachment(file(name, limit)));
-  }
-  assert.doesNotThrow(() => validateAttachment(file(''), true));
-  assert.throws(() => validateAttachment(file('a.pdf', limit + 1)), /不能超过/);
-  assert.throws(() => validateAttachment(file('a.png', 0), true), /文件为空/);
-  assert.throws(() => validateAttachment(file('a.bin')), /暂不支持/);
+test('generic file pickers accept all extensions, empty files and files above the former 64 MiB cap', () => {
+  const large = 64 * 1024 * 1024 + 1;
+  for (const name of ['a.xlsx', 'a.odt', 'a.pdf']) assert.equal(attachmentKind(file(name, large)), 'document');
+  for (const name of ['a.tsx', 'a.yaml', 'a.md', 'a.rs']) assert.equal(attachmentKind(file(name, large)), 'text');
+  assert.equal(attachmentKind(file(''), true), 'image');
+  assert.equal(attachmentKind(file('a.png', 0)), 'file');
+  assert.equal(attachmentKind(file('a.bin', large)), 'file');
+  assert.equal(attachmentKind(file('unknown', large, 1, 'application/octet-stream')), 'file');
+  assert.equal(attachmentKind(file('song.mp3', large, 1, 'audio/mpeg')), 'file');
+  assert.equal(attachmentKind(file('data', 5, 1, 'application/json; charset=utf-8')), 'text');
+  assert.equal(attachmentKind(file('binary', 5, 1, 'application/json-binary')), 'file');
   for (const path of ['components/UnifiedComposer.tsx', 'components/hub/HubFileInput.tsx',
-    'components/CreateResourceModal.tsx', 'api/kernel.ts']) assert.ok(read(path).includes('ATTACHMENT_ACCEPT'));
+    'components/CreateResourceModal.tsx', 'api/kernel.ts']) {
+    assert.doesNotMatch(read(path), /ATTACHMENT_ACCEPT|input\.accept\s*=|MAX_ATTACHMENTS|\.slice\(0, 4\)/);
+  }
 });
 
-test('duplicate files do not consume slots, pending files and existing references count toward the same limit', () => {
-  const a = file('a.md'), b = file('a.md', 2, 2);
-  const input = [a, b, file('a.md', 2, 2), file('c.txt'), file('d.txt')];
-  const { accepted, notice } = selectAttachments(input, [a], MAX_ATTACHMENTS - 3);
-  assert.deepEqual(accepted, [b, input[3]]);
-  assert.match(notice, /2 个重复文件/);
-  assert.match(notice, /1 个未添加/);
-  assert.equal(selectAttachments(Array.from({ length: 9 }, (_, i) => file(i + '.md'))).accepted.length, 8);
-  assert.deepEqual(selectAttachments([a]).accepted, [a]);
+test('zero-byte files are distinct from references without a known size', () => {
+  assert.equal(formatFileSize(0), '0 B');
+  assert.equal(formatFileSize(undefined), '');
+  assert.equal(formatFileSize(null), '');
+});
+
+test('matching file metadata is advisory and does not discard files', () => {
+  const files = Array.from({ length: 16 }, (_, i) => file(i + '.bin'));
+  assert.equal(duplicateAttachmentNotice(files, []), '');
+  assert.match(duplicateAttachmentNotice(files, [file('0.bin')]), /1 个/);
+  assert.match(duplicateAttachmentNotice([...files, file('1.bin')], [file('0.bin')]), /2 个/);
+  assert.equal(files.length, 16);
+});
+
+test('a zero-byte upload is a real attachment in both chat paths and the notebook wizard', () => {
+  for (const action of ['sendPromptAction', 'conciergeActions', 'notebookActions']) {
+    const code = read('store/actions/' + action + '.ts');
+    assert.doesNotMatch(code, /!att\.base64Data|Boolean\(att\.base64Data\)/);
+    assert.match(code, /saveLocalAttachments\(/);
+  }
+  const upload = read('utils/attachments.ts');
+  assert.match(upload, /file\.size === 0\) return Promise\.resolve\(''\)/);
+  assert.match(upload, /att\.base64Data != null/);
+  assert.match(upload, /saveLocalAttachment\(notebookId, att\)/);
+  assert.doesNotMatch(read('components/NewNotebookView.tsx'), /MAX_ATTACHMENT|64 MiB/);
 });
 
 test('wizard has one submit route and uses the same draft and cards as the composer', () => {

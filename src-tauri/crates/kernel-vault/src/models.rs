@@ -403,7 +403,7 @@ pub struct FocusLesson {
 pub struct NotebookSource {
     pub id: String,
     pub title: String,
-    /// "note" | "url" | "pdf" | "image" | "code" | "doc"
+    /// "note" | "url" | "pdf" | "image" | "code" | "doc" | "file"
     pub kind: String,
     pub content: String,
     #[serde(default)]

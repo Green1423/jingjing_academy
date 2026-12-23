@@ -76,7 +76,7 @@ export function AddSourceDialog({ sourceImport }: AddSourceDialogProps) {
               <span className="text-sm font-medium text-[var(--md-sys-color-on-surface)]">
                 {importing ? '正在上传并解析文件...' : '选择本地学习文件（支持多选）'}
               </span>
-              <span>支持 PDF、Word (.docx)、PPT (.pptx)、Markdown、TXT、CSV、代码与图片</span>
+              <span>可选择任意格式的文件，无法解析的文件会保留原件。</span>
             </button>
           ) : (
             <form onSubmit={handleAddSource} className="space-y-3">

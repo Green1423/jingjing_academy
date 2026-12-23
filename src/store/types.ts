@@ -256,7 +256,7 @@ moveMindmapNode: (nodeId: string, newParentId: string) => boolean;
       mimeType?: string | null;
     }[];
     filePaths?: string[];
-    attachments?: Array<ComposerAttachment & { originalFile?: File }>;
+    attachments?: ComposerAttachment[];
     requirement: string;
   }) => Promise<void>;
   setMobileSessionPane: (p: 'chat' | 'stage') => void;

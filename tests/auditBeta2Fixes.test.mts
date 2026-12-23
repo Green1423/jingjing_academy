@@ -295,9 +295,10 @@ test('audit round 5: mathjs numeric dependency graph is split from the main bund
 
 test('audit round 6: arbitrary binaries stay out of model text and composer unmount releases microphone', () => {
   const attachments = read('src/utils/attachmentPolicy.ts');
-  assert.match(read('src/utils/attachments.ts'), /validateAttachment\(file, forceImage\)/);
-  assert.match(attachments, /isLikelyTextAttachment\(name, file\.type\)/);
-  assert.match(attachments, /暂不支持直接读取此文件格式/);
+  const processor = read('src/utils/attachments.ts');
+  assert.match(processor, /attachmentKind\(file, forceImage\)/);
+  assert.match(processor, /kind === 'text'[\s\S]{0,240}\.text\(\)/);
+  assert.match(attachments, /isLikelyTextAttachment\(file.name, file.type\) \? 'text' : 'file'/);
   assert.match(attachments, /TEXT_EXT_RE = new RegExp.*textExtensions/);
   assert.match(attachments, /'rs', 'java'/);
   assert.match(attachments, /TEXT_MIME_RE.*text\\\//);

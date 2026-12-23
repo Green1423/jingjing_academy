@@ -1,7 +1,7 @@
 /** Shared compact display formatters used by Hub, Study Concierge and composers. */
 
 export function formatFileSize(bytes?: number | null, kbDecimals = 1): string {
-  if (!bytes || bytes <= 0) return '';
+  if (bytes == null || bytes < 0) return '';
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(kbDecimals)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;

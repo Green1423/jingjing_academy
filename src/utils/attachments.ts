@@ -6,65 +6,91 @@ import type {
 } from '@/types/models';
 import { compressImageFile } from '@/utils/imageCompress';
 import * as api from '@/api/kernel';
-import { BINARY_DOC_EXT_RE, looksLikeImageFile, validateAttachment } from './attachmentPolicy';
+import { attachmentError, attachmentKind } from './attachmentPolicy';
 
 export function readFileAsBase64(file: File): Promise<string> {
+  if (file.size === 0) return Promise.resolve('');
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
       const raw = typeof reader.result === 'string' ? reader.result : '';
-      const [, b64 = ''] = raw.split(';base64,');
-      resolve(b64);
+      const marker = ';base64,';
+      const separator = raw.indexOf(marker);
+      if (separator < 0 || separator + marker.length === raw.length) return reject(new Error(`读取文件失败：${file.name}`));
+      resolve(raw.slice(separator + marker.length));
     };
     reader.onerror = () => reject(new Error(`读取文件失败：${file.name}`));
     reader.readAsDataURL(file);
   });
 }
 
-/**
- * Converts a picked/captured File into a Harness-style ComposerAttachment:
- * - Images (including Android camera content:// URIs with empty MIME) -> compressed thumbnail + base64
- * - PDF / DOCX / PPTX / XLSX -> extracted via Rust `extract_uploaded_file`
- * - Markdown / TXT / Code -> decoded directly as UTF-8 text
- */
+/** Keep non-image originals as File handles. Only image previews need base64 in the draft. */
 export async function processFileToComposerAttachment(
   file: File,
   forceImage = false,
 ): Promise<ComposerAttachment> {
   const name = file.name?.trim() || (forceImage ? `photo-${Date.now().toString(36)}.jpg` : `file-${Date.now().toString(36)}`);
-  validateAttachment(file, forceImage);
-  const isImage = forceImage || looksLikeImageFile(file);
-
-  if (isImage) {
-    const compressed = await compressImageFile(file, name, 1440, 0.86);
-    return {
-      id: `att-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
-      kind: 'image',
-      name,
-      sizeBytes: file.size,
-      mediaType: compressed.mediaType,
-      dataUrl: compressed.dataUrl,
-      base64Data: compressed.base64Data,
-    };
+  const kind = attachmentKind(file, forceImage);
+  const id = `att-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  const base = { id, name, sizeBytes: file.size };
+  if (kind === 'image') {
+    const image = await compressImageFile(file, name, 1440, 0.86).catch(() => null);
+    if (image) {
+      return {
+        ...base, kind: 'image', mediaType: image.mediaType,
+        dataUrl: image.dataUrl, base64Data: image.base64Data,
+      };
+    }
   }
 
-  const rawBase64 = await readFileAsBase64(file);
-  let textContent = '';
-  if (BINARY_DOC_EXT_RE.test(name)) {
-    textContent = await api.extractUploadedFile(name, rawBase64);
-  } else {
-    textContent = await file.text();
+  let textContent: string | undefined;
+  if (kind === 'text') {
+    // Only the preview is shortened. Save the original File without slicing it.
+    const preview = file.size > 192_000 ? file.slice(0, 192_000) : file;
+    textContent = (await preview.text()).slice(0, 48_000);
+  } else if (kind === 'document' && api.isTauriRuntime()) {
+    const bytes = await readFileAsBase64(file);
+    const extracted = await api.extractUploadedFile(name, bytes).catch(() => '');
+    if (extracted) textContent = extracted.slice(0, 48_000);
   }
 
   return {
-    id: `att-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
-    kind: 'file',
-    name,
-    sizeBytes: file.size,
-    mediaType: file.type || (name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'text/plain'),
-    base64Data: rawBase64,
-    textContent: textContent.slice(0, 48_000),
+    ...base, kind: 'file', originalFile: file,
+    mediaType: file.type || (kind === 'text' ? 'text/plain' : name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'application/octet-stream'),
+    sourceKind: textContent == null ? 'file' : undefined,
+    textContent,
   };
+}
+
+export function isLocalAttachment(att: ComposerAttachment) {
+  return !att.existingSourceId && (att.originalFile != null || att.base64Data != null);
+}
+
+/** Empty base64 represents a valid zero-byte file. Undefined means the original is missing. */
+export async function saveLocalAttachment(notebookId: string, att: ComposerAttachment) {
+  const original = att.originalFile;
+  const bytes = original ? await readFileAsBase64(original) : att.base64Data;
+  if (bytes == null || att.existingSourceId) throw new Error('请重新选择本地文件');
+  const mime = original && att.kind === 'image' ? original.type : att.mediaType;
+  const saved = await api.saveUploadedStudyMaterial(notebookId, att.name, mime || null, bytes);
+  if (!api.isTauriRuntime()) {
+    saved.content = original && attachmentKind(original) === 'text' ? await original.text() : att.textContent ?? '';
+  }
+  return saved;
+}
+
+/** Upload one file at a time. References already belong to this notebook. */
+export async function saveLocalAttachments(notebookId: string, attachments: readonly ComposerAttachment[]) {
+  const saved: NotebookSource[] = [];
+  for (const att of attachments) {
+    if (att.existingSourceId) continue;
+    try {
+      saved.push(await saveLocalAttachment(notebookId, att));
+    } catch (cause) {
+      throw new Error(`保存「${att.name}」失败：${attachmentError(cause)}`);
+    }
+  }
+  return saved;
 }
 
 /**
@@ -110,7 +136,7 @@ export async function convertNotebookSourceToComposerAttachment(
     name: source.title,
     sizeBytes: source.sizeBytes ?? undefined,
     mediaType:
-      source.mimeType || (source.kind === 'pdf' ? 'application/pdf' : 'text/plain'),
+      source.mimeType || (source.kind === 'file' ? 'application/octet-stream' : source.kind === 'pdf' ? 'application/pdf' : 'text/plain'),
     textContent: (source.content || '').slice(0, 48_000),
   };
 }
@@ -121,22 +147,23 @@ export async function convertNotebookSourceToComposerAttachment(
  * switching notebooks with a composer selection can never send another
  * notebook's file text or image to the model.
  */
-export function filterAttachmentsForNotebook(
-  attachments: readonly ComposerAttachment[],
-  sources: readonly NotebookSource[] | undefined,
-): ComposerAttachment[] {
-  const ids = new Set((sources ?? []).map((source) => source.id));
-  return attachments.filter((att) => !att.existingSourceId || ids.has(att.existingSourceId));
-}
-
-/** Filter before sending and report how many stale/cross-notebook references were dropped. */
 export function prepareTurnAttachmentsForNotebook(
-  attachments: readonly ComposerAttachment[] | undefined,
-  sources: readonly NotebookSource[] | undefined,
-): { attachments: ComposerAttachment[]; droppedCount: number } {
-  const input = attachments ?? [];
-  const filtered = filterAttachmentsForNotebook(input, sources);
-  return { attachments: filtered, droppedCount: input.length - filtered.length };
+  attachments: readonly ComposerAttachment[] = [],
+  sources: readonly NotebookSource[] = [],
+) {
+  const reusedSources: NotebookSource[] = [];
+  if (!attachments.some(att => att.existingSourceId)) {
+    return { attachments: [...attachments], reusedSources, droppedCount: 0 };
+  }
+  const byId = new Map(sources.map(source => [source.id, source]));
+  const filtered = attachments.filter(att => {
+    if (!att.existingSourceId) return true;
+    const source = byId.get(att.existingSourceId);
+    if (!source) return false;
+    reusedSources.push(source);
+    return true;
+  });
+  return { attachments: filtered, reusedSources, droppedCount: attachments.length - filtered.length };
 }
 
 export interface ResolvedTurnAttachments {
@@ -205,7 +232,7 @@ export function buildTurnPayloadFromAttachments(
     const safeSourceId = f.existingSourceId ? escapeAttr(f.existingSourceId) : '';
     const sourceAttr = safeSourceId ? ` sourceId="${safeSourceId}"` : '';
     const pdfHint =
-      safeSourceId && (f.sourceKind === 'pdf' || f.name.toLowerCase().endsWith('.pdf'))
+      safeSourceId && f.sourceKind !== 'file' && (f.sourceKind === 'pdf' || f.name.toLowerCase().endsWith('.pdf'))
         ? `\n[提示：此 PDF 已存于资料库，sourceId="${safeSourceId}"，如含公式、图表或扫描页请调用 read_pdf_pages 截图精读]`
         : '';
     return `<attached_file name="${safeName}"${sourceAttr}>\n${neutralizeAttachedFileTag(excerpt) || '(未能从该文件提取到纯文本内容)'}${pdfHint}\n</attached_file>`;

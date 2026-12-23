@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { FileCode2, FileSpreadsheet, FileText, ImageIcon, Loader2, RefreshCw, X } from 'lucide-react';
 import type { ComposerAttachment } from '@/types/models';
-import { attachmentError, attachmentKey, looksLikeImageFile, selectAttachments } from '@/utils/attachmentPolicy';
+import { attachmentError, duplicateAttachmentNotice, looksLikeImageFile } from '@/utils/attachmentPolicy';
 import { processFileToComposerAttachment } from '@/utils/attachments';
 import { formatFileSize } from '@/utils/format';
 
 interface DraftFile {
+  key: number;
   file: File;
   forceImage: boolean;
   attachment?: ComposerAttachment;
@@ -19,6 +20,7 @@ export function useAttachmentDraft(onAdd?: () => void) {
   const [notice, setNotice] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
   const active = useRef<DraftFile[]>([]);
+  const nextKey = useRef(0);
   useEffect(() => {
     return () => { active.current = []; };
   }, []);
@@ -46,11 +48,9 @@ export function useAttachmentDraft(onAdd?: () => void) {
   function ingestFiles(input: FileList | File[] | null, forceImage = false) {
     if (!input?.length) return;
     onAdd?.();
-    const { accepted, notice } = selectAttachments(
-      Array.from(input), active.current.map(row => row.file), existing.length,
-    );
-    setNotice(notice);
-    const rows = accepted.map(file => ({ file, forceImage }));
+    const selected = Array.from(input);
+    setNotice(duplicateAttachmentNotice(selected, active.current.map(row => row.file)));
+    const rows = selected.map(file => ({ key: nextKey.current++, file, forceImage }));
     active.current = [...active.current, ...rows];
     publish();
     void processRows(rows);
@@ -63,7 +63,7 @@ export function useAttachmentDraft(onAdd?: () => void) {
   }
 
   function retry(row: DraftFile) {
-    const next = { file: row.file, forceImage: row.forceImage };
+    const next = { key: row.key, file: row.file, forceImage: row.forceImage };
     active.current = active.current.map(item => item === row ? next : item);
     publish();
     void processRows([next]);
@@ -102,8 +102,8 @@ export function AttachmentList({ draft, saving = false, compact = false }: {
   if (!draft.files.length && !draft.existing.length && !draft.notice) return null;
   const rows = [
     ...draft.files.map(row => ({
-      key: attachmentKey(row.file), name: row.file.name || '图片', size: row.file.size, attachment: row.attachment,
-      image: row.forceImage || looksLikeImageFile(row.file), error: row.error,
+      key: row.key, name: row.file.name || row.attachment?.name || (row.forceImage ? '图片' : '文件'), size: row.file.size, attachment: row.attachment,
+      image: row.attachment ? row.attachment.kind === 'image' : row.forceImage || looksLikeImageFile(row.file), error: row.error,
       remove: () => draft.remove(row), retry: () => draft.retry(row),
     })),
     ...draft.existing.map(att => ({
@@ -132,10 +132,11 @@ export function AttachmentList({ draft, saving = false, compact = false }: {
               <div className="min-w-0 flex-1 text-xs">
                 <div className="truncate font-medium">{name}</div>
                 <div className="mt-1 flex flex-wrap items-center gap-1 text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">
-                  {size != null && <span>{formatFileSize(size) || '0 B'} ·</span>}
+                  {size != null && <span>{formatFileSize(size)} ·</span>}
                   {busy && <Loader2 className="size-3 animate-spin" />}
                   {error ? <span className="break-all text-[var(--md-sys-color-error)]">{error}</span>
-                    : saving ? '保存中' : !attachment ? '处理中' : attachment.existingSourceId ? '资料库' : '已就绪'}
+                    : saving ? '保存中' : !attachment ? '处理中' : attachment.existingSourceId ? '资料库'
+                      : attachment.sourceKind === 'file' ? '仅附原文件' : '已就绪'}
                 </div>
               </div>
               {error && <button type="button" aria-label={`重试 ${name}`} onClick={retry}

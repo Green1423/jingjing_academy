@@ -1,8 +1,8 @@
 import { flushNoteDraft } from '@/utils/noteDraft';
 /** 笔记本与资料动作：Hub、创建向导、资料导入/删除、笔记本切换。（自 useAcademyStore.ts 原样拆分，动作体保持原逻辑） */
 import type { CanvasDocument, NotebookSource } from '@/types/models';
-import { buildTurnPayloadFromAttachments, readFileAsBase64 } from '@/utils/attachments';
-import { attachmentError, isLikelyTextAttachment, selectAttachments, validateAttachment } from '@/utils/attachmentPolicy';
+import { buildTurnPayloadFromAttachments, isLocalAttachment, readFileAsBase64, saveLocalAttachments } from '@/utils/attachments';
+import { attachmentError, duplicateAttachmentNotice, isLikelyTextAttachment } from '@/utils/attachmentPolicy';
 import * as api from '@/api/kernel';
 import {
   buildFallbackSampleDoc,
@@ -164,7 +164,7 @@ export const createNotebookActions = ({ set, get }: StoreActionContext): Pick<
     attachments = [],
     requirement,
   }) => {
-    if (attachments.some(att => att.existingSourceId || !att.base64Data)) {
+    if (attachments.some(att => !isLocalAttachment(att))) {
       throw new Error('请重新选择本地文件');
     }
     const resolvedAtt = buildTurnPayloadFromAttachments(requirement, attachments);
@@ -197,26 +197,7 @@ export const createNotebookActions = ({ set, get }: StoreActionContext): Pick<
     try {
       const imported = filePaths?.length ? await api.importStudyFiles(raw.id, filePaths) : [];
       if (imported.length !== (filePaths?.length ?? 0)) throw new Error('文件导入不完整');
-      const saved: NotebookSource[] = [];
-      for (const att of attachments) {
-        const original = att.originalFile;
-        try {
-          // The model receives the scaled image. Keep original pixels and MIME in the library.
-          const image = att.kind === 'image' && original;
-          const source = await api.saveUploadedStudyMaterial(
-            raw.id, att.name, image ? image.type || null : att.mediaType || null,
-            image ? await readFileAsBase64(image) : att.base64Data!,
-          );
-          if (!native) {
-            source.sizeBytes = att.sizeBytes;
-            source.content = original && isLikelyTextAttachment(original.name, original.type)
-              ? await original.text() : att.textContent ?? '';
-          }
-          saved.push(source);
-        } catch (cause) {
-          throw new Error(`保存「${att.name}」失败：${attachmentError(cause)}`);
-        }
-      }
+      const saved = await saveLocalAttachments(raw.id, attachments);
       // Rust increments revision per upload and once per native import batch.
       // The final snapshot also contains pasted sources, so it must supersede those writes.
       createdDoc = normalizeDoc({
@@ -307,11 +288,10 @@ export const createNotebookActions = ({ set, get }: StoreActionContext): Pick<
     const nbId = targetNotebookId ?? get().doc.id;
     if (!files || files.length === 0) return [];
     const imported: NotebookSource[] = [];
-    const { accepted, notice } = selectAttachments(files);
+    const notice = duplicateAttachmentNotice(files);
     const messages = notice ? [notice] : [];
-    for (const file of accepted) {
+    for (const file of files) {
       try {
-        validateAttachment(file);
         const b64 = await readFileAsBase64(file);
         const saved = await api.saveUploadedStudyMaterial(
           nbId, file.name || `study-${Date.now().toString(36)}`, file.type || null, b64,

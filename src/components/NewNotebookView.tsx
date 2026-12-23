@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { BookMarked, Check, FileText, FileUp, Loader2, MessageSquarePlus, Plus, X } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
-import { MAX_ATTACHMENTS, MAX_ATTACHMENT_MIB, attachmentError } from '@/utils/attachmentPolicy';
+import { attachmentError } from '@/utils/attachmentPolicy';
 import { AttachmentList, useAttachmentDraft } from './AttachmentDraft';
 import { ComposerWithDraft } from './UnifiedComposer';
 import { FileDropOverlay } from './FileDropOverlay';
@@ -163,7 +163,7 @@ export function NewNotebookView() {
                   </button>
                 </div>
                 <p className="text-xs leading-relaxed text-[var(--md-sys-color-on-surface-variant)]">
-                  可多选、拖入或粘贴 · 最多 {MAX_ATTACHMENTS} 个 · 每个 {MAX_ATTACHMENT_MIB} MiB
+                  可多选、拖入或粘贴文件。无法解析的文件会保留原件。
                 </p>
               </section>
             )}

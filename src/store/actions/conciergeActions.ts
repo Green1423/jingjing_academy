@@ -11,7 +11,7 @@ import type {
 } from '@/types/models';
 import { shouldUseSocraticModal } from '@/utils/socratic';
 import { isApprovalTimeoutOutcome, normalizeCommandApprovalRequest } from '@/utils/approvalExpiry';
-import { buildTurnPayloadFromAttachments, prepareTurnAttachmentsForNotebook } from '@/utils/attachments';
+import { buildTurnPayloadFromAttachments, isLocalAttachment, prepareTurnAttachmentsForNotebook, saveLocalAttachments } from '@/utils/attachments';
 import {
   planRetryContinuation,
   restoreAssistantForRetryContinuation,
@@ -156,11 +156,9 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
     attachments?: ComposerAttachment[],
     retryState?: ConciergePromptRetryState,
   ): Promise<void> {
-    const preparedAttachments = retryState
-      ? { attachments: [], droppedCount: 0 }
-      : prepareTurnAttachmentsForNotebook(attachments, get().doc.sources);
-    const safeAttachments = preparedAttachments.attachments;
-    if (!retryState && preparedAttachments.droppedCount > 0) {
+    const { attachments: safeAttachments, reusedSources, droppedCount } =
+      prepareTurnAttachmentsForNotebook(retryState ? undefined : attachments, get().doc.sources);
+    if (droppedCount > 0) {
       get().showToast('已忽略不属于当前笔记本的引用资料');
     }
     const resolved = retryState
@@ -180,7 +178,7 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
     const cTurnKey = conciergeTurnKey(originNotebookId, targetCid);
     if (get().runningTurns[cTurnKey]) return;
     const uploadReserved = !retryState
-      && safeAttachments.some((att) => !att.existingSourceId && Boolean(att.base64Data));
+      && safeAttachments.some(isLocalAttachment);
     if (uploadReserved) {
       set((s) => ({
         runningTurns: { ...s.runningTurns, [cTurnKey]: true },
@@ -193,24 +191,9 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
     // reuse existing `doc.sources` directly without duplicating!
     let savedSourceRefs: string[] = retryState ? retryState.savedSourceRefs : [];
     if (!retryState && safeAttachments.length > 0) {
-      const newlySaved: NotebookSource[] = [];
-      const reusedSources: NotebookSource[] = [];
+      let newlySaved: NotebookSource[] = [];
       try {
-      for (const att of safeAttachments) {
-        if (att.existingSourceId) {
-          const existing = (get().doc.sources ?? []).find((s) => s.id === att.existingSourceId);
-          if (existing) reusedSources.push(existing);
-          continue;
-        }
-        if (!att.base64Data) continue;
-        const saved = await api.saveUploadedStudyMaterial(
-          originNotebookId,
-          att.name,
-          att.mediaType || null,
-          att.base64Data,
-        );
-        newlySaved.push(saved);
-      }
+        if (uploadReserved) newlySaved = await saveLocalAttachments(originNotebookId, safeAttachments);
       } catch (e) {
         if (uploadReserved) {
           set((s) => {

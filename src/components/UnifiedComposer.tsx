@@ -32,7 +32,6 @@ import type { ComposerAttachment, NotebookSource, PermissionPreset } from '@/typ
 import { startWavRecording, type WavRecorderHandle } from '@/utils/audio';
 import { useVoiceTranscription } from '@/hooks/useVoiceTranscription';
 import { convertNotebookSourceToComposerAttachment } from '@/utils/attachments';
-import { ATTACHMENT_ACCEPT, MAX_ATTACHMENTS } from '@/utils/attachmentPolicy';
 import { AttachmentList, useAttachmentDraft, type AttachmentDraft } from './AttachmentDraft';
 import { useFileDropTarget } from './useFileDropTarget';
 import { formatFileSize, formatTokens } from '@/utils/format';
@@ -165,14 +164,14 @@ export const ComposerWithDraft: React.FC<DraftComposerProps> = ({
   });
   const [existingPickerOpen, setExistingPickerOpen] = useState(false);
   const [existingQuery, setExistingQuery] = useState('');
-  const [pendingSourceIds, setPendingSourceIds] = useState<string[]>([]);
+  const [pendingSourceIds, setPendingSourceIds] = useState(() => new Set<string>());
 
   // Attachments/references belong to one notebook. Switching notebooks must
   // clear the composer so an old library reference cannot be carried over.
   useEffect(() => {
     setExistingPickerOpen(false);
     setExistingQuery('');
-    setPendingSourceIds([]);
+    setPendingSourceIds(new Set());
   }, [docId]);
 
   const recorderRef = useRef<WavRecorderHandle | null>(null);
@@ -251,25 +250,22 @@ export const ComposerWithDraft: React.FC<DraftComposerProps> = ({
       return;
     }
     setExistingQuery('');
-    setPendingSourceIds(Array.from(attachedExistingIds));
+    setPendingSourceIds(attachedExistingIds);
     setExistingPickerOpen(true);
   };
 
   const togglePendingSource = (sourceId: string) => {
-    if (!pendingSourceIds.includes(sourceId) && draft.files.length + pendingSourceIds.length >= MAX_ATTACHMENTS) {
-      showToast(`最多添加 ${MAX_ATTACHMENTS} 个附件`);
-      return;
-    }
-    setPendingSourceIds((prev) =>
-      prev.includes(sourceId) ? prev.filter((id) => id !== sourceId) : [...prev, sourceId],
-    );
+    setPendingSourceIds(prev => {
+      const next = new Set(prev);
+      if (!next.delete(sourceId)) next.add(sourceId);
+      return next;
+    });
   };
 
   const confirmExistingSources = async () => {
     setExistingPickerOpen(false);
-    const chosenSet = new Set(pendingSourceIds);
-    const kept = draft.existing.filter(a => a.existingSourceId && chosenSet.has(a.existingSourceId));
-    const toAddIds = pendingSourceIds.filter((id) => !attachedExistingIds.has(id));
+    const kept = draft.existing.filter(a => a.existingSourceId && pendingSourceIds.has(a.existingSourceId));
+    const toAddIds = [...pendingSourceIds].filter(id => !attachedExistingIds.has(id));
     if (toAddIds.length === 0) {
       draft.setExisting(kept);
       return;
@@ -277,8 +273,9 @@ export const ComposerWithDraft: React.FC<DraftComposerProps> = ({
     setReadingLibrary(true);
     try {
       const added: ComposerAttachment[] = [];
+      const byId = new Map(allSources.map(source => [source.id, source]));
       for (const sid of toAddIds) {
-        const src = allSources.find((s) => s.id === sid);
+        const src = byId.get(sid);
         if (!src) continue;
         try {
           const att = await convertNotebookSourceToComposerAttachment(docId, src);
@@ -395,7 +392,6 @@ export const ComposerWithDraft: React.FC<DraftComposerProps> = ({
       <input
         ref={fileInputRef}
         type="file"
-        accept={ATTACHMENT_ACCEPT}
         multiple
         hidden
         onChange={(e) => {
@@ -440,7 +436,7 @@ export const ComposerWithDraft: React.FC<DraftComposerProps> = ({
               : recording
               ? '正在聆听语音...'
               : !creating && attachments.length > 0
-                ? '补充你的问题或整理要求（直接发送将自动分析上方附件）...'
+                ? '补充你的问题或整理要求…'
                 : placeholder
           }
           className={`w-full bg-transparent text-[var(--md-sys-color-on-surface)] placeholder:text-[var(--md-sys-color-on-surface-variant)] resize-none outline-none leading-relaxed ${
@@ -496,7 +492,7 @@ export const ComposerWithDraft: React.FC<DraftComposerProps> = ({
                     className="flex items-center gap-2 px-3 py-2 rounded-jj-xs cursor-pointer hover:bg-[var(--md-sys-color-surface-container-highest)]"
                   >
                     <FilePlus2 className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)]" />
-                    <span>添加文件（PDF/Word/代码）</span>
+                    <span>添加文件</span>
                   </DropdownMenu.Item>
                   {!creating && (
                     <>
@@ -681,11 +677,12 @@ export const ComposerWithDraft: React.FC<DraftComposerProps> = ({
                 </div>
               ) : (
                 filteredSources.map((src) => {
-                  const selected = pendingSourceIds.includes(src.id);
+                  const selected = pendingSourceIds.has(src.id);
                   return (
                     <button
                       key={src.id}
                       type="button"
+                      aria-pressed={selected}
                       onClick={() => togglePendingSource(src.id)}
                       className={`w-full text-left px-3 py-2.5 rounded-2xl border flex items-center justify-between gap-2.5 ${
                         selected
@@ -703,10 +700,10 @@ export const ComposerWithDraft: React.FC<DraftComposerProps> = ({
                           </div>
                           <div className="text-jj-10-5 text-[var(--md-sys-color-on-surface-variant)] flex items-center gap-1.5">
                             <span className="uppercase font-mono">{src.kind}</span>
-                            {src.sizeBytes ? (
+                            {src.sizeBytes != null ? (
                               <>
                                 <span>·</span>
-                      <span>{formatFileSize(src.sizeBytes, 0)}</span>
+                                <span>{formatFileSize(src.sizeBytes, 0)}</span>
                               </>
                             ) : null}
                           </div>
@@ -729,7 +726,7 @@ export const ComposerWithDraft: React.FC<DraftComposerProps> = ({
 
             <div className="px-4 py-3 border-t border-[var(--md-sys-color-outline-variant)] flex items-center justify-between gap-2 shrink-0 bg-[var(--md-sys-color-surface-container-lowest)]">
               <span className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">
-                已选 {pendingSourceIds.length + draft.files.length} / {MAX_ATTACHMENTS} 个附件
+                已选 {pendingSourceIds.size + draft.files.length} 个附件
               </span>
               <div className="flex items-center gap-2">
                 <button

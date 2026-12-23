@@ -22,7 +22,6 @@ import { useAcademyStore } from '@/store/useAcademyStore';
 import type { NotebookSource, PaperPattern } from '@/types/models';
 import { compressImageFile, type CompressedImageResult } from '@/utils/imageCompress';
 import { isTauriRuntime } from '@/api/kernel';
-import { ATTACHMENT_ACCEPT } from '@/utils/attachmentPolicy';
 import { requestCamera } from '@/utils/requestCamera';
 import { useViewportProfile } from '@/hooks/useViewportProfile';
 import { InlineMath } from '@/components/DeferredInlineMath';
@@ -313,23 +312,20 @@ export const CreateResourceModal: React.FC = () => {
     setBusy(true);
     try {
       const next: CompressedImageResult[] = [];
-      for (const f of Array.from(files).slice(0, 4)) {
-        // Android camera/gallery content:// URIs may provide empty or octet-stream MIME type
-        const looksLikeImage =
-          !f.type ||
-          f.type.startsWith('image/') ||
-          f.type === 'application/octet-stream' ||
-          /\.(jpe?g|png|webp|heic|heif|gif|bmp)$/i.test(f.name || '');
-        if (!looksLikeImage) continue;
-        next.push(await compressImageFile(f, f.name || `photo-${Date.now().toString(36)}.jpg`, 1440, 0.86));
+      const failed: string[] = [];
+      // Let the decoder handle gallery items with missing or generic Android MIME types.
+      for (const file of Array.from(files)) {
+        const name = file.name || `photo-${Date.now().toString(36)}.jpg`;
+        try {
+          next.push(await compressImageFile(file, name, 1440, 0.86));
+        } catch {
+          failed.push(name);
+        }
       }
-      if (next.length > 0) {
-        setPhotos((prev) => [...prev, ...next].slice(0, 4));
-      } else {
-        showToast('未识别到有效图片，请重试拍摄或选择照片');
+      if (next.length) setPhotos(prev => [...prev, ...next]);
+      if (failed.length) {
+        showToast(`无法识别为照片的文件可通过「导入文件」保存原件。\n${failed.join('、')}`);
       }
-    } catch (e) {
-      showToast(`处理照片失败：${String(e)}`);
     } finally {
       setBusy(false);
     }
@@ -392,7 +388,7 @@ export const CreateResourceModal: React.FC = () => {
           height: canvas.height,
           name: `camera-${Date.now().toString(36)}.jpg`,
         },
-      ].slice(0, 4),
+      ],
     );
     stopCamera();
     showToast('已拍摄 1 张照片');
@@ -445,7 +441,6 @@ export const CreateResourceModal: React.FC = () => {
       <input
         ref={webFileInputRef}
         type="file"
-        accept={ATTACHMENT_ACCEPT}
         multiple
         hidden
         onChange={(e) => {
@@ -739,7 +734,7 @@ export const CreateResourceModal: React.FC = () => {
               <div className="p-4 rounded-2xl bg-[var(--md-sys-color-surface-container)] border border-dashed border-[var(--md-sys-color-outline-variant)] flex flex-col items-center text-center gap-2.5">
                 <Upload className="w-6 h-6 text-[var(--md-sys-color-primary)]" />
                 <div className="text-xs font-medium">
-                  导入本地 PDF / Word (.docx) / PPT (.pptx) / Markdown / 代码 / 图片
+                  可选择任意格式的文件，无法解析的文件会保留原件。
                 </div>
                 <div className="flex flex-wrap items-center justify-center gap-2">
                   <button
