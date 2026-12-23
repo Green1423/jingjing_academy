@@ -1,6 +1,7 @@
 import type { AcademyStoreState } from './actionContext';
 import { buildFallbackSampleDoc, normalizeDoc } from './documentHelpers';
 import { initialMotionPreference, initialSeedColor, initialUiMode } from './storeSettings';
+import { getViewportProfile } from '@/hooks/useViewportProfile';
 
 const initialDoc = normalizeDoc(buildFallbackSampleDoc());
 
@@ -11,9 +12,10 @@ export const createInitialState = (): AcademyStoreState => ({
   selectedExamPaperId: null,
   composerDraft: '',
   mobileSessionPane: 'chat',
-  sidebarOpen: typeof window !== 'undefined' ? window.innerWidth >= 768 : true,
+  sidebarOpen: !getViewportProfile().isCompact,
   chatDrawerOpen: false, // 严格默认关闭
   mainlineHallOpen: false,
+  notebookTransfer: null,
   settingsOpen: false,
   activeTab: 'canvas',
   stepMode: false,
@@ -110,6 +112,7 @@ export const createInitialState = (): AcademyStoreState => ({
   autoAdvanceStep: false,
   autoAdvanceCountdownSec: null,
   autoAdvanceNarrationPage: null,
+  narrationResumeAnchor: null,
   autoCompleteSteps: false,
   isTtsSpeaking: false,
   lessonNarrationPending: false,

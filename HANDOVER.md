@@ -4518,3 +4518,146 @@ audio/
 - off块保持所有元素animation-duration .001ms iteration1、transition-duration .001ms、scroll auto。新增独立reduced块（不在媒体中）：animation .001ms/1次去装饰动画；transition-property仅color/background-color/border-color/outline-color/box-shadow/opacity/fill/stroke，duration var(--motion-jj-fast)=160ms、effects easing；不包含transform/translate/scale/rotate/尺寸，确保保留颜色反馈去掉位移。显式reduced优先级不依赖OS。系统reduce媒体块改只匹配`html:not([data-motion])`和`html[data-motion='system']`（含通配子节点及root scroll-behavior auto），与reduced相同颜色-only语义；不再用not(full)抑制full，也不误压显式off。capture freeze保持优先；最后的animate-spin仍1s infinite覆盖。
 - 新tests/motionSemantics.test.mts验证无no-preference包装、button transition规则在媒体外、off .001ms、reduced只有允许属性160ms、system媒体仅system/无属性、spinner最后。`tsc --noEmit`0；`pnpm test` **225/225**，m3Design/loading/motionPresence等旧守护全过。
 - Windows dev Vite HMR实际应用CSS更新无watcher退出；未实际切换OS Reduce/四档在CUA里量computed style，仅CSS/JS源与静态回归。其余动效Item4-7（usePresence完整timeline、桌面过渡替代、视图叠播、具体组件动效）未全完成；未重打包。
+
+---
+
+## 177. AUDIT_2_1_0_BETA2.md / BETA38.md 续修批次（前后端批修 + 实测捕获并修复 `eof` 围栏截断）
+
+### 前端修复
+- **TDZ 崩溃与错误收尾**（`src/store/actions/sendPromptAction.ts`）：将 `turnKey` 移至使用前（修复携带 `base64Data` 新附件时的 `ReferenceError`）；`case 'error'` 顶部调用 `cancelPendingDeltaFrame(true)`；中止错误分支在 `isViewingOrigin(s)` 时清 `pendingApproval` / `pendingQuestion` / `socraticModalOpen`。
+- **移除最后 `window.confirm`**（`src/components/contextmenu/useAppContextMenuController.ts`）：`deleteSessionFileFromMenu` 改用非阻塞 `confirmAction`。
+- **附件 XML 转义**（`src/utils/attachments.ts`）：属性转义 `escapeAttr`（`&`/`"`/`'`/`<`/`>`），正文通过 `neutralizeAttachedFileTag` 中和 `attached_file` 开闭标签。
+- **支线配置与克隆**（`src/store/actions/branchActions.ts`）：`JSON.parse(JSON.stringify(...))` 改为 `structuredClone`；`teachingMode`/`selectiveSkills` 复原移入 `finally`，仅在 `didMutateConfig && stillBranchConfig && (!branchSucceeded || leftBranch)` 时回滚。
+- **主线三层锁守卫**（`src/store/actions/stepActions.ts`、`src/components/NoteEditorView.tsx`）：`exitStepMode` 锁定时跳过快照恢复与 `saveDocument`；`jumpToStep` 阻止并提示 `MAINLINE_THREE_TIER_LOCK_MESSAGE`；`NoteEditorView` 锁定时禁用新建/工具栏/流程图/图片上传并拦截改名与粘贴图片。
+- **管家与日程与语音守卫**（`conciergeActions.ts`、`scheduleActions.ts`、`speechActions.ts`）：`ask-user-required` 增加 `originNotebookId` 校验、`pendingResume` `finally` 增加 `stillTemporary` 判等；日程立即触发/忽略传入 `{ preserveHistory: true }`；`requestClip` 在 `!isCurrent()` 时跳过调用 `synthesizeSpeech`。
+- **窄订阅清尾**（7 个组件）：`MathBoardStage`、`CanvasWorkspace`（含 `steps` 切片记忆化）、`ExamBankView`、`WrongBookView`（并放宽 `src/utils/examCollection.ts` 的 `findSessionForPaper` 至 `Pick<CanvasDocument, 'sessions'>`）、`ExamStageView`、`FlashcardStageView`、`NotebookHubView`；`MathBoardFence` 包裹 `memo`。
+- **Markdown 与围栏**（`src/components/MathMarkdown.tsx`、`src/utils/markdownFences.ts`）：支持多反引号行内代码、安全链接（`https?://` / `#...`）、`####`–`######` 标题与水平分割线；引用块退出时自动闭合围栏，并为 `FenceBlock` 增加 `eof?: boolean`，仅在文件尾未闭合时令 `findUnclosedFence` 生效（修复下方 CUA 实测捕获的截断 bug）。
+- **音频/输入/3D/精灵资源**：`src/utils/audio.ts` 按 `srcRate` 缩放 `minSamples` 并在降采样至 16kHz 前加一阶低通滤波；`UnifiedComposer.tsx` 改响应式 `isWideViewport`；`stepActions.ts` 与 `StepAutoController.tsx` 增相等/空值守卫；`MathBoard3DCanvas.tsx` 仅 `interactive` 时阻止原生 `contextmenu`；删除未引用的 8 张 `public/sprites/*.png`（保留全部 `.webp`）。
+- **动效清理**：`App.tsx` 补轻量 `<Suspense>` 加载兜底与主题化 hover；`NarrationDock` / `FileDropOverlay` / `OnboardingTour` / `InsertMathImageModal` 切 `.jj-modal-pop`；`CompanionAvatar` / `SlideCompanionSprite` 去 `key` 避免图片重挂闪烁；`FlipCardsView` 隐藏面加 `inert`/`pointer-events-none` 并修复 `directionRef`；`SlidePresentOverlay` 修复 `pageDirectionRef`；`ConciergeThread` / `SessionView` 去重复 `animate-fade-in-up` 及流式态 `jj-deferred-item`；`useFreshIds` 在 reduced/off 跳过 700ms 计时；`src/styles/index.css` 清理死动画与 `SettingsView` 退场冲突，将 `jjNewCardIn`/`jjEdgeDraw` 改合成器属性。
+
+### Rust 修复
+- **安全与校验**：`dispatch_flashcard.rs`（标签/属性扫描与安全图片 URL）、`dispatch_slide.rs`（安全图片 URL 校验，允许非 `//` 相对路径）、`embedded_python.rs`（桌面超时 `kill`+`wait`，Android 屏蔽 `posix.{_exit,abort,kill,killpg}` 与 `signal.{raise_signal,pthread_kill,alarm}`）、`kernel-speech/src/lib.rs`（临时文件 Unix `0o600` + `HashSet` 去重）、`src-tauri/src/lib.rs`（导入拦截 `attachments/files/` 下 `canvas.json`/`notebooks.json`，并移除 118 行死 `clean_tts_text`/`split_tts_segments` 代码）。
+- **工具与内核语义**：`dispatch_canvas.rs`（覆盖时清 `ref_doc_id`、守卫拒绝统一改 `Err(ToolError)`）、`dispatch_mathboard.rs`（顶点 trim 去重、`mathboard_remove` 单写锁消除 TOCTOU）、`dispatch_mathboard3d.rs`（滑块名与顶点 trim）、`schemas.rs`（2D `mathboard_upsert` 允许 `color`/`title` 为 `null` 且 `required: ["id"]`）、`dispatch_branches.rs`（校验 `skills` 存在于 `SkillRegistry` 并更新文案）、`dispatch_notebook.rs`（`resume_session` 必填 `followUpPrompt`、`"note"` 映射、去废弃 `"exam"`、校验 `skills`、精确 ID/标题优先匹配）、`dispatch_stage.rs`（`commit_step` 新增卡片连通分量 BFS 校验；`handover_control` 补 `prefetch` 拦截、`validate_narration_bubble`、单步提交计次、`revision` 递增、`sync_active_session_stage` 与计次重置）、`kernel-vault/src/models.rs`（`GeneralChat` 移除 `canvas_insert_math_image`，`MathStep` 补读状态/文件/PDF 工具）。
+- **运行时与并发**：`prefetch.rs`（主线三层锁校验并透传 `cancel`）、`tts_script.rs`（透传 `cancel.clone()`）、`compaction.rs`（摘要与开头 User 消息间补 Assistant 确认以维持交替）、`turn.rs`（预搭阶段失败回滚、回滚恢复 `pre_loop_history`、切舞台补注入 `selective_skills`、写回全局状态校验文档与会话 ID）、`turn_prefetch.rs`（提取 `launched_stage` 并重置 `needs_rebuild` 等状态）。
+
+### 校验与单测
+- 前端（含 `markdownFences.ts` `eof` 修复后复跑）：`pnpm typecheck` 退出码 `0`；`pnpm test` **232 / 232 passed**（含新增 `tests/auditContinuation.test.mts`，以及同步更新 `auditBeta2Fixes`、`cancellationWaits`、`mathboard3DCameraPersistence` 断言）。
+- Rust（`eof` 修复前跑完，此后未改 Rust 文件）：`cargo +stable-x86_64-pc-windows-gnu test --release --no-fail-fast -p kernel-vault -p kernel-speech -p kernel-tools -p kernel-runtime -p jingjing-academy --lib --locked` — `jingjing-academy` 15/15、`kernel-vault` 20/20、`kernel-speech` 9/9（2 ignored）、`kernel-runtime` 62/62、`kernel-tools` 99/99（98 + `canvas_cards_stay_connected_atomic_connect_and_commit_guard` 更新边数 `2→3` 后单跑 `1/1`），合计 **205 passed**。
+
+### Windows `pnpm tauri dev` + `cua-driver` 实测（PID `81844`，窗口 `63642634`，隔离目录 `.tmp/dev-data`）
+- **捕获并修复真实 bug**：编辑 `PUA-Markdown-Regression.md` 写入引用块内未闭合 Mermaid 围栏时，预览在文档第 2 行被截断（`steps/414/media_0.png`），系 `findUnclosedFence` 误命中文档中段的退出引用围栏；补充 `eof?: boolean` 后经 Vite HMR 复测通过，Mermaid、正文、`####`/`#####` 标题、双反引号 `` ``$x^2$`` ``、KaTeX 与链接全部正常（`steps/427/media_0.png`）。
+- **非阻塞确认弹窗**：右键 `PUA-Markdown-Regression.md` → 删除，Radix 对话框弹出并可取消（`steps/432/media_0.png`）。
+- **实时 AI Markdown 回合**：`DeepSeek V4.1 Flash 1214` 正常流式返回 `####`、`` `$a^2+b^2$` ``、公式与链接（`steps/443/media_0.png`）；模型回复未包含 `---`，故分割线暗色对比度尚未在聊天气泡内目测。
+- **外观设置**：设置 → 通用与外观切换 `减弱` → `关闭` → `跟随系统` 正常。
+- **实时画布回合与讲解提交**：新建 `CUA-Canvas-Regression.canvas`，AI 创建 `card-euler-formula` 与 `card-euler-corollary` 并与欢迎卡连成链、提交 `Step 1`、`NarrationDock` 1/7 与 `CompanionAvatar` 显示正常（`steps/489/media_0.png`、`steps/493/media_0.png`），退出讲解后保留 3 张卡片与拓扑连线（`steps/497/media_0.png`）。
+- **3D 数学画板与布局折叠**：新建 `CUA-MathBoard-Regression.mathboard` 切到 3D，右键弹出自定义「教学舞台」菜单且无原生 WebView2 菜单（`steps/526/media_0.png`）；折叠侧边栏与对话抽屉布局完整（`steps/531/media_0.png`）。
+- **管家后台自动同步**：返回 `NotebookHubView`，进度已自动同步为 `10%`（5 模块、6 课程，无 ErrorOverlay，`steps/536/media_0.png`）。
+- **实时 2D 数学画板增量样式补丁**：AI 先添加蓝色 `y = sin(x)`（`fn-sin`），再单独调用 `{id: "fn-sin", color: "#ef4444"}` 成功改为红色（实时验证 `schemas.rs` 2D 样式补丁修复），并添加 `A(0,0)`/`B(2,0)`/`C(0,2)` 与三角形 `△ABC`、提交 `Step 1`（`steps/553/media_0.png`、`steps/562/media_0.png`）。小观察：`△ABC` 标签与 `CompanionAvatar` 徽章在默认视角下轻微重叠（未在本批改动范围）。
+- `src-tauri/Cargo.toml` 维持 `crate-type = ["rlib"]`（未重打包 Android/正式包）；`pnpm tauri dev` 后台进程保持运行便于复核。
+
+### 明确未关闭的审计项（留待后续批次）
+- **Rust**：`kernel-speech` `local_api_key` 仍明文 JSON 序列化（仅 Unix Temp 0600）、`kernel-auth` `.secrets.json` 兜底保留；`embedded_python.rs` Android `os.chdir` 与 `ctypes`/`_ctypes` 未拦、桌面孙进程树未杀；`dispatch_canvas.rs` `mindmap_upsert_node.imageUrl` 未限 `https://`；`dispatch_schedule.rs` `userRequested` 仍由模型传入；`turn.rs` `open_teaching_stage` 仍瞬时改全局 config 且未重应用 `mainline_locked` 工具过滤；`ask_user.rs` 缺 `expires_at_ms`；`compaction.rs:340` / `pin.rs:109` 仍用独立 `CancellationToken::new()`；`concierge.rs` 无压缩/`ContextWindowExceeded` 重试；`documents.rs` `set_document` 仍持写锁跨落盘；多处 Tokio 同步 `std::fs` I/O（`session_state_store` load/remove、`config.rs`、`sessions.rs`、`pin.rs`、`kernel-speech`、`lib.rs` 非原子导出、`materials.rs`）；`sessions.rs` `merge_by_id` 未覆盖全部集合；`import_notebook_file` 双解析双保存；`persistence.rs` 重复读索引与 `delete_notebook` 未清孤儿语音/日志；`restore_bundled_tts_cache` 每文件最多 2 次 `fsync`。
+- **前端**：`usePresence` 保留 1 rAF（受 `tests/motionPresence.test.mts` 锁定）；其余 22 处 Radix 弹窗/菜单未加退场 `forceMount`+`usePresence`；`MarkdownNotePreview` 仍用 `dangerouslySetInnerHTML`；`MaterialViewerModal` 缺 PDF 搜索/大纲/旋转/页码记忆；`ExamBankView` 缺触屏重命名/删除；`composerDraft` 仍在全局 store、`mutateDocument` 无防抖；`src/assets/geo/world.json` 仍 ~1.01MB；`synthesizeSpeech` 服务端取消令牌缺失；`sendPromptAction` 错误文案未复用 `failAssistantMessage`；`StepAutoController`/`App` 仍在 `useShallow` 内从 `s.doc` 派生布尔。
+
+
+### 2026-12-22 RC.3 会话持久化、笔记与紧凑舞台
+
+- 详见 [审计与验证记录](AUDIT_EDITOR_RUNTIME_RC3.md)。会话文件冷读、写入和清理经 session_io 排队，写入和清理在阻塞任务内释放互斥。删除前校验候选，成功才取消回合、清历史。删除最后一本后前后端使用 __empty__。
+- 笔记离开工作区前用 flushNoteDraft 同步写入 store 并排队保存。updateSessionNote 返回 Promise<boolean>。编辑历史、异步插图及保存回执按当前目标隔离。画布与导图共用 StageSearch，小地图用数值尺寸驱动 SVG。手机画笔工具、笔记大纲及数学画板面板支持折叠。
+- 本轮为 Windows 单测与浏览器预览验证。未进行原生设备、真实模型或发布验证。
+
+### 2026-12-22 RC.3 存储恢复、输入与构建复核
+
+- 详见 [存储、输入与生产构建复核](AUDIT_STORAGE_INPUT_RC3.md)。共享 VaultStore 以 .jj-pending 和 .jj-committed 区分待恢复与已提交的多文件操作。保留 save_gate 写入顺序，文档锁不跨磁盘等待。教学、教务处和预取保存失败须返回错误，成功后才发布文档。
+- 输入法选词、手写指针所有权和取消、菜单安全区、讲稿状态见 scripts/audit-input-playback.cjs。生产入口、数学表达式、图表与 PDF 读者释放见 scripts/audit-production.cjs。前端 267 项、Rust 134 项通过。
+- 尚有 5 个按需分块超过 500 kB。未验证独立进程并写、全域事务、物理断电、完整 Tauri GUI、Android 真机、真实模型与语音时序。未打包或发布。
+
+### 2026-12-23 RC.4 · Prefill 生命周期、接入与保存
+
+- [专项复核记录](AUDIT_PREFILL_20261223.md) 包含修复前行号、复现条件、状态转换和验证边界。前后端需同步更新。prefetch_next_step 新增期望 revision 和目标步号，返回 status 与 record，wait_prefetch_change 补查阶段。全局事件仅提供元数据，prompt 在前端按本次回执绑定。run_agent_turn 返回成功发送事件数，前端收齐再释放回调。
+- 后台同任务复用。接入先发 TurnStarted，工具结束与 UI 变更留至落盘后。保存前按 jobId 复核，Stop 在落盘后仍需完成历史和遥测发布。成功 commit_step 必须推进 revision。辅助读稿配置不使教学预取失效。保留自动推进前等待注册、450 ms 防抖和 3 秒、8 秒两次退避。
+- Windows 运行时 83 项、工具层 99 项、前端 278 项通过，cargo check、pnpm typecheck 与 pnpm build 通过。预取相关 15 项连续 10 轮通过。仅验证本地模拟模型，未执行 Pad、真实模型或发布验收。
+
+### 2026-12-23 · 侧栏、抽屉与辅助面板动效
+
+- 统一入口为 `src/utils/motion.ts` 的 `usePanelPresence` / `usePanelContent` 和 `src/styles/index.css` 的 `data-panel`。开场 220 ms，退场 160 ms。只过渡 transform 与 opacity，遮罩只变 opacity。布局面板保留尺寸到退场结束，关闭立即 inert 并退出可访问树。Radix 浮层用 data-state 动画自管卸载。跟随系统减少动态效果、应用内减弱或关闭均直接切换，显式 full 延续既有语义。
+- `Sidebar`、`ChatDrawer`、`SessionView` 与 `TopBar` 共用方向和焦点处理约定。宽度不足 768 px 时，舞台上的 `InlineSessionChat` 从右侧覆盖舞台，保留顶部切换和左侧可点遮罩。鲸鱼入口、上下文菜单和 Ctrl+J 进入当前尺寸可见的对话界面。大厅和无舞台的常驻聊天保持原布局。
+- 舞台覆盖画布和导图小地图、画笔浮层、导图属性、幻灯片属性及提词、笔记大纲及紧凑格式工具、2D/3D 数学侧板与共用底部抽屉、图上滑动条、区域批注、词卡快速添加和 Swarm 面板。设置导航随设置窗口开合。试题集、答题导航、笔记本主页侧列、主线大厅分栏、图表分类和幻灯片缩略图条没有独立开合开关，沿用原布局。
+- `pnpm typecheck`、`pnpm test`（278/278）、`pnpm build` 通过，仍有 5 个分块超过 500 kB。运行 `node scripts/audit-panel-motion.cjs` 自动启动本地 Vite 和无头 Edge。347×754、754×347 各检查 42 次开合，1024×768、1440×900 各 46 次。检查动画中间帧、页面横向溢出、遮罩清理、焦点与点击命中、讲解控件、快速重开和减少动态效果，四个视口控制台错误与页面异常均为 0。另跑 `scripts/audit-editor-layout.cjs` 四视口通过。仅本地浏览器模拟数据，未操作真机、调用真实模型、打包或发布。
+
+### 2026-12-23 · 新建笔记本和附件
+
+- `NewNotebookView` 在 `ComposerWithDraft` 工具行提供唯一创建入口。空对话可直接创建「新学习笔记本」。有目标或资料才发起管家初始化。资料模式至少需要一份文件、文本或网址。切回空对话丢弃资料，清空还重置名称、目标与录音。短横屏左右分栏，超出高度整页纵向滚动。
+- `AttachmentDraft.tsx` 供会话和向导共用，取消或移除后的异步结果作废。新建页禁用旧资料引用。主页拖入输入框暂存为附件，拖到其余区域仍直接入库。`attachmentPolicy.ts` 统一选择格式、拒绝空文件和超过 64 MiB 的单个文件，按文件名、大小、最后修改时间在本批或当前草稿去重。文件与引用合计最多 8 个，资料库按单批计，文本/网址单独保存。此规则仅适用于交互添加资料，不影响整本导入导出。
+- `notebookActions.ts` 新建时保留原图，模型接收压缩图。最终快照 revision 计入上传次数、原生批次和粘贴内容。存储失败时尝试删除本次未完成的新笔记本并恢复原本，失败提示保留草稿。多个 IPC 之间没有跨进程事务保证。
+- `pnpm typecheck`、`pnpm test`（297/297）、`pnpm build` 通过。`node scripts/audit-new-notebook.cjs` 使用 Playwright 和无头 Edge 在 347×754、754×347、1024×768、1440×900 验证表单、附件、焦点、溢出与点击，四视口控制台错误及页面异常均为 0。模拟 Tauri IPC 检查第二份文件写入失败、清理重试与最终快照。未验证原生磁盘、Android 手势或真实模型。
+
+### 2026-12-23 · rc.6 相似模块复用与回归
+
+盘点基于本轮开始时的工作副本。下列行号均指改动前的文件。扫描了 `src/components` 226 个、`src/store` 23 个、`src/hooks` 3 个和 `src/utils` 105 个 TS/TSX 文件。选取四组行为相同的路径，保留各舞台手势、笔记编辑器本地历史、教务处调度和分支策略。未发现 P0。
+
+#### 原位置、触发条件与修复
+
+| 优先级 | 原位置 | 触发和根因 | 处理与回归 |
+| --- | --- | --- | --- |
+| P2 | `utils/diagram/chartOptionHelpers.ts:66–89`、`chartOptions.ts:534–564、623–648` | 长链递归判环会爆栈，分层逐轮扫描全部边，大数组展开求最大值会超过参数上限 | 共用有序节点去重，用入度队列一次判环和分层，迭代求最大值。测试覆盖环、孤立点、平行边、2 万边长链和 15 万节点关系图 |
+| P1 | `components/ChatDrawer.tsx:371–381`、`SessionView.tsx:450–460`、`store/actions/retryActions.ts:23–29` | 按警告前缀展示按钮，历史行能触发当前重试，有部分正文时无入口 | 按会话、回复 ID 和当前重试 ID 匹配。测试旧 ID、半截续写、TTS 禁用和重复错误 |
+| P1 | `store/actions/sendPromptAction.ts:1455–1628`、`conciergeActions.ts:492–562、788–818` | 通道事件和 IPC 拒绝会重复处理，取消未标记失败仍启动排队课堂，系统同步失败仍提示成功 | 每次尝试仅处理一次失败或取消。测试错误后拒绝、取消委派和失败通知 |
+| P2 | `utils/messageTimeline.ts:111–127`、`store/actions/conciergeActions.ts:396–423、732–755` | 旧消息缺少 timeline 时正文丢失，错误去重误匹配正文，重放工具结果追加重复行 | 兼容旧字段、只检查末尾警告。三种工具流共用按 ID 替换逻辑 |
+| P2 | `components/ChatDrawer.tsx:228–241、291–356`、`SessionView.tsx:235–257、328–426`、`hub/ConciergeThread.tsx:131–199` | 空会话误当追问，流式更新反复处理历史和折叠内容，展开状态缺少可访问标记 | 区分四种空态，记忆化消息时间线，展开才解析推理，测试 Enter、展开状态和滚动跟随 |
+| P2 | `components/SessionView.tsx:143`、`NotebookHubView.tsx:194`、`MathBoardView.tsx:755–764`、`utils/clipboard.ts:30–31` | 连点或切换时旧请求和定时器覆盖新反馈，复制异常残留 textarea | 共用复制反馈并在清理时作废旧请求，finally 恢复焦点和选区。测试连点、卸载和浏览器拒绝复制 |
+| P1 | `components/mindmap/useMindmapShortcuts.ts:40–86`、`canvas/useCanvasHistoryShortcuts.ts:10–24`、`FlashcardStageView.tsx:162–188`、`canvas/useCanvasCardCreation.ts:254–270` | 窗口监听抢走按钮按键、输入法、弹窗撤销和粘贴 | 共用焦点和事件检查。测试原生按钮、菜单、弹窗、已处理按键、幻灯片放映翻页及焦点恢复、数学 2D/3D 切换 |
+| P1 | `components/mindmap/useMindmapEditing.ts:49–66`、`store/actions/canvasActions.ts:32–71、93–119` | 两处都展开父级，新增写两次历史。目标消失或只读拒绝后仍选中或提示成功 | 单次写入，只复制修改路径。测试一次撤销恢复折叠、移动、过期目标、跨会话和只读保护 |
+| P1 | `components/canvas/useCanvasCardCreation.ts:120–165` | 解码期间换文件会向新画布插入原图 | 归属键包含笔记本、会话、舞台和文件，卸载作废待处理批次。用暂停解码的 PNG 验证切换后零写入和同文件正常插入 |
+| P2 | `store/actions/canvasActions.ts:23–29、122–177、234–264`、`components/canvas/useCanvasCardCreation.ts:98–118、175–248`、`useCanvasConnections.ts:30–45`、`useCanvasInk.ts:71–72` | 写入被拒后照常提示或选中，旧内化计时器会清空新提示 | `mutateDocument` 返回内存是否接受修改，保存仍异步。测试失效目标、只读主线、两次连续切换和保留更新的提示 |
+
+#### 分批变更
+
+1. 图表配置修改 `utils/diagram/{chartOptionHelpers,chartOptions}.ts` 和 `utils/chartTemplates.ts`，共用 `chartNodeNames` 与 `sankeyLevels`。新增 `tests/chartGraph.test.mts`。
+2. 对话新增 `hooks/{useSessionChat,useChatScroll,useCopyFeedback}.ts` 和 `scripts/audit-reuse.cjs`。最后一个 hook 初名为 `useMessageCopy`，第 3 批扩展到数学画板。修改 `components/{ChatRecordParts,ChatDrawer,SessionView,NotebookHubView,RetryBanner}.tsx`、`components/hub/{ConciergeThread.tsx,useHubScroll.ts}`、`store/actions/{sendPromptAction,conciergeActions,retryActions}.ts`、`store/types.ts` 和 `utils/{clipboard,messageTimeline,retry}.ts`。扩充 `tests/messageTimeline.test.mts`。共享实现移动后，`appShellStreamingSubscription`、`auditBeta2Fixes`、`controlInteractions`、`prefetchLifecycle` 四项源码契约同步核对调用点和公共实现。
+3. 舞台新增 `components/{DocumentHistoryButtons,FlowViewControls}.tsx`、`utils/stageShortcuts.ts` 和 `tests/stageShortcuts.test.mts`，删除 `components/canvas/useCanvasHistoryShortcuts.ts`。替换 `CanvasWorkspace`、`MindmapView`、`SlideEditorView`、`MathBoardView` 和 `CanvasToolbar`、`MindmapToolbar`、`SlideEditorToolbar`的历史控件。统一 `useMindmapShortcuts`、`useSlideKeyboardShortcuts`、`MathBoard3DView`、`FlashcardStageView`、画布粘贴和 `useGlobalShortcuts` 的共用检查。放映由 `SlidePresentOverlay` 接收和归还焦点。修改 `useAppContextMenuController`、`ContextMenuContent`、`MindmapNodeMenuItems`、`StageEmptyMenuItems`、`useMindmapEditing`、`treeOperations`、`mindmapTree`、`canvasActions`、`documentActions` 和 store 类型。撤销和重做共用恢复流程，保留 30 条历史、会话边界和递增版本号。
+4. 画布新增 `utils/canvasCards.ts` 和 `tests/canvasCards.test.mts`。工具栏、快捷笔记、图表、流程图、图片、批注转卡共用构造逻辑，保留尺寸和落点差异。修改 `CanvasWorkspace`、`canvasFlow`、`useCanvasCardCreation`、`useCanvasConnections`、`useCanvasInk`、`sessionMathFiles`、`sessionMathImages`、`canvasActions`、`documentActions` 和 store 类型。画布不订阅会话消息，卡片和边的 ID 列表按数组引用缓存，数学文件投影改用所需字段类型。
+
+#### 验证记录
+
+每批均运行 `pnpm typecheck`、`pnpm test`、`pnpm build`，全部通过。各批测试数分别为 310、312、316、319，构建分别耗时 30.23、28.96、29.27、29.76 秒。仍有 5 个 JS 分块超过 500 kB。未修改分包与 Rust。
+
+| 场景 | 原始工作副本 | 修改后 |
+| --- | ---: | ---: |
+| 桑基图配置，1,200 条链式边 | 15.846 ms | 0.405 ms |
+| 桑基图配置，20,000 条链式边 | 调用栈溢出 | 7.994 ms |
+| 60 条稳定历史消息，追加 10 次增量，历史 timeline.map 次数 | 1,320 | 0 |
+| 导图新增子节点，版本号增量和新增撤销条数 | 2、2 | 1、1 |
+| 1,111 节点导图更新最后一个叶子，引用改变的节点数 | 1,111 | 4 |
+| 同一导图连续执行 1,000 次纯树更新 | 21.854 ms | 8.158 ms |
+| 画布仅更新会话消息 10 次，cards.map 次数 | 20 | 0 |
+| 切换文件后完成图片解码，新文件误增卡片数 | 1 | 0 |
+
+耗时为本机 Vite 模块预热 2 次后 7 次的中位数，不含浏览器绘制。遍历计数基线为 347×754 下的开发模式，修改后四个视口均通过。计数只代表对应数组上的 map 调用。
+
+`node scripts/audit-reuse.cjs` 与 `node scripts/audit-panel-motion.cjs` 使用本地 Vite 和无头 Edge。347×754、754×347、1024×768、1440×900 均通过，面板开合合计 176 次。检查滚动、焦点、点击命中、横向溢出、减弱动效和控制台，页面异常及控制台错误为零。顶部短时通知可能遮住工具栏，常态命中检查等待它退出。IPC 采用模拟事件，未验真机、真实模型或原生磁盘。
+
+### 数学画板手势复核
+
+改动前按原交互契约核对了对象/标签/滑轨拖动、鼠标与触屏平移和缩放、触控板 Ctrl+wheel、绘制/选择工具切换、撤销与重做、快捷键、右键菜单、相机保存、Step 文件历史和无障碍标签。本次对照工作区前快照和 Git 逐行追溯。上四批的历史按钮/舞台快捷键复用没有改动 2D/3D Canvas、引擎、外壳或样式。相关手势退化来自更早的独立实现变更和相邻异步持久化。
+
+| 优先级 | 回归位置与触发 | 根因和修复 |
+| --- | --- | --- |
+| P1 | `components/mathboard3d/MathBoard3DCanvas.tsx` 的指针登记和第二指早退。鼠标 hover 后无法旋转/拖标签/点选；在 3D 标签上开始触屏双指操作会有一根手指持续改标签、无法缩放 | `5119e1b`（beta.32）引入 hover 登记/首指标签拦截，`4c9ff1a`（beta.33）保留相同指针早退。现在 hover 不入活动指针表，并允许第二个触摸指针把标签拖动提升为 pinch，清掉未提交标签预览 |
+| P1 | `utils/mathboard/engine.ts` 点构造和 in-place 工具切换。绘图工具创建自由点后切回选择，拖点却移动整幅画布 | `c633a204`（beta.18）以来构造时用当前工具决定是否注册自由点；工具切换只改交互标志，没有补绑。建点时按对象是否自由创建拖动事件，工具状态只决定固定和是否接受移动 |
+| P1 | 同文件双指相机和绘图/标签拖动冲突。选择态点/标签双指不能稳定缩放，绘制态第二指会落为新对象 | `5119e1b`（beta.32）以来将平移交给依赖当前 tool 的 JSXGraph `needTwoFingers`，同时也让绘图工具的 `board.down` 单指落点；对象拖动和 JSXGraph 双指识别还会争用首指。现以 board 内 touch pointer pair 追踪处理平移与捏合，绘图、标签/滑轨和点拖动在第二指接管时取消/回滚，使用单个 rAF 更新，结束提交或取消恢复起始相机 |
+| P1 | `store/actions/mathboardActions.ts` 视角镜像与 Step 历史。Step 内 3D zoom 保存后当前 Step 仍是旧视角，切维度又覆盖相机 | beta.33/beta.35 保存相机时先 `syncWorkingStageIntoSession`、后更新当前 Step，归档发生在新 Step 快照之前。现在先改当前 Step，再同步 session 与具体文件历史。视角仍不改内容 revision、undo/redo 或对象数组 |
+| P1 | `components/mathboard3d/MathBoard3DView.tsx` 的全局快捷键监听。切回 2D 后按 G、A、L 等按键仍会由隐藏的 3D 视图抢先处理 | 第三批共享快捷键过滤输入目标后，没有过滤双维度同时挂载的隐藏画板。3D 监听现在先检查 root 可见区域，再接受快捷键；保留 `stageShortcuts.ts` 的已处理事件保护 |
+| P2 | `components/mathboard3d/MathBoard3DCanvas.tsx` wheel 尾帧与 2D `zoomReset`。轮滑后立即点按或场景重设可能丢尾帧/覆盖新状态；2D reset 会继续使用已变焦范围 | 现在 3D 按下和定时 settle 共用一次提交，受控 scene 更新会取消旧 wheel 预览。2D reset 恢复画布比例适配的默认范围并保留网格/坐标轴 |
+
+3D 仅有 yaw、pitch 和 zoom 相机状态，没有独立屏幕双指平移能力或对应持久化字段。双指 pinch 缩放和触控板水平滑动旋转均保留。4 个 Playwright Edge 视口的输入使用浏览器鼠标/Chrome DevTools Protocol touch 事件，不能视为 Windows 触控板、触摸屏、WebView2 或 Android 真机验收。
+
+新增 `tests/mathboardGestureRecovery.test.mts` 的数学不变量检查，以及 `scripts/audit-mathboard-gestures.cjs` 的实际界面回归。后者检查 2D/3D 鼠标及触摸操作、对象和标签拖动、工具切换、Ctrl+wheel、普通 wheel、2D reset、取消、失去指针捕获、右键菜单、键盘工具、滑轨预览及相机持久化。3D 标签起手 pinch 确认为相机缩放一次提交且不改对象；四个视口页面控制台均无错误。
+
+#### Windows 桌面触控板捏合（P1）
+
+2D 和 3D 都能收到双指滑动，但捏合无响应。Git 从导入提交 `3744a80` 起就使用默认窗口上下文（修复前 `src-tauri/src/lib.rs:2901`）。Tauri 的 `zoom_hotkeys_enabled` 默认为 false。Wry 0.58.2 的 `src/webview2/mod.rs:684,705` 将同一开关传给 `SetIsZoomControlEnabled` 和 `SetIsPinchZoomEnabled`，导致 WebView2 在页面收到事件前丢弃触控板捏合。直接合成 Ctrl+wheel 会绕过这个开关，触屏双指也走独立的指针事件。
+
+仅在 Windows 主窗口创建前启用该开关，创建后单独关闭原生页面缩放快捷键。保留两块画板原有的非被动 wheel 处理和相机提交逻辑。`src/main.tsx` 只在 Windows Tauri 中于冒泡末端拦截未处理的 Ctrl+wheel 默认缩放，根节点保留触屏横纵滚动。更新 Wry 时复查两个设置的映射。
+
+`tests/windowsTrackpadPinch.test.mts` 检查宿主配置和页面保护。`node scripts/audit-mathboard-gestures.cjs` 同时验证 Ctrl+wheel、触屏双指和 `Input.synthesizePinchGesture`（`gestureSourceType: 'mouse'`）正反捏合。四个视口均通过，页面比例不变，每次捏合仅提交一次视角，几何引用、撤销栈和 revision 不变。独立 WebView2 159.0.4402.78 实验中，同一捏合在开关关闭与打开时分别产生 0 条和 16 条 Ctrl+wheel，直接发送 Ctrl+wheel 时两边都收到 1 条。事件数仅为当次观察值。用户已在重启后的 Windows 开发客户端用实体触控板确认 2D 和 3D 均能捏合。

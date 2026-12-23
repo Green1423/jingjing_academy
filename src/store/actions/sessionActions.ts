@@ -1,3 +1,4 @@
+import { flushNoteDraft } from '@/utils/noteDraft';
 /** 会话与舞台动作：打开/新建/删除会话、空白画布与拍照转笔记。（自 useAcademyStore.ts 原样拆分，动作体保持原逻辑） */
 import type {
   CanvasCard,
@@ -13,6 +14,7 @@ import type {
   WorkspaceTab,
 } from '@/types/models';
 import * as api from '@/api/kernel';
+import { confirmAction } from '@/utils/confirmAction';
 import { normalizeCommandApprovalRequest } from '@/utils/approvalExpiry';
 import {
   createEmptySessionStageData,
@@ -44,6 +46,7 @@ import {
   isStepBranchSession,
   isTeachingBranchSession,
   sessionBranchParentId,
+  sessionSubtreeIds,
   withoutInheritedStepBranchMessages,
 } from '@/utils/sessionBranches';
 import { createEmptyMathBoard, normalizeMathBoard } from '@/utils/mathboard/spec';
@@ -52,6 +55,9 @@ import { ensureMarkdownExtension, sanitizeFileBaseName } from '@/utils/fileName'
 import { MAINLINE_THREE_TIER_LOCK_MESSAGE, mainlineHasThreeTierBranches } from '@/utils/mainlineBranchPolicy';
 import type { AcademyStore } from '../types';
 import type { StoreActionContext } from '../actionContext';
+
+// Returning to A via B must not let the first A release the second A's hold.
+const openingSession = new WeakMap<StoreActionContext['get'], symbol>();
 
 export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
   AcademyStore,
@@ -77,6 +83,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
   setMainlineHallOpen: (mainlineHallOpen) => set({ mainlineHallOpen }),
 
   openSession: async (sessionId, options) => {
+    flushNoteDraft();
     const before = get();
     const previousSessionId = before.activeSessionId;
     const previousViewState = previousSessionId ? captureSessionViewState(before) : null;
@@ -195,6 +202,8 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
             bubble: restoredView.focusBubble ?? '',
           })
         : [];
+    const opening = Symbol();
+    openingSession.set(get, opening);
     set({
       doc: finalDoc,
       viewMode: 'session',
@@ -212,6 +221,8 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       mainlineHallOpen: targetHasHall,
       stepMode: restoredView.stepMode,
       prefetchHold: true,
+      stepCandidate: null,
+      pendingStepPrefetch: null,
       marqueeMode: false,
       selectedCardId: null,
       selectedMindmapNodeId: null,
@@ -267,16 +278,22 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
           selectiveSkills: [],
         });
       }
-      await api.saveDocument(finalDoc);
+      const latest = get();
+      if (openingSession.get(get) !== opening || latest.doc.id !== finalDoc.id || latest.activeSessionId !== sess.id) return;
+      await api.saveDocument(latest.doc);
     } finally {
       // update_config + save_document both invalidate any prefetch started while
       // they were in flight. Release the hold only after both reached the backend,
       // then StepAutoController starts speculation against the synced revision.
-      set({ prefetchHold: false });
+      if (openingSession.get(get) === opening && get().doc.id === finalDoc.id && get().activeSessionId === sess.id) {
+        openingSession.delete(get);
+        set({ prefetchHold: false });
+      }
     }
   },
 
   switchSessionArtifact: (stage) => {
+    flushNoteDraft();
     const sid = get().activeSessionId;
     if (!sid) return;
     const session = (get().doc.sessions ?? []).find((s) => s.id === sid);
@@ -339,6 +356,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
   },
 
   createSessionNote: async (customFileName) => {
+    flushNoteDraft();
     const sid = get().activeSessionId;
     if (!sid) return null;
     const cur = get().doc;
@@ -402,13 +420,19 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
     return noteId;
   },
 
-  updateSessionNote: (noteId, patch) => {
+  updateSessionNote: async (noteId, patch) => {
     const prev = get().doc;
     if (mainlineHasThreeTierBranches(prev, get().activeSessionId)) {
       get().showToast(MAINLINE_THREE_TIER_LOCK_MESSAGE);
-      return;
+      return false;
     }
-    if (!(prev.notes ?? []).some((note) => note.id === noteId)) return;
+    const current = prev.notes?.find((note) => note.id === noteId);
+    if (!current) return false;
+    if ((patch.markdown === undefined || patch.markdown === current.markdown)
+        && (patch.fileName === undefined || patch.fileName === current.fileName)) {
+      // Explicit retry after a failed write reuses the existing revision.
+      return api.saveDocument(prev);
+    }
     const now = new Date().toISOString();
     const next = {
       ...prev,
@@ -419,10 +443,11 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
     };
     const synced = syncWorkingStageIntoSession(next, get().activeSessionId);
     set({ doc: synced, docUndoStack: [], docRedoStack: [] });
-    void api.saveDocument(synced);
+    return api.saveDocument(synced);
   },
 
   switchSessionFile: (fileId, options) => {
+    flushNoteDraft();
     const before = get();
     const sid = before.activeSessionId;
     if (!sid) return;
@@ -545,6 +570,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
   },
 
   createSessionFile: async (stage, customFileName) => {
+    flushNoteDraft();
     const sid = get().activeSessionId;
     if (!sid) return;
     const before = get();
@@ -635,6 +661,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
   },
 
   selectSessionNote: (noteId) => {
+    flushNoteDraft();
     const prev = get().doc;
     if (!(prev.notes ?? []).some((note) => note.id === noteId)) return;
     const next = syncWorkingStageIntoSession(
@@ -861,6 +888,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
   },
 
   startNewSession: async (initialPrompt, customTitle, opts) => {
+    flushNoteDraft();
     get().stopSpeaking();
     const flushed = syncWorkingStageIntoSession(get().doc, get().activeSessionId);
     const trimmed = initialPrompt?.trim() ?? '';
@@ -939,6 +967,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       doc: nextDoc,
       viewMode: 'session',
       activeSessionId: id,
+      prefetchHold: false,
       activeTab: stageTab,
       chatItems,
       mobileSessionPane: targetStage === 'none' ? 'chat' : 'stage',
@@ -978,25 +1007,37 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       teachingMode,
       selectiveSkills: opts?.skills ?? [],
     });
-    await api.saveDocument(nextDoc);
+    if (get().doc.id !== nextDoc.id || get().activeSessionId !== id) return;
+    if (!(await api.saveDocument(get().doc))) return;
+    if (get().doc.id !== nextDoc.id || get().activeSessionId !== id) return;
 
     if (trimmed || (opts?.images && opts.images.length > 0)) {
       await get().sendPrompt(trimmed || '请结合我附带的资料开始讲解或整理笔记。', false, null, opts?.images);
     }
   },
 
-  deleteSession: (sessionId) => {
-    const nbId = get().doc.id;
-    const allSessions = get().doc.sessions ?? [];
-    const doomed = new Set([
-      sessionId,
-      ...allSessions
-        .filter((session) => sessionBranchParentId(session) === sessionId)
-        .map((session) => session.id),
-    ]);
+  deleteSession: async (sessionId) => {
+    const { id: nbId, sessions = [] } = get().doc;
+    const target = sessions.find((s) => s.id === sessionId);
+    if (!target) return;
+    const doomed = sessionSubtreeIds(sessions, sessionId);
+    if (doomed.size > 1) {
+      const accepted = await confirmAction({
+        title: '删除「' + target.title + '」及其支线？',
+        description: '将同时删除 ' + (doomed.size - 1) + ' 条支线和追问记录，此操作不可撤销。',
+        confirmLabel: '删除会话及支线',
+      });
+      if (!accepted || get().doc.id !== nbId) return;
+      const live = get().doc.sessions ?? [];
+      if (!live.some((s) => s.id === sessionId)) return;
+      const current = sessionSubtreeIds(live, sessionId);
+      if (current.size !== doomed.size || [...current].some((id) => !doomed.has(id))) {
+        get().showToast('支线已变化，请重新确认删除范围');
+        return;
+      }
+    }
     const isCurrent = Boolean(get().activeSessionId && doomed.has(get().activeSessionId!));
     if (isCurrent) get().stopSpeaking();
-    for (const id of doomed) void api.clearSessionState(nbId, id);
     get().mutateDocument((d) => ({
       ...d,
       activeSessionId: isCurrent ? null : d.activeSessionId,
@@ -1015,26 +1056,20 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       ),
       // If this was the active session, clear the working copy as well; otherwise
       // the deleted session's cards/notes/board would linger at document top level.
-      ...(isCurrent
-        ? {
-            cards: [],
-            edges: [],
-            steps: [],
-            branches: [],
-            notes: [],
-            activeNoteId: null,
-            mathBoard: null,
-            flashcardDeck: null,
-            examPaper: null,
-            pinTags: [],
-            inkStrokes: [],
-          }
-        : {}),
+      ...(isCurrent ? { ...createEmptySessionStageData(nbId, d.title), mathBoard: null } : {}),
     }));
+    // A read-only guard can reject the mutation. Keep private history intact
+    // until the store actually removed the subtree.
+    if (get().doc.sessions?.some((s) => doomed.has(s.id))) return;
+    set({ docUndoStack: [], docRedoStack: [] });
+    for (const id of doomed) {
+      void api.clearSessionState(nbId, id).catch(() => get().showToast('会话历史清理失败'));
+    }
     if (isCurrent) {
       set({
         viewMode: 'hub',
         activeSessionId: null,
+        prefetchHold: false,
         stepMode: false,
         chatDrawerOpen: false,
         isRunning: false,
@@ -1132,6 +1167,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
   },
 
   createBlankCanvasSession: async (customTitle, opts) => {
+    flushNoteDraft();
     get().stopSpeaking();
     const targetStage = opts?.stage === 'mindmap' ? 'mindmap' : opts?.stage === 'note' ? 'note' : 'canvas';
     const isMindmap = targetStage === 'mindmap';
@@ -1146,6 +1182,9 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
     const title =
       rawCustomTitle ||
       (isNote ? `Markdown 笔记 ${count}` : isMindmap ? `思维导图 ${count}` : `自由画布 ${count}`);
+    if (get().notebooks.length === 0 || get().doc.id === '__empty__') {
+      await get().createNewNotebook(title);
+    }
     const baseStage = createEmptySessionStageData(id, title);
     const noteId = `note-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     const noteFileName = `${sanitizeFileBaseName(title, { fallback: '未命名笔记', maxLength: 100 })}.md`;
@@ -1272,7 +1311,8 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
         createdAt: m.createdAt,
       })),
     });
-    await api.saveDocument(nextDoc);
+    if (!(await api.saveDocument(nextDoc))) return;
+    if (get().doc.id !== nextDoc.id || get().activeSessionId !== nextDoc.activeSessionId) return;
     void get().updateConfigPartial({
       teachingMode: isNote ? 'general-chat' : isMindmap ? 'mindmap-step' : 'canvas-step',
       selectiveSkills: [],
@@ -1287,6 +1327,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
   },
 
   createNotesFromPhotos: async ({ title, photos, targetStage, instruction }) => {
+    flushNoteDraft();
     if (photos.length === 0) return;
     get().stopSpeaking();
     // If user triggers Photo-to-Notes before creating any notebook (fresh install), auto-create one first!
@@ -1412,8 +1453,10 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       chatItems: [],
       createModalOpen: false,
     });
-    await api.saveDocument(nextDoc);
+    if (!(await api.saveDocument(nextDoc))) return;
+    if (get().doc.id !== nextDoc.id || get().activeSessionId !== nextDoc.activeSessionId) return;
     await api.updateRuntimeConfig(nextCfg);
+    if (get().doc.id !== nextDoc.id || get().activeSessionId !== nextDoc.activeSessionId) return;
 
     const targetDesc =
       targetStage === 'mindmap'

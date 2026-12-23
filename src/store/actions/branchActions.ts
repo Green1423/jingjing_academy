@@ -47,6 +47,15 @@ export const createBranchActions = ({ set, get }: StoreActionContext): Pick<
         : {},
     );
     productionTail = productionTail.catch(() => undefined).then(async () => {
+      let originalMode = get().config.teachingMode;
+      let originalSkills = [...(get().config.selectiveSkills ?? [])];
+      let startedOnSessionId = get().activeSessionId;
+      let branchMode = originalMode;
+      let branchSkills: string[] = [];
+      let didMutateConfig = false;
+      let branchSucceeded = false;
+      const sameSkills = (a: readonly string[], b: readonly string[]) =>
+        a.length === b.length && a.every((item, idx) => item === b[idx]);
       try {
         const live = get();
         if (live.doc.id !== notebookId) return;
@@ -55,16 +64,16 @@ export const createBranchActions = ({ set, get }: StoreActionContext): Pick<
         await api.saveDocument(live.doc);
         const prompt = teachingBranchInitialPrompt(target);
         if (!prompt) throw new Error('支线缺少课程安排或教学任务');
-        const originalMode = get().config.teachingMode;
-        const originalSkills = get().config.selectiveSkills ?? [];
-        const startedOnSessionId = get().activeSessionId;
-        const branchMode = target.teachingMode;
-        const branchSkills = target.viewState?.branchSkills ?? [];
+        originalMode = get().config.teachingMode;
+        originalSkills = [...(get().config.selectiveSkills ?? [])];
+        startedOnSessionId = get().activeSessionId;
+        branchMode = target.teachingMode;
+        branchSkills = [...(target.viewState?.branchSkills ?? [])];
         if (
-          branchSkills.length > 0 ||
-          branchMode !== get().config.teachingMode ||
-          (get().config.selectiveSkills ?? []).length > 0
+          !sameSkills(branchSkills, originalSkills) ||
+          branchMode !== originalMode
         ) {
+          didMutateConfig = true;
           await get().updateConfigPartial({
             teachingMode: branchMode,
             selectiveSkills: branchSkills,
@@ -77,6 +86,7 @@ export const createBranchActions = ({ set, get }: StoreActionContext): Pick<
           .reverse()
           .find((message) => message.role === 'assistant');
         const failed = Boolean(reply?.isError) || Boolean(reply?.text?.startsWith('⚠️')) || !reply;
+        branchSucceeded = !failed;
         set((state) =>
           state.doc.id === notebookId
             ? {
@@ -89,29 +99,6 @@ export const createBranchActions = ({ set, get }: StoreActionContext): Pick<
             : {},
         );
         await api.saveDocument(get().doc);
-        // A branch that began in the background must not leave its teaching
-        // mode behind if the learner is still viewing another session.
-        const after = get();
-        if (after.doc.id === notebookId && after.activeSessionId !== sessionId) {
-          const viewing = (after.doc.sessions ?? []).find(
-            (session) => session.id === after.activeSessionId,
-          );
-          if (viewing) {
-            const viewingMode =
-              viewing.activeStage === 'none'
-                ? 'general-chat'
-                : viewing.teachingMode || 'canvas-step';
-            await get().updateConfigPartial({
-              teachingMode: viewingMode,
-              selectiveSkills:
-                startedOnSessionId !== sessionId &&
-                after.activeSessionId === startedOnSessionId &&
-                originalMode === viewingMode
-                  ? originalSkills
-                  : [],
-            });
-          }
-        }
       } catch (error) {
         console.warn('[teaching-branch] production failed:', error);
         set((state) =>
@@ -123,6 +110,39 @@ export const createBranchActions = ({ set, get }: StoreActionContext): Pick<
         if (after.doc.id === notebookId) {
           await api.saveDocument(after.doc);
           after.showToast(`支线制作未能完成：${String(error)}`);
+        }
+      } finally {
+        // Restore global teachingMode/selectiveSkills whenever we modified them
+        // and either production failed, the notebook changed, or the learner is
+        // viewing another session — without clobbering a manual change made mid-turn.
+        if (didMutateConfig) {
+          const after = get();
+          const currentSkills = after.config.selectiveSkills ?? [];
+          const stillBranchConfig =
+            after.config.teachingMode === branchMode && sameSkills(currentSkills, branchSkills);
+          const leftBranch = after.doc.id !== notebookId || after.activeSessionId !== sessionId;
+          if (stillBranchConfig && (!branchSucceeded || leftBranch)) {
+            const viewing =
+              after.doc.id === notebookId && after.activeSessionId !== sessionId
+                ? (after.doc.sessions ?? []).find((session) => session.id === after.activeSessionId)
+                : undefined;
+            const viewingMode = viewing
+              ? viewing.activeStage === 'none'
+                ? 'general-chat'
+                : viewing.teachingMode || 'canvas-step'
+              : originalMode;
+            await get().updateConfigPartial({
+              teachingMode: viewingMode,
+              selectiveSkills:
+                !branchSucceeded ||
+                after.doc.id !== notebookId ||
+                (startedOnSessionId !== sessionId &&
+                  after.activeSessionId === startedOnSessionId &&
+                  originalMode === viewingMode)
+                  ? originalSkills
+                  : [],
+            });
+          }
         }
       }
     });
@@ -163,7 +183,7 @@ export const createBranchActions = ({ set, get }: StoreActionContext): Pick<
       // A fork starts at the mainline Step the learner is currently reading. Keep
       // only snapshots up to that Step so opening the fork cannot auto-jump into a
       // newer mainline Step that predates this fork.
-      const branchStage = JSON.parse(JSON.stringify(parentStage)) as SessionStageData;
+      const branchStage = structuredClone(parentStage) as SessionStageData;
       branchStage.steps = (branchStage.steps ?? []).filter((step) => step.stepIndex <= stepIndex);
       const newBranch: StudySession = {
         id: branchId,

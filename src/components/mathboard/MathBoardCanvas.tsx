@@ -142,7 +142,7 @@ export const MathBoardCanvas = forwardRef<MathBoardCanvasHandle, MathBoardCanvas
       <div
         ref={hostRef}
         data-mathboard-root=""
-        className={`relative w-full h-full overflow-hidden bg-[var(--md-sys-color-surface-container-lowest)] select-none ${className}`}
+        className={`relative w-full h-full overflow-hidden bg-[var(--md-sys-color-surface-container-lowest)] select-none ${effectiveInteractive ? 'touch-none overscroll-none' : ''} ${className}`}
         onContextMenu={(e) => e.preventDefault()}
       />
     );

@@ -101,14 +101,14 @@ export function ScheduleSection({
             <button
               type="button"
               onClick={form.cancelAddingTask}
-              className="px-3.5 py-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)]"
+              className="jj-btn-sm px-3.5 rounded-full text-[var(--md-sys-color-on-surface-variant)]"
             >
               取消
             </button>
             <button
               type="submit"
               disabled={!form.taskTitle.trim()}
-              className="px-4 py-1.5 rounded-full font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] disabled:opacity-40"
+              className="jj-btn-sm px-4 rounded-full font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] disabled:opacity-40"
             >
               添加任务
             </button>
@@ -152,7 +152,7 @@ export function ScheduleSection({
                 <button
                   type="button"
                   onClick={() => onTriggerNow(s.id)}
-                  className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-jj-11 font-medium bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] hover:opacity-90"
+                  className="jj-btn-sm inline-flex items-center gap-1 px-3 rounded-full text-jj-11 font-medium bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] hover:opacity-90"
                 >
                   <Play className="w-3 h-3" />
                   <span>立即开始</span>
@@ -161,14 +161,14 @@ export function ScheduleSection({
                   <button
                     type="button"
                     onClick={() => onToggle(s.id)}
-                    className="px-2.5 py-1 rounded-full text-jj-11 bg-[var(--md-sys-color-surface-container-high)] hover:bg-[var(--md-sys-color-surface-container-highest)]"
+                    className="jj-btn-sm px-2.5 rounded-full text-jj-11 bg-[var(--md-sys-color-surface-container-high)] hover:bg-[var(--md-sys-color-surface-container-highest)]"
                   >
                     {s.enabled ? '暂停' : '启用'}
                   </button>
                   <button
                     type="button"
                     onClick={() => onDelete(s.id)}
-                    className="p-1 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-error)]"
+                    className="jj-btn-sm jj-btn-icon p-1 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-error)]"
                     title="删除任务"
                   >
                     <Trash2 className="w-3.5 h-3.5" />

@@ -1,10 +1,9 @@
-import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { LoadingStatus } from './LoadingStatus';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import {
   ArrowDown,
   Check,
-  ChevronDown,
-  ChevronRight,
   Copy,
   DraftingCompass,
   FileCheck2,
@@ -13,39 +12,32 @@ import {
   LayoutGrid,
   NotebookPen,
   Presentation,
-  RotateCw,
   Sparkles,
   Volume2,
-  Wrench,
 } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { ThinkingDots } from '@/components/ui/ThinkingDots';
-import { useFreshIds } from '@/utils/motion';
+import { useNarrowViewport } from '@/hooks/useViewportProfile';
+import { usePanelPresence } from '@/utils/motion';
 import { ChatDrawer } from '@/components/ChatDrawer';
 import { StageFooter } from '@/components/StageFooter';
 import { StepAutoController } from '@/components/StepAutoController';
 import { StepBranchSwitcher } from '@/components/StepBranchSwitcher';
 import { TeachingBranchLinks } from '@/components/TeachingBranchLinks';
-import { InlineMath, MathMarkdown } from '@/components/MathMarkdown';
+import { InlineMath } from '@/components/MathMarkdown';
 import { UnifiedComposer } from '@/components/UnifiedComposer';
 import { AskUserCard } from '@/components/AskUserCard';
 import { SwarmPanel } from '@/components/SwarmPanel';
 import { MessageAttachmentsRow } from '@/components/MessageAttachmentsRow';
 import { SessionArtifactsBar } from '@/components/SessionArtifactsBar';
 import { MainlineHall } from '@/components/MainlineHall';
-import { isChatRetryLabel } from '@/utils/retry';
-import { timelineToolRowIds } from '@/utils/messageTimeline';
-import type { ChatDrawerItem, ComposerAttachment, StageKind } from '@/types/models';
-import {
-  isStepBranchSession,
-  sessionBranchParentId,
-  stepFollowupSurfaceIsEmpty,
-  withoutInheritedStepBranchMessages,
-} from '@/utils/sessionBranches';
+import { AssistantTimeline, ChatEmptyState, ChatToolRow, MessageRetryButton } from '@/components/ChatRecordParts';
+import { useSessionChat } from '@/hooks/useSessionChat';
+import type { StageKind } from '@/types/models';
 import { isStageFileKind } from '@/utils/stageFiles';
 import { isMainlineWithBranches } from '@/utils/mainlineHall';
 import { SHADOW_CLASSES } from '@/theme/palette';
-import { copyTextToClipboard } from '@/utils/clipboard';
+import { useCopyFeedback } from '@/hooks/useCopyFeedback';
 
 const CanvasWorkspace = lazy(() =>
   import('@/components/CanvasWorkspace').then((m) => ({ default: m.CanvasWorkspace })),
@@ -66,23 +58,6 @@ const MathBoardView = lazy(() =>
   import('@/components/mathboard/MathBoardStage').then((m) => ({ default: m.MathBoardStage })),
 );
 
-const StageLoadingFallback: React.FC = () => (
-  <div className="w-full h-full flex flex-col items-center justify-center gap-3 bg-[var(--md-sys-color-surface)] animate-fade-in-up">
-    <img
-      src="/sprites/thinking.webp"
-      alt="加载舞台中"
-      className="w-14 h-14 object-contain animate-companion-float"
-      draggable={false}
-    />
-    <div className="w-44 h-1.5 rounded-full overflow-hidden bg-[var(--md-sys-color-surface-container-high)]">
-      <div className="h-full w-1/2 rounded-full bg-[var(--md-sys-color-primary)] animate-shimmer-bar" />
-    </div>
-    <span className="text-xs text-[var(--md-sys-color-on-surface-variant)]">
-      正在动态加载教学舞台...
-    </span>
-  </div>
-);
-
 const STAGE_META: Record<Exclude<StageKind, 'none'>, { label: string; icon: React.ReactNode }> = {
   canvas: { label: '自由画布 · Step 推演', icon: <LayoutGrid className="w-4 h-4" /> },
   mindmap: { label: '思维导图 · 逐层建构', icon: <GitFork className="w-4 h-4" /> },
@@ -93,70 +68,24 @@ const STAGE_META: Record<Exclude<StageKind, 'none'>, { label: string; icon: Reac
   math: { label: '数学画板 · 2D 作图', icon: <DraftingCompass className="w-4 h-4" /> },
 };
 
-const EMPTY_CHAT_ITEMS: ChatDrawerItem[] = [];
-
 /**
  * Standard AI Conversation Panel used when AI hasn't launched a teaching stage yet,
  * OR on mobile when the user switches to the "对话" pane of an active session.
  */
 const InlineSessionChat: React.FC<{ activeStage: StageKind; hall?: boolean }> = ({ activeStage, hall = false }) => {
-  const { chatItems,
-    isRunning,
-    isThinking,
-    streamingAssistantId,
-    focusPose,
-    sendPrompt,
-    stopGeneration,
-    speakText,
-    setMobileSessionPane,
-    retryPrompt,
-    retryBusy,
-    retryLastAction,
-    lessonNarrationPending,
-    sessions,
-    activeSessionId,
-    stepMode,
-    activeStepIndex,
-    sendStepFollowup, } = useAcademyStore(
-    useShallow((s) => ({ chatItems: s.chatItems, isRunning: s.isRunning, isThinking: s.isThinking, streamingAssistantId: s.streamingAssistantId, focusPose: s.focusPose, sendPrompt: s.sendPrompt, stopGeneration: s.stopGeneration, speakText: s.speakText, setMobileSessionPane: s.setMobileSessionPane, retryPrompt: s.retryPrompt, retryBusy: s.retryBusy, retryLastAction: s.retryLastAction, lessonNarrationPending: s.lessonNarrationPending, sessions: s.doc.sessions, activeSessionId: s.activeSessionId, stepMode: s.stepMode, activeStepIndex: s.activeStepIndex, sendStepFollowup: s.sendStepFollowup })),
-  );
-
   const [input, setInput] = useState('');
-  const [expandedReasoning, setExpandedReasoning] = useState<Record<string, boolean>>({});
-  const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [showScrollDown, setShowScrollDown] = useState(false);
-  const activeSession = (sessions ?? []).find((session) => session.id === activeSessionId);
-  const activeBranchParent = isStepBranchSession(activeSession)
-    ? sessionBranchParentId(activeSession)
-    : null;
-  // Inside the mainline hall this column is always the mainline dialogue:
-  // even if a Step was previously open, the hall composer talks to the mainline.
-  const isStepFollowupMode = !hall && stepMode && activeStepIndex > 0;
-  const branchPickerEmpty = stepFollowupSurfaceIsEmpty(activeSession, isStepFollowupMode);
-  const branchParentMessages = (sessions ?? []).find(
-    (session) => session.id === activeBranchParent,
-  )?.messages;
-  const displayedItems = useMemo(
-    () => (branchPickerEmpty
-      ? EMPTY_CHAT_ITEMS
-      : withoutInheritedStepBranchMessages(activeSession, chatItems, branchParentMessages)),
-    [branchPickerEmpty, activeSession, chatItems, branchParentMessages],
-  );
-  const timelineRowIds = timelineToolRowIds(displayedItems);
-  const freshMessageIds = useFreshIds(displayedItems.map((item) => item.id));
-
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const autoFollowRef = useRef(true);
-  const lastScrollTopRef = useRef(0);
-  const rafRef = useRef<number | null>(null);
-
-  const handleCopy = (id: string, text: string) => {
-    void copyTextToClipboard(text).then((ok) => {
-      if (!ok) return;
-      setCopiedId(id);
-      window.setTimeout(() => setCopiedId((cur) => (cur === id ? null : cur)), 1500);
-    });
-  };
+  const {
+    activeSession, isRunning, isThinking, streamingAssistantId, retryPrompt,
+    lessonNarrationPending, isStepFollowupMode, activeStepIndex, activeBranchParent,
+    emptyMode, handleSubmit, displayedItems, timelineRowIds, freshMessageIds,
+    scrollRef, handleScroll, resumeAutoFollow, showScrollDown,
+    sendStepFollowup, sendPrompt, stopGeneration,
+    turnKey,
+  } = useSessionChat(input, setInput, hall);
+  const { focusPose, speakText, setMobileSessionPane } = useAcademyStore(useShallow(s => ({
+    focusPose: s.focusPose, speakText: s.speakText, setMobileSessionPane: s.setMobileSessionPane,
+  })));
+  const { copiedId, handleCopy } = useCopyFeedback(turnKey);
 
   const formatTime = (iso: string) => {
     try {
@@ -167,74 +96,6 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind; hall?: boolean }> = 
     }
   };
 
-  const handleScroll = useCallback(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
-    const atBottom = dist <= 28;
-    const scrolledUp = el.scrollTop < lastScrollTopRef.current - 2;
-    lastScrollTopRef.current = el.scrollTop;
-
-    // Detach follow immediately on upward scroll; re-attach when reaching bottom;
-    // ALWAYS show the back-to-bottom button whenever NOT at the bottom!
-    if (scrolledUp && !atBottom) {
-      autoFollowRef.current = false;
-    } else if (atBottom) {
-      autoFollowRef.current = true;
-    }
-    setShowScrollDown(!atBottom);
-  }, []);
-
-  const resumeAutoFollow = useCallback(() => {
-    autoFollowRef.current = true;
-    setShowScrollDown(false);
-    const el = scrollRef.current;
-    if (el) {
-      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
-      lastScrollTopRef.current = el.scrollHeight;
-    }
-  }, []);
-
-  // Optimized rAF instant follow when autoFollow is active, and keep back-to-bottom indicator synced when detached
-  useEffect(() => {
-    if (!autoFollowRef.current) {
-      const el = scrollRef.current;
-      if (el) {
-        const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
-        setShowScrollDown(dist > 28);
-      }
-      return;
-    }
-    if (rafRef.current !== null) {
-      window.cancelAnimationFrame(rafRef.current);
-    }
-    rafRef.current = window.requestAnimationFrame(() => {
-      rafRef.current = null;
-      const el = scrollRef.current;
-      if (!el || !autoFollowRef.current) return;
-      el.scrollTop = el.scrollHeight;
-      lastScrollTopRef.current = el.scrollTop;
-      setShowScrollDown(false);
-    });
-    return () => {
-      if (rafRef.current !== null) {
-        window.cancelAnimationFrame(rafRef.current);
-        rafRef.current = null;
-      }
-    };
-  }, [displayedItems, isThinking]);
-
-  const handleSubmit = async (attachments: ComposerAttachment[] = []) => {
-    if ((!input.trim() && attachments.length === 0) || isRunning) return;
-    const text = input;
-    setInput('');
-    resumeAutoFollow();
-    if (isStepFollowupMode) {
-      await sendStepFollowup(text, attachments);
-    } else {
-      await sendPrompt(text, false, null, undefined, attachments);
-    }
-  };
 
   return (
     <div className="w-full h-full flex flex-col bg-[var(--md-sys-color-surface)] overflow-hidden relative">
@@ -247,51 +108,11 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind; hall?: boolean }> = 
           className="h-full overflow-y-auto px-3.5 md:px-6 py-5"
         >
         <div className="max-w-3xl mx-auto space-y-5">
-          {branchPickerEmpty && (
-            <div className="px-3 py-10 text-center text-jj-11-5 text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">
-              当前只看追问分支。
-              <br />
-              在下方输入问题会自动新建并进入一条 Step {Math.max(1, activeStepIndex)} 追问分支；退出 Step 后可看完整主线。
-            </div>
-          )}
-          {!branchPickerEmpty && displayedItems.length === 0 && hall && (
-            <div
-              data-testid="mainline-hall-chat-empty"
-              className="px-3 py-10 text-center text-jj-11-5 leading-relaxed text-[var(--md-sys-color-on-surface-variant)]"
-            >
-              这里是主线大厅。
-              <br />
-              在左侧继续与主线讨论课程安排，在右上打开学习文件，在右下进入各条支线。
-            </div>
-          )}
-          {!branchPickerEmpty && displayedItems.length === 0 && !hall && (
-            <div className="px-3 py-10 text-center text-jj-11-5 text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">
-              这是 Step {Math.max(1, activeStepIndex)} 的一条追问分支。
-              <br />
-              可在这里继续追问或改动画布；主线与其它分支不会被修改。
-            </div>
-          )}
+          {!displayedItems.length && <ChatEmptyState mode={emptyMode} step={activeStepIndex} />}
           {displayedItems.map((item) => {
             if (item.role === 'tool') {
               if (timelineRowIds.has(item.id)) return null;
-              return (
-                <div
-                  key={item.id}
-                  className={`px-3 py-1.5 rounded-xl text-jj-11-5 flex items-center gap-2 border ${
-                    item.isError
-                      ? 'bg-[var(--md-sys-color-error-container)] border-[var(--md-sys-color-error)]/30 text-[var(--md-sys-color-error)]'
-                      : 'bg-[var(--md-sys-color-surface-container-low)] border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-on-surface-variant)]'
-                  }`}
-                >
-                  <Wrench className="w-3.5 h-3.5 shrink-0 text-[var(--md-sys-color-primary)]" />
-                  <span className="font-mono text-jj-11 text-[var(--md-sys-color-primary)]">
-                    {item.toolName}
-                  </span>
-                  <span className="truncate flex-1">
-                    <InlineMath text={item.text} />
-                  </span>
-                </div>
-              );
+              return <ChatToolRow key={item.id} toolName={item.toolName ?? 'tool'} text={item.text} isError={item.isError} />;
             }
 
             if (item.role === 'user') {
@@ -302,7 +123,7 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind; hall?: boolean }> = 
                   data-ctx-msg-text={item.text}
                   className="flex flex-col items-end gap-1.5"
                 >
-                  <div className="max-w-[88%] md:max-w-[78%] px-4 py-3 rounded-3xl rounded-br-md bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)]/60 text-[var(--md-sys-color-on-surface)] text-jj-14 leading-relaxed whitespace-pre-wrap">
+                  <div className="wrap-anywhere max-w-[88%] md:max-w-[78%] px-4 py-3 rounded-3xl rounded-br-md bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)]/60 text-[var(--md-sys-color-on-surface)] text-jj-14 leading-relaxed whitespace-pre-wrap">
                     <MessageAttachmentsRow attachments={item.attachments} />
                     <InlineMath text={item.text} />
                   </div>
@@ -325,48 +146,6 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind; hall?: boolean }> = 
               );
             }
 
-            const isItemThinking = isThinking && isRunning && item.id === streamingAssistantId;
-            const displayEntries: Array<
-              | { kind: 'reasoning'; text: string; entryKey: string }
-              | { kind: 'text'; text: string; entryKey: string }
-              | {
-                  kind: 'tool';
-                  toolCallId: string;
-                  toolName: string;
-                  text: string;
-                  isError?: boolean;
-                  pending?: boolean;
-                  entryKey: string;
-                }
-            > = item.timeline?.length
-              ? item.timeline.map((entry, idx) => ({
-                  ...entry,
-                  entryKey: `${item.id}:e:${idx}`,
-                }))
-              : [
-                  ...(item.reasoning
-                    ? [
-                        {
-                          kind: 'reasoning' as const,
-                          text: item.reasoning,
-                          entryKey: `${item.id}:legacy-reasoning`,
-                        },
-                      ]
-                    : []),
-                  ...(item.text
-                    ? [
-                        {
-                          kind: 'text' as const,
-                          text: item.text,
-                          entryKey: `${item.id}:legacy-text`,
-                        },
-                      ]
-                    : []),
-                ];
-            const lastReasoningIdx = displayEntries.reduce(
-              (last, entry, idx) => (entry.kind === 'reasoning' ? idx : last),
-              -1,
-            );
             const stageMeta =
               item.launchedStage && item.launchedStage !== 'none'
                 ? STAGE_META[item.launchedStage]
@@ -377,103 +156,16 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind; hall?: boolean }> = 
                 key={item.id}
                 data-ctx-msg-id={item.id}
                 data-ctx-msg-text={item.text}
-                className={`space-y-2.5 ${freshMessageIds.has(item.id) ? 'animate-jj-text-in' : 'jj-deferred-item'}`}
+                className={`space-y-2.5 ${freshMessageIds.has(item.id) ? 'animate-jj-text-in' : item.id === streamingAssistantId && isRunning ? '' : 'jj-deferred-item'}`}
               >
-                {displayEntries.map((entry, entryIdx) => {
-                  if (entry.kind === 'reasoning') {
-                    const open = expandedReasoning[entry.entryKey] ?? false;
-                    const activeThinking = isItemThinking && entryIdx === displayEntries.length - 1;
-                    return (
-                      <div key={entry.entryKey}>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setExpandedReasoning((prev) => ({
-                              ...prev,
-                              [entry.entryKey]: !open,
-                            }))
-                          }
-                          className={`inline-flex items-center gap-1.5 text-xs transition-colors ${
-                            activeThinking
-                              ? 'text-[var(--md-sys-color-primary)] font-medium'
-                              : 'text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)]'
-                          }`}
-                        >
-                          {activeThinking ? (
-                            <>
-                              <span className="w-1.5 h-1.5 rounded-full bg-[var(--md-sys-color-primary)] jj-live-pulse" />
-                              <span>思考中...</span>
-                            </>
-                          ) : (
-                            <span>
-                              已完成思考
-                              {entryIdx === lastReasoningIdx && item.thinkingDurationSec
-                                ? `，用时 ${item.thinkingDurationSec} 秒`
-                                : ''}
-                            </span>
-                          )}
-                          {open ? (
-                            <ChevronDown className="w-3.5 h-3.5" />
-                          ) : (
-                            <ChevronRight className="w-3.5 h-3.5" />
-                          )}
-                        </button>
-                        <div
-                          data-open={open}
-                          className={`ui-collapse-grid mt-2 text-jj-12-5 leading-relaxed text-[var(--md-sys-color-on-surface-variant)] whitespace-pre-wrap ${open ? '' : 'pointer-events-none'}`}
-                        >
-                          <div className="pl-3 border-l-2 border-[var(--md-sys-color-outline-variant)]">
-                            <InlineMath text={entry.text} className="whitespace-pre-wrap" />
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  }
-                  if (entry.kind === 'text') {
-                    if (!entry.text) return null;
-                    return (
-                      <div
-                        key={entry.entryKey}
-                        className="text-jj-14 leading-relaxed text-[var(--md-sys-color-on-surface)]"
-                      >
-                        <MathMarkdown content={entry.text} />
-                        {isRunning && item.id === streamingAssistantId && <span className="jj-stream-cursor" aria-hidden="true">▍</span>}
-                      </div>
-                    );
-                  }
-                  return (
-                    <div
-                      key={entry.entryKey}
-                      className={`px-3 py-1.5 rounded-xl text-jj-11-5 flex items-center gap-2 border ${
-                        entry.isError
-                          ? 'bg-[var(--md-sys-color-error-container)] border-[var(--md-sys-color-error)]/30 text-[var(--md-sys-color-error)]'
-                          : 'bg-[var(--md-sys-color-surface-container-low)] border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-on-surface-variant)]'
-                      } ${entry.pending ? 'jj-live-pulse' : ''}`}
-                    >
-                      <Wrench className="w-3.5 h-3.5 shrink-0 text-[var(--md-sys-color-primary)]" />
-                      <span className="font-mono text-jj-11 text-[var(--md-sys-color-primary)]">
-                        {entry.toolName}
-                      </span>
-                      <span className="truncate flex-1">
-                          <InlineMath text={entry.pending && !entry.text ? '执行中…' : entry.text} />
-                      </span>
-                    </div>
-                  );
-                })}
-
-                {item.text.startsWith('⚠️') &&
-                  retryPrompt &&
-                  isChatRetryLabel(retryPrompt.label) && (
-                    <button
-                      type="button"
-                      disabled={isRunning || retryBusy}
-                      onClick={() => void retryLastAction()}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-jj-11 font-medium bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] hover:opacity-90 disabled:opacity-45 disabled:cursor-not-allowed"
-                    >
-                      <RotateCw className={`w-3 h-3 ${retryBusy ? 'animate-spin' : ''}`} />
-                      <span>{retryBusy ? '重试中…' : '重试这条消息'}</span>
-                    </button>
-                  )}
+                <AssistantTimeline
+                  message={item}
+                  activity={isRunning && item.id === streamingAssistantId
+                    ? isThinking ? 'thinking' : 'streaming'
+                    : 'idle'}
+                  className="text-jj-14 leading-relaxed text-[var(--md-sys-color-on-surface)]"
+                />
+                {retryPrompt?.chat?.assistantId === item.id && <MessageRetryButton promptId={retryPrompt.id} />}
 
                 {stageMeta && (
                   <div>
@@ -621,27 +313,28 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind; hall?: boolean }> = 
  * - Before AI calls `open_teaching_stage`: standard centered AI conversation.
  * - After AI launches ONE teaching stage (`canvas` | `mindmap` | `slide`):
  *   - Desktop: that single stage takes the workspace + collapsible right-side ChatDrawer.
- *   - Mobile: clean 1-tap toggle between full-screen Conversation and full-screen Stage.
+ *   - Mobile: inline conversation slides over the mounted stage, with the top switcher still accessible.
  */
 export const SessionView: React.FC = () => {
-  const { sessions,
-    stageFileActiveIds,
-    activeSessionId,
-    mobileSessionPane,
-    stepMode,
-    chatDrawerOpen,
-    setChatDrawerOpen,
-    mainlineHallOpen, } = useAcademyStore(
-    useShallow((s) => ({ sessions: s.doc.sessions, stageFileActiveIds: s.doc.stageFileActiveIds, activeSessionId: s.activeSessionId, mobileSessionPane: s.mobileSessionPane, stepMode: s.stepMode, chatDrawerOpen: s.chatDrawerOpen, setChatDrawerOpen: s.setChatDrawerOpen, mainlineHallOpen: s.mainlineHallOpen })),
-  );
-  const activeSession = (sessions ?? []).find((s) => s.id === activeSessionId) ?? null;
-  const activeStage: StageKind = activeSession?.activeStage ?? 'none';
-  const activeStageFileId =
-    activeSession && isStageFileKind(activeStage)
-      ? stageFileActiveIds?.[activeStage] ??
-        activeSession.stageData?.stageFileActiveIds?.[activeStage] ??
-        null
-      : null;
+  const { activeSessionId, activeStage, activeStageFileId, mobileSessionPane, stepMode,
+    chatDrawerOpen, setChatDrawerOpen, showHall } = useAcademyStore(useShallow(s => {
+    const { sessions, stageFileActiveIds } = s.doc;
+    const { activeSessionId } = s;
+    const session = sessions?.find(item => item.id === activeSessionId);
+    const activeStage = session?.activeStage ?? 'none';
+    return {
+      activeSessionId,
+      activeStage,
+      activeStageFileId: session && isStageFileKind(activeStage)
+        ? stageFileActiveIds?.[activeStage] ?? session.stageData?.stageFileActiveIds?.[activeStage] ?? null
+        : null,
+      mobileSessionPane: s.mobileSessionPane,
+      stepMode: s.stepMode,
+      chatDrawerOpen: s.chatDrawerOpen,
+      setChatDrawerOpen: s.setChatDrawerOpen,
+      showHall: s.mainlineHallOpen && isMainlineWithBranches({ sessions }, activeSessionId),
+    };
+  }));
   // Switching a same-stage sibling file must remount the stage workspace so
   // transient local UI state (selection/search/camera drafts) cannot leak from
   // the previous file; the keyed pane also gets the shared fade/rise motion.
@@ -652,8 +345,22 @@ export const SessionView: React.FC = () => {
   // Only an active Step lesson moves the whale to its focus target and shows
   // narration. Ordinary chatting/AI runs keep the idle whale at bottom-right.
   const isExplainingActive = stepMode;
+  const isNarrow = useNarrowViewport();
+  const mobileChatOpen = isNarrow && mobileSessionPane === 'chat' && activeStage !== 'none';
+  const chat = usePanelPresence(mobileChatOpen);
+  const chatPanelRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (mobileChatOpen && !chatPanelRef.current?.contains(document.activeElement)) {
+      chatPanelRef.current?.focus({ preventScroll: true });
+    }
+  }, [mobileChatOpen]);
+  const closeChat = () => {
+    useAcademyStore.getState().setMobileSessionPane('stage');
+    document.querySelector<HTMLButtonElement>('[data-testid="mobile-chat-toggle"]')?.focus({ preventScroll: true });
+  };
+  const marqueeMode = useAcademyStore(s => s.marqueeMode);
 
-  if (isMainlineWithBranches({ sessions }, activeSessionId) && mainlineHallOpen) {
+  if (showHall) {
     return (
       <MainlineHall
         chatPane={
@@ -674,17 +381,32 @@ export const SessionView: React.FC = () => {
 
   return (
     <div className="flex-1 flex min-h-0 h-full overflow-hidden relative">
-      {mobileSessionPane === 'chat' && (
-        <div className="md:hidden w-full h-full">
-          <InlineSessionChat key={activeSessionId ?? 'none'} activeStage={activeStage} />
-        </div>
+      {chat.mounted && (
+        <>
+          <div
+            className="jj-scrim absolute inset-0 z-40 bg-[var(--md-sys-color-scrim)]/50 md:hidden"
+            data-state={chat.props['data-state']}
+            aria-hidden="true"
+            onClick={closeChat}
+          />
+          <div
+            {...chat.props}
+            data-panel="right"
+            tabIndex={-1}
+            ref={chatPanelRef}
+            className="absolute inset-y-0 right-0 z-40 w-[calc(100%-1.5rem)] max-w-lg md:hidden"
+            onKeyDown={(event) => {
+              if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return;
+              event.stopPropagation();
+              closeChat();
+            }}
+          >
+            <InlineSessionChat key={activeSessionId ?? 'none'} activeStage={activeStage} />
+          </div>
+        </>
       )}
 
-      <main
-        className={`flex-1 min-w-0 h-full relative overflow-hidden flex flex-col ${
-          mobileSessionPane === 'chat' ? 'hidden md:flex' : 'flex'
-        }`}
-      >
+      <main inert={mobileChatOpen} className="max-md:isolate flex-1 min-w-0 h-full relative overflow-hidden flex flex-col">
         <div className="relative flex-1 min-h-0 min-w-0 overflow-hidden">
         <div
           key={stageRenderKey}
@@ -692,7 +414,7 @@ export const SessionView: React.FC = () => {
           data-stage-file-id={activeStageFileId ?? ''}
           className="absolute inset-0 ui-view-enter"
         >
-          <Suspense fallback={<StageLoadingFallback />}>
+          <Suspense fallback={<LoadingStatus label="正在加载教学舞台" />}>
             {activeStage === 'canvas' && <CanvasWorkspace />}
             {activeStage === 'mindmap' && <MindmapView />}
             {activeStage === 'slide' && <SlideEditorView />}
@@ -703,20 +425,22 @@ export const SessionView: React.FC = () => {
         </div>
 
         {/* Idle Whale-chan Companion docked cleanly in bottom-right corner when NOT in explanation mode */}
-        {!isExplainingActive && (
+        {!isExplainingActive && !marqueeMode && !['flashcard', 'note', 'slide'].includes(activeStage) && (
           <button
             type="button"
-            onClick={() => setChatDrawerOpen(!chatDrawerOpen)}
+            onClick={() => setChatDrawerOpen(isNarrow || !chatDrawerOpen)}
+            aria-label="对话抽屉"
+            aria-expanded={isNarrow ? mobileChatOpen : chatDrawerOpen}
             title="小鲸鱼待命中 · 点击展开/收起对话抽屉"
-            className="no-print group fixed bottom-10 right-5 z-25 flex flex-col items-center gap-1 focus:outline-none transition-transform hover:scale-105 active:scale-95"
+            className="jj-idle-whale no-print group fixed z-25 flex flex-col items-center gap-1 rounded-full transition-transform hover:scale-105 active:scale-95"
           >
-            <span className="opacity-0 group-hover:opacity-100 transition-opacity px-2.5 py-0.5 rounded-full text-jj-10-5 font-medium bg-[var(--md-sys-color-surface-container-high)]/95 border border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-on-surface)] shadow-md whitespace-nowrap">
+            <span className="pointer-events-none absolute right-0 bottom-full hidden md:inline opacity-0 group-hover:opacity-100 transition-opacity px-2.5 py-0.5 rounded-full text-jj-10-5 font-medium bg-[var(--md-sys-color-surface-container-high)]/95 border border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-on-surface)] shadow-md whitespace-nowrap">
               点我对话 / 开始讲解
             </span>
             <img
               src="/sprites/idle.webp"
               alt="小鲸鱼待命"
-              className={`w-20 h-20 object-contain ${SHADOW_CLASSES.idleCompanion} animate-companion-float select-none`}
+              className={`w-12 h-12 sm:w-14 sm:h-14 md:w-20 md:h-20 object-contain ${SHADOW_CLASSES.idleCompanion} animate-companion-float select-none`}
               draggable={false}
             />
           </button>

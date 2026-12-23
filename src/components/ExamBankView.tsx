@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useCallback, useEffect } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import {
   ArrowLeft,
@@ -12,6 +12,7 @@ import { useAcademyStore } from '@/store/useAcademyStore';
 import { InlineMath } from '@/components/MathMarkdown';
 import { sortExamPapers } from '@/utils/examCollection';
 import { ExamStageView } from './ExamStageView';
+import { onStageMenuAction } from '@/components/contextmenu/stageMenuBus';
 
 function formatPaperTime(iso?: string | null): string {
   if (!iso) return '历史试卷';
@@ -29,31 +30,48 @@ function formatPaperTime(iso?: string | null): string {
  * the exam setter or a scheduled quiz lands here instead of the notebook stage.
  */
 export const ExamBankView: React.FC = () => {
-  const { doc,
+  const {
+    examPapers,
+    docTitle,
     selectedExamPaperId,
     openExamBank,
     openNotebookHub,
     openConciergeSession,
-    sendConciergePrompt, } = useAcademyStore(
-    useShallow((s) => ({ doc: s.doc, selectedExamPaperId: s.selectedExamPaperId, openExamBank: s.openExamBank, openNotebookHub: s.openNotebookHub, openConciergeSession: s.openConciergeSession, sendConciergePrompt: s.sendConciergePrompt })),
+    sendConciergePrompt,
+  } = useAcademyStore(
+    useShallow((s) => ({
+      examPapers: s.doc.examPapers,
+      docTitle: s.doc.title,
+      selectedExamPaperId: s.selectedExamPaperId,
+      openExamBank: s.openExamBank,
+      openNotebookHub: s.openNotebookHub,
+      openConciergeSession: s.openConciergeSession,
+      sendConciergePrompt: s.sendConciergePrompt,
+    })),
   );
 
-  const papers = sortExamPapers(doc.examPapers);
+  const papers = sortExamPapers(examPapers);
   const selectedId =
     selectedExamPaperId && papers.some((paper) => paper.id === selectedExamPaperId)
       ? selectedExamPaperId
       : papers[0]?.id ?? null;
   const activePaper = papers.find((paper) => paper.id === selectedId) ?? null;
 
-  const askExamTeacher = () => {
-    const prompt = `请命题老师围绕《${doc.title}》再命制一套约 5 题的随堂小测卷，直接收入本笔记本的「试题集」，不要新建学习会话，也不要点亮讲解舞台。`;
+  const askExamTeacher = useCallback(() => {
+    const prompt = `请命题老师围绕《${docTitle}》再命制一套约 5 题的随堂小测卷，直接收入本笔记本的「试题集」，不要新建学习会话，也不要点亮讲解舞台。`;
     openNotebookHub();
     openConciergeSession('concierge-exam');
     void sendConciergePrompt(prompt);
-  };
+  }, [docTitle, openNotebookHub, openConciergeSession, sendConciergePrompt]);
+
+  useEffect(() => {
+    return onStageMenuAction((action) => {
+      if (action.type === 'hub:ask-exam-teacher') askExamTeacher();
+    });
+  }, [askExamTeacher]);
 
   return (
-    <div className="w-full h-full flex flex-col overflow-hidden bg-[var(--md-sys-color-surface)] animate-fade-in-up">
+    <div data-ctx-zone="exam-bank" className="w-full h-full flex flex-col overflow-hidden bg-[var(--md-sys-color-surface)]">
       <div className="border-b border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] px-4 md:px-6 py-3 flex items-center justify-between gap-3 flex-wrap shrink-0">
         <div className="min-w-0 flex items-center gap-3">
           <button
@@ -75,7 +93,7 @@ export const ExamBankView: React.FC = () => {
               </span>
             </div>
             <p className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)] truncate">
-              <InlineMath text={doc.title} /> · 出卷统一收录在这里，不再占用笔记舞台
+              <InlineMath text={docTitle} /> · 出卷统一收录在这里，不再占用笔记舞台
             </p>
           </div>
         </div>
@@ -121,7 +139,7 @@ export const ExamBankView: React.FC = () => {
                     type="button"
                     data-ctx-exam-paper-id={paper.id}
                     onClick={() => openExamBank(paper.id)}
-                    className={`jj-deferred-item w-full text-left p-3 rounded-2xl border transition-colors ${
+                    className={`jj-deferred-item jj-card-lift w-full text-left p-3 rounded-2xl border transition-colors ${
                       active
                         ? 'bg-[var(--md-sys-color-primary-container)]/55 border-[var(--md-sys-color-primary)]/50'
                         : 'bg-[var(--md-sys-color-surface-container)] border-transparent hover:border-[var(--md-sys-color-outline-variant)]'

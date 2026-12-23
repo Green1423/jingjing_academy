@@ -63,7 +63,7 @@ export function SessionsCard({
                 key={sess.id}
                 data-ctx-session-id={sess.id}
                 onClick={() => onOpenSession(sess.id)}
-                className="jj-deferred-item group p-3 rounded-2xl bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] border border-transparent hover:border-[var(--md-sys-color-primary)]/35 cursor-pointer transition space-y-1.5"
+                className="jj-deferred-item jj-card-lift group p-3 rounded-2xl bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] border border-transparent hover:border-[var(--md-sys-color-primary)]/35 cursor-pointer space-y-1.5"
               >
                 <div className="flex items-start justify-between gap-2">
                   {renamingSessionId === sess.id ? (

@@ -84,7 +84,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
                                     "id": { "type": "string", "description": "非空且唯一的对象 id。" },
                                     "kind": { "type": "string", "enum": ["point", "segment", "line", "ray", "vector", "circle", "polygon", "function", "slider", "angle", "measure"], "description": "对象类型。新增或整对象更新必填；已有对象仅改 color 可省略（{id,color} 颜色补丁）。" },
                                     "label": { "type": "string" },
-                                    "color": { "type": "string", "enum": ["primary", "secondary", "tertiary", "error", "muted"], "description": "对象语义色：primary蓝、secondary橙、tertiary黄、error红/警示、muted灰；null可清除恢复默认。" },
+                                    "color": { "anyOf": [{ "type": "string", "enum": ["primary", "secondary", "tertiary", "error", "muted"] }, { "type": "null" }], "description": "对象语义色：primary蓝、secondary橙、tertiary黄、error红/警示、muted灰；null可清除恢复默认。" },
                                     "hidden": { "type": "boolean" },
                                     "dashed": { "type": "boolean" },
                                     "strokeWidth": { "type": "number" },
@@ -129,11 +129,11 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
                                         "required": ["type"]
                                     }
                                 },
-                                "required": ["id", "kind"]
+                                "required": ["id"]
                             }
                         },
                         "replace": { "type": "boolean", "default": false, "description": "true 时用本次 objects 整体替换 objects 数组（可传空数组清空）；false/省略为按 id 增量 upsert。" },
-                        "title": { "type": "string", "description": "可选：设置数学画板标题（传 null 清除）" },
+                        "title": { "anyOf": [{ "type": "string" }, { "type": "null" }], "description": "可选：设置数学画板标题（传 null 清除）" },
                         "fileId": { "type": "string", "description": "可选：在 Canvas 中用 mathboard_create_file 创建的后台数学文件 id。带 fileId 时只修改该后台文件，不切换当前舞台；用 mathboard_read(fileId) 先确认对象。" }
                     },
                     "required": ["objects"]

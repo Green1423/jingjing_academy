@@ -1,4 +1,4 @@
-import { serializeChartFence } from './chartMarkdown';
+import { serializeChartFence } from './chartMarkdown.ts';
 
 export const CHART_TYPES = [
   'bar',

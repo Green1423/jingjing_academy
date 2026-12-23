@@ -1,11 +1,51 @@
 /** 画布内容动作：卡片/导图节点/快捷笔记、自动布局、卡片消化与图钉。（自 useAcademyStore.ts 原样拆分，动作体保持原逻辑） */
-import type { CanvasDocument, MindmapNode, PinTag } from '@/types/models';
+import type { MindmapNode, PinTag } from '@/types/models';
 import { autoLayoutCards, hasCardOverlaps } from '@/utils/canvasLayout';
-import { findMindmapNode as findNode, findMindmapParentId as findParentId } from '@/utils/mindmapTree';
+import { canvasFileKey, createCanvasCard, noteCardContent } from '@/utils/canvasCards';
+import {
+  appendMindmapChild,
+  detachMindmapChild,
+  findMindmapNode as findNode,
+  findMindmapParentId as findParentId,
+} from '@/utils/mindmapTree';
 import * as api from '@/api/kernel';
 import { syncWorkingStageIntoSession } from '../documentHelpers';
 import type { AcademyStore } from '../types';
 import type { StoreActionContext } from '../actionContext';
+
+/** Skip stale actions and let mutateDocument enforce the live mainline lock. */
+function commitMindmapRoot(get: StoreActionContext['get'], root: MindmapNode): boolean {
+  if (get().doc.mindmap.root === root) return false;
+  return get().mutateDocument(d => ({ ...d, mindmap: { ...d.mindmap, root } }));
+}
+
+function createToggleCardDigestion({ set, get }: StoreActionContext): AcademyStore['toggleCardDigestion'] {
+  let timer: number | undefined;
+  return cardId => {
+    const card = get().doc.cards.find(c => c.id === cardId);
+    if (!card) return;
+    const learned = card.digestion !== 'internalized';
+    const accepted = get().mutateDocument(d => ({
+      ...d,
+      cards: d.cards.map(c => c === card ? { ...c, digestion: learned ? 'internalized' : 'ai-draft' } : c),
+    }));
+    if (!accepted) return;
+
+    window.clearTimeout(timer);
+    const origin = canvasFileKey(get().doc);
+    const focusBubble = learned ? '太棒啦！又内化了一张核心卡片！' : '卡片已标为待内化';
+    const focusPose = learned ? 'celebrating' : 'idle';
+    set({ focusPose, focusBubble });
+    timer = window.setTimeout(() => {
+      timer = undefined;
+      const current = get();
+      if (current.isRunning || current.stepMode || canvasFileKey(current.doc) !== origin) return;
+      if (current.focusPose === focusPose && current.focusBubble === focusBubble) {
+        set({ focusPose: 'idle', focusBubble: null });
+      }
+    }, 2800);
+  };
+}
 
 export const createCanvasActions = ({ set, get }: StoreActionContext): Pick<
   AcademyStore,
@@ -21,54 +61,26 @@ export const createCanvasActions = ({ set, get }: StoreActionContext): Pick<
   | 'convertPinToNoteCard'
 > => ({
   deleteCanvasCard: (cardId) => {
-    get().mutateDocument((d) => ({
+    if (!get().doc.cards.some(card => card.id === cardId)) return;
+    const accepted = get().mutateDocument((d) => ({
       ...d,
       cards: d.cards.filter((c) => c.id !== cardId),
       edges: d.edges.filter((e) => e.source !== cardId && e.target !== cardId),
     }));
-    get().showToast('已删除卡片');
+    if (accepted) get().showToast('已删除卡片');
   },
 
   addMindmapChild: (parentId) => {
-    const newId = `mm-${Date.now().toString(36)}`;
-    const insertChild = (n: CanvasDocument['mindmap']['root']): CanvasDocument['mindmap']['root'] => {
-      if (n.id === parentId) {
-        return {
-          ...n,
-          collapsed: false,
-          children: [
-            ...n.children,
-            {
-              id: newId,
-              text: '新概念节点',
-              note: '',
-              mastery: 'ai-draft',
-              collapsed: false,
-              children: [],
-            },
-          ],
-        };
-      }
-      return { ...n, children: n.children.map(insertChild) };
-    };
-    get().mutateDocument((d) => ({
-      ...d,
-      mindmap: { ...d.mindmap, root: insertChild(d.mindmap.root) },
-    }));
-    return newId;
+    const id = `mm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    const next = appendMindmapChild(get().doc.mindmap.root, parentId, {
+      id, text: '新概念节点', note: '', mastery: 'ai-draft', collapsed: false, children: [],
+    });
+    return commitMindmapRoot(get, next) ? id : null;
   },
 
   deleteMindmapNode: (nodeId) => {
-    if (get().doc.mindmap.root.id === nodeId) return;
-    const removeNode = (n: CanvasDocument['mindmap']['root']): CanvasDocument['mindmap']['root'] => ({
-      ...n,
-      children: n.children.filter((c) => c.id !== nodeId).map(removeNode),
-    });
-    get().mutateDocument((d) => ({
-      ...d,
-      mindmap: { ...d.mindmap, root: removeNode(d.mindmap.root) },
-    }));
-    get().showToast('已删除导图节点');
+    const next = detachMindmapChild(get().doc.mindmap.root, nodeId);
+    if (commitMindmapRoot(get, next)) get().showToast('已删除导图节点');
   },
 
   moveMindmapNode: (nodeId, newParentId) => {
@@ -86,96 +98,46 @@ export const createCanvasActions = ({ set, get }: StoreActionContext): Pick<
       get().showToast('不能把节点移到自身或它的后代下面');
       return false;
     }
-    if (findParentId(root, nodeId) === newParentId) {
+    const parentId = findParentId(root, nodeId);
+    if (parentId === null) return false;
+    if (parentId === newParentId) {
       get().showToast('节点已经在这个父节点下');
       return false;
     }
-    let moved: MindmapNode | null = null;
-    const detach = (current: MindmapNode): MindmapNode => {
-      const index = current.children.findIndex((child) => child.id === nodeId);
-      if (index >= 0) {
-        const children = [...current.children];
-        const [removed] = children.splice(index, 1);
-        moved = removed;
-        return { ...current, children };
-      }
-      return { ...current, children: current.children.map(detach) };
-    };
-    const stripped = detach(root);
-    const movedNode = moved;
-    if (!movedNode) {
-      get().showToast('没有找到要移动的节点');
-      return false;
-    }
-    const insert = (current: MindmapNode): MindmapNode =>
-      current.id === newParentId
-        ? { ...current, collapsed: false, children: [...current.children, movedNode] }
-        : { ...current, children: current.children.map(insert) };
-    get().mutateDocument((d) => ({
-      ...d,
-      mindmap: { ...d.mindmap, root: insert(stripped) },
-    }));
+    const stripped = detachMindmapChild(root, nodeId, parentId);
+    const next = appendMindmapChild(stripped, newParentId, node);
+    if (next === stripped || !commitMindmapRoot(get, next)) return false;
     get().showToast(`已把「${node.text}」移到新的父节点下`);
     return true;
   },
 
   autoLayoutCanvas: (measuredHeights, notify = false) => {
     if (!notify && !hasCardOverlaps(get().doc.cards, measuredHeights)) return;
-    get().mutateDocument((d) => ({
+    const accepted = get().mutateDocument((d) => ({
       ...d,
       cards: autoLayoutCards(d.cards, d.edges, measuredHeights),
     }));
-    if (notify) {
+    if (accepted && notify) {
       get().showToast('已按推导顺序自动整理画布排版');
     }
   },
 
   addQuickNoteCard: () => {
-    const id = `card-${Date.now().toString(36)}`;
-    get().mutateDocument((d) => {
-      const n = d.cards.length;
-      return {
-        ...d,
-        cards: [
-          ...d.cards,
-          {
-            id,
-            kind: 'note',
-            title: `新笔记卡 #${n + 1}`,
-            x: 140 + (n % 2) * 440,
-            y: 120 + Math.floor(n / 2) * 260,
-            width: 380,
-            height: 200,
-            markdown: '双击卡片进入专注编辑，支持 Markdown 与 $LaTeX$ 公式。',
-            digestion: 'internalized',
-            revealed: true,
-            lockedPreview: false,
-          },
-        ],
-      };
-    });
-    set({ editingCardId: id });
+    const n = get().doc.cards.length;
+    const card = createCanvasCard(n, 'card', { ...noteCardContent(n), width: 380, height: 200 });
+    if (get().mutateDocument(d => ({ ...d, cards: [...d.cards, card] }))) {
+      set({ editingCardId: card.id });
+    }
   },
 
-  toggleCardDigestion: (cardId) => {
-    get().mutateDocument((d) => ({
-      ...d,
-      cards: d.cards.map((c) =>
-        c.id === cardId
-          ? { ...c, digestion: c.digestion === 'internalized' ? 'ai-draft' : 'internalized' }
-          : c,
-      ),
-    }));
-    set({ focusPose: 'celebrating', focusBubble: '太棒啦！又内化了一张核心卡片！' });
-    window.setTimeout(() => {
-      if (!get().isRunning && !get().stepMode) {
-        set({ focusPose: 'idle', focusBubble: null });
-      }
-    }, 2800);
-  },
+  toggleCardDigestion: createToggleCardDigestion({ set, get }),
 
   askRegionAndPin: async (args) => {
-    set({ isThinking: true, focusPose: 'curious' });
+    // The popover owns pending feedback. A Pin must never clear another turn's
+    // thinking state, focus pose or a newer selection after navigation.
+    const pinNotebookId = get().doc.id;
+    const pinSessionId = get().activeSessionId;
+    const viewingOrigin = () => get().doc.id === pinNotebookId && get().activeSessionId === pinSessionId;
     try {
       if (!api.isTauriRuntime()) {
         const pin: PinTag = {
@@ -192,66 +154,43 @@ export const createCanvasActions = ({ set, get }: StoreActionContext): Pick<
           thumbnailDataUrl: args.imageBase64 ?? null,
           createdAt: new Date().toISOString(),
         };
-        get().mutateDocument((d) => ({ ...d, pinTags: [...(d.pinTags ?? []), pin] }));
-        set({ isThinking: false, focusPose: 'explaining', marqueeMode: false });
-        return pin;
+        const accepted = get().mutateDocument((d) => ({ ...d, pinTags: [...(d.pinTags ?? []), pin] }));
+        return accepted ? pin : null;
       }
 
-      const pinNotebookId = get().doc.id;
-      const pinSessionId = get().activeSessionId;
       const res = await api.askRegionPin({
         ...args,
         notebookId: pinNotebookId,
         sessionId: pinSessionId,
       });
       set((s) => {
-        if (s.doc.id !== pinNotebookId) return { isThinking: false, marqueeMode: false };
+        if (s.doc.id !== pinNotebookId || res.document.id !== pinNotebookId) return s;
+        const revision = Math.max(s.doc.revision, res.document.revision);
+        const append = (tags: PinTag[] = []) =>
+          tags.some(tag => tag.id === res.pin.id) ? tags : [...tags, res.pin];
         if (s.activeSessionId === pinSessionId) {
-          const merged = syncWorkingStageIntoSession(
-            {
-              ...s.doc,
-              revision: res.document.revision,
-              pinTags: [...(s.doc.pinTags ?? []), res.pin],
-            },
-            pinSessionId,
-          );
-          return {
-            doc: merged,
-            isThinking: false,
-            focusPose: 'explaining',
-            marqueeMode: false,
-          };
+          const doc = { ...s.doc, revision, pinTags: append(s.doc.pinTags) };
+          return { doc: syncWorkingStageIntoSession(doc, pinSessionId) };
         }
-        return {
-          doc: {
-            ...s.doc,
-            revision: res.document.revision,
-            sessions: (s.doc.sessions ?? []).map((sess) =>
-              sess.id === pinSessionId && sess.stageData
-                ? {
-                    ...sess,
-                    stageData: {
-                      ...sess.stageData,
-                      pinTags: [...(sess.stageData.pinTags ?? []), res.pin],
-                    },
-                  }
-                : sess,
-            ),
-          },
-          isThinking: false,
-          marqueeMode: false,
-        };
+        const target = s.doc.sessions?.find(session => session.id === pinSessionId);
+        if (!target?.stageData) return s;
+        const stageData = { ...target.stageData, pinTags: append(target.stageData.pinTags) };
+        return { doc: {
+          ...s.doc, revision,
+          sessions: s.doc.sessions.map(session => session === target ? { ...target, stageData } : session),
+        } };
       });
-      get().showToast(`已在框选处插入批注标签「${res.pin.title}」`);
+      if (!viewingOrigin()) return null;
+      get().showToast(`已插入批注「${res.pin.title}」`);
       return res.pin;
     } catch (err) {
-      set({ isThinking: false, focusPose: 'caution' });
-      get().showToast(`框选提问失败：${String(err)}`);
+      if (viewingOrigin()) get().showToast(`框选提问失败：${String(err)}`);
       return null;
     }
   },
 
   deletePinTag: (pinId) => {
+    if (!get().doc.pinTags?.some(pin => pin.id === pinId)) return;
     get().mutateDocument((d) => ({
       ...d,
       pinTags: (d.pinTags ?? []).filter((p) => p.id !== pinId),
@@ -261,26 +200,15 @@ export const createCanvasActions = ({ set, get }: StoreActionContext): Pick<
   convertPinToNoteCard: (pinId) => {
     const pin = (get().doc.pinTags ?? []).find((p) => p.id === pinId);
     if (!pin) return;
-    get().mutateDocument((d) => ({
+    const card = createCanvasCard(get().doc.cards.length, 'card-pin', {
+      kind: 'note', title: pin.title, width: 370, height: 210,
+      markdown: `> 问：${pin.question}\n\n${pin.answer}`, digestion: 'ai-draft',
+    }, { x: pin.x + 24, y: pin.y + 24 });
+    const accepted = get().mutateDocument((d) => ({
       ...d,
-      cards: [
-        ...d.cards,
-        {
-          id: `card-pin-${Date.now().toString(36)}`,
-          kind: 'note',
-          title: pin.title,
-          x: pin.x + 24,
-          y: pin.y + 24,
-          width: 370,
-          height: 210,
-          markdown: `> 问：${pin.question}\n\n${pin.answer}`,
-          digestion: 'ai-draft',
-          revealed: true,
-          lockedPreview: false,
-        },
-      ],
+      cards: [...d.cards, card],
       pinTags: (d.pinTags ?? []).filter((p) => p.id !== pinId),
     }));
-    get().showToast('已将小标签转为正式笔记卡');
+    if (accepted) get().showToast('已将小标签转为正式笔记卡');
   },
 });

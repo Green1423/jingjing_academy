@@ -1,4 +1,8 @@
-import { useCallback, useEffect } from 'react';
+import { shouldIgnoreStageInput } from '@/utils/stageShortcuts';
+import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
+import { useAcademyStore } from '@/store/useAcademyStore';
+import type { CanvasCard } from '@/types/models';
+import { canvasFileKey, createCanvasCard, noteCardContent } from '@/utils/canvasCards';
 import type { AcademyStore } from '@/store/types';
 import { compressImageFile } from '@/utils/imageCompress';
 import {
@@ -41,7 +45,6 @@ const CHART_TYPE_LABELS: Record<ChartType, string> = {
 };
 
 interface UseCanvasCardCreationParams {
-  cardCount: number;
   mutateDocument: AcademyStore['mutateDocument'];
   setEditingCardId: AcademyStore['setEditingCardId'];
   showToast: AcademyStore['showToast'];
@@ -52,70 +55,56 @@ interface UseCanvasCardCreationParams {
  * uploads) and accepting pasted screenshot/image files via Ctrl+V.
  */
 export function useCanvasCardCreation({
-  cardCount,
   mutateDocument,
   setEditingCardId,
   showToast,
 }: UseCanvasCardCreationParams) {
+  const generation = useRef(0);
+  useLayoutEffect(() => () => { generation.current++; }, []);
+
+  const insert = useCallback((make: (index: number) => CanvasCard) => {
+    const card = make(useAcademyStore.getState().doc.cards.length);
+    const accepted = mutateDocument(d => ({ ...d, cards: [...d.cards, card] }));
+    return accepted ? card.id : null;
+  }, [mutateDocument]);
+
   const addTypedCard = useCallback((kind: TypedCardKind) => {
-    const id = `card-${Date.now().toString(36)}`;
-    const n = cardCount;
-    const preset =
-      kind === 'text'
-        ? {
-            title: '文本',
-            markdown: '在此输入自由文本、批注或公式 $E = mc^2$（双击可编辑）',
-            sourceAnchor: null,
-            width: 300,
-            height: 110,
-          }
-        : kind === 'clip'
+    const id = insert(n => {
+      const preset =
+        kind === 'text'
           ? {
-              title: `文献摘录 #${n + 1}`,
-              markdown: '> 在此处摘录论文核心结论、定理原文或出处链接。\n\n**要点提炼**：...',
-              sourceAnchor: '资料摘录',
-              width: 390,
-              height: 210,
+              title: '文本',
+              markdown: '在此输入自由文本、批注或公式 $E = mc^2$（双击可编辑）',
+              sourceAnchor: null,
+              width: 300,
+              height: 110,
             }
-          : kind === 'live'
+          : kind === 'clip'
             ? {
-                title: `自测练习题 #${n + 1}`,
-                markdown:
-                  '**题目**：请写出 $f(x) = x^2 \\ln x$ 的一阶导数。\n\n> **参考提示**：先使用乘积法则 $(uv)\' = u\'v + uv\'$，再双击卡片补充你的推导与答案。',
-                sourceAnchor: '互动自测',
+                title: `文献摘录 #${n + 1}`,
+                markdown: '> 在此处摘录论文核心结论、定理原文或出处链接。\n\n**要点提炼**：...',
+                sourceAnchor: '资料摘录',
                 width: 390,
                 height: 210,
               }
-            : {
-                title: `新笔记卡 #${n + 1}`,
-                markdown: '双击卡片进入专注编辑，支持 Markdown 与 $LaTeX$ 公式。',
-                sourceAnchor: null,
-                width: 390,
-                height: 210,
-              };
-
-    mutateDocument((d) => ({
-      ...d,
-      cards: [
-        ...d.cards,
-        {
-          id,
-          kind,
-          title: preset.title,
-          x: 140 + (n % 2) * 440,
-          y: 120 + Math.floor(n / 2) * 260,
-          width: preset.width,
-          height: preset.height,
-          markdown: preset.markdown,
-          digestion: 'internalized',
-          sourceAnchor: preset.sourceAnchor,
-          revealed: true,
-          lockedPreview: false,
-        },
-      ],
-    }));
-    setEditingCardId(id);
-  }, [cardCount, mutateDocument, setEditingCardId]);
+            : kind === 'live'
+              ? {
+                  title: `自测练习题 #${n + 1}`,
+                  markdown:
+                    '**题目**：请写出 $f(x) = x^2 \\ln x$ 的一阶导数。\n\n> **参考提示**：先使用乘积法则 $(uv)\' = u\'v + uv\'$，再双击卡片补充你的推导与答案。',
+                  sourceAnchor: '互动自测',
+                  width: 390,
+                  height: 210,
+                }
+              : {
+                  ...noteCardContent(n),
+                  width: 390,
+                  height: 210,
+                };
+      return createCanvasCard(n, 'card', { ...preset, kind });
+    });
+    if (id) setEditingCardId(id);
+  }, [insert, setEditingCardId]);
 
   const addImageFilesToCanvas = useCallback(
     async (files: FileList | File[]) => {
@@ -127,135 +116,68 @@ export function useCanvasCardCreation({
           /\.(jpe?g|png|webp|heic|heif|gif|bmp)$/i.test(f.name || ''),
       );
       if (list.length === 0) return;
+      const origin = canvasFileKey(useAcademyStore.getState().doc);
+      const run = generation.current;
+      const current = () => run === generation.current && origin === canvasFileKey(useAcademyStore.getState().doc);
       for (const file of list) {
         try {
           const compressed = await compressImageFile(file, file.name, 1400, 0.85);
-          const id = `img-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
+          if (!current()) return;
           const title = file.name.replace(/\.[^.]+$/, '') || '画布图片';
           const aspect = compressed.width / Math.max(1, compressed.height);
           const cardW = Math.min(440, Math.max(260, Math.round(280 * Math.min(1.6, aspect))));
           const cardH = Math.min(380, Math.max(180, Math.round(cardW / Math.max(0.5, aspect)) + 54));
-          mutateDocument((d) => {
-            const n = d.cards.length;
-            return {
-              ...d,
-              cards: [
-                ...d.cards,
-                {
-                  id,
-                  kind: 'image',
-                  title,
-                  x: 140 + (n % 2) * 440,
-                  y: 120 + Math.floor(n / 2) * 290,
-                  width: cardW,
-                  height: cardH,
-                  markdown: `![${title}](${compressed.dataUrl})`,
-                  digestion: 'internalized',
-                  sourceAnchor: '画布插图',
-                  revealed: true,
-                  lockedPreview: false,
-                },
-              ],
-            };
-          });
+          const id = insert(n => createCanvasCard(n, 'img', {
+            kind: 'image', title, width: cardW, height: cardH,
+            markdown: `![${title}](${compressed.dataUrl})`, sourceAnchor: '画布插图',
+          }));
+          if (!id) return;
           showToast(`已插入图片：${title}`);
         } catch (err) {
+          if (!current()) return;
           showToast(`插入图片失败：${String(err)}`);
         }
       }
     },
-    [mutateDocument, showToast],
+    [insert, showToast],
   );
 
   const addFlowchartCard = useCallback(
     (kind: FlowchartNodeKind) => {
       const preset =
         FLOWCHART_NODE_PRESETS.find((item) => item.kind === kind) ?? FLOWCHART_NODE_PRESETS[0];
-      const id = `flowchart-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
-      mutateDocument((d) => {
-        const n = d.cards.length;
-        return {
-          ...d,
-          cards: [
-            ...d.cards,
-            {
-              id,
-              kind: 'note',
-              title: `流程图 · ${preset.label}`,
-              x: 140 + (n % 2) * 580,
-              y: 120 + Math.floor(n / 2) * 420,
-              width: 520,
-              height: 380,
-              markdown: buildFlowchartBlock(kind),
-              digestion: 'internalized',
-              sourceAnchor: null,
-              revealed: true,
-              lockedPreview: false,
-            },
-          ],
-        };
-      });
+      const id = insert(n => createCanvasCard(n, 'flowchart', {
+        kind: 'note', title: `流程图 · ${preset.label}`,
+        width: CHART_CARD_WIDTH, height: CHART_CARD_HEIGHT, markdown: buildFlowchartBlock(kind),
+      }));
+      if (!id) return;
       setEditingCardId(id);
       showToast(`已插入流程图：${preset.label}`);
     },
-    [mutateDocument, setEditingCardId, showToast],
+    [insert, setEditingCardId, showToast],
   );
 
   const addChartCardFromSpec = useCallback(
     (spec: ChartSpec, position?: { x: number; y: number }) => {
-      const id = `chart-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
       const typeLabel = CHART_TYPE_LABELS[spec.type] || '图表';
       const title = `图表 · ${spec.title?.trim() || typeLabel}`;
       const markdown = serializeChartFence(spec);
-      mutateDocument((d) => {
-        const n = d.cards.length;
-        // Center the card on the clicked canvas point; fall back to a stagger
-        // when the builder is opened without a wire position.
-        const x = position
-          ? Math.max(
-              CHART_CARD_SAFE_MARGIN,
-              Math.round(position.x - CHART_CARD_WIDTH / 2),
-            )
-          : 140 + (n % 2) * 580;
-        const y = position
-          ? Math.max(
-              CHART_CARD_SAFE_MARGIN,
-              Math.round(position.y - CHART_CARD_HEIGHT / 2),
-            )
-          : 120 + Math.floor(n / 2) * 420;
-        return {
-          ...d,
-          cards: [
-            ...d.cards,
-            {
-              id,
-              kind: 'note',
-              title,
-              x,
-              y,
-              width: CHART_CARD_WIDTH,
-              height: CHART_CARD_HEIGHT,
-              markdown,
-              digestion: 'internalized',
-              sourceAnchor: null,
-              revealed: true,
-              lockedPreview: false,
-            },
-          ],
-        };
-      });
-      showToast(`已插入图表：${spec.title?.trim() || typeLabel}`);
+      const anchor = position && {
+        x: Math.max(CHART_CARD_SAFE_MARGIN, Math.round(position.x - CHART_CARD_WIDTH / 2)),
+        y: Math.max(CHART_CARD_SAFE_MARGIN, Math.round(position.y - CHART_CARD_HEIGHT / 2)),
+      };
+      const id = insert(n => createCanvasCard(n, 'chart', {
+        kind: 'note', title, width: CHART_CARD_WIDTH, height: CHART_CARD_HEIGHT, markdown,
+      }, anchor));
+      if (id) showToast(`已插入图表：${spec.title?.trim() || typeLabel}`);
     },
-    [mutateDocument, showToast],
+    [insert, showToast],
   );
 
   // Support Ctrl+V pasting screenshots/images directly onto the canvas
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || (e.target as HTMLElement | null)?.isContentEditable) {
-        return;
-      }
+      if (shouldIgnoreStageInput(e)) return;
       const items = e.clipboardData?.items;
       if (!items) return;
       const imgs: File[] = [];

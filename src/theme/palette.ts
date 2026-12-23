@@ -254,6 +254,7 @@ export const CANVAS_FLOW_COLORS = {
   labelBgDark: '#1e1f20',
   minimapNode: FIXED_COLORS.sky,
   minimapMask: 'rgba(0,0,0,0.45)',
+  minimapMaskLight: 'rgba(255,255,255,0.52)',
 } as const;
 
 /** Fixed colors for the mindmap graph edge and progress rings. */

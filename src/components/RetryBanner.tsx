@@ -1,64 +1,68 @@
-import React, { useRef } from 'react';
+import React from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { RotateCw, X } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
-import { usePresence } from '@/utils/motion';
+import { usePanelContent } from '@/utils/motion';
 
-/**
- * Global retry bar: rendered in normal layout flow at the bottom of the main column,
- * so it never covers the composer. Hidden while a turn/speech is busy via disabled buttons.
- */
 export const RetryBanner: React.FC = () => {
-  const { retryPrompt,
+  const {
+    retryPrompt,
     retryBusy,
     isRunning,
     conciergeRunning,
     isTtsSpeaking,
     retryLastAction,
-    clearRetry, } = useAcademyStore(
-    useShallow((s) => ({ retryPrompt: s.retryPrompt, retryBusy: s.retryBusy, isRunning: s.isRunning, conciergeRunning: s.conciergeRunning, isTtsSpeaking: s.isTtsSpeaking, retryLastAction: s.retryLastAction, clearRetry: s.clearRetry })),
-  );
-  const bannerPresence = usePresence(Boolean(retryPrompt), 160);
-  const lastPromptRef = useRef(retryPrompt);
-  if (retryPrompt) lastPromptRef.current = retryPrompt;
-  const prompt = retryPrompt ?? lastPromptRef.current;
+    clearRetry,
+  } = useAcademyStore(useShallow((s) => ({
+    retryPrompt: s.retryPrompt,
+    retryBusy: s.retryBusy,
+    isRunning: s.isRunning,
+    conciergeRunning: s.conciergeRunning,
+    isTtsSpeaking: s.isTtsSpeaking,
+    retryLastAction: s.retryLastAction,
+    clearRetry: s.clearRetry,
+  })));
+  const { mounted, props, content: prompt } = usePanelContent(retryPrompt);
 
-  if (!bannerPresence.mounted || !prompt) return null;
+  if (!mounted || !prompt) return null;
   const disabled = retryBusy || isRunning || conciergeRunning || isTtsSpeaking;
 
   return (
-    <div data-state={bannerPresence.state} className="jj-collapse-banner no-print shrink-0 border-t border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)]">
     <div
-      role="status"
-      aria-live="polite"
-      className="flex items-center gap-2.5 px-3 md:px-5 py-2"
+      {...props}
+      data-panel="top"
+      className="jj-retry pointer-events-auto flex min-w-0 items-center gap-1.5 rounded-jj-lg border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-high)] py-1 pl-4 pr-1 text-[var(--md-sys-color-on-surface)]"
     >
       <span
-        className="min-w-0 flex-1 truncate text-xs font-medium"
+        id="jj-retry-label"
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        className="min-w-0 flex-1 line-clamp-2 wrap-anywhere text-sm font-medium"
         title={disabled ? '当前有任务进行中，完成后再试' : prompt.label}
       >
-        重试：{prompt.label}
+        {prompt.label}
       </span>
       <button
         type="button"
-        onClick={() => void retryLastAction()}
+        aria-describedby="jj-retry-label"
+        onClick={() => void retryLastAction(prompt.id)}
         disabled={disabled}
-        className="inline-flex items-center gap-1.5 shrink-0 px-3 py-1.5 rounded-full text-jj-11-5 font-semibold bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90 transition-opacity disabled:opacity-45 disabled:cursor-not-allowed"
+        className="jj-state-layer inline-flex min-h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-[var(--md-sys-color-primary)] px-3.5 text-sm font-semibold text-[var(--md-sys-color-on-primary)] pointer-coarse:min-h-12 disabled:opacity-45 disabled:cursor-not-allowed"
       >
-        <RotateCw className={`w-3.5 h-3.5 ${retryBusy ? 'animate-spin' : ''}`} />
+        <RotateCw aria-hidden="true" className={`size-4 ${retryBusy ? 'animate-spin' : ''}`} />
         <span>{retryBusy ? '重试中…' : '重试'}</span>
       </button>
       <button
         type="button"
         onClick={clearRetry}
         disabled={retryBusy}
-        className="p-1.5 rounded-full shrink-0 text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-highest)] disabled:opacity-40 disabled:cursor-not-allowed"
+        className="jj-state-layer grid size-10 shrink-0 place-items-center rounded-full text-[var(--md-sys-color-on-surface-variant)] pointer-coarse:size-12 disabled:opacity-40 disabled:cursor-not-allowed"
         title="关闭重试提示"
         aria-label="关闭重试提示"
       >
-        <X className="w-3.5 h-3.5" />
+        <X aria-hidden="true" className="size-4" />
       </button>
-    </div>
     </div>
   );
 };

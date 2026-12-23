@@ -103,23 +103,17 @@ pub(super) async fn upsert_card(
     if let Some(ref source) = connect_from {
         let valid = source != &id && doc.cards.iter().any(|c| c.id == *source);
         if !valid {
-            return Ok(DispatchOutput::step(
-                format!(
-                    "【卡片连线参数无效】`connectFrom=\"{source}\"` 不是当前画布上另一张已存在的卡。本次未写入或修改任何卡片。请先把源卡建好，并为新卡传入已存在的 `connectFrom`；也可以先创建卡片，再用 `canvas_connect(source,target)` 明确连线。"
-                ),
-                None,
-            ));
+            return Err(ToolError::InvalidArgs(format!(
+                "【卡片连线参数无效】`connectFrom=\"{source}\"` 不是当前画布上另一张已存在的卡。本次未写入或修改任何卡片。请先把源卡建好，并为新卡传入已存在的 `connectFrom`；也可以先创建卡片，再用 `canvas_connect(source,target)` 明确连线。"
+            )));
         }
     }
     if is_brand_new {
         let inserted_so_far = ctx.cards_inserted_this_step.load(Ordering::SeqCst);
         if inserted_so_far >= MAX_NEW_CANVAS_CARDS_PER_STEP {
-            return Ok(DispatchOutput::step(
-                format!(
-                    "【单步卡片上限】本 Step 已新建 {MAX_NEW_CANVAS_CARDS_PER_STEP} 张画布卡片；请先依次用 `stage_point_and_say` 讲完已新建的卡片，再只调用一次 `commit_step` 合并为一个 Step。剩余内容留到下一个 Step 再建，不要在本 Step 继续插入。"
-                ),
-                None,
-            ));
+            return Err(ToolError::ExecutionFailed(format!(
+                "【单步卡片上限】本 Step 已新建 {MAX_NEW_CANVAS_CARDS_PER_STEP} 张画布卡片；请先依次用 `stage_point_and_say` 讲完已新建的卡片，再只调用一次 `commit_step` 合并为一个 Step。剩余内容留到下一个 Step 再建，不要在本 Step 继续插入。"
+            )));
         }
         ctx.cards_inserted_this_step.fetch_add(1, Ordering::SeqCst);
     }
@@ -135,6 +129,7 @@ pub(super) async fn upsert_card(
         existing.kind = kind;
         existing.revealed = true;
         existing.locked_preview = false;
+        existing.ref_doc_id = None;
     } else {
         doc.cards.push(CanvasCard {
             id: id.clone(),
@@ -214,23 +209,19 @@ pub(super) async fn connect(
 
     let mut doc = ctx.document.write().await;
     if source == target {
-        return Ok(DispatchOutput::step(
-            format!("【连线未写入】源卡与目标卡不能相同（`{source}`）。请把一张知识卡连接到另一张已存在的知识卡。"),
-            None,
-        ));
+        return Err(ToolError::InvalidArgs(format!(
+            "【连线未写入】源卡与目标卡不能相同（`{source}`）。请把一张知识卡连接到另一张已存在的知识卡。"
+        )));
     }
     let unknown = [source.as_str(), target.as_str()]
         .into_iter()
         .filter(|card_id| !doc.cards.iter().any(|c| c.id == *card_id))
         .collect::<Vec<_>>();
     if !unknown.is_empty() {
-        return Ok(DispatchOutput::step(
-            format!(
-                "【连线未写入】找不到卡片 {}。请使用本步刚创建或画布上已存在的精确卡片 id 再调用 `canvas_connect`；不要引用不存在的 id。",
-                unknown.iter().map(|id| format!("`{id}`")).collect::<Vec<_>>().join("、")
-            ),
-            None,
-        ));
+        return Err(ToolError::InvalidArgs(format!(
+            "【连线未写入】找不到卡片 {}。请使用本步刚创建或画布上已存在的精确卡片 id 再调用 `canvas_connect`；不要引用不存在的 id。",
+            unknown.iter().map(|id| format!("`{id}`")).collect::<Vec<_>>().join("、")
+        )));
     }
     if let Some(e) = doc.edges.iter_mut().find(|e| e.id == id) {
         e.label = label;
@@ -309,13 +300,13 @@ pub(super) async fn insert_math_image(
         }
     }
     let Some((_math_file_id, file_name, source)) = chosen else {
-        return Ok(DispatchOutput::step(
+        return Err(ToolError::InvalidArgs(
             if selected_id.is_some() {
                 "找不到属于当前会话的该数学画板文件；请先从会话文件目录选择有效的 math fileId，或让用户新建数学画板并画好内容后再插入。"
             } else {
                 "当前会话还没有数学画板文件；请先为同一会话创建并绘制数学画板后再插入。"
-            },
-            None,
+            }
+            .into(),
         ));
     };
     let Some(source_map) = source.as_object() else {
@@ -330,13 +321,13 @@ pub(super) async fn insert_math_image(
         .map(|objects| objects.len())
         .unwrap_or(0);
     if (is_3d && scene_objects == 0) || (!is_3d && objects.is_empty()) {
-        return Ok(DispatchOutput::step(
+        return Err(ToolError::InvalidArgs(
             if is_3d {
                 "该3D数学画板还没有绘制对象，没有可插入的图像。请用 mathboard3d_upsert 在后台完成作图后再插入。"
             } else {
                 "该数学画板还没有绘制对象，没有可插入的图像。请先在数学画板中完成作图。"
-            },
-            None,
+            }
+            .into(),
         ));
     }
     let board_title = source_map.get("title").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())
@@ -443,10 +434,7 @@ pub(super) async fn upsert_mindmap_node(
                 ),
                 None => "本步已新增 1 个导图节点；一个 Step 只讲一个节点。请先调用 `stage_point_and_say` 锚定它并讲透，再调用 `commit_step`；第二个节点未写入，其余节点留到下一步再建。".to_string(),
             };
-            return Ok(DispatchOutput::step(
-                format!("【单步节奏护栏】{hint}"),
-                None,
-            ));
+            return Err(ToolError::ExecutionFailed(format!("【单步节奏护栏】{hint}")));
         }
     }
     let inserted = upsert_mindmap_recursive(
@@ -758,7 +746,7 @@ pub(super) async fn markdown_note_upsert(
         } else {
             "当前会话还没有 Markdown 笔记。请用户先在笔记舞台新建一篇 Markdown 笔记，或传入 `fileName`（例如 \"学习笔记.md\"）直接创建。".to_string()
         };
-        Ok(DispatchOutput::step(content, None))
+        Err(ToolError::InvalidArgs(content))
     }
 }
 

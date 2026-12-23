@@ -6,8 +6,24 @@ export type ContextViewMode = AcademyStore['viewMode'];
 export type SessionFileKind = 'canvas' | 'math' | 'mindmap' | 'slide' | 'flashcard' | 'note' | 'exam';
 export type SessionFileStage = Exclude<SessionFileKind, 'exam'>;
 
+export type ContextZone =
+  | 'sidebar'
+  | 'chat-drawer'
+  | 'hub'
+  | 'exam-bank'
+  | 'wrong-book'
+  | 'mathboard3d';
+
 export type ContextTarget =
   | { kind: 'selection'; text: string; cardId: string | null }
+  | {
+      kind: 'mathboard3d-object';
+      objectId: string;
+      name: string;
+      objectKind: string;
+      hidden: boolean;
+      summary: string;
+    }
   | { kind: 'canvas-card'; cardId: string; title: string; cardKind: string; markdown: string }
   | {
       kind: 'canvas-edge';
@@ -66,10 +82,11 @@ export type ContextTarget =
       prompt: string;
       enabled: boolean;
     }
-  | { kind: 'stage-empty'; stage: Exclude<StageKind, 'none'> }
-  | { kind: 'general' };
+  | { kind: 'stage-empty'; stage: Exclude<StageKind, 'none'>; mathMode?: '2d' | '3d' }
+  | { kind: 'general'; zone: ContextZone | null };
 
 export type SelectionTarget = Extract<ContextTarget, { kind: 'selection' }>;
+export type MathBoard3DObjectTarget = Extract<ContextTarget, { kind: 'mathboard3d-object' }>;
 export type CanvasCardTarget = Extract<ContextTarget, { kind: 'canvas-card' }>;
 export type CanvasEdgeTarget = Extract<ContextTarget, { kind: 'canvas-edge' }>;
 export type MindmapNodeTarget = Extract<ContextTarget, { kind: 'mindmap-node' }>;
@@ -90,10 +107,25 @@ export type ExamQuestionTarget = Extract<ContextTarget, { kind: 'exam-question' 
 export type ScheduleTarget = Extract<ContextTarget, { kind: 'schedule' }>;
 export type StageEmptyTarget = Extract<ContextTarget, { kind: 'stage-empty' }>;
 
+export interface StageMenuSnapshot {
+  math3dShowGrid: boolean;
+  math3dShowAxes: boolean;
+  math3dShowLabels: boolean;
+  math3dObjectCount: number;
+  flashcardCount: number;
+  hasActiveFlashcard: boolean;
+  activeFlashcardTerm: string;
+  activeNoteTitle: string;
+  rootMindmapId: string;
+}
+
 export interface ContextMenuState {
   x: number;
   y: number;
+  rawX: number;
+  rawY: number;
   target: ContextTarget;
+  meta: StageMenuSnapshot;
 }
 
 export interface RenamingSessionState {

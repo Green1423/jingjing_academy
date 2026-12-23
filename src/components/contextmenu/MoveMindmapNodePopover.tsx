@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { X } from 'lucide-react';
-import { InlineMath } from '@/components/MathMarkdown';
+import { InlineMath } from '@/components/DeferredInlineMath';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import type { MindmapNode } from '@/types/models';
 import type { MovingMindmapNodeState } from './types';

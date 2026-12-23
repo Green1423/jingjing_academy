@@ -68,7 +68,7 @@ export const SlideOverview: React.FC<SlideOverviewProps> = ({
             >
               <div
                 style={{ backgroundColor: theme.bg, color: theme.text }}
-                className="relative aspect-video rounded-xl overflow-hidden border border-black/15"
+                className="relative aspect-video rounded-xl overflow-hidden border border-jj-ink/15"
               >
                 {f.blocks.map((b) => (
                   <div
@@ -82,8 +82,8 @@ export const SlideOverview: React.FC<SlideOverviewProps> = ({
                           : b.content.kind === 'image'
                             ? 'bg-[var(--md-sys-color-mastery)]/25 border-[var(--md-sys-color-mastery)]/35'
                             : slideTheme === 'dark'
-                              ? 'bg-[var(--md-sys-color-surface-container-lowest)]/10 border-white/15'
-                              : 'bg-[var(--md-sys-color-scrim)]/5 border-black/10'
+                              ? 'bg-[var(--md-sys-color-surface-container-lowest)]/10 border-jj-paper/15'
+                              : 'bg-[var(--md-sys-color-scrim)]/5 border-jj-ink/10'
                     }`}
                   >
                     {slideBlockOverviewLabel(b)}

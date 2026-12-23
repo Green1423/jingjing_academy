@@ -70,7 +70,7 @@ function normalizedTopic(raw: string): string {
  * conservative title/tag match for papers produced by the exam setter.
  */
 export function findSessionForPaper(
-  doc: CanvasDocument,
+  doc: Pick<CanvasDocument, 'sessions'>,
   paper: ExamPaper,
 ): StudySession | null {
   const sessions = doc.sessions ?? [];

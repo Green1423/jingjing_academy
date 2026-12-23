@@ -25,7 +25,14 @@ fn atomic_write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result
     ));
     let result = (|| {
         use std::io::Write;
-        let mut file = std::fs::File::create(&tmp)?;
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut file = opts.open(&tmp)?;
         file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
@@ -50,7 +57,14 @@ fn atomic_copy_private(source: &std::path::Path, destination: &std::path::Path) 
     ));
     let result = (|| {
         let mut input = std::fs::File::open(source)?;
-        let mut output = std::fs::File::create(&tmp)?;
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut output = opts.open(&tmp)?;
         std::io::copy(&mut input, &mut output)?;
         output.sync_all()?;
         drop(output);
@@ -485,6 +499,7 @@ impl SpeechService {
             Err(error) => return Err(error.into()),
         };
         let mut restored_keys: Vec<String> = Vec::new();
+        let mut seen_keys = std::collections::HashSet::new();
         for entry in read.flatten() {
             let path = entry.path();
             // Never follow a symlink supplied by an archive/import staging dir.
@@ -519,7 +534,7 @@ impl SpeechService {
                 _ => fallback_mime.to_string(),
             };
             // Multiple extensions for the same content key are one cache entry.
-            if restored_keys.iter().any(|existing| existing == key) {
+            if !seen_keys.insert(key.to_string()) {
                 continue;
             }
             let target = self.cache_root.join("tts").join(format!("{key}.bin"));

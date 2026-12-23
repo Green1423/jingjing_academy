@@ -22,7 +22,7 @@ export const InkSvgOverlay: FC<InkSvgOverlayProps> = ({
   onChangeStrokes,
   className = '',
 }) => {
-  const { active, draft, handlePointerDown, handlePointerMove, handlePointerUp } = useInkDrawing({
+  const { active, draft, erased, handlePointerDown, handlePointerMove, handlePointerUp, handlePointerCancel } = useInkDrawing({
     strokes,
     config,
     ruler,
@@ -30,12 +30,13 @@ export const InkSvgOverlay: FC<InkSvgOverlayProps> = ({
     onChangeStrokes,
   });
 
+  const preview = erased ?? strokes;
   const visibleStrokes = useMemo(
     () =>
       pageIndex === undefined
-        ? strokes
-        : strokes.filter((s) => (s.pageIndex ?? 0) === pageIndex),
-    [strokes, pageIndex],
+        ? preview
+        : preview.filter((s) => (s.pageIndex ?? 0) === pageIndex),
+    [preview, pageIndex],
   );
 
   return (
@@ -43,7 +44,9 @@ export const InkSvgOverlay: FC<InkSvgOverlayProps> = ({
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
-      onPointerCancel={handlePointerUp}
+      onPointerCancel={handlePointerCancel}
+      onLostPointerCapture={handlePointerCancel}
+      data-testid="ink-overlay"
       className={`absolute inset-0 w-full h-full touch-none ${
         active ? 'pointer-events-auto cursor-crosshair' : 'pointer-events-none'
       } ${className}`}

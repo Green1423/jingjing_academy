@@ -2,10 +2,43 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  assistantEntries,
+  applyToolEvent,
   failAssistantMessage,
   finalizeAssistantPendingTools,
   resetAssistantForRetry,
 } from '../src/utils/messageTimeline.ts';
+
+test('timeline fallback preserves legacy prose and reasoning across repeated errors', () => {
+  const row = assistant({ timeline: undefined, text: '正文含 ⚠️ 超时 示例' });
+  const failed = failAssistantMessage([row], row.id, '超时');
+  const again = failAssistantMessage(failed, row.id, '⚠️ 超时');
+  assert.deepEqual(again, failed);
+  assert.equal(again[0].text, '正文含 ⚠️ 超时 示例\n\n⚠️ 超时');
+  assert.deepEqual(assistantEntries(again[0]), [
+    { kind: 'reasoning', text: '已有思路' }, { kind: 'text', text: row.text },
+    { kind: 'text', text: '⚠️ 超时' },
+  ]);
+  assert.equal(assistantEntries(again[0]), again[0].timeline);
+  assert.equal(again[0].isError, true);
+  assert.ok(!resetAssistantForRetry(again, row.id)[0].isError);
+});
+
+test('all three streams replace a replayed tool result in both message projections', () => {
+  for (const prefix of ['t-', 'cm-t-', 'sys-t-']) {
+    const row = assistant();
+    const start = applyToolEvent([row], row.id, { type: 'tool-started', id: 'x', name: 'read' }, prefix);
+    const finish = content => ({ type: 'tool-finished', outcome: { toolCallId: 'x', toolName: 'read', content, isError: false } });
+    const first = applyToolEvent(start, row.id, finish('first'), prefix);
+    const replay = applyToolEvent(first, row.id, finish('last'), prefix);
+    assert.equal(replay.length, 2);
+    assert.equal(replay[1].id, prefix + 'x');
+    assert.equal(replay[1].text, 'last');
+    assert.equal(replay[0].timeline.length, 3);
+    assert.equal(replay[0].timeline.at(-1).text, 'last');
+    assert.equal(first[1].text, 'first');
+  }
+});
 
 const assistant = (overrides: Record<string, unknown> = {}) => ({
   id: 'cm-a-1',

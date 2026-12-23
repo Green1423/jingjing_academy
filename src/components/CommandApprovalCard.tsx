@@ -154,7 +154,7 @@ export const CommandApprovalCard: React.FC<CommandApprovalCardProps> = ({
           data-testid="approval-allow-once"
           disabled={responding}
           onClick={() => void decide({ outcome: 'allowed-once' })}
-          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90 disabled:opacity-50"
+          className="jj-btn-sm inline-flex items-center gap-1.5 px-3.5 rounded-full font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90 disabled:opacity-50"
         >
           <Check className="w-3.5 h-3.5" />
           <span>{responding ? '正在提交…' : '允许本次执行'}</span>
@@ -167,7 +167,7 @@ export const CommandApprovalCard: React.FC<CommandApprovalCardProps> = ({
             disabled={responding}
             onChange={(e) => setRejectReason(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+              if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) {
                 e.preventDefault();
                 void decide({
                   outcome: 'rejected',
@@ -190,7 +190,7 @@ export const CommandApprovalCard: React.FC<CommandApprovalCardProps> = ({
                 reason: rejectReason.trim() || null,
               });
             }}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-[var(--md-sys-color-error)]/35 text-[var(--md-sys-color-error)] hover:bg-[var(--md-sys-color-error-container)] disabled:opacity-50 shrink-0"
+            className="jj-btn-sm inline-flex items-center gap-1 px-3 rounded-full border border-[var(--md-sys-color-error)]/35 text-[var(--md-sys-color-error)] hover:bg-[var(--md-sys-color-error-container)] disabled:opacity-50 shrink-0"
           >
             <X className="w-3.5 h-3.5" />
             <span>拒绝</span>

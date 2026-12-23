@@ -10,8 +10,8 @@ export const createRetryActions = ({ set, get }: StoreActionContext): Pick<
   | 'clearRetry'
   | 'retryLastAction'
 > => ({
-  offerRetry: (label, action) => {
-    const prompt: RetryPrompt = { id: nextRetryId++, label, run: action };
+  offerRetry: (label, action, chat) => {
+    const prompt: RetryPrompt = { id: nextRetryId++, label, run: action, chat };
     set({ retryPrompt: prompt });
     return prompt;
   },
@@ -20,9 +20,9 @@ export const createRetryActions = ({ set, get }: StoreActionContext): Pick<
     set({ retryPrompt: null });
   },
 
-  retryLastAction: async () => {
+  retryLastAction: async (expectedId) => {
     const retry = get().retryPrompt;
-    if (!retry || get().retryBusy) return;
+    if (!retry || get().retryBusy || (expectedId !== undefined && expectedId !== retry.id)) return;
     // The banner is disabled while a turn/TTS is active; this is a second line of defense
     // for programmatic calls and rapid double-clicks.
     if (get().isRunning || get().conciergeRunning || get().isTtsSpeaking) return;

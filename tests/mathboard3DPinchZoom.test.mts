@@ -40,6 +40,10 @@ test('3D canvas wires two pointers to a draft pinch preview committed once on co
   assert.match(code, /if \(pinch\.moved && !canceled && finalView\) \{\s+commitScene\(\{ \.\.\.sceneRef\.current, view: finalView \}\);/);
   assert.match(code, /else if \(pinchRef\.current\) finishPinch\(event, false\);/);
   assert.match(code, /else if \(pinchRef\.current\) finishPinch\(event, true\);/);
-  // A second pointer must be allowed through while the first orbit is active.
-  assert.match(code, /!interactive \|\| event\.button !== 0 \|\| pinchRef\.current \|\| labelGestureRef\.current/);
+  // A second pointer must be allowed through while the first orbit is active,
+  // and touch/pen contacts reporting button -1 must not be rejected.
+  assert.match(code, /const buttonAllowed = event\.button === 0 \|\| \(event\.pointerType !== 'mouse' && event\.button === -1\);/);
+  assert.match(code, /if \(!interactive \|\| !buttonAllowed \|\| pinchRef\.current\) return;/);
+  assert.match(code, /if \(labelDrag && \(labelDrag\.pointerType !== 'touch' \|\| event\.pointerType !== 'touch'\)\) return;/);
+  assert.match(code, /labelGestureRef\.current = null;\s+pointersRef\.current\.delete\(event\.pointerId\);/);
 });

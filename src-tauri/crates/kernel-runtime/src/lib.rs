@@ -29,7 +29,7 @@ use kernel_tools::{
 };
 use kernel_vault::*;
 use prefetch::{PrefetchBuffer, PrefetchInflight, PrefetchUpdate};
-pub use prefetch::PrefetchUpdate as PrefetchRecordEvent;
+pub use prefetch::{PrefetchRegistration, PrefetchUpdate as PrefetchRecordEvent};
 use serde::{Deserialize, Serialize};
 use sessions::SessionConversationState;
 use std::collections::HashMap;
@@ -249,12 +249,16 @@ struct PersistedTelemetryFile {
 /// Pure-Rust Cordis-free Turn-by-Turn AgentLoop with KV-cache prefix preservation,
 /// proactive mode-aware Skill + Tool injection, Compaction, Region Pin Ask, and 1-step Prefetch.
 pub struct AcademyRuntime {
-    /// Serializes whole-document saves with the live document write lock so a
-    /// completed blocking disk write cannot overwrite a newer in-memory view.
+    /// Every writer takes this before reading/merging and through publication.
+    /// Never hold the document lock while waiting on blocking vault work.
     save_gate: tokio::sync::Mutex<()>,
     session_id: String,
     session_log_path: PathBuf,
     session_state_dir: PathBuf,
+    // Order state file reads, writes and removals. Never acquire save_gate or
+    // document locks from within this gate, or hold session_states during I/O.
+    session_io: Arc<tokio::sync::Mutex<()>>,
+    telemetry_io: Arc<tokio::sync::Mutex<()>>,
     telemetry_path: PathBuf,
     telemetry_log_path: PathBuf,
     config_path: PathBuf,
@@ -284,7 +288,8 @@ pub struct AcademyRuntime {
     prefetch_cancel: Arc<RwLock<Option<CancellationToken>>>,
     prefetch_slot: Arc<RwLock<Option<PrefetchBuffer>>>,
     prefetch_inflight: Arc<RwLock<Option<Arc<PrefetchInflight>>>>,
-    prefetch_observer: Arc<RwLock<Option<tokio::sync::mpsc::UnboundedSender<PrefetchUpdate>>>>,
+    prefetch_observer: Arc<std::sync::RwLock<Option<tokio::sync::mpsc::UnboundedSender<PrefetchUpdate>>>>,
+    prefetch_latest: tokio::sync::watch::Sender<Option<PrefetchUpdate>>,
     prefetch_job_seq: AtomicU64,
     /// Request-scoped tokens for ephemeral TTS read-script conversions. The
     /// user can stop narration without cancelling an unrelated teaching turn.
@@ -354,6 +359,8 @@ impl AcademyRuntime {
             session_id,
             session_log_path,
             session_state_dir,
+            session_io: Arc::new(tokio::sync::Mutex::new(())),
+            telemetry_io: Arc::new(tokio::sync::Mutex::new(())),
             telemetry_path,
             telemetry_log_path,
             config_path,
@@ -395,7 +402,8 @@ impl AcademyRuntime {
             prefetch_cancel: Arc::new(RwLock::new(None)),
             prefetch_slot: Arc::new(RwLock::new(None)),
             prefetch_inflight: Arc::new(RwLock::new(None)),
-            prefetch_observer: Arc::new(RwLock::new(None)),
+            prefetch_observer: Arc::new(std::sync::RwLock::new(None)),
+            prefetch_latest: tokio::sync::watch::channel(None).0,
             prefetch_job_seq: AtomicU64::new(0),
             tts_script_cancels: Arc::new(std::sync::Mutex::new(HashMap::new())),
         }
@@ -467,6 +475,29 @@ mod tests {
             skills,
             initial,
         ))
+    }
+
+    #[tokio::test]
+    async fn prefetch_and_foreground_stats_survive_concurrent_session_writes() {
+        let tmp = std::env::temp_dir().join(format!("jj_rt_tel_{}", Uuid::new_v4()));
+        let rt = make_runtime_at(&tmp);
+        let usage = kernel_llm::types::TokenUsage {
+            input_tokens: 10, output_tokens: 3, ..Default::default()
+        };
+        let a = rt.get_session_telemetry("book", "a").await;
+        let b = rt.get_session_telemetry("book", "b").await;
+        tokio::join!(
+            rt.persist_telemetry("a", &a, Some(&usage), Some("book")),
+            rt.persist_telemetry("b", &b, Some(&usage), Some("book")),
+        );
+        let snapshot: PersistedTelemetryFile =
+            serde_json::from_slice(&std::fs::read(&rt.telemetry_path).unwrap()).unwrap();
+        assert!(snapshot.sessions.contains_key("a") && snapshot.sessions.contains_key("b"));
+        assert_eq!(snapshot.total_requests, 2);
+        assert_eq!(snapshot.cumulative_input_tokens, 20);
+        assert_eq!(snapshot.cumulative_output_tokens, 6);
+        assert_eq!(std::fs::read_to_string(&rt.telemetry_log_path).unwrap().lines().count(), 2);
+        let _ = std::fs::remove_dir_all(tmp);
     }
 
     #[tokio::test]
@@ -554,6 +585,24 @@ mod tests {
         rt.set_document(doc).await.unwrap(); // same view again -> no bump
         assert_eq!(rt.history_epoch.load(Ordering::SeqCst), e2);
 
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
+    async fn stale_session_save_and_failed_switch_preserve_current_view() {
+        let tmp = std::env::temp_dir().join(format!("jj_view_{}", Uuid::new_v4()));
+        let rt = make_runtime_at(&tmp);
+        let mut doc = rt.vault.create_notebook("切换测试").unwrap();
+        let old = doc.clone();
+        doc.revision += 2;
+        doc.active_session_id = Some("newer".into());
+        rt.set_document(doc.clone()).await.unwrap();
+        let epoch = rt.history_epoch.load(Ordering::SeqCst);
+        rt.set_document(old).await.unwrap();
+        assert!(rt.switch_notebook("missing").await.is_err());
+        assert_eq!(rt.history_epoch.load(Ordering::SeqCst), epoch);
+        assert_eq!(rt.get_document().await.active_session_id, doc.active_session_id);
+        assert_eq!(rt.vault.load_notebook(&doc.id).unwrap().revision, doc.revision);
         let _ = std::fs::remove_dir_all(tmp);
     }
 

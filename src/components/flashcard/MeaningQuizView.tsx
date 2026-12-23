@@ -37,14 +37,14 @@ export function MeaningQuizView({
   onNextAfterMeaning,
 }: MeaningQuizViewProps) {
   return (
-    <div className="max-w-2xl mx-auto space-y-5 pb-14">
-      <div className="flex items-center justify-between text-xs text-[var(--md-sys-color-on-surface-variant)]">
-        <div className="flex items-center gap-2">
+    <div className="max-w-2xl mx-auto space-y-4 sm:space-y-5 pb-14">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--md-sys-color-on-surface-variant)]">
+        <div className="flex items-center gap-2 min-w-0">
           <span>
             阶段 1/2 · 考释义（已过 {meaningDoneCount} / {cardCount} · 本阶段剩余 {meaningQueueLength}）
           </span>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={onToggleHint}
@@ -68,7 +68,7 @@ export function MeaningQuizView({
       {/* Hero Term + Illustration Card */}
       <div
         data-ctx-flashcard-id={activeCard.id}
-        className="rounded-3xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] p-5 md:p-6 grid grid-cols-1 sm:grid-cols-[1fr_210px] gap-5 items-center shadow-lg"
+        className="rounded-3xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] p-4 sm:p-5 md:p-6 grid grid-cols-1 sm:grid-cols-[1fr_200px] gap-4 sm:gap-5 items-center shadow-lg"
       >
         <div className="space-y-2.5 min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
@@ -116,7 +116,7 @@ export function MeaningQuizView({
           )}
         </div>
 
-        <div className="h-[138px] w-full rounded-2xl overflow-hidden border border-[var(--md-sys-color-outline-variant)]/60">
+        <div className="aspect-[16/10] max-h-[160px] w-full sm:aspect-auto sm:h-[138px] rounded-2xl overflow-hidden border border-[var(--md-sys-color-outline-variant)]/60">
           <FlashcardVisual card={activeCard} />
         </div>
       </div>
@@ -132,7 +132,7 @@ export function MeaningQuizView({
               type="button"
               disabled={pickedOption !== null}
               onClick={() => onPickMeaning(choice)}
-              className={`text-left p-4 rounded-2xl border transition-[border-color,background-color,box-shadow] flex items-start gap-3 ${
+              className={`text-left p-4 rounded-2xl border flex items-start gap-3 ${
                 pickedOption !== null && isAnswer
                   ? 'border-[var(--md-sys-color-mastery)] bg-[var(--md-sys-color-mastery-container)] shadow-md animate-jj-correct-pop'
                   : pickedOption !== null && isPicked && !isAnswer
@@ -154,7 +154,7 @@ export function MeaningQuizView({
       {/* Feedback & Next Button */}
       {pickedOption !== null && (
         <div className="p-4 rounded-2xl bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] space-y-2.5 animate-jj-text-in">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-sm font-semibold">
               {pickedOption.trim() === activeCard.meaning.trim() ? (
                 <>

@@ -277,7 +277,7 @@ export const ConstructDialog: React.FC<{
           )}
         </div>
         <div className="px-4 py-3 border-t border-[var(--md-sys-color-outline-variant)] flex justify-end gap-2 shrink-0">
-          <button type="button" onClick={onClose} className="px-4 py-2 rounded-full text-xs font-medium border border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]">
+          <button type="button" onClick={onClose} className="jj-btn-md px-4 rounded-full text-xs font-medium border border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]">
             取消
           </button>
           <button
@@ -285,7 +285,7 @@ export const ConstructDialog: React.FC<{
             data-testid="mb-construct-create"
             disabled={!canCreate}
             onClick={submit}
-            className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full text-xs font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90 disabled:opacity-40"
+            className="jj-btn-md inline-flex items-center gap-1.5 px-5 rounded-full text-xs font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90 disabled:opacity-40"
           >
             <Plus className="w-3.5 h-3.5" />
             创建{def.label}

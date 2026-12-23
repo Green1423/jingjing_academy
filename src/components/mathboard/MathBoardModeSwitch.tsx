@@ -1,9 +1,11 @@
+import { useBoardTabs } from './useBoardTabs';
 import type { FC } from 'react';
 
 export type MathBoardDimension = '2d' | '3d';
 
 export interface MathBoardModeSwitchProps {
   mode: MathBoardDimension;
+  workspaceId: string;
   onChange?: (mode: MathBoardDimension) => void;
   /**
    * Enabled by the 3D integration once a 3D board engine/view is wired into
@@ -21,21 +23,27 @@ export interface MathBoardModeSwitchProps {
  */
 export const MathBoardModeSwitch: FC<MathBoardModeSwitchProps> = ({
   mode,
+  workspaceId,
   onChange,
   enable3d = false,
   className = '',
 }) => {
-  const base = 'inline-flex items-center justify-center gap-1 min-w-[38px] px-2.5 py-1 rounded-full text-jj-11 font-semibold transition-colors';
+  const { onKeyDown, tabProps } = useBoardTabs(mode);
+  const base = 'inline-flex items-center justify-center gap-1 min-w-[48px] px-[6px] py-[4px] rounded-full text-xs font-medium';
   return (
     <div
       role="tablist"
+      onKeyDown={onKeyDown}
       aria-label="画板维度"
       data-testid="mb-mode-switch"
-      className={`inline-flex items-center p-0.5 rounded-full bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] shrink-0 ${className}`}
+      className={`inline-flex items-center p-[2px] rounded-full bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] shrink-0 ${className}`}
     >
       <button
         type="button"
         role="tab"
+        {...tabProps('2d')}
+        id={workspaceId + '-tab-2d'}
+        aria-controls={workspaceId + '-2d'}
         data-testid="mb-mode-2d"
         aria-selected={mode === '2d'}
         onClick={() => onChange?.('2d')}
@@ -50,6 +58,9 @@ export const MathBoardModeSwitch: FC<MathBoardModeSwitchProps> = ({
       <button
         type="button"
         role="tab"
+        {...tabProps('3d')}
+        id={workspaceId + '-tab-3d'}
+        aria-controls={enable3d ? workspaceId + '-3d' : undefined}
         data-testid="mb-mode-3d"
         aria-selected={mode === '3d'}
         disabled={!enable3d}

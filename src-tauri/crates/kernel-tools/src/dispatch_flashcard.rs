@@ -17,7 +17,7 @@ fn sanitized_model_illustration_svg(raw: &str) -> Option<String> {
     const FORBIDDEN: &[&str] = &[
         "<script", "<style", "<foreignobject", "<iframe", "<object", "<embed", "<use",
         "<animate", "<handler", "<!doctype", "<!entity", "javascript:", "vbscript:",
-        "data:text/html", "href=", "src=", "style=", " onload",
+        "data:text/html",
     ];
     if FORBIDDEN.iter().any(|pattern| lower.contains(pattern)) { return None; }
     // External paint URLs are rejected; local url(#id) gradients remain.
@@ -30,17 +30,89 @@ fn sanitized_model_illustration_svg(raw: &str) -> Option<String> {
         if !arg.starts_with('#') { return None; }
         rest = &tail[1..];
     }
-    // Any `on...=` attribute name or namespaced href/src inside a tag is unsafe.
+    // Scan attribute names inside every opening tag, splitting on whitespace or `/`
+    // so `<svg/onload=...>` and `href = "..."` cannot bypass checks.
     for (i, _) in lower.match_indices('<') {
         if !lower.as_bytes().get(i + 1).is_some_and(|b| b.is_ascii_alphabetic()) { continue; }
         let end = lower[i..].find('>').map(|n| i + n).unwrap_or(lower.len());
         let tag = &lower[i..end];
-        if tag.split_whitespace().skip(1).any(|part| {
-            let name = part.split('=').next().unwrap_or_default();
-            name.starts_with("on") || name.ends_with(":href") || name.ends_with(":src")
-        }) { return None; }
+        let mut chars = tag.char_indices().peekable();
+        // Skip `<tagname`
+        while let Some((_, ch)) = chars.peek().copied() {
+            if ch.is_ascii_whitespace() || ch == '/' { break; }
+            chars.next();
+        }
+        while let Some((idx, ch)) = chars.next() {
+            if ch.is_ascii_whitespace() || ch == '/' { continue; }
+            let start = idx;
+            let mut stop = idx + ch.len_utf8();
+            while let Some((next_idx, next_ch)) = chars.peek().copied() {
+                if next_ch.is_ascii_whitespace() || next_ch == '=' || next_ch == '/' { break; }
+                stop = next_idx + next_ch.len_utf8();
+                chars.next();
+            }
+            let attr_name = &tag[start..stop];
+            if attr_name.starts_with("on")
+                || attr_name == "href"
+                || attr_name == "src"
+                || attr_name == "style"
+                || attr_name.ends_with(":href")
+                || attr_name.ends_with(":src")
+            {
+                return None;
+            }
+            // Skip past `=...` value (quoted or unquoted) so value words aren't treated as attrs.
+            while let Some((_, ws)) = chars.peek().copied() {
+                if !ws.is_ascii_whitespace() { break; }
+                chars.next();
+            }
+            if matches!(chars.peek(), Some((_, '='))) {
+                chars.next();
+                while let Some((_, ws)) = chars.peek().copied() {
+                    if !ws.is_ascii_whitespace() { break; }
+                    chars.next();
+                }
+                if let Some((_, quote @ ('"' | '\''))) = chars.peek().copied() {
+                    chars.next();
+                    while let Some((_, vc)) = chars.next() {
+                        if vc == quote { break; }
+                    }
+                } else {
+                    while let Some((_, vc)) = chars.peek().copied() {
+                        if vc.is_ascii_whitespace() || vc == '/' { break; }
+                        chars.next();
+                    }
+                }
+            }
+        }
     }
     Some(raw.to_string())
+}
+
+fn sanitize_flashcard_image_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() { return None; }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("https://") && trimmed.len() <= 2048 {
+        return Some(trimmed.to_string());
+    }
+    if lower.starts_with("data:image/") && trimmed.len() <= 1_800_000 {
+        if let Some((meta, payload)) = trimmed.split_once(',') {
+            let meta_lower = meta.to_ascii_lowercase();
+            let supported = matches!(
+                meta_lower.as_str(),
+                "data:image/png;base64"
+                    | "data:image/jpeg;base64"
+                    | "data:image/jpg;base64"
+                    | "data:image/webp;base64"
+                    | "data:image/gif;base64"
+            );
+            if supported && !payload.trim().is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+    None
 }
 
 pub(super) async fn create_deck(
@@ -206,9 +278,7 @@ fn parse_flashcard_item(obj: &Value, index: usize) -> Option<FlashcardItem> {
     let image_url = obj
         .get("imageUrl")
         .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(String::from);
+        .and_then(sanitize_flashcard_image_url);
     let illustration_svg = obj
         .get("illustrationSvg")
         .and_then(|v| v.as_str())

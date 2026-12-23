@@ -45,13 +45,13 @@ export const SlideCompanionSprite: React.FC<SlideCompanionSpriteProps> = ({
     >
       <div className="relative">
         {focusedBlock && (
-          <span className="absolute -left-5 top-8 w-5 h-5 rounded-full bg-jj-cobalt ring-4 ring-jj-sky/60 animate-ping opacity-60 pointer-events-none" />
+          <span className="absolute -left-5 top-8 w-5 h-5 rounded-full bg-jj-cobalt ring-4 ring-jj-sky/60 opacity-85 pointer-events-none" />
         )}
-        <span key={poseName} className="animate-jj-pose inline-flex">
+        <span className="inline-flex">
           <img
             src={`/sprites/${poseName}.webp`}
             alt={alt}
-            className={`w-[175px] h-[175px] object-contain ${SHADOW_CLASSES.slideSprite} animate-companion-float select-none`}
+            className={`w-[175px] h-[175px] object-contain ${SHADOW_CLASSES.slideSprite} ${poseName === 'thinking' || poseName === 'writing' ? 'animate-companion-float' : ''} select-none`}
             draggable={false}
           />
         </span>

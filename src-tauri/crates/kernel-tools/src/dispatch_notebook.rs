@@ -395,28 +395,37 @@ pub(super) async fn resume_session(
         .and_then(|v| v.as_str())
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(String::from);
-    validate_directive("followUpPrompt", follow_up_prompt.as_deref())?;
+        .map(String::from)
+        .ok_or_else(|| {
+            ToolError::InvalidArgs(
+                "MISSING_FOLLOW_UP_PROMPT: 续学已有会话必须提供非空的 `followUpPrompt`；请写清本次希望该会话继续推进的学习目标或任务，不要留空。".into(),
+            )
+        })?;
+    validate_directive("followUpPrompt", Some(follow_up_prompt.as_str()))?;
     let target_stage = args.get("targetStage").and_then(|v| v.as_str()).map(|s| match s {
         "canvas" | "socratic" => StageKind::Canvas,
         "mindmap" => StageKind::Mindmap,
         "slide" => StageKind::Slide,
         "math" => StageKind::Math,
-        "exam" => StageKind::Exam,
+        "note" => StageKind::Note,
         "flashcard" => StageKind::Flashcard,
         _ => StageKind::None,
     });
-    let skills: Vec<String> = args
-        .get("skills")
-        .and_then(|v| v.as_array())
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|x| x.as_str().map(|s| s.trim().to_string()))
-                .filter(|s| !s.is_empty())
-                .take(2)
-                .collect()
-        })
-        .unwrap_or_default();
+    let mut skills: Vec<String> = Vec::new();
+    if let Some(arr) = args.get("skills").and_then(|v| v.as_array()) {
+        for raw in arr.iter().take(2) {
+            if let Some(skill) = raw.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                if !ctx.skills.read().await.list().iter().any(|meta| meta.name == skill && meta.model_invocable) {
+                    return Err(ToolError::InvalidArgs(format!(
+                        "技能 `{skill}` 不存在或不可由模型调用；请先核对可用技能目录。"
+                    )));
+                }
+                if !skills.iter().any(|existing| existing == skill) {
+                    skills.push(skill.to_string());
+                }
+            }
+        }
+    }
     let auto_open = args
         .get("autoOpen")
         .and_then(|v| v.as_bool())
@@ -425,9 +434,20 @@ pub(super) async fn resume_session(
     let found = {
         let doc = ctx.document.read().await;
         let q_lower = query.to_lowercase();
+        let is_hidden_followup = |s: &StudySession| {
+            s.view_state.as_ref().is_some_and(|v| {
+                v.get("branchParentSessionId")
+                    .and_then(Value::as_str)
+                    .is_some_and(|parent| !parent.trim().is_empty())
+                    && v.get("branchKind").and_then(Value::as_str) != Some("teaching-task")
+            })
+        };
+        // Prefer exact session id, then exact title, then non-branch title substring.
         doc.sessions
             .iter()
-            .find(|s| s.id == query || s.title.to_lowercase().contains(&q_lower))
+            .find(|s| s.id == query)
+            .or_else(|| doc.sessions.iter().find(|s| !is_hidden_followup(s) && s.title.to_lowercase() == q_lower))
+            .or_else(|| doc.sessions.iter().find(|s| !is_hidden_followup(s) && s.title.to_lowercase().contains(&q_lower)))
             .map(|s| (s.id.clone(), s.title.clone()))
     };
     let Some((session_id, title)) = found else {
@@ -440,7 +460,7 @@ pub(super) async fn resume_session(
         Some(StudyUiEffect::SessionResumed {
             session_id,
             title,
-            follow_up_prompt,
+            follow_up_prompt: Some(follow_up_prompt),
             target_stage,
             skills,
             auto_open,

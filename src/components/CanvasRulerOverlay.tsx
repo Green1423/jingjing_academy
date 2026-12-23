@@ -113,6 +113,7 @@ export const CanvasRulerOverlay: React.FC<CanvasRulerOverlayProps> = ({
   onChange,
   onClose,
 }) => {
+  const pointerRef = useRef<number | null>(null);
   const dragModeRef = useRef<'none' | 'move' | 'rotate'>('none');
   const startRef = useRef<{
     pointerX: number;
@@ -126,7 +127,9 @@ export const CanvasRulerOverlay: React.FC<CanvasRulerOverlayProps> = ({
   const handleMoveDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     e.stopPropagation();
+    if (pointerRef.current !== null) return;
     e.currentTarget.setPointerCapture(e.pointerId);
+    pointerRef.current = e.pointerId;
     dragModeRef.current = 'move';
     startRef.current = {
       pointerX: e.clientX,
@@ -141,7 +144,9 @@ export const CanvasRulerOverlay: React.FC<CanvasRulerOverlayProps> = ({
   const handleRotateDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (e.button !== 0) return;
     e.stopPropagation();
+    if (pointerRef.current !== null) return;
     e.currentTarget.setPointerCapture(e.pointerId);
+    pointerRef.current = e.pointerId;
     dragModeRef.current = 'rotate';
     const parentRect = e.currentTarget.closest('[data-ruler-root]')?.parentElement?.getBoundingClientRect();
     const px = parentRect ? e.clientX - parentRect.left : e.clientX;
@@ -157,7 +162,7 @@ export const CanvasRulerOverlay: React.FC<CanvasRulerOverlayProps> = ({
   };
 
   const handlePointerMove = (e: React.PointerEvent) => {
-    if (dragModeRef.current === 'none') return;
+    if (pointerRef.current !== e.pointerId || dragModeRef.current === 'none') return;
     e.stopPropagation();
     if (dragModeRef.current === 'move') {
       const dx = e.clientX - startRef.current.pointerX;
@@ -183,6 +188,8 @@ export const CanvasRulerOverlay: React.FC<CanvasRulerOverlayProps> = ({
   };
 
   const handlePointerUp = (e: React.PointerEvent) => {
+    if (pointerRef.current !== e.pointerId) return;
+    pointerRef.current = null;
     if (dragModeRef.current !== 'none') {
       e.stopPropagation();
       dragModeRef.current = 'none';
@@ -216,6 +223,7 @@ export const CanvasRulerOverlay: React.FC<CanvasRulerOverlayProps> = ({
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerUp}
+      onLostPointerCapture={handlePointerUp}
       className={`no-print absolute z-25 select-none touch-none cursor-grab active:cursor-grabbing rounded-lg bg-jj-blue-mist/80 dark:bg-jj-midnight/78 text-[var(--md-sys-color-on-surface)] border-y-2 border-x border-[var(--md-sys-color-primary)]/75 ${SHADOW_CLASSES.ruler}`}
     >
       {/* Top & bottom ruler tick marks */}

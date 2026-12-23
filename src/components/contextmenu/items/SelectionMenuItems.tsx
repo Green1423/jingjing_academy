@@ -1,25 +1,32 @@
-import { Copy, MessageCircleQuestion, Volume2 } from 'lucide-react';
+import { Copy, MessageCircleQuestion, MessageSquarePlus, StickyNote, Volume2 } from 'lucide-react';
 import {
   ContextMenuHeader,
   ContextMenuItem,
+  ContextMenuSeparator,
 } from '../ContextMenuPrimitives';
 import type { SelectionTarget } from '../types';
 import { copyTextToClipboard } from '@/utils/clipboard';
 
 interface SelectionMenuItemsProps {
   target: SelectionTarget;
+  inSession: boolean;
   onAsk: (text: string, cardId: string | null) => void;
   onClose: () => void;
   showToast: (message: string) => void;
   speakText: (text: string) => Promise<boolean>;
+  quoteToComposer: (text: string) => void;
+  saveToCanvasCard: (title: string, markdown: string) => void;
 }
 
 export function SelectionMenuItems({
   target,
+  inSession,
   onAsk,
   onClose,
   showToast,
   speakText,
+  quoteToComposer,
+  saveToCanvasCard,
 }: SelectionMenuItemsProps) {
   return (
     <>
@@ -33,6 +40,27 @@ export function SelectionMenuItems({
       >
         问小鲸鱼
       </ContextMenuItem>
+      <ContextMenuItem
+        icon={<MessageSquarePlus className="w-3.5 h-3.5 opacity-80 shrink-0" />}
+        onClick={() => {
+          quoteToComposer(target.text);
+          onClose();
+        }}
+      >
+        引用到对话框
+      </ContextMenuItem>
+      {inSession && (
+        <ContextMenuItem
+          icon={<StickyNote className="w-3.5 h-3.5 opacity-80 shrink-0" />}
+          onClick={() => {
+            saveToCanvasCard('选中摘录', target.text);
+            onClose();
+          }}
+        >
+          存为画布笔记卡
+        </ContextMenuItem>
+      )}
+      <ContextMenuSeparator />
       <ContextMenuItem
         icon={<Copy className="w-3.5 h-3.5 opacity-80 shrink-0" />}
         onClick={() => {

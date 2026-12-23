@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 /** User-selectable motion policy persisted locally and mirrored to <html data-motion>. */
 export type MotionPreference = 'system' | 'full' | 'reduced' | 'off';
@@ -6,7 +6,7 @@ export type MotionPreference = 'system' | 'full' | 'reduced' | 'off';
 export const MOTION_PREFERENCE_EVENT = 'jj-motion-preference-change';
 const QUERY = '(prefers-reduced-motion: reduce)';
 
-function subscribe(callback: () => void): () => void {
+function observeMotion(callback: () => void): () => void {
   if (typeof window === 'undefined') return () => {};
   const mq = window.matchMedia?.(QUERY);
   const observer = new MutationObserver(callback);
@@ -20,6 +20,23 @@ function subscribe(callback: () => void): () => void {
     observer.disconnect();
     mq?.removeEventListener?.('change', callback);
     window.removeEventListener(MOTION_PREFERENCE_EVENT, callback);
+  };
+}
+
+// All panels, including repeated pin badges, share one media listener and observer.
+const motionListeners = new Set<() => void>();
+let detachMotion: (() => void) | undefined;
+function subscribe(callback: () => void): () => void {
+  motionListeners.add(callback);
+  detachMotion ??= observeMotion(() => {
+    for (const listener of motionListeners) listener();
+  });
+  return () => {
+    motionListeners.delete(callback);
+    if (!motionListeners.size) {
+      detachMotion?.();
+      detachMotion = undefined;
+    }
   };
 }
 
@@ -46,6 +63,13 @@ export function applyMotionPreference(preference: MotionPreference): void {
   }
 }
 
+// Read the shared ms tokens only at transition boundaries, never on each render.
+function motionDuration(token: 'fast' | 'base'): number {
+  const value = getComputedStyle(document.documentElement).getPropertyValue('--motion-jj-' + token);
+  const ms = Number.parseFloat(value);
+  return Number.isFinite(ms) ? ms : 0;
+}
+
 /**
  * Keeps a conditional panel mounted long enough to paint its exit animation.
  * `state` is immediately `closed` so CSS can react, while `mounted` stays true
@@ -53,8 +77,9 @@ export function applyMotionPreference(preference: MotionPreference): void {
  */
 export function usePresence(
   open: boolean,
-  exitMs = 160,
+  exitMs?: number,
 ): { mounted: boolean; state: 'open' | 'closed' } {
+  const reduced = useReducedMotion();
   const [mounted, setMounted] = useState(open);
   // Mount a newly opened panel in its closed style for one paint, then flip
   // to open on the next animation frame so CSS transitions have a start value.
@@ -63,19 +88,25 @@ export function usePresence(
   useEffect(() => {
     if (open) {
       setMounted(true);
+      if (reduced) {
+        setEntered(true);
+        return;
+      }
       if (entered) return;
       const frame = window.requestAnimationFrame(() => setEntered(true));
       return () => window.cancelAnimationFrame(frame);
     }
     setEntered(false);
     if (!mounted) return;
-    if (prefersReducedMotion() || exitMs <= 0) {
+    const delay = reduced ? 0 : exitMs ?? motionDuration('fast');
+    if (delay <= 0) {
       setMounted(false);
       return;
     }
-    const timer = window.setTimeout(() => setMounted(false), exitMs);
+    const timer = window.setTimeout(() => setMounted(false), delay);
     return () => window.clearTimeout(timer);
-  }, [open, exitMs, mounted, entered]);
+  }, [open, exitMs, mounted, entered, reduced]);
+  if (reduced) return { mounted: open, state: open ? 'open' : 'closed' };
   return { mounted, state: resolvePresenceState(open, entered) } as const;
 }
 
@@ -84,7 +115,28 @@ export function resolvePresenceState(open: boolean, entered: boolean): 'open' | 
   return open && entered ? 'open' : 'closed';
 }
 
-/** Animated numeric counter for metrics. Always settles exactly on target. */
+/**
+ * Keep the layout footprint through --motion-jj-fast. Interactivity follows
+ * intent immediately, so autofocus works on mount and exits cannot trap Tab.
+ */
+export function usePanelPresence(open: boolean) {
+  const { mounted, state } = usePresence(open);
+  return {
+    mounted: open || mounted,
+    props: { 'data-state': state, inert: !open, 'aria-hidden': !open },
+  };
+}
+
+// Deselecting an item must not empty its outgoing panel before the fade ends.
+export function usePanelContent<T>(content: T | null) {
+  const presence = usePanelPresence(content !== null);
+  const last = useRef(content);
+  useLayoutEffect(() => {
+    if (content !== null || !presence.mounted) last.current = content;
+  }, [content, presence.mounted]);
+  return { ...presence, content: content ?? last.current };
+}
+
 /**
  * Drive several count-up values with one shared rAF loop. Progress cards show
  * four linked totals; separate hooks meant four browser callbacks per frame.
@@ -134,6 +186,7 @@ export function useCountUp(target: number, durationMs = 600): number {
 const EMPTY_FRESH_IDS: ReadonlySet<string> = new Set();
 
 export function useFreshIds(ids: readonly string[]): ReadonlySet<string> {
+  const reduced = useReducedMotion();
   const seenRef = useRef<Set<string> | null>(null);
   if (seenRef.current === null) seenRef.current = new Set(ids);
   const signature = ids.join('\u001f');
@@ -147,15 +200,15 @@ export function useFreshIds(ids: readonly string[]): ReadonlySet<string> {
   }
   useEffect(() => {
     for (const id of signature ? signature.split('\u001f') : []) seenRef.current?.add(id);
-    if (!signature || cacheRef.current?.fresh.size === 0) return;
+    if (reduced || !signature || cacheRef.current?.fresh.size === 0) return;
     // Entrance styling is temporary. WebView may throttle/pause a CSS animation
     // while freshly generated nodes are still outside the first-paint viewport;
     // its backwards fill would otherwise leave `opacity: 0` indefinitely. Remove
     // the marker after the animation window so the natural visible style wins.
     const timer = window.setTimeout(() => setSettledSignature(signature), 700);
     return () => window.clearTimeout(timer);
-  }, [signature]);
-  return settledSignature === signature ? EMPTY_FRESH_IDS : cacheRef.current.fresh;
+  }, [signature, reduced]);
+  return reduced || settledSignature === signature ? EMPTY_FRESH_IDS : cacheRef.current.fresh;
 }
 
 /** Marks a DOM subtree as a screenshot/export surface so CSS motion freezes. */
@@ -172,26 +225,16 @@ export async function withMotionFrozen<T>(task: () => Promise<T>): Promise<T> {
   }
 }
 
-/** Circular theme reveal using the native View Transitions API when available. */
+/** The native root snapshot intercepts pointer hits. Apply the palette in one
+ * step and limit feedback to the theme control that initiated the change. */
 export function switchThemeWithReveal(
   apply: () => void,
   origin?: { x: number; y: number },
 ): void {
-  const doc = typeof document !== 'undefined' ? document as Document & {
-    startViewTransition?: (callback: () => void) => { ready: Promise<void> };
-  } : null;
-  if (!doc?.startViewTransition || prefersReducedMotion()) {
-    apply();
-    return;
+  apply();
+  if (!origin || prefersReducedMotion() || document.documentElement.hasAttribute('data-jj-capturing')) return;
+  const control = document.elementFromPoint(origin.x, origin.y)?.closest('button');
+  if (control && control === document.activeElement) {
+    control.animate?.({ opacity: [0.92, 1] }, { duration: motionDuration('base'), easing: getComputedStyle(control).getPropertyValue('--ease-jj-standard').trim() || 'linear' });
   }
-  const x = origin?.x ?? window.innerWidth / 2;
-  const y = origin?.y ?? window.innerHeight / 2;
-  const radius = Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y));
-  const transition = doc.startViewTransition(apply);
-  void transition.ready.then(() => {
-    document.documentElement.animate(
-      { clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${radius}px at ${x}px ${y}px)`] },
-      { duration: 420, easing: 'cubic-bezier(0.2, 0, 0, 1)', pseudoElement: '::view-transition-new(root)' },
-    );
-  }).catch(() => undefined);
 }

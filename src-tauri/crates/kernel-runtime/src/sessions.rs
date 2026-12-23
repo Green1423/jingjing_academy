@@ -585,11 +585,20 @@ impl AcademyRuntime {
     /// Cancels any running turn and frees in-memory conversation state for a deleted session.
     pub async fn clear_session_state(&self, notebook_id: &str, session_id: &str) {
         let key = session_turn_key(notebook_id, Some(session_id));
+        let _serial = self.save_gate.lock().await;
         self.cancel_turn(Some(&key)).await;
-        {
-            self.session_states.write().await.remove(&key);
+        self.retire_session_prefetch(&key, "session-cleared").await;
+        self.remove_stored_session_state(key).await;
+    }
+
+    /// Caller holds save_gate. Never cancel another classroom's shadow job.
+    pub(crate) async fn retire_session_prefetch(&self, key: &str, reason: &str) {
+        let mut owner = self.prefetch_cancel.write().await;
+        let matches = self.prefetch_slot.read().await.as_ref().is_some_and(|buf| buf.turn_key == key)
+            || self.prefetch_inflight.read().await.as_ref().is_some_and(|job| job.turn_key == key);
+        if matches {
+            self.retire_prefetch_locked(&mut owner, reason).await;
         }
-        self.remove_stored_session_state(&key);
     }
 
     /// Snapshot a mainline session's model context for a hidden Step follow-up fork.
@@ -603,38 +612,20 @@ impl AcademyRuntime {
     ) -> Result<(), String> {
         let parent_key = session_turn_key(notebook_id, Some(parent_session_id));
         let child_key = session_turn_key(notebook_id, Some(child_session_id));
-        let parent_state = {
-            let live = self.session_states.read().await.get(&parent_key).cloned();
-            match live {
-                Some(state) => state,
-                None => match self.load_stored_session_state(&parent_key) {
-                    Some(state) => state,
-                    None => {
-                        // Legacy/restored sessions may have no state file yet. Hydrate
-                        // from the mainline session's recent persisted messages.
-                        let doc_snapshot = self.document.read().await.clone();
-                        let fallback_mode = doc_snapshot
-                            .sessions
-                            .iter()
-                            .find(|session| session.id == parent_session_id)
-                            .map(|session| session.teaching_mode)
-                            .unwrap_or_default();
-                        self.load_or_hydrate_session_state(
-                            &parent_key,
-                            &doc_snapshot,
-                            Some(parent_session_id),
-                            fallback_mode,
-                        )
-                        .await
-                    }
-                },
+        let parent_state = match self.load_cached_or_stored_session_state(&parent_key).await {
+            Some(state) => state,
+            None => {
+                let doc = self.snapshot_turn_doc(notebook_id, None).await?;
+                let mode = doc.sessions.iter().find(|s| s.id == parent_session_id)
+                    .map(|s| s.teaching_mode).unwrap_or_default();
+                hydrated_conversation_state(&doc, Some(parent_session_id), mode)
             }
         };
         self.session_states
             .write()
             .await
-            .insert(child_key.clone(), parent_state.clone());
-        self.store_session_state(&child_key, &parent_state).await;
+            .insert(child_key.clone(), parent_state);
+        self.store_session_state(&child_key).await;
         Ok(())
     }
 
@@ -648,17 +639,9 @@ impl AcademyRuntime {
         origin_session_id: Option<&str>,
         fallback_teaching_mode: TeachingMode,
     ) -> SessionConversationState {
-        if let Some(existing) = self.session_states.read().await.get(turn_key).cloned() {
-            return existing;
-        }
-        if let Some(restored) = self.load_stored_session_state(turn_key) {
-            self.session_states
-                .write()
-                .await
-                .insert(turn_key.to_string(), restored.clone());
-            return restored;
-        }
-        hydrated_conversation_state(doc_snapshot, origin_session_id, fallback_teaching_mode)
+        self.load_cached_or_stored_session_state(turn_key).await.unwrap_or_else(|| {
+            hydrated_conversation_state(doc_snapshot, origin_session_id, fallback_teaching_mode)
+        })
     }
 
     /// Snapshots an isolated working `CanvasDocument` for `(origin_notebook_id, origin_session_id)`
@@ -667,28 +650,76 @@ impl AcademyRuntime {
         &self,
         origin_notebook_id: &str,
         origin_session_id: Option<&str>,
-    ) -> CanvasDocument {
-        let live = self.document.read().await.clone();
+    ) -> Result<CanvasDocument, String> {
+        let live = self.document.read().await;
         let mut doc = if live.id == origin_notebook_id {
-            live
+            let doc = live.clone();
+            drop(live);
+            doc
         } else {
-            self.vault
-                .load_notebook(origin_notebook_id)
-                .unwrap_or(live)
+            drop(live);
+            self.load_origin_snapshot(origin_notebook_id).await?
         };
         if let Some(sid) = origin_session_id {
-            if let Some(sess) = doc.sessions.iter().find(|s| s.id == sid).cloned() {
-                if let Some(stage) = &sess.stage_data {
-                    apply_stage_data(&mut doc, stage);
-                }
+            let session = doc.sessions.iter().find(|s| s.id == sid)
+                .ok_or_else(|| "原会话不存在，已停止本次回合".to_string())?;
+            if doc.active_session_id.as_deref() != Some(sid) {
+                let stage = session.stage_data.clone()
+                    .ok_or_else(|| "原会话缺少舞台快照，已停止本次回合".to_string())?;
+                apply_stage_data(&mut doc, &stage);
+                doc.active_session_id = Some(sid.to_owned());
             }
-            doc.active_session_id = Some(sid.to_string());
         }
-        doc
+        Ok(doc)
     }
 
-    /// Safely persists an isolated teaching turn's mutations back into the originating notebook
-    /// (both live `self.document` if still open AND vault disk storage even if user switched notebooks!).
+    // Serialize read/merge/save, including updates for a notebook no longer open.
+    async fn persist_origin_update(
+        &self,
+        id: &str,
+        apply: impl FnOnce(&mut CanvasDocument),
+    ) -> Result<(), String> {
+        let _serial = self.save_gate.lock().await;
+        let current = {
+            let live = self.document.read().await;
+            (live.id == id).then(|| live.clone())
+        };
+        let publish = current.is_some();
+        let mut next = match current {
+            Some(doc) => doc,
+            None => self.load_origin_snapshot(id).await?,
+        };
+        apply(&mut next);
+        let saved = self.persist_vault_snapshot(next).await?;
+        if publish {
+            let mut doc = self.document.write().await;
+            if doc.revision != saved.revision {
+                self.invalidate_prefetch_with_reason("revision-changed").await;
+            }
+            *doc = saved;
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn finish_unsaved_turn(
+        &self,
+        key: &str,
+        run_id: u64,
+        cancel: &CancellationToken,
+        tx: &tokio::sync::mpsc::Sender<crate::RuntimeEvent>,
+        message: String,
+    ) {
+        use crate::RuntimeEvent;
+        self.clear_turn_cancel(key, run_id).await;
+        if cancel.is_cancelled() {
+            return;
+        }
+        let _ = tx.send(RuntimeEvent::Error { message }).await;
+        let _ = tx.send(RuntimeEvent::TurnFinished {
+            step_committed: false, handover: false, lesson_completed: false,
+        }).await;
+    }
+
     /// Persists chat/tool records only, without applying any staged document edits.
     /// Used when a commit-required advancement turn ends without commit_step.
     pub(crate) async fn persist_turn_messages_only(
@@ -696,10 +727,10 @@ impl AcademyRuntime {
         origin_notebook_id: &str,
         origin_session_id: Option<&str>,
         persisted_msgs: &[SessionMessage],
-    ) {
-        let Some(session_id) = origin_session_id else { return };
+    ) -> Result<(), String> {
+        let Some(session_id) = origin_session_id else { return Ok(()) };
         if persisted_msgs.is_empty() {
-            return;
+            return Ok(());
         }
         let apply_to = |doc: &mut CanvasDocument| {
             if let Some(sess) = doc.sessions.iter_mut().find(|s| s.id == session_id) {
@@ -707,24 +738,11 @@ impl AcademyRuntime {
                 sess.updated_at = Utc::now();
             }
         };
-        let mut live = self.document.write().await;
-        if live.id == origin_notebook_id {
-            apply_to(&mut live);
-            let snapshot = live.clone();
-            drop(live);
-            self.persist_vault_background(snapshot.clone(), "turn-messages").await;
-        } else {
-            drop(live);
-            if let Ok(mut disk_doc) = self.vault.load_notebook(origin_notebook_id) {
-                apply_to(&mut disk_doc);
-                self.persist_vault_background(disk_doc.clone(), "turn-messages-disk").await;
-            }
-        }
+        self.persist_origin_update(origin_notebook_id, apply_to).await
     }
 
-    /// Safely persists an isolated teaching turn's mutations back into the originating notebook
-    /// (both live `self.document` if still open AND vault disk storage even if user switched notebooks!).
     /// Legacy callers without a baseline retain last-writer-wins behavior for notebook overview lists.
+    #[cfg(test)]
     pub(crate) async fn persist_turn_doc_update(
         &self,
         turn_doc: &CanvasDocument,
@@ -743,7 +761,7 @@ impl AcademyRuntime {
             updated_mode,
             persisted_msgs,
         )
-        .await;
+        .await.unwrap();
     }
 
     /// Persist an isolated turn using the snapshot it started from as a three-way
@@ -758,10 +776,25 @@ impl AcademyRuntime {
         launched_stage: Option<StageKind>,
         updated_mode: Option<TeachingMode>,
         persisted_msgs: &[SessionMessage],
-    ) {
+    ) -> Result<(), String> {
+        let apply_to = Self::turn_doc_update(
+            turn_doc, base_doc, origin_session_id, launched_stage, updated_mode, persisted_msgs,
+        );
+
+        self.persist_origin_update(origin_notebook_id, apply_to).await
+    }
+
+    pub(crate) fn turn_doc_update<'a>(
+        turn_doc: &'a CanvasDocument,
+        base_doc: Option<&'a CanvasDocument>,
+        origin_session_id: Option<&'a str>,
+        launched_stage: Option<StageKind>,
+        updated_mode: Option<TeachingMode>,
+        persisted_msgs: &'a [SessionMessage],
+    ) -> impl Fn(&mut CanvasDocument) + 'a {
         let stage_snap = extract_stage_data(turn_doc);
         let launched_exam = launched_stage == Some(StageKind::Exam);
-        let apply_to = |doc: &mut CanvasDocument| {
+        move |doc: &mut CanvasDocument| {
             // The AI works on an isolated turn snapshot. Cards created/edited by the
             // learner in the live canvas while the model (or a speculative prefetch)
             // was running are absent from that snapshot; AI tools cannot delete cards,
@@ -855,6 +888,10 @@ impl AcademyRuntime {
             // notebook yet (notebook_create_session autoOpen:false). Merge by id
             // instead of dropping them; never remove concurrent live additions.
             for added in &turn_doc.sessions {
+                // An old snapshot must not recreate a session deleted during this turn.
+                if base_doc.is_some_and(|base| base.sessions.iter().any(|s| s.id == added.id)) {
+                    continue;
+                }
                 if !doc.sessions.iter().any(|existing| existing.id == added.id) {
                     doc.sessions.push(added.clone());
                 }
@@ -890,20 +927,6 @@ impl AcademyRuntime {
             } else {
                 apply_stage_data(doc, &stage_with_live_cards);
             }
-        };
-
-        let mut live_guard = self.document.write().await;
-        if live_guard.id == origin_notebook_id {
-            apply_to(&mut live_guard);
-            let snapshot = live_guard.clone();
-            drop(live_guard);
-            self.persist_vault_background(snapshot.clone(), "turn-doc-update").await;
-        } else {
-            drop(live_guard);
-            if let Ok(mut disk_doc) = self.vault.load_notebook(origin_notebook_id) {
-                apply_to(&mut disk_doc);
-                self.persist_vault_background(disk_doc.clone(), "turn-doc-update-disk").await;
-            }
         }
     }
 
@@ -918,11 +941,15 @@ impl AcademyRuntime {
         concierge_session_id: Option<&str>,
         is_system: bool,
         persisted_msgs: &[SessionMessage],
-    ) {
+    ) -> Result<(), String> {
         let apply_to = |doc: &mut CanvasDocument| {
             doc.revision = doc.revision.max(turn_doc.revision);
             doc.merge_exam_papers(&turn_doc.exam_papers);
             for added in &turn_doc.sessions {
+                // An old snapshot must not recreate a session deleted during this turn.
+                if base_doc.is_some_and(|base| base.sessions.iter().any(|s| s.id == added.id)) {
+                    continue;
+                }
                 if !doc.sessions.iter().any(|existing| existing.id == added.id) {
                     doc.sessions.push(added.clone());
                 }
@@ -973,19 +1000,7 @@ impl AcademyRuntime {
             }
         };
 
-        let mut live_guard = self.document.write().await;
-        if live_guard.id == origin_notebook_id {
-            apply_to(&mut live_guard);
-            let snapshot = live_guard.clone();
-            drop(live_guard);
-            self.persist_vault_background(snapshot.clone(), "concierge-update").await;
-        } else {
-            drop(live_guard);
-            if let Ok(mut disk_doc) = self.vault.load_notebook(origin_notebook_id) {
-                apply_to(&mut disk_doc);
-                self.persist_vault_background(disk_doc.clone(), "concierge-update-disk").await;
-            }
-        }
+        self.persist_origin_update(origin_notebook_id, apply_to).await
     }
 }
 

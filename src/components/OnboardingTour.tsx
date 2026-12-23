@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import * as Dialog from '@radix-ui/react-dialog';
 import {
   ArrowLeft,
   ArrowRight,
@@ -133,21 +134,12 @@ export const OnboardingTour: React.FC = () => {
 
   useEffect(() => {
     if (!open) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        finish(false);
-      } else if (event.key === 'ArrowRight' && !isLast) {
-        event.preventDefault();
-        setIndex((value) => Math.min(TOUR_STEPS.length - 1, value + 1));
-      } else if (event.key === 'ArrowLeft') {
-        event.preventDefault();
-        setIndex((value) => Math.max(0, value - 1));
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [finish, isLast, open]);
+    const root = document.getElementById('root');
+    if (!root) return;
+    const wasInert = root.inert;
+    root.inert = true;
+    return () => { root.inert = wasInert; };
+  }, [open]);
 
   useEffect(() => {
     if (open) nextRef.current?.focus();
@@ -155,16 +147,35 @@ export const OnboardingTour: React.FC = () => {
 
   if (!open) return null;
 
-  return (
-    <div
+  const tour = (
+    <Dialog.Content
+      onOpenAutoFocus={(event) => {
+        event.preventDefault();
+        nextRef.current?.focus();
+      }}
+      onCloseAutoFocus={(event) => {
+        event.preventDefault();
+        // First launch has no trigger. The replay button leaves with Settings.
+        const buttons = document.querySelectorAll<HTMLButtonElement>('#root button:enabled');
+        const target = Array.from(buttons).find(button =>
+          !button.closest('[inert], [aria-hidden="true"]') && button.getClientRects().length > 0
+        );
+        target?.focus({ preventScroll: true });
+      }}
+      onKeyDown={(event) => {
+        if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+          event.preventDefault();
+          event.stopPropagation();
+          const delta = event.key === 'ArrowRight' ? 1 : -1;
+          setIndex(value => Math.max(0, Math.min(TOUR_STEPS.length - 1, value + delta)));
+        }
+      }}
       data-testid="onboarding-tour"
       data-onboarding-step={index}
-      role="dialog"
       aria-modal="true"
-      aria-labelledby="onboarding-title"
-      className="no-print fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-[var(--md-sys-color-scrim)]/70 p-3 md:p-6"
+      className="no-print fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-[var(--md-sys-color-scrim)]/70 p-2.5 md:p-3 lg:p-6"
     >
-      <section className="ui-motion-pop relative my-auto w-full max-w-[900px] overflow-hidden rounded-[28px] border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] shadow-2xl">
+      <section className="jj-modal-pop relative my-auto max-h-[calc(100dvh-1.5rem)] w-full max-w-[900px] overflow-y-auto overscroll-contain jj-dialog-surface">
         <button
           type="button"
           data-testid="onboarding-skip-icon"
@@ -176,12 +187,12 @@ export const OnboardingTour: React.FC = () => {
           <X className="h-4 w-4" aria-hidden="true" />
         </button>
 
-        <div className="grid md:grid-cols-[260px_minmax(0,1fr)]">
-          <div className="relative flex min-h-[220px] flex-col items-center justify-center overflow-hidden bg-[var(--md-sys-color-primary-container)] px-5 py-7 text-[var(--md-sys-color-on-primary-container)] md:min-h-[480px]">
+        <div className="grid md:grid-cols-[240px_minmax(0,1fr)] lg:grid-cols-[260px_minmax(0,1fr)]">
+          <div className="relative flex min-h-[160px] flex-col items-center justify-center overflow-hidden bg-[var(--md-sys-color-primary-container)] px-4 py-4 text-[var(--md-sys-color-on-primary-container)] md:min-h-[300px] lg:min-h-[480px] lg:px-5 lg:py-7">
             <div aria-hidden="true" className="pointer-events-none absolute -left-16 -top-16 h-48 w-48 rounded-full bg-[var(--md-sys-color-primary)]/10" />
             <div aria-hidden="true" className="pointer-events-none absolute -bottom-20 -right-12 h-52 w-52 rounded-full bg-[var(--md-sys-color-tertiary)]/15" />
             <div className="relative flex flex-col items-center text-center">
-              <div className="relative flex h-[148px] w-[148px] items-center justify-center rounded-[44px] border border-[var(--md-sys-color-primary)]/20 bg-[var(--md-sys-color-surface)]/75 shadow-xl md:h-[168px] md:w-[168px]">
+              <div className="relative flex h-[120px] w-[120px] sm:h-[148px] sm:w-[148px] items-center justify-center rounded-[44px] border border-[var(--md-sys-color-primary)]/20 bg-[var(--md-sys-color-surface)]/75 shadow-xl md:h-[168px] md:w-[168px]">
                 <span className="absolute -right-1 top-2 flex h-7 w-7 items-center justify-center rounded-full bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-on-tertiary-container)] shadow-sm" aria-hidden="true">
                   <Sparkles className="h-3.5 w-3.5" />
                 </span>
@@ -189,7 +200,7 @@ export const OnboardingTour: React.FC = () => {
                   data-testid="onboarding-whale"
                   src={`/sprites/${step.pose}.webp`}
                   alt="引导员鲸鱼娘"
-                  className="h-[118px] w-[118px] animate-companion-float object-contain drop-shadow-lg md:h-[134px] md:w-[134px]"
+                  className="h-[104px] w-[104px] sm:h-[118px] sm:w-[118px] animate-companion-float object-contain drop-shadow-lg md:h-[134px] md:w-[134px]"
                 />
               </div>
               <div className="mt-4 rounded-full bg-[var(--md-sys-color-surface)]/65 px-3 py-1 text-jj-10-5 font-medium">
@@ -198,7 +209,7 @@ export const OnboardingTour: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex min-w-0 flex-col p-5 pt-7 md:p-8">
+          <div className="flex min-w-0 flex-col p-4 pt-5 md:p-5 md:pt-6 lg:p-8">
             <div className="flex items-center gap-2 pr-8">
               <span className="rounded-full bg-[var(--md-sys-color-secondary-container)] px-2.5 py-1 text-jj-10 font-medium text-[var(--md-sys-color-on-secondary-container)]">
                 {step.eyebrow}
@@ -207,10 +218,10 @@ export const OnboardingTour: React.FC = () => {
                 {index + 1} / {TOUR_STEPS.length}
               </span>
             </div>
-            <h2 id="onboarding-title" className="mt-3 text-jj-21 font-semibold leading-snug tracking-tight text-[var(--md-sys-color-on-surface)] md:text-jj-24">
+            <Dialog.Title className="mt-3 text-jj-title-large font-normal text-[var(--md-sys-color-on-surface)]">
               {step.title}
-            </h2>
-            <p className="mt-3 text-jj-12-5 leading-relaxed text-[var(--md-sys-color-on-surface-variant)]">{step.body}</p>
+            </Dialog.Title>
+            <Dialog.Description className="mt-3 text-jj-12-5 leading-relaxed text-[var(--md-sys-color-on-surface-variant)]">{step.body}</Dialog.Description>
 
             <div className="mt-5 grid gap-2.5 sm:grid-cols-2">
               {step.highlights.map((item) => (
@@ -230,42 +241,46 @@ export const OnboardingTour: React.FC = () => {
               </p>
             )}
 
-            <div className="mt-6 flex flex-wrap items-center gap-2 border-t border-[var(--md-sys-color-outline-variant)]/70 pt-4">
-              <div className="flex items-center gap-1.5" role="tablist" aria-label="引导进度">
+            <div className="mt-4 md:mt-5 flex flex-wrap items-center gap-1 sm:gap-2 border-t border-[var(--md-sys-color-outline-variant)]/70 pt-3 md:pt-4">
+              <div className="flex items-center" role="group" aria-label="引导进度">
                 {TOUR_STEPS.map((item, dotIndex) => (
                   <button
                     key={item.eyebrow}
                     type="button"
-                    role="tab"
-                    aria-selected={dotIndex === index}
+                    aria-current={dotIndex === index ? 'step' : undefined}
                     aria-label={`第 ${dotIndex + 1} 步：${item.eyebrow}`}
                     data-testid={`onboarding-dot-${dotIndex}`}
                     onClick={() => setIndex(dotIndex)}
-                    className={`h-1.5 rounded-full transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--md-sys-color-primary)] ${
-                      dotIndex === index ? 'w-6 bg-[var(--md-sys-color-primary)]' : 'w-2 bg-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-outline)]'
-                    }`}
-                  />
+                    className="inline-flex h-8 w-6 items-center justify-center rounded-full"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={dotIndex === index
+                        ? 'h-1.5 w-6 rounded-full bg-[var(--md-sys-color-primary)]'
+                        : 'h-1.5 w-2 rounded-full bg-[var(--md-sys-color-outline)]'}
+                    />
+                  </button>
                 ))}
               </div>
               <span className="flex-1" />
               {!isLast && (
-                <button type="button" data-testid="onboarding-skip" onClick={() => finish(false)} className="rounded-full px-3 py-2 text-jj-11-5 font-medium text-[var(--md-sys-color-on-surface-variant)] transition-colors hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)]">
+                <button type="button" data-testid="onboarding-skip" onClick={() => finish(false)} className="jj-btn-md rounded-full px-2 sm:px-3 text-jj-11-5 font-medium text-[var(--md-sys-color-on-surface-variant)] transition-colors hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)]">
                   跳过引导
                 </button>
               )}
               {index > 0 && (
-                <button type="button" data-testid="onboarding-back" onClick={() => setIndex((value) => Math.max(0, value - 1))} className="inline-flex items-center gap-1 rounded-full border border-[var(--md-sys-color-outline-variant)] px-3 py-2 text-jj-11-5 font-medium text-[var(--md-sys-color-on-surface-variant)] transition-colors hover:bg-[var(--md-sys-color-surface-container-high)]">
+                <button type="button" data-testid="onboarding-back" onClick={() => setIndex((value) => Math.max(0, value - 1))} className="jj-btn-md inline-flex items-center gap-1 rounded-full border border-[var(--md-sys-color-outline-variant)] px-3 text-jj-11-5 font-medium text-[var(--md-sys-color-on-surface-variant)] transition-colors hover:bg-[var(--md-sys-color-surface-container-high)]">
                   <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
                   上一步
                 </button>
               )}
               {isLast ? (
-                <button ref={nextRef} type="button" data-testid="onboarding-finish" onClick={() => finish(true)} className="inline-flex items-center gap-1.5 rounded-full bg-[var(--md-sys-color-primary)] px-4 py-2 text-jj-11-5 font-semibold text-[var(--md-sys-color-on-primary)] shadow-sm transition-transform hover:scale-[1.02] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--md-sys-color-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--md-sys-color-surface-container-low)]">
+                <button ref={nextRef} type="button" data-testid="onboarding-finish" onClick={() => finish(true)} className="jj-btn-md inline-flex items-center gap-1.5 rounded-full bg-[var(--md-sys-color-primary)] px-4 text-jj-11-5 font-semibold text-[var(--md-sys-color-on-primary)] shadow-sm transition-transform hover:scale-[1.02] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--md-sys-color-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--md-sys-color-surface-container-low)]">
                   开始学习
                   <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
               ) : (
-                <button ref={nextRef} type="button" data-testid="onboarding-next" onClick={() => setIndex((value) => Math.min(TOUR_STEPS.length - 1, value + 1))} className="inline-flex items-center gap-1.5 rounded-full bg-[var(--md-sys-color-primary)] px-4 py-2 text-jj-11-5 font-semibold text-[var(--md-sys-color-on-primary)] shadow-sm transition-transform hover:scale-[1.02] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--md-sys-color-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--md-sys-color-surface-container-low)]">
+                <button ref={nextRef} type="button" data-testid="onboarding-next" onClick={() => setIndex((value) => Math.min(TOUR_STEPS.length - 1, value + 1))} className="jj-btn-md inline-flex items-center gap-1.5 rounded-full bg-[var(--md-sys-color-primary)] px-4 text-jj-11-5 font-semibold text-[var(--md-sys-color-on-primary)] shadow-sm transition-transform hover:scale-[1.02] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--md-sys-color-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--md-sys-color-surface-container-low)]">
                   下一步
                   <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
@@ -274,6 +289,12 @@ export const OnboardingTour: React.FC = () => {
           </div>
         </div>
       </section>
-    </div>
+    </Dialog.Content>
+  );
+
+  return (
+    <Dialog.Root open={open} onOpenChange={(next) => { if (!next) finish(false); }}>
+      <Dialog.Portal>{tour}</Dialog.Portal>
+    </Dialog.Root>
   );
 };

@@ -17,7 +17,7 @@ import type { CompanionFocusFlowNode, StudyFlowNode } from './types';
 export const COMPANION_FOCUS_NODE_ID = '__companion-focus__';
 
 export interface BuildCanvasNodesParams {
-  doc: CanvasDocument;
+  doc: Pick<CanvasDocument, 'cards' | 'steps' | 'pinTags' | 'paperTheme'>;
   selectedCardId: string | null;
   activeFocusCard: CanvasCard | null;
   searchMatches: Set<string>;

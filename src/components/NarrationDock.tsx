@@ -1,9 +1,10 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { RefreshCw, Sparkles, Square, Volume2 } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronDown, ChevronUp, RefreshCw, Sparkles, Square, Volume2 } from 'lucide-react';
 import { AskUserCard } from '@/components/AskUserCard';
 import { CommandApprovalCard } from '@/components/CommandApprovalCard';
 import { InlineMath } from '@/components/MathMarkdown';
 import { useAcademyStore } from '@/store/useAcademyStore';
+import { useViewportProfile } from '@/hooks/useViewportProfile';
 import {
   narrationBeatsFromFocus,
   narrationBeatsSource,
@@ -42,7 +43,10 @@ export const NarrationDock: React.FC<NarrationDockProps> = ({
   const prepareNarrationBeats = useAcademyStore((s) => s.prepareNarrationBeats);
   const showToast = useAcademyStore((s) => s.showToast);
   const setNarrationPageAnchor = useAcademyStore((s) => s.setNarrationPageAnchor);
+  const setNarrationResumeAnchor = useAcademyStore((s) => s.setNarrationResumeAnchor);
   const stopSpeaking = useAcademyStore((s) => s.stopSpeaking);
+  const { isCompact, isUltraShort } = useViewportProfile();
+  const [userCollapsed, setUserCollapsed] = useState<boolean | null>(null);
   const isTtsSpeaking = useAcademyStore((s) => s.isTtsSpeaking);
   const autoAdvanceStep = useAcademyStore((s) => s.autoAdvanceStep);
   const pendingApproval = useAcademyStore((s) => s.pendingApproval);
@@ -112,21 +116,33 @@ export const NarrationDock: React.FC<NarrationDockProps> = ({
       ),
     [readyPages, expectedSource, beats],
   );
-  const [pageIndex, setPageIndex] = useState(0);
+  const [pageIndex, setPageIndex] = useState(() => {
+    const anchor = useAcademyStore.getState().narrationResumeAnchor;
+    return anchor && anchor.source === expectedSource ? Math.max(0, anchor.pageIndex) : 0;
+  });
+  const prevExpectedSourceRef = useRef(expectedSource);
   const safePageIndex = Math.min(pageIndex, Math.max(0, pages.length - 1));
   const currentRich = pages[safePageIndex]?.text ?? '';
   const playbackMatches = ttsPlayback?.source === expectedSource;
-  const playingThisNarration = isTtsSpeaking && playbackMatches && ttsPlayback?.active;
+  const playingThisNarration = Boolean(isTtsSpeaking && playbackMatches && ttsPlayback?.active);
 
   useEffect(() => {
-    setPageIndex(0);
+    if (prevExpectedSourceRef.current === expectedSource) return;
+    prevExpectedSourceRef.current = expectedSource;
+    const anchor = useAcademyStore.getState().narrationResumeAnchor;
+    setPageIndex(anchor && anchor.source === expectedSource ? Math.max(0, anchor.pageIndex) : 0);
   }, [expectedSource]);
+
+  useEffect(() => {
+    if (!expectedSource || pages.length === 0) return;
+    setNarrationResumeAnchor(expectedSource, safePageIndex);
+  }, [expectedSource, safePageIndex, pages.length, setNarrationResumeAnchor]);
 
   // Eagerly convert every authoritative beat into the same read-script/pages
   // used by display and TTS, even when auto-read is off.
   useEffect(() => {
     if (!expectedSource || beats.length === 0) return;
-    void prepareNarrationBeats(beats);
+    void prepareNarrationBeats(beats).catch(() => undefined);
   }, [expectedSource, readConfigKey, prepareNarrationBeats]);
 
   useEffect(() => {
@@ -168,7 +184,7 @@ export const NarrationDock: React.FC<NarrationDockProps> = ({
   const regenerateReadScript = async () => {
     if (regenerating || !hasFormula) return;
     setRegenerating(true);
-    const wasSpeaking = useAcademyStore.getState().isTtsSpeaking;
+    const wasSpeaking = playingThisNarration;
     if (wasSpeaking) stopSpeaking();
     try {
       const next = await prepareNarrationBeats(beats, { regenerate: true });
@@ -188,6 +204,8 @@ export const NarrationDock: React.FC<NarrationDockProps> = ({
 
   const showExtensionTopics = extensionOpen && extensionSuggestions.length > 0 && Boolean(onSelectExtension);
   const showApprovalInBubble = Boolean(pendingApproval) && !pending;
+  const canCollapseBody = hasNarration && !isThinking && !pending && !showApprovalInBubble && !extensionOpen && isCompact;
+  const bodyCollapsed = canCollapseBody && (userCollapsed ?? (isUltraShort && !playingThisNarration));
   if (!pending && !showApprovalInBubble && !isThinking && !hasNarration && !showExtensionTopics) return null;
 
   // In the completed-Step continuation view only the exploration choices
@@ -200,7 +218,7 @@ export const NarrationDock: React.FC<NarrationDockProps> = ({
         data-extension-only="true"
         aria-live="polite"
         onClick={(event) => event.stopPropagation()}
-        className={`no-print ui-motion-pop w-full pointer-events-auto ${className}`}
+        className={`no-print jj-modal-pop w-full pointer-events-auto ${className}`}
       >
         <div
           data-testid="narration-extension-suggestions"
@@ -228,10 +246,10 @@ export const NarrationDock: React.FC<NarrationDockProps> = ({
   return (
     <div
       data-testid="narration-dock"
-      data-read-state={readState ? (readState.ready ? 'ready' : 'loading') : 'none'}
+      data-read-state={readState ? (readState.ready ? 'ready' : readState.failed ? 'failed' : 'loading') : 'none'}
       aria-live="polite"
       onClick={(event) => event.stopPropagation()}
-      className={`no-print ui-motion-pop w-full pointer-events-auto ${className}`}
+      className={`no-print jj-modal-pop w-full pointer-events-auto ${className}`}
     >
       {pending ? (
         <div
@@ -256,26 +274,41 @@ export const NarrationDock: React.FC<NarrationDockProps> = ({
         </div>
       ) : (
         <div
-          className={`flex w-full items-start gap-3 px-4 py-3 text-[var(--md-sys-color-on-surface)] md:px-5 md:py-4 ${
+          className={`flex w-full items-start gap-2 md:gap-3 px-3 py-2 md:px-5 md:py-3.5 text-[var(--md-sys-color-on-surface)] jj-narration-row ${
+            bodyCollapsed ? 'items-center py-1.5 md:py-1.5' : ''
+          } ${
             stepMode
               ? 'border-t border-[var(--md-sys-color-outline-variant)]/70'
               : ''
           }`}
         >
-          <span className="px-2 py-0.5 mt-0.5 rounded-full text-jj-10-5 font-medium bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] shrink-0">
-            {isThinking ? 'Thinking...' : readState && !readState.ready ? '正在准备语音…' : '小鲸鱼讲稿'}
+          <span className={`px-2 py-0.5 rounded-full text-jj-10-5 font-medium bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] shrink-0 ${bodyCollapsed ? '' : 'mt-0.5'}`}>
+            {isThinking ? '思考中…' : readState && !readState.ready ? (readState.failed ? '读稿生成失败' : '正在准备语音…') : '小鲸鱼讲稿'}
           </span>
           <div className="flex-1 min-w-0 text-jj-13 leading-relaxed">
-            {hasNarration ? (
-              <span key={safePageIndex} className="inline animate-jj-text-in">
-                <InlineMath text={currentRich} className="whitespace-pre-wrap break-words" />
-              </span>
+            {bodyCollapsed ? (
+              <button
+                type="button"
+                onClick={() => setUserCollapsed(false)}
+                className="block w-full truncate text-left text-jj-12 text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)]"
+                title="点击展开完整讲稿"
+              >
+                <InlineMath text={currentRich} className="truncate" />
+              </button>
             ) : (
-              <span className="text-[var(--md-sys-color-primary)]">
-                正在组织这段讲解...
-              </span>
+              <div className={isCompact ? 'jj-narration-body max-h-[24dvh] overflow-y-auto overscroll-contain pr-1' : ''}>
+                {hasNarration ? (
+                  <span key={safePageIndex} className="block animate-jj-text-in">
+                    <InlineMath text={currentRich} className="whitespace-pre-wrap break-words" />
+                  </span>
+                ) : (
+                  <span className="text-[var(--md-sys-color-primary)]">
+                    正在组织这段讲解...
+                  </span>
+                )}
+              </div>
             )}
-            {showExtensionTopics && (
+            {!bodyCollapsed && showExtensionTopics && (
               <div
                 data-testid="narration-extension-suggestions"
                 className="mt-2.5 flex flex-wrap items-center gap-1.5"
@@ -294,15 +327,16 @@ export const NarrationDock: React.FC<NarrationDockProps> = ({
                 ))}
               </div>
             )}
-            {pages.length > 1 && (
+            {!bodyCollapsed && pages.length > 1 && (
               <div className="mt-1.5 flex items-center justify-end gap-1.5 text-jj-10 text-[var(--md-sys-color-on-surface-variant)]">
                 <button
                   type="button"
                   data-testid="companion-page-prev"
                   aria-label="上一段讲解"
+                  title="上一段讲解"
                   disabled={safePageIndex === 0}
                   onClick={() => jumpToPage(safePageIndex - 1)}
-                  className="w-6 h-6 rounded-full border border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container-highest)] disabled:opacity-35 transition-colors"
+                  className="w-8 h-8 rounded-full border border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container-highest)] disabled:opacity-35 transition-colors"
                 >
                   ‹
                 </button>
@@ -313,9 +347,10 @@ export const NarrationDock: React.FC<NarrationDockProps> = ({
                   type="button"
                   data-testid="companion-page-next"
                   aria-label="下一段讲解"
+                  title="下一段讲解"
                   disabled={safePageIndex >= pages.length - 1}
                   onClick={() => jumpToPage(safePageIndex + 1)}
-                  className="w-6 h-6 rounded-full border border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container-highest)] disabled:opacity-35 transition-colors"
+                  className="w-8 h-8 rounded-full border border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container-highest)] disabled:opacity-35 transition-colors"
                 >
                   ›
                 </button>
@@ -324,33 +359,45 @@ export const NarrationDock: React.FC<NarrationDockProps> = ({
             )}
           </div>
           {hasNarration && (
-            <div className="flex items-center gap-1 shrink-0">
-              {hasFormula && !isThinking && (
+            <div className="jj-narration-actions flex items-center gap-0.5 md:gap-1 shrink-0">
+              {bodyCollapsed && pages.length > 1 && (
+                <span
+                  data-testid="companion-page-indicator"
+                  className="mr-0.5 text-jj-10 tabular-nums text-[var(--md-sys-color-on-surface-variant)]"
+                >
+                  {safePageIndex + 1}/{pages.length}
+                </span>
+              )}
+              {hasFormula && !isThinking && !bodyCollapsed && (
                 <button
                   type="button"
                   data-testid="narration-regenerate"
                   aria-label="重新生成口语读稿"
-                  aria-busy={regenerating || !readState?.ready}
-                  disabled={regenerating || !readState?.ready}
+                  aria-busy={regenerating || (Boolean(readState) && !readState?.ready && !readState?.failed)}
+                  disabled={regenerating || (Boolean(readState) && !readState?.ready && !readState?.failed)}
                   onClick={() => void regenerateReadScript()}
                   className="p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-primary)] hover:bg-[var(--md-sys-color-surface-container-highest)] disabled:cursor-wait disabled:opacity-55 transition-colors"
                   title={
                     regenerating
                       ? '正在重新生成含公式段落的口语读稿…'
-                      : '重新生成口语读稿（仅含公式段落调用AI，不扩写短句、不改展示讲稿）'
+                      : readState?.failed
+                        ? readState.error || '读稿生成失败，点击重试生成口语读稿'
+                        : '重新生成口语读稿（仅含公式段落调用AI，不扩写短句、不改展示讲稿）'
                   }
                 >
-                  <RefreshCw className={`w-4 h-4 ${regenerating || !readState?.ready ? 'animate-spin' : ''}`} />
+                  <RefreshCw className={`w-4 h-4 ${regenerating || (Boolean(readState) && !readState?.ready && !readState?.failed) ? 'animate-spin' : readState?.failed ? 'text-[var(--md-sys-color-error)]' : ''}`} />
                   <span className="sr-only">重新生成口语读稿</span>
                 </button>
               )}
               <button
                 type="button"
                 data-testid="narration-play"
-                aria-label="开始播放语音"
+                aria-label={playingThisNarration ? '正在播放语音' : '开始播放语音'}
+                aria-pressed={playingThisNarration}
+                disabled={playingThisNarration || regenerating}
                 onClick={() => void speakNarration(beats, safePageIndex)}
                 className="p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-primary)] hover:bg-[var(--md-sys-color-surface-container-highest)] transition-colors"
-                title="开始播放语音（独立于自动播放开关，不改变该设置）"
+                title={playingThisNarration ? '正在播放语音' : regenerating ? '正在重新生成读稿…' : '开始播放语音（独立于自动播放开关，不改变该设置）'}
               >
                 <Volume2 className={`w-4 h-4 ${playingThisNarration ? 'jj-live-pulse text-[var(--md-sys-color-primary)]' : ''}`} />
                 <span className="sr-only">开始播放语音</span>
@@ -366,6 +413,19 @@ export const NarrationDock: React.FC<NarrationDockProps> = ({
                 >
                   <Square className="w-3.5 h-3.5 fill-current" />
                   <span className="sr-only">停止播放语音</span>
+                </button>
+              )}
+              {canCollapseBody && (
+                <button
+                  type="button"
+                  data-testid="narration-collapse-toggle"
+                  aria-label={bodyCollapsed ? '展开讲稿正文' : '收起讲稿正文'}
+                  aria-expanded={!bodyCollapsed}
+                  onClick={() => setUserCollapsed(!bodyCollapsed)}
+                  title={bodyCollapsed ? '展开讲稿正文' : '收起讲稿以腾出舞台空间'}
+                  className="p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-primary)] hover:bg-[var(--md-sys-color-surface-container-highest)] transition-colors"
+                >
+                  {bodyCollapsed ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
                 </button>
               )}
             </div>

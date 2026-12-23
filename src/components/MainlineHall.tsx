@@ -100,7 +100,7 @@ export interface MainlineHallProps {
  */
 export const MainlineHall: React.FC<MainlineHallProps> = ({ chatPane }) => {
   const {
-    doc,
+    sessions, docId, examPapers,
     activeSessionId,
     runningTurns,
     isRunning,
@@ -112,7 +112,9 @@ export const MainlineHall: React.FC<MainlineHallProps> = ({ chatPane }) => {
     setMainlineHallOpen,
   } = useAcademyStore(
     useShallow((state) => ({
-      doc: state.doc,
+      sessions: state.doc.sessions,
+      docId: state.doc.id,
+      examPapers: state.doc.examPapers,
       activeSessionId: state.activeSessionId,
       runningTurns: state.runningTurns,
       isRunning: state.isRunning,
@@ -124,18 +126,18 @@ export const MainlineHall: React.FC<MainlineHallProps> = ({ chatPane }) => {
       setMainlineHallOpen: state.setMainlineHallOpen,
     })),
   );
-  const mainline = (doc.sessions ?? []).find((session) => session.id === activeSessionId) ?? null;
+  const mainline = (sessions ?? []).find((session) => session.id === activeSessionId) ?? null;
   // Hooks must run in the same order even when the hall has no mainline
   // session (e.g. switching notebooks); never place them after `return null`.
   const [resetConfirmId, setResetConfirmId] = useState<string | null>(null);
   const [resettingBranchId, setResettingBranchId] = useState<string | null>(null);
   const branches = useMemo(
-    () => branchesForMainline(doc, mainline?.id),
-    [doc, mainline?.id],
+    () => branchesForMainline({ sessions }, mainline?.id),
+    [sessions, mainline?.id],
   );
   const files = useMemo(
-    () => (mainline ? collectHallFiles(mainline, branches, doc.examPapers) : []),
-    [mainline, branches, doc.examPapers],
+    () => (mainline ? collectHallFiles(mainline, branches, examPapers) : []),
+    [mainline, branches, examPapers],
   );
   if (!mainline) return null;
 
@@ -143,7 +145,7 @@ export const MainlineHall: React.FC<MainlineHallProps> = ({ chatPane }) => {
   const runningBranchIds = new Set(
     branches
       .filter(
-        (branch) => Boolean(runningTurns[sessionTurnKey(doc.id, branch.id)]),
+        (branch) => Boolean(runningTurns[sessionTurnKey(docId, branch.id)]),
       )
       .map((branch) => branch.id),
   );
@@ -155,7 +157,7 @@ export const MainlineHall: React.FC<MainlineHallProps> = ({ chatPane }) => {
       await openSession(file.ownerSessionId, { preserveChrome: true });
     }
     const live = useAcademyStore.getState();
-    if (live.doc.id !== doc.id || live.activeSessionId !== file.ownerSessionId) return;
+    if (live.doc.id !== docId || live.activeSessionId !== file.ownerSessionId) return;
     if (file.kind === 'exam') {
       if (file.paperId) live.openExamBank(file.paperId);
       return;
@@ -171,7 +173,7 @@ export const MainlineHall: React.FC<MainlineHallProps> = ({ chatPane }) => {
   };
 
   const enterBranch = async (branchId: string) => {
-    const branch = (doc.sessions ?? []).find((session) => session.id === branchId);
+    const branch = (sessions ?? []).find((session) => session.id === branchId);
     if (branch && sessionBranchKind(branch) === 'teaching-task') {
       // Explicitly opening a delegated branch is the user's instruction to
       // begin its production. Merely seeing its card in the hall never starts it.
@@ -186,12 +188,12 @@ export const MainlineHall: React.FC<MainlineHallProps> = ({ chatPane }) => {
       data-testid="mainline-hall"
       className="h-full min-h-0 w-full flex-1 overflow-y-auto bg-[var(--md-sys-color-surface)] p-3 md:p-4 lg:overflow-hidden"
     >
-      <div className="mx-auto grid h-full min-h-[680px] w-full max-w-[1680px] grid-cols-1 gap-3 lg:min-h-0 lg:grid-cols-[minmax(0,1.38fr)_minmax(310px,0.92fr)] xl:gap-4">
+      <div className="mx-auto grid h-auto min-h-0 w-full max-w-[1680px] grid-cols-1 gap-3 lg:h-full lg:grid-cols-[minmax(0,1.38fr)_minmax(310px,0.92fr)] xl:gap-4">
         {/* Left: the actual mainline conversation and composer. */}
         <section
           data-testid="mainline-hall-chat"
           aria-label="主线对话"
-          className={`${PANEL} min-h-[460px]`}
+          className={`${PANEL} min-h-[min(420px,62dvh)] lg:min-h-0`}
         >
           <header className="flex shrink-0 items-center gap-3 border-b border-[var(--md-sys-color-outline-variant)]/70 px-4 py-3">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]">
@@ -222,7 +224,7 @@ export const MainlineHall: React.FC<MainlineHallProps> = ({ chatPane }) => {
         </section>
 
         {/* Right: all files above, all branches below. */}
-        <div className="grid min-h-0 grid-rows-[minmax(180px,0.92fr)_minmax(230px,1.08fr)] gap-3 xl:gap-4">
+        <div className="grid min-h-0 grid-cols-1 gap-3 lg:grid-rows-[minmax(180px,0.92fr)_minmax(230px,1.08fr)] xl:gap-4">
           <section
             data-testid="mainline-hall-files"
             aria-label="全部文件"
@@ -364,7 +366,7 @@ export const MainlineHall: React.FC<MainlineHallProps> = ({ chatPane }) => {
               {branches.map((branch) => {
                 const kind = sessionBranchKind(branch);
                 const isTeaching = kind === 'teaching-task';
-                const running = Boolean(runningTurns[sessionTurnKey(doc.id, branch.id)]);
+                const running = Boolean(runningTurns[sessionTurnKey(docId, branch.id)]);
                 const production = running
                   ? 'running'
                   : isTeaching

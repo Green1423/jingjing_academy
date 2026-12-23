@@ -313,14 +313,53 @@ pub(super) async fn commit_step(
         if !pending_ids.is_empty() {
             let doc = ctx.document.read().await;
             if doc.cards.len() >= 2 {
+                // Reject both completely isolated new cards AND disconnected clusters
+                // of new cards that are only linked to each other and never attached
+                // to the pre-existing canvas graph.
+                let card_ids: std::collections::HashSet<&str> =
+                    doc.cards.iter().map(|c| c.id.as_str()).collect();
+                let pre_existing: std::collections::HashSet<&str> = doc
+                    .cards
+                    .iter()
+                    .map(|c| c.id.as_str())
+                    .filter(|id| !pending_ids.iter().any(|p| p == id))
+                    .collect();
+                let mut attached: std::collections::HashSet<&str> = pre_existing.clone();
+                if !pre_existing.is_empty() {
+                    let mut changed = true;
+                    while changed {
+                        changed = false;
+                        for edge in &doc.edges {
+                            if !card_ids.contains(edge.source.as_str())
+                                || !card_ids.contains(edge.target.as_str())
+                            {
+                                continue;
+                            }
+                            if attached.contains(edge.source.as_str())
+                                && attached.insert(edge.target.as_str())
+                            {
+                                changed = true;
+                            }
+                            if attached.contains(edge.target.as_str())
+                                && attached.insert(edge.source.as_str())
+                            {
+                                changed = true;
+                            }
+                        }
+                    }
+                }
                 let isolated: Vec<String> = pending_ids
                     .iter()
-                    .filter(|id| doc.cards.iter().any(|c| &c.id == *id))
+                    .filter(|id| card_ids.contains(id.as_str()))
                     .filter(|id| {
-                        !doc.edges.iter().any(|edge| {
-                            (edge.source == **id && doc.cards.iter().any(|c| c.id == edge.target))
-                                || (edge.target == **id && doc.cards.iter().any(|c| c.id == edge.source))
-                        })
+                        if !pre_existing.is_empty() {
+                            !attached.contains(id.as_str())
+                        } else {
+                            !doc.edges.iter().any(|edge| {
+                                (edge.source == **id && card_ids.contains(edge.target.as_str()))
+                                    || (edge.target == **id && card_ids.contains(edge.source.as_str()))
+                            })
+                        }
                     })
                     .cloned()
                     .collect();
@@ -471,6 +510,8 @@ pub(super) async fn commit_step(
         .unwrap_or_else(|e| e.into_inner()) = None;
 
     let mut doc = ctx.document.write().await;
+    // A narration-only Step must also outrank every queued pre-turn save.
+    doc.revision = doc.revision.saturating_add(1);
     let step_index = (doc.steps.len() as u32) + 1;
     let snapshot = StepSnapshot {
         step_index,
@@ -1230,6 +1271,11 @@ pub(super) async fn handover_control(
     args: &Value,
     ctx: &StudyToolContext,
 ) -> Result<DispatchOutput, ToolError> {
+    if ctx.prefetch {
+        return Err(ToolError::ExecutionFailed(
+            "PREFETCH_BLOCKED: 预取草稿不能触发交权提问".into(),
+        ));
+    }
     let summary = req_str(args, "summary")?;
     let prompt = args
         .get("prompt")
@@ -1238,6 +1284,16 @@ pub(super) async fn handover_control(
         .filter(|s| !s.is_empty())
         .map(String::from)
         .unwrap_or_else(|| summary.clone());
+    validate_narration_bubble(&prompt)?;
+    if ctx
+        .step_commits_this_turn
+        .compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Err(ToolError::ExecutionFailed(
+            "ONE_STEP_PER_TURN: 本回合已提交过一个 Step/交权点；请结束本回合，把后续内容留到下一轮。".into(),
+        ));
+    }
     let title = args
         .get("title")
         .and_then(|v| v.as_str())
@@ -1257,6 +1313,7 @@ pub(super) async fn handover_control(
     focus.handover = true;
 
     let mut doc = ctx.document.write().await;
+    doc.revision += 1;
     let step_index = (doc.steps.len() as u32) + 1;
     let snapshot = StepSnapshot {
         step_index,
@@ -1272,6 +1329,11 @@ pub(super) async fn handover_control(
         mindmap: Some(doc.mindmap.clone()),
     };
     doc.steps.push(snapshot);
+    doc.sync_active_session_stage();
+    ctx.cards_inserted_this_step.store(0, Ordering::SeqCst);
+    ctx.nodes_inserted_this_step.store(0, Ordering::SeqCst);
+    *ctx.new_mindmap_node_this_step.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    ctx.new_canvas_cards_this_step.lock().unwrap_or_else(|e| e.into_inner()).clear();
     Ok(DispatchOutput {
         content: if questions.is_empty() {
             format!("已交权给用户：{prompt}")
@@ -1474,6 +1536,7 @@ mod narration_tests {
             "bubble": "先看定义本身：它把研究对象从具体计算里抽象出来，接下来还要用第二个例子说明它为什么成立。"
         })).await;
         assert!(!say1.is_error, "{}", say1.content);
+        let before_commit = ctx.document.read().await.revision;
         let first = call("commit_step", "tf-commit1", serde_json::json!({
             "summary": "先认识定义", "isFinal": true, "nextSuggestions": ["不必显示"]
         })).await;
@@ -1484,6 +1547,8 @@ mod narration_tests {
         {
             let doc = ctx.document.read().await;
             assert_eq!(doc.steps.len(), 1);
+            assert_eq!(doc.revision, before_commit + 1);
+            assert_eq!(doc.steps[0].canvas_rev, doc.revision);
             assert!(!doc.steps[0].is_final, "first teaching branch Step must stay continuing");
             assert!(doc.steps[0].next_suggestions.is_empty());
             assert_eq!(doc.steps[0].cards.len(), 1);

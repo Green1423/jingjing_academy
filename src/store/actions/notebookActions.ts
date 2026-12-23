@@ -1,9 +1,12 @@
+import { flushNoteDraft } from '@/utils/noteDraft';
 /** 笔记本与资料动作：Hub、创建向导、资料导入/删除、笔记本切换。（自 useAcademyStore.ts 原样拆分，动作体保持原逻辑） */
 import type { CanvasDocument, NotebookSource } from '@/types/models';
 import { buildTurnPayloadFromAttachments, readFileAsBase64 } from '@/utils/attachments';
+import { attachmentError, isLikelyTextAttachment, selectAttachments, validateAttachment } from '@/utils/attachmentPolicy';
 import * as api from '@/api/kernel';
 import {
   buildFallbackSampleDoc,
+  emptyNotebookDocument,
   normalizeDoc,
   syncWorkingStageIntoSession,
 } from '../documentHelpers';
@@ -42,6 +45,11 @@ export function resetTransientNotebookState(
     handoverQuestions: [],
     activeSwarm: null,
     narrationRead: null,
+    narrationResumeAnchor: null,
+    lastSpeechCompletion: null,
+    stepCandidate: null,
+    pendingStepPrefetch: null,
+    prefetchHold: false,
     ttsPlayback: null,
     lessonNarrationPending: false,
     autoCompleteSteps: false,
@@ -81,6 +89,7 @@ export const createNotebookActions = ({ set, get }: StoreActionContext): Pick<
   | 'deleteNotebook'
 > => ({
   openNotebookHub: () => {
+    flushNoteDraft();
     get().stopSpeaking();
     const before = get();
     const prevSid = before.activeSessionId;
@@ -135,6 +144,7 @@ export const createNotebookActions = ({ set, get }: StoreActionContext): Pick<
   },
 
   openNewNotebookWizard: () => {
+    flushNoteDraft();
     set({
       viewMode: 'new-notebook',
       activeSessionId: null,
@@ -151,10 +161,13 @@ export const createNotebookActions = ({ set, get }: StoreActionContext): Pick<
     startMode,
     sources,
     filePaths,
-    attachments,
+    attachments = [],
     requirement,
   }) => {
-    const resolvedAtt = buildTurnPayloadFromAttachments(requirement, attachments ?? []);
+    if (attachments.some(att => att.existingSourceId || !att.base64Data)) {
+      throw new Error('请重新选择本地文件');
+    }
+    const resolvedAtt = buildTurnPayloadFromAttachments(requirement, attachments);
     const clean =
       title.trim() ||
       (resolvedAtt.fileAttachments[0]?.name.replace(/\.[^.]+$/, '') ?? '') ||
@@ -171,101 +184,77 @@ export const createNotebookActions = ({ set, get }: StoreActionContext): Pick<
       addedAt: nowIso,
     }));
 
+    const origin = get().doc.id;
+    const stillCreating = () => get().viewMode === 'new-notebook' && get().doc.id === origin;
+    const native = api.isTauriRuntime();
+    get().stopSpeaking();
+    await api.flushDocumentSaves();
+    if (!stillCreating()) return;
+    const raw = native ? await api.createNotebook(clean) : {
+      ...emptyNotebookDocument(), id: `nb-${Date.now().toString(36)}`, title: clean,
+    };
     let createdDoc: CanvasDocument;
-    if (api.isTauriRuntime()) {
-      const raw = normalizeDoc(await api.createNotebook(clean));
-      let importedNative: NotebookSource[] = [];
-      if (filePaths && filePaths.length > 0) {
+    try {
+      const imported = filePaths?.length ? await api.importStudyFiles(raw.id, filePaths) : [];
+      if (imported.length !== (filePaths?.length ?? 0)) throw new Error('文件导入不完整');
+      const saved: NotebookSource[] = [];
+      for (const att of attachments) {
+        const original = att.originalFile;
         try {
-          importedNative = await api.importStudyFiles(raw.id, filePaths);
-        } catch (e) {
-          get().showToast(`部分文件导入失败：${String(e)}`);
-        }
-      }
-      const savedAttachmentSources: NotebookSource[] = [];
-      for (const att of attachments ?? []) {
-        if (att.base64Data) {
-          try {
-            const saved = await api.saveUploadedStudyMaterial(
-              raw.id,
-              att.name,
-              att.mediaType || null,
-              att.base64Data,
-            );
-            savedAttachmentSources.push(saved);
-          } catch (e) {
-            console.warn('Persist wizard attachment failed:', e);
+          // The model receives the scaled image. Keep original pixels and MIME in the library.
+          const image = att.kind === 'image' && original;
+          const source = await api.saveUploadedStudyMaterial(
+            raw.id, att.name, image ? image.type || null : att.mediaType || null,
+            image ? await readFileAsBase64(image) : att.base64Data!,
+          );
+          if (!native) {
+            source.sizeBytes = att.sizeBytes;
+            source.content = original && isLikelyTextAttachment(original.name, original.type)
+              ? await original.text() : att.textContent ?? '';
           }
+          saved.push(source);
+        } catch (cause) {
+          throw new Error(`保存「${att.name}」失败：${attachmentError(cause)}`);
         }
       }
+      // Rust increments revision per upload and once per native import batch.
+      // The final snapshot also contains pasted sources, so it must supersede those writes.
       createdDoc = normalizeDoc({
         ...raw,
-        sources: [...savedAttachmentSources, ...importedNative, ...nbSources],
+        revision: raw.revision + saved.length + Number(imported.length > 0) + Number(nbSources.length > 0),
+        sources: [...saved, ...imported, ...nbSources],
         sessions: [],
       });
-      await api.saveDocument(createdDoc);
-      const list = await api.listNotebooks();
-      set({ notebooks: list, doc: createdDoc });
-    } else {
-      const id = `nb-${Date.now().toString(36)}`;
-      const fallbackAttSources: NotebookSource[] = (attachments ?? []).map((att, idx) => ({
-        id: `src-att-${Date.now().toString(36)}-${idx}`,
-        title: att.name,
-        kind:
-          att.kind === 'image'
-            ? 'image'
-            : att.name.toLowerCase().endsWith('.pdf')
-              ? 'pdf'
-              : /\.(py|ts|tsx|js|rs|c|cpp|java)$/i.test(att.name)
-                ? 'code'
-                : 'note',
-        content: att.textContent ?? '',
-        filePath: null,
-        sizeBytes: att.sizeBytes ?? null,
-        mimeType: att.mediaType,
-        addedAt: nowIso,
-      }));
-      createdDoc = normalizeDoc({
-        ...buildFallbackSampleDoc(),
-        id,
-        title: clean,
-        cards: [],
-        edges: [],
-        pinTags: [],
-        inkStrokes: [],
-        steps: [],
-        branches: [],
-        topics: [],
-        focusLessons: [],
-        sources: [...fallbackAttSources, ...nbSources],
-        sessions: [],
-      });
-      set((s) => ({
-        notebooks: [{ id, title: clean, icon: 'book', updatedAt: nowIso }, ...s.notebooks],
-        doc: createdDoc,
-      }));
+      if (!stillCreating()) throw new Error('已离开新建页');
+      const save = api.saveDocument(createdDoc);
+      await api.flushDocumentSaves();
+      if (!(await save)) throw new Error('笔记本保存失败');
+    } catch (cause) {
+      if (native) {
+        try {
+          const result = await api.deleteNotebook(raw.id);
+          if (get().doc.id === origin && origin !== '__empty__' && result.nextDocument?.id !== origin) {
+            await api.loadNotebook(origin);
+          }
+        } catch (cleanup) {
+          throw new Error(`${attachmentError(cause)}。未能清理新笔记本或恢复原笔记本：${attachmentError(cleanup)}`);
+        }
+      }
+      throw cause;
     }
 
     const allSources = createdDoc.sources ?? [];
     const req = resolvedAtt.modelPrompt.trim();
+    const notebooks = [{ id: raw.id, title: clean, icon: 'book', updatedAt: nowIso }, ...get().notebooks];
+    if (!stillCreating()) {
+      set({ notebooks });
+      return;
+    }
     rememberLastNotebookId(createdDoc.id);
-
-    // Always land on the new notebook's Hub; its initialization session IS the System Study Concierge!
     set({
-      viewMode: 'hub',
-      activeSessionId: null,
-      chatItems: [],
-      stepMode: false,
-      marqueeMode: false,
-      chatDrawerOpen: false,
-      focusPose: 'idle',
-      focusBubble: null,
-      lessonCompleted: false,
-      lessonNextSuggestions: [],
-      doc: {
-        ...createdDoc,
-        activeConciergeSessionId: null,
-      },
+      ...resetTransientNotebookState('hub'),
+      notebooks, chatItems: [], composerDraft: '', activeTab: 'canvas',
+      doc: { ...createdDoc, activeConciergeSessionId: null },
     });
 
     if (req || resolvedAtt.images.length > 0 || (startMode === 'materials' && allSources.length > 0)) {
@@ -278,14 +267,14 @@ export const createNotebookActions = ({ set, get }: StoreActionContext): Pick<
       const initPrompt = req
         ? `${sourceBlock}【新建笔记本初始化】笔记本：《${clean}》\n用户目标与要求：${req}\n\n请立即调用 \`notebook_update_overview\` 初始化本笔记本首页的「学习进度模块」与「重点课程」，完成后简洁汇报初始化结果。除非用户明确要求，不要自动新增定时学习任务，优先复用/更新已有任务。`
         : `${sourceBlock}【新建笔记本初始化】笔记本：《${clean}》\n用户刚导入了以上学习资料或图片，请先识别读取并立即调用 \`notebook_update_overview\` 初始化本笔记本首页的「学习进度模块」与「重点课程」，完成后简洁汇报初始化结果。`;
-      await get().triggerSystemConciergeSync(initPrompt, {
+      void get().triggerSystemConciergeSync(initPrompt, {
         openInHub: true,
         userDisplayText: resolvedAtt.displayText
           ? `【初始化笔记本】${resolvedAtt.displayText}`
           : `【初始化笔记本】根据已导入的 ${allSources.length} 份资料规划首页内容`,
         toastOnDone: '系统学习管家已完成首页内容初始化 ✓',
         images: resolvedAtt.images.length > 0 ? resolvedAtt.images : undefined,
-      });
+      }).catch(cause => get().showToast(`笔记本已创建，首页初始化失败：${attachmentError(cause)}`));
     } else {
       get().showToast(`已创建笔记本「${clean}」，在下方输入目标即可由学习管家为你规划`);
     }
@@ -318,32 +307,36 @@ export const createNotebookActions = ({ set, get }: StoreActionContext): Pick<
     const nbId = targetNotebookId ?? get().doc.id;
     if (!files || files.length === 0) return [];
     const imported: NotebookSource[] = [];
-    for (const file of files) {
+    const { accepted, notice } = selectAttachments(files);
+    const messages = notice ? [notice] : [];
+    for (const file of accepted) {
       try {
+        validateAttachment(file);
         const b64 = await readFileAsBase64(file);
         const saved = await api.saveUploadedStudyMaterial(
-          nbId,
-          file.name || `study-${Date.now().toString(36)}`,
-          file.type || null,
-          b64,
+          nbId, file.name || `study-${Date.now().toString(36)}`, file.type || null, b64,
         );
+        if (!api.isTauriRuntime()) {
+          saved.sizeBytes = file.size;
+          if (isLikelyTextAttachment(file.name, file.type)) saved.content = await file.text();
+          if (saved.kind === 'image') saved.content = `data:${file.type};base64,${b64}`;
+        }
         imported.push(saved);
       } catch (e) {
-        get().showToast(`上传「${file.name}」失败：${String(e)}`);
+        messages.push(`「${file.name}」：${attachmentError(e)}`);
       }
     }
     if (imported.length > 0 && nbId === get().doc.id) {
       set((s) => ({
         doc: {
           ...s.doc,
-          revision: s.doc.revision + 1,
+          revision: s.doc.revision + imported.length,
           sources: [...imported, ...(s.doc.sources ?? [])],
         },
       }));
+      messages.unshift(`已上传 ${imported.length} 个学习资料文件`);
     }
-    if (imported.length > 0) {
-      get().showToast(`已上传 ${imported.length} 个学习资料文件（点击可应用内打开）`);
-    }
+    if (messages.length) get().showToast(messages.join('。'));
     return imported;
   },
 
@@ -379,6 +372,7 @@ export const createNotebookActions = ({ set, get }: StoreActionContext): Pick<
   },
 
   selectNotebook: async (id) => {
+    flushNoteDraft();
     try {
       get().stopSpeaking();
       await api.flushDocumentSaves();
@@ -389,15 +383,14 @@ export const createNotebookActions = ({ set, get }: StoreActionContext): Pick<
           prevSid,
           captureSessionViewState(get()),
         );
-        void api.saveDocument(flushed);
+        if (!(await api.saveDocument(flushed))) {
+          throw new Error('旧笔记本保存失败，已取消切换');
+        }
       }
       if (api.isTauriRuntime()) {
-    const rawLoaded = await api.loadNotebook(id);
-    const loaded = normalizeDoc(rawLoaded);
-    // One-time migration for beta.10/11 branches that were marked complete on
-    // their first Step: persist the reopened state so the real Next turn (and
-    // the backend snapshot) sees the same continuing Step as the UI.
-    if (hasEarlyFinalTeachingBranchSteps(rawLoaded)) void api.saveDocument(loaded);
+        const rawLoaded = await api.loadNotebook(id);
+        const loaded = normalizeDoc(rawLoaded);
+        if (hasEarlyFinalTeachingBranchSteps(rawLoaded)) void api.saveDocument(loaded);
         rememberLastNotebookId(loaded.id);
         set({
           ...resetTransientNotebookState('hub'),
@@ -420,6 +413,7 @@ export const createNotebookActions = ({ set, get }: StoreActionContext): Pick<
   },
 
   createNewNotebook: async (title) => {
+    flushNoteDraft();
     const clean = title.trim();
     if (!clean) return;
     get().stopSpeaking();
@@ -467,6 +461,7 @@ export const createNotebookActions = ({ set, get }: StoreActionContext): Pick<
   },
 
   deleteNotebook: async (notebookId) => {
+    flushNoteDraft();
     const targetMeta = get().notebooks.find((n) => n.id === notebookId);
     const title = targetMeta?.title ?? notebookId;
     const isDeletingCurrent = get().doc.id === notebookId;
@@ -477,7 +472,7 @@ export const createNotebookActions = ({ set, get }: StoreActionContext): Pick<
       }
       if (api.isTauriRuntime()) {
         const res = await api.deleteNotebook(notebookId);
-        if (isDeletingCurrent) {
+        if (get().doc.id === notebookId) {
           if (res.nextDocument) {
             const loaded = normalizeDoc(res.nextDocument);
             rememberLastNotebookId(loaded.id);
@@ -490,6 +485,8 @@ export const createNotebookActions = ({ set, get }: StoreActionContext): Pick<
             forgetLastNotebookId();
             set({
               ...resetTransientNotebookState('new-notebook'),
+              doc: emptyNotebookDocument(),
+              composerDraft: '',
               notebooks: res.notebooks,
             });
           }
@@ -505,6 +502,9 @@ export const createNotebookActions = ({ set, get }: StoreActionContext): Pick<
         set({
           ...(isDeletingCurrent
             ? resetTransientNotebookState(remaining.length === 0 ? 'new-notebook' : 'hub')
+            : {}),
+          ...(isDeletingCurrent && remaining.length === 0
+            ? { doc: emptyNotebookDocument(), composerDraft: '' }
             : {}),
           notebooks: remaining,
         });

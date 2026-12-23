@@ -1,492 +1,227 @@
-import React, { useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import {
-  BookMarked,
-  Check,
-  FileText,
-  FileUp,
-  FolderOpen,
-  Loader2,
-  MessageSquarePlus,
-  Plus,
-  Sparkles,
-  X,
-  AlertTriangle,
-  RefreshCw,
-} from 'lucide-react';
+import { BookMarked, Check, FileText, FileUp, Loader2, MessageSquarePlus, Plus, X } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
-import { UnifiedComposer } from '@/components/UnifiedComposer';
-import { InlineMath } from '@/components/MathMarkdown';
-import type { ComposerAttachment } from '@/types/models';
-import { processFileToComposerAttachment } from '@/utils/attachments';
-import { FileDropOverlay } from '@/components/FileDropOverlay';
-import { useFileDropTarget } from '@/components/useFileDropTarget';
+import { MAX_ATTACHMENTS, MAX_ATTACHMENT_MIB, attachmentError } from '@/utils/attachmentPolicy';
+import { AttachmentList, useAttachmentDraft } from './AttachmentDraft';
+import { ComposerWithDraft } from './UnifiedComposer';
+import { FileDropOverlay } from './FileDropOverlay';
+import { useFileDropTarget } from './useFileDropTarget';
 
 interface DraftSource {
-  id: string;
   title: string;
-  kind: 'note' | 'url' | 'pdf';
+  kind: 'note' | 'url';
   content: string;
 }
-interface FailedAttachment {
-  id: string;
-  name: string;
-  reason: string;
-  file: File;
-}
 
-/**
- * Dedicated New Notebook Onboarding Page:
- * 1. Asks user whether to start from existing materials ("从已有资料开始") or an empty conversation ("从空对话开始").
- * 2. Provides a standard AI composer below for the user to state requirements/goals for this new notebook.
- */
-export const NewNotebookView: React.FC = () => {
-  const { createNotebookFromWizard, openNotebookHub, notebooks } = useAcademyStore(
-    useShallow((s) => ({ createNotebookFromWizard: s.createNotebookFromWizard, openNotebookHub: s.openNotebookHub, notebooks: s.notebooks })),
+const field = 'block w-full rounded-2xl border border-[var(--md-sys-color-outline)] bg-[var(--md-sys-color-surface-container-low)] px-3 py-2.5 text-sm font-normal text-[var(--md-sys-color-on-surface)] placeholder:text-[var(--md-sys-color-on-surface-variant)] focus:border-[var(--md-sys-color-primary)]';
+const modeButton = 'jj-state-layer flex min-h-12 min-w-0 items-center justify-center gap-1.5 rounded-2xl border border-[var(--md-sys-color-outline-variant)] px-2 py-2 text-xs font-medium sm:text-sm aria-pressed:border-[var(--md-sys-color-primary)] aria-pressed:bg-[var(--md-sys-color-primary-container)] aria-pressed:text-[var(--md-sys-color-on-primary-container)]';
+const quietButton = 'jj-btn-lg inline-flex items-center justify-center gap-1.5 rounded-full px-2 text-xs font-medium text-[var(--md-sys-color-primary)] hover:bg-[var(--md-sys-color-surface-container-high)] disabled:opacity-40';
+
+export function NewNotebookView() {
+  const { createNotebookFromWizard, openNotebookHub, canReturn } = useAcademyStore(
+    useShallow(s => ({
+      createNotebookFromWizard: s.createNotebookFromWizard,
+      openNotebookHub: s.openNotebookHub,
+      canReturn: s.notebooks.length > 0,
+    })),
   );
-
   const [startMode, setStartMode] = useState<'materials' | 'empty'>('empty');
   const [notebookName, setNotebookName] = useState('');
   const [requirement, setRequirement] = useState('');
   const [sources, setSources] = useState<DraftSource[]>([]);
-  const [pickedAttachments, setPickedAttachments] = useState<ComposerAttachment[]>([]);
   const [showPasteBox, setShowPasteBox] = useState(false);
-
-  // Inline quick source inputs when "从已有资料开始" is chosen
   const [srcTitle, setSrcTitle] = useState('');
   const [srcContent, setSrcContent] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [processingFiles, setProcessingFiles] = useState(0);
-  const [failedAttachments, setFailedAttachments] = useState<FailedAttachment[]>([]);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-
-  // 用户已提供的有效输入：名称、资料（含尚未点「加入资料列表」的粘贴框内容）或学习要求。
-  // 只要其中任意一项存在，就允许空着要求框创建；全部为空时禁用主按钮并说明原因。
-  const hasWizardContent =
-    notebookName.trim().length > 0 ||
-    requirement.trim().length > 0 ||
-    (startMode === 'materials' &&
-      (pickedAttachments.length > 0 || sources.length > 0 || srcContent.trim().length > 0));
-
-  const handlePickNativeFiles = () => {
-    fileInputRef.current?.click();
-  };
-
-  const handleAddInlineSource = () => {
-    const cleanTitle = srcTitle.trim() || `参考资料 ${sources.length + 1}`;
-    const cleanContent = srcContent.trim();
-    if (!cleanContent) return;
-    setSources((prev) => [
-      ...prev,
-      {
-        id: `dsrc-${Date.now().toString(36)}`,
-        title: cleanTitle,
-        kind: /^https?:\/\//i.test(cleanContent) ? 'url' : 'note',
-        content: cleanContent,
-      },
-    ]);
-    setSrcTitle('');
-    setSrcContent('');
-  };
-
-  const addNativeFiles = async (files: File[]) => {
-    if (files.length === 0) return;
+  const [error, setError] = useState('');
+  const [composerKey, setComposerKey] = useState(0);
+  const submitLock = useRef(false);
+  const draft = useAttachmentDraft(() => {
     setStartMode('materials');
-    setProcessingFiles((count) => count + files.length);
-    const addedAttachments: ComposerAttachment[] = [];
-    const failures: FailedAttachment[] = [];
-    try {
-      for (const file of files) {
-        const failureId = `f-${file.name}-${file.size}-${file.lastModified}`;
-        try {
-          const att = await processFileToComposerAttachment(file, false);
-          addedAttachments.push(att);
-          setFailedAttachments((prev) => prev.filter((item) => item.id !== failureId));
-        } catch (error) {
-          failures.push({
-            id: failureId,
-            name: file.name,
-            reason: error instanceof Error ? error.message : String(error),
-            file,
-          });
-        }
-      }
-      // Batch per-drop state updates instead of re-rendering once per file.
-      if (addedAttachments.length > 0) {
-        setPickedAttachments((prev) => [...prev, ...addedAttachments]);
-      }
-      if (failures.length > 0) {
-        setFailedAttachments((prev) => [
-          ...prev.filter((item) => !failures.some((failure) => failure.id === item.id)),
-          ...failures,
-        ]);
-      }
-    } finally {
-      setProcessingFiles((count) => Math.max(0, count - files.length));
-    }
-  };
-
-  const handleFilePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (files && files.length > 0) await addNativeFiles(Array.from(files));
-    e.target.value = '';
-  };
-
+    setError('');
+  });
   const { dragActive, dropProps } = useFileDropTarget({
-    disabled: submitting || processingFiles > 0,
-    onFiles: addNativeFiles,
+    disabled: submitting,
+    onFiles: draft.ingestFiles,
   });
 
-  const handleSubmit = async (attachments: ComposerAttachment[] = []) => {
-    if (submitting || processingFiles > 0) return;
-    const allAttachments =
-      startMode === 'materials' ? [...pickedAttachments, ...attachments] : attachments;
-    if (!hasWizardContent && allAttachments.length === 0) return;
-    const finalSources = [...sources];
-    if (startMode === 'materials' && srcContent.trim()) {
-      finalSources.push({
-        id: `dsrc-${Date.now().toString(36)}`,
-        title: srcTitle.trim() || '学习资料',
-        kind: /^https?:\/\//i.test(srcContent.trim()) ? 'url' : 'note',
-        content: srcContent.trim(),
-      });
-    }
+  const materials = startMode === 'materials';
+  const content = srcContent.trim();
+  const pending: DraftSource | null = content ? {
+    title: srcTitle.trim() || `参考资料 ${sources.length + 1}`,
+    kind: /^https?:\/\//i.test(content) ? 'url' : 'note',
+    content,
+  } : null;
+  const hasMaterials = draft.attachments.length > 0 || sources.length > 0 || !!pending;
+  const canCreate = !draft.processing && !draft.failed && (!materials || hasMaterials);
+  const empty = !materials && !requirement.trim();
+  const dirty = !!(notebookName || requirement || materials || error);
 
-    const reqText = requirement.trim();
-    const firstAttachmentName = allAttachments[0]?.name.replace(/\.[^.]+$/, '');
-    const inferredTitle =
-      notebookName.trim() ||
-      (reqText
-        ? reqText.slice(0, 16)
-        : finalSources[0]?.title.replace(/\.[^.]+$/, '') ||
-          firstAttachmentName ||
-          '新学习笔记本');
+  function clearMaterials() {
+    setStartMode('empty');
+    draft.clear();
+    setSources([]);
+    setShowPasteBox(false);
+    setSrcTitle('');
+    setSrcContent('');
+    setError('');
+  }
 
+  function addSource() {
+    if (!pending) return;
+    setSources(items => [...items, pending]);
+    setSrcTitle('');
+    setSrcContent('');
+  }
+
+  async function handleSubmit() {
+    if (submitLock.current || !canCreate) return;
+    submitLock.current = true;
     setSubmitting(true);
+    setError('');
+    const finalSources = pending ? [...sources, pending] : sources;
+    const goal = requirement.trim();
+    const title = notebookName.trim() || Array.from(goal).slice(0, 16).join('') ||
+      draft.attachments[0]?.name.replace(/\.[^.]+$/, '') || finalSources[0]?.title || '新学习笔记本';
     try {
       await createNotebookFromWizard({
-        title: inferredTitle,
-        startMode,
-        sources: startMode === 'materials' ? finalSources : [],
-        filePaths: [],
-        attachments: allAttachments,
-        requirement: reqText,
+        title, startMode, sources: finalSources, requirement: goal,
+        attachments: draft.files.map(({ attachment, file }) => ({ ...attachment!, originalFile: file })),
       });
+    } catch (cause) {
+      setError(`创建失败，已保留填写内容。\n${attachmentError(cause)}`);
     } finally {
+      submitLock.current = false;
       setSubmitting(false);
     }
-  };
+  }
 
   return (
-    <div
-      className="w-full h-full flex flex-col overflow-hidden bg-[var(--md-sys-color-surface)] relative"
-      data-testid="new-notebook-view"
-      {...dropProps}
+    <div className="relative h-full w-full min-w-0 bg-[var(--md-sys-color-surface)]"
+      data-testid="new-notebook-view" {...dropProps}
+      onChangeCapture={() => { if (error) setError(''); }}
+      onPaste={event => {
+        if (!event.clipboardData.files.length) return;
+        event.preventDefault();
+        if (!submitting) draft.ingestFiles(event.clipboardData.files);
+      }}
     >
-      <div className="flex-1 overflow-y-auto px-4 py-6 md:px-8 md:py-10">
-        <div className="max-w-2xl mx-auto space-y-6">
-          {/* Header */}
-          <div className="flex items-start justify-between gap-3">
-            <div className="space-y-2">
-              <div className="w-11 h-12 rounded-xl bg-gradient-to-br from-jj-violet to-jj-plum-deep border border-white/15 shadow-md flex items-center justify-center relative overflow-hidden">
-                <div className="absolute left-0 inset-y-0 w-1.5 bg-[var(--md-sys-color-scrim)]/25" />
-                <BookMarked className="w-5 h-5 text-[var(--md-sys-color-inverse-on-surface)]/95" />
+      <div className="jj-new-nb-scroll h-full overflow-y-auto px-4 py-5 md:px-8 md:py-10">
+        <div className="jj-new-nb-layout mx-auto grid max-w-2xl items-start gap-4 md:gap-5">
+          <div className="jj-new-nb-column min-w-0 space-y-4">
+            <div className="flex items-center gap-2">
+              <div className="jj-new-nb-icon grid size-10 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-jj-violet to-jj-plum-deep text-[var(--md-sys-color-on-dark)]">
+                <BookMarked className="size-5" />
               </div>
-              <h1 className="text-2xl md:text-3xl font-semibold tracking-tight">新建笔记本</h1>
-              <p className="text-xs md:text-jj-13-5 text-[var(--md-sys-color-on-surface-variant)]">
-                选择起点方式并填写名称、资料或学习目标；也可以直接创建，稍后再告诉「系统学习管家」你的学习方向
-              </p>
+              <h1 className="jj-new-nb-title flex-1 text-xl font-semibold tracking-tight md:text-2xl">新建笔记本</h1>
+              {dirty && (
+                <button type="button" disabled={submitting} className={quietButton} onClick={() => {
+                  clearMaterials();
+                  setNotebookName('');
+                  setRequirement('');
+                  setComposerKey(key => key + 1);
+                }}>清空</button>
+              )}
+              {canReturn && (
+                <button type="button" disabled={submitting} className={quietButton} onClick={openNotebookHub} aria-label="返回">
+                  <X className="size-5" />
+                </button>
+              )}
             </div>
-            {notebooks.length > 0 && (
-              <button
-                type="button"
-                onClick={openNotebookHub}
-                className="p-2 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]"
-                title="返回"
-                aria-label="返回"
-              >
-                <X className="w-4 h-4" />
+            <label className="grid gap-1.5 text-xs font-medium text-[var(--md-sys-color-on-surface-variant)]">
+              <span>笔记本名称（可选）</span>
+              <input type="text" value={notebookName} disabled={submitting}
+                onChange={e => setNotebookName(e.target.value)}
+                placeholder={empty ? '新学习笔记本' : '留空时按学习目标或资料命名'} className={field} />
+            </label>
+            <div role="group" aria-label="新建笔记本的起始方式" className="jj-start-options grid grid-cols-2 gap-2">
+              <button type="button" className={modeButton} disabled={submitting}
+                aria-pressed={startMode === 'empty'} onClick={clearMaterials}>
+                {!materials ? <Check className="size-4 shrink-0" /> : <MessageSquarePlus className="size-4 shrink-0" />}
+                从空对话开始
               </button>
+              <button type="button" className={modeButton} disabled={submitting}
+                aria-pressed={startMode === 'materials'} onClick={() => setStartMode('materials')}>
+                {materials ? <Check className="size-4 shrink-0" /> : <FileUp className="size-4 shrink-0" />}
+                从已有资料开始
+              </button>
+            </div>
+            {materials && (
+              <section aria-label="原始资料" className="space-y-2 rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] p-3">
+                <div className="flex flex-wrap items-center justify-between gap-1">
+                  <button type="button" disabled={submitting} onClick={() => draft.fileInputRef.current?.click()}
+                    className="jj-btn-lg inline-flex items-center gap-2 rounded-full bg-[var(--md-sys-color-secondary-container)] px-4 text-sm font-medium text-[var(--md-sys-color-on-secondary-container)]">
+                    <FileUp className="size-4" />选择文件
+                  </button>
+                  <button type="button" className={quietButton} disabled={submitting}
+                    aria-expanded={showPasteBox} onClick={() => {
+                      if (showPasteBox) addSource();
+                      setShowPasteBox(!showPasteBox);
+                    }}>
+                    <FileText className="size-4" />{showPasteBox ? '收起' : '粘贴文本或网址'}
+                  </button>
+                </div>
+                <p className="text-xs leading-relaxed text-[var(--md-sys-color-on-surface-variant)]">
+                  可多选、拖入或粘贴 · 最多 {MAX_ATTACHMENTS} 个 · 每个 {MAX_ATTACHMENT_MIB} MiB
+                </p>
+              </section>
             )}
           </div>
 
-          {/* Optional Notebook Title */}
-          <input
-            type="text"
-            value={notebookName}
-            onChange={(e) => setNotebookName(e.target.value)}
-            placeholder="笔记本名称（可选，留空将按你的要求自动命名）"
-            className="w-full px-4 py-2.5 rounded-2xl text-sm bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] focus:border-[var(--md-sys-color-primary)] outline-none transition-colors"
-          />
-
-          {/* Step 1: Choose starting mode */}
-          <div className="space-y-2.5">
-            <div className="text-xs font-medium text-[var(--md-sys-color-on-surface-variant)]">
-              你想如何开始这个新笔记本？
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <button
-                type="button"
-                onClick={() => setStartMode('materials')}
-                className={`relative text-left p-4 rounded-2xl border transition space-y-2 ${
-                  startMode === 'materials'
-                    ? 'bg-[var(--md-sys-color-primary-container)]/35 border-[var(--md-sys-color-primary)] shadow-md'
-                    : 'bg-[var(--md-sys-color-surface-container-low)] border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container)]'
-                }`}
-              >
-                <div className="flex items-center justify-between">
-                  <div className="w-9 h-9 rounded-xl bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] flex items-center justify-center">
-                    <FileUp className="w-4 h-4" />
-                  </div>
-                  {startMode === 'materials' && (
-                    <span className="w-5 h-5 rounded-full bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] flex items-center justify-center">
-                      <Check className="w-3 h-3" />
-                    </span>
-                  )}
-                </div>
-                <div className="text-jj-14-5 font-semibold">从已有资料开始</div>
-                <p className="text-xs text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">
-          添加学习资料
-                </p>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setStartMode('empty')}
-                className={`relative text-left p-4 rounded-2xl border transition space-y-2 ${
-                  startMode === 'empty'
-                    ? 'bg-[var(--md-sys-color-primary-container)]/35 border-[var(--md-sys-color-primary)] shadow-md'
-                    : 'bg-[var(--md-sys-color-surface-container-low)] border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container)]'
-                }`}
-              >
-                <div className="flex items-center justify-between">
-                  <div className="w-9 h-9 rounded-xl bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-primary)] flex items-center justify-center">
-                    <MessageSquarePlus className="w-4 h-4" />
-                  </div>
-                  {startMode === 'empty' && (
-                    <span className="w-5 h-5 rounded-full bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] flex items-center justify-center">
-                      <Check className="w-3 h-3" />
-                    </span>
-                  )}
-                </div>
-                <div className="text-jj-14-5 font-semibold">从空对话开始</div>
-                <p className="text-xs text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">
-                  无需准备资料，直接与学习管家沟通想学的方向与目标，管家会为你规划进度并按需开启讲解会话。
-                </p>
-              </button>
-            </div>
-          </div>
-
-          {/* Materials Picker Area (Native multi-file first + optional paste) */}
-          {startMode === 'materials' && (
-            <div className="p-4 rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium">添加本地学习资料文件</span>
-                <button
-                  type="button"
-                  onClick={() => setShowPasteBox((v) => !v)}
-                  className="text-jj-11 text-[var(--md-sys-color-primary)] hover:underline"
-                >
-                  {showPasteBox ? '收起文本粘贴' : '或粘贴文本/网址'}
-                </button>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => void handlePickNativeFiles()}
-                className="w-full py-6 px-4 rounded-2xl border-2 border-dashed border-[var(--md-sys-color-outline-variant)] hover:border-[var(--md-sys-color-primary)] bg-[var(--md-sys-color-surface-container)]/40 flex flex-col items-center gap-1.5 text-xs text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)] transition-colors"
-              >
-                <FolderOpen className="w-6 h-6 text-[var(--md-sys-color-primary)]" />
-                <span className="text-jj-13 font-medium text-[var(--md-sys-color-on-surface)]">
-                  选择本地文件（PDF / Word / PPT / Markdown / 代码 / 图片）
-                </span>
-                <span>支持多选，自动复制到笔记本 Vault 并供 AI 读取分析</span>
-              </button>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".pdf,.md,.txt,.markdown,.json,.csv,.docx,.pptx,.py,.ts,.js,.png,.jpg,.jpeg,.webp"
-                multiple
-                onChange={(e) => void handleFilePick(e)}
-                className="hidden"
-              />
-
-              {showPasteBox && (
-                <div className="space-y-2 pt-1">
-                  <input
-                    type="text"
-                    value={srcTitle}
-                    onChange={(e) => setSrcTitle(e.target.value)}
-                    placeholder="资料名称（如：概率论第一章讲义）"
-                    className="w-full px-3 py-2 rounded-xl text-xs bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] outline-none focus:border-[var(--md-sys-color-primary)]"
-                  />
-                  <textarea
-                    rows={3}
-                    value={srcContent}
-                    onChange={(e) => setSrcContent(e.target.value)}
-                    placeholder="粘贴教材摘录、论文段落或网页链接..."
-                    className="w-full px-3 py-2 rounded-xl text-xs bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] outline-none focus:border-[var(--md-sys-color-primary)] resize-none"
-                  />
-                  <div className="flex justify-end">
-                    <button
-                      type="button"
-                      disabled={!srcContent.trim()}
-                      onClick={handleAddInlineSource}
-                      className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-medium bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] disabled:opacity-40"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>加入资料列表</span>
+          <div className="jj-new-nb-column min-w-0 space-y-4">
+            {materials && (
+              <div className="space-y-2 empty:hidden">
+                <AttachmentList draft={draft} saving={submitting} />
+                {sources.map((source, index) => (
+                  <div key={index} className="flex items-center gap-2 rounded-xl bg-[var(--md-sys-color-surface-container-high)] px-2 text-xs">
+                    <FileText className="size-4 shrink-0" />
+                    <span className="flex-1 truncate" title={source.content}>{source.title}</span>
+                    <button type="button" disabled={submitting} className={quietButton}
+                      aria-label={`移除 ${source.title}`} onClick={() => setSources(items => items.filter(item => item !== source))}>
+                      <X className="size-4" />
                     </button>
                   </div>
-                </div>
-              )}
-
-              {(pickedAttachments.length > 0 || sources.length > 0 || failedAttachments.length > 0) && (
-                <div className="space-y-1.5 pt-2 border-t border-[var(--md-sys-color-outline-variant)]">
-                  {pickedAttachments.map((att) => (
-                    <div
-                      key={att.id}
-                      className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-[var(--md-sys-color-surface-container)] text-xs"
-                    >
-                      <span className="flex items-center gap-2 min-w-0">
-                        <FileUp className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)] shrink-0" />
-                        <span className="truncate font-medium" title={att.name}>
-                          {att.name}
-                        </span>
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setPickedAttachments((prev) => prev.filter((x) => x.id !== att.id))
-                        }
-                        className="p-1 rounded-full hover:text-[var(--md-sys-color-error)]"
-                        aria-label={`移除 ${att.name}`}
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    </div>
-                  ))}
-                  {sources.map((s) => (
-                    <div
-                      key={s.id}
-                      className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-[var(--md-sys-color-surface-container)] text-xs"
-                    >
-                      <span className="flex items-center gap-2 min-w-0">
-                        <FileText className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)] shrink-0" />
-                        <span className="truncate"><InlineMath text={s.title} /></span>
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setSources((prev) => prev.filter((x) => x.id !== s.id))}
-                        className="p-1 rounded-full hover:text-[var(--md-sys-color-error)]"
-                        aria-label={`移除 ${s.title}`}
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    </div>
-                  ))}
-                  {failedAttachments.map((failure) => (
-                    <div
-                      key={failure.id}
-                      role="alert"
-                      data-testid="attachment-failed"
-                      className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[var(--md-sys-color-error-container)] text-[var(--md-sys-color-on-error-container)] text-xs"
-                    >
-                      <span className="flex items-center gap-2 min-w-0">
-                        <AlertTriangle className="w-4 h-4 text-[var(--md-sys-color-error)] shrink-0" />
-                        <span className="min-w-0">
-                          <span className="block truncate font-medium" title={failure.name}>{failure.name}</span>
-                          <span className="block text-jj-11 opacity-85">未能读取：{failure.reason}</span>
-                        </span>
-                      </span>
-                      <span className="flex items-center gap-1 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setFailedAttachments((prev) => prev.filter((item) => item.id !== failure.id));
-                            void addNativeFiles([failure.file]);
-                          }}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded-full hover:bg-[var(--md-sys-color-surface-container-lowest)]/20"
-                          aria-label={`重试读取 ${failure.name}`}
-                        >
-                          <RefreshCw className="w-3 h-3" />重试
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setFailedAttachments((prev) => prev.filter((item) => item.id !== failure.id))}
-                          className="p-1 rounded-full hover:bg-[var(--md-sys-color-surface-container-lowest)]/20"
-                          aria-label={`移除失败文件 ${failure.name}`}
-                        >
-                          <X className="w-3 h-3" />
-                        </button>
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Bottom Standard AI Composer for New Notebook Requirements */}
-      <div className="px-4 md:px-8 pb-4 pt-2 border-t border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface)] shrink-0">
-        <div className="max-w-2xl mx-auto">
-          <UnifiedComposer
-            value={requirement}
-            onChange={setRequirement}
-            onSubmit={handleSubmit}
-            isRunning={submitting || processingFiles > 0}
-            showTelemetry={false}
-            showPermissionPreset={false}
-            allowEmptySubmit={hasWizardContent}
-            placeholder={
-              startMode === 'materials'
-                ? '告诉学习管家你希望基于这些资料怎么规划学习（例：先帮我梳理核心框架，安排进度和抽查计划）...'
-                : '告诉学习管家你对这个新笔记本的要求（例：从零学深度学习，希望规划路线并先开一节直觉入门）...'
-            }
-            renderFooterAction={({ submit, canSubmit, isRunning }) => (
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                <p
-                  id="new-notebook-submit-hint"
-                  className="text-jj-11-5 leading-relaxed text-[var(--md-sys-color-on-surface-variant)]"
-                >
-                  {hasWizardContent
-                    ? '可直接创建笔记本；也可以先在上方补充学习要求。'
-                    : '填写笔记本名称、添加学习资料，或输入学习要求后即可创建。'}
-                </p>
-                <button
-                  type="button"
-                  data-testid="new-notebook-create"
-                  disabled={!canSubmit || submitting || processingFiles > 0}
-                  aria-describedby="new-notebook-submit-hint"
-                  onClick={submit}
-                  className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full text-xs md:text-jj-13 font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed transition-opacity shadow-sm shrink-0"
-                >
-                  {isRunning ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <Sparkles className="w-4 h-4" />
-                  )}
-                  <span>
-                    {processingFiles > 0
-                      ? '正在处理资料...'
-                      : isRunning
-                        ? '正在创建...'
-                        : '创建笔记本'}
-                  </span>
-                </button>
+                ))}
+                {showPasteBox && (
+                  <div className="space-y-2">
+                    <input value={srcTitle} disabled={submitting} className={field} aria-label="资料名称"
+                      placeholder="资料名称（可选）" onChange={e => setSrcTitle(e.target.value)} />
+                    <textarea rows={3} value={srcContent} disabled={submitting} aria-label="资料正文或网址"
+                      className={field} placeholder="粘贴文字或网址，创建时自动保存" onChange={e => setSrcContent(e.target.value)} />
+                    <button type="button" disabled={submitting || !pending} className={quietButton} onClick={addSource}>
+                      <Plus className="size-4" />再添加一份
+                    </button>
+                  </div>
+                )}
               </div>
             )}
-          />
+            <div className="space-y-2">
+              <p id="new-notebook-submit-hint" className="text-xs leading-relaxed text-[var(--md-sys-color-on-surface-variant)]">
+                {draft.failed ? '请重试或移除处理失败的附件。'
+                  : materials && !hasMaterials && !draft.processing ? '请先添加文件、文本或网址。'
+                  : empty ? '填写目标可让学习管家规划课程，也可以留空。'
+                  : '创建后，学习管家会根据已填内容规划课程。'}
+              </p>
+              {error && <p role="alert" className="whitespace-pre-wrap break-all text-xs text-[var(--md-sys-color-error)]">{error}</p>}
+              <ComposerWithDraft key={composerKey} draft={draft} value={requirement} onChange={setRequirement}
+                onSubmit={handleSubmit} isRunning={submitting}
+                showTelemetry={false} showPermissionPreset={false} compact
+                placeholder="学习目标（可选），例如两周掌握概率论基础"
+                creation={{ canCreate, renderSubmitAction: canSubmit => (
+                  <button type="submit" data-testid="new-notebook-create" disabled={!canSubmit}
+                    aria-describedby="new-notebook-submit-hint" aria-busy={submitting || draft.processing}
+                    className="jj-state-layer inline-flex items-center gap-1.5 rounded-full bg-[var(--md-sys-color-primary)] px-4 text-sm font-medium text-[var(--md-sys-color-on-primary)] disabled:opacity-40">
+                    {(submitting || draft.processing) && <Loader2 className="size-4 animate-spin" />}
+                    {submitting ? '正在创建…' : draft.processing ? '处理资料中…' : error ? '重试创建' : empty ? '创建空笔记本' : '创建笔记本'}
+                  </button>
+                ) }}
+              />
+            </div>
+          </div>
         </div>
       </div>
-      {dragActive && (
-        <FileDropOverlay
-          title="松手导入新笔记本资料"
-          hint="松开鼠标即可把文件加入附件与资料列表，创建后自动保存到新笔记本"
-        />
-      )}
+      {dragActive && <FileDropOverlay title="松手添加资料" hint="创建后保存到新笔记本" />}
     </div>
   );
-};
+}

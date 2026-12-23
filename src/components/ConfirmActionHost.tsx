@@ -14,24 +14,24 @@ export const ConfirmActionHost: React.FC = () => {
   return (
     <Dialog.Root open onOpenChange={(open) => { if (!open) resolveConfirmAction(id, false); }}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-[90] bg-[var(--md-sys-color-scrim)]/55" />
+        <Dialog.Overlay className="jj-overlay fixed inset-0 z-[90] bg-[var(--md-sys-color-scrim)]/55" />
         <Dialog.Content
           data-testid="confirm-action-dialog"
-          className="fixed left-1/2 top-1/2 z-[91] w-[min(430px,92vw)] -translate-x-1/2 -translate-y-1/2 rounded-3xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface)] p-5 shadow-2xl space-y-4"
+          className="fixed left-1/2 top-1/2 z-[91] w-[min(430px,92vw)] -translate-x-1/2 -translate-y-1/2 jj-dialog-content jj-dialog-surface max-h-[90dvh] overflow-y-auto overscroll-contain p-6 wrap-anywhere space-y-4"
           onEscapeKeyDown={(event) => { event.preventDefault(); resolveConfirmAction(id, false); }}
         >
-          <Dialog.Title className="text-base font-semibold text-[var(--md-sys-color-on-surface)]">
+          <Dialog.Title className="text-jj-headline-small font-normal text-[var(--md-sys-color-on-surface)]">
             {options.title}
           </Dialog.Title>
           <Dialog.Description className="text-sm leading-relaxed whitespace-pre-line text-[var(--md-sys-color-on-surface-variant)]">
             {options.description}
           </Dialog.Description>
-          <div className="flex items-center justify-end gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
             <button
               type="button"
               data-testid="confirm-action-cancel"
               onClick={() => resolveConfirmAction(id, false)}
-              className="rounded-full border border-[var(--md-sys-color-outline-variant)] px-4 py-1.5 text-xs hover:bg-[var(--md-sys-color-surface-container-high)]"
+              className="jj-btn-lg jj-state-layer rounded-full min-h-10 px-4 text-sm font-medium text-[var(--md-sys-color-primary)]"
             >
               {options.cancelLabel}
             </button>
@@ -39,7 +39,7 @@ export const ConfirmActionHost: React.FC = () => {
               type="button"
               data-testid="confirm-action-accept"
               onClick={() => resolveConfirmAction(id, true)}
-              className="rounded-full bg-[var(--md-sys-color-error)] px-4 py-1.5 text-xs font-medium text-[var(--md-sys-color-on-error)] hover:opacity-90"
+              className="jj-btn-lg jj-state-layer rounded-full bg-[var(--md-sys-color-error)] text-[var(--md-sys-color-on-error)] min-h-10 px-4 text-sm font-medium"
             >
               {options.confirmLabel}
             </button>

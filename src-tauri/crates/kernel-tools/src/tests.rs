@@ -1239,7 +1239,7 @@
                 TeachingMode::GeneralChat,
             )
             .await;
-        assert!(!empty.is_error, "{}", empty.content);
+        assert!(empty.is_error, "{}", empty.content);
         assert!(empty.content.contains("笔记舞台"));
         assert!(empty.content.contains("fileName"));
         assert!(empty.ui_effect.is_none());
@@ -1358,7 +1358,7 @@
                 TeachingMode::GeneralChat,
             )
             .await;
-        assert!(!missing.is_error, "{}", missing.content);
+        assert!(missing.is_error, "{}", missing.content);
         assert!(missing.content.contains("未找到"));
         assert!(missing.content.contains(&note_id));
         assert!(missing.ui_effect.is_none());
@@ -1491,7 +1491,7 @@
             serde_json::json!({"parentId": "mm-root", "id": "mm-ch2", "text": "第2章 矩阵"}),
         )
         .await;
-        assert!(!created2.is_error);
+        assert!(created2.is_error);
         assert!(created2.ui_effect.is_none());
         assert!(
             created2.content.contains("单步节奏护栏"),
@@ -1624,7 +1624,7 @@
                 &ctx,
             )
             .await;
-        assert!(!blocked_b.is_error);
+        assert!(blocked_b.is_error);
         assert!(blocked_b.ui_effect.is_none());
         assert!(
             blocked_b.content.contains("单步节奏护栏") && blocked_b.content.contains("mm-a"),
@@ -2272,7 +2272,10 @@
                 "title": format!("短卡 {i}"),
                 "markdown": format!("极限拆解要点 {i}")
             });
-            if i > 1 {
+            if i == 1 {
+                args_value["connectFrom"] = serde_json::json!("card-welcome");
+                args_value["linkLabel"] = serde_json::json!("开篇");
+            } else {
                 // Every knowledge card after the root is connected in the same
                 // call that creates it; commit_step enforces the invariant.
                 args_value["connectFrom"] = serde_json::json!(format!("short-{}", i - 1));
@@ -2309,7 +2312,7 @@
                 TeachingMode::CanvasStep,
             )
             .await;
-        assert!(!extra.is_error);
+        assert!(extra.is_error);
         assert!(extra.content.contains("单步卡片上限"), "{}", extra.content);
         assert!(extra.ui_effect.is_none());
         assert_eq!(ctx.document.read().await.cards.len(), initial_cards + 6);
@@ -2438,6 +2441,10 @@
             "source": "root", "target": "orphan", "label": "定义→反例"
         })).await;
         assert!(!edge.is_error, "{}", edge.content);
+        let root_edge = call("canvas_connect", "a7-edge-root", serde_json::json!({
+            "source": "card-welcome", "target": "root", "label": "承接"
+        })).await;
+        assert!(!root_edge.is_error, "{}", root_edge.content);
         let committed = call("commit_step", "a7-commit-one", serde_json::json!({
             "summary": "极限的定义与反例"
         })).await;
@@ -2446,7 +2453,7 @@
         {
             let doc = ctx.document.read().await;
             assert_eq!(doc.steps.len(), 1);
-            assert_eq!(doc.edges.len(), 1);
+            assert_eq!(doc.edges.len(), 2);
             assert_eq!(doc.edges[0].source, "root");
             assert_eq!(doc.edges[0].target, "orphan");
             assert_eq!(doc.edges[0].label.as_deref(), Some("定义→反例"));
@@ -2464,7 +2471,7 @@
         {
             let doc = ctx.document.read().await;
             assert_eq!(doc.cards.len(), 4, "starter card + root + orphan + leaf");
-            assert_eq!(doc.edges.len(), 2);
+            assert_eq!(doc.edges.len(), 3);
             let atomic = doc.edges.iter().find(|e| e.id == "edge-orphan-leaf").expect("atomic edge");
             assert_eq!(atomic.source, "orphan");
             assert_eq!(atomic.target, "leaf");
@@ -2493,7 +2500,7 @@
         {
             let doc = ctx.document.read().await;
             assert_eq!(doc.cards.len(), 4, "invalid connectFrom must not insert a card");
-            assert_eq!(doc.edges.len(), 2);
+            assert_eq!(doc.edges.len(), 3);
         }
         assert_eq!(ctx.cards_inserted_this_step.load(Ordering::SeqCst), 0);
         assert!(ctx.new_canvas_cards_this_step.lock().unwrap().is_empty());
@@ -2587,7 +2594,7 @@
         let missing = engine.execute_one_allowed(
             "tc-insert-math-missing", "canvas_insert_math_image", r#"{"fileId":"not-this-session"}"#, &ctx, TeachingMode::CanvasStep,
         ).await;
-        assert!(!missing.is_error);
+        assert!(missing.is_error);
         assert!(missing.content.contains("找不到"), "{}", missing.content);
         let raw_fence = engine.execute_one_allowed(
             "tc-raw-math-fence", "canvas_upsert_card",

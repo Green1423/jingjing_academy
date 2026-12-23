@@ -1,8 +1,9 @@
 import type { ReactNode } from 'react';
-import { InlineMath } from '@/components/MathMarkdown';
+import { Check } from 'lucide-react';
+import { InlineMath } from '@/components/DeferredInlineMath';
 
 const MENU_BUTTON_CLASS =
-  'w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs text-left text-[var(--md-sys-color-on-surface)] hover:bg-[var(--md-sys-color-surface-container-highest)] transition-colors disabled:opacity-40';
+  'jj-menu-item jj-press-scale w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs text-left text-[var(--md-sys-color-on-surface)] hover:bg-[var(--md-sys-color-surface-container-highest)] transition-colors disabled:opacity-40 disabled:pointer-events-none';
 
 type MenuItemTone = 'default' | 'danger' | 'confirm';
 
@@ -19,6 +20,8 @@ interface ContextMenuItemProps {
   disabled?: boolean;
   tone?: MenuItemTone;
   labelClassName?: string;
+  checked?: boolean;
+  hint?: string;
 }
 
 export function ContextMenuItem({
@@ -28,16 +31,28 @@ export function ContextMenuItem({
   disabled,
   tone = 'default',
   labelClassName,
+  checked,
+  hint,
 }: ContextMenuItemProps) {
   return (
     <button
       type="button"
       onClick={onClick}
       disabled={disabled}
+      role={checked !== undefined ? 'menuitemcheckbox' : 'menuitem'}
+      aria-checked={checked}
       className={TONE_CLASS_NAMES[tone]}
     >
       {icon}
-      <span className={labelClassName}>{children}</span>
+      <span className={`min-w-0 flex-1 truncate ${labelClassName ?? ''}`}>{children}</span>
+      {hint && (
+        <span className="shrink-0 text-jj-10 text-[var(--md-sys-color-on-surface-variant)]/80">
+          {hint}
+        </span>
+      )}
+      {checked && (
+        <Check className="w-3.5 h-3.5 shrink-0 text-[var(--md-sys-color-primary)]" />
+      )}
     </button>
   );
 }

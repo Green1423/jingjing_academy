@@ -224,6 +224,105 @@ const FENCE_BLOCK_SEEDS: FenceBlockSeed[] = [
     },
   },
   {
+    keys: ['js', 'javascript', 'jsx'],
+    item: {
+      id: 'fence-js',
+      label: 'JavaScript 代码块',
+      detail: '```js 带语言标注',
+      insertText: '```js\n\n```',
+      selectStart: 6,
+      selectEnd: 6,
+    },
+  },
+  {
+    keys: ['py', 'python'],
+    item: {
+      id: 'fence-py',
+      label: 'Python 代码块',
+      detail: '```python 带语言标注',
+      insertText: '```python\n\n```',
+      selectStart: 10,
+      selectEnd: 10,
+    },
+  },
+  {
+    keys: ['rs', 'rust'],
+    item: {
+      id: 'fence-rust',
+      label: 'Rust 代码块',
+      detail: '```rust 带语言标注',
+      insertText: '```rust\n\n```',
+      selectStart: 8,
+      selectEnd: 8,
+    },
+  },
+  {
+    keys: ['json'],
+    item: {
+      id: 'fence-json',
+      label: 'JSON 代码块',
+      detail: '```json 带语言标注',
+      insertText: '```json\n{\n  "key": "value"\n}\n```',
+      selectStart: 13,
+      selectEnd: 16,
+    },
+  },
+  {
+    keys: ['html', 'xml'],
+    item: {
+      id: 'fence-html',
+      label: 'HTML 代码块',
+      detail: '```html 带语言标注',
+      insertText: '```html\n\n```',
+      selectStart: 8,
+      selectEnd: 8,
+    },
+  },
+  {
+    keys: ['css'],
+    item: {
+      id: 'fence-css',
+      label: 'CSS 代码块',
+      detail: '```css 带语言标注',
+      insertText: '```css\n\n```',
+      selectStart: 7,
+      selectEnd: 7,
+    },
+  },
+  {
+    keys: ['sql'],
+    item: {
+      id: 'fence-sql',
+      label: 'SQL 代码块',
+      detail: '```sql 带语言标注',
+      insertText: '```sql\nSELECT * FROM table_name;\n```',
+      selectStart: 21,
+      selectEnd: 31,
+    },
+  },
+  {
+    keys: ['sh', 'bash', 'shell', 'ps1'],
+    item: {
+      id: 'fence-bash',
+      label: 'Shell 代码块',
+      detail: '```bash 带语言标注',
+      insertText: '```bash\n\n```',
+      selectStart: 8,
+      selectEnd: 8,
+    },
+  },
+  {
+    keys: ['c', 'cpp', 'cc', 'c++'],
+    item: {
+      id: 'fence-cpp',
+      label: 'C/C++ 代码块',
+      detail: '```cpp 带语言标注',
+      insertText: '```cpp\n\n```',
+      selectStart: 7,
+      selectEnd: 7,
+    },
+  },
+  {
     keys: ['flowchart', 'mermaid'],
     item: {
       id: 'fence-flowchart',
@@ -1307,7 +1406,37 @@ export function getMarkdownCompletions(
   const fence = detectFenceContext(doc, pos);
 
   if (fence) {
-    if (fence.kind === 'code') return null;
+    if (fence.kind === 'code') {
+      const lineStart = doc.lastIndexOf('\n', pos - 1) + 1;
+      const lineBefore = doc.slice(lineStart, pos);
+      const tokenMatch = /([A-Za-z_][A-Za-z0-9_]*)$/.exec(lineBefore);
+      const prefix = tokenMatch?.[1] ?? '';
+      if (!manual && prefix.length < 2) return null;
+      const pool: MarkdownCompletionItem[] = [
+        makeItem('code-fn', 'function', '函数声明', 'function name(args) {\n  \n}', 'name'),
+        makeItem('code-const', 'const', '常量声明', 'const name = value;', 'name'),
+        makeItem('code-let', 'let', '变量声明', 'let name = value;', 'name'),
+        makeItem('code-ret', 'return', '返回值', 'return value;', 'value'),
+        makeItem('code-if', 'if', '条件分支', 'if (cond) {\n  \n}', 'cond'),
+        makeItem('code-for', 'for', '循环', 'for (let i = 0; i < n; i++) {\n  \n}', 'n'),
+        makeItem('code-log', 'console.log', '控制台输出', 'console.log(value);', 'value'),
+        makeItem('code-def', 'def (Python)', 'Python 函数', 'def name(args):\n    pass', 'name'),
+        makeItem('code-print', 'print (Python)', 'Python 输出', 'print(value)', 'value'),
+        makeItem('code-rust-fn', 'fn (Rust)', 'Rust 函数', 'fn name() -> () {\n    \n}', 'name'),
+        makeItem('code-import', 'import', '模块导入', 'import { item } from "module";', 'item'),
+      ];
+      const items = prefix
+        ? pool.filter((item) => item.label.toLowerCase().startsWith(prefix.toLowerCase()))
+        : pool;
+      if (items.length === 0) return null;
+      return {
+        context: 'code',
+        scopeLabel: '代码片段',
+        items,
+        replaceStart: pos - prefix.length,
+        replaceEnd: pos,
+      };
+    }
     if (fence.kind === 'mermaid') {
       const auto = resolveMermaidAuto(doc, pos);
       if (auto) return auto;

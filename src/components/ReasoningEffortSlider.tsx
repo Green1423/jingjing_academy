@@ -98,6 +98,7 @@ export const ReasoningEffortSlider: React.FC<ReasoningEffortSliderProps> = ({
   fromApi,
   label = '推理等级',
 }) => {
+  const labelId = React.useId();
   const stops: ReasoningEffort[] = React.useMemo(() => {
     if (supportedEfforts && supportedEfforts.length > 0) {
       const uniq = new Set<ReasoningEffort>(supportedEfforts);
@@ -134,7 +135,7 @@ export const ReasoningEffortSlider: React.FC<ReasoningEffortSliderProps> = ({
     <div className="space-y-2.5 select-none">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 min-w-0">
-          <span className="text-xs font-medium text-[var(--md-sys-color-on-surface)] truncate">
+          <span id={labelId} className="text-xs font-medium text-[var(--md-sys-color-on-surface)] truncate">
             {label}
           </span>
           {fromApi && (
@@ -162,11 +163,10 @@ export const ReasoningEffortSlider: React.FC<ReasoningEffortSliderProps> = ({
             onChange(stop);
           }
         }}
-        className="relative flex items-center w-full h-7 touch-none cursor-pointer"
-        aria-label={label}
+        className="relative flex items-center w-full min-h-12 touch-none cursor-pointer"
       >
         <Slider.Track className="relative h-7 w-full rounded-full bg-[var(--md-sys-color-surface-container-highest)] border border-[var(--md-sys-color-outline-variant)] overflow-hidden">
-          <Slider.Range className="absolute h-full rounded-full bg-[var(--md-sys-color-primary)]/85 transition duration-150" />
+          <Slider.Range className="absolute h-full rounded-full bg-[var(--md-sys-color-primary)]" />
 
           {/* Dynamic vertical stop ticks matching model's supported efforts */}
           <div className="pointer-events-none absolute inset-0 px-3 flex items-center justify-between">
@@ -175,15 +175,19 @@ export const ReasoningEffortSlider: React.FC<ReasoningEffortSliderProps> = ({
                 key={s}
                 className={`w-0.5 h-2.5 rounded-full transition-colors ${
                   i <= index
-                    ? 'bg-[var(--md-sys-color-on-primary)]/45'
-                    : 'bg-[var(--md-sys-color-on-surface-variant)]/35'
+                    ? 'bg-[var(--md-sys-color-on-primary)]'
+                    : 'bg-[var(--md-sys-color-on-surface-variant)]'
                 }`}
               />
             ))}
           </div>
         </Slider.Track>
 
-        <Slider.Thumb className="block w-6 h-6 rounded-full bg-[var(--md-sys-color-surface)] border-2 border-[var(--md-sys-color-primary)] shadow-md outline-none focus-visible:ring-2 focus-visible:ring-[var(--md-sys-color-primary)]/60 transition-transform hover:scale-105" />
+        <Slider.Thumb
+          aria-labelledby={labelId}
+          aria-valuetext={EFFORT_FULL_LABELS[current]}
+          className="block w-6 h-6 rounded-full bg-[var(--md-sys-color-surface)] border-2 border-[var(--md-sys-color-primary)] shadow-md outline-none focus-visible:ring-2 focus-visible:ring-[var(--md-sys-color-primary)]/60 transition-transform hover:scale-105"
+        />
       </Slider.Root>
 
       <div
@@ -196,12 +200,14 @@ export const ReasoningEffortSlider: React.FC<ReasoningEffortSliderProps> = ({
             <button
               key={s}
               type="button"
+              aria-pressed={active}
+              aria-label={EFFORT_FULL_LABELS[s]}
               title={EFFORT_FULL_LABELS[s]}
               onClick={() => onChange(s)}
-              className={`py-0.5 rounded-lg text-jj-10-5 font-mono truncate transition-colors ${
+              className={`jj-state-layer min-h-8 pointer-coarse:min-h-[48px] py-0.5 rounded-lg text-xs font-mono truncate ${
                 active
-                  ? 'text-[var(--md-sys-color-primary)] font-semibold'
-                  : 'text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)]'
+                  ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] font-semibold'
+                  : 'text-[var(--md-sys-color-on-surface-variant)]'
               }`}
             >
               {stops.length > 5 ? EFFORT_SHORT_LABELS[s] : EFFORT_FULL_LABELS[s]}

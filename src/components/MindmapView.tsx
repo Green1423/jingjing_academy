@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import '@xyflow/react/dist/style.css';
 import { useShallow } from 'zustand/react/shallow';
-import { Controls, ReactFlow, ReactFlowProvider, useReactFlow } from '@xyflow/react';
+import { Controls, MiniMap, ReactFlow, ReactFlowProvider, useReactFlow, type NodeChange } from '@xyflow/react';
 import { useAcademyStore } from '@/store/useAcademyStore';
-import { useReducedMotion } from '@/utils/motion';
+import { CANVAS_FLOW_COLORS } from '@/theme/palette';
+import { useReducedMotion, usePanelContent, usePanelPresence } from '@/utils/motion';
 import { StageMarqueeOverlay, type MarqueeRect } from '@/components/StageMarqueeOverlay';
 import { captureMindmapRegionPng } from '@/utils/stageCapture';
 import { mmNodeTypes } from './mindmap/mindmapNodeTypes';
@@ -13,6 +14,17 @@ import { useMindmapEditing } from './mindmap/useMindmapEditing';
 import { useMindmapGraph } from './mindmap/useMindmapGraph';
 import { useMindmapShortcuts } from './mindmap/useMindmapShortcuts';
 import type { MindmapLayoutDir } from './mindmap/types';
+import type { MindmapNode } from '@/types/models';
+import { onStageMenuAction } from '@/components/contextmenu/stageMenuBus';
+import { getViewportProfile, miniMapStyle, useCompactViewport } from '@/hooks/useViewportProfile';
+
+function setMindmapCollapse(node: MindmapNode, collapseFromDepth: number, depth = 0): MindmapNode {
+  return {
+    ...node,
+    collapsed: depth >= collapseFromDepth && node.children.length > 0 ? true : collapseFromDepth === Infinity ? false : node.collapsed,
+    children: node.children.map((child) => setMindmapCollapse(child, collapseFromDepth, depth + 1)),
+  };
+}
 
 const MindmapInner: React.FC = () => {
   const { mindmap,
@@ -20,6 +32,7 @@ const MindmapInner: React.FC = () => {
     paperTheme,
     paperPattern,
     stepMode,
+    chatDrawerOpen,
     isRunning,
     handoverActive,
     pendingQuestion,
@@ -27,8 +40,6 @@ const MindmapInner: React.FC = () => {
     focusPose,
     focusBubble,
     isThinking,
-    docUndoStack,
-    docRedoStack,
     mutateDocument,
     undoDocument,
     redoDocument,
@@ -36,7 +47,7 @@ const MindmapInner: React.FC = () => {
     deletePinTag,
     speakText,
     setChatDrawerOpen, } = useAcademyStore(
-    useShallow((s) => ({ mindmap: s.doc.mindmap, pinTags: s.doc.pinTags, paperTheme: s.doc.paperTheme, paperPattern: s.doc.paperPattern, stepMode: s.stepMode, isRunning: s.isRunning, handoverActive: s.handoverActive, pendingQuestion: s.pendingQuestion, focusTargetCardId: s.focusTargetCardId, focusPose: s.focusPose, focusBubble: s.focusBubble, isThinking: s.isThinking, docUndoStack: s.docUndoStack, docRedoStack: s.docRedoStack, mutateDocument: s.mutateDocument, undoDocument: s.undoDocument, redoDocument: s.redoDocument, deleteMindmapNode: s.deleteMindmapNode, deletePinTag: s.deletePinTag, speakText: s.speakText, setChatDrawerOpen: s.setChatDrawerOpen })),
+    useShallow((s) => ({ mindmap: s.doc.mindmap, pinTags: s.doc.pinTags, paperTheme: s.doc.paperTheme, paperPattern: s.doc.paperPattern, stepMode: s.stepMode, chatDrawerOpen: s.chatDrawerOpen, isRunning: s.isRunning, handoverActive: s.handoverActive, pendingQuestion: s.pendingQuestion, focusTargetCardId: s.focusTargetCardId, focusPose: s.focusPose, focusBubble: s.focusBubble, isThinking: s.isThinking, mutateDocument: s.mutateDocument, undoDocument: s.undoDocument, redoDocument: s.redoDocument, deleteMindmapNode: s.deleteMindmapNode, deletePinTag: s.deletePinTag, speakText: s.speakText, setChatDrawerOpen: s.setChatDrawerOpen })),
   );
 
   const {
@@ -52,13 +63,48 @@ const MindmapInner: React.FC = () => {
   // Default to bilateral ('both') layout so branches extend left & right around the central core node
   const [layoutDir, setLayoutDir] = useState<MindmapLayoutDir>('both');
   const [searchQuery, setSearchQuery] = useState('');
-  const [inspectorOpen, setInspectorOpen] = useState(true);
+  const isCompact = useCompactViewport();
+  const [showMiniMap, setShowMiniMap] = useState(
+    () => !getViewportProfile().isCompact,
+  );
+  const miniMap = usePanelPresence(showMiniMap);
+  const [inspectorOpen, setInspectorOpen] = useState(
+    () => !getViewportProfile().isCompact,
+  );
+  useEffect(() => {
+    if (!isCompact) return;
+    setShowMiniMap(false);
+    setInspectorOpen(false);
+  }, [isCompact]);
   const showInspector = selectedNode !== null && inspectorOpen;
+  const inspector = usePanelContent(showInspector ? selectedNode : null);
+  const inspectedNode = inspector.content;
   const { setCenter, fitView, screenToFlowPosition } = useReactFlow();
   const stageRef = useRef<HTMLDivElement>(null);
   const reducedMotion = useReducedMotion();
   const cameraDuration = reducedMotion ? 0 : 500;
   const fitDuration = reducedMotion ? 0 : 350;
+
+  const handleFitMindmap = useCallback(
+    () => void fitView({ padding: 0.24, duration: fitDuration }),
+    [fitView, fitDuration],
+  );
+  const fitTimer = useRef<number | undefined>(undefined);
+  const scheduleFit = useCallback(() => {
+    window.clearTimeout(fitTimer.current);
+    fitTimer.current = window.setTimeout(handleFitMindmap, 60);
+  }, [handleFitMindmap]);
+  useEffect(() => () => window.clearTimeout(fitTimer.current), [scheduleFit]);
+
+  const handleCycleLayout = useCallback(() => {
+    const order: MindmapLayoutDir[] = ['both', 'right', 'down'];
+    setLayoutDir((cur) => order[(order.indexOf(cur) + 1) % order.length]);
+    scheduleFit();
+  }, [scheduleFit]);
+
+  const handleToggleMiniMap = useCallback(() => {
+    setShowMiniMap((v) => !v);
+  }, []);
 
   useMindmapShortcuts({
     root: mindmap.root,
@@ -67,6 +113,10 @@ const MindmapInner: React.FC = () => {
     onAddSibling: handleAddSibling,
     onSelectNode: setSelectedId,
     onDeleteNode: deleteMindmapNode,
+    onToggleCollapse: handleToggleCollapse,
+    onFitView: handleFitMindmap,
+    onCycleLayout: handleCycleLayout,
+    onToggleMiniMap: handleToggleMiniMap,
     undoDocument,
     redoDocument,
   });
@@ -95,6 +145,38 @@ const MindmapInner: React.FC = () => {
     setChatDrawerOpen,
   });
 
+  // React Flow's <MiniMap> skips any userNode without `measured` dimensions.
+  // Capture runtime ResizeObserver measurements via onNodesChange while keeping
+  // D3 layout positions and tree state controlled by the store.
+  const [measuredDims, setMeasuredDims] = useState<Record<string, { width: number; height: number }>>({});
+  const onNodesChange = useCallback((changes: NodeChange[]) => {
+    setMeasuredDims((prev) => {
+      let next = prev;
+      for (const change of changes) {
+        if (
+          change.type === 'dimensions'
+          && change.dimensions
+          && change.dimensions.width > 0
+          && change.dimensions.height > 0
+        ) {
+          const cur = prev[change.id];
+          if (!cur || cur.width !== change.dimensions.width || cur.height !== change.dimensions.height) {
+            if (next === prev) next = { ...prev };
+            next[change.id] = { width: change.dimensions.width, height: change.dimensions.height };
+          }
+        }
+      }
+      return next;
+    });
+  }, []);
+  const flowNodes = useMemo(
+    () => nodes.map((node) => {
+      const measured = measuredDims[node.id];
+      return measured ? { ...node, measured } : node;
+    }),
+    [nodes, measuredDims],
+  );
+
   useEffect(() => {
     if (!firstSearchPos) return;
     void setCenter(firstSearchPos.x + 120, firstSearchPos.y + 30, { zoom: 1.0, duration: reducedMotion ? 0 : 380 });
@@ -109,6 +191,38 @@ const MindmapInner: React.FC = () => {
       });
     }
   }, [focusTargetCardId, focusNodePos, stepMode, setCenter, cameraDuration]);
+
+  useEffect(() => {
+    return onStageMenuAction((action) => {
+      switch (action.type) {
+        case 'mindmap:fit-view':
+          handleFitMindmap();
+          return;
+        case 'mindmap:cycle-layout':
+          handleCycleLayout();
+          return;
+        case 'mindmap:toggle-minimap':
+          setShowMiniMap((v) => !v);
+          return;
+        case 'mindmap:expand-all':
+          mutateDocument((d) => ({
+            ...d,
+            mindmap: { ...d.mindmap, root: setMindmapCollapse(d.mindmap.root, Infinity) },
+          }));
+          scheduleFit();
+          return;
+        case 'mindmap:collapse-deep':
+          mutateDocument((d) => ({
+            ...d,
+            mindmap: { ...d.mindmap, root: setMindmapCollapse(d.mindmap.root, 2) },
+          }));
+          scheduleFit();
+          return;
+        default:
+          return;
+      }
+    });
+  }, [handleFitMindmap, handleCycleLayout, scheduleFit, mutateDocument]);
 
   const resolveMindmapCapture = useCallback(
     (rect: MarqueeRect, bounds: DOMRect) => {
@@ -165,13 +279,11 @@ const MindmapInner: React.FC = () => {
           layoutDir={layoutDir}
           onSelectLayout={(dir) => {
             setLayoutDir(dir);
-            window.setTimeout(() => void fitView({ padding: 0.24, duration: fitDuration }), 60);
+            scheduleFit();
           }}
-          onFitView={() => void fitView({ padding: 0.24, duration: fitDuration })}
-          canUndo={docUndoStack.length > 0}
-          canRedo={docRedoStack.length > 0}
-          onUndo={undoDocument}
-          onRedo={redoDocument}
+          onFitView={handleFitMindmap}
+          showMiniMap={showMiniMap}
+          onToggleMiniMap={handleToggleMiniMap}
           mutateDocument={mutateDocument}
           searchQuery={searchQuery}
           onSearchQueryChange={setSearchQuery}
@@ -181,9 +293,10 @@ const MindmapInner: React.FC = () => {
         />
 
         <ReactFlow
-          nodes={nodes}
+          nodes={flowNodes}
           edges={edges}
           nodeTypes={mmNodeTypes}
+          onNodesChange={onNodesChange}
           onNodeContextMenu={(_e, node) => {
             if (node.type === 'mmNode') {
               setSelectedId(node.id);
@@ -208,6 +321,64 @@ const MindmapInner: React.FC = () => {
             position="bottom-left"
             className="no-print !bg-[var(--md-sys-color-surface-container-low)] !border-[var(--md-sys-color-outline-variant)] !rounded-2xl overflow-hidden"
           />
+          {miniMap.mounted && (
+            <div {...miniMap.props} data-panel="right" className="pointer-events-none absolute inset-0">
+              <MiniMap
+                style={isCompact ? miniMapStyle.compact : miniMapStyle.regular}
+                position="bottom-right"
+                pannable
+                zoomable
+                nodeBorderRadius={8}
+                nodeStrokeWidth={2}
+                ariaLabel="思维导图缩略图导航"
+                nodeColor={(node) => {
+                  if (node.type === 'companionFocus') return 'transparent';
+                  if (node.type === 'pinTag') return 'var(--md-sys-color-tertiary)';
+                  const data = node.data as {
+                    node?: MindmapNode;
+                    isRoot?: boolean;
+                    selected?: boolean;
+                    isFocused?: boolean;
+                    isSearchMatch?: boolean;
+                  } | undefined;
+                  if (data?.isRoot) return 'var(--md-sys-color-primary)';
+                  if (data?.selected || data?.isFocused || data?.isSearchMatch) {
+                    return 'var(--md-sys-color-tertiary)';
+                  }
+                  if (data?.node?.mastery === 'internalized') {
+                    return 'var(--md-sys-color-mastery)';
+                  }
+                  if (data?.node?.collapsed) {
+                    return 'var(--md-sys-color-secondary)';
+                  }
+                  return CANVAS_FLOW_COLORS.minimapNode;
+                }}
+                nodeStrokeColor={(node) => {
+                  if (node.type === 'companionFocus') return 'transparent';
+                  if (node.type === 'pinTag') return 'var(--md-sys-color-on-tertiary-container)';
+                  const data = node.data as {
+                    isRoot?: boolean;
+                    selected?: boolean;
+                    isFocused?: boolean;
+                    isSearchMatch?: boolean;
+                  } | undefined;
+                  if (data?.isRoot) return 'var(--md-sys-color-on-primary)';
+                  if (data?.selected || data?.isFocused || data?.isSearchMatch) {
+                    return 'var(--md-sys-color-on-tertiary-container)';
+                  }
+                  return 'var(--md-sys-color-outline-variant)';
+                }}
+                maskColor={
+                  paperTheme === 'light'
+                    ? CANVAS_FLOW_COLORS.minimapMaskLight
+                    : CANVAS_FLOW_COLORS.minimapMask
+                }
+                maskStrokeColor="var(--md-sys-color-primary)"
+                maskStrokeWidth={2}
+                className={`jj-minimap no-print !bg-[var(--md-sys-color-surface-container-low)] !border !border-[var(--md-sys-color-outline-variant)] !rounded-2xl overflow-hidden !shadow-xl ${!showInspector && !stepMode && !chatDrawerOpen ? 'jj-minimap-with-companion' : ''}`}
+              />
+            </div>
+          )}
         </ReactFlow>
 
         <StageMarqueeOverlay
@@ -220,28 +391,26 @@ const MindmapInner: React.FC = () => {
         </div>
       </div>
 
-      <div
-        data-testid="mm-inspector-dock"
-        data-open={showInspector ? 'true' : 'false'}
-        aria-hidden={!showInspector}
-        inert={!showInspector}
-        className={`shrink-0 overflow-hidden transition-[width,max-height,opacity,transform] duration-300 ease-out md:max-h-none ${
-          showInspector
-            ? 'w-full translate-x-0 opacity-100 md:w-[288px] lg:w-[356px] xl:w-[372px]'
-            : 'pointer-events-none w-0 max-h-0 translate-x-3 opacity-0 md:w-0'
-        }`}
-      >
-        <MindmapInspector
-          key={selectedNode?.id ?? 'empty'}
-          rootId={mindmap.root.id}
-          selectedNode={selectedNode}
-          onSelectNode={setSelectedId}
-          onDeleteNode={deleteMindmapNode}
-          onAddChild={handleAddChild}
-          onAddSibling={handleAddSibling}
-          mutateDocument={mutateDocument}
-        />
-      </div>
+      {inspector.mounted && (
+        <div
+          {...inspector.props}
+          data-panel="inspector"
+          data-testid="mm-inspector-dock"
+          data-open={showInspector}
+          className="shrink-0 max-h-[42dvh] w-full overflow-y-auto md:max-h-none md:w-[272px] lg:w-[356px] xl:w-[372px]"
+        >
+          <MindmapInspector
+            key={inspectedNode?.id ?? 'empty'}
+            rootId={mindmap.root.id}
+            selectedNode={inspectedNode}
+            onSelectNode={setSelectedId}
+            onDeleteNode={deleteMindmapNode}
+            onAddChild={handleAddChild}
+            onAddSibling={handleAddSibling}
+            mutateDocument={mutateDocument}
+          />
+        </div>
+      )}
     </div>
   );
 };

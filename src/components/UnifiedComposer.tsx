@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { SafeDropdownContent } from '@/components/ui/SafeMenuContent';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import * as Dialog from '@radix-ui/react-dialog';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
@@ -29,13 +30,14 @@ import {
 import { useAcademyStore } from '@/store/useAcademyStore';
 import type { ComposerAttachment, NotebookSource, PermissionPreset } from '@/types/models';
 import { startWavRecording, type WavRecorderHandle } from '@/utils/audio';
-import {
-  convertNotebookSourceToComposerAttachment,
-  processFileToComposerAttachment,
-} from '@/utils/attachments';
+import { useVoiceTranscription } from '@/hooks/useVoiceTranscription';
+import { convertNotebookSourceToComposerAttachment } from '@/utils/attachments';
+import { ATTACHMENT_ACCEPT, MAX_ATTACHMENTS } from '@/utils/attachmentPolicy';
+import { AttachmentList, useAttachmentDraft, type AttachmentDraft } from './AttachmentDraft';
+import { useFileDropTarget } from './useFileDropTarget';
 import { formatFileSize, formatTokens } from '@/utils/format';
 import { CommandApprovalCard } from '@/components/CommandApprovalCard';
-import { InlineMath } from '@/components/MathMarkdown';
+import { InlineMath } from '@/components/DeferredInlineMath';
 import { STATUS_COLORS } from '@/theme/palette';
 
 // 自定义命令审批预设（启发式，不是 OS 沙箱）。id 仅用于持久化兼容，不是 DSH 默认预设表。
@@ -78,35 +80,34 @@ interface UnifiedComposerProps {
   placeholder?: string;
   isRunning?: boolean;
   onStop?: () => void;
-  onAddSourceClick?: () => void;
   showTelemetry?: boolean;
   /** 显示左侧的命令审批预设 selector；首次引导页面可关闭，默认保持显示。 */
   showPermissionPreset?: boolean;
-  /** 允许在未输入文字、未附加文件时提交（由外层按自身业务条件判定是否满足）。 */
-  allowEmptySubmit?: boolean;
-  /** 在输入框下方渲染外层自定义操作（例如新建笔记本的「创建笔记本」主按钮）。 */
-  renderFooterAction?: (state: ComposerActionState) => React.ReactNode;
   compact?: boolean;
   rows?: number;
 }
 
-export interface ComposerActionState {
-  /** 走与发送箭头 / Enter 完全一致的提交流程（含 composer 内已附加的文件）。 */
-  submit: () => void;
-  canSubmit: boolean;
-  hasAttachments: boolean;
-  isRunning: boolean;
-  attaching: boolean;
+export const UnifiedComposer: React.FC<UnifiedComposerProps> = (props) => {
+  const docId = useAcademyStore(s => s.doc.id);
+  return <SessionComposer key={docId} {...props} />;
+};
+
+function SessionComposer(props: UnifiedComposerProps) {
+  const draft = useAttachmentDraft();
+  return <ComposerWithDraft {...props} draft={draft} />;
 }
 
-/**
- * Harness-style AI Composer:
- * - Inline attachment strip at the TOP inside the composer box (square photo thumbnails & file chips with × remove).
- * - Persistent `<input>` refs directly on the composer (never inside transient modals/dropdowns) so Android camera/file pickers return cleanly without losing state.
- * - Left controls: (+) 拍照 / 添加图片 / 添加文件 / /compact | 自定义命令审批预设选择器
- * - Right controls: ASR mic + circular ↑ send / stop button (enabled whenever text OR attachments are present)
- */
-export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
+interface DraftComposerProps extends UnifiedComposerProps {
+  draft: AttachmentDraft;
+  creation?: {
+    canCreate: boolean;
+    renderSubmitAction: (enabled: boolean) => React.ReactNode;
+  };
+}
+
+export const ComposerWithDraft: React.FC<DraftComposerProps> = ({
+  draft,
+  creation,
   value,
   onChange,
   onSubmit,
@@ -115,16 +116,14 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
   onStop,
   showTelemetry = true,
   showPermissionPreset = true,
-  allowEmptySubmit = false,
-  renderFooterAction,
   compact = false,
   rows = 2,
 }) => {
-  const { docId,
+  const {
+    docId,
     approvalStage,
     sources,
-    config,
-    telemetry,
+    permissionPreset,
     pendingApproval,
     pendingQuestion,
     viewMode,
@@ -132,8 +131,8 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
     mainlineHallOpen,
     setPermissionPreset,
     compactNow,
-    transcribeWav,
-    showToast, } = useAcademyStore(
+    showToast: notify,
+  } = useAcademyStore(
     useShallow((s) => {
       // Streaming replaces the document each delta; the composer only needs
       // the notebook identity, source list identity and the active stage for
@@ -143,11 +142,11 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
         : undefined;
       return {
         docId: s.doc.id, sources: s.doc.sources, approvalStage,
-        config: s.config, telemetry: s.telemetry, pendingApproval: s.pendingApproval,
+        permissionPreset: s.config.permissionPreset, pendingApproval: s.pendingApproval,
         pendingQuestion: s.pendingQuestion, viewMode: s.viewMode,
         mobileSessionPane: s.mobileSessionPane, mainlineHallOpen: s.mainlineHallOpen,
         setPermissionPreset: s.setPermissionPreset, compactNow: s.compactNow,
-        transcribeWav: s.transcribeWav, showToast: s.showToast,
+        showToast: s.showToast,
       };
     }),
   );
@@ -155,8 +154,15 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
   const [recording, setRecording] = useState(false);
   const [startingRecording, setStartingRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
-  const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
-  const [attaching, setAttaching] = useState(false);
+  const { attachments, fileInputRef, ingestFiles } = draft;
+  const [readingLibrary, setReadingLibrary] = useState(false);
+  const attaching = draft.processing || readingLibrary;
+  const creating = !!creation;
+  const locked = creating && isRunning;
+  const { dragActive, dropProps } = useFileDropTarget({
+    disabled: readingLibrary,
+    onFiles: ingestFiles,
+  });
   const [existingPickerOpen, setExistingPickerOpen] = useState(false);
   const [existingQuery, setExistingQuery] = useState('');
   const [pendingSourceIds, setPendingSourceIds] = useState<string[]>([]);
@@ -164,15 +170,20 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
   // Attachments/references belong to one notebook. Switching notebooks must
   // clear the composer so an old library reference cannot be carried over.
   useEffect(() => {
-    setAttachments([]);
     setExistingPickerOpen(false);
     setExistingQuery('');
     setPendingSourceIds([]);
   }, [docId]);
 
   const recorderRef = useRef<WavRecorderHandle | null>(null);
+  const voice = useVoiceTranscription(docId, text => {
+    onChange(value ? `${value} ${text}` : text);
+  }, setTranscribing);
   const mountedRef = useRef(true);
-  useEffect(() => {
+  const showToast = (message: string) => {
+    if (mountedRef.current) notify(message);
+  };
+  useLayoutEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
@@ -185,24 +196,32 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
   }, []);
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const composingRef = useRef(false);
 
-  const activePresetId: PermissionPreset = config.permissionPreset ?? 'workspace-write';
+  const activePresetId: PermissionPreset = permissionPreset ?? 'workspace-write';
   // With a real stage visible, the approval lives in Whale-chan's narration
   // bubble (StageFooter). Keep this composer window only as the fallback for
   // chat-only / mobile-chat / flashcard views where that bubble is not mounted.
+  const [isWideViewport, setIsWideViewport] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(min-width: 768px)').matches
+      : true,
+  );
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(min-width: 768px)');
+    const onChange = (event: MediaQueryListEvent) => setIsWideViewport(event.matches);
+    setIsWideViewport(mq.matches);
+    mq.addEventListener?.('change', onChange);
+    return () => mq.removeEventListener?.('change', onChange);
+  }, []);
   const whaleBubbleVisible =
     viewMode === 'session' &&
     !mainlineHallOpen &&
     approvalStage !== undefined &&
     approvalStage !== 'none' &&
     approvalStage !== 'flashcard' &&
-    !(
-      mobileSessionPane === 'chat' &&
-      typeof window !== 'undefined' &&
-      !window.matchMedia('(min-width: 768px)').matches
-    );
+    !(mobileSessionPane === 'chat' && !isWideViewport);
   const approvalInWhaleBubble =
     whaleBubbleVisible && Boolean(pendingApproval) && !pendingQuestion;
   const currentPreset =
@@ -211,8 +230,8 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
   const sourceCount = allSources.length;
 
   const attachedExistingIds = useMemo(
-    () => new Set(attachments.map((a) => a.existingSourceId).filter(Boolean) as string[]),
-    [attachments],
+    () => new Set(draft.existing.flatMap(a => a.existingSourceId ?? [])),
+    [draft.existing],
   );
 
   const filteredSources = useMemo(() => {
@@ -237,6 +256,10 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
   };
 
   const togglePendingSource = (sourceId: string) => {
+    if (!pendingSourceIds.includes(sourceId) && draft.files.length + pendingSourceIds.length >= MAX_ATTACHMENTS) {
+      showToast(`最多添加 ${MAX_ATTACHMENTS} 个附件`);
+      return;
+    }
     setPendingSourceIds((prev) =>
       prev.includes(sourceId) ? prev.filter((id) => id !== sourceId) : [...prev, sourceId],
     );
@@ -245,16 +268,13 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
   const confirmExistingSources = async () => {
     setExistingPickerOpen(false);
     const chosenSet = new Set(pendingSourceIds);
-    // Keep all freshly uploaded attachments + already-attached reused ones that remain selected
-    const kept = attachments.filter(
-      (a) => !a.existingSourceId || chosenSet.has(a.existingSourceId),
-    );
+    const kept = draft.existing.filter(a => a.existingSourceId && chosenSet.has(a.existingSourceId));
     const toAddIds = pendingSourceIds.filter((id) => !attachedExistingIds.has(id));
     if (toAddIds.length === 0) {
-      setAttachments(kept);
+      draft.setExisting(kept);
       return;
     }
-    setAttaching(true);
+    setReadingLibrary(true);
     try {
       const added: ComposerAttachment[] = [];
       for (const sid of toAddIds) {
@@ -262,14 +282,16 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
         if (!src) continue;
         try {
           const att = await convertNotebookSourceToComposerAttachment(docId, src);
+          if (!mountedRef.current) return;
           added.push(att);
         } catch (err) {
+          if (!mountedRef.current) return;
           showToast(`读取已上传资料失败（${src.title}）：${String(err)}`);
         }
       }
-      setAttachments([...kept, ...added].slice(0, 8));
+      draft.setExisting([...kept, ...added]);
     } finally {
-      setAttaching(false);
+      if (mountedRef.current) setReadingLibrary(false);
     }
   };
 
@@ -280,28 +302,8 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
     return <FileText className="w-4 h-4 text-[var(--md-sys-color-primary)] shrink-0" />;
   };
 
-  const ingestFiles = async (files: FileList | File[] | null, forceImage = false) => {
-    if (!files || files.length === 0) return;
-    setAttaching(true);
-    try {
-      const added: ComposerAttachment[] = [];
-      for (const file of Array.from(files).slice(0, 6)) {
-        try {
-          const item = await processFileToComposerAttachment(file, forceImage);
-          added.push(item);
-        } catch (err) {
-          showToast(`附件处理失败（${file.name || '图片'}）：${String(err)}`);
-        }
-      }
-      if (added.length > 0) {
-        setAttachments((prev) => [...prev, ...added].slice(0, 8));
-      }
-    } finally {
-      setAttaching(false);
-    }
-  };
-
   const handleToggleMic = async () => {
+    if (transcribing) return;
     if (recording) {
       setRecording(false);
       const handle = recorderRef.current;
@@ -310,17 +312,16 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
       setTranscribing(true);
       try {
         const wav = await handle.stop();
-        const text = await transcribeWav(wav);
-        if (text) {
-          onChange(value ? `${value} ${text}` : text);
-        }
+        if (!mountedRef.current) return;
+        await voice.transcribe(wav);
       } catch (e) {
         showToast(`语音识别未完成：${String(e)}`);
       } finally {
-        setTranscribing(false);
+        if (mountedRef.current) setTranscribing(false);
       }
       return;
     }
+    voice.discard();
     if (startingRecording) return;
 
     try {
@@ -340,14 +341,15 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
   };
 
   const canSubmit =
-    (value.trim().length > 0 || attachments.length > 0 || allowEmptySubmit) &&
-    !isRunning &&
-    !attaching;
+    (creation ? creation.canCreate : value.trim().length > 0 || attachments.length > 0) &&
+    !isRunning && !attaching && !draft.failed && !recording && !startingRecording && !transcribing;
 
   const triggerSubmit = () => {
     if (!canSubmit) return;
+    voice.discard();
     const payload = attachments;
-    setAttachments([]);
+    // The wizard owns its draft until persistence succeeds and the page unmounts.
+    if (!creating) draft.clear();
     void onSubmit(payload);
   };
 
@@ -356,30 +358,16 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
     triggerSubmit();
   };
 
-  const handleTextareaPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
-    const items = e.clipboardData?.items;
-    if (!items) return;
-    const imgs: File[] = [];
-    for (const it of Array.from(items)) {
-      if (it.type.startsWith('image/')) {
-        const f = it.getAsFile();
-        if (f) imgs.push(f);
-      }
-    }
-    if (imgs.length > 0) {
-      e.preventDefault();
-      void ingestFiles(imgs, true);
-    }
-  };
-
-  const pct = Math.max(0, Math.min(100, telemetry.contextUsagePct));
-  const r = 5.5;
-  const circ = 2 * Math.PI * r;
-  const dashOffset = circ * (1 - pct / 100);
-
   return (
-    <div className="w-full space-y-2">
-      {!approvalInWhaleBubble && <CommandApprovalCard />}
+    <div className="w-full min-w-0 space-y-2"
+      {...(!creating && dropProps)}
+      onPaste={creating ? undefined : event => {
+        if (!event.clipboardData.files.length) return;
+        event.preventDefault();
+        if (!readingLibrary) ingestFiles(event.clipboardData.files);
+      }}
+    >
+      {!creating && !approvalInWhaleBubble && <CommandApprovalCard />}
 
       {/* Persistent hidden file/camera inputs directly mounted on composer (Android WebView safe) */}
       <input
@@ -387,9 +375,9 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
         type="file"
         accept="image/*"
         capture="environment"
-        className="sr-only"
+        hidden
         onChange={(e) => {
-          void ingestFiles(e.target.files, true);
+          if (!locked && !readingLibrary) ingestFiles(e.target.files, true);
           e.target.value = '';
         }}
       />
@@ -398,98 +386,38 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
         type="file"
         accept="image/*"
         multiple
-        className="sr-only"
+        hidden
         onChange={(e) => {
-          void ingestFiles(e.target.files, true);
+          if (!locked && !readingLibrary) ingestFiles(e.target.files, true);
           e.target.value = '';
         }}
       />
       <input
         ref={fileInputRef}
         type="file"
-        accept=".pdf,.docx,.pptx,.xlsx,.md,.txt,.csv,.json,.py,.ts,.tsx,.js,.rs,.c,.cpp,.java,image/*"
+        accept={ATTACHMENT_ACCEPT}
         multiple
-        className="sr-only"
+        hidden
         onChange={(e) => {
-          void ingestFiles(e.target.files, false);
+          if (!locked && !readingLibrary) ingestFiles(e.target.files, false);
           e.target.value = '';
         }}
       />
 
       <form
         onSubmit={handleFormSubmit}
-        className={`rounded-jj-26 bg-[var(--md-sys-color-surface-container)]/92 border border-[var(--md-sys-color-outline-variant)] focus-within:border-[var(--md-sys-color-primary)]/50 transition composer-float-shadow ${
+        className={`rounded-jj-26 bg-[var(--md-sys-color-surface-container)]/92 border border-[var(--md-sys-color-outline)] focus-within:border-[var(--md-sys-color-primary)] composer-float-shadow ${
           compact ? 'px-3 pt-2.5 pb-2' : 'px-4 pt-3.5 pb-2.5'
         }`}
       >
-        {/* Harness-Style Inline Attachment Strip (square photo thumbnails + file chips right above textarea) */}
-        {(attachments.length > 0 || attaching) && (
-          <div className="mb-2.5 flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
-            {attachments.map((att) =>
-              att.kind === 'image' && att.dataUrl ? (
-                <div
-                  key={att.id}
-                  className="relative group w-16 h-16 rounded-2xl overflow-hidden border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-scrim)]/25 shrink-0 shadow-sm"
-                  title={att.name}
-                >
-                  <img
-                    src={att.dataUrl}
-                    alt={att.name}
-                    className="w-full h-full object-cover block"
-                  />
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setAttachments((prev) => prev.filter((item) => item.id !== att.id))
-                    }
-                    className="absolute top-1 right-1 w-5 h-5 rounded-full bg-[var(--md-sys-color-scrim)]/70 text-[var(--md-sys-color-inverse-on-surface)] hover:bg-[var(--md-sys-color-error-container)] flex items-center justify-center transition-colors"
-                    title="移除图片"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                </div>
-              ) : (
-                <div
-                  key={att.id}
-                  className="relative group h-16 max-w-[190px] px-3 py-2 rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-high)] flex items-center gap-2 shrink-0 pr-7"
-                  title={att.name}
-                >
-                  <span className="w-8 h-8 rounded-xl bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] flex items-center justify-center shrink-0">
-                    <FileText className="w-4 h-4" />
-                  </span>
-                  <div className="min-w-0">
-                    <div className="text-jj-12 font-medium truncate">{att.name}</div>
-                    <div className="text-jj-10 text-[var(--md-sys-color-on-surface-variant)] truncate">
-                      {att.existingSourceId ? '资料库 · ' : ''}
-                      {formatFileSize(att.sizeBytes, 0) || '已解析'}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setAttachments((prev) => prev.filter((item) => item.id !== att.id))
-                    }
-                    className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-[var(--md-sys-color-scrim)]/40 text-[var(--md-sys-color-inverse-on-surface)] hover:bg-[var(--md-sys-color-error-container)] flex items-center justify-center transition-colors"
-                    title="移除文件"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                </div>
-              ),
-            )}
-            {attaching && (
-              <div className="h-16 px-3 rounded-2xl border border-dashed border-[var(--md-sys-color-outline-variant)] flex items-center gap-1.5 text-xs text-[var(--md-sys-color-on-surface-variant)] shrink-0">
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--md-sys-color-primary)]" />
-                <span>处理附件中...</span>
-              </div>
-            )}
-          </div>
-        )}
-
+        {!creating && <AttachmentList draft={draft} compact />}
+        {readingLibrary && <p role="status" className="text-xs">正在读取资料…</p>}
+        {dragActive && <p role="status" className="text-xs text-[var(--md-sys-color-primary)]">松手添加附件</p>}
         <textarea
+          aria-label={creating ? '学习目标（可选）' : '消息内容'}
           value={value}
+          disabled={locked}
           onChange={(e) => onChange(e.target.value)}
-          onPaste={handleTextareaPaste}
           onCompositionStart={() => {
             composingRef.current = true;
           }}
@@ -511,42 +439,43 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
               ? '正在请求麦克风权限…'
               : recording
               ? '正在聆听语音...'
-              : attachments.length > 0
+              : !creating && attachments.length > 0
                 ? '补充你的问题或整理要求（直接发送将自动分析上方附件）...'
                 : placeholder
           }
-          className={`w-full bg-transparent text-[var(--md-sys-color-on-surface)] placeholder:text-[var(--md-sys-color-on-surface-variant)]/80 resize-none outline-none leading-relaxed ${
+          className={`w-full bg-transparent text-[var(--md-sys-color-on-surface)] placeholder:text-[var(--md-sys-color-on-surface-variant)] resize-none outline-none leading-relaxed ${
             compact ? 'text-jj-13' : 'text-jj-14'
           }`}
         />
 
         {/* Bottom Controls Row: Left (+ & 自定义审批预设) | Right (Mic & ↑) */}
-        <div className="mt-1.5 flex items-center justify-between gap-2">
+        <div className="jj-composer-actions mt-2 flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0">
             {/* Circular + Menu */}
             <DropdownMenu.Root>
               <DropdownMenu.Trigger asChild>
                 <button
                   type="button"
+                  disabled={locked || readingLibrary}
                   aria-label="添加图片或文件"
-                  className="w-8 h-8 rounded-full bg-[var(--md-sys-color-surface-container-high)] hover:bg-[var(--md-sys-color-surface-container-highest)] text-[var(--md-sys-color-on-surface)] flex items-center justify-center transition-colors shrink-0"
-                  title="拍照、添加图片、添加文件或压缩上下文"
+                  className="w-8 h-8 rounded-full bg-[var(--md-sys-color-surface-container-high)] hover:bg-[var(--md-sys-color-surface-container-highest)] text-[var(--md-sys-color-on-surface)] flex items-center justify-center shrink-0"
+                  title="拍照、添加图片或文件"
                 >
                   <Plus className="w-4 h-4" />
                 </button>
               </DropdownMenu.Trigger>
               <DropdownMenu.Portal>
-                <DropdownMenu.Content data-slot="menu-content"
+                <SafeDropdownContent data-slot="menu-content"
                   side="top"
                   align="start"
                   sideOffset={8}
-                  className="z-50 w-52 p-1.5 rounded-2xl bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] shadow-2xl text-xs space-y-0.5"
+                  className="z-50 w-52 jj-action-menu p-1 text-xs space-y-0.5"
                 >
                   <DropdownMenu.Item
                     onSelect={() => {
                       cameraInputRef.current?.click();
                     }}
-                    className="flex items-center gap-2 px-3 py-2 rounded-xl cursor-pointer outline-none hover:bg-[var(--md-sys-color-surface-container-highest)]"
+                    className="flex items-center gap-2 px-3 py-2 rounded-jj-xs cursor-pointer hover:bg-[var(--md-sys-color-surface-container-highest)]"
                   >
                     <Camera className="w-3.5 h-3.5 text-[var(--md-sys-color-tertiary)]" />
                     <span>拍照（拍题 / 拍板书）</span>
@@ -555,7 +484,7 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
                     onSelect={() => {
                       imageInputRef.current?.click();
                     }}
-                    className="flex items-center gap-2 px-3 py-2 rounded-xl cursor-pointer outline-none hover:bg-[var(--md-sys-color-surface-container-highest)]"
+                    className="flex items-center gap-2 px-3 py-2 rounded-jj-xs cursor-pointer hover:bg-[var(--md-sys-color-surface-container-highest)]"
                   >
                     <ImageIcon className="w-3.5 h-3.5 text-[var(--md-sys-color-mastery)]" />
                     <span>添加图片 / 相册</span>
@@ -564,32 +493,36 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
                     onSelect={() => {
                       fileInputRef.current?.click();
                     }}
-                    className="flex items-center gap-2 px-3 py-2 rounded-xl cursor-pointer outline-none hover:bg-[var(--md-sys-color-surface-container-highest)]"
+                    className="flex items-center gap-2 px-3 py-2 rounded-jj-xs cursor-pointer hover:bg-[var(--md-sys-color-surface-container-highest)]"
                   >
                     <FilePlus2 className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)]" />
                     <span>添加文件（PDF/Word/代码）</span>
                   </DropdownMenu.Item>
-                  <DropdownMenu.Item
-                    onSelect={() => openExistingPicker()}
-                    className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl cursor-pointer outline-none hover:bg-[var(--md-sys-color-surface-container-highest)]"
-                  >
-                    <span className="flex items-center gap-2 min-w-0">
-                      <FolderOpen className="w-3.5 h-3.5 text-[var(--md-sys-color-tertiary)] shrink-0" />
-                      <span className="truncate">选择已上传资料</span>
-                    </span>
-                    <span className="text-jj-10-5 font-mono px-1.5 py-0.5 rounded-full bg-[var(--md-sys-color-surface-container)] text-[var(--md-sys-color-on-surface-variant)] shrink-0">
-                      {sourceCount}
-                    </span>
-                  </DropdownMenu.Item>
-                  <div className="my-1 h-px bg-[var(--md-sys-color-outline-variant)]" />
-                  <DropdownMenu.Item
-                    onSelect={() => void compactNow()}
-                    className="flex items-center gap-2 px-3 py-2 rounded-xl cursor-pointer outline-none hover:bg-[var(--md-sys-color-surface-container-highest)]"
-                  >
-                    <Minimize2 className="w-3.5 h-3.5 text-[var(--md-sys-color-on-surface-variant)]" />
-                    <span>压缩上下文 (/compact)</span>
-                  </DropdownMenu.Item>
-                </DropdownMenu.Content>
+                  {!creating && (
+                    <>
+                      <DropdownMenu.Item
+                        onSelect={() => openExistingPicker()}
+                        className="flex items-center justify-between gap-2 px-3 py-2 rounded-jj-xs cursor-pointer hover:bg-[var(--md-sys-color-surface-container-highest)]"
+                      >
+                        <span className="flex items-center gap-2 min-w-0">
+                          <FolderOpen className="w-3.5 h-3.5 text-[var(--md-sys-color-tertiary)] shrink-0" />
+                          <span className="truncate">选择已上传资料</span>
+                        </span>
+                        <span className="text-jj-10-5 font-mono px-1.5 py-0.5 rounded-full bg-[var(--md-sys-color-surface-container)] text-[var(--md-sys-color-on-surface-variant)] shrink-0">
+                          {sourceCount}
+                        </span>
+                      </DropdownMenu.Item>
+                      <div className="my-1 h-px bg-[var(--md-sys-color-outline-variant)]" />
+                      <DropdownMenu.Item
+                        onSelect={() => void compactNow()}
+                        className="flex items-center gap-2 px-3 py-2 rounded-jj-xs cursor-pointer hover:bg-[var(--md-sys-color-surface-container-highest)]"
+                      >
+                        <Minimize2 className="w-3.5 h-3.5 text-[var(--md-sys-color-on-surface-variant)]" />
+                        <span>压缩上下文 (/compact)</span>
+                      </DropdownMenu.Item>
+                    </>
+                  )}
+                </SafeDropdownContent>
               </DropdownMenu.Portal>
             </DropdownMenu.Root>
 
@@ -599,7 +532,7 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
               <DropdownMenu.Trigger asChild>
                 <button
                   type="button"
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)] transition-colors whitespace-nowrap min-w-0"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)] whitespace-nowrap min-w-0"
                   title="自定义命令审批策略（启发式，不是 OS 沙箱）"
                 >
                   {currentPreset.icon}
@@ -608,11 +541,11 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
                 </button>
               </DropdownMenu.Trigger>
               <DropdownMenu.Portal>
-                <DropdownMenu.Content data-slot="menu-content"
+                <SafeDropdownContent data-slot="menu-content"
                   side="top"
                   align="start"
                   sideOffset={8}
-                  className="z-50 w-72 p-1.5 rounded-2xl bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] shadow-2xl space-y-0.5 text-xs"
+                  className="z-50 w-[min(18rem,calc(100vw-1.5rem))] jj-action-menu p-1 space-y-0.5 text-xs"
                 >
                   <div className="px-2.5 py-1 text-jj-10-5 text-[var(--md-sys-color-on-surface-variant)]">
                     自定义命令审批预设（非 DSH 默认表，不是 OS 沙箱）
@@ -624,7 +557,7 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
                     <DropdownMenu.Item
                       key={p.id}
                       onSelect={() => void setPermissionPreset(p.id)}
-                      className={`px-3 py-2 rounded-xl cursor-pointer outline-none transition-colors space-y-0.5 ${
+                      className={`px-3 py-2 rounded-jj-xs cursor-pointer space-y-0.5 ${
                         activePresetId === p.id
                           ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]'
                           : 'hover:bg-[var(--md-sys-color-surface-container-highest)]'
@@ -637,7 +570,7 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
                       <div className="text-jj-11 opacity-75 leading-snug pl-5">{p.desc}</div>
                     </DropdownMenu.Item>
                   ))}
-                </DropdownMenu.Content>
+                </SafeDropdownContent>
               </DropdownMenu.Portal>
             </DropdownMenu.Root>
             )}
@@ -648,7 +581,7 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
             <button
               type="button"
               onClick={() => void handleToggleMic()}
-              disabled={transcribing || startingRecording}
+              disabled={locked || transcribing || startingRecording}
               aria-busy={startingRecording || transcribing}
               aria-label={
                 startingRecording
@@ -657,7 +590,7 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
                     ? '停止录音并转文字'
                     : '开始语音输入'
               }
-              className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors ${
+              className={`w-8 h-8 rounded-full flex items-center justify-center ${
                 recording
                   ? 'bg-[var(--md-sys-color-error-container)] text-[var(--md-sys-color-error)] jj-live-pulse'
                   : 'text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)]'
@@ -677,12 +610,12 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
               )}
             </button>
 
-            {isRunning && onStop ? (
+            {creation ? creation.renderSubmitAction(canSubmit) : isRunning && onStop ? (
               <button
                 type="button"
                 onClick={onStop}
                 aria-label="停止当前生成"
-                className="w-9 h-9 rounded-full bg-[var(--md-sys-color-error-container)] text-[var(--md-sys-color-error)] border border-[var(--md-sys-color-error)]/35 hover:bg-[var(--md-sys-color-error-container)] flex items-center justify-center transition-colors"
+                className="w-8 h-8 rounded-full bg-[var(--md-sys-color-error-container)] text-[var(--md-sys-color-error)] border border-[var(--md-sys-color-error)]/35 hover:bg-[var(--md-sys-color-error-container)] flex items-center justify-center"
                 title="停止当前生成"
               >
                 <Square className="w-3.5 h-3.5 fill-current" />
@@ -692,7 +625,7 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
                 type="submit"
                 disabled={!canSubmit}
                 aria-label="发送消息"
-                className="w-9 h-9 rounded-full bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90 disabled:opacity-35 flex items-center justify-center transition-opacity shadow-sm"
+                className="w-8 h-8 rounded-full bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90 disabled:opacity-35 flex items-center justify-center transition-opacity shadow-sm"
                 title="发送 (Enter)"
               >
                 <ArrowUp className="w-4 h-4" />
@@ -702,19 +635,11 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
         </div>
       </form>
 
-      {renderFooterAction?.({
-        submit: triggerSubmit,
-        canSubmit,
-        hasAttachments: attachments.length > 0,
-        isRunning,
-        attaching,
-      })}
-
       {/* Picker dialog for selecting already-uploaded study materials as attachments */}
       <Dialog.Root open={existingPickerOpen} onOpenChange={setExistingPickerOpen}>
         <Dialog.Portal>
           <Dialog.Overlay className="fixed inset-0 bg-[var(--md-sys-color-scrim)]/55 z-50" />
-          <Dialog.Content data-slot="dialog-content" className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[min(460px,94vw)] max-h-[80dvh] rounded-3xl bg-[var(--md-sys-color-surface)] border border-[var(--md-sys-color-outline-variant)] shadow-2xl flex flex-col overflow-hidden">
+          <Dialog.Content data-slot="dialog-content" className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[min(460px,94vw)] max-h-[80dvh] jj-dialog-surface flex flex-col overflow-hidden">
             <div className="px-5 py-3.5 border-b border-[var(--md-sys-color-outline-variant)] flex items-center justify-between gap-2 shrink-0">
               <div className="min-w-0">
                 <Dialog.Title className="text-sm font-semibold truncate">
@@ -737,14 +662,14 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
             </div>
 
             <div className="px-4 pt-3 pb-2 shrink-0">
-              <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] focus-within:border-[var(--md-sys-color-primary)]">
+              <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline)] focus-within:border-[var(--md-sys-color-primary)]">
                 <Search className="w-3.5 h-3.5 text-[var(--md-sys-color-on-surface-variant)] shrink-0" />
                 <input
                   type="text"
                   value={existingQuery}
                   onChange={(e) => setExistingQuery(e.target.value)}
                   placeholder="搜索资料名称或类型..."
-                  className="w-full bg-transparent text-xs outline-none placeholder:text-[var(--md-sys-color-on-surface-variant)]/70"
+                  className="w-full bg-transparent text-xs outline-none placeholder:text-[var(--md-sys-color-on-surface-variant)]"
                 />
               </div>
             </div>
@@ -762,7 +687,7 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
                       key={src.id}
                       type="button"
                       onClick={() => togglePendingSource(src.id)}
-                      className={`w-full text-left px-3 py-2.5 rounded-2xl border flex items-center justify-between gap-2.5 transition-colors ${
+                      className={`w-full text-left px-3 py-2.5 rounded-2xl border flex items-center justify-between gap-2.5 ${
                         selected
                           ? 'bg-[var(--md-sys-color-primary-container)]/50 border-[var(--md-sys-color-primary)]/60 text-[var(--md-sys-color-on-surface)]'
                           : 'bg-[var(--md-sys-color-surface-container-low)] border-[var(--md-sys-color-outline-variant)]/70 hover:bg-[var(--md-sys-color-surface-container)]'
@@ -788,7 +713,7 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
                         </div>
                       </div>
                       <span
-                        className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 transition-colors ${
+                        className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 ${
                           selected
                             ? 'bg-[var(--md-sys-color-primary)] border-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)]'
                             : 'border-[var(--md-sys-color-outline-variant)]'
@@ -804,20 +729,20 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
 
             <div className="px-4 py-3 border-t border-[var(--md-sys-color-outline-variant)] flex items-center justify-between gap-2 shrink-0 bg-[var(--md-sys-color-surface-container-lowest)]">
               <span className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">
-                已勾选 {pendingSourceIds.length} 份（单次最多附加 8 个）
+                已选 {pendingSourceIds.length + draft.files.length} / {MAX_ATTACHMENTS} 个附件
               </span>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => setExistingPickerOpen(false)}
-                  className="px-3.5 py-1.5 rounded-full text-xs border border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]"
+                  className="jj-btn-sm px-3.5 rounded-full text-xs border border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]"
                 >
                   取消
                 </button>
                 <button
                   type="button"
                   onClick={() => void confirmExistingSources()}
-                  className="px-4 py-1.5 rounded-full text-xs font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90"
+                  className="jj-btn-sm px-4 rounded-full text-xs font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90"
                 >
                   确认附加
                 </button>
@@ -826,53 +751,61 @@ export const UnifiedComposer: React.FC<UnifiedComposerProps> = ({
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
-
-      {/* Subtle frosted pill telemetry strip directly below the composer */}
-      {showTelemetry && (
-        <div className="flex justify-center px-2">
-          <div className="inline-flex items-center justify-center gap-x-4 gap-y-1 flex-wrap px-4 py-1 rounded-full bg-[var(--md-sys-color-surface)]/95 border border-[var(--md-sys-color-outline-variant)]/75 shadow-sm text-jj-11 font-mono text-[var(--md-sys-color-on-surface-variant)] select-none">
-            <span className="inline-flex items-center gap-1">
-              <Gauge className="w-3 h-3 opacity-80" />
-              <span>
-                {telemetry.turnCount} 轮 {telemetry.stepCount} 步 ·{' '}
-                {Math.round(telemetry.tokensPerSec)} tok/s
-              </span>
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <Database className="w-3 h-3 opacity-80" />
-              <span>
-                {formatTokens(telemetry.totalTokens)} tok · 缓存命中{' '}
-                {Math.round(telemetry.cacheHitPct)}%
-              </span>
-            </span>
-            <span className="inline-flex items-center gap-1.5" title="上下文窗口占用率">
-              <svg width="14" height="14" viewBox="0 0 14 14" className="-rotate-90">
-                <circle
-                  cx="7"
-                  cy="7"
-                  r={r}
-                  fill="none"
-                  stroke="currentColor"
-                  strokeOpacity="0.25"
-                  strokeWidth="1.6"
-                />
-                <circle
-                  cx="7"
-                  cy="7"
-                  r={r}
-                  fill="none"
-                  stroke={pct >= 75 ? STATUS_COLORS.usageWarning : 'var(--md-sys-color-primary)'}
-                  strokeWidth="1.6"
-                  strokeDasharray={circ}
-                  strokeDashoffset={dashOffset}
-                  strokeLinecap="round"
-                />
-              </svg>
-              <span>{pct < 1 ? '<1%' : `${Math.round(pct)}%`}</span>
-            </span>
-          </div>
-        </div>
-      )}
+      {showTelemetry && <ComposerTelemetry />}
     </div>
   );
 };
+
+const ComposerTelemetry = React.memo(function ComposerTelemetry() {
+  const telemetry = useAcademyStore(state => state.telemetry);
+  const pct = Math.max(0, Math.min(100, telemetry.contextUsagePct));
+  const radius = 5.5;
+  const circ = 2 * Math.PI * radius;
+  const dashOffset = circ * (1 - pct / 100);
+
+  return (
+    <div className="flex justify-center px-2">
+      <div className="inline-flex items-center justify-center gap-x-4 gap-y-1 flex-wrap px-4 py-1 rounded-full bg-[var(--md-sys-color-surface)]/95 border border-[var(--md-sys-color-outline-variant)]/75 shadow-sm text-jj-11 font-mono text-[var(--md-sys-color-on-surface-variant)] select-none">
+        <span className="inline-flex items-center gap-1">
+          <Gauge className="w-3 h-3 opacity-80" />
+          <span>
+            {telemetry.turnCount} 轮 {telemetry.stepCount} 步 ·{' '}
+            {Math.round(telemetry.tokensPerSec)} tok/s
+          </span>
+        </span>
+        <span className="inline-flex items-center gap-1">
+          <Database className="w-3 h-3 opacity-80" />
+          <span>
+            {formatTokens(telemetry.totalTokens)} tok · 缓存命中{' '}
+            {Math.round(telemetry.cacheHitPct)}%
+          </span>
+        </span>
+        <span className="inline-flex items-center gap-1.5" title="上下文窗口占用率">
+          <svg width="14" height="14" viewBox="0 0 14 14" className="-rotate-90">
+            <circle
+              cx="7"
+              cy="7"
+              r={radius}
+              fill="none"
+              stroke="currentColor"
+              strokeOpacity="0.25"
+              strokeWidth="1.6"
+            />
+            <circle
+              cx="7"
+              cy="7"
+              r={radius}
+              fill="none"
+              stroke={pct >= 75 ? STATUS_COLORS.usageWarning : 'var(--md-sys-color-primary)'}
+              strokeWidth="1.6"
+              strokeDasharray={circ}
+              strokeDashoffset={dashOffset}
+              strokeLinecap="round"
+            />
+          </svg>
+          <span>{pct < 1 ? '<1%' : `${Math.round(pct)}%`}</span>
+        </span>
+      </div>
+    </div>
+  );
+});

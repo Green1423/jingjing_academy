@@ -28,12 +28,12 @@ export const MessageAttachmentsRow: React.FC<MessageAttachmentsRowProps> = ({
             title={att.name}
             className={`${
               compact ? 'w-14 h-14 rounded-xl' : 'w-20 h-20 rounded-2xl'
-            } object-cover border border-white/15 shadow-xs bg-[var(--md-sys-color-scrim)]/20`}
+            } object-cover border border-jj-paper/15 shadow-xs bg-[var(--md-sys-color-scrim)]/20`}
           />
         ) : (
           <span
             key={`${att.name}-${idx}`}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[var(--md-sys-color-scrim)]/15 border border-white/10 text-jj-11-5 max-w-[200px]"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[var(--md-sys-color-scrim)]/15 border border-jj-paper/10 text-jj-11-5 max-w-[200px]"
             title={att.name}
           >
             <FileText className="w-3.5 h-3.5 shrink-0 opacity-85" />

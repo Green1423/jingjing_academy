@@ -1,7 +1,6 @@
 import { useMemo, type CSSProperties } from 'react';
 import { ArrowRight, Bot } from 'lucide-react';
 import type { TopicProgress } from '@/types/models';
-import { PROGRESS_COLORS } from '@/theme/palette';
 import { InlineMath } from '@/components/MathMarkdown';
 import { useCountUpMany } from '@/utils/motion';
 import { summarizeProgress } from '@/utils/progress';
@@ -73,21 +72,21 @@ export function ProgressSection({
           </div>
         </div>
       ) : (
-        <div className="rounded-3xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] p-5 md:p-7 space-y-5">
-          <div className="grid grid-cols-1 sm:grid-cols-[220px_minmax(0,1fr)] items-center gap-6 md:gap-8">
-            {/* Donut Ring */}
-            <div className="relative mx-auto w-[210px] h-[210px] flex items-center justify-center">
-              <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
+        <div className="rounded-3xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] p-4 sm:p-5 md:p-7 space-y-4 sm:space-y-5">
+          <div className="grid grid-cols-1 md:grid-cols-[200px_minmax(0,1fr)] items-center gap-5 md:gap-8">
+            {/* Donut Ring (fluid on phones and narrow panes) */}
+            <div className="relative mx-auto w-[min(210px,60vw)] max-w-[210px] aspect-square flex items-center justify-center">
+              <svg className="w-full h-full" viewBox={`0 0 ${size} ${size}`}>
                 {/* Base track (尚未开始) */}
                 <circle
                   cx={cx}
                   cy={cy}
                   r={radius}
                   fill="none"
-                  stroke="var(--md-sys-color-outline-variant)"
+                  stroke="var(--md-sys-color-outline)"
                   strokeWidth={strokeWidth}
                 />
-                {/* Strong arc (Blue) */}
+                {/* Strong arc */}
                 {strongLen > 0 && (
                   <circle
                     key={`strong-${progress.pct}`}
@@ -97,14 +96,14 @@ export function ProgressSection({
                     cy={cy}
                     r={radius}
                     fill="none"
-                    stroke={PROGRESS_COLORS.strong}
+                    stroke="var(--md-sys-color-primary)"
                     strokeWidth={strokeWidth}
                     strokeDasharray={`${strongLen} ${circumference}`}
                     strokeLinecap="round"
                     transform={`rotate(-90 ${cx} ${cy})`}
                   />
                 )}
-                {/* Needs-work arc (Pink) */}
+                {/* Needs-work arc */}
                 {needsLen > 0 && (
                   <circle
                     key={`needs-${progress.pct}-${progress.needsWork}`}
@@ -114,7 +113,7 @@ export function ProgressSection({
                     cy={cy}
                     r={radius}
                     fill="none"
-                    stroke={PROGRESS_COLORS.needsWork}
+                    stroke="var(--md-sys-color-error)"
                     strokeWidth={strokeWidth}
                     strokeDasharray={`${needsLen} ${circumference}`}
                     strokeDashoffset={-strongLen}
@@ -137,24 +136,24 @@ export function ProgressSection({
               {/* Floating count pills matching screenshot */}
               {progress.strong > 0 && (
                 <span
-                  style={{ left: strongBadgeX, top: strongBadgeY }}
-                  className="absolute -translate-x-1/2 -translate-y-1/2 min-w-[26px] h-[22px] px-1.5 rounded-full bg-jj-blue text-[var(--md-sys-color-inverse-on-surface)] text-jj-11 font-semibold flex items-center justify-center shadow-md"
+                  style={{ left: `${(strongBadgeX / size) * 100}%`, top: `${(strongBadgeY / size) * 100}%` }}
+                  className="absolute -translate-x-1/2 -translate-y-1/2 min-w-[26px] h-[22px] px-1.5 rounded-full bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] text-jj-11 font-semibold flex items-center justify-center shadow-md"
                 >
                   {shownStrong}
                 </span>
               )}
               {progress.notStarted > 0 && (
                 <span
-                  style={{ left: remBadgeX, top: remBadgeY }}
-                  className="absolute -translate-x-1/2 -translate-y-1/2 min-w-[26px] h-[22px] px-1.5 rounded-full bg-jj-graphite border border-white/15 text-[var(--md-sys-color-inverse-on-surface)] text-jj-11 font-semibold flex items-center justify-center shadow-md"
+                  style={{ left: `${(remBadgeX / size) * 100}%`, top: `${(remBadgeY / size) * 100}%` }}
+                  className="absolute -translate-x-1/2 -translate-y-1/2 min-w-[26px] h-[22px] px-1.5 rounded-full bg-[var(--md-sys-color-surface-container-highest)] border border-[var(--md-sys-color-outline)] text-[var(--md-sys-color-on-surface)] text-jj-11 font-semibold flex items-center justify-center shadow-md"
                 >
                   {shownRemaining}
                 </span>
               )}
               {progress.needsWork > 0 && (
                 <span
-                  style={{ left: needsBadgeX, top: needsBadgeY }}
-                  className="absolute -translate-x-1/2 -translate-y-1/2 min-w-[26px] h-[22px] px-1.5 rounded-full bg-jj-pink text-[var(--md-sys-color-inverse-on-surface)] text-jj-11 font-semibold flex items-center justify-center shadow-md"
+                  style={{ left: `${(needsBadgeX / size) * 100}%`, top: `${(needsBadgeY / size) * 100}%` }}
+                  className="absolute -translate-x-1/2 -translate-y-1/2 min-w-[26px] h-[22px] px-1.5 rounded-full bg-[var(--md-sys-color-error)] text-[var(--md-sys-color-on-error)] text-jj-11 font-semibold flex items-center justify-center shadow-md"
                 >
                   {shownNeedsWork}
                 </span>
@@ -164,13 +163,13 @@ export function ProgressSection({
             {/* Right Topic Progress Bars */}
             <div className="space-y-4 min-w-0">
               {(topics ?? []).map((topic, topicIndex) => {
-                const ratio = Math.min(100, Math.round((topic.completed / Math.max(topic.total, 1)) * 100));
+                const ratio = Math.max(0, Math.min(100, Math.round((topic.completed / Math.max(topic.total, 1)) * 100)));
                 const barColor =
                   topic.status === 'strong'
-                    ? 'bg-jj-blue'
+                    ? 'bg-[var(--md-sys-color-primary)]'
                     : topic.status === 'needs-work'
-                      ? 'bg-jj-pink'
-                      : 'bg-[var(--md-sys-color-outline-variant)]';
+                      ? 'bg-[var(--md-sys-color-error)]'
+                      : 'bg-[var(--md-sys-color-outline)]';
                 return (
                   <button
                     key={topic.id}
@@ -188,10 +187,10 @@ export function ProgressSection({
                     <div className="w-full h-1.5 rounded-full bg-[var(--md-sys-color-surface-container-highest)] overflow-hidden">
                       <div
                         style={{
-                          width: `${ratio}%`,
+                          scale: `${ratio / 100} 1`,
                           animationDelay: `${Math.min(topicIndex, 8) * 40}ms`,
                         }}
-                        className={`jj-progress-fill h-full rounded-full transition-[width] ${barColor}`}
+                        className={`jj-progress-fill h-full w-full rounded-full ${barColor}`}
                       />
                     </div>
                     <div className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)] tabular-nums">
@@ -206,15 +205,15 @@ export function ProgressSection({
           {/* Legend */}
           <div className="flex items-center justify-center gap-5 pt-1 text-jj-11-5 text-[var(--md-sys-color-on-surface-variant)]">
             <span className="inline-flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-full bg-jj-blue" />
+              <span className="w-2.5 h-2.5 rounded-full bg-[var(--md-sys-color-primary)]" />
               <span>强项</span>
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-full bg-jj-pink" />
+              <span className="w-2.5 h-2.5 rounded-full bg-[var(--md-sys-color-error)]" />
               <span>待提升领域</span>
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-full bg-[var(--md-sys-color-outline-variant)]" />
+              <span className="w-2.5 h-2.5 rounded-full bg-[var(--md-sys-color-outline)]" />
               <span>尚未开始</span>
             </span>
           </div>

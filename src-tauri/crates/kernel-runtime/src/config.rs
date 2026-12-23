@@ -31,7 +31,27 @@ impl AcademyRuntime {
         entry.clone()
     }
 
-    pub(crate) fn persist_telemetry(&self, key: &str, stats: &TelemetryStats, usage: Option<&TokenUsage>, notebook_id: Option<&str>) {
+    // A consumed prefetch and another classroom can publish usage concurrently.
+    // Serialize the entire read/modify/write, including history rotation.
+    pub(crate) async fn persist_telemetry(
+        self: &Arc<Self>, key: &str, stats: &TelemetryStats,
+        usage: Option<&TokenUsage>, notebook_id: Option<&str>,
+    ) {
+        let guard = self.telemetry_io.clone().lock_owned().await;
+        let runtime = Arc::clone(self);
+        let key = key.to_owned();
+        let stats = stats.clone();
+        let usage = usage.cloned();
+        let notebook_id = notebook_id.map(str::to_owned);
+        if let Err(error) = tokio::task::spawn_blocking(move || {
+            let _guard = guard;
+            runtime.write_telemetry(&key, &stats, usage.as_ref(), notebook_id.as_deref());
+        }).await {
+            eprintln!("[telemetry] persistence task failed: {error}");
+        }
+    }
+
+    fn write_telemetry(&self, key: &str, stats: &TelemetryStats, usage: Option<&TokenUsage>, notebook_id: Option<&str>) {
         let mut persisted = std::fs::read_to_string(&self.telemetry_path)
             .ok()
             .and_then(|raw| serde_json::from_str::<PersistedTelemetryFile>(&raw).ok())
@@ -92,10 +112,9 @@ impl AcademyRuntime {
         // the shadow teaching request, so changing only them must not kill an
         // in-flight/completed next-Step prefetch. Every teaching/runtime field
         // retains the previous invalidate-on-change behaviour.
+        let _serial = self.save_gate.lock().await;
         let previous = self.config.read().await.clone();
-        if runtime_affects_prefetch(&previous, &next) {
-            self.invalidate_prefetch().await;
-        }
+        let invalidate = runtime_affects_prefetch(&previous, &next);
         self.approval_gate.set_preset(next.permission_preset).await;
         {
             let mut tel = self.telemetry.write().await;
@@ -110,18 +129,29 @@ impl AcademyRuntime {
             }
         }
         self.persist_config(&next);
-        *self.config.write().await = next;
+        if invalidate {
+            // Publish settings and retire the old job under the same lock as
+            // registration so an old-model request cannot slip between them.
+            let mut owner = self.prefetch_cancel.write().await;
+            *self.config.write().await = next;
+            self.retire_prefetch_locked(&mut owner, "config-changed").await;
+        } else {
+            *self.config.write().await = next;
+        }
     }
 
     /// Apply a custom heuristic approval preset. Approvals are always one-shot, so
     /// there is no remembered session grant to clear when the preset changes.
     pub async fn set_permission_preset(&self, preset: PermissionPreset) {
+        let _serial = self.save_gate.lock().await;
         self.approval_gate.set_preset(preset).await;
         let cfg = {
             let mut guard = self.config.write().await;
+            if guard.permission_preset == preset { return; }
             guard.permission_preset = preset;
             guard.clone()
         };
+        self.invalidate_prefetch_with_reason("config-changed").await;
         self.persist_config(&cfg);
     }
 

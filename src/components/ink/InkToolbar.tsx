@@ -122,6 +122,7 @@ export const InkAnnotationToolbar: FC<InkToolbarProps> = ({
             ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]'
             : 'text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]'
         }`}
+        aria-pressed={!!config.rulerEnabled}
         title={config.rulerEnabled ? '隐藏直尺' : '显示直尺（可拖动旋转，贴近尺边自动画直线）'}
       >
         <Ruler className="w-3.5 h-3.5" />

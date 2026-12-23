@@ -1,3 +1,4 @@
+import { prefersReducedMotion } from '@/utils/motion';
 import {
   ArrowDown,
   ArrowRight,
@@ -316,7 +317,7 @@ export function NoteHeadingMenuItems({
         onClick={() => {
           const heading = document.getElementById(target.headingId);
           if (heading) {
-            heading.scrollIntoView({ block: 'start', behavior: 'smooth' });
+            heading.scrollIntoView({ block: 'start', behavior: prefersReducedMotion() ? 'instant' : 'smooth' });
           } else {
             showToast('当前视图找不到这一节，切到预览后可再试');
           }
@@ -353,9 +354,20 @@ export function NoteHeadingMenuItems({
 interface ExamPaperMenuProps extends MenuProps {
   target: ExamPaperTarget;
   openPaper: (paperId: string) => void;
+  sendExamFollowUp: (
+    paperId: string,
+    prompt: string,
+    opts?: { mode?: 'explain' | 'grade' },
+  ) => Promise<void>;
 }
 
-export function ExamPaperMenuItems({ target, onClose, showToast, openPaper }: ExamPaperMenuProps) {
+export function ExamPaperMenuItems({
+  target,
+  onClose,
+  showToast,
+  openPaper,
+  sendExamFollowUp,
+}: ExamPaperMenuProps) {
   return (
     <>
       <ContextMenuHeader
@@ -370,6 +382,19 @@ export function ExamPaperMenuItems({ target, onClose, showToast, openPaper }: Ex
         }}
       >
         打开这份试卷
+      </ContextMenuItem>
+      <ContextMenuItem
+        icon={<Sparkles className="w-3.5 h-3.5 text-[var(--md-sys-color-tertiary)] shrink-0" />}
+        onClick={() => {
+          void sendExamFollowUp(
+            target.paperId,
+            `请围绕整张试卷《${target.title}》为我梳理考点分布、整体解题思路与薄弱点建议。`,
+            { mode: 'explain' },
+          );
+          onClose();
+        }}
+      >
+        让 AI 讲评整张试卷
       </ContextMenuItem>
       <ContextMenuItem
         icon={<Copy className="w-3.5 h-3.5 opacity-80 shrink-0" />}

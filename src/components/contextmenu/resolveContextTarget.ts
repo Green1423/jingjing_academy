@@ -1,10 +1,11 @@
 import type { CanvasDocument, MindmapNode, NotebookMeta, StageKind } from '@/types/models';
-import type { ContextTarget, ContextViewMode, SessionFileKind } from './types';
+import type { ContextTarget, ContextViewMode, ContextZone, SessionFileKind } from './types';
 
 export interface ContextTargetData {
   selectedText: string;
   cardId: string | null;
   canvasEdgeId: string | null;
+  mb3dObjectId: string | null;
   mindmapNodeId: string | null;
   slideBlockId: string | null;
   slideFrameIdxRaw: string | undefined;
@@ -32,12 +33,23 @@ export interface ContextTargetData {
   sessionFileNoteId: string | null;
   sessionFilePaperId: string | null;
   sessionFileId: string | null;
+  zone: ContextZone | null;
 }
+
+const VALID_ZONES = new Set<ContextZone>([
+  'sidebar',
+  'chat-drawer',
+  'hub',
+  'exam-bank',
+  'wrong-book',
+  'mathboard3d',
+]);
 
 export function readContextTargetData(target: HTMLElement): ContextTargetData {
   const selectedText = window.getSelection()?.toString().trim() ?? '';
   const cardEl = target.closest<HTMLElement>('[data-ctx-card-id]');
   const edgeEl = target.closest('[data-ctx-edge-id]');
+  const mb3dObjEl = target.closest<HTMLElement>('[data-ctx-mb3d-obj-id]');
   const mmEl = target.closest<HTMLElement>('[data-ctx-mm-node-id]');
   const slideBlockEl = target.closest<HTMLElement>('[data-ctx-slide-block-id]');
   const slideFrameEl = target.closest<HTMLElement>('[data-ctx-slide-frame-idx]');
@@ -54,11 +66,14 @@ export function readContextTargetData(target: HTMLElement): ContextTargetData {
   const examQuestionEl = target.closest<HTMLElement>('[data-ctx-exam-question-id]');
   const scheduleEl = target.closest<HTMLElement>('[data-ctx-schedule-id]');
   const sessionFileEl = target.closest<HTMLElement>('[data-ctx-session-file-kind]');
+  const zoneEl = target.closest<HTMLElement>('[data-ctx-zone]');
+  const rawZone = zoneEl?.dataset.ctxZone as ContextZone | undefined;
 
   return {
     selectedText,
     cardId: cardEl?.dataset.ctxCardId ?? null,
     canvasEdgeId: edgeEl?.getAttribute('data-ctx-edge-id') ?? null,
+    mb3dObjectId: mb3dObjEl?.dataset.ctxMb3dObjId ?? null,
     mindmapNodeId: mmEl?.dataset.ctxMmNodeId ?? null,
     slideBlockId: slideBlockEl?.dataset.ctxSlideBlockId ?? null,
     slideFrameIdxRaw: slideFrameEl?.dataset.ctxSlideFrameIdx,
@@ -86,6 +101,7 @@ export function readContextTargetData(target: HTMLElement): ContextTargetData {
     sessionFileNoteId: sessionFileEl?.dataset.ctxSessionFileNoteId ?? null,
     sessionFilePaperId: sessionFileEl?.dataset.ctxSessionFilePaperId ?? null,
     sessionFileId: sessionFileEl?.dataset.ctxSessionFileId || null,
+    zone: rawZone && VALID_ZONES.has(rawZone) ? rawZone : null,
   };
 }
 
@@ -129,9 +145,27 @@ export function resolveContextTarget({
   } = data;
 
   // Resolve ONE primary target object (strict object-specific menu).
-  let resolved: ContextTarget = { kind: 'general' };
+  let resolved: ContextTarget = { kind: 'general', zone: data.zone };
   if (selectedText) {
     resolved = { kind: 'selection', text: selectedText, cardId };
+  } else if (data.mb3dObjectId) {
+    const obj = doc.mathBoard?.scene3d?.objects.find((item) => item.id === data.mb3dObjectId);
+    if (obj) {
+      const name = obj.label?.trim() || obj.id;
+      const summary = 'expression' in obj && typeof obj.expression === 'string'
+        ? obj.expression
+        : 'x' in obj && 'y' in obj && 'z' in obj
+          ? `(${obj.x}, ${obj.y}, ${obj.z})`
+          : obj.kind;
+      resolved = {
+        kind: 'mathboard3d-object',
+        objectId: obj.id,
+        name,
+        objectKind: obj.kind,
+        hidden: Boolean(obj.hidden),
+        summary,
+      };
+    }
   } else if (cardId) {
     const card = doc.cards.find((c) => c.id === cardId);
     resolved = {
@@ -295,8 +329,22 @@ export function resolveContextTarget({
       paperId: data.sessionFilePaperId || null,
       fileId: data.sessionFileId || null,
     };
+  } else if (data.zone === 'sidebar' || data.zone === 'chat-drawer') {
+    resolved = { kind: 'general', zone: data.zone };
   } else if (viewMode === 'session' && activeStage !== 'none') {
-    resolved = { kind: 'stage-empty', stage: activeStage };
+    resolved = {
+      kind: 'stage-empty',
+      stage: activeStage,
+      mathMode: activeStage === 'math'
+        ? (data.zone === 'mathboard3d' || doc.mathBoard?.mode === '3d' ? '3d' : '2d')
+        : undefined,
+    };
+  } else if (viewMode === 'hub') {
+    resolved = { kind: 'general', zone: data.zone ?? 'hub' };
+  } else if (viewMode === 'exam-bank') {
+    resolved = { kind: 'general', zone: data.zone ?? 'exam-bank' };
+  } else if (viewMode === 'wrong-book') {
+    resolved = { kind: 'general', zone: data.zone ?? 'wrong-book' };
   }
 
   return resolved;

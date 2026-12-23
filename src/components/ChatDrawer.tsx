@@ -1,34 +1,22 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useShallow } from 'zustand/react/shallow';
+import React, { useState } from 'react';
 import {
   ArrowDown,
   Check,
   GitBranch,
   Minimize2,
-  RotateCw,
   X,
 } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
-import { useFreshIds, usePresence } from '@/utils/motion';
-import { InlineMath, MathMarkdown } from '@/components/MathMarkdown';
+import { usePanelPresence } from '@/utils/motion';
+import { InlineMath } from '@/components/MathMarkdown';
 import { UnifiedComposer } from '@/components/UnifiedComposer';
 import { SwarmPanel } from '@/components/SwarmPanel';
 import { MessageAttachmentsRow } from '@/components/MessageAttachmentsRow';
 import { SessionArtifactsBar } from '@/components/SessionArtifactsBar';
-import { isChatRetryLabel } from '@/utils/retry';
-import { timelineToolRowIds } from '@/utils/messageTimeline';
-import { ChatReasoningBlock, ChatToolRow } from '@/components/ChatRecordParts';
+import { AssistantTimeline, ChatEmptyState, ChatToolRow, MessageRetryButton } from '@/components/ChatRecordParts';
+import { useSessionChat } from '@/hooks/useSessionChat';
 import { StepBranchSwitcher } from '@/components/StepBranchSwitcher';
 import { TeachingBranchLinks } from '@/components/TeachingBranchLinks';
-import {
-  isStepBranchSession,
-  sessionBranchParentId,
-  stepFollowupSurfaceIsEmpty,
-  withoutInheritedStepBranchMessages,
-} from '@/utils/sessionBranches';
-import type { ChatDrawerItem, ComposerAttachment } from '@/types/models';
-
-const EMPTY_CHAT_ITEMS: ChatDrawerItem[] = [];
 
 /**
  * Collapsible right-side traditional AI conversation drawer.
@@ -36,138 +24,46 @@ const EMPTY_CHAT_ITEMS: ChatDrawerItem[] = [];
  * users can slide it open anytime to read full reasoning chains, tool logs, or branch Q&A.
  */
 export const ChatDrawer: React.FC = () => {
-  const { chatDrawerOpen,
-    setChatDrawerOpen,
-    chatItems,
-    isRunning,
-    isThinking,
-    streamingAssistantId,
-    sendPrompt,
-    stopGeneration,
-    compactNow,
-    stepMode,
-    activeStepIndex,
-    retryPrompt,
-    retryBusy,
-    retryLastAction,
-    activeSessionId,
-    lessonNarrationPending,
-    sendStepFollowup,
-    sessions, } = useAcademyStore(
-    useShallow((s) => ({ chatDrawerOpen: s.chatDrawerOpen, setChatDrawerOpen: s.setChatDrawerOpen, chatItems: s.chatItems, isRunning: s.isRunning, isThinking: s.isThinking, streamingAssistantId: s.streamingAssistantId, sendPrompt: s.sendPrompt, stopGeneration: s.stopGeneration, compactNow: s.compactNow, stepMode: s.stepMode, activeStepIndex: s.activeStepIndex, retryPrompt: s.retryPrompt, retryBusy: s.retryBusy, retryLastAction: s.retryLastAction, activeSessionId: s.activeSessionId, lessonNarrationPending: s.lessonNarrationPending, sendStepFollowup: s.sendStepFollowup, sessions: s.doc.sessions })),
-  );
-  const drawerPresence = usePresence(chatDrawerOpen, 160);
-
+  const open = useAcademyStore(s => s.chatDrawerOpen);
+  const presence = usePanelPresence(open);
+  // The parent is keyed by session. Keep its draft when closing, but detach stream subscriptions.
   const [input, setInput] = useState('');
-  const [expandedReasoning, setExpandedReasoning] = useState<Record<string, boolean>>({});
-  const [showScrollDown, setShowScrollDown] = useState(false);
-  const activeSession = (sessions ?? []).find((session) => session.id === activeSessionId);
-  const activeBranchParent = isStepBranchSession(activeSession)
-    ? sessionBranchParentId(activeSession)
-    : null;
-  const isStepFollowupMode = stepMode && activeStepIndex > 0;
-  const branchPickerEmpty = stepFollowupSurfaceIsEmpty(activeSession, isStepFollowupMode);
-  const branchParentMessages = (sessions ?? []).find(
-    (session) => session.id === activeBranchParent,
-  )?.messages;
-  const displayedItems = useMemo(
-    () => (branchPickerEmpty
-      ? EMPTY_CHAT_ITEMS
-      : withoutInheritedStepBranchMessages(activeSession, chatItems, branchParentMessages)),
-    [branchPickerEmpty, activeSession, chatItems, branchParentMessages],
-  );
-  const timelineRowIds = timelineToolRowIds(displayedItems);
-  const freshMessageIds = useFreshIds(displayedItems.map((item) => item.id));
+  if (!presence.mounted) return null;
+  return <DrawerContent input={input} setInput={setInput} panelProps={presence.props} />;
+};
 
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const autoFollowRef = useRef(true);
-  const lastScrollTopRef = useRef(0);
-  const rafRef = useRef<number | null>(null);
+function DrawerContent({ input, setInput, panelProps }: {
+  input: string;
+  setInput: (value: string) => void;
+  panelProps: ReturnType<typeof usePanelPresence>['props'];
+}) {
+  const setChatDrawerOpen = useAcademyStore(s => s.setChatDrawerOpen);
+  const compactNow = useAcademyStore(s => s.compactNow);
+  const {
+    activeSession, isRunning, isThinking, streamingAssistantId, retryPrompt,
+    lessonNarrationPending, isStepFollowupMode, activeStepIndex, activeBranchParent,
+    emptyMode, handleSubmit, displayedItems, timelineRowIds, freshMessageIds,
+    scrollRef, handleScroll, resumeAutoFollow, showScrollDown,
+    sendStepFollowup, sendPrompt, stopGeneration,
+  } = useSessionChat(input, setInput);
 
-  // Extra guard on top of the keyed remount in SessionView: an unsent draft must
-  // never follow the user into another session and be sent to the wrong context.
-  useEffect(() => {
-    setInput('');
-  }, [activeSessionId]);
-
-  const handleScroll = useCallback(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
-    const atBottom = dist <= 28;
-    const scrolledUp = el.scrollTop < lastScrollTopRef.current - 2;
-    lastScrollTopRef.current = el.scrollTop;
-    if (scrolledUp && !atBottom) {
-      autoFollowRef.current = false;
-    } else if (atBottom) {
-      autoFollowRef.current = true;
-    }
-    setShowScrollDown(!atBottom);
-  }, []);
-
-  const resumeAutoFollow = useCallback(() => {
-    autoFollowRef.current = true;
-    setShowScrollDown(false);
-    const el = scrollRef.current;
-    if (el) {
-      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
-      lastScrollTopRef.current = el.scrollHeight;
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!chatDrawerOpen) return;
-    if (!autoFollowRef.current) {
-      const el = scrollRef.current;
-      if (el) {
-        const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
-        setShowScrollDown(dist > 28);
-      }
-      return;
-    }
-    if (rafRef.current !== null) {
-      window.cancelAnimationFrame(rafRef.current);
-    }
-    rafRef.current = window.requestAnimationFrame(() => {
-      rafRef.current = null;
-      const el = scrollRef.current;
-      if (!el || !autoFollowRef.current) return;
-      el.scrollTop = el.scrollHeight;
-      lastScrollTopRef.current = el.scrollTop;
-      setShowScrollDown(false);
-    });
-    return () => {
-      if (rafRef.current !== null) {
-        window.cancelAnimationFrame(rafRef.current);
-        rafRef.current = null;
-      }
-    };
-  }, [displayedItems, chatDrawerOpen, isThinking]);
-
-  if (!drawerPresence.mounted) {
-    // The top-bar drawer button is the only drawer toggle (desktop). Do not add
-    // a second vertical handle here: Step follow-up opening is merged there.
-    return null;
-  }
-
-  const handleSubmit = async (attachments: ComposerAttachment[] = []) => {
-    if ((!input.trim() && attachments.length === 0) || isRunning) return;
-    const text = input;
-    setInput('');
-    resumeAutoFollow();
-    if (isStepFollowupMode) {
-      await sendStepFollowup(text, attachments);
-    } else {
-      await sendPrompt(text, false, null, undefined, attachments);
-    }
+  const closeDrawer = () => {
+    setChatDrawerOpen(false);
+    document.querySelector<HTMLButtonElement>('[data-testid="drawer-toggle"]')?.focus({ preventScroll: true });
   };
+
 
   return (
     <aside
-      data-state={drawerPresence.state}
-      aria-hidden={drawerPresence.state === 'closed' ? true : undefined}
-      inert={drawerPresence.state === 'closed' ? true : undefined}
-      className="jj-chat-drawer no-print fixed inset-0 z-50 md:static md:z-30 shrink-0 h-full flex flex-col bg-[var(--md-sys-color-surface-container-low)] md:border-l border-[var(--md-sys-color-outline-variant)] shadow-2xl relative"
+      {...panelProps}
+      data-panel="right"
+      data-ctx-zone="chat-drawer"
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return;
+        event.stopPropagation();
+        closeDrawer();
+      }}
+      className="jj-chat-drawer no-print md:z-30 shrink-0 h-full flex flex-col bg-[var(--md-sys-color-surface-container-low)] md:border-l border-[var(--md-sys-color-outline-variant)] relative"
     >
       {/* Drawer Header */}
       <div className="h-12 px-4 flex items-center justify-between border-b border-[var(--md-sys-color-outline-variant)]">
@@ -178,7 +74,7 @@ export const ChatDrawer: React.FC = () => {
               : '对话与思考抽屉'}
           </span>
           {isStepFollowupMode && activeBranchParent && (
-            <span className="px-2 py-0.5 rounded-full text-jj-10 bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-tertiary)] flex items-center gap-1">
+            <span className="px-2 py-0.5 rounded-full text-jj-10 bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-on-tertiary-container)] flex items-center gap-1">
               <GitBranch className="w-3 h-3" />
               隔离分支
             </span>
@@ -196,8 +92,9 @@ export const ChatDrawer: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={() => setChatDrawerOpen(false)}
+            onClick={closeDrawer}
             className="p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]"
+            aria-label="收起对话抽屉"
             title="收起对话抽屉"
           >
             <X className="w-4 h-4" />
@@ -214,20 +111,7 @@ export const ChatDrawer: React.FC = () => {
           onScroll={handleScroll}
           className="h-full overflow-y-auto px-3.5 py-3 space-y-3"
         >
-        {branchPickerEmpty && (
-          <div className="px-3 py-8 text-center text-jj-11-5 text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">
-            当前只看追问分支。
-            <br />
-            在下方输入问题会自动新建并进入一条 Step {Math.max(1, activeStepIndex)} 追问分支；退出 Step 后可看完整主线。
-          </div>
-        )}
-        {!branchPickerEmpty && displayedItems.length === 0 && (
-          <div className="px-3 py-8 text-center text-jj-11-5 text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">
-            这是 Step {Math.max(1, activeStepIndex)} 的一条追问分支。
-            <br />
-            可在这里继续追问或改动画布；主线与其它分支不会被修改。
-          </div>
-        )}
+        {!displayedItems.length && <ChatEmptyState mode={emptyMode} step={activeStepIndex} />}
         {displayedItems.map((item) => {
           if (item.role === 'tool') {
             if (timelineRowIds.has(item.id)) return null;
@@ -254,7 +138,7 @@ export const ChatDrawer: React.FC = () => {
                     <InlineMath text={item.branchLabel} />
                   </span>
                 )}
-                <div className="max-w-[88%] px-3.5 py-2 rounded-2xl rounded-br-sm bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] text-jj-13 leading-relaxed whitespace-pre-wrap">
+                <div className="wrap-anywhere max-w-[88%] px-3.5 py-2 rounded-2xl rounded-br-sm bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] text-jj-13 leading-relaxed whitespace-pre-wrap">
                   <MessageAttachmentsRow attachments={item.attachments} compact />
                   <InlineMath text={item.text} />
                 </div>
@@ -262,48 +146,6 @@ export const ChatDrawer: React.FC = () => {
             );
           }
 
-          const isItemThinking = isThinking && isRunning && item.id === streamingAssistantId;
-          const displayEntries: Array<
-            | { kind: 'reasoning'; text: string; entryKey: string }
-            | { kind: 'text'; text: string; entryKey: string }
-            | {
-                kind: 'tool';
-                toolCallId: string;
-                toolName: string;
-                text: string;
-                isError?: boolean;
-                pending?: boolean;
-                entryKey: string;
-              }
-          > = item.timeline?.length
-            ? item.timeline.map((entry, idx) => ({
-                ...entry,
-                entryKey: `${item.id}:e:${idx}`,
-              }))
-            : [
-                ...(item.reasoning
-                  ? [
-                      {
-                        kind: 'reasoning' as const,
-                        text: item.reasoning,
-                        entryKey: `${item.id}:legacy-reasoning`,
-                      },
-                    ]
-                  : []),
-                ...(item.text
-                  ? [
-                      {
-                        kind: 'text' as const,
-                        text: item.text,
-                        entryKey: `${item.id}:legacy-text`,
-                      },
-                    ]
-                  : []),
-              ];
-          const lastReasoningIdx = displayEntries.reduce(
-            (last, entry, idx) => (entry.kind === 'reasoning' ? idx : last),
-            -1,
-          );
           return (
             <div
               key={item.id}
@@ -311,64 +153,14 @@ export const ChatDrawer: React.FC = () => {
               data-ctx-msg-text={item.text}
               className={`space-y-1.5 ${freshMessageIds.has(item.id) ? 'animate-jj-text-in' : ''}`}
             >
-              {displayEntries.map((entry, entryIdx) => {
-                if (entry.kind === 'reasoning') {
-                  const open = expandedReasoning[entry.entryKey] ?? false;
-                  const activeThinking = isItemThinking && entryIdx === displayEntries.length - 1;
-                  return (
-                    <ChatReasoningBlock
-                      key={entry.entryKey}
-                      text={entry.text}
-                      open={open}
-                      active={activeThinking}
-                      durationSec={
-                        entryIdx === lastReasoningIdx ? item.thinkingDurationSec : undefined
-                      }
-                      onToggle={() =>
-                        setExpandedReasoning((prev) => ({
-                          ...prev,
-                          [entry.entryKey]: !open,
-                        }))
-                      }
-                    />
-                  );
-                }
-                if (entry.kind === 'text') {
-                  if (!entry.text) return null;
-                  return (
-                    <div
-                      key={entry.entryKey}
-                      className="px-1 text-[var(--md-sys-color-on-surface)]"
-                    >
-                      <MathMarkdown content={entry.text} />
-                      {isRunning && item.id === streamingAssistantId && <span className="jj-stream-cursor" aria-hidden="true">▍</span>}
-                    </div>
-                  );
-                }
-                return (
-                  <ChatToolRow
-                    key={entry.entryKey}
-                    toolName={entry.toolName}
-                    text={entry.text}
-                    isError={entry.isError}
-                    pending={entry.pending}
-                  />
-                );
-              })}
-
-              {item.text.startsWith('⚠️') &&
-                retryPrompt &&
-                isChatRetryLabel(retryPrompt.label) && (
-                  <button
-                    type="button"
-                    disabled={isRunning || retryBusy}
-                    onClick={() => void retryLastAction()}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-jj-11 font-medium bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] hover:opacity-90 disabled:opacity-45 disabled:cursor-not-allowed"
-                  >
-                    <RotateCw className={`w-3 h-3 ${retryBusy ? 'animate-spin' : ''}`} />
-                    <span>{retryBusy ? '重试中…' : '重试这条消息'}</span>
-                  </button>
-                )}
+              <AssistantTimeline
+                message={item}
+                activity={isRunning && item.id === streamingAssistantId
+                  ? isThinking ? 'thinking' : 'streaming'
+                  : 'idle'}
+                className="px-1 text-[var(--md-sys-color-on-surface)]"
+              />
+              {retryPrompt?.chat?.assistantId === item.id && <MessageRetryButton promptId={retryPrompt.id} />}
 
               {item.launchedStage && item.launchedStage !== 'none' && (
                 <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-jj-11 font-medium bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]">
@@ -469,4 +261,4 @@ export const ChatDrawer: React.FC = () => {
       </div>
     </aside>
   );
-};
+}

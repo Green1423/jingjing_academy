@@ -25,25 +25,49 @@ import type {
 interface FocusLessonMenuItemsProps {
   target: FocusLessonTarget;
   onClose: () => void;
+  showToast: (message: string) => void;
   addPromptToComposer: (target: FocusLessonTarget) => void;
+  startLessonNow: (target: { title: string; prompt: string }) => void;
 }
 
 export function FocusLessonMenuItems({
   target,
   onClose,
+  showToast,
   addPromptToComposer,
+  startLessonNow,
 }: FocusLessonMenuItemsProps) {
   return (
     <>
       <ContextMenuHeader label="重点课程" subtitle={target.title} />
       <ContextMenuItem
-        icon={<MessageSquarePlus className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)] shrink-0" />}
+        icon={<Sparkles className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)] shrink-0" />}
+        onClick={() => {
+          startLessonNow(target);
+          onClose();
+        }}
+      >
+        立即开始这节课程
+      </ContextMenuItem>
+      <ContextMenuItem
+        icon={<MessageSquarePlus className="w-3.5 h-3.5 opacity-80 shrink-0" />}
         onClick={() => {
           addPromptToComposer(target);
           onClose();
         }}
       >
         添加进对话框
+      </ContextMenuItem>
+      <ContextMenuItem
+        icon={<Copy className="w-3.5 h-3.5 opacity-80 shrink-0" />}
+        disabled={!target.prompt.trim()}
+        onClick={() => {
+          void navigator.clipboard?.writeText(target.prompt);
+          showToast('已复制课程提示词');
+          onClose();
+        }}
+      >
+        复制课程提示词
       </ContextMenuItem>
     </>
   );
@@ -52,21 +76,48 @@ export function FocusLessonMenuItems({
 interface TopicMenuItemsProps {
   target: TopicTarget;
   onClose: () => void;
+  showToast: (message: string) => void;
   addPromptToComposer: (target: { title: string; prompt: string }) => void;
+  startLessonNow: (target: { title: string; prompt: string }) => void;
 }
 
-export function TopicMenuItems({ target, onClose, addPromptToComposer }: TopicMenuItemsProps) {
+export function TopicMenuItems({
+  target,
+  onClose,
+  showToast,
+  addPromptToComposer,
+  startLessonNow,
+}: TopicMenuItemsProps) {
   return (
     <>
       <ContextMenuHeader label="进度主题 →" subtitle={target.title} />
       <ContextMenuItem
-        icon={<MessageSquarePlus className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)] shrink-0" />}
+        icon={<Sparkles className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)] shrink-0" />}
+        onClick={() => {
+          startLessonNow(target);
+          onClose();
+        }}
+      >
+        立即学习此主题
+      </ContextMenuItem>
+      <ContextMenuItem
+        icon={<MessageSquarePlus className="w-3.5 h-3.5 opacity-80 shrink-0" />}
         onClick={() => {
           addPromptToComposer(target);
           onClose();
         }}
       >
         添加进对话框
+      </ContextMenuItem>
+      <ContextMenuItem
+        icon={<Copy className="w-3.5 h-3.5 opacity-80 shrink-0" />}
+        onClick={() => {
+          void navigator.clipboard?.writeText(target.prompt);
+          showToast('已复制主题学习提示词');
+          onClose();
+        }}
+      >
+        复制提示词
       </ContextMenuItem>
     </>
   );

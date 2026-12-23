@@ -1,3 +1,4 @@
+import { trackPointerDrag } from '@/utils/pointerDrag';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { GripHorizontal, RotateCcw, Volume2 } from 'lucide-react';
@@ -59,6 +60,7 @@ export const CompanionAvatar: React.FC<CompanionAvatarProps> = ({
   );
   const [dragging, setDragging] = useState(false);
   const dragOriginRef = useRef<{
+    pointerId: number;
     clientX: number;
     clientY: number;
     origDx: number;
@@ -112,34 +114,34 @@ export const CompanionAvatar: React.FC<CompanionAvatarProps> = ({
 
   useEffect(() => {
     if (!dragging) return;
+    const origin = dragOriginRef.current;
+    if (!origin) return;
     const onMove = (e: PointerEvent) => {
-      const origin = dragOriginRef.current;
-      if (!origin) return;
       const deltaX = e.clientX - origin.clientX;
       const deltaY = e.clientY - origin.clientY;
-      if (Math.abs(deltaX) > 4 || Math.abs(deltaY) > 4) {
-        origin.moved = true;
-      }
+      if (!origin.moved && Math.abs(deltaX) <= 4 && Math.abs(deltaY) <= 4) return;
+      origin.moved = true;
       setFocusManualOffset({
         dx: Math.round(origin.origDx + deltaX),
         dy: Math.round(origin.origDy + deltaY),
       });
     };
-    const onUp = () => {
+    return trackPointerDrag(window, origin.pointerId, onMove, event => {
+      if (event) {
+        onMove(event);
+      } else {
+        if (origin.moved) setFocusManualOffset({ dx: origin.origDx, dy: origin.origDy });
+        dragOriginRef.current = null;
+      }
       setDragging(false);
-    };
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-    return () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-    };
+    });
   }, [dragging, setFocusManualOffset]);
 
   const handleAvatarPointerDown = (e: React.PointerEvent) => {
-    if (!draggable || e.button !== 0) return;
+    if (!draggable || dragging || !e.isPrimary || e.button !== 0) return;
     e.stopPropagation();
     dragOriginRef.current = {
+      pointerId: e.pointerId,
       clientX: e.clientX,
       clientY: e.clientY,
       origDx: focusManualOffset.dx,
@@ -194,10 +196,10 @@ export const CompanionAvatar: React.FC<CompanionAvatarProps> = ({
           title={
             draggable
               ? '拖拽可自由调整焦点位置；单击展开/收起对话抽屉'
-              : '小鲸鱼实时跟随当前 PPT 元素；单击展开/收起对话抽屉'
+              : '小鲸鱼实时跟随当前讲解对象；单击展开/收起对话抽屉'
           }
           className={`relative flex flex-col items-center focus:outline-none ${
-            !draggable ? 'cursor-pointer' : dragging ? 'cursor-grabbing scale-105' : 'cursor-grab'
+            !draggable ? 'cursor-pointer' : dragging ? 'touch-none cursor-grabbing scale-105' : 'touch-none cursor-grab'
           } ${effectivePose === 'celebrating' ? 'animate-jj-hop' : effectivePose === 'caution' ? 'animate-jj-wobble' : ''} transition-transform`}
         >
           {draggable && (
@@ -205,12 +207,12 @@ export const CompanionAvatar: React.FC<CompanionAvatarProps> = ({
               <GripHorizontal className="w-3 h-3" />
             </span>
           )}
-          <span key={effectivePose} className="animate-jj-pose inline-flex">
+          <span className="inline-flex">
             <img
               src={`/sprites/${effectivePose}.webp`}
               alt={`小鲸鱼 · ${POSE_LABELS[effectivePose]}`}
               className={`${imgSize} object-contain ${SHADOW_CLASSES.avatar} transition-transform duration-300 group-hover:scale-105 ${
-                dragging ? '' : 'animate-companion-float'
+                dragging ? '' : effectivePose === 'thinking' || effectivePose === 'writing' ? 'animate-companion-float' : ''
               }`}
               draggable={false}
             />

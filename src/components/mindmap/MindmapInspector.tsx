@@ -53,7 +53,7 @@ export const MindmapInspector: React.FC<MindmapInspectorProps> = ({
     /* Right Node Inspector */
     <div
       data-testid="mm-inspector"
-      className="ui-motion-pop no-print flex w-full md:w-[288px] lg:w-[356px] xl:w-[372px] shrink-0 flex-col gap-3 rounded-3xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] p-3.5 md:p-4 shadow-sm max-h-[40%] md:max-h-none min-h-0 overflow-y-auto"
+      className="no-print flex w-full shrink-0 flex-col gap-3 rounded-3xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] p-3.5 md:p-4 shadow-sm min-h-0"
     >
     <div className="flex items-center justify-between">
       <span className="text-xs font-semibold text-[var(--md-sys-color-on-surface)]">
@@ -178,7 +178,7 @@ export const MindmapInspector: React.FC<MindmapInspectorProps> = ({
       <button
         type="button"
         onClick={() => onAddChild(selectedNode.id)}
-        className="py-2 rounded-full text-xs font-medium bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] flex items-center justify-center gap-1"
+        className="jj-btn-md rounded-full text-xs font-medium bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] flex items-center justify-center gap-1"
       >
         <Plus className="w-3.5 h-3.5" />
         <span>子节点</span>
@@ -186,7 +186,7 @@ export const MindmapInspector: React.FC<MindmapInspectorProps> = ({
       <button
         type="button"
         onClick={() => onAddSibling(selectedNode.id)}
-        className="py-2 rounded-full text-xs font-medium bg-[var(--md-sys-color-surface-container-high)] hover:bg-[var(--md-sys-color-surface-container-highest)] flex items-center justify-center gap-1"
+        className="jj-btn-md rounded-full text-xs font-medium bg-[var(--md-sys-color-surface-container-high)] hover:bg-[var(--md-sys-color-surface-container-highest)] flex items-center justify-center gap-1"
       >
         <GitBranch className="w-3.5 h-3.5" />
         <span>同级节点</span>
@@ -212,7 +212,7 @@ export const MindmapInspector: React.FC<MindmapInspectorProps> = ({
           data-testid="mm-node-image-upload"
           disabled={imageBusy}
           onClick={() => imageInputRef.current?.click()}
-          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-full border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] px-3 py-2 text-jj-11-5 font-medium transition-colors hover:bg-[var(--md-sys-color-surface-container-high)] disabled:opacity-50"
+          className="jj-btn-md inline-flex flex-1 items-center justify-center gap-1.5 rounded-full border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] px-3 text-jj-11-5 font-medium transition-colors hover:bg-[var(--md-sys-color-surface-container-high)] disabled:opacity-50"
         >
           <ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />
           <span>{imageBusy ? '正在处理…' : selectedNode.imageUrl ? '更换图片' : '插入图片'}</span>
@@ -223,7 +223,7 @@ export const MindmapInspector: React.FC<MindmapInspectorProps> = ({
             data-testid="mm-node-image-remove"
             disabled={imageBusy}
             onClick={() => setNodeImage(null)}
-            className="inline-flex items-center justify-center gap-1 rounded-full border border-[var(--md-sys-color-outline-variant)] px-3 py-2 text-jj-11-5 text-[var(--md-sys-color-on-surface-variant)] transition-colors hover:bg-[var(--md-sys-color-surface-container-high)] disabled:opacity-50"
+            className="jj-btn-md inline-flex items-center justify-center gap-1 rounded-full border border-[var(--md-sys-color-outline-variant)] px-3 text-jj-11-5 text-[var(--md-sys-color-on-surface-variant)] transition-colors hover:bg-[var(--md-sys-color-surface-container-high)] disabled:opacity-50"
           >
             <X className="h-3.5 w-3.5" aria-hidden="true" />
             <span>移除</span>
@@ -231,7 +231,7 @@ export const MindmapInspector: React.FC<MindmapInspectorProps> = ({
         )}
       </div>
       {imageError && (
-        <p role="alert" data-testid="mm-node-image-error" className="text-jj-10-5 text-jj-pink">
+        <p role="alert" data-testid="mm-node-image-error" className="text-xs text-[var(--md-sys-color-error)]">
           {imageError}
         </p>
       )}

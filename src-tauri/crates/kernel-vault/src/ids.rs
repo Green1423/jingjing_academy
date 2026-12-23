@@ -15,8 +15,11 @@ pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), VaultError> 
         .unwrap_or("file");
     let stamp = &Uuid::new_v4().to_string()[..8];
     let tmp = path.with_file_name(format!(".{name}.tmp-{stamp}"));
-    std::fs::write(&tmp, bytes)?;
-    if let Err(e) = std::fs::rename(&tmp, path) {
+    use std::io::Write;
+    let mut file = std::fs::File::create_new(&tmp)?;
+    let written = file.write_all(bytes).and_then(|_| file.sync_all());
+    drop(file);
+    if let Err(e) = written.and_then(|_| std::fs::rename(&tmp, path)) {
         let _ = std::fs::remove_file(&tmp);
         return Err(VaultError::Io(e));
     }

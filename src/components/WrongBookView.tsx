@@ -18,11 +18,18 @@ import type { ExamQuestion } from '@/types/models';
  * Follow-up always targets the paper's corresponding session when one exists.
  */
 export const WrongBookView: React.FC = () => {
-  const { doc, openNotebookHub, openExamBank, sendExamFollowUp } = useAcademyStore(
-    useShallow((s) => ({ doc: s.doc, openNotebookHub: s.openNotebookHub, openExamBank: s.openExamBank, sendExamFollowUp: s.sendExamFollowUp })),
+  const { examPapers, docTitle, sessions, openNotebookHub, openExamBank, sendExamFollowUp } = useAcademyStore(
+    useShallow((s) => ({
+      examPapers: s.doc.examPapers,
+      docTitle: s.doc.title,
+      sessions: s.doc.sessions,
+      openNotebookHub: s.openNotebookHub,
+      openExamBank: s.openExamBank,
+      sendExamFollowUp: s.sendExamFollowUp,
+    })),
   );
   const [busyQuestionKey, setBusyQuestionKey] = useState<string | null>(null);
-  const groups = useMemo(() => collectWrongQuestionGroups(doc.examPapers), [doc.examPapers]);
+  const groups = useMemo(() => collectWrongQuestionGroups(examPapers), [examPapers]);
   const total = groups.reduce((sum, group) => sum + group.questionIndexes.length, 0);
 
   const handleExplain = async (
@@ -41,7 +48,7 @@ export const WrongBookView: React.FC = () => {
   };
 
   return (
-    <div className="w-full h-full overflow-y-auto bg-[var(--md-sys-color-surface)] animate-fade-in-up">
+    <div data-ctx-zone="wrong-book" className="w-full h-full overflow-y-auto bg-[var(--md-sys-color-surface)]">
       <div className="max-w-4xl mx-auto px-4 md:px-8 py-6 pb-24 space-y-5">
         <div className="flex items-center justify-between gap-3 flex-wrap">
           <div className="flex items-center gap-3 min-w-0">
@@ -64,7 +71,7 @@ export const WrongBookView: React.FC = () => {
                 </span>
               </div>
               <p className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)] truncate">
-                {doc.title} · 来自已交卷/已批改且得分低于满分的题目
+                {docTitle} · 来自已交卷/已批改且得分低于满分的题目
               </p>
             </div>
           </div>
@@ -80,7 +87,7 @@ export const WrongBookView: React.FC = () => {
           </div>
         ) : (
           groups.map((group) => {
-            const sourceSession = findSessionForPaper(doc, group.paper);
+            const sourceSession = findSessionForPaper({ sessions }, group.paper);
             return (
               <section
                 key={group.paper.id}
@@ -121,7 +128,7 @@ export const WrongBookView: React.FC = () => {
                         key={key}
                         data-ctx-exam-question-id={question.id}
                         data-ctx-exam-question-paper-id={group.paper.id}
-                        className="jj-deferred-item-tall rounded-2xl bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)]/70 p-4 space-y-2.5"
+                        className="jj-deferred-item-tall jj-card-lift rounded-2xl bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)]/70 p-4 space-y-2.5"
                       >
                         <div className="flex items-center justify-between gap-2 flex-wrap">
                           <span className="text-xs font-semibold text-[var(--md-sys-color-primary)]">

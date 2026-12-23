@@ -22,7 +22,10 @@ import { useAcademyStore } from '@/store/useAcademyStore';
 import type { NotebookSource, PaperPattern } from '@/types/models';
 import { compressImageFile, type CompressedImageResult } from '@/utils/imageCompress';
 import { isTauriRuntime } from '@/api/kernel';
-import { InlineMath } from '@/components/MathMarkdown';
+import { ATTACHMENT_ACCEPT } from '@/utils/attachmentPolicy';
+import { requestCamera } from '@/utils/requestCamera';
+import { useViewportProfile } from '@/hooks/useViewportProfile';
+import { InlineMath } from '@/components/DeferredInlineMath';
 
 type ModalTab = 'menu' | 'canvas' | 'mindmap' | 'note' | 'math' | 'import' | 'photo';
 
@@ -54,7 +57,11 @@ export const CreateResourceModal: React.FC = () => {
     useShallow((s) => ({ createModalOpen: s.createModalOpen, createModalTab: s.createModalTab, createModalScope: s.createModalScope, closeCreateModal: s.closeCreateModal, docId: s.doc.id, docTitle: s.doc.title, docPaperPattern: s.doc.paperPattern, docPaperTheme: s.doc.paperTheme, createBlankCanvasSession: s.createBlankCanvasSession, createMathBoardSession: s.createMathBoardSession, createSessionFile: s.createSessionFile, createSessionNote: s.createSessionNote, importNativeStudyFiles: s.importNativeStudyFiles, addNotebookSource: s.addNotebookSource, openMaterialViewer: s.openMaterialViewer, createNotesFromPhotos: s.createNotesFromPhotos, showToast: s.showToast })),
   );
 
-  const [tab, setTab] = useState<ModalTab>('menu');
+  const [tab, setTab] = useState<ModalTab>(createModalTab);
+  const { isUltraShort, isPhoneLike } = useViewportProfile();
+  const [more, setMore] = useState(false);
+  const [startingCamera, setStartingCamera] = useState(false);
+  const cameraRequest = useRef<AbortController | null>(null);
   const [title, setTitle] = useState('');
   const [paperPattern, setPaperPattern] = useState<PaperPattern>('dot');
   const [busy, setBusy] = useState(false);
@@ -83,6 +90,10 @@ export const CreateResourceModal: React.FC = () => {
   const trimmedTitle = title.trim();
 
   const stopCamera = () => {
+    cameraRequest.current?.abort();
+    cameraRequest.current = null;
+    setStartingCamera(false);
+    if (videoRef.current) videoRef.current.srcObject = null;
     if (streamRef.current) {
       for (const track of streamRef.current.getTracks()) track.stop();
       streamRef.current = null;
@@ -93,6 +104,8 @@ export const CreateResourceModal: React.FC = () => {
 
   useEffect(() => {
     if (createModalOpen) {
+      stopCamera();
+      setMore(false);
       setTab(createModalTab);
       setTitle('');
       setPaperPattern(docPaperPattern);
@@ -103,9 +116,33 @@ export const CreateResourceModal: React.FC = () => {
     }
   }, [createModalOpen, createModalTab, docPaperPattern]);
 
-  useEffect(() => {
+  React.useLayoutEffect(() => {
+    if (!createModalOpen || tab !== 'photo') stopCamera();
     return () => stopCamera();
-  }, []);
+  }, [createModalOpen, tab, docId]);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    const stream = streamRef.current;
+    if (!cameraActive || !stream || !video) return;
+    video.srcObject = stream;
+    void video.play().catch(() => {
+      if (streamRef.current !== stream) return;
+      stopCamera();
+      setCameraError('无法播放取景画面，请重试或从相册选择');
+    });
+    const ended = () => {
+      if (streamRef.current !== stream) return;
+      stopCamera();
+      setCameraError('相机已断开，请重新取景');
+    };
+    const tracks = stream.getVideoTracks();
+    tracks.forEach(track => track.addEventListener('ended', ended));
+    return () => {
+      tracks.forEach(track => track.removeEventListener('ended', ended));
+      video.srcObject = null;
+    };
+  }, [cameraActive]);
 
   // 打开期间：锁定背景滚动；初始焦点移入对话框；关闭时恢复滚动与原有焦点。
   useEffect(() => {
@@ -225,6 +262,8 @@ export const CreateResourceModal: React.FC = () => {
         await createBlankCanvasSession(fileName, { stage, paperPattern });
       }
       handleClose();
+    } catch (error) {
+      showToast(`创建文件失败：${String(error)}`);
     } finally {
       setBusy(false);
     }
@@ -235,7 +274,7 @@ export const CreateResourceModal: React.FC = () => {
     try {
       if (isTauriRuntime()) {
         const added = await importNativeStudyFiles(docId);
-        if (added.length > 0) {
+        if (added.length > 0 && useAcademyStore.getState().doc.id === docId && useAcademyStore.getState().createModalOpen) {
           handleClose();
           openMaterialViewer(added[0].id);
         }
@@ -251,33 +290,8 @@ export const CreateResourceModal: React.FC = () => {
     if (!files || files.length === 0) return;
     setBusy(true);
     try {
-      let addedCount = 0;
-      for (const file of Array.from(files)) {
-        if (file.type.startsWith('image/')) {
-          const img = await compressImageFile(file, file.name, 1600, 0.86);
-          addNotebookSource(file.name, 'image', img.dataUrl, {
-            sizeBytes: file.size,
-            mimeType: img.mediaType,
-          });
-          addedCount += 1;
-        } else {
-          const text = await file.text();
-          const lower = file.name.toLowerCase();
-          const kind: NotebookSource['kind'] =
-            lower.endsWith('.py') || lower.endsWith('.ts') || lower.endsWith('.js') || lower.endsWith('.rs')
-              ? 'code'
-              : 'note';
-          addNotebookSource(file.name, kind, text, {
-            sizeBytes: file.size,
-            mimeType: file.type || 'text/plain',
-          });
-          addedCount += 1;
-        }
-      }
-      if (addedCount > 0) {
-        showToast(`已导入 ${addedCount} 份学习资料`);
-        handleClose();
-      }
+      const added = await useAcademyStore.getState().uploadStudyFiles(Array.from(files), docId);
+      if (added.length && useAcademyStore.getState().doc.id === docId) handleClose();
     } catch (e) {
       showToast(`导入失败：${String(e)}`);
     } finally {
@@ -327,22 +341,31 @@ export const CreateResourceModal: React.FC = () => {
       cameraInputRef.current?.click();
       return;
     }
+    if (cameraRequest.current || streamRef.current) return;
+    const request = new AbortController();
+    cameraRequest.current = request;
+    setStartingCamera(true);
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
+      const stream = await requestCamera(() => navigator.mediaDevices.getUserMedia({
         video: { facingMode: { ideal: 'environment' }, width: { ideal: 1600 } },
         audio: false,
-      });
+      }), request.signal);
+      if (request.signal.aborted) {
+        stream.getTracks().forEach(track => track.stop());
+        return;
+      }
       streamRef.current = stream;
       setCameraActive(true);
-      window.setTimeout(() => {
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          void videoRef.current.play();
-        }
-      }, 40);
-    } catch {
-      setCameraError('无法直接打开实时取景，已为你准备系统相机/相册选图。');
-      cameraInputRef.current?.click();
+    } catch (error) {
+      if (!request.signal.aborted) {
+        setCameraError(error instanceof Error && error.message.includes('超时')
+          ? error.message : '无法打开相机，请检查权限后重试，或从相册选择');
+      }
+    } finally {
+      if (cameraRequest.current === request) {
+        cameraRequest.current = null;
+        setStartingCamera(false);
+      }
     }
   };
 
@@ -422,9 +445,9 @@ export const CreateResourceModal: React.FC = () => {
       <input
         ref={webFileInputRef}
         type="file"
-        accept=".md,.txt,.json,.py,.ts,.tsx,.js,.rs,.png,.jpg,.jpeg,.webp"
+        accept={ATTACHMENT_ACCEPT}
         multiple
-        className="sr-only"
+        hidden
         onChange={(e) => {
           void handleWebImportFiles(e.target.files);
           e.target.value = '';
@@ -433,7 +456,7 @@ export const CreateResourceModal: React.FC = () => {
 
       <div
         onClick={handleClose}
-        className="no-print fixed inset-0 z-50 bg-[var(--md-sys-color-scrim)]/60 flex items-center justify-center p-3 sm:p-4"
+        className="jj-overlay no-print fixed inset-0 z-50 bg-[var(--md-sys-color-scrim)]/60 flex items-center justify-center p-3 sm:p-4"
       >
       <div
         ref={panelRef}
@@ -442,10 +465,10 @@ export const CreateResourceModal: React.FC = () => {
         aria-labelledby="create-resource-modal-title"
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-xl max-h-[88dvh] flex flex-col rounded-3xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] shadow-2xl overflow-hidden outline-none"
+        className="jj-create-panel w-full max-w-xl max-h-[88dvh] flex flex-col rounded-3xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] shadow-2xl overflow-hidden outline-none"
       >
         {/* Header */}
-        <div className="px-5 py-4 border-b border-[var(--md-sys-color-outline-variant)] flex items-center justify-between gap-2 shrink-0">
+        <div className="jj-create-header px-5 py-4 border-b border-[var(--md-sys-color-outline-variant)] flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             {tab !== 'menu' && (
               <button
@@ -454,7 +477,7 @@ export const CreateResourceModal: React.FC = () => {
                   stopCamera();
                   setTab('menu');
                 }}
-                className="p-1.5 rounded-full hover:bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)]"
+                className="size-10 shrink-0 grid place-items-center rounded-full hover:bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)]"
                 title="返回选择"
                 aria-label="返回选择"
               >
@@ -465,7 +488,8 @@ export const CreateResourceModal: React.FC = () => {
             <h2 id="create-resource-modal-title" className="text-sm font-semibold truncate">
               {tab === 'menu' && (
                 <>
-                  {sessionScope ? '新建文件' : '新建内容 / 导入资料'} · <InlineMath text={docTitle} />
+                  {sessionScope ? '新建文件' : '新建内容 / 导入资料'}
+                  {docId !== '__empty__' && <> · <InlineMath text={docTitle} /></>}
                 </>
               )}
               {tab === 'canvas' && '新建空画布'}
@@ -479,7 +503,7 @@ export const CreateResourceModal: React.FC = () => {
           <button
             type="button"
             onClick={handleClose}
-            className="p-1.5 rounded-full hover:bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)]"
+            className="size-10 shrink-0 grid place-items-center rounded-full hover:bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)]"
             aria-label="关闭新建内容窗口"
             title="关闭 (Esc)"
           >
@@ -488,9 +512,9 @@ export const CreateResourceModal: React.FC = () => {
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+        <div className="jj-create-body flex-1 min-h-0 overflow-y-auto overscroll-contain p-5 space-y-4">
           {tab === 'menu' && (
-            <div className="grid grid-cols-2 gap-3">
+            <div className="jj-create-grid grid grid-cols-2 gap-3">
               <button
                 type="button"
                 data-testid="create-canvas-tile"
@@ -498,7 +522,7 @@ export const CreateResourceModal: React.FC = () => {
                   setPaperPattern('dot');
                   setTab('canvas');
                 }}
-                className="group space-y-2 rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] p-4 text-left transition hover:border-[var(--md-sys-color-primary)]/60 hover:bg-[var(--md-sys-color-surface-container-high)]"
+                className="group space-y-2 rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] p-4 text-left hover:border-[var(--md-sys-color-primary)]/60 hover:bg-[var(--md-sys-color-surface-container-high)]"
               >
                 <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]">
                   <LayoutGrid className="h-5 w-5" aria-hidden="true" />
@@ -510,7 +534,7 @@ export const CreateResourceModal: React.FC = () => {
                 type="button"
                 data-testid="create-mindmap-tile"
                 onClick={() => setTab('mindmap')}
-                className="group space-y-2 rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] p-4 text-left transition hover:border-[var(--md-sys-color-primary)]/60 hover:bg-[var(--md-sys-color-surface-container-high)]"
+                className="group space-y-2 rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] p-4 text-left hover:border-[var(--md-sys-color-primary)]/60 hover:bg-[var(--md-sys-color-surface-container-high)]"
               >
                 <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-tertiary)]">
                   <GitFork className="h-5 w-5" aria-hidden="true" />
@@ -522,13 +546,13 @@ export const CreateResourceModal: React.FC = () => {
                 type="button"
                 data-testid="create-note-tile"
                 onClick={() => setTab('note')}
-                className="group space-y-2 rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] p-4 text-left transition hover:border-[var(--md-sys-color-primary)]/60 hover:bg-[var(--md-sys-color-surface-container-high)]"
+                className="group space-y-2 rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] p-4 text-left hover:border-[var(--md-sys-color-primary)]/60 hover:bg-[var(--md-sys-color-surface-container-high)]"
               >
                 <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]">
                   <NotebookPen className="h-5 w-5" aria-hidden="true" />
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-sm font-semibold">新建 Markdown 笔记</span>
+                  <span className="text-sm font-semibold">{isPhoneLike ? '新建笔记' : '新建 Markdown 笔记'}</span>
                   <span className="rounded-full bg-[var(--md-sys-color-primary-container)] px-1.5 py-0.5 text-jj-10 font-medium text-[var(--md-sys-color-on-primary-container)]">.md</span>
                 </div>
               </button>
@@ -537,7 +561,7 @@ export const CreateResourceModal: React.FC = () => {
                 type="button"
                 data-testid="create-mathboard-tile"
                 onClick={() => setTab('math')}
-                className="group space-y-2 rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] p-4 text-left transition hover:border-[var(--md-sys-color-primary)]/60 hover:bg-[var(--md-sys-color-surface-container-high)]"
+                className="group space-y-2 rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] p-4 text-left hover:border-[var(--md-sys-color-primary)]/60 hover:bg-[var(--md-sys-color-surface-container-high)]"
               >
                 <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]">
                   <DraftingCompass className="h-5 w-5" aria-hidden="true" />
@@ -545,13 +569,23 @@ export const CreateResourceModal: React.FC = () => {
                 <div className="text-sm font-semibold">新建数学画板</div>
               </button>
 
-              {!sessionScope && (
+              {!sessionScope && isPhoneLike && (
+                <button
+                  type="button"
+                  aria-expanded={more}
+                  className="col-span-2 min-h-10 rounded-2xl text-xs font-medium text-[var(--md-sys-color-primary)] bg-[var(--md-sys-color-surface-container-high)]"
+                  onClick={() => setMore(value => !value)}
+                >
+                  {more ? '收起更多操作' : '更多 · 导入资料与拍照'}
+                </button>
+              )}
+              {!sessionScope && (!isPhoneLike || more) && (
                 <>
                   <button
                     type="button"
                     onClick={() => setTab('import')}
                     data-testid="create-import-tile"
-                    className="group space-y-2 rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] p-4 text-left transition hover:border-[var(--md-sys-color-primary)]/60 hover:bg-[var(--md-sys-color-surface-container-high)]"
+                    className="group space-y-2 rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] p-4 text-left hover:border-[var(--md-sys-color-primary)]/60 hover:bg-[var(--md-sys-color-surface-container-high)]"
                   >
                     <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-primary)]">
                       <FileUp className="h-5 w-5" aria-hidden="true" />
@@ -562,7 +596,7 @@ export const CreateResourceModal: React.FC = () => {
                     type="button"
                     onClick={() => setTab('photo')}
                     data-testid="create-photo-tile"
-                    className="group space-y-2 rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] p-4 text-left transition hover:border-[var(--md-sys-color-primary)]/60 hover:bg-[var(--md-sys-color-surface-container-high)]"
+                    className="group space-y-2 rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] p-4 text-left hover:border-[var(--md-sys-color-primary)]/60 hover:bg-[var(--md-sys-color-surface-container-high)]"
                   >
                     <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-tertiary)]">
                       <Camera className="h-5 w-5" aria-hidden="true" />
@@ -581,7 +615,7 @@ export const CreateResourceModal: React.FC = () => {
                   htmlFor="create-resource-name"
                   className="flex items-center gap-1.5 text-xs font-medium text-[var(--md-sys-color-on-surface-variant)]"
                 >
-                  文件名
+                  {docId === '__empty__' ? '文件名（同时创建同名笔记本）' : '文件名'}
                   <span className="text-[var(--md-sys-color-error)]" aria-hidden="true">*</span>
                   <span className="sr-only">（必填）</span>
                 </label>
@@ -592,7 +626,7 @@ export const CreateResourceModal: React.FC = () => {
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
+                    if (e.key !== 'Enter' || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
                     e.preventDefault();
                     if (trimmedTitle && !busy) void handleCreateFile(tab);
                   }}
@@ -650,7 +684,7 @@ export const CreateResourceModal: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setTab('menu')}
-                  className="px-4 py-2 rounded-full text-xs border border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]"
+                  className="jj-btn-md px-4 rounded-full text-xs border border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]"
                 >
                   返回
                 </button>
@@ -659,7 +693,7 @@ export const CreateResourceModal: React.FC = () => {
                   data-testid={`create-resource-submit-${tab}`}
                   disabled={busy || !trimmedTitle}
                   onClick={() => void handleCreateFile(tab)}
-                  className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full text-xs font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90 disabled:opacity-50"
+                  className="jj-btn-md inline-flex items-center gap-1.5 px-5 rounded-full text-xs font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90 disabled:opacity-50"
                 >
                   {busy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                   <span>
@@ -676,7 +710,31 @@ export const CreateResourceModal: React.FC = () => {
             </div>
           )}
 
-          {tab === 'import' && (
+          {tab === 'import' && docId === '__empty__' && (
+            <form className="space-y-3" onSubmit={async event => {
+              event.preventDefault();
+              if (!trimmedTitle || busy) return;
+              setBusy(true);
+              try {
+                await useAcademyStore.getState().createNewNotebook(trimmedTitle);
+                useAcademyStore.getState().openCreateModal('import', 'notebook');
+              } catch (error) {
+                showToast(`创建笔记本失败：${String(error)}`);
+              } finally {
+                setBusy(false);
+              }
+            }}>
+              <label htmlFor="import-book-title" className="block text-xs font-medium">先为学习资料创建笔记本</label>
+              <input id="import-book-title" autoFocus required maxLength={160} value={title}
+                onChange={event => setTitle(event.target.value)} placeholder="笔记本名称"
+                className="w-full rounded-xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] p-3 text-sm" />
+              <button type="submit" disabled={busy || !trimmedTitle}
+                className="min-h-10 rounded-full bg-[var(--md-sys-color-primary)] px-4 text-xs text-[var(--md-sys-color-on-primary)] disabled:opacity-50">
+                {busy ? '正在创建…' : '创建并继续导入'}
+              </button>
+            </form>
+          )}
+          {tab === 'import' && docId !== '__empty__' && (
             <div className="space-y-4">
               <div className="p-4 rounded-2xl bg-[var(--md-sys-color-surface-container)] border border-dashed border-[var(--md-sys-color-outline-variant)] flex flex-col items-center text-center gap-2.5">
                 <Upload className="w-6 h-6 text-[var(--md-sys-color-primary)]" />
@@ -688,7 +746,7 @@ export const CreateResourceModal: React.FC = () => {
                     type="button"
                     disabled={busy}
                     onClick={() => void handleNativeImport()}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90"
+                    className="jj-btn-md inline-flex items-center gap-1.5 px-4 rounded-full text-xs font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90"
                   >
                     {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileUp className="w-3.5 h-3.5" />}
                     <span>选择本地文件导入</span>
@@ -697,7 +755,7 @@ export const CreateResourceModal: React.FC = () => {
                     type="button"
                     disabled={busy}
                     onClick={() => webFileInputRef.current?.click()}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs border border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]"
+                    className="jj-btn-md inline-flex items-center gap-1.5 px-3.5 rounded-full text-xs border border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]"
                   >
                     <span>通用文件 / 图片选择</span>
                   </button>
@@ -755,9 +813,15 @@ export const CreateResourceModal: React.FC = () => {
           {tab === 'photo' && (
             <div className="space-y-4">
               {/* Camera / Gallery action row */}
-              {cameraActive ? (
+              {startingCamera ? (
+                <div className="flex items-center gap-2 rounded-2xl bg-[var(--md-sys-color-surface-container)] px-3 py-1 text-xs">
+                  <Loader2 aria-hidden="true" className="size-4 animate-spin text-[var(--md-sys-color-primary)]" />
+                  <span role="status" className="flex-1">正在等待相机授权…</span>
+                  <button type="button" className="min-h-10 px-2 text-[var(--md-sys-color-primary)]" onClick={stopCamera}>取消取景</button>
+                </div>
+              ) : cameraActive ? (
                 <div className="relative rounded-2xl overflow-hidden bg-[var(--md-sys-color-scrim)] border border-[var(--md-sys-color-outline-variant)]">
-                  <video ref={videoRef} autoPlay playsInline muted className="w-full max-h-64 object-cover" />
+                  <video ref={videoRef} autoPlay playsInline muted className="w-full max-h-[min(16rem,50dvh)] object-contain" />
                   <div className="absolute bottom-3 inset-x-0 flex items-center justify-center gap-3">
                     <button
                       type="button"
@@ -770,7 +834,7 @@ export const CreateResourceModal: React.FC = () => {
                     <button
                       type="button"
                       onClick={stopCamera}
-                      className="px-3.5 py-2 rounded-full text-xs bg-[var(--md-sys-color-scrim)]/65 text-[var(--md-sys-color-inverse-on-surface)] border border-white/25"
+                      className="px-3.5 py-2 rounded-full text-xs bg-[var(--md-sys-color-scrim)]/65 text-[var(--md-sys-color-on-dark)] border border-jj-paper/25"
                     >
                       取消取景
                     </button>
@@ -781,7 +845,7 @@ export const CreateResourceModal: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => cameraInputRef.current?.click()}
-                    className="flex items-center justify-center gap-1.5 px-3.5 py-3 rounded-2xl text-xs font-medium bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] hover:opacity-90"
+                    className="min-h-11 flex items-center justify-center gap-1.5 px-2 py-2 rounded-2xl text-xs font-medium bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] hover:opacity-90"
                   >
                     <Camera className="w-4 h-4" />
                     <span>系统相机拍照</span>
@@ -789,7 +853,7 @@ export const CreateResourceModal: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => void startLiveCamera()}
-                    className="flex items-center justify-center gap-1.5 px-3.5 py-3 rounded-2xl text-xs font-medium bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]"
+                    className="min-h-11 flex items-center justify-center gap-1.5 px-2 py-2 rounded-2xl text-xs font-medium bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]"
                   >
                     <Video className="w-4 h-4 text-[var(--md-sys-color-primary)]" />
                     <span>实时摄像头取景</span>
@@ -797,7 +861,7 @@ export const CreateResourceModal: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => galleryInputRef.current?.click()}
-                    className="flex items-center justify-center gap-1.5 px-3.5 py-3 rounded-2xl text-xs font-medium bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]"
+                    className="min-h-11 flex items-center justify-center gap-1.5 px-2 py-2 rounded-2xl text-xs font-medium bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]"
                   >
                     <ImageIcon className="w-4 h-4 text-[var(--md-sys-color-tertiary)]" />
                     <span>从相册 / 本地选图</span>
@@ -806,7 +870,7 @@ export const CreateResourceModal: React.FC = () => {
               )}
 
               {cameraError && (
-                <div className="text-jj-11-5 text-[var(--md-sys-color-tertiary)] bg-[var(--md-sys-color-tertiary-container)] border border-[var(--md-sys-color-tertiary)]/30 rounded-xl px-3 py-2">
+                <div role="alert" className="text-jj-11-5 text-[var(--md-sys-color-tertiary)] bg-[var(--md-sys-color-tertiary-container)] border border-[var(--md-sys-color-tertiary)]/30 rounded-xl px-3 py-2">
                   {cameraError}
                 </div>
               )}
@@ -823,7 +887,7 @@ export const CreateResourceModal: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => setPhotos((prev) => prev.filter((_, i) => i !== idx))}
-                        className="absolute top-1.5 right-1.5 p-1 rounded-full bg-[var(--md-sys-color-scrim)]/70 text-[var(--md-sys-color-inverse-on-surface)] hover:bg-[var(--md-sys-color-error-container)] transition-colors"
+                        className="absolute top-1.5 right-1.5 p-1 rounded-full bg-[var(--md-sys-color-scrim)]/70 text-[var(--md-sys-color-on-dark)] hover:bg-[var(--md-sys-color-error-container)] hover:text-[var(--md-sys-color-on-error-container)] transition-colors"
                         title="移除此照片"
                       >
                         <Trash2 className="w-3 h-3" />
@@ -851,6 +915,7 @@ export const CreateResourceModal: React.FC = () => {
                       <button
                         key={opt.id}
                         type="button"
+                        aria-pressed={photoStage === opt.id}
                         onClick={() => setPhotoStage(opt.id)}
                         className={`flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-2xl text-xs font-medium border transition-colors ${
                           photoStage === opt.id
@@ -889,7 +954,8 @@ export const CreateResourceModal: React.FC = () => {
                   />
                 </div>
                 <textarea
-                  rows={2}
+                  aria-label="补充整理要求"
+                  rows={isUltraShort ? 1 : 2}
                   value={photoInstruction}
                   onChange={(e) => setPhotoInstruction(e.target.value)}
                   placeholder="补充整理要求（可选）：如“提取板书公式并补全推导”“识别错题并逐步骤讲解”"
@@ -916,7 +982,7 @@ export const CreateResourceModal: React.FC = () => {
                     stopCamera();
                     setTab('menu');
                   }}
-                  className="px-4 py-2 rounded-full text-xs border border-[var(--md-sys-color-outline-variant)]"
+                  className="jj-btn-md px-4 rounded-full text-xs border border-[var(--md-sys-color-outline-variant)]"
                 >
                   返回
                 </button>
@@ -925,7 +991,7 @@ export const CreateResourceModal: React.FC = () => {
                   data-testid="create-photo-submit"
                   disabled={busy || photos.length === 0 || !photoTitle.trim()}
                   onClick={() => void handleSubmitPhotos()}
-                  className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full text-xs font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90 disabled:opacity-40"
+                  className="jj-btn-md inline-flex items-center gap-1.5 px-5 rounded-full text-xs font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90 disabled:opacity-40"
                 >
                   {busy ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />

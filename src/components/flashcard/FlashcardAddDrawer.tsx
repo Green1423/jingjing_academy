@@ -1,7 +1,9 @@
 import { Sparkles, X } from 'lucide-react';
 import type { QuickAddFormState } from './useQuickAddCard';
+import type { usePanelPresence } from '@/utils/motion';
 
 interface FlashcardAddDrawerProps {
+  presence: ReturnType<typeof usePanelPresence>['props'];
   form: QuickAddFormState;
   isRunning: boolean;
   onClose: () => void;
@@ -11,6 +13,7 @@ interface FlashcardAddDrawerProps {
 
 /** Collapsible single-word quick-add drawer below the mode bar. */
 export function FlashcardAddDrawer({
+  presence,
   form,
   isRunning,
   onClose,
@@ -18,12 +21,23 @@ export function FlashcardAddDrawer({
   onAddWithAi,
 }: FlashcardAddDrawerProps) {
   return (
-    <div className="px-4 py-3 border-b border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)]/90 animate-fade-in-up">
+    <div
+      {...presence}
+      data-panel="top"
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && !event.defaultPrevented && !event.nativeEvent.isComposing) {
+          event.stopPropagation();
+          onClose();
+        }
+      }}
+      className="max-h-[55dvh] shrink-0 overflow-y-auto overscroll-contain px-4 py-3 border-b border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)]/90"
+    >
       <div className="max-w-2xl mx-auto space-y-2.5 text-xs">
         <div className="flex items-center justify-between">
           <span className="font-semibold">快速添加一个单词 / 术语（仅填词条即可，其余可选或交给 AI 自动补全）</span>
           <button
             type="button"
+            aria-label="关闭快速添加"
             onClick={onClose}
             className="p-1 rounded-full hover:bg-[var(--md-sys-color-surface-container-lowest)]/10"
           >
@@ -66,7 +80,7 @@ export function FlashcardAddDrawer({
             type="button"
             disabled={!form.newTerm.trim()}
             onClick={onAddPlain}
-            className="px-3.5 py-1.5 rounded-full bg-[var(--md-sys-color-surface-container-high)] hover:bg-[var(--md-sys-color-surface-container-highest)] disabled:opacity-40"
+            className="jj-btn-sm px-3.5 rounded-full bg-[var(--md-sys-color-surface-container-high)] hover:bg-[var(--md-sys-color-surface-container-highest)] disabled:opacity-40"
           >
             仅添加词条
           </button>
@@ -74,7 +88,7 @@ export function FlashcardAddDrawer({
             type="button"
             disabled={!form.newTerm.trim() || isRunning}
             onClick={onAddWithAi}
-            className="inline-flex items-center gap-1 px-4 py-1.5 rounded-full font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] disabled:opacity-40"
+            className="jj-btn-sm inline-flex items-center gap-1 px-4 rounded-full font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] disabled:opacity-40"
           >
             <Sparkles className="w-3.5 h-3.5" />
             <span>添加并由 AI 自动补全配图/音标/释义</span>

@@ -23,7 +23,7 @@ export function RenameSessionPopover({
         setSession(null);
       }}
       style={{ left: session.x, top: session.y }}
-      className="no-print ui-motion-pop fixed z-[95] w-[280px] p-3 rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-primary)]/45 shadow-2xl space-y-2.5"
+      className="no-print ui-motion-pop fixed z-[95] w-[280px] max-w-[calc(100vw-1.5rem)] p-3 rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-primary)]/45 shadow-2xl space-y-2.5"
     >
       <div className="flex items-center justify-between text-xs font-semibold">
         <span>重命名学习会话</span>
@@ -48,14 +48,14 @@ export function RenameSessionPopover({
         <button
           type="button"
           onClick={() => setSession(null)}
-          className="px-3 py-1 rounded-full text-xs text-[var(--md-sys-color-on-surface-variant)]"
+          className="jj-btn-sm px-3 rounded-full text-xs text-[var(--md-sys-color-on-surface-variant)]"
         >
           取消
         </button>
         <button
           type="submit"
           disabled={!session.draft.trim()}
-          className="px-3.5 py-1 rounded-full text-xs font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] disabled:opacity-45"
+          className="jj-btn-sm px-3.5 rounded-full text-xs font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] disabled:opacity-45"
         >
           保存
         </button>

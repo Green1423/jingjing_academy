@@ -37,6 +37,7 @@ import type { StepCandidate, PrefetchUpdate } from '@/types/prefetch';
 export interface RetryPrompt {
   id: number;
   label: string;
+  chat?: { turnKey: string; assistantId: string };
   run: () => Promise<void>;
 }
 
@@ -55,6 +56,9 @@ export interface NarrationReadState {
   text: string;
   converted: boolean;
   ready: boolean;
+  /** True when formula read-script generation failed after auto-retries (no degraded fallback). */
+  failed?: boolean;
+  error?: string | null;
   /** Visible pages cut from the original teaching script, each carrying its whale anchor. */
   pages: NarrationReadPage[];
   /** Converted TTS-only text aligned 1:1 with `pages`; never rendered as the lesson script. */
@@ -81,6 +85,7 @@ export interface AcademyStore {
   chatDrawerOpen: boolean; // DEFAULT FALSE per user design!
   /** Mainline overview (dialogue + files + branches); entering a branched mainline defaults to it. */
   mainlineHallOpen: boolean;
+  notebookTransfer: 'import' | 'export' | null;
   settingsOpen: boolean;
   activeTab: WorkspaceTab;
   stepMode: boolean;
@@ -161,6 +166,8 @@ export interface AcademyStore {
   autoAdvanceCountdownSec: number | null;
   /** Timed auto-play (voice off/fallback) current visible narration page. */
   autoAdvanceNarrationPage: number | null;
+  /** Currently visible narration segment anchor for resuming auto-play from where it paused. */
+  narrationResumeAnchor: { source: string; pageIndex: number } | null;
   /** 一键完成全图：临时开关，按现有单步循环自动推进直到本节结束（不持久化）。 */
   autoCompleteSteps: boolean;
   isTtsSpeaking: boolean;
@@ -212,14 +219,14 @@ export interface AcademyStore {
   setMotionPreference: (preference: 'system' | 'full' | 'reduced' | 'off') => void;
   setPaperBackground: (theme: PaperTheme, pattern: PaperPattern) => void;
   showToast: (msg: string) => void;
-  offerRetry: (label: string, action: () => Promise<void>) => RetryPrompt;
+  offerRetry: (label: string, action: () => Promise<void>, chat?: RetryPrompt['chat']) => RetryPrompt;
   clearRetry: () => void;
-  retryLastAction: () => Promise<void>;
+  retryLastAction: (expectedId?: number) => Promise<void>;
 
   openTextAsk: (payload: NonNullable<AcademyStore['pendingTextAsk']>) => void;
   closeTextAsk: () => void;
 deleteCanvasCard: (cardId: string) => void;
-addMindmapChild: (parentId: string) => string;
+addMindmapChild: (parentId: string) => string | null;
 deleteMindmapNode: (nodeId: string) => void;
 /** Move an existing node (with its subtree) under another parent; false + toast on invalid/no-op. */
 moveMindmapNode: (nodeId: string, newParentId: string) => boolean;
@@ -249,7 +256,7 @@ moveMindmapNode: (nodeId: string, newParentId: string) => boolean;
       mimeType?: string | null;
     }[];
     filePaths?: string[];
-    attachments?: ComposerAttachment[];
+    attachments?: Array<ComposerAttachment & { originalFile?: File }>;
     requirement: string;
   }) => Promise<void>;
   setMobileSessionPane: (p: 'chat' | 'stage') => void;
@@ -304,7 +311,7 @@ moveMindmapNode: (nodeId: string, newParentId: string) => boolean;
   updateSessionNote: (
     noteId: string,
     patch: Partial<Pick<MarkdownNote, 'fileName' | 'markdown'>>,
-  ) => void;
+  ) => Promise<boolean>;
   selectSessionNote: (noteId: string) => void;
   deleteSessionNote: (noteId: string) => void;
   /** Delete a session file (stage, note or exam). Returns false when missing or busy. */
@@ -350,10 +357,11 @@ moveMindmapNode: (nodeId: string, newParentId: string) => boolean;
   selectNotebook: (id: string) => Promise<void>;
   createNewNotebook: (title: string) => Promise<void>;
   deleteNotebook: (notebookId: string) => Promise<void>;
+  /** True when the edit was accepted in memory. Persistence is queued separately. */
   mutateDocument: (
     updater: (doc: CanvasDocument) => CanvasDocument,
     options?: { preserveHistory?: boolean },
-  ) => void;
+  ) => boolean;
   undoDocument: () => void;
   redoDocument: () => void;
   setFocusManualOffset: (offset: { dx: number; dy: number }) => void;
@@ -403,12 +411,13 @@ moveMindmapNode: (nodeId: string, newParentId: string) => boolean;
   speakText: (text: string, startSegment?: number) => Promise<boolean>;
   setNarrationPageAnchor: (targetCardId: string | null) => void;
   stopSpeaking: () => void;
-  setAutoAdvanceStep: (enabled: boolean) => void;
+  setAutoAdvanceStep: (enabled: boolean, options?: { pauseSpeech?: boolean }) => void;
   applyStepCandidate: (update: PrefetchUpdate) => void;
   setAutoAdvanceCountdownSec: (sec: number | null) => void;
   setAutoAdvanceNarrationPage: (pageIndex: number | null) => void;
+  setNarrationResumeAnchor: (source: string | null, pageIndex: number) => void;
   setAutoCompleteSteps: (enabled: boolean, options?: { silent?: boolean }) => void;
-  transcribeWav: (wav: Uint8Array) => Promise<string | null>;
+  transcribeWav: (wav: Uint8Array, isCurrent: () => boolean) => Promise<string | null>;
   compactNow: () => Promise<void>;
   refreshModels: (force?: boolean) => Promise<void>;
   refreshAuth: () => Promise<void>;

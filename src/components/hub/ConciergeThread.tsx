@@ -1,16 +1,14 @@
-import { useState, type Ref } from 'react';
+import { useMemo, type Ref } from 'react';
 import {
   ArrowLeft,
   Bot,
   Check,
-  ChevronDown,
-  ChevronRight,
   Copy,
   Volume2,
-  Wrench,
 } from 'lucide-react';
 import type { ConciergeSession } from '@/types/models';
-import { InlineMath, MathMarkdown } from '@/components/MathMarkdown';
+import { InlineMath } from '@/components/MathMarkdown';
+import { AssistantTimeline, ChatToolRow } from '@/components/ChatRecordParts';
 import { SwarmPanel } from '@/components/SwarmPanel';
 import { AskUserCard } from '@/components/AskUserCard';
 import { MessageAttachmentsRow } from '@/components/MessageAttachmentsRow';
@@ -38,17 +36,19 @@ export function ConciergeThread({
   onCopy,
   onSpeak,
 }: ConciergeThreadProps) {
-  const [expandedReasoning, setExpandedReasoning] = useState<Record<string, boolean>>({});
-  const activeAssistantId = conciergeRunning
-    ? [...concierge.messages].reverse().find((message) => message.role === 'assistant')?.id ?? null
-    : null;
-  const timelineRowIds = timelineToolRowIds(
-    concierge.messages,
-    concierge.isSystem ? 'sys-t-' : 'cm-t-',
-  );
+  const activeAssistantId = useMemo(() => {
+    if (!conciergeRunning) return null;
+    for (let i = concierge.messages.length - 1; i >= 0; i--) {
+      if (concierge.messages[i].role === 'assistant') return concierge.messages[i].id;
+    }
+    return null;
+  }, [conciergeRunning, concierge.messages]);
+  const timelineRowIds = useMemo(() =>
+    timelineToolRowIds(concierge.messages, concierge.isSystem ? 'sys-t-' : 'cm-t-'),
+    [concierge.messages, concierge.isSystem]);
 
   return (
-    <section ref={threadRef} className="space-y-5 animate-fade-in-up">
+    <section ref={threadRef} className="space-y-5">
       {/* Top Back-to-Home Bar — highlighted when scrolled to top to return to Hub & fold this session */}
       <div className="max-w-3xl mx-auto flex flex-col gap-3">
         <div
@@ -86,163 +86,23 @@ export function ConciergeThread({
         {concierge.messages.map((m) => {
           if (m.role === 'tool') {
             if (timelineRowIds.has(m.id)) return null;
-            return (
-              <div
-                key={m.id}
-                className={`px-3 py-1.5 rounded-xl text-jj-11-5 flex items-center gap-2 border ${
-                  m.isError
-                    ? 'bg-[var(--md-sys-color-error-container)] border-[var(--md-sys-color-error)]/30 text-[var(--md-sys-color-error)]'
-                    : 'bg-[var(--md-sys-color-surface-container-low)] border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-on-surface-variant)]'
-                }`}
-              >
-                <Wrench className="w-3.5 h-3.5 shrink-0 text-[var(--md-sys-color-primary)]" />
-                <span className="font-mono text-jj-11 text-[var(--md-sys-color-primary)] shrink-0">
-                  {m.toolName}
-                </span>
-                <span className="truncate flex-1">
-                  <InlineMath text={m.text} />
-                </span>
-              </div>
-            );
+            return <ChatToolRow key={m.id} toolName={m.toolName ?? 'tool'} text={m.text} isError={m.isError} />;
           }
           if (m.role === 'user') {
             return (
               <div key={m.id} className="flex justify-end" data-ctx-msg-id={m.id} data-ctx-msg-text={m.text}>
-                <div className="max-w-[85%] px-4 py-2.5 rounded-3xl rounded-br-md bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)]/70 text-jj-14 leading-relaxed whitespace-pre-wrap">
+                <div className="wrap-anywhere max-w-[85%] px-4 py-2.5 rounded-3xl rounded-br-md bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)]/70 text-jj-14 leading-relaxed whitespace-pre-wrap">
                   <MessageAttachmentsRow attachments={m.attachments} />
                   <InlineMath text={m.text} />
                 </div>
               </div>
             );
           }
-          const displayEntries: Array<
-            | { kind: 'reasoning'; text: string; entryKey: string }
-            | { kind: 'text'; text: string; entryKey: string }
-            | {
-                kind: 'tool';
-                toolCallId: string;
-                toolName: string;
-                text: string;
-                isError?: boolean;
-                pending?: boolean;
-                entryKey: string;
-              }
-          > = m.timeline?.length
-            ? m.timeline.map((entry, idx) => ({
-                ...entry,
-                entryKey: `${m.id}:e:${idx}`,
-              }))
-            : [
-                ...(m.reasoning
-                  ? [
-                      {
-                        kind: 'reasoning' as const,
-                        text: m.reasoning,
-                        entryKey: `${m.id}:legacy-reasoning`,
-                      },
-                    ]
-                  : []),
-                ...(m.text
-                  ? [
-                      {
-                        kind: 'text' as const,
-                        text: m.text,
-                        entryKey: `${m.id}:legacy-text`,
-                      },
-                    ]
-                  : []),
-              ];
           const isActiveAssistant = m.id === activeAssistantId;
-          const lastReasoningIdx = displayEntries.reduce(
-            (last, entry, idx) => (entry.kind === 'reasoning' ? idx : last),
-            -1,
-          );
           return (
-            <div key={m.id} className="jj-deferred-item space-y-1.5" data-ctx-msg-id={m.id} data-ctx-msg-text={m.text}>
+            <div key={m.id} className={`${isActiveAssistant ? '' : 'jj-deferred-item '}space-y-1.5`} data-ctx-msg-id={m.id} data-ctx-msg-text={m.text}>
               <div className="space-y-1.5 text-jj-14 leading-relaxed text-[var(--md-sys-color-on-surface)]">
-                {displayEntries.map((entry, entryIdx) => {
-                  if (entry.kind === 'reasoning') {
-                    const open = expandedReasoning[entry.entryKey] ?? false;
-                    const activeThinking =
-                      isActiveAssistant && entryIdx === displayEntries.length - 1;
-                    return (
-                      <div
-                        key={entry.entryKey}
-                        className="rounded-xl bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] overflow-hidden"
-                      >
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setExpandedReasoning((prev) => ({
-                              ...prev,
-                              [entry.entryKey]: !open,
-                            }))
-                          }
-                          className={`w-full px-3 py-1.5 flex items-center gap-1.5 text-jj-11-5 ${
-                            activeThinking
-                              ? 'text-[var(--md-sys-color-primary)] font-medium'
-                              : 'text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)]'
-                          }`}
-                        >
-                          {open ? (
-                            <ChevronDown className="w-3.5 h-3.5" />
-                          ) : (
-                            <ChevronRight className="w-3.5 h-3.5" />
-                          )}
-                          {activeThinking ? (
-                            <>
-                              <span className="w-1.5 h-1.5 rounded-full bg-[var(--md-sys-color-primary)] jj-live-pulse" />
-                              <span>思考中...</span>
-                            </>
-                          ) : (
-                            <span>
-                              已完成思考
-                              {entryIdx === lastReasoningIdx && m.thinkingDurationSec
-                                ? `，用时 ${m.thinkingDurationSec} 秒`
-                                : ''}
-                            </span>
-                          )}
-                        </button>
-                        {open && (
-                          <div className="px-3 pb-2.5 text-jj-12 leading-relaxed text-[var(--md-sys-color-on-surface-variant)] whitespace-pre-wrap border-t border-[var(--md-sys-color-outline-variant)] pt-2">
-                            <InlineMath text={entry.text} className="whitespace-pre-wrap" />
-                          </div>
-                        )}
-                      </div>
-                    );
-                  }
-                  if (entry.kind === 'text') {
-                    if (!entry.text) return null;
-                    return (
-                      <div key={entry.entryKey}>
-                        <MathMarkdown content={entry.text} />
-                      </div>
-                    );
-                  }
-                  return (
-                    <div
-                      key={entry.entryKey}
-                      className={`px-3 py-1.5 rounded-xl text-jj-11-5 flex items-center gap-2 border ${
-                        entry.isError
-                          ? 'bg-[var(--md-sys-color-error-container)] border-[var(--md-sys-color-error)]/30 text-[var(--md-sys-color-error)]'
-                          : 'bg-[var(--md-sys-color-surface-container-low)] border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-on-surface-variant)]'
-                      } ${entry.pending ? 'jj-live-pulse' : ''}`}
-                    >
-                      <Wrench className="w-3.5 h-3.5 shrink-0 text-[var(--md-sys-color-primary)]" />
-                      <span className="font-mono text-jj-11 text-[var(--md-sys-color-primary)] shrink-0">
-                        {entry.toolName}
-                      </span>
-                      <span className="truncate flex-1">
-                        <InlineMath text={entry.pending && !entry.text ? '执行中…' : entry.text} />
-                      </span>
-                    </div>
-                  );
-                })}
-                {displayEntries.length === 0 && isActiveAssistant && (
-                  <span className="text-xs text-[var(--md-sys-color-primary)] jj-live-pulse">
-                    学习管家正在规划与调度中...
-                  </span>
-                )}
+                <AssistantTimeline message={m} activity={isActiveAssistant ? 'planning' : 'idle'} />
               </div>
               {m.text && (
                 <div className="flex items-center gap-2 text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">

@@ -20,10 +20,11 @@ export const InkSteppedSlider: FC<InkSteppedSliderProps> = ({ values, current, u
         return (
           <button
             key={v}
+            aria-pressed={isCur}
             type="button"
             onClick={() => onPick(v)}
             className={`w-4 h-4 rounded-full flex items-center justify-center transition-transform ${
-              isCur ? 'scale-125 bg-[var(--md-sys-color-tertiary)] ring-2 ring-white' : active ? 'bg-[var(--md-sys-color-tertiary)]/75' : 'bg-[var(--md-sys-color-surface-container-lowest)]/20'
+              isCur ? 'scale-125 bg-[var(--md-sys-color-tertiary)] ring-2 ring-jj-paper' : active ? 'bg-[var(--md-sys-color-tertiary)]/75' : 'bg-[var(--md-sys-color-surface-container-lowest)]/20'
             }`}
             title={`${v} ${unit}`}
           >

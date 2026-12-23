@@ -48,21 +48,10 @@ export function useMindmapEditing(root: MindmapNode): MindmapEditing {
 
   const handleAddChild = useCallback(
     (parentId: string) => {
-      // Ensure parent is expanded when adding child
-      mutateDocument((d) => ({
-        ...d,
-        mindmap: {
-          ...d.mindmap,
-          root: updateNodeInTree(d.mindmap.root, parentId, (n) => ({
-            ...n,
-            collapsed: false,
-          })),
-        },
-      }));
       const newId = addMindmapChild(parentId);
-      setSelectedId(newId);
+      if (newId) setSelectedId(newId);
     },
-    [addMindmapChild, mutateDocument],
+    [addMindmapChild, setSelectedId],
   );
 
   const handleAddSibling = useCallback(

@@ -32,14 +32,15 @@ import {
   RETRY_LABEL_SEND_PROMPT,
   withRetryHint,
 } from '@/utils/retry';
+import { createConciergeDeltaBatcher } from '@/utils/conciergeDeltaBatcher';
 import {
-  appendTimelineDelta,
-  finalizePendingTimelineTools,
-  timelineToolRowIds,
-  upsertTimelineToolFinish,
-  upsertTimelineToolStart,
+  applyToolEvent,
+  failAssistantMessage,
+  finalizeAssistantPendingTools,
+  resetAssistantForRetry,
 } from '@/utils/messageTimeline';
 import * as api from '@/api/kernel';
+import { nextLaunches } from '@/api/turnDelivery';
 import {
   inferStageFromTool,
   isAbortErrorMessage,
@@ -94,6 +95,8 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
   AcademyStore,
   | 'sendPrompt'
 > => {
+  // A retry can reuse the same assistant row, so its stream needs a distinct owner.
+  const streamOwners = new Map<string, symbol>();
   const sendPrompt = async (
     prompt: string,
     isNextStep = false,
@@ -193,10 +196,11 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
       }
       return mergeTurnCards(incoming, originCardsOf(state), turnCardMerge);
     };
+    const turnKey = sessionTurnKey(originNotebookId, originSessionId);
     // Fast double-submit guard before any attachment upload/turn state mutation.
     // A retry is only offered after its turn cleared; a speculative prefetch is not
     // in `runningTurns` and therefore never blocks the real next turn.
-    if (get().runningTurns[sessionTurnKey(originNotebookId, originSessionId)]) {
+    if (get().runningTurns[turnKey]) {
       return;
     }
     const uploadReserved = !retryState
@@ -248,7 +252,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
           return {
             doc: {
               ...s.doc,
-              revision: s.doc.revision + 1,
+              revision: s.doc.revision + newlySaved.length,
               sources: [...newlySaved, ...(s.doc.sources ?? [])],
             },
           };
@@ -268,7 +272,6 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
     }
     const originSessionTitle =
       (get().doc.sessions ?? []).find((s) => s.id === originSessionId)?.title ?? '学习会话';
-    const turnKey = sessionTurnKey(originNotebookId, originSessionId);
     const isViewingOrigin = (s: AcademyStore) =>
       s.doc.id === originNotebookId && s.activeSessionId === originSessionId;
 
@@ -306,10 +309,9 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
       }
       const nextSessions = (s.doc.sessions ?? []).map((sess) => {
         if (sess.id !== originSessionId) return sess;
-        const base = viewing ? s.chatItems : sess.messages;
         return {
           ...sess,
-          messages: fn(base),
+          messages: viewing ? nextChatItems : fn(sess.messages),
           updatedAt: new Date().toISOString(),
         };
       });
@@ -420,26 +422,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
             isRetry
               ? retryPlan?.continuation
                 ? restoreAssistantForRetryContinuation(msgs, assistantId, retryPlan)
-                : (() => {
-                  const failed = msgs.find((it) => it.id === assistantId);
-                  const failedToolRowIds = failed ? timelineToolRowIds([failed]) : new Set<string>();
-                  return msgs
-                    .filter((it) => !(it.role === 'tool' && failedToolRowIds.has(it.id)))
-                    .map((it) =>
-                      it.id === assistantId
-                        ? {
-                            ...it,
-                            text: '',
-                            reasoning: '',
-                            timeline: [],
-                            thinkingDurationSec: undefined,
-                            launchedStage: undefined,
-                            isLessonCompleted: undefined,
-                            nextSuggestions: undefined,
-                          }
-                        : it,
-                    );
-                })()
+                : resetAssistantForRetry(msgs, assistantId)
               : [...msgs, userItem, assistantPlaceholder],
           ),
         };
@@ -447,10 +430,13 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
 
     // A new turn answers/replaces any previous handover or pending gate on this session.
     clearPersistedTurnGates(false);
+    const owner = Symbol();
+    if (api.isTauriRuntime()) streamOwners.set(turnKey, owner);
+    const ownsStream = () => streamOwners.get(turnKey) === owner;
     beginTurn(Boolean(retryState));
 
     // Persist user message immediately so background persistence stays in sync if user navigates away
-    void api.saveDocument(get().doc);
+    const userSaved = api.saveDocument(get().doc);
 
     if (!api.isTauriRuntime()) {
       // Clean preview simulation when running in pure Vite browser outside Tauri
@@ -508,75 +494,22 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
     // SSE chunks arrive much faster than a display frame. Coalesce all text and
     // reasoning deltas into at most one store projection per animation frame;
     // every non-delta event and turn end flushes immediately to keep ordering.
-    let pendingReasoningDelta = '';
-    let pendingTextDelta = '';
-    let frameHandle: number | null = null;
-    const flushPendingDeltas = () => {
-      frameHandle = null;
-      const reasoning = pendingReasoningDelta;
-      const text = pendingTextDelta;
-      pendingReasoningDelta = '';
-      pendingTextDelta = '';
-      if (!reasoning && !text) return;
-      set((s) => {
-        const patched = patchOriginMessages(s, (msgs) =>
-          msgs.map((it) => {
-            if (it.id !== assistantId) return it;
-            let next = it;
-            if (reasoning) {
-              next = {
-                ...next,
-                reasoning: (next.reasoning ?? '') + reasoning,
-                timeline: appendTimelineDelta(next.timeline, 'reasoning', reasoning),
-              };
+    const deltas = createConciergeDeltaBatcher((update, lastKind) => {
+      if (!ownsStream()) return;
+      if (get().streamingMsgByTurn[turnKey] !== assistantId) return;
+      const thinking = lastKind === 'reasoning';
+      set((s) => ({
+        ...patchOriginMessages(s, update),
+        thinkingTurns: { ...s.thinkingTurns, [turnKey]: thinking },
+        ...(isViewingOrigin(s)
+          ? {
+              isThinking: thinking,
+              focusPose: thinking ? 'thinking' as const
+                : s.focusPose === 'thinking' ? 'explaining' as const : s.focusPose,
             }
-            if (text) {
-              next = {
-                ...next,
-                text: next.text + text,
-                timeline: appendTimelineDelta(next.timeline, 'text', text),
-              };
-            }
-            return next;
-          }),
-        );
-        return {
-          ...patched,
-          ...(reasoning
-            ? { thinkingTurns: { ...s.thinkingTurns, [turnKey]: !text } }
-            : {}),
-          ...(text ? { thinkingTurns: { ...s.thinkingTurns, [turnKey]: false } } : {}),
-          ...(isViewingOrigin(s)
-            ? reasoning && !text
-              ? { isThinking: true, focusPose: 'thinking' as const }
-              : text
-                ? {
-                    isThinking: false,
-                    focusPose: s.focusPose === 'thinking' ? ('explaining' as const) : s.focusPose,
-                  }
-                : {}
-            : {}),
-        };
-      });
-    };
-    const schedulePendingDeltas = () => {
-      if (frameHandle !== null) return;
-      const run = () => {
-        frameHandle = null;
-        flushPendingDeltas();
-      };
-      frameHandle = typeof requestAnimationFrame === 'function'
-        ? requestAnimationFrame(run)
-        : (setTimeout(run, 16) as unknown as number);
-    };
-    const cancelPendingDeltaFrame = (flush: boolean) => {
-      if (frameHandle !== null) {
-        if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frameHandle);
-        else clearTimeout(frameHandle);
-        frameHandle = null;
-      }
-      if (flush) flushPendingDeltas();
-    };
+          : {}),
+      }));
+    }, assistantId);
     const finalizeThinkingIfNeeded = () => {
       if (thinkingStartedAt !== null && !thinkingFinalized) {
         thinkingFinalized = true;
@@ -592,7 +525,6 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
     };
 
     let turnFailed = false;
-    let retryOffered = false;
     const retryLabel = isNextStep ? RETRY_LABEL_NEXT_STEP : RETRY_LABEL_SEND_PROMPT;
     const retryStateForNext: SendPromptRetryState = retryState ?? {
       notebookId: originNotebookId,
@@ -606,7 +538,6 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
     };
 
     const offerSendRetry = () => {
-      retryOffered = true;
       get().offerRetry(retryLabel, async () => {
         if (get().doc.id !== originNotebookId) {
           offerSendRetry();
@@ -629,7 +560,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
           undefined,
           retryStateForNext,
         );
-      });
+      }, { turnKey, assistantId });
     };
 
     // Production status is a property of the branch's latest real turn, not
@@ -652,18 +583,70 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
       });
     };
 
+    // A channel error may also reject the IPC. Settle this attempt exactly once.
+    const finishFailedTurn = (message: string) => {
+      if (turnFailed) return;
+      turnFailed = true;
+      deltas.flush();
+      finalizeThinkingIfNeeded();
+      const aborted = isAbortErrorMessage(message);
+      set((s) => ({
+        ...patchOriginMessages(s, msgs => aborted
+          ? finalizeAssistantPendingTools(msgs, assistantId)
+          : failAssistantMessage(msgs, assistantId, message)),
+        ...clearTurnFlags(s),
+        ...clearUndoForOrigin(s),
+        ...(isViewingOrigin(s) ? {
+          isRunning: false,
+          isThinking: false,
+          streamingAssistantId: null,
+          pendingApproval: null,
+          pendingQuestion: null,
+          socraticModalOpen: false,
+          ...(isNextStep ? {
+            autoAdvanceStep: false, autoAdvanceCountdownSec: null, autoAdvanceNarrationPage: null,
+          } : {}),
+          ...(aborted ? {} : { focusPose: 'caution' as const, focusBubble: message }),
+        } : {}),
+      }));
+      clearPersistedTurnGates(false);
+      markTeachingBranchStatus('error');
+      if (!aborted) {
+        retryStateForNext.failureWarning = message;
+        get().showToast(withRetryHint(message));
+        offerSendRetry();
+      }
+    };
+
     try {
+      if (isNextStep) {
+        // A ready hit may finish before the ordinary coalesced user-row save.
+        // Flush it now so both manual and automatic Next see the same document.
+        const claim = nextLaunches.reserve(turnKey);
+        let saved: boolean;
+        try {
+          [saved] = await Promise.all([userSaved, api.flushDocumentSaves(), api.flushRuntimeConfig()]);
+        } catch (error) {
+          if (!claim()) return;
+          throw error;
+        }
+        if (!claim() || !ownsStream() || get().streamingMsgByTurn[turnKey] !== assistantId) return;
+        if (!saved) throw new Error('下一步未启动，当前文档保存失败，请重试');
+      }
       markTeachingBranchStatus('running');
       await api.runAgentTurn(
         trimmed,
         isNextStep,
         branchStep,
         (ev: RuntimeEvent) => {
+          if (!ownsStream()) return;
+          if (turnFailed && ev.type !== 'turn-finished') return;
           if (ev.type !== 'reasoning-delta' && ev.type !== 'text-delta') {
-            flushPendingDeltas();
+            deltas.flush();
           }
           switch (ev.type) {
           case 'thinking-started':
+            if (get().streamingMsgByTurn[turnKey] !== assistantId) return;
             if (thinkingStartedAt === null) thinkingStartedAt = Date.now();
             thinkingFinalized = false;
             set((s) => ({
@@ -674,58 +657,22 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
           case 'reasoning-delta':
             if (thinkingStartedAt === null) thinkingStartedAt = Date.now();
             thinkingFinalized = false;
-            pendingReasoningDelta += ev.delta;
-            schedulePendingDeltas();
+            deltas.push('reasoning', ev.delta);
             break;
           case 'text-delta':
             finalizeThinkingIfNeeded();
-            pendingTextDelta += ev.delta;
-            schedulePendingDeltas();
+            deltas.push('text', ev.delta);
             break;
           case 'tool-started': {
             finalizeThinkingIfNeeded();
             if (isViewingOrigin(get())) {
               set({ isThinking: false, focusPose: 'writing' });
             }
-            set((s) =>
-              patchOriginMessages(s, (msgs) =>
-                msgs.map((it) =>
-                  it.id === assistantId
-                    ? {
-                        ...it,
-                        timeline: upsertTimelineToolStart(it.timeline, ev.id, ev.name),
-                      }
-                    : it,
-                ),
-              ),
-            );
+            set(s => patchOriginMessages(s, msgs => applyToolEvent(msgs, assistantId, ev, 't-')));
             break;
           }
           case 'tool-finished':
-            set((s) =>
-              patchOriginMessages(s, (msgs) => {
-                const toolRowId = `t-${ev.outcome.toolCallId}`;
-                const toolRow: ChatDrawerItem = {
-                  id: toolRowId,
-                  role: 'tool',
-                  toolName: ev.outcome.toolName,
-                  text: ev.outcome.content,
-                  isError: ev.outcome.isError,
-                  createdAt: new Date().toISOString(),
-                };
-                const next = msgs.map((it) =>
-                  it.id === assistantId
-                    ? { ...it, timeline: upsertTimelineToolFinish(it.timeline, ev.outcome) }
-                    : it,
-                );
-                const rowIndex = next.findIndex((it) => it.id === toolRowId && it.role === 'tool');
-                if (rowIndex >= 0) {
-                  next[rowIndex] = toolRow;
-                  return next;
-                }
-                return [...next, toolRow];
-              }),
-            );
+            set(s => patchOriginMessages(s, msgs => applyToolEvent(msgs, assistantId, ev, 't-')));
             if (isApprovalTimeoutOutcome(ev.outcome)) {
               const pending = get().pendingApproval;
               if (pending) get().expireCommandApproval(pending.requestId);
@@ -879,7 +826,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                     {
                       ...s.doc,
                       title: updatedTitle,
-                      revision: eff.document.revision,
+                      revision: Math.max(s.doc.revision, eff.document.revision),
                       cards: mergedCards,
                       edges: eff.document.edges,
                       mindmap: eff.document.mindmap,
@@ -928,7 +875,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                 let backgroundDoc: CanvasDocument = {
                     ...s.doc,
                     title: updatedTitle,
-                    revision: eff.document.revision,
+                    revision: Math.max(s.doc.revision, eff.document.revision),
                     topics: eff.document.topics ?? s.doc.topics,
                     focusLessons: eff.document.focusLessons ?? s.doc.focusLessons,
                     schedules: eff.document.schedules ?? s.doc.schedules,
@@ -1185,6 +1132,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                   const syncedStage = syncWorkingStageIntoSession(
                     {
                       ...patched.doc,
+                      revision: Math.max(patched.doc.revision, mergedSnapshot.canvasRev),
                       ...(mergedSnapshot.mathBoard
                         ? { mathBoard: normalizeMathBoard(mergedSnapshot.mathBoard, patched.doc.title) }
                         : {}),
@@ -1225,6 +1173,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                   ...clearUndoForOrigin(s),
                   doc: {
                     ...patched.doc,
+                    revision: Math.max(patched.doc.revision, mergedSnapshot.canvasRev),
                     sessions: (patched.doc.sessions ?? []).map((sess) => {
                       if (sess.id !== originSessionId || !sess.stageData) return sess;
                       const baseView = sess.viewState ?? deriveSessionViewState(sess, sess.stageData);
@@ -1407,6 +1356,10 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
             break;
           }
           case 'turn-finished': {
+            if (turnFailed) {
+              if (originSessionId && get().doc.id === originNotebookId) void api.saveDocument(get().doc);
+              break;
+            }
             finalizeThinkingIfNeeded();
             const wasViewing = isViewingOrigin(get());
             const completed = Boolean(ev.lessonCompleted) || (wasViewing && get().lessonCompleted);
@@ -1461,7 +1414,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                   : {}),
               };
             });
-            if (!turnFailed) markTeachingBranchStatus('done');
+            markTeachingBranchStatus('done');
             if (!wasViewing) {
               get().showToast(`后台会话「${originSessionTitle}」已完成 ✓`);
             }
@@ -1484,73 +1437,9 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
             }
             break;
           }
-          case 'error': {
-            finalizeThinkingIfNeeded();
-            if (isAbortErrorMessage(ev.message)) {
-              set((s) => {
-                const patched = patchOriginMessages(s, (msgs) =>
-                  msgs.map((it) =>
-                    it.id === assistantId
-                      ? { ...it, timeline: finalizePendingTimelineTools(it.timeline, '工具调用已中止，未返回结果。') }
-                      : it,
-                  ),
-                );
-                return {
-                  ...patched,
-                  ...clearTurnFlags(s),
-                  ...clearUndoForOrigin(s),
-                  ...(isViewingOrigin(s)
-                    ? { isRunning: false, isThinking: false, streamingAssistantId: null }
-                    : {}),
-                };
-              });
-              clearPersistedTurnGates(false);
-              markTeachingBranchStatus('error');
-              break;
-            }
-            turnFailed = true;
-            markTeachingBranchStatus('error');
-            retryStateForNext.failureWarning = ev.message;
-            set((s) => {
-              const patched = patchOriginMessages(s, (msgs) =>
-                msgs.map((it) =>
-                  it.id === assistantId
-                    ? {
-                        ...it,
-                        text: it.text?.trim()
-                          ? `${it.text}\n\n⚠️ ${ev.message}`
-                          : `⚠️ ${ev.message}`,
-                        timeline: [
-                          ...(finalizePendingTimelineTools(it.timeline, '工具调用因错误中断，未返回结果。') ?? []),
-                          { kind: 'text' as const, text: `⚠️ ${ev.message}` },
-                        ],
-                      }
-                    : it,
-                ),
-              );
-              return {
-                ...patched,
-                ...clearTurnFlags(s),
-                ...clearUndoForOrigin(s),
-                ...(isViewingOrigin(s)
-                  ? {
-                      isRunning: false,
-                      isThinking: false,
-                      streamingAssistantId: null,
-                      pendingApproval: null,
-                      pendingQuestion: null,
-                      socraticModalOpen: false,
-                      focusPose: 'caution' as const,
-                      focusBubble: ev.message,
-                    }
-                  : {}),
-              };
-            });
-            get().showToast(withRetryHint(ev.message));
-            clearPersistedTurnGates(false);
-            if (!retryOffered) offerSendRetry();
+          case 'error':
+            finishFailedTurn(ev.message);
             break;
-          }
         }
         },
         {
@@ -1569,78 +1458,12 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
             : null,
         },
       );
-      if (turnFailed && !retryOffered) offerSendRetry();
+      if (!ownsStream()) return;
+      deltas.flush();
     } catch (err) {
-      cancelPendingDeltaFrame(true);
-      finalizeThinkingIfNeeded();
-      const msg = String(err);
-      retryStateForNext.failureWarning = msg;
-      if (isAbortErrorMessage(msg)) {
-        set((s) => {
-          const patched = patchOriginMessages(s, (msgs) =>
-            msgs.map((it) =>
-              it.id === assistantId
-                ? { ...it, timeline: finalizePendingTimelineTools(it.timeline, '工具调用已中止，未返回结果。') }
-                : it,
-            ),
-          );
-          return {
-            ...patched,
-            ...clearTurnFlags(s),
-            ...clearUndoForOrigin(s),
-            ...(isViewingOrigin(s)
-              ? {
-                  isRunning: false,
-                  isThinking: false,
-                  streamingAssistantId: null,
-                  pendingApproval: null,
-                  pendingQuestion: null,
-                  socraticModalOpen: false,
-                }
-              : {}),
-          };
-        });
-        clearPersistedTurnGates(false);
-        markTeachingBranchStatus('error');
-        return;
-      }
-      set((s) => {
-        const patched = patchOriginMessages(s, (msgs) =>
-          msgs.map((it) =>
-            it.id === assistantId
-              ? {
-                  ...it,
-                  text: it.text?.trim() ? `${it.text}\n\n⚠️ ${msg}` : `⚠️ ${msg}`,
-                  timeline: [
-                    ...(finalizePendingTimelineTools(it.timeline, '工具调用因错误中断，未返回结果。') ?? []),
-                    { kind: 'text' as const, text: `⚠️ ${msg}` },
-                  ],
-                }
-              : it,
-          ),
-        );
-        return {
-          ...patched,
-          ...clearTurnFlags(s),
-          ...clearUndoForOrigin(s),
-          ...(isViewingOrigin(s)
-            ? {
-                isRunning: false,
-                isThinking: false,
-                streamingAssistantId: null,
-                pendingApproval: null,
-                pendingQuestion: null,
-                socraticModalOpen: false,
-                focusPose: 'caution' as const,
-                focusBubble: msg,
-              }
-            : {}),
-        };
-      });
-      get().showToast(withRetryHint(msg));
-      clearPersistedTurnGates(false);
-      markTeachingBranchStatus('error');
-      if (!retryOffered) offerSendRetry();
+      if (ownsStream()) finishFailedTurn(String(err));
+    } finally {
+      if (ownsStream()) streamOwners.delete(turnKey);
     }
   };
   return { sendPrompt };

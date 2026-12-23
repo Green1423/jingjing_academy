@@ -1,3 +1,4 @@
+import { usePanelContent } from '@/utils/motion';
 import React, { useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import {
@@ -17,19 +18,24 @@ import { MathMarkdown } from '@/components/MathMarkdown';
  * Renders whenever the coordinator invokes `swarm_dispatch` to run parallel workers.
  */
 export const SwarmPanel: React.FC<{ compact?: boolean }> = ({ compact = false }) => {
-  const { activeSwarm, dismissSwarm } = useAcademyStore(
+  const { activeSwarm: current, dismissSwarm } = useAcademyStore(
     useShallow((s) => ({ activeSwarm: s.activeSwarm, dismissSwarm: s.dismissSwarm })),
   );
   const [expandedWorkerId, setExpandedWorkerId] = useState<string | null>(null);
 
-  if (!activeSwarm) return null;
+  const panel = usePanelContent(current);
+  const activeSwarm = panel.content;
+  if (!panel.mounted || !activeSwarm) return null;
 
   const doneCount = activeSwarm.workers.filter((w) => w.status === 'done').length;
   const errCount = activeSwarm.workers.filter((w) => w.status === 'error').length;
 
   return (
     <div
-      className={`rounded-2xl bg-[var(--md-sys-color-surface-container-low)]/95 border border-[var(--md-sys-color-primary)]/40 shadow-xl overflow-hidden animate-fade-in-up ${
+      {...panel.props}
+      data-panel="bottom"
+      aria-label="Swarm 并行子代理"
+      className={`rounded-2xl bg-[var(--md-sys-color-surface-container-low)]/95 border border-[var(--md-sys-color-primary)]/40 shadow-xl overflow-hidden ${
         compact ? 'text-jj-11-5' : 'text-xs'
       }`}
     >

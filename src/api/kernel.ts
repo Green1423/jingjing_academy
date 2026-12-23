@@ -1,6 +1,9 @@
+import { ATTACHMENT_ACCEPT } from '@/utils/attachmentPolicy';
+import type { PrefetchRecord, PrefetchRegistration } from '@/types/prefetch';
 import { invoke, Channel } from '@tauri-apps/api/core';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { retryWithBackoff } from '@/utils/retry';
+import { createTurnDelivery, nextLaunches } from './turnDelivery';
 import { createLatestSaveQueue } from './documentSaveQueue';
 import { APP_VERSION } from '@/constants/version';
 import type {
@@ -369,9 +372,18 @@ export async function getAppVersion(): Promise<string> {
   return invokeWithRetry<string>('get_app_version');
 }
 
+// Preserve UI order even when two settings changes race on the IPC bridge.
+let configWrite = Promise.resolve();
+export function flushRuntimeConfig(): Promise<void> {
+  return configWrite;
+}
+
 export async function updateRuntimeConfig(config: RuntimeConfig): Promise<void> {
   if (!isTauriRuntime()) return;
-  await invoke('update_runtime_config', { config });
+  configWrite = configWrite.catch(() => undefined).then(() =>
+    invoke<void>('update_runtime_config', { config }),
+  );
+  await configWrite;
 }
 
 export async function listNotebooks(): Promise<NotebookMeta[]> {
@@ -379,8 +391,8 @@ export async function listNotebooks(): Promise<NotebookMeta[]> {
   return invokeWithRetry<NotebookMeta[]>('list_notebooks');
 }
 
-export async function loadNotebook(notebookId: string): Promise<CanvasDocument> {
-  return invoke<CanvasDocument>('load_notebook', { notebookId });
+export async function loadNotebook(notebookId: string, options?: { snapshotOnly: boolean }): Promise<CanvasDocument> {
+  return invoke<CanvasDocument>('load_notebook', { notebookId, snapshotOnly: options?.snapshotOnly ?? false });
 }
 
 export async function createNotebook(title: string): Promise<CanvasDocument> {
@@ -465,8 +477,9 @@ export async function runAgentTurn(
   },
 ): Promise<void> {
   const channel = new Channel<RuntimeEvent>();
-  channel.onmessage = onEvent;
-  await invoke('run_agent_turn', {
+  const delivery = createTurnDelivery(onEvent);
+  channel.onmessage = delivery.receive;
+  const sent = await invoke<number>('run_agent_turn', {
     prompt,
     isNextStep,
     branchParentStep,
@@ -479,6 +492,7 @@ export async function runAgentTurn(
     retryContext: options?.retry ? (options.retryContext ?? null) : null,
     onEvent: channel,
   });
+  await delivery.drain(sent);
 }
 
 /** Partial turn facts sent only on an explicit retry; never used for automatic retries. */
@@ -491,21 +505,32 @@ export interface TurnRetryContext {
 }
 
 /**
- * Start speculative next-Step roll-out while the learner reads the current Step.
- * Side-effecting fire-and-forget hint: never retried automatically. The backend
- * only consumes the shadow result when the Next button sends this exact prompt.
+ * Start (or reuse) speculative next-Step roll-out while the learner reads the current Step.
+ * The acknowledgement pins the observer to a single job, including on reuse.
  */
 export async function prefetchNextStep(
   prompt: string,
-  notebookId?: string | null,
-  sessionId?: string | null,
-): Promise<void> {
-  if (!isTauriRuntime()) return;
-  await invoke('prefetch_next_step', {
-    prompt,
-    notebookId: notebookId ?? null,
-    sessionId: sessionId ?? null,
+  notebookId: string,
+  sessionId: string,
+  expectedRevision: number,
+  expectedNextStep: number,
+): Promise<PrefetchRegistration> {
+  if (!isTauriRuntime()) return { status: 'skipped:web', record: null };
+  return invoke<PrefetchRegistration>('prefetch_next_step', {
+    prompt, notebookId, sessionId, expectedRevision, expectedNextStep,
   });
+}
+
+// One waiter per phase, even if the learner leaves and reopens the same Step.
+const prefetchWaiters = new Map<string, Promise<PrefetchRecord | null>>();
+export function waitPrefetchChange(jobId: number, phase: string): Promise<PrefetchRecord | null> {
+  const key = `${jobId}:${phase}`;
+  const existing = prefetchWaiters.get(key);
+  if (existing) return existing;
+  const wait = invoke<PrefetchRecord | null>('wait_prefetch_change', { jobId, phase })
+    .finally(() => prefetchWaiters.delete(key));
+  prefetchWaiters.set(key, wait);
+  return wait;
 }
 
 export async function runConciergeTurn(
@@ -555,12 +580,16 @@ export async function extractUploadedFile(
 
 export async function cancelAgentTurn(turnKey?: string | null): Promise<void> {
   if (!isTauriRuntime()) return;
+  nextLaunches.cancel(turnKey);
   await invoke('cancel_agent_turn', { turnKey: turnKey ?? null });
 }
 
 export async function setPermissionPreset(preset: PermissionPreset): Promise<void> {
   if (!isTauriRuntime()) return;
-  await invoke('set_permission_preset', { preset });
+  configWrite = configWrite.catch(() => undefined).then(() =>
+    invoke<void>('set_permission_preset', { preset }),
+  );
+  await configWrite;
 }
 
 export async function resolveCommandApproval(
@@ -659,8 +688,7 @@ export function pickStudyFilesViaWebView(): Promise<File[]> {
     const input = document.createElement('input');
     input.type = 'file';
     input.multiple = true;
-    input.accept =
-      '.pdf,.md,.markdown,.txt,.docx,.pptx,.xlsx,.csv,.json,.yaml,.yml,.py,.ts,.tsx,.js,.rs,.c,.cpp,.java,.html,image/*';
+    input.accept = ATTACHMENT_ACCEPT;
     input.style.position = 'fixed';
     input.style.left = '-9999px';
     input.style.top = '-9999px';
@@ -724,9 +752,10 @@ export async function exportArtifactWithDialog(
 }
 
 /**
- * Export the current notebook as a portable v3 `.jingjing-notebook.zip`.
- * The native Rust side builds the structured archive (home, sessions, messages,
- * Steps, real .canvas/.slides/.mindmap files, notes, attachments and voice).
+ * Export the current notebook as a portable v4 `.jingjing-notebook.zip`.
+ * The native Rust side builds the domain-organized archive (notebook, plan,
+ * sources, exams, sessions with split timeline & standalone stage/ files,
+ * markdown notes, annotations, attachments and voice clips).
  */
 export async function exportNotebookToFile(
   document: CanvasDocument,
@@ -745,7 +774,7 @@ export async function exportNotebookToFile(
 }
 
 /**
- * Pick a v3 notebook ZIP with the native file dialog and import it as a new
+ * Pick a v4 notebook ZIP with the native file dialog and import it as a new
  * notebook. No legacy JSON/ZIP compatibility is provided; cancel returns null.
  */
 export async function importNotebookFromFile(): Promise<CanvasDocument | null> {

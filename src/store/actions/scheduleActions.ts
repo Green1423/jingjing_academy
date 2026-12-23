@@ -58,19 +58,22 @@ export const createScheduleActions = ({ set, get }: StoreActionContext): Pick<
     const nextRun = sched.intervalMinutes
       ? new Date(now.getTime() + sched.intervalMinutes * 60_000).toISOString()
       : new Date(now.getTime() + 24 * 60 * 60_000).toISOString();
-    get().mutateDocument((d) => ({
-      ...d,
-      schedules: (d.schedules ?? []).map((s) =>
-        s.id === id
-          ? {
-              ...s,
-              lastRunAt: now.toISOString(),
-              nextRunAt: nextRun,
-              enabled: Boolean(s.intervalMinutes),
-            }
-          : s,
-      ),
-    }));
+    get().mutateDocument(
+      (d) => ({
+        ...d,
+        schedules: (d.schedules ?? []).map((s) =>
+          s.id === id
+            ? {
+                ...s,
+                lastRunAt: now.toISOString(),
+                nextRunAt: nextRun,
+                enabled: Boolean(s.intervalMinutes),
+              }
+            : s,
+        ),
+      }),
+      { preserveHistory: true },
+    );
     set({ dueSchedule: null });
     if (get().doc.id !== targetNotebookId) {
       get().showToast('已切换笔记本，本次学习计划未在其他笔记本中启动');
@@ -122,14 +125,17 @@ export const createScheduleActions = ({ set, get }: StoreActionContext): Pick<
     if (due) {
       // Snooze 15 minutes
       const snooze = new Date(Date.now() + 15 * 60_000).toISOString();
-      get().mutateDocument((d) => ({
-        ...d,
-        schedules: (d.schedules ?? []).map((s) =>
-          s.id === due.id && s.enabled && scheduleTimestamp(s.nextRunAt) !== null
-            ? { ...s, nextRunAt: snooze }
-            : s,
-        ),
-      }));
+      get().mutateDocument(
+        (d) => ({
+          ...d,
+          schedules: (d.schedules ?? []).map((s) =>
+            s.id === due.id && s.enabled && scheduleTimestamp(s.nextRunAt) !== null
+              ? { ...s, nextRunAt: snooze }
+              : s,
+          ),
+        }),
+        { preserveHistory: true },
+      );
     }
   },
 });

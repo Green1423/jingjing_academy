@@ -1,4 +1,6 @@
-import React, { useRef } from 'react';
+import { shouldIgnoreStageShortcut } from '@/utils/stageShortcuts';
+import { usePanelPresence } from '@/utils/motion';
+import React, { useEffect, useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import type { FlashcardDeck } from '@/types/models';
@@ -12,6 +14,7 @@ import { RoundCompleteView } from './flashcard/RoundCompleteView';
 import { SpellingQuizView } from './flashcard/SpellingQuizView';
 import { useFlashcardStudy } from './flashcard/useFlashcardStudy';
 import { useQuickAddCard } from './flashcard/useQuickAddCard';
+import { onStageMenuAction } from '@/components/contextmenu/stageMenuBus';
 
 /**
  * Baicizhan-inspired Knowledge & Vocabulary Flashcard Studio:
@@ -21,7 +24,10 @@ import { useQuickAddCard } from './flashcard/useQuickAddCard';
  * - Flip & Manage deck + SM-2 7-day Review Plan synced to Study Concierge.
  */
 export const FlashcardStageView: React.FC = () => {
-  const { doc,
+  const {
+    flashcardDeck,
+    schedules,
+    docTitle,
     activeSessionId,
     mutateDocument,
     sendPrompt,
@@ -29,11 +35,24 @@ export const FlashcardStageView: React.FC = () => {
     speakText,
     addStudySchedule,
     triggerSystemConciergeSync,
-    showToast, } = useAcademyStore(
-    useShallow((s) => ({ doc: s.doc, activeSessionId: s.activeSessionId, mutateDocument: s.mutateDocument, sendPrompt: s.sendPrompt, isRunning: s.isRunning, speakText: s.speakText, addStudySchedule: s.addStudySchedule, triggerSystemConciergeSync: s.triggerSystemConciergeSync, showToast: s.showToast })),
+    showToast,
+  } = useAcademyStore(
+    useShallow((s) => ({
+      flashcardDeck: s.doc.flashcardDeck,
+      schedules: s.doc.schedules,
+      docTitle: s.doc.title,
+      activeSessionId: s.activeSessionId,
+      mutateDocument: s.mutateDocument,
+      sendPrompt: s.sendPrompt,
+      isRunning: s.isRunning,
+      speakText: s.speakText,
+      addStudySchedule: s.addStudySchedule,
+      triggerSystemConciergeSync: s.triggerSystemConciergeSync,
+      showToast: s.showToast,
+    })),
   );
 
-  const deck = doc.flashcardDeck ?? null;
+  const deck = flashcardDeck ?? null;
   const cards = deck?.cards ?? [];
 
   const updateDeck = (fn: (d: FlashcardDeck) => FlashcardDeck) => {
@@ -80,7 +99,7 @@ export const FlashcardStageView: React.FC = () => {
   } = useFlashcardStudy({
     deck,
     cards,
-    schedules: doc.schedules,
+    schedules,
     updateDeck,
     addStudySchedule,
     triggerSystemConciergeSync,
@@ -98,6 +117,7 @@ export const FlashcardStageView: React.FC = () => {
     appendToMeaningQueue,
   });
 
+  const addDrawer = usePanelPresence(addingCard);
   const imgUploadRef = useRef<HTMLInputElement>(null);
 
   const handleUploadCardImage = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -120,6 +140,73 @@ export const FlashcardStageView: React.FC = () => {
     imgUploadRef.current?.click();
   };
 
+  useEffect(() => {
+    return onStageMenuAction((action) => {
+      switch (action.type) {
+        case 'flashcard:toggle-add':
+          setAddingCard((v) => !v);
+          return;
+        case 'flashcard:set-mode':
+          handleSelectSubMode(action.mode);
+          return;
+        case 'flashcard:restart':
+          handleRestartRound();
+          return;
+        default:
+          return;
+      }
+    });
+  }, [setAddingCard, handleSelectSubMode, handleRestartRound]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (shouldIgnoreStageShortcut(e)) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const lower = e.key.toLowerCase();
+      if (lower === 'a') {
+        e.preventDefault();
+        setAddingCard((v) => !v);
+      } else if (lower === 'r' && activeCard) {
+        e.preventDefault();
+        void speakText(activeCard.term);
+      } else if (lower === 'h' && subMode === 'meaning-quiz') {
+        e.preventDefault();
+        setShowQuizHint((v) => !v);
+      } else if (subMode === 'flip') {
+        if (e.key === ' ' || e.key === 'Enter') {
+          e.preventDefault();
+          handleToggleFlip();
+        } else if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          handlePrevCard();
+        } else if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          handleNextCard();
+        }
+      } else if (subMode === 'meaning-quiz' && ['1', '2', '3', '4'].includes(e.key)) {
+        const option = quizChoices[Number(e.key) - 1];
+        if (option !== undefined && pickedOption === null) {
+          e.preventDefault();
+          handlePickMeaning(option);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    activeCard,
+    subMode,
+    quizChoices,
+    pickedOption,
+    setAddingCard,
+    speakText,
+    setShowQuizHint,
+    handleToggleFlip,
+    handlePrevCard,
+    handleNextCard,
+    handlePickMeaning,
+  ]);
+
   if (!deck) {
     return (
       <FlashcardEmptyState
@@ -129,7 +216,7 @@ export const FlashcardStageView: React.FC = () => {
         onAddSingleWordWithAi={() => void handleAddSingleWord(true)}
         onGenerateDeck={() => {
           void sendPrompt(
-            `请围绕《${doc.title}》调用 flashcard_create_deck 生成 8 张百词斩风格知识小卡（含音标、精美 SVG 场景配图、核心释义、深度记忆解析、例句、3 个干扰释义，并制定每日复习计划）。`,
+            `请围绕《${docTitle}》调用 flashcard_create_deck 生成 8 张百词斩风格知识小卡（含音标、精美 SVG 场景配图、核心释义、深度记忆解析、例句、3 个干扰释义，并制定每日复习计划）。`,
             false,
             null,
           );
@@ -139,7 +226,7 @@ export const FlashcardStageView: React.FC = () => {
   }
 
   return (
-    <div className="w-full h-full flex flex-col bg-[var(--md-sys-color-surface)] overflow-hidden animate-fade-in-up">
+    <div className="w-full h-full flex flex-col bg-[var(--md-sys-color-surface)] overflow-hidden">
       <input
         ref={imgUploadRef}
         type="file"
@@ -160,8 +247,9 @@ export const FlashcardStageView: React.FC = () => {
       />
 
       {/* Quick Single-Word Add Drawer */}
-      {addingCard && (
+      {addDrawer.mounted && (
         <FlashcardAddDrawer
+          presence={addDrawer.props}
           form={form}
           isRunning={isRunning}
           onClose={() => setAddingCard(false)}

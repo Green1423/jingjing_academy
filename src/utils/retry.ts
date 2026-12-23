@@ -13,7 +13,7 @@ export function isChatRetryLabel(label: string | null | undefined): boolean {
 
 /** Adds the global RetryBanner hint to an existing failure toast. */
 export function withRetryHint(message: string): string {
-  return `${message}（可点底部重试）`;
+  return `${message}（可点「重试」）`;
 }
 
 export interface RetryContinuationPlan {
@@ -107,6 +107,7 @@ export function restoreAssistantForRetryContinuation<T extends RetryableAssistan
     return {
       ...message,
       text: plan.text,
+      isError: undefined,
       reasoning: plan.reasoning || undefined,
       timeline: plan.timeline,
     } as T;

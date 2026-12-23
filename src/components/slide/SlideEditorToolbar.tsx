@@ -1,3 +1,4 @@
+import { DocumentHistoryButtons } from '@/components/DocumentHistoryButtons';
 import React from 'react';
 import {
   ChartColumnBig,
@@ -6,10 +7,8 @@ import {
   LayoutGrid,
   MessageSquarePlus,
   Play,
-  Redo2,
   Table2,
   Type,
-  Undo2,
 } from 'lucide-react';
 import type { SlideBlockContent } from '@/types/models';
 import { FlowchartInsertPopover } from '@/components/diagram/FlowchartInsertPopover';
@@ -21,10 +20,6 @@ interface SlideEditorToolbarProps {
   onAddBlock: (kind: SlideBlockContent['kind']) => void;
   onOpenChartBuilder: () => void;
   onInsertFlowchart: (kind: FlowchartNodeKind) => void;
-  canUndo: boolean;
-  canRedo: boolean;
-  onUndo: () => void;
-  onRedo: () => void;
   showGridGuides: boolean;
   onToggleGridGuides: () => void;
   overviewMode: boolean;
@@ -39,7 +34,7 @@ interface SlideEditorToolbarProps {
 }
 
 const ICON_BUTTON =
-  'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--md-sys-color-primary)]/55 disabled:cursor-not-allowed disabled:opacity-30';
+  'inline-flex shrink-0 items-center justify-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--md-sys-color-primary)]/55 disabled:cursor-not-allowed disabled:opacity-30';
 const NEUTRAL_ICON = `${ICON_BUTTON} text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)]`;
 const ACTIVE_ICON =
   'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]';
@@ -49,10 +44,6 @@ export const SlideEditorToolbar: React.FC<SlideEditorToolbarProps> = ({
   onAddBlock,
   onOpenChartBuilder,
   onInsertFlowchart,
-  canUndo,
-  canRedo,
-  onUndo,
-  onRedo,
   showGridGuides,
   onToggleGridGuides,
   overviewMode,
@@ -68,9 +59,9 @@ export const SlideEditorToolbar: React.FC<SlideEditorToolbarProps> = ({
   return (
     <div
       data-testid="slide-editor-toolbar"
-      className="no-print flex items-center justify-between gap-2 overflow-x-auto border-b border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] px-3 py-1.5"
+      className="jj-toolbar jj-slide-tools no-print flex min-w-0 shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] px-3 py-1.5"
     >
-      <div className="flex shrink-0 items-center gap-1" role="toolbar" aria-label="幻灯片编辑工具">
+      <div className="flex min-w-0 flex-wrap items-center gap-1 max-sm:gap-0.5" role="toolbar" aria-label="幻灯片编辑工具">
         <button
           type="button"
           onClick={() => onAddBlock('text')}
@@ -123,26 +114,7 @@ export const SlideEditorToolbar: React.FC<SlideEditorToolbarProps> = ({
 
         <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-[var(--md-sys-color-outline-variant)]" />
 
-        <button
-          type="button"
-          disabled={!canUndo}
-          onClick={onUndo}
-          title="撤销 (Ctrl+Z)"
-          aria-label="撤销"
-          className={NEUTRAL_ICON}
-        >
-          <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
-        </button>
-        <button
-          type="button"
-          disabled={!canRedo}
-          onClick={onRedo}
-          title="重做 (Ctrl+Y)"
-          aria-label="重做"
-          className={NEUTRAL_ICON}
-        >
-          <Redo2 className="h-3.5 w-3.5" aria-hidden="true" />
-        </button>
+        <DocumentHistoryButtons className={NEUTRAL_ICON} />
         <button
           type="button"
           onClick={onToggleGridGuides}
@@ -173,7 +145,7 @@ export const SlideEditorToolbar: React.FC<SlideEditorToolbarProps> = ({
         </button>
       </div>
 
-      <div className="flex shrink-0 items-center gap-1.5">
+      <div className="ml-auto flex shrink-0 items-center gap-1.5">
         <button
           type="button"
           onClick={onStartPresent}

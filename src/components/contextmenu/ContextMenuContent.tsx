@@ -14,6 +14,7 @@ import {
 import { ChatMessageMenuItems } from './items/ChatMessageMenuItems';
 import { StageEmptyMenuItems } from './items/StageEmptyMenuItems';
 import { GeneralMenuItems } from './items/GeneralMenuItems';
+import { MathBoard3DObjectMenuItems } from './items/MathBoard3DObjectMenuItems';
 import {
   CanvasEdgeMenuItems,
   ExamPaperMenuItems,
@@ -36,6 +37,11 @@ export function ContextMenuContent({ target, controller }: ContextMenuContentPro
     closeMenu,
     handleOpenTextAskFromMenu,
     askTutor,
+    prefillComposer,
+    quoteToComposer,
+    saveToCanvasCard,
+    switchMathMode,
+    startLessonNow,
     startRenamingSession,
     adjustSlideBlockFont,
     deleteSlideBlock,
@@ -50,15 +56,41 @@ export function ContextMenuContent({ target, controller }: ContextMenuContentPro
     startMovingMindmapNode,
   } = controller;
 
+  const inSession = store.viewMode === 'session';
+  const meta = controller.menu?.meta ?? {
+    math3dShowGrid: true,
+    math3dShowAxes: true,
+    math3dShowLabels: true,
+    math3dObjectCount: 0,
+    flashcardCount: 0,
+    hasActiveFlashcard: false,
+    activeFlashcardTerm: '',
+    activeNoteTitle: 'Markdown 笔记',
+    rootMindmapId: '',
+  };
+
   switch (target.kind) {
     case 'selection':
       return (
         <SelectionMenuItems
           target={target}
+          inSession={inSession}
           onAsk={handleOpenTextAskFromMenu}
           onClose={closeMenu}
           showToast={store.showToast}
           speakText={store.speakText}
+          quoteToComposer={quoteToComposer}
+          saveToCanvasCard={saveToCanvasCard}
+        />
+      );
+
+    case 'mathboard3d-object':
+      return (
+        <MathBoard3DObjectMenuItems
+          target={target}
+          onClose={closeMenu}
+          showToast={store.showToast}
+          askTutor={askTutor}
         />
       );
 
@@ -163,7 +195,9 @@ export function ContextMenuContent({ target, controller }: ContextMenuContentPro
         <FocusLessonMenuItems
           target={target}
           onClose={closeMenu}
+          showToast={store.showToast}
           addPromptToComposer={controller.addFocusLessonPromptToComposer}
+          startLessonNow={startLessonNow}
         />
       );
 
@@ -172,7 +206,9 @@ export function ContextMenuContent({ target, controller }: ContextMenuContentPro
         <TopicMenuItems
           target={target}
           onClose={closeMenu}
+          showToast={store.showToast}
           addPromptToComposer={controller.addFocusLessonPromptToComposer}
+          startLessonNow={startLessonNow}
         />
       );
 
@@ -180,9 +216,13 @@ export function ContextMenuContent({ target, controller }: ContextMenuContentPro
       return (
         <ChatMessageMenuItems
           target={target}
+          inSession={inSession}
           onClose={closeMenu}
           showToast={store.showToast}
           speakText={store.speakText}
+          quoteToComposer={quoteToComposer}
+          saveToCanvasCard={saveToCanvasCard}
+          askTutor={askTutor}
         />
       );
 
@@ -238,6 +278,7 @@ export function ContextMenuContent({ target, controller }: ContextMenuContentPro
           onClose={closeMenu}
           showToast={store.showToast}
           openPaper={(paperId) => store.openExamBank(paperId)}
+          sendExamFollowUp={store.sendExamFollowUp}
         />
       );
 
@@ -266,19 +307,25 @@ export function ContextMenuContent({ target, controller }: ContextMenuContentPro
       return (
         <StageEmptyMenuItems
           target={target}
+          state={meta}
           chatDrawerOpen={store.chatDrawerOpen}
-          undoDisabled={store.docUndoStack.length === 0}
-          redoDisabled={store.docRedoStack.length === 0}
+          undoDisabled={store.undoDisabled}
+          redoDisabled={store.redoDisabled}
           slideFrameCount={store.slideFrameCount}
           onClose={closeMenu}
           setMarqueeMode={store.setMarqueeMode}
           addQuickNoteCard={store.addQuickNoteCard}
+          addMindmapChild={store.addMindmapChild}
           autoLayoutCanvas={store.autoLayoutCanvas}
           undoDocument={store.undoDocument}
           redoDocument={store.redoDocument}
           addBlankSlideAfter={addBlankSlideAfter}
           setChatDrawerOpen={store.setChatDrawerOpen}
+          switchMathMode={switchMathMode}
           compactNow={store.compactNow}
+          askTutor={askTutor}
+          speakText={store.speakText}
+          prefillComposer={prefillComposer}
         />
       );
 
@@ -286,9 +333,23 @@ export function ContextMenuContent({ target, controller }: ContextMenuContentPro
       return (
         <GeneralMenuItems
           viewMode={store.viewMode}
+          zone={target.zone}
+          hasComposerDraft={Boolean(store.composerDraft.trim())}
           onClose={closeMenu}
           compactNow={store.compactNow}
           setSettingsOpen={store.setSettingsOpen}
+          setSidebarOpen={store.setSidebarOpen}
+          setChatDrawerOpen={store.setChatDrawerOpen}
+          openNewNotebookWizard={store.openNewNotebookWizard}
+          importNotebookFromFile={store.importNotebookFromFile}
+          openCreateModal={store.openCreateModal}
+          openExamBank={store.openExamBank}
+          openWrongBook={store.openWrongBook}
+          openNotebookHub={store.openNotebookHub}
+          openConciergeSession={store.openConciergeSession}
+          exportNotebook={() => store.exportNotebook()}
+          clearComposerDraft={() => store.setComposerDraft('')}
+          askTutor={askTutor}
         />
       );
   }

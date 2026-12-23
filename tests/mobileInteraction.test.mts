@@ -49,3 +49,47 @@ test('app shell consumes all four display safe-area insets with zero desktop fal
   }
   assert.match(css, /\.jj-safe-area-frame\s*\{[\s\S]*?box-sizing: border-box;/);
 });
+
+test('composer pickers remain mounted but cannot receive invisible keyboard focus', () => {
+  const source = read('../src/components/UnifiedComposer.tsx');
+  const files = [...source.matchAll(/<input\s+ref=\{(\w+InputRef)\}\s+type="file"[^>]*?\s+hidden\s+onChange=/g)];
+  assert.deepEqual(files.map(m => m[1]), ['cameraInputRef', 'imageInputRef', 'fileInputRef']);
+  assert.match(files[0][0], /capture="environment"/);
+});
+
+test('setting labels belong to the focusable switch, select and discrete slider thumb', () => {
+  const settings = (name: string) => read('../src/components/settings/' + name + '.tsx');
+  for (const [file, label] of [['AccountTab', 'compat'], ['SpeechTab', 'autoRead'], ['SpeechTab', 'cache'], ['DefaultModelSection', 'model']]) {
+    assert.ok(settings(file).includes('id={' + label + 'Label}'));
+    assert.ok(settings(file).includes('aria-labelledby={' + label + 'Label}'));
+  }
+  const control = settings('SettingsSwitch');
+  assert.match(control, /<Switch.Root\s+\{\.\.\.props\}/);
+  assert.match(control, /border-2 border-\[var\(--md-sys-color-outline\)\]/);
+  assert.match(control, /<Switch.Thumb[^>]*on-surface-variant[^>]*on-primary/);
+  const slider = read('../src/components/ReasoningEffortSlider.tsx');
+  assert.match(slider, /<Slider.Thumb\s+aria-labelledby=\{labelId\}\s+aria-valuetext=\{EFFORT_FULL_LABELS\[current\]\}/);
+  assert.match(slider, /aria-pressed=\{active\}/);
+});
+
+test('first launch and replay use a modal focus scope with named, reachable step controls', () => {
+  const tour = read('../src/components/OnboardingTour.tsx');
+  assert.match(tour, /<Dialog.Root open=\{open\}[^]*?<Dialog.Portal>\{tour\}/);
+  assert.match(tour, /<Dialog.Content\s+onOpenAutoFocus=[^]*?nextRef\.current\?\.focus\(\)[^]*?onCloseAutoFocus=/);
+  assert.match(tour, /root.inert = true;[^]*?root.inert = wasInert/);
+  assert.match(tour, /<Dialog.Title[^]*?<Dialog.Description/);
+  assert.match(tour, /aria-current=\{dotIndex === index \? 'step' : undefined\}[^]*?inline-flex h-8 w-6/);
+  assert.doesNotMatch(tour, /window.addEventListener\('keydown'/);
+});
+
+test('coarse pointers get distinct search, composer and React Flow targets on short and tall screens', () => {
+  const css = read('../src/styles/index.css');
+  assert.match(read('../src/components/UnifiedComposer.tsx'), /jj-composer-actions/);
+  assert.match(read('../src/components/StageSearch.tsx'), /jj-stage-search/);
+  assert.match(css, /\.jj-composer-actions button \{ min-height: 48px; min-width: 48px;/);
+  assert.match(css, /\.jj-stage-search input \{ height: 48px; padding-right: 48px;/);
+  assert.match(css, /\.jj-stage-search button \{ width: 48px; height: 48px;/);
+  assert.match(css, /\.react-flow__controls-button \{\s+width: 48px;\s+height: 48px;/);
+  assert.match(css, /@media \(pointer: coarse\) and \(max-height: 540px\)[\s\S]*?react-flow__controls \{ flex-direction: row;/);
+  assert.match(css, /\.react-flow__controls-button:focus-visible \{[^}]*outline-offset: -4px/);
+});

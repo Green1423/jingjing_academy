@@ -4,6 +4,7 @@ mod materials;
 pub mod models;
 pub mod paths;
 mod persistence;
+mod transaction;
 pub mod samples;
 mod skills_seed;
 
@@ -19,6 +20,8 @@ use uuid::Uuid;
 #[derive(Clone)]
 pub struct VaultStore {
     root: PathBuf,
+    // Shared by all clones. Readers cannot hydrate a partially committed snapshot.
+    notebook_io: Arc<Mutex<()>>,
     /// Fingerprints of card Markdown files already atomically written by this
     /// process. Clones (runtime workers) share the cache so unchanged cards are
     /// not rewritten for every one-character document edit.
@@ -38,9 +41,14 @@ impl VaultStore {
         })?;
         let store = Self {
             root,
+            notebook_io: Arc::new(Mutex::new(())),
             written_markdown: Arc::new(Mutex::new(HashMap::new())),
             index_snapshot: Arc::new(Mutex::new(None)),
         };
+        store.recover_notebook_write()?;
+        if let Err(error) = store.clear_committed_backup() {
+            eprintln!("[vault] 旧版本暂时无法清理：{error}");
+        }
         store.seed_bundled_teaching_skills()?;
         Ok(store)
     }

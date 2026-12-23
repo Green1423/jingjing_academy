@@ -11,7 +11,6 @@ import type {
 } from '@/types/models';
 import { shouldUseSocraticModal } from '@/utils/socratic';
 import { isApprovalTimeoutOutcome, normalizeCommandApprovalRequest } from '@/utils/approvalExpiry';
-import { normalizeMathBoard } from '@/utils/mathboard/spec';
 import { buildTurnPayloadFromAttachments, prepareTurnAttachmentsForNotebook } from '@/utils/attachments';
 import {
   planRetryContinuation,
@@ -22,8 +21,7 @@ import {
   failAssistantMessage,
   finalizeAssistantPendingTools,
   resetAssistantForRetry,
-  upsertTimelineToolFinish,
-  upsertTimelineToolStart,
+  applyToolEvent,
 } from '@/utils/messageTimeline';
 import * as api from '@/api/kernel';
 import { conciergeTurnKey, isAbortErrorMessage } from '../documentHelpers';
@@ -42,6 +40,47 @@ interface ConciergePromptRetryState {
   savedSourceRefs: string[];
   userMessageId: string;
   failureWarning?: string;
+}
+
+/** Bind updates to the original notebook and thread, even after the user navigates. */
+function threadWriter(set: StoreActionContext['set'], notebookId: string, threadId: string) {
+  return (update: (msgs: SessionMessage[]) => SessionMessage[]) => {
+    set((s) => {
+      if (s.doc.id !== notebookId) return s;
+      return {
+        doc: {
+          ...s.doc,
+          conciergeSessions: (s.doc.conciergeSessions ?? []).map(thread =>
+            thread.id === threadId
+              ? { ...thread, messages: update(thread.messages), updatedAt: new Date().toISOString() }
+              : thread,
+          ),
+        },
+      };
+    });
+  };
+}
+
+/** An abort also ends the attempt, but has no warning or retry action. */
+function conciergeFailure(
+  append: ReturnType<typeof threadWriter>,
+  assistantId: string,
+  onError?: (message: string) => void,
+) {
+  let failed = false;
+  return {
+    get failed() { return failed; },
+    finish(message: string) {
+      if (failed) return;
+      failed = true;
+      if (isAbortErrorMessage(message)) {
+        append(msgs => finalizeAssistantPendingTools(msgs, assistantId));
+      } else {
+        append(msgs => failAssistantMessage(msgs, assistantId, message));
+        onError?.(message);
+      }
+    },
+  };
 }
 
 export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
@@ -194,7 +233,7 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
           return {
             doc: {
               ...s.doc,
-              revision: s.doc.revision + 1,
+              revision: s.doc.revision + newlySaved.length,
               sources: [...newlySaved, ...(s.doc.sources ?? [])],
             },
           };
@@ -264,21 +303,7 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
       createdAt: nowIso,
     };
 
-    const appendToTarget = (fn: (msgs: SessionMessage[]) => SessionMessage[]) => {
-      set((s) => {
-        if (s.doc.id !== originNotebookId) return {};
-        return {
-          doc: {
-            ...s.doc,
-            conciergeSessions: (s.doc.conciergeSessions ?? []).map((c) =>
-              c.id === targetCid
-                ? { ...c, messages: fn(c.messages), updatedAt: new Date().toISOString() }
-                : c,
-            ),
-          },
-        };
-      });
-    };
+    const appendToTarget = threadWriter(set, originNotebookId, targetCid);
 
     const retryPlan = retryState
       ? planRetryContinuation(
@@ -296,7 +321,7 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
       appendToTarget((msgs) =>
         conciergeContinues && retryPlan
           ? restoreAssistantForRetryContinuation(msgs, assistantId, retryPlan)
-          : resetAssistantForRetry(msgs, assistantId, 'cm-t-'),
+          : resetAssistantForRetry(msgs, assistantId, targetIsSystem ? 'sys-t-' : 'cm-t-'),
       );
     } else {
       appendToTarget((msgs) => [...msgs, userMsg, assistantMsg]);
@@ -351,8 +376,6 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
       return;
     }
 
-    let attemptFailed = false;
-    let retryOffered = false;
     const retryStateForNext: ConciergePromptRetryState = retryState ?? {
       notebookId: originNotebookId,
       conciergeSessionId: targetCid,
@@ -363,7 +386,6 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
       userMessageId: userMsg.id,
     };
     const offerConciergeRetry = () => {
-      retryOffered = true;
       get().offerRetry('重新发送管家消息', async () => {
         if (get().doc.id !== originNotebookId) {
           offerConciergeRetry();
@@ -383,41 +405,26 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
       });
     };
 
+    const initialIds = new Set(get().doc.sessions.map((s) => s.id));
     const deltaBatcher = createConciergeDeltaBatcher(appendToTarget, assistantId);
+    const attempt = conciergeFailure(appendToTarget, assistantId, message => {
+      retryStateForNext.failureWarning = message;
+      get().showToast(withRetryHint(message));
+      offerConciergeRetry();
+    });
     try {
       await api.runConciergeTurn(
         trimmed,
         (ev: RuntimeEvent) => {
+          if (attempt.failed) return;
           if (ev.type === 'reasoning-delta' || ev.type === 'text-delta') {
             deltaBatcher.push(ev.type === 'reasoning-delta' ? 'reasoning' : 'text', ev.delta);
             return;
           }
           deltaBatcher.flush();
-          if (ev.type === 'tool-started') {
-            appendToTarget((msgs) =>
-              msgs.map((m) =>
-                m.id === assistantId
-                  ? { ...m, timeline: upsertTimelineToolStart(m.timeline, ev.id, ev.name) }
-                  : m,
-              ),
-            );
-          } else if (ev.type === 'tool-finished') {
-            appendToTarget((msgs) => [
-              ...msgs.map((m) =>
-                m.id === assistantId
-                  ? { ...m, timeline: upsertTimelineToolFinish(m.timeline, ev.outcome) }
-                  : m,
-              ),
-              {
-                id: `cm-t-${ev.outcome.toolCallId}`,
-                role: 'tool',
-                toolName: ev.outcome.toolName,
-                text: ev.outcome.content,
-                isError: ev.outcome.isError,
-                createdAt: new Date().toISOString(),
-              },
-            ]);
-            if (isApprovalTimeoutOutcome(ev.outcome)) {
+          if (ev.type === 'tool-started' || ev.type === 'tool-finished') {
+            appendToTarget(msgs => applyToolEvent(msgs, assistantId, ev, targetIsSystem ? 'sys-t-' : 'cm-t-'));
+            if (ev.type === 'tool-finished' && isApprovalTimeoutOutcome(ev.outcome)) {
               const pending = get().pendingApproval;
               if (pending) get().expireCommandApproval(pending.requestId);
             }
@@ -434,11 +441,8 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
                     focusLessons: incoming.focusLessons ?? s.doc.focusLessons,
                     schedules: incoming.schedules ?? s.doc.schedules,
                     examPapers: incoming.examPapers ?? s.doc.examPapers ?? [],
-                    notes: incoming.notes ?? s.doc.notes,
-                    activeNoteId: incoming.activeNoteId ?? s.doc.activeNoteId,
-                    mathBoard: normalizeMathBoard(incoming.mathBoard ?? s.doc.mathBoard, incoming.title || s.doc.title),
-                    sessions: mergeIncomingSessions(s.doc.sessions, incoming.sessions),
-                    revision: incoming.revision,
+                    sessions: mergeIncomingSessions(s.doc.sessions, incoming.sessions, initialIds),
+                    revision: Math.max(s.doc.revision, incoming.revision),
                   },
                 };
               });
@@ -473,10 +477,14 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
                 : {},
             );
           } else if (ev.type === 'ask-user-required') {
-            set((s) => ({
-              pendingQuestion: ev.request,
-              socraticModalOpen: shouldUseSocraticModal(ev.request, s.config.teachingMode),
-            }));
+            set((s) =>
+              s.doc.id === originNotebookId
+                ? {
+                    pendingQuestion: ev.request,
+                    socraticModalOpen: shouldUseSocraticModal(ev.request, s.config.teachingMode),
+                  }
+                : {},
+            );
           } else if (ev.type === 'visual-inspect-required') {
             void import('@/utils/visualRender')
               .then(({ fulfillVisualInspectRequest }) => fulfillVisualInspectRequest(ev.request))
@@ -489,17 +497,7 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
                 }),
               );
           } else if (ev.type === 'error') {
-            if (!isAbortErrorMessage(ev.message)) {
-              attemptFailed = true;
-              retryStateForNext.failureWarning = ev.message;
-              appendToTarget((msgs) => failAssistantMessage(msgs, assistantId, ev.message));
-              get().showToast(withRetryHint(ev.message));
-              if (!retryOffered) offerConciergeRetry();
-            } else {
-              appendToTarget((msgs) =>
-                finalizeAssistantPendingTools(msgs, assistantId, '工具调用已中止，未返回结果。'),
-              );
-            }
+            attempt.finish(ev.message);
           } else if (ev.type === 'turn-finished') {
             // Terminal clearing happens in finally only when this concierge
             // thread is on screen; a concurrent teaching session may own the
@@ -525,18 +523,7 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
       deltaBatcher.flush();
     } catch (err) {
       deltaBatcher.flush();
-      const msg = String(err);
-      if (!isAbortErrorMessage(msg)) {
-        attemptFailed = true;
-        retryStateForNext.failureWarning = msg;
-        appendToTarget((msgs) => failAssistantMessage(msgs, assistantId, msg));
-        get().showToast(withRetryHint(msg));
-        if (!retryOffered) offerConciergeRetry();
-      } else {
-        appendToTarget((msgs) =>
-          finalizeAssistantPendingTools(msgs, assistantId, '工具调用已中止，未返回结果。'),
-        );
-      }
+      attempt.finish(String(err));
     } finally {
       deltaBatcher.flush();
       set((s) => {
@@ -558,7 +545,7 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
       });
       if (get().doc.id === originNotebookId) {
         await api.saveDocument(get().doc);
-        if (!attemptFailed && pendingCreates.length > 0) {
+        if (!attempt.failed && pendingCreates.length > 0) {
           // Fold back to Hub cleanly & jump into the newly dispatched study session (forwarding attached images!)
           set((s) => ({ doc: { ...s.doc, activeConciergeSessionId: null } }));
           for (const target of pendingCreates) {
@@ -575,7 +562,7 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
               sessionId: target.sessionId,
             });
           }
-        } else if (!attemptFailed && pendingResume) {
+        } else if (!attempt.failed && pendingResume) {
           const target = pendingResume as {
             sessionId: string;
             followUpPrompt?: string | null;
@@ -588,8 +575,9 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
             get().launchStageForSession(target.targetStage, '教务处学习管家已调取并定位讲解舞台');
           }
           if (target.skills && target.skills.length > 0) {
-            const previousSelectiveSkills = get().config.selectiveSkills ?? [];
-            await get().updateConfigPartial({ selectiveSkills: target.skills });
+            const previousSelectiveSkills = [...(get().config.selectiveSkills ?? [])];
+            const temporarySkills = [...target.skills];
+            await get().updateConfigPartial({ selectiveSkills: temporarySkills });
             try {
               if (target.followUpPrompt || resolvedImages.length > 0) {
                 await get().sendPrompt(
@@ -600,7 +588,13 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
                 );
               }
             } finally {
-              await get().updateConfigPartial({ selectiveSkills: previousSelectiveSkills });
+              const liveSkills = get().config.selectiveSkills ?? [];
+              const stillTemporary =
+                liveSkills.length === temporarySkills.length &&
+                liveSkills.every((skill, idx) => skill === temporarySkills[idx]);
+              if (stillTemporary) {
+                await get().updateConfigPartial({ selectiveSkills: previousSelectiveSkills });
+              }
             }
           } else if (target.followUpPrompt || resolvedImages.length > 0) {
             await get().sendPrompt(
@@ -668,21 +662,7 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
       createdAt: nowIso,
     };
 
-    const appendSys = (fn: (msgs: SessionMessage[]) => SessionMessage[]) => {
-      set((s) => {
-        if (s.doc.id !== originNotebookId) return {};
-        return {
-          doc: {
-            ...s.doc,
-            conciergeSessions: (s.doc.conciergeSessions ?? []).map((c) =>
-              c.id === sysId
-                ? { ...c, messages: fn(c.messages), updatedAt: new Date().toISOString() }
-                : c,
-            ),
-          },
-        };
-      });
-    };
+    const appendSys = threadWriter(set, originNotebookId, sysId);
     appendSys((msgs) => [...msgs, userMsg, assistantMsg]);
 
     if (!api.isTauriRuntime()) {
@@ -704,47 +684,28 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
           s.doc.id === originNotebookId && s.doc.activeConciergeSessionId === sysId;
         return {
           runningTurns: nextRunning,
-          ...(openInHub || viewingSys ? { conciergeRunning: false } : {}),
+          ...(viewingSys ? { conciergeRunning: false } : {}),
         };
       });
       return;
     }
 
+    const initialIds = new Set(get().doc.sessions.map((s) => s.id));
     const deltaBatcher = createConciergeDeltaBatcher(appendSys, assistantId);
+    const attempt = conciergeFailure(appendSys, assistantId);
     try {
       await api.runConciergeTurn(
         summaryWithSource,
         (ev: RuntimeEvent) => {
+          if (attempt.failed) return;
           if (ev.type === 'reasoning-delta' || ev.type === 'text-delta') {
             deltaBatcher.push(ev.type === 'reasoning-delta' ? 'reasoning' : 'text', ev.delta);
             return;
           }
           deltaBatcher.flush();
-          if (ev.type === 'tool-started') {
-            appendSys((msgs) =>
-              msgs.map((m) =>
-                m.id === assistantId
-                  ? { ...m, timeline: upsertTimelineToolStart(m.timeline, ev.id, ev.name) }
-                  : m,
-              ),
-            );
-          } else if (ev.type === 'tool-finished') {
-            appendSys((msgs) => [
-              ...msgs.map((m) =>
-                m.id === assistantId
-                  ? { ...m, timeline: upsertTimelineToolFinish(m.timeline, ev.outcome) }
-                  : m,
-              ),
-              {
-                id: `sys-t-${ev.outcome.toolCallId}`,
-                role: 'tool',
-                toolName: ev.outcome.toolName,
-                text: ev.outcome.content,
-                isError: ev.outcome.isError,
-                createdAt: new Date().toISOString(),
-              },
-            ]);
-            if (isApprovalTimeoutOutcome(ev.outcome)) {
+          if (ev.type === 'tool-started' || ev.type === 'tool-finished') {
+            appendSys(msgs => applyToolEvent(msgs, assistantId, ev, 'sys-t-'));
+            if (ev.type === 'tool-finished' && isApprovalTimeoutOutcome(ev.outcome)) {
               const pending = get().pendingApproval;
               if (pending) get().expireCommandApproval(pending.requestId);
             }
@@ -760,11 +721,8 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
                   focusLessons: incoming.focusLessons ?? s.doc.focusLessons,
                   schedules: incoming.schedules ?? s.doc.schedules,
                   examPapers: incoming.examPapers ?? s.doc.examPapers ?? [],
-                  notes: incoming.notes ?? s.doc.notes,
-                  activeNoteId: incoming.activeNoteId ?? s.doc.activeNoteId,
-                    mathBoard: normalizeMathBoard(incoming.mathBoard ?? s.doc.mathBoard, incoming.title || s.doc.title),
-                    sessions: mergeIncomingSessions(s.doc.sessions, incoming.sessions),
-                    revision: incoming.revision,
+                  sessions: mergeIncomingSessions(s.doc.sessions, incoming.sessions, initialIds),
+                  revision: Math.max(s.doc.revision, incoming.revision),
                 },
               };
             });
@@ -780,13 +738,7 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
                 }),
               );
           } else if (ev.type === 'error') {
-            if (!isAbortErrorMessage(ev.message)) {
-              appendSys((msgs) => failAssistantMessage(msgs, assistantId, ev.message));
-            } else {
-              appendSys((msgs) =>
-                finalizeAssistantPendingTools(msgs, assistantId, '工具调用已中止，未返回结果。'),
-              );
-            }
+            attempt.finish(ev.message);
           }
         },
         {
@@ -799,18 +751,14 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
       );
       deltaBatcher.flush();
       if (get().doc.id === originNotebookId) {
-        await api.saveDocument(get().doc);
-        get().showToast(opts?.toastOnDone ?? '系统管家已自动同步更新首页进度 ✓');
+        const saved = await api.saveDocument(get().doc);
+        if (saved && !attempt.failed && get().doc.id === originNotebookId) {
+          get().showToast(opts?.toastOnDone ?? '系统管家已自动同步更新首页进度 ✓');
+        }
       }
     } catch (err) {
       deltaBatcher.flush();
-      // Non-blocking background sync: settle the assistant row, but never toast.
-      const msg = String(err);
-      appendSys((msgs) =>
-        isAbortErrorMessage(msg)
-          ? finalizeAssistantPendingTools(msgs, assistantId, '工具调用已中止，未返回结果。')
-          : failAssistantMessage(msgs, assistantId, msg),
-      );
+      attempt.finish(String(err));
     } finally {
       deltaBatcher.flush();
       set((s) => {
@@ -820,7 +768,7 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
           s.doc.id === originNotebookId && s.doc.activeConciergeSessionId === sysId;
         return {
           runningTurns: nextRunning,
-          ...(openInHub || viewingSys ? { conciergeRunning: false } : {}),
+          ...(viewingSys ? { conciergeRunning: false } : {}),
         };
       });
     }

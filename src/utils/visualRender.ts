@@ -384,13 +384,13 @@ export async function renderPdfPageForInspect(args: {
   sourceTitle?: string | null;
 }): Promise<VisualInspectResult> {
   try {
-    const { getOrLoadPdfDocument, renderPdfPageToJpeg } = await import('@/utils/pdfEngine');
-    const pdfDoc = await getOrLoadPdfDocument({
+    const { acquirePdfDocument, renderPdfPageToJpeg } = await import('@/utils/pdfEngine');
+    const { doc: pdfDoc, release } = await acquirePdfDocument({
       notebookId: args.notebookId,
       sourceId: args.sourceId,
       pdfBase64: args.pdfBase64,
     });
-    const rendered = await renderPdfPageToJpeg(pdfDoc, args.pageNumber, 1280);
+    const rendered = await renderPdfPageToJpeg(pdfDoc, args.pageNumber, 1280).finally(release);
     return {
       mediaType: 'image/jpeg',
       imageBase64: rendered.imageBase64,

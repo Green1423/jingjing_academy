@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { handleDocumentHistoryShortcut, shouldIgnoreStageShortcut } from '@/utils/stageShortcuts';
 import type { SlideFrame } from '@/types/models';
 import { getRevealSteps } from './slidePresets';
 import type { StateSetter, UpdateActiveFrameBlocks } from './slideEditorTypes';
@@ -17,6 +18,10 @@ interface SlideKeyboardShortcutOptions {
   undoDocument: () => void;
   redoDocument: () => void;
   updateActiveFrameBlocks: UpdateActiveFrameBlocks;
+  onStartPresent?: () => void;
+  onToggleOverview?: () => void;
+  onDuplicateFrame?: () => void;
+  onAddFrame?: () => void;
   /** Pause editor shortcuts while a modal (e.g. the chart builder) owns the keyboard. */
   shortcutsSuspended: boolean;
 }
@@ -41,17 +46,16 @@ export function useSlideKeyboardShortcuts({
   undoDocument,
   redoDocument,
   updateActiveFrameBlocks,
+  onStartPresent,
+  onToggleOverview,
+  onDuplicateFrame,
+  onAddFrame,
   shortcutsSuspended,
 }: SlideKeyboardShortcutOptions): void {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (shouldIgnoreStageShortcut(e)) return;
       if (!presenting && shortcutsSuspended) return;
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      const isTyping =
-        tag === 'INPUT' ||
-        tag === 'TEXTAREA' ||
-        tag === 'SELECT' ||
-        Boolean((e.target as HTMLElement | null)?.isContentEditable);
 
       if (presenting) {
         if (e.key === 'Escape') {
@@ -83,19 +87,40 @@ export function useSlideKeyboardShortcuts({
         return;
       }
 
-      if (isTyping) return;
-
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+      if (handleDocumentHistoryShortcut(e, undoDocument, redoDocument)) return;
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) {
+        const lower = e.key.toLowerCase();
+        if (lower === 'd' && onDuplicateFrame) {
+          e.preventDefault();
+          onDuplicateFrame();
+          return;
+        }
+        if (lower === 'm' && onAddFrame) {
+          e.preventDefault();
+          onAddFrame();
+          return;
+        }
+      }
+      if (e.key === 'F5' && onStartPresent) {
         e.preventDefault();
-        undoDocument();
+        onStartPresent();
         return;
       }
-      if (
-        (e.ctrlKey || e.metaKey) &&
-        (e.key.toLowerCase() === 'y' || (e.shiftKey && e.key.toLowerCase() === 'z'))
-      ) {
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'g' && onToggleOverview) {
         e.preventDefault();
-        redoDocument();
+        onToggleOverview();
+        return;
+      }
+      if (e.key === 'Home' && safeFrameIdx > 0) {
+        e.preventDefault();
+        setFrameIdx(0);
+        setSelectedBlockId(null);
+        return;
+      }
+      if (e.key === 'End' && safeFrameIdx < frames.length - 1) {
+        e.preventDefault();
+        setFrameIdx(frames.length - 1);
+        setSelectedBlockId(null);
         return;
       }
 

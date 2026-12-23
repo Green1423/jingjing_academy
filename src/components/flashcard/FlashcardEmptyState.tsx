@@ -17,12 +17,12 @@ export function FlashcardEmptyState({
   onGenerateDeck,
 }: FlashcardEmptyStateProps) {
   return (
-    <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center gap-4 bg-[var(--md-sys-color-surface)]">
-      <div className="w-14 h-14 rounded-2xl bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-primary)] flex items-center justify-center shadow-lg">
+    <div className="w-full h-full flex flex-col items-center overflow-y-auto overscroll-contain p-4 md:p-6 text-center gap-4 [&>*]:shrink-0 bg-[var(--md-sys-color-surface)]">
+      <div className="mt-auto w-14 h-14 rounded-2xl bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-primary)] flex items-center justify-center shadow-lg">
         <Layers className="w-7 h-7" />
       </div>
       <div className="space-y-1 max-w-md">
-        <h2 className="text-lg font-semibold">百词斩风格 · 知识小卡 / 词卡模式</h2>
+        <h2 className="text-lg font-semibold">知识词卡</h2>
         <p className="text-xs text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">
           还没有词卡
         </p>
@@ -35,11 +35,13 @@ export function FlashcardEmptyState({
           value={newTerm}
           onChange={(e) => onNewTermChange(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && newTerm.trim()) {
+            if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+            if (e.key === 'Enter' && !isRunning && !e.repeat && newTerm.trim()) {
               onAddSingleWordWithAi();
             }
           }}
-          placeholder="只输入一个单词或术语（如 eigenvalue），回车 AI 自动建卡..."
+          aria-label="单词或术语"
+          placeholder="输入单词或术语"
           className="flex-1 min-w-0 px-4 py-2.5 rounded-full text-xs bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] outline-none focus:border-[var(--md-sys-color-primary)]"
         />
         <button
@@ -56,7 +58,7 @@ export function FlashcardEmptyState({
         type="button"
         disabled={isRunning}
         onClick={onGenerateDeck}
-        className="inline-flex items-center gap-2 px-5 py-2 rounded-full text-xs font-medium bg-[var(--md-sys-color-surface-container-high)] hover:bg-[var(--md-sys-color-surface-container-highest)] border border-[var(--md-sys-color-outline-variant)] disabled:opacity-45"
+        className="mb-auto inline-flex items-center gap-2 px-5 py-2 rounded-full text-xs font-medium bg-[var(--md-sys-color-surface-container-high)] hover:bg-[var(--md-sys-color-surface-container-highest)] border border-[var(--md-sys-color-outline-variant)] disabled:opacity-45"
       >
         <Sparkles className="w-4 h-4 text-[var(--md-sys-color-primary)]" />
         <span>{isRunning ? '正在生成配图词卡...' : '或让 AI 批量生成一套词卡'}</span>

@@ -1,3 +1,4 @@
+import { placeContextMenu } from '@/components/ui/SafeMenuContent';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -51,7 +52,7 @@ export interface MathBoardContextMenuProps {
 }
 
 const MENU_ITEM_CLASS =
-  'w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-left text-jj-11 font-medium text-[var(--md-sys-color-on-surface)] outline-none transition-colors hover:bg-[var(--md-sys-color-surface-container-highest)] focus-visible:bg-[var(--md-sys-color-surface-container-highest)] disabled:opacity-40 disabled:cursor-not-allowed';
+  'jj-menu-item jj-press-scale w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-left text-jj-11 font-medium text-[var(--md-sys-color-on-surface)] outline-none transition-colors hover:bg-[var(--md-sys-color-surface-container-highest)] focus-visible:bg-[var(--md-sys-color-surface-container-highest)] disabled:opacity-40 disabled:cursor-not-allowed';
 
 function formatCoord(value: number): string {
   const rounded = Math.round(value * 100) / 100;
@@ -83,7 +84,7 @@ export const MathBoardContextMenu: React.FC<MathBoardContextMenuProps> = ({
   onClear,
 }) => {
   const menuRef = useRef<HTMLDivElement>(null);
-  const [position, setPosition] = useState({ left: menu.clientX, top: menu.clientY });
+  const [position, setPosition] = useState({ left: menu.clientX, top: menu.clientY, origin: 'top left' });
   const object = menu.objectId
     ? spec.objects.find((item) => item.id === menu.objectId) ?? null
     : null;
@@ -93,11 +94,7 @@ export const MathBoardContextMenu: React.FC<MathBoardContextMenuProps> = ({
   useLayoutEffect(() => {
     const el = menuRef.current;
     if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const margin = 10;
-    const left = Math.max(margin, Math.min(menu.clientX, window.innerWidth - rect.width - margin));
-    const top = Math.max(margin, Math.min(menu.clientY, window.innerHeight - rect.height - margin));
-    setPosition({ left, top });
+    setPosition(placeContextMenu(el, menu.clientX, menu.clientY));
   }, [menu.clientX, menu.clientY, menu.objectId]);
 
   useEffect(() => {
@@ -114,7 +111,7 @@ export const MathBoardContextMenu: React.FC<MathBoardContextMenuProps> = ({
       if (menuRef.current && !menuRef.current.contains(event.target as Node)) onClose();
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !event.isComposing && event.keyCode !== 229) {
         event.stopPropagation();
         onClose();
       }
@@ -162,8 +159,8 @@ export const MathBoardContextMenu: React.FC<MathBoardContextMenuProps> = ({
       data-mb-context-id={object.id}
       onKeyDown={moveItemFocus}
       onContextMenu={(event) => event.preventDefault()}
-      className="fixed z-[90] w-64 max-w-[calc(100vw-20px)] rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-high)] p-1.5 text-[var(--md-sys-color-on-surface)] shadow-2xl outline-none"
-      style={{ left: position.left, top: position.top }}
+      className="ui-motion-pop jj-menu-stagger overflow-y-auto overscroll-contain fixed z-[90] w-64 max-w-[calc(100vw-20px)] rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-high)] p-1.5 text-[var(--md-sys-color-on-surface)] shadow-2xl outline-none"
+      style={{ left: position.left, top: position.top, transformOrigin: position.origin }}
     >
       <div className="px-2.5 pt-1.5 pb-1">
         <div className="truncate text-jj-11-5 font-semibold" data-testid="mb-context-title">
@@ -261,8 +258,8 @@ export const MathBoardContextMenu: React.FC<MathBoardContextMenuProps> = ({
       data-mb-context-kind="canvas"
       onKeyDown={moveItemFocus}
       onContextMenu={(event) => event.preventDefault()}
-      className="fixed z-[90] w-64 max-w-[calc(100vw-20px)] rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-high)] p-1.5 text-[var(--md-sys-color-on-surface)] shadow-2xl outline-none"
-      style={{ left: position.left, top: position.top }}
+      className="ui-motion-pop jj-menu-stagger overflow-y-auto overscroll-contain fixed z-[90] w-64 max-w-[calc(100vw-20px)] rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-high)] p-1.5 text-[var(--md-sys-color-on-surface)] shadow-2xl outline-none"
+      style={{ left: position.left, top: position.top, transformOrigin: position.origin }}
     >
       <div className="px-2.5 pt-1.5 pb-1 text-jj-10 font-medium text-[var(--md-sys-color-on-surface-variant)]">
         数学画板

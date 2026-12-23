@@ -16,12 +16,13 @@ import {
   Play,
   Presentation,
   Settings,
-  SlidersHorizontal,
+  Ellipsis,
   X,
 } from 'lucide-react';
 import * as Popover from '@radix-ui/react-popover';
 import { useAcademyStore } from '@/store/useAcademyStore';
-import { InlineMath } from '@/components/MathMarkdown';
+import { SafePopoverContent } from '@/components/ui/SafeMenuContent';
+import { InlineMath } from '@/components/DeferredInlineMath';
 import type { StageKind } from '@/types/models';
 import { isBranchSession, sessionBranchParentId } from '@/utils/sessionBranches';
 import { isMainlineWithBranches } from '@/utils/mainlineHall';
@@ -44,6 +45,18 @@ function stageShortLabel(stage: StageKind): string {
   if (stage === 'note') return '笔记';
   if (stage === 'math') return '画板';
   return '讲解';
+}
+
+function MenuTelemetry() {
+  const telemetry = useAcademyStore(state => state.telemetry);
+  return (
+    <div className="px-3 py-1.5 rounded-xl bg-[var(--md-sys-color-surface-container)] text-xs text-[var(--md-sys-color-on-surface-variant)] flex items-center justify-between">
+      <span>
+        {telemetry.turnCount} 轮 {telemetry.stepCount} 步 · {Math.round(telemetry.tokensPerSec)} tok/s
+      </span>
+      <span>缓存 {Math.round(telemetry.cacheHitPct)}%</span>
+    </div>
+  );
 }
 
 /**
@@ -73,13 +86,14 @@ export const TopBar: React.FC = () => {
     exitStepMode,
     chatDrawerOpen,
     setChatDrawerOpen,
-    config,
+    provider,
+    model,
+    reasoningEffort,
     models,
     setModelAndEffort,
     activeStepIndex,
     lessonCompleted,
     lessonNarrationPending,
-    telemetry,
     renameSession,
     openSession,
     mainlineHallOpen,
@@ -108,17 +122,52 @@ export const TopBar: React.FC = () => {
         hallAvailable: Boolean(activeSession && isMainlineWithBranches(s.doc, activeSession.id)),
         stepMode: s.stepMode, enterStepMode: s.enterStepMode, exitStepMode: s.exitStepMode,
         chatDrawerOpen: s.chatDrawerOpen, setChatDrawerOpen: s.setChatDrawerOpen,
-        config: s.config, models: s.models, setModelAndEffort: s.setModelAndEffort,
+        provider: s.config.provider, model: s.config.model, reasoningEffort: s.config.reasoningEffort,
+        models: s.models, setModelAndEffort: s.setModelAndEffort,
         activeStepIndex: s.activeStepIndex, lessonCompleted: s.lessonCompleted,
-        lessonNarrationPending: s.lessonNarrationPending, telemetry: s.telemetry,
+        lessonNarrationPending: s.lessonNarrationPending,
         renameSession: s.renameSession, openSession: s.openSession,
         mainlineHallOpen: s.mainlineHallOpen, setMainlineHallOpen: s.setMainlineHallOpen,
       };
     }),
   );
 
-  const [renamingTitle, setRenamingTitle] = useState(false);
+  const [renamingTitle, setRenamingTitle] = useState<false | 'inline' | 'menu'>(false);
   const [titleDraft, setTitleDraft] = useState('');
+
+  const selectedModel = React.useMemo(
+    () => models.find(item => item.provider === provider && item.id === model),
+    [models, provider, model],
+  );
+
+  const titleEditor = activeSessionTitle !== null && activeSessionId !== null && (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (titleDraft.trim()) renameSession(activeSessionId, titleDraft);
+        setRenamingTitle(false);
+      }}
+      className="flex items-center gap-1 min-w-0 w-full"
+    >
+      <input
+        type="text"
+        aria-label="会话名称"
+        value={titleDraft}
+        onChange={(e) => setTitleDraft(e.target.value)}
+        onBlur={() => {
+          if (titleDraft.trim() && titleDraft.trim() !== activeSessionTitle) {
+            renameSession(activeSessionId, titleDraft);
+          }
+          setRenamingTitle(false);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape' && !e.nativeEvent.isComposing) setRenamingTitle(false);
+        }}
+        autoFocus
+        className="px-2.5 py-1 rounded-full text-sm bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-primary)] min-w-0 w-full"
+      />
+    </form>
+  );
 
   const hallVisible = hallAvailable && mainlineHallOpen;
   const isStepFollowupMode = stepMode && activeStepIndex > 0;
@@ -131,14 +180,17 @@ export const TopBar: React.FC = () => {
       : '对话抽屉';
 
   return (
-    <header className="no-print h-13 md:h-14 px-2.5 md:px-3.5 flex items-center justify-between gap-2 bg-[var(--md-sys-color-surface)]/95 border-b border-[var(--md-sys-color-outline-variant)] shrink-0 z-20">
+    <header className="jj-topbar no-print px-[8px] md:px-[16px] flex flex-wrap items-center justify-between gap-[4px] bg-[var(--md-sys-color-surface)]/95 border-b border-[var(--md-sys-color-outline-variant)] shrink-0 z-20 max-w-full">
       {/* Left: Menu / Back + Title */}
-      <div className="flex items-center gap-1.5 md:gap-2 min-w-0 flex-1">
+      <div data-has-stage={viewMode === 'session' && activeStage !== 'none'}
+        className="jj-topbar-start flex items-center gap-[4px] min-w-0 flex-1">
         {!sidebarOpen && (
           <button
             type="button"
+            data-testid="sidebar-toggle"
+            aria-label="展开导航栏"
             onClick={() => setSidebarOpen(true)}
-            className="p-2 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)] transition-colors shrink-0"
+            className="grid place-items-center p-2 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)] transition-colors shrink-0"
             title="展开导航栏"
           >
             <Menu className="w-4 h-4 md:hidden" />
@@ -151,6 +203,7 @@ export const TopBar: React.FC = () => {
             <button
               type="button"
               data-testid="hierarchy-back"
+              aria-label={branchParentId ? "返回上一级「" + branchParentTitle + "」" : "返回笔记本入口"}
               onClick={() => {
                 if (branchParentId) void openSession(branchParentId, { preserveChrome: true });
                 else openNotebookHub();
@@ -164,42 +217,21 @@ export const TopBar: React.FC = () => {
               </span>
             </button>
 
-            <span className="hidden sm:inline text-[var(--md-sys-color-outline-variant)]">/</span>
+            <span className="jj-topbar-separator hidden sm:inline text-[var(--md-sys-color-outline-variant)]">/</span>
 
-            {renamingTitle && activeSessionTitle !== null && activeSessionId !== null ? (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (titleDraft.trim()) renameSession(activeSessionId, titleDraft);
-                  setRenamingTitle(false);
-                }}
-                className="flex items-center gap-1 min-w-0"
-              >
-                <input
-                  type="text"
-                  value={titleDraft}
-                  onChange={(e) => setTitleDraft(e.target.value)}
-                  onBlur={() => {
-                    if (titleDraft.trim() && titleDraft.trim() !== activeSessionTitle) {
-                      renameSession(activeSessionId, titleDraft);
-                    }
-                    setRenamingTitle(false);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Escape') setRenamingTitle(false);
-                  }}
-                  autoFocus
-                  className="px-2.5 py-1 rounded-full text-jj-13 bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-primary)] outline-none w-36 sm:w-52"
-                />
-              </form>
+            <h1 className="jj-topbar-title hidden w-0 flex-1 min-w-0 truncate text-sm font-medium">
+              <InlineMath text={activeSessionTitle ?? '新会话'} />
+            </h1>
+            {renamingTitle === 'inline' ? (
+              <div className="jj-topbar-inline min-w-0 max-w-52">{titleEditor}</div>
             ) : (
-              <div className="flex items-center gap-1 min-w-0">
+              <div className="jj-topbar-inline flex items-center gap-1 min-w-0">
                 <h1
                   title={activeSessionTitle !== null ? `${activeSessionTitle}（点击修改会话名称）` : docTitle}
                   onClick={() => {
                     if (activeSessionTitle === null) return;
                     setTitleDraft(activeSessionTitle);
-                    setRenamingTitle(true);
+                    setRenamingTitle('inline');
                   }}
                   className={`text-jj-13-5 font-medium truncate min-w-0 cursor-pointer hover:text-[var(--md-sys-color-primary)] transition-colors ${
                     activeStage !== 'none'
@@ -214,9 +246,9 @@ export const TopBar: React.FC = () => {
                     type="button"
                     onClick={() => {
                       setTitleDraft(activeSessionTitle);
-                      setRenamingTitle(true);
+                      setRenamingTitle('inline');
                     }}
-                    className="p-1 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)] shrink-0"
+                    className="p-1 size-8 grid place-items-center rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)] shrink-0"
                     title="修改会话名称"
                   >
                     <Pencil className="w-3 h-3" />
@@ -249,7 +281,7 @@ export const TopBar: React.FC = () => {
             )}
 
             {activeStage !== 'none' && !stepMode && !hallVisible && (
-              <span className="hidden md:inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-jj-11 font-medium bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] shrink-0">
+              <span className="jj-topbar-stage hidden md:inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-jj-11 font-medium bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] shrink-0">
                 {activeStage === 'canvas' && <LayoutGrid className="w-3 h-3" />}
                 {activeStage === 'mindmap' && <GitFork className="w-3 h-3" />}
                 {activeStage === 'slide' && <Presentation className="w-3 h-3" />}
@@ -316,9 +348,12 @@ export const TopBar: React.FC = () => {
 
       {/* Center (Mobile ONLY inside session when AI has launched a stage): [对话 | 舞台] Switcher */}
       {viewMode === 'session' && activeStage !== 'none' && !stepMode && (
-        <div className="md:hidden flex items-center p-0.5 rounded-full bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] shrink-0">
+        <div className="jj-topbar-panes md:hidden flex items-center p-[2px] rounded-full bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] shrink-0">
           <button
             type="button"
+            data-testid="mobile-chat-toggle"
+            aria-pressed={mobileSessionPane === 'chat'}
+            aria-expanded={mobileSessionPane === 'chat'}
             onClick={() => setMobileSessionPane('chat')}
             className={`px-3 py-1 rounded-full text-xs font-medium transition-colors ${
               mobileSessionPane === 'chat'
@@ -330,6 +365,8 @@ export const TopBar: React.FC = () => {
           </button>
           <button
             type="button"
+            data-testid="mobile-stage-toggle"
+            aria-pressed={mobileSessionPane === 'stage'}
             onClick={() => setMobileSessionPane('stage')}
             className={`px-3 py-1 rounded-full text-xs font-medium transition-colors ${
               mobileSessionPane === 'stage'
@@ -343,50 +380,70 @@ export const TopBar: React.FC = () => {
       )}
 
       {/* Right Controls: ONLY Model/Effort + Step 讲解 + 对话抽屉 */}
-      <div className="flex items-center gap-1.5 shrink-0">
-        {/* Mobile compact Model & Effort Popover (< md) */}
-        <Popover.Root>
+      <div className="jj-topbar-actions flex items-center gap-[4px] shrink-0">
+        <Popover.Root onOpenChange={(open) => {
+          if (!open && renamingTitle === 'menu') setRenamingTitle(false);
+        }}>
           <Popover.Trigger asChild>
             <button
               type="button"
-              className="md:hidden p-2 rounded-full bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-on-surface)]"
-              title="模型与思考强度"
+              data-testid="topbar-more"
+              aria-label="更多"
+              className="jj-topbar-more place-items-center p-2 rounded-full bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-on-surface)]"
+              title="更多"
             >
-              <SlidersHorizontal className="w-4 h-4" />
+              <Ellipsis className="w-4 h-4" />
             </button>
           </Popover.Trigger>
           <Popover.Portal>
-            <Popover.Content data-slot="popover-content"
+            <SafePopoverContent data-slot="popover-content"
+              aria-label="更多"
+              onEscapeKeyDown={(event) => {
+                if (renamingTitle === 'menu') {
+                  event.preventDefault();
+                  setRenamingTitle(false);
+                }
+              }}
               align="end"
               sideOffset={8}
-              className="z-50 w-[min(310px,92vw)] max-h-[75dvh] overflow-y-auto p-3.5 rounded-3xl bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] shadow-2xl space-y-3"
+              className="z-50 w-[min(22rem,94vw)] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto overscroll-contain p-[12px] rounded-3xl bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] shadow-2xl space-y-3"
             >
-              <div className="px-3 py-1.5 rounded-xl bg-[var(--md-sys-color-surface-container)] text-jj-11 text-[var(--md-sys-color-on-surface-variant)] flex items-center justify-between">
-                <span>
-                  {telemetry.turnCount} 轮 {telemetry.stepCount} 步 · {Math.round(telemetry.tokensPerSec)} tok/s
-                </span>
-                <span>缓存 {Math.round(telemetry.cacheHitPct)}%</span>
-              </div>
-
+              {viewMode === 'session' && activeSessionTitle !== null && (
+                renamingTitle === 'menu' ? titleEditor : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTitleDraft(activeSessionTitle);
+                      setRenamingTitle('menu');
+                    }}
+                    className="flex min-h-[48px] w-full items-center gap-2 rounded-xl px-2 text-sm hover:bg-[var(--md-sys-color-surface-container-highest)]"
+                  >
+                    <Pencil aria-hidden className="size-4 shrink-0" />
+                    修改会话名称
+                  </button>
+                )
+              )}
+              <MenuTelemetry />
               <div className="space-y-3">
-                <div className="text-jj-11 font-medium text-[var(--md-sys-color-on-surface-variant)] px-1">
+                <div className="text-xs font-medium text-[var(--md-sys-color-on-surface-variant)] px-1">
                   模型选择
                 </div>
                 <div className="space-y-1 max-h-36 overflow-y-auto">
-                  {models.map((m) => {
-                    const active = m.provider === config.provider && m.id === config.model;
+                  {models.map((item) => {
+                    const active = item === selectedModel;
                     return (
                       <button
-                        key={`${m.provider}/${m.id}`}
+                        key={`${item.provider}/${item.id}`}
                         type="button"
-                        onClick={() => void setModelAndEffort(m.provider, m.id, config.reasoningEffort)}
-                        className={`w-full text-left px-3 py-1.5 rounded-xl text-xs flex items-center justify-between ${
+                        aria-pressed={active}
+                        onClick={() => void setModelAndEffort(item.provider, item.id, reasoningEffort)}
+                        className={`w-full min-h-[48px] text-left px-3 py-1.5 rounded-xl text-xs flex items-center justify-between ${
                           active
                             ? 'bg-[var(--md-sys-color-surface-container-highest)] text-[var(--md-sys-color-on-surface)] font-medium'
                             : 'bg-[var(--md-sys-color-surface-container)]'
                         }`}
                       >
-                        <span className="truncate">{cleanModelDisplayName(m, m.id)}</span>
+                        <span className="min-w-0 wrap-anywhere">{cleanModelDisplayName(item, item.id)}</span>
                         {active && <Check className="w-3.5 h-3.5 shrink-0" />}
                       </button>
                     );
@@ -394,15 +451,10 @@ export const TopBar: React.FC = () => {
                 </div>
                 <div className="pt-2 border-t border-[var(--md-sys-color-outline-variant)]">
                   <ReasoningEffortSlider
-                    value={config.reasoningEffort}
-                    supportedEfforts={getModelSupportedEfforts(
-                      models.find((m) => m.provider === config.provider && m.id === config.model),
-                    )}
-                    fromApi={
-                      models.find((m) => m.provider === config.provider && m.id === config.model)
-                        ?.fromApi
-                    }
-                    onChange={(next) => void setModelAndEffort(config.provider, config.model, next)}
+                    value={reasoningEffort}
+                    supportedEfforts={getModelSupportedEfforts(selectedModel)}
+                    fromApi={selectedModel?.fromApi}
+                    onChange={(next) => void setModelAndEffort(provider, model, next)}
                   />
                 </div>
               </div>
@@ -415,12 +467,12 @@ export const TopBar: React.FC = () => {
                 <Settings className="w-3.5 h-3.5" />
                 <span>打开完整设置</span>
               </button>
-            </Popover.Content>
+            </SafePopoverContent>
           </Popover.Portal>
         </Popover.Root>
 
         {/* Desktop Separated Model & Effort Pickers */}
-        <div className="hidden md:flex items-center gap-1.5">
+        <div className="jj-topbar-pickers flex items-center gap-1.5">
           <ModelPickerPopover
             side="bottom"
             triggerClassName="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs bg-[var(--md-sys-color-surface-container-low)] hover:bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] whitespace-nowrap transition-colors"
@@ -450,10 +502,12 @@ export const TopBar: React.FC = () => {
                 setMobileSessionPane('stage');
                 enterStepMode();
               }}
-              className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90 whitespace-nowrap shadow-sm"
+              aria-label="进入 Step 讲解"
+              title="进入 Step 讲解"
+              className="flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1.5 rounded-full text-xs font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90 whitespace-nowrap shadow-sm"
             >
               <Play className="w-3.5 h-3.5 fill-current" />
-              <span>Step 讲解</span>
+              <span className="jj-topbar-caption hidden sm:inline">Step 讲解</span>
             </button>
           ))}
 
@@ -462,6 +516,11 @@ export const TopBar: React.FC = () => {
           <button
             type="button"
             data-testid="drawer-toggle"
+            aria-label={drawerToggleLabel}
+            aria-expanded={chatDrawerOpen}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' && chatDrawerOpen) setChatDrawerOpen(false);
+            }}
             onClick={() => setChatDrawerOpen(!chatDrawerOpen)}
             className={`hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border whitespace-nowrap transition-colors ${
               chatDrawerOpen
@@ -471,7 +530,7 @@ export const TopBar: React.FC = () => {
             title={`${chatDrawerOpen ? '收起' : '展开'}对话抽屉`}
           >
             <MessageSquare className="w-3.5 h-3.5" />
-            <span className="hidden lg:inline">{drawerToggleLabel}</span>
+            <span className="jj-topbar-caption hidden lg:inline">{drawerToggleLabel}</span>
           </button>
         )}
       </div>

@@ -3,7 +3,9 @@ import { useShallow } from 'zustand/react/shallow';
 import type { FormEvent } from 'react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import type { StageKind } from '@/types/models';
+import { confirmAction } from '@/utils/confirmAction';
 import { isStepBranchSession, sessionBranchParentId } from '@/utils/sessionBranches';
+import { createEmptyMathBoard } from '@/utils/mathboard/spec';
 import { clampMenuPosition } from './clampMenuPosition';
 import { readContextTargetData, resolveContextTarget } from './resolveContextTarget';
 import type {
@@ -13,6 +15,7 @@ import type {
   RenamingSessionState,
   SessionFileTarget,
   SessionTarget,
+  StageMenuSnapshot,
 } from './types';
 
 /**
@@ -53,14 +56,19 @@ export function useAppContextMenuController() {
       deleteSession: s.deleteSession,
       deleteStep: s.deleteStep,
       deleteStudySchedule: s.deleteStudySchedule,
-      docRedoStack: s.docRedoStack,
-      docUndoStack: s.docUndoStack,
+      redoDisabled: s.docRedoStack.length === 0,
+      undoDisabled: s.docUndoStack.length === 0,
       exportNotebook: s.exportNotebook,
       moveStep: s.moveStep,
       openConciergeSession: s.openConciergeSession,
+      openCreateModal: s.openCreateModal,
       openExamBank: s.openExamBank,
       openMaterialViewer: s.openMaterialViewer,
+      openNewNotebookWizard: s.openNewNotebookWizard,
+      openNotebookHub: s.openNotebookHub,
       openSession: s.openSession,
+      openWrongBook: s.openWrongBook,
+      importNotebookFromFile: s.importNotebookFromFile,
       redoDocument: s.redoDocument,
       selectNotebook: s.selectNotebook,
       sendConciergePrompt: s.sendConciergePrompt,
@@ -69,10 +77,13 @@ export function useAppContextMenuController() {
       setEditingCardId: s.setEditingCardId,
       setMarqueeMode: s.setMarqueeMode,
       setSettingsOpen: s.setSettingsOpen,
+      setSidebarOpen: s.setSidebarOpen,
       speakText: s.speakText,
+      startNewSession: s.startNewSession,
       toggleCardDigestion: s.toggleCardDigestion,
       toggleStudySchedule: s.toggleStudySchedule,
       undoDocument: s.undoDocument,
+      updateMathBoard: s.updateMathBoard,
     })),
   );
   const {
@@ -142,25 +153,43 @@ export function useAppContextMenuController() {
         activeStage: contextStage,
       });
       const position = clampMenuPosition(e.clientX, e.clientY);
+      const scene3d = contextDoc.mathBoard?.scene3d;
+      const noteList = contextDoc.notes ?? [];
+      const activeNote =
+        noteList.find((n) => n.id === contextDoc.activeNoteId) ?? noteList[0] ?? null;
+      const flashcards = contextDoc.flashcardDeck?.cards ?? [];
+      const meta: StageMenuSnapshot = {
+        math3dShowGrid: scene3d?.view.showGrid ?? true,
+        math3dShowAxes: scene3d?.view.showAxes ?? true,
+        math3dShowLabels: scene3d?.view.showLabels ?? true,
+        math3dObjectCount: scene3d?.objects.length ?? 0,
+        flashcardCount: flashcards.length,
+        hasActiveFlashcard: flashcards.length > 0,
+        activeFlashcardTerm: flashcards[0]?.term ?? '',
+        activeNoteTitle: activeNote?.fileName ?? 'Markdown 笔记',
+        rootMindmapId: contextDoc.mindmap.root.id,
+      };
 
       setConfirmDeleteId(null);
-      setMenu({ ...position, target: resolved });
+      setMenu({ ...position, rawX: e.clientX, rawY: e.clientY, target: resolved, meta });
     };
 
     const onClose = (e: Event) => {
-      if (e.type === 'keydown' && (e as KeyboardEvent).key !== 'Escape') return;
-      if (e.type === 'mousedown' && menuRef.current?.contains(e.target as Node)) return;
+      if (e instanceof KeyboardEvent && (e.key !== 'Escape' || e.isComposing || e.keyCode === 229)) return;
+      if (e.target instanceof Node && menuRef.current?.contains(e.target)) return;
       setMenu(null);
     };
 
     window.addEventListener('contextmenu', onContextMenu);
     window.addEventListener('mousedown', onClose);
     window.addEventListener('keydown', onClose);
+    window.addEventListener('resize', onClose);
     window.addEventListener('scroll', onClose, true);
     return () => {
       window.removeEventListener('contextmenu', onContextMenu);
       window.removeEventListener('mousedown', onClose);
       window.removeEventListener('keydown', onClose);
+      window.removeEventListener('resize', onClose);
       window.removeEventListener('scroll', onClose, true);
     };
   }, [
@@ -202,6 +231,73 @@ export function useAppContextMenuController() {
     const current = composerDraft.trim();
     setComposerDraft(current ? `${current}\n\n${target.prompt}` : target.prompt);
     showToast(`已将「${target.title}」的提示词添加进对话框，可继续修改后发送`);
+  };
+
+  const prefillComposer = (prompt: string) => {
+    const trimmed = prompt.trim();
+    if (!trimmed) return;
+    if (useAcademyStore.getState().viewMode === 'session') {
+      useAcademyStore.getState().setChatDrawerOpen(true);
+    }
+    const cur = useAcademyStore.getState().composerDraft.trim();
+    setComposerDraft(cur ? `${cur}\n\n${trimmed}` : trimmed);
+    showToast('已填入对话框，可补充细节后发送');
+  };
+
+  const quoteToComposer = (text: string) => {
+    const clean = text.trim();
+    if (!clean) return;
+    const quoted = clean
+      .split(/\r?\n/)
+      .slice(0, 12)
+      .map((line) => `> ${line}`)
+      .join('\n');
+    const cur = useAcademyStore.getState().composerDraft.trim();
+    setComposerDraft(cur ? `${cur}\n\n${quoted}\n\n` : `${quoted}\n\n`);
+    if (useAcademyStore.getState().viewMode === 'session') {
+      useAcademyStore.getState().setChatDrawerOpen(true);
+    }
+    showToast('已引用到对话框');
+  };
+
+  const saveToCanvasCard = (title: string, markdown: string) => {
+    const body = markdown.trim();
+    if (!body) return;
+    mutateDocument((d) => {
+      const n = d.cards.length;
+      return {
+        ...d,
+        cards: [
+          ...d.cards,
+          {
+            id: `card-${Date.now().toString(36)}`,
+            kind: 'note',
+            title: title.slice(0, 48) || `摘录 #${n + 1}`,
+            x: 140 + (n % 3) * 420,
+            y: 120 + Math.floor(n / 3) * 240,
+            width: 380,
+            height: 200,
+            markdown: body,
+            digestion: 'internalized',
+            revealed: true,
+            lockedPreview: false,
+          },
+        ],
+      };
+    });
+    showToast('已保存为画布笔记卡');
+  };
+
+  const switchMathMode = (mode: '2d' | '3d') => {
+    const latest = useAcademyStore.getState();
+    const current = latest.doc.mathBoard ?? createEmptyMathBoard(latest.doc.title);
+    store.updateMathBoard({ ...current, mode });
+    showToast(`已切换到 ${mode.toUpperCase()} 数学画板`);
+  };
+
+  const startLessonNow = (target: { title: string; prompt: string }) => {
+    const prompt = target.prompt.trim() || `请带我学习「${target.title}」，帮我掌握核心内容并检验理解。`;
+    void store.startNewSession(prompt, target.title);
   };
 
   /**
@@ -264,20 +360,19 @@ export function useAppContextMenuController() {
   };
 
   const deleteSessionFileFromMenu = (target: SessionFileTarget) => {
-    const current = useAcademyStore.getState();
-    if (
-      !window.confirm(
-        `删除${target.label || '文件'}「${target.fileName}」？\n只清除这个文件的内容，其他文件与聊天记录保留；此操作不可撤销。`,
-      )
-    ) {
-      return;
-    }
-    current.deleteSessionFile({
-      kind: target.fileKind,
-      noteId: target.noteId,
-      paperId: target.paperId,
-      fileId: target.fileId,
-      fileName: target.fileName,
+    void confirmAction({
+      title: `删除${target.label || '文件'}「${target.fileName}」？`,
+      description: '只清除这个文件的内容，其他文件与聊天记录保留；此操作不可撤销。',
+      confirmLabel: '删除文件',
+    }).then((accepted) => {
+      if (!accepted) return;
+      useAcademyStore.getState().deleteSessionFile({
+        kind: target.fileKind,
+        noteId: target.noteId,
+        paperId: target.paperId,
+        fileId: target.fileId,
+        fileName: target.fileName,
+      });
     });
   };
 
@@ -439,6 +534,11 @@ export function useAppContextMenuController() {
     closeMenu,
     handleOpenTextAskFromMenu,
     addFocusLessonPromptToComposer,
+    prefillComposer,
+    quoteToComposer,
+    saveToCanvasCard,
+    switchMathMode,
+    startLessonNow,
     handleSubmitTextAsk,
     askTutor,
     startRenamingSession,

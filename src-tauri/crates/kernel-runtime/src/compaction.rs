@@ -78,6 +78,18 @@ fn commit_compaction(
         "compaction-summary",
         format!("<compaction_summary>\n{summary_text}\n</compaction_summary>"),
     ));
+    if tail.first().is_some_and(|m| m.role == MessageRole::User) {
+        // Keep strict user/assistant alternation for OpenAI-compatible chat templates.
+        next_hist.push(Message {
+            role: MessageRole::Assistant,
+            content: vec![ContentBlock::Text {
+                text: "已记录以上历史学习摘要，继续当前对话。".into(),
+            }],
+            tool_call_id: None,
+            is_error: Some(false),
+            source_kind: None,
+        });
+    }
     next_hist.extend_from_slice(tail);
 
     // All fallible checks passed: publish the new history and invalidate the per-session
@@ -236,7 +248,6 @@ impl AcademyRuntime {
         notebook_id: Option<&str>,
         session_id: Option<&str>,
     ) -> Result<CompactionReport, String> {
-        self.invalidate_prefetch().await;
         let (nb_id, sid) = {
             let doc = self.document.read().await;
             (
@@ -294,20 +305,19 @@ impl AcademyRuntime {
         else {
             // Nothing to summarize (only system head + newest message, or an
             // unbreakable tool sequence): still commit the pruned tool outputs.
-            let snapshot = {
+            {
+                let _serial = self.save_gate.lock().await;
                 let mut states = self.session_states.write().await;
-                match states.get_mut(&turn_key) {
-                    Some(st) => {
-                        history_still_matches_baseline(st, &baseline_history)?;
-                        st.history = hist.clone();
-                        Some(st.clone())
-                    }
-                    None => None,
+                let st = states.get_mut(&turn_key)
+                    .ok_or_else(|| "会话状态已不存在，已放弃写回压缩结果。".to_string())?;
+                history_still_matches_baseline(st, &baseline_history)?;
+                st.history = hist.clone();
+                drop(states);
+                if hist != baseline_history {
+                    self.retire_session_prefetch(&turn_key, "history-changed").await;
                 }
-            };
-            if let Some(st) = snapshot {
-                self.store_session_state(&turn_key, &st).await;
             }
+            self.store_session_state(&turn_key).await;
             return Ok(CompactionReport {
                 shadowed_messages: 0,
                 remaining_messages: hist.len(),
@@ -343,16 +353,19 @@ impl AcademyRuntime {
         let summary_text = collect_compaction_summary(&mut stream).await?;
 
         // Validate and build next_hist first; commit to the session only after that succeeds.
-        let (remaining, state_snapshot) = {
+        let remaining = {
+            let _serial = self.save_gate.lock().await;
             let mut states = self.session_states.write().await;
             let st = states
                 .get_mut(&turn_key)
                 .ok_or_else(|| "会话状态已不存在，已放弃写回压缩结果。".to_string())?;
             history_still_matches_baseline(st, &baseline_history)?;
             let remaining = commit_compaction(st, &hist, end_idx, &summary_text)?.len();
-            (remaining, st.clone())
+            drop(states);
+            self.retire_session_prefetch(&turn_key, "history-changed").await;
+            remaining
         };
-        self.store_session_state(&turn_key, &state_snapshot).await;
+        self.store_session_state(&turn_key).await;
 
         self.append_session_jsonl(
             "compaction/summary",
@@ -559,14 +572,15 @@ mod tests {
         let old_sections = st.committed_prompt.sections.clone();
 
         let next = commit_compaction(&mut st, &hist, 3, "新的结构化摘要").unwrap();
-        assert_eq!(next.len(), 4);
+        assert_eq!(next.len(), 5);
         assert_eq!(next[0].role, MessageRole::System);
         assert!(next[0].plain_text().contains("本会话核心方向（长期保持）：理解线性变换的几何意义"));
         assert_eq!(st.core_direction.as_deref(), Some("理解线性变换的几何意义"));
         assert_eq!(next[1].source_kind.as_deref(), Some("compaction-summary"));
         assert!(next[1].plain_text().contains("新的结构化摘要"));
-        assert_eq!(next[2].plain_text(), "保留的近期消息1");
-        assert_eq!(next[3].plain_text(), "保留的近期消息2");
+        assert_eq!(next[2].role, MessageRole::Assistant);
+        assert_eq!(next[3].plain_text(), "保留的近期消息1");
+        assert_eq!(next[4].plain_text(), "保留的近期消息2");
         assert!(st.committed_prompt.needs_rebuild);
         assert_eq!(st.committed_prompt.sections, old_sections);
         assert!(st.last_runtime_ctx.is_none());
@@ -773,8 +787,7 @@ mod tests {
         let pruned = live.history[1].plain_text();
         assert!(pruned.chars().count() < before_len);
         assert!(pruned.contains("compact 已裁剪过长工具输出"));
-        let loaded = rt
-            .load_stored_session_state(&key)
+        let loaded = crate::session_state_store::read_session_state(&rt.session_state_dir, &key)
             .expect("pruned state file must be persisted");
         assert_eq!(snapshot(&loaded.history), snapshot(&live.history));
         assert_eq!(loaded.last_skill_hash.as_deref(), Some("旧哈希"));

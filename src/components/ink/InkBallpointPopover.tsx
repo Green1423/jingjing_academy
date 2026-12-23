@@ -1,3 +1,4 @@
+import { SafePopoverContent } from '@/components/ui/SafeMenuContent';
 import type { FC } from 'react';
 import * as Popover from '@radix-ui/react-popover';
 import { PenTool } from 'lucide-react';
@@ -21,21 +22,22 @@ export const InkBallpointPopover: FC<InkBallpointPopoverProps> = ({ config, onCh
             ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] font-medium'
             : 'text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]'
         }`}
+        aria-pressed={config.activeTool === 'ballpoint'}
         title="圆珠笔（点击调粗细/透明度/颜色）"
       >
         <PenTool className="w-3.5 h-3.5" />
         <span
           style={{ backgroundColor: config.ballpoint.color }}
-          className="w-2 h-2 rounded-full border border-white/40"
+          className="w-2 h-2 rounded-full border border-jj-paper/40"
         />
       </button>
     </Popover.Trigger>
     <Popover.Portal>
-      <Popover.Content data-slot="popover-content"
+      <SafePopoverContent data-slot="popover-content"
         side="bottom"
         align="start"
         sideOffset={8}
-        className="z-50 w-60 p-3.5 rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] shadow-2xl space-y-3 text-xs"
+        className="z-50 max-w-[calc(100vw-1rem)] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto overscroll-contain w-60 p-3.5 rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] shadow-2xl space-y-3 text-xs"
       >
         <div className="text-center font-semibold">圆珠笔</div>
         <div className="h-12 rounded-xl bg-[var(--md-sys-color-surface-container)] flex items-center justify-center">
@@ -69,6 +71,7 @@ export const InkBallpointPopover: FC<InkBallpointPopoverProps> = ({ config, onCh
           </div>
           <input
             type="range"
+            aria-label="不透明度"
             min={20}
             max={100}
             value={Math.round(config.ballpoint.opacity * 100)}
@@ -88,6 +91,8 @@ export const InkBallpointPopover: FC<InkBallpointPopoverProps> = ({ config, onCh
             {INK_PALETTES.ballpoint.map((hex) => (
               <button
                 key={hex}
+                aria-label={`颜色 ${hex}`}
+                aria-pressed={config.ballpoint.color === hex}
                 type="button"
                 onClick={() =>
                   onChange({
@@ -97,7 +102,7 @@ export const InkBallpointPopover: FC<InkBallpointPopoverProps> = ({ config, onCh
                   })
                 }
                 style={{ backgroundColor: hex }}
-                className={`w-6 h-6 rounded-full border border-white/25 ${
+                className={`w-6 h-6 rounded-full border border-jj-paper/25 ${
                   config.ballpoint.color === hex ? 'ring-2 ring-[var(--md-sys-color-tertiary)] scale-110' : ''
                 }`}
               />
@@ -117,7 +122,7 @@ export const InkBallpointPopover: FC<InkBallpointPopoverProps> = ({ config, onCh
             />
           </div>
         </div>
-      </Popover.Content>
+      </SafePopoverContent>
     </Popover.Portal>
   </Popover.Root>
 );

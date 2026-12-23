@@ -163,7 +163,8 @@ export async function startWavRecording(options?: {
   const encodeRecorded = async (srcRate: number): Promise<Uint8Array> => {
     await closePromise;
     const totalLen = chunks.reduce((s, c) => s + c.length, 0);
-    if (totalLen < MIN_RECORDING_SAMPLES) {
+    const minSamples = Math.max(MIN_RECORDING_SAMPLES, Math.round(srcRate * 0.1));
+    if (totalLen < minSamples) {
       throw new Error('录音时间太短，请至少说一句完整的话后再结束录音');
     }
     const merged = new Float32Array(totalLen);
@@ -216,16 +217,31 @@ export async function startWavRecording(options?: {
 
 function downsampleTo16k(samples: Float32Array, srcRate: number): Float32Array {
   if (srcRate === 16000) return samples;
+  // Simple single-pole low-pass filter (~7.2 kHz cutoff) reduces high-frequency
+  // aliasing before decimating 44.1/48 kHz captures down to 16 kHz.
+  const filtered =
+    srcRate > 16000 ? new Float32Array(samples.length) : samples;
+  if (srcRate > 16000) {
+    const dt = 1 / srcRate;
+    const rc = 1 / (2 * Math.PI * 7200);
+    const alpha = dt / (rc + dt);
+    let prev = samples[0] ?? 0;
+    filtered[0] = prev;
+    for (let i = 1; i < samples.length; i++) {
+      prev += alpha * (samples[i] - prev);
+      filtered[i] = prev;
+    }
+  }
   const ratio = srcRate / 16000;
-  const outLen = Math.max(1, Math.floor(samples.length / ratio));
+  const outLen = Math.max(1, Math.floor(filtered.length / ratio));
   const out = new Float32Array(outLen);
   for (let i = 0; i < outLen; i++) {
     const start = Math.floor(i * ratio);
-    const end = Math.min(samples.length, Math.floor((i + 1) * ratio));
+    const end = Math.min(filtered.length, Math.floor((i + 1) * ratio));
     let sum = 0;
     let count = 0;
     for (let j = start; j < end; j++) {
-      sum += samples[j];
+      sum += filtered[j];
       count++;
     }
     out[i] = count > 0 ? sum / count : 0;

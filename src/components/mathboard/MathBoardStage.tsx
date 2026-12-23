@@ -1,4 +1,5 @@
 import React, { useCallback, useMemo } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { MathBoardView } from '@/components/MathBoardView';
 import MathBoard3DView from '@/components/mathboard3d/MathBoard3DView';
@@ -16,17 +17,30 @@ import type { MathBoard3DScene } from '@/types/mathboard3d';
  * session switches and Step time travel.
  */
 export const MathBoardStage: React.FC = () => {
-  const doc = useAcademyStore((s) => s.doc);
-  const activeSessionId = useAcademyStore((s) => s.activeSessionId);
-  const updateMathBoard = useAcademyStore((s) => s.updateMathBoard);
-  const updateMathBoard3DView = useAcademyStore((s) => s.updateMathBoard3DView);
+  const {
+    sessions,
+    mathBoard,
+    docTitle,
+    activeSessionId,
+    updateMathBoard,
+    updateMathBoard3DView,
+  } = useAcademyStore(
+    useShallow((s) => ({
+      sessions: s.doc.sessions,
+      mathBoard: s.doc.mathBoard,
+      docTitle: s.doc.title,
+      activeSessionId: s.activeSessionId,
+      updateMathBoard: s.updateMathBoard,
+      updateMathBoard3DView: s.updateMathBoard3DView,
+    })),
+  );
   const activeSession = useMemo(
-    () => (doc.sessions ?? []).find((s) => s.id === activeSessionId) ?? null,
-    [doc.sessions, activeSessionId],
+    () => (sessions ?? []).find((s) => s.id === activeSessionId) ?? null,
+    [sessions, activeSessionId],
   );
   const spec = useMemo(
-    () => doc.mathBoard ?? createEmptyMathBoard(activeSession?.title || doc.title),
-    [doc.mathBoard, doc.title, activeSession?.title],
+    () => mathBoard ?? createEmptyMathBoard(activeSession?.title || docTitle),
+    [mathBoard, docTitle, activeSession?.title],
   );
   const title = spec.title?.trim() || activeSession?.title || '数学画板';
   const scene = useMemo(

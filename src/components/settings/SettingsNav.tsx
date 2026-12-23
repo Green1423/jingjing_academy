@@ -33,18 +33,22 @@ export const SettingsNav: FC<SettingsNavProps> = ({ tab, onSelectTab }) => {
       const nav = navRef.current;
       const active = itemRefs.current[tab];
       if (!nav || !active) return;
-      setIndicator({
+      const next = {
         x: active.offsetLeft,
         y: active.offsetTop,
         width: active.offsetWidth,
         height: active.offsetHeight,
         ready: true,
-      });
+      };
+      setIndicator(previous => previous.ready && previous.x === next.x && previous.y === next.y &&
+        previous.width === next.width && previous.height === next.height ? previous : next);
     };
     measure();
     const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
     if (navRef.current) observer?.observe(navRef.current);
-    window.addEventListener('resize', measure);
+    const item = itemRefs.current[tab];
+    if (item) observer?.observe(item);
+    if (!observer) window.addEventListener('resize', measure);
     return () => {
       observer?.disconnect();
       window.removeEventListener('resize', measure);
@@ -54,7 +58,7 @@ export const SettingsNav: FC<SettingsNavProps> = ({ tab, onSelectTab }) => {
   return (
     <nav
       ref={navRef}
-      className="jj-settings-nav no-print relative flex md:flex-col w-full md:w-48 shrink-0 p-2 md:p-3 gap-1 overflow-x-auto md:overflow-x-hidden md:overflow-y-auto border-b md:border-b-0 md:border-r border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)]/40"
+      className="jj-settings-nav no-print relative flex max-sm:grid max-sm:grid-cols-3 md:flex-col w-full md:w-48 shrink-0 p-2 md:p-3 gap-1 overflow-x-auto md:overflow-x-hidden md:overflow-y-auto border-b md:border-b-0 md:border-r border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)]/40"
     >
       <span
         aria-hidden="true"
@@ -63,7 +67,7 @@ export const SettingsNav: FC<SettingsNavProps> = ({ tab, onSelectTab }) => {
         style={{
           width: indicator.width,
           height: indicator.height,
-          translate: `${indicator.x}px ${indicator.y}px`,
+          transform: `translate(${indicator.x}px, ${indicator.y}px)`,
           opacity: indicator.ready ? 1 : 0,
         }}
       />
@@ -74,8 +78,9 @@ export const SettingsNav: FC<SettingsNavProps> = ({ tab, onSelectTab }) => {
             key={item.id}
             ref={(node) => { itemRefs.current[item.id] = node; }}
             type="button"
+            aria-current={active ? 'page' : undefined}
             onClick={() => onSelectTab(item.id)}
-            className={`relative z-10 flex items-center gap-2.5 px-3 py-2 rounded-xl text-jj-13 whitespace-nowrap shrink-0 transition-colors ${
+            className={`relative z-10 flex items-center gap-2 max-sm:gap-1 max-sm:justify-center max-sm:px-0 md:gap-2.5 px-2.5 py-1.5 md:px-3 md:py-2 rounded-xl text-jj-12 md:text-jj-13 whitespace-nowrap shrink-0 transition-colors ${
               active
                 ? 'text-[var(--md-sys-color-on-surface)] font-medium'
                 : 'text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)]'

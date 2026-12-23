@@ -2,8 +2,14 @@
 export function mergeIncomingSessions<T extends { id: string }>(
   current: readonly T[] | undefined,
   incoming: readonly T[] | undefined,
+  initialIds: ReadonlySet<string> = new Set(),
 ): T[] {
   const base = current ?? [];
-  const additions = (incoming ?? []).filter((candidate) => !base.some((existing) => existing.id === candidate.id));
+  const seen = new Set(base.map((session) => session.id));
+  const additions = (incoming ?? []).filter(({ id }) => {
+    if (initialIds.has(id) || seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
   return additions.length > 0 ? [...base, ...additions] : [...base];
 }

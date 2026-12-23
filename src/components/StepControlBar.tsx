@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import {
   ArrowLeft,
@@ -33,6 +33,7 @@ import {
 import { isStepBranchSession, sessionBranchParentId } from '@/utils/sessionBranches';
 import { autoCompleteBlock, automaticTurnBlockMessage } from '@/utils/stepGenerationGate';
 import { sessionTurnKey } from '@/store/documentHelpers';
+import { narrationBeatsSource } from '@/utils/narration';
 
 /**
  * Floating M3 Step Control Pill in Step Explanation Mode.
@@ -71,6 +72,7 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
     socraticModalOpen,
     setSocraticModalOpen,
     focusBubble,
+    focusBeats,
     sendPrompt,
     stopGeneration,
     lessonCompleted,
@@ -83,14 +85,16 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
     speechConfig,
     updateSpeechConfigPartial,
     isTtsSpeaking,
+    lastSpeechCompletion,
     autoAdvanceStep,
     setAutoAdvanceStep,
     autoAdvanceCountdownSec,
+    narrationResumeAnchor,
     autoCompleteSteps,
     setAutoCompleteSteps,
     pendingQuestion,
     pendingApproval, } = useAcademyStore(
-    useShallow((s) => ({ viewMode: s.viewMode, activeSessionId: s.activeSessionId, stepMode: s.stepMode, docId: s.doc.id, docRevision: s.doc.revision, steps: s.doc.steps, sessions: s.doc.sessions, slideDeck: s.doc.slideDeck, config: s.config, activeStepIndex: s.activeStepIndex, isRunning: s.isRunning, isThinking: s.isThinking, handoverActive: s.handoverActive, handoverTitle: s.handoverTitle, handoverQuestions: s.handoverQuestions, socraticModalOpen: s.socraticModalOpen, setSocraticModalOpen: s.setSocraticModalOpen, focusBubble: s.focusBubble, sendPrompt: s.sendPrompt, stopGeneration: s.stopGeneration, lessonCompleted: s.lessonCompleted, lessonNarrationPending: s.lessonNarrationPending, lessonNextSuggestions: s.lessonNextSuggestions, exitStepMode: s.exitStepMode, stepCandidate: s.stepCandidate, pendingStepPrefetch: s.pendingStepPrefetch, sendStepFollowup: s.sendStepFollowup, speechConfig: s.speechConfig, updateSpeechConfigPartial: s.updateSpeechConfigPartial, isTtsSpeaking: s.isTtsSpeaking, autoAdvanceStep: s.autoAdvanceStep, setAutoAdvanceStep: s.setAutoAdvanceStep, autoAdvanceCountdownSec: s.autoAdvanceCountdownSec, autoCompleteSteps: s.autoCompleteSteps, setAutoCompleteSteps: s.setAutoCompleteSteps, pendingQuestion: s.pendingQuestion, pendingApproval: s.pendingApproval })),
+    useShallow((s) => ({ viewMode: s.viewMode, activeSessionId: s.activeSessionId, stepMode: s.stepMode, docId: s.doc.id, docRevision: s.doc.revision, steps: s.doc.steps, sessions: s.doc.sessions, slideDeck: s.doc.slideDeck, config: s.config, activeStepIndex: s.activeStepIndex, isRunning: s.isRunning, isThinking: s.isThinking, handoverActive: s.handoverActive, handoverTitle: s.handoverTitle, handoverQuestions: s.handoverQuestions, socraticModalOpen: s.socraticModalOpen, setSocraticModalOpen: s.setSocraticModalOpen, focusBubble: s.focusBubble, focusBeats: s.focusBeats, sendPrompt: s.sendPrompt, stopGeneration: s.stopGeneration, lessonCompleted: s.lessonCompleted, lessonNarrationPending: s.lessonNarrationPending, lessonNextSuggestions: s.lessonNextSuggestions, exitStepMode: s.exitStepMode, stepCandidate: s.stepCandidate, pendingStepPrefetch: s.pendingStepPrefetch, sendStepFollowup: s.sendStepFollowup, speechConfig: s.speechConfig, updateSpeechConfigPartial: s.updateSpeechConfigPartial, isTtsSpeaking: s.isTtsSpeaking, lastSpeechCompletion: s.lastSpeechCompletion, autoAdvanceStep: s.autoAdvanceStep, setAutoAdvanceStep: s.setAutoAdvanceStep, autoAdvanceCountdownSec: s.autoAdvanceCountdownSec, narrationResumeAnchor: s.narrationResumeAnchor, autoCompleteSteps: s.autoCompleteSteps, setAutoCompleteSteps: s.setAutoCompleteSteps, pendingQuestion: s.pendingQuestion, pendingApproval: s.pendingApproval })),
   );
 
   const [socraticAnswer, setSocraticAnswer] = useState('');
@@ -107,29 +111,29 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
     ? sessionBranchParentId(activeSession)
     : null;
   const mainlineSessionId = branchParentId ?? activeSessionId;
+  const isGraphStage = isGraphStepStage(activeStage);
+  const canShowPrefetch = stepMode && config.prefetchNextStep && isGraphStage &&
+    !isBranchActive && !lessonCompleted && !steps.at(-1)?.isFinal && !handoverActive &&
+    !pendingQuestion && !pendingApproval;
   const stepCandidateVisible = Boolean(
-    stepMode &&
-      !isBranchActive &&
-      stepCandidate &&
+    canShowPrefetch && !isRunning && !isThinking &&
+    stepCandidate &&
     stepCandidate.notebookId === docId &&
-      stepCandidate.sessionId === mainlineSessionId &&
+    stepCandidate.sessionId === mainlineSessionId &&
     stepCandidate.turnKey === sessionTurnKey(docId, mainlineSessionId) &&
     stepCandidate.baseCanvasRev === docRevision &&
     stepCandidate.nextStepNumber === steps.length + 1 &&
     activeStepIndex === steps.length,
   );
-  const isGraphStage = isGraphStepStage(activeStage);
   // The queued metadata is emitted as soon as the backend shadow job exists.
   // Show the next Step immediately after the current last node as a loading
   // placeholder; it is not clickable until `ready` replaces it with a candidate.
   const pendingStepVisible = Boolean(
-    stepMode &&
-      !isBranchActive &&
-      isGraphStage &&
-      !stepCandidateVisible &&
-      pendingStepPrefetch &&
+    canShowPrefetch &&
+    !stepCandidateVisible &&
+    pendingStepPrefetch &&
     pendingStepPrefetch.notebookId === docId &&
-      pendingStepPrefetch.sessionId === mainlineSessionId &&
+    pendingStepPrefetch.sessionId === mainlineSessionId &&
     pendingStepPrefetch.turnKey === sessionTurnKey(docId, mainlineSessionId) &&
     pendingStepPrefetch.baseCanvasRev === docRevision &&
     pendingStepPrefetch.nextStepNumber === steps.length + 1 &&
@@ -142,6 +146,29 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
 
   const showSocraticBox =
     (handoverActive || config.teachingMode === 'socratic-drill') && !isRunning && !socraticModalOpen;
+
+  const timelineRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const rail = timelineRef.current;
+    if (!rail) return;
+    const revealStep = () => {
+      const target = rail.querySelector<HTMLElement>(
+        pendingStepVisible || stepCandidateVisible
+          ? '[data-step-state="loading"], [data-step-state="candidate"]'
+          : '[aria-current="step"]',
+      );
+      if (!target) return;
+      const bounds = rail.getBoundingClientRect();
+      const node = target.getBoundingClientRect();
+      // Keep navigation inside the timeline, never scroll the whole stage.
+      if (node.right + 4 > bounds.right) rail.scrollLeft += Math.ceil(node.right + 4 - bounds.right);
+      else if (node.left - 4 < bounds.left) rail.scrollLeft -= Math.ceil(bounds.left - node.left + 4);
+    };
+    revealStep();
+    const observer = new ResizeObserver(revealStep);
+    observer.observe(rail);
+    return () => observer.disconnect();
+  }, [activeStepIndex, stepMode, pendingStepVisible, stepCandidateVisible, extensionOpen, steps.length]);
 
   if (!stepMode && !showSocraticBox) return null;
 
@@ -263,9 +290,36 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
 
   const handleCandidateStep = async () => {
     const store = useAcademyStore.getState();
-    if (store.isRunning || !store.stepCandidate) return;
-    await store.sendPrompt(store.stepCandidate.prompt, true, null, undefined, undefined, true);
+    const candidate = store.stepCandidate;
+    if (!stepCandidateVisible || !store.config.prefetchNextStep || store.prefetchHold ||
+        store.pendingQuestion || store.pendingApproval || store.handoverActive || store.lessonCompleted ||
+        !candidate || candidate.jobId !== stepCandidate?.jobId || store.isRunning || store.isThinking ||
+        !store.stepMode || store.activeSessionId !== candidate.sessionId ||
+        candidate.notebookId !== store.doc.id || candidate.baseCanvasRev !== store.doc.revision ||
+        store.activeStepIndex !== store.doc.steps.length ||
+        candidate.nextStepNumber !== store.doc.steps.length + 1) return;
+    await store.sendPrompt(candidate.prompt, true, null, undefined, undefined, true);
   };
+
+  const currentNarrationSource = narrationBeatsSource(
+    focusBeats.length > 0
+      ? focusBeats
+      : focusBubble
+        ? [{ bubble: focusBubble, pose: 'explaining', targetCardId: null }]
+        : [],
+  );
+  const resumePageIndex =
+    !autoAdvanceStep &&
+    currentNarrationSource &&
+    narrationResumeAnchor?.source === currentNarrationSource
+      ? narrationResumeAnchor.pageIndex
+      : 0;
+  const speechWasPausedHere =
+    !autoAdvanceStep &&
+    Boolean(currentNarrationSource) &&
+    lastSpeechCompletion?.source === currentNarrationSource &&
+    lastSpeechCompletion.outcome === 'cancelled';
+  const canResumeFromCurrent = resumePageIndex > 0 || speechWasPausedHere;
 
   const handleSocraticSubmit = async (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -339,6 +393,7 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
                 value={socraticAnswer}
                 onChange={(e) => setSocraticAnswer(e.target.value)}
                 onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
                   if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
                     e.preventDefault();
                     void handleSocraticSubmit();
@@ -363,15 +418,16 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
       <div
         className={
           embedded
-            ? 'flex w-full max-w-full items-center gap-2 px-3 py-2 md:gap-3 md:px-5 md:py-3'
-            : 'flex max-w-full items-center gap-1.5 overflow-hidden rounded-full border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)]/95 px-2.5 py-1.5 shadow-2xl md:gap-2.5 md:px-3.5 md:py-2'
+            ? 'jj-step-rail flex w-full max-w-full items-center gap-2 px-3 py-2 md:gap-3 md:px-5 md:py-3'
+            : 'jj-step-rail flex max-w-full items-center gap-1.5 overflow-hidden rounded-full border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)]/95 px-2.5 py-1.5 shadow-2xl md:gap-2.5 md:px-3.5 md:py-2'
         }
       >
         {/* Only the earlier Step timeline scrolls. Its own box is the sole
             horizontal scroll container; the action icons stay pinned right. */}
         <div
+          ref={timelineRef}
           data-testid="step-timeline-scroll"
-          className="no-scrollbar flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto overscroll-x-contain pr-1 md:gap-2"
+          className="no-scrollbar flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto overscroll-x-contain p-1 md:gap-2"
         >
           {isCompletedNow && extensionOpen && onCloseExtension ? (
             <button
@@ -379,26 +435,19 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
               data-testid="step-extension-back"
               onClick={onCloseExtension}
               title="返回本节完成状态"
-              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-[var(--md-sys-color-surface-container-high)] px-3 text-jj-11-5 font-semibold text-[var(--md-sys-color-on-surface)] transition-colors hover:bg-[var(--md-sys-color-surface-container-highest)]"
+              className="jj-btn-md inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-[var(--md-sys-color-surface-container-high)] px-3 text-jj-11-5 font-semibold text-[var(--md-sys-color-on-surface)] transition-colors hover:bg-[var(--md-sys-color-surface-container-highest)]"
             >
               <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
               <span>返回</span>
             </button>
           ) : (
             <>
-          {/* Compact Step Counter on mobile */}
-          <span
-            className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-jj-11 font-medium sm:hidden ${
-              isCompletedNow
-                ? 'bg-[var(--md-sys-color-mastery-container)] text-[var(--md-sys-color-mastery)]'
-                : 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]'
-            }`}
-          >
-            {isCompletedNow ? `✓ 已完成 · ${totalSteps} 步` : `Step ${Math.max(1, activeStepIndex)}/${totalSteps}`}
-          </span>
-
           {activeStage === 'slide' && (slideNeedsPrep || slideNeedsStart) ? (
-            /* Slide：用备课 / 讲稿就绪状态替代 Step 时间轴，避免新增浮层遮挡讲稿提词条 */
+            <>
+              {/* During slide preparation there is no numbered timeline. */}
+              <span className="shrink-0 whitespace-nowrap rounded-full bg-[var(--md-sys-color-primary-container)] px-2 py-0.5 text-jj-11 font-medium text-[var(--md-sys-color-on-primary-container)] sm:hidden">
+                Step {Math.max(1, activeStepIndex)}/{totalSteps}
+              </span>
             <span
               className="hidden min-w-0 items-center gap-1.5 text-jj-11-5 font-medium text-[var(--md-sys-color-on-surface-variant)] sm:inline-flex"
               title={slideInfo.hint}
@@ -412,6 +461,7 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
               />
               <span className="truncate">{slideInfo.hint}</span>
             </span>
+            </>
           ) : (
             /* Step Timeline Nodes (tablet & desktop): intrinsic width, never clipped by centering */
             <div className="flex shrink-0 items-center gap-1.5 pr-1 md:gap-2">
@@ -433,6 +483,7 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
                       data-step-state={isPending ? 'loading' : isCandidate ? 'candidate' : snap ? 'committed' : 'empty'}
                       disabled={!navigable}
                       aria-busy={isPending || undefined}
+                      aria-current={active ? 'step' : undefined}
                       onClick={() =>
                         isCandidate ? void handleCandidateStep() : void handleStepNode(idx)
                       }
@@ -495,7 +546,7 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
         {/* Pinned icon-only actions: never part of the Step scroll track. */}
         <div
           data-testid="step-action-group"
-          className="flex shrink-0 items-center gap-1 border-l border-[var(--md-sys-color-outline-variant)]/80 pl-1.5 md:gap-1.5 md:pl-2.5"
+          className="jj-toolbar jj-step-actions flex shrink-0 items-center gap-1 border-l border-[var(--md-sys-color-outline-variant)]/80 pl-1.5 md:gap-1.5 md:pl-2.5"
         >
           {isRunning && (
             <button
@@ -552,7 +603,7 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
                   data-testid="step-narration-pending"
                   aria-label="语音讲解收尾中…"
                   title="语音讲解收尾中…"
-                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--md-sys-color-primary)]/40 bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]"
+                  className="jj-step-pending inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--md-sys-color-primary)]/40 bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]"
                 >
                   <Volume2 className="w-4 h-4 jj-live-pulse" />
                   <span className="sr-only">语音讲解收尾中…</span>
@@ -645,18 +696,34 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
             <button
               type="button"
               data-testid="step-auto-play"
+              data-resumable={canResumeFromCurrent ? 'true' : 'false'}
               aria-pressed={autoAdvanceStep}
-              aria-label={autoAdvanceStep ? '关闭自动播放' : '开启自动播放'}
-              onClick={() => setAutoAdvanceStep(!autoAdvanceStep)}
+              aria-label={
+                autoAdvanceStep
+                  ? '暂停自动播放'
+                  : canResumeFromCurrent
+                    ? `恢复自动播放（从第 ${resumePageIndex + 1} 段继续）`
+                    : '开启自动播放'
+              }
+              onClick={() =>
+                setAutoAdvanceStep(
+                  !autoAdvanceStep,
+                  autoAdvanceStep ? { pauseSpeech: true } : undefined,
+                )
+              }
               title={
                 autoAdvanceStep
-                  ? '自动播放已开启：按真实语音或估算阅读时长推进讲稿并在完成后进入下一步 · 点击关闭'
-                  : '自动播放：按语音时长自动切换下一步；未开启语音时按文本估算时长切换'
+                  ? '自动播放已开启：点击暂停当前语音与倒计时，下次从当前段恢复'
+                  : canResumeFromCurrent
+                    ? `恢复自动播放：从当前第 ${resumePageIndex + 1} 段继续播放并推进`
+                    : '自动播放：按语音时长自动切换下一步；未开启语音时按文本估算时长切换'
               }
-              className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors ${
+              className={`relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors ${
                 autoAdvanceStep
                   ? 'border border-[var(--md-sys-color-tertiary)]/45 bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-on-tertiary-container)]'
-                  : 'bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)] hover:bg-[var(--md-sys-color-surface-container-highest)]'
+                  : canResumeFromCurrent
+                    ? 'border border-[var(--md-sys-color-primary)]/45 bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] hover:opacity-90'
+                    : 'bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)] hover:bg-[var(--md-sys-color-surface-container-highest)]'
               }`}
             >
               {autoAdvanceStep ? (
@@ -664,12 +731,20 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
               ) : (
                 <Play className="w-4 h-4 fill-current" />
               )}
+              {canResumeFromCurrent && (
+                <span
+                  aria-hidden="true"
+                  className="absolute right-0.5 top-0.5 h-2 w-2 rounded-full bg-[var(--md-sys-color-primary)]"
+                />
+              )}
               <span className="sr-only">
                 {autoAdvanceStep
                   ? autoAdvanceCountdownSec !== null
                     ? `自动播放 ${autoAdvanceCountdownSec}s`
                     : '自动播放中'
-                  : '自动播放'}
+                  : canResumeFromCurrent
+                    ? `恢复自动播放（第 ${resumePageIndex + 1} 段）`
+                    : '自动播放'}
               </span>
             </button>
           )}

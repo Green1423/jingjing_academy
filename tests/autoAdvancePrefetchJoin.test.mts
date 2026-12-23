@@ -8,7 +8,7 @@ test('auto-advance arms a replacement prefetch before the 450ms debounce and joi
   assert.match(controller, /const prefetchArmingRef = useRef<\{ key: string; promise: Promise<void> \} \| null>\(null\);/);
   assert.match(controller, /const armNextPrefetch = \(key: string, prompt: string, docId: string, sessionId: string\): Promise<void> => \{/);
   assert.match(controller, /if \(prefetchFiredKeyRef\.current === key && existing\?\.key === key\) return existing\.promise;/);
-  assert.match(controller, /const promise = api\.prefetchNextStep\(prompt, docId, sessionId\)\.then\(\(\) => undefined\)\.catch\(\(error\) => \{/);
+  assert.match(controller, /const promise = register\(\)\.catch\(/);
   assert.match(controller, /prefetchArmingRef\.current = \{ key, promise \};\s+return promise;/);
   assert.match(controller, /const sessionId = st\.activeSessionId;\s+if \(!sessionId\) return;\s+const prompt =[\s\S]{0,120}const key = `\$\{st\.doc\.id\}:\$\{sessionId\}:\$\{st\.doc\.steps\.length\}:\$\{st\.doc\.revision\}:\$\{liveStage\}:\$\{prompt\}`;/);
   assert.match(controller, /await armNextPrefetch\(key, prompt, st\.doc\.id, sessionId\);/);

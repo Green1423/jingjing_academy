@@ -10,7 +10,7 @@ interface MindmapNodeMenuItemsProps {
   target: MindmapNodeTarget;
   onClose: () => void;
   showToast: (message: string) => void;
-  addMindmapChild: (parentId: string) => string;
+  addMindmapChild: (parentId: string) => void;
   askTutor: (prompt: string) => void;
   deleteMindmapNode: (nodeId: string) => void;
   onMove: (target: MindmapNodeTarget) => void;

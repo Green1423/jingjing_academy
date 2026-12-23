@@ -1,3 +1,4 @@
+import { SafePopoverContent } from '@/components/ui/SafeMenuContent';
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import {
@@ -19,6 +20,7 @@ import {
   ListChecks,
   ListOrdered,
   Maximize2,
+  MoreHorizontal,
   Minimize2,
   NotebookPen,
   Pencil,
@@ -57,7 +59,31 @@ import {
   type MarkdownCompletionItem,
   type MarkdownCompletionResult,
 } from '@/utils/markdownCompletions';
+import {
+  detectFenceLanguage,
+  highlightMarkdownToHtml,
+} from '@/utils/markdownHighlight';
+import {
+  computeAutoPair,
+  computeBackspacePair,
+  computeDeleteLines,
+  computeDuplicateLines,
+  computeEnterEdit,
+  computeInsertLine,
+  computeMoveLines,
+  computeSelectLine,
+  computeSelectWord,
+  computeTabIndent,
+  computeToggleComment,
+  type EditorEditResult,
+} from '@/utils/markdownEditorCommands';
 import type { MarkdownNote } from '@/types/models';
+import { onStageMenuAction } from '@/components/contextmenu/stageMenuBus';
+import { copyTextToClipboard } from '@/utils/clipboard';
+import { getViewportProfile, useViewportProfile } from '@/hooks/useViewportProfile';
+import { registerNoteDraft } from '@/utils/noteDraft';
+import { prefersReducedMotion, usePanelPresence } from '@/utils/motion';
+import * as Popover from '@radix-ui/react-popover';
 
 type EditorMode = 'edit' | 'split' | 'preview';
 
@@ -190,23 +216,31 @@ function ToolButton({
   title,
   onClick,
   children,
-  active = false,
+  active,
+  primary,
+  copy,
   disabled = false,
 }: {
   title: string;
   onClick: () => void;
   children: React.ReactNode;
   active?: boolean;
+  primary?: boolean;
+  copy?: boolean;
   disabled?: boolean;
 }) {
   return (
     <button
       type="button"
       title={title}
+      aria-label={title}
+      aria-pressed={active}
+      data-primary={primary || undefined}
+      data-copy={copy || undefined}
       disabled={disabled}
       onMouseDown={(e) => e.preventDefault()}
       onClick={onClick}
-      className={`inline-flex h-7 min-w-7 items-center justify-center gap-1 rounded-lg px-2 text-jj-11 transition-colors ${
+      className={`jj-press-scale inline-flex items-center justify-center gap-1 rounded-lg px-2 text-jj-11 transition-colors ${
         disabled
           ? 'cursor-not-allowed opacity-45'
           : active
@@ -225,7 +259,8 @@ function ToolButton({
  * switching, restarts and notebook export.
  */
 export const NoteEditorView: React.FC = () => {
-  const { sessions,
+  const {
+    sessions,
     sourceNotes,
     activeNoteId,
     activeSessionId,
@@ -235,21 +270,69 @@ export const NoteEditorView: React.FC = () => {
     showToast,
     speakText,
     stopSpeaking,
-    isTtsSpeaking, } = useAcademyStore(
-    useShallow((s) => ({ sessions: s.doc.sessions, sourceNotes: s.doc.notes, activeNoteId: s.doc.activeNoteId, activeSessionId: s.activeSessionId, updateSessionNote: s.updateSessionNote, openCreateModal: s.openCreateModal, deleteSessionNote: s.deleteSessionNote, showToast: s.showToast, speakText: s.speakText, stopSpeaking: s.stopSpeaking, isTtsSpeaking: s.isTtsSpeaking })),
+    isTtsSpeaking,
+    notebookId,
+  } = useAcademyStore(
+    useShallow((s) => ({
+      sessions: s.doc.sessions,
+      sourceNotes: s.doc.notes,
+      activeNoteId: s.doc.activeNoteId,
+      notebookId: s.doc.id,
+      activeSessionId: s.activeSessionId,
+      updateSessionNote: s.updateSessionNote,
+      openCreateModal: s.openCreateModal,
+      deleteSessionNote: s.deleteSessionNote,
+      showToast: s.showToast,
+      speakText: s.speakText,
+      stopSpeaking: s.stopSpeaking,
+      isTtsSpeaking: s.isTtsSpeaking,
+    })),
   );
-  const session = (sessions ?? []).find((s) => s.id === activeSessionId) ?? null;
+  const sessionTitle = useMemo(
+    () => sessions?.find((s) => s.id === activeSessionId)?.title,
+    [sessions, activeSessionId],
+  );
+  const { isCompact, isUltraShort } = useViewportProfile();
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const tools = usePanelPresence(!isCompact || toolsOpen);
+  const toolsRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!toolsOpen) return;
+    const outside = (event: PointerEvent) => {
+      if (event.target instanceof Element && !toolsRef.current?.contains(event.target) &&
+          !event.target.closest('[role="dialog"],[role="alertdialog"]')) setToolsOpen(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
+      event.preventDefault();
+      setToolsOpen(false);
+      toolsRef.current?.querySelector<HTMLButtonElement>('[data-testid="note-more"]')?.focus();
+    };
+    document.addEventListener('pointerdown', outside);
+    window.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('pointerdown', outside);
+      window.removeEventListener('keydown', escape);
+    };
+  }, [toolsOpen]);
+  const [headingTarget, setHeadingTarget] = useState<string | null>(null);
   const notes = sourceNotes ?? [];
   const activeNote: MarkdownNote | null =
     notes.find((note) => note.id === activeNoteId) ?? notes[0] ?? null;
-  const mainlineLocked = mainlineHasThreeTierBranches({ sessions }, activeSessionId);
+  const mainlineLocked = useMemo(
+    () => mainlineHasThreeTierBranches({ sessions }, activeSessionId),
+    [sessions, activeSessionId],
+  );
 
   const [draft, setDraft] = useState(activeNote?.markdown ?? '');
   const [fileNameDraft, setFileNameDraft] = useState(activeNote?.fileName ?? '');
-  const [mode, setMode] = useState<EditorMode>('split');
-  const [showOutline, setShowOutline] = useState(true);
+  const [mode, setMode] = useState<EditorMode>(() => (getViewportProfile().isCompact ? 'edit' : 'split'));
+  const [showOutline, setShowOutline] = useState(() => !getViewportProfile().isCompact);
+  const outlinePanel = usePanelPresence(showOutline);
   const [zenMode, setZenMode] = useState(false);
-  const [saved, setSaved] = useState(true);
+  const [saveState, setSaveState] = useState<'saved' | 'saving' | 'failed'>('saved');
+  const saveSeq = useRef(0);
+  const saved = saveState === 'saved';
   const [chartBuilderOpen, setChartBuilderOpen] = useState(false);
   const [completion, setCompletionState] = useState<CompletionState | null>(null);
   const completionRef = useRef<CompletionState | null>(null);
@@ -257,17 +340,23 @@ export const NoteEditorView: React.FC = () => {
   const completionListRef = useRef<HTMLDivElement>(null);
   const composingRef = useRef(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const highlightPreRef = useRef<HTMLPreElement>(null);
+  const gutterInnerRef = useRef<HTMLDivElement>(null);
   const previewRef = useRef<HTMLDivElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const timerRef = useRef<number | null>(null);
   const pendingRef = useRef<{ noteId: string; markdown: string } | null>(null);
-  const lastSyncedMarkdownRef = useRef(activeNote?.markdown ?? '');
+  const renameRef = useRef<{ noteId: string; raw: string; original: string } | null>(null);
+  const selectionFrame = useRef<number | null>(null);
+  const editorEpoch = useRef(0);
+  const undoStackRef = useRef<Array<{ text: string; start: number; end: number }>>([]);
+  const redoStackRef = useRef<Array<{ text: string; start: number; end: number }>>([]);
+  const [cursorPos, setCursorPos] = useState<{ line: number; col: number }>({ line: 1, col: 1 });
   // Live refs prevent async callbacks (e.g. image FileReader) from writing a stale
   // draft through the current textarea or into a note the learner switched away from.
   const draftRef = useRef(draft);
   draftRef.current = draft;
-  const activeNoteIdRef = useRef(activeNote?.id ?? null);
-  activeNoteIdRef.current = activeNote?.id ?? null;
+  const activeNoteIdRef = useRef<string | null>(activeNote?.id ?? null);
   const setMarkdownRef = useRef<(next: string) => void>(() => {});
 
   const updateCompletion = useCallback((next: CompletionState | null) => {
@@ -278,57 +367,114 @@ export const NoteEditorView: React.FC = () => {
     updateCompletion(null);
   }, [updateCompletion]);
 
-  const flushPending = useCallback(() => {
-    if (timerRef.current !== null) {
-      window.clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
+  const persist = useCallback(async (
+    noteId: string,
+    patch: Partial<Pick<MarkdownNote, 'fileName' | 'markdown'>>,
+    successMessage?: string,
+  ) => {
+    const live = useAcademyStore.getState();
+    if (live.doc.id !== notebookId || live.activeSessionId !== activeSessionId) return;
+    const seq = ++saveSeq.current;
+    setSaveState('saving');
+    const ok = await updateSessionNote(noteId, patch).catch(() => false);
+    if (seq !== saveSeq.current || activeNoteIdRef.current !== noteId || pendingRef.current) return;
+    setSaveState(ok ? 'saved' : 'failed');
+    if (ok && successMessage) showToast(successMessage);
+  }, [notebookId, activeSessionId, updateSessionNote, showToast]);
+
+  const flushPending = useCallback((explicit = false, includeRename = true) => {
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    timerRef.current = null;
     const pending = pendingRef.current;
     pendingRef.current = null;
-    if (pending) updateSessionNote(pending.noteId, { markdown: pending.markdown });
-    setSaved(true);
-  }, [updateSessionNote]);
+    const rename = includeRename ? renameRef.current : null;
+    if (includeRename) renameRef.current = null;
+    const id = pending?.noteId ?? rename?.noteId ?? (explicit ? activeNoteIdRef.current : null);
+    if (!id) return;
+    const patch: Partial<Pick<MarkdownNote, 'fileName' | 'markdown'>> = {};
+    if (pending || explicit) patch.markdown = pending?.markdown ?? draftRef.current;
+    if (rename && rename.noteId === id) {
+      const next = normalizeNoteFileName(rename.raw, rename.original);
+      setFileNameDraft(next);
+      if (next !== rename.original) patch.fileName = next;
+    }
+    if (patch.fileName === undefined && patch.markdown === undefined) return;
+    void persist(id, patch, patch.fileName ? `已重命名为「${patch.fileName}」`
+      : explicit ? 'Markdown 笔记已保存' : undefined);
+  }, [persist]);
 
-  useEffect(() => {
+  React.useLayoutEffect(() => {
+    const flush = () => flushPending();
+    const unregister = registerNoteDraft(flush);
+    window.addEventListener('pagehide', flush);
     return () => {
-      flushPending();
+      unregister();
+      window.removeEventListener('pagehide', flush);
+      flush();
+      saveSeq.current++;
+      activeNoteIdRef.current = null;
     };
   }, [flushPending]);
 
-  useEffect(() => {
+  React.useLayoutEffect(() => {
     flushPending();
+    activeNoteIdRef.current = activeNote?.id ?? null;
+    saveSeq.current++;
+    undoStackRef.current = [];
+    redoStackRef.current = [];
+    composingRef.current = false;
+    setCursorPos({ line: 1, col: 1 });
+    setChartBuilderOpen(false);
+    setHeadingTarget(null);
+    setToolsOpen(false);
     dismissCompletion();
-    lastSyncedMarkdownRef.current = activeNote?.markdown ?? '';
     setDraft(activeNote?.markdown ?? '');
     setFileNameDraft(activeNote?.fileName ?? '');
-    setSaved(true);
-  }, [activeNote?.id, flushPending, dismissCompletion]);
+    setSaveState('saved');
+    return () => {
+      editorEpoch.current++;
+      if (selectionFrame.current !== null) window.cancelAnimationFrame(selectionFrame.current);
+      selectionFrame.current = null;
+    };
+  }, [notebookId, activeSessionId, activeNote?.id, flushPending, dismissCompletion]);
+
+  useEffect(() => {
+    setShowOutline(!isCompact);
+    setToolsOpen(false);
+    if (isCompact) setMode((mode) => mode === 'split' ? 'edit' : mode);
+  }, [isCompact]);
+
+  useEffect(() => {
+    if (!headingTarget || mode === 'edit') return;
+    const el = previewRef.current?.querySelector<HTMLElement>(`#${CSS.escape(headingTarget)}`);
+    el?.scrollIntoView({ behavior: prefersReducedMotion() ? 'instant' : 'smooth', block: 'start' });
+    setHeadingTarget(null);
+  }, [headingTarget, mode]);
 
   // AI tools (markdown_note_upsert) / other windows can replace the active
   // note while it is still open; adopt that content unless local edits are
   // waiting to be saved.
   useEffect(() => {
     const incoming = activeNote?.markdown ?? '';
-    if (incoming === lastSyncedMarkdownRef.current) return;
-    lastSyncedMarkdownRef.current = incoming;
-    if (!pendingRef.current && saved) {
-      // Our own debounce flush just moved the local draft into the store.
-      // That is not an external edit: don't replace the draft or dismiss an
-      // open completion popup for it.
-      if (incoming === draft) return;
-      setDraft(incoming);
-      dismissCompletion();
-    }
+    if (pendingRef.current || !saved || incoming === draft) return;
+    undoStackRef.current = [];
+    redoStackRef.current = [];
+    setDraft(incoming);
+    dismissCompletion();
   }, [activeNote?.markdown, saved, draft, dismissCompletion]);
 
   useEffect(() => {
     if (!zenMode) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !completionRef.current) setZenMode(false);
+      if (e.key === 'Escape' && !e.defaultPrevented && !completionRef.current && !toolsOpen && !(isCompact && showOutline)) setZenMode(false);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [zenMode]);
+  }, [zenMode, toolsOpen, isCompact, showOutline]);
+
+  useEffect(() => {
+    if (!renameRef.current) setFileNameDraft(activeNote?.fileName ?? '');
+  }, [activeNote?.fileName]);
 
   const completionOpen = completion !== null;
   useEffect(() => {
@@ -347,19 +493,51 @@ export const NoteEditorView: React.FC = () => {
   // Keep the textarea urgent while outline Markdown parsing and the full
   // preview (including KaTeX/diagrams) render from the latest deferred value.
   const deferredDraft = useDeferredValue(draft);
-  const outline = useMemo(() => extractMarkdownOutline(deferredDraft), [deferredDraft]);
+  const outline = useMemo(() => outlinePanel.mounted ? extractMarkdownOutline(deferredDraft) : [], [outlinePanel.mounted, deferredDraft]);
+  const previewOnly = mode === 'preview';
+  const highlightedHtml = useMemo(() => previewOnly ? '' : highlightMarkdownToHtml(draft), [draft, previewOnly]);
+  const charCount = useMemo(() => draft.replace(/\s/g, '').length, [draft]);
+  const copyMarkdown = useCallback(() => {
+    void copyTextToClipboard(draftRef.current).then((ok) =>
+      showToast(ok ? '已复制 Markdown 源码' : '复制失败，请重试'),
+    );
+  }, [showToast]);
+  const totalLines = useMemo(() => (draft.length === 0 ? 1 : draft.split('\n').length), [draft]);
+
+  useEffect(() => {
+    if (!activeNote?.id) return;
+    return onStageMenuAction((action) => {
+      switch (action.type) {
+        case 'note:set-mode':
+          setMode(action.mode);
+          return;
+        case 'note:toggle-outline':
+          setShowOutline((v) => !v);
+          return;
+        case 'note:toggle-zen':
+          setZenMode((v) => !v);
+          return;
+        case 'note:copy-markdown':
+          copyMarkdown();
+          return;
+        default:
+          return;
+      }
+    });
+  }, [activeNote?.id, copyMarkdown]);
 
   if (!activeNote) {
     return (
-      <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-3 bg-[var(--md-sys-color-surface)] text-[var(--md-sys-color-on-surface-variant)]">
+      <div className="h-full min-h-0 flex flex-col items-center justify-center gap-3 bg-[var(--md-sys-color-surface)] text-[var(--md-sys-color-on-surface-variant)]">
         <NotebookPen className="w-8 h-8 text-[var(--md-sys-color-primary)]" />
         <div className="text-sm font-medium">这个会话还没有 Markdown 笔记</div>
         <button
           type="button"
           data-testid="note-empty-new-file"
+          disabled={mainlineLocked}
           onClick={() => openCreateModal('note', 'session')}
-          title="新建 Markdown 笔记（需要填写文件名）"
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)]"
+          title={mainlineLocked ? MAINLINE_THREE_TIER_LOCK_MESSAGE : '新建 Markdown 笔记（需要填写文件名）'}
+          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] disabled:opacity-45 disabled:cursor-not-allowed"
         >
           <Plus className="w-3.5 h-3.5" /> 新建 Markdown 笔记
         </button>
@@ -406,12 +584,66 @@ export const NoteEditorView: React.FC = () => {
     }
     dismissCompletion();
     setDraft(next);
-    setSaved(false);
+    saveSeq.current++;
+    setSaveState('saving');
     pendingRef.current = { noteId: activeNote.id, markdown: next };
     if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-    timerRef.current = window.setTimeout(flushPending, 450);
+    timerRef.current = window.setTimeout(() => flushPending(false, false), 450);
   };
   setMarkdownRef.current = setMarkdown;
+
+  const restoreSelection = (apply: () => void) => {
+    if (selectionFrame.current !== null) window.cancelAnimationFrame(selectionFrame.current);
+    selectionFrame.current = window.requestAnimationFrame(() => {
+      selectionFrame.current = null;
+      apply();
+    });
+  };
+
+  const syncCursorInfo = (el: HTMLTextAreaElement) => {
+    const pos = el.selectionStart ?? 0;
+    const before = el.value.slice(0, pos);
+    const line = (before.match(/\n/g) ?? []).length + 1;
+    const col = pos - before.lastIndexOf('\n');
+    setCursorPos((prev) => (prev.line === line && prev.col === col ? prev : { line, col }));
+  };
+
+  const syncEditorScroll = (el: HTMLTextAreaElement) => {
+    if (highlightPreRef.current) {
+      highlightPreRef.current.scrollTop = el.scrollTop;
+      highlightPreRef.current.scrollLeft = el.scrollLeft;
+    }
+    if (gutterInnerRef.current) {
+      gutterInnerRef.current.style.transform = `translateY(${-el.scrollTop}px)`;
+    }
+  };
+
+  const pushUndoSnapshot = (text: string, start: number, end: number) => {
+    const stack = undoStackRef.current;
+    if (stack.length > 0 && stack[stack.length - 1].text === text) return;
+    stack.push({ text, start, end });
+    if (stack.length > 150) stack.shift();
+    redoStackRef.current = [];
+  };
+
+  const applyEditResult = (el: HTMLTextAreaElement, result: EditorEditResult, recordUndo = true) => {
+    if (result.text !== el.value) {
+      if (recordUndo) {
+        pushUndoSnapshot(el.value, el.selectionStart ?? 0, el.selectionEnd ?? 0);
+      }
+      setMarkdown(result.text);
+    }
+    restoreSelection(() => {
+      el.focus();
+      const max = result.text.length;
+      el.setSelectionRange(
+        Math.max(0, Math.min(result.selectStart, max)),
+        Math.max(0, Math.min(result.selectEnd, max)),
+      );
+      syncCursorInfo(el);
+      syncEditorScroll(el);
+    });
+  };
 
   const acceptCompletion = (item: MarkdownCompletionItem) => {
     const current = completionRef.current;
@@ -423,23 +655,16 @@ export const NoteEditorView: React.FC = () => {
     const selStart = start + (item.selectStart ?? fallback);
     const selEnd = start + (item.selectEnd ?? item.selectStart ?? fallback);
     dismissCompletion();
+    pushUndoSnapshot(draft, start, end);
     setMarkdown(next);
-    window.requestAnimationFrame(() => {
+    restoreSelection(() => {
       const area = textareaRef.current;
       if (!area) return;
       area.focus();
       const max = next.length;
       area.setSelectionRange(Math.min(selStart, max), Math.min(Math.max(selEnd, selStart), max));
+      syncCursorInfo(area);
     });
-  };
-
-  const commitFileName = () => {
-    const next = normalizeNoteFileName(fileNameDraft, activeNote.fileName);
-    setFileNameDraft(next);
-    if (next !== activeNote.fileName) {
-      updateSessionNote(activeNote.id, { fileName: next });
-      showToast(`已重命名为「${next}」`);
-    }
   };
 
   const replaceSelection = (
@@ -450,10 +675,11 @@ export const NoteEditorView: React.FC = () => {
     const start = el.selectionStart ?? draft.length;
     const end = el.selectionEnd ?? start;
     const selected = draft.slice(start, end);
+    pushUndoSnapshot(draft, start, end);
     const built = build(selected);
     const next = draft.slice(0, start) + built.text + draft.slice(end);
     setMarkdown(next);
-    window.requestAnimationFrame(() => {
+    restoreSelection(() => {
       el.focus();
       el.setSelectionRange(start + built.selectStart, start + built.selectEnd);
     });
@@ -479,21 +705,14 @@ export const NoteEditorView: React.FC = () => {
     const nextBreak = draft.indexOf('\n', end);
     const lineEnd = nextBreak < 0 ? draft.length : nextBreak;
     const block = draft.slice(lineStart, lineEnd);
+    pushUndoSnapshot(draft, start, end);
     const nextBlock = block.split('\n').map(transform).join('\n');
     const next = draft.slice(0, lineStart) + nextBlock + draft.slice(lineEnd);
     setMarkdown(next);
-    window.requestAnimationFrame(() => {
+    restoreSelection(() => {
       el.focus();
       el.setSelectionRange(lineStart, lineStart + nextBlock.length);
     });
-  };
-
-  const insertAtCursor = (text: string, cursorOffset = text.length) => {
-    replaceSelection(() => ({
-      text,
-      selectStart: cursorOffset,
-      selectEnd: cursorOffset,
-    }));
   };
 
   const insertBlock = (block: string) => {
@@ -505,10 +724,11 @@ export const NoteEditorView: React.FC = () => {
     const after = draft.slice(end);
     const lead = before.length === 0 || before.endsWith('\n\n') ? '' : before.endsWith('\n') ? '\n' : '\n\n';
     const trail = after.length === 0 || after.startsWith('\n\n') ? '' : after.startsWith('\n') ? '\n' : '\n\n';
+    pushUndoSnapshot(draft, start, end);
     const next = before + lead + block + trail + after;
     setMarkdown(next);
     const cursor = before.length + lead.length + block.length;
-    window.requestAnimationFrame(() => {
+    restoreSelection(() => {
       el.focus();
       el.setSelectionRange(cursor, cursor);
     });
@@ -546,9 +766,10 @@ export const NoteEditorView: React.FC = () => {
     const suffix =
       onBlankLine && (afterSelection.length === 0 || afterSelection.startsWith('\n')) ? '\n' : '';
     const insertion = prefix + statement + suffix;
+    pushUndoSnapshot(draft, start, end);
     setMarkdown(draft.slice(0, start) + insertion + afterSelection);
     const cursor = start + prefix.length + statement.length;
-    window.requestAnimationFrame(() => {
+    restoreSelection(() => {
       el.focus();
       el.setSelectionRange(cursor, cursor);
     });
@@ -606,72 +827,208 @@ export const NoteEditorView: React.FC = () => {
         dismissCompletion();
         return;
       }
-      if (
-        (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) &&
-        !e.altKey &&
-        !e.ctrlKey &&
-        !e.metaKey
-      ) {
+      // Accept completion ONLY with Tab (Enter always inserts a newline with auto-indent).
+      if (e.key === 'Tab' && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
         e.preventDefault();
         e.stopPropagation();
         acceptCompletion(open.items[open.index]);
         return;
       }
-      if (['ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown'].includes(e.key)) {
+      if (e.key === 'Enter') {
+        dismissCompletion();
+      } else if (['ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown'].includes(e.key)) {
         dismissCompletion();
       }
     }
+    const el = e.currentTarget;
+    const selStart = el.selectionStart ?? 0;
+    const selEnd = el.selectionEnd ?? selStart;
+
+    if (!mainlineLocked && mod && !e.altKey && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+      const prev = undoStackRef.current.pop();
+      if (prev) {
+        e.preventDefault();
+        redoStackRef.current.push({ text: el.value, start: selStart, end: selEnd });
+        setMarkdown(prev.text);
+        restoreSelection(() => {
+          el.focus();
+          el.setSelectionRange(prev.start, prev.end);
+          syncCursorInfo(el);
+        });
+        return;
+      }
+    }
+    if (!mainlineLocked && mod && !e.altKey && (e.key.toLowerCase() === 'y' || (e.shiftKey && e.key.toLowerCase() === 'z'))) {
+      const nextSnap = redoStackRef.current.pop();
+      if (nextSnap) {
+        e.preventDefault();
+        undoStackRef.current.push({ text: el.value, start: selStart, end: selEnd });
+        setMarkdown(nextSnap.text);
+        restoreSelection(() => {
+          el.focus();
+          el.setSelectionRange(nextSnap.start, nextSnap.end);
+          syncCursorInfo(el);
+        });
+        return;
+      }
+    }
+
     if (mod && e.key.toLowerCase() === 's') {
       e.preventDefault();
-      flushPending();
-      showToast('Markdown 笔记已自动保存');
+      if (!mainlineLocked) flushPending(true);
       return;
     }
-    if (mod && e.key.toLowerCase() === 'b') {
+
+    if (mod && e.shiftKey && !e.altKey) {
+      const lower = e.key.toLowerCase();
+      if (lower === 'p') {
+        e.preventDefault();
+        setMode((m) => (m === 'edit' ? 'split' : m === 'split' ? 'preview' : 'edit'));
+        return;
+      }
+      if (lower === 'o') {
+        e.preventDefault();
+        setShowOutline((v) => !v);
+        return;
+      }
+      if (lower === 'f') {
+        e.preventDefault();
+        setZenMode((v) => !v);
+        return;
+      }
+    }
+    if (e.key === 'F11') {
       e.preventDefault();
-      wrapSelection('**', '**', '粗体文本');
+      setZenMode((v) => !v);
       return;
     }
-    if (mod && e.key.toLowerCase() === 'i') {
+
+    if (mainlineLocked) return;
+
+    if (mod && !e.altKey && !e.shiftKey) {
+      const lower = e.key.toLowerCase();
+      if (lower === 'b') {
+        e.preventDefault();
+        wrapSelection('**', '**', '粗体文本');
+        return;
+      }
+      if (lower === 'i') {
+        e.preventDefault();
+        wrapSelection('*', '*', '斜体文本');
+        return;
+      }
+      if (lower === 'k') {
+        e.preventDefault();
+        wrapSelection('[', '](https://)', '链接文字');
+        return;
+      }
+      if (lower === 'e') {
+        e.preventDefault();
+        wrapSelection('`', '`', 'code');
+        return;
+      }
+      if (e.key === '1' || e.key === '2' || e.key === '3') {
+        e.preventDefault();
+        applyHeading(Number(e.key));
+        return;
+      }
+      if (e.key === '/') {
+        e.preventDefault();
+        const fenceLang = detectFenceLanguage(el.value, selStart);
+        applyEditResult(el, computeToggleComment(el.value, selStart, selEnd, fenceLang));
+        return;
+      }
+      if (lower === 'd') {
+        e.preventDefault();
+        applyEditResult(el, computeSelectWord(el.value, selStart, selEnd), false);
+        return;
+      }
+      if (lower === 'l') {
+        e.preventDefault();
+        applyEditResult(el, computeSelectLine(el.value, selStart, selEnd), false);
+        return;
+      }
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        applyEditResult(el, computeInsertLine(el.value, selStart, selEnd, 'below'));
+        return;
+      }
+    }
+
+    if (mod && e.shiftKey && !e.altKey) {
+      const lower = e.key.toLowerCase();
+      if (lower === 'm') {
+        e.preventDefault();
+        insertBlock('$$\nE = mc^2\n$$');
+        return;
+      }
+      if (lower === 'k') {
+        e.preventDefault();
+        applyEditResult(el, computeDeleteLines(el.value, selStart, selEnd));
+        return;
+      }
+      if (lower === 'd') {
+        e.preventDefault();
+        applyEditResult(el, computeDuplicateLines(el.value, selStart, selEnd));
+        return;
+      }
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        applyEditResult(el, computeInsertLine(el.value, selStart, selEnd, 'above'));
+        return;
+      }
+    }
+
+    if (e.altKey && !mod && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
       e.preventDefault();
-      wrapSelection('*', '*', '斜体文本');
+      if (e.shiftKey) {
+        applyEditResult(el, computeDuplicateLines(el.value, selStart, selEnd));
+      } else {
+        const moved = computeMoveLines(el.value, selStart, selEnd, e.key === 'ArrowUp' ? -1 : 1);
+        if (moved) applyEditResult(el, moved);
+      }
       return;
     }
-    if (mod && e.key.toLowerCase() === 'k') {
+
+    if (e.key === 'Tab' && !mod && !e.altKey) {
       e.preventDefault();
-      wrapSelection('[', '](https://)', '链接文字');
+      applyEditResult(el, computeTabIndent(el.value, selStart, selEnd, e.shiftKey));
       return;
     }
-    if (e.key === 'Tab') {
-      e.preventDefault();
-      replaceSelection((selected) => {
-        if (selected.includes('\n')) {
-          const lines = selected.split('\n').map((line) => `  ${line}`);
-          return { text: lines.join('\n'), selectStart: 0, selectEnd: lines.join('\n').length };
+
+    if (e.key === 'Backspace' && !mod && !e.altKey && !e.shiftKey) {
+      const pairDel = computeBackspacePair(el.value, selStart, selEnd);
+      if (pairDel) {
+        e.preventDefault();
+        applyEditResult(el, pairDel);
+        return;
+      }
+    }
+
+    if (!mod && !e.altKey && e.key.length === 1) {
+      const paired = computeAutoPair(el.value, selStart, selEnd, e.key);
+      if (paired) {
+        e.preventDefault();
+        applyEditResult(el, paired);
+        if (['$', '`', '['].includes(e.key) && selStart === selEnd) {
+          restoreSelection(() => {
+            openCompletionAt(paired.text, paired.selectStart, false, el);
+          });
         }
-        return { text: '  ', selectStart: 2, selectEnd: 2 };
-      });
-      return;
+        return;
+      }
     }
-    if (e.key === 'Enter') {
-      const el = e.currentTarget;
-      const start = el.selectionStart ?? 0;
-      const lineStart = draft.lastIndexOf('\n', Math.max(0, start - 1)) + 1;
-      const line = draft.slice(lineStart, start);
-      const match = line.match(/^(\s*)([-*+]|\d+\.)\s+(?:(\[[ xX]\])\s+)?(.*)$/);
-      if (!match || !match[4].trim()) return;
+
+    if (e.key === 'Enter' && !mod && !e.altKey && !e.shiftKey) {
       e.preventDefault();
-      const indent = match[1];
-      const marker = /\d+\./.test(match[2])
-        ? `${Number.parseInt(match[2], 10) + 1}.`
-        : match[2];
-      const task = match[3] ? '[ ] ' : '';
-      insertAtCursor(`\n${indent}${marker} ${task}`);
+      const inFence = detectFenceContext(el.value, selStart) !== null;
+      applyEditResult(el, computeEnterEdit(el.value, selStart, selEnd, inFence));
     }
   };
 
   const insertImageFile = async (file: File | undefined) => {
     if (!file) return;
+    const epoch = editorEpoch.current;
     const targetNoteId = activeNote?.id ?? null;
     if (!targetNoteId) return;
     try {
@@ -681,7 +1038,7 @@ export const NoteEditorView: React.FC = () => {
       const compressed = await compressImageFile(file, file.name || 'note-image.jpg', 1440, 0.86);
       const dataUrl = compressed.dataUrl;
       if (!dataUrl) return;
-      if (activeNoteIdRef.current !== targetNoteId) {
+      if (editorEpoch.current !== epoch || activeNoteIdRef.current !== targetNoteId) {
         showToast('已切换笔记，刚才选择的图片未插入');
         return;
       }
@@ -692,8 +1049,9 @@ export const NoteEditorView: React.FC = () => {
       const alt = file.name.replace(/\.[^.]+$/, '') || '图片';
       const inserted = `![${alt}](${dataUrl})`;
       const next = live.slice(0, start) + inserted + live.slice(end);
+      pushUndoSnapshot(live, start, end);
       setMarkdownRef.current(next);
-      window.requestAnimationFrame(() => {
+      restoreSelection(() => {
         const area = textareaRef.current;
         if (!area) return;
         area.focus();
@@ -706,11 +1064,9 @@ export const NoteEditorView: React.FC = () => {
   };
 
   const scrollToHeading = (id: string) => {
-    if (mode === 'edit') setMode('split');
-    window.setTimeout(() => {
-      const el = previewRef.current?.querySelector<HTMLElement>(`#${id}`);
-      el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }, 30);
+    if (mode === 'edit') setMode(isCompact ? 'preview' : 'split');
+    if (isCompact) setShowOutline(false);
+    setHeadingTarget(id);
   };
 
   const onDelete = async () => {
@@ -724,7 +1080,11 @@ export const NoteEditorView: React.FC = () => {
       confirmLabel: '删除笔记',
     });
     if (!accepted) return;
-    if (mainlineLocked) {
+    const live = useAcademyStore.getState();
+    if (activeNoteIdRef.current !== activeNote.id || live.doc.id !== notebookId ||
+        live.activeSessionId !== activeSessionId ||
+        (live.doc.activeNoteId ?? live.doc.notes?.[0]?.id) !== activeNote.id) return;
+    if (mainlineHasThreeTierBranches(live.doc, activeSessionId)) {
       showToast(MAINLINE_THREE_TIER_LOCK_MESSAGE);
       return;
     }
@@ -733,23 +1093,52 @@ export const NoteEditorView: React.FC = () => {
       timerRef.current = null;
     }
     pendingRef.current = null;
+    renameRef.current = null;
     deleteSessionNote(activeNote.id);
   };
 
-  const charCount = draft.replace(/\s/g, '').length;
-  const lineCount = draft.length === 0 ? 0 : draft.split('\n').length;
+  const outlineContent = outlinePanel.mounted && (
+    <>
+      <div className="px-1.5 pb-1.5 text-jj-10 font-semibold uppercase tracking-wide text-[var(--md-sys-color-on-surface-variant)]">
+        大纲
+      </div>
+      <div className="space-y-0.5">
+        {outline.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            data-ctx-note-heading-id={item.id}
+            data-ctx-note-heading-text={item.text}
+            data-ctx-note-heading-note-id={activeNote.id}
+            onClick={() => scrollToHeading(item.id)}
+            style={{ paddingLeft: `${Math.max(0, item.level - 1) * 8 + 6}px` }}
+            className="w-full text-left min-h-9 py-1.5 pr-2 rounded-md text-jj-12 text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)] truncate"
+            title={item.text}
+          >
+            {item.text}
+          </button>
+        ))}
+      </div>
+      {!outline.length && (
+        <p className="px-2 py-3 text-xs leading-relaxed text-[var(--md-sys-color-on-surface-variant)]">
+          暂无标题。用 # 和空格添加标题。
+        </p>
+      )}
+    </>
+  );
 
   return (
     <div
+      data-ultra-short={isUltraShort}
       className={`${
         zenMode ? 'fixed inset-0 z-50' : 'w-full h-full min-h-0 min-w-0'
       } flex flex-col bg-[var(--md-sys-color-surface)] overflow-hidden`}
     >
       <div
         onClickCapture={() => dismissCompletion()}
-        className="shrink-0 flex flex-wrap items-center gap-2 px-3 md:px-4 py-2.5 border-b border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-lowest)]"
+        className="jj-note-header shrink-0 flex flex-wrap items-center gap-1.5 md:gap-2 px-3 md:px-4 py-2 md:py-2.5 border-b border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-lowest)]"
       >
-        <div className="flex items-center gap-2 min-w-0 flex-1">
+        <div className="flex items-center gap-2 min-w-0 flex-1 max-sm:basis-full">
           <NotebookPen className="w-4 h-4 text-[var(--md-sys-color-primary)] shrink-0" />
           {mainlineLocked && (
             <span title={MAINLINE_THREE_TIER_LOCK_MESSAGE} className="shrink-0 rounded-full bg-[var(--md-sys-color-surface-container-high)] px-2 py-0.5 text-jj-10-5 text-[var(--md-sys-color-on-surface-variant)]">
@@ -760,10 +1149,18 @@ export const NoteEditorView: React.FC = () => {
             value={fileNameDraft}
             readOnly={mainlineLocked}
             aria-readonly={mainlineLocked}
-            onChange={(e) => setFileNameDraft(e.target.value)}
-            onBlur={commitFileName}
+            onChange={(e) => {
+              const raw = e.target.value;
+              renameRef.current = { noteId: activeNote.id, raw, original: activeNote.fileName };
+              setFileNameDraft(raw);
+            }}
+            onBlur={() => { if (renameRef.current) flushPending(); }}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') {
+              if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+              if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+                e.preventDefault();
+                if (!mainlineLocked) flushPending(true);
+              } else if (e.key === 'Enter') {
                 e.preventDefault();
                 e.currentTarget.blur();
               }
@@ -771,16 +1168,16 @@ export const NoteEditorView: React.FC = () => {
             aria-label="Markdown 文件名"
             className="min-w-0 flex-1 max-w-[420px] bg-transparent outline-none text-jj-13-5 font-semibold text-[var(--md-sys-color-on-surface)] border-b border-transparent focus:border-[var(--md-sys-color-primary)]"
           />
-          <span className="text-jj-10 shrink-0 text-[var(--md-sys-color-on-surface-variant)]">
-            {saved ? '已自动保存' : '保存中…'}
+          <span role="status" className={`text-jj-10-5 shrink-0 ${saveState === 'failed' ? 'text-[var(--md-sys-color-error)]' : 'text-[var(--md-sys-color-on-surface-variant)]'}`}>
+            {saved ? '已保存' : saveState === 'saving' ? '保存中…' : '保存失败'}
           </span>
-          {session && (
+          {sessionTitle && (
             <span className="hidden lg:inline text-jj-10 text-[var(--md-sys-color-on-surface-variant)] truncate max-w-[180px]">
-              <InlineMath text={session.title} />
+              <InlineMath text={sessionTitle} />
             </span>
           )}
         </div>
-        <div className="flex items-center gap-0.5">
+        <div className="flex items-center gap-0.5 max-sm:w-full max-sm:justify-between">
           <ToolButton title="仅编辑源码" onClick={() => setMode('edit')} active={mode === 'edit'}>
             <Pencil className="w-3.5 h-3.5" />
           </ToolButton>
@@ -791,16 +1188,31 @@ export const NoteEditorView: React.FC = () => {
             <Eye className="w-3.5 h-3.5" />
           </ToolButton>
           <span className="w-px h-4 mx-1 bg-[var(--md-sys-color-outline-variant)]" />
-          <ToolButton title="切换大纲" onClick={() => setShowOutline((v) => !v)} active={showOutline}>
-            <FileText className="w-3.5 h-3.5" />
-            <span>大纲</span>
-          </ToolButton>
+          {isCompact ? (
+            <Popover.Root open={showOutline} onOpenChange={setShowOutline}>
+              <Popover.Trigger asChild>
+                <button type="button" title="切换大纲" aria-label="切换大纲" aria-pressed={showOutline}
+                  className="jj-press-scale inline-flex items-center gap-1 rounded-lg px-2 text-xs text-[var(--md-sys-color-on-surface-variant)] data-[state=open]:bg-[var(--md-sys-color-primary-container)] data-[state=open]:text-[var(--md-sys-color-on-primary-container)]">
+                  <FileText className="size-4" />大纲
+                </button>
+              </Popover.Trigger>
+              <Popover.Portal>
+                <SafePopoverContent data-slot="popover-content" aria-label="笔记大纲" sideOffset={6}
+                  className="z-[70] w-64 max-w-[calc(100vw-1.5rem)] max-h-[min(55dvh,var(--radix-popover-content-available-height))] overflow-y-auto overscroll-contain rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] p-2 shadow-xl">
+                  {outlineContent}
+                </SafePopoverContent>
+              </Popover.Portal>
+            </Popover.Root>
+          ) : (
+            <ToolButton title="切换大纲" onClick={() => setShowOutline((v) => !v)} active={showOutline}>
+              <FileText className="w-3.5 h-3.5" />
+              <span>大纲</span>
+            </ToolButton>
+          )}
           <ToolButton
-            title="保存（Ctrl+S）"
-            onClick={() => {
-              flushPending();
-              showToast('Markdown 笔记已保存');
-            }}
+            title={saveState === 'failed' ? '重试保存（Ctrl+S）' : '保存（Ctrl+S）'}
+            disabled={mainlineLocked}
+            onClick={() => flushPending(true)}
           >
             <Save className="w-3.5 h-3.5" />
           </ToolButton>
@@ -813,7 +1225,7 @@ export const NoteEditorView: React.FC = () => {
                 return;
               }
               flushPending();
-              const text = (draft || activeNote?.markdown || '').trim();
+              const text = draft.trim();
               if (!text) {
                 showToast('当前笔记为空，无法朗读');
                 return;
@@ -828,6 +1240,7 @@ export const NoteEditorView: React.FC = () => {
             )}
           </ToolButton>
           <ToolButton
+            active={zenMode}
             title={zenMode ? '退出专注模式' : '专注 / 全屏编辑'}
             onClick={() => setZenMode((v) => !v)}
           >
@@ -838,83 +1251,91 @@ export const NoteEditorView: React.FC = () => {
 
       <div
         onClickCapture={() => dismissCompletion()}
-        className="shrink-0 flex flex-wrap items-center gap-0.5 px-3 md:px-4 py-1.5 border-b border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)]"
+        ref={toolsRef}
+        role="group"
+        aria-label="笔记编辑工具"
+        data-folded={!tools.mounted}
+        data-tools-state={!isCompact || toolsOpen ? 'open' : 'closed'}
+        data-preview={previewOnly}
+        className="jj-note-toolbar shrink-0 flex flex-wrap items-center gap-0.5 px-2.5 md:px-4 py-1 md:py-1.5 border-b border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)]"
       >
-        <ToolButton title="一级标题" onClick={() => applyHeading(1)}>
+        <ToolButton primary title="一级标题" disabled={mainlineLocked} onClick={() => applyHeading(1)}>
           <Heading1 className="w-3.5 h-3.5" />
         </ToolButton>
-        <ToolButton title="二级标题" onClick={() => applyHeading(2)}>
+        <ToolButton title="二级标题" disabled={mainlineLocked} onClick={() => applyHeading(2)}>
           <Heading2 className="w-3.5 h-3.5" />
         </ToolButton>
-        <ToolButton title="三级标题" onClick={() => applyHeading(3)}>
+        <ToolButton title="三级标题" disabled={mainlineLocked} onClick={() => applyHeading(3)}>
           <Heading3 className="w-3.5 h-3.5" />
         </ToolButton>
         <span className="w-px h-4 mx-1 bg-[var(--md-sys-color-outline-variant)]" />
-        <ToolButton title="粗体（Ctrl+B）" onClick={() => wrapSelection('**', '**', '粗体文本')}>
+        <ToolButton primary title="粗体（Ctrl+B）" disabled={mainlineLocked} onClick={() => wrapSelection('**', '**', '粗体文本')}>
           <Bold className="w-3.5 h-3.5" />
         </ToolButton>
-        <ToolButton title="斜体（Ctrl+I）" onClick={() => wrapSelection('*', '*', '斜体文本')}>
+        <ToolButton primary title="斜体（Ctrl+I）" disabled={mainlineLocked} onClick={() => wrapSelection('*', '*', '斜体文本')}>
           <Italic className="w-3.5 h-3.5" />
         </ToolButton>
-        <ToolButton title="删除线" onClick={() => wrapSelection('~~', '~~', '删除文本')}>
+        <ToolButton title="删除线" disabled={mainlineLocked} onClick={() => wrapSelection('~~', '~~', '删除文本')}>
           <Strikethrough className="w-3.5 h-3.5" />
         </ToolButton>
-        <ToolButton title="行内代码" onClick={() => wrapSelection('`', '`', 'code')}>
+        <ToolButton title="行内代码" disabled={mainlineLocked} onClick={() => wrapSelection('`', '`', 'code')}>
           <Code2 className="w-3.5 h-3.5" />
         </ToolButton>
         <span className="w-px h-4 mx-1 bg-[var(--md-sys-color-outline-variant)]" />
-        <ToolButton title="无序列表" onClick={() => toggleLinePrefix('- ')}>
+        <ToolButton primary title="无序列表" disabled={mainlineLocked} onClick={() => toggleLinePrefix('- ')}>
           <List className="w-3.5 h-3.5" />
         </ToolButton>
-        <ToolButton title="有序列表" onClick={() => toggleLinePrefix('1. ')}>
+        <ToolButton title="有序列表" disabled={mainlineLocked} onClick={() => toggleLinePrefix('1. ')}>
           <ListOrdered className="w-3.5 h-3.5" />
         </ToolButton>
-        <ToolButton title="任务列表" onClick={() => toggleLinePrefix('- [ ] ')}>
+        <ToolButton title="任务列表" disabled={mainlineLocked} onClick={() => toggleLinePrefix('- [ ] ')}>
           <ListChecks className="w-3.5 h-3.5" />
         </ToolButton>
-        <ToolButton title="引用" onClick={() => transformLines((line) => `> ${line}`)}>
+        <ToolButton title="引用" disabled={mainlineLocked} onClick={() => transformLines((line) => `> ${line}`)}>
           <Quote className="w-3.5 h-3.5" />
         </ToolButton>
         <span className="w-px h-4 mx-1 bg-[var(--md-sys-color-outline-variant)]" />
-        <ToolButton title="行内公式" onClick={() => wrapSelection('$', '$', 'E = mc^2')}>
+        <ToolButton primary title="行内公式" disabled={mainlineLocked} onClick={() => wrapSelection('$', '$', 'E = mc^2')}>
           <Sigma className="w-3.5 h-3.5" />
         </ToolButton>
         <ToolButton
           title="块级公式"
+          disabled={mainlineLocked}
           onClick={() => insertBlock('$$\nE = mc^2\n$$\n')}
         >
           <span className="font-mono text-jj-11">$$</span>
         </ToolButton>
-        <ToolButton title="链接（Ctrl+K）" onClick={() => wrapSelection('[', '](https://)', '链接文字')}>
+        <ToolButton title="链接（Ctrl+K）" disabled={mainlineLocked} onClick={() => wrapSelection('[', '](https://)', '链接文字')}>
           <Link2 className="w-3.5 h-3.5" />
         </ToolButton>
-        <ToolButton title="上传图片并插入" onClick={() => imageInputRef.current?.click()}>
+        <ToolButton primary title="上传图片并插入" disabled={mainlineLocked} onClick={() => imageInputRef.current?.click()}>
           <ImagePlus className="w-3.5 h-3.5" />
         </ToolButton>
-        <ToolButton title="插入表格" onClick={insertTable}>
+        <ToolButton title="插入表格" disabled={mainlineLocked} onClick={insertTable}>
           <Table2 className="w-3.5 h-3.5" />
         </ToolButton>
         <ToolButton
           title="插入代码块"
+          disabled={mainlineLocked}
           onClick={() => insertBlock('```ts\n// code\n```\n')}
         >
           <span className="font-mono text-jj-11">{'</>'}</span>
         </ToolButton>
         <span className="w-px h-4 mx-1 bg-[var(--md-sys-color-outline-variant)]" />
-        <FlowchartInsertPopover
-          onInsert={insertFlowchartNode}
-          hint="光标在流程图代码块内时只插入节点定义（自动生成不重复的 id），否则插入完整代码块"
-        />
-        <ToolButton title="插入图表" onClick={() => setChartBuilderOpen(true)}>
+        <span inert={mainlineLocked} className={mainlineLocked ? 'pointer-events-none opacity-45' : 'contents'}>
+          <FlowchartInsertPopover
+            onInsert={insertFlowchartNode}
+            hint="光标在流程图代码块内时只插入节点定义（自动生成不重复的 id），否则插入完整代码块"
+          />
+        </span>
+        <ToolButton title="插入图表" disabled={mainlineLocked} onClick={() => setChartBuilderOpen(true)}>
           <ChartColumnBig className="w-3.5 h-3.5" />
         </ToolButton>
         <span className="w-px h-4 mx-1 bg-[var(--md-sys-color-outline-variant)]" />
         <ToolButton
+          primary copy
           title="复制 Markdown 源码"
-          onClick={() => {
-            void navigator.clipboard?.writeText(draft);
-            showToast('已复制 Markdown 源码');
-          }}
+          onClick={copyMarkdown}
         >
           <Copy className="w-3.5 h-3.5" />
         </ToolButton>
@@ -922,10 +1343,20 @@ export const NoteEditorView: React.FC = () => {
         <ToolButton title={mainlineLocked ? MAINLINE_THREE_TIER_LOCK_MESSAGE : '删除当前笔记'} disabled={mainlineLocked} onClick={() => void onDelete()}>
           <Trash2 className="w-3.5 h-3.5" />
         </ToolButton>
+        {isCompact && !previewOnly && (
+          <button type="button" data-testid="note-more" data-primary aria-expanded={toolsOpen}
+            title={toolsOpen ? '收起格式工具' : '更多格式工具'}
+            aria-label={toolsOpen ? '收起格式工具' : '更多格式工具'}
+            onClick={() => setToolsOpen((open) => !open)}
+            className="jj-press-scale inline-flex items-center justify-center rounded-xl bg-[var(--md-sys-color-secondary-container)] text-[var(--md-sys-color-on-secondary-container)]">
+            <MoreHorizontal className="size-4" />
+          </button>
+        )}
         <input
           ref={imageInputRef}
           type="file"
           accept="image/*"
+          disabled={mainlineLocked}
           className="sr-only"
           onChange={(e) => {
             insertImageFile(e.target.files?.[0]);
@@ -935,103 +1366,123 @@ export const NoteEditorView: React.FC = () => {
       </div>
 
       <div className="flex-1 min-h-0 flex overflow-hidden">
-        {showOutline && outline.length > 0 && (
-          <aside className="w-44 shrink-0 border-r border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-lowest)] overflow-y-auto p-2 hidden md:block">
-            <div className="px-1.5 pb-1.5 text-jj-10 font-semibold uppercase tracking-wide text-[var(--md-sys-color-on-surface-variant)]">
-              大纲
-            </div>
-            <div className="space-y-0.5">
-              {outline.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  data-ctx-note-heading-id={item.id}
-                  data-ctx-note-heading-text={item.text}
-                  data-ctx-note-heading-note-id={activeNote.id}
-                  onClick={() => scrollToHeading(item.id)}
-                  style={{ paddingLeft: `${Math.max(0, item.level - 1) * 8 + 6}px` }}
-                  className="w-full text-left py-1 pr-1 rounded-md text-jj-10-5 text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)] truncate"
-                  title={item.text}
-                >
-                  {item.text}
-                </button>
-              ))}
-            </div>
+        {!isCompact && outlinePanel.mounted && (
+          <aside {...outlinePanel.props} data-panel="left" aria-label="笔记大纲" className="w-44 shrink-0 border-r border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-lowest)] overflow-y-auto p-2">
+            {outlineContent}
           </aside>
         )}
 
-        <div className={`flex-1 min-w-0 min-h-0 grid ${mode === 'split' ? 'grid-cols-1 lg:grid-cols-2' : 'grid-cols-1'}`}>
+        <div className={`flex-1 min-w-0 min-h-0 grid grid-rows-1 ${mode === 'split' ? 'jj-note-split' : 'grid-cols-1'}`}>
           {mode !== 'preview' && (
-            <div ref={editorWrapRef} className="relative h-full min-h-[220px] min-w-0">
-              <textarea
-                ref={textareaRef}
-                value={draft}
-                readOnly={mainlineLocked}
-                aria-readonly={mainlineLocked}
-                onChange={(e) => {
-                  const next = e.target.value;
-                  const caret = e.target.selectionStart ?? next.length;
-                  setMarkdown(next);
-                  if (composingRef.current) return;
-                  const nativeInput = e.nativeEvent as InputEvent & { isComposing?: boolean };
-                  if (nativeInput.isComposing) return;
-                  openCompletionAt(next, caret, false, e.currentTarget);
-                }}
-                onKeyDown={onKeyDown}
-                onMouseDown={() => {
-                  if (completionRef.current) dismissCompletion();
-                }}
-                onBlur={() => dismissCompletion()}
-                onScroll={(e) => repositionCompletion(e.currentTarget)}
-                onCompositionStart={() => {
-                  composingRef.current = true;
-                  dismissCompletion();
-                }}
-                onCompositionEnd={() => {
-                  composingRef.current = false;
-                }}
-                onPaste={(e) => {
-                  for (const item of Array.from(e.clipboardData?.items ?? [])) {
-                    if (!item.type.startsWith('image/')) continue;
-                    const file = item.getAsFile();
-                    if (file) {
-                      e.preventDefault();
-                      insertImageFile(file);
-                      break;
+            <div
+              ref={editorWrapRef}
+              className={`relative flex h-full min-h-0 min-w-0 overflow-hidden ${
+                mode === 'split' ? 'border-b lg:border-b-0 lg:border-r border-[var(--md-sys-color-outline-variant)]' : ''
+              }`}
+            >
+              {/* Line-number gutter synced with editor scrollTop */}
+              <div
+                aria-hidden="true"
+                className="w-10 shrink-0 select-none overflow-hidden border-r border-[var(--md-sys-color-outline-variant)]/55 bg-[var(--md-sys-color-surface-container-lowest)]/60 pt-3 md:pt-4 text-right font-mono text-jj-11 tabular-nums leading-[24.3px] text-[var(--md-sys-color-on-surface-variant)]/55"
+              >
+                <div ref={gutterInnerRef} className="pr-2 will-change-transform">
+                  {Array.from({ length: totalLines }, (_, idx) => {
+                    const lineNum = idx + 1;
+                    return (
+                      <div
+                        key={lineNum}
+                        className={lineNum === cursorPos.line ? 'font-semibold text-[var(--md-sys-color-primary)]' : ''}
+                      >
+                        {lineNum}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+              <div className="relative h-full min-h-0 min-w-0 flex-1 overflow-hidden">
+                <pre
+                  ref={highlightPreRef}
+                  aria-hidden="true"
+                  className="md-editor-layer pointer-events-none absolute inset-0 m-0 h-full w-full overflow-hidden bg-transparent px-3 md:px-5 py-3 md:py-4 text-[var(--md-sys-color-on-surface)]"
+                  dangerouslySetInnerHTML={{ __html: highlightedHtml }}
+                />
+                <textarea
+                  key={JSON.stringify([notebookId, activeSessionId, activeNote.id])}
+                  ref={textareaRef}
+                  value={draft}
+                  readOnly={mainlineLocked}
+                  aria-readonly={mainlineLocked}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    const caret = e.target.selectionStart ?? next.length;
+                    redoStackRef.current = [];
+                    setMarkdown(next);
+                    syncCursorInfo(e.currentTarget);
+                    if (composingRef.current) return;
+                    const nativeInput = e.nativeEvent as InputEvent & { isComposing?: boolean };
+                    if (nativeInput.isComposing) return;
+                    openCompletionAt(next, caret, false, e.currentTarget);
+                  }}
+                  onSelect={(e) => syncCursorInfo(e.currentTarget)}
+                  onClick={(e) => syncCursorInfo(e.currentTarget)}
+                  onKeyDown={onKeyDown}
+                  onMouseDown={() => {
+                    if (completionRef.current) dismissCompletion();
+                  }}
+                  onBlur={() => dismissCompletion()}
+                  onScroll={(e) => {
+                    syncEditorScroll(e.currentTarget);
+                    repositionCompletion(e.currentTarget);
+                  }}
+                  onCompositionStart={() => {
+                    composingRef.current = true;
+                    dismissCompletion();
+                  }}
+                  onCompositionEnd={() => {
+                    composingRef.current = false;
+                  }}
+                  onPaste={(e) => {
+                    if (mainlineLocked) return;
+                    for (const item of Array.from(e.clipboardData?.items ?? [])) {
+                      if (!item.type.startsWith('image/')) continue;
+                      const file = item.getAsFile();
+                      if (file) {
+                        e.preventDefault();
+                        insertImageFile(file);
+                        break;
+                      }
                     }
+                  }}
+                  spellCheck={false}
+                  wrap="soft"
+                  aria-label="Markdown 源码编辑器"
+                  aria-autocomplete="list"
+                  aria-expanded={completion !== null}
+                  aria-controls={completion ? 'note-completion-list' : undefined}
+                  aria-activedescendant={
+                    completion ? `note-completion-option-${completion.index}` : undefined
                   }
-                }}
-                spellCheck={false}
-                wrap="soft"
-                aria-label="Markdown 源码编辑器"
-                aria-autocomplete="list"
-                aria-expanded={completion !== null}
-                aria-controls={completion ? 'note-completion-list' : undefined}
-                aria-activedescendant={
-                  completion ? `note-completion-option-${completion.index}` : undefined
-                }
-                className={`w-full h-full min-h-[220px] resize-none outline-none bg-transparent px-4 md:px-5 py-4 font-mono text-jj-13-5 leading-[1.8] text-[var(--md-sys-color-on-surface)] caret-[var(--md-sys-color-primary)] overflow-y-auto whitespace-pre-wrap ${
-                  mode === 'split' ? 'border-b lg:border-b-0 lg:border-r border-[var(--md-sys-color-outline-variant)]' : ''
-                }`}
-                placeholder="在这里写 Markdown 与 LaTeX 公式……"
-              />
+                  className="md-editor-layer relative z-10 h-full w-full min-h-0 resize-none overflow-y-auto bg-transparent px-3 md:px-5 py-3 md:py-4 text-transparent placeholder:text-[var(--md-sys-color-on-surface-variant)]/55 caret-[var(--md-sys-color-primary)] outline-none selection:bg-[var(--md-sys-color-primary)]/30 selection:text-transparent"
+                  placeholder="在这里写 Markdown 与 LaTeX 公式……"
+                />
+              </div>
               {completion && (
                 <div
                   onMouseDown={(e) => e.preventDefault()}
                   style={{
-                    left: completion.placement.left,
+                    left: completion.placement.left + 40,
                     top: completion.placement.top,
                     bottom: completion.placement.bottom,
                     maxHeight: completion.placement.maxHeight,
                   }}
-                  className="absolute z-30 flex w-80 max-w-[calc(100%-1rem)] flex-col overflow-hidden rounded-xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)] shadow-2xl"
+                  className="jj-modal-pop absolute z-30 flex w-80 max-w-[calc(100%-3rem)] flex-col overflow-hidden rounded-xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)] shadow-2xl"
                 >
                   <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--md-sys-color-outline-variant)] px-2.5 py-1.5">
                     <span className="text-jj-10 font-semibold text-[var(--md-sys-color-primary)]">
                       {completion.scopeLabel}
                     </span>
                     <span className="truncate text-jj-10 text-[var(--md-sys-color-on-surface-variant)]">
-                      ↑↓ 选择 · Enter/Tab 插入 · Esc 关闭
+                      ↑↓ 选择 · Tab 插入 · Esc 关闭
                     </span>
                   </div>
                   <div
@@ -1096,14 +1547,14 @@ export const NoteEditorView: React.FC = () => {
           {mode !== 'edit' && (
             <div
               ref={previewRef}
-              className="h-full min-h-0 overflow-y-auto px-4 md:px-6 py-5 bg-[var(--md-sys-color-surface)]"
+              className="h-full min-h-0 min-w-0 overflow-y-auto px-4 md:px-6 py-5 bg-[var(--md-sys-color-surface)]"
             >
               <div className="max-w-3xl mx-auto">
                 {draft.trim() ? (
                   <MarkdownNotePreview content={deferredDraft} />
                 ) : (
                   <div className="text-jj-12-5 text-[var(--md-sys-color-on-surface-variant)] text-center py-12">
-                    开始在左侧输入 Markdown 内容，这里会实时显示完整预览。
+                    笔记为空。切换到编辑模式即可输入 Markdown。
                   </div>
                 )}
               </div>
@@ -1112,9 +1563,10 @@ export const NoteEditorView: React.FC = () => {
         </div>
       </div>
 
-      <div className="shrink-0 h-7 px-3 md:px-4 border-t border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-lowest)] flex items-center justify-between gap-2 text-jj-10 text-[var(--md-sys-color-on-surface-variant)] tabular-nums">
+      <div className="jj-note-statusbar shrink-0 h-7 px-2.5 md:px-4 border-t border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-lowest)] flex items-center justify-between gap-2 text-jj-10 text-[var(--md-sys-color-on-surface-variant)] tabular-nums">
         <span className="min-w-0 truncate">
-          {session ? <InlineMath text={session.title} /> : 'Markdown 笔记'} · GFM + KaTeX
+          {sessionTitle ? <InlineMath text={sessionTitle} /> : 'Markdown 笔记'}
+          <span className="hidden sm:inline"> · GFM + KaTeX</span>
         </span>
         <span className="flex shrink-0 items-center gap-2">
           <button
@@ -1127,10 +1579,11 @@ export const NoteEditorView: React.FC = () => {
             className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-jj-10 text-[var(--md-sys-color-on-surface-variant)] transition-colors hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)] disabled:cursor-not-allowed disabled:opacity-40"
           >
             <Lightbulb className="h-3 w-3" />
-            Ctrl+Space 代码提示
+            <span className="hidden sm:inline">Ctrl+Space 代码提示</span>
           </button>
           <span className="shrink-0">
-            {charCount} 字符 · {lineCount} 行 · {notes.length} 个文件中
+            <span className="sm:hidden">L{cursorPos.line}:C{cursorPos.col} · {charCount}字</span>
+            <span className="hidden sm:inline">第 {cursorPos.line} 行, 第 {cursorPos.col} 列 · {charCount} 字符 · {totalLines} 行 · {notes.length} 个文件中</span>
           </span>
         </span>
       </div>

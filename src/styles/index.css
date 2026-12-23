@@ -31,11 +31,22 @@
   --text-jj-22: 22px;
   --text-jj-24: 24px;
 
+  --radius-jj-none: 0px;
+  --radius-jj-xs: 4px;
+  --radius-jj-sm: 8px;
+  --radius-jj-md: 12px;
+  --radius-jj-lg: 16px;
+  --radius-jj-xl: 28px;
+  --radius-jj-full: 9999px;
+  --text-jj-title-large: 1.375rem;
+  --text-jj-title-large--line-height: 1.75rem;
+  --text-jj-headline-small: 1.5rem;
+  --text-jj-headline-small--line-height: 2rem;
   --radius-jj-2: 2px;
   --radius-jj-26: 26px;
 
   /* Motion tokens (also mirrored as plain custom properties for JS timing). */
-  --ease-jj-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-jj-out: var(--ease-jj-decel);
   --ease-jj-standard: cubic-bezier(0.2, 0, 0, 1);
   --ease-jj-decel: cubic-bezier(0.05, 0.7, 0.1, 1);
   --ease-jj-accel: cubic-bezier(0.3, 0, 0.8, 0.15);
@@ -44,10 +55,10 @@
   --ease-jj-spatial-slow: cubic-bezier(0.05, 0.7, 0.1, 1);
   --ease-jj-effects-fast: cubic-bezier(0.31, 0.94, 0.34, 1);
   --ease-jj-effects-default: cubic-bezier(0.34, 0.8, 0.34, 1);
-  --animate-jj-pop-out: uiPopOut 140ms var(--ease-jj-accel) both;
-  --animate-jj-text-in: jjTextIn 180ms var(--ease-jj-out) both;
-  --animate-jj-shake: jjShake 320ms var(--ease-jj-standard) both;
-  --animate-jj-pose: jjPoseSwap 220ms var(--ease-jj-out) both;
+  --animate-jj-pop-out: uiPopOut var(--motion-jj-fast) var(--ease-jj-accel) both;
+  --animate-jj-text-in: jjTextIn var(--motion-jj-base) var(--ease-jj-out) both;
+  --animate-jj-shake: jjShake var(--motion-jj-medium) var(--ease-jj-standard) both;
+  --animate-jj-pose: jjPoseSwap var(--motion-jj-base) var(--ease-jj-out) both;
 
   --color-jj-cobalt: #365899;
   --color-jj-cobalt-ink: #1f3b73;
@@ -81,11 +92,28 @@
 }
 
 :root {
-  --motion-jj-instant: 60ms;
-  --motion-jj-fast: 160ms;
-  --motion-jj-base: 220ms;
-  --motion-jj-medium: 280ms;
-  --motion-jj-slow: 420ms;
+  --jj-shadow-key: color-mix(in srgb, var(--md-sys-color-scrim) 30%, transparent);
+  --jj-shadow-ambient: color-mix(in srgb, var(--md-sys-color-scrim) 15%, transparent);
+  --jj-elevation-0: none;
+  --jj-elevation-1: 0 1px 2px var(--jj-shadow-key), 0 1px 3px 1px var(--jj-shadow-ambient);
+  --jj-elevation-2: 0 1px 2px var(--jj-shadow-key), 0 2px 6px 2px var(--jj-shadow-ambient);
+  --jj-elevation-3: 0 1px 3px var(--jj-shadow-key), 0 4px 8px 3px var(--jj-shadow-ambient);
+
+  --jj-control-sm: 1.75rem;
+  --jj-control-md: 2rem;
+  --jj-control-lg: 2.5rem;
+  --jj-icon-sm: 0.875rem;
+  --jj-icon-md: 1rem;
+  --jj-icon-lg: 1rem;
+  --motion-jj-instant: 50ms;
+  --motion-jj-short: 100ms;
+  --motion-jj-fast: 150ms;
+  --motion-jj-base: 200ms;
+  --motion-jj-enter: 250ms;
+  --motion-jj-medium: 300ms;
+  --motion-jj-emphasis: 350ms;
+  --motion-jj-slow: 400ms;
+  --motion-jj-long: 600ms;
   --motion-jj-camera: 500ms;
   --md-sys-color-background: #131314;
   --md-sys-color-surface: #131314;
@@ -111,7 +139,11 @@
   --md-sys-color-on-error-container: #f9dedc;
   --md-sys-color-outline: #8e9099;
   --md-sys-color-scrim: #000000;
-  --md-sys-color-inverse-on-surface: #f5f2f7;
+  --md-sys-color-on-dark: #f5f2f7;
+  --md-sys-color-inverse-surface: #e7e5e7;
+  --md-sys-color-inverse-on-surface: #303033;
+  --md-sys-color-inverse-primary: #315da8;
+  --md-sys-color-on-tertiary: #3b2600;
   --md-sys-color-focus-ring: color-mix(in srgb, #8ab4f8 68%, transparent);
   --md-sys-color-tertiary: #f2b84b;
   --md-sys-color-tertiary-container: rgba(242, 184, 75, 0.16);
@@ -121,10 +153,24 @@
   --md-sys-color-on-mastery-container: #b8f0c8;
 }
 
+html,
+#root {
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+  margin: 0;
+}
+
 body {
   background-color: var(--md-sys-color-surface);
   color: var(--md-sys-color-on-surface);
   font-family: "Google Sans", "Noto Sans SC", "Segoe UI", system-ui, -apple-system, sans-serif;
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  overscroll-behavior: none;
   margin: 0;
 }
 
@@ -170,20 +216,20 @@ body {
   background-size: 100% 30px;
 }
 
-/* Gentle breathing shimmer for Thinking··· pill */
+/* Gentle breathing float for active thinking/writing states (opacity stays 1). */
 @keyframes thinkingPulse {
   0%, 100% {
-    opacity: 0.72;
-    transform: translateY(0px);
+    opacity: 1;
+    translate: 0 0;
   }
   50% {
     opacity: 1;
-    transform: translateY(-2px);
+    translate: 0 -2px;
   }
 }
 
 .animate-companion-float {
-  animation: thinkingPulse 2.8s ease-in-out infinite;
+  animation: thinkingPulse calc(var(--motion-jj-slow) * 7) var(--ease-jj-standard) infinite;
 }
 
 @keyframes fadeInUpSoft {
@@ -198,7 +244,38 @@ body {
 }
 
 .animate-fade-in-up {
-  animation: fadeInUpSoft 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: fadeInUpSoft var(--motion-jj-enter) var(--ease-jj-out) both;
+}
+
+/* Keep progress visible even when the motion policy freezes the indicator. */
+.jj-loading-track {
+  animation: jjLoadingTravel calc(var(--motion-jj-camera) * 2) var(--ease-jj-standard) infinite alternate;
+}
+@keyframes jjLoadingTravel {
+  from { transform: translateX(0); }
+  to { transform: translateX(200%); }
+}
+.jj-ask-panel, .jj-create-panel {
+  animation: uiPopIn var(--motion-jj-base) var(--ease-jj-spatial-fast) both;
+}
+@media (max-width: 479px), (max-height: 520px) {
+  .jj-create-header, [data-shortcuts] > div:first-child { padding: .375rem .75rem; }
+  .jj-create-body { padding: .75rem; }
+  .jj-create-grid { gap: .5rem; }
+  .jj-create-grid > button.group { padding: .75rem; }
+  .jj-create-grid > button.group > div:first-child { width: 2rem; height: 2rem; }
+}
+@media (max-height: 520px) {
+  .jj-ask-preview { display: none; }
+  .jj-create-panel, [data-shortcuts] { max-height: calc(100dvh - 2rem); }
+  .jj-create-grid > button.group {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    padding: .375rem .625rem;
+    min-height: 2.875rem;
+  }
+  .jj-create-grid > button.group > div:first-child { margin: 0; flex-shrink: 0; }
 }
 
 @keyframes shimmerSlide {
@@ -211,12 +288,45 @@ body {
 }
 
 .animate-shimmer-bar {
-  animation: shimmerSlide 1.25s ease-in-out infinite;
+  animation: shimmerSlide calc(var(--motion-jj-enter) * 5) var(--ease-jj-standard) infinite;
 }
 
-/* Subtle glassmorphic composer elevation */
-.composer-float-shadow {
-  box-shadow: 0 12px 36px -8px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.06);
+.jj-dialog-surface {
+  border-radius: var(--radius-jj-xl);
+  background-color: var(--md-sys-color-surface-container-high);
+  color: var(--md-sys-color-on-surface);
+  box-shadow: var(--jj-elevation-3);
+}
+
+.composer-float-shadow { box-shadow: var(--jj-elevation-1); }
+.jj-action-menu {
+  background-color: var(--md-sys-color-surface-container);
+  border-radius: var(--radius-jj-xs);
+  box-shadow: var(--jj-elevation-2);
+}
+.jj-action-menu [role='menuitem']:focus-visible {
+  outline: 2px solid var(--md-sys-color-primary);
+  outline-offset: -2px;
+}
+.jj-chat-drawer { box-shadow: var(--jj-elevation-3); }
+@media (min-width: 768px) {
+  .jj-chat-drawer { box-shadow: var(--jj-elevation-0); }
+}
+.jj-board-sheet {
+  box-shadow: var(--jj-elevation-1);
+  padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  max-height: calc(100dvh - env(safe-area-inset-top, 0px));
+}
+.jj-idle-whale {
+  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  right: calc(12px + env(safe-area-inset-right, 0px));
+}
+@media (min-width: 768px) {
+  .jj-idle-whale {
+    bottom: calc(40px + env(safe-area-inset-bottom, 0px));
+    right: calc(20px + env(safe-area-inset-right, 0px));
+  }
 }
 
 /* Inset scrollbars: the transparent track and the thumb's transparent border
@@ -273,6 +383,210 @@ body {
   height: 0;
 }
 
+@media (pointer: coarse), (max-width: 767px) {
+  :root {
+    --jj-control-sm: 2rem;
+    --jj-control-md: 2.125rem;
+  }
+}
+
+:is(.jj-flow-tools, .jj-ink-tools, .jj-note-header, .jj-note-toolbar, .jj-settings-dialog,
+    .jj-toolbar, .jj-btn-sm) {
+  --jj-target: var(--jj-control-sm);
+  --jj-glyph: var(--jj-icon-sm);
+}
+:is(.jj-topbar, .jj-composer-actions, .jj-settings-nav, .jj-btn-md,
+    .jj-board-actions, .jj-narration-actions, .jj-step-actions) {
+  --jj-target: var(--jj-control-md);
+  --jj-glyph: var(--jj-icon-md);
+}
+.jj-start-options, .jj-btn-lg, .jj-retry {
+  --jj-target: var(--jj-control-lg);
+  --jj-glyph: var(--jj-icon-lg);
+}
+
+:is(.jj-flow-tools, .jj-ink-tools, .jj-board-overlay, .jj-board-actions,
+    .jj-note-header, .jj-note-toolbar, .jj-narration-actions, .jj-topbar,
+    .jj-composer-actions, .jj-retry, .jj-start-options, .jj-toolbar) button,
+.jj-settings-dialog button:where(.rounded-full, .rounded-xl):not([role='switch'], .jj-color-swatch),
+.jj-btn-sm, .jj-btn-md, .jj-btn-lg, .jj-step-pending {
+  min-height: var(--jj-target);
+  min-width: var(--jj-target);
+  padding-block: 0;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  > svg {
+    width: var(--jj-glyph);
+    height: var(--jj-glyph);
+    flex: none;
+  }
+  > svg:only-child { margin-inline: auto; }
+}
+.jj-settings-nav button { justify-content: flex-start; }
+@media (width < 40rem) {
+  .jj-settings-nav button { justify-content: center; }
+}
+.jj-composer-actions button:has(.truncate) { min-width: 0; flex-shrink: 1; }
+.jj-composer-actions button > svg:last-child:not(:first-child) { width: 0.875rem; }
+.jj-toolbar button, .jj-flow-tools button, .jj-ink-tools button,
+.jj-note-header button, .jj-note-toolbar button, .jj-narration-actions button {
+  padding-inline: 0.375rem;
+}
+@layer components {
+  .jj-flow-tools button, .jj-ink-tools button, .jj-btn-sm, .jj-btn-md, .jj-btn-lg { display: inline-flex; }
+}
+.jj-flow-tools > div > button:has(span), .jj-toolbar button:has(span:not(.sr-only)) {
+  padding-inline: 0.625rem;
+}
+.jj-note-header button, .jj-note-toolbar button { border-radius: var(--radius-jj-sm); }
+.jj-start-options { --jj-target: 3rem; }
+@media (max-width: 767px), (max-height: 540px) {
+  .jj-note-header, .jj-note-toolbar, .jj-ink-tools { --jj-target: 2.375rem; }
+  .jj-flow-tools { --jj-target: var(--jj-control-md); }
+  .jj-topbar { --jj-target: 3rem; }
+}
+@media (max-height: 540px) {
+  .jj-note-toolbar { --jj-target: 2.125rem; }
+}
+@media (max-width: 380px) {
+  .jj-slide-tools { --jj-target: 1.875rem; }
+  .jj-slide-tools [role='toolbar'] > .w-px { display: none; }
+}
+@media (max-width: 420px) {
+  .jj-flow-tools > div:first-child { gap: 2px; }
+  .jj-flow-tools > div:first-child > .w-px { display: none; }
+}
+.jj-flow-tools > div > div.inline-flex {
+  padding-block: 0;
+  border-block-width: 0;
+  box-shadow: none;
+}
+.jj-flow-tools .jj-stage-search {
+  height: var(--jj-target);
+  border-radius: var(--radius-jj-full);
+  background: var(--md-sys-color-surface-container);
+}
+.jj-flow-tools .jj-stage-search input { background: transparent; }
+.jj-flow-tools .jj-stage-search button { padding: 0; }
+@media (pointer: fine) {
+  .jj-stage-search button { width: var(--jj-target); height: var(--jj-target); }
+  .jj-stage-search input { height: var(--jj-target); padding-right: var(--jj-target); }
+}
+.jj-btn-sm, .jj-btn-md, .jj-btn-lg {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.jj-btn-icon {
+  padding-inline: 0;
+  width: var(--jj-target);
+}
+.jj-board-tool {
+  min-height: 2.25rem;
+  min-width: 0;
+  padding-block: 0;
+}
+.jj-step-pending { display: inline-flex; }
+.jj-board-rail > button {
+  flex: none;
+  min-height: 3.5rem;
+  gap: 0.125rem;
+  padding-block: 0.375rem;
+}
+.jj-board-rail > button > span:last-child {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.jj-action-menu [role='menuitem'], .jj-menu-item {
+  min-height: var(--jj-control-sm);
+}
+@media (pointer: coarse) {
+  .jj-ink-tools { --jj-target: 2.375rem; }
+  .jj-retry, .jj-composer-actions, .jj-topbar { --jj-target: 3rem; }
+}
+
+@media (pointer: coarse) and (min-width: 768px) and (min-height: 541px) {
+  .jj-flow-tools, .jj-slide-tools, .jj-note-header, .jj-note-toolbar { --jj-target: 1.75rem; }
+}
+
+/* Keep icon padding independent of text scaling in the two board toolbars. */
+.jj-board-header { container: board / inline-size; anchor-name: --jj-board-header; }
+.jj-board-actions button {
+  padding: 6px;
+  min-width: var(--jj-target);
+  min-height: var(--jj-target);
+  justify-content: center;
+}
+.jj-board-actions button > svg { margin: auto; }
+.jj-board-actions button[role='tab'] { min-width: 48px; }
+.jj-board-overlay {
+  anchor-name: --jj-board-view;
+  --jj-overlay-height: 1.625rem;
+  --jj-target: calc(var(--jj-overlay-height) - 4px);
+  --jj-glyph: var(--jj-icon-sm);
+}
+.jj-board-overlay .jj-view-pill {
+  min-height: var(--jj-overlay-height);
+  line-height: 1.25;
+}
+.jj-board-overlay [role='toolbar'] { padding: 1px; }
+.jj-board-overlay button {
+  position: relative;
+  padding-inline: 0.375rem;
+  line-height: 1.25;
+}
+.jj-board-overlay svg { width: var(--jj-glyph); height: var(--jj-glyph); }
+@media (pointer: coarse) {
+  .jj-board-overlay button::after {
+    content: '';
+    position: absolute;
+    inset: -0.375rem 0;
+  }
+}
+.jj-board-header svg {
+  width: 16px;
+  height: 16px;
+}
+@container board (width < 38rem) {
+  .jj-board-header h2 + span { display: none; }
+}
+@media (pointer: coarse) {
+  .jj-board-actions button { min-width: 48px; min-height: 48px; }
+  @container board (width < 400px) {
+    .jj-board-actions { display: contents; }
+    .jj-board-actions > div:last-child { margin-inline-start: auto; }
+    .jj-board-header h2 + span { display: none; }
+  }
+}
+@media (width < 40rem) {
+  .jj-board-overlay { gap: 4px; left: 4px; right: 4px; }
+  .jj-board-overlay > div { gap: 2px; }
+  .jj-board-overlay button { width: 1.875rem; padding-inline: 0; }
+}
+
+/* Keep full-size hit targets on touch screens. A short canvas cannot fit
+   a vertical stack of four 48px controls underneath the search toolbar. */
+@media (pointer: coarse) {
+  .jj-composer-actions button { min-height: 48px; min-width: 48px; }
+  .jj-stage-search input { height: 48px; padding-right: 48px; }
+  .jj-stage-search button { width: 48px; height: 48px; }
+  .jj-stage-search button:hover { background: transparent; }
+  .react-flow__controls .react-flow__controls-button {
+    width: 48px;
+    height: 48px;
+    box-sizing: border-box;
+  }
+}
+@media (pointer: coarse) and (max-height: 540px) {
+  .react-flow__panel.react-flow__controls { flex-direction: row; }
+}
+.react-flow__controls .react-flow__controls-button:focus-visible {
+  outline: 2px solid var(--md-sys-color-primary);
+  outline-offset: -4px;
+}
+
 /* React Flow Controls dark/light M3 contrast fix */
 .react-flow__controls-button {
   background: var(--md-sys-color-surface-container-low) !important;
@@ -284,6 +598,14 @@ body {
 }
 .react-flow__controls-button svg {
   fill: currentColor !important;
+}
+.react-flow__minimap {
+  pointer-events: auto;
+  cursor: grab;
+  touch-action: none;
+}
+.react-flow__minimap:active {
+  cursor: grabbing;
 }
 
 /* Light paper slide token scope so KaTeX blocks stay crisp light-toned */
@@ -495,6 +817,43 @@ textarea,
   user-select: none;
 }
 
+/* VS Code-style live syntax highlight tokens for NoteEditorView overlay. */
+.md-editor-layer {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  font-size: 13.5px;
+  line-height: 1.8;
+  tab-size: 2;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: normal;
+  letter-spacing: normal;
+}
+.md-tok-heading-mark { color: var(--md-sys-color-primary); opacity: 0.72; font-weight: 700; }
+.md-tok-heading { color: var(--md-sys-color-primary); font-weight: 700; }
+.md-tok-bold { color: var(--md-sys-color-on-surface); font-weight: 700; }
+.md-tok-italic { color: var(--md-sys-color-secondary); font-style: italic; }
+.md-tok-strike { color: var(--md-sys-color-on-surface-variant); text-decoration: line-through; }
+.md-tok-code {
+  color: var(--md-sys-color-on-primary-container);
+  background: color-mix(in srgb, var(--md-sys-color-primary-container) 55%, transparent);
+  border-radius: 4px;
+}
+.md-tok-math { color: var(--md-sys-color-tertiary); }
+.md-tok-link { color: var(--md-sys-color-primary); text-decoration: underline; text-underline-offset: 2px; }
+.md-tok-url { color: var(--md-sys-color-on-surface-variant); opacity: 0.85; }
+.md-tok-quote { color: var(--md-sys-color-primary); opacity: 0.85; font-weight: 600; }
+.md-tok-marker { color: var(--md-sys-color-tertiary); font-weight: 600; }
+.md-tok-hr { color: var(--md-sys-color-outline); }
+.md-tok-fence { color: var(--md-sys-color-on-surface-variant); font-weight: 600; }
+.md-tok-lang { color: var(--md-sys-color-mastery); font-weight: 600; }
+.md-tok-kw { color: var(--color-jj-violet); font-weight: 600; }
+.md-tok-fn { color: var(--md-sys-color-primary); }
+.md-tok-str { color: var(--md-sys-color-mastery); }
+.md-tok-num { color: var(--md-sys-color-tertiary); }
+.md-tok-key { color: var(--md-sys-color-primary); }
+.md-tok-op { color: var(--md-sys-color-error); }
+.md-tok-comment { color: var(--md-sys-color-on-surface-variant); font-style: italic; opacity: 0.78; }
+
 /* Mermaid flowcharts + Apache ECharts blocks in Markdown / canvas notes. */
 .jj-diagram {
   display: block;
@@ -645,16 +1004,119 @@ textarea,
 }
 
 .ui-view-enter {
-  animation: uiViewIn 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: uiViewIn var(--motion-jj-medium) var(--ease-jj-out) both;
 }
 
 .ui-motion-pop {
-  animation: uiPopIn 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: uiMenuPopIn var(--motion-jj-base) var(--ease-jj-spatial-fast) both;
   transform-origin: top left;
 }
 
+.jj-modal-pop {
+  animation: uiPopIn var(--motion-jj-base) var(--ease-jj-spatial-fast) both;
+  transform-origin: center;
+}
+
+@keyframes uiMenuPopIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes jjMenuItemGlide {
+  from {
+    opacity: 0;
+    translate: -4px 0;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+.jj-menu-stagger > .jj-menu-item {
+  animation: jjMenuItemGlide var(--motion-jj-fast) var(--ease-jj-out) both;
+}
+.jj-menu-stagger > .jj-menu-item:nth-of-type(2) { animation-delay: 18ms; }
+.jj-menu-stagger > .jj-menu-item:nth-of-type(3) { animation-delay: 32ms; }
+.jj-menu-stagger > .jj-menu-item:nth-of-type(4) { animation-delay: 46ms; }
+.jj-menu-stagger > .jj-menu-item:nth-of-type(5) { animation-delay: 60ms; }
+.jj-menu-stagger > .jj-menu-item:nth-of-type(6) { animation-delay: 74ms; }
+.jj-menu-stagger > .jj-menu-item:nth-of-type(7) { animation-delay: 88ms; }
+.jj-menu-stagger > .jj-menu-item:nth-of-type(8) { animation-delay: 102ms; }
+.jj-menu-stagger > .jj-menu-item:nth-of-type(n + 9) { animation-delay: 112ms; }
+
+.jj-menu-item > svg:first-child {
+  transition: scale var(--motion-jj-fast) var(--ease-jj-spatial-fast);
+}
+.jj-menu-item:not(:disabled):hover > svg:first-child {
+  scale: 1.12;
+}
+
+.jj-card-lift {
+  transition:
+    translate var(--motion-jj-fast) var(--ease-jj-spatial-fast),
+    scale var(--motion-jj-fast) var(--ease-jj-spatial-fast);
+}
+.jj-card-lift:hover {
+  translate: 0 -2px;
+  box-shadow: 0 8px 20px -10px color-mix(in srgb, var(--md-sys-color-scrim) 50%, transparent);
+}
+.jj-card-lift:active {
+  translate: 0 0;
+  scale: 0.99;
+}
+
+@keyframes jjChipPop {
+  0% { scale: 0.95; }
+  65% { scale: 1.03; }
+  100% { scale: 1; }
+}
+.jj-chip-pop {
+  animation: jjChipPop var(--motion-jj-base) var(--ease-jj-spatial-fast) backwards;
+}
+
+@keyframes jjBarSpring {
+  from {
+    opacity: 0;
+    translate: 0 -6px;
+    scale: 0.97;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+    scale: 1;
+  }
+}
+.jj-bar-spring {
+  animation: jjBarSpring var(--motion-jj-enter) var(--ease-jj-spatial-fast) both;
+}
+
+@keyframes jjSpinOnce {
+  from { rotate: 0deg; }
+  to { rotate: -360deg; }
+}
+.animate-jj-spin-once {
+  animation: jjSpinOnce var(--motion-jj-slow) var(--ease-jj-out) both;
+}
+
+.jj-icon-spring {
+  transition:
+    rotate var(--motion-jj-base) var(--ease-jj-spatial-fast),
+    scale var(--motion-jj-base) var(--ease-jj-spatial-fast);
+}
+.jj-icon-spring:hover {
+  rotate: -6deg;
+  scale: 1.08;
+}
+
 .ui-stagger > * {
-  animation: uiRiseIn 0.26s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: uiRiseIn var(--motion-jj-enter) var(--ease-jj-out) both;
 }
 .ui-stagger > *:nth-child(2) { animation-delay: 30ms; }
 .ui-stagger > *:nth-child(3) { animation-delay: 60ms; }
@@ -693,11 +1155,6 @@ textarea,
   35% { rotate: -4deg; }
   70% { rotate: 4deg; }
 }
-@keyframes jjGlowOnce {
-  0% { box-shadow: 0 0 0 0 var(--md-sys-color-primary-container); }
-  60% { box-shadow: 0 0 0 8px var(--md-sys-color-primary-container); }
-  100% { box-shadow: 0 0 0 0 transparent; }
-}
 @keyframes jjFadeIn { from { opacity: 0; } to { opacity: 1; } }
 @keyframes jjFadeOut { from { opacity: 1; } to { opacity: 0; } }
 @keyframes jjThinking {
@@ -711,8 +1168,7 @@ textarea,
   from { opacity: 0; scale: 0.94; }
 }
 @keyframes jjRevealWipe {
-  from { opacity: 0; clip-path: inset(0 100% 0 0); }
-  to { opacity: 1; clip-path: inset(0 0 0 0); }
+  from { opacity: 0; transform: translateX(-1rem); }
 }
 @keyframes jjPageNext {
   from { opacity: 0; translate: 24px 0; }
@@ -720,29 +1176,22 @@ textarea,
 @keyframes jjPagePrev {
   from { opacity: 0; translate: -24px 0; }
 }
-@keyframes jjExpandRows { from { grid-template-rows: 0fr; opacity: 0; } to { grid-template-rows: 1fr; opacity: 1; } }
-@keyframes jjArcDraw {
-  from { stroke-dasharray: 0 var(--c); }
-  to { stroke-dasharray: var(--arc) var(--c); }
-}
-
 .animate-jj-text-in { animation: jjTextIn var(--motion-jj-base) var(--ease-jj-out) both; }
-.animate-jj-shake { animation: jjShake 320ms var(--ease-jj-standard) both; }
+.animate-jj-shake { animation: jjShake var(--motion-jj-medium) var(--ease-jj-standard) both; }
 .animate-jj-pose { animation: jjPoseSwap var(--motion-jj-base) var(--ease-jj-out) both; }
-.animate-jj-hop { animation: jjHop 600ms var(--ease-jj-standard) both; }
-.animate-jj-wobble { animation: jjWobble 420ms var(--ease-jj-standard) both; }
-.animate-jj-glow-once { animation: jjGlowOnce 600ms var(--ease-jj-out) both; }
-.animate-jj-fade-in { animation: jjFadeIn 200ms var(--ease-jj-out) both; }
-.animate-jj-page-next { animation: jjPageNext 200ms var(--ease-jj-decel) both; }
-.animate-jj-page-prev { animation: jjPagePrev 200ms var(--ease-jj-decel) both; }
+.animate-jj-hop { animation: jjHop var(--motion-jj-long) var(--ease-jj-standard) both; }
+.animate-jj-wobble { animation: jjWobble var(--motion-jj-slow) var(--ease-jj-standard) both; }
+.animate-jj-fade-in { animation: jjFadeIn var(--motion-jj-base) var(--ease-jj-out) both; }
+.animate-jj-page-next { animation: jjPageNext var(--motion-jj-base) var(--ease-jj-decel) both; }
+.animate-jj-page-prev { animation: jjPagePrev var(--motion-jj-base) var(--ease-jj-decel) both; }
 .animate-jj-reveal-rise { animation: jjRevealRise var(--motion-jj-medium) var(--ease-jj-out) both; }
 .animate-jj-reveal-zoom { animation: jjRevealZoom var(--motion-jj-medium) var(--ease-jj-out) both; }
-.animate-jj-reveal-wipe { animation: jjRevealWipe 320ms var(--ease-jj-out) both; }
+.animate-jj-reveal-wipe { animation: jjRevealWipe var(--motion-jj-medium) var(--ease-jj-out) both; }
 .animate-jj-reveal-fade { animation: jjFadeIn var(--motion-jj-base) var(--ease-jj-out) both; }
 /* Only real in-flight speech/generation/recording indicators opt into the
    breathing opacity effect. Static dots and idle chrome stay still. */
 @keyframes jjLivePulse { 50% { opacity: 0.5; } }
-.jj-live-pulse { animation: jjLivePulse 1.6s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
+.jj-live-pulse { animation: jjLivePulse calc(var(--motion-jj-slow) * 4) var(--ease-jj-standard) infinite; }
 /* Browser-skipped layout/paint for long historical lists. The `auto` keyword
    remembers the real rendered height after an item has been seen once. */
 .jj-deferred-item {
@@ -759,92 +1208,268 @@ textarea,
 }
 .ui-collapse-grid[data-open='true'] { grid-template-rows: 1fr; }
 .ui-collapse-grid > * { min-height: 0; overflow: hidden; }
-.jj-overlay[data-state='open'] { animation: jjFadeIn 200ms var(--ease-jj-out) both; }
-.jj-overlay[data-state='closed'] { animation: jjFadeOut 140ms var(--ease-jj-accel) both; }
-.jj-dialog-content[data-state='open'] { animation: uiPopIn 200ms var(--ease-jj-out) both; }
-.jj-dialog-content[data-state='closed'] { animation: uiPopOut 140ms var(--ease-jj-accel) both; pointer-events: none; }
-.jj-presence[data-state='closed'] { opacity: 0; translate: 0 4px; }
-.jj-presence { transition: opacity var(--motion-jj-fast) var(--ease-jj-accel), translate var(--motion-jj-fast) var(--ease-jj-accel); }
-.jj-presence[data-state='open'] { opacity: 1; translate: 0 0; transition-duration: var(--motion-jj-medium); transition-timing-function: var(--ease-jj-out); }
-.jj-drawer-desktop {
-  width: 0;
-  opacity: 0;
-  overflow: hidden;
-  transition: opacity var(--motion-jj-fast) var(--ease-jj-standard);
-}
-.jj-drawer-desktop[data-state='open'] { opacity: 1; }
-.jj-drawer-panel { transition: translate var(--motion-jj-base) var(--ease-jj-standard); }
-.jj-drawer-panel[data-state='closed'] { translate: -100% 0; }
-.jj-drawer-panel-right[data-state='closed'] { translate: 100% 0; }
-.jj-scrim { opacity: 0; transition: opacity var(--motion-jj-fast) var(--ease-jj-accel); }
-.jj-scrim[data-state='open'] { opacity: 1; transition-duration: var(--motion-jj-medium); transition-timing-function: var(--ease-jj-out); }
+.jj-overlay[data-state='open'] { animation: jjFadeIn var(--motion-jj-base) var(--ease-jj-out) both; }
+.jj-overlay[data-state='closed'] { pointer-events: none !important; animation: jjFadeOut var(--motion-jj-fast) var(--ease-jj-accel) both; }
+.jj-dialog-content[data-state='open'] { animation: uiPopIn var(--motion-jj-base) var(--ease-jj-out) both; }
+.jj-dialog-content[data-state='closed'] { animation: uiPopOut var(--motion-jj-fast) var(--ease-jj-accel) both; pointer-events: none !important; }
+/* A panel keeps its flex slot through exit. Only its painted surface moves. */
 .jj-sidebar {
   --jj-sidebar-w: min(82vw, 300px);
   width: var(--jj-sidebar-w);
   overflow: hidden;
-  translate: 0 0;
-  transition: translate var(--motion-jj-base) var(--ease-jj-standard);
 }
-.jj-sidebar > * { width: var(--jj-sidebar-w); min-width: var(--jj-sidebar-w); }
-.jj-sidebar[data-state='closed'] { translate: -100% 0; transition-duration: var(--motion-jj-fast); }
 .jj-chat-drawer {
   --jj-drawer-w: 370px;
-  width: 100%;
+  width: var(--jj-drawer-w);
   overflow: hidden;
-  translate: 0 0;
-  transition: translate var(--motion-jj-base) var(--ease-jj-standard);
 }
-.jj-chat-drawer[data-state='closed'] { translate: 100% 0; transition-duration: var(--motion-jj-fast); }
 @media (min-width: 768px) {
-  .jj-sidebar {
-    --jj-sidebar-w: 260px;
-    translate: 0 0;
-    border-right-width: 0;
+  .jj-sidebar { --jj-sidebar-w: 260px; }
+}
+[data-panel='left'] { --jj-panel-shift: translateX(-1.25rem); }
+[data-panel='right'], [data-panel='inspector'] { --jj-panel-shift: translateX(1.25rem); }
+[data-panel='bottom'], .jj-board-sheet { --jj-panel-shift: translateY(1rem); }
+[data-panel='top'], .jj-settings-nav, [data-slot='popover-content'] { --jj-panel-shift: translateY(-0.5rem); }
+[data-slot='popover-content'][data-side='top'] { --jj-panel-shift: translateY(0.5rem); }
+@media (min-width: 768px) {
+  .jj-settings-nav { --jj-panel-shift: translateX(-1.25rem); }
+}
+@media (max-width: 767px) {
+  [data-panel='inspector'] { --jj-panel-shift: translateY(1rem); }
+}
+[data-panel], .jj-scrim {
+  transition-property: transform, opacity;
+  transition-duration: var(--motion-jj-base);
+  transition-timing-function: var(--ease-jj-out);
+}
+.jj-scrim { transition-property: opacity; }
+[data-panel][data-state='closed'], .jj-scrim[data-state='closed'] {
+  opacity: 0;
+  pointer-events: none;
+  transition-duration: var(--motion-jj-fast);
+  transition-timing-function: var(--ease-jj-accel);
+}
+[data-panel][data-state='closed'] { transform: var(--jj-panel-shift); }
+/* A busy first render can coalesce the mount and the first animation frame. */
+@starting-style {
+  [data-panel][data-state='open'] { transform: var(--jj-panel-shift); opacity: 0; }
+  .jj-scrim[data-state='open'] { opacity: 0; }
+}
+
+/* Radix keeps a portal alive until the CSS exit animation completes. */
+@keyframes jjSheetEnter {
+  from { transform: var(--jj-panel-shift); opacity: 0; }
+}
+@keyframes jjSheetLeave {
+  to { transform: var(--jj-panel-shift); opacity: 0; }
+}
+.jj-sheet-overlay[data-state='open'] { animation: jjFadeIn var(--motion-jj-base) var(--ease-jj-out); }
+.jj-sheet-overlay[data-state='closed'] { animation: jjFadeOut var(--motion-jj-fast) var(--ease-jj-accel) both; pointer-events: none !important; }
+.jj-board-sheet[data-state='open'],
+.jj-settings-dialog[data-state='open'] .jj-settings-nav,
+[data-slot='popover-content'][data-state='open'] {
+  animation: jjSheetEnter var(--motion-jj-base) var(--ease-jj-out);
+}
+.jj-board-sheet[data-state='closed'],
+.jj-settings-dialog[data-state='closed'] .jj-settings-nav,
+[data-slot='popover-content'][data-state='closed'] {
+  animation: jjSheetLeave var(--motion-jj-fast) var(--ease-jj-accel) both;
+  pointer-events: none !important;
+}
+
+/* Split panes must be allowed to shrink below the editor content height. */
+.jj-note-split { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 639px) {
+  .jj-note-split {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: repeat(2, minmax(0, 1fr));
   }
-  .jj-sidebar[data-state='open'] { width: var(--jj-sidebar-w); border-right-width: 1px; }
-  .jj-sidebar[data-state='closed'] { width: 0; translate: 0 0; transition-duration: var(--motion-jj-fast); }
-  .jj-chat-drawer {
-    width: 0;
-    translate: 0 0;
-    border-left-width: 0;
+}
+.jj-note-toolbar[data-folded='true'] > :not([data-primary]),
+.jj-note-toolbar[data-preview='true'] > :not([data-copy]) { display: none; }
+.jj-note-toolbar[data-preview='true'] { justify-content: flex-end; }
+[data-ultra-short='true'] > .jj-note-statusbar { display: none; }
+.jj-note-toolbar[data-folded='false'] > :not([data-primary]) {
+  --jj-panel-shift: translateY(-0.5rem);
+  animation: jjSheetEnter var(--motion-jj-base) var(--ease-jj-out);
+}
+.jj-note-toolbar[data-tools-state='closed'] > :not([data-primary]) {
+  animation: jjSheetLeave var(--motion-jj-fast) var(--ease-jj-accel) both;
+  pointer-events: none;
+  interactivity: inert;
+}
+/* Mobile & 2.17:1 landscape phone compacting (e.g. 868x400, 844x390, 932x430) */
+@media (max-width: 767px), (max-height: 540px) {
+  .jj-note-toolbar {
+    flex-wrap: wrap;
+    justify-content: center;
+    padding-inline: 0.5rem;
   }
-  .jj-chat-drawer[data-state='open'] { width: var(--jj-drawer-w); border-left-width: 1px; }
-  .jj-chat-drawer[data-state='closed'] { width: 0; translate: 0 0; transition-duration: var(--motion-jj-fast); }
-  .jj-chat-drawer > * { width: var(--jj-drawer-w); min-width: var(--jj-drawer-w); }
+  .jj-note-toolbar[data-folded='true'] { justify-content: space-between; }
+  [data-ultra-short='true'] > .jj-note-toolbar {
+    justify-content: center;
+    gap: 0.375rem;
+    padding-block: 0.125rem;
+  }
+  .jj-note-toolbar > span.w-px { display: none; }
+}
+@media (min-width: 600px) and (max-width: 767px) and (max-height: 460px) {
+  .jj-slide-layout { flex-direction: row; }
+  .jj-slide-strip {
+    flex-direction: column;
+    width: 7rem;
+    overflow: hidden auto;
+  }
+  .jj-slide-strip > * { width: 100%; }
+  .jj-slide-layout [data-testid="slide-inspector"] {
+    --jj-panel-shift: translateX(1.25rem);
+    width: min(40vw, 18rem);
+    max-height: none;
+  }
+}
+@media (min-height: 461px) {
+  .jj-minimap-with-companion { margin-right: 4.75rem !important; }
+}
+@media (min-height: 461px) and (min-width: 768px) {
+  .jj-minimap-with-companion { margin-right: 9.5rem !important; }
+}
+/* Use available shell width and the user's text size. Pane switching still
+   follows SessionView's viewport breakpoint, independently of the pickers. */
+.jj-topbar {
+  anchor-name: --jj-topbar;
+  container: topbar / inline-size;
+  min-height: clamp(48px, 5vw, 56px);
+  padding-block: 4px;
+}
+.jj-topbar-more { display: none; }
+.jj-topbar button { justify-content: center; }
+@media (pointer: coarse) {
+  .jj-topbar button { min-width: 48px; min-height: 48px; }
+}
+@container topbar (width < 52rem) {
+  .jj-topbar-more { display: grid; }
+  .jj-topbar-title { display: block; }
+  .jj-topbar-panes { padding: 0; border-width: 0; }
+  .jj-topbar-pickers, .jj-topbar-inline, .jj-topbar-stage,
+  .jj-topbar-separator { display: none; }
+  .jj-topbar-start { flex: 1 1 0%; min-width: min-content; }
+  .jj-topbar button {
+    min-width: 48px;
+    min-height: 48px;
+    padding: 4px;
+  }
+}
+@container topbar (width < 28rem) {
+  .jj-topbar-start[data-has-stage="true"] .jj-topbar-title,
+  .jj-topbar-start button > span, .jj-topbar-caption { display: none; }
+  .jj-topbar-start > span { display: none; }
+  .jj-topbar-actions { margin-left: auto; }
+}
+@media (max-height: 540px) {
+  .jj-topbar {
+    padding-inline: 8px;
+  }
+  .jj-telemetry-bar { display: none !important; }
+  .jj-stage-footer {
+    padding-block: 0.25rem !important;
+    padding-inline: 0.5rem !important;
+  }
+  .jj-stage-footer-shell { border-radius: 1rem !important; }
+  .jj-step-rail {
+    padding-block: 0.3rem !important;
+    padding-inline: 0.625rem !important;
+  }
+  .jj-narration-row {
+    padding-block: 0.375rem !important;
+    padding-inline: 0.625rem !important;
+  }
+  .jj-narration-body { max-height: 20dvh !important; }
+  .jj-note-header {
+    padding-block: 0.3rem !important;
+    padding-inline: 0.625rem !important;
+  }
+  .jj-note-statusbar { height: 1.5rem !important; }
+  .jj-new-nb-scroll { padding-block: 0.75rem !important; padding-inline: 1rem !important; }
+  .jj-new-nb-icon { display: none !important; }
+  .jj-new-nb-title { font-size: 1.25rem !important; line-height: 1.5rem !important; }
+}
+@media (orientation: landscape) and (min-width: 640px) and (max-height: 540px) {
+  .jj-new-nb-layout {
+    max-width: 56rem;
+    grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr);
+    gap: 1rem;
+  }
+  .jj-new-nb-scroll { padding-block: 6px !important; }
+  .jj-new-nb-column > :not(:last-child) { margin-block-end: 8px; }
+  .jj-new-nb-column section { padding: 6px 10px; }
+  .jj-new-nb-column section p { line-height: 1rem; }
+  .jj-new-nb-column form.composer-float-shadow { padding-block: 6px; }
+  .jj-new-nb-column .jj-composer-actions { margin-top: 0; }
+  .jj-start-options > button { padding-inline: 4px; font-size: 0.75rem; }
+  .jj-start-options > button:focus-visible { outline-offset: -4px; }
+}
+@media (min-width: 768px) and (max-height: 540px) {
+  .jj-sidebar { --jj-sidebar-w: 224px; }
+  .jj-chat-drawer { --jj-drawer-w: min(336px, 46vw); }
+  .jj-slide-strip {
+    width: 7.25rem !important;
+    padding: 0.375rem !important;
+    gap: 0.375rem !important;
+  }
+  .jj-mb3d-layout {
+    flex-direction: row !important;
+    gap: 0.5rem !important;
+    padding: 0.5rem !important;
+  }
+  .jj-mb3d-sidebar[data-collapsed='false'] {
+    height: auto !important;
+    width: min(260px, 34vw) !important;
+  }
+}
+@media (max-height: 460px) {
+  .jj-idle-whale { display: none !important; }
+  .jj-math-companion img { width: 2.25rem; height: 2.25rem; }
 }
 .react-flow__node-companionFocus {
   transition: transform var(--motion-jj-slow) var(--ease-jj-decel);
 }
-::view-transition-old(root),
-::view-transition-new(root) {
-  animation: none;
-  mix-blend-mode: normal;
-}
-.jj-timeline-link { transition: background-color var(--motion-jj-base) var(--ease-jj-out); }
-.jj-thinking-dot { animation: jjThinking 1.1s ease-in-out infinite; }
+.jj-thinking-dot { animation: jjThinking calc(var(--motion-jj-long) + var(--motion-jj-camera)) var(--ease-jj-standard) infinite; }
 .jj-thinking-dot:nth-child(2) { animation-delay: 120ms; }
 .jj-thinking-dot:nth-child(3) { animation-delay: 240ms; }
 .jj-slide-companion { transition: translate var(--motion-jj-slow) var(--ease-jj-decel); }
 .jj-math-companion { transition: translate var(--motion-jj-slow) var(--ease-jj-decel); }
-.jj-present-overlay[data-state='open'] { animation: jjFadeIn 200ms var(--ease-jj-out) both; }
-.jj-present-overlay[data-state='closed'] { animation: jjFadeOut 140ms var(--ease-jj-accel) both; pointer-events: none; }
-.jj-present-overlay[data-state='open'] > div:nth-of-type(2) { animation: jjZoomIn 200ms var(--ease-jj-out) both; }
+.jj-present-overlay[data-state='open'] { animation: jjFadeIn var(--motion-jj-base) var(--ease-jj-out) both; }
+.jj-present-overlay[data-state='closed'] { animation: jjFadeOut var(--motion-jj-fast) var(--ease-jj-accel) both; pointer-events: none; }
+.jj-present-overlay[data-state='open'] > div:nth-of-type(2) { animation: jjZoomIn var(--motion-jj-base) var(--ease-jj-out) both; }
 @keyframes jjZoomIn { from { opacity: 0; scale: 0.96; } }
 @keyframes jjNewCardIn {
-  0% { opacity: 1; scale: 0.94; box-shadow: 0 0 0 0 var(--md-sys-color-primary-container); }
-  65% { opacity: 1; box-shadow: 0 0 0 8px var(--md-sys-color-primary-container); }
-  100% { opacity: 1; scale: 1; box-shadow: 0 0 0 0 transparent; }
+  0% { opacity: 0; scale: 0.95; }
+  100% { opacity: 1; scale: 1; }
 }
-.jj-new-card { opacity: 1; animation: jjNewCardIn 520ms var(--ease-jj-out); }
-.jj-new-edge .react-flow__edge-path { animation: jjEdgeDraw 400ms var(--ease-jj-out) both; }
-@keyframes jjEdgeDraw { from { stroke-dasharray: 1200; stroke-dashoffset: 1200; } to { stroke-dasharray: 1200; stroke-dashoffset: 0; } }
+@keyframes jjNewCardRing {
+  0% { opacity: 0.55; scale: 1; }
+  100% { opacity: 0; scale: 1.045; }
+}
+.jj-new-card { position: relative; opacity: 1; animation: jjNewCardIn var(--motion-jj-enter) var(--ease-jj-decel) both; }
+.jj-new-card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  border: 2px solid var(--md-sys-color-primary);
+  pointer-events: none;
+  opacity: 0;
+  animation: jjNewCardRing var(--motion-jj-slow) var(--ease-jj-out) both;
+}
+.jj-new-edge .react-flow__edge-path { animation: jjEdgeDraw var(--motion-jj-medium) var(--ease-jj-decel) both; }
+@keyframes jjEdgeDraw { from { opacity: 0; } to { opacity: 1; } }
 @keyframes jjCorrectPop { 0%, 100% { scale: 1; } 45% { scale: 1.03; } }
 @keyframes jjConfettiFall {
   0% { opacity: 0; translate: 0 -24px; scale: 0.6; }
   18% { opacity: 1; }
   100% { opacity: 0; translate: 0 320px; scale: 1; rotate: 140deg; }
 }
-.animate-jj-correct-pop { animation: jjCorrectPop 360ms var(--ease-jj-out) both; }
+.animate-jj-correct-pop { animation: jjCorrectPop var(--motion-jj-emphasis) var(--ease-jj-out) both; }
 .jj-confetti-piece {
   position: absolute;
   top: 0;
@@ -855,7 +1480,7 @@ textarea,
   animation: jjConfettiFall 1.15s var(--ease-jj-standard) both;
 }
 .jj-arc-draw {
-  animation: jjArcDraw 700ms var(--ease-jj-decel) both;
+  animation: jjFadeIn var(--motion-jj-medium) var(--ease-jj-decel) both;
   /* Keep the real segment length after the draw animation. A 0-length round
      cap looks like a stray dot (the old bug); the SVG attribute alone cannot
      win over this CSS animation property. */
@@ -864,12 +1489,12 @@ textarea,
 .jj-arc-draw-pink { animation-delay: 150ms; }
 .jj-progress-fill {
   transform-origin: left center;
-  animation: jjBarFill 600ms var(--ease-jj-decel) both;
-  transition-duration: var(--motion-jj-slow);
+  animation: jjBarFill var(--motion-jj-medium) var(--ease-jj-decel) backwards;
+  transition: scale var(--motion-jj-slow) var(--ease-jj-decel);
 }
 .jj-settings-nav > span[data-testid='settings-nav-indicator'] {
   transition:
-    translate var(--motion-jj-base) var(--ease-jj-decel),
+    transform var(--motion-jj-base) var(--ease-jj-decel),
     opacity var(--motion-jj-fast) linear;
 }
 .jj-stream-cursor {
@@ -880,17 +1505,74 @@ textarea,
 }
 @keyframes jjCursorBlink { 50% { opacity: 0; } }
 @keyframes jjBarFill { from { scale: 0 1; } to { scale: 1 1; } }
-.jj-spotlight[data-state='open'] { animation: jjFadeIn 400ms var(--ease-jj-out) both; }
-.jj-spotlight[data-state='closed'] { animation: jjFadeOut 200ms var(--ease-jj-accel) both; }
-.jj-toast[data-state='open'] { animation: uiPopIn 200ms var(--ease-jj-out) both; }
-.jj-toast[data-state='closed'] { animation: uiPopOut 140ms var(--ease-jj-accel) both; }
-.jj-collapse-banner { display: grid; grid-template-rows: 0fr; opacity: 0; overflow: hidden; transition: opacity var(--motion-jj-fast) var(--ease-jj-effects-fast); }
-.jj-collapse-banner > * { min-height: 0; }
-.jj-collapse-banner[data-state='open'] { grid-template-rows: 1fr; opacity: 1; }
-.jj-collapse-banner[data-state='closed'] { grid-template-rows: 0fr; opacity: 0; }
+/* Secondary canvas tools open in a two-row palette on phones. */
+.jj-ink-tools > div {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  border-radius: inherit;
+  padding: 0.5rem;
+}
+.jj-ink-tools > div > button { min-width: 0; padding-inline: 0.125rem; }
+/* The portal is outside the safe-area frame. Leave the workspace tools
+   reachable while a retry waits. Older WebViews fall back to the header. */
+.jj-flow-tools, .jj-note-toolbar { anchor-name: --jj-tools; }
+.jj-toast-host {
+  --jj-header-bottom: calc(env(safe-area-inset-top, 0px) + 57px);
+  --jj-toast-gap: 0.625rem;
+  --jj-tools-limit: 25dvh;
+  top: calc(var(--jj-header-bottom) + var(--jj-toast-gap));
+  inset-inline: calc(max(env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px)) + 0.75rem);
+  max-width: 34rem;
+  margin-inline: auto;
+}
+@supports (top: anchor(bottom)) {
+  .jj-toast-host {
+    top: calc(max(
+      anchor(--jj-topbar bottom, var(--jj-header-bottom)),
+      min(anchor(--jj-tools bottom, 0px), var(--jj-tools-limit)),
+      anchor(--jj-board-header bottom, 0px),
+      anchor(--jj-board-view bottom, 0px)
+    ) + var(--jj-toast-gap));
+  }
+  .jj-reminder {
+    top: max(4rem, calc(anchor(--jj-board-header bottom, 0px) + 0.5rem),
+      calc(anchor(--jj-board-view bottom, 0px) + 0.5rem));
+  }
+}
+.jj-toast, .jj-retry { box-shadow: var(--jj-elevation-2); }
+.jj-retry ~ * .jj-toast { width: 100%; margin-top: 0.5rem; }
+@media (max-height: 540px) {
+  /* On short screens put the temporary text first. Keep the action in
+     its own fixed row below the toolbar even after the text expires. */
+  .jj-toast-host { --jj-tools-limit: 0px; --jj-toast-gap: 0.375rem; max-width: 28rem; }
+  .jj-toast-host:has(.jj-retry) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(3.25rem, auto) auto;
+    row-gap: 0.625rem;
+  }
+  body:has(.jj-board-header) .jj-toast-host:has(.jj-retry) {
+    display: flex;
+    max-width: min(28rem, 47vw);
+  }
+  .jj-reminder {
+    left: 50%;
+    right: auto;
+    translate: -50% 0;
+    display: flex;
+    width: min(30rem, 92vw);
+    gap: 0.5rem;
+    padding: 0.375rem;
+  }
+  .jj-reminder > div:first-child { min-width: 0; flex: 1; margin-bottom: 0; }
+  .jj-toast-host > [role] { grid-area: 1 / 1; align-self: end; }
+  .jj-retry { grid-area: 2 / 1; }
+  .jj-retry ~ * .jj-toast { margin-top: 0; }
+  .jj-toast { padding-block: 0.375rem; }
+  .jj-toast-message { -webkit-line-clamp: 2; }
+}
 
-/* Active session-file marker: the inset bar slides/fades via the shared
-   button transition instead of remounting (or shifting) the whole file row. */
+/* Active session-file marker does not shift the row. */
 .ui-file-row[aria-current='true'] {
   box-shadow: inset 3px 0 0 var(--md-sys-color-primary);
 }
@@ -901,10 +1583,6 @@ textarea,
   summary,
   [role='button']:not([aria-disabled='true']) {
     transition:
-      color var(--motion-jj-fast) var(--ease-jj-effects-fast),
-      background-color var(--motion-jj-fast) var(--ease-jj-effects-fast),
-      border-color var(--motion-jj-fast) var(--ease-jj-effects-fast),
-      box-shadow var(--motion-jj-fast) var(--ease-jj-effects-fast),
       opacity var(--motion-jj-fast) var(--ease-jj-effects-fast),
       transform var(--motion-jj-fast) var(--ease-jj-spatial-fast),
       translate var(--motion-jj-fast) var(--ease-jj-spatial-fast),
@@ -914,23 +1592,18 @@ textarea,
 
   /* Only compact controls opt into press-scale. Whole list rows/cards use the
      tonal state layer instead of shrinking 3% under the finger. */
+  :is(.jj-toolbar, .jj-flow-tools, .jj-composer-actions, .jj-topbar, .jj-narration-actions,
+      .jj-note-toolbar, .jj-note-header, .jj-ink-tools,
+      .jj-board-actions, .jj-board-overlay, .jj-start-options) button:enabled:active,
+  :is(.jj-btn-sm, .jj-btn-md, .jj-btn-lg):enabled:active,
   .jj-press-scale:not(:disabled):active,
   [role='button'].jj-press-scale:not([aria-disabled='true']):active {
     scale: 0.97;
     transition-duration: var(--motion-jj-instant);
   }
 
-  input,
-  textarea,
-  select {
-    transition:
-      border-color 160ms ease,
-      box-shadow 160ms ease,
-      background-color 160ms ease;
-  }
-
   [data-slot='dialog-content'] {
-    animation: uiPopIn 200ms var(--ease-jj-spatial-default) both;
+    animation: uiPopIn var(--motion-jj-base) var(--ease-jj-spatial-default) both;
   }
   [data-slot='menu-content'],
   [data-slot='popover-content'] {
@@ -938,8 +1611,43 @@ textarea,
       --radix-dropdown-menu-content-transform-origin,
       var(--radix-popover-content-transform-origin, center)
     );
-    animation: uiPopIn 160ms var(--ease-jj-spatial-fast) both;
+    animation: uiPopIn var(--motion-jj-fast) var(--ease-jj-spatial-fast) both;
   }
+}
+
+@media (hover: hover) {
+  :is(.jj-toolbar, .jj-flow-tools, .jj-narration-actions, .jj-board-actions,
+      .jj-note-toolbar, .jj-note-header) button:enabled:hover > svg:not(.animate-spin) {
+    transform: scale(1.06);
+  }
+}
+.jj-retry button:enabled:active > svg:not(.animate-spin) { transform: scale(0.94); }
+:is(.jj-toolbar, .jj-flow-tools, .jj-narration-actions, .jj-board-actions, .jj-retry,
+    .jj-note-toolbar, .jj-note-header) button > svg:not(.animate-spin) {
+  transition: transform var(--motion-jj-fast) var(--ease-jj-out);
+}
+:is(.jj-toolbar, .jj-flow-tools, .jj-composer-actions, .jj-topbar, .jj-narration-actions,
+    .jj-note-toolbar, .jj-note-header, .jj-ink-tools, .jj-board-actions, .jj-board-overlay,
+    .jj-start-options) button:enabled,
+:is(.jj-btn-sm, .jj-btn-md, .jj-btn-lg):enabled {
+  transition-property: scale, transform, opacity;
+  transition-duration: var(--motion-jj-fast);
+  transition-timing-function: var(--ease-jj-out);
+  &:active { transition-duration: var(--motion-jj-instant); }
+}
+.jj-switch-thumb {
+  transition: transform var(--motion-jj-base) var(--ease-jj-spatial-fast);
+  transform: translateX(0.125rem);
+}
+.jj-switch-thumb[data-state='checked'] { transform: translateX(1.125rem); }
+
+/* Limit Tailwind's generic transitions to opacity and CSS transforms.
+   Keep explicit panel/press rules more specific than these defaults. */
+:where(.transition-colors, .transition-shadow) { transition-property: none; }
+:where(.transition) {
+  transition-property: transform, translate, scale, rotate, opacity;
+  transition-duration: var(--motion-jj-fast);
+  transition-timing-function: var(--ease-jj-standard);
 }
 
 /* Keyboard focus is a functional accessibility indicator, not decoration.
@@ -957,19 +1665,20 @@ select:focus-visible {
   outline-offset: 2px;
 }
 
-[data-slot='dialog-content'][data-state='closed'],
-[data-slot='menu-content'][data-state='closed'],
-[data-slot='popover-content'][data-state='closed'] {
-  animation: uiPopOut 110ms var(--ease-jj-effects-fast) both;
+[data-slot='dialog-content']:not(.jj-dialog-content)[data-state='closed'],
+[data-slot='menu-content'][data-state='closed'] {
+  pointer-events: none !important;
+  animation: uiPopOut var(--motion-jj-short) var(--ease-jj-effects-fast) both;
 }
 
-/* M3 state layer (8% hover / 10% focus / 12% pressed) driven by currentColor.
+/* M3 state layer (8% hover / 12% focus / 12% pressed) driven by currentColor.
    Use on tonal rows/cards in place of per-theme black/white overlay hacks. */
 .jj-state-layer {
   position: relative;
   isolation: isolate;
 }
 .jj-state-layer::after {
+  z-index: -1;
   content: '';
   position: absolute;
   inset: 0;
@@ -979,16 +1688,11 @@ select:focus-visible {
   pointer-events: none;
   transition: opacity var(--motion-jj-fast) var(--ease-jj-effects-fast);
 }
-.jj-state-layer:hover::after { opacity: 0.08; }
-.jj-state-layer:focus-visible::after { opacity: 0.10; }
-.jj-state-layer:active::after { opacity: 0.12; }
-
-html[data-motion='full'] .jj-drawer-desktop,
-html[data-motion='full'] .jj-drawer-panel,
-html[data-motion='full'] .jj-presence,
-html[data-motion='full'] .ui-collapse-grid {
-  transition-duration: var(--motion-jj-base);
+@media (hover: hover) {
+  .jj-state-layer:enabled:hover::after { opacity: 0.08; }
 }
+.jj-state-layer:enabled:focus-visible::after,
+.jj-state-layer:enabled:active::after { opacity: 0.12; }
 
 html[data-jj-capturing] *,
 html[data-jj-capturing] *::before,
@@ -1001,19 +1705,22 @@ html[data-motion='off'] *,
 html[data-motion='off'] *::before,
 html[data-motion='off'] *::after {
   animation-duration: 0.001ms !important;
+  animation-delay: 0ms !important;
   animation-iteration-count: 1 !important;
   transition-duration: 0.001ms !important;
   scroll-behavior: auto !important;
 }
 
 /* Reduced (explicit, or system preference through "system") keeps quick
-   color/tonal feedback but removes decorative animation and spatial travel. */
+   opacity feedback only. Color changes must be atomic so SVG renderers
+   reading the host during a theme change never cache an old surface. */
 html[data-motion='reduced'] *,
 html[data-motion='reduced'] *::before,
 html[data-motion='reduced'] *::after {
   animation-duration: 0.001ms !important;
+  animation-delay: 0ms !important;
   animation-iteration-count: 1 !important;
-  transition-property: color, background-color, border-color, outline-color, box-shadow, opacity, fill, stroke !important;
+  transition-property: opacity !important;
   transition-duration: var(--motion-jj-fast) !important;
   transition-timing-function: var(--ease-jj-effects-fast) !important;
   scroll-behavior: auto !important;
@@ -1031,11 +1738,24 @@ html[data-motion='reduced'] *::after {
   html[data-motion='system'] *::before,
   html[data-motion='system'] *::after {
     animation-duration: 0.001ms !important;
+    animation-delay: 0ms !important;
     animation-iteration-count: 1 !important;
-    transition-property: color, background-color, border-color, outline-color, box-shadow, opacity, fill, stroke !important;
+    transition-property: opacity !important;
     transition-duration: var(--motion-jj-fast) !important;
     transition-timing-function: var(--ease-jj-effects-fast) !important;
     scroll-behavior: auto !important;
+  }
+}
+
+/* Structural transitions are immediate even when opacity feedback remains enabled. */
+html:is([data-motion='reduced'], [data-motion='off']) :is([data-panel], .jj-scrim, .jj-sheet-overlay, .jj-board-sheet, .jj-settings-dialog, .jj-settings-nav, .jj-settings-nav > span, [data-slot='popover-content']) {
+  animation: none !important;
+  transition: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  html:is(:not([data-motion]), [data-motion='system']) :is([data-panel], .jj-scrim, .jj-sheet-overlay, .jj-board-sheet, .jj-settings-dialog, .jj-settings-nav, .jj-settings-nav > span, [data-slot='popover-content']) {
+    animation: none !important;
+    transition: none !important;
   }
 }
 
@@ -1045,4 +1765,23 @@ html[data-motion='reduced'] *::after {
 html:not([data-jj-capturing]) .animate-spin {
   animation-duration: 1s !important;
   animation-iteration-count: infinite !important;
+}
+
+.jj-narration-actions button {
+  display: inline-grid;
+  place-items: center;
+  min-width: var(--jj-target);
+  min-height: var(--jj-target);
+}
+.jj-narration-actions button:disabled { cursor: default; }
+@media (max-width: 480px) {
+  .jj-narration-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.25rem 0.5rem;
+  }
+  .jj-narration-row > span { justify-self: start; }
+  .jj-narration-row > .jj-narration-actions { grid-area: 1 / 2; }
+  .jj-narration-row > .min-w-0 { grid-area: 2 / 1 / auto / -1; }
 }

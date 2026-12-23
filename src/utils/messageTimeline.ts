@@ -1,4 +1,4 @@
-import type { ChatDrawerItem, MessageTimelineEntry, SessionMessage } from '@/types/models';
+import type { ChatDrawerItem, MessageTimelineEntry, RuntimeEvent, SessionMessage } from '@/types/models';
 
 /**
  * Timeline helpers for assistant turns.
@@ -8,6 +8,14 @@ import type { ChatDrawerItem, MessageTimelineEntry, SessionMessage } from '@/typ
  * order in which reasoning, body text and tool calls arrived so the UI can
  * render them chronologically.
  */
+
+export function assistantEntries(message: Pick<SessionMessage, 'text' | 'reasoning' | 'timeline'>): MessageTimelineEntry[] {
+  if (message.timeline?.length) return message.timeline;
+  const entries: MessageTimelineEntry[] = [];
+  if (message.reasoning) entries.push({ kind: 'reasoning', text: message.reasoning });
+  if (message.text) entries.push({ kind: 'text', text: message.text });
+  return entries;
+}
 
 export function appendTimelineDelta(
   timeline: MessageTimelineEntry[] | undefined,
@@ -69,6 +77,31 @@ export function upsertTimelineToolFinish(
   return next;
 }
 
+/** Keep legacy standalone rows in sync with the ordered assistant timeline on replay. */
+export function applyToolEvent(
+  messages: readonly SessionMessage[],
+  assistantId: string,
+  event: Extract<RuntimeEvent, { type: 'tool-started' | 'tool-finished' }>,
+  prefix: 't-' | 'cm-t-' | 'sys-t-',
+): SessionMessage[] {
+  const next = messages.map(message => {
+    if (message.id !== assistantId || message.role !== 'assistant') return message;
+    const timeline = event.type === 'tool-started'
+      ? upsertTimelineToolStart(message.timeline, event.id, event.name)
+      : upsertTimelineToolFinish(message.timeline, event.outcome);
+    return { ...message, timeline };
+  });
+  if (event.type === 'tool-started') return next;
+  const { toolCallId, toolName, content, isError } = event.outcome;
+  const id = prefix + toolCallId;
+  const index = next.findIndex(row => row.role === 'tool' && row.id === id);
+  next[index < 0 ? next.length : index] = {
+    id, role: 'tool', toolName, text: content, isError,
+    createdAt: next[index]?.createdAt ?? new Date().toISOString(),
+  };
+  return next;
+}
+
 /**
  * Close tool entries that were still streaming/executing when a turn ended in an
  * error or abort, so the UI never shows a permanently pulsing “执行中…” row.
@@ -117,10 +150,13 @@ export function failAssistantMessage(
   const warningText = warning.startsWith('⚠️') ? warning : `⚠️ ${warning}`;
   return messages.map((message) => {
     if (message.id !== assistantId || message.role !== 'assistant') return message;
-    const timeline = finalizePendingTimelineTools(message.timeline, interruptedToolMessage) ?? [];
-    const alreadyWarned = message.text.includes(warningText);
+    const entries = assistantEntries(message);
+    const timeline = finalizePendingTimelineTools(entries, interruptedToolMessage) ?? entries;
+    const last = timeline.at(-1);
+    const alreadyWarned = last?.kind === 'text' && last.text === warningText;
     return {
       ...message,
+      isError: true,
       text: message.text.trim()
         ? alreadyWarned ? message.text : `${message.text}\n\n${warningText}`
         : warningText,
@@ -154,6 +190,7 @@ export function resetAssistantForRetry(
         ...message,
         text: '',
         reasoning: '',
+        isError: undefined,
         timeline: [],
         thinkingDurationSec: undefined,
         launchedStage: undefined,

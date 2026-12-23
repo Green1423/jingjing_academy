@@ -16,9 +16,9 @@ export function useEditorCanvasScale(stageHostRef: RefObject<HTMLDivElement | nu
     const el = stageHostRef.current;
     if (!el) return;
     const updateScale = () => {
-      const pad = 36;
-      const availW = Math.max(240, el.clientWidth - pad);
-      const availH = Math.max(160, el.clientHeight - pad);
+      const pad = el.clientHeight < 300 ? 12 : 36;
+      const availW = Math.max(1, el.clientWidth - pad);
+      const availH = Math.max(1, el.clientHeight - pad);
       const next = Math.min(availW / 1920, availH / 1080, 0.9);
       setScale(next);
       setHostSize({ w: el.clientWidth, h: el.clientHeight });
@@ -36,22 +36,35 @@ export function useEditorCanvasScale(stageHostRef: RefObject<HTMLDivElement | nu
  * Proportional scale for the fullscreen presentation overlay, recomputed on
  * window resize and when step-mode narration space is reserved at the bottom.
  */
-export function usePresentationCanvasScale(presenting: boolean, stepMode: boolean): number {
+export function usePresentationCanvasScale(
+  hostRef: RefObject<HTMLDivElement | null>,
+  mounted: boolean,
+  stepMode: boolean,
+): number {
   const [presentScale, setPresentScale] = useState(0.6);
 
   useEffect(() => {
-    if (!presenting) return;
+    const host = hostRef.current;
+    if (!mounted || !host) return;
+    const footer = stepMode ? document.querySelector('.jj-stage-footer') : null;
     const updatePresent = () => {
-      const w = window.innerWidth - 48;
-      // Reserve breathing room at bottom when teaching narration + StepControlBar are shown
-      const bottomReserve = stepMode ? 225 : 104;
-      const h = Math.max(240, window.innerHeight - bottomReserve);
-      setPresentScale(Math.max(0.2, Math.min(w / 1920, h / 1080)));
+      // The containing block may start below TopBar. Only reserve the part
+      // of the Step footer which actually overlaps the presentation area.
+      const box = host.getBoundingClientRect();
+      const overlap = footer ? Math.max(0, box.bottom - footer.getBoundingClientRect().top) : 0;
+      host.style.paddingBottom = Math.ceil(overlap) + 'px';
+      const height = Math.max(1, host.clientHeight - Math.ceil(overlap) - 2);
+      setPresentScale(Math.min(Math.max(1, host.clientWidth - 16) / 1920, height / 1080));
     };
     updatePresent();
-    window.addEventListener('resize', updatePresent);
-    return () => window.removeEventListener('resize', updatePresent);
-  }, [presenting, stepMode]);
+    const observer = new ResizeObserver(updatePresent);
+    observer.observe(host);
+    if (footer) observer.observe(footer);
+    return () => {
+      observer.disconnect();
+      host.style.removeProperty('padding-bottom');
+    };
+  }, [hostRef, mounted, stepMode]);
 
   return presentScale;
 }

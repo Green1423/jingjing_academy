@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { ArrowDown } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
@@ -21,7 +21,8 @@ import { useHubSourceImport } from './hub/useHubSourceImport';
 import { useStudyScheduleForm } from './hub/useStudyScheduleForm';
 import { FileDropOverlay } from '@/components/FileDropOverlay';
 import { useFileDropTarget } from '@/components/useFileDropTarget';
-import { copyTextToClipboard } from '@/utils/clipboard';
+import { useCopyFeedback } from '@/hooks/useCopyFeedback';
+import { onStageMenuAction } from '@/components/contextmenu/stageMenuBus';
 
 /**
  * Gemini-inspired Notebook Entry Hub:
@@ -31,7 +32,16 @@ import { copyTextToClipboard } from '@/utils/clipboard';
  *   lets AI launch only the needed single teaching stage during conversation).
  */
 export const NotebookHubView: React.FC = () => {
-  const { doc,
+  const {
+    docId,
+    docTitle,
+    docSessions,
+    docSources,
+    docSchedules,
+    docTopics,
+    docFocusLessons,
+    conciergeSessions,
+    activeConciergeSessionId,
     startNewSession,
     openCreateModal,
     openSession,
@@ -55,21 +65,56 @@ export const NotebookHubView: React.FC = () => {
     speakText,
     composerDraft,
     setComposerDraft,
-    exportNotebook, } = useAcademyStore(
-    useShallow((s) => ({ doc: s.doc, startNewSession: s.startNewSession, openCreateModal: s.openCreateModal, openSession: s.openSession, renameSession: s.renameSession, deleteSession: s.deleteSession, addNotebookSource: s.addNotebookSource, uploadStudyFiles: s.uploadStudyFiles, openMaterialViewer: s.openMaterialViewer, deleteNotebookSource: s.deleteNotebookSource, conciergeRunning: s.conciergeRunning, runningTurns: s.runningTurns, sendConciergePrompt: s.sendConciergePrompt, startNewConciergeSession: s.startNewConciergeSession, triggerSystemConciergeSync: s.triggerSystemConciergeSync, deleteNotebook: s.deleteNotebook, stopGeneration: s.stopGeneration, addStudySchedule: s.addStudySchedule, toggleStudySchedule: s.toggleStudySchedule, deleteStudySchedule: s.deleteStudySchedule, triggerStudyScheduleNow: s.triggerStudyScheduleNow, speakText: s.speakText, composerDraft: s.composerDraft, setComposerDraft: s.setComposerDraft, exportNotebook: s.exportNotebook })),
+    exportNotebook,
+  } = useAcademyStore(
+    useShallow((s) => ({
+      docId: s.doc.id,
+      docTitle: s.doc.title,
+      docSessions: s.doc.sessions,
+      docSources: s.doc.sources,
+      docSchedules: s.doc.schedules,
+      docTopics: s.doc.topics,
+      docFocusLessons: s.doc.focusLessons,
+      conciergeSessions: s.doc.conciergeSessions,
+      activeConciergeSessionId: s.doc.activeConciergeSessionId,
+      startNewSession: s.startNewSession,
+      openCreateModal: s.openCreateModal,
+      openSession: s.openSession,
+      renameSession: s.renameSession,
+      deleteSession: s.deleteSession,
+      addNotebookSource: s.addNotebookSource,
+      uploadStudyFiles: s.uploadStudyFiles,
+      openMaterialViewer: s.openMaterialViewer,
+      deleteNotebookSource: s.deleteNotebookSource,
+      conciergeRunning: s.conciergeRunning,
+      runningTurns: s.runningTurns,
+      sendConciergePrompt: s.sendConciergePrompt,
+      startNewConciergeSession: s.startNewConciergeSession,
+      triggerSystemConciergeSync: s.triggerSystemConciergeSync,
+      deleteNotebook: s.deleteNotebook,
+      stopGeneration: s.stopGeneration,
+      addStudySchedule: s.addStudySchedule,
+      toggleStudySchedule: s.toggleStudySchedule,
+      deleteStudySchedule: s.deleteStudySchedule,
+      triggerStudyScheduleNow: s.triggerStudyScheduleNow,
+      speakText: s.speakText,
+      composerDraft: s.composerDraft,
+      setComposerDraft: s.setComposerDraft,
+      exportNotebook: s.exportNotebook,
+    })),
   );
 
   const promptInput = composerDraft;
   const [renamingSessionId, setRenamingSessionId] = useState<string | null>(null);
   const [sessionTitleDraft, setSessionTitleDraft] = useState('');
-  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const { copiedId, handleCopy: handleCopyConciergeMessage } = useCopyFeedback(activeConciergeSessionId);
   const [confirmDeleteCurrent, setConfirmDeleteCurrent] = useState(false);
   const startOrOpenSession = async (title: string, prompt: string) => {
     const normalize = (value: string) => value.toLowerCase().replace(/\s+/g, '');
     const wanted = normalize(title);
     const existing =
       wanted.length >= 2
-        ? (doc.sessions ?? []).filter((session) => !isBranchSession(session)).find((session) => {
+        ? (docSessions ?? []).filter((session) => !isBranchSession(session)).find((session) => {
             const current = normalize(session.title);
             return (
               current.length >= 2 &&
@@ -85,13 +130,23 @@ export const NotebookHubView: React.FC = () => {
   };
 
   const hubImport = useHubSourceImport(addNotebookSource, uploadStudyFiles);
-  const scheduleForm = useStudyScheduleForm(doc.title, addStudySchedule);
+  const scheduleForm = useStudyScheduleForm(docTitle, addStudySchedule);
+
+  useEffect(() => {
+    return onStageMenuAction((action) => {
+      if (action.type === 'hub:trigger-upload') {
+        hubImport.triggerHubFileUpload();
+      } else if (action.type === 'hub:open-paste') {
+        hubImport.openPasteModal();
+      }
+    });
+  }, [hubImport]);
 
   const activeConcierge = useMemo(() => {
-    const list = doc.conciergeSessions ?? [];
-    if (!doc.activeConciergeSessionId) return null;
-    return list.find((c) => c.id === doc.activeConciergeSessionId) ?? null;
-  }, [doc.conciergeSessions, doc.activeConciergeSessionId]);
+    const list = conciergeSessions ?? [];
+    if (!activeConciergeSessionId) return null;
+    return list.find((c) => c.id === activeConciergeSessionId) ?? null;
+  }, [conciergeSessions, activeConciergeSessionId]);
 
   const {
     hubScrollRef,
@@ -118,10 +173,10 @@ export const NotebookHubView: React.FC = () => {
     autoFollowRef.current = true;
     scrollToDivider();
     void triggerSystemConciergeSync(
-      `【初始化笔记本首页】笔记本：《${doc.title}》。请调用 notebook_update_overview 为首页规划并写入结构清晰的「学习进度模块」与「重点课程」。`,
+      `【初始化笔记本首页】笔记本：《${docTitle}》。请调用 notebook_update_overview 为首页规划并写入结构清晰的「学习进度模块」与「重点课程」。`,
       {
         openInHub: true,
-        userDisplayText: `【初始化笔记本】为《${doc.title}》规划首页进度模块与重点课程`,
+        userDisplayText: `【初始化笔记本】为《${docTitle}》规划首页进度模块与重点课程`,
         toastOnDone: '系统学习管家已完成首页内容初始化 ✓',
       },
     );
@@ -130,14 +185,6 @@ export const NotebookHubView: React.FC = () => {
   const handleBackHome = () => {
     startNewConciergeSession();
     if (hubScrollRef.current) hubScrollRef.current.scrollTop = 0;
-  };
-
-  const handleCopyConciergeMessage = (messageId: string, text: string) => {
-    void copyTextToClipboard(text).then((ok) => {
-      if (!ok) return;
-      setCopiedId(messageId);
-      window.setTimeout(() => setCopiedId((c) => (c === messageId ? null : c)), 1500);
-    });
   };
 
   const handleStartRename = (session: StudySession) => {
@@ -152,13 +199,13 @@ export const NotebookHubView: React.FC = () => {
 
   const handleConfirmDelete = () => {
     setConfirmDeleteCurrent(false);
-    void deleteNotebook(doc.id);
+    void deleteNotebook(docId);
   };
 
   // Step follow-up forks are private alternatives, not entries in the lesson list.
-  const sessions = (doc.sessions ?? []).filter((session) => !isBranchSession(session));
-  const sources = doc.sources ?? [];
-  const schedules = doc.schedules ?? [];
+  const sessions = (docSessions ?? []).filter((session) => !isBranchSession(session));
+  const sources = docSources ?? [];
+  const schedules = docSchedules ?? [];
   const { dragActive, dropProps } = useFileDropTarget({
     disabled: hubImport.importing,
     onFiles: hubImport.handleHubFilesSelected,
@@ -168,6 +215,7 @@ export const NotebookHubView: React.FC = () => {
     <div
       className="w-full h-full flex flex-col overflow-hidden bg-[var(--md-sys-color-surface)] relative"
       data-testid="notebook-hub-view"
+      data-ctx-zone="hub"
       {...dropProps}
     >
       {/* Persistent native/WebView file uploader mounted directly on Hub (100% reliable on Windows & Android) */}
@@ -179,23 +227,23 @@ export const NotebookHubView: React.FC = () => {
         <div
           ref={hubScrollRef}
           onScroll={handleHubScroll}
-          className="h-full overflow-y-auto scroll-smooth"
+          className="h-full overflow-y-auto"
         >
-        <div className="max-w-6xl mx-auto px-4 pt-5 pb-8 md:px-8 md:pt-7 md:pb-10 space-y-6 animate-fade-in-up">
+        <div className="max-w-6xl mx-auto px-3 pt-3 pb-6 sm:px-4 sm:pt-5 md:px-8 md:pt-7 md:pb-10 space-y-4 md:space-y-6">
         {!activeConcierge && (
-        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_330px] gap-6 md:gap-8">
+        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_300px] xl:grid-cols-[minmax(0,1fr)_330px] gap-4 md:gap-6 lg:gap-8">
           {/* Main Column: Header + Progress Card + Focus Lessons */}
           <div className="min-w-0 space-y-6">
           {/* Notebook Header (matches screenshot) */}
           <HubHeader
-            title={doc.title}
+            title={docTitle}
             sourceCount={sources.length}
             importing={hubImport.importing}
             confirmDelete={confirmDeleteCurrent}
             onCreateNew={() => openCreateModal('menu')}
             onTriggerUpload={hubImport.triggerHubFileUpload}
             onOpenPaste={hubImport.openPasteModal}
-            onExport={() => void exportNotebook(doc.id)}
+            onExport={() => void exportNotebook(docId)}
             onRequestDelete={() => setConfirmDeleteCurrent(true)}
             onConfirmDelete={handleConfirmDelete}
             onCancelDelete={() => setConfirmDeleteCurrent(false)}
@@ -203,7 +251,7 @@ export const NotebookHubView: React.FC = () => {
 
           {/* "你的进度" Section */}
           <ProgressSection
-            topics={doc.topics}
+            topics={docTopics}
             conciergeRunning={conciergeRunning}
             onInitialize={handleInitializeHub}
             onStartTopic={(title) =>
@@ -216,13 +264,13 @@ export const NotebookHubView: React.FC = () => {
 
           {/* "重点课程" Section */}
           <FocusLessonsSection
-            lessons={doc.focusLessons}
+            lessons={docFocusLessons}
             onStartLesson={(lesson) => void startOrOpenSession(lesson.title, lesson.prompt)}
           />
 
           {/* "学习任务" Section right in the red-circled area (below Focus Lessons, above blue-line Divider!) */}
           <ScheduleSection
-            notebookTitle={doc.title}
+            notebookTitle={docTitle}
             schedules={schedules}
             form={scheduleForm}
             onTriggerNow={(id) => void triggerStudyScheduleNow(id)}
@@ -235,7 +283,7 @@ export const NotebookHubView: React.FC = () => {
         <aside className="space-y-5">
           {/* Sessions Card (No "+ 新会话" button — sessions are dispatched by 教务处学习管家 or started from topics/lessons!) */}
           <SessionsCard
-            notebookId={doc.id}
+            notebookId={docId}
             sessions={sessions}
             runningTurns={runningTurns}
             renamingSessionId={renamingSessionId}
@@ -267,6 +315,7 @@ export const NotebookHubView: React.FC = () => {
         {/* Dedicated Full-Page Study Concierge View (lifts Hub dashboard out completely; returns to Hub when scrolled to top & clicking Back to Home) */}
         {activeConcierge && (
           <ConciergeThread
+              key={activeConcierge.id}
             threadRef={dividerRef}
             concierge={activeConcierge}
             isAtTop={isAtTop}
@@ -300,12 +349,13 @@ export const NotebookHubView: React.FC = () => {
       <div className="shrink-0 px-3.5 md:px-8 pb-3 pt-1 z-20 bg-[var(--md-sys-color-surface)]">
         <div className="max-w-3xl mx-auto">
           <UnifiedComposer
+            key={JSON.stringify([docId, activeConciergeSessionId])}
             value={promptInput}
             onChange={setComposerDraft}
             onSubmit={handleHubPromptSubmit}
             isRunning={conciergeRunning}
             onStop={() => void stopGeneration()}
-            placeholder={`联系教务处学习管家：规划《${doc.title}》课程、安排抽查，或布置讲解 / 拍照与文件转笔记任务...`}
+            placeholder={`联系教务处学习管家：规划《${docTitle}》课程、安排抽查，或布置讲解 / 拍照与文件转笔记任务...`}
           />
         </div>
       </div>

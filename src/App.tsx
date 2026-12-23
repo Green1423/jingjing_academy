@@ -1,17 +1,21 @@
-import React, { Suspense, lazy, useEffect, useRef } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { AlarmClock, Play, X } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
+import { DeferredDialog, LoadingStatus, NotebookTransferStatus } from '@/components/LoadingStatus';
 import { Sidebar } from '@/components/Sidebar';
 import { TopBar } from '@/components/TopBar';
 import { TelemetryBar } from '@/components/TelemetryBar';
-import { SessionView } from '@/components/SessionView';
 import { AppContextMenu } from '@/components/AppContextMenu';
-import { RetryBanner } from '@/components/RetryBanner';
+import { NotificationHost } from '@/components/NotificationHost';
 import { ConfirmActionHost } from '@/components/ConfirmActionHost';
-import { usePresence } from '@/utils/motion';
 import { isMainlineWithBranches } from '@/utils/mainlineHall';
+import { useGlobalShortcuts } from '@/hooks/useGlobalShortcuts';
+import { getViewportProfile, useNarrowViewport } from '@/hooks/useViewportProfile';
 
+const SessionView = lazy(() =>
+  import('@/components/SessionView').then((m) => ({ default: m.SessionView })),
+);
 const MaterialViewerModal = lazy(() =>
   import('@/components/MaterialViewerModal').then((m) => ({ default: m.MaterialViewerModal })),
 );
@@ -42,12 +46,36 @@ const SocraticQuestionModal = lazy(() =>
 const OnboardingTour = lazy(() =>
   import('@/components/OnboardingTour').then((m) => ({ default: m.OnboardingTour })),
 );
+const KeyboardShortcutsModal = lazy(() =>
+  import('@/components/KeyboardShortcutsModal').then((m) => ({ default: m.KeyboardShortcutsModal })),
+);
+
+function WorkspaceDialogs({ shortcutsOpen, onShortcutsChange }: {
+  shortcutsOpen: boolean; onShortcutsChange: (open: boolean) => void;
+}) {
+  const { card, create, socratic, material, settings, book } = useAcademyStore(useShallow(s => ({
+    card: Boolean(s.editingCardId), create: s.createModalOpen, socratic: s.socraticModalOpen,
+    material: Boolean(s.viewingMaterialId), settings: s.settingsOpen, book: s.doc.id,
+  })));
+  return (
+    <>
+      <DeferredDialog active={card} label="正在加载卡片编辑器"><NoteEditorModal /></DeferredDialog>
+      <DeferredDialog key={book} active={create} retain label="正在加载新建窗口"><CreateResourceModal /></DeferredDialog>
+      <DeferredDialog active={socratic} retain label="正在加载问题"><SocraticQuestionModal /></DeferredDialog>
+      <DeferredDialog active={material} label="正在加载资料"><MaterialViewerModal /></DeferredDialog>
+      <DeferredDialog active={settings} retain label="正在加载设置"><SettingsView /></DeferredDialog>
+      <DeferredDialog active={shortcutsOpen} retain label="正在加载快捷键">
+        <KeyboardShortcutsModal open={shortcutsOpen} onOpenChange={onShortcutsChange} />
+      </DeferredDialog>
+      <Suspense fallback={null}><OnboardingTour /></Suspense>
+    </>
+  );
+}
 
 export const App: React.FC = () => {
   const { bootstrap,
     viewMode,
     stageActive,
-    toastMessage,
     dueSchedule,
     checkDueSchedules,
     triggerStudyScheduleNow,
@@ -68,7 +96,6 @@ export const App: React.FC = () => {
         bootstrap: s.bootstrap,
         viewMode: s.viewMode,
         stageActive: Boolean(session && session.activeStage !== 'none') && !hallVisible,
-        toastMessage: s.toastMessage,
         dueSchedule: s.dueSchedule,
         checkDueSchedules: s.checkDueSchedules,
         triggerStudyScheduleNow: s.triggerStudyScheduleNow,
@@ -76,14 +103,33 @@ export const App: React.FC = () => {
       };
     }),
   );
-  const toastPresence = usePresence(Boolean(toastMessage), 140);
-  const lastToastRef = useRef<string | null>(null);
-  if (toastMessage) lastToastRef.current = toastMessage;
-  const visibleToast = toastMessage ?? lastToastRef.current;
+  const sidebarOpen = useAcademyStore((s) => s.sidebarOpen);
+  const isNarrow = useNarrowViewport();
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const toggleShortcuts = useCallback(() => setShortcutsOpen((open) => !open), []);
+  useGlobalShortcuts(toggleShortcuts);
 
   useEffect(() => {
     void bootstrap();
   }, [bootstrap]);
+  useEffect(() => {
+    // Auto-collapse persistent sidebar when rotating/resizing into phone or 2.17:1 landscape phone.
+    let wasPhoneLike = getViewportProfile().isPhoneLike;
+    const onResize = () => {
+      const next = getViewportProfile().isPhoneLike;
+      if (next && !wasPhoneLike) {
+        const s = useAcademyStore.getState();
+        if (s.sidebarOpen) s.setSidebarOpen(false);
+      }
+      wasPhoneLike = next;
+    };
+    window.addEventListener('resize', onResize, { passive: true });
+    window.addEventListener('orientationchange', onResize, { passive: true });
+    return () => {
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('orientationchange', onResize);
+    };
+  }, []);
   useEffect(() => {
     // Warm the eight poses once so narration pose swaps never flash a blank frame.
     for (const pose of ['explaining', 'thinking', 'caution', 'celebrating', 'idle', 'writing', 'handover', 'curious']) {
@@ -105,11 +151,11 @@ export const App: React.FC = () => {
       <Sidebar />
 
       {/* Main Column */}
-      <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
+      <div inert={isNarrow && sidebarOpen} className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
         <TopBar />
 
         <div key={viewMode} className="flex-1 flex min-h-0 overflow-hidden relative ui-view-enter">
-          <Suspense fallback={null}>
+          <Suspense fallback={<LoadingStatus label="正在加载界面" />}>
             {viewMode === 'new-notebook' ? (
               <NewNotebookView />
             ) : viewMode === 'hub' ? (
@@ -124,30 +170,20 @@ export const App: React.FC = () => {
           </Suspense>
         </div>
 
-        {/* Flow-layout retry bar (never overlaps the composer) */}
-        <RetryBanner />
-
         {/* Bottom TelemetryBar only when a full-screen teaching stage is active (otherwise UnifiedComposer renders it directly beneath the input!) */}
         {stageActive && <TelemetryBar />}
       </div>
 
-      {/* Focused Modals & Context Menu (Heavy modals dynamically loaded via Suspense) */}
-      <Suspense fallback={null}>
-        <NoteEditorModal />
-        <CreateResourceModal />
-        <SocraticQuestionModal />
-        <MaterialViewerModal />
-        <SettingsView />
-        {/* First-launch whale-girl tour; loaded only after the app shell paints. */}
-        <OnboardingTour />
-      </Suspense>
+      <NotificationHost />
+      <WorkspaceDialogs shortcutsOpen={shortcutsOpen} onShortcutsChange={setShortcutsOpen} />
+      <NotebookTransferStatus />
       <AppContextMenu />
 
       {/* Due Study Schedule Reminder Toast Card */}
       {dueSchedule && (
-        <div className="no-print fixed top-16 right-4 z-[68] w-[min(340px,92vw)] p-4 rounded-2xl bg-[var(--md-sys-color-surface-container-high)]/95 border border-[var(--md-sys-color-tertiary)]/55 shadow-2xl space-y-2.5 animate-fade-in-up">
+        <div className="jj-reminder no-print fixed top-16 right-4 z-[68] w-[min(340px,92vw)] p-4 rounded-2xl bg-[var(--md-sys-color-surface-container-high)]/95 border border-[var(--md-sys-color-tertiary)]/55 shadow-2xl space-y-2.5 animate-fade-in-up">
           <div className="flex items-start justify-between gap-2">
-            <div className="flex items-center gap-2">
+            <div className="flex min-w-0 items-center gap-2">
               <span className="w-7 h-7 rounded-xl bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-tertiary)] flex items-center justify-center shrink-0">
                 <AlarmClock className="w-4 h-4" />
               </span>
@@ -161,7 +197,7 @@ export const App: React.FC = () => {
             <button
               type="button"
               onClick={dismissDueSchedule}
-              className="p-1 rounded-full hover:bg-white/10"
+              className="jj-btn-sm jj-btn-icon p-1 rounded-full hover:bg-[var(--md-sys-color-surface-container-highest)] transition-colors"
               title="15 分钟后再提醒"
               aria-label="15 分钟后再提醒"
             >
@@ -172,14 +208,14 @@ export const App: React.FC = () => {
             <button
               type="button"
               onClick={dismissDueSchedule}
-              className="px-3 py-1 rounded-full text-jj-11 bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-highest)]"
+              className="jj-btn-sm px-3 rounded-full text-jj-11 bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-highest)]"
             >
               稍后提醒
             </button>
             <button
               type="button"
               onClick={() => void triggerStudyScheduleNow(dueSchedule.id)}
-              className="inline-flex items-center gap-1 px-3.5 py-1 rounded-full text-jj-11 font-semibold bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)]"
+              className="jj-btn-sm inline-flex items-center gap-1 px-3.5 rounded-full text-jj-11 font-semibold bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)]"
             >
               <Play className="w-3 h-3" />
               <span>立即抽查</span>
@@ -187,20 +223,6 @@ export const App: React.FC = () => {
           </div>
         </div>
       )}
-
-      {/* Subtle M3 Snackbar Toast — 常驻的单一 live region，让读屏器能播报随后出现的 toast 文案 */}
-      <div
-        role="status"
-        aria-live="polite"
-        aria-atomic="true"
-        className="no-print pointer-events-none fixed top-16 left-1/2 -translate-x-1/2 max-w-[90vw] z-[70]"
-      >
-        {toastPresence.mounted && visibleToast && (
-          <div data-state={toastPresence.state} className="jj-toast px-4 py-2 rounded-full bg-[var(--md-sys-color-surface-container-highest)]/95 text-[var(--md-sys-color-on-surface)] text-xs shadow-2xl border border-[var(--md-sys-color-outline-variant)] text-center">
-            {visibleToast}
-          </div>
-        )}
-      </div>
 
       <ConfirmActionHost />
     </div>

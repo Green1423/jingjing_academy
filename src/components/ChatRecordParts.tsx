@@ -1,65 +1,144 @@
-import React from 'react';
-import { ChevronDown, ChevronRight, Wrench } from 'lucide-react';
-import { InlineMath } from '@/components/MathMarkdown';
+import { memo, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
+import { ChevronDown, ChevronRight, RotateCw, Wrench } from 'lucide-react';
+import { useAcademyStore } from '@/store/useAcademyStore';
+import { InlineMath, MathMarkdown } from '@/components/MathMarkdown';
+import type { SessionMessage } from '@/types/models';
+import { assistantEntries } from '@/utils/messageTimeline';
 
-/** Shared drawer visual primitives for official assistant timelines and speculative prefetch records. */
-
-export const ChatReasoningBlock: React.FC<{
-  text: string;
-  open: boolean;
-  onToggle: () => void;
-  active?: boolean;
-  label?: string;
-  durationSec?: number;
-}> = ({ text, open, onToggle, active = false, label, durationSec }) => (
-  <div className="rounded-xl bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] overflow-hidden">
-    <button
-      type="button"
-      onClick={onToggle}
-      className={`w-full px-3 py-1.5 flex items-center gap-1.5 text-jj-11-5 ${
-        active
-          ? 'text-[var(--md-sys-color-primary)] font-medium'
-          : 'text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)]'
-      }`}
+export function ChatEmptyState({ mode, step }: {
+  mode: 'hall' | 'picker' | 'branch' | 'chat';
+  step: number;
+}) {
+  const n = Math.max(1, step);
+  return (
+    <div
+      data-testid={mode === 'hall' ? 'mainline-hall-chat-empty' : undefined}
+      className="px-3 py-8 text-center text-jj-11-5 text-[var(--md-sys-color-on-surface-variant)] leading-relaxed"
     >
-      {open ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-      {active ? (
-        <>
-          <span className="w-1.5 h-1.5 rounded-full bg-[var(--md-sys-color-primary)] jj-live-pulse" />
-          <span>思考中... ({text.length} 字)</span>
-        </>
-      ) : (
-        <span>
-          {label ?? '已完成思考'} ({text.length} 字
-          {durationSec ? ` · ${durationSec}s` : ''})
-        </span>
-      )}
-    </button>
-    {open && (
-      <div className="px-3 pb-2.5 text-jj-12 leading-relaxed text-[var(--md-sys-color-on-surface-variant)] whitespace-pre-wrap border-t border-[var(--md-sys-color-outline-variant)] pt-2">
-        <InlineMath text={text} className="whitespace-pre-wrap" />
-      </div>
-    )}
-  </div>
-);
+      {mode === 'chat' && '在下方输入学习问题，开始对话。'}
+      {mode === 'hall' && <>这里是主线大厅。<br />在左侧继续与主线讨论课程安排，在右上打开学习文件，在右下进入各条支线。</>}
+      {mode === 'picker' && <>当前只看追问分支。<br />在下方输入问题会自动新建并进入一条 Step {n} 追问分支。退出 Step 后可看完整主线。</>}
+      {mode === 'branch' && <>这是 Step {n} 的一条追问分支。<br />可在这里继续追问或改动画布，主线与其它分支不会被修改。</>}
+    </div>
+  );
+}
 
-export const ChatToolRow: React.FC<{
+function ChatReasoningBlock({ text, active, durationSec }: {
+  text: string;
+  active: boolean;
+  durationSec?: number;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="rounded-xl bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] overflow-hidden">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen(value => !value)}
+        className={`w-full px-3 py-1.5 flex items-center gap-1.5 text-jj-11-5 ${
+          active
+            ? 'text-[var(--md-sys-color-primary)] font-medium'
+            : 'text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)]'
+        }`}
+      >
+        {open ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+        {active ? (
+          <>
+            <span className="w-1.5 h-1.5 rounded-full bg-[var(--md-sys-color-primary)] jj-live-pulse" />
+            <span>思考中... ({text.length} 字)</span>
+          </>
+        ) : (
+          <span>
+            已完成思考 ({text.length} 字
+            {durationSec ? ` · ${durationSec}s` : ''})
+          </span>
+        )}
+      </button>
+      {open && (
+        <div className="px-3 pb-2.5 text-jj-12 leading-relaxed text-[var(--md-sys-color-on-surface-variant)] whitespace-pre-wrap border-t border-[var(--md-sys-color-outline-variant)] pt-2">
+          <InlineMath text={text} className="whitespace-pre-wrap" />
+        </div>
+      )}
+    </div>
+  );
+}
+
+export const ChatToolRow = memo(function ChatToolRow({ toolName, text, isError, pending }: {
   toolName: string;
   text: string;
   isError?: boolean;
   pending?: boolean;
-}> = ({ toolName, text, isError, pending }) => (
-  <div
-    className={`px-3 py-1.5 rounded-xl text-jj-11-5 flex items-center gap-2 border ${
-      isError
-        ? 'bg-[var(--md-sys-color-error-container)] border-[var(--md-sys-color-error)]/30 text-[var(--md-sys-color-error)]'
-        : 'bg-[var(--md-sys-color-surface-container)] border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-on-surface-variant)]'
-    } ${pending ? 'jj-live-pulse' : ''}`}
-  >
-    <Wrench className="w-3.5 h-3.5 shrink-0 text-[var(--md-sys-color-primary)]" />
-    <span className="font-mono text-jj-11 text-[var(--md-sys-color-primary)]">{toolName}</span>
-    <span className="truncate flex-1">
-      <InlineMath text={pending && !text ? '执行中…' : text} />
-    </span>
-  </div>
-);
+}) {
+  return (
+    <div
+      className={`px-3 py-1.5 rounded-xl text-jj-11-5 flex items-center gap-2 border ${
+        isError
+          ? 'bg-[var(--md-sys-color-error-container)] border-[var(--md-sys-color-error)]/30 text-[var(--md-sys-color-error)]'
+          : 'bg-[var(--md-sys-color-surface-container)] border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-on-surface-variant)]'
+      } ${pending ? 'jj-live-pulse' : ''}`}
+    >
+      <Wrench className="w-3.5 h-3.5 shrink-0 text-[var(--md-sys-color-primary)]" />
+      <span className="max-w-[55%] truncate font-mono text-jj-11 text-[var(--md-sys-color-primary)]" title={toolName}>{toolName}</span>
+      <span className="truncate flex-1">
+        <InlineMath text={pending && !text ? '执行中…' : text} />
+      </span>
+    </div>
+  );
+});
+
+type Activity = 'idle' | 'streaming' | 'thinking' | 'planning';
+
+/** Stable historical message references skip all entry and Markdown work during a stream. */
+export const AssistantTimeline = memo(function AssistantTimeline({ message, activity, className }: {
+  message: SessionMessage;
+  activity: Activity;
+  className?: string;
+}) {
+  const entries = assistantEntries(message);
+  let lastReasoning = entries.length - 1;
+  while (lastReasoning >= 0 && entries[lastReasoning].kind !== 'reasoning') lastReasoning--;
+  if (!entries.length && activity === 'planning') {
+    return <span className="text-xs text-[var(--md-sys-color-primary)] jj-live-pulse">学习管家正在规划与调度中...</span>;
+  }
+  return entries.map((entry, index) => {
+    const last = index === entries.length - 1;
+    // Streams append in order. Finishing a tool updates its existing slot.
+    const key = entry.kind === 'tool' ? 'tool:' + entry.toolCallId : entry.kind + ':' + index;
+    if (entry.kind === 'reasoning') {
+      return (
+        <ChatReasoningBlock key={key} text={entry.text}
+          active={last && (activity === 'thinking' || activity === 'planning')}
+          durationSec={index === lastReasoning ? message.thinkingDurationSec : undefined} />
+      );
+    }
+    if (entry.kind === 'tool') return <ChatToolRow key={key} {...entry} />;
+    if (!entry.text) return null;
+    return (
+      <div key={key} className={className}>
+        <MathMarkdown content={entry.text} />
+        {last && activity === 'streaming' && <span className="jj-stream-cursor" aria-hidden="true">▍</span>}
+      </div>
+    );
+  });
+});
+
+export function MessageRetryButton({ promptId }: { promptId: number }) {
+  const { isRunning, retryBusy, retryBlocked, retryLastAction } = useAcademyStore(useShallow(s => ({
+    isRunning: s.isRunning,
+    retryBusy: s.retryBusy,
+    retryBlocked: s.conciergeRunning || s.isTtsSpeaking,
+    retryLastAction: s.retryLastAction,
+  })));
+  return (
+    <button
+      type="button"
+      disabled={isRunning || retryBusy || retryBlocked}
+      onClick={() => void retryLastAction(promptId)}
+      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-jj-11 font-medium bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] hover:opacity-90 disabled:opacity-45 disabled:cursor-not-allowed"
+    >
+      <RotateCw className={retryBusy ? 'w-3 h-3 animate-spin' : 'w-3 h-3'} />
+      <span>{retryBusy ? '重试中…' : '重试这条消息'}</span>
+    </button>
+  );
+}

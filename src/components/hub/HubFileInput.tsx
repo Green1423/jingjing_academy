@@ -1,3 +1,4 @@
+import { ATTACHMENT_ACCEPT } from '@/utils/attachmentPolicy';
 import type { HubSourceImport } from './useHubSourceImport';
 
 interface HubFileInputProps {
@@ -12,8 +13,8 @@ export function HubFileInput({ inputRef, onFilesSelected }: HubFileInputProps) {
       ref={inputRef}
       type="file"
       multiple
-      accept=".pdf,.md,.markdown,.txt,.docx,.pptx,.xlsx,.csv,.json,.yaml,.yml,.py,.ts,.tsx,.js,.rs,.c,.cpp,.java,.html,image/*"
-      className="sr-only"
+      accept={ATTACHMENT_ACCEPT}
+      hidden
       onChange={(e) => {
         void onFilesSelected(e.target.files);
         e.target.value = '';

@@ -34,6 +34,69 @@ export function reconcileAutoReadHandledKey(input: {
   return input.wasEnabled ? input.handledKey : '';
 }
 
+/**
+ * When a learner pauses auto-play mid-Step (cancelling speech) and later clicks
+ * the auto-play button to resume, the OFF->ON transition releases the handled
+ * claim for that cancelled Step so `planAutoNarration` can resume from the
+ * currently visible narration segment instead of stalling at `idle`.
+ */
+export function reconcileAutoPlayHandledKey(input: {
+  autoAdvanceEnabled: boolean;
+  wasAutoAdvanceEnabled: boolean;
+  shouldSpeak: boolean;
+  isSpeaking: boolean;
+  handledKey: string;
+  stepKey: string;
+  completionMatches: boolean;
+  completionOutcome: SpeechOutcome | null;
+}): string {
+  if (
+    !input.autoAdvanceEnabled ||
+    input.wasAutoAdvanceEnabled ||
+    !input.shouldSpeak ||
+    input.isSpeaking ||
+    input.handledKey !== input.stepKey
+  ) {
+    return input.handledKey;
+  }
+  if (!input.completionMatches || input.completionOutcome === 'cancelled') {
+    return '';
+  }
+  return input.handledKey;
+}
+
+/**
+ * Compute remaining reading-time duration and relative page boundaries starting
+ * from `startPageIndex`, so resuming voice-off auto-play continues from the
+ * current visible page instead of resetting to page 0.
+ */
+export function computeRemainingNarrationTimeline(
+  pageCosts: number[],
+  startPageIndex: number,
+  fullTotalMs?: number,
+): { startPage: number; remainingMs: number; pageBoundaries: number[] } {
+  const safeCosts = pageCosts.map((cost) => Math.max(1, Number.isFinite(cost) ? cost : 1));
+  if (safeCosts.length === 0) {
+    const fallbackMs = Math.max(0, fullTotalMs ?? 0);
+    return { startPage: 0, remainingMs: fallbackMs, pageBoundaries: [] };
+  }
+  const startPage = Math.min(Math.max(0, Math.floor(startPageIndex)), safeCosts.length - 1);
+  const fullCostSum = safeCosts.reduce((sum, cost) => sum + cost, 0) || 1;
+  const remainingCosts = safeCosts.slice(startPage);
+  const remainingCostSum = remainingCosts.reduce((sum, cost) => sum + cost, 0) || 1;
+  const remainingMs =
+    fullTotalMs !== undefined && Number.isFinite(fullTotalMs) && fullTotalMs > 0
+      ? Math.max(400, Math.round((fullTotalMs * remainingCostSum) / fullCostSum))
+      : remainingCostSum;
+  const pageBoundaries: number[] = [];
+  let cumulative = 0;
+  for (const cost of remainingCosts) {
+    cumulative += cost;
+    pageBoundaries.push((remainingMs * cumulative) / remainingCostSum);
+  }
+  return { startPage, remainingMs, pageBoundaries };
+}
+
 export function planAutoNarration(input: {
   eligible: boolean;
   shouldSpeak: boolean;

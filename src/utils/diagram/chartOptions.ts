@@ -2,9 +2,10 @@ import {
   CHART_TYPES,
   parseChartCalendarDate,
   type ChartSpec,
-} from '@/utils/chartTemplates';
+} from '../chartTemplates.ts';
 import {
-  assertSankeyAcyclic,
+  chartNodeNames,
+  sankeyLevels,
   calendarMonthRange,
   chartAxisStyle,
   chartTupleData,
@@ -12,7 +13,7 @@ import {
   movingAverage,
   normalizeChartLinks,
   numericSeriesData,
-} from './chartOptionHelpers';
+} from './chartOptionHelpers.ts';
 
 export function buildChartOption(
   spec: ChartSpec,
@@ -531,37 +532,23 @@ export function buildChartOption(
   if (type === 'graph') {
     assertVariant(['basic', 'circular', 'directed']);
     const links = normalizeChartLinks(spec.links, '关系图');
-    const nodeNames: string[] = [];
-    const seenNodes = new Set<string>();
-    const addNode = (raw: unknown) => {
-      const name = String(raw ?? '').trim();
-      if (name && !seenNodes.has(name)) {
-        seenNodes.add(name);
-        nodeNames.push(name);
-      }
-    };
-    labels.forEach(addNode);
-    for (const link of links) {
-      addNode(link.source);
-      addNode(link.target);
-    }
+    const nodeNames = chartNodeNames(labels, links);
     if (nodeNames.length === 0) {
       throw new Error('关系图至少需要一个节点：请在 labels 中提供节点名称，或提供 links 端点');
     }
     const first = shownSeries[0];
     const rawValues = numericSeriesData(first.data);
     const nodeValue = new Map<string, number>();
+    let maxNodeValue = 0;
     labels.forEach((raw, index) => {
       const name = raw.trim();
       if (!name || nodeValue.has(name)) return;
-      const value = rawValues[index];
-      nodeValue.set(name, typeof value === 'number' && value > 0 ? value : 0);
+      const value = Math.max(0, rawValues[index] ?? 0);
+      nodeValue.set(name, value);
+      maxNodeValue = Math.max(maxNodeValue, value);
     });
-    const maxNodeValue = Math.max(0, ...nodeNames.map((name) => nodeValue.get(name) ?? 0));
-    const positiveLinkValues = links
-      .map((link) => link.value)
-      .filter((value): value is number => typeof value === 'number' && value > 0);
-    const maxLinkValue = Math.max(0, ...positiveLinkValues);
+    let maxLinkValue = 0;
+    for (const link of links) maxLinkValue = Math.max(maxLinkValue, link.value ?? 0);
     const isCircular = variant === 'circular';
     const isDirected = variant === 'directed';
     return {
@@ -620,32 +607,9 @@ export function buildChartOption(
         throw new Error(`桑基图第 ${index + 1} 条链接的 value 必须为大于 0 的数值`);
       }
     });
-    assertSankeyAcyclic(links);
-    const nodeNames: string[] = [];
-    const seenNodes = new Set<string>();
-    const addNode = (raw: unknown) => {
-      const name = String(raw ?? '').trim();
-      if (name && !seenNodes.has(name)) {
-        seenNodes.add(name);
-        nodeNames.push(name);
-      }
-    };
-    labels.forEach(addNode);
-    for (const link of links) {
-      addNode(link.source);
-      addNode(link.target);
-    }
+    const nodeNames = chartNodeNames(labels, links);
+    const nodeLevel = sankeyLevels(nodeNames, links);
     const vertical = variant === 'vertical';
-    const nodeLevel = new Map<string, number>();
-    if (variant === 'levels') {
-      nodeNames.forEach((name) => nodeLevel.set(name, 0));
-      for (let pass = 0; pass < nodeNames.length; pass += 1) {
-        for (const link of links) {
-          const next = (nodeLevel.get(link.source) ?? 0) + 1;
-          if ((nodeLevel.get(link.target) ?? 0) < next) nodeLevel.set(link.target, next);
-        }
-      }
-    }
     return {
       ...common,
       series: [

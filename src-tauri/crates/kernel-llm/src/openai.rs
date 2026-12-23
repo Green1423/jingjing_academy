@@ -326,6 +326,7 @@ fn spawn_openai_stream(resp: reqwest::Response, cancel: CancellationToken) -> Ch
         let mut finished = false;
         loop {
             let next_item = tokio::select! {
+                _ = tx.closed() => return,
                 _ = cancel.cancelled() => {
                     let _ = tx.send(Err(LlmError::new(LlmFailureCode::Aborted, "Aborted"))).await;
                     break;
@@ -338,98 +339,71 @@ fn spawn_openai_stream(resp: reqwest::Response, cancel: CancellationToken) -> Ch
                     }
                 },
             };
+            // Terminate the last partial line on EOF and use the same parser.
+            let eof = next_item.is_none();
             match next_item {
                 Some(Ok(bytes)) => {
                     if raw_buf.len().saturating_add(bytes.len()) > 4 * 1024 * 1024 {
-                        let _ = tx.send(Err(LlmError::new(LlmFailureCode::Transport, "SSE 行缓冲超过 2 MiB 上限"))).await;
+                        let _ = tx.send(Err(LlmError::new(LlmFailureCode::Transport, "SSE 行缓冲超过 4 MiB 上限"))).await;
                         break;
                     }
                     raw_buf.extend_from_slice(&bytes);
-                    let mut consumed = 0usize;
-                    while let Some(rel) = raw_buf[consumed..].iter().position(|&b| b == b'\n') {
-                        let pos = consumed + rel;
-                        let mut line_bytes: Vec<u8> = raw_buf[consumed..=pos].to_vec();
-                        consumed = pos + 1;
-                        if line_bytes.ends_with(b"\n") {
-                            line_bytes.pop();
+                }
+                Some(Err(e)) => {
+                    let _ = tx.send(Err(LlmError::new(LlmFailureCode::Transport, e.to_string()))).await;
+                    break;
+                }
+                None => raw_buf.push(b'\n'),
+            }
+            let mut consumed = 0usize;
+            while let Some(rel) = raw_buf[consumed..].iter().position(|&b| b == b'\n') {
+                let pos = consumed + rel;
+                let line = String::from_utf8_lossy(&raw_buf[consumed..pos]);
+                consumed = pos + 1;
+                if let Some(rest) = line.trim().strip_prefix("data:") {
+                    let data = rest.trim();
+                    if data == "[DONE]" {
+                        if !finished {
+                            let _ = tx
+                                .send(Ok(StreamChunk::Finish {
+                                    reason: FinishReason::Stop,
+                                }))
+                                .await;
                         }
-                        if line_bytes.ends_with(b"\r") {
-                            line_bytes.pop();
-                        }
-                        let line = String::from_utf8_lossy(&line_bytes).trim().to_string();
-                        if let Some(rest) = line.strip_prefix("data:") {
-                            let data = rest.trim();
-                            if data == "[DONE]" {
-                                if !finished {
-                                    let _ = tx
-                                        .send(Ok(StreamChunk::Finish {
-                                            reason: FinishReason::Stop,
-                                        }))
-                                        .await;
+                        return;
+                    }
+                    match parse_openai_sse_data(data) {
+                        Ok(chunks) => {
+                            for c in chunks {
+                                if matches!(c, StreamChunk::Finish { .. }) {
                                     finished = true;
                                 }
-                                continue;
-                            }
-                            match parse_openai_sse_data(data) {
-                                Ok(chunks) => {
-                                    for c in chunks {
-                                        if matches!(c, StreamChunk::Finish { .. }) {
-                                            finished = true;
-                                        }
-                                        if tx.send(Ok(c)).await.is_err() {
-                                            return;
-                                        }
-                                    }
-                                }
-                                Err(e) => {
-                                    let _ = tx.send(Err(e)).await;
+                                if tx.send(Ok(c)).await.is_err() {
                                     return;
                                 }
                             }
                         }
-                    }
-                    raw_buf.drain(..consumed);
-                    if raw_buf.len() > 2 * 1024 * 1024 {
-                        let _ = tx.send(Err(LlmError::new(LlmFailureCode::Transport, "SSE 单行超过 2 MiB 上限"))).await;
-                        break;
-                    }
-                }
-                Some(Err(e)) => {
-                    let _ = tx
-                        .send(Err(LlmError::new(LlmFailureCode::Transport, e.to_string())))
-                        .await;
-                    break;
-                }
-                None => {
-                    if !raw_buf.is_empty() {
-                        let line = String::from_utf8_lossy(&raw_buf).trim().to_string();
-                        if let Some(rest) = line.strip_prefix("data:") {
-                            let data = rest.trim();
-                            if data != "[DONE]" {
-                                if let Ok(chunks) = parse_openai_sse_data(data) {
-                                    for c in chunks {
-                                        if matches!(c, StreamChunk::Finish { .. }) {
-                                            finished = true;
-                                        }
-                                        if tx.send(Ok(c)).await.is_err() {
-                                            return;
-                                        }
-                                    }
-                                }
-                            }
+                        Err(e) => {
+                            let _ = tx.send(Err(e)).await;
+                            return;
                         }
                     }
-                    if !finished {
-                        let _ = tx
-                            .send(Err(LlmError::new(
-                                LlmFailureCode::Transport,
-                                "OpenAI-compatible SSE 在收到 finish_reason/[DONE] 前提前结束；输出可能被截断",
-                            )))
-                            .await;
-                    }
-                    break;
                 }
             }
+            raw_buf.drain(..consumed);
+            if raw_buf.len() > 2 * 1024 * 1024 {
+                let _ = tx.send(Err(LlmError::new(LlmFailureCode::Transport, "SSE 单行超过 2 MiB 上限"))).await;
+                break;
+            }
+            if eof && !finished {
+                let _ = tx
+                    .send(Err(LlmError::new(
+                        LlmFailureCode::Transport,
+                        "OpenAI-compatible SSE 在收到 finish_reason/[DONE] 前提前结束；输出可能被截断",
+                    )))
+                    .await;
+            }
+            if eof { break; }
         }
     });
 
@@ -490,5 +464,59 @@ mod tests {
         assert_eq!(classify_openai_http_failure(429, "rate limit"), LlmFailureCode::RateLimit);
         assert_eq!(classify_openai_http_failure(503, "overloaded"), LlmFailureCode::Server);
         assert_eq!(classify_openai_http_failure(401, "bad key"), LlmFailureCode::Auth);
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod timing_tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::time::Duration;
+
+    // Real HTTP on loopback. Split a UTF-8 scalar across writes, optionally
+    // keep the socket open after the last SSE event until the reader drops.
+    pub(crate) async fn response(tail: &'static str, linger: bool) -> reqwest::Response {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = server.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let (mut conn, _) = server.accept().unwrap();
+            conn.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let mut buf = [0; 1024];
+            assert!(conn.read(&mut buf).unwrap() > 0);
+            conn.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n").unwrap();
+            let split = tail.find('鲸').map_or(1, |i| i + 1);
+            conn.write_all(&tail.as_bytes()[..split]).unwrap();
+            std::thread::sleep(Duration::from_millis(12));
+            conn.write_all(&tail.as_bytes()[split..]).unwrap();
+            if linger { let _ = conn.read(&mut buf); }
+        });
+        reqwest::Client::builder().no_proxy().build().unwrap()
+            .get(format!("http://{addr}/")).send().await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn done_at_eof_and_on_open_connection_finishes_once() {
+        for (tail, linger) in [
+            ("data: {\"choices\":[{\"delta\":{\"content\":\"鲸\"}}]}\r\n\r\ndata: [DONE]", false),
+            ("data: {\"choices\":[{\"delta\":{\"content\":\"鲸\"}}]}\n\ndata: [DONE]\n\n", true),
+        ] {
+            let stream = spawn_openai_stream(response(tail, linger).await, CancellationToken::new());
+            let items = tokio::time::timeout(Duration::from_secs(1), stream.collect::<Vec<_>>()).await.unwrap();
+            assert!(matches!(items.as_slice(), [Ok(StreamChunk::TextDelta { delta, .. }), Ok(StreamChunk::Finish { .. })] if delta == "鲸"), "{items:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn truncation_cancellation_and_usage_after_finish() {
+        let resp = response("data: {\"choices\":[{\"finish_reason\":\"stop\"}]}\n\ndata: {\"usage\":{\"completion_tokens\":3}}\n\ndata: [DONE]\n", false).await;
+        let chunks = spawn_openai_stream(resp, CancellationToken::new()).collect::<Vec<_>>().await;
+        assert!(matches!(chunks.as_slice(), [Ok(StreamChunk::Finish { .. }), Ok(StreamChunk::Usage { .. })]));
+        let mut stream = spawn_openai_stream(response(": ping\n\n", false).await, CancellationToken::new());
+        assert!(matches!(stream.next().await.unwrap().unwrap_err().code, LlmFailureCode::Transport));
+        let cancel = CancellationToken::new();
+        let mut stream = spawn_openai_stream(response(": ping\n\n", true).await, cancel.clone());
+        cancel.cancel();
+        let err = tokio::time::timeout(Duration::from_secs(1), stream.next()).await.unwrap().unwrap().unwrap_err();
+        assert!(matches!(err.code, LlmFailureCode::Aborted));
     }
 }

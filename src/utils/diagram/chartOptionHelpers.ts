@@ -1,4 +1,4 @@
-import { parseChartCalendarDate } from '@/utils/chartTemplates';
+import { parseChartCalendarDate } from '../chartTemplates.ts';
 
 export function chartAxisStyle(textColor: string, borderColor: string) {
   return {
@@ -63,30 +63,46 @@ export function normalizeChartLinks(raw: unknown, chartName: string): Normalized
   });
 }
 
-export function assertSankeyAcyclic(links: NormalizedChartLink[]): void {
-  const adjacency = new Map<string, string[]>();
-  for (const link of links) {
-    const next = adjacency.get(link.source);
-    if (next) next.push(link.target);
-    else adjacency.set(link.source, [link.target]);
+/** Preserve label order (including isolated nodes), then append missing endpoints. */
+export function chartNodeNames(labels: readonly string[], links: readonly NormalizedChartLink[]): string[] {
+  const names = new Set<string>();
+  for (const raw of labels) {
+    const name = raw.trim();
+    if (name) names.add(name);
   }
-  const state = new Map<string, 1 | 2>();
-  const hasCycle = (node: string): boolean => {
-    const current = state.get(node);
-    if (current === 1) return true;
-    if (current === 2) return false;
-    state.set(node, 1);
-    for (const next of adjacency.get(node) ?? []) {
-      if (hasCycle(next)) return true;
-    }
-    state.set(node, 2);
-    return false;
-  };
-  for (const node of adjacency.keys()) {
-    if (hasCycle(node)) {
-      throw new Error('桑基图的 links 不能包含循环（需为有向无环图）');
+  for (const { source, target } of links) {
+    names.add(source);
+    names.add(target);
+  }
+  return [...names];
+}
+
+/** Kahn's algorithm validates the DAG and assigns longest-path depths in one pass. */
+export function sankeyLevels(names: readonly string[], links: readonly NormalizedChartLink[]) {
+  const outgoing = new Map<string, string[]>();
+  const indegree = new Map<string, number>();
+  const levels = new Map<string, number>();
+  for (const { source, target } of links) {
+    const next = outgoing.get(source);
+    if (next) next.push(target);
+    else outgoing.set(source, [target]);
+    indegree.set(target, (indegree.get(target) ?? 0) + 1);
+  }
+  const queue = names.filter(name => !indegree.has(name));
+  for (let i = 0; i < queue.length; i++) {
+    const source = queue[i];
+    const depth = levels.get(source) ?? 0;
+    for (const target of outgoing.get(source) ?? []) {
+      levels.set(target, Math.max(levels.get(target) ?? 0, depth + 1));
+      const remaining = indegree.get(target)! - 1;
+      indegree.set(target, remaining);
+      if (remaining === 0) queue.push(target);
     }
   }
+  if (queue.length !== names.length) {
+    throw new Error('桑基图的 links 不能包含循环（需为有向无环图）');
+  }
+  return levels;
 }
 
 export function formatCalendarIso(date: Date): string {

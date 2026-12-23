@@ -22,6 +22,7 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
   | 'applyStepCandidate'
   | 'setAutoAdvanceCountdownSec'
   | 'setAutoAdvanceNarrationPage'
+  | 'setNarrationResumeAnchor'
   | 'setAutoCompleteSteps'
   | 'enterStepMode'
   | 'exitStepMode'
@@ -37,53 +38,36 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
       const sameScope = (entry: { notebookId: string; sessionId: string | null } | null) =>
         Boolean(entry && entry.notebookId === update.notebookId && entry.sessionId === update.sessionId);
       const isCurrentView =
+        s.viewMode === 'session' && s.stepMode && s.config.prefetchNextStep &&
+        s.activeStepIndex === s.doc.steps.length && update.turnKey === sessionTurnKey(s.doc.id, s.activeSessionId) &&
         update.notebookId === s.doc.id && update.sessionId === s.activeSessionId;
+      if ((update.state === 'queued' || update.state === 'ready') &&
+          (!isCurrentView || update.baseCanvasRev !== s.doc.revision ||
+           update.nextStepNumber !== s.doc.steps.length + 1)) return s;
+      if ((sameScope(current) && current && update.jobId < current.jobId) ||
+          (sameScope(pending) && pending && update.jobId < pending.jobId)) return s;
       if (update.state === 'queued') {
-        if (!isCurrentView) return {};
-        if (
-          (sameScope(current) && current && update.jobId < current.jobId) ||
-          (sameScope(pending) && pending && update.jobId < pending.jobId)
-        ) {
-          return {};
-        }
-        // A queued replacement owns the one placeholder; any previous ready
-        // candidate is stale and must no longer look clickable.
+        if (current?.jobId === update.jobId || pending?.jobId === update.jobId) return s;
         return { stepCandidate: null, pendingStepPrefetch: update };
       }
-      if (
-        (sameScope(current) && current && update.jobId < current.jobId) ||
-        (sameScope(pending) && pending && update.jobId < pending.jobId)
-      ) {
-        return {};
-      }
-      if (!isCurrentView) {
-        // Terminal events may still retire our own stale candidate after switching
-        // away from the session that started it.
-        if (update.state === 'discarded' || update.state === 'consumed') {
-          return {
-            stepCandidate: current && sameScope(current) && current.jobId === update.jobId ? null : current,
-            pendingStepPrefetch: pending && pending.jobId === update.jobId ? null : pending,
-          };
-        }
-        return {};
-      }
-      if (update.state === 'discarded' || update.state === 'consumed') {
-        // Never let a late terminal event for an older job clear a newer preview.
-        const clearCandidate = !current || current.jobId <= update.jobId;
+      if (update.state === 'discarded' || update.state === 'consumed' || update.state === 'failed') {
+        const clearCandidate = sameScope(current) && current?.jobId === update.jobId;
+        const clearPending = sameScope(pending) && pending?.jobId === update.jobId;
+        if (!clearCandidate && !clearPending) return s;
         return {
           stepCandidate: clearCandidate ? null : current,
-          pendingStepPrefetch: pending?.jobId === update.jobId ? null : pending,
+          pendingStepPrefetch: clearPending ? null : pending,
         };
       }
       // Only a fully committed next Step becomes visible, and only as metadata.
-      if (update.state !== 'ready') return {};
+      if (update.state !== 'ready' || current?.jobId === update.jobId) return s;
       return {
         stepCandidate: { ...update, receivedAt: Date.now() },
-        pendingStepPrefetch: pending?.jobId === update.jobId ? null : pending,
+        pendingStepPrefetch: null,
       };
     });
   },
-  setAutoAdvanceStep: (enabled) => {
+  setAutoAdvanceStep: (enabled, options) => {
     const current = get();
     if (enabled && mainlineHasThreeTierBranches(current.doc, current.activeSessionId)) {
       current.showToast(MAINLINE_THREE_TIER_LOCK_MESSAGE);
@@ -102,21 +86,47 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
     } catch {
       // ignore storage failure
     }
+    if (!enabled && options?.pauseSpeech && current.isTtsSpeaking) {
+      // Stop speech cleanly while retaining narrationResumeAnchor at the current segment.
+      current.stopSpeaking();
+    }
     set({
       autoAdvanceStep: enabled,
       ...(enabled ? {} : { autoAdvanceCountdownSec: null, autoAdvanceNarrationPage: null }),
     });
+    const resumeAnchor = get().narrationResumeAnchor;
+    const resumeSegment = enabled && resumeAnchor && resumeAnchor.pageIndex > 0
+      ? resumeAnchor.pageIndex + 1
+      : null;
     get().showToast(
       enabled
-        ? '已开启 Step 自动推进（按语音播完或文本阅读时长自动下一步）'
-        : '已关闭 Step 自动推进',
+        ? resumeSegment !== null
+          ? `已从第 ${resumeSegment} 段恢复自动播放`
+          : '已开启 Step 自动推进（按语音播完或文本阅读时长自动下一步）'
+        : options?.pauseSpeech
+          ? '已暂停自动播放，下次将从当前位置继续'
+          : '已关闭 Step 自动推进',
     );
   },
 
-  setAutoAdvanceCountdownSec: (autoAdvanceCountdownSec) => set({ autoAdvanceCountdownSec }),
+  setAutoAdvanceCountdownSec: (autoAdvanceCountdownSec) => {
+    if (get().autoAdvanceCountdownSec === autoAdvanceCountdownSec) return;
+    set({ autoAdvanceCountdownSec });
+  },
   setAutoAdvanceNarrationPage: (autoAdvanceNarrationPage) => {
     if (get().autoAdvanceNarrationPage === autoAdvanceNarrationPage) return;
     set({ autoAdvanceNarrationPage });
+  },
+  setNarrationResumeAnchor: (source, pageIndex) => {
+    const safePage = Math.max(0, Math.floor(pageIndex));
+    const cur = get().narrationResumeAnchor;
+    if (source === null) {
+      if (cur === null) return;
+      set({ narrationResumeAnchor: null });
+      return;
+    }
+    if (cur && cur.source === source && cur.pageIndex === safePage) return;
+    set({ narrationResumeAnchor: { source, pageIndex: safePage } });
   },
 
   /**
@@ -246,7 +256,8 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
       // document only if it is already the latest one. Otherwise the later
       // nodes/cards (and the full graph they form) stay swallowed forever.
       let doc = s.doc;
-      if (latestStep && s.activeStepIndex < latestStep.stepIndex) {
+      const lockedMainline = mainlineHasThreeTierBranches(s.doc, s.activeSessionId);
+      if (!lockedMainline && latestStep && s.activeStepIndex < latestStep.stepIndex) {
         const restoredBoard = latestStep.mathBoard
           ? normalizeMathBoard(latestStep.mathBoard, s.doc.title)
           : undefined;
@@ -301,11 +312,18 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
     });
     // Restoring the latest snapshot above is a document mutation too: keep it
     // durable in case the user closes the app before making another edit.
-    void api.saveDocument(get().doc);
+    if (!mainlineHasThreeTierBranches(get().doc, get().activeSessionId)) {
+      void api.saveDocument(get().doc);
+    }
   },
 
   jumpToStep: (stepIndex) => {
-    const snap = get().doc.steps.find((s) => s.stepIndex === stepIndex);
+    const current = get();
+    if (mainlineHasThreeTierBranches(current.doc, current.activeSessionId)) {
+      current.showToast(MAINLINE_THREE_TIER_LOCK_MESSAGE);
+      return;
+    }
+    const snap = current.doc.steps.find((s) => s.stepIndex === stepIndex);
     if (!snap) return;
     const focusBeats = narrationBeatsFromFocus(snap.focus, {
       targetCardId: snap.focus.targetCardId ?? null,
@@ -388,6 +406,7 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
     set({
       ...patch,
       stepCandidate: null,
+      pendingStepPrefetch: null,
       autoCompleteSteps: false,
       autoAdvanceCountdownSec: null,
       lessonNarrationPending: false,
@@ -430,6 +449,7 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
     set({
       ...patch,
       stepCandidate: null,
+      pendingStepPrefetch: null,
       autoCompleteSteps: false,
       autoAdvanceCountdownSec: null,
       lessonNarrationPending: false,
@@ -449,6 +469,9 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
           : null;
     // 手动暂停必须立刻取消「一键完成全图」，避免回合结束后控制器再次自动触发下一步。
     const stopsCurrentAuto = !explicitTurnKey || explicitTurnKey === foregroundTurnKeyOf(state);
+    if (stopsCurrentAuto && state.autoAdvanceStep && state.viewMode === 'session') {
+      set({ autoAdvanceStep: false, autoAdvanceCountdownSec: null, autoAdvanceNarrationPage: null });
+    }
     if (wasAutoCompleting && stopsCurrentAuto) {
       set({ autoCompleteSteps: false, autoAdvanceCountdownSec: null });
     }
@@ -459,8 +482,10 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
         : state.viewMode === 'hub'
           ? conciergeTurnKey(state.doc.id, state.doc.activeConciergeSessionId)
           : null);
+    const targetMessage = targetKey ? state.streamingMsgByTurn[targetKey] : null;
     await api.cancelAgentTurn(targetKey);
     set((s) => {
+      if (targetKey && s.streamingMsgByTurn[targetKey] !== targetMessage) return s;
       const nextRunning = { ...s.runningTurns };
       const nextThinking = { ...s.thinkingTurns };
       const nextStreaming = { ...s.streamingMsgByTurn };

@@ -163,12 +163,16 @@ function renderInlineUncached(line: string): string {
   // 1. Protect escaped dollars (\$ -> literal $)
   let working = line.replace(/\\\$/g, () => pushToken('$'));
 
-  // 2. Protect inline code (`...`) before math extraction so `$VAR` in code stays literal
-  working = working.replace(/`([^`\n]+)`/g, (_m, code) =>
-    pushToken(
-      `<code class="px-1.5 py-0.5 rounded bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] font-mono text-[0.86em]">${escapeHtml(code)}</code>`,
-    ),
-  );
+  // 2. Protect inline code (`...`, ``...``, etc.) before math extraction so `$VAR` in code stays literal
+  working = working.replace(/(`+)([^`\n][\s\S]*?|[^`\n]+?)\1/g, (whole, ticks: string, code: string) => {
+    if (ticks.length === 1 && code.includes('`')) return whole;
+    const trimmed = ticks.length > 1 && code.startsWith(' ') && code.endsWith(' ') && code.trim().length > 0
+      ? code.slice(1, -1)
+      : code;
+    return pushToken(
+      `<code class="px-1.5 py-0.5 rounded bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] font-mono text-[0.86em]">${escapeHtml(trimmed)}</code>`,
+    );
+  });
 
   // 3. Extract $$...$$, \[...\], \(...\), and $...$ math expressions into rendered KaTeX tokens
   //    so **bold**, *italic*, ~~strike~~ wrapping math render cleanly!
@@ -190,6 +194,16 @@ function renderInlineUncached(line: string): string {
       return pushToken(escapeHtml(part));
     },
   );
+
+  // 3b. Extract safe Markdown links ([label](https://...)) so URLs are not broken by emphasis rules.
+  working = working.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)<>]+|#[^\s)<>]*)\)/g, (_m, label: string, url: string) => {
+    const safeUrl = escapeHtml(url, true);
+    const isExternal = /^https?:\/\//i.test(url);
+    const attrs = isExternal ? ' target="_blank" rel="noopener noreferrer"' : '';
+    return pushToken(
+      `<a href="${safeUrl}"${attrs} class="text-[var(--md-sys-color-primary)] underline underline-offset-2 hover:opacity-80">${escapeHtml(label)}</a>`,
+    );
+  });
 
   // 4. Escape HTML on remaining text, apply inline Markdown formatting
   let safe = escapeHtml(working);
@@ -413,6 +427,14 @@ function renderMarkdownWithKatex(md: string): string {
       out.push(`<h2 class="text-base font-semibold mb-1.5 mt-1">${renderInline(line.slice(3))}</h2>`);
     } else if (line.startsWith('### ')) {
       out.push(`<h3 class="text-sm font-semibold mb-1 mt-1">${renderInline(line.slice(4))}</h3>`);
+    } else if (line.startsWith('#### ')) {
+      out.push(`<h4 class="text-jj-13 font-semibold mb-1 mt-1">${renderInline(line.slice(5))}</h4>`);
+    } else if (line.startsWith('##### ')) {
+      out.push(`<h5 class="text-jj-12-5 font-semibold mb-0.5 mt-1">${renderInline(line.slice(6))}</h5>`);
+    } else if (line.startsWith('###### ')) {
+      out.push(`<h6 class="text-jj-12 font-semibold opacity-90 mb-0.5 mt-1">${renderInline(line.slice(7))}</h6>`);
+    } else if (/^ {0,3}(?:([-*_])(?:[ \t]*\1){2,})[ \t]*$/.test(line)) {
+      out.push('<hr class="my-3 border-0 border-t border-[var(--md-sys-color-outline-variant)]" />');
     } else if (line.startsWith('> ')) {
       out.push(
         `<blockquote class="border-l-2 border-[var(--md-sys-color-primary)] pl-3 my-1.5 italic opacity-90 min-w-0 overflow-x-auto">${renderInline(line.slice(2))}</blockquote>`,

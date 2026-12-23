@@ -92,10 +92,11 @@ test('audit round 21: repeated wheel events wait for the animation frame instead
   const end = canvas.indexOf('if (wheelTimerRef.current !== null)', start);
   const handler = canvas.slice(start, end);
   assert.ok(start >= 0 && end > start);
-  assert.match(handler, /pendingZoomRef\.current = nextView\.zoom;/);
+  assert.match(handler, /pendingWheelViewRef\.current = \{ \.\.\.prevPending, zoom \};/);
+  assert.match(handler, /pendingWheelViewRef\.current = \{ \.\.\.prevPending, yaw: orbited\.yaw, pitch: orbited\.pitch \};/);
   assert.doesNotMatch(handler, /applyOverride\(nextView\)/);
   assert.match(handler, /if \(rafRef\.current === null\) \{\r?\n\s+rafRef\.current = requestAnimationFrame/);
-  assert.match(handler, /applyOverride\(\{ \.\.\.current, zoom \}\);/);
+  assert.match(handler, /applyOverride\(\{/);
 });
 
 test('audit round 20: playback blobs reuse the dedicated decoded byte view without an extra copy', () => {
@@ -111,23 +112,26 @@ test('audit round 19: sidebars and collapse regions do not animate layout proper
   assert.doesNotMatch(css, /transition:\s*\r?\n?\s*width\s/);
   assert.doesNotMatch(css, /border-(?:left|right)-width var\(--motion-jj-base\)/);
   assert.doesNotMatch(css, /filter 180ms/);
-  assert.match(css, /\.jj-collapse-banner[^{]*\{[^}]*transition: opacity var\(--motion-jj-fast\) var\(--ease-jj-effects-fast\);/);
+  assert.match(read('src/components/RetryBanner.tsx'), /data-panel="top"/);
+  assert.match(css, /\[data-panel\], \.jj-scrim \{\s*transition-property: transform, opacity;/);
+  assert.match(css, /\[data-panel\]\[data-state='closed'\][^{]*\{[^}]*pointer-events: none;[^}]*transition-duration: var\(--motion-jj-fast\);/);
   assert.doesNotMatch(css, /\.jj-math-sidebar\s*\{[^}]*transition:/);
 });
 
 test('audit round 18: 3D wheel paints transient picked view per frame but persists only when quiet', () => {
   const canvas = read('src/components/mathboard3d/MathBoard3DCanvas.tsx');
-  const raf = canvas.slice(canvas.indexOf('rafRef.current = requestAnimationFrame(() => {'), canvas.indexOf('if (wheelTimerRef.current !== null)'));
-  assert.match(raf, /applyOverride\(\{ \.\.\.current, zoom \}\);/);
+  const rafStart = canvas.indexOf('rafRef.current = requestAnimationFrame(() => {');
+  const raf = canvas.slice(rafStart, canvas.indexOf('if (wheelTimerRef.current !== null)', rafStart));
+  assert.match(raf, /applyOverride\(\{/);
   assert.doesNotMatch(raf, /commitScene\(/);
-  assert.match(canvas, /const zoom = pendingZoomRef\.current;\r?\n\s+pendingZoomRef\.current = null;\r?\n\s+if \(!gestureRef\.current && !pinchRef\.current && zoom !== null\) \{\r?\n\s+const current = overrideRef\.current \?\? sceneRef\.current\.view;\r?\n\s+const committed: MathBoard3DView = \{ \.\.\.current, zoom \};\r?\n\s+commitScene\(/);
+  assert.match(canvas, /const pending = pendingWheelViewRef\.current;\r?\n\s+pendingWheelViewRef\.current = null;\r?\n\s+if \(!gestureRef\.current && !pinchRef\.current && pending\) \{\r?\n\s+const viewNow = overrideRef\.current \?\? sceneRef\.current\.view;\r?\n\s+const committed: MathBoard3DView = \{[\s\S]*?\};\r?\n\s+commitScene\(/);
   assert.match(canvas, /\}, 260\);/);
 });
 
 test('audit round 17: next-step prefetch waits for quiet revision and releases cancelled reservation', () => {
   const controller = read('src/components/StepAutoController.tsx');
   assert.match(controller, /let fired = false;\r?\n\s+const timer = window\.setTimeout\(\(\) => \{\r?\n\s+fired = true;/);
-  assert.match(controller, /\}, 450\);\r?\n\s+return \(\) => \{\r?\n\s+window\.clearTimeout\(timer\);/);
+  assert.match(controller, /\}, retries \? 0 : 450\);\r?\n\s+return \(\) => \{\r?\n\s+window\.clearTimeout\(timer\);/);
   assert.match(controller, /if \(!fired && prefetchKeyRef\.current === key\) prefetchKeyRef\.current = '';/);
   assert.match(controller, /if \(prefetchKeyRef\.current === key\) prefetchKeyRef\.current = '';\r?\n\s+console\.warn\('\[prefetch\] failed to arm next step'/);
 });
@@ -180,7 +184,8 @@ test('audit round 13: closed math-image picker stops normalizing all boards and 
 test('audit round 12: instant microphone stop is rejected with a user-visible error instead of empty WAV', () => {
   const audio = read('src/utils/audio.ts');
   assert.match(audio, /MIN_RECORDING_SAMPLES = 1600/);
-  assert.match(audio, /if \(totalLen < MIN_RECORDING_SAMPLES\)/);
+  assert.match(audio, /const minSamples = Math\.max\(MIN_RECORDING_SAMPLES, Math\.round\(srcRate \* 0\.1\)\);/);
+  assert.match(audio, /if \(totalLen < minSamples\)/);
   assert.match(audio, /录音时间太短/);
   const composer = read('src/components/UnifiedComposer.tsx');
   assert.match(composer, /catch \(e\) \{\r?\n\s+showToast\(`语音识别未完成：\$\{String\(e\)\}`\);/);
@@ -193,7 +198,7 @@ test('audit round 10: background stop and concierge terminal cleanup are scoped 
   assert.match(step, /const isStoppingConcierge = !targetKey \|\| targetKey === foregroundKey &&/);
   const concierge = read('src/store/actions/conciergeActions.ts');
   assert.match(concierge, /target\.skills && target\.skills\.length > 0\) \{\r?\n\s+const previousSelectiveSkills/);
-  assert.match(concierge, /finally \{\r?\n\s+await get\(\)\.updateConfigPartial\(\{ selectiveSkills: previousSelectiveSkills \}\);/);
+  assert.match(concierge, /finally \{\r?\n[\s\S]{0,360}if \(stillTemporary\) \{\r?\n\s+await get\(\)\.updateConfigPartial\(\{ selectiveSkills: previousSelectiveSkills \}\);/);
   assert.doesNotMatch(concierge, /set\(\{ pendingApproval: null, pendingQuestion: null, socraticModalOpen: false \}\);/);
 });
 
@@ -215,9 +220,11 @@ test('audit beta2: √2.5 normalizes as one decimal radicand, not sqrt(2).5', ()
 
 test('audit round 8: failed turns preserve partial prose, clear gates, cancel rAF, and ask_user expires', () => {
   const send = read('src/store/actions/sendPromptAction.ts');
-  assert.match(send, /const cancelPendingDeltaFrame = \(flush: boolean\)/);
-  assert.match(send, /cancelPendingDeltaFrame\(true\);\r?\n\s+finalizeThinkingIfNeeded\(\)/);
-  assert.ok((send.match(/text: it\.text\?\.trim\(\)/g) ?? []).length >= 2);
+  assert.match(send, /const deltas = createConciergeDeltaBatcher\(/);
+  assert.match(send, /deltas\.flush\(\);\r?\n\s+finalizeThinkingIfNeeded\(\)/);
+  assert.match(send, /case 'error':\s*finishFailedTurn\(ev\.message\)/);
+  assert.match(send, /catch \(err\) \{\s*if \(ownsStream\(\)\) finishFailedTurn\(String\(err\)\)/);
+  assert.match(send, /const finishFailedTurn[\s\S]*?if \(turnFailed\) return;[\s\S]*?finalizeAssistantPendingTools\(msgs, assistantId\)[\s\S]*?failAssistantMessage\(msgs, assistantId, message\)[\s\S]*?pendingApproval: null,\s*pendingQuestion: null,[\s\S]*?clearPersistedTurnGates\(false\)/);
   assert.match(send, /nextSuggestions: viewing\r?\n\s+\? s\.lessonNextSuggestions\r?\n\s+: \(s\.doc\.sessions/);
   const acts = read('src/store/actions/documentActions.ts');
   assert.match(acts, /isTerminalApprovalError\(e\) && get\(\)\.pendingQuestion\?\.requestId === req\.requestId/);
@@ -252,13 +259,14 @@ test('audit beta2: SVG checks namespaced localName and scopes ids/url references
   assert.match(svg, /jj-svg-\$\{\+\+svgScopeCounter\}-/);
 });
 
-test('audit beta2: pure prose narration does not report converter failure; Web speech has watchdog', () => {
+test('audit beta2: pure prose narration skips converter; formula failures retry without fallback; Web speech has watchdog', () => {
   const speech = read('src/store/actions/speechActions.ts');
-  assert.match(speech, /const needsReadScript = normalized\.some/);
-  assert.match(speech, /needsReadScript && !prepared\.converted/);
+  assert.match(speech, /if \(!containsMathFormula\(page\.text\)\) \{[\s\S]*?mode: 'direct'/);
+  assert.match(speech, /await convertReadScriptWithRetry\(/);
+  assert.match(speech, /未回退原文朗读/);
   assert.match(speech, /speechSynthesis\.cancel\(\)/);
   assert.match(speech, /const watchdogMs =/);
-  assert.match(speech, /window\.setTimeout\(\(\) => finish\(false, true\), watchdogMs\)/);
+  assert.match(speech, /const interrupt = \(\) => finish\(false, true\);[\s\S]*?window\.setTimeout\(interrupt, watchdogMs\);[\s\S]*?finishSystemSpeech = interrupt;/);
 });
 
 test('audit round 3: both LLM SSE readers reject premature EOF and non-2xx bodies are capped', () => {
@@ -286,10 +294,12 @@ test('audit round 5: mathjs numeric dependency graph is split from the main bund
 });
 
 test('audit round 6: arbitrary binaries stay out of model text and composer unmount releases microphone', () => {
-  const attachments = read('src/utils/attachments.ts');
+  const attachments = read('src/utils/attachmentPolicy.ts');
+  assert.match(read('src/utils/attachments.ts'), /validateAttachment\(file, forceImage\)/);
   assert.match(attachments, /isLikelyTextAttachment\(name, file\.type\)/);
   assert.match(attachments, /暂不支持直接读取此文件格式/);
-  assert.match(attachments, /TEXT_EXT_RE.*\|rs\|java\|/);
+  assert.match(attachments, /TEXT_EXT_RE = new RegExp.*textExtensions/);
+  assert.match(attachments, /'rs', 'java'/);
   assert.match(attachments, /TEXT_MIME_RE.*text\\\//);
   const composer = read('src/components/UnifiedComposer.tsx');
   assert.match(composer, /mountedRef\.current = false;[\s\S]{0,350}handle\.stop\(\)/);

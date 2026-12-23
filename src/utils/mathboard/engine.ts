@@ -20,7 +20,7 @@ import type {
   MathBoardSpec,
   MathBoardViewport,
 } from '@/types/mathboard';
-import { analyzeMathBoardDependencies } from './spec';
+import { analyzeMathBoardDependencies, createMathBoardViewport } from './spec';
 import { placeMathBoardLabels, type LabelRect } from './labelLayout';
 import {
   compileNumericExpression,
@@ -45,7 +45,6 @@ import {
   isFreeDraggablePoint,
   sameRanges,
   snapToStep,
-  usesAnyName,
   viewportFromBoard,
   type JxgBoard,
   type JxgElement,
@@ -61,6 +60,13 @@ import {
   renderSvgToPngDataUrl,
   serializeBoardSvg,
 } from './exportBoard';
+import {
+  computePannedViewport,
+  computeZoomedViewportAtPoint,
+  createWheelGestureLatch,
+  normalizeWheelDeltas,
+  scaleViewportAtPoint,
+} from '@/utils/canvasWheelGesture';
 
 // JSXGraph's built-in HTML label renderer calls the global `katex.render`.
 // The app bundles KaTeX (already used by Markdown/chat) instead of a CDN;
@@ -144,6 +150,12 @@ export interface MathBoardHandle {
 const SURFACE_ATTR = 'data-mathboard-surface';
 const MAX_BBOX_SPAN = 200000;
 
+type TouchPoint = { x: number; y: number };
+
+function touchPair(a: TouchPoint, b: TouchPoint) {
+  return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, distance: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)) };
+}
+
 let boardCounter = 0;
 
 export class MathBoardEngine implements MathBoardHandle {
@@ -200,6 +212,11 @@ export class MathBoardEngine implements MathBoardHandle {
   private lastPointerClient: { x: number; y: number } | null = null;
   private releasePointerClient: { x: number; y: number } | null = null;
   private viewportTimer: number | null = null;
+  private wheelLatch = createWheelGestureLatch();
+  private touches = new Map<number, TouchPoint>();
+  private pendingTap: { pointerId: number; tool: MathBoardTool; x: number; y: number } | null = null;
+  private touchCamera: { start: ReturnType<typeof touchPair>; viewport: MathBoardViewport; rect: DOMRect } | null = null;
+  private touchFrame: number | null = null;
   private resizeObserver: ResizeObserver | null = null;
   private resizeTimer: number | null = null;
   private pointerUpTimer: number | null = null;
@@ -225,10 +242,70 @@ export class MathBoardEngine implements MathBoardHandle {
     return typeof id === 'number' ? id : null;
   }
 
+  // JSXGraph only pans with two fingers when single-finger pan is disabled.
+  // Derive both translation and zoom from the same pair, preserving the world
+  // position under its midpoint even when the two move events arrive separately.
+  private paintTouchCamera = () => {
+    this.touchFrame = null;
+    if (!this.touchCamera || this.touches.size !== 2 || !this.board) return;
+    const { start, viewport, rect } = this.touchCamera;
+    const [a, b] = this.touches.values();
+    const now = touchPair(a, b);
+    const zoomed = scaleViewportAtPoint(
+      viewport, start.distance / now.distance,
+      (start.x - rect.left) / rect.width, (start.y - rect.top) / rect.height,
+      { minSpan: MIN_ZOOM_SPAN, maxSpan: MAX_BBOX_SPAN },
+    );
+    const next = computePannedViewport(zoomed, start.x - now.x, start.y - now.y, rect.width, rect.height);
+    if (!this.lastAppliedViewport || !sameRanges(next, this.lastAppliedViewport)) this.setBoardBoundingBox(next);
+  };
+
+  private cancelPointDrag(): void {
+    for (const [id, start] of this.dragStarts) {
+      this.dragDirty.delete(id);
+      this.dragOffsets.delete(id);
+      this.elements.get(id)?.setPosition?.((JXG as any).COORDS_BY_USER ?? 1, [start.x, start.y]);
+    }
+    if (this.dragStarts.size) this.board?.update?.();
+    this.dragStarts.clear();
+  }
+
+  private finishTouch = (evt: PointerEvent) => {
+    if (!this.touches.has(evt.pointerId)) return;
+    const canceled = evt.type === 'pointercancel';
+    const tap = this.pendingTap;
+    this.pendingTap = null;
+    if (this.touchCamera) {
+      if (this.touchFrame !== null) cancelAnimationFrame(this.touchFrame);
+      if (canceled) this.setBoardBoundingBox(this.touchCamera.viewport);
+      else if (this.touchFrame !== null) this.paintTouchCamera();
+      this.touchFrame = null;
+      this.touchCamera = null;
+      // Let JSXGraph receive the native up to release its first pointer.
+      this.touches.clear();
+      this.onBoardBoundingBox();
+      return;
+    }
+    this.touches.delete(evt.pointerId);
+    if (canceled) this.cancelPointDrag();
+    else if (tap?.pointerId === evt.pointerId && tap.tool === this.tool) this.opts.onSurfaceClick?.(tap.x, tap.y);
+  };
+
   /** Capture the true browser pointer position, independent of JSXGraph's drag throttle. */
   private handlePointerCoordinate = (evt: Event) => {
+    // The same contact can dispatch both PointerEvent and legacy TouchEvent.
+    if (evt.type.startsWith('touch') && this.touches.size) return;
     const point = this.pointerClientFromEvent(evt);
     const pointerId = this.eventPointerId(evt);
+    if (point && pointerId !== null && evt.type === 'pointermove' && this.touches.has(pointerId)) {
+      this.touches.set(pointerId, point);
+      if (this.touchCamera) {
+        if (this.touchFrame === null) this.touchFrame = requestAnimationFrame(this.paintTouchCamera);
+        if (evt.cancelable) evt.preventDefault();
+        evt.stopPropagation();
+        return;
+      }
+    }
     const ownsLabelDrag = pointerId === null || pointerId === this.labelDragPointerId;
     const ownsSliderDrag = pointerId === null || pointerId === this.sliderPositionDragPointerId;
     if (point) this.lastPointerClient = point;
@@ -290,19 +367,39 @@ export class MathBoardEngine implements MathBoardHandle {
     return null;
   }
 
-  private handlePointerDown = (evt: Event) => {
+  private handlePointerDown = (evt: PointerEvent) => {
+    if (!(evt.target instanceof Node) || !this.boardEl.contains(evt.target)) return;
+    if (evt.pointerType === 'touch') {
+      if (this.touches.has(evt.pointerId)) return;
+      if (this.touches.size >= 2) {
+        evt.stopPropagation();
+        return;
+      }
+      this.touches.set(evt.pointerId, { x: evt.clientX, y: evt.clientY });
+    }
     this.handlePointerCoordinate(evt);
-    // A second finger belongs to the camera gesture, never to a custom label
-    // or whole-slider drag. Roll back the first-finger transcript and leave
-    // this event to JSXGraph's pinch/two-finger-pan recognizer.
+    // Roll back the first pointer's edit before the second contact takes over.
     if (evt.type === 'pointerdown' && (evt as PointerEvent).isPrimary === false) {
       if (this.labelDrag) this.finishLabelDrag(false);
       if (this.sliderPositionDrag) this.cancelSliderPositionDrag();
+      if (evt.pointerType === 'touch' && this.touches.size === 2 && this.board) {
+        this.pendingTap = null;
+        this.cancelPointDrag();
+        if (this.viewportTimer !== null) window.clearTimeout(this.viewportTimer);
+        this.viewportTimer = null;
+        const [a, b] = this.touches.values();
+        this.touchCamera = {
+          start: touchPair(a, b),
+          viewport: viewportFromBoard(this.board, this.spec.viewport),
+          rect: this.boardEl.getBoundingClientRect(),
+        };
+        if (evt.cancelable) evt.preventDefault();
+        evt.stopPropagation();
+      }
       return;
     }
     if (!this.interactive || this.tool !== 'select' || this.destroyed) return;
-    const mouse = evt as MouseEvent;
-    if (evt.type === 'pointerdown' && typeof mouse.button === 'number' && mouse.button !== 0) return;
+    if (typeof evt.button === 'number' && evt.button !== 0) return;
     const labelId = this.labelIdAtTarget(evt.target);
     if (labelId) {
       const point = this.pointerClientFromEvent(evt);
@@ -565,8 +662,11 @@ export class MathBoardEngine implements MathBoardHandle {
     }
     if (this.sliderPositionDrag) {
       if (pointerId !== null && pointerId !== this.sliderPositionDragPointerId) return;
-      if (point) this.updateSliderPositionDrag(point);
-      this.finishSliderPositionDrag();
+      if (evt?.type === 'pointercancel') this.cancelSliderPositionDrag();
+      else {
+        if (point) this.updateSliderPositionDrag(point);
+        this.finishSliderPositionDrag();
+      }
       this.releasePointerClient = null;
       return;
     }
@@ -597,7 +697,7 @@ export class MathBoardEngine implements MathBoardHandle {
     this.boardEl.id = `mbx-${Date.now().toString(36)}-${boardCounter}`;
     this.boardEl.setAttribute(SURFACE_ATTR, '');
     this.boardEl.className = 'jxgbox';
-    this.boardEl.style.cssText = 'position:relative;width:100%;height:100%;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;';
+    this.boardEl.style.cssText = 'position:relative;width:100%;height:100%;overflow:hidden;touch-action:none;overscroll-behavior:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;';
     host.appendChild(this.boardEl);
     this.buildBoard(true);
     this.observeSize();
@@ -743,7 +843,19 @@ export class MathBoardEngine implements MathBoardHandle {
     this.opts.onSurfaceClick = fn;
   };
 
-  zoomReset = (): void => this.applySpecViewport(true);
+  zoomReset = (): void => {
+    if (!this.board) return;
+    const { showGrid, showAxes } = this.spec.viewport;
+    const viewport = fitViewportToAspect(
+      { ...createMathBoardViewport(), showGrid, showAxes },
+      this.boardEl.clientWidth,
+      this.boardEl.clientHeight,
+    );
+    const changed = !sameRanges(this.spec.viewport, viewport);
+    this.spec = { ...this.spec, viewport };
+    this.applySpecViewport(true);
+    if (changed) this.opts.onChange?.(this.spec);
+  };
 
   getObjectIdAtClientPoint = (clientX: number, clientY: number): string | null => {
     if (!this.board || !Number.isFinite(clientX) || !Number.isFinite(clientY)) return null;
@@ -997,12 +1109,52 @@ export class MathBoardEngine implements MathBoardHandle {
     } catch { /* ignore */ }
   }
 
+  /**
+   * Intercept wheel/trackpad gestures in capture phase before JSXGraph's own
+   * bubble listener so Windows Precision Touchpad two-finger swipes pan smoothly
+   * in both X and Y, while pinch (`ctrlKey` + pixel delta) and classic mouse
+   * wheel zoom cleanly around the cursor point with aspect ratio preserved.
+   */
+  private handleWheel = (evt: WheelEvent): void => {
+    if (!this.interactive || !this.board || this.destroyed) return;
+    const action = this.wheelLatch.classify(evt);
+    if (action === 'ignore') return;
+    const width = this.boardEl.clientWidth;
+    const height = this.boardEl.clientHeight;
+    if (!(width > 0) || !(height > 0)) return;
+    evt.preventDefault();
+    evt.stopPropagation();
+    const { dx, dy, isPinch } = normalizeWheelDeltas(evt);
+    const current = viewportFromBoard(this.board, this.spec.viewport);
+    let nextViewport: MathBoardViewport;
+    if (action === 'zoom') {
+      if (!dy) return;
+      const rect = this.boardEl.getBoundingClientRect();
+      const ratioX = rect.width > 0 ? (evt.clientX - rect.left) / rect.width : 0.5;
+      const ratioY = rect.height > 0 ? (evt.clientY - rect.top) / rect.height : 0.5;
+      nextViewport = computeZoomedViewportAtPoint(current, dy, ratioX, ratioY, {
+        isPinch,
+        minSpan: MIN_ZOOM_SPAN,
+        maxSpan: MAX_BBOX_SPAN,
+      });
+    } else {
+      if (!dx && !dy) return;
+      nextViewport = computePannedViewport(current, dx, dy, width, height);
+    }
+    if (sameRanges(current, nextViewport)) return;
+    this.setBoardBoundingBox(nextViewport);
+    this.onBoardBoundingBox();
+  };
+
   private attachPointerListener(): void {
     try {
+      this.boardEl.addEventListener('wheel', this.handleWheel, { passive: false, capture: true });
       window.addEventListener('pointerdown', this.handlePointerDown, true);
       window.addEventListener('pointermove', this.handlePointerCoordinate, true);
       window.addEventListener('touchstart', this.handlePointerCoordinate, true);
       window.addEventListener('touchmove', this.handlePointerCoordinate, true);
+      window.addEventListener('pointerup', this.finishTouch, true);
+      window.addEventListener('pointercancel', this.finishTouch, true);
       window.addEventListener('pointerup', this.handlePointerUp);
       window.addEventListener('mouseup', this.handlePointerUp);
       window.addEventListener('touchend', this.handlePointerUp);
@@ -1011,11 +1163,20 @@ export class MathBoardEngine implements MathBoardHandle {
   }
 
   private detachPointerListener(): void {
+    if (this.touchFrame !== null) cancelAnimationFrame(this.touchFrame);
+    this.touchFrame = null;
+    this.touchCamera = null;
+    this.touches.clear();
+    this.pendingTap = null;
     try {
+      this.boardEl.removeEventListener('wheel', this.handleWheel, { capture: true });
+      this.wheelLatch.reset();
       window.removeEventListener('pointerdown', this.handlePointerDown, true);
       window.removeEventListener('pointermove', this.handlePointerCoordinate, true);
       window.removeEventListener('touchstart', this.handlePointerCoordinate, true);
       window.removeEventListener('touchmove', this.handlePointerCoordinate, true);
+      window.removeEventListener('pointerup', this.finishTouch, true);
+      window.removeEventListener('pointercancel', this.finishTouch, true);
       window.removeEventListener('pointerup', this.handlePointerUp);
       window.removeEventListener('mouseup', this.handlePointerUp);
       window.removeEventListener('touchend', this.handlePointerUp);
@@ -1143,9 +1304,8 @@ export class MathBoardEngine implements MathBoardHandle {
         showClearTraces: false,
         axis: showAxes,
         grid: showGrid ? { strokeColor: theme.grid, strokeWidth: 1, highlight: false } : false,
-        // One-finger pan is reserved for the select tool (so drawing tools
-        // keep their primary finger). Drawing tools still get two-finger pan
-        // from JSXGraph's gesture recognizer, alongside proportional pinch.
+        // JSXGraph owns single-pointer input and the legacy touch fallback.
+        // PointerEvent pairs use a common midpoint for pan and proportional zoom.
         pan: {
           enabled: this.interactive,
           needShift: false,
@@ -1372,15 +1532,16 @@ export class MathBoardEngine implements MathBoardHandle {
     const sliderNames = new Set(
       this.spec.objects.filter((o): o is MathBoardSlider => o.kind === 'slider').map((o) => o.name),
     );
-    const draggable = this.interactive && obj.fixed !== true && !usesAnyName([obj.x, obj.y], sliderNames) && this.tool === 'select';
-    if (draggable) {
+    // A point created with a drawing tool must still be a native free point
+    // with drag handlers when setTool later unfixes it in place.
+    if (this.interactive && isFreeDraggablePoint(obj, sliderNames)) {
       const scope = this.liveScope();
       const xVal = fx(scope), yVal = fy(scope);
       if (xVal === null || yVal === null) {
         this.pushWarning(obj.id, `点 ${label || obj.id} 的坐标无法求值，已跳过`);
         return;
       }
-      const el = board.create('point', [xVal, yVal], this.pointAttrs(obj, color, true));
+      const el = board.create('point', [xVal, yVal], this.pointAttrs(obj, color, this.tool === 'select'));
       this.elements.set(obj.id, el);
       this.maybeOnSelect(el, obj.id);
       // JSXGraph can finalize a drag in its own pointer-up handler after the
@@ -1388,6 +1549,7 @@ export class MathBoardEngine implements MathBoardHandle {
       // position and also flush from the element's `up` event; this makes
       // release snapping deterministic without snapping a plain click/select.
       el.on('down', () => {
+        if (this.tool !== 'select') return;
         try {
           const sx = Number(el.X());
           const sy = Number(el.Y());
@@ -1411,7 +1573,7 @@ export class MathBoardEngine implements MathBoardHandle {
         } catch { /* ignore */ }
       });
       el.on('drag', () => {
-        if (!this.interactive) return;
+        if (!this.interactive || this.tool !== 'select' || this.touchCamera) return;
         this.dragDirty.add(obj.id);
       });
       el.on('up', () => {
@@ -1861,7 +2023,7 @@ export class MathBoardEngine implements MathBoardHandle {
     if (!this.board) return;
     this.applyingBounds = true;
     try {
-    // keepaspectratio=true keeps unitX == unitY after zoom bounds or a
+      // keepaspectratio=true keeps unitX == unitY after zoom bounds or a
       // sidebar/aspect change instead of letting JSXGraph stretch one axis.
       this.board.setBoundingBox([vp.xMin, vp.yMax, vp.xMax, vp.yMin], true);
       this.syncGridTickDistance(vp);
@@ -1902,7 +2064,7 @@ export class MathBoardEngine implements MathBoardHandle {
   }
 
   private onBoardBoundingBox(): void {
-    if (this.applyingBounds || !this.interactive || this.destroyed) return;
+    if (this.applyingBounds || this.touchCamera || !this.interactive || this.destroyed) return;
     if (this.viewportTimer !== null) window.clearTimeout(this.viewportTimer);
     this.viewportTimer = window.setTimeout(() => {
       this.viewportTimer = null;
@@ -1918,7 +2080,8 @@ export class MathBoardEngine implements MathBoardHandle {
       // shared nice grid interval here, otherwise ruler labels keep the
       // pre-zoom scale until some unrelated resize/setSpec happens.
       this.syncGridTickDistance(vp);
-      if (this.lastAppliedViewport && sameRanges(vp, this.lastAppliedViewport)) return;
+      if (this.lastAppliedViewport && sameRanges(vp, this.lastAppliedViewport)
+        && sameRanges(vp, this.spec.viewport)) return;
       this.lastAppliedViewport = vp;
       this.spec = { ...this.spec, viewport: vp };
       this.opts.onChange?.(this.spec);
@@ -1932,7 +2095,13 @@ export class MathBoardEngine implements MathBoardHandle {
       const coords = this.board?.getUsrCoordsOfMouse?.(evt);
       const x = Array.isArray(coords) ? Number(coords[0]) : NaN;
       const y = Array.isArray(coords) ? Number(coords[1]) : NaN;
-      if (Number.isFinite(x) && Number.isFinite(y)) this.opts.onSurfaceClick?.(x, y);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+      // A second touch can still turn the first down into a pan or pinch.
+      if (evt.pointerType === 'touch') {
+        this.pendingTap = { pointerId: evt.pointerId, tool: this.tool, x, y };
+      } else {
+        this.opts.onSurfaceClick?.(x, y);
+      }
     } catch { /* ignore */ }
   }
 

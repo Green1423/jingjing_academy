@@ -5,7 +5,7 @@ import type { RuntimeConfig, SkillMetadata } from '@/types/models';
 export interface StudyTabProps {
   config: RuntimeConfig;
   updateConfigPartial: (patch: Partial<RuntimeConfig>) => Promise<void>;
-  busy: string | null;
+  busy: ReadonlySet<string>;
   onTestWebSearch: () => Promise<void>;
   anysearchKeyInput: string;
   setAnysearchKeyInput: Dispatch<SetStateAction<string>>;
@@ -62,11 +62,11 @@ export const StudyTab: FC<StudyTabProps> = ({
           </div>
           <button
             type="button"
-            disabled={busy === 'test-web-search'}
+            disabled={busy.has('test-web-search')}
             onClick={() => void onTestWebSearch()}
             className="px-3 py-1.5 rounded-full text-xs border border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] disabled:opacity-50 shrink-0"
           >
-            {busy === 'test-web-search' ? '测试中...' : '测试搜索'}
+            {busy.has('test-web-search') ? '测试中...' : '测试搜索'}
           </button>
         </div>
 
@@ -107,7 +107,7 @@ export const StudyTab: FC<StudyTabProps> = ({
             />
             <button
               type="button"
-              disabled={busy === 'ANYSEARCH_API_KEY' || !anysearchKeyInput.trim()}
+              disabled={busy.has('ANYSEARCH_API_KEY') || !anysearchKeyInput.trim()}
               onClick={() => void onSaveKey('ANYSEARCH_API_KEY', anysearchKeyInput)}
               className="px-3 py-1.5 rounded-xl text-xs font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] shrink-0 disabled:opacity-40"
             >
@@ -116,7 +116,7 @@ export const StudyTab: FC<StudyTabProps> = ({
             <button
               type="button"
               data-testid="clear-anysearch-api-key"
-              disabled={busy === 'clear-ANYSEARCH_API_KEY'}
+              disabled={busy.has('ANYSEARCH_API_KEY')}
               onClick={() => void onClearKey('ANYSEARCH_API_KEY')}
               className="px-2.5 py-1.5 rounded-xl text-xs border border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] shrink-0"
               title="清除已保存 Key，切回匿名模式"

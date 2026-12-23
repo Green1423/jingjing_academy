@@ -46,7 +46,7 @@ export const InsertMathImageModal: React.FC<InsertMathImageModalProps> = ({
         aria-modal="true"
         aria-labelledby="canvas-insert-math-title"
         data-testid="canvas-insert-math-modal"
-        className="ui-motion-pop w-full max-w-lg max-h-[min(680px,90dvh)] overflow-hidden rounded-3xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] text-[var(--md-sys-color-on-surface)] shadow-2xl outline-none flex flex-col"
+        className="jj-modal-pop w-full max-w-lg max-h-[min(680px,90dvh)] overflow-hidden rounded-3xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] text-[var(--md-sys-color-on-surface)] shadow-2xl outline-none flex flex-col"
       >
         <div className="flex items-center gap-2.5 border-b border-[var(--md-sys-color-outline-variant)]/70 px-4 py-3">
           <Sigma className="h-4 w-4 text-[var(--md-sys-color-primary)]" aria-hidden="true" />
@@ -99,12 +99,12 @@ export const InsertMathImageModal: React.FC<InsertMathImageModalProps> = ({
             type="button"
             data-testid="canvas-insert-math-new"
             onClick={onCreateNew}
-            className="inline-flex items-center gap-1.5 rounded-full bg-[var(--md-sys-color-primary)] px-3.5 py-2 text-jj-11-5 font-semibold text-[var(--md-sys-color-on-primary)] transition-opacity hover:opacity-90"
+            className="jj-btn-md inline-flex items-center gap-1.5 rounded-full bg-[var(--md-sys-color-primary)] px-3.5 text-jj-11-5 font-semibold text-[var(--md-sys-color-on-primary)] transition-opacity hover:opacity-90"
           >
             <Plus className="h-3.5 w-3.5" aria-hidden="true" />
             <span>新建数学画板</span>
           </button>
-          <button type="button" onClick={onClose} className="rounded-full px-3.5 py-2 text-jj-11-5 font-medium text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]">
+          <button type="button" onClick={onClose} className="jj-btn-md rounded-full px-3.5 text-jj-11-5 font-medium text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]">
             取消
           </button>
         </div>

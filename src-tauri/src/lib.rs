@@ -365,15 +365,26 @@ async fn update_runtime_config(
 
 #[tauri::command]
 async fn list_notebooks(state: State<'_, AppState>) -> Result<Vec<NotebookMeta>, String> {
-    state.vault.list_notebooks().map_err(|e| e.to_string())
+    let vault = Arc::clone(&state.vault);
+    tokio::task::spawn_blocking(move || vault.list_notebooks())
+        .await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 async fn load_notebook(
     state: State<'_, AppState>,
     notebook_id: String,
+    snapshot_only: Option<bool>,
 ) -> Result<CanvasDocument, String> {
     validate_storage_id("笔记本", &notebook_id)?;
+    if snapshot_only == Some(true) {
+        // Exporting an inactive notebook must never switch the live runtime.
+        let vault = Arc::clone(&state.vault);
+        return tokio::task::spawn_blocking(move || vault.load_notebook(&notebook_id))
+            .await
+            .map_err(|e| format!("读取导出快照失败：{e}"))?
+            .map_err(|e| e.to_string());
+    }
     state
         .runtime
         .switch_notebook(&notebook_id)
@@ -393,10 +404,9 @@ async fn create_notebook(
     state: State<'_, AppState>,
     title: String,
 ) -> Result<CanvasDocument, String> {
-    let doc = state
-        .vault
-        .create_notebook(&title)
-        .map_err(|e| e.to_string())?;
+    let vault = Arc::clone(&state.vault);
+    let doc = tokio::task::spawn_blocking(move || vault.create_notebook(&title))
+        .await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
     state
         .runtime
         .set_document(doc.clone())
@@ -455,7 +465,7 @@ async fn run_agent_turn(
     retry: Option<bool>,
     retry_context: Option<kernel_runtime::sessions::TurnRetryRequest>,
     on_event: Channel<RuntimeEvent>,
-) -> Result<(), String> {
+) -> Result<usize, String> {
     validate_optional_storage_id("笔记本", notebook_id.as_deref())?;
     validate_optional_storage_id("会话", session_id.as_deref())?;
     let (tx, mut rx) = mpsc::channel::<RuntimeEvent>(64);
@@ -463,7 +473,7 @@ async fn run_agent_turn(
     let retry = retry
         .unwrap_or(false)
         .then(|| retry_context.unwrap_or_default());
-    tokio::spawn(async move {
+    let task = tokio::spawn(async move {
         runtime
             .run_turn(
                 prompt,
@@ -479,34 +489,38 @@ async fn run_agent_turn(
             )
             .await;
     });
+    let mut sent = 0;
     while let Some(ev) = rx.recv().await {
-        if on_event.send(ev).is_err() {
-            break;
-        }
+        on_event.send(ev).map_err(|_| "教学事件通道已关闭".to_owned())?;
+        sent += 1;
     }
-    Ok(())
+    task.await.map_err(|_| "教学回合异常结束".to_owned())?;
+    // WebView channel payloads may arrive after the invoke reply.
+    Ok(sent)
 }
 
-  #[tauri::command]
+#[tauri::command]
+async fn wait_prefetch_change(
+    state: State<'_, AppState>,
+    job_id: u64,
+    phase: String,
+) -> Result<Option<PrefetchRecordEvent>, String> {
+    Ok(state.runtime.wait_prefetch_change(job_id, &phase).await)
+}
+
+#[tauri::command]
 async fn prefetch_next_step(
     state: State<'_, AppState>,
-    app: AppHandle,
     prompt: String,
     notebook_id: Option<String>,
     session_id: Option<String>,
-) -> Result<(), String> {
+    expected_revision: u64,
+    expected_next_step: u32,
+) -> Result<kernel_runtime::PrefetchRegistration, String> {
     validate_optional_storage_id("笔记本", notebook_id.as_deref())?;
     validate_optional_storage_id("会话", session_id.as_deref())?;
-    let (record_tx, mut record_rx) = mpsc::unbounded_channel::<PrefetchRecordEvent>();
-    state.runtime.set_prefetch_observer(Some(record_tx)).await;
-    let event_app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        while let Some(update) = record_rx.recv().await {
-            let _ = event_app.emit("prefetch-record", update);
-        }
-    });
     state.runtime
-        .prefetch_next_step(prompt, notebook_id, session_id)
+        .prefetch_next_step(prompt, notebook_id, session_id, expected_revision, expected_next_step)
         .await
 }
 
@@ -1040,7 +1054,7 @@ async fn export_artifact(
 }
 
 const NOTEBOOK_BUNDLE_FORMAT: &str = "jingjing-academy-notebook";
-const NOTEBOOK_BUNDLE_VERSION: u32 = 3;
+const NOTEBOOK_BUNDLE_VERSION: u32 = 4;
 
 /// Sanitize a single archive path segment derived from user/AI-controlled ids.
 /// Never allows separators, control characters, or dot-only traversal segments.
@@ -1065,6 +1079,40 @@ fn safe_archive_segment(raw: &str, fallback: &str) -> String {
     }
 }
 
+/// Produce a case-insensitively unique archive path segment within one directory.
+fn unique_archive_segment(
+    used: &mut std::collections::HashSet<String>,
+    raw: &str,
+    fallback: &str,
+) -> String {
+    let base = safe_archive_segment(raw, fallback);
+    let mut candidate = base.clone();
+    let mut bump = 1usize;
+    while !used.insert(candidate.to_ascii_lowercase()) {
+        bump += 1;
+        candidate = format!("{base}-{bump}");
+    }
+    candidate
+}
+
+fn study_session_dir_name(
+    used: &mut std::collections::HashSet<String>,
+    title: &str,
+    id: &str,
+) -> String {
+    let slug: String = safe_archive_segment(title, "session").chars().take(40).collect();
+    let id_clean = safe_archive_segment(id, "id");
+    let id_short: String = id_clean
+        .chars()
+        .rev()
+        .take(8)
+        .collect::<String>()
+        .chars()
+        .rev()
+        .collect();
+    unique_archive_segment(used, &format!("{slug}-{id_short}"), "session")
+}
+
 fn normalized_bundle_entry(raw: &str) -> Option<PathBuf> {
     let cleaned = raw.replace('\\', "/");
     let mut out = PathBuf::new();
@@ -1078,6 +1126,24 @@ fn normalized_bundle_entry(raw: &str) -> Option<PathBuf> {
         None
     } else {
         Some(out)
+    }
+}
+
+/// Skip internal Vault persistence caches that already live inside structured
+/// JSON/stage files (or leftover audio staging directories from failed imports).
+fn is_internal_workspace_cache(rel: &std::path::Path) -> bool {
+    let parts: Vec<String> = rel
+        .components()
+        .filter_map(|c| match c {
+            std::path::Component::Normal(part) => Some(part.to_string_lossy().to_ascii_lowercase()),
+            _ => None,
+        })
+        .collect();
+    match parts.as_slice() {
+        [first] if first == "canvas.json" || first == "cards" || first == "voice" => true,
+        [first, ..] if first == "cards" || first == "voice" => true,
+        [first, _, third, ..] if first == "sessions" && third == "cards" => true,
+        _ => false,
     }
 }
 
@@ -1096,6 +1162,9 @@ fn collect_workspace_files(
         let Ok(rel) = path.strip_prefix(root) else {
             continue;
         };
+        if is_internal_workspace_cache(rel) {
+            continue;
+        }
         // Do not follow symlinks/junctions out of the workspace when collecting
         // files for a portable export; only real files/directories are included.
         let Ok(file_type) = entry.file_type() else {
@@ -1106,7 +1175,7 @@ fn collect_workspace_files(
         }
         if file_type.is_dir() {
             collect_workspace_files(root, &path, out)?;
-        } else if file_type.is_file() && rel != std::path::Path::new("canvas.json") {
+        } else if file_type.is_file() {
             out.push((rel.to_path_buf(), path));
         }
     }
@@ -1153,13 +1222,55 @@ fn build_portable_export(
             source.file_path = None;
             continue;
         };
-        if clean == std::path::Path::new("canvas.json") {
+        if is_internal_workspace_cache(&clean) {
             source.file_path = None;
             continue;
         }
         source.file_path = Some(clean.to_string_lossy().replace('\\', "/"));
     }
     Ok((doc, files))
+}
+
+fn should_store_uncompressed(path: &str) -> bool {
+    let ext = path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    matches!(
+        ext.as_str(),
+        "pdf"
+            | "png"
+            | "jpg"
+            | "jpeg"
+            | "webp"
+            | "gif"
+            | "avif"
+            | "mp4"
+            | "webm"
+            | "mov"
+            | "mkv"
+            | "mp3"
+            | "ogg"
+            | "opus"
+            | "m4a"
+            | "aac"
+            | "flac"
+            | "zip"
+            | "gz"
+            | "bz2"
+            | "xz"
+            | "7z"
+            | "zst"
+    )
+}
+
+fn zip_options_for_path(path: &str) -> zip::write::SimpleFileOptions {
+    let method = if should_store_uncompressed(path) {
+        zip::CompressionMethod::Stored
+    } else {
+        zip::CompressionMethod::Deflated
+    };
+    // ZIP64 entry flag avoids a 4 GiB per-file failure for uncapped attachments.
+    zip::write::SimpleFileOptions::default()
+        .compression_method(method)
+        .large_file(true)
 }
 
 fn zip_write_entry<W: std::io::Write + std::io::Seek>(
@@ -1173,8 +1284,86 @@ fn zip_write_entry<W: std::io::Write + std::io::Seek>(
     zip.write_all(bytes).map_err(|e| e.to_string())
 }
 
-fn bundle_json(value: &serde_json::Value) -> Result<Vec<u8>, String> {
+fn bundle_json_compact(value: &serde_json::Value) -> Result<Vec<u8>, String> {
+    serde_json::to_vec(value).map_err(|e| e.to_string())
+}
+
+fn bundle_json_pretty(value: &serde_json::Value) -> Result<Vec<u8>, String> {
     serde_json::to_vec_pretty(value).map_err(|e| e.to_string())
+}
+
+fn workspace_json_of_doc(doc: &CanvasDocument) -> Result<serde_json::Value, String> {
+    Ok(serde_json::json!({
+        "cards": doc.cards,
+        "edges": doc.edges,
+        "mindmap": doc.mindmap,
+        "slideDeck": doc.slide_deck,
+        "flashcardDeck": doc.flashcard_deck,
+        "notes": doc.notes,
+        "activeNoteId": doc.active_note_id,
+        "steps": doc.steps,
+        "stepHistories": doc.step_histories,
+        "branches": doc.branches,
+        "pinTags": doc.pin_tags,
+        "inkStrokes": doc.ink_strokes,
+        "mathBoard": doc.math_board,
+        "stageFiles": doc.stage_files,
+        "stageFileActiveIds": doc.stage_file_active_ids,
+        "stageFileActiveNames": doc.stage_file_active_names,
+    }))
+}
+
+fn workspace_json_of_stage(stage: &kernel_vault::SessionStageData) -> Result<serde_json::Value, String> {
+    Ok(serde_json::json!({
+        "cards": stage.cards,
+        "edges": stage.edges,
+        "mindmap": stage.mindmap,
+        "slideDeck": stage.slide_deck,
+        "flashcardDeck": stage.flashcard_deck,
+        "notes": stage.notes,
+        "activeNoteId": stage.active_note_id,
+        "steps": stage.steps,
+        "stepHistories": stage.step_histories,
+        "branches": stage.branches,
+        "pinTags": stage.pin_tags,
+        "inkStrokes": stage.ink_strokes,
+        "mathBoard": stage.math_board,
+        "stageFiles": stage.stage_files,
+        "stageFileActiveIds": stage.stage_file_active_ids,
+        "stageFileActiveNames": stage.stage_file_active_names,
+    }))
+}
+
+fn stage_kind_folder_and_ext(kind: &kernel_vault::StageKind) -> (&'static str, &'static str, &'static str) {
+    match kind {
+        kernel_vault::StageKind::Canvas => ("canvas", "canvas", "canvas"),
+        kernel_vault::StageKind::Mindmap => ("mindmap", "mindmap", "mindmap"),
+        kernel_vault::StageKind::Slide => ("slides", "slides", "slides"),
+        kernel_vault::StageKind::Math => ("math", "mathboard", "mathboard"),
+        kernel_vault::StageKind::Flashcard => ("flashcards", "flashcards", "flashcards"),
+        _ => ("other", "json", "other"),
+    }
+}
+
+fn build_bundle_readme(title: &str, exported_at: &str) -> String {
+    format!(
+        "# {title}\n\n\
+         本归档由 **鲸鲸大学堂** 导出（格式 `{NOTEBOOK_BUNDLE_FORMAT}`，版本 `v{NOTEBOOK_BUNDLE_VERSION}`）。\n\
+         导出时间：{exported_at}\n\n\
+         ## 目录结构\n\
+         - `manifest.json`：归档总清单与统计信息\n\
+         - `notebook.json`：笔记本元信息（主题、纸纹、当前活动会话引用）\n\
+         - `plan/`：课程进度（`topics.json`、`focus_lessons.json`、`schedules.json`）\n\
+         - `sources/`：学习资料索引、`files/` 原始附件与 `extracted/` 提取正文\n\
+         - `exams/`：本笔记本试题集（每套试卷独立 JSON）\n\
+         - `sessions/study/`：各学习会话（元信息、消息、`timeline/` 时间线、`stage/` 独立阶段文件与 `.md` 笔记）\n\
+         - `sessions/concierge/`：学习管家会话\n\
+         - `annotations/`：批注文件（如存在）\n\
+         - `attachments/`：其他非资料附件（如存在；不包含本地 `cards/` 与 `voice/` 缓存）\n\
+         - `audio/`：随本笔记本导出的 TTS 语音缓存（`index.json` 与 `clips/`）\n\n\
+         ## 恢复方式\n\
+         在鲸鲸大学堂侧边栏点击「导入笔记本」，选择本 `.zip` 文件即可作为一本新笔记本完整恢复。\n"
+    )
 }
 
 fn audio_extension(mime: &str) -> &'static str {
@@ -1184,131 +1373,11 @@ fn audio_extension(mime: &str) -> &'static str {
         "audio/ogg" => "ogg",
         "audio/webm" => "webm",
         "audio/aac" => "aac",
+        "audio/opus" => "opus",
+        "audio/flac" | "audio/x-flac" => "flac",
         "audio/mp4" | "audio/m4a" => "m4a",
         _ => "bin",
     }
-}
-
-/// Clean narration text the same way the frontend speakText() path does before
-/// chunking it into 96-char TTS requests. Only used to look up already-cached
-/// audio for export; it never performs an API call.
-fn clean_tts_text(raw: &str) -> String {
-    let mut stripped = String::new();
-    let mut chars = raw.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if ch == '<' {
-            let mut tag = String::new();
-            for next in chars.by_ref() {
-                if next == '>' {
-                    break;
-                }
-                tag.push(next);
-            }
-            if tag.trim().to_ascii_lowercase().starts_with("br") {
-                stripped.push(' ');
-            }
-        } else {
-            stripped.push(ch);
-        }
-    }
-    stripped = stripped
-        .replace("&nbsp;", " ")
-        .replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">");
-    let src: Vec<char> = stripped.chars().collect();
-    let mut out = String::new();
-    let mut i = 0usize;
-    while i < src.len() {
-        if src[i] == '$' {
-            if i + 1 < src.len() && src[i + 1] == '$' {
-                if let Some(offset) = src[(i + 2)..]
-                    .windows(2)
-                    .position(|pair| pair[0] == '$' && pair[1] == '$')
-                {
-                    out.push_str(" 公式 ");
-                    i += 2 + offset + 2;
-                    continue;
-                }
-            } else if let Some(offset) = src[(i + 1)..].iter().position(|c| *c == '$' || *c == '\n') {
-                if src[i + 1 + offset] == '$' {
-                    out.push_str(" 公式 ");
-                    i += 1 + offset + 1;
-                    continue;
-                }
-            }
-        }
-        if matches!(src[i], '$' | '#' | '*' | '`' | '>') {
-            i += 1;
-            continue;
-        }
-        out.push(src[i]);
-        i += 1;
-    }
-    out.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-fn split_tts_segments(text: &str, max_chars: usize) -> Vec<String> {
-    let chars: Vec<char> = text.chars().collect();
-    if chars.is_empty() {
-        return Vec::new();
-    }
-    let limit = max_chars.max(24);
-    let soft_limit = (limit * 55 / 100).max(16);
-    let mut pieces = Vec::new();
-    let mut start = 0usize;
-    let mut index = 0usize;
-    let mut shown = 0usize;
-    let mut inline_math = false;
-    let mut block_math = false;
-    let mut bold = false;
-    while index < chars.len() {
-        let ch = chars[index];
-        if ch == '$' {
-            if index + 1 < chars.len() && chars[index + 1] == '$' {
-                block_math = !block_math;
-                index += 2;
-            } else {
-                if !block_math {
-                    inline_math = !inline_math;
-                }
-                index += 1;
-            }
-            shown += 1;
-            continue;
-        }
-        if !inline_math && !block_math && ch == '*' && chars.get(index + 1) == Some(&'*') {
-            bold = !bold;
-            index += 2;
-            shown += 1;
-            continue;
-        }
-        shown += 1;
-        index += 1;
-        let inside_math = inline_math || block_math;
-        let soft_boundary = !inside_math
-            && !bold
-            && matches!(ch, '。' | '！' | '？' | '!' | '?' | '；' | ';' | '，' | ',' | '：' | ':' | '\n')
-            && shown >= soft_limit;
-        if soft_boundary || (!inside_math && !bold && shown >= limit) || shown >= limit * 2 {
-            let piece: String = chars[start..index].iter().collect();
-            let trimmed = piece.trim();
-            if !trimmed.is_empty() {
-                pieces.push(trimmed.to_string());
-            }
-            start = index;
-            shown = 0;
-            bold = false;
-        }
-    }
-    if start < chars.len() {
-        let piece: String = chars[start..].iter().collect();
-        let trimmed = piece.trim();
-        if !trimmed.is_empty() {
-            pieces.push(trimmed.to_string());
-        }
-    }
-    pieces
 }
 
 #[cfg(test)]
@@ -1345,9 +1414,11 @@ fn notebook_export_bundle_with_voice(
     result
 }
 
-/// Stream all archive entries to a seekable writer. Metadata/notes are small
-/// serialized JSON; attachments and cached TTS clips are copied directly from
-/// their immutable disk files, so peak memory does not scale with their size.
+/// Stream all v4 archive entries to a seekable writer.
+/// Metadata/notes/stage files are structured and deduplicated (no Vault `cards/`
+/// or `voice/` caches, no redundant `working.json` when the active session owns
+/// the workspace). Attachments and cached TTS clips stream straight from disk,
+/// with already-compressed media stored uncompressed (`Stored`).
 fn write_notebook_export_zip<W: std::io::Write + std::io::Seek>(
     writer: W,
     document: &CanvasDocument,
@@ -1355,100 +1426,172 @@ fn write_notebook_export_zip<W: std::io::Write + std::io::Seek>(
     voice_files: &[kernel_speech::CachedTtsFile],
 ) -> Result<W, String> {
     let (doc, portable_files) = build_portable_export(document, vault)?;
+    let exported_at = chrono::Utc::now().to_rfc3339();
     let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
+    entries.push((
+        "README.md".into(),
+        build_bundle_readme(&doc.title, &exported_at).into_bytes(),
+    ));
+
+    // Classify workspace disk files cleanly into sources/files, annotations/files,
+    // or attachments/files (internal caches were already filtered out).
+    let mut source_file_index: Vec<serde_json::Value> = Vec::new();
+    let mut annotation_index: Vec<serde_json::Value> = Vec::new();
     let mut attachment_index: Vec<serde_json::Value> = Vec::new();
-    let mut attachment_entries: Vec<(String, PathBuf)> = Vec::new();
+    let mut disk_entries: Vec<(String, PathBuf)> = Vec::new();
     for (relative, absolute) in portable_files {
         let rel = relative.to_string_lossy().replace('\\', "/");
-        let archive_path = format!("attachments/files/{rel}");
-        let size = std::fs::metadata(&absolute)
-            .map(|m| m.len())
-            .unwrap_or(0);
+        let size = std::fs::metadata(&absolute).map(|m| m.len()).unwrap_or(0);
         let name = relative
             .file_name()
             .and_then(|n| n.to_str())
-            .unwrap_or("attachment");
-        attachment_index.push(serde_json::json!({
+            .unwrap_or("file");
+        let (archive_path, target_index) = if let Some(rest) = rel.strip_prefix("sources/") {
+            (format!("sources/files/{rest}"), &mut source_file_index)
+        } else if let Some(rest) = rel.strip_prefix("annotations/") {
+            (format!("annotations/files/{rest}"), &mut annotation_index)
+        } else {
+            (format!("attachments/files/{rel}"), &mut attachment_index)
+        };
+        target_index.push(serde_json::json!({
             "file": archive_path,
             "originalPath": rel,
             "name": name,
             "sizeBytes": size,
         }));
-        attachment_entries.push((archive_path, absolute));
+        disk_entries.push((archive_path, absolute));
     }
 
-    let mut audio_index: Vec<serde_json::Value> = Vec::new();
-    let mut audio_entries: Vec<(String, PathBuf)> = Vec::new();
-    for clip in voice_files {
-        let key = &clip.key;
-        let ext = audio_extension(&clip.mime_type);
-        let archive_path = format!("audio/files/{key}.{ext}");
-        audio_index.push(serde_json::json!({
-            "file": archive_path,
-            "key": key,
-            "mimeType": clip.mime_type,
-            "sizeBytes": clip.size_bytes,
+    // Sources domain: metadata in sources/index.json, extracted text in sources/extracted/*.txt
+    let mut sources_meta: Vec<serde_json::Value> = Vec::new();
+    let mut used_source_ids = std::collections::HashSet::new();
+    for source in &doc.sources {
+        let extracted_file = if source.content.is_empty() {
+            serde_json::Value::Null
+        } else {
+            let sid = unique_archive_segment(&mut used_source_ids, &source.id, "source");
+            let path = format!("sources/extracted/{sid}.txt");
+            entries.push((path.clone(), source.content.as_bytes().to_vec()));
+            serde_json::Value::String(path)
+        };
+        sources_meta.push(serde_json::json!({
+            "id": source.id,
+            "title": source.title,
+            "kind": source.kind,
+            "filePath": source.file_path,
+            "extractedFile": extracted_file,
+            "sizeBytes": source.size_bytes,
+            "mimeType": source.mime_type,
+            "addedAt": source.added_at,
         }));
-        audio_entries.push((archive_path, clip.path.clone()));
     }
+    entries.push((
+        "sources/index.json".into(),
+        bundle_json_compact(&serde_json::json!({
+            "entries": sources_meta,
+            "files": source_file_index,
+        }))?,
+    ));
 
-    let home = serde_json::json!({
+    // Plan domain: topics / focus lessons / schedules separated cleanly
+    entries.push((
+        "plan/topics.json".into(),
+        bundle_json_compact(&serde_json::to_value(&doc.topics).map_err(|e| e.to_string())?)?,
+    ));
+    entries.push((
+        "plan/focus_lessons.json".into(),
+        bundle_json_compact(&serde_json::to_value(&doc.focus_lessons).map_err(|e| e.to_string())?)?,
+    ));
+    entries.push((
+        "plan/schedules.json".into(),
+        bundle_json_compact(&serde_json::to_value(&doc.schedules).map_err(|e| e.to_string())?)?,
+    ));
+
+    // Exams domain: one JSON per paper under exams/
+    let mut exam_index: Vec<serde_json::Value> = Vec::new();
+    let mut used_exam_ids = std::collections::HashSet::new();
+    for paper in &doc.exam_papers {
+        let eid = unique_archive_segment(&mut used_exam_ids, &paper.id, "exam");
+        let path = format!("exams/{eid}.json");
+        entries.push((
+            path.clone(),
+            bundle_json_compact(&serde_json::to_value(paper).map_err(|e| e.to_string())?)?,
+        ));
+        exam_index.push(serde_json::json!({
+            "id": paper.id,
+            "title": paper.title,
+            "file": path,
+        }));
+    }
+    entries.push((
+        "exams/index.json".into(),
+        bundle_json_compact(&serde_json::json!({ "entries": exam_index }))?,
+    ));
+
+    // Workspace projection: avoid duplicating the active session's stageData.
+    let doc_workspace = workspace_json_of_doc(&doc)?;
+    let matching_session_id = doc.active_session_id.as_deref().and_then(|active_id| {
+        let sess = doc.sessions.iter().find(|s| s.id == active_id)?;
+        let stage = sess.stage_data.as_ref()?;
+        let stage_ws = workspace_json_of_stage(stage).ok()?;
+        (stage_ws == doc_workspace).then(|| active_id.to_string())
+    });
+    let workspace_source = if let Some(ref sid) = matching_session_id {
+        serde_json::json!({
+            "mode": "session",
+            "sessionId": sid,
+        })
+    } else {
+        entries.push(("workspace.json".into(), bundle_json_compact(&doc_workspace)?));
+        serde_json::json!({
+            "mode": "standalone",
+            "file": "workspace.json",
+        })
+    };
+
+    // Lightweight notebook metadata
+    let mut notebook_meta = serde_json::json!({
         "id": doc.id,
         "title": doc.title,
         "revision": doc.revision,
         "paperTheme": doc.paper_theme,
         "paperPattern": doc.paper_pattern,
-        "topics": doc.topics,
-        "focusLessons": doc.focus_lessons,
-        "schedules": doc.schedules,
-        "examPapers": doc.exam_papers,
-        "sources": doc.sources,
         "activeSessionId": doc.active_session_id,
         "activeConciergeSessionId": doc.active_concierge_session_id,
-        "conciergeMessages": doc.concierge_messages,
+        "workspaceSource": workspace_source,
     });
-    entries.push(("home.json".into(), bundle_json(&home)?));
+    if !doc.concierge_messages.is_empty() {
+        notebook_meta.as_object_mut().unwrap().insert(
+            "conciergeMessages".into(),
+            serde_json::to_value(&doc.concierge_messages).map_err(|e| e.to_string())?,
+        );
+    }
+    entries.push(("notebook.json".into(), bundle_json_compact(&notebook_meta)?));
 
-    let working = serde_json::json!({
-        "cards": doc.cards,
-        "edges": doc.edges,
-        "mindmap": doc.mindmap,
-        "slideDeck": doc.slide_deck,
-        "flashcardDeck": doc.flashcard_deck,
-        "examPaper": doc.exam_paper,
-        "notes": doc.notes,
-        "activeNoteId": doc.active_note_id,
-        "steps": doc.steps,
-        "stepHistories": doc.step_histories,
-        "branches": doc.branches,
-        "pinTags": doc.pin_tags,
-        "inkStrokes": doc.ink_strokes,
-        "mathBoard": doc.math_board,
-        "stageFiles": doc.stage_files,
-        "stageFileActiveIds": doc.stage_file_active_ids,
-        "stageFileActiveNames": doc.stage_file_active_names,
-    });
-    entries.push(("working.json".into(), bundle_json(&working)?));
-
+    // Study sessions: readable + collision-deduped folder names, split timeline/,
+    // and standalone stage/ files (including every archived StageFileSnapshot).
     let mut study_index: Vec<serde_json::Value> = Vec::new();
+    let mut used_study_dirs = std::collections::HashSet::new();
     let mut study_session_count = 0usize;
     let mut step_count = 0usize;
     let mut note_count = 0usize;
     for session in &doc.sessions {
         study_session_count += 1;
-        let sid = safe_archive_segment(&session.id, "session");
-        let dir = format!("sessions/study/{sid}");
-        let base = safe_archive_segment(&session.title, "讲义");
-        let mut file_index: Vec<serde_json::Value> = Vec::new();
+        let dir_name = study_session_dir_name(&mut used_study_dirs, &session.title, &session.id);
+        let dir = format!("sessions/study/{dir_name}");
+        let slug: String = safe_archive_segment(&session.title, "讲义").chars().take(40).collect();
+        let mut active_files: Vec<serde_json::Value> = Vec::new();
+        let mut archived_files: Vec<serde_json::Value> = Vec::new();
         let mut notes_index: Vec<serde_json::Value> = Vec::new();
-        let mut legacy_exam_paper = serde_json::Value::Null;
+        let mut timeline_meta = serde_json::Map::new();
+        let mut stage_meta = serde_json::Map::new();
         let has_stage = session.stage_data.is_some();
 
         if let Some(stage) = &session.stage_data {
-            let canvas_path = format!("{dir}/files/canvas/{base}.canvas");
+            let canvas_path = format!("{dir}/stage/canvas/active-{slug}.canvas");
             entries.push((
                 canvas_path.clone(),
-                bundle_json(&serde_json::json!({
+                bundle_json_compact(&serde_json::json!({
                     "kind": "canvas",
                     "cards": stage.cards,
                     "edges": stage.edges,
@@ -1456,70 +1599,177 @@ fn write_notebook_export_zip<W: std::io::Write + std::io::Seek>(
                     "inkStrokes": stage.ink_strokes,
                 }))?,
             ));
-            file_index.push(serde_json::json!({"kind": "canvas", "file": canvas_path}));
+            active_files.push(serde_json::json!({"kind": "canvas", "file": canvas_path}));
 
-            let mindmap_path = format!("{dir}/files/mindmap/{base}.mindmap");
-            entries.push((mindmap_path.clone(), bundle_json(&serde_json::to_value(&stage.mindmap).map_err(|e| e.to_string())?)?));
-            file_index.push(serde_json::json!({"kind": "mindmap", "file": mindmap_path}));
+            let mindmap_path = format!("{dir}/stage/mindmap/active-{slug}.mindmap");
+            entries.push((
+                mindmap_path.clone(),
+                bundle_json_compact(&serde_json::to_value(&stage.mindmap).map_err(|e| e.to_string())?)?,
+            ));
+            active_files.push(serde_json::json!({"kind": "mindmap", "file": mindmap_path}));
 
-            let slides_path = format!("{dir}/files/slides/{base}.slides");
-            entries.push((slides_path.clone(), bundle_json(&serde_json::to_value(&stage.slide_deck).map_err(|e| e.to_string())?)?));
-            file_index.push(serde_json::json!({"kind": "slides", "file": slides_path}));
+            let slides_path = format!("{dir}/stage/slides/active-{slug}.slides");
+            entries.push((
+                slides_path.clone(),
+                bundle_json_compact(&serde_json::to_value(&stage.slide_deck).map_err(|e| e.to_string())?)?,
+            ));
+            active_files.push(serde_json::json!({"kind": "slides", "file": slides_path}));
 
             if let Some(deck) = &stage.flashcard_deck {
-                let flashcards_path = format!("{dir}/files/flashcards/{base}.flashcards");
-                entries.push((flashcards_path.clone(), bundle_json(&serde_json::to_value(deck).map_err(|e| e.to_string())?)?));
-                file_index.push(serde_json::json!({"kind": "flashcards", "file": flashcards_path}));
+                let flashcards_path = format!("{dir}/stage/flashcards/active-{slug}.flashcards");
+                entries.push((
+                    flashcards_path.clone(),
+                    bundle_json_compact(&serde_json::to_value(deck).map_err(|e| e.to_string())?)?,
+                ));
+                active_files.push(serde_json::json!({"kind": "flashcards", "file": flashcards_path}));
             }
             if let Some(board) = &stage.math_board {
-                let math_path = format!("{dir}/files/math/{base}.mathboard");
-                entries.push((math_path.clone(), bundle_json(board)?));
-                file_index.push(serde_json::json!({"kind": "mathboard", "file": math_path}));
+                let math_path = format!("{dir}/stage/math/active-{slug}.mathboard");
+                entries.push((math_path.clone(), bundle_json_compact(board)?));
+                active_files.push(serde_json::json!({"kind": "mathboard", "file": math_path}));
             }
-            legacy_exam_paper = serde_json::to_value(&stage.exam_paper)
-                .map_err(|e| e.to_string())?;
 
-            let steps_value = serde_json::json!({
-                "activeStage": session.active_stage,
-                "steps": stage.steps,
-                "histories": stage.step_histories,
-                "branches": stage.branches,
-                "stageFiles": stage.stage_files,
-                "stageFileActiveIds": stage.stage_file_active_ids,
-                "stageFileActiveNames": stage.stage_file_active_names,
-            });
+            // Expand archived StageFileSnapshots into real standalone files under stage/<kind>/
+            if let Some(files) = &stage.stage_files {
+                let mut used_archived = std::collections::HashSet::new();
+                for sf in files {
+                    let (folder, ext, kind_tag) = stage_kind_folder_and_ext(&sf.kind);
+                    let id_seg = safe_archive_segment(&sf.id, "file");
+                    let name_stem = sf
+                        .file_name
+                        .rsplit_once('.')
+                        .map(|(s, _)| s)
+                        .unwrap_or(&sf.file_name);
+                    let stem: String = safe_archive_segment(name_stem, "file").chars().take(40).collect();
+                    let unique_name = unique_archive_segment(
+                        &mut used_archived,
+                        &format!("{id_seg}-{stem}"),
+                        "file",
+                    );
+                    let payload_path = format!("{dir}/stage/{folder}/{unique_name}.{ext}");
+                    let mut wrote_payload = false;
+                    let payload_value = match sf.kind {
+                        kernel_vault::StageKind::Canvas => {
+                            let mut obj = serde_json::Map::new();
+                            obj.insert("kind".into(), serde_json::json!("canvas"));
+                            if let Some(v) = &sf.cards {
+                                obj.insert("cards".into(), serde_json::to_value(v).map_err(|e| e.to_string())?);
+                            }
+                            if let Some(v) = &sf.edges {
+                                obj.insert("edges".into(), serde_json::to_value(v).map_err(|e| e.to_string())?);
+                            }
+                            if let Some(v) = &sf.pin_tags {
+                                obj.insert("pinTags".into(), serde_json::to_value(v).map_err(|e| e.to_string())?);
+                            }
+                            if let Some(v) = &sf.ink_strokes {
+                                obj.insert("inkStrokes".into(), serde_json::to_value(v).map_err(|e| e.to_string())?);
+                            }
+                            (!obj.is_empty()).then_some(serde_json::Value::Object(obj))
+                        }
+                        kernel_vault::StageKind::Mindmap => sf
+                            .mindmap
+                            .as_ref()
+                            .map(serde_json::to_value)
+                            .transpose()
+                            .map_err(|e| e.to_string())?,
+                        kernel_vault::StageKind::Slide => sf
+                            .slide_deck
+                            .as_ref()
+                            .map(serde_json::to_value)
+                            .transpose()
+                            .map_err(|e| e.to_string())?,
+                        kernel_vault::StageKind::Math => sf.math_board.clone(),
+                        kernel_vault::StageKind::Flashcard => sf
+                            .flashcard_deck
+                            .as_ref()
+                            .map(serde_json::to_value)
+                            .transpose()
+                            .map_err(|e| e.to_string())?,
+                        _ => {
+                            let mut full = serde_json::to_value(sf).map_err(|e| e.to_string())?;
+                            if let Some(map) = full.as_object_mut() {
+                                map.remove("steps");
+                            }
+                            Some(full)
+                        }
+                    };
+                    if let Some(val) = payload_value {
+                        entries.push((payload_path.clone(), bundle_json_compact(&val)?));
+                        wrote_payload = true;
+                    }
+                    let steps_file = if sf.steps.is_empty() {
+                        serde_json::Value::Null
+                    } else {
+                        let s_path = format!("{dir}/timeline/archived/{id_seg}.json");
+                        entries.push((
+                            s_path.clone(),
+                            bundle_json_compact(&serde_json::to_value(&sf.steps).map_err(|e| e.to_string())?)?,
+                        ));
+                        serde_json::Value::String(s_path)
+                    };
+                    step_count += sf.steps.len();
+                    archived_files.push(serde_json::json!({
+                        "id": sf.id,
+                        "kind": sf.kind,
+                        "kindTag": kind_tag,
+                        "fileName": sf.file_name,
+                        "updatedAt": sf.updated_at,
+                        "file": if wrote_payload { serde_json::Value::String(payload_path) } else { serde_json::Value::Null },
+                        "stepsFile": steps_file,
+                    }));
+                }
+            }
+            if let Some(ids) = &stage.stage_file_active_ids {
+                stage_meta.insert(
+                    "stageFileActiveIds".into(),
+                    serde_json::to_value(ids).map_err(|e| e.to_string())?,
+                );
+            }
+            if let Some(names) = &stage.stage_file_active_names {
+                stage_meta.insert(
+                    "stageFileActiveNames".into(),
+                    serde_json::to_value(names).map_err(|e| e.to_string())?,
+                );
+            }
+
+            // Split timeline/ into active / histories / branches
+            let active_steps_path = format!("{dir}/timeline/active.json");
             entries.push((
-                format!("{dir}/steps.json"),
-                bundle_json(&steps_value)?,
+                active_steps_path.clone(),
+                bundle_json_compact(&serde_json::to_value(&stage.steps).map_err(|e| e.to_string())?)?,
             ));
-            let mut histories_steps = 0usize;
+            timeline_meta.insert("active".into(), serde_json::Value::String(active_steps_path));
+            step_count += stage.steps.len();
+
             if let Some(histories) = &stage.step_histories {
+                let histories_path = format!("{dir}/timeline/histories.json");
+                entries.push((
+                    histories_path.clone(),
+                    bundle_json_compact(&serde_json::to_value(histories).map_err(|e| e.to_string())?)?,
+                ));
+                timeline_meta.insert("histories".into(), serde_json::Value::String(histories_path));
                 for list in histories.values() {
-                    histories_steps += list.len();
+                    step_count += list.len();
                 }
             }
-            let archived_steps = stage
-                .stage_files
-                .as_ref()
-                .map(|files| files.iter().map(|file| file.steps.len()).sum::<usize>())
-                .unwrap_or(0);
-            step_count += stage.steps.len() + histories_steps + archived_steps;
 
-            let mut used_note_paths = std::collections::HashSet::new();
-            for (index, note) in stage.notes.iter().enumerate() {
-                let safe_name = safe_archive_segment(&note.file_name, "note");
-                let file_name = if safe_name.to_lowercase().ends_with(".md") {
-                    safe_name
-                } else {
-                    format!("{safe_name}.md")
-                };
-                let mut note_path = format!("{dir}/files/notes/{file_name}");
-                let mut bump = 1usize;
-                while !used_note_paths.insert(note_path.clone()) {
-                    bump += 1;
-                    let stem = file_name.trim_end_matches(".md");
-                    note_path = format!("{dir}/files/notes/{stem}-{index}-{bump}.md");
-                }
+            let branches_path = format!("{dir}/timeline/branches.json");
+            entries.push((
+                branches_path.clone(),
+                bundle_json_compact(&serde_json::to_value(&stage.branches).map_err(|e| e.to_string())?)?,
+            ));
+            timeline_meta.insert("branches".into(), serde_json::Value::String(branches_path));
+
+            // Real Markdown notes under stage/notes/
+            let mut used_note_names = std::collections::HashSet::new();
+            for note in &stage.notes {
+                let raw_name = safe_archive_segment(&note.file_name, "note");
+                let stem = raw_name
+                    .strip_suffix(".md")
+                    .or_else(|| raw_name.strip_suffix(".MD"))
+                    .unwrap_or(&raw_name);
+                let unique_stem = unique_archive_segment(&mut used_note_names, stem, "note");
+                let note_path = format!("{dir}/stage/notes/{unique_stem}.md");
                 entries.push((note_path.clone(), note.markdown.as_bytes().to_vec()));
                 notes_index.push(serde_json::json!({
                     "id": note.id,
@@ -1539,15 +1789,17 @@ fn write_notebook_export_zip<W: std::io::Write + std::io::Seek>(
             "updatedAt": session.updated_at,
             "viewState": session.view_state,
             "hasStageData": has_stage,
-            "files": file_index,
+            "activeFiles": active_files,
+            "archivedFiles": archived_files,
+            "stageMeta": stage_meta,
+            "timeline": timeline_meta,
             "notes": notes_index,
             "activeNoteId": session.stage_data.as_ref().and_then(|s| s.active_note_id.clone()),
-            "legacyExamPaper": legacy_exam_paper,
         });
-        entries.push((format!("{dir}/session.json"), bundle_json(&meta)?));
+        entries.push((format!("{dir}/session.json"), bundle_json_compact(&meta)?));
         entries.push((
             format!("{dir}/messages.json"),
-            bundle_json(&serde_json::to_value(&session.messages).map_err(|e| e.to_string())?)?,
+            bundle_json_compact(&serde_json::to_value(&session.messages).map_err(|e| e.to_string())?)?,
         ));
         study_index.push(serde_json::json!({
             "id": session.id,
@@ -1556,15 +1808,17 @@ fn write_notebook_export_zip<W: std::io::Write + std::io::Seek>(
         }));
     }
 
+    // Concierge sessions
     let mut concierge_index: Vec<serde_json::Value> = Vec::new();
+    let mut used_concierge_dirs = std::collections::HashSet::new();
     let mut concierge_session_count = 0usize;
     for session in &doc.concierge_sessions {
         concierge_session_count += 1;
-        let cid = safe_archive_segment(&session.id, "concierge");
+        let cid = unique_archive_segment(&mut used_concierge_dirs, &session.id, "concierge");
         let dir = format!("sessions/concierge/{cid}");
         entries.push((
             format!("{dir}/session.json"),
-            bundle_json(&serde_json::json!({
+            bundle_json_compact(&serde_json::json!({
                 "id": session.id,
                 "title": session.title,
                 "isSystem": session.is_system,
@@ -1573,7 +1827,7 @@ fn write_notebook_export_zip<W: std::io::Write + std::io::Seek>(
         ));
         entries.push((
             format!("{dir}/messages.json"),
-            bundle_json(&serde_json::to_value(&session.messages).map_err(|e| e.to_string())?)?,
+            bundle_json_compact(&serde_json::to_value(&session.messages).map_err(|e| e.to_string())?)?,
         ));
         concierge_index.push(serde_json::json!({
             "id": session.id,
@@ -1581,54 +1835,88 @@ fn write_notebook_export_zip<W: std::io::Write + std::io::Seek>(
             "path": format!("{dir}/session.json"),
         }));
     }
-    let _ = (clean_tts_text, split_tts_segments);
 
-    for (name, index) in [
-        ("attachments/index.json", serde_json::json!({"entries": attachment_index})),
-        ("audio/index.json", serde_json::json!({"entries": audio_index})),
-    ] {
-        entries.push((name.into(), bundle_json(&index)?));
+    let mut audio_index: Vec<serde_json::Value> = Vec::new();
+    let mut audio_entries: Vec<(String, PathBuf)> = Vec::new();
+    for clip in voice_files {
+        let key = &clip.key;
+        let ext = audio_extension(&clip.mime_type);
+        let archive_path = format!("audio/clips/{key}.{ext}");
+        audio_index.push(serde_json::json!({
+            "file": archive_path,
+            "key": key,
+            "mimeType": clip.mime_type,
+            "sizeBytes": clip.size_bytes,
+        }));
+        audio_entries.push((archive_path, clip.path.clone()));
     }
+
+    if !annotation_index.is_empty() {
+        entries.push((
+            "annotations/index.json".into(),
+            bundle_json_compact(&serde_json::json!({ "entries": annotation_index }))?,
+        ));
+    }
+    if !attachment_index.is_empty() {
+        entries.push((
+            "attachments/index.json".into(),
+            bundle_json_compact(&serde_json::json!({ "entries": attachment_index }))?,
+        ));
+    }
+    entries.push((
+        "audio/index.json".into(),
+        bundle_json_compact(&serde_json::json!({ "entries": audio_index }))?,
+    ));
 
     let manifest = serde_json::json!({
         "format": NOTEBOOK_BUNDLE_FORMAT,
         "version": NOTEBOOK_BUNDLE_VERSION,
-        "exportedAt": chrono::Utc::now().to_rfc3339(),
+        "exportedAt": exported_at,
         "title": doc.title,
-        "home": "home.json",
-        "working": "working.json",
+        "notebook": "notebook.json",
+        "readme": "README.md",
+        "plan": {
+            "topics": "plan/topics.json",
+            "focusLessons": "plan/focus_lessons.json",
+            "schedules": "plan/schedules.json",
+        },
+        "sourcesIndex": "sources/index.json",
+        "examsIndex": "exams/index.json",
         "sessions": {
             "study": study_index,
             "concierge": concierge_index,
         },
-        "attachmentsIndex": "attachments/index.json",
+        "annotationsIndex": if annotation_index.is_empty() { serde_json::Value::Null } else { serde_json::json!("annotations/index.json") },
+        "attachmentsIndex": if attachment_index.is_empty() { serde_json::Value::Null } else { serde_json::json!("attachments/index.json") },
         "audioIndex": "audio/index.json",
         "counts": {
             "studySessions": study_session_count,
             "conciergeSessions": concierge_session_count,
             "steps": step_count,
             "notes": note_count,
-            "attachments": attachment_entries.len(),
+            "examPapers": doc.exam_papers.len(),
+            "sources": doc.sources.len(),
+            "sourceFiles": source_file_index.len(),
+            "annotations": annotation_index.len(),
+            "attachments": attachment_index.len(),
             "voiceFiles": voice_files.len(),
         },
     });
-    let manifest_json = bundle_json(&manifest)?;
+    let manifest_json = bundle_json_pretty(&manifest)?;
 
     let mut zip = zip::ZipWriter::new(writer);
-    // ZIP64 entry flag avoids a 4 GiB per-file failure for uncapped attachments.
-    let options = zip::write::SimpleFileOptions::default()
-        .compression_method(zip::CompressionMethod::Deflated)
-        .large_file(true);
-    zip_write_entry(&mut zip, "manifest.json", &manifest_json, options)?;
+    zip_write_entry(&mut zip, "manifest.json", &manifest_json, zip_options_for_path("manifest.json"))?;
     for (name, bytes) in &entries {
-        zip_write_entry(&mut zip, name, bytes, options)?;
+        zip_write_entry(&mut zip, name, bytes, zip_options_for_path(name))?;
     }
-    attachment_entries.sort_by(|a, b| a.0.cmp(&b.0));
-    for (archive_path, absolute) in attachment_entries {
-        zip_write_disk_file(&mut zip, &archive_path, &absolute, options)?;
+    disk_entries.sort_by(|a, b| a.0.cmp(&b.0));
+    for (archive_path, absolute) in disk_entries {
+        let opts = zip_options_for_path(&archive_path);
+        zip_write_disk_file(&mut zip, &archive_path, &absolute, opts)?;
     }
     for (archive_path, absolute) in audio_entries {
-        zip_write_disk_file(&mut zip, &archive_path, &absolute, options)?;
+        let opts = zip_options_for_path(&archive_path);
+        zip_write_disk_file(&mut zip, &archive_path, &absolute, opts)?;
     }
     let writer = zip.finish().map_err(|e| format!("写入笔记本 ZIP 失败：{e}"))?;
     Ok(writer)
@@ -1668,6 +1956,13 @@ fn read_zip_entry_json<R: std::io::Read + std::io::Seek>(
     serde_json::from_slice(&bytes).map_err(|e| format!("{name} 不是有效 JSON：{e}"))
 }
 
+fn checked_bundle_path<'a>(path: &'a str, label: &str) -> Result<&'a str, String> {
+    if normalized_bundle_entry(path).is_none() {
+        return Err(format!("导出索引含有不安全的{label}路径：{path}"));
+    }
+    Ok(path)
+}
+
 fn zip_child_path(dir: &str, name: &str) -> String {
     format!("{}/{}", dir.trim_end_matches('/'), name)
 }
@@ -1678,39 +1973,38 @@ fn zip_parent_path(path: &str) -> Result<&str, String> {
         .ok_or_else(|| format!("导出索引路径无效：{path}"))
 }
 
-fn stable_json_slot<'a>(
-    value: &'a serde_json::Value,
-    field: &str,
-) -> &'a serde_json::Value {
-    value.get(field).unwrap_or(&serde_json::Value::Null)
-}
-
-fn build_bundle_stage_data<R: std::io::Read + std::io::Seek>(
+fn build_bundle_stage_data_v4<R: std::io::Read + std::io::Seek>(
     archive: &mut zip::ZipArchive<R>,
-    dir: &str,
     meta: &serde_json::Value,
 ) -> Result<serde_json::Value, String> {
-    let mut files: std::collections::BTreeMap<String, serde_json::Value> =
+    let mut active_files: std::collections::BTreeMap<String, serde_json::Value> =
         std::collections::BTreeMap::new();
-    if let Some(rows) = meta.get("files").and_then(|v| v.as_array()) {
+    if let Some(rows) = meta.get("activeFiles").and_then(|v| v.as_array()) {
         for row in rows {
             let kind = row.get("kind").and_then(|v| v.as_str()).unwrap_or("");
-            let file = row.get("file").and_then(|v| v.as_str()).unwrap_or("");
+            let file = checked_bundle_path(
+                row.get("file").and_then(|v| v.as_str()).unwrap_or(""),
+                "阶段文件",
+            )?;
             let parsed = read_zip_entry_json(archive, file)?;
-            files.insert(kind.to_string(), parsed);
+            active_files.insert(kind.to_string(), parsed);
         }
     }
-    let mindmap = files
+    let mindmap = active_files
         .remove("mindmap")
         .ok_or_else(|| "新版笔记本缺少 .mindmap 文件".to_string())?;
-    let slides = files
+    let slides = active_files
         .remove("slides")
         .ok_or_else(|| "新版笔记本缺少 .slides 文件".to_string())?;
-    let canvas = files.remove("canvas").unwrap_or_else(|| serde_json::json!({}));
+    let canvas = active_files.remove("canvas").unwrap_or_else(|| serde_json::json!({}));
+
     let mut notes = Vec::new();
     if let Some(rows) = meta.get("notes").and_then(|v| v.as_array()) {
         for row in rows {
-            let file = row.get("file").and_then(|v| v.as_str()).unwrap_or("");
+            let file = checked_bundle_path(
+                row.get("file").and_then(|v| v.as_str()).unwrap_or(""),
+                "笔记",
+            )?;
             let bytes = read_zip_entry_bytes(archive, file)?;
             let markdown = String::from_utf8(bytes)
                 .map_err(|_| format!("笔记文件不是 UTF-8：{file}"))?;
@@ -1722,31 +2016,103 @@ fn build_bundle_stage_data<R: std::io::Read + std::io::Seek>(
             }));
         }
     }
-    let steps_value = read_zip_entry_json(archive, &zip_child_path(dir, "steps.json"))?;
-    let mut sd = serde_json::json!({
+
+    let mut stage_files_out: Option<Vec<serde_json::Value>> = None;
+    if let Some(rows) = meta.get("archivedFiles").and_then(|v| v.as_array()) {
+        if !rows.is_empty() {
+            let mut restored = Vec::with_capacity(rows.len());
+            for row in rows {
+                let kind_tag = row.get("kindTag").and_then(|v| v.as_str()).unwrap_or("other");
+                let steps = if let Some(sf_path) = row.get("stepsFile").and_then(|v| v.as_str()) {
+                    read_zip_entry_json(archive, checked_bundle_path(sf_path, "归档步骤")?)?
+                } else {
+                    serde_json::json!([])
+                };
+                let mut obj = if kind_tag == "other" {
+                    if let Some(file) = row.get("file").and_then(|v| v.as_str()) {
+                        read_zip_entry_json(archive, checked_bundle_path(file, "归档文件")?)?
+                            .as_object()
+                            .cloned()
+                            .unwrap_or_default()
+                    } else {
+                        serde_json::Map::new()
+                    }
+                } else {
+                    let mut m = serde_json::Map::new();
+                    m.insert("id".into(), row.get("id").cloned().unwrap_or(serde_json::Value::Null));
+                    m.insert("kind".into(), row.get("kind").cloned().unwrap_or(serde_json::Value::Null));
+                    m.insert("fileName".into(), row.get("fileName").cloned().unwrap_or(serde_json::Value::String(String::new())));
+                    m.insert("updatedAt".into(), row.get("updatedAt").cloned().unwrap_or(serde_json::Value::String(String::new())));
+                    if let Some(file) = row.get("file").and_then(|v| v.as_str()) {
+                        let payload = read_zip_entry_json(archive, checked_bundle_path(file, "归档文件")?)?;
+                        match kind_tag {
+                            "canvas" => {
+                                if let Some(v) = payload.get("cards") { m.insert("cards".into(), v.clone()); }
+                                if let Some(v) = payload.get("edges") { m.insert("edges".into(), v.clone()); }
+                                if let Some(v) = payload.get("pinTags") { m.insert("pinTags".into(), v.clone()); }
+                                if let Some(v) = payload.get("inkStrokes") { m.insert("inkStrokes".into(), v.clone()); }
+                            }
+                            "mindmap" => { m.insert("mindmap".into(), payload); }
+                            "slides" => { m.insert("slideDeck".into(), payload); }
+                            "mathboard" => { m.insert("mathBoard".into(), payload); }
+                            "flashcards" => { m.insert("flashcardDeck".into(), payload); }
+                            _ => {}
+                        }
+                    }
+                    m
+                };
+                obj.insert("steps".into(), steps);
+                restored.push(serde_json::Value::Object(obj));
+            }
+            stage_files_out = Some(restored);
+        }
+    }
+
+    let timeline = meta.get("timeline").and_then(|v| v.as_object());
+    let steps = if let Some(p) = timeline.and_then(|t| t.get("active")).and_then(|v| v.as_str()) {
+        read_zip_entry_json(archive, checked_bundle_path(p, "步骤")?)?
+    } else {
+        serde_json::json!([])
+    };
+    let step_histories = if let Some(p) = timeline.and_then(|t| t.get("histories")).and_then(|v| v.as_str()) {
+        read_zip_entry_json(archive, checked_bundle_path(p, "历史步骤")?)?
+    } else {
+        serde_json::Value::Null
+    };
+    let branches = if let Some(p) = timeline.and_then(|t| t.get("branches")).and_then(|v| v.as_str()) {
+        read_zip_entry_json(archive, checked_bundle_path(p, "支线")?)?
+    } else {
+        serde_json::json!([])
+    };
+
+    let stage_meta = meta.get("stageMeta").and_then(|v| v.as_object());
+    let active_ids = stage_meta
+        .and_then(|m| m.get("stageFileActiveIds"))
+        .cloned()
+        .unwrap_or(serde_json::Value::Null);
+    let active_names = stage_meta
+        .and_then(|m| m.get("stageFileActiveNames"))
+        .cloned()
+        .unwrap_or(serde_json::Value::Null);
+
+    Ok(serde_json::json!({
         "cards": canvas.get("cards").cloned().unwrap_or_else(|| serde_json::json!([])),
         "edges": canvas.get("edges").cloned().unwrap_or_else(|| serde_json::json!([])),
         "mindmap": mindmap,
         "slideDeck": slides,
-        "flashcardDeck": files.remove("flashcards").unwrap_or(serde_json::Value::Null),
+        "flashcardDeck": active_files.remove("flashcards").unwrap_or(serde_json::Value::Null),
         "notes": notes,
         "activeNoteId": meta.get("activeNoteId").cloned().unwrap_or(serde_json::Value::Null),
-        "mathBoard": files.remove("mathboard").unwrap_or(serde_json::Value::Null),
-        "steps": stable_json_slot(&steps_value, "steps").clone(),
-        "stepHistories": stable_json_slot(&steps_value, "histories").clone(),
-        "branches": stable_json_slot(&steps_value, "branches").clone(),
+        "mathBoard": active_files.remove("mathboard").unwrap_or(serde_json::Value::Null),
+        "steps": steps,
+        "stepHistories": step_histories,
+        "branches": branches,
         "pinTags": canvas.get("pinTags").cloned().unwrap_or_else(|| serde_json::json!([])),
         "inkStrokes": canvas.get("inkStrokes").cloned().unwrap_or_else(|| serde_json::json!([])),
-        "stageFiles": stable_json_slot(&steps_value, "stageFiles").clone(),
-        "stageFileActiveIds": stable_json_slot(&steps_value, "stageFileActiveIds").clone(),
-        "stageFileActiveNames": stable_json_slot(&steps_value, "stageFileActiveNames").clone(),
-    });
-    if let Some(legacy) = meta.get("legacyExamPaper") {
-        if !legacy.is_null() {
-            sd["examPaper"] = legacy.clone();
-        }
-    }
-    Ok(sd)
+        "stageFiles": stage_files_out.map(serde_json::Value::Array).unwrap_or(serde_json::Value::Null),
+        "stageFileActiveIds": active_ids,
+        "stageFileActiveNames": active_names,
+    }))
 }
 
 #[cfg(test)]
@@ -1768,14 +2134,89 @@ fn notebook_document_from_reader<R: std::io::Read + std::io::Seek>(
             "不支持的笔记本导出版本 {version}；当前只接受 version {NOTEBOOK_BUNDLE_VERSION}，不提供旧版兼容导入"
         ));
     }
-    let mut doc_value = read_zip_entry_json(&mut archive, "home.json")?;
-    let working = read_zip_entry_json(&mut archive, "working.json")?;
-    if let (Some(dst), Some(src)) = (doc_value.as_object_mut(), working.as_object()) {
-        for (key, value) in src {
-            dst.insert(key.clone(), value.clone());
+
+    let notebook_path = checked_bundle_path(
+        manifest.get("notebook").and_then(|v| v.as_str()).unwrap_or("notebook.json"),
+        "notebook",
+    )?;
+    let notebook_meta = read_zip_entry_json(&mut archive, notebook_path)?;
+    let notebook_obj = notebook_meta
+        .as_object()
+        .ok_or_else(|| "notebook.json 不是对象".to_string())?;
+
+    let mut doc_map = serde_json::Map::new();
+    for key in [
+        "id",
+        "title",
+        "revision",
+        "paperTheme",
+        "paperPattern",
+        "activeSessionId",
+        "activeConciergeSessionId",
+        "conciergeMessages",
+    ] {
+        if let Some(v) = notebook_obj.get(key) {
+            doc_map.insert(key.into(), v.clone());
         }
     }
 
+    // Plan domain
+    if let Some(plan) = manifest.get("plan").and_then(|v| v.as_object()) {
+        if let Some(p) = plan.get("topics").and_then(|v| v.as_str()) {
+            doc_map.insert("topics".into(), read_zip_entry_json(&mut archive, checked_bundle_path(p, "topics")?)?);
+        }
+        if let Some(p) = plan.get("focusLessons").and_then(|v| v.as_str()) {
+            doc_map.insert("focusLessons".into(), read_zip_entry_json(&mut archive, checked_bundle_path(p, "focusLessons")?)?);
+        }
+        if let Some(p) = plan.get("schedules").and_then(|v| v.as_str()) {
+            doc_map.insert("schedules".into(), read_zip_entry_json(&mut archive, checked_bundle_path(p, "schedules")?)?);
+        }
+    }
+
+    // Sources domain
+    let mut sources_out = Vec::new();
+    if let Some(src_idx_path) = manifest.get("sourcesIndex").and_then(|v| v.as_str()) {
+        let src_idx = read_zip_entry_json(&mut archive, checked_bundle_path(src_idx_path, "sourcesIndex")?)?;
+        if let Some(rows) = src_idx.get("entries").and_then(|v| v.as_array()) {
+            for row in rows {
+                let content = if let Some(ext_path) = row.get("extractedFile").and_then(|v| v.as_str()) {
+                    let bytes = read_zip_entry_bytes(&mut archive, checked_bundle_path(ext_path, "资料正文")?)?;
+                    String::from_utf8(bytes).map_err(|_| format!("资料正文不是 UTF-8：{ext_path}"))?
+                } else {
+                    String::new()
+                };
+                sources_out.push(serde_json::json!({
+                    "id": row.get("id").cloned().unwrap_or(serde_json::Value::Null),
+                    "title": row.get("title").cloned().unwrap_or(serde_json::Value::Null),
+                    "kind": row.get("kind").cloned().unwrap_or(serde_json::Value::Null),
+                    "content": content,
+                    "filePath": row.get("filePath").cloned().unwrap_or(serde_json::Value::Null),
+                    "sizeBytes": row.get("sizeBytes").cloned().unwrap_or(serde_json::Value::Null),
+                    "mimeType": row.get("mimeType").cloned().unwrap_or(serde_json::Value::Null),
+                    "addedAt": row.get("addedAt").cloned().unwrap_or(serde_json::Value::Null),
+                }));
+            }
+        }
+    }
+    doc_map.insert("sources".into(), serde_json::Value::Array(sources_out));
+
+    // Exams domain
+    let mut exams_out = Vec::new();
+    if let Some(exams_idx_path) = manifest.get("examsIndex").and_then(|v| v.as_str()) {
+        let exams_idx = read_zip_entry_json(&mut archive, checked_bundle_path(exams_idx_path, "examsIndex")?)?;
+        if let Some(rows) = exams_idx.get("entries").and_then(|v| v.as_array()) {
+            for row in rows {
+                let file = checked_bundle_path(
+                    row.get("file").and_then(|v| v.as_str()).ok_or_else(|| "试卷索引缺少文件路径".to_string())?,
+                    "试卷",
+                )?;
+                exams_out.push(read_zip_entry_json(&mut archive, file)?);
+            }
+        }
+    }
+    doc_map.insert("examPapers".into(), serde_json::Value::Array(exams_out));
+
+    // Study sessions
     let mut study_sessions = Vec::new();
     if let Some(rows) = manifest
         .get("sessions")
@@ -1783,13 +2224,10 @@ fn notebook_document_from_reader<R: std::io::Read + std::io::Seek>(
         .and_then(|v| v.as_array())
     {
         for row in rows {
-            let path = row
-                .get("path")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| "导出索引缺少 study session 路径".to_string())?;
-            if normalized_bundle_entry(path).is_none() {
-                return Err(format!("导出索引含有不安全的路径：{path}"));
-            }
+            let path = checked_bundle_path(
+                row.get("path").and_then(|v| v.as_str()).ok_or_else(|| "导出索引缺少 study session 路径".to_string())?,
+                "study session",
+            )?;
             let meta = read_zip_entry_json(&mut archive, path)?;
             let dir = zip_parent_path(path)?;
             let messages = read_zip_entry_json(&mut archive, &zip_child_path(dir, "messages.json"))?;
@@ -1803,7 +2241,7 @@ fn notebook_document_from_reader<R: std::io::Read + std::io::Seek>(
                 "viewState": meta.get("viewState").cloned().unwrap_or(serde_json::Value::Null),
             });
             if meta.get("hasStageData").and_then(|v| v.as_bool()) == Some(true) {
-                let stage = build_bundle_stage_data(&mut archive, dir, &meta)?;
+                let stage = build_bundle_stage_data_v4(&mut archive, &meta)?;
                 session
                     .as_object_mut()
                     .unwrap()
@@ -1812,11 +2250,38 @@ fn notebook_document_from_reader<R: std::io::Read + std::io::Seek>(
             study_sessions.push(session);
         }
     }
-    doc_value
-        .as_object_mut()
-        .ok_or_else(|| "home.json 不是对象".to_string())?
-        .insert("sessions".into(), serde_json::Value::Array(study_sessions));
 
+    // Restore top-level workspace projection without redundant storage when owned by active session
+    let ws_src = notebook_obj.get("workspaceSource").and_then(|v| v.as_object());
+    let ws_value = match ws_src.and_then(|s| s.get("mode")).and_then(|v| v.as_str()) {
+        Some("session") => {
+            let target_sid = ws_src
+                .and_then(|s| s.get("sessionId"))
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "workspaceSource 缺少 sessionId".to_string())?;
+            study_sessions
+                .iter()
+                .find(|s| s.get("id").and_then(|v| v.as_str()) == Some(target_sid))
+                .and_then(|s| s.get("stageData"))
+                .cloned()
+                .ok_or_else(|| format!("workspaceSource 引用的会话不存在或缺少舞台数据：{target_sid}"))?
+        }
+        _ => {
+            let file = ws_src
+                .and_then(|s| s.get("file"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("workspace.json");
+            read_zip_entry_json(&mut archive, checked_bundle_path(file, "workspace")?)?
+        }
+    };
+    if let Some(ws_obj) = ws_value.as_object() {
+        for (key, value) in ws_obj {
+            doc_map.insert(key.clone(), value.clone());
+        }
+    }
+    doc_map.insert("sessions".into(), serde_json::Value::Array(study_sessions));
+
+    // Concierge sessions
     let mut concierge_sessions = Vec::new();
     if let Some(rows) = manifest
         .get("sessions")
@@ -1824,13 +2289,10 @@ fn notebook_document_from_reader<R: std::io::Read + std::io::Seek>(
         .and_then(|v| v.as_array())
     {
         for row in rows {
-            let path = row
-                .get("path")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| "导出索引缺少 concierge session 路径".to_string())?;
-            if normalized_bundle_entry(path).is_none() {
-                return Err(format!("导出索引含有不安全的路径：{path}"));
-            }
+            let path = checked_bundle_path(
+                row.get("path").and_then(|v| v.as_str()).ok_or_else(|| "导出索引缺少 concierge session 路径".to_string())?,
+                "concierge session",
+            )?;
             let meta = read_zip_entry_json(&mut archive, path)?;
             let dir = zip_parent_path(path)?;
             let messages = read_zip_entry_json(&mut archive, &zip_child_path(dir, "messages.json"))?;
@@ -1843,12 +2305,10 @@ fn notebook_document_from_reader<R: std::io::Read + std::io::Seek>(
             }));
         }
     }
-    doc_value
-        .as_object_mut()
-        .unwrap()
-        .insert("conciergeSessions".into(), serde_json::Value::Array(concierge_sessions));
+    doc_map.insert("conciergeSessions".into(), serde_json::Value::Array(concierge_sessions));
 
-    serde_json::from_value(doc_value).map_err(|e| format!("笔记本内容格式不匹配：{e}"))
+    serde_json::from_value(serde_json::Value::Object(doc_map))
+        .map_err(|e| format!("笔记本内容格式不匹配：{e}"))
 }
 
 #[cfg(test)]
@@ -1865,20 +2325,21 @@ fn extract_bundle_files_from<R: std::io::Read + std::io::Seek>(
     // Audio is streamed to a temporary workspace-side voice directory. MIME
     // metadata from the export index is written beside it as a private sidecar
     // so the global cache restoration never guesses WAV/OGG/unknown types as MP3.
-    let audio_mimes: std::collections::HashMap<String, String> = read_zip_entry_json(archive, "audio/index.json")
-        .ok()
-        .and_then(|index| index.get("entries").and_then(|v| v.as_array()).cloned())
-        .map(|rows| rows.into_iter().filter_map(|row| {
-            let file = row.get("file")?.as_str()?.to_string();
-            let mime = row.get("mimeType")?.as_str()?.trim().to_string();
-            (mime.starts_with("audio/") && mime.len() <= 128).then_some((file, mime))
-        }).collect())
-        .unwrap_or_default();
-    // Archive paths are attacker-controlled. Detect duplicate/case-colliding
-    // attachment paths, flattened voice names and MIME sidecars BEFORE creating
-    // each output; never let a later entry silently replace an earlier clip or
-    // attachment. Case-insensitive keys also protect Windows/macOS imports of
-    // bundles that were produced on a case-sensitive filesystem.
+    let mut audio_mimes = std::collections::HashMap::new();
+    if archive.file_names().any(|name| name == "audio/index.json") {
+        let index = read_zip_entry_json(archive, "audio/index.json")?;
+        let rows = index["entries"].as_array().ok_or("audio/index.json 缺少 entries 数组")?;
+        for row in rows {
+            let file = row["file"].as_str().ok_or("配音索引缺少文件名")?.replace('\\', "/");
+            let mime = row["mimeType"].as_str().unwrap_or_default().trim();
+            if !mime.starts_with("audio/") || mime.len() <= 6 || mime.len() > 128 {
+                return Err(format!("无效的配音 MIME 类型：{file}"));
+            }
+            if audio_mimes.insert(file.to_lowercase(), mime.to_owned()).is_some() {
+                return Err(format!("重复的配音索引：{file}"));
+            }
+        }
+    }
     let mut claimed_destinations = std::collections::HashSet::<String>::new();
     let destination_key = |path: &std::path::Path| {
         path.strip_prefix(workspace)
@@ -1891,30 +2352,43 @@ fn extract_bundle_files_from<R: std::io::Read + std::io::Seek>(
         let mut entry = archive
             .by_index(index)
             .map_err(|e| format!("读取笔记本 ZIP 条目失败：{e}"))?;
-        let entry_name = entry.name().to_string();
-        let (relative_raw, voice) = if let Some(rest) = entry_name.strip_prefix("attachments/files/") {
-            (rest.to_string(), false)
-        } else if let Some(rest) = entry_name.strip_prefix("audio/files/") {
-            (rest.to_string(), true)
-        } else {
-            continue;
-        };
+        let entry_name = entry.name().replace('\\', "/");
+        let (relative_raw, target_subdir, is_voice) =
+            if let Some(rest) = entry_name.strip_prefix("sources/files/") {
+                (rest.to_string(), Some("sources"), false)
+            } else if let Some(rest) = entry_name.strip_prefix("annotations/files/") {
+                (rest.to_string(), Some("annotations"), false)
+            } else if let Some(rest) = entry_name.strip_prefix("attachments/files/") {
+                (rest.to_string(), None, false)
+            } else if let Some(rest) = entry_name.strip_prefix("audio/clips/") {
+                (rest.to_string(), Some("voice"), true)
+            } else {
+                continue;
+            };
         if entry.is_dir() {
             continue;
         }
         let Some(relative) = normalized_bundle_entry(&relative_raw) else {
             return Err(format!("笔记本 ZIP 含有不安全的文件路径：{entry_name}"));
         };
-        let destination = if voice {
+        if !is_voice && target_subdir.is_none() {
+            let rel_norm = relative.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
+            if rel_norm == "canvas.json" || rel_norm == "notebooks.json" {
+                return Err(format!("笔记本 ZIP 含有受保护的内部路径：{entry_name}"));
+            }
+        }
+        let destination = if is_voice {
             let name = relative
                 .file_name()
                 .ok_or_else(|| format!("无效的配音文件路径：{entry_name}"))?;
             workspace.join("voice").join(name)
+        } else if let Some(subdir) = target_subdir {
+            workspace.join(subdir).join(relative)
         } else {
             workspace.join(relative)
         };
-        let sidecar = if voice {
-            audio_mimes.get(&entry_name).and_then(|mime| {
+        let sidecar = if is_voice {
+            audio_mimes.get(&entry_name.to_lowercase()).and_then(|mime| {
                 let key = destination.file_stem().and_then(|stem| stem.to_str())?;
                 if key.is_empty() || key.len() > 128
                     || !key.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
@@ -1951,7 +2425,6 @@ fn extract_bundle_files_from<R: std::io::Read + std::io::Seek>(
             use std::io::Write as _;
             let mut output = std::fs::File::create(&destination)
                 .map_err(|e| format!("创建解压文件 {} 失败：{e}", destination.display()))?;
-            // No take()/read_to_end()/size precheck: uncapped backups stream to disk.
             std::io::copy(&mut entry, &mut output)
                 .map_err(|e| format!("流式解压 {entry_name} 失败：{e}"))?;
             output.flush().map_err(|e| format!("落盘 {} 失败：{e}", destination.display()))?;
@@ -2031,9 +2504,10 @@ where
     Ok(doc)
 }
 
-/// Export the active notebook as a v3 portable ZIP: home/working metadata,
-/// per-session messages and steps, real .canvas/.mindmap/.slides/... files,
-/// markdown notes, attachments, concierge sessions and cached narration audio.
+/// Export the active notebook as a v4 portable ZIP: domain-organized plan/,
+/// sources/, exams/, readable sessions/study/<slug>-<id>/ with standalone stage/
+/// files and split timeline/, concierge sessions, annotations/, attachments/
+/// (excluding internal Vault caches) and cached narration audio.
 #[tauri::command]
 async fn export_notebook_file(
     app: AppHandle,
@@ -2099,8 +2573,8 @@ async fn export_notebook_file(
     Ok(output_path)
 }
 
-/// Import a v3 ZIP bundle as a brand-new notebook. Deliberately no legacy
-/// fallback: old JSON / old canvas.json-only ZIPs are rejected.
+/// Import a v4 ZIP bundle as a brand-new notebook. Deliberately no legacy
+/// fallback: older v3/v2/JSON bundles are rejected.
 #[tauri::command]
 async fn import_notebook_file(
     app: AppHandle,
@@ -2122,7 +2596,7 @@ async fn import_notebook_file(
         drop(magic_file);
         if magic_len < 2 || !(magic.starts_with(b"PK\x03\x04") || magic.starts_with(b"PK\x05\x06")) {
             return Err(
-                "只支持新版 jingjing-notebook v3 ZIP；旧版 JSON / 旧 canvas.json 包不再兼容，请用新版重新导出"
+                "只支持新版 jingjing-notebook v4 ZIP；旧版导出包不再兼容，请用新版重新导出"
                     .into(),
             );
         }
@@ -2298,11 +2772,44 @@ pub fn run() {
     kernel_auth::ensure_loopback_no_proxy();
     #[cfg(all(target_os = "windows", not(debug_assertions)))]
     guard_low_integrity_launch();
+    let context = tauri::generate_context!();
+    #[cfg(target_os = "windows")]
+    let context = {
+        let mut context = context;
+        // Wry 0.58 maps this flag to both IsPinchZoomEnabled and
+        // IsZoomControlEnabled. Without the former, WebView2 drops precision
+        // touchpad pinches before the board's wheel handler can see them.
+        if let Some(main) = context
+            .config_mut()
+            .app
+            .windows
+            .iter_mut()
+            .find(|window| window.label == "main")
+        {
+            main.zoom_hotkeys_enabled = true;
+        }
+        context
+    };
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .setup(|app| {
+            #[cfg(target_os = "windows")]
+            if let Some(main) = app.get_webview_window("main") {
+                main.with_webview(|webview| {
+                    // SAFETY: with_webview runs on the owning UI thread. Keep
+                    // browser zoom shortcuts off without disabling pinch input.
+                    let result = unsafe {
+                        webview.controller().CoreWebView2()
+                            .and_then(|core| core.Settings())
+                            .and_then(|settings| settings.SetIsZoomControlEnabled(false))
+                    };
+                    if let Err(error) = result {
+                        eprintln!("[webview] could not disable browser zoom: {error}");
+                    }
+                })?;
+            }
             let app_data = app.path().app_data_dir().unwrap_or_else(|_| {
                 dirs::data_local_dir()
                     .unwrap_or_else(|| PathBuf::from("."))
@@ -2342,6 +2849,17 @@ pub fn run() {
                 Arc::clone(&skills),
                 initial_doc,
             ));
+            let (record_tx, mut record_rx) = mpsc::unbounded_channel::<PrefetchRecordEvent>();
+            runtime.set_prefetch_observer_sync(Some(record_tx));
+            let event_app = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                while let Some(update) = record_rx.recv().await {
+                    let job_id = update.job_id;
+                    if event_app.emit("prefetch-record", update).is_err() {
+                        eprintln!("[prefetch:{job_id}] observer-delivery-failed");
+                    }
+                }
+            });
 
             app.manage(AppState {
                 auth,
@@ -2382,6 +2900,7 @@ pub fn run() {
             list_skills,
             run_agent_turn,
             prefetch_next_step,
+            wait_prefetch_change,
             run_concierge_turn,
             cancel_agent_turn,
             reset_conversation,
@@ -2412,7 +2931,7 @@ pub fn run() {
             export_notebook_file,
             import_notebook_file,
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running 鲸鲸大学堂");
 }
 

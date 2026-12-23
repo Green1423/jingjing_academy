@@ -48,8 +48,8 @@ export const StudyCardNode: React.FC<NodeProps<StudyFlowNode>> = ({ data }) => {
   };
 
   const cardSurface = isLightPaper
-    ? `bg-[var(--md-sys-color-surface-container-lowest)] text-jj-ink border-black/10 ${SHADOW_CLASSES.cardLight}`
-    : `bg-jj-slate text-jj-mist border-white/10 ${SHADOW_CLASSES.cardDark}`;
+    ? `bg-[var(--md-sys-color-surface-container-lowest)] text-jj-ink border-jj-ink/10 ${SHADOW_CLASSES.cardLight}`
+    : `bg-jj-slate text-jj-mist border-jj-paper/10 ${SHADOW_CLASSES.cardDark}`;
 
   const stripColor =
     card.digestion === 'internalized'
@@ -131,8 +131,8 @@ export const StudyCardNode: React.FC<NodeProps<StudyFlowNode>> = ({ data }) => {
   // Lightweight floating Text Box card
   if (card.kind === 'text') {
     const textBg = isLightPaper
-      ? 'bg-[var(--md-sys-color-surface-container-lowest)]/75 text-jj-ink border-black/10'
-      : 'bg-jj-slate/70 text-jj-mist border-white/10';
+      ? 'bg-[var(--md-sys-color-surface-container-lowest)]/75 text-jj-ink border-jj-ink/10'
+      : 'bg-jj-slate/70 text-jj-mist border-jj-paper/10';
     return (
       <div
         data-ctx-card-id={card.id}
@@ -200,7 +200,7 @@ export const StudyCardNode: React.FC<NodeProps<StudyFlowNode>> = ({ data }) => {
             双击编辑图片内容
           </div>
         )}
-        <div className="px-3.5 py-2.5 flex items-center justify-between gap-2 border-t border-white/10">
+        <div className="px-3.5 py-2.5 flex items-center justify-between gap-2 border-t border-jj-paper/10">
           <div className="min-w-0">
             <div className="text-jj-12-5 font-medium truncate flex items-center gap-1.5">
               <ImageIcon className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)] shrink-0" />

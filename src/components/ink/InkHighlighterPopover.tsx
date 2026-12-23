@@ -1,3 +1,4 @@
+import { SafePopoverContent } from '@/components/ui/SafeMenuContent';
 import type { FC } from 'react';
 import * as Popover from '@radix-ui/react-popover';
 import { Highlighter } from 'lucide-react';
@@ -21,21 +22,22 @@ export const InkHighlighterPopover: FC<InkHighlighterPopoverProps> = ({ config, 
             ? 'bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-tertiary)] font-medium'
             : 'text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]'
         }`}
+        aria-pressed={config.activeTool === 'highlighter'}
         title="荧光笔（支持直线绘制）"
       >
         <Highlighter className="w-3.5 h-3.5" />
         <span
           style={{ backgroundColor: config.highlighter.color }}
-          className="w-2 h-2 rounded-full border border-white/40"
+          className="w-2 h-2 rounded-full border border-jj-paper/40"
         />
       </button>
     </Popover.Trigger>
     <Popover.Portal>
-      <Popover.Content data-slot="popover-content"
+      <SafePopoverContent data-slot="popover-content"
         side="bottom"
         align="start"
         sideOffset={8}
-        className="z-50 w-60 p-3.5 rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] shadow-2xl space-y-3 text-xs"
+        className="z-50 max-w-[calc(100vw-1rem)] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto overscroll-contain w-60 p-3.5 rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] shadow-2xl space-y-3 text-xs"
       >
         <div className="text-center font-semibold">荧光笔</div>
         <div className="h-11 rounded-xl bg-[var(--md-sys-color-surface-container)] flex items-center justify-center px-4">
@@ -67,6 +69,7 @@ export const InkHighlighterPopover: FC<InkHighlighterPopoverProps> = ({ config, 
           </div>
           <input
             type="range"
+            aria-label="不透明度"
             min={15}
             max={75}
             value={Math.round(config.highlighter.opacity * 100)}
@@ -84,6 +87,8 @@ export const InkHighlighterPopover: FC<InkHighlighterPopoverProps> = ({ config, 
           {INK_PALETTES.highlighter.map((hex) => (
             <button
               key={hex}
+              aria-label={`颜色 ${hex}`}
+              aria-pressed={config.highlighter.color === hex}
               type="button"
               onClick={() =>
                 onChange({
@@ -93,7 +98,7 @@ export const InkHighlighterPopover: FC<InkHighlighterPopoverProps> = ({ config, 
                 })
               }
               style={{ backgroundColor: hex }}
-              className={`w-6 h-6 rounded-full border border-white/25 ${
+              className={`w-6 h-6 rounded-full border border-jj-paper/25 ${
                 config.highlighter.color === hex ? 'ring-2 ring-[var(--md-sys-color-tertiary)] scale-110' : ''
               }`}
             />
@@ -126,7 +131,7 @@ export const InkHighlighterPopover: FC<InkHighlighterPopoverProps> = ({ config, 
             className="accent-[var(--md-sys-color-tertiary)] w-4 h-4"
           />
         </label>
-      </Popover.Content>
+      </SafePopoverContent>
     </Popover.Portal>
   </Popover.Root>
 );

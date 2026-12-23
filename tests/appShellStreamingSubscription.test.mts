@@ -5,10 +5,11 @@ import test from 'node:test';
 test('App shell subscribes to derived stage visibility instead of the streaming document snapshot', () => {
   const source = fs.readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
   const start = source.indexOf('useAcademyStore(');
-  const end = source.indexOf('const toastPresence', start);
+  const end = source.indexOf('const [shortcutsOpen', start);
   assert.ok(start > 0 && end > start);
   const head = source.slice(start, end);
   assert.doesNotMatch(head, /\bdoc:\s*s\.doc\b/);
+  assert.doesNotMatch(head, /\btoastMessage\b|\bretryPrompt\b/);
   assert.doesNotMatch(head, /\bhallVisible:|\bactiveSessionId:\s*s\.activeSessionId|\bmainlineHallOpen:\s*s\.mainlineHallOpen/);
   assert.match(head, /stageActive:\s*Boolean\(session && session\.activeStage !== 'none'\) && !hallVisible/);
   assert.match(head, /const hallVisible = Boolean\([\s\S]*?isMainlineWithBranches\(s\.doc, session\.id\)/);
@@ -28,7 +29,7 @@ test('StepAutoController subscribes to derived stage/completion fields and strea
   assert.match(selector, /isCompletedNow:\s*isStepCompletedNow\(s\.doc, s\.activeStepIndex, s\.lessonCompleted\)/);
   assert.match(selector, /slideAutoAdvanceAllowed:\s*activeStage !== 'slide'\s*\|\| \(slideReadiness\(s\.doc\)\.ready && s\.doc\.steps\.length > 0\)/);
   assert.match(selector, /docId:\s*s\.doc\.id,\s*docRevision:\s*s\.doc\.revision,\s*docStepsLength:\s*s\.doc\.steps\.length/);
-  assert.match(source, /\}, \[docId, activeSessionId, viewMode\]\);/);
+  assert.match(source, /\}, \[docId, activeSessionId, viewMode, docRevision, activeStage, stepMode,\s*prefetchEnabled, prefetchConfigKey, prefetchHold, activeStepIndex, docStepsLength\]\);/);
   assert.match(source, /live\.doc\.id !== docId/);
   assert.match(source, /useShallow\(\(s\) => \{[\s\S]*?setAutoAdvanceCountdownSec:\s*s\.setAutoAdvanceCountdownSec,\s*\};\s*\}\)/);
 });
@@ -120,8 +121,11 @@ test('StageFooter and ChatDrawer no longer rerender on every doc field during st
   assert.doesNotMatch(footer, /const doc = useAcademyStore\(\(s\) => s\.doc\)/);
   const drawer = fs.readFileSync(new URL('../src/components/ChatDrawer.tsx', import.meta.url), 'utf8');
   assert.doesNotMatch(drawer, /\bdoc:\s*s\.doc\b/);
-  assert.match(drawer, /sessions:\s*s\.doc\.sessions/);
-  assert.match(drawer, /const activeSession = \(sessions \?\? \[\]\)\.find/);
+  assert.match(drawer, /if \(!presence\.mounted\) return null;[\s\S]*?<DrawerContent/);
+  assert.match(drawer, /function DrawerContent[\s\S]*?useSessionChat\(input, setInput\)/);
+  const chat = fs.readFileSync(new URL('../src/hooks/useSessionChat.ts', import.meta.url), 'utf8');
+  assert.match(chat, /const activeSession = s\.doc\.sessions\?\.find/);
+  assert.doesNotMatch(chat, /\b(?:doc|sessions):\s*s\.doc\b/);
   assert.doesNotMatch(drawer, /(?<!\.)\bdoc\.sessions\b/);
 });
 
@@ -134,8 +138,10 @@ test('Sidebar, InlineSessionChat, SessionView, and StepControlBar subscribe to n
 
   const view = fs.readFileSync(new URL('../src/components/SessionView.tsx', import.meta.url), 'utf8');
   assert.doesNotMatch(view, /\bdoc:\s*s\.doc\b/);
-  assert.match(view, /sessions:\s*s\.doc\.sessions/);
-  assert.match(view, /stageFileActiveIds:\s*s\.doc\.stageFileActiveIds/);
+  assert.match(view, /useSessionChat\(input, setInput, hall\)/);
+  assert.match(view, /const \{ sessions, stageFileActiveIds \} = s\.doc/);
+  assert.match(view, /stageFileActiveIds\?\.\[activeStage\] \?\? session\.stageData\?\.stageFileActiveIds\?\.\[activeStage\]/);
+  assert.doesNotMatch(view, /\bsessions:\s*s\.doc\.sessions/);
   assert.match(view, /isMainlineWithBranches\(\{ sessions \}, activeSessionId\)/);
   assert.doesNotMatch(view, /(?<!\.)\bdoc\.(?:sessions|stageFileActiveIds)\b/);
 

@@ -91,7 +91,10 @@ export function applyM3Theme(seedHex: string, mode: 'dark' | 'light') {
   root.style.setProperty('--md-sys-color-on-error-container', onErrorContainer);
   root.style.setProperty('--md-sys-color-outline', outline);
   root.style.setProperty('--md-sys-color-scrim', '#000000');
-  root.style.setProperty('--md-sys-color-inverse-on-surface', '#f5f2f7');
+  root.style.setProperty('--md-sys-color-on-dark', '#f5f2f7');
+  root.style.setProperty('--md-sys-color-inverse-surface', hexFromArgb(scheme.inverseSurface));
+  root.style.setProperty('--md-sys-color-inverse-on-surface', hexFromArgb(scheme.inverseOnSurface));
+  root.style.setProperty('--md-sys-color-inverse-primary', hexFromArgb(scheme.inversePrimary));
   root.style.setProperty(
     '--md-sys-color-focus-ring',
     `color-mix(in srgb, ${primary} 68%, transparent)`,
@@ -116,6 +119,7 @@ export function applyM3Theme(seedHex: string, mode: 'dark' | 'light') {
     root.style.setProperty('--md-sys-color-primary-container', primaryContainer);
     root.style.setProperty('--md-sys-color-on-primary-container', onPrimaryContainer);
     root.style.setProperty('--md-sys-color-tertiary', '#f2b84b');
+    root.style.setProperty('--md-sys-color-on-tertiary', '#3b2600');
     root.style.setProperty('--md-sys-color-tertiary-container', 'rgba(242, 184, 75, 0.16)');
     root.style.setProperty('--md-sys-color-on-tertiary-container', '#ffe0a3');
     root.style.setProperty('--md-sys-color-mastery', '#6dd58c');
@@ -138,6 +142,7 @@ export function applyM3Theme(seedHex: string, mode: 'dark' | 'light') {
     root.style.setProperty('--md-sys-color-on-primary-container', onPrimaryContainer);
     // Deeper amber meets 4.5:1 for small labels on warm paper surfaces.
     root.style.setProperty('--md-sys-color-tertiary', '#805300');
+    root.style.setProperty('--md-sys-color-on-tertiary', '#ffffff');
     root.style.setProperty('--md-sys-color-tertiary-container', 'rgba(217, 155, 38, 0.16)');
     root.style.setProperty('--md-sys-color-on-tertiary-container', '#3b2600');
     // Light success labels are also used on container-high tonal chips.

@@ -88,119 +88,32 @@ pub(crate) fn automatic_branch_turn_blocked(
     is_branch && !is_teaching_task && (is_next_step || require_step_commit)
 }
 
+impl TelemetryStats {
+    pub(crate) fn apply_usage(&mut self, usage: &TokenUsage, elapsed: f64, cfg: &RuntimeConfig) {
+        self.total_tokens = usage.total_tokens();
+        self.tokens_per_sec = usage.output_tokens as f64 / elapsed.max(0.05);
+        self.cache_hit_pct = usage.cache_hit_rate();
+        let window = crate::context_budget::effective_context_window(cfg) as f64;
+        self.context_usage_pct = (self.total_tokens as f64 / window.max(1.0) * 100.0).min(100.0);
+    }
+}
+
 impl AcademyRuntime {
-    pub async fn run_turn(
-        self: &Arc<Self>,
-        user_prompt: String,
-        is_next_step: bool,
-        require_step_commit: bool,
+    /// Both normal and speculative turns must rebuild the teaching context on
+    /// cold hydration. Only mutate the caller's private conversation snapshot.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn prepare_teaching_context(
+        &self,
+        cfg: &RuntimeConfig,
+        doc_snapshot: &CanvasDocument,
+        session_state: &mut SessionConversationState,
+        user_prompt: &str,
         branch_parent_step: Option<u32>,
-        notebook_id: Option<String>,
-        session_id: Option<String>,
-        assistant_msg_id: Option<String>,
-        images: Option<Vec<TurnImageInput>>,
-        retry: Option<TurnRetryRequest>,
-        tx: mpsc::Sender<RuntimeEvent>,
-    ) {
-        let live_doc_snap = self.document.read().await.clone();
-        let origin_doc_id = notebook_id.unwrap_or_else(|| live_doc_snap.id.clone());
-        let origin_session_id = session_id.or_else(|| live_doc_snap.active_session_id.clone());
-        let turn_key = session_turn_key(&origin_doc_id, origin_session_id.as_deref());
-        let guard_view = live_doc_snap
-            .sessions
-            .iter()
-            .find(|session| Some(session.id.as_str()) == origin_session_id.as_deref())
-            .and_then(|session| session.view_state.as_ref());
-        let guard_is_branch = guard_view
-            .and_then(|view| view.get("branchParentSessionId"))
-            .and_then(|value| value.as_str())
-            .is_some_and(|parent| !parent.is_empty());
-        let guard_is_teaching_task = guard_view
-            .and_then(|view| view.get("branchKind"))
-            .and_then(|value| value.as_str())
-            == Some("teaching-task");
-        if automatic_branch_turn_blocked(
-            guard_is_branch,
-            guard_is_teaching_task,
-            is_next_step,
-            require_step_commit,
-        ) {
-            let message = "BRANCH_AUTO_BLOCKED：追问分支只用于答疑和局部修改，后端已拦截自动生成下一步；请返回主线后手动继续。".to_string();
-            let _ = tx.send(RuntimeEvent::Error { message }).await;
-            let _ = tx
-                .send(RuntimeEvent::TurnFinished {
-                    step_committed: false,
-                    handover: false,
-                    lesson_completed: false,
-                })
-                .await;
-            return;
-        }
-
-        // Only cancel a previous run of THIS EXACT session — NEVER interrupt other sessions or concierge!
-        let (run_id, cancel) = self.register_turn_cancel(&turn_key).await;
-
-        let prefetched = self
-            .try_apply_prefetched_turn(
-                is_next_step,
-                branch_parent_step,
-                &user_prompt,
-                turn_key.clone(),
-                origin_doc_id.clone(),
-                origin_session_id.clone(),
-                assistant_msg_id.clone(),
-                &tx,
-                run_id,
-                &cancel,
-            )
-            .await;
-        if prefetched {
-            return;
-        }
-        if cancel.is_cancelled() {
-            // User pressed Stop while Next was waiting for an in-flight prefetch;
-            // do not start a real turn or apply the speculative Step afterward.
-            self.clear_turn_cancel(&turn_key, run_id).await;
-            return;
-        }
-
-        self.invalidate_prefetch().await;
-
-        let cfg = self.config.read().await.clone();
-        // Counters belong to THIS AI session only. Background branches update
-        // their own row and never overwrite the active learner's bottom bar.
-        self.session_telemetry_entry(&turn_key, &cfg, Some(&origin_doc_id), origin_session_id.as_deref()).await;
-        let turn_num = {
-            let mut all = self.session_telemetry.write().await;
-            let tel = all.get_mut(&turn_key).expect("session telemetry initialized");
-            tel.turn_count += 1;
-            tel.turn_count
-        };
-        let _ = tx.send(RuntimeEvent::TurnStarted { turn: turn_num }).await;
-
-        let origin_view_state = live_doc_snap
-            .sessions
-            .iter()
-            .find(|session| Some(session.id.as_str()) == origin_session_id.as_deref())
-            .and_then(|session| session.view_state.as_ref());
-        let origin_is_branch = origin_view_state
-            .and_then(|view| view.get("branchParentSessionId"))
-            .and_then(|value| value.as_str())
-            .is_some_and(|parent| !parent.is_empty());
-        let is_teaching_branch = origin_view_state
-            .and_then(|view| view.get("branchKind"))
-            .and_then(|value| value.as_str())
-            == Some("teaching-task");
-        // Role is fixed for the whole turn. A branch may never become a teacher
-        // or regain delegation/Step-commit tools after a stage switch.
-        let tool_role = if is_teaching_branch {
-            ToolRole::TeachingBranch
-        } else if origin_is_branch || branch_parent_step.is_some() {
-            ToolRole::StepFollowup
-        } else {
-            ToolRole::Teacher
-        };
-
+        is_teaching_branch: bool,
+        mainline_locked: bool,
+    ) -> (PromptAssembler, PathBuf, Vec<Message>) {
+        let origin_session_id = &doc_snapshot.active_session_id;
+        let active_teaching_mode = session_state.teaching_mode;
         let mut assembler = PromptAssembler::new();
         assembler.set_variable("model", &cfg.model);
         if let Some(parent_step) = branch_parent_step {
@@ -223,59 +136,11 @@ impl AcademyRuntime {
             });
         }
 
-        // Snapshot an isolated working document for THIS (notebook, session) so concurrent
-        // background sessions never collide with the user navigating to another session or notebook!
-        let doc_snapshot = self
-            .snapshot_turn_doc(&origin_doc_id, origin_session_id.as_deref())
-            .await;
-        // Advancement turns are transactional: tools may draft the next Step on
-        // this private copy, but neither UI nor persistence may publish those
-        // edits unless commit_step succeeds. A failed/partial draft must never
-        // mutate the Step the learner is currently reading.
-        let mut origin_turn_doc = doc_snapshot.clone();
-        // Three-tier mainlines coordinate read-only: never advertise tools that
-        // the authoritative dispatcher will reject, and do not inject editing
-        // skills that would keep tempting the model into a failure loop.
-        let mainline_locked = !origin_is_branch
-            && mainline_three_tier_file_lock(&doc_snapshot, origin_session_id.as_deref());
-        let staged_next_step = require_step_commit && branch_parent_step.is_none();
-        let mut staged_ui_effects: Vec<StudyUiEffect> = Vec::new();
-        // Exam authoring/grading changes the notebook-wide shared bank, not the
-        // next Step draft. Keep such effects live and persist their bank rows
-        // even when a require_step_commit advancement fails to commit.
-        let mut standalone_exam_bank_mutated = false;
-        let mut config_mode_changed_by_turn = false;
-        let turn_doc = Arc::new(RwLock::new(doc_snapshot.clone()));
-        // Clear previous step's stale bubble at the start of every new turn so Step N's
-        // narration (especially the final step!) is never blocked or shadowed by Step N-1.
-        let mut initial_focus = self.focus.read().await.clone();
-        let pre_turn_focus = initial_focus.clone();
-        initial_focus.bubble = None;
-        // Beats belong to one Step; a new real turn starts with a clean trail.
-        initial_focus.narration_beats.clear();
-        let turn_focus = Arc::new(RwLock::new(initial_focus));
-
-        let mut session_state = self
-            .load_or_hydrate_session_state(
-                &turn_key,
-                &doc_snapshot,
-                origin_session_id.as_deref(),
-                cfg.teaching_mode,
-            )
-            .await;
-        // Always respect THIS session's own persisted teaching_mode so other sessions never bleed in!
-        let active_teaching_mode = doc_snapshot
-            .sessions
-            .iter()
-            .find(|s| Some(s.id.as_str()) == origin_session_id.as_deref())
-            .map(|s| s.teaching_mode)
-            .unwrap_or(session_state.teaching_mode);
-        session_state.teaching_mode = active_teaching_mode;
         if session_state.core_direction.is_none() {
             if let Some(direction) = crate::sessions::derive_core_direction(
-                &doc_snapshot,
+                doc_snapshot,
                 origin_session_id.as_deref(),
-                &user_prompt,
+                user_prompt,
             ) {
                 session_state.core_direction = Some(direction);
                 // Existing persisted sessions gain the pinned tail by rebuilding
@@ -285,7 +150,7 @@ impl AcademyRuntime {
         }
 
         let workspace_root = self
-            .apply_canvas_context(&mut assembler, &doc_snapshot, active_teaching_mode)
+            .apply_canvas_context(&mut assembler, doc_snapshot, active_teaching_mode)
             .await;
         if let Some(direction) = session_state.core_direction.as_deref() {
             assembler.register_section(kernel_prompt::PromptSection {
@@ -341,10 +206,191 @@ impl AcademyRuntime {
                     }
                 }
             }
-            for invoked in reg.resolve_user_gestures(&user_prompt) {
+            for invoked in reg.resolve_user_gestures(user_prompt) {
                 new_msgs.push(Message::user_reminder("skill-invocation", invoked));
             }
         }
+
+        (assembler, workspace_root, new_msgs)
+    }
+
+    pub async fn run_turn(
+        self: &Arc<Self>,
+        user_prompt: String,
+        is_next_step: bool,
+        require_step_commit: bool,
+        branch_parent_step: Option<u32>,
+        notebook_id: Option<String>,
+        session_id: Option<String>,
+        assistant_msg_id: Option<String>,
+        images: Option<Vec<TurnImageInput>>,
+        retry: Option<TurnRetryRequest>,
+        tx: mpsc::Sender<RuntimeEvent>,
+    ) {
+        // Capture ownership before hydration yields. A later switch cannot
+        // grant a background turn permission to publish global state.
+        let (origin_doc_id, my_epoch) = {
+            let live = self.document.read().await;
+            let id = notebook_id.unwrap_or_else(|| live.id.clone());
+            let owns_view = live.id == id && session_id.as_ref().is_none_or(|sid| {
+                live.active_session_id.as_ref() == Some(sid)
+            });
+            (id, owns_view.then(|| self.history_epoch.load(Ordering::SeqCst)))
+        };
+        let owns_view = || my_epoch == Some(self.history_epoch.load(Ordering::SeqCst));
+        let doc_snapshot = match self.snapshot_turn_doc(&origin_doc_id, session_id.as_deref()).await {
+            Ok(doc) => doc,
+            Err(message) => {
+                let _ = tx.send(RuntimeEvent::Error { message }).await;
+                let _ = tx.send(RuntimeEvent::TurnFinished {
+                    step_committed: false, handover: false, lesson_completed: false,
+                }).await;
+                return;
+            }
+        };
+        let origin_session_id = doc_snapshot.active_session_id.clone();
+        let turn_key = session_turn_key(&origin_doc_id, origin_session_id.as_deref());
+        let origin_view_state = doc_snapshot
+            .sessions
+            .iter()
+            .find(|session| Some(session.id.as_str()) == origin_session_id.as_deref())
+            .and_then(|session| session.view_state.as_ref());
+        let origin_is_branch = origin_view_state
+            .and_then(|view| view.get("branchParentSessionId"))
+            .and_then(|value| value.as_str())
+            .is_some_and(|parent| !parent.is_empty());
+        let is_teaching_branch = origin_view_state
+            .and_then(|view| view.get("branchKind"))
+            .and_then(|value| value.as_str())
+            == Some("teaching-task");
+        if automatic_branch_turn_blocked(
+            origin_is_branch,
+            is_teaching_branch,
+            is_next_step,
+            require_step_commit,
+        ) {
+            let message = "BRANCH_AUTO_BLOCKED：追问分支只用于答疑和局部修改，后端已拦截自动生成下一步；请返回主线后手动继续。".to_string();
+            let _ = tx.send(RuntimeEvent::Error { message }).await;
+            let _ = tx
+                .send(RuntimeEvent::TurnFinished {
+                    step_committed: false,
+                    handover: false,
+                    lesson_completed: false,
+                })
+                .await;
+            return;
+        }
+
+        // Only cancel a previous run of THIS EXACT session — NEVER interrupt other sessions or concierge!
+        let (run_id, cancel) = self.register_turn_cancel(&turn_key).await;
+
+        // An explicit retry or image turn has a different model context even
+        // when its visible prompt matches the speculative Next instruction.
+        if owns_view() && retry.is_none() && images.as_ref().is_none_or(Vec::is_empty) {
+            let prefetched = self
+                .try_apply_prefetched_turn(
+                    is_next_step,
+                    branch_parent_step,
+                    &user_prompt,
+                    turn_key.clone(),
+                    origin_doc_id.clone(),
+                    origin_session_id.clone(),
+                    assistant_msg_id.clone(),
+                    &tx,
+                    run_id,
+                    &cancel,
+                )
+                .await;
+            if matches!(
+                prefetched,
+                crate::turn_prefetch::PrefetchJoinOutcome::Handled
+            ) {
+                return;
+            }
+        }
+        if cancel.is_cancelled() {
+            // User pressed Stop while Next was waiting for an in-flight prefetch;
+            // do not start a real turn or apply the speculative Step afterward.
+            self.clear_turn_cancel(&turn_key, run_id).await;
+            return;
+        }
+
+        if owns_view() {
+            let mut owner = self.prefetch_cancel.write().await;
+            if owns_view() {
+                self.retire_prefetch_locked(&mut owner, "invalidated").await;
+            }
+        }
+
+        let cfg = self.config.read().await.clone();
+        // Counters belong to THIS AI session only. Background branches update
+        // their own row and never overwrite the active learner's bottom bar.
+        self.session_telemetry_entry(&turn_key, &cfg, Some(&origin_doc_id), origin_session_id.as_deref()).await;
+        let turn_num = {
+            let mut all = self.session_telemetry.write().await;
+            let tel = all.get_mut(&turn_key).expect("session telemetry initialized");
+            tel.turn_count += 1;
+            tel.turn_count
+        };
+        let _ = tx.send(RuntimeEvent::TurnStarted { turn: turn_num }).await;
+
+        // Role is fixed for the whole turn. A branch may never become a teacher
+        // or regain delegation/Step-commit tools after a stage switch.
+        let tool_role = if is_teaching_branch {
+            ToolRole::TeachingBranch
+        } else if origin_is_branch || branch_parent_step.is_some() {
+            ToolRole::StepFollowup
+        } else {
+            ToolRole::Teacher
+        };
+
+        // Advancement turns are transactional: tools may draft the next Step on
+        // this private copy, but neither UI nor persistence may publish those
+        // edits unless commit_step succeeds. A failed/partial draft must never
+        // mutate the Step the learner is currently reading.
+        let mut origin_turn_doc = doc_snapshot.clone();
+        // Three-tier mainlines coordinate read-only: never advertise tools that
+        // the authoritative dispatcher will reject, and do not inject editing
+        // skills that would keep tempting the model into a failure loop.
+        let mainline_locked = !origin_is_branch
+            && mainline_three_tier_file_lock(&doc_snapshot, origin_session_id.as_deref());
+        let staged_next_step = require_step_commit && branch_parent_step.is_none();
+        let mut staged_ui_effects: Vec<StudyUiEffect> = Vec::new();
+        // Exam authoring/grading changes the notebook-wide shared bank, not the
+        // next Step draft. Keep such effects live and persist their bank rows
+        // even when a require_step_commit advancement fails to commit.
+        let mut standalone_exam_bank_mutated = false;
+        let mut config_mode_changed_by_turn = false;
+        let turn_doc = Arc::new(RwLock::new(doc_snapshot.clone()));
+        // Clear previous step's stale bubble at the start of every new turn so Step N's
+        // narration (especially the final step!) is never blocked or shadowed by Step N-1.
+        let mut initial_focus = self.focus.read().await.clone();
+        let pre_turn_focus = initial_focus.clone();
+        initial_focus.bubble = None;
+        // Beats belong to one Step; a new real turn starts with a clean trail.
+        initial_focus.narration_beats.clear();
+        let turn_focus = Arc::new(RwLock::new(initial_focus));
+
+        let mut session_state = self
+            .load_or_hydrate_session_state(
+                &turn_key,
+                &doc_snapshot,
+                origin_session_id.as_deref(),
+                cfg.teaching_mode,
+            )
+            .await;
+        // Always respect THIS session's own persisted teaching_mode so other sessions never bleed in!
+        let active_teaching_mode = doc_snapshot
+            .sessions
+            .iter()
+            .find(|s| Some(s.id.as_str()) == origin_session_id.as_deref())
+            .map(|s| s.teaching_mode)
+            .unwrap_or(session_state.teaching_mode);
+        session_state.teaching_mode = active_teaching_mode;
+        let (mut assembler, workspace_root, mut new_msgs) = self.prepare_teaching_context(
+            &cfg, &doc_snapshot, &mut session_state, &user_prompt,
+            branch_parent_step, is_teaching_branch, mainline_locked,
+        ).await;
 
         let retry_requested = retry.is_some();
         let retry_ctx = retry.unwrap_or_default();
@@ -413,7 +459,6 @@ impl AcademyRuntime {
             self.append_session_jsonl("user/message", &serde_json::json!({ "text": user_prompt })).await;
             new_msgs.push(user_msg);
         }
-        let my_epoch = self.history_epoch.load(Ordering::SeqCst);
         session_state.history.extend(new_msgs);
         let mut local_history = session_state.history.clone();
 
@@ -626,7 +671,7 @@ impl AcademyRuntime {
                         staged_ui_effects.clear();
                         if standalone_exam_bank_mutated {
                             origin_turn_doc.exam_papers = turn_doc.read().await.exam_papers.clone();
-                            self.persist_turn_doc_update_from_base(
+                            if let Err(message) = self.persist_turn_doc_update_from_base(
                                 &origin_turn_doc,
                                 Some(&doc_snapshot),
                                 &origin_doc_id,
@@ -634,12 +679,14 @@ impl AcademyRuntime {
                                 None,
                                 Some(active_teaching_mode),
                                 &[],
-                            ).await;
+                            ).await {
+                                let _ = tx.send(RuntimeEvent::Error { message }).await;
+                            }
                         }
                         *turn_focus.write().await = pre_turn_focus.clone();
                         current_mode = active_teaching_mode;
                         local_history = pre_loop_history.clone();
-                        if config_mode_changed_by_turn && self.history_epoch.load(Ordering::SeqCst) == my_epoch {
+                        if config_mode_changed_by_turn && owns_view() {
                             self.config.write().await.teaching_mode = active_teaching_mode;
                         }
                         let _ = tx.send(RuntimeEvent::StepDraftDiscarded {
@@ -670,11 +717,10 @@ impl AcademyRuntime {
                     });
                     session_state.history = local_history;
                     session_state.teaching_mode = current_mode;
-                    self.session_states
-                        .write()
-                        .await
-                        .insert(turn_key.clone(), session_state.clone());
-                    self.store_session_state(&turn_key, &session_state).await;
+                    if !self.publish_turn_state(&turn_key, session_state, &cancel).await {
+                        self.clear_turn_cancel(&turn_key, run_id).await;
+                        return;
+                    }
                     self.clear_turn_cancel(&turn_key, run_id).await;
                     let _ = tx
                         .send(RuntimeEvent::TurnFinished {
@@ -738,14 +784,7 @@ impl AcademyRuntime {
                                 let elapsed = started.elapsed().as_secs_f64().max(0.05);
                                 let mut all = self.session_telemetry.write().await;
                                 let tel = all.get_mut(&turn_key).expect("session telemetry initialized");
-                                tel.total_tokens = usage.total_tokens();
-                                tel.tokens_per_sec = usage.output_tokens as f64 / elapsed;
-                                tel.cache_hit_pct = usage.cache_hit_rate();
-                                let window =
-                                    crate::context_budget::effective_context_window(&cfg) as f64;
-                                tel.context_usage_pct =
-                                    ((usage.total_tokens() as f64 / window.max(1.0)) * 100.0)
-                                        .min(100.0);
+                                tel.apply_usage(usage, elapsed, &cfg);
                                 let stats_snapshot = tel.clone();
                                 drop(all);
                                 let _ = tx
@@ -776,6 +815,32 @@ impl AcademyRuntime {
                     self.clear_turn_cancel(&turn_key, run_id).await;
                     return;
                 }
+                if staged_next_step && !step_committed {
+                    staged_ui_effects.clear();
+                    if standalone_exam_bank_mutated {
+                        origin_turn_doc.exam_papers = turn_doc.read().await.exam_papers.clone();
+                        if let Err(message) = self.persist_turn_doc_update_from_base(
+                            &origin_turn_doc,
+                            Some(&doc_snapshot),
+                            &origin_doc_id,
+                            origin_session_id.as_deref(),
+                            None,
+                            Some(active_teaching_mode),
+                            &[],
+                        ).await {
+                            let _ = tx.send(RuntimeEvent::Error { message }).await;
+                        }
+                    }
+                    *turn_focus.write().await = pre_turn_focus.clone();
+                    current_mode = active_teaching_mode;
+                    local_history = pre_loop_history.clone();
+                    if config_mode_changed_by_turn && owns_view() {
+                        self.config.write().await.teaching_mode = active_teaching_mode;
+                    }
+                    let _ = tx.send(RuntimeEvent::StepDraftDiscarded {
+                        message: "本轮在提交下一步前中断：暂存工具调用与焦点已丢弃，当前 Step 保持不变。".into(),
+                    }).await;
+                }
                 strip_retry_continuation_reminders(&mut local_history);
                 if !substream_text.trim().is_empty() {
                     local_history.push(Message {
@@ -800,11 +865,10 @@ impl AcademyRuntime {
                 });
                 session_state.history = local_history;
                 session_state.teaching_mode = current_mode;
-                self.session_states
-                    .write()
-                    .await
-                    .insert(turn_key.clone(), session_state.clone());
-                self.store_session_state(&turn_key, &session_state).await;
+                if !self.publish_turn_state(&turn_key, session_state, &cancel).await {
+                    self.clear_turn_cancel(&turn_key, run_id).await;
+                    return;
+                }
                 self.clear_turn_cancel(&turn_key, run_id).await;
                 let _ = tx
                     .send(RuntimeEvent::TurnFinished {
@@ -829,7 +893,7 @@ impl AcademyRuntime {
                         stats: stats_snapshot.clone(),
                     })
                     .await;
-                self.persist_telemetry(&turn_key, &stats_snapshot, last_usage.as_ref(), Some(&origin_doc_id));
+                self.persist_telemetry(&turn_key, &stats_snapshot, last_usage.as_ref(), Some(&origin_doc_id)).await;
             }
 
             let assistant_msg = assembler_blk.into_message();
@@ -861,7 +925,7 @@ impl AcademyRuntime {
                 &serde_json::to_value(&assistant_msg).unwrap_or_default(),
             ).await;
             local_history.push(assistant_msg.clone());
-            if self.history_epoch.load(Ordering::SeqCst) == my_epoch {
+            if owns_view() {
                 self.history.write().await.push(assistant_msg);
             }
 
@@ -893,7 +957,7 @@ impl AcademyRuntime {
                         true,
                     );
                     local_history.push(aborted_res.clone());
-                    if self.history_epoch.load(Ordering::SeqCst) == my_epoch {
+                    if owns_view() {
                         self.history.write().await.push(aborted_res);
                     }
                     continue;
@@ -1028,7 +1092,7 @@ impl AcademyRuntime {
                                 deferred_reminders.push(context_message);
                             }
                         }
-                        if self.history_epoch.load(Ordering::SeqCst) == my_epoch {
+                        if owns_view() {
                             let mut cfg_w = self.config.write().await;
                             cfg_w.teaching_mode = new_mode;
                             config_mode_changed_by_turn = true;
@@ -1112,14 +1176,14 @@ impl AcademyRuntime {
                     outcome.is_error,
                 );
                 local_history.push(tool_res_msg.clone());
-                if self.history_epoch.load(Ordering::SeqCst) == my_epoch {
+                if owns_view() {
                     self.history.write().await.push(tool_res_msg);
                 }
                 let _ = tx.send(RuntimeEvent::ToolFinished { outcome }).await;
             }
             if !deferred_reminders.is_empty() {
                 local_history.extend(deferred_reminders.clone());
-                if self.history_epoch.load(Ordering::SeqCst) == my_epoch {
+                if owns_view() {
                     self.history.write().await.extend(deferred_reminders);
                 }
             }
@@ -1128,7 +1192,7 @@ impl AcademyRuntime {
             // A commit-required turn stays private until successful commit_step.
             let tdoc_snap = turn_doc.read().await.clone();
             if !staged_next_step || step_committed {
-                self.persist_turn_doc_update_from_base(
+                if let Err(message) = self.persist_turn_doc_update_from_base(
                     &tdoc_snap,
                     Some(&doc_snapshot),
                     &origin_doc_id,
@@ -1137,7 +1201,13 @@ impl AcademyRuntime {
                     Some(current_mode),
                     &[],
                 )
-                .await;
+                .await {
+                    if config_mode_changed_by_turn && owns_view() && !cancel.is_cancelled() {
+                        self.config.write().await.teaching_mode = active_teaching_mode;
+                    }
+                    self.finish_unsaved_turn(&turn_key, run_id, &cancel, &tx, message).await;
+                    return;
+                }
             }
 
             if reset_context_after_stage_switch {
@@ -1194,11 +1264,23 @@ impl AcademyRuntime {
                         fresh.last_injected_mode_skill =
                             Some(current_mode.skill_name().to_string());
                     }
+                    for skill_name in &cfg.selective_skills {
+                        let trimmed = skill_name.trim();
+                        if trimmed.is_empty() || trimmed == current_mode.skill_name() {
+                            continue;
+                        }
+                        if let Ok(loaded) = reg.load(trimmed, true) {
+                            fresh_msgs.push(Message::user_reminder(
+                                "selective-skill",
+                                SkillRegistry::render_skill_content(&loaded),
+                            ));
+                        }
+                    }
                 }
                 fresh.history.extend(fresh_msgs);
                 session_state = fresh;
                 local_history = session_state.history.clone();
-                if self.history_epoch.load(Ordering::SeqCst) == my_epoch {
+                if owns_view() {
                     *self.history.write().await = local_history.clone();
                 }
             }
@@ -1239,7 +1321,7 @@ impl AcademyRuntime {
                     .await;
                 if !visual_msgs.is_empty() {
                     local_history.extend(visual_msgs.clone());
-                    if self.history_epoch.load(Ordering::SeqCst) == my_epoch {
+                    if owns_view() {
                         self.history.write().await.extend(visual_msgs);
                     }
                 }
@@ -1254,7 +1336,7 @@ impl AcademyRuntime {
                     "【下一步提交护栏】本轮只负责把下一 Step 作为独立新快照推进。刚才的工具改动仍暂存在私有草稿中，尚未修改学习者正在看的当前 Step。请在同一轮内完成本步并成功调用 commit_step；若本轮未成功提交，所有暂存改动与焦点更新都会被丢弃，不能把操作留在当前 Step。",
                 );
                 local_history.push(reminder.clone());
-                if self.history_epoch.load(Ordering::SeqCst) == my_epoch {
+                if owns_view() {
                     self.history.write().await.push(reminder);
                 }
             }
@@ -1287,7 +1369,8 @@ impl AcademyRuntime {
             launched_stage = None;
             handover = false;
             lesson_completed = false;
-            if config_mode_changed_by_turn && self.history_epoch.load(Ordering::SeqCst) == my_epoch {
+            local_history = pre_loop_history.clone();
+            if config_mode_changed_by_turn && owns_view() {
                 self.config.write().await.teaching_mode = active_teaching_mode;
             }
             let reminder = Message::user_reminder(
@@ -1356,13 +1439,13 @@ impl AcademyRuntime {
             final_persisted_msgs.extend(tool_session_msgs);
         }
 
-        if rolled_back && !standalone_exam_bank_mutated {
+        let saved = if rolled_back && !standalone_exam_bank_mutated {
             self.persist_turn_messages_only(
                 &origin_doc_id,
                 origin_session_id.as_deref(),
                 &final_persisted_msgs,
             )
-            .await;
+            .await
         } else {
             self.persist_turn_doc_update_from_base(
                 &final_tdoc,
@@ -1373,20 +1456,29 @@ impl AcademyRuntime {
                 Some(current_mode),
                 &final_persisted_msgs,
             )
-            .await;
+            .await
+        };
+        if let Err(message) = saved {
+            self.finish_unsaved_turn(&turn_key, run_id, &cancel, &tx, message).await;
+            return;
         }
 
         // Save per-session LLM conversation state for future turns on this session
         session_state.history = local_history.clone();
         session_state.teaching_mode = current_mode;
-        self.session_states
-            .write()
-            .await
-            .insert(turn_key.clone(), session_state.clone());
-        self.store_session_state(&turn_key, &session_state).await;
-        if self.history_epoch.load(Ordering::SeqCst) == my_epoch {
-            *self.history.write().await = local_history.clone();
-            *self.focus.write().await = turn_focus.read().await.clone();
+        if !self.publish_turn_state(&turn_key, session_state, &cancel).await {
+            self.clear_turn_cancel(&turn_key, run_id).await;
+            return;
+        }
+        if owns_view() {
+            let still_active_view = {
+                let live = self.document.read().await;
+                live.id == origin_doc_id && live.active_session_id == origin_session_id
+            };
+            if still_active_view {
+                *self.history.write().await = local_history.clone();
+                *self.focus.write().await = turn_focus.read().await.clone();
+            }
         }
         self.clear_turn_cancel(&turn_key, run_id).await;
 

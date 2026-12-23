@@ -1,4 +1,4 @@
-export type PrefetchRecordState = 'queued' | 'ready' | 'discarded' | 'consumed';
+export type PrefetchRecordState = 'queued' | 'ready' | 'discarded' | 'consumed' | 'failed';
 
 /**
  * Minimal lifecycle signal for a completed speculative next Step. Findings,
@@ -14,9 +14,19 @@ export interface PrefetchUpdate {
   baseCanvasRev: number;
   nextStepNumber: number;
   state: PrefetchRecordState;
+  /** Bound locally to the acknowledged job. Never sent on the global event bus. */
   prompt: string;
+  /** Short diagnostic metadata for discarded/failed states (never draft content). */
+  reason?: string;
 }
 
 export interface StepCandidate extends PrefetchUpdate {
   receivedAt: number;
+}
+
+export type PrefetchRecord = Omit<PrefetchUpdate, 'prompt'>;
+
+export interface PrefetchRegistration {
+  status: 'started' | 'reused' | `skipped:${string}`;
+  record: PrefetchRecord | null;
 }

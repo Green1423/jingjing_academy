@@ -1,3 +1,4 @@
+import { SafePopoverContent } from '@/components/ui/SafeMenuContent';
 import React, { useState } from 'react';
 import * as Popover from '@radix-ui/react-popover';
 import {
@@ -65,7 +66,7 @@ export const SlideSettingsMenu: React.FC<SlideSettingsMenuProps> = ({
           data-testid="slide-settings-trigger"
           aria-label="幻灯片设置"
           title="幻灯片设置：样式、自动语音、框选与导出"
-          className={`relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--md-sys-color-primary)]/55 ${
+          className={`relative inline-flex shrink-0 items-center justify-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--md-sys-color-primary)]/55 ${
             open
               ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]'
               : 'text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)]'
@@ -81,11 +82,10 @@ export const SlideSettingsMenu: React.FC<SlideSettingsMenuProps> = ({
         </button>
       </Popover.Trigger>
       <Popover.Portal>
-        <Popover.Content data-slot="popover-content"
+        <SafePopoverContent data-slot="popover-content"
           align="end"
           side="bottom"
           sideOffset={8}
-          collisionPadding={8}
           data-testid="slide-settings-menu"
           aria-label="幻灯片设置菜单"
           className="no-print z-[60] max-h-[var(--radix-popover-content-available-height)] w-[min(320px,calc(100vw-16px))] overflow-y-auto rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] p-3 text-[var(--md-sys-color-on-surface)] shadow-2xl"
@@ -226,7 +226,7 @@ export const SlideSettingsMenu: React.FC<SlideSettingsMenuProps> = ({
               导出 .pdf
             </button>
           </div>
-        </Popover.Content>
+        </SafePopoverContent>
       </Popover.Portal>
     </Popover.Root>
   );

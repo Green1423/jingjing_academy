@@ -40,11 +40,12 @@ export const SlideStageBlock: React.FC<SlideStageBlockProps> = ({
         onSelect(blk.id);
       }}
       onPointerDown={(e) => {
-        if (e.button !== 0) return;
+        if (e.button !== 0 || !e.isPrimary || dragging) return;
         e.stopPropagation();
         onSelect(blk.id);
         onDragStateChange({
           mode: 'move',
+          pointerId: e.pointerId,
           blockId: blk.id,
           startClientX: e.clientX,
           startClientY: e.clientY,
@@ -59,7 +60,7 @@ export const SlideStageBlock: React.FC<SlideStageBlockProps> = ({
         onSelect(blk.id);
       }}
       style={slideBlockFrameStyle(blk, theme)}
-      className={`absolute rounded-3xl border transition-shadow ${slideBlockPaddingClass(blk)} ${dragging ? 'cursor-grabbing z-30' : 'cursor-grab'} ${
+      className={`absolute touch-none rounded-3xl border transition-shadow ${slideBlockPaddingClass(blk)} ${dragging ? 'cursor-grabbing z-30' : 'cursor-grab'} ${
         selected
           ? 'ring-4 ring-jj-cobalt shadow-xl z-20'
           : focused
@@ -68,7 +69,7 @@ export const SlideStageBlock: React.FC<SlideStageBlockProps> = ({
       } ${masked ? 'opacity-20 border-4 border-dashed border-jj-gold' : ''}`}
     >
       {blk.revealOrder > 0 && (
-        <span className="no-print absolute -top-4 right-5 px-4 py-1 rounded-full text-jj-18 font-semibold bg-jj-cobalt text-[var(--md-sys-color-inverse-on-surface)] shadow z-10">
+        <span className="no-print absolute -top-4 right-5 px-4 py-1 rounded-full text-jj-18 font-semibold bg-jj-cobalt text-[var(--md-sys-color-on-dark)] shadow z-10">
           Step {blk.revealOrder}
         </span>
       )}
@@ -81,9 +82,11 @@ export const SlideStageBlock: React.FC<SlideStageBlockProps> = ({
           {/* Right Edge Resize */}
           <div
             onPointerDown={(e) => {
+              if (e.button !== 0 || !e.isPrimary || dragging) return;
               e.stopPropagation();
               onDragStateChange({
                 mode: 'resize-e',
+                pointerId: e.pointerId,
                 blockId: blk.id,
                 startClientX: e.clientX,
                 startClientY: e.clientY,
@@ -93,15 +96,17 @@ export const SlideStageBlock: React.FC<SlideStageBlockProps> = ({
                 origH: blk.height,
               });
             }}
-            className="no-print absolute top-1/2 -right-3 -translate-y-1/2 w-5 h-16 rounded-full bg-jj-cobalt border-2 border-white shadow cursor-ew-resize z-30"
+            className="no-print absolute top-1/2 -right-3 -translate-y-1/2 w-5 h-16 rounded-full bg-jj-cobalt border-2 border-jj-paper shadow cursor-ew-resize z-30"
             title="拖拽调节宽度"
           />
           {/* Bottom Edge Resize */}
           <div
             onPointerDown={(e) => {
+              if (e.button !== 0 || !e.isPrimary || dragging) return;
               e.stopPropagation();
               onDragStateChange({
                 mode: 'resize-s',
+                pointerId: e.pointerId,
                 blockId: blk.id,
                 startClientX: e.clientX,
                 startClientY: e.clientY,
@@ -111,15 +116,17 @@ export const SlideStageBlock: React.FC<SlideStageBlockProps> = ({
                 origH: blk.height,
               });
             }}
-            className="no-print absolute left-1/2 -bottom-3 -translate-x-1/2 w-16 h-5 rounded-full bg-jj-cobalt border-2 border-white shadow cursor-ns-resize z-30"
+            className="no-print absolute left-1/2 -bottom-3 -translate-x-1/2 w-16 h-5 rounded-full bg-jj-cobalt border-2 border-jj-paper shadow cursor-ns-resize z-30"
             title="拖拽调节高度"
           />
           {/* Bottom-Right Corner Resize */}
           <div
             onPointerDown={(e) => {
+              if (e.button !== 0 || !e.isPrimary || dragging) return;
               e.stopPropagation();
               onDragStateChange({
                 mode: 'resize-se',
+                pointerId: e.pointerId,
                 blockId: blk.id,
                 startClientX: e.clientX,
                 startClientY: e.clientY,
@@ -129,7 +136,7 @@ export const SlideStageBlock: React.FC<SlideStageBlockProps> = ({
                 origH: blk.height,
               });
             }}
-            className="no-print absolute -right-3.5 -bottom-3.5 w-8 h-8 rounded-full bg-jj-cobalt border-[3px] border-white shadow-lg cursor-nwse-resize z-30"
+            className="no-print absolute -right-3.5 -bottom-3.5 w-8 h-8 rounded-full bg-jj-cobalt border-[3px] border-jj-paper shadow-lg cursor-nwse-resize z-30"
             title="拖拽自由缩放"
           />
         </>

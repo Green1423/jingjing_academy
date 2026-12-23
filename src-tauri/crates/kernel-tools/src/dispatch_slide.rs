@@ -530,18 +530,37 @@ fn parse_slide_block_content(kind: &str, obj: &Value) -> SlideBlockContent {
                 .unwrap_or("amber")
                 .into(),
         },
-        "image" => SlideBlockContent::Image {
-            src: obj
-                .get("src")
-                .and_then(|v| v.as_str())
-                .unwrap_or_default()
-                .into(),
-            caption: obj
-                .get("caption")
-                .or_else(|| obj.get("title"))
-                .and_then(|v| v.as_str())
-                .map(String::from),
-        },
+        "image" => {
+            let raw_src = obj.get("src").and_then(|v| v.as_str()).unwrap_or_default().trim();
+            let lower = raw_src.to_ascii_lowercase();
+            let safe_src = if (lower.starts_with("https://") && raw_src.len() <= 2048)
+                || (raw_src.starts_with('/') && !raw_src.starts_with("//") && raw_src.len() <= 2048)
+                || (lower.starts_with("data:image/")
+                    && raw_src.len() <= 1_800_000
+                    && raw_src.split_once(',').is_some_and(|(meta, payload)| {
+                        matches!(
+                            meta.to_ascii_lowercase().as_str(),
+                            "data:image/png;base64"
+                                | "data:image/jpeg;base64"
+                                | "data:image/jpg;base64"
+                                | "data:image/webp;base64"
+                                | "data:image/gif;base64"
+                        ) && !payload.trim().is_empty()
+                    }))
+            {
+                raw_src.to_string()
+            } else {
+                String::new()
+            };
+            SlideBlockContent::Image {
+                src: safe_src,
+                caption: obj
+                    .get("caption")
+                    .or_else(|| obj.get("title"))
+                    .and_then(|v| v.as_str())
+                    .map(String::from),
+            }
+        }
         _ => SlideBlockContent::Text {
             markdown: obj
                 .get("markdown")

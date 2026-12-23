@@ -222,6 +222,7 @@ export const AskUserCard: React.FC<AskUserCardProps> = ({ variant }) => {
           value={customText}
           onChange={(e) => setCustomText(e.target.value)}
           onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
             if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
               e.preventDefault();
               handleConfirm();

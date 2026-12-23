@@ -1,18 +1,118 @@
 use crate::{max_tokens_for_effort, AcademyRuntime, RuntimeEvent, TelemetryStats};
 use chrono::Utc;
-use futures_util::StreamExt;
+use futures_util::{FutureExt, StreamExt};
+use crate::sessions::{strip_retry_continuation_reminders, SessionConversationState};
+use std::time::Instant;
 use kernel_llm::types::*;
 use kernel_tools::{StudyToolContext, ToolRole};
-use kernel_vault::{
-    CanvasDocument, FocusState, SessionMessage, TeachingMode,
-};
+use kernel_vault::{CanvasDocument, FocusState, SessionMessage, TeachingMode};
 use crate::turn::ToolLoopBreaker;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
-use tokio::sync::RwLock;
+use tokio::sync::{mpsc, Mutex, RwLock};
 use tokio_util::sync::CancellationToken;
+
+/// Only internal enum codes and explicit lifecycle reasons can reach IPC.
+fn sanitize_prefetch_reason(raw: &str) -> String {
+    match raw {
+        "invalidated" | "config-changed" | "revision-changed" | "view-changed" | "session-cleared"
+        | "switch-notebook" | "delete-notebook" | "cancelled" | "superseded" | "reset"
+        | "handover" | "loop-breaker" | "no-step-committed" | "unexpected-step-count"
+        | "worker-panicked" | "epoch-changed" | "history-changed" | "stale-view" | "save-failed" => raw.into(),
+        _ => match raw.split_once(':') {
+            Some(("stream-init" | "stream-error", "Auth" | "Quota" | "RateLimit"
+                | "ContextWindowExceeded" | "InvalidRequest" | "Server" | "Timeout"
+                | "Transport" | "EmptyResponse" | "InvalidToolArguments" | "Aborted")) => raw.into(),
+            _ => "unknown".into(),
+        },
+    }
+}
+
+pub(crate) fn is_live_streamable_event(ev: &RuntimeEvent) -> bool {
+    matches!(
+        ev,
+        RuntimeEvent::ThinkingStarted
+            | RuntimeEvent::ReasoningDelta { .. }
+            | RuntimeEvent::TextDelta { .. }
+            | RuntimeEvent::ToolStarted { .. }
+            // ToolFinished embeds ui_effect and can trigger stage inference.
+            // Release it only after the shadow document commits.
+    )
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct RecordedPrefetchEvent {
+    pub(crate) event: RuntimeEvent,
+    pub(crate) sent_live: bool,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum PrefetchTerminal {
+    Ready,
+    Discarded { reason: String },
+    Failed { reason: String },
+}
+
+pub(crate) struct PrefetchLiveState {
+    pub(crate) events: Vec<RecordedPrefetchEvent>,
+    pub(crate) live_tx: Option<mpsc::Sender<RuntimeEvent>>,
+    pub(crate) attached_run_id: Option<u64>,
+}
+
+impl PrefetchLiveState {
+    pub(crate) fn new() -> Self {
+        Self {
+            events: Vec::new(),
+            live_tx: None,
+            attached_run_id: None,
+        }
+    }
+
+    pub(crate) async fn push_event(&mut self, event: RuntimeEvent) {
+        let mut sent_live = false;
+        if is_live_streamable_event(&event) {
+            if let Some(tx) = self.live_tx.as_ref() {
+                if tx.send(event.clone()).await.is_ok() {
+                    sent_live = true;
+                } else {
+                    self.live_tx = None;
+                }
+            }
+        }
+        self.events.push(RecordedPrefetchEvent { event, sent_live });
+    }
+
+    pub(crate) async fn attach(&mut self, run_id: u64, tx: mpsc::Sender<RuntimeEvent>) {
+        if self.attached_run_id == Some(run_id) {
+            return;
+        }
+        // sent_live belongs to a single foreground channel. A replacement
+        // receiver needs all earlier deltas, including the prior run's.
+        if self.attached_run_id.replace(run_id).is_some() {
+            for event in &mut self.events {
+                event.sent_live = false;
+            }
+        }
+        let mut ok = true;
+        for item in &mut self.events {
+            if !item.sent_live && is_live_streamable_event(&item.event) {
+                if tx.send(item.event.clone()).await.is_ok() {
+                    item.sent_live = true;
+                } else {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        self.live_tx = ok.then_some(tx);
+    }
+
+    pub(crate) fn detach(&mut self) {
+        self.live_tx = None;
+    }
+}
 
 /// Speculative one-step look-ahead result. It is bound to one exact
 /// (notebook, session) turn key and is only consumed when the live view, session
@@ -25,14 +125,20 @@ pub(crate) struct PrefetchBuffer {
     /// when the learner's Next action sends the identical prompt.
     pub(crate) prompt: String,
     pub(crate) base_canvas_rev: u64,
+    pub(crate) base_epoch: u64,
     pub(crate) next_step_number: u32,
+    pub(crate) base_document: CanvasDocument,
     pub(crate) resulting_document: CanvasDocument,
     pub(crate) resulting_focus: FocusState,
     /// Complete per-session LLM history after the prefetched step, including the
     /// synthetic next-step user prompt, assistant message and tool results.
-    pub(crate) resulting_history: Vec<Message>,
+    pub(crate) conversation: SessionConversationState,
+    pub(crate) generated_start: usize,
+    pub(crate) round_stats: Vec<(TelemetryStats, Option<TokenUsage>)>,
+    pub(crate) thinking_duration_sec: Option<f64>,
     pub(crate) resulting_mode: TeachingMode,
-    pub(crate) recorded_events: Vec<RuntimeEvent>,
+    pub(crate) recorded_events: Vec<RecordedPrefetchEvent>,
+    pub(crate) attached_run_id: Option<u64>,
     pub(crate) resulting_telemetry: TelemetryStats,
     pub(crate) assistant_text: String,
     pub(crate) assistant_reasoning: String,
@@ -48,11 +154,16 @@ pub(crate) struct PrefetchInflight {
     pub(crate) turn_key: String,
     pub(crate) prompt: String,
     pub(crate) base_canvas_rev: u64,
+    pub(crate) base_epoch: u64,
     pub(crate) notebook_id: String,
     pub(crate) session_id: Option<String>,
     pub(crate) next_step_number: u32,
-    /// Becomes `true` once the speculative job has stored or discarded its result.
-    pub(crate) done: tokio::sync::watch::Receiver<bool>,
+    pub(crate) turn_number: u32,
+    pub(crate) cancel: CancellationToken,
+    pub(crate) terminal_emitted: Arc<AtomicBool>,
+    pub(crate) live: Arc<Mutex<PrefetchLiveState>>,
+    /// Becomes `Some(...)` once the speculative job has stored, discarded, or failed.
+    pub(crate) done: tokio::sync::watch::Receiver<Option<PrefetchTerminal>>,
 }
 
 /// Backend guard: Step follow-up forks are not speculation targets. Delegated
@@ -72,45 +183,6 @@ fn view_is_followup_branch(view: Option<&serde_json::Value>) -> bool {
     has_parent && state.get("branchKind").and_then(|kind| kind.as_str()) != Some("teaching-task")
 }
 
-#[cfg(test)]
-mod tests {
-    use super::PrefetchUpdate;
-
-    #[test]
-    fn only_step_followup_branches_are_excluded_from_backend_prefetch() {
-        use super::view_is_followup_branch;
-        use serde_json::json;
-        assert!(view_is_followup_branch(Some(&json!({ "branchParentSessionId": "main-1" }))));
-        assert!(view_is_followup_branch(Some(&json!({ "branchKind": "step-followup", "branchParentSessionId": "main-1" }))));
-        assert!(!view_is_followup_branch(Some(&json!({ "branchKind": "teaching-task", "branchParentSessionId": "main-1" }))));
-        assert!(view_is_followup_branch(Some(&json!({ "branchKind": "step-followup", "branchParentSessionId": "teaching-1" }))));
-        assert!(!view_is_followup_branch(Some(&json!({ "branchParentSessionId": "" }))));
-        assert!(!view_is_followup_branch(Some(&json!({ "stepMode": true }))));
-        assert!(!view_is_followup_branch(None));
-    }
-
-    #[test]
-    fn prefetch_lifecycle_event_is_metadata_only() {
-        let update = PrefetchUpdate {
-            job_id: 7,
-            turn_key: "session:nb:main".into(),
-            notebook_id: "nb".into(),
-            session_id: Some("main".into()),
-            base_canvas_rev: 12,
-            next_step_number: 6,
-            state: "ready".into(),
-            prompt: "继续下一步".into(),
-        };
-        let json = serde_json::to_value(&update).unwrap();
-        let object = json.as_object().unwrap();
-        assert_eq!(object.get("nextStepNumber").and_then(|v| v.as_u64()), Some(6));
-        assert_eq!(object.get("state").and_then(|v| v.as_str()), Some("ready"));
-        for hidden in ["reasoning", "text", "tools"] {
-            assert!(!object.contains_key(hidden), "draft field leaked: {hidden}");
-        }
-    }
-}
-
 /// Minimal lifecycle signal for a finished speculation. Draft reasoning, tool
 /// transcripts and prose never cross this boundary; only metadata is exposed so
 /// the Step bar can show a ready candidate. The full turn is replayed when the
@@ -124,9 +196,10 @@ pub struct PrefetchUpdate {
     pub session_id: Option<String>,
     pub base_canvas_rev: u64,
     pub next_step_number: u32,
-    /// queued | ready | discarded | consumed
+    /// queued | ready | discarded | consumed | failed
     pub state: String,
-    pub prompt: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -137,11 +210,14 @@ struct PrefetchMeta {
     session_id: Option<String>,
     base_canvas_rev: u64,
     next_step_number: u32,
-    prompt: String,
 }
 
 impl PrefetchMeta {
     fn update(&self, state: &str) -> PrefetchUpdate {
+        self.update_with_reason(state, None)
+    }
+
+    fn update_with_reason(&self, state: &str, reason: Option<&str>) -> PrefetchUpdate {
         PrefetchUpdate {
             job_id: self.job_id,
             turn_key: self.turn_key.clone(),
@@ -150,13 +226,21 @@ impl PrefetchMeta {
             base_canvas_rev: self.base_canvas_rev,
             next_step_number: self.next_step_number,
             state: state.to_string(),
-            prompt: self.prompt.clone(),
+            reason: reason.map(sanitize_prefetch_reason),
         }
     }
 }
 
 impl PrefetchBuffer {
     pub(crate) fn record_update(&self, state: &str) -> PrefetchUpdate {
+        self.record_update_with_reason(state, None)
+    }
+
+    pub(crate) fn record_update_with_reason(
+        &self,
+        state: &str,
+        reason: Option<&str>,
+    ) -> PrefetchUpdate {
         PrefetchUpdate {
             job_id: self.job_id,
             turn_key: self.turn_key.clone(),
@@ -165,13 +249,21 @@ impl PrefetchBuffer {
             base_canvas_rev: self.base_canvas_rev,
             next_step_number: self.next_step_number,
             state: state.to_string(),
-            prompt: self.prompt.clone(),
+            reason: reason.map(sanitize_prefetch_reason),
         }
     }
 }
 
 impl PrefetchInflight {
     pub(crate) fn record_update(&self, state: &str) -> PrefetchUpdate {
+        self.record_update_with_reason(state, None)
+    }
+
+    pub(crate) fn record_update_with_reason(
+        &self,
+        state: &str,
+        reason: Option<&str>,
+    ) -> PrefetchUpdate {
         PrefetchUpdate {
             job_id: self.job_id,
             turn_key: self.turn_key.clone(),
@@ -180,37 +272,97 @@ impl PrefetchInflight {
             base_canvas_rev: self.base_canvas_rev,
             next_step_number: self.next_step_number,
             state: state.to_string(),
-            prompt: self.prompt.clone(),
+            reason: reason.map(sanitize_prefetch_reason),
         }
     }
 }
 
+/// Acknowledgement and observer events may arrive in either order. The
+/// response identifies the exact job even for reuse and very fast failures.
+#[derive(Debug, serde::Serialize)]
+pub struct PrefetchRegistration {
+    pub status: &'static str,
+    pub record: Option<PrefetchUpdate>,
+}
+
+impl From<&'static str> for PrefetchRegistration {
+    fn from(status: &'static str) -> Self {
+        eprintln!("[prefetch] {status}");
+        Self { status, record: None }
+    }
+}
+
 impl AcademyRuntime {
+    pub fn set_prefetch_observer_sync(
+        &self,
+        tx: Option<tokio::sync::mpsc::UnboundedSender<PrefetchUpdate>>,
+    ) {
+        if let Ok(mut guard) = self.prefetch_observer.write() {
+            *guard = tx;
+        }
+    }
+
     pub async fn set_prefetch_observer(
         &self,
         tx: Option<tokio::sync::mpsc::UnboundedSender<PrefetchUpdate>>,
     ) {
-        *self.prefetch_observer.write().await = tx;
+        self.set_prefetch_observer_sync(tx);
     }
 
-    pub(crate) async fn emit_prefetch_update(&self, update: PrefetchUpdate) {
-        let tx = self.prefetch_observer.read().await.clone();
-        if let Some(tx) = tx {
-            let _ = tx.send(update);
+    /// A level-triggered fallback for a lost WebView event. Reuse notifications
+    /// never advance the phase. Wait without polling or setting a deadline.
+    pub async fn wait_prefetch_change(&self, job_id: u64, state: &str) -> Option<PrefetchUpdate> {
+        let mut rx = self.prefetch_latest.subscribe();
+        loop {
+            let current = rx.borrow_and_update().clone()?;
+            if current.job_id != job_id { return None; }
+            if current.state != state || !matches!(state, "queued" | "ready") {
+                return Some(current);
+            }
+            rx.changed().await.ok()?;
         }
     }
 
-    /// Start (or restart) a speculative next-step roll-out while the learner is still
-    /// reading the just-committed Step. Called by the frontend after `TurnFinished`
-    /// with the exact prompt its Next button would send. The result stays in a shadow
-    /// document in memory; nothing is persisted or shown until the learner actually
-    /// presses Next and the prompt + document revision + session all still match.
+    pub(crate) async fn emit_prefetch_update(&self, update: PrefetchUpdate) {
+        let advanced = self.prefetch_latest.send_if_modified(|last| {
+            if last.as_ref().is_some_and(|prev| prev.job_id > update.job_id ||
+                (prev.job_id == update.job_id && prev.state == update.state)) {
+                return false;
+            }
+            *last = Some(update.clone());
+            true
+        });
+        if advanced {
+            eprintln!(
+                "[prefetch:{}] {} step={} rev={} reason={}",
+                update.job_id, update.state, update.next_step_number, update.base_canvas_rev,
+                update.reason.as_deref().unwrap_or("-"),
+            );
+        }
+        let tx = self
+            .prefetch_observer
+            .read()
+            .ok()
+            .and_then(|guard| guard.clone());
+        if let Some(tx) = tx {
+            if tx.send(update).is_err() {
+                eprintln!("[prefetch] observer-closed");
+            }
+        }
+    }
+
+    /// Start (or reuse) a speculative next-step roll-out while the learner is still
+    /// reading the just-committed Step. Returns `"started"`, `"reused"`, or
+    /// `"skipped:<reason>"` so the frontend never permanently locks a key on a skip.
+    /// There is intentionally no artificial timeout and no reasoning downgrade.
     pub async fn prefetch_next_step(
         self: &Arc<Self>,
         prompt: String,
         notebook_id: Option<String>,
         session_id: Option<String>,
-    ) -> Result<(), String> {
+        expected_revision: u64,
+        expected_next_step: u32,
+    ) -> Result<PrefetchRegistration, String> {
         let prompt = prompt.trim().to_string();
         if prompt.is_empty() {
             return Err("预推演提示为空".into());
@@ -218,49 +370,52 @@ impl AcademyRuntime {
         if prompt.chars().count() > 12_000 {
             return Err("预推演提示过长".into());
         }
+        // Order cold hydration with reset, session deletion and foreground commit.
+        let _serial = self.save_gate.lock().await;
         if !self.config.read().await.prefetch_next_step {
-            return Ok(());
+            return Ok("skipped:disabled".into());
         }
         let (doc, focus) = {
             let doc = self.document.read().await.clone();
             let focus = self.focus.read().await.clone();
             (doc, focus)
         };
-        if let Some(nb) = notebook_id.as_deref() {
-            if nb != doc.id {
-                return Err("预推演请求与当前笔记本不一致".into());
-            }
-        }
-        if let Some(sid) = session_id.as_deref() {
-            if doc.active_session_id.as_deref() != Some(sid) {
-                return Err("预推演请求与当前会话不一致".into());
-            }
+        if notebook_id.as_deref() != Some(&doc.id) || session_id != doc.active_session_id
+            || doc.revision != expected_revision || doc.steps.len() + 1 != expected_next_step as usize
+        {
+            return Ok("skipped:stale-view".into());
         }
         let Some(session) = doc
             .sessions
             .iter()
             .find(|s| Some(s.id.as_str()) == doc.active_session_id.as_deref())
         else {
-            return Ok(());
+            return Ok("skipped:no-session".into());
         };
         let session_id = session.id.clone();
-        // Speculation is a mainline automatic-generation privilege. Re-check
+        // Re-check
         // branch metadata in the backend rather than trusting only the mounted
         // UI, including for teaching-task branches.
         if view_is_followup_branch(session.view_state.as_ref()) {
-            return Ok(());
+            return Ok("skipped:branch".into());
+        }
+        if kernel_tools::mainline_three_tier_file_lock(&doc, Some(&session_id)) {
+            return Ok("skipped:three-tier-lock".into());
         }
         let mode = session.teaching_mode;
         if !matches!(
             mode,
             TeachingMode::CanvasStep | TeachingMode::MindmapStep | TeachingMode::MathStep
         ) {
-            return Ok(());
+            return Ok("skipped:mode".into());
+        }
+        if doc.steps.last().is_none_or(|step| step.is_final) {
+            return Ok("skipped:no-next-step".into());
         }
         let turn_key = crate::sessions::session_turn_key(&doc.id, doc.active_session_id.as_deref());
         if self.turn_cancels.read().await.contains_key(&turn_key) {
             // A real turn for this session is still active/streaming; never race it.
-            return Ok(());
+            return Ok("skipped:turn-active".into());
         }
         // The global `history` slot is empty after a cold reopen (or after saving a
         // different view). Resolve this session's own persisted/hydrated conversation
@@ -268,17 +423,14 @@ impl AcademyRuntime {
         let loaded_state = self
             .load_or_hydrate_session_state(&turn_key, &doc, Some(&session_id), mode)
             .await;
-        let history = if loaded_state.history.is_empty() {
-            self.history.read().await.clone()
-        } else {
-            loaded_state.history
-        };
-        if history.is_empty() {
-            return Ok(());
+        // Never substitute a different view's global transcript for a missing
+        // session history. The caller can retry when hydration completes.
+        if loaded_state.history.is_empty() {
+            return Ok("skipped:empty-history".into());
         }
-        self.maybe_spawn_prefetch(turn_key, mode, doc, focus, history, prompt)
-            .await;
-        Ok(())
+        Ok(self
+            .maybe_spawn_prefetch(turn_key, mode, doc, focus, loaded_state, prompt)
+            .await)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -288,20 +440,79 @@ impl AcademyRuntime {
         mode: TeachingMode,
         base_doc: CanvasDocument,
         base_focus: FocusState,
-        base_history: Vec<Message>,
+        mut conversation: SessionConversationState,
         next_prompt: String,
-    ) {
-        self.invalidate_prefetch().await;
+    ) -> PrefetchRegistration {
+        let base_rev = base_doc.revision;
+        // Revalidate after history hydration. Serialize check + registration,
+        // including the interval between retiring the old job and publishing
+        // the new one. No model work runs under either guard.
+        let view = self.document.read().await;
+        if view.id != base_doc.id || view.active_session_id != base_doc.active_session_id
+            || view.revision != base_rev
+        {
+            return "skipped:stale-view".into();
+        }
+        let mut owner = self.prefetch_cancel.write().await;
+        if self.turn_cancels.read().await.contains_key(&turn_key) {
+            return "skipped:turn-active".into();
+        }
+        let base_epoch = self.history_epoch.load(Ordering::SeqCst);
+
+        // Idempotency: if the exact same speculation is already ready or running,
+        // keep it alive and re-emit its lifecycle metadata instead of cancelling
+        // it and burning duplicate LLM tokens.
+        if let Some(ready_update) = {
+            let slot = self.prefetch_slot.read().await;
+            slot.as_ref().and_then(|buf| {
+                let matches = buf.turn_key == turn_key
+                    && buf.prompt == next_prompt
+                    && buf.base_canvas_rev == base_rev
+                    && buf.base_epoch == base_epoch
+                    && buf.resulting_document.id == base_doc.id
+                    && buf.resulting_document.active_session_id == base_doc.active_session_id;
+                matches.then(|| buf.record_update("ready"))
+            })
+        } {
+            self.emit_prefetch_update(ready_update.clone()).await;
+            return PrefetchRegistration { status: "reused", record: Some(ready_update) };
+        }
+        if let Some(queued_update) = {
+            let inflight = self.prefetch_inflight.read().await;
+            inflight.as_ref().and_then(|active| {
+                let matches = active.turn_key == turn_key
+                    && active.prompt == next_prompt
+                    && active.base_canvas_rev == base_rev
+                    && active.base_epoch == base_epoch
+                    && active.notebook_id == base_doc.id
+                    && active.session_id == base_doc.active_session_id
+                    && !active.cancel.is_cancelled()
+                    && !active.terminal_emitted.load(Ordering::SeqCst)
+                    && active.done.borrow().is_none();
+                matches.then(|| active.record_update("queued"))
+            })
+        } {
+            self.emit_prefetch_update(queued_update.clone()).await;
+            return PrefetchRegistration { status: "reused", record: Some(queued_update) };
+        }
+
+        self.retire_prefetch_locked(&mut owner, "superseded").await;
         let cfg = self.config.read().await.clone();
         if !cfg.prefetch_next_step {
-            return;
+            return "skipped:disabled".into();
         }
         let cancel = CancellationToken::new();
-        *self.prefetch_cancel.write().await = Some(cancel.clone());
+        *owner = Some(cancel.clone());
 
-        let base_rev = base_doc.revision;
         let next_step_number = base_doc.steps.len() as u32 + 1;
         let job_id = self.prefetch_job_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let base_telemetry = self
+            .get_session_telemetry(
+                &base_doc.id,
+                base_doc.active_session_id.as_deref().unwrap_or("default"),
+            )
+            .await;
+        let turn_number = base_telemetry.turn_count.saturating_add(1);
         let meta = PrefetchMeta {
             job_id,
             turn_key: turn_key.clone(),
@@ -309,39 +520,58 @@ impl AcademyRuntime {
             session_id: base_doc.active_session_id.clone(),
             base_canvas_rev: base_rev,
             next_step_number,
-            prompt: next_prompt.clone(),
         };
-        let (done_tx, done_rx) = tokio::sync::watch::channel(false);
+        let (done_tx, done_rx) = tokio::sync::watch::channel(None);
+        let terminal_emitted = Arc::new(AtomicBool::new(false));
+        let live = Arc::new(Mutex::new(PrefetchLiveState::new()));
         let inflight = Arc::new(PrefetchInflight {
             job_id,
             turn_key: turn_key.clone(),
             prompt: next_prompt.clone(),
             base_canvas_rev: base_rev,
+            base_epoch,
             notebook_id: base_doc.id.clone(),
             session_id: base_doc.active_session_id.clone(),
             next_step_number,
+            turn_number,
+            cancel: cancel.clone(),
+            terminal_emitted: Arc::clone(&terminal_emitted),
+            live: Arc::clone(&live),
             done: done_rx,
         });
         *self.prefetch_inflight.write().await = Some(Arc::clone(&inflight));
         // Metadata only: the UI may show "next Step loading" after the last
         // timeline node while the shadow job runs. No generated content crosses
         // this event; it also never touches the live document or undo stack.
-        self.emit_prefetch_update(meta.update("queued")).await;
-        let base_epoch = self.history_epoch.load(Ordering::SeqCst);
-        let base_telemetry = self.get_session_telemetry(&base_doc.id, base_doc.active_session_id.as_deref().unwrap_or("default")).await;
-        let shadow_view = base_doc.sessions.iter()
+        let queued = meta.update("queued");
+        self.emit_prefetch_update(queued.clone()).await;
+        drop(owner);
+        drop(view);
+        let shadow_view = base_doc
+            .sessions
+            .iter()
             .find(|s| Some(s.id.as_str()) == base_doc.active_session_id.as_deref())
             .and_then(|s| s.view_state.as_ref());
-        let shadow_origin_is_branch = shadow_view.and_then(|v| v.get("branchParentSessionId")).and_then(|v| v.as_str()).is_some_and(|p| !p.is_empty());
-        let shadow_is_teaching_branch = shadow_view.and_then(|v| v.get("branchKind")).and_then(|v| v.as_str()) == Some("teaching-task");
+        let shadow_origin_is_branch = shadow_view
+            .and_then(|v| v.get("branchParentSessionId"))
+            .and_then(|v| v.as_str())
+            .is_some_and(|p| !p.is_empty());
+        let shadow_is_teaching_branch = shadow_view
+            .and_then(|v| v.get("branchKind"))
+            .and_then(|v| v.as_str())
+            == Some("teaching-task");
 
         let runtime = Arc::clone(self);
         tokio::spawn(async move {
-            let mut produced: Option<PrefetchBuffer> = None;
             let task_meta = meta.clone();
-            {
-                let work = async {
-                let shadow_ws = runtime.vault.notebook_workspace_dir(&base_doc.id);
+            let generate = async {
+                conversation.teaching_mode = mode;
+                conversation.pending_retry = None;
+                strip_retry_continuation_reminders(&mut conversation.history);
+                let (_, shadow_ws, reminders) = runtime.prepare_teaching_context(
+                    &cfg, &base_doc, &mut conversation, &next_prompt,
+                    None, shadow_is_teaching_branch, false,
+                ).await;
                 let shadow_doc = Arc::new(RwLock::new(base_doc.clone()));
                 let mut initial_shadow_focus = base_focus.clone();
                 initial_shadow_focus.bubble = None;
@@ -366,34 +596,44 @@ impl AcademyRuntime {
                     swarm_tx: None,
                     cards_inserted_this_step: Arc::new(AtomicUsize::new(0)),
                     nodes_inserted_this_step: Arc::new(AtomicUsize::new(0)),
-            step_commits_this_turn: Arc::new(AtomicUsize::new(0)),
+                    step_commits_this_turn: Arc::new(AtomicUsize::new(0)),
                     new_mindmap_node_this_step: Arc::new(std::sync::Mutex::new(None)),
                     new_canvas_cards_this_step: Arc::new(std::sync::Mutex::new(Vec::new())),
                     prefetch: true,
                     origin_is_branch: shadow_origin_is_branch,
                     is_teaching_branch: shadow_is_teaching_branch,
                     teaching_branches_this_turn: Arc::new(AtomicUsize::new(0)),
-                    cancel: None,
+                    cancel: Some(cancel.clone()),
                 };
 
-                let mut shadow_history = base_history;
+                let shadow_history = &mut conversation.history;
+                shadow_history.extend(reminders);
+                let generated_start = shadow_history.len();
+                let mut tel = base_telemetry;
+                tel.turn_count = turn_number;
+                let mut round_stats = Vec::new();
+                let mut thinking_started: Option<Instant> = None;
+                let mut thinking_duration_sec = None;
                 shadow_history.push(Message::user(next_prompt.clone()));
 
-                let mut recorded_events = Vec::new();
                 let mut assistant_text = String::new();
                 let mut assistant_reasoning = String::new();
                 let mut committed = false;
                 let mut handover = false;
                 let mut lesson_completed = false;
+                let mut hit_loop_breaker = false;
                 let mut tool_session_msgs: Vec<SessionMessage> = Vec::new();
                 // A real turn is an agent loop: round 1 may add cards/connect/say, round 2
                 // then calls commit_step (and a later round may finalize). Mirror that loop
                 // here so the shadow turn actually reaches a committed Step rather than
                 // storing a partial first assistant response with no StepSnapshot.
+                // No artificial timeout and full user reasoning_effort are preserved.
                 let mut prefetch_loop_breaker = ToolLoopBreaker::default();
                 loop {
                     if cancel.is_cancelled() {
-                        return;
+                        return Err(PrefetchTerminal::Discarded {
+                            reason: "cancelled".into(),
+                        });
                     }
                     let req = GenerateRequest {
                         provider: cfg.provider.clone(),
@@ -404,42 +644,87 @@ impl AcademyRuntime {
                         reasoning_effort: cfg.reasoning_effort,
                         session_id: Some(turn_key.clone()),
                     };
-                    let mut stream = match runtime.llm.stream(req, cancel.clone()).await {
+                    let started = Instant::now();
+                    let mut last_usage = None;
+                    let mut announced_thinking = false;
+                    let mut stream = match runtime.request_provider_stream(req, cancel.clone()).await {
                         Ok(s) => s,
-                        Err(_) => return,
+                        Err(err) => {
+                            if cancel.is_cancelled() {
+                                return Err(PrefetchTerminal::Discarded {
+                                    reason: "cancelled".into(),
+                                });
+                            }
+                            return Err(PrefetchTerminal::Failed {
+                                reason: format!("stream-init:{:?}", err.code),
+                            });
+                        }
                     };
                     let mut blk = BlockAssembler::default();
                     while let Some(item) = stream.next().await {
                         if cancel.is_cancelled() {
-                            return;
+                            return Err(PrefetchTerminal::Discarded {
+                                reason: "cancelled".into(),
+                            });
                         }
                         match item {
                             Ok(chunk) => {
                                 blk.push(&chunk);
                                 match &chunk {
                                     StreamChunk::TextDelta { delta, .. } => {
+                                        if let Some(start) = thinking_started.take() {
+                                            thinking_duration_sec = Some(start.elapsed().as_secs_f64().max(1.0).round());
+                                        }
                                         assistant_text.push_str(delta);
-                                        recorded_events.push(RuntimeEvent::TextDelta {
-                                            delta: delta.clone(),
-                                        });
+                                        live.lock()
+                                            .await
+                                            .push_event(RuntimeEvent::TextDelta {
+                                                delta: delta.clone(),
+                                            })
+                                            .await;
                                     }
                                     StreamChunk::ReasoningDelta { delta, .. } => {
+                                        if !announced_thinking {
+                                            announced_thinking = true;
+                                            thinking_started.get_or_insert_with(Instant::now);
+                                            live.lock().await.push_event(RuntimeEvent::ThinkingStarted).await;
+                                        }
                                         assistant_reasoning.push_str(delta);
-                                        recorded_events.push(RuntimeEvent::ReasoningDelta {
-                                            delta: delta.clone(),
-                                        });
+                                        live.lock()
+                                            .await
+                                            .push_event(RuntimeEvent::ReasoningDelta {
+                                                delta: delta.clone(),
+                                            })
+                                            .await;
+                                    }
+                                    StreamChunk::Usage { usage } => {
+                                        tel.apply_usage(usage, started.elapsed().as_secs_f64(), &cfg);
+                                        last_usage = Some(usage.clone());
                                     }
                                     _ => {}
                                 }
                             }
-                            // A mid-stream failure must discard the speculative buffer
+                            // A mid-stream failure must fail/discard the speculative buffer
                             // instead of being treated as a complete assistant message.
-                            Err(_) => return,
+                            Err(err) => {
+                                if cancel.is_cancelled() {
+                                    return Err(PrefetchTerminal::Discarded {
+                                        reason: "cancelled".into(),
+                                    });
+                                }
+                                return Err(PrefetchTerminal::Failed {
+                                    reason: format!("stream-error:{:?}", err.code),
+                                });
+                            }
                         }
                     }
                     if cancel.is_cancelled() {
-                        return;
+                        return Err(PrefetchTerminal::Discarded {
+                            reason: "cancelled".into(),
+                        });
                     }
+                    tel.step_count = tel.step_count.saturating_add(1);
+                    round_stats.push((tel.clone(), last_usage));
                     let assistant_msg = blk.into_message();
                     let mut tool_calls: Vec<(String, String, String)> = assistant_msg
                         .content
@@ -480,18 +765,27 @@ impl AcademyRuntime {
                     let mut conclude_now = false;
                     for (tc_id, tc_name, tc_args) in tool_calls {
                         if cancel.is_cancelled() {
-                            return;
+                            return Err(PrefetchTerminal::Discarded {
+                                reason: "cancelled".into(),
+                            });
                         }
+                        live.lock()
+                            .await
+                            .push_event(RuntimeEvent::ToolStarted {
+                                id: tc_id.clone(),
+                                name: tc_name.clone(),
+                            })
+                            .await;
                         let outcome = runtime
                             .tools
-                        .execute_one_allowed_for_role(
-                            &tc_id,
-                            &tc_name,
-                            &tc_args,
-                            &shadow_ctx,
-                            mode,
-                            ToolRole::Prefetch,
-                        )
+                            .execute_one_allowed_for_role(
+                                &tc_id,
+                                &tc_name,
+                                &tc_args,
+                                &shadow_ctx,
+                                mode,
+                                ToolRole::Prefetch,
+                            )
                             .await;
                         if !outcome.is_error {
                             round_all_errors = false;
@@ -505,16 +799,22 @@ impl AcademyRuntime {
                             }
                             conclude_now = true;
                         }
-                        if outcome.concludes_turn && outcome.suppress_prefetch && !outcome.lesson_completed {
+                        if outcome.concludes_turn
+                            && outcome.suppress_prefetch
+                            && !outcome.lesson_completed
+                        {
                             handover = true;
                         }
                         if outcome.lesson_completed {
                             lesson_completed = true;
                         }
                         if let Some(effect) = &outcome.ui_effect {
-                            recorded_events.push(RuntimeEvent::UiEffect {
-                                effect: effect.clone(),
-                            });
+                            live.lock()
+                                .await
+                                .push_event(RuntimeEvent::UiEffect {
+                                    effect: effect.clone(),
+                                })
+                                .await;
                         }
                         shadow_history.push(Message::tool_result(
                             &outcome.tool_call_id,
@@ -536,7 +836,10 @@ impl AcademyRuntime {
                             timeline: Vec::new(),
                             created_at: Utc::now(),
                         });
-                        recorded_events.push(RuntimeEvent::ToolFinished { outcome });
+                        live.lock()
+                            .await
+                            .push_event(RuntimeEvent::ToolFinished { outcome })
+                            .await;
                     }
                     if conclude_now {
                         break;
@@ -547,11 +850,24 @@ impl AcademyRuntime {
                         .observe(round_signature, round_all_errors, round_made_progress, true)
                         .is_some()
                     {
+                        hit_loop_breaker = true;
                         break;
                     }
                 }
                 if !committed {
-                    return;
+                    if handover {
+                        return Err(PrefetchTerminal::Discarded {
+                            reason: "handover".into(),
+                        });
+                    }
+                    let reason = if hit_loop_breaker {
+                        "loop-breaker"
+                    } else {
+                        "no-step-committed"
+                    };
+                    return Err(PrefetchTerminal::Failed {
+                        reason: reason.into(),
+                    });
                 }
 
                 // The bubble/pose already come only from authoritative tool effects
@@ -560,86 +876,866 @@ impl AcademyRuntime {
                 let final_doc = shadow_doc.read().await.clone();
                 let final_focus = shadow_focus.read().await.clone();
 
-                let mut tel = base_telemetry;
-                tel.turn_count += 1;
-                tel.step_count += 1;
-                recorded_events.push(RuntimeEvent::Telemetry { stats: tel.clone() });
-                recorded_events.push(RuntimeEvent::TurnFinished {
-                    step_committed: committed,
-                    handover,
-                    lesson_completed,
-                });
+                if final_doc.steps.len() != next_step_number as usize {
+                    return Err(PrefetchTerminal::Failed { reason: "unexpected-step-count".into() });
+                }
 
                 // Discard the speculative buffer if the user changed view/session or edited
                 // the canvas while we were thinking. `set_document` bumps the epoch on view
                 // changes, so this is the central guard against polluting another session.
-                if cancel.is_cancelled() || runtime.history_epoch.load(Ordering::SeqCst) != base_epoch {
-                    return;
+                if cancel.is_cancelled() {
+                    return Err(PrefetchTerminal::Discarded {
+                        reason: "cancelled".into(),
+                    });
+                }
+                if runtime.history_epoch.load(Ordering::SeqCst) != base_epoch {
+                    return Err(PrefetchTerminal::Discarded {
+                        reason: "epoch-changed".into(),
+                    });
                 }
                 {
-                    let live = runtime.document.read().await;
-                    if live.id != base_doc.id
-                        || live.active_session_id != base_doc.active_session_id
-                        || live.revision != base_rev
+                    let live_doc = runtime.document.read().await;
+                    if live_doc.id != base_doc.id
+                        || live_doc.active_session_id != base_doc.active_session_id
                     {
-                        return;
+                        return Err(PrefetchTerminal::Discarded {
+                            reason: "view-changed".into(),
+                        });
+                    }
+                    if live_doc.revision != base_rev {
+                        return Err(PrefetchTerminal::Discarded {
+                            reason: "revision-changed".into(),
+                        });
                     }
                 }
-                produced = Some(PrefetchBuffer {
+                let (mut recorded_events, attached_run_id) = {
+                    let mut live_state = live.lock().await;
+                    live_state.detach();
+                    (
+                        std::mem::take(&mut live_state.events),
+                        live_state.attached_run_id,
+                    )
+                };
+                recorded_events.push(RecordedPrefetchEvent {
+                    event: RuntimeEvent::Telemetry { stats: tel.clone() },
+                    sent_live: false,
+                });
+                recorded_events.push(RecordedPrefetchEvent {
+                    event: RuntimeEvent::TurnFinished {
+                        step_committed: committed,
+                        handover,
+                        lesson_completed,
+                    },
+                    sent_live: false,
+                });
+                Ok(PrefetchBuffer {
                     job_id,
                     turn_key,
                     prompt: next_prompt,
                     base_canvas_rev: base_rev,
+                    base_epoch,
                     next_step_number,
+                    base_document: base_doc,
                     resulting_document: final_doc,
                     resulting_focus: final_focus,
-                    resulting_history: shadow_history,
+                    conversation,
+                    generated_start,
+                    round_stats,
+                    thinking_duration_sec,
                     resulting_mode: mode,
                     recorded_events,
+                    attached_run_id,
                     resulting_telemetry: tel,
                     assistant_text,
                     assistant_reasoning,
                     tool_session_msgs,
-                });
-                };
-                work.await;
+                })
+            };
+            // Cancellation must also interrupt a pending stream read or a
+            // backpressured live sender. Successful jobs have no time limit.
+            let outcome: Result<PrefetchBuffer, PrefetchTerminal> = tokio::select! {
+                biased;
+                _ = cancel.cancelled() => Err(PrefetchTerminal::Discarded { reason: "cancelled".into() }),
+                result = std::panic::AssertUnwindSafe(generate).catch_unwind() =>
+                    result.unwrap_or_else(|_| Err(PrefetchTerminal::Failed { reason: "worker-panicked".into() })),
+            };
+
+            // Never hold the ownership lock while awaiting the live channel.
+            if outcome.is_err() {
+                live.lock().await.detach();
             }
-            if let Some(buffer) = produced {
-                // Match the promoted assistant record: when the model emitted no
-                // prose, the committed Step's tool-authored bubble is its text.
-                let ready_update = task_meta.update("ready");
-                // Serialize with `invalidate_prefetch`: holding the cancel-state
-                // read guard while checking + publishing prevents a cancelled job
-                // from resurrecting a stale buffer after an invalidation.
-                let cancel_guard = runtime.prefetch_cancel.read().await;
-                let mut stored = false;
-                if !cancel.is_cancelled() {
+            let mut owner = runtime.prefetch_cancel.write().await;
+            let mut current = runtime.prefetch_inflight.write().await;
+            if !current.as_ref().is_some_and(|job| Arc::ptr_eq(job, &inflight)) {
+                // Already retired. Its owner sent the one terminal notification.
+                return;
+            }
+            terminal_emitted.store(true, Ordering::SeqCst);
+            let terminal = match outcome {
+                Ok(buffer) if !cancel.is_cancelled() => {
                     *runtime.prefetch_slot.write().await = Some(buffer);
-                    stored = true;
+                    PrefetchTerminal::Ready
                 }
-                drop(cancel_guard);
-                if stored {
-                    runtime.emit_prefetch_update(ready_update).await;
-                } else {
-                    runtime
-                        .emit_prefetch_update(task_meta.update("discarded"))
-                        .await;
-                }
-            } else {
-                runtime
-                .emit_prefetch_update(task_meta.update("discarded"))
-                    .await;
+                Ok(_) => PrefetchTerminal::Discarded { reason: "cancelled".into() },
+                Err(term) => term,
+            };
+            *current = None;
+            drop(current);
+            let (state, reason) = match &terminal {
+                PrefetchTerminal::Ready => ("ready", None),
+                PrefetchTerminal::Discarded { reason } => ("discarded", Some(reason.as_str())),
+                PrefetchTerminal::Failed { reason } => ("failed", Some(reason.as_str())),
+            };
+            if !matches!(terminal, PrefetchTerminal::Ready) {
+                *owner = None;
             }
-            {
-                let mut current = runtime.prefetch_inflight.write().await;
-                if current
-                    .as_ref()
-                    .is_some_and(|active| Arc::ptr_eq(active, &inflight))
-                {
-                    *current = None;
-                }
-            }
-            let _ = done_tx.send(true);
+            runtime.emit_prefetch_update(task_meta.update_with_reason(state, reason)).await;
+            let _ = done_tx.send(Some(terminal));
         });
+        PrefetchRegistration { status: "started", record: Some(queued) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::turn_prefetch::PrefetchJoinOutcome;
+    use kernel_auth::{CredentialManager, CustomProviderConfig};
+    use kernel_llm::LlmRegistry;
+    use kernel_skills::SkillRegistry;
+    use kernel_vault::VaultStore;
+    use std::sync::atomic::AtomicUsize;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+    use uuid::Uuid;
+
+    #[test]
+    fn only_step_followup_branches_are_excluded_from_backend_prefetch() {
+        use serde_json::json;
+        assert!(view_is_followup_branch(Some(&json!({ "branchParentSessionId": "main-1" }))));
+        assert!(view_is_followup_branch(Some(&json!({ "branchKind": "step-followup", "branchParentSessionId": "main-1" }))));
+        assert!(!view_is_followup_branch(Some(&json!({ "branchKind": "teaching-task", "branchParentSessionId": "main-1" }))));
+        assert!(view_is_followup_branch(Some(&json!({ "branchKind": "step-followup", "branchParentSessionId": "teaching-1" }))));
+        assert!(!view_is_followup_branch(Some(&json!({ "branchParentSessionId": "" }))));
+        assert!(!view_is_followup_branch(Some(&json!({ "stepMode": true }))));
+        assert!(!view_is_followup_branch(None));
+    }
+
+    #[test]
+    fn prefetch_lifecycle_event_is_metadata_only() {
+        let update = PrefetchUpdate {
+            job_id: 7,
+            turn_key: "session:nb:main".into(),
+            notebook_id: "nb".into(),
+            session_id: Some("main".into()),
+            base_canvas_rev: 12,
+            next_step_number: 6,
+            state: "ready".into(),
+            reason: None,
+        };
+        let json = serde_json::to_value(&update).unwrap();
+        let object = json.as_object().unwrap();
+        assert_eq!(object.get("nextStepNumber").and_then(|v| v.as_u64()), Some(6));
+        assert_eq!(object.get("state").and_then(|v| v.as_str()), Some("ready"));
+        assert!(!object.contains_key("reason"));
+        for hidden in ["prompt", "reasoning", "text", "tools"] {
+            assert!(!object.contains_key(hidden), "draft field leaked: {hidden}");
+        }
+
+        assert_eq!(sanitize_prefetch_reason("stream-error:Transport"), "stream-error:Transport");
+        assert_eq!(sanitize_prefetch_reason("stream-error:Transport private body"), "unknown");
+        let failed = PrefetchUpdate {
+            state: "failed".into(),
+            reason: Some(sanitize_prefetch_reason("stream-error: network\n  reset")),
+            ..update
+        };
+        let failed_json = serde_json::to_value(&failed).unwrap();
+        let failed_obj = failed_json.as_object().unwrap();
+        assert_eq!(
+            failed_obj.get("reason").and_then(|v| v.as_str()),
+            Some("unknown")
+        );
+        for hidden in ["prompt", "reasoning", "text", "tools"] {
+            assert!(
+                !failed_obj.contains_key(hidden),
+                "draft field leaked: {hidden}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn maybe_spawn_prefetch_reuses_identical_inflight_and_emits_failed_reason() {
+        exercise_mock_prefetch(MockCase::NoCommit).await;
+    }
+
+    #[tokio::test]
+    async fn cold_join_commits_once_and_keeps_telemetry_history_and_read_script() {
+        exercise_mock_prefetch(MockCase::Join).await;
+    }
+
+    #[tokio::test]
+    async fn stop_mid_stream_retires_joined_job_once() {
+        exercise_mock_prefetch(MockCase::Stop).await;
+    }
+
+    #[tokio::test]
+    async fn ready_reuse_survives_auxiliary_config_but_not_model_change() {
+        exercise_mock_prefetch(MockCase::Config).await;
+    }
+
+    #[tokio::test]
+    async fn clearing_history_only_retires_matching_shadow() {
+        exercise_mock_prefetch(MockCase::Clear).await;
+    }
+
+    #[tokio::test]
+    async fn uploading_material_retires_the_job_for_the_previous_revision() {
+        exercise_mock_prefetch(MockCase::Upload).await;
+    }
+
+    #[tokio::test]
+    async fn ready_turn_replays_refreshed_snapshot_without_second_request() {
+        exercise_mock_prefetch(MockCase::Replay).await;
+    }
+
+    #[tokio::test]
+    async fn failed_ready_save_releases_job_without_publishing_draft_or_retrying_model() {
+        exercise_mock_prefetch(MockCase::SaveFailure).await;
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum MockCase { NoCommit, Join, Stop, Config, Clear, Upload, Replay, SaveFailure }
+
+    async fn exercise_mock_prefetch(case: MockCase) {
+        let success = case != MockCase::NoCommit;
+        let dir = std::env::temp_dir().join(format!("jj_prefetch_reuse_{}", Uuid::new_v4()));
+        let _ = std::fs::create_dir_all(&dir);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let server_calls = Arc::clone(&calls);
+        let release = Arc::new(tokio::sync::Notify::new());
+        let server_release = Arc::clone(&release);
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    return;
+                };
+                let mut buf = Vec::with_capacity(4096);
+                let mut chunk = [0u8; 2048];
+                while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                    let Ok(n) = socket.read(&mut chunk).await else {
+                        return;
+                    };
+                    if n == 0 {
+                        return;
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                }
+                if let Some(hdr_end) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let headers = String::from_utf8_lossy(&buf[..hdr_end]);
+                    let cl = headers
+                        .lines()
+                        .find_map(|l| {
+                            let lower = l.to_ascii_lowercase();
+                            lower
+                                .strip_prefix("content-length:")
+                                .and_then(|v| v.trim().parse::<usize>().ok())
+                        })
+                        .unwrap_or(0);
+                    let mut body_read = buf.len().saturating_sub(hdr_end + 4);
+                    while body_read < cl {
+                        let Ok(n) = socket.read(&mut chunk).await else {
+                            return;
+                        };
+                        if n == 0 {
+                            break;
+                        }
+                        body_read += n;
+                    }
+                }
+                let round = server_calls.fetch_add(1, Ordering::SeqCst);
+                let _ = socket
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n",
+                    )
+                    .await;
+                let _ = socket
+                    .write_all(
+                        b"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\xe5\x85\x88\xe7\x9c\x8b\xe5\xae\x9a\xe4\xb9\x89\xe3\x80\x82\"}}]}\n\n",
+                    )
+                    .await;
+                let _ = socket.flush().await;
+                if round == 0 { server_release.notified().await; }
+                if success {
+                    let (name, args) = if round == 0 {
+                        ("stage_point_and_say", serde_json::json!({
+                            "pose": "explaining", "bubble": "从同一个定义出发，把例子里的每一个量代回去，就能看清楚各项符号与原来条件之间的关系。"
+                        }))
+                    } else {
+                        ("commit_step", serde_json::json!({"summary": "代入示例", "isFinal": true}))
+                    };
+                    let data = serde_json::json!({
+                        "choices":[{"index":0,"delta":{"tool_calls":[{
+                            "index":0, "id":format!("call-{round}"), "type":"function",
+                            "function":{"name": name, "arguments":args.to_string()}
+                        }]}}],
+                        "usage":{"prompt_tokens":120,"completion_tokens":15}
+                    });
+                    let _ = socket.write_all(format!("data: {data}\n\n").as_bytes()).await;
+                }
+                let _ = socket
+                    .write_all(
+                        b"data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
+                    )
+                    .await;
+                let _ = socket.shutdown().await;
+            }
+        });
+
+        let vault = Arc::new(VaultStore::new(dir.join("vault")).unwrap());
+        let mut doc = vault.create_notebook("测试笔记本").unwrap();
+        if success {
+            doc.active_session_id = Some("lesson".into());
+            doc.sessions.push(serde_json::from_value(serde_json::json!({
+                "id":"lesson", "title":"代入", "teachingMode":"canvas-step", "activeStage":"canvas",
+                "messages":[{"id":"user","role":"user","text":"学习代入","createdAt":Utc::now()}],
+                "updatedAt":Utc::now()
+            })).unwrap());
+            doc.steps.push(serde_json::from_value(serde_json::json!({
+                "stepIndex":1, "summary":"定义", "canvasRev":doc.revision,
+                "cards":[], "edges":[], "focus": {"pose":"explaining","handover":false}, "createdAt":Utc::now()
+            })).unwrap());
+        }
+        let auth = Arc::new(CredentialManager::new(dir.clone()));
+        auth.upsert_custom_provider(
+            CustomProviderConfig {
+                id: "custom-prefetch-mock".into(),
+                name: "Prefetch Mock".into(),
+                protocol: "open-ai-completions".into(),
+                base_url: format!("http://{addr}/v1"),
+                models: vec!["mock".into()],
+                api_key_configured: false,
+            },
+            Some("test-key".into()),
+        )
+        .await
+        .unwrap();
+        let llm = Arc::new(LlmRegistry::new(Arc::clone(&auth)));
+        let skills = Arc::new(RwLock::new(SkillRegistry::new(None, vec![], None)));
+        let runtime = Arc::new(AcademyRuntime::new(
+            dir.clone(),
+            auth,
+            llm,
+            vault,
+            skills,
+            doc.clone(),
+        ));
+        {
+            let mut cfg = runtime.config.write().await;
+            cfg.provider = "custom-prefetch-mock".into();
+            cfg.model = "mock".into();
+            cfg.prefetch_next_step = true;
+        }
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        runtime.set_prefetch_observer_sync(Some(tx));
+        let focus = runtime.focus.read().await.clone();
+        let turn_key = crate::sessions::session_turn_key(&doc.id, doc.active_session_id.as_deref());
+
+        if success {
+            let start = |rev| runtime.prefetch_next_step(
+                "下一步".into(), Some(doc.id.clone()), doc.active_session_id.clone(), rev, 2,
+            );
+            assert_eq!(start(doc.revision + 1).await.unwrap().status, "skipped:stale-view");
+            let ack = start(doc.revision).await.unwrap();
+            let job = ack.record.unwrap().job_id;
+            assert_eq!(rx.recv().await.unwrap().state, "queued");
+            assert!(runtime.wait_prefetch_change(job + 1, "queued").await.is_none());
+            let watched = Arc::clone(&runtime);
+            let wait = tokio::spawn(async move { watched.wait_prefetch_change(job, "queued").await });
+            tokio::task::yield_now().await;
+            assert!(!wait.is_finished());
+            if case == MockCase::Config {
+                release.notify_one();
+                let ready = rx.recv().await.unwrap();
+                assert_eq!(ready.state, "ready");
+                let mut cfg = runtime.get_config().await;
+                cfg.tts_script_model = "other-script".into();
+                runtime.update_config(cfg.clone()).await;
+                let reused = start(doc.revision).await.unwrap();
+                assert_eq!(reused.status, "reused");
+                assert_eq!(reused.record.unwrap().job_id, job);
+                assert_eq!(rx.recv().await.unwrap().state, "ready");
+                cfg.model = "changed".into();
+                runtime.update_config(cfg).await;
+                assert_eq!(rx.recv().await.unwrap().reason.as_deref(), Some("config-changed"));
+                assert!(runtime.prefetch_slot.read().await.is_none());
+                assert_eq!(calls.load(Ordering::SeqCst), 2);
+                assert!(rx.try_recv().is_err());
+                server.abort();
+                let _ = std::fs::remove_dir_all(&dir);
+                return;
+            }
+            if case == MockCase::Upload {
+                runtime.save_uploaded_study_material(&doc.id, "note.txt", None, "YWJj".into())
+                    .await.unwrap();
+                assert!(runtime.prefetch_inflight.read().await.is_none());
+                assert_eq!(rx.try_recv().unwrap().reason.as_deref(), Some("revision-changed"));
+                assert_eq!(wait.await.unwrap().unwrap().state, "discarded");
+                assert_eq!(runtime.get_document().await.revision, doc.revision + 1);
+                server.abort();
+                let _ = std::fs::remove_dir_all(&dir);
+                return;
+            }
+            if case == MockCase::Clear {
+                runtime.clear_session_state(&doc.id, "elsewhere").await;
+                assert!(runtime.prefetch_inflight.read().await.is_some());
+                runtime.clear_session_state(&doc.id, "lesson").await;
+                assert_eq!(wait.await.unwrap().unwrap().reason.as_deref(), Some("session-cleared"));
+                assert_eq!(rx.recv().await.unwrap().state, "discarded");
+                release.notify_one();
+                tokio::task::yield_now().await;
+                assert!(rx.try_recv().is_err());
+                assert!(runtime.prefetch_slot.read().await.is_none());
+                assert!(runtime.prefetch_inflight.read().await.is_none());
+                server.abort();
+                let _ = std::fs::remove_dir_all(&dir);
+                return;
+            }
+            let mut with_tts = doc.clone();
+            with_tts.steps[0].focus.tts_bubble = Some("缓存的读稿".into());
+            runtime.set_document(with_tts).await.unwrap();
+            let (events, mut stream) = mpsc::channel(32);
+            if matches!(case, MockCase::Replay | MockCase::SaveFailure) {
+                release.notify_one();
+                assert_eq!(rx.recv().await.unwrap().state, "ready");
+                assert_eq!(wait.await.unwrap().unwrap().state, "ready");
+                // Simulate a queued snapshot from before the read script was cached.
+                runtime.prefetch_slot.write().await.as_mut().unwrap().recorded_events.insert(
+                    0, RecordedPrefetchEvent {
+                        event: RuntimeEvent::UiEffect {
+                            effect: crate::StudyUiEffect::CanvasMutated {
+                                document: doc.clone(), focus_target_id: None,
+                            },
+                        },
+                        sent_live: false,
+                    },
+                );
+                if case == MockCase::SaveFailure {
+                    std::fs::write(runtime.vault.root().join("notebooks.json"), b"{").unwrap();
+                }
+                runtime.run_turn("下一步".into(), true, true, None, Some(doc.id.clone()),
+                    doc.active_session_id.clone(), Some("a-ready".into()), None, None, events).await;
+                assert!(matches!(stream.try_recv(), Ok(RuntimeEvent::TurnStarted { .. })));
+                let terminal = rx.try_recv().unwrap();
+                assert_eq!(terminal.job_id, job);
+                if case == MockCase::SaveFailure {
+                    assert_eq!(terminal.state, "failed");
+                    assert_eq!(terminal.reason.as_deref(), Some("save-failed"));
+                    assert!(matches!(stream.try_recv(), Ok(RuntimeEvent::Error { .. })));
+                    assert!(matches!(stream.try_recv(), Ok(RuntimeEvent::TurnFinished { step_committed: false, .. })));
+                    assert!(stream.try_recv().is_err());
+                    assert_eq!(runtime.get_document().await.steps.len(), 1);
+                    assert!(runtime.history.read().await.is_empty());
+                } else {
+                    assert_eq!(terminal.state, "consumed");
+                    let Ok(RuntimeEvent::UiEffect { effect: crate::StudyUiEffect::CanvasMutated {
+                        document, ..
+                    } }) = stream.try_recv() else { panic!("missing committed snapshot") };
+                    assert_eq!(document.steps[0].focus.tts_bubble.as_deref(), Some("缓存的读稿"));
+                    assert_eq!(runtime.get_document().await.steps.len(), 2);
+                }
+                assert!(rx.try_recv().is_err());
+                assert!(runtime.prefetch_slot.read().await.is_none());
+                assert!(runtime.prefetch_cancel.read().await.is_none());
+                assert!(runtime.turn_cancels.read().await.is_empty());
+                assert_eq!(calls.load(Ordering::SeqCst), 2);
+                server.abort();
+                let _ = std::fs::remove_dir_all(&dir);
+                return;
+            }
+            let (id, token) = runtime.register_turn_cancel(&turn_key).await;
+            let join = runtime.try_apply_prefetched_turn(true, None, "下一步", turn_key.clone(),
+                doc.id.clone(), doc.active_session_id.clone(), Some("a-joined".into()), &events, id, &token);
+            let (result, ()) = tokio::join!(join, async {
+                assert!(matches!(stream.recv().await, Some(RuntimeEvent::TurnStarted { .. })));
+                assert!(matches!(stream.recv().await, Some(RuntimeEvent::TextDelta { .. })));
+                assert_eq!(runtime.get_document().await.steps.len(), 1);
+                if case == MockCase::Stop {
+                    runtime.cancel_turn(Some(&turn_key)).await;
+                } else {
+                    release.notify_one();
+                }
+            });
+            if case == MockCase::Stop {
+                assert_eq!(result, PrefetchJoinOutcome::NotUsed);
+                assert!(token.is_cancelled());
+                assert_eq!(wait.await.unwrap().unwrap().state, "discarded");
+                assert_eq!(rx.recv().await.unwrap().reason.as_deref(), Some("cancelled"));
+                release.notify_one();
+                tokio::task::yield_now().await;
+                assert!(rx.try_recv().is_err());
+                assert!(stream.try_recv().is_err());
+                assert_eq!(runtime.get_document().await.steps.len(), 1);
+                assert!(runtime.prefetch_inflight.read().await.is_none());
+                assert!(runtime.prefetch_slot.read().await.is_none());
+                assert!(runtime.turn_cancels.read().await.is_empty());
+                assert_eq!(calls.load(Ordering::SeqCst), 1);
+                server.abort();
+                let _ = std::fs::remove_dir_all(&dir);
+                return;
+            }
+            assert_eq!(result, PrefetchJoinOutcome::Handled);
+            server.abort();
+            for state in ["ready", "consumed"] {
+                let event = rx.try_recv().unwrap();
+                assert_eq!((event.job_id, event.state.as_str()), (job, state));
+            }
+            assert!(rx.try_recv().is_err());
+            assert!(matches!(wait.await.unwrap().unwrap().state.as_str(), "ready" | "consumed"));
+            assert_eq!(runtime.wait_prefetch_change(job, "ready").await.unwrap().state, "consumed");
+            assert_eq!(calls.load(Ordering::SeqCst), 2);
+            let mut tail = Vec::new();
+            while let Ok(ev) = stream.try_recv() { tail.push(ev); }
+            assert_eq!(tail.iter().filter(|e| matches!(e, RuntimeEvent::TextDelta { .. })).count(), 1);
+            assert_eq!(tail.iter().filter(|e| matches!(e, RuntimeEvent::UiEffect {
+                effect: crate::StudyUiEffect::StepCommitted { .. } })).count(), 1);
+            assert!(matches!(tail.last(), Some(RuntimeEvent::TurnFinished { step_committed: true, .. })));
+            // A delayed optimistic save must never roll a narration-only Step back.
+            runtime.set_document(doc.clone()).await.unwrap();
+            let saved = runtime.vault.load_notebook(&doc.id).unwrap();
+            assert_eq!(saved.steps.len(), 2);
+            assert_eq!(saved.steps[0].focus.tts_bubble.as_deref(), Some("缓存的读稿"));
+            assert_eq!(saved.sessions[0].messages.iter().filter(|m| m.id == "a-joined").count(), 1);
+            let tel = runtime.get_session_telemetry(&doc.id, "lesson").await;
+            assert_eq!((tel.turn_count, tel.step_count, tel.total_tokens), (1, 2, 135));
+            assert_eq!(std::fs::read_to_string(&runtime.telemetry_log_path).unwrap().lines().count(), 2);
+            assert_eq!(std::fs::read_to_string(&runtime.session_log_path).unwrap().lines().count(), 3);
+            runtime.session_states.write().await.clear();
+            let saved_state = runtime.load_cached_or_stored_session_state(&turn_key).await.unwrap();
+            assert!(matches!(saved_state.history[0].role, MessageRole::System));
+            assert_eq!(saved_state.history.iter().filter(|m| matches!(m.role, MessageRole::Tool)).count(), 2);
+            assert!(runtime.turn_cancels.read().await.is_empty());
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        }
+
+        // Force both callers to contend while checking the same revision.
+        let register = || runtime.maybe_spawn_prefetch(
+            turn_key.clone(),
+            TeachingMode::CanvasStep,
+            doc.clone(),
+            focus.clone(),
+            SessionConversationState { history: vec![Message::user("开始")], ..Default::default() },
+            "下一步".into(),
+        );
+        let telemetry = runtime.session_telemetry.write().await;
+        let (first, second, ()) = tokio::join!(register(), register(), async {
+            tokio::task::yield_now().await;
+            drop(telemetry);
+        });
+        assert_eq!(first.record.unwrap().job_id, second.record.unwrap().job_id);
+        assert!(matches!((first.status, second.status), ("started", "reused") | ("reused", "started")));
+
+        // Wait until the first request actually arrived before releasing it.
+        for _ in 0..40 {
+            if calls.load(Ordering::SeqCst) >= 1 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        release.notify_one();
+        let mut states = Vec::new();
+        while let Ok(Some(ev)) =
+            tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv()).await
+        {
+            let done = ev.state == "failed" || ev.state == "discarded" || ev.state == "ready";
+            states.push((ev.state, ev.reason));
+            if done {
+                break;
+            }
+        }
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            1,
+            "reuse must not start a duplicate LLM call"
+        );
+        assert!(
+            states
+                .iter()
+                .any(|(st, reason)| st == "failed" && reason.as_deref() == Some("no-step-committed")),
+            "expected failed/no-step-committed, got {states:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn try_apply_prefetched_turn_emits_turn_started_and_handles_failed_inflight() {
+        let dir = std::env::temp_dir().join(format!("jj_prefetch_join_{}", Uuid::new_v4()));
+        let _ = std::fs::create_dir_all(&dir);
+        let vault = Arc::new(VaultStore::new(dir.join("vault")).unwrap());
+        let doc = vault.create_notebook("加入测试").unwrap();
+        let auth = Arc::new(CredentialManager::new(dir.clone()));
+        let llm = Arc::new(LlmRegistry::new(Arc::clone(&auth)));
+        let skills = Arc::new(RwLock::new(SkillRegistry::new(None, vec![], None)));
+        let runtime = Arc::new(AcademyRuntime::new(
+            dir.clone(),
+            auth,
+            llm,
+            vault,
+            skills,
+            doc.clone(),
+        ));
+        let (obs_tx, mut obs_rx) = mpsc::unbounded_channel();
+        runtime.set_prefetch_observer_sync(Some(obs_tx));
+        let turn_key = crate::sessions::session_turn_key(&doc.id, doc.active_session_id.as_deref());
+        let base_epoch = runtime.history_epoch.load(Ordering::SeqCst);
+        let focus = runtime.focus.read().await.clone();
+
+        // 1) Ready buffer emits TurnStarted before replaying buffered deltas & TurnFinished.
+        let ready_buf = PrefetchBuffer {
+            job_id: 1,
+            turn_key: turn_key.clone(),
+            prompt: "下一步".into(),
+            base_canvas_rev: doc.revision,
+            base_epoch,
+            next_step_number: 1,
+            base_document: doc.clone(),
+            resulting_document: doc.clone(),
+            resulting_focus: focus.clone(),
+            conversation: SessionConversationState {
+                history: vec![Message::user("下一步")], ..Default::default()
+            },
+            generated_start: 0,
+            round_stats: vec![],
+            thinking_duration_sec: None,
+            resulting_mode: TeachingMode::CanvasStep,
+            recorded_events: vec![
+                RecordedPrefetchEvent {
+                    event: RuntimeEvent::TextDelta { delta: "缓存讲解".into() },
+                    sent_live: false,
+                },
+                RecordedPrefetchEvent {
+                    event: RuntimeEvent::TurnFinished {
+                        step_committed: true,
+                        handover: false,
+                        lesson_completed: false,
+                    },
+                    sent_live: false,
+                },
+            ],
+            attached_run_id: None,
+            resulting_telemetry: TelemetryStats {
+                turn_count: 2,
+                step_count: 1,
+                tokens_per_sec: 10.0,
+                total_tokens: 100,
+                cache_hit_pct: 50.0,
+                context_usage_pct: 5.0,
+                provider: "mock".into(),
+                model: "mock".into(),
+                reasoning_effort: ReasoningEffort::Max,
+                notebook_id: Some(doc.id.clone()),
+                session_id: doc.active_session_id.clone(),
+            },
+            assistant_text: "缓存讲解".into(),
+            assistant_reasoning: String::new(),
+            tool_session_msgs: Vec::new(),
+        };
+        // Hold the save gate across TurnStarted so invalidation deterministically
+        // wins before the durable commit, even if the consumer already saw ready.
+        *runtime.prefetch_slot.write().await = Some(ready_buf.clone());
+        let gate = runtime.save_gate.lock().await;
+        let (blocked_tx, mut blocked_rx) = mpsc::channel(8);
+        let stop = CancellationToken::new();
+        let (outcome, ()) = tokio::join!(
+            runtime.try_apply_prefetched_turn(true, None, "下一步", turn_key.clone(),
+                doc.id.clone(), doc.active_session_id.clone(), None, &blocked_tx, 9, &stop),
+            async {
+                assert!(matches!(blocked_rx.recv().await, Some(RuntimeEvent::TurnStarted { .. })));
+                runtime.invalidate_prefetch_with_reason("config-changed").await;
+                drop(gate);
+            }
+        );
+        assert_eq!(outcome, PrefetchJoinOutcome::Handled);
+        assert!(matches!(blocked_rx.try_recv(), Ok(RuntimeEvent::Error { .. })));
+        assert!(matches!(blocked_rx.try_recv(), Ok(RuntimeEvent::TurnFinished { step_committed: false, .. })));
+        assert_eq!(obs_rx.try_recv().unwrap().state, "discarded");
+        assert!(obs_rx.try_recv().is_err());
+        assert!(runtime.history.read().await.is_empty());
+
+        // Stop while queued behind a save must release the slot immediately,
+        // without waiting for unrelated disk work or retiring a replacement.
+        let mut waiting = ready_buf.clone();
+        waiting.job_id = 2;
+        *runtime.prefetch_slot.write().await = Some(waiting);
+        let gate = runtime.save_gate.lock().await;
+        let stop = CancellationToken::new();
+        let (outcome, ()) = tokio::join!(
+            runtime.try_apply_prefetched_turn(true, None, "下一步", turn_key.clone(),
+                doc.id.clone(), doc.active_session_id.clone(), None, &blocked_tx, 10, &stop),
+            async {
+                assert!(matches!(blocked_rx.recv().await, Some(RuntimeEvent::TurnStarted { .. })));
+                stop.cancel();
+            }
+        );
+        drop(gate);
+        assert_eq!(outcome, PrefetchJoinOutcome::NotUsed);
+        assert_eq!(obs_rx.try_recv().unwrap().reason.as_deref(), Some("cancelled"));
+        assert!(runtime.prefetch_slot.read().await.is_none());
+        assert!(runtime.history.read().await.is_empty());
+
+        let mut ready_buf = ready_buf;
+        ready_buf.job_id = 3;
+        *runtime.prefetch_slot.write().await = Some(ready_buf);
+        let (tx, mut rx) = mpsc::channel(16);
+        let cancel = CancellationToken::new();
+        // Hold the session cache until the vault write and global publication
+        // have completed. Stop here must still finish the durable transaction.
+        let cache = runtime.session_states.write().await;
+        let apply = runtime
+            .try_apply_prefetched_turn(
+                true,
+                None,
+                "下一步",
+                turn_key.clone(),
+                doc.id.clone(),
+                doc.active_session_id.clone(),
+                Some("a-1".into()),
+                &tx,
+                10,
+                &cancel,
+            );
+        let (outcome, ()) = tokio::join!(apply, async {
+            while runtime.telemetry.read().await.turn_count != 2 {
+                tokio::task::yield_now().await;
+            }
+            cancel.cancel();
+            drop(cache);
+        });
+        assert!(runtime.session_states.read().await.contains_key(&turn_key));
+        assert_eq!(runtime.session_telemetry.read().await[&turn_key].turn_count, 2);
+        assert_eq!(outcome, PrefetchJoinOutcome::Handled);
+        assert!(matches!(obs_rx.try_recv().ok().map(|u| u.state), Some(s) if s == "consumed"));
+        assert!(matches!(rx.recv().await, Some(RuntimeEvent::TurnStarted { turn: 2 })));
+        assert!(matches!(rx.recv().await, Some(RuntimeEvent::TextDelta { ref delta }) if delta == "缓存讲解"));
+        assert!(matches!(rx.recv().await, Some(RuntimeEvent::TurnFinished { step_committed: true, .. })));
+
+        let cancel = CancellationToken::new();
+        // 2) Failed inflight job emits TurnStarted + Error + TurnFinished and stops without double turn.
+        let (done_tx, done_rx) = tokio::sync::watch::channel(None);
+        let live = Arc::new(Mutex::new(PrefetchLiveState::new()));
+        let inflight = Arc::new(PrefetchInflight {
+            job_id: 4,
+            turn_key: turn_key.clone(),
+            prompt: "再下一步".into(),
+            base_canvas_rev: doc.revision,
+            base_epoch,
+            notebook_id: doc.id.clone(),
+            session_id: doc.active_session_id.clone(),
+            next_step_number: 2,
+            turn_number: 3,
+            cancel: CancellationToken::new(),
+            terminal_emitted: Arc::new(AtomicBool::new(false)),
+            live: Arc::clone(&live),
+            done: done_rx,
+        });
+        *runtime.prefetch_inflight.write().await = Some(Arc::clone(&inflight));
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+            let _ = done_tx.send(Some(PrefetchTerminal::Failed {
+                reason: "stream-error: boom".into(),
+            }));
+        });
+        let (tx2, mut rx2) = mpsc::channel(16);
+        let outcome2 = runtime
+            .try_apply_prefetched_turn(
+                true,
+                None,
+                "再下一步",
+                turn_key,
+                doc.id.clone(),
+                doc.active_session_id.clone(),
+                Some("a-2".into()),
+                &tx2,
+                11,
+                &cancel,
+            )
+            .await;
+        assert_eq!(outcome2, PrefetchJoinOutcome::Handled);
+        assert!(matches!(rx2.recv().await, Some(RuntimeEvent::TurnStarted { turn: 3 })));
+        assert!(matches!(rx2.recv().await, Some(RuntimeEvent::Error { ref message }) if message.contains("stream-error: boom")));
+        assert!(matches!(rx2.recv().await, Some(RuntimeEvent::TurnFinished { step_committed: false, .. })));
+
+        let (done_tx, done) = tokio::sync::watch::channel(Some(PrefetchTerminal::Discarded {
+            reason: "revision-changed".into(),
+        }));
+        let mut job = runtime.prefetch_inflight.write().await.take().unwrap();
+        drop(inflight);
+        Arc::get_mut(&mut job).unwrap().done = done;
+        let key = job.turn_key.clone();
+        *runtime.prefetch_inflight.write().await = Some(job);
+        let outcome = runtime.try_apply_prefetched_turn(
+            true, None, "再下一步", key, doc.id.clone(), doc.active_session_id.clone(),
+            None, &tx2, 12, &cancel,
+        ).await;
+        assert_eq!(outcome, PrefetchJoinOutcome::Handled);
+        assert!(matches!(rx2.try_recv(), Ok(RuntimeEvent::TurnStarted { .. })));
+        assert!(matches!(rx2.try_recv(), Ok(RuntimeEvent::Error { .. })));
+        assert!(matches!(rx2.try_recv(), Ok(RuntimeEvent::TurnFinished { step_committed: false, .. })));
+        assert!(rx2.try_recv().is_err());
+        drop(done_tx);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn live_attach_replays_buffered_deltas_without_duplicates_and_defers_ui_effects() {
+        let mut live = PrefetchLiveState::new();
+        live.push_event(RuntimeEvent::TextDelta { delta: "甲".into() }).await;
+        live.push_event(RuntimeEvent::UiEffect {
+            effect: crate::StudyUiEffect::PointAndSay {
+                target_card_id: None,
+                pose: crate::CompanionPose::Explaining,
+                bubble: "讲解".into(),
+            },
+        }).await;
+        live.push_event(RuntimeEvent::ToolFinished {
+            outcome: kernel_tools::ToolOutcome {
+                tool_call_id: "tool-1".into(), tool_name: "canvas_upsert_card".into(),
+                content: "uncommitted".into(), is_error: false, concludes_turn: false,
+                suppress_prefetch: false, lesson_completed: false,
+                ui_effect: Some(crate::StudyUiEffect::PointAndSay {
+                    target_card_id: None, pose: crate::CompanionPose::Explaining, bubble: "草稿".into(),
+                }),
+            },
+        }).await;
+        let (tx, mut rx) = mpsc::channel(16);
+        live.attach(42, tx).await;
+        live.push_event(RuntimeEvent::TextDelta { delta: "乙".into() }).await;
+        live.detach();
+
+        let mut received = Vec::new();
+        while let Ok(ev) = rx.try_recv() {
+            match ev {
+                RuntimeEvent::TextDelta { delta } => received.push(delta),
+                other => panic!("unexpected live event: {other:?}"),
+            }
+        }
+        assert_eq!(received, vec!["甲", "乙"]);
+        assert_eq!(live.events.len(), 4);
+        assert!(live.events[0].sent_live);
+        assert!(!live.events[1].sent_live, "UiEffect must wait until commit");
+        assert!(!live.events[2].sent_live);
+        assert!(live.events[3].sent_live);
+
+        let (replacement, mut replay) = mpsc::channel(8);
+        live.attach(43, replacement.clone()).await;
+        live.attach(43, replacement).await;
+        for expected in ["甲", "乙"] {
+            assert!(matches!(replay.try_recv(), Ok(RuntimeEvent::TextDelta { delta }) if delta == expected));
+        }
+        assert!(replay.try_recv().is_err());
     }
 }

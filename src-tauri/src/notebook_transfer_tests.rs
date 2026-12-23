@@ -22,23 +22,42 @@
     }
 
     #[test]
-    fn notebook_bundle_v3_roundtrips_structured_notebook() {
+    fn notebook_bundle_v4_roundtrips_domain_structured_notebook() {
         let root = transfer_root("roundtrip");
         let vault = VaultStore::new(root.join("vault")).unwrap();
         let mut original = vault.create_notebook("导出测试笔记本").unwrap();
         let workspace = vault.notebook_workspace_dir(&original.id);
         let source_path = workspace.join("sources").join("roundtrip-attachment.txt");
+        std::fs::create_dir_all(source_path.parent().unwrap()).unwrap();
         std::fs::write(&source_path, b"all attachments travel in the zip").unwrap();
+        let annotation_path = workspace.join("annotations").join("page-1.json");
+        std::fs::create_dir_all(annotation_path.parent().unwrap()).unwrap();
+        std::fs::write(&annotation_path, br#"{"marks":[1,2]}"#).unwrap();
+        // Leftover staging voice/ dir from a failed prior import must NOT leak into attachments/
+        std::fs::create_dir_all(workspace.join("voice")).unwrap();
+        std::fs::write(workspace.join("voice").join("stale.tmp"), b"stale cache").unwrap();
+
         original.sources.push(NotebookSource {
             id: "src-roundtrip".into(),
             title: "附件".into(),
             kind: "doc".into(),
-            content: "附件正文".into(),
+            content: "附件提取正文：向量与矩阵".into(),
             file_path: Some(source_path.to_string_lossy().into_owned()),
             size_bytes: Some(33),
             mime_type: Some("text/plain".into()),
             added_at: chrono::Utc::now(),
         });
+        original.exam_papers.push(
+            serde_json::from_value(serde_json::json!({
+                "id": "exam-ch1",
+                "title": "第一章小测",
+                "durationMinutes": 20,
+                "questions": [],
+                "submitted": false,
+                "maxScore": 100
+            }))
+            .unwrap(),
+        );
         original.notes.push(kernel_vault::MarkdownNote {
             id: "note-roundtrip".into(),
             file_name: "公式笔记.md".into(),
@@ -52,21 +71,19 @@
             mindmap: original.mindmap.clone(),
             slide_deck: original.slide_deck.clone(),
             exam_paper: None,
-            flashcard_deck: None,
+            flashcard_deck: original.flashcard_deck.clone(),
             notes: original.notes.clone(),
             active_note_id: original.active_note_id.clone(),
-            steps: vec![],
-            step_histories: None,
+            steps: original.steps.clone(),
+            step_histories: original.step_histories.clone(),
             stage_files: None,
             stage_file_active_ids: None,
             stage_file_active_names: None,
-            branches: vec![],
-            pin_tags: vec![],
-            ink_strokes: vec![],
-            math_board: None,
+            branches: original.branches.clone(),
+            pin_tags: original.pin_tags.clone(),
+            ink_strokes: original.ink_strokes.clone(),
+            math_board: original.math_board.clone(),
         };
-        // Same-type sibling files live inside the stage registry, not in the
-        // public file index. They must still survive a ZIP v3 round-trip.
         let archived_sibling: kernel_vault::StageFileSnapshot =
             serde_json::from_value(serde_json::json!({
                 "id": "sf-export-archived-canvas",
@@ -115,6 +132,8 @@
             })),
             updated_at: chrono::Utc::now(),
         });
+        // Active session matches top-level workspace -> workspace.json must be omitted!
+        original.active_session_id = Some("sess-export".into());
         original.concierge_sessions.push(kernel_vault::ConciergeSession {
             id: "concierge-academic".into(),
             title: "教务处".into(),
@@ -132,25 +151,26 @@
         let bundle =
             notebook_export_bundle_with_voice(&original, &vault, &voice_files).unwrap();
         assert!(bundle.starts_with(b"PK\x03\x04"));
+        let session_dir = "sessions/study/导出会话-s-export";
         {
             let mut archive =
                 zip::ZipArchive::new(std::io::Cursor::new(bundle.as_slice())).unwrap();
             let names: Vec<String> = archive.file_names().map(String::from).collect();
             for expected in [
                 "manifest.json",
-                "home.json",
-                "working.json",
-                "attachments/index.json",
+                "README.md",
+                "notebook.json",
+                "plan/topics.json",
+                "plan/focus_lessons.json",
+                "plan/schedules.json",
+                "sources/index.json",
+                "sources/extracted/src-roundtrip.txt",
+                "exams/index.json",
+                "exams/exam-ch1.json",
+                "annotations/index.json",
+                "annotations/files/page-1.json",
                 "audio/index.json",
-                "audio/files/voice-roundtrip.mp3",
-                "sessions/study/sess-export/session.json",
-                "sessions/study/sess-export/messages.json",
-                "sessions/study/sess-export/steps.json",
-                "sessions/study/sess-export/files/canvas/导出会话.canvas",
-                "sessions/study/sess-export/files/mindmap/导出会话.mindmap",
-                "sessions/study/sess-export/files/slides/导出会话.slides",
-                "sessions/study/sess-export/files/notes/公式笔记.md",
-                "attachments/files/sources/roundtrip-attachment.txt",
+                "audio/clips/voice-roundtrip.mp3",
                 "sessions/concierge/concierge-academic/session.json",
                 "sessions/concierge/concierge-academic/messages.json",
             ] {
@@ -159,31 +179,70 @@
                     "missing archive entry {expected}; got {names:?}"
                 );
             }
+            for expected in [
+                "sources/files/roundtrip-attachment.txt".to_string(),
+                format!("{session_dir}/session.json"),
+                format!("{session_dir}/messages.json"),
+                format!("{session_dir}/timeline/active.json"),
+                format!("{session_dir}/timeline/branches.json"),
+                format!("{session_dir}/stage/canvas/active-导出会话.canvas"),
+                format!("{session_dir}/stage/canvas/sf-export-archived-canvas-归档画布.canvas"),
+                format!("{session_dir}/stage/mindmap/active-导出会话.mindmap"),
+                format!("{session_dir}/stage/slides/active-导出会话.slides"),
+                format!("{session_dir}/stage/notes/公式笔记.md"),
+            ] {
+                assert!(
+                    names.iter().any(|name| name == &expected),
+                    "missing archive entry {expected}; got {names:?}"
+                );
+            }
+            // Internal Vault caches and redundant v3 entries must NOT be present!
             assert!(!names.iter().any(|name| name == "canvas.json"));
+            assert!(!names.iter().any(|name| name == "home.json"));
+            assert!(!names.iter().any(|name| name == "working.json"));
+            assert!(!names.iter().any(|name| name == "workspace.json"), "workspace.json duplicated active session");
+            assert!(!names.iter().any(|name| name.contains("/cards/")), "internal cards cache leaked: {names:?}");
+            assert!(!names.iter().any(|name| name.contains("stale.tmp")), "stale voice staging leaked: {names:?}");
+
+            // Already-compressed audio uses Stored while JSON uses Deflated
+            assert_eq!(
+                archive.by_name("audio/clips/voice-roundtrip.mp3").unwrap().compression(),
+                zip::CompressionMethod::Stored
+            );
+            assert_eq!(
+                archive.by_name("manifest.json").unwrap().compression(),
+                zip::CompressionMethod::Deflated
+            );
+
             let manifest: serde_json::Value = read_zip_entry_json(&mut archive, "manifest.json").unwrap();
-            assert_eq!(manifest["version"], 3);
+            assert_eq!(manifest["version"], 4);
             assert_eq!(manifest["counts"]["studySessions"], 1);
             assert_eq!(manifest["counts"]["conciergeSessions"], 1);
             assert_eq!(manifest["counts"]["notes"], 1);
+            assert_eq!(manifest["counts"]["examPapers"], 1);
+            assert_eq!(manifest["counts"]["sources"], 1);
+            assert_eq!(manifest["counts"]["sourceFiles"], 1);
+            assert_eq!(manifest["counts"]["annotations"], 1);
             assert_eq!(manifest["counts"]["voiceFiles"], 1);
+
             let mut bundled_voice = Vec::new();
             {
                 use std::io::Read;
                 archive
-                    .by_name("audio/files/voice-roundtrip.mp3")
+                    .by_name("audio/clips/voice-roundtrip.mp3")
                     .unwrap()
                     .read_to_end(&mut bundled_voice)
                     .unwrap();
             }
             assert_eq!(bundled_voice, b"fake mp3 voice bytes");
             let messages: serde_json::Value =
-                read_zip_entry_json(&mut archive, "sessions/study/sess-export/messages.json").unwrap();
+                read_zip_entry_json(&mut archive, &format!("{session_dir}/messages.json")).unwrap();
             assert_eq!(messages.as_array().unwrap().len(), 2);
             let mut bundle_note = String::new();
             {
                 use std::io::Read;
                 archive
-                    .by_name("sessions/study/sess-export/files/notes/公式笔记.md")
+                    .by_name(&format!("{session_dir}/stage/notes/公式笔记.md"))
                     .unwrap()
                     .read_to_string(&mut bundle_note)
                     .unwrap();
@@ -196,6 +255,9 @@
             parsed.sources[0].file_path.as_deref(),
             Some("sources/roundtrip-attachment.txt")
         );
+        assert_eq!(parsed.sources[0].content, "附件提取正文：向量与矩阵");
+        assert_eq!(parsed.exam_papers.len(), 1);
+        assert_eq!(parsed.exam_papers[0].id, "exam-ch1");
         assert_eq!(parsed.notes[0].file_name, "公式笔记.md");
         assert_eq!(parsed.sessions.len(), 1);
         assert_eq!(parsed.sessions[0].messages.len(), 2);
@@ -225,6 +287,7 @@
         assert_eq!(imported.title, original.title);
         assert!(imported.active_session_id.is_none());
         assert_eq!(imported.notes[0].markdown, original.notes[0].markdown);
+        assert_eq!(imported.exam_papers[0].title, "第一章小测");
         assert_eq!(imported.sessions[0].title, "导出会话");
         assert_eq!(imported.sessions[0].messages.len(), 2);
         let imported_stage = imported.sessions[0].stage_data.as_ref().unwrap();
@@ -242,6 +305,8 @@
             std::fs::read(imported_source).unwrap(),
             b"all attachments travel in the zip"
         );
+        let imported_ann = vault.notebook_workspace_dir(&imported.id).join("annotations").join("page-1.json");
+        assert_eq!(std::fs::read(imported_ann).unwrap(), br#"{"marks":[1,2]}"#);
         let loaded = vault.load_notebook(&imported.id).unwrap();
         assert_eq!(loaded.id, imported.id);
         assert_eq!(loaded.title, original.title);
@@ -255,6 +320,29 @@
     }
 
     #[test]
+    fn standalone_workspace_without_active_session_roundtrips_via_workspace_json() {
+        let root = transfer_root("standalone");
+        let vault = VaultStore::new(root.join("vault")).unwrap();
+        let mut original = vault.create_notebook("无会话笔记本").unwrap();
+        original.notes.push(kernel_vault::MarkdownNote {
+            id: "note-solo".into(),
+            file_name: "草稿.md".into(),
+            markdown: "# 独立草稿".into(),
+            updated_at: chrono::Utc::now(),
+        });
+        original.active_session_id = None;
+        vault.save_notebook(&original).unwrap();
+
+        let bundle = notebook_export_bundle(&original, &vault).unwrap();
+        let parsed = notebook_document_from_zip(&bundle).unwrap();
+        assert_eq!(parsed.notes.len(), 1);
+        assert_eq!(parsed.notes[0].markdown, "# 独立草稿");
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bundle.as_slice())).unwrap();
+        assert!(archive.by_name("workspace.json").is_ok());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn notebook_import_rejects_invalid_and_old_bundles() {
         assert!(notebook_document_from_zip(b"{not-json").is_err());
         assert!(notebook_document_from_zip(b"not a zip").is_err());
@@ -264,7 +352,7 @@
         {
             use std::io::Write;
             writer
-                .write_all(br#"{"format":"jingjing-academy-notebook","version":2}"#)
+                .write_all(br#"{"format":"jingjing-academy-notebook","version":3}"#)
                 .unwrap();
         }
         let old = writer.finish().unwrap().into_inner();
@@ -277,11 +365,11 @@
         {
             use std::io::Write;
             writer
-                .write_all(br#"{"format":"jingjing-academy-notebook","version":3}"#)
+                .write_all(br#"{"format":"jingjing-academy-notebook","version":4}"#)
                 .unwrap();
         }
-        let missing_home = writer.finish().unwrap().into_inner();
-        assert!(notebook_document_from_zip(&missing_home)
+        let missing_nb = writer.finish().unwrap().into_inner();
+        assert!(notebook_document_from_zip(&missing_nb)
             .unwrap_err()
             .contains("缺少条目"));
     }
@@ -352,7 +440,7 @@
             let mut archive =
                 zip::ZipArchive::new(std::io::Cursor::new(bundle.as_slice())).unwrap();
             let names: Vec<String> = archive.file_names().map(String::from).collect();
-            assert!(names.iter().any(|name| name == "attachments/files/sources/inside.txt"));
+            assert!(names.iter().any(|name| name == "sources/files/inside.txt"));
             assert!(
                 !names.iter().any(|name| name.contains("external") || name.contains("secret")),
                 "unexpected archive entries: {names:?}"
@@ -360,7 +448,7 @@
             let mut bundled = Vec::new();
             use std::io::Read;
             archive
-                .by_name("attachments/files/sources/inside.txt")
+                .by_name("sources/files/inside.txt")
                 .unwrap()
                 .read_to_end(&mut bundled)
                 .unwrap();
@@ -522,8 +610,8 @@
         let root = transfer_root("duplicate-voice");
         let workspace = root.join("workspace");
         let nested_voice = collision_zip(&[
-            ("audio/files/shard-a/voice.wav", b"first clip"),
-            ("audio/files/shard-b/voice.wav", b"second clip"),
+            ("audio/clips/shard-a/voice.wav", b"first clip"),
+            ("audio/clips/shard-b/voice.wav", b"second clip"),
         ]);
         let error = extract_bundle_files(&nested_voice, &workspace).unwrap_err();
         assert!(error.contains("重复或冲突的文件目标"), "{error}");
@@ -532,12 +620,42 @@
         let other = root.join("cross-workspace");
         let cross_kind = collision_zip(&[
             ("attachments/files/voice/shared.wav", b"attachment bytes"),
-            ("audio/files/shared.wav", b"voice bytes"),
+            ("audio/clips/shared.wav", b"voice bytes"),
         ]);
         let error = extract_bundle_files(&cross_kind, &other).unwrap_err();
         assert!(error.contains("重复或冲突的文件目标"), "{error}");
         assert_eq!(std::fs::read(other.join("voice/shared.wav")).unwrap(), b"attachment bytes");
+
+        let sources_cross = root.join("cross-sources");
+        let cross_sources = collision_zip(&[
+            ("sources/files/dup.txt", b"from sources"),
+            ("attachments/files/sources/dup.txt", b"from attachments"),
+        ]);
+        let error = extract_bundle_files(&cross_sources, &sources_cross).unwrap_err();
+        assert!(error.contains("重复或冲突的文件目标"), "{error}");
+        assert_eq!(std::fs::read(sources_cross.join("sources/dup.txt")).unwrap(), b"from sources");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn audio_index_is_checked_and_uses_portable_names() {
+        let root = transfer_root("audio-index");
+        let index = br#"{"entries":[{"file":"audio/clips/K.flac","mimeType":"audio/flac"}]}"#;
+        let zip = collision_zip(&[
+            ("audio/index.json", index),
+            (r"audio\clips\k.flac", b"clip"),
+        ]);
+        extract_bundle_files(&zip, &root).unwrap();
+        assert_eq!(std::fs::read_to_string(root.join("voice/k.mime")).unwrap(), "audio/flac");
+        assert_eq!(audio_extension("audio/opus"), "opus");
+        assert!(should_store_uncompressed("clip.flac"));
+        assert!(!should_store_uncompressed("workspace.json"));
+        let duplicate = br#"{"entries":[{"file":"a.mp3","mimeType":"audio/mpeg"},{"file":"A.mp3","mimeType":"audio/ogg"}]}"#;
+        for invalid in [duplicate.as_slice(), b"{".as_slice()] {
+            let zip = collision_zip(&[("audio/index.json", invalid)]);
+            assert!(extract_bundle_files(&zip, &root).is_err());
+        }
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
@@ -553,11 +671,11 @@
         assert_eq!(std::fs::read(workspace.join("Guide/Picture.txt")).unwrap(), b"upper");
 
         let sidecar_workspace = root.join("sidecar-workspace");
-        let index = br#"{"entries":[{"file":"audio/files/same-key.wav","mimeType":"audio/wav"},{"file":"audio/files/same-key.mp3","mimeType":"audio/mpeg"}]}"#;
+        let index = br#"{"entries":[{"file":"audio/clips/same-key.wav","mimeType":"audio/wav"},{"file":"audio/clips/same-key.mp3","mimeType":"audio/mpeg"}]}"#;
         let sidecar_collision = collision_zip(&[
             ("audio/index.json", index),
-            ("audio/files/same-key.wav", b"wav bytes"),
-            ("audio/files/same-key.mp3", b"mp3 bytes"),
+            ("audio/clips/same-key.wav", b"wav bytes"),
+            ("audio/clips/same-key.mp3", b"mp3 bytes"),
         ]);
         let error = extract_bundle_files(&sidecar_collision, &sidecar_workspace).unwrap_err();
         assert!(error.contains("冲突的配音 MIME 元数据目标"), "{error}");

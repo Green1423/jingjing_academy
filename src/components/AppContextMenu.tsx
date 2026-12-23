@@ -1,4 +1,5 @@
-import type { FC } from 'react';
+import { placeContextMenu } from '@/components/ui/SafeMenuContent';
+import { useLayoutEffect, useState, type FC } from 'react';
 import { ContextMenuContent } from './contextmenu/ContextMenuContent';
 import { RenameSessionPopover } from './contextmenu/RenameSessionPopover';
 import { MoveMindmapNodePopover } from './contextmenu/MoveMindmapNodePopover';
@@ -7,8 +8,8 @@ import { useAppContextMenuController } from './contextmenu/useAppContextMenuCont
 
 /**
  * Object-Specific Right-Click Context Menu ("右键分对象设计"):
- * Resolves the exact target object directly under the pointer and renders ONLY the actions
- * designed for that object type — with a clear object header badge and zero clutter.
+ * Resolves the exact target object or scene directly under the pointer and renders ONLY the actions
+ * designed for that context — with a clear header badge, viewport-safe clamping and spring pop-in.
  */
 export const AppContextMenu: FC = () => {
   const controller = useAppContextMenuController();
@@ -26,14 +27,31 @@ export const AppContextMenu: FC = () => {
     handleSubmitTextAsk,
   } = controller;
   const { pendingTextAsk, closeTextAsk, renameSession } = store;
+  const [coords, setCoords] = useState<{ left: number; top: number; origin: string }>({
+    left: 0,
+    top: 0,
+    origin: 'top left',
+  });
+
+  useLayoutEffect(() => {
+    if (!menu) return;
+    const el = menuRef.current;
+    if (el) setCoords(placeContextMenu(el, menu.rawX, menu.rawY));
+  }, [menu, menuRef]);
 
   return (
     <>
       {menu && (
         <div
+          key={`${menu.x}-${menu.y}-${menu.target.kind}`}
           ref={menuRef}
-          style={{ left: menu.x, top: menu.y }}
-          className="no-print ui-motion-pop fixed z-[90] w-[236px] p-1.5 rounded-2xl bg-[var(--md-sys-color-surface-container-high)]/95 border border-[var(--md-sys-color-outline-variant)] shadow-2xl space-y-0.5"
+          role="menu"
+          style={{
+            left: coords.left,
+            top: coords.top,
+            transformOrigin: coords.origin,
+          }}
+          className="no-print ui-motion-pop jj-menu-stagger overflow-y-auto overscroll-contain fixed z-[90] w-[244px] max-w-[calc(100vw-20px)] p-1.5 rounded-2xl bg-[var(--md-sys-color-surface-container-high)]/96 border border-[var(--md-sys-color-outline-variant)] shadow-2xl space-y-0.5"
         >
           <ContextMenuContent target={menu.target} controller={controller} />
         </div>

@@ -98,7 +98,7 @@ export const SlideStage: React.FC<SlideStageProps> = ({
             width: Math.round(1920 * scale),
             height: Math.round(1080 * scale),
           }}
-          className="relative shrink-0 rounded-2xl shadow-2xl overflow-hidden border border-black/20 select-none"
+          className="relative shrink-0 rounded-2xl shadow-2xl overflow-hidden border border-jj-ink/20 select-none"
         >
           <div
             style={{

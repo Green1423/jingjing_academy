@@ -1,3 +1,4 @@
+import { usePanelPresence } from '@/utils/motion';
 import React, { useEffect, useState } from 'react';
 import { ChevronDown, ChevronUp, SlidersHorizontal } from 'lucide-react';
 import { SliderControlCard, type SliderControlModel } from './SliderControlCard';
@@ -30,6 +31,7 @@ export const GraphSlidersDock: React.FC<GraphSlidersDockProps> = ({
   onEdit,
 }) => {
   const [open, setOpen] = useState(true);
+  const dock = usePanelPresence(open);
   useEffect(() => {
     if (sliders.length === 0) setOpen(true);
   }, [sliders.length]);
@@ -39,13 +41,13 @@ export const GraphSlidersDock: React.FC<GraphSlidersDockProps> = ({
     <div
       data-testid="mb-graph-sliders"
       data-collapsed={open ? 'false' : 'true'}
-      className="no-print pointer-events-auto absolute bottom-3 left-3 z-40 w-[286px] max-w-[calc(100%-1.5rem)]"
+      className="no-print pointer-events-none absolute bottom-3 left-3 z-40 w-[286px] max-w-[calc(100%-1.5rem)]"
     >
-      {open ? (
-        <div
+      {dock.mounted ? (
+        <div {...dock.props} data-panel="bottom"
           role="region"
           aria-label="图上滑动条"
-          className="overflow-hidden rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)]/95 shadow-2xl"
+          className="pointer-events-auto overflow-hidden rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)]/95 shadow-2xl"
         >
           <div className="flex items-center gap-2 border-b border-[var(--md-sys-color-outline-variant)]/70 px-3 py-2">
             <span className="inline-flex items-center gap-1.5 text-jj-11-5 font-semibold text-[var(--md-sys-color-on-surface)]">
@@ -98,7 +100,7 @@ export const GraphSlidersDock: React.FC<GraphSlidersDockProps> = ({
           onClick={() => setOpen(true)}
           aria-expanded="false"
           title="展开图上滑动条"
-          className="inline-flex items-center gap-1.5 rounded-full border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)]/95 px-3 py-1.5 text-jj-11 font-medium text-[var(--md-sys-color-on-surface)] shadow-xl transition-colors hover:bg-[var(--md-sys-color-surface-container-high)]"
+          className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)]/95 px-3 py-1.5 text-jj-11 font-medium text-[var(--md-sys-color-on-surface)] shadow-xl transition-colors hover:bg-[var(--md-sys-color-surface-container-high)]"
         >
           <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--md-sys-color-primary)]" aria-hidden="true" />
           <span>滑动条</span>

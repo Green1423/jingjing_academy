@@ -23,6 +23,101 @@
         (rt, tmp)
     }
 
+    #[tokio::test]
+    async fn missing_origin_never_falls_back_to_the_visible_notebook_or_stage() {
+        let (rt, tmp) = make_test_runtime();
+        let visible = rt.get_document().await;
+        let rt = Arc::new(rt);
+        assert!(rt.snapshot_turn_doc("missing", None).await.is_err());
+        let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+        rt.run_turn("继续".into(), false, false, None, Some("missing".into()),
+            None, None, None, None, tx).await;
+        assert!(matches!(rx.recv().await, Some(crate::RuntimeEvent::Error { .. })));
+        assert!(matches!(rx.recv().await, Some(crate::RuntimeEvent::TurnFinished {
+            step_committed: false, ..
+        })));
+        assert!(rx.recv().await.is_none());
+        assert!(rt.turn_cancels.read().await.is_empty());
+        assert!(rt.snapshot_turn_doc(&visible.id, Some("missing")).await.is_err());
+        let other = rt.vault.create_notebook("原笔记本").unwrap();
+        assert_eq!(rt.snapshot_turn_doc(&other.id, None).await.unwrap().id, other.id);
+        assert_eq!(rt.get_document().await.id, visible.id);
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
+    async fn failed_turn_save_does_not_publish_uncommitted_document() {
+        let (rt, tmp) = make_test_runtime();
+        let base = rt.get_document().await;
+        let mut next = base.clone();
+        next.title = "尚未提交".into();
+        next.revision += 1;
+        let path = rt.vault.root().join("notebooks.json");
+        let original = std::fs::read(&path).unwrap();
+        std::fs::write(&path, b"{").unwrap();
+        let error = rt.persist_turn_doc_update_from_base(
+            &next, Some(&base), &base.id, None, None, None, &[],
+        ).await.unwrap_err();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+        let (run, token) = rt.register_turn_cancel("lesson").await;
+        rt.finish_unsaved_turn("lesson", run, &token, &tx, error.clone()).await;
+        assert!(matches!(rx.recv().await, Some(crate::RuntimeEvent::Error { message }) if message == error));
+        assert!(matches!(rx.recv().await, Some(crate::RuntimeEvent::TurnFinished {
+            step_committed: false, handover: false, lesson_completed: false,
+        })));
+        assert!(rt.turn_cancels.read().await.is_empty());
+        assert_eq!(rt.get_document().await.title, base.title);
+        let error = rt.persist_concierge_doc_update_from_base(
+            &next, Some(&base), &base.id, None, false, &[],
+        ).await.unwrap_err();
+        let (old, token) = rt.register_turn_cancel("hub").await;
+        let (new, _) = rt.register_turn_cancel("hub").await;
+        rt.finish_unsaved_turn("hub", old, &token, &tx, error).await;
+        assert!(rx.try_recv().is_err());
+        assert_eq!(rt.turn_cancels.read().await["hub"].0, new);
+        assert_eq!(rt.get_document().await.revision, base.revision);
+        assert_eq!(rt.vault.load_notebook(&base.id).unwrap().title, base.title);
+        std::fs::write(path, original).unwrap();
+        rt.persist_turn_doc_update_from_base(
+            &next, Some(&base), &base.id, None, None, None, &[],
+        ).await.unwrap();
+        assert_eq!(rt.get_document().await.title, next.title);
+        assert_eq!(rt.vault.load_notebook(&base.id).unwrap().title, next.title);
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
+    async fn background_updates_merge_on_disk_without_reviving_deleted_sessions() {
+        let (rt, tmp) = make_test_runtime();
+        let mut base = rt.get_document().await;
+        let session = |id: &str| StudySession {
+            id: id.into(), title: id.into(), teaching_mode: TeachingMode::CanvasStep,
+            active_stage: StageKind::Canvas, messages: vec![], stage_data: None,
+            view_state: None, updated_at: Utc::now(),
+        };
+        base.sessions.push(session("removed"));
+        let mut first = base.clone();
+        first.sessions.push(session("lesson"));
+        let mut second = base.clone();
+        second.sessions.push(session("concierge"));
+        let other = rt.vault.create_notebook("另一本").unwrap();
+        rt.switch_notebook(&other.id).await.unwrap();
+        tokio::try_join!(
+            rt.persist_turn_doc_update_from_base(
+                &first, Some(&base), &base.id, Some("removed"), None, None, &[],
+            ),
+            rt.persist_concierge_doc_update_from_base(
+                &second, Some(&base), &base.id, None, false, &[],
+            ),
+        ).unwrap();
+        let saved = rt.vault.load_notebook(&base.id).unwrap();
+        let mut ids: Vec<_> = saved.sessions.iter().map(|s| s.id.as_str()).collect();
+        ids.sort();
+        assert_eq!(ids, ["concierge", "lesson"]);
+        assert_eq!(rt.get_document().await.id, other.id);
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
     #[test]
     fn system_head_rebuild_replaces_old_head_instead_of_duplicating() {
         let mut hist = vec![Message::system("旧头"), Message::user("u")];
@@ -95,7 +190,7 @@
         doc_a.active_session_id = Some(sess_id.into());
         rt.set_document(doc_a.clone()).await.unwrap();
 
-        let mut turn_doc = rt.snapshot_turn_doc(&doc_a.id, Some(sess_id)).await;
+        let mut turn_doc = rt.snapshot_turn_doc(&doc_a.id, Some(sess_id)).await.unwrap();
 
         // User creates and switches to Notebook B while Notebook A's session is still running!
         let doc_b = rt.vault.create_notebook("笔记本B").unwrap();
@@ -226,7 +321,7 @@
         doc.stage_files = Some(vec![]);
         rt.set_document(doc.clone()).await.unwrap();
 
-        let mut turn_doc = rt.snapshot_turn_doc(&doc.id, Some(sess_id)).await;
+        let mut turn_doc = rt.snapshot_turn_doc(&doc.id, Some(sess_id)).await.unwrap();
         let old_snapshot = kernel_vault::StageFileSnapshot {
             id: "file-a".into(),
             kind: StageKind::Canvas,
@@ -303,7 +398,7 @@
         doc.active_session_id = Some(sess_id.into());
         rt.set_document(doc.clone()).await.unwrap();
 
-        let mut turn_doc = rt.snapshot_turn_doc(&doc.id, Some(sess_id)).await;
+        let mut turn_doc = rt.snapshot_turn_doc(&doc.id, Some(sess_id)).await.unwrap();
         turn_doc.exam_papers.insert(
             0,
             ExamPaper {
@@ -410,7 +505,7 @@
             created_at: Utc::now(),
         };
         rt.persist_turn_messages_only(&doc.id, Some(sid), &[record.clone()])
-            .await;
+            .await.unwrap();
         let live = rt.get_document().await;
         assert_eq!(live.title, original_title);
         assert_eq!(live.revision, original_revision);
@@ -483,7 +578,7 @@
         // A background turn switches the session to the math stage/mode and adds an
         // object; the updated board must be written to the session snapshot, the live
         // document and the on-disk notebook.
-        let mut turn_doc = rt.snapshot_turn_doc(&doc.id, Some(sess_id)).await;
+        let mut turn_doc = rt.snapshot_turn_doc(&doc.id, Some(sess_id)).await.unwrap();
         assert_eq!(turn_doc.math_board, Some(board.clone()));
         let mut updated_board = board.clone();
         updated_board["objects"]
@@ -624,6 +719,49 @@
         });
         doc.active_session_id = Some("sess-history".into());
         doc
+    }
+
+    #[test]
+    fn pin_commit_checks_session_again_before_any_mutation() {
+        let mut doc = doc_with_one_session(StageKind::Canvas);
+        let pin = kernel_vault::PinTag {
+            id: "pin-check".into(), title: "结果".into(), x: 1., y: 2.,
+            question: "Q".into(), answer: "A".into(), ask_mode: "text".into(),
+            thumbnail_data_url: None, created_at: Utc::now(),
+        };
+        let sid = Some("sess-history");
+        let count = doc.pin_tags.len();
+        crate::pin::apply_pin(&mut doc, sid, &pin).unwrap();
+        assert_eq!(doc.pin_tags.len(), count + 1);
+        assert_eq!(doc.sessions[0].stage_data.as_ref().unwrap().pin_tags.len(), count + 1);
+        let rev = doc.revision;
+        let count = doc.pin_tags.len();
+        doc.active_session_id = None;
+        let pin = kernel_vault::PinTag { id: "pin-background".into(), ..pin };
+        crate::pin::apply_pin(&mut doc, sid, &pin).unwrap();
+        assert_eq!(doc.revision, rev + 1);
+        assert_eq!(doc.pin_tags.len(), count);
+        assert_eq!(doc.sessions[0].stage_data.as_ref().unwrap().pin_tags.last().unwrap().id, pin.id);
+        doc.sessions[0].stage_data = None;
+        assert!(crate::pin::apply_pin(&mut doc, sid, &pin).is_err());
+        doc.sessions.clear();
+        assert!(crate::pin::apply_pin(&mut doc, sid, &pin).is_err());
+        assert_eq!(doc.revision, rev + 1);
+        assert_eq!(doc.pin_tags.len(), count);
+    }
+
+    #[tokio::test]
+    async fn background_pin_uses_the_origin_title_and_never_inherits_visible_session() {
+        let (rt, tmp) = make_test_runtime();
+        let other = rt.vault.create_notebook("原始标题").unwrap();
+        rt.document.write().await.active_session_id = Some("visible-only".into());
+        let (_, sid, title) = rt.resolve_pin_origin(Some(other.id.clone()), None).await.unwrap();
+        assert_eq!(title, "原始标题");
+        assert_ne!(sid.as_deref(), Some("visible-only"));
+        let error = rt.ask_region_pin(1., 2., "Q".into(), "text".into(), None, None,
+            Some(other.id), Some("deleted".into())).await.err().unwrap();
+        assert!(error.contains("PIN_TARGET_MISSING"));
+        let _ = std::fs::remove_dir_all(tmp);
     }
 
     #[test]

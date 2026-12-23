@@ -1,8 +1,8 @@
+import { prefersReducedMotion } from '@/utils/motion';
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import * as Dialog from '@radix-ui/react-dialog';
 import type * as pdfjsLib from 'pdfjs-dist';
-import { getOrLoadPdfDocument } from '@/utils/pdfEngine';
 import { usePdfLazyPages } from '@/components/pdf/usePdfLazyPages';
 import {
   BoxSelect,
@@ -206,6 +206,7 @@ export const MaterialViewerModal: React.FC = () => {
       return;
     }
     let cancelled = false;
+    let releasePdf: (() => void) | undefined;
     clearProgrammaticScrollLock();
     setLoading(true);
     setError(null);
@@ -228,12 +229,18 @@ export const MaterialViewerModal: React.FC = () => {
 
         if (res.renderKind === 'pdf') {
           if (!res.binaryBase64) throw new Error('未能读取到 PDF 二进制数据');
-          const loadedPdfDoc = await getOrLoadPdfDocument({
+          const { acquirePdfDocument } = await import('@/utils/pdfEngine');
+          if (cancelled) return;
+          const { doc: loadedPdfDoc, release } = await acquirePdfDocument({
             notebookId: docId,
             sourceId: viewingMaterialId,
             pdfBase64: res.binaryBase64,
           });
-          if (cancelled) return;
+          if (cancelled) {
+            release();
+            return;
+          }
+          releasePdf = release;
           setPdfDoc(loadedPdfDoc);
           setPdfPageCount(loadedPdfDoc.numPages);
           setPageIdx(0);
@@ -248,6 +255,7 @@ export const MaterialViewerModal: React.FC = () => {
 
     return () => {
       cancelled = true;
+      releasePdf?.();
     };
   }, [viewingMaterialId, docId, clearProgrammaticScrollLock, flushPendingAnnotationSave]);
 
@@ -336,7 +344,7 @@ export const MaterialViewerModal: React.FC = () => {
     setPageIdx(target);
     const top =
       viewport.scrollTop + el.getBoundingClientRect().top - viewport.getBoundingClientRect().top - 24;
-    viewport.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+    viewport.scrollTo({ top: Math.max(0, top), behavior: prefersReducedMotion() ? 'instant' : 'smooth' });
   };
 
   // Keep the current PDF page anchored in the viewport while zooming.
@@ -728,7 +736,7 @@ export const MaterialViewerModal: React.FC = () => {
                   setCaptureMode(false);
                   setPlacingNote((v) => !v);
                 }}
-                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs border transition-colors ${
+                className={`jj-btn-sm inline-flex items-center gap-1 px-2.5 rounded-full text-xs border transition-colors ${
                   placingNote
                     ? 'border-[var(--md-sys-color-tertiary)] bg-[var(--md-sys-color-tertiary)]/20 text-[var(--md-sys-color-tertiary)] font-medium'
                     : 'border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-high)] hover:bg-[var(--md-sys-color-surface-container-highest)]'
@@ -748,7 +756,7 @@ export const MaterialViewerModal: React.FC = () => {
                     setCapturedCrop(null);
                     setCaptureMode((v) => !v);
                   }}
-                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs border transition-colors ${
+                  className={`jj-btn-sm inline-flex items-center gap-1 px-2.5 rounded-full text-xs border transition-colors ${
                     captureMode
                       ? 'border-[var(--md-sys-color-tertiary)] bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-tertiary)] font-medium'
                       : 'border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-high)] hover:bg-[var(--md-sys-color-surface-container-highest)]'
@@ -764,7 +772,7 @@ export const MaterialViewerModal: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => changeZoom(Math.max(0.6, +(zoom - 0.15).toFixed(2)))}
-                  className="p-1 rounded-full hover:bg-[var(--md-sys-color-surface-container-lowest)]/10"
+                  className="jj-btn-sm jj-btn-icon p-1 rounded-full hover:bg-[var(--md-sys-color-surface-container-lowest)]/10"
                   title="缩小"
                 >
                   <ZoomOut className="w-3.5 h-3.5" />
@@ -773,7 +781,7 @@ export const MaterialViewerModal: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => changeZoom(Math.min(2.4, +(zoom + 0.15).toFixed(2)))}
-                  className="p-1 rounded-full hover:bg-[var(--md-sys-color-surface-container-lowest)]/10"
+                  className="jj-btn-sm jj-btn-icon p-1 rounded-full hover:bg-[var(--md-sys-color-surface-container-lowest)]/10"
                   title="放大"
                 >
                   <ZoomIn className="w-3.5 h-3.5" />
@@ -783,7 +791,7 @@ export const MaterialViewerModal: React.FC = () => {
               <button
                 type="button"
                 onClick={() => void handleAskAiAboutMaterial()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90"
+                className="jj-btn-sm inline-flex items-center gap-1.5 px-3 rounded-full text-xs font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90"
                 title={
                   payload?.renderKind === 'pdf'
                     ? '截取当前 PDF 整页高清画面并让小鲸鱼视觉精讲'
@@ -801,7 +809,7 @@ export const MaterialViewerModal: React.FC = () => {
               <button
                 type="button"
                 onClick={closeMaterialViewer}
-                className="p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]"
+                className="jj-btn-sm jj-btn-icon p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]"
                 title="关闭资料阅读器"
               >
                 <X className="w-4 h-4" />
@@ -904,6 +912,7 @@ export const MaterialViewerModal: React.FC = () => {
 
                         {/* Per-page ink (stroke list is filtered by pageIndex inside InkSvgOverlay) */}
                         <InkSvgOverlay
+                          key={viewingMaterialId}
                           strokes={annotations.strokes}
                           config={inkConfig}
                           ruler={isActive && inkConfig.rulerEnabled ? rulerState : null}
@@ -987,7 +996,7 @@ export const MaterialViewerModal: React.FC = () => {
                       </div>
                     </div>
                     {currentSection.notes && (
-                      <div className="mt-8 pt-4 border-t border-black/10 text-xs text-jj-slate-text">
+                      <div className="mt-8 pt-4 border-t border-jj-ink/10 text-xs text-jj-slate-text">
                         <strong>演讲者备注：</strong>
                         <InlineMath text={currentSection.notes} />
                       </div>
@@ -999,7 +1008,7 @@ export const MaterialViewerModal: React.FC = () => {
                     style={{ width: `${Math.round(760 * zoom)}px`, minHeight: '840px' }}
                     className="p-10 md:p-14 space-y-4 bg-jj-paper text-jj-ink"
                   >
-                    <div className="text-xs text-jj-slate-text border-b border-black/10 pb-2 flex justify-between">
+                    <div className="text-xs text-jj-slate-text border-b border-jj-ink/10 pb-2 flex justify-between">
                       <span><InlineMath text={payload.source.title} /></span>
                       <span>第 {currentSection.index} / {totalPages} 页</span>
                     </div>
@@ -1037,6 +1046,7 @@ export const MaterialViewerModal: React.FC = () => {
 
                 {/* Per-Page Ink / Highlighter / 10-Shapes / 3-Mode Eraser Overlay */}
                 <InkSvgOverlay
+                  key={viewingMaterialId}
                   strokes={annotations.strokes}
                   config={inkConfig}
                   ruler={inkConfig.rulerEnabled ? rulerState : null}
@@ -1072,7 +1082,7 @@ export const MaterialViewerModal: React.FC = () => {
               <img
                 src={capturedCrop.dataUrl}
                 alt="PDF局部截图"
-                className="h-14 max-w-[120px] rounded-xl object-contain border border-white/15 bg-[var(--md-sys-color-surface-container-lowest)] shrink-0"
+                className="h-14 max-w-[120px] rounded-xl object-contain border border-jj-paper/15 bg-[var(--md-sys-color-surface-container-lowest)] shrink-0"
               />
               <input
                 type="text"
@@ -1088,13 +1098,13 @@ export const MaterialViewerModal: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setCapturedCrop(null)}
-                  className="px-3 py-1.5 rounded-full text-xs text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-lowest)]/5"
+                  className="jj-btn-sm px-3 rounded-full text-xs text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-lowest)]/5"
                 >
                   取消
                 </button>
                 <button
                   type="submit"
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90"
+                  className="jj-btn-sm inline-flex items-center gap-1.5 px-3.5 rounded-full text-xs font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90"
                 >
                   <Send className="w-3.5 h-3.5" />
                   <span>发给小鲸鱼识图精讲</span>

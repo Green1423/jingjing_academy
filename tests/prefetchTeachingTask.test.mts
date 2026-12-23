@@ -26,5 +26,5 @@ test('mathboard prefetch admits delegated teaching-task classrooms but not Step 
   const controller = fs.readFileSync(new URL('../src/components/StepAutoController.tsx', import.meta.url), 'utf8');
   assert.match(controller, /activeSessionIsBranch: isStepBranchSession\(activeSession\)/);
   assert.match(controller, /isGraphStepStage\(activeStage\)/);
-  assert.equal((controller.match(/api\.prefetchNextStep\(prompt, docId, sessionId\)/g) ?? []).length, 1);
+  assert.equal((controller.match(/api\.prefetchNextStep\(\s*prompt, docId, sessionId, snapDoc\.revision, snapDoc\.steps\.length \+ 1,/g) ?? []).length, 1);
 });

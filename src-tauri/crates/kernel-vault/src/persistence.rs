@@ -1,4 +1,4 @@
-use super::ids::{atomic_write, safe_file_stem};
+use super::{ids::safe_file_stem, transaction::Target};
 use super::VaultStore;
 use crate::models::{CanvasCard, CanvasDocument, NotebookMeta};
 use crate::VaultError;
@@ -6,24 +6,24 @@ use chrono::Utc;
 
 impl VaultStore {
     pub fn list_notebooks(&self) -> Result<Vec<NotebookMeta>, VaultError> {
+        let _guard = self.notebook_guard()?;
+        self.read_index()
+    }
+
+    fn read_index(&self) -> Result<Vec<NotebookMeta>, VaultError> {
         let index_path = self.root.join("notebooks.json");
-        if !index_path.exists() {
+        if !index_path.try_exists()? {
             return Ok(Vec::new());
         }
         let raw = std::fs::read_to_string(index_path)?;
         Ok(serde_json::from_str(&raw)?)
     }
 
-    fn save_index(&self, list: &[NotebookMeta]) -> Result<(), VaultError> {
-        let index_path = self.root.join("notebooks.json");
-        atomic_write(&index_path, serde_json::to_string_pretty(list)?.as_bytes())?;
-        Ok(())
-    }
-
     pub fn load_notebook(&self, id: &str) -> Result<CanvasDocument, VaultError> {
+        let _guard = self.notebook_guard()?;
         let dir = self.notebook_dir(id);
         let canvas_path = dir.join("canvas.json");
-        if !canvas_path.exists() {
+        if !canvas_path.try_exists()? {
             return Err(VaultError::NotFound(id.to_string()));
         }
         let raw = std::fs::read_to_string(&canvas_path)?;
@@ -39,11 +39,7 @@ impl VaultStore {
                     .join("cards");
                 for card in &mut stage.cards {
                     let md_path = sess_cards_dir.join(format!("{}.md", safe_file_stem(&card.id)));
-                    if md_path.exists() {
-                        if let Ok(md) = std::fs::read_to_string(&md_path) {
-                            card.markdown = md;
-                        }
-                    }
+                    if md_path.try_exists()? { card.markdown = std::fs::read_to_string(md_path)?; }
                 }
                 if doc.active_session_id.as_deref() == Some(sess.id.as_str()) {
                     active_session_cards = Some(stage.cards.clone());
@@ -58,11 +54,7 @@ impl VaultStore {
             let cards_dir = dir.join("cards");
             for card in &mut doc.cards {
                 let md_path = cards_dir.join(format!("{}.md", safe_file_stem(&card.id)));
-                if md_path.exists() {
-                    if let Ok(md) = std::fs::read_to_string(&md_path) {
-                        card.markdown = md;
-                    }
-                }
+                if md_path.try_exists()? { card.markdown = std::fs::read_to_string(md_path)?; }
             }
         }
         // Always return legacy single-paper fields migrated into the notebook's
@@ -102,31 +94,69 @@ impl VaultStore {
         };
         let dir = self.notebook_dir(&doc.id);
         let cards_dir = dir.join("cards");
-        std::fs::create_dir_all(&cards_dir)?;
-
-        for card in &doc.cards {
-            let md_path = cards_dir.join(format!("{}.md", safe_file_stem(&card.id)));
-            self.write_markdown_if_changed(&md_path, card.markdown.as_bytes())?;
+        let _guard = self.notebook_guard()?;
+        let mut list = self.read_index()?;
+        let mut metadata_changed = true;
+        if let Some(meta) = list.iter_mut().find(|n| n.id == doc.id) {
+            metadata_changed = meta.title != doc.title;
+            meta.title = doc.title.clone();
+            meta.updated_at = Utc::now();
+        } else {
+            list.push(NotebookMeta {
+                id: doc.id.clone(),
+                title: doc.title.clone(),
+                icon: "book".into(),
+                updated_at: Utc::now(),
+            });
         }
-
-        for sess in &doc.sessions {
-            if let Some(stage) = &sess.stage_data {
-                let sess_cards_dir = dir
-                    .join("sessions")
-                    .join(safe_file_stem(&sess.id))
-                    .join("cards");
-                std::fs::create_dir_all(&sess_cards_dir)?;
-                for card in &stage.cards {
-                    let md_path = sess_cards_dir.join(format!("{}.md", safe_file_stem(&card.id)));
-                    self.write_markdown_if_changed(&md_path, card.markdown.as_bytes())?;
-                }
+        let fingerprint = list
+            .iter()
+            .map(|meta| format!("{}\0{}\0{}\0", meta.id, meta.title, meta.icon))
+            .collect::<String>();
+        let now = std::time::Instant::now();
+        let should_write = metadata_changed || {
+            let snapshot = self
+                .index_snapshot
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            !matches!(snapshot.as_ref(), Some((previous, at))
+                if previous == &fingerprint && now.duration_since(*at) < std::time::Duration::from_secs(10))
+        };
+        let mut writes = Vec::new();
+        let mut changed = Vec::new();
+        let cards = doc.cards.iter().map(|c| (None, c)).chain(doc.sessions.iter().flat_map(|sess| {
+            sess.stage_data.iter().flat_map(move |stage| stage.cards.iter().map(move |c| (Some(sess.id.clone()), c)))
+        }));
+        for (session, card) in cards {
+            let target = Target::Card(session, card.id.clone());
+            let path = target.path(self, &doc.id);
+            let bytes = card.markdown.as_bytes();
+            if let Some(hash) = self.changed_markdown(&path, bytes) {
+                writes.push((target, bytes));
+                changed.push((path, hash));
             }
         }
-
-        let canvas_path = dir.join("canvas.json");
-        // Compact bytes are valid for every reader and avoid indentation CPU
-        // and 25–40% extra flash writes on Android.
-        atomic_write(&canvas_path, &serde_json::to_vec(doc)?)?;
+        let canvas = serde_json::to_vec(doc)?;
+        writes.push((Target::Canvas, &canvas));
+        let index;
+        if should_write {
+            // Set updated_at only when the index is actually committed, so
+            // throttled saves cannot make memory claim a timestamp not on disk.
+            if let Some(meta) = list.iter_mut().find(|n| n.id == doc.id) {
+                meta.updated_at = Utc::now();
+            }
+            index = serde_json::to_vec_pretty(&list)?;
+            writes.push((Target::Index, &index));
+        }
+        self.commit_notebook_write(&doc.id, writes)?;
+        self.written_markdown.lock().unwrap_or_else(|p| p.into_inner()).extend(changed);
+        if should_write {
+            *self
+                .index_snapshot
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+                Some((fingerprint, now));
+        }
         // canvas.json is now authoritative. Reclaim `.md` bodies for cards
         // that were removed/re-keyed or belonged to deleted sessions. Only
         // this notebook's `cards/` directories and `.md` files are touched;
@@ -171,44 +201,6 @@ impl VaultStore {
             }
         }
 
-        let mut list = self.list_notebooks()?;
-        if let Some(meta) = list.iter_mut().find(|n| n.id == doc.id) {
-            meta.title = doc.title.clone();
-            meta.updated_at = Utc::now();
-        } else {
-            list.push(NotebookMeta {
-                id: doc.id.clone(),
-                title: doc.title.clone(),
-                icon: "book".into(),
-                updated_at: Utc::now(),
-            });
-        }
-        let fingerprint = list
-            .iter()
-            .map(|meta| format!("{}\0{}\0{}\0", meta.id, meta.title, meta.icon))
-            .collect::<String>();
-        let now = std::time::Instant::now();
-        let should_write = {
-            let snapshot = self
-                .index_snapshot
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            !matches!(snapshot.as_ref(), Some((previous, at))
-                if previous == &fingerprint && now.duration_since(*at) < std::time::Duration::from_secs(10))
-        };
-        if should_write {
-            // Set updated_at only when the index is actually committed, so
-            // throttled saves cannot make memory claim a timestamp not on disk.
-            if let Some(meta) = list.iter_mut().find(|n| n.id == doc.id) {
-                meta.updated_at = Utc::now();
-            }
-            self.save_index(&list)?;
-            *self
-                .index_snapshot
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner()) =
-                Some((fingerprint, now));
-        }
         Ok(())
     }
 
@@ -241,7 +233,7 @@ impl VaultStore {
         }
     }
 
-    fn write_markdown_if_changed(&self, path: &std::path::Path, bytes: &[u8]) -> Result<bool, VaultError> {
+    fn changed_markdown(&self, path: &std::path::Path, bytes: &[u8]) -> Option<(u64, usize)> {
         // FNV-1a 64-bit with length: used only as a dirty check for content we
         // wrote ourselves, never for security or identity.
         let mut hash = 0xcbf29ce484222325u64;
@@ -256,15 +248,10 @@ impl VaultStore {
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             if cache.get(path) == Some(&fingerprint) && path.is_file() {
-                return Ok(false);
+                return None;
             }
         }
-        atomic_write(path, bytes)?;
-        self.written_markdown
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .insert(path.to_path_buf(), fingerprint);
-        Ok(true)
+        Some(fingerprint)
     }
 
     pub fn delete_notebook(&self, id: &str) -> Result<(), VaultError> {
@@ -277,16 +264,117 @@ impl VaultStore {
             return Err(VaultError::NotFound(format!("Invalid notebook id: {id}")));
         }
         let dir = self.notebook_dir(clean);
-        let mut list = self.list_notebooks()?;
+        let _guard = self.notebook_guard()?;
+        let mut list = self.read_index()?;
         let before_len = list.len();
         list.retain(|m| m.id != clean);
-        if !dir.exists() && list.len() == before_len {
+        if !dir.try_exists()? && list.len() == before_len {
             return Err(VaultError::NotFound(clean.to_string()));
         }
-        if dir.exists() {
-            std::fs::remove_dir_all(&dir)?;
-        }
-        self.save_index(&list)?;
+        let index = serde_json::to_vec_pretty(&list)?;
+        self.commit_notebook_write(clean, vec![(Target::Delete, &[]), (Target::Index, &index)])?;
+        self.written_markdown.lock().unwrap_or_else(|p| p.into_inner()).retain(|path, _| !path.starts_with(&dir));
+        *self.index_snapshot.lock().unwrap_or_else(|p| p.into_inner()) = None;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod transaction_tests {
+    use super::*;
+    use std::fs;
+
+    fn fixture() -> (VaultStore, CanvasDocument) {
+        let root = std::env::temp_dir().join(format!("jj_tx_{}", uuid::Uuid::new_v4()));
+        let store = VaultStore::new(root).unwrap();
+        let doc = store.create_notebook("原版").unwrap();
+        (store, doc)
+    }
+
+    #[test]
+    fn broken_index_cannot_publish_new_card_or_canvas() {
+        let (store, mut doc) = fixture();
+        let index = store.root.join("notebooks.json");
+        let saved = fs::read(&index).unwrap();
+        let old = doc.cards[0].markdown.clone();
+        fs::write(&index, b"broken").unwrap();
+        doc.title = "新版本".into();
+        doc.cards[0].markdown = "未提交".into();
+        assert!(store.save_notebook(&doc).is_err());
+        fs::write(index, saved).unwrap();
+        let read = store.load_notebook(&doc.id).unwrap();
+        assert_eq!(read.cards[0].markdown, old);
+        assert_eq!(read.title, "原版");
+        fs::remove_dir_all(store.root()).unwrap();
+    }
+
+    #[test]
+    fn interrupted_save_and_delete_recover_on_reopen() {
+        const KEY: &str = "JJ_TEST_EXIT_AFTER_FIRST_WRITE";
+        if let Some(root) = std::env::var_os(KEY) {
+            let store = VaultStore::new(root.into()).unwrap();
+            let id = store.list_notebooks().unwrap().pop().unwrap().id;
+            if std::env::var_os("JJ_TEST_DELETE").is_some() {
+                store.delete_notebook(&id).unwrap();
+            } else {
+                let mut doc = store.load_notebook(&id).unwrap();
+                doc.cards[0].markdown = "半次写入".into();
+                doc.title = "半次改名".into();
+                store.save_notebook(&doc).unwrap();
+            }
+            panic!("missed interruption point");
+        }
+        let (store, doc) = fixture();
+        for delete in [false, true] {
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+            child.args(["--exact", "persistence::transaction_tests::interrupted_save_and_delete_recover_on_reopen"])
+                .env(KEY, store.root());
+            if delete { child.env("JJ_TEST_DELETE", "1"); }
+            assert_eq!(child.status().unwrap().code(), Some(67));
+            let reopened = VaultStore::new(store.root.clone()).unwrap();
+            assert_eq!(reopened.list_notebooks().unwrap()[0].title, doc.title);
+            let read = reopened.load_notebook(&doc.id).unwrap();
+            assert_eq!(read.title, doc.title);
+            assert_eq!(read.cards[0].markdown, doc.cards[0].markdown);
+            assert!(!store.root.join(".jj-pending").exists());
+        }
+        fs::remove_dir_all(store.root()).unwrap();
+    }
+
+    #[test]
+    fn concurrent_creations_keep_all_index_entries() {
+        let (store, _) = fixture();
+        let workers: Vec<_> = (0..8).map(|i| {
+            let clone = store.clone();
+            std::thread::spawn(move || clone.create_notebook(&i.to_string()).unwrap().id)
+        }).collect();
+        for worker in workers { store.load_notebook(&worker.join().unwrap()).unwrap(); }
+        assert_eq!(store.list_notebooks().unwrap().len(), 9);
+        fs::remove_dir_all(store.root()).unwrap();
+    }
+
+    #[test]
+    fn missing_index_is_rebuilt_inside_throttle_window() {
+        let (store, doc) = fixture();
+        fs::remove_file(store.root.join("notebooks.json")).unwrap();
+        store.save_notebook(&doc).unwrap();
+        assert_eq!(store.list_notebooks().unwrap()[0].id, doc.id);
+        fs::remove_dir_all(store.root()).unwrap();
+    }
+
+    #[test]
+    fn failed_later_write_rolls_back_earlier_changes_and_allows_retry() {
+        let (store, doc) = fixture();
+        let blocked = store.notebook_dir(&doc.id).join("sessions");
+        fs::write(&blocked, b"not a directory").unwrap();
+        let card = Target::Card(None, doc.cards[0].id.clone());
+        let bad = Target::Card(Some("blocked".into()), "extra".into());
+        assert!(store.commit_notebook_write(&doc.id, vec![(card, b"partial"), (bad, b"extra")]).is_err());
+        fs::remove_file(blocked).unwrap();
+        let read = store.load_notebook(&doc.id).unwrap();
+        assert_eq!(read.cards[0].markdown, doc.cards[0].markdown);
+        store.save_notebook(&doc).unwrap();
+        assert!(!store.root.join(".jj-pending").exists());
+        fs::remove_dir_all(store.root()).unwrap();
     }
 }

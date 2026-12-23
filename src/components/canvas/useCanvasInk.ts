@@ -11,7 +11,7 @@ import type { AcademyStore } from '@/store/types';
 import type { InkStroke, StudySession } from '@/types/models';
 
 interface UseCanvasInkParams {
-  activeSession: StudySession | null;
+  activeSession: Pick<StudySession, 'id' | 'title'> | null;
   cardCount: number;
   containerRef: RefObject<HTMLDivElement | null>;
   mutateDocument: AcademyStore['mutateDocument'];
@@ -68,8 +68,9 @@ export function useCanvasInk({
   );
 
   const handleClearInk = useCallback(() => {
-    mutateDocument((d) => ({ ...d, inkStrokes: [] }));
-    showToast('已清空画布手写笔迹');
+    if (mutateDocument((d) => ({ ...d, inkStrokes: [] }))) {
+      showToast('已清空画布手写笔迹');
+    }
   }, [mutateDocument, showToast]);
 
   const handleCloseRuler = useCallback(() => {

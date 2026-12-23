@@ -1,3 +1,8 @@
+import { useCopyFeedback } from '@/hooks/useCopyFeedback';
+import { handleDocumentHistoryShortcut, shouldIgnoreStageShortcut } from '@/utils/stageShortcuts';
+import { DocumentHistoryButtons } from './DocumentHistoryButtons';
+import { usePanelPresence } from '@/utils/motion';
+import { SafeDropdownContent } from '@/components/ui/SafeMenuContent';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import {
@@ -13,11 +18,9 @@ import {
   NotebookPen,
   PanelLeftOpen,
   Presentation,
-  Redo2,
   RotateCcw,
   Settings2,
   Trash2,
-  Undo2,
   X,
   ZoomIn,
   ZoomOut,
@@ -69,6 +72,7 @@ import {
   ToolsPanel,
   type SidebarTab,
 } from '@/components/mathboard/MathBoardSidebar';
+import { MathBoardBottomSheet } from '@/components/mathboard/MathBoardWorkspaceShell';
 import { Inspector } from '@/components/mathboard/MathBoardInspector';
 import { SlidersPanel } from '@/components/mathboard/MathBoardSlidersPanel';
 import { GraphSlidersDock } from '@/components/mathboard/GraphSlidersDock';
@@ -107,8 +111,6 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
   const insertMathBoardIntoCurrentSession = useAcademyStore((s) => s.insertMathBoardIntoCurrentSession);
   const undoDocument = useAcademyStore((s) => s.undoDocument);
   const redoDocument = useAcademyStore((s) => s.redoDocument);
-  const canUndo = useAcademyStore((s) => s.docUndoStack.length > 0);
-  const canRedo = useAcademyStore((s) => s.docRedoStack.length > 0);
   const showToast = useAcademyStore((s) => s.showToast);
   const stepMode = useAcademyStore((s) => s.stepMode);
   const activeStepIndex = useAcademyStore((s) => s.activeStepIndex);
@@ -147,17 +149,20 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
   const [constructOpen, setConstructOpen] = useState(false);
   const [constructPreset, setConstructPreset] = useState<string>('midpoint');
   const [sheetOpen, setSheetOpen] = useState(false);
+  const workspaceId = React.useId();
+  const panelId = React.useId();
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>(() => (spec.objects.length === 0 ? 'tools' : 'algebra'));
   // The algebra/tools column starts folded to give the geometry surface room,
   // especially on tablets. Clicking any rail tab (or programmatically showing
   // a tab) expands it; clicking the active rail tab toggles it back in.
   const [sidebarCollapsed, setSidebarCollapsed] = useState(true);
+  const sidebar = usePanelPresence(!sidebarCollapsed);
   const [expressionEditRequest, setExpressionEditRequest] = useState<{ id: string; nonce: number } | null>(null);
   const [dimension, setDimension] = useState<MathBoardDimension>(() =>
     resolveMathBoardDimension(spec, Boolean(threeDView)),
   );
   const [exportingPng, setExportingPng] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const { copiedId: copied, handleCopy } = useCopyFeedback(activeSessionId, 1800);
   const [threeDController, setThreeDController] = useState<MathBoard3DController | null>(null);
   const [snapEnabled, setSnapEnabled] = useState<boolean>(() => {
     try {
@@ -245,14 +250,16 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
       return;
     }
     let raf = 0;
+    const dock = companionTargetId === MATHBOARD_COMPANION_CANVAS_ANCHOR;
     const update = () => {
       // The 2D shell is `display:none` while 3D is active. Anchor against the
       // visible 3D workspace instead of polling a hidden node (which yielded
       // no bounding rect and therefore never mounted the companion).
       const shell = is3D ? threeDShellRef.current : boardShellRef.current;
       if (shell) {
+        const rect = shell.getBoundingClientRect();
         let center: { x: number; y: number } | null = null;
-        if (is3D && companionTargetId !== MATHBOARD_COMPANION_CANVAS_ANCHOR) {
+        if (is3D && !dock) {
           try {
             const selector = `[data-mb3d-object="${CSS.escape(companionTargetId)}"]`;
             let left = Infinity;
@@ -273,19 +280,17 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
           } catch {
             center = null;
           }
-        } else if (!is3D && companionTargetId !== MATHBOARD_COMPANION_CANVAS_ANCHOR) {
+        } else if (!is3D && !dock) {
           center = canvasRef.current?.getHandle()?.getObjectClientCenter(companionTargetId) ?? null;
         }
         if (!center) {
           // Empty boards (or the brief interval before SVG objects mount) still
           // need the teaching companion: dock it inside the visible workspace.
-          const fallbackRect = shell.getBoundingClientRect();
-          if (fallbackRect.width > 0 && fallbackRect.height > 0) {
-            center = { x: fallbackRect.right - 72, y: fallbackRect.bottom - 72 };
+          if (rect.width > 0 && rect.height > 0) {
+            center = { x: rect.right - 72, y: rect.bottom - 72 };
           }
         }
         if (center) {
-          const rect = shell.getBoundingClientRect();
           const cx = center.x - rect.left;
           const cy = center.y - rect.top;
           const side: 'left' | 'right' = cx > rect.width - 170 ? 'left' : 'right';
@@ -293,10 +298,12 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
             8,
             Math.min(rect.width - 112, side === 'left' ? cx - 112 : cx + 28),
           );
-          const top = Math.max(8, Math.min(rect.height - 132, cy - 68));
+          // Leave the 3D camera controls free, even with a short Step stage.
+          const topInset = is3D ? 46 : 8;
+          const top = Math.max(topInset, Math.min(rect.height - 100, cy - 68));
           const previous = lastCompanionAnchorRef.current;
           if (
-            !previous ||
+            !previous || previous.side !== side ||
             Math.abs(left - previous.left) > 0.5 ||
             Math.abs(top - previous.top) > 0.5
           ) {
@@ -306,11 +313,21 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
           }
         }
       }
-      raf = window.requestAnimationFrame(update);
+      if (!dock) raf = window.requestAnimationFrame(update);
     };
+    const shell = is3D ? threeDShellRef.current : boardShellRef.current;
+    if (dock && shell && typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver(update);
+      observer.observe(shell);
+      return () => observer.disconnect();
+    }
     raf = window.requestAnimationFrame(update);
-    return () => window.cancelAnimationFrame(raf);
-  }, [showExplanationCompanion, companionTargetId, is3D, spec]);
+    if (dock) window.addEventListener('resize', update);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      if (dock) window.removeEventListener('resize', update);
+    };
+  }, [showExplanationCompanion, companionTargetId, is3D]);
 
   const commitSpec = useCallback((next: MathBoardSpec) => {
     specRef.current = next;
@@ -666,27 +683,44 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
 
   const finishPolygonRef = useRef(finishPendingPolygon);
   const cancelPendingRef = useRef(cancelPending);
+  const toggleSnapRef = useRef<() => void>(() => {});
+  const switchDimensionRef = useRef<(next: MathBoardDimension) => void>(() => {});
   finishPolygonRef.current = finishPendingPolygon;
   cancelPendingRef.current = cancelPending;
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (shouldIgnoreStageShortcut(e)) return;
+      if (handleDocumentHistoryShortcut(e, undoDocument, redoDocument)) return;
       const target = e.target as HTMLElement | null;
-      const editable = Boolean(target && (
-        target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' ||
-        target.isContentEditable || target.closest?.('[role="menu"],[role="dialog"], [role="menuitem"]')
-      ));
-      // Undo/redo shortcuts stay available after clicking toolbar buttons (focus on a button).
-      if (!editable && (e.ctrlKey || e.metaKey)) {
-        const key = e.key.toLowerCase();
-        if (key === 'z' && !e.shiftKey) { e.preventDefault(); undoDocument(); return; }
-        if ((key === 'z' && e.shiftKey) || key === 'y') { e.preventDefault(); redoDocument(); return; }
-      }
-      if (editable) return;
       if ((e.key === 'Delete' || e.key === 'Backspace') && !is3D && selectedId) {
         e.preventDefault();
         deleteObject(selectedId);
         return;
+      }
+      if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+        const lower = e.key.toLowerCase();
+        if (e.key === '2') { e.preventDefault(); switchDimensionRef.current('2d'); return; }
+        if (e.key === '3') { e.preventDefault(); switchDimensionRef.current('3d'); return; }
+        if (!is3D) {
+          if (lower === 's') { e.preventDefault(); toggleSnapRef.current(); return; }
+          if (lower === 'f') { e.preventDefault(); canvasRef.current?.zoomFit(); return; }
+          if (lower === 'r' || e.key === '0') { e.preventDefault(); canvasRef.current?.zoomReset(); return; }
+          if (e.key === '+' || e.key === '=') { e.preventDefault(); canvasRef.current?.zoomBy(0.8); return; }
+          if (e.key === '-') { e.preventDefault(); canvasRef.current?.zoomBy(1.25); return; }
+          if (lower === 'g') {
+            e.preventDefault();
+            const cur = specRef.current;
+            commitSpec({
+              ...cur,
+              viewport: {
+                ...cur.viewport,
+                showGrid: cur.viewport.showGrid === false ? true : false,
+              },
+            });
+            return;
+          }
+        }
       }
       if (target && (target.tagName === 'BUTTON' || target.tagName === 'A')) return;
       if (e.key === 'Escape') {
@@ -705,18 +739,16 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [undoDocument, redoDocument, is3D, selectedId, deleteObject]);
+  }, [undoDocument, redoDocument, is3D, selectedId, deleteObject, commitSpec]);
 
   const copyFence = useCallback(async () => {
     try {
-      await navigator.clipboard.writeText(serializeMathBoardFence(specRef.current));
-      setCopied(true);
-      showToast('已复制 ```mathboard Markdown 片段');
-      window.setTimeout(() => setCopied(false), 1800);
+      const ok = await handleCopy('mathboard', serializeMathBoardFence(specRef.current));
+      if (ok !== undefined) showToast(ok ? '已复制 ```mathboard Markdown 片段' : '复制失败：请检查剪贴板权限');
     } catch {
       showToast('复制失败：请检查剪贴板权限');
     }
-  }, [showToast]);
+  }, [handleCopy, showToast]);
 
   const fileBase = useMemo(() => {
     return sanitizeFileBaseName(spec.title || activeSession?.title || '数学画板', {
@@ -770,6 +802,7 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
         : '已关闭自动吸附：可自由放置点（不再吸附网格或已有点）',
     );
   }, [showToast, snapEnabled]);
+  toggleSnapRef.current = toggleSnap;
 
   const closeContextMenu = useCallback(() => setContextMenu(null), []);
 
@@ -976,6 +1009,7 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
     },
     [threeDView, updateMathBoard],
   );
+  switchDimensionRef.current = handleDimensionChange;
 
   useEffect(() => {
     if (!threeDView) return;
@@ -1032,92 +1066,90 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
       data-mb-tool-active={tool}
       data-mb-dimension={is3D ? '3d' : '2d'}
     >
-      {/* Header: title, 2D/3D switch, undo/redo, zoom, export + insert (no tool rows) */}
+      {/* Header: unified 2D/3D title, sidebar toggle (mobile/pad), mode switch, zoom, export + insert */}
       <div
-        className="shrink-0 px-3 md:px-4 pt-3 pb-2 space-y-2 border-b border-[var(--md-sys-color-outline-variant)]/60"
+        className="jj-board-header shrink-0 px-[8px] md:px-[16px] py-[8px] space-y-1.5 border-b border-[var(--md-sys-color-outline-variant)]/60"
         data-testid="mb-header"
       >
-        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-2 min-w-0">
-          <div className="w-9 h-9 rounded-2xl bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] flex items-center justify-center shrink-0">
-            <DraftingCompass className="w-4.5 h-4.5" />
+        <div className="flex flex-wrap items-center gap-[8px] min-w-0">
+          <div className="size-[28px] sm:size-[36px] rounded-xl sm:rounded-2xl bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] flex items-center justify-center shrink-0">
+            <DraftingCompass className="w-4 h-4 sm:w-4.5 sm:h-4.5" />
           </div>
-          <div className="min-w-0 flex-1">
+          <div className="min-w-0 flex-1 basis-[80px]">
             <div className="flex items-center gap-1.5 min-w-0">
-              <h2 className="text-sm md:text-jj-15 font-semibold truncate" title={title}>{title}</h2>
-              <span className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded-full text-jj-10 font-medium bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)] shrink-0">
+              <h2 className="text-sm md:text-base font-medium truncate" title={title}>{title}</h2>
+              <span className="hidden md:inline-flex items-center px-1.5 py-0.5 rounded-full text-jj-10 font-medium bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)] shrink-0">
                 数学画板 · {is3D ? '3D' : '2D'}
               </span>
             </div>
           </div>
 
-          <div className="flex items-center gap-1 flex-wrap justify-end ml-auto">
-            {!is3D && (
+          <div className="jj-board-actions flex flex-wrap w-full sm:w-auto items-center gap-[4px] justify-between sm:justify-end sm:ml-auto min-w-0">
+            <div className="flex items-center gap-[4px] shrink-0">
               <button
                 type="button"
                 data-testid="mb-open-sidebar"
-                onClick={() => setSheetOpen(true)}
+                onClick={() => (is3D ? threeDController?.openSheet?.() : setSheetOpen(true))}
+                aria-label="打开工具与代数区"
+                aria-haspopup="dialog"
                 title="打开工具与代数区"
-                className="lg:hidden inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-jj-11-5 font-medium border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] hover:bg-[var(--md-sys-color-surface-container-high)] transition-colors"
+                className="lg:hidden inline-flex items-center gap-1 px-2 py-1 rounded-full text-jj-11-5 font-medium border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] hover:bg-[var(--md-sys-color-surface-container-high)] transition-colors shrink-0"
               >
                 <PanelLeftOpen className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">工具 / 代数区</span>
               </button>
-            )}
-            <MathBoardModeSwitch
-              mode={dimension}
-              onChange={handleDimensionChange}
-              enable3d={Boolean(threeDView)}
-            />
-            <button
-              type="button" data-testid="mb-undo" disabled={!canUndo} onClick={undoDocument} title="撤销 (Ctrl+Z)"
-              className="p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)] disabled:opacity-35 disabled:cursor-not-allowed"
-            >
-              <Undo2 className="w-4 h-4" />
-            </button>
-            <button
-              type="button" data-testid="mb-redo" disabled={!canRedo} onClick={redoDocument} title="重做 (Ctrl+Y / Ctrl+Shift+Z)"
-              className="p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)] disabled:opacity-35 disabled:cursor-not-allowed"
-            >
-              <Redo2 className="w-4 h-4" />
-            </button>
-            <div className="w-px h-5 bg-[var(--md-sys-color-outline-variant)] mx-0.5" />
-            <button
-              type="button"
-              data-testid="mb-zoom-out"
-              onClick={() => (is3D ? threeDController?.zoomBy(0.8) : canvasRef.current?.zoomBy(1.25))}
-              title={is3D ? '缩小 3D 视图' : '缩小画板'}
-              className="p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]"
-            >
-              <ZoomOut className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              data-testid="mb-zoom-reset"
-              onClick={() => (is3D ? threeDController?.resetView() : canvasRef.current?.zoomReset())}
-              title={is3D ? '重置 3D 视角（方位角 / 俯仰角 / 缩放）' : '复位到画板默认视口'}
-              className="p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]"
-            >
-              <Maximize className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              data-testid="mb-zoom-in"
-              onClick={() => (is3D ? threeDController?.zoomBy(1.25) : canvasRef.current?.zoomBy(0.8))}
-              title={is3D ? '放大 3D 视图' : '放大画板'}
-              className="p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]"
-            >
-              <ZoomIn className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              data-testid="mb-zoom-fit"
-              onClick={() => (is3D ? threeDController?.resetView() : canvasRef.current?.zoomFit())}
-              title={is3D ? '重置 3D 视角以适配场景' : '缩放至适配全部对象'}
-              className="p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]"
-            >
-              <RotateCcw className="w-4 h-4" />
-            </button>
-            <DropdownMenu.Root>
+              <MathBoardModeSwitch
+                workspaceId={workspaceId}
+                mode={dimension}
+                onChange={handleDimensionChange}
+                enable3d={Boolean(threeDView)}
+              />
+            </div>
+            <div className="flex items-center gap-[2px] sm:gap-[4px] flex-wrap">
+              <DocumentHistoryButtons
+                testIdPrefix="mb"
+                className="p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)] disabled:opacity-35 disabled:cursor-not-allowed [&>svg]:size-4"
+              />
+              <div className="w-px h-4 bg-[var(--md-sys-color-outline-variant)] mx-0.5" />
+              <button
+                type="button"
+                data-testid="mb-zoom-out" aria-label="缩小视图"
+                onClick={() => (is3D ? threeDController?.zoomBy(0.8) : canvasRef.current?.zoomBy(1.25))}
+                title={is3D ? '缩小 3D 视图 (-)' : '缩小画板 (-)'}
+                className="hidden sm:inline-flex p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]"
+              >
+                <ZoomOut className="w-4 h-4" />
+              </button>
+              {!is3D && (
+                <button
+                  type="button"
+                  data-testid="mb-zoom-reset" aria-label="重置视图"
+                  onClick={() => canvasRef.current?.zoomReset()}
+                  title="重置画板视图 (R / 0)"
+                  className="hidden sm:inline-flex p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                </button>
+              )}
+              <button
+                type="button"
+                data-testid="mb-zoom-in" aria-label="放大视图"
+                onClick={() => (is3D ? threeDController?.zoomBy(1.25) : canvasRef.current?.zoomBy(0.8))}
+                title={is3D ? '放大 3D 视图 (+)' : '放大画板 (+)'}
+                className="hidden sm:inline-flex p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]"
+              >
+                <ZoomIn className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                data-testid="mb-zoom-fit"
+                onClick={() => (is3D ? threeDController?.resetView() : canvasRef.current?.zoomFit())}
+                title={is3D ? '重置 3D 视角 (R / 0)' : '居中适配 (F)'}
+                className="p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]"
+              >
+                {is3D ? <RotateCcw className="w-4 h-4" /> : <Maximize className="w-4 h-4" />}
+              </button>
+              <DropdownMenu.Root>
               <DropdownMenu.Trigger asChild>
                 <button
                   type="button"
@@ -1130,7 +1162,7 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
                 </button>
               </DropdownMenu.Trigger>
               <DropdownMenu.Portal>
-                <DropdownMenu.Content data-slot="menu-content"
+                <SafeDropdownContent data-slot="menu-content"
                   align="end"
                   sideOffset={8}
                   className="z-[60] w-64 p-1.5 rounded-2xl bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] shadow-2xl text-xs"
@@ -1171,6 +1203,21 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
                     {exportingPng ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
                     <span>{exportingPng ? '正在导出 PNG…' : '导出 PNG'}</span>
                   </DropdownMenu.Item>
+                  <DropdownMenu.Separator className="my-1 h-px bg-[var(--md-sys-color-outline-variant)] sm:hidden" />
+                  <DropdownMenu.Item
+                    onSelect={() => (is3D ? threeDController?.zoomBy(1.25) : canvasRef.current?.zoomBy(0.8))}
+                    className="sm:hidden px-3 py-2 rounded-xl outline-none cursor-pointer hover:bg-[var(--md-sys-color-surface-container-highest)] focus:bg-[var(--md-sys-color-surface-container-highest)] flex items-center gap-2"
+                  >
+                    <ZoomIn className="w-3.5 h-3.5" />
+                    <span>放大视图</span>
+                  </DropdownMenu.Item>
+                  <DropdownMenu.Item
+                    onSelect={() => (is3D ? threeDController?.zoomBy(0.8) : canvasRef.current?.zoomBy(1.25))}
+                    className="sm:hidden px-3 py-2 rounded-xl outline-none cursor-pointer hover:bg-[var(--md-sys-color-surface-container-highest)] focus:bg-[var(--md-sys-color-surface-container-highest)] flex items-center gap-2"
+                  >
+                    <ZoomOut className="w-3.5 h-3.5" />
+                    <span>缩小视图</span>
+                  </DropdownMenu.Item>
                   <DropdownMenu.Separator className="my-1 h-px bg-[var(--md-sys-color-outline-variant)]" />
                   <DropdownMenu.Item
                     data-testid="mb-clear"
@@ -1191,16 +1238,17 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
                       <span>自动吸附：{snapEnabled ? '开' : '关'}</span>
                     </DropdownMenu.Item>
                   )}
-                </DropdownMenu.Content>
+                </SafeDropdownContent>
               </DropdownMenu.Portal>
             </DropdownMenu.Root>
+            </div>
           </div>
         </div>
 
         {stepMode && (
           <div
             data-testid="mb-step-context"
-            className="flex items-center gap-2 px-3 py-1.5 rounded-2xl bg-[var(--md-sys-color-tertiary-container)]/55 border border-[var(--md-sys-color-tertiary)]/30 text-jj-11 min-w-0"
+            className="flex [@media(max-height:460px)]:hidden items-center gap-2 px-3 py-1.5 rounded-2xl bg-[var(--md-sys-color-tertiary-container)]/55 border border-[var(--md-sys-color-tertiary)]/30 text-jj-11 min-w-0"
           >
             <span className="px-2 py-0.5 rounded-full bg-[var(--md-sys-color-tertiary)] text-jj-amber-ink font-semibold shrink-0">
               Step {Math.max(1, activeStepIndex)}
@@ -1214,16 +1262,19 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
 
       {/* Workspace: left 代数区 + center board canvas */}
       <div
-        className={`flex-1 min-h-0 gap-3 p-3 md:p-4 ${is3D ? 'hidden' : 'flex'}`}
+        className={`flex-1 min-h-0 gap-2 p-2 md:gap-3 md:p-3 lg:p-4 ${is3D ? 'hidden' : 'flex'}`}
+        id={workspaceId + '-2d'}
+        role="tabpanel"
+        aria-labelledby={workspaceId + '-tab-2d'}
         data-testid="mb-workspace"
       >
         <aside
-          className={`jj-math-sidebar hidden lg:flex relative z-30 shrink-0 rounded-3xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] overflow-hidden min-h-0 shadow-sm ${sidebarCollapsed ? 'w-[58px]' : 'w-[356px] xl:w-[372px]'}`}
+          className={`jj-math-sidebar hidden lg:flex relative z-30 shrink-0 rounded-3xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] overflow-hidden min-h-0 shadow-sm ${!sidebar.mounted ? 'w-[64px]' : 'w-[356px] xl:w-[372px]'}`}
           data-testid="mb-sidebar"
           data-collapsed={sidebarCollapsed ? 'true' : 'false'}
         >
-          <SidebarRail tab={sidebarTab} onTab={handleSidebarRailTab} collapsed={sidebarCollapsed} objectCount={algebraObjectCount} sliderCount={sliders.length} />
-          {!sidebarCollapsed && <div className="flex-1 min-w-0 flex flex-col min-h-0" data-testid="mb-sidebar-content">
+          <SidebarRail panelId={panelId} tab={sidebarTab} onTab={handleSidebarRailTab} collapsed={sidebarCollapsed} objectCount={algebraObjectCount} sliderCount={sliders.length} />
+          {sidebar.mounted && <div {...sidebar.props} data-panel="left" className="flex-1 min-w-0 flex flex-col min-h-0" id={panelId} role="tabpanel" aria-labelledby={panelId + '-' + sidebarTab} data-testid="mb-sidebar-content">
             {sidebarTab === 'algebra' ? (
               <Inspector
                 spec={spec}
@@ -1269,7 +1320,7 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
         </aside>
         <div
           ref={boardShellRef}
-          className="relative flex-1 min-w-0 min-h-[260px] rounded-3xl border border-[var(--md-sys-color-outline-variant)] overflow-hidden bg-[var(--md-sys-color-surface-container-lowest)] shadow-sm"
+          className="relative flex-1 min-w-0 min-h-[180px] lg:min-h-[240px] touch-none overscroll-none rounded-3xl border border-[var(--md-sys-color-outline-variant)] overflow-hidden bg-[var(--md-sys-color-surface-container-lowest)] shadow-sm"
           data-testid="mb-canvas-shell"
           onPointerDownCapture={handleCanvasPointerDown}
           onPointerMoveCapture={handleCanvasPointerMove}
@@ -1309,9 +1360,12 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
 
           {/* Tool hint overlay (never blocks the board) */}
           <div className="absolute top-2 left-2 right-2 z-10 flex items-start justify-between gap-2 pointer-events-none">
-            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-jj-11 bg-[var(--md-sys-color-surface-container-low)]/92 border border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-on-surface-variant)] shadow-sm max-w-full">
+            <div className="inline-flex min-w-0 items-center gap-1.5 px-2.5 py-1 rounded-full text-jj-11 bg-[var(--md-sys-color-surface-container-low)]/92 border border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-on-surface-variant)] shadow-sm max-w-full">
               <DraftingCompass className="w-3 h-3 shrink-0 text-[var(--md-sys-color-primary)]" />
-              <span className="truncate" data-testid="mb-tool-hint">{toolHint}</span>
+              <span className="truncate" data-testid="mb-tool-hint" title={toolHint}>
+                <span className="sm:hidden">拖点改值 · 双指缩放平移</span>
+                <span className="hidden sm:inline">{toolHint}</span>
+              </span>
             </div>
             {(warnings.length > 0 || tool !== 'select') && (
               <div className="flex items-center justify-end gap-1.5 shrink-0">
@@ -1352,7 +1406,7 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
                 type="button"
                 data-testid="mb-finish-polygon"
                 onClick={finishPendingPolygon}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90"
+                className="jj-btn-sm inline-flex items-center gap-1.5 px-3.5 rounded-full text-xs font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90"
               >
                 <Check className="w-3.5 h-3.5" />
                 完成多边形（{pendingRefs.length} 个顶点）
@@ -1360,7 +1414,7 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
               <button
                 type="button"
                 onClick={cancelPending}
-                className="p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]"
+                className="jj-btn-sm jj-btn-icon p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]"
                 title="取消本次多边形"
               >
                 <X className="w-3.5 h-3.5" />
@@ -1397,6 +1451,9 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
           <div
             ref={threeDShellRef}
             className={`relative flex-1 min-h-0 overflow-hidden ${is3D ? 'flex flex-col' : 'hidden'}`}
+            id={workspaceId + '-3d'}
+            role="tabpanel"
+            aria-labelledby={workspaceId + '-tab-3d'}
             data-testid="mb-3d-workspace"
           >
             {threeDView}
@@ -1405,74 +1462,61 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
         </MathBoard3DBridgeContext.Provider>
       )}
 
-      {/* Mobile/tablet 代数区 bottom sheet */}
-      {sheetOpen && (
-        <div
-          className="no-print lg:hidden fixed inset-0 z-50 bg-[var(--md-sys-color-scrim)]/50 flex items-end"
-          data-testid="mb-panel-overlay"
-          onClick={() => setSheetOpen(false)}
-          role="presentation"
-        >
-          <div
-            className="w-full h-[86dvh] max-h-[86dvh] rounded-t-3xl bg-[var(--md-sys-color-surface-container-low)] border-t border-[var(--md-sys-color-outline-variant)] shadow-2xl flex flex-col overflow-hidden"
-            data-testid="mb-algebra-sheet"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="pt-2 pb-1 shrink-0 flex justify-center">
-              <span className="w-10 h-1 rounded-full bg-[var(--md-sys-color-outline-variant)]" />
-            </div>
-            <div className="flex flex-1 min-h-0">
-              <SidebarRail tab={sidebarTab} onTab={handleSidebarRailTab} objectCount={algebraObjectCount} sliderCount={sliders.length} />
-              <div className="flex-1 min-w-0 flex flex-col min-h-0">
-                {sidebarTab === 'algebra' ? (
-                  <Inspector
-                    spec={spec}
-                    selectedId={selectedId}
-                    warnings={warnings}
-                    issues={issues}
-                    onSelect={setSelectedId}
-                    onReplace={replaceObject}
-                    onDelete={deleteObject}
-                    onAddEquation={handleAddEquation}
-                    onEditExpression={handleEditExpression}
-                    expressionEditRequest={expressionEditRequest}
-                    onEditExpressionDone={() => setExpressionEditRequest(null)}
-                    onBeginEditExpression={beginEditExpression}
-                    onOpenConstruct={() => { setSheetOpen(false); openConstruct('midpoint'); }}
-                    onOpenContextMenu={handleAlgebraContextMenu}
-                    onClose={() => setSheetOpen(false)}
-                    hideSliders
-                  />
-                ) : sidebarTab === 'tools' ? (
-                  <ToolsPanel
-                    tool={tool}
-                    canClear={!isEmpty}
-                    onPickTool={onPickToolFromSidebar}
-                    onOpenConstruct={onOpenConstructFromSidebar}
-                    onAddFunction={addFunction}
-                    onAddSlider={addSlider}
-                    onClear={clearBoard}
-                    onClose={() => setSheetOpen(false)}
-                  />
-                ) : (
-                  <SlidersPanel
-                    sliders={sliders}
-                    selectedId={selectedId}
-                    onSelect={setSelectedId}
-                    onReplace={replaceObject}
-                    onAddSlider={addSlider}
-                    onEdit={(id) => {
-                      setSelectedId(id);
-                      showSidebarTab('algebra');
-                    }}
-                    onClose={() => setSheetOpen(false)}
-                  />
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Mobile/tablet 代数区 bottom sheet (unified with 3D via MathBoardBottomSheet) */}
+      <MathBoardBottomSheet
+        open={sheetOpen}
+        dimension="2d"
+        tab={sidebarTab}
+        onTab={handleSidebarRailTab}
+        objectCount={algebraObjectCount}
+        sliderCount={sliders.length}
+        onClose={() => setSheetOpen(false)}
+      >
+        {sidebarTab === 'algebra' ? (
+          <Inspector
+            spec={spec}
+            selectedId={selectedId}
+            warnings={warnings}
+            issues={issues}
+            onSelect={setSelectedId}
+            onReplace={replaceObject}
+            onDelete={deleteObject}
+            onAddEquation={handleAddEquation}
+            onEditExpression={handleEditExpression}
+            expressionEditRequest={expressionEditRequest}
+            onEditExpressionDone={() => setExpressionEditRequest(null)}
+            onBeginEditExpression={beginEditExpression}
+            onOpenConstruct={() => { setSheetOpen(false); openConstruct('midpoint'); }}
+            onOpenContextMenu={handleAlgebraContextMenu}
+            onClose={() => setSheetOpen(false)}
+            hideSliders
+          />
+        ) : sidebarTab === 'tools' ? (
+          <ToolsPanel
+            tool={tool}
+            canClear={!isEmpty}
+            onPickTool={onPickToolFromSidebar}
+            onOpenConstruct={onOpenConstructFromSidebar}
+            onAddFunction={addFunction}
+            onAddSlider={addSlider}
+            onClear={clearBoard}
+            onClose={() => setSheetOpen(false)}
+          />
+        ) : (
+          <SlidersPanel
+            sliders={sliders}
+            selectedId={selectedId}
+            onSelect={setSelectedId}
+            onReplace={replaceObject}
+            onAddSlider={addSlider}
+            onEdit={(id) => {
+              setSelectedId(id);
+              showSidebarTab('algebra');
+            }}
+            onClose={() => setSheetOpen(false)}
+          />
+        )}
+      </MathBoardBottomSheet>
 
       {constructOpen && (
         <ConstructDialog

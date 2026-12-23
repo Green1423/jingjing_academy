@@ -24,6 +24,11 @@ import {
 } from '@/utils/mathboard3d/render';
 import { buildMathBoard3DSvgString, renderMathBoard3DPng } from '@/utils/mathboard3d/export';
 import { mathBoard3DPinchZoom } from '@/utils/mathboard3d/pinchZoom';
+import {
+  applyWheelOrbit,
+  createWheelGestureLatch,
+  normalizeWheelDeltas,
+} from '@/utils/canvasWheelGesture';
 import { useMathBoard3DTheme } from './useMathBoard3DTheme';
 
 export interface MathBoard3DCanvasHandle {
@@ -147,11 +152,6 @@ function PrimitiveNode({ primitive }: { primitive: MathBoard3DPrimitive }): Reac
   }
 }
 
-function viewsEqual(a: MathBoard3DView, b: MathBoard3DView): boolean {
-  return a.yaw === b.yaw && a.pitch === b.pitch && a.zoom === b.zoom
-    && a.showAxes === b.showAxes && a.showGrid === b.showGrid && a.showLabels === b.showLabels;
-}
-
 interface GestureState {
   pointerId: number;
   x: number;
@@ -170,6 +170,7 @@ interface PinchState {
 
 interface LabelGestureState {
   pointerId: number;
+  pointerType: string;
   id: string;
   x: number;
   y: number;
@@ -219,19 +220,16 @@ export const MathBoard3DCanvas = forwardRef<MathBoard3DCanvasHandle, MathBoard3D
     const labelGestureRef = useRef<LabelGestureState | null>(null);
     const rafRef = useRef<number | null>(null);
     const wheelTimerRef = useRef<number | null>(null);
-    const pendingZoomRef = useRef<number | null>(null);
+    const pendingWheelViewRef = useRef<Partial<Pick<MathBoard3DView, 'yaw' | 'pitch' | 'zoom'>> | null>(null);
+    const wheelLatchRef = useRef(createWheelGestureLatch());
     const dragRafRef = useRef<number | null>(null);
     const pendingDragViewRef = useRef<MathBoard3DView | null>(null);
+    const windowDragCleanupRef = useRef<(() => void) | null>(null);
     const sizeRef = useRef(size);
     sizeRef.current = size;
     const themeRef = useRef(theme);
     themeRef.current = theme;
     const view = override ?? scene.view;
-
-    // Adopt the controlled scene when the parent updates it.
-    useEffect(() => {
-      sceneRef.current = scene;
-    }, [scene]);
 
     const applyOverride = useCallback((next: MathBoard3DView | null) => {
       overrideRef.current = next;
@@ -266,78 +264,102 @@ export const MathBoard3DCanvas = forwardRef<MathBoard3DCanvasHandle, MathBoard3D
       return () => window.removeEventListener('resize', update);
     }, []);
 
-    // Non-passive wheel zoom on the SVG element. Paint the transient override
-    // per animation frame, but persist/undo only after the wheel becomes quiet.
-    // A fast pinch/wheel burst must not create dozens of full-document saves
-    // and useless undo entries.
+    // Non-passive wheel handler supporting Windows Precision Touchpad pinch
+    // (ctrlKey + pixel delta -> zoom), discrete mouse wheel (zoom), and smooth
+    // two-finger trackpad swipes / Shift+wheel (orbit yaw/pitch). Paint the
+    // transient override per animation frame, and persist/undo only after the
+    // gesture settles so bursts never create dozens of saves or undo entries.
+    const clearWheelPending = useCallback(() => {
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+      if (wheelTimerRef.current !== null) {
+        window.clearTimeout(wheelTimerRef.current);
+        wheelTimerRef.current = null;
+      }
+      pendingWheelViewRef.current = null;
+      wheelLatchRef.current.reset();
+    }, []);
+
+    // A pointer press ends a wheel burst even if its final frame has not painted.
+    const finishWheel = useCallback(() => {
+      const pending = pendingWheelViewRef.current;
+      pendingWheelViewRef.current = null;
+      if (!gestureRef.current && !pinchRef.current && pending) {
+        const viewNow = overrideRef.current ?? sceneRef.current.view;
+        const committed: MathBoard3DView = { ...viewNow, ...pending };
+        commitScene({ ...sceneRef.current, view: committed });
+      }
+      clearWheelPending();
+      if (!gestureRef.current && !pinchRef.current) applyOverride(null);
+    }, [applyOverride, clearWheelPending, commitScene]);
+
     useEffect(() => {
       const el = svgRef.current;
       if (!el || !interactive) return undefined;
       const onWheel = (event: WheelEvent) => {
         if (gestureRef.current || pinchRef.current) return;
+        const action = wheelLatchRef.current.classify(event);
+        if (action === 'ignore') return;
         event.preventDefault();
-        const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1;
-        const delta = Math.max(-240, Math.min(240, (event.deltaY || 0) * unit));
-        if (!delta) return;
-        const base = overrideRef.current ?? sceneRef.current.view;
-        const factor = Math.exp(-delta * 0.0014);
-        const nextView: MathBoard3DView = {
-          ...base,
-          zoom: Math.max(MATHBOARD3D_MIN_ZOOM, Math.min(MATHBOARD3D_MAX_ZOOM, base.zoom * factor)),
-        };
-        pendingZoomRef.current = nextView.zoom;
+        const { dx, dy, isPinch } = normalizeWheelDeltas(event);
+        const current = overrideRef.current ?? sceneRef.current.view;
+        const prevPending = pendingWheelViewRef.current ?? {};
+        const base: MathBoard3DView = { ...current, ...prevPending };
+        if (action === 'zoom') {
+          if (!dy) return;
+          const sensitivity = isPinch ? 0.0045 : 0.0014;
+          const factor = Math.exp(-dy * sensitivity);
+          const zoom = Math.max(MATHBOARD3D_MIN_ZOOM, Math.min(MATHBOARD3D_MAX_ZOOM, base.zoom * factor));
+          pendingWheelViewRef.current = { ...prevPending, zoom };
+        } else {
+          if (!dx && !dy) return;
+          const orbited = applyWheelOrbit(base, dx, dy, MATHBOARD3D_PITCH_LIMIT);
+          pendingWheelViewRef.current = { ...prevPending, yaw: orbited.yaw, pitch: orbited.pitch };
+        }
         if (rafRef.current === null) {
           rafRef.current = requestAnimationFrame(() => {
             rafRef.current = null;
-            const zoom = pendingZoomRef.current;
-            if (zoom === null) return;
-            const current = overrideRef.current ?? sceneRef.current.view;
-            applyOverride({ ...current, zoom });
+            const pending = pendingWheelViewRef.current;
+            if (!pending) return;
+            applyOverride({ ...currentView(), ...pending });
           });
         }
         if (wheelTimerRef.current !== null) window.clearTimeout(wheelTimerRef.current);
         wheelTimerRef.current = window.setTimeout(() => {
-          wheelTimerRef.current = null;
-          const zoom = pendingZoomRef.current;
-          pendingZoomRef.current = null;
-          if (!gestureRef.current && !pinchRef.current && zoom !== null) {
-            const current = overrideRef.current ?? sceneRef.current.view;
-            const committed: MathBoard3DView = { ...current, zoom };
-            commitScene({ ...sceneRef.current, view: committed });
-          }
-          if (!gestureRef.current && !pinchRef.current) applyOverride(null);
+          finishWheel();
         }, 260);
       };
       el.addEventListener('wheel', onWheel, { passive: false });
       return () => {
         el.removeEventListener('wheel', onWheel);
-        if (rafRef.current !== null) {
-          cancelAnimationFrame(rafRef.current);
-          rafRef.current = null;
-        }
-        if (wheelTimerRef.current !== null) {
-          window.clearTimeout(wheelTimerRef.current);
-          wheelTimerRef.current = null;
-        }
-        pendingZoomRef.current = null;
+        clearWheelPending();
       };
-    }, [interactive, applyOverride, commitScene]);
+    }, [interactive, applyOverride, currentView, finishWheel, clearWheelPending]);
 
-    // Adopt external view changes (e.g. the toolbar reset) when no gesture is active.
-    useEffect(() => {
-      const ov = overrideRef.current;
-      if (!ov) return;
+    // A reset or a different controlled scene supersedes a pending wheel burst.
+    // The hidden 3D board keeps the same scene when only the dimension changes.
+    useLayoutEffect(() => {
+      sceneRef.current = scene;
       if (gestureRef.current || pinchRef.current) return;
-      if (viewsEqual(ov, scene.view)) applyOverride(null);
-    }, [scene, applyOverride]);
+      if (pendingWheelViewRef.current) clearWheelPending();
+      if (overrideRef.current) applyOverride(null);
+    }, [scene, applyOverride, clearWheelPending]);
 
-    const finishGesture = useCallback((event: ReactPointerEvent<SVGSVGElement>, canceled: boolean) => {
+    const stopWindowDragListeners = useCallback(() => {
+      windowDragCleanupRef.current?.();
+      windowDragCleanupRef.current = null;
+    }, []);
+
+    const finishGesture = useCallback((event: { pointerId: number; currentTarget?: EventTarget | null }, canceled: boolean) => {
       const gesture = gestureRef.current;
       if (!gesture || gesture.pointerId !== event.pointerId) return;
       gestureRef.current = null;
       pointersRef.current.delete(event.pointerId);
+      stopWindowDragListeners();
       try {
-        event.currentTarget.releasePointerCapture?.(event.pointerId);
+        svgRef.current?.releasePointerCapture?.(event.pointerId);
       } catch {
         // capture may already be released
       }
@@ -361,113 +383,36 @@ export const MathBoard3DCanvas = forwardRef<MathBoard3DCanvasHandle, MathBoard3D
         const id = holder?.getAttribute('data-mb3d-object') ?? null;
         onSelectRef.current?.(id);
       }
-    }, [applyOverride, commitScene]);
+    }, [applyOverride, commitScene, stopWindowDragListeners]);
 
-    const handlePointerDown = useCallback((event: ReactPointerEvent<SVGSVGElement>) => {
-      if (!interactive || event.button !== 0 || pinchRef.current || labelGestureRef.current) return;
-      // A second contact upgrades the active one-finger orbit into pinch.
-      // Do this BEFORE label hit-testing or the old `gestureRef.current`
-      // guard: both used to make the pinch branch unreachable and also left
-      // the second finger able to start a competing drag when a one-finger
-      // gesture was already active.
-      const existingPointer = pointersRef.current.entries().next().value;
-      if (existingPointer) {
-        const [firstId, firstPoint] = existingPointer;
-        if (firstId === event.pointerId) return;
-        if (gestureRef.current) {
-          try { event.currentTarget.setPointerCapture?.(event.pointerId); } catch { /* enhancement */ }
-          pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
-          const distance = Math.hypot(event.clientX - firstPoint.x, event.clientY - firstPoint.y);
-          if (dragRafRef.current !== null) {
-            cancelAnimationFrame(dragRafRef.current);
-            dragRafRef.current = null;
-          }
-          pendingDragViewRef.current = null;
-          gestureRef.current = null;
-          pinchRef.current = {
-            pointers: [firstId, event.pointerId],
-            startDistance: Math.max(distance, 1),
-            startView: currentView(),
-            moved: false,
-          };
-          setDragging(true);
-          event.preventDefault();
-          return;
-        }
-        // No owning gesture exists (for example a lost pointerup from an
-        // OS-level interruption). Never let stale bookkeeping block new input.
-        pointersRef.current.clear();
-      }
-      if (gestureRef.current) return;
-      const labelHolder = typeof (event.target as Element).closest === 'function'
-        ? (event.target as Element).closest('[data-mb3d-label]')
-        : null;
-      const labelId = labelHolder?.getAttribute('data-mb3d-label');
-      const labelObject = labelId ? sceneRef.current.objects.find((o) => o.id === labelId) : null;
-      if (labelObject) {
-        try { event.currentTarget.setPointerCapture?.(event.pointerId); } catch { /* enhancement */ }
-        const startOffset: [number, number] = labelObject.labelOffset
-          ? [labelObject.labelOffset[0], labelObject.labelOffset[1]]
-          : [0, 0];
-        labelGestureRef.current = {
-          pointerId: event.pointerId, id: labelObject.id, x: event.clientX, y: event.clientY,
-          startOffset, current: startOffset, moved: false,
-        };
-        onSelectRef.current?.(labelObject.id);
-        event.preventDefault();
-        return;
-      }
-      try {
-        event.currentTarget.setPointerCapture?.(event.pointerId);
-      } catch {
-        // pointer capture is an enhancement; dragging still works inside the svg
-      }
-      pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
-      gestureRef.current = {
-        pointerId: event.pointerId,
-        x: event.clientX,
-        y: event.clientY,
-        startView: currentView(),
-        moved: false,
-        downTarget: event.target,
-      };
-      setDragging(true);
-    }, [interactive, currentView]);
-
-    const handlePointerMove = useCallback((event: ReactPointerEvent<SVGSVGElement>) => {
+    const applyPointerMoveSample = useCallback((
+      pointerId: number,
+      clientX: number,
+      clientY: number,
+      pointerType: string,
+      buttons: number,
+    ): boolean => {
+      // Hover / unrelated pointers must never become the first pinch contact.
+      if (!pointersRef.current.has(pointerId)) return false;
+      pointersRef.current.set(pointerId, { x: clientX, y: clientY });
       const labelGesture = labelGestureRef.current;
       if (labelGesture) {
-        if (labelGesture.pointerId !== event.pointerId) return;
-        const x = Math.round(Math.max(-400, Math.min(400, labelGesture.startOffset[0] + event.clientX - labelGesture.x)) * 10) / 10;
-        const y = Math.round(Math.max(-400, Math.min(400, labelGesture.startOffset[1] + event.clientY - labelGesture.y)) * 10) / 10;
+        if (labelGesture.pointerId !== pointerId) return false;
+        const x = Math.round(Math.max(-400, Math.min(400, labelGesture.startOffset[0] + clientX - labelGesture.x)) * 10) / 10;
+        const y = Math.round(Math.max(-400, Math.min(400, labelGesture.startOffset[1] + clientY - labelGesture.y)) * 10) / 10;
         labelGesture.current = [x, y];
         labelGesture.moved = labelGesture.moved || x !== labelGesture.startOffset[0] || y !== labelGesture.startOffset[1];
         setLabelPreview({ id: labelGesture.id, offset: [x, y] });
-        event.preventDefault();
-        return;
+        return true;
       }
-      // Use the newest coalesced pointer sample for the lowest-latency orbit position.
-      let clientX = event.clientX;
-      let clientY = event.clientY;
-      try {
-        const native = event.nativeEvent as PointerEvent;
-        const coalesced = typeof native.getCoalescedEvents === 'function' ? native.getCoalescedEvents() : [];
-        if (coalesced.length > 0) {
-          clientX = coalesced[coalesced.length - 1].clientX;
-          clientY = coalesced[coalesced.length - 1].clientY;
-        }
-      } catch {
-        // fall back to the dispatched event coordinates
-      }
-      pointersRef.current.set(event.pointerId, { x: clientX, y: clientY });
       const pinch = pinchRef.current;
       if (pinch) {
-        if (!pinch.pointers.includes(event.pointerId)) return;
+        if (!pinch.pointers.includes(pointerId)) return false;
         const first = pointersRef.current.get(pinch.pointers[0]);
         const second = pointersRef.current.get(pinch.pointers[1]);
-        if (!first || !second) return;
+        if (!first || !second) return false;
         const distance = Math.hypot(first.x - second.x, first.y - second.y);
-        if (!pinch.moved && Math.abs(distance - pinch.startDistance) < 6) return;
+        if (!pinch.moved && Math.abs(distance - pinch.startDistance) < 6) return true;
         pinch.moved = true;
         const next: MathBoard3DView = {
           ...pinch.startView,
@@ -487,14 +432,18 @@ export const MathBoard3DCanvas = forwardRef<MathBoard3DCanvasHandle, MathBoard3D
             if (pending && (gestureRef.current || pinchRef.current)) applyOverride(pending);
           });
         }
-        event.preventDefault();
-        return;
+        return true;
       }
       const gesture = gestureRef.current;
-      if (!gesture || gesture.pointerId !== event.pointerId) return;
+      if (!gesture || gesture.pointerId !== pointerId) return false;
+      // Settle orphaned mouse drags if pointerup occurred outside the WebView.
+      if (pointerType === 'mouse' && buttons === 0) {
+        finishGesture({ pointerId }, false);
+        return false;
+      }
       const dx = clientX - gesture.x;
       const dy = clientY - gesture.y;
-      if (!gesture.moved && Math.hypot(dx, dy) < 4) return;
+      if (!gesture.moved && Math.hypot(dx, dy) < 4) return true;
       gesture.moved = true;
       const next: MathBoard3DView = {
         ...gesture.startView,
@@ -511,13 +460,16 @@ export const MathBoard3DCanvas = forwardRef<MathBoard3DCanvasHandle, MathBoard3D
           if (pending && (gestureRef.current || pinchRef.current)) applyOverride(pending);
         });
       }
-    }, [applyOverride]);
+      return true;
+    }, [applyOverride, finishGesture]);
 
-    const finishLabelGesture = useCallback((event: ReactPointerEvent<SVGSVGElement>, canceled: boolean) => {
+    const finishLabelGesture = useCallback((event: { pointerId: number }, canceled: boolean) => {
       const gesture = labelGestureRef.current;
       if (!gesture || gesture.pointerId !== event.pointerId) return;
       labelGestureRef.current = null;
-      try { event.currentTarget.releasePointerCapture?.(event.pointerId); } catch { /* already released */ }
+      pointersRef.current.delete(event.pointerId);
+      stopWindowDragListeners();
+      try { svgRef.current?.releasePointerCapture?.(event.pointerId); } catch { /* already released */ }
       setLabelPreview(null);
       if (gesture.moved && !canceled) {
         const [dx, dy] = gesture.current;
@@ -530,15 +482,16 @@ export const MathBoard3DCanvas = forwardRef<MathBoard3DCanvasHandle, MathBoard3D
           }),
         });
       }
-    }, [commitScene]);
+    }, [commitScene, stopWindowDragListeners]);
 
     const finishPinch = useCallback((event: ReactPointerEvent<SVGSVGElement>, canceled: boolean) => {
       const pinch = pinchRef.current;
       if (!pinch || !pinch.pointers.includes(event.pointerId)) return;
       pinchRef.current = null;
+      stopWindowDragListeners();
       for (const id of pinch.pointers) {
         pointersRef.current.delete(id);
-        try { event.currentTarget.releasePointerCapture?.(id); } catch { /* already released */ }
+        try { svgRef.current?.releasePointerCapture?.(id); } catch { /* already released */ }
       }
       setDragging(false);
       if (dragRafRef.current !== null) {
@@ -552,7 +505,149 @@ export const MathBoard3DCanvas = forwardRef<MathBoard3DCanvasHandle, MathBoard3D
         commitScene({ ...sceneRef.current, view: finalView });
       }
       applyOverride(null);
-    }, [applyOverride, commitScene]);
+    }, [applyOverride, commitScene, stopWindowDragListeners]);
+
+    const startWindowDragListeners = useCallback(() => {
+      if (windowDragCleanupRef.current) return;
+      const onMove = (event: PointerEvent) => {
+        if (event.target === svgRef.current || (event.target instanceof Node && svgRef.current?.contains(event.target))) {
+          return;
+        }
+        let clientX = event.clientX;
+        let clientY = event.clientY;
+        try {
+          const coalesced = typeof event.getCoalescedEvents === 'function' ? event.getCoalescedEvents() : [];
+          if (coalesced.length > 0) {
+            clientX = coalesced[coalesced.length - 1].clientX;
+            clientY = coalesced[coalesced.length - 1].clientY;
+          }
+        } catch { /* fall back */ }
+        if (applyPointerMoveSample(event.pointerId, clientX, clientY, event.pointerType, event.buttons)) {
+          event.preventDefault();
+        }
+      };
+      const settle = (event: PointerEvent, canceled: boolean) => {
+        if (labelGestureRef.current?.pointerId === event.pointerId) {
+          finishLabelGesture(event, canceled);
+        } else if (pinchRef.current?.pointers.includes(event.pointerId)) {
+          finishPinch(event as unknown as ReactPointerEvent<SVGSVGElement>, canceled);
+        } else if (gestureRef.current?.pointerId === event.pointerId) {
+          finishGesture(event, canceled);
+        }
+      };
+      const onUp = (event: PointerEvent) => settle(event, false);
+      const onCancel = (event: PointerEvent) => settle(event, true);
+      window.addEventListener('pointermove', onMove, { passive: false });
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onCancel);
+      windowDragCleanupRef.current = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onCancel);
+      };
+    }, [applyPointerMoveSample, finishGesture, finishLabelGesture, finishPinch]);
+
+    const handlePointerDown = useCallback((event: ReactPointerEvent<SVGSVGElement>) => {
+      const buttonAllowed = event.button === 0 || (event.pointerType !== 'mouse' && event.button === -1);
+      if (!interactive || !buttonAllowed || pinchRef.current) return;
+      const labelDrag = labelGestureRef.current;
+      if (labelDrag && (labelDrag.pointerType !== 'touch' || event.pointerType !== 'touch')) return;
+      if (pendingWheelViewRef.current) finishWheel();
+      // A second contact upgrades an orbit or a touch label drag into a pinch.
+      const existingPointer = pointersRef.current.entries().next().value;
+      if (existingPointer) {
+        const [firstId, firstPoint] = existingPointer;
+        if (firstId === event.pointerId) return;
+        if (gestureRef.current || labelDrag) {
+          if (labelDrag) {
+            // Keep the first pointer captured, but discard the uncommitted offset.
+            labelGestureRef.current = null;
+            setLabelPreview(null);
+          }
+          try { event.currentTarget.setPointerCapture?.(event.pointerId); } catch { /* enhancement */ }
+          pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+          const distance = Math.hypot(event.clientX - firstPoint.x, event.clientY - firstPoint.y);
+          if (dragRafRef.current !== null) {
+            cancelAnimationFrame(dragRafRef.current);
+            dragRafRef.current = null;
+          }
+          pendingDragViewRef.current = null;
+          gestureRef.current = null;
+          pinchRef.current = {
+            pointers: [firstId, event.pointerId],
+            startDistance: Math.max(distance, 1),
+            startView: currentView(),
+            moved: false,
+          };
+          setDragging(true);
+          startWindowDragListeners();
+          event.preventDefault();
+          return;
+        }
+        // No owning gesture exists (for example a lost pointerup from an
+        // OS-level interruption). Never let stale bookkeeping block new input.
+        pointersRef.current.clear();
+      }
+      if (gestureRef.current || labelDrag) return;
+      const labelHolder = typeof (event.target as Element).closest === 'function'
+        ? (event.target as Element).closest('[data-mb3d-label]')
+        : null;
+      const labelId = labelHolder?.getAttribute('data-mb3d-label');
+      const labelObject = labelId ? sceneRef.current.objects.find((o) => o.id === labelId) : null;
+      if (labelObject) {
+        try { event.currentTarget.setPointerCapture?.(event.pointerId); } catch { /* enhancement */ }
+        const startOffset: [number, number] = labelObject.labelOffset
+          ? [labelObject.labelOffset[0], labelObject.labelOffset[1]]
+          : [0, 0];
+        pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+        labelGestureRef.current = {
+          pointerId: event.pointerId, pointerType: event.pointerType,
+          id: labelObject.id, x: event.clientX, y: event.clientY,
+          startOffset, current: startOffset, moved: false,
+        };
+        startWindowDragListeners();
+        onSelectRef.current?.(labelObject.id);
+        event.preventDefault();
+        return;
+      }
+      try {
+        event.currentTarget.setPointerCapture?.(event.pointerId);
+      } catch {
+        // pointer capture is an enhancement; window fallback listeners keep drag alive
+      }
+      pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      gestureRef.current = {
+        pointerId: event.pointerId,
+        x: event.clientX,
+        y: event.clientY,
+        startView: currentView(),
+        moved: false,
+        downTarget: event.target,
+      };
+      setDragging(true);
+      startWindowDragListeners();
+      // Prevent native SVG/text drag on Windows WebView2 from interrupting orbit capture.
+      event.preventDefault();
+    }, [interactive, currentView, finishWheel, startWindowDragListeners]);
+
+    const handlePointerMove = useCallback((event: ReactPointerEvent<SVGSVGElement>) => {
+      // Use the newest coalesced pointer sample for the lowest-latency orbit position.
+      let clientX = event.clientX;
+      let clientY = event.clientY;
+      try {
+        const native = event.nativeEvent as PointerEvent;
+        const coalesced = typeof native.getCoalescedEvents === 'function' ? native.getCoalescedEvents() : [];
+        if (coalesced.length > 0) {
+          clientX = coalesced[coalesced.length - 1].clientX;
+          clientY = coalesced[coalesced.length - 1].clientY;
+        }
+      } catch {
+        // fall back to the dispatched event coordinates
+      }
+      if (applyPointerMoveSample(event.pointerId, clientX, clientY, event.pointerType, event.buttons)) {
+        event.preventDefault();
+      }
+    }, [applyPointerMoveSample]);
 
     const handlePointerUp = useCallback((event: ReactPointerEvent<SVGSVGElement>) => {
       if (labelGestureRef.current) finishLabelGesture(event, false);
@@ -649,8 +744,9 @@ export const MathBoard3DCanvas = forwardRef<MathBoard3DCanvasHandle, MathBoard3D
       [renderScene, size.width, size.height, theme, selectedId, showSelection, draft, resolvedGeometry],
     );
 
-    // Release any pending drag frame if the canvas unmounts mid-gesture.
+    // Release any pending drag frame or window listeners if the canvas unmounts mid-gesture.
     useEffect(() => () => {
+      stopWindowDragListeners();
       if (dragRafRef.current !== null) {
         cancelAnimationFrame(dragRafRef.current);
         dragRafRef.current = null;
@@ -658,15 +754,15 @@ export const MathBoard3DCanvas = forwardRef<MathBoard3DCanvasHandle, MathBoard3D
       pendingDragViewRef.current = null;
       pinchRef.current = null;
       pointersRef.current.clear();
-    }, []);
+    }, [stopWindowDragListeners]);
 
-    const interactiveClass = interactive ? 'cursor-grab touch-none' : '';
+    const interactiveClass = interactive ? 'cursor-grab touch-none overscroll-none' : '';
     const draggingClass = dragging ? 'cursor-grabbing' : '';
 
     return (
       <div
         ref={wrapRef}
-        className={`relative h-full w-full min-h-[160px] overflow-hidden select-none bg-[var(--md-sys-color-surface-container-lowest)] ${className}`}
+        className={`relative h-full w-full min-h-[160px] overflow-hidden select-none bg-[var(--md-sys-color-surface-container-lowest)] ${interactive ? 'touch-none overscroll-none' : ''} ${className}`}
         data-testid="mb3d-canvas"
         data-mathboard3d-canvas=""
       >
@@ -687,7 +783,7 @@ export const MathBoard3DCanvas = forwardRef<MathBoard3DCanvasHandle, MathBoard3D
           onPointerUp={interactive ? handlePointerUp : undefined}
           onPointerCancel={interactive ? handlePointerCancel : undefined}
           onLostPointerCapture={interactive ? handleLostPointerCapture : undefined}
-          onContextMenu={(e) => e.preventDefault()}
+          onContextMenu={interactive ? (e) => e.preventDefault() : undefined}
         >
           <rect x={0} y={0} width={size.width} height={size.height} fill={theme.background} data-mb3d-background="1" />
           {render.primitives.map((primitive, index) => (

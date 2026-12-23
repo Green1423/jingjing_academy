@@ -6,16 +6,16 @@ const read = (relative: string) => fs.readFileSync(new URL(`../${relative}`, imp
 
 test('queued shadow prefetch is shown as a non-clickable loading node after the last Step', () => {
   const prefetch = read('src-tauri/crates/kernel-runtime/src/prefetch.rs');
-  assert.match(prefetch, /self\.emit_prefetch_update\(meta\.update\("queued"\)\)\.await;/);
-  assert.match(read('src/types/prefetch.ts'), /export type PrefetchRecordState = 'queued' \| 'ready' \| 'discarded' \| 'consumed';/);
+  assert.match(prefetch, /let queued = meta\.update\("queued"\);\s+self\.emit_prefetch_update\(queued\.clone\(\)\)\.await;/);
+  assert.match(read('src/types/prefetch.ts'), /export type PrefetchRecordState = 'queued' \| 'ready' \| 'discarded' \| 'consumed' \| 'failed';/);
   assert.match(read('src/store/types.ts'), /pendingStepPrefetch: PrefetchUpdate \| null;/);
   assert.match(read('src/store/initialState.ts'), /pendingStepPrefetch: null,/);
 
   const actions = read('src/store/actions/stepActions.ts');
   assert.match(actions, /if \(update\.state === 'queued'\) \{[\s\S]{0,900}?return \{ stepCandidate: null, pendingStepPrefetch: update \};/);
-  assert.match(actions, /pendingStepPrefetch: pending\?\.jobId === update\.jobId \? null : pending,/);
+  assert.match(actions, /stepCandidate: \{ \.\.\.update, receivedAt: Date\.now\(\) \},\s+pendingStepPrefetch: null,/);
   const sessions = read('src/store/actions/sessionActions.ts');
-  assert.equal((sessions.match(/pendingStepPrefetch: null,/g) ?? []).length, 3);
+  assert.equal((sessions.match(/pendingStepPrefetch: null,/g) ?? []).length, 4);
   assert.match(read('src/components/StepAutoController.tsx'), /stepCandidate: null, pendingStepPrefetch: null/);
 
   const bar = read('src/components/StepControlBar.tsx');

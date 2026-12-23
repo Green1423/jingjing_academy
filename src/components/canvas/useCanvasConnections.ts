@@ -6,7 +6,7 @@ import { buildCanvasEdges } from './canvasFlow';
 import { useFreshIds } from '@/utils/motion';
 
 interface UseCanvasConnectionsParams {
-  doc: CanvasDocument;
+  doc: Pick<CanvasDocument, 'cards' | 'edges' | 'paperTheme'>;
   mutateDocument: AcademyStore['mutateDocument'];
   showToast: AcademyStore['showToast'];
 }
@@ -21,13 +21,14 @@ export function useCanvasConnections({
   showToast,
 }: UseCanvasConnectionsParams) {
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
-  const freshEdgeIds = useFreshIds(doc.edges.map((edge) => edge.id));
+  const edgeIds = useMemo(() => doc.edges.map(edge => edge.id), [doc.edges]);
+  const freshEdgeIds = useFreshIds(edgeIds);
 
   const handleConnect = useCallback(
     (conn: Connection) => {
       if (!conn.source || !conn.target || conn.source === conn.target) return;
       const edgeId = `edge-${Date.now().toString(36)}`;
-      mutateDocument((d) => ({
+      const accepted = mutateDocument((d) => ({
         ...d,
         edges: [
           ...d.edges,
@@ -41,6 +42,7 @@ export function useCanvasConnections({
           },
         ],
       }));
+      if (!accepted) return;
       setSelectedEdgeId(edgeId);
       showToast('已建立卡片连线，点击连线可修改标签');
     },

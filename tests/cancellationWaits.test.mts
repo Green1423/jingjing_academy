@@ -49,8 +49,8 @@ test('TTS read-script conversion has a Rust-side 60 second bound around stream a
   const end = tts.indexOf('Ok(result) => result', start);
   assert.ok(start >= 0 && end > start);
   const block = tts.slice(start, end);
-  assert.match(block, /self\s+\.llm\s+\.stream\(req, CancellationToken::new\(\)\)/);
-  assert.match(block, /collect_read_script\(stream, source_chars\)\.await\?/);
+  assert.match(block, /self\s+\.llm\s+\.stream\(req, cancel\.clone\(\)\)/);
+  assert.match(block, /collect_read_script\(stream, source_chars\)\.await\.map_err\(\|reason\|[\s\S]{0,150}cfg\.tts_script_provider, cfg\.tts_script_model[\s\S]{0,30}\)\?/);
   assert.match(tts, /timed = tokio::time::timeout\(TTS_SCRIPT_CONVERSION_TIMEOUT, conversion\) => match timed \{/);
   assert.match(tts, /_ = cancel\.cancelled\(\) => Err\("读稿转换已取消"\.into\(\)\),/);
   assert.match(tts, /\.insert\(request_id\.to_string\(\), cancel\.clone\(\)\);/);
@@ -64,7 +64,7 @@ test('TTS read-script conversion has a Rust-side 60 second bound around stream a
   assert.match(speech, /activeReadScriptRequestIds\.add\(requestId\)/);
   assert.match(speech, /api\.convertTtsReadScript\(rawNarration, requestId\)/);
   assert.match(speech, /activeReadScriptRequestIds\.delete\(requestId\)/);
-  assert.match(speech, /const pendingReadRequests = Array\.from\(activeReadScriptRequestIds\);\s+activeReadScriptRequestIds\.clear\(\);\s+if \(pendingReadRequests\.length > 0\) \{[\s\S]{0,220}?readScriptInflight\.clear\(\);[\s\S]{0,220}?api\.cancelTtsReadScript\(pendingReadRequests\)/);
+  assert.match(speech, /const pendingReadRequests = Array\.from\(activeReadScriptRequestIds\);\s+activeReadScriptRequestIds\.clear\(\);[\s\S]{0,230}?readScriptInflight\.clear\(\);\s+narrationPrepareSeq \+= 1;\s+activePrepare = null;\s+if \(pendingReadRequests\.length > 0 && api\.isTauriRuntime\(\)\) \{\s+void api\.cancelTtsReadScript\(pendingReadRequests\)/);
 });
 
 test('embedded Python waits honor the optional turn token and bound late cancellation', () => {

@@ -365,14 +365,14 @@ fn validate_shape_3d(id: &str, kind: &str, object: &Map<String, Value>) -> Resul
             && object.get("from").and_then(Value::as_str).map(str::trim)
                 != object.get("to").and_then(Value::as_str).map(str::trim),
         "slider3d" => {
-            let name_ok = object.get("name").and_then(Value::as_str).is_some_and(slider_name_is_valid);
+            let name_ok = object.get("name").and_then(Value::as_str).map(str::trim).is_some_and(slider_name_is_valid);
             let vals = (number3d(object, "min"), number3d(object, "max"), number3d(object, "step"), number3d(object, "value"));
             name_ok && matches!(vals, (Some(min), Some(max), Some(step), Some(value)) if max > min && step > 0.0 && value >= min && value <= max)
         }
         "polygon3d" => object.get("vertices").and_then(Value::as_array).is_some_and(|vertices| {
             vertices.len() >= 3
                 && vertices.iter().all(|v| v.as_str().is_some_and(|s| !s.trim().is_empty()))
-                && vertices.iter().filter_map(Value::as_str).collect::<HashSet<_>>().len() == vertices.len()
+                && vertices.iter().filter_map(Value::as_str).map(str::trim).collect::<HashSet<_>>().len() == vertices.len()
         }),
         "box3d" => ["x", "y", "z", "width", "depth", "height"].iter().all(|key| expr3d(object, key))
             && ["width", "depth", "height"].iter().all(|key| object.get(*key).is_none_or(positive_literal)),

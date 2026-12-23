@@ -1,3 +1,4 @@
+import { prefersReducedMotion } from '@/utils/motion';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import * as Dialog from '@radix-ui/react-dialog';
@@ -145,7 +146,7 @@ export const SocraticQuestionModal: React.FC = () => {
   const handleJumpToQuestion = (idx: number, qId: string) => {
     setFocusedIdx(idx);
     if (viewLayout === 'all') {
-      cardRefs.current[qId]?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      cardRefs.current[qId]?.scrollIntoView({ behavior: prefersReducedMotion() ? 'instant' : 'smooth', block: 'nearest' });
     }
   };
 
@@ -206,6 +207,7 @@ export const SocraticQuestionModal: React.FC = () => {
   };
 
   const handleTextareaKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
       e.preventDefault();
       if (canSubmit) {
@@ -267,7 +269,7 @@ export const SocraticQuestionModal: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setViewLayout('all')}
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full transition-colors ${
+                    className={`jj-btn-sm inline-flex items-center gap-1 px-2.5 rounded-full transition-colors ${
                       viewLayout === 'all'
                         ? 'bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] font-medium'
                         : 'text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)]'
@@ -279,7 +281,7 @@ export const SocraticQuestionModal: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setViewLayout('focus')}
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full transition-colors ${
+                    className={`jj-btn-sm inline-flex items-center gap-1 px-2.5 rounded-full transition-colors ${
                       viewLayout === 'focus'
                         ? 'bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] font-medium'
                         : 'text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)]'
@@ -294,7 +296,7 @@ export const SocraticQuestionModal: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setSocraticModalOpen(false)}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)]"
+                className="jj-btn-sm inline-flex items-center gap-1 px-2.5 rounded-full text-xs text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)]"
                 title="收起弹窗查看画布（保留已写内容）"
               >
                 <Eye className="w-3.5 h-3.5" />
@@ -304,7 +306,7 @@ export const SocraticQuestionModal: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setSocraticModalOpen(false)}
-                className="p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]"
+                className="jj-btn-sm jj-btn-icon p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]"
                 title="收起弹窗"
               >
                 <X className="w-4 h-4" />
@@ -503,7 +505,7 @@ export const SocraticQuestionModal: React.FC = () => {
                   type="button"
                   onClick={() => void handleDismissPending()}
                   disabled={submitting}
-                  className="text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-error)] underline-offset-2 hover:underline"
+                  className="jj-btn-md text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-error)] underline-offset-2 hover:underline"
                 >
                   跳过本轮提问
                 </button>
@@ -517,7 +519,7 @@ export const SocraticQuestionModal: React.FC = () => {
                     type="button"
                     disabled={focusedIdx <= 0}
                     onClick={() => setFocusedIdx((i) => Math.max(0, i - 1))}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] hover:bg-[var(--md-sys-color-surface-container-high)] disabled:opacity-40"
+                    className="jj-btn-md inline-flex items-center gap-1 px-3 rounded-full text-xs border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] hover:bg-[var(--md-sys-color-surface-container-high)] disabled:opacity-40"
                   >
                     <ChevronLeft className="w-3.5 h-3.5" />
                     <span>上一题</span>
@@ -526,7 +528,7 @@ export const SocraticQuestionModal: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setFocusedIdx((i) => Math.min(items.length - 1, i + 1))}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] hover:bg-[var(--md-sys-color-surface-container-high)]"
+                      className="jj-btn-md inline-flex items-center gap-1 px-3 rounded-full text-xs border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] hover:bg-[var(--md-sys-color-surface-container-high)]"
                     >
                       <span>下一题</span>
                       <ChevronRight className="w-3.5 h-3.5" />
@@ -538,7 +540,7 @@ export const SocraticQuestionModal: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setSocraticModalOpen(false)}
-                className="px-3.5 py-2 rounded-full text-xs font-medium bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)] hover:bg-[var(--md-sys-color-surface-container-highest)]"
+                className="jj-btn-md px-3.5 rounded-full text-xs font-medium bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)] hover:bg-[var(--md-sys-color-surface-container-highest)]"
               >
                 暂收看画布
               </button>
@@ -547,7 +549,7 @@ export const SocraticQuestionModal: React.FC = () => {
                 type="button"
                 disabled={!canSubmit}
                 onClick={() => void handleSubmit()}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold bg-[var(--md-sys-color-tertiary)] text-jj-amber-ink hover:opacity-90 disabled:opacity-40 shadow-sm transition-opacity"
+                className="jj-btn-md inline-flex items-center gap-1.5 px-4 rounded-full text-xs font-semibold bg-[var(--md-sys-color-tertiary)] text-jj-amber-ink hover:opacity-90 disabled:opacity-40 shadow-sm transition-opacity"
               >
                 <Send className="w-3.5 h-3.5" />
                 <span>

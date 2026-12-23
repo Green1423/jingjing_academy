@@ -33,8 +33,8 @@ export function SpellingQuizView({
   onCheckSpelling,
 }: SpellingQuizViewProps) {
   return (
-    <div className="max-w-xl mx-auto space-y-5 pb-14">
-      <div className="flex items-center justify-between text-xs text-[var(--md-sys-color-on-surface-variant)]">
+    <div className="max-w-xl mx-auto space-y-4 sm:space-y-5 pb-14">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--md-sys-color-on-surface-variant)]">
         <span>
           阶段 2/2 · 拼写默写（剩余 {spellingQueueLength} 词 · 答对即过，仅错词重练）
         </span>
@@ -47,9 +47,9 @@ export function SpellingQuizView({
 
       <div
         data-ctx-flashcard-id={activeCard.id}
-        className="rounded-3xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] p-6 space-y-4 text-center shadow-lg"
+        className="rounded-3xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] p-4 sm:p-6 space-y-3.5 sm:space-y-4 text-center shadow-lg"
       >
-        <div className="h-[150px] max-w-[260px] mx-auto rounded-2xl overflow-hidden border border-[var(--md-sys-color-outline-variant)]/60">
+        <div className="aspect-[16/10] max-h-[156px] w-full max-w-[260px] mx-auto rounded-2xl overflow-hidden border border-[var(--md-sys-color-outline-variant)]/60">
           <FlashcardVisual card={activeCard} />
         </div>
         <div className="space-y-1">
@@ -62,7 +62,7 @@ export function SpellingQuizView({
             </div>
           )}
         </div>
-        <div className="flex items-center justify-center gap-2">
+        <div className="flex flex-wrap items-center justify-center gap-2">
           <button
             type="button"
             onClick={() => void speakText(activeCard.term)}
@@ -96,7 +96,7 @@ export function SpellingQuizView({
             autoFocus
             className="w-full px-4 py-3 rounded-2xl text-center text-base font-mono tracking-wider bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] focus:border-[var(--md-sys-color-primary)] outline-none"
           />
-          <div className="flex items-center justify-center gap-2">
+          <div className="flex flex-wrap items-center justify-center gap-2">
             <button
               type="submit"
               className="px-6 py-2 rounded-full text-xs font-semibold bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)]"

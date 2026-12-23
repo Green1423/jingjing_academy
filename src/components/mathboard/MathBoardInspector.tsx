@@ -340,14 +340,14 @@ export const Inspector: React.FC<InspectorProps> = ({
           type="button"
           data-testid="mb-inspector-construct"
           onClick={onOpenConstruct}
-          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-jj-11 font-medium bg-[var(--md-sys-color-tertiary-container)]/70 text-[var(--md-sys-color-tertiary)] hover:opacity-90 transition-opacity"
+          className="jj-btn-sm inline-flex items-center gap-1 px-2.5 rounded-full text-jj-11 font-medium bg-[var(--md-sys-color-tertiary-container)]/70 text-[var(--md-sys-color-tertiary)] hover:opacity-90 transition-opacity"
           title="添加中点、交点、垂线、角平分线、度量等构造"
         >
           <DraftingCompass className="w-3 h-3" />
           <span>构造</span>
         </button>
         {onClose && (
-          <button type="button" data-testid="mb-close-algebra" onClick={onClose} title="关闭代数区" className="p-1 rounded-full hover:bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)]">
+          <button type="button" data-testid="mb-close-algebra" onClick={onClose} title="关闭代数区" className="jj-btn-sm jj-btn-icon p-1 rounded-full hover:bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)]">
             <X className="w-3.5 h-3.5" />
           </button>
         )}

@@ -30,25 +30,31 @@ export const SlideFrameStrip: React.FC<SlideFrameStripProps> = ({
   onAddFrame,
 }) => {
   return (
-    <div className="no-print flex md:flex-col w-full md:w-44 shrink-0 p-2 md:p-2.5 gap-2 overflow-x-auto md:overflow-x-hidden md:overflow-y-auto bg-[var(--md-sys-color-surface-container-low)] border-b md:border-b-0 md:border-r border-[var(--md-sys-color-outline-variant)]">
+    <div className="jj-slide-strip no-print flex md:flex-col w-full md:w-44 shrink-0 p-1.5 md:p-2.5 gap-1.5 md:gap-2 overflow-x-auto md:overflow-x-hidden md:overflow-y-auto bg-[var(--md-sys-color-surface-container-low)] border-b md:border-b-0 md:border-r border-[var(--md-sys-color-outline-variant)]">
       {frames.map((f, idx) => {
         const active = idx === safeFrameIdx;
         return (
           <div
             key={f.id}
             data-ctx-slide-frame-idx={idx}
-            onClick={() => onSelectFrame(idx)}
             onContextMenu={() => onSelectFrame(idx)}
-            className={`group w-32 md:w-full shrink-0 text-left p-1.5 rounded-xl border cursor-pointer transition ${
+            className={`group relative w-32 md:w-full shrink-0 text-left p-1.5 rounded-xl border cursor-pointer transition ${
               active
                 ? 'border-[var(--md-sys-color-primary)] bg-[var(--md-sys-color-primary-container)]/35'
                 : 'border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)]'
             }`}
           >
+            <button
+              type="button"
+              aria-label={`第 ${idx + 1} 页 ${f.title}`}
+              aria-current={active ? 'page' : undefined}
+              onClick={() => onSelectFrame(idx)}
+              className="absolute inset-0 z-10 rounded-xl"
+            />
             {/* Mini proportional 16:9 thumbnail showing real block positions */}
             <div
               style={{ backgroundColor: theme.bg, color: theme.text }}
-              className="relative aspect-video rounded-lg overflow-hidden mb-1.5 border border-black/15"
+              className="relative aspect-video rounded-lg overflow-hidden mb-1.5 border border-jj-ink/15"
             >
               {f.blocks.map((b) => (
                 <div
@@ -67,18 +73,14 @@ export const SlideFrameStrip: React.FC<SlideFrameStripProps> = ({
                   }`}
                 />
               ))}
-              <span className="absolute bottom-0.5 right-1 text-jj-8 font-mono opacity-75">
-                {String(idx + 1).padStart(2, '0')}
-              </span>
             </div>
 
             <div className="flex items-center justify-between gap-1">
-              <div className="text-jj-11 font-medium truncate flex-1">
+              <div className="text-xs font-medium truncate flex-1">
                 {idx + 1}. <InlineMath text={f.title} />
               </div>
               <div
-                onClick={(e) => e.stopPropagation()}
-                className="hidden md:flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity"
+                className="relative z-20 hidden md:flex items-center gap-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity"
               >
                 <button
                   type="button"

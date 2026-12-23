@@ -131,6 +131,23 @@ export function syncWorkingStageIntoSession(
   };
 }
 
+// Mirrors VaultStore::empty_placeholder_document. This identity is never a saved notebook.
+export function emptyNotebookDocument(): CanvasDocument {
+  return {
+    id: '__empty__', title: '新建笔记本', revision: 0,
+    paperTheme: 'dark', paperPattern: 'dot', cards: [], edges: [],
+    mindmap: {
+      id: 'mm-empty', title: '思维导图',
+      root: { id: 'mm-root', text: '核心主题', collapsed: false, children: [] },
+    },
+    slideDeck: { id: 'deck-empty', title: '演示文稿', frames: [] },
+    examPapers: [], notes: [], steps: [], stepHistories: {}, branches: [],
+    pinTags: [], inkStrokes: [], topics: [], focusLessons: [], sources: [],
+    sessions: [], conciergeSessions: [], conciergeMessages: [], schedules: [],
+    activeSessionId: null, activeNoteId: null, activeConciergeSessionId: null,
+  };
+}
+
 export function buildFallbackSampleDoc(): CanvasDocument {
   return {
     id: 'nb-ai-transformer',

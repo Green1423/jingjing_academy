@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import {
   BookX,
@@ -18,8 +18,10 @@ import {
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { countWrongQuestions } from '@/utils/examCollection';
 import { isBranchSession } from '@/utils/sessionBranches';
-import { InlineMath } from '@/components/MathMarkdown';
-import { usePresence } from '@/utils/motion';
+import { InlineMath } from '@/components/DeferredInlineMath';
+import { usePanelPresence } from '@/utils/motion';
+import { onStageMenuAction } from '@/components/contextmenu/stageMenuBus';
+import { getViewportProfile } from '@/hooks/useViewportProfile';
 
 /**
  * Clean Gemini-style collapsible sidebar for 鲸鲸大学堂:
@@ -28,6 +30,7 @@ import { usePresence } from '@/utils/motion';
  * - Notebooks list (+ nested sessions under the active notebook) + "+ 新建笔记本" opening NewNotebookView.
  */
 export const Sidebar: React.FC = () => {
+  const transfer = useAcademyStore(s => s.notebookTransfer);
   const { sidebarOpen,
     setSidebarOpen,
     viewMode,
@@ -57,12 +60,32 @@ export const Sidebar: React.FC = () => {
   const [confirmDeleteNbId, setConfirmDeleteNbId] = useState<string | null>(null);
   const [renamingSessId, setRenamingSessId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
-  const sidebarPresence = usePresence(sidebarOpen, 160);
+  const sidebarPresence = usePanelPresence(sidebarOpen);
+  const search = usePanelPresence(searchOpen);
+  const panelRef = React.useRef<HTMLElement>(null);
+  const wasOpen = React.useRef(sidebarOpen);
+
+  React.useLayoutEffect(() => {
+    if (sidebarOpen && !wasOpen.current && !panelRef.current?.contains(document.activeElement)) {
+      panelRef.current?.querySelector('button')?.focus({ preventScroll: true });
+    } else if (!sidebarOpen && wasOpen.current && (document.activeElement === document.body || panelRef.current?.contains(document.activeElement))) {
+      document.querySelector<HTMLButtonElement>('[data-testid="sidebar-toggle"]')?.focus({ preventScroll: true });
+    }
+    wasOpen.current = sidebarOpen;
+  }, [sidebarOpen]);
+
+  useEffect(() => {
+    return onStageMenuAction((action) => {
+      if (action.type === 'sidebar:toggle-search') {
+        setSearchOpen((prev) => !prev);
+      }
+    });
+  }, []);
 
   if (!sidebarPresence.mounted) return null;
 
   const closeIfMobile = () => {
-    if (typeof window !== 'undefined' && window.innerWidth < 768) {
+    if (getViewportProfile().isPhoneLike) {
       setSidebarOpen(false);
     }
   };
@@ -86,14 +109,21 @@ export const Sidebar: React.FC = () => {
       {/* Mobile dimmed scrim backdrop */}
       <div
         onClick={() => setSidebarOpen(false)}
-        data-state={sidebarPresence.state}
+        data-state={sidebarPresence.props['data-state']}
         className="jj-scrim no-print fixed inset-0 z-40 bg-[var(--md-sys-color-scrim)]/55 md:hidden"
         aria-hidden="true"
       />
       <aside
-        data-state={sidebarPresence.state}
-        aria-hidden={sidebarPresence.state === 'closed' ? true : undefined}
-        inert={sidebarPresence.state === 'closed' ? true : undefined}
+        ref={panelRef}
+        {...sidebarPresence.props}
+        data-panel="left"
+        data-ctx-zone="sidebar"
+        onKeyDown={(event) => {
+          if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing || renamingSessId) return;
+          event.preventDefault();
+          event.stopPropagation();
+          setSidebarOpen(false);
+        }}
         className="jj-sidebar no-print fixed inset-y-0 left-0 md:static shrink-0 h-full flex flex-col bg-[var(--md-sys-color-surface-container-low)] border-r border-[var(--md-sys-color-outline-variant)] z-50 md:z-30 shadow-2xl md:shadow-none"
       >
         {/* Top Header */}
@@ -102,7 +132,7 @@ export const Sidebar: React.FC = () => {
             <img
               src="/sprites/idle.webp"
               alt="鲸鲸大学堂"
-              className="w-7 h-7 rounded-full object-contain bg-[var(--md-sys-color-primary-container)] p-0.5 shrink-0"
+              className="jj-icon-spring w-7 h-7 rounded-full object-contain bg-[var(--md-sys-color-primary-container)] p-0.5 shrink-0"
             />
             <span className="font-semibold text-jj-15-5 tracking-tight truncate">
               鲸鲸大学堂
@@ -111,6 +141,7 @@ export const Sidebar: React.FC = () => {
           <div className="flex items-center gap-1">
             <button
               type="button"
+              aria-expanded={searchOpen}
               onClick={() => setSearchOpen((v) => !v)}
               className="p-2 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)] transition-colors"
               title="搜索笔记本"
@@ -128,8 +159,8 @@ export const Sidebar: React.FC = () => {
           </div>
         </div>
 
-        {searchOpen && (
-          <div className="px-3 pb-2 shrink-0">
+        {search.mounted && (
+          <div {...search.props} data-panel="top" className="px-3 pb-2 shrink-0">
             <input
               type="text"
               value={searchQuery}
@@ -162,17 +193,17 @@ export const Sidebar: React.FC = () => {
             <Plus className="w-4 h-4" />
             <span>新建笔记本</span>
           </button>
-          <button
+          <button disabled={Boolean(transfer)} aria-busy={transfer === 'import'}
             type="button"
             onClick={() => {
               void importNotebookFromFile();
               closeIfMobile();
             }}
             className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-full text-jj-13-5 text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)] transition-colors"
-      title="从新版 .jingjing-notebook.zip（v3）导入为一本新笔记本"
+      title="从新版 .jingjing-notebook.zip（v4）导入为一本新笔记本"
           >
             <Download className="w-4 h-4" />
-            <span>导入笔记本</span>
+            <span>{transfer === 'import' ? '导入笔记本中…' : '导入笔记本'}</span>
           </button>
 
           {filteredNotebooks.map((nb) => {
@@ -416,7 +447,7 @@ export const Sidebar: React.FC = () => {
         </div>
 
         {/* Single Unified Settings & Model Connection Indicator Row */}
-        <div className="p-2.5 border-t border-[var(--md-sys-color-outline-variant)] shrink-0">
+        <div className="p-2 border-t border-[var(--md-sys-color-outline-variant)] shrink-0">
           <button
             type="button"
             onClick={() => {
@@ -428,9 +459,9 @@ export const Sidebar: React.FC = () => {
                 ? '模型服务已连接 · 点击打开设置'
                 : '尚未连接模型服务 · 点击前往登录或配置 API Key'
             }
-            className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-full text-jj-13 text-[var(--md-sys-color-on-surface)] hover:bg-[var(--md-sys-color-surface-container-high)] transition-colors"
+            className="w-full flex items-center justify-between gap-1.5 px-2.5 py-2 rounded-full text-jj-12 text-[var(--md-sys-color-on-surface)] hover:bg-[var(--md-sys-color-surface-container-high)] transition-colors"
           >
-            <span className="flex items-center gap-2.5 min-w-0">
+            <span className="flex items-center gap-2 min-w-0">
               <Settings className="w-4 h-4 text-[var(--md-sys-color-on-surface-variant)] shrink-0" />
               <span className="truncate">设置与模型服务</span>
             </span>

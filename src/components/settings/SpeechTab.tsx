@@ -1,5 +1,5 @@
-import type { FC } from 'react';
-import * as Switch from '@radix-ui/react-switch';
+import { useId, type FC } from 'react';
+import { SettingsSwitch } from './SettingsSwitch';
 import { Database, Mic, Trash2, Volume2 } from 'lucide-react';
 import type {
   CustomProviderConfig,
@@ -13,7 +13,7 @@ import { formatBytes } from './helpers';
 import { TtsScriptModelSection } from './TtsScriptModelSection';
 
 export interface SpeechTabProps {
-  busy: string | null;
+  busy: ReadonlySet<string>;
   speechConfig: SpeechConfig;
   speechCacheStats: SpeechCacheStats;
   updateSpeechConfigPartial: (patch: Partial<SpeechConfig>) => Promise<void>;
@@ -71,6 +71,8 @@ export const SpeechTab: FC<SpeechTabProps> = ({
   updateConfigPartial,
   onClearLocalSpeechKey,
 }) => {
+  const autoReadLabel = useId();
+  const cacheLabel = useId();
   return (
     <div className="p-4 md:p-5 rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] space-y-4">
       <div className="flex items-center justify-between flex-wrap gap-2">
@@ -300,7 +302,7 @@ export const SpeechTab: FC<SpeechTabProps> = ({
               <button
                 type="button"
                 data-testid="clear-speech-local-api-key"
-                disabled={busy === 'clear-local-speech-api-key'}
+                disabled={busy.has('clear-local-speech-api-key')}
                 onClick={() => void onClearLocalSpeechKey()}
                 title="只清空本地语音 API Bearer Token，保留端点、模型和音色"
                 className="shrink-0 px-3 py-1.5 rounded-xl text-xs border border-[var(--md-sys-color-error)]/35 text-[var(--md-sys-color-error)] hover:bg-[var(--md-sys-color-error-container)] disabled:opacity-50"
@@ -314,29 +316,25 @@ export const SpeechTab: FC<SpeechTabProps> = ({
 
       <div className="space-y-2.5 pt-2 border-t border-[var(--md-sys-color-outline-variant)]">
         <div className="flex items-center justify-between">
-          <span className="text-xs">自动播放新讲稿语音（关闭时立即停止当前播报；仍可手动开始）</span>
-          <Switch.Root
+          <span id={autoReadLabel} className="text-xs">自动播放新讲稿语音（关闭时立即停止当前播报；仍可手动开始）</span>
+          <SettingsSwitch
+            aria-labelledby={autoReadLabel}
             checked={speechConfig.autoReadStepBubble}
             onCheckedChange={(checked) =>
               void updateSpeechConfigPartial({ autoReadStepBubble: checked })
             }
-            className="w-10 h-6 rounded-full bg-[var(--md-sys-color-surface-container-highest)] data-[state=checked]:bg-[var(--md-sys-color-primary)] transition-colors relative shrink-0"
-          >
-            <Switch.Thumb className="block w-4 h-4 rounded-full bg-[var(--md-sys-color-surface-container-lowest)] translate-x-1 data-[state=checked]:translate-x-5 transition-transform" />
-          </Switch.Root>
+          />
         </div>
 
         <div className="flex items-center justify-between gap-2">
-          <span className="text-xs">启用 SHA-256 本地磁盘语音缓存（相同内容秒回）</span>
-          <Switch.Root
+          <span id={cacheLabel} className="text-xs">启用 SHA-256 本地磁盘语音缓存（相同内容秒回）</span>
+          <SettingsSwitch
+            aria-labelledby={cacheLabel}
             checked={speechConfig.cacheEnabled}
             onCheckedChange={(checked) =>
               void updateSpeechConfigPartial({ cacheEnabled: checked })
             }
-            className="w-10 h-6 rounded-full bg-[var(--md-sys-color-surface-container-highest)] data-[state=checked]:bg-[var(--md-sys-color-primary)] transition-colors relative shrink-0"
-          >
-            <Switch.Thumb className="block w-4 h-4 rounded-full bg-[var(--md-sys-color-surface-container-lowest)] translate-x-1 data-[state=checked]:translate-x-5 transition-transform" />
-          </Switch.Root>
+          />
         </div>
 
         <div className="flex items-center justify-between flex-wrap gap-2 px-3 py-2 rounded-xl bg-[var(--md-sys-color-surface-container)] text-xs">

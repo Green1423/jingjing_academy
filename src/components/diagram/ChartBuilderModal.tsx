@@ -776,7 +776,7 @@ export function ChartBuilderModal({ open, onOpenChange, onInsert }: ChartBuilder
               <Dialog.Close asChild>
                 <button
                   type="button"
-                  className="rounded-full border border-[var(--md-sys-color-outline-variant)] px-4 py-1.5 text-jj-12 font-medium text-[var(--md-sys-color-on-surface-variant)] transition-colors hover:bg-[var(--md-sys-color-surface-container-high)]"
+                  className="jj-btn-sm rounded-full border border-[var(--md-sys-color-outline-variant)] px-4 text-jj-12 font-medium text-[var(--md-sys-color-on-surface-variant)] transition-colors hover:bg-[var(--md-sys-color-surface-container-high)]"
                 >
                   取消
                 </button>
@@ -786,7 +786,7 @@ export function ChartBuilderModal({ open, onOpenChange, onInsert }: ChartBuilder
                 disabled={!validation.spec}
                 onClick={handleInsert}
                 title={validation.spec ? '插入图表卡片' : '请先填写有效的图表数据'}
-                className="inline-flex items-center gap-1.5 rounded-full bg-[var(--md-sys-color-primary)] px-4 py-1.5 text-jj-12 font-medium text-[var(--md-sys-color-on-primary)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+                className="jj-btn-sm inline-flex items-center gap-1.5 rounded-full bg-[var(--md-sys-color-primary)] px-4 text-jj-12 font-medium text-[var(--md-sys-color-on-primary)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <ChartColumnBig className="h-3.5 w-3.5" />
                 插入图表

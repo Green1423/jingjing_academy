@@ -1,16 +1,14 @@
+import { DocumentHistoryButtons } from '@/components/DocumentHistoryButtons';
+import { FlowViewControls } from '@/components/FlowViewControls';
 import React from 'react';
 import {
   ChevronsDownUp,
   ChevronsUpDown,
-  Maximize2,
   PanelRightClose,
   PanelRightOpen,
-  Redo2,
-  Search,
-  Undo2,
-  X,
 } from 'lucide-react';
 import type { CanvasDocument } from '@/types/models';
+import { StageSearch } from '@/components/StageSearch';
 import { StageActionControls } from '@/components/StageActionControls';
 import { setCollapseAll } from './treeOperations';
 import type { MindmapLayoutDir } from './types';
@@ -19,10 +17,8 @@ export interface MindmapToolbarProps {
   layoutDir: MindmapLayoutDir;
   onSelectLayout: (dir: MindmapLayoutDir) => void;
   onFitView: () => void;
-  canUndo: boolean;
-  canRedo: boolean;
-  onUndo: () => void;
-  onRedo: () => void;
+  showMiniMap: boolean;
+  onToggleMiniMap: () => void;
   mutateDocument: (updater: (doc: CanvasDocument) => CanvasDocument) => void;
   searchQuery: string;
   onSearchQueryChange: (query: string) => void;
@@ -35,10 +31,8 @@ export const MindmapToolbar: React.FC<MindmapToolbarProps> = ({
   layoutDir,
   onSelectLayout,
   onFitView,
-  canUndo,
-  canRedo,
-  onUndo,
-  onRedo,
+  showMiniMap,
+  onToggleMiniMap,
   mutateDocument,
   searchQuery,
   onSearchQueryChange,
@@ -47,8 +41,8 @@ export const MindmapToolbar: React.FC<MindmapToolbarProps> = ({
   onToggleInspector,
 }) => (
   /* Top Studio Controls Bar */
-  <div className="no-print absolute top-2.5 left-2.5 right-2.5 z-20 flex items-center justify-between gap-2 pointer-events-none">
-    <div className="pointer-events-auto flex items-center gap-1 p-1 rounded-full bg-[var(--md-sys-color-surface-container-low)]/95 border border-[var(--md-sys-color-outline-variant)] shadow-lg overflow-x-auto no-scrollbar">
+  <div className="jj-flow-tools no-print absolute top-1.5 left-1.5 right-1.5 md:top-2.5 md:left-2.5 md:right-2.5 z-20 flex flex-wrap items-center justify-between gap-1.5 md:gap-2 pointer-events-none">
+    <div className="pointer-events-auto flex items-center gap-1 p-1 rounded-full bg-[var(--md-sys-color-surface-container-low)]/95 border border-[var(--md-sys-color-outline-variant)] shadow-lg min-w-0 max-w-full flex-wrap max-sm:rounded-2xl max-sm:justify-center max-sm:gap-0.5">
       {/* 3 Layout Directions */}
       {(
         [
@@ -60,8 +54,9 @@ export const MindmapToolbar: React.FC<MindmapToolbarProps> = ({
         <button
           key={opt.id}
           type="button"
+          aria-pressed={layoutDir === opt.id}
           onClick={() => onSelectLayout(opt.id)}
-          className={`px-2.5 py-1 rounded-full text-xs transition-colors whitespace-nowrap ${
+          className={`px-2.5 max-sm:px-1.5 py-1 rounded-full text-xs transition-colors whitespace-nowrap ${
             layoutDir === opt.id
               ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] font-medium'
               : 'hover:bg-[var(--md-sys-color-surface-container-high)]'
@@ -99,60 +94,25 @@ export const MindmapToolbar: React.FC<MindmapToolbarProps> = ({
       >
         <ChevronsDownUp className="w-3.5 h-3.5" />
       </button>
-      <button
-        type="button"
-        disabled={!canUndo}
-        onClick={onUndo}
-        className="p-1.5 rounded-full hover:bg-[var(--md-sys-color-surface-container-high)] disabled:opacity-30"
-        title="撤销 (Ctrl+Z)"
-      >
-        <Undo2 className="w-3.5 h-3.5" />
-      </button>
-      <button
-        type="button"
-        disabled={!canRedo}
-        onClick={onRedo}
-        className="p-1.5 rounded-full hover:bg-[var(--md-sys-color-surface-container-high)] disabled:opacity-30"
-        title="重做 (Ctrl+Y)"
-      >
-        <Redo2 className="w-3.5 h-3.5" />
-      </button>
-      <button
-        type="button"
-        onClick={onFitView}
-        className="p-1.5 rounded-full hover:bg-[var(--md-sys-color-surface-container-high)]"
-        title="居中适配"
-      >
-        <Maximize2 className="w-3.5 h-3.5" />
-      </button>
+      <DocumentHistoryButtons />
+      <FlowViewControls
+        label="切换导图小地图"
+        data-testid="mm-minimap-toggle"
+        showMiniMap={showMiniMap}
+        onToggleMiniMap={onToggleMiniMap}
+        onFitView={onFitView}
+      />
     </div>
 
-    <div className="pointer-events-auto flex items-center gap-1 p-1 rounded-full bg-[var(--md-sys-color-surface-container-low)]/95 border border-[var(--md-sys-color-outline-variant)] shadow-lg">
-      <div className="flex relative items-center">
-        <Search className="w-3.5 h-3.5 absolute left-2.5 text-[var(--md-sys-color-on-surface-variant)]" />
-        <input
-          type="text"
-          value={searchQuery}
-          onChange={(e) => onSearchQueryChange(e.target.value)}
-          placeholder="搜节点..."
-          className="w-24 sm:w-28 focus:w-36 transition pl-7 pr-5 py-1 rounded-full text-xs bg-[var(--md-sys-color-surface-container)] outline-none"
-        />
-        {searchQuery && (
-          <button
-            type="button"
-            onClick={() => onSearchQueryChange('')}
-            className="absolute right-1.5 text-[var(--md-sys-color-on-surface-variant)]"
-          >
-            <X className="w-3 h-3" />
-          </button>
-        )}
-      </div>
+    <div className="pointer-events-auto flex items-center gap-1 p-1 rounded-full bg-[var(--md-sys-color-surface-container-low)]/95 border border-[var(--md-sys-color-outline-variant)] shadow-lg max-w-full min-w-0">
+      <StageSearch label="搜索节点" value={searchQuery} onChange={onSearchQueryChange} />
       <StageActionControls stage="mindmap" collapsed />
       {showInspectorToggle && (
         <button
           type="button"
           data-testid="mm-inspector-toggle"
           aria-label={inspectorOpen ? '收起节点属性' : '展开节点属性'}
+          aria-expanded={inspectorOpen}
           aria-pressed={inspectorOpen}
           title={inspectorOpen ? '收起节点属性' : '展开节点属性'}
           onClick={onToggleInspector}

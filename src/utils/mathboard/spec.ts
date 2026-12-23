@@ -183,7 +183,7 @@ function cleanExprValue(value: unknown): string | number | undefined {
   return undefined;
 }
 
-function cleanViewport(input: unknown, fallback?: MathBoardViewport): MathBoardViewport {
+export function normalizeMathBoardViewport(input: unknown, fallback?: MathBoardViewport): MathBoardViewport {
   const base = fallback ?? DEFAULT_MATHBOARD_VIEWPORT;
   const rec = asRecord(input);
   const xMin = finiteNumber(rec?.xMin);
@@ -211,7 +211,7 @@ function cleanViewport(input: unknown, fallback?: MathBoardViewport): MathBoardV
 export function normalizeMathBoard(input: unknown, fallbackTitle?: string | null): MathBoardSpec {
   const rec = asRecord(input) ?? {};
   const fallback = createEmptyMathBoard(fallbackTitle);
-  const viewport = cleanViewport(rec.viewport, fallback.viewport);
+  const viewport = normalizeMathBoardViewport(rec.viewport, fallback.viewport);
   const rawObjects = Array.isArray(rec.objects) ? rec.objects : [];
   const usedIds = new Set<string>();
   const usedSliderNames = new Set<string>();

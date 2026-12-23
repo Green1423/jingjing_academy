@@ -14,6 +14,7 @@ export interface MathBoard3DController {
   resetView: () => void;
   clearObjects: () => void;
   getObjectCount: () => number;
+  openSheet?: (tab?: 'algebra' | 'tools' | 'sliders') => void;
 }
 
 export type MathBoard3DRegistrar = (controller: MathBoard3DController | null) => void;

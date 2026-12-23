@@ -8,6 +8,27 @@ export function sessionBranchParentId(
   return typeof parent === 'string' && parent.length > 0 ? parent : null;
 }
 
+/** Include every descendant once, even in unordered legacy session lists. */
+export function sessionSubtreeIds(
+  sessions: readonly Pick<StudySession, 'id' | 'viewState'>[],
+  root: string,
+): Set<string> {
+  const children = new Map<string, string[]>();
+  for (const session of sessions) {
+    const parent = sessionBranchParentId(session);
+    if (!parent) continue;
+    const ids = children.get(parent) ?? [];
+    ids.push(session.id);
+    children.set(parent, ids);
+  }
+  const ids = new Set([root]);
+  // Set iteration visits newly added children and terminates on cycles.
+  for (const id of ids) {
+    for (const child of children.get(id) ?? []) ids.add(child);
+  }
+  return ids;
+}
+
 export type SessionBranchKind = 'step-followup' | 'teaching-task';
 
 /**

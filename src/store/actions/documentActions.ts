@@ -17,6 +17,34 @@ import {
 import type { AcademyStore } from '../types';
 import type { StoreActionContext } from '../actionContext';
 
+function pushHistory(stack: CanvasDocument[], doc: CanvasDocument): CanvasDocument[] {
+  return [...stack.slice(-29), doc];
+}
+
+function moveDocumentHistory({ set, get }: StoreActionContext, direction: 'undo' | 'redo'): void {
+  const state = get();
+  const { doc: current, activeSessionId, docUndoStack, docRedoStack } = state;
+  if (mainlineHasThreeTierBranches(current, activeSessionId)) {
+    state.showToast(MAINLINE_THREE_TIER_LOCK_MESSAGE);
+    return;
+  }
+  const undo = direction === 'undo';
+  const stack = undo ? docUndoStack : docRedoStack;
+  const entry = stack[stack.length - 1];
+  if (!entry || entry.id !== current.id || entry.activeSessionId !== current.activeSessionId) return;
+  // Reapply content as a new revision while keeping the live session view.
+  const synced = syncWorkingStageIntoSession({ ...entry, revision: current.revision + 1 }, activeSessionId);
+  const doc = activeSessionId && state.viewMode === 'session'
+    ? withSessionViewState(synced, activeSessionId, captureSessionViewState(state))
+    : synced;
+  set({
+    doc,
+    docUndoStack: undo ? stack.slice(0, -1) : pushHistory(docUndoStack, current),
+    docRedoStack: undo ? pushHistory(docRedoStack, current) : stack.slice(0, -1),
+  });
+  void api.saveDocument(doc);
+}
+
 export const createDocumentActions = ({ set, get }: StoreActionContext): Pick<
   AcademyStore,
   | 'openTextAsk'
@@ -49,7 +77,7 @@ export const createDocumentActions = ({ set, get }: StoreActionContext): Pick<
       mainlineFilePayloadChanged(prev, updated)
     ) {
       get().showToast(MAINLINE_THREE_TIER_LOCK_MESSAGE);
-      return;
+      return false;
     }
     // Any manual picture edit (cards/edges, math objects, mindmap nodes) is
     // recorded in the Step the learner is viewing. Outside Step mode it belongs
@@ -67,60 +95,15 @@ export const createDocumentActions = ({ set, get }: StoreActionContext): Pick<
     if (options?.preserveHistory) {
       set({ doc: bumped });
     } else {
-      const nextUndo = [...get().docUndoStack.slice(-29), prev];
-      set({ doc: bumped, docUndoStack: nextUndo, docRedoStack: [] });
+      set({ doc: bumped, docUndoStack: pushHistory(get().docUndoStack, prev), docRedoStack: [] });
     }
     void api.saveDocument(bumped);
+    return true;
   },
 
-  undoDocument: () => {
-    const state = get();
-    if (mainlineHasThreeTierBranches(state.doc, state.activeSessionId)) {
-      state.showToast(MAINLINE_THREE_TIER_LOCK_MESSAGE);
-      return;
-    }
-    const stack = state.docUndoStack;
-    if (stack.length === 0) return;
-    const prevDoc = stack[stack.length - 1];
-    const current = state.doc;
-    // A history entry only holds user-editable content (AI/Step/stage boundaries clear
-    // the stacks). Re-sync it into the active session's stageData and preserve the
-    // live per-session view state so Undo can never leave the view/canvas out of sync.
-    const synced = syncWorkingStageIntoSession(prevDoc, state.activeSessionId);
-    const nextDoc =
-      state.activeSessionId && state.viewMode === 'session'
-        ? withSessionViewState(synced, state.activeSessionId, captureSessionViewState(state))
-        : synced;
-    set({
-      doc: nextDoc,
-      docUndoStack: stack.slice(0, -1),
-      docRedoStack: [...state.docRedoStack.slice(-29), current],
-    });
-    void api.saveDocument(nextDoc);
-  },
+  undoDocument: () => moveDocumentHistory({ set, get }, 'undo'),
 
-  redoDocument: () => {
-    const state = get();
-    if (mainlineHasThreeTierBranches(state.doc, state.activeSessionId)) {
-      state.showToast(MAINLINE_THREE_TIER_LOCK_MESSAGE);
-      return;
-    }
-    const stack = state.docRedoStack;
-    if (stack.length === 0) return;
-    const prevDoc = stack[stack.length - 1];
-    const current = state.doc;
-    const synced = syncWorkingStageIntoSession(prevDoc, state.activeSessionId);
-    const nextDoc =
-      state.activeSessionId && state.viewMode === 'session'
-        ? withSessionViewState(synced, state.activeSessionId, captureSessionViewState(state))
-        : synced;
-    set({
-      doc: nextDoc,
-      docUndoStack: [...state.docUndoStack.slice(-29), current],
-      docRedoStack: stack.slice(0, -1),
-    });
-    void api.saveDocument(nextDoc);
-  },
+  redoDocument: () => moveDocumentHistory({ set, get }, 'redo'),
 
   setFocusManualOffset: (focusManualOffset) => set({ focusManualOffset }),
 

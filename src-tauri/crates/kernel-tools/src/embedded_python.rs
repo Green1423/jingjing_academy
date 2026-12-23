@@ -269,6 +269,8 @@ pub async fn run_embedded_python(
                     return Err("Python 执行已取消".into());
                 };
                 let Ok((out, err, status)) = result else {
+                    let _ = child.kill().await;
+                    let _ = child.wait().await;
                     return Err(format!("Python 执行超时（超过 {timeout_secs} 秒）"));
                 };
                 let (stdout, stdout_truncated) = out.map_err(|e| format!("读取 Python 输出失败：{e}"))?;
@@ -390,6 +392,20 @@ for __jj_name__ in ("_exit", "abort", "kill", "killpg"):
             setattr(os, __jj_name__, __jj_forbidden_process_action__)
     except Exception:
         pass
+try:
+    import posix as __jj_posix__
+    for __jj_name__ in ("_exit", "abort", "kill", "killpg"):
+        if hasattr(__jj_posix__, __jj_name__):
+            setattr(__jj_posix__, __jj_name__, __jj_forbidden_process_action__)
+except Exception:
+    pass
+try:
+    import signal as __jj_signal__
+    for __jj_name__ in ("raise_signal", "pthread_kill", "alarm"):
+        if hasattr(__jj_signal__, __jj_name__):
+            setattr(__jj_signal__, __jj_name__, __jj_forbidden_process_action__)
+except Exception:
+    pass
 
 __jj_ready__ = True
 if __jj_cwd__:

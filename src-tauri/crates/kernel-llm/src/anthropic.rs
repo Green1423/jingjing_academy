@@ -605,6 +605,7 @@ fn spawn_anthropic_stream(
 
         loop {
             let next_item = tokio::select! {
+                _ = tx.closed() => return,
                 _ = cancel.cancelled() => {
                     let _ = tx.send(Err(LlmError::new(LlmFailureCode::Aborted, "Aborted"))).await;
                     break;
@@ -625,7 +626,7 @@ fn spawn_anthropic_stream(
             match next_item {
                 Some(Ok(bytes)) => {
                     if raw_buf.len().saturating_add(bytes.len()) > 4 * 1024 * 1024 {
-                        let _ = tx.send(Err(LlmError::new(LlmFailureCode::Transport, "SSE 行缓冲超过 2 MiB 上限"))).await;
+                        let _ = tx.send(Err(LlmError::new(LlmFailureCode::Transport, "SSE 行缓冲超过 4 MiB 上限"))).await;
                         break;
                     }
                     raw_buf.extend_from_slice(&bytes);
@@ -668,6 +669,7 @@ fn spawn_anthropic_stream(
                                         return;
                                     }
                                 }
+                                if finished { return; }
                                 current_event.clear();
                                 current_data.clear();
                             }
@@ -866,4 +868,15 @@ mod tests {
         assert!(compatible["system"][0].get("cache_control").is_none());
         assert!(compatible["tools"][1].get("cache_control").is_none());
     }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn message_stop_ends_even_if_http_connection_lingers() {
+    let resp = crate::openai::timing_tests::response(
+        "event: message_stop\r\ndata: {\"type\":\"message_stop\"}\r\n\r\n", true,
+    ).await;
+    let stream = spawn_anthropic_stream(resp, CancellationToken::new(), CancellationToken::new());
+    let items = tokio::time::timeout(std::time::Duration::from_secs(1), stream.collect::<Vec<_>>()).await.unwrap();
+    assert!(matches!(items.as_slice(), [Ok(StreamChunk::Finish { .. })]));
 }

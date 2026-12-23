@@ -18,14 +18,16 @@ import { EdgeLabelEditor } from '@/components/canvas/EdgeLabelEditor';
 import { nodeTypes } from '@/components/canvas/nodeTypes';
 import { buildCanvasNodes } from '@/components/canvas/canvasFlow';
 import { resolveCanvasCapture } from '@/components/canvas/canvasCapture';
+import { onStageMenuAction } from '@/components/contextmenu/stageMenuBus';
+import { getViewportProfile, miniMapStyle, useCompactViewport } from '@/hooks/useViewportProfile';
 import { useCanvasAutoLayout } from '@/components/canvas/useCanvasAutoLayout';
 import { useCanvasCamera } from '@/components/canvas/useCanvasCamera';
 import { useCanvasCardCreation } from '@/components/canvas/useCanvasCardCreation';
 import { useCanvasConnections } from '@/components/canvas/useCanvasConnections';
 import { useCanvasFlowNodes } from '@/components/canvas/useCanvasFlowNodes';
-import { useCanvasHistoryShortcuts } from '@/components/canvas/useCanvasHistoryShortcuts';
+import { handleDocumentHistoryShortcut, shouldIgnoreStageShortcut } from '@/utils/stageShortcuts';
 import { useCanvasInk } from '@/components/canvas/useCanvasInk';
-import { useFreshIds } from '@/utils/motion';
+import { useFreshIds, usePanelPresence } from '@/utils/motion';
 import { InsertMathImageModal } from '@/components/canvas/InsertMathImageModal';
 import {
   collectSessionMathFiles,
@@ -39,10 +41,30 @@ import type { InkToolConfig } from '@/components/InkAnnotationStudio';
 import type { ChartSpec } from '@/utils/chartTemplates';
 
 const CanvasInner: React.FC = () => {
-  const { doc,
+  const activeSession = useAcademyStore(useShallow(s => {
+    const session = s.doc.sessions?.find(item => item.id === s.doc.activeSessionId);
+    if (!session) return null;
+    const { id, title, activeStage, stageData } = session;
+    return { id, title, activeStage, stageData };
+  }));
+  const {
+    docId,
+    docActiveSessionId,
+    cards,
+    docEdges,
+    steps,
+    stageFileActiveIds,
+    stageFileActiveNames,
+    mathBoard,
+    stageFiles,
+    pinTags,
+    paperTheme,
+    paperPattern,
+    docInkStrokes,
     activeSessionId,
     activeStepIndex,
     stepMode,
+    chatDrawerOpen,
     isRunning,
     handoverActive,
     pendingQuestion,
@@ -50,8 +72,6 @@ const CanvasInner: React.FC = () => {
     focusPose,
     focusBubble,
     isThinking,
-    docUndoStack,
-    docRedoStack,
     mutateDocument,
     setPaperBackground,
     undoDocument,
@@ -70,22 +90,110 @@ const CanvasInner: React.FC = () => {
     speakText,
     showToast,
     openCreateModal,
-    insertMathBoardReferenceIntoCurrentSession, } = useAcademyStore(
-    useShallow((s) => ({ doc: s.doc, activeSessionId: s.activeSessionId, activeStepIndex: s.activeStepIndex, stepMode: s.stepMode, isRunning: s.isRunning, handoverActive: s.handoverActive, pendingQuestion: s.pendingQuestion, focusTargetCardId: s.focusTargetCardId, focusPose: s.focusPose, focusBubble: s.focusBubble, isThinking: s.isThinking, docUndoStack: s.docUndoStack, docRedoStack: s.docRedoStack, mutateDocument: s.mutateDocument, setPaperBackground: s.setPaperBackground, undoDocument: s.undoDocument, redoDocument: s.redoDocument, autoLayoutCanvas: s.autoLayoutCanvas, selectedCardId: s.selectedCardId, editingCardId: s.editingCardId, setSelectedCardId: s.setSelectedCardId, setEditingCardId: s.setEditingCardId, toggleCardDigestion: s.toggleCardDigestion, setActiveTab: s.setActiveTab, setChatDrawerOpen: s.setChatDrawerOpen, setZoomPct: s.setZoomPct, deletePinTag: s.deletePinTag, convertPinToNoteCard: s.convertPinToNoteCard, speakText: s.speakText, showToast: s.showToast, openCreateModal: s.openCreateModal, insertMathBoardReferenceIntoCurrentSession: s.insertMathBoardReferenceIntoCurrentSession })),
+    insertMathBoardReferenceIntoCurrentSession,
+  } = useAcademyStore(
+    useShallow((s) => ({
+      docId: s.doc.id,
+      docActiveSessionId: s.doc.activeSessionId,
+      cards: s.doc.cards,
+      docEdges: s.doc.edges,
+      steps: s.doc.steps,
+      stageFileActiveIds: s.doc.stageFileActiveIds,
+      stageFileActiveNames: s.doc.stageFileActiveNames,
+      mathBoard: s.doc.mathBoard,
+      stageFiles: s.doc.stageFiles,
+      pinTags: s.doc.pinTags,
+      paperTheme: s.doc.paperTheme,
+      paperPattern: s.doc.paperPattern,
+      docInkStrokes: s.doc.inkStrokes,
+      activeSessionId: s.activeSessionId,
+      activeStepIndex: s.activeStepIndex,
+      stepMode: s.stepMode,
+      chatDrawerOpen: s.chatDrawerOpen,
+      isRunning: s.isRunning,
+      handoverActive: s.handoverActive,
+      pendingQuestion: s.pendingQuestion,
+      focusTargetCardId: s.focusTargetCardId,
+      focusPose: s.focusPose,
+      focusBubble: s.focusBubble,
+      isThinking: s.isThinking,
+      mutateDocument: s.mutateDocument,
+      setPaperBackground: s.setPaperBackground,
+      undoDocument: s.undoDocument,
+      redoDocument: s.redoDocument,
+      autoLayoutCanvas: s.autoLayoutCanvas,
+      selectedCardId: s.selectedCardId,
+      editingCardId: s.editingCardId,
+      setSelectedCardId: s.setSelectedCardId,
+      setEditingCardId: s.setEditingCardId,
+      toggleCardDigestion: s.toggleCardDigestion,
+      setActiveTab: s.setActiveTab,
+      setChatDrawerOpen: s.setChatDrawerOpen,
+      setZoomPct: s.setZoomPct,
+      deletePinTag: s.deletePinTag,
+      convertPinToNoteCard: s.convertPinToNoteCard,
+      speakText: s.speakText,
+      showToast: s.showToast,
+      openCreateModal: s.openCreateModal,
+      insertMathBoardReferenceIntoCurrentSession: s.insertMathBoardReferenceIntoCurrentSession,
+    })),
   );
-  const freshCardIds = useFreshIds(doc.cards.map((card) => card.id));
+  // Assemble only the canvas-owned document slices so streaming message
+  // updates elsewhere on `s.doc` do not re-render React Flow.
+  const doc = useMemo(
+    () => ({
+      id: docId,
+      activeSessionId: docActiveSessionId,
+      cards,
+      edges: docEdges,
+      steps,
+      sessions: activeSession ? [activeSession] : [],
+      stageFileActiveIds,
+      stageFileActiveNames,
+      mathBoard,
+      stageFiles,
+      pinTags,
+      paperTheme,
+      paperPattern,
+      inkStrokes: docInkStrokes,
+    }),
+    [
+      docId,
+      docActiveSessionId,
+      cards,
+      docEdges,
+      steps,
+      activeSession,
+      stageFileActiveIds,
+      stageFileActiveNames,
+      mathBoard,
+      stageFiles,
+      pinTags,
+      paperTheme,
+      paperPattern,
+      docInkStrokes,
+    ],
+  );
+  const cardIds = useMemo(() => cards.map(card => card.id), [cards]);
+  const freshCardIds = useFreshIds(cardIds);
 
   const { setCenter, fitView, screenToFlowPosition } = useReactFlow();
   const containerRef = useRef<HTMLDivElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
 
   const [expandedPinId, setExpandedPinId] = useState<string | null>(null);
-  const [showMiniMap, setShowMiniMap] = useState(false);
+  const isCompact = useCompactViewport();
+  const [showMiniMap, setShowMiniMap] = useState(
+    () => !getViewportProfile().isCompact,
+  );
+  const miniMap = usePanelPresence(showMiniMap);
+  useEffect(() => {
+    if (!isCompact) return;
+    setShowMiniMap(false);
+  }, [isCompact]);
   const [chartToolActive, setChartToolActive] = useState(false);
   const [chartAnchor, setChartAnchor] = useState<{ x: number; y: number } | null>(null);
   const [mathImageModalOpen, setMathImageModalOpen] = useState(false);
-
-  const activeSession = (doc.sessions ?? []).find((s) => s.id === doc.activeSessionId) ?? null;
 
   const {
     inkConfig,
@@ -136,13 +244,11 @@ const CanvasInner: React.FC = () => {
   useEffect(() => {
     if (!chartToolActive || chartAnchor) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setChartToolActive(false);
+      if (event.key === 'Escape' && !shouldIgnoreStageShortcut(event)) setChartToolActive(false);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [chartToolActive, chartAnchor]);
-
-  useCanvasHistoryShortcuts(undoDocument, redoDocument);
 
   const measureHeights = useCallback((): Record<string, number> => {
     const heights: Record<string, number> = {};
@@ -189,14 +295,18 @@ const CanvasInner: React.FC = () => {
   const { searchQuery, setSearchQuery, searchMatches } = useCanvasSearch(doc.cards);
   const mathFiles = useMemo(
     () => mathFilesByName(collectSessionMathFiles(doc, doc.activeSessionId)),
-    [doc.mathBoard, doc.stageFiles, doc.sessions, doc.activeSessionId],
+    // Streaming replaces the session's messages. Only file inputs affect these cards.
+    [doc.mathBoard, doc.stageFiles, doc.activeSessionId, activeSession?.title,
+      activeSession?.activeStage, activeSession?.stageData?.mathBoard, activeSession?.stageData?.stageFiles,
+      stageFileActiveIds?.math, stageFileActiveNames?.math, activeSession?.stageData?.stageFileActiveIds?.math,
+      activeSession?.stageData?.stageFileActiveNames?.math],
   );
   const sessionMathImages = useMemo(
     () =>
       mathImageModalOpen
         ? collectSessionMathImages(doc, doc.activeSessionId)
         : [],
-    [mathImageModalOpen, doc.mathBoard, doc.stageFiles, doc.sessions, doc.activeSessionId],
+    [mathImageModalOpen, mathFiles],
   );
 
   useCanvasCamera({
@@ -224,11 +334,61 @@ const CanvasInner: React.FC = () => {
 
   const { addTypedCard, addImageFilesToCanvas, addFlowchartCard, addChartCardFromSpec } =
     useCanvasCardCreation({
-      cardCount: doc.cards.length,
       mutateDocument,
       setEditingCardId,
       showToast,
     });
+
+  useEffect(() => {
+    return onStageMenuAction((action) => {
+      switch (action.type) {
+        case 'canvas:fit-view':
+          fitAllCards();
+          return;
+        case 'canvas:toggle-minimap':
+          setShowMiniMap((v) => !v);
+          return;
+        case 'canvas:add-text':
+          addTypedCard('text');
+          return;
+        default:
+          return;
+      }
+    });
+  }, [fitAllCards, addTypedCard]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (shouldIgnoreStageShortcut(e)) return;
+      if (handleDocumentHistoryShortcut(e, undoDocument, redoDocument)) return;
+      const mod = e.ctrlKey || e.metaKey;
+      const lower = e.key.toLowerCase();
+      if (mod && e.shiftKey && lower === 'l') {
+        e.preventDefault();
+        tidyCanvas();
+        return;
+      }
+      if (mod || e.altKey) return;
+      if (lower === 'f') {
+        e.preventDefault();
+        fitAllCards();
+      } else if (lower === 'm') {
+        e.preventDefault();
+        setShowMiniMap((v) => !v);
+      } else if (lower === 'n') {
+        e.preventDefault();
+        useAcademyStore.getState().addQuickNoteCard();
+      } else if (lower === 't') {
+        e.preventDefault();
+        addTypedCard('text');
+      } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedCardId && !editingCardId) {
+        e.preventDefault();
+        useAcademyStore.getState().deleteCanvasCard(selectedCardId);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [undoDocument, redoDocument, tidyCanvas, fitAllCards, addTypedCard, selectedCardId, editingCardId]);
 
   const closeChartBuilder = useCallback(() => {
     setChartAnchor(null);
@@ -280,6 +440,7 @@ const CanvasInner: React.FC = () => {
       }),
     [
       doc.cards,
+      doc.steps,
       doc.pinTags,
       doc.paperTheme,
       selectedCardId,
@@ -346,10 +507,6 @@ const CanvasInner: React.FC = () => {
       <CanvasToolbar
         searchQuery={searchQuery}
         onSearchQueryChange={setSearchQuery}
-        canUndo={docUndoStack.length > 0}
-        canRedo={docRedoStack.length > 0}
-        onUndo={undoDocument}
-        onRedo={redoDocument}
         inkConfig={inkConfig}
         onInkConfigChange={handleCanvasInkConfigChange}
         inkStrokeCount={inkStrokes.length}
@@ -437,17 +594,69 @@ const CanvasInner: React.FC = () => {
           position="bottom-left"
           className="no-print !bg-[var(--md-sys-color-surface-container-low)] !border-[var(--md-sys-color-outline-variant)] !rounded-2xl overflow-hidden !shadow-lg"
         />
-        {showMiniMap && (
-          <MiniMap
-            position="bottom-right"
-            nodeColor={CANVAS_FLOW_COLORS.minimapNode}
-            maskColor={CANVAS_FLOW_COLORS.minimapMask}
-            className="no-print !bg-[var(--md-sys-color-surface-container-low)] !border !border-[var(--md-sys-color-outline-variant)] !rounded-2xl overflow-hidden !shadow-xl"
-          />
+        {miniMap.mounted && (
+          <div {...miniMap.props} data-panel="right" className="pointer-events-none absolute inset-0">
+            <MiniMap
+              style={isCompact ? miniMapStyle.compact : miniMapStyle.regular}
+              position="bottom-right"
+              pannable
+              zoomable
+              nodeBorderRadius={6}
+              nodeStrokeWidth={2}
+              ariaLabel="画布缩略图导航"
+              nodeColor={(node) => {
+                if (node.type === 'companionFocus') return 'transparent';
+                if (node.type === 'pinTag') return 'var(--md-sys-color-tertiary)';
+                const data = node.data as {
+                  card?: CanvasCard;
+                  isSelected?: boolean;
+                  isFocused?: boolean;
+                  isSearchMatch?: boolean;
+                } | undefined;
+                if (data?.isSelected || data?.isSearchMatch || data?.isFocused) {
+                  return 'var(--md-sys-color-primary)';
+                }
+                if (data?.card?.digestion === 'internalized') {
+                  return 'var(--md-sys-color-mastery)';
+                }
+                if (data?.card?.kind === 'mindmap' || data?.card?.kind === 'slide-stage') {
+                  return 'var(--md-sys-color-secondary)';
+                }
+                if (data?.card?.kind === 'image') {
+                  return 'var(--md-sys-color-tertiary)';
+                }
+                if (data?.card?.kind === 'text') {
+                  return 'var(--md-sys-color-surface-container-highest)';
+                }
+                return CANVAS_FLOW_COLORS.minimapNode;
+              }}
+              nodeStrokeColor={(node) => {
+                if (node.type === 'companionFocus') return 'transparent';
+                if (node.type === 'pinTag') return 'var(--md-sys-color-on-tertiary-container)';
+                const data = node.data as {
+                  isSelected?: boolean;
+                  isFocused?: boolean;
+                  isSearchMatch?: boolean;
+                } | undefined;
+                if (data?.isSelected) return 'var(--md-sys-color-on-primary-container)';
+                if (data?.isFocused || data?.isSearchMatch) return 'var(--md-sys-color-tertiary)';
+                return 'var(--md-sys-color-outline-variant)';
+              }}
+              maskColor={
+                doc.paperTheme === 'light'
+                  ? CANVAS_FLOW_COLORS.minimapMaskLight
+                  : CANVAS_FLOW_COLORS.minimapMask
+              }
+              maskStrokeColor="var(--md-sys-color-primary)"
+              maskStrokeWidth={2}
+              className={`jj-minimap no-print !bg-[var(--md-sys-color-surface-container-low)] !border !border-[var(--md-sys-color-outline-variant)] !rounded-2xl overflow-hidden !shadow-xl ${!stepMode && !chatDrawerOpen ? 'jj-minimap-with-companion' : ''}`}
+            />
+          </div>
         )}
       </ReactFlow>
 
       <CanvasOverlays
+        key={JSON.stringify([docId, activeSessionId, stageFileActiveIds?.canvas])}
         containerRef={containerRef}
         inkStrokes={inkStrokes}
         inkConfig={inkConfig}

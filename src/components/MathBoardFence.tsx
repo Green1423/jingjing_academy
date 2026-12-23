@@ -1,4 +1,4 @@
-import { Component, useEffect, useLayoutEffect, useMemo, useRef, useState, type FC, type ReactNode } from 'react';
+import { Component, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type FC, type ReactNode } from 'react';
 import type { MathBoardSpec } from '@/types/mathboard';
 import { MathBoardCanvas } from '@/components/mathboard/MathBoardCanvas';
 import { MathBoard3DCanvas } from '@/components/mathboard3d/MathBoard3DCanvas';
@@ -91,7 +91,7 @@ class MathBoardBoundary extends Component<BoundaryProps, BoundaryState> {
  * owns the header chip / title / border and the canvas fills a fixed-height,
  * responsive body (no page-level horizontal overflow).
  */
-export const MathBoardFence: FC<MathBoardFenceProps> = ({
+export const MathBoardFence: FC<MathBoardFenceProps> = memo(({
   spec,
   className = '',
   onReady,
@@ -190,6 +190,6 @@ export const MathBoardFence: FC<MathBoardFenceProps> = ({
       )}
     </div>
   );
-};
+});
 
 export default MathBoardFence;

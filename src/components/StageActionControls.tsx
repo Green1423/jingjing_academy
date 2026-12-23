@@ -1,3 +1,4 @@
+import { SafeDropdownContent, SafePopoverContent } from '@/components/ui/SafeMenuContent';
 import React from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { BoxSelect, Download, MoreHorizontal, Volume2, VolumeX } from 'lucide-react';
@@ -83,10 +84,10 @@ export const StageActionControls: React.FC<StageActionControlsProps> = ({
           </button>
         </Popover.Trigger>
         <Popover.Portal>
-          <Popover.Content data-slot="popover-content"
+          <SafePopoverContent data-slot="popover-content"
             align="end"
             sideOffset={8}
-            className="z-50 w-56 p-2 rounded-2xl bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] shadow-2xl text-xs space-y-1"
+            className="z-50 w-56 max-h-[var(--radix-popover-content-available-height)] overflow-y-auto overscroll-contain p-2 rounded-2xl bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] shadow-2xl text-xs space-y-1"
           >
             {showMarquee && (
               <button
@@ -193,7 +194,7 @@ export const StageActionControls: React.FC<StageActionControlsProps> = ({
             >
               打印 / 导出 (.pdf)
             </button>
-          </Popover.Content>
+          </SafePopoverContent>
         </Popover.Portal>
       </Popover.Root>
     );
@@ -253,7 +254,7 @@ export const StageActionControls: React.FC<StageActionControlsProps> = ({
           </button>
         </DropdownMenu.Trigger>
         <DropdownMenu.Portal>
-          <DropdownMenu.Content data-slot="menu-content"
+          <SafeDropdownContent data-slot="menu-content"
             align="end"
             sideOffset={8}
             className="z-50 w-52 p-1.5 rounded-2xl bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] shadow-2xl text-xs"
@@ -310,7 +311,7 @@ export const StageActionControls: React.FC<StageActionControlsProps> = ({
             >
               打印 / 导出 (.pdf)
             </DropdownMenu.Item>
-          </DropdownMenu.Content>
+          </SafeDropdownContent>
         </DropdownMenu.Portal>
       </DropdownMenu.Root>
     </div>

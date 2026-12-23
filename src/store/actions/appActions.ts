@@ -1,11 +1,12 @@
 /** 应用外壳动作：bootstrap、布局/弹层开关、主题与 Toast。（自 useAcademyStore.ts 原样拆分，动作体保持原逻辑） */
 import type { RuntimeConfig } from '@/types/models';
+import { getViewportProfile } from '@/hooks/useViewportProfile';
 import { applyM3Theme } from '@/theme/m3Theme';
 import { applyMotionPreference, switchThemeWithReveal } from '@/utils/motion';
 import * as api from '@/api/kernel';
 import { resolveEffortForModel } from '@/components/ReasoningEffortSlider';
 import { withModelBudget } from './configActions';
-import { normalizeDoc } from '../documentHelpers';
+import { emptyNotebookDocument, normalizeDoc } from '../documentHelpers';
 import { hasEarlyFinalTeachingBranchSteps } from '@/utils/teachingBranchSteps';
 import {
   LAST_NOTEBOOK_KEY,
@@ -18,6 +19,8 @@ import {
 } from '../storeSettings';
 import type { AcademyStore } from '../types';
 import type { StoreActionContext } from '../actionContext';
+
+let toastTimer: number | undefined;
 
 export const createAppActions = ({ set, get }: StoreActionContext): Pick<
   AcademyStore,
@@ -80,14 +83,9 @@ export const createAppActions = ({ set, get }: StoreActionContext): Pick<
         effortChanged
           ? { ...budgetConfig, reasoningEffort: effectiveEffort }
           : budgetConfig;
-      // Always-on safe speculation: the result stays hidden until Next with the exact
-      // same prompt/doc revision; see sendPromptAction turn-finished and runtime prefetch.
-      const prefetchNeedsEnable = normalizedConfig.prefetchNextStep !== true;
-      const effectiveConfig: RuntimeConfig =
-        prefetchNeedsEnable
-          ? { ...normalizedConfig, prefetchNextStep: true }
-          : normalizedConfig;
-      if (configChanged || effortChanged || prefetchNeedsEnable) {
+      // Legacy configs default to enabled in Rust. Preserve explicit opt-outs.
+      const effectiveConfig = normalizedConfig;
+      if (configChanged || effortChanged) {
         void api.updateRuntimeConfig(effectiveConfig);
       }
 
@@ -137,6 +135,8 @@ export const createAppActions = ({ set, get }: StoreActionContext): Pick<
         forgetLastNotebookId();
         set({
           notebooks: [],
+          // Browser previews intentionally keep their in-memory sample.
+          ...(api.isTauriRuntime() ? { doc: emptyNotebookDocument() } : {}),
           viewMode: 'new-notebook',
           activeSessionId: null,
         });
@@ -176,7 +176,14 @@ export const createAppActions = ({ set, get }: StoreActionContext): Pick<
 
   setSidebarOpen: (sidebarOpen) => set({ sidebarOpen }),
 
-  setChatDrawerOpen: (chatDrawerOpen) => set({ chatDrawerOpen }),
+  // Companion and context-menu requests must reach the visible chat surface.
+  setChatDrawerOpen: (chatDrawerOpen) => {
+    if (getViewportProfile().isNarrow) {
+      set({ mobileSessionPane: chatDrawerOpen ? 'chat' : 'stage' });
+    } else {
+      set({ chatDrawerOpen });
+    }
+  },
 
   setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
 
@@ -218,8 +225,10 @@ export const createAppActions = ({ set, get }: StoreActionContext): Pick<
   },
 
   showToast: (msg) => {
+    if (toastTimer !== undefined) window.clearTimeout(toastTimer);
     set({ toastMessage: msg });
-    window.setTimeout(() => {
+    toastTimer = window.setTimeout(() => {
+      toastTimer = undefined;
       if (get().toastMessage === msg) {
         set({ toastMessage: null });
       }

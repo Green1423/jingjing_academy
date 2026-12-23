@@ -117,13 +117,13 @@ export function MathBoardAlgebraInput({
           autoCapitalize="off"
           spellCheck={false}
           enterKeyHint="done"
-          className="flex-1 w-full min-w-0 px-2.5 py-1.5 rounded-xl text-jj-11-5 bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] focus:border-[var(--md-sys-color-primary)] outline-none placeholder:text-[var(--md-sys-color-on-surface-variant)]/60"
+          className="flex-1 w-full min-w-0 px-2.5 py-1.5 rounded-xl text-jj-11-5 bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline)] aria-invalid:border-[var(--md-sys-color-error)] focus:border-[var(--md-sys-color-primary)] outline-none placeholder:text-[var(--md-sys-color-on-surface-variant)]"
         />
         <button
           type="submit"
           data-testid={`${testIdPrefix}-submit`}
           title={submitTitle}
-          className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-jj-11 font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90 transition-opacity"
+          className="jj-btn-sm shrink-0 inline-flex items-center gap-1 px-2.5 rounded-xl text-jj-11 font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90 transition-opacity"
         >
           <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
           <span>{submitLabel}</span>
@@ -135,7 +135,7 @@ export function MathBoardAlgebraInput({
             onClick={onCancel}
             title="取消编辑（Esc）"
             aria-label="取消编辑原始表达式"
-            className="shrink-0 inline-flex items-center justify-center p-1.5 rounded-xl text-[var(--md-sys-color-on-surface-variant)] bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] transition-colors"
+            className="jj-btn-sm jj-btn-icon shrink-0 inline-flex items-center justify-center p-1.5 rounded-xl text-[var(--md-sys-color-on-surface-variant)] bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] transition-colors"
           >
             <X className="w-3.5 h-3.5" aria-hidden="true" />
           </button>
@@ -146,7 +146,7 @@ export function MathBoardAlgebraInput({
           id={errorId}
           role="alert"
           data-testid={`${testIdPrefix}-error`}
-          className="px-1 text-jj-10 text-jj-pink leading-snug break-words"
+          className="px-1 text-xs text-[var(--md-sys-color-error)] break-words"
         >
           {error}
         </p>

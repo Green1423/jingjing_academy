@@ -1,4 +1,4 @@
-import type { FC } from 'react';
+import { useId, type FC } from 'react';
 import { RefreshCw } from 'lucide-react';
 import {
   EFFORT_FULL_LABELS,
@@ -36,6 +36,7 @@ export const DefaultModelSection: FC<DefaultModelSectionProps> = ({
   setModelAndEffort,
   updateConfigPartial,
 }) => {
+  const modelLabel = useId();
   const deepseekModels = models.filter((m) => m.provider === 'deepseek-official');
   const opencodeModels = models.filter((m) => m.provider === 'opencode-go');
   const customModelGroups = customProviders
@@ -57,7 +58,7 @@ export const DefaultModelSection: FC<DefaultModelSectionProps> = ({
     <div className="p-4 md:p-5 rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] space-y-4">
       <div className="flex items-center justify-between flex-wrap gap-2">
         <div>
-          <h3 className="text-sm font-semibold">当前默认模型</h3>
+          <h3 id={modelLabel} className="text-sm font-semibold">当前默认模型</h3>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
           <button
@@ -72,7 +73,7 @@ export const DefaultModelSection: FC<DefaultModelSectionProps> = ({
             />
             <span>{modelsRefreshing ? '同步中...' : '从 API 刷新'}</span>
           </button>
-          <select
+          <select aria-labelledby={modelLabel}
             value={`${config.provider}::${config.model}`}
             onChange={(e) => {
               const [prov, ...rest] = e.target.value.split('::');
@@ -81,7 +82,7 @@ export const DefaultModelSection: FC<DefaultModelSectionProps> = ({
                 void setModelAndEffort(prov, modelId, config.reasoningEffort);
               }
             }}
-            className="px-3 py-2 rounded-xl text-xs bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] outline-none focus:border-[var(--md-sys-color-primary)] max-w-[260px]"
+            className="px-3 py-2 rounded-xl text-xs bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline)] outline-none focus:border-[var(--md-sys-color-primary)] max-w-[260px]"
           >
             {[
               {

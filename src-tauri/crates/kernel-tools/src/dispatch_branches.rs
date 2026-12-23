@@ -124,6 +124,11 @@ pub(super) async fn delegate_teaching_task(
                     "非法技能名 `{skill}`（仅允许 kebab-case 标识符）"
                 )));
             }
+            if !ctx.skills.read().await.list().iter().any(|meta| meta.name == skill && meta.model_invocable) {
+                return Err(ToolError::InvalidArgs(format!(
+                    "技能 `{skill}` 不存在或不可由模型调用；请先核对可用技能目录。"
+                )));
+            }
             if !skills.iter().any(|existing| existing == skill) {
                 skills.push(skill.to_string());
             }
@@ -142,7 +147,7 @@ pub(super) async fn delegate_teaching_task(
     let initial_prompt = compose_initial_prompt(&course_arrangement, &task, target_label);
     Ok(DispatchOutput::step(
         format!(
-            "已把具体教学任务「{title}」交给新支线会话（ID: {session_id}，建议形态：{target_label}）。系统将在主线本回合结束后把完整课程安排与这一项任务发送到该支线进行制作；主线只在正文中简短说明分工，不要再在主线代做、拆成多个支线或在正文假装已产出成果。"
+            "已把具体教学任务「{title}」交给新支线会话（ID: {session_id}，建议形态：{target_label}）。请告知用户任务已登记为待制作支线；用户点击进入该支线后才会开始制作。主线只在正文中简短说明分工，不要再在主线代做、拆成多个支线或在正文假装已产出成果。"
         ),
         Some(StudyUiEffect::TeachingBranchCreated {
             session_id,
@@ -166,7 +171,19 @@ mod tests {
 
     fn branch_test_ctx(prefetch: bool) -> StudyToolContext {
         let tmp: PathBuf = std::env::temp_dir().join(format!("jj_branch_test_{}", Uuid::new_v4()));
-        crate::test_ctx(&tmp, prefetch)
+        let mut ctx = crate::test_ctx(&tmp, prefetch);
+        let skills_root = tmp.join("skills");
+        let skill_dir = skills_root.join("teach-canvas-step");
+        std::fs::create_dir_all(&skill_dir).expect("create skill dir");
+        std::fs::write(
+            skill_dir.join("SKILL.md"),
+            "---\nname: teach-canvas-step\ndescription: test\n---\n# body\n",
+        )
+        .expect("write skill");
+        ctx.skills = std::sync::Arc::new(tokio::sync::RwLock::new(
+            kernel_skills::SkillRegistry::new(None, vec![skills_root], None),
+        ));
+        ctx
     }
 
     #[tokio::test]
@@ -224,6 +241,7 @@ mod tests {
             json!({ "title": "标题", "courseArrangement": "安排", "task": "x".repeat(MAX_TASK_CHARS + 1) }),
             json!({ "title": "标题", "courseArrangement": "安排", "task": "任务", "targetStage": "unknown" }),
             json!({ "title": "标题", "courseArrangement": "安排", "task": "任务", "skills": ["a", "b", "c"] }),
+            json!({ "title": "标题", "courseArrangement": "安排", "task": "任务", "skills": ["nonexistent-skill"] }),
         ] {
             assert!(delegate_teaching_task(&args, &ctx).await.is_err(), "must reject {args}");
         }

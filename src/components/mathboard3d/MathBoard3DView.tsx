@@ -1,7 +1,10 @@
+import { shouldIgnoreStageShortcut } from '@/utils/stageShortcuts';
+import { usePanelPresence } from '@/utils/motion';
 import {
   forwardRef,
   useCallback,
   useEffect,
+  useId,
   useImperativeHandle,
   useMemo,
   useRef,
@@ -10,7 +13,6 @@ import {
 } from 'react';
 import {
   Axis3d,
-  Boxes,
   Grid3x3,
   Move3d,
   RotateCcw,
@@ -42,6 +44,8 @@ import { parseMathBoard3DAlgebraInput } from '@/utils/mathboard3d/algebraInput';
 import { ToggleChip } from './MathBoard3DControls';
 import { AlgebraPanel, SidebarRail3D, SlidersPanel3D, ToolsPanel, type SidebarTab } from './MathBoard3DPanels';
 import { GraphSlidersDock } from '@/components/mathboard/GraphSlidersDock';
+import { MathBoardBottomSheet } from '@/components/mathboard/MathBoardWorkspaceShell';
+import { onStageMenuAction } from '@/components/contextmenu/stageMenuBus';
 
 export interface MathBoard3DViewHandle {
   exportSvg: () => string;
@@ -87,11 +91,21 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
     onViewChangeRef.current = onViewChange;
     const [selectedId, setSelectedId] = useState<string | null>(null);
     const [previewSlider, setPreviewSlider] = useState<{ id: string; value: number } | null>(null);
+    const [resetSpinKey, setResetSpinKey] = useState(0);
   const [tab, setTab] = useState<SidebarTab>('algebra');
+  const panelId = useId();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(true);
+  const sidebar = usePanelPresence(!sidebarCollapsed);
+  const [sheetOpen, setSheetOpen] = useState(false);
   const showSidebarTab = useCallback((next: SidebarTab) => {
     setTab(next);
     setSidebarCollapsed(false);
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+      setSheetOpen(true);
+    }
+  }, []);
+  const handleSheetTab = useCallback((next: SidebarTab) => {
+    setTab(next);
   }, []);
   const handleRailTab = useCallback((next: SidebarTab) => {
     if (next === tab) {
@@ -161,27 +175,6 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
       setSelectedId((prev) => (prev && removed.has(prev) ? null : prev));
     }, [commitScene]);
 
-    useEffect(() => {
-      const onKeyDown = (e: KeyboardEvent) => {
-        if (e.key !== 'Delete' && e.key !== 'Backspace') return;
-        if (e.ctrlKey || e.metaKey || e.altKey) return;
-        const target = e.target as HTMLElement | null;
-        const editable = Boolean(
-          target &&
-            (target.tagName === 'INPUT' ||
-              target.tagName === 'TEXTAREA' ||
-              target.tagName === 'SELECT' ||
-              target.isContentEditable ||
-              target.closest?.('[role="menu"],[role="dialog"],[role="menuitem"]')),
-        );
-        if (editable || !selectedId) return;
-        e.preventDefault();
-        deleteObject(selectedId);
-      };
-      window.addEventListener('keydown', onKeyDown);
-      return () => window.removeEventListener('keydown', onKeyDown);
-    }, [selectedId, deleteObject]);
-
     const cycleColor = useCallback((obj: MathBoard3DObject) => {
       replaceObject({ ...obj, color: nextMathBoard3DColor(obj.kind, obj.color) });
     }, [replaceObject]);
@@ -228,6 +221,7 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
 
     const resetView = useCallback(() => {
       const current = sceneRef.current;
+      setResetSpinKey((k) => k + 1);
       commitScene({
         ...current,
         view: {
@@ -251,6 +245,44 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
       });
     }, [commitScene]);
 
+    useEffect(() => {
+      const onKeyDown = (e: KeyboardEvent) => {
+        // Both dimensions stay mounted. Only the visible board owns shortcuts.
+        if (shouldIgnoreStageShortcut(e) || !rootRef.current?.getClientRects().length) return;
+        if ((e.key === 'Delete' || e.key === 'Backspace') && !e.ctrlKey && !e.metaKey && !e.altKey && selectedId) {
+          e.preventDefault();
+          deleteObject(selectedId);
+          return;
+        }
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        const lower = e.key.toLowerCase();
+        if (lower === 'g') {
+          e.preventDefault();
+          toggleViewFlag('showGrid');
+        } else if (lower === 'a') {
+          e.preventDefault();
+          toggleViewFlag('showAxes');
+        } else if (lower === 'l') {
+          e.preventDefault();
+          toggleViewFlag('showLabels');
+        } else if (lower === 'r' || e.key === '0') {
+          e.preventDefault();
+          resetView();
+        } else if (e.key === '+' || e.key === '=') {
+          e.preventDefault();
+          zoomBy(1.25);
+        } else if (e.key === '-') {
+          e.preventDefault();
+          zoomBy(0.8);
+        } else if (lower === 't') {
+          e.preventDefault();
+          showSidebarTab('tools');
+        }
+      };
+      window.addEventListener('keydown', onKeyDown);
+      return () => window.removeEventListener('keydown', onKeyDown);
+    }, [selectedId, deleteObject, toggleViewFlag, resetView, zoomBy, showSidebarTab]);
+
     const exportSvgString = useCallback((): string => {
       const fromCanvas = canvasRef.current?.exportSvg();
       if (fromCanvas) return fromCanvas;
@@ -267,6 +299,10 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
       resetView: () => resetView(),
       clearObjects: () => clearObjects(),
       getObjectCount: () => sceneRef.current.objects.length,
+      openSheet: (nextTab?: SidebarTab) => {
+        if (nextTab) setTab(nextTab);
+        setSheetOpen(true);
+      },
     }), [exportSvgString, zoomBy, resetView, clearObjects]);
 
     useEffect(() => {
@@ -274,6 +310,47 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
       bridge(controller);
       return () => bridge(null);
     }, [bridge, controller]);
+
+    useEffect(() => {
+      return onStageMenuAction((action) => {
+        switch (action.type) {
+          case 'mb3d:open-tab':
+            showSidebarTab(action.tab);
+            return;
+          case 'mb3d:toggle-flag':
+            toggleViewFlag(action.flag);
+            return;
+          case 'mb3d:reset-view':
+            resetView();
+            return;
+          case 'mb3d:zoom':
+            zoomBy(action.factor);
+            return;
+          case 'mb3d:clear-objects':
+            clearObjects();
+            return;
+          case 'mb3d:select-object':
+            setSelectedId(action.id);
+            showSidebarTab('algebra');
+            return;
+          case 'mb3d:cycle-color': {
+            const obj = sceneRef.current.objects.find((item) => item.id === action.id);
+            if (obj) cycleColor(obj);
+            return;
+          }
+          case 'mb3d:toggle-hidden': {
+            const obj = sceneRef.current.objects.find((item) => item.id === action.id);
+            if (obj) toggleHidden(obj);
+            return;
+          }
+          case 'mb3d:delete-object':
+            deleteObject(action.id);
+            return;
+          default:
+            return;
+        }
+      });
+    }, [showSidebarTab, toggleViewFlag, resetView, zoomBy, clearObjects, cycleColor, toggleHidden, deleteObject]);
 
     useImperativeHandle(ref, () => ({
       exportSvg: () => exportSvgString(),
@@ -290,6 +367,41 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
 
     const zoomPercent = Math.round(view.zoom * 100);
     const isEmpty = scene.objects.length === 0;
+    const objectCount = scene.objects.length - sliders3d.length;
+    const renderPanelContent = (onClose?: () => void) =>
+      tab === 'algebra' ? (
+        <AlgebraPanel
+          scene={scene}
+          issues={issues}
+          selectedId={selectedId}
+          onSelect={handleSelect}
+          onCycleColor={cycleColor}
+          onToggleHidden={toggleHidden}
+          onDelete={deleteObject}
+          onReplace={replaceObject}
+          onAddExpression={handleAddAlgebraInput}
+          onClose={onClose}
+        />
+      ) : tab === 'tools' ? (
+        <ToolsPanel
+          onAdd={handleAdd}
+          onClear={clearObjects}
+          canClear={!isEmpty}
+          onClose={onClose}
+        />
+      ) : (
+        <SlidersPanel3D
+          sliders={sliders3d}
+          selectedId={selectedId}
+          onSelect={setSelectedId}
+          onReplace={replaceObject}
+          onEdit={(id) => {
+            setSelectedId(id);
+            setTab('algebra');
+          }}
+          onClose={onClose}
+        />
+      );
 
     return (
       <div
@@ -300,51 +412,25 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
         data-mathboard3d-view=""
         aria-label={title?.trim() || '3D 数学画板'}
       >
-        <div className="flex min-h-0 flex-1 flex-col gap-3 p-3 md:p-4 lg:flex-row">
+        <div className="jj-mb3d-layout flex min-h-0 flex-1 flex-row gap-2 p-2 md:gap-3 md:p-3 lg:p-4">
           <aside
-            className={`jj-math-sidebar flex shrink-0 overflow-hidden rounded-3xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] shadow-sm ${sidebarCollapsed ? 'h-auto w-[58px] lg:h-auto lg:w-[58px]' : 'h-[340px] w-full lg:h-auto lg:w-[356px] xl:w-[372px]'}`}
+            className={`jj-mb3d-sidebar jj-math-sidebar hidden lg:flex shrink-0 overflow-hidden rounded-3xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] shadow-sm ${!sidebar.mounted ? 'h-auto w-[64px]' : 'h-auto w-[356px] xl:w-[372px]'}`}
             data-testid="mb3d-sidebar"
             data-collapsed={sidebarCollapsed ? 'true' : 'false'}
             aria-label="3D 工作区侧边栏"
           >
-            <SidebarRail3D tab={tab} onTab={handleRailTab} collapsed={sidebarCollapsed} objectCount={scene.objects.length - sliders3d.length} sliderCount={sliders3d.length} />
-            {!sidebarCollapsed && <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="mb3d-sidebar-content">
-              {tab === 'algebra' ? (
-                <AlgebraPanel
-                  scene={scene}
-                  issues={issues}
-                  selectedId={selectedId}
-                  onSelect={handleSelect}
-                  onCycleColor={cycleColor}
-                  onToggleHidden={toggleHidden}
-                  onDelete={deleteObject}
-                  onReplace={replaceObject}
-                  onAddExpression={handleAddAlgebraInput}
-                />
-              ) : tab === 'tools' ? (
-                <ToolsPanel
-                  onAdd={handleAdd}
-                  onClear={clearObjects}
-                  canClear={!isEmpty}
-                />
-              ) : (
-                <SlidersPanel3D
-                  sliders={sliders3d}
-                  selectedId={selectedId}
-                  onSelect={setSelectedId}
-                  onReplace={replaceObject}
-                  onEdit={(id) => {
-                    setSelectedId(id);
-                    showSidebarTab('algebra');
-                  }}
-                />
-              )}
-            </div>}
+            <SidebarRail3D panelId={panelId} tab={tab} onTab={handleRailTab} collapsed={sidebarCollapsed} objectCount={objectCount} sliderCount={sliders3d.length} />
+            {sidebar.mounted && (
+              <div {...sidebar.props} data-panel="left" className="flex min-h-0 min-w-0 flex-1 flex-col" id={panelId} role="tabpanel" aria-labelledby={panelId + '-' + tab} data-testid="mb3d-sidebar-content">
+                {renderPanelContent()}
+              </div>
+            )}
           </aside>
 
           <section
-            className="relative min-h-[270px] min-w-0 flex-1 overflow-hidden rounded-3xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-lowest)] shadow-sm lg:min-h-[320px]"
+            className="relative min-h-[180px] min-w-0 flex-1 overflow-hidden touch-none overscroll-none rounded-3xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-lowest)] shadow-sm md:min-h-[220px] lg:min-h-[320px]"
             data-testid="mb3d-canvas-shell"
+            data-ctx-zone="mathboard3d"
             aria-label="3D 画布"
           >
             <MathBoard3DCanvas
@@ -377,81 +463,80 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
               }}
             />
 
-            {/* Compact orbit hint + zoom readout (bottom-left on narrow screens). */}
-            <div className="pointer-events-none absolute left-2 top-2 z-10 flex max-w-[calc(100%-1rem)] flex-wrap items-center gap-1.5">
-              <span
-                className="inline-flex items-center gap-1.5 rounded-full border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)]/92 px-2.5 py-1 text-jj-11 text-[var(--md-sys-color-on-surface-variant)] shadow-sm"
-                data-testid="mb3d-orbit-hint"
-              >
-                <Move3d className="h-3 w-3 shrink-0 text-[var(--md-sys-color-primary)]" />
-                拖动旋转 · 双指缩放 · 滚轮缩放
-              </span>
-              <span
-                className="hidden items-center rounded-full border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)]/92 px-2 py-1 text-jj-10 tabular-nums text-[var(--md-sys-color-on-surface-variant)] shadow-sm sm:inline-flex"
-                data-testid="mb3d-zoom-readout"
-              >
-                缩放 {zoomPercent}%
-              </span>
-            </div>
-
-            {/* 3D-only view controls: compact overlay cluster instead of a second app bar. */}
-            <div
-              className="absolute right-2 top-2 z-20 flex items-center gap-0.5 rounded-full border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)]/92 p-1 shadow-sm"
-              role="toolbar"
-              aria-label="3D 视图控制"
-              data-testid="mb3d-view-controls"
-            >
-              <button
-                type="button"
-                data-testid="mb3d-reset-view"
-                onClick={resetView}
-                title="重置视角（方位角、俯仰角与缩放复原）"
-                aria-label="重置视角"
-                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 py-1 text-jj-11 font-medium text-[var(--md-sys-color-on-surface-variant)] transition-colors hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)]"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">重置</span>
-              </button>
-              <span className="mx-0.5 h-4 w-px shrink-0 bg-[var(--md-sys-color-outline-variant)]" />
-              <ToggleChip active={view.showGrid} onClick={() => toggleViewFlag('showGrid')} testId="mb3d-toggle-grid" title="显示 / 隐藏 xOy 平面网格" label="网格">
-                <Grid3x3 className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">网格</span>
-              </ToggleChip>
-              <ToggleChip active={view.showAxes} onClick={() => toggleViewFlag('showAxes')} testId="mb3d-toggle-axes" title="显示 / 隐藏 X、Y、Z 坐标轴、刻度与轴标签" label="轴">
-                <Axis3d className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">轴</span>
-              </ToggleChip>
-              <ToggleChip active={view.showLabels} onClick={() => toggleViewFlag('showLabels')} testId="mb3d-toggle-labels" title="显示 / 隐藏对象标签、轴字母与刻度数字" label="标签">
-                <Tag className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">标签</span>
-              </ToggleChip>
-            </div>
-
-            {isEmpty && (
-              <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center p-4" data-testid="mb3d-empty">
-                <div className="pointer-events-auto w-full max-w-sm space-y-3 rounded-3xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)]/95 p-5 text-center shadow-xl">
-                  <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]">
-                    <Boxes className="h-6 w-6" />
-                  </div>
-                  <div className="space-y-1">
-                    <h3 className="text-sm font-semibold">从三维图形开始</h3>
-                  </div>
-                  <div className="flex flex-wrap items-center justify-center gap-2">
-                    <button
-                      type="button"
-                      data-testid="mb3d-empty-tools"
-                      onClick={() => showSidebarTab('tools')}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] px-4 py-2 text-xs font-medium hover:bg-[var(--md-sys-color-surface-container-high)]"
-                    >
-                      <Boxes className="h-3.5 w-3.5" />
-                      打开工具
-                    </button>
-                  </div>
-                </div>
+            {/* Single non-overlapping top overlay row: hint (flex-1 truncate) + view controls (shrink-0). */}
+            <div className="jj-board-overlay jj-bar-spring pointer-events-none absolute left-2 right-2 top-2 z-20 flex items-center justify-between gap-2">
+              <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                <span
+                  className="jj-view-pill inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)]/92 px-2.5 text-jj-11 text-[var(--md-sys-color-on-surface-variant)] shadow-sm"
+                  data-testid="mb3d-orbit-hint"
+                  title="拖动旋转 · 双指缩放 · 滚轮缩放（触控板滑移旋转）"
+                >
+                  <Move3d className="h-3 w-3 shrink-0 text-[var(--md-sys-color-primary)]" />
+                  <span className="truncate">
+                    <span className="sm:hidden">拖动旋转 · 双指缩放</span>
+                    <span className="hidden sm:inline">
+                      拖动旋转 · 双指缩放 · 滚轮缩放
+                      <span className="hidden lg:inline">（触控板滑移旋转）</span>
+                    </span>
+                  </span>
+                </span>
+                <span
+                  className="jj-view-pill hidden shrink-0 items-center rounded-full border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)]/92 px-2 text-jj-10 tabular-nums text-[var(--md-sys-color-on-surface-variant)] shadow-sm sm:inline-flex"
+                  data-testid="mb3d-zoom-readout"
+                >
+                  缩放 {zoomPercent}%
+                </span>
               </div>
-            )}
+
+              {/* 3D-only view controls: compact overlay cluster pinned right. */}
+              <div
+                className="pointer-events-auto flex shrink-0 items-center jj-view-pill gap-0.5 rounded-full border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)]/92 shadow-sm"
+                role="toolbar"
+                aria-label="3D 视图控制"
+                data-testid="mb3d-view-controls"
+              >
+                <button
+                  type="button"
+                  data-testid="mb3d-reset-view"
+                  onClick={resetView}
+                  title="重置视角（方位角、俯仰角与缩放复原）"
+                  aria-label="重置视角"
+                  className="jj-press-scale inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-transparent text-jj-11 font-medium text-[var(--md-sys-color-on-surface-variant)] transition-colors hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)]"
+                >
+                  <span key={resetSpinKey} className={resetSpinKey > 0 ? 'inline-flex animate-jj-spin-once' : 'inline-flex'}>
+                    <RotateCcw className="h-3.5 w-3.5" />
+                  </span>
+                  <span className="hidden sm:inline">重置</span>
+                </button>
+                <span className="mx-0.5 h-4 w-px shrink-0 bg-[var(--md-sys-color-outline-variant)]" />
+                <ToggleChip active={view.showGrid} onClick={() => toggleViewFlag('showGrid')} testId="mb3d-toggle-grid" title="显示 / 隐藏 xOy 平面网格" label="网格">
+                  <Grid3x3 className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">网格</span>
+                </ToggleChip>
+                <ToggleChip active={view.showAxes} onClick={() => toggleViewFlag('showAxes')} testId="mb3d-toggle-axes" title="显示 / 隐藏 X、Y、Z 坐标轴、刻度与轴标签" label="轴">
+                  <Axis3d className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">轴</span>
+                </ToggleChip>
+                <ToggleChip active={view.showLabels} onClick={() => toggleViewFlag('showLabels')} testId="mb3d-toggle-labels" title="显示 / 隐藏对象标签、轴字母与刻度数字" label="标签">
+                  <Tag className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">标签</span>
+                </ToggleChip>
+              </div>
+            </div>
           </section>
         </div>
+
+        <MathBoardBottomSheet
+          open={sheetOpen}
+          dimension="3d"
+          tab={tab}
+          onTab={handleSheetTab}
+          objectCount={objectCount}
+          sliderCount={sliders3d.length}
+          onClose={() => setSheetOpen(false)}
+        >
+          {renderPanelContent(() => setSheetOpen(false))}
+        </MathBoardBottomSheet>
       </div>
     );
   },

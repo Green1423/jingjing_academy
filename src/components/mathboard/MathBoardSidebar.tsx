@@ -3,7 +3,6 @@ import {
   Circle as CircleIcon,
   CircleDot,
   DraftingCompass,
-  ListTree,
   Minus,
   MousePointer2,
   MoveRight,
@@ -18,6 +17,10 @@ import {
 import type { MathBoardColor } from '@/types/mathboard';
 import type { MathBoardTool } from '@/utils/mathboard/engine';
 import { MATHBOARD_COLORS, MATHBOARD_COLOR_LABELS } from '@/utils/mathboard/spec';
+import {
+  MathBoardSidebarRail,
+  type MathBoardSidebarTab,
+} from './MathBoardWorkspaceShell';
 
 type IconComponent = React.ComponentType<{ className?: string }>;
 
@@ -64,7 +67,7 @@ export const QUICK_MEASURE_TOOLS: { id: string; label: string }[] = [
   { id: 'angle', label: '角度' },
 ];
 
-export type SidebarTab = 'algebra' | 'tools' | 'sliders';
+export type SidebarTab = MathBoardSidebarTab;
 
 /** Narrow vertical rail with three sibling tabs: 代数区, 工具 and 滑动条. */
 export const SidebarRail: React.FC<{
@@ -72,83 +75,9 @@ export const SidebarRail: React.FC<{
   onTab: (tab: SidebarTab) => void;
   objectCount: number;
   sliderCount: number;
+  panelId: string;
   collapsed?: boolean;
-}> = ({ tab, onTab, objectCount, sliderCount, collapsed = false }) => {
-  const tabClass = (active: boolean) =>
-    `w-full flex flex-col items-center justify-center gap-1 py-2.5 rounded-2xl text-jj-10 font-medium leading-none transition-colors ${
-      active
-        ? 'bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] shadow-sm'
-        : 'text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)] hover:bg-[var(--md-sys-color-surface-container-high)]'
-    }`;
-  return (
-    <div
-      role="tablist"
-      aria-label="画板侧边栏"
-      aria-orientation="vertical"
-      data-testid="mb-sidebar-rail"
-      className="w-[58px] shrink-0 flex flex-col items-center gap-1.5 p-1.5 bg-[var(--md-sys-color-surface-container)] border-r border-[var(--md-sys-color-outline-variant)]/70"
-    >
-      <button
-        type="button"
-        role="tab"
-        data-testid="mb-side-tab-algebra"
-        aria-selected={tab === 'algebra'}
-        aria-expanded={!collapsed}
-        title="代数区：按类别查看对象、坐标 / 方程与属性"
-        onClick={() => onTab('algebra')}
-        className={tabClass(tab === 'algebra')}
-      >
-        <ListTree className="w-4 h-4" />
-        <span>代数区</span>
-        <span
-          className={`px-1.5 py-px rounded-full text-jj-9-5 tabular-nums ${
-            tab === 'algebra'
-              ? 'bg-[var(--md-sys-color-on-primary)]/15'
-              : 'bg-[var(--md-sys-color-surface-container-high)]'
-          }`}
-        >
-          {objectCount}
-        </span>
-      </button>
-      <button
-        type="button"
-        role="tab"
-        data-testid="mb-side-tab-tools"
-        aria-selected={tab === 'tools'}
-        aria-expanded={!collapsed}
-        title="工具：基本对象、构造、函数与曲线、度量"
-        onClick={() => onTab('tools')}
-        className={tabClass(tab === 'tools')}
-      >
-        <DraftingCompass className="w-4 h-4" />
-        <span>工具</span>
-      </button>
-      <button
-        type="button"
-        role="tab"
-        data-testid="mb-side-tab-sliders"
-        data-mb-side-tab="sliders"
-        aria-selected={tab === 'sliders'}
-        aria-expanded={!collapsed}
-        title="滑动条：集中调整参数当前值"
-        onClick={() => onTab('sliders')}
-        className={tabClass(tab === 'sliders')}
-      >
-        <SlidersHorizontal className="w-4 h-4" />
-        <span>滑动条</span>
-        <span
-          className={`px-1.5 py-px rounded-full text-jj-9-5 tabular-nums ${
-            tab === 'sliders'
-              ? 'bg-[var(--md-sys-color-on-primary)]/15'
-              : 'bg-[var(--md-sys-color-surface-container-high)]'
-          }`}
-        >
-          {sliderCount}
-        </span>
-      </button>
-    </div>
-  );
-};
+}> = (props) => <MathBoardSidebarRail dimension="2d" {...props} />;
 
 /** 工具 tab content: vertically scrolling, grouped tool palette inside the sidebar. */
 export const ToolsPanel: React.FC<{
@@ -162,7 +91,7 @@ export const ToolsPanel: React.FC<{
   onClose?: () => void;
 }> = ({ tool, canClear, onPickTool, onOpenConstruct, onAddFunction, onAddSlider, onClear, onClose }) => {
   const btnClass = (active: boolean) =>
-    `inline-flex items-center gap-1.5 w-full min-w-0 h-9 px-2.5 rounded-xl text-jj-11-5 font-medium text-left whitespace-nowrap transition-colors border ${
+    `jj-board-tool inline-flex items-center gap-1.5 w-full px-2.5 rounded-xl text-jj-11-5 font-medium text-left whitespace-nowrap transition-colors border ${
       active
         ? 'bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] border-[var(--md-sys-color-primary)] shadow-sm'
         : 'bg-[var(--md-sys-color-surface-container)] text-[var(--md-sys-color-on-surface)] border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]'
@@ -181,7 +110,7 @@ export const ToolsPanel: React.FC<{
             data-testid="mb-close-tools"
             onClick={onClose}
             title="关闭侧边栏"
-            className="p-1 rounded-full hover:bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)]"
+            className="jj-btn-sm jj-btn-icon p-1 rounded-full hover:bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)]"
           >
             <X className="w-3.5 h-3.5" />
           </button>

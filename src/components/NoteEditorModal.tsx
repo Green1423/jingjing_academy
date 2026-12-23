@@ -17,7 +17,7 @@ import {
  */
 export const NoteEditorModal: React.FC = () => {
   const { editingCardId, setEditingCardId, cards, mutateDocument, toggleCardDigestion } = useAcademyStore(
-    // The modal stays mounted while closed. The cards array keeps its identity
+    // The cards array keeps its identity
     // during message streaming unless the canvas actually changes.
     useShallow((s) => ({ editingCardId: s.editingCardId, setEditingCardId: s.setEditingCardId, cards: s.doc.cards, mutateDocument: s.mutateDocument, toggleCardDigestion: s.toggleCardDigestion })),
   );
@@ -97,7 +97,7 @@ export const NoteEditorModal: React.FC = () => {
             <button
               type="button"
               onClick={() => toggleCardDigestion(card.id)}
-              className={`px-3 py-1 rounded-full text-xs font-medium flex items-center gap-1.5 ${
+              className={`jj-btn-md px-3 rounded-full text-xs font-medium flex items-center gap-1.5 ${
                 card.digestion === 'internalized'
                   ? 'bg-[var(--md-sys-color-mastery-container)] text-[var(--md-sys-color-mastery)]'
                   : 'bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-tertiary)]'
@@ -113,7 +113,7 @@ export const NoteEditorModal: React.FC = () => {
             <button
               type="button"
               onClick={handleDelete}
-              className="p-2 rounded-full text-[var(--md-sys-color-error)] hover:bg-[var(--md-sys-color-error-container)]"
+              className="jj-btn-md jj-btn-icon p-2 rounded-full text-[var(--md-sys-color-error)] hover:bg-[var(--md-sys-color-error-container)]"
               title="删除卡片"
             >
               <Trash2 className="w-4 h-4" />
@@ -121,7 +121,7 @@ export const NoteEditorModal: React.FC = () => {
             <button
               type="button"
               onClick={handleSave}
-              className="p-2 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]"
+              className="jj-btn-md jj-btn-icon p-2 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]"
             >
               <X className="w-4 h-4" />
             </button>
@@ -243,7 +243,7 @@ export const NoteEditorModal: React.FC = () => {
             <button
               type="button"
               onClick={handleSave}
-              className="px-4 py-1.5 rounded-full font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)]"
+              className="jj-btn-md px-4 rounded-full font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)]"
             >
               完成并保存
             </button>

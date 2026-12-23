@@ -86,6 +86,25 @@ class MainActivity : TauriActivity() {
    * onPostResume (before the page's first theme effect) and make attachment
    * idempotent so the theme bridge is never missing on cold start.
    */
+  private fun applyWebViewViewportSettings(webView: WebView) {
+    // Disable WebView page-level zoom & rubber-band overscroll so fixed headers,
+    // bottom bars, and canvas controls never shift or clip off-screen on phones.
+    // Canvas/Mindmap/MathBoard pinch-zoom uses JS PointerEvents directly.
+    webView.overScrollMode = View.OVER_SCROLL_NEVER
+    webView.isHorizontalScrollBarEnabled = false
+    val swDp = resources.configuration.smallestScreenWidthDp
+    val systemZoom = (resources.configuration.fontScale * 100f).toInt()
+    // Preserve the user's system font scale on tablets (sw >= 600dp, e.g. OPD2404
+    // at 135%), while clamping narrow phones so fixed chrome never clips off-screen.
+    val targetZoom = if (swDp >= 600) systemZoom.coerceIn(100, 140) else systemZoom.coerceIn(100, 115)
+    webView.settings.apply {
+      setSupportZoom(false)
+      builtInZoomControls = false
+      displayZoomControls = false
+      textZoom = targetZoom
+    }
+  }
+
   private fun attachThemeBridge() {
     if (themeBridgeAttached) return
     val webView = findWebView(window.decorView)
@@ -98,6 +117,7 @@ class MainActivity : TauriActivity() {
       return
     }
     webView.addJavascriptInterface(ThemeBridge(), "JingjingAndroidTheme")
+    applyWebViewViewportSettings(webView)
     themeBridgeAttached = true
   }
 
@@ -123,7 +143,9 @@ class MainActivity : TauriActivity() {
           WindowInsetsCompat.Type.ime()
       )
       v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-      insets
+      // Consume insets after applying native padding so the WebView does not
+      // double-apply env(safe-area-inset-*) on top/bottom/sides.
+      WindowInsetsCompat.CONSUMED
     }
   }
 
@@ -133,6 +155,8 @@ class MainActivity : TauriActivity() {
     // Re-assert current polarity after activity resume if the web layer had
     // already selected light mode before the bridge was attached.
     applyNativeTheme(darkTheme)
+    findWebView(window.decorView)?.let { applyWebViewViewportSettings(it) }
+    findViewById<View>(android.R.id.content)?.let { ViewCompat.requestApplyInsets(it) }
   }
 
   override fun onDestroy() {

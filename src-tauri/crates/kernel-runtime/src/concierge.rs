@@ -61,10 +61,19 @@ impl AcademyRuntime {
         };
         let turn_key = concierge_turn_key(&origin_doc_id, Some(&effective_cid));
 
+        let doc_snap = match self.snapshot_turn_doc(&origin_doc_id, None).await {
+            Ok(doc) => doc,
+            Err(message) => {
+                let _ = tx.send(RuntimeEvent::Error { message }).await;
+                let _ = tx.send(RuntimeEvent::TurnFinished {
+                    step_committed: false, handover: false, lesson_completed: false,
+                }).await;
+                return;
+            }
+        };
         // Scoped cancellation: NEVER cancels any teaching session or any other concierge thread!
         let (run_id, cancel) = self.register_turn_cancel(&turn_key).await;
 
-        let doc_snap = self.snapshot_turn_doc(&origin_doc_id, None).await;
         let turn_doc = Arc::new(RwLock::new(doc_snap.clone()));
         let turn_focus = Arc::new(RwLock::new(self.focus.read().await.clone()));
         let workspace_root = self.vault.notebook_workspace_dir(&doc_snap.id);
@@ -575,7 +584,7 @@ impl AcademyRuntime {
                 let _ = tx.send(RuntimeEvent::ToolFinished { outcome }).await;
             }
             let tdoc_snap = turn_doc.read().await.clone();
-            self.persist_concierge_doc_update_from_base(
+            if let Err(message) = self.persist_concierge_doc_update_from_base(
                 &tdoc_snap,
                 Some(&doc_snap),
                 &origin_doc_id,
@@ -583,7 +592,10 @@ impl AcademyRuntime {
                 is_system,
                 &[],
             )
-            .await;
+            .await {
+                self.finish_unsaved_turn(&turn_key, run_id, &cancel, &tx, message).await;
+                return;
+            }
             if !cancel.is_cancelled() && !executed_for_visual.is_empty() {
                 let visual_msgs = self
                     .collect_visual_feedback_messages(
@@ -650,16 +662,22 @@ impl AcademyRuntime {
             final_msgs.extend(tool_msgs);
         }
         let final_tdoc = turn_doc.read().await.clone();
-            self.persist_concierge_doc_update_from_base(
-                &final_tdoc,
-                Some(&doc_snap),
-                &origin_doc_id,
+        if let Err(message) = self.persist_concierge_doc_update_from_base(
+            &final_tdoc,
+            Some(&doc_snap),
+            &origin_doc_id,
             Some(&effective_cid),
             is_system,
             &final_msgs,
         )
-        .await;
+        .await {
+            self.finish_unsaved_turn(&turn_key, run_id, &cancel, &tx, message).await;
+            return;
+        }
         self.clear_turn_cancel(&turn_key, run_id).await;
+        if cancel.is_cancelled() {
+            return;
+        }
 
         let _ = tx
             .send(RuntimeEvent::TurnFinished {

@@ -133,7 +133,15 @@ pub(crate) fn read_session_state(dir: &Path, turn_key: &str) -> Option<SessionCo
 }
 
 pub(crate) fn delete_session_state(dir: &Path, turn_key: &str) {
-    let _ = std::fs::remove_file(state_file_path(dir, turn_key));
+    remove_state_file(&state_file_path(dir, turn_key));
+}
+
+fn remove_state_file(path: &Path) {
+    if let Err(error) = std::fs::remove_file(path) {
+        if error.kind() != std::io::ErrorKind::NotFound {
+            eprintln!("[session-state] 删除会话状态失败：{error}");
+        }
+    }
 }
 
 fn turn_key_from_stem(stem: &str) -> Option<String> {
@@ -176,7 +184,7 @@ pub(crate) fn delete_session_states_where(dir: &Path, belongs: impl Fn(&str) -> 
             None => envelope_turn_key(&path).is_some_and(|key| belongs(&key)),
         };
         if matches {
-            let _ = std::fs::remove_file(&path);
+            remove_state_file(&path);
         }
     }
 }
@@ -192,42 +200,107 @@ pub(crate) fn clear_session_state_files(dir: &Path) {
             .to_str()
             .is_some_and(|n| n.starts_with(STATE_FILE_PREFIX))
         {
-            let _ = std::fs::remove_file(entry.path());
+            remove_state_file(&entry.path());
         }
     }
 }
 
 impl AcademyRuntime {
-    /// Persist a snapshot. Callers must clone the state and drop the
-    /// `session_states` guard before calling: no filesystem I/O under the lock.
-    pub(crate) async fn store_session_state(&self, turn_key: &str, state: &SessionConversationState) {
+    /// Session deletion cancels the owner before evicting its cache entry.
+    /// Recheck under the same cache lock after every potentially slow turn save.
+    pub(crate) async fn publish_turn_state(
+        &self,
+        key: &str,
+        state: SessionConversationState,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> bool {
+        {
+            let mut states = self.session_states.write().await;
+            if cancel.is_cancelled() {
+                return false;
+            }
+            states.insert(key.to_owned(), state);
+        }
+        self.store_session_state(key).await;
+        !cancel.is_cancelled()
+    }
+
+    /// Snapshot the latest cached state *after* entering the queue. A queued
+    /// write cannot resurrect a cleared key or overwrite a more recent change.
+    pub(crate) async fn store_session_state(&self, turn_key: &str) {
+        let guard = self.session_io.clone().lock_owned().await;
+        let Some(state) = self.session_states.read().await.get(turn_key).cloned() else {
+            return;
+        };
         let dir = self.session_state_dir.clone();
-        let key = turn_key.to_string();
-        let state = state.clone();
-        match tokio::task::spawn_blocking(move || write_session_state(&dir, &key, &state)).await {
+        let key = turn_key.to_owned();
+        match tokio::task::spawn_blocking(move || {
+            // Even if the waiting future is dropped, fsync/rename must finish
+            // before a subsequent clear can proceed.
+            let _guard = guard;
+            write_session_state(&dir, &key, &state)
+        }).await {
             Ok(Ok(_)) => {}
             Ok(Err(error)) => eprintln!("[session-state] 保存会话状态失败：{error}"),
             Err(error) => eprintln!("[session-state] 保存会话状态任务异常：{error}"),
         }
     }
 
-    pub(crate) fn load_stored_session_state(
+    pub(crate) async fn load_cached_or_stored_session_state(
         &self,
         turn_key: &str,
     ) -> Option<SessionConversationState> {
-        read_session_state(&self.session_state_dir, turn_key)
+        if let Some(state) = self.session_states.read().await.get(turn_key).cloned() {
+            return Some(state);
+        }
+        let _guard = self.session_io.lock().await;
+        if let Some(state) = self.session_states.read().await.get(turn_key).cloned() {
+            return Some(state);
+        }
+        let dir = self.session_state_dir.clone();
+        let key = turn_key.to_owned();
+        let restored = tokio::task::spawn_blocking(move || read_session_state(&dir, &key))
+            .await
+            .unwrap_or_else(|error| {
+                eprintln!("[session-state] 加载会话状态任务异常：{error}");
+                None
+            })?;
+        Some(self.session_states.write().await.entry(turn_key.to_owned())
+            .or_insert(restored).clone())
     }
 
-    pub(crate) fn remove_stored_session_state(&self, turn_key: &str) {
-        delete_session_state(&self.session_state_dir, turn_key);
+    async fn remove_session_files(
+        &self,
+        guard: tokio::sync::OwnedMutexGuard<()>,
+        remove: impl FnOnce(&Path) + Send + 'static,
+    ) {
+        let dir = self.session_state_dir.clone();
+        if let Err(error) = tokio::task::spawn_blocking(move || {
+            let _guard = guard;
+            remove(&dir);
+        }).await {
+            eprintln!("[session-state] 清理会话状态任务异常：{error}");
+        }
     }
 
-    pub(crate) fn remove_stored_session_states_where(&self, belongs: impl Fn(&str) -> bool) {
-        delete_session_states_where(&self.session_state_dir, belongs);
+    pub(crate) async fn remove_stored_session_state(&self, key: String) {
+        let guard = self.session_io.clone().lock_owned().await;
+        self.session_states.write().await.remove(&key);
+        self.remove_session_files(guard, move |dir| delete_session_state(dir, &key)).await;
     }
 
-    pub(crate) fn remove_all_stored_session_states(&self) {
-        clear_session_state_files(&self.session_state_dir);
+    pub(crate) async fn remove_stored_session_states_where(
+        &self, belongs: impl Fn(&str) -> bool + Send + 'static,
+    ) {
+        let guard = self.session_io.clone().lock_owned().await;
+        self.session_states.write().await.retain(|key, _| !belongs(key));
+        self.remove_session_files(guard, move |dir| delete_session_states_where(dir, belongs)).await;
+    }
+
+    pub(crate) async fn remove_all_stored_session_states(&self) {
+        let guard = self.session_io.clone().lock_owned().await;
+        self.session_states.write().await.clear();
+        self.remove_session_files(guard, clear_session_state_files).await;
     }
 }
 
@@ -433,7 +506,7 @@ mod tests {
         let key = session_turn_key(&doc.id, Some("sess-1"));
         let state = rich_state(TeachingMode::CanvasStep);
         rt.session_states.write().await.insert(key.clone(), state.clone());
-        rt.store_session_state(&key, &state).await;
+        rt.store_session_state(&key).await;
         drop(rt);
 
         let (reloaded, _) = make_runtime(&tmp);
@@ -479,6 +552,115 @@ mod tests {
         let _ = std::fs::remove_dir_all(tmp);
     }
 
+    #[test]
+    fn stalled_disk_keeps_reads_live_and_writers_ordered() {
+        let executor = tokio::runtime::Builder::new_current_thread()
+            .enable_all().max_blocking_threads(1).build().unwrap();
+        executor.block_on(async {
+            let tmp = test_dir();
+            let (rt, mut doc) = make_runtime(&tmp);
+            let old = doc.clone();
+            doc.revision += 1;
+            doc.title = "新快照".into();
+            let (release, wait) = std::sync::mpsc::channel();
+            let (started, ready) = tokio::sync::oneshot::channel();
+            let blocker = tokio::task::spawn_blocking(move || {
+                started.send(()).unwrap();
+                let _ = wait.recv_timeout(std::time::Duration::from_secs(5));
+            });
+            ready.await.unwrap();
+            let writer = rt.set_document(doc.clone());
+            tokio::pin!(writer);
+            // Poll into the queued blocking save, then inspect the live document.
+            tokio::select! {
+                biased;
+                _ = &mut writer => panic!("blocking pool should still be busy"),
+                _ = tokio::task::yield_now() => {}
+            }
+            assert!(rt.save_gate.try_lock().is_err());
+            for _ in 0..100 {
+                assert_eq!(rt.document.try_read().unwrap().title, old.title);
+            }
+            release.send(()).unwrap();
+            let (first, late) = tokio::join!(writer, rt.set_document(old));
+            first.unwrap();
+            late.unwrap();
+            blocker.await.unwrap();
+            assert_eq!(rt.get_document().await.title, doc.title);
+            assert_eq!(rt.vault.load_notebook(&doc.id).unwrap().title, doc.title);
+            let index = tmp.join("vault/notebooks.json");
+            std::fs::write(index, b"broken").unwrap();
+            doc.revision += 1;
+            doc.title = "不应发布".into();
+            assert!(rt.set_document(doc).await.is_err());
+            assert_eq!(rt.get_document().await.title, "新快照");
+            std::fs::remove_dir_all(tmp).unwrap();
+        });
+    }
+
+    #[tokio::test]
+    async fn deletion_failure_preserves_hot_and_cold_history_and_turn() {
+        let tmp = test_dir();
+        let (rt, doc) = make_runtime(&tmp);
+        let key = session_turn_key(&doc.id, Some("sess-1"));
+        let state = rich_state(TeachingMode::CanvasStep);
+        rt.session_states.write().await.insert(key.clone(), state.clone());
+        rt.store_session_state(&key).await;
+        let token = tokio_util::sync::CancellationToken::new();
+        rt.turn_cancels.write().await.insert(key.clone(), (1, token.clone()));
+        let index = tmp.join("vault/notebooks.json");
+        let original = std::fs::read(&index).unwrap();
+        std::fs::write(&index, b"broken index").unwrap();
+        assert!(rt.delete_notebook(&doc.id).await.is_err());
+        assert!(read_session_state(&rt.session_state_dir, &key).is_some());
+        assert!(rt.session_states.read().await.contains_key(&key));
+        assert!(!token.is_cancelled());
+        assert_eq!(rt.get_document().await.id, doc.id);
+        std::fs::write(index, original).unwrap();
+        let (remaining, next) = rt.delete_notebook(&doc.id).await.unwrap();
+        assert!(remaining.is_empty() && next.is_none());
+        assert!(token.is_cancelled());
+        assert!(!rt.publish_turn_state(&key, state, &token).await);
+        assert!(rt.load_cached_or_stored_session_state(&key).await.is_none());
+        assert_eq!(rt.get_document().await.id, VaultStore::empty_placeholder_document().id);
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
+    async fn deletion_failure_when_successor_is_unreadable_keeps_current_notebook() {
+        let tmp = test_dir();
+        let (rt, doc) = make_runtime(&tmp);
+        let other = rt.vault.create_notebook("下一本").unwrap();
+        let path = tmp.join("vault/notebooks").join(&other.id).join("canvas.json");
+        std::fs::write(path, b"broken document").unwrap();
+        assert!(rt.delete_notebook(&doc.id).await.is_err());
+        assert_eq!(rt.get_document().await.id, doc.id);
+        assert!(rt.vault.load_notebook(&doc.id).is_ok());
+        assert_eq!(rt.vault.list_notebooks().unwrap().len(), 2);
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
+    async fn queued_write_after_clear_cannot_recreate_cold_history() {
+        let tmp = test_dir();
+        let (rt, doc) = make_runtime(&tmp);
+        let key = session_turn_key(&doc.id, Some("sess-1"));
+        rt.session_states.write().await.insert(key.clone(), rich_state(TeachingMode::CanvasStep));
+        rt.store_session_state(&key).await;
+        assert!(state_file_path(&rt.session_state_dir, &key).exists());
+        // Queue both operations before releasing the gate, in FIFO order.
+        let gate = rt.session_io.lock().await;
+        tokio::join!(
+            biased;
+            rt.clear_session_state(&doc.id, "sess-1"),
+            rt.store_session_state(&key),
+            async { drop(gate) },
+        );
+        assert!(rt.load_cached_or_stored_session_state(&key).await.is_none());
+        assert!(!state_file_path(&rt.session_state_dir, &key).exists());
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
     #[tokio::test]
     async fn clear_reset_and_delete_remove_persisted_state_files() {
         let tmp = test_dir();
@@ -494,10 +676,10 @@ mod tests {
             states.insert(key.clone(), state.clone());
             states.insert(other_key.clone(), state.clone());
         }
-        rt.store_session_state(&key, &state).await;
-        rt.store_session_state(&other_key, &state).await;
-        rt.store_session_state(&concierge_key, &state).await;
-        rt.store_session_state(&long_key, &state).await;
+        rt.store_session_state(&key).await;
+        rt.store_session_state(&other_key).await;
+        write_session_state(&rt.session_state_dir, &concierge_key, &state).unwrap();
+        write_session_state(&rt.session_state_dir, &long_key, &state).unwrap();
 
         // set_document view switching must keep the live session-state cache.
         let another = rt.vault.create_notebook("另一个").unwrap();

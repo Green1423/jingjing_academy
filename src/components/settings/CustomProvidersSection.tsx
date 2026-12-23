@@ -4,7 +4,8 @@ import type { CustomProviderConfig, ModelDescriptor } from '@/types/models';
 import { PROVIDER_PRESETS } from './helpers';
 
 export interface CustomProvidersSectionProps {
-  busy: string | null;
+  busy: ReadonlySet<string>;
+  providerOperation: string | null;
   customProviders: CustomProviderConfig[];
   models: ModelDescriptor[];
   editingProviderId: string | null;
@@ -31,6 +32,7 @@ export interface CustomProvidersSectionProps {
 
 export const CustomProvidersSection: FC<CustomProvidersSectionProps> = ({
   busy,
+  providerOperation,
   customProviders,
   models,
   editingProviderId,
@@ -138,7 +140,7 @@ export const CustomProvidersSection: FC<CustomProvidersSectionProps> = ({
                     <button
                       type="button"
                       data-testid={`clear-custom-provider-key-${cp.id}`}
-                      disabled={busy === `clear-cp-key-${cp.id}`}
+                      disabled={providerOperation !== null}
                       onClick={() => void onClearCustomProviderKey(cp)}
                       title="只清空这个提供商的 API Key，保留名称、地址、协议和模型列表"
                       className="shrink-0 px-3 py-2 rounded-xl text-xs border border-[var(--md-sys-color-error)]/35 text-[var(--md-sys-color-error)] hover:bg-[var(--md-sys-color-error-container)] disabled:opacity-50"
@@ -157,20 +159,21 @@ export const CustomProvidersSection: FC<CustomProvidersSectionProps> = ({
                   />
                   <button
                     type="button"
-                    disabled={busy === `probe-${cp.id}`}
+                    disabled={providerOperation !== null}
                     onClick={() => void onProbeCustomModels(cp.id)}
                     className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] shrink-0 disabled:opacity-50"
                     title="实时请求该提供商的 /models 接口获取模型与思考强度"
                   >
                     <RefreshCw
-                      className={`w-3.5 h-3.5 ${busy === `probe-${cp.id}` ? 'animate-spin' : ''}`}
+                      className={`w-3.5 h-3.5 ${providerOperation === `probe-${cp.id}` ? 'animate-spin' : ''}`}
                     />
                     <span>拉取模型</span>
                   </button>
                 </div>
-                <div className="flex items-center justify-between pt-1">
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                   <button
                     type="button"
+                    disabled={providerOperation !== null}
                     onClick={() => void onDeleteCustomProvider(cp)}
                     className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-[var(--md-sys-color-error)] border border-[var(--md-sys-color-error)]/30 hover:bg-[var(--md-sys-color-error-container)]"
                   >
@@ -180,6 +183,7 @@ export const CustomProvidersSection: FC<CustomProvidersSectionProps> = ({
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
+                      disabled={providerOperation !== null || busy.has(`test-${cp.id}`)}
                       onClick={() => void onTest(cp.id)}
                       className="px-3 py-1.5 rounded-xl border border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]"
                     >
@@ -187,7 +191,7 @@ export const CustomProvidersSection: FC<CustomProvidersSectionProps> = ({
                     </button>
                     <button
                       type="button"
-                      disabled={busy === `cp-${cp.id}`}
+                      disabled={providerOperation !== null}
                       onClick={() => void onSaveCustomProvider(cp.id)}
                       className="px-4 py-1.5 rounded-xl font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)]"
                     >
@@ -288,13 +292,13 @@ export const CustomProvidersSection: FC<CustomProvidersSectionProps> = ({
             />
             <button
               type="button"
-              disabled={busy === 'probe-new'}
+              disabled={providerOperation !== null}
               onClick={() => void onProbeCustomModels()}
               className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] shrink-0 disabled:opacity-50"
               title="实时请求该提供商的 /models 接口获取模型与思考强度"
             >
               <RefreshCw
-                className={`w-3.5 h-3.5 ${busy === 'probe-new' ? 'animate-spin' : ''}`}
+                className={`w-3.5 h-3.5 ${providerOperation === 'probe-new' ? 'animate-spin' : ''}`}
               />
               <span>从 API 拉取</span>
             </button>
@@ -309,6 +313,7 @@ export const CustomProvidersSection: FC<CustomProvidersSectionProps> = ({
             </button>
             <button
               type="button"
+              disabled={providerOperation !== null}
               onClick={() => void onSaveCustomProvider()}
               className="px-4 py-1.5 rounded-xl font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)]"
             >

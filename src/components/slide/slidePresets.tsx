@@ -59,6 +59,7 @@ export const CALLOUT_TONES: Record<
 };
 
 export type DragState = {
+  pointerId: number;
   mode: 'move' | 'resize-se' | 'resize-e' | 'resize-s';
   blockId: string;
   startClientX: number;

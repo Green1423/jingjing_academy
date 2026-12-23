@@ -43,87 +43,80 @@ export async function openPdfDocumentFromBytes(
     wasmUrl: `${baseUrl}wasm/`,
     useSystemFonts: true,
   });
-  return loadingTask.promise;
+  try {
+    return await loadingTask.promise;
+  } catch (error) {
+    await loadingTask.destroy().catch(reportCleanupError);
+    throw error;
+  }
+}
+
+function reportCleanupError(error: unknown) {
+  console.warn('PDF 资源释放失败', error);
 }
 
 interface CachedPdfEntry {
-  key: string;
-  doc: pdfjsLib.PDFDocumentProxy;
-  lastUsedAt: number;
+  promise: Promise<pdfjsLib.PDFDocumentProxy>;
+  readers: number;
 }
 
+// Map insertion order is the LRU order. Loading, viewing and rendering all
+// hold a reader until release. Evict only idle entries, never an open viewer.
 const pdfDocCache = new Map<string, CachedPdfEntry>();
-const pdfLoadInFlight = new Map<string, Promise<pdfjsLib.PDFDocumentProxy>>();
 const MAX_CACHED_PDFS = 3;
 
-function evictOldestPdfIfNeeded() {
-  if (pdfDocCache.size <= MAX_CACHED_PDFS) return;
-  let oldestKey: string | null = null;
-  let oldestTime = Infinity;
-  for (const [k, v] of pdfDocCache.entries()) {
-    if (v.lastUsedAt < oldestTime) {
-      oldestTime = v.lastUsedAt;
-      oldestKey = k;
-    }
-  }
-  if (oldestKey) {
-    const entry = pdfDocCache.get(oldestKey);
-    pdfDocCache.delete(oldestKey);
-    if (entry) {
-      void (entry.doc as unknown as { destroy?: () => Promise<void> }).destroy?.();
-    }
+function evictIdlePdfs() {
+  for (const [key, entry] of pdfDocCache) {
+    if (pdfDocCache.size <= MAX_CACHED_PDFS) break;
+    if (entry.readers) continue;
+    pdfDocCache.delete(key);
+    void entry.promise.then(doc => doc.loadingTask.destroy()).catch(reportCleanupError);
   }
 }
 
-/**
- * Loads & caches a `PDFDocumentProxy` by `(notebookId, sourceId)` (or inline `pdfBase64`),
- * avoiding repeated multi-MB IPC transfers and re-parsing when inspecting multiple pages.
- */
-export async function getOrLoadPdfDocument(args: {
+interface PdfSource {
   notebookId?: string | null;
   sourceId?: string | null;
   pdfBase64?: string | null;
-}): Promise<pdfjsLib.PDFDocumentProxy> {
-  const cacheKey =
-    args.notebookId && args.sourceId ? `${args.notebookId}::${args.sourceId}` : null;
+}
 
-  if (cacheKey) {
-    const hit = pdfDocCache.get(cacheKey);
-    if (hit) {
-      hit.lastUsedAt = Date.now();
-      return hit.doc;
-    }
-    const pending = pdfLoadInFlight.get(cacheKey);
-    if (pending) return pending;
+async function loadPdf(args: PdfSource) {
+  let b64 = args.pdfBase64;
+  if (!b64 && args.notebookId && args.sourceId) {
+    const payload = await api.loadStudyMaterialView(args.notebookId, args.sourceId);
+    b64 = payload.binaryBase64;
   }
+  if (!b64) throw new Error('未能读取到 PDF 二进制数据');
+  return openPdfDocumentFromBytes(base64ToUint8Array(b64));
+}
 
-  const loader = (async () => {
-    let b64 = args.pdfBase64 ?? '';
-    if (!b64 && args.notebookId && args.sourceId) {
-      const payload = await api.loadStudyMaterialView(args.notebookId, args.sourceId);
-      b64 = payload.binaryBase64 ?? '';
-    }
-    if (!b64) {
-      throw new Error('未能读取到 PDF 二进制数据');
-    }
-    const bytes = base64ToUint8Array(b64);
-    const pdfDoc = await openPdfDocumentFromBytes(bytes);
-    if (cacheKey) {
-      pdfDocCache.set(cacheKey, { key: cacheKey, doc: pdfDoc, lastUsedAt: Date.now() });
-      evictOldestPdfIfNeeded();
-    }
-    return pdfDoc;
-  })();
-
-  if (cacheKey) {
-    pdfLoadInFlight.set(cacheKey, loader);
-    try {
-      return await loader;
-    } finally {
-      pdfLoadInFlight.delete(cacheKey);
-    }
+export async function acquirePdfDocument(args: PdfSource) {
+  const key = args.notebookId && args.sourceId ? JSON.stringify([args.notebookId, args.sourceId]) : null;
+  const entry = (key && pdfDocCache.get(key)) || { promise: loadPdf(args), readers: 0 };
+  entry.readers++;
+  if (key) {
+    pdfDocCache.delete(key);
+    pdfDocCache.set(key, entry);
   }
-  return loader;
+  try {
+    const doc = await entry.promise;
+    evictIdlePdfs();
+    let released = false;
+    return {
+      doc,
+      release() {
+        if (released) return;
+        released = true;
+        entry.readers--;
+        if (key) evictIdlePdfs();
+        else void doc.loadingTask.destroy().catch(reportCleanupError);
+      },
+    };
+  } catch (error) {
+    entry.readers--;
+    if (key && pdfDocCache.get(key) === entry) pdfDocCache.delete(key);
+    throw error;
+  }
 }
 
 export async function renderPdfPageToJpeg(

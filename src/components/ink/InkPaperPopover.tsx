@@ -1,3 +1,4 @@
+import { SafePopoverContent } from '@/components/ui/SafeMenuContent';
 import type { FC } from 'react';
 import * as Popover from '@radix-ui/react-popover';
 import { SlidersHorizontal } from 'lucide-react';
@@ -26,11 +27,11 @@ export const InkPaperPopover: FC<InkPaperPopoverProps> = ({
       </button>
     </Popover.Trigger>
     <Popover.Portal>
-      <Popover.Content data-slot="popover-content"
+      <SafePopoverContent data-slot="popover-content"
         side="bottom"
         align="start"
         sideOffset={8}
-        className="z-50 w-72 p-3.5 rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] shadow-2xl space-y-3 text-xs"
+        className="z-50 max-w-[calc(100vw-1rem)] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto overscroll-contain w-72 p-3.5 rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] shadow-2xl space-y-3 text-xs"
       >
         <div className="font-semibold">设置页面背景</div>
         <div className="flex items-center gap-3">
@@ -43,6 +44,7 @@ export const InkPaperPopover: FC<InkPaperPopoverProps> = ({
             ).map((t) => (
               <button
                 key={t.id}
+                aria-pressed={paperTheme === t.id}
                 type="button"
                 onClick={() => onPaperChange(t.id, paperPattern)}
                 className="flex flex-col items-center gap-1"
@@ -50,7 +52,7 @@ export const InkPaperPopover: FC<InkPaperPopoverProps> = ({
                 <span
                   style={{ backgroundColor: t.bg }}
                   className={`w-7 h-7 rounded-full border ${
-                    paperTheme === t.id ? 'ring-2 ring-[var(--md-sys-color-tertiary)] border-[var(--md-sys-color-tertiary)]' : 'border-white/25'
+                    paperTheme === t.id ? 'ring-2 ring-[var(--md-sys-color-tertiary)] border-[var(--md-sys-color-tertiary)]' : 'border-jj-paper/25'
                   }`}
                 />
                 <span className="text-jj-10-5">{t.label}</span>
@@ -68,6 +70,7 @@ export const InkPaperPopover: FC<InkPaperPopoverProps> = ({
             ).map((p) => (
               <button
                 key={p.id}
+                aria-pressed={paperPattern === p.id}
                 type="button"
                 onClick={() => onPaperChange(paperTheme, p.id)}
                 className={`py-1.5 rounded-xl border text-jj-10-5 ${
@@ -81,7 +84,7 @@ export const InkPaperPopover: FC<InkPaperPopoverProps> = ({
             ))}
           </div>
         </div>
-      </Popover.Content>
+      </SafePopoverContent>
     </Popover.Portal>
   </Popover.Root>
 );

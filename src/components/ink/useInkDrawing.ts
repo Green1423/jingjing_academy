@@ -1,4 +1,4 @@
-import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import {
   detectRulerSnap,
   projectPointOntoRulerEdge,
@@ -28,27 +28,67 @@ export function useInkDrawing({
   pageIndex,
   onChangeStrokes,
 }: UseInkDrawingParams) {
-  const [draft, setDraft] = useState<InkStroke | null>(null);
-  const erasingRef = useRef(false);
+  const [draft, renderDraft] = useState<InkStroke | null>(null);
+  const draftRef = useRef<InkStroke | null>(null);
+  const [erased, renderErased] = useState<InkStroke[] | null>(null);
+  const erasedRef = useRef<InkStroke[] | null>(null);
+  const owner = useRef<number | null>(null);
+  const base = useRef<InkStroke[] | null>(null);
+  const detach = useRef<(() => void) | null>(null);
+  const setDraft = (stroke: InkStroke | null) => {
+    draftRef.current = stroke;
+    renderDraft(stroke);
+  };
   const rulerLockSideRef = useRef<RulerEdgeSide | null>(null);
 
   const active = config.activeTool !== 'pointer';
 
+  const resetGesture = () => {
+    detach.current?.();
+    detach.current = null;
+    owner.current = null;
+    base.current = null;
+    rulerLockSideRef.current = null;
+    erasedRef.current = null;
+    renderErased(null);
+    setDraft(null);
+  };
+
+  // A tool/page change or rotation invalidates local SVG coordinates.
+  useLayoutEffect(() => {
+    if (owner.current !== null) resetGesture();
+  }, [config.activeTool, pageIndex]);
+
+  useLayoutEffect(() => () => detach.current?.(), []);
+
   const eraseAt = (x: number, y: number) => {
-    const next = eraseStrokesAt(strokes, {
+    const next = eraseStrokesAt(erasedRef.current ?? strokes, {
       x,
       y,
       radiusPx: config.eraser.radiusPx,
       mode: config.eraser.mode,
       pageIndex,
     });
-    if (next) onChangeStrokes(next);
+    if (next) {
+      erasedRef.current = next;
+      renderErased(next);
+    }
   };
 
   const handlePointerDown = (e: ReactPointerEvent<SVGSVGElement>) => {
     if (!active || e.button !== 0) return;
     e.stopPropagation();
+    if (owner.current !== null) return;
     e.currentTarget.setPointerCapture(e.pointerId);
+    owner.current = e.pointerId;
+    base.current = strokes;
+    // Long PDFs may mount hundreds of overlays. Listen only while drawing.
+    window.addEventListener('resize', resetGesture);
+    window.addEventListener('blur', resetGesture);
+    detach.current = () => {
+      window.removeEventListener('resize', resetGesture);
+      window.removeEventListener('blur', resetGesture);
+    };
     const rect = e.currentTarget.getBoundingClientRect();
     let x = e.clientX - rect.left;
     let y = e.clientY - rect.top;
@@ -56,7 +96,6 @@ export function useInkDrawing({
     rulerLockSideRef.current = null;
 
     if (config.activeTool === 'eraser') {
-      erasingRef.current = true;
       eraseAt(x, y);
       return;
     }
@@ -116,14 +155,15 @@ export function useInkDrawing({
   };
 
   const handlePointerMove = (e: ReactPointerEvent<SVGSVGElement>) => {
-    if (!active) return;
+    if (!active || owner.current !== e.pointerId) return;
+    const draft = draftRef.current;
     const rect = e.currentTarget.getBoundingClientRect();
     let x = e.clientX - rect.left;
     let y = e.clientY - rect.top;
     const p = e.pressure || 0.5;
 
     if (config.activeTool === 'eraser') {
-      if (erasingRef.current) eraseAt(x, y);
+      eraseAt(x, y);
       return;
     }
     if (!draft) return;
@@ -146,15 +186,19 @@ export function useInkDrawing({
     }
   };
 
-  const handlePointerUp = () => {
-    erasingRef.current = false;
-    rulerLockSideRef.current = null;
-    if (!draft) return;
-    if (draft.points.length >= 2) {
-      onChangeStrokes([...strokes, draft]);
-    }
-    setDraft(null);
+  const handlePointerCancel = (e: ReactPointerEvent<SVGSVGElement>) => {
+    if (owner.current === e.pointerId) resetGesture();
   };
 
-  return { active, draft, handlePointerDown, handlePointerMove, handlePointerUp };
+  const handlePointerUp = (e: ReactPointerEvent<SVGSVGElement>) => {
+    if (owner.current !== e.pointerId) return;
+    const stroke = draftRef.current;
+    // Do not replace concurrent changes (e.g. undo) with a stale eraser preview.
+    const next = base.current === strokes ? erasedRef.current : null;
+    resetGesture();
+    if (next) onChangeStrokes(next);
+    else if (stroke && stroke.points.length >= 2) onChangeStrokes([...strokes, stroke]);
+  };
+
+  return { active, draft, erased, handlePointerDown, handlePointerMove, handlePointerUp, handlePointerCancel };
 }

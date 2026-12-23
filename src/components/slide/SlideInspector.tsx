@@ -1,3 +1,4 @@
+import { usePanelPresence } from '@/utils/motion';
 import React, { useState } from 'react';
 import { Copy, Layers, PanelRightClose, PanelRightOpen, Trash2, X } from 'lucide-react';
 import type { CanvasDocument, SlideBlock, SlideFrame } from '@/types/models';
@@ -7,6 +8,7 @@ import { SlideBlockContentEditor } from './SlideBlockContentEditors';
 import { SlideBlockGeometryEditor } from './SlideBlockGeometryEditor';
 import { SlideDeckProperties } from './SlideDeckProperties';
 import { slideMarkdownDiagramKind } from './slideDiagramMarkdown';
+import { getViewportProfile } from '@/hooks/useViewportProfile';
 
 interface SlideInspectorProps {
   selectedBlock: SlideBlock | null;
@@ -47,9 +49,14 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
     selectedBlock?.content.kind === 'text'
       ? slideMarkdownDiagramKind(selectedBlock.content.markdown)
       : null;
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(() => {
+    const viewport = getViewportProfile();
+    return viewport.width < 1280 || viewport.isCompact;
+  });
 
-  if (collapsed) {
+  const inspector = usePanelPresence(!collapsed);
+
+  if (!inspector.mounted) {
     return (
       <aside
         data-testid="slide-inspector-collapsed"
@@ -74,13 +81,14 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
 
   return (
     <aside
+      key="properties"
+      {...inspector.props}
+      data-panel="inspector"
       data-testid="slide-inspector"
       data-collapsed="false"
       data-inspector-mode={selectedBlock ? 'block' : 'deck'}
       aria-label="幻灯片与文稿属性"
-      className={`no-print ${
-        selectedBlock ? 'flex' : 'hidden xl:flex'
-      } w-full xl:w-76 max-h-[45%] xl:max-h-none shrink-0 flex-col p-3.5 md:p-4 gap-3.5 bg-[var(--md-sys-color-surface-container-low)] border-t xl:border-t-0 xl:border-l border-[var(--md-sys-color-outline-variant)] overflow-y-auto`}
+      className="no-print flex w-full md:w-72 xl:w-76 max-h-[45%] md:max-h-none shrink-0 flex-col p-3.5 md:p-4 gap-3.5 bg-[var(--md-sys-color-surface-container-low)] border-t md:border-t-0 md:border-l border-[var(--md-sys-color-outline-variant)] overflow-y-auto"
     >
       {selectedBlock ? (
         <>
@@ -104,7 +112,7 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                 type="button"
                 data-testid="slide-inspector-collapse"
                 onClick={() => setCollapsed(true)}
-                className="p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--md-sys-color-primary)]/55"
+                className="jj-btn-sm jj-btn-icon p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--md-sys-color-primary)]/55"
                 title="收起属性侧栏"
                 aria-label="收起幻灯片与文稿属性"
                 aria-expanded="true"
@@ -114,7 +122,7 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
               <button
                 type="button"
                 onClick={onBringToFront}
-                className="p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]"
+                className="jj-btn-sm jj-btn-icon p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]"
                 title="置于顶层"
               >
                 <Layers className="w-3.5 h-3.5" />
@@ -122,7 +130,7 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
               <button
                 type="button"
                 onClick={onDuplicateBlock}
-                className="p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]"
+                className="jj-btn-sm jj-btn-icon p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]"
                 title="复制元素"
               >
                 <Copy className="w-3.5 h-3.5" />
@@ -133,7 +141,7 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                   updateActiveFrameBlocks((bs) => bs.filter((b) => b.id !== selectedBlock.id));
                   onSelectBlock(null);
                 }}
-                className="p-1.5 rounded-full text-[var(--md-sys-color-error)] hover:bg-[var(--md-sys-color-error-container)]"
+                className="jj-btn-sm jj-btn-icon p-1.5 rounded-full text-[var(--md-sys-color-error)] hover:bg-[var(--md-sys-color-error-container)]"
                 title="删除元素"
               >
                 <Trash2 className="w-3.5 h-3.5" />
@@ -141,7 +149,7 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
               <button
                 type="button"
                 onClick={() => onSelectBlock(null)}
-                className="xl:hidden p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]"
+                className="jj-btn-sm jj-btn-icon xl:hidden p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]"
                 title="收起面板"
               >
                 <X className="w-3.5 h-3.5" />

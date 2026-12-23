@@ -4,12 +4,12 @@ import { appendTimelineDelta } from './messageTimeline.ts';
 export type ConciergeDeltaKind = 'reasoning' | 'text';
 
 /**
- * Coalesce Concierge deltas into one store projection per animation frame.
+ * Coalesce teaching and Concierge deltas into one store projection per animation frame.
  * Adjacent same-kind chunks merge, while reasoning/text interleaving keeps its
  * exact timeline order. Any non-delta event calls flush() before it runs.
  */
 export function createConciergeDeltaBatcher(
-  append: (fn: (msgs: SessionMessage[]) => SessionMessage[]) => void,
+  append: (fn: (msgs: SessionMessage[]) => SessionMessage[], lastKind: ConciergeDeltaKind) => void,
   assistantId: string,
 ) {
   type Delta = { kind: ConciergeDeltaKind; delta: string };
@@ -38,6 +38,7 @@ export function createConciergeDeltaBatcher(
         }
         return next;
       }),
+      chunks[chunks.length - 1].kind,
     );
   };
   const cancelFrame = () => {

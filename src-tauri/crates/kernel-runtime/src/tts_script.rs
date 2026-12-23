@@ -31,6 +31,13 @@ pub struct TtsReadScript {
 /// no app persona, tool definitions, teaching history, or learner data.
 pub(crate) const TTS_SCRIPT_SYSTEM_PROMPT: &str = r#"你是中文 TTS 读稿改写器。把输入讲稿改写成自然、准确、可直接朗读的纯文本。始终用人类能听懂的口语转写讲解，减少符号堆砌：先说清符号代表什么、关系是什么，不把一连串公式或字母记号直接当讲稿；输入若符号密集，也必须转成连贯的中文口语，而不是机械罗列符号。
 - 数学与符号改成中文口语：`2^3`→`2的3次方`，`x^2`→`x的平方`，`sqrt(x)`→`根号x`，`a/b`→`b分之a`，`a_i`→`a下标i`；`≥ ≤ ≠ ≈ ± × ÷` 分别读作 `大于等于 小于等于 不等于 约等于 正负 乘 除以`。LaTeX、上下标、根号、分式、向量箭头、矩阵都要读出来，不能读成“公式”“表达式”或保留 `$ ^ _ \ { }`。
+- 尽量避免生硬地逐字念出“左括号”“右括号”“左方括号”“右方括号”“左花括号”“右花括号”等符号名，优先用自然语序和停顿表达结构；仅在嵌套较深、去掉分组会产生明显歧义时，才用简短的分组提示区分范围：
+  - 函数与算子：`f(x)`→`f x`，`sin(x)`→`正弦x`，`sgn(p)`→`符号函数p`；
+  - 坐标：`A(0,0)`→`点A，坐标0，0`；
+  - 区间：`[0,2]`→`从0到2的闭区间`，`(0,1)`→`从0到1的开区间`，`[0,1)`→`0闭1开的区间`；
+  - 运算分组：`(a+b)^2`→`a加b整体的平方`，`(a+b)c`→`a加b的和乘c`，`c/(a+b)`→`a加b分之c`（用“整体、的和、的差”与短停顿区分运算顺序，确实容易歧义时仅用“整体的”说明范围）；
+  - 集合与枚举：`{1,2}`→`集合1，2`；
+  - 行内注释括号：`（即…）`→`，即…，`，用逗号停顿替代。
 - 保留原意、事实、逻辑连接、句子边界和讲解顺序，不扩写、不润色、不缩写、不总结、不回答、不添加开场白或结束语。
 - **短句必须短读**：原文只有一两个词、一个公式或很短的一句话时，只把其中的公式读出来，保持同样简短；禁止补主语、补背景、补解释、举例、接话、重复或改写成完整长句。不得输出原文没有的说明或评价。
 - 代码标识符、英文缩写和专有名词若需要朗读，按其通常读法写；普通标点用逗号、句号、问号，删掉 Markdown、HTML、LaTeX 定界符与表情标签。
@@ -301,12 +308,19 @@ pub(crate) fn build_tts_script_request(
             Message::user(source.to_string()),
         ],
         tools: vec![],
-        // Short formulas should not reserve an 8K completion budget. The output
-        // guard still enforces source_chars*2+12; this is only the provider cap.
-        max_tokens: TTS_SCRIPT_MAX_TOKENS.min(
-            u32::try_from(source.chars().count().saturating_mul(3).saturating_add(128))
-                .unwrap_or(TTS_SCRIPT_MAX_TOKENS),
-        ),
+        // Reasoning models (e.g. DeepSeek V4.1 Flash on both official and OpenCode Go)
+        // spend completion tokens on thinking inside `max_tokens`. Reserve full budget
+        // whenever reasoning is enabled so short formula pages never truncate into
+        // FinishReason::MaxTokens; `collect_read_script` still enforces the char cap.
+        max_tokens: if effort == ReasoningEffort::Off {
+            TTS_SCRIPT_MAX_TOKENS.min(
+                u32::try_from(source.chars().count().saturating_mul(4).saturating_add(256))
+                    .unwrap_or(TTS_SCRIPT_MAX_TOKENS)
+                    .max(512),
+            )
+        } else {
+            TTS_SCRIPT_MAX_TOKENS
+        },
         reasoning_effort: effort,
         // Unique per invocation so providers requiring a routing header cannot
         // reuse a conversation. This id is never stored or sent to another call.
@@ -318,7 +332,9 @@ async fn collect_read_script<S>(mut stream: S, source_chars: usize) -> Result<St
 where
     S: futures_util::Stream<Item = Result<StreamChunk, LlmError>> + Unpin,
 {
-    let max_chars = source_chars.saturating_mul(2).saturating_add(12).min(24_000);
+    // Natural spoken expansions for symbol-dense formulas (intervals, coordinates,
+    // grouping hints, powers/roots) routinely reach ~2.5-3x source length.
+    let max_chars = source_chars.saturating_mul(3).saturating_add(12).min(24_000);
     // The final bound is checked on the sanitized text below. Bound the raw
     // accumulation on every delta too (leaving room for temporary whitespace
     // and an outer code fence), so an oversized stream is dropped promptly.
@@ -329,7 +345,7 @@ where
         match item {
             Ok(StreamChunk::TextDelta { delta, .. }) => {
                 if acc.len().saturating_add(delta.len()) > max_raw_bytes {
-                    return Err("读稿转换结果异常过长".into());
+                    return Err(format!("读稿转换结果异常过长（原始输出超过 {max_raw_bytes} 字节）"));
                 }
                 acc.push_str(&delta);
             }
@@ -338,17 +354,24 @@ where
             Err(e) => return Err(format!("读稿转换流中断：{e}")),
         }
     }
-    if !matches!(finish, Some(FinishReason::Stop)) {
-        return Err("读稿转换未正常结束".into());
+    match finish {
+        Some(FinishReason::Stop) => {}
+        Some(reason) => {
+            return Err(format!("读稿转换未正常结束（原因：{reason:?}）"));
+        }
+        None => {
+            return Err("读稿转换未正常结束（缺少结束标记）".into());
+        }
     }
     let clean = sanitize_tts_script_output(&acc);
     if clean.is_empty() {
         return Err("读稿转换返回空文本".into());
     }
-    // Spoken expansions like "x的平方" add a few characters, never a new clause.
-    // Tight guard rejects essays/elaborate short sentences and falls back locally.
-    if clean.chars().count() > max_chars {
-        return Err("读稿转换结果异常过长".into());
+    // Spoken expansions like "x的平方" add characters while still rejecting essays
+    // or elaborated short sentences.
+    let clean_chars = clean.chars().count();
+    if clean_chars > max_chars {
+        return Err(format!("读稿转换结果异常过长（{clean_chars}/{max_chars} 字符）"));
     }
     Ok(clean)
 }
@@ -397,10 +420,17 @@ impl AcademyRuntime {
         let conversion = async {
             let stream = self
                 .llm
-                .stream(req, CancellationToken::new())
+                .stream(req, cancel.clone())
                 .await
-                .map_err(|e| format!("读稿转换请求失败：{e}"))?;
-            let spoken_text = collect_read_script(stream, source_chars).await?;
+                .map_err(|e| {
+                    format!(
+                        "读稿转换请求失败（{}/{}）：{e}",
+                        cfg.tts_script_provider, cfg.tts_script_model
+                    )
+                })?;
+            let spoken_text = collect_read_script(stream, source_chars).await.map_err(|reason| {
+                format!("{reason}（{}/{}）", cfg.tts_script_provider, cfg.tts_script_model)
+            })?;
             Ok(TtsReadScript {
                 spoken_text,
                 provider: cfg.tts_script_provider,
@@ -408,10 +438,14 @@ impl AcademyRuntime {
             })
         };
         let result = tokio::select! {
+            biased;
             _ = cancel.cancelled() => Err("读稿转换已取消".into()),
             timed = tokio::time::timeout(TTS_SCRIPT_CONVERSION_TIMEOUT, conversion) => match timed {
                 Ok(result) => result,
-                Err(_) => Err("读稿转换超时：请稍后重试，或关闭公式读稿转换使用原文朗读。".into()),
+                Err(_) => {
+                    cancel.cancel();
+                    Err("读稿转换超时，请稍后重试或检查模型设置。".into())
+                }
             },
         };
         if !request_id.is_empty() {
@@ -461,6 +495,15 @@ mod tests {
         assert_eq!(req.provider, "deepseek-official");
         assert_eq!(req.model, "deepseek-flash");
         assert_eq!(req.reasoning_effort, ReasoningEffort::Low);
+        assert_eq!(req.max_tokens, TTS_SCRIPT_MAX_TOKENS);
+        let req_off = build_tts_script_request(
+            "因为 $2^3 = 8$",
+            "deepseek-official",
+            "deepseek-flash",
+            ReasoningEffort::Off,
+            "tts-read-script-off",
+        );
+        assert_eq!(req_off.max_tokens, 512);
         assert_eq!(req.session_id.as_deref(), Some("tts-read-script-one"));
         let combined = req.messages.iter().map(Message::plain_text).collect::<Vec<_>>().join("\n");
         for leaked in ["鲸鲸大学堂", "StepSnapshot", "image_url", "tool_use", "上次讲了"] {
@@ -472,6 +515,10 @@ mod tests {
         assert!(TTS_SCRIPT_SYSTEM_PROMPT.contains("短句必须短读"));
         assert!(TTS_SCRIPT_SYSTEM_PROMPT.contains("禁止补主语"));
         assert!(TTS_SCRIPT_SYSTEM_PROMPT.contains("不扩写"));
+        assert!(TTS_SCRIPT_SYSTEM_PROMPT.contains("尽量避免生硬地逐字念出"));
+        assert!(!TTS_SCRIPT_SYSTEM_PROMPT.contains("严禁念出括号名称"));
+        assert!(TTS_SCRIPT_SYSTEM_PROMPT.contains("从0到2的闭区间"));
+        assert!(TTS_SCRIPT_SYSTEM_PROMPT.contains("a加b整体的平方"));
     }
 
     #[test]
@@ -540,7 +587,13 @@ mod tests {
             delta("2的3次方。"),
             Ok(StreamChunk::Finish { reason: FinishReason::MaxTokens }),
         ]);
-        assert!(collect_read_script(truncated, 10).await.unwrap_err().contains("未正常结束"));
+        let truncated_err = collect_read_script(truncated, 10).await.unwrap_err();
+        assert!(truncated_err.contains("未正常结束") && truncated_err.contains("MaxTokens"));
+
+        // Symbol-dense formula natural speech expansion (~2.6x) must be accepted.
+        let dense_spoken = "点A，坐标0，0，区间从0到2的闭区间，a加b整体的平方大于等于0，集合1，2。";
+        let dense = stream::iter(vec![delta(dense_spoken), stop()]);
+        assert_eq!(collect_read_script(dense, 15).await.unwrap(), dense_spoken);
 
         let empty = stream::iter(vec![delta("  \n "), stop()]);
         assert!(collect_read_script(empty, 10).await.unwrap_err().contains("空文本"));
@@ -575,7 +628,7 @@ mod tests {
         let prose = rt.convert_narration_for_tts("这是一句没有公式的短句。", "test-prose").await.unwrap_err();
         assert!(prose.contains("无需 AI 转写"), "unexpected error: {prose}");
         let err = rt.convert_narration_for_tts("$2^3$ 等于 8", "test-no-provider").await.unwrap_err();
-        assert!(err.contains("读稿转换请求失败"), "unexpected error: {err}");
+        assert!(err.contains("读稿转换请求失败") && err.contains("missing-tts-script-provider"), "unexpected error: {err}");
         assert!(rt.history.read().await.is_empty());
         assert!(rt.session_states.read().await.is_empty());
         assert!(rt.committed_prompt.read().await.sections.is_empty());

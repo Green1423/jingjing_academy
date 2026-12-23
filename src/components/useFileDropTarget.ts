@@ -32,6 +32,7 @@ export function useFileDropTarget({ disabled = false, onFiles }: FileDropTargetO
     (event: ReactDragEvent<HTMLElement>) => {
       if (!hasFileDrag(event)) return;
       event.preventDefault();
+      event.stopPropagation();
       if (disabled) return;
       dragDepthRef.current += 1;
       setDragActive(true);
@@ -42,6 +43,7 @@ export function useFileDropTarget({ disabled = false, onFiles }: FileDropTargetO
     (event: ReactDragEvent<HTMLElement>) => {
       if (!hasFileDrag(event)) return;
       event.preventDefault();
+      event.stopPropagation();
       if (disabled) return;
       event.dataTransfer.dropEffect = 'copy';
     },
@@ -50,6 +52,7 @@ export function useFileDropTarget({ disabled = false, onFiles }: FileDropTargetO
   const handleDragLeave = useCallback(
     (event: ReactDragEvent<HTMLElement>) => {
       if (!hasFileDrag(event)) return;
+      event.stopPropagation();
       if (disabled) return;
       dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
       if (dragDepthRef.current === 0) setDragActive(false);
@@ -60,6 +63,7 @@ export function useFileDropTarget({ disabled = false, onFiles }: FileDropTargetO
     (event: ReactDragEvent<HTMLElement>) => {
       if (!hasFileDrag(event)) return;
       event.preventDefault();
+      event.stopPropagation();
       if (disabled) return;
       dragDepthRef.current = 0;
       setDragActive(false);

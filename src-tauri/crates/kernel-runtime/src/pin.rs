@@ -30,7 +30,70 @@ pub(crate) fn split_image_data_url(raw: &str) -> (String, String) {
     ("image/png".to_string(), raw.to_string())
 }
 
+fn validate_pin_target(doc: &CanvasDocument, sid: Option<&str>) -> Result<(), String> {
+    let available = match sid {
+        Some(id) => doc.sessions.iter().any(|s| s.id == id &&
+            (s.stage_data.is_some() || doc.active_session_id.as_deref() == sid)),
+        None => doc.active_session_id.is_none(),
+    };
+    if available { Ok(()) } else {
+        Err("PIN_TARGET_MISSING: 原会话或舞台已不可用，未写入批注。".into())
+    }
+}
+
+// Recheck under save_gate after the model stream. A missing target must never
+// become a successful revision-only save, including on a background notebook.
+pub(crate) fn apply_pin(
+    doc: &mut CanvasDocument, sid: Option<&str>, pin: &PinTag,
+) -> Result<(), String> {
+    validate_pin_target(doc, sid)?;
+    let revision = doc.revision.checked_add(1).ok_or("笔记本版本号已达上限")?;
+    if doc.active_session_id.as_deref() == sid {
+        doc.pin_tags.push(pin.clone());
+        if let Some(id) = sid {
+            if let Some(stage) = doc.sessions.iter_mut()
+                .find(|s| s.id == id).and_then(|s| s.stage_data.as_mut()) {
+                stage.pin_tags.push(pin.clone());
+            } else {
+                doc.sync_active_session_stage();
+            }
+        }
+    } else {
+        let stage = doc.sessions.iter_mut()
+            .find(|s| Some(s.id.as_str()) == sid)
+            .and_then(|s| s.stage_data.as_mut())
+            .ok_or("PIN_TARGET_MISSING: 原会话已不可用")?;
+        stage.pin_tags.push(pin.clone());
+    }
+    doc.revision = revision;
+    Ok(())
+}
+
 impl AcademyRuntime {
+    pub(crate) async fn resolve_pin_origin(
+        &self, notebook_id: Option<String>, session_id: Option<String>,
+    ) -> Result<(String, Option<String>, String), String> {
+        let live = self.document.read().await;
+        let id = notebook_id.unwrap_or_else(|| live.id.clone());
+        let (sid, title, locked) = if id == live.id {
+            let sid = session_id.or_else(|| live.active_session_id.clone());
+            validate_pin_target(&live, sid.as_deref())?;
+            let locked = kernel_tools::mainline_three_tier_file_lock(&live, sid.as_deref());
+            (sid, live.title.clone(), locked)
+        } else {
+            drop(live);
+            let disk = self.load_origin_snapshot(&id).await?;
+            let sid = session_id.or_else(|| disk.active_session_id.clone());
+            validate_pin_target(&disk, sid.as_deref())?;
+            let locked = kernel_tools::mainline_three_tier_file_lock(&disk, sid.as_deref());
+            (sid, disk.title, locked)
+        };
+        if locked {
+            return Err("MAINLINE_THREE_TIER_READ_ONLY: 主线现为只读协调层，不能写入 Pin 快答；请进入对应教学支线或 Step 追问分支。".into());
+        }
+        Ok((id, sid, title))
+    }
+
     /// Marquee / Region Ask: takes selected canvas text OR captured region PNG screenshot,
     /// queries the active model, and pins a compact `PinTag` strictly into the originating session!
     pub async fn ask_region_pin(
@@ -45,31 +108,9 @@ impl AcademyRuntime {
         session_id: Option<String>,
     ) -> Result<PinAskResult, String> {
         let cfg = self.config.read().await.clone();
-        let (origin_nb_id, origin_sid, doc_title) = {
-            let d = self.document.read().await;
-            (
-                notebook_id.unwrap_or_else(|| d.id.clone()),
-                session_id.or_else(|| d.active_session_id.clone()),
-                d.title.clone(),
-            )
-        };
+        let (origin_nb_id, origin_sid, doc_title) =
+            self.resolve_pin_origin(notebook_id, session_id).await?;
         let pin_turn_key = session_turn_key(&origin_nb_id, origin_sid.as_deref());
-        // Pins are part of a protected three-tier mainline's file payload. Check
-        // before spending an LLM call and again under the write lock below (the
-        // branch tree can change while the model is streaming).
-        {
-            let doc = self.document.read().await;
-            let locked = if doc.id == origin_nb_id {
-                kernel_tools::mainline_three_tier_file_lock(&doc, origin_sid.as_deref())
-            } else {
-                self.vault.load_notebook(&origin_nb_id)
-                    .map(|disk| kernel_tools::mainline_three_tier_file_lock(&disk, origin_sid.as_deref()))
-                    .unwrap_or(false)
-            };
-            if locked {
-                return Err("MAINLINE_THREE_TIER_READ_ONLY: 主线现为只读协调层，不能写入 Pin 快答；请进入对应教学支线或 Step 追问分支。".into());
-            }
-        }
 
         let sys = Message::system(
             "你是「鲸鲸大学堂」的画布框选快答助手。用户刚刚在学习画布上框选了一块区域向你提问。请直接给出精准、简明、带 LaTeX 公式的中文解答（150字以内，适合折叠在画布小标签里阅读）。第一行请用 `# 短标题`（不超过14字）概括回答主题，空一行后写正文。",
@@ -149,48 +190,28 @@ impl AcademyRuntime {
             created_at: Utc::now(),
         };
 
-        let apply_pin = |doc: &mut CanvasDocument| {
-            doc.revision += 1;
-            if let Some(ref sid) = origin_sid {
-                if let Some(sess) = doc.sessions.iter_mut().find(|s| &s.id == sid) {
-                    if let Some(ref mut st) = sess.stage_data {
-                        st.pin_tags.push(pin.clone());
-                    }
-                }
-                if doc.active_session_id.as_deref() == Some(sid.as_str()) {
-                    doc.pin_tags.push(pin.clone());
-                }
-            } else {
-                doc.pin_tags.push(pin.clone());
+        let _serial = self.save_gate.lock().await;
+        let live = self.document.read().await;
+        let updated_doc = if live.id == origin_nb_id {
+            if kernel_tools::mainline_three_tier_file_lock(&live, origin_sid.as_deref()) {
+                return Err("MAINLINE_THREE_TIER_READ_ONLY: 主线在回答期间变为三层只读协调层，本次 Pin 未写入。".into());
             }
-        };
-
-        let updated_doc = {
-            let mut doc = self.document.write().await;
-            if doc.id == origin_nb_id {
-                if kernel_tools::mainline_three_tier_file_lock(&doc, origin_sid.as_deref()) {
-                    return Err("MAINLINE_THREE_TIER_READ_ONLY: 主线在回答期间变为三层只读协调层，本次 Pin 未写入。".into());
-                }
-                apply_pin(&mut doc);
-                let snap = doc.clone();
-                drop(doc);
-                self.persist_vault_background(snap.clone(), "pin").await;
-                snap
-            } else {
-                drop(doc);
-                if let Ok(mut disk_doc) = self.vault.load_notebook(&origin_nb_id) {
-                    if kernel_tools::mainline_three_tier_file_lock(&disk_doc, origin_sid.as_deref()) {
-                        return Err("MAINLINE_THREE_TIER_READ_ONLY: 主线为只读协调层，本次 Pin 未写入。".into());
-                    }
-                    apply_pin(&mut disk_doc);
-                    self.persist_vault_background(disk_doc.clone(), "pin-disk").await;
-                    disk_doc
-                } else {
-                    self.document.read().await.clone()
-                }
+            let mut next = live.clone();
+            drop(live);
+            apply_pin(&mut next, origin_sid.as_deref(), &pin)?;
+            let next = self.persist_vault_snapshot(next).await?;
+            *self.document.write().await = next.clone();
+            self.invalidate_prefetch().await;
+            next
+        } else {
+            drop(live);
+            let mut disk = self.load_origin_snapshot(&origin_nb_id).await?;
+            if kernel_tools::mainline_three_tier_file_lock(&disk, origin_sid.as_deref()) {
+                return Err("MAINLINE_THREE_TIER_READ_ONLY: 主线为只读协调层，本次 Pin 未写入。".into());
             }
+            apply_pin(&mut disk, origin_sid.as_deref(), &pin)?;
+            self.persist_vault_snapshot(disk).await?
         };
-        self.invalidate_prefetch().await;
 
         Ok(PinAskResult {
             pin,

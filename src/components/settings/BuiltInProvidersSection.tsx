@@ -4,7 +4,7 @@ import type { AuthStatusView } from '@/types/models';
 
 export interface BuiltInProvidersSectionProps {
   auth: AuthStatusView | null;
-  busy: string | null;
+  busy: ReadonlySet<string>;
   editingProviderId: string | null;
   setEditingProviderId: Dispatch<SetStateAction<string | null>>;
   dsKeyInput: string;
@@ -69,7 +69,7 @@ export const BuiltInProvidersSection: FC<BuiltInProvidersSectionProps> = ({
             {!auth?.deepseekAccountSignedIn ? (
               <button
                 type="button"
-                disabled={busy === 'oauth'}
+                disabled={busy.has('oauth')}
                 onClick={() => void onStartOAuth()}
                 className="px-3.5 py-1.5 rounded-xl text-xs font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90"
               >
@@ -98,7 +98,7 @@ export const BuiltInProvidersSection: FC<BuiltInProvidersSectionProps> = ({
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                disabled={busy === 'test-deepseek-account'}
+                disabled={busy.has('test-deepseek-account')}
                 onClick={() => void onTest('deepseek-account')}
                 className="px-3 py-1.5 rounded-xl border border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]"
               >
@@ -162,7 +162,7 @@ export const BuiltInProvidersSection: FC<BuiltInProvidersSectionProps> = ({
               </div>
               <button
                 type="button"
-                disabled={busy === 'DEEPSEEK_API_KEY' || !dsKeyInput.trim()}
+                disabled={busy.has('DEEPSEEK_API_KEY') || !dsKeyInput.trim()}
                 onClick={() => void onSaveKey('DEEPSEEK_API_KEY', dsKeyInput)}
                 className="px-3.5 py-2 rounded-xl text-xs font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] disabled:opacity-40"
               >
@@ -170,7 +170,7 @@ export const BuiltInProvidersSection: FC<BuiltInProvidersSectionProps> = ({
               </button>
               <button
                 type="button"
-                disabled={busy === 'test-deepseek-official'}
+                disabled={busy.has('test-deepseek-official')}
                 onClick={() => void onTest('deepseek-official')}
                 className="px-3.5 py-2 rounded-xl text-xs border border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]"
               >
@@ -180,7 +180,7 @@ export const BuiltInProvidersSection: FC<BuiltInProvidersSectionProps> = ({
                 <button
                   type="button"
                   data-testid="clear-deepseek-api-key"
-                  disabled={busy === 'clear-DEEPSEEK_API_KEY'}
+                  disabled={busy.has('DEEPSEEK_API_KEY')}
                   onClick={() => void onClearKey('DEEPSEEK_API_KEY')}
                   title={
                     auth.deepseekApiKeySource === 'keychain'
@@ -237,17 +237,17 @@ export const BuiltInProvidersSection: FC<BuiltInProvidersSectionProps> = ({
                 placeholder="https://opencode.ai/zen/go/v1"
                 className="px-3 py-2 rounded-xl text-xs font-mono bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] outline-none focus:border-[var(--md-sys-color-primary)]"
               />
-              <div className="flex gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <input
                   type="password"
                   value={ocKeyInput}
                   onChange={(e) => setOcKeyInput(e.target.value)}
                   placeholder="输入 OPENCODE_API_KEY"
-                  className="flex-1 min-w-0 px-3 py-2 rounded-xl text-xs bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] outline-none focus:border-[var(--md-sys-color-primary)]"
+                  className="flex-1 min-w-0 basis-36 px-3 py-2 rounded-xl text-xs bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] outline-none focus:border-[var(--md-sys-color-primary)]"
                 />
                 <button
                   type="button"
-                  disabled={busy === 'OPENCODE_API_KEY' || !ocKeyInput.trim()}
+                  disabled={busy.has('OPENCODE_API_KEY') || !ocKeyInput.trim()}
                   onClick={() => void onSaveKey('OPENCODE_API_KEY', ocKeyInput)}
                   className="px-3.5 py-2 rounded-xl text-xs font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] shrink-0 disabled:opacity-40"
                 >
@@ -255,7 +255,7 @@ export const BuiltInProvidersSection: FC<BuiltInProvidersSectionProps> = ({
                 </button>
                 <button
                   type="button"
-                  disabled={busy === 'test-opencode-go'}
+                  disabled={busy.has('test-opencode-go')}
                   onClick={() => void onTest('opencode-go')}
                   className="px-3 py-2 rounded-xl text-xs border border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] shrink-0"
                 >
@@ -265,7 +265,7 @@ export const BuiltInProvidersSection: FC<BuiltInProvidersSectionProps> = ({
                   <button
                     type="button"
                     data-testid="clear-opencode-api-key"
-                    disabled={busy === 'clear-OPENCODE_API_KEY'}
+                    disabled={busy.has('OPENCODE_API_KEY')}
                     onClick={() => void onClearKey('OPENCODE_API_KEY')}
                     title={
                       auth.opencodeGoSource === 'keychain'

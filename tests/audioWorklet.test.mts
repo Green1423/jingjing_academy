@@ -249,6 +249,6 @@ test('composer exposes pending permission state, blocks duplicate requests, and 
   assert.match(composer, /if \(startingRecording\) return;\s+try \{\s+setStartingRecording\(true\);\s+const handle = await startWavRecording\(\);/);
   assert.match(composer, /finally \{\s+if \(mountedRef\.current\) setStartingRecording\(false\);/);
   assert.match(composer, /startingRecording\s+\? '正在请求麦克风权限…'/);
-  assert.match(composer, /disabled=\{transcribing \|\| startingRecording\}/);
+  assert.match(composer, /disabled=\{locked \|\| transcribing \|\| startingRecording\}/);
   assert.match(composer, /transcribing \|\| startingRecording \? \(/);
 });

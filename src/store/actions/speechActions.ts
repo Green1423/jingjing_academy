@@ -27,14 +27,60 @@ import type { SpeechOutcome } from '@/utils/narrationAutoPlay';
 
 /** Incremented on every new utterance/stop so stale chunk loops end silently. */
 let speechRunGeneration = 0;
+let finishSystemSpeech: (() => void) | null = null;
 /** Disposable derived read scripts only; never parts of model context or the vault. */
 const readScriptCache = new BoundedReadScriptCache();
 const readScriptInflight = new Map<string, Promise<string>>();
 const activeReadScriptRequestIds = new Set<string>();
 let readScriptRequestSeq = 0;
-let warnedReadScriptSignature = '';
 let narrationPrepareSeq = 0;
-const NARRATION_PREPARE_TIMEOUT_MS = 60_000;
+let activePrepare: { key: string; promise: Promise<NarrationReadState | null> } | null = null;
+const NARRATION_PREPARE_TIMEOUT_MS = 185_000;
+const READ_SCRIPT_MAX_ATTEMPTS = 3;
+const READ_SCRIPT_RETRY_DELAYS_MS = [800, 1800];
+
+function delayCancelable(ms: number, shouldAbort: () => boolean): Promise<void> {
+  if (ms <= 0 || shouldAbort()) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const start = Date.now();
+    const tick = () => {
+      if (shouldAbort() || Date.now() - start >= ms) {
+        resolve();
+        return;
+      }
+      window.setTimeout(tick, Math.min(120, Math.max(20, ms - (Date.now() - start))));
+    };
+    window.setTimeout(tick, Math.min(120, ms));
+  });
+}
+
+/**
+ * Convert one formula page with bounded auto-retries on offline/timeout/failure.
+ * Never falls back to degraded bracket-heavy local reading text.
+ */
+async function convertReadScriptWithRetry(
+  key: string,
+  rawNarration: string,
+  regenerate: boolean,
+  shouldAbort: () => boolean,
+  onRetry: (attempt: number, totalRetries: number, error: unknown) => void,
+): Promise<string> {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= READ_SCRIPT_MAX_ATTEMPTS; attempt += 1) {
+    if (shouldAbort()) throw new Error('读稿转换已取消');
+    try {
+      return await convertReadScriptOnce(key, rawNarration, regenerate || attempt > 1);
+    } catch (error) {
+      lastError = error;
+      if (shouldAbort()) throw error;
+      if (attempt < READ_SCRIPT_MAX_ATTEMPTS) {
+        onRetry(attempt, READ_SCRIPT_MAX_ATTEMPTS - 1, error);
+        await delayCancelable(READ_SCRIPT_RETRY_DELAYS_MS[attempt - 1] ?? 1800, shouldAbort);
+      }
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error(String(lastError ?? '读稿转换失败'));
+}
 
 /** Deduplicate requests for the same displayed script; failed conversions are retryable. */
 function convertReadScriptOnce(key: string, rawNarration: string, regenerate = false): Promise<string> {
@@ -116,16 +162,17 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
     const interruptedSource = get().ttsPlayback?.source ?? get().narrationRead?.source ?? null;
     speechRunGeneration += 1;
     const runId = speechRunGeneration;
+    finishSystemSpeech?.();
     stopActiveAudio();
     const pendingReadRequests = Array.from(activeReadScriptRequestIds);
     activeReadScriptRequestIds.clear();
-    if (pendingReadRequests.length > 0) {
-      // Let an immediate re-speak start a fresh request instead of joining the
-      // conversion we just cancelled; the old finally removed itself by id.
-      readScriptInflight.clear();
-      if (api.isTauriRuntime()) {
-        void api.cancelTtsReadScript(pendingReadRequests).catch(() => undefined);
-      }
+    // A preparation may be between requests in its retry delay. Invalidate
+    // that generation even when there is currently no IPC to cancel.
+    readScriptInflight.clear();
+    narrationPrepareSeq += 1;
+    activePrepare = null;
+    if (pendingReadRequests.length > 0 && api.isTauriRuntime()) {
+      void api.cancelTtsReadScript(pendingReadRequests).catch(() => undefined);
     }
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
@@ -283,12 +330,22 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
     ) {
       return existing;
     }
+    const prepareKey = JSON.stringify([notebookId, sessionId, activeStepIndex, source, targetSignature, signature]);
+    if (!regenerate && activePrepare?.key === prepareKey) {
+      // Deduplicate concurrent eager preparation (NarrationDock) and playback
+      // preparation (speakNarration) so neither cancels the other via seq bump.
+      return activePrepare.promise;
+    }
     const seq = ++narrationPrepareSeq;
+    let failed = false;
+    const isStale = () => failed || seq !== narrationPrepareSeq;
     const commit = (
       pages: NarrationReadPage[],
       speechPages: NarrationReadPage[],
       converted: boolean,
       ready: boolean,
+      failed = false,
+      error: string | null = null,
     ): NarrationReadState => {
       const state: NarrationReadState = {
         source,
@@ -298,105 +355,136 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
         text: pages.map((page) => page.text).join(' '),
         converted,
         ready,
+        failed,
+        error,
         pages,
         speechPages,
       };
-      if (seq === narrationPrepareSeq) set({ narrationRead: state });
+      if (!isStale()) set({ narrationRead: state });
       return state;
     };
-    commit(visiblePages, [], false, false);
 
-    // Reuse persisted read scripts only for formula-bearing beats under the new
-    // formula-only policy. Plain beats are always derived locally from prose.
-    // A manual regeneration bypasses both the memory cache and saved scripts.
-    if (!regenerate) {
-      let preservedValid = normalized.length > 0;
-      let speechCursor = 0;
-      let preservedModel = false;
-      const preservedSpeechPages: NarrationReadPage[] = [];
-      for (let beatIndex = 0; beatIndex < normalized.length; beatIndex += 1) {
-        const beat = normalized[beatIndex];
-        const pageCount = beatPageCounts[beatIndex] ?? 0;
-        const beatPages = visiblePages.slice(speechCursor, speechCursor + pageCount);
-        if (containsMathFormula(beat.bubble)) {
-          const savedPages = (beat.ttsScript ?? '').split('\n').filter((line) => line.trim());
-          if (
-            beat.ttsScriptSignature !== readScriptSignature(cfg, 'model') ||
-            savedPages.length !== pageCount
-          ) {
-            preservedValid = false;
-            break;
+    const runPrepare = async (): Promise<NarrationReadState | null> => {
+      commit(visiblePages, [], false, false, false, null);
+
+      // Reuse persisted read scripts only for formula-bearing beats under the new
+      // formula-only policy. Plain beats are always derived locally from prose.
+      // A manual regeneration bypasses both the memory cache and saved scripts.
+      if (!regenerate) {
+        let preservedValid = normalized.length > 0;
+        let speechCursor = 0;
+        let preservedModel = false;
+        const preservedSpeechPages: NarrationReadPage[] = [];
+        for (let beatIndex = 0; beatIndex < normalized.length; beatIndex += 1) {
+          const beat = normalized[beatIndex];
+          const pageCount = beatPageCounts[beatIndex] ?? 0;
+          const beatPages = visiblePages.slice(speechCursor, speechCursor + pageCount);
+          if (containsMathFormula(beat.bubble)) {
+            const savedPages = (beat.ttsScript ?? '').split('\n').filter((line) => line.trim());
+            if (
+              beat.ttsScriptSignature !== readScriptSignature(cfg, 'model') ||
+              savedPages.length !== pageCount
+            ) {
+              preservedValid = false;
+              break;
+            }
+            preservedModel = true;
+            for (const text of savedPages) {
+              preservedSpeechPages.push({ text, targetCardId: visiblePages[speechCursor]?.targetCardId ?? null });
+              speechCursor += 1;
+            }
+          } else {
+            for (const page of beatPages) {
+              preservedSpeechPages.push({
+                text: safePrepareFallbackSpeechText(page.text),
+                targetCardId: page.targetCardId,
+              });
+              speechCursor += 1;
+            }
           }
-          preservedModel = true;
-          for (const text of savedPages) {
-            preservedSpeechPages.push({ text, targetCardId: visiblePages[speechCursor]?.targetCardId ?? null });
-            speechCursor += 1;
-          }
-        } else {
-          for (const page of beatPages) {
-            preservedSpeechPages.push({
-              text: safePrepareFallbackSpeechText(page.text),
-              targetCardId: page.targetCardId,
-            });
-            speechCursor += 1;
-          }
+        }
+        if (preservedValid && preservedSpeechPages.length === visiblePages.length) {
+          return commit(visiblePages, preservedSpeechPages, preservedModel, true);
         }
       }
-      if (preservedValid && preservedSpeechPages.length === visiblePages.length) {
-        return commit(visiblePages, preservedSpeechPages, preservedModel, true);
-      }
-    }
 
-    const results = await Promise.all(
-      visiblePages.map(async (page) => {
-        const targetCardId = page.targetCardId;
-        if (!containsMathFormula(page.text)) {
-          // Prose-only pages never contact the converter model.
-          return { text: safePrepareFallbackSpeechText(page.text), targetCardId, mode: 'direct' as const };
-        }
-        if (!api.isTauriRuntime()) {
-          return { text: safePrepareFallbackSpeechText(page.text), targetCardId, mode: 'fallback' as const };
-        }
-        const key = ttsScriptCacheKey(page.text, cfg);
-        try {
+      let announcedRetryAttempt = 0;
+      let results: Array<{ text: string; targetCardId: string | null; mode: 'direct' | 'model' }>;
+      try {
+        results = await Promise.all(
+          visiblePages.map(async (page) => {
+            const targetCardId = page.targetCardId;
+            if (!containsMathFormula(page.text)) {
+              // Prose-only pages never contact the converter model.
+              return { text: safePrepareFallbackSpeechText(page.text), targetCardId, mode: 'direct' as const };
+            }
+            if (!api.isTauriRuntime()) {
+              throw new Error('当前非桌面/移动端运行时，无法调用 AI 生成公式读稿');
+            }
+            const key = ttsScriptCacheKey(page.text, cfg);
+            const spoken = await convertReadScriptWithRetry(
+              key,
+              page.text,
+              regenerate,
+              isStale,
+              (attempt, totalRetries) => {
+                if (attempt > announcedRetryAttempt && !isStale()) {
+                  announcedRetryAttempt = attempt;
+                  get().showToast(`公式读稿生成失败，正在自动重试（${attempt}/${totalRetries}）…`);
+                }
+              },
+            );
+            return {
+              text: spoken,
+              targetCardId,
+              mode: 'model' as const,
+            };
+          }),
+        );
+      } catch (error) {
+        if (isStale()) return null;
+        const reason = error instanceof Error ? error.message : String(error);
+        const message = `读稿生成失败（已自动重试 ${announcedRetryAttempt} 次），未回退原文朗读，请检查网络或模型设置后重试：${reason}`;
+        commit(visiblePages, [], false, false, true, message);
+        failed = true; // Stop retries on sibling pages after Promise.all rejected.
+        if (!get().isTtsSpeaking) get().showToast(message);
+        throw new Error(message);
+      }
+      if (isStale()) return null;
+      const formulaPages = results.filter((result) => result.mode === 'model');
+      const converted = formulaPages.length > 0;
+      if (api.isTauriRuntime() && formulaPages.length > 0) {
+        let scriptCursor = 0;
+        const scriptedBeats: NarrationBeat[] = normalized.map((beat, beatIndex) => {
+          const take = beatPageCounts[beatIndex] ?? 0;
+          const pages = results.slice(scriptCursor, scriptCursor + take);
+          scriptCursor += take;
+          if (!containsMathFormula(beat.bubble)) return beat;
           return {
-            text: await convertReadScriptOnce(key, page.text, regenerate),
-            targetCardId,
-            mode: 'model' as const,
+            ...beat,
+            ttsScript: pages.map((page) => page.text).join('\n'),
+            ttsScriptSignature: readScriptSignature(cfg, 'model'),
           };
-        } catch {
-          return { text: safePrepareFallbackSpeechText(page.text), targetCardId, mode: 'fallback' as const };
-        }
-      }),
-    );
-    const formulaPages = results.filter((result) => result.mode !== 'direct');
-    const converted = formulaPages.length > 0 && formulaPages.every((result) => result.mode === 'model');
-    if (converted) warnedReadScriptSignature = '';
-    if (api.isTauriRuntime() && formulaPages.length > 0) {
-      let scriptCursor = 0;
-      const scriptedBeats: NarrationBeat[] = normalized.map((beat, beatIndex) => {
-        const take = beatPageCounts[beatIndex] ?? 0;
-        const pages = results.slice(scriptCursor, scriptCursor + take);
-        scriptCursor += take;
-        if (!containsMathFormula(beat.bubble)) return beat;
-        const beatConverted = pages.every((page) => page.mode !== 'fallback');
-        return {
-          ...beat,
-          ttsScript: pages.map((page) => page.text).join('\n'),
-          ttsScriptSignature: readScriptSignature(cfg, beatConverted ? 'model' : 'fallback'),
-        };
-      });
-      get().persistNarrationTtsScripts(source, scriptedBeats, notebookId, sessionId, activeStepIndex);
-    }
-    return commit(
-      visiblePages,
-      results.map((result, index) => ({
-        text: result.text,
-        targetCardId: visiblePages[index]?.targetCardId ?? null,
-      })),
-      converted,
-      true,
-    );
+        });
+        get().persistNarrationTtsScripts(source, scriptedBeats, notebookId, sessionId, activeStepIndex);
+      }
+      return commit(
+        visiblePages,
+        results.map((result, index) => ({
+          text: result.text,
+          targetCardId: visiblePages[index]?.targetCardId ?? null,
+        })),
+        converted,
+        true,
+        false,
+        null,
+      );
+    };
+    const promise = runPrepare().finally(() => {
+      if (activePrepare?.promise === promise) activePrepare = null;
+    });
+    activePrepare = { key: prepareKey, promise };
+    return promise;
   },
 
   /** Compatibility wrapper for callers that only have one plain narration bubble. */
@@ -423,141 +511,142 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
     if (!source) return false;
     const ownerNotebookId = get().doc.id;
     const runId = ++speechRunGeneration;
+    finishSystemSpeech?.();
     const isCurrent = () => runId === speechRunGeneration;
-    set({ isTtsSpeaking: true, lastSpeechCompletion: null });
+    // Stamp the active source immediately so stopSpeaking() called during
+    // read-script preparation still records `cancelled` against this exact Step.
+    const initialSegment = Math.max(0, Math.trunc(startSegment));
+    set({
+      isTtsSpeaking: true,
+      lastSpeechCompletion: null,
+      ttsPlayback: { source, segmentIndex: initialSegment, active: true },
+    });
     let outcome: SpeechOutcome = 'failed';
-    let prepared: NarrationReadState | null = null;
     try {
-      let timeoutHandle: number | undefined;
-      const timeout = new Promise<never>((_, reject) => {
-        timeoutHandle = window.setTimeout(
-          () => reject(new Error('读稿准备超时（60 秒）')),
-          NARRATION_PREPARE_TIMEOUT_MS,
-        );
-      });
+      let prepared: NarrationReadState | null = null;
       try {
-        prepared = await Promise.race([get().prepareNarrationBeats(normalized), timeout]);
-      } finally {
-        if (timeoutHandle !== undefined) window.clearTimeout(timeoutHandle);
+        let timeoutHandle: number | undefined;
+        const timeout = new Promise<never>((_, reject) => {
+          timeoutHandle = window.setTimeout(
+            () => reject(new Error('读稿准备超时，请检查网络或模型响应后重试')),
+            NARRATION_PREPARE_TIMEOUT_MS,
+          );
+        });
+        try {
+          prepared = await Promise.race([get().prepareNarrationBeats(normalized), timeout]);
+        } finally {
+          if (timeoutHandle !== undefined) window.clearTimeout(timeoutHandle);
+        }
+      } catch (error) {
+        if (isCurrent()) {
+          outcome = 'failed';
+          get().showToast(withRetryHint(`读稿准备失败，未开始朗读：${String(error)}`));
+          get().offerRetry('重试语音朗读（TTS）', async () => {
+            await get().speakNarration(normalized);
+          });
+        } else {
+          outcome = 'cancelled';
+        }
+        return false;
       }
-    } catch (error) {
-      if (isCurrent()) {
-        outcome = 'failed';
-        set({ isTtsSpeaking: false, ttsPlayback: null });
-        get().showToast(withRetryHint(`读稿准备失败，未开始朗读：${String(error)}`));
+      if (!isCurrent()) {
+        outcome = 'cancelled';
+        return false;
+      }
+      if (!prepared) {
+        outcome = isCurrent() ? 'failed' : 'cancelled';
+        return false;
+      }
+      const pages = prepared.pages;
+      const speechPages =
+        prepared.speechPages?.length === pages.length ? prepared.speechPages : pages;
+      if (pages.length === 0 || speechPages.length === 0) {
+        outcome = isCurrent() ? 'failed' : 'cancelled';
+        return false;
+      }
+      const segments = speechPages.map((page) => page.text);
+      const firstSegment = Math.min(initialSegment, pages.length - 1);
+      const markSegment = (index: number, active = true) => {
+        if (!isCurrent()) return;
+        const anchor = pages[index]?.targetCardId;
+        set({
+          ttsPlayback: { source: prepared.source, segmentIndex: index, active },
+          ...(anchor ? { focusTargetCardId: anchor } : {}),
+        });
+      };
+      markSegment(firstSegment);
+
+      const speakWebSegment = (segment: string): Promise<boolean> =>
+        new Promise<boolean>((resolve) => {
+          if (
+            typeof window === 'undefined' ||
+            !('speechSynthesis' in window) ||
+            typeof SpeechSynthesisUtterance === 'undefined'
+          ) {
+            resolve(false);
+            return;
+          }
+          window.speechSynthesis.cancel();
+          let settled = false;
+          const interrupt = () => finish(false, true);
+          // WebView2/Chromium can drop both onend and onerror when the speech
+          // engine is unavailable or voices are being refreshed. Without a
+          // watchdog the whole playback + auto-advance state machine stalls.
+          const watchdogMs = Math.min(90_000, Math.max(8_000, segment.length * 450 + 4_000));
+          const finish = (ok: boolean, cancelEngine = false) => {
+            if (settled) return;
+            settled = true;
+            window.clearTimeout(watchdog);
+            if (finishSystemSpeech === interrupt) finishSystemSpeech = null;
+            if (cancelEngine) window.speechSynthesis.cancel();
+            resolve(ok);
+          };
+          const watchdog = window.setTimeout(interrupt, watchdogMs);
+          finishSystemSpeech = interrupt;
+          try {
+            const u = new SpeechSynthesisUtterance(segment);
+            u.lang = 'zh-CN';
+            u.onend = () => finish(true);
+            u.onerror = () => finish(false);
+            window.speechSynthesis.speak(u);
+          } catch {
+            finish(false);
+          }
+        });
+
+      const offerTtsRetry = () => {
         get().offerRetry('重试语音朗读（TTS）', async () => {
           await get().speakNarration(normalized);
         });
-      } else {
-        outcome = 'cancelled';
-      }
-      return false;
-    }
-    if (!isCurrent()) {
-      outcome = 'cancelled';
-      return false;
-    }
-    if (!prepared) {
-      outcome = 'failed';
-      return false;
-    }
-    const pages = prepared.pages;
-    const speechPages =
-      prepared.speechPages?.length === pages.length ? prepared.speechPages : pages;
-    if (pages.length === 0 || speechPages.length === 0) {
-      if (isCurrent()) set({ isTtsSpeaking: false, ttsPlayback: null });
-      outcome = isCurrent() ? 'failed' : 'cancelled';
-      return false;
-    }
-    const segments = speechPages.map((page) => page.text);
-    const firstSegment = Math.min(Math.max(0, Math.trunc(startSegment)), pages.length - 1);
-    // Pure-prose narration deliberately skips the read-script converter; that
-    // is a successful direct path, not a degraded fallback. Only warning-worthy
-    // fallback is when at least one formula page needed the model rewrite.
-    const needsReadScript = normalized.some((beat) => containsMathFormula(beat.bubble));
-    if (api.isTauriRuntime() && needsReadScript && !prepared.converted) {
-      const signature = scriptConfigSignature(get().config);
-      if (warnedReadScriptSignature !== signature) {
-        warnedReadScriptSignature = signature;
-        get().showToast('读稿转换模型暂不可用，已按降级读稿生成语音（展示保留原讲稿）');
-      }
-    }
-    const markSegment = (index: number, active = true) => {
-      if (!isCurrent()) return;
-      const anchor = pages[index]?.targetCardId;
-      set({
-        ttsPlayback: { source: prepared.source, segmentIndex: index, active },
-        ...(anchor ? { focusTargetCardId: anchor } : {}),
-      });
-    };
-    markSegment(firstSegment);
+      };
 
-    const speakWebSegment = (segment: string): Promise<boolean> =>
-      new Promise<boolean>((resolve) => {
-        if (
-          typeof window === 'undefined' ||
-          !('speechSynthesis' in window) ||
-          typeof SpeechSynthesisUtterance === 'undefined'
-        ) {
-          resolve(false);
-          return;
+      const clipRequests: Array<Promise<Awaited<ReturnType<typeof api.synthesizeSpeech>>> | undefined> = [];
+      const requestClip = (index: number) => {
+        if (!clipRequests[index]) {
+          if (!isCurrent()) {
+            return Promise.reject(new Error('TTS cancelled'));
+          }
+          const request = api.synthesizeSpeech(
+            segments[index],
+            get().speechConfig.ttsVoice,
+            ownerNotebookId,
+          );
+          // If playback falls back to system voice, queued requests may be unused.
+          void request.catch(() => undefined);
+          clipRequests[index] = request;
         }
-        window.speechSynthesis.cancel();
-        let settled = false;
-        // WebView2/Chromium can drop both onend and onerror when the speech
-        // engine is unavailable or voices are being refreshed. Without a
-        // watchdog the whole playback + auto-advance state machine stalls.
-        const watchdogMs = Math.min(90_000, Math.max(8_000, segment.length * 450 + 4_000));
-        const finish = (ok: boolean, cancelEngine = false) => {
-          if (settled) return;
-          settled = true;
-          window.clearTimeout(watchdog);
-          if (cancelEngine) window.speechSynthesis.cancel();
-          resolve(ok);
-        };
-        const watchdog = window.setTimeout(() => finish(false, true), watchdogMs);
-        try {
-          const u = new SpeechSynthesisUtterance(segment);
-          u.lang = 'zh-CN';
-          u.onend = () => finish(true);
-          u.onerror = () => finish(false);
-          window.speechSynthesis.speak(u);
-        } catch {
-          finish(false);
+        return clipRequests[index]!;
+      };
+      const speakSystemPages = async (fromIndex: number): Promise<boolean> => {
+        for (let index = fromIndex; index < segments.length; index += 1) {
+          if (!isCurrent()) return false;
+          markSegment(index);
+          const ok = await speakWebSegment(segments[index]);
+          if (!isCurrent()) return false;
+          if (!ok) return false;
         }
-      });
-
-    const offerTtsRetry = () => {
-      get().offerRetry('重试语音朗读（TTS）', async () => {
-        await get().speakNarration(normalized);
-      });
-    };
-
-    const clipRequests: Array<Promise<Awaited<ReturnType<typeof api.synthesizeSpeech>>> | undefined> = [];
-    const requestClip = (index: number) => {
-      if (!clipRequests[index]) {
-        const request = api.synthesizeSpeech(
-          segments[index],
-          get().speechConfig.ttsVoice,
-          ownerNotebookId,
-        );
-        // If playback falls back to system voice, queued requests may be unused.
-        void request.catch(() => undefined);
-        clipRequests[index] = request;
-      }
-      return clipRequests[index]!;
-    };
-    const speakSystemPages = async (fromIndex: number): Promise<boolean> => {
-      for (let index = fromIndex; index < segments.length; index += 1) {
-        if (!isCurrent()) return false;
-        markSegment(index);
-        const ok = await speakWebSegment(segments[index]);
-        if (!isCurrent()) return false;
-        if (!ok) return false;
-      }
-      return isCurrent();
-    };
-    try {
+        return isCurrent();
+      };
       const useSystemVoice =
         !api.isTauriRuntime() || get().speechConfig.ttsProvider === 'system';
       if (
@@ -657,28 +746,19 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
       startSegment,
     ),
 
-  transcribeWav: async (wav) => {
+  transcribeWav: async (wav, isCurrent) => {
     if (!api.isTauriRuntime()) {
       get().showToast('浏览器预览模式暂不可调用 Rust ASR，请使用桌面端');
       return null;
     }
-    try {
-      const res = await api.transcribeAudio(wav);
-      // Cache statistics are informational only: a stats failure must not turn a
-      // successful (potentially billed) transcription into an ASR retry.
-      void api
-        .getSpeechCacheStats()
-        .then((stats) => set({ speechCacheStats: stats }))
-        .catch(() => undefined);
-      get().showToast(res.cached ? 'ASR 命中本地缓存' : `ASR 转写完成（${res.provider}）`);
-      return res.text;
-    } catch (e) {
-      get().showToast(withRetryHint(`语音识别失败：${String(e)}`));
-      get().offerRetry('重新转写语音', async () => {
-        await get().transcribeWav(wav);
-      });
-      return null;
-    }
+    const res = await api.transcribeAudio(wav);
+    if (!isCurrent()) return null;
+    void api
+      .getSpeechCacheStats()
+      .then((stats) => set({ speechCacheStats: stats }))
+      .catch(() => undefined);
+    get().showToast(res.cached ? 'ASR 命中本地缓存' : `ASR 转写完成（${res.provider}）`);
+    return res.text;
   },
 
   compactNow: async () => {

@@ -75,6 +75,7 @@ export const DraftField: React.FC<{
           finish();
         }}
         onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
           if (e.key === 'Enter') {
             e.preventDefault();
             finish();
@@ -87,14 +88,14 @@ export const DraftField: React.FC<{
           }
         }}
         className={`w-full min-w-0 rounded-xl border bg-[var(--md-sys-color-surface-container)] px-2.5 py-1.5 text-jj-11-5 text-[var(--md-sys-color-on-surface)] outline-none transition-colors focus:border-[var(--md-sys-color-primary)] ${
-          error ? 'border-jj-pink' : 'border-[var(--md-sys-color-outline-variant)]'
+          error ? 'border-[var(--md-sys-color-error)]' : 'border-[var(--md-sys-color-outline)]'
         } ${mono ? 'font-mono' : ''} ${className}`}
       />
       {error && (
         <span
           id={`${testId ?? 'mb-draft'}-error`}
           role="alert"
-          className="mb-0 mt-0.5 block text-jj-10 leading-snug text-jj-pink"
+          className="mb-0 mt-0.5 block text-xs text-[var(--md-sys-color-error)]"
         >
           {error}
         </span>
@@ -118,9 +119,9 @@ export const ToggleChip: React.FC<{
     aria-pressed={active}
     data-testid={testId}
     onClick={onClick}
-    className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-1 text-jj-11 font-medium transition-colors ${
+    className={`jj-press-scale inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-1 text-jj-11 font-medium transition-colors ${
       active
-        ? 'border-[var(--md-sys-color-primary)]/45 bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]'
+        ? 'jj-chip-pop border-[var(--md-sys-color-primary)]/45 bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]'
         : 'border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)]'
     }`}
   >

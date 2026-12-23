@@ -1,5 +1,5 @@
-import type { FC } from 'react';
-import * as Switch from '@radix-ui/react-switch';
+import { useId, type FC } from 'react';
+import { SettingsSwitch } from './SettingsSwitch';
 import {
   LogIn,
   LogOut,
@@ -11,7 +11,7 @@ import type { AuthStatusView } from '@/types/models';
 
 export interface AccountTabProps {
   auth: AuthStatusView | null;
-  busy: string | null;
+  busy: ReadonlySet<string>;
   oauthWaiting: boolean;
   onStartOAuth: () => Promise<void>;
   onCancelOAuth: () => Promise<void>;
@@ -34,6 +34,7 @@ export const AccountTab: FC<AccountTabProps> = ({
   onSetDshCompat,
   onOpenModelTab,
 }) => {
+  const compatLabel = useId();
   return (
     <>
       {/* DeepSeek Account Card */}
@@ -72,11 +73,11 @@ export const AccountTab: FC<AccountTabProps> = ({
               <>
                 <button
                   type="button"
-                  disabled={busy === 'test-deepseek-account'}
+                  disabled={busy.has('test-deepseek-account')}
                   onClick={() => void onTest('deepseek-account')}
                   className="px-3 py-1.5 rounded-full text-xs bg-[var(--md-sys-color-surface-container-high)] hover:bg-[var(--md-sys-color-surface-container-highest)]"
                 >
-                  {busy === 'test-deepseek-account' ? '测试中...' : '测试连接'}
+                  {busy.has('test-deepseek-account') ? '测试中...' : '测试连接'}
                 </button>
                 <button
                   type="button"
@@ -99,7 +100,7 @@ export const AccountTab: FC<AccountTabProps> = ({
             ) : (
               <button
                 type="button"
-                disabled={busy === 'oauth'}
+                disabled={busy.has('oauth')}
                 onClick={() => void onStartOAuth()}
                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)]"
               >
@@ -119,7 +120,7 @@ export const AccountTab: FC<AccountTabProps> = ({
         </div>
 
         <div className="flex items-center justify-between pt-3 border-t border-[var(--md-sys-color-outline-variant)]">
-          <div className="text-xs">
+          <div id={compatLabel} className="text-xs">
             <span>只读读取 </span>
             <code className="px-1.5 py-0.5 rounded bg-[var(--md-sys-color-surface-container)]">
               ~/.dsh/.credentials.yaml
@@ -128,13 +129,11 @@ export const AccountTab: FC<AccountTabProps> = ({
               （免重复登录；退出后可重新开启以恢复。逐项清空密钥仅停用应用内对应读取，不改原文件）
             </span>
           </div>
-          <Switch.Root
+          <SettingsSwitch
+            aria-labelledby={compatLabel}
             checked={auth?.readDshCompat ?? true}
             onCheckedChange={(checked) => void onSetDshCompat(checked)}
-            className="w-10 h-6 rounded-full bg-[var(--md-sys-color-surface-container-highest)] data-[state=checked]:bg-[var(--md-sys-color-primary)] transition-colors relative shrink-0"
-          >
-            <Switch.Thumb className="block w-4 h-4 rounded-full bg-[var(--md-sys-color-surface-container-lowest)] translate-x-1 data-[state=checked]:translate-x-5 transition-transform" />
-          </Switch.Root>
+          />
         </div>
       </div>
 

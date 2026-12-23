@@ -39,11 +39,11 @@ export const AppearanceTab: FC<AppearanceTabProps> = ({
               onClick={(event) => setTheme(preset.hex, uiMode, { x: event.clientX, y: event.clientY })}
               title={preset.label}
               style={{ backgroundColor: preset.hex }}
-              className={`w-7 h-7 rounded-full flex items-center justify-center transition-transform ${
-                seedColor === preset.hex ? 'ring-2 ring-offset-2 ring-white scale-110' : ''
+              className={`jj-color-swatch w-7 h-7 rounded-full flex items-center justify-center transition-transform ${
+                seedColor === preset.hex ? 'ring-2 ring-offset-2 ring-jj-paper scale-110' : ''
               }`}
             >
-              {seedColor === preset.hex && <Check className="w-3.5 h-3.5 text-[var(--md-sys-color-inverse-on-surface)]" />}
+              {seedColor === preset.hex && <Check className="w-3.5 h-3.5 text-[var(--md-sys-color-on-dark)]" />}
             </button>
           ))}
         </div>

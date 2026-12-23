@@ -1,3 +1,4 @@
+import { SafePopoverContent } from '@/components/ui/SafeMenuContent';
 import * as Popover from '@radix-ui/react-popover';
 import { Workflow } from 'lucide-react';
 import { FLOWCHART_NODE_PRESETS, type FlowchartNodeKind } from '@/utils/flowchartCatalog';
@@ -23,11 +24,10 @@ export function FlowchartInsertPopover({ onInsert, hint }: FlowchartInsertPopove
         </button>
       </Popover.Trigger>
       <Popover.Portal>
-        <Popover.Content data-slot="popover-content"
+        <SafePopoverContent data-slot="popover-content"
           side="bottom"
           align="start"
           sideOffset={8}
-          collisionPadding={8}
           aria-label="插入流程图"
           className="z-50 w-80 max-w-[calc(100vw-1rem)] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto p-3 rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] shadow-2xl space-y-2 text-xs"
         >
@@ -64,7 +64,7 @@ export function FlowchartInsertPopover({ onInsert, hint }: FlowchartInsertPopove
           <div className="border-t border-[var(--md-sys-color-outline-variant)] px-1 pt-2 text-jj-10-5 leading-snug text-[var(--md-sys-color-on-surface-variant)]">
             {hint ?? '插入后在源码中编辑 Mermaid（节点文字可替换）'}
           </div>
-        </Popover.Content>
+        </SafePopoverContent>
       </Popover.Portal>
     </Popover.Root>
   );

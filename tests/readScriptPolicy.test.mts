@@ -17,10 +17,13 @@ test('read-script UI exposes guarded regeneration and store gates AI by formula'
   // Plain pages return a local deterministic read script before any cache or
   // network conversion call; regeneration bypasses both ready-state and cache.
   const plainGuard = actions.indexOf('if (!containsMathFormula(page.text))');
-  const converter = actions.indexOf('await convertReadScriptOnce(key, page.text, regenerate)');
+  const converter = actions.indexOf('await convertReadScriptWithRetry(');
   assert.ok(plainGuard > 0 && converter > plainGuard);
   assert.match(actions, /!regenerate &&\s+existing\?\.ready/);
-  assert.match(actions, /readScriptSignature\(cfg, beatConverted \? 'model' : 'fallback'\)/);
+  assert.match(actions, /readScriptSignature\(cfg, 'model'\)/);
+  assert.match(actions, /正在自动重试/);
+  assert.match(actions, /未回退原文朗读/);
+  assert.doesNotMatch(actions, /mode: 'fallback'/);
   assert.match(actions, /readScriptInflight\.get\(key\) === request\) readScriptCache\.set/);
   assert.match(actions, /const ownerNotebookId = get\(\)\.doc\.id;/);
   assert.match(actions, /api\.synthesizeSpeech\(\s*segments\[index\],\s*get\(\)\.speechConfig\.ttsVoice,\s*ownerNotebookId,?\s*\)/);

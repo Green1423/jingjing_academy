@@ -188,7 +188,7 @@ pub(super) fn validate_mathboard_shape(id: &str, kind: &str, object: &Map<String
                     && vertices
                         .iter()
                         .all(|vertex| vertex.as_str().is_some_and(|value| !value.trim().is_empty()))
-                    && vertices.iter().filter_map(Value::as_str).collect::<HashSet<_>>().len() == vertices.len()
+                    && vertices.iter().filter_map(Value::as_str).map(str::trim).collect::<HashSet<_>>().len() == vertices.len()
             }),
         "function" => nonempty_field(object, "expr"),
         "slider" => {
@@ -874,16 +874,6 @@ pub(super) async fn mathboard_remove(
     if let Some(id) = file_id {
         return super::dispatch_mathboard3d::remove_2d_archived(&id, args, ctx).await;
     }
-    if super::dispatch_mathboard3d::active_session_is_canvas(&*ctx.document.read().await) {
-        return Err(ToolError::InvalidArgs(
-            "MATHBOARD_BACKGROUND_FILE_REQUIRED: 当前在 Canvas 舞台；删除后台数学对象必须带 mathboard_create_file 返回的 fileId。".into(),
-        ));
-    }
-    if ctx.document.read().await.math_board.as_ref().and_then(|b| b.get("mode")).and_then(Value::as_str) == Some("3d") {
-        return Err(ToolError::InvalidArgs(
-            "MATHBOARD_DIMENSION_MISMATCH: 当前活动数学画板正显示 3D。请用 mathboard3d_remove，或先 mathboard_set_dimension(mode=\"2d\") 切回2D。".into(),
-        ));
-    }
     let mut requested: Vec<String> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     for (idx, raw) in ids_array.iter().enumerate() {
@@ -898,6 +888,16 @@ pub(super) async fn mathboard_remove(
     }
 
     let mut doc = ctx.document.write().await;
+    if super::dispatch_mathboard3d::active_session_is_canvas(&doc) {
+        return Err(ToolError::InvalidArgs(
+            "MATHBOARD_BACKGROUND_FILE_REQUIRED: 当前在 Canvas 舞台；删除后台数学对象必须带 mathboard_create_file 返回的 fileId。".into(),
+        ));
+    }
+    if doc.math_board.as_ref().and_then(|b| b.get("mode")).and_then(Value::as_str) == Some("3d") {
+        return Err(ToolError::InvalidArgs(
+            "MATHBOARD_DIMENSION_MISMATCH: 当前活动数学画板正显示 3D。请用 mathboard3d_remove，或先 mathboard_set_dimension(mode=\"2d\") 切回2D。".into(),
+        ));
+    }
     let existing_objects: Vec<Value> = doc
         .math_board
         .as_ref()
@@ -1842,6 +1842,7 @@ mod tests {
             )
             .await;
         assert!(!up2.is_error, "{}", up2.content);
+        ctx.step_commits_this_turn.store(0, std::sync::atomic::Ordering::SeqCst);
         let handover = engine
             .execute_one_allowed(
                 "tc-m-handover",
@@ -2000,7 +2001,8 @@ mod tests {
         for field in ["x", "y", "center", "radius", "through", "vertices", "expr", "name", "min", "max", "step", "value", "metric", "construct"] {
             assert!(schema["properties"]["objects"]["items"]["properties"].get(field).is_some(), "schema missing geometry property {field}");
         }
-        assert!(schema["properties"]["objects"]["items"]["required"].as_array().unwrap().contains(&json!("kind")));
+        assert!(schema["properties"]["objects"]["items"]["required"].as_array().unwrap().contains(&json!("id")));
+        assert!(!schema["properties"]["objects"]["items"]["required"].as_array().unwrap().contains(&json!("kind")));
         let _ = std::fs::remove_dir_all(tmp);
     }
 }

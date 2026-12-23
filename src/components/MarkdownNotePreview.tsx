@@ -156,7 +156,7 @@ function enhanceTaskLists(html: string): string {
 }
 
 /** Full GFM + KaTeX preview used by the Markdown note studio. */
-export const MarkdownNotePreview: React.FC<{ content: string; className?: string }> = ({
+export const MarkdownNotePreview: React.FC<{ content: string; className?: string }> = React.memo(({
   content,
   className = '',
 }) => {
@@ -204,4 +204,4 @@ export const MarkdownNotePreview: React.FC<{ content: string; className?: string
       dangerouslySetInnerHTML={{ __html: html }}
     />
   );
-};
+});

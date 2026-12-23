@@ -45,8 +45,7 @@ export const SessionArtifactsBar: React.FC<SessionArtifactsBarProps> = ({
   className = '',
 }) => {
   const {
-    doc,
-    activeSessionId,
+    session, examPapers, activeNoteId, stageFileActiveIds,
     switchSessionArtifact,
     switchSessionFile,
     selectSessionNote,
@@ -54,8 +53,10 @@ export const SessionArtifactsBar: React.FC<SessionArtifactsBarProps> = ({
     openExamBank,
   } = useAcademyStore(
     useShallow((state) => ({
-      doc: state.doc,
-      activeSessionId: state.activeSessionId,
+      session: state.doc.sessions?.find((item) => item.id === state.activeSessionId),
+      examPapers: state.doc.examPapers,
+      activeNoteId: state.doc.activeNoteId,
+      stageFileActiveIds: state.doc.stageFileActiveIds,
       switchSessionArtifact: state.switchSessionArtifact,
       switchSessionFile: state.switchSessionFile,
       selectSessionNote: state.selectSessionNote,
@@ -64,10 +65,9 @@ export const SessionArtifactsBar: React.FC<SessionArtifactsBarProps> = ({
     })),
   );
 
-  const session = (doc.sessions ?? []).find((item) => item.id === activeSessionId) ?? null;
   const files = React.useMemo(
-    () => collectSessionArtifacts(session, doc.examPapers),
-    [session, doc.examPapers],
+    () => collectSessionArtifacts(session ?? null, examPapers),
+    [session, examPapers],
   );
   if (!session) return null;
 
@@ -88,12 +88,12 @@ export const SessionArtifactsBar: React.FC<SessionArtifactsBarProps> = ({
   const isActive = (file: SessionArtifactDescriptor) => {
     if (file.kind === 'exam') return false;
     if (file.kind === 'note') {
-      return session.activeStage === 'note' && doc.activeNoteId === file.noteId;
+      return session.activeStage === 'note' && activeNoteId === file.noteId;
     }
     if (session.activeStage !== file.stage) return false;
     if (!isStageFileKind(file.stage)) return false;
     const activeFileId =
-      doc.stageFileActiveIds?.[file.stage] ?? session.stageData?.stageFileActiveIds?.[file.stage];
+      stageFileActiveIds?.[file.stage] ?? session.stageData?.stageFileActiveIds?.[file.stage];
     return file.fileId && activeFileId ? file.fileId === activeFileId : true;
   };
 

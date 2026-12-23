@@ -21,20 +21,22 @@ export async function copyTextToClipboard(text: string): Promise<boolean> {
     area.style.left = '-9999px';
     area.style.top = '0';
     area.style.opacity = '0';
+    const selection = document.getSelection();
+    const previous = selection?.rangeCount ? selection.getRangeAt(0) : null;
+    const focused = document.activeElement;
     document.body.appendChild(area);
-    const previous = document.getSelection()?.rangeCount
-      ? document.getSelection()!.getRangeAt(0)
-      : null;
-    area.select();
-    area.setSelectionRange(0, text.length);
-    const ok = document.execCommand('copy');
-    area.remove();
-    if (previous) {
-      const selection = document.getSelection();
-      selection?.removeAllRanges();
-      selection?.addRange(previous);
+    try {
+      area.select();
+      area.setSelectionRange(0, text.length);
+      return document.execCommand('copy');
+    } finally {
+      area.remove();
+      if (focused instanceof HTMLElement) focused.focus({ preventScroll: true });
+      if (previous) {
+        selection?.removeAllRanges();
+        selection?.addRange(previous);
+      }
     }
-    return ok;
   } catch {
     return false;
   }

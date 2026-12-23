@@ -39,7 +39,7 @@ export const SlidersPanel: FC<SlidersPanelProps> = ({
         onClick={onAddSlider}
         title="添加滑动条"
         aria-label="添加滑动条"
-        className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] transition-colors hover:opacity-90"
+        className="jj-btn-sm jj-btn-icon inline-flex h-7 w-7 items-center justify-center rounded-full bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] transition-colors hover:opacity-90"
       >
         <Plus className="h-3.5 w-3.5" aria-hidden="true" />
       </button>
@@ -50,7 +50,7 @@ export const SlidersPanel: FC<SlidersPanelProps> = ({
           onClick={onClose}
           title="关闭侧边栏"
           aria-label="关闭侧边栏"
-          className="rounded-full p-1 text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]"
+          className="jj-btn-sm jj-btn-icon rounded-full p-1 text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]"
         >
           <X className="h-3.5 w-3.5" aria-hidden="true" />
         </button>

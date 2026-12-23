@@ -1,3 +1,4 @@
+import { SafePopoverContent } from '@/components/ui/SafeMenuContent';
 import type { FC } from 'react';
 import * as Popover from '@radix-ui/react-popover';
 import { Eraser, Trash2 } from 'lucide-react';
@@ -26,22 +27,24 @@ export const InkEraserPopover: FC<InkEraserPopoverProps> = ({
             ? 'bg-[var(--md-sys-color-error-container)] text-[var(--md-sys-color-error)]'
             : 'text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]'
         }`}
+        aria-pressed={config.activeTool === 'eraser'}
         title="橡皮擦（笔画擦除 / 精细擦除 / 全部擦除）"
       >
         <Eraser className="w-3.5 h-3.5" />
       </button>
     </Popover.Trigger>
     <Popover.Portal>
-      <Popover.Content data-slot="popover-content"
+      <SafePopoverContent data-slot="popover-content"
         side="bottom"
         align="start"
         sideOffset={8}
-        className="z-50 w-60 p-3.5 rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] shadow-2xl space-y-3 text-xs"
+        className="z-50 max-w-[calc(100vw-1rem)] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto overscroll-contain w-60 p-3.5 rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] shadow-2xl space-y-3 text-xs"
       >
         <div className="text-center font-semibold">橡皮擦</div>
         <div className="grid grid-cols-3 gap-1.5">
           <button
             type="button"
+            aria-pressed={config.eraser.mode === 'stroke'}
             onClick={() =>
               onChange({
                 ...config,
@@ -59,6 +62,7 @@ export const InkEraserPopover: FC<InkEraserPopoverProps> = ({
           </button>
           <button
             type="button"
+            aria-pressed={config.eraser.mode === 'precision'}
             onClick={() =>
               onChange({
                 ...config,
@@ -84,7 +88,7 @@ export const InkEraserPopover: FC<InkEraserPopoverProps> = ({
             <span>全擦</span>
           </button>
         </div>
-      </Popover.Content>
+      </SafePopoverContent>
     </Popover.Portal>
   </Popover.Root>
 );

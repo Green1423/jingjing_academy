@@ -6,24 +6,7 @@ import type {
 } from '@/types/models';
 import { compressImageFile } from '@/utils/imageCompress';
 import * as api from '@/api/kernel';
-
-const IMAGE_EXT_RE = /\.(jpe?g|png|webp|heic|heif|gif|bmp)$/i;
-const BINARY_DOC_EXT_RE = /\.(pdf|docx|pptx|xlsx|odt|ods|odp)$/i;
-const TEXT_EXT_RE = /\.(txt|text|md|markdown|json|jsonc|csv|tsv|log|xml|ya?ml|toml|ini|cfg|conf|css|scss|less|html?|jsx?|tsx?|mjs|cjs|py|rs|java|kt|kts|swift|go|rb|php|c|cc|cpp|h|hpp|cs|sh|bash|zsh|ps1|bat|cmd|sql|tex|latex|gradle|properties|rst|adoc)$/i;
-const TEXT_MIME_RE = /^(text\/|application\/(json|xml|ya?ml|javascript|ecmascript|x-javascript|x-httpd-php|x-sh|sql|toml|x-tex|rtf))/i;
-
-/** Only decode known text formats; arbitrary binary code pages must not enter model context. */
-export function isLikelyTextAttachment(name: string, mime: string): boolean {
-  const normalizedMime = (mime || '').trim().toLowerCase();
-  if (normalizedMime.startsWith('image/') || BINARY_DOC_EXT_RE.test(name)) return false;
-  return TEXT_MIME_RE.test(normalizedMime) || TEXT_EXT_RE.test(name);
-}
-
-function looksLikeImageFile(file: File): boolean {
-  if (file.type && file.type.startsWith('image/')) return true;
-  if (IMAGE_EXT_RE.test(file.name || '')) return true;
-  return false;
-}
+import { BINARY_DOC_EXT_RE, looksLikeImageFile, validateAttachment } from './attachmentPolicy';
 
 export function readFileAsBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -49,10 +32,8 @@ export async function processFileToComposerAttachment(
   forceImage = false,
 ): Promise<ComposerAttachment> {
   const name = file.name?.trim() || (forceImage ? `photo-${Date.now().toString(36)}.jpg` : `file-${Date.now().toString(36)}`);
-  const isImage =
-    forceImage ||
-    looksLikeImageFile(file) ||
-    (!file.type && !BINARY_DOC_EXT_RE.test(name) && IMAGE_EXT_RE.test(name));
+  validateAttachment(file, forceImage);
+  const isImage = forceImage || looksLikeImageFile(file);
 
   if (isImage) {
     const compressed = await compressImageFile(file, name, 1440, 0.86);
@@ -67,9 +48,6 @@ export async function processFileToComposerAttachment(
     };
   }
 
-  if (!BINARY_DOC_EXT_RE.test(name) && !isLikelyTextAttachment(name, file.type)) {
-    throw new Error(`暂不支持直接读取此文件格式：${name}。请上传图片、PDF/Office 文档或纯文本/代码文件。`);
-  }
   const rawBase64 = await readFileAsBase64(file);
   let textContent = '';
   if (BINARY_DOC_EXT_RE.test(name)) {
@@ -209,16 +187,28 @@ export function buildTurnPayloadFromAttachments(
     };
   }
 
+  const escapeAttr = (value: string) =>
+    value
+      .replace(/&/g, '&amp;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  const neutralizeAttachedFileTag = (value: string) =>
+    value.replace(/<(\s*\/?\s*attached_file\b)/gi, '&lt;$1');
+
   const fileBlocks = fileAttachments.map((f) => {
     const body = (f.textContent ?? '').trim();
     const excerpt =
       body.length > 18_000 ? `${body.slice(0, 18_000)}\n...(已截断，全文已保存在学习资料中)` : body;
-    const sourceAttr = f.existingSourceId ? ` sourceId="${f.existingSourceId}"` : '';
+    const safeName = escapeAttr(f.name);
+    const safeSourceId = f.existingSourceId ? escapeAttr(f.existingSourceId) : '';
+    const sourceAttr = safeSourceId ? ` sourceId="${safeSourceId}"` : '';
     const pdfHint =
-      f.existingSourceId && (f.sourceKind === 'pdf' || f.name.toLowerCase().endsWith('.pdf'))
-        ? `\n[提示：此 PDF 已存于资料库，sourceId="${f.existingSourceId}"，如含公式、图表或扫描页请调用 read_pdf_pages 截图精读]`
+      safeSourceId && (f.sourceKind === 'pdf' || f.name.toLowerCase().endsWith('.pdf'))
+        ? `\n[提示：此 PDF 已存于资料库，sourceId="${safeSourceId}"，如含公式、图表或扫描页请调用 read_pdf_pages 截图精读]`
         : '';
-    return `<attached_file name="${f.name}"${sourceAttr}>\n${excerpt || '(未能从该文件提取到纯文本内容)'}${pdfHint}\n</attached_file>`;
+    return `<attached_file name="${safeName}"${sourceAttr}>\n${neutralizeAttachedFileTag(excerpt) || '(未能从该文件提取到纯文本内容)'}${pdfHint}\n</attached_file>`;
   });
 
   const modelPrompt = `${displayText}\n\n${fileBlocks.join('\n\n')}`;

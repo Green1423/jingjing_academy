@@ -2,7 +2,12 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { estimateNarrationMs } from '@/utils/audio';
-import { planAutoNarration, reconcileAutoReadHandledKey } from '@/utils/narrationAutoPlay';
+import {
+  computeRemainingNarrationTimeline,
+  planAutoNarration,
+  reconcileAutoPlayHandledKey,
+  reconcileAutoReadHandledKey,
+} from '@/utils/narrationAutoPlay';
 import { slideReadiness } from '@/utils/slideReadiness';
 import {
   narrationBeatsFromFocus,
@@ -11,7 +16,9 @@ import {
   splitNarrationSegments,
 } from '@/utils/narration';
 import { NARRATION_TTS_SEGMENT_MAX_CHARS } from '@/utils/ttsReadScript';
-import type { PrefetchUpdate } from '@/types/prefetch';
+import type { PrefetchRecord, PrefetchUpdate } from '@/types/prefetch';
+import { sessionTurnKey } from '@/store/documentHelpers';
+import { createPrefetchTracker, prefetchBlocked, teachingConfigKey } from '@/utils/prefetchLifecycle';
 import * as api from '@/api/kernel';
 import {
   buildMathNextStepPrompt,
@@ -63,6 +70,8 @@ export const StepAutoController: React.FC = () => {
     docId,
     docRevision,
     docStepsLength,
+    prefetchEnabled,
+    prefetchConfigKey,
     speakNarration,
     setAutoAdvanceCountdownSec, } = useAcademyStore(
     useShallow((s) => {
@@ -88,27 +97,155 @@ export const StepAutoController: React.FC = () => {
         slideAutoAdvanceAllowed: activeStage !== 'slide'
           || (slideReadiness(s.doc).ready && s.doc.steps.length > 0),
         docId: s.doc.id, docRevision: s.doc.revision, docStepsLength: s.doc.steps.length,
+        prefetchEnabled: s.config.prefetchNextStep,
+        prefetchConfigKey: teachingConfigKey(s.config),
         speakNarration: s.speakNarration, setAutoAdvanceCountdownSec: s.setAutoAdvanceCountdownSec,
       };
     }),
   );
   const lastHandledKeyRef = useRef<string>('');
   const wasAutoReadEnabledRef = useRef<boolean>(Boolean(speechConfig.autoReadStepBubble));
+  const wasAutoAdvanceEnabledRef = useRef<boolean>(Boolean(autoAdvanceStep));
   const prefetchKeyRef = useRef<string>('');
   // `prefetchKeyRef` reserves a revision; this ref records that the IPC which
   // actually registers the backend job was dispatched. Auto-advance can then
   // join that inflight job instead of racing the 450ms debounce with a real turn.
   const prefetchFiredKeyRef = useRef<string>('');
   const prefetchArmingRef = useRef<{ key: string; promise: Promise<void> } | null>(null);
+  const observerReady = useRef<Promise<boolean> | null>(null);
+  const prefetchActivePartsRef = useRef<{
+    key: string;
+    tracker: ReturnType<typeof createPrefetchTracker>;
+  } | null>(null);
+  const MAX_PREFETCH_RETRIES = 2;
+  const PREFETCH_RETRY_DELAYS_MS = [3000, 8000];
+  const prefetchRetryTimerRef = useRef<number | null>(null);
+  const prefetchRetryCountsRef = useRef<Map<string, number>>(new Map());
+  const prefetchExhaustedToastedRef = useRef<Set<string>>(new Set());
+  const [prefetchRetryNonce, setPrefetchRetryNonce] = useState(0);
+  const schedulePrefetchRetry = (key: string, reason?: string) => {
+    if (prefetchFiredKeyRef.current === key) prefetchFiredKeyRef.current = '';
+    if (prefetchKeyRef.current === key) prefetchKeyRef.current = '';
+    const attempts = (prefetchRetryCountsRef.current.get(key) ?? 0) + 1;
+    prefetchRetryCountsRef.current.set(key, attempts);
+    if (attempts <= MAX_PREFETCH_RETRIES) {
+      if (prefetchRetryTimerRef.current !== null) {
+        window.clearTimeout(prefetchRetryTimerRef.current);
+      }
+      const delayMs = PREFETCH_RETRY_DELAYS_MS[attempts - 1] ?? 8000;
+      console.warn(`[prefetch] retrying (${attempts}/${MAX_PREFETCH_RETRIES}) in ${delayMs}ms:`, reason ?? 'unknown');
+      prefetchRetryTimerRef.current = window.setTimeout(() => {
+        prefetchRetryTimerRef.current = null;
+        if (prefetchActivePartsRef.current?.key !== key) return;
+        setPrefetchRetryNonce((value) => value + 1);
+      }, delayMs);
+      return;
+    }
+    if (!prefetchExhaustedToastedRef.current.has(key)) {
+      prefetchExhaustedToastedRef.current.add(key);
+      const detail = reason ? `（${reason}）` : '';
+      useAcademyStore.getState().showToast(`后台预取下一步失败${detail}，不影响继续阅读；点击下一步时将直接生成`);
+    }
+  };
   const armNextPrefetch = (key: string, prompt: string, docId: string, sessionId: string): Promise<void> => {
     const existing = prefetchArmingRef.current;
     if (prefetchFiredKeyRef.current === key && existing?.key === key) return existing.promise;
+    if (prefetchBlocked(prefetchRetryCountsRef.current.get(key) ?? 0,
+        prefetchRetryTimerRef.current !== null, MAX_PREFETCH_RETRIES)) return Promise.resolve();
+    const snapDoc = useAcademyStore.getState().doc;
     prefetchKeyRef.current = key;
     prefetchFiredKeyRef.current = key;
-    const promise = api.prefetchNextStep(prompt, docId, sessionId).then(() => undefined).catch((error) => {
+    if (prefetchActivePartsRef.current?.key !== key) {
+      prefetchRetryCountsRef.current.clear();
+      prefetchExhaustedToastedRef.current.clear();
+    }
+    const release = () => {
+      prefetchKeyRef.current = '';
+      prefetchFiredKeyRef.current = '';
+      prefetchArmingRef.current = null;
+    };
+    const apply = (update: PrefetchUpdate) => {
+      if (prefetchActivePartsRef.current?.tracker !== tracker || prefetchKeyRef.current !== key) return;
+      useAcademyStore.getState().applyStepCandidate(update);
+      if (update.state === 'queued' || update.state === 'ready') {
+        // Reconcile a lost broadcast. The tracker deduplicates both delivery
+        // paths, including terminal events racing the command response.
+        void api.waitPrefetchChange(update.jobId, update.state).then((record) => {
+          if (prefetchActivePartsRef.current?.tracker !== tracker) return;
+          tracker.receive(record ?? { ...update, state: 'discarded', reason: 'superseded' });
+        }).catch(() => console.warn('[prefetch] state-sync-unavailable'));
+      }
+      if (update.state === 'discarded' || update.state === 'consumed') {
+        release();
+        if (update.state === 'discarded') {
+          console.info('[prefetch] discarded', update.reason);
+          if (update.reason === 'history-changed' || update.reason === 'config-changed') {
+            setPrefetchRetryNonce((value) => value + 1);
+          }
+        }
+      }
+      // Once a user has joined, failure/Stop belongs to the foreground.
+      // Do not start a fresh background request behind the retry button.
+      if (update.reason === 'cancelled' ||
+          (update.state === 'failed' && useAcademyStore.getState().runningTurns[update.turnKey])) {
+        release();
+        prefetchRetryCountsRef.current.set(key, MAX_PREFETCH_RETRIES + 1);
+        return;
+      }
+      if (update.state === 'ready' || update.state === 'consumed') {
+        prefetchRetryCountsRef.current.delete(key);
+        prefetchExhaustedToastedRef.current.delete(key);
+      } else if (update.state === 'failed') {
+        release();
+        schedulePrefetchRetry(key, update.reason);
+      }
+    };
+    const tracker = createPrefetchTracker({
+      notebookId: docId, sessionId, turnKey: sessionTurnKey(docId, sessionId),
+      stepCount: snapDoc.steps.length, revision: snapDoc.revision, prompt,
+    }, apply);
+    prefetchActivePartsRef.current = { key, tracker };
+    const register = async () => {
+      const [observing] = await Promise.all([
+        observerReady.current, api.flushDocumentSaves(), api.flushRuntimeConfig(),
+      ]);
+      if (prefetchActivePartsRef.current?.tracker !== tracker) return;
+      const live = useAcademyStore.getState();
+      if (!observing || live.doc.id !== docId || live.activeSessionId !== sessionId ||
+          live.doc.revision !== snapDoc.revision || live.activeStepIndex !== snapDoc.steps.length ||
+          live.doc.steps.length !== snapDoc.steps.length || teachingConfigKey(live.config) !== prefetchConfigKey ||
+          !live.stepMode || live.viewMode !== 'session' || live.prefetchHold || live.isRunning ||
+          live.isThinking || live.pendingApproval || live.pendingQuestion || live.handoverActive ||
+          live.autoCompleteSteps || live.lessonCompleted || live.doc.steps.at(-1)?.isFinal ||
+          mainlineHasThreeTierBranches(live.doc, sessionId)) {
+        release();
+        return;
+      }
+      const { status, record } = await api.prefetchNextStep(
+        prompt, docId, sessionId, snapDoc.revision, snapDoc.steps.length + 1,
+      );
+      if (prefetchActivePartsRef.current?.tracker !== tracker) return;
+      if (status === 'started' || status === 'reused') {
+        if (!tracker.acknowledge(record)) {
+          release();
+          schedulePrefetchRetry(key, 'invalid-ack');
+        }
+        return;
+      }
+      release();
+      if (status === 'skipped:turn-active' || status === 'skipped:empty-history' || status === 'skipped:no-session' || status === 'skipped:stale-view') {
+        schedulePrefetchRetry(key, status);
+      } else {
+        console.info('[prefetch]', status);
+      }
+    };
+    const promise = register().catch(() => {
+      if (prefetchActivePartsRef.current?.tracker !== tracker) return;
+      prefetchArmingRef.current = null;
       if (prefetchFiredKeyRef.current === key) prefetchFiredKeyRef.current = '';
       if (prefetchKeyRef.current === key) prefetchKeyRef.current = '';
-      console.warn('[prefetch] failed to arm next step', error);
+      console.warn('[prefetch] failed to arm next step');
+      schedulePrefetchRetry(key, 'ipc-error');
     });
     prefetchArmingRef.current = { key, promise };
     return promise;
@@ -135,22 +272,26 @@ export const StepAutoController: React.FC = () => {
     if (!api.isTauriRuntime()) return;
     let disposed = false;
     let unlisten: (() => void) | undefined;
-    void import('@tauri-apps/api/event')
+    observerReady.current = import('@tauri-apps/api/event')
       .then(async ({ listen }) => {
-        if (disposed) return;
-        try {
-          const off = await listen<PrefetchUpdate>('prefetch-record', (event) => {
-            useAcademyStore.getState().applyStepCandidate(event.payload);
-          });
-          if (disposed) off();
-          else unlisten = off;
-        } catch (error) {
-          console.warn('[prefetch-record] listener unavailable', error);
-        }
+        if (disposed) return false;
+        const off = await listen<PrefetchRecord>('prefetch-record', ({ payload }) => {
+          if (!disposed) prefetchActivePartsRef.current?.tracker.receive(payload);
+        });
+        if (disposed) off();
+        else unlisten = off;
+        return !disposed;
       })
-      .catch((error) => console.warn('[prefetch-record] event module unavailable', error));
+      .catch(() => {
+        if (!disposed) {
+          console.warn('[prefetch] observer-unavailable');
+          useAcademyStore.getState().showToast('无法监听后台预取，点击下一步时将直接生成');
+        }
+        return false;
+      });
     return () => {
       disposed = true;
+      observerReady.current = null;
       unlisten?.();
     };
   }, []);
@@ -159,11 +300,25 @@ export const StepAutoController: React.FC = () => {
   // Never let a stale ready record resurface if the user left the session while
   // the listener was unmounted and missed the backend's discarded event.
   useEffect(() => {
-    useAcademyStore.setState({ stepCandidate: null, pendingStepPrefetch: null });
-    return () => {
+    const clearPrefetchSlots = () => {
+      prefetchKeyRef.current = '';
+      prefetchFiredKeyRef.current = '';
+      prefetchArmingRef.current = null;
+      prefetchActivePartsRef.current = null;
+      prefetchRetryCountsRef.current.clear();
+      prefetchExhaustedToastedRef.current.clear();
+      if (prefetchRetryTimerRef.current !== null) {
+        window.clearTimeout(prefetchRetryTimerRef.current);
+        prefetchRetryTimerRef.current = null;
+      }
+      const s = useAcademyStore.getState();
+      if (s.stepCandidate === null && s.pendingStepPrefetch === null) return;
       useAcademyStore.setState({ stepCandidate: null, pendingStepPrefetch: null });
     };
-  }, [docId, activeSessionId, viewMode]);
+    clearPrefetchSlots();
+    return clearPrefetchSlots;
+  }, [docId, activeSessionId, viewMode, docRevision, activeStage, stepMode,
+    prefetchEnabled, prefetchConfigKey, prefetchHold, activeStepIndex, docStepsLength]);
 
   const narrationBeats =
     focusBeats.length > 0
@@ -198,6 +353,7 @@ export const StepAutoController: React.FC = () => {
     if (
       viewMode !== 'session' ||
       !stepMode ||
+      prefetchHold ||
       autoCompleteSteps ||
       isRunning ||
       isThinking ||
@@ -211,7 +367,7 @@ export const StepAutoController: React.FC = () => {
     }
 
     const plainNarration = narrationSource;
-    const stepKey = `${activeSessionId ?? 'none'}:${activeStepIndex}:${plainNarration.slice(0, 128)}`;
+    const stepKey = `${activeSessionId ?? 'none'}:${activeStepIndex}:${plainNarration}`;
     // Muted Steps are claimed to prevent surprise speech. Turning the control
     // on releases only that muted claim once, so the visible unspoken Step can
     // start playback; disabling never stops a run already in flight.
@@ -222,6 +378,19 @@ export const StepAutoController: React.FC = () => {
       stepKey,
     });
     wasAutoReadEnabledRef.current = speechConfig.autoReadStepBubble;
+    // A stopped final Step also needs its claim released when auto-play resumes.
+    const preShouldSpeak = Boolean(speechConfig.autoReadStepBubble);
+    lastHandledKeyRef.current = reconcileAutoPlayHandledKey({
+      autoAdvanceEnabled: autoAdvanceStep,
+      wasAutoAdvanceEnabled: wasAutoAdvanceEnabledRef.current,
+      shouldSpeak: preShouldSpeak,
+      isSpeaking: isTtsSpeaking,
+      handledKey: lastHandledKeyRef.current,
+      stepKey,
+      completionMatches: lastSpeechCompletion?.source === narrationSource,
+      completionOutcome: lastSpeechCompletion?.outcome ?? null,
+    });
+    wasAutoAdvanceEnabledRef.current = autoAdvanceStep;
     const finalSpeechUnhandled = isCompletedNow && lastHandledKeyRef.current !== stepKey;
     const shouldSpeak =
       Boolean(speechConfig.autoReadStepBubble) &&
@@ -261,11 +430,17 @@ export const StepAutoController: React.FC = () => {
       }
       return;
     }
+    const resumeAnchor = useAcademyStore.getState().narrationResumeAnchor;
+    const resumePage =
+      resumeAnchor && resumeAnchor.source === narrationSource
+        ? Math.max(0, resumeAnchor.pageIndex)
+        : 0;
+
     if (plan === 'speak') {
       lastHandledKeyRef.current = stepKey;
       // The run owns its own cancellation generation and writes its completion
       // record in finally. This effect only launches it, once per Step.
-      void speakNarration(narrationBeats).catch(() => undefined);
+      void speakNarration(narrationBeats, resumePage).catch(() => undefined);
       return;
     }
     if (plan === 'wait') {
@@ -286,7 +461,8 @@ export const StepAutoController: React.FC = () => {
       if (cancelled) return;
       const st = useAcademyStore.getState();
       if (
-        !st.stepMode ||
+        !st.stepMode || !st.autoAdvanceStep ||
+        st.activeSessionId !== activeSessionId || st.doc.id !== docId ||
         st.isRunning ||
         st.isThinking ||
         st.isTtsSpeaking ||
@@ -313,8 +489,16 @@ export const StepAutoController: React.FC = () => {
         if (!sessionId) return;
         const prompt = liveStage === 'math' ? buildMathNextStepPrompt(st.doc) : buildNextStepPrompt(st.doc);
         const key = `${st.doc.id}:${sessionId}:${st.doc.steps.length}:${st.doc.revision}:${liveStage}:${prompt}`;
+        // A view edit should not restart the reading countdown. If the edit
+        // occurs during IPC, re-evaluate the new revision after React cleanup.
+        const retryEditedView = () => {
+          if (!cancelled) advanceTimer = window.setTimeout(triggerNextStep, 0);
+        };
         const launchNext = async () => {
-          if (prefetchFiredKeyRef.current !== key) {
+          const canPrefetch = st.config.prefetchNextStep && isGraphStepStage(liveStage) &&
+            !st.prefetchHold && !prefetchBlocked(prefetchRetryCountsRef.current.get(key) ?? 0,
+              prefetchRetryTimerRef.current !== null, MAX_PREFETCH_RETRIES);
+          if (canPrefetch && prefetchFiredKeyRef.current !== key) {
             useAcademyStore.getState().showToast('画板已更新，正在按新版本重新预取下一步…');
           }
           // A slider release (or other late edit) just changed the revision;
@@ -324,13 +508,23 @@ export const StepAutoController: React.FC = () => {
           // visible to run_turn, which can join it instead of launching a
           // duplicate foreground turn (old candidate was invalidated by the
           // revision change; the replacement is generated for the new state).
-          await armNextPrefetch(key, prompt, st.doc.id, sessionId);
+          if (canPrefetch) {
+            await api.flushDocumentSaves();
+            const beforeArm = useAcademyStore.getState();
+            if (cancelled || !beforeArm.autoAdvanceStep || !beforeArm.stepMode ||
+                beforeArm.doc.id !== st.doc.id ||
+                beforeArm.activeSessionId !== sessionId || beforeArm.activeStepIndex !== st.activeStepIndex) return;
+            if (beforeArm.doc.revision !== st.doc.revision) return retryEditedView();
+            await armNextPrefetch(key, prompt, st.doc.id, sessionId);
+          }
           const latest = useAcademyStore.getState();
           // The awaited IPC is short, but Stop/navigation/edit can still win.
           if (
             cancelled ||
             latest.doc.id !== st.doc.id ||
-            latest.doc.revision !== st.doc.revision ||
+            latest.prefetchHold || teachingConfigKey(latest.config) !== prefetchConfigKey ||
+            isStepCompletedNow(latest.doc, latest.activeStepIndex, latest.lessonCompleted) ||
+            mainlineHasThreeTierBranches(latest.doc, sessionId) ||
             latest.activeSessionId !== st.activeSessionId ||
             latest.activeStepIndex !== st.activeStepIndex ||
             getActiveStage(latest.doc, latest.activeSessionId) !== liveStage ||
@@ -347,13 +541,14 @@ export const StepAutoController: React.FC = () => {
           ) {
             return;
           }
+          if (latest.doc.revision !== st.doc.revision) return retryEditedView();
           void latest.sendPrompt(prompt, true, null, undefined, undefined, true);
         };
         void launchNext();
       }
     };
 
-    const startTextCountdown = (totalMs: number, syncVisiblePages = true) => {
+    const startTextCountdown = (totalMs: number, syncVisiblePages = true, startPageIndex = 0) => {
       if (cancelled) return;
       if (!syncVisiblePages) {
         useAcademyStore.getState().setAutoAdvanceNarrationPage(null);
@@ -369,24 +564,25 @@ export const StepAutoController: React.FC = () => {
               ),
             );
       const pageCosts = pageTexts.map((text) => Math.max(1, estimateNarrationMs(text)));
-      const totalPageCost = pageCosts.reduce((sum, cost) => sum + cost, 0) || 1;
-      const pageBoundaries: number[] = [];
-      let cumulativeCost = 0;
-      for (const cost of pageCosts) {
-        cumulativeCost += cost;
-        pageBoundaries.push((totalMs * cumulativeCost) / totalPageCost);
-      }
+      const timeline = computeRemainingNarrationTimeline(
+        pageCosts,
+        syncVisiblePages ? startPageIndex : 0,
+        totalMs,
+      );
+      const effectiveMs = syncVisiblePages ? timeline.remainingMs : totalMs;
       const startedAt = Date.now();
       const paintTimedPage = () => {
-        if (cancelled || !syncVisiblePages || pageBoundaries.length === 0) return;
+        if (cancelled || !syncVisiblePages || timeline.pageBoundaries.length === 0) return;
         const elapsed = Date.now() - startedAt;
-        let page = 0;
-        while (page < pageBoundaries.length - 1 && elapsed >= pageBoundaries[page]) page += 1;
-        useAcademyStore.getState().setAutoAdvanceNarrationPage(page);
+        let offset = 0;
+        while (offset < timeline.pageBoundaries.length - 1 && elapsed >= timeline.pageBoundaries[offset]) {
+          offset += 1;
+        }
+        useAcademyStore.getState().setAutoAdvanceNarrationPage(timeline.startPage + offset);
       };
       if (syncVisiblePages) paintTimedPage();
-      const targetAt = Date.now() + totalMs;
-      setAutoAdvanceCountdownSec(Math.max(1, Math.ceil(totalMs / 1000)));
+      const targetAt = Date.now() + effectiveMs;
+      setAutoAdvanceCountdownSec(Math.max(1, Math.ceil(effectiveMs / 1000)));
       countdownTimer = window.setInterval(() => {
         if (cancelled) return;
         paintTimedPage();
@@ -406,7 +602,7 @@ export const StepAutoController: React.FC = () => {
           // auto-play control armed with nowhere further to go.
           useAcademyStore.getState().setAutoAdvanceStep(false);
         }
-      }, totalMs);
+      }, effectiveMs);
     };
 
     if (plan === 'pause-then-advance') {
@@ -414,7 +610,7 @@ export const StepAutoController: React.FC = () => {
       // breath and let the user see it before asking for / moving to the next Step.
       startTextCountdown(1200, false);
     } else if (plan === 'timed-advance' || plan === 'timed-final') {
-      startTextCountdown(estimateNarrationMs(plainNarration));
+      startTextCountdown(estimateNarrationMs(plainNarration), true, resumePage);
     }
 
     return () => {
@@ -431,8 +627,9 @@ export const StepAutoController: React.FC = () => {
     isRunning,
     isThinking,
     activeStepIndex,
-    focusBubble,
-    focusBeats,
+    docId,
+    prefetchConfigKey,
+    prefetchHold,
     narrationSource,
     handoverActive,
     isCompletedNow,
@@ -582,6 +779,7 @@ export const StepAutoController: React.FC = () => {
     if (
       viewMode !== 'session' ||
       !stepMode ||
+      !prefetchEnabled ||
       autoCompleteSteps ||
       isRunning ||
       isThinking ||
@@ -629,6 +827,12 @@ export const StepAutoController: React.FC = () => {
     // Wait for a short quiet period so a drag, slider move or rapid typing does
     // not schedule one costly LLM prefetch per persisted revision.
     const key = `${live.doc.id}:${activeSessionId}:${steps.length}:${live.doc.revision}:${activeStage}:${prompt}`;
+    if (prefetchActivePartsRef.current && prefetchActivePartsRef.current.key !== key && prefetchRetryTimerRef.current !== null) {
+      window.clearTimeout(prefetchRetryTimerRef.current);
+      prefetchRetryTimerRef.current = null;
+    }
+    const retries = prefetchRetryCountsRef.current.get(key) ?? 0;
+    if (prefetchBlocked(retries, prefetchRetryTimerRef.current !== null, MAX_PREFETCH_RETRIES)) return;
     if (prefetchKeyRef.current === key) return;
     prefetchKeyRef.current = key;
     let fired = false;
@@ -638,11 +842,12 @@ export const StepAutoController: React.FC = () => {
       // debounce timer was pending; never cancel/restart that same job.
       if (prefetchFiredKeyRef.current === key) return;
       void armNextPrefetch(key, prompt, live.doc.id, activeSessionId);
-    }, 450);
+    }, retries ? 0 : 450);
     return () => {
       window.clearTimeout(timer);
       // A cancelled timer never reached the backend. Release its reservation
       // so returning to the same revision can schedule the prefetch again.
+      if (prefetchFiredKeyRef.current === key) return;
       if (!fired && prefetchKeyRef.current === key) prefetchKeyRef.current = '';
     };
   }, [
@@ -663,6 +868,9 @@ export const StepAutoController: React.FC = () => {
     docStepsLength,
     activeStepIndex,
     lessonCompleted,
+    prefetchEnabled,
+    prefetchConfigKey,
+    prefetchRetryNonce,
   ]);
 
   // If the controller unmounts (leaving the session, flashcard stage, …) never leave a stale flag.
@@ -671,6 +879,10 @@ export const StepAutoController: React.FC = () => {
       if (autoRetryTimerRef.current !== null) {
         window.clearTimeout(autoRetryTimerRef.current);
         autoRetryTimerRef.current = null;
+      }
+      if (prefetchRetryTimerRef.current !== null) {
+        window.clearTimeout(prefetchRetryTimerRef.current);
+        prefetchRetryTimerRef.current = null;
       }
       const live = useAcademyStore.getState();
       if (live.autoCompleteSteps) live.setAutoCompleteSteps(false, { silent: true });

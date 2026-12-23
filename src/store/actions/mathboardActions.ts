@@ -1,3 +1,4 @@
+import { flushNoteDraft } from '@/utils/noteDraft';
 /** 数学画板动作：新建画板会话、更新画板规格、把 ```mathboard 片段插入画布/笔记/Slide。 */
 import type {
   CanvasCard,
@@ -11,16 +12,30 @@ import * as api from '@/api/kernel';
 import {
   createEmptyMathBoard,
   normalizeMathBoard,
+  normalizeMathBoardViewport,
   serializeMathBoardFence,
 } from '@/utils/mathboard/spec';
 import { sanitizeFileBaseName } from '@/utils/fileName';
-import { collectSessionMathFiles } from '@/utils/sessionMathImages';
+import { collectSessionMathFiles } from '@/utils/sessionMathFiles';
 import { markdownMathBoardReference } from '@/utils/markdownLink';
 import { MAINLINE_THREE_TIER_LOCK_MESSAGE, mainlineHasThreeTierBranches } from '@/utils/mainlineBranchPolicy';
 import { createEmptySessionStageData, syncWorkingStageIntoSession } from '../documentHelpers';
 import { stepContentTarget } from '@/utils/stepContentSync';
 import type { AcademyStore } from '../types';
-import type { StoreActionContext } from '../actionContext';
+import type { StoreActionContext, StoreSet } from '../actionContext';
+
+/** Keep camera updates out of revision/undo. Archive only after updating the
+ * addressed Step, so the session and per-file history see the same picture. */
+function persistMathBoardCamera(set: StoreSet, state: AcademyStore, mathBoard: MathBoardSpec) {
+  const { doc, activeSessionId, stepMode, activeStepIndex } = state;
+  const target = stepMode ? stepContentTarget(doc.steps, { stepMode, activeStepIndex }) : null;
+  const steps = target === null ? doc.steps : doc.steps.map((step) =>
+    step.stepIndex === target ? { ...step, mathBoard } : step,
+  );
+  const synced = syncWorkingStageIntoSession({ ...doc, mathBoard, steps }, activeSessionId);
+  set({ doc: synced });
+  void api.saveDocument(synced);
+}
 
 export const createMathBoardActions = ({ set, get }: StoreActionContext): Pick<
   AcademyStore,
@@ -32,6 +47,7 @@ export const createMathBoardActions = ({ set, get }: StoreActionContext): Pick<
   | 'insertMathBoardReferenceIntoCurrentSession'
 > => ({
   createMathBoardSession: async (customTitle) => {
+    flushNoteDraft();
     const requestedTitle = customTitle?.trim().replace(/\.mathboard$/i, '').trim();
     if (get().notebooks.length === 0 || get().doc.id === '__empty__') {
       await get().createNewNotebook(requestedTitle || '数学画板');
@@ -132,33 +148,7 @@ export const createMathBoardActions = ({ set, get }: StoreActionContext): Pick<
     if (mainlineHasThreeTierBranches(state.doc, state.activeSessionId)) return;
     const board = state.doc.mathBoard;
     if (!board) return;
-    const normalized = normalizeMathBoard({ ...board, viewport }, state.doc.title);
-    const syncedWorking = syncWorkingStageIntoSession({ ...state.doc, mathBoard: normalized }, state.activeSessionId);
-    // Viewport-only interaction still belongs to the Step being explained.
-    // Persist zoom/pan in that Step snapshot without bumping content revision
-    // or touching undo/redo.
-    let synced = syncedWorking;
-    if (state.stepMode) {
-      const target = stepContentTarget(syncedWorking.steps, {
-        stepMode: true,
-        activeStepIndex: state.activeStepIndex,
-      });
-      if (target !== null) {
-        synced = {
-          ...syncedWorking,
-          steps: syncedWorking.steps.map((step) => (
-            step.stepIndex === target ? { ...step, mathBoard: normalized } : step
-          )),
-        };
-      }
-    }
-    // Camera movement is view state, not an editable document mutation: persist
-    // it without advancing the learning-document revision. A synthetic revision
-    // bump used to arrive late from JSXGraph's initial auto-fit, cancel the fresh
-    // next-Step prefetch and make the preview disappear (or never start). Keeping
-    // the content revision also keeps undo/redo stacks anchored to real edits.
-    set({ doc: synced });
-    void api.saveDocument(synced);
+    persistMathBoardCamera(set, state, { ...board, viewport: normalizeMathBoardViewport(viewport, board.viewport) });
   },
 
   updateMathBoard3DView: (view) => {
@@ -166,31 +156,12 @@ export const createMathBoardActions = ({ set, get }: StoreActionContext): Pick<
     if (mainlineHasThreeTierBranches(state.doc, state.activeSessionId)) return;
     const board = state.doc.mathBoard;
     if (!board?.scene3d) return;
-    // Orbit, pinch, and 3D toolbar zoom are camera state. Keep the object
-    // array identity and do not push an undoable whole-document revision.
-    const normalized = normalizeMathBoard({
+    // A debounced wheel commit may finish after switching back to 2D.
+    // Update only the camera, preserving both the chosen mode and geometry.
+    persistMathBoardCamera(set, state, {
       ...board,
-      mode: '3d',
       scene3d: { ...board.scene3d, view },
-    }, state.doc.title);
-    const syncedWorking = syncWorkingStageIntoSession({ ...state.doc, mathBoard: normalized }, state.activeSessionId);
-    let synced = syncedWorking;
-    if (state.stepMode) {
-      const target = stepContentTarget(syncedWorking.steps, {
-        stepMode: true,
-        activeStepIndex: state.activeStepIndex,
-      });
-      if (target !== null) {
-        synced = {
-          ...syncedWorking,
-          steps: syncedWorking.steps.map((step) => (
-            step.stepIndex === target ? { ...step, mathBoard: normalized } : step
-          )),
-        };
-      }
-    }
-    set({ doc: synced });
-    void api.saveDocument(synced);
+    });
   },
 
   insertMathBoardIntoCurrentSession: (target, spec) => {

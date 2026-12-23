@@ -36,6 +36,7 @@ import {
 import { ChartBuilderModal } from '@/components/diagram/ChartBuilderModal';
 import type { ChartSpec } from '@/utils/chartTemplates';
 import type { FlowchartNodeKind } from '@/utils/flowchartCatalog';
+import { onStageMenuAction } from '@/components/contextmenu/stageMenuBus';
 
 /**
  * Full-featured 16:9 (1920x1080 logical) Study Slide Studio — orchestration layer.
@@ -59,8 +60,6 @@ export const SlideEditorView: React.FC = () => {
     focusPose,
     focusBubble,
     isThinking,
-    docUndoStack,
-    docRedoStack,
     mutateDocument,
     undoDocument,
     redoDocument,
@@ -70,7 +69,7 @@ export const SlideEditorView: React.FC = () => {
     setSelectedSlideBlockId,
     speakText,
     showToast, } = useAcademyStore(
-    useShallow((s) => ({ slideDeck: s.doc.slideDeck, steps: s.doc.steps, pinTags: s.doc.pinTags, stepMode: s.stepMode, isRunning: s.isRunning, focusTargetCardId: s.focusTargetCardId, focusPose: s.focusPose, focusBubble: s.focusBubble, isThinking: s.isThinking, docUndoStack: s.docUndoStack, docRedoStack: s.docRedoStack, mutateDocument: s.mutateDocument, undoDocument: s.undoDocument, redoDocument: s.redoDocument, setChatDrawerOpen: s.setChatDrawerOpen, deletePinTag: s.deletePinTag, selectedSlideBlockId: s.selectedSlideBlockId, setSelectedSlideBlockId: s.setSelectedSlideBlockId, speakText: s.speakText, showToast: s.showToast })),
+    useShallow((s) => ({ slideDeck: s.doc.slideDeck, steps: s.doc.steps, pinTags: s.doc.pinTags, stepMode: s.stepMode, isRunning: s.isRunning, focusTargetCardId: s.focusTargetCardId, focusPose: s.focusPose, focusBubble: s.focusBubble, isThinking: s.isThinking, mutateDocument: s.mutateDocument, undoDocument: s.undoDocument, redoDocument: s.redoDocument, setChatDrawerOpen: s.setChatDrawerOpen, deletePinTag: s.deletePinTag, selectedSlideBlockId: s.selectedSlideBlockId, setSelectedSlideBlockId: s.setSelectedSlideBlockId, speakText: s.speakText, showToast: s.showToast })),
   );
 
   const [frameIdx, setFrameIdx] = useState(0);
@@ -98,7 +97,7 @@ export const SlideEditorView: React.FC = () => {
   const [chartBuilderOpen, setChartBuilderOpen] = useState(false);
   const manualExitPresentRef = useRef(false);
   const isExplainingActive = stepMode;
-  const presentPresence = usePresence(presenting, 140);
+  const presentPresence = usePresence(presenting);
 
   const stageHostRef = useRef<HTMLDivElement>(null);
   const stageBoxRef = useRef<HTMLDivElement>(null);
@@ -131,7 +130,7 @@ export const SlideEditorView: React.FC = () => {
 
   // Proportional ResizeObservers for the editor canvas and the fullscreen presentation overlay.
   const { scale } = useEditorCanvasScale(stageHostRef);
-  const presentScale = usePresentationCanvasScale(presenting, stepMode);
+  const presentScale = usePresentationCanvasScale(presentHostRef, presentPresence.mounted && Boolean(activeFrame), stepMode);
 
   const activeRevealSteps = useMemo(() => getRevealSteps(activeFrame), [activeFrame]);
 
@@ -150,6 +149,13 @@ export const SlideEditorView: React.FC = () => {
     [mutateDocument, safeFrameIdx],
   );
 
+  const slideShortcutActionsRef = useRef({
+    startPresent: () => {},
+    toggleOverview: () => {},
+    duplicateCurrent: () => {},
+    addNew: () => {},
+  });
+
   // Keyboard shortcuts: presentation controls + editor navigation/deletion.
   useSlideKeyboardShortcuts({
     presenting,
@@ -165,11 +171,17 @@ export const SlideEditorView: React.FC = () => {
     undoDocument,
     redoDocument,
     updateActiveFrameBlocks,
+    onStartPresent: () => slideShortcutActionsRef.current.startPresent(),
+    onToggleOverview: () => slideShortcutActionsRef.current.toggleOverview(),
+    onDuplicateFrame: () => slideShortcutActionsRef.current.duplicateCurrent(),
+    onAddFrame: () => slideShortcutActionsRef.current.addNew(),
     shortcutsSuspended: chartBuilderOpen,
   });
 
   // Pointer drag & resize handling for blocks on the active frame.
-  const { dragState, setDragState } = useSlideBlockDrag(scale, updateActiveFrameBlocks);
+  const { dragState, setDragState, preview } = useSlideBlockDrag(
+    scale, presenting || overviewMode ? undefined : activeFrame, updateActiveFrameBlocks,
+  );
 
   const focusedBlock =
     activeFrame?.blocks.find((b) => b.id === focusTargetCardId) ??
@@ -340,16 +352,43 @@ export const SlideEditorView: React.FC = () => {
 
   const maxRevealInFrame = Math.max(0, ...activeRevealSteps);
 
+  slideShortcutActionsRef.current = {
+    startPresent: () => {
+      setOverviewMode(false);
+      setPresentRevealIdx(0);
+      setPresenting(true);
+    },
+    toggleOverview: () => setOverviewMode((v) => !v),
+    duplicateCurrent: () => duplicateFrame(safeFrameIdx),
+    addNew: () => addFrame(),
+  };
+
+  useEffect(() => {
+    return onStageMenuAction((action) => {
+      switch (action.type) {
+        case 'slide:toggle-overview':
+          setOverviewMode((v) => !v);
+          return;
+        case 'slide:start-present':
+          setOverviewMode(false);
+          setPresentRevealIdx(0);
+          setPresenting(true);
+          return;
+        case 'slide:duplicate-current':
+          duplicateFrame(safeFrameIdx);
+          return;
+        default:
+          return;
+      }
+    });
+  }, [safeFrameIdx, duplicateFrame]);
+
   return (
     <div className="w-full h-full flex flex-col overflow-hidden bg-[var(--md-sys-color-surface)]">
       <SlideEditorToolbar
         onAddBlock={addBlock}
         onOpenChartBuilder={() => setChartBuilderOpen(true)}
         onInsertFlowchart={handleInsertFlowchart}
-        canUndo={docUndoStack.length > 0}
-        canRedo={docRedoStack.length > 0}
-        onUndo={undoDocument}
-        onRedo={redoDocument}
         showGridGuides={showGridGuides}
         onToggleGridGuides={() => setShowGridGuides((v) => !v)}
         overviewMode={overviewMode}
@@ -393,7 +432,7 @@ export const SlideEditorView: React.FC = () => {
           onAddFrame={addFrame}
         />
       ) : (
-        <div className="flex-1 flex flex-col md:flex-row min-h-0 overflow-hidden">
+        <div className="jj-slide-layout flex-1 flex flex-col md:flex-row min-h-0 overflow-hidden">
           <SlideFrameStrip
             frames={frames}
             safeFrameIdx={safeFrameIdx}
@@ -413,7 +452,7 @@ export const SlideEditorView: React.FC = () => {
           <SlideStage
             stageHostRef={stageHostRef}
             stageBoxRef={stageBoxRef}
-            activeFrame={activeFrame}
+            activeFrame={preview ?? activeFrame}
             frames={frames}
             safeFrameIdx={safeFrameIdx}
             deckTitle={slideDeck.title}

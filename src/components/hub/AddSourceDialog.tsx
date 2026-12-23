@@ -120,14 +120,14 @@ export function AddSourceDialog({ sourceImport }: AddSourceDialogProps) {
                 <button
                   type="button"
                   onClick={() => setSourceModalOpen(false)}
-                  className="px-4 py-1.5 rounded-full text-xs text-[var(--md-sys-color-on-surface-variant)]"
+                  className="jj-btn-sm px-4 rounded-full text-xs text-[var(--md-sys-color-on-surface-variant)]"
                 >
                   取消
                 </button>
                 <button
                   type="submit"
                   disabled={!srcTitle.trim()}
-                  className="px-4 py-1.5 rounded-full text-xs font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] disabled:opacity-45"
+                  className="jj-btn-sm px-4 rounded-full text-xs font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] disabled:opacity-45"
                 >
                   添加到笔记本
                 </button>

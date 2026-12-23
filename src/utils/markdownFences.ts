@@ -56,6 +56,8 @@ export interface FenceBlock {
   startLine: number;
   /** Original blockquote prefix (for example `> `), when the fence was quoted. */
   quote: string;
+  /** True only when the fence ran all the way to EOF without closing or exiting a quote. */
+  eof?: boolean;
 }
 
 export type FenceRenderResult = string | { html: string; standalone?: boolean };
@@ -142,6 +144,23 @@ export function transformFencedBlocks(
       continue;
     }
     const quote = fence.quote;
+    if (quote && !line.startsWith(quote)) {
+      // Leaving the blockquote closes an unterminated quoted fence so it cannot
+      // swallow the rest of the document; then re-process this line outside.
+      const rendered = renderBlock({
+        info: fence.info,
+        body: fence.body.join('\n'),
+        closed: false,
+        startLine: fence.startLine,
+        quote: fence.quote,
+      });
+      const finalRendered = typeof rendered === 'string' ? rendered : rendered.html;
+      const standalone = typeof rendered !== 'string' && rendered.standalone === true;
+      out.push(quote && !standalone ? finalRendered.split('\n').map((part) => `${quote}${part}`).join('\n') : finalRendered);
+      fence = null;
+      lineIndex -= 1;
+      continue;
+    }
     const unquotedLine = quote && line.startsWith(quote) ? line.slice(quote.length) : line;
     let strip = 0;
     while (strip < fence.indent.length && unquotedLine[strip] === ' ') strip += 1;
@@ -169,6 +188,7 @@ export function transformFencedBlocks(
       closed: false,
       startLine: fence.startLine,
       quote: fence.quote,
+      eof: true,
     });
     const finalRendered = typeof rendered === 'string' ? rendered : rendered.html;
     const standalone = typeof rendered !== 'string' && rendered.standalone === true;
@@ -181,7 +201,7 @@ export function transformFencedBlocks(
 export function findUnclosedFence(markdown: string): FenceBlock | null {
   let pending: FenceBlock | null = null;
   transformFencedBlocks(markdown, (block) => {
-    if (!block.closed) pending = { ...block };
+    if (!block.closed && block.eof) pending = { ...block };
     return '';
   });
   return pending;

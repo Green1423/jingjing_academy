@@ -1,62 +1,59 @@
-import { useEffect, useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
+import type { SlideBlock, SlideFrame } from '@/types/models';
+import { trackPointerDrag } from '@/utils/pointerDrag';
 import { clamp, snap10, type DragState } from './slidePresets';
-import type { StateSetter, UpdateActiveFrameBlocks } from './slideEditorTypes';
+import type { UpdateActiveFrameBlocks } from './slideEditorTypes';
 
-/**
- * Pointer drag & resize handling for the blocks on the active slide frame.
- * The drag starts in the stage block's pointerdown handler; this hook owns the
- * window-level pointermove/pointerup listeners while a drag is active.
- */
+function projectDrag(block: SlideBlock, drag: DragState, event: PointerEvent, scale: number) {
+  const dx = (event.clientX - drag.startClientX) / Math.max(scale, 0.05);
+  const dy = (event.clientY - drag.startClientY) / Math.max(scale, 0.05);
+  if (dx === 0 && dy === 0) return block;
+  const next = { ...block };
+  if (drag.mode === 'move') {
+    next.x = clamp(snap10(drag.origX + dx), 0, Math.max(0, 1920 - block.width));
+    next.y = clamp(snap10(drag.origY + dy), 0, Math.max(0, 1080 - block.height));
+  } else {
+    if (drag.mode !== 'resize-s') next.width = clamp(snap10(drag.origW + dx), 180, 1920 - block.x);
+    if (drag.mode !== 'resize-e') next.height = clamp(snap10(drag.origH + dy), 80, 1080 - block.y);
+  }
+  return next.x === block.x && next.y === block.y && next.width === block.width && next.height === block.height
+    ? block : next;
+}
+
 export function useSlideBlockDrag(
   scale: number,
+  activeFrame: SlideFrame | undefined,
   updateActiveFrameBlocks: UpdateActiveFrameBlocks,
-): { dragState: DragState | null; setDragState: StateSetter<DragState | null> } {
-  const [dragState, setDragState] = useState<DragState | null>(null);
+) {
+  const [gesture, setGesture] = useState<{ frame: SlideFrame; drag: DragState } | null>(null);
+  const [preview, setPreview] = useState<SlideFrame>();
+  const setDragState = (drag: DragState | null) => {
+    if (!drag) setGesture(null);
+    else if (activeFrame) setGesture(current => current ?? { frame: activeFrame, drag });
+  };
 
-  useEffect(() => {
-    if (!dragState) return;
-    const onMove = (e: PointerEvent) => {
-      const dx = (e.clientX - dragState.startClientX) / Math.max(scale, 0.05);
-      const dy = (e.clientY - dragState.startClientY) / Math.max(scale, 0.05);
+  useLayoutEffect(() => {
+    if (!gesture) return;
+    const { frame, drag } = gesture;
+    const block = frame.blocks.find(item => item.id === drag.blockId);
+    if (frame !== activeFrame || !block) {
+      setGesture(null);
+      setPreview(undefined);
+      return;
+    }
+    const replace = (next: SlideBlock) => frame.blocks.map(item => item === block ? next : item);
+    return trackPointerDrag(window, drag.pointerId, event => {
+      const next = projectDrag(block, drag, event, scale);
+      setPreview(next === block ? undefined : { ...frame, blocks: replace(next) });
+    }, event => {
+      setGesture(null);
+      setPreview(undefined);
+      if (!event) return;
+      const next = projectDrag(block, drag, event, scale);
+      if (next !== block) updateActiveFrameBlocks(blocks =>
+        blocks.map(item => item.id === block.id ? next : item));
+    });
+  }, [gesture, activeFrame, scale, updateActiveFrameBlocks]);
 
-      updateActiveFrameBlocks((bs) =>
-        bs.map((b) => {
-          if (b.id !== dragState.blockId) return b;
-          if (dragState.mode === 'move') {
-            return {
-              ...b,
-              x: clamp(snap10(dragState.origX + dx), 0, Math.max(0, 1920 - b.width)),
-              y: clamp(snap10(dragState.origY + dy), 0, Math.max(0, 1080 - b.height)),
-            };
-          }
-          if (dragState.mode === 'resize-e') {
-            return {
-              ...b,
-              width: clamp(snap10(dragState.origW + dx), 180, 1920 - b.x),
-            };
-          }
-          if (dragState.mode === 'resize-s') {
-            return {
-              ...b,
-              height: clamp(snap10(dragState.origH + dy), 80, 1080 - b.y),
-            };
-          }
-          return {
-            ...b,
-            width: clamp(snap10(dragState.origW + dx), 180, 1920 - b.x),
-            height: clamp(snap10(dragState.origH + dy), 80, 1080 - b.y),
-          };
-        }),
-      );
-    };
-    const onUp = () => setDragState(null);
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-    return () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-    };
-  }, [dragState, scale, updateActiveFrameBlocks]);
-
-  return { dragState, setDragState };
+  return { dragState: gesture?.drag ?? null, setDragState, preview };
 }

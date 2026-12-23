@@ -45,6 +45,7 @@ test('graph slider drag previews both 2D and 3D geometry live without per-move d
   assert.match(canvas3d, /previewScene\?: MathBoard3DScene \| null;/);
   assert.match(canvas3d, /const visualScene = previewScene \?\? scene;\s+const base = override \? \{ \.\.\.visualScene, view: override \} : visualScene;/);
   assert.match(canvas3d, /\[scene, previewScene, override, labelPreview\]/);
-  // sceneRef adoption stays bound to the persisted controlled scene.
-  assert.match(canvas3d, /useEffect\(\(\) => \{\s+sceneRef\.current = scene;\s+\}, \[scene\]\);/);
+  // Adopt only the controlled scene before paint, even when a wheel preview is active.
+  assert.match(canvas3d, /useLayoutEffect\(\(\) => \{\s+sceneRef\.current = scene;[\s\S]*?\}, \[scene, applyOverride, clearWheelPending\]\);/);
+  assert.deepEqual([...canvas3d.matchAll(/sceneRef\.current\s*=\s*([^;]+);/g)].map(([, value]) => value).sort(), ['next', 'scene']);
 });

@@ -20,7 +20,7 @@ test('Concierge forwards Rust effect.sessionId and startNewSession adopts it ins
   const con = fs.readFileSync(new URL('../src/store/actions/conciergeActions.ts', import.meta.url), 'utf8');
   const actions = fs.readFileSync(new URL('../src/store/actions/sessionActions.ts', import.meta.url), 'utf8');
   const types = fs.readFileSync(new URL('../src/store/types.ts', import.meta.url), 'utf8');
-  assert.equal((con.match(/sessions: mergeIncomingSessions\(s\.doc\.sessions, incoming\.sessions\)/g) ?? []).length, 2);
+  assert.equal((con.match(/sessions: mergeIncomingSessions\(s\.doc\.sessions, incoming\.sessions, initialIds\)/g) ?? []).length, 2);
   assert.match(con, /sessionId: ev\.effect\.sessionId,/);
   assert.match(con, /sessionId: target\.sessionId,/);
   assert.match(types, /sessionId\?: string;/);
