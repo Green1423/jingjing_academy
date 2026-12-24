@@ -83,6 +83,10 @@ impl AcademyRuntime {
             if !files.is_empty() {
                 state.push_str("
 会话文件："); state.push_str(&files.join("；")); state.push('.');
+            }
+            if kernel_tools::mainline_three_tier_file_lock(doc_snapshot, Some(&active_session.id)) {
+                state.push_str("\n当前为主线、教学支线、提问分支三层结构。主线只读，禁止调用 open_teaching_stage。请在主线协调课程，引导学生进入对应支线进行讲解。");
+            } else if !files.is_empty() {
                 state.push_str("
 同一主题继续用原文件；同类型切换用 study_file_select(fileId=...)，跨类型先 open_teaching_stage；若是不同主题/新任务，必须用 study_file_create(title=\"新主题\") 创建独立新文件，不要复用、覆盖或把不同主题混进旧文件。当前内容用对应 stage_read_* 读取。");
             }

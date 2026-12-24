@@ -834,6 +834,8 @@ impl AcademyRuntime {
                             next_suggestions: None,
                             thinking_duration_sec: None,
                             timeline: Vec::new(),
+                            turn_recovery: None,
+                            attachments: Vec::new(),
                             created_at: Utc::now(),
                         });
                         live.lock()
@@ -1107,6 +1109,17 @@ mod tests {
     enum MockCase { NoCommit, Join, Stop, Config, Clear, Upload, Replay, SaveFailure }
 
     async fn exercise_mock_prefetch(case: MockCase) {
+        exercise_stage_prefetch(case, "canvas").await;
+    }
+
+    #[tokio::test]
+    async fn math_and_mindmap_replay_the_prefilled_step_once() {
+        for stage in ["math", "mindmap"] {
+            exercise_stage_prefetch(MockCase::Replay, stage).await;
+        }
+    }
+
+    async fn exercise_stage_prefetch(case: MockCase, stage: &str) {
         let success = case != MockCase::NoCommit;
         let dir = std::env::temp_dir().join(format!("jj_prefetch_reuse_{}", Uuid::new_v4()));
         let _ = std::fs::create_dir_all(&dir);
@@ -1198,7 +1211,7 @@ mod tests {
         if success {
             doc.active_session_id = Some("lesson".into());
             doc.sessions.push(serde_json::from_value(serde_json::json!({
-                "id":"lesson", "title":"代入", "teachingMode":"canvas-step", "activeStage":"canvas",
+                "id":"lesson", "title":"代入", "teachingMode":format!("{stage}-step"), "activeStage":stage,
                 "messages":[{"id":"user","role":"user","text":"学习代入","createdAt":Utc::now()}],
                 "updatedAt":Utc::now()
             })).unwrap());
@@ -1310,6 +1323,7 @@ mod tests {
                 release.notify_one();
                 assert_eq!(rx.recv().await.unwrap().state, "ready");
                 assert_eq!(wait.await.unwrap().unwrap().state, "ready");
+                assert_eq!(runtime.get_document().await.steps.len(), 1, "{stage} leaked a draft");
                 // Simulate a queued snapshot from before the read script was cached.
                 runtime.prefetch_slot.write().await.as_mut().unwrap().recorded_events.insert(
                     0, RecordedPrefetchEvent {

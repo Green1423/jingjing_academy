@@ -42,15 +42,21 @@ import {
   MarkdownNotePreview,
 } from '@/components/MarkdownNotePreview';
 import { InlineMath } from '@/components/MathMarkdown';
-import { FlowchartInsertPopover } from '@/components/diagram/FlowchartInsertPopover';
+import { DiagramEdits } from './diagram/DiagramEdits';
+import { MarkdownTypographyTools } from './MarkdownTypographyTools';
+import { ImageSourceMenu } from './MaterialImagePicker';
+import { TableBuilder } from './diagram/TableBuilder';
+import { tableMarkdown } from '@/utils/diagram/tableEditing';
+import { FlowchartInsertButton } from '@/components/diagram/FlowchartInsertButton';
 import { ChartBuilderModal } from '@/components/diagram/ChartBuilderModal';
 import { confirmAction } from '@/utils/confirmAction';
 import {
-  buildFlowchartBlock,
   buildFlowchartNodeStatement,
   type FlowchartNodeKind,
 } from '@/utils/flowchartCatalog';
 import type { ChartSpec } from '@/utils/chartTemplates';
+import { diagramInsertionOffset } from '@/utils/diagram/diagramEditing';
+import { isFlowchartMermaidSource } from '@/utils/diagram/flowchartSource';
 import { serializeChartFence } from '@/utils/chartMarkdown';
 import { ensureMarkdownExtension, sanitizeFileBaseName } from '@/utils/fileName';
 import {
@@ -300,7 +306,7 @@ export const NoteEditorView: React.FC = () => {
     if (!toolsOpen) return;
     const outside = (event: PointerEvent) => {
       if (event.target instanceof Element && !toolsRef.current?.contains(event.target) &&
-          !event.target.closest('[role="dialog"],[role="alertdialog"]')) setToolsOpen(false);
+          !event.target.closest('[role="dialog"],[role="alertdialog"],[role="menu"],[data-diagram-edits]')) setToolsOpen(false);
     };
     const escape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
@@ -343,6 +349,7 @@ export const NoteEditorView: React.FC = () => {
   const highlightPreRef = useRef<HTMLPreElement>(null);
   const gutterInnerRef = useRef<HTMLDivElement>(null);
   const previewRef = useRef<HTMLDivElement>(null);
+  const [tableNote, setTableNote] = useState<string>();
   const imageInputRef = useRef<HTMLInputElement>(null);
   const timerRef = useRef<number | null>(null);
   const pendingRef = useRef<{ noteId: string; markdown: string } | null>(null);
@@ -425,6 +432,7 @@ export const NoteEditorView: React.FC = () => {
     composingRef.current = false;
     setCursorPos({ line: 1, col: 1 });
     setChartBuilderOpen(false);
+    setTableNote(undefined);
     setHeadingTarget(null);
     setToolsOpen(false);
     dismissCompletion();
@@ -715,16 +723,16 @@ export const NoteEditorView: React.FC = () => {
     });
   };
 
-  const insertBlock = (block: string) => {
+  const insertBlock = (block: string, offset?: number) => {
     const el = textareaRef.current;
     if (!el) return;
-    const start = el.selectionStart ?? draft.length;
-    const end = el.selectionEnd ?? start;
+    const start = offset ?? el.selectionStart ?? draft.length;
+    const end = offset ?? el.selectionEnd ?? start;
     const before = draft.slice(0, start);
     const after = draft.slice(end);
     const lead = before.length === 0 || before.endsWith('\n\n') ? '' : before.endsWith('\n') ? '\n' : '\n\n';
     const trail = after.length === 0 || after.startsWith('\n\n') ? '' : after.startsWith('\n') ? '\n' : '\n\n';
-    pushUndoSnapshot(draft, start, end);
+    pushUndoSnapshot(draft, el.selectionStart, el.selectionEnd);
     const next = before + lead + block + trail + after;
     setMarkdown(next);
     const cursor = before.length + lead.length + block.length;
@@ -734,49 +742,49 @@ export const NoteEditorView: React.FC = () => {
     });
   };
 
+  const insertDiagram = (block: string) => {
+    const caret = textareaRef.current?.selectionStart ?? draft.length;
+    insertBlock(block, diagramInsertionOffset(draft, caret));
+  };
+
   /**
    * Flowchart insertion is context-aware: outside a flowchart fence we insert
    * a complete, definitions-first starter block; inside one (caret after the
    * opening fence and before the closing fence) we insert only one fresh
    * node-definition statement, leaving the surrounding diagram intact.
    */
-  const insertFlowchartNode = (kind: FlowchartNodeKind) => {
+  const insertFlowchartNode = (kind?: FlowchartNodeKind) => {
     const el = textareaRef.current;
-    if (!el) {
-      insertBlock(buildFlowchartBlock(kind));
-      return;
-    }
+    if (!el) return false;
     const start = el.selectionStart ?? draft.length;
     const end = el.selectionEnd ?? start;
     const fence = detectFenceContext(draft, start);
-    if (!fence || fence.kind !== 'mermaid') {
-      insertBlock(buildFlowchartBlock(kind));
-      return;
-    }
-    const statement = buildFlowchartNodeStatement(
-      kind,
-      draft.slice(fence.contentStart, fence.contentEnd),
-    );
+    if (!fence || fence.kind !== 'mermaid') return false;
+    const source = draft.slice(fence.contentStart, fence.contentEnd);
+    if (!isFlowchartMermaidSource(source) || end > fence.contentEnd) return false;
+    if (!kind) return true;
+    const statement = buildFlowchartNodeStatement(kind, source);
     const lineStart = draft.lastIndexOf('\n', Math.max(0, start - 1)) + 1;
-    const beforeOnLine = draft.slice(lineStart, start);
-    const onBlankLine = beforeOnLine.trim() === '';
-    const indent = /^[ \t]*/.exec(beforeOnLine)?.[0] || '    ';
-    const prefix = onBlankLine ? '' : `\n${indent}`;
-    const afterSelection = draft.slice(end);
-    const suffix =
-      onBlankLine && (afterSelection.length === 0 || afterSelection.startsWith('\n')) ? '\n' : '';
-    const insertion = prefix + statement + suffix;
+    const lineBreak = draft.indexOf('\n', start);
+    const lineEnd = lineBreak < 0 ? draft.length : lineBreak;
+    const line = draft.slice(lineStart, lineEnd);
+    const indent = /^[ \t]*/.exec(line)?.[0] || '    ';
+    // A caret inside a label or link must not split its definition.
+    const at = start === end && line.trim() ? lineEnd : start;
+    const prefix = at === lineEnd && line.trim() ? '\n' + indent : '';
+    const insertion = prefix + statement;
     pushUndoSnapshot(draft, start, end);
-    setMarkdown(draft.slice(0, start) + insertion + afterSelection);
-    const cursor = start + prefix.length + statement.length;
+    setMarkdown(draft.slice(0, at) + insertion + draft.slice(Math.max(end, at)));
+    const cursor = at + insertion.length;
     restoreSelection(() => {
       el.focus();
       el.setSelectionRange(cursor, cursor);
     });
+    return true;
   };
 
   const insertChartSpec = (spec: ChartSpec) => {
-    insertBlock(serializeChartFence(spec));
+    insertDiagram(serializeChartFence(spec));
     setChartBuilderOpen(false);
   };
 
@@ -794,9 +802,6 @@ export const NoteEditorView: React.FC = () => {
       const stripped = line.replace(/^(\s*)(?:[-*+]|\d+\.)\s+(?:\[[ xX]\]\s+)?(?:>\s+)?/, '$1');
       return prefix.includes('1. ') ? `${prefix.replace('1.', `${index + 1}.`)}${stripped}` : prefix + stripped;
     });
-
-  const insertTable = () =>
-    insertBlock('| 列 1 | 列 2 | 列 3 |\n| --- | --- | --- |\n| 内容 | 公式 $x^2$ | 内容 |\n');
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     const native = e.nativeEvent;
@@ -1115,7 +1120,7 @@ export const NoteEditorView: React.FC = () => {
             className="w-full text-left min-h-9 py-1.5 pr-2 rounded-md text-jj-12 text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)] truncate"
             title={item.text}
           >
-            {item.text}
+            <InlineMath text={item.displayText ?? item.text} />
           </button>
         ))}
       </div>
@@ -1295,6 +1300,8 @@ export const NoteEditorView: React.FC = () => {
           <Quote className="w-3.5 h-3.5" />
         </ToolButton>
         <span className="w-px h-4 mx-1 bg-[var(--md-sys-color-outline-variant)]" />
+        <MarkdownTypographyTools input={textareaRef} disabled={mainlineLocked || mode === 'preview'}
+          apply={(result, el) => applyEditResult(el, result)} />
         <ToolButton primary title="行内公式" disabled={mainlineLocked} onClick={() => wrapSelection('$', '$', 'E = mc^2')}>
           <Sigma className="w-3.5 h-3.5" />
         </ToolButton>
@@ -1308,10 +1315,13 @@ export const NoteEditorView: React.FC = () => {
         <ToolButton title="链接（Ctrl+K）" disabled={mainlineLocked} onClick={() => wrapSelection('[', '](https://)', '链接文字')}>
           <Link2 className="w-3.5 h-3.5" />
         </ToolButton>
-        <ToolButton primary title="上传图片并插入" disabled={mainlineLocked} onClick={() => imageInputRef.current?.click()}>
-          <ImagePlus className="w-3.5 h-3.5" />
-        </ToolButton>
-        <ToolButton title="插入表格" disabled={mainlineLocked} onClick={insertTable}>
+        <ImageSourceMenu key={activeNote.id} onLocal={() => imageInputRef.current?.click()} onPick={insertImageFile}>
+          <button type="button" data-primary title="插入图片" aria-label="插入图片" disabled={mainlineLocked}
+            className="inline-flex items-center justify-center p-1.5 hover:bg-[var(--md-sys-color-surface-container-high)]">
+            <ImagePlus className="size-3.5" />
+          </button>
+        </ImageSourceMenu>
+        <ToolButton title="插入表格" disabled={mainlineLocked} onClick={() => setTableNote(activeNote.id)}>
           <Table2 className="w-3.5 h-3.5" />
         </ToolButton>
         <ToolButton
@@ -1323,9 +1333,10 @@ export const NoteEditorView: React.FC = () => {
         </ToolButton>
         <span className="w-px h-4 mx-1 bg-[var(--md-sys-color-outline-variant)]" />
         <span inert={mainlineLocked} className={mainlineLocked ? 'pointer-events-none opacity-45' : 'contents'}>
-          <FlowchartInsertPopover
-            onInsert={insertFlowchartNode}
-            hint="光标在流程图代码块内时只插入节点定义（自动生成不重复的 id），否则插入完整代码块"
+          <FlowchartInsertButton
+            key={activeNote.id}
+            tryInsertNode={insertFlowchartNode}
+            onInsert={(_, markdown) => insertDiagram(markdown)}
           />
         </span>
         <ToolButton title="插入图表" disabled={mainlineLocked} onClick={() => setChartBuilderOpen(true)}>
@@ -1365,6 +1376,13 @@ export const NoteEditorView: React.FC = () => {
         />
       </div>
 
+      {!mainlineLocked && tableNote === activeNote.id && <TableBuilder onClose={() => setTableNote(undefined)}
+        onSave={data => { insertDiagram(tableMarkdown(data)); setTableNote(undefined); }} />}
+      {!mainlineLocked && <DiagramEdits key={activeNote.id} markdown={draft} onChange={(next, from) => {
+        pushUndoSnapshot(draft, from, from);
+        setMarkdown(next);
+        restoreSelection(() => textareaRef.current?.setSelectionRange(from, from));
+      }} />}
       <div className="flex-1 min-h-0 flex overflow-hidden">
         {!isCompact && outlinePanel.mounted && (
           <aside {...outlinePanel.props} data-panel="left" aria-label="笔记大纲" className="w-44 shrink-0 border-r border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-lowest)] overflow-y-auto p-2">

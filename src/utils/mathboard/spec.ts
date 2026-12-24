@@ -1,3 +1,4 @@
+import { algebraDependencies, algebraSettings } from './algebraDependencies';
 /**
  * Pure MathBoard spec helpers (no JSXGraph / mathjs imports!).
  *
@@ -34,6 +35,7 @@ export const MATHBOARD_COLORS: MathBoardColor[] = [
 ];
 
 export const MATHBOARD_KIND_LABELS: Record<MathBoardObjectKind, string> = {
+  unresolved: '待修正',
   point: '点',
   segment: '线段',
   line: '直线',
@@ -91,6 +93,7 @@ export function mathBoardIdentifiers(source: string): string[] {
 
 export function makeMathBoardId(kind: MathBoardObjectKind, taken?: Set<string>): string {
   const prefix: Record<MathBoardObjectKind, string> = {
+    unresolved: 'expr',
     point: 'p', segment: 's', line: 'l', ray: 'r', vector: 'v', circle: 'c', polygon: 'g',
     function: 'f', slider: 'sl', angle: 'a', measure: 'm',
   };
@@ -227,6 +230,7 @@ export function normalizeMathBoard(input: unknown, fallbackTitle?: string | null
       id = makeMathBoardId(kind as MathBoardObjectKind, usedIds);
     }
     const base: Record<string, unknown> = { id, kind };
+    if (typeof o.algebraInput === 'string' && o.algebraInput.trim()) base.algebraInput = o.algebraInput.trim();
     const label = cleanText(o.label, 120);
     if (label) base.label = label;
     const rawOffset = Array.isArray(o.labelOffset) ? o.labelOffset : null;
@@ -243,6 +247,9 @@ export function normalizeMathBoard(input: unknown, fallbackTitle?: string | null
 
     let obj: MathBoardObject | null = null;
     switch (kind) {
+      case 'unresolved':
+        if (typeof base.algebraInput === 'string') obj = { ...base, id, kind, algebraInput: base.algebraInput, settings: algebraSettings(o.settings), error: cleanText(o.error, 500) ?? '暂时无法绘制' };
+        break;
       case 'point': {
         const construct = asRecord(o.construct);
         let normalizedConstruct: MathBoardPoint['construct'];
@@ -263,6 +270,7 @@ export function normalizeMathBoard(input: unknown, fallbackTitle?: string | null
           obj = { ...(base as { id: string; kind: 'point' }), x, y };
           if (o.fixed === true) obj.fixed = true;
           if (o.helper === true) obj.helper = true;
+          if (o.algebraCenter === true && !base.algebraInput) obj.algebraCenter = true;
         }
         break;
       }
@@ -328,13 +336,19 @@ export function normalizeMathBoard(input: unknown, fallbackTitle?: string | null
         break;
       }
       case 'function': {
-        const expr = cleanText(o.expr, 300);
+        const expr = cleanText(o.expr, 600);
         if (expr) {
           const f: MathBoardFunction = { ...(base as { id: string; kind: 'function' }), expr };
           const xMin = cleanExprValue(o.xMin);
           const xMax = cleanExprValue(o.xMax);
-          if (xMin !== undefined) f.xMin = xMin;
-          if (xMax !== undefined) f.xMax = xMax;
+          if (xMin !== undefined && !/^[-−]\s*(?:∞|inf(?:inity)?)$/i.test(String(xMin))) {
+            f.xMin = xMin;
+            if (o.xMinOpen === true) f.xMinOpen = true;
+          }
+          if (xMax !== undefined && !/^\+?\s*(?:∞|inf(?:inity)?)$/i.test(String(xMax))) {
+            f.xMax = xMax;
+            if (o.xMaxOpen === true) f.xMaxOpen = true;
+          }
           applyStrokeStyle(f, o);
           obj = f;
         }
@@ -412,7 +426,9 @@ export function normalizeMathBoard(input: unknown, fallbackTitle?: string | null
   }
 
   const title = cleanText(rec.title, 120) ?? (fallbackTitle ? fallbackTitle.trim().slice(0, 120) : undefined) ?? (typeof rec.title === 'string' ? rec.title.trim().slice(0, 120) || undefined : undefined);
-  const mode = rec.mode === '3d' ? ('3d' as const) : rec.mode === '2d' ? ('2d' as const) : undefined;
+  const plane = asRecord(rec.complexPlane);
+  const complexPlane = plane ? normalizeMathBoard({ objects: plane.objects, viewport: plane.viewport }) : undefined;
+  const mode = rec.mode === 'complex' ? 'complex' : rec.mode === '3d' ? ('3d' as const) : rec.mode === '2d' ? ('2d' as const) : undefined;
   // Keep the 3D scene untouched here: its normalizer lives in the lazy 3D
   // chunk (mathjs), while this pure helper is imported by the main bundle.
   const scene3d = asRecord(rec.scene3d) ? (rec.scene3d as MathBoard3DScene) : undefined;
@@ -422,6 +438,7 @@ export function normalizeMathBoard(input: unknown, fallbackTitle?: string | null
     objects,
     viewport,
     ...(mode ? { mode } : {}),
+    ...(complexPlane ? { complexPlane: { viewport: complexPlane.viewport, objects: complexPlane.objects } } : {}),
     ...(scene3d ? { scene3d } : {}),
   };
 }
@@ -455,7 +472,7 @@ export interface MathBoardDependencyInfo {
   missingRefs: { objectId: string; ref: string }[];
 }
 
-function objectRefs(obj: MathBoardObject): string[] {
+export function objectRefs(obj: MathBoardObject): string[] {
   const refs: string[] = [];
   const push = (v: unknown) => { if (typeof v === 'string' && v) refs.push(v); };
   switch (obj.kind) {
@@ -563,6 +580,7 @@ export function collectMathBoardDeleteIds(spec: MathBoardSpec, targetIds: Iterab
   for (const obj of spec?.objects ?? []) {
     if (obj && typeof obj.id === 'string' && obj.id) existing.add(obj.id);
   }
+  const algebra = algebraDependencies(spec.objects);
   const removed = new Set<string>();
   for (const id of targetIds) {
     if (existing.has(id)) removed.add(id);
@@ -572,13 +590,55 @@ export function collectMathBoardDeleteIds(spec: MathBoardSpec, targetIds: Iterab
     changed = false;
     for (const obj of spec?.objects ?? []) {
       if (!obj || removed.has(obj.id)) continue;
-      if (objectRefs(obj).some((ref) => removed.has(ref))) {
+      if ([...objectRefs(obj), ...(algebra.get(obj.id) ?? [])].some(ref => removed.has(ref))) {
         removed.add(obj.id);
         changed = true;
       }
     }
   }
+  // Reclaim only generated geometry that no surviving object references.
+  const endpoints = new Set<string>();
+  for (const obj of spec.objects) {
+    if (removed.has(obj.id) && obj.kind === 'circle') endpoints.add(obj.center);
+    if (removed.has(obj.id) && (obj.kind === 'line' || obj.kind === 'vector')) {
+      if (obj.from) endpoints.add(obj.from);
+      if (obj.to) endpoints.add(obj.to);
+    }
+  }
+  if (endpoints.size) {
+    for (const obj of spec.objects) {
+      if (!removed.has(obj.id)) for (const id of objectRefs(obj)) endpoints.delete(id);
+    }
+    for (const obj of spec.objects) {
+      if (obj.kind === 'point' && (obj.helper || obj.algebraCenter) && !obj.algebraInput && endpoints.has(obj.id)) removed.add(obj.id);
+    }
+  }
   return removed;
+}
+
+/** A center edit changes the definition of every circle through that center.
+ * Retire detached generated centers only if they have no remaining references. */
+export function reconcileAlgebraCircles(previous: MathBoardObject[], next: MathBoardObject[]): MathBoardObject[] {
+  if (previous === next || !previous.some(o => o.kind === 'circle' && o.algebraInput)) return next;
+  const old = new Map(previous.map(o => [o.id, o]));
+  const moved = new Set<string>();
+  const detached = new Set<string>();
+  for (const obj of next) {
+    const before = old.get(obj.id);
+    if (obj.kind === 'point' && before?.kind === 'point' && (before.x !== obj.x || before.y !== obj.y)) {
+      moved.add(obj.id);
+    }
+    if (obj.kind === 'circle' && before?.kind === 'circle' && obj.center !== before.center) {
+      detached.add(before.center);
+    }
+  }
+  if (!detached.size && !moved.size) return next;
+  if (detached.size) for (const obj of next) for (const id of objectRefs(obj)) detached.delete(id);
+  return next.filter(o => !(o.kind === 'point' && o.algebraCenter && !o.algebraInput && detached.has(o.id))).map(o => {
+    if (o.kind !== 'circle' || !o.algebraInput || !moved.has(o.center)) return o;
+    const { algebraInput: _input, ...circle } = o;
+    return circle;
+  });
 }
 
 /** Structural + reference validation (no expression compiler). */
@@ -621,8 +681,8 @@ export function validateMathBoard(spec: MathBoardSpec): MathBoardIssue[] {
         if (!line || !isLinear(line)) issues.push({ severity: 'error', objectId: obj.id, message: '垂足必须引用一条直线/线段' });
       } else if (c.type === 'intersection') {
         const a = byId.get(c.a); const b = byId.get(c.b);
-        const ok = (o?: MathBoardObject) => Boolean(o && (isLinear(o) || o.kind === 'circle'));
-        if (!ok(a) || !ok(b)) issues.push({ severity: 'error', objectId: obj.id, message: '交点必须引用两条线或圆' });
+        const ok = (o?: MathBoardObject) => Boolean(o && (isLinear(o) || o.kind === 'circle' || o.kind === 'function'));
+        if (!ok(a) || !ok(b)) issues.push({ severity: 'error', objectId: obj.id, message: '交点必须引用两条线、圆或函数曲线' });
       }
     } else if (obj.kind === 'line' && obj.construct) {
       const c = obj.construct;
@@ -726,10 +786,17 @@ export function nextSliderName(spec: MathBoardSpec): string {
   return `a${n}`;
 }
 
+export function formatDomain(obj: MathBoardFunction): string {
+  const left = obj.xMin === undefined ? '(-∞' : (obj.xMinOpen ? '(' : '[') + obj.xMin;
+  const right = obj.xMax === undefined ? '+∞)' : String(obj.xMax) + (obj.xMaxOpen ? ')' : ']');
+  return left + ', ' + right;
+}
+
 /** Short one-line human summary for lists and labels. */
 export function summarizeMathBoardObject(obj: MathBoardObject): string {
   const label = obj.label ? `${obj.label}` : '';
   switch (obj.kind) {
+    case 'unresolved': return '⚠️ ' + obj.algebraInput + ' · ' + obj.error;
     case 'point':
       if (obj.construct) {
         switch (obj.construct.type) {
@@ -759,7 +826,8 @@ export function summarizeMathBoardObject(obj: MathBoardObject): string {
     case 'polygon':
       return `${label || '多边形'} · ${obj.vertices.join(' - ')}`;
     case 'function':
-      return `${label || 'f(x)'} = ${obj.expr}${obj.xMin !== undefined || obj.xMax !== undefined ? `  [${obj.xMin ?? '?'}, ${obj.xMax ?? '?'}]` : ''}`;
+      if (obj.expr.includes('=') || /^Curve\(/i.test(obj.expr)) return obj.expr;
+      return `${label || 'f(x)'} = ${obj.expr}${obj.xMin !== undefined || obj.xMax !== undefined ? '  ' + formatDomain(obj) : ''}`;
     case 'slider':
       return `${label || obj.name} = ${obj.value}  ∈ [${obj.min}, ${obj.max}]，步长 ${obj.step}`;
     case 'angle':
@@ -811,6 +879,8 @@ export function describeMathBoardObject(obj: MathBoardObject): Record<string, un
       out.expr = obj.expr;
       if (obj.xMin !== undefined) out.xMin = obj.xMin;
       if (obj.xMax !== undefined) out.xMax = obj.xMax;
+      if (obj.xMinOpen) out.xMinOpen = true;
+      if (obj.xMaxOpen) out.xMaxOpen = true;
       break;
     case 'slider':
       out.name = obj.name; out.min = obj.min; out.max = obj.max; out.step = obj.step; out.value = obj.value;
@@ -857,14 +927,17 @@ export const MATHBOARD_FENCE_LANG = 'mathboard';
 
 /** Serialize a spec as the exact ```mathboard fenced block used in Markdown / canvas / slides. */
 export function serializeMathBoardFence(spec: MathBoardSpec): string {
-  const normalized = normalizeMathBoard(spec);
-  const payload: MathBoardSpec = {
-    version: 1,
-    ...(normalized.title ? { title: normalized.title } : {}),
-    objects: normalized.objects,
-    viewport: normalized.viewport,
-    ...(normalized.mode ? { mode: normalized.mode } : {}),
-    ...(normalized.scene3d ? { scene3d: normalized.scene3d } : {}),
-  };
+  const payload = normalizeMathBoard(spec);
   return '```' + MATHBOARD_FENCE_LANG + '\n' + JSON.stringify(payload, null, 2) + '\n```';
+}
+
+/** Project one plane into the shared renderer. The document always owns both planes. */
+export function activePlanarBoard(board: MathBoardSpec): MathBoardSpec {
+  if (board.mode !== 'complex') return board;
+  const { objects, viewport } = board.complexPlane ?? createEmptyMathBoard();
+  return { ...board, objects, viewport };
+}
+export function mergePlanarBoard(board: MathBoardSpec, plane: MathBoardSpec): MathBoardSpec {
+  if (plane.mode !== 'complex') return plane;
+  return { ...board, mode: 'complex', complexPlane: { objects: plane.objects, viewport: plane.viewport } };
 }

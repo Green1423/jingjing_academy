@@ -22,7 +22,7 @@ import {
 interface ScatterEditorProps {
   draft: ScatterDraft;
   onUpdateName: (seriesIndex: number, value: string) => void;
-  onUpdatePoint: (seriesIndex: number, pointIndex: number, axis: 'x' | 'y', value: string) => void;
+  onUpdatePoint: (seriesIndex: number, pointIndex: number, axis: 'x' | 'y' | 'size', value: string) => void;
   onAddPoint: (seriesIndex: number) => void;
   onRemovePoint: (seriesIndex: number, pointIndex: number) => void;
   onAddSeries: () => void;
@@ -44,7 +44,11 @@ export const ScatterEditor: React.FC<ScatterEditorProps> = ({
   onAddSeries,
   onRemoveSeries,
 }) => {
-  const GRID_COLS = 'grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_2rem] items-center gap-2';
+  const variant = findChartSubtype(draft.subtypeId).variant;
+  const showSize = variant === 'bubble' || variant === 'bubbleGradient' ||
+    draft.series.some(s => s.points.some(p => p.size !== undefined));
+  const GRID_COLS = showSize ? 'grid grid-cols-[repeat(3,minmax(0,1fr))_2rem] items-center gap-1'
+    : 'grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_2rem] items-center gap-2';
   return (
     <div className="space-y-2.5">
       {draft.series.map((series, seriesIndex) => (
@@ -84,8 +88,10 @@ export const ScatterEditor: React.FC<ScatterEditorProps> = ({
             <span className="px-1 pb-0.5 text-jj-10-5 text-[var(--md-sys-color-on-surface-variant)]">
               Y 值
             </span>
+            {showSize && <span className="text-jj-10-5">大小</span>}
             <span aria-hidden="true" className="h-4" />
             {series.points.map((point, pointIndex) => {
+              const sizeValid = !point.size?.trim() || Number.isFinite(Number(point.size));
               const xValid = point.x.trim() === '' || Number.isFinite(Number(point.x.trim()));
               const yValid = point.y.trim() === '' || Number.isFinite(Number(point.y.trim()));
               return (
@@ -114,6 +120,11 @@ export const ScatterEditor: React.FC<ScatterEditorProps> = ({
                     }
                     className={`${INPUT_CELL_CLASS} ${yValid ? INPUT_VALID_BORDER : INPUT_INVALID_BORDER}`}
                   />
+                  {showSize && <input type="text" inputMode="decimal" value={point.size ?? ''}
+                    placeholder="自动" aria-label={'系列 ' + (seriesIndex + 1) + ' 第 ' + (pointIndex + 1) + ' 个点大小'}
+                    aria-invalid={sizeValid ? undefined : true}
+                    onChange={e => onUpdatePoint(seriesIndex, pointIndex, 'size', e.target.value)}
+                    className={INPUT_CELL_CLASS + ' ' + (sizeValid ? INPUT_VALID_BORDER : INPUT_INVALID_BORDER)} />}
                   <button
                     type="button"
                     onClick={() => onRemovePoint(seriesIndex, pointIndex)}
@@ -151,6 +162,7 @@ export const ScatterEditor: React.FC<ScatterEditorProps> = ({
 };
 
 interface CategoryEditorProps {
+  onPasteCells: (row: number, column: number, text: string) => void;
   draft: CategoryDraft;
   firstSeriesOnly: boolean;
   dateLabels: boolean;
@@ -166,7 +178,7 @@ interface CategoryEditorProps {
 }
 
 export const CategoryEditor: React.FC<CategoryEditorProps> = ({
-  draft,
+  draft, onPasteCells,
   firstSeriesOnly,
   dateLabels,
   labelTitle,
@@ -223,7 +235,15 @@ export const CategoryEditor: React.FC<CategoryEditorProps> = ({
               </th>
             </tr>
           </thead>
-          <tbody>
+          <tbody onPaste={e => {
+            if (!(e.target instanceof HTMLInputElement)) return;
+            const cell = e.target.closest('td');
+            const row = cell?.closest('tr');
+            const data = e.clipboardData.getData('text/plain');
+            if (!row || !cell || !/[\t\r\n]/.test(data)) return;
+            e.preventDefault();
+            onPasteCells(row.sectionRowIndex, cell.cellIndex, data);
+          }}>
             {draft.labels.map((label, rowIndex) => (
               <tr key={rowIndex}>
                 <td>

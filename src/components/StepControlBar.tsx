@@ -21,7 +21,6 @@ import {
 import { useAcademyStore } from '@/store/useAcademyStore';
 import {
   buildSlidePrepPrompt,
-  buildSlideStartPrompt,
   slideReadiness,
 } from '@/utils/slideReadiness';
 import {
@@ -139,10 +138,9 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
     pendingStepPrefetch.nextStepNumber === steps.length + 1 &&
     activeStepIndex === steps.length,
   );
-  const slideInfo = slideReadiness({ steps, slideDeck });
-  const slideNeedsPrep = stepMode && activeStage === 'slide' && !slideInfo.ready;
-  const slideNeedsStart =
-    stepMode && activeStage === 'slide' && slideInfo.ready && steps.length === 0;
+  const slideInfo = React.useMemo(() => activeStage === 'slide' && !isBranchActive
+    ? slideReadiness({ steps, slideDeck }) : null, [activeStage, isBranchActive, steps, slideDeck]);
+  const slideNeedsPrep = stepMode && slideInfo && !slideInfo.ready;
 
   const showSocraticBox =
     (handoverActive || config.teachingMode === 'socratic-drill') && !isRunning && !socraticModalOpen;
@@ -235,20 +233,19 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
       store.showToast(branchBlock);
       return;
     }
-    if (store.isRunning) return;
+    if (store.isRunning || store.isThinking) return;
     const session = (store.doc.sessions ?? []).find((s) => s.id === store.activeSessionId);
     const stage = session?.activeStage ?? 'none';
-    const readiness = slideReadiness(store.doc);
-    if (store.stepMode && stage === 'slide' && !readiness.ready) {
-      // Slide 备课：先定稿整套 Slide 与每页讲稿，绝不开始讲解 / commit_step。
-      await store.sendPrompt(buildSlidePrepPrompt(store.doc, readiness), true, null);
+    if (stage === 'slide') {
+      const readiness = slideReadiness(store.doc);
+      if (!readiness.ready) {
+        await store.sendPrompt(buildSlidePrepPrompt(store.doc, readiness), true, null, undefined, undefined, true);
+      } else if (store.activeStepIndex < store.doc.steps.length) {
+        store.jumpToStep(store.activeStepIndex + 1);
+      }
       return;
     }
-    if (store.stepMode && stage === 'slide' && readiness.ready && store.doc.steps.length === 0) {
-      // Slide 讲稿已就绪：明确从第 1 页开始逐页讲解。
-      await store.sendPrompt(buildSlideStartPrompt(store.doc), true, null, undefined, undefined, true);
-      return;
-    }
+    if (!isGraphStepStage(stage)) return;
     if (store.activeStepIndex < store.doc.steps.length) {
       store.jumpToStep(store.activeStepIndex + 1);
       return;
@@ -442,7 +439,7 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
             </button>
           ) : (
             <>
-          {activeStage === 'slide' && (slideNeedsPrep || slideNeedsStart) ? (
+          {slideNeedsPrep ? (
             <>
               {/* During slide preparation there is no numbered timeline. */}
               <span className="shrink-0 whitespace-nowrap rounded-full bg-[var(--md-sys-color-primary-container)] px-2 py-0.5 text-jj-11 font-medium text-[var(--md-sys-color-on-primary-container)] sm:hidden">
@@ -465,7 +462,7 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
           ) : (
             /* Step Timeline Nodes (tablet & desktop): intrinsic width, never clipped by centering */
             <div className="flex shrink-0 items-center gap-1.5 pr-1 md:gap-2">
-              {Array.from({ length: Math.max(totalSteps, 3) }, (_, i) => i + 1).map((idx) => {
+              {Array.from({ length: activeStage === 'slide' ? totalSteps : Math.max(totalSteps, 3) }, (_, i) => i + 1).map((idx) => {
                 const snap = stepsByIndex.get(idx);
                 const isCandidate =
     stepCandidateVisible && idx === (stepCandidate?.nextStepNumber ?? steps.length + 1);
@@ -560,41 +557,16 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
             </button>
           )}
 
-          {slideNeedsPrep || slideNeedsStart ? (
+          {slideNeedsPrep ? (
             <button
               type="button"
               onClick={() => void handleNextStep()}
               disabled={isRunning}
               className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--md-sys-color-tertiary)] text-jj-amber-ink hover:opacity-90 disabled:opacity-50 transition-opacity"
-              title={
-                slideNeedsPrep
-                  ? '先让 AI 完成整套 Slide 与每页讲稿；备课时不会开始讲解，也不会提交 Step'
-                  : '整套 Slide 与每页讲稿已就绪，从第 1 页开始正式讲解'
-              }
-              aria-label={
-                isRunning
-                  ? slideNeedsPrep
-                    ? '备课中'
-                    : '准备开讲中'
-                  : slideNeedsPrep
-                    ? '备课：生成 Slide 与讲稿'
-                    : '开始讲解'
-              }
+              title="补齐整套幻灯片和对应的 Step 讲稿"
+              aria-label={isRunning ? '备课中' : '补齐幻灯片讲解'}
             >
-              {slideNeedsPrep ? (
-                <StickyNote className="w-4 h-4" />
-              ) : (
-                <Play className="w-4 h-4 fill-current" />
-              )}
-              <span className="sr-only">
-                {isRunning
-                  ? slideNeedsPrep
-                    ? '备课中...'
-                    : '准备开讲...'
-                  : slideNeedsPrep
-                    ? '备课：生成 Slide 与讲稿'
-                    : '开始讲解'}
-              </span>
+              <StickyNote className="w-4 h-4" />
             </button>
           ) : isCompletedNow && !isRunning ? (
             <>

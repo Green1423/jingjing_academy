@@ -18,6 +18,8 @@ import { createRetryActions } from './actions/retryActions';
 import { createMathBoardActions } from './actions/mathboardActions';
 import { createBranchActions } from './actions/branchActions';
 import * as api from '@/api/kernel';
+import { flushTurnProgress } from './turnRecovery';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 
 export type { AcademyStore };
 
@@ -56,13 +58,33 @@ api.setSaveErrorListener((message) => {
   useAcademyStore.getState().showToast(message);
 });
 
-// Do not lose the 40 ms coalescing window when the app is backgrounded or
-// closed. `flushDocumentSaves` writes only the newest pending snapshot.
 if (typeof window !== 'undefined' && typeof document !== 'undefined') {
   window.addEventListener('pagehide', () => {
-    void api.flushDocumentSaves();
+    void flushTurnProgress();
   });
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') void api.flushDocumentSaves();
+    if (document.visibilityState === 'hidden') void flushTurnProgress();
   });
+  if (api.isTauriRuntime() && !/Android|iPhone|iPad/i.test(navigator.userAgent)) {
+    let closing = false;
+    const listener = getCurrentWindow().onCloseRequested(async event => {
+      if (closing) {
+        event.preventDefault();
+        return;
+      }
+      closing = true;
+      let timeout: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          flushTurnProgress(),
+          new Promise(resolve => { timeout = setTimeout(resolve, 3000); }),
+        ]);
+      } finally {
+        clearTimeout(timeout);
+        closing = false;
+      }
+    });
+    void listener.catch(error => console.warn('注册退出保存失败', error));
+    import.meta.hot?.dispose(() => { void listener.then(unlisten => unlisten(), () => {}); });
+  }
 }

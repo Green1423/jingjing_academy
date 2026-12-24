@@ -1,13 +1,13 @@
 /** 学习管家 Concierge 动作：会话管理、管家回合与系统触发同步、Swarm 关闭。（自 useAcademyStore.ts 原样拆分，动作体保持原逻辑） */
 import type {
   ComposerAttachment,
+  ConciergePromptRetryState,
   ConciergeSession,
   NotebookSource,
   RuntimeEvent,
   SessionMessage,
   StageKind,
   TeachingMode,
-  TurnImageInput,
 } from '@/types/models';
 import { shouldUseSocraticModal } from '@/utils/socratic';
 import { isApprovalTimeoutOutcome, normalizeCommandApprovalRequest } from '@/utils/approvalExpiry';
@@ -18,6 +18,7 @@ import {
   withRetryHint,
 } from '@/utils/retry';
 import {
+  appendRetryReminder,
   failAssistantMessage,
   finalizeAssistantPendingTools,
   resetAssistantForRetry,
@@ -30,29 +31,23 @@ import type { StoreActionContext } from '../actionContext';
 import { createConciergeDeltaBatcher } from '@/utils/conciergeDeltaBatcher';
 import { mergeIncomingSessions } from '@/utils/conciergeSessionMerge';
 
-/** Prepared concierge request kept for a no-duplicate-bubble retry of the same turn. */
-interface ConciergePromptRetryState {
-  notebookId: string;
-  conciergeSessionId: string;
-  assistantId: string;
-  preparedPrompt: string;
-  images: TurnImageInput[];
-  savedSourceRefs: string[];
-  userMessageId: string;
-  failureWarning?: string;
-}
+import { nextLaunches } from '@/api/turnDelivery';
+import { clearRecovery, newAttemptId, offerTurnRetry, reopenTurn, trackTurn, turnReply } from '../turnRecovery';
 
 /** Bind updates to the original notebook and thread, even after the user navigates. */
-function threadWriter(set: StoreActionContext['set'], notebookId: string, threadId: string) {
+function threadWriter(set: StoreActionContext['set'], notebookId: string, threadId: string, reply = turnReply()) {
   return (update: (msgs: SessionMessage[]) => SessionMessage[]) => {
     set((s) => {
-      if (s.doc.id !== notebookId) return s;
+      if (s.doc.id !== notebookId) {
+        reply.update(undefined, update);
+        return s;
+      }
       return {
         doc: {
           ...s.doc,
           conciergeSessions: (s.doc.conciergeSessions ?? []).map(thread =>
             thread.id === threadId
-              ? { ...thread, messages: update(thread.messages), updatedAt: new Date().toISOString() }
+              ? { ...thread, messages: reply.update(thread.messages, update), updatedAt: new Date().toISOString() }
               : thread,
           ),
         },
@@ -74,7 +69,7 @@ function conciergeFailure(
       if (failed) return;
       failed = true;
       if (isAbortErrorMessage(message)) {
-        append(msgs => finalizeAssistantPendingTools(msgs, assistantId));
+        append(msgs => clearRecovery(finalizeAssistantPendingTools(msgs, assistantId), assistantId));
       } else {
         append(msgs => failAssistantMessage(msgs, assistantId, message));
         onError?.(message);
@@ -138,6 +133,16 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
         },
       };
     });
+    const state = get();
+    const key = conciergeTurnKey(state.doc.id, id);
+    const thread = state.doc.conciergeSessions?.find(item => item.id === id);
+    if (!thread || state.runningTurns[key]) return;
+    const recovery = reopenTurn(thread.messages, key);
+    if (recovery?.turn) {
+      threadWriter(set, state.doc.id, id)(() => recovery.messages);
+      offerTurnRetry(get, recovery.turn);
+      void api.saveDocument(get().doc);
+    }
   },
 
   deleteConciergeSession: (id) => {
@@ -235,6 +240,14 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
       }
     }
 
+    if (get().doc.id !== originNotebookId) {
+      if (uploadReserved) set(state => {
+        const runningTurns = { ...state.runningTurns };
+        delete runningTurns[cTurnKey];
+        return { runningTurns };
+      });
+      return;
+    }
     // Each visible concierge thread keeps its own conversation. The Hub
     // composer on the dashboard (no active concierge thread) is the only
     // entry point that defaults to 「教务处」; an open 系统 / 命题老师 thread
@@ -278,15 +291,23 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
       createdAt: nowIso,
     };
     const assistantId = retryState ? retryState.assistantId : `cm-a-${Date.now() + 1}`;
+    const recovery: ConciergePromptRetryState = {
+      attemptId: newAttemptId(),
+      notebookId: originNotebookId, conciergeSessionId: targetCid, assistantId,
+      preparedPrompt: trimmed, images: resolvedImages, savedSourceRefs,
+      userMessageId: retryState?.userMessageId ?? userMsg.id,
+    };
     const assistantMsg: SessionMessage = {
       id: assistantId,
+      turnRecovery: api.isTauriRuntime() ? recovery : undefined,
       role: 'assistant',
       text: '',
       timeline: [],
       createdAt: nowIso,
     };
 
-    const appendToTarget = threadWriter(set, originNotebookId, targetCid);
+    const reply = turnReply(assistantId);
+    const appendToTarget = threadWriter(set, originNotebookId, targetCid, reply);
 
     const retryPlan = retryState
       ? planRetryContinuation(
@@ -299,15 +320,17 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
         )
       : null;
     const conciergeContinues = Boolean(retryPlan?.hasPartialText);
-    if (retryState) {
+    if (get().retryPrompt?.chat?.turnKey === cTurnKey) get().clearRetry();
+    if (retryPlan) {
       // Reuse the failed turn's message ids: never append another user bubble.
-      appendToTarget((msgs) =>
-        conciergeContinues && retryPlan
-          ? restoreAssistantForRetryContinuation(msgs, assistantId, retryPlan)
-          : resetAssistantForRetry(msgs, assistantId, targetIsSystem ? 'sys-t-' : 'cm-t-'),
-      );
+      appendToTarget((msgs) => {
+        const base = retryPlan.continuation ? msgs
+          : resetAssistantForRetry(msgs, assistantId, targetIsSystem ? 'sys-t-' : 'cm-t-');
+        const resumed = restoreAssistantForRetryContinuation(base, assistantId, retryPlan);
+        return resumed.map(row => row.id === assistantId ? { ...row, turnRecovery: recovery } : row);
+      });
     } else {
-      appendToTarget((msgs) => [...msgs, userMsg, assistantMsg]);
+      appendToTarget((msgs) => [...clearRecovery(msgs), userMsg, assistantMsg]);
     }
     set((s) => ({
       runningTurns: { ...s.runningTurns, [cTurnKey]: true },
@@ -317,7 +340,7 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
         ? { conciergeRunning: true }
         : {}),
     }));
-    void api.saveDocument(get().doc);
+    const userSaved = api.saveDocument(get().doc);
 
     const pendingCreates: Array<{
       sessionId: string;
@@ -359,53 +382,40 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
       return;
     }
 
-    const retryStateForNext: ConciergePromptRetryState = retryState ?? {
-      notebookId: originNotebookId,
-      conciergeSessionId: targetCid,
-      assistantId,
-      preparedPrompt: trimmed,
-      images: resolvedImages,
-      savedSourceRefs,
-      userMessageId: userMsg.id,
-    };
-    const offerConciergeRetry = () => {
-      get().offerRetry('重新发送管家消息', async () => {
-        if (get().doc.id !== originNotebookId) {
-          offerConciergeRetry();
-          get().showToast('请先返回原笔记本，再重试这条管家消息');
-          return;
-        }
-        if (get().runningTurns[cTurnKey] || get().conciergeRunning) {
-          // Never overlap turns; keep the retry offered for a later click.
-          offerConciergeRetry();
-          return;
-        }
-        await sendConciergePromptImpl(
-          retryStateForNext.preparedPrompt,
-          undefined,
-          retryStateForNext,
-        );
-      });
-    };
 
     const initialIds = new Set(get().doc.sessions.map((s) => s.id));
     const deltaBatcher = createConciergeDeltaBatcher(appendToTarget, assistantId);
-    const attempt = conciergeFailure(appendToTarget, assistantId, message => {
-      retryStateForNext.failureWarning = message;
-      get().showToast(withRetryHint(message));
-      offerConciergeRetry();
+    let stopped = false;
+    let finished = false;
+    const progress = trackTurn(cTurnKey, deltaBatcher.flush, () => reply.save(recovery), () => {
+      stopped = true;
+      appendToTarget(messages => clearRecovery(finalizeAssistantPendingTools(messages, assistantId), assistantId));
+      if (get().doc.id === originNotebookId) void api.saveDocument(get().doc);
+      else reply.save(recovery, true);
     });
+    const attempt = conciergeFailure(appendToTarget, assistantId, message => {
+      get().showToast(withRetryHint(message));
+      offerTurnRetry(get, { ...recovery, failureWarning: message });
+    });
+    const claim = nextLaunches.reserve(cTurnKey);
     try {
+      const [saved] = await Promise.all([userSaved, api.flushDocumentSaves()]);
+      if (!claim() || stopped) return;
+      if (!saved) throw new Error('管家消息保存失败，未启动本轮，请重试');
       await api.runConciergeTurn(
         trimmed,
         (ev: RuntimeEvent) => {
-          if (attempt.failed) return;
+          if (attempt.failed || stopped) return;
+          if (ev.type === 'text-delta' || ev.type === 'reasoning-delta' || ev.type === 'retry-reminder' ||
+              ev.type === 'tool-started' || ev.type === 'tool-finished') progress.schedule();
           if (ev.type === 'reasoning-delta' || ev.type === 'text-delta') {
             deltaBatcher.push(ev.type === 'reasoning-delta' ? 'reasoning' : 'text', ev.delta);
             return;
           }
           deltaBatcher.flush();
-          if (ev.type === 'tool-started' || ev.type === 'tool-finished') {
+          if (ev.type === 'retry-reminder' && retryPlan) {
+            appendToTarget(rows => appendRetryReminder(rows, assistantId, ev.text));
+          } else if (ev.type === 'tool-started' || ev.type === 'tool-finished') {
             appendToTarget(msgs => applyToolEvent(msgs, assistantId, ev, targetIsSystem ? 'sys-t-' : 'cm-t-'));
             if (ev.type === 'tool-finished' && isApprovalTimeoutOutcome(ev.outcome)) {
               const pending = get().pendingApproval;
@@ -482,6 +492,8 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
           } else if (ev.type === 'error') {
             attempt.finish(ev.message);
           } else if (ev.type === 'turn-finished') {
+            finished = true;
+            appendToTarget(messages => clearRecovery(messages, assistantId));
             // Terminal clearing happens in finally only when this concierge
             // thread is on screen; a concurrent teaching session may own the
             // global approval/ask cards.
@@ -498,17 +510,24 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
             ? {
                 hasPartial: conciergeContinues,
                 partialText: conciergeContinues ? (retryPlan?.text ?? '') : '',
+                interruptedThinking: retryPlan?.interruptedThinking,
+                hasToolProgress: retryPlan?.hasToolProgress,
                 userMessageId: retryState.userMessageId,
+                attemptId: recovery.attemptId,
               }
             : null,
         },
       );
       deltaBatcher.flush();
+      if (!finished && !stopped && !attempt.failed) attempt.finish('回复中断，未收到结束事件');
     } catch (err) {
       deltaBatcher.flush();
-      attempt.finish(String(err));
+      if (!stopped) attempt.finish(String(err));
     } finally {
+      progress.dispose();
       deltaBatcher.flush();
+      if (stopped) return;
+      if (attempt.failed && get().doc.id !== originNotebookId) reply.save(recovery);
       set((s) => {
         const nextRunning = { ...s.runningTurns };
         delete nextRunning[cTurnKey];
@@ -602,6 +621,8 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
       : summary;
 
     const sysTurnKey = conciergeTurnKey(originNotebookId, sysId);
+    if (get().runningTurns[sysTurnKey]) return;
+    if (openInHub && get().retryPrompt?.chat?.turnKey === sysTurnKey) get().clearRetry();
 
     // Ensure pinned System Concierge session exists inside `conciergeSessions` (never in left Sidebar!)
     set((s) => {
@@ -637,16 +658,23 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
       createdAt: nowIso,
     };
     const assistantId = `sys-a-${Date.now() + 1}`;
+    const recovery: ConciergePromptRetryState | undefined = openInHub && api.isTauriRuntime() ? {
+      attemptId: newAttemptId(), notebookId: originNotebookId, conciergeSessionId: sysId,
+      assistantId, userMessageId: userMsg.id, preparedPrompt: summaryWithSource,
+      images: opts?.images ?? [], savedSourceRefs: [],
+    } : undefined;
     const assistantMsg: SessionMessage = {
       id: assistantId,
+      turnRecovery: recovery,
       role: 'assistant',
       text: '',
       timeline: [],
       createdAt: nowIso,
     };
 
-    const appendSys = threadWriter(set, originNotebookId, sysId);
-    appendSys((msgs) => [...msgs, userMsg, assistantMsg]);
+    const reply = turnReply(assistantId);
+    const appendSys = threadWriter(set, originNotebookId, sysId, reply);
+    appendSys((msgs) => [...(openInHub ? clearRecovery(msgs) : msgs), userMsg, assistantMsg]);
 
     if (!api.isTauriRuntime()) {
       await new Promise((r) => setTimeout(r, 400));
@@ -675,12 +703,30 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
 
     const initialIds = new Set(get().doc.sessions.map((s) => s.id));
     const deltaBatcher = createConciergeDeltaBatcher(appendSys, assistantId);
-    const attempt = conciergeFailure(appendSys, assistantId);
+    let stopped = false;
+    let finished = false;
+    const progress = recovery && trackTurn(sysTurnKey, deltaBatcher.flush, () => reply.save(recovery), () => {
+      stopped = true;
+      appendSys(messages => clearRecovery(finalizeAssistantPendingTools(messages, assistantId), assistantId));
+      if (get().doc.id === originNotebookId) void api.saveDocument(get().doc);
+      else reply.save(recovery, true);
+    });
+    const attempt = conciergeFailure(appendSys, assistantId, message => {
+      if (recovery) offerTurnRetry(get, { ...recovery, failureWarning: message });
+    });
     try {
+      if (recovery) {
+        const claim = nextLaunches.reserve(sysTurnKey);
+        const [saved] = await Promise.all([api.saveDocument(get().doc), api.flushDocumentSaves()]);
+        if (!claim() || stopped) return;
+        if (!saved) throw new Error('初始化消息保存失败，请重试');
+      }
       await api.runConciergeTurn(
         summaryWithSource,
         (ev: RuntimeEvent) => {
-          if (attempt.failed) return;
+          if (attempt.failed || stopped) return;
+          if (ev.type === 'text-delta' || ev.type === 'reasoning-delta' ||
+              ev.type === 'tool-started' || ev.type === 'tool-finished') progress?.schedule();
           if (ev.type === 'reasoning-delta' || ev.type === 'text-delta') {
             deltaBatcher.push(ev.type === 'reasoning-delta' ? 'reasoning' : 'text', ev.delta);
             return;
@@ -722,6 +768,9 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
               );
           } else if (ev.type === 'error') {
             attempt.finish(ev.message);
+          } else if (ev.type === 'turn-finished') {
+            finished = true;
+            if (recovery) appendSys(messages => clearRecovery(messages, assistantId));
           }
         },
         {
@@ -733,6 +782,8 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
         },
       );
       deltaBatcher.flush();
+      if (stopped) return;
+      if (!finished && !attempt.failed) attempt.finish('回复中断，未收到结束事件');
       if (get().doc.id === originNotebookId) {
         const saved = await api.saveDocument(get().doc);
         if (saved && !attempt.failed && get().doc.id === originNotebookId) {
@@ -741,9 +792,15 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
       }
     } catch (err) {
       deltaBatcher.flush();
-      attempt.finish(String(err));
+      if (!stopped) attempt.finish(String(err));
     } finally {
+      progress?.dispose();
       deltaBatcher.flush();
+      if (stopped) return;
+      if (attempt.failed) {
+        if (get().doc.id === originNotebookId) void api.saveDocument(get().doc);
+        else if (recovery) reply.save(recovery);
+      }
       set((s) => {
         const nextRunning = { ...s.runningTurns };
         delete nextRunning[sysTurnKey];

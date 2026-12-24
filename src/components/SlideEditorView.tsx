@@ -1,17 +1,16 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { StickyNote } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
-import type { SlideBlock, SlideBlockContent } from '@/types/models';
+import type { SlideBlock, SlideBlockContent, SlideFrame } from '@/types/models';
 import { slideReadiness } from '@/utils/slideReadiness';
+import { isStepBranchSession } from '@/utils/sessionBranches';
 import { type MarqueeRect } from '@/components/StageMarqueeOverlay';
 import { captureSlideRegionPng } from '@/utils/stageCapture';
 import { exportArtifactWithDialog } from '@/api/kernel';
 
-import { SLIDE_THEMES, getRevealSteps, type SlideThemeId } from '@/components/slide/slidePresets';
+import { SLIDE_THEMES, type SlideThemeId } from '@/components/slide/slidePresets';
 import {
-  cloneSlideBlock,
-  cloneSlideFrame,
   createSlideBlock,
   createSlideFrame,
 } from '@/components/slide/slideDeckFactory';
@@ -20,23 +19,29 @@ import {
   usePresentationCanvasScale,
 } from '@/components/slide/useSlideCanvasScale';
 import { useSlidePlaybackSync } from '@/components/slide/useSlidePlaybackSync';
+import { useSlideAnimationEditor } from './slide/useSlideAnimationEditor';
+import { getViewportProfile } from '@/hooks/useViewportProfile';
+import { useSlideHome } from './slide/useSlideHome';
 import { useSlideKeyboardShortcuts } from '@/components/slide/useSlideKeyboardShortcuts';
 import { useSlideBlockDrag } from '@/components/slide/useSlideBlockDrag';
-import { SlideEditorToolbar } from '@/components/slide/SlideEditorToolbar';
+import { layerSelection, visiblePage, layoutSlide } from '@/utils/slideLayers';
+import { animationGroups, projectedGroups, frameAnimations, cloneSlideFrame, maskAtStep, withSlideBlocks, recordedTimings } from '@/utils/slideAnimations';
+import type { PlaybackMode } from './slide/slidePlayer';
+import { SlideEditorToolbar, type SlideTab } from '@/components/slide/SlideEditorToolbar';
 import { SlideOverview } from '@/components/slide/SlideOverview';
 import { SlideFrameStrip } from '@/components/slide/SlideFrameStrip';
 import { SlideStage } from '@/components/slide/SlideStage';
-import { SlideInspector } from '@/components/slide/SlideInspector';
+import { SlideInspector, type InspectorPane } from '@/components/slide/SlideInspector';
 import { SlidePresentOverlay } from '@/components/slide/SlidePresentOverlay';
 import { usePresence } from '@/utils/motion';
-import {
-  createSlideChartBlock,
-  createSlideFlowchartBlock,
-} from '@/components/slide/slideDiagramBlocks';
+import { serializeChartFence } from '@/utils/chartMarkdown';
+import { createSlideDiagramBlock } from '@/components/slide/slideDiagramBlocks';
 import { ChartBuilderModal } from '@/components/diagram/ChartBuilderModal';
 import type { ChartSpec } from '@/utils/chartTemplates';
-import type { FlowchartNodeKind } from '@/utils/flowchartCatalog';
+import type { InsertFlowchart } from './diagram/FlowchartInsertButton';
 import { onStageMenuAction } from '@/components/contextmenu/stageMenuBus';
+import { removeSlide } from './slide/removeSlide';
+import { reorderSlides, slideStepIds } from '@/utils/slideSteps';
 
 /**
  * Full-featured 16:9 (1920x1080 logical) Study Slide Studio — orchestration layer.
@@ -72,28 +77,41 @@ export const SlideEditorView: React.FC = () => {
     useShallow((s) => ({ slideDeck: s.doc.slideDeck, steps: s.doc.steps, pinTags: s.doc.pinTags, stepMode: s.stepMode, isRunning: s.isRunning, focusTargetCardId: s.focusTargetCardId, focusPose: s.focusPose, focusBubble: s.focusBubble, isThinking: s.isThinking, mutateDocument: s.mutateDocument, undoDocument: s.undoDocument, redoDocument: s.redoDocument, setChatDrawerOpen: s.setChatDrawerOpen, deletePinTag: s.deletePinTag, selectedSlideBlockId: s.selectedSlideBlockId, setSelectedSlideBlockId: s.setSelectedSlideBlockId, speakText: s.speakText, showToast: s.showToast })),
   );
 
-  const [frameIdx, setFrameIdx] = useState(0);
-  const [selectedBlockId, setSelectedBlockIdState] = useState<string | null>(null);
-  const setSelectedBlockId = useCallback(
-    (id: string | null) => {
-      setSelectedBlockIdState(id);
-      setSelectedSlideBlockId(id);
-    },
-    [setSelectedSlideBlockId],
-  );
-  useEffect(() => {
-    if (selectedSlideBlockId !== selectedBlockId) {
-      setSelectedBlockIdState(selectedSlideBlockId);
-    }
-  }, [selectedSlideBlockId]);
+  const lecturePageId = useAcademyStore(s => s.stepMode ? s.doc.steps[s.activeStepIndex - 1]?.slideFrameId : null);
+  const inFollowup = useAcademyStore(s => s.stepMode &&
+    isStepBranchSession(s.doc.sessions?.find(session => session.id === s.activeSessionId)));
+  const marqueeMode = useAcademyStore(s => s.marqueeMode);
+  const [frameIdx, setFrameIdxState] = useState(0);
+  const [transitionPreview, setTransitionPreview] = useState(0);
   const [previewStep, setPreviewStep] = useState<number | null>(null);
+  // Preview belongs to one page, including when navigation happens inside overview.
+  const setFrameIdx = useCallback((idx: React.SetStateAction<number>) => {
+    setFrameIdxState(idx);
+    setTransitionPreview(0);
+    setPreviewStep(null);
+  }, []);
+  const selectedBlockId = selectedSlideBlockId;
+  const [group, setGroup] = useState<{ frame: string; ids: string[] }>();
+  const setSelectedBlockId = useCallback((id: string | null) => {
+    setGroup(undefined);
+    setSelectedSlideBlockId(id);
+  }, [setSelectedSlideBlockId]);
   const [expandedPinId, setExpandedPinId] = useState<string | null>(null);
-  const [slideTheme, setSlideTheme] = useState<SlideThemeId>('paper');
-  const [showGridGuides, setShowGridGuides] = useState(false);
+  const slideTheme = slideDeck.theme === 'academic' || slideDeck.theme === 'dark' ? slideDeck.theme : 'paper';
+  const setSlideTheme = (theme: SlideThemeId) => {
+    if (theme !== slideTheme) mutateDocument(d => ({ ...d, slideDeck: { ...d.slideDeck, theme } }));
+  };
+  const [aids, setAids] = useState({ rulers: false, grid: false, guides: false, autoAlign: true });
+  const [pane, setPane] = useState<InspectorPane>('properties');
   const [overviewMode, setOverviewMode] = useState(false);
-  const [showPresentNotes, setShowPresentNotes] = useState(false);
+  const [showStepScript, setShowStepScript] = useState(false);
   const [presenting, setPresenting] = useState(false);
-  const [presentRevealIdx, setPresentRevealIdx] = useState(0);
+  const [playMode, setPlayMode] = useState<PlaybackMode>('show');
+  const [tab, setTab] = useState<SlideTab>('开始');
+  const [collapsed, setCollapsed] = useState(() => {
+    const viewport = getViewportProfile();
+    return viewport.width < 1280 || viewport.isCompact;
+  });
   const [chartBuilderOpen, setChartBuilderOpen] = useState(false);
   const manualExitPresentRef = useRef(false);
   const isExplainingActive = stepMode;
@@ -104,11 +122,41 @@ export const SlideEditorView: React.FC = () => {
   const presentHostRef = useRef<HTMLDivElement>(null);
 
   const frames = slideDeck.frames;
-  const safeFrameIdx = Math.min(frameIdx, Math.max(0, frames.length - 1));
+  // Undo/redo and Step commands may change the order without a local navigation.
+  const previousPage = useRef<{ index: number; id?: string }>({ index: -1 });
+  const retained = previousPage.current.index === frameIdx && frames[frameIdx]?.id !== previousPage.current.id
+    ? frames.findIndex(f => f.id === previousPage.current.id) : -1;
+  const safeFrameIdx = retained >= 0 ? retained : Math.min(frameIdx, Math.max(0, frames.length - 1));
+  useLayoutEffect(() => {
+    previousPage.current = { index: safeFrameIdx, id: frames[safeFrameIdx]?.id };
+  }, [frames, safeFrameIdx]);
+  const stepNumbers = useMemo(() => {
+    const numbers = new Map<string, number>();
+    slideStepIds(frames, steps).forEach((id, i) => {
+      if (id && !numbers.has(id)) numbers.set(id, steps[i].stepIndex);
+    });
+    return numbers;
+  }, [frames, steps]);
   const activeFrame = frames[safeFrameIdx];
-  const selectedBlock = activeFrame?.blocks.find((b) => b.id === selectedBlockId) ?? null;
+  const stepNumber = activeFrame && stepNumbers.get(activeFrame.id);
+  const boundStep = stepNumber ? steps[stepNumber - 1] : undefined;
+  const stepNarration = boundStep && boundStep.stepIndex === stepNumber && !boundStep.focus.handover
+    ? boundStep.focus.bubble?.trim() : undefined;
+  const selectedBlock = activeFrame?.blocks.find((b) => b.id === selectedBlockId && !b.locked && !b.hidden) ?? null;
+  const selectedIds = useMemo(() => {
+    if (!selectedBlock) return new Set<string>();
+    const ids = group?.frame === activeFrame.id && group.ids.at(-1) === selectedBlock.id
+      ? group.ids : [selectedBlock.id];
+    return new Set(layerSelection(activeFrame.blocks, ids));
+  }, [group, activeFrame, selectedBlock]);
+  const selectMany = (ids: string[]) => {
+    setGroup(ids.length > 1 ? { frame: activeFrame.id, ids } : undefined);
+    setSelectedSlideBlockId(ids.at(-1) ?? null);
+  };
   const theme = SLIDE_THEMES[slideTheme];
   const readiness = useMemo(() => slideReadiness({ slideDeck, steps }), [slideDeck, steps]);
+  // A follow-up intentionally carries only the Step prefix ending at the fork.
+  const slideReady = readiness.ready || (inFollowup && frames.some(f => f.id === lecturePageId));
 
   // AI focus-following, auto presentation entry, reveal-step sync and frame-index clamping.
   useSlidePlaybackSync({
@@ -117,22 +165,39 @@ export const SlideEditorView: React.FC = () => {
     safeFrameIdx,
     setFrameIdx,
     focusTargetCardId,
+    lecturePageId,
     focusBubble,
     stepMode,
     isRunning,
-    presenting,
-    activeFrame,
     setPresenting,
-    setPresentRevealIdx,
     manualExitPresentRef,
-    slideReady: readiness.ready,
+    slideReady,
   });
 
   // Proportional ResizeObservers for the editor canvas and the fullscreen presentation overlay.
-  const { scale } = useEditorCanvasScale(stageHostRef);
+  const { scale, sidePager, lift } = useEditorCanvasScale(stageHostRef, !overviewMode, aids.rulers);
   const presentScale = usePresentationCanvasScale(presentHostRef, presentPresence.mounted && Boolean(activeFrame), stepMode);
 
-  const activeRevealSteps = useMemo(() => getRevealSteps(activeFrame), [activeFrame]);
+  const items = useMemo(() => frameAnimations(activeFrame), [activeFrame]);
+  const groups = useMemo(() => animationGroups(items, activeFrame), [items, activeFrame]);
+  const playbackGroups = useMemo(() => projectedGroups(groups, activeFrame), [groups, activeFrame]);
+  const maskedBlocks = useMemo(() => maskAtStep(playbackGroups, previewStep), [playbackGroups, previewStep]);
+  const badges = useMemo(() => {
+    const numbers = new Map<string, number>();
+    items.forEach((a, i) => { if (!numbers.has(a.blockId)) numbers.set(a.blockId, i + 1); });
+    return numbers;
+  }, [items]);
+
+  const updateFrame = (patch: Partial<Pick<SlideFrame, 'animations' | 'transition' | 'hidden'>>) => {
+    setPreviewStep(null);
+    mutateDocument(d => ({
+      ...d, slideDeck: { ...d.slideDeck, frames: d.slideDeck.frames.map((f, i) =>
+        i === safeFrameIdx ? { ...f, ...patch } : f) },
+    }));
+  };
+
+  const animationEditor = useSlideAnimationEditor(activeFrame, items, groups, selectedIds, selectedBlock?.id,
+    setSelectedBlockId, updateFrame);
 
   const updateActiveFrameBlocks = useCallback(
     (fn: (blocks: SlideBlock[]) => SlideBlock[]) => {
@@ -141,13 +206,21 @@ export const SlideEditorView: React.FC = () => {
         slideDeck: {
           ...d.slideDeck,
           frames: d.slideDeck.frames.map((f, i) =>
-            i === safeFrameIdx ? { ...f, blocks: fn(f.blocks) } : f,
+            i === safeFrameIdx ? withSlideBlocks(f, fn(f.blocks)) : f,
           ),
         },
       }));
     },
     [mutateDocument, safeFrameIdx],
   );
+
+  const openEditor = (panel: InspectorPane = 'properties') => {
+    setPane(panel);
+    setOverviewMode(false);
+    setCollapsed(false);
+  };
+  const home = useSlideHome({ deck: slideDeck, index: safeFrameIdx, selected: selectedBlock,
+    selectedIds, selectMany, select: setSelectedBlockId, edit: updateActiveFrameBlocks, mutate: mutateDocument, openEditor });
 
   const slideShortcutActionsRef = useRef({
     startPresent: () => {},
@@ -158,34 +231,30 @@ export const SlideEditorView: React.FC = () => {
 
   // Keyboard shortcuts: presentation controls + editor navigation/deletion.
   useSlideKeyboardShortcuts({
+    home, onSearch: () => { setOverviewMode(false); setTab('开始'); home.setSearchOpen(true); },
     presenting,
-    presentRevealIdx,
-    activeRevealSteps,
     safeFrameIdx,
     frames,
-    selectedBlockId,
-    setPresenting,
-    setPresentRevealIdx,
+    selectedBlockId: selectedBlock?.id ?? null,
     setFrameIdx,
     setSelectedBlockId,
     undoDocument,
     redoDocument,
-    updateActiveFrameBlocks,
     onStartPresent: () => slideShortcutActionsRef.current.startPresent(),
     onToggleOverview: () => slideShortcutActionsRef.current.toggleOverview(),
     onDuplicateFrame: () => slideShortcutActionsRef.current.duplicateCurrent(),
     onAddFrame: () => slideShortcutActionsRef.current.addNew(),
-    shortcutsSuspended: chartBuilderOpen,
+    shortcutsSuspended: chartBuilderOpen || marqueeMode,
   });
 
   // Pointer drag & resize handling for blocks on the active frame.
-  const { dragState, setDragState, preview } = useSlideBlockDrag(
-    scale, presenting || overviewMode ? undefined : activeFrame, updateActiveFrameBlocks,
+  const { dragState, setDragState, preview, snapLines } = useSlideBlockDrag(
+    scale, presenting || overviewMode ? undefined : activeFrame, updateActiveFrameBlocks, selectedIds, aids.autoAlign,
   );
 
   const focusedBlock =
-    activeFrame?.blocks.find((b) => b.id === focusTargetCardId) ??
-    (activeFrame && activeFrame.blocks.length > 0 ? activeFrame.blocks[0] : null);
+    activeFrame?.blocks.find(b => !b.hidden && b.id === focusTargetCardId) ??
+    activeFrame?.blocks.find(b => !b.hidden) ?? null;
 
   const resolveSlideCapture = useCallback(
     (rect: MarqueeRect, hostRect: DOMRect) => {
@@ -231,39 +300,26 @@ export const SlideEditorView: React.FC = () => {
     [activeFrame, scale],
   );
 
-  const addBlock = (kind: SlideBlockContent['kind']) => {
-    const newBlock = createSlideBlock(kind, activeFrame?.blocks.length ?? 0);
-    updateActiveFrameBlocks((bs) => [...bs, newBlock]);
-    setSelectedBlockId(newBlock.id);
+  const addBlock = (kind: Exclude<SlideBlockContent['kind'], 'callout'>) => {
+    const block = createSlideBlock(kind, home.count);
+    if (block.content.kind === 'image') block.content.src = '';
+    home.insert(block);
   };
 
-  const handleInsertFlowchart = (kind: FlowchartNodeKind) => {
-    const newBlock = createSlideFlowchartBlock(activeFrame?.blocks ?? [], kind);
-    updateActiveFrameBlocks((bs) => [...bs, newBlock]);
-    setSelectedBlockId(newBlock.id);
+  const handleInsertFlowchart: InsertFlowchart = (_, markdown) => {
+    home.insert(createSlideDiagramBlock(activeFrame?.blocks ?? [], markdown));
   };
 
   const handleInsertChart = (spec: ChartSpec) => {
-    const newBlock = createSlideChartBlock(activeFrame?.blocks ?? [], spec);
-    updateActiveFrameBlocks((bs) => [...bs, newBlock]);
-    setSelectedBlockId(newBlock.id);
+    home.insert(createSlideDiagramBlock(activeFrame?.blocks ?? [], serializeChartFence(spec)));
     setChartBuilderOpen(false);
   };
 
-  const duplicateSelectedBlock = () => {
-    if (!selectedBlock) return;
-    const copy = cloneSlideBlock(selectedBlock);
-    updateActiveFrameBlocks((bs) => [...bs, copy]);
-    setSelectedBlockId(copy.id);
-  };
+  const bringBlockToFront = () => home.arrange('front');
 
-  const bringBlockToFront = () => {
-    if (!selectedBlockId) return;
-    updateActiveFrameBlocks((bs) => {
-      const target = bs.find((b) => b.id === selectedBlockId);
-      if (!target) return bs;
-      return [...bs.filter((b) => b.id !== selectedBlockId), target];
-    });
+  const selectFrame = (idx: number) => {
+    setFrameIdx(idx);
+    setSelectedBlockId(null);
   };
 
   const addFrame = () => {
@@ -275,8 +331,7 @@ export const SlideEditorView: React.FC = () => {
         frames: [...d.slideDeck.frames, newFrame],
       },
     }));
-    setFrameIdx(frames.length);
-    setSelectedBlockId(null);
+    selectFrame(frames.length);
   };
 
   const duplicateFrame = (idx: number) => {
@@ -288,51 +343,52 @@ export const SlideEditorView: React.FC = () => {
       next.splice(idx + 1, 0, cloned);
       return { ...d, slideDeck: { ...d.slideDeck, frames: next } };
     });
-    setFrameIdx(idx + 1);
-    setSelectedBlockId(null);
+    selectFrame(idx + 1);
+  };
+
+  const reorderFrame = (from: number, to: number) => {
+    const state = useAcademyStore.getState();
+    if (from === to || !frames[from] || !frames[to] || state.doc.slideDeck.frames !== frames) return;
+    if (state.isRunning || state.isThinking) {
+      showToast('正在生成讲解，请稍候再调整页序');
+      return;
+    }
+    if (!mutateDocument(doc => reorderSlides(doc, from, to))) return;
+    previousPage.current.index = -1;
+    const activeId = state.stepMode && state.focusTargetCardId
+      ? frames.find(f => f.id === state.focusTargetCardId || f.blocks.some(b => b.id === state.focusTargetCardId))?.id
+      : undefined;
+    const current = lecturePageId ?? activeId;
+    const position = current ? useAcademyStore.getState().doc.slideDeck.frames.findIndex(f => f.id === current) : -1;
+    selectFrame(position >= 0 ? position : to);
   };
 
   const moveFrame = (idx: number, dir: -1 | 1) => {
     const target = idx + dir;
     if (target < 0 || target >= frames.length) return;
-    mutateDocument((d) => {
-      const next = [...d.slideDeck.frames];
-      const [item] = next.splice(idx, 1);
-      next.splice(target, 0, item);
-      return { ...d, slideDeck: { ...d.slideDeck, frames: next } };
-    });
-    setFrameIdx(target);
+    reorderFrame(idx, target);
   };
 
-  const deleteFrame = (idx: number) => {
-    if (frames.length <= 1) {
-      showToast('至少需要保留 1 页幻灯片');
-      return;
-    }
-    mutateDocument((d) => ({
-      ...d,
-      slideDeck: {
-        ...d.slideDeck,
-        frames: d.slideDeck.frames.filter((_, i) => i !== idx),
-      },
-    }));
-    setFrameIdx(Math.max(0, idx - 1));
-    setSelectedBlockId(null);
+  const deleteFrame = async (idx: number) => {
+    if (await removeSlide(idx)) selectFrame(Math.max(0, idx - 1));
   };
 
-  const handleImageUpload = (file: File | null) => {
-    if (!file || !selectedBlock || selectedBlock.content.kind !== 'image') return;
-    const reader = new FileReader();
+  const imageReader = useRef<FileReader | null>(null);
+  useEffect(() => () => imageReader.current?.abort(), [slideDeck.id, activeFrame?.id]);
+  const handleImageUpload = (file: File | null, replace?: SlideBlock) => {
+    if (!file) return;
+    imageReader.current?.abort();
+    const reader = imageReader.current = new FileReader();
+    reader.onerror = () => showToast('无法读取图片，请重新选择');
     reader.onload = () => {
-      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
-      if (!dataUrl) return;
-      updateActiveFrameBlocks((bs) =>
-        bs.map((b) =>
-          b.id === selectedBlock.id && b.content.kind === 'image'
-            ? { ...b, content: { ...b.content, src: dataUrl } }
-            : b,
-        ),
-      );
+      if (typeof reader.result !== 'string' || !reader.result) return;
+      const src = reader.result;
+      if (replace) {
+        updateActiveFrameBlocks(bs => bs.map(b =>
+          !b.locked && b.id === replace.id && b.content.kind === 'image' ? { ...b, content: { ...b.content, src } } : b));
+      } else {
+        home.insert({ ...createSlideBlock('image', home.count), content: { kind: 'image', src, caption: '' } });
+      }
       showToast(`已嵌入图片：${file.name}`);
     };
     reader.readAsDataURL(file);
@@ -350,14 +406,28 @@ export const SlideEditorView: React.FC = () => {
     }
   };
 
-  const maxRevealInFrame = Math.max(0, ...activeRevealSteps);
+  const toggleAid = (key: keyof typeof aids) => setAids(current => ({ ...current, [key]: !current[key] }));
+  const toggleHidden = () => updateFrame({ hidden: !activeFrame.hidden });
+  const maxRevealInFrame = playbackGroups.length;
+  const startPresent = (mode: PlaybackMode, first = false) => {
+    if (!frames.length) return;
+    let start = first ? 0 : safeFrameIdx;
+    if (mode === 'show' && !stepMode && frames[start].hidden) {
+      start = visiblePage(frames, start, 1);
+      if (start < 0) start = visiblePage(frames, 0, 1);
+      if (start < 0) { showToast('所有幻灯片已隐藏，请先显示至少一页'); return; }
+    }
+    if (first || start !== safeFrameIdx) selectFrame(start);
+    setTransitionPreview(0);
+    setOverviewMode(false);
+    setPreviewStep(null);
+    setShowStepScript(false);
+    setPlayMode(mode);
+    setPresenting(true);
+  };
 
   slideShortcutActionsRef.current = {
-    startPresent: () => {
-      setOverviewMode(false);
-      setPresentRevealIdx(0);
-      setPresenting(true);
-    },
+    startPresent: () => startPresent('show'),
     toggleOverview: () => setOverviewMode((v) => !v),
     duplicateCurrent: () => duplicateFrame(safeFrameIdx),
     addNew: () => addFrame(),
@@ -370,13 +440,56 @@ export const SlideEditorView: React.FC = () => {
           setOverviewMode((v) => !v);
           return;
         case 'slide:start-present':
-          setOverviewMode(false);
-          setPresentRevealIdx(0);
-          setPresenting(true);
+          startPresent('show');
           return;
         case 'slide:duplicate-current':
           duplicateFrame(safeFrameIdx);
           return;
+        case 'slide:command': {
+          if (!activeFrame || action.frameId !== activeFrame.id || presenting) return;
+          const block = activeFrame.blocks.find(b => b.id === action.blockId);
+          const cmd = action.command;
+          if (action.blockId && (!block || block.hidden || (!block.locked && !selectedIds.has(block.id)))) return;
+          if (block?.locked && cmd.name !== 'lock' && cmd.name !== 'layers') return;
+          switch (cmd.name) {
+            case 'present': return startPresent('show');
+            case 'hidePage': return toggleHidden();
+            case 'aid': return toggleAid(cmd.key);
+            case 'layout': return updateActiveFrameBlocks(bs => layoutSlide(bs, cmd.layout));
+            case 'copy': return home.copy();
+            case 'cut': return home.copy(true);
+            case 'paste': return home.paste();
+            case 'delete': return home.remove();
+            case 'layers': return openEditor('layers');
+            case 'order': return home.arrange(cmd.order);
+            case 'lock': return home.setLayers(block?.locked ? new Set([block.id]) : selectedIds, { locked: !block?.locked });
+            case 'group':
+              if (selectedIds.size > 1) home.setLayers(selectedIds, { groupId: `group-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}` });
+              return;
+            case 'ungroup': {
+              if (!block?.groupId) return;
+              const members = activeFrame.blocks.filter(b => b.groupId === block.groupId);
+              return home.setLayers(new Set(members.map(b => b.id)), { groupId: undefined });
+            }
+            case 'style': return home.patch(cmd.patch);
+            case 'font': return home.setSize(home.size + cmd.delta);
+            case 'edit':
+            case 'geometry':
+              if (!block) return;
+              home.onPick(block.id);
+              openEditor();
+              requestAnimationFrame(() => {
+                if (useAcademyStore.getState().selectedSlideBlockId !== block.id) return;
+                const panel = document.querySelector('[data-inspector-mode="block"]');
+                const el = panel?.querySelector<HTMLElement>(cmd.name === 'geometry' ? '[data-slide-position="x"]'
+                  : '[data-diagram-edits] button,[data-edit-table],[data-edit-image],textarea');
+                if (el instanceof HTMLButtonElement) el.click();
+                else { el?.focus({ preventScroll: true }); el?.scrollIntoView({ block: 'nearest' }); }
+              });
+              return;
+          }
+          return;
+        }
         default:
           return;
       }
@@ -384,13 +497,68 @@ export const SlideEditorView: React.FC = () => {
   }, [safeFrameIdx, duplicateFrame]);
 
   return (
-    <div className="w-full h-full flex flex-col overflow-hidden bg-[var(--md-sys-color-surface)]">
+    <div className="w-full h-full flex flex-col overflow-hidden bg-[var(--md-sys-color-surface)]"
+      data-slide-current={safeFrameIdx} data-slide-paste={home.canPaste}
+      data-slide-aids={Object.entries(aids).filter(([, enabled]) => enabled).map(([key]) => key).join(' ')}
+      onContextMenu={event => {
+        if (window.getSelection()?.toString() || presenting) return;
+        const el = event.target as Element;
+        const block = el.closest<HTMLElement>('[data-ctx-slide-block-id]');
+        if (block) {
+          const id = block.dataset.ctxSlideBlockId!;
+          if (!selectedIds.has(id)) home.onPick(block.dataset.slideLocked === 'true' ? null : id);
+        } else if (el.closest('[data-slide-page]')) home.onPick(null);
+        else if (overviewMode) {
+          const page = el.closest<HTMLElement>('[data-ctx-slide-frame-idx]');
+          if (page) selectFrame(Number(page.dataset.ctxSlideFrameIdx));
+        }
+      }}>
       <SlideEditorToolbar
+        home={home} deck={slideDeck}
+        onReplace={deck => mutateDocument(d => ({ ...d, slideDeck: deck }))}
+        onLocate={match => {
+          setFrameIdx(match.frame);
+          setSelectedBlockId(match.block);
+          openEditor();
+        }}
+        tab={tab}
+        onTab={next => {
+          home.setSearchOpen(false);
+          setTransitionPreview(0);
+          setTab(next);
+          if (next !== '视图') setOverviewMode(false);
+        }}
+        onAddFrame={addFrame}
+        onDuplicate={() => duplicateFrame(safeFrameIdx)}
+        canRecord={playbackGroups.some(g => g.trigger === 'click')}
+        activeFrame={activeFrame}
+        animationEditor={animationEditor}
+        layersOpen={pane === 'layers' && !collapsed && !overviewMode}
+        onToggleLayers={() => {
+          if (pane === 'layers' && !collapsed && !overviewMode) setPane('properties');
+          else openEditor('layers');
+        }}
+        onToggleHidden={toggleHidden}
+        paneOpen={pane === 'effects' && !collapsed && !overviewMode}
+        onTogglePane={() => {
+          if (pane === 'effects' && !overviewMode && !collapsed) setPane('properties');
+          else openEditor('effects');
+        }}
+        onShowPane={() => openEditor('effects')}
+        onTransition={transition => updateFrame({ transition })}
+        onPreviewTransition={() => { setPreviewStep(null); setTransitionPreview(n => n + 1); }}
+        onApplyTransition={() => {
+          if (!activeFrame) return;
+          mutateDocument(d => ({
+            ...d, slideDeck: { ...d.slideDeck, frames: d.slideDeck.frames.map(f => ({ ...f, transition: activeFrame.transition })) },
+          }));
+        }}
         onAddBlock={addBlock}
+        onInsertImage={handleImageUpload}
         onOpenChartBuilder={() => setChartBuilderOpen(true)}
         onInsertFlowchart={handleInsertFlowchart}
-        showGridGuides={showGridGuides}
-        onToggleGridGuides={() => setShowGridGuides((v) => !v)}
+        aids={aids}
+        onToggleAid={toggleAid}
         overviewMode={overviewMode}
         onToggleOverview={() => setOverviewMode((v) => !v)}
         slideTheme={slideTheme}
@@ -398,17 +566,13 @@ export const SlideEditorView: React.FC = () => {
         maxRevealInFrame={maxRevealInFrame}
         previewStep={previewStep}
         onAdvancePreview={() =>
-          setPreviewStep((p) => (p === null ? 1 : p >= maxRevealInFrame ? null : p + 1))
+          setPreviewStep((p) => (p === null ? 0 : p >= maxRevealInFrame ? null : p + 1))
         }
-        onStartPresent={() => {
-          setPresentRevealIdx(activeRevealSteps.length > 0 ? 0 : 0);
-          setPresenting(true);
-        }}
+        onStartPresent={startPresent}
         onExport={handleExport}
       />
 
-      {/* Slide 备课提示：只有整套 Slide 与每页讲稿都就绪后，Step 模式才允许开讲 / 自动进入放映 */}
-      {stepMode && !readiness.ready && (
+      {stepMode && !slideReady && (
         <div className="no-print flex items-center justify-center gap-1.5 px-3 py-1.5 text-jj-11-5 font-medium bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-tertiary)] border-b border-[var(--md-sys-color-outline-variant)] shrink-0">
           <StickyNote className="w-3.5 h-3.5 shrink-0" />
           <span className="text-center leading-snug">{readiness.hint}</span>
@@ -418,40 +582,40 @@ export const SlideEditorView: React.FC = () => {
       {/* 3-Pane Slide Studio or Slide Grid Overview */}
       {overviewMode ? (
         <SlideOverview
+          stepNumbers={stepNumbers}
           deckTitle={slideDeck.title}
           frames={frames}
           safeFrameIdx={safeFrameIdx}
           theme={theme}
           slideTheme={slideTheme}
           onOpenFrame={(idx) => {
-            setFrameIdx(idx);
-            setSelectedBlockId(null);
+            selectFrame(idx);
             setOverviewMode(false);
           }}
           onClose={() => setOverviewMode(false)}
           onAddFrame={addFrame}
+          onReorderFrames={reorderFrame}
         />
       ) : (
         <div className="jj-slide-layout flex-1 flex flex-col md:flex-row min-h-0 overflow-hidden">
           <SlideFrameStrip
+            stepNumbers={stepNumbers}
             frames={frames}
             safeFrameIdx={safeFrameIdx}
             theme={theme}
             slideTheme={slideTheme}
-            onSelectFrame={(idx) => {
-              setFrameIdx(idx);
-              setSelectedBlockId(null);
-              setPreviewStep(null);
-            }}
+            onSelectFrame={selectFrame}
             onMoveFrame={moveFrame}
             onDuplicateFrame={duplicateFrame}
             onDeleteFrame={deleteFrame}
             onAddFrame={addFrame}
+            onReorderFrames={reorderFrame}
           />
 
           <SlideStage
             stageHostRef={stageHostRef}
             stageBoxRef={stageBoxRef}
+            transitionPreview={tab === '切换' && !presenting ? transitionPreview : 0}
             activeFrame={preview ?? activeFrame}
             frames={frames}
             safeFrameIdx={safeFrameIdx}
@@ -459,27 +623,27 @@ export const SlideEditorView: React.FC = () => {
             theme={theme}
             slideTheme={slideTheme}
             scale={scale}
-            showGridGuides={showGridGuides}
+            sidePager={sidePager}
+            lift={lift}
+            snapLines={snapLines}
+            aids={aids}
             presenting={presenting}
             isExplainingActive={isExplainingActive}
             isThinking={isThinking}
             focusPose={focusPose}
             focusedBlock={focusedBlock}
-            selectedBlockId={selectedBlockId}
-            previewStep={previewStep}
+            selectedIds={selectedIds}
+            onSelectMany={home.selectMany}
+            onSelectText={home.selectText}
+            maskedBlocks={maskedBlocks}
+            badges={badges}
             dragState={dragState}
             pinTags={pinTags ?? []}
             expandedPinId={expandedPinId}
-            onBackgroundClick={() => {
-              setExpandedPinId(null);
-              setSelectedBlockId(null);
-            }}
-            onSelectBlock={setSelectedBlockId}
+            onBackgroundClick={() => setExpandedPinId(null)}
+            onSelectBlock={home.onPick}
             onDragStateChange={setDragState}
-            onQuickSwitchFrame={(idx) => {
-              setFrameIdx(idx);
-              setSelectedBlockId(null);
-            }}
+            onQuickSwitchFrame={selectFrame}
             onTogglePin={(id) => setExpandedPinId((cur) => (cur === id ? null : id))}
             onDeletePin={(id) => {
               if (expandedPinId === id) setExpandedPinId(null);
@@ -491,19 +655,24 @@ export const SlideEditorView: React.FC = () => {
             onResolveCapture={resolveSlideCapture}
           />
 
-          <SlideInspector
+          <SlideInspector home={home}
+            pane={pane}
+            stepNarration={stepNarration}
+            onProperties={() => setPane('properties')}
+            collapsed={collapsed}
+            setCollapsed={setCollapsed}
+            animationEditor={animationEditor}
             selectedBlock={selectedBlock}
             activeFrame={activeFrame}
             framesCount={frames.length}
             safeFrameIdx={safeFrameIdx}
             deckTitle={slideDeck.title}
             slideTheme={slideTheme}
-            onSelectTheme={setSlideTheme}
             updateActiveFrameBlocks={updateActiveFrameBlocks}
             onSelectBlock={setSelectedBlockId}
             onBringToFront={bringBlockToFront}
-            onDuplicateBlock={duplicateSelectedBlock}
-            onImageUpload={handleImageUpload}
+            onDuplicateBlock={home.duplicate}
+            onImageUpload={file => { if (selectedBlock) handleImageUpload(file, selectedBlock); }}
             mutateDocument={mutateDocument}
           />
         </div>
@@ -521,19 +690,21 @@ export const SlideEditorView: React.FC = () => {
           theme={theme}
           slideTheme={slideTheme}
           presentScale={presentScale}
-          activeRevealSteps={activeRevealSteps}
-          presentRevealIdx={presentRevealIdx}
-          setPresentRevealIdx={setPresentRevealIdx}
+          groups={playbackGroups}
+          mode={playMode}
+          onRecord={clicks => updateFrame({ animations: recordedTimings(items, clicks, playbackGroups) })}
+          focusTargetCardId={focusTargetCardId}
           setFrameIdx={setFrameIdx}
-          setPresenting={setPresenting}
+          setPresenting={open => { setPresenting(open); if (!open) setPlayMode('show'); }}
           manualExitPresentRef={manualExitPresentRef}
           focusedBlock={focusedBlock}
           isExplainingActive={isExplainingActive}
           isThinking={isThinking}
           focusPose={focusPose}
           stepMode={stepMode}
-          showPresentNotes={showPresentNotes}
-          onTogglePresentNotes={() => setShowPresentNotes((v) => !v)}
+          stepNarration={stepNarration}
+          showStepScript={showStepScript}
+          onToggleStepScript={() => setShowStepScript((v) => !v)}
           onOpenChat={() => setChatDrawerOpen(true)}
         />
       )}

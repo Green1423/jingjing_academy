@@ -191,7 +191,7 @@ export function captureSlideRegionPng(
 
   const blocks: SlideBlock[] = (frame?.blocks ?? []).filter(
     (b) =>
-      b.x + b.width >= slideBox.x &&
+      !b.hidden && b.x + b.width >= slideBox.x &&
       b.x <= slideBox.x + slideBox.w &&
       b.y + b.height >= slideBox.y &&
       b.y <= slideBox.y + slideBox.h,

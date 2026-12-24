@@ -1,6 +1,5 @@
 import { useEffect, useRef } from 'react';
 import type { SlideFrame } from '@/types/models';
-import { getRevealSteps } from './slidePresets';
 import type { StateSetter } from './slideEditorTypes';
 
 interface SlidePlaybackSyncOptions {
@@ -9,22 +8,20 @@ interface SlidePlaybackSyncOptions {
   safeFrameIdx: number;
   setFrameIdx: StateSetter<number>;
   focusTargetCardId: string | null;
+  lecturePageId?: string | null;
   focusBubble: string | null;
   stepMode: boolean;
   isRunning: boolean;
-  presenting: boolean;
-  activeFrame: SlideFrame | undefined;
   setPresenting: StateSetter<boolean>;
-  setPresentRevealIdx: StateSetter<number>;
   manualExitPresentRef: { current: boolean };
-  /** Slide 备课完成（整套 Slide 为真实页面 + 每页讲稿均已写好）后才自动进入放映模式。 */
+  /** 整套页面、讲稿和对应 Step 均已就绪，或正在查看已发布页面的追问。 */
   slideReady: boolean;
 }
 
 /**
  * Keeps the slide editor in sync with AI explanation playback:
  * clamps the active frame index, follows `focusTargetCardId`, auto-enters
- * presentation mode during `stepMode`, and mirrors the focused block's reveal step.
+ * presentation mode during `stepMode`, once the deck is ready.
  *
  * Dependency lists intentionally mirror the pre-split implementation: state setters and
  * stable refs are omitted there, and the effects must re-run on the same inputs as before.
@@ -35,13 +32,11 @@ export function useSlidePlaybackSync({
   safeFrameIdx,
   setFrameIdx,
   focusTargetCardId,
+  lecturePageId,
   focusBubble,
   stepMode,
   isRunning,
-  presenting,
-  activeFrame,
   setPresenting,
-  setPresentRevealIdx,
   manualExitPresentRef,
   slideReady,
 }: SlidePlaybackSyncOptions): void {
@@ -54,49 +49,36 @@ export function useSlidePlaybackSync({
   // Auto-follow AI's `focusTargetCardId` ONLY when focusTargetCardId actually changes (never override manual slide clicks!)
   const lastFollowedFocusRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!focusTargetCardId) {
+    const target = (!isRunning && lecturePageId) || focusTargetCardId;
+    if (!target) {
       lastFollowedFocusRef.current = null;
       return;
     }
-    if (lastFollowedFocusRef.current === focusTargetCardId) return;
-    if (!stepMode && !isRunning) return;
+    if (!stepMode && !isRunning) {
+      lastFollowedFocusRef.current = null;
+      return;
+    }
+    if (lastFollowedFocusRef.current === target) return;
     const matchIdx = frames.findIndex(
-      (f) => f.id === focusTargetCardId || f.blocks.some((b) => b.id === focusTargetCardId),
+      (f) => f.id === target || (!lecturePageId || isRunning) && f.blocks.some((b) => b.id === target),
     );
     if (matchIdx >= 0) {
-      lastFollowedFocusRef.current = focusTargetCardId;
+      lastFollowedFocusRef.current = target;
       setFrameIdx(matchIdx);
     }
-  }, [focusTargetCardId, frames, stepMode, isRunning]);
+  }, [focusTargetCardId, lecturePageId, frames, stepMode, isRunning]);
 
-  // Automatically enter Presentation Playback only once the deck + every page's notes are ready.
-  // During the 备课 preflight (placeholder pages / missing notes) keep the editor usable for fixes.
+  // Leave playback when the lecture ends. Keep manual presentations independent.
+  const wasInLecture = useRef(false);
   useEffect(() => {
     if (stepMode) {
       if (slideReady && !manualExitPresentRef.current) {
         setPresenting(true);
       }
     } else {
+      if (wasInLecture.current) setPresenting(false);
       manualExitPresentRef.current = false;
     }
+    wasInLecture.current = stepMode;
   }, [stepMode, slideReady, focusTargetCardId, focusBubble]);
-
-  // Keep revealed steps synced with the focused block during presentation explanation
-  useEffect(() => {
-    if (!presenting || !stepMode || !activeFrame) return;
-    const steps = getRevealSteps(activeFrame);
-    if (steps.length === 0) {
-      setPresentRevealIdx(0);
-      return;
-    }
-    const fblk = activeFrame.blocks.find((b) => b.id === focusTargetCardId);
-    if (fblk && fblk.revealOrder > 0) {
-      const idx = steps.indexOf(fblk.revealOrder);
-      if (idx >= 0) {
-        setPresentRevealIdx(idx + 1);
-        return;
-      }
-    }
-    setPresentRevealIdx(steps.length);
-  }, [presenting, stepMode, activeFrame, focusTargetCardId]);
 }

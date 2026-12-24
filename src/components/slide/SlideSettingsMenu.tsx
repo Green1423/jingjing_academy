@@ -16,7 +16,11 @@ import { useShallow } from 'zustand/react/shallow';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { SLIDE_THEMES, type SlideThemeId } from './slidePresets';
 
+import type { PlaybackMode } from './slidePlayer';
+
 interface SlideSettingsMenuProps {
+  onStartPresent: (mode: PlaybackMode, first?: boolean) => void;
+  canRecord: boolean;
   slideTheme: SlideThemeId;
   onSelectTheme: (theme: SlideThemeId) => void;
   maxRevealInFrame: number;
@@ -37,7 +41,7 @@ export const SlideSettingsMenu: React.FC<SlideSettingsMenuProps> = ({
   maxRevealInFrame,
   previewStep,
   onAdvancePreview,
-  onExport,
+  onExport, onStartPresent, canRecord,
 }) => {
   const [open, setOpen] = useState(false);
   const {
@@ -93,10 +97,18 @@ export const SlideSettingsMenu: React.FC<SlideSettingsMenuProps> = ({
           <div className="px-1 pb-2">
             <div className="text-jj-12-5 font-semibold">幻灯片设置</div>
             <p className="mt-0.5 text-jj-10-5 text-[var(--md-sys-color-on-surface-variant)]">
-              样式、讲解与导出集中在这里，顶栏只保留常用编辑图标。
+              设置主题与讲解方式，或导出整套课件。
             </p>
           </div>
 
+          <div className="mb-3 flex flex-wrap gap-1 text-xs">
+            <Popover.Close className="slide-command" onClick={() => onStartPresent('show', true)}>从头开始</Popover.Close>
+            <Popover.Close className="slide-command" onClick={() => onStartPresent('show')}>从当前页开始</Popover.Close>
+            <Popover.Close className="slide-command" onClick={() => onStartPresent('preview')}>预览本页</Popover.Close>
+            <Popover.Close className="slide-command disabled:opacity-45" disabled={!canRecord}
+              title={canRecord ? '放映时依次单击，保存后按时间自动播放' : '请先添加单击动画'}
+              onClick={() => onStartPresent('record')}>记录本页单击时序</Popover.Close>
+          </div>
           <div className="space-y-1.5">
             <div className="flex items-center gap-1.5 px-1 text-jj-10-5 font-medium text-[var(--md-sys-color-on-surface-variant)]">
               <Palette className="h-3.5 w-3.5" aria-hidden="true" />
@@ -141,11 +153,11 @@ export const SlideSettingsMenu: React.FC<SlideSettingsMenuProps> = ({
                   <Eye className="h-3.5 w-3.5" aria-hidden="true" />
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block text-jj-11-5 font-medium">揭晓预演</span>
+                  <span className="block text-jj-11-5 font-medium">分步预览</span>
                   <span className="block text-jj-10 text-[var(--md-sys-color-on-surface-variant)]">
                     {previewStep === null
-                      ? `按揭晓顺序预览本页（共 ${maxRevealInFrame} 步）`
-                      : `正在预演 Step ${previewStep}/${maxRevealInFrame}，再点推进`}
+                      ? `按动画组检查可见内容（共 ${maxRevealInFrame} 步）`
+                      : `当前动画组 ${previewStep}/${maxRevealInFrame}，再点推进`}
                   </span>
                 </span>
               </button>

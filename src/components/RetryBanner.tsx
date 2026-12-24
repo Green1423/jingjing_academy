@@ -1,3 +1,4 @@
+import { MathText } from '@/components/DeferredInlineMath';
 import React from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { RotateCw, X } from 'lucide-react';
@@ -41,7 +42,7 @@ export const RetryBanner: React.FC = () => {
         className="min-w-0 flex-1 line-clamp-2 wrap-anywhere text-sm font-medium"
         title={disabled ? '当前有任务进行中，完成后再试' : prompt.label}
       >
-        {prompt.label}
+        <MathText text={prompt.label} />
       </span>
       <button
         type="button"
@@ -50,8 +51,8 @@ export const RetryBanner: React.FC = () => {
         disabled={disabled}
         className="jj-state-layer inline-flex min-h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-[var(--md-sys-color-primary)] px-3.5 text-sm font-semibold text-[var(--md-sys-color-on-primary)] pointer-coarse:min-h-12 disabled:opacity-45 disabled:cursor-not-allowed"
       >
-        <RotateCw aria-hidden="true" className={`size-4 ${retryBusy ? 'animate-spin' : ''}`} />
-        <span>{retryBusy ? '重试中…' : '重试'}</span>
+        <RotateCw aria-hidden="true" className="size-4" />
+        <span>重试</span>
       </button>
       <button
         type="button"

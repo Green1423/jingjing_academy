@@ -6,11 +6,16 @@
  *   v = (a, b, 1)        / v = vector(a, b, 1)   -> vector3d (lowercase name)
  *   w = 2u - 3v                                  -> vector linear combination
  *   a = 2 * b + 1                                 -> numeric parameter slider3d
+ *   x+y+z=3 / x^2+y^2+z^2=r^2                   -> implicit surface3d
  *   z = a*x^2 - b*y      / f(x, y) = ...          -> surface3d
  *
  * Free scalar parameters become slider3d objects in the same undoable commit.
  * Vector AST evaluation and scalar normalization/validation are shared with 2D.
  */
+import { resolveCalculus } from '@/utils/mathboard/calculus';
+import { adoptDefinition, axisProducts, calculusCalls, expandBoardFunctions, propagateAlgebraChange, submitAlgebra } from '@/utils/mathboard/algebraDependencies';
+import { normalizeBoardLatex } from '@/utils/mathboard/latexNotation';
+import { finishAlgebraInput, type AlgebraInputResult } from '@/utils/mathboard/algebraInputResult';
 import type {
   MathBoard3DObject,
   MathBoard3DPoint,
@@ -36,15 +41,14 @@ import {
   splitTopLevelList,
 } from '@/utils/mathboard/expressionSyntax';
 import {
-  evaluateVectorExpression,
+  evaluateVectorExpression, expandCrossSign, expandVectorEquation, usesVector,
   type VectorComponentExpressions,
 } from '@/utils/mathboard/vectorExpressions';
+import { MATHBOARD_RESERVED_IDS } from '@/utils/mathboard/spec';
 import { makeMathBoard3DId, mathBoard3DSliderScope } from './scene';
 import { sanitizeSurfaceExpression, validateSurfaceExpression } from './expr';
 
-export type MathBoard3DAlgebraResult =
-  | { ok: true; objects: MathBoard3DObject[]; primaryId: string; message: string }
-  | { ok: false; error: string };
+export type MathBoard3DAlgebraResult = AlgebraInputResult<MathBoard3DObject>;
 
 const MAX_INPUT_LENGTH = 600;
 const AXIS_VARIABLES = new Set(['x', 'y', 'z']);
@@ -101,6 +105,7 @@ function addAutoSliders(
         AXIS_VARIABLES.has(name) ||
         baseAllowed.has(name) ||
         sliderNames.includes(name) ||
+        scene.objects.some(o => o.kind === 'unresolved' && o.label === name) ||
         isScalarMathFunction(name) ||
         isMathjsBuiltinIdentifier(name)
       ) {
@@ -265,15 +270,6 @@ function upsertSlider(
   return ok([slider], slider.id, `已添加参数滑动条 ${name} = ${Number(value.toFixed(6))}`);
 }
 
-function appendedAutoSliders(result: MathBoard3DAlgebraResult, autoSliders: MathBoard3DSlider[]): MathBoard3DAlgebraResult {
-  if (!result.ok || autoSliders.length === 0) return result;
-  return {
-    ...result,
-    objects: [...autoSliders, ...result.objects],
-    message: `${result.message} · 已自动添加参数滑动条：${autoSliders.map((slider) => slider.name).join('、')}`,
-  };
-}
-
 /**
  * Parse one 3D algebra-area input against the current scene. Never mutates the
  * incoming scene; returns objects to merge (sliders first) plus primary id.
@@ -283,30 +279,49 @@ export function parseMathBoard3DAlgebraInput(
   scene: MathBoard3DScene,
 ): MathBoard3DAlgebraResult {
   try {
-    const source = normalizeScalarNotation(raw);
+    const namedVectors = collectNamedVectors(scene);
+    const input = normalizeScalarNotation(expandCrossSign(normalizeBoardLatex(raw), namedVectors));
+    const calculation = resolveCalculus(expandBoardFunctions(calculusCalls(axisProducts(input,scene.objects,3), 3, scene.objects), scene.objects, 3), mathBoard3DSliderScope(scene.objects));
+    if (calculation.error) return fail(calculation.error);
+    if (calculation.answer) return ok([], '', calculation.answer);
+    const normalized = calculation.text;
+    if (normalized.length > MAX_INPUT_LENGTH) return fail('输入过长，请精简 3D 表达式');
+    const expanded = expandVectorEquation(normalized, namedVectors, 3);
+    if (!expanded.ok) return fail(expanded.error);
+    const source = expanded.text;
     if (!source) return fail('请输入 3D 表达式，例如 P=(1,2,3)、v=(a,b,1)、z=x^2+y^2 或 a=2');
-    if (source.length > MAX_INPUT_LENGTH) return fail('输入过长，请精简 3D 表达式');
     const equals = (source.match(/=/g) ?? []).length;
-    if (equals !== 1) return fail('请输入一个赋值式，例如 P=(1,2,3)、v=(a,b,1)、z=a*x+y 或 a=2');
+    if (equals === 0 && usesVector(source, namedVectors)) {
+      const answer = evaluateVectorExpression(source, namedVectors, 3, mathBoard3DSliderScope(scene.objects));
+      return answer.ok ? ok([], '', answer.display) : fail(answer.error);
+    }
+    if (equals > 1) return fail('一次只能输入一个方程');
     const eqIndex = source.indexOf('=');
-    const lhs = source.slice(0, eqIndex).trim();
-    const rhs = source.slice(eqIndex + 1).trim();
-    if (!lhs || !rhs) return fail('等号两边都需要填写内容');
+    const bare = equals === 0;
+    const lhs = bare ? '' : source.slice(0, eqIndex).trim();
+    let rhs = source.slice(eqIndex + 1).trim();
+    if ((!bare && !lhs) || !rhs) return fail('等号两边都需要填写内容');
     if (!parenthesesBalanced(source)) return fail('括号不匹配，请检查括号是否成对');
 
     const { sliderNames, sliderValues } = sceneScope(scene);
     const autoSliders: MathBoard3DSlider[] = [];
     const finish = (result: MathBoard3DAlgebraResult): MathBoard3DAlgebraResult =>
-      appendedAutoSliders(result, autoSliders);
+      finishAlgebraInput(raw, result, autoSliders);
 
-    // Surface: z = f(x, y) or f(x, y) = expression.
+    // Named and explicit functions have a height. General equations retain both sides.
     const surfaceName = /^([A-Za-z_][A-Za-z0-9_]*)\s*\(\s*x\s*,\s*y\s*\)$/.exec(lhs);
-    if (lhs === 'z' || surfaceName) {
-      const surfaceExpr = sanitizeSurfaceExpression(rhs);
-      if (!surfaceExpr) return fail('曲面表达式为空');
-      addAutoSliders([surfaceExpr], new Set(['x', 'y']), scene, sliderNames, sliderValues, autoSliders);
+    const hasAxis = [...AXIS_VARIABLES].some(axis => containsIdentifier(source, axis));
+    if (bare || surfaceName || hasAxis) {
+      const surfaceExpr = sanitizeSurfaceExpression(bare && containsIdentifier(source, 'z') ? source + '=0' : source);
+      const implicit = surfaceExpr.includes('=');
+      addAutoSliders(surfaceExpr.split('='), AXIS_VARIABLES, scene, sliderNames, sliderValues, autoSliders);
       const checked = validateSurfaceExpression(surfaceExpr, scopeRecord(sliderValues));
-      if (checked.error) return fail(`曲面表达式：${checked.error}`);
+      if (checked.error) return fail('曲面表达式：' + checked.error);
+      const label = !implicit && surfaceName ? surfaceName[1] + '(x,y)' : undefined;
+      const existing = label && scene.objects.find(o => o.kind === 'surface3d' && o.label === label);
+      if (existing && existing.kind === 'surface3d') {
+        return finish(ok([{ ...existing, expr: checked.expr }], existing.id, '已更新曲面 ' + label));
+      }
       const taken = new Set([
         ...scene.objects.map((obj) => obj.id),
         ...autoSliders.map((slider) => slider.id),
@@ -314,18 +329,16 @@ export function parseMathBoard3DAlgebraInput(
       const surface: MathBoard3DSurface = {
         id: makeMathBoard3DId('surface3d', taken),
         kind: 'surface3d',
-        ...(surfaceName ? { label: `${surfaceName[1]}(x,y)` } : {}),
+        ...(label ? { label } : {}),
         color: 'tertiary',
         expr: checked.expr,
-        xMin: -1.6,
-        xMax: 1.6,
-        yMin: -1.6,
-        yMax: 1.6,
-        resolution: 20,
+        ...(implicit
+          ? { xMin: -4, xMax: 4, yMin: -4, yMax: 4, zMin: -4, zMax: 4, resolution: 18 }
+          : { xMin: -1.6, xMax: 1.6, yMin: -1.6, yMax: 1.6, resolution: 20 }),
         wireframe: true,
         fillOpacity: 0.26,
       };
-      return finish(ok([surface], surface.id, `已添加曲面 z = ${checked.expr}`));
+      return finish(ok([surface], surface.id, '已添加曲面 ' + (implicit ? '' : 'z = ') + checked.expr));
     }
 
     const nameMatch = /^([A-Za-z_][A-Za-z0-9_]*)$/.exec(lhs);
@@ -336,8 +349,16 @@ export function parseMathBoard3DAlgebraInput(
     const scope = () => scopeRecord(sliderValues);
 
     // Point / vector tuple: uppercase name -> point, lowercase -> vector. Explicit point(...)/vector(...) overrides.
+    const difference = /^Vector\(\s*([A-Za-z_]\w*)\s*,\s*([A-Za-z_]\w*)\s*\)$/i.exec(rhs);
+    if (difference) {
+      const [a,b] = difference.slice(1).map(label => scene.objects.find((o): o is MathBoard3DPoint =>
+        o.kind === 'point3d' && o.label === label));
+      if (!a || !b) return fail('请输入两个已定义的空间点');
+      const delta = (key: 'x'|'y'|'z') => '(' + b[key] + ')-(' + a[key] + ')';
+      return finish(upsertVector(scene,name,delta('x'),delta('y'),delta('z')));
+    }
     const tuple = tupleRhs(rhs);
-    if (tuple) {
+    if (tuple && (tuple.explicitKind || splitTopLevelList(tuple.inner)?.length !== 1)) {
       const parts = splitTopLevelList(tuple.inner);
       if (!parts || parts.length !== 3) {
         return fail('空间点/向量需要三个分量，例如 P=(1, 2, 3) 或 v=(a, b, 1)');
@@ -356,20 +377,19 @@ export function parseMathBoard3DAlgebraInput(
         : upsertVector(scene, name, checked[0], checked[1], checked[2]));
     }
 
-    // Labelled vector linear combination: w = 2u - 3v, c = 0.5(a + b), etc.
-    const namedVectors = collectNamedVectors(scene);
-    if ([...namedVectors.keys()].some((label) => containsIdentifier(rhs, label))) {
+    if (usesVector(rhs, namedVectors)) {
       addAutoSliders([rhs], new Set(namedVectors.keys()), scene, sliderNames, sliderValues, autoSliders);
-      const evaluated = evaluateVectorExpression(rhs, namedVectors);
+      const evaluated = evaluateVectorExpression(rhs, namedVectors, 3, scope());
       if (!evaluated.ok) return fail(evaluated.error);
-      const allowed = new Set(sliderNames);
-      const checked: string[] = [];
-      for (const [index, axis] of ['x', 'y', 'z'].entries()) {
-        const component = checkScalarComponent(evaluated.components[index], allowed, scope(), `向量 ${axis} 分量`);
-        if ('error' in component) return fail(component.error);
-        checked.push(component.expr);
+      if (evaluated.kind === 'vector') {
+        if (sliderNames.includes(name)) return fail('该名称已被滑动条使用，请换一个向量名');
+        const [x, y, z] = evaluated.components;
+        return finish(upsertVector(scene, name, x, y, z));
       }
-      return finish(upsertVector(scene, name, checked[0], checked[1], checked[2]));
+      rhs = String(evaluated.value);
+    }
+    if (namedVectors.has(name) || MATHBOARD_RESERVED_IDS.has(name) || isMathjsBuiltinIdentifier(name)) {
+      return fail('请用未被向量或系统占用的参数名保存标量');
     }
 
     // Numeric parameter assignment: a = 2, k = b + 1.
@@ -391,4 +411,39 @@ export function parseMathBoard3DAlgebraInput(
   } catch {
     return fail('无法解析这个 3D 表达式，请检查括号、运算符、分量数量与名称');
   }
+}
+
+export function replace3DExpression(source: string, scene: MathBoard3DScene, id: string): MathBoard3DAlgebraResult {
+  const target = scene.objects.find(o => o.id === id);
+  if (!target) return fail('对象已被删除');
+  const result = parseMathBoard3DAlgebraInput(source, scene);
+  if (!result.ok) {
+    if (target.kind !== 'slider3d' && target.kind !== 'vector3d') return result;
+    const fresh = parseMathBoard3DAlgebraInput(source, { ...scene, objects: scene.objects.filter(o => o.id !== id) });
+    return fresh.ok ? adoptDefinition(target, fresh, scene.objects) : result;
+  }
+  const edited = result.objects.find(o => o.id === result.primaryId);
+  if (!edited || target.kind !== edited.kind) return adoptDefinition(target, result, scene.objects);
+  if (result.primaryId !== id && scene.objects.some(o => o.id === result.primaryId)) return fail('名称已被占用');
+  let next: MathBoard3DObject;
+  if (target.kind === 'surface3d' && edited.kind === 'surface3d') {
+    next = { ...target, expr: edited.expr, label: edited.label ?? target.label, algebraInput: source.trim() };
+  } else if ((target.kind === 'point3d' || target.kind === 'vector3d') &&
+             (edited.kind === 'point3d' || edited.kind === 'vector3d')) {
+    next = { ...target, label: edited.label, x: edited.x, y: edited.y, z: edited.z, algebraInput: source.trim() };
+  } else if (target.kind === 'slider3d' && edited.kind === 'slider3d') {
+    next = { ...target, name: edited.name, value: edited.value, min: Math.min(target.min, edited.value),
+      max: Math.max(target.max, edited.value), algebraInput: source.trim() };
+  } else return fail('请保留原变量名');
+  return ok([next, ...result.objects.filter(o => o !== edited)], id, '已更新表达式');
+}
+
+export function applySceneChange(scene: MathBoard3DScene, result: MathBoard3DAlgebraResult) {
+  return propagateAlgebraChange(scene.objects, result, (source, objects, id) =>
+    replace3DExpression(source, { ...scene, objects }, id!));
+}
+
+export function submitSceneExpression(scene: MathBoard3DScene, raw: string, editId?: string) {
+  return applySceneChange(scene, submitAlgebra(scene.objects, raw, editId, ['x', 'y', 'z'], (source, objects, id) =>
+    id ? replace3DExpression(source, { ...scene, objects }, id) : parseMathBoard3DAlgebraInput(source, scene)));
 }

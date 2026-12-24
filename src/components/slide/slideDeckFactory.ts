@@ -3,7 +3,7 @@ import { clamp } from './slidePresets';
 
 /** Builds a new block with the default template for its kind ("add block" buttons). */
 export function createSlideBlock(
-  kind: SlideBlockContent['kind'],
+  kind: Exclude<SlideBlockContent['kind'], 'callout'>,
   existingBlockCount: number,
 ): SlideBlock {
   const id = `blk-${Date.now().toString(36)}`;
@@ -17,13 +17,6 @@ export function createSlideBlock(
         ['方法 B', '泛化更强', '工程实战'],
       ],
     };
-  } else if (kind === 'callout') {
-    content = {
-      kind: 'callout',
-      title: '关键结论',
-      body: '- 支持 **Markdown** 与行内公式 $E = mc^2$\n- 可在右侧切换 4 种主题色',
-      tone: 'amber',
-    };
   } else if (kind === 'image') {
     content = {
       kind: 'image',
@@ -33,7 +26,7 @@ export function createSlideBlock(
   } else {
     content = {
       kind: 'text',
-      markdown: '### 新文本/公式块\n\n支持 Markdown 与块级公式：\n\n$$f(x) = \\int_a^b g(t)\\,dt$$',
+      markdown: '文字',
     };
   }
 
@@ -70,25 +63,12 @@ export function createSlideFrame(existingFrameCount: number): SlideFrame {
 }
 
 /** Deep-clones a block and offsets it slightly so the copy is visible and selectable. */
-export function cloneSlideBlock(block: SlideBlock): SlideBlock {
-  const id = `blk-${Date.now().toString(36)}`;
+export function cloneSlideBlock(block: SlideBlock, index = 0): SlideBlock {
+  const id = `blk-${Date.now().toString(36)}-${index}`;
   return {
     ...JSON.parse(JSON.stringify(block)),
     id,
     x: clamp(block.x + 40, 0, Math.max(0, 1920 - block.width)),
     y: clamp(block.y + 40, 0, Math.max(0, 1080 - block.height)),
-  };
-}
-
-/** Deep-clones a frame and every block in it, regenerating ids for the copy. */
-export function cloneSlideFrame(src: SlideFrame): SlideFrame {
-  const stamp = Date.now().toString(36);
-  return {
-    id: `frame-${stamp}`,
-    title: `${src.title} (副本)`,
-    blocks: src.blocks.map((b, bi) => ({
-      ...JSON.parse(JSON.stringify(b)),
-      id: `${b.id}-c${bi}-${stamp.slice(-3)}`,
-    })),
   };
 }

@@ -1,3 +1,14 @@
+import type { SlideBlockStyle } from '@/types/models';
+import type { LayerOrder } from '@/utils/slideLayers';
+
+export type SlideMenuCommand =
+  | { name: 'copy' | 'cut' | 'paste' | 'edit' | 'geometry' | 'delete' | 'lock' | 'group' | 'ungroup' | 'hidePage' | 'present' | 'layers' }
+  | { name: 'style'; patch: SlideBlockStyle }
+  | { name: 'font'; delta: number }
+  | { name: 'order'; order: LayerOrder }
+  | { name: 'aid'; key: 'grid' | 'guides' | 'rulers' | 'autoAlign' }
+  | { name: 'layout'; layout: 'columns' | 'rows' | 'title' };
+
 export type StageMenuAction =
   | { type: 'mb3d:open-tab'; tab: 'algebra' | 'tools' | 'sliders' }
   | { type: 'mb3d:toggle-flag'; flag: 'showGrid' | 'showAxes' | 'showLabels' }
@@ -19,6 +30,7 @@ export type StageMenuAction =
   | { type: 'slide:toggle-overview' }
   | { type: 'slide:start-present' }
   | { type: 'slide:duplicate-current' }
+  | { type: 'slide:command'; frameId: string; blockId?: string; command: SlideMenuCommand }
   | { type: 'note:set-mode'; mode: 'edit' | 'split' | 'preview' }
   | { type: 'note:toggle-outline' }
   | { type: 'note:toggle-zen' }

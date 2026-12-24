@@ -1,6 +1,7 @@
 mod extractors;
 mod ids;
 mod materials;
+pub use materials::study_image_data_url;
 pub mod models;
 pub mod paths;
 mod persistence;
@@ -78,6 +79,7 @@ impl VaultStore {
                 },
             },
             slide_deck: SlideDeck {
+                theme: None,
                 id: "deck-empty".into(),
                 title: "演示文稿".into(),
                 frames: vec![],
@@ -165,12 +167,20 @@ impl VaultStore {
                 },
             },
             slide_deck: SlideDeck {
+                theme: None,
                 id: format!("sl-{id}"),
                 title: format!("{} · 分镜卡", title.trim()),
                 frames: vec![SlideFrame {
+                    hidden: false,
+                    animations: None,
+                    transition: None,
                     id: "frame-1".into(),
                     title: "主题概览".into(),
                     blocks: vec![SlideBlock {
+                        hidden: false,
+                        locked: false,
+                        group_id: None,
+                        style: None,
                         id: "blk-1".into(),
                         x: 96.0,
                         y: 120.0,

@@ -1,3 +1,5 @@
+import { selectedMathSource } from '@/utils/mathSelection';
+import { MathText } from '@/components/DeferredInlineMath';
 import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { AlarmClock, Play, X } from 'lucide-react';
@@ -146,7 +148,14 @@ export const App: React.FC = () => {
   }, [checkDueSchedules]);
 
   return (
-    <div className="jj-safe-area-frame w-full h-[100dvh] flex overflow-hidden bg-[var(--md-sys-color-surface)] text-[var(--md-sys-color-on-surface)]">
+    <div onCopy={event => {
+      if (event.defaultPrevented || (event.target instanceof Element &&
+        event.target.closest('input, textarea, [contenteditable="true"]'))) return;
+      const text = selectedMathSource(window.getSelection(), event.clipboardData);
+      if (text === null) return;
+      event.clipboardData.setData('text/plain', text);
+      event.preventDefault();
+    }} className="jj-safe-area-frame w-full h-[100dvh] flex overflow-hidden bg-[var(--md-sys-color-surface)] text-[var(--md-sys-color-on-surface)]">
       {/* Gemini-Style Collapsible Sidebar (Desktop persistent / Mobile modal drawer) */}
       <Sidebar />
 
@@ -190,7 +199,7 @@ export const App: React.FC = () => {
               <div className="min-w-0">
                 <div className="text-xs font-semibold truncate">定时抽查到点啦！</div>
                 <div className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)] truncate">
-                  {dueSchedule.title}
+                  <MathText text={dueSchedule.title} />
                 </div>
               </div>
             </div>

@@ -7,7 +7,6 @@ import type { AcademyStore } from '@/store/types';
 import { compressImageFile } from '@/utils/imageCompress';
 import {
   FLOWCHART_NODE_PRESETS,
-  buildFlowchartBlock,
   type FlowchartNodeKind,
 } from '@/utils/flowchartCatalog';
 import type { ChartSpec, ChartType } from '@/utils/chartTemplates';
@@ -16,8 +15,17 @@ import type { TypedCardKind } from './types';
 
 const CHART_CARD_WIDTH = 520;
 const CHART_CARD_HEIGHT = 380;
-/** Keep click-placed cards away from the canvas origin so their title bar stays reachable. */
-const CHART_CARD_SAFE_MARGIN = 24;
+type Center = { x: number; y: number };
+function anchor(position?: Center) {
+  if (!position) return;
+  const x = Math.round(position.x - CHART_CARD_WIDTH / 2);
+  const y = Math.round(position.y - CHART_CARD_HEIGHT / 2);
+  // Stagger repeated insertions so the earlier card can still be grabbed.
+  const cards = useAcademyStore.getState().doc.cards;
+  const offsets = [0, 32, -32, 64, -64, 96, -96];
+  const delta = offsets.find(d => !cards.some(c => Math.abs(c.x - x - d) < 16 && Math.abs(c.y - y - d) < 16)) ?? 0;
+  return { x: x + delta, y: y + delta };
+}
 const CHART_TYPE_LABELS: Record<ChartType, string> = {
   bar: '柱状图',
   line: '折线图',
@@ -142,19 +150,22 @@ export function useCanvasCardCreation({
     [insert, showToast],
   );
 
+  const addTableCard = (markdown: string, position?: Center) =>
+    insert(n => createCanvasCard(n, 'table', {
+      kind: 'note', title: '表格', width: CHART_CARD_WIDTH, height: CHART_CARD_HEIGHT, markdown,
+    }, anchor(position)));
+
   const addFlowchartCard = useCallback(
-    (kind: FlowchartNodeKind) => {
+    (kind: FlowchartNodeKind, markdown: string, position?: Center) => {
       const preset =
         FLOWCHART_NODE_PRESETS.find((item) => item.kind === kind) ?? FLOWCHART_NODE_PRESETS[0];
       const id = insert(n => createCanvasCard(n, 'flowchart', {
         kind: 'note', title: `流程图 · ${preset.label}`,
-        width: CHART_CARD_WIDTH, height: CHART_CARD_HEIGHT, markdown: buildFlowchartBlock(kind),
-      }));
-      if (!id) return;
-      setEditingCardId(id);
-      showToast(`已插入流程图：${preset.label}`);
+        width: CHART_CARD_WIDTH, height: CHART_CARD_HEIGHT, markdown,
+      }, anchor(position)));
+      if (id) showToast(`已插入流程图：${preset.label}`);
     },
-    [insert, setEditingCardId, showToast],
+    [insert, showToast],
   );
 
   const addChartCardFromSpec = useCallback(
@@ -162,13 +173,9 @@ export function useCanvasCardCreation({
       const typeLabel = CHART_TYPE_LABELS[spec.type] || '图表';
       const title = `图表 · ${spec.title?.trim() || typeLabel}`;
       const markdown = serializeChartFence(spec);
-      const anchor = position && {
-        x: Math.max(CHART_CARD_SAFE_MARGIN, Math.round(position.x - CHART_CARD_WIDTH / 2)),
-        y: Math.max(CHART_CARD_SAFE_MARGIN, Math.round(position.y - CHART_CARD_HEIGHT / 2)),
-      };
       const id = insert(n => createCanvasCard(n, 'chart', {
         kind: 'note', title, width: CHART_CARD_WIDTH, height: CHART_CARD_HEIGHT, markdown,
-      }, anchor));
+      }, anchor(position)));
       if (id) showToast(`已插入图表：${spec.title?.trim() || typeLabel}`);
     },
     [insert, showToast],
@@ -196,5 +203,5 @@ export function useCanvasCardCreation({
     return () => window.removeEventListener('paste', onPaste);
   }, [addImageFilesToCanvas]);
 
-  return { addTypedCard, addImageFilesToCanvas, addFlowchartCard, addChartCardFromSpec };
+  return { addTypedCard, addImageFilesToCanvas, addFlowchartCard, addChartCardFromSpec, addTableCard };
 }

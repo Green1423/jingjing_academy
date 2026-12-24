@@ -7,6 +7,11 @@ const AUTO_RETRY_DELAYS_MS = [300, 800] as const;
 export const RETRY_LABEL_SEND_PROMPT = '重新发送这条消息';
 export const RETRY_LABEL_NEXT_STEP = '继续下一步讲解';
 
+/** A retry may coexist with unrelated success notifications, e.g. copying text. */
+export function isFailureToast(message: string | null): boolean {
+  return !!message && /失败|错误|出错|无法|超时|异常|不支持|未完成|未能|不可用|可点「重试」|\b(?:error|failed|failure|timeout)\b/i.test(message);
+}
+
 export function isChatRetryLabel(label: string | null | undefined): boolean {
   return label === RETRY_LABEL_SEND_PROMPT || label === RETRY_LABEL_NEXT_STEP;
 }
@@ -17,10 +22,10 @@ export function withRetryHint(message: string): string {
 }
 
 export interface RetryContinuationPlan {
-  /** True when there is useful model-visible progress to continue from. */
   continuation: boolean;
   hasPartialText: boolean;
   hasToolProgress: boolean;
+  interruptedThinking: boolean;
   text: string;
   reasoning: string;
   timeline: MessageTimelineEntry[];
@@ -29,17 +34,12 @@ export interface RetryContinuationPlan {
 interface RetryableAssistantShape {
   id: string;
   role?: string;
+  isError?: boolean;
   text: string;
   reasoning?: string;
   timeline?: MessageTimelineEntry[];
 }
 
-/**
- * Inspect a failed assistant turn without mutating it. A retry with existing
- * prose/tool progress keeps that work and asks the model to continue; only a
- * warning with no progress (or reasoning-only content) is a clean replay.
- * The terminal failure warning is stripped from the continuation prefix.
- */
 export function planRetryContinuation(
   failed: RetryableAssistantShape | undefined,
   warning?: string,
@@ -48,6 +48,7 @@ export function planRetryContinuation(
     continuation: false,
     hasPartialText: false,
     hasToolProgress: false,
+    interruptedThinking: false,
     text: '',
     reasoning: '',
     timeline: [],
@@ -61,22 +62,22 @@ export function planRetryContinuation(
     return value.startsWith('⚠️');
   };
 
-  let timeline = [...(failed.timeline ?? [])];
-  let legacyText = failed.text ?? '';
-  if (timeline.length > 0) {
-    const last = timeline[timeline.length - 1];
-    if (last && last.kind === 'text' && isWarningEntry(last)) {
-      timeline = timeline.slice(0, -1);
-    }
-  } else {
-    const value = legacyText.trim();
-    const warningOnly =
-      !value ||
-      (warningText !== '' && (value === warningText || value === `⚠️ ${warningText}`)) ||
-      value.startsWith('⚠️');
-    legacyText = warningOnly ? '' : legacyText;
-    if (legacyText.trim()) timeline = [{ kind: 'text', text: legacyText }];
+  const timeline = [...(failed.timeline ?? [])];
+  if (!timeline.length) {
+    if (failed.reasoning) timeline.push({ kind: 'reasoning', text: failed.reasoning });
+    if (failed.text) timeline.push({ kind: 'text', text: failed.text });
   }
+  const last = timeline.at(-1);
+  if (last && (isWarningEntry(last) || (last.kind === 'system' && (failed.isError || last.text === warningText)))) {
+    timeline[timeline.length - 1] = { kind: 'failure', text: last.text.trim().replace(/^⚠️\s*/, '') };
+  }
+  let progress = timeline.length - 1;
+  while (progress >= 0) {
+    const entry = timeline[progress];
+    if (entry.kind !== 'failure' && !((entry.kind === 'reasoning' || entry.kind === 'text') && !entry.text.trim())) break;
+    progress--;
+  }
+  const interruptedThinking = timeline[progress]?.kind === 'reasoning';
 
   const text = timeline
     .filter((entry): entry is Extract<MessageTimelineEntry, { kind: 'text' }> => entry.kind === 'text')
@@ -85,13 +86,12 @@ export function planRetryContinuation(
   const reasoningTimeline = timeline
     .filter((entry): entry is Extract<MessageTimelineEntry, { kind: 'reasoning' }> => entry.kind === 'reasoning')
     .map((entry) => entry.text)
-    .join('');
+    .join('\n\n');
   const reasoning = reasoningTimeline || failed.reasoning || '';
   const hasPartialText = text.trim().length > 0;
   const hasToolProgress = timeline.some((entry) => entry.kind === 'tool');
   const continuation = hasPartialText || hasToolProgress;
-  if (!continuation) return empty;
-  return { continuation, hasPartialText, hasToolProgress, text, reasoning, timeline };
+  return { continuation, hasPartialText, hasToolProgress, interruptedThinking, text, reasoning, timeline };
 }
 
 /** Restore only the kept partial prefix/timeline on the same failed assistant row. */
@@ -109,7 +109,10 @@ export function restoreAssistantForRetryContinuation<T extends RetryableAssistan
       text: plan.text,
       isError: undefined,
       reasoning: plan.reasoning || undefined,
-      timeline: plan.timeline,
+      thinkingDurationSec: undefined,
+      timeline: plan.timeline.at(-1)?.kind === 'failure'
+        ? plan.timeline
+        : [...plan.timeline, { kind: 'failure', text: '上次回复中断。' }],
     } as T;
   });
 }

@@ -154,14 +154,22 @@ pub fn build_sample_transformer_notebook() -> CanvasDocument {
     };
 
     let slide_deck = SlideDeck {
+        theme: None,
         id: "sl-transformer".into(),
         title: "多头注意力机制拆解 · 分镜卡".into(),
         frames: vec![
             SlideFrame {
+                hidden: false,
+                animations: None,
+                transition: None,
                 id: "frame-1".into(),
                 title: "多头并行投影".into(),
                 blocks: vec![
                     SlideBlock {
+                        hidden: false,
+                        locked: false,
+                        group_id: None,
+                        style: None,
                         id: "blk-title".into(),
                         x: 80.0,
                         y: 60.0,
@@ -175,6 +183,10 @@ pub fn build_sample_transformer_notebook() -> CanvasDocument {
                         },
                     },
                     SlideBlock {
+                        hidden: false,
+                        locked: false,
+                        group_id: None,
+                        style: None,
                         id: "blk-formula".into(),
                         x: 80.0,
                         y: 210.0,
@@ -188,6 +200,10 @@ pub fn build_sample_transformer_notebook() -> CanvasDocument {
                         },
                     },
                     SlideBlock {
+                        hidden: false,
+                        locked: false,
+                        group_id: None,
+                        style: None,
                         id: "blk-table".into(),
                         x: 980.0,
                         y: 210.0,
@@ -206,6 +222,10 @@ pub fn build_sample_transformer_notebook() -> CanvasDocument {
                         },
                     },
                     SlideBlock {
+                        hidden: false,
+                        locked: false,
+                        group_id: None,
+                        style: None,
                         id: "blk-callout".into(),
                         x: 980.0,
                         y: 610.0,
@@ -221,13 +241,20 @@ pub fn build_sample_transformer_notebook() -> CanvasDocument {
                         },
                     },
                 ],
-                notes: Some("先展示核心公式，再结合表格对比单头与多头差异，最后点明 W^O 的跨头融合作用。".into()),
+                notes: None,
             },
             SlideFrame {
+                hidden: false,
+                animations: None,
+                transition: None,
                 id: "frame-2".into(),
                 title: "为什么除以 √d_k".into(),
                 blocks: vec![
                     SlideBlock {
+                        hidden: false,
+                        locked: false,
+                        group_id: None,
+                        style: None,
                         id: "blk-f2-1".into(),
                         x: 80.0,
                         y: 80.0,
@@ -375,6 +402,8 @@ pub fn build_sample_transformer_notebook() -> CanvasDocument {
                         next_suggestions: None,
                         thinking_duration_sec: None,
                         timeline: Vec::new(),
+                        turn_recovery: None,
+                        attachments: Vec::new(),
                         created_at: Utc::now(),
                     },
                     SessionMessage {
@@ -390,6 +419,8 @@ pub fn build_sample_transformer_notebook() -> CanvasDocument {
                         next_suggestions: None,
                         thinking_duration_sec: None,
                         timeline: Vec::new(),
+                        turn_recovery: None,
+                        attachments: Vec::new(),
                         created_at: Utc::now(),
                     },
                 ],
@@ -415,6 +446,8 @@ pub fn build_sample_transformer_notebook() -> CanvasDocument {
                     next_suggestions: None,
                     thinking_duration_sec: None,
                     timeline: Vec::new(),
+                    turn_recovery: None,
+                    attachments: Vec::new(),
                     created_at: Utc::now(),
                 }],
                 stage_data: None,

@@ -1,4 +1,5 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
+import type { SnapKind } from '@/utils/mathboard/snap';
 import type { MathBoardSpec } from '@/types/mathboard';
 import {
   mountMathBoard,
@@ -35,9 +36,9 @@ export interface MathBoardCanvasProps {
   /** Step-highlighted object. */
   focusObjectId?: string | null;
   tool?: MathBoardTool;
-  /** Auto-snap newly placed points/vertices and dragged free points to the grid. */
   snapEnabled?: boolean;
-  onSurfaceClick?: (x: number, y: number) => void;
+  snapKinds?: readonly SnapKind[];
+  onSurfaceClick?: (x: number, y: number, hits?: string[]) => void;
   onWarnings?: (warnings: MathBoardWarning[]) => void;
   onReady?: (handle: MathBoardHandle) => void;
   className?: string;
@@ -52,7 +53,7 @@ export const MathBoardCanvas = forwardRef<MathBoardCanvasHandle, MathBoardCanvas
   function MathBoardCanvas(props, ref) {
     const {
       spec, previewSpec = null, onChange, readOnly = false, interactive = true,
-      selectedId = null, onSelect, focusObjectId = null, tool = 'select', snapEnabled = true,
+      selectedId = null, onSelect, focusObjectId = null, tool = 'select', snapEnabled = true, snapKinds,
       onSurfaceClick, onWarnings, onReady, className = '',
     } = props;
     const hostRef = useRef<HTMLDivElement>(null);
@@ -60,7 +61,7 @@ export const MathBoardCanvas = forwardRef<MathBoardCanvasHandle, MathBoardCanvas
     const previewingRef = useRef(false);
     const cbRef = useRef({ onChange, onSelect, onSurfaceClick, onWarnings, onReady });
     cbRef.current = { onChange, onSelect, onSurfaceClick, onWarnings, onReady };
-    const initialRef = useRef({ spec, readOnly, interactive, selectedId, focusObjectId, tool, snapEnabled });
+    const initialRef = useRef({ spec, readOnly, interactive, selectedId, focusObjectId, tool, snapEnabled, snapKinds });
     const effectiveInteractive = interactive !== false && !readOnly;
 
     useImperativeHandle(ref, () => ({
@@ -86,7 +87,7 @@ export const MathBoardCanvas = forwardRef<MathBoardCanvasHandle, MathBoardCanvas
         selectedId: init.selectedId,
         focusObjectId: init.focusObjectId,
         tool: init.tool,
-        snapEnabled: init.snapEnabled,
+        snapEnabled: init.snapEnabled, snapKinds: init.snapKinds,
         onChange: (next) => {
           // setSpec may normalize a fitted viewport. During a drag that echo
           // still belongs to the transient render spec and must not persist.
@@ -94,7 +95,7 @@ export const MathBoardCanvas = forwardRef<MathBoardCanvasHandle, MathBoardCanvas
           cbRef.current.onChange?.(next);
         },
         onSelect: (id) => cbRef.current.onSelect?.(id),
-        onSurfaceClick: (x, y) => cbRef.current.onSurfaceClick?.(x, y),
+        onSurfaceClick: (x, y, hits) => cbRef.current.onSurfaceClick?.(x, y, hits),
         onWarnings: (warnings) => cbRef.current.onWarnings?.(warnings),
         onReady: (handle) => cbRef.current.onReady?.(handle),
       });
@@ -130,11 +131,11 @@ export const MathBoardCanvas = forwardRef<MathBoardCanvasHandle, MathBoardCanvas
     }, [tool]);
 
     useEffect(() => {
-      engineRef.current?.setSnapEnabled(snapEnabled);
-    }, [snapEnabled]);
+      engineRef.current?.setSnapEnabled(snapEnabled, snapKinds);
+    }, [snapEnabled,snapKinds]);
 
     useEffect(() => {
-      const handle = engineRef.current as MathBoardHandle & { setSurfaceClick?: (fn: ((x: number, y: number) => void) | undefined) => void };
+      const handle = engineRef.current as MathBoardHandle & { setSurfaceClick?: (fn: ((x: number, y: number, hits?: string[]) => void) | undefined) => void };
       handle?.setSurfaceClick?.(onSurfaceClick);
     }, [onSurfaceClick]);
 

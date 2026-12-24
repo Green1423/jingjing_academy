@@ -10,6 +10,7 @@ test('3D companion uses drawable 3D objects and never treats a hidden slider as 
       { id: 'O', kind: 'point3d' },
       { id: 'sph', kind: 'sphere3d' },
       { id: 'sl', kind: 'slider3d' },
+      { id: 'pending', kind: 'unresolved' },
     ] },
   };
   assert.equal(resolveMathBoardCompanionTarget(spec, true, null), 'sph');

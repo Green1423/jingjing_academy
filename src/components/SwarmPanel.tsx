@@ -1,3 +1,4 @@
+import { MathText } from '@/components/DeferredInlineMath';
 import { usePanelContent } from '@/utils/motion';
 import React, { useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
@@ -96,7 +97,7 @@ export const SwarmPanel: React.FC<{ compact?: boolean }> = ({ compact = false })
                 </div>
               </button>
               <div className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)] line-clamp-2">
-                {w.status === 'running' ? w.task : w.preview || w.task}
+                <MathText text={w.status === 'running' ? w.task : w.preview || w.task} />
               </div>
               {expanded && w.output && (
                 <div className="pt-1.5 border-t border-[var(--md-sys-color-outline-variant)]/50 max-h-40 overflow-y-auto text-jj-11-5">

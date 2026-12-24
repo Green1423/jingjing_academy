@@ -298,9 +298,13 @@ pub(super) async fn create_session(
             },
         };
         let welcome_slide = SlideDeck {
+            theme: None,
             id: format!("sl-{session_id}"),
             title: format!("{title} · 演示文稿"),
             frames: vec![SlideFrame {
+                hidden: false,
+                animations: None,
+                transition: None,
                 id: "frame-1".into(),
                 title: title.clone(),
                 blocks: vec![],

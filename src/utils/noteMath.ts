@@ -88,7 +88,16 @@ export function parseNoteMathAt(source: string, start: number): NoteMathSpan | n
   if (closeAt < 0) return null;
   const content = source.slice(contentStart, closeAt);
   if (!content.trim()) return null;
-  if (opener === '$' && !inlineDollarContentLooksLikeMath(content)) return null;
+  if (opener === '$') {
+    // A closed arithmetic expression can contain only digits, minus and
+    // division, all of which the spoken-price heuristic treats cautiously.
+    if (!inlineDollarContentLooksLikeMath(content)) {
+      const value = content.trim();
+      if (!/^[\d(+-][\dA-Za-z.()+\s/×÷−-]*[\d)]$/.test(value) || /[A-Za-z]{2}/.test(value)) return null;
+    }
+    // In "$10 到 $20，$x$" the last price must not eat the next formula's opener.
+    if (/^\d[\d.,]*[.,\s]$/.test(content) && /[\w\\{]/.test(source[closeAt + 1] ?? '')) return null;
+  }
   return {
     opener,
     closer,

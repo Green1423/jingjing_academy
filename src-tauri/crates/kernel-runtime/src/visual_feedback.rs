@@ -58,7 +58,7 @@ impl AcademyRuntime {
                         }
                     }
                 }
-                "slide_upsert_block" => {
+                "slide_upsert_block" | "slide_update_frame" | "slide_remove_block" => {
                     let v: serde_json::Value =
                         serde_json::from_str(tc_args).unwrap_or(serde_json::Value::Null);
                     let idx = v
@@ -79,6 +79,13 @@ impl AcademyRuntime {
                         .unwrap_or_else(|| turn_doc.slide_deck.frames.len().saturating_sub(1));
                     if idx < turn_doc.slide_deck.frames.len() && seen_frames.insert(idx) {
                         target_frame_indices.push(idx);
+                    }
+                    if let Some(id) = v.get("swapWithFrameId").and_then(|id| id.as_str()) {
+                        if let Some(other) = turn_doc.slide_deck.frames.iter().position(|f| f.id == id) {
+                            if seen_frames.insert(other) {
+                                target_frame_indices.push(other);
+                            }
+                        }
                     }
                 }
                 "mindmap_upsert_node" => {
@@ -137,7 +144,7 @@ impl AcademyRuntime {
                     "【系统视觉自检 · Slide P{}「{}」(`{}`)】\n{}\n\n请仔细查看附带的实际渲染图：\n\
                      1. 检查是否存在标题/正文/表格文字被裁切、字折叠看不全、滚动条截断、元素重叠或超出边界；\n\
                      2. 若发现任何问题（尤其是带红色溢出框/琥珀色重叠框的元素），请立即调用 `slide_upsert_block` 调大该块 `height`/`width`、下调 `fontScale`、调整 `y` 坐标或精简文案进行修正；\n\
-                     3. 若渲染图清晰完整无裁切，无需重复修改，继续完成整套 Slide 的备课与每页讲稿（notes）；等用户明确点击「开始讲解」后再逐页讲解。",
+                     3. 若渲染图清晰完整无裁切，无需重复修改，检查讲稿和 Step 已按页备齐后结束回合。新课件已同步建立全部 Step，勿逐页重复提交。",
                     idx + 1,
                     frame.title,
                     frame.id,
@@ -330,6 +337,8 @@ fn mathboard_edited(executed_calls: &[(String, String)]) -> bool {
                 | "mathboard_remove"
                 | "mathboard3d_upsert"
                 | "mathboard3d_remove"
+                | "mathboard_complex_upsert"
+                | "mathboard_complex_remove"
         ) {
             return false;
         }
@@ -368,7 +377,7 @@ fn mathboard_feedback_prompt(title: &str, diagnostics: &str, has_image: bool) ->
          2. 形状、位置、交点、平行、垂直等几何关系是否符合数学关系，坐标、函数表达式与对象自身范围是否把对象画在当前视野正确区域；若被裁切，2D 的 viewport/xMin/xMax 与 3D 的 view/camera 都由前端和用户只读控制，不要修改；请调整对象自己的定义域、表达式或几何位置，确需缩放时提示用户操作缩放。\n\
          3. 标签是否可读、不重叠、不被裁切，对象颜色/虚实是否可区分，缩放与视野是否合适；\n\
          4. 若画板包含 3D 场景，还要检查坐标轴、标签、可见对象与遮挡关系是否正确；\n\
-         5. 一旦发现任何偏差，2D 请立即调用 `mathboard_read` / `mathboard_upsert` / `mathboard_remove`，3D 请用 `mathboard3d_read` / `mathboard3d_upsert` / `mathboard3d_remove`；先查看当前对象与 id，再修正并继续原定教学流程。如果图像与目标一致，不要重复乱改，也不要为了返图而重画。\n\
+         5. 一旦发现任何偏差，2D 请立即调用 `mathboard_read` / `mathboard_upsert` / `mathboard_remove`，复平面请用 mathboard_complex_read / mathboard_complex_upsert / mathboard_complex_remove，3D 请用 `mathboard3d_read` / `mathboard3d_upsert` / `mathboard3d_remove`；先查看当前对象与 id，再修正并继续原定教学流程。如果图像与目标一致，不要重复乱改，也不要为了返图而重画。\n\
          注意：`stage_point_and_say` 的 `bubble` 要像老师在讲解数学关系与直觉，不要描述工具调用或返图流程（如“我已调用工具/已生成/请看渲染图”）。"
     )
 }
@@ -407,6 +416,8 @@ mod tests {
         assert!(mathboard_edited(&calls("mathboard_remove")));
         assert!(mathboard_edited(&calls("mathboard3d_upsert")));
         assert!(mathboard_edited(&calls("mathboard3d_remove")));
+        assert!(mathboard_edited(&calls("mathboard_complex_upsert")));
+        assert!(mathboard_edited(&calls("mathboard_complex_remove")));
         assert!(!mathboard_edited(&[(
             "mathboard3d_upsert".into(),
             r#"{"fileId":"sf-mathbg-1","objects":[]}"#.into(),

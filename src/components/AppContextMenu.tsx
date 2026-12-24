@@ -36,7 +36,13 @@ export const AppContextMenu: FC = () => {
   useLayoutEffect(() => {
     if (!menu) return;
     const el = menuRef.current;
-    if (el) setCoords(placeContextMenu(el, menu.rawX, menu.rawY));
+    if (!el) return;
+    const position = () => setCoords(placeContextMenu(el, menu.rawX, menu.rawY));
+    position();
+    if (menu.target.kind !== 'slide-block' && menu.target.kind !== 'slide-frame') return;
+    const observer = new ResizeObserver(position);
+    observer.observe(el);
+    return () => observer.disconnect();
   }, [menu, menuRef]);
 
   return (

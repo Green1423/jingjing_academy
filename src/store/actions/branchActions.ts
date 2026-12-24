@@ -79,7 +79,7 @@ export const createBranchActions = ({ set, get }: StoreActionContext): Pick<
             selectiveSkills: branchSkills,
           });
         }
-        await get().sendPrompt(prompt, false, null, undefined, undefined, false, sessionId);
+        await get().sendPrompt(prompt, false, null, undefined, undefined, target.activeStage === 'slide', sessionId);
         if (get().doc.id !== notebookId) return;
         const finished = (get().doc.sessions ?? []).find((session) => session.id === sessionId);
         const reply = [...(finished?.messages ?? [])]

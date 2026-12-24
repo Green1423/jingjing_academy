@@ -1,10 +1,13 @@
 /** Step 模式与回合控制动作：进入/退出/跳转、自动推进与停止生成。（自 useAcademyStore.ts 原样拆分，动作体保持原逻辑） */
 import * as api from '@/api/kernel';
+import { stopTrackedTurns } from '../turnRecovery';
 import { conciergeTurnKey, sessionTurnKey, syncWorkingStageIntoSession } from '../documentHelpers';
+import { reorderSlides, slideStepIds } from '@/utils/slideSteps';
 import { normalizeMathBoard } from '@/utils/mathboard/spec';
 import { narrationBeatsFromFocus } from '@/utils/narration';
 import { patchSessionViewState } from '../sessionViewState';
-import { getActiveStage, isGraphStepStage, isStepCompletedNow } from '@/utils/stepFlow';
+import { buildSlidePrepPrompt, slideReadiness } from '@/utils/slideReadiness';
+import { getActiveStage, isGraphStepStage, isStepCompletedNow, supportsStepMode } from '@/utils/stepFlow';
 import { isStepBranchSession, sessionBranchParentId } from '@/utils/sessionBranches';
 import { autoCompleteBlock, automaticStepBlockMessage } from '@/utils/stepGenerationGate';
 import { MAINLINE_THREE_TIER_LOCK_MESSAGE, mainlineHasThreeTierBranches } from '@/utils/mainlineBranchPolicy';
@@ -181,17 +184,38 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
       get().showToast(MAINLINE_THREE_TIER_LOCK_MESSAGE);
       return;
     }
+    const state = get();
+    const stage = getActiveStage(doc, state.activeSessionId);
+    if (!supportsStepMode(stage)) return;
+    const slide = stage === 'slide';
+    if (slide) {
+      if (state.isRunning || state.isThinking) {
+        state.showToast('请等待幻灯片和讲解步骤全部生成');
+        return;
+      }
+      const readiness = slideReadiness(doc);
+      if (!readiness.ready) {
+        if (isStepBranchSession(doc.sessions?.find(s => s.id === state.activeSessionId))) {
+          state.showToast('请返回原课堂准备完整的幻灯片讲解');
+          return;
+        }
+        state.showToast('正在准备整套幻灯片和讲解步骤');
+        void state.sendPrompt(buildSlidePrepPrompt(doc, readiness), true, null, undefined, undefined, true);
+        return;
+      }
+    }
     get().stopSpeaking();
-    const lastSnap = doc.steps.length > 0 ? doc.steps[doc.steps.length - 1] : null;
-    const focusPose = lastSnap?.focus.pose ?? 'explaining';
-    const focusTargetCardId = lastSnap?.focus.targetCardId ?? doc.cards[0]?.id ?? null;
-    const focusBubble = lastSnap
-      ? lastSnap.focus.bubble ?? '点击「下一步」继续实时单步推演。'
+    const initialSnap = slide ? doc.steps[0] : doc.steps.at(-1);
+    const activeStepIndex = initialSnap?.stepIndex ?? 0;
+    const focusPose = initialSnap?.focus.pose ?? 'explaining';
+    const focusTargetCardId = initialSnap?.focus.targetCardId ?? doc.cards[0]?.id ?? null;
+    const focusBubble = initialSnap
+      ? initialSnap.focus.bubble ?? '点击「下一步」继续实时单步推演。'
       : '准备好了！点「下一步」我会一步步在画布上带你推导，不会一次性刷屏。';
-    const lessonCompleted = Boolean(lastSnap?.isFinal);
-    const lessonNextSuggestions = lastSnap?.nextSuggestions ?? [];
-    const focusBeats = lastSnap
-      ? narrationBeatsFromFocus(lastSnap.focus, {
+    const lessonCompleted = Boolean(initialSnap?.isFinal);
+    const lessonNextSuggestions = initialSnap?.nextSuggestions ?? [];
+    const focusBeats = initialSnap
+      ? narrationBeatsFromFocus(initialSnap.focus, {
           targetCardId: focusTargetCardId,
           pose: focusPose,
           bubble: focusBubble,
@@ -200,12 +224,13 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
     set((s) => ({
       stepMode: true,
       sidebarOpen: false, // 聚光灯入场自动折叠左侧栏
-      activeTab: getActiveStage(s.doc, s.activeSessionId) === 'math' ? 'math' : 'canvas',
+      activeTab: slide ? 'slide' : stage === 'math' ? 'math' : 'canvas',
+      ...(slide ? { mobileSessionPane: 'stage' as const, chatDrawerOpen: false } : {}),
       focusPose,
       focusTargetCardId,
       focusBubble,
       focusBeats,
-      activeStepIndex: doc.steps.length,
+      activeStepIndex,
       lessonCompleted,
       lessonNextSuggestions,
       autoCompleteSteps: false,
@@ -220,7 +245,7 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
         ? {
             doc: patchSessionViewState(s.doc, s.activeSessionId, {
               stepMode: true,
-              activeStepIndex: doc.steps.length,
+              activeStepIndex,
               focusPose,
               focusTargetCardId,
               focusBubble,
@@ -257,7 +282,8 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
       // nodes/cards (and the full graph they form) stay swallowed forever.
       let doc = s.doc;
       const lockedMainline = mainlineHasThreeTierBranches(s.doc, s.activeSessionId);
-      if (!lockedMainline && latestStep && s.activeStepIndex < latestStep.stepIndex) {
+      if (!lockedMainline && getActiveStage(s.doc, s.activeSessionId) !== 'slide' &&
+          latestStep && s.activeStepIndex < latestStep.stepIndex) {
         const restoredBoard = latestStep.mathBoard
           ? normalizeMathBoard(latestStep.mathBoard, s.doc.title)
           : undefined;
@@ -345,16 +371,18 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
       lessonCompleted: Boolean(snap.isFinal),
       lessonNextSuggestions: snap.nextSuggestions ?? [],
       doc: (() => {
+        // Slide snapshots only reference their page. Sibling graphs stay live.
+        const slide = getActiveStage(s.doc, s.activeSessionId) === 'slide';
         // Time travel: restore the math board stored in the snapshot (when present).
         const restoredBoard = snap.mathBoard ? normalizeMathBoard(snap.mathBoard, s.doc.title) : undefined;
-        const base = {
+        const base = slide ? s.doc : {
           ...s.doc,
           cards: snap.cards,
           edges: snap.edges,
           ...(snap.mindmap ? { mindmap: snap.mindmap } : {}),
           ...(restoredBoard ? { mathBoard: restoredBoard } : {}),
         };
-        const synced = s.activeSessionId ? syncWorkingStageIntoSession(base, s.activeSessionId) : base;
+        const synced = !slide && s.activeSessionId ? syncWorkingStageIntoSession(base, s.activeSessionId) : base;
         return s.activeSessionId
           ? patchSessionViewState(synced, s.activeSessionId, {
               activeStepIndex: stepIndex,
@@ -386,6 +414,15 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
     if (!before.some((step) => step.stepIndex === stepIndex)) {
       state.showToast('没有找到要移动的 Step');
       return false;
+    }
+    if (getActiveStage(state.doc, state.activeSessionId) === 'slide') {
+      const frames = state.doc.slideDeck.frames;
+      const ids = slideStepIds(frames, before);
+      const from = frames.findIndex(f => f.id === ids[stepIndex - 1]);
+      const to = frames.findIndex(f => f.id === ids[newIndex - 1]);
+      if (from >= 0 && to >= 0 && from !== to) {
+        return state.mutateDocument(doc => reorderSlides(doc, from, to));
+      }
     }
     const after = moveStepSnapshot(before, stepIndex, newIndex);
     const patch = reconcileStepEditView(before, after, {
@@ -483,7 +520,12 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
           ? conciergeTurnKey(state.doc.id, state.doc.activeConciergeSessionId)
           : null);
     const targetMessage = targetKey ? state.streamingMsgByTurn[targetKey] : null;
-    await api.cancelAgentTurn(targetKey);
+    stopTrackedTurns(targetKey);
+    try {
+      await api.cancelAgentTurn(targetKey);
+    } catch (error) {
+      get().showToast(`停止请求失败，请核对会话进度：${String(error)}`);
+    }
     set((s) => {
       if (targetKey && s.streamingMsgByTurn[targetKey] !== targetMessage) return s;
       const nextRunning = { ...s.runningTurns };

@@ -1,3 +1,4 @@
+import { MathText } from '@/components/DeferredInlineMath';
 import { useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { BookMarked, Check, FileText, FileUp, Loader2, MessageSquarePlus, Plus, X } from 'lucide-react';
@@ -176,7 +177,7 @@ export function NewNotebookView() {
                 {sources.map((source, index) => (
                   <div key={index} className="flex items-center gap-2 rounded-xl bg-[var(--md-sys-color-surface-container-high)] px-2 text-xs">
                     <FileText className="size-4 shrink-0" />
-                    <span className="flex-1 truncate" title={source.content}>{source.title}</span>
+                    <span className="flex-1 truncate" title={source.content}><MathText text={source.title} /></span>
                     <button type="button" disabled={submitting} className={quietButton}
                       aria-label={`移除 ${source.title}`} onClick={() => setSources(items => items.filter(item => item !== source))}>
                       <X className="size-4" />

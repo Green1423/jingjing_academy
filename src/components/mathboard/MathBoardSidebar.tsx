@@ -1,5 +1,8 @@
 import React from 'react';
+import { analysisTools } from './MathBoardConstructions';
 import {
+  FunctionSquare, ChartSpline, ArrowRightToLine, Axis3D, BetweenHorizontalStart, ChartNoAxesCombined, CircleDashed, Crosshair,
+  Diameter, FlipHorizontal2, GitMerge, MoveDiagonal, Proportions, Ruler, SquareDashed, Tangent,
   Circle as CircleIcon,
   CircleDot,
   DraftingCompass,
@@ -21,6 +24,8 @@ import {
   MathBoardSidebarRail,
   type MathBoardSidebarTab,
 } from './MathBoardWorkspaceShell';
+
+import { MathBoardToolGroup, type BoardToolButton } from './MathBoardToolGroup';
 
 type IconComponent = React.ComponentType<{ className?: string }>;
 
@@ -48,23 +53,23 @@ export const MATHBOARD_COLOR_OPTIONS = MATHBOARD_COLORS.map((value) => ({
   dotClass: COLOR_DOT_CLASS[value],
 }));
 
-/** GeoGebra-like grouped tool definitions (quick-open entries for the construct dialog). */
-export const QUICK_CONSTRUCT_TOOLS: { id: string; label: string }[] = [
-  { id: 'midpoint', label: '中点' },
-  { id: 'intersection', label: '交点' },
-  { id: 'perpendicularFoot', label: '垂足' },
-  { id: 'circumcenter', label: '外心' },
-  { id: 'perpendicular', label: '垂线' },
-  { id: 'parallel', label: '平行线' },
-  { id: 'perpendicularBisector', label: '中垂线' },
-  { id: 'angleBisector', label: '角平分线' },
+/** GeoGebra-like grouped tool definitions (click-to-pick tools). */
+export const QUICK_CONSTRUCT_TOOLS: { id: string; label: string; icon: IconComponent }[] = [
+  { id: 'midpoint', icon: Diameter, label: '中点' },
+  { id: 'intersection', icon: GitMerge, label: '交点' },
+  { id: 'perpendicularFoot', icon: BetweenHorizontalStart, label: '垂足' },
+  { id: 'circumcenter', icon: Crosshair, label: '外心' },
+  { id: 'perpendicular', icon: Axis3D, label: '垂线' },
+  { id: 'parallel', icon: MoveDiagonal, label: '平行线' },
+  { id: 'perpendicularBisector', icon: FlipHorizontal2, label: '中垂线' },
+  { id: 'angleBisector', icon: Tangent, label: '角平分线' },
 ];
 
-export const QUICK_MEASURE_TOOLS: { id: string; label: string }[] = [
-  { id: 'distance', label: '距离' },
-  { id: 'slope', label: '斜率' },
-  { id: 'area', label: '面积' },
-  { id: 'angle', label: '角度' },
+export const QUICK_MEASURE_TOOLS: { id: string; label: string; icon: IconComponent }[] = [
+  { id: 'distance', icon: Ruler, label: '距离' },
+  { id: 'slope', icon: ChartNoAxesCombined, label: '斜率' },
+  { id: 'area', icon: SquareDashed, label: '面积' },
+  { id: 'angle', icon: Proportions, label: '角度' },
 ];
 
 export type SidebarTab = MathBoardSidebarTab;
@@ -82,20 +87,25 @@ export const SidebarRail: React.FC<{
 /** 工具 tab content: vertically scrolling, grouped tool palette inside the sidebar. */
 export const ToolsPanel: React.FC<{
   tool: MathBoardTool;
+  activePick?: string;
   canClear: boolean;
+  complex?: boolean;
+  onComplexOperation?: (operation: string) => void;
   onPickTool: (tool: MathBoardTool) => void;
   onOpenConstruct: (defId?: string) => void;
   onAddFunction: () => void;
   onAddSlider: () => void;
   onClear: () => void;
   onClose?: () => void;
-}> = ({ tool, canClear, onPickTool, onOpenConstruct, onAddFunction, onAddSlider, onClear, onClose }) => {
-  const btnClass = (active: boolean) =>
-    `jj-board-tool inline-flex items-center gap-1.5 w-full px-2.5 rounded-xl text-jj-11-5 font-medium text-left whitespace-nowrap transition-colors border ${
-      active
-        ? 'bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] border-[var(--md-sys-color-primary)] shadow-sm'
-        : 'bg-[var(--md-sys-color-surface-container)] text-[var(--md-sys-color-on-surface)] border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]'
-    }`;
+}> = ({ tool, activePick, complex, onComplexOperation, canClear, onPickTool, onOpenConstruct, onAddFunction, onAddSlider, onClear, onClose }) => {
+  const geometry = (...ids: MathBoardTool[]): BoardToolButton[] => TOOLS.filter(t => ids.includes(t.id)).map(t => ({
+    label: t.id === 'point' && complex ? '复数点' : t.label,
+    tool: t.id, icon: t.icon, active: t.id === tool,
+    run: () => onPickTool(tool === t.id ? 'select' : t.id),
+  }));
+  const construct = (choices: typeof QUICK_CONSTRUCT_TOOLS) => choices.map(t => ({
+    label: t.label, icon: t.icon, construct: t.id, active: activePick === t.id, run: () => onOpenConstruct(t.id),
+  }));
   return (
     <div className="flex flex-col flex-1 min-h-0 h-full" data-testid="mb-tools-panel">
       <div className="px-3 py-2.5 border-b border-[var(--md-sys-color-outline-variant)]/70 flex items-center gap-2 shrink-0">
@@ -117,132 +127,36 @@ export const ToolsPanel: React.FC<{
         )}
       </div>
       <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-4" data-testid="mb-tool-groups">
-        <section data-mb-side-group="basic">
-          <div className="flex items-center gap-1.5 mb-1.5 px-0.5">
-            <h4 className="text-jj-11 font-semibold text-[var(--md-sys-color-on-surface)]">基本对象</h4>
-            <span className="text-jj-10 text-[var(--md-sys-color-on-surface-variant)]">点 / 线 / 圆 / 多边形</span>
-          </div>
-          <div className="grid grid-cols-2 gap-1.5" data-testid="mb-group-basic">
-            {TOOLS.map((t) => {
-              const Icon = t.icon;
-              const active = tool === t.id;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  data-mb-tool={t.id}
-                  aria-pressed={active}
-                  title={`${t.label}工具`}
-                  onClick={() => onPickTool(active && t.id !== 'select' ? 'select' : t.id)}
-                  className={btnClass(active)}
-                >
-                  <Icon className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">{t.label}</span>
-                </button>
-              );
-            })}
-          </div>
-        </section>
-
-        <section data-mb-side-group="construct">
-          <div className="flex items-center gap-1.5 mb-1.5 px-0.5">
-            <h4 className="text-jj-11 font-semibold text-[var(--md-sys-color-on-surface)]">构造</h4>
-            <span className="text-jj-10 text-[var(--md-sys-color-on-surface-variant)]">尺规作图</span>
-          </div>
-          <div className="grid grid-cols-2 gap-1.5" data-testid="mb-group-construct">
-            {QUICK_CONSTRUCT_TOOLS.map((c) => (
-              <button
-                key={c.id}
-                type="button"
-                data-mb-construct={c.id}
-                title={`${c.label}：打开构造对话框并预选此类型`}
-                onClick={() => onOpenConstruct(c.id)}
-                className={btnClass(false)}
-              >
-                <span className="truncate">{c.label}</span>
-              </button>
-            ))}
-            <button
-              type="button"
-              data-testid="mb-open-construct"
-              onClick={() => onOpenConstruct('midpoint')}
-              title="打开完整构造对话框（点 / 线 / 度量）"
-              className={`${btnClass(false)} col-span-2 justify-center border-dashed text-[var(--md-sys-color-tertiary)]`}
-            >
-              <DraftingCompass className="w-3.5 h-3.5 shrink-0" />
-              <span>全部构造…</span>
-            </button>
-          </div>
-        </section>
-
-        <section data-mb-side-group="functions">
-          <div className="flex items-center gap-1.5 mb-1.5 px-0.5">
-            <h4 className="text-jj-11 font-semibold text-[var(--md-sys-color-on-surface)]">函数与曲线</h4>
-            <span className="text-jj-10 text-[var(--md-sys-color-on-surface-variant)]">数值函数</span>
-          </div>
-          <div className="grid grid-cols-2 gap-1.5" data-testid="mb-group-functions">
-            <button
-              type="button"
-              data-testid="mb-add-function"
-              onClick={onAddFunction}
-              title="添加函数图像（默认 y = x^2，可编辑表达式与定义域）"
-              className={btnClass(false)}
-            >
-              <Sigma className="w-3.5 h-3.5 shrink-0 text-[var(--md-sys-color-primary)]" />
-              <span>函数</span>
-            </button>
-            <button
-              type="button"
-              data-testid="mb-add-slider"
-              onClick={onAddSlider}
-              title="添加滑动条（默认 a，0–5，步长 0.1，当前值 1）"
-              className={btnClass(false)}
-            >
-              <SlidersHorizontal className="w-3.5 h-3.5 shrink-0 text-[var(--md-sys-color-primary)]" />
-              <span>滑动条</span>
-            </button>
-          </div>
-        </section>
-
-        <section data-mb-side-group="measure">
-          <div className="flex items-center gap-1.5 mb-1.5 px-0.5">
-            <h4 className="text-jj-11 font-semibold text-[var(--md-sys-color-on-surface)]">度量</h4>
-            <span className="text-jj-10 text-[var(--md-sys-color-on-surface-variant)]">随图形实时计算</span>
-          </div>
-          <div className="grid grid-cols-2 gap-1.5" data-testid="mb-group-measure">
-            {QUICK_MEASURE_TOOLS.map((c) => (
-              <button
-                key={c.id}
-                type="button"
-                data-mb-construct={c.id}
-                title={`${c.label}：打开度量构造对话框并预选此类型`}
-                onClick={() => onOpenConstruct(c.id)}
-                className={btnClass(false)}
-              >
-                <span className="truncate">{c.label}</span>
-              </button>
-            ))}
-          </div>
-        </section>
-
-        <section className="rounded-2xl bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)]/70 p-2.5 space-y-1.5">
-          <div className="text-jj-10 font-semibold text-[var(--md-sys-color-on-surface-variant)]">画板</div>
-          <div className="grid grid-cols-1 gap-1.5">
-            <button
-              type="button"
-              data-testid="mb-tools-clear"
-              disabled={!canClear}
-              onClick={onClear}
-              className={`${btnClass(false)} disabled:opacity-40 disabled:cursor-not-allowed`}
-            >
-              <Trash2 className="w-3.5 h-3.5 shrink-0" />
-              <span>清空对象</span>
-            </button>
-          </div>
-          <p className="text-jj-10 leading-relaxed text-[var(--md-sys-color-on-surface-variant)]">
-            选择工具后在画板上操作：基本对象依次点击（点击空白会自动创建点）；函数添加到代数区，滑动条默认放到图上、可收回，也可在滑动条栏输入当前值；构造与度量在弹窗里选择引用对象。按 Esc 取消当前工具。
-          </p>
-        </section>
+        <MathBoardToolGroup id="basic" title="基本工具" tools={[
+          ...geometry('select', 'point'),
+          { label: '滑动条', icon: SlidersHorizontal, testId: 'mb-add-slider', run: onAddSlider },
+          { label: '函数', icon: Sigma, testId: 'mb-add-function', run: onAddFunction },
+        ]} />
+        {complex && onComplexOperation && (
+          <MathBoardToolGroup id="complex" title="复数运算" tools={[
+            { label: '共轭', icon: FlipHorizontal2, run: () => onComplexOperation('conj') },
+            { label: '模', icon: Ruler, run: () => onComplexOperation('abs') },
+            { label: '辐角', icon: CircleDashed, run: () => onComplexOperation('arg') },
+            { label: '乘以 i', icon: Axis3D, run: () => onComplexOperation('rotate') },
+          ]} />
+        )}
+        <MathBoardToolGroup id="points" title="点" tools={construct(QUICK_CONSTRUCT_TOOLS.slice(0, 4))} />
+        <MathBoardToolGroup id="lines" title="直线与向量" tools={geometry('segment','line','ray','vector')} />
+        <MathBoardToolGroup id="construct" title="作图" tools={construct(QUICK_CONSTRUCT_TOOLS.slice(4))} />
+        {!complex && <MathBoardToolGroup id="analysis" title="函数与微积分" tools={analysisTools.map(t => ({
+          label: t.label, icon: t.id === 'Tangent' ? Tangent : t.id === 'Limit' ? ArrowRightToLine
+            : t.id === 'Derivative' ? FunctionSquare : t.id === 'Root' ? Crosshair : ChartSpline,
+          testId: 'mb-analysis-' + t.id, active: activePick === t.id,
+          hint: t.label + ' · 依次点选' + t.steps.join('、'), run: () => onOpenConstruct(t.id),
+        }))} />}
+        <MathBoardToolGroup id="shapes" title="圆与多边形" tools={geometry('circle','polygon')} />
+        <MathBoardToolGroup id="measure" title="度量" tools={construct(QUICK_MEASURE_TOOLS)} />
+        <MathBoardToolGroup id="edit" title="编辑" tools={[
+          { label: '清空对象', icon: Trash2, testId: 'mb-tools-clear', run: onClear, disabled: !canClear },
+        ]} />
+        <p className="text-jj-10 leading-relaxed text-[var(--md-sys-color-on-surface-variant)]">
+          根据画板上方提示依次点选对象，也可在代数区点选。按 Esc 或点取消退出当前工具。
+        </p>
       </div>
     </div>
   );

@@ -3,8 +3,76 @@
 use super::*;
 use crate::sessions::{migrate_legacy_step_histories, repair_duplicate_mindmap_ids};
 use kernel_prompt::CommittedSectionsState;
-use kernel_vault::{CanvasDocument, NotebookMeta, VaultError};
+use kernel_vault::{CanvasDocument, NotebookMeta, SessionMessage, VaultError};
 use std::sync::atomic::Ordering;
+
+fn reconcile_reply(
+    latest: &mut Vec<SessionMessage>,
+    incoming: &[SessionMessage],
+) -> Result<bool, String> {
+    let Some(index) = incoming.iter().rposition(|row| row.role != "tool") else { return Ok(false) };
+    let row = &incoming[index];
+    let Some(marker) = &row.turn_recovery else { return Ok(false) };
+    if row.role != "assistant" || index == 0 || marker["assistantId"] != row.id
+        || incoming[index - 1].role != "user" || marker["userMessageId"] != incoming[index - 1].id
+    {
+        return Ok(false);
+    }
+    if let Some(existing) = latest.iter_mut().rev().find(|item| item.id == row.id) {
+        if existing.turn_recovery.is_some() && (row.is_error == Some(true) || existing.is_error == Some(true)) {
+            *existing = row.clone();
+            return Ok(true);
+        }
+        return Ok(false);
+    }
+    if latest.len() != index - 1 || !latest.iter().zip(incoming).all(|(prev, next)| prev.id == next.id) {
+        return Err("会话已变更，请重新打开后重试".into());
+    }
+    latest.extend_from_slice(&incoming[index - 1..]);
+    Ok(true)
+}
+
+fn reconcile_turns(incoming: &mut CanvasDocument, live: &CanvasDocument, stale: bool)
+    -> Result<Option<CanvasDocument>, String>
+{
+    let mut latest = None;
+    let mut changed = false;
+    let sessions = incoming.sessions.iter_mut().map(|item| (false, &item.id, &mut item.messages))
+        .chain(incoming.concierge_sessions.iter_mut().map(|item| (true, &item.id, &mut item.messages)));
+    for (concierge, id, messages) in sessions {
+        let Some(row) = messages.iter_mut().rev().find(|row| row.role != "tool") else { continue };
+        if row.turn_recovery.is_none() { continue; }
+        if stale {
+            let doc = latest.get_or_insert_with(|| live.clone());
+            let current = if concierge {
+                doc.concierge_sessions.iter_mut().find(|item| item.id == *id).map(|item| &mut item.messages)
+            } else {
+                doc.sessions.iter_mut().find(|item| item.id == *id).map(|item| &mut item.messages)
+            };
+            changed |= reconcile_reply(current.ok_or("原会话不存在，未保存消息")?, messages)?;
+        } else if row.is_error != Some(true) {
+            let previous = if concierge {
+                live.concierge_sessions.iter().find(|item| item.id == *id).map(|item| &item.messages)
+            } else {
+                live.sessions.iter().find(|item| item.id == *id).map(|item| &item.messages)
+            };
+            if let Some(saved) = previous.and_then(|rows| rows.iter().rev().find(|item|
+                item.id == row.id && item.role == "assistant" && item.is_error != Some(true)))
+            {
+                let behind = saved.turn_recovery.as_ref().zip(row.turn_recovery.as_ref())
+                    .is_some_and(|(old, new)| old["attemptId"] == new["attemptId"]
+                        && (saved.text.len() > row.text.len()
+                            || saved.timeline.len() > row.timeline.len()
+                            || saved.reasoning.as_deref().unwrap_or_default().len()
+                                > row.reasoning.as_deref().unwrap_or_default().len()));
+                if saved.turn_recovery.is_none() || behind {
+                    *row = saved.clone();
+                }
+            }
+        }
+    }
+    Ok(latest.filter(|_| changed))
+}
 
 impl AcademyRuntime {
     /// Callers hold save_gate from snapshot selection through disk completion.
@@ -53,10 +121,16 @@ impl AcademyRuntime {
         // late save carries an older revision; applying it would roll the live
         // document (and committed Step) backward. Monotonic saves per notebook prevent
         // stale whole-document writes from clobbering newer turn/prefetch state.
-        if live.id == doc.id && doc.revision < live_rev {
+        let stale = live.id == doc.id && doc.revision < live_rev;
+        let latest = if doc.id == live.id { reconcile_turns(&mut doc, &live, stale)? } else { None };
+        drop(live);
+        if stale {
+            if let Some(latest) = latest {
+                let saved = self.persist_vault_snapshot(latest).await?;
+                *self.document.write().await = saved;
+            }
             return Ok(());
         }
-        drop(live);
         // Frontend saves may still carry legacy examPaper fields from older builds;
         // normalize them into the notebook-wide exam collection on every save.
         doc.migrate_legacy_exam_papers();

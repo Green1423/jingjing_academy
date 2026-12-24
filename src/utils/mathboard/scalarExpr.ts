@@ -7,6 +7,8 @@
  * real-number scalar math, so both engines validate the AST against explicit
  * whitelists before mathjs evaluation is allowed.
  */
+import { realSampler } from './numerics.ts';
+import { normalizeBoardLatex } from './latexNotation.ts';
 import { compile, parse } from 'mathjs';
 import type { FunctionNode, MathNode, OperatorNode, ParenthesisNode, SymbolNode } from 'mathjs';
 
@@ -27,6 +29,7 @@ const SUPERSCRIPT_CHARS: Record<string, string> = {
  */
 export function normalizeScalarNotation(raw: string): string {
   let text = typeof raw === 'string' ? raw : raw === null || raw === undefined ? '' : String(raw);
+  text = normalizeBoardLatex(text);
   // Full-width ASCII (＝ ＋ － （ ） etc) -> half-width.
   text = text.replace(/[\uFF01-\uFF5E]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
   text = text.replace(/[\u00A0\u2007\u202F\u3000]/g, ' ');
@@ -74,7 +77,7 @@ export function collectScalarSymbols(expr: string, allowedVariables: Set<string>
       }
       case 'SymbolNode': {
         const name = (node as SymbolNode).name;
-        if (!allowedVariables.has(name) && !isScalarMathConstant(name)) unknownVariables.add(name);
+        if (name !== 'jjBound' && !allowedVariables.has(name) && !isScalarMathConstant(name)) unknownVariables.add(name);
         return;
       }
       case 'ParenthesisNode':
@@ -123,6 +126,7 @@ export const SCALAR_MATH_FUNCTIONS: ReadonlySet<string> = new Set([
   'sqrt', 'cbrt', 'nthRoot', 'abs', 'sign',
   'floor', 'ceil', 'round', 'fix',
   'min', 'max', 'pow', 'hypot', 'mod',
+  'boardIntegral', 'boardSum', 'boardProduct', 'boardIf', 'boardEqual', 'boardChoose',
 ]);
 
 const SCALAR_OPERATORS: ReadonlySet<string> = new Set([
@@ -273,7 +277,8 @@ export function compileScalarExpression(source: string): CompiledScalarExpressio
     return null;
   }
   try {
-    const fn = compile(text);
+    const sample = /\bboard(?:Integral|Sum|Product|If|Equal|Choose)\s*\(/.test(text) ? realSampler(ast) : null;
+    const fn = sample ? { evaluate: sample } : ast.compile();
     const compiled: CompiledScalarExpression = (scope) => {
       try {
         const result: unknown = fn.evaluate(scope);

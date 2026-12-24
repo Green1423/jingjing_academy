@@ -14,6 +14,7 @@ import {
   SlidersHorizontal,
   Trash2,
 } from 'lucide-react';
+import { SNAP_KINDS, SNAP_LABELS, type SnapKind } from '@/utils/mathboard/snap';
 import type { MathBoardColor, MathBoardSpec } from '@/types/mathboard';
 import { mathBoardObjectEquation, mathBoardObjectMeta, mathBoardObjectOriginalExpression } from '@/utils/mathboard/algebra';
 
@@ -36,6 +37,8 @@ export interface MathBoardContextMenuProps {
   spec: MathBoardSpec;
   colorOptions: MathBoardColorOption[];
   snapEnabled: boolean;
+  snapKinds: readonly SnapKind[];
+  onToggleSnapKind: (kind: SnapKind) => void;
   onClose: () => void;
   onEditObject: (id: string) => void;
   onEditExpression: (id: string) => void;
@@ -69,6 +72,8 @@ export const MathBoardContextMenu: React.FC<MathBoardContextMenuProps> = ({
   spec,
   colorOptions,
   snapEnabled,
+  snapKinds,
+  onToggleSnapKind,
   onClose,
   onEditObject,
   onEditExpression,
@@ -308,6 +313,16 @@ export const MathBoardContextMenu: React.FC<MathBoardContextMenuProps> = ({
         <span className="flex-1">自动吸附：{snapEnabled ? '开' : '关'}</span>
         {snapEnabled && <Check className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)]" />}
       </button>
+      <div role="group" aria-label="吸附类型" className="grid grid-cols-2 gap-1">
+        {SNAP_KINDS.map(kind => (
+          <button key={kind} type="button" role="menuitemcheckbox" aria-checked={snapKinds.includes(kind)}
+            data-testid={'mb-context-snap-'+kind} onClick={() => onToggleSnapKind(kind)}
+            className={MENU_ITEM_CLASS + ' aria-checked:bg-[var(--md-sys-color-secondary-container)] aria-checked:text-[var(--md-sys-color-on-secondary-container)]'}>
+            <Check aria-hidden className={snapKinds.includes(kind) ? 'size-3.5' : 'size-3.5 invisible'} />
+            {SNAP_LABELS[kind]}
+          </button>
+        ))}
+      </div>
       <div className="my-1 h-px bg-[var(--md-sys-color-outline-variant)]" />
       <button
         type="button"

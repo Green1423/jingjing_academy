@@ -24,10 +24,12 @@ export function createConciergeDeltaBatcher(
         if (message.id !== assistantId) return message;
         let next = message;
         for (const chunk of chunks) {
+          const lastKind = next.timeline?.at(-1)?.kind;
           next = chunk.kind === 'reasoning'
             ? {
                 ...next,
-                reasoning: (next.reasoning ?? '') + chunk.delta,
+                reasoning: (next.reasoning ?? '') +
+                  (next.reasoning && (lastKind === 'failure' || lastKind === 'system') ? '\n\n' : '') + chunk.delta,
                 timeline: appendTimelineDelta(next.timeline, 'reasoning', chunk.delta),
               }
             : {

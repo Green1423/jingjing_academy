@@ -9,6 +9,8 @@ import type {
   CommandApprovalRequest,
   CompanionPose,
   ComposerAttachment,
+  ConciergePromptRetryState,
+  SendPromptRetryState,
   CustomProviderConfig,
   ModelDescriptor,
   NotebookMeta,
@@ -180,7 +182,7 @@ export interface AcademyStore {
   dueSchedule: StudySchedule | null;
   viewingMaterialId: string | null;
   createModalOpen: boolean;
-  createModalTab: 'menu' | 'canvas' | 'mindmap' | 'note' | 'math' | 'import' | 'photo';
+  createModalTab: 'menu' | 'canvas' | 'mindmap' | 'note' | 'math' | 'slide' | 'import' | 'photo';
   /** notebook creates a new top-level study session; session adds a file inside the active session. */
   createModalScope: 'notebook' | 'session';
   docUndoStack: CanvasDocument[];
@@ -189,7 +191,7 @@ export interface AcademyStore {
   // Chat Drawer History
   chatItems: ChatDrawerItem[];
   toastMessage: string | null;
-  /** 最近一次可重放的失败动作（全局唯一、跨视图保留，直到成功/关闭/被新失败替换）。 */
+  /** 待重试的失败动作。接受重试时立即收起，失败时重新提供。 */
   retryPrompt: RetryPrompt | null;
   retryBusy: boolean;
   streamingAssistantId: string | null;
@@ -218,7 +220,8 @@ export interface AcademyStore {
   setTheme: (seedHex: string, mode: 'dark' | 'light', origin?: { x: number; y: number }) => void;
   setMotionPreference: (preference: 'system' | 'full' | 'reduced' | 'off') => void;
   setPaperBackground: (theme: PaperTheme, pattern: PaperPattern) => void;
-  showToast: (msg: string) => void;
+  /** 回退失败时传入原重试 id，只更新仍属于该操作的提示。 */
+  showToast: (msg: string, retryId?: number) => void;
   offerRetry: (label: string, action: () => Promise<void>, chat?: RetryPrompt['chat']) => RetryPrompt;
   clearRetry: () => void;
   retryLastAction: (expectedId?: number) => Promise<void>;
@@ -234,7 +237,7 @@ moveMindmapNode: (nodeId: string, newParentId: string) => boolean;
   // Notebook, Hub & Session actions
   openNotebookHub: () => void;
   exportNotebook: (notebookId?: string) => Promise<void>;
-  importNotebookFromFile: () => Promise<void>;
+  importNotebookFromFile: (file?: File) => Promise<void>;
   openExamBank: (paperId?: string | null) => void;
   openWrongBook: () => void;
   sendExamFollowUp: (
@@ -277,7 +280,7 @@ moveMindmapNode: (nodeId: string, newParentId: string) => boolean;
   createBlankCanvasSession: (
     customTitle?: string,
     opts?: {
-      stage?: 'canvas' | 'mindmap' | 'note';
+      stage?: 'canvas' | 'mindmap' | 'note' | 'slide';
       paperPattern?: PaperPattern;
       paperTheme?: PaperTheme;
     },
@@ -288,7 +291,7 @@ moveMindmapNode: (nodeId: string, newParentId: string) => boolean;
    * Create a blank canvas / mindmap / math file in the CURRENT session.
    * Existing stage files of that kind are opened instead of overwritten.
    */
-  createSessionFile: (stage: 'canvas' | 'mindmap' | 'math', fileName?: string) => Promise<void>;
+  createSessionFile: (stage: 'canvas' | 'mindmap' | 'math' | 'slide', fileName?: string) => Promise<void>;
   /** Switch to any stage-backed file by id, including archived same-type siblings. */
   switchSessionFile: (fileId: string, options?: { silent?: boolean; persist?: boolean }) => void;
   /** Replace the working math board spec (undoable, syncs session stageData). */
@@ -323,7 +326,7 @@ moveMindmapNode: (nodeId: string, newParentId: string) => boolean;
   fileName?: string;
   }) => boolean;
   openCreateModal: (
-    tab?: 'menu' | 'canvas' | 'mindmap' | 'note' | 'math' | 'import' | 'photo',
+    tab?: 'menu' | 'canvas' | 'mindmap' | 'note' | 'math' | 'slide' | 'import' | 'photo',
     scope?: 'notebook' | 'session',
   ) => void;
   closeCreateModal: () => void;
@@ -449,11 +452,12 @@ deleteStep: (stepIndex: number) => boolean;
     requireStepCommit?: boolean,
     /** Internal background runner target (mainline-delegated branch session). */
     targetSessionId?: string | null,
+    retryState?: SendPromptRetryState,
   ) => Promise<void>;
   stopGeneration: (turnKey?: string) => Promise<void>;
 
   // Study Concierge, Schedules & Swarm
-  sendConciergePrompt: (prompt: string, attachments?: ComposerAttachment[]) => Promise<void>;
+  sendConciergePrompt: (prompt: string, attachments?: ComposerAttachment[], retryState?: ConciergePromptRetryState) => Promise<void>;
   startNewConciergeSession: () => void;
   openConciergeSession: (id: string) => void;
   deleteConciergeSession: (id: string) => void;

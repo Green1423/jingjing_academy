@@ -1,11 +1,9 @@
 import type { MathBoardViewport } from '@/types/mathboard';
 
-/** Normalized board-space radius (relative to viewport span) for visual point snapping. */
-export const MATHBOARD_POINT_SNAP_RADIUS = 0.035;
-/** Normalized board-space radius for object/point hit-testing (click, drag, right-click). */
-export const MATHBOARD_POINT_HIT_RADIUS = 0.025;
-/** Tolerance used to detect a grid target that lands exactly on an existing point. */
-export const MATHBOARD_POINT_EXACT_RADIUS = 1e-9;
+export const TAP_TOLERANCE_PX = 9;
+export const HIT_RADIUS_PX = 12;
+export const SNAP_RADIUS_PX = 16;
+export const EXACT_POINT_PX = 1e-6;
 
 function niceFactor(raw: number): number {
   if (!Number.isFinite(raw) || raw <= 0) return 1;
@@ -46,4 +44,73 @@ export function snapMathBoardToGrid(
 ): { x: number; y: number; step: number } {
   const step = mathBoardSnapStep(viewport);
   return { x: roundMathBoardSnapValue(x, step), y: roundMathBoardSnapValue(y, step), step };
+}
+
+export const SNAP_LABELS = {
+  point: '已有点', midpoint: '中点', line: '直线与线段', curve: '曲线与圆', grid: '网格',
+} as const;
+export type SnapKind = keyof typeof SNAP_LABELS;
+export const SNAP_KINDS = Object.keys(SNAP_LABELS) as SnapKind[];
+export const DEFAULT_SNAPS: SnapKind[] = ['point','grid'];
+
+export function readSnapKinds(stored: string | null): SnapKind[] {
+  try {
+    const list: unknown = JSON.parse(stored ?? 'null');
+    if (Array.isArray(list)) {
+      const valid = SNAP_KINDS.filter(k => list.includes(k));
+      if (valid.length || !list.length) return valid;
+    }
+  } catch { /* Ignore invalid settings from another version. */ }
+  return DEFAULT_SNAPS;
+}
+
+export type WorldPoint = { x: number; y: number };
+export type SnapTarget = WorldPoint & { kind: SnapKind; pointId: string | null };
+
+/** Project onto the permitted portion of a straight line. */
+export function projectLine(p: WorldPoint, a: WorldPoint, b: WorldPoint, kind: 'line' | 'segment' | 'vector' | 'ray') {
+  const dx = b.x - a.x, dy = b.y - a.y;
+  const length2 = dx*dx + dy*dy;
+  if (!Number.isFinite(length2) || !length2) return null;
+  let t = ((p.x - a.x)*dx + (p.y - a.y)*dy) / length2;
+  if (kind !== 'line') t = Math.max(0,t);
+  if (kind === 'segment' || kind === 'vector') t = Math.min(1,t);
+  return { x: a.x + dx*t, y: a.y + dy*t };
+}
+
+/** Use the actual rendered samples (including implicit and parametric curves).
+ * A non-finite sample breaks the path. Reject distant edges before projecting. */
+export function projectCurve(p: WorldPoint, points: readonly ({ usrCoords: ArrayLike<number> } | undefined)[], count: number, radius: number) {
+  let best: WorldPoint | null = null;
+  let lastX = NaN, lastY = NaN, min = radius*radius;
+  for (let i = 0; i < Math.min(count,points.length); i++) {
+    const coords = points[i]?.usrCoords;
+    if (!coords) { lastX = lastY = NaN; continue; }
+    const x = coords[1], y = coords[2];
+    if (Number.isFinite(x+y+lastX+lastY) &&
+        p.x >= Math.min(lastX,x)-radius && p.x <= Math.max(lastX,x)+radius &&
+        p.y >= Math.min(lastY,y)-radius && p.y <= Math.max(lastY,y)+radius) {
+      const pt = projectLine(p, { x:lastX, y:lastY }, { x,y }, 'segment');
+      if (pt) {
+        const d = (pt.x-p.x)**2 + (pt.y-p.y)**2;
+        if (d <= min) { min = d; best = pt; }
+      }
+    }
+    lastX = x;
+    lastY = y;
+  }
+  return best;
+}
+
+export type HitCycle = { x: number; y: number; ids: string[]; index: number };
+
+/** Freeze the original ranking across small finger movements or a stroke-width
+ * change. A different location or candidate set starts a new sequence. */
+export function cycleHits(previous: HitCycle | null, ids: string[], x: number, y: number): HitCycle | null {
+  if (!ids.length) return null;
+  if (previous && Math.hypot(x-previous.x,y-previous.y) <= TAP_TOLERANCE_PX && previous.ids.length === ids.length &&
+      ids.every(id => previous.ids.includes(id))) {
+    return { ...previous, index:(previous.index+1)%ids.length };
+  }
+  return { x,y,ids,index:0 };
 }

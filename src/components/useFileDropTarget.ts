@@ -4,6 +4,8 @@ import type { DragEvent as ReactDragEvent } from 'react';
 interface FileDropTargetOptions {
   /** Ignore drags while a submit/upload is in flight. */
   disabled?: boolean;
+  /** A hover hint only. Recheck the actual files on drop. */
+  canPreview?: (data: DataTransfer) => boolean;
   onFiles: (files: File[]) => void | Promise<void>;
 }
 
@@ -12,12 +14,12 @@ function hasFileDrag(event: ReactDragEvent<HTMLElement>): boolean {
 }
 
 /**
- * Shared HTML5 file drop surface for the new-notebook page and notebook Hub.
+ * Shared HTML5 file drop surface for file and notebook imports.
  * The depth counter prevents child drag-leave events from flickering the
  * release-to-import dialog; the callback is kept in a ref so parents don't
  * need to memoize inline handlers just to keep the drop props stable.
  */
-export function useFileDropTarget({ disabled = false, onFiles }: FileDropTargetOptions) {
+export function useFileDropTarget({ disabled = false, canPreview, onFiles }: FileDropTargetOptions) {
   const [dragActive, setDragActive] = useState(false);
   const dragDepthRef = useRef(0);
   const onFilesRef = useRef(onFiles);
@@ -35,23 +37,22 @@ export function useFileDropTarget({ disabled = false, onFiles }: FileDropTargetO
       event.stopPropagation();
       if (disabled) return;
       dragDepthRef.current += 1;
-      setDragActive(true);
+      setDragActive(canPreview?.(event.dataTransfer) ?? true);
     },
-    [disabled],
+    [disabled, canPreview],
   );
   const handleDragOver = useCallback(
     (event: ReactDragEvent<HTMLElement>) => {
       if (!hasFileDrag(event)) return;
       event.preventDefault();
       event.stopPropagation();
-      if (disabled) return;
-      event.dataTransfer.dropEffect = 'copy';
+      event.dataTransfer.dropEffect = disabled || (canPreview && !canPreview(event.dataTransfer)) ? 'none' : 'copy';
     },
-    [disabled],
+    [disabled, canPreview],
   );
   const handleDragLeave = useCallback(
     (event: ReactDragEvent<HTMLElement>) => {
-      if (!hasFileDrag(event)) return;
+      if (!dragDepthRef.current && !hasFileDrag(event)) return;
       event.stopPropagation();
       if (disabled) return;
       dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);

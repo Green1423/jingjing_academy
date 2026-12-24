@@ -24,7 +24,7 @@ const NODE_DEFAULTS: Record<FlowchartNodeKind, { id: string; text: string }> = {
   connector: { id: 'C', text: '连接点' },
 };
 
-function nodeDefinition(
+export function nodeDefinition(
   kind: FlowchartNodeKind,
   id: string,
   text: string,

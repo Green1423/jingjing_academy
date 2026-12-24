@@ -1,3 +1,5 @@
+import { MathText } from '@/components/DeferredInlineMath';
+import { activePlanarBoard } from '@/utils/mathboard/spec';
 import { Component, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type FC, type ReactNode } from 'react';
 import type { MathBoardSpec } from '@/types/mathboard';
 import { MathBoardCanvas } from '@/components/mathboard/MathBoardCanvas';
@@ -101,6 +103,7 @@ export const MathBoardFence: FC<MathBoardFenceProps> = memo(({
   const [warnings, setWarnings] = useState<MathBoardWarning[]>([]);
   const cardRef = useRef<HTMLDivElement>(null);
   const title = typeof spec.title === 'string' ? spec.title.trim() : '';
+  const plane = useMemo(() => activePlanarBoard(spec), [spec]);
   const is3D = spec.mode === '3d' && Boolean(spec.scene3d);
   const scene3d = useMemo(
     () => (is3D && spec.scene3d ? normalizeMathBoard3DScene(spec.scene3d) : null),
@@ -142,13 +145,13 @@ export const MathBoardFence: FC<MathBoardFenceProps> = memo(({
             className="min-w-0 flex-1 truncate text-jj-12-5 font-medium"
             title={title}
           >
-            {title}
+            <MathText text={title} />
           </span>
         ) : (
           <span className="min-w-0 flex-1" />
         )}
         <span className={READONLY_CLASS} title="嵌入在 Markdown 中的静态画板，不支持拖动或缩放">
-          {is3D ? '3D · 只读' : '只读'}
+          {is3D ? '3D · 只读' : spec.mode === 'complex' ? '复平面 · 只读' : '只读'}
         </span>
       </div>
 
@@ -163,7 +166,7 @@ export const MathBoardFence: FC<MathBoardFenceProps> = memo(({
             />
           ) : (
             <MathBoardCanvas
-              spec={spec}
+              spec={plane}
               readOnly
               interactive={false}
               className="h-full w-full"

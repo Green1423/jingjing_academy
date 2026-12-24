@@ -9,7 +9,7 @@ import { InkAnnotationToolbar, type InkToolConfig } from '@/components/InkAnnota
 import { StageSearch } from '@/components/StageSearch';
 import { StageActionControls } from '@/components/StageActionControls';
 import type { PaperPattern, PaperTheme } from '@/types/models';
-import type { FlowchartNodeKind } from '@/utils/flowchartCatalog';
+import type { InsertFlowchart } from '@/components/diagram/FlowchartInsertButton';
 import type { TypedCardKind } from './types';
 
 interface CanvasToolbarProps {
@@ -29,9 +29,10 @@ interface CanvasToolbarProps {
   onToggleMiniMap: () => void;
   onFitView: () => void;
   onAutoLayout: () => void;
-  onInsertFlowchart?: (kind: FlowchartNodeKind) => void;
-  chartToolActive?: boolean;
-  onActivateChartTool?: () => void;
+  onInsertFlowchart?: InsertFlowchart;
+  onMaterialImage?: (file: File) => void;
+  onOpenTable?: () => void;
+  onOpenChart?: () => void;
 }
 
 function InkTools({ active, children }: { active: boolean; children: React.ReactNode }) {
@@ -83,8 +84,9 @@ export const CanvasToolbar: React.FC<CanvasToolbarProps> = ({
   onFitView,
   onAutoLayout,
   onInsertFlowchart,
-  chartToolActive,
-  onActivateChartTool,
+  onMaterialImage,
+  onOpenTable,
+  onOpenChart,
 }) => (
   <div className="jj-flow-tools no-print absolute top-1.5 left-1.5 right-1.5 md:top-2.5 md:left-2.5 md:right-2.5 z-20 flex flex-wrap items-center justify-between gap-1.5 pointer-events-none">
     <div className="pointer-events-auto flex items-center gap-1 p-1 rounded-full bg-[var(--md-sys-color-surface-container-low)]/95 border border-[var(--md-sys-color-outline-variant)] shadow-lg min-w-0 max-w-full flex-wrap max-sm:rounded-2xl max-sm:justify-center [&>div.inline-flex]:order-last [&>div.inline-flex]:max-w-full [&>div.inline-flex]:flex-wrap [&>div.inline-flex]:justify-center [&>div.inline-flex]:rounded-2xl md:[&>div.inline-flex]:order-none">
@@ -104,7 +106,7 @@ export const CanvasToolbar: React.FC<CanvasToolbarProps> = ({
 
       <div className="w-px h-4 bg-[var(--md-sys-color-outline-variant)] mx-0.5" />
 
-      <InkTools active={inkConfig.activeTool !== 'pointer' || !!chartToolActive || !!inkConfig.rulerEnabled}>
+      <InkTools active={inkConfig.activeTool !== 'pointer' || !!inkConfig.rulerEnabled}>
         <InkAnnotationToolbar
           config={inkConfig}
           onChange={onInkConfigChange}
@@ -117,8 +119,9 @@ export const CanvasToolbar: React.FC<CanvasToolbarProps> = ({
           paperPattern={paperPattern}
           onPaperChange={onPaperChange}
           onInsertFlowchart={onInsertFlowchart}
-          chartToolActive={chartToolActive}
-          onActivateChartTool={onActivateChartTool}
+          onMaterialImage={onMaterialImage}
+          onOpenTable={onOpenTable}
+          onOpenChart={onOpenChart}
         />
       </InkTools>
 

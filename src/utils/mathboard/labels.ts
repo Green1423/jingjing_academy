@@ -1,9 +1,9 @@
+import { mathTextSpans } from '../mathText.ts';
+
 /**
  * TeX recognition for editable math-board labels. Labels are persisted verbatim
  * (including `$...$`), while only the renderer receives the KaTeX source.
  */
-const MATH_TOKEN = /\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|\$(?:\\.|[^$\\\n])+?\$/g;
-
 function escapeTexText(text: string): string {
   return text.replace(/\\/g, '\\textbackslash{}').replace(/([{}%$#&_])/g, '\\$1');
 }
@@ -13,26 +13,15 @@ export function katexSourceForLabel(raw: string | undefined | null): string | nu
   if (typeof raw !== 'string') return null;
   const value = raw.trim();
   if (!value) return null;
-  const matches = [...value.matchAll(MATH_TOKEN)];
-  if (matches.length === 0) return null;
-  if (matches.length === 1 && matches[0].index === 0 && matches[0][0].length === value.length) {
-    const token = matches[0][0];
-    if (token.startsWith('$$')) return token.slice(2, -2).trim();
-    if (token.startsWith('\\[') || token.startsWith('\\(')) return token.slice(2, -2).trim();
-    return token.slice(1, -1).trim();
-  }
-  // Mixed prose + math: keep the prose as KaTeX text atoms so the whole label
-  // can be rendered by one HTML label without losing either part.
+  const matches = mathTextSpans(value);
+  if (!matches.length) return null;
+  // JSXGraph takes one TeX string. Keep surrounding prose as text atoms.
   let result = '';
   let cursor = 0;
-  for (const match of matches) {
-    const start = match.index ?? 0;
+  for (const { start, end, tex } of matches) {
     if (start > cursor) result += `\\text{${escapeTexText(value.slice(cursor, start))}}`;
-    const token = match[0];
-    if (token.startsWith('$$')) result += token.slice(2, -2);
-    else if (token.startsWith('\\[') || token.startsWith('\\(')) result += token.slice(2, -2);
-    else result += token.slice(1, -1);
-    cursor = start + token.length;
+    result += tex.trim();
+    cursor = end;
   }
   if (cursor < value.length) result += `\\text{${escapeTexText(value.slice(cursor))}}`;
   return result;

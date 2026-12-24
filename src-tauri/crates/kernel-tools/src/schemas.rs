@@ -4,6 +4,65 @@ use serde_json::json;
 /// Single canonical diagram-fence reference shared by Markdown-writing tools.
 const DIAGRAM_GUIDE: &str = r#"可嵌入 ```flowchart 或 ```chart 围栏块。flowchart 用 `flowchart TD`：A([开始])、B[矩形]、C{判断}、D[[子流程]]、E[/输入输出/]、F((圆))；连线 A --> B、C -->|是| B；含公式、括号或标点的标签用双引号字符串。chart 是严格 JSON：含 type、title、labels、series:[{name,data}]；type 支持 bar/line/area/pie/scatter/radar/gauge/funnel/heatmap/treemap/sunburst/themeRiver/candlestick/boxplot/graph/sankey/tree/parallel/calendar/pictorialBar/lines/map/custom，variant 可选且不确定时省略。数据：bar/line/area 为数值，pie 单系列，scatter 为 [x,y]，candlestick 为 [开,收,低,高]，boxplot 为 [最小,Q1,中位,Q3,最大]，lines 为 [x1,y1,x2,y2]；graph/sankey 需 links:[{source,target,value}]；calendar labels 为 YYYY-MM-DD；tree/custom 等复杂类型见图表编辑器。"#;
 
+fn slide_transition_schema() -> serde_json::Value {
+    json!({
+        "type":"object", "required":["effect","durationMs"],
+        "properties":{
+            "effect":{"type":"string","enum":["none","fade","push","wipe","split","cut","randomBars","shape","uncover","cover","flash","zoom"]},
+            "durationMs":{"type":"integer","minimum":0}
+        }
+    })
+}
+
+fn slide_animations_schema() -> serde_json::Value {
+    json!({
+        "type":"array",
+        "description":"按播放顺序排列。每个 blockId 最多一个进入和一个退出动画。进入可选 appear、fade、flyIn、rise、splitIn、wipe、shapeIn、wheelIn、randomBarsIn、flipIn、zoom、rotateIn、bounceIn。退出可选 disappear、fadeOut、flyOut、sink、splitOut、wipeOut、shapeOut、wheelOut、randomBarsOut、shrinkSpin、shrink、rotateOut、bounceOut。讲解内容建议用 sentence 对应 Step 讲稿第几句，按句末标点或换行计数。with 与前项同时，after 在前项结束后，load 入页，click 单击，object 单击本页 sourceId。时间用毫秒，路径位移用画布像素。",
+        "items":{
+            "type":"object","required":["blockId","trigger","effect","durationMs","delayMs"],
+            "properties":{
+                "blockId":{"type":"string"},
+                "effect":{"type":"string","enum":[
+                "appear", "fade", "flyIn", "rise", "splitIn", "wipe", "shapeIn",
+                "wheelIn", "randomBarsIn", "flipIn", "zoom", "rotateIn", "bounceIn",
+                "disappear", "fadeOut", "flyOut", "sink", "splitOut", "wipeOut", "shapeOut",
+                "wheelOut", "randomBarsOut", "shrinkSpin", "shrink", "rotateOut", "bounceOut",
+                "pulse", "rock", "spin", "move", "arc"
+                ]},
+                "trigger":{"type":"string","enum":["click","with","after","load","sentence","object"]},
+                "durationMs":{"type":"integer","minimum":0},
+                "delayMs":{"type":"integer","minimum":0},
+                "sentence":{"type":"integer","minimum":1},
+                "sourceId":{"type":"string"},
+                "dx":{"type":"number"},"dy":{"type":"number"}
+            }
+        }
+    })
+}
+
+pub(super) fn slide_style_schema() -> serde_json::Value {
+    let tone = json!({"type":"string","enum":["amber","cobalt","emerald","rose"]});
+    json!({
+        "type":"object","additionalProperties":false,
+        "description":"只传需要修改的属性。形状和页码使用 text 块。局部字体、字号用 [font=kai][size=32]重点[/size][/font]，字号 8~200。",
+        "properties":{
+            "font":{"type":"string","enum":["sans","serif","kai","mono"]},
+            "shape":{"type":"string","enum":["rect","roundRect","ellipse","triangle","diamond","rightArrow","line","arrow","bentConnector3","arc","wave","bracePair"]},
+            "tone":tone,"ink":tone,"highlight":tone,
+            "align":{"type":"string","enum":["left","center","right","justify","distribute"]},
+            "indent":{"type":"integer","minimum":0,"maximum":8},
+            "rounded":{"type":"boolean"},"border":{"type":"boolean"},"fill":{"type":"boolean"},
+            "bold":{"type":"boolean"},"italic":{"type":"boolean"},"underline":{"type":"boolean"},
+            "strike":{"type":"boolean"},"vertical":{"type":"boolean"},"shadow":{"type":"boolean"},
+            "pageNumber":{"type":"boolean"}
+        }
+    })
+}
+
+fn theme_schema() -> serde_json::Value {
+    json!({"type":"string","enum":["paper","academic","dark"]})
+}
+
 pub fn all_tool_schemas() -> Vec<ToolSchema> {
         vec![
             ToolSchema {
@@ -47,7 +106,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "open_teaching_stage".into(),
-                description: "在对话中按需拉起或切换当前会话的活动讲解板块/文件（canvas 自由画布 / mindmap 思维导图 / slide 分镜 / math 数学画板 / flashcard 百词斩风格知识小卡）。同一会话已有多份文件时，用户要求“回到/切换到某个舞台或文件”就调用它切换活动文件；切换不会删除原文件，原文件仍保留在会话文件中。`math` 是同时支持 2D 平面与 3D 空间的数学画板：拉起后默认2D，用 mathboard_read / mathboard_upsert / mathboard_remove；需要空间图时 AI 可自主调用 mathboard_set_dimension(mode=\"3d\") 再 mathboard3d_read / mathboard3d_upsert / mathboard3d_remove，并可随时切回2D，两个维度内容分别保留。注意 math 只指数学画板，和 canvas 自由画布不同；不要在 Canvas 里用本工具切换离开画布来画数学图，后台作图用 mathboard_create_file。互动试题仍用专用出题工具并走 exam_create_paper，不要从本工具拉起。切勿在一次新内容里同时生成多种讲解板块。".into(),
+                description: "在对话中按需拉起或切换当前会话的活动讲解板块/文件（canvas 自由画布 / mindmap 思维导图 / slide 分镜 / math 数学画板 / flashcard 百词斩风格知识小卡）。同一会话已有多份文件时，用户要求“回到/切换到某个舞台或文件”就调用它切换活动文件；切换不会删除原文件，原文件仍保留在会话文件中。`math` 是同时支持 2D 平面、3D 空间和复平面的数学画板：拉起后默认2D，用 mathboard_read / mathboard_upsert / mathboard_remove；需要空间图时 AI 可自主调用 mathboard_set_dimension(mode=\"3d\") 再 mathboard3d_read / mathboard3d_upsert / mathboard3d_remove，并可随时切回2D，两个维度内容分别保留。注意 math 只指数学画板，和 canvas 自由画布不同；不要在 Canvas 里用本工具切换离开画布来画数学图，后台作图用 mathboard_create_file。互动试题仍用专用出题工具并走 exam_create_paper，不要从本工具拉起。切勿在一次新内容里同时生成多种讲解板块。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
@@ -60,7 +119,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "mathboard_read".into(),
-                description: "读取当前 2D 数学画板的只读 JSON 摘要：mathBoard.version / title / viewport、objectCount 与 objects（每个对象的 id、kind、label 及全部几何参数）。activeDimension 显示当前舞台维度；当前若是3D请改用 mathboard3d_read 或 mathboard_set_dimension。Canvas后台文件可传 fileId 读取该会话归档画板。任何写入前先用本工具确认已有对象 id 与参数；它不修改任何内容，2D新增/修改用 mathboard_upsert、删除用 mathboard_remove。".into(),
+                description: "读取当前 2D 数学画板的只读 JSON 摘要：mathBoard.version / title / viewport、objectCount 与 objects（每个对象的 id、kind、label 及全部几何参数）。activeDimension 显示当前舞台维度；复平面用 mathboard_complex_read；当前若是3D请改用 mathboard3d_read 或 mathboard_set_dimension。Canvas后台文件可传 fileId 读取该会话归档画板。任何写入前先用本工具确认已有对象 id 与参数；它不修改任何内容，2D新增/修改用 mathboard_upsert、删除用 mathboard_remove。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
@@ -141,26 +200,48 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "mathboard_create_file".into(),
-                description: "在 Canvas 舞台为当前会话在后台创建一个不切换舞台的空白 .mathboard 文件（dimension=2d 或3d），返回 fileId。它不会改变当前画布、活动文件、步骤或选择。随后用 mathboard_upsert（2D）或 mathboard3d_upsert（3D）并传同一 fileId 绘制，完成后调用 canvas_insert_math_image(fileId=...) 把只读数学图插到当前画布。适合边讲画布/知识卡、边在后台生成数学图再嵌入；不要用 study_file_create 切换离开当前画布。".into(),
+                description: "在 Canvas 舞台为当前会话在后台创建一个不切换舞台的空白 .mathboard 文件（dimension=2d、3d 或 complex），返回 fileId。它不会改变当前画布、活动文件、步骤或选择。随后用 mathboard_upsert（2D）或 mathboard3d_upsert（3D）或 mathboard_complex_upsert（复平面）并传同一 fileId 绘制，完成后调用 canvas_insert_math_image(fileId=...) 把只读数学图插到当前画布。适合边讲画布/知识卡、边在后台生成数学图再嵌入；不要用 study_file_create 切换离开当前画布。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
                         "title": { "type": "string", "description": "1~80字图像标题，也用作唯一 .mathboard 文件名。" },
-                        "dimension": { "type": "string", "enum": ["2d","3d"], "default": "2d", "description": "后台数学图维度。" }
+                        "dimension": { "type": "string", "enum": ["2d","3d","complex"], "default": "2d", "description": "后台数学图维度。" }
                     },
                     "required": ["title"]
                 }),
             },
             ToolSchema {
                 name: "mathboard_set_dimension".into(),
-                description: "在当前 MathStep 教学中自主切换数学画板的维度（\"2d\" 平面或 \"3d\" 空间）。只改 MathBoardSpec.mode，2D 对象/3D 场景各自保留，不丢内容；3D 首次切换自动建空 scene3d。切到3D后必须用 mathboard3d_read / mathboard3d_upsert / mathboard3d_remove，切回2D用 mathboard_read / mathboard_upsert / mathboard_remove。仅在活动数学画板舞台使用；Canvas后台作图改用 mathboard_create_file。".into(),
+                description: "复平面用 mode=\"complex\"，切换后用 mathboard_complex_read / mathboard_complex_upsert / mathboard_complex_remove。支持在当前 MathStep 教学中自主切换数学画板的维度（\"2d\" 平面或 \"3d\" 空间）。只改 MathBoardSpec.mode，2D 对象/3D 场景各自保留，不丢内容；3D 首次切换自动建空 scene3d。切到3D后必须用 mathboard3d_read / mathboard3d_upsert / mathboard3d_remove，切回2D用 mathboard_read / mathboard_upsert / mathboard_remove。仅在活动数学画板舞台使用；Canvas后台作图改用 mathboard_create_file。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
-                        "mode": { "type": "string", "enum": ["2d","3d"], "description": "目标维度。" }
+                        "mode": { "type": "string", "enum": ["2d","3d","complex"], "description": "目标维度。" }
                     },
                     "required": ["mode"]
                 }),
+            },
+            ToolSchema {
+                name: "mathboard_complex_read".into(),
+                description: "读取复平面中的对象和视口。先调用 mathboard_set_dimension(mode=\"complex\")，或传同会话 Canvas 后台复平面文件的 fileId。".into(),
+                parameters: json!({"type":"object","properties":{"fileId":{"type":"string"}}}),
+            },
+            ToolSchema {
+                name: "mathboard_complex_upsert".into(),
+                description: "按 id 写入复平面。复数用 point，x 是实部，y 是虚部，例如 {id:'p',kind:'point',label:'z',x:3,y:4}。用两个点的 id 作 from/to 可画 vector、segment 或 line。圆为 circle，center 是点 id，radius 是半径。其它几何同 mathboard_upsert。已有对象可以仅传 id 和 color 改色。视口只读，replace:true 整体替换，Canvas 后台文件传 fileId。".into(),
+                parameters: json!({"type":"object","properties":{
+                    "fileId":{"type":"string"},"replace":{"type":"boolean"},
+                    "objects":{"type":"array","maxItems":200,"items":{"type":"object","required":["id"],"properties":{
+                        "id":{"type":"string"},"kind":{"type":"string"},"label":{"type":"string"},
+                        "x":{"type":"number"},"y":{"type":"number"},"from":{"type":"string"},"to":{"type":"string"},
+                        "center":{"type":"string"},"radius":{"type":"number"},"color":{"type":"string","enum":["primary","secondary","tertiary","error","muted"]}
+                    }}}
+                },"required":["objects"]}),
+            },
+            ToolSchema {
+                name: "mathboard_complex_remove".into(),
+                description: "从复平面按 id 删除对象和依赖的几何图形。Canvas 后台文件传 fileId。".into(),
+                parameters: json!({"type":"object","properties":{"fileId":{"type":"string"},"ids":{"type":"array","items":{"type":"string"},"maxItems":200}},"required":["ids"]}),
             },
             ToolSchema {
                 name: "mathboard3d_read".into(),
@@ -276,7 +357,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "canvas_insert_math_image".into(),
-                description: "把当前学习会话中已经绘制好的2D或3D数学画板以文件名引用方式插入当前画布，卡片只保存引用、不复制源码，3D卡显示只读空间图并支持调整大小。必须先处于画布舞台（open_teaching_stage(stage=\"canvas\")或已在Canvas）。推荐流程：Canvas中 mathboard_create_file(title,dimension:\"2d\"|\"3d\") → 用 mathboard_upsert 或 mathboard3d_upsert 带 fileId 在后台绘制（期间不切换画布）→ 本工具带 fileId 插入。也可省略fileId使用当前会话活动数学文件。由舞台动作层校验，不要手写 mathboard fence、viewport、view 或坐标JSON。".into(),
+                description: "把当前学习会话中已经绘制好的2D、3D 或复平面数学画板以文件名引用方式插入当前画布，卡片只保存引用、不复制源码，3D卡显示只读空间图并支持调整大小。必须先处于画布舞台（open_teaching_stage(stage=\"canvas\")或已在Canvas）。推荐流程：Canvas中 mathboard_create_file(title,dimension:\"2d\"|\"3d\") → 用 mathboard_upsert 或 mathboard3d_upsert 带 fileId 在后台绘制（期间不切换画布）→ 本工具带 fileId 插入。也可省略fileId使用当前会话活动数学文件。由舞台动作层校验，不要手写 mathboard fence、viewport、view 或坐标JSON。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
@@ -341,11 +422,13 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "slide_create_deck".into(),
-                description: "备课阶段一次性设计并保存整套多页 PPT，同时为每一页写好完整口播讲稿（frames[].notes，每页 120~260 字）。系统不会自动重排坐标，请亲自精确规划每页 1920x1080 逻辑画布内所有元素块的 x、y、width、height（严禁重叠，留足安全边距）。备课时只定稿 Slide 与讲稿，不要调用 stage_point_and_say / commit_step；等用户明确点击「开始讲解」后再按每页 notes 逐页分步讲解。".into(),
+                description: "备课阶段一次性设计并保存整套多页 PPT，每页仅用 frames[].stepNarration 提供对应的 Step 讲稿。系统不会自动重排坐标，请亲自精确规划每页 1920x1080 逻辑画布内所有元素块的 x、y、width、height（严禁重叠，留足安全边距）。一次提交全部页面，系统从每页标题和 stepNarration 建立对应 Step，全部检查完毕后从第一页开讲。不逐页提交，不再调用 slide_prepare_steps。用 animations 按 Step 讲稿句序让文字进入，禁止为逐条显示拆分 Step。页 id 和块 id 在整套内保持唯一。文字、形状和标注用 text + style，表格用 table 的 headers/rows，学习资料插图用 image 的 materialId。图表和流程图用 text.markdown 的 chart 和 flowchart 围栏。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
+                        "theme": theme_schema(),
                         "title": { "type": "string", "description": "整套 PPT 演示文稿标题" },
+                        "nextSuggestions": {"type":"array","items":{"type":"string"},"maxItems":3,"description":"最后一页的延伸主题"},
                         "frames": {
                             "type": "array",
                             "description": "完整的幻灯片页面列表（建议 4~7 页：封面/目标、核心概念/公式、对比表格/直觉、例题演练、总结）",
@@ -354,19 +437,28 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
                                 "properties": {
                                     "id": { "type": "string", "description": "页面唯一 ID（如 frame-1）" },
                                     "title": { "type": "string", "description": "本页标题" },
-                                    "notes": { "type": "string", "description": "本页完整教学讲稿（每页 120~260 字；面向上课展示，数学符号/公式用标准 `$...$`/`$$...$$` 保留，不做 TTS 口语转写；写清逻辑、直觉与易错点，勿留空或占位）" },
+                                    "stepSummary": {"type":"string","description":"本页 Step 摘要，默认使用页标题"},
+                                    "targetBlockId": {"type":"string","description":"本页 Step 的焦点块 id，省略时聚焦整页"},
+                                    "transition": slide_transition_schema(),
+                                    "animations": slide_animations_schema(),
+                                    "stepNarration": { "type": "string", "description": "本页唯一的 Step 讲稿（建议 120~260 字；面向上课展示，数学符号/公式用标准 `$...$`/`$$...$$` 保留，不做 TTS 口语转写；写清逻辑、直觉与易错点，勿留空或占位）" },
                                     "blocks": {
                                         "type": "array",
                                         "items": {
                                             "type": "object",
                                             "properties": {
-                                                "id": { "type": "string", "description": "元素块唯一 ID（讲解时用 stage_point_and_say.targetCardId 指向它）" },
+                                                "id": { "type": "string", "description": "元素块唯一 ID，可用本页 targetBlockId 指向它" },
                                                 "kind": { "type": "string", "enum": ["text", "table", "callout", "image"] },
+                                                "style": slide_style_schema(),
+                                                "fontScale":{"type":"number","minimum":0.7,"maximum":1.5},
+                                                "revealOrder":{"type":"integer","minimum":0},
+                                                "revealEffect":{"type":"string","enum":["fade","rise","wipe","zoom"]},
+                                                "caption":{"type":"string"},
+                                                "materialId":{"type":"string","description":"当前笔记本学习资料中图片的精确 id，替代 src。由 stage_read_slides 返回。"},
                                                 "x": { "type": "number", "description": "1920x1080 左上角 X（建议 >= 72）" },
                                                 "y": { "type": "number", "description": "1920x1080 左上角 Y（建议 >= 48）" },
                                                 "width": { "type": "number", "description": "宽度（x + width <= 1848）" },
                                                 "height": { "type": "number", "description": "高度（y + height <= 1020）" },
-                                                "revealOrder": { "type": "integer", "description": "0=整页直接显示，1..N=演示模式分步揭晓序号" },
                                                 "markdown": { "type": "string", "description": "kind=text 时的 Markdown / LaTeX 正文" },
                                                 "headers": { "type": "array", "items": { "type": "string" }, "description": "kind=table 时的表头" },
                                                 "rows": { "type": "array", "items": { "type": "array", "items": { "type": "string" } }, "description": "kind=table 时的行数据" },
@@ -379,7 +471,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
                                         }
                                     }
                                 },
-                                "required": ["title", "blocks", "notes"]
+                                "required": ["title", "blocks", "stepNarration"]
                             }
                         }
                     },
@@ -387,20 +479,37 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
                 }),
             },
             ToolSchema {
+                name: "slide_prepare_steps".into(),
+                description: "仅用于已有课件。先 stage_read_slides，按 frameId 一次提供缺少的 Step 讲稿。已有 Step 省略时沿用原稿。系统按页序建立全部 Step，保留页面和动画。slide_create_deck 已含此功能。".into(),
+                parameters: json!({"type":"object","properties":{
+                    "steps":{"type":"array","items":{"type":"object","properties":{
+                        "frameId":{"type":"string"},"stepNarration":{"type":"string","description":"对应页面的 Step 讲稿"}
+                    },"required":["frameId","stepNarration"],"additionalProperties":false}}
+                },"additionalProperties":false}),
+            },
+            ToolSchema {
                 name: "slide_upsert_block".into(),
-                description: format!("对已定稿 Slide 的单个块新增或精修（text/table/callout/image），严格执行传入的 x/y/width/height，新增须给完整字段并避免重叠。text.markdown 支持 GFM、$LaTeX$；图表块建议至少 820×420。{DIAGRAM_GUIDE}"),
+                description: format!("对已定稿 Slide 的单个块新增或精修（text/table/callout/image），严格执行传入的 x/y/width/height，新增须给完整字段并避免重叠。先 stage_read_slides 查 id，修改同类块时省略的几何、样式和正文保持不变。传入 animations 将替换本页全部动画，空数组清空，省略保留。transition 控制转场。text.markdown 支持 GFM、$LaTeX$；图表块建议至少 820×420。{DIAGRAM_GUIDE}"),
                 parameters: json!({
                     "type": "object",
                     "properties": {
                         "frameIndex": { "type": "integer", "description": "从 0 开始的幻灯片页索引" },
+                        "frameId": {"type":"string"},
                         "frameTitle": { "type": "string", "description": "可选：更新当前页标题" },
                         "blockId": { "type": "string" },
                         "kind": { "type": "string", "enum": ["text", "table", "callout", "image"] },
+                        "style": slide_style_schema(),
+                        "fontScale":{"type":"number","minimum":0.7,"maximum":1.5},
+                        "revealOrder":{"type":"integer","minimum":0},
+                        "revealEffect":{"type":"string","enum":["fade","rise","wipe","zoom"]},
+                        "caption":{"type":"string"},
+                        "materialId":{"type":"string","description":"当前笔记本学习资料中图片的精确 id，替代 src。由 stage_read_slides 返回。"},
                         "x": { "type": "number" },
                         "y": { "type": "number" },
                         "width": { "type": "number" },
                         "height": { "type": "number" },
-                        "revealOrder": { "type": "integer", "description": "0=即时显示，1..N=演示揭晓顺序" },
+                        "animations": slide_animations_schema(),
+                        "transition": slide_transition_schema(),
                         "markdown": { "type": "string" },
                         "headers": { "type": "array", "items": { "type": "string" } },
                         "rows": { "type": "array", "items": { "type": "array", "items": { "type": "string" } } },
@@ -413,15 +522,35 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
                 }),
             },
             ToolSchema {
-                name: "slide_set_frame_notes".into(),
-                description: "备课阶段为 Slide 的某一页写入或更新完整口播讲稿（Speaker Notes，120~260 字）。请为每一页补齐讲稿；在用户明确点击「开始讲解」之前，只做 Slide 与讲稿备课，绝不调用 stage_point_and_say / commit_step。".into(),
+                name: "slide_update_frame".into(),
+                description: "修改现有幻灯片的页面标题、整套标题、主题、切换效果或已有 Step 的讲稿。改稿用 stepNarration，若影响动画句序可同时传完整 animations。blockOrder 按底层到顶层传本页全部块 id。swapWithFrameId 交换两张草稿页或两张已讲解页，已有 Step 随页互换。先 stage_read_slides 核对页 id 和从 0 开始的索引。".into(),
+                parameters: json!({"type":"object","required":["frameIndex","frameId"],"properties":{
+                    "frameIndex":{"type":"integer","minimum":0},"frameId":{"type":"string"},
+                    "frameTitle":{"type":"string"},"deckTitle":{"type":"string"},"theme":theme_schema(),
+                    "transition":slide_transition_schema(),"swapWithFrameId":{"type":"string"},
+                    "stepNarration":{"type":"string","description":"修改本页已有 Step 的讲稿，省略则保留"},
+                    "animations":slide_animations_schema(),
+                    "blockOrder":{"type":"array","items":{"type":"string"}}
+                }}),
+            },
+            ToolSchema {
+                name: "slide_remove_block".into(),
+                description: "从指定幻灯片删除一个对象及其关联动画，保留页面和讲稿。先 stage_read_slides 核对 frameId、frameIndex 和 blockId。".into(),
+                parameters: json!({"type":"object","required":["frameIndex","frameId","blockId"],"properties":{
+                    "frameIndex":{"type":"integer","minimum":0},"frameId":{"type":"string"},"blockId":{"type":"string"}
+                }}),
+            },
+            ToolSchema {
+                name: "slide_set_frame_animations".into(),
+                description: "只修改一页的动画顺序和触发方式。先用 stage_read_slides 查当前页与块 id。按播放顺序传完整 animations 数组，空数组清空。文字分批进入请用 sentence 绑定本页 Step 讲稿的第几句，每页始终只有一个 Step。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
-                        "frameIndex": { "type": "integer", "description": "从 0 开始的幻灯片页索引（0 = 第 1 页）" },
-                        "notes": { "type": "string", "description": "本页 120~260 字正式教学讲稿（展示用）：用数学语言解释符号与关系，公式用标准 `$...$`/`$$...$$` 保留，不做 TTS 口语转写，写清逻辑/直觉/易错点，勿留空或占位" }
+                        "frameIndex": { "type": "integer", "minimum": 0, "description":"从 0 开始的页索引" },
+                        "frameId": { "type": "string", "description":"可选，核对重排后的页面 id" },
+                        "animations": slide_animations_schema()
                     },
-                    "required": ["frameIndex", "notes"]
+                    "required": ["frameIndex", "animations"]
                 }),
             },
             ToolSchema {
@@ -469,7 +598,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
                     "type": "object",
                     "properties": {
                         "summary": { "type": "string", "description": "本步的简短标题（6~16字）；导图只概括本步唯一节点，不要写「A与B」式合并标题" },
-                        "targetCardId": { "type": "string", "description": "焦点锚定目标 ID：画布卡片 id / 导图节点 id / Slide 元素块 blockId" },
+                        "targetCardId": { "type": "string", "description": "焦点锚定目标 ID：画布卡片 id / 导图节点 id / Slide 页 id 或本页唯一 blockId" },
                         "bubble": { "type": "string", "description": "可选：本步 120~260 字正式教学讲稿（UI 展示）；数学公式/符号保留标准 `$...$`/`$$...$$`，不要写成 TTS 读稿或纯汉字转写，不含过程铺垫/工具汇报；若本轮已调用 stage_point_and_say，则以其充实的 bubble 为准" },
                         "pose": {
                             "type": "string",
@@ -972,7 +1101,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "stage_read_slides".into(),
-                description: "读取当前会话的完整 PPT Slide 课件内容（每页标题、元素块 ID、坐标尺寸、文本/表格/要点块与讲稿备注）。".into(),
+                description: "读取课件的主题、页与块 ID、几何、样式、内容、动画、切换和 Step 讲稿 stepNarration。imageMaterials 列出当前笔记本可供插图的图片资料 id 和标题。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {

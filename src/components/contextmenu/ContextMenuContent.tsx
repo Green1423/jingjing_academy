@@ -3,7 +3,7 @@ import type { ContextTarget } from './types';
 import { SelectionMenuItems } from './items/SelectionMenuItems';
 import { CanvasCardMenuItems } from './items/CanvasCardMenuItems';
 import { MindmapNodeMenuItems } from './items/MindmapNodeMenuItems';
-import { SlideBlockMenuItems, SlideFrameMenuItems } from './items/SlideMenuItems';
+import { lazy, Suspense } from 'react';
 import {
   FocusLessonMenuItems,
   NotebookMenuItems,
@@ -26,6 +26,8 @@ import {
   StepMenuItems,
 } from './items/AdditionalMenuItems';
 
+const SlideMenuItems = lazy(() => import('./items/SlideMenuItems'));
+
 interface ContextMenuContentProps {
   target: ContextTarget;
   controller: AppContextMenuController;
@@ -43,11 +45,7 @@ export function ContextMenuContent({ target, controller }: ContextMenuContentPro
     switchMathMode,
     startLessonNow,
     startRenamingSession,
-    adjustSlideBlockFont,
-    deleteSlideBlock,
     addBlankSlideAfter,
-    duplicateSlideAt,
-    deleteSlideAt,
     openSessionFile,
     deleteSessionFileFromMenu,
     jumpToStepFromMenu,
@@ -132,25 +130,11 @@ export function ContextMenuContent({ target, controller }: ContextMenuContentPro
       );
 
     case 'slide-block':
-      return (
-        <SlideBlockMenuItems
-          target={target}
-          onClose={closeMenu}
-          askTutor={askTutor}
-          adjustSlideBlockFont={adjustSlideBlockFont}
-          deleteSlideBlock={deleteSlideBlock}
-        />
-      );
-
     case 'slide-frame':
       return (
-        <SlideFrameMenuItems
-          target={target}
-          onClose={closeMenu}
-          addBlankSlideAfter={addBlankSlideAfter}
-          duplicateSlideAt={duplicateSlideAt}
-          deleteSlideAt={deleteSlideAt}
-        />
+        <Suspense fallback={<span role="status" className="block p-2 text-xs">正在载入菜单…</span>}>
+          <SlideMenuItems target={target} controller={controller} />
+        </Suspense>
       );
 
     case 'source':

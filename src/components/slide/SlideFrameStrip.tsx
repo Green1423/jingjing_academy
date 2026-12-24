@@ -1,9 +1,12 @@
+import { ShapeIcon } from './SlideShape';
 import React from 'react';
 import { ArrowDown, ArrowUp, Copy, Plus, Trash2 } from 'lucide-react';
 import type { SlideFrame } from '@/types/models';
 import type { SlideThemeId, SlideThemeSpec } from './slidePresets';
 import { slideBlockPercentStyle } from './slideBlockStyle';
 import { InlineMath } from '@/components/MathMarkdown';
+import { SlidePageMarkers } from './SlidePageMarkers';
+import { useSlideReorder } from './slideReorder';
 
 interface SlideFrameStripProps {
   frames: SlideFrame[];
@@ -15,6 +18,8 @@ interface SlideFrameStripProps {
   onDuplicateFrame: (idx: number) => void;
   onDeleteFrame: (idx: number) => void;
   onAddFrame: () => void;
+  stepNumbers: ReadonlyMap<string, number>;
+  onReorderFrames: (from: number, to: number) => void;
 }
 
 /** Left-hand frame strip with proportional mini-previews and per-frame actions. */
@@ -28,9 +33,12 @@ export const SlideFrameStrip: React.FC<SlideFrameStripProps> = ({
   onDuplicateFrame,
   onDeleteFrame,
   onAddFrame,
+  stepNumbers,
+  onReorderFrames,
 }) => {
+  const reorder = useSlideReorder(frames, onReorderFrames);
   return (
-    <div className="jj-slide-strip no-print flex md:flex-col w-full md:w-44 shrink-0 p-1.5 md:p-2.5 gap-1.5 md:gap-2 overflow-x-auto md:overflow-x-hidden md:overflow-y-auto bg-[var(--md-sys-color-surface-container-low)] border-b md:border-b-0 md:border-r border-[var(--md-sys-color-outline-variant)]">
+    <div data-slide-pager="" className="jj-slide-strip no-print flex md:flex-col w-full md:w-44 shrink-0 p-1.5 md:p-2.5 gap-1.5 md:gap-2 overflow-x-auto md:overflow-x-hidden md:overflow-y-auto bg-[var(--md-sys-color-surface-container-low)] border-b md:border-b-0 md:border-r border-[var(--md-sys-color-outline-variant)]">
       {frames.map((f, idx) => {
         const active = idx === safeFrameIdx;
         return (
@@ -46,20 +54,26 @@ export const SlideFrameStrip: React.FC<SlideFrameStripProps> = ({
           >
             <button
               type="button"
-              aria-label={`第 ${idx + 1} 页 ${f.title}`}
+              aria-label={`第 ${idx + 1} 页 ${f.title}${f.hidden ? '（已隐藏）' : ''}`}
               aria-current={active ? 'page' : undefined}
               onClick={() => onSelectFrame(idx)}
-              className="absolute inset-0 z-10 rounded-xl"
-            />
+              onClickCapture={reorder.suppressDropClick}
+              onPointerDown={e => reorder.start(e, idx)}
+              aria-description={stepNumbers.has(f.id) ? 'Step ' + stepNumbers.get(f.id) + '，拖到已讲解页可交换顺序' : '拖动排序'}
+              title="拖动排序 · 两页都有 Step 时交换"
+              className="absolute inset-0 z-10 cursor-grab select-none rounded-xl"
+            >
+              <SlidePageMarkers hidden={f.hidden} draggable={frames.length > 1} step={stepNumbers.get(f.id)} />
+            </button>
             {/* Mini proportional 16:9 thumbnail showing real block positions */}
             <div
               style={{ backgroundColor: theme.bg, color: theme.text }}
               className="relative aspect-video rounded-lg overflow-hidden mb-1.5 border border-jj-ink/15"
             >
-              {f.blocks.map((b) => (
+              {f.blocks.filter(b => !b.hidden).map((b) => (
                 <div
                   key={b.id}
-                  style={slideBlockPercentStyle(b)}
+                  style={slideBlockPercentStyle(b, theme)}
                   className={`absolute rounded-jj-2 ${
                     b.content.kind === 'callout'
                       ? 'bg-[var(--md-sys-color-tertiary)]/55'
@@ -71,7 +85,7 @@ export const SlideFrameStrip: React.FC<SlideFrameStripProps> = ({
                             ? 'bg-[var(--md-sys-color-surface-container-lowest)]/25'
                             : 'bg-[var(--md-sys-color-outline-variant)]'
                   }`}
-                />
+                >{b.style?.shape && <ShapeIcon shape={b.style.shape} block={b} theme={theme} miniature />}</div>
               ))}
             </div>
 

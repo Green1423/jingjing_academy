@@ -22,13 +22,13 @@ impl VaultStore {
             ),
             (
                 "teach-slide-step",
-                "Slide：先完整备课与每页讲稿，收到开始指令后再逐页讲。",
-                "当前【Slide】先备课再开讲。先用 `slide_create_deck` / `slide_upsert_block` 定稿整套 4~7 页及每页 `notes`（120~260 字正式教学讲稿，UI 展示数学符号/公式用标准 `$...$`/`$$...$$`，不做 TTS 口语转写），版式或讲稿未齐只继续准备，不调用 `stage_point_and_say` / `commit_step`。收到开始讲解后才按页指向块讲解并提交。",
+                "Slide 一次提交整套课件和 Step。",
+                "【Slide】主讲用 slide_create_deck 一次提交全部页面、动画和对应的 Step 讲稿 stepNarration，同步生成每页一个 Step，整套就绪才开讲。旧课件用 slide_prepare_steps 按 frameId 提交缺少的 Step 讲稿。文字进入用 sentence，修改用 slide_set_frame_animations。修改先 stage_read_slides，局部用 slide_upsert_block、slide_update_frame、slide_remove_block。",
             ),
             (
                 "teach-math-step",
                 "数学画板2D/3D：自主切换维度，小步作图讲解。",
-                "当前【数学画板·2D/3D】。先读后写，每步1~2对象，不重画整板/脚本/CAS。平面用`mathboard_read`/`mathboard_upsert`/`mathboard_remove`，滑块可选`x`,`y`，可拖轨道或标签。空间用`mathboard_set_dimension(mode=\"3d\")`后`mathboard3d_read`/`mathboard3d_upsert`/`mathboard3d_remove`，可随时切回2D，两维分别保留；3D upsert传完整几何，引用point3d id。Canvas后台作图不切舞台：`mathboard_create_file(title,dimension)`→带fileId用对应upsert/remove→`canvas_insert_math_image(fileId)`。讲清关系用`stage_point_and_say`再`commit_step`；完节`isFinal:true`与`nextSuggestions`。",
+                "复平面先 mathboard_set_dimension(mode=\"complex\")，再 mathboard_complex_read / mathboard_complex_upsert / mathboard_complex_remove。复数点(x实,y虚)。先读后写，每步1~2对象，不重画整板/脚本/CAS。平面用`mathboard_read`/`mathboard_upsert`/`mathboard_remove`，滑块可选`x`,`y`，可拖轨道或标签。空间用`mathboard_set_dimension(mode=\"3d\")`后`mathboard3d_read`/`mathboard3d_upsert`/`mathboard3d_remove`，可切回2D，内容独立保留；3D upsert传完整几何，引用point3d id。Canvas后台作图不切舞台：`mathboard_create_file(title,dimension)`→对应upsert/remove带fileId→`canvas_insert_math_image(fileId)`。讲清关系用`stage_point_and_say`再`commit_step`；完节`isFinal:true`与`nextSuggestions`。",
             ),
             (
                 "teach-socratic-drill",

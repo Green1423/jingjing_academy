@@ -1,5 +1,21 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
+## 2026-12-24 会话退出恢复
+
+教学、提问分支、教务处、命题老师和用户主动初始化首页时，先把用户消息和带 `turnRecovery` 的助手占位写入笔记本，保存成功再启动模型。恢复信息包含原问题、已准备的资料引用和图片、消息 ID、尝试 ID、分支与 Step 参数。完成、手动停止或新提问会清理标记。自动系统同步不提供重试。
+
+生成时首批变化 200ms 后保存，后续有变化时最多每秒一次。前端 `src/store/turnRecovery.ts` 合并慢写入，`save_turn_progress` 只传当前助手消息。Rust 在原笔记本的保存锁内核对会话、消息和尝试 ID，保留当前舞台与其他消息。退后台会先排空流式缓冲，桌面关闭最多等 3 秒。强制终止只能恢复到最后一次成功写盘，旧数据没有恢复标记时不推断重发。
+
+进入原会话后手动点「重试」。复用原消息 ID，保留已输出正文和工具时间线。冷启动只补一次带图提问和续写前缀，已有私有历史时只补缺失部分。已提交 Step 不再自动重推。验证入口为 `tests/exitRecovery.test.mts`、`sessions_tests.rs` 和 `turn_tests.rs`。
+
+失败时先排空流式事件，原因作为本地 `timeline.kind = failure` 记录展示，正文、复制和朗读不包含报错。重试保留此前思考，即使当时尚无正文。旧版末尾的 ⚠️ 或失败系统记录在重试时转换，已拼在一起且没有分段标记的旧思考无法可靠拆分。
+
+教学与管家显式重试先校验目标会话的用户行、助手行、准备好的问题和本次尝试 ID。旧回合仅剩思考进度时，`RetryContinuation` 在目标时间线中向前跳过空白和连续失败，选择最近一段尚未转入正文或工具的可见思考。它作为 JSON 引用的临时工作草稿附在普通 user 级续写提示里。最多取末尾 8192 个字符，在小窗口按可用输入预算的 1/8 缩短。已输出正文和工具有独立的恢复路径。草稿只加在请求副本上，教学回合将其计入压缩预算，摘要和持久化模型历史不写入这份副本。无签名的草稿不得伪装成原生 thinking 块，无法还原模型内部状态。
+
+首个重试请求不带失败提示或错误详情。首次输出非空白正文时，保留完整的新思考、签名和首个正文片段，关闭该响应流，插入一次失败系统消息，并携带它重新请求续写。若先调用工具，等同批调用全部返回后插入，沿用正常的下一次请求。结束回合的工具不额外触发生成。仅有思考就再次失败、取消或空响应均不注入。
+
+运行时发出 `retry-reminder`，界面先排空本帧增量，再按「新思考 → 首段正文或工具结果 → 系统消息 → 后续输出」的顺序展示。重试开始前直接显示本地原因，重试进行中暂收起该行，系统消息出现后可在其下展开原始原因。前后思考各自保留。Rust 完成时一并保存重试时间线，避免进度存盘滞后导致顺序错乱。OpenAI 兼容协议和 DeepSeek 直接使用 system，标准 Anthropic 适配器在原位置使用 `<system-reminder>`。结束或回滚时清除临时提醒，保留界面记录。`turn_tests.rs` 的环回模拟服务核对实际请求、事件顺序及最终落盘。
+
 > 当前版本：**2.1.0-beta.38**（2026-12-21：修复teaching-task数学画板下一步影子预取被后端误拦；仅Android重打/Pad实测）
 > 生成日期：2026-12-15；最近更新：2026-12-19（§59 beta.2 排版/继续延伸/图上滑动条；§58 beta.1 按需制作与大厅去底栏；§57 alpha.8 主线大厅；§56 alpha.7 体验与连线；§55 alpha.6 主支线；§54 alpha.5 数学引用/Step/滑动条；§53 alpha.4；§52 alpha.3；§51 alpha.1；§50 及以下保留历史基线）
 > 原项目目录：`C:\Users\wkr56\.gemini\antigravity\scratch\jingjing-academy`
@@ -4671,3 +4687,183 @@ audio/
 - `CreateResourceModal.tsx:316,327,395` 取消四张截断。选图时逐张解码，单张失败提示文件名并保留其余图片。`sessionActions.ts:1359,1408` 原本按当前卡高乘序号计算位置，横竖混排会叠卡。现按前一张底边排布。保存时计入每次上传增加的版本号，避免最终会话被旧版本保护丢弃。切本后停止回写。
 - `newNotebookAttachments.test.mts`、`auditBeta2Fixes.test.mts` 已将限制性断言更新为任意格式可入库、未知二进制不走文本解码。Vault 测试覆盖原始字节、空文件、长文件名、同名不覆盖和预览。前端类型检查、328 项测试、构建与生产包检查通过。Rust kernel-vault 27 项、kernel-runtime 83 项和宿主库检查通过。
 - `node scripts/audit-new-notebook.cjs` 在 347×754、754×347、1024×768 和 1440×900 的 Edge 验证选择、拖放、粘贴、键盘、重试和批量导入。1024×768 另测两条对话并发提交与坏图混排。独立 Windows 调试客户端通过 WebView2 和真实 Vault 保存并重新载入 23 份资料，包含 20 个同名文件和空 PDF。67,108,865 字节样本的 SHA-256 与原件一致。未连接真实模型或 Android。单个文件仍需经过内存和 IPC，实际容量取决于运行环境。
+
+
+### 2026-12-24 · rc.8 重试提示与数学画板触屏布局
+
+- 相对 `acfecd9`，`retryActions.ts:23–44` 原来等重试结束才收起入口，`appActions.ts:227–237` 的 Toast 另等 3.2 秒。现在同一 store 管理定时器和重试 id，接受重试后先清入口和关联提示再执行。后续单独通知保留，TTS 系统回退失败凭原 id 更新，失败再给新入口。保留关闭、并发锁、消息内重试与跨本重置。
+- `index.css:448,507,556,1347–1359` 的 48px 可见高度改为和 Step 共用中号控件尺寸。触屏按钮仍有至少 48×48 CSS 像素的命中区。原 `MathBoardView.tsx:1323`、`MathBoard3DView.tsx:431` 与 `MathBoard3DCanvas.tsx:765` 的最小高度会截断短横屏，交互画板现在跟随容器。极短横屏将讲稿和时间线并排，讲稿翻页重置滚动，重试与错误同行避开相机和底栏。
+- `tests/retryNotifications.test.mts`、`hierarchyBackNavigation.test.mts`、`mathboardUnifiedShell.test.mts` 和 `node scripts/audit-notifications.cjs` 覆盖重试、同文案失败、触摸区和横屏安全区。前端类型检查、334 项测试、构建、生产包、四视口手势和 58 个界面检查通过。
+- OPD2404 横屏 1365×712（另以 135% 文字复测）、PLZ110 竖屏 347×589 和横屏 754×256、电脑 1440×900 通过。两台 Android 使用 USB 转发到本机隔离页，在 Edge 实测工作区前端，自动输入触摸与捏合。重试用可控失败和成功回调，未测正式 APK WebView 或真实 TTS 服务，未替换安装和数据。记录在本机 `.tmp/rc8-ui/`。
+
+### 2026-12-24 · rc.8 数学方程、向量与七类舞台手册
+
+- 原 `engine.ts:1750–1773` 将缺省端点绑定到创建时的视野，平移后曲线会消失。现在 `mathboard/functionDomain.ts` 处理区间、正负无穷与开闭端点，`engine.ts:1745` 随画板更新取当前可见范围。写入 JSON 时省略无限端点，保留旧文件的有限区间及反向闭区间绘制。属性与原式编辑均可改回无界。
+- 两维代数区共用 `mathboard/vectorExpressions.ts`。支持线性组合、dot、cross、norm、unit、angle（弧度）和 proj。直接查询只显示结果，不写文档或撤销栈。命名标量取提交时的数值，命名向量展开分量表达式并随参数联动。改写源向量需重新提交，2D 构造点作端点时不猜测其坐标。
+- `mathboard3d/algebraInput.ts:311` 支持显式函数与隐式方程。沿用 surface3d，隐式方程在 expr 保留等号并可设 zMin、zMax。`implicitSurface.ts` 在有限范围采样过零面，默认三个方向均为 [−4,4]。细小、相切、范围外曲面可能漏绘。正式帧复用校验解析出的几何，草稿及滑动预览独立。Node 24 在同一 870 面片球面上交替测量各 60 次，校验加绘制数据准备中位数由 5.78 ms 降至 3.19 ms，不含浏览器绘制。
+- `TopBar.tsx:177` 根据当前舞台打开按需加载的 `StageManual.tsx`，小屏在更多菜单。七页内容和跨页检索见 `utils/stageManual.ts`。短横屏代数区原来叠放两个滚动区会挤掉属性，`index.css:1436` 改成左右分栏。
+- 新增 `tests/mathboardAlgebra.test.mts`、`tests/stageManual.test.mts` 与 `scripts/audit-math-manual.cjs`。pnpm 类型检查、343 项测试、构建、生产资源检查、手册和手势两组四视口 Edge 验证通过。覆盖逐行代数示例、旧格式、SVG 导出、会话同步、手势与键盘焦点。剪贴板使用测试替身。本轮未测原生磁盘重启或 Android 实机，未改 Rust 或发布。
+
+### 2026-12-24 · rc.8 点积方程
+
+- `dot((x,y),p)=0` 原先直接进入标量解析，元组在逗号处报错。现在 `mathboard/vectorExpressions.ts:22,154` 识别函数内元组，在自动添加参数前按维度展开方程两侧的向量运算，保留坐标变量和滑动条。两维代数区共用。先定义同维向量 p，未定义时给出示例，不写文档。手册增加 2D 直线和 3D 平面的点积示例。
+- `equationInput.ts:362,557,811` 使用两点直线表示竖直线和可能转到竖直的参数直线。删除时回收不再被引用的隐藏辅助点。沿用原来按提交时的分量展开的规则，重新定义 p 不追溯改写旧图。
+- `pnpm typecheck`、`pnpm test`（347 项）、`pnpm build` 及 `audit-production.cjs` 通过。Edge 的 `audit-math-manual.cjs`、`audit-mathboard-gestures.cjs` 四个视口通过，零控制台错误。另测 347×754、1024×768 下 p=(1,a) 的 a 从 1 到 0 再到 −1，SVG 直线经过竖直位置继续旋转。未测原生客户端或 Android 实机。
+
+### 2026-12-24 · rc.8 代数区原始输入
+
+- 2D 和 3D 共用 `mathboard/algebraInputResult.ts`。每条定义仅在主对象保存去除首尾空白的 `algebraInput`。代数区一行一条原式，保留内部空格、标点、等式和区间，长式自动换行。辅助点、自动圆心和隐式参数不单列，显式定义参数时再显示。查询结果仅临时显示。旧文件、手绘对象或拖点等修改了定义的对象按当前定义显示，无法追溯缺失的原文。
+- 两维共用 `AlgebraObjectRow` 和 `useAlgebraSelection`。提交时只高亮图形，单击行展开属性。保留 2D 可编辑对象双击和右键原位编辑、显隐、改色、滑动条和撤销重做。修复长列表双击时属性面板挡住第二次点击、短横屏列表宽度变化和 3D 手机弹层色点缺失。删除或改写圆时只回收没有引用的自动圆心。
+- `pnpm typecheck`、`pnpm test`（352 项）、`pnpm build`、`node scripts/audit-production.cjs` 通过。`audit-math-manual.cjs` 和 `audit-mathboard-gestures.cjs` 在 Edge 的 347×754、754×347、1024×768、1440×900 均通过，零控制台错误。覆盖原式编辑、切换会话后重开、鼠标、滚轮、模拟触控板和双指触摸。本轮未测原生客户端磁盘重启或 Android 实机，未改 Rust。
+
+### 2026-12-24 · rc.8 表达式依赖、分类工具与复平面
+
+- 本节更新前文点积方程的处理规则。2D、3D、复平面代数区均接受非空原式，见 `equationInput.ts:1372`、`mathboard3d/algebraInput.ts:432`。底层解析器保留错误信息，`algebraDependencies.ts:92` 将解析失败、缺少引用或循环依赖的定义保存成 `unresolved`。不渲染失效的旧图形，`AlgebraObjectRow.tsx:91` 在原式前显示 ⚠️，单击看原因，双击或连续轻点两次原位修改。保留单击属性、色点、显隐、删除、右键、快捷键、撤销重做。纯查询仍即时显示答案，空白提交忽略。
+- `algebraDependencies.ts:135` 根据原始输入建立引用关系，对受影响的下游按依赖顺序重算。先写 dot((x,y),p)=0 再补 p=(3,4) 会自动恢复。修改、改名、修复和撤销按一次提交处理。绘图辅助点显式回收，未引用的错误行不随拖动重算。Node 单机用 64 条无关错误行及 a、b=2a，预热 25 次后测 100 次，更新中位数从 0.455 ms 降至 0.067 ms，不含 DOM 和绘制。
+- `MathBoardToolGroup.tsx` 复用分组图标布局，2D 与 3D 继续各管工具行为。切换到复平面可用顶部标签、C 键和舞台菜单。Re、Im 轴使用独立的 `complexPlane.objects/viewport`。支持 z=3+4i、w=conj(z)、p=i*w、abs(z)、arg(z) 等。复数计算只执行允许的算术与函数。复制和嵌入保留整个规范化画板，见 `mathboard/spec.ts:928`。复平面与 2D 共享平面引擎，3D 手势仍由独立组件处理。
+- Rust 提供 `mathboard_complex_read/upsert/remove`、维度切换、Canvas 后台建文件与插图。工具以 x 和 y 表示复数点的实部和虚部，保留角色、视口只读和几何校验。AI 工具写入结构化几何，前端代数输入处理文本表达式和依赖链。
+- `pnpm typecheck`、`pnpm test` 368 项、`pnpm build` 通过。GNU stable 的 `kernel-tools` 100 项、`kernel-runtime` 83 项及宿主库 `cargo check --locked` 通过。Edge 下 `scripts/audit-production.cjs` 通过。`audit-math-manual.cjs` 与 `audit-mathboard-gestures.cjs` 在 347×754、754×347、1024×768、1440×900 均通过，零控制台错误。手势测试含模拟触控板和双指触摸，未在 Android 或 Windows 原生客户端重新验收，未调用线上模型或打包发布。
+
+### 2026-12-24 · rc.8 滑动条右键与代数区 LaTeX
+
+- 原先 CompactRangeSlider.tsx 第 87 行无条件吞掉 contextmenu，GraphSlidersDock.tsx 第 42 行也缺少画板用来隔离手势的 data-mb-graph-sliders 标记。现在图上、侧栏和 3D 属性调值控件共用 SliderContextMenu.tsx，右键或聚焦轨道后 Shift+F10 可删除，Esc 退出。删除复用当前维度的 deleteObject，按已有引用与代数依赖处理，撤销一次恢复。保留数值输入框的复制粘贴、触控拖动时长按抑制、图上实时预览及松手单次提交。
+- 2D、3D 和复平面使用 latexNotation.ts 读取常用数学命令，解析结果由原有算式与几何校验处理。支持数学定界符、嵌套分式、根式、幂、下标、三角函数、对数、向量、共轭和无穷区间等，未实现完整 TeX。algebraDependencies.ts 按同样的语法跟踪引用与改名。残缺右式也保留左端定义，补全不会重复建行。修改区间端点保留公式与外层定界符。
+- AlgebraObjectRow.tsx 通过 algebraDisplay.ts 和现有 KaTeX 缓存排版，双击编辑和无障碍名称仍使用原始输入。不能绘制的定义前置 ⚠️，排版失败回退原文。数学手册包含可复制的 LaTeX 示例。Playwright 原式断言改读选择按钮的无障碍名称，避免误把 MathML、注释和字形三份内容当成一份原文，另验根号、分数、上标及双击取回原式。
+- pnpm typecheck、pnpm test（377 项，其中代数专项 41 项）、pnpm build、node scripts/audit-production.cjs 全部通过。主入口 gzip 从 125.99 kB 到 127.40 kB，vendor-mathjs 独立且体积不变。既有 JSXGraph eval 和大分块警告仍在。Edge 下 audit-math-manual.cjs 与 audit-mathboard-gestures.cjs 在 347×754、754×347、1024×768、1440×900 通过，控制台零错误。未改 Rust，未做原生客户端或 Android 真机验收，未打包发布。
+
+### 2026-12-24 · rc.8 参数隐式曲线、点选构造与微积分
+
+- 原 `equationInput.ts` 第 675、860 行附近会在判型失败时拒绝一般曲线，原 `engine.ts` 第 1735 行只按显式函数求值。现在保留直线、圆、显式函数的专用几何，其他合法等式由 `implicitCurve.ts` 在视区内采样。用 `function.expr` 保存等式，保持原式、对象 id、滑动条联动、依赖修复、撤销和序列化。`Curve(a*cos(t),sin(t),t,0,2*pi)` 走 `parametricCurve.ts`。`x+a*y=2` 可穿过竖直方向。`x^2=a*y` 在 a=0 时保留竖线，参数离开零后恢复抛物线。细环、孤立点和一般不变号重根仍可能漏绘。
+- `calculus.ts`、`numerics.ts` 复用 mathjs 和原有标量校验，支持左右极限、导数、偏导、微分、切线、数值积分、有限范围二重定积分、求和与连乘。`Integral(f)` 表示从 0 到 x 的累积积分，`IntegralBetween(f,g,a,b)` 对 f−g 取有向积分。无名数值查询不写文档，命名表达式随依赖重算。数值估计可能不收敛，分段求导按分支处理，分界点需另验。零点和极值点工具依赖区间两端的函数值或导数异号。
+- `texMath.ts` 在 `latexNotation.ts` 读取分组前解析数学环境、局部宏、微积分记号、cases、连写不等式等。保留 KaTeX 排版与原文编辑，无法计算的输入保留警告行。没有通用 TeX 文档执行环境，也未覆盖整个 GeoGebra 命令集。`stageManual.ts` 数学手册给出用法。
+- `MathBoardConstructions.ts` 替代 `MathBoardConstructDialog.tsx`。构造、度量、复数与分析工具按画板提示点选图形或代数行。Esc 可取消，手机上仍能主动打开侧栏。定积分和曲线间积分临时阴影随视口更新，关闭或改数据后清除。3D 支持按顺序选点作线段、向量、多边形或指定立体中心，点选显式曲面可沿 x、y 求偏导或累积积分。保留手势、右键滑块菜单、双击原式、拖动时仅预览和结束单次提交。
+- Node 本机预热 6 次后取 30 次均值。1400×900 视区的椭圆采样从逐点 mathjs 求值的 6.85 ms 降至 0.45 ms。两条直接引用同一滑动条的隐式曲线更新从逐条重新判型的 47.36 ms 降至 0.015 ms。仅比较计算路径，不含 DOM 或绘制。改名、函数展开和依赖修复仍走完整解析。
+- `pnpm typecheck`、`pnpm test`（395 项通过，含 59 项代数专项）、`pnpm build` 和 `node scripts/audit-production.cjs` 通过。主入口 gzip 127.40 → 131.00 kB，独立 vendor-mathjs 仍为 194.21 kB。既有 JSXGraph eval 和大分块提示仍在。Edge 下 `node scripts/audit-math-manual.cjs` 和 `node scripts/audit-mathboard-gestures.cjs` 在 347×754、754×347、1024×768、1440×900 通过，控制台零错误。含椭圆轴比变化、抛物线过零、二重积分、工具点选、积分阴影和触摸手势模拟。本批未改 Rust，未在 Windows 原生客户端或 Android 真机复测，未打包发布。
+
+### 2026-12-24 · rc.8 可选吸附与重叠对象轮选
+
+- 修复前，在 `f(x)=x`、`g(x)=-x`、`h(x)=x^2` 的公共点连续点两次，曲线间积分一直要求选择另一条函数。原 `engine.ts:897–921,1406–1412` 与 `MathBoardView.tsx:970` 各自只保留单个命中，重叠对象的原生 down 还会覆盖彼此。原 `MathBoardConstructions.ts:99` 和 `spec.ts:684` 也排除了函数交点。
+- `engine.ts` 统一在释放时判定轻触，排除拖动、第二指、取消事件和右键。点和路径在 12 CSS 像素内按类型与距离排序，`snap.ts` 的 `cycleHits` 在 9 像素内按首次顺序轮选。避开 JSXGraph 对鼠标和触摸采用不同的点命中范围。347×754 实测圆心距点击处约 27 像素，旧触摸候选多了该圆心导致重置。保留面、角和度量的原生命中。右键沿用当前位置的轮选对象，工具参数跳过重复或类型不符的候选，交点接受函数。3D 只在点击时读取同一 SVG 内的命中层并按对象去重，保留旋转、标签和多指手势。
+- 2D 与复平面通过设置或空白处右键选择已有点、中点、直线与线段、曲线与圆、网格。默认点和网格，`jj_mathboard_snap_kinds` 保存类型，`jj_mathboard_snap` 保留 S 总开关。关闭吸附仍能直接点击已有顶点。预览、创建和拖动释放共用 `resolveSnap`，16 像素范围内先点、再中点、再线或曲线，最后网格。投影依据渲染采样分段近似，跳过非有限断口。吸附仅定位，动态中点需用构造工具。3D 仅支持投影命中轮选。手册已同步。
+- `tests/mathboardSnap.test.mts` 和 `tests/mathboardAlgebra.test.mts` 覆盖轮选、投影、断口、偏好恢复和曲线交点引用。`scripts/audit-math-manual.cjs` 增加相邻与相交曲线、混合输入、重合复数点与 3D 点、右键、拖放、撤销和禁用吸附。Edge 1440×900 下单个任务派发 120 次移动，预览读取画板外壳布局 120 → 1 次。只测布局读取次数，未测整帧耗时。
+- `pnpm typecheck`、`pnpm test`（400 项，新增 5 项）、`pnpm build`、`node scripts/audit-production.cjs` 通过。主入口 gzip 131.00 → 131.01 kB，vendor-mathjs 保持独立 194.21 kB，既有 JSXGraph eval 和分块大小提示仍在。`node scripts/audit-math-manual.cjs` 与 `node scripts/audit-mathboard-gestures.cjs` 在 347×754、754×347、1024×768、1440×900 均通过，控制台零错误。测试环境为 Playwright + Edge 模拟输入，本轮未在原生客户端或 Android 硬件复测，未改 Rust，未打包发布。
+
+### 2026-12-24 · rc.8 交点恢复与自动取点
+
+- 用通过 A、B 的水平直线与 `x^2/4+y^2=k` 作交点 C 复现。原 `engine.ts:1859` 只填充隐式曲线的 dataX、dataY，原 `engine.ts:1594` 立即调用原生求交，JSXGraph 1.14.4 的 `geometry.js:2801` 在采样点分配前访问 `points[0].usrCoords`。单独提前更新仍会把共享端点当作两个交点。`implicitCurve.ts` 现按原始分段求交，跳过非有限断口，限制线段、向量与射线范围，去重并按主轴排序。`snap.ts` 对缺失的采样点也断开路径。
+- `engine.ts` 的交点预检与绘制共用求解逻辑。显式曲线遇到同一采样顶点被连续返回时再检查下一个候选。保留原生直线和圆的交点顺序。视区内没有隐式曲线采样时静默隐藏，恢复后原位重画，不再标记采样警告。语法、引用和实际绘制异常仍提示。隐式交点精度仍取决于视区采样，极小环和相切可能漏采。
+- `MathBoardView.tsx`、`MathBoardConstructions.ts` 与手册同步。新建交点默认自动取至多两个不同的点，各自有独立 id、标签与引用，同一次提交可一起撤销。点“自动取点”可切换单取交点 1 或 2。旧文档保留原有交点数量。仅在点选完成时决定新建数量，拖动或缩放不新增文档对象。
+- `pnpm typecheck`、`pnpm test`（402 项）、`pnpm build`、`node scripts/audit-production.cjs` 通过。主入口 gzip 131.01 kB，独立 vendor-mathjs 194.21 kB。既有 JSXGraph eval 和大分块提示仍在。`scripts/audit-math-manual.cjs`、`scripts/audit-mathboard-gestures.cjs` 在 Edge 347×754、754×347、1024×768、1440×900 全通过，控制台零错误。新增 C/D 实际坐标、同次撤销、参数无解与恢复、反序单取的回归验证。另用隔离页验证两圆相切、相交、拖动、直线和抛物线、两显式函数。未在原生客户端或 Android 真机复测，未改 Rust 或打包发布。
+
+### 2026-12-24 · rc.8 全局公式展示
+
+- 截图中的标题没有定界符。原 `TopBar.tsx:350` 直接输出首页标题，`DeferredInlineMath.tsx:9` 和 `MathMarkdown.tsx:177` 跳过裸公式，`hub/SessionsCard.tsx:147` 删除摘要中的美元符号。现由 `src/utils/mathText.ts` 共用 `parseNoteMathAt` 和裸公式识别，覆盖 `e^{ix} = cos x + i sin x` 等写法。`InlineMath` 保留 Markdown，`MathText` 在原纯文本控件中只排版公式。沿用 KaTeX 缓存、按需加载和不信任 HTML 的设置。金额、路径和代码按原文处理，歧义或多行公式建议使用 `$…$`、`$$…$$`、`\(…\)` 或 `\[…\]`。
+- 顶栏、侧栏、进度与课程、输入提示、会话和文件、支线、试卷与错题、笔记预览及大纲等展示入口共用渲染。大纲 `text` 保留纯文本，`displayText` 仅供展示。进度按容器宽度分栏。2D 标签沿用 JSXGraph，3D 仅在含公式的标签处用 HTML，保留标签拖动、相机和 SVG 刻度。`data-jj-tex` 让正文选区与右键复制得到一次原式。未改存储、原文编辑、原生控件文本或导出格式。
+- `tests/mathText.test.mts` 新增 6 项。`pnpm typecheck`、`pnpm test`（408 项）、`pnpm build`、`node scripts/audit-production.cjs` 通过。主入口 gzip 131.01 → 132.55 kB，独立 vendor-mathjs 保持 194.21 kB。仍有 JSXGraph eval 与分块大小提示。`scripts/audit-global-latex.cjs`、`scripts/audit-math-manual.cjs`、`scripts/audit-mathboard-gestures.cjs` 通过 Edge 四视口 347×754、754×347、1024×768、1440×900，控制台零错误。仅浏览器及模拟手势验证，未改 Rust，未跑原生客户端或 Android 真机，未打包发布。
+
+### 2026-12-24 · rc.8 幻灯片退出页面总览后恢复舞台
+
+- 在四页测试文稿复现。原 `SlideEditorView.tsx:132,419` 保留父组件而切换舞台 DOM。原 `slide/useSlideCanvasScale.ts:15–30` 只在首次挂载绑定 ResizeObserver，旧节点被移除后仍用零尺寸更新缩放，新节点没有监听。早期版本已有该问题，`bca2e3e` 将最小可用宽度从 240 降为 1 后，退出总览会只剩 1 像素宽。现按编辑舞台挂载状态在绘制前重新测量并绑定，清理旧监听，忽略失效节点和零尺寸。
+- 总览、缩略图与翻页条共用选页操作，切换页码时结束上一页揭晓预演，单纯开关总览不重置当前页。总览卡片可键盘选页，窄屏返回按钮保持一行。横屏侧边空间充足时翻页条避开幻灯片。未改存储或放映缩放。
+- 新增 `tests/slideOverview.test.mts` 四项和 `scripts/audit-slide-overview.cjs`。`pnpm typecheck`、`pnpm test`（412 项）、`pnpm build`、`node scripts/audit-production.cjs` 通过，仍有 JSXGraph eval 与大分块提示。Edge 347×754、754×347、1024×768、1440×900、1967×1248 验证工具栏、右键、G、返回、触摸与键盘选页、调整窗口、预演、演示、拖动缩放、撤销重做。隔离 Windows Tauri 开发客户端 WebView2 1380×880 实测切换、菜单、选页、G 与返回，舞台保持 864×486，文档修订号和撤销栈不变，控制台零错误。未测 Android 真机，未改 Rust 源码，未打包发布。
+
+### 2026-12-24 · rc.8 幻灯片功能区、动画与逐句讲稿
+
+- 移除原 `SlideInspector.tsx:160–221` 固定即时与 S1–S4 选择器。桌面按开始、插入、绘图、设计、切换、动画、幻灯片放映、记录、审阅、视图组织，窄屏用分类选择器。保留原工具、右键、F5 / G / Esc、页面总览、设置中的可见性预演。小屏展开属性或动画窗格后翻页条避开舞台。
+- 前后端 `SlideFrame` 增加可选 `animations` 和 `transition`。仅在缺失 animations 时按原 revealOrder / revealEffect 投影，显式空数组表示清空动画。复制页同时重映射目标和触发对象，删除对象同步移除目标动画，失效的对象触发降为单击。进入、强调、退出、动作路径共 12 个效果，支持单击、进页、与上一项同时、上一项之后、指定对象、讲稿第几句六类触发，时长和延迟以毫秒存储。记录本页单击时间保存为进页后的延时。切换可统一到全部页。
+- `slidePlayer.ts` 每页管理计时器与 Web Animations，退出、换页、回退清理。仅使用 transform / opacity，兼容减弱动效与截图冻结。放映可点讲稿跳句，普通朗读和 Step 同步按原文句序，切换舞台保留原分页方式。原 `kernel-tools/src/dispatch_slide.rs:93–137` 允许缺稿覆盖文稿。现 AI 新建整套或追加新页须同时交稿，缺失或占位会在写入前指出缺稿页。单块修订省略动画时保留原设置，已有手动页仍可补稿。
+- `tests/slideAnimations.test.mts` 新增 6 项，`tests/slideOverview.test.mts` 新增 1 项。通过 `pnpm typecheck`、`pnpm test`（419 项）、`pnpm build`、`node scripts/audit-production.cjs`。主入口 gzip 132.55 → 134.18 kB，SlideEditorView 24.24 kB，vendor-mathjs 194.21 kB。仍有 JSXGraph eval 与大分块提示。GNU stable --locked 的 kernel-tools 101、kernel-runtime 83、kernel-export 6 项库测试和宿主 check --lib 通过。
+- `scripts/audit-slide-animations.cjs` 和 `scripts/audit-slide-overview.cjs` 通过 Edge 347×754、754×347、1024×768、1440×900，总览另验 1967×1248。隔离 Windows Tauri WebView2 1380×880 实测触发、时序、回退、记录、复制与磁盘回读，包括转场、讲稿、第 2 句绑定、时长、延迟、路径与触发对象。控制台零错误。语音仅测试模拟朗读回调与 Step 原文分页定位，未调用真实模型或语音合成，Step 改写原文可能无法匹配。PPTX / PDF 仍静态导出。未测 Android 真机，未打包发布。
+
+### 2026-12-24 · rc.8 侧栏右键删除学习会话
+
+- 原 `resolveContextTarget.ts:151` 优先使用页面选区，正文仍有选区时，侧栏会话行会弹出选中文字菜单。现在侧栏会话行优先按会话 ID 定位，正文选区操作和笔记本菜单保持原行为。
+- 原 `sessionActions.ts:1041` 删除当前三层主线会清空工作副本，触发文件只读检查。现在确认删除范围后单独移除会话及后代，清理所属试卷、日程和工作副本。当前会话被删除时复用 `resetTransientSessionState` 返回首页，保存成功后才清理对应的私有历史。三层主线文件只读和 `open_teaching_stage` 限制继续生效。
+- 新增 `tests/sidebarSessionDeletion.test.mts` 5 项。通过 `pnpm typecheck`、`pnpm test`（430 项）、`pnpm build`。Edge 在 347×754、754×347、1024×768、1440×900 实点删除、取消、保留其他会话，控制台零错误。独立临时目录的 Windows Tauri 开发客户端用虚构数据经右键菜单删除三层主线和单条会话，磁盘回读确认笔记本和其余笔记正文保留。未测 Android 真机。
+
+### 2026-12-24 · rc.8 幻灯片「开始」与文字框
+
+- `SlideEditorToolbar.tsx:121` 撤销与重做固定在分类行右端。`SlideHomeRibbon.tsx:200` 提供舞台内的对象剪贴板、一次性格式刷、新建与复制幻灯片、字体与段落、横竖排、12 种 SVG 形状、排列、查找替换。窄屏按组展开，搜索按原文匹配页标题、文字、表格与图片说明，保留讲稿和图片地址。未选中对象时默认只显示当前页标题。整套标题与主题在设计，讲稿在审阅。
+- 新增文字统一用 text。旧 callout 可继续读取，首次在统一文字编辑器修改时保留原 id、标题、正文、配色、几何与动画。8 组预设、圆角/边框/底色开关随主题渲染。编辑与放映共用文字框和 SVG，文字选区支持 Markdown 强调、下划线、删除线、颜色和高亮。Rust 的 SlideBlock.style、SlideDeck.theme 都是可缺省字段，单块精修省略样式时保留原文字样式。PPTX 为静态导出，SVG 映射到 DrawingML 预设，未验证 PowerPoint 中的逐像素一致性。
+- 原新增逻辑仅遍历现有页，空文稿添加对象无落点。`useSlideHome.ts:86` 统一新增并在无页时一次创建第一页。`SlideStageBlock.tsx:66` 移除选中及聚焦态强制置顶，让层级调整可直接看到，保留拖动抬升与缩放手柄。额外的 kernel-vault 测试发现旧数学提示为 944 字节，精简措辞以满足既有单篇及总长度约束，工具名及手势契约保留。
+- 新增 tests/slideHome.test.mts、scripts/audit-slide-home.cjs 和 kernel-export 样式往返与 XML 断言。pnpm typecheck、pnpm test（429 项）、pnpm build、node scripts/audit-production.cjs 均通过。工作区构建 gzip 主入口 135.37 kB、SlideEditorView 29.72 kB、vendor-mathjs 194.21 kB，仍有 JSXGraph eval 和大块提示。GNU stable --locked kernel-export 7、kernel-vault 27、kernel-tools 102、kernel-runtime 83 项测试及宿主 check --lib 通过。
+- Edge 的 home、animations、overview 三组 Playwright 实测 347×754、754×347、1024×768、1440×900，总览另验 1967×1248。隔离 Windows WebView2 1380×880 实测编辑、放映与保存后磁盘回读。控制台零错误。未测 Android 真机，未打包发布。
+
+### 2026-12-24 · rc.8 幻灯片插入、框选与直接选字
+
+- 按用户参考图在 SlideInsertRibbon.tsx:74 分组保留九项。表格支持行列网格或示例，图片支持本机选择和链接。日期时间固定在插入时刻，编号随当前页序更新，PPTX 按导出时页序写入。已移除格式刷及手册入口。
+- 原 SlideStageBlock.tsx:42 整块按下就移动，SlideStage.tsx 的 select-none 和 useSlideHome.ts:48 只读取属性编辑框选区，使画面文字不能直接套用格式。现在在正文拖动选字、框边或框内空处拖动移动、画布空白拖动框选相交对象。Shift/Ctrl 点选增减，批量移动只提交一次，复制时重映射组内动画引用。截图提问模式保留独立的框选和 Escape 键。触控实测发现段落 overflow-x-auto 抢走手势并发出 pointercancel，在 index.css:821 仅对舞台文字行父元素设 touch-action。
+- slideTextDom.ts 从渲染文本映射到 Markdown UTF-16 区间，跳过公式内部 DOM 和链接地址。SlideBlockStyle.runs 与 pageNumber 均可缺省。字体属性按选区，列表、缩进和对齐按段落，横竖排按整框。编辑和放映复用同一套样式。tests/slideText.test.mts、tests/slideHome.test.mts、scripts/audit-slide-home.cjs 和 kernel-export XML 测试覆盖新增行为，原格式刷用例改为框选批量设色。
+- pnpm typecheck、pnpm test（435 项）、pnpm build、node scripts/audit-production.cjs 均通过。gzip 主入口 135.37 kB 不变，SlideEditorView 从 29.72 增至 33.91 kB，vendor-mathjs 194.21 kB 不变，仍有 JSXGraph eval 和大块提示。GNU stable --locked 的 kernel-export 8、kernel-vault 27、kernel-tools 102、kernel-runtime 83 项及宿主 check --lib 通过。
+- Edge 的 home、animations、overview 三组 Playwright 在 347×754、754×347、1024×768、1440×900 通过，总览另验 1967×1248。隔离 Windows WebView2 1380×880 实测插入、框选、选字、放映，保存后回读确认局部样式及页码。控制台零报错。触屏用浏览器模拟，未用 Android 真机或 PowerPoint 桌面版验收，未打包发布。
+
+### 2026-12-24 · rc.8 幻灯片拖拽排序与一页一个 Step
+
+- SlideFrameStrip 和 SlideOverview 共用 slideReorder.ts 与 SlidePageMarkers.tsx。鼠标、笔拖缩略图，触屏拖左上角手柄，卡片其他区域仍可滚动。复用 trackPointerDrag 合帧，支持边缘滚动、Esc 取消和捕获丢失清理。触摸手柄把捕获交给按钮时，忽略子节点冒泡的 lostpointercapture，避免中途取消。按钮、右键删除共用 removeSlide.ts，带 Step 先确认删除，确认后重读上下文。tests/appShellStreamingSubscription.test.mts 的最后一页保护断言随入口迁移。
+- src/utils/slideSteps.ts 与 kernel-tools/src/slide_steps.rs 按 StepSnapshot.slideFrameId 绑定页面。旧文件从页或能唯一定位的块焦点推断，跨页或重名不猜，同页多条旧记录不自动合并。两页都有 Step 时互换，含草稿时按落点插入，补讲插入对应位置。前端排序同时维护活动 Step、完成标记、会话、关联追问和撤销历史。改稿同步讲解并清旧读稿缓存，动画编辑不增加 Step。
+- 新的 Slide 讲解按页序每页一次 commit_step。stage_point_and_say 可回看已讲页，同一轮的讲稿锚点限于本页。AI 可调用 slide_set_frame_animations，frameIndex 从 0 开始，可传 frameId 核对，用完整数组设置本页动画，sentence 从 1 开始。手册已补操作说明。改稿导致句子编号失效时需在动画窗格检查并重新指定。
+- 新增 tests/slideSteps.test.mts、scripts/audit-slide-reorder.cjs 和 Rust 工具回归测试。pnpm typecheck、pnpm test（440 项）、pnpm build、node scripts/audit-production.cjs 通过。工作区 gzip 主入口从 135.37 增至 137.42 kB，SlideEditorView 从 33.91 增至 35.29 kB，vendor-mathjs 194.21 kB 不变，仍有 JSXGraph eval 和大块提示。GNU stable --locked 的 kernel-export 8、kernel-vault 27、kernel-tools 103、kernel-runtime 83 项及宿主 check --lib 通过。
+- Edge 的 reorder、overview、animations、home 四组 Playwright 验证 347×754、754×347、1024×768、1440×900，总览另验 1967×1248。实测交换后跳回 Step 1，讲稿第 1 句结论隐藏，第 2 句淡入，无额外 Step。隔离 Windows WebView2 1380×880 验证排序、撤销重做、页及 Step、动画和活动索引的保存回读。控制台零报错。触摸为浏览器模拟，AI 工具经 Rust 测试，未连远程模型，未测 Android 真机，未打包发布。
+
+### 2026-12-24 · rc.8 幻灯片切换功能区
+
+- 按用户参考图删除 SlideEditorToolbar 的「绘图」「设计」标签。形状、流程图在插入，参考线在开始及视图，主题在幻灯片设置，整套标题移至审阅。原侧栏 SlideTransitionPanel 移除，新增 SlideTransitionRibbon，预览、图示效果、秒数及应用到全部直接在顶栏，窄屏按完整按钮宽度滚动。SlideTiming 共用动画及切换的秒数输入校验。原 home、animations 浏览器测试随真实入口调整。
+- SlidePageTransition 复用编辑区预览和放映。支持无、平滑、淡入/淡出、推入、擦除、分割、显示、切入、随机线条、形状、揭开、覆盖、闪光和原有缩放。未设定的旧页仍按 260ms 推入处理。仅 transform 和 opacity，遵循减少动效与截图冻结，快速翻页时取消临时层。放映只重绘上一页仍可见的块，保留讲稿/Step 和页内动画。平滑先匹配相同 id，再按相同文字或图源配对，未匹配对象淡化。临时层按原版式重绘，未还原上一页动作路径的终点。PPTX 仍静态导出。
+- pnpm typecheck、pnpm test（442 项）、pnpm build、node scripts/audit-production.cjs 通过。gzip 主入口 137.42 → 137.43 kB，SlideEditorView 35.29 → 38.16 kB，vendor-mathjs 194.21 kB 不变，既有 JSXGraph eval 和大块提示仍在。GNU stable --locked 的 kernel-export 8、kernel-vault 27、kernel-tools 104、kernel-runtime 83 项及宿主 check --lib 通过，Rust 模型和工具 schema 覆盖全部效果。
+- Edge Playwright 的 transitions、home、animations、overview、reorder 在 347×754、754×347、1024×768、1440×900 通过。新增 scripts/audit-slide-transitions.cjs 覆盖模拟触控、切换预览、减弱动效、时长、应用到全部、撤销重做、快速翻页、隐藏对象不泄露。隔离 Windows WebView2 1380×880 实测操作及保存回读，控制台零错误。未测 Android 真机，未打包发布。
+
+### 2026-12-24 · rc.8 幻灯片动画功能区
+
+- SlideAnimationRibbon 与 SlideAnimationPanel 通过 useSlideAnimationEditor 共用当前页的对象与动画序号。选中对象后可直接设置进入、退出，按方向替换保留触发方式与时序。多选可批量应用或清除。「无」仅清除选中对象的全部动画，窗格仍可追加同类效果、编辑强调和路径、逐项删除。动画窗格按钮切换显隐，选择指定对象或讲稿触发时展开窗格。紧凑布局从「计时」调整时序和排序。动画与切换共用 useSlideGallery 和 SlideTiming。手册已更新。
+- 进入和退出各 13 项，原效果名仍可读取。slideObjectEffect 使用 Web Animations 的 transform / opacity 和临时 SVG 裁切区域。slidePlayer 在同一对象切换效果、回退、退出、减少动效及截图冻结时收尾。Rust SlideEffect 与创建课件、更新块、设置整页动画的 schema 一并扩充。新动画需配套的新版宿主读写。PPTX 和 PDF 导出仍静态。
+- pnpm typecheck、pnpm test（444 项）、pnpm build、node scripts/audit-production.cjs 通过。gzip 主入口 137.43 → 138.01 kB，SlideEditorView 38.16 → 40.96 kB，vendor-mathjs 194.21 kB 不变，既有 JSXGraph eval 和大块提示仍在。GNU stable --locked 的 kernel-export 8、kernel-vault 27、kernel-tools 105、kernel-runtime 83 项和宿主 check --lib 通过。
+- 新增 scripts/audit-slide-animation-ribbon.cjs，与切换测试复用 run-slide-audit.cjs。Edge Playwright 在 347×754、754×347、1024×768、1440×900 验证 26 项效果、展开库、窗格联动、计时、排序、清除与撤销、逐句触发、减少动效、预览与中断清理。原 animations、transitions、overview、reorder、home 均通过。隔离 Windows WebView2 1380×880 实测并保存回读 splitIn 第 2 句与 bounceOut，控制台零错误。触控为浏览器模拟，未连远程模型或 Android 真机，未打包发布。
+
+### 2026-12-24 · rc.8 动画时间表与单一进出效果
+
+- 本节更新上一节的同类动画追加规则。每页每个对象最多一条进入、一条退出。窗格可分别选择或清空，替换同方向效果保留原位、触发方式、讲稿句序、延迟和时长。先有退出再添加进入时插到退出前。强调和动作路径仍可追加。顶栏「无」清空所选对象的全部动画。
+- SlideAnimationTimeline 用绿色进入、红色退出、黄色强调、蓝色动作路径配合文字显示。独立触发各自从零起算，联动时间复用放映的 animationGroups。左柄排序、拖条改延迟、右端改时长，方向键微调 50ms，Shift 加方向键调 500ms。指针捕获与 rAF 预览，松手提交一次，Esc、取消、失去捕获回滚。时间表行内 Delete 或 Backspace 只移除该动画。
+- 旧档通过 uniqueDirections 只显示和播放每个对象首条进入和首条退出。打开不改原数组，窗格提示重复，编辑动画后写入去重结果，可撤销。Rust page_animations 在创建课件、更新块和设置整页动画时写前拒绝同对象同方向重复项。手册和工具说明已同步。
+- pnpm typecheck、pnpm test（446 项）、pnpm build、node scripts/audit-production.cjs 通过。gzip 主入口 138.01 → 138.32 kB，SlideEditorView 40.96 → 43.08 kB，vendor-mathjs 194.21 kB 不变。既有 JSXGraph eval 和大块提示仍在。GNU stable --locked 的 kernel-export 8、kernel-vault 27、kernel-tools 106、kernel-runtime 83 项和宿主 check --lib 通过。
+- 新增 scripts/audit-slide-timeline.cjs，覆盖独立进出、拖动与取消、键盘、关联时间、颜色、单次写入、旧档去重与撤销。Edge Playwright 的 timeline、animation-ribbon、animations、transitions、reorder、overview、home 在 347×754、754×347、1024×768、1440×900 通过。与构建并行时横屏打开标签超时一次，单独复跑四视口均通过。隔离 Windows WebView2 1380×880 已验证保存回读与旧档撤销，控制台零错误。触控为浏览器模拟，未测 Android 真机或远程模型，未打包发布。
+
+### 2026-12-24 · rc.8 幻灯片视图与跨舞台图形编辑
+
+- 视图栏的标尺、网格线、参考线分别开关，普通视图与页面总览保留。标尺在可拖拽区域外，fitSlideEditor 按标尺开关预留间距。插入栏九项命令按组分隔。切换工具栏分类不切换属性栏、不改变折叠状态。动画窗格与讲稿使用独立入口，选讲稿句序或指定对象触发时仍可进入动画窗格完成设置。页面、文字、编号、形状、表格、图片、图表和流程图按所选内容显示对应属性，保留返回属性、撤销、快捷键和播放。
+- Slide、笔记和画布卡片共用 DiagramEdits、FlowBuilder、ChartBuilderModal。流程图从模板或已有图编辑文字、形状、布局、连线、分支，点预览节点定位，支持放大。图表支持数据回填、分类表多格粘贴、气泡大小和仪表范围。无效数据默认阻止保存，可确认只保留有效行。继续用原 Markdown 围栏存储。复杂 Mermaid 指令、未支持的图表格式保留原文，不保证任意 Mermaid 或外部 ECharts option 都可视化编辑。非流程图 Mermaid 仍走渲染。
+- diagramEditing 用围栏行号定位多张图，只替换目标正文，保留引用、缩进与换行。笔记中插入整张图避开已有代码块，普通流程图内可在当前行后加节点。domMorph 遇到图源改变时换掉宿主并清理旧渲染器，未修改的图继续复用。修复 pictorialBar、themeRiver 等含大写字母的图表类型误拒。各舞台手册已同步。
+- tests/slideOverview.test.mts 的源码契约加入标尺参数及 effect 依赖，保留总览重挂和清理断言，增加间距实测。新增 tests/diagramEditing.test.mts。pnpm typecheck、pnpm test（455 项）、pnpm build、node scripts/audit-production.cjs 通过。gzip 主入口 138.32 → 138.84 kB，SlideEditorView 43.08 → 43.95 kB，vendor-mathjs 194.21 kB。既有 JSXGraph eval 和大块提示仍在。
+- Edge Playwright 的 scripts/audit-slide-diagrams.cjs、scripts/audit-diagram-editors.cjs、home、timeline、animation-ribbon、animations、transitions、reorder、overview 覆盖 347×754、754×347、1024×768、1440×900。隔离 Windows WebView2 1380×880 已验证流程图与六个图表数据保存回读，控制台零错误。移动触屏为浏览器模拟，未测 Android 真机，未打包发布。
+
+### 2026-12-24 · rc.8 幻灯片笔记、图片来源与共享编辑器
+
+- 新建菜单增加幻灯片笔记。独立课堂使用 slide-step，同会话新建 .slides 走 stageFiles 的归档和切换流程，首张空白页不复用旧页或 Step。功能区保留开始、插入、切换、动画、审阅、视图，放映和记录命令在幻灯片设置，播放按钮和 F5 仍可用。
+- MaterialImagePicker.tsx 中的 ImageSourceMenu 统一了画布、Markdown、幻灯片的插图和图片替换。一个入口选择本机或当前笔记本学习资料，幻灯片新增图片还可用链接。本机选择必须在菜单事件中同步唤起，资料只读取所选图片，过期结果丢弃。NoteEditorView 的外部点击检测排除该菜单和图表编辑按钮，以免触屏按下后工具栏收起、按钮移位。
+- 画布点图表、流程图、表格直接进编辑器，保存才在当前视野内建卡，取消不建卡。单独图表、流程图、表格卡直达对应编辑器，标题栏右侧放消化度和删除按钮。混合卡仍可编辑原文和按序号选图。FlowchartInsertButton 替代 FlowchartInsertPopover，FlowPreview 支持节点间指针拖线。TableBuilder 共用于三处，Slide 保存原生 headers/rows，Markdown 和画布保存管道表格。表格支持按单元格编辑、增删行列、粘贴多格、预览和撤销所在文档的修改。
+- Markdown 字体语法示例为 [font=kai][size=32]重点[/size][/font]。字体允许 sans、serif、kai、mono，字号 8 到 200。单行成对标签生效。Slide 跨段或跨 Markdown 边界的选区保留 runs，整框沿用原生样式。Rust 导出按文本 run 写入 PPTX。
+- AI 新工具 slide_update_frame、slide_remove_block 配套角色、读写检查、技能描述和视觉反馈。stage_read_slides 列出 imageMaterials，创建和更新对象接受 materialId、样式、形状及进入效果。仅从本笔记本 sources 读取图片，按文件头识别 PNG/JPEG/GIF/WebP。局部修改省略项保留，删除对象清理关联动画和焦点。交换两张已讲解页时 Step 一起交换，草稿页互换不产生 Step。改稿导致句序越界时需同步提交新的动画。
+- 新增 tests/slideAuthoring.test.mts、scripts/audit-slide-authoring.cjs 和 Rust 工具及导出测试。旧 Playwright 脚本同步更新了分类菜单、选图入口、选区源码和流程图插入路径。pnpm typecheck、pnpm test（461 项）、pnpm build、node scripts/audit-production.cjs 通过。gzip 主入口 138.84 → 144.61 kB，SlideEditorView 43.95 → 43.65 kB，vendor-mathjs 194.21 kB。既有 JSXGraph eval 和大块提示仍在。GNU Rust --locked 测试 kernel-tools 108、kernel-runtime 84、kernel-vault 27、kernel-export 9 全过，宿主 check --lib 用独立 CARGO_TARGET_DIR 避开开发客户端占用。
+- Edge Playwright 在 347×754、754×347、1024×768、1440×900 执行 authoring、diagram-editors、slide-diagrams、home、timeline、animation-ribbon、transitions、animations、reorder、overview。隔离的 Windows WebView2 开发客户端 1380×880 验证了真实资料磁盘读取和保存后回读图片、表格与画布卡片，控制台无错误。未接外部模型，未验 Android 真机，未打包发布。
+
+### 2026-12-24 · rc.8 按舞台区分备课与 Step 讲解
+
+- 数学画板（2D、3D、复平面）、思维导图和画布共用 isGraphStepStage，每回合只提交一个 Step。保留原预取开关和教学支线判定。开启预取时，下一步等待期间禁用，准备好后可点击，实际推进前不写入历史。Markdown、词卡、闪卡和试卷都不进入 Step，界面、状态恢复与工具执行均有检查。
+- 仅 Slide 一次备齐。新课件调用 slide_create_deck，已有课件保留页面和动画，补齐讲稿后用 slide_prepare_steps。slide_steps::prepare_batch 先检查全部页面、讲稿、动画句序和对象定位，再占用本回合一次提交额度，整套只增加一次 revision。每页按 slide_frame_id 绑定一个 Step，仅尾页标记 final。教学支线保留首步不可结课的规则，至少两页。角色工具清单和执行层同时限制整套提交，追问、预取和只读主线均不能发布整套课件。
+- 界面等本回合成功结束、文件归属和整套数据一致后才从第一页开讲。后台生成只更新原会话。手动翻页、键盘翻页和自动播放使用已有 Step，尾页停止。失败可重试。更新原逐页提交测试及动画、换序脚本的课件数据，避免绕过完整性检查直接强制进入讲解。StepControlBar 仅在 Slide 讲解时按页面与 Step 引用缓存完整性检查。
+- pnpm typecheck、pnpm test（470 项）、pnpm build、node scripts/audit-production.cjs 通过。GNU Rust --locked 测试 kernel-runtime 89、kernel-tools 109、kernel-prompt 3、kernel-vault 27 项和宿主 check --lib 通过。Rust 通过本地模拟模型流验证整套提交和图形舞台预取回放。构建仍有 JSXGraph eval 和大块警告。对照上节记录，gzip 主入口 144.61 → 148.36 kB，SlideEditorView 43.65 → 43.76 kB，vendor-mathjs 194.21 kB。数据含同工作区其他改动。
+- Edge Playwright 在 347×754、754×347、1024×768、1440×900 跑过 scripts 下的 audit-stage-steps、audit-slide-batch、audit-slide-reorder、audit-slide-animations，覆盖预取排队到提交、无 Step 舞台、生成时机、失败重试、后台生成、切文件、旧课件补齐、换序和动画。测试页使用模拟 IPC，未连外部模型，未验 Android 真机，未打包发布。
+
+### 2026-12-24 · rc.8 幻灯片仅使用 Step 讲稿
+
+- 功能区保留开始、插入、切换、动画和视图。移除审阅、独立备注编辑、缺稿计数和定位。未选中对象时在页面属性编辑整套标题和当前页标题。放映、朗读、逐句动画和开讲检查都读取绑定页的 Step。旧文件的 frame.notes 仅保留原数据，不参与上述流程。导出 PPTX 时只在导出副本中放入对应的 Step 讲稿，外部 PPTX 资料的备注查看不变。
+- slide_create_deck 每页只传一份 stepNarration，保存到对应 Step 的 focus 和朗读分段。新页无需独立备注。旧课件通过 slide_prepare_steps 的 steps 数组按 frameId 补缺，已有 Step 可沿用。slide_update_frame 可修改已有 Step 的 stepNarration 并同时调整 animations。去掉 slide_set_frame_notes 的 schema、角色清单和执行入口，前端仅保留历史消息的舞台识别。原来要求填写 notes 或检查两份讲稿相等的测试已改为验证无备注开讲、旧备注隔离、动画句序与导出。
+- pnpm typecheck、pnpm test（471 项）、pnpm build、node scripts/audit-production.cjs 通过。GNU Rust --locked 的 kernel-tools 109、kernel-runtime 90、kernel-vault 27、kernel-prompt 3、kernel-export 9 项和宿主 check --lib 通过。Playwright 在四个视口运行 audit-slide-batch、animations、reorder、authoring、home、diagrams、transitions、timeline 和 animation-ribbon。流程图第一次 347 宽时等焦点超时，原脚本复跑四个视口通过。模型流及 IPC 为本地模拟，未做实机或外部模型验收。构建既有警告仍在，gzip 主入口 148.36 → 148.20 kB，SlideEditorView 43.76 → 43.31 kB，包含工作区其他变化。
+
+### 2026-12-24 · rc.8 幻灯片层级、对齐与放映可见性
+
+- 切换栏和工具 schema 从 14 项收为 12 项。平滑、淡入/淡出、显示共用一个「淡入/淡出」入口。旧 morph 和 reveal 仍按原数据播放和保存，改选后写入新值。过渡效果的测试区分新菜单与旧课件兼容。
+- 「视图」可打开层级管理窗格、显示或隐藏当前幻灯片、开关自动对齐线。层级按从顶到底排列，支持多选、拖动排序、触控按钮调整、显隐和锁定。画布和侧栏共用 slideLayers.ts 的组选择与层序逻辑。自动对齐默认开，slideAlignment.ts 在拖动开始计算边缘与中心候选，按屏幕 5 像素吸附。保留原网格、按帧预览、取消回滚和松手一次提交。
+- 右键区分缩略图栏空白、页面和对象。对象剪贴板、文字、组合和排列复用 useSlideHome。修复组合取消选择失效、拖动层级只移动一个成员以及移到边界时多选顺序颠倒。组内拖选文字的格式修改限当前框。Slide 快捷键在 document 冒泡阶段处理，避免选中文字后 Ctrl+B 被 window 的全局侧栏快捷键抢走，未选文字时仍切换导航栏。
+- frame.hidden 只让普通放映跳页。全隐藏时提示，编辑、预览和 Step 讲解仍保留原页和绑定讲稿。block.hidden 影响编辑画面、缩略图、放映和截图，放映跳过空动画组，隐藏的对象触发源临时回退到点击。锁定对象禁止工具原位改写或删除。应用文件保存显隐、锁定和组合，PPTX 写入页面及对象的隐藏标记并保留内容。
+- pnpm typecheck、pnpm test（479 项）、pnpm build、node scripts/audit-production.cjs 通过。GNU Rust --locked 的 kernel-runtime 91、kernel-tools 110、kernel-vault 27、kernel-export 10 项及宿主 check --lib 通过。新增 tests/slideLayers.test.mts、scripts/audit-slide-layers.cjs 和 Rust 锁定、存储、PPTX 回归。Edge Playwright 在 347×754、754×347、1024×768、1440×900 覆盖层级、菜单、图表编辑、对齐、隐藏页放映与 Step 讲解、总览、切换、开始栏、动画时间表、页序和批量开讲。使用本地模拟 IPC，未做真机或外部模型验收，未打包发布。
+- 主入口 gzip 上次 148.20 kB，本次静态引入菜单为 155.08 kB，改按需加载后 148.87 kB。SlideEditorView 为 43.60 kB，按需加载的 SlideMenuItems 为 2.59 kB，独立共享的 slideHome 为 3.59 kB。构建仍有 JSXGraph eval 和大块提示，体积包含工作区其他变化。

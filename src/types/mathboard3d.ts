@@ -18,6 +18,8 @@ export interface MathBoard3DView {
 
 export interface MathBoard3DBase {
   id: string;
+  /** As entered in the algebra panel, before notation normalization or solving. */
+  algebraInput?: string;
   label?: string | null;
   /** User-dragged displacement from the normal label anchor, in screen pixels. */
   labelOffset?: [number, number];
@@ -97,18 +99,21 @@ export interface MathBoard3DCone extends MathBoard3DBase {
 
 export interface MathBoard3DSurface extends MathBoard3DBase {
   kind: 'surface3d';
-  /** z = f(x, y), mathjs syntax. */
+  /** A scalar z = f(x,y) RHS, or a complete implicit equation in x, y, z. */
   expr: string;
   xMin: string | number;
   xMax: string | number;
   yMin: string | number;
   yMax: string | number;
+  zMin?: string | number;
+  zMax?: string | number;
   /** Wire resolution per direction; renderer clamps it to a sane range. */
   resolution?: number;
   wireframe?: boolean;
 }
 
 export type MathBoard3DObject =
+  | (MathBoard3DBase & import('./mathboard').UnresolvedExpression)
   | MathBoard3DPoint
   | MathBoard3DSegment
   | MathBoard3DVector

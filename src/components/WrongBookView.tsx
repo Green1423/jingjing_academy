@@ -71,7 +71,7 @@ export const WrongBookView: React.FC = () => {
                 </span>
               </div>
               <p className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)] truncate">
-                {docTitle} · 来自已交卷/已批改且得分低于满分的题目
+                <InlineMath text={docTitle} /> · 来自已交卷/已批改且得分低于满分的题目
               </p>
             </div>
           </div>
@@ -104,7 +104,7 @@ export const WrongBookView: React.FC = () => {
                     <p className="text-jj-10-5 text-[var(--md-sys-color-on-surface-variant)] mt-1">
                       {group.questionIndexes.length} 道错题 · 得分 {group.paper.totalScore ?? 0}/{group.paper.maxScore}
                       {sourceSession
-                        ? ` · 对应会话「${sourceSession.title}」`
+                        ? <> · 对应会话「<InlineMath text={sourceSession.title} />」</>
                         : ' · 未找到对应学习会话'}
                     </p>
                   </div>
@@ -193,7 +193,7 @@ export const WrongBookView: React.FC = () => {
                                 key={tag}
                                 className="px-2 py-0.5 rounded-full text-jj-10 bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)]"
                               >
-                                {tag}
+                                <InlineMath text={tag} />
                               </span>
                             ))}
                           </div>

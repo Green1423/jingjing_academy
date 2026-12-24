@@ -36,7 +36,8 @@ import { AttachmentList, useAttachmentDraft, type AttachmentDraft } from './Atta
 import { useFileDropTarget } from './useFileDropTarget';
 import { formatFileSize, formatTokens } from '@/utils/format';
 import { CommandApprovalCard } from '@/components/CommandApprovalCard';
-import { InlineMath } from '@/components/DeferredInlineMath';
+import { InlineMath, MathText } from '@/components/DeferredInlineMath';
+import { mayContainMath } from '@/utils/mathText';
 import { STATUS_COLORS } from '@/theme/palette';
 
 // 自定义命令审批预设（启发式，不是 OS 沙箱）。id 仅用于持久化兼容，不是 DSH 默认预设表。
@@ -350,6 +351,11 @@ export const ComposerWithDraft: React.FC<DraftComposerProps> = ({
     void onSubmit(payload);
   };
 
+  const hint = startingRecording ? '正在请求麦克风权限…'
+    : recording ? '正在聆听语音...'
+    : !creating && attachments.length > 0 ? '补充你的问题或整理要求…' : placeholder;
+  const richHint = !value && mayContainMath(hint);
+
   const handleFormSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     triggerSubmit();
@@ -409,40 +415,41 @@ export const ComposerWithDraft: React.FC<DraftComposerProps> = ({
         {!creating && <AttachmentList draft={draft} compact />}
         {readingLibrary && <p role="status" className="text-xs">正在读取资料…</p>}
         {dragActive && <p role="status" className="text-xs text-[var(--md-sys-color-primary)]">松手添加附件</p>}
-        <textarea
-          aria-label={creating ? '学习目标（可选）' : '消息内容'}
-          value={value}
-          disabled={locked}
-          onChange={(e) => onChange(e.target.value)}
-          onCompositionStart={() => {
-            composingRef.current = true;
-          }}
-          onCompositionEnd={() => {
-            composingRef.current = false;
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
-              // 中文/日文 IME：回车用于确认候选词时不能提交；只拦截发送，不 preventDefault 以免打断输入法。
-              const native = e.nativeEvent;
-              if (composingRef.current || native.isComposing || native.keyCode === 229) return;
-              e.preventDefault();
-              triggerSubmit();
-            }
-          }}
-          rows={rows}
-          placeholder={
-            startingRecording
-              ? '正在请求麦克风权限…'
-              : recording
-              ? '正在聆听语音...'
-              : !creating && attachments.length > 0
-                ? '补充你的问题或整理要求…'
-                : placeholder
-          }
-          className={`w-full bg-transparent text-[var(--md-sys-color-on-surface)] placeholder:text-[var(--md-sys-color-on-surface-variant)] resize-none outline-none leading-relaxed ${
-            compact ? 'text-jj-13' : 'text-jj-14'
-          }`}
-        />
+        <div className="relative">
+          <textarea
+            aria-label={creating ? '学习目标（可选）' : '消息内容'}
+            value={value}
+            disabled={locked}
+            onChange={(e) => onChange(e.target.value)}
+            onCompositionStart={() => {
+              composingRef.current = true;
+            }}
+            onCompositionEnd={() => {
+              composingRef.current = false;
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                // 中文/日文 IME：回车用于确认候选词时不能提交；只拦截发送，不 preventDefault 以免打断输入法。
+                const native = e.nativeEvent;
+                if (composingRef.current || native.isComposing || native.keyCode === 229) return;
+                e.preventDefault();
+                triggerSubmit();
+              }
+            }}
+            rows={rows}
+            placeholder={richHint ? undefined : hint}
+            aria-placeholder={richHint ? hint : undefined}
+            className={`w-full bg-transparent text-[var(--md-sys-color-on-surface)] placeholder:text-[var(--md-sys-color-on-surface-variant)] resize-none outline-none leading-relaxed ${
+              compact ? 'text-jj-13' : 'text-jj-14'
+            }`}
+          />
+          {richHint && (
+            <span aria-hidden="true" style={{ WebkitLineClamp: rows }}
+              className={`pointer-events-none absolute inset-0 line-clamp-2 break-words leading-relaxed text-[var(--md-sys-color-on-surface-variant)] ${compact ? 'text-jj-13' : 'text-jj-14'}`}>
+              <MathText text={hint} />
+            </span>
+          )}
+        </div>
 
         {/* Bottom Controls Row: Left (+ & 自定义审批预设) | Right (Mic & ↑) */}
         <div className="jj-composer-actions mt-2 flex items-center justify-between gap-2">

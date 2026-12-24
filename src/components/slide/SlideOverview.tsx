@@ -1,3 +1,4 @@
+import { ShapeIcon } from './SlideShape';
 import React from 'react';
 import { Plus } from 'lucide-react';
 import type { SlideBlock, SlideFrame } from '@/types/models';
@@ -5,6 +6,8 @@ import type { SlideThemeId, SlideThemeSpec } from './slidePresets';
 import { slideBlockPercentStyle } from './slideBlockStyle';
 import { InlineMath } from '@/components/MathMarkdown';
 import { slideMarkdownDiagramKind } from './slideDiagramMarkdown';
+import { SlidePageMarkers } from './SlidePageMarkers';
+import { useSlideReorder } from './slideReorder';
 
 function slideBlockOverviewLabel(block: SlideBlock): string {
   if (block.content.kind === 'text') {
@@ -26,6 +29,8 @@ interface SlideOverviewProps {
   onOpenFrame: (idx: number) => void;
   onClose: () => void;
   onAddFrame: () => void;
+  stepNumbers: ReadonlyMap<string, number>;
+  onReorderFrames: (from: number, to: number) => void;
 }
 
 /** Grid overview of every slide frame; clicking a card jumps back to the editor on that frame. */
@@ -38,18 +43,21 @@ export const SlideOverview: React.FC<SlideOverviewProps> = ({
   onOpenFrame,
   onClose,
   onAddFrame,
+  stepNumbers,
+  onReorderFrames,
 }) => {
+  const reorder = useSlideReorder(frames, onReorderFrames);
   return (
-    <div className="flex-1 overflow-y-auto p-5 md:p-8 bg-[var(--md-sys-color-surface)]">
+    <div data-slide-pager="" className="flex-1 overflow-y-auto p-5 md:p-8 bg-[var(--md-sys-color-surface)]">
       <div className="max-w-6xl mx-auto space-y-4">
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold">
-          全部幻灯片总览（<InlineMath text={deckTitle} /> · 共 {frames.length} 页）
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="min-w-0 text-sm font-semibold [overflow-wrap:anywhere]">
+            全部幻灯片总览（<InlineMath text={deckTitle} /> · 共 {frames.length} 页）
           </h2>
           <button
             type="button"
             onClick={onClose}
-            className="px-3 py-1 rounded-full text-xs bg-[var(--md-sys-color-surface-container-high)] hover:bg-[var(--md-sys-color-surface-container-highest)]"
+            className="shrink-0 whitespace-nowrap px-3 py-1 rounded-full text-xs bg-[var(--md-sys-color-surface-container-high)] hover:bg-[var(--md-sys-color-surface-container-highest)]"
           >
             返回编辑视图
           </button>
@@ -59,21 +67,33 @@ export const SlideOverview: React.FC<SlideOverviewProps> = ({
             <div
               key={f.id}
               data-ctx-slide-frame-idx={idx}
-              onClick={() => onOpenFrame(idx)}
-              className={`p-3 rounded-2xl border cursor-pointer transition space-y-2 ${
+              className={`relative flex flex-col gap-2 p-3 rounded-2xl border cursor-pointer ${
                 idx === safeFrameIdx
                   ? 'border-[var(--md-sys-color-primary)] bg-[var(--md-sys-color-primary-container)]/30'
                   : 'border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] hover:bg-[var(--md-sys-color-surface-container)]'
               }`}
             >
+              <button
+                type="button"
+                aria-label={`第 ${idx + 1} 页 ${f.title}${f.hidden ? '（已隐藏）' : ''}`}
+                aria-current={idx === safeFrameIdx ? 'page' : undefined}
+                onClick={() => onOpenFrame(idx)}
+                onClickCapture={reorder.suppressDropClick}
+                onPointerDown={e => reorder.start(e, idx)}
+                aria-description={stepNumbers.has(f.id) ? 'Step ' + stepNumbers.get(f.id) + '，拖到已讲解页可交换顺序' : '拖动排序'}
+                title="拖动排序 · 两页都有 Step 时交换"
+                className="absolute inset-0 z-10 cursor-grab select-none rounded-2xl"
+              >
+                <SlidePageMarkers hidden={f.hidden} draggable={frames.length > 1} step={stepNumbers.get(f.id)} />
+              </button>
               <div
                 style={{ backgroundColor: theme.bg, color: theme.text }}
                 className="relative aspect-video rounded-xl overflow-hidden border border-jj-ink/15"
               >
-                {f.blocks.map((b) => (
+                {f.blocks.filter(b => !b.hidden).map((b) => (
                   <div
                     key={b.id}
-                    style={slideBlockPercentStyle(b)}
+                    style={slideBlockPercentStyle(b, theme)}
                     className={`absolute rounded px-1 py-0.5 text-jj-7 overflow-hidden border ${
                       b.content.kind === 'callout'
                         ? 'bg-[var(--md-sys-color-tertiary)]/35 border-[var(--md-sys-color-tertiary)]/40'
@@ -86,7 +106,8 @@ export const SlideOverview: React.FC<SlideOverviewProps> = ({
                               : 'bg-[var(--md-sys-color-scrim)]/5 border-jj-ink/10'
                     }`}
                   >
-                    {slideBlockOverviewLabel(b)}
+                    {b.style?.shape && <ShapeIcon shape={b.style.shape} block={b} theme={theme} miniature />}
+                    <span className="relative">{b.style?.pageNumber ? idx + 1 : slideBlockOverviewLabel(b)}</span>
                   </div>
                 ))}
               </div>

@@ -1,44 +1,29 @@
 import type { CanvasDocument, SlideBlock, SlideFrame } from '@/types/models';
 
-/**
- * Slide teaching is a two-phase workflow:
- *   0) 备课 — finalize the whole deck AND write complete speaker-note scripts (稿子) for every page;
- *   1) 开讲 — only after the learner explicitly clicks 「开始讲解」, teach page by page.
- *
- * A deck is ready for teaching only when it has real (non-placeholder) frames and every
- * frame carries non-empty, non-placeholder speaker notes.
- */
+import { slideStepIds } from './slideSteps.ts';
 
 type SlideReadinessDoc = Pick<CanvasDocument, 'slideDeck'> & {
   steps?: CanvasDocument['steps'];
 };
 
-export type SlideReadinessStatus = 'needs-slides' | 'needs-notes' | 'ready-to-start' | 'lecturing';
+export type SlideReadinessStatus = 'needs-slides' | 'needs-steps' | 'ready';
 
 export interface SlideDeckReadiness {
-  /** True only when every frame is a real slide and every frame has a real speaker-note script. */
+  /** One ordered Step per real page, with its own narration, with one final tail. */
   ready: boolean;
   status: SlideReadinessStatus;
   frameCount: number;
   realFrameCount: number;
   /** 0-based indices of frames that still only contain the default blank placeholder. */
   placeholderFrameIndices: number[];
-  /** Number of frames whose speaker notes are present and not an obvious placeholder. */
-  notesReadyCount: number;
-  /** 0-based indices of frames whose notes are empty/missing/placeholder. */
-  missingNoteIndices: number[];
-  missingNotesCount: number;
   hasRealFrames: boolean;
-  hasLectureSteps: boolean;
-  /** Deck + notes are ready but no lecture Step has been produced yet → show 「开始讲解」. */
-  readyToStart: boolean;
   /** Short Chinese status line for the Step control bar / slide banner. */
   hint: string;
 }
 
 const BLANK_SLIDE_MARKERS = ['等待 AI 分步生成本页内容', '在左侧或画布中向 AI 提问'];
 
-const PLACEHOLDER_NOTES = new Set([
+const PLACEHOLDER_NARRATION = new Set([
   '待补充',
   '待填写',
   '待完善',
@@ -63,19 +48,15 @@ const PLACEHOLDER_NOTES = new Set([
   'null',
 ]);
 
-/**
- * Speaker notes count as missing when they are empty or just an obvious placeholder
- * such as “待补充”, “TODO”, “...”, “（暂无）” or “请在此填写本页讲稿”.
- */
-export function isPlaceholderSpeakerNotes(notes: string | null | undefined): boolean {
-  const raw = (notes ?? '').replace(/\u00a0/g, ' ').trim();
+function isPlaceholderNarration(text: string | null | undefined): boolean {
+  const raw = (text ?? '').replace(/\u00a0/g, ' ').trim();
   if (!raw) return true;
   const stripped = raw
     .replace(/^[\s【\[（(「『《<]+|[\s】\]）)」』》>]+$/g, '')
     .replace(/[\s\u3000。.!！?？,，;；:：、~～\-—_*·"'“”‘’]+/g, '')
     .toLowerCase();
   if (!stripped) return true;
-  if (PLACEHOLDER_NOTES.has(stripped)) return true;
+  if (PLACEHOLDER_NARRATION.has(stripped)) return true;
   if (stripped.length <= 32) {
     if (
       /^(待补充|待填写|待完善|待写|待定|稍后补充|后续补充|todo|tbd|placeholder|占位|占位符|暂无|无讲稿|尚未填写|未填写)/.test(
@@ -99,7 +80,7 @@ function hasRealBlockContent(block: SlideBlock): boolean {
   switch (content.kind) {
     case 'text': {
       const markdown = (content.markdown ?? '').trim();
-      if (!markdown) return false;
+      if (!markdown) return Boolean(block.style?.shape);
       return !BLANK_SLIDE_MARKERS.some((marker) => markdown.includes(marker));
     }
     case 'image':
@@ -129,91 +110,42 @@ export function slideReadiness(doc: SlideReadinessDoc): SlideDeckReadiness {
   const frames = doc.slideDeck?.frames ?? [];
   const frameCount = frames.length;
   const placeholderFrameIndices: number[] = [];
-  const missingNoteIndices: number[] = [];
   let realFrameCount = 0;
 
   frames.forEach((frame, idx) => {
     if (isRealSlideFrame(frame)) realFrameCount += 1;
     else placeholderFrameIndices.push(idx);
-    if (isPlaceholderSpeakerNotes(frame.notes)) missingNoteIndices.push(idx);
   });
 
-  const missingNotesCount = missingNoteIndices.length;
-  const notesReadyCount = frameCount - missingNotesCount;
-  const hasRealFrames = realFrameCount > 0;
-  const hasLectureSteps = (doc.steps?.length ?? 0) > 0;
-  const ready =
-    frameCount > 0 && placeholderFrameIndices.length === 0 && missingNotesCount === 0;
-
-  let status: SlideReadinessStatus;
-  if (!ready) {
-    status = frameCount === 0 || placeholderFrameIndices.length > 0 ? 'needs-slides' : 'needs-notes';
-  } else {
-    status = hasLectureSteps ? 'lecturing' : 'ready-to-start';
-  }
-
-  let hint: string;
-  if (frameCount === 0) {
-    hint = '先完成整套 Slide 与每页讲稿：当前还没有幻灯片页面';
-  } else if (!ready) {
-    const parts: string[] = [];
-    if (placeholderFrameIndices.length > 0) {
-      parts.push(`${placeholderFrameIndices.length} 页仍是占位页`);
-    }
-    if (missingNotesCount > 0) {
-      parts.push(`${missingNotesCount} 页缺少讲稿`);
-    }
-    hint = `先完成整套 Slide 与每页讲稿：${parts.join('，')}`;
-  } else if (!hasLectureSteps) {
-    hint = `Slide 与 ${frameCount} 页讲稿已就绪 · 点击「开始讲解」`;
-  } else {
-    hint = `讲稿已就绪 ${notesReadyCount}/${frameCount} 页 · 可逐页讲解`;
-  }
-
-  return {
-    ready,
-    status,
-    frameCount,
-    realFrameCount,
-    placeholderFrameIndices,
-    notesReadyCount,
-    missingNoteIndices,
-    missingNotesCount,
-    hasRealFrames,
-    hasLectureSteps,
-    readyToStart: ready && !hasLectureSteps,
-    hint,
-  };
+  const pagesReady = frameCount > 0 && !placeholderFrameIndices.length;
+  const steps = doc.steps ?? [];
+  const ready = pagesReady && steps.length === frameCount &&
+    new Set(frames.map(f => f.id)).size === frameCount &&
+    slideStepIds(frames, steps).every((id, i) => {
+      const { stepIndex, focus, isFinal } = steps[i];
+      const narration = focus.bubble?.trim();
+      const beats = focus.narrationBeats;
+      return Boolean(id) && id === frames[i].id && stepIndex === i + 1 &&
+        !focus.handover && Boolean(isFinal) === (i === frameCount - 1) &&
+        !isPlaceholderNarration(narration) &&
+        (!beats?.length || beats.map(beat => beat.bubble).join('').trim() === narration);
+    });
+  const status = !pagesReady ? 'needs-slides' : ready ? 'ready' : 'needs-steps';
+  const hint = !frameCount ? '请先创建幻灯片'
+    : !pagesReady ? `${placeholderFrameIndices.length} 页仍是占位页`
+    : ready ? `已备齐 ${frameCount} 页幻灯片和对应的 Step` : '请先补齐每页对应的 Step 和讲解内容';
+  return { ready, status, frameCount, realFrameCount, placeholderFrameIndices, hasRealFrames: realFrameCount > 0, hint };
 }
 
-/**
- * Explicit preflight prompt: finish the full Slide deck and write every page's notes.
- * It must NOT start narration / stage_point_and_say / commit_step.
- */
 export function buildSlidePrepPrompt(
   doc: Pick<CanvasDocument, 'title' | 'slideDeck'> & { steps?: CanvasDocument['steps'] },
   readiness: SlideDeckReadiness = slideReadiness(doc),
 ): string {
-  const facts: string[] = [];
-  if (readiness.frameCount === 0) {
-    facts.push('当前还没有 Slide 页面');
-  } else {
-    if (readiness.placeholderFrameIndices.length > 0) {
-      facts.push(`占位页：第 ${formatPageList(readiness.placeholderFrameIndices)} 页`);
-    }
-    if (readiness.missingNoteIndices.length > 0) {
-      facts.push(`缺少讲稿：第 ${formatPageList(readiness.missingNoteIndices)} 页`);
-    }
-    if (facts.length === 0) {
-      facts.push(`共 ${readiness.frameCount} 页，请核对整套 Slide 版式与每页讲稿是否最终定稿`);
-    }
-  }
-  return `先备课《${doc.title}》：补齐整套 Slide 和每页 notes（120~260 字），不要开始讲解，也不要调用 stage_point_and_say / commit_step。当前：${facts.join('；')}。`;
-}
-
-/**
- * Explicit start prompt: teaches from page 1 only after the deck and notes are finalized.
- */
-export function buildSlideStartPrompt(doc: Pick<CanvasDocument, 'title'>): string {
-  return `开始讲解《${doc.title}》：按已写好的每页 notes 从第 1 页开始，不重新生成。`;
+  const missing = readiness.placeholderFrameIndices;
+  const instruction = readiness.hasRealFrames
+    ? '先用 stage_read_slides 读取现有课件，保留已有内容和页序。' +
+      (missing.length ? '补齐第 ' + formatPageList(missing) + ' 页的占位内容。' : '') +
+      '调用一次 slide_prepare_steps，用 steps 数组按 frameId 为缺少讲解的页面提供 stepNarration，保留已有 Step。'
+    : '请用 slide_create_deck 一次提交整套页面，每页在 stepNarration 中写对应的 Step 讲稿，动画按 Step 讲稿句序触发。';
+  return `为《${doc.slideDeck.title || doc.title}》准备完整幻灯片讲解。${instruction}每页一个 Step，全部就绪再从第一页开讲。`;
 }

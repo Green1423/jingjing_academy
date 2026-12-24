@@ -1,3 +1,5 @@
+import { removeSlide } from '../slide/removeSlide';
+import { cloneSlideFrame } from '@/utils/slideAnimations';
 import { useEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import type { FormEvent } from 'react';
@@ -37,7 +39,6 @@ export function useAppContextMenuController() {
       pendingTextAsk: s.pendingTextAsk,
       setSelectedCardId: s.setSelectedCardId,
       setSelectedMindmapNodeId: s.setSelectedMindmapNodeId,
-      setSelectedSlideBlockId: s.setSelectedSlideBlockId,
       openTextAsk: s.openTextAsk,
       closeTextAsk: s.closeTextAsk,
       mutateDocument: s.mutateDocument,
@@ -93,7 +94,6 @@ export function useAppContextMenuController() {
     pendingTextAsk,
     setSelectedCardId,
     setSelectedMindmapNodeId,
-    setSelectedSlideBlockId,
     openTextAsk,
     closeTextAsk,
     mutateDocument,
@@ -135,7 +135,6 @@ export function useAppContextMenuController() {
       // Auto-select whichever stage object sits directly under the mouse pointer
       if (data.cardId) setSelectedCardId(data.cardId);
       if (data.mindmapNodeId) setSelectedMindmapNodeId(data.mindmapNodeId);
-      if (data.slideBlockId) setSelectedSlideBlockId(data.slideBlockId);
 
       // Read live document/stage at event time. Keeping a whole-doc render
       // subscription here made the closed menu rerender for every streamed
@@ -176,7 +175,7 @@ export function useAppContextMenuController() {
 
     const onClose = (e: Event) => {
       if (e instanceof KeyboardEvent && (e.key !== 'Escape' || e.isComposing || e.keyCode === 229)) return;
-      if (e.target instanceof Node && menuRef.current?.contains(e.target)) return;
+      if (!(e instanceof KeyboardEvent) && e.target instanceof Node && menuRef.current?.contains(e.target)) return;
       setMenu(null);
     };
 
@@ -197,7 +196,6 @@ export function useAppContextMenuController() {
     viewMode,
     setSelectedCardId,
     setSelectedMindmapNodeId,
-    setSelectedSlideBlockId,
   ]);
 
   const handleOpenTextAskFromMenu = (text: string, cardId: string | null) => {
@@ -288,11 +286,13 @@ export function useAppContextMenuController() {
     showToast('已保存为画布笔记卡');
   };
 
-  const switchMathMode = (mode: '2d' | '3d') => {
+  const switchMathMode = (mode: '2d' | '3d' | 'complex') => {
     const latest = useAcademyStore.getState();
     const current = latest.doc.mathBoard ?? createEmptyMathBoard(latest.doc.title);
-    store.updateMathBoard({ ...current, mode });
-    showToast(`已切换到 ${mode.toUpperCase()} 数学画板`);
+    store.updateMathBoard({ ...current, mode,
+      ...(mode === 'complex' && !current.complexPlane ? { complexPlane: createEmptyMathBoard() } : {}),
+    });
+    showToast(mode === 'complex' ? '已切换到复平面' : `已切换到 ${mode.toUpperCase()} 数学画板`);
   };
 
   const startLessonNow = (target: { title: string; prompt: string }) => {
@@ -424,45 +424,11 @@ export function useAppContextMenuController() {
     closeMenu();
   };
 
-  const adjustSlideBlockFont = (blockId: string, delta: number) => {
-    mutateDocument((d) => ({
-      ...d,
-      slideDeck: {
-        ...d.slideDeck,
-        frames: d.slideDeck.frames.map((f) => ({
-          ...f,
-          blocks: f.blocks.map((b) =>
-            b.id === blockId
-              ? {
-                  ...b,
-                  fontScale: Math.max(
-                    0.65,
-                    Math.min(1.8, Number(((b.fontScale ?? 1) + delta).toFixed(2))),
-                  ),
-                }
-              : b,
-          ),
-        })),
-      },
-    }));
-  };
-
-  const deleteSlideBlock = (blockId: string) => {
-    mutateDocument((d) => ({
-      ...d,
-      slideDeck: {
-        ...d.slideDeck,
-        frames: d.slideDeck.frames.map((f) => ({
-          ...f,
-          blocks: f.blocks.filter((b) => b.id !== blockId),
-        })),
-      },
-    }));
-    setSelectedSlideBlockId(null);
-    showToast('已删除此 Slide 内容块');
-  };
+  const slideTargetChanged = (idx: number) => menu?.target.kind === 'slide-frame' &&
+    (useAcademyStore.getState().doc.slideDeck.frames[idx]?.id ?? '') !== menu.target.frameId;
 
   const addBlankSlideAfter = (idx: number) => {
+    if (slideTargetChanged(idx)) return;
     const newId = `frame-${Date.now().toString(36)}`;
     mutateDocument((d) => {
       const next = [...d.slideDeck.frames];
@@ -487,18 +453,11 @@ export function useAppContextMenuController() {
   };
 
   const duplicateSlideAt = (idx: number) => {
+    if (slideTargetChanged(idx)) return;
     mutateDocument((d) => {
       const src = d.slideDeck.frames[idx];
       if (!src) return d;
-      const copy = {
-        ...src,
-        id: `frame-${Date.now().toString(36)}`,
-        title: `${src.title} (副本)`,
-        blocks: src.blocks.map((b, bi) => ({
-          ...b,
-          id: `blk-${Date.now().toString(36)}-${bi}`,
-        })),
-      };
+      const copy = cloneSlideFrame(src);
       const next = [...d.slideDeck.frames];
       next.splice(idx + 1, 0, copy);
       return { ...d, slideDeck: { ...d.slideDeck, frames: next } };
@@ -506,16 +465,9 @@ export function useAppContextMenuController() {
     showToast('已复制该幻灯片页');
   };
 
-  const deleteSlideAt = (idx: number) => {
-    if (useAcademyStore.getState().doc.slideDeck.frames.length <= 1) return;
-    mutateDocument((d) => ({
-      ...d,
-      slideDeck: {
-        ...d.slideDeck,
-        frames: d.slideDeck.frames.filter((_, i) => i !== idx),
-      },
-    }));
-    showToast('已删除该幻灯片页');
+  const deleteSlideAt = async (idx: number) => {
+    if (slideTargetChanged(idx)) return;
+    if (await removeSlide(idx)) showToast('已删除该幻灯片页');
   };
 
   return {
@@ -542,8 +494,6 @@ export function useAppContextMenuController() {
     handleSubmitTextAsk,
     askTutor,
     startRenamingSession,
-    adjustSlideBlockFont,
-    deleteSlideBlock,
     addBlankSlideAfter,
     duplicateSlideAt,
     deleteSlideAt,

@@ -215,6 +215,43 @@ export function stripCompanionTags(text: string | null | undefined): string {
     .trim();
 }
 
+/** Slide sentence numbers are 1-based. Leave math, decimals and quoted endings intact. */
+export function slideSentences(text?: string | null): string[] {
+  const source = (text ?? '').trim();
+  const result: string[] = [];
+  const tokens = /\$\$[\s\S]*?\$\$|\$(?:\\.|[^$\n])+\$|\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]|`[^`\n]+`|(?:[。！？!?]+|\.{1,}(?=\s|$|["”’])|…{2,})[”’」』）)"']*|\r?\n/g;
+  let start = 0;
+  for (const match of source.matchAll(tokens)) {
+    if (!/^[。！？!?.…\r\n]/.test(match[0])) continue;
+    const end = match.index + match[0].length;
+    const sentence = source.slice(start, end).trim();
+    if (sentence) result.push(sentence);
+    start = end;
+  }
+  if (source.slice(start).trim()) result.push(source.slice(start).trim());
+  return result;
+}
+
+/** Locate an original display page in the script, including repeated and split sentences. */
+export function slideSentenceAt(sentences: string[], pages: string[], page: number): number {
+  if (!pages[page]) return 0;
+  const plain = (s: string) => stripCompanionTags(normalizeCompanionRichText(s)).replace(/\s/g, '');
+  const parts = sentences.map(plain);
+  const script = parts.join('');
+  let cursor = 0;
+  for (let i = 0; i <= page; i++) {
+    const part = plain(pages[i]);
+    const index = part ? script.indexOf(part, cursor) : -1;
+    if (i === page) {
+      if (index === -1) return 0;
+      let end = 0;
+      return parts.findIndex(s => (end += s.length) > index) + 1;
+    }
+    if (index >= 0) cursor = index + part.length;
+  }
+  return 0;
+}
+
 /**
  * Split a long explanation into readable narration pages / TTS requests.
  *
@@ -223,7 +260,8 @@ export function stripCompanionTags(text: string | null | undefined): string {
  * a time without a vertical scrollbar. Long formulas stay intact; if a single
  * unbalanced span exceeds the hard limit we still cut at a safe point.
  */
-export function splitNarrationSegments(text: string | null | undefined, maxChars = 72): string[] {
+export function splitNarrationSegments(text: string | null | undefined, maxChars = 72, bySentence = false): string[] {
+  if (bySentence) return slideSentences(text).flatMap(s => splitNarrationSegments(s, maxChars));
   const source = (text ?? '').trim();
   if (!source) return [];
   const limit = Math.max(24, maxChars);

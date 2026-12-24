@@ -1,5 +1,6 @@
 //! Stage presentation, step commit and learner handover tools.
 
+use super::slide_steps;
 use super::dispatch_ask_user::parse_ask_user_questions;
 use super::{DispatchOutput, StudyToolContext, StudyUiEffect, ToolError};
 use crate::args::req_str;
@@ -35,8 +36,8 @@ pub(super) async fn open_teaching_stage(
     let next_hint = match stage {
         StageKind::Canvas => "现在请围绕一个知识组新建 1~6 张短而清晰的核心知识卡（内容长就拆成多卡）。必须把每张新卡接入知识网络：空白画布先建根卡；之后每张新卡都在 canvas_upsert_card 中传 connectFrom=已存在源卡id（可配 linkLabel 写关系），系统同次调用自动连边；分支或多条关系再用 canvas_connect 补边，绝不留孤立卡。然后对每张卡逐个调用 stage_point_and_say(targetCardId=该卡 id, bubble=该卡 120~260 字正式教学讲稿（数学公式用标准 $...$ / $$...$$，不是 TTS 读稿）)，最后只调用一次 commit_step；若仍有新卡未连接，提交会被【知识卡连线护栏】拦截，须补边后重试。",
         StageKind::Mindmap => "现在请严格只新增或展开 1 个导图节点；调用 stage_point_and_say 并使用 targetCardId=\"刚新增或正在讲的那个节点 id\"，输出 120~260 字充实纯讲解口播，然后调用 commit_step。一个 Step 只讲一个节点，commit_step.summary 也只能概括这个节点；第二个新节点会被护栏拒绝，留到下一步再讲。",
-        StageKind::Slide => "请进入备课阶段：先用 slide_create_deck 完成整套多页高质感 PPT，并为每一页写入 frames[].notes 完整口播讲稿（每页 120~260 字，缺失用 slide_set_frame_notes 补齐）；用户点击「开始讲解」前不要调用 stage_point_and_say / commit_step，收到开始指令后再从第 1 页起逐页讲解。",
-        StageKind::Math => "请使用数学画板工具：当前默认2D，先调用 mathboard_read 查看平面对象与id，再用 mathboard_upsert / mathboard_remove 小步修改。要根据内容改讲空间图，可直接调用 mathboard_set_dimension(mode=\"3d\") 自主切到3D，再先 mathboard3d_read、用 mathboard3d_upsert / mathboard3d_remove 修改；讲完可随时 mathboard_set_dimension(mode=\"2d\") 切回，两个维度分别保存。无论2D或3D都只每步改1~2个对象（整体重画才 replace:true），再用 stage_point_and_say（targetCardId可指向刚改对象id）讲清几何关系，最后 commit_step 暂停。不要调用画布/脚本类工具。",
+        StageKind::Slide => "先用 slide_create_deck 一次提交全部页面与每页对应的 Step 讲稿 stepNarration，系统同步建立全部 Step，每页一个，校验完成后从第一页播放。旧课件补齐后调用 slide_prepare_steps。无需逐页调用 stage_point_and_say、commit_step 或 handover_control。文字按句进入用 animations，调整用 slide_set_frame_animations。编辑已有课件先 stage_read_slides，改对象用 slide_upsert_block，删除用 slide_remove_block，标题、主题、转场、层级与换页用 slide_update_frame。表格用 headers/rows，资料图用 materialId，形状用 text + style.shape，局部字体和字号用 [font=kai][size=32]文字[/size][/font]。",
+        StageKind::Math => "复平面先 mathboard_set_dimension(mode=\"complex\")，再 mathboard_complex_read / mathboard_complex_upsert / mathboard_complex_remove。请使用数学画板工具：当前默认2D，先调用 mathboard_read 查看平面对象与id，再用 mathboard_upsert / mathboard_remove 小步修改。要根据内容改讲空间图，可直接调用 mathboard_set_dimension(mode=\"3d\") 自主切到3D，再先 mathboard3d_read、用 mathboard3d_upsert / mathboard3d_remove 修改；讲完可随时 mathboard_set_dimension(mode=\"2d\") 切回，两个维度分别保存。无论2D或3D都只每步改1~2个对象（整体重画才 replace:true），再用 stage_point_and_say（targetCardId可指向刚改对象id）讲清几何关系，最后 commit_step 暂停。不要调用画布/脚本类工具。",
         StageKind::Exam => "请调用 exam_create_paper 将试卷收入本笔记本「试题集」，然后回到对话或让学生到左侧「试题集」作答；试卷不占用讲解舞台。",
         StageKind::Flashcard => "请调用 flashcard_create_deck 一次性生成完整知识小卡组（含音标、SVG配图、干扰项与复习计划）。",
         _ => "现在请围绕一个知识组新建 1~6 张短卡，每张新卡传 connectFrom 接入已有知识卡（空白画布首卡除外；遗漏的边可用 canvas_connect 补齐），对正在讲的卡逐次调用 stage_point_and_say(targetCardId=该卡 id, bubble=正式教学讲稿（数学公式用标准 $...$ / $$...$$，不是 TTS 读稿）)，最后只调用一次 commit_step。",
@@ -108,6 +109,9 @@ pub(super) async fn stage_point_and_say(
     let target_card_id;
     {
         let mut focus = ctx.current_focus.write().await;
+        let doc = ctx.document.read().await;
+        let requested_target = slide_steps::point_target(&doc, requested_target, &focus)?;
+        drop(doc);
         let targeted_new: Vec<String> = focus
             .narration_beats
             .iter()
@@ -185,6 +189,17 @@ pub(super) async fn stage_focus_camera(
     ))
 }
 
+// Also check the document for stale calls after a mode switch.
+async fn ensure_incremental_stage(ctx: &StudyToolContext) -> Result<(), ToolError> {
+    let doc = ctx.document.read().await;
+    if let Some(session) = doc.sessions.iter().find(|s| Some(&s.id) == doc.active_session_id.as_ref()) {
+        if matches!(session.active_stage, StageKind::Slide | StageKind::Flashcard | StageKind::Exam | StageKind::Note) {
+            return Err(ToolError::InvalidArgs("当前舞台不支持逐步提交。幻灯片应一次提交整套页面和 Step 讲稿。".into()));
+        }
+    }
+    Ok(())
+}
+
 pub(super) async fn commit_step(
     args: &Value,
     ctx: &StudyToolContext,
@@ -219,9 +234,8 @@ pub(super) async fn commit_step(
     }
 
     let mut focus = ctx.current_focus.write().await;
-    if let Some(tid) = args.get("targetCardId").and_then(|v| v.as_str()) {
-        focus.target_card_id = Some(tid.to_string());
-    }
+    let requested_target = args.get("targetCardId").and_then(Value::as_str);
+    ensure_incremental_stage(ctx).await?;
     let incoming_bubble = args
         .get("bubble")
         .and_then(|v| v.as_str())
@@ -454,6 +468,9 @@ pub(super) async fn commit_step(
         });
     }
 
+    if let Some(id) = requested_target {
+        focus.target_card_id = Some(id.to_owned());
+    }
     if let Some(b) = incoming_bubble {
         if has_incoming_narration {
             // Preserve richer teaching narration from `stage_point_and_say` in THIS turn —
@@ -514,6 +531,7 @@ pub(super) async fn commit_step(
     doc.revision = doc.revision.saturating_add(1);
     let step_index = (doc.steps.len() as u32) + 1;
     let snapshot = StepSnapshot {
+        slide_frame_id: None,
         step_index,
         summary: summary.clone(),
         canvas_rev: doc.revision,
@@ -595,8 +613,10 @@ pub(super) async fn move_step(
     if step_index == new_index {
         return Ok(DispatchOutput::step("该 Step 已在这个位置，无需移动。", None));
     }
-    let snapshot = doc.steps.remove(position);
-    doc.steps.insert((new_index - 1) as usize, snapshot);
+    if !slide_steps::swap_steps(&mut doc, position, (new_index - 1) as usize) {
+        let snapshot = doc.steps.remove(position);
+        doc.steps.insert((new_index - 1) as usize, snapshot);
+    }
     for (index, step) in doc.steps.iter_mut().enumerate() {
         step.step_index = (index + 1) as u32;
     }
@@ -660,6 +680,7 @@ pub(super) async fn stage_read_steps(
         .map(|step| {
             serde_json::json!({
                 "stepIndex": step.step_index,
+                "slideFrameId": if slide_steps::active(&doc) { slide_steps::page_id(&doc.slide_deck.frames, step) } else { None },
                 "summary": step.summary,
                 "targetCardId": step.focus.target_card_id,
                 "isFinal": step.is_final,
@@ -1175,9 +1196,13 @@ pub(super) async fn study_file_create(
         }
         StageKind::Slide => {
             fresh.slide_deck = Some(SlideDeck {
+                theme: None,
                 id: format!("sl-{file_id}"),
                 title: title.clone(),
                 frames: vec![SlideFrame {
+                    hidden: false,
+                    animations: None,
+                    transition: None,
                     id: "frame-1".into(),
                     title: title.clone(),
                     blocks: Vec::new(),
@@ -1285,6 +1310,9 @@ pub(super) async fn handover_control(
         .map(String::from)
         .unwrap_or_else(|| summary.clone());
     validate_narration_bubble(&prompt)?;
+    let mut focus = ctx.current_focus.write().await;
+    ensure_incremental_stage(ctx).await?;
+    let target = args.get("targetCardId").and_then(Value::as_str);
     if ctx
         .step_commits_this_turn
         .compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst)
@@ -1300,13 +1328,9 @@ pub(super) async fn handover_control(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(String::from);
-    let target_card_id = args
-        .get("targetCardId")
-        .and_then(|v| v.as_str())
-        .map(String::from);
+    let target_card_id = target.map(str::to_owned);
     let questions = parse_ask_user_questions(args.get("questions"));
 
-    let mut focus = ctx.current_focus.write().await;
     focus.target_card_id = target_card_id.clone();
     focus.pose = CompanionPose::Handover;
     focus.bubble = Some(prompt.clone());
@@ -1316,6 +1340,7 @@ pub(super) async fn handover_control(
     doc.revision += 1;
     let step_index = (doc.steps.len() as u32) + 1;
     let snapshot = StepSnapshot {
+        slide_frame_id: None,
         step_index,
         summary: summary.clone(),
         canvas_rev: doc.revision,
@@ -1370,7 +1395,7 @@ const MIN_NARRATION_CHARS: usize = 12;
 /// Hard upper bound protects state/persistence/UI from runaway model output.
 const MAX_NARRATION_CHARS: usize = 1200;
 
-fn is_valid_narration_bubble(text: &str) -> bool {
+pub(super) fn is_valid_narration_bubble(text: &str) -> bool {
     let trimmed = text.trim();
     let len = trimmed.chars().count();
     (MIN_NARRATION_CHARS..=MAX_NARRATION_CHARS).contains(&len) && !is_meta_chatter(trimmed)

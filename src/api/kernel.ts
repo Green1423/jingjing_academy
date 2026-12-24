@@ -1,6 +1,7 @@
 import { attachmentKind } from '@/utils/attachmentPolicy';
 import type { PrefetchRecord, PrefetchRegistration } from '@/types/prefetch';
-import { invoke, Channel } from '@tauri-apps/api/core';
+import { invoke, Channel, Resource } from '@tauri-apps/api/core';
+import { streamNotebookZip } from '@/utils/notebookDrop';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { retryWithBackoff } from '@/utils/retry';
 import { createTurnDelivery, nextLaunches } from './turnDelivery';
@@ -23,6 +24,7 @@ import type {
   PinAskResult,
   RuntimeConfig,
   RuntimeEvent,
+  SessionMessage,
   SkillMetadata,
   SpeechCacheStats,
   SpeechConfig,
@@ -30,6 +32,7 @@ import type {
   TtsResult,
   TtsReadScript,
   TurnImageInput,
+  TurnRecovery,
   VisualInspectResult,
 } from '@/types/models';
 
@@ -436,6 +439,19 @@ export function flushDocumentSaves(): Promise<void> {
   return documentSaveQueue.flush();
 }
 
+export async function saveTurnProgress(turn: TurnRecovery, row: SessionMessage, stopped: boolean) {
+  const sessionId = 'sessionId' in turn ? turn.sessionId : turn.conciergeSessionId;
+  if (!sessionId || !isTauriRuntime()) return;
+  try {
+    await invoke('save_turn_progress', {
+      notebookId: turn.notebookId, sessionId, concierge: 'conciergeSessionId' in turn,
+      attemptId: turn.attemptId, assistant: { ...row, turnRecovery: undefined }, stopped,
+    });
+  } catch (error) {
+    saveErrorListener?.(`保存回复进度失败：${String(error)}`, error);
+  }
+}
+
 export async function deleteNotebook(notebookId: string): Promise<{
   notebooks: NotebookMeta[];
   nextDocument: CanvasDocument | null;
@@ -498,10 +514,11 @@ export async function runAgentTurn(
 /** Partial turn facts sent only on an explicit retry; never used for automatic retries. */
 export interface TurnRetryContext {
   hasPartial: boolean;
+  interruptedThinking?: boolean;
   partialText?: string;
   hasToolProgress?: boolean;
-  /** Concierge only: id of the original visible user row to avoid duplicating it. */
   userMessageId?: string;
+  attemptId?: string;
 }
 
 /**
@@ -547,8 +564,9 @@ export async function runConciergeTurn(
   },
 ): Promise<void> {
   const channel = new Channel<RuntimeEvent>();
-  channel.onmessage = onEvent;
-  await invoke('run_concierge_turn', {
+  const delivery = createTurnDelivery(onEvent);
+  channel.onmessage = delivery.receive;
+  const sent = await invoke<number>('run_concierge_turn', {
     prompt,
     notebookId: options?.notebookId ?? null,
     conciergeSessionId: options?.conciergeSessionId ?? null,
@@ -559,6 +577,7 @@ export async function runConciergeTurn(
     retryContext: options?.retry ? (options.retryContext ?? null) : null,
     onEvent: channel,
   });
+  await delivery.drain(sent);
 }
 
 export async function extractUploadedFile(
@@ -761,12 +780,24 @@ export async function exportNotebookToFile(
 }
 
 /**
- * Pick a v4 notebook ZIP with the native file dialog and import it as a new
+ * Import a dropped or picker-selected v4 notebook ZIP as a new
  * notebook. No legacy JSON/ZIP compatibility is provided; cancel returns null.
  */
-export async function importNotebookFromFile(): Promise<CanvasDocument | null> {
+export async function importNotebookFromFile(file?: File): Promise<CanvasDocument | null> {
   if (!isTauriRuntime()) {
     throw new Error('浏览器预览无法导入新版笔记本，请在桌面或平板应用内导入');
+  }
+  if (file) {
+    const pending = new Resource(await invoke<number>('begin_notebook_drop', { size: file.size }));
+    try {
+      await streamNotebookZip(file, (chunk, offset) => invoke<void>('write_notebook_drop', chunk, {
+        headers: { 'x-drop-id': String(pending.rid), 'x-drop-offset': String(offset) },
+      }));
+      return await invoke<CanvasDocument>('import_notebook_file', { dropId: pending.rid });
+    } finally {
+      // Also releases a partial file if reading the drag source or writing a chunk failed.
+      await pending.close().catch(error => console.warn('释放笔记本暂存资源失败', error));
+    }
   }
   const selected = await open({
     multiple: false,

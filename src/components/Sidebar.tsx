@@ -22,6 +22,9 @@ import { InlineMath } from '@/components/DeferredInlineMath';
 import { usePanelPresence } from '@/utils/motion';
 import { onStageMenuAction } from '@/components/contextmenu/stageMenuBus';
 import { getViewportProfile } from '@/hooks/useViewportProfile';
+import { canPreviewNotebookZip, isNotebookZip } from '@/utils/notebookDrop';
+import { useFileDropTarget } from './useFileDropTarget';
+import { FileDropOverlay } from './FileDropOverlay';
 
 /**
  * Clean Gemini-style collapsible sidebar for 鲸鲸大学堂:
@@ -82,13 +85,26 @@ export const Sidebar: React.FC = () => {
     });
   }, []);
 
-  if (!sidebarPresence.mounted) return null;
-
   const closeIfMobile = () => {
     if (getViewportProfile().isPhoneLike) {
       setSidebarOpen(false);
     }
   };
+
+  const { dragActive, dropProps } = useFileDropTarget({
+    disabled: !sidebarOpen || Boolean(transfer),
+    canPreview: canPreviewNotebookZip,
+    onFiles: (files) => {
+      if (!isNotebookZip(files)) {
+        useAcademyStore.getState().showToast('请拖入一个笔记本 ZIP 文件');
+        return;
+      }
+      void importNotebookFromFile(files[0]);
+      closeIfMobile();
+    },
+  });
+
+  if (!sidebarPresence.mounted) return null;
 
   const filteredNotebooks = notebooks.filter((n) =>
     n.title.toLowerCase().includes(searchQuery.trim().toLowerCase()),
@@ -116,6 +132,7 @@ export const Sidebar: React.FC = () => {
       <aside
         ref={panelRef}
         {...sidebarPresence.props}
+        {...dropProps}
         data-panel="left"
         data-ctx-zone="sidebar"
         onKeyDown={(event) => {
@@ -124,8 +141,9 @@ export const Sidebar: React.FC = () => {
           event.stopPropagation();
           setSidebarOpen(false);
         }}
-        className="jj-sidebar no-print fixed inset-y-0 left-0 md:static shrink-0 h-full flex flex-col bg-[var(--md-sys-color-surface-container-low)] border-r border-[var(--md-sys-color-outline-variant)] z-50 md:z-30 shadow-2xl md:shadow-none"
+        className="jj-sidebar no-print fixed inset-y-0 left-0 md:relative shrink-0 h-full flex flex-col bg-[var(--md-sys-color-surface-container-low)] border-r border-[var(--md-sys-color-outline-variant)] z-50 md:z-30 shadow-2xl md:shadow-none"
       >
+        {dragActive && <FileDropOverlay title="放手导入笔记本" hint="将 ZIP 导入为新笔记本" />}
         {/* Top Header */}
         <div className="h-14 px-4 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -237,7 +255,7 @@ export const Sidebar: React.FC = () => {
                     className="flex-1 min-w-0 flex items-center gap-3 pl-3.5 pr-1 py-2.5 text-jj-13-5 text-left select-none"
                   >
                     <BookOpen className="w-4 h-4 shrink-0 opacity-80" />
-                    <span className="truncate flex-1 select-none" data-sidebar-notebook-title={nb.id}>
+                    <span className="jj-sidebar-title truncate flex-1 select-none" title={nb.title} data-sidebar-notebook-title={nb.id}>
                       <InlineMath text={nb.title} />
                     </span>
                     {nbHasBgRunning && !confirmingDel ? (
@@ -412,7 +430,7 @@ export const Sidebar: React.FC = () => {
                             className="flex-1 min-w-0 flex items-center gap-2 pl-3 pr-1 py-1.5 text-jj-12 text-left"
                           >
                             <MessageSquare className="w-3 h-3 shrink-0 opacity-75" />
-                            <span className="truncate flex-1">
+                            <span className="jj-sidebar-title truncate flex-1" title={sess.title}>
                               <InlineMath text={sess.title} />
                             </span>
                             {sessBgRunning && (

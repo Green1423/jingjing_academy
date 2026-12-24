@@ -19,6 +19,8 @@ export interface MathBoardViewport {
 
 export interface MathBoardBase {
   id: string;
+  /** As entered in the algebra panel, before notation normalization or solving. */
+  algebraInput?: string;
   /** Optional display label (LaTeX-free plain text, shown next to the object). */
   label?: string | null;
   /** User-dragged displacement from the normal label anchor, in screen pixels. */
@@ -48,8 +50,10 @@ export interface MathBoardPoint extends MathBoardBase {
   y?: string | number;
   fixed?: boolean;
   construct?: MathBoardPointConstruction;
-  /** Internal endpoint for an algebra vector expression; hidden from the algebra list. */
+  /** Internal endpoint for an algebra line or vector; hidden from the algebra list. */
   helper?: boolean;
+  /** A circle's automatically created center is editable on the board, not a separate input. */
+  algebraCenter?: boolean;
 }
 
 export interface MathBoardLinearObject extends MathBoardBase {
@@ -84,10 +88,12 @@ export interface MathBoardPolygon extends MathBoardBase {
 
 export interface MathBoardFunction extends MathBoardBase {
   kind: 'function';
-  /** Right-hand side of y = f(x), with mathjs syntax (sin, cos, exp, sqrt, x^2, ...). */
+  /** Scalar RHS of y = f(x), complete implicit equality or Curve(u,v,t,min,max). */
   expr: string;
   xMin?: string | number;
   xMax?: string | number;
+  xMinOpen?: boolean;
+  xMaxOpen?: boolean;
   strokeWidth?: number;
   dashed?: boolean;
 }
@@ -123,7 +129,23 @@ export interface MathBoardMeasure extends MathBoardBase {
   polygon?: string;
 }
 
+export interface UnresolvedExpression extends MathBoardBase {
+  kind: 'unresolved';
+  algebraInput: string;
+  error: string;
+  /** Presentation settings survive a failed edit, never stale coordinates or a compiled expression. */
+  settings?: {
+    kind: string;
+    xMin?: string | number; xMax?: string | number; xMinOpen?: boolean; xMaxOpen?: boolean;
+    yMin?: string | number; yMax?: string | number; zMin?: string | number; zMax?: string | number;
+    min?: number; max?: number; step?: number;
+    resolution?: number; wireframe?: boolean;
+    strokeWidth?: number; dashed?: boolean; fillOpacity?: number;
+  };
+}
+
 export type MathBoardObject =
+  | UnresolvedExpression
   | MathBoardPoint
   | MathBoardLinearObject
   | MathBoardCircle
@@ -141,7 +163,8 @@ export interface MathBoardSpec {
   objects: MathBoardObject[];
   viewport: MathBoardViewport;
   /** Active drawing mode; defaults to '2d'. */
-  mode?: '2d' | '3d';
+  mode?: '2d' | '3d' | 'complex';
+  complexPlane?: Pick<MathBoardSpec, 'objects' | 'viewport'>;
   /** Optional 3D scene stored alongside the 2D document. */
   scene3d?: MathBoard3DScene;
 }

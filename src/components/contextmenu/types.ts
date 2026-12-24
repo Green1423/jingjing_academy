@@ -1,5 +1,5 @@
 import type { AcademyStore } from '@/store/useAcademyStore';
-import type { StageKind } from '@/types/models';
+import type { StageKind, SlideBlock } from '@/types/models';
 
 export type ContextViewMode = AcademyStore['viewMode'];
 
@@ -34,8 +34,9 @@ export type ContextTarget =
       highlighted: boolean;
     }
   | { kind: 'mindmap-node'; nodeId: string; text: string; isRoot: boolean }
-  | { kind: 'slide-block'; blockId: string }
-  | { kind: 'slide-frame'; frameIdx: number; title: string; totalFrames: number }
+  | { kind: 'slide-block'; block: SlideBlock; frameId: string; canPaste: boolean; multi: boolean; grouped: boolean }
+  | { kind: 'slide-frame'; frameId: string; frameIdx: number; title: string; totalFrames: number; hidden: boolean;
+      canPaste: boolean; strip: boolean; aids: string[]; canLayout: boolean }
   | { kind: 'source'; sourceId: string; title: string; sourceKind: string }
   | { kind: 'session'; sessionId: string; title: string }
   | { kind: 'notebook'; notebookId: string; title: string }
@@ -82,7 +83,7 @@ export type ContextTarget =
       prompt: string;
       enabled: boolean;
     }
-  | { kind: 'stage-empty'; stage: Exclude<StageKind, 'none'>; mathMode?: '2d' | '3d' }
+  | { kind: 'stage-empty'; stage: Exclude<StageKind, 'none'>; mathMode?: '2d' | '3d' | 'complex' }
   | { kind: 'general'; zone: ContextZone | null };
 
 export type SelectionTarget = Extract<ContextTarget, { kind: 'selection' }>;

@@ -373,6 +373,8 @@ mod tests {
             next_suggestions: None,
             thinking_duration_sec: None,
             timeline: Vec::new(),
+            turn_recovery: None,
+            attachments: Vec::new(),
             created_at: Utc::now(),
         }
     }

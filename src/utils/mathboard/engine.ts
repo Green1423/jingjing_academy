@@ -6,7 +6,10 @@
  * MathBoardCanvas chunk (and the embed chunk) may import it — never the store
  * or other main-bundle modules.
  */
-import * as JXG from 'jsxgraph';
+import { compileParametric } from './parametricCurve';
+import { compileLevelSet, intersectLevelSetLine, traceLevelSet } from './implicitCurve';
+import { compileDomain } from './functionDomain';
+import JXG from 'jsxgraph';
 import katex from 'katex';
 import type {
   MathBoardCircle,
@@ -20,7 +23,7 @@ import type {
   MathBoardSpec,
   MathBoardViewport,
 } from '@/types/mathboard';
-import { analyzeMathBoardDependencies, createMathBoardViewport } from './spec';
+import { analyzeMathBoardDependencies, createMathBoardViewport, objectRefs } from './spec';
 import { placeMathBoardLabels, type LabelRect } from './labelLayout';
 import {
   compileNumericExpression,
@@ -31,11 +34,9 @@ import {
 } from './expr';
 import { readMathBoardTheme, type MathBoardTheme } from './theme';
 import {
-  MATHBOARD_POINT_EXACT_RADIUS,
-  MATHBOARD_POINT_HIT_RADIUS,
-  MATHBOARD_POINT_SNAP_RADIUS,
-  mathBoardSnapStep,
-  roundMathBoardSnapValue,
+  EXACT_POINT_PX, HIT_RADIUS_PX, SNAP_RADIUS_PX, TAP_TOLERANCE_PX,
+  DEFAULT_SNAPS, cycleHits, projectCurve, projectLine,
+  type HitCycle, type SnapKind, type SnapTarget, type WorldPoint,
   snapMathBoardToGrid,
 } from './snap';
 import {
@@ -76,6 +77,7 @@ import {
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 export type MathBoardTool =
+  | 'pick'
   | 'select'
   | 'point'
   | 'segment'
@@ -90,12 +92,7 @@ export interface MathBoardWarning {
   message: string;
 }
 
-export interface MathBoardSnapPreview {
-  /** Snapped world coordinates that a click would use. */
-  x: number;
-  y: number;
-  kind: 'point' | 'grid';
-  pointId: string | null;
+export interface MathBoardSnapPreview extends SnapTarget {
   /** Target position in browser client coordinates (for an overlay). */
   clientX: number;
   clientY: number;
@@ -106,14 +103,14 @@ export interface MathBoardMountOptions {
   onChange?: (nextSpec: MathBoardSpec) => void;
   onSelect?: (objectId: string | null) => void;
   onWarnings?: (warnings: MathBoardWarning[]) => void;
-  onSurfaceClick?: (x: number, y: number) => void;
+  onSurfaceClick?: (x: number, y: number, hits?: string[]) => void;
   interactive?: boolean;
   selectedId?: string | null;
   focusObjectId?: string | null;
   tool?: MathBoardTool;
   onReady?: (handle: MathBoardHandle) => void;
-  /** Snap free-point drags to the adaptive math grid (default true). */
   snapEnabled?: boolean;
+  snapKinds?: readonly SnapKind[];
 }
 
 export interface MathBoardHandle {
@@ -121,17 +118,21 @@ export interface MathBoardHandle {
   getBoardElement: () => HTMLElement | null;
   getSpec: () => MathBoardSpec;
   getWarnings: () => MathBoardWarning[];
+  hasSecondIntersection: (a: string, b: string) => boolean;
+  shadeIntegral: (area: { id: string; otherId?: string; from: number; to: number }) => (() => void) | undefined;
   setSpec: (spec: MathBoardSpec) => void;
   setSelected: (id: string | null) => void;
   setFocus: (id: string | null) => void;
   setInteractive: (interactive: boolean) => void;
-  setSnapEnabled: (enabled: boolean) => void;
+  setSnapEnabled: (enabled: boolean, kinds?: readonly SnapKind[]) => void;
+  resolveSnap: (x: number, y: number, excludeId?: string) => SnapTarget | null;
   setTool: (tool: MathBoardTool) => void;
   zoomReset: () => void;
   zoomBy: (factor: number) => void;
   zoomFit: () => void;
-  /** Nearest visible point id to user-space (x, y), within a normalized tolerance. */
-  findNearestPointId: (x: number, y: number, threshold?: number) => string | null;
+  /** Point under the pointer in world coordinates, with a CSS pixel tolerance. */
+  findNearestPointId: (x: number, y: number, pixels?: number) => string | null;
+  getDraggedPointId: () => string | undefined;
   /** Object id under the browser viewport point (used by the 2D context menu). */
   getObjectIdAtClientPoint: (clientX: number, clientY: number) => string | null;
   /** Viewport-space visual centre of an object (used to place the pointing whale). */
@@ -140,7 +141,7 @@ export interface MathBoardHandle {
   getSnapPreviewAtClientPoint: (
     clientX: number,
     clientY: number,
-    options?: { ignoreNearPoint?: boolean },
+    options?: { excludeId?: string },
   ) => MathBoardSnapPreview | null;
   exportSvg: () => string;
   exportPng: (scale?: number) => Promise<string>;
@@ -170,6 +171,9 @@ export class MathBoardEngine implements MathBoardHandle {
   private selectedId: string | null;
   private focusId: string | null;
   private snapEnabled: boolean;
+  private snapKinds: readonly SnapKind[];
+  private cycle: HitCycle | null = null;
+  private press: { pointerId: number; x: number; y: number; tool: MathBoardTool } | null = null;
   private structuralKey = '';
   private elements = new Map<string, JxgElement>();
   private labelEls = new Map<string, {
@@ -271,6 +275,21 @@ export class MathBoardEngine implements MathBoardHandle {
   }
 
   private finishTouch = (evt: PointerEvent) => {
+    const down = this.press;
+    if (down?.pointerId === evt.pointerId) {
+      this.press = null;
+      if (evt.type === 'pointerup' && this.tool === down.tool && this.interactive &&
+          Math.hypot(evt.clientX-down.x,evt.clientY-down.y) <= TAP_TOLERANCE_PX) {
+        const ids = this.hitIds(down.x,down.y);
+        if (down.tool === 'pick') {
+          const p = this.boardWorldAtClient(down);
+          if (p) this.opts.onSurfaceClick?.(p.x,p.y,ids);
+        } else {
+          this.cycle = cycleHits(this.cycle,ids,down.x,down.y);
+          this.opts.onSelect?.(this.cycle ? this.cycle.ids[this.cycle.index] : null);
+        }
+      }
+    }
     if (!this.touches.has(evt.pointerId)) return;
     const canceled = evt.type === 'pointercancel';
     const tap = this.pendingTap;
@@ -297,6 +316,11 @@ export class MathBoardEngine implements MathBoardHandle {
     if (evt.type.startsWith('touch') && this.touches.size) return;
     const point = this.pointerClientFromEvent(evt);
     const pointerId = this.eventPointerId(evt);
+    if (point && this.press && pointerId === this.press.pointerId &&
+        Math.hypot(point.x-this.press.x,point.y-this.press.y) > TAP_TOLERANCE_PX) {
+      this.press = null;
+      this.cycle = null;
+    }
     if (point && pointerId !== null && evt.type === 'pointermove' && this.touches.has(pointerId)) {
       this.touches.set(pointerId, point);
       if (this.touchCamera) {
@@ -383,6 +407,8 @@ export class MathBoardEngine implements MathBoardHandle {
       if (this.labelDrag) this.finishLabelDrag(false);
       if (this.sliderPositionDrag) this.cancelSliderPositionDrag();
       if (evt.pointerType === 'touch' && this.touches.size === 2 && this.board) {
+        this.press = null;
+        this.cycle = null;
         this.pendingTap = null;
         this.cancelPointDrag();
         if (this.viewportTimer !== null) window.clearTimeout(this.viewportTimer);
@@ -398,8 +424,11 @@ export class MathBoardEngine implements MathBoardHandle {
       }
       return;
     }
-    if (!this.interactive || this.tool !== 'select' || this.destroyed) return;
-    if (typeof evt.button === 'number' && evt.button !== 0) return;
+    if (!this.interactive || this.destroyed || evt.button !== 0) return;
+    if (this.tool === 'pick' || this.tool === 'select') {
+      this.press = { pointerId:evt.pointerId, x:evt.clientX, y:evt.clientY, tool:this.tool };
+    }
+    if (this.tool !== 'select') return;
     const labelId = this.labelIdAtTarget(evt.target);
     if (labelId) {
       const point = this.pointerClientFromEvent(evt);
@@ -415,6 +444,8 @@ export class MathBoardEngine implements MathBoardHandle {
           current: startOffset,
           moved: false,
         };
+        this.press = null;
+        this.cycle = null;
         this.labelDragPointerId = this.eventPointerId(evt);
         this.opts.onSelect?.(labelId);
         if (evt.cancelable) evt.preventDefault();
@@ -447,6 +478,8 @@ export class MathBoardEngine implements MathBoardHandle {
         currentY: startY,
         moved: false,
       };
+      this.press = null;
+      this.cycle = null;
       this.sliderPositionDragPointerId = this.eventPointerId(evt);
       this.opts.onSelect?.(id);
       if (evt.cancelable) evt.preventDefault();
@@ -691,6 +724,7 @@ export class MathBoardEngine implements MathBoardHandle {
     this.selectedId = opts.selectedId ?? null;
     this.focusId = opts.focusObjectId ?? null;
     this.snapEnabled = opts.snapEnabled !== false;
+    this.snapKinds = opts.snapKinds ?? DEFAULT_SNAPS;
     this.theme = readMathBoardTheme(host);
     boardCounter += 1;
     this.boardEl = document.createElement('div');
@@ -725,6 +759,38 @@ export class MathBoardEngine implements MathBoardHandle {
   getBoardElement = (): HTMLElement | null => this.boardEl;
   getSpec = (): MathBoardSpec => this.spec;
   getWarnings = (): MathBoardWarning[] => this.warnings;
+
+  shadeIntegral = ({ id, otherId, from, to }: { id: string; otherId?: string; from: number; to: number }) => {
+    const board = this.board;
+    const compile = (key: string) => {
+      const obj = this.spec.objects.find(o => o.id === key);
+      return obj?.kind === 'function' && compileNumericExpression(obj.expr);
+    };
+    const first = compile(id), second = otherId ? compile(otherId) : () => 0;
+    if (!board || !first || !second || from === to) return;
+    const scope = this.liveScope();
+    const xs: number[] = [], ys: number[] = [];
+    for (const [side, sample] of [first,second].entries()) {
+      for (let i = 0; i <= 200; i++) {
+        const t = (side === 0 ? i : 200 - i) / 200;
+        scope.x = from + (to - from) * t;
+        const value = sample(scope);
+        if (value === null) return;
+        xs.push(scope.x);
+        ys.push(value);
+      }
+    }
+    xs.push(xs[0]);
+    ys.push(ys[0]);
+    const shape = board.create('curve', [xs, ys], {
+      fixed: true, highlight: false, withLabel: false, strokeWidth: 0,
+      fillColor: this.theme.primary, fillOpacity: 0.24, layer: 2,
+    });
+    shape.rendNode?.setAttribute('data-mb-integral-area', '');
+    return () => {
+      if (board === this.board && board.objects?.[shape.id]) board.removeObject(shape);
+    };
+  };
 
   setSpec = (spec: MathBoardSpec): void => {
     if (this.destroyed) return;
@@ -794,13 +860,16 @@ export class MathBoardEngine implements MathBoardHandle {
     this.rebuild();
   };
 
-  setSnapEnabled = (enabled: boolean): void => {
+  setSnapEnabled = (enabled: boolean, kinds = this.snapKinds): void => {
+    this.snapKinds = kinds;
     this.snapEnabled = enabled !== false;
     this.opts.snapEnabled = this.snapEnabled;
   };
 
   setTool = (tool: MathBoardTool): void => {
     if (this.tool === tool) return;
+    this.press = null;
+    this.cycle = null;
     this.tool = tool;
     this.opts.tool = tool;
     this.applyToolMode();
@@ -839,7 +908,7 @@ export class MathBoardEngine implements MathBoardHandle {
     try { board.update?.(); } catch { /* ignore */ }
   }
 
-  setSurfaceClick = (fn: ((x: number, y: number) => void) | undefined): void => {
+  setSurfaceClick = (fn: ((x: number, y: number, hits?: string[]) => void) | undefined): void => {
     this.opts.onSurfaceClick = fn;
   };
 
@@ -857,31 +926,92 @@ export class MathBoardEngine implements MathBoardHandle {
     if (changed) this.opts.onChange?.(this.spec);
   };
 
-  getObjectIdAtClientPoint = (clientX: number, clientY: number): string | null => {
-    if (!this.board || !Number.isFinite(clientX) || !Number.isFinite(clientY)) return null;
+  /** Rank visible geometry in screen pixels, independently of JSXGraph's
+   * drag priority, focus styling and the SVG element receiving the event. */
+  private nearby(p: WorldPoint, kinds: readonly SnapKind[], pixels: number, excludeId?: string) {
+    const radius = pixels / Math.max(1e-9,Math.abs(this.board.unitX));
+    const candidates: (WorldPoint & { id: string; kind: SnapKind; distance: number })[] = [];
+    const add = (id: string, kind: SnapKind, q: WorldPoint | null) => {
+      if (!q) return;
+      const distance = Math.hypot(q.x-p.x,q.y-p.y);
+      if (distance <= radius) candidates.push({ ...q, id,kind,distance });
+    };
+    const position = (el: JxgElement) => ({x:Number(el.X()),y:Number(el.Y())});
+    for (const o of this.spec.objects) {
+      if (o.hidden || o.id === excludeId || o.kind === 'point' && o.helper) continue;
+      if (excludeId && objectRefs(o).includes(excludeId)) continue;
+      const el = this.elements.get(o.id);
+      if (!el) continue;
+      try {
+        if (o.kind === 'point' && kinds.includes('point')) {
+          add(o.id,'point',position(el));
+        } else if (o.kind === 'function' && kinds.includes('curve') && el.points) {
+          add(o.id,'curve',projectCurve(p,el.points,el.numberPoints ?? el.points.length,radius));
+        } else if (o.kind === 'circle' && kinds.includes('curve')) {
+          const a = position(el.center);
+          const t = el.Radius()/Math.hypot(p.x-a.x,p.y-a.y);
+          add(o.id,'curve',{x:a.x+t*(p.x-a.x),y:a.y+t*(p.y-a.y)});
+        } else if (o.kind === 'line' || o.kind === 'segment' || o.kind === 'ray' || o.kind === 'vector' || o.kind === 'polygon') {
+          if (!kinds.includes('line') && !kinds.includes('midpoint')) continue;
+          const edge = (a: WorldPoint, b: WorldPoint, kind: 'line' | 'segment' | 'ray' | 'vector') => {
+            if (kinds.includes('midpoint') && (kind === 'segment' || kind === 'vector'))
+              add(o.id,'midpoint',{x:(a.x+b.x)/2,y:(a.y+b.y)/2});
+            if (kinds.includes('line')) add(o.id,'line',projectLine(p,a,b,kind));
+          };
+          if (o.kind === 'polygon') {
+            const pts = o.vertices.map(id => position(this.elements.get(id)));
+            pts.forEach((a,i) => edge(a,pts[(i+1)%pts.length],'segment'));
+          } else edge(position(el.point1),position(el.point2),o.kind);
+        }
+      } catch { /* Incomplete constructions can lack coordinates for this frame. */ }
+    }
+    const rank = (kind: SnapKind) => kind === 'point' ? 0 : kind === 'midpoint' ? 1 : 2;
+    return candidates.sort((a,b) => rank(a.kind)-rank(b.kind) || a.distance-b.distance);
+  }
+
+  private hitIds(clientX: number, clientY: number): string[] {
+    const p = this.boardWorldAtClient({x:clientX,y:clientY});
+    if (!p || !this.board) return [];
+    const ids = new Set(this.nearby(p,['point','line','curve'],HIT_RADIUS_PX).map(hit => hit.id));
+    const label = this.labelIdAtTarget(document.elementFromPoint(clientX,clientY));
+    if (label) ids.add(label);
+    // Native touch precision can include a point nearly 30px away. Do not
+    // mix that changing radius with the pixel-ranked paths and points above.
+    // Keep native area, angle and measurement hits for the other shapes.
     try {
-      // Points win over polygons/lines under the same pixel (they are the
-      // smallest target and dragging them is the common right-click intent).
-      const coords = this.board.getUsrCoordsOfMouse?.({ clientX, clientY }) as number[] | undefined;
-      if (Array.isArray(coords)) {
-        const px = Number(coords[0]);
-        const py = Number(coords[1]);
-        if (Number.isFinite(px) && Number.isFinite(py)) {
-          const nearestPoint = this.findNearestPointId(px, py, MATHBOARD_POINT_HIT_RADIUS);
-          if (nearestPoint) return nearestPoint;
-        }
+      let native: Set<JxgElement> | undefined;
+      for (const o of this.spec.objects) {
+        if (o.hidden || ids.has(o.id) ||
+            (o.kind !== 'polygon' && o.kind !== 'angle' && o.kind !== 'measure' && o.kind !== 'slider')) continue;
+        native ??= new Set(this.board.getAllObjectsUnderMouse?.({clientX,clientY}) ?? []);
+        const el = this.elements.get(o.id);
+        if (el && (native.has(el) || native.has(el.glider) || native.has(el.rendNode))) ids.add(o.id);
       }
-      const hits = this.board.getAllObjectsUnderMouse?.({ clientX, clientY }) as JxgElement[] | undefined;
-      if (!Array.isArray(hits)) return null;
-      for (let i = hits.length - 1; i >= 0; i -= 1) {
-        const hit = hits[i];
-        for (const [id, el] of this.elements) {
-          if (!el) continue;
-          if (el === hit || el?.glider === hit || el?.rendNode === hit) return id;
-        }
-      }
-    } catch { /* hover hit-testing must never break right-click */ }
-    return null;
+    } catch { /* Native hit testing can fail during a JSXGraph update. */ }
+    return [...ids];
+  }
+
+  getObjectIdAtClientPoint = (clientX: number, clientY: number): string | null => {
+    const ids = this.hitIds(clientX,clientY);
+    // Respect a previous choice at this overlap. A selection elsewhere
+    // shouldn't steal the context menu from a point under the pointer.
+    const last = this.cycle;
+    if (last && last.ids[last.index] === this.selectedId && ids.includes(this.selectedId) &&
+        Math.hypot(clientX-last.x,clientY-last.y) <= TAP_TOLERANCE_PX) return this.selectedId;
+    return ids[0] ?? null;
+  };
+
+  resolveSnap = (x: number, y: number, excludeId?: string): SnapTarget | null => {
+    if (!this.board || !this.snapEnabled || !this.interactive || this.destroyed || this.touchCamera) return null;
+    // With point attraction off, pressing the dot itself still selects it.
+    // Suppress other magnets there so the preview never suggests a new vertex.
+    if (!excludeId && !this.snapKinds.includes('point') && this.findNearestPointId(x,y)) return null;
+    const hit = this.nearby({x,y},this.snapKinds,SNAP_RADIUS_PX,excludeId)[0];
+    if (!hit && !this.snapKinds.includes('grid')) return null;
+    const q = hit ?? snapMathBoardToGrid(x,y,viewportFromBoard(this.board,this.spec.viewport));
+    const pointId = hit?.kind === 'point' ? hit.id : excludeId ? null
+      : this.findNearestPointId(q.x,q.y,EXACT_POINT_PX);
+    return { x:q.x, y:q.y, kind:pointId ? 'point' : hit?.kind ?? 'grid', pointId };
   };
 
   getObjectClientCenter = (id: string): { x: number; y: number } | null => {
@@ -918,7 +1048,7 @@ export class MathBoardEngine implements MathBoardHandle {
   getSnapPreviewAtClientPoint = (
     clientX: number,
     clientY: number,
-    options?: { ignoreNearPoint?: boolean },
+    options?: { excludeId?: string },
   ): MathBoardSnapPreview | null => {
     if (!this.board || !this.interactive || this.destroyed) return null;
     if (!Number.isFinite(clientX) || !Number.isFinite(clientY)) return null;
@@ -927,56 +1057,15 @@ export class MathBoardEngine implements MathBoardHandle {
       const x = Array.isArray(coords) ? Number(coords[0]) : NaN;
       const y = Array.isArray(coords) ? Number(coords[1]) : NaN;
       if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
-      // With snapping turned off the board must behave like free placement:
-      // no existing-point magnet and no grid snap (so no highlighted target).
-      if (!this.snapEnabled) return null;
-      const nearest = options?.ignoreNearPoint ? null : this.findNearestPointId(x, y);
-      let targetX = x;
-      let targetY = y;
-      let pointId: string | null = null;
-      if (nearest) {
-        const el = this.elements.get(nearest);
-        try {
-          const px = Number(el?.X?.());
-          const py = Number(el?.Y?.());
-          if (Number.isFinite(px) && Number.isFinite(py)) {
-            targetX = px;
-            targetY = py;
-            pointId = nearest;
-          }
-        } catch { /* fall through to grid */ }
-      }
-      if (!pointId) {
-        const grid = snapMathBoardToGrid(x, y, viewportFromBoard(this.board, this.spec.viewport));
-        targetX = grid.x;
-        targetY = grid.y;
-        // A grid target can land exactly on an existing point (e.g. an existing
-        // point sitting on a grid intersection); report that point so the
-        // highlight, click, and right-click menu all target the same object.
-        if (!options?.ignoreNearPoint) {
-          const exactPoint = this.findNearestPointId(targetX, targetY, MATHBOARD_POINT_EXACT_RADIUS);
-          if (exactPoint) {
-            const el = this.elements.get(exactPoint);
-            try {
-              const px = Number(el?.X?.());
-              const py = Number(el?.Y?.());
-              if (Number.isFinite(px) && Number.isFinite(py)) {
-                targetX = px;
-                targetY = py;
-                pointId = exactPoint;
-              }
-            } catch { /* keep grid target */ }
-          }
-        }
-      }
+      const offset = options?.excludeId ? this.dragOffsets.get(options.excludeId) : null;
+      const target = this.resolveSnap(x+(offset?.x ?? 0),y+(offset?.y ?? 0),options?.excludeId);
+      if (!target) return null;
+      const {x:targetX,y:targetY} = target;
       const rect = this.boardEl.getBoundingClientRect();
       const vp = viewportFromBoard(this.board, this.spec.viewport);
       if (rect.width <= 0 || rect.height <= 0 || vp.xMax === vp.xMin || vp.yMax === vp.yMin) return null;
       return {
-        x: targetX,
-        y: targetY,
-        kind: pointId ? 'point' : 'grid',
-        pointId,
+        ...target,
         clientX: rect.left + ((targetX - vp.xMin) / (vp.xMax - vp.xMin)) * rect.width,
         clientY: rect.top + ((vp.yMax - targetY) / (vp.yMax - vp.yMin)) * rect.height,
       };
@@ -1038,26 +1127,12 @@ export class MathBoardEngine implements MathBoardHandle {
     this.opts.onChange?.(this.spec);
   };
 
-  findNearestPointId = (x: number, y: number, threshold = MATHBOARD_POINT_SNAP_RADIUS): string | null => {
+  findNearestPointId = (x: number, y: number, pixels = 5): string | null => {
     if (!this.board) return null;
-    const vp = viewportFromBoard(this.board, this.spec.viewport);
-    const rx = Math.max(1e-6, vp.xMax - vp.xMin);
-    const ry = Math.max(1e-6, vp.yMax - vp.yMin);
-    let best: string | null = null;
-    let bestD = threshold;
-    for (const obj of this.spec.objects) {
-      if (obj.kind !== 'point' || obj.hidden) continue;
-      const el = this.elements.get(obj.id);
-      if (!el) continue;
-      try {
-        const ex = Number(el.X()), ey = Number(el.Y());
-        if (!Number.isFinite(ex) || !Number.isFinite(ey)) continue;
-        const d = Math.hypot((ex - x) / rx, (ey - y) / ry);
-        if (d <= bestD) { bestD = d; best = obj.id; }
-      } catch { /* ignore */ }
-    }
-    return best;
+    return this.nearby({x,y},['point'],pixels)[0]?.id ?? null;
   };
+
+  getDraggedPointId = (): string | undefined => this.dragStarts.keys().next().value;
 
   exportSvg = (): string => serializeBoardSvg(this.boardEl);
 
@@ -1163,6 +1238,8 @@ export class MathBoardEngine implements MathBoardHandle {
   }
 
   private detachPointerListener(): void {
+    this.cycle = null;
+    this.press = null;
     if (this.touchFrame !== null) cancelAnimationFrame(this.touchFrame);
     this.touchFrame = null;
     this.touchCamera = null;
@@ -1223,15 +1300,17 @@ export class MathBoardEngine implements MathBoardHandle {
   private computeStructuralKey(spec: MathBoardSpec): string {
     const sliderNames = new Set(spec.objects.filter((o): o is MathBoardSlider => o.kind === 'slider').map((o) => o.name));
     const objects = spec.objects.map((o) => {
+      if (o.kind === 'unresolved') return o.id;
       // labelOffset is presentational only. Changing/resetting a label must not
       // rebuild geometry or re-derive any auto-placed anchors.
-      const { labelOffset: _labelOffset, ...geometry } = o;
+      const { labelOffset: _labelOffset, algebraInput: _algebraInput, ...geometry } = o;
       if (geometry.kind === 'slider') return { ...geometry, value: 0 };
       if (isFreeDraggablePoint(geometry, sliderNames)) return { ...geometry, x: '#', y: '#' };
       return geometry;
     });
     return JSON.stringify({
       objects,
+      complex: spec.mode === 'complex',
       showGrid: spec.viewport.showGrid,
       showAxes: spec.viewport.showAxes,
       interactive: this.interactive,
@@ -1240,6 +1319,8 @@ export class MathBoardEngine implements MathBoardHandle {
   }
 
   private rebuild(preferredViewport: MathBoardViewport | null = null): void {
+    this.cycle = null;
+    this.press = null;
     if (this.destroyed) return;
     let preserved: MathBoardViewport | null = null;
     if (this.board) preserved = preferredViewport ?? viewportFromBoard(this.board, this.spec.viewport);
@@ -1317,8 +1398,8 @@ export class MathBoardEngine implements MathBoardHandle {
       };
       if (showAxes) {
         boardOptions.defaultAxes = {
-          x: axisStyle,
-          y: { ...axisStyle, ticks: { ...axisStyle.ticks, label: { ...axisStyle.ticks.label } } },
+          x: this.spec.mode === 'complex' ? { ...axisStyle, name: 'Re', withLabel: true, label: { position: 'rt', offset: [-26, 16], strokeColor: theme.text } } : axisStyle,
+          y: { ...axisStyle, ...(this.spec.mode === 'complex' ? { name: 'Im', withLabel: true, label: { position: 'rt', offset: [10, -44], strokeColor: theme.text } } : {}), ticks: { ...axisStyle.ticks, label: { ...axisStyle.ticks.label } } },
         };
       }
       board = (JXG.JSXGraph as any).initBoard(this.boardEl.id, boardOptions);
@@ -1342,6 +1423,7 @@ export class MathBoardEngine implements MathBoardHandle {
 
     const deps = analyzeMathBoardDependencies(this.spec);
     for (const obj of deps.order) {
+      if (obj.kind === 'unresolved') continue;
       try {
         this.buildObject(obj);
       } catch (err) {
@@ -1366,8 +1448,11 @@ export class MathBoardEngine implements MathBoardHandle {
   private maybeOnSelect(el: JxgElement, id: string): void {
     if (!el || typeof el.on !== 'function') return;
     try {
-      el.on('down', () => {
-        if (!this.interactive || this.tool !== 'select') return;
+      el.on('down', (event?: MouseEvent) => {
+        if (event?.button != null && event.button !== 0) return;
+        // Real pointer presses settle on release. Keep the native fallback
+        // for JSXGraph activations without a browser PointerEvent.
+        if (!this.interactive || this.tool !== 'select' || this.press || this.touchCamera) return;
         this.opts.onSelect?.(id);
       });
     } catch { /* ignore */ }
@@ -1493,6 +1578,55 @@ export class MathBoardEngine implements MathBoardHandle {
     }
   }
 
+  /** Probe and render with the same solver, without inserting temporary board objects. */
+  hasSecondIntersection = (a: string, b: string): boolean =>
+    !!this.intersectionPair(a, b)?.solve(1);
+
+  private intersectionPair(first: string, second: string) {
+    const a = this.elements.get(first), b = this.elements.get(second);
+    if (!a || !b) return null;
+    const curve = [a,b].find(el => el.elType === 'curve');
+    const path = curve ? this.spec.objects.find(o => o.id === (curve === a ? second : first)) : undefined;
+    if (curve && Array.isArray(curve.dataX) && path &&
+        (path.kind === 'line' || path.kind === 'segment' || path.kind === 'ray' || path.kind === 'vector')) {
+      // JSXGraph reads points[0].usrCoords even before an implicit curve has
+      // allocated any points. Its source segments are already available here.
+      const line = curve === a ? b : a;
+      const solve = (index: number) => intersectLevelSetLine(curve.dataX, curve.dataY, line.stdform, index,
+        path.kind === 'line' ? undefined : {
+          start: [line.point1.X(),line.point1.Y()], end: [line.point2.X(),line.point2.Y()],
+          ray: path.kind === 'ray',
+        });
+      return { a, b, solve };
+    }
+    // JSXGraph exposes its own intersection constraint factory at runtime
+    // but omits it from the Geometry declaration. Use its native ordering.
+    const geometry = JXG.Math.Geometry as typeof JXG.Math.Geometry & {
+      intersectionFunction(board: JxgBoard, a: JxgElement, b: JxgElement, index: number,
+        seed: number, alwaysIntersect: boolean): () => { usrCoords?: number[] } | number[];
+    };
+    const read = (index: number): [number,number] | null => {
+      if (curve && !curve.points?.[0]) return null;
+      const value = geometry.intersectionFunction(this.board, a, b, index, 0, true)();
+      const coords = Array.isArray(value) ? value : value.usrCoords;
+      if (!coords?.[0] || !Number.isFinite(coords[1]) || !Number.isFinite(coords[2])) return null;
+      return [coords[1],coords[2]];
+    };
+    const solve = (index: number) => {
+      const hit = read(index);
+      if (!hit || index !== 1) return hit;
+      const origin = read(0);
+      if (!origin) return null;
+      // A sampled vertex or closed curve seam can produce the same hit twice.
+      const distinct = (p: [number,number]) =>
+        Math.hypot(p[0]-origin[0], p[1]-origin[1]) * Math.abs(this.board.unitX) > 0.05;
+      if (distinct(hit)) return hit;
+      const next = curve && read(2);
+      return next && distinct(next) ? next : null;
+    };
+    return { a, b, solve };
+  }
+
   private buildPoint(obj: MathBoardPoint, color: string): void {
     const board = this.board;
     const label = obj.label?.trim() || '';
@@ -1505,9 +1639,20 @@ export class MathBoardEngine implements MathBoardHandle {
         if (!a || !b) throw new Error('中点引用的点不存在');
         el = board.create('midpoint', [a, b], attrs);
       } else if (c.type === 'intersection') {
-        const a = this.getAnyEl(c.a), b = this.getAnyEl(c.b);
-        if (!a || !b) throw new Error('交点引用的对象不存在');
-        el = board.create('intersection', [a, b, Math.max(0, Math.round(c.index ?? 0))], attrs);
+        const pair = this.intersectionPair(c.a, c.b);
+        if (!pair) throw new Error('交点引用的对象不存在');
+        const { a, b, solve } = pair;
+        const index = Math.max(0, Math.round(c.index ?? 0));
+        if (a.elType === 'curve' || b.elType === 'curve') {
+          // Keep the constraint live even if a slider or the camera temporarily
+          // moves every sample out of view. No placeholder coordinates are saved.
+          el = board.create('point', [() => solve(index) ?? [NaN, NaN]], attrs);
+          a.addChild(el);
+          b.addChild(el);
+          el.setParents([a.id,b.id]);
+        } else {
+          el = board.create('intersection', [a, b, index], attrs);
+        }
       } else if (c.type === 'perpendicularFoot') {
         const p = this.getPointEl(c.point); const l = this.getAnyEl(c.line);
         if (!p || !l) throw new Error('垂足引用的点或线不存在');
@@ -1548,7 +1693,8 @@ export class MathBoardEngine implements MathBoardHandle {
       // window pointerup listener has already flushed. Remember the down
       // position and also flush from the element's `up` event; this makes
       // release snapping deterministic without snapping a plain click/select.
-      el.on('down', () => {
+      el.on('down', (event?: MouseEvent) => {
+        if (event?.button != null && event.button !== 0) return;
         if (this.tool !== 'select') return;
         try {
           const sx = Number(el.X());
@@ -1574,6 +1720,11 @@ export class MathBoardEngine implements MathBoardHandle {
       });
       el.on('drag', () => {
         if (!this.interactive || this.tool !== 'select' || this.touchCamera) return;
+        if (!this.dragDirty.has(obj.id)) {
+          this.press = null;
+          this.cycle = null;
+          this.opts.onSelect?.(obj.id);
+        }
         this.dragDirty.add(obj.id);
       });
       el.on('up', () => {
@@ -1730,6 +1881,40 @@ export class MathBoardEngine implements MathBoardHandle {
 
   private buildFunction(obj: MathBoardFunction, color: string): void {
     const board = this.board;
+    const parametric = compileParametric(obj.expr);
+    if (parametric) {
+      let range = parametric(this.liveScope());
+      const el = board.create('curve', [
+        (t: number) => range?.x(t) ?? NaN, (t: number) => range?.y(t) ?? NaN,
+        () => { range = parametric(this.liveScope()); return range?.start ?? 0; },
+        () => range?.end ?? 1,
+      ], { ...this.lineAttrs(obj, color), highlight: false });
+      this.elements.set(obj.id,el);
+      this.maybeOnSelect(el,obj.id);
+      return;
+    }
+    const levelSet = compileLevelSet(obj.expr);
+    if (levelSet) {
+      const el = board.create('curve', [[], []], { ...this.lineAttrs(obj, color, 2.5), highlight: false });
+      const domain = compileDomain(obj, 'render');
+      let lastKey = '';
+      el.updateDataArray = () => {
+        const view = viewportFromBoard(board, this.spec.viewport);
+        const scope = this.liveScope();
+        const key = JSON.stringify([view, scope, board.canvasWidth, board.canvasHeight]);
+        if (key === lastKey) return;
+        const range = domain(scope, view);
+        const data = range ? traceLevelSet(levelSet(scope), { ...view, xMin: range.lo, xMax: range.hi },
+          board.canvasWidth, board.canvasHeight) : { xs: [], ys: [] };
+        el.dataX = data.xs;
+        el.dataY = data.ys;
+        lastKey = key;
+      };
+      el.updateDataArray();
+      this.elements.set(obj.id, el);
+      this.maybeOnSelect(el, obj.id);
+      return;
+    }
     const expr = sanitizeFunctionInput(obj.expr);
     const fn = compileNumericExpression(expr);
     if (!fn) {
@@ -1741,38 +1926,32 @@ export class MathBoardEngine implements MathBoardHandle {
       ...this.lineAttrs(obj, color, 2.5),
       highlight: false,
     };
-    const graphFn = (x: number): number => {
-      const scope = this.liveScope();
-      scope.x = x;
-      const y = fn(scope);
-      return y === null ? NaN : y;
+    const domain = compileDomain(obj, 'render');
+    // JSXGraph calls the bounds on each update, including native pans and slider previews.
+    // Keep a private scope per curve so individual samples never scan the object list.
+    let scope = this.liveScope();
+    let range = domain(scope, viewportFromBoard(board, this.spec.viewport));
+    const refreshRange = () => {
+      scope = this.liveScope();
+      range = domain(scope, viewportFromBoard(board, this.spec.viewport));
     };
-    const fMin = compileNumericExpression(obj.xMin);
-    const fMax = compileNumericExpression(obj.xMax);
-    const scope = this.liveScope();
-    let lo: number | null = null;
-    let hi: number | null = null;
-    if (fMin) { lo = fMin(scope); if (lo === null) lo = this.spec.viewport.xMin; }
-    if (fMax) { hi = fMax(scope); if (hi === null) hi = this.spec.viewport.xMax; }
-    let el: JxgElement;
+    const graphFn = (x: number): number => {
+      if (!range || x < range.lo || x > range.hi) return NaN;
+      scope.x = x;
+      return fn(scope) ?? NaN;
+    };
     // Do not use JSXGraph's string-based 'functiongraph' constructor here:
     // JSXGraph compiles the x-term string "x" through eval/new Function, which
     // the Tauri CSP blocks. The curve silently gets 0 sampled points and no
     // line on Android (and any CSP-locked WebView). Passing plain functions for
     // both the x/y terms through 'curve' avoids eval entirely; graphFn still
-    // reads the live slider scope on every evaluation.
-    const curveParents: Array<unknown> = [(t: number) => t, graphFn];
-    if (lo !== null && hi !== null) {
-      if (lo > hi) [lo, hi] = [hi, lo];
-      curveParents.push(lo, hi);
-    } else if (lo !== null) {
-      curveParents.push(lo, this.spec.viewport.xMax);
-    } else if (hi !== null) {
-      curveParents.push(this.spec.viewport.xMin, hi);
-    } else {
-      curveParents.push(this.spec.viewport.xMin, this.spec.viewport.xMax);
-    }
-    el = board.create('curve', curveParents, attrs);
+    // uses the slider scope refreshed for this curve update.
+    const curveParents = [
+      (t: number) => t, graphFn,
+      () => { refreshRange(); return range?.lo ?? 0; },
+      () => { refreshRange(); return range?.hi ?? 1; },
+    ];
+    const el = board.create('curve', curveParents, attrs);
     this.elements.set(obj.id, el);
     this.maybeOnSelect(el, obj.id);
   }
@@ -1966,16 +2145,14 @@ export class MathBoardEngine implements MathBoardHandle {
             rawX = releaseWorld.x + offset.x;
             rawY = releaseWorld.y + offset.y;
           }
-          const snapViewport = this.board
-            ? viewportFromBoard(this.board, this.spec.viewport)
-            : this.spec.viewport;
-          const snapStep = this.snapEnabled ? mathBoardSnapStep(snapViewport) : 0;
-          const x = snapStep > 0 ? roundMathBoardSnapValue(Number(rawX), snapStep) : roundMathCoordinate(rawX, 2);
-          const y = snapStep > 0 ? roundMathBoardSnapValue(Number(rawY), snapStep) : roundMathCoordinate(rawY, 2);
+          const snap = this.resolveSnap(Number(rawX),Number(rawY),obj.id);
+          const x = snap ? snap.x : roundMathCoordinate(rawX,2);
+          const y = snap ? snap.y : roundMathCoordinate(rawY,2);
           if (!Number.isFinite(x) || !Number.isFinite(y)) return obj;
           if (x === obj.x && y === obj.y) return obj;
           changed = true;
-          return { ...obj, x, y };
+          const { algebraInput: _input, ...point } = obj;
+          return { ...point, x, y };
         } catch { return obj; }
       }
       return obj;
@@ -2020,6 +2197,7 @@ export class MathBoardEngine implements MathBoardHandle {
   }
 
   private setBoardBoundingBox(vp: MathBoardViewport): void {
+    this.cycle = null;
     if (!this.board) return;
     this.applyingBounds = true;
     try {
@@ -2090,7 +2268,7 @@ export class MathBoardEngine implements MathBoardHandle {
 
   private handleBoardDown(evt: any): void {
     if (!this.interactive || this.destroyed) return;
-    if (this.tool === 'select') return;
+    if (this.tool === 'select' || this.tool === 'pick') return;
     try {
       const coords = this.board?.getUsrCoordsOfMouse?.(evt);
       const x = Array.isArray(coords) ? Number(coords[0]) : NaN;
@@ -2125,13 +2303,29 @@ export class MathBoardEngine implements MathBoardHandle {
           }
         } catch { /* ignore */ }
       } else if (obj.kind === 'function') {
+        const pair = compileParametric(obj.expr)?.(this.liveScope());
+        if (pair) {
+          for (let i = 0; i <= 128; i++) {
+            const t = pair.start + (pair.end-pair.start)*i/128;
+            const x = pair.x(t), y = pair.y(t);
+            if (Number.isFinite(x) && Number.isFinite(y)) { xs.push(x); ys.push(y); }
+          }
+          continue;
+        }
+        if (obj.expr.includes('=')) {
+          for (const x of el.dataX ?? []) if (Number.isFinite(x)) xs.push(x);
+          for (const y of el.dataY ?? []) if (Number.isFinite(y)) ys.push(y);
+          continue;
+        }
         const fn = compileNumericExpression(sanitizeFunctionInput(obj.expr));
         if (!fn) continue;
         const scope = this.liveScope();
-        const minFn = compileNumericExpression(obj.xMin);
-        const maxFn = compileNumericExpression(obj.xMax);
-        const lo = (minFn?.(this.liveScope()) ?? this.spec.viewport.xMin);
-        const hi = (maxFn?.(this.liveScope()) ?? this.spec.viewport.xMax);
+        const domain = compileDomain(obj, 'render')(scope);
+        if (!domain) continue;
+        const viewport = viewportFromBoard(this.board, this.spec.viewport);
+        const width = viewport.xMax - viewport.xMin;
+        const lo = Number.isFinite(domain.lo) ? domain.lo : Math.min(viewport.xMin, domain.hi - width);
+        const hi = Number.isFinite(domain.hi) ? domain.hi : Math.max(viewport.xMax, domain.lo + width);
         if (!Number.isFinite(lo) || !Number.isFinite(hi) || hi <= lo) continue;
         for (let i = 0; i <= 40; i += 1) {
           const x = lo + ((hi - lo) * i) / 40;

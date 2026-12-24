@@ -3,10 +3,13 @@
  * Uses the same normalization, AST scalar whitelist, compile cache and value
  * evaluation helpers as the 2D board through `mathboard/scalarExpr.ts`.
  */
+import { containsIdentifier } from '../mathboard/expressionSyntax';
 import {
+  collectScalarSymbols,
   compileScalarExpression,
   evaluateScalarExpression,
   formatScalarNumber,
+  isScalarMathFunction,
   normalizeScalarNotation,
   scalarSourceText,
   validateScalarExpressionValue,
@@ -19,9 +22,19 @@ export type CompiledMathBoard3DExpression = CompiledScalarExpression;
 
 /** Strip an optional `z =` / `f(x, y) =` prefix and normalise notation. */
 export function sanitizeSurfaceExpression(raw: string | number | undefined | null): string {
-  let text = normalizeScalarNotation(scalarSourceText(raw));
-  text = text.replace(/^\s*(?:z|f\s*\(\s*x\s*,\s*y\s*\))\s*=/i, '');
-  return text.trim();
+  const text = normalizeScalarNotation(scalarSourceText(raw));
+  const explicit = /^(?:z|([A-Za-z_]\w*)\s*\(\s*x\s*,\s*y\s*\))\s*=\s*(.+)$/i.exec(text);
+  if (!explicit || (explicit[1] && isScalarMathFunction(explicit[1]))) return text;
+  const rhs = explicit[2].trim();
+  return rhs.includes('=') || containsIdentifier(rhs, 'z') ? text : rhs;
+
+}
+
+export function surfaceResidual(expr: string): string {
+  const [left, right, ...rest] = expr.split('=');
+  if (right === undefined) return expr;
+  if (!left.trim() || !right.trim() || rest.length) return '';
+  return '(' + left + ')-(' + right + ')';
 }
 
 /** Validate & compile once. Returns null when the expression cannot be parsed. */
@@ -44,16 +57,22 @@ export function validateMathBoard3DValue(
   return validateScalarExpressionValue(source, scope);
 }
 
-/** Validate a surface expression z = f(x, y); it must compile and be finite at a probe point. */
+/** Validate symbols independently of the current sampling box and slider position. */
 export function validateSurfaceExpression(
   source: string | number | undefined | null,
   scope: MathBoard3DScope = {},
 ): { expr: string; error: string } {
   const expr = sanitizeSurfaceExpression(source);
   if (!expr) return { expr, error: '曲面表达式为空' };
-  if (!compileMathBoard3DExpression(expr)) return { expr, error: '曲面表达式无法解析，请检查括号与运算符' };
-  if (evaluateMathBoard3DExpression(expr, { ...scope, x: 1.13, y: 0.71 }) === null) {
-    return { expr, error: '曲面表达式在 (1.13, 0.71) 处没有有效数值，请换一个表达式' };
+  const residual = surfaceResidual(expr);
+  const compiled = compileMathBoard3DExpression(residual);
+  if (!compiled) return { expr, error: '请检查曲面方程、括号和运算符' };
+  const axes = expr.includes('=') ? ['x', 'y', 'z'] : ['x', 'y'];
+  const symbols = collectScalarSymbols(residual, new Set([...axes, ...Object.keys(scope)]));
+  if (symbols.unknownVariables.length) return { expr, error: '未知变量：' + symbols.unknownVariables.join('、') };
+  if (!axes.some(axis => containsIdentifier(expr, axis))) {
+    if (expr.includes('=')) return { expr, error: '曲面方程需要包含 x、y 或 z' };
+    if (compiled(scope) === null) return { expr, error: '曲面高度无法求值，请检查参数和运算' };
   }
   return { expr, error: '' };
 }

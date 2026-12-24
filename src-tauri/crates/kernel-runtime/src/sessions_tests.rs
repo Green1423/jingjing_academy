@@ -228,6 +228,8 @@
             next_suggestions: None,
             thinking_duration_sec: None,
             timeline: Vec::new(),
+            turn_recovery: None,
+            attachments: Vec::new(),
             created_at: Utc::now(),
         };
 
@@ -502,6 +504,8 @@
             next_suggestions: None,
             thinking_duration_sec: None,
             timeline: Vec::new(),
+            turn_recovery: None,
+            attachments: Vec::new(),
             created_at: Utc::now(),
         };
         rt.persist_turn_messages_only(&doc.id, Some(sid), &[record.clone()])
@@ -646,6 +650,8 @@
             next_suggestions: None,
             thinking_duration_sec: None,
             timeline: Vec::new(),
+            turn_recovery: None,
+            attachments: Vec::new(),
             created_at: Utc::now(),
         };
         doc.sessions.push(StudySession {
@@ -678,8 +684,86 @@
         let _ = std::fs::remove_dir_all(tmp);
     }
 
+    #[tokio::test]
+    async fn interrupted_turn_survives_disk_without_replaying_or_truncating_the_pair() {
+        let (runtime, tmp) = make_test_runtime();
+        let mut document = runtime.get_document().await;
+        let mut session = StudySession {
+            id: "lesson".into(), title: "恢复".into(), teaching_mode: TeachingMode::CanvasStep,
+            active_stage: StageKind::Canvas, messages: vec![], stage_data: None, view_state: None,
+            updated_at: Utc::now(),
+        };
+        let row = |id: &str, role: &str, text: &str| -> SessionMessage {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "role": role, "text": text, "createdAt": Utc::now()
+            })).unwrap()
+        };
+        let mut partial = row("a2", "assistant", "开头");
+        partial.turn_recovery = Some(serde_json::json!({"userMessageId":"u2","assistantId":"a2","attemptId":"attempt"}));
+        partial.timeline.push(kernel_vault::MessageTimelineEntry::Text { text: "开头".into() });
+        session.messages = vec![row("u1","user","继续"), row("a1","assistant","第一条"),
+            row("u2","user","继续"), partial];
+        let session_id = session.id.clone();
+        document.sessions = vec![session];
+        let mut newer = document.clone();
+        newer.revision += 1;
+        newer.sessions[0].messages.truncate(2);
+        runtime.set_document(newer.clone()).await.unwrap();
+        runtime.set_document(document.clone()).await.unwrap();
+        let saved = runtime.load_origin_snapshot(&document.id).await.unwrap();
+        assert_eq!(saved.revision, newer.revision);
+        assert!(saved.sessions[0].messages[3].turn_recovery.is_some());
+        let mut thinking = saved.clone();
+        let assistant = &mut thinking.sessions[0].messages[3];
+        assistant.reasoning = Some("第一段".into());
+        assistant.timeline.push(kernel_vault::MessageTimelineEntry::Reasoning { text: "第一段".into() });
+        let mut advanced = assistant.clone();
+        advanced.reasoning = Some("第一段补充".into());
+        advanced.timeline[1] = kernel_vault::MessageTimelineEntry::Reasoning { text: "第一段补充".into() };
+        runtime.save_turn_progress(&document.id, &session_id, false, "attempt", advanced, false).await.unwrap();
+        runtime.save_turn_progress(&document.id, &session_id, false, "attempt", assistant.clone(), false).await.unwrap();
+        runtime.set_document(thinking).await.unwrap();
+        assert_eq!(runtime.get_document().await.sessions[0].messages[3].reasoning.as_deref(), Some("第一段补充"));
+        let hydrated = hydrated_conversation_state(&saved, Some(&session_id), TeachingMode::GeneralChat);
+        assert_eq!(hydrated.history.len(), 2);
+        assert_eq!(hydrated.history[0].plain_text(), "继续");
+        let other = runtime.vault.create_notebook("另一笔记本").unwrap();
+        runtime.set_document(other.clone()).await.unwrap();
+        let mut progress = row("a2", "assistant", "开头结");
+        progress.reasoning = Some("第一段补充".into());
+        progress.timeline.push(kernel_vault::MessageTimelineEntry::Text { text: "开头".into() });
+        progress.timeline.push(kernel_vault::MessageTimelineEntry::Reasoning { text: "第一段补充".into() });
+        progress.timeline.push(kernel_vault::MessageTimelineEntry::Text { text: "结".into() });
+        runtime.save_turn_progress(&document.id, &session_id, false, "attempt",
+            progress, false).await.unwrap();
+        runtime.save_turn_progress(&document.id, &session_id, false, "old",
+            row("a2","assistant","旧请求"), true).await.unwrap();
+        assert_eq!(runtime.get_document().await.id, other.id);
+        let checkpoint = runtime.load_origin_snapshot(&document.id).await.unwrap();
+        assert_eq!(checkpoint.sessions[0].messages[3].text, "开头结");
+        runtime.set_document(checkpoint).await.unwrap();
+        runtime.set_document(saved.clone()).await.unwrap();
+        assert_eq!(runtime.get_document().await.sessions[0].messages[3].text, "开头结");
+        runtime.persist_turn_messages_only(&document.id, Some(&session_id),
+            &[row("a2", "assistant", "开头结尾")]).await.unwrap();
+        runtime.save_turn_progress(&document.id, &session_id, false, "attempt",
+            row("a2","assistant","迟到"), false).await.unwrap();
+        runtime.set_document(saved).await.unwrap();
+        let final_doc = runtime.load_origin_snapshot(&document.id).await.unwrap();
+        let final_row = &final_doc.sessions[0].messages[3];
+        assert!(final_row.turn_recovery.is_none());
+        assert_eq!(final_row.text, "开头结尾");
+        let visible: String = final_row.timeline.iter().filter_map(|entry| match entry {
+            kernel_vault::MessageTimelineEntry::Text { text } => Some(text.as_str()),
+            _ => None,
+        }).collect();
+        assert_eq!(visible, "开头结尾");
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
     fn make_step(index: u32, summary: &str) -> StepSnapshot {
         StepSnapshot {
+            slide_frame_id: None,
             step_index: index,
             summary: summary.into(),
             canvas_rev: index as u64,
@@ -964,13 +1048,45 @@
     }
 
     #[test]
+    fn retry_final_save_preserves_system_boundary_and_only_completes_current_thinking() {
+        for checkpoint in ["", "新", "新片段"] {
+            let mut row: SessionMessage = serde_json::from_value(serde_json::json!({
+                "id": "a", "role": "assistant", "text": "前文", "createdAt": Utc::now(),
+                "timeline": [
+                    { "kind": "text", "text": "前文" },
+                    { "kind": "reasoning", "text": "旧片段" },
+                    { "kind": "system", "text": "中断" }
+                ]
+            })).unwrap();
+            if !checkpoint.is_empty() {
+                row.timeline.push(kernel_vault::MessageTimelineEntry::Reasoning { text: checkpoint.into() });
+            }
+            let mut target = vec![row.clone()];
+            row.timeline.clear();
+            row.reasoning = Some("新片段".into());
+            row.text.push_str("续写");
+            merge_session_messages(&mut target, &[row]);
+            assert_eq!(target[0].reasoning.as_deref(), Some("旧片段\n\n新片段"));
+            assert_eq!(serde_json::to_value(&target[0].timeline).unwrap(), serde_json::json!([
+                { "kind": "text", "text": "前文" },
+                { "kind": "reasoning", "text": "旧片段" },
+                { "kind": "system", "text": "中断" },
+                { "kind": "reasoning", "text": "新片段" },
+                { "kind": "text", "text": "续写" }
+            ]));
+        }
+    }
+
+    #[test]
     fn pending_retry_reminder_is_stripped_without_touching_real_history() {
         let mut history = vec![
             Message::user("请解释极限"),
-            super::retry_continuation_reminder(),
+            Message::user_reminder(super::RETRY_PREFIX_KIND, "从上文继续"),
+            super::retry_continuation_reminder(false, true),
             Message::user_reminder("other-runtime", "保留其它提醒"),
         ];
-        assert_eq!(history.len(), 3);
+        assert_eq!(history.len(), 4);
+        assert!(history[2].plain_text().contains("未提交的 Step"));
         super::strip_retry_continuation_reminders(&mut history);
         assert_eq!(history.len(), 2);
         assert_eq!(history[0].plain_text(), "请解释极限");

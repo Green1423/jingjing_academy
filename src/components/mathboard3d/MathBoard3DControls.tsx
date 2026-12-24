@@ -27,19 +27,6 @@ export function colorVar(key: MathBoardColor): string {
   return `var(--mb3d-color-${key})`;
 }
 
-export const KIND_ICONS: Record<MathBoard3DObjectKind, IconComponent> = {
-  point3d: CircleDot,
-  segment3d: Minus,
-  vector3d: Move3d,
-  slider3d: SlidersHorizontal,
-  polygon3d: Triangle,
-  box3d: Box,
-  sphere3d: Circle,
-  cylinder3d: Cylinder,
-  cone3d: Cone,
-  surface3d: Sigma,
-};
-
 export const SOLID_TOOLS: { kind: MathBoard3DObjectKind; label: string; icon: IconComponent; hint: string }[] = [
   { kind: 'point3d', label: '点', icon: CircleDot, hint: '添加一个自由点（默认在坐标轴上，可编辑 x / y / z）' },
   { kind: 'segment3d', label: '线段', icon: Minus, hint: '连接两个点的线段' },

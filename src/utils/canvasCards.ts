@@ -7,7 +7,7 @@ export function canvasFileKey(doc: CanvasDocument): string {
     doc.stageFileActiveIds?.canvas ?? session?.stageData?.stageFileActiveIds?.canvas]);
 }
 
-type CardSource = 'card' | 'img' | 'chart' | 'flowchart' | 'card-pin';
+type CardSource = 'card' | 'img' | 'chart' | 'flowchart' | 'table' | 'card-pin';
 type CardContent = Pick<CanvasCard, 'kind' | 'title' | 'markdown' | 'width' | 'height' | 'sourceAnchor'> &
   Partial<Pick<CanvasCard, 'digestion'>>;
 
@@ -19,14 +19,14 @@ export function noteCardContent(index: number) {
   };
 }
 
-/** All manual insertions use two columns unless a chart click or pin supplies coordinates. */
+/** All manual insertions use two columns unless the viewport or pin supplies coordinates. */
 export function createCanvasCard(
   index: number,
   source: CardSource,
   content: CardContent,
   position?: Pick<CanvasCard, 'x' | 'y'>,
 ): CanvasCard {
-  const diagram = source === 'chart' || source === 'flowchart';
+  const diagram = source === 'chart' || source === 'flowchart' || source === 'table';
   return {
     id: `${source}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
     x: position?.x ?? 140 + (index % 2) * (diagram ? 580 : 440),

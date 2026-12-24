@@ -1,28 +1,26 @@
-import type { FC } from 'react';
+import { useState, type FC } from 'react';
 import {
   AlertTriangle,
   Boxes,
   Eraser,
-  EyeOff,
+  FunctionSquare,
+  ChartSpline,
   Info,
   ListTree,
-  Plus,
-  Sigma,
   SlidersHorizontal,
-  Sparkles,
   X,
 } from 'lucide-react';
 import type { MathBoard3DObject, MathBoard3DScene, MathBoard3DSlider } from '@/types/mathboard3d';
 import type { MathBoard3DIssue } from '@/utils/mathboard3d/render';
 import {
   MATHBOARD3D_COLOR_LABELS,
-  MATHBOARD3D_KIND_LABELS,
   defaultMathBoard3DColor,
-  describeMathBoard3DObject,
+  mathBoard3DAlgebraText,
   objectDisplayName,
   type MathBoard3DObjectKind,
 } from '@/utils/mathboard3d/scene';
-import { KIND_ICONS, SOLID_TOOLS, SURFACE_TOOL, colorVar } from './MathBoard3DControls';
+import { SOLID_TOOLS, SURFACE_TOOL, colorVar } from './MathBoard3DControls';
+import { MathBoardToolGroup } from '@/components/mathboard/MathBoardToolGroup';
 import { AlgebraObjectRow } from '@/components/mathboard/AlgebraObjectRow';
 import { SliderControlCard } from '@/components/mathboard/SliderControlCard';
 import { MathBoardAlgebraInput, type MathBoardAlgebraSubmitResult } from '@/components/mathboard/MathBoardAlgebraInput';
@@ -40,6 +38,8 @@ export type SidebarTab = MathBoardSidebarTab;
 
 interface AlgebraPanelProps {
   scene: MathBoard3DScene;
+  algebraObjects: MathBoard3DObject[];
+  showProperties: boolean;
   issues: MathBoard3DIssue[];
   selectedId: string | null;
   onSelect: (id: string | null) => void;
@@ -47,15 +47,17 @@ interface AlgebraPanelProps {
   onToggleHidden: (obj: MathBoard3DObject) => void;
   onDelete: (id: string) => void;
   onReplace: (next: MathBoard3DObject) => void;
-  onAddExpression: (raw: string) => MathBoardAlgebraSubmitResult;
+  onSelectEditableRow: (id: string) => void;
+  onAddExpression: (raw: string, editId?: string) => MathBoardAlgebraSubmitResult;
   onClose?: () => void;
 }
 
 const AlgebraPanel: FC<AlgebraPanelProps> = ({
-  scene, issues, selectedId, onSelect, onCycleColor, onToggleHidden, onDelete, onReplace, onAddExpression, onClose,
+  scene, algebraObjects, showProperties, issues, selectedId, onSelect, onCycleColor, onToggleHidden, onDelete, onReplace, onAddExpression, onSelectEditableRow, onClose,
 }) => {
-  const selected = scene.objects.find((o) => o.id === selectedId) ?? null;
-  const algebraObjects = scene.objects.filter((obj) => obj.kind !== 'slider3d');
+  const [editId, setEditId] = useState<string | null>(null);
+  const editing = editId && editId === selectedId ? scene.objects.find(o => o.id === editId) : undefined;
+  const selected = !editing && showProperties ? scene.objects.find(o => o.id === selectedId) : undefined;
   const issueLabel = (issue: MathBoard3DIssue): string => {
     if (!issue.objectId) return issue.message;
     const obj = scene.objects.find((o) => o.id === issue.objectId);
@@ -63,7 +65,7 @@ const AlgebraPanel: FC<AlgebraPanelProps> = ({
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col" data-testid="mb3d-algebra-panel">
+    <div className="jj-algebra-panel flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain" data-testid="mb3d-algebra-panel">
       <div className="flex shrink-0 items-center gap-2 border-b border-[var(--md-sys-color-outline-variant)]/70 px-3 py-2.5">
         <span className="inline-flex min-w-0 items-center gap-1.5 text-jj-12 font-semibold">
           <ListTree className="h-3.5 w-3.5 text-[var(--md-sys-color-primary)]" />
@@ -72,7 +74,7 @@ const AlgebraPanel: FC<AlgebraPanelProps> = ({
         <span className="shrink-0 rounded-full bg-[var(--md-sys-color-surface-container-high)] px-1.5 py-0.5 text-jj-10 tabular-nums text-[var(--md-sys-color-on-surface-variant)]">
           {algebraObjects.length}
         </span>
-        <span className="ml-auto shrink-0 rounded-full bg-[var(--md-sys-color-tertiary-container)] px-1.5 py-0.5 text-jj-9-5 font-medium text-[var(--md-sys-color-tertiary)]">公式与点</span>
+        <span className="flex-1" />
         {onClose && (
           <button
             type="button"
@@ -87,15 +89,32 @@ const AlgebraPanel: FC<AlgebraPanelProps> = ({
       </div>
 
       <div className="shrink-0 px-2.5 pt-2" data-testid="mb3d-algebra-composer">
-        <MathBoardAlgebraInput
+        {editing ? (
+          <MathBoardAlgebraInput
+            key={editing.id}
+            initialValue={mathBoard3DAlgebraText(editing, scene)}
+            testIdPrefix="mb3d-expression"
+            inputName="mathboard3d-expression-edit"
+            autoFocus
+            submitLabel="保存"
+            submitTitle="保存原始表达式（Enter）"
+            ariaLabel="编辑 3D 原始表达式"
+            onCancel={() => setEditId(null)}
+            onSubmit={raw => {
+              const result = onAddExpression(raw, editing.id);
+              if (result.ok) setEditId(null);
+              return result;
+            }}
+          />
+        ) : <MathBoardAlgebraInput
           onSubmit={onAddExpression}
           testIdPrefix="mb3d-equation"
           inputName="mathboard3d-algebra"
-          placeholder="输入 P=(a,b,2)、v=(1,2,3)、w=2u-v、z=x^2+y^2、a=2"
-          ariaLabel="在 3D 代数区输入点、向量、滑动条或曲面表达式"
+          placeholder="x+y+z=3、v=(1,2,3)、norm(v)"
+          ariaLabel="在 3D 代数区输入方程、点、向量、滑动条或曲面表达式"
           submitTitle="添加 3D 对象（Enter）；缺少的参数滑动条自动创建"
           emptyError="无法添加，请检查 3D 表达式"
-        />
+        />}
       </div>
 
       {issues.length > 0 && (
@@ -112,7 +131,7 @@ const AlgebraPanel: FC<AlgebraPanelProps> = ({
         </div>
       )}
 
-      <div className="min-h-[96px] flex-1 overflow-y-auto py-1" data-testid="mb3d-object-list">
+      <div className="jj-algebra-list min-h-[96px] flex-1 overflow-y-auto py-1" data-testid="mb3d-object-list">
         {algebraObjects.length === 0 ? (
           <div className="px-4 py-4 text-jj-11 leading-relaxed text-[var(--md-sys-color-on-surface-variant)]">
             {scene.objects.some((obj) => obj.kind === 'slider3d')
@@ -121,20 +140,24 @@ const AlgebraPanel: FC<AlgebraPanelProps> = ({
           </div>
         ) : (
           algebraObjects.map((obj) => {
+            const editable = ['point3d','vector3d','surface3d','slider3d','unresolved'].includes(obj.kind);
             const active = obj.id === selectedId;
-            const name = objectDisplayName(obj);
-            const kindLabel = MATHBOARD3D_KIND_LABELS[obj.kind];
-            const Icon = KIND_ICONS[obj.kind];
             const colorKey = obj.color ?? defaultMathBoard3DColor(obj.kind);
             return (
               <AlgebraObjectRow
                 key={obj.id}
                 active={active}
                 hidden={obj.hidden === true}
-                name={name}
+                name={mathBoard3DAlgebraText(obj, scene)}
+                warning={obj.kind === 'unresolved' ? obj.error : issues.find(i => i.objectId === obj.id)?.message}
                 colorLabel={MATHBOARD3D_COLOR_LABELS[colorKey]}
                 onCycleColor={() => onCycleColor(obj)}
-                onSelect={() => onSelect(obj.id)}
+                onSelect={event => {
+                  setEditId(null);
+                  if (event.detail && editable) onSelectEditableRow(obj.id);
+                  else onSelect(obj.id);
+                }}
+                onDoubleClick={editable ? () => { onSelect(obj.id); setEditId(obj.id); } : undefined}
                 onToggleHidden={() => onToggleHidden(obj)}
                 onDelete={() => onDelete(obj.id)}
                 swatch={(
@@ -143,25 +166,6 @@ const AlgebraPanel: FC<AlgebraPanelProps> = ({
                     style={{ backgroundColor: colorVar(colorKey), opacity: obj.hidden ? 0.4 : 1 }}
                     data-mb3d-swatch-color={colorKey}
                   />
-                )}
-                title={(
-                  <span className="flex min-w-0 items-center gap-1.5">
-                    <Icon className="h-3.5 w-3.5 shrink-0 opacity-75" />
-                    <span className={`truncate text-jj-11-5 font-medium ${obj.hidden ? 'line-through opacity-60' : ''}`}>{name}</span>
-                    <span className={`shrink-0 rounded-full px-1.5 py-px text-jj-9-5 ${
-                      active
-                        ? 'bg-[var(--md-sys-color-primary)]/20'
-                        : 'bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)]'
-                    }`}>
-                      {kindLabel}
-                    </span>
-                    {obj.hidden && <EyeOff className="h-3 w-3 shrink-0 opacity-60" />}
-                  </span>
-                )}
-                subtitle={(
-                  <span className="block break-words font-mono text-jj-10 leading-snug">
-                    {describeMathBoard3DObject(obj, scene)}
-                  </span>
                 )}
                 testIds={{
                   row: `mb3d-row-${obj.id}`, color: `mb3d-color-${obj.id}`, select: `mb3d-select-${obj.id}`,
@@ -184,27 +188,42 @@ const AlgebraPanel: FC<AlgebraPanelProps> = ({
         )}
       </div>
 
-      <div className="max-h-[56%] shrink-0 overflow-y-auto border-t border-[var(--md-sys-color-outline-variant)]/70 p-3" data-testid="mb3d-editor">
-        {!selected ? (
-          <p className="text-jj-11 leading-relaxed text-[var(--md-sys-color-on-surface-variant)]">
-            选中一个对象后，可在这里编辑标签、颜色、坐标 / 表达式、范围与外观。也可以直接在画布上点击对象，或在列表行点击色点切换颜色、点击眼睛隐藏。
-          </p>
-        ) : (
-          <ObjectEditor obj={selected} scene={scene} onReplace={onReplace} onDelete={onDelete} />
-        )}
-      </div>
+      {selected?.kind === 'unresolved' && <p className="p-3 text-jj-12 text-[var(--md-sys-color-error)]">{selected.error} · 双击原式可修改</p>}
+      {selected && selected.kind !== 'unresolved' && (
+        <div className="jj-algebra-editor max-h-[56%] shrink-0 overflow-y-auto border-t border-[var(--md-sys-color-outline-variant)]/70 p-3" data-testid="mb3d-editor">
+          <ObjectEditor obj={selected} scene={scene} onReplace={onReplace} onDelete={onDelete}
+            onEditExpression={raw => onAddExpression(raw, selected.id)} onClose={() => onSelect(null)} />
+        </div>
+      )}
     </div>
   );
 };
 
+const surfaceOperations = [
+  { label: 'x 偏导', command: 'Derivative', axis: 'x' },
+  { label: 'y 偏导', command: 'Derivative', axis: 'y' },
+  { label: 'x 积分', command: 'Integral', axis: 'x' },
+  { label: 'y 积分', command: 'Integral', axis: 'y' },
+] as const;
+export type SurfaceOperation = typeof surfaceOperations[number];
+
 interface ToolsPanelProps {
+  onAnalyze: (operation: SurfaceOperation) => void;
   onAdd: (kind: MathBoard3DObjectKind) => void;
   onClear: () => void;
   canClear: boolean;
   onClose?: () => void;
 }
 
-const ToolsPanel: FC<ToolsPanelProps> = ({ onAdd, onClear, canClear, onClose }) => (
+const spaceObjects = [...SOLID_TOOLS, SURFACE_TOOL];
+const spaceTools = [
+  { id: 'basic3d', title: '基本工具', kinds: ['point3d', 'slider3d'] },
+  { id: 'lines3d', title: '线与向量', kinds: ['segment3d', 'vector3d'] },
+  { id: 'surfaces3d', title: '多边形与曲面', kinds: ['polygon3d', 'surface3d'] },
+  { id: 'solids3d', title: '立体', kinds: ['box3d', 'sphere3d', 'cylinder3d', 'cone3d'] },
+];
+
+const ToolsPanel: FC<ToolsPanelProps> = ({ onAdd, onAnalyze, onClear, canClear, onClose }) => (
   <div className="flex min-h-0 flex-1 flex-col" data-testid="mb3d-tools-panel">
     <div className="flex shrink-0 items-center gap-2 border-b border-[var(--md-sys-color-outline-variant)]/70 px-3 py-2.5">
       <span className="inline-flex min-w-0 items-center gap-1.5 text-jj-12 font-semibold">
@@ -226,87 +245,21 @@ const ToolsPanel: FC<ToolsPanelProps> = ({ onAdd, onClear, canClear, onClose }) 
     </div>
     <div className="min-h-0 flex-1 overflow-y-auto p-3">
       <div className="space-y-4">
-      <p className="text-jj-11 leading-relaxed text-[var(--md-sys-color-on-surface-variant)]">
-        点击工具即可按默认参数创建对象；新对象会自动选中，并切回「代数区」供继续编辑公式与外观。
-      </p>
-
-      <section aria-label="基本立体">
-        <div className="mb-1.5 flex items-center gap-1.5">
-          <Boxes className="h-3.5 w-3.5 text-[var(--md-sys-color-primary)]" />
-          <h3 className="text-jj-11-5 font-semibold">基本立体</h3>
-          <span className="text-jj-10 text-[var(--md-sys-color-on-surface-variant)]">点 · 线 · 面 · 体</span>
-        </div>
-        <div className="grid grid-cols-2 gap-1.5">
-          {SOLID_TOOLS.map((tool) => {
-            const Icon = tool.icon;
-            return (
-              <button
-                key={tool.kind}
-                type="button"
-                title={tool.hint}
-                data-testid={`mb3d-add-${tool.kind}`}
-                onClick={() => onAdd(tool.kind)}
-                className="jj-board-tool jj-press-scale jj-card-lift flex items-center gap-1.5 rounded-xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] px-2.5 text-left text-jj-11-5 font-medium text-[var(--md-sys-color-on-surface)] transition-colors hover:border-[var(--md-sys-color-primary)]/45 hover:bg-[var(--md-sys-color-surface-container-high)]"
-              >
-                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]">
-                  <Icon className="h-3.5 w-3.5" />
-                </span>
-                <span className="min-w-0 flex-1 truncate">{tool.label}</span>
-                <Plus className="h-3 w-3 shrink-0 opacity-50" />
-              </button>
-            );
-          })}
-        </div>
-      </section>
-
-      <section aria-label="函数曲面">
-        <div className="mb-1.5 flex items-center gap-1.5">
-          <Sigma className="h-3.5 w-3.5 text-[var(--md-sys-color-tertiary)]" />
-          <h3 className="text-jj-11-5 font-semibold">函数曲面</h3>
-          <span className="text-jj-10 text-[var(--md-sys-color-on-surface-variant)]">z = f(x, y)</span>
-        </div>
-        <button
-          type="button"
-          title={SURFACE_TOOL.hint}
-          data-testid="mb3d-add-surface3d"
-          onClick={() => onAdd(SURFACE_TOOL.kind)}
-          className="jj-press-scale jj-card-lift flex w-full items-center gap-2.5 rounded-xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] px-3 py-2.5 text-left transition-colors hover:border-[var(--md-sys-color-tertiary)]/50 hover:bg-[var(--md-sys-color-surface-container-high)]"
-        >
-          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-tertiary)]">
-            <SURFACE_TOOL.icon className="h-4 w-4" />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block text-jj-12 font-medium">添加曲面 z = f(x, y)</span>
-            <span className="mt-0.5 block text-jj-10 text-[var(--md-sys-color-on-surface-variant)]">默认 z = x² − y²，x、y ∈ [−1.6, 1.6]</span>
-          </span>
-          <Plus className="h-3.5 w-3.5 shrink-0 opacity-50" />
-        </button>
-        <p className="mt-1.5 text-jj-10 leading-relaxed text-[var(--md-sys-color-on-surface-variant)]">
-          创建后可编辑表达式、x / y 范围、网格精度，并切换线框或半透明曲面。
-        </p>
-      </section>
-
-      <section aria-label="场景">
-        <div className="mb-1.5 flex items-center gap-1.5">
-          <Sparkles className="h-3.5 w-3.5 text-[var(--md-sys-color-tertiary)]" />
-          <h3 className="text-jj-11-5 font-semibold">场景</h3>
-          <span className="text-jj-10 text-[var(--md-sys-color-on-surface-variant)]">清空</span>
-        </div>
-        <div className="grid grid-cols-1 gap-1.5">
-          <button
-            type="button"
-            data-testid="mb3d-clear"
-            title="清空全部 3D 对象（保留视角设置）"
-            disabled={!canClear}
-            onClick={onClear}
-            className="jj-board-tool inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] px-2.5 text-jj-11-5 font-medium transition-colors hover:bg-[var(--md-sys-color-surface-container-high)] disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            <Eraser className="h-3.5 w-3.5 shrink-0" />
-            清空对象
-          </button>
-        </div>
-      </section>
-
+      {spaceTools.map(group => (
+        <MathBoardToolGroup key={group.id} title={group.title} id={group.id}
+          tools={spaceObjects.filter(t => group.kinds.includes(t.kind)).map(t => ({
+            ...t, testId: 'mb3d-add-' + t.kind, run: () => onAdd(t.kind),
+          }))}
+        />
+      ))}
+      <MathBoardToolGroup title="曲面微积分" id="calculus3d" tools={surfaceOperations.map(op => ({
+        label: op.label, icon: op.command === 'Derivative' ? FunctionSquare : ChartSpline,
+        hint: op.label + ' · 点选显式曲面', testId: 'mb3d-' + op.command + '-' + op.axis,
+        run: () => onAnalyze(op),
+      }))} />
+      <MathBoardToolGroup title="编辑" id="edit3d" tools={[
+        { label: '清空对象', icon: Eraser, testId: 'mb3d-clear', hint: '清空全部 3D 对象（保留视角设置）', disabled: !canClear, run: onClear },
+      ]} />
       <div className="rounded-2xl border border-[var(--md-sys-color-outline-variant)]/70 bg-[var(--md-sys-color-surface-container)] px-3 py-2.5">
         <div className="mb-1 flex items-center gap-1.5 text-jj-11 font-semibold">
           <Info className="h-3.5 w-3.5 text-[var(--md-sys-color-primary)]" />
@@ -314,7 +267,7 @@ const ToolsPanel: FC<ToolsPanelProps> = ({ onAdd, onClear, canClear, onClose }) 
         </div>
         <ul className="space-y-1 text-jj-10-5 leading-relaxed text-[var(--md-sys-color-on-surface-variant)]">
           <li>· 在画布空白处按住拖动：旋转视角（左右改变方位角，上下改变俯仰角）。</li>
-          <li>· 滚轮 / 触控板滚动：缩放视图；画布右上角可重置视角、切换网格 / 坐标轴 / 标签。</li>
+          <li>· 滚轮或捏合缩放视图；画布右上角可重置视角、切换网格 / 坐标轴 / 标签。</li>
           <li>· 单击画布中的对象或代数区中的行：选中并在代数区编辑；行内色点切换颜色，眼睛切换显示。</li>
           <li>· 右侧的 SVG / PNG 导出会包含背景、坐标轴、刻度、标签与当前可见对象，不包含选中高亮。</li>
         </ul>
@@ -330,9 +283,10 @@ export const SlidersPanel3D: FC<{
   selectedId: string | null;
   onSelect: (id: string) => void;
   onReplace: (next: MathBoard3DObject) => void;
+  onDelete: (id: string) => void;
   onEdit: (id: string) => void;
   onClose?: () => void;
-}> = ({ sliders, selectedId, onSelect, onReplace, onEdit, onClose }) => (
+}> = ({ sliders, selectedId, onSelect, onReplace, onDelete, onEdit, onClose }) => (
   <div className="flex h-full min-h-0 flex-1 flex-col" data-testid="mb3d-sliders-panel">
     <div className="flex shrink-0 items-center gap-2 border-b border-[var(--md-sys-color-outline-variant)]/70 px-3 py-2.5">
       <span className="inline-flex min-w-0 items-center gap-1.5 text-jj-12 font-semibold">
@@ -374,6 +328,7 @@ export const SlidersPanel3D: FC<{
             }}
             onSelect={onSelect}
             onCommit={(value) => onReplace({ ...slider, value })}
+            onDelete={onDelete}
             onEdit={onEdit}
           />
         ))

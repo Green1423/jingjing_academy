@@ -152,7 +152,7 @@
             .collect();
         assert!(slide.contains(&"slide_create_deck".to_string()));
         assert!(slide.contains(&"slide_upsert_block".to_string()));
-        assert!(slide.contains(&"slide_set_frame_notes".to_string()));
+        assert!(!slide.contains(&"slide_set_frame_notes".to_string()));
         assert!(!slide.contains(&"mindmap_upsert_node".to_string()));
 
         let deck_schema = reg
@@ -161,19 +161,16 @@
             .find(|s| s.name == "slide_create_deck")
             .expect("slide_create_deck schema");
         let deck_schema_text = deck_schema.parameters.to_string();
-        assert!(deck_schema_text.contains("\"notes\""));
+        assert!(!deck_schema_text.contains("\"notes\""));
         assert!(deck_schema_text.contains("120~260"));
-        let notes_schema = reg
-            .schemas_for_mode(TeachingMode::SlideStep)
-            .into_iter()
-            .find(|s| s.name == "slide_set_frame_notes")
-            .expect("slide_set_frame_notes schema");
-        let notes_schema_text = notes_schema.parameters.to_string();
-        assert!(notes_schema_text.contains("\"frameIndex\""));
-        assert!(notes_schema_text.contains("\"notes\""));
-        assert!(notes_schema.parameters["required"]
-            .as_array()
-            .is_some_and(|arr| arr.iter().any(|v| v.as_str() == Some("notes"))));
+        assert!(deck_schema.parameters["properties"]["frames"]["items"]["required"]
+            .as_array().unwrap().iter().any(|v| v == "stepNarration"));
+        for tool in reg.schemas_for_mode(TeachingMode::SlideStep) {
+            if tool.name.starts_with("slide_") {
+                assert!(!tool.parameters.to_string().contains("\"notes\""), "{}", tool.name);
+                assert!(!tool.description.contains("notes"), "{}", tool.name);
+            }
+        }
 
         let paper: Vec<String> = reg
             .schemas_for_mode(TeachingMode::PaperReading)
@@ -488,7 +485,8 @@
     async fn slide_create_deck_preserves_exact_coordinates_without_auto_layout() {
         let tmp = std::env::temp_dir().join(format!("jj_slide_test_{}", uuid::Uuid::new_v4()));
         let vault = VaultStore::new(tmp.clone()).unwrap();
-        let doc = vault.create_notebook("感知机课件").unwrap();
+        let mut doc = vault.create_notebook("感知机课件").unwrap();
+        activate_slides(&mut doc);
         let ctx = StudyToolContext {
             document: Arc::new(RwLock::new(doc)),
             skills: Arc::new(RwLock::new(SkillRegistry::new(
@@ -541,7 +539,7 @@
                         {
                             "id": "frame-1",
                             "title": "单层感知机",
-                            "notes": "单层感知机：先复习线性分类器，再引入权重与偏置的几何意义。",
+                            "stepNarration": "单层感知机：先复习线性分类器，再引入权重与偏置的几何意义。",
                             "blocks": [
                                 {"id": "f1-title", "kind": "text", "x": 72, "y": 48, "width": 1776, "height": 110, "markdown": "# 单层感知机"},
                                 {"id": "f1-def", "kind": "text", "x": 72, "y": 200, "width": 860, "height": 740, "markdown": "$$z = w^T x + b$$"},
@@ -551,6 +549,9 @@
                         {
                             "id": "frame-2",
                             "title": "XOR 线性不可分",
+                            "stepNarration": "先看真值表。观察两组对角线，为什么一条直线无法把它们分开？",
+                            "animations":[{"blockId":"f2-tbl","effect":"rise","trigger":"sentence","sentence":2,"durationMs":450,"delayMs":80}],
+                            "transition":{"effect":"push","durationMs":300},
                             "blocks": [
                                 {"id": "f2-tbl", "kind": "table", "x": 120, "y": 180, "width": 1680, "height": 520, "headers": ["x1","x2","XOR"], "rows": [["0","0","0"],["0","1","1"]]}
                             ]
@@ -564,12 +565,20 @@
         assert!(!out.is_error);
         let d = ctx.document.read().await;
         assert_eq!(d.slide_deck.title, "感知机与神经网络入门");
+        let raw = serde_json::to_value(&d.slide_deck).unwrap();
+        assert!(raw["frames"][0].get("notes").is_none());
+        assert_eq!(raw["frames"][1]["animations"][0]["sentence"], 2);
+        assert_eq!(raw["frames"][1]["transition"]["durationMs"], 300);
+        let copy: kernel_vault::SlideDeck = serde_json::from_value(raw).unwrap();
+        assert!(copy.frames[0].animations.is_none());
+        assert_eq!(copy.frames[1].animations.as_ref().unwrap()[0].block_id, "f2-tbl");
         assert_eq!(d.slide_deck.frames.len(), 2);
         let f1 = &d.slide_deck.frames[0];
         assert_eq!(
-            f1.notes.as_deref(),
+            d.steps[0].focus.bubble.as_deref(),
             Some("单层感知机：先复习线性分类器，再引入权重与偏置的几何意义。")
         );
+        assert!(f1.notes.is_none());
         assert_eq!(f1.blocks.len(), 3);
         // Strictly preserve AI's exact coordinates (no auto-layout mutation)
         assert_eq!(f1.blocks[1].x, 72.0);
@@ -579,117 +588,349 @@
         let _ = std::fs::remove_dir_all(tmp);
     }
 
+    #[test]
+    fn slide_animation_gallery_roundtrips_through_vault_and_tool_schemas() {
+        let tools = ToolEngine::default().schemas_for_mode(TeachingMode::SlideStep);
+        for (tool, path) in [
+            ("slide_create_deck", "/properties/frames/items/properties/animations"),
+            ("slide_upsert_block", "/properties/animations"),
+            ("slide_set_frame_animations", "/properties/animations"),
+        ] {
+            let schema = tools.iter().find(|s| s.name == tool).unwrap();
+            let animations = schema.parameters.pointer(path).unwrap();
+            let effects = animations["items"]["properties"]["effect"]["enum"].as_array().unwrap();
+            assert_eq!(effects.len(), 31);
+            for name in effects {
+                let value = serde_json::json!({ "blockId":"b", "trigger":"sentence", "sentence":2,
+                    "effect":name, "durationMs":450, "delayMs":50 });
+                let saved: kernel_vault::SlideAnimation = serde_json::from_value(value.clone()).unwrap();
+                assert_eq!(serde_json::to_value(saved).unwrap(), value);
+            }
+        }
+    }
+
+    #[test]
+    fn slide_transition_gallery_roundtrips_through_vault_and_tool_schema() {
+        let engine = ToolEngine::default();
+        let tools = engine.schemas_for_mode(TeachingMode::SlideStep);
+        let schema = tools.iter().find(|s| s.name == "slide_upsert_block").unwrap();
+        let effects = &schema.parameters["properties"]["transition"]["properties"]["effect"]["enum"];
+        for name in ["none", "morph", "fade", "push", "wipe", "split", "reveal", "cut",
+                     "randomBars", "shape", "uncover", "cover", "flash", "zoom"] {
+            assert_eq!(effects.as_array().unwrap().iter().any(|e| e == name),
+                !matches!(name, "morph" | "reveal"), "{name}");
+            let value = serde_json::json!({ "effect": name, "durationMs": 1250 });
+            let saved: kernel_vault::SlideTransition = serde_json::from_value(value.clone()).unwrap();
+            assert_eq!(serde_json::to_value(saved).unwrap(), value);
+        }
+    }
+
     #[tokio::test]
-    async fn slide_set_frame_notes_updates_notes_bumps_revision_and_reports_missing_pages() {
-        let tmp = std::env::temp_dir().join(format!("jj_slide_notes_{}", uuid::Uuid::new_v4()));
+    async fn slide_animation_directions_are_unique_per_object_before_writing() {
+        let tmp = std::env::temp_dir().join(format!("jj_slide_pair_{}", uuid::Uuid::new_v4()));
+        let ctx = test_ctx(&tmp, false);
+        let cue = |effect: &str| serde_json::json!({
+            "blockId":"b", "trigger":"click", "effect":effect, "delayMs":20, "durationMs":400
+        });
+        let mut edit = serde_json::json!({
+            "frameIndex":0, "blockId":"b", "kind":"text", "markdown":"示例",
+            "animations":[cue("fade"),cue("pulse"),cue("pulse"),cue("flyOut")]
+        });
+        super::dispatch_slide::upsert_block(&edit, &ctx).await.unwrap();
+        let revision = ctx.document.read().await.revision;
+        for duplicate in ["wheelIn", "fadeOut"] {
+            edit["animations"][1] = cue(duplicate);
+            assert!(super::dispatch_slide::upsert_block(&edit, &ctx).await.is_err());
+            assert!(super::dispatch_slide::set_frame_animations(&edit, &ctx).await.is_err());
+            let doc = ctx.document.read().await;
+            assert_eq!(doc.revision, revision);
+            let saved = doc.slide_deck.frames[0].animations.as_ref().unwrap();
+            assert_eq!(saved[1].effect, kernel_vault::SlideEffect::Pulse);
+        }
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
+    async fn slide_animation_updates_validate_before_writing_and_preserve_other_fields() {
+        let tmp = std::env::temp_dir().join(format!("jj_slide_cues_{}", uuid::Uuid::new_v4()));
+        let ctx = test_ctx(&tmp, false);
+        let mut args = serde_json::json!({
+            "frameIndex":0, "blockId":"target", "kind":"text", "markdown":"速度",
+            "transition":{"effect":"fade","durationMs":300},
+            "animations":[{"blockId":"target","trigger":"object","sourceId":"missing",
+                           "effect":"pulse","durationMs":100,"delayMs":0}]
+        });
+        let before = ctx.document.read().await.revision;
+        assert!(super::dispatch_slide::upsert_block(&args, &ctx).await.is_err());
+        assert_eq!(ctx.document.read().await.revision, before);
+        args["animations"][0]["sourceId"] = serde_json::json!("target");
+        assert!(super::dispatch_slide::upsert_block(&args, &ctx).await.is_ok());
+        let edit = serde_json::json!({"frameIndex":0,"blockId":"target","kind":"text","markdown":"新标题"});
+        assert!(super::dispatch_slide::upsert_block(&edit, &ctx).await.is_ok());
+        let id = {
+            let doc = ctx.document.read().await;
+            let frame = &doc.slide_deck.frames[0];
+            assert_eq!(frame.animations.as_ref().unwrap()[0].source_id.as_deref(), Some("target"));
+            frame.id.clone()
+        };
+        activate_slides(&mut *ctx.document.write().await);
+        super::dispatch_slide::prepare_steps(&serde_json::json!({"steps":[
+            {"frameId":id,"stepNarration":"先看路程的变化。再看速度的方向。"}
+        ]}), &ctx).await.unwrap();
+        let valid = serde_json::json!({
+            "frameIndex": 0,
+            "frameId": id,
+            "animations": [{"blockId":"target","trigger":"sentence","sentence":2,
+                "effect":"fade","durationMs":200,"delayMs":0}]
+        });
+        assert!(super::dispatch_slide::set_frame_animations(&valid, &ctx).await.is_ok());
+        let invalid = serde_json::json!({
+            "frameIndex": 0,
+            "animations": [{"blockId":"target","trigger":"sentence","sentence":3,
+                "effect":"fade","durationMs":200,"delayMs":0}]
+        });
+        assert!(super::dispatch_slide::set_frame_animations(&invalid, &ctx).await.is_err());
+        let doc = ctx.document.read().await;
+        let frame = &doc.slide_deck.frames[0];
+        assert!(frame.notes.is_none());
+        assert_eq!(doc.steps[0].focus.bubble.as_deref(), Some("先看路程的变化。再看速度的方向。"));
+        assert_eq!(frame.transition.as_ref().unwrap().duration_ms, 300);
+        assert_eq!(frame.animations.as_ref().unwrap()[0].sentence, Some(2));
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
+    async fn slide_uses_only_step_narration_and_repairs_legacy_decks_atomically() {
+        use serde_json::json;
+        use super::dispatch_slide as slide;
+        let tmp = std::env::temp_dir().join(format!("jj_slide_scripts_{}", uuid::Uuid::new_v4()));
         let ctx = test_ctx(&tmp, false);
         let engine = ToolEngine::default();
-
-        let created = engine
-            .execute_one_allowed(
-                "notes-deck",
-                "slide_create_deck",
-                r##"{
-                    "title": "两页讲稿测试",
-                    "frames": [
-                        {"id":"n-frame-1","title":"第一页","blocks":[{"id":"nf-1","kind":"text","x":72,"y":100,"width":1200,"height":500,"markdown":"# 第一页"}]},
-                        {"id":"n-frame-2","title":"第二页","blocks":[{"id":"nf-2","kind":"text","x":72,"y":100,"width":1200,"height":500,"markdown":"# 第二页"}]}
-                    ]
-                }"##,
-                &ctx,
-                TeachingMode::SlideStep,
-            )
-            .await;
-        assert!(!created.is_error, "{}", created.content);
-        assert!(created.content.contains("slide_set_frame_notes"));
-        assert!(created.content.contains("第 1、2 页"));
-        assert!(!created.content.contains("若版式无重叠"));
-        let rev0 = ctx.document.read().await.revision;
-
-        // Only SlideStep exposes this tool; other modes are rejected before dispatch.
-        assert!(!TeachingMode::CanvasStep
-            .allowed_tools()
-            .contains(&"slide_set_frame_notes"));
-        let denied = engine
-            .execute_one_allowed(
-                "notes-denied",
-                "slide_set_frame_notes",
-                r#"{"frameIndex":0,"notes":"越权写入讲稿"}"#,
-                &ctx,
-                TeachingMode::CanvasStep,
-            )
-            .await;
-        assert!(denied.is_error);
-        assert!(denied.content.contains("TOOL_NOT_ALLOWED"));
-        assert_eq!(ctx.document.read().await.revision, rev0);
-
-        let long_notes = "这一页先把感知机的输入、权重与偏置串起来：每个特征先乘上对应权重，再求和并加上偏置，得到线性打分；当打分大于阈值时输出正类，否则输出负类。请大家注意，权重不是重要性标签，而是决定超平面倾斜方向的参数，偏置则负责平移决策边界。把这两者分开理解，后面推导学习规则时就不会把更新方向与阈值混在一起。";
-        let first = engine
-            .execute_one_allowed(
-                "notes-1",
-                "slide_set_frame_notes",
-                &serde_json::json!({"frameIndex": 0, "notes": long_notes}).to_string(),
-                &ctx,
-                TeachingMode::SlideStep,
-            )
-            .await;
-        assert!(!first.is_error, "{}", first.content);
-        assert!(first.content.contains("第 1 页"));
-        assert!(first.content.contains("仍有 1 页缺少讲稿"));
-        assert!(matches!(
-            first.ui_effect,
-            Some(StudyUiEffect::CanvasMutated { .. })
-        ));
-        {
-            let doc = ctx.document.read().await;
-            assert_eq!(doc.revision, rev0 + 1);
-            assert_eq!(doc.slide_deck.frames[0].notes.as_deref(), Some(long_notes));
-            assert_eq!(doc.slide_deck.frames[1].notes, None);
+        activate_slides(&mut *ctx.document.write().await);
+        let text = "观察平面上两个向量的起点和方向。再看两者相加的结果。";
+        let stale = "旧版备注不应直接代替讲解。";
+        let legacy = json!({"title":"向量","frames":[
+            {"id":"a","title":"向量","notes":stale,"blocks":[{"id":"v","markdown":"向量"}]}
+        ]});
+        assert!(slide::create_deck(&legacy, &ctx).await.is_err());
+        assert!(engine.execute_one_allowed("old","slide_set_frame_notes",
+            r#"{"frameIndex":0,"notes":"失效的写入口"}"#,&ctx,TeachingMode::SlideStep).await.is_error);
+        slide::upsert_block(&json!({"frameIndex":0,"blockId":"v","kind":"text","markdown":"向量"}), &ctx).await.unwrap();
+        let (id, rev) = {
+            let mut doc = ctx.document.write().await;
+            let frame = &mut doc.slide_deck.frames[0];
+            frame.notes = Some(stale.into());
+            (frame.id.clone(), doc.revision)
+        };
+        let script = json!({"frameId":id,"stepNarration":text});
+        for bad in [json!({}),json!({"steps":[script,script]}),
+            json!({"steps":[script,{"frameId":"other","stepNarration":text}]}),
+            json!({"steps":[{"frameId":id,"stepNarration":"TODO"}]}),
+            json!({"steps":[{"frameId":id,"stepNarration":"```mathboard\n{}\n```"}]})] {
+            assert!(slide::prepare_steps(&bad,&ctx).await.is_err());
         }
-        let rev1 = ctx.document.read().await.revision;
-
-        // Placeholder notes are rejected and must not bump the revision.
-        let placeholder = engine
-            .execute_one_allowed(
-                "notes-placeholder",
-                "slide_set_frame_notes",
-                r#"{"frameIndex":1,"notes":"待补充"}"#,
-                &ctx,
-                TeachingMode::SlideStep,
-            )
-            .await;
-        assert!(placeholder.is_error);
-        assert!(placeholder.content.contains("占位"));
-        assert_eq!(ctx.document.read().await.revision, rev1);
-
-        // Out-of-range frameIndex fails with a helpful error instead of a silent no-op.
-        let oob = engine
-            .execute_one_allowed(
-                "notes-oob",
-                "slide_set_frame_notes",
-                &serde_json::json!({"frameIndex": 9, "notes": long_notes}).to_string(),
-                &ctx,
-                TeachingMode::SlideStep,
-            )
-            .await;
-        assert!(oob.is_error);
-        assert!(oob.content.contains("越界"));
-
-        let second = engine
-            .execute_one_allowed(
-                "notes-2",
-                "slide_set_frame_notes",
-                &serde_json::json!({"frameIndex": 1, "notes": long_notes}).to_string(),
-                &ctx,
-                TeachingMode::SlideStep,
-            )
-            .await;
-        assert!(!second.is_error, "{}", second.content);
-        assert!(second.content.contains("全部补齐"));
+        assert_eq!(ctx.document.read().await.revision, rev);
+        assert_eq!(ctx.step_commits_this_turn.load(Ordering::SeqCst), 0);
+        slide::prepare_steps(&json!({"steps":[script]}),&ctx).await.unwrap();
+        let edit = json!({"frameIndex":0,"frameId":id,"stepNarration":"观察这两个向量的夹角。判断它们是否垂直。"});
+        assert!(engine.execute_one_allowed("deny","slide_update_frame",&edit.to_string(),
+            &ctx,TeachingMode::CanvasStep).await.is_error);
+        ctx.document.write().await.steps[0].focus.tts_bubble = Some("旧缓存".into());
+        slide::update_frame(&edit, &ctx).await.unwrap();
         let doc = ctx.document.read().await;
-        assert_eq!(doc.revision, rev1 + 1);
-        assert_eq!(doc.slide_deck.frames[1].notes.as_deref(), Some(long_notes));
-        assert!(doc.slide_deck.frames.iter().all(|f| f.notes.is_some()));
+        assert_eq!(doc.revision,rev+2);
+        assert_eq!(doc.steps.len(),1);
+        assert_eq!(doc.steps[0].focus.bubble.as_deref(),edit["stepNarration"].as_str());
+        assert_eq!(doc.steps[0].focus.narration_beats[0].bubble,edit["stepNarration"]);
+        assert!(doc.steps[0].focus.tts_bubble.is_none());
+        assert_eq!(doc.slide_deck.frames[0].notes.as_deref(),Some(stale));
+        let read = super::read_tools::execute_stage_read_slides(&doc, &json!({}));
+        assert!(!read.contains(stale) && !read.contains("\"notes\""));
+        assert!(read.contains(edit["stepNarration"].as_str().unwrap()));
+        let export = super::slide_deck_for_export(doc.clone());
+        assert_eq!(export.frames[0].notes, doc.steps[0].focus.bubble);
+        let mut draft = doc.clone();
+        draft.steps.clear();
+        assert!(super::slide_deck_for_export(draft).frames[0].notes.is_none());
+        assert_eq!(doc.slide_deck.frames[0].notes.as_deref(),Some(stale));
+        drop(doc);
+        let cue = json!({"blockId":"v","trigger":"sentence","sentence":2,"effect":"fade","durationMs":160,"delayMs":0});
+        slide::set_frame_animations(&json!({"frameId":id,"frameIndex":0,"animations":[cue]}), &ctx).await.unwrap();
+        let mut shorter = json!({"frameId":id,"frameIndex":0,"stepNarration":"两个向量的点积可以帮助判断它们是否垂直。"});
+        assert!(slide::update_frame(&shorter,&ctx).await.is_err());
+        shorter["animations"] = json!([cue]);
+        shorter["animations"][0]["sentence"] = json!(1);
+        slide::update_frame(&shorter,&ctx).await.unwrap();
+        let doc = ctx.document.read().await;
+        assert_eq!(doc.steps[0].focus.bubble.as_deref(),shorter["stepNarration"].as_str());
+        assert_eq!(doc.slide_deck.frames[0].animations.as_ref().unwrap()[0].sentence,Some(1));
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
+    async fn slide_lecture_binds_once_per_page_and_retimes_without_changing_blocks() {
+        let tmp = std::env::temp_dir().join(format!("jj_lecture_{}", uuid::Uuid::new_v4()));
+        let ctx = test_ctx(&tmp, false);
+        let engine = ToolEngine::default();
+        let notes = "先观察速度 $v=3.5$ 的单位。再看第二个量的方向。";
+        {
+            let mut doc = ctx.document.write().await;
+            let mut session = lightweight_session("lecture");
+            session.active_stage = StageKind::Slide;
+            session.teaching_mode = TeachingMode::SlideStep;
+            doc.sessions = vec![session];
+            doc.active_session_id = Some("lecture".into());
+        }
+        let deck = serde_json::json!({"title":"物理","frames":[
+            {"id":"a","stepNarration":notes,"blocks":[{"id":"a1","markdown":"A","x":200},{"id":"a2","markdown":"B"}]},
+            {"id":"b","stepNarration":notes,"blocks":[{"id":"b1","markdown":"C"}]},
+            {"id":"c","stepNarration":notes,"blocks":[{"id":"c1","markdown":"D"}]}
+        ]});
+        let out = super::dispatch_slide::create_deck(&deck, &ctx).await.unwrap();
+        assert!(matches!(out.ui_effect, Some(StudyUiEffect::CanvasMutated { document, .. })
+            if document.steps.len() == 3 && document.slide_deck.frames.len() == 3));
+        assert!(!out.lesson_completed);
+        assert_eq!(ctx.step_commits_this_turn.load(Ordering::SeqCst), 1);
+        assert!(super::dispatch_slide::create_deck(&deck, &ctx).await.is_err());
+        ctx.step_commits_this_turn.store(0, Ordering::SeqCst);
+        let say = |id: &str| serde_json::json!({"targetCardId":id, "bubble":notes});
+        let commit = |id: &str| serde_json::json!({"targetCardId":id,"summary":id,"bubble":notes, "isFinal":true});
+        // A completed lesson can still point back to blocks on one page without another commit.
+        super::dispatch_stage::stage_point_and_say(&say("a1"), &ctx).await.unwrap();
+        assert!(super::dispatch_stage::stage_point_and_say(&say("b1"), &ctx).await.is_err());
+        super::dispatch_stage::stage_point_and_say(&say("a2"), &ctx).await.unwrap();
+        assert_eq!(ctx.current_focus.read().await.narration_beats.len(), 2);
+        assert!(super::dispatch_stage::commit_step(&commit("a1"), &ctx).await.is_err());
+        assert_eq!(ctx.step_commits_this_turn.load(Ordering::SeqCst), 0);
+        ctx.current_focus.write().await.narration_beats.clear();
+        let tool = "slide_set_frame_animations";
+        assert!(engine.schemas_for_mode(TeachingMode::SlideStep).iter().any(|s| s.name == tool));
+        let edit = serde_json::json!({"frameIndex":0,"frameId":"a","animations":[
+            {"blockId":"a2","trigger":"sentence","sentence":1,"effect":"rise","delayMs":0,"durationMs":200},
+            {"blockId":"a1","trigger":"sentence","sentence":2,"effect":"fade","delayMs":10,"durationMs":200}
+        ]}).to_string();
+        assert!(engine.execute_one_allowed("deny",tool,&edit,&ctx,TeachingMode::CanvasStep).await.is_error);
+        let applied = engine.execute_one_allowed("cues",tool,&edit,&ctx,TeachingMode::SlideStep).await;
+        assert!(!applied.is_error, "{}", applied.content);
+        assert!(matches!(applied.ui_effect, Some(StudyUiEffect::CanvasMutated { .. })));
+        let redo_notes = "先看速度的大小和单位。最后再看方向。";
+        super::dispatch_slide::update_frame(&serde_json::json!({"frameIndex":0,"frameId":"a","stepNarration":redo_notes}), &ctx).await.unwrap();
+        super::dispatch_stage::move_step(&serde_json::json!({"stepIndex":1,"newIndex":3}), &ctx).await.unwrap();
+        let doc = ctx.document.read().await;
+        let reloaded: CanvasDocument = serde_json::from_value(serde_json::to_value(&*doc).unwrap()).unwrap();
+        assert_eq!(reloaded.steps.len(), 3);
+        for (i, id) in ["c","b","a"].iter().enumerate() {
+            assert_eq!(reloaded.slide_deck.frames[i].id, *id);
+            assert_eq!(reloaded.steps[i].slide_frame_id.as_deref(), Some(*id));
+            assert_eq!(reloaded.steps[i].is_final, i == 2);
+        }
+        assert_eq!(reloaded.steps[2].focus.narration_beats[0].bubble, redo_notes);
+        let frame = &reloaded.slide_deck.frames[2];
+        assert_eq!(frame.blocks[0].x, 200.);
+        assert_eq!(frame.animations.as_ref().unwrap()[0].block_id, "a2");
+        assert_eq!(frame.animations.as_ref().unwrap()[1].sentence, Some(2));
+        drop(doc);
+        {
+            let mut doc = ctx.document.write().await;
+            doc.steps.remove(1);
+            doc.steps[1].step_index = 2;
+            doc.steps[1].is_final = false;
+        }
+        assert!(super::dispatch_stage::commit_step(&commit("b1"), &ctx).await.is_err());
+        let scripts = serde_json::json!({"steps":[{"frameId":"b","stepNarration":notes}]});
+        let fill = engine.execute_one_allowed("repair", "slide_prepare_steps", &scripts.to_string(), &ctx, TeachingMode::SlideStep).await;
+        assert!(!fill.is_error && !fill.lesson_completed);
+        assert!(matches!(fill.ui_effect, Some(StudyUiEffect::CanvasMutated { document, .. }) if document.steps.len() == 3));
+        let doc = ctx.document.read().await;
+        assert_eq!(doc.steps[1].slide_frame_id.as_deref(), Some("b"));
+        assert_eq!(doc.steps[2].slide_frame_id.as_deref(), Some("a"));
+        assert!(doc.steps[2].is_final);
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    fn activate_slides(doc: &mut CanvasDocument) {
+        let mut session = lightweight_session("lecture");
+        session.active_stage = StageKind::Slide;
+        session.teaching_mode = TeachingMode::SlideStep;
+        doc.sessions = vec![session];
+        doc.active_session_id = Some("lecture".into());
+    }
+
+    #[tokio::test]
+    async fn slide_batch_is_atomic_and_confined_to_the_authoring_role() {
+        use serde_json::json;
+        let tmp = std::env::temp_dir().join(format!("jj_slide_batch_{}", uuid::Uuid::new_v4()));
+        let mut ctx = test_ctx(&tmp, false);
+        let engine = ToolEngine::default();
+        let mut deck = json!({"title":"力","nextSuggestions":["延伸"],"frames":[
+            {"id":"a","title":"合力","stepSummary":"两个力合成","targetBlockId":"aa",
+             "stepNarration":"观察两个分力如何相加得到合力。","blocks":[{"id":"aa","markdown":"合力"}]},
+            {"id":"b","title":"练习","stepNarration":"观察两个分力大小相等时的结果。","blocks":[{"id":"bb","markdown":"练习"}]}
+        ]});
+        assert!(super::dispatch_slide::create_deck(&deck, &ctx).await.is_err());
+        activate_slides(&mut *ctx.document.write().await);
+        let original = serde_json::to_value(&*ctx.document.read().await).unwrap();
+        for name in ["slide_create_deck", "slide_prepare_steps"] {
+            assert!(mainline_file_or_step_tool(name));
+            for role in [ToolRole::StepFollowup, ToolRole::Prefetch, ToolRole::ConciergeAcademic,
+                         ToolRole::ConciergeSystem, ToolRole::ConciergeExam] {
+                assert!(!engine.schemas_for_role(TeachingMode::SlideStep, role).iter().any(|s| s.name == name));
+                let out = engine.execute_one_allowed_for_role("deny", name, &deck.to_string(), &ctx, TeachingMode::SlideStep, role).await;
+                assert!(out.is_error && out.content.contains("TOOL_NOT_ALLOWED") && out.ui_effect.is_none());
+            }
+            for mode in [TeachingMode::CanvasStep,TeachingMode::MindmapStep,TeachingMode::MathStep,
+                         TeachingMode::GeneralChat,TeachingMode::ExamMode,TeachingMode::FlashcardMode] {
+                assert!(!mode.allowed_tools().contains(&name));
+                assert!(engine.execute_one_allowed("deny", name, &deck.to_string(), &ctx, mode).await.is_error);
+            }
+        }
+        for name in ["handover_control","commit_step"] {
+            for mode in [TeachingMode::SlideStep, TeachingMode::GeneralChat, TeachingMode::FlashcardMode, TeachingMode::ExamMode] {
+                assert!(!engine.schemas_for_mode(mode).iter().any(|s| s.name == name));
+                assert!(engine.execute_one_allowed("deny",name,"{}", &ctx, mode).await.content.contains("TOOL_NOT_ALLOWED"));
+            }
+        }
+        for mode in [TeachingMode::CanvasStep, TeachingMode::MindmapStep, TeachingMode::MathStep] {
+            for role in [ToolRole::Teacher, ToolRole::TeachingBranch, ToolRole::Prefetch] {
+                assert!(engine.schemas_for_role(mode,role).iter().any(|s| s.name == "commit_step"));
+            }
+        }
+        ctx.origin_is_branch = true;
+        assert!(super::dispatch_slide::create_deck(&deck, &ctx).await.is_err());
+        ctx.is_teaching_branch = true;
+        let mut one = deck.clone();
+        one["frames"].as_array_mut().unwrap().pop();
+        assert!(super::dispatch_slide::create_deck(&one, &ctx).await.is_err());
+        for (key,value) in [("stepNarration",json!("TODO")),("blocks",json!([])),("id",json!("a")),
+                            ("targetBlockId",json!("aa")), ("stepNarration",json!("我已读完资料，下面开始讲解。"))] {
+            let mut bad = deck.clone();
+            bad["frames"][1][key] = value;
+            assert!(super::dispatch_slide::create_deck(&bad, &ctx).await.is_err(),"{key}");
+        }
+        assert_eq!(serde_json::to_value(&*ctx.document.read().await).unwrap(),original);
+        assert_eq!(ctx.step_commits_this_turn.load(Ordering::SeqCst), 0);
+        let out = engine.execute_one_allowed_for_role("batch", "slide_create_deck", &deck.to_string(), &ctx,
+            TeachingMode::SlideStep, ToolRole::TeachingBranch).await;
+        assert!(!out.is_error, "{}", out.content);
+        let doc = ctx.document.read().await;
+        assert_eq!(doc.revision, original["revision"].as_u64().unwrap() + 1);
+        assert_eq!(doc.steps.len(),2);
+        assert_eq!(doc.steps[0].summary,"两个力合成");
+        assert_eq!(doc.steps[0].focus.target_card_id.as_deref(),Some("aa"));
+        assert_eq!(doc.steps[1].next_suggestions,vec!["延伸"]);
+        for (i,step) in doc.steps.iter().enumerate() {
+            assert_eq!(step.slide_frame_id.as_ref(),Some(&doc.slide_deck.frames[i].id));
+            assert_eq!(step.step_index, i as u32 + 1);
+            assert_eq!(step.focus.bubble.as_deref(), deck["frames"][i]["stepNarration"].as_str());
+            assert!(doc.slide_deck.frames[i].notes.is_none());
+            assert_eq!(step.focus.narration_beats[0].bubble,step.focus.bubble.as_deref().unwrap());
+            assert_eq!(step.is_final,i == 1);
+        }
+        drop(doc);
+        ctx.step_commits_this_turn.store(0, Ordering::SeqCst);
+        deck["frames"].as_array_mut().unwrap().swap(0,1);
+        assert!(super::dispatch_slide::create_deck(&deck, &ctx).await.is_err());
+        assert_eq!(ctx.step_commits_this_turn.load(Ordering::SeqCst), 0);
         let _ = std::fs::remove_dir_all(tmp);
     }
 
@@ -704,6 +945,53 @@
             view_state: None,
             updated_at: chrono::Utc::now(),
         }
+    }
+
+    #[tokio::test]
+    async fn mainline_stage_requires_a_followup_under_a_teaching_branch_to_block() {
+        let tmp = std::env::temp_dir().join(format!("jj_mainline_stage_{}", uuid::Uuid::new_v4()));
+        let ctx = test_ctx(&tmp, false);
+        let engine = ToolEngine::default();
+        let args = r#"{"stage":"math","reason":"讲解"}"#;
+        let open = || engine.execute_one_allowed(
+            "open", "open_teaching_stage", args, &ctx, TeachingMode::GeneralChat,
+        );
+        let mut lesson = lightweight_session("lesson");
+        lesson.view_state = Some(serde_json::json!({
+            "branchParentSessionId": "main", "branchKind": "teaching-task"
+        }));
+        for kind in [Some("step-followup"), None] {
+            let mut question = lightweight_session("question");
+            let mut view = serde_json::json!({"branchParentSessionId": "main"});
+            if let Some(kind) = kind {
+                view["branchKind"] = kind.into();
+            }
+            question.view_state = Some(view);
+            {
+                let mut doc = ctx.document.write().await;
+                doc.active_session_id = Some("main".into());
+                doc.sessions = vec![lightweight_session("main"), question];
+            }
+            assert!(matches!(open().await.ui_effect, Some(StudyUiEffect::OpenStage { .. })));
+            ctx.document.write().await.sessions.push(lesson.clone());
+            assert!(matches!(open().await.ui_effect, Some(StudyUiEffect::OpenStage { .. })));
+            let before = {
+                let mut doc = ctx.document.write().await;
+                doc.sessions[1].view_state.as_mut().unwrap()["branchParentSessionId"] = "lesson".into();
+                serde_json::to_value(&*doc).unwrap()
+            };
+            for denied in [
+                open().await,
+                engine.execute_one("raw", "open_teaching_stage", args, &ctx).await,
+            ] {
+                assert!(denied.is_error && denied.content.contains("MAINLINE_THREE_TIER_READ_ONLY"));
+                assert!(denied.ui_effect.is_none() && !denied.concludes_turn);
+            }
+            assert_eq!(serde_json::to_value(&*ctx.document.read().await).unwrap(), before);
+            ctx.document.write().await.sessions.remove(1);
+            assert!(matches!(open().await.ui_effect, Some(StudyUiEffect::OpenStage { .. })));
+        }
+        let _ = std::fs::remove_dir_all(tmp);
     }
 
     #[tokio::test]
@@ -1760,6 +2048,7 @@
             a.children = vec![leaf("mm-a1", "节点 A1")];
             doc.mindmap.root.children = vec![a, leaf("mm-b", "节点 B")];
             doc.steps = vec![StepSnapshot {
+                slide_frame_id: None,
                 step_index: 1,
                 summary: "移动前快照".into(),
                 canvas_rev: 1,
@@ -1916,6 +2205,7 @@
         let tmp = std::env::temp_dir().join(format!("jj_step_edit_{}", uuid::Uuid::new_v4()));
         let ctx = test_ctx(&tmp, false);
         let make_step = |index: u32, summary: &str| StepSnapshot {
+            slide_frame_id: None,
             step_index: index,
             summary: summary.into(),
             canvas_rev: u64::from(index),
@@ -2639,5 +2929,156 @@
         ).await;
         assert!(!cleared.is_error, "{}", cleared.content);
         assert_eq!(ctx.document.read().await.mindmap.root.children[0].image_url, None);
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
+    async fn slide_editing_respects_layer_locks_and_preserves_hidden_groups() {
+        use super::dispatch_slide as slide;
+        use serde_json::json;
+        let tmp = std::env::temp_dir().join(format!("jj_slide_layers_{}", uuid::Uuid::new_v4()));
+        let ctx = test_ctx(&tmp, false);
+        activate_slides(&mut *ctx.document.write().await);
+        let edit = json!({"frameIndex":0,"blockId":"layer","kind":"text","markdown":"原始内容"});
+        slide::upsert_block(&edit, &ctx).await.unwrap();
+        let before = {
+            let mut doc = ctx.document.write().await;
+            let frame = &mut doc.slide_deck.frames[0];
+            frame.hidden = true;
+            let block = frame.blocks.iter_mut().find(|b| b.id == "layer").unwrap();
+            block.hidden = true;
+            block.locked = true;
+            block.group_id = Some("g".into());
+            serde_json::to_value(&*doc).unwrap()
+        };
+        let patch = json!({"frameIndex":0,"blockId":"layer","kind":"text","markdown":"新内容"});
+        let frame_id = ctx.document.read().await.slide_deck.frames[0].id.clone();
+        let remove = json!({"frameIndex":0,"frameId":frame_id,"blockId":"layer"});
+        assert!(slide::upsert_block(&patch, &ctx).await.is_err());
+        assert!(slide::remove_block(&remove, &ctx).await.is_err());
+        assert_eq!(serde_json::to_value(&*ctx.document.read().await).unwrap(), before);
+        ctx.document.write().await.slide_deck.frames[0].blocks.iter_mut()
+            .find(|b| b.id == "layer").unwrap().locked = false;
+        slide::upsert_block(&patch, &ctx).await.unwrap();
+        let doc = ctx.document.read().await;
+        let frame = &doc.slide_deck.frames[0];
+        let block = frame.blocks.iter().find(|b| b.id == "layer").unwrap();
+        assert!(frame.hidden && block.hidden && !block.locked);
+        assert_eq!(block.group_id.as_deref(), Some("g"));
+        assert!(matches!(&block.content, kernel_vault::SlideBlockContent::Text { markdown } if markdown == "新内容"));
+        drop(doc);
+        slide::remove_block(&remove, &ctx).await.unwrap();
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
+    async fn slide_authoring_preserves_ranges_and_validates_edits_before_writing() {
+        use super::dispatch_slide as slide;
+        use serde_json::json;
+        let tmp = std::env::temp_dir().join(format!("jj_slide_edit_{}", uuid::Uuid::new_v4()));
+        let ctx = test_ctx(&tmp, false);
+        let engine = ToolEngine::default();
+        let deck = json!({"title":"运动","theme":"paper","frames":[
+            {"id":"a","title":"速度","stepNarration":"先看图上的方向。再看表格中的速率。","blocks":[
+                {"id":"b","kind":"text","markdown":"速率","x":200,"width":300,
+                 "style":{"font":"kai","rounded":true},"revealEffect":"zoom"},
+                {"id":"t","kind":"table","headers":["方向"],"rows":[["向东"]]}
+            ],"animations":[
+                {"blockId":"b","trigger":"object","sourceId":"t","effect":"rise","durationMs":300,"delayMs":0},
+                {"blockId":"t","trigger":"sentence","sentence":2,"effect":"fade","durationMs":500,"delayMs":0}
+            ]},
+            {"id":"c","title":"结论","stepNarration":"最后总结速度与方向的关系。","blocks":[{"id":"end","markdown":"结论"}]}
+        ]});
+        activate_slides(&mut *ctx.document.write().await);
+        slide::create_deck(&deck, &ctx).await.unwrap();
+        ctx.document.write().await.slide_deck.frames[0].blocks[0].style.as_mut().unwrap().runs =
+            Some(vec![kernel_vault::SlideTextRun {
+                start: 0, end: 2, bold: Some(true), ..Default::default()
+            }]);
+        let edit = json!({"frameIndex":0,"frameId":"a","blockId":"b","kind":"text",
+                          "markdown":"🐳速率","style":{"ink":"rose"}});
+        slide::upsert_block(&edit, &ctx).await.unwrap();
+        {
+            let doc = ctx.document.read().await;
+            let block = &doc.slide_deck.frames[0].blocks[0];
+            assert_eq!((block.x, block.width), (200., 300.));
+            assert_eq!(block.reveal_effect.as_deref(), Some("zoom"));
+            let style = block.style.as_ref().unwrap();
+            assert_eq!(style.font.as_deref(), Some("kai"));
+            assert_eq!(style.ink.as_deref(), Some("rose"));
+            let run = &style.runs.as_ref().unwrap()[0];
+            assert_eq!((run.start, run.end, run.bold), (2, 4, Some(true)));
+        }
+        let revision = ctx.document.read().await.revision;
+        for invalid in [
+            json!({"frameIndex":0,"frameId":"a","blockId":"b","kind":"text","style":{"font":"invalid"}}),
+            json!({"frameIndex":0,"blockId":"t","kind":"table","rows":[[2]]}),
+            json!({"frameIndex":0,"blockId":"b","kind":"text","animations":[{"blockId":"b","trigger":"sentence","sentence":3,"effect":"rise","durationMs":300,"delayMs":0}]}),
+            json!({"frameIndex":0,"blockId":"b","kind":"image","materialId":"missing"}),
+        ] {
+            assert!(slide::upsert_block(&invalid, &ctx).await.is_err());
+        }
+        assert!(slide::update_frame(&json!({"frameIndex":0,"frameId":"a","stepNarration":"这两个物理量的区别在于是否具有方向。"}), &ctx).await.is_err());
+        assert!(slide::update_frame(&json!({"frameIndex":0,"frameId":"a","blockOrder":["b","b"]}), &ctx).await.is_err());
+        assert!(slide::remove_block(&json!({"frameIndex":1,"frameId":"a","blockId":"b"}), &ctx).await.is_err());
+        assert_eq!(ctx.document.read().await.revision, revision);
+        for (name, args) in [
+            ("slide_update_frame", json!({"frameIndex":0,"frameId":"a","frameTitle":"新标题",
+                "deckTitle":"新课件","blockOrder":["t","b"],"theme":"dark","swapWithFrameId":"c",
+                "transition":{"effect":"fade","durationMs":300}})),
+            ("slide_remove_block", json!({"frameIndex":1,"frameId":"a","blockId":"t"})),
+        ] {
+            assert!(engine.schemas_for_mode(TeachingMode::SlideStep).iter().any(|s| s.name == name));
+            assert!(!engine.schemas_for_mode(TeachingMode::CanvasStep).iter().any(|s| s.name == name));
+            let raw = args.to_string();
+            assert!(engine.execute_one_allowed("deny", name, &raw, &ctx, TeachingMode::CanvasStep).await.is_error);
+            let applied = engine.execute_one_allowed("edit", name, &raw, &ctx, TeachingMode::SlideStep).await;
+            assert!(!applied.is_error, "{}", applied.content);
+            let doc = ctx.document.read().await;
+            let frame = &doc.slide_deck.frames[1];
+            assert_eq!(frame.title, "新标题");
+            assert_eq!(doc.slide_deck.theme.as_deref(), Some("dark"));
+            assert_eq!(frame.transition.as_ref().unwrap().duration_ms, 300);
+            if name == "slide_update_frame" {
+                assert_eq!(frame.blocks[0].id, "t");
+            } else {
+                assert_eq!(frame.blocks[0].id, "b");
+                assert!(frame.animations.as_ref().unwrap().is_empty());
+            }
+        }
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
+    async fn slide_image_material_must_belong_to_notebook_sources() {
+        use serde_json::json;
+        let tmp = std::env::temp_dir().join(format!("jj_slide_image_{}", uuid::Uuid::new_v4()));
+        let ctx = test_ctx(&tmp, false);
+        std::fs::create_dir_all(tmp.join("sources")).unwrap();
+        let bytes = b"\x89PNG\r\n\x1a\n";
+        std::fs::write(tmp.join("sources/a.bin"), bytes).unwrap();
+        std::fs::write(tmp.join("other.png"), bytes).unwrap();
+        std::fs::write(tmp.join("sources/b.png"), b"not an image").unwrap();
+        for path in ["sources/a.bin", "sources/b.png", "other.png"] {
+            ctx.document.write().await.sources.push(serde_json::from_value(json!({
+                "id":path,"kind":"image","title":"图","filePath":path,
+                "content":"","addedAt":"2026-01-01T00:00:00Z"
+            })).unwrap());
+        }
+        let edit = |id: &str| json!({"frameIndex":0,"blockId":"picture","kind":"image",
+            "materialId":id,"caption":"示意图"});
+        for id in ["sources/b.png", "other.png", "unlisted"] {
+            assert!(super::dispatch_slide::upsert_block(&edit(id), &ctx).await.is_err());
+        }
+        super::dispatch_slide::upsert_block(&edit("sources/a.bin"), &ctx).await.unwrap();
+        let update = json!({"frameIndex":0,"blockId":"picture","kind":"image","caption":"新图注"});
+        super::dispatch_slide::upsert_block(&update, &ctx).await.unwrap();
+        let doc = ctx.document.read().await;
+        let image = doc.slide_deck.frames[0].blocks.iter().find(|b| b.id == "picture").unwrap();
+        assert!(matches!(&image.content, kernel_vault::SlideBlockContent::Image {src,caption}
+            if src.starts_with("data:image/png;base64,") && caption.as_deref() == Some("新图注")));
+        let read = super::read_tools::execute_stage_read_slides(&doc, &json!({}));
+        let result: serde_json::Value = serde_json::from_str(&read).unwrap();
+        assert_eq!(result["imageMaterials"][0]["materialId"],"sources/a.bin");
         let _ = std::fs::remove_dir_all(tmp);
     }

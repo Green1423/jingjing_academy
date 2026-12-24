@@ -4,7 +4,7 @@ import { ChevronDown, ChevronRight, RotateCw, Wrench } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { InlineMath, MathMarkdown } from '@/components/MathMarkdown';
 import type { SessionMessage } from '@/types/models';
-import { assistantEntries } from '@/utils/messageTimeline';
+import { assistantEntries, retryNoticePositions } from '@/utils/messageTimeline';
 
 export function ChatEmptyState({ mode, step }: {
   mode: 'hall' | 'picker' | 'branch' | 'chat';
@@ -24,9 +24,10 @@ export function ChatEmptyState({ mode, step }: {
   );
 }
 
-function ChatReasoningBlock({ text, active, durationSec }: {
+function ChatReasoningBlock({ text, active, interrupted, durationSec }: {
   text: string;
   active: boolean;
+  interrupted: boolean;
   durationSec?: number;
 }) {
   const [open, setOpen] = useState(false);
@@ -50,13 +51,13 @@ function ChatReasoningBlock({ text, active, durationSec }: {
           </>
         ) : (
           <span>
-            已完成思考 ({text.length} 字
+            {interrupted ? '思考已中断' : '已完成思考'} ({text.length} 字
             {durationSec ? ` · ${durationSec}s` : ''})
           </span>
         )}
       </button>
       {open && (
-        <div className="px-3 pb-2.5 text-jj-12 leading-relaxed text-[var(--md-sys-color-on-surface-variant)] whitespace-pre-wrap border-t border-[var(--md-sys-color-outline-variant)] pt-2">
+        <div className="px-3 pb-2.5 text-jj-12 leading-relaxed text-[var(--md-sys-color-on-surface-variant)] whitespace-pre-wrap wrap-anywhere border-t border-[var(--md-sys-color-outline-variant)] pt-2">
           <InlineMath text={text} className="whitespace-pre-wrap" />
         </div>
       )}
@@ -96,6 +97,7 @@ export const AssistantTimeline = memo(function AssistantTimeline({ message, acti
   className?: string;
 }) {
   const entries = assistantEntries(message);
+  const notices = retryNoticePositions(entries, activity !== 'idle' && !message.isError);
   let lastReasoning = entries.length - 1;
   while (lastReasoning >= 0 && entries[lastReasoning].kind !== 'reasoning') lastReasoning--;
   if (!entries.length && activity === 'planning') {
@@ -104,15 +106,37 @@ export const AssistantTimeline = memo(function AssistantTimeline({ message, acti
   return entries.map((entry, index) => {
     const last = index === entries.length - 1;
     // Streams append in order. Finishing a tool updates its existing slot.
-    const key = entry.kind === 'tool' ? 'tool:' + entry.toolCallId : entry.kind + ':' + index;
+    const key = entry.kind + ':' + index;
     if (entry.kind === 'reasoning') {
       return (
         <ChatReasoningBlock key={key} text={entry.text}
           active={last && (activity === 'thinking' || activity === 'planning')}
+          interrupted={entries[index + 1]?.kind === 'failure' || entries[index + 1]?.kind === 'system'}
           durationSec={index === lastReasoning ? message.thinkingDurationSec : undefined} />
       );
     }
     if (entry.kind === 'tool') return <ChatToolRow key={key} {...entry} />;
+    if (entry.kind === 'failure' || entry.kind === 'system') {
+      if (entry.kind === 'failure' && notices.has(index)) return null;
+      const paired = notices.get(index);
+      const reason = paired === undefined ? undefined : entries[paired]?.text;
+      const label = entry.kind === 'failure' ? '中断原因' : '系统消息';
+      return (
+        <div key={key} role="note" aria-label={label}
+          className="flex items-baseline gap-2 px-1 text-jj-11-5 leading-relaxed text-[var(--md-sys-color-on-surface-variant)]">
+          <span className="shrink-0 font-medium">{label}</span>
+          <div className={`min-w-0 wrap-anywhere ${last && message.isError ? 'text-[var(--md-sys-color-error)]' : ''}`}>
+            {entry.text}
+            {reason && (
+              <details className="mt-1">
+                <summary className="cursor-pointer">中断原因</summary>
+                {reason}
+              </details>
+            )}
+          </div>
+        </div>
+      );
+    }
     if (!entry.text) return null;
     return (
       <div key={key} className={className}>

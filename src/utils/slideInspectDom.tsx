@@ -43,7 +43,7 @@ const SlideInspectFrame: React.FC<{ frame: SlideFrame; frameIndex?: number | nul
           }}
         />
       )}
-      {frame.blocks.map((blk) => (
+      {frame.blocks.filter(b => !b.hidden).map((blk) => (
         <div
           key={blk.id}
           style={{

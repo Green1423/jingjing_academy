@@ -27,7 +27,10 @@ test('StepAutoController subscribes to derived stage/completion fields and strea
   assert.doesNotMatch(selector, /\bdoc:\s*s\.doc\b/);
   assert.match(selector, /activeSessionIsBranch:\s*isStepBranchSession\(activeSession\)/);
   assert.match(selector, /isCompletedNow:\s*isStepCompletedNow\(s\.doc, s\.activeStepIndex, s\.lessonCompleted\)/);
-  assert.match(selector, /slideAutoAdvanceAllowed:\s*activeStage !== 'slide'\s*\|\| \(slideReadiness\(s\.doc\)\.ready && s\.doc\.steps\.length > 0\)/);
+  assert.match(selector, /lectureDeck: s\.stepMode && activeStage === 'slide' \? s\.doc\.slideDeck : null/);
+  assert.match(selector, /lectureSteps: s\.stepMode && activeStage === 'slide' \? s\.doc\.steps : null/);
+  assert.match(selector, /slideAutoAdvanceAllowed = useMemo\([\s\S]*?slideReadiness\([\s\S]*?\.ready\)[\s\S]*?\[activeStage, lectureDeck, lectureSteps\]/);
+  assert.doesNotMatch(selector, /slideReadiness\(s\.doc\)/);
   assert.match(selector, /docId:\s*s\.doc\.id,\s*docRevision:\s*s\.doc\.revision,\s*docStepsLength:\s*s\.doc\.steps\.length/);
   assert.match(source, /\}, \[docId, activeSessionId, viewMode, docRevision, activeStage, stepMode,\s*prefetchEnabled, prefetchConfigKey, prefetchHold, activeStepIndex, docStepsLength\]\);/);
   assert.match(source, /live\.doc\.id !== docId/);
@@ -225,7 +228,11 @@ test('closed context menu reads live document on contextmenu instead of subscrib
   assert.match(controller, /const fresh = useAcademyStore\.getState\(\);\s*const contextDoc = fresh\.doc;/);
   assert.match(controller, /doc: contextDoc,\s*notebooks,\s*viewMode,\s*activeStage: contextStage,/);
   assert.match(controller, /useAcademyStore\.getState\(\)\.doc\.cards\.find/);
-  assert.match(controller, /useAcademyStore\.getState\(\)\.doc\.slideDeck\.frames\.length <= 1/);
+  assert.match(controller, /await removeSlide\(idx\)/);
+  const remove = fs.readFileSync(new URL('../src/components/slide/removeSlide.ts', import.meta.url), 'utf8');
+  assert.match(remove, /const \{ doc, activeSessionId, showToast \} = useAcademyStore\.getState\(\);\s*const frames = doc\.slideDeck\.frames;/);
+  assert.match(remove, /if \(!frame \|\| frames\.length <= 1\)/);
+  assert.match(remove, /await confirmAction\([\s\S]*?state\.doc\.slideDeck\.frames !== frames/);
   const content = fs.readFileSync(new URL('../src/components/contextmenu/ContextMenuContent.tsx', import.meta.url), 'utf8');
   assert.match(content, /totalSteps=\{store\.totalSteps\}/);
   assert.match(content, /slideFrameCount=\{store\.slideFrameCount\}/);

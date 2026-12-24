@@ -31,7 +31,9 @@ test('concierge merge keeps live edits and ignores deletions and duplicate creat
 test('background export is read-only and import never saves the outgoing book after switching', () => {
   const transfer = read('store/actions/notebookTransferActions.ts');
   assert.match(transfer, /loadNotebook\(id, \{ snapshotOnly: true \}\)/);
-  const afterImport = transfer.slice(transfer.indexOf('const imported = await api.importNotebookFromFile()'));
+  const start = transfer.indexOf('const imported = await api.importNotebookFromFile(file)');
+  assert.ok(start >= 0, 'picker and drop must share the same import flow');
+  const afterImport = transfer.slice(start);
   assert.doesNotMatch(afterImport, /(?:selectNotebook|saveDocument)\(/);
   assert.match(afterImport, /resetTransientNotebookState\('hub'\)/);
 });

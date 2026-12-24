@@ -366,7 +366,7 @@ export const ExamStageView: React.FC<{ paperId: string }> = ({ paperId }) => {
               )}
               {paper.overallFeedback && (
                 <p className="text-jj-11 leading-relaxed text-[var(--md-sys-color-on-surface)] pt-1 border-t border-jj-paper/10">
-                  {paper.overallFeedback}
+                  <InlineMath text={paper.overallFeedback} />
                 </p>
               )}
             </div>
@@ -632,7 +632,7 @@ export const ExamStageView: React.FC<{ paperId: string }> = ({ paperId }) => {
                       )}
                     </div>
                     <span className="text-xs font-mono text-[var(--md-sys-color-primary)]">
-                      参考答案：{currentQuestion.correctAnswers.join(' / ')}
+                      参考答案：<InlineMath text={currentQuestion.correctAnswers.join(' / ')} />
                     </span>
                   </div>
 

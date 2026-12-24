@@ -3,9 +3,11 @@ import test from 'node:test';
 
 import {
   assistantEntries,
+  appendRetryReminder,
   applyToolEvent,
   failAssistantMessage,
   finalizeAssistantPendingTools,
+  retryNoticePositions,
   resetAssistantForRetry,
 } from '../src/utils/messageTimeline.ts';
 
@@ -14,14 +16,51 @@ test('timeline fallback preserves legacy prose and reasoning across repeated err
   const failed = failAssistantMessage([row], row.id, '超时');
   const again = failAssistantMessage(failed, row.id, '⚠️ 超时');
   assert.deepEqual(again, failed);
-  assert.equal(again[0].text, '正文含 ⚠️ 超时 示例\n\n⚠️ 超时');
+  assert.equal(again[0].text, row.text);
   assert.deepEqual(assistantEntries(again[0]), [
     { kind: 'reasoning', text: '已有思路' }, { kind: 'text', text: row.text },
-    { kind: 'text', text: '⚠️ 超时' },
+    { kind: 'failure', text: '超时' },
   ]);
   assert.equal(assistantEntries(again[0]), again[0].timeline);
   assert.equal(again[0].isError, true);
   assert.ok(!resetAssistantForRetry(again, row.id)[0].isError);
+});
+
+test('the local reason is deferred during recovery and displayed with its own system notice', () => {
+  const entries = [
+    { kind: 'reasoning' as const, text: '草稿' },
+    { kind: 'failure' as const, text: '应用退出' },
+    { kind: 'reasoning' as const, text: '继续' },
+  ];
+  assert.equal(retryNoticePositions(entries, false).size, 0);
+  assert.equal(retryNoticePositions(entries, true).get(1), -1);
+  const done = [...entries, { kind: 'text' as const, text: '正文' }, { kind: 'system' as const, text: '继续' }];
+  const again = [...done, { kind: 'failure' as const, text: '离线' }];
+  const visible = retryNoticePositions(again, false);
+  assert.equal(visible.get(1), 4);
+  assert.equal(visible.get(4), 1);
+  assert.equal(visible.has(5), false);
+  const pending = retryNoticePositions(again, true);
+  assert.equal(pending.get(4), 1);
+  assert.equal(pending.get(5), -1);
+});
+
+test('retry reminder waits for the new attempt even with a reused tool id and replayed events', () => {
+  const row = assistant({ timeline: [
+    { kind: 'tool', toolCallId: 'same', toolName: 'read', text: '上次结果' },
+    { kind: 'failure', text: '上次中断' },
+    { kind: 'reasoning', text: '还在思考' },
+  ] });
+  const remind = rows => appendRetryReminder(rows, row.id, '继续');
+  assert.deepEqual(remind([row]), [row]);
+  const start = applyToolEvent([row], row.id, { type: 'tool-started', id: 'same', name: 'read' }, 't-');
+  assert.deepEqual(remind(start), start);
+  const done = applyToolEvent(start, row.id, { type: 'tool-finished', outcome: {
+    toolCallId: 'same', toolName: 'read', content: '这次结果', isError: false,
+  } }, 't-');
+  const shown = remind(done);
+  assert.deepEqual(shown[0].timeline.map(entry => entry.text), ['上次结果', '上次中断', '还在思考', '这次结果', '继续']);
+  assert.deepEqual(remind(shown), shown);
 });
 
 test('all three streams replace a replayed tool result in both message projections', () => {
@@ -53,7 +92,7 @@ const assistant = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
-test('failAssistantMessage settles pending tools and appends the warning to text and timeline', () => {
+test('failAssistantMessage settles pending tools and records the failure outside assistant prose', () => {
   const pendingTimeline = [
     { kind: 'reasoning', text: '先查资料' },
     { kind: 'tool', toolCallId: 'call-1', toolName: 'read_file', text: '', pending: true },
@@ -73,7 +112,7 @@ test('failAssistantMessage settles pending tools and appends the warning to text
   assert.notEqual(next, input);
   assert.equal(next[0], user);
   assert.equal(next[1], previous);
-  assert.equal(next[2].text, '部分回答\n\n⚠️ 网络连接中断');
+  assert.equal(next[2].text, '部分回答');
   assert.equal(next[2].timeline.length, 3);
   assert.deepEqual(next[2].timeline[1], {
     kind: 'tool',
@@ -83,7 +122,7 @@ test('failAssistantMessage settles pending tools and appends the warning to text
     pending: false,
     isError: true,
   });
-  assert.deepEqual(next[2].timeline[2], { kind: 'text', text: '⚠️ 网络连接中断' });
+  assert.deepEqual(next[2].timeline[2], { kind: 'failure', text: '网络连接中断' });
 
   // Pure update: the failed turn and its pending tool entry are not mutated.
   assert.equal(failed.text, '部分回答');
@@ -96,17 +135,17 @@ test('failAssistantMessage shows a rejection warning even after partial timeline
   const next = failAssistantMessage([failed], 'cm-a-1', '⚠️ 连接被拒绝');
   const target = next[0];
 
-  assert.equal(target.text, '部分回答\n\n⚠️ 连接被拒绝');
-  assert.deepEqual(target.timeline.at(-1), { kind: 'text', text: '⚠️ 连接被拒绝' });
-  assert.equal(target.timeline.filter((entry) => entry.kind === 'text').length, 2);
+  assert.equal(target.text, '部分回答');
+  assert.deepEqual(target.timeline.at(-1), { kind: 'failure', text: '连接被拒绝' });
+  assert.equal(target.timeline.filter((entry) => entry.kind === 'text').length, 1);
 });
 
 test('failAssistantMessage also works when the failed turn has no timeline yet', () => {
   const failed = assistant({ text: '', reasoning: '', timeline: undefined });
   const next = failAssistantMessage([failed], 'cm-a-1', '请求失败');
 
-  assert.equal(next[0].text, '⚠️ 请求失败');
-  assert.deepEqual(next[0].timeline, [{ kind: 'text', text: '⚠️ 请求失败' }]);
+  assert.equal(next[0].text, '');
+  assert.deepEqual(next[0].timeline, [{ kind: 'failure', text: '请求失败' }]);
   assert.equal('timeline' in failed, true);
   assert.equal(failed.timeline, undefined);
 });
@@ -211,8 +250,7 @@ test('failed Concierge turns can be settled and then retried without stale tool 
     createdAt: '2026-01-01T00:00:01.000Z',
   };
   const rejected = failAssistantMessage([failed, standalone], 'cm-a-1', '连接被拒绝');
-  assert.equal(rejected[0].timeline.at(-1).kind, 'text');
-  assert.equal(rejected[0].timeline.at(-1).text, '⚠️ 连接被拒绝');
+  assert.deepEqual(rejected[0].timeline.at(-1), { kind: 'failure', text: '连接被拒绝' });
   assert.equal(rejected[0].timeline[1].pending, false);
 
   const retried = resetAssistantForRetry(rejected, 'cm-a-1', 'cm-t-');

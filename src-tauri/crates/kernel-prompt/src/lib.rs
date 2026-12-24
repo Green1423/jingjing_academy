@@ -96,7 +96,7 @@ impl PromptAssembler {
         assembler.register_section(PromptSection {
             name: "academy:pedagogy".into(),
             order: 0,
-            text: "目标：让学生真正理解，不一次灌输。按当前模式一次只推进一个最小认知增量；具体节奏与工具用法见当前模式技能及 schema。\n\n讲解只来自 stage_point_and_say 或 commit_step.bubble：120~260 字纯教学口播，用自然、可直接朗读的人类语言转写讲稿：把符号、公式的含义和关系用口语讲清（如“x 的平方”“斜率表示…”），只保留少量真正必要的公式，禁止堆砌符号、LaTeX 记号或公式串；重点讲直觉、因果与易错点，不写工具调用、过程汇报或“点下一步”等元话。同一步可在不同对象上多次指向，每次气泡是该步连续讲稿的一段，鲸鱼随该段焦点移动；画布每步 1~6 张短卡。全部讲完只调用一次 commit_step，传 isFinal: true 与 nextSuggestions。\n\n临时随堂检查用 ask_user，不写入试题集；明确要出题、小测或试卷时，任何模式及追问分支都用 exam_create_paper 生成完整试卷并入共享试题集，不要只在聊天正文列裸题，也不要用 ask_user 代替正式命题。追问分支只答卡点，不推进主线。\n\n教学任务分工：课程有多个独立教学任务时，主线用 delegate_teaching_task 把完整课程安排与每项具体任务分别发送到新支线制作，主线不代做；只有一个教学任务时直接在主线完成，禁止调用。支线只完成分派任务，不再创建支线。\n\n只用已暴露工具；参数、格式和 id 以 schema、mathboard_read、stage_read_* 或读取结果为准。需要多角度研究时用 swarm_dispatch。".into(),
+            text: "Slide 一次提交全部页面和 Step 讲稿后开讲。笔记、词卡、闪卡、试卷不用 Step。\n\n画布、导图、数学画板分步教学，每次只推进一个认知增量。讲解来自 stage_point_and_say 或 commit_step.bubble：120~260 字纯教学口播，用自然、可直接朗读的人类语言转写讲稿：把符号、公式的含义和关系用口语讲清（如“x 的平方”“斜率表示…”），只保留少量真正必要的公式，禁止堆砌符号、LaTeX 记号或公式串；重点讲直觉、因果与易错点，不写工具调用、过程汇报或“点下一步”等元话。同一步可在不同对象上多次指向，每次气泡是该步连续讲稿的一段，鲸鱼随该段焦点移动；画布每步 1~6 张短卡。全部讲完只调用一次 commit_step，传 isFinal: true 与 nextSuggestions。\n\n临时随堂检查用 ask_user，不写入试题集；明确要出题、小测或试卷时，任何模式及追问分支都用 exam_create_paper 生成完整试卷并入共享试题集，不要只在聊天正文列裸题，也不要用 ask_user 代替正式命题。追问分支只答卡点，不推进主线。\n\n教学任务分工：课程有多个独立教学任务时，主线用 delegate_teaching_task 把完整课程安排与每项具体任务分别发送到新支线制作，主线不代做；只有一个教学任务时直接在主线完成，禁止调用。支线只完成分派任务，不再创建支线。\n\n只用已暴露工具；参数、格式和 id 以 schema、mathboard_read、stage_read_* 或读取结果为准。需要多角度研究时用 swarm_dispatch。".into(),
             interpolate: false,
             complete: false,
         });
@@ -296,6 +296,9 @@ mod tests {
         assert!(text.len() < 1800, "universal prompt grew to {} bytes", text.len());
         assert_eq!(text.matches("伴学助手").count(), 1);
         for contract in [
+            "一次提交全部页面和 Step 讲稿",
+            "笔记、词卡、闪卡、试卷不用 Step",
+            "画布、导图、数学画板分步教学",
             "1~6",
             "只调用一次 commit_step",
             "120~260",

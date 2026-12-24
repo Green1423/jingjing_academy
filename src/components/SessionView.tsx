@@ -105,7 +105,7 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind; hall?: boolean }> = 
         <div
           ref={scrollRef}
           onScroll={handleScroll}
-          className="h-full overflow-y-auto px-3.5 md:px-6 py-5"
+          className="h-full overflow-y-auto scroll-pb-14 px-3.5 md:px-6 py-5"
         >
         <div className="max-w-3xl mx-auto space-y-5">
           {!displayedItems.length && <ChatEmptyState mode={emptyMode} step={activeStepIndex} />}
@@ -241,7 +241,7 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind; hall?: boolean }> = 
           })}
 
           {isThinking &&
-            !displayedItems.some((it) => it.id === streamingAssistantId && Boolean(it.reasoning)) && (
+            !displayedItems.some((it) => it.id === streamingAssistantId && it.reasoning && it.timeline?.at(-1)?.kind !== 'system') && (
             <div className="flex items-center gap-2.5">
               <img
                 src={`/sprites/${focusPose === 'thinking' ? 'thinking' : 'curious'}.webp`}
@@ -262,7 +262,7 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind; hall?: boolean }> = 
         </div>
         </div>
         {showScrollDown && (
-          <div className="pointer-events-none absolute bottom-3 left-0 right-0 flex justify-center z-30">
+          <div className="pointer-events-none absolute bottom-3 inset-x-3 flex justify-center [@media(max-height:540px)]:justify-end z-30">
             <button
               type="button"
               onClick={resumeAutoFollow}

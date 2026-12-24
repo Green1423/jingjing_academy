@@ -4,6 +4,9 @@ import type {
   SessionViewState,
   StudySession,
 } from '@/types/models';
+import { slideReadiness } from '../utils/slideReadiness.ts';
+import { supportsStepMode } from '../utils/stepFlow.ts';
+import { isStepBranchSession } from '../utils/sessionBranches.ts';
 import type { AcademyStore } from './types';
 
 /**
@@ -88,7 +91,24 @@ export function resolveSessionViewState(
   const view = deriveSessionViewState(sess, stageData);
   const stage = stageData ?? sess.stageData ?? null;
   const latestSnap = stage && stage.steps.length > 0 ? stage.steps[stage.steps.length - 1] : null;
-  if (latestSnap && latestSnap.stepIndex > view.activeStepIndex) {
+  // An in-progress authoring turn may have published the deck for visual review.
+  // A follow-up fork deliberately contains only the prefix through its parent Step.
+  if (!supportsStepMode(sess.activeStage) || (sess.activeStage === 'slide' && !isStepBranchSession(sess)
+      && (!stage || !slideReadiness(stage).ready || (opts.isRunning && !sess.viewState?.stepMode)))) {
+    return { ...view, stepMode: false, activeStepIndex: 0, focusTargetCardId: null,
+      focusBubble: null, focusPose: 'idle', lessonCompleted: false, lessonNextSuggestions: [] };
+  }
+  if (sess.activeStage === 'slide' && stage && !isStepBranchSession(sess)) {
+    if (sess.viewState?.stepMode === false) return view;
+    const snap = stage.steps.find(s => s.stepIndex === sess.viewState?.activeStepIndex) ?? stage.steps[0];
+    return { ...view, stepMode: true, activeStepIndex: snap.stepIndex,
+      focusTargetCardId: snap.focus.targetCardId ?? null, focusBubble: snap.focus.bubble ?? null,
+      focusPose: snap.focus.pose, lessonCompleted: Boolean(snap.isFinal),
+      lessonNextSuggestions: snap.nextSuggestions ?? [] };
+  }
+  const savedSlide = sess.activeStage === 'slide' && stage?.steps.some(s =>
+    s.stepIndex === view.activeStepIndex && s.slideFrameId && s.focus.targetCardId === view.focusTargetCardId);
+  if (!savedSlide && latestSnap && latestSnap.stepIndex > view.activeStepIndex) {
     view.stepMode = true;
     view.activeStepIndex = latestSnap.stepIndex;
     view.focusTargetCardId = latestSnap.focus.targetCardId ?? view.focusTargetCardId;

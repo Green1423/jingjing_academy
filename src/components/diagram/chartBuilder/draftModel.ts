@@ -5,7 +5,7 @@ import {
   type ChartSpec,
   type ChartSubtypeOption,
   type ChartType,
-} from '@/utils/chartTemplates';
+} from '../../../utils/chartTemplates.ts';
 
 interface CategoryDraftSeries {
   id: string;
@@ -17,6 +17,7 @@ interface ScatterDraftPoint {
   id: string;
   x: string;
   y: string;
+  size?: string;
 }
 
 interface ScatterDraftSeries {
@@ -200,11 +201,12 @@ export function draftFromSpec(spec: ChartSpec): ChartDraft {
             id: nextDraftId('point'),
             x: String(value[0] ?? ''),
             y: String(value[1] ?? ''),
+            size: value[2]?.toString(),
           };
         }
         return {
           id: nextDraftId('point'),
-          x: '',
+          x: '0',
           y: String(value ?? ''),
         };
       });
@@ -303,7 +305,7 @@ export function draftFromSpec(spec: ChartSpec): ChartDraft {
     rawLabels.length,
     ...rawSeries.map((item) => (Array.isArray(item.data) ? item.data.length : 0)),
   );
-  const labels = Array.from({ length: rowCount }, (_, index) => rawLabels[index] ?? '');
+  const labels = Array.from({ length: rowCount }, (_, index) => rawLabels[index] ?? (rawSeries.length ? String(index + 1) : ''));
   const series: CategoryDraftSeries[] = rawSeries.map((item) => ({
     id: nextDraftId('series'),
     name: item.name ?? '',
@@ -792,4 +794,29 @@ export function switchSubtype(draft: ChartDraft, nextSubtypeId: string): ChartDr
     categoryToShapeDraft(categoryDraft, nextSubtypeId, nextSubtype.type),
     nextSubtype,
   );
+}
+
+/** Paste a rectangular spreadsheet range starting at a data cell (column 0 is the row label). */
+export function pasteChartCells(draft: CategoryDraft, row: number, column: number, text: string): CategoryDraft | null {
+  const values = text.replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n').map(line => line.split('\t'));
+  const width = values[0].length;
+  if (values.some(line => line.length !== width)) return null;
+  const count = Math.max(draft.series.length, column + width - 1);
+  if (isFirstSeriesOnly(findChartSubtype(draft.subtypeId)) && column + width > 2) return null;
+  const height = Math.max(draft.labels.length, row + values.length);
+  const labels = Array.from({ length: height }, (_, i) => draft.labels[i] ?? String(i + 1));
+  const series = Array.from({ length: count }, (_, i) => {
+    const existing = draft.series[i];
+    return {
+      id: existing?.id ?? nextDraftId('series'),
+      name: existing?.name ?? '系列 ' + (i + 1),
+      values: Array.from({ length: height }, (_, j) => existing?.values[j] ?? ''),
+    };
+  });
+  values.forEach((cells, i) => cells.forEach((raw, j) => {
+    const col = column + j;
+    if (col === 0) labels[row + i] = raw.trim();
+    else series[col - 1].values[row + i] = raw.trim();
+  }));
+  return { ...draft, labels, series };
 }

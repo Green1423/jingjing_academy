@@ -1,8 +1,9 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, RefreshCw, Sparkles, Square, Volume2 } from 'lucide-react';
 import { AskUserCard } from '@/components/AskUserCard';
 import { CommandApprovalCard } from '@/components/CommandApprovalCard';
 import { InlineMath } from '@/components/MathMarkdown';
+import { getActiveStage } from '@/utils/stepFlow';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { useViewportProfile } from '@/hooks/useViewportProfile';
 import {
@@ -39,6 +40,7 @@ export const NarrationDock: React.FC<NarrationDockProps> = ({
   extensionSuggestions = [],
   onSelectExtension,
 }) => {
+  const bySentence = useAcademyStore(s => getActiveStage(s.doc, s.activeSessionId) === 'slide');
   const speakNarration = useAcademyStore((s) => s.speakNarration);
   const prepareNarrationBeats = useAcademyStore((s) => s.prepareNarrationBeats);
   const showToast = useAcademyStore((s) => s.showToast);
@@ -85,10 +87,11 @@ export const NarrationDock: React.FC<NarrationDockProps> = ({
           splitNarrationSegments(
             normalizeCompanionRichText(beat.bubble),
             NARRATION_TTS_SEGMENT_MAX_CHARS,
+            bySentence,
           ).map(() => ({ targetCardId: beat.targetCardId ?? null })),
         ),
       ),
-    [beats],
+    [beats, bySentence],
   );
   const hasNarration = Boolean(bubble) || beats.length > 0;
   const hasFormula = useMemo(
@@ -114,7 +117,7 @@ export const NarrationDock: React.FC<NarrationDockProps> = ({
           NARRATION_TTS_SEGMENT_MAX_CHARS,
         ).map((text) => ({ text, targetCardId: beat.targetCardId ?? null })),
       ),
-    [readyPages, expectedSource, beats],
+    [readyPages, expectedSource, beats, bySentence],
   );
   const [pageIndex, setPageIndex] = useState(() => {
     const anchor = useAcademyStore.getState().narrationResumeAnchor;
@@ -122,6 +125,13 @@ export const NarrationDock: React.FC<NarrationDockProps> = ({
   });
   const prevExpectedSourceRef = useRef(expectedSource);
   const safePageIndex = Math.min(pageIndex, Math.max(0, pages.length - 1));
+  const textRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    // Short boards scroll the text and pager together. Other phones scroll just the body.
+    if (textRef.current) textRef.current.scrollTop = 0;
+    if (bodyRef.current) bodyRef.current.scrollTop = 0;
+  }, [safePageIndex]);
   const currentRich = pages[safePageIndex]?.text ?? '';
   const playbackMatches = ttsPlayback?.source === expectedSource;
   const playingThisNarration = Boolean(isTtsSpeaking && playbackMatches && ttsPlayback?.active);
@@ -285,7 +295,7 @@ export const NarrationDock: React.FC<NarrationDockProps> = ({
           <span className={`px-2 py-0.5 rounded-full text-jj-10-5 font-medium bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] shrink-0 ${bodyCollapsed ? '' : 'mt-0.5'}`}>
             {isThinking ? '思考中…' : readState && !readState.ready ? (readState.failed ? '读稿生成失败' : '正在准备语音…') : '小鲸鱼讲稿'}
           </span>
-          <div className="flex-1 min-w-0 text-jj-13 leading-relaxed">
+          <div ref={textRef} className="jj-narration-text flex-1 min-w-0 text-jj-13 leading-relaxed">
             {bodyCollapsed ? (
               <button
                 type="button"
@@ -296,7 +306,7 @@ export const NarrationDock: React.FC<NarrationDockProps> = ({
                 <InlineMath text={currentRich} className="truncate" />
               </button>
             ) : (
-              <div className={isCompact ? 'jj-narration-body max-h-[24dvh] overflow-y-auto overscroll-contain pr-1' : ''}>
+              <div ref={bodyRef} className={isCompact ? 'jj-narration-body max-h-[24dvh] overflow-y-auto overscroll-contain pr-1' : ''}>
                 {hasNarration ? (
                   <span key={safePageIndex} className="block animate-jj-text-in">
                     <InlineMath text={currentRich} className="whitespace-pre-wrap break-words" />

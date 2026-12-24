@@ -7,6 +7,7 @@ import type {
   ComposerAttachment,
   NotebookSource,
   RuntimeEvent,
+  SendPromptRetryState,
   SessionViewState,
   StageKind,
   TeachingMode,
@@ -18,6 +19,9 @@ import { isApprovalTimeoutOutcome, normalizeCommandApprovalRequest } from '@/uti
 import { normalizeMathBoard } from '@/utils/mathboard/spec';
 import { alignNarrationBeatTargets, narrationBeatsFromFocus, stripCompanionTags } from '@/utils/narration';
 import { rotateStepHistories } from '@/utils/stepHistories';
+import { slideReadiness } from '@/utils/slideReadiness';
+import { isStepBranchSession } from '@/utils/sessionBranches';
+import { isGraphStepStage } from '@/utils/stepFlow';
 import { reconcileStepEditView } from '@/utils/stepEdit';
 import { isStageFileKind } from '@/utils/stageFiles';
 import {
@@ -28,12 +32,11 @@ import {
 import {
   planRetryContinuation,
   restoreAssistantForRetryContinuation,
-  RETRY_LABEL_NEXT_STEP,
-  RETRY_LABEL_SEND_PROMPT,
   withRetryHint,
 } from '@/utils/retry';
 import { createConciergeDeltaBatcher } from '@/utils/conciergeDeltaBatcher';
 import {
+  appendRetryReminder,
   applyToolEvent,
   failAssistantMessage,
   finalizeAssistantPendingTools,
@@ -55,6 +58,7 @@ import {
   patchSessionViewState,
 } from '../sessionViewState';
 import { stageToTeachingMode } from '@/utils/sessionArtifacts';
+import { MAINLINE_THREE_TIER_LOCK_MESSAGE, mainlineHasThreeTierBranches } from '@/utils/mainlineBranchPolicy';
 import { automaticTurnBlockMessage } from '@/utils/stepGenerationGate';
 import {
   appendTeachingBranchLink,
@@ -64,6 +68,7 @@ import {
 } from '@/utils/teachingBranches';
 import type { AcademyStore } from '../types';
 import type { StoreActionContext } from '../actionContext';
+import { clearRecovery, newAttemptId, offerTurnRetry, trackTurn, turnReply } from '../turnRecovery';
 
 /** Stage → matching teaching mode, or null for stages that are not selectable teaching modes. */
 const teachingModeForStage = (stage: StageKind): TeachingMode | null =>
@@ -76,20 +81,6 @@ const withHighlightedEdge = (edges: CanvasEdge[], edgeId: string): CanvasEdge[] 
     if (edge.highlighted === active && edge.animated === active) return edge;
     return { ...edge, highlighted: active, animated: active };
   });
-
-/** Internal snapshot of an already-prepared failed turn; re-running it must not re-add bubbles. */
-interface SendPromptRetryState {
-  notebookId: string;
-  sessionId: string | null;
-  assistantId: string;
-  preparedPrompt: string;
-  isNextStep: boolean;
-  branchStep: number | null;
-  images: TurnImageInput[];
-  requireStepCommit: boolean;
-  /** Latest transport/runtime warning appended by failure handling. */
-  failureWarning?: string;
-}
 
 export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
   AcademyStore,
@@ -253,6 +244,14 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
         trimmed = `${trimmed}\n\n[本轮引用的学习资料库文件，可按 sourceId 读取：\n${refs}]`;
       }
     }
+    if (get().doc.id !== originNotebookId || (originSessionId && !get().doc.sessions.some(session => session.id === originSessionId))) {
+      if (uploadReserved) set(state => {
+        const runningTurns = { ...state.runningTurns };
+        delete runningTurns[turnKey];
+        return { runningTurns };
+      });
+      return;
+    }
     const originSessionTitle =
       (get().doc.sessions ?? []).find((s) => s.id === originSessionId)?.title ?? '学习会话';
     const isViewingOrigin = (s: AcademyStore) =>
@@ -280,21 +279,23 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
       };
     };
 
+    const reply = turnReply();
     const patchOriginMessages = (
       s: AcademyStore,
       fn: (msgs: ChatDrawerItem[]) => ChatDrawerItem[],
     ): Pick<AcademyStore, 'chatItems' | 'doc'> => {
       const sameNb = s.doc.id === originNotebookId;
       const viewing = isViewingOrigin(s);
-      const nextChatItems = viewing ? fn(s.chatItems) : s.chatItems;
+      const nextChatItems = viewing ? reply.update(s.chatItems, fn) : s.chatItems;
       if (!sameNb || !originSessionId) {
+        if (!sameNb) reply.update(undefined, fn);
         return { chatItems: nextChatItems, doc: s.doc };
       }
       const nextSessions = (s.doc.sessions ?? []).map((sess) => {
         if (sess.id !== originSessionId) return sess;
         return {
           ...sess,
-          messages: viewing ? nextChatItems : fn(sess.messages),
+          messages: viewing ? nextChatItems : reply.update(sess.messages, fn),
           updatedAt: new Date().toISOString(),
         };
       });
@@ -341,12 +342,22 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
       createdAt: new Date().toISOString(),
     };
     const assistantId = retryState ? retryState.assistantId : `a-${Date.now() + 1}`;
+    const recovery: SendPromptRetryState = {
+      attemptId: newAttemptId(),
+      notebookId: originNotebookId, sessionId: originSessionId, assistantId,
+      userMessageId: retryState?.userMessageId ?? userItem.id,
+      preparedPrompt: trimmed, isNextStep, branchStep, images: allImages,
+      requireStepCommit: guardStepCommit,
+      initialStepCount: isViewingOrigin(get()) ? get().doc.steps?.length ?? 0
+        : requestedOriginSession?.stageData?.steps?.length ?? 0,
+    };
     const assistantPlaceholder: ChatDrawerItem = {
       id: assistantId,
       role: 'assistant',
       text: '',
       reasoning: '',
       timeline: [],
+      turnRecovery: api.isTauriRuntime() ? recovery : undefined,
       branchLabel: branchStep ? `Step ${branchStep}.1` : undefined,
       createdAt: new Date().toISOString(),
     };
@@ -366,9 +377,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
         )
       : null;
 
-    // On a retry, keep the original user bubble and assistant message id; otherwise the
-    // failed placeholder would be duplicated. Only clear the failed reply for re-streaming.
-    const beginTurn = (isRetry: boolean) =>
+    const beginTurn = () =>
       set((s) => {
         // A retry can be clicked from Hub / another session in the same notebook. Keep
         // the turn flags scoped by turnKey and only touch global "currently viewing"
@@ -401,13 +410,12 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                 activeBranchStep: branchStep,
               }
             : {}),
-          ...patchOriginMessages(s, (msgs) =>
-            isRetry
-              ? retryPlan?.continuation
-                ? restoreAssistantForRetryContinuation(msgs, assistantId, retryPlan)
-                : resetAssistantForRetry(msgs, assistantId)
-              : [...msgs, userItem, assistantPlaceholder],
-          ),
+          ...patchOriginMessages(s, (msgs) => {
+            if (!retryPlan) return [...clearRecovery(msgs), userItem, assistantPlaceholder];
+            const base = retryPlan.continuation ? msgs : resetAssistantForRetry(msgs, assistantId);
+            const resumed = restoreAssistantForRetryContinuation(base, assistantId, retryPlan);
+            return resumed.map(row => row.id === assistantId ? { ...row, turnRecovery: recovery } : row);
+          }),
         };
       });
 
@@ -416,7 +424,8 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
     const owner = Symbol();
     if (api.isTauriRuntime()) streamOwners.set(turnKey, owner);
     const ownsStream = () => streamOwners.get(turnKey) === owner;
-    beginTurn(Boolean(retryState));
+    if (get().retryPrompt?.chat?.turnKey === turnKey) get().clearRetry();
+    beginTurn();
 
     // Persist user message immediately so background persistence stays in sync if user navigates away
     const userSaved = api.saveDocument(get().doc);
@@ -430,9 +439,13 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
       else if (/数学画板|mathboard|作图|几何画板/i.test(trimmed)) simStage = 'math';
       else if (/画布|推导|公式|一步步|canvas/i.test(trimmed)) simStage = 'canvas';
 
-      const replyText = simStage
+      const stageBlocked = !!simStage && mainlineHasThreeTierBranches(get().doc, originSessionId);
+      if (stageBlocked) simStage = undefined;
+      const replyText = stageBlocked ? MAINLINE_THREE_TIER_LOCK_MESSAGE
+        : simStage === 'slide' ? '已打开幻灯片。请在桌面端或 Android 端连接模型，整套页面和 Step 讲稿生成完毕后将从第一页开讲。'
+        : simStage
         ? `好的！针对你的问题，我按需为你拉起了**${
-            simStage === 'canvas' ? '自由画布' : simStage === 'mindmap' ? '思维导图' : simStage === 'math' ? '数学画板' : 'Slide 分镜'
+            simStage === 'canvas' ? '自由画布' : simStage === 'mindmap' ? '思维导图' : '数学画板'
           }**单一讲解板块（不会一次性堆叠其他未请求的板块）。在桌面端或 Android 端接入 DeepSeek / opencode-go 后，我会在此板块里逐步为你推演！`
         : '收到！我们可以在当前对话里先梳理清楚思路；如果你希望我用**自由画布**、**思维导图**、**数学画板**或 **Slide** 中的某一种方式带你一步步可视化讲解，随时告诉我，我会在对话中按需拉起对应的单一板块！';
 
@@ -446,7 +459,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
             it.id === assistantId
               ? {
                   ...it,
-                  reasoning: '分析用户提问意图 → 决定是否按需拉起单一讲解板块（严禁一次生成多种板块）。',
+                  reasoning: stageBlocked ? undefined : '分析用户提问意图 → 决定是否按需拉起单一讲解板块（严禁一次生成多种板块）。',
                   thinkingDurationSec: 1,
                   text: replyText,
                   launchedStage: simStage,
@@ -473,7 +486,6 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
     }
 
     let thinkingStartedAt: number | null = null;
-    let thinkingFinalized = false;
     // SSE chunks arrive much faster than a display frame. Coalesce all text and
     // reasoning deltas into at most one store projection per animation frame;
     // every non-delta event and turn end flushes immediately to keep ordering.
@@ -494,9 +506,9 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
       }));
     }, assistantId);
     const finalizeThinkingIfNeeded = () => {
-      if (thinkingStartedAt !== null && !thinkingFinalized) {
-        thinkingFinalized = true;
+      if (thinkingStartedAt !== null) {
         const durationSec = Math.max(1, Math.round((Date.now() - thinkingStartedAt) / 1000));
+        thinkingStartedAt = null;
         set((s) =>
           patchOriginMessages(s, (msgs) =>
             msgs.map((it) =>
@@ -508,43 +520,27 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
     };
 
     let turnFailed = false;
-    const retryLabel = isNextStep ? RETRY_LABEL_NEXT_STEP : RETRY_LABEL_SEND_PROMPT;
-    const retryStateForNext: SendPromptRetryState = retryState ?? {
-      notebookId: originNotebookId,
-      sessionId: originSessionId,
-      assistantId,
-      preparedPrompt: trimmed,
-      isNextStep,
-      branchStep,
-      images: allImages,
-      requireStepCommit: guardStepCommit,
+    // CanvasMutated arrives before ToolFinished. Remember the specific published file,
+    // but don't enter playback during tool calls or visual self-correction.
+    let lastMutationSlideFile: string | undefined;
+    let publishedSlideFile: string | undefined;
+    const originSlides = () => {
+      const state = get();
+      if (state.doc.id !== originNotebookId) return;
+      const session = state.doc.sessions?.find(s => s.id === originSessionId);
+      if (session?.activeStage !== 'slide' || isStepBranchSession(session)) return;
+      return isViewingOrigin(state) ? state.doc : session.stageData;
     };
-
-    const offerSendRetry = () => {
-      get().offerRetry(retryLabel, async () => {
-        if (get().doc.id !== originNotebookId) {
-          offerSendRetry();
-          get().showToast('请先返回原笔记本，再重试这条消息');
-          return;
-        }
-        if (get().runningTurns[turnKey]) {
-          // Same session already has a turn in flight: never run concurrently; keep the
-          // retry available for a later click instead of silently dropping it.
-          offerSendRetry();
-          return;
-        }
-        await sendPrompt(
-          retryStateForNext.preparedPrompt,
-          retryStateForNext.isNextStep,
-          retryStateForNext.branchStep,
-          undefined,
-          undefined,
-          retryStateForNext.requireStepCommit,
-          undefined,
-          retryStateForNext,
-        );
-      }, { turnKey, assistantId });
+    const saveProgress = () => {
+      if (originSessionId && get().doc.id === originNotebookId && ownsStream()) void api.saveDocument(get().doc);
     };
+    const progress = trackTurn(turnKey, deltas.flush, () => reply.save(recovery), () => {
+      set(state => patchOriginMessages(state, messages =>
+        clearRecovery(finalizeAssistantPendingTools(messages, assistantId), assistantId)));
+      if (get().doc.id === originNotebookId) saveProgress();
+      else reply.save(recovery, true);
+      streamOwners.delete(turnKey);
+    });
 
     // Production status is a property of the branch's latest real turn, not
     // just the first auto-started run. Manual "继续下一步"/retries and later
@@ -570,12 +566,13 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
     const finishFailedTurn = (message: string) => {
       if (turnFailed) return;
       turnFailed = true;
+      progress.dispose();
       deltas.flush();
       finalizeThinkingIfNeeded();
       const aborted = isAbortErrorMessage(message);
       set((s) => ({
         ...patchOriginMessages(s, msgs => aborted
-          ? finalizeAssistantPendingTools(msgs, assistantId)
+          ? clearRecovery(finalizeAssistantPendingTools(msgs, assistantId), assistantId)
           : failAssistantMessage(msgs, assistantId, message)),
         ...clearTurnFlags(s),
         ...clearUndoForOrigin(s),
@@ -595,27 +592,28 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
       clearPersistedTurnGates(false);
       markTeachingBranchStatus('error');
       if (!aborted) {
-        retryStateForNext.failureWarning = message;
         get().showToast(withRetryHint(message));
-        offerSendRetry();
+        offerTurnRetry(get, { ...recovery, failureWarning: message });
       }
+      if (get().doc.id === originNotebookId) saveProgress();
+      else reply.save(recovery, aborted);
     };
 
     try {
-      if (isNextStep) {
-        // A ready hit may finish before the ordinary coalesced user-row save.
-        // Flush it now so both manual and automatic Next see the same document.
-        const claim = nextLaunches.reserve(turnKey);
-        let saved: boolean;
-        try {
+      const claim = nextLaunches.reserve(turnKey);
+      let saved: boolean;
+      try {
+        if (isNextStep) {
           [saved] = await Promise.all([userSaved, api.flushDocumentSaves(), api.flushRuntimeConfig()]);
-        } catch (error) {
-          if (!claim()) return;
-          throw error;
+        } else {
+          [saved] = await Promise.all([userSaved, api.flushDocumentSaves()]);
         }
-        if (!claim() || !ownsStream() || get().streamingMsgByTurn[turnKey] !== assistantId) return;
-        if (!saved) throw new Error('下一步未启动，当前文档保存失败，请重试');
+      } catch (error) {
+        if (!claim()) return;
+        throw error;
       }
+      if (!claim() || !ownsStream() || get().streamingMsgByTurn[turnKey] !== assistantId) return;
+      if (!saved) throw new Error('消息保存失败，未启动本轮，请重试');
       markTeachingBranchStatus('running');
       await api.runAgentTurn(
         trimmed,
@@ -624,6 +622,8 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
         (ev: RuntimeEvent) => {
           if (!ownsStream()) return;
           if (turnFailed && ev.type !== 'turn-finished') return;
+          if (ev.type === 'text-delta' || ev.type === 'reasoning-delta' || ev.type === 'retry-reminder' ||
+              ev.type === 'tool-started' || ev.type === 'tool-finished') progress.schedule();
           if (ev.type !== 'reasoning-delta' && ev.type !== 'text-delta') {
             deltas.flush();
           }
@@ -631,7 +631,6 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
           case 'thinking-started':
             if (get().streamingMsgByTurn[turnKey] !== assistantId) return;
             if (thinkingStartedAt === null) thinkingStartedAt = Date.now();
-            thinkingFinalized = false;
             set((s) => ({
               thinkingTurns: { ...s.thinkingTurns, [turnKey]: true },
               ...(isViewingOrigin(s) ? { isThinking: true, focusPose: 'thinking' } : {}),
@@ -639,19 +638,22 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
             break;
           case 'reasoning-delta':
             if (thinkingStartedAt === null) thinkingStartedAt = Date.now();
-            thinkingFinalized = false;
             deltas.push('reasoning', ev.delta);
             break;
           case 'text-delta':
             finalizeThinkingIfNeeded();
             deltas.push('text', ev.delta);
             break;
+          case 'retry-reminder':
+            if (retryPlan) set(state => patchOriginMessages(state, rows => appendRetryReminder(rows, assistantId, ev.text)));
+            break;
           case 'tool-started': {
             finalizeThinkingIfNeeded();
-            if (isViewingOrigin(get())) {
-              set({ isThinking: false, focusPose: 'writing' });
-            }
-            set(s => patchOriginMessages(s, msgs => applyToolEvent(msgs, assistantId, ev, 't-')));
+            set(state => ({
+              ...patchOriginMessages(state, rows => applyToolEvent(rows, assistantId, ev, 't-')),
+              thinkingTurns: { ...state.thinkingTurns, [turnKey]: false },
+              ...(isViewingOrigin(state) ? { isThinking: false, focusPose: 'writing' as const } : {}),
+            }));
             break;
           }
           case 'tool-finished':
@@ -665,6 +667,9 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
             // still in CanvasStep) must not fabricate a file entry or switch
             // the active file. Failed writes are retried through open_teaching_stage.
             if (!ev.outcome.isError) {
+              if (ev.outcome.toolName === 'slide_create_deck' || ev.outcome.toolName === 'slide_prepare_steps') {
+                publishedSlideFile = lastMutationSlideFile;
+              }
               const inferred = inferStageFromTool(ev.outcome.toolName);
               if (inferred) {
                 const inferredMode = teachingModeForStage(inferred);
@@ -750,6 +755,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                 }
               }
             } else if (eff.kind === 'canvas-mutated') {
+              lastMutationSlideFile = eff.document.stageFileActiveIds?.slide ?? eff.document.slideDeck.id;
               const incomingCards = hasCardOverlaps(eff.document.cards)
                 ? autoLayoutCards(eff.document.cards, eff.document.edges)
                 : eff.document.cards;
@@ -789,6 +795,8 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                         !next ||
                         next.createdAt !== step.createdAt ||
                         next.summary !== step.summary ||
+                        (next.slideFrameId && (next.slideFrameId !== step.slideFrameId ||
+                          next.focus.bubble !== step.focus.bubble || next.focus.targetCardId !== step.focus.targetCardId)) ||
                         next.stepIndex !== step.stepIndex
                       );
                     });
@@ -842,6 +850,8 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                   return {
                     ...clearUndoForOrigin(s),
                     ...(stepPatch ?? {}),
+                    ...(stepPatch?.stepMode && eff.document.steps[stepPatch.activeStepIndex - 1]?.slideFrameId
+                      ? { focusBeats: narrationBeatsFromFocus(eff.document.steps[stepPatch.activeStepIndex - 1].focus) } : {}),
                     focusTargetCardId: stepPatch
                       ? stepPatch.focusTargetCardId
                       : eff.focusTargetId || s.focusTargetCardId,
@@ -1024,24 +1034,13 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                 };
               });
             } else if (eff.kind === 'step-committed') {
-              if (isViewingOrigin(get())) {
-                const sess = (get().doc.sessions ?? []).find((s) => s.id === originSessionId);
-                if (!sess || sess.activeStage === 'none') {
-                  const mode = get().config.teachingMode;
-                  const inferred: StageKind =
-                    mode === 'mindmap-step'
-                      ? 'mindmap'
-                      : mode === 'slide-step'
-                        ? 'slide'
-                        : mode === 'exam-mode'
-                          ? 'exam'
-                          : mode === 'flashcard-mode'
-                            ? 'flashcard'
-                            : mode === 'math-step'
-                              ? 'math'
-                              : 'canvas';
-                  get().launchStageForSession(inferred);
-                }
+              // Stale single-page events must never bypass whole-deck admission.
+              const session = get().doc.sessions?.find(s => s.id === originSessionId);
+              if (eff.snapshot.slideFrameId || (session && session.activeStage !== 'none' && !isGraphStepStage(session.activeStage))) break;
+              if (isViewingOrigin(get()) && (!session || session.activeStage === 'none')) {
+                const mode = get().config.teachingMode;
+                if (mode === 'slide-step' || mode === 'exam-mode' || mode === 'flashcard-mode') break;
+                get().launchStageForSession(mode === 'mindmap-step' ? 'mindmap' : mode === 'math-step' ? 'math' : 'canvas');
               }
               const isFinal = Boolean(eff.snapshot.isFinal);
               const nextSuggestions = eff.snapshot.nextSuggestions ?? [];
@@ -1085,6 +1084,8 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                           ?.stageData?.stageFileActiveIds,
                   ),
                 };
+                const withSnapshot = (steps: CanvasDocument['steps']) =>
+                  [...steps.filter(s => s.stepIndex !== mergedSnapshot.stepIndex), mergedSnapshot];
                 // The committed snapshot already carries Rust-validated per-beat
                 // targets. Never guess "new cards" by diffing snapshots here:
                 // Step 1 on an existing board (or a card the learner added mid-turn)
@@ -1104,6 +1105,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                     return {
                       ...it,
                       text: fillBubble ? stableBubble! : it.text,
+                      turnRecovery: undefined,
                       ...(fillBubble && it.timeline
                         ? { timeline: [...it.timeline, { kind: 'text' as const, text: stableBubble! }] }
                         : {}),
@@ -1119,10 +1121,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                       ...(mergedSnapshot.mathBoard
                         ? { mathBoard: normalizeMathBoard(mergedSnapshot.mathBoard, patched.doc.title) }
                         : {}),
-                      steps: [
-                        ...patched.doc.steps.filter((x) => x.stepIndex !== eff.snapshot.stepIndex),
-                        mergedSnapshot,
-                      ],
+                      steps: withSnapshot(patched.doc.steps),
                     },
                     originSessionId,
                   );
@@ -1167,12 +1166,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                           ...(mergedSnapshot.mathBoard
                             ? { mathBoard: normalizeMathBoard(mergedSnapshot.mathBoard, sess.title) }
                             : {}),
-                          steps: [
-                            ...sess.stageData.steps.filter(
-                              (x) => x.stepIndex !== eff.snapshot.stepIndex,
-                            ),
-                            mergedSnapshot,
-                          ],
+                          steps: withSnapshot(sess.stageData.steps),
                         },
                         viewState: {
                           ...baseView,
@@ -1194,6 +1188,8 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                 get().showToast('本节讲解已完成 ✓');
               }
             } else if (eff.kind === 'open-stage') {
+              const { doc } = get();
+              if (doc.id !== originNotebookId || mainlineHasThreeTierBranches(doc, originSessionId)) break;
               const isExamStage = eff.stage === 'exam';
               if (isViewingOrigin(get())) {
                 get().launchStageForSession(eff.stage, eff.reason);
@@ -1335,7 +1331,11 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
             break;
           }
           case 'step-draft-discarded': {
-            get().showToast(ev.message);
+            if (guardStepCommit && requestedOriginSession?.activeStage === 'slide') {
+              finishFailedTurn(ev.message);
+            } else {
+              get().showToast(ev.message);
+            }
             break;
           }
           case 'turn-finished': {
@@ -1343,9 +1343,13 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
               if (originSessionId && get().doc.id === originNotebookId) void api.saveDocument(get().doc);
               break;
             }
+            progress.dispose();
             finalizeThinkingIfNeeded();
             const wasViewing = isViewingOrigin(get());
-            const completed = Boolean(ev.lessonCompleted) || (wasViewing && get().lessonCompleted);
+            const stage = publishedSlideFile && ev.stepCommitted && !ev.handover ? originSlides() : null;
+            const firstSlide = stage && (stage.stageFileActiveIds?.slide ?? stage.slideDeck.id) === publishedSlideFile
+              && slideReadiness(stage).ready ? stage.steps[0] : null;
+            const completed = !firstSlide && (Boolean(ev.lessonCompleted) || (wasViewing && get().lessonCompleted));
             set((s) => {
               const viewing = isViewingOrigin(s);
               // Do NOT sync streamed assistant text into the narration bubble: model prose
@@ -1353,21 +1357,18 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
               // may update narration.
               const syncedBubble = s.focusBubbleByTurn[turnKey] ?? null;
 
-              const patched = completed
-                ? patchOriginMessages(s, (msgs) =>
-                    msgs.map((it) =>
-                      it.id === assistantId && !it.isLessonCompleted
-                        ? {
-                            ...it,
-                            isLessonCompleted: true,
-                            nextSuggestions: viewing
-                              ? s.lessonNextSuggestions
-                              : (s.doc.sessions ?? []).find((sess) => sess.id === originSessionId)?.viewState?.lessonNextSuggestions ?? [],
-                          }
-                        : it,
-                    ),
-                  )
-                : { chatItems: s.chatItems, doc: s.doc };
+              const patched = patchOriginMessages(s, (msgs) => msgs.map((item) => {
+                if (item.id !== assistantId) return item;
+                const reply = { ...item, turnRecovery: undefined };
+                if (!completed || item.isLessonCompleted) return reply;
+                return {
+                  ...reply,
+                  isLessonCompleted: true,
+                  nextSuggestions: viewing
+                    ? s.lessonNextSuggestions
+                    : (s.doc.sessions ?? []).find((sess) => sess.id === originSessionId)?.viewState?.lessonNextSuggestions ?? [],
+                };
+              }));
               return {
                 ...patched,
                 ...clearTurnFlags(s),
@@ -1397,6 +1398,18 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                   : {}),
               };
             });
+            if (firstSlide && originSessionId && !mainlineHasThreeTierBranches(get().doc, originSessionId)) {
+              if (wasViewing && get().viewMode === 'session') {
+                get().enterStepMode();
+              } else {
+                set(s => ({ doc: patchSessionViewState(s.doc, originSessionId, {
+                  stepMode: true, activeStepIndex: 1,
+                  focusTargetCardId: firstSlide.focus.targetCardId ?? null,
+                  focusPose: firstSlide.focus.pose, focusBubble: firstSlide.focus.bubble ?? null,
+                  lessonCompleted: Boolean(firstSlide.isFinal), lessonNextSuggestions: firstSlide.nextSuggestions ?? [],
+                }) }));
+              }
+            }
             markTeachingBranchStatus('done');
             if (!wasViewing) {
               get().showToast(`后台会话「${originSessionTitle}」已完成 ✓`);
@@ -1437,15 +1450,22 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                 hasPartial: Boolean(retryPlan?.continuation),
                 partialText: retryPlan?.text ?? '',
                 hasToolProgress: Boolean(retryPlan?.hasToolProgress),
+                interruptedThinking: retryPlan?.interruptedThinking,
+                userMessageId: recovery.userMessageId,
+                attemptId: recovery.attemptId,
               }
             : null,
         },
       );
       if (!ownsStream()) return;
       deltas.flush();
+      if (!turnFailed && get().streamingMsgByTurn[turnKey] === assistantId) {
+        finishFailedTurn('回复中断，未收到结束事件');
+      }
     } catch (err) {
       if (ownsStream()) finishFailedTurn(String(err));
     } finally {
+      progress.dispose();
       if (ownsStream()) streamOwners.delete(turnKey);
     }
   };

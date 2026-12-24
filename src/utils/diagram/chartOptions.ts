@@ -2518,16 +2518,16 @@ export function buildChartOption(
   }
 
   if (type === 'scatter') {
-    const isBubble = variant === 'bubble';
+    const isBubble = variant === 'bubble' || variant === 'bubbleGradient';
     const isEffect = variant === 'effect';
-    const pointsOf = (item: (typeof series)[number]): Array<[number, number]> =>
-      (Array.isArray(item.data) ? item.data : [])
-        .map((value) =>
-          Array.isArray(value)
-            ? ([finiteNumber(value[0]), finiteNumber(value[1])] as [number, number])
-            : ([0, finiteNumber(value)] as [number, number]),
-        )
-        .filter((point) => point.every((value) => Number.isFinite(value)));
+    type ScatterPoint = [number, number, number?];
+    const pointsOf = (item: (typeof series)[number]): ScatterPoint[] =>
+      (Array.isArray(item.data) ? item.data : []).map((value): ScatterPoint => {
+        if (!Array.isArray(value)) return [0, finiteNumber(value)];
+        const point: ScatterPoint = [finiteNumber(value[0]), finiteNumber(value[1])];
+        if (isBubble && value[2] !== undefined) point[2] = finiteNumber(value[2]);
+        return point;
+      });
     if (variant === 'polar') {
       return {
         ...common,
@@ -2649,8 +2649,8 @@ export function buildChartOption(
           name: item.name,
           type: 'scatter',
           data: pointsOf(item),
-          symbolSize: (value: [number, number]) =>
-            Math.max(10, Math.min(38, Math.sqrt(Math.abs(value[1])) * 3.2 + 4)),
+          symbolSize: (value: ScatterPoint) =>
+            Math.max(10, Math.min(38, Math.sqrt(Math.abs(value[2] ?? value[1])) * 3.2 + 4)),
           itemStyle: {
             opacity: 0.82,
             color: {
@@ -2675,20 +2675,14 @@ export function buildChartOption(
       xAxis: { type: 'value', ...axis },
       yAxis: { type: 'value', ...axis },
       series: series.map((item) => {
-        const points = (Array.isArray(item.data) ? item.data : [])
-          .map((value) =>
-            Array.isArray(value)
-              ? [finiteNumber(value[0]), finiteNumber(value[1])]
-              : [0, finiteNumber(value)],
-          )
-          .filter((point) => point.every((value) => Number.isFinite(value)));
+        const points = pointsOf(item);
         return {
           name: item.name,
           data: points,
           type: isEffect ? 'effectScatter' : 'scatter',
           symbolSize: isBubble
-            ? (value: [number, number]) =>
-                Math.max(9, Math.min(34, Math.sqrt(Math.abs(value[1])) * 3.6))
+            ? (value: ScatterPoint) =>
+                Math.max(9, Math.min(34, Math.sqrt(Math.abs(value[2] ?? value[1])) * 3.6))
             : 9,
           rippleEffect: isEffect ? { brushType: 'stroke', scale: 2.8 } : undefined,
         };

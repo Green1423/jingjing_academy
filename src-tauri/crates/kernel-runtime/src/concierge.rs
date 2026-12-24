@@ -1,7 +1,6 @@
-use crate::sessions::{
-    concierge_turn_key, retry_continuation_reminder, TurnRetryRequest,
-};
-use crate::turn::ToolLoopBreaker;
+use crate::sessions::{concierge_turn_key, TurnRetryRequest};
+use crate::turn::{append_turn_input, RetryContinuation, ToolLoopBreaker};
+use crate::turn_context::build_user_turn_message;
 use crate::visual_feedback::strip_visual_inspect_images;
 use crate::{AcademyRuntime, RuntimeEvent, TurnImageInput};
 use chrono::Utc;
@@ -71,6 +70,23 @@ impl AcademyRuntime {
                 return;
             }
         };
+        let history_src: &[SessionMessage] = doc_snap
+            .concierge_sessions
+            .iter()
+            .find(|c| c.id == effective_cid)
+            .map(|c| c.messages.as_slice())
+            .unwrap_or(&doc_snap.concierge_messages);
+        let previous = retry.as_ref().and_then(|request|
+            request.recovery_row(history_src, assistant_msg_id.as_deref()?, &user_prompt));
+        if retry.as_ref().is_some_and(|request| request.attempt_id.is_some()) && previous.is_none() {
+            let _ = tx.send(RuntimeEvent::Error {
+                message: "未找到匹配的恢复记录，请重新打开会话后重试。".into(),
+            }).await;
+            let _ = tx.send(RuntimeEvent::TurnFinished {
+                step_committed: false, handover: false, lesson_completed: false,
+            }).await;
+            return;
+        }
         // Scoped cancellation: NEVER cancels any teaching session or any other concierge thread!
         let (run_id, cancel) = self.register_turn_cancel(&turn_key).await;
 
@@ -207,24 +223,11 @@ impl AcademyRuntime {
             papers_str,
             sources_str
         );
-        let retry_requested = retry.is_some();
-        let retry_ctx = retry.unwrap_or_default();
-        let retry_prefix = if retry_requested && retry_ctx.has_partial {
-            retry_ctx.partial_text.clone().unwrap_or_default()
-        } else {
-            String::new()
-        };
         let mut messages: Vec<Message> = vec![Message::system(sys_prompt)];
-        // Load recent messages from the targeted ConciergeSession (or fallback legacy concierge_messages)
-        let history_src: &[SessionMessage] = doc_snap
-            .concierge_sessions
-            .iter()
-            .find(|c| c.id == effective_cid)
-            .map(|c| c.messages.as_slice())
-            .unwrap_or(&doc_snap.concierge_messages);
+        let history_src = crate::sessions::prior_turns(history_src);
         let recent_start = history_src.len().saturating_sub(12);
         for m in &history_src[recent_start..] {
-            if retry_requested {
+            if let Some(retry_ctx) = &retry {
                 if m.role == "assistant" && Some(m.id.as_str()) == assistant_msg_id.as_deref() {
                     continue;
                 }
@@ -253,44 +256,12 @@ impl AcademyRuntime {
                 });
             }
         }
-        let attached_imgs: Vec<(String, String)> = images
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|img| {
-                let raw = img.base64_data.trim();
-                if raw.is_empty() {
-                    return None;
-                }
-                let cleaned = if let Some((_, b64)) = raw.split_once(";base64,") {
-                    b64.to_string()
-                } else {
-                    raw.to_string()
-                };
-                let mime = if img.media_type.trim().is_empty() {
-                    "image/jpeg".to_string()
-                } else {
-                    img.media_type
-                };
-                Some((mime, cleaned))
-            })
-            .collect();
-        if attached_imgs.is_empty() {
-            messages.push(Message::user(&user_prompt));
-        } else {
-            messages.push(Message::user_with_images(&user_prompt, attached_imgs));
-        }
-        if retry_requested && retry_ctx.has_partial && !retry_prefix.trim().is_empty() {
-            messages.push(Message {
-                role: MessageRole::Assistant,
-                content: vec![ContentBlock::Text {
-                    text: retry_prefix.clone(),
-                }],
-                tool_call_id: None,
-                is_error: Some(false),
-                source_kind: None,
-            });
-            messages.push(retry_continuation_reminder());
-        }
+        let retry_prefix = append_turn_input(
+            &mut messages, build_user_turn_message(&user_prompt, images), None, retry.as_ref(),
+        );
+        let mut continuation = retry.as_ref().map(|request|
+            RetryContinuation::new(request, previous, &retry_prefix, false, &mut messages, &cfg)
+        ).unwrap_or_default();
 
         let (ask_tx, mut ask_rx) = mpsc::channel::<AskUserRequest>(8);
         let tx_for_asks = tx.clone();
@@ -369,6 +340,7 @@ impl AcademyRuntime {
             .tools
             .schemas_for_role(TeachingMode::Concierge, tool_role);
         let mut accumulated_text = String::new();
+        let mut accumulated_reasoning = String::new();
         let mut tool_msgs: Vec<SessionMessage> = Vec::new();
         let mut visual_inspect_counts: std::collections::HashMap<String, u8> =
             std::collections::HashMap::new();
@@ -384,7 +356,7 @@ impl AcademyRuntime {
             let req = GenerateRequest {
                 provider: cfg.provider.clone(),
                 model: cfg.model.clone(),
-                messages: messages.clone(),
+                messages: continuation.request_messages(&messages),
                 tools: concierge_tools.clone(),
                 max_tokens: 8192,
                 reasoning_effort: cfg.reasoning_effort,
@@ -402,7 +374,7 @@ impl AcademyRuntime {
                     let retry_req = GenerateRequest {
                         provider: cfg.provider.clone(),
                         model: cfg.model.clone(),
-                        messages: messages.clone(),
+                        messages: continuation.request_messages(&messages),
                         tools: concierge_tools.clone(),
                         max_tokens: 8192,
                         reasoning_effort: cfg.reasoning_effort,
@@ -444,8 +416,10 @@ impl AcademyRuntime {
                 match item {
                     Ok(chunk) => {
                         blk.push(&chunk);
+                        let pause = continuation.record_and_pause(&chunk);
                         match &chunk {
                             StreamChunk::ReasoningDelta { delta, .. } => {
+                                accumulated_reasoning.push_str(delta);
                                 if !announced_thinking {
                                     announced_thinking = true;
                                     let _ = tx.send(RuntimeEvent::ThinkingStarted).await;
@@ -474,6 +448,7 @@ impl AcademyRuntime {
                             }
                             _ => {}
                         }
+                        if pause { break; }
                     }
                     Err(e) => {
                         if e.code != LlmFailureCode::Aborted && !cancel.is_cancelled() {
@@ -489,6 +464,13 @@ impl AcademyRuntime {
                 }
             }
 
+            drop(stream);
+            if !stream_failed && !cancel.is_cancelled() && continuation.missing_output() {
+                stream_failed = true;
+                let _ = tx.send(RuntimeEvent::Error {
+                    message: "重试未返回正文或工具调用，请重试。".into(),
+                }).await;
+            }
             if stream_failed {
                 if cancel.is_cancelled() {
                     self.clear_turn_cancel(&turn_key, run_id).await;
@@ -519,6 +501,10 @@ impl AcademyRuntime {
                 })
                 .collect();
             messages.push(assistant_msg);
+            if continuation.paused_for_prose() {
+                continuation.inject(&mut messages, &tx, &cancel).await;
+                continue;
+            }
             if tool_calls.is_empty() {
                 break;
             }
@@ -574,6 +560,8 @@ impl AcademyRuntime {
                     next_suggestions: None,
                     thinking_duration_sec: None,
                     timeline: Vec::new(),
+                    turn_recovery: None,
+                    attachments: Vec::new(),
                     created_at: Utc::now(),
                 });
                 messages.push(Message::tool_result(
@@ -581,8 +569,10 @@ impl AcademyRuntime {
                     &outcome.content,
                     outcome.is_error,
                 ));
+                continuation.finish_tool(&outcome);
                 let _ = tx.send(RuntimeEvent::ToolFinished { outcome }).await;
             }
+            continuation.inject(&mut messages, &tx, &cancel).await;
             let tdoc_snap = turn_doc.read().await.clone();
             if let Err(message) = self.persist_concierge_doc_update_from_base(
                 &tdoc_snap,
@@ -643,12 +633,12 @@ impl AcademyRuntime {
 
         // Durably persist final concierge reply + overview updates even if user switched notebooks!
         let mut final_msgs = Vec::new();
-        if !accumulated_text.trim().is_empty() || !tool_msgs.is_empty() {
+        if !accumulated_text.trim().is_empty() || !accumulated_reasoning.is_empty() || !tool_msgs.is_empty() {
             final_msgs.push(SessionMessage {
                 id: asst_msg_id,
                 role: "assistant".into(),
                 text: format!("{retry_prefix}{accumulated_text}"),
-                reasoning: None,
+                reasoning: (!accumulated_reasoning.is_empty()).then_some(accumulated_reasoning),
                 tool_name: None,
                 is_error: None,
                 branch_label: None,
@@ -657,8 +647,11 @@ impl AcademyRuntime {
                 next_suggestions: None,
                 thinking_duration_sec: None,
                 timeline: Vec::new(),
+                turn_recovery: None,
+                attachments: Vec::new(),
                 created_at: Utc::now(),
             });
+            continuation.finalize(&mut final_msgs[0]);
             final_msgs.extend(tool_msgs);
         }
         let final_tdoc = turn_doc.read().await.clone();

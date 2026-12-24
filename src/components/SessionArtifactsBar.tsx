@@ -1,3 +1,4 @@
+import { MathText } from '@/components/DeferredInlineMath';
 import React from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import {
@@ -165,7 +166,7 @@ export const SessionArtifactsBar: React.FC<SessionArtifactsBarProps> = ({
                   {ARTIFACT_ICON[file.kind]}
                 </span>
                 <span className="flex-1 min-w-0 truncate text-jj-11 font-medium" title={file.fileName}>
-                  {file.fileName}
+                  <MathText text={file.fileName} />
                 </span>
                 <span className="text-jj-9-5 text-[var(--md-sys-color-on-surface-variant)] shrink-0">
                   {file.label}

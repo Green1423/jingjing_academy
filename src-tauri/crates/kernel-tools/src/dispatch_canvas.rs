@@ -313,14 +313,23 @@ pub(super) async fn insert_math_image(
         return Err(ToolError::ExecutionFailed("数学画板快照格式无效，无法插入。".into()));
     };
     let is_3d = source_map.get("mode").and_then(Value::as_str) == Some("3d");
-    let objects = source_map.get("objects").and_then(Value::as_array).cloned().unwrap_or_default();
+    let plane = if source_map.get("mode").and_then(Value::as_str) == Some("complex") {
+        source_map.get("complexPlane").and_then(Value::as_object)
+    } else { Some(source_map) };
+    // Unresolved algebra entries are saved for editing, not drawable scene objects.
+    let count_objects = |objects: &Vec<Value>| objects.iter()
+        .filter(|obj| obj.get("kind").and_then(Value::as_str) != Some("unresolved")
+            && obj.get("helper").and_then(Value::as_bool) != Some(true))
+        .count();
+    let planar_objects = plane.and_then(|map| map.get("objects")).and_then(Value::as_array)
+        .map(count_objects).unwrap_or(0);
     let scene_objects = source_map
         .get("scene3d")
         .and_then(|scene| scene.get("objects"))
         .and_then(Value::as_array)
-        .map(|objects| objects.len())
+        .map(count_objects)
         .unwrap_or(0);
-    if (is_3d && scene_objects == 0) || (!is_3d && objects.is_empty()) {
+    if (is_3d && scene_objects == 0) || (!is_3d && planar_objects == 0) {
         return Err(ToolError::InvalidArgs(
             if is_3d {
                 "该3D数学画板还没有绘制对象，没有可插入的图像。请用 mathboard3d_upsert 在后台完成作图后再插入。"

@@ -144,7 +144,7 @@ export function SessionsCard({
 
                 {lastMsg && (
                   <p className="text-jj-11-5 text-[var(--md-sys-color-on-surface-variant)] line-clamp-2 leading-relaxed">
-                    {lastMsg.replace(/[$#*`]/g, '')}
+                    <InlineMath text={lastMsg} />
                   </p>
                 )}
 

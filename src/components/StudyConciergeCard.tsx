@@ -168,7 +168,7 @@ export const StudyConciergeCard: React.FC<StudyConciergeCardProps> = ({ onSelect
                 </span>
               </div>
               <p className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)] line-clamp-1">
-                {lastText ? <InlineMath text={lastText} /> : cs.subtitle}
+                <InlineMath text={lastText || cs.subtitle || ''} />
               </p>
               <div className="flex items-center justify-between text-jj-10 text-[var(--md-sys-color-on-surface-variant)]/80">
                 <span>{visibleCount > 0 ? `${visibleCount} 条记录` : '待命中'}</span>

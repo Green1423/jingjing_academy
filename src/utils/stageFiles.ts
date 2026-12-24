@@ -229,6 +229,10 @@ export function loadStageFileIntoDoc(
   return next;
 }
 
+export function blankSlideDeck(id: string, title: string): SessionStageData['slideDeck'] {
+  return { id: 'sl-' + id, title, frames: [{ id: 'frame-' + id, title, blocks: [] }] };
+}
+
 export function buildBlankStageFileSnapshot(
   sessionId: string,
   title: string,
@@ -280,6 +284,8 @@ export function buildBlankStageFileSnapshot(
     };
   } else if (kind === 'math') {
     snapshot.mathBoard = createEmptyMathBoard(title);
+  } else if (kind === 'slide') {
+    snapshot.slideDeck = blankSlideDeck(id, title);
   } else {
     return null;
   }

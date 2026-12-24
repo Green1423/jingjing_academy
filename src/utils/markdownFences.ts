@@ -54,6 +54,8 @@ export interface FenceBlock {
   closed: boolean;
   /** Zero-based source line of the opening fence (for incremental note previews). */
   startLine: number;
+  /** Index of the closing line for source-preserving edits. */
+  endLine?: number;
   /** Original blockquote prefix (for example `> `), when the fence was quoted. */
   quote: string;
   /** True only when the fence ran all the way to EOF without closing or exiting a quote. */
@@ -171,6 +173,7 @@ export function transformFencedBlocks(
         body: fence.body.join('\n'),
         closed: true,
         startLine: fence.startLine,
+        endLine: lineIndex,
         quote: fence.quote,
       });
       const finalRendered = typeof rendered === 'string' ? rendered : rendered.html;

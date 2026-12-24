@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { estimateNarrationMs } from '@/utils/audio';
@@ -33,11 +33,11 @@ import { mainlineHasThreeTierBranches } from '@/utils/mainlineBranchPolicy';
 /**
  * Headless controller that powers:
  * 1. Default Narration TTS auto-playback whenever `speechConfig.autoReadStepBubble` is enabled.
- * 2. Automatic Step Progression across teaching stages (Canvas / Mindmap / Slide):
+ * 2. Automatic Step Progression across teaching stages (Canvas / Mindmap / Math / Slide):
  *    - When TTS auto-read is ON: advances cleanly ~1.2s after TTS playback finishes (with text-duration fallback if TTS fails).
  *    - When TTS auto-read is OFF: estimates comfortable reading time from text length, ticks a live countdown, and advances automatically.
  *    - Pauses whenever Socratic handover, AskUser, Command Approval, or lesson completion occurs.
- *    - Slide mode only auto-advances after the deck + every page's speaker notes are ready AND a lecture Step exists.
+ *    - Slide advances locally through a fully prepared deck with one Step per page.
  * 3. 「一键完成全图」: while `autoCompleteSteps` is on (Canvas / Mindmap / Math only), keeps triggering the
  *    exact same single-step turn as the manual 「下一步」 button without waiting for TTS / reading time.
  *    It stops on completion, on stage/session change, on handover/pending interaction, or when a turn
@@ -66,7 +66,8 @@ export const StepAutoController: React.FC = () => {
     activeSessionIsBranch,
     activeStage,
     isCompletedNow,
-    slideAutoAdvanceAllowed,
+    lectureDeck,
+    lectureSteps,
     docId,
     docRevision,
     docStepsLength,
@@ -94,8 +95,8 @@ export const StepAutoController: React.FC = () => {
         activeSessionIsBranch: isStepBranchSession(activeSession),
         activeStage,
         isCompletedNow: isStepCompletedNow(s.doc, s.activeStepIndex, s.lessonCompleted),
-        slideAutoAdvanceAllowed: activeStage !== 'slide'
-          || (slideReadiness(s.doc).ready && s.doc.steps.length > 0),
+        lectureDeck: s.stepMode && activeStage === 'slide' ? s.doc.slideDeck : null,
+        lectureSteps: s.stepMode && activeStage === 'slide' ? s.doc.steps : null,
         docId: s.doc.id, docRevision: s.doc.revision, docStepsLength: s.doc.steps.length,
         prefetchEnabled: s.config.prefetchNextStep,
         prefetchConfigKey: teachingConfigKey(s.config),
@@ -103,6 +104,10 @@ export const StepAutoController: React.FC = () => {
       };
     }),
   );
+  // An assistant delta or countdown tick doesn't change page-to-Step bindings.
+  const slideAutoAdvanceAllowed = useMemo(() => activeStage !== 'slide' ||
+    Boolean(lectureDeck && lectureSteps && slideReadiness({slideDeck: lectureDeck, steps: lectureSteps}).ready),
+  [activeStage, lectureDeck, lectureSteps]);
   const lastHandledKeyRef = useRef<string>('');
   const wasAutoReadEnabledRef = useRef<boolean>(Boolean(speechConfig.autoReadStepBubble));
   const wasAutoAdvanceEnabledRef = useRef<boolean>(Boolean(autoAdvanceStep));
@@ -479,7 +484,9 @@ export const StepAutoController: React.FC = () => {
       const liveStage = getActiveStage(st.doc, st.activeSessionId);
       if (liveStage === 'slide') {
         const liveReadiness = slideReadiness(st.doc);
-        if (!liveReadiness.ready || st.doc.steps.length === 0) return;
+        if (!liveReadiness.ready || st.activeStepIndex >= st.doc.steps.length) return;
+      } else if (!isGraphStepStage(liveStage)) {
+        return;
       }
       setAutoAdvanceCountdownSec(null);
       if (st.activeStepIndex < st.doc.steps.length) {
@@ -561,6 +568,7 @@ export const StepAutoController: React.FC = () => {
               splitNarrationSegments(
                 normalizeCompanionRichText(beat.bubble),
                 NARRATION_TTS_SEGMENT_MAX_CHARS,
+                activeStage === 'slide',
               ),
             );
       const pageCosts = pageTexts.map((text) => Math.max(1, estimateNarrationMs(text)));

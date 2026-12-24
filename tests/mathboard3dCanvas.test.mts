@@ -8,8 +8,8 @@ test('beta.2 canvas math image list counts 3D scene objects instead of dropping 
   const listing = read('src/utils/sessionMathImages.ts');
   assert.match(listing, /import \{ normalizeMathBoard3DScene \} from '@\/utils\/mathboard3d\/scene'/);
   assert.match(listing, /file\.spec\.mode === '3d'/);
-  assert.match(listing, /normalizeMathBoard3DScene\(file\.spec\.scene3d \?\? \{\}\)\.objects\.length/);
-  assert.match(listing, /dimension: is3D \? \('3d' as const\) : \('2d' as const\)/);
+  assert.match(listing, /normalizeMathBoard3DScene\(file\.spec\.scene3d \?\? \{\}\)\.objects\.filter\(o => o\.kind !== 'unresolved'\)\.length/);
+  assert.match(listing, /dimension: file\.spec\.mode === 'complex' \? 'complex' as const : is3D \? \('3d' as const\) : \('2d' as const\)/);
   assert.match(listing, /\.filter\(\(file\) => file\.objectCount > 0\)/);
   const modal = read('src/components/canvas/InsertMathImageModal.tsx');
   assert.match(modal, /image\.dimension === '3d' \? '3D' : '2D'/);
@@ -44,10 +44,10 @@ test('beta.2 mode tools and background math tools are wired to runtime roles and
   assert.match(feedback, /is_some_and\(\|id\| !id\.trim\(\)\.is_empty\(\)\)/);
 });
 
-test('2.1.0-rc.8 version is synchronized across frontend and Tauri metadata', () => {
-  assert.equal(JSON.parse(read('package.json')).version, '2.1.0-rc.8');
-  assert.equal(JSON.parse(read('src-tauri/tauri.conf.json')).version, '2.1.0-rc.8');
-  assert.match(read('src-tauri/Cargo.toml'), /version = "2\.1\.0-rc\.8"/);
-  assert.match(read('src/constants/version.ts'), /2\.1\.0-rc\.8/);
-  assert.match(read('src-tauri/tauri.conf.json'), /"versionCode": 2109008/);
+test('2.2.0-beta.1 version is synchronized across frontend and Tauri metadata', () => {
+  assert.equal(JSON.parse(read('package.json')).version, '2.2.0-beta.1');
+  assert.equal(JSON.parse(read('src-tauri/tauri.conf.json')).version, '2.2.0-beta.1');
+  assert.match(read('src-tauri/Cargo.toml'), /version = "2\.2\.0-beta\.1"/);
+  assert.match(read('src/constants/version.ts'), /2\.2\.0-beta\.1/);
+  assert.match(read('src-tauri/tauri.conf.json'), /"versionCode": 2200100/);
 });

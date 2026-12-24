@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import {
   AlertTriangle,
   DraftingCompass,
@@ -15,13 +15,12 @@ import {
   MATHBOARD_COLOR_LABELS,
   MATHBOARD_KIND_LABELS,
   MATHBOARD_RESERVED_IDS,
+  formatDomain,
   type MathBoardIssue,
 } from '@/utils/mathboard/spec';
-import { validateFunctionExpression } from '@/utils/mathboard/expr';
+import { readBound, compileDomain, replaceFunctionDomain } from '@/utils/mathboard/functionDomain';
 import {
-  groupMathBoardObjects,
-  mathBoardObjectEquation,
-  mathBoardObjectMeta,
+  mathBoardAlgebraText,
   mathBoardObjectOriginalExpression,
 } from '@/utils/mathboard/algebra';
 import { MathBoardAlgebraInput } from './MathBoardAlgebraInput';
@@ -41,11 +40,12 @@ export interface InspectorProps {
   warnings: MathBoardWarning[];
   issues: MathBoardIssue[];
   onSelect: (id: string | null) => void;
+  onSelectEditableRow: (id: string) => void;
   onReplace: (next: MathBoardObject) => void;
   onDelete: (id: string) => void;
   onAddEquation: (raw: string) => { ok: true; message?: string } | { ok: false; error: string };
   /** Edit an existing object's original expression in place. */
-  onEditExpression?: (id: string, raw: string) => { ok: true; message?: string } | { ok: false; error: string };
+  onEditExpression: (id: string, raw: string) => { ok: true; message?: string } | { ok: false; error: string };
   /** Request from a row double-click or the context menu to open edit mode. */
   expressionEditRequest?: { id: string; nonce: number } | null;
   onEditExpressionDone?: () => void;
@@ -54,20 +54,15 @@ export interface InspectorProps {
   onClose?: () => void;
   /** Right-click an algebra row (objectId) or blank list space (null). */
   onOpenContextMenu?: (objectId: string | null, clientX: number, clientY: number) => void;
-  /** Sliders live in their own sibling tab; their selected-object editor stays available here. */
-  hideSliders?: boolean;
+  algebraObjects: MathBoardObject[];
+  showProperties: boolean;
 }
 
 export const Inspector: React.FC<InspectorProps> = ({
-  spec, selectedId, warnings, issues, onSelect, onReplace, onDelete, onAddEquation, onEditExpression,
-  expressionEditRequest, onEditExpressionDone, onBeginEditExpression, onOpenConstruct, onClose, onOpenContextMenu, hideSliders = false,
+  spec, selectedId, warnings, issues, onSelect, onSelectEditableRow, onReplace, onDelete, onAddEquation, onEditExpression,
+  expressionEditRequest, onEditExpressionDone, onBeginEditExpression, onOpenConstruct, onClose, onOpenContextMenu, algebraObjects, showProperties,
 }) => {
-  const obj = spec.objects.find((o) => o.id === selectedId) ?? null;
-  const visibleObjectCount = spec.objects.filter(
-    (o) => !(o.kind === 'point' && o.helper === true) && !(hideSliders && o.kind === 'slider'),
-  ).length;
-  const [fnError, setFnError] = useState<string | null>(null);
-  useEffect(() => { setFnError(null); }, [selectedId]);
+  const obj = showProperties ? spec.objects.find(o => o.id === selectedId) : undefined;
   const editTarget = expressionEditRequest
     ? spec.objects.find((o) => o.id === expressionEditRequest.id) ?? null
     : null;
@@ -95,11 +90,11 @@ export const Inspector: React.FC<InspectorProps> = ({
             <div className="grid grid-cols-2 gap-2">
               <label>
                 <FieldLabel>x（表达式）</FieldLabel>
-                <DraftField value={String(o.x ?? '')} mono testId="mb-field-x" onCommit={(v) => { if (v) onReplace({ ...o, x: v }); }} />
+                <DraftField value={String(o.x ?? '')} mono testId="mb-field-x" onCommit={(v) => { if (v) onReplace({ ...o, x: v, algebraInput: undefined }); }} />
               </label>
               <label>
                 <FieldLabel>y（表达式）</FieldLabel>
-                <DraftField value={String(o.y ?? '')} mono testId="mb-field-y" onCommit={(v) => { if (v) onReplace({ ...o, y: v }); }} />
+                <DraftField value={String(o.y ?? '')} mono testId="mb-field-y" onCommit={(v) => { if (v) onReplace({ ...o, y: v, algebraInput: undefined }); }} />
               </label>
             </div>
             <p className="text-jj-10 text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">
@@ -152,12 +147,14 @@ export const Inspector: React.FC<InspectorProps> = ({
         return (
           <div className="space-y-2">
             <p className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">
-              圆心 {o.center}{o.through ? ` · 过点 ${o.through}` : ''}
+              <button type="button" className="text-[var(--md-sys-color-primary)] underline" onClick={() => onSelect(o.center)}>
+                圆心 {spec.objects.find(p => p.id === o.center)?.label || o.center}
+              </button>{o.through ? ` · 过点 ${o.through}` : ''}
             </p>
             {o.through === undefined && (
               <label className="block">
                 <FieldLabel>半径（数值表达式）</FieldLabel>
-                <DraftField value={String(o.radius ?? '')} mono testId="mb-field-radius" onCommit={(v) => { if (v) onReplace({ ...o, radius: v }); }} />
+                <DraftField value={String(o.radius ?? '')} mono testId="mb-field-radius" onCommit={(v) => { if (v) onReplace({ ...o, radius: v, algebraInput: undefined }); }} />
               </label>
             )}
             <div className="flex flex-wrap items-center gap-2">
@@ -197,37 +194,40 @@ export const Inspector: React.FC<InspectorProps> = ({
         return (
           <div className="space-y-2">
             <label className="block">
-              <FieldLabel>函数表达式 y = f(x)</FieldLabel>
-              <DraftField value={o.expr} mono testId="mb-field-expr" placeholder="例如 a*x^2 + sin(x)" onCommit={(raw) => {
-                if (!raw) return;
-                const checked = validateFunctionExpression(raw);
-                if (checked.error) { setFnError(checked.error); return; }
-                setFnError(null);
-                onReplace({ ...o, expr: checked.expr });
+              <FieldLabel>{/^Curve\(/i.test(o.expr) ? '参数曲线' : o.expr.includes('=') ? '隐式方程' : '函数表达式 y = f(x)'}</FieldLabel>
+              <DraftField value={/\b(?:board|Curve)/i.test(o.expr) ? o.algebraInput ?? o.expr : o.expr} mono testId="mb-field-expr" placeholder="例如 a*x^2 + sin(x)" onCommit={(raw) => {
+                if (raw.trim()) onEditExpression(o.id, raw);
               }} />
             </label>
-            {fnError && <p className="text-jj-10 text-jj-pink">{fnError}</p>}
+            {!/^Curve\(/i.test(o.expr) && <>
             <div className="grid grid-cols-2 gap-2">
-              <label>
-                <FieldLabel>x 最小值（可选）</FieldLabel>
-                <DraftField value={o.xMin === undefined ? '' : String(o.xMin)} mono placeholder="默认铺满视口" onCommit={(v) => {
-                  const next = { ...o };
-                  if (v === '') delete next.xMin; else next.xMin = v;
-                  onReplace(next);
-                }} />
-              </label>
-              <label>
-                <FieldLabel>x 最大值（可选）</FieldLabel>
-                <DraftField value={o.xMax === undefined ? '' : String(o.xMax)} mono placeholder="默认铺满视口" onCommit={(v) => {
-                  const next = { ...o };
-                  if (v === '') delete next.xMax; else next.xMax = v;
-                  onReplace(next);
-                }} />
-              </label>
+              {(['xMin', 'xMax'] as const).map(key => (
+                <label key={key} className="min-w-0">
+                  <FieldLabel>{key === 'xMin' ? 'x 最小值' : 'x 最大值'}</FieldLabel>
+                  <DraftField value={String(o[key] ?? '')} mono testId={'mb-field-' + key}
+                    placeholder={key === 'xMin' ? '-∞' : '+∞'} onCommit={(v) => {
+                      const scope = Object.fromEntries(spec.objects.flatMap(s => s.kind === 'slider' ? [[s.name, s.value]] : []));
+                      const bound = readBound(v, key, scope);
+                      if (bound.error) return bound.error;
+                      const next = { ...o };
+                      if (bound.value === undefined) {
+                        if (o[key] === undefined) return;
+                        delete next[key];
+                        delete next[key === 'xMin' ? 'xMinOpen' : 'xMaxOpen'];
+                      } else next[key] = bound.value;
+                      if (!compileDomain(next)(scope)) return '最小值必须小于最大值';
+                      if (o.algebraInput) {
+                        next.algebraInput = replaceFunctionDomain(o.algebraInput, formatDomain(next));
+                      }
+                      onReplace(next);
+                    }} />
+                </label>
+              ))}
             </div>
             <p className="text-jj-10 text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">
-              支持 sin、cos、exp、sqrt、abs、log 等常见函数，可引用滑动条名称（如 a*x^2）。
+              端点留空向该侧无限延伸。代数区可输入 y=a*x^2, x∈[0,+∞)。
             </p>
+            </> }
             <div className="flex flex-wrap items-center gap-2">
               <label className="w-24">
                 <FieldLabel>线宽</FieldLabel>
@@ -247,7 +247,7 @@ export const Inspector: React.FC<InspectorProps> = ({
               <FieldLabel>变量名（表达式里用这个名字引用）</FieldLabel>
               <DraftField value={o.name} mono testId="mb-field-slider-name" onCommit={(v) => {
                 if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(v) || MATHBOARD_RESERVED_IDS.has(v) || v === o.name) return;
-                onReplace({ ...o, name: v });
+                onReplace({ ...o, name: v, algebraInput: o.algebraInput && v + ' = ' + o.value });
               }} />
             </label>
             <div className="grid grid-cols-4 gap-1.5">
@@ -326,14 +326,14 @@ export const Inspector: React.FC<InspectorProps> = ({
   };
 
   return (
-    <div className="flex flex-col flex-1 min-h-0 h-full" data-testid="mb-algebra-panel">
+    <div className="jj-algebra-panel flex flex-col flex-1 min-h-0 h-full overflow-y-auto overscroll-contain" data-testid="mb-algebra-panel">
       <div className="px-3 py-2.5 border-b border-[var(--md-sys-color-outline-variant)]/70 flex items-center gap-2 shrink-0">
         <span className="inline-flex items-center gap-1.5 text-jj-12 font-semibold min-w-0">
           <ListTree className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)]" />
           <span>代数区</span>
         </span>
         <span className="px-1.5 py-0.5 rounded-full text-jj-10 tabular-nums bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)]">
-          {visibleObjectCount}
+          {algebraObjects.length}
         </span>
         <span className="flex-1" />
         <button
@@ -384,7 +384,9 @@ export const Inspector: React.FC<InspectorProps> = ({
             />
           </div>
         ) : (
-          <MathBoardAlgebraInput onSubmit={onAddEquation} />
+          <MathBoardAlgebraInput onSubmit={onAddEquation} {...(spec.mode === 'complex' ? {
+            placeholder: 'z=3+4i、w=conj(z)、arg(z)', ariaLabel: '输入复数或复数运算', submitTitle: '添加复数或计算（Enter）',
+          } : {})} />
         )}
       </div>
 
@@ -406,7 +408,7 @@ export const Inspector: React.FC<InspectorProps> = ({
       )}
 
       <div
-        className="flex-1 min-h-[110px] overflow-y-auto py-1"
+        className="jj-algebra-list flex-1 min-h-[110px] overflow-y-auto py-1"
         data-testid="mb-object-list"
         onContextMenu={(event) => {
           if (!onOpenContextMenu) return;
@@ -415,81 +417,63 @@ export const Inspector: React.FC<InspectorProps> = ({
           onOpenContextMenu(null, event.clientX, event.clientY);
         }}
       >
-        {visibleObjectCount === 0 ? (
+        {algebraObjects.length === 0 ? (
           <div className="px-4 py-3 text-jj-11 text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">
-            {hideSliders && spec.objects.some((o) => o.kind === 'slider')
+            {spec.objects.some((o) => o.kind === 'slider')
               ? '代数区暂无对象；滑动条已移至「滑动条」栏。'
               : '代数区为空。在「工具」标签页选择工具开始作图。'}
           </div>
         ) : (
-          groupMathBoardObjects(spec)
-            .map((group) => ({
-              ...group,
-              objects: hideSliders ? group.objects.filter((o) => o.kind !== 'slider') : group.objects,
-            }))
-            .filter((group) => group.objects.length > 0)
-            .map((group) => (
-            <div key={group.id} data-mb-group={group.id} className="mb-1">
-              <div className="sticky top-0 z-10 flex items-center gap-1.5 px-4 py-1.5 bg-[var(--md-sys-color-surface-container-low)]/95 text-jj-10 font-semibold text-[var(--md-sys-color-on-surface-variant)]">
-                <span>{group.label}</span>
-                <span className="px-1.5 rounded-full text-jj-9-5 tabular-nums bg-[var(--md-sys-color-surface-container-high)]">{group.objects.length}</span>
-              </div>
-              {group.objects.map((o) => {
-                const active = o.id === selectedId;
-                const currentColor: MathBoardColor = o.color ?? 'primary';
-                const nextColor = MATHBOARD_COLORS[(MATHBOARD_COLORS.indexOf(currentColor) + 1) % MATHBOARD_COLORS.length];
-                const equation = mathBoardObjectEquation(o, spec);
-                const meta = mathBoardObjectMeta(o, spec);
-                return (
-                  <AlgebraObjectRow
-                    key={o.id}
-                    active={active}
-                    hidden={o.hidden === true}
-                    name={equation}
-                    colorLabel={MATHBOARD_COLOR_LABELS[currentColor]}
-                    colorTitle={`颜色：${MATHBOARD_COLOR_LABELS[currentColor]}（点击切换为${MATHBOARD_COLOR_LABELS[nextColor]}）`}
-                    eyePressedWhenHidden={false}
-                    onCycleColor={() => onReplace({ ...o, color: nextColor })}
-                    onSelect={() => onSelect(o.id)}
-                    onDoubleClick={onBeginEditExpression ? () => onBeginEditExpression(o.id) : undefined}
-                    onContextMenu={onOpenContextMenu ? (event) => {
-                      event.preventDefault();
-                      event.stopPropagation();
-                      onOpenContextMenu(o.id, event.clientX, event.clientY);
-                    } : undefined}
-                    onToggleHidden={() => onReplace({ ...o, hidden: !o.hidden })}
-                    swatch={<span className={`w-3 h-3 rounded-full ${COLOR_DOT_CLASS[currentColor]}`} />}
-                    title={(
-                      <span className={`text-jj-11-5 leading-snug break-words ${active ? 'font-semibold' : 'font-medium'} ${o.hidden ? 'opacity-45 line-through' : ''}`}>
-                        <InlineMath text={equation} />
-                      </span>
-                    )}
-                    subtitle={meta ? (
-                      <span className="text-jj-10 leading-snug">{meta}</span>
-                    ) : undefined}
-                    dataAttributes={{
-                      row: { 'data-mb-list-id': o.id },
-                      color: { 'data-mb-color-cycle': o.id },
-                      eye: { 'data-mb-eye': o.id },
-                    }}
-                  />
-                );
-              })}
-            </div>
-          ))
+          algebraObjects.map((o) => {
+            const active = o.id === selectedId;
+            const currentColor: MathBoardColor = o.color ?? 'primary';
+            const nextColor = MATHBOARD_COLORS[(MATHBOARD_COLORS.indexOf(currentColor) + 1) % MATHBOARD_COLORS.length];
+            return (
+              <AlgebraObjectRow
+                key={o.id}
+                active={active}
+                hidden={o.hidden === true}
+                name={mathBoardAlgebraText(o, spec)}
+                warning={o.kind === 'unresolved' ? o.error : warnings.find(w => w.objectId === o.id)?.message ?? issues.find(i => i.objectId === o.id)?.message}
+                colorLabel={MATHBOARD_COLOR_LABELS[currentColor]}
+                colorTitle={`颜色：${MATHBOARD_COLOR_LABELS[currentColor]}（点击切换为${MATHBOARD_COLOR_LABELS[nextColor]}）`}
+                eyePressedWhenHidden={false}
+                onCycleColor={() => onReplace({ ...o, color: nextColor })}
+                onDelete={o.kind === 'unresolved' ? () => onDelete(o.id) : undefined}
+                onSelect={event => {
+                  if (event.detail && onBeginEditExpression && mathBoardObjectOriginalExpression(o, spec)) {
+                    onSelectEditableRow(o.id);
+                  } else onSelect(o.id);
+                }}
+                onDoubleClick={onBeginEditExpression ? () => onBeginEditExpression(o.id) : undefined}
+                onContextMenu={onOpenContextMenu ? (event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  onOpenContextMenu(o.id, event.clientX, event.clientY);
+                } : undefined}
+                onToggleHidden={() => onReplace({ ...o, hidden: !o.hidden })}
+                swatch={<span className={`w-3 h-3 rounded-full ${COLOR_DOT_CLASS[currentColor]}`} />}
+                dataAttributes={{
+                  row: { 'data-mb-list-id': o.id },
+                  color: { 'data-mb-color-cycle': o.id },
+                  eye: { 'data-mb-eye': o.id },
+                }}
+              />
+            );
+          })
         )}
       </div>
 
-      <div className="shrink-0 border-t border-[var(--md-sys-color-outline-variant)]/70 p-3 max-h-[56%] overflow-y-auto" data-testid="mb-inspector-editor">
-        {!obj ? (
-          <p className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)] leading-relaxed">
-            选中一个对象即可在这里编辑标签、颜色、坐标与表达式等属性。也可以在画板上直接点击对象选中。
-          </p>
-        ) : (
+      {obj?.kind === 'unresolved' && !expressionEditing && <p className="p-3 text-jj-12 text-[var(--md-sys-color-error)]">{obj.error} · 双击原式可修改</p>}
+      {obj && obj.kind !== 'unresolved' && !expressionEditing && (
+        <div className="jj-algebra-editor shrink-0 border-t border-[var(--md-sys-color-outline-variant)]/70 p-3 max-h-[56%] overflow-y-auto" data-testid="mb-inspector-editor">
           <div className="space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-jj-11-5 font-semibold">编辑 · {MATHBOARD_KIND_LABELS[obj.kind]}</span>
-              <span className="text-jj-9-5 text-[var(--md-sys-color-on-surface-variant)] font-mono truncate max-w-[150px]" title={obj.id}>{obj.id}</span>
+              <span className="ml-auto min-w-0 truncate font-mono text-jj-9-5 text-[var(--md-sys-color-on-surface-variant)]" title={obj.id}>{obj.id}</span>
+              <button type="button" aria-label="收起对象属性" onClick={() => onSelect(null)} className="jj-btn-sm jj-btn-icon rounded-full">
+                <X className="h-3.5 w-3.5" />
+              </button>
             </div>
 
             <label className="block">
@@ -583,8 +567,8 @@ export const Inspector: React.FC<InspectorProps> = ({
               </button>
             </div>
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 };

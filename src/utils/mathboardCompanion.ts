@@ -13,9 +13,8 @@ export function resolveMathBoardCompanionTarget(
   is3D: boolean,
   focusId?: string | null,
 ): string | null {
-  const candidates = is3D
-    ? (spec.scene3d?.objects ?? []).filter((object) => object.kind !== 'slider3d')
-    : (spec.objects ?? []);
+  const candidates = ((is3D ? spec.scene3d?.objects : spec.objects) ?? [])
+    .filter(object => object.kind !== 'unresolved' && object.kind !== 'slider3d');
   if (focusId && candidates.some((object) => object.id === focusId)) return focusId;
   return candidates[candidates.length - 1]?.id ?? null;
 }

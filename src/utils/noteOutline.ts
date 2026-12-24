@@ -2,12 +2,15 @@ export interface MarkdownOutlineItem {
   id: string;
   level: number;
   text: string;
+  displayText?: string;
 }
 
 type OutlineToken = {
   type: string;
   tag?: string;
   content?: string;
+  markup?: string;
+  meta?: Record<string, unknown> | null;
   children?: OutlineToken[] | null;
 };
 
@@ -19,21 +22,27 @@ export function outlineFromMarkdownTokens(tokens: readonly OutlineToken[]): Mark
     if (heading.type !== 'heading_open') continue;
     const inline = tokens[index + 1];
     let text = '';
+    let displayText = '';
     if (inline?.type === 'inline') {
-      if (Array.isArray(inline.children) && inline.children.length > 0) {
-        text = inline.children
-          .map((child) => {
-            if (child.type === 'softbreak' || child.type === 'hardbreak') return ' ';
-            return typeof child.content === 'string' ? child.content : '';
-          })
-          .join('');
-      } else {
-        text = inline.content ?? '';
+      // Keep the plain heading for navigation, copying and context actions.
+      // Only the renderer needs delimiters to distinguish formulas from code.
+      for (const child of inline.children ?? []) {
+        const content = child.type === 'softbreak' || child.type === 'hardbreak' ? ' ' : child.content ?? '';
+        text += content;
+        if (child.type === 'jj_math_inline') {
+          displayText += (child.markup ?? '') + content + (child.meta?.closer ?? '');
+        } else if (child.type === 'code_inline' && child.markup) {
+          displayText += child.markup + content + child.markup;
+        } else {
+          displayText += content;
+        }
       }
+      if (!inline.children?.length) text = displayText = inline.content ?? '';
     }
     items.push({
       id: `md-note-h-${items.length}`,
       level: Number(heading.tag?.slice(1) ?? 1),
+      ...(displayText !== text && { displayText }),
       text: text.replace(/\s+/g, ' ').trim(),
     });
   }

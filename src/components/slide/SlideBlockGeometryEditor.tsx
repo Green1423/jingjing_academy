@@ -10,6 +10,8 @@ import type { SlideBlock } from '@/types/models';
 import type { UpdateActiveFrameBlocks } from './slideEditorTypes';
 
 interface SlideBlockGeometryEditorProps {
+  isDiagram: boolean;
+  onArrange: (order: import('@/utils/slideHome').Arrange) => void;
   selectedBlock: SlideBlock;
   updateActiveFrameBlocks: UpdateActiveFrameBlocks;
 }
@@ -19,12 +21,12 @@ interface SlideBlockGeometryEditorProps {
  * safe-margin alignment shortcuts and exact 1920×1080 coordinates.
  */
 export const SlideBlockGeometryEditor: React.FC<SlideBlockGeometryEditorProps> = ({
-  selectedBlock,
+  selectedBlock, onArrange, isDiagram,
   updateActiveFrameBlocks,
 }) => {
   return (
     <div className="pt-2 border-t border-[var(--md-sys-color-outline-variant)]/60 space-y-2">
-      {selectedBlock.content.kind === 'text' && (
+      {!isDiagram && (selectedBlock.content.kind === 'text' || selectedBlock.content.kind === 'callout') && (
         <div className="space-y-1">
           <div className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">
             文字字号缩放
@@ -70,11 +72,7 @@ export const SlideBlockGeometryEditor: React.FC<SlideBlockGeometryEditorProps> =
         <div className="grid grid-cols-5 gap-1">
           <button
             type="button"
-            onClick={() =>
-              updateActiveFrameBlocks((bs) =>
-                bs.map((b) => (b.id === selectedBlock.id ? { ...b, x: 72 } : b)),
-              )
-            }
+            onClick={() => onArrange('left')}
             className="p-1.5 rounded-lg bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] flex justify-center"
             title="左对齐安全边距 (X=72)"
           >
@@ -82,15 +80,7 @@ export const SlideBlockGeometryEditor: React.FC<SlideBlockGeometryEditorProps> =
           </button>
           <button
             type="button"
-            onClick={() =>
-              updateActiveFrameBlocks((bs) =>
-                bs.map((b) =>
-                  b.id === selectedBlock.id
-                    ? { ...b, x: Math.round((1920 - b.width) / 2) }
-                    : b,
-                ),
-              )
-            }
+            onClick={() => onArrange('center')}
             className="p-1.5 rounded-lg bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] flex justify-center"
             title="水平居中"
           >
@@ -98,15 +88,7 @@ export const SlideBlockGeometryEditor: React.FC<SlideBlockGeometryEditorProps> =
           </button>
           <button
             type="button"
-            onClick={() =>
-              updateActiveFrameBlocks((bs) =>
-                bs.map((b) =>
-                  b.id === selectedBlock.id
-                    ? { ...b, x: Math.max(0, Math.round(1848 - b.width)) }
-                    : b,
-                ),
-              )
-            }
+            onClick={() => onArrange('right')}
             className="p-1.5 rounded-lg bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] flex justify-center"
             title="右对齐安全边距"
           >
@@ -114,11 +96,7 @@ export const SlideBlockGeometryEditor: React.FC<SlideBlockGeometryEditorProps> =
           </button>
           <button
             type="button"
-            onClick={() =>
-              updateActiveFrameBlocks((bs) =>
-                bs.map((b) => (b.id === selectedBlock.id ? { ...b, y: 48 } : b)),
-              )
-            }
+            onClick={() => onArrange('top')}
             className="p-1.5 rounded-lg bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] flex justify-center"
             title="顶对齐安全边距 (Y=48)"
           >
@@ -126,15 +104,7 @@ export const SlideBlockGeometryEditor: React.FC<SlideBlockGeometryEditorProps> =
           </button>
           <button
             type="button"
-            onClick={() =>
-              updateActiveFrameBlocks((bs) =>
-                bs.map((b) =>
-                  b.id === selectedBlock.id
-                    ? { ...b, y: Math.round((1080 - b.height) / 2) }
-                    : b,
-                ),
-              )
-            }
+            onClick={() => onArrange('middle')}
             className="p-1.5 rounded-lg bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-high)] flex justify-center"
             title="垂直居中"
           >
@@ -158,6 +128,7 @@ export const SlideBlockGeometryEditor: React.FC<SlideBlockGeometryEditorProps> =
           <label key={field} className="space-y-1">
             <span className="text-[var(--md-sys-color-on-surface-variant)]">{label}</span>
             <input
+              data-slide-position={field}
               type="number"
               step={10}
               value={Math.round(selectedBlock[field])}

@@ -1,51 +1,26 @@
 /**
- * GeoGebra-like "代数区" presentation helpers: group board objects by category
- * and render human-readable defining equations / formulas from the spec.
+ * Original definitions for the algebra list and computed details for the context menu.
  *
  * Pure display logic (uses mathjs through expr.ts, so it lives in the lazy
  * math-board chunk). Never mutates the spec.
  */
-import type { MathBoardObject, MathBoardObjectKind, MathBoardSpec } from '@/types/mathboard';
+import type { MathBoardObject, MathBoardSpec } from '@/types/mathboard';
+import { formatDomain } from './spec';
 import { compileNumericExpression, formatMathNumber } from './expr';
 
-export type MathBoardAlgebraGroupId =
-  | 'points'
-  | 'lines'
-  | 'circles'
-  | 'polygons'
-  | 'functions'
-  | 'angles'
-  | 'measures'
-  | 'sliders';
-
-export interface MathBoardAlgebraGroup {
-  id: MathBoardAlgebraGroupId;
-  label: string;
-  kinds: MathBoardObjectKind[];
-  objects: MathBoardObject[];
+/** One row per input, in document order. Drawn and legacy objects remain selectable. */
+export function mathBoardAlgebraObjects(objects: MathBoardObject[]): MathBoardObject[] {
+  const centers = new Set<string>();
+  for (const o of objects) if (o.kind === 'circle') centers.add(o.center);
+  return objects.filter(o => {
+    if (o.kind === 'slider') return Boolean(o.algebraInput);
+    if (o.kind === 'point') return !o.helper && !(o.algebraCenter && !o.algebraInput && centers.has(o.id));
+    return true;
+  });
 }
 
-const GROUP_DEFS: Omit<MathBoardAlgebraGroup, 'objects'>[] = [
-  { id: 'points', label: '点', kinds: ['point'] },
-  { id: 'lines', label: '线', kinds: ['segment', 'line', 'ray', 'vector'] },
-  { id: 'circles', label: '圆', kinds: ['circle'] },
-  { id: 'polygons', label: '多边形', kinds: ['polygon'] },
-  { id: 'functions', label: '函数', kinds: ['function'] },
-  { id: 'angles', label: '角', kinds: ['angle'] },
-  { id: 'measures', label: '度量', kinds: ['measure'] },
-  { id: 'sliders', label: '滑动条', kinds: ['slider'] },
-];
-
-/** Objects grouped in GeoGebra-like category order; empty groups are omitted. */
-export function groupMathBoardObjects(spec: MathBoardSpec): MathBoardAlgebraGroup[] {
-  const out: MathBoardAlgebraGroup[] = [];
-  for (const def of GROUP_DEFS) {
-      const objects = spec.objects.filter(
-        (o) => !(o.kind === 'point' && o.helper === true) && def.kinds.includes(o.kind),
-      );
-    if (objects.length > 0) out.push({ ...def, objects });
-  }
-  return out;
+export function mathBoardAlgebraText(obj: MathBoardObject, spec: MathBoardSpec): string {
+  return obj.algebraInput ?? mathBoardObjectOriginalExpression(obj, spec) ?? mathBoardObjectEquation(obj, spec);
 }
 
 function scopeOf(spec: MathBoardSpec): Record<string, number> {
@@ -240,6 +215,7 @@ export function mathBoardObjectEquation(obj: MathBoardObject, spec: MathBoardSpe
     case 'polygon':
       return polygonEquation(obj, spec);
     case 'function': {
+      if (obj.expr.includes('=') || /^Curve\(/i.test(obj.expr)) return obj.expr;
       const base = obj.label?.trim() || 'f';
       const fn = base.endsWith('(x)') ? base : `${base}(x)`;
       return `${fn} = ${obj.expr}`;
@@ -276,19 +252,32 @@ export function mathBoardObjectOriginalExpression(
   spec: MathBoardSpec,
 ): string | null {
   switch (obj.kind) {
+    case 'unresolved':
+    case 'line':
+    case 'vector':
+      return obj.algebraInput ?? null;
     case 'point': {
       if (obj.construct || obj.helper) return null;
+      if (obj.algebraInput) return obj.algebraInput;
       const name = obj.label?.trim() || 'P';
+      if (spec.mode === 'complex') return name + ' = (' + (obj.x ?? 0) + ')+(' + (obj.y ?? 0) + ')i';
       return `${name} = (${String(obj.x ?? '0')}, ${String(obj.y ?? '0')})`;
     }
     case 'function': {
+      if (obj.algebraInput) return obj.algebraInput;
+      if (obj.expr.includes('=') || /^Curve\(/i.test(obj.expr)) return obj.expr;
       const raw = obj.label?.trim() || 'f';
       const name = raw.replace(/\(x\)\s*$/i, '');
-      return `${name}(x) = ${obj.expr}`;
+      return `${name}(x) = ${obj.expr}${obj.xMin !== undefined || obj.xMax !== undefined ? ', x∈' + formatDomain(obj) : ''}`;
     }
     case 'slider':
-      return `${obj.name} = ${obj.value}`;
+      return obj.algebraInput ?? `${obj.name} = ${obj.value}`;
     case 'circle': {
+      if (obj.algebraInput) return obj.algebraInput;
+      const center = spec.objects.find(o => o.id === obj.center);
+      if (center?.kind === 'point' && !center.construct && !obj.through && obj.radius !== undefined) {
+        return `(x-(${center.x}))² + (y-(${center.y}))² = (${obj.radius})²`;
+      }
       const equation = circleEquation(obj, spec, scopeOf(spec));
       return equation?.eq ?? null;
     }
@@ -297,7 +286,7 @@ export function mathBoardObjectOriginalExpression(
   }
 }
 
-/** Secondary definition / range line shown under the equation. */
+/** Computed details available from the context menu. */
 export function mathBoardObjectMeta(obj: MathBoardObject, spec: MathBoardSpec): string {
   const scope = scopeOf(spec);
   switch (obj.kind) {
@@ -318,9 +307,9 @@ export function mathBoardObjectMeta(obj: MathBoardObject, spec: MathBoardSpec): 
       return obj.through ? '' : `半径 = ${String(obj.radius ?? '?')}`;
     }
     case 'function': {
-      const hasMin = obj.xMin !== undefined, hasMax = obj.xMax !== undefined;
-      if (hasMin || hasMax) return `定义域：[${hasMin ? String(obj.xMin) : '视口左边界'}, ${hasMax ? String(obj.xMax) : '视口右边界'}]`;
-      return '';
+      if (/^Curve\(/i.test(obj.expr)) return '参数曲线';
+      if (obj.expr.includes('=')) return '隐式曲线';
+      return `定义域：${formatDomain(obj)}`;
     }
     case 'slider':
       return `范围 [${fmt(obj.min, 4)}, ${fmt(obj.max, 4)}]，步长 ${fmt(obj.step, 4)}`;

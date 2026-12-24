@@ -72,8 +72,8 @@ export function ProgressSection({
           </div>
         </div>
       ) : (
-        <div className="rounded-3xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] p-4 sm:p-5 md:p-7 space-y-4 sm:space-y-5">
-          <div className="grid grid-cols-1 md:grid-cols-[200px_minmax(0,1fr)] items-center gap-5 md:gap-8">
+        <div className="@container rounded-3xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] p-4 sm:p-5 md:p-7 space-y-4 sm:space-y-5">
+          <div className="grid grid-cols-1 @lg:grid-cols-[200px_minmax(0,1fr)] items-center gap-5 @lg:gap-8">
             {/* Donut Ring (fluid on phones and narrow panes) */}
             <div className="relative mx-auto w-[min(210px,60vw)] max-w-[210px] aspect-square flex items-center justify-center">
               <svg className="w-full h-full" viewBox={`0 0 ${size} ${size}`}>
@@ -179,7 +179,7 @@ export function ProgressSection({
                     className="w-full text-left group space-y-1.5 hover:opacity-95 transition-opacity"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-jj-13-5 font-medium truncate group-hover:text-[var(--md-sys-color-primary)] transition-colors">
+                      <span className="text-jj-13-5 min-w-0 font-medium wrap-anywhere group-hover:text-[var(--md-sys-color-primary)] transition-colors">
                         <InlineMath text={topic.title} />
                       </span>
                       <ArrowRight className="w-4 h-4 text-[var(--md-sys-color-on-surface-variant)] group-hover:translate-x-0.5 transition-transform shrink-0" />

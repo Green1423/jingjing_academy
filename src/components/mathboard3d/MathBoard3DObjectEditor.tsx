@@ -1,5 +1,5 @@
 import { useMemo, type FC } from 'react';
-import { Eye, EyeOff, Trash2 } from 'lucide-react';
+import { Eye, EyeOff, Trash2, X } from 'lucide-react';
 import type { MathBoardColor } from '@/types/mathboard';
 import type { MathBoard3DObject, MathBoard3DPoint, MathBoard3DScene } from '@/types/mathboard3d';
 import {
@@ -13,9 +13,9 @@ import {
 import {
   evaluateMathBoard3DExpression,
   validateMathBoard3DValue,
-  validateSurfaceExpression,
 } from '@/utils/mathboard3d/expr';
 import { DraftField, FieldLabel, MiniToggle, PointSelect, colorVar } from './MathBoard3DControls';
+import { SliderContextMenu } from '@/components/mathboard/SliderContextMenu';
 import { CompactRangeSlider } from '@/components/mathboard/CompactRangeSlider';
 
 export interface ObjectEditorProps {
@@ -23,9 +23,11 @@ export interface ObjectEditorProps {
   scene: MathBoard3DScene;
   onReplace: (next: MathBoard3DObject) => void;
   onDelete: (id: string) => void;
+  onEditExpression: (raw: string) => void;
+  onClose: () => void;
 }
 
-export const ObjectEditor: FC<ObjectEditorProps> = ({ obj, scene, onReplace, onDelete }) => {
+export const ObjectEditor: FC<ObjectEditorProps> = ({ obj, scene, onReplace, onDelete, onEditExpression, onClose }) => {
   const points = useMemo(
     () => scene.objects.filter((o): o is MathBoard3DPoint => o.kind === 'point3d'),
     [scene.objects],
@@ -51,7 +53,7 @@ export const ObjectEditor: FC<ObjectEditorProps> = ({ obj, scene, onReplace, onD
       const n = evaluateMathBoard3DExpression(raw, sliderScope);
       if (n === null || n <= 0) return '需要大于 0 的数值';
     }
-    replace({ ...selected, [key]: raw } as MathBoard3DObject);
+    replace({ ...selected, [key]: raw, algebraInput: undefined } as MathBoard3DObject);
     return null;
   };
 
@@ -140,7 +142,7 @@ export const ObjectEditor: FC<ObjectEditorProps> = ({ obj, scene, onReplace, onD
           ) {
             return `已存在同名滑动条「${name}」`;
           }
-          replace({ ...selected, name });
+          replace({ ...selected, name, algebraInput: selected.algebraInput && name + ' = ' + selected.value });
           return null;
         };
         const commitNumber = (key: 'min' | 'max' | 'step' | 'value', raw: string): string | null => {
@@ -156,7 +158,7 @@ export const ObjectEditor: FC<ObjectEditorProps> = ({ obj, scene, onReplace, onD
         };
         const rangeValue = Math.max(selected.min, Math.min(selected.max, selected.value));
         return (
-          <div className="space-y-2">
+          <SliderContextMenu name={selected.name} onDelete={() => onDelete(selected.id)} className="space-y-2">
             <label className="block">
               <FieldLabel>参数名（在表达式中引用）</FieldLabel>
               <DraftField
@@ -195,7 +197,7 @@ export const ObjectEditor: FC<ObjectEditorProps> = ({ obj, scene, onReplace, onD
             <p className="text-jj-10 leading-relaxed text-[var(--md-sys-color-on-surface-variant)]">
               在点坐标、向量分量、曲面、半径等表达式中引用 {selected.name}；例如 x = {selected.name} * 2。改变数值后所有引用会实时更新。
             </p>
-          </div>
+          </SliderContextMenu>
         );
       }
       case 'polygon3d': {
@@ -275,12 +277,12 @@ export const ObjectEditor: FC<ObjectEditorProps> = ({ obj, scene, onReplace, onD
         );
       case 'surface3d': {
         const commitExpr = (raw: string): string | null => {
-          const checked = validateSurfaceExpression(raw, sliderScope);
-          if (checked.error) return checked.error;
-          replace({ ...selected, expr: checked.expr });
+          if (raw.trim()) onEditExpression(raw);
           return null;
         };
-        const commitRange = (key: 'xMin' | 'xMax' | 'yMin' | 'yMax', raw: string): string | null => {
+        const implicit = selected.expr.includes('=');
+        const axes = ['xMin', 'xMax', 'yMin', 'yMax', 'zMin', 'zMax'] as const;
+        const commitRange = (key: typeof axes[number], raw: string): string | null => {
           const error = validateMathBoard3DValue(raw, sliderScope);
           if (error) return error;
           replace({ ...selected, [key]: raw });
@@ -295,22 +297,22 @@ export const ObjectEditor: FC<ObjectEditorProps> = ({ obj, scene, onReplace, onD
         return (
           <div className="space-y-2">
             <label className="block">
-              <FieldLabel>函数表达式 z = f(x, y)</FieldLabel>
+              <FieldLabel>{implicit ? '空间方程' : '函数表达式 z = f(x, y)'}</FieldLabel>
               <DraftField
                 value={selected.expr}
                 mono
                 placeholder="例如 x^2 - y^2、sin(x)*cos(y)"
                 testId="mb3d-field-expr"
-                ariaLabel="曲面函数表达式"
+                ariaLabel="曲面函数或空间方程"
                 onCommit={commitExpr}
               />
             </label>
-            <div className="grid grid-cols-4 gap-1.5">
-              {(['xMin', 'xMax', 'yMin', 'yMax'] as const).map((key) => (
+            <div className="grid grid-cols-2 gap-1.5">
+              {axes.slice(0, implicit ? 6 : 4).map((key) => (
                 <label key={key} className="block min-w-0">
                   <FieldLabel>{key}</FieldLabel>
                   <DraftField
-                    value={String(selected[key])}
+                    value={String(selected[key] ?? (key === 'zMin' ? -4 : 4))}
                     mono
                     testId={`mb3d-field-${key}`}
                     ariaLabel={`曲面范围 ${key}`}
@@ -340,7 +342,7 @@ export const ObjectEditor: FC<ObjectEditorProps> = ({ obj, scene, onReplace, onD
               </div>
             </div>
             <p className="text-jj-10 leading-relaxed text-[var(--md-sys-color-on-surface-variant)]">
-              支持 sin、cos、exp、sqrt、abs、log 等常见函数；表达式里的 z = 前缀会自动忽略。曲面使用 x、y 两个变量。
+              可填 z=x²-y² 或 x²+y²+z²=9。空间方程只在指定范围内采样，小曲面可缩小范围或提高精度。
             </p>
           </div>
         );
@@ -356,7 +358,10 @@ export const ObjectEditor: FC<ObjectEditorProps> = ({ obj, scene, onReplace, onD
     <div className="space-y-2.5" data-testid="mb3d-editor-body">
       <div className="flex items-center justify-between gap-2">
         <span className="text-jj-11-5 font-semibold">编辑 · {MATHBOARD3D_KIND_LABELS[selected.kind]}</span>
-        <span className="max-w-[160px] truncate font-mono text-jj-9-5 text-[var(--md-sys-color-on-surface-variant)]" title={selected.id}>{selected.id}</span>
+        <span className="ml-auto min-w-0 truncate font-mono text-jj-9-5 text-[var(--md-sys-color-on-surface-variant)]" title={selected.id}>{selected.id}</span>
+        <button type="button" aria-label="收起对象属性" onClick={onClose} className="jj-btn-sm jj-btn-icon rounded-full">
+          <X className="h-3.5 w-3.5" />
+        </button>
       </div>
 
       <label className="block">

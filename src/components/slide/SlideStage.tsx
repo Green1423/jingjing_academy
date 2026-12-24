@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useLayoutEffect, useRef } from 'react';
 import type { RefObject } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import type { CompanionPose, PinTag, SlideBlock, SlideFrame } from '@/types/models';
@@ -9,12 +9,18 @@ import {
   type MarqueeRect,
   type ResolvedScreenshotAsk,
 } from '@/components/StageMarqueeOverlay';
+import { trackPointerDrag } from '@/utils/pointerDrag';
+import { toggleLayerSelection } from '@/utils/slideLayers';
+import { selectInRect } from '@/utils/slideText';
+import type { SlideHome } from './useSlideHome';
 import type { DragState, SlideThemeId, SlideThemeSpec } from './slidePresets';
 import { SlideCompanionSprite } from './SlideCompanionSprite';
+import { SlidePageTransition } from './SlidePageTransition';
 import { SlideStageBlock } from './SlideStageBlock';
 
 interface SlideStageProps {
   stageHostRef: RefObject<HTMLDivElement | null>;
+  transitionPreview: number;
   stageBoxRef: RefObject<HTMLDivElement | null>;
   activeFrame: SlideFrame | undefined;
   frames: SlideFrame[];
@@ -23,14 +29,20 @@ interface SlideStageProps {
   theme: SlideThemeSpec;
   slideTheme: SlideThemeId;
   scale: number;
-  showGridGuides: boolean;
+  sidePager: boolean;
+  lift?: number;
+  snapLines?: import('@/utils/slideAlignment').SnapLines;
+  aids: import('./SlideEditorToolbar').SlideAids;
   presenting: boolean;
   isExplainingActive: boolean;
   isThinking: boolean;
   focusPose: CompanionPose;
   focusedBlock: SlideBlock | null;
-  selectedBlockId: string | null;
-  previewStep: number | null;
+  selectedIds: Set<string>;
+  onSelectMany: SlideHome['selectMany'];
+  onSelectText: SlideHome['selectText'];
+  maskedBlocks: Set<string>;
+  badges: Map<string, number>;
   dragState: DragState | null;
   pinTags: PinTag[];
   expandedPinId: string | null;
@@ -53,7 +65,7 @@ interface SlideStageProps {
  */
 export const SlideStage: React.FC<SlideStageProps> = ({
   stageHostRef,
-  stageBoxRef,
+  stageBoxRef, transitionPreview,
   activeFrame,
   frames,
   safeFrameIdx,
@@ -61,14 +73,15 @@ export const SlideStage: React.FC<SlideStageProps> = ({
   theme,
   slideTheme,
   scale,
-  showGridGuides,
+  sidePager, lift,
+  aids, snapLines,
   presenting,
   isExplainingActive,
   isThinking,
   focusPose,
   focusedBlock,
-  selectedBlockId,
-  previewStep,
+  selectedIds, onSelectMany, onSelectText,
+  maskedBlocks, badges,
   dragState,
   pinTags,
   expandedPinId,
@@ -83,22 +96,72 @@ export const SlideStage: React.FC<SlideStageProps> = ({
   onOpenChat,
   onResolveCapture,
 }) => {
+  const marquee = useRef<HTMLDivElement>(null);
+  const gesture = useRef<{ id: number; release: () => void } | null>(null);
+  const cancel = () => {
+    gesture.current?.release();
+    gesture.current = null;
+    if (marquee.current) marquee.current.hidden = true;
+  };
+  useLayoutEffect(() => cancel, [activeFrame?.id, presenting, scale]);
+  const begin = (event: React.PointerEvent<HTMLDivElement>) => {
+    const target = event.target as HTMLElement;
+    if (!activeFrame || !event.isPrimary || event.button !== 0 || presenting ||
+      (target !== event.currentTarget && !stageBoxRef.current?.contains(target)) ||
+      target.closest('[data-ctx-slide-block-id],.no-print,button,a')) return;
+    const overlay = marquee.current;
+    if (!overlay || gesture.current) return;
+    event.preventDefault();
+    const { clientX: x, clientY: y, pointerId, currentTarget } = event;
+    const extend = event.shiftKey || event.ctrlKey || event.metaKey;
+    const host = currentTarget.getBoundingClientRect();
+    currentTarget.setPointerCapture(pointerId);
+    onBackgroundClick();
+    const isClick = (e: PointerEvent) => Math.max(Math.abs(e.clientX - x), Math.abs(e.clientY - y)) < 4;
+    // Only the marquee changes while dragging. Commit the selection once on release.
+    const release = trackPointerDrag(window, pointerId, e => {
+      overlay.hidden = isClick(e);
+      Object.assign(overlay.style, {
+        left: Math.min(x, e.clientX) - host.left + 'px', top: Math.min(y, e.clientY) - host.top + 'px',
+        width: Math.abs(e.clientX - x) + 'px', height: Math.abs(e.clientY - y) + 'px',
+      });
+    }, e => {
+      cancel();
+      const box = stageBoxRef.current?.firstElementChild?.getBoundingClientRect();
+      if (!e || !box) return;
+      const hits = isClick(e) ? [] : selectInRect(activeFrame.blocks.filter(b => !b.hidden && !b.locked),
+        (x - box.left) / scale, (y - box.top) / scale, (e.clientX - box.left) / scale, (e.clientY - box.top) / scale);
+      onSelectMany(extend ? [...new Set([...selectedIds, ...hits])] : hits);
+    });
+    gesture.current = { id: pointerId, release };
+  };
   return (
     <div
       ref={stageHostRef}
+      data-slide-page=""
       data-testid="slide-stage"
       data-slide-theme={slideTheme}
-      onClick={onBackgroundClick}
-      className="relative flex-1 min-w-0 flex items-center justify-center overflow-hidden paper-dark pattern-dot"
+      onPointerDown={begin}
+      onLostPointerCapture={e => { if (gesture.current?.id === e.pointerId) cancel(); }}
+      className="relative touch-none flex-1 min-w-0 flex items-center justify-center overflow-hidden paper-dark pattern-dot"
     >
+      {activeFrame && aids.rulers && (
+        <div className="absolute pointer-events-none no-print" aria-hidden="true" data-testid="slide-rulers"
+          style={{ width: Math.round(1920 * scale), height: Math.round(1080 * scale),
+            transform: 'translateY(' + (frames.length > 1 ? -(lift ?? 0) : 0) + 'px)' }}>
+          <Ruler scale={scale} />
+          <Ruler scale={scale} vertical />
+        </div>
+      )}
       {activeFrame && (
         <div
           ref={stageBoxRef}
           style={{
+            bottom: frames.length > 1 ? lift : undefined,
             width: Math.round(1920 * scale),
             height: Math.round(1080 * scale),
           }}
-          className="relative shrink-0 rounded-2xl shadow-2xl overflow-hidden border border-jj-ink/20 select-none"
+          className="relative isolate shrink-0 rounded-2xl shadow-2xl overflow-hidden border border-jj-ink/20 select-none"
         >
           <div
             style={{
@@ -119,8 +182,10 @@ export const SlideStage: React.FC<SlideStageProps> = ({
             )}
 
             {/* Optional Visual Alignment & Safe-Area Reference Guides (never auto-layouts!) */}
-            {showGridGuides && (
-              <div className="no-print pointer-events-none absolute inset-0 z-0">
+            {aids.grid && <div className="slide-view-grid no-print" data-testid="slide-grid" aria-hidden="true"
+              style={{ backgroundSize: scale < .23 ? '120px 120px' : '60px 60px' }} />}
+            {aids.guides && (
+              <div data-testid="slide-guides" className="no-print pointer-events-none absolute inset-0 z-0">
                 <div
                   style={{ left: 72, top: 48, right: 72, bottom: 60 }}
                   className="absolute border-2 border-dashed border-jj-cobalt/35 rounded-xl"
@@ -136,21 +201,31 @@ export const SlideStage: React.FC<SlideStageProps> = ({
               </div>
             )}
 
-            {activeFrame.blocks.map((blk) => (
+            {activeFrame.blocks.filter(b => !b.hidden).map((blk) => (
               <SlideStageBlock
                 key={blk.id}
                 blk={blk}
                 theme={theme}
-                selected={blk.id === selectedBlockId}
+                selected={selectedIds.has(blk.id)}
+                multi={selectedIds.size > 1}
+                pageNumber={safeFrameIdx + 1}
+                onSelectText={onSelectText}
+                onToggle={() => onSelectMany(toggleLayerSelection(activeFrame.blocks, selectedIds, blk))}
                 focused={focusedBlock?.id === blk.id}
-                masked={
-                  previewStep !== null && blk.revealOrder > 0 && blk.revealOrder > previewStep
-                }
+                masked={maskedBlocks.has(blk.id)}
+                badge={badges.get(blk.id)}
                 dragging={dragState?.blockId === blk.id}
                 onSelect={onSelectBlock}
                 onDragStateChange={onDragStateChange}
               />
             ))}
+
+            {snapLines && <div aria-hidden="true" className="absolute inset-0 z-40 pointer-events-none no-print">
+              {snapLines.x !== undefined && <div data-slide-align="x" className="absolute h-full bg-[var(--md-sys-color-error)]"
+                style={{ left: snapLines.x, width: 1.5 / scale, transform: 'translateX(-50%)' }} />}
+              {snapLines.y !== undefined && <div data-slide-align="y" className="absolute w-full bg-[var(--md-sys-color-error)]"
+                style={{ top: snapLines.y, height: 1.5 / scale, transform: 'translateY(-50%)' }} />}
+            </div>}
 
             {/* Clean Slide Footer */}
             <div
@@ -179,6 +254,9 @@ export const SlideStage: React.FC<SlideStageProps> = ({
             )}
           </div>
 
+          {transitionPreview > 0 && <SlidePageTransition key={transitionPreview} frames={frames}
+            index={safeFrameIdx} theme={theme} scale={scale} />}
+
           {/* PinTags anchored onto the Slide Stage */}
           {pinTags.map((pin) => (
             <div
@@ -202,15 +280,22 @@ export const SlideStage: React.FC<SlideStageProps> = ({
         </div>
       )}
 
-      {/* Quick Bottom Slide Switcher Pill */}
+      <div hidden ref={marquee} data-testid="slide-selection-box"
+        className="pointer-events-none absolute z-30 border border-[var(--md-sys-color-primary)] bg-[var(--md-sys-color-primary)]/15" />
+      <span role="status" className="sr-only">{selectedIds.size ? '已选 ' + selectedIds.size + ' 个对象' : ''}</span>
+
+      {/* Quick slide switcher */}
       {frames.length > 1 && (
         <div
           onClick={(e) => e.stopPropagation()}
-          className="no-print absolute bottom-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--md-sys-color-surface-container-high)]/90 border border-[var(--md-sys-color-outline-variant)] text-xs shadow-lg"
+          className={`no-print absolute z-20 flex items-center gap-1.5 rounded-full bg-[var(--md-sys-color-surface-container-high)]/90 border border-[var(--md-sys-color-outline-variant)] text-xs shadow-lg ${
+            sidePager ? 'right-2 top-1/2 -translate-y-1/2 flex-col px-1 py-2' : 'bottom-3 left-1/2 -translate-x-1/2 px-2.5 py-1'
+          }`}
         >
           <button
             type="button"
             disabled={safeFrameIdx === 0}
+            aria-label="上一张幻灯片"
             onClick={() => onQuickSwitchFrame(safeFrameIdx - 1)}
             className="p-1 rounded-full hover:bg-[var(--md-sys-color-surface-container-lowest)]/10 disabled:opacity-30"
           >
@@ -222,6 +307,7 @@ export const SlideStage: React.FC<SlideStageProps> = ({
           <button
             type="button"
             disabled={safeFrameIdx >= frames.length - 1}
+            aria-label="下一张幻灯片"
             onClick={() => onQuickSwitchFrame(safeFrameIdx + 1)}
             className="p-1 rounded-full hover:bg-[var(--md-sys-color-surface-container-lowest)]/10 disabled:opacity-30"
           >
@@ -239,3 +325,16 @@ export const SlideStage: React.FC<SlideStageProps> = ({
     </div>
   );
 };
+
+/** Logical page coordinates. Keep the ticks outside the draggable canvas. */
+function Ruler({ scale, vertical = false }: { scale: number; vertical?: boolean }) {
+  const extent = vertical ? 1080 : 1920;
+  const step = scale < .23 ? 120 : 60;
+  const interval = scale * step < 10 ? 6 : scale * step < 17 ? 4 : 2;
+  return <div style={{ width: extent * scale }} className={'slide-view-ruler ' + (vertical ? 'vertical' : 'horizontal')}>
+    {Array.from({ length: Math.ceil(extent / step) }, (_, i) => {
+      const label = i % interval === 0 && (extent - i * step) * scale > 22;
+      return <span key={i} style={{ left: i * step * scale }} data-major={label}>{label && i * step}</span>;
+    })}
+  </div>;
+}

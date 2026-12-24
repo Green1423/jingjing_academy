@@ -116,7 +116,40 @@ export type SlideBlockContent =
   | { kind: 'table'; headers: string[]; rows: string[][] }
   | { kind: 'callout'; title: string; body: string; tone: string };
 
+export type SlideTone = 'amber' | 'cobalt' | 'emerald' | 'rose';
+export type SlideShape = 'rect' | 'roundRect' | 'ellipse' | 'triangle' | 'diamond' | 'rightArrow'
+  | 'line' | 'arrow' | 'bentConnector3' | 'arc' | 'wave' | 'bracePair';
+export interface SlideTextRange { start: number; end: number }
+export type SlideTextFormat = Pick<SlideBlockStyle, 'font' | 'ink' | 'highlight' | 'bold' | 'italic' | 'underline' | 'strike' | 'shadow' | 'align' | 'indent'> & { size?: number };
+export type SlideTextRun = SlideTextRange & SlideTextFormat;
+
+export interface SlideBlockStyle {
+  /** Non-overlapping UTF-16 ranges in the original Markdown. */
+  runs?: SlideTextRun[];
+  pageNumber?: boolean;
+  rounded?: boolean;
+  border?: boolean;
+  fill?: boolean;
+  tone?: SlideTone;
+  shape?: SlideShape;
+  font?: 'sans' | 'serif' | 'mono' | 'kai';
+  ink?: SlideTone;
+  highlight?: SlideTone;
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  strike?: boolean;
+  shadow?: boolean;
+  align?: 'left' | 'center' | 'right' | 'justify' | 'distribute';
+  vertical?: boolean;
+  indent?: number;
+}
+
 export interface SlideBlock {
+  hidden?: boolean;
+  locked?: boolean;
+  groupId?: string;
+  style?: SlideBlockStyle;
   id: string;
   x: number;
   y: number;
@@ -129,14 +162,46 @@ export interface SlideBlock {
   content: SlideBlockContent;
 }
 
+export type SlideEffect =
+  | 'appear' | 'fade' | 'flyIn' | 'rise' | 'splitIn' | 'wipe' | 'shapeIn'
+  | 'wheelIn' | 'randomBarsIn' | 'flipIn' | 'zoom' | 'rotateIn' | 'bounceIn'
+  | 'disappear' | 'fadeOut' | 'flyOut' | 'sink' | 'splitOut' | 'wipeOut' | 'shapeOut'
+  | 'wheelOut' | 'randomBarsOut' | 'shrinkSpin' | 'shrink' | 'rotateOut' | 'bounceOut'
+  | 'pulse' | 'rock' | 'spin' | 'move' | 'arc';
+export type SlideTrigger = 'click' | 'load' | 'with' | 'after' | 'object' | 'sentence';
+export interface SlideAnimation {
+  blockId: string;
+  effect: SlideEffect;
+  trigger: SlideTrigger;
+  durationMs: number;
+  delayMs: number;
+  sourceId?: string;
+  sentence?: number;
+  dx?: number;
+  dy?: number;
+}
+
+export interface SlideTransition {
+  effect: 'none' | 'morph' | 'fade' | 'push' | 'wipe' | 'split' | 'reveal' | 'cut' |
+    'randomBars' | 'shape' | 'uncover' | 'cover' | 'flash' | 'zoom';
+  durationMs: number;
+}
+
 export interface SlideFrame {
+  /** Skipped during a regular show. The bound Step and page number stay intact. */
+  hidden?: boolean;
+  /** Missing on legacy pages. An explicit empty list disables all reveals. */
+  animations?: SlideAnimation[];
+  transition?: SlideTransition;
   id: string;
   title: string;
   blocks: SlideBlock[];
+  /** Legacy files only. The bound Step owns the narration. */
   notes?: string | null;
 }
 
 export interface SlideDeck {
+  theme?: 'paper' | 'academic' | 'dark';
   id: string;
   title: string;
   frames: SlideFrame[];
@@ -168,6 +233,8 @@ export interface FocusState {
 }
 
 export interface StepSnapshot {
+  /** Stable page binding independent of the focused object and current page number. */
+  slideFrameId?: string | null;
   stepIndex: number;
   summary: string;
   canvasRev: number;
@@ -266,6 +333,31 @@ export interface NotebookSource {
   addedAt: string;
 }
 
+interface TurnRetryState {
+  attemptId: string;
+  notebookId: string;
+  assistantId: string;
+  userMessageId: string;
+  preparedPrompt: string;
+  images: TurnImageInput[];
+  failureWarning?: string;
+}
+
+export interface SendPromptRetryState extends TurnRetryState {
+  sessionId: string | null;
+  isNextStep: boolean;
+  branchStep: number | null;
+  requireStepCommit: boolean;
+  initialStepCount: number;
+}
+
+export interface ConciergePromptRetryState extends TurnRetryState {
+  conciergeSessionId: string;
+  savedSourceRefs: string[];
+}
+
+export type TurnRecovery = SendPromptRetryState | ConciergePromptRetryState;
+
 export interface SessionMessage {
   id: string;
   role: 'user' | 'assistant' | 'tool';
@@ -279,6 +371,7 @@ export interface SessionMessage {
   nextSuggestions?: string[];
   thinkingDurationSec?: number;
   attachments?: MessageAttachmentPreview[];
+  turnRecovery?: TurnRecovery;
   /** Chronological reasoning/text/tool segments for this assistant turn. */
   timeline?: MessageTimelineEntry[];
   createdAt: string;
@@ -292,6 +385,8 @@ export interface SessionMessage {
  */
 export type MessageTimelineEntry =
   | { kind: 'reasoning'; text: string }
+  | { kind: 'failure'; text: string }
+  | { kind: 'system'; text: string }
   | { kind: 'text'; text: string }
   | {
       kind: 'tool';
@@ -809,6 +904,7 @@ export interface ChatDrawerItem {
   nextSuggestions?: string[];
   thinkingDurationSec?: number;
   attachments?: MessageAttachmentPreview[];
+  turnRecovery?: TurnRecovery;
   timeline?: MessageTimelineEntry[];
   createdAt: string;
 }
@@ -886,6 +982,7 @@ export type RuntimeEvent =
   | { type: 'thinking-started' }
   | { type: 'reasoning-delta'; delta: string }
   | { type: 'text-delta'; delta: string }
+  | { type: 'retry-reminder'; text: string }
   | { type: 'tool-started'; id: string; name: string }
   | { type: 'tool-finished'; outcome: { toolCallId: string; toolName: string; content: string; isError: boolean; lessonCompleted?: boolean } }
   | { type: 'ui-effect'; effect: StudyUiEffect }

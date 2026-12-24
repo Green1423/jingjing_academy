@@ -29,6 +29,24 @@ test('3D orbit hint and view controls share one non-overlapping flex overlay row
   assert.match(view3d, /className="pointer-events-auto flex shrink-0 items-center/);
 });
 
+test('short Step boards fit the actual remaining height, including the interactive 3D renderer', () => {
+  for (const [file, shell] of [
+    ['MathBoardView', 'mb-canvas-shell'],
+    ['mathboard3d/MathBoard3DView', 'mb3d-canvas-shell'],
+  ]) {
+    const source = read('src/components/' + file + '.tsx');
+    const classes = source.match(new RegExp('className="([^"]+)"\\s+data-testid="' + shell + '"'))?.[1] ?? '';
+    assert.match(classes, /\bmin-h-0\b/);
+    assert.doesNotMatch(classes, /min-h-\[\d+px\]/);
+    assert.match(classes, /touch-none overscroll-none/);
+  }
+  const canvas = read('src/components/mathboard3d/MathBoard3DCanvas.tsx');
+  assert.match(canvas, /interactive \? 'touch-none overscroll-none' : 'min-h-\[160px\]'/);
+  const css = read('src/styles/index.css');
+  assert.match(css, /\.jj-board-hint, \.jj-board-overlay \{ anchor-name: --jj-board-view;/);
+  assert.match(css, /\.jj-stage-footer-shell:has\(\.jj-narration-row\)[^{]*\{[^}]*grid-template-columns:/);
+});
+
 test('Android consumes window insets after native padding to avoid double top/bottom safe-area gaps', () => {
   const kt = read('src-tauri/gen/android/app/src/main/java/com/jingjing/academy/MainActivity.kt');
   assert.match(kt, /v\.setPadding\(bars\.left, bars\.top, bars\.right, bars\.bottom\)/);
@@ -70,7 +88,7 @@ test('board tabs rove without committing a dimension change or collapsing on foc
   assert.match(keyboard, /tabs\[next\]\.focus\(\)/);
   assert.doesNotMatch(keyboard, /\.click\(|onChange\(|onTab\(/);
   assert.match(keyboard, /tabIndex: \(focused \?\? selected\) === value \? 0 : -1/);
-  for (const [file, count] of [['MathBoardModeSwitch', 2], ['MathBoardWorkspaceShell', 3]] as const) {
+  for (const [file, count] of [['MathBoardModeSwitch', 3], ['MathBoardWorkspaceShell', 3]] as const) {
     const source = read('src/components/mathboard/' + file + '.tsx');
     assert.equal(source.split('{...tabProps(').length - 1, count);
     assert.equal(source.split('aria-controls=').length - 1, count);

@@ -1,23 +1,18 @@
-import { useEffect } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { handleDocumentHistoryShortcut, shouldIgnoreStageShortcut } from '@/utils/stageShortcuts';
 import type { SlideFrame } from '@/types/models';
-import { getRevealSteps } from './slidePresets';
-import type { StateSetter, UpdateActiveFrameBlocks } from './slideEditorTypes';
 
 interface SlideKeyboardShortcutOptions {
+  home: import('./useSlideHome').SlideHome;
+  onSearch: () => void;
   presenting: boolean;
-  presentRevealIdx: number;
-  activeRevealSteps: number[];
   safeFrameIdx: number;
   frames: SlideFrame[];
   selectedBlockId: string | null;
-  setPresenting: StateSetter<boolean>;
-  setPresentRevealIdx: StateSetter<number>;
   setFrameIdx: (idx: number) => void;
   setSelectedBlockId: (id: string | null) => void;
   undoDocument: () => void;
   redoDocument: () => void;
-  updateActiveFrameBlocks: UpdateActiveFrameBlocks;
   onStartPresent?: () => void;
   onToggleOverview?: () => void;
   onDuplicateFrame?: () => void;
@@ -26,70 +21,58 @@ interface SlideKeyboardShortcutOptions {
   shortcutsSuspended: boolean;
 }
 
-/**
- * Global keyboard shortcuts: presentation controls + editor navigation/deletion.
- *
- * The dependency list intentionally mirrors the pre-split effect (setters and
- * callbacks are omitted there), so re-registration timing stays unchanged.
- */
+/** Handle text shortcuts after the editor, before the window's global sidebar shortcut. */
 export function useSlideKeyboardShortcuts({
-  presenting,
-  presentRevealIdx,
-  activeRevealSteps,
+  presenting, home, onSearch,
   safeFrameIdx,
   frames,
   selectedBlockId,
-  setPresenting,
-  setPresentRevealIdx,
   setFrameIdx,
   setSelectedBlockId,
   undoDocument,
   redoDocument,
-  updateActiveFrameBlocks,
   onStartPresent,
   onToggleOverview,
   onDuplicateFrame,
   onAddFrame,
   shortcutsSuspended,
 }: SlideKeyboardShortcutOptions): void {
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
+  const handler = useRef<(e: KeyboardEvent) => void>(() => {});
+  useLayoutEffect(() => {
+    handler.current = (e: KeyboardEvent) => {
       if (shouldIgnoreStageShortcut(e)) return;
-      if (!presenting && shortcutsSuspended) return;
+      if (presenting || shortcutsSuspended) return;
 
-      if (presenting) {
-        if (e.key === 'Escape') {
-          e.preventDefault();
-          setPresenting(false);
-          return;
-        }
-        if (e.key === 'ArrowRight' || e.key === ' ' || e.key === 'Enter' || e.key === 'PageDown') {
-          e.preventDefault();
-          if (presentRevealIdx < activeRevealSteps.length) {
-            setPresentRevealIdx((i) => i + 1);
-          } else if (safeFrameIdx < frames.length - 1) {
-            setFrameIdx(safeFrameIdx + 1);
-            setPresentRevealIdx(0);
-          }
-          return;
-        }
-        if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
-          e.preventDefault();
-          if (presentRevealIdx > 0) {
-            setPresentRevealIdx((i) => i - 1);
-          } else if (safeFrameIdx > 0) {
-            const prevFrame = frames[safeFrameIdx - 1];
-            setFrameIdx(safeFrameIdx - 1);
-            setPresentRevealIdx(getRevealSteps(prevFrame).length);
-          }
-          return;
-        }
+      if (e.key === 'Escape' && home.selected && !document.querySelector('.slide-command-menu')) {
+        e.preventDefault();
+        if (home.hasRange) home.clearTextRange();
+        else home.onPick(null);
         return;
       }
-
       if (handleDocumentHistoryShortcut(e, undoDocument, redoDocument)) return;
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) {
         const lower = e.key.toLowerCase();
+        if (home.hasRange && ['b','i','u'].includes(lower)) {
+          e.preventDefault();
+          home.format(lower === 'b' ? 'bold' : lower === 'i' ? 'italic' : 'underline');
+          return;
+        }
+        if (home.hasRange && ['c','v','x'].includes(lower)) return;
+        if (lower === 'f' || lower === 'h') {
+          e.preventDefault();
+          onSearch();
+          return;
+        }
+        if ((lower === 'c' || lower === 'x') && home.selected && !window.getSelection()?.toString()) {
+          e.preventDefault();
+          home.copy(lower === 'x');
+          return;
+        }
+        if (lower === 'v' && home.canPaste) {
+          e.preventDefault();
+          home.paste();
+          return;
+        }
         if (lower === 'd' && onDuplicateFrame) {
           e.preventDefault();
           onDuplicateFrame();
@@ -126,8 +109,7 @@ export function useSlideKeyboardShortcuts({
 
       if ((e.key === 'Delete' || e.key === 'Backspace') && selectedBlockId) {
         e.preventDefault();
-        updateActiveFrameBlocks((bs) => bs.filter((b) => b.id !== selectedBlockId));
-        setSelectedBlockId(null);
+        if (!home.hasRange) home.remove();
       } else if (e.key === 'ArrowLeft' && safeFrameIdx > 0) {
         setFrameIdx(safeFrameIdx - 1);
         setSelectedBlockId(null);
@@ -136,15 +118,10 @@ export function useSlideKeyboardShortcuts({
         setSelectedBlockId(null);
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [
-    presenting,
-    presentRevealIdx,
-    activeRevealSteps.length,
-    safeFrameIdx,
-    frames,
-    selectedBlockId,
-    shortcutsSuspended,
-  ]);
+  });
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => handler.current(e);
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, []);
 }

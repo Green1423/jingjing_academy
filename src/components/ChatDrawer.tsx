@@ -109,7 +109,7 @@ function DrawerContent({ input, setInput, panelProps }: {
         <div
           ref={scrollRef}
           onScroll={handleScroll}
-          className="h-full overflow-y-auto px-3.5 py-3 space-y-3"
+          className="h-full overflow-y-auto scroll-pb-14 px-3.5 py-3 space-y-3"
         >
         {!displayedItems.length && <ChatEmptyState mode={emptyMode} step={activeStepIndex} />}
         {displayedItems.map((item) => {
@@ -225,7 +225,7 @@ function DrawerContent({ input, setInput, panelProps }: {
         </div>
 
         {showScrollDown && (
-          <div className="pointer-events-none absolute bottom-3 left-0 right-0 flex justify-center z-30">
+          <div className="pointer-events-none absolute bottom-3 inset-x-3 flex justify-center [@media(max-height:540px)]:justify-end z-30">
             <button
               type="button"
               onClick={resumeAutoFollow}

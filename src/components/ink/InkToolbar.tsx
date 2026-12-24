@@ -1,5 +1,5 @@
 import type { FC } from 'react';
-import { ChartColumnBig, Image as ImageIcon, MousePointer2, Ruler, Sigma, Type } from 'lucide-react';
+import { Table2, ChartColumnBig, Image as ImageIcon, MousePointer2, Ruler, Sigma, Type } from 'lucide-react';
 import type { PaperPattern, PaperTheme } from '@/types/models';
 import type { InkActiveTool, InkToolConfig } from './inkTypes';
 import { InkBallpointPopover } from './InkBallpointPopover';
@@ -7,8 +7,9 @@ import { InkHighlighterPopover } from './InkHighlighterPopover';
 import { InkShapePopover } from './InkShapePopover';
 import { InkEraserPopover } from './InkEraserPopover';
 import { InkPaperPopover } from './InkPaperPopover';
-import { FlowchartInsertPopover } from '@/components/diagram/FlowchartInsertPopover';
-import type { FlowchartNodeKind } from '@/utils/flowchartCatalog';
+import { ImageSourceMenu } from '../MaterialImagePicker';
+import { FlowchartInsertButton } from '@/components/diagram/FlowchartInsertButton';
+import type { InsertFlowchart } from '@/components/diagram/FlowchartInsertButton';
 
 interface InkToolbarProps {
   config: InkToolConfig;
@@ -21,9 +22,10 @@ interface InkToolbarProps {
   paperTheme?: PaperTheme;
   paperPattern?: PaperPattern;
   onPaperChange?: (theme: PaperTheme, pattern: PaperPattern) => void;
-  onInsertFlowchart?: (kind: FlowchartNodeKind) => void;
-  chartToolActive?: boolean;
-  onActivateChartTool?: () => void;
+  onInsertFlowchart?: InsertFlowchart;
+  onMaterialImage?: (file: File) => void;
+  onOpenTable?: () => void;
+  onOpenChart?: () => void;
 }
 
 /**
@@ -46,11 +48,12 @@ export const InkAnnotationToolbar: FC<InkToolbarProps> = ({
   paperPattern,
   onPaperChange,
   onInsertFlowchart,
-  chartToolActive = false,
-  onActivateChartTool,
+  onMaterialImage,
+  onOpenTable,
+  onOpenChart,
 }) => {
   const setTool = (activeTool: InkActiveTool) => onChange({ ...config, activeTool });
-  const pointerActive = config.activeTool === 'pointer' && !chartToolActive;
+  const pointerActive = config.activeTool === 'pointer';
 
   return (
     <div className="inline-flex items-center gap-1 p-1 rounded-full bg-[var(--md-sys-color-surface-container-low)]/95 border border-[var(--md-sys-color-outline-variant)] shadow-lg text-xs">
@@ -80,23 +83,13 @@ export const InkAnnotationToolbar: FC<InkToolbarProps> = ({
       <InkShapePopover config={config} onChange={onChange} />
 
       {/* 3.5 Insert flowchart / chart diagram cards */}
-      {onInsertFlowchart && <FlowchartInsertPopover onInsert={onInsertFlowchart} />}
-      {onActivateChartTool && (
-        <button
-          type="button"
-          onClick={onActivateChartTool}
-          title="图表工具（点击画布添加图表）"
-          aria-label="图表工具（点击画布添加图表）"
-          aria-pressed={chartToolActive}
-          className={`p-1.5 rounded-full transition-colors ${
-            chartToolActive
-              ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]'
-              : 'text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]'
-          }`}
-        >
-          <ChartColumnBig className="w-3.5 h-3.5" />
-        </button>
-      )}
+      {onInsertFlowchart && <FlowchartInsertButton onInsert={onInsertFlowchart} />}
+      {onOpenChart && <button type="button" onClick={onOpenChart} aria-haspopup="dialog"
+        title="插入图表" aria-label="插入图表" className="rounded-full p-1.5 hover:bg-[var(--md-sys-color-surface-container-high)]">
+        <ChartColumnBig className="size-3.5" /></button>}
+      {onOpenTable && <button type="button" onClick={onOpenTable} aria-haspopup="dialog"
+        title="插入表格" aria-label="插入表格" className="rounded-full p-1.5 hover:bg-[var(--md-sys-color-surface-container-high)]">
+        <Table2 className="size-3.5" /></button>}
 
       {/* 4. Eraser (笔画擦除 / 精细擦除 / 全部擦除) */}
       <InkEraserPopover
@@ -144,20 +137,19 @@ export const InkAnnotationToolbar: FC<InkToolbarProps> = ({
           <Type className="w-3.5 h-3.5" />
         </button>
       )}
-      {onAddImage && (
-        <button
-          type="button"
-          onClick={() => {
-            if (config.activeTool !== 'pointer') {
-              onChange({ ...config, activeTool: 'pointer' });
-            }
-            onAddImage();
-          }}
-          className="p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-tertiary)] hover:bg-[var(--md-sys-color-surface-container-high)] transition-colors"
-          title="添加图片到画布"
-        >
-          <ImageIcon className="w-3.5 h-3.5" />
-        </button>
+      {onAddImage && onMaterialImage && (
+        <ImageSourceMenu onLocal={() => {
+          if (!pointerActive) setTool('pointer');
+          onAddImage();
+        }} onPick={file => {
+          if (!pointerActive) setTool('pointer');
+          onMaterialImage(file);
+        }}>
+          <button type="button" title="添加图片到画布" aria-label="添加图片到画布"
+            className="p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]">
+            <ImageIcon className="size-3.5" />
+          </button>
+        </ImageSourceMenu>
       )}
       {onInsertMathImage && (
         <button

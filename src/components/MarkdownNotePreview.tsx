@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef } from 'react';
+import { typographyTags } from '@/utils/markdownTypography';
 import MarkdownIt from 'markdown-it';
-import { renderKatex } from '@/components/MathMarkdown';
+import { renderFormula, renderMathText } from '@/components/MathMarkdown';
 import { diagramKindForFence, diagramPlaceholderHtml } from '@/utils/diagram/kinds';
 import { findUnclosedFence, pendingFenceHtml } from '@/utils/markdownFences';
 import { parseNoteMathAt } from '@/utils/noteMath';
@@ -26,6 +27,18 @@ function getMarkdownRenderer(): MarkdownRenderer {
     breaks: true,
   });
 
+  const tags = new WeakMap<object, ReturnType<typeof typographyTags>>();
+  md.inline.ruler.before('link', 'jj_type', (state, silent) => {
+    if (state.src[state.pos] !== '[') return false;
+    if (!tags.has(state)) tags.set(state, typographyTags(state.src));
+    const token = tags.get(state)?.get(state.pos);
+    if (!token || state.pos + token.raw.length > state.posMax) return false;
+    if (!silent) state.push('jj_type', 'span', 0).content = token.html;
+    state.pos += token.raw.length;
+    return true;
+  });
+  md.renderer.rules.jj_type = (tokens, index) => tokens[index].content;
+
   const mathInline = (state: any, silent: boolean): boolean => {
     const src: string = state.src;
     const start: number = state.pos;
@@ -36,7 +49,7 @@ function getMarkdownRenderer(): MarkdownRenderer {
       const token = state.push('jj_math_inline', 'math', 0);
       token.markup = math.opener;
       token.content = math.content;
-      token.meta = { display: math.display };
+      token.meta = { display: math.display, closer: math.closer };
     }
     state.pos = math.end;
     return true;
@@ -101,15 +114,17 @@ function getMarkdownRenderer(): MarkdownRenderer {
     { alt: ['paragraph', 'reference', 'blockquote', 'list'] },
   );
 
+  md.renderer.rules.text = (tokens, idx) => renderMathText(tokens[idx].content, true);
+
   md.renderer.rules.jj_math_inline = (tokens, idx) => {
     const token = tokens[idx];
     const display = Boolean(token.meta?.display);
-    return renderKatex(token.content, display, token.markup + token.content + token.markup);
+    return renderFormula(token.content, display, token.markup + token.content + token.meta?.closer);
   };
   md.renderer.rules.jj_math_block = (tokens, idx) => {
     const token = tokens[idx];
     const fallback = `${token.markup}\n${token.content}\n${token.markup === '$$' ? '$$' : '\\]'}`;
-    return `<div class="md-math-block">${renderKatex(token.content, true, fallback)}</div>\n`;
+    return `<div class="md-math-block">${renderFormula(token.content, true, fallback)}</div>\n`;
   };
 
   md.renderer.rules.heading_open = (tokens, idx) => {

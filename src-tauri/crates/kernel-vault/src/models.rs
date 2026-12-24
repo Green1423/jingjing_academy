@@ -126,6 +126,9 @@ impl TeachingMode {
                 "mathboard3d_read",
                 "mathboard3d_upsert",
                 "mathboard3d_remove",
+                "mathboard_complex_read",
+                "mathboard_complex_upsert",
+                "mathboard_complex_remove",
                 "stage_read_canvas",
                 "notebook_read_state",
                 "stage_point_and_say",
@@ -185,19 +188,20 @@ impl TeachingMode {
                 "study_file_create",
                 "delegate_teaching_task",
                 "slide_create_deck",
+                "slide_prepare_steps",
                 "slide_upsert_block",
-                "slide_set_frame_notes",
+                "slide_set_frame_animations",
+                "slide_update_frame",
+                "slide_remove_block",
                 "stage_read_slides",
                 "notebook_read_state",
                 "stage_point_and_say",
-                "commit_step",
                 "move_step",
                 "delete_step",
                 "stage_read_steps",
                 "notebook_read_state",
                 "read_study_file",
                 "read_pdf_pages",
-                "handover_control",
                 "web_search",
                 "web_fetch",
                 "read_study_file",
@@ -222,6 +226,9 @@ impl TeachingMode {
                 "mathboard3d_read",
                 "mathboard3d_upsert",
                 "mathboard3d_remove",
+                "mathboard_complex_read",
+                "mathboard_complex_upsert",
+                "mathboard_complex_remove",
                 "stage_point_and_say",
                 "stage_focus_camera",
                 "commit_step",
@@ -419,6 +426,8 @@ pub struct NotebookSource {
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum MessageTimelineEntry {
     Reasoning { text: String },
+    Failure { text: String },
+    System { text: String },
     Text { text: String },
     Tool {
         #[serde(rename = "toolCallId")]
@@ -458,6 +467,10 @@ pub struct SessionMessage {
     pub thinking_duration_sec: Option<f64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub timeline: Vec<MessageTimelineEntry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_recovery: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<serde_json::Value>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -1002,9 +1015,88 @@ pub enum SlideBlockContent {
     },
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SlideTextRun {
+    // Half-open UTF-16 offsets match the browser's Range and textarea.
+    pub start: usize,
+    pub end: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ink: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub highlight: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bold: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub italic: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub underline: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strike: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shadow: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub align: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub indent: Option<u8>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SlideBlockStyle {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runs: Option<Vec<SlideTextRun>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_number: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rounded: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fill: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tone: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shape: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ink: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub highlight: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bold: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub italic: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub underline: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strike: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shadow: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub align: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vertical: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub indent: Option<u8>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SlideBlock {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub locked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<SlideBlockStyle>,
     pub id: String,
     pub x: f64,
     pub y: f64,
@@ -1022,19 +1114,75 @@ pub struct SlideBlock {
     pub content: SlideBlockContent,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum SlideEffect {
+    Appear, Fade, FlyIn, Rise, SplitIn, Wipe, ShapeIn,
+    WheelIn, RandomBarsIn, FlipIn, Zoom, RotateIn, BounceIn,
+    Disappear, FadeOut, FlyOut, Sink, SplitOut, WipeOut, ShapeOut,
+    WheelOut, RandomBarsOut, ShrinkSpin, Shrink, RotateOut, BounceOut,
+    Pulse, Rock, Spin, Move, Arc,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum SlideTrigger {
+    Click, Load, With, After, Object, Sentence,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SlideAnimation {
+    pub block_id: String,
+    pub effect: SlideEffect,
+    pub trigger: SlideTrigger,
+    pub duration_ms: u32,
+    pub delay_ms: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sentence: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dx: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dy: Option<f64>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SlideTransitionEffect {
+    None, Morph, Fade, Push, Wipe, Split, Reveal, Cut, RandomBars, Shape, Uncover, Cover, Flash, Zoom,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SlideTransition {
+    pub effect: SlideTransitionEffect,
+    pub duration_ms: u32,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SlideFrame {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub animations: Option<Vec<SlideAnimation>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transition: Option<SlideTransition>,
     pub id: String,
     pub title: String,
     pub blocks: Vec<SlideBlock>,
-    #[serde(default)]
+    /// Legacy speaker notes and the transient PPTX export field. Step narration lives in focus.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SlideDeck {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme: Option<String>,
     pub id: String,
     pub title: String,
     pub frames: Vec<SlideFrame>,
@@ -1078,6 +1226,9 @@ pub struct FocusState {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StepSnapshot {
+    /// The page survives reordering and changes to the highlighted text block.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slide_frame_id: Option<String>,
     pub step_index: u32,
     pub summary: String,
     pub canvas_rev: u64,
@@ -1383,6 +1534,7 @@ mod tests {
 
     fn sample_math_step(board: serde_json::Value, revision: u64) -> StepSnapshot {
         StepSnapshot {
+            slide_frame_id: None,
             step_index: 1,
             summary: "作出自由点".into(),
             canvas_rev: revision,

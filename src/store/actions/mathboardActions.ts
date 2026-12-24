@@ -13,6 +13,7 @@ import {
   createEmptyMathBoard,
   normalizeMathBoard,
   normalizeMathBoardViewport,
+  reconcileAlgebraCircles,
   serializeMathBoardFence,
 } from '@/utils/mathboard/spec';
 import { sanitizeFileBaseName } from '@/utils/fileName';
@@ -138,6 +139,13 @@ export const createMathBoardActions = ({ set, get }: StoreActionContext): Pick<
 
   updateMathBoard: (spec: MathBoardSpec) => {
     const normalized = normalizeMathBoard(spec, get().doc.title);
+    const previous = get().doc.mathBoard;
+    if (previous?.complexPlane && normalized.complexPlane && previous.complexPlane.objects !== spec.complexPlane?.objects) {
+      normalized.complexPlane.objects = reconcileAlgebraCircles(previous.complexPlane.objects, normalized.complexPlane.objects);
+    }
+    if (previous && previous.objects !== spec.objects) {
+      normalized.objects = reconcileAlgebraCircles(previous.objects, normalized.objects);
+    }
     get().mutateDocument((d) => ({ ...d, mathBoard: normalized }));
   },
 
@@ -148,6 +156,11 @@ export const createMathBoardActions = ({ set, get }: StoreActionContext): Pick<
     if (mainlineHasThreeTierBranches(state.doc, state.activeSessionId)) return;
     const board = state.doc.mathBoard;
     if (!board) return;
+    if (board.mode === 'complex') {
+      const plane = board.complexPlane ?? createEmptyMathBoard();
+      persistMathBoardCamera(set, state, { ...board, complexPlane: { ...plane, viewport: normalizeMathBoardViewport(viewport, plane.viewport) } });
+      return;
+    }
     persistMathBoardCamera(set, state, { ...board, viewport: normalizeMathBoardViewport(viewport, board.viewport) });
   },
 
@@ -237,7 +250,6 @@ export const createMathBoardActions = ({ set, get }: StoreActionContext): Pick<
               content: { kind: 'text', markdown: `## ${boardTitle}\n\n${fence}` },
             },
           ],
-          notes: null,
         };
         return {
           ...d,

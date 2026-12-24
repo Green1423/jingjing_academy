@@ -12,6 +12,7 @@ import {
   compileMathBoard3DExpression,
   evaluateMathBoard3DExpression,
   sanitizeSurfaceExpression,
+  surfaceResidual,
 } from './expr';
 import {
   MATHBOARD3D_MAX_ZOOM,
@@ -21,6 +22,7 @@ import {
   mathBoard3DSliderScope,
   type MathBoard3DObjectKind,
 } from './scene';
+import { sampleImplicitSurface } from './implicitSurface';
 import type { MathBoard3DTheme } from './theme';
 import type { MathBoard3DObject, MathBoard3DSurface } from '@/types/mathboard3d';
 
@@ -190,6 +192,7 @@ type Geo =
   | { kind: 'sphere'; center: Vec3; radius: number }
   | { kind: 'cylinder'; base: Vec3; radius: number; height: number }
   | { kind: 'cone'; base: Vec3; radius: number; height: number }
+  | { kind: 'implicit'; faces: Vec3[][] }
   | { kind: 'surface'; xs: number[]; ys: number[]; values: (number | null)[][]; resolution: number };
 
 interface ResolvedItem { obj: MathBoard3DObject; geo: Geo }
@@ -316,9 +319,23 @@ function resolveScene(scene: MathBoard3DScene, draft = false): ResolveResult {
           break;
         }
         const rawExpr = sanitizeSurfaceExpression(obj.expr);
-        const fn = compileMathBoard3DExpression(rawExpr);
+        const fn = compileMathBoard3DExpression(surfaceResidual(rawExpr));
         if (!fn) { issues.push({ objectId: obj.id, message: '曲面表达式无法解析，请检查括号与运算符' }); break; }
         const resolution = clamp(Math.round(obj.resolution ?? 20), 6, draft ? 12 : 48);
+        if (rawExpr.includes('=')) {
+          const zMin = evalScalar(obj.zMin ?? -4, sliderScope);
+          const zMax = evalScalar(obj.zMax ?? 4, sliderScope);
+          if (zMin === null || zMax === null || zMin >= zMax) {
+            issues.push({ objectId: obj.id, message: 'z 范围无效，最小值必须小于最大值' });
+            break;
+          }
+          const faces = sampleImplicitSurface(fn, sliderScope,
+            v3(xMin, yMin, zMin), v3(xMax, yMax, zMax), resolution);
+          if (!faces.length) {
+            issues.push({ objectId: obj.id, message: '未检测到曲面穿过网格，请调整范围、精度或参数' });
+          } else geos.set(obj.id, { kind: 'implicit', faces });
+          break;
+        }
         const xs = Array.from({ length: resolution + 1 }, (_, i) => xMin + ((xMax - xMin) * i) / resolution);
         const ys = Array.from({ length: resolution + 1 }, (_, j) => yMin + ((yMax - yMin) * j) / resolution);
         const values: (number | null)[][] = [];
@@ -392,6 +409,9 @@ function geoMaxAbs(geo: Geo, acc: { m: number }): void {
     case 'cone':
       take(geo.base.x + geo.radius); take(geo.base.y + geo.radius); take(geo.base.z);
       take(geo.base.x - geo.radius); take(geo.base.y - geo.radius); take(geo.base.z + geo.height);
+      break;
+    case 'implicit':
+      for (const face of geo.faces) for (const p of face) { take(p.x); take(p.y); take(p.z); }
       break;
     case 'surface':
       take(geo.xs[0]); take(geo.xs[geo.xs.length - 1]);
@@ -537,10 +557,12 @@ function addShadedFace(ctx: BuildCtx, points: Vec3[], normal: Vec3, style: FaceS
 }
 
 const DEFAULT_FILL: Record<MathBoard3DObjectKind, number> = {
+  unresolved: 0,
   point3d: 1, segment3d: 0, vector3d: 0, slider3d: 0, polygon3d: 0.18, box3d: 0.2, sphere3d: 0.26,
   cylinder3d: 0.2, cone3d: 0.22, surface3d: 0.28,
 };
 const DEFAULT_STROKE_WIDTH: Record<MathBoard3DObjectKind, number> = {
+  unresolved: 0,
   point3d: 1.5, segment3d: 2.6, vector3d: 2.8, slider3d: 1, polygon3d: 1.6, box3d: 1.15, sphere3d: 0.42,
   cylinder3d: 0.42, cone3d: 0.42, surface3d: 0.55,
 };
@@ -885,7 +907,7 @@ function drawCylinderOrCone(ctx: BuildCtx, obj: MathBoard3DObject, base: Vec3, r
   addObjectLabel(ctx, obj, isCone ? apex : topCenter, 0, isCone ? -12 : -11);
 }
 
-function drawSurface(ctx: BuildCtx, obj: MathBoard3DSurface, geo: Extract<Geo, { kind: 'surface' }>): void {
+function drawSurface(ctx: BuildCtx, obj: MathBoard3DSurface, geo: Extract<Geo, { kind: 'surface' | 'implicit' }>): void {
   const selected = ctx.selectedId === obj.id;
   const color = colorFor(obj, ctx.theme);
   const wire = obj.wireframe !== false;
@@ -894,6 +916,11 @@ function drawSurface(ctx: BuildCtx, obj: MathBoard3DSurface, geo: Extract<Geo, {
     strokeWidth: obj.strokeWidth ?? DEFAULT_STROKE_WIDTH.surface3d,
     strokeOpacity: wire ? 0.32 : 0.08, dash: dashFor(obj),
   };
+  if (geo.kind === 'implicit') {
+    for (const face of geo.faces) addShadedFace(ctx, face, polygonNormal(face), style);
+    addObjectLabel(ctx, obj, avg3(geo.faces[Math.floor(geo.faces.length / 2)]), 0, -16);
+    return;
+  }
   const { xs, ys, values, resolution } = geo;
   const P = (i: number, j: number, z: number): Vec3 => v3(xs[i], ys[j], z);
 
@@ -990,6 +1017,7 @@ export function buildMathBoard3DRender(scene: MathBoard3DScene, options: MathBoa
       case 'sphere': drawSphere(ctx, obj, geo.center, geo.radius); break;
       case 'cylinder': drawCylinderOrCone(ctx, obj, geo.base, geo.radius, geo.height, false); break;
       case 'cone': drawCylinderOrCone(ctx, obj, geo.base, geo.radius, geo.height, true); break;
+      case 'implicit':
       case 'surface': drawSurface(ctx, obj as MathBoard3DSurface, geo); break;
       default: break;
     }

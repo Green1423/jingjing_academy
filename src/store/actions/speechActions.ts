@@ -1,4 +1,5 @@
 /** 语音动作：朗读、停止、转写、语音配置与缓存。（自 useAcademyStore.ts 原样拆分，动作体保持原逻辑） */
+import { getActiveStage } from '@/utils/stepFlow';
 import { playBase64Audio, stopActiveAudio } from '@/utils/audio';
 import {
   narrationBeatsFromFocus,
@@ -295,6 +296,7 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
     const notebookId = get().doc.id;
     const sessionId = get().activeSessionId;
     const activeStepIndex = Math.max(1, get().activeStepIndex);
+    const bySentence = getActiveStage(get().doc, sessionId) === 'slide';
     const visiblePages: NarrationReadPage[] = beats
       .map((beat) => ({
         targetCardId: beat.targetCardId ?? null,
@@ -302,7 +304,7 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
       }))
       .filter((beat) => stripCompanionTags(beat.bubble).length > 0)
       .flatMap((beat) =>
-        splitNarrationSegments(beat.bubble, NARRATION_TTS_SEGMENT_MAX_CHARS).map((text) => ({
+        splitNarrationSegments(beat.bubble, NARRATION_TTS_SEGMENT_MAX_CHARS, bySentence).map((text) => ({
           text,
           targetCardId: beat.targetCardId,
         })),
@@ -313,6 +315,7 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
         splitNarrationSegments(
           normalizeCompanionRichText(beat.bubble),
           NARRATION_TTS_SEGMENT_MAX_CHARS,
+          bySentence,
         ).length,
     );
     const targetSignature = narrationTargetSignature(visiblePages);
@@ -614,11 +617,9 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
           }
         });
 
-      const offerTtsRetry = () => {
-        get().offerRetry('重试语音朗读（TTS）', async () => {
-          await get().speakNarration(normalized);
-        });
-      };
+      const offerTtsRetry = () => get().offerRetry('重试语音朗读（TTS）', async () => {
+        await get().speakNarration(normalized);
+      });
 
       const clipRequests: Array<Promise<Awaited<ReturnType<typeof api.synthesizeSpeech>>> | undefined> = [];
       const requestClip = (index: number) => {
@@ -692,10 +693,10 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
           }
           if (!played) {
             get().showToast(withRetryHint(`TTS 音频播放失败（${res.provider}），当前段回退系统朗读`));
-            offerTtsRetry();
+            const retry = offerTtsRetry();
             const fallbackPlayed = await speakSystemPages(index);
             if (!fallbackPlayed && isCurrent()) {
-              get().showToast('音频播放失败，且当前设备 WebView 不支持系统朗读；请检查网络后重试');
+              get().showToast('音频播放失败，且当前设备 WebView 不支持系统朗读；请检查网络后重试', retry.id);
             }
             outcome = fallbackPlayed ? 'completed' : isCurrent() ? 'failed' : 'cancelled';
             return fallbackPlayed;
@@ -706,12 +707,12 @@ export const createSpeechActions = ({ set, get }: StoreActionContext): Pick<
             return false;
           }
           get().showToast(withRetryHint(`TTS API 回退本地朗读：${String(e)}`));
-          offerTtsRetry();
+          const retry = offerTtsRetry();
           // Try the system voice for the remaining segments (and let the user
           // retry once the provider is reachable again; cached segments will not be re-billed).
           const fallbackPlayed = await speakSystemPages(index);
           if (!fallbackPlayed && isCurrent()) {
-            get().showToast('TTS 合成失败，且当前设备 WebView 不支持系统朗读；请检查网络后重试');
+            get().showToast('TTS 合成失败，且当前设备 WebView 不支持系统朗读；请检查网络后重试', retry.id);
           }
           outcome = fallbackPlayed ? 'completed' : isCurrent() ? 'failed' : 'cancelled';
           return fallbackPlayed;

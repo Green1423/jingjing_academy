@@ -1,3 +1,4 @@
+import { MathText } from '@/components/DeferredInlineMath';
 import React from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { GitBranch, Plus } from 'lucide-react';
@@ -79,7 +80,7 @@ export const StepBranchSwitcher: React.FC = () => {
                   aria-label="正在运行"
                 />
               )}
-              {branch.title}
+              <MathText text={branch.title} />
             </button>
           );
         })}

@@ -72,7 +72,7 @@ interface StageEmptyMenuItemsProps {
   redoDocument: () => void;
   addBlankSlideAfter: (idx: number) => void;
   setChatDrawerOpen: (open: boolean) => void;
-  switchMathMode: (mode: '2d' | '3d') => void;
+  switchMathMode: (mode: '2d' | '3d' | 'complex') => void;
   compactNow: () => Promise<void>;
   askTutor: (prompt: string) => void;
   speakText: (text: string) => Promise<boolean>;
@@ -92,7 +92,7 @@ function getStageEmptyLabel(target: StageEmptyTarget): string {
     case 'flashcard':
       return '知识小卡';
     case 'math':
-      return target.mathMode === '3d' ? '3D 数学画板' : '2D 数学画板';
+      return target.mathMode === 'complex' ? '复平面' : target.mathMode === '3d' ? '3D 数学画板' : '2D 数学画板';
     default:
       return '教学舞台';
   }
@@ -568,6 +568,18 @@ export function StageEmptyMenuItems({
             让 AI 补充更多词卡
           </ContextMenuItem>
         </>
+      )}
+
+      {target.stage === 'math' && (
+        <ContextMenuItem
+          icon={<Axis3d className="w-3.5 h-3.5 opacity-80 shrink-0" />}
+          onClick={() => {
+            switchMathMode(target.mathMode === 'complex' ? '2d' : 'complex');
+            onClose();
+          }}
+        >
+          {target.mathMode === 'complex' ? '切换到 2D 数学画板' : '切换到复平面'}
+        </ContextMenuItem>
       )}
 
       {target.stage === 'math' && target.mathMode !== '3d' && (

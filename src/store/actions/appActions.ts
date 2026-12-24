@@ -1,4 +1,4 @@
-/** 应用外壳动作：bootstrap、布局/弹层开关、主题与 Toast。（自 useAcademyStore.ts 原样拆分，动作体保持原逻辑） */
+/** 应用外壳动作：bootstrap、布局/弹层开关、主题。 */
 import type { RuntimeConfig } from '@/types/models';
 import { getViewportProfile } from '@/hooks/useViewportProfile';
 import { applyM3Theme } from '@/theme/m3Theme';
@@ -20,8 +20,6 @@ import {
 import type { AcademyStore } from '../types';
 import type { StoreActionContext } from '../actionContext';
 
-let toastTimer: number | undefined;
-
 export const createAppActions = ({ set, get }: StoreActionContext): Pick<
   AcademyStore,
   | 'bootstrap'
@@ -40,7 +38,6 @@ export const createAppActions = ({ set, get }: StoreActionContext): Pick<
   | 'setTheme'
   | 'setMotionPreference'
   | 'setPaperBackground'
-  | 'showToast'
 > => ({
   bootstrap: async () => {
     const { seedColor, uiMode } = get();
@@ -222,16 +219,5 @@ export const createAppActions = ({ set, get }: StoreActionContext): Pick<
       paperTheme,
       paperPattern,
     }));
-  },
-
-  showToast: (msg) => {
-    if (toastTimer !== undefined) window.clearTimeout(toastTimer);
-    set({ toastMessage: msg });
-    toastTimer = window.setTimeout(() => {
-      toastTimer = undefined;
-      if (get().toastMessage === msg) {
-        set({ toastMessage: null });
-      }
-    }, 3200);
   },
 });

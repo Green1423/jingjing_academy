@@ -13,6 +13,11 @@ export function isGraphStepStage(stage: StageKind): boolean {
   return stage === 'canvas' || stage === 'mindmap' || stage === 'math';
 }
 
+/** Notes, flashcards and exams have no Step timeline. */
+export function supportsStepMode(stage: StageKind): boolean {
+  return stage === 'slide' || isGraphStepStage(stage);
+}
+
 /** Just-in-time nudge only: the pinned direction, mode skill, context and tools
  * already tell the model how to advance. Never restate tool workflow here. */
 export function buildMathNextStepPrompt(

@@ -1,4 +1,5 @@
 import { flushNoteDraft } from '@/utils/noteDraft';
+import { offerTurnRetry, reopenTurn } from '../turnRecovery';
 /** 会话与舞台动作：打开/新建/删除会话、空白画布与拍照转笔记。（自 useAcademyStore.ts 原样拆分，动作体保持原逻辑） */
 import type {
   CanvasCard,
@@ -31,6 +32,7 @@ import { collectSessionArtifacts, stageToTeachingMode } from '@/utils/sessionArt
 import { bindStepHistory, rotateStepHistories } from '@/utils/stepHistories';
 import {
   STAGE_FILE_META,
+  blankSlideDeck,
   buildBlankStageFileSnapshot,
   buildStageFileSnapshot,
   ensureStageFileRegistry,
@@ -55,6 +57,7 @@ import { ensureMarkdownExtension, sanitizeFileBaseName } from '@/utils/fileName'
 import { MAINLINE_THREE_TIER_LOCK_MESSAGE, mainlineHasThreeTierBranches } from '@/utils/mainlineBranchPolicy';
 import type { AcademyStore } from '../types';
 import type { StoreActionContext } from '../actionContext';
+import { resetTransientSessionState } from './notebookActions';
 
 // Returning to A via B must not let the first A release the second A's hold.
 const openingSession = new WeakMap<StoreActionContext['get'], symbol>();
@@ -153,7 +156,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       isRunning: isRunningTarget,
       isThinking: isThinkingTarget,
     });
-    if (isTeachingBranchSession(sess)) {
+    if (isTeachingBranchSession(sess) && sess.activeStage !== 'slide') {
       // A production branch may run headlessly in the background while the
       // learner returns to it later. It must never reopen in Step mode or
       // resurrect a Socratic handover inherited from older snapshots.
@@ -181,15 +184,21 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       : null;
     const restoredSocraticModalOpen =
       isRunningTarget || Boolean(restoredView.handoverActive);
-    const finalDoc = withSessionViewState(nextDoc, sess.id, restoredView);
+    let finalDoc = withSessionViewState(nextDoc, sess.id, restoredView);
     const branchParent = isStepBranchSession(sess)
       ? (flushed.sessions ?? []).find((candidate) => candidate.id === sessionBranchParentId(sess))
       : undefined;
-    const visibleBranchMessages = withoutInheritedStepBranchMessages(
+    const visible = withoutInheritedStepBranchMessages(
       sess,
       sess.messages,
       branchParent?.messages,
     );
+    const recovery = !isRunningTarget ? reopenTurn(visible, targetTurnKey, targetStage.steps?.length) : undefined;
+    const visibleBranchMessages = recovery?.messages ?? visible;
+    if (recovery) {
+      finalDoc = { ...finalDoc, sessions: finalDoc.sessions.map(item =>
+        item.id === sessionId ? { ...item, messages: recovery.messages } : item) };
+    }
     const restoredStepIndex = restoredView.activeStepIndex;
     const restoredSnapshot = (targetStage.steps ?? []).find(
       (step) => step.stepIndex === restoredStepIndex,
@@ -248,18 +257,17 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       focusBeats: restoredBeats,
       lessonCompleted: restoredView.lessonCompleted,
       lessonNextSuggestions: restoredView.lessonNextSuggestions,
-      ...(targetIsBranch
+      ...(targetIsBranch || recovery?.turn
         ? {
             autoAdvanceStep: false,
             autoCompleteSteps: false,
             autoAdvanceCountdownSec: null,
             autoAdvanceNarrationPage: null,
           }
-    : {}),
-  });
-  // Bottom counters are loaded for the newly active AI session, never copied
-  // from whichever session happened to emit the latest runtime event.
-  void get().refreshSessionTelemetry(sess.id, get().doc.id);
+        : {}),
+    });
+    if (recovery?.turn) offerTurnRetry(get, recovery.turn);
+    void get().refreshSessionTelemetry(sess.id, get().doc.id);
     if (stoppedAutoOnBranchEntry) {
       get().showToast(
         isTeachingBranchSession(sess)
@@ -613,7 +621,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       id: `m-${stamp}`,
       role: 'assistant',
       text:
-        stage === 'canvas'
+        stage === 'slide' ? '已在当前会话中新建幻灯片笔记「' + fileName + '」。' : stage === 'canvas'
           ? `已在当前会话中新建空白自由画布「**${fileName}**」。可以直接添加笔记卡、文字、图片或手写推导。`
           : stage === 'mindmap'
             ? `已在当前会话中新建空白思维导图「**${fileName}**」。可以直接添加分支节点或编辑节点说明。`
@@ -1012,7 +1020,8 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
     if (get().doc.id !== nextDoc.id || get().activeSessionId !== id) return;
 
     if (trimmed || (opts?.images && opts.images.length > 0)) {
-      await get().sendPrompt(trimmed || '请结合我附带的资料开始讲解或整理笔记。', false, null, opts?.images);
+      await get().sendPrompt(trimmed || '请结合我附带的资料开始讲解或整理笔记。', false, null,
+        opts?.images, undefined, targetStage === 'slide');
     }
   },
 
@@ -1036,50 +1045,42 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
         return;
       }
     }
-    const isCurrent = Boolean(get().activeSessionId && doomed.has(get().activeSessionId!));
+    const { doc, activeSessionId } = get();
+    const workingSessionId = activeSessionId ?? doc.activeSessionId;
+    const removeWorkingCopy = workingSessionId != null && doomed.has(workingSessionId);
+    const isCurrent = removeWorkingCopy && activeSessionId != null;
     if (isCurrent) get().stopSpeaking();
-    get().mutateDocument((d) => ({
-      ...d,
-      activeSessionId: isCurrent ? null : d.activeSessionId,
-      sessions: (d.sessions ?? []).filter((s) => !doomed.has(s.id)),
+    const next: CanvasDocument = {
+      ...doc,
+      revision: doc.revision + 1,
+      sessions: (doc.sessions ?? []).filter((session) => !doomed.has(session.id)),
       // Session-owned artifacts live in notebook-level collections too. Remove
       // linked exam papers (试题集 / 错题 / 成绩) and scheduled tasks so deleting a
       // learning session does not leave orphaned exams or reminders behind.
-      examPapers: (d.examPapers ?? []).filter(
+      examPapers: (doc.examPapers ?? []).filter(
         (paper) => !paper.sourceSessionId || !doomed.has(paper.sourceSessionId),
       ),
-      ...(d.examPaper?.sourceSessionId && doomed.has(d.examPaper.sourceSessionId)
+      ...(doc.examPaper?.sourceSessionId && doomed.has(doc.examPaper.sourceSessionId)
         ? { examPaper: null }
         : {}),
-      schedules: (d.schedules ?? []).filter(
+      schedules: (doc.schedules ?? []).filter(
         (task) => !task.sourceSessionId || !doomed.has(task.sourceSessionId),
       ),
       // If this was the active session, clear the working copy as well; otherwise
       // the deleted session's cards/notes/board would linger at document top level.
-      ...(isCurrent ? { ...createEmptySessionStageData(nbId, d.title), mathBoard: null } : {}),
-    }));
-    // A read-only guard can reject the mutation. Keep private history intact
-    // until the store actually removed the subtree.
-    if (get().doc.sessions?.some((s) => doomed.has(s.id))) return;
-    set({ docUndoStack: [], docRedoStack: [] });
+      ...(removeWorkingCopy
+        ? { ...createEmptySessionStageData(nbId, doc.title), activeSessionId: null, mathBoard: null }
+        : {}),
+    };
+    set({
+      ...(isCurrent
+        ? { ...resetTransientSessionState(), viewMode: 'hub' as const, chatItems: [], runningSessionId: null }
+        : { docUndoStack: [], docRedoStack: [] }),
+      doc: next,
+    });
+    if (!(await api.saveDocument(next))) return;
     for (const id of doomed) {
       void api.clearSessionState(nbId, id).catch(() => get().showToast('会话历史清理失败'));
-    }
-    if (isCurrent) {
-      set({
-        viewMode: 'hub',
-        activeSessionId: null,
-        prefetchHold: false,
-        stepMode: false,
-        chatDrawerOpen: false,
-        isRunning: false,
-        isThinking: false,
-        streamingAssistantId: null,
-        docUndoStack: [],
-        docRedoStack: [],
-        lessonCompleted: false,
-        lessonNextSuggestions: [],
-      });
     }
   },
 
@@ -1169,19 +1170,20 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
   createBlankCanvasSession: async (customTitle, opts) => {
     flushNoteDraft();
     get().stopSpeaking();
-    const targetStage = opts?.stage === 'mindmap' ? 'mindmap' : opts?.stage === 'note' ? 'note' : 'canvas';
+    const targetStage = opts?.stage ?? 'canvas';
+    const isSlide = targetStage === 'slide';
     const isMindmap = targetStage === 'mindmap';
     const isNote = targetStage === 'note';
-    const id = `sess-${isNote ? 'note' : isMindmap ? 'mindmap' : 'canvas'}-${Date.now().toString(36)}`;
+    const id = `sess-${targetStage}-${Date.now().toString(36)}`;
     const now = new Date().toISOString();
     const count = (get().doc.sessions ?? []).length + 1;
     const rawCustomTitle = customTitle?.trim().replace(
-      isNote ? /\.md$/i : isMindmap ? /\.mindmap$/i : /\.canvas$/i,
+      isSlide ? /\.slides$/i : isNote ? /\.md$/i : isMindmap ? /\.mindmap$/i : /\.canvas$/i,
       '',
     ).trim();
     const title =
       rawCustomTitle ||
-      (isNote ? `Markdown 笔记 ${count}` : isMindmap ? `思维导图 ${count}` : `自由画布 ${count}`);
+      (isSlide ? '幻灯片笔记 ' + count : isNote ? `Markdown 笔记 ${count}` : isMindmap ? `思维导图 ${count}` : `自由画布 ${count}`);
     if (get().notebooks.length === 0 || get().doc.id === '__empty__') {
       await get().createNewNotebook(title);
     }
@@ -1196,7 +1198,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
           updatedAt: now,
         }
       : null;
-    const initialCards: CanvasCard[] = isMindmap || isNote
+    const initialCards: CanvasCard[] = isSlide || isMindmap || isNote
       ? []
       : [
           {
@@ -1217,19 +1219,20 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
     const stageData: SessionStageData = {
       ...baseStage,
       cards: initialCards,
+      slideDeck: isSlide ? blankSlideDeck(id, title) : baseStage.slideDeck,
       notes: initialNote ? [initialNote] : [],
       activeNoteId: initialNote?.id ?? null,
     };
     const newSession: StudySession = ensureStageFileRegistry({
       id,
       title,
-      teachingMode: isNote ? 'general-chat' : isMindmap ? 'mindmap-step' : 'canvas-step',
+      teachingMode: isSlide ? 'slide-step' : isNote ? 'general-chat' : isMindmap ? 'mindmap-step' : 'canvas-step',
       activeStage: targetStage,
       messages: [
         {
           id: `m-${Date.now().toString(36)}`,
           role: 'assistant',
-          text: isNote
+          text: isSlide ? '已新建幻灯片笔记「' + title + '」。' : isNote
             ? `已为你新建 Markdown 笔记「**${title}**」。可以在主区域使用完整 Markdown / LaTeX 编辑器，支持分屏预览、工具栏与大纲；笔记文件会出现在本会话的文件列表里。`
             : isMindmap
             ? `已为你新建空白思维导图「**${title}**」。你可以直接添加分支节点、编辑节点说明，也可以展开右侧抽屉让小鲸鱼读取导图并协助扩展。`
@@ -1314,11 +1317,11 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
     if (!(await api.saveDocument(nextDoc))) return;
     if (get().doc.id !== nextDoc.id || get().activeSessionId !== nextDoc.activeSessionId) return;
     void get().updateConfigPartial({
-      teachingMode: isNote ? 'general-chat' : isMindmap ? 'mindmap-step' : 'canvas-step',
+      teachingMode: isSlide ? 'slide-step' : isNote ? 'general-chat' : isMindmap ? 'mindmap-step' : 'canvas-step',
       selectiveSkills: [],
     });
     get().showToast(
-      isNote
+      isSlide ? '已新建幻灯片笔记「' + title + '」' : isNote
         ? `已新建 Markdown 笔记「${title}」`
         : isMindmap
           ? `已新建思维导图「${title}」`

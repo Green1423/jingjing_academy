@@ -643,7 +643,7 @@ export const CHART_CATEGORIES: ChartCategoryOption[] = [
       {
         id: 'scatter-bubble',
         label: '气泡图',
-        hint: '气泡大小随 Y 值变化，适合观察分布',
+        hint: '可单独设置气泡大小，留空时按 Y 值计算',
         type: 'scatter',
         variant: 'bubble',
       },
@@ -685,7 +685,7 @@ export const CHART_CATEGORIES: ChartCategoryOption[] = [
       {
         id: 'scatter-bubble-gradient',
         label: '渐变气泡图',
-        hint: '用径向渐变填充分层气泡，气泡大小随 Y 值变化',
+        hint: '用径向渐变填充气泡，可单独设置大小',
         type: 'scatter',
         variant: 'bubbleGradient',
       },

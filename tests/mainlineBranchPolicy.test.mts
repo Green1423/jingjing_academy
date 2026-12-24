@@ -12,10 +12,23 @@ const main = session('main');
 const lesson = session('lesson', { branchKind: 'teaching-task', branchParentSessionId: 'main' });
 const followup = session('followup', { branchKind: 'step-followup', branchParentSessionId: 'lesson' });
 
+test('late open-stage effects check the originating mainline before switching or recording a stage', () => {
+  const root = new URL('../', import.meta.url);
+  const turn = fs.readFileSync(new URL('src-tauri/crates/kernel-runtime/src/turn.rs', root), 'utf8');
+  assert.match(turn, /tc_name == "open_teaching_stage"[\s\S]*?live\.id == origin_doc_id[\s\S]*?mainline_three_tier_file_lock\(&live, origin_session_id\.as_deref\(\)\)/);
+  const send = fs.readFileSync(new URL('src/store/actions/sendPromptAction.ts', root), 'utf8');
+  const effect = send.slice(send.indexOf("eff.kind === 'open-stage'"), send.indexOf("eff.kind === 'handover-control'"));
+  assert.match(effect, /mainlineHasThreeTierBranches\(doc, originSessionId\)\) break;[\s\S]*?launchStageForSession/);
+});
+
 test('three-tier mainline read-only lock requires mainline → teaching task → Step followup', () => {
+  const direct = session('direct', { branchKind: 'step-followup', branchParentSessionId: 'main' });
+  const legacy = session('legacy', { branchParentSessionId: 'lesson' });
   assert.equal(mainlineHasThreeTierBranches({ sessions: [main] }, 'main'), false);
   assert.equal(mainlineHasThreeTierBranches({ sessions: [main, lesson] }, 'main'), false, 'two tiers stay editable');
-  assert.equal(mainlineHasThreeTierBranches({ sessions: [main, followup] }, 'main'), false, 'mainline→Step is only two tiers');
+  assert.equal(mainlineHasThreeTierBranches({ sessions: [main, direct] }, 'main'), false, 'mainline→Step is only two tiers');
+  assert.equal(mainlineHasThreeTierBranches({ sessions: [main, lesson, direct] }, 'main'), false, 'siblings do not form three tiers');
+  assert.equal(mainlineHasThreeTierBranches({ sessions: [main, lesson, legacy] }, 'main'), true);
   assert.equal(mainlineHasThreeTierBranches({ sessions: [main, lesson, followup] }, 'main'), true);
   assert.equal(mainlineHasThreeTierBranches({ sessions: [main, lesson, followup] }, 'lesson'), false, 'teaching branch remains editable');
   assert.equal(mainlineHasThreeTierBranches({ sessions: [main, lesson, followup] }, 'followup'), false, 'Step branch remains editable');

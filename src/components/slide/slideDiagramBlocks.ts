@@ -1,12 +1,6 @@
 import type { SlideBlock } from '@/types/models';
-import type { ChartSpec } from '@/utils/chartTemplates';
-import type { FlowchartNodeKind } from '@/utils/flowchartCatalog';
 import { createSlideBlock } from './slideDeckFactory';
-import {
-  buildSlideChartMarkdown,
-  buildSlideFlowchartMarkdown,
-  slideMarkdownHasDiagram,
-} from './slideDiagramMarkdown';
+import { slideMarkdownHasDiagram } from './slideDiagramMarkdown';
 
 /**
  * Logical 1920×1080 slide geometry for freshly inserted diagram blocks.
@@ -28,34 +22,12 @@ function nextDiagramGeometry(blocks: SlideBlock[]): { x: number; y: number } {
   return { x: 100 + column * 880, y: 368 + row * 332 };
 }
 
-function withSlideDiagramContent(block: SlideBlock, markdown: string): SlideBlock {
+export function createSlideDiagramBlock(existingBlocks: SlideBlock[], markdown: string): SlideBlock {
   return {
-    ...block,
+    ...createSlideBlock('text', existingBlocks.length),
+    ...nextDiagramGeometry(existingBlocks),
     width: SLIDE_DIAGRAM_WIDTH,
     height: SLIDE_DIAGRAM_HEIGHT,
     content: { kind: 'text', markdown },
-  };
-}
-
-export function createSlideChartBlock(existingBlocks: SlideBlock[], spec: ChartSpec): SlideBlock {
-  return {
-    ...withSlideDiagramContent(
-      createSlideBlock('text', existingBlocks.length),
-      buildSlideChartMarkdown(spec),
-    ),
-    ...nextDiagramGeometry(existingBlocks),
-  };
-}
-
-export function createSlideFlowchartBlock(
-  existingBlocks: SlideBlock[],
-  kind: FlowchartNodeKind,
-): SlideBlock {
-  return {
-    ...withSlideDiagramContent(
-      createSlideBlock('text', existingBlocks.length),
-      buildSlideFlowchartMarkdown(kind),
-    ),
-    ...nextDiagramGeometry(existingBlocks),
   };
 }

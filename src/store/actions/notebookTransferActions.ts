@@ -44,7 +44,7 @@ export const createNotebookTransferActions = ({ set, get }: StoreActionContext):
     }
   },
 
-  importNotebookFromFile: async () => {
+  importNotebookFromFile: async (file) => {
     if (get().notebookTransfer) return;
     set({ notebookTransfer: 'import' });
     try {
@@ -61,7 +61,7 @@ export const createNotebookTransferActions = ({ set, get }: StoreActionContext):
         }
       }
       if (get().doc.id !== book) return;
-      const imported = await api.importNotebookFromFile();
+      const imported = await api.importNotebookFromFile(file);
       if (!imported) return;
       const normalized = normalizeDoc(imported);
       if (api.isTauriRuntime()) {

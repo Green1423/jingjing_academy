@@ -73,7 +73,7 @@ export const VARIANT_DESCRIPTIONS: Record<string, string> = {
   'scatter:labelTop':
     '每一行是一组 X / Y 数值点；每个点上方显示 "X, Y" 坐标标签。',
   'scatter:bubbleGradient':
-    '每一行是一组 X / Y 数值点；气泡大小随 Y 值变化，并用主题色径向渐变填充。',
+    '每行填写 X 和 Y 值。气泡使用主题色渐变，大小留空时按 Y 值计算。',
   'radar:styled':
     '每一行是一个评价指标（标签），每一列是一个数据系列；交替底色网格、菱形标记与加粗指标名，至少 3 个指标。',
   'radar:multiple':

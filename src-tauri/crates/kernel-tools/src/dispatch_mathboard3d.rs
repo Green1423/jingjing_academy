@@ -42,7 +42,9 @@ fn new_board_for_dimension(dimension: &str, title: &str) -> Value {
     if let Some(map) = board.as_object_mut() {
         map.insert("title".into(), Value::String(title.to_string()));
         map.insert("mode".into(), Value::String(dimension.to_string()));
-        if dimension == "3d" {
+        if dimension == "complex" {
+            map.insert("complexPlane".into(), new_math_board());
+        } else if dimension == "3d" {
             map.insert("scene3d".into(), new_3d_scene());
         }
     }
@@ -119,7 +121,7 @@ fn board_must_be_dimension(board: &Value, expected: &str, tool: &str, file_id: O
     if board_mode(board) == expected {
         return Ok(());
     }
-    let switch = if expected == "3d" { "mathboard_set_dimension(mode=\"3d\")" } else { "mathboard_set_dimension(mode=\"2d\")" };
+    let switch = if expected == "complex" { "mathboard_set_dimension(mode=\"complex\")" } else if expected == "3d" { "mathboard_set_dimension(mode=\"3d\")" } else { "mathboard_set_dimension(mode=\"2d\")" };
     Err(ToolError::InvalidArgs(format!(
         "MATHBOARD_DIMENSION_MISMATCH: `{tool}` 只能编辑 {expected} 画板，但{}当前是 {} 画板。请切回对应维度或使用对应维度的工具{}（`{switch}` 仅用于当前活动数学画板；不要用错维度的对象 id）。",
         file_id.map(|id| format!("后台文件 `{id}` ")).unwrap_or_default(),
@@ -160,7 +162,8 @@ pub(super) async fn mathboard_create_file(
     let dimension = match args.get("dimension").and_then(Value::as_str).unwrap_or("2d") {
         "2d" => "2d",
         "3d" => "3d",
-        _ => return Err(ToolError::InvalidArgs("dimension 必须是 \"2d\" 或 \"3d\"".into())),
+        "complex" => "complex",
+        _ => return Err(ToolError::InvalidArgs("dimension 必须是 \"2d\"、\"3d\" 或 \"complex\"".into())),
     };
     let mut doc = ctx.document.write().await;
     let sid = doc
@@ -225,7 +228,7 @@ pub(super) async fn mathboard_create_file(
     doc.sync_active_session_stage();
     let snapshot_doc = doc.clone();
     drop(doc);
-    let write_tool = if dimension == "3d" { "mathboard3d_upsert" } else { "mathboard_upsert" };
+    let write_tool = if dimension == "complex" { "mathboard_complex_upsert" } else if dimension == "3d" { "mathboard3d_upsert" } else { "mathboard_upsert" };
     Ok(DispatchOutput::step(
         format!(
             "已为当前 Canvas 会话在后台创建 {dimension} 数学画板《{title}》（fileId `{file_id}`，文件名 `{file_name}`）。当前舞台、卡片、活动文件与步骤均未切换。下一步：调用 `{write_tool}` 时必须带 `fileId=\"{file_id}\"` 完成绘制（可多次增量），再用 `canvas_insert_math_image(fileId=\"{file_id}\")` 插入当前画布。"
@@ -239,8 +242,8 @@ pub(super) async fn mathboard_set_dimension(
     ctx: &StudyToolContext,
 ) -> Result<DispatchOutput, ToolError> {
     let mode = req_str(args, "mode")?;
-    if mode != "2d" && mode != "3d" {
-        return Err(ToolError::InvalidArgs("mode 必须是 \"2d\" 或 \"3d\"".into()));
+    if !matches!(mode.as_str(), "2d" | "3d" | "complex") {
+        return Err(ToolError::InvalidArgs("mode 必须是 \"2d\"、\"3d\" 或 \"complex\"".into()));
     }
     let mut doc = ctx.document.write().await;
     require_active_math_stage(&doc, "mathboard_set_dimension")?;
@@ -253,14 +256,18 @@ pub(super) async fn mathboard_set_dimension(
     }
     let board = raw.as_object_mut().expect("board is object");
     board.insert("mode".into(), Value::String(mode.to_string()));
-    if mode == "3d" {
+    if mode == "complex" {
+        board.entry("complexPlane").or_insert_with(new_math_board);
+    } else if mode == "3d" {
         ensure_3d_scene(board);
     }
     doc.revision += 1;
     doc.sync_active_session_stage();
     let snapshot_doc = doc.clone();
     drop(doc);
-    let content = if mode == "3d" {
+    let content = if mode == "complex" {
+        "已切换到复平面。使用 mathboard_complex_read 查看，再用 mathboard_complex_upsert 或 mathboard_complex_remove 修改。x 为实部，y 为虚部。"
+    } else if mode == "3d" {
         "已把当前数学画板切换到 3D。原有 2D 对象与 3D 场景分别保存，可随时切回。下一步先调用 `mathboard3d_read` 查看场景对象/id，再用 `mathboard3d_upsert` / `mathboard3d_remove` 修改；不要传 view/相机。讲解后用 `mathboard_set_dimension(mode=\"2d\")` 回到平面视图。"
     } else {
         "已把当前数学画板切换到 2D。3D 场景保留未删。下一步先调用 `mathboard_read` 查看平面对象/id，再用 `mathboard_upsert` / `mathboard_remove` 修改；需要空间视图时再 `mathboard_set_dimension(mode=\"3d\")`。"
@@ -731,19 +738,80 @@ pub(super) async fn read_2d_archived(
     Ok(DispatchOutput::step(payload.to_string(), None))
 }
 
-pub(super) async fn upsert_2d_archived(
-    file_id: &str,
+fn planar_target(doc: &CanvasDocument, file_id: Option<&str>, dimension: &str, action: &str) -> Result<(Value, Option<usize>), ToolError> {
+    let prefix = if dimension == "complex" { "mathboard_complex" } else { "mathboard" };
+    let tool = format!("{prefix}_{action}");
+    if file_id.is_none() { require_active_math_stage(doc, &tool)?; }
+    let (board, index) = scene_root(doc, file_id)?;
+    board_must_be_dimension(board, dimension, &tool, file_id)?;
+    Ok((board.clone(), index))
+}
+
+fn plane_fields<'a>(board: &'a mut Value, dimension: &str) -> Result<&'a mut Map<String,Value>,ToolError> {
+    let root = board.as_object_mut().ok_or_else(|| ToolError::InvalidArgs("画板数据无效".into()))?;
+    if dimension == "complex" {
+        return root.entry("complexPlane").or_insert_with(new_math_board).as_object_mut()
+            .ok_or_else(|| ToolError::InvalidArgs("复平面数据无效".into()));
+    }
+    Ok(root)
+}
+
+pub(super) async fn mathboard_complex_read(args: &Value, ctx: &StudyToolContext) -> Result<DispatchOutput,ToolError> {
+    let file_id = read_file_id(args)?;
+    let doc = ctx.document.read().await;
+    let (board, _) = planar_target(&doc, file_id.as_deref(), "complex", "read")?;
+    let plane = &board["complexPlane"];
+    Ok(DispatchOutput::step(json!({
+        "mathBoard": plane, "activeDimension":"complex", "fileId":file_id,
+        "objectCount":plane["objects"].as_array().map_or(0, Vec::len),
+        "guidance":"x 是实部，y 是虚部。可用 mathboard_complex_upsert 和 mathboard_complex_remove，视口只读。"
+    }).to_string(), None))
+}
+
+pub(super) async fn mathboard_complex_upsert(args: &Value, ctx: &StudyToolContext) -> Result<DispatchOutput, ToolError> {
+    let file_id = read_file_id(args)?;
+    let fields = args.as_object().ok_or_else(|| ToolError::InvalidArgs("参数必须是对象".into()))?;
+    if fields.keys().any(|k| !matches!(k.as_str(), "objects" | "replace" | "fileId")) {
+        return Err(ToolError::InvalidArgs("VIEWPORT_READ_ONLY: 复平面仅接受 objects、replace、fileId".into()));
+    }
+    let objects = args["objects"].as_array().ok_or_else(|| ToolError::InvalidArgs("缺少 objects 数组".into()))?;
+    if objects.len() > MAX_OBJECTS_PER_CALL || objects.is_empty() && args["replace"] != true {
+        return Err(ToolError::InvalidArgs("需提供 1 至 200 个几何对象，清空使用 replace:true".into()));
+    }
+    upsert_plane(file_id.as_deref(), "complex", args, ctx).await
+}
+
+pub(super) async fn mathboard_complex_remove(args: &Value, ctx: &StudyToolContext) -> Result<DispatchOutput, ToolError> {
+    let file_id = read_file_id(args)?;
+    let ids = args["ids"].as_array().ok_or_else(|| ToolError::InvalidArgs("缺少 ids 数组".into()))?;
+    if ids.is_empty() || ids.len() > MAX_REMOVE_IDS_PER_CALL ||
+        ids.iter().any(|id| id.as_str().is_none_or(|s| s.trim().is_empty())) {
+        return Err(ToolError::InvalidArgs("ids 必须为 1 至 200 个非空字符串".into()));
+    }
+    remove_plane(file_id.as_deref(), "complex", args, ctx).await
+}
+
+pub(super) async fn upsert_2d_archived(file_id: &str, args: &Value, ctx: &StudyToolContext) -> Result<DispatchOutput,ToolError> {
+    upsert_plane(Some(file_id), "2d", args, ctx).await
+}
+pub(super) async fn remove_2d_archived(file_id: &str, args: &Value, ctx: &StudyToolContext) -> Result<DispatchOutput,ToolError> {
+    remove_plane(Some(file_id), "2d", args, ctx).await
+}
+
+async fn upsert_plane(
+    file_id: Option<&str>,
+    dimension: &str,
     args: &Value,
     ctx: &StudyToolContext,
 ) -> Result<DispatchOutput, ToolError> {
     let incoming_raw = args.get("objects").and_then(Value::as_array).expect("outer parser validated array");
     let replace = args.get("replace").and_then(Value::as_bool).unwrap_or(false);
     let mut doc = ctx.document.write().await;
-    let archived = archived_index(&doc, file_id)?;
-    let mut board = load_board(&doc, Some(file_id), Some(archived));
-    board_must_be_dimension(&board, "2d", "mathboard_upsert", Some(file_id))?;
-    if !board.is_object() { board = super::dispatch_mathboard::new_math_board(); }
-    let map = board.as_object_mut().expect("board object");
+    let (mut board, archived) = planar_target(&doc, file_id, dimension, "upsert")?;
+    let label = file_id.map_or_else(|| "当前复平面".to_owned(), |id| format!("后台 {dimension} 数学画板 {id}"));
+    let hint = file_id.map_or_else(|| "用 stage_point_and_say 讲解，随后 commit_step。".to_owned(),
+        |id| format!("当前 Canvas 未切换。完成后调用 canvas_insert_math_image(fileId=\"{id}\")。"));
+    let map = plane_fields(&mut board, dimension)?;
     let existing_objects = map.get("objects").and_then(Value::as_array).cloned().unwrap_or_default();
     let mut incoming: Vec<Value> = Vec::new();
     let mut seen_ids: HashSet<String> = HashSet::new();
@@ -794,17 +862,17 @@ pub(super) async fn upsert_2d_archived(
             let Some(id) = existing.get("id").and_then(Value::as_str) else { continue };
             if incoming.iter().any(|item| item.get("id").and_then(Value::as_str) == Some(id)) { continue; }
             let kind = existing.get("kind").and_then(Value::as_str).unwrap_or_default();
-            let fields = existing.as_object().expect("existing object");
+            let fields = existing.as_object().ok_or_else(|| ToolError::InvalidArgs("对象格式无效".into()))?;
             validate_mathboard_references(id, kind, fields, &available)?;
         }
     }
-    let map = board.as_object_mut().expect("board object");
+    let map = plane_fields(&mut board, dimension)?;
     match args.get("title") {
         Some(Value::String(title)) if !title.trim().is_empty() => { map.insert("title".into(), Value::String(title.trim().to_string())); }
         Some(Value::Null) => { map.remove("title"); }
         _ => {}
     }
-    let objects = map.get_mut("objects").and_then(Value::as_array_mut).expect("math board objects array");
+    let objects = map.get_mut("objects").and_then(Value::as_array_mut).ok_or_else(|| ToolError::InvalidArgs("对象列表无效".into()))?;
     let mut added = 0usize;
     let mut updated = 0usize;
     if replace { *objects = incoming.clone(); added = incoming.len(); }
@@ -827,26 +895,27 @@ pub(super) async fn upsert_2d_archived(
     let total = objects.len();
     let desc = describe_objects(objects, 48);
     let focus_target_id = incoming.last().and_then(|o| o.get("id").and_then(Value::as_str)).map(str::to_string);
-    let content = format!("已更新后台 2D 数学画板 `{file_id}`：新增 {added} 个、更新 {updated} 个对象，当前共 {total} 个对象：{desc}。当前 Canvas 未切换；完成后调用 `canvas_insert_math_image(fileId=\"{file_id}\")` 插入。");
-    write_board_back(&mut doc, Some(archived), board);
+    let content = format!("已更新{label}：新增 {added} 个、更新 {updated} 个对象，当前共 {total} 个对象：{desc}。{hint}");
+    write_board_back(&mut doc, archived, board);
     let snapshot_doc = doc.clone();
     drop(doc);
     Ok(DispatchOutput::step(content, Some(StudyUiEffect::CanvasMutated { document: snapshot_doc, focus_target_id })))
 }
 
-pub(super) async fn remove_2d_archived(
-    file_id: &str,
+async fn remove_plane(
+    file_id: Option<&str>,
+    dimension: &str,
     args: &Value,
     ctx: &StudyToolContext,
 ) -> Result<DispatchOutput, ToolError> {
     let ids = args.get("ids").and_then(Value::as_array).expect("outer parser validated ids");
     let requested: Vec<String> = ids.iter().filter_map(Value::as_str).map(|s| s.trim().to_string()).collect();
     let mut doc = ctx.document.write().await;
-    let archived = archived_index(&doc, file_id)?;
-    let mut board = load_board(&doc, Some(file_id), Some(archived));
-    board_must_be_dimension(&board, "2d", "mathboard_remove", Some(file_id))?;
-    if !board.is_object() { board = super::dispatch_mathboard::new_math_board(); }
-    let map = board.as_object_mut().expect("board object");
+    let (mut board, archived) = planar_target(&doc, file_id, dimension, "remove")?;
+    let label = file_id.map_or_else(|| "当前复平面".to_owned(), |id| format!("后台 {dimension} 数学画板 {id}"));
+    let hint = file_id.map_or_else(|| "用 stage_point_and_say 讲解，随后 commit_step。".to_owned(),
+        |id| format!("当前 Canvas 未切换。完成后调用 canvas_insert_math_image(fileId=\"{id}\")。"));
+    let map = plane_fields(&mut board, dimension)?;
     let existing = map.get("objects").and_then(Value::as_array).cloned().unwrap_or_default();
     let existing_ids: HashSet<&str> = existing.iter().filter_map(|o| o.get("id").and_then(Value::as_str)).collect();
     let mut removed_ids: HashSet<String> = requested.iter().filter(|id| existing_ids.contains(id.as_str())).cloned().collect();
@@ -873,14 +942,14 @@ pub(super) async fn remove_2d_archived(
         }
         if !changed { break; }
     }
-    let objects = map.get_mut("objects").and_then(Value::as_array_mut).expect("math board objects array");
+    let objects = map.get_mut("objects").and_then(Value::as_array_mut).ok_or_else(|| ToolError::InvalidArgs("对象列表无效".into()))?;
     objects.retain(|o| !o.get("id").and_then(Value::as_str).is_some_and(|id| removed_ids.contains(id)));
     let remaining = objects.len();
     let focus_target_id = objects.first().and_then(|o| o.get("id").and_then(Value::as_str)).map(str::to_string);
-    let mut content = format!("已从后台 2D 数学画板 `{file_id}` 删除 {} 个对象。", removed_ids.len());
+    let mut content = format!("已从{label} 删除 {} 个对象。", removed_ids.len());
     if !auto_removed.is_empty() { content.push_str(&format!("自动连带删除依赖对象：{}。", auto_removed.join(", "))); }
-    content.push_str(&format!("当前剩余 {remaining} 个对象：{}。继续用 mathboard_upsert(fileId=\"{file_id}\") 绘制后插入画布。", if remaining == 0 { "（空）".into() } else { describe_objects(objects, 48) }));
-    write_board_back(&mut doc, Some(archived), board);
+    content.push_str(&format!("当前剩余 {remaining} 个对象：{}。{hint}", if remaining == 0 { "（空）".into() } else { describe_objects(objects, 48) }));
+    write_board_back(&mut doc, archived, board);
     let snapshot_doc = doc.clone();
     drop(doc);
     Ok(DispatchOutput::step(content, Some(StudyUiEffect::CanvasMutated { document: snapshot_doc, focus_target_id })))
@@ -1095,5 +1164,46 @@ mod tests {
         }
         let canvas = engine.schemas_for_mode(kernel_vault::TeachingMode::CanvasStep).into_iter().find(|s| s.name == "canvas_insert_math_image").unwrap();
         assert!(canvas.description.contains("3D") && canvas.description.contains("后台"));
+    }
+
+    #[tokio::test]
+    async fn complex_tools_are_dimension_scoped_and_canvas_can_insert_complex_files() {
+        for canvas in [false, true] {
+            let tmp = std::env::temp_dir().join(format!("jj_complex_{}", Uuid::new_v4()));
+            let ctx = test_ctx(&tmp, false);
+            let engine = ToolEngine::default();
+            let (mode, stage) = if canvas { (kernel_vault::TeachingMode::CanvasStep, StageKind::Canvas) }
+                else { (kernel_vault::TeachingMode::MathStep, StageKind::Math) };
+            activate(&ctx, "complex", stage, mode).await;
+            let mut args = json!({});
+            if canvas {
+                let res = call(&engine,&ctx,"create","mathboard_create_file",r#"{"title":"复数图","dimension":"complex"}"#,mode).await;
+                assert!(!res.is_error, "{}",res.content);
+                args["fileId"] = json!(ctx.document.read().await.stage_files.as_ref().unwrap().last().unwrap().id);
+            } else {
+                let res = call(&engine,&ctx,"switch","mathboard_set_dimension",r#"{"mode":"complex"}"#,mode).await;
+                assert!(!res.is_error, "{}",res.content);
+            }
+            let mut change = args.clone();
+            change["objects"] = json!([{"id":"z","kind":"point","label":"z","x":3,"y":4},{"id":"w","kind":"point","x":3,"y":-4},{"id":"s","kind":"segment","from":"z","to":"w"}]);
+            let wrong = call(&engine,&ctx,"wrong","mathboard_upsert",&change.to_string(),mode).await;
+            assert!(wrong.is_error,"{}",wrong.content);
+            let res = call(&engine,&ctx,"write","mathboard_complex_upsert",&change.to_string(),mode).await;
+            assert!(!res.is_error, "{}",res.content);
+            let read = call(&engine,&ctx,"read","mathboard_complex_read",&args.to_string(),mode).await;
+            assert!(read.content.contains("\"objectCount\":3"),"{}",read.content);
+            change["viewport"] = json!({});
+            let bad = call(&engine,&ctx,"bad","mathboard_complex_upsert",&change.to_string(),mode).await;
+            assert!(bad.is_error && bad.content.contains("VIEWPORT_READ_ONLY"));
+            if canvas {
+                let res = call(&engine,&ctx,"insert","canvas_insert_math_image",&args.to_string(),mode).await;
+                assert!(!res.is_error,"{}",res.content);
+                assert!(ctx.document.read().await.math_board.is_none());
+            }
+            args["ids"]=json!(["z"]);
+            let remove = call(&engine,&ctx,"remove","mathboard_complex_remove",&args.to_string(),mode).await;
+            assert!(!remove.is_error && remove.content.contains("剩余 1"),"{}",remove.content);
+            let _ = std::fs::remove_dir_all(tmp);
+        }
     }
 }

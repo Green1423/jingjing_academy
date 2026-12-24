@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { SliderContextMenu } from './SliderContextMenu';
 import { CompactRangeSlider } from './CompactRangeSlider';
 
 export interface SliderControlModel {
@@ -30,6 +31,7 @@ interface SliderControlCardProps {
   onPreview?: (value: number) => void;
   onPreviewEnd?: () => void;
   onCommit: (value: number) => void;
+  onDelete: (id: string) => void;
   onEdit?: (id: string) => void;
 }
 
@@ -72,6 +74,7 @@ export const SliderControlCard: React.FC<SliderControlCardProps> = ({
   onPreview,
   onPreviewEnd,
   onCommit,
+  onDelete,
   onEdit,
 }) => {
   const min = Number.isFinite(slider.min) ? slider.min : 0;
@@ -160,7 +163,9 @@ export const SliderControlCard: React.FC<SliderControlCardProps> = ({
   const resetText = () => showPreview(committedRef.current);
 
   return (
-    <div
+    <SliderContextMenu
+      name={slider.name}
+      onDelete={() => onDelete(slider.id)}
       data-testid={testIds.row}
       data-slider-id={slider.id}
       data-slider-name={slider.name}
@@ -250,6 +255,6 @@ export const SliderControlCard: React.FC<SliderControlCardProps> = ({
         <span>步长 {formatSliderNumber(step)}</span>
         <span>{formatSliderNumber(max)}</span>
       </div>
-    </div>
+    </SliderContextMenu>
   );
 };

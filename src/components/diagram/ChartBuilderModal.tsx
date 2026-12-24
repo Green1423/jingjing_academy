@@ -1,13 +1,12 @@
 import {
   useDeferredValue,
-  useEffect,
   useId,
   useMemo,
-  useRef,
   useState,
 } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { ChartColumn, ChartColumnBig, X } from 'lucide-react';
+import { useDiagramPreview } from './useDiagramPreview';
 import { serializeChartFence } from '@/utils/chartMarkdown';
 import { MarkdownNotePreview } from '@/components/MarkdownNotePreview';
 import {
@@ -42,6 +41,7 @@ import {
   isScatterDraft,
   matrixFieldsForType,
   nextDraftId,
+  pasteChartCells,
   shapeForType,
   switchSubtype,
   type CategoryDraft,
@@ -55,36 +55,23 @@ import { TEXT_FIELD_CLASS } from './chartBuilder/styles';
 
 export interface ChartBuilderModalProps {
   open: boolean;
+  initialSpec?: ChartSpec;
+  headerSlot?: React.ReactNode;
   onOpenChange: (open: boolean) => void;
   onInsert: (spec: ChartSpec) => void;
 }
 
-function useDebouncedValue<T>(value: T, delayMs: number): T {
-  const [debounced, setDebounced] = useState(value);
-  useEffect(() => {
-    const timer = window.setTimeout(() => setDebounced(value), delayMs);
-    return () => window.clearTimeout(timer);
-  }, [value, delayMs]);
-  return debounced;
+export function ChartBuilderModal(props: ChartBuilderModalProps) {
+  return props.open ? <ChartSession {...props} /> : null;
 }
 
-export function ChartBuilderModal({ open, onOpenChange, onInsert }: ChartBuilderModalProps) {
-  const [draft, setDraft] = useState<ChartDraft>(() => draftFromSpec(CHART_TEMPLATES[0].spec));
-  const [gaugeMin, setGaugeMin] = useState('0');
-  const [gaugeMax, setGaugeMax] = useState('100');
+function ChartSession({ open, onOpenChange, onInsert, initialSpec, headerSlot }: ChartBuilderModalProps) {
+  const [draft, setDraft] = useState<ChartDraft>(() => draftFromSpec(initialSpec ?? CHART_TEMPLATES[0].spec));
+  const [gaugeMin, setGaugeMin] = useState(() => String(initialSpec?.min ?? 0));
+  const [gaugeMax, setGaugeMax] = useState(() => String(initialSpec?.max ?? 100));
   const titleInputId = useId();
-  const wasOpenRef = useRef(open);
-
-  // Start from the standard sample data whenever a new builder session opens.
-  // The builder has no template dropdown; the type tree itself is the picker.
-  useEffect(() => {
-    if (open && !wasOpenRef.current) {
-      setDraft(draftFromSpec(CHART_TEMPLATES[0].spec));
-      setGaugeMin('0');
-      setGaugeMax('100');
-    }
-    wasOpenRef.current = open;
-  }, [open]);
+  const [failedPaste, setFailedPaste] = useState<CategoryDraft>();
+  const [accepted, accept] = useState<ChartSpec | null>(null);
 
   const subtype = findChartSubtype(draft.subtypeId);
   const category = findChartCategoryForSubtype(draft.subtypeId);
@@ -93,7 +80,7 @@ export function ChartBuilderModal({ open, onOpenChange, onInsert }: ChartBuilder
     [draft, gaugeMin, gaugeMax],
   );
   const deferredSpec = useDeferredValue(validation.spec);
-  const previewSpec = useDebouncedValue(deferredSpec, 180);
+  const previewSpec = useDiagramPreview(deferredSpec);
   const previewMarkdown = useMemo(
     () => (previewSpec ? serializeChartFence(previewSpec) : ''),
     [previewSpec],
@@ -317,7 +304,7 @@ export function ChartBuilderModal({ open, onOpenChange, onInsert }: ChartBuilder
   const updateScatterPoint = (
     seriesIndex: number,
     pointIndex: number,
-    axis: 'x' | 'y',
+    axis: 'x' | 'y' | 'size',
     value: string,
   ) => {
     setDraft((prev) => {
@@ -332,8 +319,7 @@ export function ChartBuilderModal({ open, onOpenChange, onInsert }: ChartBuilder
                   pIndex === pointIndex
                     ? {
                         ...point,
-                        x: axis === 'x' ? value : point.x,
-                        y: axis === 'y' ? value : point.y,
+                        [axis]: value,
                       }
                     : point,
                 ),
@@ -502,7 +488,7 @@ export function ChartBuilderModal({ open, onOpenChange, onInsert }: ChartBuilder
   };
 
   const handleInsert = () => {
-    if (!validation.spec) return;
+    if (!validation.spec || needsConfirmation) return;
     onInsert(validation.spec);
   };
 
@@ -510,27 +496,29 @@ export function ChartBuilderModal({ open, onOpenChange, onInsert }: ChartBuilder
     validation.invalidValueCount > 0 ||
     validation.incompleteCount > 0 ||
     (validation.invalidDateCount ?? 0) > 0;
+  const needsConfirmation = hasSkipped && accepted !== validation.spec;
   const statusText = validation.spec
-    ? hasSkipped
-      ? '有效数据仍可插入，有问题的行会被跳过。'
-      : '数据有效，可以插入图表。'
+    ? needsConfirmation
+      ? '请补齐或删除标记行，避免丢失数据。'
+      : hasSkipped ? '将仅保存有效数据' : '数据有效'
     : validation.message || '请至少填写一行有效数据。';
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-[var(--md-sys-color-scrim)]/55" />
-        <Dialog.Content data-slot="dialog-content" className="fixed left-1/2 top-1/2 z-50 flex h-[min(780px,92dvh)] max-h-[92dvh] w-[min(1240px,96vw)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-3xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] shadow-2xl focus:outline-none">
-          <div className="flex shrink-0 items-start justify-between gap-3 border-b border-[var(--md-sys-color-outline-variant)] px-4 py-3.5 md:px-5">
+        <Dialog.Content data-slot="dialog-content" data-testid="chart-builder" className="fixed left-1/2 top-1/2 z-50 flex h-[min(780px,92dvh)] max-h-[92dvh] w-[min(1240px,96vw)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-3xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] shadow-2xl focus:outline-none">
+          <div className="flex flex-wrap shrink-0 items-center justify-between gap-2 border-b border-[var(--md-sys-color-outline-variant)] px-4 py-3.5 md:px-5">
             <div className="min-w-0">
               <Dialog.Title className="flex items-center gap-2 text-jj-15 font-semibold text-[var(--md-sys-color-on-surface)]">
                 <ChartColumnBig className="h-4 w-4 text-[var(--md-sys-color-primary)]" />
-                插入图表
+                {initialSpec ? '编辑图表' : '插入图表'}
               </Dialog.Title>
-              <Dialog.Description className="mt-0.5 text-jj-11 leading-snug text-[var(--md-sys-color-on-surface-variant)]">
-                左侧选大类，中间选小类，右侧填写数据并实时预览。插入后会生成可继续编辑的图表卡片。
+              <Dialog.Description className="mt-0.5 max-sm:sr-only text-jj-11 leading-snug text-[var(--md-sys-color-on-surface-variant)]">
+                选择类型，在表格中编辑数据并预览。
               </Dialog.Description>
             </div>
+            {headerSlot}
             <Dialog.Close asChild>
               <button
                 type="button"
@@ -542,7 +530,7 @@ export function ChartBuilderModal({ open, onOpenChange, onInsert }: ChartBuilder
             </Dialog.Close>
           </div>
 
-          <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto md:grid-cols-[136px_164px_minmax(0,1fr)] md:overflow-hidden">
+          <div className="grid min-h-0 flex-1 grid-cols-1 max-md:auto-rows-max overflow-y-auto md:grid-cols-[136px_164px_minmax(0,1fr)] md:overflow-hidden">
             {/* Left: chart families */}
             <aside
               aria-label="图表大类"
@@ -612,8 +600,8 @@ export function ChartBuilderModal({ open, onOpenChange, onInsert }: ChartBuilder
             </aside>
 
             {/* Right: editable data + live preview */}
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 p-4 md:overflow-y-auto lg:flex-row lg:overflow-hidden">
-              <div className="min-h-0 min-w-0 flex-1 space-y-3 lg:overflow-y-auto lg:pr-1">
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 p-3 md:overflow-y-auto xl:flex-row xl:overflow-hidden">
+              <div className="min-w-0 shrink-0 space-y-3 xl:min-h-0 xl:flex-1 xl:overflow-y-auto xl:pr-1">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="text-jj-11 font-semibold text-[var(--md-sys-color-on-surface)]">
@@ -702,6 +690,12 @@ export function ChartBuilderModal({ open, onOpenChange, onInsert }: ChartBuilder
                   ) : (
                     <CategoryEditor
                       draft={draft as CategoryDraft}
+                      onPasteCells={(row, col, text) => {
+                        if (!isCategoryDraft(draft)) return;
+                        const next = pasteChartCells(draft, row, col, text);
+                        setFailedPaste(next ? undefined : draft);
+                        if (next) setDraft(next);
+                      }}
                       firstSeriesOnly={firstSeriesOnly}
                       dateLabels={subtype.type === 'calendar'}
                       labelTitle={categoryLabelTitle(subtype)}
@@ -716,6 +710,16 @@ export function ChartBuilderModal({ open, onOpenChange, onInsert }: ChartBuilder
                     />
                   )}
 
+                  {isCategoryDraft(draft) && !isGauge && <p className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">
+                    可在单元格中粘贴多行表格数据，首列为标签。
+                  </p>}
+                  {failedPaste === draft && <p role="status" className="text-xs text-[var(--md-sys-color-error)]">
+                    未粘贴。请检查各行列数及当前图表支持的系列数量。
+                  </p>}
+                  {hasSkipped && validation.spec && <label className="flex gap-2 text-xs">
+                    <input type="checkbox" checked={!needsConfirmation}
+                      onChange={e => accept(e.target.checked ? validation.spec : null)} />仅使用有效数据，跳过有问题的行
+                  </label>}
                   {hints.length > 0 && (
                     <div className="space-y-1 rounded-xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] px-3 py-2">
                       {hints.map((hint) => (
@@ -731,7 +735,7 @@ export function ChartBuilderModal({ open, onOpenChange, onInsert }: ChartBuilder
                 </section>
               </div>
 
-              <div className="flex min-h-[290px] min-w-0 flex-1 flex-col gap-2 lg:min-h-0 lg:w-[46%] lg:flex-none">
+              <div className="flex min-h-[290px] min-w-0 flex-1 flex-col gap-2 xl:min-h-0 xl:w-[45%] xl:flex-none">
                 <div className="flex shrink-0 items-center justify-between gap-2">
                   <div className="text-jj-11 font-medium text-[var(--md-sys-color-on-surface-variant)]">
                     实时预览
@@ -755,7 +759,7 @@ export function ChartBuilderModal({ open, onOpenChange, onInsert }: ChartBuilder
                   )}
                 </div>
                 <p className="shrink-0 text-jj-10-5 leading-relaxed text-[var(--md-sys-color-on-surface-variant)]">
-                  插入后会生成一个可编辑的笔记卡片，图表以 chart 代码块保存，可在卡片中继续修改数据。
+                  {initialSpec ? '保存后原位更新图表。' : '插入后仍可编辑数据和图表类型。'}
                 </p>
               </div>
             </div>
@@ -783,13 +787,13 @@ export function ChartBuilderModal({ open, onOpenChange, onInsert }: ChartBuilder
               </Dialog.Close>
               <button
                 type="button"
-                disabled={!validation.spec}
+                disabled={!validation.spec || needsConfirmation}
                 onClick={handleInsert}
-                title={validation.spec ? '插入图表卡片' : '请先填写有效的图表数据'}
+                title={validation.spec ? (initialSpec ? '保存图表' : '插入图表卡片') : '请先填写有效的图表数据'}
                 className="jj-btn-sm inline-flex items-center gap-1.5 rounded-full bg-[var(--md-sys-color-primary)] px-4 text-jj-12 font-medium text-[var(--md-sys-color-on-primary)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <ChartColumnBig className="h-3.5 w-3.5" />
-                插入图表
+                {initialSpec ? '保存图表' : '插入图表'}
               </button>
             </div>
           </div>

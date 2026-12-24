@@ -21,9 +21,20 @@ export function resetTransientNotebookState(
   viewMode: AcademyStoreState['viewMode'] = 'hub',
 ): Partial<AcademyStoreState> {
   return {
+    ...resetTransientSessionState(),
     viewMode,
-    activeSessionId: null,
     selectedExamPaperId: null,
+    viewingMaterialId: null,
+    dueSchedule: null,
+    autoAdvanceStep: false,
+    conciergeRunning: false,
+    createModalOpen: false,
+  };
+}
+
+export function resetTransientSessionState(): Partial<AcademyStoreState> {
+  return {
+    activeSessionId: null,
     stepMode: false,
     marqueeMode: false,
     chatDrawerOpen: false,
@@ -34,9 +45,7 @@ export function resetTransientNotebookState(
     selectedMindmapNodeId: null,
     selectedSlideBlockId: null,
     editingCardId: null,
-    viewingMaterialId: null,
     pendingTextAsk: null,
-    dueSchedule: null,
     pendingApproval: null,
     pendingQuestion: null,
     socraticModalOpen: false,
@@ -53,14 +62,12 @@ export function resetTransientNotebookState(
     ttsPlayback: null,
     lessonNarrationPending: false,
     autoCompleteSteps: false,
-    autoAdvanceStep: false,
     autoAdvanceCountdownSec: null,
     autoAdvanceNarrationPage: null,
     docUndoStack: [],
     docRedoStack: [],
     isRunning: false,
     isThinking: false,
-    conciergeRunning: false,
     streamingAssistantId: null,
     focusPose: 'idle',
     focusBubble: null,
@@ -71,7 +78,6 @@ export function resetTransientNotebookState(
     lessonNextSuggestions: [],
     retryPrompt: null,
     retryBusy: false,
-    createModalOpen: false,
   };
 }
 

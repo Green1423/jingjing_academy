@@ -2,6 +2,10 @@
 import type { CanvasDocument, PermissionPreset } from '@/types/models';
 import * as api from '@/api/kernel';
 import { syncWorkingStageIntoSession } from '../documentHelpers';
+import { syncSlideEdits } from '@/utils/slideSteps';
+import { getActiveStage } from '@/utils/stepFlow';
+import { reconcileStepEditView } from '@/utils/stepEdit';
+import { narrationBeatsFromFocus } from '@/utils/narration';
 import { syncUserPictureEditToSteps } from '@/utils/stepContentSync';
 import { isTerminalApprovalError } from '@/utils/approvalExpiry';
 import {
@@ -21,6 +25,18 @@ function pushHistory(stack: CanvasDocument[], doc: CanvasDocument): CanvasDocume
   return [...stack.slice(-29), doc];
 }
 
+/** Keep the live focus and persisted session together on reorder, edit, undo and redo. */
+function slideViewChange(state: AcademyStore, next: CanvasDocument): Partial<AcademyStore> {
+  if (state.doc.steps === next.steps || state.doc.slideDeck === next.slideDeck ||
+      getActiveStage(state.doc, state.activeSessionId) !== 'slide') return {};
+  const view = captureSessionViewState(state);
+  const patch = reconcileStepEditView(state.doc.steps, next.steps, view);
+  const active = next.steps.find(s => s.stepIndex === patch.activeStepIndex);
+  const invalidated = { stepCandidate: null, pendingStepPrefetch: null, autoAdvanceCountdownSec: null };
+  if (!view.stepMode) return { ...invalidated, activeStepIndex: patch.activeStepIndex };
+  return { ...invalidated, ...patch, focusBeats: narrationBeatsFromFocus(active?.focus) };
+}
+
 function moveDocumentHistory({ set, get }: StoreActionContext, direction: 'undo' | 'redo'): void {
   const state = get();
   const { doc: current, activeSessionId, docUndoStack, docRedoStack } = state;
@@ -34,11 +50,13 @@ function moveDocumentHistory({ set, get }: StoreActionContext, direction: 'undo'
   if (!entry || entry.id !== current.id || entry.activeSessionId !== current.activeSessionId) return;
   // Reapply content as a new revision while keeping the live session view.
   const synced = syncWorkingStageIntoSession({ ...entry, revision: current.revision + 1 }, activeSessionId);
+  const changes = slideViewChange(state, synced);
   const doc = activeSessionId && state.viewMode === 'session'
-    ? withSessionViewState(synced, activeSessionId, captureSessionViewState(state))
+    ? withSessionViewState(synced, activeSessionId, captureSessionViewState({ ...state, ...changes }))
     : synced;
   set({
     doc,
+    ...changes,
     docUndoStack: undo ? stack.slice(0, -1) : pushHistory(docUndoStack, current),
     docRedoStack: undo ? pushHistory(docRedoStack, current) : stack.slice(0, -1),
   });
@@ -71,7 +89,9 @@ export const createDocumentActions = ({ set, get }: StoreActionContext): Pick<
 
   mutateDocument: (updater, options) => {
     const prev = get().doc;
-    const updated = updater(prev);
+    const result = updater(prev);
+    const updated = result.slideDeck !== prev.slideDeck && getActiveStage(prev, get().activeSessionId) === 'slide'
+      ? syncSlideEdits(prev, result) : result;
     if (
       mainlineHasThreeTierBranches(prev, get().activeSessionId) &&
       mainlineFilePayloadChanged(prev, updated)
@@ -91,11 +111,16 @@ export const createDocumentActions = ({ set, get }: StoreActionContext): Pick<
       }),
     };
     const synced = syncWorkingStageIntoSession(withSyncedSteps, get().activeSessionId);
-    const bumped: CanvasDocument = { ...synced, revision: prev.revision + 1 };
+    const state = get();
+    const changes = options?.preserveHistory ? {} : slideViewChange(state, synced);
+    const saved = changes.activeStepIndex !== undefined && state.activeSessionId
+      ? withSessionViewState(synced, state.activeSessionId, captureSessionViewState({ ...state, ...changes }))
+      : synced;
+    const bumped: CanvasDocument = { ...saved, revision: prev.revision + 1 };
     if (options?.preserveHistory) {
       set({ doc: bumped });
     } else {
-      set({ doc: bumped, docUndoStack: pushHistory(get().docUndoStack, prev), docRedoStack: [] });
+      set({ doc: bumped, ...changes, docUndoStack: pushHistory(get().docUndoStack, prev), docRedoStack: [] });
     }
     void api.saveDocument(bumped);
     return true;

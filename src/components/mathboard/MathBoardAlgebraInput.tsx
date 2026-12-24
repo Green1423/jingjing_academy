@@ -2,7 +2,7 @@ import React, { useId, useRef, useState } from 'react';
 import { Plus, X } from 'lucide-react';
 
 export type MathBoardAlgebraSubmitResult =
-  | { ok: true; message?: string }
+  | { ok: true; message?: string; answer?: string }
   | { ok: false; error: string };
 
 export interface MathBoardAlgebraInputProps {
@@ -52,6 +52,7 @@ export function MathBoardAlgebraInput({
   onCancel,
 }: MathBoardAlgebraInputProps): React.JSX.Element {
   const [draft, setDraft] = useState(initialValue);
+  const [answer, setAnswer] = useState('');
   const [error, setError] = useState('');
   const inputRef = useRef<HTMLInputElement | null>(null);
   const errorId = useId();
@@ -69,6 +70,7 @@ export function MathBoardAlgebraInput({
         error: err instanceof Error && err.message ? err.message : '添加失败，请检查输入',
       };
     }
+    setAnswer(result.ok && result.answer ? raw + ' = ' + result.answer : '');
     if (result.ok) {
       setDraft('');
       setError('');
@@ -93,6 +95,7 @@ export function MathBoardAlgebraInput({
           value={draft}
           onChange={(event) => {
             setDraft(event.target.value);
+            setAnswer('');
             if (error) setError('');
           }}
           onKeyDown={(event) => {
@@ -103,6 +106,7 @@ export function MathBoardAlgebraInput({
                 return;
               }
               setDraft('');
+              setAnswer('');
               setError('');
             }
           }}
@@ -141,6 +145,11 @@ export function MathBoardAlgebraInput({
           </button>
         )}
       </div>
+      {answer && (
+        <output data-testid={testIdPrefix + '-answer'} className="max-h-16 overflow-y-auto px-1 font-mono text-xs wrap-anywhere text-[var(--md-sys-color-primary)]">
+          {answer}
+        </output>
+      )}
       {error && (
         <p
           id={errorId}

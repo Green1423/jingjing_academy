@@ -1,3 +1,4 @@
+import { algebraDependencies, algebraSettings } from '@/utils/mathboard/algebraDependencies';
 /**
  * Pure, serializable helpers for the 3D math-board scene: factories, tolerant
  * normalization, labels, formula summaries, default objects for each tool and
@@ -22,7 +23,7 @@ import {
   type MathBoard3DVector,
   type MathBoard3DView,
 } from '@/types/mathboard3d';
-import { displayMathBoard3DValue } from './expr';
+import { displayMathBoard3DValue, sanitizeSurfaceExpression } from './expr';
 
 export type MathBoard3DObjectKind = MathBoard3DObject['kind'];
 
@@ -37,6 +38,7 @@ export const MATHBOARD3D_COLOR_LABELS: Record<MathBoardColor, string> = {
 };
 
 export const MATHBOARD3D_KIND_LABELS: Record<MathBoard3DObjectKind, string> = {
+  unresolved: '待修正',
   point3d: '点',
   segment3d: '线段',
   vector3d: '向量',
@@ -59,11 +61,12 @@ export const MATHBOARD3D_MIN_ZOOM = 0.4;
 export const MATHBOARD3D_MAX_ZOOM = 3.5;
 
 const KIND_PREFIX: Record<MathBoard3DObjectKind, string> = {
-  point3d: 'p', segment3d: 's', vector3d: 'vec', slider3d: 'sl', polygon3d: 'g', box3d: 'box', sphere3d: 'sph',
+  unresolved: 'expr', point3d: 'p', segment3d: 's', vector3d: 'vec', slider3d: 'sl', polygon3d: 'g', box3d: 'box', sphere3d: 'sph',
   cylinder3d: 'cyl', cone3d: 'cone', surface3d: 'surf',
 };
 
 const DEFAULT_KIND_COLOR: Record<MathBoard3DObjectKind, MathBoardColor> = {
+  unresolved: 'error',
   point3d: 'primary',
   segment3d: 'primary',
   vector3d: 'primary',
@@ -77,7 +80,7 @@ const DEFAULT_KIND_COLOR: Record<MathBoard3DObjectKind, MathBoardColor> = {
 };
 
 export function isMathBoard3DObjectKind(value: unknown): value is MathBoard3DObjectKind {
-  return typeof value === 'string' && (MATHBOARD3D_KIND_ORDER as string[]).includes(value);
+  return value === 'unresolved' || typeof value === 'string' && (MATHBOARD3D_KIND_ORDER as string[]).includes(value);
 }
 
 export function isMathBoard3DColor(value: unknown): value is MathBoardColor {
@@ -148,6 +151,7 @@ function toInt(value: unknown): number | undefined {
 function normalizeBase(raw: Record<string, unknown>): Omit<MathBoard3DObject, 'kind'> | null {
   if (!isNonEmptyString(raw.id) || !isMathBoard3DObjectKind(raw.kind)) return null;
   const base: Record<string, unknown> = { id: raw.id.trim(), kind: raw.kind };
+  if (isNonEmptyString(raw.algebraInput)) base.algebraInput = raw.algebraInput.trim();
   if (isNonEmptyString(raw.label)) base.label = raw.label.trim().slice(0, 80);
   if (Array.isArray(raw.labelOffset) && raw.labelOffset.length === 2) {
     const dx = toFiniteNumber(raw.labelOffset[0]);
@@ -183,6 +187,9 @@ export function normalizeMathBoard3DScene(input: unknown): MathBoard3DScene {
     if (!base || taken.has(base.id)) continue;
     let obj: MathBoard3DObject | null = null;
     switch (item.kind) {
+      case 'unresolved':
+        if (base.algebraInput) obj = { ...base, kind: 'unresolved', algebraInput: base.algebraInput, settings: algebraSettings(item.settings), error: isNonEmptyString(item.error) ? item.error : '暂时无法绘制' };
+        break;
       case 'point3d':
         if (isScalar(item.x) && isScalar(item.y) && isScalar(item.z)) {
           obj = { ...base, kind: 'point3d', x: item.x, y: item.y, z: item.z } as MathBoard3DPoint;
@@ -270,9 +277,11 @@ export function normalizeMathBoard3DScene(input: unknown): MathBoard3DScene {
           isScalar(item.xMin) && isScalar(item.xMax) && isScalar(item.yMin) && isScalar(item.yMax)
         ) {
           const surface: MathBoard3DSurface = {
-            ...base, kind: 'surface3d', expr: item.expr.trim(),
+            ...base, kind: 'surface3d', expr: sanitizeSurfaceExpression(item.expr),
             xMin: item.xMin, xMax: item.xMax, yMin: item.yMin, yMax: item.yMax,
           };
+          if (isScalar(item.zMin)) surface.zMin = item.zMin;
+          if (isScalar(item.zMax)) surface.zMax = item.zMax;
           const resolution = toInt(item.resolution);
           if (resolution !== undefined) surface.resolution = Math.max(6, Math.min(48, resolution));
           if (typeof item.wireframe === 'boolean') surface.wireframe = item.wireframe;
@@ -321,6 +330,7 @@ export function collectMathBoard3DDeleteIds(scene: MathBoard3DScene, targetIds: 
   for (const obj of scene?.objects ?? []) {
     if (obj && typeof obj.id === 'string' && obj.id) existing.add(obj.id);
   }
+  const algebra = algebraDependencies(scene.objects);
   const removed = new Set<string>();
   for (const id of targetIds) {
     if (existing.has(id)) removed.add(id);
@@ -330,7 +340,7 @@ export function collectMathBoard3DDeleteIds(scene: MathBoard3DScene, targetIds: 
     changed = false;
     for (const obj of scene?.objects ?? []) {
       if (!obj || removed.has(obj.id)) continue;
-      if (mathBoard3DObjectRefs(obj).some((ref) => removed.has(ref))) {
+      if ([...mathBoard3DObjectRefs(obj), ...(algebra.get(obj.id) ?? [])].some(ref => removed.has(ref))) {
         removed.add(obj.id);
         changed = true;
       }
@@ -379,10 +389,26 @@ function pointRefName(scene: MathBoard3DScene | undefined, id: string): string {
   return scene ? `点 ${id}` : id;
 }
 
-/** Algebra-panel definition line for an object (numbers evaluated when possible). */
+/** Preserve the original syntax. Older files only have the stored components. */
+export function mathBoard3DAlgebraText(obj: MathBoard3DObject, scene: MathBoard3DScene): string {
+  if (obj.algebraInput) return obj.algebraInput;
+  switch (obj.kind) {
+    case 'surface3d':
+      if (obj.expr.includes('=')) return obj.expr;
+      return (obj.label?.endsWith('(x,y)') ? obj.label : 'z') + ' = ' + obj.expr;
+    case 'point3d':
+    case 'vector3d':
+      return (obj.label?.trim() || (obj.kind === 'vector3d' ? 'v' : 'P')) + ' = (' + [obj.x, obj.y, obj.z].join(', ') + ')';
+    default:
+      return (obj.label ? obj.label + ' = ' : '') + describeMathBoard3DObject(obj, scene);
+  }
+}
+
+/** Description for inspection, with bounds and other details. */
 export function describeMathBoard3DObject(obj: MathBoard3DObject, scene?: MathBoard3DScene): string {
   const n = (v: string | number | undefined, digits = 2) => displayMathBoard3DValue(v, digits);
   switch (obj.kind) {
+    case 'unresolved': return '⚠️ ' + obj.algebraInput + ' · ' + obj.error;
     case 'point3d': {
       const coords = `(${n(obj.x)}, ${n(obj.y)}, ${n(obj.z)})`;
       const label = obj.label?.trim();
@@ -407,6 +433,8 @@ export function describeMathBoard3DObject(obj: MathBoard3DObject, scene?: MathBo
     case 'cone3d':
       return `底面圆心 ${pointRefName(scene, obj.center)} · 半径 ${n(obj.radius)} · 高 ${n(obj.height)}`;
     case 'surface3d':
+      if (obj.expr.includes('=')) return obj.expr + ' · 范围 [' + n(obj.xMin) + ', ' + n(obj.xMax)
+        + '] × [' + n(obj.yMin) + ', ' + n(obj.yMax) + '] × [' + n(obj.zMin ?? -4) + ', ' + n(obj.zMax ?? 4) + ']';
       return `z = ${obj.expr} · 范围 [${n(obj.xMin)}, ${n(obj.xMax)}] × [${n(obj.yMin)}, ${n(obj.yMax)}]`;
     default:
       return '';
@@ -470,11 +498,14 @@ export interface MathBoard3DAppendResult {
  * Create a default object for a toolbar button, adding helper point objects
  * where the kind needs point references. Pure: returns the next scene.
  */
-export function appendDefaultMathBoard3DObject(scene: MathBoard3DScene, kind: MathBoard3DObjectKind): MathBoard3DAppendResult {
+export function appendDefaultMathBoard3DObject(scene: MathBoard3DScene, kind: MathBoard3DObjectKind,
+  selected: string[] = []): MathBoard3DAppendResult {
   const objects: MathBoard3DObject[] = [...scene.objects];
   const taken = () => new Set(objects.map((o) => o.id));
   const working: MathBoard3DScene = { ...scene, objects };
   const pointIds = () => objects.filter((o): o is MathBoard3DPoint => o.kind === 'point3d').map((o) => o.id);
+  const chosen = selected.map(id => objects.find((o): o is MathBoard3DPoint => o.id === id && o.kind === 'point3d'));
+  if (chosen.some(p => !p) || new Set(selected).size !== selected.length) throw new Error('请重新选择不同的点');
   const pushPoint = (pos: Vec3Input): MathBoard3DPoint => {
     const point = defaultPoint(working, pos);
     objects.push(point);
@@ -493,11 +524,12 @@ export function appendDefaultMathBoard3DObject(scene: MathBoard3DScene, kind: Ma
       break;
     }
     case 'segment3d': {
-      while (pointIds().length < 2) {
+      while (!selected.length && pointIds().length < 2) {
         const idx = pointIds().length;
         pushPoint(idx === 0 ? { x: -1, y: 0, z: 0 } : { x: 1, y: 0, z: 0 });
       }
-      const ids = pointIds();
+      const ids = selected.length ? selected : pointIds();
+      if (ids.length < 2) throw new Error('请选择两个端点');
       object = {
         id: makeMathBoard3DId('segment3d', taken()),
         kind: 'segment3d',
@@ -517,7 +549,7 @@ export function appendDefaultMathBoard3DObject(scene: MathBoard3DScene, kind: Ma
       );
       let label = 'v';
       let suffix = 1;
-      while (usedLabels.has(label)) {
+      while (usedLabels.has(label) || objects.some(o => o.kind === 'slider3d' && o.name === label)) {
         suffix += 1;
         label = `v${suffix}`;
       }
@@ -531,6 +563,14 @@ export function appendDefaultMathBoard3DObject(scene: MathBoard3DScene, kind: Ma
         z: 1,
         strokeWidth: 2.8,
       };
+      if (chosen.length) {
+        const [a,b] = chosen;
+        if (!a || !b) throw new Error('请选择向量的起点和终点');
+        for (const axis of ['x','y','z'] as const) object[axis] = `(${b[axis]})-(${a[axis]})`;
+        if (a.label && b.label && [a.label,b.label].every(l => /^[A-Za-z_]\w*$/.test(l))) {
+          object.algebraInput = `${label}=Vector(${a.label},${b.label})`;
+        }
+      }
       break;
     }
     case 'slider3d': {
@@ -571,13 +611,14 @@ export function appendDefaultMathBoard3DObject(scene: MathBoard3DScene, kind: Ma
       const defaults: Vec3Input[] = [
         { x: -1.2, y: -1, z: 0 }, { x: 1.2, y: -1, z: 0 }, { x: 0, y: 1.2, z: 0 },
       ];
-      while (pointIds().length < 3) pushPoint(defaults[pointIds().length]);
-      const ids = pointIds();
+      while (!selected.length && pointIds().length < 3) pushPoint(defaults[pointIds().length]);
+      const ids = selected.length ? selected : pointIds();
+      if (ids.length < 3) throw new Error('请至少选择三个顶点');
       object = {
         id: makeMathBoard3DId('polygon3d', taken()),
         kind: 'polygon3d',
         color: 'secondary',
-        vertices: ids.slice(-3),
+        vertices: selected.length ? [...ids] : ids.slice(-3),
         fillOpacity: 0.2,
       };
       break;
@@ -592,7 +633,7 @@ export function appendDefaultMathBoard3DObject(scene: MathBoard3DScene, kind: Ma
       };
       break;
     case 'sphere3d': {
-      const center = pushPoint({ x: 0, y: 0, z: 0 });
+      const center = chosen[0] ?? pushPoint({ x: 0, y: 0, z: 0 });
       object = {
         id: makeMathBoard3DId('sphere3d', taken()),
         kind: 'sphere3d',
@@ -604,7 +645,7 @@ export function appendDefaultMathBoard3DObject(scene: MathBoard3DScene, kind: Ma
       break;
     }
     case 'cylinder3d': {
-      const center = pushPoint({ x: 0, y: 0, z: 0 });
+      const center = chosen[0] ?? pushPoint({ x: 0, y: 0, z: 0 });
       object = {
         id: makeMathBoard3DId('cylinder3d', taken()),
         kind: 'cylinder3d',
@@ -617,7 +658,7 @@ export function appendDefaultMathBoard3DObject(scene: MathBoard3DScene, kind: Ma
       break;
     }
     case 'cone3d': {
-      const center = pushPoint({ x: 0, y: 0, z: 0 });
+      const center = chosen[0] ?? pushPoint({ x: 0, y: 0, z: 0 });
       object = {
         id: makeMathBoard3DId('cone3d', taken()),
         kind: 'cone3d',

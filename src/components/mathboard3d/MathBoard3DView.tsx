@@ -32,17 +32,21 @@ import {
 import { useMathBoard3DTheme } from './useMathBoard3DTheme';
 import { useMathBoard3DBridge, type MathBoard3DController } from './MathBoard3DBridge';
 import {
+  MATHBOARD3D_KIND_LABELS,
   MATHBOARD3D_MAX_ZOOM,
   MATHBOARD3D_MIN_ZOOM,
   appendDefaultMathBoard3DObject,
   collectMathBoard3DDeleteIds,
+  mathBoard3DAlgebraText,
   nextMathBoard3DColor,
   type MathBoard3DObjectKind,
 } from '@/utils/mathboard3d/scene';
-import { validateMathBoard3DScene } from '@/utils/mathboard3d/render';
-import { parseMathBoard3DAlgebraInput } from '@/utils/mathboard3d/algebraInput';
+import { resolveMathBoard3DScene } from '@/utils/mathboard3d/render';
+import { useAlgebraSelection } from '@/components/mathboard/useAlgebraSelection';
+import { useAcademyStore } from '@/store/useAcademyStore';
+import { applySceneChange, submitSceneExpression } from '@/utils/mathboard3d/algebraInput';
 import { ToggleChip } from './MathBoard3DControls';
-import { AlgebraPanel, SidebarRail3D, SlidersPanel3D, ToolsPanel, type SidebarTab } from './MathBoard3DPanels';
+import { AlgebraPanel, SidebarRail3D, SlidersPanel3D, ToolsPanel, type SurfaceOperation, type SidebarTab } from './MathBoard3DPanels';
 import { GraphSlidersDock } from '@/components/mathboard/GraphSlidersDock';
 import { MathBoardBottomSheet } from '@/components/mathboard/MathBoardWorkspaceShell';
 import { onStageMenuAction } from '@/components/contextmenu/stageMenuBus';
@@ -89,8 +93,12 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
     onChangeRef.current = onChange;
     const onViewChangeRef = useRef(onViewChange);
     onViewChangeRef.current = onViewChange;
-    const [selectedId, setSelectedId] = useState<string | null>(null);
+    const showToast = useAcademyStore(s => s.showToast);
+    const { selectedId, setSelectedId, highlightInput, selectEditableRow, showProperties } = useAlgebraSelection();
     const [previewSlider, setPreviewSlider] = useState<{ id: string; value: number } | null>(null);
+    const [pick, setPick] = useState<
+      { kind: MathBoard3DObjectKind; ids: string[] } | { kind: 'analysis'; operation: SurfaceOperation } | null
+    >(null);
     const [resetSpinKey, setResetSpinKey] = useState(0);
   const [tab, setTab] = useState<SidebarTab>('algebra');
   const panelId = useId();
@@ -132,7 +140,9 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
     }, []);
 
     const view = scene.view;
-    const issues = useMemo(() => validateMathBoard3DScene(scene), [scene]);
+    // Reuse the exact mesh for issue reporting and the committed canvas.
+    const resolved = useMemo(() => resolveMathBoard3DScene(scene), [scene.objects]);
+    const issues = resolved.issues;
     const sliders3d = useMemo(
       () =>
         scene.objects.filter(
@@ -143,11 +153,16 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
     const previewScene = useMemo(() => {
       if (!previewSlider) return null;
       let matched = false;
-      const objects = scene.objects.map((object) => {
+      let objects = scene.objects.map((object) => {
         if (object.id !== previewSlider.id || object.kind !== 'slider3d') return object;
         matched = true;
         return { ...object, value: previewSlider.value };
       });
+      if (matched) {
+        const result = applySceneChange(scene, { ok: true, objects: objects.filter(o => o.id === previewSlider.id), primaryId: previewSlider.id, message: '' });
+        if (!result.ok) return null;
+        objects = result.objects;
+      }
       return matched ? { ...scene, objects } : null;
     }, [scene, previewSlider]);
 
@@ -162,8 +177,10 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
 
     const replaceObject = useCallback((next: MathBoard3DObject) => {
       const current = sceneRef.current;
-      commitScene({ ...current, objects: current.objects.map((o) => (o.id === next.id ? next : o)) });
-    }, [commitScene]);
+      const result = applySceneChange(current, { ok: true, objects: [next], primaryId: next.id, message: '' });
+      if (!result.ok) return showToast(result.error);
+      commitScene({ ...current, objects: result.objects });
+    }, [commitScene, showToast]);
 
     const deleteObject = useCallback((id: string) => {
       const current = sceneRef.current;
@@ -183,31 +200,77 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
       replaceObject({ ...obj, hidden: !obj.hidden });
     }, [replaceObject]);
 
-    const handleAdd = useCallback((kind: MathBoard3DObjectKind) => {
-      const result = appendDefaultMathBoard3DObject(sceneRef.current, kind);
-      commitScene(result.next);
-      setSelectedId(result.objectId);
-      setTab('algebra');
-    }, [commitScene]);
-
-    const handleAddAlgebraInput = useCallback((raw: string) => {
-      const current = sceneRef.current;
-      const result = parseMathBoard3DAlgebraInput(raw, current);
-      if (!result.ok) return result;
-      const merged = [...current.objects];
-      for (const nextObj of result.objects) {
-        const index = merged.findIndex((obj) => obj.id === nextObj.id);
-        if (index >= 0) merged[index] = nextObj;
-        else merged.push(nextObj);
+    const finishConstruction = useCallback((kind: MathBoard3DObjectKind, ids: string[] = []) => {
+      try {
+        const result = appendDefaultMathBoard3DObject(sceneRef.current, kind, ids);
+        setPick(null);
+        setSheetOpen(false);
+        commitScene(result.next);
+        setSelectedId(result.objectId);
+        setTab('algebra');
+      } catch (error) {
+        showToast(error instanceof Error ? error.message : '请重新选择参数');
+        setPick(null);
       }
-      commitScene({ ...current, objects: merged });
-      setSelectedId(result.primaryId);
+    }, [commitScene, showToast]);
+
+    const handleAdd = (kind: MathBoard3DObjectKind) => {
+      if (['segment3d','vector3d','polygon3d','sphere3d','cylinder3d','cone3d'].includes(kind)) {
+        setPick({ kind, ids: [] });
+        setSheetOpen(false);
+        return;
+      }
+      finishConstruction(kind);
+    };
+
+    const chooseObject = (id: string | null, hits?: string[]) => {
+      if (!pick) return handleSelect(id);
+      const candidates = hits ?? (id ? [id] : []);
+      const objects = sceneRef.current.objects;
+      if (pick.kind === 'analysis') {
+        const object = candidates.map(hit => objects.find(o => o.id === hit))
+          .find(o => o?.kind === 'surface3d' && !o.expr.includes('='));
+        if (object?.kind !== 'surface3d') return;
+        const name = /^([A-Za-z_]\w*)\(x,\s*y\)$/.exec(object.label ?? '')?.[1];
+        const { command, axis } = pick.operation;
+        handleAddAlgebraInput(`z=${command}(${name ?? '(' + object.expr + ')'},${axis})`);
+        setPick(null);
+        setSheetOpen(false);
+        return;
+      }
+      const { ids, kind } = pick;
+      const canClose = kind === 'polygon3d' && ids.length >= 3;
+      id = candidates.find(hit => (!ids.includes(hit) || (canClose && hit === ids[0])) &&
+        objects.some(o => o.kind === 'point3d' && o.id === hit)) ?? null;
+      if (!id) return;
+      if (canClose && ids[0] === id) return finishConstruction(kind, ids);
+      const next = [...ids, id];
+      if (kind === 'polygon3d' || (kind === 'segment3d' || kind === 'vector3d') && next.length === 1) {
+        setSelectedId(id);
+        setPick({kind, ids: next});
+      } else finishConstruction(kind, next);
+    };
+
+    useEffect(() => {
+      if (!pick) return;
+      if (!rootRef.current?.getClientRects().length ||
+          pick.kind !== 'analysis' && pick.ids.some(id => !scene.objects.some(o => o.id === id && o.kind === 'point3d'))) setPick(null);
+    }, [scene, pick]);
+
+    const handleAddAlgebraInput = useCallback((raw: string, editId?: string) => {
+      const current = sceneRef.current;
+      const result = submitSceneExpression(current, raw, editId);
+      if (!result.ok) return result;
+      if (!result.objects.length) return { ok: true as const, answer: result.message };
+      commitScene({ ...current, objects: result.objects });
+      highlightInput(result.primaryId);
       setTab('algebra');
       return { ok: true as const, message: result.message };
-    }, [commitScene]);
+    }, [commitScene, highlightInput]);
 
     const clearObjects = useCallback(() => {
       const current = sceneRef.current;
+      setPick(null);
       commitScene({ ...current, objects: [] });
       setSelectedId(null);
       setTab('algebra');
@@ -247,6 +310,11 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
 
     useEffect(() => {
       const onKeyDown = (e: KeyboardEvent) => {
+        if (pick && e.key === 'Escape' && rootRef.current?.getClientRects().length) {
+          e.preventDefault();
+          setPick(null);
+          return;
+        }
         // Both dimensions stay mounted. Only the visible board owns shortcuts.
         if (shouldIgnoreStageShortcut(e) || !rootRef.current?.getClientRects().length) return;
         if ((e.key === 'Delete' || e.key === 'Backspace') && !e.ctrlKey && !e.metaKey && !e.altKey && selectedId) {
@@ -281,7 +349,7 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
       };
       window.addEventListener('keydown', onKeyDown);
       return () => window.removeEventListener('keydown', onKeyDown);
-    }, [selectedId, deleteObject, toggleViewFlag, resetView, zoomBy, showSidebarTab]);
+    }, [selectedId, deleteObject, toggleViewFlag, resetView, zoomBy, showSidebarTab, pick]);
 
     const exportSvgString = useCallback((): string => {
       const fromCanvas = canvasRef.current?.exportSvg();
@@ -365,32 +433,46 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
       getCanvasHandle: () => canvasRef.current,
     }), [exportSvgString, resetView, zoomBy]);
 
+    const selectedObject = selectedId ? scene.objects.find(o => o.id === selectedId) : null;
+    const selectedText = selectedObject ? '选中 · ' + mathBoard3DAlgebraText(selectedObject, scene) : '';
     const zoomPercent = Math.round(view.zoom * 100);
     const isEmpty = scene.objects.length === 0;
-    const objectCount = scene.objects.length - sliders3d.length;
+    const algebraObjects = useMemo(
+      () => scene.objects.filter(o => o.kind !== 'slider3d' || o.algebraInput),
+      [scene.objects],
+    );
+    const objectCount = algebraObjects.length;
     const renderPanelContent = (onClose?: () => void) =>
       tab === 'algebra' ? (
         <AlgebraPanel
           scene={scene}
+          algebraObjects={algebraObjects}
+          showProperties={showProperties}
           issues={issues}
           selectedId={selectedId}
-          onSelect={handleSelect}
+          onSelect={chooseObject}
           onCycleColor={cycleColor}
           onToggleHidden={toggleHidden}
           onDelete={deleteObject}
           onReplace={replaceObject}
           onAddExpression={handleAddAlgebraInput}
+          onSelectEditableRow={pick ? chooseObject : selectEditableRow}
           onClose={onClose}
         />
       ) : tab === 'tools' ? (
         <ToolsPanel
           onAdd={handleAdd}
+          onAnalyze={operation => {
+            setPick({kind: 'analysis', operation});
+            setSheetOpen(false);
+          }}
           onClear={clearObjects}
           canClear={!isEmpty}
           onClose={onClose}
         />
       ) : (
         <SlidersPanel3D
+          onDelete={deleteObject}
           sliders={sliders3d}
           selectedId={selectedId}
           onSelect={setSelectedId}
@@ -428,21 +510,24 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
           </aside>
 
           <section
-            className="relative min-h-[180px] min-w-0 flex-1 overflow-hidden touch-none overscroll-none rounded-3xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-lowest)] shadow-sm md:min-h-[220px] lg:min-h-[320px]"
+            className="jj-graph-shell relative min-h-0 min-w-0 flex-1 overflow-hidden touch-none overscroll-none rounded-3xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-lowest)] shadow-sm"
             data-testid="mb3d-canvas-shell"
             data-ctx-zone="mathboard3d"
             aria-label="3D 画布"
           >
             <MathBoard3DCanvas
               ref={canvasRef}
+              picking={!!pick}
+              resolved={resolved}
               scene={scene}
               previewScene={previewScene}
               onChange={commitScene}
               selectedId={selectedId}
-              onSelect={handleSelect}
+              onSelect={chooseObject}
               className="absolute inset-0"
             />
             <GraphSlidersDock
+              onDelete={deleteObject}
               sliders={sliders3d}
               selectedId={selectedId}
               onSelect={setSelectedId}
@@ -463,21 +548,43 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
               }}
             />
 
+            {pick && (
+              <div role="status" data-testid="mb3d-pick-hint"
+                className="jj-board-pick pointer-events-none absolute inset-x-2 top-12 z-20 flex flex-wrap items-center justify-center gap-1 text-jj-11">
+                <span className="rounded-full bg-[var(--md-sys-color-surface-container)] px-2 py-1">
+                  {pick.kind === 'analysis' ? pick.operation.label + ' · 点选显式曲面' : (
+                    <>{MATHBOARD3D_KIND_LABELS[pick.kind]} · 点选{pick.kind === 'polygon3d' ? '顶点 ' + (pick.ids.length + 1)
+                      : pick.kind === 'segment3d' || pick.kind === 'vector3d' ? pick.ids.length ? '终点' : '起点' : '中心点'}</>
+                  )}
+                </span>
+                {pick.kind === 'polygon3d' && pick.ids.length >= 3 && <button type="button"
+                  className="pointer-events-auto jj-btn-sm rounded-full bg-[var(--md-sys-color-primary-container)] px-2"
+                  onClick={() => finishConstruction(pick.kind, pick.ids)}>完成</button>}
+                {pick.kind !== 'analysis' && !pick.ids.length && <button type="button"
+                  className="pointer-events-auto jj-btn-sm rounded-full bg-[var(--md-sys-color-surface-container)] px-2"
+                  onClick={() => finishConstruction(pick.kind)}>使用默认值</button>}
+                <button type="button" className="pointer-events-auto jj-btn-sm rounded-full bg-[var(--md-sys-color-surface-container)] px-2"
+                  onClick={() => setPick(null)}>取消</button>
+              </div>
+            )}
             {/* Single non-overlapping top overlay row: hint (flex-1 truncate) + view controls (shrink-0). */}
             <div className="jj-board-overlay jj-bar-spring pointer-events-none absolute left-2 right-2 top-2 z-20 flex items-center justify-between gap-2">
               <div className="flex min-w-0 flex-1 items-center gap-1.5">
                 <span
                   className="jj-view-pill inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)]/92 px-2.5 text-jj-11 text-[var(--md-sys-color-on-surface-variant)] shadow-sm"
                   data-testid="mb3d-orbit-hint"
-                  title="拖动旋转 · 双指缩放 · 滚轮缩放（触控板滑移旋转）"
+                  role="status"
+                  title={selectedText || '拖动旋转 · 双指缩放 · 滚轮缩放（触控板滑移旋转）'}
                 >
                   <Move3d className="h-3 w-3 shrink-0 text-[var(--md-sys-color-primary)]" />
                   <span className="truncate">
-                    <span className="sm:hidden">拖动旋转 · 双指缩放</span>
-                    <span className="hidden sm:inline">
-                      拖动旋转 · 双指缩放 · 滚轮缩放
-                      <span className="hidden lg:inline">（触控板滑移旋转）</span>
-                    </span>
+                    {selectedText || <>
+                      <span className="sm:hidden">拖动旋转 · 双指缩放</span>
+                      <span className="hidden sm:inline">
+                        拖动旋转 · 双指缩放 · 滚轮缩放
+                        <span className="hidden lg:inline">（触控板滑移旋转）</span>
+                      </span>
+                    </>}
                   </span>
                 </span>
                 <span
@@ -528,6 +635,7 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
 
         <MathBoardBottomSheet
           open={sheetOpen}
+          style={themeStyle}
           dimension="3d"
           tab={tab}
           onTab={handleSheetTab}

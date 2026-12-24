@@ -94,19 +94,61 @@ pub struct TurnRetryRequest {
     pub has_partial: bool,
     pub partial_text: Option<String>,
     pub has_tool_progress: bool,
+    pub interrupted_thinking: bool,
     pub user_message_id: Option<String>,
+    pub attempt_id: Option<String>,
+}
+
+impl TurnRetryRequest {
+    pub(crate) fn recovery_row<'rows>(
+        &self, rows: &'rows [SessionMessage], assistant_id: &str, prompt: &str,
+    ) -> Option<&'rows SessionMessage> {
+        let mut end = rows.len();
+        while end > 0 {
+            let last = &rows[end - 1];
+            if last.role == "tool" {
+                end -= 1;
+            } else if end >= 2 && last.id.starts_with("sys-a-") && last.turn_recovery.is_none()
+                && rows[end - 2].id.starts_with("sys-u-") && rows[end - 2].text.starts_with("【系统事件】")
+            {
+                end -= 2;
+            } else {
+                break;
+            }
+        }
+        let [user, reply] = &rows[prior_turns(&rows[..end]).len()..end] else { return None };
+        let marker = reply.turn_recovery.as_ref()?;
+        if reply.id != assistant_id
+            || self.user_message_id.as_ref().is_some_and(|id| id != &user.id)
+            || self.attempt_id.as_deref().is_some_and(|id| marker["attemptId"] != id)
+            || marker["preparedPrompt"].as_str().unwrap_or(&user.text) != prompt
+        {
+            return None;
+        }
+        Some(reply)
+    }
 }
 
 pub(crate) const RETRY_CONTINUATION_KIND: &str = "retry-continuation";
-pub(crate) const RETRY_CONTINUATION_TEXT: &str =
-    "上一条回复在输出途中被网络或服务错误中断。已输出的部分已保留为上一条助手消息。请紧接它自然续写，不要重复已输出内容，不要重新执行已经成功的工具调用。";
-
-pub(crate) fn retry_continuation_reminder() -> Message {
-    Message::user_reminder(RETRY_CONTINUATION_KIND, RETRY_CONTINUATION_TEXT)
+pub(crate) const RETRY_PREFIX_KIND: &str = "retry-prefix";
+pub(crate) fn retry_continuation_reminder(interrupted_thinking: bool, staged: bool) -> Message {
+    let event = if interrupted_thinking {
+        "上次回复在思考时中断。"
+    } else {
+        "上次回复中断。"
+    };
+    let draft = if staged { "上次未提交的 Step 草稿已丢弃，请重新构建。" } else { "" };
+    Message {
+        source_kind: Some(RETRY_CONTINUATION_KIND.into()),
+        ..Message::system(format!(
+            "{event}请从当前进度继续，避免重复已有正文或已完成的操作。{draft}"
+        ))
+    }
 }
 
 pub(crate) fn strip_retry_continuation_reminders(history: &mut Vec<Message>) {
-    history.retain(|message| message.source_kind.as_deref() != Some(RETRY_CONTINUATION_KIND));
+    history.retain(|message| !matches!(message.source_kind.as_deref(),
+        Some(RETRY_CONTINUATION_KIND | RETRY_PREFIX_KIND)));
 }
 
 fn compact_prompt_text(raw: &str, max_chars: usize) -> String {
@@ -177,6 +219,23 @@ pub(crate) fn install_system_head(history: &mut Vec<Message>, sys_msg: Message) 
     }
 }
 
+pub(crate) fn prior_turns(messages: &[SessionMessage]) -> &[SessionMessage] {
+    let Some(index) = messages.iter().rposition(|row| row.role != "tool") else {
+        return messages;
+    };
+    let assistant = &messages[index];
+    if let Some(marker) = &assistant.turn_recovery {
+        if index > 0 && assistant.role == "assistant"
+            && marker["assistantId"] == assistant.id
+            && messages[index - 1].role == "user"
+            && marker["userMessageId"] == messages[index - 1].id
+        {
+            return &messages[..index - 1];
+        }
+    }
+    messages
+}
+
 /// Builds a conversation state from the visible user/assistant text of a
 /// session (no transient runtime reminders, mode skills, or tool chatter).
 /// Used both for cold hydration and after switching the active stage/file:
@@ -195,8 +254,9 @@ pub(crate) fn hydrated_conversation_state(
     {
         st.teaching_mode = sess.teaching_mode;
         // Hydrate prior turns from persisted session messages on cold reopen (strictly isolated to this session)
-        let recent_start = sess.messages.len().saturating_sub(16);
-        for m in &sess.messages[recent_start..] {
+        let history = prior_turns(&sess.messages);
+        let recent_start = history.len().saturating_sub(16);
+        for m in &history[recent_start..] {
             if m.role == "user" && !m.text.trim().is_empty() {
                 st.history.push(Message::user(&m.text));
             } else if m.role == "assistant" && !m.text.trim().is_empty() {
@@ -534,10 +594,52 @@ fn merge_session_messages(target: &mut Vec<SessionMessage>, incoming: &[SessionM
             let preserved_timeline = (msg.role == "assistant"
                 && msg.timeline.is_empty()
                 && !existing.timeline.is_empty())
-            .then(|| existing.timeline.clone());
+            .then(|| std::mem::take(&mut existing.timeline));
             *existing = msg.clone();
-            if let Some(timeline) = preserved_timeline {
-                existing.timeline = timeline;
+            if let Some(mut timeline) = preserved_timeline {
+                use kernel_vault::MessageTimelineEntry;
+                for entry in &mut timeline {
+                    if let MessageTimelineEntry::Tool { tool_call_id, text, is_error, pending, .. } = entry {
+                        if *pending != Some(true) { continue; }
+                        let result = incoming.iter().find(|item| item.role == "tool"
+                            && item.id.split_once("t-").is_some_and(|(_, id)| id == tool_call_id));
+                        *pending = Some(false);
+                        *is_error = result.map_or(Some(true), |item| item.is_error);
+                        *text = result.map_or_else(|| "工具未返回结果".into(), |item| item.text.clone());
+                    }
+                }
+                let prefix: String = timeline.iter().filter_map(|entry| match entry {
+                    MessageTimelineEntry::Text { text } => Some(text.as_str()),
+                    _ => None,
+                }).collect();
+                if let Some(tail) = msg.text.strip_prefix(&prefix) {
+                    if let Some(boundary) = timeline.iter().rposition(|entry|
+                        matches!(entry, MessageTimelineEntry::System { .. }))
+                    {
+                        let streamed: String = timeline[boundary + 1..].iter().filter_map(|entry| match entry {
+                            MessageTimelineEntry::Reasoning { text } => Some(text.as_str()),
+                            _ => None,
+                        }).collect();
+                        if let Some(rest) = msg.reasoning.as_deref()
+                            .and_then(|value| value.strip_prefix(&streamed)).filter(|value| !value.is_empty())
+                        {
+                            if let Some(MessageTimelineEntry::Reasoning { text }) = timeline.last_mut() {
+                                text.push_str(rest);
+                            } else {
+                                timeline.push(MessageTimelineEntry::Reasoning { text: rest.into() });
+                            }
+                        }
+                        let parts: Vec<_> = timeline.iter().filter_map(|entry| match entry {
+                            MessageTimelineEntry::Reasoning { text } => Some(text.as_str()),
+                            _ => None,
+                        }).collect();
+                        existing.reasoning = (!parts.is_empty()).then(|| parts.join("\n\n"));
+                    }
+                    if !tail.is_empty() {
+                        timeline.push(MessageTimelineEntry::Text { text: tail.into() });
+                    }
+                    existing.timeline = timeline;
+                }
             }
         } else {
             target.push(msg.clone());
@@ -679,6 +781,17 @@ impl AcademyRuntime {
         id: &str,
         apply: impl FnOnce(&mut CanvasDocument),
     ) -> Result<(), String> {
+        self.persist_origin_update_if_changed(id, |doc| {
+            apply(doc);
+            true
+        }).await
+    }
+
+    async fn persist_origin_update_if_changed(
+        &self,
+        id: &str,
+        apply: impl FnOnce(&mut CanvasDocument) -> bool,
+    ) -> Result<(), String> {
         let _serial = self.save_gate.lock().await;
         let current = {
             let live = self.document.read().await;
@@ -689,7 +802,9 @@ impl AcademyRuntime {
             Some(doc) => doc,
             None => self.load_origin_snapshot(id).await?,
         };
-        apply(&mut next);
+        if !apply(&mut next) {
+            return Ok(());
+        }
         let saved = self.persist_vault_snapshot(next).await?;
         if publish {
             let mut doc = self.document.write().await;
@@ -699,6 +814,43 @@ impl AcademyRuntime {
             *doc = saved;
         }
         Ok(())
+    }
+
+    pub async fn save_turn_progress(
+        &self,
+        notebook_id: &str,
+        session_id: &str,
+        concierge: bool,
+        attempt_id: &str,
+        mut assistant: SessionMessage,
+        stopped: bool,
+    ) -> Result<(), String> {
+        if assistant.role != "assistant" || attempt_id.is_empty() {
+            return Err("无效的回复进度".into());
+        }
+        self.persist_origin_update_if_changed(notebook_id, |doc| {
+            let messages = if concierge {
+                doc.concierge_sessions.iter_mut().find(|thread| thread.id == session_id)
+                    .map(|thread| &mut thread.messages)
+            } else {
+                doc.sessions.iter_mut().find(|session| session.id == session_id)
+                    .map(|session| &mut session.messages)
+            };
+            let Some(row) = messages.and_then(|rows| rows.iter_mut().rev().find(|item| item.id == assistant.id))
+                else { return false };
+            if row.role != "assistant" || row.is_error == Some(true)
+                || (!stopped && assistant.is_error != Some(true)
+                    && (!assistant.text.starts_with(&row.text)
+                        || !assistant.reasoning.as_deref().unwrap_or_default()
+                            .starts_with(row.reasoning.as_deref().unwrap_or_default())))
+                || !row.turn_recovery.as_ref().is_some_and(|turn| turn["attemptId"] == attempt_id)
+            {
+                return false;
+            }
+            assistant.turn_recovery = if stopped { None } else { row.turn_recovery.take() };
+            *row = assistant;
+            true
+        }).await
     }
 
     pub(crate) async fn finish_unsaved_turn(

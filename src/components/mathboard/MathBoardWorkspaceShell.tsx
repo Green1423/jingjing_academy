@@ -65,7 +65,7 @@ export const MathBoardSidebarRail: React.FC<MathBoardSidebarRailProps> = ({
         data-mb-side-tab="algebra"
         aria-selected={tab === 'algebra'}
         aria-expanded={!collapsed && tab === 'algebra'}
-        title={is3D ? '代数区：查看全部 3D 对象的公式与点' : '代数区：按类别查看对象、坐标 / 方程与属性'}
+        title="代数区：查看原始输入，选中对象编辑属性"
         onClick={() => onTab('algebra')}
         className={tabClass(tab === 'algebra')}
       >
@@ -114,6 +114,8 @@ export const MathBoardSidebarRail: React.FC<MathBoardSidebarRailProps> = ({
 
 export interface MathBoardBottomSheetProps {
   open: boolean;
+  /** The sheet is portalled outside the board and cannot inherit its custom properties. */
+  style?: React.CSSProperties;
   dimension: '2d' | '3d';
   tab: MathBoardSidebarTab;
   onTab: (tab: MathBoardSidebarTab) => void;
@@ -129,6 +131,7 @@ export interface MathBoardBottomSheetProps {
  */
 export const MathBoardBottomSheet: React.FC<MathBoardBottomSheetProps> = ({
   open,
+  style,
   dimension,
   tab,
   onTab,
@@ -155,6 +158,7 @@ export const MathBoardBottomSheet: React.FC<MathBoardBottomSheetProps> = ({
         data-testid={`${prefix}-panel-overlay`}
       />
       <Dialog.Content
+        style={style}
         className="jj-board-sheet no-print lg:hidden fixed inset-x-0 bottom-0 z-[65] w-full h-[80dvh] max-h-[82dvh] rounded-t-jj-xl bg-[var(--md-sys-color-surface-container-low)] flex flex-col overflow-hidden"
         data-testid={`${prefix}-algebra-sheet`}
         aria-describedby={undefined}

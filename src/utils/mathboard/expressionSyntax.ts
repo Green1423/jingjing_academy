@@ -59,3 +59,19 @@ export function outerParenthesesInner(text: string): string | null {
   }
   return depth === 0 ? trimmed.slice(1, -1) : null;
 }
+
+/** Find the innermost command, retaining the source offsets for replacement.
+ * A caller chooses which command names have special argument syntax. */
+export function lastBoardCall(text: string, pattern: RegExp) {
+  const call = [...text.matchAll(pattern)].at(-1);
+  if (!call) return null;
+  const start = call.index! + call[0].length;
+  let depth = 1, end = start;
+  for (; end < text.length; end++) {
+    if (text[end] === '(') depth++;
+    if (text[end] === ')' && --depth === 0) break;
+  }
+  const args = splitTopLevelList(text.slice(start,end));
+  if (depth || !args || args.some(arg => !arg)) return null;
+  return { name:call[1].toLowerCase(), index:call.index!, end, args };
+}

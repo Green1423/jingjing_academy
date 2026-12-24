@@ -1,5 +1,7 @@
+import { SlideAnimationPanel } from './SlideAnimationPanel';
 import { usePanelPresence } from '@/utils/motion';
-import React, { useState } from 'react';
+import React from 'react';
+import { SlideLayers } from './SlideLayers';
 import { Copy, Layers, PanelRightClose, PanelRightOpen, Trash2, X } from 'lucide-react';
 import type { CanvasDocument, SlideBlock, SlideFrame } from '@/types/models';
 import type { SlideThemeId } from './slidePresets';
@@ -8,16 +10,24 @@ import { SlideBlockContentEditor } from './SlideBlockContentEditors';
 import { SlideBlockGeometryEditor } from './SlideBlockGeometryEditor';
 import { SlideDeckProperties } from './SlideDeckProperties';
 import { slideMarkdownDiagramKind } from './slideDiagramMarkdown';
-import { getViewportProfile } from '@/hooks/useViewportProfile';
+import type { SlideAnimationEditor } from './useSlideAnimationEditor';
+
+export type InspectorPane = 'properties' | 'effects' | 'layers';
 
 interface SlideInspectorProps {
+  home: import('./useSlideHome').SlideHome;
+  pane: InspectorPane;
+  onProperties: () => void;
+  collapsed: boolean;
+  setCollapsed: (value: boolean) => void;
+  animationEditor: SlideAnimationEditor;
+  stepNarration?: string;
   selectedBlock: SlideBlock | null;
   activeFrame: SlideFrame | undefined;
   framesCount: number;
   safeFrameIdx: number;
   deckTitle: string;
   slideTheme: SlideThemeId;
-  onSelectTheme: (theme: SlideThemeId) => void;
   updateActiveFrameBlocks: UpdateActiveFrameBlocks;
   onSelectBlock: (id: string | null) => void;
   onBringToFront: () => void;
@@ -31,13 +41,13 @@ interface SlideInspectorProps {
  * when a block is selected, otherwise the deck/frame properties.
  */
 export const SlideInspector: React.FC<SlideInspectorProps> = ({
+  home, pane, onProperties, collapsed, setCollapsed, animationEditor, stepNarration,
   selectedBlock,
   activeFrame,
   framesCount,
   safeFrameIdx,
   deckTitle,
   slideTheme,
-  onSelectTheme,
   updateActiveFrameBlocks,
   onSelectBlock,
   onBringToFront,
@@ -49,12 +59,14 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
     selectedBlock?.content.kind === 'text'
       ? slideMarkdownDiagramKind(selectedBlock.content.markdown)
       : null;
-  const [collapsed, setCollapsed] = useState(() => {
-    const viewport = getViewportProfile();
-    return viewport.width < 1280 || viewport.isCompact;
-  });
-
+  const special = pane !== 'properties';
   const inspector = usePanelPresence(!collapsed);
+  const kind = selectedDiagramKind === 'chart' ? '图表' : selectedDiagramKind === 'flowchart' ? '流程图'
+    : selectedBlock?.style?.pageNumber ? '幻灯片编号' : selectedBlock?.style?.shape ? '形状'
+    : selectedBlock?.content.kind === 'table' ? '表格' : selectedBlock?.content.kind === 'image' ? '图片' : '文字';
+  const scroll = React.useRef<HTMLElement>(null);
+  React.useLayoutEffect(() => { scroll.current?.scrollTo(0, 0); },
+    [pane, activeFrame?.id, special ? undefined : selectedBlock?.id]);
 
   if (!inspector.mounted) {
     return (
@@ -81,31 +93,38 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
 
   return (
     <aside
+      ref={scroll}
+      data-object-kind={pane === 'properties' && selectedBlock ? kind : undefined}
       key="properties"
       {...inspector.props}
       data-panel="inspector"
       data-testid="slide-inspector"
       data-collapsed="false"
-      data-inspector-mode={selectedBlock ? 'block' : 'deck'}
+      data-inspector-mode={special ? pane : selectedBlock ? 'block' : 'deck'}
       aria-label="幻灯片与文稿属性"
       className="no-print flex w-full md:w-72 xl:w-76 max-h-[45%] md:max-h-none shrink-0 flex-col p-3.5 md:p-4 gap-3.5 bg-[var(--md-sys-color-surface-container-low)] border-t md:border-t-0 md:border-l border-[var(--md-sys-color-outline-variant)] overflow-y-auto"
     >
-      {selectedBlock ? (
+      {pane !== 'properties' && <button type="button" onClick={onProperties}
+        className="self-start rounded-lg text-xs text-[var(--md-sys-color-primary)] py-1 px-1"
+        aria-label="返回属性">‹ 返回{selectedBlock ? kind : '页面'}属性</button>}
+      {special && activeFrame ? (
+        <>
+          <div className="flex items-center justify-between text-xs font-semibold">
+            {pane === 'layers' ? '层级管理窗格' : '动画窗格'}
+            <button type="button" className="jj-btn-sm jj-btn-icon rounded-full"
+              data-testid="slide-inspector-collapse" aria-label="收起幻灯片与文稿属性" aria-expanded="true"
+              onClick={() => setCollapsed(true)}><PanelRightClose size={15} /></button>
+          </div>
+          {pane === 'layers' ? <SlideLayers key={activeFrame.id} frame={activeFrame} home={home}
+            onEdit={onProperties} update={updateActiveFrameBlocks} /> : <SlideAnimationPanel key={activeFrame.id} frame={activeFrame}
+            editor={animationEditor} stepNarration={stepNarration} />}
+        </>
+      ) : selectedBlock ? (
         <>
           <div className="flex items-center justify-between gap-1">
             <span className="text-xs font-semibold text-[var(--md-sys-color-on-surface)]">
-              元素属性 ·{' '}
-              {selectedDiagramKind === 'chart'
-                ? '图表'
-                : selectedDiagramKind === 'flowchart'
-                  ? '流程图'
-                  : selectedBlock.content.kind === 'text'
-                    ? '文字/公式'
-                    : selectedBlock.content.kind === 'table'
-                      ? '表格'
-                      : selectedBlock.content.kind === 'callout'
-                        ? '标注块'
-                        : '图片'}
+              {home.selectedIds.size > 1 ? `已选 ${home.selectedIds.size} 项` : '元素属性'} ·{' '}
+              {kind}
             </span>
             <div className="flex items-center gap-1">
               <button
@@ -137,10 +156,7 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  updateActiveFrameBlocks((bs) => bs.filter((b) => b.id !== selectedBlock.id));
-                  onSelectBlock(null);
-                }}
+                onClick={home.remove}
                 className="jj-btn-sm jj-btn-icon p-1.5 rounded-full text-[var(--md-sys-color-error)] hover:bg-[var(--md-sys-color-error-container)]"
                 title="删除元素"
               >
@@ -157,76 +173,13 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
             </div>
           </div>
 
-          {/* Reveal Order */}
-          <div className="space-y-1.5">
-            <div className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">
-              演示揭晓顺序 (Reveal Order)
-            </div>
-            <div className="grid grid-cols-5 gap-1 p-1 rounded-full bg-[var(--md-sys-color-surface-container)]">
-              {[0, 1, 2, 3, 4].map((ord) => (
-                <button
-                  key={ord}
-                  type="button"
-                  onClick={() =>
-                    updateActiveFrameBlocks((bs) =>
-                      bs.map((b) =>
-                        b.id === selectedBlock.id ? { ...b, revealOrder: ord } : b,
-                      ),
-                    )
-                  }
-                  className={`py-1 rounded-full text-jj-10-5 font-medium ${
-                    selectedBlock.revealOrder === ord
-                      ? 'bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)]'
-                      : 'text-[var(--md-sys-color-on-surface-variant)]'
-                  }`}
-                >
-                  {ord === 0 ? '即时' : `S${ord}`}
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="space-y-1.5">
-            <div className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">
-              揭晓动效
-            </div>
-            <div className="grid grid-cols-4 gap-1 p-1 rounded-2xl bg-[var(--md-sys-color-surface-container)]">
-              {([
-                ['rise', '上浮'],
-                ['fade', '淡入'],
-                ['wipe', '擦除'],
-                ['zoom', '缩放'],
-              ] as const).map(([effect, label]) => (
-                <button
-                  key={effect}
-                  type="button"
-                  data-testid={`slide-reveal-effect-${effect}`}
-                  aria-pressed={(selectedBlock.revealEffect ?? 'rise') === effect}
-                  onClick={() =>
-                    updateActiveFrameBlocks((bs) =>
-                      bs.map((b) =>
-                        b.id === selectedBlock.id ? { ...b, revealEffect: effect } : b,
-                      ),
-                    )
-                  }
-                  className={`py-1 rounded-xl text-jj-10-5 font-medium ${
-                    (selectedBlock.revealEffect ?? 'rise') === effect
-                      ? 'bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)]'
-                      : 'text-[var(--md-sys-color-on-surface-variant)]'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <SlideBlockContentEditor
+          <SlideBlockContentEditor key={selectedBlock.id} home={home} slideTheme={slideTheme}
             selectedBlock={selectedBlock}
             updateActiveFrameBlocks={updateActiveFrameBlocks}
             onImageUpload={onImageUpload}
           />
 
-          <SlideBlockGeometryEditor
+          <SlideBlockGeometryEditor isDiagram={!!selectedDiagramKind} onArrange={home.arrange}
             selectedBlock={selectedBlock}
             updateActiveFrameBlocks={updateActiveFrameBlocks}
           />
@@ -237,8 +190,6 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
           activeFrame={activeFrame}
           framesCount={framesCount}
           safeFrameIdx={safeFrameIdx}
-          slideTheme={slideTheme}
-          onSelectTheme={onSelectTheme}
           onCollapse={() => setCollapsed(true)}
           mutateDocument={mutateDocument}
         />

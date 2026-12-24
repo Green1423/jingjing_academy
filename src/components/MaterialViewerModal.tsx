@@ -657,7 +657,7 @@ export const MaterialViewerModal: React.FC = () => {
               className="max-w-[180px] px-2.5 py-1 rounded-full bg-jj-amber text-jj-amber-ink-deep text-jj-11 font-medium shadow-lg flex items-center gap-1 hover:scale-105 transition-transform"
             >
               <StickyNote className="w-3 h-3 shrink-0" />
-              <span className="truncate">{note.text || '点击填写批注'}</span>
+              <span className="truncate"><InlineMath text={note.text || '点击填写批注'} /></span>
             </button>
           )}
         </div>
@@ -673,7 +673,7 @@ export const MaterialViewerModal: React.FC = () => {
           <div className="px-4 py-2.5 border-b border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] flex items-center justify-between gap-2 flex-wrap shrink-0">
             <div className="flex items-center gap-2.5 min-w-0">
               <Dialog.Title className="text-sm font-semibold truncate max-w-[200px] sm:max-w-[300px]">
-                {payload?.source.title ?? '打开学习资料...'}
+                <InlineMath text={payload?.source.title ?? '打开学习资料...'} />
               </Dialog.Title>
               {payload && (
                 <span className="px-2 py-0.5 rounded-full text-jj-10-5 uppercase font-mono bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)]">

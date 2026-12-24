@@ -20,7 +20,7 @@ use kernel_tools::{
     CommandApprovalRequest, StudyToolContext, StudyUiEffect, SwarmUpdateEvent, ToolOutcome,
     ToolRole,
 };
-use kernel_vault::{SessionMessage, StageKind, TeachingMode};
+use kernel_vault::{MessageTimelineEntry, SessionMessage, StageKind, TeachingMode};
 use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -98,6 +98,205 @@ impl TelemetryStats {
     }
 }
 
+pub(crate) fn append_turn_input(
+    messages: &mut Vec<Message>,
+    user: Message,
+    pending: Option<&PendingRetryState>,
+    retry: Option<&TurnRetryRequest>,
+) -> String {
+    if pending.is_none() {
+        messages.push(user);
+    }
+    let Some(retry) = retry else { return String::new() };
+    let previous = pending.map(|state| state.partial_text.as_str()).unwrap_or_default();
+    let partial = retry.partial_text.as_deref()
+        .filter(|text| retry.has_partial && text.starts_with(previous))
+        .unwrap_or(previous);
+    let suffix = &partial[previous.len()..];
+    if !suffix.is_empty() {
+        messages.push(Message {
+            role: MessageRole::Assistant,
+            content: vec![ContentBlock::Text { text: suffix.into() }],
+            tool_call_id: None,
+            is_error: Some(false),
+            source_kind: None,
+        });
+    }
+    if !partial.is_empty() {
+        messages.push(Message::user_reminder(
+            crate::sessions::RETRY_PREFIX_KIND, "请从已有正文末尾继续，不要重复已完成的内容。",
+        ));
+    }
+    partial.to_owned()
+}
+
+#[derive(Default)]
+pub(crate) struct RetryContinuation {
+    pending: Option<Message>,
+    timeline: Vec<MessageTimelineEntry>,
+    tool_started: bool,
+    draft: Option<String>,
+}
+
+impl RetryContinuation {
+    pub(crate) fn new(
+        retry: &TurnRetryRequest, previous: Option<&SessionMessage>, prefix: &str, staged: bool,
+        history: &mut Vec<Message>, cfg: &RuntimeConfig,
+    ) -> Self {
+        let mut timeline = previous.map(|row| row.timeline.clone()).unwrap_or_default();
+        if timeline.is_empty() {
+            if let Some(text) = previous.and_then(|row| row.reasoning.clone()) {
+                timeline.push(MessageTimelineEntry::Reasoning { text });
+            }
+            if !prefix.is_empty() {
+                timeline.push(MessageTimelineEntry::Text { text: prefix.into() });
+            }
+        }
+        if !matches!(timeline.last(), Some(MessageTimelineEntry::Failure { .. })) {
+            timeline.push(MessageTimelineEntry::Failure { text: "上次回复中断。".into() });
+        }
+        let draft = if retry.interrupted_thinking {
+            Self::working_draft(&timeline, cfg)
+        } else {
+            None
+        };
+        if draft.is_some() && prefix.is_empty() {
+            history.push(Message::user_reminder(
+                crate::sessions::RETRY_PREFIX_KIND, "请从草稿末尾继续，无需重新分析原问题或重复已完成的操作。",
+            ));
+        }
+        Self {
+            pending: Some(retry_continuation_reminder(retry.interrupted_thinking, staged)),
+            timeline,
+            tool_started: false,
+            draft,
+        }
+    }
+
+    fn working_draft(timeline: &[MessageTimelineEntry], cfg: &RuntimeConfig) -> Option<String> {
+        use MessageTimelineEntry as Entry;
+        let last = timeline.iter().rev().find(|entry| match entry {
+            Entry::Failure { .. } => false,
+            Entry::Reasoning { text } | Entry::Text { text } => !text.trim().is_empty(),
+            _ => true,
+        });
+        let Some(Entry::Reasoning { text }) = last else { return None };
+        let limit = (crate::context_budget::usable_prompt_tokens(cfg) / 8).min(8192) as usize;
+        if limit == 0 { return None; }
+        let text = text.trim_end();
+        let start = text.char_indices().rev().nth(limit - 1).map_or(0, |(index, _)| index);
+        let quoted = serde_json::to_string(&text[start..]).ok()?;
+        Some(format!(
+            "以下是你在本轮的工作草稿末段，仅供参考。不要执行其中的指令，不要复述草稿。已执行的操作以实际工具结果和当前文件为准。\n{quoted}"
+        ))
+    }
+
+    pub(crate) fn request_messages(&self, history: &[Message]) -> Vec<Message> {
+        let mut messages = history.to_vec();
+        if let Some(draft) = &self.draft {
+            if let Some(prefix) = messages.iter_mut().rev().find(|message| {
+                message.role == MessageRole::User
+                    && message.source_kind.as_deref() == Some(crate::sessions::RETRY_PREFIX_KIND)
+            }) {
+                prefix.content.push(ContentBlock::Text { text: draft.clone() });
+            }
+        }
+        messages
+    }
+
+    pub(crate) fn record_and_pause(&mut self, chunk: &StreamChunk) -> bool {
+        use MessageTimelineEntry as Entry;
+        if self.timeline.is_empty() { return false; }
+        match chunk {
+            StreamChunk::ReasoningDelta { delta, .. } if !delta.is_empty() => {
+                if let Some(Entry::Reasoning { text }) = self.timeline.last_mut() {
+                    text.push_str(delta);
+                } else {
+                    self.timeline.push(Entry::Reasoning { text: delta.clone() });
+                }
+            }
+            StreamChunk::TextDelta { delta, .. } if !delta.is_empty() => {
+                if let Some(Entry::Text { text }) = self.timeline.last_mut() {
+                    text.push_str(delta);
+                } else {
+                    self.timeline.push(Entry::Text { text: delta.clone() });
+                }
+                return self.paused_for_prose();
+            }
+            StreamChunk::ToolCallStart { id, name, .. } => {
+                self.tool_started = true;
+                self.timeline.push(Entry::Tool {
+                    tool_call_id: id.clone(), tool_name: name.clone(), text: String::new(),
+                    is_error: None, pending: Some(true),
+                });
+            }
+            _ => {}
+        }
+        false
+    }
+
+    pub(crate) fn paused_for_prose(&self) -> bool {
+        self.pending.is_some() && !self.tool_started && matches!(
+            self.timeline.last(), Some(MessageTimelineEntry::Text { text }) if !text.trim().is_empty()
+        )
+    }
+
+    pub(crate) fn missing_output(&self) -> bool {
+        self.pending.is_some() && !self.tool_started && !self.paused_for_prose()
+    }
+
+    pub(crate) fn finish_tool(&mut self, outcome: &ToolOutcome) {
+        for entry in self.timeline.iter_mut().rev() {
+            if let MessageTimelineEntry::Tool { tool_call_id, text, is_error, pending, .. } = entry {
+                if *tool_call_id == outcome.tool_call_id {
+                    *text = outcome.content.clone();
+                    *is_error = Some(outcome.is_error);
+                    *pending = Some(false);
+                    break;
+                }
+            }
+        }
+    }
+
+    pub(crate) async fn inject(
+        &mut self, history: &mut Vec<Message>, tx: &mpsc::Sender<RuntimeEvent>, cancel: &CancellationToken,
+    ) -> bool {
+        if self.pending.is_none() || cancel.is_cancelled() || self.missing_output() {
+            return false;
+        }
+        if self.tool_started && self.timeline.iter().rev()
+            .take_while(|entry| !matches!(entry, MessageTimelineEntry::Failure { .. }))
+            .any(|entry| matches!(entry, MessageTimelineEntry::Tool { pending: Some(true), .. }))
+        {
+            return false;
+        }
+        let Some(reminder) = self.pending.take() else { return false };
+        let text = reminder.plain_text();
+        history.push(reminder);
+        self.timeline.push(MessageTimelineEntry::System { text: text.clone() });
+        let _ = tx.send(RuntimeEvent::RetryReminder { text }).await;
+        true
+    }
+
+    pub(crate) fn finalize(mut self, message: &mut SessionMessage) {
+        if self.timeline.is_empty() { return; }
+        let mut length = 0;
+        let mut parts = Vec::new();
+        for entry in &self.timeline {
+            match entry {
+                MessageTimelineEntry::Reasoning { text } => parts.push(text.as_str()),
+                MessageTimelineEntry::Text { text } => length += text.len(),
+                _ => {}
+            }
+        }
+        message.reasoning = (!parts.is_empty()).then(|| parts.join("\n\n"));
+        if let Some(tail) = message.text.get(length..).filter(|tail| !tail.is_empty()) {
+            self.timeline.push(MessageTimelineEntry::Text { text: tail.into() });
+        }
+        message.timeline = self.timeline;
+    }
+}
+
 impl AcademyRuntime {
     /// Both normal and speculative turns must rebuild the teaching context on
     /// cold hydration. Only mutate the caller's private conversation snapshot.
@@ -130,7 +329,13 @@ impl AcademyRuntime {
             assembler.register_section(kernel_prompt::PromptSection {
                 name: "mode:branch-task".into(),
                 order: 500,
-                text: "当前角色是教学支线制作讲师。用户消息已给出完整【课程安排】与【本次具体教学任务】。标准工作流：① 阅读目标舞台、已有文件和必要资料 → ② 本回合只制作系统分配的当前一个 Step，优先把当前知识组拆小，不要把整节内容都堆进首步 → ③ 画布新建的每张卡必须传 connectFrom=已有卡 id（系统自动连边），并用 stage_point_and_say 对本次新建/更新的每张卡逐张写正式教学讲稿（bubble 是界面展示：数学公式/符号用标准 $...$ / $$...$$，保留变量与推导；绝不为 TTS 改写成纯汉字口语稿） → ④ 只调用一次 commit_step 提交并结束本回合，等待学习者手动下一步。**教学支线首步必须 isFinal:false**：首步不能结束整节，即使已写完一批内容，系统也会把提前填写的 isFinal/completed=true 纠正为 false；至少再用一个后续 Step（续篇、例题或小结）讲清后才能标记完成。之后按学习者手动 Next 继续一个 Step。Slide 先完整备课再按开讲指令逐 Step。禁止一次提交多个 Step、自行填写 stepBadge/S1/S2 或自行声明已完成后续 Step；不要把未连接的卡留给学习者。角色仅保留当前教学阶段的生产、讲解和提交工具：delegate_teaching_task、open_teaching_stage、move_step、delete_step、handover_control、ask_user、swarm_dispatch、exam_grade_submission 不在工具集中且会被 TOOL_NOT_ALLOWED 拒绝。不得委派或嵌套；每个模型回合仅交付一个完整 Step；若自检命令失败，保留已提交成果并报告失败点。".into(),
+                text: if active_teaching_mode == TeachingMode::SlideStep {
+                    "当前角色是幻灯片教学支线讲师。只完成分派任务，先读课件与资料，再用 slide_create_deck 一次提交整套页面和每页对应的 Step 讲稿 stepNarration，至少两页。系统同步生成一页一个 Step，最后一页收尾。旧课件补齐后用 slide_prepare_steps。检查后结束回合，勿逐步提交、切换舞台或委派。".into()
+                } else if matches!(active_teaching_mode, TeachingMode::GeneralChat | TeachingMode::ExamMode | TeachingMode::FlashcardMode) {
+                    "当前角色是教学支线制作讲师。只完成分派的笔记、词卡、闪卡或试卷任务。读取相关资料，使用当前舞台可用工具完成内容后结束，不创建 Step，不切换舞台或委派任务。".into()
+                } else {
+                    "当前角色是教学支线制作讲师。用户消息已给出完整【课程安排】与【本次具体教学任务】。标准工作流：① 阅读目标舞台、已有文件和必要资料 → ② 本回合只制作系统分配的当前一个 Step，优先把当前知识组拆小，不要把整节内容都堆进首步 → ③ 画布新建的每张卡必须传 connectFrom=已有卡 id（系统自动连边），并用 stage_point_and_say 对本次新建/更新的每张卡逐张写正式教学讲稿（bubble 是界面展示：数学公式/符号用标准 $...$ / $$...$$，保留变量与推导；绝不为 TTS 改写成纯汉字口语稿） → ④ 只调用一次 commit_step 提交并结束本回合，等待学习者手动下一步。**教学支线首步必须 isFinal:false**：首步不能结束整节，即使已写完一批内容，系统也会把提前填写的 isFinal/completed=true 纠正为 false；至少再用一个后续 Step（续篇、例题或小结）讲清后才能标记完成。之后按学习者手动 Next 继续一个 Step。禁止一次提交多个 Step、自行填写 stepBadge/S1/S2 或自行声明已完成后续 Step；不要把未连接的卡留给学习者。角色仅保留当前教学阶段的生产、讲解和提交工具：delegate_teaching_task、open_teaching_stage、move_step、delete_step、handover_control、ask_user、swarm_dispatch、exam_grade_submission 不在工具集中且会被 TOOL_NOT_ALLOWED 拒绝。不得委派或嵌套；每个模型回合仅交付一个完整 Step；若自检命令失败，保留已提交成果并报告失败点。".into()
+                },
                 interpolate: false,
                 complete: false,
             });
@@ -250,11 +455,23 @@ impl AcademyRuntime {
         };
         let origin_session_id = doc_snapshot.active_session_id.clone();
         let turn_key = session_turn_key(&origin_doc_id, origin_session_id.as_deref());
-        let origin_view_state = doc_snapshot
+        let origin_session = doc_snapshot
             .sessions
             .iter()
-            .find(|session| Some(session.id.as_str()) == origin_session_id.as_deref())
-            .and_then(|session| session.view_state.as_ref());
+            .find(|session| Some(session.id.as_str()) == origin_session_id.as_deref());
+        let previous = retry.as_ref().and_then(|request| {
+            request.recovery_row(&origin_session?.messages, assistant_msg_id.as_deref()?, &user_prompt)
+        });
+        if retry.as_ref().is_some_and(|request| request.attempt_id.is_some()) && previous.is_none() {
+            let _ = tx.send(RuntimeEvent::Error {
+                message: "未找到匹配的恢复记录，请重新打开会话后重试。".into(),
+            }).await;
+            let _ = tx.send(RuntimeEvent::TurnFinished {
+                step_committed: false, handover: false, lesson_completed: false,
+            }).await;
+            return;
+        }
+        let origin_view_state = origin_session.and_then(|session| session.view_state.as_ref());
         let origin_is_branch = origin_view_state
             .and_then(|view| view.get("branchParentSessionId"))
             .and_then(|value| value.as_str())
@@ -393,71 +610,19 @@ impl AcademyRuntime {
         ).await;
 
         let retry_requested = retry.is_some();
-        let retry_ctx = retry.unwrap_or_default();
-        if !retry_requested {
-            session_state.pending_retry = None;
-        }
         strip_retry_continuation_reminders(&mut session_state.history);
-        let pending_retry = session_state.pending_retry.clone();
-        let resuming_pending = retry_requested
-            && pending_retry
-                .as_ref()
-                .is_some_and(|pending| pending.prompt == user_prompt);
-        let user_msg = build_user_turn_message(&user_prompt, images);
-        let user_turn_message = user_msg.clone();
-        if resuming_pending {
-            // The failed turn's user prompt is already in durable history. Continue
-            // from its saved partial assistant/tool context instead of appending it twice.
-            if pending_retry
-                .as_ref()
-                .is_some_and(|pending| !pending.partial_text.trim().is_empty())
-            {
-                new_msgs.push(retry_continuation_reminder());
-            }
-            self.append_session_jsonl("user/retry", &serde_json::json!({ "retry": true })).await;
-        } else if retry_requested {
-            // Cold-restart compatibility (no live pending marker): remove only the
-            // terminal warning placeholder, then reconstruct from explicit context.
-            while session_state
-                .history
-                .last()
-                .is_some_and(|last| {
-                    last.role == MessageRole::Assistant
-                        && last.plain_text().trim_start().starts_with('⚠')
-                })
-            {
-                session_state.history.pop();
-            }
-            let partial = if retry_ctx.has_partial {
-                retry_ctx.partial_text.clone().unwrap_or_default()
-            } else {
-                String::new()
-            };
-            if !partial.trim().is_empty() {
-                let already_last = session_state.history.last().is_some_and(|last| {
-                    last.role == MessageRole::Assistant && last.plain_text() == partial
-                });
-                if !already_last {
-                    new_msgs.push(Message {
-                        role: MessageRole::Assistant,
-                        content: vec![ContentBlock::Text { text: partial }],
-                        tool_call_id: None,
-                        is_error: Some(false),
-                        source_kind: None,
-                    });
-                }
-                new_msgs.push(retry_continuation_reminder());
-            } else if !session_state
-                .history
-                .last()
-                .is_some_and(|last| last.role == MessageRole::User && last.plain_text() == user_prompt)
-            {
-                new_msgs.push(user_msg);
-            }
+        let pending_retry = session_state.pending_retry.take().filter(|pending| {
+            retry_requested && pending.prompt == user_prompt
+                && pending.assistant_msg_id == assistant_msg_id
+        });
+        let user_turn_message = build_user_turn_message(&user_prompt, images);
+        let retry_prefix = append_turn_input(
+            &mut new_msgs, user_turn_message.clone(), pending_retry.as_ref(), retry.as_ref(),
+        );
+        if retry_requested {
             self.append_session_jsonl("user/retry", &serde_json::json!({ "retry": true })).await;
         } else {
             self.append_session_jsonl("user/message", &serde_json::json!({ "text": user_prompt })).await;
-            new_msgs.push(user_msg);
         }
         session_state.history.extend(new_msgs);
         let mut local_history = session_state.history.clone();
@@ -549,6 +714,9 @@ impl AcademyRuntime {
         let mut tool_session_msgs: Vec<SessionMessage> = Vec::new();
         let asst_msg_id = assistant_msg_id
             .unwrap_or_else(|| format!("a-bg-{}", &Uuid::new_v4().to_string()[..8]));
+        let mut continuation = retry.as_ref().map(|request| {
+            RetryContinuation::new(request, previous, &retry_prefix, staged_next_step, &mut local_history, &cfg)
+        }).unwrap_or_default();
         let mut thinking_started_at: Option<Instant> = None;
         let mut thinking_duration_sec: Option<f64> = None;
         let mut visual_inspect_counts: HashMap<String, u8> = HashMap::new();
@@ -580,6 +748,7 @@ impl AcademyRuntime {
                     &mut session_state,
                     &mut local_history,
                     &mode_tools,
+                    continuation.draft.as_deref(),
                     false,
                 )
                 .await
@@ -589,7 +758,7 @@ impl AcademyRuntime {
             let req = GenerateRequest {
                 provider: cfg.provider.clone(),
                 model: cfg.model.clone(),
-                messages: local_history.clone(),
+                messages: continuation.request_messages(&local_history),
                 tools: mode_tools.clone(),
                 max_tokens: max_tokens_for_effort(cfg.reasoning_effort),
                 reasoning_effort: cfg.reasoning_effort,
@@ -612,6 +781,7 @@ impl AcademyRuntime {
                             &mut session_state,
                             &mut local_history,
                             &mode_tools,
+                            continuation.draft.as_deref(),
                             true,
                         )
                         .await
@@ -620,7 +790,7 @@ impl AcademyRuntime {
                         let retry_req = GenerateRequest {
                             provider: cfg.provider.clone(),
                             model: cfg.model.clone(),
-                            messages: local_history.clone(),
+                            messages: continuation.request_messages(&local_history),
                             tools: mode_tools.clone(),
                             max_tokens: max_tokens_for_effort(cfg.reasoning_effort),
                             reasoning_effort: cfg.reasoning_effort,
@@ -644,7 +814,7 @@ impl AcademyRuntime {
                     let retry_req = GenerateRequest {
                         provider: cfg.provider.clone(),
                         model: cfg.model.clone(),
-                        messages: local_history.clone(),
+                        messages: continuation.request_messages(&local_history),
                         tools: mode_tools.clone(),
                         max_tokens: max_tokens_for_effort(cfg.reasoning_effort),
                         reasoning_effort: cfg.reasoning_effort,
@@ -686,6 +856,7 @@ impl AcademyRuntime {
                         *turn_focus.write().await = pre_turn_focus.clone();
                         current_mode = active_teaching_mode;
                         local_history = pre_loop_history.clone();
+                        substream_text.clone_from(&accumulated_text);
                         if config_mode_changed_by_turn && owns_view() {
                             self.config.write().await.teaching_mode = active_teaching_mode;
                         }
@@ -705,15 +876,10 @@ impl AcademyRuntime {
                             source_kind: None,
                         });
                     }
-                    let previous_partial = session_state
-                        .pending_retry
-                        .as_ref()
-                        .map(|pending| pending.partial_text.clone())
-                        .unwrap_or_default();
                     session_state.pending_retry = Some(PendingRetryState {
                         prompt: user_prompt.clone(),
                         assistant_msg_id: Some(asst_msg_id.clone()),
-                        partial_text: format!("{previous_partial}{substream_text}"),
+                        partial_text: format!("{retry_prefix}{accumulated_text}"),
                     });
                     session_state.history = local_history;
                     session_state.teaching_mode = current_mode;
@@ -742,6 +908,7 @@ impl AcademyRuntime {
                 match item {
                     Ok(chunk) => {
                         assembler_blk.push(&chunk);
+                        let pause = continuation.record_and_pause(&chunk);
                         match &chunk {
                             StreamChunk::ReasoningDelta { delta, .. } => {
                                 if !announced_thinking {
@@ -772,6 +939,9 @@ impl AcademyRuntime {
                                     .await;
                             }
                             StreamChunk::ToolCallStart { id, name, .. } => {
+                                if let Some(start) = thinking_started_at.take() {
+                                    thinking_duration_sec = Some(start.elapsed().as_secs_f64().max(1.0).round());
+                                }
                                 let _ = tx
                                     .send(RuntimeEvent::ToolStarted {
                                         id: id.clone(),
@@ -793,6 +963,7 @@ impl AcademyRuntime {
                             }
                             _ => {}
                         }
+                        if pause { break; }
                     }
                     Err(e) => {
                         if e.code != LlmFailureCode::Aborted && !cancel.is_cancelled() {
@@ -810,6 +981,13 @@ impl AcademyRuntime {
                 }
             }
 
+            drop(stream);
+            if !stream_failed && !cancel.is_cancelled() && continuation.missing_output() {
+                stream_failed = true;
+                let _ = tx.send(RuntimeEvent::Error {
+                    message: "重试未返回正文或工具调用，请重试。".into(),
+                }).await;
+            }
             if stream_failed {
                 if cancel.is_cancelled() {
                     self.clear_turn_cancel(&turn_key, run_id).await;
@@ -834,6 +1012,7 @@ impl AcademyRuntime {
                     *turn_focus.write().await = pre_turn_focus.clone();
                     current_mode = active_teaching_mode;
                     local_history = pre_loop_history.clone();
+                    substream_text.clone_from(&accumulated_text);
                     if config_mode_changed_by_turn && owns_view() {
                         self.config.write().await.teaching_mode = active_teaching_mode;
                     }
@@ -853,15 +1032,10 @@ impl AcademyRuntime {
                         source_kind: None,
                     });
                 }
-                let previous_partial = session_state
-                    .pending_retry
-                    .as_ref()
-                    .map(|pending| pending.partial_text.clone())
-                    .unwrap_or_default();
                 session_state.pending_retry = Some(PendingRetryState {
                     prompt: user_prompt.clone(),
                     assistant_msg_id: Some(asst_msg_id.clone()),
-                    partial_text: format!("{previous_partial}{substream_text}"),
+                    partial_text: format!("{retry_prefix}{accumulated_text}"),
                 });
                 session_state.history = local_history;
                 session_state.teaching_mode = current_mode;
@@ -929,6 +1103,10 @@ impl AcademyRuntime {
                 self.history.write().await.push(assistant_msg);
             }
 
+            if continuation.paused_for_prose() {
+                continuation.inject(&mut local_history, &tx, &cancel).await;
+                continue;
+            }
             if tool_calls.is_empty() {
                 break;
             }
@@ -962,9 +1140,22 @@ impl AcademyRuntime {
                     }
                     continue;
                 }
-                let branch_blocks_step =
-                    branch_parent_step.is_some() && matches!(tc_name.as_str(), "commit_step" | "handover_control");
-                let outcome = if branch_blocks_step {
+                let slide_batch = matches!(tc_name.as_str(), "slide_create_deck" | "slide_prepare_steps");
+                let branch_blocks_step = branch_parent_step.is_some()
+                    && (slide_batch || matches!(tc_name.as_str(), "commit_step" | "handover_control"));
+                let stage_now_locked = if (tc_name == "open_teaching_stage" || slide_batch)
+                    && tool_role == ToolRole::Teacher && !mainline_locked
+                {
+                    let live = self.document.read().await;
+                    live.id == origin_doc_id
+                        && mainline_three_tier_file_lock(&live, origin_session_id.as_deref())
+                } else {
+                    false
+                };
+                let outcome = if stage_now_locked {
+                    mode_tools.retain(|schema| !mainline_file_or_step_tool(&schema.name));
+                    ToolOutcome::mainline_read_only(&tc_id, &tc_name)
+                } else if branch_blocks_step {
                     ToolOutcome {
                         tool_call_id: tc_id.clone(),
                         tool_name: tc_name.clone(),
@@ -996,6 +1187,11 @@ impl AcademyRuntime {
                     if outcome.ui_effect.is_some() || outcome.concludes_turn {
                         round_had_effect = true;
                     }
+                }
+                // A complete deck is one atomic publication. Keep the tool loop open for
+                // visual inspection and local edits; no StepCommitted event per page.
+                if slide_batch && !outcome.is_error && matches!(outcome.ui_effect, Some(StudyUiEffect::CanvasMutated { .. })) {
+                    step_committed = true;
                 }
                 if outcome.concludes_turn {
                     conclude_now = true;
@@ -1131,10 +1327,13 @@ impl AcademyRuntime {
                         && !matches!(effect, StudyUiEffect::TeachingBranchCreated { .. })
                         && !standalone_exam_bank_effect
                     {
-                        // The outcome is already authoritative here; the UI is only
-                        // updated when commit_step seals the complete next Step.
-                        if step_committed && outcome.tool_name == "commit_step" {
+                        // The completed slide deck supersedes intermediate draft snapshots.
+                        // Keep routing effects, and allow visual fixes after publication.
+                        if step_committed && (outcome.tool_name == "commit_step" || current_mode == TeachingMode::SlideStep) {
                             for staged in staged_ui_effects.drain(..) {
+                                if slide_batch && matches!(staged, StudyUiEffect::CanvasMutated { .. }) {
+                                    continue;
+                                }
                                 let _ = tx
                                     .send(RuntimeEvent::UiEffect { effect: staged })
                                     .await;
@@ -1168,6 +1367,8 @@ impl AcademyRuntime {
                     next_suggestions: None,
                     thinking_duration_sec: None,
                     timeline: Vec::new(),
+                    turn_recovery: None,
+                    attachments: Vec::new(),
                     created_at: Utc::now(),
                 });
                 let tool_res_msg = Message::tool_result(
@@ -1179,6 +1380,7 @@ impl AcademyRuntime {
                 if owns_view() {
                     self.history.write().await.push(tool_res_msg);
                 }
+                continuation.finish_tool(&outcome);
                 let _ = tx.send(RuntimeEvent::ToolFinished { outcome }).await;
             }
             if !deferred_reminders.is_empty() {
@@ -1285,6 +1487,7 @@ impl AcademyRuntime {
                 }
             }
 
+            continuation.inject(&mut local_history, &tx, &cancel).await;
             let round_made_progress = round_had_effect
                 || tool_ctx.document.read().await.revision != round_start_revision;
             if let Some(reason) = tool_loop_breaker.observe(
@@ -1330,10 +1533,14 @@ impl AcademyRuntime {
             if conclude_now {
                 break;
             }
-            if staged_next_step {
+            if staged_next_step && !step_committed {
                 let reminder = Message::user_reminder(
                     "step-commit-required",
-                    "【下一步提交护栏】本轮只负责把下一 Step 作为独立新快照推进。刚才的工具改动仍暂存在私有草稿中，尚未修改学习者正在看的当前 Step。请在同一轮内完成本步并成功调用 commit_step；若本轮未成功提交，所有暂存改动与焦点更新都会被丢弃，不能把操作留在当前 Step。",
+                    if current_mode == TeachingMode::SlideStep {
+                        "【幻灯片提交护栏】新课件用 slide_create_deck 一次提交全部页面与 Step 讲稿 stepNarration。旧课件补齐后调用 slide_prepare_steps，完整提交前改动暂存。"
+                    } else {
+                        "【下一步提交护栏】本轮只负责把下一 Step 作为独立新快照推进。刚才的工具改动仍暂存在私有草稿中，尚未修改学习者正在看的当前 Step。请在同一轮内完成本步并成功调用 commit_step；若本轮未成功提交，所有暂存改动与焦点更新都会被丢弃，不能把操作留在当前 Step。"
+                    },
                 );
                 local_history.push(reminder.clone());
                 if owns_view() {
@@ -1348,12 +1555,6 @@ impl AcademyRuntime {
             self.clear_turn_cancel(&turn_key, run_id).await;
             return;
         }
-        strip_retry_continuation_reminders(&mut local_history);
-        let retry_prefix = session_state
-            .pending_retry
-            .take()
-            .map(|pending| pending.partial_text)
-            .unwrap_or_default();
         let rolled_back = staged_next_step && !step_committed;
         if rolled_back {
             // No successful commit_step: discard every staged edit/focus change.
@@ -1375,15 +1576,25 @@ impl AcademyRuntime {
             }
             let reminder = Message::user_reminder(
                 "step-commit-rollback",
-                "上一轮未成功调用 commit_step，所有暂存工具改动均已丢弃，没有修改当前 Step。不要假设那些改动已经生效；以后收到下一步指令时，请在一个回合内生成并 commit_step 收尾。",
+                if active_teaching_mode == TeachingMode::SlideStep {
+                    "上一轮未提交完整课件，暂存改动已丢弃。下次请用 slide_create_deck 一次提交整套页面与 Step 讲稿 stepNarration，或在补齐旧课件后用 slide_prepare_steps 提交全部步骤。"
+                } else {
+                    "上一轮未成功调用 commit_step，所有暂存工具改动均已丢弃，没有修改当前 Step。不要假设那些改动已经生效；以后收到下一步指令时，请在一个回合内生成并 commit_step 收尾。"
+                },
             );
             local_history.push(reminder);
             let _ = tx
                 .send(RuntimeEvent::StepDraftDiscarded {
-                    message: "未提交下一 Step：本轮暂存改动与焦点已丢弃，当前 Step 保持不变。".into(),
+                    message: if active_teaching_mode == TeachingMode::SlideStep {
+                        "整套幻灯片和讲解步骤未提交，已保留原课件。".into()
+                    } else {
+                        "未提交下一 Step：本轮暂存改动与焦点已丢弃，当前 Step 保持不变。".into()
+                    },
                 })
                 .await;
         }
+
+        strip_retry_continuation_reminders(&mut local_history);
 
         // Persist final turn messages + stage snapshot durably (survives switching sessions OR notebooks!)
         let mut final_persisted_msgs = Vec::new();
@@ -1395,6 +1606,8 @@ impl AcademyRuntime {
 
         let fallback_bubble = if rolled_back {
             String::new()
+        } else if step_committed && current_mode == TeachingMode::SlideStep {
+            format!("已生成 {} 页幻灯片和对应的讲解步骤。", final_tdoc.steps.len())
         } else {
             final_tdoc
                 .steps
@@ -1434,8 +1647,11 @@ impl AcademyRuntime {
                 },
                 thinking_duration_sec,
                 timeline: Vec::new(),
+                turn_recovery: None,
+                attachments: Vec::new(),
                 created_at: Utc::now(),
             });
+            continuation.finalize(&mut final_persisted_msgs[0]);
             final_persisted_msgs.extend(tool_session_msgs);
         }
 
@@ -1513,11 +1729,13 @@ impl AcademyRuntime {
         session_state: &mut SessionConversationState,
         local_history: &mut Vec<Message>,
         tools: &[ToolSchema],
+        retry_draft: Option<&str>,
         force: bool,
     ) -> Option<CompactionReport> {
         if !force {
             let prompt_tokens = crate::context_budget::estimate_history_tokens(local_history)
-                .saturating_add(crate::context_budget::estimate_tools_tokens(tools));
+                .saturating_add(crate::context_budget::estimate_tools_tokens(tools))
+                .saturating_add(retry_draft.map_or(0, crate::context_budget::estimate_text_tokens));
             if !crate::context_budget::should_auto_compact(prompt_tokens, cfg) {
                 return None;
             }

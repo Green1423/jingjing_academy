@@ -1,11 +1,14 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
-import type { SlideBlock, SlideFrame } from '@/types/models';
+import type { SlideBlock } from '@/types/models';
 import { InlineMath, MathMarkdown } from '@/components/MathMarkdown';
 import {
   CALLOUT_TONE_COLORS,
   SLIDE_IMAGE_SURFACES,
   SLIDE_THEME_COLORS,
 } from '@/theme/palette';
+import { slideTypeStyle, slidePaletteVars } from './slideBlockStyle';
+import { decorateSlideText } from './slideTextDom';
+import { ShapeIcon } from './SlideShape';
 import { slideMarkdownHasDiagram } from './slideDiagramMarkdown';
 
 export type SlideThemeId = 'paper' | 'dark' | 'academic';
@@ -29,6 +32,12 @@ export const SLIDE_THEMES: Record<SlideThemeId, SlideThemeSpec> = {
   paper: { id: 'paper', label: '纸感浅色', ...SLIDE_THEME_COLORS.paper },
   academic: { id: 'academic', label: '学术蓝白', ...SLIDE_THEME_COLORS.academic },
   dark: { id: 'dark', label: '深邃暗色', ...SLIDE_THEME_COLORS.dark },
+};
+
+const textPalette = {
+  paper: slidePaletteVars(SLIDE_THEMES.paper),
+  dark: slidePaletteVars(SLIDE_THEMES.dark),
+  academic: slidePaletteVars(SLIDE_THEMES.academic),
 };
 
 export const CALLOUT_TONES: Record<
@@ -78,14 +87,6 @@ export function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
 
-export function getRevealSteps(frame: SlideFrame | undefined): number[] {
-  if (!frame) return [];
-  const orders = Array.from(
-    new Set(frame.blocks.map((b) => b.revealOrder).filter((n) => n > 0)),
-  ).sort((a, b) => a - b);
-  return orders;
-}
-
 export function slideBlockPaddingClass(blk: SlideBlock): string {
   if (blk.content.kind === 'callout' || blk.content.kind === 'image') {
     return 'p-0';
@@ -107,10 +108,17 @@ export const SlideBlockBody: React.FC<{ blk: SlideBlock; theme: SlideThemeSpec }
   const containerRef = useRef<HTMLDivElement>(null);
   const [fitFactor, setFitFactor] = useState(1.0);
 
+  const source = blk.content.kind === 'text' ? blk.content.markdown : '';
+  useLayoutEffect(() => {
+    if (source && containerRef.current && blk.style?.runs?.length) {
+      return decorateSlideText(containerRef.current, source, blk.style.runs, theme);
+    }
+  }, [source, blk.style?.runs, theme]);
+
   // Content signature to re-run auto-fit whenever text/rows/dimensions/fontScale change
   const contentSig =
     blk.content.kind === 'text'
-      ? `${blk.width}x${blk.height}:${blk.fontScale ?? 1}:${blk.content.markdown}`
+      ? `${blk.width}x${blk.height}:${blk.fontScale ?? 1}:${JSON.stringify(blk.style)}:${blk.content.markdown}`
       : blk.content.kind === 'callout'
         ? `${blk.width}x${blk.height}:${blk.content.title}:${blk.content.body}`
         : blk.content.kind === 'table'
@@ -127,14 +135,17 @@ export const SlideBlockBody: React.FC<{ blk: SlideBlock; theme: SlideThemeSpec }
     if (!el) return;
     // Gently step down font scale if vertical content overflows box height, down to 0.58x,
     // so text is never silently clipped or cut in half while strictly preserving exact coordinates.
-    if (el.scrollHeight > el.clientHeight + 3 && fitFactor > 0.58) {
-      const ratio = el.clientHeight / Math.max(el.scrollHeight, 1);
+    const vertical = blk.style?.vertical;
+    const overflow = vertical ? el.scrollWidth : el.scrollHeight;
+    const capacity = vertical ? el.clientWidth : el.clientHeight;
+    if (overflow > capacity + 3 && fitFactor > 0.58) {
+      const ratio = capacity / Math.max(overflow, 1);
       const next = Math.max(0.58, Math.min(fitFactor - 0.06, fitFactor * Math.max(0.82, ratio)));
       if (next < fitFactor - 0.01) {
         setFitFactor(Number(next.toFixed(3)));
       }
     }
-  }, [fitFactor, contentSig, blk.content.kind]);
+  }, [fitFactor, contentSig, blk.content.kind, blk.style?.vertical]);
 
   if (blk.content.kind === 'text') {
     const fScale = (blk.fontScale ?? 1.0) * fitFactor;
@@ -143,15 +154,15 @@ export const SlideBlockBody: React.FC<{ blk: SlideBlock; theme: SlideThemeSpec }
     return (
       <div
         ref={containerRef}
-        style={{ fontSize: `${Math.max(14, Math.round(25 * fScale))}px` }}
-        className={`h-full w-full overflow-y-auto overflow-x-hidden pr-0.5 ${
-          isCompactBanner ? 'flex flex-col justify-center' : ''
+        style={{ ...textPalette[theme.id], ...{ '--slide-base': 25 * (blk.fontScale || 1) }, ...slideTypeStyle(blk.style, theme), fontSize: Math.max(8, Math.round(25 * fScale)) }}
+        className={`relative h-full w-full overflow-auto pr-0.5 ${
+          isCompactBanner || blk.style?.shape ? 'flex flex-col justify-center' : ''
         }`}
       >
         {/* Theme changes must re-hydrate diagrams so Mermaid/ECharts re-read the new colors. */}
         <MathMarkdown
           key={hasDiagram ? theme.id : undefined}
-          content={blk.content.markdown}
+          slideFormatting content={blk.content.markdown}
           className={`!text-[1em] !leading-[1.48] [&>*:first-child]:!mt-0 [&>*:last-child]:!mb-0 [&_h1]:!mt-0 [&_h1]:!text-[1.6em] [&_h1]:!leading-[1.18] [&_h1]:!font-bold [&_h1]:!mb-1.5 [&_h2]:!mt-0 [&_h2]:!text-[1.32em] [&_h2]:!leading-[1.25] [&_h2]:!font-semibold [&_h2]:!mb-1.5 [&_h3]:!mt-0 [&_h3]:!text-[1.12em] [&_h3]:!font-semibold [&_h3]:!mb-1 [&_p]:!my-1 [&_ul]:!space-y-1.5 [&_ol]:!space-y-1.5 [&_.katex-display]:!text-[0.86em] [&_.katex-display]:!my-2 ${
             hasDiagram ? 'slide-diagram-content' : ''
           }`}
@@ -230,11 +241,12 @@ export const SlideBlockBody: React.FC<{ blk: SlideBlock; theme: SlideThemeSpec }
           style={{ color: palette.title, fontSize: `${titlePx}px` }}
           className="font-semibold leading-snug mb-2 shrink-0"
         >
-          <InlineMath text={blk.content.title} />
+          <span className="slide-run" data-slide-start={4}><InlineMath text={blk.content.title} /></span>
         </div>
-        <div className="flex-1 min-h-0" style={{ fontSize: `${bodyPx}px` }}>
+        <div data-slide-base={blk.content.title ? blk.content.title.length + 6 : 0}
+          className="flex-1 min-h-0" style={{ fontSize: `${bodyPx}px` }}>
           <MathMarkdown
-            content={blk.content.body}
+            slideFormatting content={blk.content.body}
             className="!text-[1em] !leading-[1.5] [&>*:first-child]:!mt-0 [&>*:last-child]:!mb-0 [&_p]:!my-1 [&_ul]:!space-y-1 [&_.katex-display]:!text-[0.84em]"
           />
         </div>
@@ -272,6 +284,11 @@ export const SlideBlockBody: React.FC<{ blk: SlideBlock; theme: SlideThemeSpec }
 export function renderSlideBlockBody(
   blk: SlideBlock,
   theme: SlideThemeSpec,
+  pageNumber: number,
 ): React.ReactNode {
-  return <SlideBlockBody blk={blk} theme={theme} />;
+  if (blk.style?.pageNumber) blk = { ...blk, content: { kind: 'text', markdown: String(pageNumber) } };
+  return <>
+    {blk.style?.shape && blk.content.kind === 'text' && <ShapeIcon shape={blk.style.shape} block={blk} theme={theme} />}
+    <SlideBlockBody blk={blk} theme={theme} />
+  </>;
 }

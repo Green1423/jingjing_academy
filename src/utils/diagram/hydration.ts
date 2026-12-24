@@ -11,7 +11,7 @@ function validateChartSpec(value: unknown): ChartSpec {
     throw new Error('图表数据必须是非空 JSON 对象');
   }
   const spec = value as Partial<ChartSpec> & Record<string, unknown>;
-  if (typeof spec.type !== 'string' || !/^[a-z][a-z0-9-]{0,39}$/.test(spec.type)) {
+  if (typeof spec.type !== 'string' || !/^[a-z][a-zA-Z0-9-]{0,39}$/.test(spec.type)) {
     throw new Error('图表缺少有效的 type 字段');
   }
   if (spec.series !== undefined && !Array.isArray(spec.series)) {
@@ -297,9 +297,7 @@ function startHydration(element: HTMLElement, kind: DiagramKind, source: string)
  */
 export function hydrateDiagramBlocks(root: HTMLElement): () => void {
   const nodes = Array.from(
-    root.querySelectorAll<HTMLElement>(
-      '[data-jj-diagram][data-jj-state="pending"], [data-jj-diagram][data-jj-state="rendering"]',
-    ),
+    root.querySelectorAll<HTMLElement>('[data-jj-diagram]'),
   );
   const handled: HTMLElement[] = [];
   // Count already-live instances in this view. Streaming may call this helper
@@ -311,7 +309,8 @@ export function hydrateDiagramBlocks(root: HTMLElement): () => void {
   for (const element of nodes) {
     const existing = activeHydrations.get(element);
     if (existing) {
-      // Another effect run already started this placeholder; just share it.
+      // Track ready nodes too: another edit may have retained them, and the
+      // previous effect's cleanup only disposed nodes that were disconnected.
       handled.push(element);
       continue;
     }

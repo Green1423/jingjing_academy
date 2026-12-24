@@ -1,17 +1,15 @@
+import { MathText } from '@/components/DeferredInlineMath';
 import { createPortal } from 'react-dom';
 import { CircleAlert } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { usePanelContent } from '@/utils/motion';
+import { isFailureToast } from '@/utils/retry';
 import { RetryBanner } from './RetryBanner';
-
-// showToast carries plain text. A pending retry may belong to an earlier
-// operation, so it must not turn a later success message into an alert.
-const failureText = /失败|错误|出错|无法|超时|异常|不支持|未完成|未能|不可用|可点「重试」|\b(?:error|failed|failure|timeout)\b/i;
 
 export function NotificationHost() {
   const message = useAcademyStore((s) => s.toastMessage);
   const toast = usePanelContent(message || null);
-  const failed = Boolean(toast.content && failureText.test(toast.content));
+  const failed = isFailureToast(toast.content);
   const card = toast.mounted && toast.content && (
     <div
       {...toast.props}
@@ -24,7 +22,7 @@ export function NotificationHost() {
     >
       {failed && <CircleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />}
       <span className="jj-toast-message min-w-0 line-clamp-3 wrap-anywhere" title={toast.content}>
-        {toast.content}
+        <MathText text={toast.content} />
       </span>
     </div>
   );

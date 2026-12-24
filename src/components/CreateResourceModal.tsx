@@ -12,6 +12,7 @@ import {
   LayoutGrid,
   Loader2,
   NotebookPen,
+  Presentation,
   Sparkles,
   Trash2,
   Upload,
@@ -26,7 +27,7 @@ import { requestCamera } from '@/utils/requestCamera';
 import { useViewportProfile } from '@/hooks/useViewportProfile';
 import { InlineMath } from '@/components/DeferredInlineMath';
 
-type ModalTab = 'menu' | 'canvas' | 'mindmap' | 'note' | 'math' | 'import' | 'photo';
+type ModalTab = 'menu' | 'canvas' | 'mindmap' | 'note' | 'math' | 'slide' | 'import' | 'photo';
 
 const PAPER_OPTIONS: { id: PaperPattern; label: string }[] = [
   { id: 'dot', label: '点阵' },
@@ -243,7 +244,7 @@ export const CreateResourceModal: React.FC = () => {
     closeCreateModal();
   };
 
-  const handleCreateFile = async (stage: 'canvas' | 'mindmap' | 'note' | 'math') => {
+  const handleCreateFile = async (stage: 'canvas' | 'mindmap' | 'note' | 'math' | 'slide') => {
     const fileName = trimmedTitle;
     if (!fileName) return;
     setBusy(true);
@@ -490,6 +491,7 @@ export const CreateResourceModal: React.FC = () => {
               {tab === 'canvas' && '新建空画布'}
               {tab === 'mindmap' && '新建思维导图'}
               {tab === 'note' && '新建 Markdown 笔记'}
+              {tab === 'slide' && '新建幻灯片笔记'}
               {tab === 'math' && '新建数学画板'}
               {tab === 'import' && '导入学习资料'}
               {tab === 'photo' && '拍照转笔记'}
@@ -564,6 +566,18 @@ export const CreateResourceModal: React.FC = () => {
                 <div className="text-sm font-semibold">新建数学画板</div>
               </button>
 
+              <button
+                type="button"
+                data-testid="create-slide-tile"
+                onClick={() => setTab('slide')}
+                className="group space-y-2 rounded-2xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] p-4 text-left hover:border-[var(--md-sys-color-primary)]/60 hover:bg-[var(--md-sys-color-surface-container-high)]"
+              >
+                <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]">
+                  <Presentation className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <div className="text-sm font-semibold">新建幻灯片笔记</div>
+              </button>
+
               {!sessionScope && isPhoneLike && (
                 <button
                   type="button"
@@ -603,7 +617,7 @@ export const CreateResourceModal: React.FC = () => {
             </div>
           )}
 
-          {(tab === 'canvas' || tab === 'mindmap' || tab === 'note' || tab === 'math') && (
+          {(tab === 'canvas' || tab === 'mindmap' || tab === 'note' || tab === 'math' || tab === 'slide') && (
             <div className="space-y-4">
               <div className="space-y-1.5">
                 <label
@@ -626,7 +640,7 @@ export const CreateResourceModal: React.FC = () => {
                     if (trimmedTitle && !busy) void handleCreateFile(tab);
                   }}
                   placeholder={
-                    tab === 'mindmap'
+                    tab === 'slide' ? '例如：几何复习.slides' : tab === 'mindmap'
                       ? '例如：线性代数知识结构.mindmap'
                       : tab === 'note'
                         ? '例如：线性代数复习笔记.md'
@@ -692,7 +706,7 @@ export const CreateResourceModal: React.FC = () => {
                 >
                   {busy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                   <span>
-                    {tab === 'mindmap'
+                    {tab === 'slide' ? '创建并编辑幻灯片' : tab === 'mindmap'
                       ? '创建并进入导图'
                       : tab === 'note'
                         ? '创建并编辑笔记'

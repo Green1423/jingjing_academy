@@ -23,7 +23,10 @@ test('top bar preserves pane access while moving rename and inference settings i
   const css = read('src/styles/index.css');
   assert.match(bar, /<header [^>]*flex-wrap/);
   assert.doesNotMatch(bar, /<header [^>]*overflow-hidden/);
-  assert.match(css, /@container topbar \(width < 52rem\)[\s\S]*?jj-topbar-more \{ display: grid; \}[\s\S]*?min-width: 48px;[\s\S]*?min-height: 48px;/);
+  assert.match(css, /@container topbar \(width < 52rem\)[\s\S]*?jj-topbar-more \{ display: grid; \}/);
+  // Visual pills follow the Step toolbar. The transparent hit target stays 48 × 48.
+  assert.match(css, /:is\(\.jj-topbar, \.jj-board-actions\) button::after \{[^}]*min-width: 48px;[^}]*min-height: 48px;/);
+  assert.doesNotMatch(css, /\.jj-topbar(?: button)?\s*\{[^}]*(?:--jj-target: 3rem|min-height: 48px)/);
   for (const pane of ['chat', 'stage']) {
     assert.ok(bar.includes("aria-pressed={mobileSessionPane === '" + pane + "'}"));
   }

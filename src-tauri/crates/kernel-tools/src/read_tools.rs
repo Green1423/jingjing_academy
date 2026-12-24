@@ -167,7 +167,7 @@ pub fn execute_stage_read_mindmap(doc: &CanvasDocument) -> String {
     .unwrap_or_else(|_| "{}".into())
 }
 
-fn serialize_slide_deck(deck: &SlideDeck, frame_index: Option<usize>) -> Value {
+fn serialize_slide_deck(deck: &SlideDeck, steps: &[kernel_vault::StepSnapshot], frame_index: Option<usize>) -> Value {
     let frames: Vec<Value> = deck
         .frames
         .iter()
@@ -206,6 +206,9 @@ fn serialize_slide_deck(deck: &SlideDeck, frame_index: Option<usize>) -> Value {
                         "width": b.width.round(),
                         "height": b.height.round(),
                         "revealOrder": b.reveal_order,
+                        "revealEffect": b.reveal_effect,
+                        "style": b.style,
+                        "fontScale": b.font_scale,
                         "content": content,
                     })
                 })
@@ -214,7 +217,9 @@ fn serialize_slide_deck(deck: &SlideDeck, frame_index: Option<usize>) -> Value {
                 "frameIndex": idx,
                 "id": frame.id,
                 "title": frame.title,
-                "notes": frame.notes,
+                "stepNarration": super::slide_steps::narration(&deck.frames, steps, idx),
+                "animations": frame.animations,
+                "transition": frame.transition,
                 "blocks": blocks,
             })
         })
@@ -222,6 +227,7 @@ fn serialize_slide_deck(deck: &SlideDeck, frame_index: Option<usize>) -> Value {
     json!({
         "id": deck.id,
         "title": deck.title,
+        "theme": deck.theme,
         "frameCount": deck.frames.len(),
         "frames": frames,
     })
@@ -232,7 +238,11 @@ pub fn execute_stage_read_slides(doc: &CanvasDocument, args: &Value) -> String {
         .get("frameIndex")
         .and_then(|v| v.as_u64())
         .map(|n| n as usize);
-    serde_json::to_string_pretty(&serialize_slide_deck(&doc.slide_deck, frame_idx))
+    let steps = if super::slide_steps::active(doc) { doc.steps.as_slice() } else { &[] };
+    let mut data = serialize_slide_deck(&doc.slide_deck, steps, frame_idx);
+    data["imageMaterials"] = Value::Array(doc.sources.iter().filter(|s| s.kind == "image")
+        .map(|s| json!({"materialId":s.id,"title":s.title})).collect());
+    serde_json::to_string_pretty(&data)
         .unwrap_or_else(|_| "{}".into())
 }
 
@@ -404,7 +414,7 @@ pub fn execute_notebook_read_state(
                         "title": sd.mindmap.title,
                         "root": serialize_mindmap_node(&sd.mindmap.root, 0),
                     },
-                    "slides": serialize_slide_deck(&sd.slide_deck, None),
+                    "slides": serialize_slide_deck(&sd.slide_deck, if sess.active_stage == kernel_vault::StageKind::Slide { &sd.steps } else { &[] }, None),
                     "stepCount": sd.steps.len(),
                     "hasExam": sd.exam_paper.is_some(),
                     "hasFlashcards": sd.flashcard_deck.is_some(),

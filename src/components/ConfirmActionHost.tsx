@@ -1,3 +1,4 @@
+import { MathText } from '@/components/DeferredInlineMath';
 import React, { useSyncExternalStore } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import {
@@ -21,10 +22,10 @@ export const ConfirmActionHost: React.FC = () => {
           onEscapeKeyDown={(event) => { event.preventDefault(); resolveConfirmAction(id, false); }}
         >
           <Dialog.Title className="text-jj-headline-small font-normal text-[var(--md-sys-color-on-surface)]">
-            {options.title}
+            <MathText text={options.title} />
           </Dialog.Title>
           <Dialog.Description className="text-sm leading-relaxed whitespace-pre-line text-[var(--md-sys-color-on-surface-variant)]">
-            {options.description}
+            <MathText text={options.description} />
           </Dialog.Description>
           <div className="flex flex-wrap items-center justify-end gap-2">
             <button

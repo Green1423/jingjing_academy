@@ -1,46 +1,79 @@
-/** 全局“联网操作失败可重试”状态：保存最近一次失败动作的可重放入口。 */
+/** 同一个 store 的通知、过期计时器与重试入口共享生命周期。 */
 import type { AcademyStore, RetryPrompt } from '../types';
 import type { StoreActionContext } from '../actionContext';
-
-let nextRetryId = 1;
+import { isFailureToast } from '../../utils/retry.ts';
 
 export const createRetryActions = ({ set, get }: StoreActionContext): Pick<
   AcademyStore,
+  | 'showToast'
   | 'offerRetry'
   | 'clearRetry'
   | 'retryLastAction'
-> => ({
-  offerRetry: (label, action, chat) => {
-    const prompt: RetryPrompt = { id: nextRetryId++, label, run: action, chat };
-    set({ retryPrompt: prompt });
-    return prompt;
-  },
+> => {
+  let generation = 0;
+  let runningId: number | undefined;
+  let toastOwner: number | undefined;
+  let toastTimer: ReturnType<typeof setTimeout> | undefined;
 
-  clearRetry: () => {
-    set({ retryPrompt: null });
-  },
+  function cancelToast() {
+    clearTimeout(toastTimer);
+    toastTimer = undefined;
+    toastOwner = undefined;
+  }
 
-  retryLastAction: async (expectedId) => {
-    const retry = get().retryPrompt;
-    if (!retry || get().retryBusy || (expectedId !== undefined && expectedId !== retry.id)) return;
-    // The banner is disabled while a turn/TTS is active; this is a second line of defense
-    // for programmatic calls and rapid double-clicks.
-    if (get().isRunning || get().conciergeRunning || get().isTtsSpeaking) return;
-    set({ retryBusy: true });
-    let threw = false;
-    try {
-      await retry.run();
-    } catch (err) {
-      // All retry closures are expected to catch their own failures and re-offer; keep
-      // the prompt if an unexpected error slips through instead of losing the retry.
-      threw = true;
-      console.warn('[retry] 重试动作未捕获错误:', err);
-    }
-    set((s) => ({
-      retryBusy: false,
-      // A failed/aborted retry registers a fresh prompt object (different identity), so
-      // only clear when the run did not re-offer and the original prompt is still current.
-      ...(!threw && s.retryPrompt === retry ? { retryPrompt: null } : {}),
-    }));
-  },
-});
+  return {
+    showToast: (msg, retryId) => {
+      if (retryId !== undefined && get().retryPrompt?.id !== retryId) return;
+      cancelToast();
+      toastOwner = retryId;
+      toastTimer = setTimeout(() => {
+        toastTimer = undefined;
+        toastOwner = undefined;
+        if (get().toastMessage === msg) set({ toastMessage: null });
+      }, 3200);
+      set({ toastMessage: msg });
+    },
+
+    offerRetry: (label, run, chat) => {
+      const prompt: RetryPrompt = { id: ++generation, label, run, chat };
+      // Failure handlers show the error immediately before offering its action.
+      // Any later standalone toast (even with identical text) drops this link.
+      if (toastOwner === undefined && isFailureToast(get().toastMessage)) toastOwner = prompt.id;
+      set({ retryPrompt: prompt });
+      return prompt;
+    },
+
+    clearRetry: () => {
+      generation++;
+      set({ retryPrompt: null });
+    },
+
+    retryLastAction: async (expectedId) => {
+      const { retryPrompt: retry, retryBusy, isRunning, conciergeRunning, isTtsSpeaking } = get();
+      if (!retry || retryBusy || isRunning || conciergeRunning || isTtsSpeaking) return;
+      if (expectedId !== undefined && expectedId !== retry.id) return;
+
+      const dismissToast = toastOwner === retry.id;
+      if (dismissToast) cancelToast();
+      runningId = retry.id;
+      set({ retryBusy: true, retryPrompt: null, ...(dismissToast && { toastMessage: null }) });
+      try {
+        await retry.run();
+      } catch (err) {
+        console.warn('[retry] 重试动作未捕获错误:', err);
+        // Most actions re-offer their own failure. Respect dismissal, replacement
+        // and notebook resets if an unexpected rejection arrives afterwards.
+        if (generation === retry.id && get().retryBusy) {
+          const next = { ...retry, id: ++generation };
+          set({ retryPrompt: next });
+          if (!get().toastMessage) get().showToast('重试失败，请稍后再试', next.id);
+        }
+      } finally {
+        if (runningId === retry.id) {
+          runningId = undefined;
+          if (get().retryBusy) set({ retryBusy: false });
+        }
+      }
+    },
+  };
+};

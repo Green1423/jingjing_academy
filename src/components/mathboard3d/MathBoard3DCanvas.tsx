@@ -23,12 +23,15 @@ import {
   type MathBoard3DPrimitive,
 } from '@/utils/mathboard3d/render';
 import { buildMathBoard3DSvgString, renderMathBoard3DPng } from '@/utils/mathboard3d/export';
+import { cycleHits, type HitCycle } from '@/utils/mathboard/snap';
 import { mathBoard3DPinchZoom } from '@/utils/mathboard3d/pinchZoom';
 import {
   applyWheelOrbit,
   createWheelGestureLatch,
   normalizeWheelDeltas,
 } from '@/utils/canvasWheelGesture';
+import { MathText } from '@/components/MathMarkdown';
+import { mayContainMath } from '@/utils/mathText';
 import { useMathBoard3DTheme } from './useMathBoard3DTheme';
 
 export interface MathBoard3DCanvasHandle {
@@ -47,10 +50,12 @@ export interface MathBoard3DCanvasProps {
    * values and a preview can never leak into the document.
    */
   previewScene?: MathBoard3DScene | null;
+  resolved?: ReturnType<typeof resolveMathBoard3DScene>;
   /** Called with the next scene on orbit/zoom/reset view changes (controlled). */
   onChange?: (next: MathBoard3DScene) => void;
   selectedId?: string | null;
-  onSelect?: (objectId: string | null) => void;
+  picking?: boolean;
+  onSelect?: (objectId: string | null, hits?: string[]) => void;
   /** Disable orbit/zoom/selection for read-only embeds. Defaults to true. */
   interactive?: boolean;
   /** Render selection highlights; default true. */
@@ -123,6 +128,21 @@ function PrimitiveNode({ primitive }: { primitive: MathBoard3DPrimitive }): Reac
         />
       );
     case 'text': {
+      // Only user labels need HTML. Keep ticks in SVG and the drag target
+      // on the measured text, never on a full-canvas transparent overlay.
+      if (primitive.labelObjectId && mayContainMath(primitive.text)) {
+        return (
+          <foreignObject x={primitive.x} y={primitive.y} width={1} height={1} overflow="visible">
+            <div {...attrs} className="w-max whitespace-nowrap" style={{
+              color: primitive.fill, fontSize: primitive.fontSize, fontWeight: primitive.fontWeight,
+              transform: primitive.anchor === 'middle' ? 'translate(-50%, -50%)' : 'translateY(-50%)',
+              textShadow: primitive.halo ? '0 0 3px ' + primitive.halo : undefined,
+            }}>
+              <MathText text={primitive.text} />
+            </div>
+          </foreignObject>
+        );
+      }
       const haloWidth = primitive.halo ? primitive.haloWidth ?? 3 : undefined;
       return (
         <text
@@ -190,6 +210,7 @@ export const MathBoard3DCanvas = forwardRef<MathBoard3DCanvasHandle, MathBoard3D
       onChange,
       selectedId = null,
       onSelect,
+      picking,
       interactive = true,
       showSelection = true,
       className = '',
@@ -211,6 +232,8 @@ export const MathBoard3DCanvas = forwardRef<MathBoard3DCanvasHandle, MathBoard3D
     const sceneRef = useRef(scene);
     const onChangeRef = useRef(onChange);
     onChangeRef.current = onChange;
+    const cycleRef = useRef<HitCycle | null>(null);
+    useEffect(() => { cycleRef.current = null; }, [picking, scene.view, scene.objects]);
     const onSelectRef = useRef(onSelect);
     onSelectRef.current = onSelect;
     const overrideRef = useRef<MathBoard3DView | null>(null);
@@ -380,9 +403,23 @@ export const MathBoard3DCanvas = forwardRef<MathBoard3DCanvasHandle, MathBoard3D
         const holder = target && typeof (target as Element).closest === 'function'
           ? (target as Element).closest('[data-mb3d-object]')
           : null;
-        const id = holder?.getAttribute('data-mb3d-object') ?? null;
-        onSelectRef.current?.(id);
-      }
+        // Surface meshes contain many faces of a single object. Read the
+        // painted stack once per tap, retaining only distinct scene objects.
+        const ids = new Set<string>();
+        const top = holder?.getAttribute('data-mb3d-object');
+        if (top) ids.add(top);
+        const svg = svgRef.current;
+        if (svg) {
+          for (const node of document.elementsFromPoint(gesture.x, gesture.y)) {
+            const id = node.getAttribute('data-mb3d-object');
+            if (id && svg.contains(node)) ids.add(id);
+          }
+        }
+        const hits = [...ids];
+        const cycle = cycleHits(cycleRef.current, hits, gesture.x, gesture.y);
+        cycleRef.current = cycle;
+        onSelectRef.current?.(cycle ? cycle.ids[cycle.index] : null, hits);
+      } else cycleRef.current = null;
     }, [applyOverride, commitScene, stopWindowDragListeners]);
 
     const applyPointerMoveSample = useCallback((
@@ -573,6 +610,7 @@ export const MathBoard3DCanvas = forwardRef<MathBoard3DCanvasHandle, MathBoard3D
           }
           pendingDragViewRef.current = null;
           gestureRef.current = null;
+          cycleRef.current = null;
           pinchRef.current = {
             pointers: [firstId, event.pointerId],
             startDistance: Math.max(distance, 1),
@@ -594,7 +632,8 @@ export const MathBoard3DCanvas = forwardRef<MathBoard3DCanvasHandle, MathBoard3D
         : null;
       const labelId = labelHolder?.getAttribute('data-mb3d-label');
       const labelObject = labelId ? sceneRef.current.objects.find((o) => o.id === labelId) : null;
-      if (labelObject) {
+      if (labelObject && !picking) {
+        cycleRef.current = null;
         try { event.currentTarget.setPointerCapture?.(event.pointerId); } catch { /* enhancement */ }
         const startOffset: [number, number] = labelObject.labelOffset
           ? [labelObject.labelOffset[0], labelObject.labelOffset[1]]
@@ -628,7 +667,7 @@ export const MathBoard3DCanvas = forwardRef<MathBoard3DCanvasHandle, MathBoard3D
       startWindowDragListeners();
       // Prevent native SVG/text drag on Windows WebView2 from interrupting orbit capture.
       event.preventDefault();
-    }, [interactive, currentView, finishWheel, startWindowDragListeners]);
+    }, [interactive, currentView, finishWheel, startWindowDragListeners, picking]);
 
     const handlePointerMove = useCallback((event: ReactPointerEvent<SVGSVGElement>) => {
       // Use the newest coalesced pointer sample for the lowest-latency orbit position.
@@ -724,13 +763,14 @@ export const MathBoard3DCanvas = forwardRef<MathBoard3DCanvasHandle, MathBoard3D
       // array is intentionally not cached here. Camera-only frames retain the
       // exact same objects array and reuse resolved geometry + draft grids.
       if (labelPreview) return undefined;
+      if (!draft && !previewScene && props.resolved) return props.resolved;
       const objects = renderScene.objects;
       const cached = geometryCacheRef.current.get(objects);
       if (cached && cached.draft === draft) return cached.resolved;
       const resolved = resolveMathBoard3DScene(renderScene, draft);
       geometryCacheRef.current.set(objects, { draft, resolved });
       return resolved;
-    }, [renderScene, draft, labelPreview]);
+    }, [renderScene, draft, labelPreview, previewScene, props.resolved]);
     const render = useMemo(
       () => buildMathBoard3DRender(renderScene, {
         width: size.width,
@@ -762,7 +802,7 @@ export const MathBoard3DCanvas = forwardRef<MathBoard3DCanvasHandle, MathBoard3D
     return (
       <div
         ref={wrapRef}
-        className={`relative h-full w-full min-h-[160px] overflow-hidden select-none bg-[var(--md-sys-color-surface-container-lowest)] ${interactive ? 'touch-none overscroll-none' : ''} ${className}`}
+        className={`relative h-full w-full overflow-hidden select-none bg-[var(--md-sys-color-surface-container-lowest)] ${interactive ? 'touch-none overscroll-none' : 'min-h-[160px]'} ${className}`}
         data-testid="mb3d-canvas"
         data-mathboard3d-canvas=""
       >
@@ -770,6 +810,7 @@ export const MathBoard3DCanvas = forwardRef<MathBoard3DCanvasHandle, MathBoard3D
           ref={svgRef}
           data-testid="mb3d-svg"
           data-mb3d-svg="1"
+          data-mb-selected={selectedId ?? undefined}
           data-mb3d-yaw={view.yaw.toFixed(4)}
           data-mb3d-pitch={view.pitch.toFixed(4)}
           data-mb3d-zoom={view.zoom.toFixed(3)}

@@ -758,8 +758,12 @@ export function inferStageFromTool(toolName: string): StageKind | null {
     case 'mindmap_upsert_node':
       return 'mindmap';
     case 'slide_upsert_block':
+    case 'slide_update_frame':
+    case 'slide_remove_block':
     case 'slide_create_deck':
-    case 'slide_set_frame_notes':
+    case 'slide_prepare_steps':
+    case 'slide_set_frame_animations':
+    case 'slide_set_frame_notes': // 历史对话中的旧工具，仅用于辨认所属舞台。
       return 'slide';
     case 'markdown_note_upsert':
       return 'note';
@@ -770,6 +774,8 @@ export function inferStageFromTool(toolName: string): StageKind | null {
     case 'mathboard_remove':
     case 'mathboard3d_upsert':
     case 'mathboard3d_remove':
+    case 'mathboard_complex_upsert':
+    case 'mathboard_complex_remove':
     case 'mathboard_set_dimension':
       return 'math';
     default:

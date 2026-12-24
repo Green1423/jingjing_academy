@@ -1,7 +1,7 @@
 import { useBoardTabs } from './useBoardTabs';
 import type { FC } from 'react';
 
-export type MathBoardDimension = '2d' | '3d';
+export type MathBoardDimension = '2d' | '3d' | 'complex';
 
 export interface MathBoardModeSwitchProps {
   mode: MathBoardDimension;
@@ -73,6 +73,21 @@ export const MathBoardModeSwitch: FC<MathBoardModeSwitchProps> = ({
         } disabled:opacity-45 disabled:cursor-not-allowed disabled:hover:bg-transparent`}
       >
         3D
+      </button>
+      <button
+        type="button" role="tab"
+        {...tabProps('complex')}
+        id={workspaceId + '-tab-complex'}
+        aria-controls={workspaceId + '-2d'}
+        data-testid="mb-mode-complex"
+        aria-selected={mode === 'complex'}
+        title="复平面（C）"
+        onClick={() => onChange?.('complex')}
+        className={`${base} ${mode === 'complex'
+          ? 'bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] shadow-sm'
+          : 'text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]'}`}
+      >
+        复平面
       </button>
     </div>
   );

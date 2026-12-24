@@ -14,6 +14,7 @@ mod dispatch_notebook;
 mod dispatch_read;
 mod dispatch_schedule;
 mod dispatch_slide;
+mod slide_steps;
 mod dispatch_stage;
 mod dispatch_swarm;
 mod dispatch_web;
@@ -26,6 +27,7 @@ pub mod read_tools;
 pub mod swarm;
 pub mod visual_inspect;
 pub mod web_search;
+pub use slide_steps::slide_deck_for_export;
 pub use ask_user::{
     AskUserAnswer, AskUserGate, AskUserOption, AskUserQuestionAnswer, AskUserQuestionItem,
     AskUserRequest,
@@ -140,6 +142,23 @@ pub struct ToolOutcome {
     pub lesson_completed: bool,
     /// Optional structured UI mutation emitted live to the frontend.
     pub ui_effect: Option<StudyUiEffect>,
+}
+
+impl ToolOutcome {
+    pub fn mainline_read_only(tool_call_id: &str, name: &str) -> Self {
+        Self {
+            tool_call_id: tool_call_id.into(),
+            tool_name: name.into(),
+            content: format!(
+                "Error: MAINLINE_THREE_TIER_READ_ONLY — 主线已形成“主线—教学支线—Step 追问分支”三层结构，主线为只读协调层，禁止调用 `{name}` 编辑/新建学习文件或打开教学 Step。请在对应教学支线或其 Step 追问分支操作。"
+            ),
+            is_error: true,
+            concludes_turn: false,
+            suppress_prefetch: false,
+            lesson_completed: false,
+            ui_effect: None,
+        }
+    }
 }
 
 struct DispatchOutput {
@@ -315,10 +334,10 @@ impl ToolRole {
             "notebook_update_overview", "open_teaching_stage", "mathboard_read",
             "mathboard_upsert", "mathboard_remove", "mathboard_create_file",
             "mathboard_set_dimension", "mathboard3d_read", "mathboard3d_upsert",
-            "mathboard3d_remove", "canvas_upsert_card",
+            "mathboard3d_remove", "mathboard_complex_read", "mathboard_complex_upsert", "mathboard_complex_remove", "canvas_upsert_card",
             "markdown_note_upsert", "canvas_insert_math_image", "canvas_connect",
             "mindmap_upsert_node", "mindmap_move_node", "mindmap_delete_node",
-            "slide_create_deck", "slide_upsert_block", "slide_set_frame_notes",
+            "slide_create_deck", "slide_prepare_steps", "slide_upsert_block", "slide_set_frame_animations", "slide_update_frame", "slide_remove_block",
             "stage_point_and_say", "stage_trace_path", "stage_focus_camera",
             "commit_step", "move_step", "delete_step", "stage_read_steps",
             "study_file_create", "study_file_select", "handover_control", "skill",
@@ -341,10 +360,11 @@ impl ToolRole {
                     | "mathboard_read" | "mathboard_upsert" | "mathboard_remove"
                     | "mathboard_create_file" | "mathboard_set_dimension"
                     | "mathboard3d_read" | "mathboard3d_upsert" | "mathboard3d_remove"
+                    | "mathboard_complex_read" | "mathboard_complex_upsert" | "mathboard_complex_remove"
                     | "canvas_upsert_card" | "markdown_note_upsert"
                     | "canvas_insert_math_image" | "canvas_connect"
                     | "mindmap_upsert_node" | "mindmap_move_node" | "mindmap_delete_node"
-                    | "slide_create_deck" | "slide_upsert_block" | "slide_set_frame_notes"
+                    | "slide_create_deck" | "slide_prepare_steps" | "slide_upsert_block" | "slide_set_frame_animations" | "slide_update_frame" | "slide_remove_block"
                     | "stage_point_and_say" | "stage_trace_path" | "stage_focus_camera"
                     | "commit_step" | "stage_read_steps"
                     | "study_file_create" | "study_file_select" | "skill"
@@ -360,10 +380,11 @@ impl ToolRole {
                 "mathboard_read" | "mathboard_upsert" | "mathboard_remove"
                     | "mathboard_create_file" | "mathboard_set_dimension"
                     | "mathboard3d_read" | "mathboard3d_upsert" | "mathboard3d_remove"
+                    | "mathboard_complex_read" | "mathboard_complex_upsert" | "mathboard_complex_remove"
                     | "canvas_upsert_card" | "markdown_note_upsert"
                     | "canvas_insert_math_image" | "canvas_connect"
                     | "mindmap_upsert_node" | "mindmap_move_node" | "mindmap_delete_node"
-                    | "slide_create_deck" | "slide_upsert_block" | "slide_set_frame_notes"
+                    | "slide_upsert_block" | "slide_set_frame_animations" | "slide_update_frame" | "slide_remove_block"
                     | "stage_point_and_say" | "stage_trace_path" | "stage_focus_camera"
                     | "stage_read_steps" | "study_file_create" | "study_file_select"
                     | "web_search" | "read_study_file" | "read_pdf_pages"
@@ -378,10 +399,11 @@ impl ToolRole {
                 name,
                 "mathboard_read" | "mathboard_upsert" | "mathboard_remove"
                     | "mathboard_set_dimension" | "mathboard3d_read" | "mathboard3d_upsert" | "mathboard3d_remove"
+                    | "mathboard_complex_read" | "mathboard_complex_upsert" | "mathboard_complex_remove"
                     | "canvas_upsert_card" | "markdown_note_upsert"
                     | "canvas_insert_math_image" | "canvas_connect"
                     | "mindmap_upsert_node" | "mindmap_move_node" | "mindmap_delete_node"
-                    | "slide_create_deck" | "slide_upsert_block" | "slide_set_frame_notes"
+                    | "slide_upsert_block" | "slide_set_frame_animations" | "slide_update_frame" | "slide_remove_block"
                     | "stage_point_and_say" | "stage_trace_path" | "stage_focus_camera"
                     | "commit_step" | "move_step" | "delete_step" | "stage_read_steps"
                     | "read_study_file" | "read_pdf_pages"
@@ -459,6 +481,12 @@ impl ToolEngine {
         raw_args: &str,
         ctx: &StudyToolContext,
     ) -> ToolOutcome {
+        if mainline_file_or_step_tool(name) && !ctx.origin_is_branch {
+            let doc = ctx.document.read().await;
+            if mainline_three_tier_file_lock(&doc, doc.active_session_id.as_deref()) {
+                return ToolOutcome::mainline_read_only(tool_call_id, name);
+            }
+        }
         let args: Value = match serde_json::from_str::<Value>(raw_args) {
             Ok(v) if v.is_object() => v,
             _ => {
@@ -557,23 +585,6 @@ impl ToolEngine {
                 ui_effect: None,
             };
         }
-        if mainline_file_or_step_tool(name) && !ctx.origin_is_branch {
-            let doc = ctx.document.read().await;
-            if mainline_three_tier_file_lock(&doc, doc.active_session_id.as_deref()) {
-                return ToolOutcome {
-                    tool_call_id: tool_call_id.into(),
-                    tool_name: name.into(),
-                    content: format!(
-                        "Error: MAINLINE_THREE_TIER_READ_ONLY — 主线已形成“主线—教学支线—Step 追问分支”三层结构，主线为只读协调层，禁止调用 `{name}` 编辑/新建学习文件或打开教学 Step。请在对应教学支线或其 Step 追问分支操作。"
-                    ),
-                    is_error: true,
-                    concludes_turn: false,
-                    suppress_prefetch: false,
-                    lesson_completed: false,
-                    ui_effect: None,
-                };
-            }
-        }
         self.execute_one(tool_call_id, name, raw_args, ctx).await
     }
 
@@ -597,15 +608,21 @@ impl ToolEngine {
             "mathboard_create_file" => dispatch_mathboard3d::mathboard_create_file(args, ctx).await,
             "mathboard_set_dimension" => dispatch_mathboard3d::mathboard_set_dimension(args, ctx).await,
             "mathboard3d_read" => dispatch_mathboard3d::mathboard3d_read(args, ctx).await,
+            "mathboard_complex_read" => dispatch_mathboard3d::mathboard_complex_read(args, ctx).await,
             "mathboard3d_upsert" => dispatch_mathboard3d::mathboard3d_upsert(args, ctx).await,
+            "mathboard_complex_upsert" => dispatch_mathboard3d::mathboard_complex_upsert(args, ctx).await,
             "mathboard3d_remove" => dispatch_mathboard3d::mathboard3d_remove(args, ctx).await,
+            "mathboard_complex_remove" => dispatch_mathboard3d::mathboard_complex_remove(args, ctx).await,
             "canvas_connect" => dispatch_canvas::connect(args, ctx).await,
     "mindmap_upsert_node" => dispatch_canvas::upsert_mindmap_node(args, ctx).await,
     "mindmap_move_node" => dispatch_canvas::move_mindmap_node(args, ctx).await,
     "mindmap_delete_node" => dispatch_canvas::delete_mindmap_node(args, ctx).await,
             "slide_create_deck" => dispatch_slide::create_deck(args, ctx).await,
+            "slide_prepare_steps" => dispatch_slide::prepare_steps(args, ctx).await,
             "slide_upsert_block" => dispatch_slide::upsert_block(args, ctx).await,
-            "slide_set_frame_notes" => dispatch_slide::set_frame_notes(args, ctx).await,
+            "slide_update_frame" => dispatch_slide::update_frame(args, ctx).await,
+            "slide_remove_block" => dispatch_slide::remove_block(args, ctx).await,
+            "slide_set_frame_animations" => dispatch_slide::set_frame_animations(args, ctx).await,
             "stage_point_and_say" => dispatch_stage::stage_point_and_say(args, ctx).await,
             "stage_trace_path" => dispatch_stage::stage_trace_path(args, ctx).await,
             "stage_focus_camera" => dispatch_stage::stage_focus_camera(args, ctx).await,
@@ -676,8 +693,9 @@ pub fn mainline_file_or_step_tool(name: &str) -> bool {
             | "canvas_upsert_card" | "canvas_insert_math_image" | "canvas_connect"
             | "mathboard_upsert" | "mathboard_remove" | "mathboard_create_file"
             | "mathboard_set_dimension" | "mathboard3d_upsert" | "mathboard3d_remove"
+            | "mathboard_complex_upsert" | "mathboard_complex_remove"
             | "mindmap_upsert_node" | "mindmap_move_node" | "mindmap_delete_node"
-            | "slide_create_deck" | "slide_upsert_block" | "slide_set_frame_notes"
+            | "slide_create_deck" | "slide_prepare_steps" | "slide_upsert_block" | "slide_set_frame_animations" | "slide_update_frame" | "slide_remove_block"
             | "flashcard_create_deck" | "flashcard_upsert_card"
             | "stage_point_and_say" | "stage_trace_path" | "stage_focus_camera"
             | "commit_step" | "move_step" | "delete_step" | "handover_control"

@@ -4,7 +4,7 @@ import {
   type ChartDatum,
   type ChartSpec,
   type ChartType,
-} from '@/utils/chartTemplates';
+} from '../../../utils/chartTemplates.ts';
 import {
   isFirstSeriesOnly,
   matrixFieldsForType,
@@ -14,7 +14,7 @@ import {
   type MatrixDraft,
   type NetworkDraft,
   type ScatterDraft,
-} from './draftModel';
+} from './draftModel.ts';
 
 export const NON_NEGATIVE_TYPES = new Set([
   'pie',
@@ -97,7 +97,7 @@ export function validateDraft(
     let incompleteCount = 0;
     const series: ChartSpec['series'] = [];
     scatterDraft.series.forEach((item, seriesIndex) => {
-      const data: Array<[number, number]> = [];
+      const data: ChartDatum[] = [];
       item.points.forEach((point) => {
         const rawX = point.x.trim();
         const rawY = point.y.trim();
@@ -110,7 +110,13 @@ export function validateDraft(
           incompleteCount += 1;
           return;
         }
-        data.push([Number(rawX), Number(rawY)]);
+        // Retain existing third coordinates when switching between scatter styles.
+        const size = point.size?.trim();
+        if (size && !Number.isFinite(Number(size))) {
+          invalidValueCount++;
+          return;
+        }
+        data.push(size ? [Number(rawX), Number(rawY), Number(size)] : [Number(rawX), Number(rawY)]);
       });
       if (data.length > 0) {
         series.push({

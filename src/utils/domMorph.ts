@@ -26,6 +26,9 @@ function sameHydrationInput(existing: Node, incoming: Node): boolean {
 function canReuse(existing: Node, incoming: Node): boolean {
   if (existing.nodeType !== incoming.nodeType) return false;
   if (existing.nodeType !== Node.ELEMENT_NODE) return true;
+  // A live renderer belongs to the placeholder and source together. Detach the old
+  // host so its observer can be disposed and a late render cannot overwrite the new data.
+  if (hydrationKind(existing) || hydrationKind(incoming)) return sameHydrationInput(existing, incoming);
   return (existing as Element).tagName === (incoming as Element).tagName
     && (existing as Element).namespaceURI === (incoming as Element).namespaceURI;
 }

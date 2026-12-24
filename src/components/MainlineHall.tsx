@@ -311,7 +311,7 @@ export const MainlineHall: React.FC<MainlineHallProps> = ({ chatPane }) => {
                               data-testid="hall-file-branch-origin"
                               className="truncate text-[var(--md-sys-color-tertiary)]"
                             >
-                              来自支线「{file.ownerTitle}」
+                              来自支线「<InlineMath text={file.ownerTitle} />」
                             </span>
                           </>
                         )}

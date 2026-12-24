@@ -1,5 +1,18 @@
 import React from 'react';
+import { renderKatex } from '@/components/MathMarkdown';
+import { algebraDisplayTex } from '@/utils/mathboard/algebraDisplay';
 import { Eye, EyeOff, Trash2 } from 'lucide-react';
+
+// Slider previews and selection changes must not reparse unchanged formulas.
+const AlgebraFormula = React.memo(function AlgebraFormula({ source }: { source: string }) {
+  const tex = algebraDisplayTex(source);
+  const html = tex && renderKatex('\\displaystyle ' + tex, false, source);
+  if (!html || !html.includes('class="katex"') || html.includes('katex-error')) {
+    return <span className="whitespace-pre-wrap font-mono [overflow-wrap:anywhere]">{source}</span>;
+  }
+  return <span aria-hidden="true" className="block min-w-0 overflow-x-auto px-0.5 py-1"
+    dangerouslySetInnerHTML={{ __html: html }} />;
+});
 
 type DataAttributes = Record<`data-${string}`, string | undefined>;
 
@@ -21,25 +34,22 @@ export interface AlgebraObjectRowDataAttributes {
 
 export interface AlgebraObjectRowProps {
   active: boolean;
+  warning?: string;
   hidden?: boolean;
-  /** Display name used in accessibility labels. */
+  /** Visible definition, also used to identify this row to screen readers. */
   name: string;
   colorLabel: string;
   colorTitle?: string;
   /** Board-specific color dot/circle (theme classes vs resolved 3D CSS var). */
   swatch: React.ReactNode;
-  icon?: React.ReactNode;
-  title: React.ReactNode;
-  subtitle?: React.ReactNode;
-  badges?: React.ReactNode;
   onCycleColor: () => void;
-  onSelect: () => void;
+  onSelect: React.MouseEventHandler<HTMLButtonElement>;
   /** Double-click the equation/name to edit its defining expression. */
   onDoubleClick?: () => void;
   onToggleHidden: () => void;
   /** Row-level context menu (stop browser native menu and open board actions). */
   onContextMenu?: (event: React.MouseEvent<HTMLDivElement>) => void;
-  /** 2D has no per-row delete; 3D exposes it here. */
+  /** Warning rows can be removed directly, even without a property editor. */
   onDelete?: () => void;
   /** 2D's historic eye button means "visible"; 3D's means "hidden". */
   eyePressedWhenHidden?: boolean;
@@ -49,12 +59,10 @@ export interface AlgebraObjectRowProps {
 }
 
 /**
- * Shared algebra-list row skeleton: color cycle, selectable equation/title,
- * hidden eye toggle and optional delete. 2D/3D supply their own formula text,
- * icon/badges and test/data hooks without duplicating button behaviour/styles.
+ * One selectable definition, with the same color and visibility controls in both dimensions.
  */
 export const AlgebraObjectRow: React.FC<AlgebraObjectRowProps> = ({
-  active, hidden = false, name, colorLabel, colorTitle, swatch, icon, title, subtitle, badges,
+  active, warning, hidden = false, name, colorLabel, colorTitle, swatch,
   onCycleColor, onSelect, onDoubleClick, onToggleHidden, onContextMenu, onDelete, eyePressedWhenHidden = true,
   testIds, dataAttributes, compact = false,
 }) => (
@@ -62,7 +70,7 @@ export const AlgebraObjectRow: React.FC<AlgebraObjectRowProps> = ({
     {...dataAttributes?.row}
     data-testid={testIds?.row}
     onContextMenu={onContextMenu}
-    className={`group mx-1.5 flex items-start rounded-xl py-1.5 transition-colors ${
+    className={`group mx-1.5 flex items-center rounded-xl py-1.5 ${
       compact ? 'gap-1 px-1.5' : 'gap-1.5 px-2'
     } ${
       active
@@ -85,24 +93,17 @@ export const AlgebraObjectRow: React.FC<AlgebraObjectRowProps> = ({
       type="button"
       {...dataAttributes?.select}
       data-testid={testIds?.select}
-      title="选中并在画板上高亮此对象"
+      title={warning ?? "选中并编辑属性"} aria-description={warning}
+      aria-pressed={active}
       aria-label={`选中 ${name}`}
       onClick={onSelect}
       onDoubleClick={onDoubleClick}
       className="min-w-0 flex-1 py-0.5 text-left"
     >
-      <span className="flex min-w-0 items-start gap-1.5">
-        {icon}
-        <span className="min-w-0 flex-1">
-          <span className="block">{title}</span>
-          {badges}
-        </span>
+      <span className={`flex min-w-0 items-center gap-1 text-jj-13 leading-relaxed ${active ? 'font-semibold' : 'font-medium'} ${hidden ? 'opacity-60 line-through' : ''}`}>
+        {warning && <span role="img" aria-label={warning} title={warning} data-testid="mb-undrawable" className="shrink-0">⚠️ </span>}
+        <AlgebraFormula source={name} />
       </span>
-      {subtitle && (
-        <span className={`mt-0.5 block break-words ${active ? 'opacity-85' : 'text-[var(--md-sys-color-on-surface-variant)]'}`}>
-          {subtitle}
-        </span>
-      )}
     </button>
     <button
       type="button"

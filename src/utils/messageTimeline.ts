@@ -17,6 +17,22 @@ export function assistantEntries(message: Pick<SessionMessage, 'text' | 'reasoni
   return entries;
 }
 
+export function retryNoticePositions(entries: readonly MessageTimelineEntry[], retrying: boolean) {
+  const paired = new Map<number, number>();
+  let failure = -1;
+  for (let index = 0; index < entries.length; index++) {
+    const entry = entries[index];
+    if (entry.kind === 'failure') failure = index;
+    if (entry.kind === 'system' && failure !== -1) {
+      paired.set(failure, index);
+      paired.set(index, failure);
+      failure = -1;
+    }
+  }
+  if (retrying && failure !== -1) paired.set(failure, -1);
+  return paired;
+}
+
 export function appendTimelineDelta(
   timeline: MessageTimelineEntry[] | undefined,
   kind: 'reasoning' | 'text',
@@ -32,13 +48,22 @@ export function appendTimelineDelta(
   return next;
 }
 
+function currentToolIndex(entries: readonly MessageTimelineEntry[], id: string) {
+  for (let index = entries.length - 1; index >= 0; index--) {
+    const entry = entries[index];
+    if (entry.kind === 'failure') break;
+    if (entry.kind === 'tool' && entry.toolCallId === id) return index;
+  }
+  return -1;
+}
+
 export function upsertTimelineToolStart(
   timeline: MessageTimelineEntry[] | undefined,
   toolCallId: string,
   toolName: string,
 ): MessageTimelineEntry[] {
   const next = timeline ? [...timeline] : [];
-  const index = next.findIndex((entry) => entry.kind === 'tool' && entry.toolCallId === toolCallId);
+  const index = currentToolIndex(next, toolCallId);
   const entry: MessageTimelineEntry = {
     kind: 'tool',
     toolCallId,
@@ -59,7 +84,7 @@ export function upsertTimelineToolFinish(
   outcome: { toolCallId: string; toolName: string; content: string; isError: boolean },
 ): MessageTimelineEntry[] {
   const next = timeline ? [...timeline] : [];
-  const index = next.findIndex((entry) => entry.kind === 'tool' && entry.toolCallId === outcome.toolCallId);
+  const index = currentToolIndex(next, outcome.toolCallId);
   const entry: MessageTimelineEntry = {
     kind: 'tool',
     toolCallId: outcome.toolCallId,
@@ -135,33 +160,43 @@ export function finalizeAssistantPendingTools(
   });
 }
 
-/**
- * Terminal failure for one assistant message: settle pending tools first, then
- * put the warning in both the aggregated `text` and the ordered timeline. The
- * latter keeps the error visible in UIs that prefer timeline entries whenever
- * any partial reasoning/text has already streamed in.
- */
 export function failAssistantMessage(
   messages: readonly SessionMessage[],
   assistantId: string,
   warning: string,
   interruptedToolMessage = '工具调用因错误中断，未返回结果。',
 ): SessionMessage[] {
-  const warningText = warning.startsWith('⚠️') ? warning : `⚠️ ${warning}`;
+  const warningText = warning.replace(/^⚠️\s*/, '').trim() || '回复中断。';
   return messages.map((message) => {
     if (message.id !== assistantId || message.role !== 'assistant') return message;
     const entries = assistantEntries(message);
     const timeline = finalizePendingTimelineTools(entries, interruptedToolMessage) ?? entries;
     const last = timeline.at(-1);
-    const alreadyWarned = last?.kind === 'text' && last.text === warningText;
+    const alreadyWarned = message.isError && last?.kind === 'failure' && last.text === warningText;
     return {
       ...message,
       isError: true,
-      text: message.text.trim()
-        ? alreadyWarned ? message.text : `${message.text}\n\n${warningText}`
-        : warningText,
-      timeline: alreadyWarned ? timeline : [...timeline, { kind: 'text' as const, text: warningText }],
+      timeline: alreadyWarned ? timeline : [...timeline, { kind: 'failure' as const, text: warningText }],
     };
+  });
+}
+
+export function appendRetryReminder(
+  messages: readonly SessionMessage[],
+  assistantId: string,
+  text: string,
+): SessionMessage[] {
+  return messages.map(message => {
+    if (message.id !== assistantId || message.role !== 'assistant') return message;
+    const entries = assistantEntries(message);
+    let hasOutput = false;
+    for (let index = entries.length - 1; index >= 0; index--) {
+      const entry = entries[index];
+      if (entry.kind === 'system' || (entry.kind === 'tool' && entry.pending)) return message;
+      if (entry.kind === 'failure') break;
+      if (entry.kind === 'tool' || (entry.kind === 'text' && entry.text.trim())) hasOutput = true;
+    }
+    return hasOutput ? { ...message, timeline: [...entries, { kind: 'system', text }] } : message;
   });
 }
 

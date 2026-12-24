@@ -9,6 +9,7 @@ interface SlidersPanelProps {
   onSelect?: (id: string) => void;
   onReplace: (next: MathBoardObject) => void;
   onAddSlider: () => void;
+  onDelete: (id: string) => void;
   onEdit?: (id: string) => void;
   onClose?: () => void;
 }
@@ -20,6 +21,7 @@ export const SlidersPanel: FC<SlidersPanelProps> = ({
   onSelect,
   onReplace,
   onAddSlider,
+  onDelete,
   onEdit,
   onClose,
 }) => (
@@ -85,6 +87,7 @@ export const SlidersPanel: FC<SlidersPanelProps> = ({
             }}
             onSelect={(id) => onSelect?.(id)}
             onCommit={(value) => onReplace({ ...slider, value })}
+            onDelete={onDelete}
             onEdit={onEdit}
           />
         ))

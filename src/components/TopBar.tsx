@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import {
   ArrowLeft,
+  BookOpen,
   Check,
   DraftingCompass,
   FileCheck2,
@@ -23,6 +24,8 @@ import * as Popover from '@radix-ui/react-popover';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { SafePopoverContent } from '@/components/ui/SafeMenuContent';
 import { InlineMath } from '@/components/DeferredInlineMath';
+import type { ManualStage } from '@/utils/stageManual';
+import { supportsStepMode } from '@/utils/stepFlow';
 import type { StageKind } from '@/types/models';
 import { isBranchSession, sessionBranchParentId } from '@/utils/sessionBranches';
 import { isMainlineWithBranches } from '@/utils/mainlineHall';
@@ -35,6 +38,8 @@ import {
   ReasoningEffortSlider,
   getModelSupportedEfforts,
 } from '@/components/ReasoningEffortSlider';
+
+const StageManual = React.lazy(() => import('./StageManual'));
 
 function stageShortLabel(stage: StageKind): string {
   if (stage === 'canvas') return '画布';
@@ -170,6 +175,11 @@ export const TopBar: React.FC = () => {
   );
 
   const hallVisible = hallAvailable && mainlineHallOpen;
+  const manualStage = viewMode === 'exam-bank' || viewMode === 'wrong-book' ? 'exam'
+    : !hallVisible && activeStage !== 'none' ? activeStage : null;
+  const [manual, setManual] = useState<ManualStage | null>(null);
+  const moreButton = React.useRef<HTMLButtonElement>(null);
+  const manualButton = React.useRef<HTMLButtonElement>(null);
   const isStepFollowupMode = stepMode && activeStepIndex > 0;
   const drawerToggleLabel = chatDrawerOpen
     ? isStepFollowupMode
@@ -338,7 +348,7 @@ export const TopBar: React.FC = () => {
                 {viewMode === 'new-notebook'
                   ? '新建笔记本'
                   : sidebarOpen
-                    ? docTitle
+                    ? <InlineMath text={docTitle} />
                     : '鲸鲸大学堂'}
               </span>
             )}
@@ -387,6 +397,7 @@ export const TopBar: React.FC = () => {
           <Popover.Trigger asChild>
             <button
               type="button"
+              ref={moreButton}
               data-testid="topbar-more"
               aria-label="更多"
               className="jj-topbar-more place-items-center p-2 rounded-full bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-on-surface)]"
@@ -408,6 +419,15 @@ export const TopBar: React.FC = () => {
               sideOffset={8}
               className="z-50 w-[min(22rem,94vw)] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto overscroll-contain p-[12px] rounded-3xl bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] shadow-2xl space-y-3"
             >
+              {manualStage && (
+                <Popover.Close asChild>
+                  <button type="button" aria-haspopup="dialog" data-testid="manual-more" onClick={() => setManual(manualStage)}
+                    className="flex min-h-12 w-full items-center gap-2 rounded-xl px-2 text-sm hover:bg-[var(--md-sys-color-surface-container-highest)]">
+                    <BookOpen aria-hidden className="size-4 shrink-0" />
+                    舞台手册
+                  </button>
+                </Popover.Close>
+              )}
               {viewMode === 'session' && activeSessionTitle !== null && (
                 renamingTitle === 'menu' ? titleEditor : (
                   <button
@@ -473,6 +493,14 @@ export const TopBar: React.FC = () => {
 
         {/* Desktop Separated Model & Effort Pickers */}
         <div className="jj-topbar-pickers flex items-center gap-1.5">
+          {manualStage && (
+            <button ref={manualButton} type="button" data-testid="manual-trigger" aria-label="舞台手册"
+              aria-haspopup="dialog" title="舞台手册" onClick={() => setManual(manualStage)}
+              className="inline-flex min-w-12 items-center justify-center gap-1 rounded-full border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] px-2 py-1.5 text-xs hover:bg-[var(--md-sys-color-surface-container-high)]">
+              <BookOpen aria-hidden className="size-4" />
+              <span className="hidden xl:inline">手册</span>
+            </button>
+          )}
           <ModelPickerPopover
             side="bottom"
             triggerClassName="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs bg-[var(--md-sys-color-surface-container-low)] hover:bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] whitespace-nowrap transition-colors"
@@ -484,7 +512,7 @@ export const TopBar: React.FC = () => {
         </div>
 
         {/* Step 讲解 button */}
-        {viewMode === 'session' && !hallVisible && activeStage !== 'none' && activeStage !== 'note' &&
+        {viewMode === 'session' && !hallVisible && supportsStepMode(activeStage) &&
           (stepMode ? (
             <button
               type="button"
@@ -503,7 +531,7 @@ export const TopBar: React.FC = () => {
                 enterStepMode();
               }}
               aria-label="进入 Step 讲解"
-              title="进入 Step 讲解"
+              title={activeStage === 'slide' ? '进入 Step 讲解，课件不完整时先由 AI 补齐全部页面和对应的 Step 讲稿' : '进入 Step 讲解'}
               className="flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1.5 rounded-full text-xs font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90 whitespace-nowrap shadow-sm"
             >
               <Play className="w-3.5 h-3.5 fill-current" />
@@ -534,6 +562,14 @@ export const TopBar: React.FC = () => {
           </button>
         )}
       </div>
+      {manual && (
+        <React.Suspense fallback={null}>
+          <StageManual initialStage={manual} onClose={() => setManual(null)} restoreFocus={() => {
+            const button = manualButton.current?.getClientRects().length ? manualButton.current : moreButton.current;
+            button?.focus({ preventScroll: true });
+          }} />
+        </React.Suspense>
+      )}
     </header>
   );
 };

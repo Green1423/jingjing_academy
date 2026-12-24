@@ -442,6 +442,23 @@ async fn save_document(
 }
 
 #[tauri::command]
+async fn save_turn_progress(
+    state: State<'_, AppState>,
+    notebook_id: String,
+    session_id: String,
+    concierge: bool,
+    attempt_id: String,
+    assistant: kernel_vault::SessionMessage,
+    stopped: bool,
+) -> Result<(), String> {
+    validate_storage_id("笔记本", &notebook_id)?;
+    validate_storage_id("会话", &session_id)?;
+    state.runtime.save_turn_progress(
+        &notebook_id, &session_id, concierge, &attempt_id, assistant, stopped,
+    ).await
+}
+
+#[tauri::command]
 async fn get_vault_path(state: State<'_, AppState>) -> Result<String, String> {
     Ok(state.vault.root().to_string_lossy().into_owned())
 }
@@ -536,7 +553,7 @@ async fn prefetch_next_step(
     retry: Option<bool>,
     retry_context: Option<kernel_runtime::sessions::TurnRetryRequest>,
     on_event: Channel<RuntimeEvent>,
-) -> Result<(), String> {
+) -> Result<usize, String> {
     validate_optional_storage_id("笔记本", notebook_id.as_deref())?;
     validate_optional_storage_id("会话", concierge_session_id.as_deref())?;
     let (tx, mut rx) = mpsc::channel::<RuntimeEvent>(64);
@@ -544,7 +561,7 @@ async fn prefetch_next_step(
     let retry = retry
         .unwrap_or(false)
         .then(|| retry_context.unwrap_or_default());
-    tokio::spawn(async move {
+    let task = tokio::spawn(async move {
         runtime
             .run_concierge_turn(
                 prompt,
@@ -558,12 +575,13 @@ async fn prefetch_next_step(
             )
             .await;
     });
+    let mut sent = 0;
     while let Some(ev) = rx.recv().await {
-        if on_event.send(ev).is_err() {
-            break;
-        }
+        on_event.send(ev).map_err(|_| "管家事件通道已关闭".to_owned())?;
+        sent += 1;
     }
-    Ok(())
+    task.await.map_err(|_| "管家回合异常结束".to_owned())?;
+    Ok(sent)
 }
 
 #[tauri::command]
@@ -1023,7 +1041,8 @@ async fn export_artifact(
             // files are embedded only when they canonicalize inside this
             // notebook's workspace (inline data: URLs keep working).
             let workspace = state.vault.confined_notebook_workspace(&doc.id);
-            let bytes = export_slide_deck_pptx_within(&doc.slide_deck, workspace.as_deref())
+            let deck = kernel_tools::slide_deck_for_export(doc);
+            let bytes = export_slide_deck_pptx_within(&deck, workspace.as_deref())
                 .map_err(|e| e.to_string())?;
             write_export_bytes(&app, &output_path, &bytes)?;
         }
@@ -2573,14 +2592,24 @@ async fn export_notebook_file(
     Ok(output_path)
 }
 
+mod notebook_drop;
+
 /// Import a v4 ZIP bundle as a brand-new notebook. Deliberately no legacy
 /// fallback: older v3/v2/JSON bundles are rejected.
 #[tauri::command]
 async fn import_notebook_file(
     app: AppHandle,
+    webview: tauri::Webview,
     state: State<'_, AppState>,
-    input_path: String,
+    input_path: Option<String>,
+    drop_id: Option<tauri::ResourceId>,
 ) -> Result<CanvasDocument, String> {
+    let pending = match (&input_path, drop_id) {
+        (Some(_), None) => None,
+        (None, Some(id)) => Some(webview.resources_table().get::<notebook_drop::NotebookDrop>(id)
+            .map_err(|e| e.to_string())?),
+        _ => return Err("请选择或拖入笔记本文件".into()),
+    };
     let vault = Arc::clone(&state.vault);
     let speech = Arc::clone(&state.speech);
     // Never parse/extract on the Tokio async worker or the desktop UI stalls
@@ -2588,7 +2617,12 @@ async fn import_notebook_file(
     // is streaming; compressed/entry/total caps remain intentionally absent.
     let doc = tokio::task::spawn_blocking(move || -> Result<CanvasDocument, String> {
         let cache_dir = app.path().app_cache_dir().unwrap_or_else(|_| std::env::temp_dir());
-        let (staged_path, _cleanup) = stage_notebook_input(&app, &input_path, &cache_dir)?;
+        let (staged_path, _cleanup) = if let Some(drop) = pending {
+            let guard = drop.finish()?;
+            (guard.path.clone(), Some(guard))
+        } else {
+            stage_notebook_input(&app, input_path.as_deref().unwrap_or_default(), &cache_dir)?
+        };
         let mut magic_file = std::fs::File::open(&staged_path).map_err(|e| format!("无法读取所选文件：{e}"))?;
         let mut magic = [0u8; 4];
         use std::io::Read as _;
@@ -2896,6 +2930,7 @@ pub fn run() {
             create_notebook,
             delete_notebook,
             save_document,
+            save_turn_progress,
             get_vault_path,
             list_skills,
             run_agent_turn,
@@ -2929,6 +2964,8 @@ pub fn run() {
             extract_uploaded_file,
             export_artifact,
             export_notebook_file,
+            notebook_drop::begin_notebook_drop,
+            notebook_drop::write_notebook_drop,
             import_notebook_file,
         ])
         .run(context)

@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import '@xyflow/react/dist/style.css';
 import { useShallow } from 'zustand/react/shallow';
-import { ChartColumnBig } from 'lucide-react';
+import { TableBuilder } from './diagram/TableBuilder';
+import { tableMarkdown } from '@/utils/diagram/tableEditing';
 import {
   ReactFlow,
   Controls,
@@ -37,8 +38,6 @@ import {
 import { useCanvasSearch } from '@/components/canvas/useCanvasSearch';
 import { CANVAS_FLOW_COLORS } from '@/theme/palette';
 import { ChartBuilderModal } from '@/components/diagram/ChartBuilderModal';
-import type { InkToolConfig } from '@/components/InkAnnotationStudio';
-import type { ChartSpec } from '@/utils/chartTemplates';
 
 const CanvasInner: React.FC = () => {
   const activeSession = useAcademyStore(useShallow(s => {
@@ -191,8 +190,7 @@ const CanvasInner: React.FC = () => {
     if (!isCompact) return;
     setShowMiniMap(false);
   }, [isCompact]);
-  const [chartToolActive, setChartToolActive] = useState(false);
-  const [chartAnchor, setChartAnchor] = useState<{ x: number; y: number } | null>(null);
+  const [builder, setBuilder] = useState<'chart' | 'table'>();
   const [mathImageModalOpen, setMathImageModalOpen] = useState(false);
 
   const {
@@ -210,45 +208,6 @@ const CanvasInner: React.FC = () => {
     mutateDocument,
     showToast,
   });
-
-  // Ink toolbar changes (pen / highlighter / shape / eraser / pointer / ruler) leave chart mode.
-  const handleCanvasInkConfigChange = useCallback(
-    (next: InkToolConfig) => {
-      setChartToolActive(false);
-      handleInkConfigChange(next);
-    },
-    [handleInkConfigChange],
-  );
-
-  const handleActivateChartTool = useCallback(() => {
-    if (chartToolActive) {
-      setChartToolActive(false);
-      return;
-    }
-    // Pointer mode makes the ink overlay pointer-events-none so empty-canvas clicks
-    // reach React Flow's onPaneClick handler.
-    if (inkConfig.activeTool !== 'pointer') {
-      handleInkConfigChange({ ...inkConfig, activeTool: 'pointer' });
-    }
-    setChartToolActive(true);
-  }, [chartToolActive, handleInkConfigChange, inkConfig]);
-
-  useEffect(() => {
-    if (chartToolActive && inkConfig.activeTool !== 'pointer') setChartToolActive(false);
-  }, [chartToolActive, inkConfig.activeTool]);
-
-  useEffect(() => {
-    if (editingCardId) setChartToolActive(false);
-  }, [editingCardId]);
-
-  useEffect(() => {
-    if (!chartToolActive || chartAnchor) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !shouldIgnoreStageShortcut(event)) setChartToolActive(false);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [chartToolActive, chartAnchor]);
 
   const measureHeights = useCallback((): Record<string, number> => {
     const heights: Record<string, number> = {};
@@ -332,7 +291,7 @@ const CanvasInner: React.FC = () => {
     setExpandedPinId((cur) => (cur === pinId ? null : pinId));
   }, []);
 
-  const { addTypedCard, addImageFilesToCanvas, addFlowchartCard, addChartCardFromSpec } =
+  const { addTypedCard, addImageFilesToCanvas, addFlowchartCard, addChartCardFromSpec, addTableCard } =
     useCanvasCardCreation({
       mutateDocument,
       setEditingCardId,
@@ -390,18 +349,11 @@ const CanvasInner: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [undoDocument, redoDocument, tidyCanvas, fitAllCards, addTypedCard, selectedCardId, editingCardId]);
 
-  const closeChartBuilder = useCallback(() => {
-    setChartAnchor(null);
-    setChartToolActive(false);
-  }, []);
-
-  const handleInsertChartSpec = useCallback(
-    (spec: ChartSpec) => {
-      addChartCardFromSpec(spec, chartAnchor ?? undefined);
-      closeChartBuilder();
-    },
-    [addChartCardFromSpec, chartAnchor, closeChartBuilder],
-  );
+  const insertionCenterForDiagram = () => {
+    if (inkConfig.activeTool !== 'pointer') handleInkConfigChange({ ...inkConfig, activeTool: 'pointer' });
+    const rect = containerRef.current?.getBoundingClientRect();
+    return rect && screenToFlowPosition({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
+  };
 
   const { setSelectedEdgeId, selectedEdge, edges, handleConnect } = useCanvasConnections({
     doc,
@@ -486,9 +438,7 @@ const CanvasInner: React.FC = () => {
   return (
     <div
       ref={containerRef}
-      className={`relative w-full h-full paper-${doc.paperTheme} pattern-${doc.paperPattern} transition-colors duration-300${
-        chartToolActive ? ' chart-tool-armed' : ''
-      }`}
+      className={`relative w-full h-full paper-${doc.paperTheme} pattern-${doc.paperPattern} transition-colors duration-300`}
     >
       <input
         ref={imageInputRef}
@@ -508,26 +458,15 @@ const CanvasInner: React.FC = () => {
         searchQuery={searchQuery}
         onSearchQueryChange={setSearchQuery}
         inkConfig={inkConfig}
-        onInkConfigChange={handleCanvasInkConfigChange}
+        onInkConfigChange={handleInkConfigChange}
         inkStrokeCount={inkStrokes.length}
-        onAddTypedCard={(kind) => {
-          setChartToolActive(false);
-          addTypedCard(kind);
-        }}
-        onAddImage={() => {
-          setChartToolActive(false);
-          imageInputRef.current?.click();
-        }}
-        onInsertMathImage={() => {
-          setChartToolActive(false);
-          setMathImageModalOpen(true);
-        }}
-        onInsertFlowchart={(kind) => {
-          setChartToolActive(false);
-          addFlowchartCard(kind);
-        }}
-        chartToolActive={chartToolActive}
-        onActivateChartTool={handleActivateChartTool}
+        onAddTypedCard={addTypedCard}
+        onMaterialImage={file => void addImageFilesToCanvas([file])}
+        onAddImage={() => imageInputRef.current?.click()}
+        onInsertMathImage={() => setMathImageModalOpen(true)}
+        onInsertFlowchart={(kind, markdown) => addFlowchartCard(kind, markdown, insertionCenterForDiagram())}
+        onOpenChart={() => setBuilder('chart')}
+        onOpenTable={() => setBuilder('table')}
         onClearInk={handleClearInk}
         paperTheme={doc.paperTheme}
         paperPattern={doc.paperPattern}
@@ -567,13 +506,7 @@ const CanvasInner: React.FC = () => {
             event.target.setAttribute('data-ctx-edge-id', edge.id);
           }
         }}
-        onPaneClick={(event) => {
-          if (chartToolActive) {
-            setChartAnchor(
-              screenToFlowPosition({ x: event.clientX, y: event.clientY }),
-            );
-            return;
-          }
+        onPaneClick={() => {
           setExpandedPinId(null);
           setSelectedEdgeId(null);
           setSelectedCardId(null);
@@ -668,26 +601,10 @@ const CanvasInner: React.FC = () => {
         onPinCreated={setExpandedPinId}
         stepMode={stepMode}
       />
-      {chartToolActive && chartAnchor === null && (
-        <div className="no-print pointer-events-none absolute bottom-5 left-1/2 z-30 flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-high)]/95 px-3 py-1.5 text-jj-11-5 text-[var(--md-sys-color-on-surface-variant)] shadow-lg">
-          <ChartColumnBig className="h-3.5 w-3.5 text-[var(--md-sys-color-primary)]" />
-          <span>点击画布空白处添加图表</span>
-          <span aria-hidden="true" className="opacity-60">
-            ·
-          </span>
-          <span>Esc 取消</span>
-        </div>
-      )}
-
-      {chartAnchor !== null && (
-        <ChartBuilderModal
-          open
-          onOpenChange={(next) => {
-            if (!next) closeChartBuilder();
-          }}
-          onInsert={handleInsertChartSpec}
-        />
-      )}
+      <ChartBuilderModal open={builder === 'chart'} onOpenChange={open => { if (!open) setBuilder(undefined); }}
+        onInsert={spec => { addChartCardFromSpec(spec, insertionCenterForDiagram()); setBuilder(undefined); }} />
+      {builder === 'table' && <TableBuilder onClose={() => setBuilder(undefined)}
+        onSave={data => { addTableCard(tableMarkdown(data), insertionCenterForDiagram()); setBuilder(undefined); }} />}
       <InsertMathImageModal
         open={mathImageModalOpen}
         images={sessionMathImages}

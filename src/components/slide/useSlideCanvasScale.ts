@@ -1,35 +1,46 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 import type { RefObject } from 'react';
 
-/**
- * Proportional ResizeObserver for the editor canvas host.
- * Returns the current editor scale plus the measured host size.
- */
-export function useEditorCanvasScale(stageHostRef: RefObject<HTMLDivElement | null>): {
-  scale: number;
-  hostSize: { w: number; h: number };
-} {
-  const [scale, setScale] = useState(0.45);
-  const [hostSize, setHostSize] = useState({ w: 800, h: 520 });
+/** Leave the pager below the slide unless only the side gutter has room. */
+export function fitSlideEditor(w: number, h: number, rulers = false) {
+  if (w <= 0 || h <= 0) return null;
+  const pad = rulers ? 40 : h < 300 ? 12 : 36;
+  const scale = Math.min(Math.max(1, w - pad) / 1920, Math.max(1, h - pad) / 1080, 0.9);
+  const bottom = (h - 1080 * scale) / 2;
+  const side = (w - 1920 * scale) / 2;
+  const sidePager = bottom < 48 && side >= 72 && h >= 120;
+  if (bottom < 48 && !sidePager) {
+    // A narrow inspector can leave neither gutter free. Keep the full width if possible.
+    const fitted = Math.min(scale, Math.max(1, h - (rulers ? 70 : 58)) / 1080);
+    return { scale: fitted, sidePager, lift: 50 - (h - fitted * 1080) / 2 };
+  }
+  return { scale, sidePager };
+}
 
-  useEffect(() => {
+export function useEditorCanvasScale(
+  stageHostRef: RefObject<HTMLDivElement | null>,
+  mounted: boolean,
+  rulers = false,
+) {
+  const [layout, setLayout] = useState<NonNullable<ReturnType<typeof fitSlideEditor>>>({ scale: 0.45, sidePager: false });
+
+  useLayoutEffect(() => {
+    // Overview replaces the editor DOM while the parent and its ref survive.
     const el = stageHostRef.current;
-    if (!el) return;
+    if (!mounted || !el) return;
     const updateScale = () => {
-      const pad = el.clientHeight < 300 ? 12 : 36;
-      const availW = Math.max(1, el.clientWidth - pad);
-      const availH = Math.max(1, el.clientHeight - pad);
-      const next = Math.min(availW / 1920, availH / 1080, 0.9);
-      setScale(next);
-      setHostSize({ w: el.clientWidth, h: el.clientHeight });
+      if (stageHostRef.current !== el) return;
+      const next = fitSlideEditor(el.clientWidth, el.clientHeight, rulers);
+      if (!next) return;
+      setLayout(prev => prev.scale === next.scale && prev.sidePager === next.sidePager && prev.lift === next.lift ? prev : next);
     };
     updateScale();
     const ro = new ResizeObserver(updateScale);
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [stageHostRef, mounted, rulers]);
 
-  return { scale, hostSize };
+  return layout;
 }
 
 /**

@@ -11,6 +11,7 @@ interface GraphSlidersDockProps {
   onPreview?: (sliderId: string, value: number) => void;
   onPreviewEnd?: (sliderId: string) => void;
   onCommit: (sliderId: string, value: number) => void;
+  onDelete: (id: string) => void;
   onEdit?: (id: string) => void;
 }
 
@@ -28,6 +29,7 @@ export const GraphSlidersDock: React.FC<GraphSlidersDockProps> = ({
   onPreview,
   onPreviewEnd,
   onCommit,
+  onDelete,
   onEdit,
 }) => {
   const [open, setOpen] = useState(true);
@@ -39,6 +41,7 @@ export const GraphSlidersDock: React.FC<GraphSlidersDockProps> = ({
 
   return (
     <div
+      data-mb-graph-sliders=""
       data-testid="mb-graph-sliders"
       data-collapsed={open ? 'false' : 'true'}
       className="no-print pointer-events-none absolute bottom-3 left-3 z-40 w-[286px] max-w-[calc(100%-1.5rem)]"
@@ -70,7 +73,7 @@ export const GraphSlidersDock: React.FC<GraphSlidersDockProps> = ({
               <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           </div>
-          <div className="max-h-[min(42vh,320px)] space-y-2 overflow-y-auto p-2.5" data-testid="mb-graph-slider-list">
+          <div className="jj-graph-slider-list max-h-[min(42vh,320px)] space-y-2 overflow-y-auto p-2.5" data-testid="mb-graph-slider-list">
             {sliders.map((slider) => (
               <SliderControlCard
                 key={slider.id}
@@ -88,6 +91,7 @@ export const GraphSlidersDock: React.FC<GraphSlidersDockProps> = ({
                 onPreview={onPreview ? (value) => onPreview(slider.id, value) : undefined}
                 onPreviewEnd={onPreviewEnd ? () => onPreviewEnd(slider.id) : undefined}
                 onCommit={(value) => onCommit(slider.id, value)}
+                onDelete={onDelete}
                 onEdit={onEdit}
               />
             ))}

@@ -194,6 +194,8 @@ impl AcademyRuntime {
                                     .filter(|v| !v.is_empty()),
                                 thinking_duration_sec: buf.thinking_duration_sec,
                                 timeline: Vec::new(),
+                                turn_recovery: None,
+                                attachments: Vec::new(),
                                 created_at: Utc::now(),
                             });
                             persisted.extend(tool_session_msgs);

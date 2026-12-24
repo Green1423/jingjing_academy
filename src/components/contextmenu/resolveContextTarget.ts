@@ -1,3 +1,4 @@
+import { selectedMathSource } from '../../utils/mathSelection.ts';
 import type { CanvasDocument, MindmapNode, NotebookMeta, StageKind } from '@/types/models';
 import type { ContextTarget, ContextViewMode, ContextZone, SessionFileKind } from './types';
 
@@ -9,6 +10,7 @@ export interface ContextTargetData {
   mindmapNodeId: string | null;
   slideBlockId: string | null;
   slideFrameIdxRaw: string | undefined;
+  slide?: { strip: boolean; canPaste: boolean; aids: string[]; selection: string[] };
   sourceId: string | null;
   sessionId: string | null;
   notebookId: string | null;
@@ -46,13 +48,17 @@ const VALID_ZONES = new Set<ContextZone>([
 ]);
 
 export function readContextTargetData(target: HTMLElement): ContextTargetData {
-  const selectedText = window.getSelection()?.toString().trim() ?? '';
+  const selection = window.getSelection();
+  const selectedText = (selectedMathSource(selection) ?? selection?.toString() ?? '').trim();
   const cardEl = target.closest<HTMLElement>('[data-ctx-card-id]');
   const edgeEl = target.closest('[data-ctx-edge-id]');
   const mb3dObjEl = target.closest<HTMLElement>('[data-ctx-mb3d-obj-id]');
   const mmEl = target.closest<HTMLElement>('[data-ctx-mm-node-id]');
   const slideBlockEl = target.closest<HTMLElement>('[data-ctx-slide-block-id]');
   const slideFrameEl = target.closest<HTMLElement>('[data-ctx-slide-frame-idx]');
+  const page = target.closest<HTMLElement>('[data-slide-page]');
+  const strip = !slideFrameEl && !!target.closest('[data-slide-pager]');
+  const editor = (slideFrameEl ?? page ?? (strip ? target : null))?.closest<HTMLElement>('[data-slide-current]');
   const sourceEl = target.closest<HTMLElement>('[data-ctx-source-id]');
   const sessEl = target.closest<HTMLElement>('[data-ctx-session-id]');
   const nbEl = target.closest<HTMLElement>('[data-ctx-notebook-id]');
@@ -76,7 +82,10 @@ export function readContextTargetData(target: HTMLElement): ContextTargetData {
     mb3dObjectId: mb3dObjEl?.dataset.ctxMb3dObjId ?? null,
     mindmapNodeId: mmEl?.dataset.ctxMmNodeId ?? null,
     slideBlockId: slideBlockEl?.dataset.ctxSlideBlockId ?? null,
-    slideFrameIdxRaw: slideFrameEl?.dataset.ctxSlideFrameIdx,
+    slideFrameIdxRaw: slideFrameEl?.dataset.ctxSlideFrameIdx ?? editor?.dataset.slideCurrent,
+    slide: editor ? { strip, canPaste: editor.dataset.slidePaste === 'true',
+      aids: editor.dataset.slideAids?.split(' ') ?? [],
+      selection: Array.from(editor.querySelectorAll<HTMLElement>('[data-slide-selected="true"]'), el => el.dataset.ctxSlideBlockId!) } : undefined,
     sourceId: sourceEl?.dataset.ctxSourceId ?? null,
     sessionId: sessEl?.dataset.ctxSessionId ?? null,
     notebookId: nbEl?.dataset.ctxNotebookId ?? null,
@@ -146,7 +155,7 @@ export function resolveContextTarget({
 
   // Resolve ONE primary target object (strict object-specific menu).
   let resolved: ContextTarget = { kind: 'general', zone: data.zone };
-  if (selectedText) {
+  if (selectedText && !(data.zone === 'sidebar' && sessionId)) {
     resolved = { kind: 'selection', text: selectedText, cardId };
   } else if (data.mb3dObjectId) {
     const obj = doc.mathBoard?.scene3d?.objects.find((item) => item.id === data.mb3dObjectId);
@@ -196,15 +205,22 @@ export function resolveContextTarget({
       isRoot: mindmapNodeId === doc.mindmap.root.id,
     };
   } else if (slideBlockId) {
-    resolved = { kind: 'slide-block', blockId: slideBlockId };
+    const frame = doc.slideDeck.frames[Number(slideFrameIdxRaw)];
+    const block = frame?.blocks.find(b => b.id === slideBlockId);
+    if (frame && block) {
+      const selected = data.slide?.selection ?? [];
+      const multi = selected.length > 1 && selected.includes(block.id);
+      const grouped = !!block.groupId && (!multi || frame.blocks.every(b => !selected.includes(b.id) || b.groupId === block.groupId));
+      resolved = { kind: 'slide-block', block, frameId: frame.id, canPaste: !!data.slide?.canPaste, multi, grouped };
+    }
   } else if (slideFrameIdxRaw !== undefined) {
     const idx = Number(slideFrameIdxRaw);
     const frame = doc.slideDeck.frames[idx];
     resolved = {
-      kind: 'slide-frame',
-      frameIdx: Number.isFinite(idx) ? idx : 0,
-      title: frame?.title || `第 ${idx + 1} 页`,
-      totalFrames: doc.slideDeck.frames.length,
+      kind: 'slide-frame', frameId: frame?.id ?? '', frameIdx: idx,
+      title: frame?.title || `第 ${idx + 1} 页`, totalFrames: doc.slideDeck.frames.length, hidden: !!frame?.hidden,
+      strip: !!data.slide?.strip, aids: data.slide?.aids ?? [], canPaste: !!data.slide?.canPaste,
+      canLayout: !!frame?.blocks.some(b => !b.hidden && !b.locked && !b.style?.pageNumber && !b.groupId),
     };
   } else if (sourceId) {
     const src = (doc.sources ?? []).find((s) => s.id === sourceId);
@@ -336,7 +352,7 @@ export function resolveContextTarget({
       kind: 'stage-empty',
       stage: activeStage,
       mathMode: activeStage === 'math'
-        ? (data.zone === 'mathboard3d' || doc.mathBoard?.mode === '3d' ? '3d' : '2d')
+        ? (data.zone === 'mathboard3d' ? '3d' : doc.mathBoard?.mode ?? '2d')
         : undefined,
     };
   } else if (viewMode === 'hub') {

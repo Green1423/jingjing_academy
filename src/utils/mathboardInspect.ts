@@ -1,6 +1,6 @@
 import type { VisualInspectResult } from '@/types/models';
 import type { MathBoardSpec } from '@/types/mathboard';
-import { normalizeMathBoard, summarizeMathBoard, validateMathBoard } from '@/utils/mathboard/spec';
+import { activePlanarBoard, normalizeMathBoard, summarizeMathBoard, validateMathBoard } from '@/utils/mathboard/spec';
 import { domToCanvas } from 'modern-screenshot';
 import { withMotionFrozen } from '@/utils/motion';
 
@@ -27,7 +27,7 @@ function describeIssues(spec: MathBoardSpec): string {
 export async function renderMathBoardForInspect(input: unknown): Promise<VisualInspectResult> {
   let spec: MathBoardSpec;
   try {
-    spec = normalizeMathBoard(input);
+    spec = activePlanarBoard(normalizeMathBoard(input));
   } catch (error) {
     return {
       mediaType: 'image/png',
@@ -73,7 +73,7 @@ export async function renderMathBoardForInspect(input: unknown): Promise<VisualI
       return {
         mediaType: 'image/png',
         imageBase64: splitDataUrl(dataUrl),
-        diagnostics: `【数学画板 · 3D 实际渲染图】共 ${scene.objects.length} 个对象（${scene.objects.filter((o) => o.hidden).length} 个隐藏）。\n${summary}\n视角 yaw=${scene.view.yaw.toFixed(3)}, pitch=${scene.view.pitch.toFixed(3)}, zoom=${scene.view.zoom.toFixed(2)}。\n注意：AI 编辑工具当前只编辑 2D 对象（mathBoard.objects）；若需修改 3D，请先告知用户手动编辑或在后续版本处理。`,
+        diagnostics: `【数学画板 · 3D 实际渲染图】共 ${scene.objects.length} 个对象（${scene.objects.filter((o) => o.hidden).length} 个隐藏）。\n${summary}\n视角 yaw=${scene.view.yaw.toFixed(3)}, pitch=${scene.view.pitch.toFixed(3)}, zoom=${scene.view.zoom.toFixed(2)}。\n空间对象使用 mathboard3d_upsert 修改。`,
       };
     }
 
@@ -136,12 +136,12 @@ export async function renderMathBoardForInspect(input: unknown): Promise<VisualI
       }
       const viewport = spec.viewport;
       const inactive3DNote = spec.scene3d && Array.isArray(spec.scene3d.objects) && spec.scene3d.objects.length > 0
-        ? '\n说明：当前活跃视图为 2D（mode 不是 3d），3D 场景中的对象未显示在屏幕上。'
+        ? '\n说明：当前视图未显示 3D 场景中的对象。'
         : '';
       return {
         mediaType: 'image/png',
         imageBase64: splitDataUrl(dataUrl),
-        diagnostics: `【数学画板 · 2D 实际渲染图】\n对象摘要：\n${summarizeMathBoard(spec)}\n视口：x∈[${viewport.xMin}, ${viewport.xMax}]，y∈[${viewport.yMin}, ${viewport.yMax}]；网格 ${viewport.showGrid ? '开' : '关'}。\n${describeIssues(spec)}${inactive3DNote}`,
+        diagnostics: `【数学画板 · ${spec.mode === 'complex' ? '复平面' : '2D'} 实际渲染图】\n对象摘要：\n${summarizeMathBoard(spec)}\n视口：x∈[${viewport.xMin}, ${viewport.xMax}]，y∈[${viewport.yMin}, ${viewport.yMax}]；网格 ${viewport.showGrid ? '开' : '关'}。\n${describeIssues(spec)}${inactive3DNote}`,
       };
     } finally {
       const cleanup = handle as ReturnType<typeof mountMathBoard> | null;

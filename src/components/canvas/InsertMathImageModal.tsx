@@ -1,3 +1,4 @@
+import { MathText } from '@/components/DeferredInlineMath';
 import React, { useEffect, useRef } from 'react';
 import { DraftingCompass, Plus, Sigma, X } from 'lucide-react';
 import type { SessionMathImage } from '@/utils/sessionMathImages';
@@ -84,9 +85,9 @@ export const InsertMathImageModal: React.FC<InsertMathImageModalProps> = ({
                     <DraftingCompass className="h-4 w-4" aria-hidden="true" />
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-jj-12-5 font-semibold">{image.title}</span>
+                    <span className="block truncate text-jj-12-5 font-semibold"><MathText text={image.title} /></span>
                     <span className="mt-0.5 block truncate text-jj-10-5 text-[var(--md-sys-color-on-surface-variant)]">
-                      {image.fileName} · {image.dimension === '3d' ? '3D' : '2D'} · {image.objectCount} 个对象{image.active ? ' · 当前' : ''}
+                      <MathText text={image.fileName} /> · {image.dimension === 'complex' ? '复平面' : image.dimension === '3d' ? '3D' : '2D'} · {image.objectCount} 个对象{image.active ? ' · 当前' : ''}
                     </span>
                   </span>
                 </button>

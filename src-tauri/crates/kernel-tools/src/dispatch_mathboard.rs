@@ -611,6 +611,9 @@ pub(super) async fn mathboard_upsert(
             "MATHBOARD_BACKGROUND_FILE_REQUIRED: 当前在 Canvas 舞台，不能在未指定 fileId 时改写活动数学画板。先 mathboard_create_file 创建后台文件，再带返回的 fileId 调用 mathboard_upsert。".into(),
         ));
     }
+    if doc.math_board.as_ref().and_then(|b| b.get("mode")).and_then(Value::as_str) == Some("complex") {
+        return Err(ToolError::InvalidArgs("MATHBOARD_DIMENSION_MISMATCH: 当前是复平面，请用 mathboard_complex_read / mathboard_complex_upsert / mathboard_complex_remove".into()));
+    }
     if doc.math_board.as_ref().and_then(|b| b.get("mode")).and_then(Value::as_str) == Some("3d") {
         return Err(ToolError::InvalidArgs(
             "MATHBOARD_DIMENSION_MISMATCH: 当前活动数学画板正显示 3D。请改用 mathboard3d_read / mathboard3d_upsert / mathboard3d_remove，或先 mathboard_set_dimension(mode=\"2d\") 回到平面画板再编辑。".into(),
@@ -892,6 +895,9 @@ pub(super) async fn mathboard_remove(
         return Err(ToolError::InvalidArgs(
             "MATHBOARD_BACKGROUND_FILE_REQUIRED: 当前在 Canvas 舞台；删除后台数学对象必须带 mathboard_create_file 返回的 fileId。".into(),
         ));
+    }
+    if doc.math_board.as_ref().and_then(|b| b.get("mode")).and_then(Value::as_str) == Some("complex") {
+        return Err(ToolError::InvalidArgs("MATHBOARD_DIMENSION_MISMATCH: 当前是复平面，请用 mathboard_complex_read / mathboard_complex_upsert / mathboard_complex_remove".into()));
     }
     if doc.math_board.as_ref().and_then(|b| b.get("mode")).and_then(Value::as_str) == Some("3d") {
         return Err(ToolError::InvalidArgs(
