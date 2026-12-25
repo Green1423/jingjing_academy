@@ -2,25 +2,15 @@ import { useCopyFeedback } from '@/hooks/useCopyFeedback';
 import { handleDocumentHistoryShortcut, shouldIgnoreStageShortcut } from '@/utils/stageShortcuts';
 import { DocumentHistoryButtons } from './DocumentHistoryButtons';
 import { usePanelPresence } from '@/utils/motion';
-import { SafeDropdownContent } from '@/components/ui/SafeMenuContent';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import {
   AlertTriangle,
   Check,
-  Copy,
-  Download,
   DraftingCompass,
-  LayoutGrid,
-  Loader2,
   Maximize,
   MousePointer2,
-  NotebookPen,
   PanelLeftOpen,
-  Presentation,
   RotateCcw,
-  Settings2,
-  Trash2,
   X,
   ZoomIn,
   ZoomOut,
@@ -54,7 +44,7 @@ import { resolveMathBoardDimension } from '@/utils/mathboard/dimension';
 import { MathBoard3DBridgeContext, type MathBoard3DController } from '@/components/mathboard3d/MathBoard3DBridge';
 import { createEmptyMathBoard3DScene } from '@/utils/mathboard3d/scene';
 import {
-  DEFAULT_SNAPS, EXACT_POINT_PX, SNAP_KINDS, SNAP_LABELS, readSnapKinds, type SnapKind,
+  DEFAULT_SNAPS, EXACT_POINT_PX, SNAP_LABELS, readSnapKinds, type SnapKind,
 } from '@/utils/mathboard/snap';
 import { activePlanarBoard, mergePlanarBoard } from '@/utils/mathboard/spec';
 import { nextComplexName, formatComplex } from '@/utils/mathboard/complexPlane';
@@ -76,6 +66,7 @@ import { MathBoardBottomSheet } from '@/components/mathboard/MathBoardWorkspaceS
 import { Inspector } from '@/components/mathboard/MathBoardInspector';
 import { SlidersPanel } from '@/components/mathboard/MathBoardSlidersPanel';
 import { GraphSlidersDock } from '@/components/mathboard/GraphSlidersDock';
+import { MathBoardActionMenu } from '@/components/mathboard/MathBoardActionMenu';
 import { pickHint, pickParameter, type IntegralArea, type PickState } from '@/components/mathboard/MathBoardConstructions';
 import {
   TWO_POINT_LABELS,
@@ -1180,112 +1171,23 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
                   <Maximize className="w-4 h-4" />
                 </button>
               )}
-              <DropdownMenu.Root>
-              <DropdownMenu.Trigger asChild>
-                <button
-                  type="button"
-                  data-testid="mb-more-trigger"
-                  title="画板菜单：插入与导出"
-                  aria-label="画板菜单：插入与导出"
-                  className="p-2 rounded-full border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] hover:bg-[var(--md-sys-color-surface-container-high)] transition-colors text-[var(--md-sys-color-on-surface-variant)]"
-                >
-                  <Settings2 className="w-3.5 h-3.5" />
-                </button>
-              </DropdownMenu.Trigger>
-              <DropdownMenu.Portal>
-                <SafeDropdownContent data-slot="menu-content"
-                  align="end"
-                  sideOffset={8}
-                  className="z-[60] w-64 p-1.5 rounded-2xl bg-[var(--md-sys-color-surface-container-high)] border border-[var(--md-sys-color-outline-variant)] shadow-2xl text-xs"
-                >
-                  <DropdownMenu.Label className="px-3 py-1.5 text-jj-10 text-[var(--md-sys-color-on-surface-variant)]">插入</DropdownMenu.Label>
-                  <DropdownMenu.Item data-testid="mb-insert-canvas" onSelect={() => handleInsert('canvas')} className="px-3 py-2 rounded-xl outline-none cursor-pointer hover:bg-[var(--md-sys-color-surface-container-highest)] focus:bg-[var(--md-sys-color-surface-container-highest)] flex items-center gap-2">
-                    <LayoutGrid className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)]" />
-                    <span>插入到画布</span>
-                  </DropdownMenu.Item>
-                  <DropdownMenu.Item data-testid="mb-insert-note" onSelect={() => handleInsert('note')} className="px-3 py-2 rounded-xl outline-none cursor-pointer hover:bg-[var(--md-sys-color-surface-container-highest)] focus:bg-[var(--md-sys-color-surface-container-highest)] flex items-center gap-2">
-                    <NotebookPen className="w-3.5 h-3.5 text-[var(--md-sys-color-tertiary)]" />
-                    <span>插入到笔记</span>
-                  </DropdownMenu.Item>
-                  <DropdownMenu.Item data-testid="mb-insert-slide" onSelect={() => handleInsert('slide')} className="px-3 py-2 rounded-xl outline-none cursor-pointer hover:bg-[var(--md-sys-color-surface-container-highest)] focus:bg-[var(--md-sys-color-surface-container-highest)] flex items-center gap-2">
-                    <Presentation className="w-3.5 h-3.5 text-jj-amber" />
-                    <span>插入到 Slide</span>
-                  </DropdownMenu.Item>
-                  <DropdownMenu.Item data-testid="mb-copy-fence" onSelect={() => void copyFence()} className="px-3 py-2 rounded-xl outline-none cursor-pointer hover:bg-[var(--md-sys-color-surface-container-highest)] focus:bg-[var(--md-sys-color-surface-container-highest)] flex items-center gap-2">
-                    {copied ? <Check className="w-3.5 h-3.5 text-[var(--md-sys-color-mastery)]" /> : <Copy className="w-3.5 h-3.5" />}
-                    <span>{copied ? '已复制' : '复制为 Markdown'}</span>
-                  </DropdownMenu.Item>
-                  <DropdownMenu.Separator className="my-1 h-px bg-[var(--md-sys-color-outline-variant)]" />
-                  <DropdownMenu.Label className="px-3 py-1.5 text-jj-10 text-[var(--md-sys-color-on-surface-variant)]">导出</DropdownMenu.Label>
-                  <DropdownMenu.Item
-                    data-testid="mb-export-svg"
-                    onSelect={handleExportSvg}
-                    className="px-3 py-2 rounded-xl outline-none cursor-pointer hover:bg-[var(--md-sys-color-surface-container-highest)] focus:bg-[var(--md-sys-color-surface-container-highest)] flex items-center gap-2"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>导出 SVG</span>
-                  </DropdownMenu.Item>
-                  <DropdownMenu.Item
-                    data-testid="mb-export-png"
-                    disabled={exportingPng}
-                    onSelect={() => void handleExportPng()}
-                    className="px-3 py-2 rounded-xl outline-none cursor-pointer hover:bg-[var(--md-sys-color-surface-container-highest)] focus:bg-[var(--md-sys-color-surface-container-highest)] flex items-center gap-2 disabled:opacity-45"
-                  >
-                    {exportingPng ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
-                    <span>{exportingPng ? '正在导出 PNG…' : '导出 PNG'}</span>
-                  </DropdownMenu.Item>
-                  <DropdownMenu.Separator className="my-1 h-px bg-[var(--md-sys-color-outline-variant)] sm:hidden" />
-                  <DropdownMenu.Item
-                    onSelect={() => (is3D ? threeDController?.zoomBy(0.8) : canvasRef.current?.zoomBy(1.25))}
-                    className="sm:hidden px-3 py-2 rounded-xl outline-none cursor-pointer hover:bg-[var(--md-sys-color-surface-container-highest)] focus:bg-[var(--md-sys-color-surface-container-highest)] flex items-center gap-2"
-                  >
-                    <ZoomOut className="w-3.5 h-3.5" />
-                    <span>缩小视图</span>
-                  </DropdownMenu.Item>
-                  <DropdownMenu.Item
-                    onSelect={() => (is3D ? threeDController?.zoomBy(1.25) : canvasRef.current?.zoomBy(0.8))}
-                    className="sm:hidden px-3 py-2 rounded-xl outline-none cursor-pointer hover:bg-[var(--md-sys-color-surface-container-highest)] focus:bg-[var(--md-sys-color-surface-container-highest)] flex items-center gap-2"
-                  >
-                    <ZoomIn className="w-3.5 h-3.5" />
-                    <span>放大视图</span>
-                  </DropdownMenu.Item>
-                  <DropdownMenu.Separator className="my-1 h-px bg-[var(--md-sys-color-outline-variant)]" />
-                  <DropdownMenu.Item
-                    data-testid="mb-clear"
-                    disabled={is3D ? threeDObjectCount === 0 : isEmpty}
-                    onSelect={() => (is3D ? threeDController?.clearObjects() : clearBoard())}
-                    className="px-3 py-2 rounded-xl outline-none cursor-pointer hover:bg-[var(--md-sys-color-surface-container-highest)] focus:bg-[var(--md-sys-color-surface-container-highest)] flex items-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>{is3D ? '清空 3D 场景对象' : '清空画板对象'}</span>
-                  </DropdownMenu.Item>
-                  {!is3D && (
-                    <>
-                    <DropdownMenu.CheckboxItem checked={snapEnabled}
-                      data-testid="mb-toggle-snap"
-                      onSelect={toggleSnap}
-                      className="px-3 py-2 rounded-xl outline-none cursor-pointer hover:bg-[var(--md-sys-color-surface-container-highest)] focus:bg-[var(--md-sys-color-surface-container-highest)] flex items-center gap-2"
-                    >
-                      <Check className={`w-3.5 h-3.5 ${snapEnabled ? 'text-[var(--md-sys-color-primary)]' : 'opacity-35'}`} />
-                      <span>自动吸附：{snapEnabled ? '开' : '关'}</span>
-                      <kbd className="ml-auto text-jj-10">S</kbd>
-                    </DropdownMenu.CheckboxItem>
-                    <DropdownMenu.Group aria-label="吸附类型" className="grid grid-cols-2 gap-1 px-1 pb-1">
-                      {SNAP_KINDS.map(kind => (
-                        <DropdownMenu.CheckboxItem key={kind} data-testid={'mb-snap-'+kind}
-                          checked={snapKinds.includes(kind)}
-                          onSelect={event => { event.preventDefault(); toggleSnapKind(kind); }}
-                          className="flex items-center gap-1.5 min-h-9 px-2 rounded-xl cursor-pointer outline-none focus:bg-[var(--md-sys-color-surface-container-highest)] data-[state=checked]:bg-[var(--md-sys-color-secondary-container)] data-[state=checked]:text-[var(--md-sys-color-on-secondary-container)]">
-                          <Check aria-hidden className={snapKinds.includes(kind) ? 'size-3.5' : 'size-3.5 invisible'} />
-                          {SNAP_LABELS[kind]}
-                        </DropdownMenu.CheckboxItem>
-                      ))}
-                    </DropdownMenu.Group>
-                    </>
-                  )}
-                </SafeDropdownContent>
-              </DropdownMenu.Portal>
-            </DropdownMenu.Root>
+              <MathBoardActionMenu
+                is3D={is3D}
+                exportingPng={exportingPng}
+                copied={copied}
+                snapEnabled={snapEnabled}
+                snapKinds={snapKinds}
+                canClear={is3D ? threeDObjectCount > 0 : !isEmpty}
+                onInsert={handleInsert}
+                onCopy={() => void copyFence()}
+                onExportSvg={handleExportSvg}
+                onExportPng={() => void handleExportPng()}
+                onZoomOut={() => (is3D ? threeDController?.zoomBy(0.8) : canvasRef.current?.zoomBy(1.25))}
+                onZoomIn={() => (is3D ? threeDController?.zoomBy(1.25) : canvasRef.current?.zoomBy(0.8))}
+                onClear={() => (is3D ? threeDController?.clearObjects() : clearBoard())}
+                onToggleSnap={toggleSnap}
+                onToggleSnapKind={toggleSnapKind}
+              />
             </div>
           </div>
         </div>
