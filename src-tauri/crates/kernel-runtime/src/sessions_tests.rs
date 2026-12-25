@@ -24,6 +24,105 @@
     }
 
     #[tokio::test]
+    async fn delayed_mainline_save_keeps_live_stage_and_discards_launch_marker() {
+        use serde_json::json;
+        let (rt, tmp) = make_test_runtime();
+        let mut base = rt.get_document().await;
+        base.active_session_id = Some("main".into());
+        base.sessions = serde_json::from_value(json!([
+            {"id":"main","title":"主线","activeStage":"none","teachingMode":"general-chat",
+             "messages":[],"updatedAt":Utc::now()}
+        ])).unwrap();
+        let mut live = base.clone();
+        live.sessions.push(serde_json::from_value(json!({
+            "id":"lesson","title":"支线","viewState":{"branchParentSessionId":"main","branchKind":"teaching-task"},
+            "messages":[],"updatedAt":Utc::now()
+        })).unwrap());
+        live.mindmap.root.text = "保留用户修改".into();
+        let messages: Vec<SessionMessage> = serde_json::from_value(json!([
+            {"id":"reply","role":"assistant","text":"已登记","launchedStage":"mindmap","createdAt":Utc::now()}
+        ])).unwrap();
+        AcademyRuntime::turn_doc_update(
+            &base, Some(&base), Some("main"), Some(StageKind::Mindmap), Some(TeachingMode::MindmapStep), &messages,
+        )(&mut live);
+        assert_eq!(live.mindmap.root.text, "保留用户修改");
+        assert_eq!(live.sessions[0].active_stage, StageKind::None);
+        assert_eq!(live.sessions[0].teaching_mode, TeachingMode::GeneralChat);
+        assert_eq!(live.sessions[0].messages[0].text, "已登记");
+        assert!(live.sessions[0].messages[0].launched_stage.is_none());
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
+    async fn material_removal_is_durable_scoped_and_not_repeated_by_a_stale_save() {
+        let (rt, tmp) = make_test_runtime();
+        let id = rt.get_document().await.id;
+        let src = rt.save_uploaded_study_material(&id, "study.txt", None, "YWJj".into()).await.unwrap();
+        let before = rt.get_document().await;
+        let file = std::path::Path::new(src.file_path.as_ref().unwrap());
+        let note = rt.vault.notebook_workspace_dir(&id).join("annotations").join(format!("{}.json", src.id));
+        assert!(rt.load_study_material_view("other", &src.id).await.is_err());
+        assert!(rt.save_study_material_annotations("other", &src.id, Default::default()).await.is_err());
+        assert!(rt.delete_study_material("other", &src.id).await.is_err());
+        assert!(rt.delete_study_material(&id, "missing").await.is_err());
+        rt.save_study_material_annotations(&id, &src.id, Default::default()).await.unwrap();
+        assert!(file.exists() && note.exists());
+        assert_eq!(rt.get_document().await.revision, before.revision);
+        rt.delete_study_material(&id, &src.id).await.unwrap();
+        assert!(!file.exists() && !note.exists());
+        let revision = before.revision + 1;
+        rt.set_document(before).await.unwrap();
+        for doc in [rt.get_document().await, rt.vault.load_notebook(&id).unwrap()] {
+            assert!(doc.sources.is_empty());
+            assert_eq!(doc.revision, revision);
+        }
+        assert!(rt.save_study_material_annotations(&id, &src.id, Default::default()).await.is_err());
+        assert!(rt.delete_study_material(&id, &src.id).await.is_err());
+        assert_eq!(rt.get_document().await.revision, revision);
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
+    async fn ambiguous_material_id_cannot_remove_either_source() {
+        let (rt, tmp) = make_test_runtime();
+        let id = rt.get_document().await.id;
+        let src = rt.save_uploaded_study_material(&id, "study.txt", None, "YWJj".into()).await.unwrap();
+        let mut doc = rt.get_document().await;
+        doc.sources.push(src.clone());
+        *rt.document.write().await = doc.clone();
+        assert!(rt.delete_study_material(&id, &src.id).await.is_err());
+        let after = rt.get_document().await;
+        assert_eq!(after.revision, doc.revision);
+        assert_eq!(after.sources.len(), 2);
+        assert_eq!(std::fs::read(src.file_path.unwrap()).unwrap(), b"abc");
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
+    async fn material_removal_keeps_both_files_on_commit_failure_and_shared_copies_on_success() {
+        let (rt, tmp) = make_test_runtime();
+        let id = rt.get_document().await.id;
+        let src = rt.save_uploaded_study_material(&id, "study.txt", None, "YWJj".into()).await.unwrap();
+        let file = std::path::Path::new(src.file_path.as_ref().unwrap());
+        let mut before = rt.get_document().await;
+        let note = rt.vault.notebook_workspace_dir(&id).join("annotations").join(format!("{}.json", src.id));
+        std::fs::create_dir_all(&note).unwrap();
+        assert!(rt.delete_study_material(&id, &src.id).await.is_err());
+        assert!(file.exists());
+        assert_eq!(rt.get_document().await.revision, before.revision);
+        assert_eq!(rt.vault.load_notebook(&id).unwrap().sources.len(), 1);
+        std::fs::remove_dir(&note).unwrap();
+        let mut other = src.clone();
+        other.id = "second".into();
+        before.sources.push(other);
+        rt.set_document(before).await.unwrap();
+        rt.delete_study_material(&id, &src.id).await.unwrap();
+        assert_eq!(std::fs::read(file).unwrap(), b"abc");
+        assert_eq!(rt.load_study_material_view(&id, "second").await.unwrap().source.id, "second");
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
     async fn missing_origin_never_falls_back_to_the_visible_notebook_or_stage() {
         let (rt, tmp) = make_test_runtime();
         let visible = rt.get_document().await;
@@ -663,6 +762,8 @@
                 msg("u-1", "user", "先讲极限"),
                 msg("a-1", "assistant", "好的，这是极限的讲解。"),
                 msg("t-1", "tool", "已更新导图节点 mm-1"),
+                msg("prefill-3-x-user", "user", "继续下一步。"),
+                msg("prefill-3-x-assistant", "assistant", "这是尚未应用的第三步。"),
                 msg("u-2", "user", "请切换到画布"),
             ],
             stage_data: None,

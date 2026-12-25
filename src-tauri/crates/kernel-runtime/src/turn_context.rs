@@ -59,6 +59,7 @@ impl AcademyRuntime {
         // step totals are already in the conversation/tool results (or fetched
         // on demand); repeating them after every Step defeats KV cache reuse.
         let mut state = format!("当前笔记本：《{}》 | 模式 {:?}。", doc_snapshot.title, active_teaching_mode);
+        let mainline = kernel_tools::mainline_has_branches(doc_snapshot, doc_snapshot.active_session_id.as_deref());
         if let Some(active_session) = doc_snapshot.sessions.iter().find(|s| {
             Some(s.id.as_str()) == doc_snapshot.active_session_id.as_deref()
         }) {
@@ -84,8 +85,11 @@ impl AcademyRuntime {
                 state.push_str("
 会话文件："); state.push_str(&files.join("；")); state.push('.');
             }
-            if kernel_tools::mainline_three_tier_file_lock(doc_snapshot, Some(&active_session.id)) {
-                state.push_str("\n当前为主线、教学支线、提问分支三层结构。主线只读，禁止调用 open_teaching_stage。请在主线协调课程，引导学生进入对应支线进行讲解。");
+            if mainline {
+                state.push_str("\n当前主线已有支线。禁止调用 skill、open_teaching_stage 或制作教学舞台内容。引导用户进入对应支线。新增教学任务即使只有一项也用 delegate_teaching_task 委派。");
+                if kernel_tools::mainline_three_tier_file_lock(doc_snapshot, Some(&active_session.id)) {
+                    state.push_str("当前为三层结构，主线文件只读。");
+                }
             } else if !files.is_empty() {
                 state.push_str("
 同一主题继续用原文件；同类型切换用 study_file_select(fileId=...)，跨类型先 open_teaching_stage；若是不同主题/新任务，必须用 study_file_create(title=\"新主题\") 创建独立新文件，不要复用、覆盖或把不同主题混进旧文件。当前内容用对应 stage_read_* 读取。");
@@ -97,7 +101,7 @@ impl AcademyRuntime {
             }
         }
         assembler.set_context(RuntimeContextSection { name: "session:files".into(), order: 100, text: state });
-        if active_teaching_mode == TeachingMode::MindmapStep {
+        if !mainline && active_teaching_mode == TeachingMode::MindmapStep {
             let missing = uncovered_mindmap_leaves(doc_snapshot);
             if !missing.is_empty() {
                 assembler.set_context(RuntimeContextSection {

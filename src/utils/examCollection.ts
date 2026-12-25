@@ -140,3 +140,11 @@ export function buildWrongQuestionPrompt(
     '请接着我们这一节已经讲过的方法与符号，帮我定位具体卡在哪里，理解关键转折和易错点，并检验我是否真正理解。',
   ].join('\n');
 }
+
+/** Display only. The original option and key remain intact for grading. */
+export function stripOptionPrefix(option: string, key: string): string {
+  const prefix = /^\s*([A-H])\s*[.、:：)\]）．]\s*/i.exec(option);
+  return prefix && prefix[1].toUpperCase() === key.toUpperCase()
+    ? option.slice(prefix[0].length)
+    : option;
+}

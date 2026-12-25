@@ -3,8 +3,8 @@
 //! A mainline with several concrete teaching tasks stays the orchestrator and
 //! hands each task to a fresh branch session. The emitted UI effect carries the
 //! complete course arrangement plus exactly one task; the frontend creates the
-//! branch and runs its production turn. When there is only one teaching task,
-//! the mainline performs it directly and never calls this tool.
+//! branch and starts production when the learner opens it. A classroom with
+//! existing branches delegates even a single new teaching task.
 
 use super::{DispatchOutput, StudyToolContext, StudyUiEffect, ToolError};
 use kernel_vault::{StageKind, TeachingMode};
@@ -96,8 +96,13 @@ pub(super) async fn delegate_teaching_task(
         "courseArrangement",
         MAX_PLAN_CHARS,
     )?;
-    let (target_stage, teaching_mode, target_label) =
-        target_from_args(args.get("targetStage").and_then(Value::as_str))?;
+    let requested_stage = args
+        .get("targetStage")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|name| !name.is_empty());
+    let target = target_from_args(requested_stage)?;
+    let mut inferred_target = None;
 
     let mut skills = Vec::new();
     if let Some(raw) = args.get("skills") {
@@ -107,6 +112,7 @@ pub(super) async fn delegate_teaching_task(
         if items.len() > 2 {
             return Err(ToolError::InvalidArgs("skills 最多指定 2 个".into()));
         }
+        let catalog = if items.is_empty() { Vec::new() } else { ctx.skills.read().await.list() };
         for item in items {
             let Some(skill) = item.as_str() else {
                 return Err(ToolError::InvalidArgs("skills 必须全部是字符串".into()));
@@ -124,17 +130,36 @@ pub(super) async fn delegate_teaching_task(
                     "非法技能名 `{skill}`（仅允许 kebab-case 标识符）"
                 )));
             }
-            if !ctx.skills.read().await.list().iter().any(|meta| meta.name == skill && meta.model_invocable) {
+            // Older calls sometimes put the stage in skills. A branch already
+            // gets its mode skill on entry. Never forward a stage as an extra
+            // or reinterpret a registered (including disabled) custom skill.
+            let candidate = match catalog.iter().find(|meta| meta.name == skill) {
+                Some(meta) if meta.model_invocable => {
+                    if !skills.iter().any(|existing| existing == skill) {
+                        skills.push(skill.to_string());
+                    }
+                    continue;
+                }
+                Some(_) => None,
+                None => target_from_args(Some(skill)).ok(),
+            };
+            let Some(candidate) = candidate else {
                 return Err(ToolError::InvalidArgs(format!(
-                    "技能 `{skill}` 不存在或不可由模型调用；请先核对可用技能目录。"
+                    "技能 `{skill}` 不存在或不可由模型调用。请省略 skills，用 targetStage 指定成果形态，支线会自动加载对应技能。"
                 )));
-            }
-            if !skills.iter().any(|existing| existing == skill) {
-                skills.push(skill.to_string());
+            };
+            if requested_stage.is_none() {
+                if inferred_target.is_some_and(|previous| previous != candidate) {
+                    return Err(ToolError::InvalidArgs(
+                        "skills 中有多个舞台名，请用 targetStage 指定一个舞台并省略 skills。".into(),
+                    ));
+                }
+                inferred_target = Some(candidate);
             }
         }
     }
 
+    let (target_stage, teaching_mode, target_label) = inferred_target.unwrap_or(target);
     let slot = ctx.teaching_branches_this_turn.fetch_add(1, Ordering::SeqCst);
     if slot >= MAX_BRANCHES_PER_TURN {
         ctx.teaching_branches_this_turn.fetch_sub(1, Ordering::SeqCst);
@@ -228,6 +253,77 @@ mod tests {
         assert!(initial_prompt.contains(&task));
         assert!(initial_prompt.contains("不要再次创建或转交其他支线"));
         assert_eq!(ctx.teaching_branches_this_turn.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn delegation_accepts_stage_names_without_requesting_extra_skills() {
+        let ctx = branch_test_ctx(false);
+        for stage in ["mindmap", "canvas", "slide", "math", "flashcard", "note", "exam"] {
+            let (expected_stage, expected_mode, label) = target_from_args(Some(stage)).unwrap();
+            let out = delegate_teaching_task(
+                &json!({
+                    "title": "第一章", "courseArrangement": "第一章复习", "task": "梳理知识点",
+                    "targetStage": stage, "skills": [stage, stage]
+                }),
+                &ctx,
+            ).await.expect("stage names are redundant, even without a matching skill");
+            let Some(StudyUiEffect::TeachingBranchCreated {
+                target_stage, teaching_mode, skills, initial_prompt, ..
+            }) = out.ui_effect else { panic!("expected one queued branch") };
+            assert_eq!((target_stage, teaching_mode), (expected_stage, expected_mode));
+            assert!(initial_prompt.contains(label));
+            assert!(skills.is_empty());
+        }
+        assert_eq!(ctx.teaching_branches_this_turn.load(Ordering::SeqCst), 7);
+    }
+
+    #[tokio::test]
+    async fn delegation_infers_only_an_unambiguous_stage_and_preserves_registered_extras() {
+        let ctx = branch_test_ctx(false);
+        let mut args = json!({
+            "title": "第一章", "courseArrangement": "复习", "task": "梳理知识点",
+            "skills": [" mindmap ", "teach-canvas-step"]
+        });
+        let out = delegate_teaching_task(&args, &ctx).await.unwrap();
+        let Some(StudyUiEffect::TeachingBranchCreated {
+            target_stage, teaching_mode, skills, initial_prompt, ..
+        }) = out.ui_effect else { panic!("missing inferred branch") };
+        assert_eq!((target_stage, teaching_mode), (StageKind::Mindmap, TeachingMode::MindmapStep));
+        assert!(initial_prompt.contains("思维导图"));
+        assert_eq!(skills, ["teach-canvas-step"]);
+
+        args["skills"] = json!(["mindmap", "canvas"]);
+        assert!(delegate_teaching_task(&args, &ctx).await.is_err());
+        args["targetStage"] = json!("slide");
+        let out = delegate_teaching_task(&args, &ctx).await.unwrap();
+        assert!(matches!(out.ui_effect, Some(StudyUiEffect::TeachingBranchCreated {
+            target_stage: StageKind::Slide, teaching_mode: TeachingMode::SlideStep, skills, ..
+        }) if skills.is_empty()));
+        assert_eq!(ctx.teaching_branches_this_turn.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn registered_skill_names_take_precedence_over_stage_fallback() {
+        let ctx = branch_test_ctx(false);
+        let root = ctx.workspace_root.join("skills");
+        for (name, disabled) in [("mindmap", true), ("slide", false)] {
+            std::fs::write(
+                root.join(format!("{name}.md")),
+                format!("---\nname: {name}\ndescription: test\ndisable-model-invocation: {disabled}\n---\n# body\n"),
+            ).unwrap();
+        }
+        let mut args = json!({
+            "title": "第一章", "courseArrangement": "复习", "task": "梳理知识点",
+            "targetStage": "mindmap", "skills": ["mindmap"]
+        });
+        let error = delegate_teaching_task(&args, &ctx).await.err().unwrap().to_string();
+        assert!(error.contains("省略 skills") && error.contains("targetStage"));
+        assert_eq!(ctx.teaching_branches_this_turn.load(Ordering::SeqCst), 0);
+        args["skills"] = json!(["slide", "slide"]);
+        let out = delegate_teaching_task(&args, &ctx).await.unwrap();
+        assert!(matches!(out.ui_effect, Some(StudyUiEffect::TeachingBranchCreated {
+            target_stage: StageKind::Mindmap, skills, ..
+        }) if skills == ["slide"]));
     }
 
     #[tokio::test]

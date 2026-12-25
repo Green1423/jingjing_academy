@@ -207,6 +207,7 @@ impl AcademyRuntime {
                             || buf.base_epoch != self.history_epoch.load(Ordering::SeqCst)
                             || live.id != origin_doc_id || live.active_session_id != origin_session_id
                             || live.revision != buf.base_canvas_rev
+                            || kernel_tools::mainline_has_branches(&live, origin_session_id.as_deref())
                         {
                             drop(live);
                             drop(serial);

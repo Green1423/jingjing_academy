@@ -97,22 +97,27 @@ export const AppearanceTab: FC<AppearanceTabProps> = ({
       </div>
 
       <div className="pt-4 border-t border-[var(--md-sys-color-outline-variant)] space-y-3">
-        <div className="text-xs font-medium">当前笔记本默认画布纸纹</div>
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="text-xs font-medium">当前笔记本的默认纸面</div>
+        <div role="group" aria-label="纸面明暗" className="flex items-center gap-2 flex-wrap">
+          <span className="text-xs">明暗</span>
           {(['dark', 'light'] as PaperTheme[]).map((pt) => (
             <button
               key={pt}
+              aria-pressed={paperTheme === pt}
               type="button"
               onClick={() => setPaperBackground(pt, paperPattern)}
               className={`px-3 py-1 rounded-full text-xs border ${
                 paperTheme === pt
-                  ? 'border-[var(--md-sys-color-tertiary)] text-[var(--md-sys-color-tertiary)]'
+                  ? 'border-[var(--md-sys-color-primary)] bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]'
                   : 'border-[var(--md-sys-color-outline-variant)]'
               }`}
             >
               {pt === 'light' ? '浅色纸面' : '深色纸面'}
             </button>
           ))}
+        </div>
+        <div role="group" aria-label="纸面纹理" className="flex items-center gap-2 flex-wrap">
+          <span className="text-xs">纹理</span>
           {(
             [
               { id: 'blank', label: '空白' },
@@ -123,6 +128,7 @@ export const AppearanceTab: FC<AppearanceTabProps> = ({
           ).map((p) => (
             <button
               key={p.id}
+              aria-pressed={paperPattern === p.id}
               type="button"
               onClick={() => setPaperBackground(paperTheme, p.id)}
               className={`px-3 py-1 rounded-full text-xs border ${

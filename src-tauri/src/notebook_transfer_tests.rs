@@ -22,6 +22,51 @@
     }
 
     #[test]
+    fn desktop_lab_html_replaces_existing_export_and_cleans_up_failed_publish() {
+        let root = transfer_root("lab-html");
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("单摆.html");
+        let html = "<!doctype html><title>单摆</title>";
+        std::fs::write(&path, "previous version").unwrap();
+        write_export_to_path(path.to_str().unwrap(), html.as_bytes()).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), html);
+        let blocked = root.join("blocked.html");
+        std::fs::create_dir(&blocked).unwrap();
+        assert!(write_export_to_path(blocked.to_str().unwrap(), html.as_bytes()).is_err());
+        assert!(blocked.is_dir());
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 2);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn notebook_bundle_v4_restores_lab_files_as_attachments_without_staging_files() {
+        let root = transfer_root("lab");
+        let vault = VaultStore::new(root.join("vault")).unwrap();
+        let original = vault.create_notebook("实验").unwrap();
+        let workspace = vault.notebook_workspace_dir(&original.id);
+        let labs = workspace.join("labs");
+        let dir = labs.join("demo");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("manifest.json"), r#"{"labId":"demo","title":"摆长","description":"","updatedAt":"2026-12-24"}"#).unwrap();
+        std::fs::write(dir.join("script.js"), "function mount(){}").unwrap();
+        std::fs::write(dir.join("style.css"), "button{}").unwrap();
+        std::fs::write(dir.join("tests.js"), "t.ok(true)").unwrap();
+        std::fs::create_dir(labs.join(".old-123")).unwrap();
+        std::fs::write(labs.join(".old-123/script.js"), "stale").unwrap();
+        let zip = notebook_export_bundle(&original, &vault).unwrap();
+        let target = root.join("import");
+        std::fs::create_dir_all(&target).unwrap();
+        extract_bundle_files(&zip, &target).unwrap();
+        assert!(!target.join("labs/.old-123").exists());
+        let restored = kernel_tools::lab_read(target,"demo".into()).await.unwrap();
+        assert_eq!(restored.manifest.title, "摆长");
+        assert_eq!(restored.script, "function mount(){}");
+        assert_eq!(restored.style, "button{}");
+        assert_eq!(restored.tests, "t.ok(true)");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn notebook_bundle_v4_roundtrips_domain_structured_notebook() {
         let root = transfer_root("roundtrip");
         let vault = VaultStore::new(root.join("vault")).unwrap();

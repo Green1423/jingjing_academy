@@ -1,3 +1,4 @@
+import { flowControlLabels } from '@/utils/flowLabels';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import '@xyflow/react/dist/style.css';
 import { useShallow } from 'zustand/react/shallow';
@@ -521,9 +522,9 @@ const CanvasInner: React.FC = () => {
         fitViewOptions={{ padding: 0.22 }}
         minZoom={0.35}
         maxZoom={2}
-        proOptions={{ hideAttribution: true }}
+        ariaLabelConfig={flowControlLabels}
       >
-        <Controls
+        <Controls showFitView={false}
           position="bottom-left"
           className="no-print !bg-[var(--md-sys-color-surface-container-low)] !border-[var(--md-sys-color-outline-variant)] !rounded-2xl overflow-hidden !shadow-lg"
         />

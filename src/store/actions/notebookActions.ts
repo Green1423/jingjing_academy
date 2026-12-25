@@ -58,6 +58,7 @@ export function resetTransientSessionState(): Partial<AcademyStoreState> {
     lastSpeechCompletion: null,
     stepCandidate: null,
     pendingStepPrefetch: null,
+    prefillChat: null,
     prefetchHold: false,
     ttsPlayback: null,
     lessonNarrationPending: false,
@@ -78,6 +79,73 @@ export function resetTransientSessionState(): Partial<AcademyStoreState> {
     lessonNextSuggestions: [],
     retryPrompt: null,
     retryBusy: false,
+  };
+}
+
+// load_notebook also changes the native runtime's active notebook. Serialize
+// selections on both sides of IPC and coalesce superseded queued clicks.
+function serializeSelection(select: (id: string) => Promise<void>) {
+  let pending: string | undefined;
+  let running: Promise<void> | undefined;
+  let current: string | undefined;
+  async function drain() {
+    try {
+      while (pending !== undefined) {
+        current = pending;
+        pending = undefined;
+        await select(current);
+      }
+    } finally {
+      current = undefined;
+      running = undefined;
+    }
+  }
+  return (id: string) => {
+    pending = id === current ? undefined : id;
+    return running ??= drain();
+  };
+}
+
+function materialRemover({ set, get }: StoreActionContext) {
+  const removing = new Set<string>();
+  return async (sourceId: string) => {
+    const { id: notebookId, sources } = get().doc;
+    const matches = sources?.filter(item => item.id === sourceId) ?? [];
+    const source = matches[0];
+    const key = JSON.stringify([notebookId, sourceId]);
+    if (!source || removing.has(key)) return;
+    if (!sourceId?.trim() || matches.length !== 1) {
+      get().showToast('资料标识无效或重复，未删除资料');
+      return;
+    }
+    removing.add(key);
+    try {
+      await api.flushBeforeNotebookChange(get().doc);
+      const start = get().doc;
+      if (start.id !== notebookId || !start.sources?.some(item =>
+        item.id === sourceId && item.filePath === source.filePath)) return;
+      await api.deleteStudyMaterial(notebookId, sourceId);
+      const state = get();
+      if (state.doc.id !== notebookId || !state.doc.sources?.some(item => item.id === sourceId)) return;
+      const withoutSource = (doc: CanvasDocument) => doc.id === notebookId && doc.sources?.some(item => item.id === sourceId)
+        ? { ...doc, sources: doc.sources.filter(item => item.id !== sourceId) } : doc;
+      if (!source.filePath) {
+        // Pasted text has no backing file and can still be restored by undo.
+        state.mutateDocument(withoutSource);
+      } else {
+        // Rust committed the source list and both files together. Keep unrelated
+        // edits undoable without resurrecting a pointer to the deleted copy.
+        const doc = { ...withoutSource(state.doc), revision: state.doc.revision + 1 };
+        set({ doc, docUndoStack: state.docUndoStack.map(withoutSource), docRedoStack: state.docRedoStack.map(withoutSource) });
+        if (state.doc !== start) void api.saveDocument(doc);
+      }
+      if (state.viewingMaterialId === sourceId) state.closeMaterialViewer();
+      state.showToast(`已移除资料「${source.title}」`);
+    } catch (error) {
+      if (get().doc.id === notebookId) get().showToast(`删除学习资料失败：${String(error)}`);
+    } finally {
+      removing.delete(key);
+    }
   };
 }
 
@@ -194,7 +262,7 @@ export const createNotebookActions = ({ set, get }: StoreActionContext): Pick<
     const stillCreating = () => get().viewMode === 'new-notebook' && get().doc.id === origin;
     const native = api.isTauriRuntime();
     get().stopSpeaking();
-    await api.flushDocumentSaves();
+    await api.flushBeforeNotebookChange(get().doc);
     if (!stillCreating()) return;
     const raw = native ? await api.createNotebook(clean) : {
       ...emptyNotebookDocument(), id: `nb-${Date.now().toString(36)}`, title: clean,
@@ -275,7 +343,7 @@ export const createNotebookActions = ({ set, get }: StoreActionContext): Pick<
       ...d,
       sources: [
         {
-          id: `src-${Date.now().toString(36)}`,
+          id: `src-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`,
           title: cleanTitle,
           kind,
           content: cleanContent,
@@ -340,28 +408,13 @@ export const createNotebookActions = ({ set, get }: StoreActionContext): Pick<
     }
   },
 
-  deleteNotebookSource: async (sourceId) => {
-    const notebookId = get().doc.id;
-    if (!(get().doc.sources ?? []).some((source) => source.id === sourceId)) return;
-    try {
-      // Remove the workspace file/annotations first; only drop the library entry
-      // after persistence succeeded so a failed delete cannot orphan data.
-      await api.deleteStudyMaterial(notebookId, sourceId);
-    } catch (error) {
-      get().showToast(`删除学习资料失败：${String(error)}`);
-      return;
-    }
-    get().mutateDocument((d) => ({
-      ...d,
-      sources: (d.sources ?? []).filter((s) => s.id !== sourceId),
-    }));
-  },
+  deleteNotebookSource: materialRemover({ set, get }),
 
-  selectNotebook: async (id) => {
+  selectNotebook: serializeSelection(async (id) => {
     flushNoteDraft();
     try {
       get().stopSpeaking();
-      await api.flushDocumentSaves();
+      await api.flushBeforeNotebookChange(get().doc);
       const prevSid = get().activeSessionId;
       if (prevSid) {
         const flushed = withSessionViewState(
@@ -369,7 +422,9 @@ export const createNotebookActions = ({ set, get }: StoreActionContext): Pick<
           prevSid,
           captureSessionViewState(get()),
         );
-        if (!(await api.saveDocument(flushed))) {
+        const saving = api.saveDocument(flushed);
+        await api.flushDocumentSaves();
+        if (!(await saving)) {
           throw new Error('旧笔记本保存失败，已取消切换');
         }
       }
@@ -396,14 +451,14 @@ export const createNotebookActions = ({ set, get }: StoreActionContext): Pick<
     } catch (e) {
       get().showToast(`切换笔记本失败: ${String(e)}`);
     }
-  },
+  }),
 
   createNewNotebook: async (title) => {
     flushNoteDraft();
     const clean = title.trim();
     if (!clean) return;
     get().stopSpeaking();
-    await api.flushDocumentSaves();
+    await api.flushBeforeNotebookChange(get().doc);
     if (api.isTauriRuntime()) {
       const created = await api.createNotebook(clean);
       const list = await api.listNotebooks();

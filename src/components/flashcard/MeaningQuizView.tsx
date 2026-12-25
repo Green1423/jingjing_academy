@@ -48,7 +48,7 @@ export function MeaningQuizView({
           <button
             type="button"
             onClick={onToggleHint}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[var(--md-sys-color-surface-container-high)] hover:bg-[var(--md-sys-color-surface-container-highest)]"
+            className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 px-2.5 py-1 rounded-full bg-[var(--md-sys-color-surface-container-high)] hover:bg-[var(--md-sys-color-surface-container-highest)]"
           >
             <Eye className="w-3.5 h-3.5" />
             <span>{showQuizHint ? '隐藏提示' : '提示例句'}</span>
@@ -93,7 +93,7 @@ export function MeaningQuizView({
           <h1 className="text-2xl md:text-3xl font-bold tracking-tight break-words">
             <InlineMath text={activeCard.term} />
           </h1>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {activeCard.phonetic && (
               <span className="text-sm font-mono text-[var(--md-sys-color-primary)]">
                 <InlineMath text={activeCard.phonetic} />
@@ -102,7 +102,7 @@ export function MeaningQuizView({
             <button
               type="button"
               onClick={() => void speakText(activeCard.term)}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs bg-[var(--md-sys-color-surface-container-high)] hover:bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-surface)] transition-colors"
+              className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 px-2.5 py-1 rounded-full text-xs bg-[var(--md-sys-color-surface-container-high)] hover:bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-surface)] transition-colors"
               title="点击朗读发音"
             >
               <Volume2 className="w-3.5 h-3.5" />

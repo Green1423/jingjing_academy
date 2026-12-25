@@ -7,8 +7,8 @@ impl AcademyRuntime {
     /// Attachments are private to the currently loaded notebook. Every material
     /// command is bound to that live notebook id; callers cannot pass another
     /// notebook's id/source id to read, annotate, import or overwrite its files.
-    async fn active_material_notebook(&self, notebook_id: &str) -> Result<CanvasDocument, String> {
-        let doc = self.document.read().await.clone();
+    async fn active_material_notebook(&self, notebook_id: &str) -> Result<tokio::sync::RwLockReadGuard<'_, CanvasDocument>, String> {
+        let doc = self.document.read().await;
         if doc.id != notebook_id {
             return Err("学习资料访问被拒绝：该资料不属于当前笔记本".to_string());
         }
@@ -20,15 +20,14 @@ impl AcademyRuntime {
         notebook_id: &str,
         source_id: &str,
     ) -> Result<MaterialViewPayload, String> {
-        let doc = self.active_material_notebook(notebook_id).await?;
-        let src = doc
+        let src = self.active_material_notebook(notebook_id).await?
             .sources
             .iter()
             .find(|s| s.id == source_id)
             .cloned()
             .ok_or_else(|| format!("未找到学习资料 `{source_id}`"))?;
         let vault = self.vault.clone();
-        let id = doc.id;
+        let id = notebook_id.to_owned();
         tokio::task::spawn_blocking(move || vault.load_material_view(&id, &src))
             .await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
     }
@@ -40,12 +39,11 @@ impl AcademyRuntime {
         annotations: MaterialAnnotationFile,
     ) -> Result<(), String> {
         let _serial = self.save_gate.lock().await;
-        let doc = self.active_material_notebook(notebook_id).await?;
-        if !doc.sources.iter().any(|s| s.id == source_id) {
+        if !self.active_material_notebook(notebook_id).await?.sources.iter().any(|s| s.id == source_id) {
             return Err("学习资料访问被拒绝：该资料不属于当前笔记本".to_string());
         }
         let vault = self.vault.clone();
-        let id = doc.id;
+        let id = notebook_id.to_owned();
         let source = source_id.to_owned();
         tokio::task::spawn_blocking(move || vault.save_material_annotations(&id, &source, &annotations))
             .await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
@@ -57,18 +55,25 @@ impl AcademyRuntime {
         source_id: &str,
     ) -> Result<(), String> {
         let _serial = self.save_gate.lock().await;
-        let doc = self.active_material_notebook(notebook_id).await?;
-        let src = doc
-            .sources
-            .iter()
-            .find(|s| s.id == source_id)
-            .ok_or_else(|| "学习资料访问被拒绝：该资料不属于当前笔记本".to_string())?;
+        let (mut next, index) = {
+            let doc = self.active_material_notebook(notebook_id).await?;
+            let mut matches = doc.sources.iter().enumerate().filter(|(_, s)| s.id == source_id);
+            let (index, _) = matches.next()
+                .ok_or_else(|| "学习资料访问被拒绝：该资料不属于当前笔记本".to_string())?;
+            if source_id.trim().is_empty() || matches.next().is_some() {
+                return Err("资料标识无效或重复，未删除资料".into());
+            }
+            (doc.clone(), index)
+        };
+        let removed = next.sources.remove(index);
+        next.revision = next.revision.checked_add(1).ok_or("笔记本版本号已达上限")?;
         let vault = self.vault.clone();
-        let id = doc.id;
-        let source = source_id.to_owned();
-        let file = src.file_path.clone();
-        tokio::task::spawn_blocking(move || vault.delete_study_material_files(&id, &source, file.as_deref()))
-            .await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
+        let saved = tokio::task::spawn_blocking(move || {
+            vault.save_after_material_removal(&next, &removed).map(|_| next)
+        }).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+        self.invalidate_prefetch_with_reason("revision-changed").await;
+        *self.document.write().await = saved;
+        Ok(())
     }
 
     pub async fn import_study_files(
@@ -77,7 +82,7 @@ impl AcademyRuntime {
         paths: Vec<String>,
     ) -> Result<Vec<NotebookSource>, String> {
         let _serial = self.save_gate.lock().await;
-        let mut next = self.active_material_notebook(notebook_id).await?;
+        let mut next = self.active_material_notebook(notebook_id).await?.clone();
         let vault = self.vault.clone();
         let id = notebook_id.to_owned();
         let imported = tokio::task::spawn_blocking(move || {
@@ -112,7 +117,7 @@ impl AcademyRuntime {
         bytes_base64: String,
     ) -> Result<NotebookSource, String> {
         let _serial = self.save_gate.lock().await;
-        let mut next = self.active_material_notebook(notebook_id).await?;
+        let mut next = self.active_material_notebook(notebook_id).await?.clone();
         let vault = self.vault.clone();
         let id = notebook_id.to_owned();
         let name = file_name.to_owned();

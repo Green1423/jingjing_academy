@@ -20,6 +20,7 @@ import {
 } from '@/utils/mathboard/spec';
 import { readBound, compileDomain, replaceFunctionDomain } from '@/utils/mathboard/functionDomain';
 import {
+  algebraObjectName,
   mathBoardAlgebraText,
   mathBoardObjectOriginalExpression,
 } from '@/utils/mathboard/algebra';
@@ -148,7 +149,7 @@ export const Inspector: React.FC<InspectorProps> = ({
           <div className="space-y-2">
             <p className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">
               <button type="button" className="text-[var(--md-sys-color-primary)] underline" onClick={() => onSelect(o.center)}>
-                圆心 {spec.objects.find(p => p.id === o.center)?.label || o.center}
+                圆心 {algebraObjectName(spec, o.center)}
               </button>{o.through ? ` · 过点 ${o.through}` : ''}
             </p>
             {o.through === undefined && (
@@ -360,8 +361,8 @@ export const Inspector: React.FC<InspectorProps> = ({
               <span className="text-jj-10-5 font-semibold text-[var(--md-sys-color-primary)]">
                 编辑原始表达式 · {MATHBOARD_KIND_LABELS[editTarget.kind]}
               </span>
-              <span className="text-jj-9-5 text-[var(--md-sys-color-on-surface-variant)] truncate max-w-[120px]" title={editTarget.id}>
-                <InlineMath text={editTarget.label?.trim() || editTarget.id} />
+              <span className="text-jj-9-5 text-[var(--md-sys-color-on-surface-variant)] truncate max-w-[120px]" title={algebraObjectName(spec, editTarget.id)}>
+                <InlineMath text={algebraObjectName(spec, editTarget.id)} />
               </span>
             </div>
             <MathBoardAlgebraInput
@@ -373,7 +374,7 @@ export const Inspector: React.FC<InspectorProps> = ({
               submitLabel="保存"
               submitTitle="保存修改后的原始表达式（Enter）"
               placeholder="输入完整原始表达式"
-              ariaLabel={`编辑 ${editTarget.label?.trim() || editTarget.id} 的原始表达式`}
+              ariaLabel={`编辑 ${algebraObjectName(spec, editTarget.id)} 的原始表达式`}
               emptyError="保存失败，请检查输入的原始表达式"
               onCancel={onEditExpressionDone}
               onSubmit={(raw) => {
@@ -470,7 +471,7 @@ export const Inspector: React.FC<InspectorProps> = ({
           <div className="space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-jj-11-5 font-semibold">编辑 · {MATHBOARD_KIND_LABELS[obj.kind]}</span>
-              <span className="ml-auto min-w-0 truncate font-mono text-jj-9-5 text-[var(--md-sys-color-on-surface-variant)]" title={obj.id}>{obj.id}</span>
+              <span className="ml-auto min-w-0 truncate font-mono text-jj-9-5 text-[var(--md-sys-color-on-surface-variant)]"><InlineMath text={algebraObjectName(spec, obj.id)} /></span>
               <button type="button" aria-label="收起对象属性" onClick={() => onSelect(null)} className="jj-btn-sm jj-btn-icon rounded-full">
                 <X className="h-3.5 w-3.5" />
               </button>

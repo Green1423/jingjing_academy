@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import {
-  ArrowLeft,
   CheckCircle2,
   ClipboardList,
   Clock,
@@ -50,6 +49,7 @@ export const ExamBankView: React.FC = () => {
     })),
   );
 
+  const [choosingPaper, setChoosingPaper] = React.useState(false);
   const papers = sortExamPapers(examPapers);
   const selectedId =
     selectedExamPaperId && papers.some((paper) => paper.id === selectedExamPaperId)
@@ -72,31 +72,20 @@ export const ExamBankView: React.FC = () => {
 
   return (
     <div data-ctx-zone="exam-bank" className="w-full h-full flex flex-col overflow-hidden bg-[var(--md-sys-color-surface)]">
-      <div className="border-b border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] px-4 md:px-6 py-3 flex items-center justify-between gap-3 flex-wrap shrink-0">
-        <div className="min-w-0 flex items-center gap-3">
+      <div className="jj-exam-actions border-b border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] px-3 py-1 flex items-center justify-between gap-2 shrink-0">
+        {activePaper ? (
           <button
             type="button"
-            onClick={openNotebookHub}
-            className="p-2 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)] shrink-0"
-            title="返回笔记本首页"
+            className="inline-flex items-center gap-1.5 rounded-full px-3 h-8 text-xs md:hidden bg-[var(--md-sys-color-surface-container-high)]"
+            aria-expanded={choosingPaper}
+            aria-controls="exam-paper-list"
+            onClick={() => setChoosingPaper(open => !open)}
           >
-            <ArrowLeft className="w-4 h-4" />
+            <ClipboardList className="size-4" />
+            {choosingPaper ? '收起试卷' : '切换试卷'} ({papers.length})
           </button>
-          <span className="w-9 h-9 rounded-xl bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-primary)] flex items-center justify-center shrink-0">
-            <ClipboardList className="w-4.5 h-4.5" />
-          </span>
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <h1 className="text-sm font-semibold truncate">试题集</h1>
-              <span className="px-2 py-0.5 rounded-full text-jj-10-5 bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)] shrink-0">
-                {papers.length} 套试卷
-              </span>
-            </div>
-            <p className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)] truncate">
-              <InlineMath text={docTitle} /> · 出卷统一收录在这里，不再占用笔记舞台
-            </p>
-          </div>
-        </div>
+        ) : null}
+        <span className="hidden md:inline text-xs">{papers.length} 套试卷</span>
         <button
           type="button"
           onClick={askExamTeacher}
@@ -128,17 +117,18 @@ export const ExamBankView: React.FC = () => {
           </button>
         </div>
       ) : (
-        <div className="flex-1 flex flex-col md:flex-row min-h-0 overflow-hidden">
+        <div className="jj-exam-bank-body relative flex-1 flex flex-col md:flex-row min-h-0 overflow-hidden" data-choosing={choosingPaper}>
           <aside className="w-full md:w-72 shrink-0 border-b md:border-b-0 md:border-r border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)]/60 p-3 overflow-y-auto overscroll-contain touch-pan-y max-h-56 md:max-h-none">
-            <div className="space-y-1.5">
+            <div id="exam-paper-list" className="space-y-1.5">
               {papers.map((paper) => {
                 const active = paper.id === selectedId;
                 return (
                   <button
                     key={paper.id}
+                    aria-current={active}
                     type="button"
                     data-ctx-exam-paper-id={paper.id}
-                    onClick={() => openExamBank(paper.id)}
+                    onClick={() => { setChoosingPaper(false); openExamBank(paper.id); }}
                     className={`jj-deferred-item jj-card-lift w-full text-left p-3 rounded-2xl border transition-colors ${
                       active
                         ? 'bg-[var(--md-sys-color-primary-container)]/55 border-[var(--md-sys-color-primary)]/50'
@@ -154,9 +144,14 @@ export const ExamBankView: React.FC = () => {
                         )}
                       </span>
                       <div className="min-w-0 flex-1">
-                        <div className="text-xs font-semibold truncate">
+                        <div className="text-xs font-semibold wrap-anywhere">
                           <InlineMath text={paper.title} />
                         </div>
+                        {paper.subtitle && (
+                          <p className="mt-0.5 text-jj-11 wrap-anywhere">
+                            <InlineMath text={paper.subtitle} />
+                          </p>
+                        )}
                         <div className="mt-0.5 text-jj-10-5 text-[var(--md-sys-color-on-surface-variant)] truncate">
                           {paper.questions.length} 题 · {formatPaperTime(paper.createdAt)}
                         </div>

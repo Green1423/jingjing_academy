@@ -194,7 +194,7 @@ export function ProgressSection({
                       />
                     </div>
                     <div className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)] tabular-nums">
-                      {topic.completed > 0 ? `${topic.completed} / ${topic.total}` : topic.total}
+                      {topic.completed} / {topic.total}
                     </div>
                   </button>
                 );

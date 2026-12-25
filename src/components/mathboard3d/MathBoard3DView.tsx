@@ -15,7 +15,6 @@ import {
   Axis3d,
   Grid3x3,
   Move3d,
-  RotateCcw,
   Tag,
 } from 'lucide-react';
 import type {
@@ -99,7 +98,6 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
     const [pick, setPick] = useState<
       { kind: MathBoard3DObjectKind; ids: string[] } | { kind: 'analysis'; operation: SurfaceOperation } | null
     >(null);
-    const [resetSpinKey, setResetSpinKey] = useState(0);
   const [tab, setTab] = useState<SidebarTab>('algebra');
   const panelId = useId();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(true);
@@ -284,7 +282,6 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
 
     const resetView = useCallback(() => {
       const current = sceneRef.current;
-      setResetSpinKey((k) => k + 1);
       commitScene({
         ...current,
         view: {
@@ -602,20 +599,6 @@ export const MathBoard3DView = forwardRef<MathBoard3DViewHandle, MathBoard3DView
                 aria-label="3D 视图控制"
                 data-testid="mb3d-view-controls"
               >
-                <button
-                  type="button"
-                  data-testid="mb3d-reset-view"
-                  onClick={resetView}
-                  title="重置视角（方位角、俯仰角与缩放复原）"
-                  aria-label="重置视角"
-                  className="jj-press-scale inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-transparent text-jj-11 font-medium text-[var(--md-sys-color-on-surface-variant)] transition-colors hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)]"
-                >
-                  <span key={resetSpinKey} className={resetSpinKey > 0 ? 'inline-flex animate-jj-spin-once' : 'inline-flex'}>
-                    <RotateCcw className="h-3.5 w-3.5" />
-                  </span>
-                  <span className="hidden sm:inline">重置</span>
-                </button>
-                <span className="mx-0.5 h-4 w-px shrink-0 bg-[var(--md-sys-color-outline-variant)]" />
                 <ToggleChip active={view.showGrid} onClick={() => toggleViewFlag('showGrid')} testId="mb3d-toggle-grid" title="显示 / 隐藏 xOy 平面网格" label="网格">
                   <Grid3x3 className="h-3.5 w-3.5" />
                   <span className="hidden sm:inline">网格</span>

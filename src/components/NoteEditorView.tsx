@@ -246,7 +246,7 @@ function ToolButton({
       disabled={disabled}
       onMouseDown={(e) => e.preventDefault()}
       onClick={onClick}
-      className={`jj-press-scale inline-flex items-center justify-center gap-1 rounded-lg px-2 text-jj-11 transition-colors ${
+      className={`jj-touch-button jj-press-scale inline-flex items-center justify-center gap-1 rounded-lg px-2 text-jj-11 transition-colors ${
         disabled
           ? 'cursor-not-allowed opacity-45'
           : active

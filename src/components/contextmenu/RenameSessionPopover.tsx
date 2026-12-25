@@ -15,6 +15,12 @@ export function RenameSessionPopover({
 }: RenameSessionPopoverProps) {
   return (
     <form
+      onKeyDown={(e) => {
+        if (e.key !== 'Escape' || e.nativeEvent.isComposing || e.keyCode === 229) return;
+        e.preventDefault();
+        e.stopPropagation();
+        setSession(null);
+      }}
       onSubmit={(e) => {
         e.preventDefault();
         if (session.draft.trim()) {
@@ -29,6 +35,7 @@ export function RenameSessionPopover({
         <span>重命名学习会话</span>
         <button
           type="button"
+          aria-label="关闭重命名"
           onClick={() => setSession(null)}
           className="p-0.5 rounded-full hover:bg-[var(--md-sys-color-surface-container-lowest)]/10"
         >
@@ -37,6 +44,7 @@ export function RenameSessionPopover({
       </div>
       <input
         type="text"
+        aria-label="学习会话名称"
         autoFocus
         value={session.draft}
         onChange={(e) =>

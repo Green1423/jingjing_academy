@@ -204,13 +204,13 @@ export const ReasoningEffortSlider: React.FC<ReasoningEffortSliderProps> = ({
               aria-label={EFFORT_FULL_LABELS[s]}
               title={EFFORT_FULL_LABELS[s]}
               onClick={() => onChange(s)}
-              className={`jj-state-layer min-h-8 pointer-coarse:min-h-[48px] py-0.5 rounded-lg text-xs font-mono truncate ${
+              className={`jj-touch-button jj-state-layer py-0.5 rounded-lg text-xs font-mono ${
                 active
                   ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] font-semibold'
                   : 'text-[var(--md-sys-color-on-surface-variant)]'
               }`}
             >
-              {stops.length > 5 ? EFFORT_SHORT_LABELS[s] : EFFORT_FULL_LABELS[s]}
+              <span className="block truncate">{stops.length > 5 ? EFFORT_SHORT_LABELS[s] : EFFORT_FULL_LABELS[s]}</span>
             </button>
           );
         })}

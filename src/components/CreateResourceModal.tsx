@@ -1,3 +1,4 @@
+import * as Dialog from '@radix-ui/react-dialog';
 import React, { useEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import {
@@ -144,98 +145,22 @@ export const CreateResourceModal: React.FC = () => {
     };
   }, [cameraActive]);
 
-  // 打开期间：锁定背景滚动；初始焦点移入对话框；关闭时恢复滚动与原有焦点。
-  useEffect(() => {
-    if (!createModalOpen) return;
-    const active = document.activeElement;
-    restoreFocusRef.current = active instanceof HTMLElement ? active : null;
-    const prevBodyOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    const frame = window.requestAnimationFrame(() => {
-      const panel = panelRef.current;
-      if (!panel || panel.contains(document.activeElement)) return;
-      const preferred = panel.querySelector<HTMLElement>(
-        'input:not([type="file"]):not([disabled]):not([readonly]), textarea:not([disabled]), select:not([disabled]), button:not([disabled])',
-      );
-      try {
-        (preferred ?? panel).focus({ preventScroll: true });
-      } catch {
-        // 忽略不可聚焦的瞬时节点
-      }
-    });
-    return () => {
-      window.cancelAnimationFrame(frame);
-      document.body.style.overflow = prevBodyOverflow;
-      const previous = restoreFocusRef.current;
-      restoreFocusRef.current = null;
-      if (previous && previous.isConnected) {
-        try {
-          previous.focus({ preventScroll: true });
-        } catch {
-          // 原触发器可能已不在当前视图
-        }
-      }
-    };
-  }, [createModalOpen]);
-
   // 打开时 tab 会从上次停留的页签切回目标页签，或在对话内切页；被聚焦的旧按钮随之卸载会让焦点掉回 body。
-  // 此时把焦点重新放进对话框（已有 autoFocus 输入框接管焦点时不打扰）。
+  // 此时把焦点重新放进对话框（已在弹窗内时不打扰）。
   useEffect(() => {
     if (!createModalOpen) return;
     const panel = panelRef.current;
     if (!panel || panel.contains(document.activeElement)) return;
     if (document.activeElement && document.activeElement !== document.body) return;
     const preferred = panel.querySelector<HTMLElement>(
-      'input:not([type="file"]):not([disabled]):not([readonly]), textarea:not([disabled]), select:not([disabled]), button:not([disabled])',
-    );
+      'input:not([type="file"]):not([disabled]):not([readonly]), textarea:not([disabled])',
+    ) ?? panel.querySelector<HTMLElement>('button:not([disabled])');
     try {
       (preferred ?? panel).focus({ preventScroll: true });
     } catch {
       // 忽略不可聚焦的瞬时节点
     }
   }, [createModalOpen, tab]);
-
-  // Escape 关闭 + 简易焦点陷阱（Tab 在对话框内循环）。
-  useEffect(() => {
-    if (!createModalOpen) return;
-    const FOCUSABLE_SELECTOR =
-      'button:not([disabled]), input:not([disabled]):not([type="file"]), textarea:not([disabled]), select:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (e.defaultPrevented) return;
-        e.preventDefault();
-        stopCamera();
-        closeCreateModal();
-        return;
-      }
-      if (e.key !== 'Tab') return;
-      const panel = panelRef.current;
-      if (!panel) return;
-      const focusables = Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
-        (el) => el.getClientRects().length > 0 && el.getAttribute('aria-hidden') !== 'true',
-      );
-      if (focusables.length === 0) {
-        e.preventDefault();
-        panel.focus();
-        return;
-      }
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      if (e.shiftKey) {
-        if (!active || active === first || !panel.contains(active)) {
-          e.preventDefault();
-          last.focus();
-        }
-      } else if (!active || active === last || !panel.contains(active)) {
-        e.preventDefault();
-        first.focus();
-      }
-    };
-    document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [createModalOpen, closeCreateModal]);
 
   if (!createModalOpen) return null;
 
@@ -450,19 +375,28 @@ export const CreateResourceModal: React.FC = () => {
         }}
       />
 
-      <div
-        onClick={handleClose}
-        className="jj-overlay no-print fixed inset-0 z-50 bg-[var(--md-sys-color-scrim)]/60 flex items-center justify-center p-3 sm:p-4"
-      >
-      <div
-        ref={panelRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="create-resource-modal-title"
-        tabIndex={-1}
-        onClick={(e) => e.stopPropagation()}
-        className="jj-create-panel w-full max-w-xl max-h-[88dvh] flex flex-col rounded-3xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] shadow-2xl overflow-hidden outline-none"
-      >
+      <Dialog.Root open={createModalOpen} onOpenChange={open => { if (!open) handleClose(); }}>
+        <Dialog.Portal>
+          <Dialog.Overlay className="jj-overlay no-print fixed inset-0 z-50 bg-[var(--md-sys-color-scrim)]/60" />
+          <Dialog.Content
+            ref={panelRef}
+            aria-modal="true"
+            aria-describedby={undefined}
+            onOpenAutoFocus={event => {
+              const active = document.activeElement;
+              restoreFocusRef.current = active instanceof HTMLElement ? active : null;
+              const input = panelRef.current?.querySelector<HTMLElement>('input:not([type="file"]), textarea');
+              if (input) {
+                event.preventDefault();
+                input.focus();
+              }
+            }}
+            onCloseAutoFocus={event => {
+              event.preventDefault();
+              restoreFocusRef.current?.focus({ preventScroll: true });
+            }}
+            className="jj-create-panel no-print fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[calc(100%-1.5rem)] max-w-xl max-h-[88dvh] flex flex-col rounded-3xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] shadow-2xl overflow-hidden outline-none"
+          >
         {/* Header */}
         <div className="jj-create-header px-5 py-4 border-b border-[var(--md-sys-color-outline-variant)] flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
@@ -481,12 +415,12 @@ export const CreateResourceModal: React.FC = () => {
               </button>
             )}
             <FolderPlus className="w-4 h-4 text-[var(--md-sys-color-primary)] shrink-0" />
-            <h2 id="create-resource-modal-title" className="text-sm font-semibold truncate">
+            <Dialog.Title className="text-sm font-semibold truncate">
               {tab === 'menu' && (
-                <>
+                <span id="create-resource-modal-title">
                   {sessionScope ? '新建文件' : '新建内容 / 导入资料'}
                   {docId !== '__empty__' && <> · <InlineMath text={docTitle} /></>}
-                </>
+                </span>
               )}
               {tab === 'canvas' && '新建空画布'}
               {tab === 'mindmap' && '新建思维导图'}
@@ -495,7 +429,7 @@ export const CreateResourceModal: React.FC = () => {
               {tab === 'math' && '新建数学画板'}
               {tab === 'import' && '导入学习资料'}
               {tab === 'photo' && '拍照转笔记'}
-            </h2>
+            </Dialog.Title>
           </div>
           <button
             type="button"
@@ -550,7 +484,7 @@ export const CreateResourceModal: React.FC = () => {
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="text-sm font-semibold">{isPhoneLike ? '新建笔记' : '新建 Markdown 笔记'}</span>
-                  <span className="rounded-full bg-[var(--md-sys-color-primary-container)] px-1.5 py-0.5 text-jj-10 font-medium text-[var(--md-sys-color-on-primary-container)]">.md</span>
+
                 </div>
               </button>
 
@@ -651,7 +585,6 @@ export const CreateResourceModal: React.FC = () => {
                   aria-required="true"
                   required
                   maxLength={160}
-                  autoFocus
                   className="w-full px-3.5 py-2.5 rounded-2xl text-sm bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] focus:border-[var(--md-sys-color-primary)] outline-none"
                 />
                 <p className="text-jj-10-5 text-[var(--md-sys-color-on-surface-variant)]">
@@ -734,7 +667,7 @@ export const CreateResourceModal: React.FC = () => {
               }
             }}>
               <label htmlFor="import-book-title" className="block text-xs font-medium">先为学习资料创建笔记本</label>
-              <input id="import-book-title" autoFocus required maxLength={160} value={title}
+              <input id="import-book-title" required maxLength={160} value={title}
                 onChange={event => setTitle(event.target.value)} placeholder="笔记本名称"
                 className="w-full rounded-xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container)] p-3 text-sm" />
               <button type="submit" disabled={busy || !trimmedTitle}
@@ -1013,8 +946,9 @@ export const CreateResourceModal: React.FC = () => {
             </div>
           )}
         </div>
-      </div>
-      </div>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
     </>
   );
 };

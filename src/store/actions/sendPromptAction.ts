@@ -43,6 +43,7 @@ import {
   resetAssistantForRetry,
 } from '@/utils/messageTimeline';
 import * as api from '@/api/kernel';
+import { openLab, refreshLab, useLabStore } from '../interactiveLab';
 import { nextLaunches } from '@/api/turnDelivery';
 import {
   inferStageFromTool,
@@ -58,7 +59,9 @@ import {
   patchSessionViewState,
 } from '../sessionViewState';
 import { stageToTeachingMode } from '@/utils/sessionArtifacts';
-import { MAINLINE_THREE_TIER_LOCK_MESSAGE, mainlineHasThreeTierBranches } from '@/utils/mainlineBranchPolicy';
+import { isMainlineWithBranches } from '@/utils/mainlineHall';
+import { prefillPairPrefix, withoutMatchingPrefill } from '../prefillChat';
+import { MAINLINE_TEACHING_STAGE_LOCK_MESSAGE } from '@/utils/mainlineBranchPolicy';
 import { automaticTurnBlockMessage } from '@/utils/stepGenerationGate';
 import {
   appendTeachingBranchLink,
@@ -123,21 +126,28 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
       ? retryState.sessionId
       : targetSessionId ?? get().activeSessionId;
     const originNotebookId = retryState ? retryState.notebookId : get().doc.id;
+    const startedInStep = get().stepMode && get().activeSessionId === originSessionId;
+    const exitVersionAtStart = get().stepExitVersion;
     const requestedOriginSession =
       get().doc.id === originNotebookId
         ? (get().doc.sessions ?? []).find((session) => session.id === originSessionId)
         : undefined;
-    const automaticBranchBlock = automaticTurnBlockMessage({
-      session: requestedOriginSession,
-      isNextStep,
-      requireStepCommit: guardStepCommit,
-    });
+    const automaticBranchBlock = (isNextStep || guardStepCommit) &&
+      get().doc.id === originNotebookId && isMainlineWithBranches(get().doc, originSessionId)
+      ? MAINLINE_TEACHING_STAGE_LOCK_MESSAGE
+      : automaticTurnBlockMessage({
+          session: requestedOriginSession,
+          isNextStep,
+          requireStepCommit: guardStepCommit,
+        });
     if (automaticBranchBlock) {
       // Last frontend barrier before any message, upload or IPC mutation.
       // Free-form branch questions and production (`isNextStep=false`,
       // `requireStepCommit=false`) remain allowed.
       get().showToast(automaticBranchBlock);
-      if (retryState?.requireStepCommit) get().setAutoCompleteSteps(false, { silent: true });
+      if (retryState?.requireStepCommit || (get().autoCompleteSteps && get().activeSessionId === originSessionId)) {
+        get().setAutoCompleteSteps(false, { silent: true });
+      }
       return;
     }
     const originCardsOf = (state: AcademyStore): CanvasCard[] => {
@@ -384,6 +394,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
         // fields when the origin session is actually on screen (always true on first send).
         const viewing = isViewingOrigin(s);
         return {
+          ...(s.prefillChat?.job.turnKey === turnKey ? { prefillChat: null } : {}),
           runningTurns: { ...s.runningTurns, [turnKey]: true },
           thinkingTurns: { ...s.thinkingTurns, [turnKey]: true },
           streamingMsgByTurn: { ...s.streamingMsgByTurn, [turnKey]: assistantId },
@@ -411,7 +422,11 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
               }
             : {}),
           ...patchOriginMessages(s, (msgs) => {
-            if (!retryPlan) return [...clearRecovery(msgs), userItem, assistantPlaceholder];
+            if (!retryPlan) {
+              const history = viewing && isNextStep && !branchStep && !allImages.length
+                ? withoutMatchingPrefill(msgs, prefillPairPrefix(s), trimmed) : msgs;
+              return [...clearRecovery(history), userItem, assistantPlaceholder];
+            }
             const base = retryPlan.continuation ? msgs : resetAssistantForRetry(msgs, assistantId);
             const resumed = restoreAssistantForRetryContinuation(base, assistantId, retryPlan);
             return resumed.map(row => row.id === assistantId ? { ...row, turnRecovery: recovery } : row);
@@ -439,9 +454,9 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
       else if (/数学画板|mathboard|作图|几何画板/i.test(trimmed)) simStage = 'math';
       else if (/画布|推导|公式|一步步|canvas/i.test(trimmed)) simStage = 'canvas';
 
-      const stageBlocked = !!simStage && mainlineHasThreeTierBranches(get().doc, originSessionId);
+      const stageBlocked = isMainlineWithBranches(get().doc, originSessionId);
       if (stageBlocked) simStage = undefined;
-      const replyText = stageBlocked ? MAINLINE_THREE_TIER_LOCK_MESSAGE
+      const replyText = stageBlocked ? MAINLINE_TEACHING_STAGE_LOCK_MESSAGE
         : simStage === 'slide' ? '已打开幻灯片。请在桌面端或 Android 端连接模型，整套页面和 Step 讲稿生成完毕后将从第一页开讲。'
         : simStage
         ? `好的！针对你的问题，我按需为你拉起了**${
@@ -599,6 +614,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
       else reply.save(recovery, aborted);
     };
 
+    const labTests = new Map<string, AbortController>();
     try {
       const claim = nextLaunches.reserve(turnKey);
       let saved: boolean;
@@ -621,6 +637,10 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
         branchStep,
         (ev: RuntimeEvent) => {
           if (!ownsStream()) return;
+          if (ev.type === 'lab-test-closed') {
+            labTests.get(ev.requestId)?.abort();
+            return;
+          }
           if (turnFailed && ev.type !== 'turn-finished') return;
           if (ev.type === 'text-delta' || ev.type === 'reasoning-delta' || ev.type === 'retry-reminder' ||
               ev.type === 'tool-started' || ev.type === 'tool-finished') progress.schedule();
@@ -666,7 +686,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
             // artifact. Failed calls (for example mindmap_upsert_node while
             // still in CanvasStep) must not fabricate a file entry or switch
             // the active file. Failed writes are retried through open_teaching_stage.
-            if (!ev.outcome.isError) {
+            if (!ev.outcome.isError && get().doc.id === originNotebookId && !isMainlineWithBranches(get().doc, originSessionId)) {
               if (ev.outcome.toolName === 'slide_create_deck' || ev.outcome.toolName === 'slide_prepare_steps') {
                 publishedSlideFile = lastMutationSlideFile;
               }
@@ -719,6 +739,27 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
             break;
           case 'ui-effect': {
             const eff = ev.effect;
+            // Late events can arrive after the first delegation or a view switch.
+            // Keep notebook-wide updates (including exams) separate from stage data.
+            if (get().doc.id === originNotebookId && isMainlineWithBranches(get().doc, originSessionId)) {
+              if (eff.kind === 'canvas-mutated') {
+                const incoming = eff.document;
+                set(s => ({
+                  notebooks: s.notebooks.map(n => n.id === originNotebookId ? { ...n, title: incoming.title || n.title } : n),
+                  doc: {
+                    ...s.doc,
+                    title: incoming.title || s.doc.title,
+                    revision: Math.max(s.doc.revision, incoming.revision),
+                    topics: incoming.topics ?? s.doc.topics,
+                    focusLessons: incoming.focusLessons ?? s.doc.focusLessons,
+                    schedules: incoming.schedules ?? s.doc.schedules,
+                    examPapers: incoming.examPapers ?? s.doc.examPapers,
+                  },
+                }));
+                break;
+              }
+              if (eff.kind !== 'teaching-branch-created' && eff.kind !== 'open-lab' && eff.kind !== 'lab-updated') break;
+            }
             if (eff.kind === 'teaching-branch-created') {
               const payload: TeachingBranchCreatedPayload = eff;
               if (originSessionId) {
@@ -1049,6 +1090,11 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                 eff.snapshot.focus.bubble ?? null,
               );
               const preCommit = get();
+              // A Next requested before exit still owns its snapshot. Bookmark it
+              // without putting the classroom back into the follow-up picker.
+              const exited = startedInStep && exitVersionAtStart !== preCommit.stepExitVersion &&
+                !(isViewingOrigin(preCommit) ? preCommit.stepMode : session?.viewState?.stepMode);
+              const bookmark = { ...clearedStepView, activeStepIndex: eff.snapshot.stepIndex };
               // With auto-read on, a foreground final Step must not show "completed"
               // or toast until its TTS playback actually finishes. Auto-complete
               // (one-click full graph) is generation-only and never starts narration.
@@ -1125,7 +1171,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                     },
                     originSessionId,
                   );
-                  const viewPatch = {
+                  const viewPatch = exited ? bookmark : {
                     stepMode: true,
                     activeStepIndex: eff.snapshot.stepIndex,
                     focusTargetCardId:
@@ -1141,7 +1187,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                     ...patched,
                     ...clearUndoForOrigin(s),
                     focusBubbleByTurn: { ...s.focusBubbleByTurn, [turnKey]: stableBubble },
-                    focusBeats: committedBeats,
+                    focusBeats: exited ? [] : committedBeats,
                     isThinking: false,
                     lessonNarrationPending: isFinal ? willNarrateFinal : false,
                     ...viewPatch,
@@ -1170,14 +1216,16 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                         },
                         viewState: {
                           ...baseView,
-                          stepMode: true,
-                          activeStepIndex: eff.snapshot.stepIndex,
-                          focusTargetCardId:
-                            eff.snapshot.focus.targetCardId ?? baseView.focusTargetCardId,
-                          focusPose: isFinal ? 'celebrating' : eff.snapshot.focus.pose,
-                          focusBubble: stableBubble,
-                          lessonCompleted: isFinal,
-                          lessonNextSuggestions: nextSuggestions,
+                          ...(exited ? bookmark : {
+                            stepMode: true,
+                            activeStepIndex: eff.snapshot.stepIndex,
+                            focusTargetCardId:
+                              eff.snapshot.focus.targetCardId ?? baseView.focusTargetCardId,
+                            focusPose: isFinal ? 'celebrating' : eff.snapshot.focus.pose,
+                            focusBubble: stableBubble,
+                            lessonCompleted: isFinal,
+                            lessonNextSuggestions: nextSuggestions,
+                          }),
                         },
                       };
                     }),
@@ -1187,9 +1235,13 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
               if (isFinal && !willNarrateFinal) {
                 get().showToast('本节讲解已完成 ✓');
               }
+            } else if (eff.kind === 'open-lab') {
+              if (isViewingOrigin(get()) && get().viewMode === 'session') openLab(originNotebookId, eff.labId);
+            } else if (eff.kind === 'lab-updated') {
+              refreshLab(originNotebookId, eff.labId);
             } else if (eff.kind === 'open-stage') {
               const { doc } = get();
-              if (doc.id !== originNotebookId || mainlineHasThreeTierBranches(doc, originSessionId)) break;
+              if (doc.id !== originNotebookId) break;
               const isExamStage = eff.stage === 'exam';
               if (isViewingOrigin(get())) {
                 get().launchStageForSession(eff.stage, eff.reason);
@@ -1317,6 +1369,24 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
               };
             });
             break;
+          case 'lab-test-required': {
+            const {requestId, notebookId, lab} = ev.request;
+            if (notebookId !== originNotebookId) break;
+            const controller = new AbortController();
+            labTests.set(requestId, controller);
+            void import('@/utils/interactiveLab/bridge').then(async ({runLabTests, failedLabTest}) => {
+              const result = await runLabTests(lab, controller.signal).catch(e => failedLabTest(String(e)));
+              if (controller.signal.aborted || !ownsStream()) return;
+              const {selection} = useLabStore.getState();
+              if (selection?.notebookId === notebookId && selection.labId === lab.manifest.labId) {
+                useLabStore.setState({report:{labId:selection.labId, updatedAt:lab.manifest.updatedAt, result}});
+              }
+              await api.resolveLabTest(requestId, result);
+            }).catch(e => {
+              if (!controller.signal.aborted && ownsStream() && isViewingOrigin(get())) get().showToast(String(e));
+            }).finally(() => labTests.delete(requestId));
+            break;
+          }
           case 'visual-inspect-required': {
             void import('@/utils/visualRender')
               .then(({ fulfillVisualInspectRequest }) => fulfillVisualInspectRequest(ev.request))
@@ -1398,7 +1468,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                   : {}),
               };
             });
-            if (firstSlide && originSessionId && !mainlineHasThreeTierBranches(get().doc, originSessionId)) {
+            if (firstSlide && originSessionId && !isMainlineWithBranches(get().doc, originSessionId)) {
               if (wasViewing && get().viewMode === 'session') {
                 get().enterStepMode();
               } else {
@@ -1466,6 +1536,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
       if (ownsStream()) finishFailedTurn(String(err));
     } finally {
       progress.dispose();
+      for (const controller of labTests.values()) controller.abort();
       if (ownsStream()) streamOwners.delete(turnKey);
     }
   };

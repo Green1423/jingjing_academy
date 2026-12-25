@@ -2,11 +2,12 @@ import { useMemo } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { sessionTurnKey } from '@/store/documentHelpers';
+import { withoutMatchingPrefill } from '@/store/prefillChat';
 import { timelineToolRowIds } from '@/utils/messageTimeline';
 import { useFreshIds } from '@/utils/motion';
 import { isChatRetryLabel } from '@/utils/retry';
 import {
-  isStepBranchSession, sessionBranchParentId, stepFollowupSurfaceIsEmpty,
+  isStepBranchSession, sessionBranchParentId, stepChatIndex, stepFollowupSurfaceIsEmpty,
   withoutInheritedStepBranchMessages,
 } from '@/utils/sessionBranches';
 import type { ChatDrawerItem, ComposerAttachment } from '@/types/models';
@@ -16,6 +17,8 @@ const EMPTY: readonly ChatDrawerItem[] = [];
 
 /** The mainline hall always talks to the classroom, including when returning from a Step. */
 export function useSessionChat(input: string, setInput: (value: string) => void, hall = false) {
+  const activeStepIndex = useAcademyStore(s => stepChatIndex(s, hall));
+  const isStepFollowupMode = activeStepIndex > 0;
   const state = useAcademyStore(useShallow(s => {
     const activeSession = s.doc.sessions?.find(session => session.id === s.activeSessionId);
     const turnKey = sessionTurnKey(s.doc.id, s.activeSessionId);
@@ -23,40 +26,57 @@ export function useSessionChat(input: string, setInput: (value: string) => void,
     return {
       turnKey,
       activeSession,
-      activeStepIndex: s.activeStepIndex,
-      isStepFollowupMode: !hall && s.stepMode && s.activeStepIndex > 0,
       chatItems: s.chatItems,
+      prefill: !hall && !isStepFollowupMode && s.prefillChat?.job.turnKey === turnKey &&
+        s.prefillChat.job.baseCanvasRev === s.doc.revision && !isStepBranchSession(activeSession)
+        ? s.prefillChat : null,
       isRunning: s.isRunning,
       isThinking: s.isThinking,
       streamingAssistantId: s.streamingAssistantId,
-      sendPrompt: s.sendPrompt,
-      sendStepFollowup: s.sendStepFollowup,
       stopGeneration: s.stopGeneration,
       lessonNarrationPending: s.lessonNarrationPending,
       retryPrompt: prompt?.chat?.turnKey === turnKey && isChatRetryLabel(prompt.label) ? prompt : null,
     };
   }));
-  const { activeSession, chatItems, isStepFollowupMode, isThinking } = state;
-  const activeBranchParent = isStepBranchSession(activeSession) ? sessionBranchParentId(activeSession) : null;
+  const { activeSession, chatItems, isThinking, prefill } = state;
+  const activeBranchParent = isStepFollowupMode && isStepBranchSession(activeSession)
+    ? sessionBranchParentId(activeSession) : null;
   const branchPickerEmpty = stepFollowupSurfaceIsEmpty(activeSession, isStepFollowupMode);
-  const displayedItems = useMemo(() => branchPickerEmpty
-    ? EMPTY : withoutInheritedStepBranchMessages(activeSession, chatItems),
-    [branchPickerEmpty, activeSession, chatItems]);
+  const displayedItems = useMemo(() => {
+    if (branchPickerEmpty) return EMPTY;
+    if (!prefill) return withoutInheritedStepBranchMessages(activeSession, chatItems);
+    const history = withoutMatchingPrefill(chatItems, prefill.prefix, prefill.job.prompt);
+    return [...history, prefill.user, prefill.assistant];
+  }, [branchPickerEmpty, activeSession, chatItems, prefill]);
   const timelineRowIds = useMemo(() => timelineToolRowIds(displayedItems), [displayedItems]);
-  const ids = useMemo(() => displayedItems.map(item => item.id), [displayedItems]);
+  // Keep track of existing classroom messages even while the picker hides them.
+  const ids = useMemo(() => chatItems.map(item => item.id), [chatItems]);
   const freshMessageIds = useFreshIds(ids);
+  const thread = isStepFollowupMode ? `${state.turnKey}:step:${activeStepIndex}` : state.turnKey;
   const { scrollRef, resumeAutoFollow, handleScroll, showScrollDown } =
-    useChatScroll(state.turnKey, displayedItems, isThinking);
-  const handleSubmit = async (attachments: ComposerAttachment[] = []) => {
-    if ((!input.trim() && attachments.length === 0) || state.isRunning) return;
-    setInput('');
+    useChatScroll(thread, displayedItems, isThinking);
+  const sendMessage = async (suggestion?: string, attachments: ComposerAttachment[] = []) => {
+    const text = suggestion ?? input;
+    if (!text.trim() && attachments.length === 0) return;
+    const live = useAcademyStore.getState();
+    if (live.isRunning || state.turnKey !== sessionTurnKey(live.doc.id, live.activeSessionId) ||
+        activeStepIndex !== stepChatIndex(live, hall)) return;
+    if (suggestion === undefined) setInput('');
     resumeAutoFollow();
-    if (isStepFollowupMode) await state.sendStepFollowup(input, attachments);
-    else await state.sendPrompt(input, false, null, undefined, attachments);
+    if (isStepFollowupMode) await live.sendStepFollowup(text, attachments);
+    else await live.sendPrompt(text, false, null, undefined, attachments);
   };
+  const handleSubmit = (attachments?: ComposerAttachment[]) => sendMessage(undefined, attachments);
   const emptyMode: 'hall' | 'picker' | 'branch' | 'chat' = hall ? 'hall' : branchPickerEmpty ? 'picker' : activeBranchParent ? 'branch' : 'chat';
+  const placeholder = {
+    hall: '继续与主线讨论课程安排、教学任务或下一步…',
+    picker: `输入问题，创建 Step ${activeStepIndex} 追问分支...`,
+    branch: `继续追问 Step ${activeStepIndex}...`,
+    chat: '输入学习问题或指令，Enter 发送，用 + 添加附件或资料',
+  }[emptyMode];
   return {
-    ...state, activeBranchParent, emptyMode, displayedItems, timelineRowIds, freshMessageIds, handleSubmit,
+    ...state, activeStepIndex, isStepFollowupMode, activeBranchParent, thread, emptyMode, placeholder,
+    displayedItems, timelineRowIds, freshMessageIds, handleSubmit, sendMessage,
     scrollRef, resumeAutoFollow, handleScroll, showScrollDown,
   };
 }

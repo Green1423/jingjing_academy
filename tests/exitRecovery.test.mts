@@ -17,9 +17,11 @@ const { createSessionActions } = await import('../src/store/actions/sessionActio
 const { createSendPromptAction } = await import('../src/store/actions/sendPromptAction.ts');
 const { createConciergeActions } = await import('../src/store/actions/conciergeActions.ts');
 const { createStepActions } = await import('../src/store/actions/stepActions.ts');
+const { createBranchActions } = await import('../src/store/actions/branchActions.ts');
 const { createRetryActions } = await import('../src/store/actions/retryActions.ts');
 const { emptyNotebookDocument, createEmptySessionStageData } = await import('../src/store/documentHelpers.ts');
 const { flushDocumentSaves } = await import('../src/api/kernel.ts');
+const { watchPrefillChat } = await import('../src/store/prefillChat.ts');
 hooks.deregister();
 
 function fixture(doc = {
@@ -33,7 +35,8 @@ function fixture(doc = {
     config: {}, lessonNextSuggestions: [], handoverQuestions: [], focusBeats: [],
     ...createRetryActions({ set, get }), ...createSessionActions({ set, get }),
     ...createSendPromptAction({ set, get }), ...createConciergeActions({ set, get }),
-    ...createStepActions({ set, get }), stopSpeaking() {}, refreshSessionTelemetry() {},
+    ...createStepActions({ set, get }), ...createBranchActions({ set, get }),
+    stepExitVersion: 0, stopSpeaking() {}, refreshSessionTelemetry() {},
     async updateConfigPartial() {}, showToast() {},
   }));
 }
@@ -60,6 +63,268 @@ function host(context) {
   } } as any;
   context.after(async () => { await flushDocumentSaves(); delete globalThis.window; });
   return { calls, handlers, disk: () => structuredClone(disk) };
+}
+
+function stepLesson() {
+  const store = fixture();
+  const { doc } = store.getState();
+  const messages = [{ id: 'class', role: 'assistant', text: '原课堂记录' }];
+  const steps = [1, 2].map(stepIndex => ({
+    stepIndex, cards: [{id: 'card-' + stepIndex}], edges: [], canvasRev: 2, summary: '讲解',
+    focus: { pose: 'explaining', bubble: '第' + stepIndex + '步' },
+  }));
+  const session = { ...doc.sessions[0], activeStage: 'mindmap', teachingMode: 'mindmap-step', messages,
+    viewState: { branchKind: 'teaching-task', branchParentSessionId: 'main', branchParentStepIndex: 1 } };
+  store.setState({
+    doc: { ...doc, steps, cards: steps[1].cards, sessions: [session, doc.sessions[1], { id: 'main', messages: [] }] },
+    chatItems: messages, chatDrawerOpen: true, mobileSessionPane: 'chat', speechConfig: {},
+  });
+  store.getState().enterStepMode();
+  return store;
+}
+
+const prefill = { notebookId: 'book', sessionId: 'lesson', turnKey: 'session:book:lesson',
+  jobId: 17, baseCanvasRev: 2, nextStepNumber: 3, prompt: '继续下一步。', state: 'queued' };
+
+test('classroom prefill streams across Step exit, saves in place and Next consumes just once', async context => {
+  const { handlers, disk, calls } = host(context);
+  const store = stepLesson();
+  const release = Promise.withResolvers<any>();
+  const tool = { kind: 'tool', toolCallId: 'c', toolName: 'commit_step' };
+  handlers.set('read_prefetch_chat', args => args.cursor === 0
+    ? { cursor: 2, entries: [{ kind: 'reasoning', text: '思路' }, { ...tool, pending: true, text: '' }], ready: false }
+    : release.promise);
+  const watching = watchPrefillChat(store, prefill);
+  await store.getState().exitStepMode();
+  await watchPrefillChat(store, { ...prefill });
+  assert.equal(store.getState().prefillChat.user.text, prefill.prompt);
+  assert.ok(!store.getState().isRunning);
+  assert.equal(store.getState().doc.sessions[0].messages.length, 1);
+  release.resolve({ cursor: 5, ready: true, thinkingDurationSec: 2, entries: [
+    { ...tool, text: '预取成功', pending: false }, { kind: 'text', text: '第三步讲解' }] });
+  await watching;
+  await flushDocumentSaves();
+  const s = store.getState();
+  assert.equal(s.stepMode, false);
+  assert.equal(s.doc.revision, 2);
+  assert.equal(s.doc.steps.length, 2);
+  assert.equal(s.activeStepIndex, 2);
+  assert.equal(s.prefillChat, null);
+  assert.deepEqual(s.chatItems.map(m => m.text), ['原课堂记录', prefill.prompt, '第三步讲解']);
+  assert.deepEqual(s.chatItems[2].timeline.map(t => t.kind), ['reasoning', 'tool', 'text']);
+  assert.equal(s.chatItems[2].timeline[1].pending, false);
+  assert.equal(s.chatItems[2].thinkingDurationSec, 2);
+  assert.deepEqual(disk().sessions[0].messages, s.chatItems);
+  assert.deepEqual(disk().sessions[2].messages, []);
+  assert.deepEqual(calls.filter(c => c.cmd === 'read_prefetch_chat').map(c => c.args.cursor), [0, 2]);
+  s.enterStepMode();
+  handlers.set('run_agent_turn', args => {
+    const snapshot = { ...s.doc.steps[1], stepIndex: 3, canvasRev: 3,
+      focus: { pose: 'explaining', bubble: '第三步讲解，观察每一个排列中逆序数的奇偶性与符号之间的对应关系。' } };
+    args.onEvent.onmessage({ type: 'text-delta', delta: '第三步讲解' });
+    args.onEvent.onmessage({ type: 'ui-effect', effect: { kind: 'step-committed', snapshot } });
+    args.onEvent.onmessage({ type: 'turn-finished', stepCommitted: true, handover: false, lessonCompleted: false });
+    return 3;
+  });
+  await s.sendPrompt(prefill.prompt, true, null, undefined, undefined, true);
+  assert.equal(store.getState().doc.steps.length, 3);
+  assert.deepEqual(store.getState().chatItems.map(m => m.text), ['原课堂记录', prefill.prompt, '第三步讲解']);
+  assert.equal(calls.filter(c => c.cmd === 'run_agent_turn').length, 1);
+});
+
+test('late prefill cannot write to a different classroom, revision, Step fork or foreground turn', async context => {
+  const { handlers } = host(context);
+  for (const reason of ['session', 'revision', 'fork', 'turn', 'superseded', 'discarded']) {
+    const store = stepLesson();
+    const release = Promise.withResolvers<any>();
+    handlers.set('read_prefetch_chat', () => release.promise);
+    const watching = watchPrefillChat(store, prefill);
+    const { doc } = store.getState();
+    if (reason === 'session') store.setState({ activeSessionId: 'other', chatItems: [] });
+    if (reason === 'revision') store.setState({ doc: { ...doc, revision: 4 } });
+    if (reason === 'fork') doc.sessions[0].viewState.branchKind = 'step-followup';
+    if (reason === 'turn') store.setState({ runningTurns: { [prefill.turnKey]: true } });
+    if (reason === 'superseded') {
+      handlers.set('read_prefetch_chat', () => ({ entries: [{ kind: 'text', text: '新任务' }], cursor: 3, ready: true }));
+      await watchPrefillChat(store, { ...prefill, jobId: 18 });
+    }
+    release.resolve(reason === 'discarded' ? null : { entries: [{ kind: 'text', text: '旧任务' }], cursor: 3, ready: true });
+    await watching;
+    assert.ok(!store.getState().chatItems.some(m => m.text === '旧任务'), reason);
+    assert.equal(store.getState().doc.sessions[0].messages.length, reason === 'superseded' ? 3 : 1, reason);
+    assert.equal(store.getState().prefillChat, null);
+  }
+});
+
+test('reopening a lesson replaces the same prepared pair but preserves other files and intervening chat', async context => {
+  const { handlers } = host(context);
+  const store = stepLesson();
+  handlers.set('read_prefetch_chat', ({ jobId }) => ({
+    entries: [{ kind: 'text', text: '回复' + jobId }], ready: true, cursor: 4,
+  }));
+  const prepare = async (jobId, file) => {
+    const doc = { ...store.getState().doc, revision: jobId, stageFileActiveIds: { mindmap: file } };
+    store.setState({ doc });
+    await watchPrefillChat(store, { ...prefill, jobId, baseCanvasRev: jobId });
+  };
+  await prepare(17, '图一');
+  await prepare(18, '图一');
+  assert.deepEqual(store.getState().chatItems.map(row => row.text), ['原课堂记录', prefill.prompt, '回复18']);
+  await prepare(19, '图二');
+  assert.equal(store.getState().chatItems.length, 5);
+  const messages = [...store.getState().chatItems, { role: 'user', id: 'free', text: '问一下' }];
+  const doc = store.getState().doc;
+  store.setState({ chatItems: messages,
+    doc: { ...doc, sessions: [{ ...doc.sessions[0], messages }, ...doc.sessions.slice(1)] } });
+  await prepare(20, '图二');
+  const rows = store.getState().chatItems;
+  assert.equal(rows.length, 8);
+  assert.equal(new Set(rows.map(m => m.id)).size, rows.length);
+  assert.equal(rows[5].text, '问一下');
+});
+
+test('a teaching lesson owns its Step forks and exit immediately restores the full classroom', async context => {
+  const { calls } = host(context);
+  const store = stepLesson();
+  const sent = [];
+  store.setState({ sendPrompt: async (text, _next, step) => sent.push([store.getState().activeSessionId, step, text]) });
+  await store.getState().sendStepFollowup('追问');
+  const fork = store.getState().activeSessionId;
+  assert.notEqual(fork, 'lesson');
+  assert.deepEqual(sent, [[fork, 2, '追问']]);
+  assert.equal(calls.find(c => c.cmd === 'fork_session_state').args.parentSessionId, 'lesson');
+  assert.deepEqual(store.getState().chatItems, []);
+  assert.equal(store.getState().doc.sessions.at(-1).viewState.branchParentStepIndex, 2);
+  const release = Promise.withResolvers<void>();
+  store.setState({ updateConfigPartial: () => release.promise });
+  const exiting = store.getState().exitStepMode();
+  const current = store.getState();
+  assert.equal(current.activeSessionId, 'lesson');
+  assert.equal(current.stepMode, false);
+  assert.equal(current.activeStepIndex, 2);
+  assert.equal(current.doc.sessions[0].viewState.stepMode, false);
+  assert.equal(current.chatItems[0].id, 'class');
+  assert.equal(current.chatDrawerOpen, true);
+  assert.equal(current.mobileSessionPane, 'chat');
+  await current.switchStepBranch(fork);
+  assert.equal(store.getState().activeSessionId, 'lesson');
+  assert.equal(await current.createStepBranch(), null);
+  store.getState().enterStepMode();
+  release.resolve();
+  await exiting;
+  assert.equal(store.getState().stepMode, true, 'late exit must not close a new lesson');
+  await store.getState().switchStepBranch(fork);
+  assert.equal(store.getState().activeSessionId, fork);
+});
+
+test('exit while copying a private fork drops only that fork, even after re-entering the same Step', async context => {
+  const { handlers, calls } = host(context);
+  const store = stepLesson();
+  const copied = Promise.withResolvers<void>();
+  handlers.set('fork_session_state', () => copied.promise);
+  const pending = store.getState().sendStepFollowup('不能误发');
+  await store.getState().exitStepMode();
+  store.getState().enterStepMode();
+  copied.resolve();
+  await pending;
+  assert.equal(store.getState().activeSessionId, 'lesson');
+  assert.equal(store.getState().doc.sessions.length, 3);
+  assert.ok(!calls.some(c => c.cmd === 'run_agent_turn'));
+  const created = calls.find(c => c.cmd === 'fork_session_state').args;
+  assert.deepEqual(calls.filter(c => c.cmd === 'clear_session_state').map(c => c.args.sessionId), [created.childSessionId]);
+});
+
+test('leaving a fork opened on an earlier Step restores the latest classroom graph', async context => {
+  host(context);
+  const store = stepLesson();
+  store.getState().jumpToStep(1);
+  assert.equal(store.getState().doc.cards[0].id, 'card-1');
+  await store.getState().createStepBranch();
+  assert.equal(store.getState().doc.steps.length, 1);
+  await store.getState().exitStepMode();
+  assert.equal(store.getState().activeStepIndex, 2);
+  assert.equal(store.getState().doc.cards[0].id, 'card-2');
+  assert.equal(store.getState().doc.sessions[0].stageData.cards[0].id, 'card-2');
+});
+
+test('exit during fork activation cannot redirect the pending question to the classroom', async context => {
+  const { calls } = host(context);
+  const store = stepLesson();
+  const release = Promise.withResolvers<void>();
+  const opening = Promise.withResolvers<void>();
+  store.setState({ updateConfigPartial: () => { opening.resolve(); return release.promise; } });
+  const pending = store.getState().sendStepFollowup('不要发给课堂');
+  await opening.promise;
+  assert.notEqual(store.getState().activeSessionId, 'lesson');
+  const exiting = store.getState().exitStepMode();
+  release.resolve();
+  await Promise.all([pending, exiting]);
+  assert.equal(store.getState().activeSessionId, 'lesson');
+  assert.equal(store.getState().stepMode, false);
+  assert.deepEqual(store.getState().chatItems.map(m => m.id), ['class']);
+  assert.ok(!calls.some(c => c.cmd === 'run_agent_turn'));
+});
+
+test('a late Next saves its snapshot without reopening Step chat after exit', async context => {
+  const { handlers } = host(context);
+  const store = stepLesson();
+  const started = Promise.withResolvers<any>();
+  const release = Promise.withResolvers<number>();
+  handlers.set('run_agent_turn', args => { started.resolve(args); return release.promise; });
+  const sending = store.getState().sendPrompt('下一步', true, null, undefined, undefined, true);
+  const args = await started.promise;
+  await store.getState().exitStepMode();
+  const snapshot = { ...store.getState().doc.steps[1], stepIndex: 3, canvasRev: 3 };
+  args.onEvent.onmessage({ type: 'ui-effect', effect: { kind: 'step-committed', snapshot } });
+  args.onEvent.onmessage({ type: 'turn-finished', stepCommitted: true, handover: false, lessonCompleted: false });
+  release.resolve(2);
+  await sending;
+  const current = store.getState();
+  assert.equal(current.doc.steps.length, 3);
+  assert.equal(current.stepMode, false);
+  assert.equal(current.doc.sessions[0].viewState.stepMode, false);
+  assert.equal(current.activeStepIndex, 3);
+});
+
+for (const background of [false, true]) {
+  test(`late teaching effects cannot launch a stage on a ${background ? 'background' : 'visible'} mainline`, async context => {
+    const { handlers, disk } = host(context);
+    const store = fixture();
+    const { doc } = store.getState();
+    const branch = { id: 'child', title: '支线', messages: [], activeStage: 'canvas',
+      viewState: { branchParentSessionId: 'lesson', branchKind: 'teaching-task' } };
+    const updated = { ...doc, sessions: [...doc.sessions, branch] };
+    store.setState({ doc: updated, mainlineHallOpen: false, notebooks: [], mobileSessionPane: 'chat' });
+    store.getState().launchStageForSession('mindmap');
+    assert.equal(store.getState().doc, updated);
+    let sent = 0;
+    handlers.set('run_agent_turn', args => {
+      sent++;
+      if (background) store.setState({ activeSessionId: 'other', chatItems: [] });
+      const emit = args.onEvent.onmessage;
+      emit({ type: 'ui-effect', effect: { kind: 'open-stage', stage: 'mindmap' } });
+      emit({ type: 'tool-finished', outcome: { toolCallId: 'edit', toolName: 'mindmap_upsert_node', content: 'OK', isError: false } });
+      emit({ type: 'ui-effect', effect: { kind: 'canvas-mutated', document: {
+        ...updated, stageFiles: [{ id: 'forbidden' }], examPapers: [{ id: 'allowed' }],
+      } } });
+      emit({ type: 'ui-effect', effect: { kind: 'step-committed', snapshot: { stepIndex: 1, focus: {} } } });
+      emit({ type: 'turn-finished', stepCommitted: false, handover: false, lessonCompleted: false });
+      return 5;
+    });
+    await store.getState().sendPrompt('下一步', true, null, undefined, undefined, true);
+    assert.equal(sent, 0);
+    await store.getState().sendPrompt('做一张mindmap，梳理本章所有知识点。');
+    await flushDocumentSaves();
+    assert.equal(sent, 1);
+    const saved = disk();
+    assert.equal(store.getState().mobileSessionPane, 'chat');
+    assert.ok(!store.getState().stepMode && !store.getState().retryPrompt);
+    assert.equal(saved.sessions[0].activeStage, 'none');
+    assert.equal(saved.sessions[2].activeStage, 'canvas');
+    assert.ok(!saved.sessions[0].messages.some(m => m.launchedStage));
+    assert.ok(!saved.stageFiles?.length && !saved.steps.length);
+    assert.equal(saved.examPapers[0].id, 'allowed');
+  });
 }
 
 test('background checkpoint follows its notebook, a manual Stop settles tools and prevents recovery', async context => {

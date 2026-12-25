@@ -923,6 +923,8 @@ export type StudyUiEffect =
       title?: string | null;
       questions?: AskUserQuestionItem[];
     }
+  | { kind: 'open-lab'; labId: string; title: string; reason: string }
+  | { kind: 'lab-updated'; labId: string }
   | { kind: 'open-stage'; stage: StageKind; title: string; reason: string }
   | {
       kind: 'session-created';
@@ -990,6 +992,8 @@ export type RuntimeEvent =
   | { type: 'compacted'; report: CompactionReport }
   | { type: 'command-approval-required'; request: CommandApprovalRequest }
   | { type: 'ask-user-required'; request: AskUserRequest }
+  | { type: 'lab-test-required'; request: import('@/utils/interactiveLab/types').LabTestRequest }
+  | { type: 'lab-test-closed'; requestId: string }
   | { type: 'visual-inspect-required'; request: VisualInspectRequest }
   | { type: 'swarm-update'; update: SwarmUpdateEvent }
   | { type: 'turn-finished'; stepCommitted: boolean; handover: boolean; lessonCompleted?: boolean }

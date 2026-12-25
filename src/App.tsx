@@ -1,10 +1,9 @@
 import { selectedMathSource } from '@/utils/mathSelection';
-import { MathText } from '@/components/DeferredInlineMath';
 import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { AlarmClock, Play, X } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { DeferredDialog, LoadingStatus, NotebookTransferStatus } from '@/components/LoadingStatus';
+import { closeLab, useLabStore } from '@/store/interactiveLab';
 import { Sidebar } from '@/components/Sidebar';
 import { TopBar } from '@/components/TopBar';
 import { TelemetryBar } from '@/components/TelemetryBar';
@@ -14,6 +13,8 @@ import { ConfirmActionHost } from '@/components/ConfirmActionHost';
 import { isMainlineWithBranches } from '@/utils/mainlineHall';
 import { useGlobalShortcuts } from '@/hooks/useGlobalShortcuts';
 import { getViewportProfile, useNarrowViewport } from '@/hooks/useViewportProfile';
+
+const InteractiveLabView = lazy(() => import('@/components/InteractiveLabView'));
 
 const SessionView = lazy(() =>
   import('@/components/SessionView').then((m) => ({ default: m.SessionView })),
@@ -55,12 +56,21 @@ const KeyboardShortcutsModal = lazy(() =>
 function WorkspaceDialogs({ shortcutsOpen, onShortcutsChange }: {
   shortcutsOpen: boolean; onShortcutsChange: (open: boolean) => void;
 }) {
+  const lab = useLabStore(s => s.selection);
   const { card, create, socratic, material, settings, book } = useAcademyStore(useShallow(s => ({
     card: Boolean(s.editingCardId), create: s.createModalOpen, socratic: s.socraticModalOpen,
     material: Boolean(s.viewingMaterialId), settings: s.settingsOpen, book: s.doc.id,
   })));
+  useEffect(() => {
+    if (lab && lab.notebookId !== book) closeLab();
+  }, [book, lab]);
   return (
     <>
+      {lab && lab.notebookId === book && (
+        <DeferredDialog active label="正在加载实验室">
+          <InteractiveLabView key={book + '/' + (lab.labId ?? '')} {...lab} />
+        </DeferredDialog>
+      )}
       <DeferredDialog active={card} label="正在加载卡片编辑器"><NoteEditorModal /></DeferredDialog>
       <DeferredDialog key={book} active={create} retain label="正在加载新建窗口"><CreateResourceModal /></DeferredDialog>
       <DeferredDialog active={socratic} retain label="正在加载问题"><SocraticQuestionModal /></DeferredDialog>
@@ -78,10 +88,8 @@ export const App: React.FC = () => {
   const { bootstrap,
     viewMode,
     stageActive,
-    dueSchedule,
     checkDueSchedules,
-    triggerStudyScheduleNow,
-    dismissDueSchedule, } = useAcademyStore(
+  } = useAcademyStore(
     useShallow((s) => {
       // Keep the shell subscribed to derived booleans, not the whole document:
       // streaming deltas replace doc every frame even though this component
@@ -98,10 +106,7 @@ export const App: React.FC = () => {
         bootstrap: s.bootstrap,
         viewMode: s.viewMode,
         stageActive: Boolean(session && session.activeStage !== 'none') && !hallVisible,
-        dueSchedule: s.dueSchedule,
         checkDueSchedules: s.checkDueSchedules,
-        triggerStudyScheduleNow: s.triggerStudyScheduleNow,
-        dismissDueSchedule: s.dismissDueSchedule,
       };
     }),
   );
@@ -187,51 +192,6 @@ export const App: React.FC = () => {
       <WorkspaceDialogs shortcutsOpen={shortcutsOpen} onShortcutsChange={setShortcutsOpen} />
       <NotebookTransferStatus />
       <AppContextMenu />
-
-      {/* Due Study Schedule Reminder Toast Card */}
-      {dueSchedule && (
-        <div className="jj-reminder no-print fixed top-16 right-4 z-[68] w-[min(340px,92vw)] p-4 rounded-2xl bg-[var(--md-sys-color-surface-container-high)]/95 border border-[var(--md-sys-color-tertiary)]/55 shadow-2xl space-y-2.5 animate-fade-in-up">
-          <div className="flex items-start justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-2">
-              <span className="w-7 h-7 rounded-xl bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-tertiary)] flex items-center justify-center shrink-0">
-                <AlarmClock className="w-4 h-4" />
-              </span>
-              <div className="min-w-0">
-                <div className="text-xs font-semibold truncate">定时抽查到点啦！</div>
-                <div className="text-jj-11 text-[var(--md-sys-color-on-surface-variant)] truncate">
-                  <MathText text={dueSchedule.title} />
-                </div>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={dismissDueSchedule}
-              className="jj-btn-sm jj-btn-icon p-1 rounded-full hover:bg-[var(--md-sys-color-surface-container-highest)] transition-colors"
-              title="15 分钟后再提醒"
-              aria-label="15 分钟后再提醒"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-          <div className="flex items-center justify-end gap-2">
-            <button
-              type="button"
-              onClick={dismissDueSchedule}
-              className="jj-btn-sm px-3 rounded-full text-jj-11 bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-highest)]"
-            >
-              稍后提醒
-            </button>
-            <button
-              type="button"
-              onClick={() => void triggerStudyScheduleNow(dueSchedule.id)}
-              className="jj-btn-sm inline-flex items-center gap-1 px-3.5 rounded-full text-jj-11 font-semibold bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)]"
-            >
-              <Play className="w-3 h-3" />
-              <span>立即抽查</span>
-            </button>
-          </div>
-        </div>
-      )}
 
       <ConfirmActionHost />
     </div>

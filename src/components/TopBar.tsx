@@ -27,7 +27,7 @@ import { InlineMath } from '@/components/DeferredInlineMath';
 import type { ManualStage } from '@/utils/stageManual';
 import { supportsStepMode } from '@/utils/stepFlow';
 import type { StageKind } from '@/types/models';
-import { isBranchSession, sessionBranchParentId } from '@/utils/sessionBranches';
+import { isBranchSession, sessionBranchParentId, stepChatIndex } from '@/utils/sessionBranches';
 import { isMainlineWithBranches } from '@/utils/mainlineHall';
 import {
   cleanModelDisplayName,
@@ -180,7 +180,7 @@ export const TopBar: React.FC = () => {
   const [manual, setManual] = useState<ManualStage | null>(null);
   const moreButton = React.useRef<HTMLButtonElement>(null);
   const manualButton = React.useRef<HTMLButtonElement>(null);
-  const isStepFollowupMode = stepMode && activeStepIndex > 0;
+  const isStepFollowupMode = stepChatIndex({ stepMode, activeStepIndex }, hallVisible) > 0;
   const drawerToggleLabel = chatDrawerOpen
     ? isStepFollowupMode
       ? `收起 Step ${Math.max(1, activeStepIndex)} · 追问`
@@ -222,7 +222,7 @@ export const TopBar: React.FC = () => {
               title={branchParentId ? `返回上一级「${branchParentTitle}」` : '返回笔记本入口'}
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline max-w-[130px] truncate">
+              <span className="hidden sm:inline-flex items-center max-w-[160px] lg:max-w-[200px] overflow-hidden">
                 <InlineMath text={branchParentTitle ?? docTitle} />
               </span>
             </button>
@@ -334,7 +334,7 @@ export const TopBar: React.FC = () => {
                   title="返回笔记本入口"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline max-w-[130px] truncate">
+                  <span className="hidden sm:inline-flex items-center max-w-[160px] lg:max-w-[200px] overflow-hidden">
                     <InlineMath text={docTitle} />
                   </span>
                 </button>
@@ -517,6 +517,8 @@ export const TopBar: React.FC = () => {
             <button
               type="button"
               onClick={exitStepMode}
+              aria-label="退出讲解"
+              title="退出讲解"
               className="flex items-center gap-1 px-2.5 md:px-3 py-1.5 rounded-full text-xs font-medium bg-[var(--md-sys-color-surface-container-high)] hover:bg-[var(--md-sys-color-surface-container-highest)] whitespace-nowrap"
             >
               <X className="w-3.5 h-3.5" />

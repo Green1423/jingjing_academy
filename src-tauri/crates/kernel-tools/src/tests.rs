@@ -25,6 +25,11 @@
             approval_tx: None,
             ask_user_gate: Arc::new(AskUserGate::new()),
             ask_user_tx: None,
+            lab: Some(LabSession {
+                gate: Arc::new(LabTestGate::default()),
+                send: Box::new(|_| false),
+                close: Box::new(|_| {}),
+            }),
             llm: None,
             active_provider: "deepseek-official".into(),
             active_model: "deepseek-flash".into(),
@@ -239,6 +244,7 @@
             approval_tx: None,
             ask_user_gate: Arc::new(AskUserGate::new()),
             ask_user_tx: None,
+            lab: None,
             llm: None,
             active_provider: "deepseek-official".into(),
             active_model: "deepseek-flash".into(),
@@ -445,6 +451,7 @@
             approval_tx: None,
             ask_user_gate: Arc::new(AskUserGate::new()),
             ask_user_tx: None,
+            lab: None,
             llm: None,
             active_provider: "deepseek-official".into(),
             active_model: "deepseek-flash".into(),
@@ -511,6 +518,7 @@
             approval_tx: None,
             ask_user_gate: Arc::new(AskUserGate::new()),
             ask_user_tx: None,
+            lab: None,
             llm: None,
             active_provider: "deepseek-official".into(),
             active_model: "deepseek-flash".into(),
@@ -948,49 +956,78 @@
     }
 
     #[tokio::test]
-    async fn mainline_stage_requires_a_followup_under_a_teaching_branch_to_block() {
+    async fn mainline_stage_and_skill_are_blocked_once_a_direct_branch_exists() {
         let tmp = std::env::temp_dir().join(format!("jj_mainline_stage_{}", uuid::Uuid::new_v4()));
         let ctx = test_ctx(&tmp, false);
         let engine = ToolEngine::default();
-        let args = r#"{"stage":"math","reason":"讲解"}"#;
+        let skill_dir = tmp.join("skills/teach-mindmap-step");
+        std::fs::create_dir_all(&skill_dir).unwrap();
+        std::fs::write(skill_dir.join("SKILL.md"),
+            "---\nname: teach-mindmap-step\ndescription: test\n---\n# mindmap-body\n").unwrap();
+        *ctx.skills.write().await = SkillRegistry::new(None, vec![tmp.join("skills")], None);
+        let args = r#"{"stage":"mindmap","reason":"梳理本章所有知识点"}"#;
+        let skill = r#"{"name":"teach-mindmap-step"}"#;
         let open = || engine.execute_one_allowed(
             "open", "open_teaching_stage", args, &ctx, TeachingMode::GeneralChat,
         );
+        let main = lightweight_session("main");
         let mut lesson = lightweight_session("lesson");
         lesson.view_state = Some(serde_json::json!({
             "branchParentSessionId": "main", "branchKind": "teaching-task"
         }));
-        for kind in [Some("step-followup"), None] {
-            let mut question = lightweight_session("question");
+        {
+            let mut doc = ctx.document.write().await;
+            doc.active_session_id = Some("main".into());
+            doc.sessions = vec![main.clone()];
+        }
+        assert!(matches!(open().await.ui_effect, Some(StudyUiEffect::OpenStage { .. })));
+        assert!(engine.execute_one("skill", "skill", skill, &ctx).await.content.contains("mindmap-body"));
+        for kind in [Some("teaching-task"), Some("step-followup"), None] {
+            let mut child = lightweight_session("child");
             let mut view = serde_json::json!({"branchParentSessionId": "main"});
             if let Some(kind) = kind {
                 view["branchKind"] = kind.into();
             }
-            question.view_state = Some(view);
-            {
-                let mut doc = ctx.document.write().await;
-                doc.active_session_id = Some("main".into());
-                doc.sessions = vec![lightweight_session("main"), question];
-            }
-            assert!(matches!(open().await.ui_effect, Some(StudyUiEffect::OpenStage { .. })));
-            ctx.document.write().await.sessions.push(lesson.clone());
-            assert!(matches!(open().await.ui_effect, Some(StudyUiEffect::OpenStage { .. })));
-            let before = {
-                let mut doc = ctx.document.write().await;
-                doc.sessions[1].view_state.as_mut().unwrap()["branchParentSessionId"] = "lesson".into();
-                serde_json::to_value(&*doc).unwrap()
-            };
+            child.view_state = Some(view);
+            ctx.document.write().await.sessions = vec![main.clone(), child];
+            let before = serde_json::to_value(&*ctx.document.read().await).unwrap();
             for denied in [
                 open().await,
                 engine.execute_one("raw", "open_teaching_stage", args, &ctx).await,
+                engine.execute_one_allowed("skill", "skill", skill, &ctx, TeachingMode::GeneralChat).await,
+                engine.execute_one("write", "mindmap_upsert_node", "{}", &ctx).await,
+                engine.execute_one("create", "study_file_create", r#"{"title":"本章"}"#, &ctx).await,
             ] {
-                assert!(denied.is_error && denied.content.contains("MAINLINE_THREE_TIER_READ_ONLY"));
+                assert!(denied.is_error && denied.content.contains("MAINLINE_TEACHING_STAGE_READ_ONLY"));
                 assert!(denied.ui_effect.is_none() && !denied.concludes_turn);
             }
             assert_eq!(serde_json::to_value(&*ctx.document.read().await).unwrap(), before);
-            ctx.document.write().await.sessions.remove(1);
-            assert!(matches!(open().await.ui_effect, Some(StudyUiEffect::OpenStage { .. })));
+            assert!(!engine.execute_one_allowed_for_role(
+                "skill", "skill", skill, &ctx, TeachingMode::Concierge, ToolRole::ConciergeAcademic,
+            ).await.is_error);
         }
+        {
+            let mut doc = ctx.document.write().await;
+            doc.sessions[1].view_state.as_mut().unwrap()["branchParentSessionId"] = "lesson".into();
+            doc.sessions.push(lesson);
+        }
+        assert!(open().await.content.contains("MAINLINE_THREE_TIER_READ_ONLY"));
+        assert!(engine.execute_one("skill", "skill", skill, &ctx).await.is_error);
+        ctx.document.write().await.active_session_id = Some("lesson".into());
+        assert!(!engine.execute_one_allowed_for_role(
+            "skill", "skill", skill, &ctx, TeachingMode::MindmapStep, ToolRole::TeachingBranch,
+        ).await.is_error);
+        {
+            let mut doc = ctx.document.write().await;
+            doc.sessions = vec![main];
+            doc.active_session_id = Some("main".into());
+        }
+        assert!(matches!(open().await.ui_effect, Some(StudyUiEffect::OpenStage { .. })));
+        let delegated = engine.execute_one("delegate", "delegate_teaching_task",
+            r#"{"title":"本章导图","courseArrangement":"第一章","task":"总结要点","targetStage":"mindmap"}"#, &ctx).await;
+        assert!(matches!(delegated.ui_effect, Some(StudyUiEffect::TeachingBranchCreated { .. })));
+        assert!(open().await.is_error);
+        assert!(engine.execute_one("skill", "skill", skill, &ctx).await.is_error);
         let _ = std::fs::remove_dir_all(tmp);
     }
 

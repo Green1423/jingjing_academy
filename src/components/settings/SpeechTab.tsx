@@ -98,7 +98,7 @@ export const SpeechTab: FC<SpeechTabProps> = ({
         updateConfigPartial={updateConfigPartial}
       />
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 gap-3">
         <div className="p-3 rounded-xl bg-[var(--md-sys-color-surface-container)] space-y-2">
           <div className="flex items-center gap-1.5 text-xs font-medium">
             <Mic className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)]" />
@@ -132,7 +132,7 @@ export const SpeechTab: FC<SpeechTabProps> = ({
             <Volume2 className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)]" />
             <span>语音合成 (TTS) 通道</span>
           </div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 p-1 rounded-full bg-[var(--md-sys-color-surface-container-low)]">
+          <div className="jj-tts-channels grid grid-cols-2 gap-1 p-1 rounded-2xl whitespace-nowrap min-[900px]:grid-cols-4 min-[900px]:rounded-full bg-[var(--md-sys-color-surface-container-low)]">
             {(
               [
                 { id: 'edge-tts', label: 'Edge TTS' },

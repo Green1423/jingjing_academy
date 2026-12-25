@@ -1,3 +1,4 @@
+import { flowControlLabels } from '@/utils/flowLabels';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import '@xyflow/react/dist/style.css';
 import { useShallow } from 'zustand/react/shallow';
@@ -313,11 +314,12 @@ const MindmapInner: React.FC = () => {
           zoomOnScroll
           minZoom={0.35}
           maxZoom={2}
+          onMoveEnd={(_, vp) => useAcademyStore.getState().setZoomPct(Math.round(vp.zoom * 100))}
           fitView
           fitViewOptions={{ padding: 0.28 }}
-          proOptions={{ hideAttribution: true }}
+          ariaLabelConfig={flowControlLabels}
         >
-          <Controls
+          <Controls showFitView={false}
             position="bottom-left"
             className="no-print !bg-[var(--md-sys-color-surface-container-low)] !border-[var(--md-sys-color-outline-variant)] !rounded-2xl overflow-hidden"
           />

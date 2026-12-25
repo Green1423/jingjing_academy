@@ -16,7 +16,8 @@ use kernel_llm::types::*;
 use kernel_prompt::PromptAssembler;
 use kernel_skills::SkillRegistry;
 use kernel_tools::{
-    mainline_file_or_step_tool, mainline_three_tier_file_lock, AskUserRequest,
+    mainline_file_or_step_tool, mainline_has_branches, mainline_teaching_tool,
+    mainline_three_tier_file_lock, AskUserRequest,
     CommandApprovalRequest, StudyToolContext, StudyUiEffect, SwarmUpdateEvent, ToolOutcome,
     ToolRole,
 };
@@ -96,6 +97,28 @@ impl TelemetryStats {
         let window = crate::context_budget::effective_context_window(cfg) as f64;
         self.context_usage_pct = (self.total_tokens as f64 / window.max(1.0) * 100.0).min(100.0);
     }
+}
+
+/// A learner can ask about the visible prefill before entering that Step.
+/// Keep its prose in the classroom conversation without claiming a graph
+/// change, replaying speculative tools, or injecting it as instructions.
+fn prefill_context(rows: &[SessionMessage]) -> Option<Message> {
+    let [.., user, reply] = crate::sessions::prior_turns(rows) else { return None; };
+    let pair = user.id.strip_suffix("-user")?;
+    if !pair.starts_with("prefill-") || reply.id.strip_suffix("-assistant") != Some(pair)
+        || user.role != "user" || reply.role != "assistant" || reply.text.trim().is_empty()
+    {
+        return None;
+    }
+    Some(Message {
+        role: MessageRole::Assistant,
+        content: vec![ContentBlock::Text {
+            text: format!("（后台预填的下一步讲解，尚未应用到课堂文件）\n{}", reply.text),
+        }],
+        tool_call_id: None,
+        is_error: Some(false),
+        source_kind: Some("prefill-chat".into()),
+    })
 }
 
 pub(crate) fn append_turn_input(
@@ -309,7 +332,7 @@ impl AcademyRuntime {
         user_prompt: &str,
         branch_parent_step: Option<u32>,
         is_teaching_branch: bool,
-        mainline_locked: bool,
+        mainline_teaching_blocked: bool,
     ) -> (PromptAssembler, PathBuf, Vec<Message>) {
         let origin_session_id = &doc_snapshot.active_session_id;
         let active_teaching_mode = session_state.teaching_mode;
@@ -384,7 +407,7 @@ impl AcademyRuntime {
         {
             new_msgs.push(ctx_msg);
         }
-        {
+        if !mainline_teaching_blocked {
             let reg = self.skills.read().await;
             if let Some(cat) = reg.render_catalog_delta(&mut session_state.last_skill_hash) {
                 new_msgs.push(Message::user_reminder("skill-catalog", cat));
@@ -392,7 +415,7 @@ impl AcademyRuntime {
             // Proactive Mode-Aware Skill Injection: ONLY inject the active mode's single skill
             // (plus any explicitly requested selective_skills from Study Concierge — never dump all!)
             let mode_skill_name = active_teaching_mode.skill_name();
-            if !mainline_locked && session_state.last_injected_mode_skill.as_deref() != Some(mode_skill_name) {
+            if session_state.last_injected_mode_skill.as_deref() != Some(mode_skill_name) {
                 if let Ok(loaded) = reg.load(mode_skill_name, true) {
                     new_msgs.push(Message::user_reminder(
                         "teaching-mode-skill",
@@ -480,6 +503,16 @@ impl AcademyRuntime {
             .and_then(|view| view.get("branchKind"))
             .and_then(|value| value.as_str())
             == Some("teaching-task");
+        let mut mainline_teaching_blocked = mainline_has_branches(&doc_snapshot, origin_session_id.as_deref());
+        if mainline_teaching_blocked && (is_next_step || require_step_commit) {
+            let _ = tx.send(RuntimeEvent::Error {
+                message: "主线已有支线，请进入对应教学支线继续讲解。".into(),
+            }).await;
+            let _ = tx.send(RuntimeEvent::TurnFinished {
+                step_committed: false, handover: false, lesson_completed: false,
+            }).await;
+            return;
+        }
         if automatic_branch_turn_blocked(
             origin_is_branch,
             is_teaching_branch,
@@ -569,7 +602,7 @@ impl AcademyRuntime {
         // Three-tier mainlines coordinate read-only: never advertise tools that
         // the authoritative dispatcher will reject, and do not inject editing
         // skills that would keep tempting the model into a failure loop.
-        let mainline_locked = !origin_is_branch
+        let mut mainline_locked = !origin_is_branch
             && mainline_three_tier_file_lock(&doc_snapshot, origin_session_id.as_deref());
         let staged_next_step = require_step_commit && branch_parent_step.is_none();
         let mut staged_ui_effects: Vec<StudyUiEffect> = Vec::new();
@@ -606,7 +639,7 @@ impl AcademyRuntime {
         session_state.teaching_mode = active_teaching_mode;
         let (mut assembler, workspace_root, mut new_msgs) = self.prepare_teaching_context(
             &cfg, &doc_snapshot, &mut session_state, &user_prompt,
-            branch_parent_step, is_teaching_branch, mainline_locked,
+            branch_parent_step, is_teaching_branch, mainline_teaching_blocked,
         ).await;
 
         let retry_requested = retry.is_some();
@@ -615,6 +648,13 @@ impl AcademyRuntime {
             retry_requested && pending.prompt == user_prompt
                 && pending.assistant_msg_id == assistant_msg_id
         });
+        if !is_next_step && !require_step_commit && branch_parent_step.is_none()
+            && (!origin_is_branch || is_teaching_branch) && pending_retry.is_none()
+        {
+            if let Some(preview) = origin_session.and_then(|session| prefill_context(&session.messages)) {
+                new_msgs.push(preview);
+            }
+        }
         let user_turn_message = build_user_turn_message(&user_prompt, images);
         let retry_prefix = append_turn_input(
             &mut new_msgs, user_turn_message.clone(), pending_retry.as_ref(), retry.as_ref(),
@@ -680,6 +720,15 @@ impl AcademyRuntime {
             approval_tx: Some(approval_tx),
             ask_user_gate: Arc::clone(&self.ask_user_gate),
             ask_user_tx: Some(ask_tx),
+            lab: (!staged_next_step).then(|| {
+                let send = tx.clone();
+                let close = tx.clone();
+                kernel_tools::LabSession {
+                    gate: Arc::clone(&self.lab_test_gate),
+                    send: Box::new(move |request| send.try_send(RuntimeEvent::LabTestRequired { request }).is_ok()),
+                    close: Box::new(move |request_id| { let _ = close.try_send(RuntimeEvent::LabTestClosed { request_id }); }),
+                }
+            }),
             llm: Some(Arc::clone(&self.llm)),
             active_provider: cfg.provider.clone(),
             active_model: cfg.model.clone(),
@@ -699,9 +748,13 @@ impl AcademyRuntime {
 
         // Proactive Mode-Aware Tool Injection: pass curated tool subset for active TeachingMode
         let mut mode_tools = self.tools.schemas_for_role(active_teaching_mode, tool_role);
+        if staged_next_step {
+            mode_tools.retain(|schema| !schema.name.starts_with("lab_"));
+        }
         if mainline_locked {
             mode_tools.retain(|schema| !mainline_file_or_step_tool(&schema.name));
         }
+        let mut applied_mainline_policy = false;
 
         let mut step_committed = false;
         let mut handover = false;
@@ -734,6 +787,24 @@ impl AcademyRuntime {
             let mut substream_text = String::new();
             if cancel.is_cancelled() {
                 break;
+            }
+            // The first delegation can happen midway through a batch. Remove
+            // the old classroom's private skill reminders before the next request.
+            if mainline_teaching_blocked && !applied_mainline_policy {
+                mode_tools.retain(|schema| !mainline_teaching_tool(&schema.name));
+                // The coordinating mainline has no skill catalog. Advertise
+                // only the target stage, which selects the branch's mode skill.
+                if let Some(delegate) = mode_tools.iter_mut().find(|s| s.name == "delegate_teaching_task") {
+                    if let Some(fields) = delegate.parameters["properties"].as_object_mut() {
+                        fields.remove("skills");
+                    }
+                }
+                local_history.retain(|msg| !matches!(msg.source_kind.as_deref(),
+                    Some("skill-catalog" | "teaching-mode-skill" | "skill-invocation"
+                        | "concierge-selective-skill" | "selective-skill")));
+                session_state.last_injected_mode_skill = None;
+                session_state.last_skill_hash = None;
+                applied_mainline_policy = true;
             }
             // Automatic compaction is driven by the estimated prompt tokens against
             // THIS model's real window (minus output reserve), never by the global
@@ -1143,18 +1214,24 @@ impl AcademyRuntime {
                 let slide_batch = matches!(tc_name.as_str(), "slide_create_deck" | "slide_prepare_steps");
                 let branch_blocks_step = branch_parent_step.is_some()
                     && (slide_batch || matches!(tc_name.as_str(), "commit_step" | "handover_control"));
-                let stage_now_locked = if (tc_name == "open_teaching_stage" || slide_batch)
-                    && tool_role == ToolRole::Teacher && !mainline_locked
+                // A child may have been added while the model was streaming.
+                // A view switch never changes whose permissions this turn uses.
+                if tool_role == ToolRole::Teacher && !mainline_locked
+                    && (tc_name == "skill" || mainline_file_or_step_tool(&tc_name))
                 {
                     let live = self.document.read().await;
-                    live.id == origin_doc_id
-                        && mainline_three_tier_file_lock(&live, origin_session_id.as_deref())
-                } else {
-                    false
-                };
-                let outcome = if stage_now_locked {
-                    mode_tools.retain(|schema| !mainline_file_or_step_tool(&schema.name));
+                    if live.id == origin_doc_id {
+                        mainline_teaching_blocked |= mainline_has_branches(&live, origin_session_id.as_deref());
+                        if mainline_three_tier_file_lock(&live, origin_session_id.as_deref()) {
+                            mainline_locked = true;
+                            mode_tools.retain(|schema| !mainline_file_or_step_tool(&schema.name));
+                        }
+                    }
+                }
+                let outcome = if mainline_locked && mainline_file_or_step_tool(&tc_name) {
                     ToolOutcome::mainline_read_only(&tc_id, &tc_name)
+                } else if mainline_teaching_blocked && mainline_teaching_tool(&tc_name) {
+                    ToolOutcome::mainline_teaching_read_only(&tc_id, &tc_name)
                 } else if branch_blocks_step {
                     ToolOutcome {
                         tool_call_id: tc_id.clone(),
@@ -1206,6 +1283,9 @@ impl AcademyRuntime {
                     lesson_completed = true;
                 }
                 if let Some(effect) = &outcome.ui_effect {
+                    if matches!(effect, StudyUiEffect::TeachingBranchCreated { .. }) {
+                        mainline_teaching_blocked = true;
+                    }
                     // When AI invokes `open_teaching_stage`, dynamically switch TeachingMode,
                     // defer that stage's SKILL.md injection until AFTER all tool_results are pushed,
                     // and refresh the curated Tool subset mid-turn!
@@ -1294,6 +1374,9 @@ impl AcademyRuntime {
                             config_mode_changed_by_turn = true;
                         }
                         mode_tools = self.tools.schemas_for_role(new_mode, tool_role);
+                        if staged_next_step {
+                            mode_tools.retain(|schema| !schema.name.starts_with("lab_"));
+                        }
                         let reg = self.skills.read().await;
                         let skill_name = new_mode.skill_name();
                         if let Ok(loaded) = reg.load(skill_name, true) {
@@ -1412,7 +1495,7 @@ impl AcademyRuntime {
                 }
             }
 
-            if reset_context_after_stage_switch {
+            if reset_context_after_stage_switch && !mainline_teaching_blocked {
                 reset_context_after_stage_switch = false;
                 // The Chat Completions tool list is refreshed above, but the old
                 // mode's skill reminder + file context are still in this session's
@@ -1533,7 +1616,7 @@ impl AcademyRuntime {
             if conclude_now {
                 break;
             }
-            if staged_next_step && !step_committed {
+            if staged_next_step && !step_committed && !mainline_teaching_blocked {
                 let reminder = Message::user_reminder(
                     "step-commit-required",
                     if current_mode == TeachingMode::SlideStep {
@@ -1604,7 +1687,7 @@ impl AcademyRuntime {
             turn_doc.read().await.clone()
         };
 
-        let fallback_bubble = if rolled_back {
+        let fallback_bubble = if rolled_back || mainline_teaching_blocked {
             String::new()
         } else if step_committed && current_mode == TeachingMode::SlideStep {
             format!("已生成 {} 页幻灯片和对应的讲解步骤。", final_tdoc.steps.len())
@@ -1636,7 +1719,7 @@ impl AcademyRuntime {
                 branch_label: branch_parent_step.map(|s| format!("Step {s}.1")),
                 launched_stage,
                 is_lesson_completed: if lesson_completed { Some(true) } else { None },
-                next_suggestions: if rolled_back {
+                next_suggestions: if rolled_back || mainline_teaching_blocked {
                     None
                 } else {
                     final_tdoc

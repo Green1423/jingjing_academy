@@ -140,12 +140,12 @@ export function NewNotebookView() {
               <button type="button" className={modeButton} disabled={submitting}
                 aria-pressed={startMode === 'empty'} onClick={clearMaterials}>
                 {!materials ? <Check className="size-4 shrink-0" /> : <MessageSquarePlus className="size-4 shrink-0" />}
-                从空对话开始
+                <span>从空对话开始</span>
               </button>
               <button type="button" className={modeButton} disabled={submitting}
                 aria-pressed={startMode === 'materials'} onClick={() => setStartMode('materials')}>
                 {materials ? <Check className="size-4 shrink-0" /> : <FileUp className="size-4 shrink-0" />}
-                从已有资料开始
+                <span>从已有资料开始</span>
               </button>
             </div>
             {materials && (

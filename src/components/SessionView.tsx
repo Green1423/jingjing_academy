@@ -31,7 +31,7 @@ import { SwarmPanel } from '@/components/SwarmPanel';
 import { MessageAttachmentsRow } from '@/components/MessageAttachmentsRow';
 import { SessionArtifactsBar } from '@/components/SessionArtifactsBar';
 import { MainlineHall } from '@/components/MainlineHall';
-import { AssistantTimeline, ChatEmptyState, ChatToolRow, MessageRetryButton } from '@/components/ChatRecordParts';
+import { AssistantTimeline, ChatEmptyState, ChatToolRow, MessageRetryButton, PrefillLabel } from '@/components/ChatRecordParts';
 import { useSessionChat } from '@/hooks/useSessionChat';
 import type { StageKind } from '@/types/models';
 import { isStageFileKind } from '@/utils/stageFiles';
@@ -72,14 +72,14 @@ const STAGE_META: Record<Exclude<StageKind, 'none'>, { label: string; icon: Reac
  * Standard AI Conversation Panel used when AI hasn't launched a teaching stage yet,
  * OR on mobile when the user switches to the "对话" pane of an active session.
  */
-const InlineSessionChat: React.FC<{ activeStage: StageKind; hall?: boolean }> = ({ activeStage, hall = false }) => {
+const InlineSessionChat: React.FC<{ hall?: boolean }> = ({ hall = false }) => {
   const [input, setInput] = useState('');
   const {
-    activeSession, isRunning, isThinking, streamingAssistantId, retryPrompt,
-    lessonNarrationPending, isStepFollowupMode, activeStepIndex, activeBranchParent,
+    activeSession, isRunning, isThinking, streamingAssistantId, retryPrompt, prefill,
+    lessonNarrationPending, isStepFollowupMode, activeStepIndex, placeholder,
     emptyMode, handleSubmit, displayedItems, timelineRowIds, freshMessageIds,
     scrollRef, handleScroll, resumeAutoFollow, showScrollDown,
-    sendStepFollowup, sendPrompt, stopGeneration,
+    thread, sendMessage, stopGeneration,
     turnKey,
   } = useSessionChat(input, setInput, hall);
   const { focusPose, speakText, setMobileSessionPane } = useAcademyStore(useShallow(s => ({
@@ -103,6 +103,7 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind; hall?: boolean }> = 
       {/* Centered Gemini-style Conversation Stream */}
       <div className="relative flex-1 min-h-0">
         <div
+          key={thread}
           ref={scrollRef}
           onScroll={handleScroll}
           className="h-full overflow-y-auto scroll-pb-14 px-3.5 md:px-6 py-5"
@@ -123,6 +124,7 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind; hall?: boolean }> = 
                   data-ctx-msg-text={item.text}
                   className="flex flex-col items-end gap-1.5"
                 >
+                  <PrefillLabel id={item.id} />
                   <div className="wrap-anywhere max-w-[88%] md:max-w-[78%] px-4 py-3 rounded-3xl rounded-br-md bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)]/60 text-[var(--md-sys-color-on-surface)] text-jj-14 leading-relaxed whitespace-pre-wrap">
                     <MessageAttachmentsRow attachments={item.attachments} />
                     <InlineMath text={item.text} />
@@ -147,7 +149,7 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind; hall?: boolean }> = 
             }
 
             const stageMeta =
-              item.launchedStage && item.launchedStage !== 'none'
+              !hall && item.launchedStage && item.launchedStage !== 'none'
                 ? STAGE_META[item.launchedStage]
                 : null;
 
@@ -160,7 +162,7 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind; hall?: boolean }> = 
               >
                 <AssistantTimeline
                   message={item}
-                  activity={isRunning && item.id === streamingAssistantId
+                  activity={item === prefill?.assistant ? 'prefill' : isRunning && item.id === streamingAssistantId
                     ? isThinking ? 'thinking' : 'streaming'
                     : 'idle'}
                   className="text-jj-14 leading-relaxed text-[var(--md-sys-color-on-surface)]"
@@ -196,11 +198,7 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind; hall?: boolean }> = 
                             key={idx}
                             type="button"
                             disabled={isRunning}
-                            onClick={() =>
-                              void (isStepFollowupMode
-                                ? sendStepFollowup(sug)
-                                : sendPrompt(sug, false, null))
-                            }
+                            onClick={() => void sendMessage(sug)}
                             className="px-2.5 py-1 rounded-full text-jj-11 font-medium bg-[var(--md-sys-color-surface-container-low)] hover:bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)] border border-[var(--md-sys-color-outline-variant)] transition-colors disabled:opacity-50"
                           >
                             <InlineMath text={sug} />
@@ -278,9 +276,9 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind; hall?: boolean }> = 
 
       {/* Bottom composer is a real flex item, so the follow chip always sits
           right above the chat viewport even when the composer / file list grows. */}
-      <div className="shrink-0 px-3 md:px-6 pb-3.5 pt-1 z-20 bg-[var(--md-sys-color-surface)]">
+      <div className="jj-chat-footer shrink-0 px-3 md:px-6 pb-3.5 pt-1 z-20 bg-[var(--md-sys-color-surface)]">
         <div className="max-w-3xl mx-auto pointer-events-auto">
-          <div className="mb-2">
+          <div className="mb-2 empty:hidden">
             <AskUserCard variant="inline" />
           </div>
           <UnifiedComposer
@@ -289,17 +287,7 @@ const InlineSessionChat: React.FC<{ activeStage: StageKind; hall?: boolean }> = 
             onSubmit={handleSubmit}
             isRunning={isRunning}
             onStop={() => void stopGeneration()}
-            placeholder={
-              hall
-                ? '继续与主线讨论课程安排、教学任务或下一步…'
-                : isStepFollowupMode
-                ? activeBranchParent
-                  ? `继续追问 Step ${Math.max(1, activeStepIndex)}...`
-                  : `输入问题，创建 Step ${Math.max(1, activeStepIndex)} 追问分支...`
-                : activeStage === 'none'
-                ? '输入学习问题或指令，Enter 发送；用左侧 + 添加附件/资料'
-                : '针对当前讲解内容继续追问，Enter 发送；用左侧 + 添加附件/资料'
-            }
+            placeholder={placeholder}
           />
           {!hall && <SessionArtifactsBar />}
         </div>
@@ -366,7 +354,6 @@ export const SessionView: React.FC = () => {
         chatPane={
           <InlineSessionChat
             key={activeSessionId ?? 'none'}
-            activeStage="none"
             hall
           />
         }
@@ -376,7 +363,7 @@ export const SessionView: React.FC = () => {
 
   if (activeStage === 'none') {
     // Keyed by session: an unsent draft typed in session A must never be sent to B.
-    return <InlineSessionChat key={activeSessionId ?? 'none'} activeStage="none" />;
+    return <InlineSessionChat key={activeSessionId ?? 'none'} />;
   }
 
   return (
@@ -401,7 +388,7 @@ export const SessionView: React.FC = () => {
               closeChat();
             }}
           >
-            <InlineSessionChat key={activeSessionId ?? 'none'} activeStage={activeStage} />
+            <InlineSessionChat key={activeSessionId ?? 'none'} />
           </div>
         </>
       )}

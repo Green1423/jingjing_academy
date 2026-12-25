@@ -609,7 +609,7 @@ export const StepControlBar: React.FC<StepControlBarProps> = ({
                 <span>继续延伸</span>
               </button>
               )}
-              {!extensionOpen && (
+              {!embedded && !extensionOpen && (
                 <button
                   type="button"
                   onClick={exitStepMode}

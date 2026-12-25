@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { MathMarkdown, InlineMath } from '@/components/MathMarkdown';
-import { EXAM_KIND_LABELS, formatExamAnswer } from '@/utils/examCollection';
+import { EXAM_KIND_LABELS, formatExamAnswer, stripOptionPrefix } from '@/utils/examCollection';
 import type { ExamPaper, ExamQuestion } from '@/types/models';
 
 function optionKey(opt: string, idx: number): string {
@@ -265,9 +265,9 @@ export const ExamStageView: React.FC<{ paperId: string }> = ({ paperId }) => {
       : 0;
 
   return (
-    <div className="w-full h-full flex flex-col bg-[var(--md-sys-color-surface)] overflow-hidden">
+    <div className="jj-exam-stage w-full h-full flex flex-col bg-[var(--md-sys-color-surface)] overflow-hidden">
       {/* Top Exam Bar */}
-      <div className="px-4 py-2.5 border-b border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] flex items-center justify-between gap-3 flex-wrap shrink-0">
+      <div className="jj-exam-header px-4 py-2.5 border-b border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] flex items-center justify-between gap-3 flex-wrap shrink-0">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <FileCheck2 className="w-4 h-4 text-[var(--md-sys-color-primary)] shrink-0" />
@@ -340,11 +340,11 @@ export const ExamStageView: React.FC<{ paperId: string }> = ({ paperId }) => {
       </div>
 
       {/* Main Split: Left Answer Sheet + Right Question Body */}
-      <div className="flex-1 flex flex-col md:flex-row min-h-0 overflow-hidden">
+      <div className="jj-exam-layout flex-1 flex flex-col md:flex-row min-h-0 overflow-hidden">
         {/* Left Navigator Sidebar */}
         <aside className="w-full md:w-64 shrink-0 border-b md:border-b-0 md:border-r border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)]/50 p-3.5 space-y-4 overflow-y-auto">
           {paper.submitted && (
-            <div className="p-3.5 rounded-2xl bg-[var(--md-sys-color-primary-container)]/40 border border-[var(--md-sys-color-primary)]/40 space-y-1.5">
+            <div className="jj-exam-score p-3.5 rounded-2xl bg-[var(--md-sys-color-primary-container)]/40 border border-[var(--md-sys-color-primary)]/40 space-y-1.5">
               <div className="flex items-center justify-between">
                 <span className="text-jj-11 font-medium text-[var(--md-sys-color-on-surface-variant)]">
                   试卷得分
@@ -436,7 +436,13 @@ export const ExamStageView: React.FC<{ paperId: string }> = ({ paperId }) => {
         </aside>
 
         {/* Right Active Question Workspace */}
-        <div className="flex-1 overflow-y-auto p-5 md:p-8">
+        <div className="jj-exam-body flex-1 min-w-0 overflow-y-auto p-5 md:p-8">
+          {paper.submitted && (paper.overallFeedback || hasPendingSubjective) && (
+            <details className="jj-exam-feedback mb-2 text-xs">
+              <summary className="cursor-pointer">{hasPendingSubjective ? '含待批改主观题' : '试卷总评'}</summary>
+              {paper.overallFeedback && <InlineMath text={paper.overallFeedback} />}
+            </details>
+          )}
           {currentQuestion && (
             <div
               data-ctx-exam-question-id={currentQuestion.id}
@@ -464,7 +470,7 @@ export const ExamStageView: React.FC<{ paperId: string }> = ({ paperId }) => {
                 <button
                   type="button"
                   onClick={() => handleToggleFlag(currentQuestion.id)}
-                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs border transition-colors ${
+                  className={`inline-flex shrink-0 whitespace-nowrap items-center gap-1 px-2.5 py-1 rounded-full text-xs border transition-colors ${
                     currentQuestion.flagged
                       ? 'bg-[var(--md-sys-color-tertiary-container)] border-[var(--md-sys-color-tertiary)]/50 text-[var(--md-sys-color-tertiary)]'
                       : 'border-[var(--md-sys-color-outline-variant)] text-[var(--md-sys-color-on-surface-variant)] hover:text-[var(--md-sys-color-on-surface)]'
@@ -527,7 +533,7 @@ export const ExamStageView: React.FC<{ paperId: string }> = ({ paperId }) => {
                             : key}
                         </span>
                         <div className="flex-1 min-w-0 text-sm leading-relaxed">
-                          <InlineMath text={opt} />
+                          <InlineMath text={stripOptionPrefix(opt, key)} />
                         </div>
                       </button>
                     );
@@ -574,7 +580,7 @@ export const ExamStageView: React.FC<{ paperId: string }> = ({ paperId }) => {
                           {selected ? <Check className="w-3.5 h-3.5" /> : key}
                         </span>
                         <div className="flex-1 min-w-0 text-sm leading-relaxed">
-                          <InlineMath text={opt} />
+                          <InlineMath text={stripOptionPrefix(opt, key)} />
                         </div>
                       </button>
                     );

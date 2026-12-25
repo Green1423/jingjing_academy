@@ -1,5 +1,6 @@
 import { Check, MessageSquare, Pencil, Trash2, X } from 'lucide-react';
 import type { StudySession } from '@/types/models';
+import { sessionPreview } from '@/utils/sessionPreview';
 import { formatShortTime } from '@/utils/format';
 import { stageBadge } from './helpers';
 import { InlineMath } from '@/components/MathMarkdown';
@@ -56,7 +57,7 @@ export function SessionsCard({
         <div className="ui-stagger space-y-2 max-h-[420px] overflow-y-auto pr-0.5">
           {sessions.map((sess) => {
             const badge = stageBadge(sess.activeStage);
-            const lastMsg = sess.messages[sess.messages.length - 1]?.text ?? '';
+            const lastMsg = sessionPreview(sess.messages, badge?.label) || '暂无对话内容';
             const isBgRunning = Boolean(runningTurns[`session:${notebookId}:${sess.id}`]);
             return (
               <div
@@ -143,7 +144,7 @@ export function SessionsCard({
                 </div>
 
                 {lastMsg && (
-                  <p className="text-jj-11-5 text-[var(--md-sys-color-on-surface-variant)] line-clamp-2 leading-relaxed">
+                  <p className="text-jj-11-5 text-[var(--md-sys-color-on-surface-variant)] truncate leading-relaxed">
                     <InlineMath text={lastMsg} />
                   </p>
                 )}

@@ -91,7 +91,7 @@ export function parseNoteMathAt(source: string, start: number): NoteMathSpan | n
   if (opener === '$') {
     // A closed arithmetic expression can contain only digits, minus and
     // division, all of which the spoken-price heuristic treats cautiously.
-    if (!inlineDollarContentLooksLikeMath(content)) {
+    if (!/^[+\-−×÷±∓=<>≤≥≠≈∞]$/.test(content.trim()) && !inlineDollarContentLooksLikeMath(content)) {
       const value = content.trim();
       if (!/^[\d(+-][\dA-Za-z.()+\s/×÷−-]*[\d)]$/.test(value) || /[A-Za-z]{2}/.test(value)) return null;
     }

@@ -26,10 +26,13 @@ export const createNotebookTransferActions = ({ set, get }: StoreActionContext):
       const id = notebookId ?? get().doc.id;
       let doc = get().doc;
       if (id === doc.id) {
-        doc = syncWorkingStageIntoSession(doc, get().activeSessionId);
-        set({ doc });
         await api.flushDocumentSaves();
-        if (!(await api.saveDocument(doc))) {
+        if (get().doc.id !== id) return;
+        doc = syncWorkingStageIntoSession(get().doc, get().activeSessionId);
+        set({ doc });
+        const saving = api.saveDocument(doc);
+        await api.flushDocumentSaves();
+        if (!(await saving)) {
           throw new Error('当前笔记本保存失败，已取消导出；请检查存储空间后重试');
         }
       } else {
@@ -50,13 +53,15 @@ export const createNotebookTransferActions = ({ set, get }: StoreActionContext):
     try {
       flushNoteDraft();
       const book = get().doc.id;
-      await api.flushDocumentSaves();
+      await api.flushBeforeNotebookChange(get().doc);
       if (get().doc.id !== book) return;
       const prevSid = get().activeSessionId;
       if (prevSid) {
         const flushed = syncWorkingStageIntoSession(get().doc, prevSid);
         set({ doc: flushed });
-        if (!(await api.saveDocument(flushed))) {
+        const saving = api.saveDocument(flushed);
+        await api.flushDocumentSaves();
+        if (!(await saving)) {
           throw new Error('导入前保存当前笔记本失败，已取消导入；请检查存储空间后重试');
         }
       }

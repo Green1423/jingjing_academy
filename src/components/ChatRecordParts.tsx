@@ -6,6 +6,17 @@ import { InlineMath, MathMarkdown } from '@/components/MathMarkdown';
 import type { SessionMessage } from '@/types/models';
 import { assistantEntries, retryNoticePositions } from '@/utils/messageTimeline';
 
+/** Distinguish automatically prepared messages from a typed user request. */
+export function PrefillLabel({ id }: { id: string }) {
+  const match = /^prefill-(\d+)-/.exec(id);
+  if (!match) return null;
+  return (
+    <span className="px-2 text-jj-10 text-[var(--md-sys-color-on-surface-variant)]">
+      后台预填 · Step {match[1]}
+    </span>
+  );
+}
+
 export function ChatEmptyState({ mode, step }: {
   mode: 'hall' | 'picker' | 'branch' | 'chat';
   step: number;
@@ -18,7 +29,7 @@ export function ChatEmptyState({ mode, step }: {
     >
       {mode === 'chat' && '在下方输入学习问题，开始对话。'}
       {mode === 'hall' && <>这里是主线大厅。<br />在左侧继续与主线讨论课程安排，在右上打开学习文件，在右下进入各条支线。</>}
-      {mode === 'picker' && <>当前只看追问分支。<br />在下方输入问题会自动新建并进入一条 Step {n} 追问分支。退出 Step 后可看完整主线。</>}
+      {mode === 'picker' && <>当前只看追问分支。<br />输入问题会自动创建 Step {n} 的追问分支。退出讲解后可查看原课堂对话。</>}
       {mode === 'branch' && <>这是 Step {n} 的一条追问分支。<br />可在这里继续追问或改动画布，主线与其它分支不会被修改。</>}
     </div>
   );
@@ -88,7 +99,7 @@ export const ChatToolRow = memo(function ChatToolRow({ toolName, text, isError, 
   );
 });
 
-type Activity = 'idle' | 'streaming' | 'thinking' | 'planning';
+type Activity = 'idle' | 'streaming' | 'thinking' | 'planning' | 'prefill';
 
 /** Stable historical message references skip all entry and Markdown work during a stream. */
 export const AssistantTimeline = memo(function AssistantTimeline({ message, activity, className }: {
@@ -103,6 +114,9 @@ export const AssistantTimeline = memo(function AssistantTimeline({ message, acti
   if (!entries.length && activity === 'planning') {
     return <span className="text-xs text-[var(--md-sys-color-primary)] jj-live-pulse">学习管家正在规划与调度中...</span>;
   }
+  if (!entries.length && activity === 'prefill') {
+    return <span role="status" className="px-1 text-xs text-[var(--md-sys-color-primary)] jj-live-pulse">正在后台准备下一步…</span>;
+  }
   return entries.map((entry, index) => {
     const last = index === entries.length - 1;
     // Streams append in order. Finishing a tool updates its existing slot.
@@ -110,7 +124,7 @@ export const AssistantTimeline = memo(function AssistantTimeline({ message, acti
     if (entry.kind === 'reasoning') {
       return (
         <ChatReasoningBlock key={key} text={entry.text}
-          active={last && (activity === 'thinking' || activity === 'planning')}
+          active={last && (activity === 'thinking' || activity === 'planning' || activity === 'prefill')}
           interrupted={entries[index + 1]?.kind === 'failure' || entries[index + 1]?.kind === 'system'}
           durationSec={index === lastReasoning ? message.thinkingDurationSec : undefined} />
       );
@@ -141,7 +155,7 @@ export const AssistantTimeline = memo(function AssistantTimeline({ message, acti
     return (
       <div key={key} className={className}>
         <MathMarkdown content={entry.text} />
-        {last && activity === 'streaming' && <span className="jj-stream-cursor" aria-hidden="true">▍</span>}
+        {last && (activity === 'streaming' || activity === 'prefill') && <span className="jj-stream-cursor" aria-hidden="true">▍</span>}
       </div>
     );
   });

@@ -107,7 +107,10 @@ test('new notebook and effort selection use named pressed states and enabled-onl
   assert.match(wizard, /data-testid="new-notebook-create"[^]*?className="jj-state-layer /);
   const slider = read('src/components/ReasoningEffortSlider.tsx');
   assert.match(slider, /aria-pressed=\{active\}\s+aria-label=\{EFFORT_FULL_LABELS\[s\]\}/);
-  assert.match(slider, /jj-state-layer min-h-8 pointer-coarse:min-h-\[48px\]/);
+  assert.match(slider, /jj-touch-button jj-state-layer/);
+  assert.match(css, /\.jj-touch-button \{[^}]*height: 2rem/);
+  assert.match(css, /@media \(pointer: coarse\) \{\s*\.jj-touch-button::before \{[^}]*min-height: 48px/);
+  assert.doesNotMatch(slider, /pointer-coarse:min-h-\[48px\]/);
 });
 
 test('short landscape mode places the compact mode selector alongside the scrollable creation form', () => {

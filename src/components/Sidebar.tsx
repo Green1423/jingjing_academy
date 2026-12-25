@@ -5,6 +5,7 @@ import {
   BookOpen,
   Check,
   ClipboardList,
+  FlaskConical,
   Download,
   MessageSquare,
   PanelLeftClose,
@@ -15,9 +16,10 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { openLab } from '@/store/interactiveLab';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { countWrongQuestions } from '@/utils/examCollection';
-import { isBranchSession } from '@/utils/sessionBranches';
+import { createSidebarLibrarySelector } from '@/utils/sidebarLibrary';
 import { InlineMath } from '@/components/DeferredInlineMath';
 import { usePanelPresence } from '@/utils/motion';
 import { onStageMenuAction } from '@/components/contextmenu/stageMenuBus';
@@ -34,6 +36,7 @@ import { FileDropOverlay } from './FileDropOverlay';
  */
 export const Sidebar: React.FC = () => {
   const transfer = useAcademyStore(s => s.notebookTransfer);
+  const library = React.useMemo(createSidebarLibrarySelector, []);
   const { sidebarOpen,
     setSidebarOpen,
     viewMode,
@@ -46,7 +49,7 @@ export const Sidebar: React.FC = () => {
     openCreateModal,
     notebooks,
     docId,
-    allSessions,
+    sessions,
     examPapers,
     runningTurns,
     selectNotebook,
@@ -55,7 +58,7 @@ export const Sidebar: React.FC = () => {
     setSettingsOpen,
     auth,
     customProviders, } = useAcademyStore(
-    useShallow((s) => ({ sidebarOpen: s.sidebarOpen, setSidebarOpen: s.setSidebarOpen, viewMode: s.viewMode, activeSessionId: s.activeSessionId, openNewNotebookWizard: s.openNewNotebookWizard, openSession: s.openSession, openExamBank: s.openExamBank, openWrongBook: s.openWrongBook, renameSession: s.renameSession, openCreateModal: s.openCreateModal, notebooks: s.notebooks, docId: s.doc.id, allSessions: s.doc.sessions, examPapers: s.doc.examPapers, runningTurns: s.runningTurns, selectNotebook: s.selectNotebook, deleteNotebook: s.deleteNotebook, importNotebookFromFile: s.importNotebookFromFile, setSettingsOpen: s.setSettingsOpen, auth: s.auth, customProviders: s.customProviders })),
+    useShallow((s) => ({ sidebarOpen: s.sidebarOpen, setSidebarOpen: s.setSidebarOpen, viewMode: s.viewMode, activeSessionId: s.activeSessionId, openNewNotebookWizard: s.openNewNotebookWizard, openSession: s.openSession, openExamBank: s.openExamBank, openWrongBook: s.openWrongBook, renameSession: s.renameSession, openCreateModal: s.openCreateModal, notebooks: s.notebooks, ...library({ docId: s.doc.id, allSessions: s.doc.sessions, examPapers: s.doc.examPapers }), runningTurns: s.runningTurns, selectNotebook: s.selectNotebook, deleteNotebook: s.deleteNotebook, importNotebookFromFile: s.importNotebookFromFile, setSettingsOpen: s.setSettingsOpen, auth: s.auth, customProviders: s.customProviders })),
   );
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -63,6 +66,10 @@ export const Sidebar: React.FC = () => {
   const [confirmDeleteNbId, setConfirmDeleteNbId] = useState<string | null>(null);
   const [renamingSessId, setRenamingSessId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
+  React.useLayoutEffect(() => {
+    setRenamingSessId(null);
+    setRenameDraft('');
+  }, [docId]);
   const sidebarPresence = usePanelPresence(sidebarOpen);
   const search = usePanelPresence(searchOpen);
   const panelRef = React.useRef<HTMLElement>(null);
@@ -116,7 +123,6 @@ export const Sidebar: React.FC = () => {
       auth?.opencodeGoConfigured ||
       customProviders.some((cp) => cp.models.length > 0),
   );
-  const sessions = (allSessions ?? []).filter((session) => !isBranchSession(session));
   const examCount = (examPapers ?? []).length;
   const wrongCount = countWrongQuestions(examPapers);
 
@@ -229,10 +235,7 @@ export const Sidebar: React.FC = () => {
             const confirmingDel = confirmDeleteNbId === nb.id;
             const nbHasBgRunning = Object.keys(runningTurns).some(
               (k) => runningTurns[k] && (k.startsWith(`session:${nb.id}:`) || k.startsWith(`concierge:${nb.id}:`)),
-            ) || (nb.id === docId && (allSessions ?? []).some(
-              (session) =>
-                Boolean(runningTurns[`session:${nb.id}:${session.id}`]),
-            ));
+            );
             return (
               <div key={nb.id} className="space-y-0.5">
                 <div
@@ -326,6 +329,14 @@ export const Sidebar: React.FC = () => {
                       <Plus className="w-3.5 h-3.5 shrink-0" />
                       <span className="truncate">新建画布 / 导图 / 资料</span>
                     </button>
+                    <button
+                      type="button" data-testid="open-lab-library"
+                      onClick={() => { closeIfMobile(); openLab(docId); }}
+                      className="flex w-full min-h-10 items-center gap-2 rounded-full px-3 text-jj-11-5 text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]"
+                    >
+                      <FlaskConical aria-hidden className="size-4 shrink-0" />
+                      <span className="truncate">交互实验室</span>
+                    </button>
                     {examCount > 0 && (
                       <button
                         type="button"
@@ -368,7 +379,7 @@ export const Sidebar: React.FC = () => {
                         </span>
                       </button>
                     )}
-                    {sessions.slice(0, 8).map((sess) => {
+                    {sessions.map((sess) => {
                       const sessActive = viewMode === 'session' && activeSessionId === sess.id;
                       const sessBgRunning = Boolean(runningTurns[`session:${docId}:${sess.id}`]);
                       const isRenaming = renamingSessId === sess.id;

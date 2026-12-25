@@ -54,10 +54,16 @@ import {
 import { createEmptyMathBoard, normalizeMathBoard } from '@/utils/mathboard/spec';
 import { narrationBeatsFromFocus } from '@/utils/narration';
 import { ensureMarkdownExtension, sanitizeFileBaseName } from '@/utils/fileName';
-import { MAINLINE_THREE_TIER_LOCK_MESSAGE, mainlineHasThreeTierBranches } from '@/utils/mainlineBranchPolicy';
+import { isMainlineWithBranches } from '@/utils/mainlineHall';
+import {
+  MAINLINE_TEACHING_STAGE_LOCK_MESSAGE,
+  MAINLINE_THREE_TIER_LOCK_MESSAGE,
+  mainlineHasThreeTierBranches,
+} from '@/utils/mainlineBranchPolicy';
 import type { AcademyStore } from '../types';
 import type { StoreActionContext } from '../actionContext';
 import { resetTransientSessionState } from './notebookActions';
+import { stepExitPatch } from '../stepExit';
 
 // Returning to A via B must not let the first A release the second A's hold.
 const openingSession = new WeakMap<StoreActionContext['get'], symbol>();
@@ -142,11 +148,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
     // Entering a mainline that has delegated branches always lands in its hall,
     // including when returning from a branch. The hall itself is derived from
     // live branches, so a stale flag can never hide a branchless session.
-    const targetHasHall =
-      !isBranchSession(sess) &&
-      (flushed.sessions ?? []).some((candidate) =>
-        sessionBranchParentId(candidate) === sess.id,
-      );
+    const targetHasHall = isMainlineWithBranches(flushed, sess.id);
     const isRunningTarget = Boolean(get().runningTurns[targetTurnKey]);
     const isThinkingTarget = Boolean(get().thinkingTurns[targetTurnKey]);
     const targetStreamMsgId = get().streamingMsgByTurn[targetTurnKey] ?? null;
@@ -265,6 +267,15 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
             autoAdvanceNarrationPage: null,
           }
         : {}),
+      // Publish the classroom transcript and the end of Step mode together.
+      // Configuration and persistence may finish after the next navigation.
+      ...(options?.exitStepMode ? stepExitPatch({
+        doc: finalDoc, activeSessionId: sess.id,
+        // resolveSessionViewState may advance the index while the persisted graph
+        // still shows the older snapshot from which the learner opened the fork.
+        activeStepIndex: sess.viewState?.activeStepIndex ?? restoredStepIndex,
+        stepExitVersion: before.stepExitVersion,
+      }) : {}),
     });
     if (recovery?.turn) offerTurnRetry(get, recovery.turn);
     void get().refreshSessionTelemetry(sess.id, get().doc.id);
@@ -769,17 +780,19 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
     const workingDoc = syncWorkingStageIntoSession(state.doc, sid);
     const stageFiles = workingDoc.stageFiles ?? [];
     const activeIds = workingDoc.stageFileActiveIds ?? session.stageData?.stageFileActiveIds ?? {};
-    const isActive = file.fileId
-      ? activeIds[stageKind] === file.fileId
-      : session.activeStage === stageKind;
+    const visible = session.activeStage === stageKind;
+    const isActive = file.fileId != null ? activeIds[stageKind] === file.fileId : visible;
     const archivedTarget = file.fileId
-      ? stageFiles.find((item) => item.id === file.fileId)
+      ? stageFiles.find((item) => item.id === file.fileId && item.kind === stageKind)
       : undefined;
+    if (file.fileId != null && (!file.fileId.trim() || (!isActive && !archivedTarget))) {
+      state.showToast('文件已变更，请重新选择');
+      return false;
+    }
     if (archivedTarget && !isActive) {
-      get().stopSpeaking();
       get().mutateDocument((doc) => ({
         ...doc,
-        stageFiles: (doc.stageFiles ?? []).filter((item) => item.id !== archivedTarget.id),
+        stageFiles: (doc.stageFiles ?? []).filter((item) => item !== archivedTarget),
         stepHistories: bindStepHistory(doc.stepHistories, archivedTarget.id, []),
       }));
       set({ docUndoStack: [], docRedoStack: [] });
@@ -789,6 +802,31 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
     const sameKindSibling = isActive
       ? stageFiles.find((item) => item.kind === stageKind)
       : undefined;
+    if (sameKindSibling && !visible) {
+      const sibling = sameKindSibling;
+      get().mutateDocument((doc) => {
+        const histories = withoutStageSteps(doc.stepHistories, stageKind);
+        const oldId = activeIds[stageKind];
+        if (oldId) delete histories[oldId];
+        // The working stage uses one pin list across kinds. Preserve live
+        // answers and restore only previously unseen pins from the archive.
+        const pins = doc.pinTags ?? [];
+        const pinIds = new Set(pins.map(pin => pin.id));
+        const restoredPins = sibling.pinTags?.filter(pin => !pinIds.has(pin.id));
+        return {
+          ...loadStageFileIntoDoc(doc, sibling),
+          steps: doc.steps,
+          pinTags: restoredPins?.length ? [...pins, ...restoredPins] : pins,
+          stageFiles: stageFiles.filter((item) => item !== sibling),
+          stageFileActiveIds: { ...activeIds, [stageKind]: sibling.id },
+          stageFileActiveNames: { ...doc.stageFileActiveNames, [stageKind]: sibling.fileName },
+          stepHistories: bindStepHistory(histories, sibling.id, sibling.steps ?? []),
+        };
+      }, { backgroundFileChange: true });
+      set({ docUndoStack: [], docRedoStack: [] });
+      get().showToast(`已删除文件「${file.fileName ?? stageKind}」`);
+      return true;
+    }
     if (sameKindSibling) {
       const oldActiveId = activeIds[stageKind];
       get().switchSessionFile(sameKindSibling.id);
@@ -806,7 +844,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
     const nextFile = collectSessionArtifacts(session, state.doc.examPapers).find(
       (item) => item.kind !== stageKind && item.kind !== 'exam' && item.stage,
     );
-    get().stopSpeaking();
+    if (visible) get().stopSpeaking();
     const fresh = createEmptySessionStageData(sid, session.title);
     const now = new Date().toISOString();
     get().mutateDocument((doc) => {
@@ -819,7 +857,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       delete nextActiveNames[stageKind];
       const cleared =
         stageKind === 'canvas'
-          ? { cards: [] as CanvasDocument['cards'], edges: [] as CanvasDocument['edges'], pinTags: [], inkStrokes: [] }
+          ? { cards: [] as CanvasDocument['cards'], edges: [] as CanvasDocument['edges'], pinTags: visible ? [] : doc.pinTags, inkStrokes: [] }
           : stageKind === 'mindmap'
             ? { mindmap: fresh.mindmap }
             : stageKind === 'slide'
@@ -830,7 +868,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       return {
         ...doc,
         ...cleared,
-        steps: isActive ? [] : doc.steps,
+        steps: visible ? [] : doc.steps,
         stepHistories,
         stageFileActiveIds: nextActiveIds,
         stageFileActiveNames: nextActiveNames,
@@ -839,7 +877,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
             ? {
                 ...item,
                 updatedAt: now,
-                ...(isActive
+                ...(visible
                   ? { activeStage: 'none' as StageKind, teachingMode: 'general-chat' as TeachingMode }
                   : {}),
                 messages: (item.messages ?? []).map((message) =>
@@ -851,9 +889,9 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
             : item,
         ),
       };
-    });
+    }, { backgroundFileChange: !visible });
     set({ docUndoStack: [], docRedoStack: [] });
-    if (isActive) {
+    if (visible) {
       set({
         stepMode: false,
         activeStepIndex: 0,
@@ -863,8 +901,8 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
         focusBeats: [],
         lessonCompleted: false,
         lessonNextSuggestions: [],
-      stepCandidate: null,
-      pendingStepPrefetch: null,
+        stepCandidate: null,
+        pendingStepPrefetch: null,
         lessonNarrationPending: false,
         autoCompleteSteps: false,
         autoAdvanceCountdownSec: null,
@@ -1086,6 +1124,10 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
 
   launchStageForSession: (stage, reason) => {
     const sid = get().activeSessionId;
+    if (isMainlineWithBranches(get().doc, sid)) {
+      get().showToast(MAINLINE_TEACHING_STAGE_LOCK_MESSAGE);
+      return;
+    }
     if (stage === 'exam') {
       // Papers live in the notebook's 试题集; refreshing the exam tool mode
       // must not replace the current teaching stage or create a session.

@@ -175,7 +175,7 @@ pub(crate) fn derive_core_direction(
     let stored_user = session.and_then(|s| {
         s.messages
             .iter()
-            .find(|m| m.role == "user" && !m.text.trim().is_empty())
+            .find(|m| !m.id.starts_with("prefill-") && m.role == "user" && !m.text.trim().is_empty())
             .map(|m| m.text.as_str())
     });
     let intent = compact_prompt_text(stored_user.unwrap_or(fallback_prompt), 320);
@@ -254,9 +254,12 @@ pub(crate) fn hydrated_conversation_state(
     {
         st.teaching_mode = sess.teaching_mode;
         // Hydrate prior turns from persisted session messages on cold reopen (strictly isolated to this session)
-        let history = prior_turns(&sess.messages);
-        let recent_start = history.len().saturating_sub(16);
-        for m in &history[recent_start..] {
+        // The drawer persists prepared replies before Next commits the graph.
+        // Next replaces that pair with normal message IDs. Never hydrate the
+        // pending version as an extra completed teaching turn on cold reopen.
+        let recent: Vec<_> = prior_turns(&sess.messages).iter().rev()
+            .filter(|m| !m.id.starts_with("prefill-")).take(16).collect();
+        for m in recent.into_iter().rev() {
             if m.role == "user" && !m.text.trim().is_empty() {
                 st.history.push(Message::user(&m.text));
             } else if m.role == "assistant" && !m.text.trim().is_empty() {
@@ -1049,6 +1052,27 @@ impl AcademyRuntime {
                 }
             }
             if let Some(sid) = origin_session_id {
+                // A child may have appeared since the request was built. Keep
+                // live files and mode intact, even for an inactive notebook.
+                if kernel_tools::mainline_has_branches(doc, Some(sid))
+                    || base_doc.is_some_and(|base| kernel_tools::mainline_has_branches(base, Some(sid)))
+                {
+                    if !persisted_msgs.is_empty() {
+                        if let Some(sess) = doc.sessions.iter_mut().find(|s| s.id == sid) {
+                            if persisted_msgs.iter().any(|msg| msg.launched_stage.is_some()) {
+                                let mut messages = persisted_msgs.to_vec();
+                                for message in &mut messages {
+                                    message.launched_stage = None;
+                                }
+                                merge_session_messages(&mut sess.messages, &messages);
+                            } else {
+                                merge_session_messages(&mut sess.messages, persisted_msgs);
+                            }
+                            sess.updated_at = Utc::now();
+                        }
+                    }
+                    return;
+                }
                 if let Some(sess) = doc.sessions.iter_mut().find(|s| s.id == sid) {
                     sess.stage_data = Some(stage_with_live_cards.clone());
                     if let Some(st) = launched_stage {

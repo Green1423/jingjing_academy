@@ -1,10 +1,8 @@
 export type PrefetchRecordState = 'queued' | 'ready' | 'discarded' | 'consumed' | 'failed';
 
 /**
- * Minimal lifecycle signal for a completed speculative next Step. Findings,
- * reasoning, tool transcripts and half-generated prose never cross this boundary:
- * the frontend only learns which Step is ready (and, after Next, that it was
- * consumed). The full turn is replayed only when the user chooses to enter it.
+ * Metadata for the Step bar. The classroom reads its own chat separately.
+ * Stage events are replayed only when Next consumes the prepared step.
  */
 export interface PrefetchUpdate {
   jobId: number;
@@ -29,4 +27,11 @@ export type PrefetchRecord = Omit<PrefetchUpdate, 'prompt'>;
 export interface PrefetchRegistration {
   status: 'started' | 'reused' | `skipped:${string}`;
   record: PrefetchRecord | null;
+}
+
+export interface PrefetchChatProjection {
+  entries: import('@/types/models').MessageTimelineEntry[];
+  cursor: number;
+  ready: boolean;
+  thinkingDurationSec?: number;
 }

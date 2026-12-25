@@ -1,12 +1,14 @@
 /** Step-mode follow-up forks: hidden sibling sessions with isolated history and editable document snapshots. */
 import * as api from '@/api/kernel';
-import type { CanvasDocument, SessionStageData, StudySession } from '@/types/models';
+import type { SessionStageData, StudySession } from '@/types/models';
 import {
   createEmptySessionStageData,
   sessionTurnKey,
   syncWorkingStageIntoSession,
 } from '../documentHelpers';
-import { captureSessionViewState, withSessionViewState } from '../sessionViewState';
+import { captureSessionViewState } from '../sessionViewState';
+import { isMainlineWithBranches } from '@/utils/mainlineHall';
+import { isStageFileKind } from '@/utils/stageFiles';
 import {
   buildResetStepBranch,
   buildResetTeachingBranch,
@@ -19,11 +21,17 @@ import {
   isTeachingBranchSession,
   classroomSessionIdOf,
   sessionBranchKind,
-  sessionBranchParentId,
+  stepChatIndex,
   stepBranchesFor,
 } from '@/utils/sessionBranches';
 import type { AcademyStore } from '../types';
 import type { StoreActionContext } from '../actionContext';
+
+function canUseStepChat(state: AcademyStore) {
+  return state.viewMode === 'session' && stepChatIndex(state) > 0 &&
+    !state.isRunning && !state.isThinking &&
+    !(state.mainlineHallOpen && isMainlineWithBranches(state.doc, state.activeSessionId));
+}
 
 export const createBranchActions = ({ set, get }: StoreActionContext): Pick<
   AcademyStore,
@@ -151,14 +159,7 @@ export const createBranchActions = ({ set, get }: StoreActionContext): Pick<
   return {
     createStepBranch: async () => {
       const before = get();
-      if (
-        !before.activeSessionId ||
-        before.activeStepIndex <= 0 ||
-        before.isRunning ||
-        before.isThinking
-      ) {
-        return null;
-      }
+      if (!before.activeSessionId || !canUseStepChat(before)) return null;
       const activeSession = (before.doc.sessions ?? []).find(
         (session) => session.id === before.activeSessionId,
       );
@@ -168,12 +169,11 @@ export const createBranchActions = ({ set, get }: StoreActionContext): Pick<
       const parentId = classroomSessionIdOf(activeSession);
       if (!parentId) return null;
       const stepIndex =
-        sessionBranchParentId(activeSession) !== null
+        isStepBranchSession(activeSession)
           ? activeSession.viewState?.branchParentStepIndex ?? before.activeStepIndex
           : before.activeStepIndex;
       const previousView = captureSessionViewState(before);
-      let flushed = syncWorkingStageIntoSession(before.doc, before.activeSessionId);
-      flushed = withSessionViewState(flushed, before.activeSessionId, previousView);
+      const flushed = syncWorkingStageIntoSession(before.doc, before.activeSessionId);
       const parent = (flushed.sessions ?? []).find((session) => session.id === parentId);
       if (!parent) return null;
       const branchCount = stepBranchesFor(flushed, parentId, stepIndex).length;
@@ -218,18 +218,28 @@ export const createBranchActions = ({ set, get }: StoreActionContext): Pick<
         before.showToast(`创建追问分支失败：${String(error)}`);
         return null;
       }
-      const nextDoc: CanvasDocument = {
-        ...flushed,
-        sessions: [...(flushed.sessions ?? []), newBranch],
-      };
-      set({ doc: nextDoc });
-      await get().openSession(branchId, { preserveChrome: true });
+      // A slow fork must not reopen the drawer after exit or overwrite edits made
+      // while the private history was being copied. openSession flushes the live view.
+      const live = get();
+      const stage = activeSession.activeStage;
+      if (!canUseStepChat(live) || live.doc.id !== before.doc.id ||
+          live.activeSessionId !== before.activeSessionId || live.activeStepIndex !== before.activeStepIndex ||
+          live.stepExitVersion !== before.stepExitVersion ||
+          live.doc.sessions?.find(session => session.id === live.activeSessionId)?.activeStage !== stage ||
+          (isStageFileKind(stage) && live.doc.stageFileActiveIds?.[stage] !== before.doc.stageFileActiveIds?.[stage]) ||
+          !live.doc.sessions?.some(session => session.id === parentId)) {
+        await api.clearSessionState(before.doc.id, branchId).catch(error =>
+          console.warn('[step] discarded fork cleanup failed:', error));
+        return null;
+      }
+      set({ doc: { ...live.doc, sessions: [...live.doc.sessions, newBranch] } });
+      await live.openSession(branchId, { preserveChrome: true });
       return branchId;
     },
 
     switchStepBranch: async (branchId) => {
       const before = get();
-      if (branchId === before.activeSessionId || before.isRunning || before.isThinking) return;
+      if (!canUseStepChat(before) || branchId === before.activeSessionId) return;
       const target = (before.doc.sessions ?? []).find((session) => session.id === branchId);
       if (!target || !isStepBranchSession(target)) return;
       get().stopSpeaking();
@@ -238,22 +248,15 @@ export const createBranchActions = ({ set, get }: StoreActionContext): Pick<
 
     sendStepFollowup: async (prompt, attachments = []) => {
       const before = get();
-      if (
-        !before.stepMode ||
-        before.activeStepIndex <= 0 ||
-        before.isRunning ||
-        before.isThinking
-      ) {
-        return;
-      }
+      if (!canUseStepChat(before)) return;
       const activeSession = (before.doc.sessions ?? []).find(
         (session) => session.id === before.activeSessionId,
       );
-      const inBranch = sessionBranchParentId(activeSession) !== null;
-      if (!inBranch) {
-        const branchId = await before.createStepBranch();
-        if (!branchId) return;
-      }
+      const branchId = isStepBranchSession(activeSession)
+        ? before.activeSessionId : await before.createStepBranch();
+      const current = get();
+      if (!branchId || current.doc.id !== before.doc.id || current.activeSessionId !== branchId ||
+          current.stepExitVersion !== before.stepExitVersion || !canUseStepChat(current)) return;
       if (get().autoCompleteSteps) get().setAutoCompleteSteps(false);
       if (get().autoAdvanceStep) get().setAutoAdvanceStep(false);
       const live = get();

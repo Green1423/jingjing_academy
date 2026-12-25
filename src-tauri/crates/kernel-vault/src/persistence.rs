@@ -68,6 +68,10 @@ impl VaultStore {
     /// - Writes working cards to `notebooks/<id>/cards/<cardId>.md`
     /// - Writes spatial coordinates, mindmap, slide deck, and Step snapshots to `notebooks/<id>/canvas.json`
     pub fn save_notebook(&self, doc: &CanvasDocument) -> Result<(), VaultError> {
+        self.save_with_removals(doc, vec![])
+    }
+
+    pub(super) fn save_with_removals(&self, doc: &CanvasDocument, removals: Vec<Target>) -> Result<(), VaultError> {
         if safe_file_stem(&doc.id) != doc.id {
             return Err(VaultError::NotFound(format!(
                 "Invalid notebook id: {}",
@@ -129,7 +133,7 @@ impl VaultStore {
         }));
         for (session, card) in cards {
             let target = Target::Card(session, card.id.clone());
-            let path = target.path(self, &doc.id);
+            let path = target.path(self, &doc.id)?;
             let bytes = card.markdown.as_bytes();
             if let Some(hash) = self.changed_markdown(&path, bytes) {
                 writes.push((target, bytes));
@@ -147,6 +151,9 @@ impl VaultStore {
             }
             index = serde_json::to_vec_pretty(&list)?;
             writes.push((Target::Index, &index));
+        }
+        for target in removals {
+            writes.push((target, &[]));
         }
         self.commit_notebook_write(&doc.id, writes)?;
         self.written_markdown.lock().unwrap_or_else(|p| p.into_inner()).extend(changed);
@@ -338,6 +345,60 @@ mod transaction_tests {
             assert_eq!(read.cards[0].markdown, doc.cards[0].markdown);
             assert!(!store.root.join(".jj-pending").exists());
         }
+        fs::remove_dir_all(store.root()).unwrap();
+    }
+
+    #[test]
+    fn interrupted_material_removal_restores_source_annotations_and_metadata() {
+        const KEY: &str = "JJ_TEST_EXIT_AFTER_SOURCE_MOVE";
+        if let Some(root) = std::env::var_os(KEY) {
+            let store = VaultStore::new(root.into()).unwrap();
+            let id = store.list_notebooks().unwrap().pop().unwrap().id;
+            let mut doc = store.load_notebook(&id).unwrap();
+            let removed = doc.sources.pop().unwrap();
+            doc.revision += 1;
+            store.save_after_material_removal(&doc, &removed).unwrap();
+            panic!("missed source removal interruption");
+        }
+        let (store, mut doc) = fixture();
+        let src = store.save_uploaded_bytes(&doc.id, "阅读.txt", None, b"read").unwrap();
+        store.save_material_annotations(&doc.id, &src.id, &Default::default()).unwrap();
+        let note = Target::RemoveAnnotations(src.id.clone()).path(&store, &doc.id).unwrap();
+        let saved_note = fs::read(&note).unwrap();
+        let file = std::path::PathBuf::from(src.file_path.as_ref().unwrap());
+        doc.sources.push(src.clone());
+        store.save_notebook(&doc).unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "persistence::transaction_tests::interrupted_material_removal_restores_source_annotations_and_metadata"])
+            .env(KEY, store.root()).status().unwrap();
+        assert_eq!(status.code(), Some(68));
+        assert!(!file.exists() && !note.exists());
+        let reopened = VaultStore::new(store.root.clone()).unwrap();
+        let read = reopened.load_notebook(&doc.id).unwrap();
+        assert_eq!(read.sources.last().unwrap().id, src.id);
+        assert_eq!(read.revision, doc.revision);
+        assert_eq!(fs::read(file).unwrap(), b"read");
+        assert_eq!(fs::read(note).unwrap(), saved_note);
+        assert!(!store.root.join(".jj-pending").exists());
+        fs::remove_dir_all(store.root()).unwrap();
+    }
+
+    #[test]
+    fn material_journal_accepts_only_single_filenames_and_keeps_other_notebook_files() {
+        let (store, mut doc) = fixture();
+        for name in ["", ".", "..", "../canvas.json", "a\\b", "C:other"] {
+            assert!(Target::RemoveSource(name.into()).path(&store, &doc.id).is_err());
+        }
+        let mut src = store.save_uploaded_bytes(&doc.id, "阅读.txt", None, b"read").unwrap();
+        src.file_path = Some("canvas.json".into());
+        src.id = "alias.a".into();
+        store.save_material_annotations(&doc.id, &src.id, &Default::default()).unwrap();
+        let mut alias = src.clone();
+        alias.id = "alias_a".into();
+        doc.sources.push(alias);
+        store.save_after_material_removal(&doc, &src).unwrap();
+        assert!(Target::RemoveAnnotations(src.id).path(&store, &doc.id).unwrap().exists());
+        assert!(store.load_notebook(&doc.id).is_ok());
         fs::remove_dir_all(store.root()).unwrap();
     }
 

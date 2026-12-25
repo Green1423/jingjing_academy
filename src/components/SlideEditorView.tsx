@@ -106,6 +106,15 @@ export const SlideEditorView: React.FC = () => {
   const [overviewMode, setOverviewMode] = useState(false);
   const [showStepScript, setShowStepScript] = useState(false);
   const [presenting, setPresenting] = useState(false);
+  const presentationTrigger = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (presenting) return;
+    const trigger = presentationTrigger.current;
+    presentationTrigger.current = null;
+    if (trigger?.isConnected && (document.activeElement === document.body || document.activeElement?.closest('.jj-present-overlay'))) {
+      trigger.focus({ preventScroll: true });
+    }
+  }, [presenting]);
   const [playMode, setPlayMode] = useState<PlaybackMode>('show');
   const [tab, setTab] = useState<SlideTab>('开始');
   const [collapsed, setCollapsed] = useState(() => {
@@ -423,6 +432,8 @@ export const SlideEditorView: React.FC = () => {
     setPreviewStep(null);
     setShowStepScript(false);
     setPlayMode(mode);
+    // The editor becomes inert before the overlay mounts, which blurs the trigger.
+    presentationTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setPresenting(true);
   };
 
@@ -497,7 +508,8 @@ export const SlideEditorView: React.FC = () => {
   }, [safeFrameIdx, duplicateFrame]);
 
   return (
-    <div className="w-full h-full flex flex-col overflow-hidden bg-[var(--md-sys-color-surface)]"
+    <>
+    <div inert={presenting} aria-hidden={presenting || undefined} className="w-full h-full flex flex-col overflow-hidden bg-[var(--md-sys-color-surface)]"
       data-slide-current={safeFrameIdx} data-slide-paste={home.canPaste}
       data-slide-aids={Object.entries(aids).filter(([, enabled]) => enabled).map(([key]) => key).join(' ')}
       onContextMenu={event => {
@@ -678,6 +690,8 @@ export const SlideEditorView: React.FC = () => {
         </div>
       )}
 
+    </div>
+
       {/* Fullscreen Presentation Playback Overlay (auto-launched during Slide explanation!) */}
       {presentPresence.mounted && activeFrame && (
         <SlidePresentOverlay
@@ -714,6 +728,6 @@ export const SlideEditorView: React.FC = () => {
         onOpenChange={setChartBuilderOpen}
         onInsert={handleInsertChart}
       />
-    </div>
+    </>
   );
 };

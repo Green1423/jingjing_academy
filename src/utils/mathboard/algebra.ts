@@ -5,7 +5,7 @@
  * math-board chunk). Never mutates the spec.
  */
 import type { MathBoardObject, MathBoardSpec } from '@/types/mathboard';
-import { formatDomain } from './spec';
+import { formatDomain, MATHBOARD_KIND_LABELS } from './spec';
 import { compileNumericExpression, formatMathNumber } from './expr';
 
 /** One row per input, in document order. Drawn and legacy objects remain selectable. */
@@ -20,6 +20,9 @@ export function mathBoardAlgebraObjects(objects: MathBoardObject[]): MathBoardOb
 }
 
 export function mathBoardAlgebraText(obj: MathBoardObject, spec: MathBoardSpec): string {
+  if (!obj.algebraInput && obj.kind === 'function' && obj.label && /[=＝]/.test(obj.label)) {
+    return obj.label.trim().replace(/^\$+|\$+$/g, '').trim();
+  }
   return obj.algebraInput ?? mathBoardObjectOriginalExpression(obj, spec) ?? mathBoardObjectEquation(obj, spec);
 }
 
@@ -52,16 +55,30 @@ function resolvePoint(id: string | undefined, spec: MathBoardSpec, scope: Record
   return { x, y };
 }
 
-function pointName(spec: MathBoardSpec, id: string | undefined): string {
-  if (!id) return '?';
-  const p = spec.objects.find((o) => o.id === id);
-  return (p?.kind === 'point' && p.label?.trim()) || id;
+function displayLabel(obj: MathBoardObject): string {
+  const label = obj.label?.trim() ?? '';
+  return /^[a-z]-[0-9a-f]{6,}$/i.test(label) ? '' : label;
 }
 
-function lineName(spec: MathBoardSpec, id: string | undefined): string {
-  if (!id) return '?';
-  const o = spec.objects.find((x) => x.id === id);
-  return o?.label?.trim() || id;
+export function algebraObjectName(spec: MathBoardSpec, id?: string): string {
+  const target = spec.objects.find(o => o.id === id);
+  if (!target) return '?';
+  const label = displayLabel(target);
+  if (label) return label;
+  let index = 0;
+  for (const obj of spec.objects) {
+    if (obj.kind === target.kind) index++;
+    if (obj === target) break;
+  }
+  return MATHBOARD_KIND_LABELS[target.kind] + ' ' + index;
+}
+
+const pointName = algebraObjectName;
+const lineName = algebraObjectName;
+
+function functionName(obj: MathBoardObject): string {
+  const label = displayLabel(obj).replace(/^\$+|\$+$/g, '').replace(/\(x\)\s*$/i, '');
+  return /^[A-Za-z][A-Za-z0-9_]*$/.test(label) ? label : 'f';
 }
 
 const fmt = (n: number, digits = 2): string => formatMathNumber(n, digits);
@@ -116,7 +133,7 @@ function circleEquation(obj: Extract<MathBoardObject, { kind: 'circle' }>, spec:
 
 function polygonEquation(obj: Extract<MathBoardObject, { kind: 'polygon' }>, spec: MathBoardSpec): string {
   const verts = obj.vertices.map((id) => pointName(spec, id)).join(', ');
-  const name = obj.label?.trim();
+  const name = displayLabel(obj);
   return name ? `${name} = 多边形(${verts})` : `多边形(${verts})`;
 }
 
@@ -133,7 +150,7 @@ function pointConstructFormula(obj: Extract<MathBoardObject, { kind: 'point' }>,
 }
 
 function linearEquation(obj: Extract<MathBoardObject, { kind: 'segment' | 'line' | 'ray' | 'vector' }>, spec: MathBoardSpec, scope: Record<string, number>): { eq: string; meta: string } {
-  const name = obj.label?.trim() || '';
+  const name = displayLabel(obj);
   if (obj.kind === 'line' && obj.construct) {
     const c = obj.construct;
     const prefix = name ? `${name} = ` : '';
@@ -193,7 +210,7 @@ export function mathBoardObjectEquation(obj: MathBoardObject, spec: MathBoardSpe
   const scope = scopeOf(spec);
   switch (obj.kind) {
     case 'point': {
-      const name = obj.label?.trim() || obj.id;
+      const name = algebraObjectName(spec, obj.id);
       if (obj.construct) return `${name} = ${pointConstructFormula(obj, spec)}`;
       const p = resolvePoint(obj.id, spec, scope);
       if (p) return `${name} = (${fmt(p.x, 2)}, ${fmt(p.y, 2)})`;
@@ -205,7 +222,7 @@ export function mathBoardObjectEquation(obj: MathBoardObject, spec: MathBoardSpe
     case 'vector':
       return linearEquation(obj, spec, scope).eq;
     case 'circle': {
-      const name = obj.label?.trim();
+      const name = displayLabel(obj);
       const numeric = circleEquation(obj, spec, scope);
       if (numeric) return `${name ? `${name}: ` : ''}${numeric.eq}`;
       const center = pointName(spec, obj.center);
@@ -216,21 +233,20 @@ export function mathBoardObjectEquation(obj: MathBoardObject, spec: MathBoardSpe
       return polygonEquation(obj, spec);
     case 'function': {
       if (obj.expr.includes('=') || /^Curve\(/i.test(obj.expr)) return obj.expr;
-      const base = obj.label?.trim() || 'f';
-      const fn = base.endsWith('(x)') ? base : `${base}(x)`;
+      const fn = functionName(obj) + '(x)';
       return `${fn} = ${obj.expr}`;
     }
     case 'slider':
       return `${obj.name} = ${fmt(obj.value, 4)}`;
     case 'angle': {
       const inner = `∠${pointName(spec, obj.from)}${pointName(spec, obj.vertex)}${pointName(spec, obj.to)}`;
-      return obj.label?.trim() ? `${obj.label.trim()} = ${inner}` : inner;
+      return displayLabel(obj) ? `${displayLabel(obj)} = ${inner}` : inner;
     }
     case 'measure': {
       const metric = obj.metric;
       const fallback = metric === 'distance' ? 'd' : metric === 'slope' ? 'k' : metric === 'area' ? 'S' : 'θ';
-      const name = obj.label?.trim() || fallback;
-      if (metric === 'area') return `${name} = 面积(${obj.polygon ? (spec.objects.find((o) => o.id === obj.polygon)?.label?.trim() || obj.polygon) : '?'})`;
+      const name = displayLabel(obj) || fallback;
+      if (metric === 'area') return `${name} = 面积(${obj.polygon ? algebraObjectName(spec, obj.polygon) : '?'})`;
       if (metric === 'angle') return `${name} = 角度(${pointName(spec, obj.a)}, ${pointName(spec, obj.vertex)}, ${pointName(spec, obj.b)})`;
       const label = metric === 'distance' ? '距离' : '斜率';
       return `${name} = ${label}(${pointName(spec, obj.a)}, ${pointName(spec, obj.b)})`;
@@ -259,15 +275,14 @@ export function mathBoardObjectOriginalExpression(
     case 'point': {
       if (obj.construct || obj.helper) return null;
       if (obj.algebraInput) return obj.algebraInput;
-      const name = obj.label?.trim() || 'P';
+      const name = displayLabel(obj) || 'P';
       if (spec.mode === 'complex') return name + ' = (' + (obj.x ?? 0) + ')+(' + (obj.y ?? 0) + ')i';
       return `${name} = (${String(obj.x ?? '0')}, ${String(obj.y ?? '0')})`;
     }
     case 'function': {
       if (obj.algebraInput) return obj.algebraInput;
       if (obj.expr.includes('=') || /^Curve\(/i.test(obj.expr)) return obj.expr;
-      const raw = obj.label?.trim() || 'f';
-      const name = raw.replace(/\(x\)\s*$/i, '');
+      const name = functionName(obj);
       return `${name}(x) = ${obj.expr}${obj.xMin !== undefined || obj.xMax !== undefined ? ', x∈' + formatDomain(obj) : ''}`;
     }
     case 'slider':

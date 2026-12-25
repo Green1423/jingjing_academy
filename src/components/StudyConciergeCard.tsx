@@ -4,6 +4,7 @@ import { Bot, Cpu, FilePenLine, GraduationCap } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { InlineMath } from '@/components/MathMarkdown';
 import { formatShortTime } from '@/utils/format';
+import { sessionPreview } from '@/utils/sessionPreview';
 
 interface StudyConciergeCardProps {
   onSelectSession?: () => void;
@@ -121,10 +122,7 @@ export const StudyConciergeCard: React.FC<StudyConciergeCardProps> = ({ onSelect
           const isActive = cs.id === activeCid;
           const isCsRunning = Boolean(runningTurns[`concierge:${docId}:${cs.id}`]);
           const visibleCount = cs.messages.filter((m) => m.role !== 'tool').length;
-          const lastText =
-            [...cs.messages]
-              .reverse()
-              .find((m) => m.role !== 'tool' && m.text.trim())?.text ?? '';
+          const lastText = sessionPreview(cs.messages);
           return (
             <div
               key={cs.id}

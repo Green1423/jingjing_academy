@@ -1,11 +1,10 @@
 import { ShapeIcon } from './SlideShape';
 import React from 'react';
-import { ArrowDown, ArrowUp, Copy, Plus, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Copy, GripVertical, Plus, Trash2 } from 'lucide-react';
 import type { SlideFrame } from '@/types/models';
 import type { SlideThemeId, SlideThemeSpec } from './slidePresets';
 import { slideBlockPercentStyle } from './slideBlockStyle';
 import { InlineMath } from '@/components/MathMarkdown';
-import { SlidePageMarkers } from './SlidePageMarkers';
 import { useSlideReorder } from './slideReorder';
 
 interface SlideFrameStripProps {
@@ -61,9 +60,13 @@ export const SlideFrameStrip: React.FC<SlideFrameStripProps> = ({
               onPointerDown={e => reorder.start(e, idx)}
               aria-description={stepNumbers.has(f.id) ? 'Step ' + stepNumbers.get(f.id) + '，拖到已讲解页可交换顺序' : '拖动排序'}
               title="拖动排序 · 两页都有 Step 时交换"
-              className="absolute inset-0 z-10 cursor-grab select-none rounded-xl"
+              className="absolute inset-0 z-10 flex cursor-grab select-none items-end rounded-xl p-1.5"
             >
-              <SlidePageMarkers hidden={f.hidden} draggable={frames.length > 1} step={stepNumbers.get(f.id)} />
+              {frames.length > 1 && (
+                <span data-slide-grip="" aria-hidden="true" className="grid size-6 touch-none place-items-center text-[var(--md-sys-color-on-surface-variant)]">
+                  <GripVertical size={16} />
+                </span>
+              )}
             </button>
             {/* Mini proportional 16:9 thumbnail showing real block positions */}
             <div
@@ -89,12 +92,16 @@ export const SlideFrameStrip: React.FC<SlideFrameStripProps> = ({
               ))}
             </div>
 
-            <div className="flex items-center justify-between gap-1">
-              <div className="text-xs font-medium truncate flex-1">
-                {idx + 1}. <InlineMath text={f.title} />
-              </div>
+            <div className="text-xs font-medium truncate" title={f.title}>
+              <InlineMath text={f.title} />
+            </div>
+            <div className="relative flex h-6 items-center pl-6 text-jj-10-5 text-[var(--md-sys-color-on-surface-variant)]">
+              <span className="jj-slide-meta truncate">
+                {idx + 1}{stepNumbers.has(f.id) && ' · Step ' + stepNumbers.get(f.id)}
+                {f.hidden && <span data-slide-hidden=""> · 已隐藏</span>}
+              </span>
               <div
-                className="relative z-20 hidden md:flex items-center gap-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity"
+                className="jj-slide-row-actions absolute right-0 z-20 hidden md:flex items-center gap-0.5 opacity-0 pointer-events-none group-focus-within:opacity-100 transition-opacity"
               >
                 <button
                   type="button"

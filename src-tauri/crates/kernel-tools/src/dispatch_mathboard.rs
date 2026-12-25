@@ -1061,6 +1061,7 @@ mod tests {
             approval_tx: None,
             ask_user_gate: Arc::new(AskUserGate::new()),
             ask_user_tx: None,
+            lab: None,
             llm: None,
             active_provider: "deepseek-official".into(),
             active_model: "deepseek-flash".into(),

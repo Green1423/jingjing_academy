@@ -22,6 +22,12 @@ export function TextAskPopover({
   return (
     <form
       onSubmit={(e) => void onSubmit(e)}
+      onKeyDown={(e) => {
+        if (e.key !== 'Escape' || e.nativeEvent.isComposing || e.keyCode === 229) return;
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }}
       style={{ left: pendingTextAsk.screenX, top: pendingTextAsk.screenY }}
       className="no-print ui-motion-pop fixed z-[95] w-[min(350px,calc(100vw-24px))] rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-primary)]/45 shadow-2xl overflow-hidden"
     >
@@ -32,6 +38,7 @@ export function TextAskPopover({
         </div>
         <button
           type="button"
+          aria-label="关闭选中文字提问"
           onClick={onClose}
           className="p-1 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]"
         >
@@ -49,7 +56,7 @@ export function TextAskPopover({
             value={question}
             onChange={(e) => onQuestionChange(e.target.value)}
             placeholder="输入你对这段文字的疑问..."
-            className="flex-1 px-3 py-2 rounded-xl text-xs bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] outline-none focus:border-[var(--md-sys-color-primary)]"
+            className="min-w-0 flex-1 px-3 py-2 rounded-xl text-xs bg-[var(--md-sys-color-surface-container)] border border-[var(--md-sys-color-outline-variant)] outline-none focus:border-[var(--md-sys-color-primary)]"
           />
           <button
             type="submit"

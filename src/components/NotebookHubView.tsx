@@ -346,7 +346,7 @@ export const NotebookHubView: React.FC = () => {
       </div>
 
       {/* Bottom composer is a real flex item — talks directly to Study Concierge! */}
-      <div className="shrink-0 px-3.5 md:px-8 pb-3 pt-1 z-20 bg-[var(--md-sys-color-surface)]">
+      <div className="jj-chat-footer shrink-0 px-3.5 md:px-8 pb-3 pt-1 z-20 bg-[var(--md-sys-color-surface)]">
         <div className="max-w-3xl mx-auto">
           <UnifiedComposer
             key={JSON.stringify([docId, activeConciergeSessionId])}

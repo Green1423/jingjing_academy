@@ -6,10 +6,10 @@ import {
 import {
   effectiveTeachingBranchProduction,
   hasProducedTeachingWork,
-  isBranchSession,
   sessionBranchKind,
   sessionBranchParentId,
 } from '@/utils/sessionBranches';
+export { mainlineHasBranches as isMainlineWithBranches } from '@/utils/mainlineBranchPolicy';
 
 /** Direct children (teaching tasks and Step follow-ups) of one mainline session, in creation order. */
 export function branchesForMainline(
@@ -18,17 +18,6 @@ export function branchesForMainline(
 ): StudySession[] {
   if (!mainlineId) return [];
   return (doc.sessions ?? []).filter((session) => sessionBranchParentId(session) === mainlineId);
-}
-
-/** A mainline hall exists only for an actual mainline that currently has at least one branch. */
-export function isMainlineWithBranches(
-  doc: Pick<CanvasDocument, 'sessions'>,
-  sessionId: string | null | undefined,
-): boolean {
-  if (!sessionId) return false;
-  const session = (doc.sessions ?? []).find((item) => item.id === sessionId);
-  if (!session || isBranchSession(session)) return false;
-  return (doc.sessions ?? []).some((item) => sessionBranchParentId(item) === sessionId);
 }
 
 export interface HallFile extends SessionArtifactDescriptor {

@@ -1,0 +1,88 @@
+.lab-shell {
+  position: fixed;
+  inset: 0;
+  z-index: 76;
+  display: flex;
+  flex-direction: column;
+  background: var(--md-sys-color-surface);
+  color: var(--md-sys-color-on-surface);
+  overflow: hidden;
+}
+.lab-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 7px 12px;
+  flex-shrink: 0;
+  background: var(--md-sys-color-surface-container-low);
+  border-bottom: 1px solid var(--md-sys-color-outline-variant);
+}
+.lab-action {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  height: 44px;
+  min-width: 44px;
+  padding-inline: 12px;
+  border-radius: 24px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--md-sys-color-on-surface);
+}
+.lab-action:is(:hover,[data-highlighted]):not(:disabled) { background: var(--md-sys-color-surface-container-highest); }
+.lab-action[data-warning=true] { position: relative; }
+.lab-action[data-warning=true]::before {
+  content: "";
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--md-sys-color-error);
+}
+.lab-action[data-active=true], .lab-action[data-state=open] {
+  background: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+}
+.lab-action:disabled { cursor: default; opacity: .45; }
+.lab-status { color: var(--md-sys-color-primary); }
+.lab-status[data-error=true] { color: var(--md-sys-color-error); }
+.lab-menu, .lab-drawer {
+  background: var(--md-sys-color-surface-container-high);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  box-shadow: 0 6px 28px color-mix(in srgb, var(--md-sys-color-scrim) 18%, transparent);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.lab-menu {
+  z-index: 82;
+  padding: 6px;
+  border-radius: 18px;
+  overflow-y: auto;
+  max-height: var(--radix-dropdown-menu-content-available-height);
+}
+.lab-menu .lab-action { justify-content: flex-start; }
+.lab-drawer {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: min(450px, 100%);
+}
+.lab-text {
+  user-select: text;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 13px/1.65 ui-monospace, monospace;
+}
+@media (max-width: 767px), (max-height: 680px) {
+  .lab-bar { padding: 4px 6px; gap: 1px; }
+  .lab-bar .lab-action { padding-inline: 6px; min-width: 40px; }
+  .lab-drawer { inset: auto 0 0; height: min(80%, 520px); width: 100%; border-radius: 20px 20px 0 0; }
+}
+@media (max-height: 520px) {
+  .lab-drawer { inset: 0 0 0 auto; height: 100%; width: min(400px, 100%); border-radius: 0; }
+}

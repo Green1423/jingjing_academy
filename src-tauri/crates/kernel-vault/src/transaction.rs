@@ -2,7 +2,7 @@
 //! replayed. Renaming the journal is the commit point, before orphan cleanup.
 use super::{ids::{atomic_write, safe_file_stem}, VaultError, VaultStore};
 use serde::{Deserialize, Serialize};
-use std::{fs, io, path::PathBuf, sync::MutexGuard};
+use std::{fs, io, path::{Path, PathBuf}, sync::MutexGuard};
 
 #[derive(Serialize, Deserialize)]
 pub(super) enum Target {
@@ -10,15 +10,38 @@ pub(super) enum Target {
     Canvas,
     Card(Option<String>, String),
     Delete,
+    RemoveSource(String),
+    RemoveAnnotations(String),
+}
+
+// Journal replay may happen after a restart. Accept only a single filename
+// under a fixed directory that still belongs to the notebook.
+fn material_target(dir: &Path, folder: &str, name: &str) -> Result<PathBuf, VaultError> {
+    if name.contains(['/', '\\', ':', '\0']) || Path::new(name).file_name() != Some(name.as_ref()) {
+        return Err(io::Error::other("无效的资料文件名").into());
+    }
+    let parent = dir.join(folder);
+    if parent.try_exists()? && parent.canonicalize()? != dir.canonicalize()?.join(folder) {
+        return Err(io::Error::other("资料目录已重定向").into());
+    }
+    Ok(parent.join(name))
 }
 
 impl Target {
-    pub(super) fn path(&self, store: &VaultStore, id: &str) -> PathBuf {
+    fn is_removal(&self) -> bool {
+        matches!(self, Self::Delete | Self::RemoveSource(_) | Self::RemoveAnnotations(_))
+    }
+
+    pub(super) fn path(&self, store: &VaultStore, id: &str) -> Result<PathBuf, VaultError> {
         let dir = store.notebook_dir(id);
-        match self {
+        Ok(match self {
             Self::Index => store.root.join("notebooks.json"),
             Self::Canvas => dir.join("canvas.json"),
             Self::Delete => dir,
+            Self::RemoveSource(name) => material_target(&dir, "sources", name)?,
+            Self::RemoveAnnotations(key) => {
+                material_target(&dir, "annotations", &format!("{}.json", safe_file_stem(key)))?
+            }
             Self::Card(session, card) => {
                 let base = match session {
                     Some(s) => dir.join("sessions").join(safe_file_stem(s)),
@@ -26,7 +49,7 @@ impl Target {
                 };
                 base.join("cards").join(format!("{}.md", safe_file_stem(card)))
             }
-        }
+        })
     }
 }
 
@@ -51,12 +74,12 @@ impl VaultStore {
         self.written_markdown.lock().unwrap_or_else(|p| p.into_inner()).clear();
         *self.index_snapshot.lock().unwrap_or_else(|p| p.into_inner()) = None;
         for (i, (target, existed)) in journal.entries.iter().enumerate().rev() {
-            let dest = target.path(self, &journal.notebook);
+            let dest = target.path(self, &journal.notebook)?;
             let backup = pending.join(i.to_string());
             if backup.try_exists()? {
                 // A missing backup on retry means the original is already in place.
                 fs::rename(backup, dest)?;
-            } else if !existed && !matches!(target, Target::Delete) && dest.try_exists()? {
+            } else if !existed && !target.is_removal() && dest.try_exists()? {
                 fs::remove_file(dest)?;
             }
         }
@@ -90,7 +113,7 @@ impl VaultStore {
         &self, id: &str, writes: Vec<(Target, &[u8])>,
     ) -> Result<(), VaultError> {
         if let [(Target::Canvas, bytes)] = writes.as_slice() {
-            return atomic_write(&Target::Canvas.path(self, id), bytes);
+            return atomic_write(&Target::Canvas.path(self, id)?, bytes);
         }
         let pending = self.root.join(".jj-pending");
         let garbage = self.root.join(".jj-committed");
@@ -101,7 +124,7 @@ impl VaultStore {
         let mut data = Vec::new();
         let mut seen = std::collections::HashSet::new();
         for (target, bytes) in writes {
-            let dest = target.path(self, id);
+            let dest = target.path(self, id)?;
             let key = dest.to_string_lossy();
             if !seen.insert(if cfg!(windows) { key.to_ascii_lowercase() } else { key.into_owned() }) {
                 return Err(io::Error::other("重复写入同一笔记本文件").into());
@@ -116,16 +139,21 @@ impl VaultStore {
         atomic_write(&pending.join("journal.json"), &serde_json::to_vec(&journal)?)?;
         let apply = || -> Result<(), VaultError> {
             for (i, (target, existed)) in journal.entries.iter().enumerate() {
-                let dest = target.path(self, id);
+                let dest = target.path(self, id)?;
                 if *existed {
                     fs::rename(&dest, pending.join(i.to_string()))?;
                 }
-                if !matches!(target, Target::Delete) {
+                if !target.is_removal() {
                     atomic_write(&dest, data[i])?;
                 }
                 #[cfg(test)]
                 if std::env::var_os("JJ_TEST_EXIT_AFTER_FIRST_WRITE").as_deref() == Some(self.root.as_os_str()) && i == 0 {
                     std::process::exit(67);
+                }
+                #[cfg(test)]
+                if matches!(target, Target::RemoveSource(_)) && *existed &&
+                    std::env::var_os("JJ_TEST_EXIT_AFTER_SOURCE_MOVE").as_deref() == Some(self.root.as_os_str()) {
+                    std::process::exit(68);
                 }
             }
             fs::rename(&pending, &garbage)?;

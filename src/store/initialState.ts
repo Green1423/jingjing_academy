@@ -19,6 +19,7 @@ export const createInitialState = (): AcademyStoreState => ({
   settingsOpen: false,
   activeTab: 'canvas',
   stepMode: false,
+  stepExitVersion: 0,
   marqueeMode: false,
   editingCardId: null,
   selectedCardId: null,
@@ -43,8 +44,8 @@ export const createInitialState = (): AcademyStoreState => ({
     provider: 'deepseek-official',
     model: 'deepseek-flash',
     reasoningEffort: 'max',
-    // 预取 UI 已移除：保留协议字段，但默认关闭预取。
-  prefetchNextStep: true,
+    // 默认在后台预填下一步，预填对话归当前课堂。
+    prefetchNextStep: true,
     proactivity: 'gentle',
     teachingMode: 'general-chat',
     permissionPreset: 'workspace-write',
@@ -128,6 +129,7 @@ export const createInitialState = (): AcademyStoreState => ({
   docUndoStack: [],
   docRedoStack: [],
 
+  prefillChat: null,
   chatItems: [
     {
       id: 'welcome-1',

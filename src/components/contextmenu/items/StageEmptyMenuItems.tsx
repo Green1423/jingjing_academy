@@ -39,6 +39,7 @@ import {
 } from '../ContextMenuPrimitives';
 import { dispatchStageMenuAction } from '../stageMenuBus';
 import { confirmAction } from '@/utils/confirmAction';
+import { useAcademyStore } from '@/store/useAcademyStore';
 import type { StageEmptyTarget } from '../types';
 
 export interface StageEmptyMenuState {
@@ -247,12 +248,20 @@ export function StageEmptyMenuItems({
             disabled={state.math3dObjectCount === 0}
             onClick={() => {
               onClose();
+              const { doc, activeSessionId } = useAcademyStore.getState();
+              const objects = doc.mathBoard?.scene3d?.objects;
+              if (!objects?.length) return;
               void confirmAction({
                 title: '清空当前 3D 场景对象？',
                 description: '视角与网格/坐标轴设置会保留，可通过撤销恢复。',
                 confirmLabel: '清空对象',
               }).then((accepted) => {
-                if (accepted) dispatchStageMenuAction({ type: 'mb3d:clear-objects' });
+                if (!accepted) return;
+                const current = useAcademyStore.getState();
+                if (current.doc.id === doc.id && current.activeSessionId === activeSessionId &&
+                    current.doc.mathBoard?.scene3d?.objects === objects) {
+                  dispatchStageMenuAction({ type: 'mb3d:clear-objects' });
+                }
               });
             }}
           >

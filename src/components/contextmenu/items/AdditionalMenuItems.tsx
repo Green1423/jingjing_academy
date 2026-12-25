@@ -28,6 +28,7 @@ import type {
   CanvasEdgeTarget,
 } from '../types';
 import { confirmAction } from '@/utils/confirmAction';
+import { useAcademyStore } from '@/store/useAcademyStore';
 
 interface MenuProps {
   onClose: () => void;
@@ -101,6 +102,12 @@ export function StepMenuItems({
   moveStep,
   deleteStep,
 }: StepMenuProps) {
+  const stillCurrent = () => {
+    const current = useAcademyStore.getState().doc.steps.find((s) => s.stepIndex === target.stepIndex);
+    if (current === target.snapshot) return true;
+    showToast('讲解步骤已变化，请重新选择');
+    return false;
+  };
   return (
     <>
       <ContextMenuHeader
@@ -143,7 +150,7 @@ export function StepMenuItems({
         icon={<ArrowUp className="w-3.5 h-3.5 opacity-80 shrink-0" />}
         disabled={target.stepIndex <= 1}
         onClick={() => {
-          moveStep(target.stepIndex, target.stepIndex - 1);
+          if (stillCurrent()) moveStep(target.stepIndex, target.stepIndex - 1);
           onClose();
         }}
       >
@@ -153,7 +160,7 @@ export function StepMenuItems({
         icon={<ArrowDown className="w-3.5 h-3.5 opacity-80 shrink-0" />}
         disabled={target.stepIndex >= totalSteps}
         onClick={() => {
-          moveStep(target.stepIndex, target.stepIndex + 1);
+          if (stillCurrent()) moveStep(target.stepIndex, target.stepIndex + 1);
           onClose();
         }}
       >
@@ -164,12 +171,17 @@ export function StepMenuItems({
         tone="danger"
         onClick={() => {
           onClose();
+          if (!stillCurrent()) return;
+          const { doc: { id }, activeSessionId, viewMode } = useAcademyStore.getState();
           void confirmAction({
             title: `删除 Step ${target.stepIndex}「${target.summary}」？`,
             description: '只删除这个讲解快照，不会删除聊天消息、节点或笔记；剩余 Step 将重排编号。',
             confirmLabel: '删除这个 Step',
           }).then((accepted) => {
-            if (accepted) deleteStep(target.stepIndex);
+            if (!accepted) return;
+            const current = useAcademyStore.getState();
+            if (current.doc.id === id && current.activeSessionId === activeSessionId &&
+                current.viewMode === viewMode && stillCurrent()) deleteStep(target.stepIndex);
           });
         }}
       >

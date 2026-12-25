@@ -63,15 +63,15 @@ export const MathBoardSidebarRail: React.FC<MathBoardSidebarRailProps> = ({
         id={panelId + '-algebra'}
         aria-controls={collapsed ? undefined : panelId}
         data-mb-side-tab="algebra"
-        aria-selected={tab === 'algebra'}
+        aria-selected={!collapsed && tab === 'algebra'}
         aria-expanded={!collapsed && tab === 'algebra'}
         title="代数区：查看原始输入，选中对象编辑属性"
         onClick={() => onTab('algebra')}
-        className={tabClass(tab === 'algebra')}
+        className={tabClass(!collapsed && tab === 'algebra')}
       >
         <ListTree className="w-4 h-4" />
         <span>代数区</span>
-        <span className={badgeClass(tab === 'algebra')}>{objectCount}</span>
+        <span className={badgeClass(!collapsed && tab === 'algebra')}>{objectCount}</span>
       </button>
       <button
         type="button"
@@ -81,11 +81,11 @@ export const MathBoardSidebarRail: React.FC<MathBoardSidebarRailProps> = ({
         id={panelId + '-tools'}
         aria-controls={collapsed ? undefined : panelId}
         data-mb-side-tab="tools"
-        aria-selected={tab === 'tools'}
+        aria-selected={!collapsed && tab === 'tools'}
         aria-expanded={!collapsed && tab === 'tools'}
         title={is3D ? '工具：基本立体、函数曲面、场景' : '工具：基本对象、构造、函数与曲线、度量'}
         onClick={() => onTab('tools')}
-        className={tabClass(tab === 'tools')}
+        className={tabClass(!collapsed && tab === 'tools')}
       >
         <ToolsIcon className="w-4 h-4" />
         <span>工具</span>
@@ -98,15 +98,15 @@ export const MathBoardSidebarRail: React.FC<MathBoardSidebarRailProps> = ({
         id={panelId + '-sliders'}
         aria-controls={collapsed ? undefined : panelId}
         data-mb-side-tab="sliders"
-        aria-selected={tab === 'sliders'}
+        aria-selected={!collapsed && tab === 'sliders'}
         aria-expanded={!collapsed && tab === 'sliders'}
         title={is3D ? '滑动条：集中调整 3D 参数当前值' : '滑动条：集中调整参数当前值'}
         onClick={() => onTab('sliders')}
-        className={tabClass(tab === 'sliders')}
+        className={tabClass(!collapsed && tab === 'sliders')}
       >
         <SlidersHorizontal className="w-4 h-4" />
         <span>滑动条</span>
-        <span className={badgeClass(tab === 'sliders')}>{sliderCount}</span>
+        <span className={badgeClass(!collapsed && tab === 'sliders')}>{sliderCount}</span>
       </button>
     </div>
   );

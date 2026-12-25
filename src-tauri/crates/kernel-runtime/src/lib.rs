@@ -29,7 +29,9 @@ use kernel_tools::{
 };
 use kernel_vault::*;
 use prefetch::{PrefetchBuffer, PrefetchInflight, PrefetchUpdate};
-pub use prefetch::{PrefetchRegistration, PrefetchUpdate as PrefetchRecordEvent};
+pub use prefetch::{
+    PrefetchChatProjection, PrefetchRegistration, PrefetchUpdate as PrefetchRecordEvent,
+};
 use serde::{Deserialize, Serialize};
 use sessions::SessionConversationState;
 use std::collections::HashMap;
@@ -119,6 +121,9 @@ pub enum RuntimeEvent {
     AskUserRequired {
         request: AskUserRequest,
     },
+    LabTestRequired { request: kernel_tools::LabTestRequest },
+    #[serde(rename_all = "camelCase")]
+    LabTestClosed { request_id: String },
     VisualInspectRequired {
         request: VisualInspectRequest,
     },
@@ -273,6 +278,7 @@ pub struct AcademyRuntime {
     tools: Arc<ToolEngine>,
     approval_gate: Arc<ApprovalGate>,
     ask_user_gate: Arc<AskUserGate>,
+    lab_test_gate: Arc<kernel_tools::LabTestGate>,
     visual_inspect_gate: Arc<VisualInspectGate>,
     config: Arc<RwLock<RuntimeConfig>>,
     document: Arc<RwLock<CanvasDocument>>,
@@ -378,6 +384,7 @@ impl AcademyRuntime {
                 cfg.permission_preset,
             )),
             ask_user_gate: Arc::new(AskUserGate::new()),
+            lab_test_gate: Arc::default(),
             visual_inspect_gate: Arc::new(VisualInspectGate::new()),
             telemetry: Arc::new(RwLock::new(initial_telemetry)),
             session_telemetry: Arc::new(RwLock::new(initial_session_map)),

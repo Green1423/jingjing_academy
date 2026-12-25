@@ -120,8 +120,12 @@ export const CommandApprovalCard: React.FC<CommandApprovalCardProps> = ({
           <span data-testid="approval-countdown" aria-label={`距离超时约 ${remainingSeconds} 秒`} className="tabular-nums">
             {remainingSeconds > 0 ? `约 ${remainingSeconds} 秒后超时` : '即将超时'}
           </span>
-          <span aria-hidden="true">·</span>
-          <span>规则：{pendingApproval.matchedRule}</span>
+          {pendingApproval.matchedRule?.trim() && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span>规则：{pendingApproval.matchedRule}</span>
+            </>
+          )}
         </div>
       </div>
 

@@ -1,6 +1,6 @@
 import { removeSlide } from '../slide/removeSlide';
 import { cloneSlideFrame } from '@/utils/slideAnimations';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import type { FormEvent } from 'react';
 import { useAcademyStore } from '@/store/useAcademyStore';
@@ -29,6 +29,8 @@ export function useAppContextMenuController() {
   const store = useAcademyStore(
     useShallow((s) => ({
       viewMode: s.viewMode,
+      docId: s.doc.id,
+      sessionId: s.activeSessionId,
       renameSession: s.renameSession,
       activeStage: (s.viewMode === 'session'
         ? (s.doc.sessions ?? []).find((session) => session.id === s.activeSessionId)?.activeStage
@@ -107,10 +109,21 @@ export function useAppContextMenuController() {
   const [renamingSession, setRenamingSession] = useState<RenamingSessionState | null>(null);
   const [movingMindmapNode, setMovingMindmapNode] = useState<MovingMindmapNodeState | null>(null);
   const [textQuestion, setTextQuestion] = useState('');
-  const [submitting, setSubmitting] = useState(false);
+  const [sendingAsk, setSendingAsk] = useState<typeof pendingTextAsk>(null);
+  const submitting = pendingTextAsk !== null && sendingAsk === pendingTextAsk;
   const menuRef = useRef<HTMLDivElement>(null);
 
   const closeMenu = () => setMenu(null);
+
+  useLayoutEffect(() => {
+    setTextQuestion('');
+  }, [pendingTextAsk]);
+
+  useLayoutEffect(() => {
+    setMenu(null);
+    setRenamingSession(null);
+    setMovingMindmapNode(null);
+  }, [store.docId, store.sessionId, viewMode, activeStage]);
 
   useEffect(() => {
     const onContextMenu = (e: MouseEvent) => {
@@ -174,20 +187,24 @@ export function useAppContextMenuController() {
     };
 
     const onClose = (e: Event) => {
-      if (e instanceof KeyboardEvent && (e.key !== 'Escape' || e.isComposing || e.keyCode === 229)) return;
-      if (!(e instanceof KeyboardEvent) && e.target instanceof Node && menuRef.current?.contains(e.target)) return;
+      if (!menuRef.current) return;
+      if (e instanceof KeyboardEvent) {
+        if (e.key !== 'Escape' || e.isComposing || e.keyCode === 229 || e.defaultPrevented) return;
+        e.preventDefault();
+        e.stopPropagation();
+      } else if (e.target instanceof Node && menuRef.current.contains(e.target)) return;
       setMenu(null);
     };
 
     window.addEventListener('contextmenu', onContextMenu);
     window.addEventListener('mousedown', onClose);
-    window.addEventListener('keydown', onClose);
+    window.addEventListener('keydown', onClose, true);
     window.addEventListener('resize', onClose);
     window.addEventListener('scroll', onClose, true);
     return () => {
       window.removeEventListener('contextmenu', onContextMenu);
       window.removeEventListener('mousedown', onClose);
-      window.removeEventListener('keydown', onClose);
+      window.removeEventListener('keydown', onClose, true);
       window.removeEventListener('resize', onClose);
       window.removeEventListener('scroll', onClose, true);
     };
@@ -217,7 +234,6 @@ export function useAppContextMenuController() {
       flowX,
       flowY,
     });
-    setTextQuestion('');
     closeMenu();
   };
 
@@ -325,15 +341,20 @@ export function useAppContextMenuController() {
   const handleSubmitTextAsk = async (e: FormEvent) => {
     e.preventDefault();
     if (!pendingTextAsk || !textQuestion.trim() || submitting) return;
-    setSubmitting(true);
+    setSendingAsk(pendingTextAsk);
     try {
       const q = textQuestion.trim();
       const sel = pendingTextAsk.selectedText;
       await routeQuestionToCurrentConversation(`针对以下选中内容：\n> ${sel}\n\n${q}`);
-      closeTextAsk();
-      setTextQuestion('');
+      if (useAcademyStore.getState().pendingTextAsk === pendingTextAsk) {
+        closeTextAsk();
+      }
+    } catch (error) {
+      if (useAcademyStore.getState().pendingTextAsk === pendingTextAsk) {
+        showToast(`发送提问失败：${String(error)}`);
+      }
     } finally {
-      setSubmitting(false);
+      setSendingAsk((current) => current === pendingTextAsk ? null : current);
     }
   };
 
@@ -360,13 +381,19 @@ export function useAppContextMenuController() {
   };
 
   const deleteSessionFileFromMenu = (target: SessionFileTarget) => {
+    const { docId, sessionId } = store;
     void confirmAction({
       title: `删除${target.label || '文件'}「${target.fileName}」？`,
       description: '只清除这个文件的内容，其他文件与聊天记录保留；此操作不可撤销。',
       confirmLabel: '删除文件',
     }).then((accepted) => {
       if (!accepted) return;
-      useAcademyStore.getState().deleteSessionFile({
+      const current = useAcademyStore.getState();
+      if (current.doc.id !== docId || current.activeSessionId !== sessionId || current.viewMode !== viewMode) {
+        showToast('会话已切换，未删除文件');
+        return;
+      }
+      current.deleteSessionFile({
         kind: target.fileKind,
         noteId: target.noteId,
         paperId: target.paperId,

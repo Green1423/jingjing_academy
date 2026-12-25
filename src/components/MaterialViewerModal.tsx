@@ -1,9 +1,11 @@
 import { prefersReducedMotion } from '@/utils/motion';
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import * as Dialog from '@radix-ui/react-dialog';
 import type * as pdfjsLib from 'pdfjs-dist';
 import { usePdfLazyPages } from '@/components/pdf/usePdfLazyPages';
+import { MaterialCaptureOverlay } from '@/components/pdf/MaterialCaptureOverlay';
+import { visiblePdfPage, type captureBounds } from '@/utils/pdfViewport';
 import {
   BoxSelect,
   Camera,
@@ -61,7 +63,11 @@ export const MaterialViewerModal: React.FC = () => {
     useShallow((s) => ({ docId: s.doc.id, viewingMaterialId: s.viewingMaterialId, closeMaterialViewer: s.closeMaterialViewer, startNewSession: s.startNewSession, showToast: s.showToast })),
   );
 
-  const [payload, setPayload] = useState<MaterialViewPayload | null>(null);
+  const [loaded, setLoaded] = useState<{ notebookId: string; payload: MaterialViewPayload } | null>(null);
+  // Subscription updates paint before passive effects run. Bind the payload
+  // during render so even that first frame cannot expose the previous source.
+  const payload = loaded && loaded.notebookId === docId && loaded.payload.source.id === viewingMaterialId
+    ? loaded.payload : null;
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -77,12 +83,6 @@ export const MaterialViewerModal: React.FC = () => {
   const [placingNote, setPlacingNote] = useState(false);
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
   const [captureMode, setCaptureMode] = useState(false);
-  const [captureDrag, setCaptureDrag] = useState<{
-    startX: number;
-    startY: number;
-    curX: number;
-    curY: number;
-  } | null>(null);
   const [capturedCrop, setCapturedCrop] = useState<{
     dataUrl: string;
     base64Data: string;
@@ -144,31 +144,12 @@ export const MaterialViewerModal: React.FC = () => {
     if (!viewport) return;
     const viewportRect = viewport.getBoundingClientRect();
     if (viewportRect.height <= 0) return;
-    const centerY = viewportRect.top + viewportRect.height / 2;
-    let bestPage = -1;
-    let bestVisible = 0;
-    let bestDistance = Number.POSITIVE_INFINITY;
-    pdfPageElementsRef.current.forEach((el, pageNumber) => {
-      const rect = el.getBoundingClientRect();
-      const visible = Math.max(
-        0,
-        Math.min(rect.bottom, viewportRect.bottom) - Math.max(rect.top, viewportRect.top),
-      );
-      const distance = Math.abs((rect.top + rect.bottom) / 2 - centerY);
-      if (
-        visible > bestVisible + 0.5 ||
-        (Math.abs(visible - bestVisible) <= 0.5 && visible > 0 && distance < bestDistance)
-      ) {
-        bestPage = pageNumber - 1;
-        bestVisible = visible;
-        bestDistance = distance;
-      }
-    });
-    if (bestPage >= 0 && bestPage !== pageIdxRef.current) {
-      pageIdxRef.current = bestPage;
-      setPageIdx(bestPage);
+    const page = visiblePdfPage(pdfPageElementsRef.current, viewportRect, pdfPageCount);
+    if (page !== null && page - 1 !== pageIdxRef.current) {
+      pageIdxRef.current = page - 1;
+      setPageIdx(page - 1);
     }
-  }, [viewportScrollRef]);
+  }, [pdfPageCount]);
 
   useEffect(() => {
     pageIdxRef.current = pageIdx;
@@ -199,7 +180,7 @@ export const MaterialViewerModal: React.FC = () => {
   useEffect(() => {
     flushPendingAnnotationSave();
     if (!viewingMaterialId) {
-      setPayload(null);
+      setLoaded(null);
       setPdfDoc(null);
       setPdfPageCount(0);
       clearProgrammaticScrollLock();
@@ -209,6 +190,9 @@ export const MaterialViewerModal: React.FC = () => {
     let releasePdf: (() => void) | undefined;
     clearProgrammaticScrollLock();
     setLoading(true);
+    setLoaded(null);
+    setAnnotations({ strokes: [], stickyNotes: [] });
+    zoomAnchorRef.current = null;
     setError(null);
     setPageIdx(0);
     pageIdxRef.current = 0;
@@ -218,13 +202,13 @@ export const MaterialViewerModal: React.FC = () => {
     setEditingNoteId(null);
     setCaptureMode(false);
     setCapturedCrop(null);
-    setCaptureDrag(null);
 
     (async () => {
       try {
         const res = await api.loadStudyMaterialView(docId, viewingMaterialId);
         if (cancelled) return;
-        setPayload(res);
+        if (res.source.id !== viewingMaterialId) throw new Error('资料已变更，请重新打开');
+        setLoaded({ notebookId: docId, payload: res });
         setAnnotations(res.annotations ?? { strokes: [], stickyNotes: [] });
 
         if (res.renderKind === 'pdf') {
@@ -312,11 +296,6 @@ export const MaterialViewerModal: React.FC = () => {
     return () => window.clearTimeout(id);
   }, [zoom, pdfPageCount, payload?.renderKind, syncActivePageFromViewport]);
 
-  // A drag marquee never survives a page/zoom change.
-  useEffect(() => {
-    setCaptureDrag(null);
-  }, [pageIdx, zoom, captureMode]);
-
   useEffect(
     () => () => {
       if (programmaticScrollTimerRef.current !== null) {
@@ -399,7 +378,17 @@ export const MaterialViewerModal: React.FC = () => {
         : 1;
 
   const currentSection = payload?.sections[Math.min(pageIdx, Math.max(0, (payload?.sections.length ?? 1) - 1))];
-  const pageNotes = annotations.stickyNotes.filter((n) => n.pageIndex === pageIdx);
+  const notesByPage = useMemo(() => {
+    const pages = new Map<number, MaterialStickyNote[]>();
+    for (const note of annotations.stickyNotes) {
+      const { pageIndex } = note;
+      const bucket = pages.get(pageIndex);
+      if (bucket) bucket.push(note);
+      else pages.set(pageIndex, [note]);
+    }
+    return pages;
+  }, [annotations.stickyNotes]);
+  const pageNotes = notesByPage.get(pageIdx) ?? [];
 
   const handleStageClickForNote = (e: React.MouseEvent<HTMLDivElement>, targetPageIndex = pageIdx) => {
     if (!placingNote) return;
@@ -508,10 +497,9 @@ export const MaterialViewerModal: React.FC = () => {
       showToast('当前页正在加载，请稍候再试');
       return;
     }
-    const activePageNotes = annotations.stickyNotes.filter((n) => n.pageIndex === pageIdx);
     const noteSummary =
-      activePageNotes.length > 0
-        ? `\n我在第 ${pageIdx + 1} 页还做了 ${activePageNotes.length} 条批注：${activePageNotes
+      pageNotes.length > 0
+        ? `\n我在第 ${pageIdx + 1} 页还做了 ${pageNotes.length} 条批注：${pageNotes
             .map((n) => `「${n.text}」`)
             .join('、')}`
         : '';
@@ -533,40 +521,14 @@ export const MaterialViewerModal: React.FC = () => {
     );
   };
 
-  const startCaptureDrag = (e: React.PointerEvent<HTMLDivElement>) => {
-    e.stopPropagation();
-    if (!captureMode) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    setCapturedCrop(null);
-    setCaptureDrag({ startX: x, startY: y, curX: x, curY: y });
-  };
-
-  const moveCaptureDrag = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!captureDrag) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    setCaptureDrag((prev) =>
-      prev ? { ...prev, curX: e.clientX - rect.left, curY: e.clientY - rect.top } : null,
-    );
-  };
-
-  const finishCaptureDrag = (e: React.PointerEvent<HTMLDivElement>, pageIndex: number) => {
-    if (!captureDrag) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const rx = Math.min(captureDrag.startX, captureDrag.curX);
-    const ry = Math.min(captureDrag.startY, captureDrag.curY);
-    const rw = Math.abs(captureDrag.curX - captureDrag.startX);
-    const rh = Math.abs(captureDrag.curY - captureDrag.startY);
-    setCaptureDrag(null);
+  const finishCaptureDrag = (area: ReturnType<typeof captureBounds>, width: number, height: number, pageIndex: number) => {
     const cropped = cropVisualRegion(
-      rx,
-      ry,
-      rw,
-      rh,
-      rect.width,
-      rect.height,
+      area.left,
+      area.top,
+      area.width,
+      area.height,
+      width,
+      height,
       payload?.renderKind === 'pdf' ? pageIndex : undefined,
     );
     if (cropped) {
@@ -580,19 +542,6 @@ export const MaterialViewerModal: React.FC = () => {
     }
   };
 
-  const renderCaptureSelection = () =>
-    captureDrag ? (
-      <div
-        style={{
-          left: Math.min(captureDrag.startX, captureDrag.curX),
-          top: Math.min(captureDrag.startY, captureDrag.curY),
-          width: Math.abs(captureDrag.curX - captureDrag.startX),
-          height: Math.abs(captureDrag.curY - captureDrag.startY),
-        }}
-        className="absolute border-2 border-jj-cobalt bg-jj-cobalt/20 rounded-lg pointer-events-none"
-      />
-    ) : null;
-
   const renderStickyNotes = (notes: MaterialStickyNote[]) =>
     notes.map((note) => {
       const isEditing = editingNoteId === note.id;
@@ -600,11 +549,15 @@ export const MaterialViewerModal: React.FC = () => {
         <div
           key={note.id}
           onClick={(e) => e.stopPropagation()}
-          style={{ left: `${note.xPct}%`, top: `${note.yPct}%` }}
-          className="absolute z-30"
+          style={{
+            // Keep the persisted anchor unchanged when the page is zoomed.
+            left: `clamp(0px, ${note.xPct}%, 100% - ${isEditing ? '14rem' : '180px'})`,
+            top: `clamp(0px, ${note.yPct}%, 100% - ${isEditing ? '8rem' : '2rem'})`,
+          }}
+          className={`absolute z-30 max-w-full ${isEditing ? 'max-h-full overflow-y-auto overscroll-contain rounded-2xl' : ''}`}
         >
           {isEditing ? (
-            <div className="w-56 p-2.5 rounded-2xl bg-jj-cream text-jj-brown-ink border border-jj-gold/60 shadow-xl space-y-2 text-xs">
+            <div className="w-56 max-w-full max-h-32 overflow-y-auto overscroll-contain p-2.5 rounded-2xl bg-jj-cream text-jj-brown-ink border border-jj-gold/60 shadow-xl space-y-2 text-xs">
               <div className="flex items-center justify-between">
                 <span className="font-semibold flex items-center gap-1 text-jj-11">
                   <StickyNote className="w-3 h-3" />
@@ -613,6 +566,7 @@ export const MaterialViewerModal: React.FC = () => {
                 <div className="flex items-center gap-1">
                   <button
                     type="button"
+                    aria-label="删除批注"
                     onClick={() => {
                       scheduleSave({
                         ...annotations,
@@ -626,6 +580,7 @@ export const MaterialViewerModal: React.FC = () => {
                   </button>
                   <button
                     type="button"
+                    aria-label="收起批注"
                     onClick={() => setEditingNoteId(null)}
                     className="p-0.5 hover:bg-[var(--md-sys-color-scrim)]/10 rounded"
                   >
@@ -635,6 +590,7 @@ export const MaterialViewerModal: React.FC = () => {
               </div>
               <textarea
                 autoFocus
+                aria-label="页内批注内容"
                 rows={3}
                 value={note.text}
                 onChange={(e) => {
@@ -668,10 +624,10 @@ export const MaterialViewerModal: React.FC = () => {
     <Dialog.Root open={Boolean(viewingMaterialId)} onOpenChange={(o) => !o && closeMaterialViewer()}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 bg-[var(--md-sys-color-scrim)]/75 z-50" />
-        <Dialog.Content data-slot="dialog-content" className="fixed inset-3 md:inset-6 z-50 rounded-3xl bg-[var(--md-sys-color-surface)] border border-[var(--md-sys-color-outline-variant)] shadow-2xl flex flex-col overflow-hidden">
+        <Dialog.Content aria-describedby={undefined} data-slot="dialog-content" className="fixed inset-3 md:inset-6 z-50 rounded-3xl bg-[var(--md-sys-color-surface)] border border-[var(--md-sys-color-outline-variant)] shadow-2xl flex flex-col overflow-hidden">
           {/* Header & Reference Annotation Toolbar */}
-          <div className="px-4 py-2.5 border-b border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] flex items-center justify-between gap-2 flex-wrap shrink-0">
-            <div className="flex items-center gap-2.5 min-w-0">
+          <div className="jj-reader-toolbar relative px-4 py-2.5 border-b border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)] flex items-center justify-between gap-2 flex-wrap shrink-0">
+            <div className="flex items-center gap-2.5 min-w-0 max-lg:w-full max-lg:min-h-8 max-lg:pr-10">
               <Dialog.Title className="text-sm font-semibold truncate max-w-[200px] sm:max-w-[300px]">
                 <InlineMath text={payload?.source.title ?? '打开学习资料...'} />
               </Dialog.Title>
@@ -790,6 +746,7 @@ export const MaterialViewerModal: React.FC = () => {
 
               <button
                 type="button"
+                disabled={loading || !!error || !payload}
                 onClick={() => void handleAskAiAboutMaterial()}
                 className="jj-btn-sm inline-flex items-center gap-1.5 px-3 rounded-full text-xs font-medium bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] hover:opacity-90"
                 title={
@@ -809,7 +766,7 @@ export const MaterialViewerModal: React.FC = () => {
               <button
                 type="button"
                 onClick={closeMaterialViewer}
-                className="jj-btn-sm jj-btn-icon p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]"
+                className="jj-btn-sm jj-btn-icon max-lg:absolute max-lg:top-2.5 max-lg:right-4 p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]"
                 title="关闭资料阅读器"
               >
                 <X className="w-4 h-4" />
@@ -820,9 +777,7 @@ export const MaterialViewerModal: React.FC = () => {
           {/* Document Viewport with Per-Page Ink + Sticky Note Layer */}
           <div
             ref={viewportScrollRef}
-            className={`flex-1 overflow-auto p-4 md:p-8 flex items-start bg-jj-obsidian ${
-              payload?.renderKind === 'pdf' ? 'justify-center-safe' : 'justify-center'
-            }`}
+            className="flex-1 min-h-0 overflow-auto p-4 md:p-8 flex items-start justify-center-safe bg-[var(--md-sys-color-surface-container-highest)]"
           >
             {loading ? (
               <div className="my-auto flex items-center gap-2 text-sm text-[var(--md-sys-color-on-surface-variant)]">
@@ -867,7 +822,7 @@ export const MaterialViewerModal: React.FC = () => {
                           className="absolute inset-0 z-0"
                         />
 
-                        {!isReady && (
+                        {!isReady && (isWarm || status === 'error') && (
                           <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2.5 px-6 text-center">
                             {status === 'error' ? (
                               <>
@@ -911,7 +866,7 @@ export const MaterialViewerModal: React.FC = () => {
                         )}
 
                         {/* Per-page ink (stroke list is filtered by pageIndex inside InkSvgOverlay) */}
-                        <InkSvgOverlay
+                        {(isWarm || inkConfig.activeTool !== 'pointer') && <InkSvgOverlay
                           key={viewingMaterialId}
                           strokes={annotations.strokes}
                           config={inkConfig}
@@ -921,7 +876,7 @@ export const MaterialViewerModal: React.FC = () => {
                             scheduleSave({ ...annotations, strokes: nextStrokes })
                           }
                           className="z-20"
-                        />
+                        />}
 
                         {/* Ruler only on the active rendered page (coords relative to this page) */}
                         {isActive && isReady && inkConfig.rulerEnabled && !captureMode && (
@@ -932,21 +887,16 @@ export const MaterialViewerModal: React.FC = () => {
                           />
                         )}
 
-                        {renderStickyNotes(
-                          annotations.stickyNotes.filter((n) => n.pageIndex === pageIndex),
-                        )}
+                        {renderStickyNotes(notesByPage.get(pageIndex) ?? [])}
 
                         {/* Marquee capture only on the active rendered page, cropping this page's canvas */}
                         {isActive && isReady && captureMode && (
-                          <div
-                            data-pdf-capture-overlay={pageNumber}
-                            onPointerDown={startCaptureDrag}
-                            onPointerMove={moveCaptureDrag}
-                            onPointerUp={(e) => finishCaptureDrag(e, pageIndex)}
-                            className="absolute inset-0 z-40 bg-[var(--md-sys-color-scrim)]/10 touch-none"
-                          >
-                            {renderCaptureSelection()}
-                          </div>
+                          <MaterialCaptureOverlay
+                            key={zoom}
+                            page={pageNumber}
+                            onStart={() => setCapturedCrop(null)}
+                            onCapture={(area, width, height) => finishCaptureDrag(area, width, height, pageIndex)}
+                          />
                         )}
                       </div>
                     );
@@ -956,7 +906,7 @@ export const MaterialViewerModal: React.FC = () => {
               <div
                 ref={stageContainerRef}
                 onClick={handleStageClickForNote}
-                className={`relative shadow-2xl rounded-2xl overflow-hidden bg-jj-paper text-jj-ink ${
+                className={`relative shrink-0 shadow-2xl rounded-2xl overflow-hidden bg-jj-paper text-jj-ink ${
                   placingNote ? 'cursor-copy' : captureMode ? 'cursor-crosshair select-none' : ''
                 }`}
               >
@@ -1033,15 +983,12 @@ export const MaterialViewerModal: React.FC = () => {
 
                 {/* Interactive Image Marquee Screenshot Capture Overlay */}
                 {captureMode && (
-                  <div
-                    data-pdf-capture-overlay="image"
-                    onPointerDown={startCaptureDrag}
-                    onPointerMove={moveCaptureDrag}
-                    onPointerUp={(e) => finishCaptureDrag(e, pageIdx)}
-                    className="absolute inset-0 z-40 bg-[var(--md-sys-color-scrim)]/10 touch-none"
-                  >
-                    {renderCaptureSelection()}
-                  </div>
+                  <MaterialCaptureOverlay
+                    key={zoom}
+                    page="image"
+                    onStart={() => setCapturedCrop(null)}
+                    onCapture={(area, width, height) => finishCaptureDrag(area, width, height, pageIdx)}
+                  />
                 )}
 
                 {/* Per-Page Ink / Highlighter / 10-Shapes / 3-Mode Eraser Overlay */}
@@ -1074,7 +1021,7 @@ export const MaterialViewerModal: React.FC = () => {
           </div>
 
           {/* Captured PDF Screenshot Ask Popover */}
-          {capturedCrop && (
+          {payload && capturedCrop && (
             <form
               onSubmit={(e) => void handleSubmitCapturedCrop(e)}
               className="px-4 py-3 border-t border-[var(--md-sys-color-primary)]/40 bg-[var(--md-sys-color-surface-container-high)] flex items-center gap-3 flex-wrap shrink-0"

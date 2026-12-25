@@ -8,6 +8,10 @@ mod dispatch_canvas;
 mod dispatch_exam;
 mod dispatch_exec;
 mod dispatch_flashcard;
+mod dispatch_lab;
+mod lab_store;
+pub use lab_store::{lab_list, lab_read, lab_delete, validate_lab_id, Lab, LabManifest};
+pub use dispatch_lab::{LabSession, LabTestGate, LabTestRequest, LabTestResult};
 mod dispatch_mathboard;
 mod dispatch_mathboard3d;
 mod dispatch_notebook;
@@ -145,19 +149,29 @@ pub struct ToolOutcome {
 }
 
 impl ToolOutcome {
-    pub fn mainline_read_only(tool_call_id: &str, name: &str) -> Self {
+    fn mainline_error(tool_call_id: &str, name: &str, content: String) -> Self {
         Self {
             tool_call_id: tool_call_id.into(),
             tool_name: name.into(),
-            content: format!(
-                "Error: MAINLINE_THREE_TIER_READ_ONLY — 主线已形成“主线—教学支线—Step 追问分支”三层结构，主线为只读协调层，禁止调用 `{name}` 编辑/新建学习文件或打开教学 Step。请在对应教学支线或其 Step 追问分支操作。"
-            ),
+            content,
             is_error: true,
             concludes_turn: false,
             suppress_prefetch: false,
             lesson_completed: false,
             ui_effect: None,
         }
+    }
+
+    pub fn mainline_read_only(tool_call_id: &str, name: &str) -> Self {
+        Self::mainline_error(tool_call_id, name, format!(
+            "Error: MAINLINE_THREE_TIER_READ_ONLY — 主线已形成“主线—教学支线—Step 追问分支”三层结构，主线为只读协调层，禁止调用 `{name}` 编辑/新建学习文件或打开教学 Step。请在对应教学支线或其 Step 追问分支操作。"
+        ))
+    }
+
+    pub fn mainline_teaching_read_only(tool_call_id: &str, name: &str) -> Self {
+        Self::mainline_error(tool_call_id, name, format!(
+            "Error: MAINLINE_TEACHING_STAGE_READ_ONLY — 主线已有支线，不能用 `{name}` 加载技能、打开或制作教学舞台。请引导用户进入对应支线，或用 delegate_teaching_task 委派新任务。"
+        ))
     }
 }
 
@@ -216,6 +230,10 @@ pub enum StudyUiEffect {
         #[serde(default)]
         questions: Vec<AskUserQuestionItem>,
     },
+    #[serde(rename_all = "camelCase")]
+    OpenLab { lab_id: String, title: String, reason: String },
+    #[serde(rename_all = "camelCase")]
+    LabUpdated { lab_id: String },
     OpenStage {
         stage: StageKind,
         title: String,
@@ -271,6 +289,7 @@ pub struct StudyToolContext {
     pub approval_tx: Option<mpsc::Sender<CommandApprovalRequest>>,
     pub ask_user_gate: Arc<AskUserGate>,
     pub ask_user_tx: Option<mpsc::Sender<AskUserRequest>>,
+    pub lab: Option<LabSession>,
     pub llm: Option<Arc<LlmRegistry>>,
     pub active_provider: String,
     pub active_model: String,
@@ -331,6 +350,7 @@ impl ToolRole {
     /// active `TeachingMode::allowed_tools()`.
     fn permits(self, name: &str) -> bool {
         const ALL_TOOLS: &[&str] = &[
+            "lab_upsert", "lab_patch", "lab_read", "lab_run_tests",
             "notebook_update_overview", "open_teaching_stage", "mathboard_read",
             "mathboard_upsert", "mathboard_remove", "mathboard_create_file",
             "mathboard_set_dimension", "mathboard3d_read", "mathboard3d_upsert",
@@ -357,6 +377,7 @@ impl ToolRole {
             Self::TeachingBranch => matches!(
                 name,
                 "notebook_read_state"
+                    | "lab_upsert" | "lab_patch" | "lab_read" | "lab_run_tests"
                     | "mathboard_read" | "mathboard_upsert" | "mathboard_remove"
                     | "mathboard_create_file" | "mathboard_set_dimension"
                     | "mathboard3d_read" | "mathboard3d_upsert" | "mathboard3d_remove"
@@ -481,12 +502,30 @@ impl ToolEngine {
         raw_args: &str,
         ctx: &StudyToolContext,
     ) -> ToolOutcome {
-        if mainline_file_or_step_tool(name) && !ctx.origin_is_branch {
+        if !ctx.origin_is_branch && (name == "skill" || mainline_file_or_step_tool(name)) {
             let doc = ctx.document.read().await;
-            if mainline_three_tier_file_lock(&doc, doc.active_session_id.as_deref()) {
+            let sid = doc.active_session_id.as_deref();
+            if name != "skill" && mainline_three_tier_file_lock(&doc, sid) {
                 return ToolOutcome::mainline_read_only(tool_call_id, name);
             }
+            // Delegation creates the child in the UI, outside this turn's snapshot.
+            if mainline_teaching_tool(name)
+                && (ctx.teaching_branches_this_turn.load(std::sync::atomic::Ordering::SeqCst) > 0
+                    || mainline_has_branches(&doc, sid))
+            {
+                return ToolOutcome::mainline_teaching_read_only(tool_call_id, name);
+            }
         }
+        self.execute_dispatch(tool_call_id, name, raw_args, ctx).await
+    }
+
+    async fn execute_dispatch(
+        &self,
+        tool_call_id: &str,
+        name: &str,
+        raw_args: &str,
+        ctx: &StudyToolContext,
+    ) -> ToolOutcome {
         let args: Value = match serde_json::from_str::<Value>(raw_args) {
             Ok(v) if v.is_object() => v,
             _ => {
@@ -585,6 +624,11 @@ impl ToolEngine {
                 ui_effect: None,
             };
         }
+        // The concierge has its own conversation, independent of the classroom
+        // selected in the notebook. Its role and mode have already been checked.
+        if role == ToolRole::ConciergeAcademic && name == "skill" {
+            return self.execute_dispatch(tool_call_id, name, raw_args, ctx).await;
+        }
         self.execute_one(tool_call_id, name, raw_args, ctx).await
     }
 
@@ -596,6 +640,7 @@ impl ToolEngine {
     ) -> Result<DispatchOutput, ToolError> {
         match name {
             "notebook_update_overview" => dispatch_notebook::update_overview(args, ctx).await,
+            "lab_upsert" | "lab_patch" | "lab_read" | "lab_run_tests" => dispatch_lab::dispatch(name, args, ctx).await,
             "open_teaching_stage" => dispatch_stage::open_teaching_stage(args, ctx).await,
             "study_file_select" => dispatch_stage::study_file_select(args, ctx).await,
             "study_file_create" => dispatch_stage::study_file_create(args, ctx).await,
@@ -686,10 +731,26 @@ pub fn mainline_three_tier_file_lock(doc: &kernel_vault::CanvasDocument, session
     })
 }
 
+/// A mainline becomes a coordination surface as soon as it has any direct
+/// branch. This is intentionally broader than the three-tier file lock, which
+/// protects only the deeper mainline → teaching-task → Step-followup tree.
+pub fn mainline_has_branches(doc: &kernel_vault::CanvasDocument, session_id: Option<&str>) -> bool {
+    let Some(mainline_id) = session_id else { return false };
+    let Some(mainline) = doc.sessions.iter().find(|session| session.id == mainline_id) else { return false };
+    if branch_parent_id(mainline).is_some() { return false; }
+    doc.sessions.iter().any(|branch| branch_parent_id(branch) == Some(mainline_id))
+}
+
+/// Independent labs have no teaching stage and retain their three-tier lock.
+pub fn mainline_teaching_tool(name: &str) -> bool {
+    name == "skill" || (mainline_file_or_step_tool(name) && !name.starts_with("lab_"))
+}
+
 pub fn mainline_file_or_step_tool(name: &str) -> bool {
     matches!(
         name,
-        "open_teaching_stage" | "study_file_create" | "study_file_select" | "markdown_note_upsert"
+        "lab_upsert" | "lab_patch" | "lab_run_tests"
+            | "open_teaching_stage" | "study_file_create" | "study_file_select" | "markdown_note_upsert"
             | "canvas_upsert_card" | "canvas_insert_math_image" | "canvas_connect"
             | "mathboard_upsert" | "mathboard_remove" | "mathboard_create_file"
             | "mathboard_set_dimension" | "mathboard3d_upsert" | "mathboard3d_remove"

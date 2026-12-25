@@ -91,6 +91,8 @@ export interface AcademyStore {
   settingsOpen: boolean;
   activeTab: WorkspaceTab;
   stepMode: boolean;
+  /** Transient. A pending fork cannot survive exit, even if the same Step is reopened. */
+  stepExitVersion: number;
   marqueeMode: boolean;
   editingCardId: string | null;
   selectedCardId: string | null;
@@ -190,6 +192,7 @@ export interface AcademyStore {
 
   // Chat Drawer History
   chatItems: ChatDrawerItem[];
+  prefillChat: import('./prefillChat').PrefillChat | null;
   toastMessage: string | null;
   /** 待重试的失败动作。接受重试时立即收起，失败时重新提供。 */
   retryPrompt: RetryPrompt | null;
@@ -263,7 +266,7 @@ moveMindmapNode: (nodeId: string, newParentId: string) => boolean;
     requirement: string;
   }) => Promise<void>;
   setMobileSessionPane: (p: 'chat' | 'stage') => void;
-  openSession: (sessionId: string, options?: { preserveChrome?: boolean }) => Promise<void>;
+  openSession: (sessionId: string, options?: { preserveChrome?: boolean; exitStepMode?: boolean }) => Promise<void>;
   switchSessionArtifact: (stage: 'canvas' | 'mindmap' | 'slide' | 'flashcard' | 'note' | 'math') => void;
   startNewSession: (
     initialPrompt?: string,
@@ -355,7 +358,7 @@ moveMindmapNode: (nodeId: string, newParentId: string) => boolean;
   ) => void;
   importNativeStudyFiles: (notebookId?: string) => Promise<NotebookSource[]>;
   uploadStudyFiles: (files: File[], notebookId?: string) => Promise<NotebookSource[]>;
-  deleteNotebookSource: (sourceId: string) => void;
+  deleteNotebookSource: (sourceId: string) => Promise<void>;
   launchStageForSession: (stage: StageKind, reason?: string) => void;
   selectNotebook: (id: string) => Promise<void>;
   createNewNotebook: (title: string) => Promise<void>;
@@ -363,7 +366,7 @@ moveMindmapNode: (nodeId: string, newParentId: string) => boolean;
   /** True when the edit was accepted in memory. Persistence is queued separately. */
   mutateDocument: (
     updater: (doc: CanvasDocument) => CanvasDocument,
-    options?: { preserveHistory?: boolean },
+    options?: { preserveHistory?: boolean; backgroundFileChange?: boolean },
   ) => boolean;
   undoDocument: () => void;
   redoDocument: () => void;

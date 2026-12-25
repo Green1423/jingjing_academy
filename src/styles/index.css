@@ -184,6 +184,18 @@ body {
   padding-left: env(safe-area-inset-left, 0px);
 }
 
+.jj-slide-surface {
+  background-color: var(--md-sys-color-surface-container);
+  --paper-ink: color-mix(in srgb, var(--md-sys-color-on-surface) 11%, transparent);
+}
+.jj-reader-toolbar button:not([role='switch'], [data-color]) {
+  height: var(--jj-control-sm);
+  min-height: var(--jj-control-sm);
+  border-radius: 999px;
+}
+.jj-create-grid > button.group:nth-child(odd):last-child,
+.jj-create-grid > button.group:nth-child(5):has(+ [aria-expanded]) { grid-column: span 2; }
+
 /* Paper background patterns (blank / lined / grid / dot) for both Dark & Light canvas */
 .paper-dark {
   background-color: #141517;
@@ -422,11 +434,11 @@ body {
     height: var(--jj-glyph);
     flex: none;
   }
-  > svg:only-child { margin-inline: auto; }
+  &:where(.jj-btn-icon, .grid, .inline-grid) > svg:only-child { margin-inline: auto; }
 }
-.jj-settings-nav button { justify-content: flex-start; }
+.jj-settings-dialog .jj-settings-nav button { justify-content: flex-start; }
 @media (width < 40rem) {
-  .jj-settings-nav button { justify-content: center; }
+  .jj-settings-dialog .jj-settings-nav button { justify-content: center; }
 }
 .jj-composer-actions button:has(.truncate) { min-width: 0; flex-shrink: 1; }
 .jj-composer-actions button > svg:last-child:not(:first-child) { width: 0.875rem; }
@@ -442,6 +454,15 @@ body {
 }
 .jj-note-header button, .jj-note-toolbar button { border-radius: var(--radius-jj-sm); }
 .jj-start-options { --jj-target: 3rem; }
+.jj-touch-button { position: relative; height: 2rem; --jj-target: 2rem; }
+@media (pointer: coarse) {
+  .jj-touch-button::before {
+    content: '';
+    position: absolute;
+    inset: -8px 0;
+    min-height: 48px;
+  }
+}
 @media (max-width: 767px), (max-height: 540px) {
   .jj-note-header, .jj-note-toolbar, .jj-ink-tools { --jj-target: 2.375rem; }
   .jj-flow-tools { --jj-target: var(--jj-control-md); }
@@ -1112,7 +1133,11 @@ body {
 }
 @media (min-width: 40rem) and (max-height: 540px) {
   /* The landscape camera cutout can leave less than 700px for the entire row. */
-  @container board (width < 45rem) {
+  @container board (36rem <= width < 52rem) {
+    .jj-board-header > div:first-child { flex-wrap: nowrap; gap: 4px; }
+    .jj-board-actions { flex-wrap: nowrap; }
+    .jj-board-actions > div:last-child { flex-wrap: nowrap; gap: 2px; }
+    .jj-board-header h2 + span, [data-testid="mb-step-context"] { display: none; }
     .jj-board-title { flex-basis: 0; }
     .jj-board-actions button[aria-haspopup='dialog'] > span { display: none; }
   }
@@ -2015,6 +2040,65 @@ textarea,
   .jj-start-options > button { padding-inline: 4px; font-size: 0.75rem; }
   .jj-start-options > button:focus-visible { outline-offset: -4px; }
 }
+/* Width of the paper, excluding the notebook sidebar and paper list. */
+.jj-exam-stage { container: paper / inline-size; }
+@media (width < 48rem) {
+  .jj-exam-bank-body[data-choosing='false'] > aside { display: none; }
+  .jj-exam-bank-body[data-choosing='true'] > aside { max-height: 100%; }
+  .jj-exam-bank-body[data-choosing='true'] > div { display: none; }
+}
+@container paper (width < 48rem) {
+  .jj-exam-header { padding: 4px 10px; gap: 4px; }
+  .jj-exam-header > div:first-child { flex: 1 1 12rem; }
+  .jj-exam-header > div:last-child { margin-left: auto; }
+  .jj-exam-header > div > p { display: none; }
+  .jj-exam-layout { flex-direction: column; }
+  .jj-exam-layout > aside {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    overflow-x: auto;
+    gap: 10px;
+    padding: 5px 10px;
+    white-space: nowrap;
+    scrollbar-width: thin;
+  }
+  .jj-exam-layout > aside > div {
+    display: flex;
+    flex-wrap: nowrap;
+    flex: none;
+    margin: 0;
+    align-items: center;
+  }
+  .jj-exam-layout > aside > .grid button { width: 30px; height: 30px; }
+  .jj-exam-score { padding: 2px 8px; gap: 6px; }
+  .jj-exam-score > * { margin: 0; }
+  .jj-exam-score > div:first-child, .jj-exam-score > :nth-child(n+3) { display: none; }
+  .jj-exam-score .text-2xl { font-size: 14px; line-height: 22px; }
+  .jj-exam-body { padding: 10px; }
+  .jj-exam-body > div > :not(:last-child) { margin-block-end: 10px; }
+  .jj-exam-body .prose-math { overflow-wrap: anywhere; }
+  .jj-exam-body .p-5 { padding: 10px 12px; }
+  .jj-exam-body button.p-4 { padding: 8px 12px; }
+}
+.jj-shelf-toggle, .jj-exam-feedback { display: none; }
+@container paper (width < 48rem) {
+  .jj-exam-feedback { display: block; }
+}
+.jj-file-shelf-header:only-child { padding-block: 2px; border: 0; }
+@media (max-height: 540px) {
+  .jj-composer-telemetry { display: none; }
+  .jj-chat-footer { padding-block: 3px; max-height: 60dvh; overflow-y: auto; }
+  .jj-chat-footer .composer-float-shadow { padding: 3px 10px; border-radius: 18px; margin: 0; }
+  .jj-chat-footer .composer-float-shadow textarea { display: block; height: 26px; max-height: 64px; }
+  .jj-chat-footer .composer-float-shadow textarea:focus { height: 44px; }
+  .jj-chat-footer .jj-composer-actions { margin-top: 0; }
+  .jj-chat-footer .jj-composer-actions button { min-height: 36px; height: 36px; }
+  .jj-file-shelf { margin-top: 3px; }
+  .jj-file-shelf-header { padding-block: 1px; }
+  .jj-shelf-toggle { display: block; margin-right: auto; }
+  .jj-file-shelf[data-expanded='false'] > :last-child:not(:only-child) { display: none; }
+}
 /* In landscape the sheet is too short to stack two independent scrollers. */
 @media (min-width: 40rem) and (max-height: 540px) {
   /* Keep each row stationary between the first click (properties) and a double-click (edit). */
@@ -2023,6 +2107,7 @@ textarea,
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     grid-template-rows: auto auto minmax(4.5rem, 1fr);
   }
+  .jj-board-sheet .jj-algebra-panel > :first-child { grid-column: 1 / -1; }
   .jj-board-sheet .jj-algebra-list {
     grid-column: 1;
     grid-row: 2 / -1;
@@ -2172,11 +2257,11 @@ textarea,
 .jj-ink-tools > div > button { min-width: 0; padding-inline: 0.125rem; }
 /* The portal is outside the safe-area frame. Leave the workspace tools
    reachable while a retry waits. Older WebViews fall back to the header. */
-.jj-flow-tools, .jj-note-toolbar { anchor-name: --jj-tools; }
+.jj-flow-tools, .jj-note-toolbar, .jj-slide-tools { anchor-name: --jj-tools; }
 .jj-toast-host {
   --jj-header-bottom: calc(env(safe-area-inset-top, 0px) + 57px);
   --jj-toast-gap: 0.625rem;
-  --jj-tools-limit: 25dvh;
+  --jj-tools-limit: 45dvh;
   top: calc(var(--jj-header-bottom) + var(--jj-toast-gap));
   inset-inline: calc(max(env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px)) + 0.75rem);
   max-width: 34rem;
@@ -2191,53 +2276,64 @@ textarea,
       anchor(--jj-board-view bottom, 0px)
     ) + var(--jj-toast-gap));
   }
-  .jj-reminder {
-    top: max(4rem, calc(anchor(--jj-board-header bottom, 0px) + 0.5rem),
-      calc(anchor(--jj-board-view bottom, 0px) + 0.5rem));
-  }
 }
 .jj-toast, .jj-retry { box-shadow: var(--jj-elevation-2); }
-.jj-retry ~ * .jj-toast { width: 100%; margin-top: 0.5rem; }
+.jj-toast-host > [role]:not(:empty), .jj-toast-host > .jj-reminder { margin-top: 0.5rem; }
+.jj-toast-host > [role]:first-child { margin-top: 0; }
+.jj-retry ~ * .jj-toast { width: 100%; }
+/* Keep actions out of modal focus traps. Feedback for the dialog itself
+   stays readable at the safe top edge without intercepting taps. */
+body:has([aria-modal="true"], [data-slot="dialog-content"], .jj-sheet-overlay) .jj-toast-host {
+  z-index: 110;
+  top: calc(env(safe-area-inset-top, 0px) + 4px);
+  max-width: min(34rem, 100vw - 7rem);
+  display: block;
+  & > .jj-retry, & > .jj-reminder { display: none; }
+  & > [role] { margin-top: 0; }
+  & .jj-toast { pointer-events: none; padding-block: 4px; }
+  & .jj-toast-message { -webkit-line-clamp: 1; }
+}
+/* Leave the lower-left zoom controls usable even with all three cards. */
+@media (width < 40rem) and (height > 540px) {
+  body:has(.react-flow__controls) .jj-toast-host:has(.jj-retry) .jj-reminder {
+    margin-inline-start: 4.5rem;
+    width: calc(100% - 4.5rem);
+  }
+}
 @media (max-height: 540px) {
-  /* On short screens put the temporary text first. Keep the action in
-     its own fixed row below the toolbar even after the text expires. */
-  .jj-toast-host { --jj-tools-limit: 0px; --jj-toast-gap: 0.375rem; max-width: 28rem; }
-  .jj-toast-host:has(.jj-retry) {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(3.25rem, auto) auto;
-    row-gap: 0.625rem;
-  }
-  /* A landscape board has room for one notification row between its
-     camera controls and the lesson timeline. Keep retry still on expiry. */
-  @media (min-width: 40rem) {
-    body:has(.jj-board-header) .jj-toast-host:has(.jj-retry) {
-      inset-inline: calc(env(safe-area-inset-left, 0px) + 0.75rem) calc(env(safe-area-inset-right, 0px) + 0.75rem);
-      max-width: 44rem;
-      grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
-      grid-template-rows: auto;
-      column-gap: 0.5rem;
-      align-items: start;
-    }
-    body:has(.jj-board-header) .jj-toast-host > .jj-retry { grid-area: 1 / 1; padding-block: 0; }
-    body:has(.jj-board-header) .jj-retry ~ [role] { grid-area: 1 / 2; align-self: center; }
-    body:has(.jj-board-header) .jj-retry ~ [role] .jj-toast { padding-block: 4px; }
-  }
+  .jj-toast-host { --jj-toast-gap: 0.375rem; max-width: 44rem; }
+  .jj-toast { padding-block: 0.375rem; max-height: 44px; }
+  .jj-toast-message { -webkit-line-clamp: 1; }
+  .jj-retry { padding-block: 0; }
   .jj-reminder {
-    left: 50%;
-    right: auto;
-    translate: -50% 0;
     display: flex;
-    width: min(30rem, 92vw);
+    max-width: 30rem;
+    align-items: center;
     gap: 0.5rem;
     padding: 0.375rem;
   }
   .jj-reminder > div:first-child { min-width: 0; flex: 1; margin-bottom: 0; }
-  .jj-toast-host > [role] { grid-area: 1 / 1; align-self: end; }
-  .jj-retry { grid-area: 2 / 1; }
-  .jj-retry ~ * .jj-toast { margin-top: 0; }
-  .jj-toast { padding-block: 0.375rem; }
-  .jj-toast-message { -webkit-line-clamp: 2; }
+  .jj-reminder > div:last-child { flex-shrink: 0; }
+  @media (min-width: 40rem) {
+    body:has(.react-flow__controls) .jj-toast-host:has(.jj-reminder, .jj-retry):not([aria-hidden="true"]) {
+      inset-inline-start: calc(env(safe-area-inset-left, 0px) + 11.5rem);
+      inset-inline-end: calc(env(safe-area-inset-right, 0px) + 0.75rem);
+    }
+    .jj-toast-host:has(.jj-retry) {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0.375rem 0.5rem;
+    }
+    .jj-toast-host:has(.jj-retry) > [role] { grid-area: 1 / 2; display: flex; margin-top: 0; }
+    .jj-retry ~ [role] .jj-toast {
+      max-height: none;
+      padding-block: 0;
+      align-items: center;
+    }
+    .jj-retry ~ [role] .jj-toast > svg { margin-top: 0; }
+    .jj-retry ~ [role] .jj-toast-message { -webkit-line-clamp: 2; }
+    .jj-toast-host:has(.jj-retry) > .jj-reminder { grid-column: 1 / -1; margin-top: 0; }
+  }
 }
 
 /* Active session-file marker does not shift the row. */
@@ -2326,6 +2422,12 @@ select:focus-visible {
   outline: 2px solid var(--md-sys-color-primary);
   outline-offset: 1px;
   box-shadow: 0 0 0 2px var(--md-sys-color-focus-ring);
+}
+
+/* The rounded composer already indicates focus via :focus-within. */
+.composer-float-shadow textarea:focus-visible {
+  outline: none;
+  box-shadow: none;
 }
 
 :where(button, a[href], summary, [role='button'], [tabindex]):focus-visible {
@@ -2456,6 +2558,13 @@ html:not([data-jj-capturing]) .animate-spin {
 
 
 [data-slide-dragging] { opacity: .5; }
+@media (min-width: 48rem) {
+  .jj-slide-strip .group:is(:hover, :focus-within) .jj-slide-row-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .jj-slide-strip .group:is(:hover, :focus-within) .jj-slide-meta { visibility: hidden; }
+}
 [data-slide-drop] { outline: 3px solid var(--md-sys-color-primary); outline-offset: -3px; }
 [data-slide-pager]:has([data-slide-dragging]) button { cursor: grabbing; }
 @media (hover: hover) and (pointer: fine) {

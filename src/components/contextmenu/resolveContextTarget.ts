@@ -280,9 +280,10 @@ export function resolveContextTarget({
     if (step) {
       resolved = {
         kind: 'step',
+        snapshot: step,
         stepIndex: step.stepIndex,
         summary: step.summary,
-        bubble: step.focus.bubble ?? '',
+        bubble: step.focus?.bubble ?? '',
         isFinal: Boolean(step.isFinal),
       };
     }

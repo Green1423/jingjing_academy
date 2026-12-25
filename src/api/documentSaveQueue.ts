@@ -11,12 +11,12 @@ export interface LatestSaveQueue<T> {
   flush(): Promise<void>;
 }
 
-type SaveJob<T> = { value: T; resolvers: Array<(ok: boolean) => void> };
+type SaveJob<T> = { value: T; result: Promise<boolean>; resolve: (ok: boolean) => void };
 
 export function createLatestSaveQueue<T>(options: {
   write: (value: T) => Promise<void>;
   delayMs: number;
-  onError: (error: unknown) => void;
+  onError: (error: unknown, value: T) => void;
   /** Automatic retries for transient filesystem failures (0 keeps fail-fast). */
   maxRetries?: number;
   retryDelayMs?: number;
@@ -54,10 +54,14 @@ export function createLatestSaveQueue<T>(options: {
             );
             continue;
           }
-          options.onError(error);
+          try {
+            options.onError(error, job.value);
+          } catch (listenerError) {
+            console.error('保存失败，错误通知也未能送达', error, listenerError);
+          }
         }
       }
-      for (const resolve of job.resolvers) resolve(ok);
+      job.resolve(ok);
     })().finally(() => {
       inFlight = null;
       if (pending) schedule(0);
@@ -67,22 +71,22 @@ export function createLatestSaveQueue<T>(options: {
 
   return {
     enqueue(value) {
-      return new Promise<boolean>((resolve) => {
-        if (pending) {
-          pending.value = value;
-          pending.resolvers.push(resolve);
-        } else {
-          pending = { value, resolvers: [resolve] };
-        }
-        schedule(options.delayMs);
-      });
+      if (pending) {
+        pending.value = value;
+        return pending.result;
+      }
+      let resolve!: (ok: boolean) => void;
+      const result = new Promise<boolean>((done) => { resolve = done; });
+      pending = { value, result, resolve };
+      schedule(options.delayMs);
+      return result;
     },
     async flush() {
-      if (timer !== null) {
-        clearTimeout(timer);
-        timer = null;
-      }
       while (inFlight || pending) {
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
         if (inFlight) await inFlight;
         else await runNext();
       }

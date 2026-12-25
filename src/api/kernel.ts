@@ -1,5 +1,6 @@
+import type { Lab, LabManifest, LabResult } from '@/utils/interactiveLab/types';
 import { attachmentKind } from '@/utils/attachmentPolicy';
-import type { PrefetchRecord, PrefetchRegistration } from '@/types/prefetch';
+import type { PrefetchChatProjection, PrefetchRecord, PrefetchRegistration } from '@/types/prefetch';
 import { invoke, Channel, Resource } from '@tauri-apps/api/core';
 import { streamNotebookZip } from '@/utils/notebookDrop';
 import { open, save } from '@tauri-apps/plugin-dialog';
@@ -411,8 +412,21 @@ export function setSaveErrorListener(listener: SaveErrorListener | null): void {
   saveErrorListener = listener;
 }
 
-const documentSaveQueue = createLatestSaveQueue<CanvasDocument>({
-  write: (document) => invoke<void>('save_document', { document }),
+// A snapshot taken during removal can have the same revision as the native
+// commit. Carry its own dependencies through debounce and retries.
+type Removal = { notebookId: string; sourceId: string; done: Promise<void> };
+const materialRemovals = new Set<Removal>();
+let failedSaveNotebook: string | undefined;
+const documentSaveQueue = createLatestSaveQueue<{ document: CanvasDocument; removals?: Removal[] }>({
+  write: async ({ document, removals }) => {
+    if (removals?.length) {
+      const results = await Promise.allSettled(removals.map(r => r.done));
+      const deleted = new Set(removals.filter((_, i) => results[i].status === 'fulfilled').map(r => r.sourceId));
+      if (deleted.size) document = { ...document, sources: document.sources?.filter(s => !deleted.has(s.id)) };
+    }
+    await invoke<void>('save_document', { document });
+    if (failedSaveNotebook === document.id) failedSaveNotebook = undefined;
+  },
   // Coalesce edits made in the same few frames; a failed write is surfaced
   // through the registered UI listener instead of being silently swallowed.
   // Coalesce rapid typing/slider drags while navigation and background/close
@@ -422,7 +436,8 @@ const documentSaveQueue = createLatestSaveQueue<CanvasDocument>({
   // failures with backoff; only the final failure reaches the UI listener.
   maxRetries: 2,
   retryDelayMs: 80,
-  onError: (error) => {
+  onError: (error, { document }) => {
+    failedSaveNotebook = document.id;
     console.error('[save_document] 保存失败:', error);
     saveErrorListener?.(`文档保存失败：${String(error)}。当前修改仍在内存中，请检查存储空间后重试。`, error);
   },
@@ -431,12 +446,23 @@ const documentSaveQueue = createLatestSaveQueue<CanvasDocument>({
 /** Latest-wins coalesced document persistence; resolves to whether the write succeeded. */
 export function saveDocument(document: CanvasDocument): Promise<boolean> {
   if (!isTauriRuntime()) return Promise.resolve(true);
-  return documentSaveQueue.enqueue(document);
+  const removals = materialRemovals.size
+    ? [...materialRemovals].filter(r => r.notebookId === document.id) : undefined;
+  return documentSaveQueue.enqueue({ document, removals });
 }
 
 /** Await pending document persistence before destructive navigation/export. */
-export function flushDocumentSaves(): Promise<void> {
-  return documentSaveQueue.flush();
+export async function flushDocumentSaves(): Promise<void> {
+  if (materialRemovals.size) await Promise.allSettled([...materialRemovals].map(r => r.done));
+  await Promise.all([documentSaveQueue.flush(), ...annotationWrites.values()]);
+}
+
+// Hub edits have no active session to save during navigation. If an earlier
+// attempt failed, an explicit retry must use the current in-memory document.
+export async function flushBeforeNotebookChange(document: CanvasDocument): Promise<void> {
+  if (failedSaveNotebook === document.id && isTauriRuntime()) void saveDocument(document);
+  await flushDocumentSaves();
+  if (failedSaveNotebook === document.id) throw new Error('当前笔记本保存失败，修改仍在内存中，请重试');
 }
 
 export async function saveTurnProgress(turn: TurnRecovery, row: SessionMessage, stopped: boolean) {
@@ -550,6 +576,20 @@ export function waitPrefetchChange(jobId: number, phase: string): Promise<Prefet
   return wait;
 }
 
+export function readPrefetchChat(
+  jobId: number,
+  notebookId: string,
+  sessionId: string,
+  revision: number,
+  nextStepNumber: number,
+  cursor: number,
+): Promise<PrefetchChatProjection | null> {
+  if (!isTauriRuntime()) return Promise.resolve(null);
+  return invoke<PrefetchChatProjection | null>('read_prefetch_chat', {
+    jobId, notebookId, sessionId, revision, nextStepNumber, cursor,
+  });
+}
+
 export async function runConciergeTurn(
   prompt: string,
   onEvent: (event: RuntimeEvent) => void,
@@ -618,6 +658,20 @@ export async function resolveAskUser(requestId: string, answer: AskUserAnswer): 
   await invoke('resolve_ask_user', { requestId, answer });
 }
 
+export async function labList(notebookId: string): Promise<LabManifest[]> {
+  if (!isTauriRuntime()) return [];
+  return invokeWithRetry('lab_list', { notebookId });
+}
+
+export const labRead = (notebookId: string, labId: string) =>
+  invokeWithRetry<Lab>('lab_read', { notebookId, labId });
+
+export const labDelete = (notebookId: string, labId: string) =>
+  invoke<void>('lab_delete', { notebookId, labId });
+
+export const resolveLabTest = (requestId: string, result: LabResult) =>
+  invoke<void>('resolve_lab_test', { requestId, result });
+
 export async function resolveVisualInspect(
   requestId: string,
   result: VisualInspectResult,
@@ -626,10 +680,16 @@ export async function resolveVisualInspect(
   await invoke('resolve_visual_inspect', { requestId, result });
 }
 
+// A viewer can close, reopen or switch notebooks during an annotation save.
+// Serialize only matching writes, and let callers report their own failures.
+const annotationWrites = new Map<string, Promise<void>>();
+
 export async function loadStudyMaterialView(
   notebookId: string,
   sourceId: string,
 ): Promise<MaterialViewPayload> {
+  const prior = annotationWrites.get(JSON.stringify([notebookId, sourceId]));
+  if (prior) await prior;
   return invoke<MaterialViewPayload>('load_study_material_view', { notebookId, sourceId });
 }
 
@@ -639,12 +699,29 @@ export async function saveStudyMaterialAnnotations(
   annotations: MaterialAnnotationFile,
 ): Promise<void> {
   if (!isTauriRuntime()) return;
-  await invoke('save_study_material_annotations', { notebookId, sourceId, annotations });
+  const key = JSON.stringify([notebookId, sourceId]);
+  const prior = annotationWrites.get(key);
+  const write = () => invoke<void>('save_study_material_annotations', { notebookId, sourceId, annotations });
+  const task = prior ? prior.then(write) : write();
+  const settled = task.catch(() => undefined);
+  annotationWrites.set(key, settled);
+  try {
+    await task;
+  } finally {
+    if (annotationWrites.get(key) === settled) annotationWrites.delete(key);
+  }
 }
 
 export async function deleteStudyMaterial(notebookId: string, sourceId: string): Promise<void> {
   if (!isTauriRuntime()) return;
-  await invoke('delete_study_material', { notebookId, sourceId });
+  const done = invoke<void>('delete_study_material', { notebookId, sourceId });
+  const removal = { notebookId, sourceId, done };
+  materialRemovals.add(removal);
+  try {
+    await done;
+  } finally {
+    materialRemovals.delete(removal);
+  }
 }
 
 export async function importStudyFiles(
@@ -729,6 +806,7 @@ export function pickStudyFilesViaWebView(): Promise<File[]> {
 }
 
 const EXPORT_FILTERS: Record<string, { name: string; extensions: string[] }> = {
+  html: { name: '离线交互实验', extensions: ['html'] },
   pptx: { name: 'PowerPoint 演示文稿', extensions: ['pptx'] },
   xmind: { name: 'XMind 思维导图', extensions: ['xmind'] },
   mm: { name: 'FreeMind 思维导图', extensions: ['mm'] },
@@ -738,14 +816,22 @@ const EXPORT_FILTERS: Record<string, { name: string; extensions: string[] }> = {
 };
 
 export async function exportArtifactWithDialog(
-  format: 'pptx' | 'xmind' | 'mm' | 'excalidraw' | 'svg' | 'mmd' | 'pdf',
+  format: 'pptx' | 'xmind' | 'mm' | 'excalidraw' | 'svg' | 'mmd' | 'pdf' | 'html',
   defaultName: string,
+  html?: string,
 ): Promise<string | null> {
   if (format === 'pdf') {
     window.print();
     return '已调用系统打印 / PDF 管线';
   }
   if (!isTauriRuntime()) {
+    if (format === 'html' && html) {
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
+      link.download = defaultName + '.html';
+      try { link.click(); } finally { window.setTimeout(() => URL.revokeObjectURL(link.href), 1000); }
+      return link.download;
+    }
     return `预览模式：将在桌面端导出 ${defaultName}.${format}`;
   }
   const filter = EXPORT_FILTERS[format];
@@ -754,7 +840,7 @@ export async function exportArtifactWithDialog(
     filters: filter ? [filter] : undefined,
   });
   if (!outputPath) return null;
-  return invoke<string>('export_artifact', { format, outputPath });
+  return invoke<string>('export_artifact', { format, outputPath, html });
 }
 
 /**

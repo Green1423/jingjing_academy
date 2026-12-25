@@ -63,7 +63,9 @@ export function stageKindPresent(
     case 'canvas':
       return (stageData.cards?.length ?? 0) > 0 || (stageData.inkStrokes?.length ?? 0) > 0;
     case 'math':
-      return (stageData.mathBoard?.objects?.length ?? 0) > 0;
+      return Boolean(stageData.mathBoard?.objects?.length ||
+        stageData.mathBoard?.scene3d?.objects?.length ||
+        stageData.mathBoard?.complexPlane?.objects?.length);
     case 'mindmap':
       return hasMindmapContent(stageData);
     case 'slide':

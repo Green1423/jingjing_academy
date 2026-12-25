@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { ArrowLeft, BookX, CheckCircle2, FileCheck2, MessageSquare, Sparkles } from 'lucide-react';
+import { BookX, CheckCircle2, FileCheck2, MessageSquare, Sparkles } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { InlineMath, MathMarkdown } from '@/components/MathMarkdown';
 import {
@@ -18,12 +18,11 @@ import type { ExamQuestion } from '@/types/models';
  * Follow-up always targets the paper's corresponding session when one exists.
  */
 export const WrongBookView: React.FC = () => {
-  const { examPapers, docTitle, sessions, openNotebookHub, openExamBank, sendExamFollowUp } = useAcademyStore(
+  const { examPapers, docTitle, sessions, openExamBank, sendExamFollowUp } = useAcademyStore(
     useShallow((s) => ({
       examPapers: s.doc.examPapers,
       docTitle: s.doc.title,
       sessions: s.doc.sessions,
-      openNotebookHub: s.openNotebookHub,
       openExamBank: s.openExamBank,
       sendExamFollowUp: s.sendExamFollowUp,
     })),
@@ -52,14 +51,6 @@ export const WrongBookView: React.FC = () => {
       <div className="max-w-4xl mx-auto px-4 md:px-8 py-6 pb-24 space-y-5">
         <div className="flex items-center justify-between gap-3 flex-wrap">
           <div className="flex items-center gap-3 min-w-0">
-            <button
-              type="button"
-              onClick={openNotebookHub}
-              className="p-2 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)] shrink-0"
-              title="返回笔记本首页"
-            >
-              <ArrowLeft className="w-4 h-4" />
-            </button>
             <span className="w-10 h-10 rounded-2xl bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-tertiary)] flex items-center justify-center shrink-0">
               <BookX className="w-5 h-5" />
             </span>

@@ -6,6 +6,7 @@ import { reorderSlides, slideStepIds } from '@/utils/slideSteps';
 import { normalizeMathBoard } from '@/utils/mathboard/spec';
 import { narrationBeatsFromFocus } from '@/utils/narration';
 import { patchSessionViewState } from '../sessionViewState';
+import { stepExitPatch } from '../stepExit';
 import { buildSlidePrepPrompt, slideReadiness } from '@/utils/slideReadiness';
 import { getActiveStage, isGraphStepStage, isStepCompletedNow, supportsStepMode } from '@/utils/stepFlow';
 import { isStepBranchSession, sessionBranchParentId } from '@/utils/sessionBranches';
@@ -265,77 +266,11 @@ export const createStepActions = ({ set, get }: StoreActionContext): Pick<
     const parentId = isStepBranchSession(activeSession)
       ? sessionBranchParentId(activeSession)
       : null;
-    if (parentId) {
-      // Exiting Step mode always returns to the full mainline conversation,
-      // never to the hidden follow-up fork that happens to be active.
-      await before.openSession(parentId, { preserveChrome: true });
+    if (parentId && before.doc.sessions?.some(session => session.id === parentId)) {
+      return before.openSession(parentId, { preserveChrome: true, exitStepMode: true });
     }
-    get().stopSpeaking();
-    set((s) => {
-      let latestStep = s.doc.steps[0];
-      for (const step of s.doc.steps) {
-        if (!latestStep || step.stepIndex > latestStep.stepIndex) latestStep = step;
-      }
-      // jumpToStep replaces the working graph with an earlier snapshot. If
-      // the user then leaves Step mode, keep that snapshot as the working
-      // document only if it is already the latest one. Otherwise the later
-      // nodes/cards (and the full graph they form) stay swallowed forever.
-      let doc = s.doc;
-      const lockedMainline = mainlineHasThreeTierBranches(s.doc, s.activeSessionId);
-      if (!lockedMainline && getActiveStage(s.doc, s.activeSessionId) !== 'slide' &&
-          latestStep && s.activeStepIndex < latestStep.stepIndex) {
-        const restoredBoard = latestStep.mathBoard
-          ? normalizeMathBoard(latestStep.mathBoard, s.doc.title)
-          : undefined;
-        const restored = {
-          ...s.doc,
-          cards: latestStep.cards,
-          edges: latestStep.edges,
-          ...(latestStep.mindmap ? { mindmap: latestStep.mindmap } : {}),
-          ...(restoredBoard ? { mathBoard: restoredBoard } : {}),
-        };
-        doc = s.activeSessionId
-          ? syncWorkingStageIntoSession(restored, s.activeSessionId)
-          : restored;
-      }
-      const activeStepIndex = latestStep ? latestStep.stepIndex : s.activeStepIndex;
-      if (s.activeSessionId) {
-        doc = patchSessionViewState(doc, s.activeSessionId, {
-          stepMode: false,
-          activeStepIndex,
-          focusPose: 'idle',
-          focusBubble: null,
-          handoverActive: false,
-          handoverTitle: null,
-          handoverQuestions: [],
-          socraticModalOpen: false,
-          lessonCompleted: false,
-          lessonNextSuggestions: [],
-        });
-      }
-      return {
-        stepMode: false,
-        sidebarOpen: typeof window !== 'undefined' ? window.innerWidth >= 768 : true,
-        activeBranchStep: null,
-        focusPose: 'idle',
-        focusBubble: null,
-        focusBeats: [],
-        handoverActive: false,
-        handoverTitle: null,
-        handoverQuestions: [],
-        socraticModalOpen: false,
-        lessonCompleted: false,
-        lessonNextSuggestions: [],
-        autoCompleteSteps: false,
-        autoAdvanceStep: false,
-        autoAdvanceCountdownSec: null,
-        lessonNarrationPending: false,
-        docUndoStack: [],
-        docRedoStack: [],
-        activeStepIndex,
-        doc,
-      };
-    });
+    before.stopSpeaking();
+    set(stepExitPatch);
     // Restoring the latest snapshot above is a document mutation too: keep it
     // durable in case the user closes the app before making another edit.
     if (!mainlineHasThreeTierBranches(get().doc, get().activeSessionId)) {

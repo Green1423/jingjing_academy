@@ -90,6 +90,7 @@ impl TeachingMode {
             // Minimal starter toolset BEFORE any stage is opened — includes read tools so AI can inspect user content!
             Self::GeneralChat => &[
                 "open_teaching_stage",
+                "lab_upsert", "lab_patch", "lab_read", "lab_run_tests",
                 "exam_create_paper",
                 "study_file_select",
                 "study_file_create",
@@ -112,6 +113,7 @@ impl TeachingMode {
             ],
             Self::CanvasStep => &[
                 "open_teaching_stage",
+                "lab_upsert", "lab_patch", "lab_read", "lab_run_tests",
                 "exam_create_paper",
                 "study_file_select",
                 "study_file_create",
@@ -154,6 +156,7 @@ impl TeachingMode {
             ],
             Self::MindmapStep => &[
                 "open_teaching_stage",
+                "lab_upsert", "lab_patch", "lab_read", "lab_run_tests",
                 "exam_create_paper",
                 "study_file_select",
                 "study_file_create",
@@ -183,6 +186,7 @@ impl TeachingMode {
             ],
             Self::SlideStep => &[
                 "open_teaching_stage",
+                "lab_upsert", "lab_patch", "lab_read", "lab_run_tests",
                 "exam_create_paper",
                 "study_file_select",
                 "study_file_create",
@@ -215,6 +219,7 @@ impl TeachingMode {
             // small increment at a time. No shell/Python/web/CAS tools are exposed.
             Self::MathStep => &[
                 "open_teaching_stage",
+                "lab_upsert", "lab_patch", "lab_read", "lab_run_tests",
                 "exam_create_paper",
                 "study_file_select",
                 "study_file_create",
@@ -244,6 +249,7 @@ impl TeachingMode {
             ],
             Self::SocraticDrill => &[
                 "open_teaching_stage",
+                "lab_upsert", "lab_patch", "lab_read", "lab_run_tests",
                 "exam_create_paper",
                 "study_file_select",
                 "study_file_create",
@@ -267,6 +273,7 @@ impl TeachingMode {
             ],
             Self::PaperReading => &[
                 "open_teaching_stage",
+                "lab_upsert", "lab_patch", "lab_read", "lab_run_tests",
                 "exam_create_paper",
                 "study_file_select",
                 "study_file_create",
@@ -293,6 +300,7 @@ impl TeachingMode {
             ],
             Self::ExamMode => &[
                 "open_teaching_stage",
+                "lab_upsert", "lab_patch", "lab_read", "lab_run_tests",
                 "study_file_select",
                 "study_file_create",
                 "delegate_teaching_task",
@@ -310,6 +318,7 @@ impl TeachingMode {
             ],
             Self::FlashcardMode => &[
                 "open_teaching_stage",
+                "lab_upsert", "lab_patch", "lab_read", "lab_run_tests",
                 "exam_create_paper",
                 "study_file_select",
                 "study_file_create",

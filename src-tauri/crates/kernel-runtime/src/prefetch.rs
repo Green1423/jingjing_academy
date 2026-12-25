@@ -4,8 +4,8 @@ use futures_util::{FutureExt, StreamExt};
 use crate::sessions::{strip_retry_continuation_reminders, SessionConversationState};
 use std::time::Instant;
 use kernel_llm::types::*;
-use kernel_tools::{StudyToolContext, ToolRole};
-use kernel_vault::{CanvasDocument, FocusState, SessionMessage, TeachingMode};
+use kernel_tools::{mainline_has_branches, StudyToolContext, ToolRole};
+use kernel_vault::{CanvasDocument, FocusState, MessageTimelineEntry, SessionMessage, TeachingMode};
 use crate::turn::ToolLoopBreaker;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -57,6 +57,7 @@ pub(crate) enum PrefetchTerminal {
 
 pub(crate) struct PrefetchLiveState {
     pub(crate) events: Vec<RecordedPrefetchEvent>,
+    changed: Arc<tokio::sync::Notify>,
     pub(crate) live_tx: Option<mpsc::Sender<RuntimeEvent>>,
     pub(crate) attached_run_id: Option<u64>,
 }
@@ -65,6 +66,7 @@ impl PrefetchLiveState {
     pub(crate) fn new() -> Self {
         Self {
             events: Vec::new(),
+            changed: Arc::new(tokio::sync::Notify::new()),
             live_tx: None,
             attached_run_id: None,
         }
@@ -82,6 +84,7 @@ impl PrefetchLiveState {
             }
         }
         self.events.push(RecordedPrefetchEvent { event, sent_live });
+        self.changed.notify_waiters();
     }
 
     pub(crate) async fn attach(&mut self, run_id: u64, tx: mpsc::Sender<RuntimeEvent>) {
@@ -285,6 +288,49 @@ pub struct PrefetchRegistration {
     pub record: Option<PrefetchUpdate>,
 }
 
+/// Safe, job-scoped projection of a speculative turn for the classroom drawer.
+/// Document mutations, prompts, arguments and runtime history never cross IPC.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrefetchChatProjection {
+    pub entries: Vec<kernel_vault::MessageTimelineEntry>,
+    pub cursor: usize,
+    pub ready: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thinking_duration_sec: Option<f64>,
+}
+
+impl PrefetchChatProjection {
+    fn from_events(events: &[RecordedPrefetchEvent], cursor: usize, ready: bool) -> Self {
+        use MessageTimelineEntry::{Reasoning, Text, Tool};
+        let mut entries = Vec::new();
+        // Only copy display fields from new events. In particular never clone the
+        // document embedded in UiEffect or ToolFinished to update a text row.
+        for item in events.iter().skip(cursor) {
+            match &item.event {
+                RuntimeEvent::ReasoningDelta { delta } => match entries.last_mut() {
+                    Some(Reasoning { text }) => text.push_str(delta),
+                    _ => entries.push(Reasoning { text: delta.clone() }),
+                },
+                RuntimeEvent::TextDelta { delta } => match entries.last_mut() {
+                    Some(Text { text }) => text.push_str(delta),
+                    _ => entries.push(Text { text: delta.clone() }),
+                },
+                RuntimeEvent::ToolStarted { id, name } => entries.push(Tool {
+                    tool_call_id: id.clone(), tool_name: name.clone(), text: String::new(),
+                    is_error: None, pending: Some(true),
+                }),
+                RuntimeEvent::ToolFinished { outcome } => entries.push(Tool {
+                    tool_call_id: outcome.tool_call_id.clone(), tool_name: outcome.tool_name.clone(),
+                    text: outcome.content.clone(), is_error: Some(outcome.is_error), pending: Some(false),
+                }),
+                _ => {}
+            }
+        }
+        Self { entries, cursor: events.len(), ready, thinking_duration_sec: None }
+    }
+}
+
 impl From<&'static str> for PrefetchRegistration {
     fn from(status: &'static str) -> Self {
         eprintln!("[prefetch] {status}");
@@ -320,6 +366,73 @@ impl AcademyRuntime {
                 return Some(current);
             }
             rx.changed().await.ok()?;
+        }
+    }
+
+    /// Read the visible timeline for one exact prefetch job. This is deliberately
+    /// separate from the global lifecycle event, which remains metadata-only.
+    pub async fn read_prefetch_chat(
+        &self,
+        job_id: u64,
+        notebook_id: &str,
+        session_id: &str,
+        revision: u64,
+        next_step_number: u32,
+        cursor: usize,
+    ) -> Option<PrefetchChatProjection> {
+        loop {
+            let active = {
+                let doc = self.document.read().await;
+                if doc.id != notebook_id || doc.active_session_id.as_deref() != Some(session_id)
+                    || doc.revision != revision || doc.steps.len() + 1 != next_step_number as usize
+                {
+                    return None;
+                }
+                let _owner = self.prefetch_cancel.read().await;
+                let epoch = self.history_epoch.load(Ordering::SeqCst);
+                if let Some(buf) = self.prefetch_slot.read().await.as_ref() {
+                    if buf.job_id != job_id || buf.base_epoch != epoch || buf.base_canvas_rev != revision
+                        || buf.next_step_number != next_step_number || buf.base_document.id != notebook_id
+                        || buf.base_document.active_session_id.as_deref() != Some(session_id)
+                        || cursor > buf.recorded_events.len()
+                    {
+                        return None;
+                    }
+                    let mut chat = PrefetchChatProjection::from_events(&buf.recorded_events, cursor, true);
+                    chat.thinking_duration_sec = buf.thinking_duration_sec;
+                    if buf.assistant_text.trim().is_empty() && cursor < chat.cursor {
+                        if let Some(text) = buf.resulting_document.steps.last().and_then(|s| s.focus.bubble.as_ref()) {
+                            chat.entries.push(MessageTimelineEntry::Text { text: text.clone() });
+                        }
+                    }
+                    return Some(chat);
+                }
+                let job = self.prefetch_inflight.read().await.clone()?;
+                if job.job_id != job_id || job.base_epoch != epoch || job.base_canvas_rev != revision
+                    || job.next_step_number != next_step_number || job.notebook_id != notebook_id
+                    || job.session_id.as_deref() != Some(session_id) || job.cancel.is_cancelled()
+                {
+                    return None;
+                }
+                job
+            };
+            // Never await stream activity under a document or ownership lock.
+            // Publication drains the event vector before installing the ready slot.
+            let changed = {
+                let live = active.live.lock().await;
+                if active.cancel.is_cancelled() || live.attached_run_id.is_some() { return None; }
+                if cursor < live.events.len() {
+                    return Some(PrefetchChatProjection::from_events(&live.events, cursor, false));
+                }
+                Arc::clone(&live.changed).notified_owned()
+            };
+            let mut done = active.done.clone();
+            if done.borrow().is_some() { continue; }
+            tokio::select! {
+                _ = active.cancel.cancelled() => return None,
+                _ = changed => {},
+                result = done.changed() => { result.ok()?; }
+            }
         }
     }
 
@@ -401,6 +514,9 @@ impl AcademyRuntime {
         }
         if kernel_tools::mainline_three_tier_file_lock(&doc, Some(&session_id)) {
             return Ok("skipped:three-tier-lock".into());
+        }
+        if mainline_has_branches(&doc, Some(&session_id)) {
+            return Ok("skipped:mainline".into());
         }
         let mode = session.teaching_mode;
         if !matches!(
@@ -589,6 +705,7 @@ impl AcademyRuntime {
                     approval_tx: None,
                     ask_user_gate: Arc::clone(&runtime.ask_user_gate),
                     ask_user_tx: None,
+                    lab: None,
                     llm: None,
                     active_provider: cfg.provider.clone(),
                     active_model: cfg.model.clone(),
@@ -1320,9 +1437,25 @@ mod tests {
             runtime.set_document(with_tts).await.unwrap();
             let (events, mut stream) = mpsc::channel(32);
             if matches!(case, MockCase::Replay | MockCase::SaveFailure) {
+                let chat = |cursor| runtime.read_prefetch_chat(job, &doc.id, "lesson", doc.revision, 2, cursor);
+                assert!(runtime.read_prefetch_chat(job, &doc.id, "other", doc.revision, 2, 0).await.is_none());
+                assert!(runtime.read_prefetch_chat(job + 1, &doc.id, "lesson", doc.revision, 2, 0).await.is_none());
+                let first = chat(0).await.unwrap();
+                assert!(!first.ready);
+                assert!(matches!(&first.entries[..], [kernel_vault::MessageTimelineEntry::Text { text }] if text == "先看定义。"));
                 release.notify_one();
                 assert_eq!(rx.recv().await.unwrap().state, "ready");
                 assert_eq!(wait.await.unwrap().unwrap().state, "ready");
+                let rest = chat(first.cursor).await.unwrap();
+                assert!(rest.ready);
+                let json = serde_json::to_string(&rest).unwrap();
+                assert!(json.contains("commit_step"));
+                assert_eq!(json.matches("先看定义。").count(), 1);
+                for key in ["uiEffect", "document", "history", "arguments", "sessionId", "prompt"] {
+                    assert!(!json.contains(&format!("\"{key}\"")), "{json}");
+                }
+                assert!(runtime.read_prefetch_chat(job, &doc.id, "lesson", doc.revision + 1, 2, 0).await.is_none());
+                assert!(runtime.read_prefetch_chat(job, &doc.id, "lesson", doc.revision, 3, 0).await.is_none());
                 assert_eq!(runtime.get_document().await.steps.len(), 1, "{stage} leaked a draft");
                 // Simulate a queued snapshot from before the read script was cached.
                 runtime.prefetch_slot.write().await.as_mut().unwrap().recorded_events.insert(
@@ -1343,6 +1476,7 @@ mod tests {
                 assert!(matches!(stream.try_recv(), Ok(RuntimeEvent::TurnStarted { .. })));
                 let terminal = rx.try_recv().unwrap();
                 assert_eq!(terminal.job_id, job);
+                assert!(chat(0).await.is_none());
                 if case == MockCase::SaveFailure {
                     assert_eq!(terminal.state, "failed");
                     assert_eq!(terminal.reason.as_deref(), Some("save-failed"));

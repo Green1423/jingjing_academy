@@ -49,9 +49,9 @@ export const RetryBanner: React.FC = () => {
         aria-describedby="jj-retry-label"
         onClick={() => void retryLastAction(prompt.id)}
         disabled={disabled}
-        className="jj-state-layer inline-flex min-h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-[var(--md-sys-color-primary)] px-3.5 text-sm font-semibold text-[var(--md-sys-color-on-primary)] pointer-coarse:min-h-12 disabled:opacity-45 disabled:cursor-not-allowed"
+        className="jj-btn-sm jj-touch-button jj-state-layer inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-[var(--md-sys-color-primary)] px-2.5 text-xs font-semibold text-[var(--md-sys-color-on-primary)] disabled:opacity-45 disabled:cursor-not-allowed"
       >
-        <RotateCw aria-hidden="true" className="size-4" />
+        <RotateCw aria-hidden="true" className="size-3.5" />
         <span>重试</span>
       </button>
       <button

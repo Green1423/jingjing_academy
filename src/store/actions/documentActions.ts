@@ -103,7 +103,8 @@ export const createDocumentActions = ({ set, get }: StoreActionContext): Pick<
     // recorded in the Step the learner is viewing. Outside Step mode it belongs
     // to the latest Step. AI writes still arrive through their own runtime
     // effects and never pass through this manual-edit path.
-    const withSyncedSteps = {
+    // Replacing an inactive file is not an edit of the visible Step.
+    const withSyncedSteps = options?.backgroundFileChange ? updated : {
       ...updated,
       steps: syncUserPictureEditToSteps(prev, updated, updated.steps, {
         stepMode: get().stepMode,

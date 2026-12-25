@@ -1,3 +1,4 @@
+import { getActiveStage } from '@/utils/stepFlow';
 import React from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { Database, Gauge } from 'lucide-react';
@@ -11,7 +12,12 @@ import { formatTokens } from '@/utils/format';
  */
 export const TelemetryBar: React.FC = () => {
   const { telemetry, zoomPct, models } = useAcademyStore(
-    useShallow((s) => ({ telemetry: s.telemetry, zoomPct: s.zoomPct, models: s.models })),
+    useShallow((s) => {
+      const stage = s.viewMode === 'session' && !s.mainlineHallOpen
+        ? getActiveStage(s.doc, s.activeSessionId)
+        : 'none';
+      return { telemetry: s.telemetry, zoomPct: stage === 'canvas' || stage === 'mindmap' ? s.zoomPct : null, models: s.models };
+    }),
   );
   const modelName =
     models.find((m) => m.provider === telemetry.provider && m.id === telemetry.model)?.name ??
@@ -76,8 +82,12 @@ export const TelemetryBar: React.FC = () => {
           <span className="text-[var(--md-sys-color-on-surface)]/85">{modelName}</span>{' '}
           <span className="opacity-70">{effortLabel}</span>
         </span>
-        <span className="opacity-35">|</span>
-        <span>{zoomPct}%</span>
+        {zoomPct !== null && (
+          <>
+            <span className="opacity-35">|</span>
+            <span aria-label="视图缩放">{zoomPct}%</span>
+          </>
+        )}
       </div>
     </footer>
   );

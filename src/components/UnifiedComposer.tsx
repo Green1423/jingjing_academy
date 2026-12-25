@@ -768,8 +768,8 @@ const ComposerTelemetry = React.memo(function ComposerTelemetry() {
   const dashOffset = circ * (1 - pct / 100);
 
   return (
-    <div className="flex justify-center px-2">
-      <div className="inline-flex items-center justify-center gap-x-4 gap-y-1 flex-wrap px-4 py-1 rounded-full bg-[var(--md-sys-color-surface)]/95 border border-[var(--md-sys-color-outline-variant)]/75 shadow-sm text-jj-11 font-mono text-[var(--md-sys-color-on-surface-variant)] select-none">
+    <div className="jj-composer-telemetry flex justify-center px-2">
+      <div className="inline-flex max-w-full overflow-x-auto no-scrollbar items-center gap-x-4 whitespace-nowrap px-4 py-1 rounded-full bg-[var(--md-sys-color-surface)]/95 border border-[var(--md-sys-color-outline-variant)]/75 shadow-sm text-jj-11 font-mono text-[var(--md-sys-color-on-surface-variant)] select-none">
         <span className="inline-flex items-center gap-1">
           <Gauge className="w-3 h-3 opacity-80" />
           <span>

@@ -20,6 +20,10 @@ impl AcademyRuntime {
         self.ask_user_gate.resolve(request_id, answer).await
     }
 
+    pub fn resolve_lab_test(&self, request_id: &str, result: kernel_tools::LabTestResult) -> Result<(), String> {
+        self.lab_test_gate.resolve(request_id, result)
+    }
+
     pub async fn resolve_visual_inspect(
         &self,
         request_id: &str,

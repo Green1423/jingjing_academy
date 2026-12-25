@@ -186,8 +186,7 @@ export function SourceMenuItems({
         icon={<Trash2 className="w-3.5 h-3.5 shrink-0" />}
         tone="danger"
         onClick={() => {
-          deleteNotebookSource(target.sourceId);
-          showToast(`已移除资料「${target.title}」`);
+          void deleteNotebookSource(target.sourceId);
           onClose();
         }}
       >

@@ -2,6 +2,7 @@ import { MathText } from '@/components/DeferredInlineMath';
 import React from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import {
+  ChevronDown,
   DraftingCompass,
   FileCheck2,
   FileText,
@@ -70,6 +71,7 @@ export const SessionArtifactsBar: React.FC<SessionArtifactsBarProps> = ({
     () => collectSessionArtifacts(session ?? null, examPapers),
     [session, examPapers],
   );
+  const [expanded, setExpanded] = React.useState(false);
   if (!session) return null;
 
   const openFile = (file: SessionArtifactDescriptor) => {
@@ -100,12 +102,13 @@ export const SessionArtifactsBar: React.FC<SessionArtifactsBarProps> = ({
 
   return (
     <div
-      className={`rounded-xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-lowest)]/92 overflow-hidden ${
+      data-expanded={expanded}
+      className={`jj-file-shelf rounded-xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-lowest)]/92 overflow-hidden ${
         compact ? 'mt-1.5' : 'mt-2'
       } ${className}`}
       aria-label="本会话文件列表"
     >
-      <div className="flex flex-wrap items-center justify-between gap-1 px-2 py-1.5 border-b border-[var(--md-sys-color-outline-variant)]">
+      <div className="jj-file-shelf-header flex flex-wrap items-center justify-between gap-1 px-2 py-1.5 border-b border-[var(--md-sys-color-outline-variant)]">
         <span className="inline-flex items-center gap-1.5 text-jj-10 text-[var(--md-sys-color-on-surface-variant)] shrink-0">
           <FolderOpen className="w-3.5 h-3.5 text-[var(--md-sys-color-primary)]" />
           本会话文件
@@ -113,6 +116,17 @@ export const SessionArtifactsBar: React.FC<SessionArtifactsBarProps> = ({
             {files.length}
           </span>
         </span>
+        {files.length > 0 && (
+          <button
+            type="button"
+            aria-label={expanded ? '收起文件列表' : '展开文件列表'}
+            aria-expanded={expanded}
+            className="jj-shelf-toggle rounded-full p-1 hover:bg-[var(--md-sys-color-surface-container-high)]"
+            onClick={() => setExpanded(open => !open)}
+          >
+            <ChevronDown className={expanded ? 'size-4 rotate-180' : 'size-4'} />
+          </button>
+        )}
         <button
           type="button"
           data-testid="session-new-file"
@@ -125,7 +139,7 @@ export const SessionArtifactsBar: React.FC<SessionArtifactsBarProps> = ({
         </button>
       </div>
 
-      {files.length > 0 ? (
+      {files.length > 0 && (
         <div
           className={`ui-stagger overflow-y-auto divide-y divide-[var(--md-sys-color-outline-variant)]/70 ${
             compact ? 'max-h-28' : 'max-h-44'
@@ -174,10 +188,6 @@ export const SessionArtifactsBar: React.FC<SessionArtifactsBarProps> = ({
               </button>
             );
           })}
-        </div>
-      ) : (
-        <div className="px-2 py-2 text-jj-10 text-[var(--md-sys-color-on-surface-variant)]">
-          暂无文件 · 可在上方新建 Markdown 笔记
         </div>
       )}
     </div>

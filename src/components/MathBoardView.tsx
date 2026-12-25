@@ -1149,17 +1149,6 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
               >
                 <ZoomOut className="w-4 h-4" />
               </button>
-              {!is3D && (
-                <button
-                  type="button"
-                  data-testid="mb-zoom-reset" aria-label="重置视图"
-                  onClick={() => canvasRef.current?.zoomReset()}
-                  title="重置画板视图 (R / 0)"
-                  className="hidden sm:inline-flex p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]"
-                >
-                  <RotateCcw className="w-4 h-4" />
-                </button>
-              )}
               <button
                 type="button"
                 data-testid="mb-zoom-in" aria-label="放大视图"
@@ -1171,13 +1160,26 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
               </button>
               <button
                 type="button"
-                data-testid="mb-zoom-fit"
-                onClick={() => (is3D ? threeDController?.resetView() : canvasRef.current?.zoomFit())}
-                title={is3D ? '重置 3D 视角 (R / 0)' : '居中适配 (F)'}
+                data-testid="mb-zoom-reset"
+                aria-label="重置视图"
+                onClick={() => (is3D ? threeDController?.resetView() : canvasRef.current?.zoomReset())}
+                title={is3D ? '重置 3D 视角 (R / 0)' : '重置画板视图 (R / 0)'}
                 className="p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]"
               >
-                {is3D ? <RotateCcw className="w-4 h-4" /> : <Maximize className="w-4 h-4" />}
+                <RotateCcw className="w-4 h-4" />
               </button>
+              {!is3D && (
+                <button
+                  type="button"
+                  data-testid="mb-zoom-fit"
+                  aria-label="居中适配"
+                  onClick={() => canvasRef.current?.zoomFit()}
+                  title="居中适配 (F)"
+                  className="p-1.5 rounded-full text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]"
+                >
+                  <Maximize className="w-4 h-4" />
+                </button>
+              )}
               <DropdownMenu.Root>
               <DropdownMenu.Trigger asChild>
                 <button
@@ -1234,18 +1236,18 @@ export const MathBoardView: React.FC<MathBoardViewProps> = ({ threeDView }) => {
                   </DropdownMenu.Item>
                   <DropdownMenu.Separator className="my-1 h-px bg-[var(--md-sys-color-outline-variant)] sm:hidden" />
                   <DropdownMenu.Item
-                    onSelect={() => (is3D ? threeDController?.zoomBy(1.25) : canvasRef.current?.zoomBy(0.8))}
-                    className="sm:hidden px-3 py-2 rounded-xl outline-none cursor-pointer hover:bg-[var(--md-sys-color-surface-container-highest)] focus:bg-[var(--md-sys-color-surface-container-highest)] flex items-center gap-2"
-                  >
-                    <ZoomIn className="w-3.5 h-3.5" />
-                    <span>放大视图</span>
-                  </DropdownMenu.Item>
-                  <DropdownMenu.Item
                     onSelect={() => (is3D ? threeDController?.zoomBy(0.8) : canvasRef.current?.zoomBy(1.25))}
                     className="sm:hidden px-3 py-2 rounded-xl outline-none cursor-pointer hover:bg-[var(--md-sys-color-surface-container-highest)] focus:bg-[var(--md-sys-color-surface-container-highest)] flex items-center gap-2"
                   >
                     <ZoomOut className="w-3.5 h-3.5" />
                     <span>缩小视图</span>
+                  </DropdownMenu.Item>
+                  <DropdownMenu.Item
+                    onSelect={() => (is3D ? threeDController?.zoomBy(1.25) : canvasRef.current?.zoomBy(0.8))}
+                    className="sm:hidden px-3 py-2 rounded-xl outline-none cursor-pointer hover:bg-[var(--md-sys-color-surface-container-highest)] focus:bg-[var(--md-sys-color-surface-container-highest)] flex items-center gap-2"
+                  >
+                    <ZoomIn className="w-3.5 h-3.5" />
+                    <span>放大视图</span>
                   </DropdownMenu.Item>
                   <DropdownMenu.Separator className="my-1 h-px bg-[var(--md-sys-color-outline-variant)]" />
                   <DropdownMenu.Item

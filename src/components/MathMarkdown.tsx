@@ -273,7 +273,7 @@ function renderMarkdownWithKatex(md: string, slideFormatting = false): string {
       rendered = pushBlock(mathboardPlaceholderHtml(cleanBody));
     } else {
       rendered = pushBlock(
-        `<pre class="my-2 p-2.5 rounded-xl bg-[var(--md-sys-color-surface-container-lowest)]/80 border border-[var(--md-sys-color-outline-variant)] overflow-x-auto text-jj-12 font-mono leading-relaxed"><code>${escapeHtml(cleanBody)}</code></pre>`,
+        `<pre class="my-2 p-2.5 rounded-xl bg-[var(--md-sys-color-surface-container-lowest)]/80 border border-[var(--md-sys-color-outline-variant)] overflow-x-auto overflow-y-hidden text-jj-12 font-mono leading-relaxed"><code>${escapeHtml(cleanBody)}</code></pre>`,
       );
     }
     // pushBlock emits a multiline private token which must stay at top level
@@ -295,7 +295,7 @@ function renderMarkdownWithKatex(md: string, slideFormatting = false): string {
     return (
       lead +
       pushBlock(
-        `<div class="my-2 px-3 py-2 rounded-xl bg-[var(--md-sys-color-surface-container-lowest)]/70 overflow-x-auto max-w-full">${rendered}</div>`,
+        `<div class="my-2 px-3 py-2 rounded-xl bg-[var(--md-sys-color-surface-container-lowest)]/70 overflow-x-auto overflow-y-hidden max-w-full">${rendered}</div>`,
       )
     );
   });
@@ -357,7 +357,7 @@ function renderMarkdownWithKatex(md: string, slideFormatting = false): string {
         .join('');
 
       out.push(
-        `<div class="my-2 overflow-x-auto rounded-xl border border-[var(--md-sys-color-outline-variant)]"><table class="w-full text-jj-12 border-collapse"><thead><tr>${thHtml}</tr></thead><tbody>${trHtml}</tbody></table></div>`,
+        `<div class="my-2 overflow-x-auto overflow-y-hidden rounded-xl border border-[var(--md-sys-color-outline-variant)]"><table class="w-full text-jj-12 border-collapse"><thead><tr>${thHtml}</tr></thead><tbody>${trHtml}</tbody></table></div>`,
       );
       continue;
     }
@@ -378,25 +378,25 @@ function renderMarkdownWithKatex(md: string, slideFormatting = false): string {
       out.push('<hr class="my-3 border-0 border-t border-[var(--md-sys-color-outline-variant)]" />');
     } else if (line.startsWith('> ')) {
       out.push(
-        `<blockquote class="border-l-2 border-[var(--md-sys-color-primary)] pl-3 my-1.5 italic opacity-90 min-w-0 overflow-x-auto">${inline(line.slice(2))}</blockquote>`,
+        `<blockquote class="border-l-2 border-[var(--md-sys-color-primary)] pl-3 my-1.5 italic opacity-90 min-w-0 wrap-anywhere">${inline(line.slice(2))}</blockquote>`,
       );
     } else if (/^[-*]\s+/.test(line.trimStart())) {
       const indent = line.length - line.trimStart().length;
       const ml = indent >= 2 ? 'ml-4' : '';
       out.push(
-        `<div class="flex items-start gap-2 my-0.5 ${ml}"><span class="mt-2 w-1.5 h-1.5 rounded-full bg-[var(--md-sys-color-primary)] shrink-0"></span><span class="flex-1 min-w-0 overflow-x-auto">${inline(line.trimStart().slice(2))}</span></div>`,
+        `<div class="flex items-start gap-2 my-0.5 ${ml}"><span class="mt-2 w-1.5 h-1.5 rounded-full bg-[var(--md-sys-color-primary)] shrink-0"></span><span class="flex-1 min-w-0 wrap-anywhere">${inline(line.trimStart().slice(2))}</span></div>`,
       );
     } else if (/^\d+\.\s+/.test(line.trimStart())) {
       const m = line.trimStart().match(/^(\d+\.)\s+([\s\S]*)$/);
       if (m) {
         out.push(
-          `<div class="flex items-start gap-1.5 my-0.5"><span class="font-mono text-jj-11-5 font-semibold text-[var(--md-sys-color-primary)] shrink-0 mt-[2px]">${m[1]}</span><span class="flex-1 min-w-0 overflow-x-auto">${inline(m[2])}</span></div>`,
+          `<div class="flex items-start gap-1.5 my-0.5"><span class="font-mono text-jj-11-5 font-semibold text-[var(--md-sys-color-primary)] shrink-0 mt-[2px]">${m[1]}</span><span class="flex-1 min-w-0 wrap-anywhere">${inline(m[2])}</span></div>`,
         );
       } else {
-        out.push(`<p class="my-1 min-w-0 overflow-x-auto">${inline(line)}</p>`);
+        out.push(`<p class="my-1 min-w-0 wrap-anywhere">${inline(line)}</p>`);
       }
     } else {
-      out.push(`<p class="my-1 min-w-0 overflow-x-auto">${inline(line)}</p>`);
+      out.push(`<p class="my-1 min-w-0 wrap-anywhere">${inline(line)}</p>`);
     }
     i += 1;
   }

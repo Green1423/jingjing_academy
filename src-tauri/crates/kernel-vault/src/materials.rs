@@ -1,10 +1,11 @@
 use super::ids::{atomic_write, safe_file_stem};
 use super::VaultStore;
+use super::transaction::Target;
 use crate::extractors::{
     extract_basic_pdf_text, extract_docx_sections, extract_ooxml_text, extract_pptx_sections,
 };
 use crate::models::{
-    MaterialAnnotationFile, MaterialSection, MaterialViewPayload, NotebookSource,
+    CanvasDocument, MaterialAnnotationFile, MaterialSection, MaterialViewPayload, NotebookSource,
 };
 use crate::paths::confine_existing_file;
 use crate::VaultError;
@@ -164,14 +165,18 @@ impl VaultStore {
             .and_then(|s| s.to_str())
             .unwrap_or("")
             .to_ascii_lowercase();
-        let tmp_path = std::env::temp_dir().join(format!(
-            "jj_upload_{}.{}",
-            Uuid::new_v4().simple(),
-            if ext.is_empty() { "bin" } else { &ext }
-        ));
-        std::fs::write(&tmp_path, bytes)?;
-        let res = match ext.as_str() {
-            "pdf" => Ok(extract_basic_pdf_text(bytes)),
+        // Only the archive decoders need a seekable file.
+        match ext.as_str() {
+            "pdf" => return Ok(extract_basic_pdf_text(bytes)),
+            "docx" | "pptx" | "xlsx" | "odt" | "ods" | "odp" => {}
+            _ if text_kind(&ext, "").is_some() => return Ok(String::from_utf8_lossy(bytes).into_owned()),
+            _ => return Ok(String::new()),
+        }
+        let tmp_path = std::env::temp_dir().join(format!("jj_upload_{}.{ext}", Uuid::new_v4().simple()));
+        let mut file = std::fs::File::create_new(&tmp_path)?;
+        let written = std::io::Write::write_all(&mut file, bytes);
+        drop(file);
+        let res = written.map_err(VaultError::Io).and_then(|_| match ext.as_str() {
             "docx" => extract_docx_sections(&tmp_path).map(|secs| {
                 secs.into_iter()
                     .map(|s| format!("## {}\n{}", s.title, s.blocks.join("\n")))
@@ -180,14 +185,19 @@ impl VaultStore {
             }),
             "pptx" => extract_pptx_sections(&tmp_path).map(|secs| {
                 secs.into_iter()
-                    .map(|s| format!("## {}\n{}", s.title, s.blocks.join("\n")))
+                    .map(|s| {
+                        let mut slide = format!("## {}\n{}", s.title, s.blocks.join("\n"));
+                        if let Some(notes) = s.notes {
+                            slide.push_str("\nNotes: ");
+                            slide.push_str(&notes);
+                        }
+                        slide
+                    })
                     .collect::<Vec<_>>()
                     .join("\n\n")
             }),
-            "xlsx" | "odt" | "ods" | "odp" => extract_ooxml_text(&tmp_path, &ext),
-            _ if text_kind(&ext, "").is_some() => Ok(String::from_utf8_lossy(bytes).into_owned()),
-            _ => Ok(String::new()),
-        };
+            _ => extract_ooxml_text(&tmp_path, &ext),
+        });
         let _ = std::fs::remove_file(&tmp_path);
         res
     }
@@ -586,6 +596,36 @@ impl VaultStore {
         let path = dir.join(format!("{}.json", safe_file_stem(source_id)));
         atomic_write(&path, serde_json::to_string_pretty(annotations)?.as_bytes())?;
         Ok(())
+    }
+
+    /// Journal metadata, annotations and the last reference to a managed copy
+    /// together. Never turn an imported path into an arbitrary journal target.
+    pub fn save_after_material_removal(
+        &self,
+        next: &CanvasDocument,
+        removed: &NotebookSource,
+    ) -> Result<(), VaultError> {
+        let mut removals = Vec::new();
+        let annotation = safe_file_stem(&removed.id);
+        if !next.sources.iter().any(|other| {
+            let key = safe_file_stem(&other.id);
+            key == annotation || (cfg!(windows) && key.eq_ignore_ascii_case(&annotation))
+        }) {
+            removals.push(Target::RemoveAnnotations(removed.id.clone()));
+        }
+        let workspace = self.confined_notebook_workspace(&next.id)
+            .ok_or_else(|| VaultError::NotFound(next.id.clone()))?;
+        if let Some(path) = removed.file_path.as_deref().and_then(|p| confine_existing_file(&workspace, p)) {
+            let sources = workspace.join("sources");
+            if path.parent() == Some(sources.as_path()) && !next.sources.iter().any(|s| {
+                s.file_path.as_deref().and_then(|p| confine_existing_file(&workspace, p)).as_ref() == Some(&path)
+            }) {
+                if let Some(name) = path.file_name().and_then(|s| s.to_str()) {
+                    removals.push(Target::RemoveSource(name.into()));
+                }
+            }
+        }
+        self.save_with_removals(next, removals)
     }
 
     /// Removes a notebook-owned study material's workspace copy and its annotation

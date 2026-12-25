@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronUp, RefreshCw, Sparkles, Square, Volume2 } from 'lucide-react';
+import { CircleAlert, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, RefreshCw, Sparkles, Square, Volume2 } from 'lucide-react';
 import { AskUserCard } from '@/components/AskUserCard';
 import { CommandApprovalCard } from '@/components/CommandApprovalCard';
 import { InlineMath } from '@/components/MathMarkdown';
@@ -215,6 +215,7 @@ export const NarrationDock: React.FC<NarrationDockProps> = ({
   const showExtensionTopics = extensionOpen && extensionSuggestions.length > 0 && Boolean(onSelectExtension);
   const showApprovalInBubble = Boolean(pendingApproval) && !pending;
   const canCollapseBody = hasNarration && !isThinking && !pending && !showApprovalInBubble && !extensionOpen && isCompact;
+  const readFailed = !isThinking && !readState?.ready && readState?.failed;
   const bodyCollapsed = canCollapseBody && (userCollapsed ?? (isUltraShort && !playingThisNarration));
   if (!pending && !showApprovalInBubble && !isThinking && !hasNarration && !showExtensionTopics) return null;
 
@@ -292,7 +293,10 @@ export const NarrationDock: React.FC<NarrationDockProps> = ({
               : ''
           }`}
         >
-          <span className={`px-2 py-0.5 rounded-full text-jj-10-5 font-medium bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] shrink-0 ${bodyCollapsed ? '' : 'mt-0.5'}`}>
+          <span className={`px-2 py-0.5 rounded-full text-jj-10-5 font-medium inline-flex items-center gap-1 shrink-0 ${readFailed
+            ? 'bg-[var(--md-sys-color-error-container)] text-[var(--md-sys-color-on-error-container)]'
+            : 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)]'} ${bodyCollapsed ? '' : 'mt-0.5'}`}>
+            {readFailed && <CircleAlert className="size-3 shrink-0" aria-hidden="true" />}
             {isThinking ? '思考中…' : readState && !readState.ready ? (readState.failed ? '读稿生成失败' : '正在准备语音…') : '小鲸鱼讲稿'}
           </span>
           <div ref={textRef} className="jj-narration-text flex-1 min-w-0 text-jj-13 leading-relaxed">
@@ -346,9 +350,9 @@ export const NarrationDock: React.FC<NarrationDockProps> = ({
                   title="上一段讲解"
                   disabled={safePageIndex === 0}
                   onClick={() => jumpToPage(safePageIndex - 1)}
-                  className="w-8 h-8 rounded-full border border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container-highest)] disabled:opacity-35 transition-colors"
+                  className="inline-grid place-items-center size-8 shrink-0 rounded-full border border-[var(--md-sys-color-outline)] bg-[var(--md-sys-color-surface-container)] text-[var(--md-sys-color-on-surface)] enabled:hover:bg-[var(--md-sys-color-surface-container-highest)] disabled:opacity-60 transition-colors"
                 >
-                  ‹
+                  <ChevronLeft size={18} />
                 </button>
                 <span data-testid="companion-page-indicator" className="tabular-nums">
                   {safePageIndex + 1} / {pages.length}
@@ -360,9 +364,9 @@ export const NarrationDock: React.FC<NarrationDockProps> = ({
                   title="下一段讲解"
                   disabled={safePageIndex >= pages.length - 1}
                   onClick={() => jumpToPage(safePageIndex + 1)}
-                  className="w-8 h-8 rounded-full border border-[var(--md-sys-color-outline-variant)] hover:bg-[var(--md-sys-color-surface-container-highest)] disabled:opacity-35 transition-colors"
+                  className="inline-grid place-items-center size-8 shrink-0 rounded-full border border-[var(--md-sys-color-outline)] bg-[var(--md-sys-color-surface-container)] text-[var(--md-sys-color-on-surface)] enabled:hover:bg-[var(--md-sys-color-surface-container-highest)] disabled:opacity-60 transition-colors"
                 >
-                  ›
+                  <ChevronRight size={18} />
                 </button>
                 <span className="ml-0.5">分段</span>
               </div>

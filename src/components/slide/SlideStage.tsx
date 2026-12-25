@@ -143,7 +143,7 @@ export const SlideStage: React.FC<SlideStageProps> = ({
       data-slide-theme={slideTheme}
       onPointerDown={begin}
       onLostPointerCapture={e => { if (gesture.current?.id === e.pointerId) cancel(); }}
-      className="relative touch-none flex-1 min-w-0 flex items-center justify-center overflow-hidden paper-dark pattern-dot"
+      className="relative touch-none flex-1 min-w-0 flex items-center justify-center overflow-hidden jj-slide-surface pattern-dot"
     >
       {activeFrame && aids.rulers && (
         <div className="absolute pointer-events-none no-print" aria-hidden="true" data-testid="slide-rulers"

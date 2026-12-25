@@ -11,6 +11,25 @@
     use tokio::sync::RwLock;
 
     #[test]
+    fn prefill_context_only_quotes_the_visible_last_prepared_reply() {
+        let rows: Vec<SessionMessage> = serde_json::from_value(serde_json::json!([
+            {"id":"prefill-3-x-user","role":"user","text":"继续下一步。","createdAt":Utc::now()},
+            {"id":"prefill-3-x-assistant","role":"assistant","text":"逆序数示例","reasoning":"不要带入",
+             "createdAt":Utc::now(), "timeline":[{"kind":"tool","toolCallId":"x","toolName":"commit_step","text":"工具输出"}]},
+            {"id":"u","role":"user","text":"这里为什么是奇数？","createdAt":Utc::now()},
+            {"id":"a","role":"assistant","text":"","createdAt":Utc::now(),
+             "turnRecovery":{"assistantId":"a","userMessageId":"u"}}
+        ])).unwrap();
+        let message = prefill_context(&rows).unwrap();
+        assert_eq!(message.role, MessageRole::Assistant);
+        assert!(message.plain_text().contains("逆序数示例"));
+        assert!(!message.plain_text().contains("工具输出"));
+        assert!(!message.plain_text().contains("不要带入"));
+        assert!(prefill_context(&rows[..3]).is_none());
+        assert!(prefill_context(&rows[1..]).is_none());
+    }
+
+    #[test]
     fn cold_retry_supplies_original_image_question_once_and_resumes_the_complete_prefix() {
         let user = build_user_turn_message("问题", Some(vec![TurnImageInput {
             media_type: "image/png".into(), base64_data: "YWJj".into(),
@@ -460,6 +479,245 @@
             if round < 8 { assert!(result.is_none()); }
             else { assert!(result.unwrap().contains("没有产生任何有效进展")); }
         }
+    }
+
+    async fn read_turn_request(socket: &mut tokio::net::TcpStream) -> serde_json::Value {
+        use tokio::io::{AsyncBufReadExt, BufReader};
+        let mut reader = BufReader::new(socket);
+        let mut size = 0;
+        loop {
+            let mut line = String::new();
+            assert_ne!(reader.read_line(&mut line).await.unwrap(), 0);
+            if line == "\r\n" { break; }
+            if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                size = value.trim().parse().unwrap();
+            }
+        }
+        let mut body = vec![0; size];
+        reader.read_exact(&mut body).await.unwrap();
+        serde_json::from_slice(&body).unwrap()
+    }
+
+    #[tokio::test]
+    async fn mainline_rejects_skill_then_open_mindmap_even_after_first_delegation() {
+        use serde_json::json;
+        for (has_child, delegate) in [(true, false), (false, true), (true, true)] {
+            let dir = std::env::temp_dir().join(format!("jj_mainline_turn_{}", Uuid::new_v4()));
+            let vault = Arc::new(VaultStore::new(dir.join("vault")).unwrap());
+            let mut doc = vault.create_notebook("行列式").unwrap();
+            doc.active_session_id = Some("main".into());
+            doc.sessions = serde_json::from_value(json!([
+                {"id":"main","title":"主线","activeStage":"none","teachingMode":"general-chat",
+                 "messages":[],"updatedAt":Utc::now()},
+                {"id":"child","title":"行列式","activeStage":"canvas","teachingMode":"canvas-step",
+                 "viewState":{"branchParentSessionId":"main","branchKind":"teaching-task"},
+                 "messages":[],"updatedAt":Utc::now()}
+            ])).unwrap();
+            if !has_child { doc.sessions.pop(); }
+            vault.save_notebook(&doc).unwrap();
+            for skill in ["teach-general-chat", "teach-mindmap-step"] {
+                let folder = dir.join("skills").join(skill);
+                std::fs::create_dir_all(&folder).unwrap();
+                std::fs::write(folder.join("SKILL.md"),
+                    format!("---\nname: {skill}\ndescription: test-skill-catalog\n---\n# test-skill-body\n")).unwrap();
+            }
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let server = tokio::spawn(async move {
+                let mut requests = vec![];
+                for round in 0..3 {
+                    let (mut socket, _) = listener.accept().await.unwrap();
+                    requests.push(read_turn_request(&mut socket).await);
+                    let delta = match round {
+                        0 => {
+                            let mut calls = vec![];
+                            if delegate {
+                                calls.push(json!({"index":0,"id":"task","type":"function","function":{
+                                    "name":"delegate_teaching_task","arguments":json!({
+                                        "title":"行列式","courseArrangement":"第一章","task":"讲解行列式",
+                                        "targetStage":"mindmap","skills":["mindmap"]
+                                    }).to_string()
+                                }}));
+                            }
+                            calls.push(json!({"index":calls.len(),"id":"skill","type":"function","function":{
+                                "name":"skill","arguments":json!({"name":"teach-mindmap-step"}).to_string()
+                            }}));
+                            json!({"tool_calls":calls})
+                        }
+                        1 => json!({"tool_calls":[{"index":0,"id":"open","type":"function","function":{
+                            "name":"open_teaching_stage","arguments":json!({"stage":"mindmap","reason":"第一章"}).to_string()
+                        }}]}),
+                        _ => json!({"content":"请在对应支线中制作导图。"}),
+                    };
+                    let data = json!({"choices":[{"index":0,"delta":delta}]});
+                    socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: {data}\n\ndata: [DONE]\n\n").as_bytes()).await.unwrap();
+                }
+                requests
+            });
+            let auth = Arc::new(CredentialManager::new(dir.clone()));
+            auth.upsert_custom_provider(CustomProviderConfig {
+                id:"custom-mainline-mock".into(), name:"Mainline".into(),
+                protocol:"open-ai-completions".into(), base_url:format!("http://{addr}/v1"),
+                models:vec!["mock".into()], api_key_configured:false,
+            }, Some("test-key".into())).await.unwrap();
+            let runtime = Arc::new(AcademyRuntime::new(
+                dir.clone(), auth.clone(), Arc::new(LlmRegistry::new(auth)), vault,
+                Arc::new(RwLock::new(SkillRegistry::new(None, vec![dir.join("skills")], None))), doc.clone(),
+            ));
+            {
+                let mut cfg = runtime.config.write().await;
+                cfg.provider = "custom-mainline-mock".into();
+                cfg.model = "mock".into();
+                cfg.selective_skills = vec!["teach-mindmap-step".into()];
+            }
+            let (tx, mut rx) = mpsc::channel(64);
+            let requests = tokio::time::timeout(std::time::Duration::from_secs(20), async {
+                runtime.run_turn("做一张mindmap，梳理本章所有知识点。 /teach-mindmap-step".into(),
+                    false, false, None, Some(doc.id.clone()), doc.active_session_id.clone(), None, None, None, tx).await;
+                server.await.unwrap()
+            }).await.unwrap();
+            for (index, req) in requests.iter().enumerate() {
+                let tools: Vec<_> = req["tools"].as_array().unwrap().iter()
+                    .filter_map(|t| t["function"]["name"].as_str()).collect();
+                let ordinary = !has_child && index == 0;
+                assert!(tools.contains(&"delegate_teaching_task") && tools.contains(&"exam_create_paper"));
+                let schema = req["tools"].as_array().unwrap().iter()
+                    .find(|t| t["function"]["name"] == "delegate_teaching_task").unwrap();
+                let params = &schema["function"]["parameters"]["properties"];
+                assert!(params["targetStage"]["enum"].as_array().unwrap().contains(&json!("mindmap")));
+                assert_eq!(params.get("skills").is_some(), ordinary);
+                for name in ["skill", "open_teaching_stage", "study_file_create", "markdown_note_upsert"] {
+                    assert_eq!(tools.contains(&name), ordinary, "{name} in round {index}");
+                }
+                let messages = req["messages"].to_string();
+                assert_eq!(messages.contains("test-skill-body"), ordinary);
+                assert_eq!(messages.contains("test-skill-catalog"), ordinary);
+                if index > 0 { assert!(messages.contains("MAINLINE_TEACHING_STAGE_READ_ONLY")); }
+            }
+            let mut denied = vec![];
+            let mut delegated = false;
+            while let Ok(event) = rx.try_recv() {
+                match event {
+                    RuntimeEvent::ToolFinished { outcome } if outcome.tool_name != "delegate_teaching_task" => {
+                        assert!(outcome.is_error && outcome.ui_effect.is_none());
+                        denied.push(outcome.tool_name);
+                    }
+                    RuntimeEvent::UiEffect { effect: StudyUiEffect::TeachingBranchCreated {
+                        target_stage, teaching_mode, skills, ..
+                    } } => {
+                        assert!(!delegated);
+                        assert_eq!((target_stage, teaching_mode), (StageKind::Mindmap, TeachingMode::MindmapStep));
+                        assert!(skills.is_empty());
+                        delegated = true;
+                    }
+                    RuntimeEvent::UiEffect { .. } | RuntimeEvent::Error { .. } => panic!("unexpected stage change or error"),
+                    _ => {}
+                }
+            }
+            assert_eq!(delegated, delegate);
+            assert_eq!(denied, ["skill", "open_teaching_stage"]);
+            let saved = runtime.vault.load_notebook(&doc.id).unwrap();
+            assert_eq!(saved.sessions[0].active_stage, StageKind::None);
+            assert_eq!(saved.sessions[0].teaching_mode, TeachingMode::GeneralChat);
+            assert!(saved.sessions[0].messages.iter().all(|m| m.launched_stage.is_none()));
+            assert!(saved.steps.is_empty());
+            assert_eq!(saved.stage_file_active_ids, doc.stage_file_active_ids);
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn lab_turn_sends_saved_snapshot_and_receives_report_without_a_step() {
+        use serde_json::json;
+        let dir = std::env::temp_dir().join(format!("jj_lab_turn_{}", Uuid::new_v4()));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            for round in 0..2 {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let req = read_turn_request(&mut socket).await;
+                let tools = req["tools"].as_array().unwrap();
+                for name in ["lab_upsert","lab_read","lab_patch","lab_run_tests"] {
+                    assert!(tools.iter().any(|t| t["function"]["name"] == name));
+                }
+                let delta = if round == 0 {
+                    let lab = json!({"title":"速度","labId":"speed","script":"function mount(){}","tests":"t.ok(true)"});
+                    json!({"tool_calls":[
+                        {"index":0,"id":"write","type":"function","function":{"name":"lab_upsert","arguments":lab.to_string()}},
+                        {"index":1,"id":"test","type":"function","function":{"name":"lab_run_tests","arguments":json!({"labId":"speed"}).to_string()}}
+                    ]})
+                } else {
+                    assert!(req["messages"].to_string().contains("lab-assertion-ok"));
+                    json!({"content":"实验完成"})
+                };
+                let data = json!({"choices":[{"index":0,"delta":delta}]});
+                socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: {data}\n\ndata: [DONE]\n\n").as_bytes()).await.unwrap();
+            }
+        });
+        let vault = Arc::new(VaultStore::new(dir.join("vault")).unwrap());
+        let mut doc = vault.create_notebook("实验").unwrap();
+        doc.active_session_id = Some("lesson".into());
+        doc.sessions.push(serde_json::from_value(json!({
+            "id":"lesson","title":"速度","activeStage":"none","teachingMode":"general-chat",
+            "messages":[],"updatedAt":Utc::now()
+        })).unwrap());
+        vault.save_notebook(&doc).unwrap();
+        let auth = Arc::new(CredentialManager::new(dir.clone()));
+        auth.upsert_custom_provider(CustomProviderConfig {
+            id:"custom-lab-mock".into(), name:"Lab Mock".into(),
+            protocol:"open-ai-completions".into(), base_url:format!("http://{addr}/v1"),
+            models:vec!["mock".into()], api_key_configured:false,
+        }, Some("test-key".into())).await.unwrap();
+        let runtime = Arc::new(AcademyRuntime::new(
+            dir.clone(), auth.clone(), Arc::new(LlmRegistry::new(auth)), vault,
+            Arc::new(RwLock::new(SkillRegistry::new(None, vec![], None))), doc.clone(),
+        ));
+        {
+            let mut config = runtime.config.write().await;
+            config.provider = "custom-lab-mock".into();
+            config.model = "mock".into();
+        }
+        let (tx, mut rx) = mpsc::channel(32);
+        let turn = runtime.run_turn("请生成实验".into(), false, false, None, Some(doc.id.clone()),
+            doc.active_session_id.clone(), None, None, None, tx);
+        let events = async {
+            let mut actual = Vec::new();
+            while let Some(event) = rx.recv().await {
+                match event {
+                    RuntimeEvent::UiEffect { effect: StudyUiEffect::OpenLab {lab_id,..} } => {
+                        assert_eq!(lab_id,"speed");
+                        actual.push("open");
+                    }
+                    RuntimeEvent::LabTestRequired {request} => {
+                        assert_eq!(request.notebook_id,doc.id);
+                        assert_eq!(request.lab.tests,"t.ok(true)");
+                        actual.push("test");
+                        let result = serde_json::from_value(json!({
+                            "ok":true,"passed":1,"failed":0,"durationMs":3,"assertions":[{"ok":true,"message":"lab-assertion-ok"}],
+                            "runtimeErrors":[],"consoleLogs":[],"layoutIssues":[],"canvasChecks":[]
+                        })).unwrap();
+                        runtime.resolve_lab_test(&request.request_id,result).unwrap();
+                    }
+                    RuntimeEvent::ToolFinished { outcome } => assert!(!outcome.is_error, "{}", outcome.content),
+                    RuntimeEvent::UiEffect { .. } | RuntimeEvent::StepDraftDiscarded {..} => panic!("unexpected stage mutation"),
+                    RuntimeEvent::Error { message } => panic!("{message}"),
+                    RuntimeEvent::TurnFinished { step_committed, .. } => {
+                        assert!(!step_committed);
+                        actual.push("finish");
+                    }
+                    _ => {}
+                }
+            }
+            assert_eq!(actual,["open","test","finish"]);
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(20), async {
+            tokio::join!(turn, events);
+            server.await.unwrap();
+        }).await.unwrap();
+        let saved = runtime.vault.load_notebook(&doc.id).unwrap();
+        assert!(saved.steps.is_empty());
+        assert_eq!(saved.sessions[0].active_stage, StageKind::None);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[tokio::test]

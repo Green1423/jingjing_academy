@@ -27,10 +27,10 @@ const FULL_HEX_PREFIX_CHARS: usize = 48;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct PersistedSessionState {
+struct PersistedSessionState<T = SessionConversationState> {
     version: u32,
     turn_key: String,
-    state: SessionConversationState,
+    state: T,
 }
 
 fn hex_encode(bytes: &[u8]) -> String {
@@ -97,7 +97,7 @@ pub(crate) fn write_session_state(
     let envelope = PersistedSessionState {
         version: STATE_FILE_VERSION,
         turn_key: turn_key.to_string(),
-        state: state.clone(),
+        state,
     };
     let payload = serde_json::to_vec(&envelope)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
@@ -154,7 +154,8 @@ fn turn_key_from_stem(stem: &str) -> Option<String> {
 
 fn envelope_turn_key(path: &Path) -> Option<String> {
     let raw = std::fs::read(path).ok()?;
-    let envelope: PersistedSessionState = serde_json::from_slice(&raw).ok()?;
+    // A notebook cleanup only needs ownership, not each cold session's history.
+    let envelope: PersistedSessionState<serde::de::IgnoredAny> = serde_json::from_slice(&raw).ok()?;
     if envelope.version != STATE_FILE_VERSION {
         return None;
     }

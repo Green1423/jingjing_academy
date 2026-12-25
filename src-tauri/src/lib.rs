@@ -526,6 +526,23 @@ async fn wait_prefetch_change(
 }
 
 #[tauri::command]
+async fn read_prefetch_chat(
+    state: State<'_, AppState>,
+    job_id: u64,
+    notebook_id: String,
+    session_id: String,
+    revision: u64,
+    next_step_number: u32,
+    cursor: usize,
+) -> Result<Option<kernel_runtime::PrefetchChatProjection>, String> {
+    validate_storage_id("笔记本", &notebook_id)?;
+    validate_storage_id("会话", &session_id)?;
+    Ok(state.runtime
+        .read_prefetch_chat(job_id, &notebook_id, &session_id, revision, next_step_number, cursor)
+        .await)
+}
+
+#[tauri::command]
 async fn prefetch_next_step(
     state: State<'_, AppState>,
     prompt: String,
@@ -590,9 +607,10 @@ async fn extract_uploaded_file(
     file_name: String,
     bytes_base64: String,
 ) -> Result<String, String> {
-    state
-        .vault
-        .extract_uploaded_base64(&file_name, &bytes_base64)
+    let vault = state.vault.clone();
+    tokio::task::spawn_blocking(move || vault.extract_uploaded_base64(&file_name, &bytes_base64))
+        .await
+        .map_err(|e| format!("读取附件任务异常：{e}"))?
         .map_err(|e| e.to_string())
 }
 
@@ -795,6 +813,36 @@ async fn resolve_ask_user(
     state.runtime.resolve_ask_user(&request_id, answer).await
 }
 
+async fn lab_workspace(state: &AppState, notebook_id: Option<String>) -> Result<PathBuf, String> {
+    let id = match notebook_id {
+        Some(id) => id,
+        None => state.runtime.get_document().await.id,
+    };
+    validate_storage_id("笔记本", &id)?;
+    Ok(state.vault.root().join("notebooks").join(id))
+}
+
+#[tauri::command]
+async fn lab_list(state: State<'_, AppState>, notebook_id: Option<String>) -> Result<Vec<kernel_tools::LabManifest>, String> {
+    kernel_tools::lab_list(lab_workspace(&state, notebook_id).await?).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn lab_read(state: State<'_, AppState>, notebook_id: Option<String>, lab_id: String) -> Result<kernel_tools::Lab, String> {
+    kernel_tools::lab_read(lab_workspace(&state, notebook_id).await?, lab_id).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn lab_delete(state: State<'_, AppState>, notebook_id: Option<String>, lab_id: String) -> Result<(), String> {
+    kernel_tools::lab_delete(lab_workspace(&state, notebook_id).await?, lab_id).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn resolve_lab_test(state: State<'_, AppState>, request_id: String, result: kernel_tools::LabTestResult) -> Result<(), String> {
+    validate_storage_id("实验测试请求", &request_id)?;
+    state.runtime.resolve_lab_test(&request_id, result)
+}
+
 #[tauri::command]
 async fn resolve_visual_inspect(
     state: State<'_, AppState>,
@@ -892,8 +940,7 @@ fn is_content_uri(output_path: &str) -> bool {
 // or extracted-total caps. Only format/version, path safety and schema validity
 // are checked; operators accept the memory use of importing trusted backups.
 
-/// Deletes a temporary staging file even when ZIP parsing/extraction returns
-/// early. File handles are always dropped before this guard in the drivers.
+/// Deletes a temporary staging file even when a transfer returns early.
 struct StagedFileGuard {
     path: PathBuf,
 }
@@ -951,14 +998,17 @@ fn stage_notebook_input(
 /// Write export bytes to a regular filesystem path (desktop, and Android paths
 /// that are not document-provider URIs).
 fn write_export_to_path(output_path: &str, bytes: &[u8]) -> Result<(), String> {
-    let path = PathBuf::from(output_path);
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| format!("无法创建导出目录 {}：{e}", parent.display()))?;
-    }
-    std::fs::write(&path, bytes)
-        .map_err(|e| format!("无法写入导出文件 {}：{e}", path.display()))?;
-    Ok(())
+    use std::io::Write;
+    let path = std::path::Path::new(output_path);
+    let parent = path.parent().ok_or("导出文件路径无效")?;
+    let temp = staging_file_path(parent, "artifact")?;
+    let mut file = std::fs::File::create_new(&temp)
+        .map_err(|e| format!("无法创建导出临时文件：{e}"))?;
+    let _cleanup = StagedFileGuard { path: temp.clone() };
+    let written = file.write_all(bytes).and_then(|_| file.sync_all());
+    drop(file);
+    written.and_then(|_| std::fs::rename(&temp, path))
+        .map_err(|e| format!("无法写入导出文件 {}：{e}", path.display()))
 }
 
 #[cfg(target_os = "android")]
@@ -1032,7 +1082,19 @@ async fn export_artifact(
     state: State<'_, AppState>,
     format: String,
     output_path: String,
+    html: Option<String>,
 ) -> Result<String, String> {
+    if format == "html" {
+        let html = html.filter(|s| s.starts_with("<!doctype html>") && s.len() <= 4 * 1024 * 1024)
+            .ok_or("实验 HTML 无效")?;
+        if !is_content_uri(&output_path) && !output_path.to_ascii_lowercase().ends_with(".html") {
+            return Err("请使用 .html 扩展名".into());
+        }
+        return tokio::task::spawn_blocking(move || {
+            write_export_bytes(&app, &output_path, html.as_bytes())?;
+            Ok(output_path)
+        }).await.map_err(|e| e.to_string())?;
+    }
     let doc = state.runtime.get_document().await;
 
     match format.as_str() {
@@ -1159,6 +1221,7 @@ fn is_internal_workspace_cache(rel: &std::path::Path) -> bool {
         })
         .collect();
     match parts.as_slice() {
+        [first, second, ..] if first == "labs" && (second.starts_with(".new-") || second.starts_with(".old-")) => true,
         [first] if first == "canvas.json" || first == "cards" || first == "voice" => true,
         [first, ..] if first == "cards" || first == "voice" => true,
         [first, _, third, ..] if first == "sessions" && third == "cards" => true,
@@ -2936,6 +2999,7 @@ pub fn run() {
             run_agent_turn,
             prefetch_next_step,
             wait_prefetch_change,
+            read_prefetch_chat,
             run_concierge_turn,
             cancel_agent_turn,
             reset_conversation,
@@ -2955,6 +3019,10 @@ pub fn run() {
             set_permission_preset,
             resolve_command_approval,
             resolve_ask_user,
+            lab_list,
+            lab_read,
+            lab_delete,
+            resolve_lab_test,
             resolve_visual_inspect,
             load_study_material_view,
     save_study_material_annotations,

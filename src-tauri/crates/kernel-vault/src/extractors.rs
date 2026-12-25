@@ -639,6 +639,10 @@ mod pptx_text_tests {
         assert_eq!(sections.iter().map(|s| s.index).collect::<Vec<_>>(), vec![1, 2]);
         assert_eq!(sections[0].notes.as_deref(), Some("Notes for one"));
         assert_eq!(sections[1].notes.as_deref(), Some("Notes for two"));
+        let store = crate::VaultStore::new(root.join("vault")).unwrap();
+        let upload = store.extract_uploaded_bytes("deck.PPTX", &std::fs::read(&path).unwrap()).unwrap();
+        assert!(upload.contains("Notes for one") && upload.contains("Notes for two"));
+        assert!(upload.find("Notes for one").unwrap() < upload.find("Second slide").unwrap());
         let _ = std::fs::remove_dir_all(root);
     }
 }

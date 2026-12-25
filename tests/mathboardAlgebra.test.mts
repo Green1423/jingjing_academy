@@ -1112,3 +1112,21 @@ test('implicit intersections respect gaps, reversed segments and rays, and rejec
   assert.deepEqual(point(0,{ start:[0,0],end:[1,0],ray:true }),[2,0]);
   assert.deepEqual(intersectLevelSetLine(xs,ys,[0,1,-2],0),[-2,-1]);
 });
+
+test('generated algebra labels stay out of display and TeX titles stay out of editable function names', async () => {
+  const { algebraObjectName } = await import('../src/utils/mathboard/algebra.ts');
+  const scene = normalizeMathBoard({ objects: [
+    { kind: 'point', id: 'p-01020304', x: 0, y: 0 },
+    { kind: 'point', id: 'p-02030405', x: 1, y: 1 },
+    { kind: 'segment', id: 's-07863dda', label: 's-07863dda', from: 'p-01020304', to: 'p-02030405' },
+    { kind: 'line', id: 'l-cc3ffa13', from: 'p-01020304', to: 'p-02030405' },
+    { kind: 'function', id: 'f-abc12345', label: '$y = a \\sin(w x)$', expr: 'a*sin(w*x)' },
+  ] });
+  assert.equal(algebraObjectName(scene, 'l-cc3ffa13'), '直线 1');
+  assert.equal(algebraObjectName(scene, 's-07863dda'), '线段 1');
+  const rows = scene.objects.map(o => mathBoardAlgebraText(o, scene));
+  assert.doesNotMatch(rows.join('\n'), /[a-z]-[a-f0-9]{6,}/i);
+  assert.equal(rows.at(-1), 'y = a \\sin(w x)');
+  assert.equal(mathBoardAlgebraText({ ...scene.objects.at(-1), label: '$g(x)$' }, scene), 'g(x) = a*sin(w*x)');
+  assert.equal(mathBoardObjectOriginalExpression(scene.objects.at(-1), scene), 'f(x) = a*sin(w*x)');
+});

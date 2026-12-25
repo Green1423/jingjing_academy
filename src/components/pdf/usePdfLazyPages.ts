@@ -174,9 +174,14 @@ export function usePdfLazyPages({
       }
       canvasHostsRef.current.get(pageNumber)?.replaceChildren();
       readyZoomRef.current.delete(pageNumber);
-      setPageStates((prev) =>
-        prev[pageNumber]?.status === 'loading' ? prev : { ...prev, [pageNumber]: { status: 'loading' } },
-      );
+      // The placeholder already defaults to loading. Avoid retaining one
+      // copied status entry for every page visited during a long read.
+      setPageStates((prev) => {
+        if (!prev[pageNumber]) return prev;
+        const next = { ...prev };
+        delete next[pageNumber];
+        return next;
+      });
     };
 
     const tracked = new Set<number>([...jobsRef.current.keys(), ...readyZoomRef.current.keys()]);

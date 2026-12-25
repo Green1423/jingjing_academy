@@ -1,5 +1,5 @@
 import type { AcademyStore } from '@/store/useAcademyStore';
-import type { StageKind, SlideBlock } from '@/types/models';
+import type { StageKind, SlideBlock, StepSnapshot } from '@/types/models';
 
 export type ContextViewMode = AcademyStore['viewMode'];
 
@@ -54,7 +54,7 @@ export type ContextTarget =
       paperId: string | null;
       fileId: string | null;
     }
-  | { kind: 'step'; stepIndex: number; summary: string; bubble: string; isFinal: boolean }
+  | { kind: 'step'; snapshot: StepSnapshot; stepIndex: number; summary: string; bubble: string; isFinal: boolean }
   | {
       kind: 'flashcard';
       cardId: string;

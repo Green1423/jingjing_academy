@@ -13,7 +13,7 @@ import { UnifiedComposer } from '@/components/UnifiedComposer';
 import { SwarmPanel } from '@/components/SwarmPanel';
 import { MessageAttachmentsRow } from '@/components/MessageAttachmentsRow';
 import { SessionArtifactsBar } from '@/components/SessionArtifactsBar';
-import { AssistantTimeline, ChatEmptyState, ChatToolRow, MessageRetryButton } from '@/components/ChatRecordParts';
+import { AssistantTimeline, ChatEmptyState, ChatToolRow, MessageRetryButton, PrefillLabel } from '@/components/ChatRecordParts';
 import { useSessionChat } from '@/hooks/useSessionChat';
 import { StepBranchSwitcher } from '@/components/StepBranchSwitcher';
 import { TeachingBranchLinks } from '@/components/TeachingBranchLinks';
@@ -40,11 +40,11 @@ function DrawerContent({ input, setInput, panelProps }: {
   const setChatDrawerOpen = useAcademyStore(s => s.setChatDrawerOpen);
   const compactNow = useAcademyStore(s => s.compactNow);
   const {
-    activeSession, isRunning, isThinking, streamingAssistantId, retryPrompt,
+    activeSession, isRunning, isThinking, streamingAssistantId, retryPrompt, prefill,
     lessonNarrationPending, isStepFollowupMode, activeStepIndex, activeBranchParent,
     emptyMode, handleSubmit, displayedItems, timelineRowIds, freshMessageIds,
     scrollRef, handleScroll, resumeAutoFollow, showScrollDown,
-    sendStepFollowup, sendPrompt, stopGeneration,
+    thread, placeholder, sendMessage, stopGeneration,
   } = useSessionChat(input, setInput);
 
   const closeDrawer = () => {
@@ -107,6 +107,7 @@ function DrawerContent({ input, setInput, panelProps }: {
       {/* Messages Stream */}
       <div className="relative flex-1 min-h-0">
         <div
+          key={thread}
           ref={scrollRef}
           onScroll={handleScroll}
           className="h-full overflow-y-auto scroll-pb-14 px-3.5 py-3 space-y-3"
@@ -133,6 +134,7 @@ function DrawerContent({ input, setInput, panelProps }: {
                 data-ctx-msg-text={item.text}
                 className="flex flex-col items-end gap-1"
               >
+                <PrefillLabel id={item.id} />
                 {item.branchLabel && !isStepFollowupMode && (
                   <span className="text-jj-10 text-[var(--md-sys-color-tertiary)] px-2">
                     <InlineMath text={item.branchLabel} />
@@ -155,7 +157,7 @@ function DrawerContent({ input, setInput, panelProps }: {
             >
               <AssistantTimeline
                 message={item}
-                activity={isRunning && item.id === streamingAssistantId
+                activity={item === prefill?.assistant ? 'prefill' : isRunning && item.id === streamingAssistantId
                   ? isThinking ? 'thinking' : 'streaming'
                   : 'idle'}
                 className="px-1 text-[var(--md-sys-color-on-surface)]"
@@ -203,11 +205,7 @@ function DrawerContent({ input, setInput, panelProps }: {
                           key={idx}
                           type="button"
                           disabled={isRunning}
-                          onClick={() =>
-                            void (isStepFollowupMode
-                              ? sendStepFollowup(sug)
-                              : sendPrompt(sug, false, null))
-                          }
+                          onClick={() => void sendMessage(sug)}
                           className="px-2 py-0.5 rounded-full text-jj-10-5 bg-[var(--md-sys-color-surface-container)] hover:bg-[var(--md-sys-color-surface-container-highest)] text-[var(--md-sys-color-on-surface)] border border-[var(--md-sys-color-outline-variant)] transition-colors disabled:opacity-50"
                         >
                           <InlineMath text={sug} />
@@ -249,13 +247,7 @@ function DrawerContent({ input, setInput, panelProps }: {
           onStop={() => void stopGeneration()}
           compact
           showTelemetry={false}
-          placeholder={
-            isStepFollowupMode
-              ? activeBranchParent
-                ? `继续追问 Step ${Math.max(1, activeStepIndex)}...`
-                : `输入问题，创建 Step ${Math.max(1, activeStepIndex)} 追问分支...`
-            : '输入学习问题或指令，Enter 发送；用 + 添加附件/资料'
-          }
+          placeholder={placeholder}
         />
         <SessionArtifactsBar compact />
       </div>

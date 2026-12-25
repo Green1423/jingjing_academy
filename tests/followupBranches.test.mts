@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { classroomSessionIdOf, stepBranchesFor, stepFollowupSurfaceIsEmpty, withoutInheritedStepBranchMessages } from '../src/utils/sessionBranches.ts';
+import { classroomSessionIdOf, stepBranchesFor, stepChatIndex, stepFollowupSurfaceIsEmpty, withoutInheritedStepBranchMessages } from '../src/utils/sessionBranches.ts';
 
 const main = { id: 'main', viewState: {} };
 const lesson = {
@@ -20,6 +20,14 @@ const mainlineFollowup = {
   id: 'main-follow',
   viewState: { branchKind: 'step-followup', branchParentSessionId: 'main', branchParentStepIndex: 2 },
 };
+
+test('a bookmarked Step cannot activate follow-up chat after exit or in the mainline hall', () => {
+  const during = { stepMode: true, activeStepIndex: 2 };
+  assert.equal(stepChatIndex(during), 2);
+  assert.equal(stepChatIndex(during, true), 0);
+  assert.equal(stepChatIndex({ ...during, stepMode: false }), 0);
+  assert.equal(stepChatIndex({ ...during, activeStepIndex: 0 }), 0);
+});
 
 test('mainline and teaching-task lessons are each their own classroom', () => {
   assert.equal(classroomSessionIdOf(main), 'main');
@@ -45,6 +53,7 @@ test('several follow-ups can coexist under one lesson Step without mixing mainli
     ['main-follow'],
   );
   assert.deepEqual(stepBranchesFor(doc, 'lesson', 1), []);
+  assert.deepEqual(stepBranchesFor(doc, 'main', 1), [], 'a teaching task can have an origin Step without being a follow-up');
 });
 
 test('legacy polluted Step branch hides inherited classroom messages but keeps its own Q&A', () => {

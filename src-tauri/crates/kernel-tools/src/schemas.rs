@@ -66,6 +66,35 @@ fn theme_schema() -> serde_json::Value {
 pub fn all_tool_schemas() -> Vec<ToolSchema> {
         vec![
             ToolSchema {
+                name: "lab_upsert".into(),
+                description: "独立、离线的交互实验，不需要 Step 或舞台。省略 labId 新建，指定则全量覆盖，默认打开。script 写普通 JS 函数 async function mount(root,ctx){...}，可返回清理函数。不可联网、使用外部库、存储或宿主接口。ctx.ui 返回 DOM 节点：col/row/card(...children)、text/readout(text)、button(label,onClick,variant='filled'|'tonal'|'outlined')、slider(label,{min,max,step,value},onNumber)、toggle(label,checked,onBool)、select(label,字符串数组,value,onValue)。后三种返回 label，内部为 input 或 select。例：const {ui}=ctx; const n=ui.readout('2'); root.append(ui.card(n,ui.slider('倍数',{min:1,max:8,value:2},v=>n.textContent=v)))。ctx.canvas((g,w,h,dpr)=>{},height=240) 返回自适应 canvas，canvas.redraw() 重绘。ctx.pointer(el,({type,x,y,event})=>{})；ctx.theme.isDark/vars/onChange(fn)、raf(fn)、setTimeout/setInterval、onCleanup(fn)、storage(Map)。tests 写 async function test(root,ctx,t){...}，t.ok(value,msg), eq(a,b,msg), approx(a,b,eps,msg), exists(selector), textIncludes(selector,text), click(selector), setInput(selector,value), await t.waitFrames(n)/waitMs(ms)。保存后用 lab_run_tests。".into(),
+                parameters: json!({"type":"object","additionalProperties":false,"required":["title","script"],"properties":{
+                    "labId":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,64}$"},"title":{"type":"string"},"description":{"type":"string"},
+                    "script":{"type":"string","description":"≤128 KiB"},"style":{"type":"string","description":"CSS ≤64 KiB"},
+                    "tests":{"type":"string","description":"≤64 KiB"},"open":{"type":"boolean"}
+                }}),
+            },
+            ToolSchema {
+                name: "lab_patch".into(),
+                description: "精确替换一处非空 oldText，命中多处须指定 replaceAll 或补充上下文。仅刷新正在预览的同一实验。".into(),
+                parameters: json!({"type":"object","additionalProperties":false,"required":["labId","file","oldText","newText"],"properties":{
+                    "labId":{"type":"string"},"file":{"type":"string","enum":["script","style","tests"]},
+                    "oldText":{"type":"string","minLength":1},"newText":{"type":"string"},"replaceAll":{"type":"boolean"}
+                }}),
+            },
+            ToolSchema {
+                name: "lab_read".into(),
+                description: "列出本笔记本实验摘要，指定 labId 读清单与源码。过长时带 file 和 offset（字符偏移，列表为条目偏移）按 nextOffset 续读。".into(),
+                parameters: json!({"type":"object","additionalProperties":false,"properties":{
+                    "labId":{"type":"string"},"file":{"type":"string","enum":["script","style","tests"]},"offset":{"type":"integer","minimum":0}
+                }}),
+            },
+            ToolSchema {
+                name: "lab_run_tests".into(),
+                description: "在独立干净沙箱执行本实验测试，返回断言、运行错误、日志、布局与画布自检。无 tests 时仅自检。".into(),
+                parameters: json!({"type":"object","additionalProperties":false,"required":["labId"],"properties":{"labId":{"type":"string"}}}),
+            },
+            ToolSchema {
                 name: "notebook_update_overview".into(),
                 description: "编写或更新当前笔记本首页的「学习进度模块 (topics)」与「重点课程 (focusLessons)」。在新建笔记本的初始会话中，应根据用户学习目标与已附加资料调用此工具规划首页内容。".into(),
                 parameters: json!({
@@ -976,7 +1005,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "delegate_teaching_task".into(),
-                description: "主线把课程中的一个具体教学任务交给独立支线会话制作。先判断课程实际有几个独立教学任务：如果只有一个，直接在主线完成，禁止调用本工具；只有存在多个可独立交付的教学任务时，主线负责统筹，对每一项具体任务调用本工具一次，把完整课程安排（courseArrangement）和这项任务（task）一起发送给新支线。系统会创建新的支线学习会话、把两者作为初始任务发送过去并自动制作；调用后主线只简短说明分工，绝不自己代做，也不要遗漏或合并不同任务。每次只传一项具体任务；每个主线回合最多 8 个支线；支线内不能继续分派。".into(),
+                description: "已有支线的主线只协调课程。引导用户进入对应支线，新增教学任务即使只有一项也用本工具委派。无支线的课堂只有一个任务时直接完成，不调用本工具。有多个独立任务时逐项委派，每次把完整课程安排（courseArrangement）和一项具体任务（task）一起发送给新支线。用户点击进入支线后才开始制作。主线简要说明分工，不代做。每回合最多 8 个支线，支线内不能继续分派。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
@@ -986,12 +1015,13 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
                         "targetStage": {
                             "type": "string",
                             "enum": ["none", "canvas", "mindmap", "slide", "math", "flashcard", "note", "exam"],
-                            "description": "这项任务最适合的成果形态；默认 none（通用学习会话）"
+                            "description": "指定成果形态，支线自动加载对应技能。思维导图填 mindmap。默认 none（通用学习会话）"
                         },
                         "skills": {
                             "type": "array",
                             "items": { "type": "string" },
-                            "description": "可选：额外精准注入的技能名（kebab-case，最多 2 个），勿全量注入"
+                            "maxItems": 2,
+                            "description": "通常省略。仅需额外技能时填写技能目录中的确切名称。舞台名只填在 targetStage。"
                         }
                     },
                     "required": ["title", "courseArrangement", "task"]

@@ -18,6 +18,7 @@ import {
 import { NARRATION_TTS_SEGMENT_MAX_CHARS } from '@/utils/ttsReadScript';
 import type { PrefetchRecord, PrefetchUpdate } from '@/types/prefetch';
 import { sessionTurnKey } from '@/store/documentHelpers';
+import { watchPrefillChat } from '@/store/prefillChat';
 import { createPrefetchTracker, prefetchBlocked, teachingConfigKey } from '@/utils/prefetchLifecycle';
 import * as api from '@/api/kernel';
 import {
@@ -28,7 +29,7 @@ import {
   isStepCompletedNow,
 } from '@/utils/stepFlow';
 import { isStepBranchSession } from '@/utils/sessionBranches';
-import { mainlineHasThreeTierBranches } from '@/utils/mainlineBranchPolicy';
+import { mainlineHasBranches } from '@/utils/mainlineBranchPolicy';
 
 /**
  * Headless controller that powers:
@@ -170,6 +171,9 @@ export const StepAutoController: React.FC = () => {
       prefetchArmingRef.current = null;
     };
     const apply = (update: PrefetchUpdate) => {
+      if (update.state === 'queued' || update.state === 'ready') {
+        void watchPrefillChat(useAcademyStore, update);
+      }
       if (prefetchActivePartsRef.current?.tracker !== tracker || prefetchKeyRef.current !== key) return;
       useAcademyStore.getState().applyStepCandidate(update);
       if (update.state === 'queued' || update.state === 'ready') {
@@ -222,16 +226,19 @@ export const StepAutoController: React.FC = () => {
           !live.stepMode || live.viewMode !== 'session' || live.prefetchHold || live.isRunning ||
           live.isThinking || live.pendingApproval || live.pendingQuestion || live.handoverActive ||
           live.autoCompleteSteps || live.lessonCompleted || live.doc.steps.at(-1)?.isFinal ||
-          mainlineHasThreeTierBranches(live.doc, sessionId)) {
+          mainlineHasBranches(live.doc, sessionId)) {
         release();
         return;
       }
       const { status, record } = await api.prefetchNextStep(
         prompt, docId, sessionId, snapDoc.revision, snapDoc.steps.length + 1,
       );
+      // Exit can clear the Step picker while this request is in flight.
+      // Still acknowledge the classroom chat for this exact registration.
+      const acknowledged = (status === 'started' || status === 'reused') && tracker.acknowledge(record);
       if (prefetchActivePartsRef.current?.tracker !== tracker) return;
       if (status === 'started' || status === 'reused') {
-        if (!tracker.acknowledge(record)) {
+        if (!acknowledged) {
           release();
           schedulePrefetchRetry(key, 'invalid-ack');
         }
@@ -270,9 +277,8 @@ export const StepAutoController: React.FC = () => {
   const [autoRetryNonce, setAutoRetryNonce] = useState(0);
   const autoRetryTimerRef = useRef<number | null>(null);
 
-  // The prefetch job is a silent writer. It only tells the UI that a complete
-  // next Step is ready (metadata, never reasoning/tools/prose) so the Step bar
-  // can show the candidate node.
+  // The global listener carries only Step bar metadata. The classroom reads
+  // its own transcript through a separate, job-scoped channel.
   useEffect(() => {
     if (!api.isTauriRuntime()) return;
     let disposed = false;
@@ -531,7 +537,7 @@ export const StepAutoController: React.FC = () => {
             latest.doc.id !== st.doc.id ||
             latest.prefetchHold || teachingConfigKey(latest.config) !== prefetchConfigKey ||
             isStepCompletedNow(latest.doc, latest.activeStepIndex, latest.lessonCompleted) ||
-            mainlineHasThreeTierBranches(latest.doc, sessionId) ||
+            mainlineHasBranches(latest.doc, sessionId) ||
             latest.activeSessionId !== st.activeSessionId ||
             latest.activeStepIndex !== st.activeStepIndex ||
             getActiveStage(latest.doc, latest.activeSessionId) !== liveStage ||
@@ -810,7 +816,7 @@ export const StepAutoController: React.FC = () => {
       live.handoverActive ||
       live.pendingQuestion ||
       live.pendingApproval ||
-      mainlineHasThreeTierBranches(live.doc, activeSessionId) ||
+      mainlineHasBranches(live.doc, activeSessionId) ||
       isStepBranchSession(live.doc.sessions?.find((s) => s.id === live.activeSessionId)) ||
       !live.stepMode
     ) {

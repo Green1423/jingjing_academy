@@ -1,6 +1,6 @@
 import type { CanvasDocument, SessionStageData, StudySession } from '@/types/models';
 
-/** The mainline session id when `session` is a Step follow-up fork, else null. */
+/** Immediate parent of either a teaching task or a Step follow-up. */
 export function sessionBranchParentId(
   session: Pick<StudySession, 'viewState'> | null | undefined,
 ): string | null {
@@ -63,6 +63,14 @@ export function isTeachingBranchSession(
   session: Pick<StudySession, 'viewState'> | null | undefined,
 ): boolean {
   return sessionBranchKind(session) === 'teaching-task';
+}
+
+/** The last viewed Step stays bookmarked after exit, but chat then belongs to the classroom. */
+export function stepChatIndex(
+  view: { stepMode: boolean; activeStepIndex: number },
+  hall = false,
+): number {
+  return !hall && view.stepMode && view.activeStepIndex > 0 ? view.activeStepIndex : 0;
 }
 
 /**
@@ -189,6 +197,7 @@ export function stepBranchesFor(
   if (!parentSessionId || !stepIndex) return [];
   return (doc.sessions ?? []).filter(
     (session) =>
+      isStepBranchSession(session) &&
       sessionBranchParentId(session) === parentSessionId &&
       session.viewState?.branchParentStepIndex === stepIndex,
   );

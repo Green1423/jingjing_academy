@@ -1,5 +1,5 @@
 import { usePanelPresence } from '@/utils/motion';
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { ChevronDown, ChevronUp, SlidersHorizontal } from 'lucide-react';
 import { SliderControlCard, type SliderControlModel } from './SliderControlCard';
 
@@ -16,9 +16,8 @@ interface GraphSlidersDockProps {
 }
 
 /**
- * On-graph slider controls. Visible by default whenever the board has
- * parameters; collapse to a compact pill to reclaim canvas area, then expand
- * from the pill. On-graph rows accept the whole track for touch seeking and
+ * Start with a pill on phones and short screens. Keep the user's choice
+ * when sliders are added or removed. On-graph rows accept the whole track for touch seeking and
  * preview geometry live while dragging; persisted commits happen once on
  * release/Enter/blur inside each row.
  */
@@ -32,11 +31,10 @@ export const GraphSlidersDock: React.FC<GraphSlidersDockProps> = ({
   onDelete,
   onEdit,
 }) => {
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(() =>
+    typeof window === 'undefined' || (window.innerWidth >= 768 && window.innerHeight > 540),
+  );
   const dock = usePanelPresence(open);
-  useEffect(() => {
-    if (sliders.length === 0) setOpen(true);
-  }, [sliders.length]);
   if (sliders.length === 0) return null;
 
   return (
@@ -44,7 +42,7 @@ export const GraphSlidersDock: React.FC<GraphSlidersDockProps> = ({
       data-mb-graph-sliders=""
       data-testid="mb-graph-sliders"
       data-collapsed={open ? 'false' : 'true'}
-      className="no-print pointer-events-none absolute bottom-3 left-3 z-40 w-[286px] max-w-[calc(100%-1.5rem)]"
+      className="no-print pointer-events-none absolute bottom-3 left-3 z-40 w-[286px] data-[collapsed=true]:w-fit max-w-[calc(100%-1.5rem)]"
     >
       {dock.mounted ? (
         <div {...dock.props} data-panel="bottom"

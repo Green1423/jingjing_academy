@@ -2,7 +2,7 @@ import { SlideHomeRibbon, type HomeProps } from './SlideHomeRibbon';
 import { DocumentHistoryButtons } from '@/components/DocumentHistoryButtons';
 import { SlideInsertRibbon } from './SlideInsertRibbon';
 import { Eye, EyeOff, Grid3X3, Layers, LayoutGrid, PanelLeft,
-  Play, Type, type LucideIcon } from 'lucide-react';
+  Presentation, Type, type LucideIcon } from 'lucide-react';
 import type { SlideBlockContent, SlideFrame, SlideTransition } from '@/types/models';
 import { SlideAnimationRibbon } from './SlideAnimationRibbon';
 import type { SlideAnimationEditor } from './useSlideAnimationEditor';
@@ -114,7 +114,7 @@ export function SlideEditorToolbar(p: Props) {
       <Action icon={LayoutGrid} title="幻灯片总览" pressed={p.overviewMode} onClick={p.onToggleOverview} />
       <button type="button" aria-label="播放演示" title="播放演示 (F5)" className={button + ' ' + active}
         onClick={() => onStartPresent('show')}>
-        <Play size={14} /><span className="slide-play-label">播放演示</span>
+        <Presentation size={14} /><span className="slide-play-label">播放演示</span>
       </button>
       <SlideSettingsMenu onStartPresent={onStartPresent} canRecord={p.canRecord} slideTheme={p.slideTheme} onSelectTheme={p.onSelectTheme} maxRevealInFrame={p.maxRevealInFrame}
         previewStep={p.previewStep} onAdvancePreview={p.onAdvancePreview} onExport={p.onExport} />

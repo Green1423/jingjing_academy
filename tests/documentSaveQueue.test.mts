@@ -3,6 +3,29 @@ import test from 'node:test';
 
 import { createLatestSaveQueue } from '../src/api/documentSaveQueue.ts';
 
+test('a pending burst shares a single result and a throwing diagnostic cannot stall the queue', async (t) => {
+  const errors = t.mock.method(console, 'error', () => {});
+  const writes: number[] = [];
+  const queue = createLatestSaveQueue<number>({
+    delayMs: 50,
+    write: async value => {
+      writes.push(value);
+      if (value === 999) throw Error('disk error');
+    },
+    onError: () => { throw Error('listener error'); },
+  });
+  const burst = Array.from({length:1000}, (_,i) => queue.enqueue(i));
+  const results = new Set(burst).size;
+  await queue.flush();
+  assert.equal(results, 1);
+  assert.equal(await burst[0], false);
+  assert.equal(errors.mock.callCount(), 1);
+  const next = queue.enqueue(1000);
+  await queue.flush();
+  assert.equal(await next, true);
+  assert.deepEqual(writes, [999, 1000]);
+});
+
 test('latest-wins save queue serializes writes and collapses snapshots made during an in-flight write', async () => {
   const writes: string[] = [];
   let releaseFirst!: () => void;

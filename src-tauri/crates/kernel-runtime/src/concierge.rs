@@ -320,6 +320,7 @@ impl AcademyRuntime {
             approval_tx: if is_system { None } else { Some(approval_tx) },
             ask_user_gate: Arc::clone(&self.ask_user_gate),
             ask_user_tx: Some(ask_tx),
+            lab: None,
             llm: Some(Arc::clone(&self.llm)),
             active_provider: cfg.provider.clone(),
             active_model: cfg.model.clone(),

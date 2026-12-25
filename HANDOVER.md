@@ -1,5 +1,64 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
+## 2026-12-25 下一步预填显示在当前课堂主对话（2.2.0-beta.1 工作区）
+
+- 退出 Step 讲解后，右侧「对话与思考抽屉」和窄屏普通对话在输入框上方显示「后台预填 · Step N」、自动提问、思考、工具记录与回复。教学支线的预填归该课堂，追问分支和上级大厅保持独立。后台生成保留输入草稿，不切图、不朗读、不推进步骤。
+- `prefetch-record` 仍只发元数据。独立的 `read_prefetch_chat` 按任务、笔记本、课堂、版本和步骤校验，按游标返回对话增量。`watchPrefillChat` 在退出讲解后继续读取，生成中只更新临时消息，成功后将成对的 `prefill-` 记录保存至该课堂，不增加文档版本。取消或过期时清除临时消息。
+- 点击「下一步」仍走 `sendPrompt` 和 `try_apply_prefetched_turn`，只替换末尾与当前文件、步骤和提示匹配的一对预填记录，避免重复。恢复模型历史时跳过未应用的预填。普通课堂接着提问时可引用最近的预填回复正文，并提示模型该步尚未应用。
+- 回归见 `tests/exitRecovery.test.mts`、`node scripts/audit-prefill-chat.cjs` 和 kernel-runtime 测试。四种窗口宽度通过。Windows Tauri + WebView2 接本地模拟模型验证了生成中退出、原课堂保存、步骤不变及点击后只应用一次。未验证外部模型与 Android 真机。
+
+## 2026-12-25 退出 Step 讲解恢复原课堂（2.2.0-beta.1 工作区）
+
+- 顶栏、桌面抽屉和移动对话用 `stepChatIndex` 判断是否追问。退出保留最新步骤的位置，普通对话不再显示追问入口。教学支线是独立课堂，第一次追问以当前步骤创建私有分支。
+- 从追问退出时，`openSession` 在恢复直接上级课堂消息的同一次更新中应用 `stepExitPatch`。从旧步骤退出会恢复最新图。创建分支或发送前重新核对会话与退出状态，迟到的下一步仍保存快照，保持普通对话。
+- 回归见 `tests/exitRecovery.test.mts`、`tests/followupBranches.test.mts` 和 `node scripts/audit-step-chat.cjs`。Windows Tauri 开发窗口验证了导图 Step 2 空追问页退出，四种窗口宽度的分支发送验证使用模拟数据。
+
+## 2026-12-25 主线教学舞台拦截（2.2.0-beta.1 工作区）
+
+- 委派思维导图只需指定 `targetStage="mindmap"`。主线隐藏技能目录时，`delegate_teaching_task` 同步隐藏 `skills` 参数。进入支线后按教学模式加载 `teach-mindmap-step`。旧请求若在 `skills` 误填舞台名，优先采用指定的目标，缺省时可从唯一舞台名推断。已注册技能仍按可调用性校验，未知、禁用的技能和歧义请求在登记前拒绝。
+- 回归见 `dispatch_branches::tests` 和下方主线拦截测试。Windows Tauri + WebView2 接本地模拟模型连续委派两条导图支线，第二次携带 `skills=["mindmap"]`。确认主线保持空舞台，仅点击的支线创建节点并提交第一步。
+- 主线大厅和 AI 权限共用同一判定。顶层会话有第一条直接支线后，主线不再提供或执行 `skill`、`open_teaching_stage` 及教学舞台写入工具。模式技能、额外技能、斜杠调用、Step 生成与预取一并停用。新增单项教学任务可委派，进入支线后制作。无支线课堂和支线本身沿用各自角色权限。
+- 拦截按回合来源生效，覆盖同回合首次委派、后台事件和保存时的迟到快照。大厅隐藏旧消息的舞台快捷按钮，保留原消息和文件。手动文件编辑仍按原三层只读规则判断。主线仍可查资料、委派及出卷。
+- 回归见 `mainline_stage_and_skill_are_blocked_once_a_direct_branch_exists`、`mainline_rejects_skill_then_open_mindmap_even_after_first_delegation`、`delayed_mainline_save_keeps_live_stage_and_discards_launch_marker`、`tests/mainlineBranchPolicy.test.mts` 与 `tests/exitRecovery.test.mts`。
+
+## 2026-12-24 资料一致性与交互回归（2.2.0-beta.1 工作区）
+
+- 删除资料经 runtime 的 `save_gate` 和 Vault 的笔记本回滚日志一起提交清单、批注和最后一份受管附件引用。成功才更新内存版本。前端等待同期删除，阻止旧快照、导出或撤销恢复已删除的文件引用。粘贴文本仍可撤销。切本前检查保存结果，同本同资料的批注写入按顺序完成。
+- 后台文件的主文件接替保留当前舞台、播放和 Step。旧标记缺少文件归属，合并时按 ID 保留当前版本。涉及文件、Step 和 3D 场景的确认会重新检查目标。实验预览清理完成后只允许仍生效的操作改变选择。
+- 连续 PDF 按纵向位置查找最可见页，浏览态只挂载近页墨迹层，执笔时保留全部。便签按页索引，框选按指针归属取消。侧栏复用前八条非分支会话的 ID 和标题。
+- [本轮问题、实测与复现命令](DEBUG_PERF_2026-12-24.md) 包含四视口 Edge 验证及 Rust 中断恢复测试。未执行真机、模型联调或打包。
+
+## 2026-12-24 交互实验室（2.2.0-beta.1 工作区）
+
+在教学对话里直接要求“做一个能调摆长的单摆实验，测试周期读数”，或从侧栏当前笔记本的「交互实验室」重开已保存的实验。窄屏从「更多操作」打开调试日志、源码和 HTML 导出。复制报错只写入剪贴板。列表删除前需确认。
+
+- `kernel-tools/src/dispatch_lab.rs` 注册的 `lab_upsert`、`lab_patch`、`lab_read`、`lab_run_tests` 按模式和角色双重检查。仅 Teacher 和 TeachingBranch 普通教学回合可用。预取、强制提交下一步的事务、Step 追问和教务角色不调用实验。三层只读主线仅可读取。没有新增舞台、教学模式、Step 或讲稿。
+- `kernel-tools/src/lab_store.rs` 维护当前笔记本工作区下的 `labs/<labId>/{manifest.json,script.js,style.css,tests.js}`。脚本上限 128 KiB，样式与测试各 64 KiB。覆盖时省略可选文件会清空它，局部修改用 `lab_patch`。长源码按 `file` 和字符偏移 `offset` 分页。v4 ZIP 直接沿用工作区附件通道，临时目录不入包。
+- `OpenLab` 打开当前前台实验，`LabUpdated` 只刷新已选中的项目。测试经 `LabTestRequired` 传入保存时的独立源码快照，`resolve_lab_test` 按请求 ID 回传。Rust 网关等 15 秒，同时监听回合取消。前端最多一个预览和一个临时测试框，测试结束、取消或超时均卸载临时框。Step 预取没有新增计时器。
+- `src/utils/interactiveLab/template.ts` 在预览、测试和离线导出中共用。子框仅有 `allow-scripts`，使用独立 CSP 和 opaque origin。Tauri 的主文档脚本 nonce 用于兼容 srcdoc 继承的策略，随机消息 nonce 每次挂载独立生成。宿主只接收指定窗口、来源、通道和 nonce 的已校验消息。导出文件保留沙箱与导出时的主题，不带测试源码和会话凭据。
+- `sandbox.js` 只在子框运行。示例中的滑动条返回包裹 input 的 label。画布由 `ctx.canvas((g,w,h,dpr) => {...}, height)` 生成，单位为 CSS 像素。用 `canvas.redraw()` 主动重画。可使用 `ctx.onCleanup` 或返回清理函数。
+
+```js
+// script.js
+function mount(root, ctx) {
+  const { ui } = ctx
+  const value = ui.readout('4')
+  const slider = ui.slider('边长', { min: 1, max: 10, value: 2 }, n => {
+    value.textContent = String(n * n)
+  })
+  root.append(ui.card(slider, ui.row('正方形面积', value)))
+}
+
+// tests.js
+async function test(root, ctx, t) {
+  t.exists('input')
+  t.setInput('input', 5)
+  t.textIncludes('output', '25')
+}
+```
+
+验证入口为 `pnpm test`、`pnpm build` 后的 `node scripts/test-interactive-lab.cjs`（Edge，模拟 Tauri IPC）、Rust 的工具层和运行时单测、宿主导出与 ZIP 往返测试。Windows WebView2 另用 Tauri custom-protocol 夹具验证过脚本 nonce、两次干净挂载、父页面和存储隔离及原生回传。Linux WebKitGTK、Android 真机和在线模型仍待实测。测试网关能结束等待，无法强制抢占和宿主共享线程的同步死循环。画布检查只对可读 2D 图像做抽样，不能判断教学内容是否正确。
+
 ## 2026-12-24 会话退出恢复
 
 教学、提问分支、教务处、命题老师和用户主动初始化首页时，先把用户消息和带 `turnRecovery` 的助手占位写入笔记本，保存成功再启动模型。恢复信息包含原问题、已准备的资料引用和图片、消息 ID、尝试 ID、分支与 Step 参数。完成、手动停止或新提问会清理标记。自动系统同步不提供重试。
@@ -4867,3 +4926,13 @@ audio/
 - frame.hidden 只让普通放映跳页。全隐藏时提示，编辑、预览和 Step 讲解仍保留原页和绑定讲稿。block.hidden 影响编辑画面、缩略图、放映和截图，放映跳过空动画组，隐藏的对象触发源临时回退到点击。锁定对象禁止工具原位改写或删除。应用文件保存显隐、锁定和组合，PPTX 写入页面及对象的隐藏标记并保留内容。
 - pnpm typecheck、pnpm test（479 项）、pnpm build、node scripts/audit-production.cjs 通过。GNU Rust --locked 的 kernel-runtime 91、kernel-tools 110、kernel-vault 27、kernel-export 10 项及宿主 check --lib 通过。新增 tests/slideLayers.test.mts、scripts/audit-slide-layers.cjs 和 Rust 锁定、存储、PPTX 回归。Edge Playwright 在 347×754、754×347、1024×768、1440×900 覆盖层级、菜单、图表编辑、对齐、隐藏页放映与 Step 讲解、总览、切换、开始栏、动画时间表、页序和批量开讲。使用本地模拟 IPC，未做真机或外部模型验收，未打包发布。
 - 主入口 gzip 上次 148.20 kB，本次静态引入菜单为 155.08 kB，改按需加载后 148.87 kB。SlideEditorView 为 43.60 kB，按需加载的 SlideMenuItems 为 2.59 kB，独立共享的 slideHome 为 3.59 kB。构建仍有 JSXGraph eval 和大块提示，体积包含工作区其他变化。
+
+### 2026-12-25 · 全站 UI 审核修复（UI-01 至 UI-22）
+
+- 通知、重试和复习提醒由 NotificationHost 一起布置，弹窗期间隐藏后台操作，仅留顶部单行反馈。窄屏试题集通过「切换试卷」显示列表，题号与筛选横向滚动，总评可展开。横屏聊天和首页压缩底栏，非空会话文件架可展开。
+- 新建笔记本按钮、设置导航、语音通道、纸面明暗和纹理分组统一对齐。会话和学习管家用 sessionPreview 过滤摘要，不改会话原文。题目选项只在展示时移除与徽标相符的前缀。公式解析支持独立正负号，普通段落保持可见溢出，长块级公式在公式区滚动。
+- 数学画板代数列表分离方程展示与可编辑表达式，折叠侧栏取消选中，2D 和 3D 共用视图重置按钮。窄屏和矮屏初始收起图上滑动条，点击展开仍支持实时预览、松手一次提交。新建窗口用 Radix Dialog 管理焦点，幻灯片放映时编辑器 inert，退出后恢复启动按钮焦点。
+- Step 退出入口去重，读稿错误、翻段按钮和演示图标区分状态。词卡、标记存疑、笔记工具和推理档位调整触控尺寸。缩放读数只在画布和导图会话显示。React Flow 控件中文化并去掉重复适配，保留署名。幻灯片和阅读器底色跟随主题，缩略图标题独占一行，页序拖动柄移至图下，动画序号放在内容块内。
+- 其余细节包括实验室错误与选中态分离、未开始进度显示分子、空审批规则隐藏、长公式面包屑、非法日期保护和新建操作卡片排布。
+- pnpm typecheck、pnpm test（507 项）、pnpm build 和 scripts/audit-production.cjs 均通过。构建仍提示 JSXGraph 的 eval 与较大分块。新增 node scripts/test-ui-audit.cjs，使用隔离 Edge 页面和模拟数据，覆盖 347×754、754×347、1024×768、1440×900 的深浅两种主题。754×347 的试题正文滚动区为 179px，会话区 188.5px，首页 222px，2D 和 3D 顶栏均 49px。翻段按钮对比度深色 12.42∶1，浅色 14.73∶1。
+- 专项回归覆盖通知命中与安全区、画板手势、全局公式、幻灯片排序及 Step 绑定、弹窗焦点与资源释放、PDF 阅读批注、实验室和生产包。Windows Tauri 开发窗口核对《欧拉公式》《线性代数与几何》首页摘要、新建弹窗、Esc 返回和当前 §1.5 试卷首题，随后恢复原首页。报告提到的综合测评卷通过同类数据复现。未做 Android 真机、外部模型或真实音视频设备验收，未打包发布。

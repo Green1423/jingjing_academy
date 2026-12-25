@@ -119,7 +119,7 @@ export const SlideStageBlock: React.FC<SlideStageBlockProps> = ({
       } ${masked ? 'opacity-20 border-4 border-dashed border-jj-gold' : ''}`}
     >
       {badge !== undefined && (
-        <span className="no-print absolute -top-4 right-5 px-4 py-1 rounded-full text-jj-18 font-semibold bg-jj-cobalt text-[var(--md-sys-color-on-dark)] shadow z-10">
+        <span className="no-print pointer-events-none absolute top-1.5 right-1.5 px-3 py-1 rounded-full text-jj-18 font-semibold bg-jj-cobalt text-[var(--md-sys-color-on-dark)] shadow z-10">
           动画 {badge}
         </span>
       )}
