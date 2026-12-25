@@ -3,7 +3,6 @@ import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { DeferredDialog, LoadingStatus, NotebookTransferStatus } from '@/components/LoadingStatus';
-import { closeLab, useLabStore } from '@/store/interactiveLab';
 import { Sidebar } from '@/components/Sidebar';
 import { TopBar } from '@/components/TopBar';
 import { TelemetryBar } from '@/components/TelemetryBar';
@@ -56,21 +55,12 @@ const KeyboardShortcutsModal = lazy(() =>
 function WorkspaceDialogs({ shortcutsOpen, onShortcutsChange }: {
   shortcutsOpen: boolean; onShortcutsChange: (open: boolean) => void;
 }) {
-  const lab = useLabStore(s => s.selection);
   const { card, create, socratic, material, settings, book } = useAcademyStore(useShallow(s => ({
     card: Boolean(s.editingCardId), create: s.createModalOpen, socratic: s.socraticModalOpen,
     material: Boolean(s.viewingMaterialId), settings: s.settingsOpen, book: s.doc.id,
   })));
-  useEffect(() => {
-    if (lab && lab.notebookId !== book) closeLab();
-  }, [book, lab]);
   return (
     <>
-      {lab && lab.notebookId === book && (
-        <DeferredDialog active label="正在加载实验室">
-          <InteractiveLabView key={book + '/' + (lab.labId ?? '')} {...lab} />
-        </DeferredDialog>
-      )}
       <DeferredDialog active={card} label="正在加载卡片编辑器"><NoteEditorModal /></DeferredDialog>
       <DeferredDialog key={book} active={create} retain label="正在加载新建窗口"><CreateResourceModal /></DeferredDialog>
       <DeferredDialog active={socratic} retain label="正在加载问题"><SocraticQuestionModal /></DeferredDialog>
@@ -87,6 +77,7 @@ function WorkspaceDialogs({ shortcutsOpen, onShortcutsChange }: {
 export const App: React.FC = () => {
   const { bootstrap,
     viewMode,
+    lab,
     stageActive,
     checkDueSchedules,
   } = useAcademyStore(
@@ -105,6 +96,7 @@ export const App: React.FC = () => {
       return {
         bootstrap: s.bootstrap,
         viewMode: s.viewMode,
+        lab: s.labSelection?.notebookId === s.doc.id ? s.labSelection : null,
         stageActive: Boolean(session && session.activeStage !== 'none') && !hallVisible,
         checkDueSchedules: s.checkDueSchedules,
       };
@@ -176,6 +168,8 @@ export const App: React.FC = () => {
               <NotebookHubView />
             ) : viewMode === 'exam-bank' ? (
               <ExamBankView />
+            ) : viewMode === 'lab' ? (
+              lab && <InteractiveLabView key={lab.notebookId + '/' + (lab.labId ?? '')} {...lab} />
             ) : viewMode === 'wrong-book' ? (
               <WrongBookView />
             ) : (

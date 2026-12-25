@@ -1,4 +1,5 @@
 import { flushNoteDraft } from '@/utils/noteDraft';
+import { sessionTelemetry } from '../sessionTelemetry';
 /** 数学画板动作：新建画板会话、更新画板规格、把 ```mathboard 片段插入画布/笔记/Slide。 */
 import type {
   CanvasCard,
@@ -93,6 +94,7 @@ export const createMathBoardActions = ({ set, get }: StoreActionContext): Pick<
       doc: nextDoc,
       viewMode: 'session',
       activeSessionId: id,
+      telemetry: sessionTelemetry(get(), nextDoc.id, id),
       activeTab: 'math',
       mobileSessionPane: 'stage',
       stepMode: false,

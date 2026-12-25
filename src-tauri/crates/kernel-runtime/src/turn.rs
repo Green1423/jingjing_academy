@@ -3,6 +3,7 @@
 //! requests and never wraps ordinary stream calls in a second retry loop.
 
 use super::*;
+use crate::reasoning_resume::ThinkingCheckpoint;
 use crate::sessions::{
     hydrated_conversation_state, install_system_head, rotate_step_history, session_turn_key,
     strip_retry_continuation_reminders, PendingRetryState, TurnRetryRequest,
@@ -89,12 +90,23 @@ pub(crate) fn automatic_branch_turn_blocked(
 }
 
 impl TelemetryStats {
-    pub(crate) fn apply_usage(&mut self, usage: &TokenUsage, elapsed: f64, cfg: &RuntimeConfig) {
+    // The assembler merges split input/output reports within one request.
+    // Publish once after the stream, including usage-only frames after finish_reason.
+    pub(crate) fn finish_model_step(&mut self, usage: &TokenUsage, elapsed: f64, cfg: &RuntimeConfig) -> Option<TokenUsage> {
+        if self.usage_step.is_none() && self.total_tokens > 0 {
+            self.usage_step = Some(self.step_count);
+        }
+        self.step_count = self.step_count.saturating_add(1);
+        if usage.total_tokens() == 0 {
+            return None;
+        }
+        self.usage_step = Some(self.step_count);
         self.total_tokens = usage.total_tokens();
         self.tokens_per_sec = usage.output_tokens as f64 / elapsed.max(0.05);
         self.cache_hit_pct = usage.cache_hit_rate();
         let window = crate::context_budget::effective_context_window(cfg) as f64;
         self.context_usage_pct = (self.total_tokens as f64 / window.max(1.0) * 100.0).min(100.0);
+        Some(usage.clone())
     }
 }
 
@@ -153,7 +165,7 @@ pub(crate) fn append_turn_input(
     partial.to_owned()
 }
 
-/// Local display history only. A retry never feeds interrupted reasoning back to the model.
+/// Display history stays segmented even when the model resumes from a checkpoint.
 #[derive(Default)]
 pub(crate) struct RetryTimeline {
     timeline: Vec<MessageTimelineEntry>,
@@ -211,6 +223,17 @@ impl RetryTimeline {
         !self.timeline.is_empty() && !self.has_new_output
     }
 
+    pub(crate) fn incomplete_response(&self, blocks: &BlockAssembler) -> Option<RuntimeEvent> {
+        let message = if blocks.thinking_cut_short() {
+            "思考时已达到本次输出上限，尚未生成正文。"
+        } else if self.missing_output() {
+            "重试未返回正文或工具调用，请重试。"
+        } else {
+            return None;
+        };
+        Some(RuntimeEvent::Error { message: message.into() })
+    }
+
     pub(crate) fn finish_tool(&mut self, outcome: &ToolOutcome) {
         for entry in self.timeline.iter_mut().rev() {
             if let MessageTimelineEntry::Tool { tool_call_id, text, is_error, pending, .. } = entry {
@@ -243,6 +266,24 @@ impl RetryTimeline {
     }
 }
 
+fn register_branch_task(assembler: &mut PromptAssembler, active_teaching_mode: TeachingMode) {
+    assembler.register_section(kernel_prompt::PromptSection {
+        name: "mode:branch-task".into(),
+        order: 500,
+        text: if active_teaching_mode == TeachingMode::SlideStep {
+            "当前角色是幻灯片教学支线讲师。只完成分派任务，先读课件与资料，再用 slide_create_deck 一次提交整套页面和每页对应的 Step 讲稿 stepNarration，至少两页。系统同步生成一页一个 Step，最后一页收尾。旧课件补齐后用 slide_prepare_steps。检查后结束回合，勿逐步提交、切换舞台或委派。".into()
+        } else if active_teaching_mode == TeachingMode::GeneralChat {
+            "当前是教学支线，按【本次具体教学任务】选择工具，不再委派。交互网页、可点击的分步演示或仿真直接使用交互实验室 lab_upsert，写可运行的控件和状态变化，用 lab_run_tests 自检。页面内步骤不提交教学 Step，不用自由画布。笔记和试卷用各自工具。仅制作画布、导图、数学画板、幻灯片或词卡文件时调用一次 open_teaching_stage，随后按对应模式制作。".into()
+        } else if matches!(active_teaching_mode, TeachingMode::ExamMode | TeachingMode::FlashcardMode) {
+            "当前角色是教学支线制作讲师。只完成分派的笔记、词卡、闪卡或试卷任务。读取相关资料，使用当前舞台可用工具完成内容后结束，不创建 Step，不切换舞台或委派任务。".into()
+        } else {
+            "当前角色是教学支线制作讲师。用户消息已给出完整【课程安排】与【本次具体教学任务】。标准工作流：① 阅读目标舞台、已有文件和必要资料 → ② 本回合只制作系统分配的当前一个 Step，优先把当前知识组拆小，不要把整节内容都堆进首步 → ③ 画布新建的每张卡必须传 connectFrom=已有卡 id（系统自动连边），并用 stage_point_and_say 对本次新建/更新的每张卡逐张写正式教学讲稿（bubble 是界面展示：数学公式/符号用标准 $...$ / $$...$$，保留变量与推导；绝不为 TTS 改写成纯汉字口语稿） → ④ 只调用一次 commit_step 提交并结束本回合，等待学习者手动下一步。**教学支线首步必须 isFinal:false**：首步不能结束整节，即使已写完一批内容，系统也会把提前填写的 isFinal/completed=true 纠正为 false；至少再用一个后续 Step（续篇、例题或小结）讲清后才能标记完成。之后按学习者手动 Next 继续一个 Step。禁止一次提交多个 Step、自行填写 stepBadge/S1/S2 或自行声明已完成后续 Step；不要把未连接的卡留给学习者。角色仅保留当前教学阶段的生产、讲解和提交工具：delegate_teaching_task、open_teaching_stage、move_step、delete_step、handover_control、ask_user、swarm_dispatch、exam_grade_submission 不在工具集中且会被 TOOL_NOT_ALLOWED 拒绝。不得委派或嵌套；每个模型回合仅交付一个完整 Step；若自检命令失败，保留已提交成果并报告失败点。".into()
+        },
+        interpolate: false,
+        complete: false,
+    });
+}
+
 impl AcademyRuntime {
     /// Both normal and speculative turns must rebuild the teaching context on
     /// cold hydration. Only mutate the caller's private conversation snapshot.
@@ -272,19 +313,7 @@ impl AcademyRuntime {
                 complete: false,
             });
         } else if is_teaching_branch {
-            assembler.register_section(kernel_prompt::PromptSection {
-                name: "mode:branch-task".into(),
-                order: 500,
-                text: if active_teaching_mode == TeachingMode::SlideStep {
-                    "当前角色是幻灯片教学支线讲师。只完成分派任务，先读课件与资料，再用 slide_create_deck 一次提交整套页面和每页对应的 Step 讲稿 stepNarration，至少两页。系统同步生成一页一个 Step，最后一页收尾。旧课件补齐后用 slide_prepare_steps。检查后结束回合，勿逐步提交、切换舞台或委派。".into()
-                } else if matches!(active_teaching_mode, TeachingMode::GeneralChat | TeachingMode::ExamMode | TeachingMode::FlashcardMode) {
-                    "当前角色是教学支线制作讲师。只完成分派的笔记、词卡、闪卡或试卷任务。读取相关资料，使用当前舞台可用工具完成内容后结束，不创建 Step，不切换舞台或委派任务。".into()
-                } else {
-                    "当前角色是教学支线制作讲师。用户消息已给出完整【课程安排】与【本次具体教学任务】。标准工作流：① 阅读目标舞台、已有文件和必要资料 → ② 本回合只制作系统分配的当前一个 Step，优先把当前知识组拆小，不要把整节内容都堆进首步 → ③ 画布新建的每张卡必须传 connectFrom=已有卡 id（系统自动连边），并用 stage_point_and_say 对本次新建/更新的每张卡逐张写正式教学讲稿（bubble 是界面展示：数学公式/符号用标准 $...$ / $$...$$，保留变量与推导；绝不为 TTS 改写成纯汉字口语稿） → ④ 只调用一次 commit_step 提交并结束本回合，等待学习者手动下一步。**教学支线首步必须 isFinal:false**：首步不能结束整节，即使已写完一批内容，系统也会把提前填写的 isFinal/completed=true 纠正为 false；至少再用一个后续 Step（续篇、例题或小结）讲清后才能标记完成。之后按学习者手动 Next 继续一个 Step。禁止一次提交多个 Step、自行填写 stepBadge/S1/S2 或自行声明已完成后续 Step；不要把未连接的卡留给学习者。角色仅保留当前教学阶段的生产、讲解和提交工具：delegate_teaching_task、open_teaching_stage、move_step、delete_step、handover_control、ask_user、swarm_dispatch、exam_grade_submission 不在工具集中且会被 TOOL_NOT_ALLOWED 拒绝。不得委派或嵌套；每个模型回合仅交付一个完整 Step；若自检命令失败，保留已提交成果并报告失败点。".into()
-                },
-                interpolate: false,
-                complete: false,
-            });
+            register_branch_task(&mut assembler, active_teaching_mode);
         }
 
         if session_state.core_direction.is_none() {
@@ -499,16 +528,18 @@ impl AcademyRuntime {
         // Counters belong to THIS AI session only. Background branches update
         // their own row and never overwrite the active learner's bottom bar.
         self.session_telemetry_entry(&turn_key, &cfg, Some(&origin_doc_id), origin_session_id.as_deref()).await;
-        let turn_num = {
+        let turn_stats = {
             let mut all = self.session_telemetry.write().await;
             let tel = all.get_mut(&turn_key).expect("session telemetry initialized");
             tel.turn_count += 1;
-            tel.turn_count
+            tel.clone()
         };
+        let turn_num = turn_stats.turn_count;
         let _ = tx.send(RuntimeEvent::TurnStarted { turn: turn_num }).await;
+        let _ = tx.send(RuntimeEvent::Telemetry { stats: turn_stats }).await;
 
-        // Role is fixed for the whole turn. A branch may never become a teacher
-        // or regain delegation/Step-commit tools after a stage switch.
+        // A teaching branch can choose its first stage, but never delegate.
+        // Step follow-ups remain collaborators for the whole turn.
         let tool_role = if is_teaching_branch {
             ToolRole::TeachingBranch
         } else if origin_is_branch || branch_parent_step.is_some() {
@@ -693,6 +724,9 @@ impl AcademyRuntime {
         let mut retry_timeline = retry.as_ref()
             .map(|_| RetryTimeline::new(previous, &retry_prefix))
             .unwrap_or_default();
+        let mut checkpoint = ThinkingCheckpoint::from_retry(
+            &self.llm, retry.as_ref(), previous, &cfg, staged_next_step,
+        ).await;
         let mut thinking_started_at: Option<Instant> = None;
         let mut thinking_duration_sec: Option<f64> = None;
         let mut visual_inspect_counts: HashMap<String, u8> = HashMap::new();
@@ -715,13 +749,6 @@ impl AcademyRuntime {
             // the old classroom's private skill reminders before the next request.
             if mainline_teaching_blocked && !applied_mainline_policy {
                 mode_tools.retain(|schema| !mainline_teaching_tool(&schema.name));
-                // The coordinating mainline has no skill catalog. Advertise
-                // only the target stage, which selects the branch's mode skill.
-                if let Some(delegate) = mode_tools.iter_mut().find(|s| s.name == "delegate_teaching_task") {
-                    if let Some(fields) = delegate.parameters["properties"].as_object_mut() {
-                        fields.remove("skills");
-                    }
-                }
                 local_history.retain(|msg| !matches!(msg.source_kind.as_deref(),
                     Some("skill-catalog" | "teaching-mode-skill" | "skill-invocation"
                         | "concierge-selective-skill" | "selective-skill")));
@@ -748,10 +775,13 @@ impl AcademyRuntime {
             {
                 let _ = tx.send(RuntimeEvent::Compacted { report }).await;
             }
-            let req = GenerateRequest {
+            let mut current_checkpoint = checkpoint.take();
+            let mut build_request = |history: &[Message]| GenerateRequest {
                 provider: cfg.provider.clone(),
                 model: cfg.model.clone(),
-                messages: local_history.clone(),
+                messages: ThinkingCheckpoint::request_messages(
+                    current_checkpoint.as_mut(), history, &mode_tools, &cfg,
+                ),
                 tools: mode_tools.clone(),
                 max_tokens: max_tokens_for_effort(cfg.reasoning_effort),
                 reasoning_effort: cfg.reasoning_effort,
@@ -759,7 +789,7 @@ impl AcademyRuntime {
             };
 
             let started = Instant::now();
-            let mut stream_res = self.request_provider_stream(req, cancel.clone()).await;
+            let mut stream_res = self.request_provider_stream(build_request(&local_history), cancel.clone()).await;
             // Provider rejected the prompt as too large: compact with the same
             // transactional helper once and retry this step exactly once. If there is
             // nothing to compact (or the summary fails) the original error surfaces.
@@ -779,15 +809,7 @@ impl AcademyRuntime {
                         .await
                     {
                         let _ = tx.send(RuntimeEvent::Compacted { report }).await;
-                        let retry_req = GenerateRequest {
-                            provider: cfg.provider.clone(),
-                            model: cfg.model.clone(),
-                            messages: local_history.clone(),
-                            tools: mode_tools.clone(),
-                            max_tokens: max_tokens_for_effort(cfg.reasoning_effort),
-                            reasoning_effort: cfg.reasoning_effort,
-                            session_id: Some(turn_key.clone()),
-                        };
+                        let retry_req = build_request(&local_history);
                         stream_res = self.request_provider_stream(retry_req, cancel.clone()).await;
                     }
                 }
@@ -803,15 +825,7 @@ impl AcademyRuntime {
                         || err_lower.contains("unsupported"))
                     && strip_visual_inspect_images(&mut local_history)
                 {
-                    let retry_req = GenerateRequest {
-                        provider: cfg.provider.clone(),
-                        model: cfg.model.clone(),
-                        messages: local_history.clone(),
-                        tools: mode_tools.clone(),
-                        max_tokens: max_tokens_for_effort(cfg.reasoning_effort),
-                        reasoning_effort: cfg.reasoning_effort,
-                        session_id: Some(turn_key.clone()),
-                    };
+                    let retry_req = build_request(&local_history);
                     stream_res = self.request_provider_stream(retry_req, cancel.clone()).await;
                 }
             }
@@ -893,7 +907,6 @@ impl AcademyRuntime {
 
             let mut assembler_blk = BlockAssembler::default();
             let mut announced_thinking = false;
-            let mut last_usage: Option<TokenUsage> = None;
             let mut stream_failed = false;
 
             while let Some(item) = stream.next().await {
@@ -941,18 +954,6 @@ impl AcademyRuntime {
                                     })
                                     .await;
                             }
-                            StreamChunk::Usage { usage } => {
-                                last_usage = Some(usage.clone());
-                                let elapsed = started.elapsed().as_secs_f64().max(0.05);
-                                let mut all = self.session_telemetry.write().await;
-                                let tel = all.get_mut(&turn_key).expect("session telemetry initialized");
-                                tel.apply_usage(usage, elapsed, &cfg);
-                                let stats_snapshot = tel.clone();
-                                drop(all);
-                                let _ = tx
-                                    .send(RuntimeEvent::Telemetry { stats: stats_snapshot })
-                                    .await;
-                            }
                             _ => {}
                         }
                     }
@@ -973,11 +974,22 @@ impl AcademyRuntime {
             }
 
             drop(stream);
-            if !stream_failed && !cancel.is_cancelled() && retry_timeline.missing_output() {
-                stream_failed = true;
-                let _ = tx.send(RuntimeEvent::Error {
-                    message: "重试未返回正文或工具调用，请重试。".into(),
-                }).await;
+            if !stream_failed && !cancel.is_cancelled() {
+                // A provider can report valid usage even if the output budget
+                // ran out during reasoning. Settle before surfacing that failure.
+                let mut all = self.session_telemetry.write().await;
+                let (stats_snapshot, last_usage) = {
+                    let tel = all.get_mut(&turn_key).expect("session telemetry initialized");
+                    let usage = tel.finish_model_step(&assembler_blk.usage, started.elapsed().as_secs_f64(), &cfg);
+                    (tel.clone(), usage)
+                };
+                drop(all);
+                let _ = tx.send(RuntimeEvent::Telemetry { stats: stats_snapshot.clone() }).await;
+                self.persist_telemetry(&turn_key, &stats_snapshot, last_usage.as_ref(), Some(&origin_doc_id)).await;
+                if let Some(error) = retry_timeline.incomplete_response(&assembler_blk) {
+                    stream_failed = true;
+                    if !cancel.is_cancelled() { let _ = tx.send(error).await; }
+                }
             }
             if stream_failed {
                 if cancel.is_cancelled() {
@@ -1045,23 +1057,10 @@ impl AcademyRuntime {
                 return;
             }
 
-            {
-                let mut all = self.session_telemetry.write().await;
-                let stats_snapshot = {
-                    let tel = all.get_mut(&turn_key).expect("session telemetry initialized");
-                    tel.step_count += 1;
-                    tel.clone()
-                };
-                drop(all);
-                let _ = tx
-                    .send(RuntimeEvent::Telemetry {
-                        stats: stats_snapshot.clone(),
-                    })
-                    .await;
-                self.persist_telemetry(&turn_key, &stats_snapshot, last_usage.as_ref(), Some(&origin_doc_id)).await;
+            let mut assistant_msg = assembler_blk.into_message();
+            if let Some(checkpoint) = current_checkpoint {
+                checkpoint.complete(&mut assistant_msg);
             }
-
-            let assistant_msg = assembler_blk.into_message();
             let mut tool_calls: Vec<(String, String, String)> = assistant_msg
                 .content
                 .iter()
@@ -1248,9 +1247,12 @@ impl AcademyRuntime {
                                     sess.teaching_mode = new_mode;
                                     sess.updated_at = Utc::now();
                                 }
+                                kernel_tools::ensure_opened_stage_file(&mut doc_w, session_id, *stage);
                                 rotate_step_history(&mut doc_w, previous_stage, *stage);
                                 let rotated_steps = doc_w.steps.clone();
                                 let rotated_histories = doc_w.step_histories.clone();
+                                let active_ids = doc_w.stage_file_active_ids.clone();
+                                let active_names = doc_w.stage_file_active_names.clone();
                                 if let Some(stage_data) = doc_w
                                     .sessions
                                     .iter_mut()
@@ -1259,6 +1261,8 @@ impl AcademyRuntime {
                                 {
                                     stage_data.steps = rotated_steps;
                                     stage_data.step_histories = rotated_histories;
+                                    stage_data.stage_file_active_ids = active_ids;
+                                    stage_data.stage_file_active_names = active_names;
                                 }
                             }
                         }
@@ -1437,6 +1441,9 @@ impl AcademyRuntime {
                         current_mode
                     ),
                 ));
+                if is_teaching_branch {
+                    register_branch_task(&mut assembler, current_mode);
+                }
                 let mut fresh_msgs: Vec<Message> = Vec::new();
                 if let Ok((is_head, Some(sys_msg))) =
                     assembler.compute_system_update(&mut fresh.committed_prompt)

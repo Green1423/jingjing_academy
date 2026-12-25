@@ -324,6 +324,15 @@ pub struct BlockAssembler {
 }
 
 impl BlockAssembler {
+    /// A length-limited response can finish successfully at the transport layer
+    /// without ever reaching the answer. Keep that turn recoverable.
+    pub fn thinking_cut_short(&self) -> bool {
+        matches!(self.finish_reason, Some(FinishReason::MaxTokens))
+            && self.tools_by_idx.is_empty()
+            && self.text_by_idx.values().all(|text| text.trim().is_empty())
+            && self.reasoning_by_idx.values().any(|(text, _)| !text.trim().is_empty())
+    }
+
     pub fn push(&mut self, chunk: &StreamChunk) {
         match chunk {
             StreamChunk::TextDelta { index, delta } => {

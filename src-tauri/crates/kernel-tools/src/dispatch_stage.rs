@@ -31,7 +31,10 @@ pub(super) async fn open_teaching_stage(
         "math" => StageKind::Math,
         "exam" => StageKind::Exam,
         "flashcard" => StageKind::Flashcard,
-        _ => StageKind::Canvas,
+        "canvas" => StageKind::Canvas,
+        _ => return Err(ToolError::InvalidArgs(
+            "未知讲解舞台。交互网页和可操作演示请直接使用 lab_upsert。".into(),
+        )),
     };
     let next_hint = match stage {
         StageKind::Canvas => "现在请围绕一个知识组新建 1~6 张短而清晰的核心知识卡（内容长就拆成多卡）。必须把每张新卡接入知识网络：空白画布先建根卡；之后每张新卡都在 canvas_upsert_card 中传 connectFrom=已存在源卡id（可配 linkLabel 写关系），系统同次调用自动连边；分支或多条关系再用 canvas_connect 补边，绝不留孤立卡。然后对每张卡逐个调用 stage_point_and_say(targetCardId=该卡 id, bubble=该卡 120~260 字正式教学讲稿（数学公式用标准 $...$ / $$...$$，不是 TTS 读稿）)，最后只调用一次 commit_step；若仍有新卡未连接，提交会被【知识卡连线护栏】拦截，须补边后重试。",
@@ -758,6 +761,22 @@ fn default_stage_file_name(doc: &CanvasDocument, session_title: &str, kind: Stag
         .or_else(|| base.strip_suffix(".mathboard"))
         .unwrap_or(&base);
     format!("{}{}", clean_stage_file_base(stripped, fallback), ext)
+}
+
+/// Allocate the first file only after the receiving teacher opens its stage.
+/// Keep the same id as the UI so subsequent calls in this turn can select it.
+pub fn ensure_opened_stage_file(doc: &mut CanvasDocument, session_id: &str, kind: StageKind) {
+    let Some(key) = kind.step_history_key() else { return };
+    let Some(session) = doc.sessions.iter().find(|s| s.id == session_id) else { return };
+    let data = session.stage_data.as_ref();
+    let id = data.and_then(|s| s.stage_file_active_ids.as_ref())
+        .and_then(|ids| ids.get(key)).cloned()
+        .unwrap_or_else(|| format!("sf-{session_id}-{key}-primary"));
+    let name = data.and_then(|s| s.stage_file_active_names.as_ref())
+        .and_then(|names| names.get(key)).cloned()
+        .unwrap_or_else(|| default_stage_file_name(doc, &session.title, kind));
+    doc.stage_file_active_ids.get_or_insert_default().entry(key.into()).or_insert(id);
+    doc.stage_file_active_names.get_or_insert_default().entry(key.into()).or_insert(name);
 }
 
 fn active_file_name(doc: &CanvasDocument, session_title: &str, kind: StageKind) -> String {
@@ -1629,6 +1648,16 @@ mod file_history_cleanup_tests {
     use std::collections::BTreeMap;
 
     #[tokio::test]
+    async fn lab_is_not_a_stage_and_cannot_fall_back_to_canvas() {
+        let tmp = std::env::temp_dir().join(format!("jj_lab_stage_{}", uuid::Uuid::new_v4()));
+        let ctx = crate::test_ctx(&tmp, false);
+        let args = json!({"stage":"lab","reason":"矩阵求逆交互演示"});
+        assert!(matches!(open_teaching_stage(&args, &ctx).await,
+            Err(ToolError::InvalidArgs(hint)) if hint.contains("lab_upsert")));
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
     async fn create_and_select_remove_legacy_and_outgoing_file_id_step_history_keys() {
         let tmp = std::env::temp_dir().join(format!("jj_stage_file_history_{}", uuid::Uuid::new_v4()));
         let ctx = crate::test_ctx(&tmp, false);
@@ -1636,29 +1665,25 @@ mod file_history_cleanup_tests {
             &json!({
                 "title": "文件历史隔离",
                 "initialPrompt": "围绕函数性质建立学习路径，整理图像变换与典型例题。",
-                "targetStage": "math",
                 "autoOpen": false
             }),
             &ctx,
-        ).await.expect("create math session");
+        ).await.expect("create empty session");
         assert!(matches!(created_session.ui_effect, Some(StudyUiEffect::SessionCreated { .. })));
-        let (sid, old_id, ids, names) = {
-            let doc = ctx.document.read().await;
-            let sess = doc.sessions.iter().find(|s| s.title == "文件历史隔离").expect("created session");
-            let data = sess.stage_data.as_ref().expect("stage data");
-            (
-                sess.id.clone(),
-                data.stage_file_active_ids.as_ref().unwrap().get("math").unwrap().clone(),
-                data.stage_file_active_ids.clone().unwrap(),
-                data.stage_file_active_names.clone().unwrap(),
-            )
-        };
+        let old_id;
         {
             let mut doc = ctx.document.write().await;
-            doc.active_session_id = Some(sid);
+            let sid = doc.sessions[0].id.clone();
+            doc.active_session_id = Some(sid.clone());
             doc.stage_files = Some(Vec::new());
-            doc.stage_file_active_ids = Some(ids);
-            doc.stage_file_active_names = Some(names);
+            doc.stage_file_active_ids = Some(BTreeMap::new());
+            doc.stage_file_active_names = Some(BTreeMap::new());
+            doc.sessions[0].active_stage = StageKind::Math;
+            doc.sessions[0].teaching_mode = TeachingMode::MathStep;
+            ensure_opened_stage_file(&mut doc, &sid, StageKind::Math);
+            old_id = format!("sf-{sid}-math-primary");
+            assert_eq!(doc.stage_file_active_ids.as_ref().unwrap()["math"], old_id);
+            assert_eq!(doc.stage_file_active_names.as_ref().unwrap()["math"], "文件历史隔离.mathboard");
             doc.steps.clear();
             doc.math_board = Some(json!({
                 "version": 1,

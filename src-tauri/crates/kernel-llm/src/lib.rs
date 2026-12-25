@@ -437,6 +437,12 @@ impl LlmRegistry {
         let protocol = self
             .resolve_protocol_async(&request.provider, &request.model)
             .await;
+        // A provider can be reconfigured between planning and dispatch.
+        if request.messages.last().is_some_and(|m| m.source_kind.as_deref() == Some(openai::THINKING_PREFIX))
+            && (protocol != WireProtocol::OpenAiCompletions || !openai::supports_thinking_prefix(&base_url))
+        {
+            return Err(LlmError::new(LlmFailureCode::InvalidRequest, "续写服务已切换，请重新尝试"));
+        }
         match protocol {
             WireProtocol::AnthropicMessages => {
                 let is_deepseek = request.provider.starts_with("deepseek");

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
+import { createStore } from 'zustand/vanilla';
 
 const hooks = registerHooks({
   resolve(specifier, context, next) {
@@ -18,7 +19,7 @@ const hooks = registerHooks({
 });
 const { buildLabHtmlDocument } = await import('../src/utils/interactiveLab/template.ts');
 const { attachLabBridge, failedLabTest } = await import('../src/utils/interactiveLab/bridge.ts');
-const { openLab, refreshLab, closeLab, useLabStore } = await import('../src/store/interactiveLab.ts');
+const { createLabActions } = await import('../src/store/interactiveLab.ts');
 hooks.deregister();
 
 const theme = { isDark:true, vars:{'--md-sys-color-primary':'#123456'} };
@@ -75,16 +76,54 @@ test('bridge requires the exact source, opaque origin, channel and mount nonce, 
   for (const key of ['window','document','MutationObserver']) Reflect.deleteProperty(globalThis,key);
 });
 
-test('an update refreshes only the selected notebook and lab, never reopens a closed lab',()=>{
-  openLab('a','lab');
+function labStore() {
+  return createStore<any>((set,get)=>({
+    viewMode:'session', activeSessionId:'class', doc:{id:'a'}, labSelection:null, labReport:null,
+    openNotebookHub:()=>set({viewMode:'hub',activeSessionId:null}),
+    ...createLabActions({set,get}),
+  }));
+}
+
+test('the classroom opens a lab in the main view, refreshes only its own preview and gets it back',()=>{
+  const {getState} = labStore();
+  const {openLab,refreshLab,backFromLab} = getState();
+  openLab('lab');
+  assert.equal(getState().viewMode,'lab');
   refreshLab('b','lab');
   refreshLab('a','other');
-  assert.equal(useLabStore.getState().selection?.refresh,0);
+  assert.equal(getState().labSelection.refresh,0);
   refreshLab('a','lab');
-  assert.equal(useLabStore.getState().selection?.refresh,1);
-  closeLab();
+  assert.equal(getState().labSelection.refresh,1);
+  backFromLab();
   refreshLab('a','lab');
-  assert.equal(useLabStore.getState().selection,null);
+  assert.equal(getState().viewMode,'session');
+  assert.equal(getState().activeSessionId,'class');
+  assert.equal(getState().labSelection,null);
+});
+
+test('library back goes through the list and cannot race newer navigation',()=>{
+  const {getState,setState} = labStore();
+  const {openLab,backFromLab,registerLabExit} = getState();
+  openLab();
+  openLab('demo');
+  let finish;
+  const release = registerLabExit(fn=>{finish=fn});
+  backFromLab();
+  openLab('new');
+  finish();
+  assert.equal(getState().labSelection.labId,'new');
+  backFromLab();
+  setState({viewMode:'exam-bank'});
+  finish();
+  assert.equal(getState().viewMode,'exam-bank');
+  release();
+  openLab();
+  openLab('demo');
+  backFromLab();
+  assert.equal(getState().viewMode,'lab');
+  assert.equal(getState().labSelection.labId,undefined);
+  backFromLab();
+  assert.equal(getState().viewMode,'hub');
 });
 
 test('the host retains its script policy and provides a per-document CSP nonce',()=>{

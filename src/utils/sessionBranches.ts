@@ -146,6 +146,28 @@ export function hasProducedTeachingWork(
   );
 }
 
+/** Display only. A hidden branch lights its ancestors in the session lists
+ * without reserving a foreground turn on any of them. */
+export function runningIndicatorKeys(
+  sessions: readonly Pick<StudySession, 'id' | 'viewState'>[],
+  notebookId: string,
+  runningTurns: Readonly<Record<string, boolean>>,
+  prefillTurnKey?: string,
+): ReadonlySet<string> {
+  const keys = new Set(Object.keys(runningTurns).filter(key => runningTurns[key]));
+  if (prefillTurnKey) keys.add(prefillTurnKey);
+  const prefix = `session:${notebookId}:`;
+  // Follow just the live paths. Set iteration also visits added parents once,
+  // even for unordered sessions, shared ancestors or malformed legacy cycles.
+  for (const key of keys) {
+    if (!key.startsWith(prefix)) continue;
+    const id = key.slice(prefix.length);
+    const parent = sessionBranchParentId(sessions.find(session => session.id === id));
+    if (parent) keys.add(prefix + parent);
+  }
+  return keys;
+}
+
 /** A live prefill has a crash-safe partial reply, but still owns an active job.
  * Keep it out of runningTurns so Next can join it and chat stays available. */
 export function isBranchProducing(

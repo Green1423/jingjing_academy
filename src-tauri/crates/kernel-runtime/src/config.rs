@@ -321,7 +321,7 @@ mod tests {
 
 fn zero_session_telemetry(cfg: &RuntimeConfig, notebook_id: &str, session_id: &str) -> TelemetryStats {
     TelemetryStats {
-        turn_count: 0, step_count: 0, tokens_per_sec: 0.0, total_tokens: 0,
+        turn_count: 0, step_count: 0, usage_step: None, tokens_per_sec: 0.0, total_tokens: 0,
         cache_hit_pct: 0.0, context_usage_pct: 0.0,
         provider: cfg.provider.clone(), model: cfg.model.clone(), reasoning_effort: cfg.reasoning_effort,
         notebook_id: (!notebook_id.is_empty()).then(|| notebook_id.to_string()),

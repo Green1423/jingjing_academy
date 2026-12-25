@@ -8,6 +8,13 @@ use std::sync::Arc;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
+pub const THINKING_PREFIX: &str = "deepseek-thinking-prefix";
+
+pub fn supports_thinking_prefix(base_url: &str) -> bool {
+    matches!(base_url.trim_end_matches('/'),
+        "https://api.deepseek.com/beta" | "https://api.deepseek.com/beta/chat/completions")
+}
+
 fn chat_completions_url(base_url: &str) -> String {
     let trimmed = base_url.trim_end_matches('/');
     if trimmed.ends_with("/chat/completions") {
@@ -19,7 +26,7 @@ fn chat_completions_url(base_url: &str) -> String {
 
 pub fn serialize_openai_request(req: &GenerateRequest) -> Value {
     let mut wire_messages: Vec<Value> = Vec::new();
-    for msg in &req.messages {
+    for (index, msg) in req.messages.iter().enumerate() {
         match msg.role {
             MessageRole::System => {
                 let text = msg.plain_text();
@@ -91,6 +98,12 @@ pub fn serialize_openai_request(req: &GenerateRequest) -> Value {
                 });
                 if !reasoning_parts.is_empty() {
                     obj["reasoning_content"] = json!(reasoning_parts.join("\n"));
+                    if msg.source_kind.as_deref() == Some(THINKING_PREFIX)
+                        && index + 1 == req.messages.len() && tool_calls.is_empty() && text_parts.is_empty()
+                    {
+                        obj["prefix"] = json!(true);
+                        obj["content"] = json!("");
+                    }
                 }
                 if !tool_calls.is_empty() {
                     obj["tool_calls"] = Value::Array(tool_calls);
@@ -166,12 +179,16 @@ pub fn parse_openai_sse_data(data: &str) -> Result<Vec<StreamChunk>, LlmError> {
         .map_err(|e| LlmError::new(LlmFailureCode::InvalidRequest, format!("Bad OpenAI SSE: {e}")))?;
 
     let mut out = Vec::new();
-    if let Some(u) = val.get("usage") {
-        let prompt_tokens = u.get("prompt_tokens").and_then(|v| v.as_u64()).unwrap_or(0);
+    // Streaming providers often put usage:null on every reasoning/text delta.
+    // A placeholder must never become a zero-valued measurement.
+    if let Some(u) = val.get("usage").filter(|u| u.is_object()) {
+        let prompt_tokens = u.get("prompt_tokens").and_then(Value::as_u64);
         let cache_read = u
             .pointer("/prompt_tokens_details/cached_tokens")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(0);
+            .and_then(Value::as_u64)
+            .or_else(|| u.get("prompt_cache_hit_tokens").and_then(Value::as_u64))
+            .unwrap_or(0)
+            .min(prompt_tokens.unwrap_or(u64::MAX));
         let completion_tokens = u
             .get("completion_tokens")
             .and_then(|v| v.as_u64())
@@ -180,15 +197,19 @@ pub fn parse_openai_sse_data(data: &str) -> Result<Vec<StreamChunk>, LlmError> {
             .pointer("/completion_tokens_details/reasoning_tokens")
             .and_then(|v| v.as_u64())
             .unwrap_or(0);
-        out.push(StreamChunk::Usage {
-            usage: TokenUsage {
-                input_tokens: prompt_tokens.saturating_sub(cache_read),
-                output_tokens: completion_tokens,
-                cache_read_tokens: cache_read,
-                cache_write_tokens: 0,
-                reasoning_tokens,
-            },
-        });
+        let usage = TokenUsage {
+            input_tokens: prompt_tokens
+                .map(|n| n.saturating_sub(cache_read))
+                .or_else(|| u.get("prompt_cache_miss_tokens").and_then(Value::as_u64))
+                .unwrap_or(0),
+            output_tokens: completion_tokens,
+            cache_read_tokens: cache_read,
+            cache_write_tokens: 0,
+            reasoning_tokens,
+        };
+        if usage.total_tokens() > 0 {
+            out.push(StreamChunk::Usage { usage });
+        }
     }
 
     if let Some(choice) = val.pointer("/choices/0") {
@@ -439,6 +460,51 @@ fn classify_openai_http_failure(status: u16, body: &str) -> LlmFailureCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn thinking_prefix_requires_the_exact_deepseek_beta_endpoint() {
+        assert!(supports_thinking_prefix("https://api.deepseek.com/beta/"));
+        assert!(supports_thinking_prefix("https://api.deepseek.com/beta/chat/completions"));
+        for url in ["https://api.deepseek.com", "https://api.deepseek.com/anthropic",
+            "https://opencode.ai/zen/go/v1", "https://example.com/beta"] {
+            assert!(!supports_thinking_prefix(url));
+        }
+    }
+
+    #[test]
+    fn a_length_stop_during_thinking_is_recoverable_before_an_answer_or_tool() {
+        let mut blocks = BlockAssembler::default();
+        for chunk in parse_openai_sse_data(r#"{"choices":[{"delta":{"reasoning_content":"中间结果"},"finish_reason":"length"}]}"#).unwrap() {
+            blocks.push(&chunk);
+        }
+        assert!(blocks.thinking_cut_short());
+        blocks.push(&StreamChunk::TextDelta { index: 1, delta: " ".into() });
+        assert!(blocks.thinking_cut_short());
+        blocks.push(&StreamChunk::TextDelta { index: 1, delta: "正文".into() });
+        assert!(!blocks.thinking_cut_short());
+    }
+
+    #[test]
+    fn usage_placeholders_do_not_reset_the_meter_or_drop_deltas() {
+        for placeholder in [json!(null), json!({}), json!({"prompt_tokens":0,"completion_tokens":0})] {
+            let frame = json!({"usage":placeholder,"choices":[{"delta":{"reasoning_content":"思考"}}]});
+            let chunks = parse_openai_sse_data(&frame.to_string()).unwrap();
+            assert!(matches!(chunks.as_slice(), [StreamChunk::ReasoningDelta { delta, .. }] if delta == "思考"));
+        }
+    }
+
+    #[test]
+    fn usage_counts_cache_and_reasoning_once() {
+        for data in [
+            r#"{"usage":{"prompt_tokens":100,"prompt_tokens_details":{"cached_tokens":75},"prompt_cache_hit_tokens":75,"completion_tokens":20,"completion_tokens_details":{"reasoning_tokens":16}}}"#,
+            r#"{"usage":{"prompt_tokens":100,"prompt_cache_hit_tokens":75,"prompt_cache_miss_tokens":25,"completion_tokens":20}}"#,
+        ] {
+            let chunks = parse_openai_sse_data(data).unwrap();
+            let [StreamChunk::Usage { usage }] = chunks.as_slice() else { panic!("{chunks:?}") };
+            assert_eq!(usage.total_tokens(), 120);
+            assert_eq!(usage.cache_hit_rate(), 75.0);
+        }
+    }
 
     #[test]
     fn parses_openai_reasoning_and_tool_calls() {

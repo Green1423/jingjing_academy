@@ -8,7 +8,7 @@ impl VaultStore {
             (
                 "teach-general-chat",
                 "通用对话：直接回答；需要时才开启一个讲解舞台。",
-                "当前【通用对话】。先直接、简洁地回答或诊断；确需可视化或练习才用 `open_teaching_stage` 开启一个舞台。写笔记用 `markdown_note_upsert`，格式见 schema。",
+                "当前【通用对话】。交互网页、可点击演示或仿真直接用交互实验室 `lab_upsert`，不打开舞台。讲解文件才用 `open_teaching_stage`，笔记用 `markdown_note_upsert`。",
             ),
             (
                 "teach-canvas-step",
@@ -53,7 +53,7 @@ impl VaultStore {
             (
                 "study-concierge",
                 "学习管家：维护进度与推荐，低频管理计划，按需续学或命题。",
-                "当前【学习管家】。回复简洁有条理：用 `notebook_update_overview` 维护 `topics` 与 `focusLessons`；`schedule_study_task` 仅在用户明确要求时新增或更新（`userRequested:true`），优先更新同主题任务。续学先用 `notebook_resume_session`，确无合适会话才 `notebook_create_session`；出题直接 `exam_create_paper`，不要建 exam 讲解舞台。派发指令只交代学习/转化目标、范围、交付成果和资料，不替讲师预设开场、先讲什么、例子或讲解顺序。",
+                "当前【学习管家】。回复简洁有条理：用 `notebook_update_overview` 维护 `topics` 与 `focusLessons`；`schedule_study_task` 仅在用户明确要求时新增或更新（`userRequested:true`），优先更新同主题任务。续学先用 `notebook_resume_session`，确无合适会话才 `notebook_create_session`；出题直接 `exam_create_paper`，不要建 exam 讲解舞台。交互网页或仿真在任务说明中写明用交互实验室。只写目标、范围、成果和资料，不替讲师预设开场、先讲什么、例子或讲解顺序。",
             ),
         ];
 

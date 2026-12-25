@@ -286,6 +286,11 @@ async function startLab(config) {
     hide('__TAURI__');
     hide('__TAURI_INTERNALS__');
     hide('fetch');
+    // A new test iframe can receive animation frames before the browser
+    // assigns its viewport. Canvas redraws at width zero are skipped. The
+    // host still cancels and removes this frame at the normal test deadline.
+    while (config.test && !disposed && (!innerWidth || !innerHeight)) await t.waitFrames();
+    if (disposed) return;
     const style = node('style');
     style.textContent = config.style;
     document.head.append(style);

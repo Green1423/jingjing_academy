@@ -21,6 +21,7 @@ import { useHubSourceImport } from './hub/useHubSourceImport';
 import { useStudyScheduleForm } from './hub/useStudyScheduleForm';
 import { FileDropOverlay } from '@/components/FileDropOverlay';
 import { useFileDropTarget } from '@/components/useFileDropTarget';
+import { useRunningIndicatorKeys } from '@/hooks/useRunningIndicatorKeys';
 import { useCopyFeedback } from '@/hooks/useCopyFeedback';
 import { onStageMenuAction } from '@/components/contextmenu/stageMenuBus';
 
@@ -52,7 +53,6 @@ export const NotebookHubView: React.FC = () => {
     openMaterialViewer,
     deleteNotebookSource,
     conciergeRunning,
-    runningTurns,
     sendConciergePrompt,
     startNewConciergeSession,
     triggerSystemConciergeSync,
@@ -87,7 +87,6 @@ export const NotebookHubView: React.FC = () => {
       openMaterialViewer: s.openMaterialViewer,
       deleteNotebookSource: s.deleteNotebookSource,
       conciergeRunning: s.conciergeRunning,
-      runningTurns: s.runningTurns,
       sendConciergePrompt: s.sendConciergePrompt,
       startNewConciergeSession: s.startNewConciergeSession,
       triggerSystemConciergeSync: s.triggerSystemConciergeSync,
@@ -104,6 +103,7 @@ export const NotebookHubView: React.FC = () => {
     })),
   );
 
+  const runningKeys = useRunningIndicatorKeys();
   const promptInput = composerDraft;
   const [renamingSessionId, setRenamingSessionId] = useState<string | null>(null);
   const [sessionTitleDraft, setSessionTitleDraft] = useState('');
@@ -285,7 +285,7 @@ export const NotebookHubView: React.FC = () => {
           <SessionsCard
             notebookId={docId}
             sessions={sessions}
-            runningTurns={runningTurns}
+            runningKeys={runningKeys}
             renamingSessionId={renamingSessionId}
             sessionTitleDraft={sessionTitleDraft}
             onDraftChange={setSessionTitleDraft}

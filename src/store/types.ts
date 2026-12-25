@@ -1,3 +1,4 @@
+import type { LabState } from './interactiveLab';
 import type {
   ApprovalDecision,
   AskUserAnswer,
@@ -74,9 +75,9 @@ export interface TtsPlaybackState {
   active: boolean;
 }
 
-export interface AcademyStore {
+export interface AcademyStore extends LabState {
   // Navigation & Layout
-  viewMode: 'hub' | 'session' | 'new-notebook' | 'exam-bank' | 'wrong-book';
+  viewMode: 'hub' | 'session' | 'new-notebook' | 'exam-bank' | 'wrong-book' | 'lab';
   activeSessionId: string | null;
   selectedExamPaperId: string | null;
   /** Hub composer draft: shared so context-menu actions can insert prompts. */

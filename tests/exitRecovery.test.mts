@@ -14,6 +14,7 @@ const hooks = registerHooks({
   },
 });
 const { createSessionActions } = await import('../src/store/actions/sessionActions.ts');
+const { createLabActions } = await import('../src/store/interactiveLab.ts');
 const { createNotebookActions } = await import('../src/store/actions/notebookActions.ts');
 const { flushTurnProgress } = await import('../src/store/turnRecovery.ts');
 const { createSendPromptAction } = await import('../src/store/actions/sendPromptAction.ts');
@@ -24,6 +25,8 @@ const { createRetryActions } = await import('../src/store/actions/retryActions.t
 const { emptyNotebookDocument, createEmptySessionStageData } = await import('../src/store/documentHelpers.ts');
 const { flushDocumentSaves, isPrefetchRegistering, prefetchNextStep } = await import('../src/api/kernel.ts');
 const { watchPrefillChat, mergeNextPrefill, prefillPairPrefix } = await import('../src/store/prefillChat.ts');
+const { buildTeachingBranchSession, buildResetTeachingBranch } = await import('../src/utils/teachingBranches.ts');
+const { collectSessionArtifacts } = await import('../src/utils/sessionArtifacts.ts');
 hooks.deregister();
 
 function fixture(doc = {
@@ -38,10 +41,23 @@ function fixture(doc = {
     ...createRetryActions({ set, get }), ...createSessionActions({ set, get }), ...createNotebookActions({ set, get }),
     ...createSendPromptAction({ set, get }), ...createConciergeActions({ set, get }),
     ...createStepActions({ set, get }), ...createBranchActions({ set, get }),
+    labSelection:null, labReport:null, ...createLabActions({set,get}),
     stepExitVersion: 0, stopSpeaking() {}, refreshSessionTelemetry() {},
     async updateConfigPartial() {}, showToast() {},
   }));
 }
+
+test('classroom navigation changes the meter synchronously and never borrows other session counts',async()=>{
+  const store=fixture();
+  const cached={turnCount:2,stepCount:5,totalTokens:3456};
+  store.setState({telemetryBySession:{'session:book:other':cached},telemetry:{totalTokens:999}});
+  await store.getState().openSession('other');
+  assert.equal(store.getState().telemetry.totalTokens,3456);
+  assert.equal(store.getState().telemetry.sessionId,'other');
+  await store.getState().openSession('lesson');
+  assert.equal(store.getState().telemetry.totalTokens,0);
+  assert.equal(store.getState().telemetry.sessionId,'lesson');
+});
 
 function host(context) {
   let disk;
@@ -479,6 +495,86 @@ test('a late Next saves its snapshot without reopening Step chat after exit', as
   assert.equal(current.activeStepIndex, 3);
 });
 
+test('delegated tasks start and reset without a teaching file even with stale stage hints', () => {
+  const payload = {
+    kind: 'teaching-branch-created', sessionId: 'branch', title: '求逆',
+    task: '演示行变换', courseArrangement: '线性代数', initialPrompt: '用交互实验室制作可点击的矩阵求逆演示。',
+    targetStage: 'canvas', teachingMode: 'canvas-step', skills: ['mindmap'],
+  } as const;
+  const branch = buildTeachingBranchSession(payload, 'lesson', 'answer');
+  const reset = buildResetTeachingBranch({
+    ...branch, activeStage: 'mindmap', teachingMode: 'mindmap-step',
+    stageData: { ...branch.stageData!, stageFileActiveIds: { mindmap: 'old' } },
+  }, undefined);
+  for (const session of [branch, reset]) {
+    assert.equal(session.activeStage, 'none');
+    assert.equal(session.teachingMode, 'general-chat');
+    assert.equal(session.viewState?.branchProduction, 'queued');
+    assert.equal(session.viewState?.branchInitialPrompt, payload.initialPrompt);
+    assert.deepEqual(session.viewState?.branchSkills ?? [], []);
+    assert.deepEqual(session.stageData?.stageFileActiveIds, {});
+    assert.deepEqual(collectSessionArtifacts(session), []);
+  }
+});
+
+for (const autoOpen of [true, false]) {
+  test(`session-created alone retains the Rust classroom id and no files (autoOpen=${autoOpen})`, async context => {
+    const { handlers, disk } = host(context);
+    const store = fixture();
+    const prompts = [];
+    store.setState({ sendPrompt: async text => prompts.push(text) });
+    store.getState().openConciergeSession('concierge-academic');
+    handlers.set('run_concierge_turn', args => {
+      const emit = args.onEvent.onmessage;
+      emit({ type: 'ui-effect', effect: { kind: 'session-created', sessionId: 'sess-rust', title: '消元',
+        autoOpen, initialPrompt: '交互实验室演示消元', targetStage: 'math', skills: ['mindmap'] } });
+      emit({ type: 'turn-finished' });
+    });
+    await store.getState().sendConciergePrompt('演示消元');
+    await flushDocumentSaves();
+    const sessions = disk().sessions.filter(s => s.title === '消元');
+    assert.deepEqual(sessions.map(s => s.id), ['sess-rust']);
+    assert.equal(sessions[0].activeStage, 'none');
+    assert.equal(sessions[0].teachingMode, 'general-chat');
+    assert.deepEqual(collectSessionArtifacts(sessions[0]), []);
+    assert.equal(store.getState().activeSessionId === 'sess-rust', autoOpen);
+    assert.deepEqual(prompts, autoOpen ? ['交互实验室演示消元'] : []);
+  });
+}
+
+test('a concierge classroom forwards the task without inheriting files or accepting legacy stage hints', async context => {
+  const { handlers } = host(context);
+  const store = fixture();
+  const { doc } = store.getState();
+  const initialPrompt = '用交互实验室制作求逆演示，点击按钮后更新矩阵。';
+  const stageData = createEmptySessionStageData('new', '求逆');
+  delete stageData.mathBoard;
+  delete stageData.stageFiles;
+  const session = { id: 'new', title: '求逆', teachingMode: 'general-chat', activeStage: 'none', messages: [], stageData };
+  let received;
+  store.setState({
+    doc: { ...doc, stageFiles: [{ id: 'old', kind: 'math' }], mathBoard: { ...doc.mathBoard, objects: [{ id: 'old' }] } },
+    sendPrompt: async text => { received = text; },
+  });
+  store.getState().openConciergeSession('concierge-academic');
+  handlers.set('run_concierge_turn', args => {
+    const emit = args.onEvent.onmessage;
+    emit({ type: 'ui-effect', effect: { kind: 'canvas-mutated', document: { ...doc, sessions: [session, ...doc.sessions] } } });
+    emit({ type: 'ui-effect', effect: { kind: 'session-created', sessionId: session.id, title: session.title,
+      autoOpen: true, initialPrompt, targetStage: 'canvas', teachingMode: 'canvas-step', skills: ['mindmap'] } });
+    emit({ type: 'turn-finished' });
+  });
+  await store.getState().sendConciergePrompt('演示矩阵求逆');
+  const next = store.getState().doc;
+  assert.equal(received, initialPrompt);
+  assert.equal(next.activeSessionId, session.id);
+  assert.equal(next.sessions.filter(s => s.id === session.id).length, 1);
+  assert.equal(next.sessions[0].activeStage, 'none');
+  assert.deepEqual(next.stageFiles, []);
+  assert.deepEqual(next.mathBoard.objects, []);
+  assert.deepEqual(collectSessionArtifacts(next.sessions[0]), []);
+});
+
 for (const background of [false, true]) {
   test(`late teaching effects cannot launch a stage on a ${background ? 'background' : 'visible'} mainline`, async context => {
     const { handlers, disk } = host(context);
@@ -519,6 +615,33 @@ for (const background of [false, true]) {
     assert.equal(saved.examPapers[0].id, 'allowed');
   });
 }
+
+test('repeated lab upserts refresh the visible preview without redirecting another page',async context=>{
+  const { handlers } = host(context);
+  const store = fixture();
+  const updates = [];
+  handlers.set('run_agent_turn',args=>{
+    const emit = args.onEvent.onmessage;
+    const open = (labId:string)=>{
+      emit({type:'ui-effect', effect:{kind:'open-lab',labId}});
+      const {viewMode, labSelection} = store.getState();
+      updates.push([viewMode, labSelection?.labId, labSelection?.refresh]);
+    };
+    open('matrix');
+    open('matrix');
+    open('other');
+    store.getState().backFromLab();
+    assert.equal(store.getState().viewMode,'session');
+    store.setState({viewMode:'exam-bank'});
+    open('matrix');
+    emit({type:'turn-finished',stepCommitted:false, handover:false, lessonCompleted:false});
+    return 1;
+  });
+  await store.getState().sendPrompt('生成矩阵实验');
+  assert.deepEqual(updates, [
+    ['lab','matrix',0],['lab','matrix',1],['lab','matrix',1],['exam-bank',undefined,undefined],
+  ]);
+});
 
 test('background checkpoint follows its notebook, a manual Stop settles tools and prevents recovery', async context => {
   const { handlers, disk } = host(context);
@@ -679,6 +802,9 @@ for (const concierge of [false, true]) {
       assert.equal(snapshot.turnRecovery.attemptId, payload.attemptId);
       assert.equal(snapshot.turnRecovery.userMessageId, payload.userMessageId);
       assert.equal(snapshot.turnRecovery.preparedPrompt, '问题');
+      assert.deepEqual(snapshot.turnRecovery.thinkingCheckpoint, {
+        provider: first.getState().config.provider, model: first.getState().config.model, start: 0,
+      });
       assert.deepEqual(snapshot.timeline.at(-2), { kind: 'reasoning', text: index ? '第二段' : '第一段' });
       assert.equal(snapshot.timeline.at(-1).kind, 'failure');
       assert.ok(!('interruptedThinking' in payload));

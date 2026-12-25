@@ -6,7 +6,7 @@ import { applyMotionPreference, switchThemeWithReveal } from '@/utils/motion';
 import * as api from '@/api/kernel';
 import { resolveEffortForModel } from '@/components/ReasoningEffortSlider';
 import { withModelBudget } from './configActions';
-import { emptyNotebookDocument, normalizeDoc } from '../documentHelpers';
+import { emptyNotebookDocument, normalizeDoc, sessionTurnKey } from '../documentHelpers';
 import { hasEarlyFinalTeachingBranchSteps } from '@/utils/teachingBranchSteps';
 import {
   LAST_NOTEBOOK_KEY,
@@ -145,15 +145,14 @@ export const createAppActions = ({ set, get }: StoreActionContext): Pick<
 
   refreshSessionTelemetry: async (sessionId, notebookId) => {
     const id = notebookId ?? get().doc.id;
+    const key = sessionTurnKey(id, sessionId);
+    const previous = get().telemetryBySession[key];
     try {
       const stats = await api.getSessionTelemetry(id, sessionId);
-      const key = `session:${id}:${sessionId}`;
-      set((s) => ({
-        telemetryBySession: { ...s.telemetryBySession, [key]: stats },
-        ...(s.doc.id === id && s.activeSessionId === sessionId
-          ? { telemetry: { ...stats, provider: s.config.provider, model: s.config.model, reasoningEffort: s.config.reasoningEffort } }
-          : {}),
-      }));
+      // A live event received during the read supersedes the older snapshot.
+      if (get().telemetryBySession[key] !== previous) return;
+      if ((stats.sessionId && stats.sessionId !== sessionId) || (stats.notebookId && stats.notebookId !== id)) return;
+      get().applyTelemetryEvent({ ...stats, notebookId: id, sessionId });
     } catch (err) {
       console.warn('session telemetry unavailable:', err);
     }
@@ -162,7 +161,7 @@ export const createAppActions = ({ set, get }: StoreActionContext): Pick<
   applyTelemetryEvent: (stats) => {
     if (!stats.sessionId) return;
     const nb = stats.notebookId ?? get().doc.id;
-    const key = `session:${nb}:${stats.sessionId}`;
+    const key = sessionTurnKey(nb, stats.sessionId);
     set((s) => ({
       telemetryBySession: { ...s.telemetryBySession, [key]: stats },
       ...(s.doc.id === nb && s.activeSessionId === stats.sessionId

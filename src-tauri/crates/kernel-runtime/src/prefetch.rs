@@ -792,7 +792,6 @@ impl AcademyRuntime {
                         session_id: Some(turn_key.clone()),
                     };
                     let started = Instant::now();
-                    let mut last_usage = None;
                     let mut announced_thinking = false;
                     let mut stream = match runtime.request_provider_stream(req, cancel.clone()).await {
                         Ok(s) => s,
@@ -844,10 +843,6 @@ impl AcademyRuntime {
                                             })
                                             .await;
                                     }
-                                    StreamChunk::Usage { usage } => {
-                                        tel.apply_usage(usage, started.elapsed().as_secs_f64(), cfg);
-                                        last_usage = Some(usage.clone());
-                                    }
                                     _ => {}
                                 }
                             }
@@ -870,7 +865,7 @@ impl AcademyRuntime {
                             reason: "cancelled".into(),
                         });
                     }
-                    tel.step_count = tel.step_count.saturating_add(1);
+                    let last_usage = tel.finish_model_step(&blk.usage, started.elapsed().as_secs_f64(), cfg);
                     round_stats.push((tel.clone(), last_usage));
                     let assistant_msg = blk.into_message();
                     let mut tool_calls: Vec<(String, String, String)> = assistant_msg
@@ -1879,6 +1874,7 @@ mod tests {
             resulting_telemetry: TelemetryStats {
                 turn_count: 2,
                 step_count: 1,
+                usage_step: Some(1),
                 tokens_per_sec: 10.0,
                 total_tokens: 100,
                 cache_hit_pct: 50.0,

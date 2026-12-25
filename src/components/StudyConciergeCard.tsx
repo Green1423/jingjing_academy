@@ -98,7 +98,7 @@ export const StudyConciergeCard: React.FC<StudyConciergeCardProps> = ({ onSelect
           { label: '规划课程', prompt: `请帮我梳理并更新《${docTitle}》的首页进度模块与重点课程。` },
           { label: '安排抽查', prompt: `请为《${docTitle}》安排一条 60 分钟后的核心概念定时抽查学习任务。` },
           { label: '布置测试卷', prompt: `请命题老师为《${docTitle}》出一套随堂小测卷，直接收入笔记本的「试题集」，不要新建学习会话。` },
-          { label: '布置词卡', prompt: `请为我布置一个知识词卡会话（targetStage: flashcard），制作《${docTitle}》百词斩风格知识小卡与复习计划。` },
+          { label: '布置词卡', prompt: `请为我布置一个知识词卡会话，制作《${docTitle}》百词斩风格知识小卡与复习计划。` },
         ].map((q) => (
           <button
             key={q.label}

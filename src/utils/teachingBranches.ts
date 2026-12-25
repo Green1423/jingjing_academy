@@ -2,24 +2,14 @@ import type {
   CanvasDocument,
   SessionStageData,
   SessionViewState,
-  StageKind,
+  StudyUiEffect,
   StudySession,
   TeachingBranchLink,
-  TeachingMode,
 } from '@/types/models';
 import { createEmptySessionStageData } from '@/store/documentHelpers';
 
 /** Payload emitted by the Rust `delegate_teaching_task` tool. */
-export interface TeachingBranchCreatedPayload {
-  sessionId: string;
-  title: string;
-  task: string;
-  courseArrangement: string;
-  initialPrompt: string;
-  targetStage: StageKind;
-  teachingMode: TeachingMode;
-  skills: string[];
-}
+export type TeachingBranchCreatedPayload = Extract<StudyUiEffect, { kind: 'teaching-branch-created' }>;
 
 export function defaultSessionViewState(): SessionViewState {
   return {
@@ -55,8 +45,8 @@ export function buildTeachingBranchSession(
   return {
     id: payload.sessionId,
     title,
-    teachingMode: payload.teachingMode,
-    activeStage: payload.targetStage,
+    teachingMode: 'general-chat',
+    activeStage: 'none',
     messages: [],
     stageData,
     viewState: {
@@ -68,8 +58,7 @@ export function buildTeachingBranchSession(
       branchTask: payload.task,
       branchCourseArrangement: payload.courseArrangement,
       branchInitialPrompt: payload.initialPrompt,
-      branchSkills: [...(payload.skills ?? [])],
-      branchTargetStage: payload.targetStage,
+      branchTargetStage: 'none',
       branchProduction: 'queued',
     },
     updatedAt: nowIso,
@@ -184,6 +173,7 @@ export function buildResetTeachingBranch(
   return {
     ...branch,
     activeStage: targetStage,
+    teachingMode: targetStage === 'none' ? 'general-chat' : branch.teachingMode,
     messages: [],
     stageData: createEmptySessionStageData(branch.id, branch.title),
     viewState: {

@@ -8,7 +8,26 @@ import {
 import {
   planRetryContinuation,
   restoreAssistantForRetryContinuation,
+  thinkingCheckpoint,
 } from '../src/utils/retry.ts';
+import type { TurnRecovery } from '../src/types/models.ts';
+
+test('thinking checkpoints keep only linked attempts on the same provider and model', () => {
+  const config = { provider: 'local', model: 'mock' };
+  const legacy = {} as TurnRecovery;
+  const plan = planRetryContinuation({
+    id: 'a', text: '', timeline: [
+      { kind: 'reasoning', text: '独立的旧方案' }, { kind: 'failure', text: '退出' },
+      { kind: 'reasoning', text: '新进度' }, { kind: 'failure', text: '超时' },
+    ],
+  });
+  assert.equal(thinkingCheckpoint(config, legacy, plan).start, 2);
+  const saved = { ...legacy, thinkingCheckpoint: thinkingCheckpoint(config) };
+  assert.equal(thinkingCheckpoint(config, saved, plan).start, 0);
+  assert.equal(thinkingCheckpoint({ ...config, provider: 'another' }, saved, plan).start, 4);
+  assert.equal(thinkingCheckpoint({ ...config, model: 'another' }, saved, plan).start, 4);
+  assert.equal(thinkingCheckpoint(config, { ...saved, thinkingCheckpoint: { ...config, start: -1 } }, plan).start, 4);
+});
 
 test('legacy terminal warning becomes a local failure outside the partial prose', () => {
   const failed = {
@@ -48,7 +67,7 @@ test('a thinking-only failure retains its display history without inventing assi
   assert.deepEqual(plan.timeline, [{ kind: 'reasoning', text: 'only thinking' }]);
 });
 
-test('repeated failures keep thinking local and discard legacy retry notices before retry', () => {
+test('repeated failures keep thinking separate from prose and discard legacy retry notices', () => {
   const failed = {
     id: 'reply', role: 'assistant', text: '',
     timeline: [

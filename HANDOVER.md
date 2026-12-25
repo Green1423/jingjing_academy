@@ -1,5 +1,30 @@
 # 鲸鲸大学堂（jingjing-academy）项目接手文档
 
+## 2026-12-25 退出和断流后的思考续接（2.2.0-beta.4 工作区）
+
+- 本节更新下方 beta.2 的纯思考重试规则。课堂、支线和教务处在用户点「重试」时，从同一回复最后落盘的思考继续。前端在 `turnRecovery.thinkingCheckpoint` 保存提供商、模型和可续接的时间线起点。旧记录缺少关联信息时只取最近一段。切换提供商或模型从新尝试开始。Rust 先核对会话、原问题、消息和尝试 ID，再从时间线末尾读取连续的思考，跳过失败原因和空白，不跨正文、工具或系统记录。
+- `kernel-runtime/src/reasoning_resume.rs` 只为重试后的首个模型请求构造断点。已配置 DeepSeek Beta Chat Completions、保留完整前缀、开启思考且不涉及 Step 回滚时使用 `prefix` 和 `reasoning_content`，将新旧推理合并后供工具后续请求使用。其他连接（包括内置 OpenCode Go 和默认 DeepSeek Messages）在本次请求中以引用文本给出断点和继续指令，不伪造签名、不写进普通会话历史、不切换网关。按剩余上下文保留最近至多 65,536 个字符，空间不足可省略。兼容模式无法保证模型逐字续写。
+- 只有思考且收到 `length` 或 `max_tokens` 时保留重试入口，课堂先结算已返回的用量。应用退出只能恢复到最后一次成功写盘。保持手动重试，不自动重发、不中途截断正文流。
+- `pnpm verify` 543 项、`pnpm build` 和 `kernel-llm`、`kernel-runtime` 共 130 项通过。Windows 隔离 Tauri + WebView2 和本地模拟模型验证三万六千字思考后终止应用、重开重试、再次断流、第二次重试、下一题无残留和输出上限后的计量与重试。原生前缀验证到请求序列化和回复合并。未接在线模型，ADB 未发现设备。
+
+## 2026-12-25 课堂计量和交互实验室导航
+
+- OpenAI 兼容流中的 `usage: null`、空对象和全零占位曾把上一笔用量清零。解析器过滤占位并兼容 `prompt_cache_hit_tokens`。课堂和预填共用 `finish_model_step`，按请求合并 `BlockAssembler` 收到的各段用量，包括结束标志后单独到达的用量。每次请求只结算一次。轮数和步数归属当前课堂，速度、输入加输出、缓存命中率和上下文占比采用最近一次有效读数。尚未上报显示待统计，整步缺失时用 `usageStep` 标明读数来自哪一步。切换课堂同步切换读数，迟到的 IPC 快照不能覆盖新事件。
+- 实验室与试题集共用主内容区、顶栏和侧栏。实验室用 `viewMode: 'lab'`，不再挂全屏对话框。左上箭头从课堂直开的实验返回原课堂，从列表点开的实验返回列表，列表返回笔记本。返回前通知预览清理，切换页面卸载预览并取消手动测试。更新只刷新当前笔记本的匹配实验或列表，后台消息不抢页面。
+- `pnpm test` 542 项、`kernel-llm` 和 `kernel-runtime` 共 125 项通过，生产构建通过。Edge 的 `scripts/test-interactive-lab.cjs` 与 `scripts/audit-lab-selection.cjs` 覆盖四种窗口尺寸。Windows Tauri + WebView2 接本地模拟模型验证空用量、延迟上报、整步缺失、重进课堂与实验返回。未接外部模型，ADB 未发现设备。
+
+## 2026-12-25 课堂和支线按任务说明选择工具（2.2.0-beta.3 工作区）
+
+- 新建课堂与委派支线只通过文字传达交付形式。下方历史记录中的 `targetStage`、`skills` 委派约定已取消。教务处调用 `notebook_create_session(title, initialPrompt, autoOpen?)`，主线调用 `delegate_teaching_task(title, courseArrangement, task)`。旧调用夹带的舞台、模式或技能字段由执行层忽略。既有课堂的续学接口和历史支线元数据保留。
+- 两条路径均从 `general-chat`、`none` 和空文件表开始。教务处单独发出 `session-created` 时前端即按 Rust ID 登记课堂，`autoOpen` 只控制立即进入和发送。教学支线等用户进入才制作，重置后恢复空课堂。需要导图等文件时，支线可在通用对话阶段打开首个教学舞台，届时才分配文件 ID 和名称。随后沿用对应舞台的制作限制。已有支线的主线仍禁止 `skill`、`open_teaching_stage` 和舞台写入。
+- 教务处、课堂、支线提示与工具说明都区分可操作网页与教学讲解。交互实验室由 `lab_upsert` 创建，使用 `lab_run_tests` 验证控件和状态变化。网页内部步骤不触发教学 Step。把 lab 当成教学舞台传入会得到明确提示。测试 iframe 等视口有尺寸再挂载，避免初次重绘被跳过，保留原有取消和超时机制。
+- 回归见 `tests/exitRecovery.test.mts`、`dispatch_branches`、`dispatch_notebook`、`dispatch_stage`、`role_policy_tests`、`turn_tests`。前端 537 项和 Rust 四个 crate 共 251 项通过。Windows Tauri + WebView2 接本地模拟模型，验证了立即进入和暂不进入时的课堂 ID、普通课堂与支线点击交换矩阵行、导图支线首次开文件与提交首步，以及直接执行工具说明里的按钮和断言示例。未接外部模型，ADB 未发现设备。
+
+## 2026-12-25 支线生成时点亮所属主线和笔记本的绿点（2.2.0-beta.2 工作区）
+
+- `Sidebar` 和 `NotebookHubView` 共用 `useRunningIndicatorKeys`。普通回合取 `runningTurns`，后台预填取 `prefillChat.job.turnKey`。按当前笔记本的父会话关系向上查找，教学支线和嵌套追问都能点亮所属主线。教务处只点亮对应笔记本。同一主线的最后一个任务结束后才熄灭。
+- 绿点只用于显示，不修改主线的运行状态或发送权限。磁盘中的旧 `branchProduction` 标志、已完成的候选步骤都不会让绿点常亮。回归见 `tests/teachingBranchStatus.test.mts`。前端 533 项测试与生产构建通过。Windows WebView2 接本地模拟模型验证了预填期间离开支线、返回主线或笔记本首页以及完成后熄灭。Edge 四种窗口宽度验证了支线生成、嵌套追问、教务处与侧栏流式更新。未在 Android 真机验证。
+
 ## 2026-12-25 后台预填保存、制作状态与返回课堂（2.2.0-beta.2 工作区）
 
 - 退出 Step 后，原课堂的主对话继续显示「后台预填 · Step N」、自动提问、思考、工具记录与回复。教学支线归该课堂，追问分支与有支线的顶层主线不参与预填。后台生成不改输入草稿、不切图、不朗读、不推进步骤。主线大厅和教学支线链接通过 `isBranchProducing` 按课堂核对前台回合及预填任务，生成期间显示「制作中」。预填不占用 `runningTurns`，用户仍可提问或点「下一步」。

@@ -5,6 +5,7 @@ import {
   effectiveTeachingBranchProduction,
   hasProducedTeachingWork,
   isBranchProducing,
+  runningIndicatorKeys,
 } from '../src/utils/sessionBranches.ts';
 
 const blankStage = {
@@ -43,6 +44,38 @@ test('a live classroom prefill overrides the interruption checkpoint only for it
   assert.equal(isBranchProducing(lesson, key, { [key]: true }, undefined), true);
   lesson.messages.at(-1).isError = false;
   assert.equal(status(undefined), 'done');
+});
+
+test('green dots follow a teaching branch and its prefill up to the visible mainline only', () => {
+  const sessions = [
+    { id: 'lesson', viewState: { branchParentSessionId: 'main', branchKind: 'teaching-task', branchProduction: 'running' } },
+    { id: 'other' }, { id: 'main' },
+  ];
+  const key = 'session:book:lesson';
+  const turns = Object.freeze({ [key]: true, 'session:book:other': false });
+  const expected = new Set([key, 'session:book:main']);
+  assert.deepEqual(runningIndicatorKeys(sessions, 'book', turns), expected);
+  assert.deepEqual(runningIndicatorKeys(sessions, 'book', {}, key), expected);
+  assert.deepEqual(runningIndicatorKeys(sessions, 'book', turns, key), expected);
+  assert.deepEqual(runningIndicatorKeys(sessions, 'book', {}), new Set(), 'a saved running flag is not a live job');
+  assert.deepEqual(runningIndicatorKeys(sessions, 'book', {}, 'session:book:other'), new Set(['session:book:other']));
+});
+
+test('nested follow-ups, concurrent work and notebook boundaries keep independent dots', () => {
+  const sessions = [
+    { id: 'ask', viewState: { branchParentSessionId: 'lesson' } },
+    { id: 'main' }, { id: 'lesson', viewState: { branchParentSessionId: 'main' } },
+    { id: 'sibling', viewState: { branchParentSessionId: 'main' } },
+  ];
+  const other = { 'session:book2:lesson': true, 'concierge:book:lesson': true };
+  const ask = { 'session:book:ask': true };
+  const projected = runningIndicatorKeys(sessions, 'book', { ...ask, ...other }, 'session:book:sibling');
+  assert.deepEqual(projected, new Set([...Object.keys(other), ...Object.keys(ask),
+    'session:book:main', 'session:book:lesson', 'session:book:sibling']));
+  assert.equal(runningIndicatorKeys(sessions, 'book', ask).has('session:book:main'), true);
+  assert.deepEqual(runningIndicatorKeys(sessions, 'book', other), new Set(Object.keys(other)));
+  const cycle = [{ id: 'lesson', viewState: { branchParentSessionId: 'ask' } }, sessions[0]];
+  assert.equal(runningIndicatorKeys(cycle, 'book', ask).size, 2);
 });
 
 test('blank templates are not mistaken for produced work', () => {

@@ -4,7 +4,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { Database, Gauge } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { EFFORT_FULL_LABELS } from '@/components/ReasoningEffortSlider';
-import { formatTokens } from '@/utils/format';
+import { formatTelemetry } from '@/utils/format';
 
 /**
  * Slim bottom telemetry status strip faithfully reproducing `dsh` telemetry bar:
@@ -26,7 +26,8 @@ export const TelemetryBar: React.FC = () => {
     EFFORT_FULL_LABELS[telemetry.reasoningEffort] ??
     telemetry.reasoningEffort.charAt(0).toUpperCase() + telemetry.reasoningEffort.slice(1);
 
-  const pct = Math.max(0, Math.min(100, telemetry.contextUsagePct));
+  const meter = formatTelemetry(telemetry);
+  const { pct } = meter;
   const r = 5.5;
   const circ = 2 * Math.PI * r;
   const dashOffset = circ * (1 - pct / 100);
@@ -38,15 +39,14 @@ export const TelemetryBar: React.FC = () => {
           <Gauge className="w-3.5 h-3.5 opacity-80" />
           <span>
             {telemetry.turnCount} 轮 {telemetry.stepCount} 步 ·{' '}
-            {Math.round(telemetry.tokensPerSec)} tok/s
+            {meter.speed}
           </span>
         </span>
 
         <span className="inline-flex items-center gap-1.5">
           <Database className="w-3.5 h-3.5 opacity-80" />
-          <span>
-            {formatTokens(telemetry.totalTokens)} tok · 缓存命中{' '}
-            {Math.round(telemetry.cacheHitPct)}%
+          <span title={meter.title}>
+            {meter.tokens} · 缓存命中 {meter.cache}
           </span>
         </span>
 
@@ -73,7 +73,7 @@ export const TelemetryBar: React.FC = () => {
               strokeLinecap="round"
             />
           </svg>
-          <span>{pct < 1 && pct > 0 ? '<1%' : `${Math.round(pct)}%`}</span>
+          <span>{meter.context}</span>
         </span>
       </div>
 

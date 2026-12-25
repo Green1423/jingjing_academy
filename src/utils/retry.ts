@@ -1,5 +1,5 @@
 /** Shared retry helpers: automatic backoff for idempotent queries, plus UI retry labels. */
-import type { MessageTimelineEntry } from '@/types/models';
+import type { MessageTimelineEntry, RuntimeConfig, TurnRecovery } from '@/types/models';
 import { assistantEntries } from './messageTimeline.ts';
 
 /** Delays before the 1st and 2nd automatic retry (3 attempts total, ~1.1s added worst case). */
@@ -29,6 +29,34 @@ export interface RetryContinuationPlan {
   text: string;
   reasoning: string;
   timeline: MessageTimelineEntry[];
+}
+
+/** Keep the chain across multiple interruptions, but never carry a draft to a
+ * different provider/model. Older clients restarted each attempt independently. */
+export function thinkingCheckpoint(
+  { provider, model }: Pick<RuntimeConfig, 'provider' | 'model'>,
+  previous?: TurnRecovery,
+  plan?: RetryContinuationPlan | null,
+): NonNullable<TurnRecovery['thinkingCheckpoint']> {
+  if (!previous || !plan) return { provider, model, start: 0 };
+  const saved = previous.thinkingCheckpoint;
+  const { timeline } = plan;
+  let start = timeline.length;
+  if (saved) {
+    if (provider === saved.provider && model === saved.model &&
+        Number.isSafeInteger(saved.start) && saved.start >= 0 && saved.start <= timeline.length) {
+      start = saved.start;
+    }
+  } else {
+    // A legacy record has no reliable link between attempts. Only use the last one.
+    for (let i = timeline.length - 1; i >= 0; i--) {
+      const entry = timeline[i];
+      if (entry.kind === 'failure' || (entry.kind === 'text' && !entry.text.trim())) continue;
+      if (entry.kind === 'reasoning') start = i;
+      break;
+    }
+  }
+  return { provider, model, start };
 }
 
 interface RetryableAssistantShape {

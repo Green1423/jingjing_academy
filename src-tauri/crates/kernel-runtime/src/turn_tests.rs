@@ -11,6 +11,32 @@
     use tokio::sync::RwLock;
 
     #[test]
+    fn model_meter_retains_the_last_measured_step_and_merges_partial_reports() {
+        let cfg = RuntimeConfig::default();
+        let mut stats = TelemetryStats {
+            turn_count: 1, step_count: 0, usage_step: None, total_tokens: 0,
+            tokens_per_sec: 0.0, cache_hit_pct: 0.0, context_usage_pct: 0.0,
+            provider: cfg.provider.clone(), model: cfg.model.clone(), reasoning_effort: cfg.reasoning_effort,
+            notebook_id: None, session_id: None,
+        };
+        let mut blocks = BlockAssembler::default();
+        for usage in [
+            TokenUsage { input_tokens: 20, cache_read_tokens: 80, ..Default::default() },
+            TokenUsage { output_tokens: 24, ..Default::default() },
+            TokenUsage::default(),
+        ] {
+            blocks.push(&StreamChunk::Usage { usage });
+        }
+        let used = stats.finish_model_step(&blocks.usage, 2.0, &cfg).unwrap();
+        assert_eq!(used.total_tokens(), 124);
+        assert_eq!((stats.step_count, stats.usage_step), (1, Some(1)));
+        assert!(stats.finish_model_step(&TokenUsage::default(), 1.0, &cfg).is_none());
+        assert_eq!((stats.step_count, stats.usage_step), (2, Some(1)));
+        assert_eq!((stats.total_tokens, stats.tokens_per_sec, stats.cache_hit_pct), (124, 12.0, 80.0));
+        assert!(stats.context_usage_pct > 0.0);
+    }
+
+    #[test]
     fn prefill_context_only_quotes_the_visible_last_prepared_reply() {
         let rows: Vec<SessionMessage> = serde_json::from_value(serde_json::json!([
             {"id":"prefill-3-x-user","role":"user","text":"继续下一步。","createdAt":Utc::now()},
@@ -169,16 +195,18 @@
     }
 
     #[tokio::test]
-    async fn retry_streams_to_completion_without_injecting_old_thinking_or_system_notices() {
+    async fn retry_streams_to_completion_and_only_resumes_linked_thinking_on_the_first_request() {
         for concierge in [false, true] {
             for tools_first in [false, true] {
-                tokio::time::timeout(std::time::Duration::from_secs(15),
-                    run_retry_stream(concierge, tools_first)).await.unwrap();
+                for resume in [false, true] {
+                    tokio::time::timeout(std::time::Duration::from_secs(15),
+                        run_retry_stream(concierge, tools_first, resume)).await.unwrap();
+                }
             }
         }
     }
 
-    async fn run_retry_stream(concierge: bool, tools_first: bool) {
+    async fn run_retry_stream(concierge: bool, tools_first: bool, resume: bool) {
         use serde_json::json;
         use tokio::io::{AsyncBufReadExt, BufReader};
         let dir = std::env::temp_dir().join(format!("jj_retry_wire_{}", Uuid::new_v4()));
@@ -229,7 +257,7 @@
         });
         let vault = Arc::new(VaultStore::new(dir.join("vault")).unwrap());
         let mut doc = vault.create_notebook("重试验证").unwrap();
-        let messages = json!([
+        let mut messages = json!([
             {"id":"user","role":"user","text":"问题","createdAt":Utc::now()},
             {"id":"reply","role":"assistant","text":"","createdAt":Utc::now(),
              "turnRecovery":{"assistantId":"reply","userMessageId":"user","attemptId":"new","preparedPrompt":"问题"},
@@ -237,6 +265,11 @@
                          {"kind":"reasoning","text":"f1-formula y=440 h=200"},
                          {"kind":"failure","text":"本地错误"}]}
         ]);
+        if resume {
+            messages[1]["turnRecovery"]["thinkingCheckpoint"] = json!({
+                "provider":"custom-retry-wire", "model":"mock", "start":2
+            });
+        }
         doc.active_session_id = Some("lesson".into());
         doc.sessions = vec![serde_json::from_value(json!({
             "id":"lesson", "title":"课", "messages":messages, "updatedAt":Utc::now()
@@ -298,13 +331,22 @@
         let requests = server.await.unwrap();
         assert_eq!(requests.len(), if tools_first { 2 } else { 1 });
         let wire = json!(requests).to_string();
-        for excluded in ["本地错误", "旧方案", "旧错误", "f1-formula", "上次回复", "工作草稿"] {
+        for excluded in ["本地错误", "旧方案", "旧错误", "上次回复", "工作草稿"] {
             assert!(!wire.contains(excluded), "unexpected retry content: {excluded}");
         }
-        assert_eq!(requests[0].last().unwrap(), &json!({"role":"user", "content":"问题"}));
+        assert_eq!(wire.matches("f1-formula").count(), usize::from(resume));
+        let base_len = requests[0].len() - usize::from(resume);
+        assert_eq!(requests[0][base_len-1], json!({"role":"user", "content":"问题"}));
+        if resume {
+            let note = &requests[0][base_len];
+            assert_eq!(note["role"], "user");
+            assert!(note["content"].as_str().unwrap().contains("f1-formula y=440 h=200"));
+            assert!(note["content"].as_str().unwrap().contains("从断点"));
+            assert!(note.get("reasoning_content").is_none());
+        }
         if tools_first {
-            assert_eq!(requests[0], requests[1][..requests[0].len()]);
-            let appended = &requests[1][requests[0].len()..];
+            assert_eq!(requests[0][..base_len], requests[1][..base_len]);
+            let appended = &requests[1][base_len..];
             assert_eq!(appended.len(), 3);
             assert_eq!(appended[0]["reasoning_content"], "思考完成");
             assert_eq!(appended[0]["tool_calls"][0]["function"]["arguments"], "{}");
@@ -552,8 +594,7 @@
                 let schema = req["tools"].as_array().unwrap().iter()
                     .find(|t| t["function"]["name"] == "delegate_teaching_task").unwrap();
                 let params = &schema["function"]["parameters"]["properties"];
-                assert!(params["targetStage"]["enum"].as_array().unwrap().contains(&json!("mindmap")));
-                assert_eq!(params.get("skills").is_some(), ordinary);
+                assert!(params.get("targetStage").is_none() && params.get("skills").is_none());
                 for name in ["skill", "open_teaching_stage", "study_file_create", "markdown_note_upsert"] {
                     assert_eq!(tools.contains(&name), ordinary, "{name} in round {index}");
                 }
@@ -571,11 +612,10 @@
                         denied.push(outcome.tool_name);
                     }
                     RuntimeEvent::UiEffect { effect: StudyUiEffect::TeachingBranchCreated {
-                        target_stage, teaching_mode, skills, ..
+                        initial_prompt, ..
                     } } => {
                         assert!(!delegated);
-                        assert_eq!((target_stage, teaching_mode), (StageKind::Mindmap, TeachingMode::MindmapStep));
-                        assert!(skills.is_empty());
+                        assert!(initial_prompt.contains("讲解行列式") && !initial_prompt.contains("建议形态"));
                         delegated = true;
                     }
                     RuntimeEvent::UiEffect { .. } | RuntimeEvent::Error { .. } => panic!("unexpected stage change or error"),
@@ -596,6 +636,12 @@
 
     #[tokio::test]
     async fn lab_turn_sends_saved_snapshot_and_receives_report_without_a_step() {
+        for branch in [false, true] {
+            check_lab_turn(branch).await;
+        }
+    }
+
+    async fn check_lab_turn(branch: bool) {
         use serde_json::json;
         let dir = std::env::temp_dir().join(format!("jj_lab_turn_{}", Uuid::new_v4()));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -607,6 +653,11 @@
                 let tools = req["tools"].as_array().unwrap();
                 for name in ["lab_upsert","lab_read","lab_patch","lab_run_tests"] {
                     assert!(tools.iter().any(|t| t["function"]["name"] == name));
+                }
+                if round == 0 && branch {
+                    assert!(tools.iter().any(|t| t["function"]["name"] == "open_teaching_stage"));
+                    assert!(!tools.iter().any(|t| t["function"]["name"] == "delegate_teaching_task"));
+                    assert!(req["messages"].to_string().contains("页面内步骤不提交教学 Step"));
                 }
                 let delta = if round == 0 {
                     let lab = json!({"title":"速度","labId":"speed","script":"function mount(){}","tests":"t.ok(true)"});
@@ -627,6 +678,7 @@
         doc.active_session_id = Some("lesson".into());
         doc.sessions.push(serde_json::from_value(json!({
             "id":"lesson","title":"速度","activeStage":"none","teachingMode":"general-chat",
+            "viewState":if branch { json!({"branchParentSessionId":"main","branchKind":"teaching-task"}) } else { json!(null) },
             "messages":[],"updatedAt":Utc::now()
         })).unwrap());
         vault.save_notebook(&doc).unwrap();

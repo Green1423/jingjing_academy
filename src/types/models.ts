@@ -335,6 +335,8 @@ export interface NotebookSource {
 
 interface TurnRetryState {
   attemptId: string;
+  /** Earliest timeline entry from this model eligible for thinking continuation. */
+  thinkingCheckpoint?: { provider: string; model: string; start: number };
   notebookId: string;
   assistantId: string;
   userMessageId: string;
@@ -573,9 +575,9 @@ export interface SessionViewState {
   branchCourseArrangement?: string | null;
   /** Exact composed user prompt saved at delegation time; sent only when the learner explicitly enters this branch. */
   branchInitialPrompt?: string | null;
-  /** Selective teaching skills requested at delegation time; applied only when production starts. */
+  /** Compatibility with saved tasks from versions that assigned extra skills. */
   branchSkills?: string[] | null;
-  /** Original target stage captured when a teaching task is delegated (survives AI stage changes). */
+  /** Reset destination. Prompt-only tasks start with 'none' even after opening a file. */
   branchTargetStage?: StageKind | null;
   /** Original parent stage/mode captured at Step-fork creation for deterministic reset. */
   branchOriginStage?: StageKind | null;
@@ -869,6 +871,7 @@ export interface PinAskResult {
 export interface TelemetryStats {
   turnCount: number;
   stepCount: number;
+  usageStep?: number | null;
   tokensPerSec: number;
   totalTokens: number;
   cacheHitPct: number;
@@ -931,9 +934,6 @@ export type StudyUiEffect =
       sessionId: string;
       title: string;
       initialPrompt?: string | null;
-      targetStage?: StageKind;
-      teachingMode?: TeachingMode;
-      skills?: string[];
       autoOpen: boolean;
     }
   | {
@@ -952,9 +952,6 @@ export type StudyUiEffect =
       task: string;
       courseArrangement: string;
       initialPrompt: string;
-      targetStage: StageKind;
-      teachingMode: TeachingMode;
-      skills: string[];
     };
 
 export interface VisualInspectRequest {

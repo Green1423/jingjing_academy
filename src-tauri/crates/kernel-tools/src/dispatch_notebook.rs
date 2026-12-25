@@ -5,7 +5,7 @@ use crate::args::req_str;
 use chrono::Utc;
 use kernel_vault::*;
 use serde_json::Value;
-use std::collections::BTreeMap;
+
 use uuid::Uuid;
 
 pub(super) async fn update_overview(
@@ -174,61 +174,33 @@ mod session_registry_tests {
     use serde_json::json;
 
     #[tokio::test]
-    async fn created_math_session_has_primary_file_registered_so_create_and_select_are_not_blocked() {
-        let tmp = std::env::temp_dir().join(format!("jj_create_session_registry_{}", Uuid::new_v4()));
+    async fn creation_keeps_an_empty_registry_until_the_teacher_opens_a_stage() {
+        let tmp = std::env::temp_dir().join(format!("jj_session_registry_{}", Uuid::new_v4()));
         let ctx = crate::test_ctx(&tmp, false);
-        let title = "解析几何专项";
-        let out = create_session(
-            &json!({
-                "title": title,
-                "initialPrompt": "围绕解析几何建立学习路径，梳理坐标法与几何意义并完成针对性练习。",
-                "targetStage": "math",
-                "autoOpen": false
-            }),
-            &ctx,
-        )
-        .await
-        .expect("create_session should succeed");
-        assert!(matches!(out.ui_effect, Some(StudyUiEffect::SessionCreated { .. })));
-        let (sid, ids, names, stage) = {
+        let prompt = "在交互实验室制作可点击的消元演示，保留每次行变换。";
+        for auto_open in [true, false] {
+            let out = create_session(&json!({
+                "title": "矩阵求逆", "initialPrompt": prompt, "autoOpen": auto_open,
+                "targetStage": "math", "skills": ["teach-math-step"]
+            }), &ctx).await.unwrap();
+            let Some(StudyUiEffect::SessionCreated {
+                session_id, title, initial_prompt, auto_open: opened,
+            }) = out.ui_effect else { panic!("missing session") };
+            assert_eq!(title, "矩阵求逆");
+            assert_eq!(initial_prompt.as_deref(), Some(prompt));
+            assert_eq!(opened, auto_open);
+            assert!(!out.content.contains("已仅按需注入"));
             let doc = ctx.document.read().await;
-            let sess = doc.sessions.iter().find(|s| s.title == title).expect("new session inserted");
-            (
-                sess.id.clone(),
-                sess.stage_data.as_ref().and_then(|s| s.stage_file_active_ids.clone()),
-                sess.stage_data.as_ref().and_then(|s| s.stage_file_active_names.clone()),
-                sess.active_stage,
-            )
-        };
-        assert_eq!(stage, StageKind::Math);
-        let expected_id = format!("sf-{sid}-math-primary");
-        let expected_name = format!("{title}.mathboard");
-        assert_eq!(ids.as_ref().and_then(|m| m.get("math")).map(String::as_str), Some(expected_id.as_str()));
-        assert_eq!(names.as_ref().and_then(|m| m.get("math")).map(String::as_str), Some(expected_name.as_str()));
-
-        // Opening a session mirrors its registry into the live working copy.
-        // Immediately creating another topic must not hit "缺少 id 注册".
-        {
-            let mut doc = ctx.document.write().await;
-            doc.active_session_id = Some(sid);
-            doc.stage_files = Some(Vec::new());
-            doc.stage_file_active_ids = ids;
-            doc.stage_file_active_names = names;
-            doc.steps.clear();
+            let sess = &doc.sessions[0];
+            assert_eq!(sess.id, session_id);
+            assert_eq!(sess.active_stage, StageKind::None);
+            assert_eq!(sess.teaching_mode, TeachingMode::GeneralChat);
+            let data = sess.stage_data.as_ref().unwrap();
+            assert!(data.stage_file_active_ids.as_ref().unwrap().is_empty());
+            assert!(data.stage_file_active_names.as_ref().unwrap().is_empty());
+            assert!(data.stage_files.iter().flatten().next().is_none());
+            assert!(data.steps.is_empty() && data.cards.is_empty() && data.notes.is_empty());
         }
-        let created = crate::dispatch_stage::study_file_create(&json!({"title": "导数切线专题"}), &ctx)
-            .await
-            .expect("study_file_create should return a dispatch result");
-        assert!(
-            created.content.contains("已为不同主题创建并切换到独立空白 `math` 文件"),
-            "{}",
-            created.content
-        );
-        assert!(!created.content.contains("缺少 id 注册"), "{}", created.content);
-        let doc = ctx.document.read().await;
-        assert_ne!(doc.stage_file_active_ids.as_ref().and_then(|m| m.get("math")), Some(&expected_id));
-        assert_eq!(doc.stage_files.as_ref().map(Vec::len), Some(1));
-        drop(doc);
         let _ = std::fs::remove_dir_all(tmp);
     }
 }
@@ -250,33 +222,7 @@ pub(super) async fn create_session(
             )
         })?;
     validate_directive("initialPrompt", Some(initial_prompt.as_str()))?;
-    let target_stage_raw = args
-        .get("targetStage")
-        .and_then(|v| v.as_str())
-        .unwrap_or("none");
-    let (target_stage, teaching_mode) = match target_stage_raw {
-        "canvas" => (StageKind::Canvas, TeachingMode::CanvasStep),
-        "mindmap" => (StageKind::Mindmap, TeachingMode::MindmapStep),
-        "slide" => (StageKind::Slide, TeachingMode::SlideStep),
-        "math" => (StageKind::Math, TeachingMode::MathStep),
-        // Exam authoring no longer occupies the teaching stage: keep the exam tools
-        // enabled through ExamMode while leaving active_stage at None.
-        "exam" => (StageKind::None, TeachingMode::ExamMode),
-        "flashcard" => (StageKind::Flashcard, TeachingMode::FlashcardMode),
-        "socratic" => (StageKind::Canvas, TeachingMode::SocraticDrill),
-        _ => (StageKind::None, TeachingMode::GeneralChat),
-    };
-    let skills: Vec<String> = args
-        .get("skills")
-        .and_then(|v| v.as_array())
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|x| x.as_str().map(|s| s.trim().to_string()))
-                .filter(|s| !s.is_empty())
-                .take(2)
-                .collect()
-        })
-        .unwrap_or_default();
+    // Accept old payloads without using their stage, mode or skill parameters.
     let auto_open = args
         .get("autoOpen")
         .and_then(|v| v.as_bool())
@@ -311,41 +257,13 @@ pub(super) async fn create_session(
                 notes: None,
             }],
         };
-        // A newly created teaching session starts with one legacy active file
-        // for its chosen stage. Initialize the same canonical registry that
-        // ensureStageFileRegistry gives frontend-created sessions; leaving
-        // these as None (or an empty map with no active id) makes an immediate
-        // study_file_select / study_file_create fail with "缺少 id 注册".
-        let registry_key = target_stage.step_history_key();
-        let safe_title = super::dispatch_stage::clean_stage_file_base(&title, "学习文件");
-        let primary_id = registry_key.map(|key| format!("sf-{session_id}-{key}-primary"));
-        let primary_name = match target_stage {
-            StageKind::Canvas => Some(format!("{safe_title}.canvas")),
-            StageKind::Mindmap => Some(format!("{safe_title}.mindmap")),
-            StageKind::Math => Some(format!("{safe_title}.mathboard")),
-            StageKind::Slide => Some(format!("{safe_title} · 演示文稿.slides")),
-            StageKind::Flashcard => Some(format!("{safe_title}.flashcards")),
-            _ => None,
-        };
-        let active_ids: BTreeMap<String, String> = registry_key
-            .zip(primary_id.clone())
-            .map(|(key, id)| [(key.to_string(), id)])
-            .into_iter()
-            .flatten()
-            .collect();
-        let active_names: BTreeMap<String, String> = registry_key
-            .zip(primary_name)
-            .map(|(key, name)| [(key.to_string(), name)])
-            .into_iter()
-            .flatten()
-            .collect();
         doc.sessions.insert(
             0,
             StudySession {
                 id: session_id.clone(),
                 title: title.clone(),
-                teaching_mode,
-                active_stage: target_stage,
+                teaching_mode: TeachingMode::GeneralChat,
+                active_stage: StageKind::None,
                 messages: vec![],
                 stage_data: Some(SessionStageData {
                     cards: vec![],
@@ -358,9 +276,9 @@ pub(super) async fn create_session(
                     active_note_id: None,
                     steps: vec![],
                     step_histories: Some(Default::default()),
-                    stage_files: None,
-                    stage_file_active_ids: Some(active_ids),
-                    stage_file_active_names: Some(active_names),
+                    stage_files: Some(Vec::new()),
+                    stage_file_active_ids: Some(Default::default()),
+                    stage_file_active_names: Some(Default::default()),
                     branches: vec![],
                     pin_tags: vec![],
                     ink_strokes: vec![],
@@ -374,16 +292,13 @@ pub(super) async fn create_session(
     }
     Ok(DispatchOutput::step(
         format!(
-            "已新建定向学习会话「{title}」（ID: {session_id}，舞台：{target_stage_raw}，已仅按需注入对应 Skill/Tool）{}",
-            if auto_open { "，正在为你跳转开讲。" } else { "，已加入学习会话列表。" }
+            "已新建学习会话「{title}」（ID: {session_id}）{}",
+            if auto_open { "，将进入课堂并发送任务说明。" } else { "，已加入学习会话列表。" }
         ),
         Some(StudyUiEffect::SessionCreated {
             session_id,
             title,
             initial_prompt: Some(initial_prompt),
-            target_stage,
-            teaching_mode,
-            skills,
             auto_open,
         }),
     ))

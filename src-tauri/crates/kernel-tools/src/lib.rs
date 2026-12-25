@@ -20,6 +20,7 @@ mod dispatch_schedule;
 mod dispatch_slide;
 mod slide_steps;
 mod dispatch_stage;
+pub use dispatch_stage::ensure_opened_stage_file;
 mod dispatch_swarm;
 mod dispatch_web;
 mod schemas;
@@ -244,10 +245,6 @@ pub enum StudyUiEffect {
         session_id: String,
         title: String,
         initial_prompt: Option<String>,
-        target_stage: StageKind,
-        teaching_mode: TeachingMode,
-        #[serde(default)]
-        skills: Vec<String>,
         auto_open: bool,
     },
     #[serde(rename_all = "camelCase")]
@@ -271,10 +268,6 @@ pub enum StudyUiEffect {
         task: String,
         course_arrangement: String,
         initial_prompt: String,
-        target_stage: StageKind,
-        teaching_mode: TeachingMode,
-        #[serde(default)]
-        skills: Vec<String>,
     },
 }
 
@@ -345,6 +338,16 @@ pub enum ToolRole {
 }
 
 impl ToolRole {
+    // A delegated task starts without a file. Only its general-chat phase
+    // can choose a first stage. The producer role stays fixed after opening.
+    fn permits_in_mode(self, mode: TeachingMode, name: &str) -> bool {
+        mode.allowed_tools().contains(&name)
+            && (self.permits(name)
+                || (self == Self::TeachingBranch
+                    && mode == TeachingMode::GeneralChat
+                    && name == "open_teaching_stage"))
+    }
+
     /// Central fail-closed role policy. A newly added tool is denied until it
     /// is explicitly granted here and remains additionally constrained by the
     /// active `TeachingMode::allowed_tools()`.
@@ -484,10 +487,9 @@ impl ToolEngine {
 
     /// Schemas visible to a concrete agent role (the only tools it can call).
     pub fn schemas_for_role(&self, mode: TeachingMode, role: ToolRole) -> Vec<ToolSchema> {
-        let allowed = mode.allowed_tools();
         self.schemas()
             .into_iter()
-            .filter(|s| allowed.contains(&s.name.as_str()) && role.permits(&s.name))
+            .filter(|s| role.permits_in_mode(mode, &s.name))
             .collect()
     }
 
@@ -610,7 +612,7 @@ impl ToolEngine {
         mode: TeachingMode,
         role: ToolRole,
     ) -> ToolOutcome {
-        if !mode.allowed_tools().contains(&name) || !role.permits(name) {
+        if !role.permits_in_mode(mode, name) {
             return ToolOutcome {
                 tool_call_id: tool_call_id.into(),
                 tool_name: name.into(),
@@ -830,6 +832,11 @@ mod role_policy_tests {
             assert!(teacher.contains(required), "teacher needs {required}");
         }
 
+        let initial = names(TeachingMode::GeneralChat, ToolRole::TeachingBranch);
+        for required in ["open_teaching_stage", "lab_upsert", "lab_run_tests"] {
+            assert!(initial.contains(required));
+        }
+        assert_lacks(&initial, &["delegate_teaching_task", "commit_step", "canvas_upsert_card"], "initial task");
         let producer = names(TeachingMode::CanvasStep, ToolRole::TeachingBranch);
         for required in [
             "canvas_upsert_card", "canvas_connect", "stage_read_canvas", "study_file_create",
@@ -909,6 +916,8 @@ mod role_policy_tests {
         let ctx = test_ctx(&tmp, false);
         for (tool, mode, role) in [
             ("delegate_teaching_task", TeachingMode::CanvasStep, ToolRole::StepFollowup),
+            ("open_teaching_stage", TeachingMode::CanvasStep, ToolRole::TeachingBranch),
+            ("open_teaching_stage", TeachingMode::GeneralChat, ToolRole::StepFollowup),
             ("notebook_create_session", TeachingMode::Concierge, ToolRole::ConciergeExam),
             ("delete_study_schedule", TeachingMode::Concierge, ToolRole::ConciergeSystem),
             ("run_command", TeachingMode::CanvasStep, ToolRole::Prefetch),

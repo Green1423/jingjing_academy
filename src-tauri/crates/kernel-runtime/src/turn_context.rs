@@ -92,7 +92,7 @@ impl AcademyRuntime {
                 }
             } else if !files.is_empty() {
                 state.push_str("
-同一主题继续用原文件；同类型切换用 study_file_select(fileId=...)，跨类型先 open_teaching_stage；若是不同主题/新任务，必须用 study_file_create(title=\"新主题\") 创建独立新文件，不要复用、覆盖或把不同主题混进旧文件。当前内容用对应 stage_read_* 读取。");
+教学文件：首份空白文件直接使用，同一主题续写原文件。同类型切换用 study_file_select(fileId=...)，跨类型先 open_teaching_stage。已有内容且主题不同，必须用 study_file_create(title=\"新主题\") 创建独立文件。当前内容用对应 stage_read_* 读取。交互实验室直接用 lab_upsert，无需教学文件。");
             }
             if !doc_snapshot.notes.is_empty() {
                 let notes = doc_snapshot.notes.iter().map(|n| format!("`{}`→{}", n.id, n.file_name)).collect::<Vec<_>>().join("；");

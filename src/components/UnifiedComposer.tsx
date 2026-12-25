@@ -34,7 +34,7 @@ import { useVoiceTranscription } from '@/hooks/useVoiceTranscription';
 import { convertNotebookSourceToComposerAttachment } from '@/utils/attachments';
 import { AttachmentList, useAttachmentDraft, type AttachmentDraft } from './AttachmentDraft';
 import { useFileDropTarget } from './useFileDropTarget';
-import { formatFileSize, formatTokens } from '@/utils/format';
+import { formatFileSize, formatTelemetry } from '@/utils/format';
 import { CommandApprovalCard } from '@/components/CommandApprovalCard';
 import { InlineMath, MathText } from '@/components/DeferredInlineMath';
 import { mayContainMath } from '@/utils/mathText';
@@ -762,7 +762,8 @@ export const ComposerWithDraft: React.FC<DraftComposerProps> = ({
 
 const ComposerTelemetry = React.memo(function ComposerTelemetry() {
   const telemetry = useAcademyStore(state => state.telemetry);
-  const pct = Math.max(0, Math.min(100, telemetry.contextUsagePct));
+  const meter = formatTelemetry(telemetry);
+  const { pct } = meter;
   const radius = 5.5;
   const circ = 2 * Math.PI * radius;
   const dashOffset = circ * (1 - pct / 100);
@@ -774,14 +775,13 @@ const ComposerTelemetry = React.memo(function ComposerTelemetry() {
           <Gauge className="w-3 h-3 opacity-80" />
           <span>
             {telemetry.turnCount} 轮 {telemetry.stepCount} 步 ·{' '}
-            {Math.round(telemetry.tokensPerSec)} tok/s
+            {meter.speed}
           </span>
         </span>
         <span className="inline-flex items-center gap-1">
           <Database className="w-3 h-3 opacity-80" />
-          <span>
-            {formatTokens(telemetry.totalTokens)} tok · 缓存命中{' '}
-            {Math.round(telemetry.cacheHitPct)}%
+          <span title={meter.title}>
+            {meter.tokens} · 缓存命中 {meter.cache}
           </span>
         </span>
         <span className="inline-flex items-center gap-1.5" title="上下文窗口占用率">
@@ -807,7 +807,7 @@ const ComposerTelemetry = React.memo(function ComposerTelemetry() {
               strokeLinecap="round"
             />
           </svg>
-          <span>{pct < 1 ? '<1%' : `${Math.round(pct)}%`}</span>
+          <span>{meter.context}</span>
         </span>
       </div>
     </div>

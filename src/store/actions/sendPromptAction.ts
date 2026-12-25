@@ -32,6 +32,7 @@ import {
 import {
   planRetryContinuation,
   restoreAssistantForRetryContinuation,
+  thinkingCheckpoint,
   withRetryHint,
 } from '@/utils/retry';
 import { createConciergeDeltaBatcher } from '@/utils/conciergeDeltaBatcher';
@@ -42,7 +43,6 @@ import {
   resetAssistantForRetry,
 } from '@/utils/messageTimeline';
 import * as api from '@/api/kernel';
-import { openLab, refreshLab, useLabStore } from '../interactiveLab';
 import { nextLaunches } from '@/api/turnDelivery';
 import {
   inferStageFromTool,
@@ -385,6 +385,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
           retryState.failureWarning,
         )
       : null;
+    recovery.thinkingCheckpoint = thinkingCheckpoint(get().config, retryState, retryPlan);
 
     // Keep the prepared pair durable while Next is starting or streaming.
     // Only a matching committed Step replaces it with the foreground turn.
@@ -775,7 +776,6 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                       sessionId: payload.sessionId,
                       title: payload.title,
                       task: payload.task,
-                      targetStage: payload.targetStage,
                     };
                     let nextDoc = appendTeachingBranchLink(s.doc, originSessionId, assistantId, link);
                     if (!(nextDoc.sessions ?? []).some((session) => session.id === payload.sessionId)) {
@@ -1237,9 +1237,10 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                 get().showToast('本节讲解已完成 ✓');
               }
             } else if (eff.kind === 'open-lab') {
-              if (isViewingOrigin(get()) && get().viewMode === 'session') openLab(originNotebookId, eff.labId);
+              if (isViewingOrigin(get()) && get().viewMode === 'session') get().openLab(eff.labId);
+              else if (get().viewMode === 'lab') get().refreshLab(originNotebookId, eff.labId);
             } else if (eff.kind === 'lab-updated') {
-              refreshLab(originNotebookId, eff.labId);
+              get().refreshLab(originNotebookId, eff.labId);
             } else if (eff.kind === 'open-stage') {
               const { doc } = get();
               if (doc.id !== originNotebookId) break;
@@ -1378,9 +1379,9 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
             void import('@/utils/interactiveLab/bridge').then(async ({runLabTests, failedLabTest}) => {
               const result = await runLabTests(lab, controller.signal).catch(e => failedLabTest(String(e)));
               if (controller.signal.aborted || !ownsStream()) return;
-              const {selection} = useLabStore.getState();
-              if (selection?.notebookId === notebookId && selection.labId === lab.manifest.labId) {
-                useLabStore.setState({report:{labId:selection.labId, updatedAt:lab.manifest.updatedAt, result}});
+              const {viewMode, labSelection: selection} = get();
+              if (viewMode === 'lab' && selection?.notebookId === notebookId && selection.labId === lab.manifest.labId) {
+                set({labReport:{labId:selection.labId, updatedAt:lab.manifest.updatedAt, result}});
               }
               await api.resolveLabTest(requestId, result);
             }).catch(e => {

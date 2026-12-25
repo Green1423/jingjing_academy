@@ -7,7 +7,6 @@ import type {
   RuntimeEvent,
   SessionMessage,
   StageKind,
-  TeachingMode,
 } from '@/types/models';
 import { shouldUseSocraticModal } from '@/utils/socratic';
 import { isApprovalTimeoutOutcome, normalizeCommandApprovalRequest } from '@/utils/approvalExpiry';
@@ -15,6 +14,7 @@ import { buildTurnPayloadFromAttachments, isLocalAttachment, prepareTurnAttachme
 import {
   planRetryContinuation,
   restoreAssistantForRetryContinuation,
+  thinkingCheckpoint,
   withRetryHint,
 } from '@/utils/retry';
 import {
@@ -24,7 +24,7 @@ import {
   applyToolEvent,
 } from '@/utils/messageTimeline';
 import * as api from '@/api/kernel';
-import { conciergeTurnKey, isAbortErrorMessage } from '../documentHelpers';
+import { conciergeTurnKey, createEmptySessionStageData, isAbortErrorMessage } from '../documentHelpers';
 import type { AcademyStore } from '../types';
 import type { StoreActionContext } from '../actionContext';
 import { createConciergeDeltaBatcher } from '@/utils/conciergeDeltaBatcher';
@@ -318,6 +318,7 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
           retryState.failureWarning,
         )
       : null;
+    recovery.thinkingCheckpoint = thinkingCheckpoint(get().config, retryState, retryPlan);
     const conciergeContinues = Boolean(retryPlan?.hasPartialText);
     if (get().retryPrompt?.chat?.turnKey === cTurnKey) get().clearRetry();
     if (retryPlan) {
@@ -345,9 +346,6 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
       sessionId: string;
       title: string;
       initialPrompt?: string | null;
-      targetStage?: StageKind;
-      teachingMode?: TeachingMode;
-      skills?: string[];
     }> = [];
     let pendingResume: {
       sessionId: string;
@@ -437,14 +435,27 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
                 };
               });
             } else if (ev.effect.kind === 'session-created') {
+              // Creation emits only this effect. Register the Rust id immediately,
+              // including when autoOpen is off and no overview update follows.
+              const { sessionId, title } = ev.effect;
+              set(s => {
+                if (s.doc.id !== originNotebookId || s.doc.sessions.some(row => row.id === sessionId)) return s;
+                const sessions = mergeIncomingSessions(s.doc.sessions, [{
+                  id: sessionId,
+                  title,
+                  teachingMode: 'general-chat',
+                  activeStage: 'none',
+                  messages: [],
+                  stageData: createEmptySessionStageData(sessionId, title),
+                  updatedAt: new Date().toISOString(),
+                }], initialIds);
+                return { doc: { ...s.doc, sessions, revision: s.doc.revision + 1 } };
+              });
               if (ev.effect.autoOpen) {
                 pendingCreates.push({
                   sessionId: ev.effect.sessionId,
                   title: ev.effect.title,
                   initialPrompt: ev.effect.initialPrompt,
-                  targetStage: ev.effect.targetStage,
-                  teachingMode: ev.effect.teachingMode,
-                  skills: ev.effect.skills,
                 });
               }
             } else if (ev.effect.kind === 'session-resumed') {
@@ -548,14 +559,12 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
           set((s) => ({ doc: { ...s.doc, activeConciergeSessionId: null } }));
           for (const target of pendingCreates) {
             if (get().doc.id !== originNotebookId) break;
+            if (!get().doc.sessions.some(row => row.id === target.sessionId)) continue;
             const dispatchedPrompt =
               savedSourceRefs.length > 0 && target.initialPrompt
                 ? `${target.initialPrompt}\n\n[关联学习资料：\n${savedSourceRefs.join('\n')}]`
                 : target.initialPrompt ?? undefined;
             await get().startNewSession(dispatchedPrompt, target.title, {
-              targetStage: target.targetStage,
-              teachingMode: target.teachingMode,
-              skills: target.skills,
               images: resolvedImages.length > 0 ? resolvedImages : undefined,
               sessionId: target.sessionId,
             });
@@ -656,6 +665,7 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
     const assistantId = `sys-a-${Date.now() + 1}`;
     const recovery: ConciergePromptRetryState | undefined = openInHub && api.isTauriRuntime() ? {
       attemptId: newAttemptId(), notebookId: originNotebookId, conciergeSessionId: sysId,
+      thinkingCheckpoint: thinkingCheckpoint(get().config),
       assistantId, userMessageId: userMsg.id, preparedPrompt: summaryWithSource,
       images: opts?.images ?? [], savedSourceRefs: [],
     } : undefined;

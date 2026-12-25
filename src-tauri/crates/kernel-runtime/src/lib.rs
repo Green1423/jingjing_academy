@@ -7,6 +7,7 @@ mod documents;
 mod materials;
 mod pin;
 mod prefetch;
+mod reasoning_resume;
 mod session_state_store;
 pub mod sessions;
 mod turn;
@@ -47,6 +48,9 @@ use uuid::Uuid;
 pub struct TelemetryStats {
     pub turn_count: u32,
     pub step_count: u32,
+    /// Most recent model step with a provider measurement. Absent in older snapshots.
+    #[serde(default)]
+    pub usage_step: Option<u32>,
     pub tokens_per_sec: f64,
     pub total_tokens: u64,
     pub cache_hit_pct: f64,
@@ -349,6 +353,7 @@ impl AcademyRuntime {
             .unwrap_or(TelemetryStats {
                 turn_count: 0,
                 step_count: 0,
+                usage_step: None,
                 tokens_per_sec: 0.0,
                 total_tokens: 0,
                 cache_hit_pct: 0.0,

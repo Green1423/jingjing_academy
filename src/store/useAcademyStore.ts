@@ -17,6 +17,7 @@ import { createNotebookTransferActions } from './actions/notebookTransferActions
 import { createRetryActions } from './actions/retryActions';
 import { createMathBoardActions } from './actions/mathboardActions';
 import { createBranchActions } from './actions/branchActions';
+import { createLabActions } from './interactiveLab';
 import * as api from '@/api/kernel';
 import { flushTurnProgress } from './turnRecovery';
 import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -47,7 +48,15 @@ export const useAcademyStore = create<AcademyStore>((set, get) => {
     ...createRetryActions(ctx),
     ...createMathBoardActions(ctx),
     ...createBranchActions(ctx),
+    ...createLabActions(ctx),
   };
+});
+
+// Sidebar and keyboard navigation can leave a preview without using its back button.
+useAcademyStore.subscribe((state, previous) => {
+  if (previous.viewMode === 'lab' && state.viewMode !== 'lab' && state.labSelection) {
+    useAcademyStore.setState({ labSelection: null, labReport: null });
+  }
 });
 
 let lastSaveFailureNoticeAt = 0;

@@ -8,7 +8,7 @@ import { InlineMath } from '@/components/MathMarkdown';
 interface SessionsCardProps {
   notebookId: string;
   sessions: StudySession[];
-  runningTurns: Record<string, boolean>;
+  runningKeys: ReadonlySet<string>;
   renamingSessionId: string | null;
   sessionTitleDraft: string;
   onDraftChange: (value: string) => void;
@@ -23,7 +23,7 @@ interface SessionsCardProps {
 export function SessionsCard({
   notebookId,
   sessions,
-  runningTurns,
+  runningKeys,
   renamingSessionId,
   sessionTitleDraft,
   onDraftChange,
@@ -58,7 +58,7 @@ export function SessionsCard({
           {sessions.map((sess) => {
             const badge = stageBadge(sess.activeStage);
             const lastMsg = sessionPreview(sess.messages, badge?.label) || '暂无对话内容';
-            const isBgRunning = Boolean(runningTurns[`session:${notebookId}:${sess.id}`]);
+            const isBgRunning = runningKeys.has(`session:${notebookId}:${sess.id}`);
             return (
               <div
                 key={sess.id}

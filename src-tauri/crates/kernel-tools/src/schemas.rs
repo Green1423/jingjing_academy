@@ -67,11 +67,21 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
         vec![
             ToolSchema {
                 name: "lab_upsert".into(),
-                description: "独立、离线的交互实验，不需要 Step 或舞台。省略 labId 新建，指定则全量覆盖，默认打开。script 写普通 JS 函数 async function mount(root,ctx){...}，可返回清理函数。不可联网、使用外部库、存储或宿主接口。ctx.ui 返回 DOM 节点：col/row/card(...children)、text/readout(text)、button(label,onClick,variant='filled'|'tonal'|'outlined')、slider(label,{min,max,step,value},onNumber)、toggle(label,checked,onBool)、select(label,字符串数组,value,onValue)。后三种返回 label，内部为 input 或 select。例：const {ui}=ctx; const n=ui.readout('2'); root.append(ui.card(n,ui.slider('倍数',{min:1,max:8,value:2},v=>n.textContent=v)))。ctx.canvas((g,w,h,dpr)=>{},height=240) 返回自适应 canvas，canvas.redraw() 重绘。ctx.pointer(el,({type,x,y,event})=>{})；ctx.theme.isDark/vars/onChange(fn)、raf(fn)、setTimeout/setInterval、onCleanup(fn)、storage(Map)。tests 写 async function test(root,ctx,t){...}，t.ok(value,msg), eq(a,b,msg), approx(a,b,eps,msg), exists(selector), textIncludes(selector,text), click(selector), setInput(selector,value), await t.waitFrames(n)/waitMs(ms)。保存后用 lab_run_tests。".into(),
+                description: "交互网页、可点击的分步演示、模拟器或仿真用交互实验室（Lab），例如点击行变换后立即更新增广矩阵。直接制作可操作的页面，不用自由画布、教学文件或 Step。省略 labId 新建，指定则全量覆盖，默认打开。保存后用返回的 labId 调用 lab_run_tests，自检失败用 lab_patch 修正后复测。".into(),
                 parameters: json!({"type":"object","additionalProperties":false,"required":["title","script"],"properties":{
                     "labId":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,64}$"},"title":{"type":"string"},"description":{"type":"string"},
-                    "script":{"type":"string","description":"≤128 KiB"},"style":{"type":"string","description":"CSS ≤64 KiB"},
-                    "tests":{"type":"string","description":"≤64 KiB"},"open":{"type":"boolean"}
+                    "script":{"type":"string","description":concat!(
+                        "≤128 KiB。普通 JS，定义 async function mount(root,ctx){...}，挂载 DOM，可返回清理函数。禁联网、外部库、浏览器存储和宿主接口。例：",
+                        "async function mount(root,ctx){const {ui}=ctx;let i=0;const n=ui.readout('0');root.append(ui.card(n,ui.button('下一步',()=>n.textContent=String(++i))))} ",
+                        "ctx.ui 提供 col/row/card(...children)、text/readout(text)、button(label,onClick,variant='filled'|'tonal'|'outlined')、slider(label,{min,max,step,value},onNumber)、toggle(label,checked,onBool)、select(label,字符串数组,value,onValue)。后三种返回 label，内部为 input 或 select。",
+                        "ctx.canvas((g,w,h,dpr)=>{},height=240) 返回自适应 canvas，canvas.redraw() 重绘。ctx.pointer(el,({type,x,y,event})=>{})。ctx.theme.isDark、ctx.theme.vars、ctx.theme.onChange(fn)、ctx.raf(fn)、ctx.setTimeout、ctx.setInterval、ctx.onCleanup(fn)。ctx.storage 是本次运行的内存 Map。"
+                    )},
+                    "style":{"type":"string","description":"CSS ≤64 KiB"},
+                    "tests":{"type":"string","description":concat!(
+                        "≤64 KiB。在干净页面中操作实际控件并断言变化。对应上例：async function test(root,ctx,t){t.click('button');t.textIncludes('output','1')} ",
+                        "还可用 t.ok(value,msg)、t.eq(a,b,msg)、t.approx(a,b,eps,msg)、t.exists(selector)、t.setInput(selector,value)、await t.waitFrames(n)、await t.waitMs(ms)。"
+                    )},
+                    "open":{"type":"boolean"}
                 }}),
             },
             ToolSchema {
@@ -135,7 +145,7 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "open_teaching_stage".into(),
-                description: "在对话中按需拉起或切换当前会话的活动讲解板块/文件（canvas 自由画布 / mindmap 思维导图 / slide 分镜 / math 数学画板 / flashcard 百词斩风格知识小卡）。同一会话已有多份文件时，用户要求“回到/切换到某个舞台或文件”就调用它切换活动文件；切换不会删除原文件，原文件仍保留在会话文件中。`math` 是同时支持 2D 平面、3D 空间和复平面的数学画板：拉起后默认2D，用 mathboard_read / mathboard_upsert / mathboard_remove；需要空间图时 AI 可自主调用 mathboard_set_dimension(mode=\"3d\") 再 mathboard3d_read / mathboard3d_upsert / mathboard3d_remove，并可随时切回2D，两个维度内容分别保留。注意 math 只指数学画板，和 canvas 自由画布不同；不要在 Canvas 里用本工具切换离开画布来画数学图，后台作图用 mathboard_create_file。互动试题仍用专用出题工具并走 exam_create_paper，不要从本工具拉起。切勿在一次新内容里同时生成多种讲解板块。".into(),
+                description: "交互网页、可操作演示或仿真请直接用 lab_upsert。仅讲解文件需要按需拉起或切换活动板块（canvas 自由画布 / mindmap 思维导图 / slide 分镜 / math 数学画板 / flashcard 百词斩风格知识小卡）。同一会话已有多份文件时，用户要求“回到/切换到某个舞台或文件”就调用它切换活动文件；切换不会删除原文件，原文件仍保留在会话文件中。`math` 是同时支持 2D 平面、3D 空间和复平面的数学画板：拉起后默认2D，用 mathboard_read / mathboard_upsert / mathboard_remove；需要空间图时 AI 可自主调用 mathboard_set_dimension(mode=\"3d\") 再 mathboard3d_read / mathboard3d_upsert / mathboard3d_remove，并可随时切回2D，两个维度内容分别保留。注意 math 只指数学画板，和 canvas 自由画布不同；不要在 Canvas 里用本工具切换离开画布来画数学图，后台作图用 mathboard_create_file。互动试题仍用专用出题工具并走 exam_create_paper，不要从本工具拉起。切勿在一次新内容里同时生成多种讲解板块。".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
@@ -1005,47 +1015,28 @@ pub fn all_tool_schemas() -> Vec<ToolSchema> {
             },
             ToolSchema {
                 name: "delegate_teaching_task".into(),
-                description: "已有支线的主线只协调课程。引导用户进入对应支线，新增教学任务即使只有一项也用本工具委派。无支线的课堂只有一个任务时直接完成，不调用本工具。有多个独立任务时逐项委派，每次把完整课程安排（courseArrangement）和一项具体任务（task）一起发送给新支线。用户点击进入支线后才开始制作。主线简要说明分工，不代做。每回合最多 8 个支线，支线内不能继续分派。".into(),
+                description: "已有支线的主线只协调课程，新增一项也委派。无支线且只有一项时直接完成。多个独立任务逐项委派，每回合最多 8 项。每次只登记一条待制作支线，用户进入后由支线选择工具。交互网页、可点击演示、仿真在 task 写明用交互实验室（Lab）和操作要求，不要改写成自由画布或卡片。".into(),
                 parameters: json!({
                     "type": "object",
+                    "additionalProperties": false,
                     "properties": {
-                        "title": { "type": "string", "description": "这条支线任务的简短标题（也是新支线会话标题）" },
-                        "courseArrangement": { "type": "string", "description": "完整课程安排：目标、对象、课时/环节顺序、各任务之间的关系与共同背景；原样发送给新支线" },
-                        "task": { "type": "string", "description": "仅本次支线负责的一项具体教学任务：明确要制作/讲解的内容、交付成果和范围；不要塞入其它任务" },
-                        "targetStage": {
-                            "type": "string",
-                            "enum": ["none", "canvas", "mindmap", "slide", "math", "flashcard", "note", "exam"],
-                            "description": "指定成果形态，支线自动加载对应技能。思维导图填 mindmap。默认 none（通用学习会话）"
-                        },
-                        "skills": {
-                            "type": "array",
-                            "items": { "type": "string" },
-                            "maxItems": 2,
-                            "description": "通常省略。仅需额外技能时填写技能目录中的确切名称。舞台名只填在 targetStage。"
-                        }
+                        "title": { "type": "string", "description": "这条支线任务的简短标题" },
+                        "courseArrangement": { "type": "string", "description": "完整课程安排，含目标、各任务的关系与共同背景，原样发送给支线" },
+                        "task": { "type": "string", "description": "只写本支线的一项任务、范围、资料和交付要求。用户指定的成果形式写在这里，由接收课堂选择工具。" }
                     },
                     "required": ["title", "courseArrangement", "task"]
                 }),
             },
             ToolSchema {
                 name: "notebook_create_session".into(),
-                description: "由学习管家在当前笔记本内新建一个专题学习会话，并按需精准指定单一目标舞台（targetStage）与需注入的专属技能（skills），严禁一股脑注入无关工具与技能。必须填写由你新写的 initialPrompt：它是交给新会话讲师的首轮任务说明，要基于用户需求重新组织学习目标、范围、要求与资料，不能省略、留空或原样照抄用户发给教务处的整句；工具会拒绝缺失的 initialPrompt。initialPrompt 也不得预写「先讲xx/再讲xx」式授课步骤（会被拒绝）。同一节知识点的补充优先调取已有会话；出卷/命题不要新建学习会话，直接调用 exam_create_paper 收入试题集。".into(),
+                description: "由教务处新建空白学习会话，不创建文件。已有同一节课优先续学，命题直接用 exam_create_paper。交付形式只写入 initialPrompt，由接收课堂选择工具。交互网页、可点击演示、仿真写明用交互实验室（Lab）和操作要求，不要改写成自由画布或卡片。".into(),
                 parameters: json!({
                     "type": "object",
+                    "additionalProperties": false,
                     "properties": {
                         "title": { "type": "string", "description": "新学习会话的简短标题" },
-                        "initialPrompt": { "type": "string", "description": "必填。由学习管家根据用户需求新写的首轮任务说明，进入新会话后自动发给 AI 讲师：需重新组织并交代学习/转化主题、范围、目标、交付要求与资料 sourceId；不要省略、留空或原样照抄用户发给教务处的整句，不要编排讲法、起开场白，严禁「先讲xx」「再讲xx」「最后讲xx」式表述" },
-                        "targetStage": {
-                            "type": "string",
-                            "enum": ["none", "canvas", "mindmap", "slide", "math", "flashcard", "socratic"],
-                            "description": "该会话定向激活的单一讲解形态（仅注入此形态所需的 Skill 和 Tool；默认为 none 通用对话）"
-                        },
-                        "skills": {
-                            "type": "array",
-                            "items": { "type": "string" },
-                            "description": "可选：按需额外注入的精准技能名（kebab-case），最多 2 个，切勿全量注入"
-                        },
-                        "autoOpen": { "type": "boolean", "description": "创建后是否立即跳转打开该会话（默认 true）" }
+                        "initialPrompt": { "type": "string", "description": "必填。根据用户需求新写给讲师的独立任务说明，交代主题、范围、目标、交付要求与资料 sourceId。不得留空或照抄用户整句，不预写开场白和「先讲xx」「再讲xx」「最后讲xx」式授课顺序。" },
+                        "autoOpen": { "type": "boolean", "description": "创建后是否立即进入会话并发送任务说明（默认 true）" }
                     },
                     "required": ["title", "initialPrompt"]
                 }),

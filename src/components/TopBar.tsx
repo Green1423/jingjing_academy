@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import * as Popover from '@radix-ui/react-popover';
 import { useAcademyStore } from '@/store/useAcademyStore';
+import { formatTelemetry } from '@/utils/format';
 import { SafePopoverContent } from '@/components/ui/SafeMenuContent';
 import { InlineMath } from '@/components/DeferredInlineMath';
 import type { ManualStage } from '@/utils/stageManual';
@@ -54,12 +55,13 @@ function stageShortLabel(stage: StageKind): string {
 
 function MenuTelemetry() {
   const telemetry = useAcademyStore(state => state.telemetry);
+  const meter = formatTelemetry(telemetry);
   return (
     <div className="px-3 py-1.5 rounded-xl bg-[var(--md-sys-color-surface-container)] text-xs text-[var(--md-sys-color-on-surface-variant)] flex items-center justify-between">
       <span>
-        {telemetry.turnCount} 轮 {telemetry.stepCount} 步 · {Math.round(telemetry.tokensPerSec)} tok/s
+        {telemetry.turnCount} 轮 {telemetry.stepCount} 步 · {meter.speed}
       </span>
-      <span>缓存 {Math.round(telemetry.cacheHitPct)}%</span>
+      <span title={meter.title}>缓存 {meter.cache}</span>
     </div>
   );
 }
@@ -72,6 +74,8 @@ function MenuTelemetry() {
  */
 export const TopBar: React.FC = () => {
   const { viewMode,
+    labParent,
+    backFromLab,
     activeSessionId,
     mobileSessionPane,
     setMobileSessionPane,
@@ -117,6 +121,8 @@ export const TopBar: React.FC = () => {
         : null;
       return {
         viewMode: s.viewMode, activeSessionId: s.activeSessionId,
+        labParent: s.labSelection?.sourceSessionId ? '课堂' : s.labSelection?.labId ? '实验列表' : null,
+        backFromLab: s.backFromLab,
         mobileSessionPane: s.mobileSessionPane, setMobileSessionPane: s.setMobileSessionPane,
         openNotebookHub: s.openNotebookHub, sidebarOpen: s.sidebarOpen,
         setSidebarOpen: s.setSidebarOpen, setSettingsOpen: s.setSettingsOpen,
@@ -175,6 +181,7 @@ export const TopBar: React.FC = () => {
   );
 
   const hallVisible = hallAvailable && mainlineHallOpen;
+  const backLabel = viewMode === 'lab' && labParent ? '返回' + labParent : '返回笔记本入口';
   const manualStage = viewMode === 'exam-bank' || viewMode === 'wrong-book' ? 'exam'
     : !hallVisible && activeStage !== 'none' ? activeStage : null;
   const [manual, setManual] = useState<ManualStage | null>(null);
@@ -318,29 +325,30 @@ export const TopBar: React.FC = () => {
           </>
         ) : (
           <div className="flex items-center gap-2 min-w-0">
-            {!sidebarOpen && (
+            {!sidebarOpen && (viewMode === 'hub' || viewMode === 'new-notebook') && (
               <img
                 src="/sprites/idle.webp"
                 alt="鲸鲸大学堂"
                 className="w-6 h-6 rounded-full object-contain bg-[var(--md-sys-color-primary-container)] p-0.5 shrink-0 md:hidden"
               />
             )}
-            {viewMode === 'exam-bank' || viewMode === 'wrong-book' ? (
+            {viewMode === 'exam-bank' || viewMode === 'wrong-book' || viewMode === 'lab' ? (
               <>
                 <button
                   type="button"
-                  onClick={openNotebookHub}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] shrink-0"
-                  title="返回笔记本入口"
+                  onClick={viewMode === 'lab' ? backFromLab : openNotebookHub}
+                  className="inline-flex min-h-10 min-w-10 items-center justify-center gap-1.5 px-2.5 rounded-full text-xs text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] shrink-0"
+                  title={backLabel}
+                  aria-label={backLabel}
                 >
-                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <ArrowLeft className="size-4" />
                   <span className="hidden sm:inline-flex items-center max-w-[160px] lg:max-w-[200px] overflow-hidden">
-                    <InlineMath text={docTitle} />
+                    {viewMode === 'lab' && labParent ? labParent : <InlineMath text={docTitle} />}
                   </span>
                 </button>
-                <span className="text-[var(--md-sys-color-outline-variant)]">/</span>
+                <span aria-hidden className="hidden sm:inline text-[var(--md-sys-color-outline-variant)]">/</span>
                 <span className="text-jj-14 font-semibold truncate">
-                  {viewMode === 'exam-bank' ? '试题集' : '错题本'}
+                  {viewMode === 'lab' ? '交互实验室' : viewMode === 'exam-bank' ? '试题集' : '错题本'}
                 </span>
               </>
             ) : (

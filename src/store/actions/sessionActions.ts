@@ -1,4 +1,5 @@
 import { flushNoteDraft } from '@/utils/noteDraft';
+import { sessionTelemetry } from '../sessionTelemetry';
 import { offerTurnRetry, reopenTurn } from '../turnRecovery';
 /** 会话与舞台动作：打开/新建/删除会话、空白画布与拍照转笔记。（自 useAcademyStore.ts 原样拆分，动作体保持原逻辑） */
 import type {
@@ -228,6 +229,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       doc: finalDoc,
       viewMode: 'session',
       activeSessionId: sess.id,
+      telemetry: sessionTelemetry(get(), finalDoc.id, sess.id),
       activeTab: stageTab,
       chatItems: visibleBranchMessages.length > 0 ? [...visibleBranchMessages] : [],
       mobileSessionPane: options?.preserveChrome
@@ -1021,6 +1023,11 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       revision: flushed.revision + 1,
       activeSessionId: id,
       ...freshStage,
+      // Rust may omit these fields. Don't inherit them from the previous classroom.
+      mathBoard: freshStage.mathBoard ?? createEmptyMathBoard(title),
+      stageFiles: freshStage.stageFiles ?? [],
+      stageFileActiveIds: freshStage.stageFileActiveIds ?? {},
+      stageFileActiveNames: freshStage.stageFileActiveNames ?? {},
       inkStrokes: [],
       sessions: [newSession, ...(flushed.sessions ?? []).filter((session) => session.id !== id)],
     };
@@ -1029,6 +1036,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       doc: nextDoc,
       viewMode: 'session',
       activeSessionId: id,
+      telemetry: sessionTelemetry(get(), nextDoc.id, id),
       prefetchHold: false,
       stepCandidate: null,
       pendingStepPrefetch: null,
@@ -1341,6 +1349,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       doc: nextDoc,
       viewMode: 'session',
       activeSessionId: id,
+      telemetry: sessionTelemetry(get(), nextDoc.id, id),
       activeTab: targetStage,
       mobileSessionPane: 'stage',
       stepMode: false,
@@ -1506,6 +1515,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       config: nextCfg,
       viewMode: 'session',
       activeSessionId: id,
+      telemetry: sessionTelemetry(get(), nextDoc.id, id),
       activeTab: targetStage,
       mobileSessionPane: 'stage',
       stepMode: false,

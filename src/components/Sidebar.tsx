@@ -16,13 +16,13 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { openLab } from '@/store/interactiveLab';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { countWrongQuestions } from '@/utils/examCollection';
 import { createSidebarLibrarySelector } from '@/utils/sidebarLibrary';
 import { InlineMath } from '@/components/DeferredInlineMath';
 import { usePanelPresence } from '@/utils/motion';
 import { onStageMenuAction } from '@/components/contextmenu/stageMenuBus';
+import { useRunningIndicatorKeys } from '@/hooks/useRunningIndicatorKeys';
 import { getViewportProfile } from '@/hooks/useViewportProfile';
 import { canPreviewNotebookZip, isNotebookZip } from '@/utils/notebookDrop';
 import { useFileDropTarget } from './useFileDropTarget';
@@ -36,7 +36,9 @@ import { FileDropOverlay } from './FileDropOverlay';
  */
 export const Sidebar: React.FC = () => {
   const transfer = useAcademyStore(s => s.notebookTransfer);
+  const openLab = useAcademyStore(s => s.openLab);
   const library = React.useMemo(createSidebarLibrarySelector, []);
+  const runningKeys = useRunningIndicatorKeys();
   const { sidebarOpen,
     setSidebarOpen,
     viewMode,
@@ -51,14 +53,13 @@ export const Sidebar: React.FC = () => {
     docId,
     sessions,
     examPapers,
-    runningTurns,
     selectNotebook,
     deleteNotebook,
     importNotebookFromFile,
     setSettingsOpen,
     auth,
     customProviders, } = useAcademyStore(
-    useShallow((s) => ({ sidebarOpen: s.sidebarOpen, setSidebarOpen: s.setSidebarOpen, viewMode: s.viewMode, activeSessionId: s.activeSessionId, openNewNotebookWizard: s.openNewNotebookWizard, openSession: s.openSession, openExamBank: s.openExamBank, openWrongBook: s.openWrongBook, renameSession: s.renameSession, openCreateModal: s.openCreateModal, notebooks: s.notebooks, ...library({ docId: s.doc.id, allSessions: s.doc.sessions, examPapers: s.doc.examPapers }), runningTurns: s.runningTurns, selectNotebook: s.selectNotebook, deleteNotebook: s.deleteNotebook, importNotebookFromFile: s.importNotebookFromFile, setSettingsOpen: s.setSettingsOpen, auth: s.auth, customProviders: s.customProviders })),
+    useShallow((s) => ({ sidebarOpen: s.sidebarOpen, setSidebarOpen: s.setSidebarOpen, viewMode: s.viewMode, activeSessionId: s.activeSessionId, openNewNotebookWizard: s.openNewNotebookWizard, openSession: s.openSession, openExamBank: s.openExamBank, openWrongBook: s.openWrongBook, renameSession: s.renameSession, openCreateModal: s.openCreateModal, notebooks: s.notebooks, ...library({ docId: s.doc.id, allSessions: s.doc.sessions, examPapers: s.doc.examPapers }), selectNotebook: s.selectNotebook, deleteNotebook: s.deleteNotebook, importNotebookFromFile: s.importNotebookFromFile, setSettingsOpen: s.setSettingsOpen, auth: s.auth, customProviders: s.customProviders })),
   );
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -113,6 +114,7 @@ export const Sidebar: React.FC = () => {
 
   if (!sidebarPresence.mounted) return null;
 
+  const activity = Array.from(runningKeys);
   const filteredNotebooks = notebooks.filter((n) =>
     n.title.toLowerCase().includes(searchQuery.trim().toLowerCase()),
   );
@@ -233,8 +235,8 @@ export const Sidebar: React.FC = () => {
           {filteredNotebooks.map((nb) => {
             const active = nb.id === docId && viewMode !== 'new-notebook';
             const confirmingDel = confirmDeleteNbId === nb.id;
-            const nbHasBgRunning = Object.keys(runningTurns).some(
-              (k) => runningTurns[k] && (k.startsWith(`session:${nb.id}:`) || k.startsWith(`concierge:${nb.id}:`)),
+            const nbHasBgRunning = activity.some(
+              key => key.startsWith(`session:${nb.id}:`) || key.startsWith(`concierge:${nb.id}:`),
             );
             return (
               <div key={nb.id} className="space-y-0.5">
@@ -331,11 +333,16 @@ export const Sidebar: React.FC = () => {
                     </button>
                     <button
                       type="button" data-testid="open-lab-library"
-                      onClick={() => { closeIfMobile(); openLab(docId); }}
-                      className="flex w-full min-h-10 items-center gap-2 rounded-full px-3 text-jj-11-5 text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]"
+                      onClick={() => { openLab(); closeIfMobile(); }}
+                      aria-current={viewMode === 'lab' ? 'page' : undefined}
+                      className={`w-full flex items-center gap-2 px-3 py-1.5 rounded-full text-jj-11-5 transition-colors ${
+                        viewMode === 'lab'
+                          ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] font-medium'
+                          : 'text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)] hover:text-[var(--md-sys-color-on-surface)]'
+                      }`}
                     >
-                      <FlaskConical aria-hidden className="size-4 shrink-0" />
-                      <span className="truncate">交互实验室</span>
+                      <FlaskConical aria-hidden className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate flex-1 text-left">交互实验室</span>
                     </button>
                     {examCount > 0 && (
                       <button
@@ -381,7 +388,7 @@ export const Sidebar: React.FC = () => {
                     )}
                     {sessions.map((sess) => {
                       const sessActive = viewMode === 'session' && activeSessionId === sess.id;
-                      const sessBgRunning = Boolean(runningTurns[`session:${docId}:${sess.id}`]);
+                      const sessBgRunning = runningKeys.has(`session:${docId}:${sess.id}`);
                       const isRenaming = renamingSessId === sess.id;
                       if (isRenaming) {
                         return (
@@ -448,6 +455,7 @@ export const Sidebar: React.FC = () => {
                               <span
                                 className="w-1.5 h-1.5 rounded-full bg-[var(--md-sys-color-mastery)] jj-live-pulse shrink-0"
                                 title="正在后台运行中"
+                                aria-label="会话或支线正在后台运行"
                               />
                             )}
                           </button>

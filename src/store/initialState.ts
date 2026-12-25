@@ -10,6 +10,8 @@ export const createInitialState = (): AcademyStoreState => ({
   viewMode: 'new-notebook',
   activeSessionId: null,
   selectedExamPaperId: null,
+  labSelection: null,
+  labReport: null,
   composerDraft: '',
   mobileSessionPane: 'chat',
   sidebarOpen: !getViewportProfile().isCompact,
