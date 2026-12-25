@@ -2,7 +2,7 @@ import React from 'react';
 import { ArrowRight, Check, CircleAlert, GitBranch, Loader2 } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { sessionTurnKey } from '@/store/documentHelpers';
-import { effectiveTeachingBranchProduction } from '@/utils/sessionBranches';
+import { effectiveTeachingBranchProduction, isBranchProducing } from '@/utils/sessionBranches';
 import type { TeachingBranchLink } from '@/types/models';
 import { InlineMath } from '@/components/MathMarkdown';
 
@@ -14,6 +14,7 @@ export const TeachingBranchLinks: React.FC<{ links?: TeachingBranchLink[] }> = (
   const sessions = useAcademyStore((state) => state.doc.sessions);
   const docId = useAcademyStore((state) => state.doc.id);
   const runningTurns = useAcademyStore((state) => state.runningTurns);
+  const prefillTurnKey = useAcademyStore((state) => state.prefillChat?.job.turnKey);
   const enterTeachingBranch = useAcademyStore((state) => state.enterTeachingBranch);
   if (!links || links.length === 0) return null;
 
@@ -26,7 +27,7 @@ export const TeachingBranchLinks: React.FC<{ links?: TeachingBranchLink[] }> = (
     >
       {links.map((link) => {
         const branch = (sessions ?? []).find((session) => session.id === link.sessionId);
-        const running = Boolean(runningTurns[sessionTurnKey(docId, link.sessionId)]);
+        const running = isBranchProducing(branch, sessionTurnKey(docId, link.sessionId), runningTurns, prefillTurnKey);
         const production = running
           ? 'running'
           : branch?.viewState?.branchKind === 'teaching-task'

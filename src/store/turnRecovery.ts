@@ -173,5 +173,6 @@ export function stopTrackedTurns(key: string | null) {
 
 export function flushTurnProgress() {
   for (const tracker of active.values()) tracker.flush();
-  return Promise.all([api.flushDocumentSaves(), ...writes]);
+  const prefill = api.flushPrefetchChat().catch(error => console.error('保存预填进度失败', error));
+  return Promise.all([api.flushDocumentSaves(), prefill, ...writes]);
 }

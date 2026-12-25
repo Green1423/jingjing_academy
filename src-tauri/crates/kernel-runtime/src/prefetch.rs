@@ -1,3 +1,6 @@
+pub(crate) mod chat;
+mod resume;
+use resume::PrefetchSource;
 use crate::{max_tokens_for_effort, AcademyRuntime, RuntimeEvent, TelemetryStats};
 use chrono::Utc;
 use futures_util::{FutureExt, StreamExt};
@@ -122,6 +125,7 @@ impl PrefetchLiveState {
 /// and canvas revision still match.
 #[derive(Debug, Clone)]
 pub(crate) struct PrefetchBuffer {
+    chat_save_failed: bool,
     pub(crate) job_id: u64,
     pub(crate) turn_key: String,
     /// Exact next-step prompt this buffer was generated for. It is only consumed
@@ -130,7 +134,7 @@ pub(crate) struct PrefetchBuffer {
     pub(crate) base_canvas_rev: u64,
     pub(crate) base_epoch: u64,
     pub(crate) next_step_number: u32,
-    pub(crate) base_document: CanvasDocument,
+    pub(crate) source: Arc<PrefetchSource>,
     pub(crate) resulting_document: CanvasDocument,
     pub(crate) resulting_focus: FocusState,
     /// Complete per-session LLM history after the prefetched step, including the
@@ -152,7 +156,9 @@ pub(crate) struct PrefetchBuffer {
 /// learner's next Step is still being generated joins this job (same turn key,
 /// prompt, view and base revision) instead of cancelling it and starting a
 /// duplicate real turn from scratch.
+#[derive(Clone)]
 pub(crate) struct PrefetchInflight {
+    pub(crate) source: Arc<PrefetchSource>,
     pub(crate) job_id: u64,
     pub(crate) turn_key: String,
     pub(crate) prompt: String,
@@ -293,6 +299,10 @@ pub struct PrefetchRegistration {
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PrefetchChatProjection {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pair_id: Option<String>,
+    pub replace: bool,
+    pub save_failed: bool,
     pub entries: Vec<kernel_vault::MessageTimelineEntry>,
     pub cursor: usize,
     pub ready: bool,
@@ -327,7 +337,20 @@ impl PrefetchChatProjection {
                 _ => {}
             }
         }
-        Self { entries, cursor: events.len(), ready, thinking_duration_sec: None }
+        Self { entries, cursor: events.len(), ready, thinking_duration_sec: None,
+            pair_id: None, replace: false, save_failed: false }
+    }
+
+    fn completed(buf: &PrefetchBuffer, cursor: usize) -> Self {
+        let mut chat = Self::from_events(&buf.recorded_events, cursor, true);
+        chat.thinking_duration_sec = buf.thinking_duration_sec;
+        chat.save_failed = buf.chat_save_failed;
+        if buf.assistant_text.trim().is_empty() && cursor < chat.cursor {
+            if let Some(text) = buf.resulting_document.steps.last().and_then(|s| s.focus.bubble.as_ref()) {
+                chat.entries.push(MessageTimelineEntry::Text { text: text.clone() });
+            }
+        }
+        chat
     }
 }
 
@@ -383,32 +406,29 @@ impl AcademyRuntime {
         loop {
             let active = {
                 let doc = self.document.read().await;
-                if doc.id != notebook_id || doc.active_session_id.as_deref() != Some(session_id)
-                    || doc.revision != revision || doc.steps.len() + 1 != next_step_number as usize
-                {
-                    return None;
-                }
+                if doc.id != notebook_id { return None; }
                 let _owner = self.prefetch_cancel.read().await;
-                let epoch = self.history_epoch.load(Ordering::SeqCst);
                 if let Some(buf) = self.prefetch_slot.read().await.as_ref() {
-                    if buf.job_id != job_id || buf.base_epoch != epoch || buf.base_canvas_rev != revision
-                        || buf.next_step_number != next_step_number || buf.base_document.id != notebook_id
-                        || buf.base_document.active_session_id.as_deref() != Some(session_id)
+                    // A reader opened before navigation still addresses the original
+                    // job. Only the Step picker and consumer require the current epoch.
+                    if buf.job_id != job_id || buf.next_step_number != next_step_number
+                        || (buf.base_canvas_rev != revision && buf.source.doc.revision != revision)
+                        || buf.source.doc.id != notebook_id
+                        || buf.source.doc.active_session_id.as_deref() != Some(session_id)
+                        || buf.source.chat_owner(&doc, &buf.prompt).is_none()
                         || cursor > buf.recorded_events.len()
                     {
                         return None;
                     }
-                    let mut chat = PrefetchChatProjection::from_events(&buf.recorded_events, cursor, true);
-                    chat.thinking_duration_sec = buf.thinking_duration_sec;
-                    if buf.assistant_text.trim().is_empty() && cursor < chat.cursor {
-                        if let Some(text) = buf.resulting_document.steps.last().and_then(|s| s.focus.bubble.as_ref()) {
-                            chat.entries.push(MessageTimelineEntry::Text { text: text.clone() });
-                        }
-                    }
+                    let mut chat = PrefetchChatProjection::completed(buf, cursor);
+                    chat.pair_id = buf.source.chat.as_ref().map(|target| target.id.clone());
                     return Some(chat);
                 }
-                let job = self.prefetch_inflight.read().await.clone()?;
-                if job.job_id != job_id || job.base_epoch != epoch || job.base_canvas_rev != revision
+                let Some(job) = self.prefetch_inflight.read().await.clone() else {
+                    return self.finished_chat(&doc, job_id, session_id, revision, next_step_number);
+                };
+                if job.job_id != job_id || job.chat_owner(&doc).is_none()
+                    || (job.base_canvas_rev != revision && job.source.doc.revision != revision)
                     || job.next_step_number != next_step_number || job.notebook_id != notebook_id
                     || job.session_id.as_deref() != Some(session_id) || job.cancel.is_cancelled()
                 {
@@ -422,7 +442,9 @@ impl AcademyRuntime {
                 let live = active.live.lock().await;
                 if active.cancel.is_cancelled() || live.attached_run_id.is_some() { return None; }
                 if cursor < live.events.len() {
-                    return Some(PrefetchChatProjection::from_events(&live.events, cursor, false));
+                    let mut chat = PrefetchChatProjection::from_events(&live.events, cursor, false);
+                    chat.pair_id = active.source.chat.as_ref().map(|target| target.id.clone());
+                    return Some(chat);
                 }
                 Arc::clone(&live.changed).notified_owned()
             };
@@ -439,7 +461,7 @@ impl AcademyRuntime {
     pub(crate) async fn emit_prefetch_update(&self, update: PrefetchUpdate) {
         let advanced = self.prefetch_latest.send_if_modified(|last| {
             if last.as_ref().is_some_and(|prev| prev.job_id > update.job_id ||
-                (prev.job_id == update.job_id && prev.state == update.state)) {
+                (prev.job_id == update.job_id && prev.state == update.state && prev.base_canvas_rev == update.base_canvas_rev)) {
                 return false;
             }
             *last = Some(update.clone());
@@ -640,7 +662,14 @@ impl AcademyRuntime {
         let (done_tx, done_rx) = tokio::sync::watch::channel(None);
         let terminal_emitted = Arc::new(AtomicBool::new(false));
         let live = Arc::new(Mutex::new(PrefetchLiveState::new()));
+        let source = Arc::new(PrefetchSource {
+            chat: chat::ChatTarget::new(&base_doc, &next_prompt, &self.session_id, job_id),
+            doc: base_doc,
+            config: cfg,
+        });
+        let base_doc = &source.doc;
         let inflight = Arc::new(PrefetchInflight {
+            source: source.clone(),
             job_id,
             turn_key: turn_key.clone(),
             prompt: next_prompt.clone(),
@@ -679,13 +708,14 @@ impl AcademyRuntime {
 
         let runtime = Arc::clone(self);
         tokio::spawn(async move {
-            let task_meta = meta.clone();
+            let base_doc = &source.doc;
+            let cfg = &source.config;
             let generate = async {
                 conversation.teaching_mode = mode;
                 conversation.pending_retry = None;
                 strip_retry_continuation_reminders(&mut conversation.history);
                 let (_, shadow_ws, reminders) = runtime.prepare_teaching_context(
-                    &cfg, &base_doc, &mut conversation, &next_prompt,
+                    cfg, base_doc, &mut conversation, &next_prompt,
                     None, shadow_is_teaching_branch, false,
                 ).await;
                 let shadow_doc = Arc::new(RwLock::new(base_doc.clone()));
@@ -815,7 +845,7 @@ impl AcademyRuntime {
                                             .await;
                                     }
                                     StreamChunk::Usage { usage } => {
-                                        tel.apply_usage(usage, started.elapsed().as_secs_f64(), &cfg);
+                                        tel.apply_usage(usage, started.elapsed().as_secs_f64(), cfg);
                                         last_usage = Some(usage.clone());
                                     }
                                     _ => {}
@@ -999,34 +1029,8 @@ impl AcademyRuntime {
                     return Err(PrefetchTerminal::Failed { reason: "unexpected-step-count".into() });
                 }
 
-                // Discard the speculative buffer if the user changed view/session or edited
-                // the canvas while we were thinking. `set_document` bumps the epoch on view
-                // changes, so this is the central guard against polluting another session.
-                if cancel.is_cancelled() {
-                    return Err(PrefetchTerminal::Discarded {
-                        reason: "cancelled".into(),
-                    });
-                }
-                if runtime.history_epoch.load(Ordering::SeqCst) != base_epoch {
-                    return Err(PrefetchTerminal::Discarded {
-                        reason: "epoch-changed".into(),
-                    });
-                }
-                {
-                    let live_doc = runtime.document.read().await;
-                    if live_doc.id != base_doc.id
-                        || live_doc.active_session_id != base_doc.active_session_id
-                    {
-                        return Err(PrefetchTerminal::Discarded {
-                            reason: "view-changed".into(),
-                        });
-                    }
-                    if live_doc.revision != base_rev {
-                        return Err(PrefetchTerminal::Discarded {
-                            reason: "revision-changed".into(),
-                        });
-                    }
-                }
+                // Validate the candidate after saving the classroom transcript. A
+                // navigation can discard the former without losing the latter.
                 let (mut recorded_events, attached_run_id) = {
                     let mut live_state = live.lock().await;
                     live_state.detach();
@@ -1048,13 +1052,14 @@ impl AcademyRuntime {
                     sent_live: false,
                 });
                 Ok(PrefetchBuffer {
+                    chat_save_failed: false,
                     job_id,
                     turn_key,
                     prompt: next_prompt,
                     base_canvas_rev: base_rev,
                     base_epoch,
                     next_step_number,
-                    base_document: base_doc,
+                    source: source.clone(),
                     resulting_document: final_doc,
                     resulting_focus: final_focus,
                     conversation,
@@ -1072,23 +1077,61 @@ impl AcademyRuntime {
             };
             // Cancellation must also interrupt a pending stream read or a
             // backpressured live sender. Successful jobs have no time limit.
-            let outcome: Result<PrefetchBuffer, PrefetchTerminal> = tokio::select! {
-                biased;
-                _ = cancel.cancelled() => Err(PrefetchTerminal::Discarded { reason: "cancelled".into() }),
-                result = std::panic::AssertUnwindSafe(generate).catch_unwind() =>
-                    result.unwrap_or_else(|_| Err(PrefetchTerminal::Failed { reason: "worker-panicked".into() })),
+            let mut cursor = 0;
+            let mut outcome: Result<PrefetchBuffer, PrefetchTerminal> = {
+                let generate = std::panic::AssertUnwindSafe(generate).catch_unwind();
+                tokio::pin!(generate);
+                loop {
+                    let delay = if cursor == 0 { 150 } else { 1000 };
+                    tokio::select! {
+                        biased;
+                        _ = cancel.cancelled() => break Err(PrefetchTerminal::Discarded { reason: "cancelled".into() }),
+                        result = &mut generate => break result.unwrap_or_else(|_|
+                            Err(PrefetchTerminal::Failed { reason: "worker-panicked".into() })),
+                        _ = tokio::time::sleep(std::time::Duration::from_millis(delay)) => {
+                            if let Some(chat) = inflight.progress(cursor) {
+                                let next = chat.cursor;
+                                if inflight.save_chat(&runtime, chat).await { cursor = next; }
+                            }
+                        }
+                    }
+                }
             };
-
-            // Never hold the ownership lock while awaiting the live channel.
-            if outcome.is_err() {
+            // No document/owner locks across a vault write. Foreground Next
+            // owns its own row and must not save a second speculative pair.
+            if let Ok(buf) = &mut outcome {
+                if buf.attached_run_id.is_none() {
+                    let chat = PrefetchChatProjection::completed(buf, 0);
+                    buf.chat_save_failed = !inflight.save_chat(&runtime, chat).await;
+                }
+            } else {
                 live.lock().await.detach();
+                if let Some(chat) = inflight.progress(cursor) {
+                    inflight.save_chat(&runtime, chat).await;
+                }
             }
+            let view = runtime.document.read().await;
             let mut owner = runtime.prefetch_cancel.write().await;
             let mut current = runtime.prefetch_inflight.write().await;
-            if !current.as_ref().is_some_and(|job| Arc::ptr_eq(job, &inflight)) {
-                // Already retired. Its owner sent the one terminal notification.
-                return;
+            // The binding can be refreshed on a verified return to this exact
+            // classroom. The worker and its cancellation token never change.
+            let Some(binding) = current.as_ref().filter(|job| job.job_id == job_id) else { return };
+            if let Ok(buffer) = &mut outcome {
+                let detached = binding.base_epoch != runtime.history_epoch.load(Ordering::SeqCst);
+                if detached && (buffer.attached_run_id.is_some() || binding.chat_owner(&view).is_none()
+                    || view.active_session_id == binding.session_id)
+                {
+                    outcome = Err(PrefetchTerminal::Discarded { reason: "view-changed".into() });
+                } else if !detached && (view.id != binding.notebook_id ||
+                    view.active_session_id != binding.session_id || view.revision != binding.base_canvas_rev)
+                {
+                    outcome = Err(PrefetchTerminal::Discarded { reason: "revision-changed".into() });
+                } else {
+                    buffer.base_epoch = binding.base_epoch;
+                    buffer.base_canvas_rev = binding.base_canvas_rev;
+                }
             }
+            let revision = binding.base_canvas_rev;
             terminal_emitted.store(true, Ordering::SeqCst);
             let terminal = match outcome {
                 Ok(buffer) if !cancel.is_cancelled() => {
@@ -1108,7 +1151,9 @@ impl AcademyRuntime {
             if !matches!(terminal, PrefetchTerminal::Ready) {
                 *owner = None;
             }
-            runtime.emit_prefetch_update(task_meta.update_with_reason(state, reason)).await;
+            let mut update = meta.update_with_reason(state, reason);
+            update.base_canvas_rev = revision;
+            runtime.emit_prefetch_update(update).await;
             let _ = done_tx.send(Some(terminal));
         });
         PrefetchRegistration { status: "started", record: Some(queued) }
@@ -1223,7 +1268,32 @@ mod tests {
     }
 
     #[derive(Clone, Copy, PartialEq, Eq)]
-    enum MockCase { NoCommit, Join, Stop, Config, Clear, Upload, Replay, SaveFailure }
+    enum MockCase { NoCommit, Join, Stop, Config, Clear, Upload, Replay, SaveFailure, Leave, ReturnReady, ReturnChanged, ReturnEarly, SwitchBook }
+
+    #[tokio::test]
+    async fn prefill_saves_without_a_webview_and_survives_navigation() {
+        exercise_stage_prefetch(MockCase::Leave, "mindmap").await;
+    }
+
+    #[tokio::test]
+    async fn prefill_ready_before_departure_can_be_consumed_after_return() {
+        exercise_mock_prefetch(MockCase::ReturnReady).await;
+    }
+
+    #[tokio::test]
+    async fn prefill_return_does_not_reuse_an_edited_graph() {
+        exercise_stage_prefetch(MockCase::ReturnChanged, "mindmap").await;
+    }
+
+    #[tokio::test]
+    async fn prefill_rejoins_running_step_after_a_round_trip() {
+        exercise_stage_prefetch(MockCase::ReturnEarly, "math").await;
+    }
+
+    #[tokio::test]
+    async fn prefill_preserves_partial_chat_across_notebooks() {
+        exercise_mock_prefetch(MockCase::SwitchBook).await;
+    }
 
     async fn exercise_mock_prefetch(case: MockCase) {
         exercise_stage_prefetch(case, "canvas").await;
@@ -1327,6 +1397,7 @@ mod tests {
         let mut doc = vault.create_notebook("测试笔记本").unwrap();
         if success {
             doc.active_session_id = Some("lesson".into());
+            doc.step_histories = Some(Default::default());
             doc.sessions.push(serde_json::from_value(serde_json::json!({
                 "id":"lesson", "title":"代入", "teachingMode":format!("{stage}-step"), "activeStage":stage,
                 "messages":[{"id":"user","role":"user","text":"学习代入","createdAt":Utc::now()}],
@@ -1385,6 +1456,136 @@ mod tests {
             let wait = tokio::spawn(async move { watched.wait_prefetch_change(job, "queued").await });
             tokio::task::yield_now().await;
             assert!(!wait.is_finished());
+            if matches!(case, MockCase::Leave | MockCase::SwitchBook | MockCase::ReturnEarly
+                | MockCase::ReturnReady | MockCase::ReturnChanged) {
+                // No UI reader. The provider pauses after its first delta.
+                let checkpoint = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+                    loop {
+                        let saved = runtime.vault.load_notebook(&doc.id).unwrap();
+                        if saved.sessions.first().is_some_and(|s| s.messages.len() == 3) {
+                            break saved;
+                        }
+                        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+                    }
+                }).await.expect("the first delta should be durable before the provider finishes");
+                let row = &checkpoint.sessions[0].messages[2];
+                assert_eq!(row.text, "先看定义。");
+                assert_eq!(row.is_error, Some(true));
+                assert!(row.turn_recovery.is_none());
+                if case == MockCase::SwitchBook {
+                    let other = runtime.vault.create_notebook("另一本").unwrap();
+                    runtime.switch_notebook(&other.id).await.unwrap();
+                    release.notify_one();
+                    assert_eq!(wait.await.unwrap().unwrap().state, "discarded");
+                    assert!(runtime.get_document().await.sessions.is_empty());
+                    let reopened = runtime.switch_notebook(&doc.id).await.unwrap();
+                    assert_eq!(reopened.sessions[0].messages[2].text, row.text);
+                    assert_eq!(reopened.steps.len(), 1);
+                } else {
+                    if case == MockCase::ReturnReady {
+                        release.notify_one();
+                        assert_eq!(rx.recv().await.unwrap().state, "ready");
+                    }
+                    // The navigation save was captured before the first token.
+                    let mut hub = doc.clone();
+                    hub.sync_active_session_stage();
+                    hub.active_session_id = None;
+                    runtime.set_document(hub).await.unwrap();
+                    assert_eq!(runtime.get_document().await.sessions[0].messages.len(), 3);
+                    if matches!(case, MockCase::Leave | MockCase::ReturnChanged) {
+                        release.notify_one();
+                        assert_eq!(rx.recv().await.unwrap().state, "ready");
+                        assert!(runtime.get_document().await.active_session_id.is_none());
+                        assert_eq!(runtime.get_document().await.steps.len(), 1);
+                    }
+                    let mut back = doc.clone();
+                    if case == MockCase::ReturnReady {
+                        back.steps[0].focus.tts_bubble = Some("返回时读稿已缓存".into());
+                    }
+                    if case == MockCase::ReturnChanged {
+                        back.mindmap.title = "新的教学内容".into();
+                    }
+                    back.revision += 1;
+                    runtime.set_document(back.clone()).await.unwrap();
+                    if case == MockCase::ReturnChanged {
+                        assert!(runtime.prefetch_slot.read().await.is_none());
+                        assert_eq!(runtime.get_document().await.mindmap.title, "新的教学内容");
+                        assert_eq!(runtime.get_document().await.steps.len(), 1);
+                        server.abort();
+                        let _ = std::fs::remove_dir_all(&dir);
+                        return;
+                    }
+                    if case == MockCase::ReturnEarly {
+                        let again = start(back.revision).await.unwrap();
+                        assert_eq!(again.status, "reused");
+                        let queued = again.record.unwrap();
+                        assert_eq!((queued.job_id, queued.base_canvas_rev), (job, back.revision));
+                        release.notify_one();
+                    }
+                    let terminal = tokio::time::timeout(std::time::Duration::from_secs(5), wait)
+                        .await.unwrap().unwrap().unwrap();
+                    assert_eq!(terminal.state, "ready");
+                    let again = start(back.revision).await.unwrap();
+                    assert_eq!(again.status, "reused");
+                    let current = again.record.unwrap();
+                    assert_eq!((current.job_id, current.base_canvas_rev, current.state.as_str()),
+                        (job, back.revision, "ready"));
+                    let mut late = checkpoint;
+                    late.revision = back.revision;
+                    late.steps.clone_from(&back.steps);
+                    runtime.set_document(late).await.unwrap();
+                    let saved = runtime.vault.load_notebook(&doc.id).unwrap();
+                    assert_eq!(saved.revision, back.revision);
+                    assert_eq!(saved.steps.len(), 1);
+                    let rows = &saved.sessions[0].messages;
+                    assert_eq!(rows.len(), 3);
+                    assert_eq!(rows[2].text, "先看定义。先看定义。");
+                    assert_ne!(rows[2].is_error, Some(true));
+                    assert!(rows[2].timeline.iter().any(|t| matches!(t, MessageTimelineEntry::Tool {
+                        tool_name, pending: Some(false), .. } if tool_name == "commit_step")));
+                    assert_eq!(calls.load(Ordering::SeqCst), 2);
+                    let chat = runtime.read_prefetch_chat(job, &doc.id, "lesson", doc.revision, 2, 0).await.unwrap();
+                    assert!(chat.ready);
+                    assert!(runtime.read_prefetch_chat(job, &doc.id, "other", doc.revision, 2, 0).await.is_none());
+                    if case == MockCase::ReturnReady {
+                        // The WebView persists Next before requesting consumption.
+                        let mut pending = saved;
+                        let rows = &mut pending.sessions[0].messages;
+                        rows.push(serde_json::from_value(serde_json::json!({
+                            "id":"u-next","role":"user","text":"下一步","createdAt":Utc::now()
+                        })).unwrap());
+                        rows.push(serde_json::from_value(serde_json::json!({
+                            "id":"a-return","role":"assistant","text":"","createdAt":Utc::now(),
+                            "turnRecovery":{"assistantId":"a-return","userMessageId":"u-next","isNextStep":true}
+                        })).unwrap());
+                        runtime.set_document(pending).await.unwrap();
+                        assert_eq!(runtime.get_document().await.sessions[0].messages.len(), 5);
+                    }
+                    let (events, mut stream) = mpsc::channel(32);
+                    runtime.run_turn("下一步".into(), true, true, None, Some(doc.id.clone()),
+                        doc.active_session_id.clone(), Some("a-return".into()), None, None, events).await;
+                    let committed = runtime.get_document().await;
+                    assert_eq!(committed.steps.len(), 2);
+                    assert!(committed.revision > back.revision);
+                    assert_eq!(committed.steps[1].canvas_rev, committed.revision);
+                    assert_eq!(committed.steps[0].focus.tts_bubble, back.steps[0].focus.tts_bubble);
+                    let mut commits = 0;
+                    while let Ok(ev) = stream.try_recv() {
+                        if let RuntimeEvent::UiEffect { effect: crate::StudyUiEffect::StepCommitted {snapshot} } = ev {
+                            commits += 1;
+                            assert_eq!(snapshot.canvas_rev, committed.revision);
+                        }
+                    }
+                    assert_eq!(commits, 1);
+                    assert_eq!(calls.load(Ordering::SeqCst), 2);
+                    assert!(!committed.sessions[0].messages.iter().any(|m| m.id.starts_with("prefill-")));
+                    runtime.set_document(back).await.unwrap();
+                    assert_eq!(runtime.get_document().await.steps.len(), 2);
+                }
+                server.abort();
+                let _ = std::fs::remove_dir_all(&dir);
+                return;
+            }
             if case == MockCase::Config {
                 release.notify_one();
                 let ready = rx.recv().await.unwrap();
@@ -1643,13 +1844,14 @@ mod tests {
 
         // 1) Ready buffer emits TurnStarted before replaying buffered deltas & TurnFinished.
         let ready_buf = PrefetchBuffer {
+            chat_save_failed: false,
             job_id: 1,
             turn_key: turn_key.clone(),
             prompt: "下一步".into(),
             base_canvas_rev: doc.revision,
             base_epoch,
             next_step_number: 1,
-            base_document: doc.clone(),
+            source: Arc::new(PrefetchSource { doc: doc.clone(), config: runtime.get_config().await, chat: None }),
             resulting_document: doc.clone(),
             resulting_focus: focus.clone(),
             conversation: SessionConversationState {
@@ -1775,6 +1977,7 @@ mod tests {
         let (done_tx, done_rx) = tokio::sync::watch::channel(None);
         let live = Arc::new(Mutex::new(PrefetchLiveState::new()));
         let inflight = Arc::new(PrefetchInflight {
+            source: Arc::new(PrefetchSource { doc: doc.clone(), config: runtime.get_config().await, chat: None }),
             job_id: 4,
             turn_key: turn_key.clone(),
             prompt: "再下一步".into(),

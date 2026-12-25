@@ -14,14 +14,16 @@ const hooks = registerHooks({
   },
 });
 const { createSessionActions } = await import('../src/store/actions/sessionActions.ts');
+const { createNotebookActions } = await import('../src/store/actions/notebookActions.ts');
+const { flushTurnProgress } = await import('../src/store/turnRecovery.ts');
 const { createSendPromptAction } = await import('../src/store/actions/sendPromptAction.ts');
 const { createConciergeActions } = await import('../src/store/actions/conciergeActions.ts');
 const { createStepActions } = await import('../src/store/actions/stepActions.ts');
 const { createBranchActions } = await import('../src/store/actions/branchActions.ts');
 const { createRetryActions } = await import('../src/store/actions/retryActions.ts');
 const { emptyNotebookDocument, createEmptySessionStageData } = await import('../src/store/documentHelpers.ts');
-const { flushDocumentSaves } = await import('../src/api/kernel.ts');
-const { watchPrefillChat } = await import('../src/store/prefillChat.ts');
+const { flushDocumentSaves, isPrefetchRegistering, prefetchNextStep } = await import('../src/api/kernel.ts');
+const { watchPrefillChat, mergeNextPrefill, prefillPairPrefix } = await import('../src/store/prefillChat.ts');
 hooks.deregister();
 
 function fixture(doc = {
@@ -33,7 +35,7 @@ function fixture(doc = {
     doc, activeSessionId: 'lesson', viewMode: 'session', chatItems: [],
     runningTurns: {}, streamingMsgByTurn: {}, thinkingTurns: {}, focusBubbleByTurn: {},
     config: {}, lessonNextSuggestions: [], handoverQuestions: [], focusBeats: [],
-    ...createRetryActions({ set, get }), ...createSessionActions({ set, get }),
+    ...createRetryActions({ set, get }), ...createSessionActions({ set, get }), ...createNotebookActions({ set, get }),
     ...createSendPromptAction({ set, get }), ...createConciergeActions({ set, get }),
     ...createStepActions({ set, get }), ...createBranchActions({ set, get }),
     stepExitVersion: 0, stopSpeaking() {}, refreshSessionTelemetry() {},
@@ -99,7 +101,8 @@ test('classroom prefill streams across Step exit, saves in place and Next consum
   await watchPrefillChat(store, { ...prefill });
   assert.equal(store.getState().prefillChat.user.text, prefill.prompt);
   assert.ok(!store.getState().isRunning);
-  assert.equal(store.getState().doc.sessions[0].messages.length, 1);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(store.getState().doc.sessions[0].messages.at(-1).reasoning, '思路');
   release.resolve({ cursor: 5, ready: true, thinkingDurationSec: 2, entries: [
     { ...tool, text: '预取成功', pending: false }, { kind: 'text', text: '第三步讲解' }] });
   await watching;
@@ -130,6 +133,196 @@ test('classroom prefill streams across Step exit, saves in place and Next consum
   assert.equal(store.getState().doc.steps.length, 3);
   assert.deepEqual(store.getState().chatItems.map(m => m.text), ['原课堂记录', prefill.prompt, '第三步讲解']);
   assert.equal(calls.filter(c => c.cmd === 'run_agent_turn').length, 1);
+});
+
+test('Next keeps the prepared answer until the Step really commits, including a failed handoff', async context => {
+  const { handlers, disk } = host(context);
+  const store = stepLesson();
+  handlers.set('read_prefetch_chat', () => ({ ready: true, cursor: 1, entries: [{ kind: 'text', text: '已准备好' }] }));
+  await watchPrefillChat(store, prefill);
+  await flushDocumentSaves();
+  const prepared = store.getState().chatItems;
+  let pending;
+  handlers.set('run_agent_turn', () => {
+    pending = disk().sessions[0].messages;
+    throw Error('交接时中断');
+  });
+  await store.getState().sendPrompt(prefill.prompt, true, null, undefined, undefined, true);
+  await flushDocumentSaves();
+  assert.deepEqual(pending.slice(0, 3), prepared);
+  const view = mergeNextPrefill(pending, pending[4].id, prefillPairPrefix(store.getState()), true);
+  assert.deepEqual(view.map(m => m.text), ['原课堂记录', prefill.prompt, '已准备好']);
+  assert.equal(view.at(-1).id, pending[4].id);
+  assert.equal(mergeNextPrefill(pending, pending[4].id, 'prefill-3-different-', true), pending);
+  assert.deepEqual(disk().sessions[0].messages.slice(0, 3), prepared);
+  assert.deepEqual(store.getState().chatItems.slice(0, 3), prepared);
+  assert.equal(store.getState().doc.steps.length, 2);
+});
+
+test('a stalled chat channel keeps the classroom busy until the native job settles', async context => {
+  const { handlers, calls } = host(context);
+  const store = stepLesson();
+  const terminal = Promise.withResolvers<any>();
+  let attempts = 0;
+  handlers.set('read_prefetch_chat', () => {
+    if (++attempts <= 3) throw Error('IPC disconnected');
+    return { ready: true, cursor: 2, entries: [{ kind: 'text', text: '已找回' }] };
+  });
+  handlers.set('wait_prefetch_change', () => terminal.promise);
+  const reading = watchPrefillChat(store, prefill);
+  await new Promise(resolve => setTimeout(resolve, 600));
+  assert.equal(store.getState().prefillChat?.job, prefill);
+  assert.equal(await store.getState().resetBranch('lesson'), false);
+  terminal.resolve({ ...prefill, state: 'ready' });
+  await reading;
+  assert.equal(store.getState().chatItems.at(-1).text, '已找回');
+  assert.equal(calls.filter(c => c.cmd === 'run_agent_turn').length, 0);
+});
+
+test('prefill keeps its classroom owner when the learner leaves the session mid-stream', async context => {
+  const { handlers, disk } = host(context);
+  const store = stepLesson();
+  const { doc } = store.getState();
+  const owner = doc.sessions[0];
+  const ownerStage = {
+    ...createEmptySessionStageData(owner.id, owner.title),
+    steps: doc.steps,
+    cards: doc.cards,
+  };
+  store.setState({
+    doc: { ...doc, sessions: [{ ...owner, stageData: ownerStage }, ...doc.sessions.slice(1)] },
+  });
+  const release = Promise.withResolvers<any>();
+  handlers.set('read_prefetch_chat', args => args.cursor === 0
+    ? { cursor: 2, entries: [{ kind: 'reasoning', text: '后台思路' }], ready: false }
+    : release.promise);
+  const watching = watchPrefillChat(store, prefill);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  store.setState({ viewMode: 'hub', activeSessionId: null, chatItems: [{ id: 'other', role: 'assistant', text: '其它会话' }] });
+  release.resolve({ cursor: 3, ready: true, entries: [{ kind: 'text', text: '后台回复' }] });
+  await watching;
+  await flushDocumentSaves();
+  const current = store.getState();
+  assert.deepEqual(current.chatItems.map(item => item.text), ['其它会话']);
+  assert.deepEqual(current.doc.sessions[0].messages.map(item => item.text), ['原课堂记录', prefill.prompt, '后台回复']);
+  assert.deepEqual(disk().sessions[0].messages, current.doc.sessions[0].messages);
+});
+
+test('opening a new lesson parks the previous prefill before changing its teaching mode', async context => {
+  const { disk } = host(context);
+  const store = stepLesson();
+  let activeAtModeChange;
+  store.setState({
+    prefillChat: { job: prefill },
+    pendingStepPrefetch: prefill,
+    updateConfigPartial: async () => { activeAtModeChange = disk()?.activeSessionId; },
+  });
+  await store.getState().startNewSession('', '新课堂');
+  assert.notEqual(store.getState().activeSessionId, 'lesson');
+  assert.equal(activeAtModeChange, store.getState().activeSessionId);
+  assert.equal(store.getState().pendingStepPrefetch, null);
+  assert.equal(store.getState().prefillChat.job, prefill);
+  assert.equal(disk().sessions.find(s => s.id === 'lesson').stageData.steps.length, 2);
+});
+
+test('leaving during native prefill registration parks the lesson before the acknowledgement', async context => {
+  const { handlers, disk } = host(context);
+  const store = stepLesson();
+  let activeAtModeChange;
+  store.setState({ updateConfigPartial: async () => { activeAtModeChange = disk()?.activeSessionId; } });
+  const registration = Promise.withResolvers<any>();
+  handlers.set('prefetch_next_step', () => registration.promise);
+  const request = prefetchNextStep(prefill.prompt, 'book', 'lesson', 2, 3);
+  try {
+    assert.equal(isPrefetchRegistering('book', 'lesson'), true);
+    assert.equal(isPrefetchRegistering('book', 'other'), false);
+    await store.getState().exitStepMode();
+    await store.getState().openSession('other');
+    assert.equal(activeAtModeChange, 'other');
+  } finally {
+    registration.resolve({ status: 'started', record: prefill });
+    await request;
+  }
+  assert.equal(isPrefetchRegistering('book', 'lesson'), false);
+});
+
+test('closing during prefill saves an incomplete transcript without a live tool or retry instruction', async context => {
+  const { handlers, disk } = host(context);
+  const store = stepLesson();
+  const finish = Promise.withResolvers<any>();
+  handlers.set('read_prefetch_chat', ({ cursor }) => cursor ? finish.promise : {
+    cursor: 4, ready: false, entries: [
+      { kind: 'reasoning', text: '推导' }, { kind: 'text', text: '已经生成的部分' },
+      { kind: 'tool', toolCallId: 'a', toolName: 'commit_step', pending: true, text: '' },
+    ],
+  });
+  const watching = watchPrefillChat(store, prefill);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  await flushTurnProgress();
+  const saved = disk();
+  assert.equal(saved.steps.length, 2);
+  assert.deepEqual(saved.sessions[0].messages.map(m => m.text), ['原课堂记录', prefill.prompt, '已经生成的部分']);
+  const last = saved.sessions[0].messages.at(-1);
+  assert.equal(last.isError, true);
+  assert.equal(last.timeline.at(-1).pending, false);
+  assert.deepEqual(last.timeline.map(t => t.kind), ['reasoning', 'text', 'tool']);
+  assert.equal(last.turnRecovery, undefined);
+  store.setState({ doc: { ...saved, id: 'another' }, prefillChat: null });
+  finish.resolve(null);
+  await watching;
+  assert.equal(disk().id, 'book');
+});
+
+test('returning to the original classroom during a read keeps one pair and retries only lost IPC', async context => {
+  const { handlers, calls, disk } = host(context);
+  const store = stepLesson();
+  const release = Promise.withResolvers<any>();
+  let retry = true;
+  handlers.set('read_prefetch_chat', ({ cursor }) => {
+    if (!cursor) return { cursor: 1, ready: false, entries: [{ kind: 'text', text: '甲' }] };
+    if (retry) { retry = false; throw Error('interrupted IPC'); }
+    return release.promise;
+  });
+  const watching = watchPrefillChat(store, prefill);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  store.getState().openNotebookHub();
+  const opening = store.getState().openSession('lesson');
+  release.resolve({ cursor: 2, ready: true, entries: [{ kind: 'text', text: '乙' }] });
+  await Promise.all([watching, opening]);
+  await flushDocumentSaves();
+  assert.deepEqual(store.getState().chatItems.map(m => m.text), ['原课堂记录', prefill.prompt, '甲乙']);
+  assert.deepEqual(disk().sessions[0].messages, store.getState().chatItems);
+  assert.deepEqual(calls.filter(c => c.cmd === 'read_prefetch_chat').map(c => c.args.cursor), [0, 1, 1]);
+  assert.equal(calls.filter(c => c.cmd === 'run_agent_turn').length, 0);
+});
+
+test('a discarded prefill keeps progress, never overwrites the next question or a different file', async context => {
+  const { handlers, disk } = host(context);
+  for (const reason of ['discard', 'free', 'file']) {
+    const store = stepLesson();
+    const finish = Promise.withResolvers<any>();
+    handlers.set('read_prefetch_chat', ({ cursor }) => cursor ? finish.promise : {
+      cursor: 1, ready: false, entries: [{ kind: 'text', text: '未完' }],
+    });
+    const watching = watchPrefillChat(store, prefill);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await store.getState().exitStepMode();
+    if (reason === 'free') {
+      handlers.set('run_agent_turn', args => {
+        args.onEvent.onmessage({ type: 'text-delta', delta: '新回复' });
+        args.onEvent.onmessage({ type: 'turn-finished', stepCommitted: false });
+        return 2;
+      });
+      await store.getState().sendPrompt('新问题', false, null);
+    }
+    if (reason === 'file') store.setState({ doc: { ...store.getState().doc, stageFileActiveIds: { mindmap: 'B' } } });
+    finish.resolve(reason === 'discard' ? null : { cursor: 2, ready: true, entries: [{ kind: 'text', text: '迟到' }] });
+    await watching;
+    await flushDocumentSaves();
+    const rows = disk().sessions[0].messages;
+    assert.deepEqual(rows.map(m => m.text), ['原课堂记录', prefill.prompt, '未完', ...(reason === 'free' ? ['新问题', '新回复'] : [])]);
+    assert.equal(rows[2].isError, true);
+  }
 });
 
 test('late prefill cannot write to a different classroom, revision, Step fork or foreground turn', async context => {
@@ -488,7 +681,7 @@ for (const concierge of [false, true]) {
       assert.equal(snapshot.turnRecovery.preparedPrompt, '问题');
       assert.deepEqual(snapshot.timeline.at(-2), { kind: 'reasoning', text: index ? '第二段' : '第一段' });
       assert.equal(snapshot.timeline.at(-1).kind, 'failure');
-      assert.equal(payload.interruptedThinking, true);
+      assert.ok(!('interruptedThinking' in payload));
       assert.equal(payload.partialText, '');
       assert.doesNotMatch(JSON.stringify(payload), /第一段|第二段|网络超时|应用退出/);
     }
@@ -501,8 +694,7 @@ for (const concierge of [false, true]) {
     assert.deepEqual(saved[1].timeline, [
       { kind: 'reasoning', text: '第一段' }, { kind: 'failure', text: '应用退出，回复中断。' },
       { kind: 'reasoning', text: '第二段' }, { kind: 'failure', text: '网络超时' },
-      { kind: 'reasoning', text: '第三段完成' }, { kind: 'text', text: '最终' },
-      { kind: 'system', text: '上次回复在思考时中断。' }, { kind: 'text', text: '正文' },
+      { kind: 'reasoning', text: '第三段完成' }, { kind: 'text', text: '最终正文' },
     ]);
   });
   test(command + ' saves before launch, restores one interrupted pair and retries in place', async context => {
@@ -566,7 +758,7 @@ for (const concierge of [false, true]) {
     }
     assert.equal(rows(disk())[1].text, '前半段后半段');
     assert.deepEqual(rows(disk())[1].timeline.map(entry => entry.kind),
-      ['text', 'tool', 'failure', 'tool', 'system', 'text']);
+      ['text', 'tool', 'failure', 'tool', 'text']);
     assert.deepEqual(rows(disk()).filter(row => row.role !== 'tool').map(row => row.id), ids);
     const done = fixture(disk());
     await open(done);

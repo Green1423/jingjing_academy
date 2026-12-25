@@ -125,7 +125,8 @@ impl AcademyRuntime {
                         if taken.is_some() { *owner = None; }
                         taken
                     };
-                    if let Some(buf) = maybe_buf {
+                    if let Some(mut buf) = maybe_buf {
+                        buf.refresh_revisions();
                         let consumed = buf.record_update("consumed");
                         let mut resulting_document = buf.resulting_document;
                         let resulting_focus = buf.resulting_focus;
@@ -232,8 +233,9 @@ impl AcademyRuntime {
                         }
                         let mut next = live.clone();
                         drop(live);
+                        crate::prefetch::chat::consume_chat(&mut next, &buf.prompt);
                         Self::turn_doc_update(
-                            &resulting_document, Some(&buf.base_document), origin_session_id.as_deref(),
+                            &resulting_document, Some(&buf.source.doc), origin_session_id.as_deref(),
                             launched_stage, Some(resulting_mode), &persisted,
                         )(&mut next);
                         let next = match self.persist_vault_snapshot(next).await {

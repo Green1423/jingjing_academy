@@ -465,6 +465,11 @@ export async function flushBeforeNotebookChange(document: CanvasDocument): Promi
   if (failedSaveNotebook === document.id) throw new Error('当前笔记本保存失败，修改仍在内存中，请重试');
 }
 
+export async function flushPrefetchChat(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke<void>('flush_prefetch_chat');
+}
+
 export async function saveTurnProgress(turn: TurnRecovery, row: SessionMessage, stopped: boolean) {
   const sessionId = 'sessionId' in turn ? turn.sessionId : turn.conciergeSessionId;
   if (!sessionId || !isTauriRuntime()) return;
@@ -540,11 +545,20 @@ export async function runAgentTurn(
 /** Partial turn facts sent only on an explicit retry; never used for automatic retries. */
 export interface TurnRetryContext {
   hasPartial: boolean;
-  interruptedThinking?: boolean;
   partialText?: string;
   hasToolProgress?: boolean;
   userMessageId?: string;
   attemptId?: string;
+}
+
+// A mode change can race the native registration before the store has a job ID.
+const registeringPrefetch = new Set<{ notebookId: string; sessionId: string }>();
+
+export function isPrefetchRegistering(notebookId: string, sessionId: string) {
+  for (const request of registeringPrefetch) {
+    if (request.notebookId === notebookId && request.sessionId === sessionId) return true;
+  }
+  return false;
 }
 
 /**
@@ -559,9 +573,15 @@ export async function prefetchNextStep(
   expectedNextStep: number,
 ): Promise<PrefetchRegistration> {
   if (!isTauriRuntime()) return { status: 'skipped:web', record: null };
-  return invoke<PrefetchRegistration>('prefetch_next_step', {
-    prompt, notebookId, sessionId, expectedRevision, expectedNextStep,
-  });
+  const request = { notebookId, sessionId };
+  registeringPrefetch.add(request);
+  try {
+    return await invoke<PrefetchRegistration>('prefetch_next_step', {
+      prompt, notebookId, sessionId, expectedRevision, expectedNextStep,
+    });
+  } finally {
+    registeringPrefetch.delete(request);
+  }
 }
 
 // One waiter per phase, even if the learner leaves and reopens the same Step.

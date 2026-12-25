@@ -3,11 +3,9 @@ import test from 'node:test';
 
 import {
   assistantEntries,
-  appendRetryReminder,
   applyToolEvent,
   failAssistantMessage,
   finalizeAssistantPendingTools,
-  retryNoticePositions,
   resetAssistantForRetry,
 } from '../src/utils/messageTimeline.ts';
 
@@ -26,41 +24,37 @@ test('timeline fallback preserves legacy prose and reasoning across repeated err
   assert.ok(!resetAssistantForRetry(again, row.id)[0].isError);
 });
 
-test('the local reason is deferred during recovery and displayed with its own system notice', () => {
-  const entries = [
-    { kind: 'reasoning' as const, text: '草稿' },
-    { kind: 'failure' as const, text: '应用退出' },
-    { kind: 'reasoning' as const, text: '继续' },
-  ];
-  assert.equal(retryNoticePositions(entries, false).size, 0);
-  assert.equal(retryNoticePositions(entries, true).get(1), -1);
-  const done = [...entries, { kind: 'text' as const, text: '正文' }, { kind: 'system' as const, text: '继续' }];
-  const again = [...done, { kind: 'failure' as const, text: '离线' }];
-  const visible = retryNoticePositions(again, false);
-  assert.equal(visible.get(1), 4);
-  assert.equal(visible.get(4), 1);
-  assert.equal(visible.has(5), false);
-  const pending = retryNoticePositions(again, true);
-  assert.equal(pending.get(4), 1);
-  assert.equal(pending.get(5), -1);
+test('old retry system messages disappear without breaking Markdown or hiding other notices and quoted text', () => {
+  for (const event of ['上次回复在思考时中断。', '上次回复中断。']) {
+    const reminder = event + '请从当前进度继续，避免重复已有正文或已完成的操作。';
+    const entries = [
+      { kind: 'failure' as const, text: '断线' },
+      { kind: 'text' as const, text: '**开' },
+      { kind: 'system' as const, text: reminder },
+      { kind: 'text' as const, text: '头**' },
+      { kind: 'system' as const, text: reminder + '上次未提交的 Step 草稿已丢弃，请重新构建。' },
+      { kind: 'system' as const, text: '资料已更新' },
+      { kind: 'text' as const, text: reminder },
+    ];
+    assert.deepEqual(assistantEntries({ timeline: entries, text: '**开头**' + reminder }), [
+      entries[0], { kind: 'text', text: '**开头**' }, entries[5], entries[6],
+    ]);
+    assert.equal(entries[1].text, '**开');
+  }
 });
 
-test('retry reminder waits for the new attempt even with a reused tool id and replayed events', () => {
+test('a reused tool id updates only the current attempt without adding a notice', () => {
   const row = assistant({ timeline: [
     { kind: 'tool', toolCallId: 'same', toolName: 'read', text: '上次结果' },
     { kind: 'failure', text: '上次中断' },
     { kind: 'reasoning', text: '还在思考' },
   ] });
-  const remind = rows => appendRetryReminder(rows, row.id, '继续');
-  assert.deepEqual(remind([row]), [row]);
   const start = applyToolEvent([row], row.id, { type: 'tool-started', id: 'same', name: 'read' }, 't-');
-  assert.deepEqual(remind(start), start);
+  assert.equal(start[0].timeline.at(-1).pending, true);
   const done = applyToolEvent(start, row.id, { type: 'tool-finished', outcome: {
     toolCallId: 'same', toolName: 'read', content: '这次结果', isError: false,
   } }, 't-');
-  const shown = remind(done);
-  assert.deepEqual(shown[0].timeline.map(entry => entry.text), ['上次结果', '上次中断', '还在思考', '这次结果', '继续']);
-  assert.deepEqual(remind(shown), shown);
+  assert.deepEqual(done[0].timeline.map(entry => entry.text), ['上次结果', '上次中断', '还在思考', '这次结果']);
 });
 
 test('all three streams replace a replayed tool result in both message projections', () => {

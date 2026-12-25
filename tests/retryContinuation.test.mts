@@ -43,31 +43,27 @@ test('a thinking-only failure retains its display history without inventing assi
   assert.equal(planRetryContinuation(noPartial, '请求失败').continuation, false);
   const plan = planRetryContinuation({ id: 'a-1', role: 'assistant', text: '', reasoning: 'only thinking' });
   assert.equal(plan.continuation, false);
-  assert.equal(plan.interruptedThinking, true);
+  assert.equal(plan.reasoning, 'only thinking');
   assert.equal(plan.text, '');
   assert.deepEqual(plan.timeline, [{ kind: 'reasoning', text: 'only thinking' }]);
 });
 
-test('empty retries keep the latest thinking checkpoint until real prose or a tool supersedes it', () => {
+test('repeated failures keep thinking local and discard legacy retry notices before retry', () => {
   const failed = {
     id: 'reply', role: 'assistant', text: '',
     timeline: [
       { kind: 'reasoning' as const, text: 'f1-formula y=440 h=200' },
       { kind: 'failure' as const, text: '应用退出' },
+      { kind: 'system' as const, text: '上次回复在思考时中断。请从当前进度继续，避免重复已有正文或已完成的操作。' },
       { kind: 'text' as const, text: '  ' },
       { kind: 'failure' as const, text: '连接失败' },
     ],
   };
-  assert.equal(planRetryContinuation(failed).interruptedThinking, true);
-  for (const output of [
-    { kind: 'text' as const, text: '已完成' },
-    { kind: 'tool' as const, toolCallId: 'read', toolName: 'stage_read_slides', text: 'ok' },
-  ]) {
-    const plan = planRetryContinuation({
-      ...failed, timeline: [...failed.timeline, output, { kind: 'failure', text: '离线' }],
-    });
-    assert.equal(plan.interruptedThinking, false);
-  }
+  const plan = planRetryContinuation(failed);
+  assert.equal(plan.reasoning, 'f1-formula y=440 h=200');
+  assert.equal(plan.continuation, false);
+  assert.deepEqual(plan.timeline.map(entry => entry.kind), ['reasoning', 'failure', 'text', 'failure']);
+  assert.equal(failed.timeline.length, 5);
 });
 
 test('tool-only progress can continue without inventing prose', () => {

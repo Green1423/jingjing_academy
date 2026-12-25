@@ -526,6 +526,11 @@ async fn wait_prefetch_change(
 }
 
 #[tauri::command]
+async fn flush_prefetch_chat(state: State<'_, AppState>) -> Result<(), String> {
+    state.runtime.flush_prefetch_chat().await
+}
+
+#[tauri::command]
 async fn read_prefetch_chat(
     state: State<'_, AppState>,
     job_id: u64,
@@ -3000,6 +3005,7 @@ pub fn run() {
             prefetch_next_step,
             wait_prefetch_change,
             read_prefetch_chat,
+            flush_prefetch_chat,
             run_concierge_turn,
             cancel_agent_turn,
             reset_conversation,

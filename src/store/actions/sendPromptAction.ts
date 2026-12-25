@@ -36,7 +36,6 @@ import {
 } from '@/utils/retry';
 import { createConciergeDeltaBatcher } from '@/utils/conciergeDeltaBatcher';
 import {
-  appendRetryReminder,
   applyToolEvent,
   failAssistantMessage,
   finalizeAssistantPendingTools,
@@ -60,7 +59,7 @@ import {
 } from '../sessionViewState';
 import { stageToTeachingMode } from '@/utils/sessionArtifacts';
 import { isMainlineWithBranches } from '@/utils/mainlineHall';
-import { prefillPairPrefix, withoutMatchingPrefill } from '../prefillChat';
+import { mergeNextPrefill, prefillPairPrefix } from '../prefillChat';
 import { MAINLINE_TEACHING_STAGE_LOCK_MESSAGE } from '@/utils/mainlineBranchPolicy';
 import { automaticTurnBlockMessage } from '@/utils/stepGenerationGate';
 import {
@@ -387,6 +386,13 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
         )
       : null;
 
+    // Keep the prepared pair durable while Next is starting or streaming.
+    // Only a matching committed Step replaces it with the foreground turn.
+    const preparedPrefix = isViewingOrigin(get()) && isNextStep && !branchStep && !allImages.length
+      ? prefillPairPrefix(get()) : null;
+    const consumePrepared = (rows: ChatDrawerItem[]) =>
+      preparedPrefix ? mergeNextPrefill(rows, assistantId, preparedPrefix) : rows;
+
     const beginTurn = () =>
       set((s) => {
         // A retry can be clicked from Hub / another session in the same notebook. Keep
@@ -423,9 +429,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
             : {}),
           ...patchOriginMessages(s, (msgs) => {
             if (!retryPlan) {
-              const history = viewing && isNextStep && !branchStep && !allImages.length
-                ? withoutMatchingPrefill(msgs, prefillPairPrefix(s), trimmed) : msgs;
-              return [...clearRecovery(history), userItem, assistantPlaceholder];
+              return [...clearRecovery(msgs), userItem, assistantPlaceholder];
             }
             const base = retryPlan.continuation ? msgs : resetAssistantForRetry(msgs, assistantId);
             const resumed = restoreAssistantForRetryContinuation(base, assistantId, retryPlan);
@@ -642,7 +646,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
             return;
           }
           if (turnFailed && ev.type !== 'turn-finished') return;
-          if (ev.type === 'text-delta' || ev.type === 'reasoning-delta' || ev.type === 'retry-reminder' ||
+          if (ev.type === 'text-delta' || ev.type === 'reasoning-delta' ||
               ev.type === 'tool-started' || ev.type === 'tool-finished') progress.schedule();
           if (ev.type !== 'reasoning-delta' && ev.type !== 'text-delta') {
             deltas.flush();
@@ -663,9 +667,6 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
           case 'text-delta':
             finalizeThinkingIfNeeded();
             deltas.push('text', ev.delta);
-            break;
-          case 'retry-reminder':
-            if (retryPlan) set(state => patchOriginMessages(state, rows => appendRetryReminder(rows, assistantId, ev.text)));
             break;
           case 'tool-started': {
             finalizeThinkingIfNeeded();
@@ -1145,7 +1146,7 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                   },
                 );
                 const patched = patchOriginMessages(s, (msgs) =>
-                  msgs.map((it) => {
+                  consumePrepared(msgs).map((it) => {
                     if (it.id !== assistantId) return it;
                     const fillBubble = !it.text.trim() && Boolean(stableBubble);
                     return {
@@ -1520,7 +1521,6 @@ export const createSendPromptAction = ({ set, get }: StoreActionContext): Pick<
                 hasPartial: Boolean(retryPlan?.continuation),
                 partialText: retryPlan?.text ?? '',
                 hasToolProgress: Boolean(retryPlan?.hasToolProgress),
-                interruptedThinking: retryPlan?.interruptedThinking,
                 userMessageId: recovery.userMessageId,
                 attemptId: recovery.attemptId,
               }

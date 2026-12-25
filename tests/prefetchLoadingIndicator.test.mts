@@ -15,7 +15,10 @@ test('queued shadow prefetch is shown as a non-clickable loading node after the 
   assert.match(actions, /if \(update\.state === 'queued'\) \{[\s\S]{0,900}?return \{ stepCandidate: null, pendingStepPrefetch: update \};/);
   assert.match(actions, /stepCandidate: \{ \.\.\.update, receivedAt: Date\.now\(\) \},\s+pendingStepPrefetch: null,/);
   const sessions = read('src/store/actions/sessionActions.ts');
-  assert.equal((sessions.match(/pendingStepPrefetch: null,/g) ?? []).length, 4);
+  for (const action of ['openSession', 'switchSessionArtifact', 'switchSessionFile', 'deleteSessionFile', 'startNewSession']) {
+    const body = sessions.split('\n  ' + action + ':')[1]?.split(/\n  \w+:/)[0] ?? '';
+    assert.match(body, /stepCandidate: null,\s+pendingStepPrefetch: null,/, action);
+  }
   assert.match(read('src/components/StepAutoController.tsx'), /stepCandidate: null, pendingStepPrefetch: null/);
 
   const bar = read('src/components/StepControlBar.tsx');

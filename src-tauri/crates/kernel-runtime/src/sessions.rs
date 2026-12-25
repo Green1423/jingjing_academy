@@ -94,7 +94,6 @@ pub struct TurnRetryRequest {
     pub has_partial: bool,
     pub partial_text: Option<String>,
     pub has_tool_progress: bool,
-    pub interrupted_thinking: bool,
     pub user_message_id: Option<String>,
     pub attempt_id: Option<String>,
 }
@@ -129,26 +128,12 @@ impl TurnRetryRequest {
     }
 }
 
-pub(crate) const RETRY_CONTINUATION_KIND: &str = "retry-continuation";
 pub(crate) const RETRY_PREFIX_KIND: &str = "retry-prefix";
-pub(crate) fn retry_continuation_reminder(interrupted_thinking: bool, staged: bool) -> Message {
-    let event = if interrupted_thinking {
-        "上次回复在思考时中断。"
-    } else {
-        "上次回复中断。"
-    };
-    let draft = if staged { "上次未提交的 Step 草稿已丢弃，请重新构建。" } else { "" };
-    Message {
-        source_kind: Some(RETRY_CONTINUATION_KIND.into()),
-        ..Message::system(format!(
-            "{event}请从当前进度继续，避免重复已有正文或已完成的操作。{draft}"
-        ))
-    }
-}
 
+/// Also discard system reminders left in private history by older versions.
 pub(crate) fn strip_retry_continuation_reminders(history: &mut Vec<Message>) {
     history.retain(|message| !matches!(message.source_kind.as_deref(),
-        Some(RETRY_CONTINUATION_KIND | RETRY_PREFIX_KIND)));
+        Some("retry-continuation" | RETRY_PREFIX_KIND)));
 }
 
 fn compact_prompt_text(raw: &str, max_chars: usize) -> String {
@@ -790,7 +775,7 @@ impl AcademyRuntime {
         }).await
     }
 
-    async fn persist_origin_update_if_changed(
+    pub(crate) async fn persist_origin_update_if_changed(
         &self,
         id: &str,
         apply: impl FnOnce(&mut CanvasDocument) -> bool,

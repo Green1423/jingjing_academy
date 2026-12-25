@@ -101,6 +101,9 @@ impl AcademyRuntime {
     }
 
     pub async fn set_document(&self, mut doc: CanvasDocument) -> Result<(), String> {
+        if self.document.read().await.id != doc.id {
+            self.flush_prefetch_chat().await?;
+        }
         // All document writers take save_gate. Readers can keep using the
         // previous committed view while the blocking worker writes the next.
         let _save_serial = self.save_gate.lock().await;
@@ -123,6 +126,14 @@ impl AcademyRuntime {
         // stale whole-document writes from clobbering newer turn/prefetch state.
         let stale = live.id == doc.id && doc.revision < live_rev;
         let latest = if doc.id == live.id { reconcile_turns(&mut doc, &live, stale)? } else { None };
+        if !stale && live.id == doc.id {
+            crate::prefetch::chat::reconcile_chat(&mut doc, &live);
+            if let Some(job) = self.prefetch_inflight.read().await.as_ref() {
+                if let Some(chat) = job.progress(0) {
+                    job.merge_chat(&mut doc, chat);
+                }
+            }
+        }
         drop(live);
         if stale {
             if let Some(latest) = latest {
@@ -163,7 +174,12 @@ impl AcademyRuntime {
             } else {
                 "revision-changed"
             };
-            self.invalidate_prefetch_with_reason(reason).await;
+            // A navigation may park one job. Only a verified round trip can
+            // bind it to a new view. A real edit in the active lesson retires it.
+            let keep_chat = self.preserve_prefetch_on_navigation(&doc, view_changed).await;
+            if !keep_chat {
+                self.invalidate_prefetch_with_reason(reason).await;
+            }
         }
         *live = doc;
         Ok(())
@@ -187,6 +203,7 @@ impl AcademyRuntime {
     }
 
     pub async fn switch_notebook(&self, id: &str) -> Result<CanvasDocument, VaultError> {
+        self.flush_prefetch_chat().await.map_err(std::io::Error::other)?;
         // Serialize loading with pending saves. A failed load leaves the current
         // session, its history and its prefetch untouched.
         let _serial = self.save_gate.lock().await;

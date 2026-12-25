@@ -27,6 +27,9 @@
         assert!(!message.plain_text().contains("不要带入"));
         assert!(prefill_context(&rows[..3]).is_none());
         assert!(prefill_context(&rows[1..]).is_none());
+        let mut interrupted = rows.clone();
+        interrupted[1].is_error = Some(true);
+        assert!(prefill_context(&interrupted).is_none());
     }
 
     #[test]
@@ -55,7 +58,7 @@
     }
 
     #[test]
-    fn retry_draft_is_scoped_bounded_and_kept_out_of_durable_history() {
+    fn retry_preserves_real_prose_images_and_tool_results_without_sending_old_thinking() {
         use serde_json::json;
         let mut rows: Vec<SessionMessage> = serde_json::from_value(json!([
             {"id":"u","role":"user","text":"显示问题","createdAt":Utc::now()},
@@ -70,7 +73,7 @@
             {"id":"sys-a-1","role":"assistant","text":"完成","createdAt":Utc::now()}
         ])).unwrap();
         let retry = TurnRetryRequest {
-            interrupted_thinking: true, user_message_id: Some("u".into()), attempt_id: Some("active".into()),
+            user_message_id: Some("u".into()), attempt_id: Some("active".into()),
             has_partial: true, partial_text: Some("前文".into()), ..Default::default()
         };
         assert!(retry.recovery_row(&rows, "a", "显示问题").is_none());
@@ -78,7 +81,6 @@
         let stale = TurnRetryRequest { attempt_id: Some("other".into()), ..retry.clone() };
         assert!(stale.recovery_row(&rows, "a", "问题和资料").is_none());
         let previous = retry.recovery_row(&rows, "a", "问题和资料").unwrap();
-        let cfg = RuntimeConfig::default();
         let user = Message::user_with_image("问题和资料", "image/png", "YWJj");
         let pending = PendingRetryState { partial_text: "前文".into(), ..Default::default() };
         let mut history = vec![user.clone(), Message {
@@ -92,9 +94,10 @@
             tool_call_id: None, is_error: None, source_kind: None,
         }, Message::tool_result("read", "已读取", false)];
         let prefix = append_turn_input(&mut history, user, Some(&pending), Some(&retry));
-        let mut continuation = RetryContinuation::new(&retry, Some(previous), &prefix, true, &mut history, &cfg);
+        let progress = RetryTimeline::new(Some(previous), &prefix);
+        assert!(progress.missing_output());
         assert_eq!(history.len(), 4);
-        let messages = continuation.request_messages(&history);
+        let messages = history.clone();
         assert!(messages.last().unwrap().plain_text().contains("已有正文末尾"));
         let req = GenerateRequest {
             provider: "test".into(), model: "test".into(), messages, tools: vec![],
@@ -110,35 +113,28 @@
             assert_eq!(payload.matches("\"前文\"").count(), 1);
             assert_eq!(payload.matches("已读取").count(), 1);
             assert_eq!(payload.matches("YWJj").count(), 1);
-            assert_eq!(payload.matches("鲸").count(), 8192 - 4);
-            assert_eq!(payload.matches("草稿末尾").count(), 1);
-            for excluded in ["开头", "网络错误", "应用退出", "上次回复", "系统事件", "reasoning_content"] {
+            for excluded in ["鲸", "草稿末尾", "开头", "网络错误", "应用退出", "上次回复", "系统事件", "reasoning_content"] {
                 assert!(!payload.contains(excluded));
             }
         }
         assert!(!serde_json::to_string(&history).unwrap().contains("草稿末尾"));
         strip_retry_continuation_reminders(&mut history);
-        assert_eq!(continuation.request_messages(&history), history);
-        continuation.timeline.push(MessageTimelineEntry::Text { text: "后续".into() });
-        assert!(RetryContinuation::working_draft(&continuation.timeline, &cfg).is_none());
+        assert_eq!(history.len(), 3);
         rows.push(rows[0].clone());
         assert!(retry.recovery_row(&rows, "a", "问题和资料").is_none());
     }
 
-    #[tokio::test]
-    async fn only_the_first_nonblank_prose_after_thinking_releases_the_retry_reminder() {
-        let mut messages = vec![Message::system("教学")];
-        append_turn_input(&mut messages, Message::user("问题"), None, None);
-        assert_eq!(messages.len(), 2);
+    #[test]
+    fn retry_requires_new_prose_or_tool_calls_and_preserves_the_whole_response() {
+        let mut messages = vec![Message::system("教学"), Message::user("问题")];
+        // Legacy clients may still send the removed flag.
         let retry: TurnRetryRequest = serde_json::from_value(serde_json::json!({
             "interruptedThinking": true, "partialText": "不应发送", "hasPartial": false,
         })).unwrap();
         append_turn_input(&mut messages, Message::user("问题"), Some(&PendingRetryState::default()), Some(&retry));
         assert_eq!(messages.len(), 2);
-        let (sender, mut receiver) = mpsc::channel(4);
-        let cancel = CancellationToken::new();
-        let cfg = RuntimeConfig::default();
-        let mut continuation = RetryContinuation::new(&retry, None, "", false, &mut messages, &cfg);
+        assert!(!RetryTimeline::default().missing_output());
+        let mut timeline = RetryTimeline::new(None, "");
         let mut blocks = BlockAssembler::default();
         for chunk in [
             StreamChunk::ReasoningDelta { index: 0, delta: "完整".into() },
@@ -147,50 +143,33 @@
             StreamChunk::TextDelta { index: 1, delta: " ".into() },
         ] {
             blocks.push(&chunk);
-            assert!(!continuation.record_and_pause(&chunk));
-            assert!(continuation.missing_output());
-            assert!(!continuation.inject(&mut messages, &sender, &cancel).await);
+            timeline.record(&chunk);
+            assert!(timeline.missing_output());
         }
-        assert!(receiver.try_recv().is_err());
-        let prose = StreamChunk::TextDelta { index: 1, delta: "开头".into() };
-        assert!(!RetryContinuation::default().record_and_pause(&prose));
-        assert!(continuation.record_and_pause(&prose));
-        assert!(!continuation.missing_output());
-        blocks.push(&prose);
+        for delta in ["开头", "结尾"] {
+            let chunk = StreamChunk::TextDelta { index: 1, delta: delta.into() };
+            blocks.push(&chunk);
+            timeline.record(&chunk);
+            assert!(!timeline.missing_output());
+        }
         messages.push(blocks.into_message());
-        assert!(continuation.inject(&mut messages, &sender, &cancel).await);
-        assert!(!continuation.record_and_pause(&prose));
-        assert!(!continuation.inject(&mut messages, &sender, &cancel).await);
-        assert_eq!(messages.len(), 4);
-        assert_eq!(messages[3].role, MessageRole::System);
-        assert!(messages[3].plain_text().contains("思考时中断"));
-        assert!(matches!(receiver.try_recv(), Ok(RuntimeEvent::RetryReminder { text }) if text == messages[3].plain_text()));
-        assert!(receiver.try_recv().is_err());
-        let mut stopped = RetryContinuation::new(&retry, None, "", false, &mut messages, &cfg);
-        assert!(stopped.record_and_pause(&prose));
-        cancel.cancel();
-        assert!(!stopped.inject(&mut messages, &sender, &cancel).await);
-        assert!(receiver.try_recv().is_err());
         let req = GenerateRequest {
             provider: "test".into(), model: "test".into(), messages, tools: vec![],
             max_tokens: 1024, reasoning_effort: ReasoningEffort::High, session_id: None,
         };
         let openai = kernel_llm::openai::serialize_openai_request(&req);
         assert_eq!(openai["messages"][2]["reasoning_content"], "完整思考");
-        assert_eq!(openai["messages"][2]["content"], " 开头");
-        assert_eq!(openai["messages"][3]["role"], "system");
+        assert_eq!(openai["messages"][2]["content"], " 开头结尾");
+        assert_eq!(openai["messages"].as_array().unwrap().len(), 3);
         assert!(!openai.to_string().contains("不应发送"));
-        let deepseek = kernel_llm::anthropic::serialize_anthropic_request(&req, true);
-        assert_eq!(deepseek["messages"][2]["role"], "system");
         let anthropic = kernel_llm::anthropic::serialize_anthropic_request(&req, false);
         assert_eq!(anthropic["messages"][0]["content"][0]["text"], "问题");
         assert_eq!(anthropic["messages"][1]["content"][0]["signature"], "signed");
-        assert_eq!(anthropic["messages"][2]["content"][0]["text"],
-            format!("<system-reminder>\n{}\n</system-reminder>", req.messages[3].plain_text()));
+        assert_eq!(anthropic["messages"].as_array().unwrap().len(), 2);
     }
 
     #[tokio::test]
-    async fn retry_wire_and_saved_timeline_agree_after_text_or_a_complete_tool_batch() {
+    async fn retry_streams_to_completion_without_injecting_old_thinking_or_system_notices() {
         for concierge in [false, true] {
             for tools_first in [false, true] {
                 tokio::time::timeout(std::time::Duration::from_secs(15),
@@ -207,7 +186,7 @@
         let address = listener.local_addr().unwrap();
         let server = tokio::spawn(async move {
             let mut requests = Vec::new();
-            for round in 0..2 {
+            for round in 0..if tools_first { 2 } else { 1 } {
                 let (mut socket, _) = listener.accept().await.unwrap();
                 let mut reader = BufReader::new(&mut socket);
                 let mut size = 0;
@@ -236,7 +215,7 @@
                     ]
                 } else {
                     vec![json!({"reasoning_content":"思考"}), json!({"reasoning_content":"完成"}),
-                         json!({"content":"开头"}), json!({"content":"旧流尾部"})]
+                         json!({"content":"开头"}), json!({"content":"原流尾部"})]
                 };
                 let mut response = String::from("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n");
                 for delta in chunks {
@@ -284,7 +263,7 @@
         }
         let run = async |attempt: &str| {
             let retry = Some(TurnRetryRequest {
-                interrupted_thinking: true, user_message_id: Some("user".into()),
+                user_message_id: Some("user".into()),
                 attempt_id: Some(attempt.into()), ..Default::default()
             });
             let (sender, receiver) = mpsc::channel(64);
@@ -302,53 +281,42 @@
         assert!(matches!(stale.try_recv(), Ok(RuntimeEvent::TurnFinished { .. })));
         let mut receiver = run("new").await;
         let mut events = Vec::new();
-        let mut reminder = String::new();
         while let Ok(event) = receiver.try_recv() {
+            assert_ne!(json!(event)["type"], "retry-reminder");
             match event {
                 RuntimeEvent::ReasoningDelta { delta } | RuntimeEvent::TextDelta { delta } => events.push(delta),
                 RuntimeEvent::ToolFinished { outcome } => events.push(outcome.tool_call_id),
-                RuntimeEvent::RetryReminder { text } => {
-                    reminder = text;
-                    events.push("提醒".into());
-                }
                 RuntimeEvent::Error { message } => panic!("{message}"),
                 _ => {}
             }
         }
         if tools_first {
-            assert_eq!(events, ["思考完成", "first", "second", "提醒", "后续"]);
+            assert_eq!(events, ["思考完成", "first", "second", "后续"]);
         } else {
-            assert_eq!(events, ["思考", "完成", "开头", "提醒", "后续"]);
+            assert_eq!(events, ["思考", "完成", "开头", "原流尾部"]);
         }
         let requests = server.await.unwrap();
-        assert!(reminder.contains("思考时中断"));
-        assert!(!json!(requests[0]).to_string().contains(&reminder));
-        assert!(!json!(requests).to_string().contains("本地错误"));
-        assert!(!json!(requests).to_string().contains("旧方案"));
-        assert!(!json!(requests).to_string().contains("旧错误"));
-        let draft = requests[0].last().unwrap();
-        assert_eq!(draft["role"], "user");
-        assert!(draft["content"].as_str().unwrap().contains("f1-formula y=440 h=200"));
-        assert!(!draft["content"].as_str().unwrap().contains("中断"));
-        assert_eq!(json!(requests[0]).to_string().matches("f1-formula").count(), 1);
-        assert_eq!(requests[0], requests[1][..requests[0].len()]);
-        let appended = &requests[1][requests[0].len()..];
-        assert_eq!(appended[0]["reasoning_content"], "思考完成");
+        assert_eq!(requests.len(), if tools_first { 2 } else { 1 });
+        let wire = json!(requests).to_string();
+        for excluded in ["本地错误", "旧方案", "旧错误", "f1-formula", "上次回复", "工作草稿"] {
+            assert!(!wire.contains(excluded), "unexpected retry content: {excluded}");
+        }
+        assert_eq!(requests[0].last().unwrap(), &json!({"role":"user", "content":"问题"}));
         if tools_first {
-            assert_eq!(appended.len(), 4);
+            assert_eq!(requests[0], requests[1][..requests[0].len()]);
+            let appended = &requests[1][requests[0].len()..];
+            assert_eq!(appended.len(), 3);
+            assert_eq!(appended[0]["reasoning_content"], "思考完成");
             assert_eq!(appended[0]["tool_calls"][0]["function"]["arguments"], "{}");
             assert_eq!(appended[1]["tool_call_id"], "first");
             assert_eq!(appended[2]["tool_call_id"], "second");
-        } else {
-            assert_eq!(appended.len(), 2);
-            assert_eq!(appended[0]["content"], "开头");
         }
-        assert_eq!(appended.last().unwrap(), &json!({"role":"system","content":reminder}));
         let saved = runtime.vault.load_notebook(&doc.id).unwrap();
         let row = if concierge { &saved.concierge_sessions[0].messages[1] } else { &saved.sessions[0].messages[1] };
         assert_eq!(row.reasoning.as_deref(), Some("旧方案\n\nf1-formula y=440 h=200\n\n思考完成"));
-        assert_eq!(row.text, if tools_first { "后续" } else { "开头后续" });
-        assert!(matches!(&row.timeline[row.timeline.len()-2], MessageTimelineEntry::System { text } if text == &reminder));
+        assert_eq!(row.text, if tools_first { "后续" } else { "开头原流尾部" });
+        assert!(!row.timeline.iter().any(|entry| matches!(entry, MessageTimelineEntry::System { .. })));
+        assert!(matches!(row.timeline.last(), Some(MessageTimelineEntry::Text { text }) if text == &row.text));
         assert!(row.turn_recovery.is_none());
         if !concierge {
             let key = session_turn_key(&doc.id, Some("lesson"));

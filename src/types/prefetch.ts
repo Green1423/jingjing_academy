@@ -30,6 +30,10 @@ export interface PrefetchRegistration {
 }
 
 export interface PrefetchChatProjection {
+  pairId?: string;
+  /** A detached job can finish while the drawer is closed. */
+  replace?: boolean;
+  saveFailed?: boolean;
   entries: import('@/types/models').MessageTimelineEntry[];
   cursor: number;
   ready: boolean;

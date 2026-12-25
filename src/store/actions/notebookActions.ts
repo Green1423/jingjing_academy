@@ -11,6 +11,7 @@ import {
   syncWorkingStageIntoSession,
 } from '../documentHelpers';
 import { forgetLastNotebookId, rememberLastNotebookId } from '../storeSettings';
+import { hasClassroomPrefill } from '../prefillChat';
 import { captureSessionViewState, withSessionViewState } from '../sessionViewState';
 import { hasEarlyFinalTeachingBranchSteps } from '@/utils/teachingBranchSteps';
 import type { AcademyStore } from '../types';
@@ -180,6 +181,9 @@ export const createNotebookActions = ({ set, get }: StoreActionContext): Pick<
       };
       set({ doc: flushed });
       void api.saveDocument(flushed);
+      // Preserve the departure even if the next click immediately reopens
+      // this classroom and would coalesce both views into the same save.
+      if (hasClassroomPrefill(before)) void api.flushDocumentSaves();
     } else {
       set((s) => ({ doc: { ...s.doc, activeConciergeSessionId: null } }));
     }

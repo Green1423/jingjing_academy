@@ -1,5 +1,6 @@
 /** Shared retry helpers: automatic backoff for idempotent queries, plus UI retry labels. */
 import type { MessageTimelineEntry } from '@/types/models';
+import { assistantEntries } from './messageTimeline.ts';
 
 /** Delays before the 1st and 2nd automatic retry (3 attempts total, ~1.1s added worst case). */
 const AUTO_RETRY_DELAYS_MS = [300, 800] as const;
@@ -25,7 +26,6 @@ export interface RetryContinuationPlan {
   continuation: boolean;
   hasPartialText: boolean;
   hasToolProgress: boolean;
-  interruptedThinking: boolean;
   text: string;
   reasoning: string;
   timeline: MessageTimelineEntry[];
@@ -48,7 +48,6 @@ export function planRetryContinuation(
     continuation: false,
     hasPartialText: false,
     hasToolProgress: false,
-    interruptedThinking: false,
     text: '',
     reasoning: '',
     timeline: [],
@@ -62,22 +61,11 @@ export function planRetryContinuation(
     return value.startsWith('⚠️');
   };
 
-  const timeline = [...(failed.timeline ?? [])];
-  if (!timeline.length) {
-    if (failed.reasoning) timeline.push({ kind: 'reasoning', text: failed.reasoning });
-    if (failed.text) timeline.push({ kind: 'text', text: failed.text });
-  }
+  const timeline = [...assistantEntries(failed)];
   const last = timeline.at(-1);
   if (last && (isWarningEntry(last) || (last.kind === 'system' && (failed.isError || last.text === warningText)))) {
     timeline[timeline.length - 1] = { kind: 'failure', text: last.text.trim().replace(/^⚠️\s*/, '') };
   }
-  let progress = timeline.length - 1;
-  while (progress >= 0) {
-    const entry = timeline[progress];
-    if (entry.kind !== 'failure' && !((entry.kind === 'reasoning' || entry.kind === 'text') && !entry.text.trim())) break;
-    progress--;
-  }
-  const interruptedThinking = timeline[progress]?.kind === 'reasoning';
 
   const text = timeline
     .filter((entry): entry is Extract<MessageTimelineEntry, { kind: 'text' }> => entry.kind === 'text')
@@ -91,7 +79,7 @@ export function planRetryContinuation(
   const hasPartialText = text.trim().length > 0;
   const hasToolProgress = timeline.some((entry) => entry.kind === 'tool');
   const continuation = hasPartialText || hasToolProgress;
-  return { continuation, hasPartialText, hasToolProgress, interruptedThinking, text, reasoning, timeline };
+  return { continuation, hasPartialText, hasToolProgress, text, reasoning, timeline };
 }
 
 /** Restore only the kept partial prefix/timeline on the same failed assistant row. */

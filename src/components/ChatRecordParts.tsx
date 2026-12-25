@@ -4,7 +4,7 @@ import { ChevronDown, ChevronRight, RotateCw, Wrench } from 'lucide-react';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { InlineMath, MathMarkdown } from '@/components/MathMarkdown';
 import type { SessionMessage } from '@/types/models';
-import { assistantEntries, retryNoticePositions } from '@/utils/messageTimeline';
+import { assistantEntries } from '@/utils/messageTimeline';
 
 /** Distinguish automatically prepared messages from a typed user request. */
 export function PrefillLabel({ id }: { id: string }) {
@@ -108,7 +108,6 @@ export const AssistantTimeline = memo(function AssistantTimeline({ message, acti
   className?: string;
 }) {
   const entries = assistantEntries(message);
-  const notices = retryNoticePositions(entries, activity !== 'idle' && !message.isError);
   let lastReasoning = entries.length - 1;
   while (lastReasoning >= 0 && entries[lastReasoning].kind !== 'reasoning') lastReasoning--;
   if (!entries.length && activity === 'planning') {
@@ -117,7 +116,7 @@ export const AssistantTimeline = memo(function AssistantTimeline({ message, acti
   if (!entries.length && activity === 'prefill') {
     return <span role="status" className="px-1 text-xs text-[var(--md-sys-color-primary)] jj-live-pulse">正在后台准备下一步…</span>;
   }
-  return entries.map((entry, index) => {
+  const timeline = entries.map((entry, index) => {
     const last = index === entries.length - 1;
     // Streams append in order. Finishing a tool updates its existing slot.
     const key = entry.kind + ':' + index;
@@ -131,9 +130,8 @@ export const AssistantTimeline = memo(function AssistantTimeline({ message, acti
     }
     if (entry.kind === 'tool') return <ChatToolRow key={key} {...entry} />;
     if (entry.kind === 'failure' || entry.kind === 'system') {
-      if (entry.kind === 'failure' && notices.has(index)) return null;
-      const paired = notices.get(index);
-      const reason = paired === undefined ? undefined : entries[paired]?.text;
+      // Earlier failures separate thinking attempts. Only the current error needs a notice.
+      if (entry.kind === 'failure' && (!last || !message.isError)) return null;
       const label = entry.kind === 'failure' ? '中断原因' : '系统消息';
       return (
         <div key={key} role="note" aria-label={label}
@@ -141,12 +139,6 @@ export const AssistantTimeline = memo(function AssistantTimeline({ message, acti
           <span className="shrink-0 font-medium">{label}</span>
           <div className={`min-w-0 wrap-anywhere ${last && message.isError ? 'text-[var(--md-sys-color-error)]' : ''}`}>
             {entry.text}
-            {reason && (
-              <details className="mt-1">
-                <summary className="cursor-pointer">中断原因</summary>
-                {reason}
-              </details>
-            )}
           </div>
         </div>
       );
@@ -159,6 +151,12 @@ export const AssistantTimeline = memo(function AssistantTimeline({ message, acti
       </div>
     );
   });
+  if (message.isError && message.id.startsWith('prefill-') && activity === 'idle') {
+    return <>{timeline}<div role="status" className="px-1 text-jj-11 text-[var(--md-sys-color-on-surface-variant)]">
+      预填中断，已保留生成的内容
+    </div></>;
+  }
+  return timeline;
 });
 
 export function MessageRetryButton({ promptId }: { promptId: number }) {

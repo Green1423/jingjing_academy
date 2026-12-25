@@ -114,7 +114,16 @@ impl AcademyRuntime {
         // retains the previous invalidate-on-change behaviour.
         let _serial = self.save_gate.lock().await;
         let previous = self.config.read().await.clone();
-        let invalidate = runtime_affects_prefetch(&previous, &next);
+        let mut invalidate = runtime_affects_prefetch(&previous, &next);
+        // A different classroom can select its own mode and skills. An
+        // already detached transcript uses its original frozen configuration.
+        // A provider, permission or other settings change still cancels it.
+        if invalidate && self.has_detached_prefetch(None).await {
+            let mut switched = previous.clone();
+            switched.teaching_mode = next.teaching_mode;
+            switched.selective_skills.clone_from(&next.selective_skills);
+            invalidate = runtime_affects_prefetch(&switched, &next);
+        }
         self.approval_gate.set_preset(next.permission_preset).await;
         {
             let mut tel = self.telemetry.write().await;
@@ -237,7 +246,7 @@ fn append_rotated_log(
 /// Compare serialized runtime settings with the three auxiliary read-script
 /// fields removed. Keeping this allow-list explicit prevents a future TTS knob
 /// from accidentally invalidating mainline prefetch again.
-fn runtime_affects_prefetch(previous: &RuntimeConfig, next: &RuntimeConfig) -> bool {
+pub(crate) fn runtime_affects_prefetch(previous: &RuntimeConfig, next: &RuntimeConfig) -> bool {
     fn teaching_projection(cfg: &RuntimeConfig) -> serde_json::Value {
         let mut value = serde_json::to_value(cfg).unwrap_or(serde_json::Value::Null);
         if let Some(map) = value.as_object_mut() {

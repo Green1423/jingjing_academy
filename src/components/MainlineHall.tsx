@@ -32,6 +32,7 @@ import {
 } from '@/utils/mainlineHall';
 import {
   effectiveTeachingBranchProduction,
+  isBranchProducing,
   sessionBranchKind,
 } from '@/utils/sessionBranches';
 import type { SessionArtifactKind } from '@/utils/sessionArtifacts';
@@ -103,6 +104,7 @@ export const MainlineHall: React.FC<MainlineHallProps> = ({ chatPane }) => {
     sessions, docId, examPapers,
     activeSessionId,
     runningTurns,
+    prefillTurnKey,
     isRunning,
     isThinking,
     openSession,
@@ -117,6 +119,7 @@ export const MainlineHall: React.FC<MainlineHallProps> = ({ chatPane }) => {
       examPapers: state.doc.examPapers,
       activeSessionId: state.activeSessionId,
       runningTurns: state.runningTurns,
+      prefillTurnKey: state.prefillChat?.job.turnKey,
       isRunning: state.isRunning,
       isThinking: state.isThinking,
       openSession: state.openSession,
@@ -145,7 +148,7 @@ export const MainlineHall: React.FC<MainlineHallProps> = ({ chatPane }) => {
   const runningBranchIds = new Set(
     branches
       .filter(
-        (branch) => Boolean(runningTurns[sessionTurnKey(docId, branch.id)]),
+        (branch) => isBranchProducing(branch, sessionTurnKey(docId, branch.id), runningTurns, prefillTurnKey),
       )
       .map((branch) => branch.id),
   );
@@ -366,7 +369,7 @@ export const MainlineHall: React.FC<MainlineHallProps> = ({ chatPane }) => {
               {branches.map((branch) => {
                 const kind = sessionBranchKind(branch);
                 const isTeaching = kind === 'teaching-task';
-                const running = Boolean(runningTurns[sessionTurnKey(docId, branch.id)]);
+                const running = runningBranchIds.has(branch.id);
                 const production = running
                   ? 'running'
                   : isTeaching

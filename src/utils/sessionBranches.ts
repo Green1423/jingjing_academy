@@ -146,13 +146,25 @@ export function hasProducedTeachingWork(
   );
 }
 
+/** A live prefill has a crash-safe partial reply, but still owns an active job.
+ * Keep it out of runningTurns so Next can join it and chat stays available. */
+export function isBranchProducing(
+  session: Pick<StudySession, 'viewState'> | undefined,
+  turnKey: string,
+  runningTurns: Record<string, boolean>,
+  prefillTurnKey?: string,
+) {
+  return Boolean(runningTurns[turnKey]) ||
+    (turnKey === prefillTurnKey && isTeachingBranchSession(session));
+}
+
 /**
  * Real status shown for a teaching branch, reconciled with what the branch
  * actually did. The persisted flag alone can be stale: a first production run
  * can fail after writing a complete lesson, then later learner/automatic
  * continuations succeed without updating that old flag. Conversely a branch
  * marked done whose latest assistant turn ended with a warning/error must not
- * keep claiming completion. `running` is handled by live `runningTurns` in UI;
+ * keep claiming completion. `running` is handled by isBranchProducing in UI;
  * a persisted `running` with no live turn is an interrupted run and heals here.
  */
 export function effectiveTeachingBranchProduction(

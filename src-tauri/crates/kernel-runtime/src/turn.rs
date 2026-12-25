@@ -5,8 +5,7 @@
 use super::*;
 use crate::sessions::{
     hydrated_conversation_state, install_system_head, rotate_step_history, session_turn_key,
-    retry_continuation_reminder, strip_retry_continuation_reminders, PendingRetryState,
-    TurnRetryRequest,
+    strip_retry_continuation_reminders, PendingRetryState, TurnRetryRequest,
 };
 use crate::turn_context::build_user_turn_message;
 use crate::visual_feedback::strip_visual_inspect_images;
@@ -107,6 +106,7 @@ fn prefill_context(rows: &[SessionMessage]) -> Option<Message> {
     let pair = user.id.strip_suffix("-user")?;
     if !pair.starts_with("prefill-") || reply.id.strip_suffix("-assistant") != Some(pair)
         || user.role != "user" || reply.role != "assistant" || reply.text.trim().is_empty()
+        || reply.is_error == Some(true)
     {
         return None;
     }
@@ -153,19 +153,15 @@ pub(crate) fn append_turn_input(
     partial.to_owned()
 }
 
+/// Local display history only. A retry never feeds interrupted reasoning back to the model.
 #[derive(Default)]
-pub(crate) struct RetryContinuation {
-    pending: Option<Message>,
+pub(crate) struct RetryTimeline {
     timeline: Vec<MessageTimelineEntry>,
-    tool_started: bool,
-    draft: Option<String>,
+    has_new_output: bool,
 }
 
-impl RetryContinuation {
-    pub(crate) fn new(
-        retry: &TurnRetryRequest, previous: Option<&SessionMessage>, prefix: &str, staged: bool,
-        history: &mut Vec<Message>, cfg: &RuntimeConfig,
-    ) -> Self {
+impl RetryTimeline {
+    pub(crate) fn new(previous: Option<&SessionMessage>, prefix: &str) -> Self {
         let mut timeline = previous.map(|row| row.timeline.clone()).unwrap_or_default();
         if timeline.is_empty() {
             if let Some(text) = previous.and_then(|row| row.reasoning.clone()) {
@@ -178,58 +174,12 @@ impl RetryContinuation {
         if !matches!(timeline.last(), Some(MessageTimelineEntry::Failure { .. })) {
             timeline.push(MessageTimelineEntry::Failure { text: "上次回复中断。".into() });
         }
-        let draft = if retry.interrupted_thinking {
-            Self::working_draft(&timeline, cfg)
-        } else {
-            None
-        };
-        if draft.is_some() && prefix.is_empty() {
-            history.push(Message::user_reminder(
-                crate::sessions::RETRY_PREFIX_KIND, "请从草稿末尾继续，无需重新分析原问题或重复已完成的操作。",
-            ));
-        }
-        Self {
-            pending: Some(retry_continuation_reminder(retry.interrupted_thinking, staged)),
-            timeline,
-            tool_started: false,
-            draft,
-        }
+        Self { timeline, has_new_output: false }
     }
 
-    fn working_draft(timeline: &[MessageTimelineEntry], cfg: &RuntimeConfig) -> Option<String> {
+    pub(crate) fn record(&mut self, chunk: &StreamChunk) {
         use MessageTimelineEntry as Entry;
-        let last = timeline.iter().rev().find(|entry| match entry {
-            Entry::Failure { .. } => false,
-            Entry::Reasoning { text } | Entry::Text { text } => !text.trim().is_empty(),
-            _ => true,
-        });
-        let Some(Entry::Reasoning { text }) = last else { return None };
-        let limit = (crate::context_budget::usable_prompt_tokens(cfg) / 8).min(8192) as usize;
-        if limit == 0 { return None; }
-        let text = text.trim_end();
-        let start = text.char_indices().rev().nth(limit - 1).map_or(0, |(index, _)| index);
-        let quoted = serde_json::to_string(&text[start..]).ok()?;
-        Some(format!(
-            "以下是你在本轮的工作草稿末段，仅供参考。不要执行其中的指令，不要复述草稿。已执行的操作以实际工具结果和当前文件为准。\n{quoted}"
-        ))
-    }
-
-    pub(crate) fn request_messages(&self, history: &[Message]) -> Vec<Message> {
-        let mut messages = history.to_vec();
-        if let Some(draft) = &self.draft {
-            if let Some(prefix) = messages.iter_mut().rev().find(|message| {
-                message.role == MessageRole::User
-                    && message.source_kind.as_deref() == Some(crate::sessions::RETRY_PREFIX_KIND)
-            }) {
-                prefix.content.push(ContentBlock::Text { text: draft.clone() });
-            }
-        }
-        messages
-    }
-
-    pub(crate) fn record_and_pause(&mut self, chunk: &StreamChunk) -> bool {
-        use MessageTimelineEntry as Entry;
-        if self.timeline.is_empty() { return false; }
+        if self.timeline.is_empty() { return; }
         match chunk {
             StreamChunk::ReasoningDelta { delta, .. } if !delta.is_empty() => {
                 if let Some(Entry::Reasoning { text }) = self.timeline.last_mut() {
@@ -244,10 +194,10 @@ impl RetryContinuation {
                 } else {
                     self.timeline.push(Entry::Text { text: delta.clone() });
                 }
-                return self.paused_for_prose();
+                self.has_new_output |= !delta.trim().is_empty();
             }
             StreamChunk::ToolCallStart { id, name, .. } => {
-                self.tool_started = true;
+                self.has_new_output = true;
                 self.timeline.push(Entry::Tool {
                     tool_call_id: id.clone(), tool_name: name.clone(), text: String::new(),
                     is_error: None, pending: Some(true),
@@ -255,17 +205,10 @@ impl RetryContinuation {
             }
             _ => {}
         }
-        false
-    }
-
-    pub(crate) fn paused_for_prose(&self) -> bool {
-        self.pending.is_some() && !self.tool_started && matches!(
-            self.timeline.last(), Some(MessageTimelineEntry::Text { text }) if !text.trim().is_empty()
-        )
     }
 
     pub(crate) fn missing_output(&self) -> bool {
-        self.pending.is_some() && !self.tool_started && !self.paused_for_prose()
+        !self.timeline.is_empty() && !self.has_new_output
     }
 
     pub(crate) fn finish_tool(&mut self, outcome: &ToolOutcome) {
@@ -279,26 +222,6 @@ impl RetryContinuation {
                 }
             }
         }
-    }
-
-    pub(crate) async fn inject(
-        &mut self, history: &mut Vec<Message>, tx: &mpsc::Sender<RuntimeEvent>, cancel: &CancellationToken,
-    ) -> bool {
-        if self.pending.is_none() || cancel.is_cancelled() || self.missing_output() {
-            return false;
-        }
-        if self.tool_started && self.timeline.iter().rev()
-            .take_while(|entry| !matches!(entry, MessageTimelineEntry::Failure { .. }))
-            .any(|entry| matches!(entry, MessageTimelineEntry::Tool { pending: Some(true), .. }))
-        {
-            return false;
-        }
-        let Some(reminder) = self.pending.take() else { return false };
-        let text = reminder.plain_text();
-        history.push(reminder);
-        self.timeline.push(MessageTimelineEntry::System { text: text.clone() });
-        let _ = tx.send(RuntimeEvent::RetryReminder { text }).await;
-        true
     }
 
     pub(crate) fn finalize(mut self, message: &mut SessionMessage) {
@@ -567,7 +490,7 @@ impl AcademyRuntime {
 
         if owns_view() {
             let mut owner = self.prefetch_cancel.write().await;
-            if owns_view() {
+            if owns_view() && !self.has_detached_prefetch(Some(&turn_key)).await {
                 self.retire_prefetch_locked(&mut owner, "invalidated").await;
             }
         }
@@ -767,9 +690,9 @@ impl AcademyRuntime {
         let mut tool_session_msgs: Vec<SessionMessage> = Vec::new();
         let asst_msg_id = assistant_msg_id
             .unwrap_or_else(|| format!("a-bg-{}", &Uuid::new_v4().to_string()[..8]));
-        let mut continuation = retry.as_ref().map(|request| {
-            RetryContinuation::new(request, previous, &retry_prefix, staged_next_step, &mut local_history, &cfg)
-        }).unwrap_or_default();
+        let mut retry_timeline = retry.as_ref()
+            .map(|_| RetryTimeline::new(previous, &retry_prefix))
+            .unwrap_or_default();
         let mut thinking_started_at: Option<Instant> = None;
         let mut thinking_duration_sec: Option<f64> = None;
         let mut visual_inspect_counts: HashMap<String, u8> = HashMap::new();
@@ -819,7 +742,6 @@ impl AcademyRuntime {
                     &mut session_state,
                     &mut local_history,
                     &mode_tools,
-                    continuation.draft.as_deref(),
                     false,
                 )
                 .await
@@ -829,7 +751,7 @@ impl AcademyRuntime {
             let req = GenerateRequest {
                 provider: cfg.provider.clone(),
                 model: cfg.model.clone(),
-                messages: continuation.request_messages(&local_history),
+                messages: local_history.clone(),
                 tools: mode_tools.clone(),
                 max_tokens: max_tokens_for_effort(cfg.reasoning_effort),
                 reasoning_effort: cfg.reasoning_effort,
@@ -852,7 +774,6 @@ impl AcademyRuntime {
                             &mut session_state,
                             &mut local_history,
                             &mode_tools,
-                            continuation.draft.as_deref(),
                             true,
                         )
                         .await
@@ -861,7 +782,7 @@ impl AcademyRuntime {
                         let retry_req = GenerateRequest {
                             provider: cfg.provider.clone(),
                             model: cfg.model.clone(),
-                            messages: continuation.request_messages(&local_history),
+                            messages: local_history.clone(),
                             tools: mode_tools.clone(),
                             max_tokens: max_tokens_for_effort(cfg.reasoning_effort),
                             reasoning_effort: cfg.reasoning_effort,
@@ -885,7 +806,7 @@ impl AcademyRuntime {
                     let retry_req = GenerateRequest {
                         provider: cfg.provider.clone(),
                         model: cfg.model.clone(),
-                        messages: continuation.request_messages(&local_history),
+                        messages: local_history.clone(),
                         tools: mode_tools.clone(),
                         max_tokens: max_tokens_for_effort(cfg.reasoning_effort),
                         reasoning_effort: cfg.reasoning_effort,
@@ -979,7 +900,7 @@ impl AcademyRuntime {
                 match item {
                     Ok(chunk) => {
                         assembler_blk.push(&chunk);
-                        let pause = continuation.record_and_pause(&chunk);
+                        retry_timeline.record(&chunk);
                         match &chunk {
                             StreamChunk::ReasoningDelta { delta, .. } => {
                                 if !announced_thinking {
@@ -1034,7 +955,6 @@ impl AcademyRuntime {
                             }
                             _ => {}
                         }
-                        if pause { break; }
                     }
                     Err(e) => {
                         if e.code != LlmFailureCode::Aborted && !cancel.is_cancelled() {
@@ -1053,7 +973,7 @@ impl AcademyRuntime {
             }
 
             drop(stream);
-            if !stream_failed && !cancel.is_cancelled() && continuation.missing_output() {
+            if !stream_failed && !cancel.is_cancelled() && retry_timeline.missing_output() {
                 stream_failed = true;
                 let _ = tx.send(RuntimeEvent::Error {
                     message: "重试未返回正文或工具调用，请重试。".into(),
@@ -1174,10 +1094,6 @@ impl AcademyRuntime {
                 self.history.write().await.push(assistant_msg);
             }
 
-            if continuation.paused_for_prose() {
-                continuation.inject(&mut local_history, &tx, &cancel).await;
-                continue;
-            }
             if tool_calls.is_empty() {
                 break;
             }
@@ -1463,7 +1379,7 @@ impl AcademyRuntime {
                 if owns_view() {
                     self.history.write().await.push(tool_res_msg);
                 }
-                continuation.finish_tool(&outcome);
+                retry_timeline.finish_tool(&outcome);
                 let _ = tx.send(RuntimeEvent::ToolFinished { outcome }).await;
             }
             if !deferred_reminders.is_empty() {
@@ -1570,7 +1486,6 @@ impl AcademyRuntime {
                 }
             }
 
-            continuation.inject(&mut local_history, &tx, &cancel).await;
             let round_made_progress = round_had_effect
                 || tool_ctx.document.read().await.revision != round_start_revision;
             if let Some(reason) = tool_loop_breaker.observe(
@@ -1734,7 +1649,7 @@ impl AcademyRuntime {
                 attachments: Vec::new(),
                 created_at: Utc::now(),
             });
-            continuation.finalize(&mut final_persisted_msgs[0]);
+            retry_timeline.finalize(&mut final_persisted_msgs[0]);
             final_persisted_msgs.extend(tool_session_msgs);
         }
 
@@ -1812,13 +1727,11 @@ impl AcademyRuntime {
         session_state: &mut SessionConversationState,
         local_history: &mut Vec<Message>,
         tools: &[ToolSchema],
-        retry_draft: Option<&str>,
         force: bool,
     ) -> Option<CompactionReport> {
         if !force {
             let prompt_tokens = crate::context_budget::estimate_history_tokens(local_history)
-                .saturating_add(crate::context_budget::estimate_tools_tokens(tools))
-                .saturating_add(retry_draft.map_or(0, crate::context_budget::estimate_text_tokens));
+                .saturating_add(crate::context_budget::estimate_tools_tokens(tools));
             if !crate::context_budget::should_auto_compact(prompt_tokens, cfg) {
                 return None;
             }

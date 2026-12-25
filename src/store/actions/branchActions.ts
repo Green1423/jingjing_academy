@@ -17,6 +17,7 @@ import {
 } from '@/utils/teachingBranches';
 import {
   isBranchSession,
+  isBranchProducing,
   isStepBranchSession,
   isTeachingBranchSession,
   classroomSessionIdOf,
@@ -92,7 +93,7 @@ export const createBranchActions = ({ set, get }: StoreActionContext): Pick<
         const finished = (get().doc.sessions ?? []).find((session) => session.id === sessionId);
         const reply = [...(finished?.messages ?? [])]
           .reverse()
-          .find((message) => message.role === 'assistant');
+          .find((message) => message.role === 'assistant' && !message.id.startsWith('prefill-'));
         const failed = Boolean(reply?.isError) || Boolean(reply?.text?.startsWith('⚠️')) || !reply;
         branchSucceeded = !failed;
         set((state) =>
@@ -294,7 +295,7 @@ export const createBranchActions = ({ set, get }: StoreActionContext): Pick<
       const branch = (before.doc.sessions ?? []).find((session) => session.id === sessionId);
       if (!branch || !isBranchSession(branch)) return false;
       const liveKey = sessionTurnKey(nbId, sessionId);
-      if (before.runningTurns[liveKey]) {
+      if (isBranchProducing(branch, liveKey, before.runningTurns, before.prefillChat?.job.turnKey)) {
         before.showToast('这条支线正在运行，请等它完成后再重置');
         return false;
       }

@@ -18,7 +18,6 @@ import {
   withRetryHint,
 } from '@/utils/retry';
 import {
-  appendRetryReminder,
   failAssistantMessage,
   finalizeAssistantPendingTools,
   resetAssistantForRetry,
@@ -406,16 +405,14 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
         trimmed,
         (ev: RuntimeEvent) => {
           if (attempt.failed || stopped) return;
-          if (ev.type === 'text-delta' || ev.type === 'reasoning-delta' || ev.type === 'retry-reminder' ||
+          if (ev.type === 'text-delta' || ev.type === 'reasoning-delta' ||
               ev.type === 'tool-started' || ev.type === 'tool-finished') progress.schedule();
           if (ev.type === 'reasoning-delta' || ev.type === 'text-delta') {
             deltaBatcher.push(ev.type === 'reasoning-delta' ? 'reasoning' : 'text', ev.delta);
             return;
           }
           deltaBatcher.flush();
-          if (ev.type === 'retry-reminder' && retryPlan) {
-            appendToTarget(rows => appendRetryReminder(rows, assistantId, ev.text));
-          } else if (ev.type === 'tool-started' || ev.type === 'tool-finished') {
+          if (ev.type === 'tool-started' || ev.type === 'tool-finished') {
             appendToTarget(msgs => applyToolEvent(msgs, assistantId, ev, targetIsSystem ? 'sys-t-' : 'cm-t-'));
             if (ev.type === 'tool-finished' && isApprovalTimeoutOutcome(ev.outcome)) {
               const pending = get().pendingApproval;
@@ -510,7 +507,6 @@ export const createConciergeActions = ({ set, get }: StoreActionContext): Pick<
             ? {
                 hasPartial: conciergeContinues,
                 partialText: conciergeContinues ? (retryPlan?.text ?? '') : '',
-                interruptedThinking: retryPlan?.interruptedThinking,
                 hasToolProgress: retryPlan?.hasToolProgress,
                 userMessageId: retryState.userMessageId,
                 attemptId: recovery.attemptId,

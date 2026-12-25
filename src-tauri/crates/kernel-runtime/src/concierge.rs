@@ -1,5 +1,5 @@
 use crate::sessions::{concierge_turn_key, TurnRetryRequest};
-use crate::turn::{append_turn_input, RetryContinuation, ToolLoopBreaker};
+use crate::turn::{append_turn_input, RetryTimeline, ToolLoopBreaker};
 use crate::turn_context::build_user_turn_message;
 use crate::visual_feedback::strip_visual_inspect_images;
 use crate::{AcademyRuntime, RuntimeEvent, TurnImageInput};
@@ -259,9 +259,9 @@ impl AcademyRuntime {
         let retry_prefix = append_turn_input(
             &mut messages, build_user_turn_message(&user_prompt, images), None, retry.as_ref(),
         );
-        let mut continuation = retry.as_ref().map(|request|
-            RetryContinuation::new(request, previous, &retry_prefix, false, &mut messages, &cfg)
-        ).unwrap_or_default();
+        let mut retry_timeline = retry.as_ref()
+            .map(|_| RetryTimeline::new(previous, &retry_prefix))
+            .unwrap_or_default();
 
         let (ask_tx, mut ask_rx) = mpsc::channel::<AskUserRequest>(8);
         let tx_for_asks = tx.clone();
@@ -357,7 +357,7 @@ impl AcademyRuntime {
             let req = GenerateRequest {
                 provider: cfg.provider.clone(),
                 model: cfg.model.clone(),
-                messages: continuation.request_messages(&messages),
+                messages: messages.clone(),
                 tools: concierge_tools.clone(),
                 max_tokens: 8192,
                 reasoning_effort: cfg.reasoning_effort,
@@ -375,7 +375,7 @@ impl AcademyRuntime {
                     let retry_req = GenerateRequest {
                         provider: cfg.provider.clone(),
                         model: cfg.model.clone(),
-                        messages: continuation.request_messages(&messages),
+                        messages: messages.clone(),
                         tools: concierge_tools.clone(),
                         max_tokens: 8192,
                         reasoning_effort: cfg.reasoning_effort,
@@ -417,7 +417,7 @@ impl AcademyRuntime {
                 match item {
                     Ok(chunk) => {
                         blk.push(&chunk);
-                        let pause = continuation.record_and_pause(&chunk);
+                        retry_timeline.record(&chunk);
                         match &chunk {
                             StreamChunk::ReasoningDelta { delta, .. } => {
                                 accumulated_reasoning.push_str(delta);
@@ -449,7 +449,6 @@ impl AcademyRuntime {
                             }
                             _ => {}
                         }
-                        if pause { break; }
                     }
                     Err(e) => {
                         if e.code != LlmFailureCode::Aborted && !cancel.is_cancelled() {
@@ -466,7 +465,7 @@ impl AcademyRuntime {
             }
 
             drop(stream);
-            if !stream_failed && !cancel.is_cancelled() && continuation.missing_output() {
+            if !stream_failed && !cancel.is_cancelled() && retry_timeline.missing_output() {
                 stream_failed = true;
                 let _ = tx.send(RuntimeEvent::Error {
                     message: "重试未返回正文或工具调用，请重试。".into(),
@@ -502,10 +501,6 @@ impl AcademyRuntime {
                 })
                 .collect();
             messages.push(assistant_msg);
-            if continuation.paused_for_prose() {
-                continuation.inject(&mut messages, &tx, &cancel).await;
-                continue;
-            }
             if tool_calls.is_empty() {
                 break;
             }
@@ -570,10 +565,9 @@ impl AcademyRuntime {
                     &outcome.content,
                     outcome.is_error,
                 ));
-                continuation.finish_tool(&outcome);
+                retry_timeline.finish_tool(&outcome);
                 let _ = tx.send(RuntimeEvent::ToolFinished { outcome }).await;
             }
-            continuation.inject(&mut messages, &tx, &cancel).await;
             let tdoc_snap = turn_doc.read().await.clone();
             if let Err(message) = self.persist_concierge_doc_update_from_base(
                 &tdoc_snap,
@@ -652,7 +646,7 @@ impl AcademyRuntime {
                 attachments: Vec::new(),
                 created_at: Utc::now(),
             });
-            continuation.finalize(&mut final_msgs[0]);
+            retry_timeline.finalize(&mut final_msgs[0]);
             final_msgs.extend(tool_msgs);
         }
         let final_tdoc = turn_doc.read().await.clone();

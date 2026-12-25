@@ -64,9 +64,18 @@ import type { AcademyStore } from '../types';
 import type { StoreActionContext } from '../actionContext';
 import { resetTransientSessionState } from './notebookActions';
 import { stepExitPatch } from '../stepExit';
+import { hasClassroomPrefill } from '../prefillChat';
 
 // Returning to A via B must not let the first A release the second A's hold.
 const openingSession = new WeakMap<StoreActionContext['get'], symbol>();
+
+// Notify the runtime before changing teaching mode. Flush immediately so a
+// quick return cannot coalesce the departure and arrival into a single save.
+async function savePrefillDeparture(doc: CanvasDocument) {
+  const saved = api.saveDocument(doc);
+  await api.flushDocumentSaves();
+  return saved;
+}
 
 export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
   AcademyStore,
@@ -288,6 +297,11 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
     }
 
     try {
+      const leavingPrefill = previousSessionId !== sessionId && hasClassroomPrefill(before);
+      if (leavingPrefill) {
+        if (!(await savePrefillDeparture(get().doc))) return;
+        if (openingSession.get(get) !== opening || get().doc.id !== finalDoc.id || get().activeSessionId !== sess.id) return;
+      }
       if (!isRunningTarget) {
         await get().updateConfigPartial({
           teachingMode:
@@ -299,7 +313,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       }
       const latest = get();
       if (openingSession.get(get) !== opening || latest.doc.id !== finalDoc.id || latest.activeSessionId !== sess.id) return;
-      await api.saveDocument(latest.doc);
+      if (!leavingPrefill) await api.saveDocument(latest.doc);
     } finally {
       // update_config + save_document both invalidate any prefetch started while
       // they were in flight. Release the hold only after both reached the backend,
@@ -936,7 +950,8 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
   startNewSession: async (initialPrompt, customTitle, opts) => {
     flushNoteDraft();
     get().stopSpeaking();
-    const flushed = syncWorkingStageIntoSession(get().doc, get().activeSessionId);
+    const before = get();
+    const flushed = syncWorkingStageIntoSession(before.doc, before.activeSessionId);
     const trimmed = initialPrompt?.trim() ?? '';
     const title =
       customTitle?.trim() ||
@@ -945,6 +960,7 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       ? (flushed.sessions ?? []).find((session) => session.id === opts.sessionId)
       : undefined;
     const id = existingSession?.id ?? `sess-${Date.now().toString(36)}`;
+    const leavingPrefill = id !== before.activeSessionId && hasClassroomPrefill(before);
     const nowIso = new Date().toISOString();
     const targetStage: StageKind = opts?.targetStage ?? 'none';
     const teachingMode: TeachingMode =
@@ -1014,6 +1030,8 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       viewMode: 'session',
       activeSessionId: id,
       prefetchHold: false,
+      stepCandidate: null,
+      pendingStepPrefetch: null,
       activeTab: stageTab,
       chatItems,
       mobileSessionPane: targetStage === 'none' ? 'chat' : 'stage',
@@ -1049,12 +1067,16 @@ export const createSessionActions = ({ set, get }: StoreActionContext): Pick<
       lessonNextSuggestions: [],
     });
 
+    if (leavingPrefill) {
+      if (!(await savePrefillDeparture(get().doc))) return;
+      if (get().doc.id !== nextDoc.id || get().activeSessionId !== id) return;
+    }
     await get().updateConfigPartial({
       teachingMode,
       selectiveSkills: opts?.skills ?? [],
     });
     if (get().doc.id !== nextDoc.id || get().activeSessionId !== id) return;
-    if (!(await api.saveDocument(get().doc))) return;
+    if (!leavingPrefill && !(await api.saveDocument(get().doc))) return;
     if (get().doc.id !== nextDoc.id || get().activeSessionId !== id) return;
 
     if (trimmed || (opts?.images && opts.images.length > 0)) {

@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useAcademyStore } from '@/store/useAcademyStore';
 import { sessionTurnKey } from '@/store/documentHelpers';
-import { withoutMatchingPrefill } from '@/store/prefillChat';
+import { mergeNextPrefill, prefillMatchesVisibleClassroom, prefillPairPrefix, withoutMatchingPrefill } from '@/store/prefillChat';
 import { timelineToolRowIds } from '@/utils/messageTimeline';
 import { useFreshIds } from '@/utils/motion';
 import { isChatRetryLabel } from '@/utils/retry';
@@ -27,8 +27,10 @@ export function useSessionChat(input: string, setInput: (value: string) => void,
       turnKey,
       activeSession,
       chatItems: s.chatItems,
-      prefill: !hall && !isStepFollowupMode && s.prefillChat?.job.turnKey === turnKey &&
-        s.prefillChat.job.baseCanvasRev === s.doc.revision && !isStepBranchSession(activeSession)
+      nextPrefix: s.isRunning && s.streamingAssistantId && !isStepFollowupMode && !hall
+        ? prefillPairPrefix(s) : null,
+      prefill: !hall && !isStepFollowupMode && s.prefillChat &&
+        prefillMatchesVisibleClassroom(s, s.prefillChat) && !isStepBranchSession(activeSession)
         ? s.prefillChat : null,
       isRunning: s.isRunning,
       isThinking: s.isThinking,
@@ -44,10 +46,14 @@ export function useSessionChat(input: string, setInput: (value: string) => void,
   const branchPickerEmpty = stepFollowupSurfaceIsEmpty(activeSession, isStepFollowupMode);
   const displayedItems = useMemo(() => {
     if (branchPickerEmpty) return EMPTY;
-    if (!prefill) return withoutInheritedStepBranchMessages(activeSession, chatItems);
+    if (!prefill) {
+      const rows = state.nextPrefix && state.streamingAssistantId
+        ? mergeNextPrefill(chatItems, state.streamingAssistantId, state.nextPrefix, true) : chatItems;
+      return withoutInheritedStepBranchMessages(activeSession, rows);
+    }
     const history = withoutMatchingPrefill(chatItems, prefill.prefix, prefill.job.prompt);
     return [...history, prefill.user, prefill.assistant];
-  }, [branchPickerEmpty, activeSession, chatItems, prefill]);
+  }, [branchPickerEmpty, activeSession, chatItems, prefill, state.nextPrefix, state.streamingAssistantId]);
   const timelineRowIds = useMemo(() => timelineToolRowIds(displayedItems), [displayedItems]);
   // Keep track of existing classroom messages even while the picker hides them.
   const ids = useMemo(() => chatItems.map(item => item.id), [chatItems]);

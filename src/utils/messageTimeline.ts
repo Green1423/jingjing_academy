@@ -9,28 +9,31 @@ import type { ChatDrawerItem, MessageTimelineEntry, RuntimeEvent, SessionMessage
  * render them chronologically.
  */
 
-export function assistantEntries(message: Pick<SessionMessage, 'text' | 'reasoning' | 'timeline'>): MessageTimelineEntry[] {
-  if (message.timeline?.length) return message.timeline;
-  const entries: MessageTimelineEntry[] = [];
-  if (message.reasoning) entries.push({ kind: 'reasoning', text: message.reasoning });
-  if (message.text) entries.push({ kind: 'text', text: message.text });
-  return entries;
+// Older releases saved a retry instruction between two chunks of the same reply.
+const legacyRetryNotice = /^上次回复(?:在思考时)?中断。请从当前进度继续，避免重复已有正文或已完成的操作。(?:上次未提交的 Step 草稿已丢弃，请重新构建。)?$/;
+
+function isLegacyRetryNotice(entry: MessageTimelineEntry) {
+  return entry.kind === 'system' && legacyRetryNotice.test(entry.text.trim());
 }
 
-export function retryNoticePositions(entries: readonly MessageTimelineEntry[], retrying: boolean) {
-  const paired = new Map<number, number>();
-  let failure = -1;
-  for (let index = 0; index < entries.length; index++) {
-    const entry = entries[index];
-    if (entry.kind === 'failure') failure = index;
-    if (entry.kind === 'system' && failure !== -1) {
-      paired.set(failure, index);
-      paired.set(index, failure);
-      failure = -1;
+export function assistantEntries(message: Pick<SessionMessage, 'text' | 'reasoning' | 'timeline'>): MessageTimelineEntry[] {
+  const entries: MessageTimelineEntry[] = [];
+  if (!message.timeline?.length) {
+    if (message.reasoning) entries.push({ kind: 'reasoning', text: message.reasoning });
+    if (message.text) entries.push({ kind: 'text', text: message.text });
+    return entries;
+  }
+  if (!message.timeline.some(isLegacyRetryNotice)) return message.timeline;
+  for (const entry of message.timeline) {
+    if (isLegacyRetryNotice(entry)) continue;
+    const last = entries.at(-1);
+    if (entry.kind === 'text' && last?.kind === 'text') {
+      entries[entries.length - 1] = { ...last, text: last.text + entry.text };
+    } else {
+      entries.push(entry);
     }
   }
-  if (retrying && failure !== -1) paired.set(failure, -1);
-  return paired;
+  return entries;
 }
 
 export function appendTimelineDelta(
@@ -178,25 +181,6 @@ export function failAssistantMessage(
       isError: true,
       timeline: alreadyWarned ? timeline : [...timeline, { kind: 'failure' as const, text: warningText }],
     };
-  });
-}
-
-export function appendRetryReminder(
-  messages: readonly SessionMessage[],
-  assistantId: string,
-  text: string,
-): SessionMessage[] {
-  return messages.map(message => {
-    if (message.id !== assistantId || message.role !== 'assistant') return message;
-    const entries = assistantEntries(message);
-    let hasOutput = false;
-    for (let index = entries.length - 1; index >= 0; index--) {
-      const entry = entries[index];
-      if (entry.kind === 'system' || (entry.kind === 'tool' && entry.pending)) return message;
-      if (entry.kind === 'failure') break;
-      if (entry.kind === 'tool' || (entry.kind === 'text' && entry.text.trim())) hasOutput = true;
-    }
-    return hasOutput ? { ...message, timeline: [...entries, { kind: 'system', text }] } : message;
   });
 }
 

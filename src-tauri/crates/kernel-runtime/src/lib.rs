@@ -96,9 +96,6 @@ pub enum RuntimeEvent {
     TextDelta {
         delta: String,
     },
-    RetryReminder {
-        text: String,
-    },
     ToolStarted {
         id: String,
         name: String,

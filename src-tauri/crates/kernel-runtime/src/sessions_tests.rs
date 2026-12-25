@@ -1183,11 +1183,13 @@
         let mut history = vec![
             Message::user("请解释极限"),
             Message::user_reminder(super::RETRY_PREFIX_KIND, "从上文继续"),
-            super::retry_continuation_reminder(false, true),
+            Message {
+                source_kind: Some("retry-continuation".into()),
+                ..Message::system("旧版重试提示")
+            },
             Message::user_reminder("other-runtime", "保留其它提醒"),
         ];
         assert_eq!(history.len(), 4);
-        assert!(history[2].plain_text().contains("未提交的 Step"));
         super::strip_retry_continuation_reminders(&mut history);
         assert_eq!(history.len(), 2);
         assert_eq!(history[0].plain_text(), "请解释极限");

@@ -4,6 +4,7 @@ import test from 'node:test';
 import {
   effectiveTeachingBranchProduction,
   hasProducedTeachingWork,
+  isBranchProducing,
 } from '../src/utils/sessionBranches.ts';
 
 const blankStage = {
@@ -25,6 +26,24 @@ const branch = (production, messages, stageData = blankStage) => ({
   viewState: { branchKind: 'teaching-task', branchProduction: production },
 });
 const workStage = { ...blankStage, cards: [{ id: 'card-1' }], steps: [{ stepIndex: 1 }] };
+
+test('a live classroom prefill overrides the interruption checkpoint only for its own teaching branch', () => {
+  const key = 'session:book:lesson';
+  const lesson = branch('done', [msg('assistant', '已讲完第一步')], workStage);
+  lesson.viewState.branchParentSessionId = 'main';
+  const status = prefill => isBranchProducing(lesson, key, {}, prefill)
+    ? 'running' : effectiveTeachingBranchProduction(lesson);
+  assert.equal(status(key), 'running', 'waiting for first delta');
+  lesson.messages.push(msg('assistant', '半段', { id: 'prefill-2-a-assistant', isError: true }));
+  assert.equal(status(key), 'running');
+  assert.equal(status('session:other:lesson'), 'error');
+  assert.equal(status('session:book:other'), 'error');
+  assert.equal(status(undefined), 'error', 'cold start');
+  assert.equal(isBranchProducing({ viewState: { branchParentSessionId: 'lesson' } }, key, {}, key), false);
+  assert.equal(isBranchProducing(lesson, key, { [key]: true }, undefined), true);
+  lesson.messages.at(-1).isError = false;
+  assert.equal(status(undefined), 'done');
+});
 
 test('blank templates are not mistaken for produced work', () => {
   assert.equal(hasProducedTeachingWork(blankStage), false);

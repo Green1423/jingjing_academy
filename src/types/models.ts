@@ -984,7 +984,6 @@ export type RuntimeEvent =
   | { type: 'thinking-started' }
   | { type: 'reasoning-delta'; delta: string }
   | { type: 'text-delta'; delta: string }
-  | { type: 'retry-reminder'; text: string }
   | { type: 'tool-started'; id: string; name: string }
   | { type: 'tool-finished'; outcome: { toolCallId: string; toolName: string; content: string; isError: boolean; lessonCompleted?: boolean } }
   | { type: 'ui-effect'; effect: StudyUiEffect }
