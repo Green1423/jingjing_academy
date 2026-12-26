@@ -1,0 +1,462 @@
+name: Build all platforms
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-all-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  NODE_VERSION: "24"
+  PNPM_VERSION: "11.23.0"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows-portable:
+    name: Windows ${{ matrix.arch }} portable
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-latest
+            target: x86_64-pc-windows-msvc
+          - arch: arm64
+            runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+          run_install: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          key: windows-${{ matrix.arch }}
+          cache-on-failure: true
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      # scripts/tauri.mjs selects the GNU toolchain on Windows when
+      # RUSTUP_TOOLCHAIN is unset. Force rustup's "stable" toolchain so each
+      # Windows runner uses its own native MSVC target instead.
+      - name: Build release executable
+        shell: pwsh
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: pnpm tauri build --target ${{ matrix.target }} --no-bundle --ci
+
+      - name: Package portable zip
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $version = (Get-Content -Raw -Encoding UTF8 package.json | ConvertFrom-Json).version
+          $arch = "${{ matrix.arch }}"
+          $target = "${{ matrix.target }}"
+          $releaseDir = "src-tauri/target/$target/release"
+          $binary = Join-Path $releaseDir "jingjing-academy.exe"
+          $loader = Join-Path $releaseDir "WebView2Loader.dll"
+
+          if (-not (Test-Path -LiteralPath $binary)) {
+            throw "Executable not found: $binary"
+          }
+
+          if (-not (Test-Path -LiteralPath $loader)) {
+            $dllArch = if ($arch -eq "x64") { "x64" } else { "arm64" }
+            $candidate = Get-ChildItem (Join-Path $releaseDir "build/webview2-com-sys") `
+              -Recurse -Filter "WebView2Loader.dll" -ErrorAction SilentlyContinue |
+              Where-Object { $_.Directory.Name -eq $dllArch } |
+              Select-Object -First 1
+            if (-not $candidate) { throw "WebView2Loader.dll ($dllArch) not found under $releaseDir" }
+            $loader = $candidate.FullName
+          }
+
+          function Get-PeMachine([string]$Path) {
+            $stream = [IO.File]::OpenRead($Path)
+            try {
+              $reader = [IO.BinaryReader]::new($stream)
+              $stream.Position = 0x3c
+              $peOffset = $reader.ReadInt32()
+              $stream.Position = $peOffset + 4
+              return $reader.ReadUInt16()
+            } finally {
+              $stream.Dispose()
+            }
+          }
+
+          $expectedMachine = if ($arch -eq "x64") { 0x8664 } else { 0xAA64 }
+          $binaryMachine = Get-PeMachine $binary
+          $loaderMachine = Get-PeMachine $loader
+          if ($binaryMachine -ne $expectedMachine) {
+            throw ("Unexpected executable PE machine 0x{0:X4}; expected 0x{1:X4}" -f $binaryMachine, $expectedMachine)
+          }
+          if ($loaderMachine -ne $expectedMachine) {
+            throw ("Unexpected WebView2Loader PE machine 0x{0:X4}; expected 0x{1:X4}" -f $loaderMachine, $expectedMachine)
+          }
+
+          $stage = Join-Path $env:RUNNER_TEMP "jingjing-portable-$arch"
+          Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Path $stage -Force | Out-Null
+          Copy-Item -LiteralPath $binary -Destination (Join-Path $stage "鲸鲸大学堂.exe")
+          Copy-Item -LiteralPath $loader -Destination (Join-Path $stage "WebView2Loader.dll")
+
+          $usage = @(
+            "鲸鲸大学堂 $version Windows $arch 便携版",
+            "",
+            "使用说明：",
+            "1. 解压本压缩包到任意可写目录（请保持 鲸鲸大学堂.exe 与 WebView2Loader.dll 在同一目录）。",
+            "2. 双击 鲸鲸大学堂.exe 即可运行（依赖系统自带 Microsoft Edge WebView2 Runtime）。",
+            ""
+          ) -join "`n"
+          [IO.File]::WriteAllText((Join-Path $stage "使用说明.txt"), $usage, [Text.UTF8Encoding]::new($false))
+
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          $zip = Join-Path $PWD "dist/鲸鲸大学堂_${version}_${arch}_portable.zip"
+          Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [IO.Compression.ZipFile]::CreateFromDirectory(
+            $stage,
+            $zip,
+            [IO.Compression.CompressionLevel]::Optimal,
+            $false,
+            [Text.Encoding]::UTF8
+          )
+          Get-FileHash -Algorithm SHA256 -LiteralPath $zip |
+            ForEach-Object { "{0}  {1}" -f $_.Hash.ToLowerInvariant(), (Split-Path $_.Path -Leaf) }
+
+      - name: Upload Windows package
+        uses: actions/upload-artifact@v4
+        with:
+          name: jingjing-windows-${{ matrix.arch }}-portable
+          path: dist/*.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  linux-packages:
+    name: Linux ${{ matrix.arch }} packages
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            bundles: deb,rpm
+          - arch: arm64
+            runner: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+            bundles: deb
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+          run_install: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          key: linux-${{ matrix.arch }}
+          cache-on-failure: true
+
+      - name: Install Linux build dependencies
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential curl wget file pkg-config \
+            libssl-dev libgtk-3-dev libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev librsvg2-dev libxdo-dev \
+            patchelf rpm
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build Linux packages
+        run: pnpm tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} --ci
+
+      - name: Collect Linux packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          bundle="src-tauri/target/${{ matrix.target }}/release/bundle"
+          mkdir -p dist
+          shopt -s nullglob
+          debs=("$bundle"/deb/*.deb)
+          rpms=("$bundle"/rpm/*.rpm)
+          if [ "${#debs[@]}" -eq 0 ]; then
+            echo "::error::No .deb package produced under $bundle/deb"
+            exit 1
+          fi
+          cp "${debs[@]}" dist/
+          if [[ "${{ matrix.bundles }}" == *rpm* ]]; then
+            if [ "${#rpms[@]}" -eq 0 ]; then
+              echo "::error::No .rpm package produced under $bundle/rpm"
+              exit 1
+            fi
+            cp "${rpms[@]}" dist/
+          fi
+          ls -lh dist
+
+      - name: Upload Linux packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: jingjing-linux-${{ matrix.arch }}-packages
+          path: |
+            dist/*.deb
+            dist/*.rpm
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  android-apk:
+    name: Android arm64 APK
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    env:
+      ANDROID_PLATFORM: platforms;android-37.0
+      ANDROID_BUILD_TOOLS: build-tools;36.0.0
+      ANDROID_NDK_VERSION: 28.2.13676358
+      # NDK r28 aligns native libraries for 16 KiB pages by default. Keep the
+      # linker flags explicit and check the produced library below as well.
+      RUSTFLAGS: "-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+          run_install: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android platform, build-tools and NDK
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager --install "platform-tools" "$ANDROID_PLATFORM" "$ANDROID_BUILD_TOOLS" "ndk;$ANDROID_NDK_VERSION"
+          ndk_dir="$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION"
+          test -d "$ndk_dir"
+          echo "NDK_HOME=$ndk_dir" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ndk_dir" >> "$GITHUB_ENV"
+
+      - name: Set up Rust for Android
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          targets: aarch64-linux-android
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          key: android-arm64
+          cache-on-failure: true
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      # Desktop builds intentionally keep "rlib" only to avoid a MinGW DLL
+      # limit. Mobile requires cdylib/staticlib for the generated Android
+      # RustPlugin; change this only in the disposable CI workspace.
+      - name: Enable Android library artifact types
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          cargo = Path("src-tauri/Cargo.toml")
+          text = cargo.read_text(encoding="utf-8")
+          old = 'crate-type = ["rlib"]'
+          new = 'crate-type = ["staticlib", "cdylib", "rlib"]'
+          if old not in text:
+              raise SystemExit("expected crate-type=[\"rlib\"] was not found; update the workflow")
+          cargo.write_text(text.replace(old, new, 1), encoding="utf-8")
+          print("Patched src-tauri/Cargo.toml for Android build")
+          PY
+
+      # Do not run "tauri android init" here: the tracked gen/android project
+      # contains project-specific overrides. The build command fills in the
+      # gitignored Gradle settings generated from this runner's local paths.
+      - name: Build release APK
+        run: pnpm tauri android build --target aarch64 --apk --ci
+
+      - name: Collect and validate APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./package.json').version")"
+          output_root="src-tauri/gen/android/app/build/outputs/apk"
+          apk="$(find "$output_root" -type f -path '*/release/*' -name '*release.apk' | sort | head -n 1)"
+          if [ -z "$apk" ]; then
+            echo "::error::No release APK found under $output_root"
+            exit 1
+          fi
+          if ! unzip -l "$apk" | grep -q 'lib/arm64-v8a/libjingjing_academy_lib.so'; then
+            echo "::error::APK is missing the arm64 application library"
+            exit 1
+          fi
+          build_tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
+          "$build_tools/apksigner" verify --verbose "$apk"
+          mkdir -p dist
+          cp "$apk" "dist/鲸鲸大学堂_${version}_arm64.apk"
+          ls -lh "dist/鲸鲸大学堂_${version}_arm64.apk"
+
+      - name: Upload Android APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: jingjing-android-arm64-apk
+          path: dist/*.apk
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  bundle:
+    name: Checksums and all-platform bundle
+    if: ${{ always() && needs.windows-portable.result == 'success' && needs.linux-packages.result == 'success' && needs.android-apk.result == 'success' }}
+    needs:
+      - windows-portable
+      - linux-packages
+      - android-apk
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: jingjing-*
+          path: dist
+          merge-multiple: true
+
+      - name: Verify artifact set and generate checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./package.json').version")"
+          names=(
+            "JingjingAcademy-${version}-1.x86_64.rpm"
+            "JingjingAcademy_${version}_amd64.deb"
+            "JingjingAcademy_${version}_arm64.deb"
+            "鲸鲸大学堂_${version}_arm64.apk"
+            "鲸鲸大学堂_${version}_arm64_portable.zip"
+            "鲸鲸大学堂_${version}_x64_portable.zip"
+          )
+          for name in "${names[@]}"; do
+            if [ ! -s "dist/$name" ]; then
+              echo "::error::Missing expected artifact: $name"
+              exit 1
+            fi
+          done
+          actual="$(find dist -maxdepth 1 -type f | wc -l)"
+          if [ "$actual" -ne "${#names[@]}" ]; then
+            echo "::error::Expected ${#names[@]} artifact files, found $actual"
+            find dist -maxdepth 1 -type f -printf '%f\n' | sort
+            exit 1
+          fi
+          (cd dist && sha256sum "${names[@]}" > "SHA256SUMS-${version}.txt")
+          cat "dist/SHA256SUMS-${version}.txt"
+          echo "### All-platform release artifacts" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          cat "dist/SHA256SUMS-${version}.txt" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload complete all-platform bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: jingjing-academy-${{ github.sha }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30
+
+  publish-release:
+    name: Publish tagged GitHub release
+    if: ${{ startsWith(github.ref, 'refs/tags/v') && needs.bundle.result == 'success' }}
+    needs:
+      - bundle
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download complete bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: jingjing-academy-${{ github.sha }}
+          path: dist
+
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
