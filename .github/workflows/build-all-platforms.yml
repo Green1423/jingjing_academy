@@ -142,7 +142,10 @@ jobs:
           [IO.File]::WriteAllText((Join-Path $stage "使用说明.txt"), $usage, [Text.UTF8Encoding]::new($false))
 
           New-Item -ItemType Directory -Path dist -Force | Out-Null
-          $zip = Join-Path $PWD "dist/鲸鲸大学堂_${version}_${arch}_portable.zip"
+          # Keep release asset filenames ASCII. GitHub release asset names
+          # normalize non-ASCII characters, which would break uploaded names
+          # and the SHA256SUMS manifest.
+          $zip = Join-Path $PWD "dist/JingjingAcademy_${version}_${arch}_portable.zip"
           Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           [IO.Compression.ZipFile]::CreateFromDirectory(
@@ -380,8 +383,8 @@ jobs:
           build_tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
           "$build_tools/apksigner" verify --verbose "$apk"
           mkdir -p dist
-          cp "$apk" "dist/鲸鲸大学堂_${version}_arm64.apk"
-          ls -lh "dist/鲸鲸大学堂_${version}_arm64.apk"
+          cp "$apk" "dist/JingjingAcademy_${version}_arm64.apk"
+          ls -lh "dist/JingjingAcademy_${version}_arm64.apk"
 
       - name: Upload Android APK
         uses: actions/upload-artifact@v4
@@ -420,10 +423,10 @@ jobs:
           names=(
             "JingjingAcademy-${version}-1.x86_64.rpm"
             "JingjingAcademy_${version}_amd64.deb"
+            "JingjingAcademy_${version}_arm64.apk"
             "JingjingAcademy_${version}_arm64.deb"
-            "鲸鲸大学堂_${version}_arm64.apk"
-            "鲸鲸大学堂_${version}_arm64_portable.zip"
-            "鲸鲸大学堂_${version}_x64_portable.zip"
+            "JingjingAcademy_${version}_arm64_portable.zip"
+            "JingjingAcademy_${version}_x64_portable.zip"
           )
           for name in "${names[@]}"; do
             if [ ! -s "dist/$name" ]; then
@@ -473,3 +476,5 @@ jobs:
         with:
           files: dist/*
           generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          fail_on_unmatched_files: true
