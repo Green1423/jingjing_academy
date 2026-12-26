@@ -225,7 +225,15 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build Linux packages
-        run: pnpm tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} --ci
+        # RPM rejects the Chinese productName as its package name. The tracked
+        # Linux-only override keeps packages/binary named JingjingAcademy while
+        # leaving the desktop Windows productName untouched.
+        run: |
+          pnpm tauri build \
+            --target ${{ matrix.target }} \
+            --bundles ${{ matrix.bundles }} \
+            --config tauri.linux-build.json \
+            --ci
 
       - name: Collect Linux packages
         shell: bash
