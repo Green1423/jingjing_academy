@@ -1,7 +1,8 @@
 import { SafePopoverContent } from '@/components/ui/SafeMenuContent';
-import type { FC } from 'react';
+import { useEffect, useState, type FC } from 'react';
 import * as Popover from '@radix-ui/react-popover';
 import { Eraser, Trash2 } from 'lucide-react';
+import { onInkDrawStart } from './inkDrawEvents';
 import type { InkToolConfig } from './inkTypes';
 
 interface InkEraserPopoverProps {
@@ -16,19 +17,29 @@ export const InkEraserPopover: FC<InkEraserPopoverProps> = ({
   onChange,
   onClearAll,
   strokeCount,
-}) => (
-  <Popover.Root>
+}) => {
+  const [open, setOpen] = useState(false);
+  const active = config.activeTool === 'eraser';
+  useEffect(() => (open ? onInkDrawStart(() => setOpen(false)) : undefined), [open]);
+  return (
+  <Popover.Root open={open} onOpenChange={setOpen}>
     <Popover.Trigger asChild>
       <button
         type="button"
-        onClick={() => onChange({ ...config, activeTool: 'eraser' })}
+        onClick={(e) => {
+          if (!active) {
+            e.preventDefault();
+            onChange({ ...config, activeTool: 'eraser' });
+            setOpen(false);
+          }
+        }}
         className={`p-1.5 rounded-full transition-colors ${
-          config.activeTool === 'eraser'
+          active
             ? 'bg-[var(--md-sys-color-error-container)] text-[var(--md-sys-color-error)]'
             : 'text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]'
         }`}
-        aria-pressed={config.activeTool === 'eraser'}
-        title="橡皮擦（笔画擦除 / 精细擦除 / 全部擦除）"
+        aria-pressed={active}
+        title="橡皮擦（选中后直接擦除，再次点击切换笔画/精细/全部擦除）"
       >
         <Eraser className="w-3.5 h-3.5" />
       </button>
@@ -91,4 +102,5 @@ export const InkEraserPopover: FC<InkEraserPopoverProps> = ({
       </SafePopoverContent>
     </Popover.Portal>
   </Popover.Root>
-);
+  );
+};

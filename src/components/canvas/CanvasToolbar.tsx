@@ -1,11 +1,12 @@
 import { SafePopoverContent } from '@/components/ui/SafeMenuContent';
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import * as Popover from '@radix-ui/react-popover';
 import { useCompactViewport } from '@/hooks/useViewportProfile';
 import { LayoutGrid, PenLine, Plus } from 'lucide-react';
 import { DocumentHistoryButtons } from '@/components/DocumentHistoryButtons';
 import { FlowViewControls } from '@/components/FlowViewControls';
 import { InkAnnotationToolbar, type InkToolConfig } from '@/components/InkAnnotationStudio';
+import { onInkDrawStart } from '@/components/ink/inkDrawEvents';
 import { StageSearch } from '@/components/StageSearch';
 import { StageActionControls } from '@/components/StageActionControls';
 import type { PaperPattern, PaperTheme } from '@/types/models';
@@ -37,9 +38,11 @@ interface CanvasToolbarProps {
 
 function InkTools({ active, children }: { active: boolean; children: React.ReactNode }) {
   const compact = useCompactViewport();
+  const [open, setOpen] = useState(false);
+  useEffect(() => (open ? onInkDrawStart(() => setOpen(false)) : undefined), [open]);
   if (!compact) return children;
   return (
-    <Popover.Root>
+    <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
         <button
           type="button"

@@ -2,6 +2,7 @@ import { useMemo, type FC } from 'react';
 import type { RulerState } from '@/components/CanvasRulerOverlay';
 import type { InkStroke } from '@/types/models';
 import type { InkToolConfig } from './inkTypes';
+import { safeInkZoom, type InkViewport } from './inkViewport';
 import { renderInkStroke } from './inkStrokeRendering';
 import { useInkDrawing } from './useInkDrawing';
 
@@ -10,6 +11,8 @@ interface InkSvgOverlayProps {
   config: InkToolConfig;
   ruler?: RulerState | null;
   pageIndex?: number;
+  /** Optional ReactFlow viewport transform so strokes anchor to canvas world coordinates. */
+  viewport?: InkViewport | null;
   onChangeStrokes: (next: InkStroke[]) => void;
   className?: string;
 }
@@ -19,14 +22,25 @@ export const InkSvgOverlay: FC<InkSvgOverlayProps> = ({
   config,
   ruler = null,
   pageIndex,
+  viewport = null,
   onChangeStrokes,
   className = '',
 }) => {
-  const { active, draft, erased, handlePointerDown, handlePointerMove, handlePointerUp, handlePointerCancel } = useInkDrawing({
+  const {
+    active,
+    draft,
+    erased,
+    handlePointerDown,
+    handlePointerMove,
+    handlePointerUp,
+    handlePointerCancel,
+    handleLostPointerCapture,
+  } = useInkDrawing({
     strokes,
     config,
     ruler,
     pageIndex,
+    viewport,
     onChangeStrokes,
   });
 
@@ -39,20 +53,35 @@ export const InkSvgOverlay: FC<InkSvgOverlayProps> = ({
     [preview, pageIndex],
   );
 
+  const rendered = (
+    <>
+      {visibleStrokes.map(renderInkStroke)}
+      {draft && renderInkStroke(draft)}
+    </>
+  );
+
   return (
     <svg
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerCancel}
-      onLostPointerCapture={handlePointerCancel}
+      onLostPointerCapture={handleLostPointerCapture}
       data-testid="ink-overlay"
       className={`absolute inset-0 w-full h-full touch-none ${
         active ? 'pointer-events-auto cursor-crosshair' : 'pointer-events-none'
       } ${className}`}
     >
-      {visibleStrokes.map(renderInkStroke)}
-      {draft && renderInkStroke(draft)}
+      {viewport ? (
+        <g
+          data-testid="ink-viewport-layer"
+          transform={`translate(${viewport.x} ${viewport.y}) scale(${safeInkZoom(viewport)})`}
+        >
+          {rendered}
+        </g>
+      ) : (
+        rendered
+      )}
     </svg>
   );
 };

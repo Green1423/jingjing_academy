@@ -1,2 +1,2 @@
 /** Fallback version for browser preview and About metadata; Tauri reads Cargo's package version. */
-export const APP_VERSION = '2.2.0-beta.6';
+export const APP_VERSION = '2.2.0-beta.7';

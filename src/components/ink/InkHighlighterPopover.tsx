@@ -1,8 +1,9 @@
 import { SafePopoverContent } from '@/components/ui/SafeMenuContent';
-import type { FC } from 'react';
+import { useEffect, useState, type FC } from 'react';
 import * as Popover from '@radix-ui/react-popover';
 import { Highlighter } from 'lucide-react';
 import { INK_PALETTES } from '@/theme/palette';
+import { onInkDrawStart } from './inkDrawEvents';
 import { HIGHLIGHT_WIDTHS, type InkToolConfig } from './inkTypes';
 import { InkSteppedSlider } from './InkSteppedSlider';
 
@@ -11,19 +12,29 @@ interface InkHighlighterPopoverProps {
   onChange: (next: InkToolConfig) => void;
 }
 
-export const InkHighlighterPopover: FC<InkHighlighterPopoverProps> = ({ config, onChange }) => (
-  <Popover.Root>
+export const InkHighlighterPopover: FC<InkHighlighterPopoverProps> = ({ config, onChange }) => {
+  const [open, setOpen] = useState(false);
+  const active = config.activeTool === 'highlighter';
+  useEffect(() => (open ? onInkDrawStart(() => setOpen(false)) : undefined), [open]);
+  return (
+  <Popover.Root open={open} onOpenChange={setOpen}>
     <Popover.Trigger asChild>
       <button
         type="button"
-        onClick={() => onChange({ ...config, activeTool: 'highlighter' })}
+        onClick={(e) => {
+          if (!active) {
+            e.preventDefault();
+            onChange({ ...config, activeTool: 'highlighter' });
+            setOpen(false);
+          }
+        }}
         className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-full transition-colors ${
-          config.activeTool === 'highlighter'
+          active
             ? 'bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-tertiary)] font-medium'
             : 'text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]'
         }`}
-        aria-pressed={config.activeTool === 'highlighter'}
-        title="荧光笔（支持直线绘制）"
+        aria-pressed={active}
+        title="荧光笔（选中后直接绘制，再次点击调粗细/颜色/直线）"
       >
         <Highlighter className="w-3.5 h-3.5" />
         <span
@@ -134,4 +145,5 @@ export const InkHighlighterPopover: FC<InkHighlighterPopoverProps> = ({ config, 
       </SafePopoverContent>
     </Popover.Portal>
   </Popover.Root>
-);
+  );
+};

@@ -1,9 +1,10 @@
 import { SafePopoverContent } from '@/components/ui/SafeMenuContent';
-import type { FC } from 'react';
+import { useEffect, useState, type FC } from 'react';
 import * as Popover from '@radix-ui/react-popover';
 import { SlidersHorizontal } from 'lucide-react';
 import type { PaperPattern, PaperTheme } from '@/types/models';
 import { INK_PAPER_BG } from '@/theme/palette';
+import { onInkDrawStart } from './inkDrawEvents';
 
 interface InkPaperPopoverProps {
   paperTheme: PaperTheme;
@@ -15,8 +16,11 @@ export const InkPaperPopover: FC<InkPaperPopoverProps> = ({
   paperTheme,
   paperPattern,
   onPaperChange,
-}) => (
-  <Popover.Root>
+}) => {
+  const [open, setOpen] = useState(false);
+  useEffect(() => (open ? onInkDrawStart(() => setOpen(false)) : undefined), [open]);
+  return (
+  <Popover.Root open={open} onOpenChange={setOpen}>
     <Popover.Trigger asChild>
       <button
         type="button"
@@ -87,4 +91,5 @@ export const InkPaperPopover: FC<InkPaperPopoverProps> = ({
       </SafePopoverContent>
     </Popover.Portal>
   </Popover.Root>
-);
+  );
+};

@@ -1,8 +1,9 @@
 import { SafePopoverContent } from '@/components/ui/SafeMenuContent';
-import type { FC } from 'react';
+import { useEffect, useState, type FC } from 'react';
 import * as Popover from '@radix-ui/react-popover';
 import { PenTool } from 'lucide-react';
 import { INK_PALETTES } from '@/theme/palette';
+import { onInkDrawStart } from './inkDrawEvents';
 import { BALLPOINT_WIDTHS, type InkToolConfig } from './inkTypes';
 import { InkSteppedSlider } from './InkSteppedSlider';
 
@@ -11,19 +12,29 @@ interface InkBallpointPopoverProps {
   onChange: (next: InkToolConfig) => void;
 }
 
-export const InkBallpointPopover: FC<InkBallpointPopoverProps> = ({ config, onChange }) => (
-  <Popover.Root>
+export const InkBallpointPopover: FC<InkBallpointPopoverProps> = ({ config, onChange }) => {
+  const [open, setOpen] = useState(false);
+  const active = config.activeTool === 'ballpoint';
+  useEffect(() => (open ? onInkDrawStart(() => setOpen(false)) : undefined), [open]);
+  return (
+  <Popover.Root open={open} onOpenChange={setOpen}>
     <Popover.Trigger asChild>
       <button
         type="button"
-        onClick={() => onChange({ ...config, activeTool: 'ballpoint' })}
+        onClick={(e) => {
+          if (!active) {
+            e.preventDefault();
+            onChange({ ...config, activeTool: 'ballpoint' });
+            setOpen(false);
+          }
+        }}
         className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-full transition-colors ${
-          config.activeTool === 'ballpoint'
+          active
             ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] font-medium'
             : 'text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]'
         }`}
-        aria-pressed={config.activeTool === 'ballpoint'}
-        title="圆珠笔（点击调粗细/透明度/颜色）"
+        aria-pressed={active}
+        title="圆珠笔（选中后直接绘制，再次点击调粗细/透明度/颜色）"
       >
         <PenTool className="w-3.5 h-3.5" />
         <span
@@ -125,4 +136,5 @@ export const InkBallpointPopover: FC<InkBallpointPopoverProps> = ({ config, onCh
       </SafePopoverContent>
     </Popover.Portal>
   </Popover.Root>
-);
+  );
+};

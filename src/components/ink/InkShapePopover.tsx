@@ -1,8 +1,9 @@
 import { SafePopoverContent } from '@/components/ui/SafeMenuContent';
-import type { FC } from 'react';
+import { useEffect, useState, type FC } from 'react';
 import * as Popover from '@radix-ui/react-popover';
 import { Shapes } from 'lucide-react';
 import { INK_PALETTES } from '@/theme/palette';
+import { onInkDrawStart } from './inkDrawEvents';
 import { SHAPE_LIST } from './inkShapeCatalog';
 import { SHAPE_WIDTHS, type InkToolConfig } from './inkTypes';
 import { InkSteppedSlider } from './InkSteppedSlider';
@@ -12,19 +13,29 @@ interface InkShapePopoverProps {
   onChange: (next: InkToolConfig) => void;
 }
 
-export const InkShapePopover: FC<InkShapePopoverProps> = ({ config, onChange }) => (
-  <Popover.Root>
+export const InkShapePopover: FC<InkShapePopoverProps> = ({ config, onChange }) => {
+  const [open, setOpen] = useState(false);
+  const active = config.activeTool === 'shape';
+  useEffect(() => (open ? onInkDrawStart(() => setOpen(false)) : undefined), [open]);
+  return (
+  <Popover.Root open={open} onOpenChange={setOpen}>
     <Popover.Trigger asChild>
       <button
         type="button"
-        onClick={() => onChange({ ...config, activeTool: 'shape' })}
+        onClick={(e) => {
+          if (!active) {
+            e.preventDefault();
+            onChange({ ...config, activeTool: 'shape' });
+            setOpen(false);
+          }
+        }}
         className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-full transition-colors ${
-          config.activeTool === 'shape'
+          active
             ? 'bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] font-medium'
             : 'text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-surface-container-high)]'
         }`}
-        aria-pressed={config.activeTool === 'shape'}
-        title="形状绘制（10 种标准图形）"
+        aria-pressed={active}
+        title="形状绘制（选中后直接绘制，再次点击切换 10 种图形/粗细/颜色）"
       >
         <Shapes className="w-3.5 h-3.5" />
       </button>
@@ -97,4 +108,5 @@ export const InkShapePopover: FC<InkShapePopoverProps> = ({ config, onChange }) 
       </SafePopoverContent>
     </Popover.Portal>
   </Popover.Root>
-);
+  );
+};
